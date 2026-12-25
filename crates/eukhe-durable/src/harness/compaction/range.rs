@@ -113,10 +113,12 @@ pub(crate) fn plan(
 /// The reserve used for threshold and cut selection. An absolute trigger
 /// is clamped to the known window; a legacy policy keeps its reserve.
 fn threshold_reserve(policy: &CompactionPolicy, context_window: u64) -> f64 {
-  match policy.trigger_tokens {
-    Some(trigger) if context_window != 0 => (js_number(context_window) - trigger).max(0.0),
-    _ => policy.reserve_tokens,
-  }
+  policy
+    .trigger_tokens
+    .filter(|_| context_window != 0)
+    .map_or(policy.reserve_tokens, |trigger| {
+      (js_number(context_window) - trigger).max(0.0)
+    })
 }
 
 /// A token count as the JS number TS compares it as.
@@ -247,33 +249,5 @@ fn last_turn(view: &ContextView) -> Option<(&AssistantMessage, u64)> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn policy(trigger_tokens: Option<f64>) -> CompactionPolicy {
-    CompactionPolicy {
-      trigger_tokens,
-      ..crate::harness::agent::DEFAULT_COMPACTION_POLICY
-    }
-  }
-
-  #[test]
-  fn absolute_trigger_converts_only_within_the_window() {
-    assert_eq!(
-      threshold_reserve(&policy(Some(150_000.0)), 200_000),
-      50_000.0
-    );
-    assert_eq!(threshold_reserve(&policy(Some(150_000.0)), 80_000), 0.0);
-    assert_eq!(threshold_reserve(&policy(Some(150_000.0)), 0), 16_384.0);
-  }
-
-  #[test]
-  fn legacy_policy_keeps_its_reserve() {
-    let policy = CompactionPolicy {
-      reserve_tokens: 400.0,
-      trigger_tokens: None,
-      ..crate::harness::agent::DEFAULT_COMPACTION_POLICY
-    };
-    assert_eq!(threshold_reserve(&policy, 1_000), 400.0);
-  }
-}
+#[path = "range_tests.rs"]
+mod tests;

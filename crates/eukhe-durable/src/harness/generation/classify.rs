@@ -52,9 +52,12 @@ fn no_answer(message: &AssistantMessage) -> String {
   let thinking: usize = message
     .content
     .iter()
-    .map(|content| match content {
-      AssistantContentBlock::Thinking(thinking) => thinking.thinking.chars().count(),
-      AssistantContentBlock::Text(_) | AssistantContentBlock::ToolCall(_) => 0,
+    .map(|content| {
+      if let AssistantContentBlock::Thinking(thinking) = content {
+        thinking.thinking.chars().count()
+      } else {
+        0
+      }
     })
     .sum();
   let only = if thinking > 0 {
@@ -102,10 +105,9 @@ fn length_limit(
   note: Option<(Recovery, u32)>,
   has_compacted: bool,
 ) -> String {
-  let rows = match note {
-    Some((Recovery::Length, row)) => row,
-    Some(_) | None => 0,
-  };
+  let rows = note
+    .and_then(|(recovery, row)| (recovery == Recovery::Length).then_some(row))
+    .unwrap_or(0);
   let notes = rows.saturating_sub(u32::from(lowered.is_some()));
   let mut tried = Vec::new();
   if has_compacted {
@@ -225,12 +227,11 @@ pub(super) async fn classify(
   let polled = request.poll.take();
   let mut repoll_wait = None;
   let mut cancelled = false;
-  let deferred = match polled
+  let deferred = if let Some(poll) = polled
     .as_ref()
     .filter(|_| message.stop_reason == StopReason::Error)
   {
-    None => deferred,
-    Some(poll) => {
+    {
       let failure = PollFailure {
         retryable: settings.retry.enabled && is_retryable_assistant_error(&message),
         failures: poll.failures,
@@ -245,6 +246,8 @@ pub(super) async fn classify(
       }
       repoll_wait.map(|_| poll.handle.clone())
     }
+  } else {
+    deferred
   };
   // The overflow text a compaction of the length ladder fails with.
   let mut shrink = None;
@@ -269,20 +272,20 @@ pub(super) async fn classify(
     let mut broken = None;
     if calls.is_empty() {
       for (index, content) in message.content.iter().enumerate() {
-        match content {
-          AssistantContentBlock::Text(text) => match scan(&text.text) {
-            Leak::None => {}
-            Leak::Calls {
-              markup,
-              calls,
-              text,
-            } => leaked.push((index, markup, calls, text)),
-            Leak::Broken { markup, reason } => {
-              broken = Some((markup, reason));
-              break;
-            }
-          },
-          AssistantContentBlock::Thinking(_) | AssistantContentBlock::ToolCall(_) => {}
+        let AssistantContentBlock::Text(text) = content else {
+          continue;
+        };
+        match scan(&text.text) {
+          Leak::None => {}
+          Leak::Calls {
+            markup,
+            calls,
+            text,
+          } => leaked.push((index, markup, calls, text)),
+          Leak::Broken { markup, reason } => {
+            broken = Some((markup, reason));
+            break;
+          }
         }
       }
     }
@@ -400,18 +403,8 @@ pub(super) async fn classify(
       Reply::Deferred(_) | Reply::Overflow { .. } => None,
     };
 
-    let (reply, cause, error) = match stuck {
-      None => match reply {
-        Reply::Error { .. } => (
-          reply,
-          Some(NoteCause::NoAnswer { row: 0 }),
-          Some(no_answer(&message)),
-        ),
-        Reply::Text | Reply::Calls | Reply::Deferred(_) | Reply::Overflow { .. } => {
-          (reply, None, None)
-        }
-      },
-      Some(stuck) => {
+    let (reply, cause, error) = if let Some(stuck) = stuck {
+      {
         let note = request.note.as_ref().and_then(|note| note.cause.recovery());
         let redo = Reply::Error {
           retryable: false,
@@ -428,7 +421,7 @@ pub(super) async fn classify(
             let repeated = repeated_calls(&calls);
             let error = format!(
               "The model made the same tool calls ({names}) with the same results \
-                             {rounds} times in a row; the harness did not run them again"
+                           {rounds} times in a row; the harness did not run them again"
             );
             let cause = NoteCause::Redirect {
               calls: repeated,
@@ -441,8 +434,8 @@ pub(super) async fn classify(
             let names = call_names(&calls);
             let error = format!(
               "The model made the same tool calls ({names}) with the same results \
-                             {rounds} times in a row, after {REDIRECT_NOTES} redirect notes; the \
-                             harness did not run them again"
+                           {rounds} times in a row, after {REDIRECT_NOTES} redirect notes; the \
+                           harness did not run them again"
             );
             (quit, None, Some(error))
           }
@@ -452,7 +445,7 @@ pub(super) async fn classify(
                 "before it finished its answer",
                 Some(
                   "The model ran out of the context window before it finished \
-                                     its answer; the harness compacts the context and asks again"
+                                   its answer; the harness compacts the context and asks again"
                     .to_owned(),
                 ),
               )
@@ -461,7 +454,7 @@ pub(super) async fn classify(
             };
             shrink = Some(format!(
               "The model ran out of the context window {ended}, and compaction \
-                             could not make room"
+                           could not make room"
             ));
             (Reply::Overflow { cut: true }, None, error)
           }
@@ -493,7 +486,7 @@ pub(super) async fn classify(
             Some((markup, reason)) => {
               let error = format!(
                 "The model wrote a tool call as {} markup in its text, and the \
-                                 harness could not read it ({reason})",
+                               harness could not read it ({reason})",
                 markup.as_str()
               );
               let cause = NoteCause::Leaked {
@@ -510,8 +503,8 @@ pub(super) async fn classify(
           (Stuck::Leak, Act::Quit) => {
             let error = format!(
               "The model kept writing tool calls as markup in its text after \
-                             {LEAK_NOTES} leak notes in a row, and the harness could not read \
-                             them"
+                           {LEAK_NOTES} leak notes in a row, and the harness could not read \
+                           them"
             );
             (quit, None, Some(error))
           }
@@ -530,6 +523,17 @@ pub(super) async fn classify(
           | (Stuck::Leak | Stuck::Calls { .. } | Stuck::Empty, Act::Compact | Act::Lower { .. }) => {
             (reply, None, None)
           }
+        }
+      }
+    } else {
+      match reply {
+        Reply::Error { .. } => (
+          reply,
+          Some(NoteCause::NoAnswer { row: 0 }),
+          Some(no_answer(&message)),
+        ),
+        Reply::Text | Reply::Calls | Reply::Deferred(_) | Reply::Overflow { .. } => {
+          (reply, None, None)
         }
       }
     };
@@ -616,11 +620,10 @@ pub(super) async fn classify(
           .commit(
             move |tx, _current| async move {
               let runtime = commit_runtime;
-              let boundary = match error {
-                Some(_) => {
-                  Some(prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?)
-                }
-                None => None,
+              let boundary = if error.is_some() {
+                Some(prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?)
+              } else {
+                None
               };
               let live = tx.doc(&LIVE_DOC, conversation_id).await?;
               append_assistant(&tx, conversation_id, message).await?;
@@ -789,16 +792,14 @@ pub(super) async fn classify(
       let retries = attempt.saturating_sub(u64::from(at.notes));
       let retries = u32::try_from(retries).unwrap_or(u32::MAX);
       let wait = retry_after(&settings.retry, retries, &mut message);
-      match wait {
-        Some(wait) => {
+      wait
+        .map(|wait| {
           let spent = spends_stream(&reply, stream_cut, at, &reply_limits);
-          Some((
-            runtime.now()? + wait,
-            streams.saturating_add(u32::from(spent)),
-          ))
-        }
-        None => None,
-      }
+          runtime
+            .now()
+            .map(|now| (now + wait, streams.saturating_add(u32::from(spent))))
+        })
+        .transpose()?
     }
     Step::Note => Some((runtime.now()?, streams)),
     Step::Fail(Failure::Model) => {
@@ -825,9 +826,10 @@ pub(super) async fn classify(
         let runtime = commit_runtime;
         // A failure ends the run at a final boundary; a
         // retry keeps the run and places nothing.
-        let settlement = match retry {
-          Some((until, streams)) => Settlement::Retry { until, streams },
-          None => {
+        let settlement = if let Some((until, streams)) = retry {
+          Settlement::Retry { until, streams }
+        } else {
+          {
             Settlement::Fail(prepare_boundary(&tx, conversation_id, queue_modes(&runtime)).await?)
           }
         };

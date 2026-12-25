@@ -111,12 +111,5 @@ pub(crate) fn pad_end(value: &str, width: usize) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn pad_end_pads_to_width() {
-    assert_eq!(pad_end("yes", 6), "yes   ");
-    assert_eq!(pad_end("images", 6), "images");
-  }
-}
+#[path = "table_tests.rs"]
+mod tests;

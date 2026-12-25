@@ -78,18 +78,12 @@ async fn start_device_authorization(
   let trusted_field = |field: &str| {
     string_field(&json, field).filter(|_| trusted_http_url(json.get(field)).is_some())
   };
-  let parsed = match (
+  let (Some(device_code), Some(user_code), Some(_), Some(verification_uri_complete)) = (
     string_field(&json, "device_code"),
     string_field(&json, "user_code"),
     trusted_field("verification_uri"),
     trusted_field("verification_uri_complete"),
-  ) {
-    (Some(device_code), Some(user_code), Some(_), Some(complete)) => {
-      Some((device_code, user_code, complete))
-    }
-    _ => None,
-  };
-  let Some((device_code, user_code, verification_uri_complete)) = parsed else {
+  ) else {
     return Err(js_error(format!(
       "Invalid Kimi Code device authorization response: {json}"
     )));
@@ -151,12 +145,12 @@ async fn poll_once(
 
   let json = response.json_container();
   if response.ok() && string_field(&json, "access_token").is_some() {
-    return Ok(match parse_token_response(&json, "poll") {
-      Ok(value) => OAuthDeviceCodePollResult::Complete { value },
-      Err(error) => OAuthDeviceCodePollResult::Failed {
+    return Ok(parse_token_response(&json, "poll").map_or_else(
+      |error| OAuthDeviceCodePollResult::Failed {
         message: error.to_string(),
       },
-    });
+      |value| OAuthDeviceCodePollResult::Complete { value },
+    ));
   }
 
   let error = json.get("error");
@@ -247,8 +241,7 @@ async fn refresh_token(
     }
 
     // Unauthorized: the stored credential is dead; Models clears it and prompts re-login.
-    if response.status == 401
-      || response.status == 403
+    if matches!(response.status, 401 | 403)
       || json.get("error").and_then(Value::as_str) == Some("invalid_grant")
     {
       let description = string_field(&json, "error_description")

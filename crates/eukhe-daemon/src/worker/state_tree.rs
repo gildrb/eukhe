@@ -60,17 +60,20 @@ impl Worker {
     let session = hosted.session()?;
     let reply = session
       .state_tree()
-      .read(|state| match since {
-        None => Ok(StateTreeReply::Snapshot(StateTreeSnapshot {
-          cursor: wire_cursor(state.cursor()),
-          seq: state.seq().map(eukhe_durable::types::Seq::get),
-          nodes: state
-            .tree()
-            .iter()
-            .map(|(id, node)| wire_node(state, id, node.parent, &node.value))
-            .collect::<Result<_, _>>()?,
-        })),
-        Some(since) => records(state, since).map(StateTreeReply::Records),
+      .read(|state| {
+        if let Some(since) = since {
+          records(state, since).map(StateTreeReply::Records)
+        } else {
+          Ok(StateTreeReply::Snapshot(StateTreeSnapshot {
+            cursor: wire_cursor(state.cursor()),
+            seq: state.seq().map(eukhe_durable::types::Seq::get),
+            nodes: state
+              .tree()
+              .iter()
+              .map(|(id, node)| wire_node(state, id, node.parent, &node.value))
+              .collect::<Result<_, _>>()?,
+          }))
+        }
       })
       .await;
     respond(reply)
@@ -81,10 +84,11 @@ impl Worker {
   /// tree at `cursor` does to the work of each node.
   pub(crate) async fn handle_get_state_rewind_plan(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let target = payload
-      .get("cursor")
-      .and_then(cursor)
-      .ok_or_else(|| anyhow::Error::msg("cursor must be a number"))?;
+    let Some(target) = payload.get("cursor").and_then(cursor) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "cursor must be a number",
+      )));
+    };
     let session = hosted.session()?;
     let reply = session
       .state_tree()

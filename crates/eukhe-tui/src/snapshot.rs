@@ -247,12 +247,13 @@ fn order_messages_for_transcript(messages: &[AgentMessage]) -> Vec<&AgentMessage
     .filter(|(index, _)| *index != summary_index)
     .map(|(_, message)| message)
     .collect();
-  let boundary = match summary.retained_message_count {
-    Some(retained) => usize::try_from(retained).unwrap_or(usize::MAX),
-    None => rest
+  let boundary = if let Some(retained) = summary.retained_message_count {
+    usize::try_from(retained).unwrap_or(usize::MAX)
+  } else {
+    rest
       .iter()
       .filter(|message| message.timestamp() < summary.timestamp)
-      .count(),
+      .count()
   }
   .min(rest.len());
   rest.insert(boundary, &messages[summary_index]);
@@ -554,13 +555,15 @@ pub fn reconstruct(attach: &AttachData) -> Result<Reconstructed, serde_json::Err
   let acceptance = state
     .and_then(|state| state.get("acceptance"))
     .and_then(|acceptance| eukhe_types::acceptance::AcceptanceState::deserialize(acceptance).ok());
-  let queued = match state.and_then(|state| state.get("sessionActions")) {
-    Some(actions) => decoder::queued_messages(&SessionActionSnapshot::deserialize(actions)?),
-    None => crate::queued::QueuedMessages::default(),
+  let queued = if let Some(actions) = state.and_then(|state| state.get("sessionActions")) {
+    decoder::queued_messages(&SessionActionSnapshot::deserialize(actions)?)
+  } else {
+    crate::queued::QueuedMessages::default()
   };
-  let unknown_effects = match state.and_then(|state| state.get("unknownEffects")) {
-    Some(effects) => Vec::<eukhe_types::effects::UnknownEffect>::deserialize(effects)?,
-    None => Vec::new(),
+  let unknown_effects = if let Some(effects) = state.and_then(|state| state.get("unknownEffects")) {
+    Vec::<eukhe_types::effects::UnknownEffect>::deserialize(effects)?
+  } else {
+    Vec::new()
   };
 
   let service_tier = state

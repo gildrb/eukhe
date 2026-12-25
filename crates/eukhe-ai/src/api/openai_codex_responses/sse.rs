@@ -216,16 +216,18 @@ async fn send_attempt(
   let fetch: Option<FetchFunction> = options.stream.request.fetch.clone();
   let env = options.stream.request.env.clone();
   let send = async move {
-    match fetch {
-      Some(fetch) => fetch(request).await,
-      None => default_fetch(request, env).await,
+    if let Some(fetch) = fetch {
+      fetch(request).await
+    } else {
+      default_fetch(request, env).await
     }
   };
   let header_timeout_ms = http_timeout_ms.filter(|ms| *ms > 0.0);
   let header_timeout = async {
-    match header_timeout_ms {
-      Some(ms) => tokio::time::sleep(timer_duration(ms)).await,
-      None => std::future::pending().await,
+    if let Some(ms) = header_timeout_ms {
+      tokio::time::sleep(timer_duration(ms)).await;
+    } else {
+      let () = std::future::pending().await;
     }
   };
   let response = tokio::select! {

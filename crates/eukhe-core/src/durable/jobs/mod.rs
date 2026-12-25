@@ -146,9 +146,10 @@ impl JobState {
         }
       };
       // The ends the event reported: none, or its one end.
-      let end = match reply.tag_of(2, "at most one job end")? {
-        0 => None,
-        _ => Some(get_end(reply)?),
+      let end = if let 0 = reply.tag_of(2, "at most one job end")? {
+        None
+      } else {
+        Some(get_end(reply)?)
       };
       Ok((next, end))
     })

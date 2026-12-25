@@ -129,7 +129,9 @@ fn finish_source_disposal(inner: &Mutex<SourceState>) {
 impl ReplicatedStateSource for CommittedStateSource {
   fn attach(&self) -> Result<Box<dyn ReplicatedStateSourceAttachment>, BoxError> {
     let mut state = lock_source(&self.inner);
-    let value = state.value.clone().ok_or("State source is closed")?;
+    let Some(value) = state.value.clone() else {
+      return Err(::core::convert::Into::into("State source is closed"));
+    };
     let id = state.next_attachment;
     state.next_attachment += 1;
     let source = Arc::downgrade(&self.inner);
@@ -450,9 +452,10 @@ pub(super) async fn terminal_value<T: Clone>(mut receiver: watch::Receiver<Optio
     .await
     .ok()
     .and_then(|value| value.clone());
-  match value {
-    Some(value) => value,
-    None => std::future::pending().await,
+  if let Some(value) = value {
+    value
+  } else {
+    std::future::pending().await
   }
 }
 

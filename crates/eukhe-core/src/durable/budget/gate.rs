@@ -1191,9 +1191,10 @@ impl<O: GatedOptions> Request<O> {
     let response = (self.inner)(model, &context, options);
     let mut events = response.events();
     let stop = async {
-      match stop_at {
-        Some(at) => tokio::time::sleep_until(at).await,
-        None => std::future::pending().await,
+      if let Some(at) = stop_at {
+        tokio::time::sleep_until(at).await;
+      } else {
+        let () = std::future::pending().await;
       }
     };
     tokio::pin!(stop);

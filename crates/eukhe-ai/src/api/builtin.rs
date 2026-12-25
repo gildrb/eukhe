@@ -1,12 +1,10 @@
-use std::sync::{Arc, Mutex, PoisonError};
-
-use eukhe_types::pi_ai::{ClassifierModel, ImageModel};
-
 use super::anthropic_messages::{streams_sharing, ClientVersion};
 use super::lazy::{lazy_api, LazyApiCapabilities, LoadApi};
 use super::{ProviderClassifier, ProviderImages, ProviderStreams};
 use crate::utils::diagnostics::Thrown;
 use crate::utils::model_operations::{classifier_error_result, image_error_result};
+use eukhe_types::pi_ai::{ClassifierModel, ImageModel};
+use std::sync::{Arc, Mutex, PoisonError};
 
 /// A registry table: `(api id, module constructor)` entries.
 type ApiTable<T> = &'static [(&'static str, fn() -> T)];
@@ -159,9 +157,10 @@ pub fn bedrock_converse_stream_api() -> ProviderStreams {
           .lock()
           .unwrap_or_else(PoisonError::into_inner)
           .clone();
-        match override_module {
-          Some(module) => Ok(module),
-          None => load_stream_api("bedrock-converse-stream"),
+        if let Some(module) = override_module {
+          Ok(module)
+        } else {
+          load_stream_api("bedrock-converse-stream")
         }
       })
     }),
@@ -213,15 +212,15 @@ pub fn pi_messages_api() -> ProviderStreams {
 
 fn lazy_classifier(api: &'static str) -> ProviderClassifier {
   ProviderClassifier {
-    classify: Arc::new(
-      move |model: &ClassifierModel, context, options| match load_classifier_api(api) {
-        Ok(module) => (module.classify)(model, context, options),
-        Err(error) => {
+    classify: Arc::new(move |model: &ClassifierModel, context, options| {
+      load_classifier_api(api).map_or_else(
+        |error| -> futures::future::BoxFuture<'static, eukhe_types::pi_ai::ClassifierResult> {
           let result = classifier_error_result(model, &error, false);
           Box::pin(async move { result })
-        }
-      },
-    ),
+        },
+        |module| (module.classify)(model, context, options),
+      )
+    }),
   }
 }
 
@@ -230,13 +229,13 @@ fn lazy_classifier(api: &'static str) -> ProviderClassifier {
 pub fn openrouter_images_api() -> ProviderImages {
   ProviderImages {
     generate_images: Arc::new(|model: &ImageModel, context, options| {
-      match load_image_api("openrouter-images") {
-        Ok(module) => (module.generate_images)(model, context, options),
-        Err(error) => {
+      load_image_api("openrouter-images").map_or_else(
+        |error| -> futures::future::BoxFuture<'static, eukhe_types::pi_ai::AssistantImages> {
           let result = image_error_result(model, &error, false);
           Box::pin(async move { result })
-        }
-      }
+        },
+        |module| (module.generate_images)(model, context, options),
+      )
     }),
   }
 }

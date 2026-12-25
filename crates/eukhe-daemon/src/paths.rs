@@ -148,13 +148,14 @@ impl RotatingLog {
         drop(file);
         let rotated = self.path.with_extension("log.1");
         let _ = std::fs::rename(&self.path, &rotated);
-        match std::fs::OpenOptions::new()
+        if let Ok(reopened) = std::fs::OpenOptions::new()
           .create(true)
           .append(true)
           .open(&self.path)
         {
-          Ok(reopened) => file = reopened,
-          Err(_) => return,
+          file = reopened;
+        } else {
+          return;
         }
       }
     }
@@ -172,19 +173,5 @@ pub fn mtime_age(path: &Path) -> Option<Duration> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn log_path_hashes_socket() {
-    let path = daemon_log_path(Path::new("/tmp/eukhe-1/daemon.sock"), Path::new("/ad"));
-    assert!(path.starts_with("/ad/logs"));
-    assert!(path
-      .file_name()
-      .unwrap()
-      .to_string_lossy()
-      .contains("daemon.sock."));
-    let other = daemon_log_path(Path::new("/tmp/eukhe-2/daemon.sock"), Path::new("/ad"));
-    assert_ne!(path, other);
-  }
-}
+#[path = "paths_tests.rs"]
+mod tests;

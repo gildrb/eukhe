@@ -49,9 +49,10 @@ impl std::fmt::Display for AgentFamilyRelationship {
 impl AgentFamilyRelationship {
   #[must_use]
   pub fn as_str(&self) -> &'static str {
-    match self {
-      AgentFamilyRelationship::Parent => "parent",
-      AgentFamilyRelationship::Child => "child",
+    if *self == AgentFamilyRelationship::Parent {
+      "parent"
+    } else {
+      "child"
     }
   }
 
@@ -75,9 +76,10 @@ pub enum AgentMessageDeliveryStatus {
 impl AgentMessageDeliveryStatus {
   #[must_use]
   pub fn as_str(&self) -> &'static str {
-    match self {
-      AgentMessageDeliveryStatus::Delivered => "delivered",
-      AgentMessageDeliveryStatus::Queued => "queued",
+    if *self == AgentMessageDeliveryStatus::Delivered {
+      "delivered"
+    } else {
+      "queued"
     }
   }
 }
@@ -456,18 +458,19 @@ pub fn parse_receiver(data: &Value) -> anyhow::Result<AgentMessageReceiver> {
     }
     return Ok(AgentMessageReceiver::Parent);
   }
-  match receiver_name
-        .and_then(Value::as_str)
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-    {
-        Some(selector) => Ok(AgentMessageReceiver::Child {
-            selector: selector.to_string(),
-        }),
-        None => anyhow::bail!(
-            "agent_message.send needs receiver_role=\"parent\" or receiver_name (one of your children: its name, id, or parent/child path)"
-        ),
-    }
+  if let Some(selector) = receiver_name
+    .and_then(Value::as_str)
+    .map(str::trim)
+    .filter(|name| !name.is_empty())
+  {
+    Ok(AgentMessageReceiver::Child {
+      selector: selector.to_string(),
+    })
+  } else {
+    anyhow::bail!(
+      "agent_message.send needs receiver_role=\"parent\" or receiver_name (one of your children: its name, id, or parent/child path)"
+  )
+  }
 }
 
 /// Resolve `receiver` against the caller's parent and children: exactly
@@ -568,13 +571,10 @@ pub fn register_agent_message_host_handlers<C: AgentMessageController + 'static>
                                 Some(member.relationship),
                             ))
                             .await;
-                        receipts.push(match result {
-                            Ok(receipt) => receipt_value(&receipt),
-                            Err(error) => json!({
+                        receipts.push((result).map_or_else(|error| json!({
                                 "target": member.id,
                                 "error": error.to_string(),
-                            }),
-                        });
+                            }), |receipt| receipt_value(&receipt)));
                     }
                     return Ok(json!({ "receipts": receipts }));
                 }

@@ -122,12 +122,13 @@ fn render_task(question: &ClassifierQuestion, labels: Option<&[String]>) -> Stri
           } else {
             format!("{key}: {description}")
           };
-          match labels {
-            Some(labels) => format!(
+          if let Some(labels) = labels {
+            format!(
               "{}. {option}",
               labels.get(index).map_or("undefined", String::as_str)
-            ),
-            None => format!("- {option}"),
+            )
+          } else {
+            format!("- {option}")
           }
         })
         .collect();
@@ -386,9 +387,10 @@ fn token_ids(body: &JsonValue) -> Result<Vec<f64>, Thrown> {
   tokens
     .iter()
     .map(|token| {
-      let id = match token {
-        JsonValue::Object(object) => object.get("id"),
-        other => Some(other),
+      let id = if let JsonValue::Object(object) = token {
+        object.get("id")
+      } else {
+        Some(token)
       };
       id.and_then(JsonValue::as_f64).ok_or_else(unexpected)
     })
@@ -621,6 +623,9 @@ async fn classify_question(
 
 /// Classifies with a chat model on llama-server by reading next-token
 /// probabilities of answer labels.
+// `map_or_else` would hold two mutable borrows of `output`; map then
+// unwrap_or_else runs them in sequence.
+#[allow(clippy::map_unwrap_or)]
 pub async fn classify(
   model: ClassifierModel,
   context: ClassifierContext,
@@ -628,9 +633,10 @@ pub async fn classify(
 ) -> ClassifierResult {
   let mut output = empty_result(&model);
   let options_for_error = options.clone();
-  match run(model, &context, options).await {
-    Ok(answers) => output.answers = answers,
-    Err(error) => {
+  run(model, &context, options)
+    .await
+    .map(|answers| output.answers = answers)
+    .unwrap_or_else(|error| {
       output.answers = IndexMap::new();
       fail(
         &mut output,
@@ -638,8 +644,7 @@ pub async fn classify(
         &error,
         &format!("{LABEL} error"),
       );
-    }
-  }
+    });
   output
 }
 
@@ -673,9 +678,9 @@ async fn run(
   }
   // Validate every question before the first request.
   let ordered_questions = js_order(&context.questions);
-  for (id, _) in &ordered_questions {
-    render_question(context, id)?;
-  }
+  ordered_questions
+    .iter()
+    .try_for_each(|(id, _)| render_question(context, id).map(|_| ()))?;
   let root = llama_server_root(&model.base_url);
   let request = Arc::new(RequestContext {
     model,

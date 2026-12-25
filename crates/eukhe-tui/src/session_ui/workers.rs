@@ -274,9 +274,10 @@ impl SessionUi {
   /// One pane key: show, hide, or the full view. Without a worker the
   /// key says so.
   pub(super) fn worker_pane_key(&mut self, key: PaneKey, view: &mut AgentView) {
-    match view.worker_pane.as_mut() {
-      Some(pane) => pane.mode = after_key(pane.mode, key),
-      None => self.note_as("This session has no worker.", StatusKind::Warning, view),
+    if let Some(pane) = view.worker_pane.as_mut() {
+      pane.mode = after_key(pane.mode, key);
+    } else {
+      self.note_as("This session has no worker.", StatusKind::Warning, view);
     }
     self.dirty = true;
   }
@@ -296,23 +297,5 @@ impl SessionUi {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::{after_key, PaneKey};
-  use crate::worker_pane::PaneMode;
-
-  #[test]
-  fn pane_keys_move_between_hidden_docked_and_full() {
-    let modes = [PaneMode::Hidden, PaneMode::Docked, PaneMode::Full];
-    assert_eq!(
-      modes.map(|mode| (
-        after_key(mode, PaneKey::Toggle),
-        after_key(mode, PaneKey::Full)
-      )),
-      [
-        (PaneMode::Docked, PaneMode::Full),
-        (PaneMode::Hidden, PaneMode::Full),
-        (PaneMode::Hidden, PaneMode::Docked),
-      ]
-    );
-  }
-}
+#[path = "workers_tests.rs"]
+mod tests;

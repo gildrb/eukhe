@@ -100,9 +100,10 @@ impl FamilyRoster {
         .unwrap_or_else(std::sync::PoisonError::into_inner);
       FamilyIdentity::from_summary(summary.as_ref(), active_session_id)
     };
-    let children = match children {
-      Some(children) => children.family_child_identities().await?,
-      None => Vec::new(),
+    let children = if let Some(children) = children {
+      children.family_child_identities().await?
+    } else {
+      Vec::new()
     };
     Ok(Self {
       sessions,

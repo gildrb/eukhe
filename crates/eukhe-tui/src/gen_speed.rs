@@ -123,13 +123,14 @@ impl ResponseSpeed {
       Prefill::Cached => format!("prefill cached (TTFT {ttft})"),
       Prefill::Unknown => format!("TTFT {ttft}"),
     };
-    match self.decode_tokens_per_second {
-      Some(rate) => format!(
+    if let Some(rate) = self.decode_tokens_per_second {
+      format!(
         "{prefill}{}decode {} tok/s",
         crate::glyphs::SEP,
         format_rate(rate)
-      ),
-      None => prefill,
+      )
+    } else {
+      prefill
     }
   }
 }
@@ -211,12 +212,13 @@ impl SpeedPhase {
           "{:.1}s",
           now.saturating_duration_since(*since).as_secs_f64()
         );
-        match uncached.as_ref().and_then(UncachedPrompt::tokens) {
-          Some(tokens) => format!(
+        if let Some(tokens) = uncached.as_ref().and_then(UncachedPrompt::tokens) {
+          format!(
             "prefill {elapsed} ({} tok)",
             crate::status_line::format_count(tokens)
-          ),
-          None => format!("prefill {elapsed}"),
+          )
+        } else {
+          format!("prefill {elapsed}")
         }
       }
       Self::Decode {
@@ -225,12 +227,13 @@ impl SpeedPhase {
         ..
       } => {
         let elapsed = now.saturating_duration_since(*first_token);
-        match (elapsed >= DECODE_RATE_AFTER)
+        if let Some(rate) = (elapsed >= DECODE_RATE_AFTER)
           .then(|| per_second(tokens.saturating_sub(1), elapsed))
           .flatten()
         {
-          Some(rate) => format!("decode {} tok/s", format_rate(rate)),
-          None => "decode".to_string(),
+          format!("decode {} tok/s", format_rate(rate))
+        } else {
+          "decode".to_string()
         }
       }
       Self::Done(speed) => speed.summary(),

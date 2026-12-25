@@ -61,15 +61,16 @@ impl PauseDoc {
   }
 }
 
-static PAUSE_DOC: SessionDoc<PauseDoc> = match SessionDoc::define(DocDefinition {
+static PAUSE_DOC: SessionDoc<PauseDoc> = if let Ok(token) = SessionDoc::define(DocDefinition {
   kind: "eukhe.pause",
   version: 1,
   initial: PauseDoc::default,
   migrate: None,
   checkpoint_when: None,
 }) {
-  Ok(token) => token,
-  Err(_) => panic!("eukhe.pause has a valid version"),
+  token
+} else {
+  panic!("eukhe.pause has a valid version")
 };
 
 /// What the host shows of a session's pause.
@@ -147,19 +148,23 @@ impl RunPause {
     let current = match (slot.as_ref(), self.harness.get()) {
       (Some(state), _) => state.clone(),
       (None, None) => PauseState::default(),
-      (None, Some(harness)) => match harness.snapshot(&PAUSE_DOC, (), cx).await? {
-        None => PauseState::default(),
-        Some(value) => from_json::<PauseDoc>(&JsonValue::Object(value))?.state(),
-      },
+      (None, Some(harness)) => {
+        if let Some(value) = harness.snapshot(&PAUSE_DOC, (), cx).await? {
+          from_json::<PauseDoc>(&JsonValue::Object(value))?.state()
+        } else {
+          PauseState::default()
+        }
+      }
     };
     let (next, verdict) =
       pause_step(&current, event).map_err(|error| SessionError::error(format!("{error:#}")))?;
     let doc = PauseDoc::of(&next);
     if doc != PauseDoc::of(&current) {
-      let root = self
-        .harness
-        .root()
-        .ok_or_else(|| SessionError::error("Harness is closed"))?;
+      let Some(root) = self.harness.root() else {
+        return Err(::core::convert::Into::into(SessionError::error(
+          "Harness is closed",
+        )));
+      };
       root
         .commit(
           move |tx| async move {

@@ -167,10 +167,10 @@ impl CreateParams {
           .map(str::to_string),
         pattern: pattern.to_string(),
       });
-    let session_dir = match payload.get("sessionDir").and_then(Value::as_str) {
-      Some(dir) => expand(dir)?,
-      None => paths::sessions_dir(agent_dir)
-        .map_err(|source| CreatePayloadError::SessionsDir { source })?,
+    let session_dir = if let Some(dir) = payload.get("sessionDir").and_then(Value::as_str) {
+      expand(dir)?
+    } else {
+      paths::sessions_dir(agent_dir).map_err(|source| CreatePayloadError::SessionsDir { source })?
     };
     let (rlm_depth, rlm_max_depth) = create_payload_rlm_depth(payload)?;
     // The supervisor resolved and checked the cwd; a gone cwd (deleted
@@ -277,17 +277,16 @@ impl CreateParams {
     };
     let lineage = if crate::session_store::is_durable_storage(dir) {
       crate::session_store::read_durable_lineage(dir, cx).await
+    } else if let Some(legacy) = legacy_import_source(&session_id, &storage) {
+      legacy_lineage(&legacy)
+        .await
+        .map(|(parent_session_path, rlm_depth)| meta::Lineage {
+          parent_session_path,
+          rlm_depth,
+          worker: false,
+        })
     } else {
-      match legacy_import_source(&session_id, &storage) {
-        Some(legacy) => legacy_lineage(&legacy)
-          .await
-          .map(|(parent_session_path, rlm_depth)| meta::Lineage {
-            parent_session_path,
-            rlm_depth,
-            worker: false,
-          }),
-        None => None,
-      }
+      None
     };
     if let Some(lineage) = lineage {
       self.parent_session_path = Some(lineage.parent_session_path);
@@ -369,9 +368,12 @@ async fn adopt_legacy_session_name(
   let name = eukhe_core::session::parse_session_entries(&content)
     .into_iter()
     .rev()
-    .find_map(|entry| match entry {
-      eukhe_types::session::FileEntry::SessionInfo { payload, .. } => Some(payload.name),
-      _ => None,
+    .find_map(|entry| {
+      if let eukhe_types::session::FileEntry::SessionInfo { payload, .. } = entry {
+        Some(payload.name)
+      } else {
+        None
+      }
     })
     .flatten()
     .map(|name| name.trim().to_string())
@@ -481,10 +483,11 @@ impl Worker {
   /// record. No live compaction (it settled before the wedge) leaves
   /// nothing to disclose.
   async fn abort_interrupted_compaction(&self, cx: &Context) -> anyhow::Result<()> {
-    let hosted = self
-      .session
-      .get()
-      .ok_or_else(|| anyhow::anyhow!("the created session is not installed"))?;
+    let Some(hosted) = self.session.get() else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "the created session is not installed"
+      )));
+    };
     let main = hosted.main()?;
     let aborted =
       crate::compaction::durable::abort_compactions(hosted.harness(), &main, cx).await?;
@@ -504,10 +507,11 @@ impl Worker {
     cx: &Context,
   ) -> anyhow::Result<eukhe_bend::rules::restart_turn::Reopened> {
     let interrupted = super::interrupted_run::Interrupted::parse(interrupted)?;
-    let hosted = self
-      .session
-      .get()
-      .ok_or_else(|| anyhow::anyhow!("the created session is not installed"))?;
+    let Some(hosted) = self.session.get() else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "the created session is not installed"
+      )));
+    };
     super::interrupted_run::resume(&hosted.main()?, &interrupted, cx).await
   }
 
@@ -578,13 +582,14 @@ impl Worker {
     let scripted = self
       .scripted_models()
       .map_err(|error| anyhow::anyhow!("invalid create script: {error}"))?;
-    let memory_summarizer = match &scripted {
-      None => eukhe_core::settings::SettingsManager::create(&params.cwd, &self.config.agent_dir)
-        .get_memory_chat()
-        .then_some(None),
-      Some(scripted) => scripted
+    let memory_summarizer = if let Some(scripted) = &scripted {
+      scripted
         .chat_memory_summarizer(&self.config.agent_dir, &config.session_id)
-        .map(Some),
+        .map(Some)
+    } else {
+      eukhe_core::settings::SettingsManager::create(&params.cwd, &self.config.agent_dir)
+        .get_memory_chat()
+        .then_some(None)
     };
     if let (Some(summarizer), true) = (memory_summarizer, config.role.has_chat_memory()) {
       config.memory = Some(self.chat_memory(&config.session_id, summarizer).await?);
@@ -1041,7 +1046,7 @@ async fn reconfigure_main(
   let mut change = AgentChange::default();
   if let Some(request) = model {
     let settings = hosted.deps().settings.manager();
-    let resolved = eukhe_core::durable::resolve_session_model(
+    let Some(resolved) = eukhe_core::durable::resolve_session_model(
       &hosted.deps().models,
       &settings,
       Some(request),
@@ -1052,7 +1057,12 @@ async fn reconfigure_main(
       cx,
     )
     .await?
-    .ok_or_else(|| anyhow::anyhow!("Model \"{}\" not found", request.pattern))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "Model \"{}\" not found",
+        request.pattern
+      )));
+    };
     change.model = FieldChange::Set(resolved.model);
     change.thinking_level = FieldChange::Set(thinking.unwrap_or(resolved.thinking));
   } else if let Some(thinking) = thinking {
@@ -1151,187 +1161,5 @@ fn field<T: serde::de::DeserializeOwned>(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use eukhe_core::resources::SystemPromptInput;
-
-  /// A string is prompt text and `{"file": ...}` is a file, in the
-  /// order given; any other shape is an error, not a dropped input.
-  #[test]
-  fn create_payload_prompt_inputs_are_typed() {
-    let agent_dir = tempfile::tempdir().expect("tempdir");
-    // The worker refuses a cwd that does not exist.
-    let cwd = tempfile::tempdir().expect("cwd");
-    let payload = json!({
-        "cwd": cwd.path(),
-        "systemPrompt": { "file": "/work/SYSTEM.md" },
-        "appendSystemPrompt": ["One.", { "file": "/notes/extra.md" }],
-    });
-    let params = CreateParams::parse(&payload, agent_dir.path()).expect("parse");
-    assert_eq!(
-      (
-        params.prompt.custom_system_prompt,
-        params.prompt.append_system_prompt
-      ),
-      (
-        Some(SystemPromptInput::File {
-          file: PathBuf::from("/work/SYSTEM.md"),
-        }),
-        vec![
-          SystemPromptInput::Text("One.".to_string()),
-          SystemPromptInput::File {
-            file: PathBuf::from("/notes/extra.md"),
-          },
-        ],
-      )
-    );
-    let bad = json!({ "cwd": cwd.path(), "systemPrompt": 5 });
-    let Err(error) = CreateParams::parse(&bad, agent_dir.path()) else {
-      panic!("a number is not a system prompt input");
-    };
-    let error = error.to_string();
-    assert!(error.starts_with("Invalid systemPrompt: "), "{error}");
-  }
-
-  /// An in-process worker over `dir` whose sessions run a faux script
-  /// with the chat memory.
-  fn chat_worker(dir: &Path) -> Arc<Worker> {
-    std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
-    Arc::new(Worker::new(
-      super::super::WorkerConfig {
-        socket_path: dir.join("worker.sock"),
-        supervisor_socket_path: PathBuf::new(),
-        token: "token".to_string(),
-        worker_instance_id: String::new(),
-        active_session_id: "worker-child".to_string(),
-        agent_dir: dir.join("agent"),
-        recovery_journal_path: dir.join("recovery.jsonl"),
-        script: Some(json!({ "modelId": "faux-1", "chatMemory": true, "responses": ["ack"] })),
-      },
-      None,
-    ))
-  }
-
-  /// Whether the session `worker` hosts is main's worker: it has the chat
-  /// view (a memory tree) and the worker doctrine.
-  async fn is_main_worker(worker: &Worker) -> (bool, bool) {
-    let tree = worker.dispatch("get_memory_tree", &json!({})).await;
-    let prompt = worker.dispatch("get_system_prompt", &json!({})).await;
-    assert!(tree.success && prompt.success, "{tree:?} {prompt:?}");
-    (
-      !tree.data.expect("tree")["tree"].is_null(),
-      prompt.data.expect("prompt")["systemPrompt"]
-        .as_str()
-        .expect("systemPrompt")
-        .contains("You are the worker:"),
-    )
-  }
-
-  /// A stopped worker woken by a message reopens from its storage alone
-  /// (the wake's create names no lineage): it is still main's worker.
-  #[tokio::test]
-  async fn a_stopped_worker_woken_again_keeps_its_worker_flag() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let sessions = dir.path().join("sessions");
-    let session_id = "0192a000-0000-7000-8000-00000000c0de";
-    let spawned = chat_worker(dir.path());
-    let created = spawned
-      .dispatch(
-        "create",
-        &json!({
-            "cwd": dir.path(),
-            "sessionDir": sessions,
-            "sessionId": session_id,
-            "rlmDepth": 1,
-            "rlmMaxDepth": 3,
-            "parentSessionPath": dir.path().join("main-session"),
-            "runtimeMetadata": {
-                "kind": "subagent",
-                "rlmChildId": "sub-0000c0de",
-                "parentActiveSessionId": "main-live",
-                "rlmDepth": 1,
-                "worker": true,
-            },
-        }),
-      )
-      .await;
-    assert!(created.success, "create failed: {created:?}");
-    let spawned_flag = is_main_worker(&spawned).await;
-    let stopped = spawned.dispatch("kill", &json!({})).await;
-    assert!(stopped.success, "kill failed: {stopped:?}");
-
-    // The wake's create: the stored session and its depth, nothing else.
-    let woken = chat_worker(dir.path());
-    let reopened = woken
-      .dispatch(
-        "create",
-        &json!({
-            "sessionPath": sessions.join(session_id),
-            "cwd": dir.path(),
-            "rlmDepth": 1,
-        }),
-      )
-      .await;
-    assert!(reopened.success, "wake create failed: {reopened:?}");
-    assert_eq!(
-      (spawned_flag, is_main_worker(&woken).await),
-      ((true, true), (true, true))
-    );
-  }
-
-  /// A tree node's spawn metadata reaches its role and its summary: the
-  /// role, scope and path, and the status of a node that has not run.
-  #[tokio::test]
-  async fn a_tree_node_create_carries_its_place_to_the_summary() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let worker = chat_worker(dir.path());
-    let place = TreePlace {
-      role: eukhe_types::daemon::agent_tree::TreeRole::Left,
-      scope: vec!["crates/eukhe-tui".to_string()],
-      path: "L".to_string(),
-      deadline: None,
-    };
-    let mut metadata = json!({
-        "kind": "subagent",
-        "rlmChildId": "sub-0000c0de",
-        "parentActiveSessionId": "main-live",
-    });
-    for (key, value) in serde_json::to_value(&place)
-      .expect("place")
-      .as_object()
-      .expect("object")
-    {
-      metadata[key] = value.clone();
-    }
-    let payload = json!({
-        "cwd": dir.path(),
-        "sessionDir": dir.path().join("sessions"),
-        "rlmDepth": 1,
-        "parentSessionPath": dir.path().join("main-session"),
-        "runtimeMetadata": metadata,
-    });
-    let params = CreateParams::parse(&payload, &dir.path().join("agent")).expect("parse");
-    assert_eq!(params.tree, Some(place.clone()));
-    let created = worker.dispatch("create", &payload).await;
-    assert!(created.success, "create failed: {created:?}");
-    let summary = {
-      let core = lock_core(&worker.core);
-      worker.summary_snapshot_locked(&core)
-    }
-    .finish();
-    assert_eq!(
-      (
-        summary.tree_role,
-        summary.tree_scope,
-        summary.tree_path,
-        summary.tree_status
-      ),
-      (
-        Some(place.role),
-        Some(place.scope),
-        Some(place.path),
-        Some(eukhe_types::daemon::agent_tree::TreeStatus::Finished)
-      )
-    );
-  }
-}
+#[path = "create_tests.rs"]
+mod tests;

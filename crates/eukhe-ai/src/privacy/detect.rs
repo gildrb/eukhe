@@ -90,12 +90,19 @@ fn could_start_ip(bytes: &[u8], at: usize) -> bool {
       .get(at + from..bytes.len().min(at + to + 1))
       .is_some_and(|run| run.contains(&want))
   };
-  match bytes.get(at) {
-    Some(b':') => bytes.get(at + 1) == Some(&b':'),
-    Some(b) if b.is_ascii_digit() => at_most(1, 4, b':') || at_most(1, 3, b'.'),
-    Some(b) if b.is_ascii_hexdigit() => at_most(1, 4, b':'),
-    Some(_) | None => false,
+  let Some(&first) = bytes.get(at) else {
+    return false;
+  };
+  if first == b':' {
+    return bytes.get(at + 1) == Some(&b':');
   }
+  if first.is_ascii_digit() {
+    return at_most(1, 4, b':') || at_most(1, 3, b'.');
+  }
+  if first.is_ascii_hexdigit() {
+    return at_most(1, 4, b':');
+  }
+  false
 }
 
 /// The candidate at `at`: the line before it (at most [`BEFORE_BYTES`]),
@@ -229,7 +236,7 @@ fn private_key(text: &str, at: usize) -> Option<Found> {
 }
 
 /// What a vendor token's body must hold besides its charset.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Mix {
   /// Any body (a fixed-length hex body is random enough).
   Any,
@@ -436,21 +443,23 @@ fn mixed(body: &[u8], mix: Mix) -> bool {
   let digit = body.iter().any(u8::is_ascii_digit);
   let upper = body.iter().any(u8::is_ascii_uppercase);
   let lower = body.iter().any(u8::is_ascii_lowercase);
-  match mix {
-    Mix::Any => true,
-    Mix::Digit => digit,
-    Mix::DigitAndLetter => digit && (upper || lower),
-    Mix::DigitUpperAndLower => digit && upper && lower,
+  if mix == Mix::Any {
+    return true;
   }
+  if mix == Mix::Digit {
+    return digit;
+  }
+  if mix == Mix::DigitAndLetter {
+    return digit && (upper || lower);
+  }
+  digit && upper && lower
 }
 
 /// A token with a known vendor prefix: the whole token.
 fn vendor_key(text: &str, at: usize) -> Option<Found> {
   let rest = text.get(at..)?;
   VENDOR_KEYS.iter().find_map(|key| {
-    if !rest.starts_with(key.prefix) {
-      return None;
-    }
+    rest.strip_prefix(key.prefix)?;
     let body = at + key.prefix.len();
     let end = run_at_most(text, body, key.max + 1, key.body);
     let len = end - body;
@@ -467,9 +476,9 @@ fn vendor_key(text: &str, at: usize) -> Option<Found> {
 /// pass.
 fn bearer(text: &str, at: usize) -> Option<Found> {
   let rest = text.get(at..)?;
-  if !(rest.starts_with("Bearer ") || rest.starts_with("bearer ")) {
-    return None;
-  }
+  rest
+    .strip_prefix("Bearer ")
+    .or_else(|| rest.strip_prefix("bearer "))?;
   let body = at + "Bearer ".len();
   let token_end = run_at_most(text, body, 4097, |b| {
     b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'~' | b'+' | b'/' | b'-')
@@ -656,7 +665,7 @@ fn card(text: &str, at: usize) -> Option<Found> {
   // Every card shape opens with four digits or with the whole number; a
   // position that is no digit opens none (its run is empty).
   let first = run(text, at, |b| b.is_ascii_digit()) - at;
-  if !(first == 4 || (13..=19).contains(&first)) {
+  if !matches!(first, 4 | 13..=19) {
     return None;
   }
   // The digit groups (at most five) and where each ends.
@@ -696,11 +705,14 @@ fn card(text: &str, at: usize) -> Option<Found> {
     }
     let digits = &digits[..len];
     let end = groups[taken - 1].1;
-    let shaped = match &sizes[..taken] {
-      [whole] => (13..=19).contains(whole),
-      [4, 6, 4 | 5] => true,
-      [init @ .., last] => init.iter().all(|size| *size == 4) && (1..=4).contains(last),
-      [] => false,
+    let sizes_slice = &sizes[..taken];
+    let last = sizes_slice[taken - 1];
+    let shaped = if taken == 1 {
+      (13..=19).contains(&sizes_slice[0])
+    } else if matches!(sizes_slice, [4, 6, 4 | 5]) {
+      true
+    } else {
+      sizes_slice[..taken - 1].iter().all(|size| *size == 4) && (1..=4).contains(&last)
     };
     let after_ok = !number_goes_on(text, end);
     (shaped
@@ -844,7 +856,7 @@ fn email(text: &str, at: usize) -> Option<Found> {
   let mut start = at_sign + 1;
   loop {
     let end = run(text, start, alnum_dash);
-    if end == start || end - start > 63 || bytes[start] == b'-' || bytes[end - 1] == b'-' {
+    if !(1..=63).contains(&(end - start)) || bytes[start] == b'-' || bytes[end - 1] == b'-' {
       return None;
     }
     labels.push((start, end));
@@ -945,10 +957,13 @@ fn ssn(text: &str, at: usize) -> Option<Found> {
 /// spaces, dashes or parentheses, 8 to 15 digits in all (E.164), where
 /// the `+` is no operator; or a North American `NXX-NXX-XXXX`.
 fn phone(text: &str, at: usize) -> Option<Found> {
-  match byte(text, at)? {
-    b'+' => international_phone(text, at),
-    b'2'..=b'9' => north_american_phone(text, at),
-    _ => None,
+  let byte = byte(text, at)?;
+  if byte == b'+' {
+    international_phone(text, at)
+  } else if matches!(byte, b'2'..=b'9') {
+    north_american_phone(text, at)
+  } else {
+    None
   }
 }
 
@@ -961,20 +976,18 @@ fn international_phone(text: &str, at: usize) -> Option<Found> {
   let mut end = at + 1;
   let mut digits = 0;
   while let Some(b) = byte(text, index) {
-    match b {
-      b'0'..=b'9' => {
-        digits += 1;
-        end = index + 1;
+    if b.is_ascii_digit() {
+      digits += 1;
+      end = index + 1;
+    } else if matches!(b, b' ' | b'-' | b'(' | b')') && index > at + 1 {
+      // One separator at a time, and only between digits and
+      // parentheses.
+      let next = bytes.get(index + 1).copied();
+      if !next.is_some_and(|n| n.is_ascii_digit() || n == b'(' || (b == b')' && n == b' ')) {
+        break;
       }
-      b' ' | b'-' | b'(' | b')' if index > at + 1 => {
-        // One separator at a time, and only between digits and
-        // parentheses.
-        let next = bytes.get(index + 1).copied();
-        if !next.is_some_and(|n| n.is_ascii_digit() || n == b'(' || (b == b')' && n == b' ')) {
-          break;
-        }
-      }
-      _ => break,
+    } else {
+      break;
     }
     index += 1;
     if index - at > 24 {

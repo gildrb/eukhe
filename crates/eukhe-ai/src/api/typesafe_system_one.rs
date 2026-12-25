@@ -23,9 +23,10 @@ fn payload(model: &ClassifierModel, request: JsonObject) -> JsonValue {
 }
 
 fn output(body: JsonValue) -> Result<JsonObject, Thrown> {
-  match body {
-    JsonValue::Object(object) => Ok(object),
-    _ => Err(error("System One API returned an unexpected response")),
+  if let JsonValue::Object(object) = body {
+    Ok(object)
+  } else {
+    Err(error("System One API returned an unexpected response"))
   }
 }
 

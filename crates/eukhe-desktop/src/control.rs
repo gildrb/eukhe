@@ -90,10 +90,12 @@ impl Token {
   /// already went out: `Cancelled` before any input, an interruption after
   /// some.
   pub(crate) fn check_sent(&self, sent: Sent) -> Result<(), Error> {
-    match (self.cancelled(), sent) {
-      (false, _) => Ok(()),
-      (true, Sent::Nothing) => Err(Error::Refused(Refusal::Cancelled)),
-      (true, Sent::Some) => Err(Error::Unverified(Unverified::Interrupted(self.stopper()))),
+    if !self.cancelled() {
+      Ok(())
+    } else if matches!(&sent, Sent::Nothing) {
+      Err(Error::Refused(Refusal::Cancelled))
+    } else {
+      Err(Error::Unverified(Unverified::Interrupted(self.stopper())))
     }
   }
 
@@ -225,13 +227,15 @@ fn holder_of(file: &File) -> Holder {
   let Some((pid, name)) = text.split_once('\n') else {
     return Holder::Unnamed;
   };
-  match pid.parse() {
-    Ok(pid) if !name.is_empty() => Holder::Named {
-      name: name.to_owned(),
-      pid,
-    },
-    Ok(_) | Err(_) => Holder::Unnamed,
+  if let Ok(pid) = pid.parse() {
+    if !name.is_empty() {
+      return Holder::Named {
+        name: name.to_owned(),
+        pid,
+      };
+    }
   }
+  Holder::Unnamed
 }
 
 /// The input lease path for this user: in `$XDG_RUNTIME_DIR` on Linux, in
@@ -256,55 +260,5 @@ pub fn default_input_lock() -> Result<PathBuf, Error> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn lock_path(name: &str) -> PathBuf {
-    std::env::temp_dir().join(format!("eukhe-desktop-{name}-{}.lock", std::process::id()))
-  }
-
-  #[test]
-  fn a_second_session_finds_the_lease_taken_and_named() {
-    let path = lock_path("lease");
-    let source = CancelSource::default();
-    let first = InputLease::acquire(&path, "agent-a", &source.token());
-    assert!(first.is_ok());
-    let file = open_lock(&path).unwrap_or_else(|error| panic!("{error}"));
-    assert!(matches!(file.try_lock(), Err(TryLockError::WouldBlock)));
-    assert_eq!(
-      holder_of(&file),
-      Holder::Named {
-        name: "agent-a".to_owned(),
-        pid: std::process::id()
-      }
-    );
-    drop(first);
-    assert!(InputLease::acquire(&path, "agent-b", &source.token()).is_ok());
-    assert!(std::fs::remove_file(&path).is_ok());
-  }
-
-  #[test]
-  fn a_cancel_ends_waits_and_marks_sent_input_unverified() {
-    let source = CancelSource::default();
-    let token = source.token();
-    source.cancel();
-    assert_eq!(
-      token.wait(Duration::from_secs(60)),
-      Err(Error::Refused(Refusal::Cancelled))
-    );
-    assert_eq!(
-      token.check_sent(Sent::Some),
-      Err(Error::Unverified(Unverified::Interrupted(
-        Interruption::Cancelled
-      )))
-    );
-    source.emergency_stop().escape();
-    assert_eq!(
-      token.check_sent(Sent::Some),
-      Err(Error::Unverified(Unverified::Interrupted(
-        Interruption::Escape
-      )))
-    );
-    assert_eq!(source.token().check_sent(Sent::Nothing), Ok(()));
-  }
-}
+#[path = "control_tests.rs"]
+mod tests;

@@ -192,14 +192,17 @@ impl SessionFile {
     let Some(mut window) = eukhe_core::session::window::WindowedSessionStore::open(path)? else {
       return Self::open(path);
     };
-    let header = window
-      .entries()
-      .iter()
-      .find_map(|entry| match entry {
-        eukhe_types::session::FileEntry::Header { header } => Some(header.clone()),
-        _ => None,
-      })
-      .ok_or_else(|| anyhow!("window has no session header"))?;
+    let Some(header) = window.entries().iter().find_map(|entry| {
+      if let eukhe_types::session::FileEntry::Header { header } = entry {
+        Some(header.clone())
+      } else {
+        None
+      }
+    }) else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "window has no session header"
+      )));
+    };
     let mut file = Self::from_header(path, header);
     file.anthropic_warning_shown = window.anthropic_warning_shown();
     let raw_count = window.raw_entries().len();

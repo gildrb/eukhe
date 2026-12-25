@@ -52,10 +52,8 @@ enum TokenOperation {
 
 impl TokenOperation {
   fn as_str(self) -> &'static str {
-    match self {
-      Self::Exchange => "exchange",
-      Self::Refresh => "refresh",
-    }
+    const NAMES: [&str; 2] = ["exchange", "refresh"];
+    NAMES[self as usize]
   }
 }
 
@@ -90,11 +88,7 @@ fn read_token_response(
 ) -> Result<OAuthToken, Thrown> {
   let operation = operation.as_str();
   if !response.ok() {
-    let text = if response.body.is_empty() {
-      &response.status_text
-    } else {
-      &response.body
-    };
+    let text = super::http::response_error_text(response);
     return Err(js_error(format!(
       "OpenAI Codex token {operation} failed ({}): {text}",
       response.status
@@ -102,20 +96,20 @@ fn read_token_response(
   }
 
   let json = response.json()?;
-  match (
+  let (Some(access), Some(refresh), Some(expires_in)) = (
     truthy_str(&json, "access_token"),
     truthy_str(&json, "refresh_token"),
     json.get("expires_in").and_then(Value::as_f64),
-  ) {
-    (Some(access), Some(refresh), Some(expires_in)) => Ok(OAuthToken {
-      access: access.to_owned(),
-      refresh: refresh.to_owned(),
-      expires: date_now() + expires_in * 1000.0,
-    }),
-    _ => Err(js_error(format!(
+  ) else {
+    return Err(js_error(format!(
       "OpenAI Codex token {operation} response missing fields: {json}"
-    ))),
-  }
+    )));
+  };
+  Ok(OAuthToken {
+    access: access.to_owned(),
+    refresh: refresh.to_owned(),
+    expires: date_now() + expires_in * 1000.0,
+  })
 }
 
 async fn exchange_authorization_code(
@@ -182,29 +176,31 @@ async fn start_openai_codex_device_auth(signal: &AbortSignal) -> Result<DeviceAu
   }
 
   let json = response.json()?;
-  let interval_seconds = match json.get("interval") {
-    Some(Value::String(interval)) => Some(js_number_from_string(interval)),
-    Some(Value::Number(interval)) => interval.as_f64(),
-    _ => None,
-  };
-  match (
+  let interval_seconds = json.get("interval").and_then(|interval| {
+    interval
+      .as_str()
+      .map(js_number_from_string)
+      .or_else(|| interval.as_f64())
+  });
+  let (Some(device_auth_id), Some(user_code), Some(interval_seconds)) = (
     truthy_str(&json, "device_auth_id"),
     truthy_str(&json, "user_code"),
     interval_seconds,
-  ) {
-    (Some(device_auth_id), Some(user_code), Some(interval_seconds))
-      if interval_seconds.is_finite() && interval_seconds >= 0.0 =>
-    {
-      Ok(DeviceAuthInfo {
-        device_auth_id: device_auth_id.to_owned(),
-        user_code: user_code.to_owned(),
-        interval_seconds,
-      })
-    }
-    _ => Err(js_error(format!(
+  ) else {
+    return Err(js_error(format!(
       "Invalid OpenAI Codex device code response: {json}"
-    ))),
+    )));
+  };
+  if !(interval_seconds.is_finite() && interval_seconds >= 0.0) {
+    return Err(js_error(format!(
+      "Invalid OpenAI Codex device code response: {json}"
+    )));
   }
+  Ok(DeviceAuthInfo {
+    device_auth_id: device_auth_id.to_owned(),
+    user_code: user_code.to_owned(),
+    interval_seconds,
+  })
 }
 
 async fn poll_device_token_once(
@@ -228,19 +224,20 @@ async fn poll_device_token_once(
   if response.ok() {
     let json = response.json()?;
     return Ok(
-      match (
+      if let (Some(authorization_code), Some(code_verifier)) = (
         truthy_str(&json, "authorization_code"),
         truthy_str(&json, "code_verifier"),
       ) {
-        (Some(authorization_code), Some(code_verifier)) => OAuthDeviceCodePollResult::Complete {
+        OAuthDeviceCodePollResult::Complete {
           value: DeviceTokenSuccess {
             authorization_code: authorization_code.to_owned(),
             code_verifier: code_verifier.to_owned(),
           },
-        },
-        _ => OAuthDeviceCodePollResult::Failed {
+        }
+      } else {
+        OAuthDeviceCodePollResult::Failed {
           message: format!("Invalid OpenAI Codex device auth token response: {json}"),
-        },
+        }
       },
     );
   }
@@ -252,27 +249,29 @@ async fn poll_device_token_once(
   let response_body = &response.body;
   let error_code = serde_json::from_str::<Value>(response_body)
     .ok()
-    .and_then(|json| match json.get("error") {
-      Some(Value::String(code)) => Some(code.clone()),
-      Some(Value::Object(error)) => error.get("code").and_then(Value::as_str).map(str::to_owned),
-      _ => None,
+    .and_then(|json| {
+      let error = json.get("error")?;
+      error
+        .as_str()
+        .map(str::to_owned)
+        .or_else(|| error.get("code").and_then(Value::as_str).map(str::to_owned))
     });
 
-  match error_code.as_deref() {
-    Some("deviceauth_authorization_pending") => Ok(OAuthDeviceCodePollResult::Pending),
-    Some("slow_down") => Ok(OAuthDeviceCodePollResult::SlowDown {
-      interval_seconds: None,
-    }),
-    _ => {
-      let suffix = colon_suffix(response_body);
-      Ok(OAuthDeviceCodePollResult::Failed {
-        message: format!(
-          "OpenAI Codex device auth failed with status {}{suffix}",
-          response.status
-        ),
-      })
-    }
+  if error_code.as_deref() == Some("deviceauth_authorization_pending") {
+    return Ok(OAuthDeviceCodePollResult::Pending);
   }
+  if error_code.as_deref() == Some("slow_down") {
+    return Ok(OAuthDeviceCodePollResult::SlowDown {
+      interval_seconds: None,
+    });
+  }
+  let suffix = colon_suffix(response_body);
+  Ok(OAuthDeviceCodePollResult::Failed {
+    message: format!(
+      "OpenAI Codex device auth failed with status {}{suffix}",
+      response.status
+    ),
+  })
 }
 
 async fn poll_openai_codex_device_auth(
@@ -330,8 +329,11 @@ fn get_account_id(access_token: &str) -> Option<String> {
 }
 
 fn credentials_from_token(token: OAuthToken) -> Result<OAuthCredential, Thrown> {
-  let account_id = get_account_id(&token.access)
-    .ok_or_else(|| js_error("Failed to extract accountId from token"))?;
+  let Some(account_id) = get_account_id(&token.access) else {
+    return Err(::core::convert::Into::into(js_error(
+      "Failed to extract accountId from token",
+    )));
+  };
   let mut credential = OAuthCredential::new(token.refresh, token.access, token.expires);
   credential
     .extra
@@ -429,9 +431,9 @@ async fn login_openai_codex(
     .await
   }
   .await;
-  if let Some(callback) = &callback {
-    callback.close();
-  }
+  callback
+    .as_ref()
+    .map(super::callback_server::OAuthCallbackServer::close);
   result
 }
 

@@ -38,8 +38,11 @@ pub(crate) async fn relay_up(
       .unwrap_or_else(|| active_session_id.to_owned());
     (core.parent(), agent)
   };
-  let parent =
-    parent.ok_or_else(|| SessionError::error("a root session has no parent to relay to"))?;
+  let Some(parent) = parent else {
+    return Err(::core::convert::Into::into(SessionError::error(
+      "a root session has no parent to relay to",
+    )));
+  };
   let command = DaemonCommand::RelayRanEffect {
     id: None,
     active_session_id: parent,
@@ -111,10 +114,14 @@ impl Worker {
   #[tracing::instrument(skip(self, payload))]
   pub(crate) async fn handle_relay_ran_effect(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let draft = payload
+    let Some(draft) = payload
       .get("effect")
       .and_then(|effect| RanEffectDraft::deserialize(effect).ok())
-      .ok_or_else(|| anyhow::Error::msg("Invalid irreversible effect relay"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "Invalid irreversible effect relay",
+      )));
+    };
     let child = lock_core(&self.core).parent().is_some();
     let effect = if child {
       relay_up(
@@ -143,27 +150,37 @@ impl Worker {
   #[tracing::instrument(skip(self, payload))]
   pub(crate) async fn handle_resolve_unknown_effect(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let effect_id = payload
+    let Some(effect_id) = payload
       .get("effectId")
       .and_then(Value::as_str)
       .filter(|id| !id.is_empty())
-      .ok_or_else(|| anyhow::Error::msg("resolve_unknown_effect requires an effectId"))?;
-    let resolution = payload
+    else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "resolve_unknown_effect requires an effectId",
+      )));
+    };
+    let Some(resolution) = payload
       .get("resolution")
       .and_then(|resolution| EffectResolution::deserialize(resolution).ok())
-      .ok_or_else(|| {
+    else {
+      return Err(::core::convert::Into::into({
         anyhow::Error::msg("resolve_unknown_effect requires resolution \"ran\" or \"notRun\"")
-      })?;
+      }));
+    };
     let id = effect_id.to_owned();
     let conversation_id = hosted.main()?.id();
-    let effect = hosted
+    let Some(effect) = hosted
       .harness()
       .commit(
         move |tx| async move { resolve_unknown(&tx, conversation_id, &id, resolution).await },
         &BACKGROUND_CONTEXT,
       )
       .await?
-      .ok_or_else(|| anyhow::anyhow!("No open unknown effect: {effect_id}"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "No open unknown effect: {effect_id}"
+      )));
+    };
     Ok(Some(
       serde_json::to_value(ResolvedEffectReply { effect }).unwrap_or(Value::Null),
     ))

@@ -236,11 +236,13 @@ enum Standing<'a> {
 }
 
 fn standing(state: &State) -> Standing<'_> {
-  match (&state.parent, &state.returned) {
-    (Some(parent), _) => Standing::Carved(parent),
-    (None, Some(_)) => Standing::Returned,
-    (None, None) => Standing::Root,
+  if let Some(parent) = &state.parent {
+    return Standing::Carved(parent);
   }
+  if state.returned.is_some() {
+    return Standing::Returned;
+  }
+  Standing::Root
 }
 
 /// The owner of the account a session draws from, and the account's file.
@@ -283,14 +285,17 @@ fn carve_op(
   }) {
     return Err(LedgerError::NeedsAllotment(dimension));
   }
-  let member = state
-    .members
-    .get(agent)
-    .ok_or_else(|| LedgerError::NotMember(agent.to_owned()))?;
-  let time = match (limits.time_ms, state.limits.time_ms) {
-    (Some(ms), _) => Some(ms),
-    (None, Some(_)) => Some(time_left(state, agent, member.keep.time_ms, now)),
-    (None, None) => None,
+  let Some(member) = state.members.get(agent) else {
+    return Err(::core::convert::Into::into(LedgerError::NotMember(
+      agent.to_owned(),
+    )));
+  };
+  let time = if let Some(ms) = limits.time_ms {
+    Some(ms)
+  } else if state.limits.time_ms.is_some() {
+    Some(time_left(state, agent, member.keep.time_ms, now))
+  } else {
+    None
   };
   let limits = limits.with(BudgetDimension::Time, time);
   Ok((
@@ -531,10 +536,11 @@ impl Ledger {
   /// its own, [`LedgerError::NotMember`] when the parent draws from no
   /// account any more, and the file's or the core's failures.
   pub fn join(&self, parent_session_id: &str) -> Result<BudgetReport, LedgerError> {
-    let owner = self
-      .sibling(parent_session_id)
-      .owner()?
-      .ok_or_else(|| LedgerError::NoBudget(parent_session_id.to_owned()))?;
+    let Some(owner) = self.sibling(parent_session_id).owner()? else {
+      return Err(::core::convert::Into::into(LedgerError::NoBudget(
+        parent_session_id.to_owned(),
+      )));
+    };
     if owner.session_id == self.session_id {
       return Err(LedgerError::AlreadyOpen(self.session_id.clone()));
     }
@@ -554,9 +560,13 @@ impl Ledger {
         source,
       })?;
     }
-    let locked = Locked::open(&owner.path, OpenMode::Existing)?
-      .filter(|locked| locked.state().is_some())
-      .ok_or_else(|| LedgerError::NoBudget(parent_session_id.to_owned()))?;
+    let Some(locked) =
+      Locked::open(&owner.path, OpenMode::Existing)?.filter(|locked| locked.state().is_some())
+    else {
+      return Err(::core::convert::Into::into(LedgerError::NoBudget(
+        parent_session_id.to_owned(),
+      )));
+    };
     // An existing member needs no Join. Otherwise step_join checks
     // the parent before the record or link can be written.
     let op = (!locked.current.members.contains_key(&self.session_id)).then(|| Op::Join {

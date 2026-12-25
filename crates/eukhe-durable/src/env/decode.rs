@@ -245,9 +245,10 @@ impl StreamDecoder {
     self.started = true;
     // U+FEFF encodes only as EF BB BF, so a leading U+FEFF is exactly a
     // byte-order mark at the stream's start.
-    match text.strip_prefix('\u{feff}') {
-      Some(rest) => rest.to_owned(),
-      None => text,
+    if let Some(rest) = text.strip_prefix('\u{feff}') {
+      rest.to_owned()
+    } else {
+      text
     }
   }
 }

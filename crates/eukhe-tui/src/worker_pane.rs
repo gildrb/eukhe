@@ -363,9 +363,10 @@ impl WorkerPane {
 
   /// The pane's loader at `phase`: an up loader keeps its clock.
   fn loader(&mut self, phase: TurnPhase) {
-    match &mut self.view.working {
-      Some(working) => working.phase = phase,
-      None => self.view.start_loader(
+    if let Some(working) = &mut self.view.working {
+      working.phase = phase;
+    } else {
+      self.view.start_loader(
         WorkingState {
           phase,
           message: None,
@@ -374,7 +375,7 @@ impl WorkerPane {
           elapsed_secs: 0,
         },
         std::time::Instant::now(),
-      ),
+      );
     }
   }
 

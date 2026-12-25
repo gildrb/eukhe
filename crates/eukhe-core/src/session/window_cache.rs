@@ -129,9 +129,10 @@ pub fn flush(path: &Path) -> io::Result<()> {
     .lock()
     .ok()
     .and_then(|snapshots| snapshots.get(path).cloned());
-  match snapshot {
-    Some(snapshot) => save(path, &snapshot),
-    None => Ok(()),
+  if let Some(snapshot) = snapshot {
+    save(path, &snapshot)
+  } else {
+    Ok(())
   }
 }
 /// Whether the caller holds the session's exclusive runtime lease: only a lease holder may

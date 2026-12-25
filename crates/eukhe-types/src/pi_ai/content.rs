@@ -140,10 +140,10 @@ impl From<UserContentBlockWire> for UserContentBlock {
 
 impl ContentBlockText for UserContentBlock {
   fn text_block(&self) -> Option<&str> {
-    match self {
-      Self::Text(block) => Some(&block.text),
-      Self::Image(_) => None,
-    }
+    let Self::Text(block) = self else {
+      return None;
+    };
+    Some(&block.text)
   }
 
   fn block_type(&self) -> &'static str {
@@ -199,10 +199,10 @@ impl AssistantContentBlock {
 
 impl ContentBlockText for AssistantContentBlock {
   fn text_block(&self) -> Option<&str> {
-    match self {
-      Self::Text(block) => Some(&block.text),
-      Self::Thinking(_) | Self::ToolCall(_) => None,
-    }
+    let Self::Text(block) = self else {
+      return None;
+    };
+    Some(&block.text)
   }
 
   fn block_type(&self) -> &'static str {

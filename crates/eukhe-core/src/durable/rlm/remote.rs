@@ -75,9 +75,11 @@ fn remote_tool(deps: Weak<HostDeps>, announcement: Announcement) -> ToolRegistra
       async move {
         let details = json!({ "version": REMOTE_VERSION, "name": called });
         let response: anyhow::Result<Value> = async {
-          let deps = deps
-            .upgrade()
-            .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+          let Some(deps) = deps.upgrade() else {
+            return Err(::core::convert::Into::into(anyhow::anyhow!(
+              "the session is closed"
+            )));
+          };
           let budget_ms = u64::try_from(deps.blocking_budget().as_millis()).unwrap_or(u64::MAX);
           let manager = kernel_manager(&deps, &*api, &cx).await?;
           Ok(

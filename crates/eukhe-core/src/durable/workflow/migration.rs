@@ -32,10 +32,7 @@ pub(super) enum StoreBoundary {
 }
 
 pub(super) fn completion_source(code: &str, boundary: StoreBoundary) -> String {
-  let committed = match boundary {
-    StoreBoundary::Pending => "false",
-    StoreBoundary::Committed => "true",
-  };
+  let committed = ["false", "true"][boundary as usize];
   format!("const __wfLegacyStoreCommitted = {committed};\n{code}")
 }
 
@@ -61,9 +58,11 @@ pub(super) fn prepare(code: &str) -> SessionResult<Source<'_>> {
       "unsupported workflow source version; completed results remain available for resume",
     ));
   }
-  let (prelude, body) = code
-    .split_once(BODY)
-    .ok_or_else(|| SessionError::error("workflow v3 source is missing its script boundary"))?;
+  let Some((prelude, body)) = code.split_once(BODY) else {
+    return Err(::core::convert::Into::into(SessionError::error(
+      "workflow v3 source is missing its script boundary",
+    )));
+  };
   let mut prelude = replace_once(prelude, SETTLED, "")?;
   for (from, to) in [
     (
@@ -131,13 +130,17 @@ pub(super) fn options(
           let slots = Arc::clone(&slots);
           async move {
             let mut args = to_serde(args.as_ref())?;
-            let writing = args.get("writing").and_then(Value::as_u64).ok_or_else(|| {
-              SessionError::type_error("workflow v3 wf.batch: writing must be a whole number")
-            })?;
+            let Some(writing) = args.get("writing").and_then(Value::as_u64) else {
+              return Err(::core::convert::Into::into({
+                SessionError::type_error("workflow v3 wf.batch: writing must be a whole number")
+              }));
+            };
             let active = u64::from(concurrency.max(1)) - slots.available_permits() as u64;
-            let object = args.as_object_mut().ok_or_else(|| {
-              SessionError::type_error("workflow v3 wf.batch: expected an object")
-            })?;
+            let Some(object) = args.as_object_mut() else {
+              return Err(::core::convert::Into::into({
+                SessionError::type_error("workflow v3 wf.batch: expected an object")
+              }));
+            };
             object.remove("writing");
             object.insert("active".to_owned(), json!(writing.max(active)));
             object.insert("slots".to_owned(), json!(concurrency.max(1)));

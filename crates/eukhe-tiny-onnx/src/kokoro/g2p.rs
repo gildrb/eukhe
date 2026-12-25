@@ -22,6 +22,7 @@ const QUOTES: &str = "\"“”()";
 const SENTENCE_ENDS: &str = ".!?…";
 const PRIMARY_STRESS: char = 'ˈ';
 const SECONDARY_STRESS: char = 'ˌ';
+const SPOKEN: [(char, &str); 4] = [('%', "percent"), ('&', "and"), ('+', "plus"), ('@', "at")];
 
 /// The misaki lexicons (`us_gold.json`, `us_silver.json`): word →
 /// phonemes.
@@ -55,10 +56,7 @@ enum Token {
 impl Token {
   /// Whether the token is spoken (not punctuation).
   fn sounds(&self) -> bool {
-    match self {
-      Token::Word(_) | Token::Number(_) => true,
-      Token::Punctuation(_) => false,
-    }
+    !matches!(self, Token::Punctuation(_))
   }
 }
 
@@ -120,24 +118,32 @@ impl Lexicon {
 
   /// The phonemes of one word; empty when it has none.
   fn word(&self, word: &str, next_vowel: Option<bool>) -> String {
-    let special = match word {
-      "the" | "The" | "THE" => Some(if next_vowel == Some(true) {
+    const FIXED: [(&str, &str); 6] = [
+      ("a", "ɐ"),
+      ("A", "ɐ"),
+      ("an", "ɐn"),
+      ("An", "ɐn"),
+      ("AN", "ɐn"),
+      ("I", "ˌI"),
+    ];
+    if let Some((_, phonemes)) = FIXED.iter().find(|(written, _)| *written == word) {
+      return (*phonemes).to_owned();
+    }
+    if matches!(word, "the" | "The" | "THE") {
+      return if next_vowel == Some(true) {
         "ði"
       } else {
         "ðə"
-      }),
-      "a" | "A" => Some("ɐ"),
-      "an" | "An" | "AN" => Some("ɐn"),
-      "I" => Some("ˌI"),
-      "to" | "To" | "TO" => match next_vowel {
-        Some(true) => Some("tʊ"),
-        Some(false) => Some("tə"),
-        None => None,
-      },
-      _ => None,
-    };
-    if let Some(phonemes) = special {
-      return phonemes.to_owned();
+      }
+      .to_owned();
+    }
+    if matches!(word, "to" | "To" | "TO") && next_vowel.is_some() {
+      return if next_vowel == Some(true) {
+        "tʊ"
+      } else {
+        "tə"
+      }
+      .to_owned();
     }
     if let Some(phonemes) = self.lookup(word) {
       return phonemes.to_owned();
@@ -266,13 +272,14 @@ impl Lexicon {
       .map(String::as_str)
       .collect();
     let secondary = letters.replace(PRIMARY_STRESS, &SECONDARY_STRESS.to_string());
-    match secondary.rfind(SECONDARY_STRESS) {
-      Some(at) => format!(
+    if let Some(at) = secondary.rfind(SECONDARY_STRESS) {
+      format!(
         "{}{PRIMARY_STRESS}{}",
         &secondary[..at],
         &secondary[at + SECONDARY_STRESS.len_utf8()..]
-      ),
-      None => secondary,
+      )
+    } else {
+      secondary
     }
   }
 }
@@ -299,19 +306,29 @@ fn starts_with_vowel(phonemes: &str) -> Option<bool> {
 /// normalized like kokoro-js `normalize_text`: curly quotes and CJK
 /// punctuation folded, honorifics expanded, `%`/`&`/`+`/`@`/`$` read out.
 fn pieces(text: &str) -> Vec<Piece> {
+  const FOLD: [(char, char); 14] = [
+    ('‘', '\''),
+    ('’', '\''),
+    ('«', '"'),
+    ('»', '"'),
+    ('“', '"'),
+    ('”', '"'),
+    ('、', ','),
+    ('，', ','),
+    ('。', '.'),
+    ('！', '!'),
+    ('：', ':'),
+    ('；', ';'),
+    ('？', '?'),
+    ('–', '—'),
+  ];
   let chars: Vec<char> = text
     .chars()
-    .map(|character| match character {
-      '‘' | '’' => '\'',
-      '«' | '»' | '“' | '”' => '"',
-      '、' | '，' => ',',
-      '。' => '.',
-      '！' => '!',
-      '：' => ':',
-      '；' => ';',
-      '？' => '?',
-      '–' => '—',
-      other => other,
+    .map(|character| {
+      FOLD
+        .iter()
+        .find_map(|&(from, to)| (character == from).then_some(to))
+        .unwrap_or(character)
     })
     .collect();
   let mut pieces: Vec<Piece> = Vec::new();
@@ -358,13 +375,9 @@ fn pieces(text: &str) -> Vec<Piece> {
       continue;
     }
     index += 1;
-    let spoken = match character {
-      '%' => Some("percent"),
-      '&' => Some("and"),
-      '+' => Some("plus"),
-      '@' => Some("at"),
-      _ => None,
-    };
+    let spoken = SPOKEN
+      .iter()
+      .find_map(|&(mark, word)| (character == mark).then_some(word));
     if let Some(spoken) = spoken {
       push(&mut pieces, word(spoken));
     } else if character == '.' && next == Some('.') && chars.get(index + 1) == Some(&'.') {
@@ -446,12 +459,20 @@ fn expand_honorifics(pieces: Vec<Piece>) -> Vec<Piece> {
       Token::Punctuation('.'),
     ) = (expanded.last(), &piece.token)
     {
-      honorific = match word.as_str() {
-        "Dr" | "DR" => Some("Doctor"),
-        "Mr" | "MR" => Some("Mister"),
-        "Ms" | "MS" => Some("Miss"),
-        "Mrs" | "MRS" => Some("Mrs"),
-        _ => None,
+      honorific = {
+        const HONORIFICS: [(&str, &str); 8] = [
+          ("Dr", "Doctor"),
+          ("DR", "Doctor"),
+          ("Mr", "Mister"),
+          ("MR", "Mister"),
+          ("Ms", "Miss"),
+          ("MS", "Miss"),
+          ("Mrs", "Mrs"),
+          ("MRS", "Mrs"),
+        ];
+        HONORIFICS
+          .iter()
+          .find_map(|&(written, spoken)| (word.as_str() == written).then_some(spoken))
       };
     }
     if let Some(spoken) = honorific {
@@ -483,60 +504,5 @@ fn read_lexicon(path: &Path) -> Result<HashMap<String, String>, WorkerFailure> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn lexicon() -> Lexicon {
-    let entries = |pairs: &[(&str, &str)]| {
-      pairs
-        .iter()
-        .map(|(word, phonemes)| ((*word).to_owned(), (*phonemes).to_owned()))
-        .collect()
-    };
-    Lexicon {
-      gold: entries(&[
-        ("the", "ði"),
-        ("quick", "kwˈɪk"),
-        ("fox", "fˈɑks"),
-        ("jump", "ʤˈʌmp"),
-        ("over", "ˈOvəɹ"),
-        ("dog", "dˈɔɡ"),
-        ("walk", "wˈɔk"),
-        ("one", "wˈʌn"),
-        ("twenty", "twˈɛnti"),
-        ("hundred", "hˈʌndɹəd"),
-        ("percent", "pəɹsˈɛnt"),
-        ("Doctor", "dˈɑktəɹ"),
-        ("B", "bˈi"),
-        ("C", "sˈi"),
-      ]),
-      silver: entries(&[("brown", "bɹˈWn"), ("sit", "sˈɪt")]),
-    }
-  }
-
-  #[test]
-  fn sentences_follow_misaki() {
-    let lexicon = lexicon();
-    let spoken = [
-      "The quick brown fox jumps over the dog.",
-      "Walked 121 BC! The over-dog's sitting, 20% (quick)… Fox",
-      "Dr. Fox jumped... to the fox.",
-    ]
-    .map(|text| lexicon.sentences(text));
-    assert_eq!(
-      spoken,
-      [
-        vec!["ðə kwˈɪk bɹˈWn fˈɑks ʤˈʌmps ˈOvəɹ ðə dˈɔɡ.".to_owned()],
-        vec![
-          "wˈɔkt wˈʌn hˈʌndɹəd twˈɛnti wˈʌn bˌisˈi!".to_owned(),
-          "ði ˈOvəɹ dˈɔɡz sˈɪɾɪŋ, twˈɛnti pəɹsˈɛnt (kwˈɪk)…".to_owned(),
-          "fˈɑks".to_owned(),
-        ],
-        vec![
-          "dˈɑktəɹ fˈɑks ʤˈʌmpt…".to_owned(),
-          "tə ðə fˈɑks.".to_owned(),
-        ],
-      ]
-    );
-  }
-}
+#[path = "g2p_tests.rs"]
+mod tests;

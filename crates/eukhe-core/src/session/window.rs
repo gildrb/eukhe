@@ -458,9 +458,10 @@ impl WindowedSessionStore {
             || (!anthropic_warning_shown
               && meta.custom_type == Some(CustomKind::AnthropicSubscriptionWarningShown))))
       {
-        match serde_json::from_slice::<FileEntry>(&line) {
-          Ok(entry) => Some(entry),
-          Err(_) => return Ok(None),
+        if let Ok(entry) = serde_json::from_slice::<FileEntry>(&line) {
+          Some(entry)
+        } else {
+          return Ok(None);
         }
       } else {
         None

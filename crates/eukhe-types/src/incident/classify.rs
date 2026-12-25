@@ -498,13 +498,14 @@ fn provider_failure_event(entry: &IncidentLogEntry, worker_pids: &WorkerPidMap) 
     .get("kind")
     .and_then(serde_json::Value::as_str)
     .unwrap_or("unknown");
-  let status_text = match entry
+  let status_text = if let Some(status) = entry
     .fields
     .get("status")
     .and_then(serde_json::Value::as_i64)
   {
-    Some(status) => format!(" {status}"),
-    None => String::new(),
+    format!(" {status}")
+  } else {
+    String::new()
   };
   IncidentEvent {
     time_ms: entry.time_ms,

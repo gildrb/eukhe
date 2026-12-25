@@ -114,9 +114,10 @@ async fn shape(
     });
   let Some(key) = root else {
     let view = captured.view(cx).await?;
-    let call = match pinned {
-      Some(call) => call,
-      None => pin(chat, &harness, conversation, Pinned::Subagent, cx).await?,
+    let call = if let Some(call) = pinned {
+      call
+    } else {
+      pin(chat, &harness, conversation, Pinned::Subagent, cx).await?
     };
     let state_rows: Vec<&Message> = view
       .entries
@@ -213,9 +214,10 @@ pub(super) async fn live_run(
 /// A run's key: its first input (`pi.live.run.inputs[0]`), or its task for
 /// a run without input.
 pub(super) fn run_key(run: &LiveRun) -> String {
-  match run.inputs.first() {
-    Some(input) => format!("input:{input}"),
-    None => format!("task:{}", run.task_id),
+  if let Some(input) = run.inputs.first() {
+    format!("input:{input}")
+  } else {
+    format!("task:{}", run.task_id)
   }
 }
 

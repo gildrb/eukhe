@@ -66,9 +66,10 @@ pub enum JobSource {
 
 impl JobSource {
   fn parse(source: &str) -> Self {
-    match source {
-      "heartbeat" => Self::User,
-      _ => Self::Agent,
+    if let "heartbeat" = source {
+      Self::User
+    } else {
+      Self::Agent
     }
   }
 }
@@ -83,9 +84,10 @@ pub enum DeliveryMode {
 
 impl DeliveryMode {
   fn parse(mode: &str) -> Self {
-    match mode {
-      "follow_up" => Self::FollowUp,
-      _ => Self::Steer,
+    if let "follow_up" = mode {
+      Self::FollowUp
+    } else {
+      Self::Steer
     }
   }
 }

@@ -100,15 +100,19 @@ pub(crate) fn family_of(
       find_parent(rows.len(), row_at, &row_identity(&rows[index]), index)
     })
     .collect();
-  let own_parent = match own_index {
-    Some(index) => parent_of[index],
-    None => find_parent(rows.len(), row_at, identity, usize::MAX),
+  let own_parent = if let Some(index) = own_index {
+    parent_of[index]
+  } else {
+    find_parent(rows.len(), row_at, identity, usize::MAX)
   };
   // A row whose parent edge names the caller is a child even when the
   // caller's own row is missing from the roster.
-  let is_child_of_caller = |index: usize| match own_index {
-    Some(own_index) => parent_of[index] == Some(own_index),
-    None => row_points_at(&rows[index], &own),
+  let is_child_of_caller = |index: usize| {
+    if let Some(own_index) = own_index {
+      parent_of[index] == Some(own_index)
+    } else {
+      row_points_at(&rows[index], &own)
+    }
   };
   let mut members = Vec::new();
   for (index, row) in rows.iter().enumerate() {

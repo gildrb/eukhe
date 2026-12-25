@@ -154,12 +154,13 @@ async fn run_command(command: &str, args: &[&str], timeout: Duration) -> (String
           collect.await
       }
   };
-  match status {
-    Ok(status) => (
+  if let Ok(status) = status {
+    (
       super::super::decode::Utf8Decoder::new().decode_all(&bytes),
       status.code(),
-    ),
-    Err(_) => (String::new(), None),
+    )
+  } else {
+    (String::new(), None)
   }
 }
 
@@ -227,10 +228,9 @@ async fn shell_config(custom_shell_path: Option<&str>) -> Result<ShellConfig, Ex
   if path_exists("/bin/bash").await {
     return Ok(shell_config_for("/bin/bash".to_owned()));
   }
-  if let Some(bash) = find_bash_on_path().await {
-    return Ok(shell_config_for(bash));
-  }
-  Ok(shell_config_for("sh".to_owned()))
+  Ok(shell_config_for(
+    find_bash_on_path().await.unwrap_or_else(|| "sh".to_owned()),
+  ))
 }
 
 fn extend_env(env: &mut BTreeMap<OsString, OsString>, vars: &BTreeMap<String, String>) {
@@ -394,10 +394,12 @@ impl Run {
   /// One chunk of raw output: decode and deliver it, then keep it for the
   /// spill.
   async fn feed(&mut self, stream: OutputStream, chunk: &[u8]) {
-    let text = match stream {
-      OutputStream::Stdout => self.stdout_decoder.decode(chunk),
-      OutputStream::Stderr => self.stderr_decoder.decode(chunk),
+    let decoder = if stream == OutputStream::Stdout {
+      &mut self.stdout_decoder
+    } else {
+      &mut self.stderr_decoder
     };
+    let text = decoder.decode(chunk);
     self.emit(&text, stream);
     let result = match &mut self.spill {
       Spill::Disabled | Spill::Failed(_) => return,
@@ -440,13 +442,12 @@ async fn read_pipe<'a, R: AsyncRead + Unpin>(
   pipe: &mut Option<R>,
   buffer: &'a mut [u8],
 ) -> Option<&'a [u8]> {
-  match pipe.as_mut()?.read(buffer).await {
-    Ok(0) | Err(_) => {
-      *pipe = None;
-      None
-    }
-    Ok(read) => Some(&buffer[..read]),
+  let read = pipe.as_mut()?.read(buffer).await.unwrap_or(0);
+  if read == 0 {
+    *pipe = None;
+    return None;
   }
+  Some(&buffer[..read])
 }
 
 /// Removes the command from the active set and stops its timeout and abort
@@ -488,12 +489,11 @@ async fn resolve_command(
     ExecCommand::Shell(command) => {
       let config = shell_config(env.shell_path.as_deref()).await?;
       let mut args = config.args;
-      match config.transport {
-        CommandTransport::Stdin => Ok((config.shell, args, Some(command.clone()))),
-        CommandTransport::Argv => {
-          args.push(command.clone());
-          Ok((config.shell, args, None))
-        }
+      if config.transport == CommandTransport::Argv {
+        args.push(command.clone());
+        Ok((config.shell, args, None))
+      } else {
+        Ok((config.shell, args, Some(command.clone())))
       }
     }
     ExecCommand::Argv(argv) => {
@@ -537,12 +537,14 @@ fn spawn_command(
       spawn_error(message, error)
     })?;
   // A child that was never waited for still has its pid.
-  let pid = child.id().ok_or_else(|| {
-    ExecutionError::new(
-      ExecutionErrorCode::SpawnError,
-      format!("spawn {program} ESRCH"),
-    )
-  })?;
+  let Some(pid) = child.id() else {
+    return Err(::core::convert::Into::into({
+      ExecutionError::new(
+        ExecutionErrorCode::SpawnError,
+        format!("spawn {program} ESRCH"),
+      )
+    }));
+  };
   Ok((child, pid))
 }
 
@@ -556,10 +558,11 @@ pub(super) async fn exec(
     return Err(ExecutionError::new(ExecutionErrorCode::Aborted, "aborted"));
   }
   let timeout_ms = resolve_timeout_ms(options.timeout)?;
-  let cwd = match options.cwd.as_deref() {
-    Some(cwd) if !cwd.is_empty() => resolve_path(&env.cwd, cwd),
-    _ => env.cwd.clone(),
-  };
+  let cwd = options
+    .cwd
+    .as_deref()
+    .filter(|cwd| !cwd.is_empty())
+    .map_or_else(|| env.cwd.clone(), |cwd| resolve_path(&env.cwd, cwd));
   let (program, args, stdin_command) = resolve_command(env, command).await?;
   if let Err(error) = tokio::fs::metadata(&cwd).await {
     return Err(spawn_error(
@@ -631,16 +634,17 @@ pub(super) async fn exec(
     drop(settle);
     result
   });
-  match task.await {
-    Ok(result) => result,
-    Err(error) => match error.try_into_panic() {
-      Ok(panic) => std::panic::resume_unwind(panic),
-      Err(error) => Err(ExecutionError::new(
-        ExecutionErrorCode::Unknown,
-        error.to_string(),
-      )),
-    },
-  }
+  task.await.unwrap_or_else(|error| {
+    (error.try_into_panic()).map_or_else(
+      |error| {
+        Err(ExecutionError::new(
+          ExecutionErrorCode::Unknown,
+          error.to_string(),
+        ))
+      },
+      |panic| std::panic::resume_unwind(panic),
+    )
+  })
 }
 
 /// Await `future`, or stay pending forever when there is none.
@@ -648,9 +652,10 @@ async fn or_pending<F, T>(future: Option<F>) -> T
 where
   F: Future<Output = T>,
 {
-  match future {
-    Some(future) => future.await,
-    None => std::future::pending().await,
+  if let Some(future) = future {
+    future.await
+  } else {
+    std::future::pending().await
   }
 }
 
@@ -767,32 +772,5 @@ async fn drive(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn js_number_formats_like_javascript() {
-    assert_eq!(js_number(2_147_483.647), "2147483.647");
-    assert_eq!(js_number(0.01), "0.01");
-    assert_eq!(js_number(5.0), "5");
-    assert_eq!(js_number(1e-7), "1e-7");
-    assert_eq!(js_number(1.5e-7), "1.5e-7");
-    assert_eq!(js_number(0.000_001), "0.000001");
-    assert_eq!(js_number(1e21), "1e+21");
-    assert_eq!(
-      js_number(123_456_789_012_345_680_000.0),
-      "123456789012345680000"
-    );
-    assert_eq!(js_number(-0.5), "-0.5");
-  }
-
-  #[test]
-  fn legacy_wsl_bash_paths_use_stdin_transport() {
-    assert!(is_legacy_wsl_bash_path("C:\\Windows\\System32\\bash.exe"));
-    assert!(is_legacy_wsl_bash_path("c:/windows/sysnative/bash.exe"));
-    assert!(!is_legacy_wsl_bash_path(
-      "C:\\Program Files\\Git\\bin\\bash.exe"
-    ));
-    assert!(!is_legacy_wsl_bash_path("/bin/bash"));
-  }
-}
+#[path = "exec_tests.rs"]
+mod tests;

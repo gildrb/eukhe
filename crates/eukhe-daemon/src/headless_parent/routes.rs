@@ -358,13 +358,13 @@ impl Supervisor {
       );
     };
     let budget = Duration::from_millis(crate::supervisor::WORKER_REQUEST_TIMEOUT_MS);
-    match self
+    (self
       .deliver_to_headless_parent(&target, json!({ "ranEffect": effect }), budget)
-      .await
-    {
-      Ok(recorded) => response_success(Some(command_id), type_name, Some(recorded)),
-      Err(error) => response_failure(Some(command_id), type_name, &error.to_string(), None),
-    }
+      .await)
+      .map_or_else(
+        |error| response_failure(Some(command_id), type_name, &error.to_string(), None),
+        |recorded| response_success(Some(command_id), type_name, Some(recorded)),
+      )
   }
 
   /// The client connection `connection_id` closed: every parent it

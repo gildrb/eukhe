@@ -113,9 +113,14 @@ pub(crate) fn parse_subcommand(
   parent: &'static str,
   args: &[String],
 ) -> Result<(&'static CommandSpec, CommandOptions), ArgumentError> {
-  let (word, args) = args.split_first().ok_or(ArgumentError::Missing(parent))?;
-  let spec =
-    get_command_spec(&[parent, word]).ok_or_else(|| ArgumentError::unknown(parent, word))?;
+  let Some((word, args)) = args.split_first() else {
+    return Err(::core::convert::Into::into(ArgumentError::Missing(parent)));
+  };
+  let Some(spec) = get_command_spec(&[parent, word]) else {
+    return Err(::core::convert::Into::into(ArgumentError::unknown(
+      parent, word,
+    )));
+  };
   Ok((spec, CommandOptions::parse(parent, args)?))
 }
 
@@ -212,13 +217,13 @@ pub(crate) fn multi_thread_runtime() -> std::io::Result<tokio::runtime::Runtime>
 
 /// Report a startup failure before dropping any services already started.
 pub(crate) fn reported<T>(result: Result<T, impl std::fmt::Display>) -> Option<T> {
-  match result {
-    Ok(value) => Some(value),
-    Err(error) => {
+  result.map_or_else(
+    |error| {
       fail(error);
       None
-    }
-  }
+    },
+    Some,
+  )
 }
 
 /// Both services start logging before the runtime, then resolve the launcher.
@@ -339,6 +344,44 @@ fn handled_with_exit(exit_code: i32) -> PublicCommandResult {
   }
 }
 
+fn run_undo_public(rest: &[String]) -> i32 {
+  crate::undo_command::run_undo_command(crate::undo_command::Which::Undo, rest)
+}
+
+fn run_diff_public(rest: &[String]) -> i32 {
+  crate::undo_command::run_undo_command(crate::undo_command::Which::Diff, rest)
+}
+
+type DirectCommand = (&'static str, fn(&[String]) -> i32);
+
+/// Commands whose whole driver is `run(rest) -> exit code`.
+const DIRECT_COMMANDS: [DirectCommand; 18] = [
+  ("prompt", crate::prompt_command::run_prompt_command),
+  ("factory", crate::factory_command::run_factory_command),
+  ("provider", crate::provider_command::run_provider_command),
+  ("login", crate::login_command::run_login_command),
+  ("budget", crate::budget_command::run_budget_command),
+  ("usage", crate::usage_command::run_usage_command),
+  ("undo", run_undo_public),
+  ("diff", run_diff_public),
+  ("workspace", crate::workspace_command::run_workspace_command),
+  ("chat", crate::chat_command::run_chat_command),
+  ("gateway", crate::gateway_command::run_gateway_command),
+  ("dashboard", crate::dashboard_command::run_dashboard_command),
+  ("kernel", crate::kernel_command::run_kernel_command),
+  (
+    "tiny-models",
+    crate::tiny_models_command::run_tiny_models_command,
+  ),
+  ("translate", crate::tiny_command::run_translate_command),
+  ("say", crate::tiny_command::run_say_command),
+  ("transcribe", crate::tiny_command::run_transcribe_command),
+  (
+    "completion",
+    crate::shell_completion::run_completion_command,
+  ),
+];
+
 /// Route the argv through the public command layer, mirroring
 /// `handlePublicCommand`. All errors are printed directly; the result reports
 /// whether the invocation was fully handled and with which exit code.
@@ -418,28 +461,15 @@ pub fn handle_public_command(args: &[String]) -> PublicCommandResult {
     }
     "model" => return rewrite_nested_command("model", "list", "--list-models", rest, 0..=1),
     "session" => return rewrite_nested_command("session", "export", "--export", rest, 1..=2),
-    "prompt" => crate::prompt_command::run_prompt_command(rest),
-    "factory" => crate::factory_command::run_factory_command(rest),
-    "provider" => crate::provider_command::run_provider_command(rest),
-    "login" => crate::login_command::run_login_command(rest),
     "logout" => crate::provider_command::run_provider_command(&args),
-    "budget" => crate::budget_command::run_budget_command(rest),
-    "usage" => crate::usage_command::run_usage_command(rest),
-    "undo" => crate::undo_command::run_undo_command(crate::undo_command::Which::Undo, rest),
-    "diff" => crate::undo_command::run_undo_command(crate::undo_command::Which::Diff, rest),
-    "workspace" => crate::workspace_command::run_workspace_command(rest),
-    "chat" => crate::chat_command::run_chat_command(rest),
-    "gateway" => crate::gateway_command::run_gateway_command(rest),
-    "dashboard" => crate::dashboard_command::run_dashboard_command(rest),
-    "kernel" => crate::kernel_command::run_kernel_command(rest),
-    "tiny-models" => crate::tiny_models_command::run_tiny_models_command(rest),
-    "translate" => crate::tiny_command::run_translate_command(rest),
-    "say" => crate::tiny_command::run_say_command(rest),
-    "transcribe" => crate::tiny_command::run_transcribe_command(rest),
     "acp" => return run_acp(rest),
-    "completion" => crate::shell_completion::run_completion_command(rest),
     "config" if !rest.is_empty() => return fail_usage(format!("Usage: {APP_NAME} config"), None),
-    _ => return continue_with(args),
+    _ => {
+      let Some((_, run)) = DIRECT_COMMANDS.iter().find(|(name, _)| *name == command) else {
+        return continue_with(args);
+      };
+      run(rest)
+    }
   };
   handled_with_exit(code)
 }
@@ -793,120 +823,5 @@ fn valid_operands(args: &[String], count: std::ops::RangeInclusive<usize>) -> bo
 /// incident suite): parsed options and a once-resolved window reach
 /// `run_incident`; usage errors fail with exit code 1 and the help hint.
 #[cfg(test)]
-mod incident_dispatch_tests {
-  use super::*;
-
-  fn args(values: &[&str]) -> Vec<String> {
-    values
-      .iter()
-      .map(std::string::ToString::to_string)
-      .collect()
-  }
-
-  #[test]
-  fn routes_the_incident_command_with_parsed_window_options() {
-    let result = handle_public_command(&args(&[
-      "incident",
-      "--since",
-      "20:02",
-      "--until=21:00",
-      "--session",
-      "abc",
-    ]));
-    assert!(result.handled);
-    assert_eq!(result.exit_code, None);
-    assert_eq!(result.args, [] as [std::string::String; 0]);
-  }
-
-  #[test]
-  fn rejects_unknown_incident_options_with_usage_guidance() {
-    let result = handle_public_command(&args(&["incident", "--json"]));
-    assert!(result.handled);
-    assert_eq!(result.exit_code, Some(2));
-  }
-
-  #[test]
-  fn rejects_an_unordered_incident_window_with_usage_guidance() {
-    let result = handle_public_command(&args(&[
-      "incident",
-      "--since",
-      "2026-09-10T20:30",
-      "--until",
-      "2026-09-10T20:00",
-    ]));
-    assert!(result.handled);
-    assert_eq!(result.exit_code, Some(2));
-  }
-
-  #[test]
-  fn rejects_a_bad_incident_time_with_usage_guidance() {
-    let result = handle_public_command(&args(&["incident", "--since", "yesterday"]));
-    assert!(result.handled);
-    assert_eq!(result.exit_code, Some(2));
-  }
-
-  #[test]
-  fn shows_incident_in_the_top_level_command_list() {
-    assert!(format_top_level_help().contains("incident"));
-  }
-
-  #[test]
-  fn the_incident_help_matches_the_ts_spec() {
-    let help = format_command_help(&["incident"]).expect("the incident spec");
-    assert!(
-      help.contains("Reconstruct a daemon incident from its logs"),
-      "{help}"
-    );
-    assert!(
-      help.contains(
-        "--since <TIME>  Window start (ISO date/time, date, or HH:MM today; default: 24h ago)"
-      ),
-      "{help}"
-    );
-    assert!(
-      help.contains("Times without a timezone are read as UTC"),
-      "{help}"
-    );
-  }
-
-  /// `effects` is a public command with its `resolve` subcommand, both
-  /// with their usage.
-  #[test]
-  fn the_effects_help_names_both_commands() {
-    assert!(public_command_names().contains(&"effects"));
-    let help = format_command_help(&["effects"]).expect("the effects spec");
-    assert!(
-      help.starts_with("Usage:\n  eukhe effects [<agent>] [--json]"),
-      "{help}"
-    );
-    assert!(
-      help.contains("resolve  Correct a step treated as not run after checking whether it ran"),
-      "{help}"
-    );
-    let resolve = format_command_help(&["effects", "resolve"]).expect("the resolve spec");
-    assert!(
-      resolve.starts_with("Usage:\n  eukhe effects resolve <id> <ran|not-run> [<agent>] [--json]"),
-      "{resolve}"
-    );
-  }
-
-  /// `eukhe acp` is `--mode acp`; the other flags ride along, a second
-  /// mode is a usage error.
-  #[test]
-  fn acp_is_the_acp_mode() {
-    let outcomes = [
-      handle_public_command(&args(&["acp"])),
-      handle_public_command(&args(&["acp", "--no-session"])),
-      handle_public_command(&args(&["acp", "--mode", "rpc"])),
-    ]
-    .map(|result| (result.handled, result.args, result.exit_code));
-    assert_eq!(
-      outcomes,
-      [
-        (false, args(&["--mode", "acp"]), None),
-        (false, args(&["--mode", "acp", "--no-session"]), None),
-        (true, Vec::new(), Some(2)),
-      ]
-    );
-  }
-}
+#[path = "public_command_incident_dispatch_tests_tests.rs"]
+mod incident_dispatch_tests;

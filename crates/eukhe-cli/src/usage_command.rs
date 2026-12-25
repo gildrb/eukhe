@@ -85,9 +85,10 @@ fn answer(auth: &mut AuthStorage, runtime: &tokio::runtime::Runtime, provider: &
       (None, None, None)
     }
   };
-  let kind = match resolved.credential_type {
-    Some("oauth") => CredentialKind::OAuth,
-    _ => CredentialKind::ApiKey,
+  let kind = if let Some("oauth") = resolved.credential_type {
+    CredentialKind::OAuth
+  } else {
+    CredentialKind::ApiKey
   };
   let credential = PlanCredential {
     kind,
@@ -96,12 +97,21 @@ fn answer(auth: &mut AuthStorage, runtime: &tokio::runtime::Runtime, provider: &
     account_id,
     enterprise_url,
   };
-  match runtime.block_on(fetch_plan_quota(provider, &credential)) {
-    Ok(Some(quota)) => Answer::Quota(quota),
-    Ok(None) if kind == CredentialKind::ApiKey => Answer::ApiKey,
-    Ok(None) => Answer::NoQuota,
-    Err(error) => Answer::Failed(error),
-  }
+  let api_key = kind == CredentialKind::ApiKey;
+  runtime
+    .block_on(fetch_plan_quota(provider, &credential))
+    .map_or_else(Answer::Failed, |quota| {
+      quota.map_or_else(
+        || {
+          if api_key {
+            Answer::ApiKey
+          } else {
+            Answer::NoQuota
+          }
+        },
+        Answer::Quota,
+      )
+    })
 }
 
 /// A permille share as a percentage: `37%`, `81.5%`.

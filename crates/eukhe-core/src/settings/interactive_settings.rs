@@ -216,14 +216,15 @@ impl SettingsManager {
   /// The value is neither `"off"` nor a positive whole number, or the
   /// global settings file cannot be read, parsed or written.
   pub fn set_idle_eviction_minutes(&mut self, value: &str) -> Result<Persisted> {
-    let minutes = match value {
-      "off" => Value::from("off"),
-      _ => Value::from(
+    let minutes = if let "off" = value {
+      Value::from("off")
+    } else {
+      Value::from(
         value
           .parse::<std::num::NonZeroU64>()
           .map_err(|_| anyhow!("Idle eviction minutes must be a positive whole number or off"))?
           .get(),
-      ),
+      )
     };
     self.set_global_cvar(&table::IDLE_EVICTION_MINUTES, &minutes)
   }
@@ -270,10 +271,11 @@ impl SettingsManager {
   }
 
   fn set_choice(&mut self, decl: &Decl, label: &str, text: &str) -> Result<Persisted> {
-    let value = decl
-      .ty
-      .parse(text)
-      .ok_or_else(|| anyhow!("Unknown {label}: {text}"))?;
+    let Some(value) = decl.ty.parse(text) else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "Unknown {label}: {text}"
+      )));
+    };
     self.set_global_cvar(decl, &value)
   }
 

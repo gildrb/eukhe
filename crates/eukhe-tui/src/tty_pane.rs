@@ -454,10 +454,7 @@ pub fn run_helper_if_requested(args: &[String]) -> Option<i32> {
 /// returns.
 #[must_use]
 pub fn run_pty_helper(args: &[String]) -> i32 {
-  match helper_setup(args) {
-    Ok(never) => match never {},
-    Err(message) => helper_error(&message),
-  }
+  (helper_setup(args)).map_or_else(|message| helper_error(&message), |never| match never {})
 }
 
 /// Prepare the PTY child helper and exec the requested shell. A setup
@@ -512,6 +509,24 @@ fn helper_error(message: &str) -> i32 {
   1
 }
 
+const SIMPLE_KEYS: [(KeyCode, &[u8]); 15] = [
+  (KeyCode::Enter, b"\r"),
+  (KeyCode::Tab, b"\t"),
+  (KeyCode::BackTab, b"\x1b[Z"),
+  (KeyCode::Backspace, &[0x7f]),
+  (KeyCode::Esc, &[0x1b]),
+  (KeyCode::Up, b"\x1b[A"),
+  (KeyCode::Down, b"\x1b[B"),
+  (KeyCode::Right, b"\x1b[C"),
+  (KeyCode::Left, b"\x1b[D"),
+  (KeyCode::Home, b"\x1b[H"),
+  (KeyCode::End, b"\x1b[F"),
+  (KeyCode::PageUp, b"\x1b[5~"),
+  (KeyCode::PageDown, b"\x1b[6~"),
+  (KeyCode::Insert, b"\x1b[2~"),
+  (KeyCode::Delete, b"\x1b[3~"),
+];
+
 /// Encode one terminal key event as the bytes a PTY child expects. Returns
 /// `None` for keys the pane does not forward (release events, unbound
 /// function keys).
@@ -524,23 +539,11 @@ pub(crate) fn encode_key(key: &KeyEvent) -> Option<Vec<u8>> {
   let mut bytes = match key.code {
     KeyCode::Char(c) if ctrl => vec![control_byte(c)?],
     KeyCode::Char(c) => c.to_string().into_bytes(),
-    KeyCode::Enter => b"\r".to_vec(),
-    KeyCode::Tab => b"\t".to_vec(),
-    KeyCode::BackTab => b"\x1b[Z".to_vec(),
-    KeyCode::Backspace => vec![0x7f],
-    KeyCode::Esc => vec![0x1b],
-    KeyCode::Up => b"\x1b[A".to_vec(),
-    KeyCode::Down => b"\x1b[B".to_vec(),
-    KeyCode::Right => b"\x1b[C".to_vec(),
-    KeyCode::Left => b"\x1b[D".to_vec(),
-    KeyCode::Home => b"\x1b[H".to_vec(),
-    KeyCode::End => b"\x1b[F".to_vec(),
-    KeyCode::PageUp => b"\x1b[5~".to_vec(),
-    KeyCode::PageDown => b"\x1b[6~".to_vec(),
-    KeyCode::Insert => b"\x1b[2~".to_vec(),
-    KeyCode::Delete => b"\x1b[3~".to_vec(),
     KeyCode::F(n) => function_key_bytes(n)?,
-    _ => return None,
+    code => SIMPLE_KEYS
+      .iter()
+      .find_map(|(bound, bytes)| (*bound == code).then_some(*bytes))?
+      .to_vec(),
   };
   if alt && key.code != KeyCode::Esc {
     bytes.insert(0, 0x1b);
@@ -551,38 +554,43 @@ pub(crate) fn encode_key(key: &KeyEvent) -> Option<Vec<u8>> {
 /// The control byte for Ctrl+<char>, or `None` when the terminal has no
 /// single-byte control encoding for it.
 fn control_byte(c: char) -> Option<u8> {
-  let c = c.to_ascii_lowercase();
-  match c {
-    'a'..='z' => Some((c as u8) - b'a' + 1),
-    ' ' | '@' => Some(0),
-    '[' => Some(27),
-    '\\' => Some(28),
-    ']' => Some(29),
-    '^' => Some(30),
-    '_' => Some(31),
-    '?' => Some(127),
-    _ => None,
+  const CONTROL_KEYS: [(char, u8); 8] = [
+    (' ', 0),
+    ('@', 0),
+    ('[', 27),
+    ('\\', 28),
+    (']', 29),
+    ('^', 30),
+    ('_', 31),
+    ('?', 127),
+  ];
+  let lower = c.to_ascii_lowercase();
+  if lower.is_ascii_lowercase() {
+    return Some((lower as u8) - b'a' + 1);
   }
+  CONTROL_KEYS
+    .iter()
+    .find_map(|(ch, byte)| (*ch == c).then_some(*byte))
 }
 
 /// The legacy xterm encoding of a function key.
 fn function_key_bytes(n: u8) -> Option<Vec<u8>> {
-  let bytes: &[u8] = match n {
-    1 => b"\x1bOP",
-    2 => b"\x1bOQ",
-    3 => b"\x1bOR",
-    4 => b"\x1bOS",
-    5 => b"\x1b[15~",
-    6 => b"\x1b[17~",
-    7 => b"\x1b[18~",
-    8 => b"\x1b[19~",
-    9 => b"\x1b[20~",
-    10 => b"\x1b[21~",
-    11 => b"\x1b[23~",
-    12 => b"\x1b[24~",
-    _ => return None,
-  };
-  Some(bytes.to_vec())
+  const FUNCTION_KEYS: [&[u8]; 12] = [
+    b"\x1bOP",
+    b"\x1bOQ",
+    b"\x1bOR",
+    b"\x1bOS",
+    b"\x1b[15~",
+    b"\x1b[17~",
+    b"\x1b[18~",
+    b"\x1b[19~",
+    b"\x1b[20~",
+    b"\x1b[21~",
+    b"\x1b[23~",
+    b"\x1b[24~",
+  ];
+  let index = usize::from(n).checked_sub(1)?;
+  FUNCTION_KEYS.get(index).map(|bytes| bytes.to_vec())
 }
 
 /// `view`'s TTY pane as `rows` rows of `width` (none without a pane).
@@ -606,129 +614,5 @@ pub(crate) fn pane_rows(view: &mut AgentView, width: usize, rows: usize) -> Vec<
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::theme::ColorMode;
-  use std::time::{Duration, Instant};
-
-  fn theme() -> Theme {
-    Theme::builtin("forge", ColorMode::TrueColor)
-  }
-
-  async fn wait_for(pane: &mut TtyPane, mut ready: impl FnMut(&TtyPane) -> bool) {
-    let wake = pane.wake();
-    let deadline = Instant::now() + Duration::from_secs(5);
-    loop {
-      pane.drain();
-      if ready(pane) {
-        return;
-      }
-      let left = deadline.saturating_duration_since(Instant::now());
-      assert!(!left.is_zero(), "pty pane did not reach the expected state");
-      let _ = tokio::time::timeout(left, wake.notified()).await;
-    }
-  }
-
-  fn line_text(line: &Line) -> String {
-    line.iter().map(|span| span.content.as_str()).collect()
-  }
-
-  #[tokio::test]
-  async fn pane_shows_output_and_exits() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut pane = TtyPane::spawn("echo tty-ok", dir.path(), 40, 4).expect("spawn pty pane");
-    wait_for(&mut pane, |pane| pane.status != TtyStatus::Running).await;
-    assert_eq!(pane.status, TtyStatus::Exited(Some(0)));
-    let rows = pane.render(&theme(), 40, 4, "hint");
-    assert_eq!(rows.len(), 4);
-    assert!(line_text(&rows[0]).contains("echo tty-ok"));
-    assert!(line_text(&rows[0]).contains("exited 0"));
-    assert!(rows.iter().any(|row| line_text(row).contains("tty-ok")));
-  }
-
-  #[tokio::test]
-  async fn input_reaches_child_and_resize_updates_terminal() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut pane = TtyPane::spawn("head -n 1", dir.path(), 30, 4).expect("spawn pty pane");
-    pane.write_bytes(b"hello-terminal\r");
-    wait_for(&mut pane, |pane| pane.status != TtyStatus::Running).await;
-    assert_eq!(pane.status, TtyStatus::Exited(Some(0)));
-    let rows = pane.render(&theme(), 50, 5, "hint");
-    assert!(rows
-      .iter()
-      .any(|row| line_text(row).contains("hello-terminal")));
-    assert_eq!(pane.size, (50, 4));
-  }
-
-  #[tokio::test]
-  async fn resize_reaches_the_child_winsize() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut pane =
-      TtyPane::spawn("read line; stty size", dir.path(), 30, 4).expect("spawn pty pane");
-    pane.resize(50, 6);
-    pane.write_bytes(b"\r");
-    wait_for(&mut pane, |pane| pane.status != TtyStatus::Running).await;
-    assert_eq!(pane.status, TtyStatus::Exited(Some(0)));
-    let rows = pane.render(&theme(), 50, 7, "hint");
-    assert!(
-      rows.iter().any(|row| line_text(row).contains("6 50")),
-      "child saw no resized winsize: {rows:?}"
-    );
-  }
-
-  #[tokio::test]
-  async fn force_kill_stops_the_process_group() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let mut pane = TtyPane::spawn(
-      "exec /bin/sh -c 'sleep 30 & echo $! > child.pid; echo READY; wait'",
-      dir.path(),
-      40,
-      4,
-    )
-    .expect("spawn pty pane");
-    wait_for(&mut pane, |pane| {
-      pane.vt.rows_len() > 0
-        && (0..pane.vt.rows_len()).any(|row| {
-          pane
-            .vt
-            .row_at(row)
-            .is_some_and(|row| row.text().contains("READY"))
-        })
-    })
-    .await;
-    let pid_path = dir.path().join("child.pid");
-    let pid = std::fs::read_to_string(&pid_path)
-      .expect("pid file")
-      .trim()
-      .parse::<i32>()
-      .expect("pid");
-    pane.kill();
-    assert_eq!(pane.status, TtyStatus::Exited(None));
-    let deadline = Instant::now() + Duration::from_secs(2);
-    loop {
-      if let Err(nix::errno::Errno::ESRCH) = nix::sys::signal::kill(Pid::from_raw(pid), None) {
-        break;
-      }
-      assert!(
-        Instant::now() < deadline,
-        "process {pid} survived force-kill"
-      );
-      std::thread::sleep(Duration::from_millis(10));
-    }
-  }
-
-  #[test]
-  fn encode_key_forwards_terminal_sequences() {
-    let ctrl_c = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL);
-    assert_eq!(encode_key(&ctrl_c), Some(vec![3]));
-    let up = KeyEvent::new(KeyCode::Up, KeyModifiers::NONE);
-    assert_eq!(encode_key(&up), Some(b"\x1b[A".to_vec()));
-    let alt_x = KeyEvent::new(KeyCode::Char('x'), KeyModifiers::ALT);
-    assert_eq!(encode_key(&alt_x), Some(vec![0x1b, b'x']));
-    let f1 = KeyEvent::new(KeyCode::F(1), KeyModifiers::NONE);
-    assert_eq!(encode_key(&f1), Some(b"\x1bOP".to_vec()));
-    let mut release = KeyEvent::new(KeyCode::Char('c'), KeyModifiers::NONE);
-    release.kind = KeyEventKind::Release;
-    assert_eq!(encode_key(&release), None);
-  }
-}
+#[path = "tty_pane_tests.rs"]
+mod tests;

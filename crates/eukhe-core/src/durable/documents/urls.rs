@@ -191,9 +191,10 @@ pub(super) async fn read(
                         "not_found",
                         &format!(
                             "No MCP server {server} in this session; its servers: {}",
-                            match deps.generic_mcp_servers.as_slice() {
-                                [] => "none".to_owned(),
-                                servers => servers.join(", "),
+                            if deps.generic_mcp_servers.is_empty() {
+                              "none".to_owned()
+                            } else {
+                              deps.generic_mcp_servers.join(", ")
                             }
                         ),
                     ));

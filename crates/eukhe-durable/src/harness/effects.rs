@@ -52,7 +52,7 @@ pub struct EffectsState {
 }
 
 /// The `eukhe.effects` document token.
-pub static EFFECTS_DOC: ConversationDoc<EffectsState> = match ConversationDoc::define(
+pub static EFFECTS_DOC: ConversationDoc<EffectsState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: EFFECTS_DOC_KIND,
     version: 1,
@@ -62,8 +62,9 @@ pub static EFFECTS_DOC: ConversationDoc<EffectsState> = match ConversationDoc::d
   },
   LatestFork::Initial,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("eukhe.effects has a valid version"),
+  token
+} else {
+  panic!("eukhe.effects has a valid version")
 };
 
 fn index(at: usize) -> SessionResult<i64> {
@@ -248,20 +249,22 @@ pub async fn record_ran(
   let (ledger, state) = ledger_draft(tx, conversation_id).await?;
   let recorded = irreversible::record(&ran_entries(&state.ran), &draft.key)
     .map_err(|error| core_error(&error))?;
-  match recorded {
-    Recorded::Known(number) => state
+  if let Recorded::Known(number) = recorded {
+    state
       .ran
       .into_iter()
       .find(|effect| ran_number(&effect.id) == Some(number))
-      .ok_or_else(|| SessionError::error("the core named a ran effect the ledger lacks")),
-    Recorded::New(number) => {
-      let effect = draft.recorded(number, run);
-      if !ledger.has("ran")? {
-        ledger.set("ran", JsonValue::array())?;
-      }
-      ledger.child("ran")?.push([to_json(&effect)?])?;
-      Ok(effect)
+      .ok_or_else(|| SessionError::error("the core named a ran effect the ledger lacks"))
+  } else {
+    let Recorded::New(number) = recorded else {
+      unreachable!("Recorded has only Known and New");
+    };
+    let effect = draft.recorded(number, run);
+    if !ledger.has("ran")? {
+      ledger.set("ran", JsonValue::array())?;
     }
+    ledger.child("ran")?.push([to_json(&effect)?])?;
+    Ok(effect)
   }
 }
 
@@ -304,9 +307,10 @@ pub async fn read_effects_state(
   conversation_id: ConversationId,
   cx: &Context,
 ) -> SessionResult<EffectsState> {
-  match harness.snapshot(&EFFECTS_DOC, conversation_id, cx).await? {
-    Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    None => Ok(EffectsState::default()),
+  if let Some(value) = harness.snapshot(&EFFECTS_DOC, conversation_id, cx).await? {
+    Ok(from_json(&JsonValue::Object(value))?)
+  } else {
+    Ok(EffectsState::default())
   }
 }
 
@@ -462,9 +466,8 @@ where
           return;
         }
       }
-      match await_with_context(ticked.recv(), &cx).await {
-        Ok(Some(())) => {}
-        Ok(None) | Err(_) => return,
+      if !matches!(await_with_context(ticked.recv(), &cx).await, Ok(Some(()))) {
+        return;
       }
       // Coalesce a burst of commits into one read.
       while ticked.try_recv().is_ok() {}

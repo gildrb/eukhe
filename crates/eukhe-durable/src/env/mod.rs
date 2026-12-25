@@ -33,11 +33,7 @@ impl FileKind {
   /// The TS string: `"file"`, `"directory"`, or `"symlink"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::File => "file",
-      Self::Directory => "directory",
-      Self::Symlink => "symlink",
-    }
+    ["file", "directory", "symlink"][self as usize]
   }
 }
 
@@ -58,16 +54,16 @@ impl FileErrorCode {
   /// The TS string, e.g. `"not_found"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Aborted => "aborted",
-      Self::NotFound => "not_found",
-      Self::PermissionDenied => "permission_denied",
-      Self::NotDirectory => "not_directory",
-      Self::IsDirectory => "is_directory",
-      Self::Invalid => "invalid",
-      Self::NotSupported => "not_supported",
-      Self::Unknown => "unknown",
-    }
+    [
+      "aborted",
+      "not_found",
+      "permission_denied",
+      "not_directory",
+      "is_directory",
+      "invalid",
+      "not_supported",
+      "unknown",
+    ][self as usize]
   }
 }
 
@@ -126,14 +122,14 @@ impl ExecutionErrorCode {
   /// The TS string, e.g. `"spawn_error"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Aborted => "aborted",
-      Self::Timeout => "timeout",
-      Self::ShellUnavailable => "shell_unavailable",
-      Self::SpawnError => "spawn_error",
-      Self::CallbackError => "callback_error",
-      Self::Unknown => "unknown",
-    }
+    [
+      "aborted",
+      "timeout",
+      "shell_unavailable",
+      "spawn_error",
+      "callback_error",
+      "unknown",
+    ][self as usize]
   }
 }
 
@@ -300,10 +296,7 @@ impl WatchMode {
   /// The TS string: `"native"` or `"polling"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Native => "native",
-      Self::Polling => "polling",
-    }
+    ["native", "polling"][self as usize]
   }
 }
 
@@ -594,10 +587,7 @@ impl OutputStream {
   /// The TS string: `"stdout"` or `"stderr"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Stdout => "stdout",
-      Self::Stderr => "stderr",
-    }
+    ["stdout", "stderr"][self as usize]
   }
 }
 

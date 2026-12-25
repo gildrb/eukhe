@@ -135,9 +135,10 @@ fn layer(w: &mut Writer, layer: Layer) {
 }
 
 fn read_val(r: &mut Reader<'_>) -> Result<Val, WireError> {
-  Ok(match r.tag_of(2, "a value")? {
-    0 => Val::Nat(r.nat()?),
-    _ => Val::Bool(r.bool()?),
+  Ok(if let 0 = r.tag_of(2, "a value")? {
+    Val::Nat(r.nat()?)
+  } else {
+    Val::Bool(r.bool()?)
   })
 }
 
@@ -182,9 +183,11 @@ pub fn values(table: &[Decl], cfg: &[Bind], chain: &[Agent<'_>]) -> Vec<Resolved
   family(&mut w, chain);
   Entry::CvarLayers.evaluate(&mut w, |r| {
     r.list(|r| {
-      let value = r
-        .optional(read_val)?
-        .ok_or(WireError::malformed("the value of a declared cvar"))?;
+      let Some(value) = r.optional(read_val)? else {
+        return Err(::core::convert::Into::into(WireError::malformed(
+          "the value of a declared cvar",
+        )));
+      };
       let layered = r.optional(read_val)?.is_some();
       Ok(Resolved { value, layered })
     })

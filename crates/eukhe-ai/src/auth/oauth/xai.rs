@@ -55,12 +55,12 @@ struct XaiDeviceCode {
 }
 
 fn required_string(body: &Map<String, Value>, field: &str) -> Result<String, Thrown> {
-  match body.get(field) {
-    Some(Value::String(value)) if !value.is_empty() => Ok(value.clone()),
-    _ => Err(js_error(format!(
-      "Invalid xAI OAuth response field: {field}"
-    ))),
-  }
+  body
+    .get(field)
+    .and_then(Value::as_str)
+    .filter(|value| !value.is_empty())
+    .map(str::to_owned)
+    .ok_or_else(|| js_error(format!("Invalid xAI OAuth response field: {field}")))
 }
 
 fn positive_number(body: &Map<String, Value>, field: &str) -> Result<f64, Thrown> {
@@ -75,7 +75,9 @@ fn positive_number(body: &Map<String, Value>, field: &str) -> Result<f64, Thrown
 /// https URL so a malicious response cannot make `open` launch something else.
 fn validate_verification_uri(raw: &str) -> Result<String, Thrown> {
   let untrusted = || js_error("Untrusted verification URI in xAI OAuth response");
-  let url = url::Url::parse(raw).map_err(|_| untrusted())?;
+  let Ok(url) = url::Url::parse(raw) else {
+    return Err(::core::convert::Into::into(untrusted()));
+  };
   if url.scheme() != "https" {
     return Err(untrusted());
   }
@@ -97,17 +99,18 @@ async fn post_form(
   .await
   .map_err(|error| error_or_cancelled(error, signal))?;
 
-  let body = match response.json() {
-    Ok(Value::Object(body)) => body,
-    Ok(_) => Map::new(),
-    Err(_) => {
-      let invalid_json = js_error(format!(
-        "xAI OAuth returned invalid JSON (HTTP {})",
-        response.status
-      ));
-      return Err(error_or_cancelled(invalid_json, signal));
-    }
+  let Ok(json) = response.json() else {
+    return Err(::core::convert::Into::into({
+      error_or_cancelled(
+        js_error(format!(
+          "xAI OAuth returned invalid JSON (HTTP {})",
+          response.status
+        )),
+        signal,
+      )
+    }));
   };
+  let body = json.as_object().cloned().unwrap_or_default();
   Ok(OAuthHttpResponse {
     ok: response.ok(),
     status: response.status,
@@ -136,10 +139,12 @@ fn parse_device_code(body: &Map<String, Value>) -> Result<XaiDeviceCode, Thrown>
     .get("interval")
     .and_then(Value::as_f64)
     .filter(|interval| interval.is_finite() && *interval > 0.0);
-  let verification_uri_complete = match body.get("verification_uri_complete") {
-    Some(Value::String(uri)) if !uri.is_empty() => Some(validate_verification_uri(uri)?),
-    _ => None,
-  };
+  let verification_uri_complete = body
+    .get("verification_uri_complete")
+    .and_then(Value::as_str)
+    .filter(|uri| !uri.is_empty())
+    .map(validate_verification_uri)
+    .transpose()?;
   Ok(XaiDeviceCode {
     device_code: required_string(body, "device_code")?,
     user_code: required_string(body, "user_code")?,
@@ -156,12 +161,10 @@ fn credentials_from_token_response(
 ) -> Result<OAuthCredential, Thrown> {
   let access = required_string(body, "access_token")?;
   // xAI may omit refresh_token on refresh when the token is not rotated.
-  let refresh = match previous_refresh_token {
-    Some(previous) if !body.contains_key("refresh_token") && !previous.is_empty() => {
-      previous.to_owned()
-    }
-    _ => required_string(body, "refresh_token")?,
-  };
+  let refresh = previous_refresh_token
+    .filter(|previous| !body.contains_key("refresh_token") && !previous.is_empty())
+    .map(str::to_owned)
+    .map_or_else(|| required_string(body, "refresh_token"), Ok)?;
   let expires_in_seconds = if body.contains_key("expires_in") {
     positive_number(body, "expires_in")?
   } else {
@@ -212,20 +215,27 @@ async fn poll_once(
     });
   }
 
-  Ok(match response.body.get("error").and_then(Value::as_str) {
-    Some("authorization_pending") => OAuthDeviceCodePollResult::Pending,
-    Some("slow_down") => OAuthDeviceCodePollResult::SlowDown {
+  let error = response.body.get("error").and_then(Value::as_str);
+  if error == Some("authorization_pending") {
+    return Ok(OAuthDeviceCodePollResult::Pending);
+  }
+  if error == Some("slow_down") {
+    return Ok(OAuthDeviceCodePollResult::SlowDown {
       interval_seconds: response.body.get("interval").and_then(Value::as_f64),
-    },
-    Some("access_denied" | "authorization_denied") => OAuthDeviceCodePollResult::Failed {
+    });
+  }
+  if matches!(error, Some("access_denied" | "authorization_denied")) {
+    return Ok(OAuthDeviceCodePollResult::Failed {
       message: "xAI device authorization was denied".to_owned(),
-    },
-    Some("expired_token") => OAuthDeviceCodePollResult::Failed {
+    });
+  }
+  if error == Some("expired_token") {
+    return Ok(OAuthDeviceCodePollResult::Failed {
       message: "xAI device code expired".to_owned(),
-    },
-    _ => OAuthDeviceCodePollResult::Failed {
-      message: request_failure("device token polling", &response).to_string(),
-    },
+    });
+  }
+  Ok(OAuthDeviceCodePollResult::Failed {
+    message: request_failure("device token polling", &response).to_string(),
   })
 }
 

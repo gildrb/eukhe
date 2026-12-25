@@ -96,16 +96,34 @@ fn is_unparsable_xml(body: &str) -> bool {
 /// STS modeled errors: `awsQueryError` code → exception name, and whether the
 /// shape carries the `retryable` trait.
 fn modeled_error(code: &str) -> Option<(&'static str, bool)> {
-  match code {
-    "ExpiredTokenException" => Some(("ExpiredTokenException", false)),
-    "IDPCommunicationError" => Some(("IDPCommunicationErrorException", true)),
-    "IDPRejectedClaim" => Some(("IDPRejectedClaimException", false)),
-    "InvalidIdentityToken" => Some(("InvalidIdentityTokenException", false)),
-    "MalformedPolicyDocument" => Some(("MalformedPolicyDocumentException", false)),
-    "PackedPolicyTooLarge" => Some(("PackedPolicyTooLargeException", false)),
-    "RegionDisabledException" => Some(("RegionDisabledException", false)),
-    _ => None,
-  }
+  const MODELED: [(&str, &str, bool); 7] = [
+    ("ExpiredTokenException", "ExpiredTokenException", false),
+    (
+      "IDPCommunicationError",
+      "IDPCommunicationErrorException",
+      true,
+    ),
+    ("IDPRejectedClaim", "IDPRejectedClaimException", false),
+    (
+      "InvalidIdentityToken",
+      "InvalidIdentityTokenException",
+      false,
+    ),
+    (
+      "MalformedPolicyDocument",
+      "MalformedPolicyDocumentException",
+      false,
+    ),
+    (
+      "PackedPolicyTooLarge",
+      "PackedPolicyTooLargeException",
+      false,
+    ),
+    ("RegionDisabledException", "RegionDisabledException", false),
+  ];
+  MODELED
+    .into_iter()
+    .find_map(|(key, name, retryable)| (key == code).then_some((name, retryable)))
 }
 
 /// The `awsQuery` error of a non-2xx STS response.
@@ -150,14 +168,19 @@ fn parse_credentials(reply: &HttpReply) -> Result<Option<AwsCredentials>, Attemp
   }
   let field =
     |tag| scoped_tag_text(&reply.body, "Credentials", tag).filter(|value| !value.is_empty());
-  Ok(match (field("AccessKeyId"), field("SecretAccessKey")) {
-    (Some(access_key_id), Some(secret_access_key)) => Some(AwsCredentials {
-      access_key_id,
-      secret_access_key,
-      session_token: field("SessionToken"),
-    }),
-    _ => None,
-  })
+  Ok(
+    if let (Some(access_key_id), Some(secret_access_key)) =
+      (field("AccessKeyId"), field("SecretAccessKey"))
+    {
+      Some(AwsCredentials {
+        access_key_id,
+        secret_access_key,
+        session_token: field("SessionToken"),
+      })
+    } else {
+      None
+    },
+  )
 }
 
 /// `x-www-form-urlencoded` body with the SDK's query serializer escaping.

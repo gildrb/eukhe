@@ -160,17 +160,17 @@ impl BudgetGate {
     let mut due = Vec::new();
     let set = self.told.lock().unwrap_or_else(PoisonError::into_inner).set;
     if !set {
-      match self.ensure_run() {
-        Err(error) => tracing::warn!(%error, "the budget notice waits: no run started"),
-        Ok(()) => match self.report() {
-          Some(report) if !report.limits.is_unlimited() => {
-            due.extend(self.give(NoticeKind::Set, &report, || set_text(&report)));
-          }
+      if let Err(error) = self.ensure_run() {
+        tracing::warn!(%error, "the budget notice waits: no run started");
+      } else if let Some(report) = self.report() {
+        if report.limits.is_unlimited() {
           // Nothing to tell until the budget is set or added to.
-          Some(_) | None => {
-            self.told.lock().unwrap_or_else(PoisonError::into_inner).set = true;
-          }
-        },
+          self.told.lock().unwrap_or_else(PoisonError::into_inner).set = true;
+        } else {
+          due.extend(self.give(NoticeKind::Set, &report, || set_text(&report)));
+        }
+      } else {
+        self.told.lock().unwrap_or_else(PoisonError::into_inner).set = true;
       }
     }
     due.append(&mut self.told.lock().unwrap_or_else(PoisonError::into_inner).due);
@@ -277,9 +277,10 @@ pub(super) fn wrap_up_text(short: &str, report: &BudgetReport, cap: u64) -> Stri
 /// The word for what ran short when a reservation was refused: the
 /// dimension the refusal names, else the one that ended the work phase.
 pub(super) fn short_label(refusal: Refusal, report: &BudgetReport) -> &'static str {
-  match refusal {
-    Refusal::Short(dimension) => dimension.label(),
-    Refusal::Stopped => report.short.map_or("work", BudgetDimension::label),
+  if let Refusal::Short(dimension) = refusal {
+    dimension.label()
+  } else {
+    report.short.map_or("work", BudgetDimension::label)
   }
 }
 
@@ -371,20 +372,23 @@ pub(super) fn plan_wrap_text(plan: &PlanShare, cap: u64) -> String {
 /// reads, the wrap-up as a display-only row; `None` (logged) when the row
 /// cannot be built.
 fn row(notice: Notice) -> Option<SubmissionDraft> {
-  let custom_type = match notice.kind {
-    NoticeKind::Set | NoticeKind::Low => BUDGET_STATUS_CUSTOM_TYPE,
-    NoticeKind::WrapUp => BUDGET_NOTICE_CUSTOM_TYPE,
+  let custom_type = if matches!(notice.kind, NoticeKind::WrapUp) {
+    BUDGET_NOTICE_CUSTOM_TYPE
+  } else {
+    BUDGET_STATUS_CUSTOM_TYPE
   };
-  match CustomNotice::new(custom_type, notice.text, true, None).draft() {
-    Ok(entry) => Some(SubmissionDraft::Write(WriteSubmissionDraft {
-      request_id: Some(notice.request_id),
-      entry,
-    })),
-    Err(error) => {
+  (CustomNotice::new(custom_type, notice.text, true, None).draft()).map_or_else(
+    |error| {
       tracing::warn!(%error, "budget notice row not built");
       None
-    }
-  }
+    },
+    |entry| {
+      Some(SubmissionDraft::Write(WriteSubmissionDraft {
+        request_id: Some(notice.request_id),
+        entry,
+      }))
+    },
+  )
 }
 
 /// Deliver the wrap-up `notice` to the session's main conversation as a
@@ -456,9 +460,10 @@ pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
           };
           let mut written = false;
           for draft in due.into_iter().filter_map(row) {
-            match conversation.submit(draft, &cx).await {
-              Ok(_) => written = true,
-              Err(error) => tracing::warn!(%error, "budget notice not written"),
+            if let Err(error) = conversation.submit(draft, &cx).await {
+              tracing::warn!(%error, "budget notice not written");
+            } else {
+              written = true;
             }
           }
           Ok(written.then_some(PlaceQueued))

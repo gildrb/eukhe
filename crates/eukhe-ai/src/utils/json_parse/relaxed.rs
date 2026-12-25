@@ -50,26 +50,24 @@ fn skip_insignificant(bytes: &[u8], mut index: usize) -> usize {
     if bytes.get(index) != Some(&b'/') {
       return index;
     }
-    match bytes.get(index + 1) {
-      Some(b'/') => {
-        // A line comment runs to its newline.
-        index += 2;
-        index += bytes[index..]
-          .iter()
-          .position(|&byte| byte == b'\n')
-          .unwrap_or(bytes.len() - index);
-      }
-      Some(b'*') => {
-        // A block comment runs to its closing `*/`; an unterminated
-        // one runs to the end of the input.
-        index += 2;
-        let rest = &bytes[index..];
-        index += rest
-          .windows(2)
-          .position(|pair| pair == b"*/".as_slice())
-          .map_or(rest.len(), |close| close + 2);
-      }
-      Some(_) | None => return index,
+    if bytes.get(index + 1) == Some(&b'/') {
+      // A line comment runs to its newline.
+      index += 2;
+      index += bytes[index..]
+        .iter()
+        .position(|&byte| byte == b'\n')
+        .unwrap_or(bytes.len() - index);
+    } else if bytes.get(index + 1) == Some(&b'*') {
+      // A block comment runs to its closing `*/`; an unterminated
+      // one runs to the end of the input.
+      index += 2;
+      let rest = &bytes[index..];
+      index += rest
+        .windows(2)
+        .position(|pair| pair == b"*/".as_slice())
+        .map_or(rest.len(), |close| close + 2);
+    } else {
+      return index;
     }
   }
 }
@@ -86,15 +84,21 @@ impl Parser<'_> {
   }
 
   fn value(&mut self, barewords: Barewords) -> Option<JsonValue> {
-    match *self.bytes.get(self.pos)? {
-      b'{' => self.object(),
-      b'[' => self.array(),
-      quote @ (b'"' | b'\'') => self.string(quote).map(JsonValue::String),
-      b'-' | b'+' | b'.' | b'0'..=b'9' => self.number(),
-      _ => self.keyword().or_else(|| match barewords {
-        Barewords::Recovered => self.bareword().map(JsonValue::String),
-        Barewords::Refused => None,
-      }),
+    let byte = *self.bytes.get(self.pos)?;
+    if byte == b'{' {
+      self.object()
+    } else if byte == b'[' {
+      self.array()
+    } else if matches!(byte, b'"' | b'\'') {
+      self.string(byte).map(JsonValue::String)
+    } else if matches!(byte, b'-' | b'+' | b'.' | b'0'..=b'9') {
+      self.number()
+    } else {
+      self.keyword().or_else(|| {
+        (barewords == Barewords::Recovered)
+          .then(|| self.bareword().map(JsonValue::String))
+          .flatten()
+      })
     }
   }
 
@@ -123,26 +127,23 @@ impl Parser<'_> {
       // A backslash at the end leaves the string unterminated.
       let escape = *self.bytes.get(index + 1)?;
       index += 2;
-      match escape {
-        b'\'' => out.push('\''),
-        b'u' => match super::unicode_escape(self.bytes, index) {
-          Ok((character, end)) => {
-            index = end;
-            out.push(character);
-          }
+      if escape == b'\'' {
+        out.push('\'');
+      } else if escape == b'u' {
+        if let Ok((character, end)) = super::unicode_escape(self.bytes, index) {
+          index = end;
+          out.push(character);
+        } else {
           // An invalid `\u` stays literal.
-          Err(_) => out.push_str("\\u"),
-        },
-        escape => {
-          if let Some(character) = super::simple_escape(escape) {
-            out.push(character);
-          } else {
-            // Keep the backslash; the escaped character (possibly
-            // multi-byte) starts the next run.
-            out.push('\\');
-            index -= 1;
-          }
+          out.push_str("\\u");
         }
+      } else if let Some(character) = super::simple_escape(escape) {
+        out.push(character);
+      } else {
+        // Keep the backslash; the escaped character (possibly
+        // multi-byte) starts the next run.
+        out.push('\\');
+        index -= 1;
       }
       run_start = index;
     }
@@ -152,10 +153,10 @@ impl Parser<'_> {
   /// Whether a single quote closes its string: the next significant byte
   /// ends a value, or the input ends (`json-lexer.ts:364-372`).
   fn quote_closes(&self, from: usize) -> bool {
-    match self.bytes.get(skip_insignificant(self.bytes, from)) {
-      Some(b',' | b'}' | b']' | b':') | None => true,
-      Some(_) => false,
-    }
+    matches!(
+      self.bytes.get(skip_insignificant(self.bytes, from)),
+      Some(b',' | b'}' | b']' | b':') | None
+    )
   }
 
   /// A numeric token read with JS `Number(token)`; a non-finite or
@@ -191,13 +192,18 @@ impl Parser<'_> {
     let mut index = start;
     loop {
       // The end of the input first: a truncated value.
-      match *self.bytes.get(index)? {
-        b',' | b'}' | b']' | b'\n' | b'\r' => break,
-        b'"' | b'{' | b'[' => return None,
-        // A `:` before `/` or `\` is a URL or a Windows path.
-        b':' if !matches!(self.bytes.get(index + 1), Some(b'/' | b'\\')) => return None,
-        _ => index += 1,
+      let byte = *self.bytes.get(index)?;
+      if matches!(byte, b',' | b'}' | b']' | b'\n' | b'\r') {
+        break;
       }
+      if matches!(byte, b'"' | b'{' | b'[') {
+        return None;
+      }
+      // A `:` before `/` or `\` is a URL or a Windows path.
+      if byte == b':' && !matches!(self.bytes.get(index + 1), Some(b'/' | b'\\')) {
+        return None;
+      }
+      index += 1;
     }
     let word = self.text[start..index].trim_end_matches([' ', '\t']);
     if NON_RECOVERABLE_BAREWORDS.contains(&word) {
@@ -246,9 +252,10 @@ impl Parser<'_> {
   fn object(&mut self) -> Option<JsonValue> {
     let mut map = JsonObject::new();
     self.delimited(b'}', |parser| {
-      let key = match *parser.bytes.get(parser.pos)? {
-        quote @ (b'"' | b'\'') => parser.string(quote)?,
-        _ => parser.unquoted_key()?,
+      let key = if let quote @ (b'"' | b'\'') = *parser.bytes.get(parser.pos)? {
+        parser.string(quote)?
+      } else {
+        parser.unquoted_key()?
       };
       parser.skip_insignificant();
       if parser.bytes.get(parser.pos) != Some(&b':') {
@@ -274,58 +281,5 @@ impl Parser<'_> {
 }
 
 #[cfg(test)]
-mod tests {
-  use serde_json::json;
-
-  use super::*;
-
-  #[test]
-  fn reads_the_relaxed_dialect() {
-    assert_eq!(
-      parse("{'path': 'a.rs', limit: 3, /* note */ case: True, skip: None,}"),
-      Some(json!({"path": "a.rs", "limit": 3, "case": true, "skip": null}))
-    );
-    assert_eq!(
-      parse("// lead\n[,1,,+2, .5, 0x10, 0b11,] // tail"),
-      Some(json!([1, 2, 0.5, 16, 3]))
-    );
-    assert_eq!(
-      parse("{\"text\": \"a\tb\\q\\u00e9\\ud83d\\ude00\\ud800\"}"),
-      Some(json!({"text": "a\tb\\q\u{e9}\u{1F600}\u{FFFD}"}))
-    );
-    assert_eq!(
-      parse("{'note': 'it's', 'path': C:\\dir\\é, 'url': http://x/y }"),
-      Some(json!({"note": "it's", "path": "C:\\dir\\é", "url": "http://x/y"}))
-    );
-    assert_eq!(
-      parse("{\"name\": , \"2\": 1, \"1\": 0, \"name\": 'n'}"),
-      Some(json!({"1": 0, "2": 1, "name": "n"}))
-    );
-    assert_eq!(parse("'\\é'"), Some(json!("\\é")));
-  }
-
-  #[test]
-  fn rejects_truncation_trailing_garbage_and_unsafe_barewords() {
-    for text in [
-      "",
-      "{\"path\": \"a.rs\"",
-      "{\"path\": \"a.rs",
-      "{\"path\": \"a\\",
-      "[1, 2",
-      "{\"path\": a.rs",
-      "{\"a\": 1} x",
-      "{\"a\": 1}}",
-      "{\"a\": foo \"b\": 2}",
-      "{\"a\": 1 \"b\": 2}",
-      "{\"a\": x: 1}",
-      "{\"a\": NaN}",
-      "{\"a\": -Infinity}",
-      "{\"a\": 1e400}",
-      "{\"a\": 1.2.3}",
-      "{\"a\" 1}",
-      "bare",
-    ] {
-      assert_eq!(parse(text), None, "{text:?}");
-    }
-  }
-}
+#[path = "relaxed_tests.rs"]
+mod tests;

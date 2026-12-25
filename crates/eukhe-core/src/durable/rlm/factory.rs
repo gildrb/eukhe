@@ -84,7 +84,10 @@ impl FactoryHost {
     let local = self.local_harness_state();
     let entry = spec_scope
       .stores(local.as_ref(), &global)
-      .find_map(|store| store.entries.get(&RefinementKind::Factory)?.get(spec_id))?;
+      .find_map(|store| {
+        let entry = store.entries.get(&RefinementKind::Factory)?;
+        entry.get(spec_id)
+      })?;
     let arguments = entry
       .arguments
       .get("machine")
@@ -95,8 +98,8 @@ impl FactoryHost {
     };
     let states = argument_object
       .get("states")
-      .or_else(|| argument_object.get("nodes"))?
-      .as_array()?;
+      .or_else(|| argument_object.get("nodes"))
+      .and_then(Value::as_array)?;
     let mut selectors = Vec::new();
     for subagent in states.iter().filter_map(|state| state.get("subagent")) {
       let model = if let Some(inline) = subagent.as_object() {
@@ -123,10 +126,11 @@ impl FactoryHost {
           .and_then(|entry| entry.metadata.get("model"))
           .and_then(Value::as_str)
       };
-      if let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) {
-        if !selectors.iter().any(|seen| seen == model) {
-          selectors.push(model.to_owned());
-        }
+      let Some(model) = model.map(str::trim).filter(|model| !model.is_empty()) else {
+        continue;
+      };
+      if !selectors.iter().any(|seen| seen == model) {
+        selectors.push(model.to_owned());
       }
     }
     Some(selectors)
@@ -162,9 +166,9 @@ impl FactoryHost {
       .map(|selector| resolve_declared_model(&searchable, selector).cloned())
       .collect();
     for (selector, model) in selectors.into_iter().zip(matches) {
-      let model = model
-        .or_else(|| self.session_model_fallback(&registry, &selector))
-        .ok_or_else(|| unavailable_error(&selector))?;
+      let Some(model) = model.or_else(|| self.session_model_fallback(&registry, &selector)) else {
+        return Err(::core::convert::Into::into(unavailable_error(&selector)));
+      };
       if let Some(allowlist) = &self.config.allowed_models {
         let pinned = format!("{}/{}", model.provider, model.id).to_lowercase();
         if !crate::models::model_allowed(&pinned, allowlist) {
@@ -308,18 +312,13 @@ pub enum FactoryActivityAction {
   Resume,
 }
 
+const ACTION_NAMES: [&str; 6] = ["graph", "status", "watch", "run", "stop", "resume"];
+
 impl FactoryActivityAction {
   /// The action's wire name.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
-    match self {
-      Self::Graph => "graph",
-      Self::Status => "status",
-      Self::Watch => "watch",
-      Self::Run => "run",
-      Self::Stop => "stop",
-      Self::Resume => "resume",
-    }
+    ACTION_NAMES[self as usize]
   }
 
   fn parse(action: &str) -> Option<Self> {

@@ -172,9 +172,10 @@ pub async fn create_compaction(
   input: CompactionInput,
   owner: Option<TaskId>,
 ) -> SessionResult<TaskId<CompactionResult>> {
-  let ownership = match owner {
-    None => TaskOwnership::Conversation,
-    Some(task_id) => TaskOwnership::Task { task_id },
+  let ownership = if let Some(task_id) = owner {
+    TaskOwnership::Task { task_id }
+  } else {
+    TaskOwnership::Conversation
   };
   let background = owner.is_none() && input.reason != CompactionReason::Manual;
   let task_id = tx

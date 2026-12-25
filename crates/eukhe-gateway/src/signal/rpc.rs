@@ -334,10 +334,10 @@ async fn supervise(
                   // The line may hold message text: log only the parse error.
                   Err(error) => tracing::warn!(%error, "unrecognized signal-cli output line"),
               },
-              Ok(None) => break match running.child.wait().await {
-                  Ok(status) => format!("it exited with {status}"),
-                  Err(error) => format!("waiting for it failed: {error}"),
-              },
+              Ok(None) => break running.child.wait().await.map_or_else(
+                  |error| format!("waiting for it failed: {error}"),
+                  |status| format!("it exited with {status}"),
+              ),
               Err(error) => {
                   running.kill().await;
                   break format!("reading its output failed: {error}");
@@ -345,12 +345,16 @@ async fn supervise(
           },
           written = &mut running.writer => {
               running.kill().await;
-              break match written {
-                  Ok(Ok(())) => "its request queue closed".to_owned(),
-                  Ok(Err(error)) => format!("{error:#}"),
-                  Err(error) => format!("its stdin writer failed: {error}"),
-              };
-          }
+              break written.map_or_else(
+                  |error| format!("its stdin writer failed: {error}"),
+                  |result| {
+                      result.map_or_else(
+                          |error| format!("{error:#}"),
+                          |()| "its request queue closed".to_owned(),
+                      )
+                  },
+              );
+          },
       }
     };
     shared.go_down(&reason).await;

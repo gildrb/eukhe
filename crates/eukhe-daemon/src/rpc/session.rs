@@ -133,9 +133,10 @@ impl ConnectionOutputs {
       return;
     }
     let mut buffer = self.buffer();
-    match buffer.as_mut() {
-      Some(buffered) => buffered.extend(frames),
-      None => {
+    if let Some(buffered) = buffer.as_mut() {
+      buffered.extend(frames);
+    } else {
+      {
         for frame in frames {
           self.writer.write(frame);
         }
@@ -147,12 +148,14 @@ impl ConnectionOutputs {
   pub(crate) fn write_events(&self, events: impl IntoIterator<Item = SessionEvent>) {
     let frames = events
       .into_iter()
-      .filter_map(|event| match serde_json::to_value(&event) {
-        Ok(frame) => Some(frame),
-        Err(error) => {
-          eprintln!("eukhe rpc: dropped a session event that does not serialize: {error}");
-          None
-        }
+      .filter_map(|event| {
+        (serde_json::to_value(&event)).map_or_else(
+          |error| {
+            eprintln!("eukhe rpc: dropped a session event that does not serialize: {error}");
+            None
+          },
+          Some,
+        )
       })
       .collect();
     self.write_all(frames);
@@ -415,37 +418,5 @@ async fn close_session(session: &EukheSession) {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  fn written(rx: &mut tokio::sync::mpsc::UnboundedReceiver<Value>) -> Vec<Value> {
-    let mut frames = Vec::new();
-    while let Ok(frame) = rx.try_recv() {
-      frames.push(frame);
-    }
-    frames
-  }
-
-  #[tokio::test]
-  async fn armed_outputs_buffer_until_the_flush() {
-    let (writer, mut rx) = LineWriter::channel();
-    let outputs = ConnectionOutputs::new(writer.clone());
-    outputs.write(json!({ "n": 1 }));
-    outputs.arm();
-    outputs.write_all(vec![json!({ "n": 2 }), json!({ "n": 3 })]);
-    writer.write(json!({ "response": true }));
-    outputs.flush();
-    outputs.write(json!({ "n": 4 }));
-    assert_eq!(
-      written(&mut rx),
-      vec![
-        json!({ "n": 1 }),
-        json!({ "response": true }),
-        json!({ "n": 2 }),
-        json!({ "n": 3 }),
-        json!({ "n": 4 }),
-      ]
-    );
-  }
-}
+#[path = "session_tests.rs"]
+mod tests;

@@ -36,9 +36,10 @@ pub(crate) fn aborted_error() -> Thrown {
 /// by TS for debugging only and never read, so it is not carried.
 pub(crate) fn codex_api_error(message: String, code: Option<String>) -> Thrown {
   let error = ErrorObject::named(CODEX_API_ERROR, message);
-  match code {
-    Some(code) => error.with_code(DiagnosticCode::String(code)),
-    None => error,
+  if let Some(code) = code {
+    error.with_code(DiagnosticCode::String(code))
+  } else {
+    error
   }
   .thrown()
 }
@@ -61,18 +62,20 @@ pub(crate) fn provider_stream_event_callback_error(cause: &Thrown) -> Thrown {
 /// numeric close code is the error's `code`.
 pub(crate) fn websocket_close_error(message: String, code: Option<u16>) -> Thrown {
   let error = ErrorObject::named(WEBSOCKET_CLOSE_ERROR, message);
-  match code {
-    Some(code) => error.with_code(DiagnosticCode::Number(f64::from(code))),
-    None => error,
+  if let Some(code) = code {
+    error.with_code(DiagnosticCode::Number(f64::from(code)))
+  } else {
+    error
   }
   .thrown()
 }
 
 /// The error's `code` as a string, when it is one.
 fn string_code(code: Option<&DiagnosticCode>) -> Option<&str> {
-  match code {
-    Some(DiagnosticCode::String(code)) => Some(code),
-    Some(DiagnosticCode::Number(_)) | None => None,
+  if let Some(DiagnosticCode::String(code)) = code {
+    Some(code)
+  } else {
+    None
   }
 }
 
@@ -123,10 +126,12 @@ pub(crate) fn extract_websocket_error(message: Option<&str>) -> Thrown {
 pub(crate) fn extract_websocket_close_error(code: Option<u16>, reason: Option<&str>) -> Thrown {
   let code_text = code.map_or_else(String::new, |code| format!(" {code}"));
   let reason = reason.filter(|reason| !reason.is_empty());
-  let reason_text = match reason {
-    Some(reason) => format!(" {reason}"),
-    None if code == Some(WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE) => " message too big".to_owned(),
-    None => String::new(),
+  let reason_text = if let Some(reason) = reason {
+    format!(" {reason}")
+  } else if code == Some(WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE) {
+    " message too big".to_owned()
+  } else {
+    String::new()
   };
   let message = format!("WebSocket closed{code_text}{reason_text}");
   websocket_close_error(js_trim(&message).to_owned(), code)
@@ -284,9 +289,10 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
         .to_owned(),
       );
     }
-    message = match field("message").filter(|value| js_truthy(value)) {
-      Some(value) => js_to_string(value),
-      None => friendly_message.clone().unwrap_or(message),
+    message = if let Some(value) = field("message").filter(|value| js_truthy(value)) {
+      js_to_string(value)
+    } else {
+      friendly_message.clone().unwrap_or(message)
     };
     code_text = Some(code).filter(|code| !code.is_empty());
   }
@@ -333,31 +339,28 @@ pub(crate) fn to_provider_error(error: &Thrown) -> ProviderError {
     });
   }
   if let Some(object) = error.downcast_ref::<ErrorObject>() {
-    match object.name.as_str() {
-      CODEX_API_ERROR | CODEX_PROTOCOL_ERROR => {
-        return ProviderError::Http(ProviderHttpError {
-          message: object.message.clone(),
-          status: None,
-          body: None,
-          headers: std::collections::HashMap::new(),
-          request_id: None,
-          sdk_name: Some(object.name.clone()),
-          retry_after_ms: None,
-          provider_error_type: string_code(object.code.as_ref()).map(str::to_owned),
-        });
-      }
-      WEBSOCKET_CLOSE_ERROR => {
-        return ProviderError::Transport(ProviderWsTransportError {
-          message: object.message.clone(),
-          close_code: match object.code {
-            // Close codes are u16 by construction.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            Some(DiagnosticCode::Number(code)) => Some(code as u16),
-            Some(DiagnosticCode::String(_)) | None => None,
-          },
-        });
-      }
-      _ => {}
+    if matches!(object.name.as_str(), CODEX_API_ERROR | CODEX_PROTOCOL_ERROR) {
+      return ProviderError::Http(ProviderHttpError {
+        message: object.message.clone(),
+        status: None,
+        body: None,
+        headers: std::collections::HashMap::new(),
+        request_id: None,
+        sdk_name: Some(object.name.clone()),
+        retry_after_ms: None,
+        provider_error_type: string_code(object.code.as_ref()).map(str::to_owned),
+      });
+    }
+    if object.name == WEBSOCKET_CLOSE_ERROR {
+      return ProviderError::Transport(ProviderWsTransportError {
+        message: object.message.clone(),
+        close_code: match object.code {
+          // Close codes are u16 by construction.
+          #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+          Some(DiagnosticCode::Number(code)) => Some(code as u16),
+          Some(DiagnosticCode::String(_)) | None => None,
+        },
+      });
     }
   }
   ProviderError::Message(format_thrown_value(error))

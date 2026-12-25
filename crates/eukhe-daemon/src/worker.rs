@@ -441,9 +441,10 @@ impl Worker {
         let reporter = herdr
           .lock()
           .unwrap_or_else(std::sync::PoisonError::into_inner);
-        match error_hold {
-          None => reporter.run_started(),
-          Some(error_hold) => reporter.run_ended(error_hold, more_queued),
+        if let Some(error_hold) = error_hold {
+          reporter.run_ended(error_hold, more_queued);
+        } else {
+          reporter.run_started();
         }
         drop(reporter);
         // The park: the idle-passivation window (and the

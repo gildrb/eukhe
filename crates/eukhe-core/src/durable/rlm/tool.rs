@@ -104,19 +104,19 @@ fn error_result(message: String) -> ToolExecutionResult {
 
 /// A failed boot and a failed execution both defer to the call's abort.
 fn kernel_failure(cx: &Context, error: &anyhow::Error) -> SessionResult<ToolExecutionResult> {
-  match aborted(cx) {
-    Some(abort) => Err(abort),
-    None => Ok(error_result(format!("{error:#}"))),
+  if let Some(abort) = aborted(cx) {
+    Err(abort)
+  } else {
+    Ok(error_result(format!("{error:#}")))
   }
 }
 
 /// Resolves when the call aborts; never for a call without an abort signal.
 pub(crate) async fn call_aborted(cx: &Context) {
-  match cx.abort_signal() {
-    Some(signal) => {
-      signal.cancelled().await;
-    }
-    None => std::future::pending().await,
+  if let Some(signal) = cx.abort_signal() {
+    signal.cancelled().await;
+  } else {
+    std::future::pending::<()>().await;
   }
 }
 
@@ -141,11 +141,10 @@ async fn execute(
   api: Arc<dyn ToolExecutionApi>,
   cx: &Context,
 ) -> SessionResult<ToolExecutionResult> {
-  let code = args
-    .get("code")
-    .and_then(PiJsonValue::as_str)
-    .ok_or_else(|| SessionError::error("python tool requires a code string"))?
-    .to_owned();
+  let Some(code) = args.get("code").and_then(PiJsonValue::as_str) else {
+    return Err(SessionError::error("python tool requires a code string"));
+  };
+  let code = code.to_owned();
   let label = cell_label(args, &code);
   let budget = runtime.deps.blocking_budget();
   let mut deadline = tokio::time::Instant::now() + budget;
@@ -162,9 +161,10 @@ async fn execute(
     .map_err(|error| session_error(&error))?;
 
   if let Some(running) = kernel.jobs.running() {
-    return match wait::served(&code) {
-      Some(ask) => serve_wait(runtime, &running, ask, conversation_id, &api, cx).await,
-      None => Ok(busy_result(&running)),
+    return if let Some(ask) = wait::served(&code) {
+      serve_wait(runtime, &running, ask, conversation_id, &api, cx).await
+    } else {
+      Ok(busy_result(&running))
     };
   }
 
@@ -445,11 +445,8 @@ async fn settle_detached(
 /// `text`, then one line per diagnostic (its message and what it bounded).
 pub(crate) fn with_diagnostics(mut text: String, diagnostics: &[ToolDiagnostic]) -> String {
   for diagnostic in diagnostics {
-    let severity = match diagnostic.severity {
-      ToolDiagnosticSeverity::Info => "info",
-      ToolDiagnosticSeverity::Warn => "warn",
-      ToolDiagnosticSeverity::Error => "error",
-    };
+    const SEVERITIES: [&str; 3] = ["info", "warn", "error"];
+    let severity = SEVERITIES[diagnostic.severity as usize];
     let bound = describe_bound(diagnostic.omitted.as_ref(), diagnostic.artifact.as_deref());
     let _infallible = write!(text, "\n[{severity}] {} {bound}", diagnostic.message);
   }

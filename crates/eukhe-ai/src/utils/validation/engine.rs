@@ -150,20 +150,36 @@ pub(crate) fn can_additional_properties_fast(schema: &JsValue) -> Option<usize> 
 }
 
 /// `Schema.IsType` value checks (`CheckTypeName`).
+type TypeCheck = fn(&JsValue) -> bool;
+
+const TYPE_CHECKS: &[(&str, TypeCheck)] = &[
+  ("object", |value| matches!(value, JsValue::Object(_))),
+  ("array", |value| matches!(value, JsValue::Array(_))),
+  ("boolean", |value| matches!(value, JsValue::Bool(_))),
+  (
+    "integer",
+    |value| matches!(value, JsValue::Number(number) if is_integer(*number)),
+  ),
+  (
+    "number",
+    |value| matches!(value, JsValue::Number(number) if number.is_finite()),
+  ),
+  ("null", |value| matches!(value, JsValue::Null)),
+  ("string", |value| matches!(value, JsValue::String(_))),
+  // Native functions are constructors per `Guard.IsConstructor` (`[native code]`).
+  ("constructor", |value| matches!(value, JsValue::Function(_))),
+  ("function", |value| matches!(value, JsValue::Function(_))),
+  ("bigint", |_| false),
+  ("symbol", |_| false),
+  ("undefined", |_| false),
+  ("void", |_| false),
+];
+
 fn check_type_name(name: &str, value: &JsValue) -> bool {
-  match name {
-    "object" => matches!(value, JsValue::Object(_)),
-    "array" => matches!(value, JsValue::Array(_)),
-    "boolean" => matches!(value, JsValue::Bool(_)),
-    "integer" => matches!(value, JsValue::Number(number) if is_integer(*number)),
-    "number" => matches!(value, JsValue::Number(number) if number.is_finite()),
-    "null" => matches!(value, JsValue::Null),
-    "string" => matches!(value, JsValue::String(_)),
-    // Native functions are constructors per `Guard.IsConstructor` (`[native code]`).
-    "constructor" | "function" => matches!(value, JsValue::Function(_)),
-    "bigint" | "symbol" | "undefined" | "void" => false,
-    _ => true,
-  }
+  TYPE_CHECKS
+    .iter()
+    .find_map(|(type_name, check)| (*type_name == name).then_some(*check))
+    .is_none_or(|check| check(value))
 }
 
 pub(super) enum TypeMismatch<'s> {
@@ -174,18 +190,17 @@ pub(super) enum TypeMismatch<'s> {
 /// One matching name admits the value. One non-string invalidates the
 /// keyword, so only an array of mismatches (including an empty one) fails.
 pub(super) fn type_mismatch<'s>(schema: &'s JsValue, value: &JsValue) -> Option<TypeMismatch<'s>> {
-  match keywords::get(schema, "type")? {
-    JsValue::String(name) => (!check_type_name(name, value)).then_some(TypeMismatch::Name(name)),
-    JsValue::Array(names) => names
+  let type_ = keywords::get(schema, "type")?;
+  if let JsValue::String(name) = type_ {
+    return (!check_type_name(name, value)).then_some(TypeMismatch::Name(name.as_str()));
+  }
+  if let JsValue::Array(names) = type_ {
+    return names
       .iter()
       .all(|item| super::js_string(item).is_some_and(|name| !check_type_name(name, value)))
-      .then_some(TypeMismatch::Alternatives(names)),
-    JsValue::Null
-    | JsValue::Bool(_)
-    | JsValue::Number(_)
-    | JsValue::Object(_)
-    | JsValue::Function(_) => None,
+      .then_some(TypeMismatch::Alternatives(names));
   }
+  None
 }
 
 /// `Guard.IsValueLike(value) ? value === constant : Guard.IsDeepEqual(value, constant)`.
@@ -208,14 +223,17 @@ fn deep_equal(left: &JsValue, right: &JsValue) -> bool {
     }
     // `Object.getOwnPropertyNames(array)` lists the indices and `length`.
     (JsValue::Object(left_object), JsValue::Array(right_items)) => {
-      deep_equal_object(left_object, right_items.len() + 1, |key| match key {
-        "length" => Some(Cow::Owned(JsValue::Number(super::js_value::usize_to_f64(
-          right_items.len(),
-        )))),
-        _ => crate::utils::js::array_index_key(key)
-          .and_then(|index| usize::try_from(index).ok())
-          .and_then(|index| right_items.get(index))
-          .map(Cow::Borrowed),
+      deep_equal_object(left_object, right_items.len() + 1, |key| {
+        if let "length" = key {
+          Some(Cow::Owned(JsValue::Number(super::js_value::usize_to_f64(
+            right_items.len(),
+          ))))
+        } else {
+          crate::utils::js::array_index_key(key)
+            .and_then(|index| usize::try_from(index).ok())
+            .and_then(|index| right_items.get(index))
+            .map(Cow::Borrowed)
+        }
       })
     }
     (JsValue::Array(_) | JsValue::Object(_), _) => false,
@@ -374,41 +392,5 @@ pub(crate) fn unique_items_pass(schema: &JsValue, items: &[JsValue]) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn grapheme_lengths_follow_typebox() {
-    assert!(is_max_length("abc", 3.0));
-    assert!(!is_max_length("abcd", 3.0));
-    // "e" + combining acute counts as one grapheme.
-    assert!(is_max_length("e\u{301}", 1.0));
-    assert!(!is_min_length("e\u{301}", 2.0));
-    // Astral characters count once.
-    assert!(is_max_length("😀😀", 2.0));
-    assert!(is_min_length("ab", -1.0));
-    assert!(is_max_length("a\u{200d}b\u{301}", 1.0));
-    assert!(is_min_length("a\u{200d}", 2.0));
-    assert!(is_max_length("\u{1f1e6}\u{1f1e7}\u{1f1e8}", 2.0));
-  }
-
-  #[test]
-  fn multiple_of_tolerates_float_error() {
-    assert!(is_multiple_of(0.3, 0.1));
-    assert!(is_multiple_of(10.0, 0.5));
-    assert!(!is_multiple_of(10.0, 3.0));
-    assert!(is_multiple_of(7.0, 0.0001));
-  }
-
-  #[test]
-  fn hash_ignores_constructor_keys_and_key_order() {
-    let left = JsValue::from_json(&serde_json::json!({ "a": 1, "b": [true, null] }));
-    let right =
-      JsValue::from_json(&serde_json::json!({ "b": [true, null], "a": 1, "constructor": 5 }));
-    assert_eq!(hash(&left), hash(&right));
-    assert_ne!(
-      hash(&JsValue::Number(1.0)),
-      hash(&JsValue::String("1".to_owned()))
-    );
-  }
-}
+#[path = "engine_tests.rs"]
+mod tests;

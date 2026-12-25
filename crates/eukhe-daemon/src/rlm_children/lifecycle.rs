@@ -15,12 +15,16 @@ impl CreatedChild {
   /// The created session's live id (`activeSessionId`, the supervisor
   /// rows' `id` fallback) and name, from its summary.
   fn from_summary(summary: &Value) -> Result<Self> {
-    let active_session_id = summary
+    let Some(active_session_id) = summary
       .get("activeSessionId")
       .or_else(|| summary.get("id"))
       .and_then(Value::as_str)
       .filter(|id| !id.is_empty())
-      .ok_or_else(|| anyhow!("supervisor returned a session summary without an id"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "supervisor returned a session summary without an id"
+      )));
+    };
     Ok(Self {
       active_session_id: active_session_id.to_string(),
       session_name: summary

@@ -58,16 +58,19 @@ fn broken(name: &str, error: &std::io::Error, stderr: &mut dyn Write) -> i32 {
 
 /// GNU's wording of an I/O error.
 fn reason(error: &std::io::Error) -> String {
-  match error.kind() {
-    std::io::ErrorKind::NotFound => "No such file or directory".to_string(),
-    std::io::ErrorKind::PermissionDenied => "Permission denied".to_string(),
-    std::io::ErrorKind::AlreadyExists => "File exists".to_string(),
-    std::io::ErrorKind::IsADirectory => "Is a directory".to_string(),
-    std::io::ErrorKind::NotADirectory => "Not a directory".to_string(),
-    std::io::ErrorKind::DirectoryNotEmpty => "Directory not empty".to_string(),
-    std::io::ErrorKind::BrokenPipe => "Broken pipe".to_string(),
-    _ => error.to_string(),
-  }
+  const MESSAGES: &[(std::io::ErrorKind, &str)] = &[
+    (std::io::ErrorKind::NotFound, "No such file or directory"),
+    (std::io::ErrorKind::PermissionDenied, "Permission denied"),
+    (std::io::ErrorKind::AlreadyExists, "File exists"),
+    (std::io::ErrorKind::IsADirectory, "Is a directory"),
+    (std::io::ErrorKind::NotADirectory, "Not a directory"),
+    (std::io::ErrorKind::DirectoryNotEmpty, "Directory not empty"),
+    (std::io::ErrorKind::BrokenPipe, "Broken pipe"),
+  ];
+  MESSAGES
+    .iter()
+    .find_map(|&(kind, message)| (error.kind() == kind).then_some(message))
+    .map_or_else(|| error.to_string(), str::to_owned)
 }
 
 #[derive(Default)]
@@ -133,11 +136,23 @@ fn options(args: &[String], syntax: Syntax) -> Option<Options<'_>> {
   Some(parsed)
 }
 
+type FileCommand = fn(Options<'_>, &Path) -> Output;
+
+const FILE_COMMANDS: [(&str, &str, FileCommand); 7] = [
+  ("ls", "1aA", files::ls),
+  ("mkdir", "p", files::mkdir),
+  ("rm", "rRf", files::rm),
+  ("rmdir", "", files::rmdir),
+  ("touch", "", files::touch),
+  ("cp", "rR", files::cp),
+  ("mv", "", files::mv),
+];
+
 /// Run `words` in process on `io`: its exit status, or `None` (before
 /// any I/O) when it needs the external program.
 pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let (name, args) = words.split_first()?;
-  let files = |allowed, command: fn(Options<'_>, &Path) -> Output| {
+  let files = |allowed, command: FileCommand| {
     options(args, Syntax::Short(allowed)).map(|opts| command(opts, cwd))
   };
   let out = match name.as_str() {
@@ -152,14 +167,12 @@ pub(crate) fn run(words: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     "head" | "tail" => return text::head_tail(name, args, cwd, io),
     "wc" => return text::wc(args, cwd, io),
     "grep" => return grep::grep(args, cwd, io),
-    "ls" => files("1aA", files::ls),
-    "mkdir" => files("p", files::mkdir),
-    "rm" => files("rRf", files::rm),
-    "rmdir" => files("", files::rmdir),
-    "touch" => files("", files::touch),
-    "cp" => files("rR", files::cp),
-    "mv" => files("", files::mv),
-    _ => None,
+    _ => {
+      let (_, allowed, command) = FILE_COMMANDS
+        .iter()
+        .find(|(known, _, _)| *known == name.as_str())?;
+      files(allowed, *command)
+    }
   }?;
   Some(out.deliver(name, io))
 }

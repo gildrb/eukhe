@@ -352,9 +352,10 @@ impl<S: std::hash::BuildHasher + Default> RowForest<'_, S> {
     let mut groups: Vec<(Option<&str>, Vec<usize>)> = Vec::new();
     for child in ordered {
       let code = spawn_code(self.base[child].summary);
-      match groups.iter_mut().find(|(group, _)| *group == code) {
-        Some((_, kids)) => kids.push(child),
-        None => groups.push((code, vec![child])),
+      if let Some((_, kids)) = groups.iter_mut().find(|(group, _)| *group == code) {
+        kids.push(child);
+      } else {
+        groups.push((code, vec![child]));
       }
     }
     groups
@@ -436,7 +437,7 @@ fn spawn_code_rows(
       &format!(
         "{} +{hidden} more {}",
         crate::glyphs::ELLIPSIS,
-        if hidden == 1 { "line" } else { "lines" }
+        crate::memory_block::plural_word(hidden as u64, "line", "lines")
       ),
       "more",
     ));

@@ -12,11 +12,13 @@ pub(super) fn window(window: &Window) -> Result<Capture, Error> {
       permission: Permission::ScreenRecording,
     }));
   }
-  let id = windows::server_id(window).ok_or_else(|| {
-    Error::Refused(Refusal::Capture {
-      detail: format!("window {} has no window number", window.id).into(),
-    })
-  })?;
+  let Some(id) = windows::server_id(window) else {
+    return Err(::core::convert::Into::into({
+      Error::Refused(Refusal::Capture {
+        detail: format!("window {} has no window number", window.id).into(),
+      })
+    }));
+  };
   let image = capture::window(id).map_err(|failure| {
     Error::Refused(Refusal::Capture {
       detail: match failure {
@@ -55,14 +57,5 @@ fn unpremultiply(mut rgba: Vec<u8>) -> Vec<u8> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn translucent_pixels_get_straight_alpha_and_opaque_ones_stay() {
-    assert_eq!(
-      unpremultiply(vec![10, 20, 30, 255, 64, 32, 0, 128, 9, 9, 9, 0]),
-      [10, 20, 30, 255, 128, 64, 0, 128, 9, 9, 9, 0]
-    );
-  }
-}
+#[path = "capture_tests.rs"]
+mod tests;

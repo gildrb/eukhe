@@ -30,18 +30,24 @@ const MISSING_RESULT_TEXT: &str =
 /// laws/stop.bend R7 retries without it; omp
 /// `shouldDropTruncatedThinkingOnlyAssistant`).
 fn is_excluded(message: &Message) -> bool {
-  match message {
-    Message::Assistant(assistant) => match assistant.stop_reason {
-      StopReason::Aborted | StopReason::Error | StopReason::Deferred => true,
-      StopReason::Length => assistant.content.iter().all(|block| match block {
-        AssistantContentBlock::Text(text) => text.text.trim().is_empty(),
-        AssistantContentBlock::Thinking(_) => true,
-        AssistantContentBlock::ToolCall(_) => false,
-      }),
-      StopReason::Stop | StopReason::ToolUse | StopReason::Pending => false,
-    },
-    Message::System(_) | Message::User(_) | Message::ToolResult(_) => false,
+  let Message::Assistant(assistant) = message else {
+    return false;
+  };
+  if matches!(
+    assistant.stop_reason,
+    StopReason::Aborted | StopReason::Error | StopReason::Deferred
+  ) {
+    return true;
   }
+  if !matches!(assistant.stop_reason, StopReason::Length) {
+    return false;
+  }
+  assistant.content.iter().all(|block| {
+    let AssistantContentBlock::Text(text) = block else {
+      return !matches!(block, AssistantContentBlock::ToolCall(_));
+    };
+    text.text.trim().is_empty()
+  })
 }
 
 /// Head marker and newest visible entry that fix one committed context range.
@@ -62,24 +68,21 @@ pub(crate) async fn capture_context_bounds(
   cx: &Context,
   at: Option<EntryId>,
 ) -> SessionResult<Option<ContextBounds>> {
-  let tail = match at {
-    None => {
-      let page = storage
-        .scan_entries(&EntryQuery::new(conversation_id), 1, None, cx)
-        .await?;
-      let Some(tail) = page.items.first().map(|entry| entry.id) else {
-        return Ok(None);
-      };
-      tail
+  let tail = if let Some(at) = at {
+    if storage.entry_in(conversation_id, at, cx).await?.is_none() {
+      return Err(SessionError::error(format!(
+        "Entry {at} is not visible from conversation {conversation_id}"
+      )));
     }
-    Some(at) => {
-      if storage.entry_in(conversation_id, at, cx).await?.is_none() {
-        return Err(SessionError::error(format!(
-          "Entry {at} is not visible from conversation {conversation_id}"
-        )));
-      }
-      at
-    }
+    at
+  } else {
+    let page = storage
+      .scan_entries(&EntryQuery::new(conversation_id), 1, None, cx)
+      .await?;
+    let Some(tail) = page.items.first().map(|entry| entry.id) else {
+      return Ok(None);
+    };
+    tail
   };
   let head = storage
     .find_latest_head_marker(conversation_id, Some(tail), cx)
@@ -130,37 +133,35 @@ pub(crate) async fn read_context_from_bounds(
   };
   let storage = session.storage().as_ref();
   let head_id = |bounds: &ContextBounds| bounds.head.as_ref().map(|head| head.id);
-  let range = match previous {
-    Some(previous) if head_id(&previous.bounds) == head_id(&bounds) => {
-      match bounds.tail.cmp(&previous.bounds.tail) {
-        Ordering::Equal => previous,
-        Ordering::Less => {
-          let entries = previous
-            .entries
-            .iter()
-            .take_while(|entry| entry.id <= bounds.tail)
-            .cloned()
-            .collect();
-          Arc::new(derive_range(bounds, entries))
-        }
-        Ordering::Greater => {
-          let min_entry_id = EntryId::from_number(previous.bounds.tail.get() + 1);
-          let added = scan_range(
-            storage,
-            conversation_id,
-            Some(min_entry_id),
-            bounds.tail,
-            cx,
-          )
-          .await?;
-          Arc::new(extend_range(&previous, bounds, added))
-        }
-      }
-    }
-    Some(_) | None => {
-      let entries = scan_context(storage, conversation_id, &bounds, cx).await?;
+  let range = if let Some(previous) =
+    previous.filter(|previous| head_id(&previous.bounds) == head_id(&bounds))
+  {
+    let ordering = bounds.tail.cmp(&previous.bounds.tail);
+    if ordering == Ordering::Equal {
+      previous
+    } else if ordering == Ordering::Less {
+      let entries = previous
+        .entries
+        .iter()
+        .take_while(|entry| entry.id <= bounds.tail)
+        .cloned()
+        .collect();
       Arc::new(derive_range(bounds, entries))
+    } else {
+      let min_entry_id = EntryId::from_number(previous.bounds.tail.get() + 1);
+      let added = scan_range(
+        storage,
+        conversation_id,
+        Some(min_entry_id),
+        bounds.tail,
+        cx,
+      )
+      .await?;
+      Arc::new(extend_range(&previous, bounds, added))
     }
+  } else {
+    let entries = scan_context(storage, conversation_id, &bounds, cx).await?;
+    Arc::new(derive_range(bounds, entries))
   };
   Ok((range.derived.view.clone(), Some(range)))
 }
@@ -374,10 +375,15 @@ fn lead_with_system(
   mut messages: Vec<Arc<Message>>,
   head: Option<&EntryRecord>,
 ) -> Vec<Arc<Message>> {
-  let Some(index) = messages.iter().position(|message| match message.as_ref() {
-    Message::System(_) => true,
-    Message::User(_) => false,
-    Message::Assistant(_) | Message::ToolResult(_) => head.is_none(),
+  let Some(index) = messages.iter().position(|message| {
+    let message = message.as_ref();
+    if matches!(message, Message::System(_)) {
+      true
+    } else if matches!(message, Message::User(_)) {
+      false
+    } else {
+      head.is_none()
+    }
   }) else {
     return messages;
   };
@@ -518,22 +524,22 @@ pub fn order_tool_results(messages: &[Arc<Message>]) -> Vec<Arc<Message>> {
       continue;
     }
     let mut results: HashMap<&str, &Arc<Message>> = HashMap::new();
-    for candidate in &messages[index + 1..] {
-      match candidate.as_ref() {
-        Message::Assistant(_) => break,
-        Message::ToolResult(result) => {
-          results
-            .entry(result.tool_call_id.as_str())
-            .or_insert(candidate);
-        }
-        Message::System(_) | Message::User(_) => {}
-      }
+    for candidate in messages[index + 1..]
+      .iter()
+      .take_while(|message| !matches!(message.as_ref(), Message::Assistant(_)))
+    {
+      let Message::ToolResult(result) = candidate.as_ref() else {
+        continue;
+      };
+      results
+        .entry(result.tool_call_id.as_str())
+        .or_insert(candidate);
     }
     for call in calls {
-      ordered.push(match results.get(call.id.as_str()) {
-        Some(result) => Arc::clone(result),
-        None => Arc::new(missing_result(call, assistant.timestamp)),
-      });
+      ordered.push(results.get(call.id.as_str()).map_or_else(
+        || Arc::new(missing_result(call, assistant.timestamp)),
+        |result| Arc::clone(*result),
+      ));
     }
   }
   lift_calls(&mut ordered);

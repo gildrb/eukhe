@@ -167,10 +167,10 @@ impl UserContentBlock {
   /// is not text here, even when the raw block carries a `text` field.
   #[must_use]
   pub fn tagged_text(&self) -> Option<&str> {
-    match self {
-      Self::Text(content) => Some(&content.text),
-      Self::Image(_) | Self::Raw(_) => None,
-    }
+    let Self::Text(content) = self else {
+      return None;
+    };
+    Some(&content.text)
   }
 
   /// Text carried by this block for provider payload conversion: the modeled
@@ -216,10 +216,10 @@ impl AssistantContentBlock {
   /// Text of a text block; thinking and tool calls carry none.
   #[must_use]
   pub fn text(&self) -> Option<&str> {
-    match self {
-      Self::Text(content) => Some(&content.text),
-      Self::Thinking(_) | Self::ToolCall(_) => None,
-    }
+    let Self::Text(content) = self else {
+      return None;
+    };
+    Some(&content.text)
   }
 }
 
@@ -544,10 +544,7 @@ impl AccountOffer {
   /// True for [`AccountOffer::NotRefreshed`], the value the wire omits.
   #[must_use]
   pub fn is_not_refreshed(&self) -> bool {
-    match self {
-      Self::NotRefreshed => true,
-      Self::Offered | Self::NotOffered => false,
-    }
+    matches!(self, Self::NotRefreshed)
   }
 }
 

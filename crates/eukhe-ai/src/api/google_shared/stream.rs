@@ -77,12 +77,22 @@ pub(crate) fn build_params(
     .unwrap_or_default();
 
   let mut config = JsonObject::new();
-  if let Some(temperature) = options.stream.temperature {
-    config.insert("temperature".into(), json!(temperature));
-  }
-  if let Some(max_tokens) = options.stream.max_tokens {
-    config.insert("maxOutputTokens".into(), json!(max_tokens));
-  }
+  crate::api::insert_if_some(
+    &mut config,
+    "temperature",
+    options
+      .stream
+      .temperature
+      .map(|temperature| json!(temperature)),
+  );
+  crate::api::insert_if_some(
+    &mut config,
+    "maxOutputTokens",
+    options
+      .stream
+      .max_tokens
+      .map(|max_tokens| json!(max_tokens)),
+  );
 
   let quirks = crate::quirks::Quirks::of(model);
   let strict_plan = StrictPlan::new(
@@ -284,22 +294,20 @@ async fn run(
 /// The last text or thinking block stays open until a different block
 /// starts or the stream ends. Tool calls emit all three events together.
 fn close_block(output: &AssistantMessage, stream: &AssistantMessageEventStream) {
-  match output.content.last() {
-    Some(AssistantContentBlock::Text(text)) => {
-      stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
-        content_index: output.content.len() - 1,
-        content: text.text.to_string(),
-        partial,
-      });
-    }
-    Some(AssistantContentBlock::Thinking(thinking)) => {
-      stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
-        content_index: output.content.len() - 1,
-        content: thinking.thinking.to_string(),
-        partial,
-      });
-    }
-    Some(AssistantContentBlock::ToolCall(_)) | None => {}
+  if let Some(AssistantContentBlock::Text(text)) = output.content.last() {
+    stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
+      content_index: output.content.len() - 1,
+      content: text.text.to_string(),
+      partial,
+    });
+    return;
+  }
+  if let Some(AssistantContentBlock::Thinking(thinking)) = output.content.last() {
+    stream.push_partial(output, |partial| AssistantMessageEvent::ThinkingEnd {
+      content_index: output.content.len() - 1,
+      content: thinking.thinking.to_string(),
+      partial,
+    });
   }
 }
 
@@ -464,7 +472,7 @@ fn push_tool_call(
     .unwrap_or_else(|| {
       format!(
         "{}_{}_{}",
-        name_value.map_or_else(|| "undefined".to_owned(), js_to_string),
+        crate::api::undefined_or(name_value, js_to_string),
         now_ms(),
         kind.next_tool_call_number()
       )

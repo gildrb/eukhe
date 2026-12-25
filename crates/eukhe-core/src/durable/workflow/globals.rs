@@ -244,16 +244,22 @@ pub(super) enum Admission {
   Answer,
 }
 
-/// A row status's wire tag (`bend/ffi_workflow.bend`).
+/// A row status's wire tag (`bend/ffi_workflow.bend`), in the table's
+/// enum order.
+const STATUS_TAGS: &[(WorkflowAgentStatus, u32)] = &[
+  (WorkflowAgentStatus::Queued, 0),
+  (WorkflowAgentStatus::Running, 1),
+  (WorkflowAgentStatus::Done, 2),
+  (WorkflowAgentStatus::Failed, 3),
+  (WorkflowAgentStatus::Cancelled, 4),
+  (WorkflowAgentStatus::Cached, 5),
+];
+
 fn status_tag(status: WorkflowAgentStatus) -> u32 {
-  match status {
-    WorkflowAgentStatus::Queued => 0,
-    WorkflowAgentStatus::Running => 1,
-    WorkflowAgentStatus::Done => 2,
-    WorkflowAgentStatus::Failed => 3,
-    WorkflowAgentStatus::Cancelled => 4,
-    WorkflowAgentStatus::Cached => 5,
-  }
+  STATUS_TAGS
+    .iter()
+    .find(|(known, _)| *known == status)
+    .map_or(0, |(_, tag)| *tag)
 }
 
 /// Admit a call by its durable ordinal and reusable earlier answers.
@@ -298,10 +304,12 @@ pub(super) fn admit<'a>(
       1 => Ok((existing(Admission::Run)?, fresh)),
       2 => {
         let at = reader.count()?;
-        let hit = earlier.get(at).ok_or(WireError::Malformed {
-          at: 0,
-          expected: "a row of the earlier run",
-        })?;
+        let Some(hit) = earlier.get(at) else {
+          return Err(WireError::Malformed {
+            at: 0,
+            expected: "a row of the earlier run",
+          });
+        };
         let cached = AgentRow {
           status: WorkflowAgentStatus::Cached,
           child_name: None,
@@ -510,25 +518,31 @@ async fn batch(
   cx: Context,
 ) -> SessionResult<Option<JsonValue>> {
   let args = to_serde(args.as_ref())?;
-  let agents = args
+  let Some(agents) = args
     .get("agents")
     .and_then(Value::as_array)
     .filter(|agents| !agents.is_empty())
-    .ok_or_else(|| SessionError::type_error("wf.batch: agents must be a non-empty list"))?;
+  else {
+    return Err(::core::convert::Into::into(SessionError::type_error(
+      "wf.batch: agents must be a non-empty list",
+    )));
+  };
   let calls = agents
     .iter()
     .map(|agent| call_of(agent, "wf.batch"))
     .collect::<SessionResult<Vec<_>>>()?;
   let key = calls[0].ordinal;
   let ordinals: Vec<u32> = calls.iter().map(|call| call.ordinal).collect();
-  let count = args
-    .get("active")
-    .and_then(Value::as_u64)
-    .ok_or_else(|| SessionError::type_error("wf.batch: active must be a whole number"))?;
-  let slots = args
-    .get("slots")
-    .and_then(Value::as_u64)
-    .ok_or_else(|| SessionError::type_error("wf.batch: slots must be a whole number"))?;
+  let Some(count) = args.get("active").and_then(Value::as_u64) else {
+    return Err(::core::convert::Into::into(SessionError::type_error(
+      "wf.batch: active must be a whole number",
+    )));
+  };
+  let Some(slots) = args.get("slots").and_then(Value::as_u64) else {
+    return Err(::core::convert::Into::into(SessionError::type_error(
+      "wf.batch: slots must be a whole number",
+    )));
+  };
   let writing = if count == 0 {
     Writing::Idle
   } else {
@@ -557,7 +571,9 @@ async fn batch(
         move |tx| async move {
           let runs = tx_runs(&tx, conversation_id).await?;
           let batches = tx_batches(&tx, conversation_id).await?;
-          let run = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
+          let Some(run) = runs.runs.get(&run_id) else {
+            return Err(::core::convert::Into::into(no_record(&run_id)));
+          };
           // A rerun of a call a restart cut off: its wave stands.
           if let Some(batch) = batches.batches.get(&batch_key) {
             let running: Vec<u32> = batch
@@ -644,9 +660,10 @@ async fn agent(
       .commit(
         move |tx| async move {
           let mut run = required_run(&tx, conversation_id, &run_id).await?;
-          let resumed = match &run.resume_from {
-            Some(from) => tx_run(&tx, conversation_id, from).await?,
-            None => None,
+          let resumed = if let Some(from) = &run.resume_from {
+            tx_run(&tx, conversation_id, from).await?
+          } else {
+            None
           };
           let (action, row) = admit(&mut run, resumed.as_ref(), fresh);
           let admission = (action, row.clone());
@@ -669,21 +686,25 @@ async fn agent(
       )
       .await?
   };
-  let row = match admission {
-    (Admission::Answer, row) => return answer_value(row.result.as_ref(), row.status),
-    (Admission::Run, row) => row,
+  let (state, row) = admission;
+  let row = if state == Admission::Answer {
+    return answer_value(row.result.as_ref(), row.status);
+  } else {
+    row
   };
   let spawn = match (&call.options.access, batch) {
     (Access::ReadOnly, None) => Spawn::Help,
     (Access::Writes(_), Some((key, batch))) => {
-      let place = batch_crown(&batch)
+      let Some(place) = batch_crown(&batch)
         .ok()
         .and_then(|crown| place(&batch, &crown, ordinal))
-        .ok_or_else(|| {
+      else {
+        return Err(::core::convert::Into::into({
           SessionError::error(format!(
             "wf.agent: agent {ordinal} has no place in its batch"
           ))
-        })?;
+        }));
+      };
       Spawn::Leaf {
         batch: key,
         units: batch.units.len(),
@@ -722,13 +743,14 @@ fn answer_value(
 
 /// The task line that tells an agent what it may change.
 pub(super) fn access_line(access: &Access) -> String {
-  match access {
-        Access::ReadOnly => READ_ONLY.to_owned(),
-        Access::Writes(scope) => format!(
-            "Write only inside: {}. Changes elsewhere return to the workflow as conflicts and are not applied.\n\n",
-            scope.join(", ")
-        ),
-    }
+  if let Access::Writes(scope) = access {
+    format!(
+      "Write only inside: {}. Changes elsewhere return to the workflow as conflicts and are not applied.\n\n",
+      scope.join(", ")
+    )
+  } else {
+    READ_ONLY.to_owned()
+  }
 }
 
 /// Run the child of `row` to its end; what the script gets (`None`:
@@ -765,24 +787,28 @@ async fn run_agent(
   let host = Host { services, api, cx };
   let (first, wrote) = answer_of(host, name, &full_prompt, options, spawn, ordinal).await?;
   let (outcome, written) = match first {
-    Ok(answer) => match &options.schema {
-      None => (Ok(Value::String(answer)), wrote),
-      Some(schema) => match checked(&answer, schema) {
-        Ok(value) => (Ok(value), wrote),
-        Err(mismatch) => {
-          let retry = format!(
-                        "{full_prompt}\n\nAn earlier attempt answered this, which does not match the schema ({mismatch}):\n{answer}\n\nAnswer again; end with the matching ```json block."
-                    );
-          let retry_name = format!("{name}r");
-          record_child(api, cx, ordinal, retry_name.clone()).await?;
-          let (second, again) =
-            answer_of(host, &retry_name, &retry, options, spawn, ordinal).await?;
-          let checked = second
-            .and_then(|second| checked(&second, schema).map_err(AgentFailure::MismatchAfterRetry));
-          (checked, wrote.then(again))
+    Ok(answer) => {
+      if let Some(schema) = &options.schema {
+        match checked(&answer, schema) {
+          Ok(value) => (Ok(value), wrote),
+          Err(mismatch) => {
+            let retry = format!(
+                      "{full_prompt}\n\nAn earlier attempt answered this, which does not match the schema ({mismatch}):\n{answer}\n\nAnswer again; end with the matching ```json block."
+                  );
+            let retry_name = format!("{name}r");
+            record_child(api, cx, ordinal, retry_name.clone()).await?;
+            let (second, again) =
+              answer_of(host, &retry_name, &retry, options, spawn, ordinal).await?;
+            let checked = second.and_then(|second| {
+              checked(&second, schema).map_err(AgentFailure::MismatchAfterRetry)
+            });
+            (checked, wrote.then(again))
+          }
         }
-      },
-    },
+      } else {
+        (Ok(Value::String(answer)), wrote)
+      }
+    }
     Err(error) => (Err(error), wrote),
   };
   let mut problem = None;
@@ -805,12 +831,13 @@ async fn run_agent(
       (WorkflowAgentStatus::Failed, note, Outcome::Failed, None)
     }
   };
-  let (result, end) = match spawn {
-    Spawn::Help => (value, None),
-    Spawn::Leaf { batch, units, .. } => (
+  let (result, end) = if let Spawn::Leaf { batch, units, .. } = spawn {
+    (
       value.map(|value| json!({ "result": value, "conflicts": written.conflicts })),
       Some((batch.clone(), batch_outcome, written.patch_over(*units))),
-    ),
+    )
+  } else {
+    (value, None)
   };
   let stored = result.clone();
   let run_id = api.task_id().to_string();
@@ -911,7 +938,9 @@ async fn answer_of(
 }
 
 fn checked(answer: &str, schema: &Value) -> Result<Value, AnswerCheckError> {
-  let value = extract_json(answer).ok_or(AnswerCheckError::NoJson)?;
+  let Some(value) = extract_json(answer) else {
+    return Err(AnswerCheckError::NoJson);
+  };
   validate(&value, schema)?;
   Ok(value)
 }
@@ -970,9 +999,11 @@ async fn host_call(
   request_type: &str,
   data: Value,
 ) -> anyhow::Result<Value> {
-  let handler = services.host_requests.get(request_type).ok_or_else(|| {
-    anyhow::anyhow!("dynamic workflows need the eukhe daemon ({request_type} is not available)")
-  })?;
+  let Some(handler) = services.host_requests.get(request_type) else {
+    return Err(::core::convert::Into::into({
+      anyhow::anyhow!("dynamic workflows need the eukhe daemon ({request_type} is not available)")
+    }));
+  };
   handler(HostCall {
     data,
     cell_source_code: None,
@@ -1112,82 +1143,17 @@ fn end_of(name: &str, state: &Value) -> SessionResult<ChildEnd> {
       .ok_or(AgentFailure::NoAnswer);
     return Ok(ChildEnd::Settled(answer));
   }
-  Ok(match failure {
-    Some(ChildFailure::Interrupted | ChildFailure::WorkerExited | ChildFailure::Undelivered) => {
-      ChildEnd::Interrupted(error(status))
-    }
-    None
-    | Some(
-      ChildFailure::Provider { .. }
-      | ChildFailure::Aborted
-      | ChildFailure::Stalled
-      | ChildFailure::Unreachable,
-    ) => ChildEnd::Settled(Err(error(status))),
-  })
+  let interrupted = matches!(
+    failure,
+    Some(ChildFailure::Interrupted | ChildFailure::WorkerExited | ChildFailure::Undelivered)
+  );
+  if interrupted {
+    Ok(ChildEnd::Interrupted(error(status)))
+  } else {
+    Ok(ChildEnd::Settled(Err(error(status))))
+  }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use eukhe_types::pi_ai::StreamFailureKind;
-
-  #[test]
-  fn every_child_failure_is_failed_or_restartable_never_an_answer() {
-    let failures = [
-      ChildFailure::Aborted,
-      ChildFailure::Interrupted,
-      ChildFailure::WorkerExited,
-      ChildFailure::Undelivered,
-      ChildFailure::Stalled,
-      ChildFailure::Unreachable,
-    ]
-    .into_iter()
-    .chain(
-      StreamFailureKind::ALL
-        .iter()
-        .copied()
-        .map(|kind| ChildFailure::Provider { kind }),
-    );
-    for failure in failures {
-      let state = json!({
-        "status": "failed",
-        "answer": "partial output is not success",
-        "error": "failed child",
-        "failure": failure,
-      });
-      assert!(matches!(
-        end_of("child", &state).expect("typed failure"),
-        ChildEnd::Settled(Err(_)) | ChildEnd::Interrupted(_)
-      ));
-    }
-    for state in [
-      json!({}),
-      json!({ "status": "done" }),
-      json!({ "status": "failed", "error": "failed" }),
-      json!({ "status": "cancelled" }),
-      json!({ "status": "unknown" }),
-    ] {
-      assert!(matches!(
-        end_of("child", &state).expect("state"),
-        ChildEnd::Settled(Err(_))
-      ));
-    }
-    assert!(end_of(
-      "child",
-      &json!({
-        "status": "failed", "failure": { "cause": "invalid" },
-      })
-    )
-    .is_err());
-  }
-
-  #[test]
-  fn schema_null_is_an_answer_but_missing_or_invalid_json_is_not() {
-    assert_eq!(
-      checked("```json\nnull\n```", &json!({ "type": "null" })).expect("valid null"),
-      Value::Null,
-    );
-    assert!(checked("no JSON", &json!({ "type": "null" })).is_err());
-    assert!(checked("```json\nfalse\n```", &json!({ "type": "null" })).is_err());
-  }
-}
+#[path = "globals_tests.rs"]
+mod tests;

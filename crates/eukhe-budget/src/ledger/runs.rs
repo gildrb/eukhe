@@ -113,10 +113,11 @@ pub(super) fn plan_wrapped(
   agent: &str,
   plan: &PlanShare,
 ) -> Result<State, LedgerError> {
-  let member = state
-    .members
-    .get_mut(agent)
-    .ok_or_else(|| LedgerError::NotMember(agent.to_owned()))?;
+  let Some(member) = state.members.get_mut(agent) else {
+    return Err(::core::convert::Into::into(LedgerError::NotMember(
+      agent.to_owned(),
+    )));
+  };
   if member.phase == BudgetPhase::Working {
     member.phase = BudgetPhase::WrapUp;
     member.short = None;

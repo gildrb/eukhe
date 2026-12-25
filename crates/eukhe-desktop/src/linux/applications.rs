@@ -147,6 +147,13 @@ fn locale_names() -> Vec<String> {
 
 /// The desktop-entry string escapes: `\s`, `\n`, `\t`, `\r`, `\\`.
 fn unescape(value: &str) -> Result<String, EntryError> {
+  const ESCAPES: [(char, char); 5] = [
+    ('s', ' '),
+    ('n', '\n'),
+    ('t', '\t'),
+    ('r', '\r'),
+    ('\\', '\\'),
+  ];
   let mut output = String::with_capacity(value.len());
   let mut chars = value.chars();
   while let Some(character) = chars.next() {
@@ -154,26 +161,31 @@ fn unescape(value: &str) -> Result<String, EntryError> {
       output.push(character);
       continue;
     }
-    output.push(match chars.next() {
-      Some('s') => ' ',
-      Some('n') => '\n',
-      Some('t') => '\t',
-      Some('r') => '\r',
-      Some('\\') => '\\',
-      _ => return Err(EntryError::Malformed("an invalid escape sequence")),
-    });
+    let Some(next) = chars.next() else {
+      return Err(EntryError::Malformed("an invalid escape sequence"));
+    };
+    let Some(escaped) = ESCAPES
+      .iter()
+      .find_map(|&(from, to)| (next == from).then_some(to))
+    else {
+      return Err(EntryError::Malformed("an invalid escape sequence"));
+    };
+    output.push(escaped);
   }
   Ok(output)
 }
 
 /// A desktop-entry boolean, absent meaning false.
 fn flag(values: &HashMap<&str, &str>, key: &str) -> Result<bool, EntryError> {
-  match values.get(key).copied() {
-    None | Some("false") => Ok(false),
-    Some("true") => Ok(true),
-    Some(_) => Err(EntryError::Malformed(
+  let value = values.get(key).copied();
+  if value.is_none() || value == Some("false") {
+    Ok(false)
+  } else if value == Some("true") {
+    Ok(true)
+  } else {
+    Err(EntryError::Malformed(
       "a boolean key holds neither true nor false",
-    )),
+    ))
   }
 }
 
@@ -226,7 +238,11 @@ fn parse_entry(text: &str, path: &Path, id: String) -> Result<Entry, EntryError>
   if values.get("Type").copied() != Some("Application") {
     return Err(EntryError::NotApplication);
   }
-  let base = values.get("Name").ok_or(EntryError::Malformed("no Name"))?;
+  let Some(base) = values.get("Name") else {
+    return Err(::core::convert::Into::into(EntryError::Malformed(
+      "no Name",
+    )));
+  };
   let name = locale_names()
     .iter()
     .find_map(|locale| values.get(format!("Name[{locale}]").as_str()))
@@ -329,9 +345,11 @@ fn exec_argv(
         expanded.push(character);
         continue;
       }
-      let code = chars
-        .next()
-        .ok_or(EntryError::Malformed("an incomplete Exec field code"))?;
+      let Some(code) = chars.next() else {
+        return Err(::core::convert::Into::into(EntryError::Malformed(
+          "an incomplete Exec field code",
+        )));
+      };
       if index == 0 && code != '%' {
         return Err(EntryError::Malformed("a field code in the Exec executable"));
       }
@@ -387,9 +405,11 @@ fn exec_words(value: &str) -> Result<Vec<String>, EntryError> {
         started = true;
       }
       '\\' => {
-        let next = chars
-          .next()
-          .ok_or(EntryError::Malformed("a trailing backslash in Exec"))?;
+        let Some(next) = chars.next() else {
+          return Err(::core::convert::Into::into(EntryError::Malformed(
+            "a trailing backslash in Exec",
+          )));
+        };
         if quoted && !matches!(next, '"' | '`' | '$' | '\\') {
           return Err(EntryError::Malformed("an invalid quoted escape in Exec"));
         }
@@ -426,7 +446,9 @@ fn exec_words(value: &str) -> Result<Vec<String>, EntryError> {
 
 impl Entry {
   fn argv(&self) -> Result<Vec<String>, EntryError> {
-    let exec = self.exec.as_deref().ok_or(EntryError::NoExec)?;
+    let Some(exec) = self.exec.as_deref() else {
+      return Err(::core::convert::Into::into(EntryError::NoExec));
+    };
     exec_argv(exec, &self.name, self.icon.as_deref(), &self.path)
   }
 
@@ -447,9 +469,10 @@ impl Entry {
       id: self.id.clone(),
       name: self.name.clone(),
       path: self.path.clone(),
-      state: match pid {
-        Some(pid) => AppState::Running { pid: Some(pid) },
-        None => AppState::NotRunning,
+      state: if let Some(pid) = pid {
+        AppState::Running { pid: Some(pid) }
+      } else {
+        AppState::NotRunning
       },
     }
   }
@@ -510,16 +533,15 @@ pub(crate) fn application_at(path: &Path) -> Result<Application, Error> {
       || path.to_string_lossy().into_owned(),
       |root| desktop_id(root, path),
     );
-  match read_entry(path, id) {
-    Ok(entry) => Ok(entry.application(&processes())),
-    Err(EntryError::Read { .. } | EntryError::NotDesktopFile) => Err(
-      AppError::NotFound {
+  read_entry(path, id)
+    .map(|entry| entry.application(&processes()))
+    .map_err(|error| match error {
+      EntryError::Read { .. } | EntryError::NotDesktopFile => AppError::NotFound {
         input: path.to_string_lossy().into_owned(),
       }
       .into(),
-    ),
-    Err(error) => Err(error.into()),
-  }
+      error => error.into(),
+    })
 }
 
 /// `NoDisplay` entries are handlers and helpers, not apps a user opens.
@@ -543,8 +565,11 @@ fn terminal_command(
   program: &str,
   arguments: &[String],
 ) -> Result<Command, EntryError> {
-  let executable = executable_path(program, entry.working_directory.as_deref())
-    .ok_or_else(|| EntryError::Missing(program.to_owned()))?;
+  let Some(executable) = executable_path(program, entry.working_directory.as_deref()) else {
+    return Err(::core::convert::Into::into(EntryError::Missing(
+      program.to_owned(),
+    )));
+  };
   if let Some(helper) = resolve_executable("xdg-terminal-exec", None) {
     let mut command = Command::new(helper);
     if let Some(directory) = &entry.working_directory {
@@ -594,7 +619,9 @@ fn launch(
   activation: Activation,
 ) -> Result<Pid, EntryError> {
   let argv = entry.argv()?;
-  let (program, arguments) = argv.split_first().ok_or(EntryError::NoExec)?;
+  let Some((program, arguments)) = argv.split_first() else {
+    return Err(::core::convert::Into::into(EntryError::NoExec));
+  };
   let mut command = match entry.launch {
     Launch::Terminal => terminal_command(entry, program, arguments)?,
     Launch::Direct => {
@@ -651,62 +678,5 @@ fn start_time(stat: &str) -> Option<StartTime> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn exec_splits_quotes_and_drops_file_codes() {
-    let path = Path::new("/usr/share/applications/x.desktop");
-    assert_eq!(
-      exec_argv(r#"gedit --new-window "a b" %U"#, "Gedit", None, path),
-      Ok(vec![
-        "gedit".to_owned(),
-        "--new-window".to_owned(),
-        "a b".to_owned()
-      ])
-    );
-    assert_eq!(
-      exec_argv("app %i --name=%c", "App", Some("app-icon"), path),
-      Ok(vec![
-        "app".to_owned(),
-        "--icon".to_owned(),
-        "app-icon".to_owned(),
-        "--name=App".to_owned()
-      ])
-    );
-    assert_eq!(
-      exec_argv("app; rm -rf /", "App", None, path),
-      Err(EntryError::Malformed("a reserved character outside quotes"))
-    );
-    assert_eq!(
-      exec_argv("%f", "App", None, path),
-      Err(EntryError::Malformed("a field code in the Exec executable"))
-    );
-  }
-
-  #[test]
-  fn an_entry_parses_its_group_only() {
-    let text = "[Desktop Entry]\nType=Application\nName=Fixture\nExec=/bin/true\nNoDisplay=true\n\
-                    [Desktop Action new]\nName=Other\n";
-    let entry = parse_entry(
-      text,
-      Path::new("/a/fixture.desktop"),
-      "fixture.desktop".to_owned(),
-    );
-    assert!(entry.as_ref().is_ok_and(|entry| entry.name == "Fixture"
-      && entry.kind == AppKind::Helper
-      && entry.launch == Launch::Direct));
-    let hidden = "[Desktop Entry]\nType=Application\nName=X\nHidden=true\n";
-    assert_eq!(
-      parse_entry(hidden, Path::new("/a/x.desktop"), String::new()),
-      Err(EntryError::Hidden)
-    );
-  }
-
-  #[test]
-  fn the_start_time_follows_the_last_parenthesis() {
-    let stat = "42 (a b) c) S 1 42 42 0 -1 4194560 100 0 0 0 1 2 0 0 20 0 1 0 98765 1000 10";
-    assert_eq!(start_time(stat), Some(StartTime(98_765)));
-    assert_eq!(start_time("garbage"), None);
-  }
-}
+#[path = "applications_tests.rs"]
+mod tests;

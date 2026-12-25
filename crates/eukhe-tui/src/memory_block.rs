@@ -15,8 +15,22 @@ pub(crate) fn format_kb(bytes: u64) -> String {
 }
 
 /// `n thing` / `n things`.
-fn count(n: u64, one: &str, many: &str) -> String {
-  format!("{n} {}", if n == 1 { one } else { many })
+pub(crate) fn plural(n: u64, one: &str, many: &str) -> String {
+  format!("{n} {}", plural_word(n, one, many))
+}
+
+/// The singular/plural word for `n`.
+pub(crate) fn plural_word<'a>(n: u64, one: &'a str, many: &'a str) -> &'a str {
+  if n == 1 {
+    one
+  } else {
+    many
+  }
+}
+
+/// The English plural suffix (`n == 1` takes none).
+pub(crate) fn plural_suffix(n: u64) -> &'static str {
+  plural_word(n, "", "s")
 }
 
 /// What the chat memory is doing to its view: the one state the `mem`
@@ -110,13 +124,13 @@ impl MemoryGauge {
 pub(crate) fn memory_status_header(status: &MemoryStatusSnapshot) -> String {
   format!(
     "memory: {}, view {} / {} (floor {}), {}, {} unsummarized, {} running, model {}",
-    count(status.messages, "message", "messages"),
+    plural(status.messages, "message", "messages"),
     format_kb(status.view_bytes),
     format_kb(MEMORY_VIEW_CEILING),
     format_kb(MEMORY_VIEW_FLOOR),
-    count(status.lines, "line", "lines"),
+    plural(status.lines, "line", "lines"),
     status.unsummarized,
-    count(status.running, "compaction", "compactions"),
+    plural(status.running, "compaction", "compactions"),
     status.model.as_deref().unwrap_or("default"),
   )
 }

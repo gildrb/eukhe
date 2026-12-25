@@ -32,20 +32,20 @@ impl SessionUi {
       self.note("No entries in session", view);
       return Ok(());
     }
-    match TreeSelector::new(
+    let Some(mut selector) = TreeSelector::new(
       &data,
       view.terminal_rows(),
       self.branch_summary_skip_prompt,
       self.tree_filter_mode,
-    ) {
-      Some(mut selector) => {
-        if let Some(entry_id) = initial_selected {
-          selector.set_initial_selection(entry_id);
-        }
-        view.tree_selector = Some(selector);
-      }
-      None => self.note("No entries in session", view),
+    ) else {
+      self.note("No entries in session", view);
+      self.dirty = true;
+      return Ok(());
+    };
+    if let Some(entry_id) = initial_selected {
+      selector.set_initial_selection(entry_id);
     }
+    view.tree_selector = Some(selector);
     self.dirty = true;
     Ok(())
   }
@@ -69,16 +69,13 @@ impl SessionUi {
           label: label.clone(),
           rest: Map::default(),
         };
-        match self
+        let outcome = self
           .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
-          .await
-        {
-          Ok(_) => {
-            if let Some(selector) = view.tree_selector.as_mut() {
-              selector.update_label(&entry_id, label.as_deref());
-            }
-          }
-          Err(error) => self.note(&format!("{error:#}"), view),
+          .await;
+        if let Err(error) = outcome {
+          self.note(&format!("{error:#}"), view);
+        } else if let Some(selector) = view.tree_selector.as_mut() {
+          selector.update_label(&entry_id, label.as_deref());
         }
       }
       TreeSelectorAction::Navigate {
@@ -115,8 +112,8 @@ impl SessionUi {
     custom_instructions: Option<String>,
     view: &mut AgentView,
   ) -> Result<()> {
-    let result = self
-      .bounded_request(
+    let Some(data) = self
+      .request_or_note(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS * 3),
         DaemonCommand::NavigateTree {
           id: None,
@@ -128,14 +125,12 @@ impl SessionUi {
           label: None,
           rest: Map::default(),
         },
+        view,
+        "",
       )
-      .await;
-    let data = match result {
-      Ok(data) => data,
-      Err(error) => {
-        self.note(&format!("{error:#}"), view);
-        return Ok(());
-      }
+      .await
+    else {
+      return Ok(());
     };
     if data.get("aborted").and_then(Value::as_bool) == Some(true) {
       // The branch summary was cancelled: re-open the tree selector
@@ -223,8 +218,8 @@ impl SessionUi {
     position: Option<eukhe_types::daemon::ForkPosition>,
     view: &mut AgentView,
   ) {
-    let data = match self
-      .bounded_request(
+    let Some(data) = self
+      .request_or_note(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS * 3),
         DaemonCommand::Fork {
           id: None,
@@ -233,23 +228,22 @@ impl SessionUi {
           position,
           rest: Map::default(),
         },
+        view,
+        "fork failed: ",
       )
       .await
-    {
-      Ok(data) => data,
-      Err(error) => {
-        self.note(&format!("fork failed: {error:#}"), view);
-        return;
-      }
+    else {
+      return;
     };
     if data.get("cancelled").and_then(Value::as_bool) == Some(true) {
       return;
     }
     self.rebuild_transcript(view).await;
     let selected_text = data.get("selectedText").and_then(Value::as_str);
-    match selected_text {
-      Some(text) => view.editor.set_text(text),
-      None => view.editor.set_text(""),
+    if let Some(text) = selected_text {
+      view.editor.set_text(text);
+    } else {
+      view.editor.set_text("");
     }
     self.note("Forked to new session", view);
     self.dirty = true;
@@ -403,13 +397,14 @@ impl SessionUi {
   /// `/switch`: resolve the argument against the cached `/list` rows (1-based
   /// index or session id), then reattach.
   pub(super) async fn switch_to(&mut self, target: &str, view: &mut AgentView) {
-    let id = match target.parse::<usize>() {
-      Ok(index) => self
+    let id = if let Ok(index) = target.parse::<usize>() {
+      self
         .list_rows
         .get(index.wrapping_sub(1))
         .and_then(|row| row.get("id").and_then(Value::as_str).map(str::to_string))
-        .unwrap_or_else(|| target.to_string()),
-      Err(_) => target.to_string(),
+        .unwrap_or_else(|| target.to_string())
+    } else {
+      target.to_string()
     };
     if id == self.active_session_id {
       self.note("already attached to that session", view);
@@ -557,9 +552,11 @@ async fn describe_session_open_failure(
   .await
   .ok()
   .and_then(Result::ok)
-  .and_then(|mut data| match data.get_mut("sessions").map(Value::take) {
-    Some(Value::Array(rows)) => Some(rows),
-    Some(_) | None => None,
+  .and_then(|mut data| {
+    data
+      .get_mut("sessions")
+      .map(Value::take)
+      .and_then(|sessions| sessions.as_array().cloned())
   })
   .unwrap_or_default();
   // The path-keyed lookup first; the refusal's own holder id is the

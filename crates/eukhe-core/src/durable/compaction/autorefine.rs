@@ -206,9 +206,10 @@ async fn run_round(
   else {
     return Ok(Consumed::Settled);
   };
-  let mut messages = match deps.optchat.get().and_then(Weak::upgrade) {
-    Some(chat) => chat.side_request(conversation.id(), messages, cx).await?,
-    None => messages,
+  let mut messages = if let Some(chat) = deps.optchat.get().and_then(Weak::upgrade) {
+    chat.side_request(conversation.id(), messages, cx).await?
+  } else {
+    messages
   };
   mark_prefix_end(&mut messages);
   // The same idle test as the review's task: a busy review always waits.

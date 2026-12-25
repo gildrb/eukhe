@@ -291,10 +291,12 @@ impl ServiceMode {
   /// Parse a wire string.
   #[must_use]
   pub fn parse(value: &str) -> Option<Self> {
-    match value {
-      "singleton" => Some(Self::Singleton),
-      "keyed" => Some(Self::Keyed),
-      _ => None,
+    if value == "singleton" {
+      Some(Self::Singleton)
+    } else if value == "keyed" {
+      Some(Self::Keyed)
+    } else {
+      None
     }
   }
 }
@@ -347,8 +349,9 @@ impl<O> ServiceMemberSnapshot<O> {
   /// The member name.
   #[must_use]
   pub fn name(&self) -> &str {
-    match self {
-      Self::Method { name } | Self::State { name, .. } => name,
+    {
+      let (Self::Method { name } | Self::State { name, .. }) = self;
+      name
     }
   }
 }

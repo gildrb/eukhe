@@ -41,12 +41,82 @@ pub(super) enum Function {
 }
 
 /// Both entry points and the durable identity (`name@rev`) of their replies.
+#[derive(Clone, Copy)]
 pub(super) struct Identity {
   pub(super) name: &'static str,
   pub(super) request_type: &'static str,
   pub(super) version: &'static str,
   pub(super) description: &'static str,
 }
+
+/// The execution policy of one document function.
+#[derive(Clone, Copy)]
+pub(super) struct Execution {
+  pub(super) sequential: bool,
+  pub(super) unsafe_replay: bool,
+  pub(super) probes: bool,
+}
+
+const IDENTITIES: [Identity; 5] = [
+  Identity {
+    name: "read",
+    request_type: "fs.read",
+    version: "read@1",
+    description: READ_DESCRIPTION,
+  },
+  Identity {
+    name: "write",
+    request_type: "fs.write",
+    version: "write@1",
+    description: WRITE_DESCRIPTION,
+  },
+  Identity {
+    name: "edit",
+    request_type: "fs.edit",
+    version: "edit@hl.1",
+    description: eukhe_docs::HASHLINE_DESCRIPTION,
+  },
+  Identity {
+    name: "grep",
+    request_type: "fs.grep",
+    version: "grep@1",
+    description: GREP_DESCRIPTION,
+  },
+  Identity {
+    name: "glob",
+    request_type: "fs.glob",
+    version: "glob@1",
+    description: GLOB_DESCRIPTION,
+  },
+];
+
+const EXECUTIONS: [Execution; 5] = [
+  Execution {
+    sequential: false,
+    unsafe_replay: false,
+    probes: false,
+  },
+  Execution {
+    sequential: true,
+    unsafe_replay: false,
+    probes: true,
+  },
+  Execution {
+    sequential: true,
+    unsafe_replay: true,
+    probes: true,
+  },
+  Execution {
+    sequential: false,
+    unsafe_replay: false,
+    probes: false,
+  },
+  Execution {
+    sequential: false,
+    unsafe_replay: false,
+    probes: false,
+  },
+];
 
 fn optional_boolean() -> TSchema {
   Type::optional(Type::boolean())
@@ -60,38 +130,11 @@ impl Function {
   pub(super) const ALL: [Self; 5] = [Self::Read, Self::Write, Self::Edit, Self::Grep, Self::Glob];
 
   pub(super) const fn identity(self) -> Identity {
-    match self {
-      Self::Read => Identity {
-        name: "read",
-        request_type: "fs.read",
-        version: "read@1",
-        description: READ_DESCRIPTION,
-      },
-      Self::Write => Identity {
-        name: "write",
-        request_type: "fs.write",
-        version: "write@1",
-        description: WRITE_DESCRIPTION,
-      },
-      Self::Edit => Identity {
-        name: "edit",
-        request_type: "fs.edit",
-        version: "edit@hl.1",
-        description: eukhe_docs::HASHLINE_DESCRIPTION,
-      },
-      Self::Grep => Identity {
-        name: "grep",
-        request_type: "fs.grep",
-        version: "grep@1",
-        description: GREP_DESCRIPTION,
-      },
-      Self::Glob => Identity {
-        name: "glob",
-        request_type: "fs.glob",
-        version: "glob@1",
-        description: GLOB_DESCRIPTION,
-      },
-    }
+    IDENTITIES[self as usize]
+  }
+
+  pub(super) const fn execution(self) -> Execution {
+    EXECUTIONS[self as usize]
   }
 
   /// The closed schema (`i` first) and the aliases and refusals applied

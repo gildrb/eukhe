@@ -17,19 +17,5 @@ pub fn sanitize_surrogates_utf16(units: &[u16]) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn preserves_paired_and_drops_unpaired_surrogates() {
-    let emoji: Vec<u16> = "Hello 🙈 World".encode_utf16().collect();
-    assert_eq!(sanitize_surrogates_utf16(&emoji), "Hello 🙈 World");
-    let mut unpaired: Vec<u16> = "Text ".encode_utf16().collect();
-    unpaired.push(0xD83D);
-    unpaired.extend(" here".encode_utf16());
-    assert_eq!(sanitize_surrogates_utf16(&unpaired), "Text  here");
-    let low_first: Vec<u16> = vec![0xDC00, 0x61, 0xD800];
-    assert_eq!(sanitize_surrogates_utf16(&low_first), "a");
-    assert_eq!(sanitize_surrogates("Hello 🙈 World"), "Hello 🙈 World");
-  }
-}
+#[path = "sanitize_unicode_tests.rs"]
+mod tests;

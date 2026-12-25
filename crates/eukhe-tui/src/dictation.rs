@@ -215,14 +215,14 @@ pub(crate) async fn run_take(
     return;
   }
   send(TakeEvent::Transcribing);
-  match backends
+  (backends
     .transcriber
     .transcribe(wav.path().to_path_buf())
-    .await
-  {
-    Ok(text) => send(TakeEvent::Transcript(text)),
-    Err(error) => send(TakeEvent::Failed(error)),
-  }
+    .await)
+    .map_or_else(
+      |error| send(TakeEvent::Failed(error)),
+      |text| send(TakeEvent::Transcript(text)),
+    )
 }
 
 /// The bytes of a 16 kHz mono 16-bit PCM WAV file that holds `pcm`

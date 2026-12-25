@@ -62,10 +62,14 @@ fn unwrap_hashline_header_path(target: &str) -> &str {
   let Some(inner) = trimmed.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
     return target;
   };
-  let path = match inner.rsplit_once('#') {
-    Some((path, tag)) if super::tokenizer::is_file_hash_tag(tag) => path,
-    Some(_) => return target,
-    None => inner,
+  let path = if let Some((path, tag)) = inner.rsplit_once('#') {
+    if super::tokenizer::is_file_hash_tag(tag) {
+      path
+    } else {
+      return target;
+    }
+  } else {
+    inner
   };
   if path.is_empty() || path.contains('#') {
     target
@@ -290,16 +294,16 @@ fn assert_seen_lines(
         .unwrap_or_default();
       RevealedLine {
         line: shown.line,
-        text: match shown.cut {
-          Some(keep) => {
+        text: shown.cut.map_or_else(
+          || row.to_owned(),
+          |keep| {
             row
               .chars()
               .take(usize::try_from(keep).unwrap_or(usize::MAX))
               .collect::<String>()
               + "…"
-          }
-          None => row.to_owned(),
-        },
+          },
+        ),
       }
     })
     .collect();
@@ -604,12 +608,14 @@ pub(crate) fn stage_patch(
       display: original.path.clone(),
     };
     let resolved = recover_target(tag, initial, workspace, store);
-    let read = FileRead::load(&resolved.absolute, &resolved.display)?.ok_or_else(|| {
-      EditError::apply(format!(
-        "File not found: {}. Use the write tool to create new files.",
-        resolved.display
-      ))
-    })?;
+    let Some(read) = FileRead::load(&resolved.absolute, &resolved.display)? else {
+      return Err(::core::convert::Into::into({
+        EditError::apply(format!(
+          "File not found: {}. Use the write tool to create new files.",
+          resolved.display
+        ))
+      }));
+    };
     if let Some(previous) = canonical_paths.insert(read.canonical.clone(), original.path.clone()) {
       return Err(EditError::apply(format!(
         "Multiple hashline sections resolve to the same file ({previous} and {}). Merge their \

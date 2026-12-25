@@ -103,10 +103,11 @@ async fn run_pending(
   cx: &Context,
 ) -> SessionResult<()> {
   let harness = runtime.deps.harness.require()?;
-  let conversation = harness
-    .conversation(conversation_id, cx)
-    .await?
-    .ok_or_else(|| SessionError::error(format!("conversation {conversation_id} does not exist")))?;
+  let Some(conversation) = harness.conversation(conversation_id, cx).await? else {
+    return Err(::core::convert::Into::into(SessionError::error(format!(
+      "conversation {conversation_id} does not exist"
+    ))));
+  };
   let request = RefineRequest {
     instructions: pending.instructions,
     global: pending.global,
@@ -117,9 +118,10 @@ async fn run_pending(
     // The run is being aborted: the request stays for the next boundary.
     return super::aborted(cx).map_or(Ok(()), Err);
   }
-  let drafts = match &refined {
-    Ok(result) => outcome_drafts(result, RefinementSource::SelfRefine)?,
-    Err(_) => Vec::new(),
+  let drafts = if let Ok(result) = &refined {
+    outcome_drafts(result, RefinementSource::SelfRefine)?
+  } else {
+    Vec::new()
   };
   conversation
     .commit(
@@ -221,19 +223,23 @@ pub(crate) async fn refine(
   let baseline_state = load_harness_state(&scope_dir(baseline_scope)?, baseline_scope);
 
   let agent = conversation.agent(cx).await?;
-  let model_ref = agent
-    .model
-    .ok_or_else(|| anyhow::anyhow!("the conversation has no model to refine with"))?;
-  let model = deps
+  let Some(model_ref) = agent.model else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "the conversation has no model to refine with"
+    )));
+  };
+  let Some(model) = deps
     .models
     .get_model(&model_ref.provider, &model_ref.model_id)
-    .ok_or_else(|| {
+  else {
+    return Err(::core::convert::Into::into({
       anyhow::anyhow!(
         "model {}/{} is not available",
         model_ref.provider,
         model_ref.model_id
       )
-    })?;
+    }));
+  };
   let messages = transcript(
     &conversation
       .context(cx, eukhe_durable::harness::types::ContextOptions::default())

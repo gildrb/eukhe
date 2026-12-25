@@ -33,24 +33,32 @@ pub(crate) async fn set_model(
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
   let _ops = state.model_ops.lock().await;
-  let provider = payload
-    .get("provider")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing("set_model", "a provider"))?;
-  let model_id = payload
-    .get("modelId")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing("set_model", "a modelId"))?;
+  let Some(provider) = payload.get("provider").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "set_model",
+      "a provider",
+    )));
+  };
+  let Some(model_id) = payload.get("modelId").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "set_model",
+      "a modelId",
+    )));
+  };
   let handle = state.session.handle().await;
   let session = &handle.session;
-  let model = available_models(session)
+  let Some(model) = available_models(session)
     .await?
     .into_iter()
     .find(|candidate| candidate.provider.as_str() == provider && candidate.id.as_ref() == model_id)
-    .ok_or_else(|| RpcCommandError::ModelNotFound {
-      provider: provider.to_string(),
-      model_id: model_id.to_string(),
-    })?;
+  else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::ModelNotFound {
+        provider: provider.to_string(),
+        model_id: model_id.to_string(),
+      },
+    ));
+  };
   apply_model_selection(session, &model, &rpc_context()).await?;
   ResponseData::serialized(&model)
 }
@@ -143,10 +151,11 @@ pub(crate) async fn set_thinking_level(
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
   let _ops = state.model_ops.lock().await;
-  let level = payload
-    .get("level")
-    .and_then(Value::as_str)
-    .ok_or(RpcCommandError::ThinkingLevelNotString)?;
+  let Some(level) = payload.get("level").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::ThinkingLevelNotString,
+    ));
+  };
   let Some(parsed) = ModelThinkingLevel::parse(level) else {
     return Err(RpcCommandError::UnknownThinkingLevel {
       level: level.to_string(),
@@ -227,10 +236,11 @@ pub(crate) async fn set_queue_mode(
   payload: &Value,
   name: &str,
 ) -> Result<ResponseData, RpcCommandError> {
-  let mode = payload
-    .get("mode")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing(name, "a mode"))?;
+  let Some(mode) = payload.get("mode").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      name, "a mode",
+    )));
+  };
   if !matches!(mode, "all" | "one-at-a-time") {
     return Err(RpcCommandError::UnknownQueueMode {
       mode: mode.to_string(),
@@ -245,16 +255,5 @@ pub(crate) async fn set_queue_mode(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::rpc::error::THINKING_LEVELS;
-
-  #[test]
-  fn thinking_level_settings_share_the_wire_names() {
-    for name in THINKING_LEVELS {
-      let level: eukhe_core::settings::ThinkingLevelSetting =
-        ModelThinkingLevel::parse(name).unwrap();
-      assert_eq!(serde_json::to_value(level).unwrap(), json!(name));
-    }
-  }
-}
+#[path = "model_commands_tests.rs"]
+mod tests;

@@ -52,24 +52,18 @@ impl Monitors {
       .await?;
     let mut monitors = Vec::new();
     for open in pending {
-      if let Some(monitor) = open.await? {
-        monitors.push(monitor);
-      }
+      monitors.extend(open.await?);
     }
     Ok(Self(monitors))
   }
 
   fn check(&mut self, update: &AssistantMessageEvent) -> SessionResult<Option<EntryDraft>> {
-    for check in self
+    self
       .0
       .iter_mut()
       .filter_map(|monitor| monitor.interrupt.as_mut())
-    {
-      if let Some(feedback) = check(update)? {
-        return Ok(Some(feedback));
-      }
-    }
-    Ok(None)
+      .find_map(|check| check(update).transpose())
+      .transpose()
   }
 
   pub(super) async fn decide(
@@ -153,10 +147,13 @@ impl Throttle {
       };
       // Rejections after an abort mark or close are expected; the
       // committed state stays consistent.
-      let result = match result {
-        Err(error) if !throttle.runtime.signal().aborted() => throttle.runtime.report(error),
-        Ok(()) | Err(_) => Ok(()),
-      };
+      let result = result.or_else(|error| {
+        if throttle.runtime.signal().aborted() {
+          Ok(())
+        } else {
+          throttle.runtime.report(error)
+        }
+      });
       let _ = sender.send(result);
       let mut state = throttle.lock();
       state.in_flight = None;
@@ -201,10 +198,11 @@ impl Throttle {
       }
       state.in_flight.take()
     };
-    match in_flight {
+    if let Some(in_flight) = in_flight {
       // A dropped sender means the commit task was cancelled with the runtime.
-      Some(in_flight) => in_flight.await.unwrap_or(Ok(())),
-      None => Ok(()),
+      in_flight.await.unwrap_or(Ok(()))
+    } else {
+      Ok(())
     }
   }
 }

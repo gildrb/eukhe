@@ -52,9 +52,10 @@ impl TreeStamp {
   /// Stamp the workspace at `dir`.
   #[tracing::instrument(level = "debug")]
   pub(crate) async fn take(dir: &Path) -> Self {
-    let git = match ChildWorkspace::copy_at(dir) {
-      Some(_) => None,
-      None => files::git_paths(dir).await,
+    let git = if ChildWorkspace::copy_at(dir).is_some() {
+      None
+    } else {
+      files::git_paths(dir).await
     };
     let listed = if let Some(paths) = git {
       Ok(paths)
@@ -168,23 +169,23 @@ impl WorkspaceDrift {
   /// model reads it; `None` when the workspace held.
   #[must_use]
   pub fn text(&self, what: &str) -> Option<String> {
-    match self {
-      Self::Held => None,
-      Self::Changed { count, paths } => {
-        let more = if *count > paths.len() as u64 {
-          ", …"
-        } else {
-          ""
-        };
-        let noun = if *count == 1 { "path" } else { "paths" };
-        Some(format!(
-                    "The workspace changed while {what} ran ({count} {noun}: {}{more}): its result judged no single tree state.",
-                    paths.join(", ")
-                ))
+    let Self::Changed { count, paths } = self else {
+      if let Self::Unknown { reason } = self {
+        return Some(format!(
+          "Whether the workspace changed while {what} ran is unknown: {reason}."
+        ));
       }
-      Self::Unknown { reason } => Some(format!(
-        "Whether the workspace changed while {what} ran is unknown: {reason}."
-      )),
-    }
+      return None;
+    };
+    let more = if *count > paths.len() as u64 {
+      ", …"
+    } else {
+      ""
+    };
+    let noun = if *count == 1 { "path" } else { "paths" };
+    Some(format!(
+            "The workspace changed while {what} ran ({count} {noun}: {}{more}): its result judged no single tree state.",
+            paths.join(", ")
+        ))
   }
 }

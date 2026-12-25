@@ -30,10 +30,7 @@ impl TaskAbortResult {
   /// The TS string: `"marked"` or `"terminal"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Marked => "marked",
-      Self::Terminal => "terminal",
-    }
+    ["marked", "terminal"][self as usize]
   }
 }
 
@@ -168,14 +165,8 @@ impl TaskScheduler {
     cause: ConversationAbortCause,
     cx: &Context,
   ) -> impl Future<Output = SessionResult<()>> + Send + 'static {
-    let by = match cause {
-      ConversationAbortCause::Requested => Mark::Request,
-      ConversationAbortCause::Restart => Mark::Restart,
-    };
-    let background = match reach {
-      ConversationAbortReach::Ordinary => Background::Boundary,
-      ConversationAbortReach::Background => Background::Cross,
-    };
+    let by = [Mark::Request, Mark::Restart][cause as usize];
+    let background = [Background::Boundary, Background::Cross][reach as usize];
     let inner = self.inner.arc();
     let committed = self.inner.session.commit_with(
       move |tx| async move {
@@ -330,9 +321,10 @@ impl Inner {
     let mut members = Vec::with_capacity(ids.len());
     for id in ids {
       let live = self.lock().live.get(id).cloned();
-      let record = match live {
-        Some(record) => Some(record),
-        None => self.storage.task(*id, &self.context).await?,
+      let record = if let Some(record) = live {
+        Some(record)
+      } else {
+        self.storage.task(*id, &self.context).await?
       };
       members.push(Member {
         live: record.as_ref().is_some_and(is_live),

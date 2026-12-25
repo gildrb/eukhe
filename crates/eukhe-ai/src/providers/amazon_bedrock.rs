@@ -3,7 +3,7 @@ use std::sync::Arc;
 use futures::future::BoxFuture;
 
 use super::amazon_bedrock_models::AMAZON_BEDROCK_MODELS;
-use super::{builtin_baseline, chat_models};
+use super::chat_baseline;
 use crate::api::builtin::bedrock_converse_stream_api;
 use crate::auth::{
   ApiKeyAuth, ApiKeyCredential, ApiKeyResolveInput, AuthEvent, AuthInfoLink, AuthPrompt,
@@ -182,9 +182,10 @@ impl ApiKeyAuth for BedrockAuth {
         .and_then(|env| env.get("AWS_PROFILE"))
         .cloned();
       // TS `??`: an empty stored profile still wins over the env lookup.
-      let (profile, source) = match &stored_profile {
-        Some(profile) => (Some(profile.clone()), "stored credential"),
-        None => (env("AWS_PROFILE").await?, "AWS_PROFILE"),
+      let (profile, source) = if let Some(profile) = &stored_profile {
+        (Some(profile.clone()), "stored credential")
+      } else {
+        (env("AWS_PROFILE").await?, "AWS_PROFILE")
       };
       if profile.is_some_and(|profile| !profile.is_empty()) {
         let stored_env = credential
@@ -224,7 +225,7 @@ pub fn amazon_bedrock_provider() -> Provider {
       api_key: Some(Arc::new(BedrockAuth)),
       oauth: None,
     },
-    models: builtin_baseline("amazon-bedrock", || chat_models(&AMAZON_BEDROCK_MODELS)),
+    models: chat_baseline("amazon-bedrock", &AMAZON_BEDROCK_MODELS),
     api: Some(ProviderApi::Single(bedrock_converse_stream_api())),
     ..CreateProviderOptions::default()
   })

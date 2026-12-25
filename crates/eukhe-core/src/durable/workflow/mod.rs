@@ -255,16 +255,20 @@ async fn execute(
   if !shared.has_runtime {
     return Err(SessionError::error(NO_RUNTIME));
   }
-  let script = optional_text(args, "script")?
-    .ok_or_else(|| SessionError::type_error("workflow expects a script string"))?;
+  let Some(script) = optional_text(args, "script")? else {
+    return Err(::core::convert::Into::into(SessionError::type_error(
+      "workflow expects a script string",
+    )));
+  };
   let request = optional_text(args, "args")?.unwrap_or_default().to_owned();
-  let size = match optional_text(args, "size")? {
-    None => shared.settings.manager().get_workflow_size(),
-    Some(name) => WorkflowSize::parse(name.trim()).ok_or_else(|| {
+  let size = if let Some(name) = optional_text(args, "size")? {
+    WorkflowSize::parse(name.trim()).ok_or_else(|| {
       SessionError::type_error(format!(
         "workflow size must be small, medium, or large, not {name}"
       ))
-    })?,
+    })?
+  } else {
+    shared.settings.manager().get_workflow_size()
   };
   let resume = optional_text(args, "resume")?
     .map(str::trim)
@@ -337,17 +341,20 @@ pub(crate) async fn return_batches(
   cx: &Context,
 ) -> anyhow::Result<()> {
   let runs = read_runs(harness, conversation_id, cx).await?;
-  let keys = match runs.runs.get(run_id) {
-    Some(record) => record.batch_keys(run_id),
-    None => return Ok(()),
+  let keys = {
+    let Some(record) = runs.runs.get(run_id) else {
+      return Ok(());
+    };
+    record.batch_keys(run_id)
   };
   if keys.is_empty() {
     return Ok(());
   }
-  let conversation = harness
-    .conversation(conversation_id, cx)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("conversation {conversation_id} does not exist"))?;
+  let Some(conversation) = harness.conversation(conversation_id, cx).await? else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "conversation {conversation_id} does not exist"
+    )));
+  };
   let cancelled = keys;
   conversation
     .commit(
@@ -380,10 +387,11 @@ pub async fn cancel_run(
   }
   harness.abort_task(run_task_id(run_id)?, cx).await?;
   cancel_agents(harness, conversation_id, run_id, cx).await?;
-  let conversation = harness
-    .conversation(conversation_id, cx)
-    .await?
-    .ok_or_else(|| anyhow::anyhow!("conversation {conversation_id} does not exist"))?;
+  let Some(conversation) = harness.conversation(conversation_id, cx).await? else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "conversation {conversation_id} does not exist"
+    )));
+  };
   let run_id = run_id.to_owned();
   conversation
     .commit(

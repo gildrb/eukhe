@@ -259,13 +259,12 @@ impl Verifier {
                                 {
                                     StrengthStep::Measure { index } => {
                                         let index = usize::try_from(index).unwrap_or(usize::MAX);
-                                        let probe = doc
+                                        let Some(probe) = doc
                                             .checks
                                             .get(index)
-                                            .and_then(|check| probe_of(check, &doc, &cwd, now))
-                                            .ok_or_else(|| SessionError::error(format!(
-                                                "the compiled core asked to measure acceptance check {index}, which the session does not hold as a gauged check"
-                                            )))?;
+                                            .and_then(|check| probe_of(check, &doc, &cwd, now)) else { return Err(::core::convert::Into::into(SessionError::error(format!(
+                                            "the compiled core asked to measure acceptance check {index}, which the session does not hold as a gauged check"
+                                        )))); };
                                         write_doc(&draft, &doc)?;
                                         return Ok(Step::Measure {
                                             revision: doc.revision,
@@ -561,34 +560,40 @@ fn count_checks(count: usize) -> String {
 
 /// What a check asks, in one line.
 pub(crate) fn describe(spec: &CheckSpec) -> String {
-  match spec {
-    CheckSpec::Command {
-      command, expect, ..
-    } => format!("command `{command}` (expect exit {expect})"),
-    CheckSpec::Judge { condition, .. } => format!("judge: {condition}"),
-    CheckSpec::Until { command, .. } => format!("until `{command}`"),
-    CheckSpec::Intent { .. } => {
-      "intent: what the user's messages ask for now holds on the final state".to_owned()
-    }
+  if let CheckSpec::Command {
+    command, expect, ..
+  } = spec
+  {
+    format!("command `{command}` (expect exit {expect})")
+  } else if let CheckSpec::Judge { condition, .. } = spec {
+    format!("judge: {condition}")
+  } else if let CheckSpec::Until { command, .. } = spec {
+    format!("until `{command}`")
+  } else {
+    "intent: what the user's messages ask for now holds on the final state".to_owned()
   }
 }
 
 /// Every command and until check, waived ones too: the wrong code must
 /// pass them all, as the worker's code did.
 fn gauged(check: &AcceptanceCheck) -> Option<Gauged> {
-  let (command, pass, timeout_ms) = match &check.spec {
-    CheckSpec::Command {
-      command,
-      expect,
-      timeout_ms,
-      ..
-    } => (command, Pass::Exit(*expect), *timeout_ms),
-    CheckSpec::Until {
-      command,
-      timeout_ms,
-      ..
-    } => (command, Pass::Holds, *timeout_ms),
-    CheckSpec::Judge { .. } | CheckSpec::Intent { .. } => return None,
+  let (command, pass, timeout_ms) = if let CheckSpec::Command {
+    command,
+    expect,
+    timeout_ms,
+    ..
+  } = &check.spec
+  {
+    (command, Pass::Exit(*expect), *timeout_ms)
+  } else if let CheckSpec::Until {
+    command,
+    timeout_ms,
+    ..
+  } = &check.spec
+  {
+    (command, Pass::Holds, *timeout_ms)
+  } else {
+    return None;
   };
   Some(Gauged {
     command: command.clone(),
@@ -695,15 +700,20 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
     .checks
     .iter()
     .enumerate()
-    .filter_map(|(index, check)| match standing_of(check) {
-      Standing::Confirmed => None,
-      Standing::Judged(result) => Some(format!(
-        "check {} {} ({})",
-        index + 1,
-        result.verdict.as_str(),
-        result.summary
-      )),
-      Standing::NotJudged => Some(format!("check {} not judged", index + 1)),
+    .filter_map(|(index, check)| {
+      let standing = standing_of(check);
+      if let Standing::Judged(result) = standing {
+        Some(format!(
+          "check {} {} ({})",
+          index + 1,
+          result.verdict.as_str(),
+          result.summary
+        ))
+      } else if let Standing::Confirmed = standing {
+        None
+      } else {
+        Some(format!("check {} not judged", index + 1))
+      }
     })
     .collect();
   if open.is_empty() {
@@ -715,6 +725,7 @@ fn outcome_line(doc: &AcceptanceDoc) -> String {
 
 /// A check's verdict as the lines of a verdict read it: the confirmed
 /// hold their place, every other one names how it ended.
+#[derive(Clone, Copy)]
 enum Standing<'a> {
   Confirmed,
   Judged(&'a CheckResult),
@@ -722,11 +733,13 @@ enum Standing<'a> {
 }
 
 fn standing_of(check: &AcceptanceCheck) -> Standing<'_> {
-  match &check.result {
-    Some(result) if result.verdict == CheckVerdict::Confirmed => Standing::Confirmed,
-    Some(result) => Standing::Judged(result),
-    None => Standing::NotJudged,
-  }
+  check.result.as_ref().map_or(Standing::NotJudged, |result| {
+    if result.verdict == CheckVerdict::Confirmed {
+      Standing::Confirmed
+    } else {
+      Standing::Judged(result)
+    }
+  })
 }
 
 /// What the measurement of `check`'s strength on the state `now` shows;
@@ -799,20 +812,16 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
   let (mut caught, mut ran, mut shown) = (0_u64, 0_u64, false);
   let mut blocks = Vec::new();
   for (index, (check, strength)) in doc.checks.iter().zip(strengths).enumerate() {
-    match *strength {
-      Strength::Strong => {
-        shown = true;
-        if let Some(mark) = &check.strength {
-          caught += mark.caught;
-          ran += mark.ran;
-        }
+    if let Strength::Strong = *strength {
+      shown = true;
+      if let Some(mark) = &check.strength {
+        caught += mark.caught;
+        ran += mark.ran;
       }
-      Strength::Weak | Strength::Unshown => {
-        if let Some(text) = strength_text_of(check, now, *strength) {
-          blocks.push(format!("check {}: {text}", index + 1));
-        }
+    } else if matches!(*strength, Strength::Weak | Strength::Unshown) {
+      if let Some(text) = strength_text_of(check, now, *strength) {
+        blocks.push(format!("check {}: {text}", index + 1));
       }
-      Strength::Free => {}
     }
   }
   let mut clean = 0;
@@ -822,19 +831,20 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
     .filter(|attack| attack.at == now)
     .enumerate()
   {
-    match attack.outcome {
-      AttackOutcome::Survived => blocks.push(format!(
+    if let AttackOutcome::Survived = attack.outcome {
+      blocks.push(format!(
         "blind attack {} survived: {}",
         index + 1,
         attack.note
-      )),
-      AttackOutcome::Fails => blocks.push(format!(
+      ));
+    } else if let AttackOutcome::Fails = attack.outcome {
+      blocks.push(format!(
         "the code under test fails blind attack {}: {}",
         index + 1,
         attack.note
-      )),
-      AttackOutcome::Clean => clean += 1,
-      AttackOutcome::Unrun => {}
+      ));
+    } else if let AttackOutcome::Clean = attack.outcome {
+      clean += 1;
     }
   }
   if !blocks.is_empty() {
@@ -852,9 +862,10 @@ fn strength_line(doc: &AcceptanceDoc, now: u64, outcome: &str, strengths: &[Stre
     return format!("{outcome}, {clean} blind attacks ran clean");
   }
   let reason = judges_only(&doc.checks).unwrap_or("no check was shown to catch broken code");
-  let progress = match clean {
-    0 => String::new(),
-    n => format!("; {n} did"),
+  let progress = if clean > 0 {
+    format!("; {clean} did")
+  } else {
+    String::default()
   };
   format!(
         "{outcome}; {reason} (a judge or a waived check certifies nothing without {MAX_ATTACKS} blind attacks that ran clean{progress})"
@@ -908,15 +919,15 @@ fn end_line(
 /// kept moving, and which checks' runs moved it.
 fn unsettled_reason(movers: &BTreeSet<usize>) -> String {
   let named: Vec<String> = movers.iter().map(|index| (index + 1).to_string()).collect();
-  match named.as_slice() {
-    [] => "the state kept changing while the checks ran".to_owned(),
-    [one] => {
-      format!("the state kept changing while the checks ran: the runs of check {one} changed it")
-    }
-    many => format!(
+  if named.is_empty() {
+    "the state kept changing while the checks ran".to_owned()
+  } else if let [one] = named.as_slice() {
+    format!("the state kept changing while the checks ran: the runs of check {one} changed it")
+  } else {
+    format!(
       "the state kept changing while the checks ran: the runs of checks {} changed it",
-      many.join(", ")
-    ),
+      named.join(", ")
+    )
   }
 }
 
@@ -929,22 +940,22 @@ fn return_text(doc: &AcceptanceDoc) -> String {
   let mut intent_unmet = false;
   for (index, check) in doc.checks.iter().enumerate() {
     let head = format!("{}. {}", index + 1, describe(&check.spec));
-    match standing_of(check) {
-      Standing::Confirmed => {
-        lines.push(format!("{head}: confirmed"));
-        continue;
+    let standing = standing_of(check);
+    if let Standing::Confirmed = standing {
+      lines.push(format!("{head}: confirmed"));
+      continue;
+    }
+    if let Standing::Judged(result) = standing {
+      lines.push(format!(
+        "{head}: {}: {}",
+        result.verdict.as_str(),
+        result.summary
+      ));
+      if !result.evidence.is_empty() {
+        lines.push(format!("<evidence>\n{}\n</evidence>", result.evidence));
       }
-      Standing::Judged(result) => {
-        lines.push(format!(
-          "{head}: {}: {}",
-          result.verdict.as_str(),
-          result.summary
-        ));
-        if !result.evidence.is_empty() {
-          lines.push(format!("<evidence>\n{}\n</evidence>", result.evidence));
-        }
-      }
-      Standing::NotJudged => lines.push(format!("{head}: not judged")),
+    } else {
+      lines.push(format!("{head}: not judged"));
     }
     intent_unmet |= matches!(check.spec, CheckSpec::Intent { .. });
   }

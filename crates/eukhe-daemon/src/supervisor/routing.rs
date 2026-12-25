@@ -568,18 +568,20 @@ impl Supervisor {
         "Supervisor cannot route daemon command: {type_name}"
       ));
     };
-    let rlm_ledger_delete = match command {
-      DaemonCommand::Kill { rest, .. } => rest
+    let rlm_ledger_delete = if let DaemonCommand::Kill { rest, .. } = command {
+      rest
         .get("rlmLedgerDelete")
         .and_then(Value::as_str)
         .and_then(crate::rlm_ledger::RlmLedgerDeleteReason::from_wire)
-        .map(|reason| (reason, rest.get("rlmChildId").and_then(Value::as_str))),
-      _ => None,
+        .map(|reason| (reason, rest.get("rlmChildId").and_then(Value::as_str)))
+    } else {
+      None
     };
     let mut rebound_to: Option<String> = None;
-    let resident = match self.registry.resolve(selector).await {
-      Ok(resident) => resident,
-      Err(_) => {
+    let resident = if let Ok(resident) = self.registry.resolve(selector).await {
+      resident
+    } else {
+      {
         if let Some(resident) = self.binding_target(selector).await {
           if matches!(command, DaemonCommand::Detach { .. }) {
             attached.unsubscribe(&self.editor_subscribers, selector);
@@ -1060,104 +1062,10 @@ pub(crate) fn spliced_client_line(
 }
 
 #[cfg(test)]
-mod route_class_tests {
-  use super::{
-    client_route, DaemonCommand, RouteAdmission, ROUTE_TIMEOUT_MS, WORKER_REQUEST_TIMEOUT_MS,
-  };
-  use serde_json::json;
-
-  fn command(wire: serde_json::Value) -> DaemonCommand {
-    serde_json::from_value(wire).expect("a wire command")
-  }
-
-  /// A `/compact` prompt answers once its summarizer ran (the worker runs
-  /// it as a session command), so it routes like the `compact` command:
-  /// the turn-long budget and a watch admission. A model prompt, and a
-  /// `/compact` text the worker sends to the model (images attached),
-  /// keep the short client route.
-  #[test]
-  fn a_session_command_prompt_routes_like_the_compact_command() {
-    let compact = command(json!({
-        "type": "prompt", "activeSessionId": "s", "message": "/compact focus",
-    }));
-    assert_eq!(
-      client_route(&compact),
-      (WORKER_REQUEST_TIMEOUT_MS, RouteAdmission::Watch)
-    );
-    let compact_command = command(json!({ "type": "compact", "activeSessionId": "s" }));
-    assert_eq!(client_route(&compact_command), client_route(&compact));
-    for model_prompt in [
-      json!({ "type": "prompt", "activeSessionId": "s", "message": "compact this" }),
-      json!({
-          "type": "prompt", "activeSessionId": "s", "message": "/compact",
-          "images": [{ "type": "image", "data": "AA==", "mimeType": "image/png" }],
-      }),
-    ] {
-      let prompt = command(model_prompt);
-      assert_eq!(
-        client_route(&prompt),
-        (ROUTE_TIMEOUT_MS, RouteAdmission::ClientRequest),
-        "{prompt:?}"
-      );
-    }
-  }
-}
+#[path = "routing_route_class_tests_tests.rs"]
+mod route_class_tests;
 
 /// The byte relay against the typed path it replaces: the same client line.
 #[cfg(test)]
-mod splice_tests {
-  use super::{response_line, spliced_client_line, DaemonResponse, SpliceEcho};
-  use serde_json::json;
-
-  /// A worker's attach payload, as its response writer serializes it.
-  fn worker_attach_payload() -> Vec<u8> {
-    crate::protocol::response_line_bytes(&DaemonResponse {
-      id: None,
-      command: "attach".to_string(),
-      success: true,
-      data: Some(json!({
-          "protocol": { "name": "eukhe.daemon", "version": 7 },
-          "activeSessionId": "s1",
-          "snapshot": {
-              "messages": [{ "role": "user", "content": "\"command\":\"attach\" é", "timestamp": 1.5 }],
-          },
-          "lastEventSequence": 5,
-      })),
-      error: None,
-      error_info: None,
-    })
-  }
-
-  /// The typed path's line: parse, stamp the id and command, re-serialize.
-  fn typed_line(payload: &[u8], command_id: &str, command: &str) -> Vec<u8> {
-    let mut response: DaemonResponse = serde_json::from_slice(payload).expect("a response");
-    response.id = Some(command_id.to_string());
-    response.command = command.to_string();
-    let mut line = serde_json::to_vec(&response_line(&response)).expect("a line");
-    line.push(b'\n');
-    line
-  }
-
-  #[test]
-  fn a_spliced_line_is_the_typed_line() {
-    let payload = worker_attach_payload();
-    for (echo, command) in [
-      (SpliceEcho::Worker, "attach"),
-      (SpliceEcho::Reattach, "reattach"),
-    ] {
-      assert!(echo.splices(&payload));
-      assert_eq!(
-        spliced_client_line("r1", echo, payload.clone()),
-        typed_line(&payload, "r1", command)
-      );
-    }
-  }
-
-  #[test]
-  fn only_a_response_line_splices() {
-    let prompt = br#"{"type":"response","command":"prompt","success":true}"#;
-    assert!(SpliceEcho::Worker.splices(prompt));
-    assert!(!SpliceEcho::Reattach.splices(prompt));
-    assert!(!SpliceEcho::Worker.splices(br#"{"id":"w1","type":"response"}"#));
-  }
-}
+#[path = "routing_splice_tests_tests.rs"]
+mod splice_tests;

@@ -188,9 +188,10 @@ fn decide(rows: &[Vec<usize>]) -> Result<Layout, Error> {
   let mut pads = Vec::with_capacity(rows.len());
   let mut row = Vec::new();
   for _ in 0..reader.count()? {
-    match reader.count()?.checked_sub(1) {
-      Some(pad) => row.push(pad),
-      None => pads.push(std::mem::take(&mut row)),
+    if let Some(pad) = reader.count()?.checked_sub(1) {
+      row.push(pad);
+    } else {
+      pads.push(std::mem::take(&mut row));
     }
   }
   reader.end()?;

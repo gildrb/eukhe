@@ -122,9 +122,9 @@ fn error(message: String) -> Thrown {
 }
 
 async fn fetch_config(gateway: &str, api_key: Option<&str>) -> Result<RadiusGatewayConfig, Thrown> {
-  let url = url::Url::parse(gateway)
-    .and_then(|base| base.join("/v1/config"))
-    .map_err(|_| type_error("Invalid URL"))?;
+  let Ok(url) = url::Url::parse(gateway).and_then(|base| base.join("/v1/config")) else {
+    return Err(::core::convert::Into::into(type_error("Invalid URL")));
+  };
   let mut request = reqwest::Client::new()
     .get(url)
     .header("accept", "application/json");

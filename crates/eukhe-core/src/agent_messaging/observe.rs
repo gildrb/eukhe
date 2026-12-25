@@ -213,13 +213,13 @@ fn clamp_integer(value: u64, min: u64, max: u64, label: &str) -> anyhow::Result<
 }
 
 fn optional_integer(value: Option<&Value>, label: &str) -> anyhow::Result<Option<u64>> {
-  match value {
-    None | Some(Value::Null) => Ok(None),
-    Some(value) => value
-      .as_u64()
-      .ok_or_else(|| anyhow::anyhow!("{label} must be an integer when provided"))
-      .map(Some),
-  }
+  let Some(value) = value.filter(|value| !value.is_null()) else {
+    return Ok(None);
+  };
+  value
+    .as_u64()
+    .ok_or_else(|| anyhow::anyhow!("{label} must be an integer when provided"))
+    .map(Some)
 }
 
 /// Build one preview from a session message.
@@ -303,9 +303,10 @@ pub fn create_agent_observe_message_preview(
 }
 
 fn user_content_text(content: &eukhe_types::ai::UserContent, mut append: impl FnMut(&str)) {
-  match content {
-    eukhe_types::ai::UserContent::Text(text) => append(text),
-    eukhe_types::ai::UserContent::Blocks(blocks) => blocks_text(blocks).for_each(append),
+  if let eukhe_types::ai::UserContent::Text(text) = content {
+    append(text);
+  } else if let eukhe_types::ai::UserContent::Blocks(blocks) = content {
+    blocks_text(blocks).for_each(append);
   }
 }
 
@@ -322,7 +323,7 @@ fn preview_value(preview: &AgentObserveMessagePreview) -> Value {
       "timestamp": preview.timestamp,
       "text": preview.text,
       "truncated": preview.truncated,
-      "toolCalls": if preview.tool_calls.is_empty() { Value::Null } else { json!(preview.tool_calls) },
+      "toolCalls": (!preview.tool_calls.is_empty()).then(|| json!(preview.tool_calls)),
       "customType": preview.custom_type,
   })
 }

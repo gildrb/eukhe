@@ -135,34 +135,38 @@ impl Default for CodemodeStore {
 }
 
 /// `pi.codemode.run` of a code mode call's task; gone when it settles.
-pub static CODEMODE_RUN_DOC: TaskDoc<CodemodeRunState> = match TaskDoc::define(DocDefinition {
-  kind: "pi.codemode.run",
-  version: 1,
-  initial: CodemodeRunState::default,
-  migrate: None,
-  checkpoint_when: None,
-}) {
-  Ok(token) => token,
-  Err(_) => panic!("invalid pi.codemode.run definition"),
+pub static CODEMODE_RUN_DOC: TaskDoc<CodemodeRunState> = if let Ok(token) =
+  TaskDoc::define(DocDefinition {
+    kind: "pi.codemode.run",
+    version: 1,
+    initial: CodemodeRunState::default,
+    migrate: None,
+    checkpoint_when: None,
+  }) {
+  token
+} else {
+  panic!("invalid pi.codemode.run definition")
 };
 
 /// `pi.codemode.journal` of a code mode call's task; gone when it settles.
-pub static CODEMODE_JOURNAL_DOC: TaskDoc<CodemodeJournal> = match TaskDoc::define(DocDefinition {
-  kind: "pi.codemode.journal",
-  version: 1,
-  initial: CodemodeJournal::default,
-  migrate: None,
-  checkpoint_when: None,
-}) {
-  Ok(token) => token,
-  Err(_) => panic!("invalid pi.codemode.journal definition"),
+pub static CODEMODE_JOURNAL_DOC: TaskDoc<CodemodeJournal> = if let Ok(token) =
+  TaskDoc::define(DocDefinition {
+    kind: "pi.codemode.journal",
+    version: 1,
+    initial: CodemodeJournal::default,
+    migrate: None,
+    checkpoint_when: None,
+  }) {
+  token
+} else {
+  panic!("invalid pi.codemode.journal definition")
 };
 
 /// `pi.codemode.store` of a conversation: rewindable and copied as of the
 /// fork point, so a fork sees the values as they were when its entry was
 /// committed.
-pub static CODEMODE_STORE_DOC: RewindableConversationDoc<CodemodeStore> =
-  match RewindableConversationDoc::define(
+pub static CODEMODE_STORE_DOC: RewindableConversationDoc<CodemodeStore> = if let Ok(token) =
+  RewindableConversationDoc::define(
     DocDefinition {
       kind: "pi.codemode.store",
       version: 1,
@@ -172,6 +176,7 @@ pub static CODEMODE_STORE_DOC: RewindableConversationDoc<CodemodeStore> =
     },
     RewindableFork::AsOf,
   ) {
-    Ok(token) => token,
-    Err(_) => panic!("invalid pi.codemode.store definition"),
-  };
+  token
+} else {
+  panic!("invalid pi.codemode.store definition")
+};

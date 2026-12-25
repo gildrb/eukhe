@@ -295,9 +295,10 @@ impl ProviderAuthCommands for ProviderAuth {
     Box::pin(async move {
       let lookup =
         tokio::task::spawn_blocking(move || provider.anthropic_subscription_warning_blocking());
-      match tokio::time::timeout(std::time::Duration::from_secs(10), lookup).await {
-        Ok(joined) => joined.unwrap_or(None),
-        Err(_) => None,
+      if let Ok(joined) = tokio::time::timeout(std::time::Duration::from_secs(10), lookup).await {
+        joined.unwrap_or(None)
+      } else {
+        None
       }
     })
   }
@@ -465,9 +466,10 @@ fn stored_row(
   credential: &serde_json::Map<String, Value>,
   account: Option<String>,
 ) -> ProviderRow {
-  let auth_type = match credential.get("type").and_then(Value::as_str) {
-    Some("oauth") => AuthType::Oauth,
-    Some(_) | None => AuthType::ApiKey,
+  let auth_type = if credential.get("type").and_then(Value::as_str) == Some("oauth") {
+    AuthType::Oauth
+  } else {
+    AuthType::ApiKey
   };
   ProviderRow {
     id: provider_id.to_owned(),

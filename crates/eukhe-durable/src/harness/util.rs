@@ -97,9 +97,10 @@ where
       let mut sets = lock(&self.inner);
       sets.next += 1;
       let id = sets.next;
-      match sets.sets.iter_mut().find(|(each, _)| *each == key) {
-        Some((_, set)) => set.push((id, sender)),
-        None => sets.sets.push((key.clone(), vec![(id, sender)])),
+      if let Some((_, set)) = sets.sets.iter_mut().find(|(each, _)| *each == key) {
+        set.push((id, sender));
+      } else {
+        sets.sets.push((key.clone(), vec![(id, sender)]));
       }
       id
     };
@@ -110,9 +111,8 @@ where
     };
     async move {
       let _registration = registration;
-      let settled = match &signal {
-        None => receiver.await,
-        Some(signal) => {
+      let settled = if let Some(signal) = &signal {
+        {
           // A settlement that already happened wins over a later
           // abort, as the first settlement of a JS promise does.
           tokio::select! {
@@ -123,13 +123,15 @@ where
               }
           }
         }
+      } else {
+        receiver.await
       };
-      match settled {
-        Ok(settled) => settled,
+      let Ok(settled) = settled else {
         // Only a dropped `Waiters` drops an unsettled sender; like a
         // JS promise nobody settles, the wait never ends.
-        Err(_) => futures::future::pending().await,
-      }
+        return futures::future::pending().await;
+      };
+      settled
     }
     .right_future()
   }
@@ -193,9 +195,10 @@ where
 /// The error of every operation after the Harness closed: `SessionFailed`
 /// with the cause when it closed because the Session failed.
 pub(crate) fn closed_error(session: &Session) -> SessionError {
-  match session.failure() {
-    Some(cause) => SessionError::session_failed(cause),
-    None => harness_closed(),
+  if let Some(cause) = session.failure() {
+    SessionError::session_failed(cause)
+  } else {
+    harness_closed()
   }
 }
 
@@ -205,38 +208,5 @@ pub(crate) fn harness_closed() -> SessionError {
 }
 
 #[cfg(test)]
-mod tests {
-  use eukhe_chord::context::{with_cancel, BACKGROUND_CONTEXT};
-
-  use super::*;
-
-  #[tokio::test]
-  async fn resolves_rejects_and_cancels_waiters() {
-    let waiters: Waiters<u32, &'static str> = Waiters::new();
-    let first = waiters.add(1, &BACKGROUND_CONTEXT);
-    let (cx, cancel) = with_cancel(&BACKGROUND_CONTEXT);
-    let cancelled = waiters.add(1, &cx);
-    let other = waiters.add(2, &BACKGROUND_CONTEXT);
-    assert_eq!(waiters.keys(), vec![1, 2]);
-    cancel.cancel(None);
-    assert!(matches!(cancelled.await, Err(SessionError::Aborted(_))));
-    waiters.resolve(&1, &"done");
-    assert_eq!(first.await.ok(), Some("done"));
-    assert_eq!(waiters.keys(), vec![2]);
-    waiters.reject_all(&harness_closed());
-    assert_eq!(
-      other.await.err().map(|error| error.to_string()),
-      Some("Harness is closed".to_owned())
-    );
-    assert_eq!(waiters.keys().len(), 0);
-  }
-
-  #[test]
-  fn dropping_a_wait_future_removes_its_registration() {
-    let waiters: Waiters<u32, &'static str> = Waiters::new();
-    let pending = waiters.add(1, &BACKGROUND_CONTEXT);
-    assert_eq!(waiters.keys(), vec![1]);
-    drop(pending);
-    assert_eq!(waiters.keys(), [] as [u32; 0]);
-  }
-}
+#[path = "util_tests.rs"]
+mod tests;

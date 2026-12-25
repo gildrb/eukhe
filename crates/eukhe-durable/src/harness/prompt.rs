@@ -26,14 +26,11 @@ pub fn replay_sections<M: TranscriptMessage>(messages: &[M]) -> IndexMap<String,
       continue;
     };
     for (key, value) in sections {
-      match value {
-        None => {
-          shown.shift_remove(key);
-        }
-        Some(value) => {
-          // JS `Map.set` keeps an existing key in place.
-          shown.insert(key.clone(), value.clone());
-        }
+      if let Some(value) = value {
+        // JS `Map.set` keeps an existing key in place.
+        shown.insert(key.clone(), value.clone());
+      } else {
+        shown.shift_remove(key);
       }
     }
   }
@@ -311,12 +308,13 @@ fn system_entry(
   tools: Option<ToolChanges>,
   timestamp: u64,
 ) -> SystemDraft {
-  let (tools_removed, tools_added) = match tools {
-    None => (None, None),
-    Some(tools) => (
+  let (tools_removed, tools_added) = if let Some(tools) = tools {
+    (
       Some(tools.tools_removed).filter(|removed| !removed.is_empty()),
       Some(tools.tools_added).filter(|added| !added.is_empty()),
-    ),
+    )
+  } else {
+    (None, None)
   };
   let message = SystemMessage {
     content: SystemContent::Text(String::new()),

@@ -110,10 +110,10 @@ impl StreamIdle {
     let armed = Instant::now();
     let (idle, first) = Idle::arm(timeout_ms, deadline_us)?;
     let stall = AbortController::new();
-    request.signal = Some(match request.signal.take() {
-      Some(caller) => AbortSignal::any(&[caller, stall.signal()]),
-      None => stall.signal(),
-    });
+    request.signal = Some(request.signal.take().map_or_else(
+      || stall.signal(),
+      |caller| AbortSignal::any(&[caller, stall.signal()]),
+    ));
     let clock = StreamClock {
       deadline: Arc::new(Mutex::new(Deadline { idle, armed })),
     };
@@ -123,9 +123,10 @@ impl StreamIdle {
       let seen = clock.clone();
       let watched: OnProviderStreamEvent = Arc::new(move |event, model| {
         seen.touch();
-        match &caller {
-          Some(caller) => caller(event, model),
-          None => Box::pin(async { Ok(()) }),
+        if let Some(caller) = &caller {
+          caller(event, model)
+        } else {
+          Box::pin(async { Ok(()) })
         }
       });
       *observer = Some(watched);
@@ -151,9 +152,11 @@ impl StreamIdle {
     tokio::pin!(work);
     let mut wake = Some(self.first);
     loop {
-      let pause = match wake {
-        Some(Wake::Sleep(us)) => Duration::from_micros(us),
-        Some(Wake::Stall) | None => return None,
+      let pause = {
+        let Some(Wake::Sleep(us)) = wake else {
+          return None;
+        };
+        Duration::from_micros(us)
       };
       tokio::select! {
           biased;

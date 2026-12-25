@@ -272,11 +272,14 @@ fn run_subscription(
 
 /// The API-key login: the key stored as `/login` stores it.
 fn store_api_key(row: &ProviderRow, agent_dir: &Path) -> ProviderAuthOutcome {
-  match api_key_input(&row.name) {
-    Ok(Some(key)) => login_blocking(row, agent_dir, Some(key)),
-    Ok(None) => ProviderAuthOutcome::Cancelled,
-    Err(error) => ProviderAuthOutcome::Error(format!("could not read the API key: {error}")),
-  }
+  api_key_input(&row.name).map_or_else(
+    |error| ProviderAuthOutcome::Error(format!("could not read the API key: {error}")),
+    |key| {
+      key.map_or(ProviderAuthOutcome::Cancelled, |key| {
+        login_blocking(row, agent_dir, Some(key))
+      })
+    },
+  )
 }
 
 /// The API key: `EUKHE_LOGIN_API_KEY`, else piped stdin, else typed on the

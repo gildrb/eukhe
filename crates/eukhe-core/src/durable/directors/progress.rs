@@ -58,8 +58,9 @@ pub(crate) enum Stall {
 impl Stall {
   /// The count of continuations in a row with no new work.
   pub(crate) fn stalls(self) -> u64 {
-    match self {
-      Self::Go { stalls } | Self::Stop { stalls } | Self::Steer { stalls } => stalls,
+    {
+      let (Self::Go { stalls } | Self::Stop { stalls } | Self::Steer { stalls }) = self;
+      stalls
     }
   }
 }

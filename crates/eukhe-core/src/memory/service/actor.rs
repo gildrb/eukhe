@@ -198,11 +198,12 @@ impl Actor {
         .next()
         .map(|(deadline, _)| *deadline);
       let close = self.closers.iter().map(|(deadline, _)| *deadline).min();
-      let next = match turn.into_iter().chain(close).min() {
-        None => receiver
+      let next = if let Some(deadline) = turn.into_iter().chain(close).min() {
+        receiver.recv_timeout(deadline.saturating_duration_since(Instant::now()))
+      } else {
+        receiver
           .recv()
-          .map_err(|_| mpsc::RecvTimeoutError::Disconnected),
-        Some(deadline) => receiver.recv_timeout(deadline.saturating_duration_since(Instant::now())),
+          .map_err(|_| mpsc::RecvTimeoutError::Disconnected)
       };
       match next {
         Ok(Command::Request { request, reply }) => self.handle(request, reply),
@@ -264,17 +265,20 @@ impl Actor {
         dedupe,
         key,
         images,
-      } => match key.as_ref().and_then(|key| {
-        self
-          .scopes
-          .get(&key.scope)
-          .filter(|mark| key.seq <= mark.seq)
-      }) {
-        Some(mark) => Ok(Reply::AlreadyAppended { id: mark.id }),
-        None => self
-          .append(kind, text, &images, date, dedupe, key)
-          .map(|id| Reply::Appended { id }),
-      },
+      } => {
+        if let Some(mark) = key.as_ref().and_then(|key| {
+          self
+            .scopes
+            .get(&key.scope)
+            .filter(|mark| key.seq <= mark.seq)
+        }) {
+          Ok(Reply::AlreadyAppended { id: mark.id })
+        } else {
+          self
+            .append(kind, text, &images, date, dedupe, key)
+            .map(|id| Reply::Appended { id })
+        }
+      }
       Request::Import { items } => self.import(items),
       Request::Render => {
         let view = RenderedView {
@@ -289,9 +293,10 @@ impl Actor {
       }
       Request::Zoom { id, count } => self.zoom(id, count).map(|zoomed| Reply::Zoomed { zoomed }),
       Request::Date { id } => Ok(Reply::Text {
-        text: match self.chat.message(id) {
-          Some(meta) => display_date(&meta.date),
-          None => format!("No message {id}."),
+        text: if let Some(meta) = self.chat.message(id) {
+          display_date(&meta.date)
+        } else {
+          format!("No message {id}.")
         },
       }),
       Request::Tree { node } => {
@@ -341,7 +346,7 @@ impl Actor {
         .rev()
         .take(DEDUPE_WINDOW)
       {
-        if meta.kind == kind && meta.date == date {
+        if (meta.kind, meta.date.as_str()) == (kind, date.as_str()) {
           let record = self.store.read_message(meta)?;
           if record.text == text {
             return Ok(id as u64);
@@ -408,51 +413,51 @@ impl Actor {
   /// Save the view after a change (§3.2). A failure is reported in the
   /// status and the log, and the next change saves the whole view again.
   fn save_view(&mut self) {
-    match saved::save_view(&self.dir, self.chat.view().parts()) {
-      Ok(()) => self.save_error = None,
-      Err(error) => {
-        let error = format!("cannot save {}: {error}", saved::VIEW_FILE);
-        if self.save_error.as_deref() != Some(error.as_str()) {
-          tracing::warn!(target: "chat_memory", "{error}");
-        }
-        self.save_error = Some(error);
+    if let Err(error) = saved::save_view(&self.dir, self.chat.view().parts()) {
+      let error = format!("cannot save {}: {error}", saved::VIEW_FILE);
+      if self.save_error.as_deref() != Some(error.as_str()) {
+        tracing::warn!(target: "chat_memory", "{error}");
       }
+      self.save_error = Some(error);
+    } else {
+      self.save_error = None;
     }
   }
 
   /// A new message tries every failed node again at once (§4: "A failed
   /// call is tried again at the next message").
   fn retry_failed(&mut self) {
-    for part in self.waiting.drain() {
+    self.waiting.drain().for_each(|part| {
       if let Some(failure) = self.failures.get_mut(&part) {
         // Invalidate the pending delayed retry.
         failure.generation += 1;
       }
       self.chat.release(part);
-    }
+    });
   }
 
   /// `zoom(id, n)`; a message zoomed whole comes with its images (§5).
   fn zoom(&self, id: u64, count: u64) -> anyhow::Result<Zoomed> {
-    let mut text = String::new();
-    match Part::at(id, count, self.chat.total()) {
-      None => text = format!("No line {id}+{count}."),
-      Some(Part { l: 0, .. }) => {
-        let (_, record) = self.store.read_indexed(&self.chat, id)?;
-        return Ok(Zoomed {
-          text: format!("{id}+0|{}: {}", record.kind, record.text),
-          images: saved::load_images(&self.dir, id)?,
-        });
-      }
-      Some(part) => {
-        for child in part.children() {
-          write_line(&mut text, child, self.chat.nodes(), NODE, &|id| {
-            self.excerpt(id)
-          })?;
-        }
-        text.pop();
-      }
+    let Some(part) = Part::at(id, count, self.chat.total()) else {
+      return Ok(Zoomed {
+        text: format!("No line {id}+{count}."),
+        images: Vec::new(),
+      });
+    };
+    if part.l == 0 {
+      let (_, record) = self.store.read_indexed(&self.chat, id)?;
+      return Ok(Zoomed {
+        text: format!("{id}+0|{}: {}", record.kind, record.text),
+        images: saved::load_images(&self.dir, id)?,
+      });
     }
+    let mut text = String::new();
+    for child in part.children() {
+      write_line(&mut text, child, self.chat.nodes(), NODE, &|id| {
+        self.excerpt(id)
+      })?;
+    }
+    text.pop();
     Ok(Zoomed {
       text,
       images: Vec::new(),
@@ -486,11 +491,10 @@ impl Actor {
   /// Send `update` to every subscriber still listening.
   fn publish(&mut self, update: &MemoryUpdate) {
     // Any update but the quiet one starts a new stretch to announce.
-    self.quiescence = match update {
-      MemoryUpdate::Summarized { .. }
-      | MemoryUpdate::Merged { .. }
-      | MemoryUpdate::Retrieved { .. } => Quiescence::Working,
-      MemoryUpdate::Quiesced => Quiescence::Announced,
+    self.quiescence = if matches!(update, MemoryUpdate::Quiesced) {
+      Quiescence::Announced
+    } else {
+      Quiescence::Working
     };
     self
       .subscribers
@@ -532,9 +536,10 @@ impl Actor {
       };
       let mut built = false;
       // A closing session starts nothing: its process is about to go.
-      let parts = match self.calls {
-        Calls::Closing => Vec::new(),
-        Calls::Start => self.chat.candidates(demand, self.due),
+      let parts = if self.calls == Calls::Closing {
+        Vec::new()
+      } else {
+        self.chat.candidates(demand, self.due)
       };
       for part in parts {
         match self.prepare(part) {
@@ -612,10 +617,13 @@ impl Actor {
   }
 
   fn prepare(&mut self, part: Part) -> anyhow::Result<Prepared> {
-    let step = self
-      .chat
-      .step(part)
-      .ok_or_else(|| anyhow::anyhow!("node {}+{} has no sources", part.start(), part.count()))?;
+    let Some(step) = self.chat.step(part) else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "node {}+{} has no sources",
+        part.start(),
+        part.count()
+      )));
+    };
     let input = step.input(|id| {
       self
         .store
@@ -626,18 +634,20 @@ impl Actor {
       self.save_node(part, input)?;
       return Ok(Prepared::Built);
     }
-    let task = match &step {
-      Step::Compress { message } => compress_task(*message, &input),
-      Step::Merge { left, right } => {
-        let half = part.count() / 2;
-        let name = |start: u64| format!("{start}+{half}");
-        merge_task(
-          &name(part.start()),
-          &name(part.start() + half),
-          (part.start(), part.end() - 1),
-          (left, right),
-        )
-      }
+    let task = if let Step::Compress { message } = &step {
+      compress_task(*message, &input)
+    } else {
+      let Step::Merge { left, right } = &step else {
+        unreachable!("a step is a compression or a merge");
+      };
+      let half = part.count() / 2;
+      let name = |start: u64| format!("{start}+{half}");
+      merge_task(
+        &name(part.start()),
+        &name(part.start() + half),
+        (part.start(), part.end() - 1),
+        (left, right),
+      )
     };
     Ok(Prepared::Model(NodeRequest {
       context: self.chat.context(part),
@@ -697,29 +707,26 @@ impl Actor {
     failure.generation += 1;
     let (pend, generation) = (failure.pend, failure.generation);
     let mut shown = format!("{error:#}");
-    let pend = match lost {
-      Lost::Disk => pend.after(compactor::Outcome::Disk),
-      Lost::Call { mut input } => match pend.after(compactor::Outcome::Failed) {
-        Pend::Made => {
-          input.truncate(cut(&input).len());
-          match self.save_node(part, input) {
-            Ok(()) => {
-              tracing::warn!(
-                  target: "chat_memory",
-                  "built {}+{} from its input after {FAILURES} failed summaries: {error:#}",
-                  part.start(),
-                  part.count()
-              );
-              return;
-            }
-            Err(cannot) => {
-              shown = format!("{cannot:#}");
-              pend.after(compactor::Outcome::Disk)
-            }
-          }
-        }
-        owed @ Pend::Owed(_) => owed,
-      },
+    let pend = if let Lost::Call { mut input } = lost {
+      let next = pend.after(compactor::Outcome::Failed);
+      if let Pend::Made = next {
+        input.truncate(cut(&input).len());
+        let Err(cannot) = self.save_node(part, input) else {
+          tracing::warn!(
+              target: "chat_memory",
+              "built {}+{} from its input after {FAILURES} failed summaries: {error:#}",
+              part.start(),
+              part.count()
+          );
+          return;
+        };
+        shown = format!("{cannot:#}");
+        next.after(compactor::Outcome::Disk)
+      } else {
+        next
+      }
+    } else {
+      pend.after(compactor::Outcome::Disk)
     };
     if let Some(failure) = self.failures.get_mut(&part) {
       failure.pend = pend;
@@ -778,11 +785,10 @@ impl Actor {
     if held.is_empty() {
       return;
     }
-    for part in &held {
-      if let Some((_, task)) = self.builds.remove(part) {
-        task.abort();
-      }
-    }
+    held
+      .iter()
+      .filter_map(|part| self.builds.remove(part))
+      .for_each(|(_, task)| task.abort());
     self.waiting.retain(|part| !held.contains(part));
     for (part, request) in self.gate.cancel(|part| held.contains(&part)) {
       self.spawn_build(part, request);
@@ -897,14 +903,13 @@ impl Actor {
 
   fn persisted(&mut self, result: Result<(), MemoryCommitError>) {
     self.persisting = false;
-    match result {
-      Ok(()) => self.persist_reported = false,
-      Err(error) => {
-        if !self.persist_reported {
-          self.persist_reported = true;
-          tracing::warn!(target: "chat_memory", "cannot commit the chat: {error}");
-        }
+    if let Err(error) = result {
+      if !self.persist_reported {
+        self.persist_reported = true;
+        tracing::warn!(target: "chat_memory", "cannot commit the chat: {error}");
       }
+    } else {
+      self.persist_reported = false;
     }
     if self.persist_again {
       self.persist_again = false;

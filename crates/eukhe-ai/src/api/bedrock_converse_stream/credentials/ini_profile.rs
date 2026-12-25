@@ -75,14 +75,18 @@ enum CredentialSource {
 }
 
 fn credential_source(value: &str, profile_name: &str) -> ProviderResult<CredentialSource> {
-  match value {
-        "EcsContainer" => Ok(CredentialSource::EcsContainer),
-        "Ec2InstanceMetadata" => Ok(CredentialSource::Ec2InstanceMetadata),
-        "Environment" => Ok(CredentialSource::Environment),
-        other => Err(ProviderFailure::credentials(format!(
-            "Unsupported credential source in profile {profile_name}. Got {other}, expected EcsContainer or Ec2InstanceMetadata or Environment."
-        ))),
-    }
+  [
+    ("EcsContainer", CredentialSource::EcsContainer),
+    ("Ec2InstanceMetadata", CredentialSource::Ec2InstanceMetadata),
+    ("Environment", CredentialSource::Environment),
+  ]
+  .into_iter()
+  .find_map(|(key, source)| (key == value).then_some(source))
+  .ok_or_else(|| {
+    ProviderFailure::credentials(format!(
+      "Unsupported credential source in profile {profile_name}. Got {value}, expected EcsContainer or Ec2InstanceMetadata or Environment."
+    ))
+  })
 }
 
 async fn resolve_credential_source(
@@ -130,12 +134,13 @@ async fn resolve_assume_role_credentials(
   }
   // The SDK starts the source provider before the MFA check below; here it
   // starts after it, so an MFA failure never leaves a provider running.
-  let source = match source_profile {
-    Some(source_profile) => SourceCredentials::Profile(source_profile.to_owned()),
-    None => SourceCredentials::Provider(credential_source(
+  let source = if let Some(source_profile) = source_profile {
+    SourceCredentials::Profile(source_profile.to_owned())
+  } else {
+    SourceCredentials::Provider(credential_source(
       data.get("credential_source").unwrap_or("undefined"),
       profile_name,
-    )?),
+    )?)
   };
   let resolve_source = || async {
     match &source {
@@ -197,10 +202,7 @@ fn resolve_profile_data<'a>(
   async move {
         let data = profiles.get(profile_name);
         if !visited.is_empty() && is_static_creds_profile(data) {
-            return Ok(match data {
-                Some(data) => static_credentials(data),
-                None => static_credentials(&IniSection::default()),
-            });
+            return Ok(if let Some(data) = data { static_credentials(data) } else { static_credentials(&IniSection::default()) });
         }
         if assume_role_recursive_call || is_assume_role_profile(data) {
             return resolve_assume_role_credentials(resolution, profile_name, profiles, &visited)

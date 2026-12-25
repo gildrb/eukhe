@@ -110,11 +110,13 @@ fn require_secure_token_endpoint(base_url: &str) -> Result<(), Thrown> {
   if base_url.is_empty() {
     return Ok(());
   }
-  let url = reqwest::Url::parse(base_url).map_err(|_| {
-    identity_error(format!(
-      "Invalid token endpoint base URL \"{base_url}\": TypeError: Invalid URL"
-    ))
-  })?;
+  let Ok(url) = reqwest::Url::parse(base_url) else {
+    return Err(::core::convert::Into::into({
+      identity_error(format!(
+        "Invalid token endpoint base URL \"{base_url}\": TypeError: Invalid URL"
+      ))
+    }));
+  };
   let host = url
     .host_str()
     .unwrap_or("")
@@ -152,19 +154,19 @@ fn redact_text(body: &str) -> String {
 
 /// SDK `redactSensitive` on parsed data.
 fn redact_value(value: &JsonValue) -> JsonValue {
-  match value {
-    JsonValue::String(text) => JsonValue::String(redact_text(text)),
-    JsonValue::Object(object) => JsonValue::Object(
+  if let JsonValue::String(text) = value {
+    return JsonValue::String(redact_text(text));
+  }
+  if let JsonValue::Object(object) = value {
+    return JsonValue::Object(
       object
         .iter()
         .filter(|(key, _)| SAFE_ERROR_KEYS.contains(&key.as_str()))
         .map(|(key, value)| (key.clone(), value.clone()))
         .collect::<JsonObject>(),
-    ),
-    JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => {
-      JsonValue::Null
-    }
+    );
   }
+  JsonValue::Null
 }
 
 /// A token from the exchange (TS `{ token, expiresAt }`).
@@ -243,8 +245,11 @@ async fn exchange_token(
   let url = format!("{}{TOKEN_ENDPOINT}", config.base_url);
   let reach_error =
     |cause: String| identity_error(format!("Failed to reach token endpoint {url}: {cause}"));
-  let parsed_url =
-    reqwest::Url::parse(&url).map_err(|_| reach_error("TypeError: Invalid URL".to_owned()))?;
+  let Ok(parsed_url) = reqwest::Url::parse(&url) else {
+    return Err(::core::convert::Into::into(reach_error(
+      "TypeError: Invalid URL".to_owned(),
+    )));
+  };
   let mut request = reqwest::Request::new(reqwest::Method::POST, parsed_url);
   let headers = request.headers_mut();
   headers.insert(
@@ -264,14 +269,15 @@ async fn exchange_token(
       .map_err(|error| reach_error(error.to_string()))?,
   );
   *request.body_mut() = Some(json_stringify(&JsonValue::Object(body)).into());
-  let response = match fetch {
-    Some(fetch) => fetch(request)
+  let response = if let Some(fetch) = fetch {
+    fetch(request)
       .await
-      .map_err(|error| reach_error(error.to_string())),
-    None => HTTP_CLIENT
+      .map_err(|error| reach_error(error.to_string()))
+  } else {
+    HTTP_CLIENT
       .execute(request)
       .await
-      .map_err(|error| reach_error(format!("TypeError: {error}"))),
+      .map_err(|error| reach_error(format!("TypeError: {error}")))
   }?;
   let status = response.status().as_u16();
   let request_id = response
@@ -302,16 +308,19 @@ async fn exchange_token(
     )));
   }
   let data = parse_token_response(response, status).await?;
-  let expires_in = match data.get("expires_in") {
-    Some(JsonValue::Number(number)) => number.as_f64(),
-    Some(JsonValue::String(text)) => js_trim(text)
-      .parse::<f64>()
-      .ok()
-      .or_else(|| js_trim(text).is_empty().then_some(0.0)),
-    Some(JsonValue::Bool(flag)) => Some(f64::from(u8::from(*flag))),
-    Some(JsonValue::Null) => Some(0.0),
-    _ => None,
-  }
+  let expires_in = (if let Some(JsonValue::Number(number)) = data.get("expires_in") {
+    number.as_f64()
+  } else if let Some(JsonValue::String(text)) = data.get("expires_in") {
+    let trimmed = js_trim(text);
+    let fallback = trimmed.is_empty().then_some(0.0);
+    trimmed.parse::<f64>().ok().or(fallback)
+  } else if let Some(JsonValue::Bool(flag)) = data.get("expires_in") {
+    Some(f64::from(u8::from(*flag)))
+  } else if matches!(data.get("expires_in"), Some(JsonValue::Null)) {
+    Some(0.0)
+  } else {
+    None
+  })
   .filter(|value| value.is_finite());
   let Some(expires_in) = expires_in else {
     return Err(identity_error(format!(
@@ -345,13 +354,9 @@ async fn parse_token_response(
       "Token endpoint returned non-JSON response (status {status})"
     )));
   };
-  let truthy_token = match data.get("access_token") {
-    None | Some(JsonValue::Null) => false,
-    Some(JsonValue::String(text)) => !text.is_empty(),
-    Some(JsonValue::Bool(flag)) => *flag,
-    Some(JsonValue::Number(number)) => number.as_f64().is_some_and(|n| n != 0.0),
-    Some(JsonValue::Array(_) | JsonValue::Object(_)) => true,
-  };
+  let truthy_token = data
+    .get("access_token")
+    .is_some_and(crate::utils::js::js_truthy);
   if !truthy_token {
     return Err(identity_error(format!(
       "Token endpoint response missing access_token: {}",
@@ -504,11 +509,10 @@ struct FederationClient {
 static FEDERATION_CLIENT: Mutex<Option<FederationClient>> = Mutex::new(None);
 
 fn same_fetch(left: Option<&FetchFunction>, right: Option<&FetchFunction>) -> bool {
-  match (left, right) {
-    (None, None) => true,
-    (Some(left), Some(right)) => Arc::ptr_eq(left, right),
-    (None, Some(_)) | (Some(_), None) => false,
-  }
+  let right_is_none = right.is_none();
+  left.map_or(right_is_none, |left| {
+    right.is_some_and(|right| Arc::ptr_eq(left, right))
+  })
 }
 
 /// The shared federated auth for `base_url` + `config` + `fetch`, rebuilt
@@ -538,28 +542,5 @@ pub(crate) fn federation_auth(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn redacts_token_error_bodies() {
-    assert_eq!(
-      redact_text(r#"{"error":"invalid_grant","assertion":"secret"}"#),
-      r#"{"error":"invalid_grant"}"#
-    );
-    assert_eq!(redact_text("plain"), "plain");
-  }
-
-  #[test]
-  fn rejects_cleartext_token_endpoints() {
-    assert!(require_secure_token_endpoint("https://api.anthropic.com").is_ok());
-    assert!(require_secure_token_endpoint("http://localhost:8080").is_ok());
-    assert!(require_secure_token_endpoint("http://[::1]:8080").is_ok());
-    assert_eq!(
-      require_secure_token_endpoint("http://example.com")
-        .unwrap_err()
-        .to_string(),
-      "Refusing to send credential over non-https token endpoint \"http://example.com\""
-    );
-  }
-}
+#[path = "federation_tests.rs"]
+mod tests;

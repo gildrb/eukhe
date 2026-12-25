@@ -224,15 +224,20 @@ impl SdkClient {
     }
     headers.apply(&self.default_headers);
     headers.set("content-type", Some("application/json"));
-    for (header, value) in [
+    [
       ("anthropic-beta", betas.as_ref()),
       ("anthropic-user-profile-id", user_profile_id.as_ref()),
       ("anthropic-workspace-id", workspace_id.as_ref()),
-    ] {
-      if let Some(value) = value.filter(|value| !value.is_null()) {
-        headers.set(header, Some(&js_to_string(value)));
-      }
-    }
+    ]
+    .into_iter()
+    .filter_map(|(header, value)| {
+      value
+        .filter(|value| !value.is_null())
+        .map(|value| (header, value))
+    })
+    .for_each(|(header, value)| {
+      headers.set(header, Some(&js_to_string(value)));
+    });
     // TS `validateHeaders`.
     let federated = matches!(self.auth, ClientAuth::Federation(_));
     if headers.get("x-api-key").is_none_or(str::is_empty)
@@ -289,10 +294,10 @@ impl SdkClient {
       }
     }
     let response_headers = response.headers().clone();
-    let text = match response.text().await {
-      Ok(text) => text,
-      Err(error) => error.to_string(),
-    };
+    let text = response
+      .text()
+      .await
+      .unwrap_or_else(|error| error.to_string());
     Err(Box::new(RequestFailure {
       thrown: status_error(status, &text, response_headers.clone()),
       http: Some((status, text, response_headers)),
@@ -305,15 +310,18 @@ impl SdkClient {
     headers: &HeaderBag,
     body: &JsonValue,
   ) -> Result<reqwest::Request, Thrown> {
-    let url = reqwest::Url::parse(&self.messages_url()).map_err(|_| type_error("Invalid URL"))?;
+    let Ok(url) = reqwest::Url::parse(&self.messages_url()) else {
+      return Err(::core::convert::Into::into(type_error("Invalid URL")));
+    };
     let mut request = reqwest::Request::new(reqwest::Method::POST, url);
     let map = request.headers_mut();
-    for (name, value) in headers.values() {
+    headers.values().iter().try_for_each(|(name, value)| {
       let name =
         HeaderName::from_bytes(name.as_bytes()).map_err(|error| type_error(error.to_string()))?;
       let value = HeaderValue::from_str(value).map_err(|error| type_error(error.to_string()))?;
       map.insert(name, value);
-    }
+      Ok::<(), Thrown>(())
+    })?;
     let mut body = json_stringify(body).into_bytes();
     super::billing::patch_cch(&mut body);
     *request.body_mut() = Some(body.into());
@@ -328,31 +336,33 @@ impl SdkClient {
   ) -> Result<reqwest::Response, SendError> {
     let fetch = self.fetch.clone();
     let call = async move {
-      match fetch {
-        Some(fetch) => fetch(request).await.map_err(|error| {
+      if let Some(fetch) = fetch {
+        fetch(request).await.map_err(|error| {
           let text = error.to_string();
           SendError::Failed {
             timeout: is_timeout_text(&text),
             cause: text,
           }
-        }),
-        None => HTTP_CLIENT
+        })
+      } else {
+        HTTP_CLIENT
           .execute(request)
           .await
           .map_err(|error| SendError::Failed {
             timeout: error.is_timeout() || is_timeout_text(&format!("{error:?}")),
             cause: error.to_string(),
-          }),
+          })
       }
     };
     let timeout = Duration::from_secs_f64(timeout_ms.max(0.0) / 1000.0);
     let timed = async move {
-      match tokio::time::timeout(timeout, call).await {
-        Ok(result) => result,
-        Err(_) => Err(SendError::Failed {
+      if let Ok(result) = tokio::time::timeout(timeout, call).await {
+        result
+      } else {
+        Err(SendError::Failed {
           timeout: true,
           cause: "The operation was aborted due to timeout".to_owned(),
-        }),
+        })
       }
     };
     operation_or_abort(timed, signal)
@@ -388,47 +398,5 @@ fn is_timeout_text(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  #[test]
-  fn make_message_matches_sdk() {
-    assert_eq!(
-      crate::api::sdk_error::sdk_error_message(
-        Some(400),
-        Some(&json!({"type": "error", "error": {"message": "bad"}})),
-        None
-      ),
-      "400 {\"type\":\"error\",\"error\":{\"message\":\"bad\"}}"
-    );
-    assert_eq!(
-      crate::api::sdk_error::sdk_error_message(Some(400), Some(&json!({"message": "top"})), None),
-      "400 top"
-    );
-    assert_eq!(
-      crate::api::sdk_error::sdk_error_message(Some(500), None, Some("oops")),
-      "500 oops"
-    );
-    assert_eq!(
-      crate::api::sdk_error::sdk_error_message(Some(429), None, Some("")),
-      "429 status code (no body)"
-    );
-    assert_eq!(
-      crate::api::sdk_error::sdk_error_message(None, None, None),
-      "(no status code or body)"
-    );
-  }
-
-  #[test]
-  fn header_bag_null_removes_and_records() {
-    let mut bag = HeaderBag::default();
-    bag.set("X-Api-Key", Some("k"));
-    bag.set("x-api-key", None);
-    assert!(bag.get("x-api-key").is_none());
-    assert!(bag.nulls.contains("x-api-key"));
-    bag.set("Accept", Some("a"));
-    bag.set("ACCEPT", Some("b"));
-    assert_eq!(bag.get("accept"), Some("b"));
-  }
-}
+#[path = "client_tests.rs"]
+mod tests;

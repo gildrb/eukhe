@@ -444,14 +444,12 @@ impl SessionUi {
         if !self.persist_setting(view, |settings| settings.set_default_service_tier(value)) {
           return;
         }
-        let tier = match serde_json::from_value::<eukhe_types::ai::ServiceTier>(Value::String(
-          value.to_string(),
-        )) {
-          Ok(tier) => tier,
-          Err(error) => {
-            self.error_row(&format!("{error:#}"), view);
-            return;
-          }
+        let Some(tier) =
+          serde_json::from_value::<eukhe_types::ai::ServiceTier>(Value::String(value.to_string()))
+            .map_err(|error| self.error_row(&format!("{error:#}"), view))
+            .ok()
+        else {
+          return;
         };
         if !self.set_service_tier(tier, view).await {
           return;
@@ -533,13 +531,9 @@ impl SessionUi {
     let Some(settings) = &self.client_settings else {
       return true;
     };
-    match save(settings.as_ref()) {
-      Ok(()) => true,
-      Err(error) => {
-        self.error_row(&format!("{error:#}"), view);
-        false
-      }
-    }
+    save(settings.as_ref())
+      .map_err(|error| self.error_row(&format!("{error:#}"), view))
+      .is_ok()
   }
 
   /// Persist one boolean row through the settings seam, surfacing errors.
@@ -619,27 +613,26 @@ impl SessionUi {
       args.split_whitespace().collect()
     };
     if tokens.is_empty() {
-      match self
-        .bounded_request(
+      let Some(data) = self
+        .request_or_error(
           Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
           DaemonCommand::GetRlmMaxDepthStatus {
             id: None,
             active_session_id: self.active_session_id.clone(),
             rest: Map::default(),
           },
+          view,
         )
         .await
-      {
-        Ok(data) => {
-          let depth = data.get("maxDepth").and_then(Value::as_u64).unwrap_or(0);
-          let source = data
-            .get("source")
-            .and_then(Value::as_str)
-            .unwrap_or_default();
-          self.plain_row(&format!("RLM max depth: {depth} ({source})"), view);
-        }
-        Err(error) => self.error_row(&format!("{error:#}"), view),
-      }
+      else {
+        return;
+      };
+      let depth = data.get("maxDepth").and_then(Value::as_u64).unwrap_or(0);
+      let source = data
+        .get("source")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+      self.plain_row(&format!("RLM max depth: {depth} ({source})"), view);
       return;
     }
     let global = tokens.get(1) == Some(&"--global");
@@ -661,8 +654,8 @@ impl SessionUi {
       );
       return;
     };
-    match self
-      .bounded_request(
+    let Some(data) = self
+      .request_or_error(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::SetRlmMaxDepth {
           id: None,
@@ -671,35 +664,32 @@ impl SessionUi {
           global: Some(global),
           rest: Map::default(),
         },
+        view,
       )
       .await
-    {
-      Ok(data) => {
-        let saved = data
-          .get("globalSaved")
-          .and_then(Value::as_bool)
-          .unwrap_or(false);
-        self.plain_row(
-          &format!(
-            "RLM max depth set: {max_depth}{}",
-            if saved {
-              " and saved as global default"
-            } else {
-              ""
-            }
-          ),
-          view,
-        );
-        if let Some(error) = data.get("globalError").and_then(Value::as_str) {
-          self.error_row(
-            &format!(
-              "RLM max depth set for this chat, but the global default was not saved: {error}"
-            ),
-            view,
-          );
+    else {
+      return;
+    };
+    let saved = data
+      .get("globalSaved")
+      .and_then(Value::as_bool)
+      .unwrap_or(false);
+    self.plain_row(
+      &format!(
+        "RLM max depth set: {max_depth}{}",
+        if saved {
+          " and saved as global default"
+        } else {
+          ""
         }
-      }
-      Err(error) => self.error_row(&format!("{error:#}"), view),
+      ),
+      view,
+    );
+    if let Some(error) = data.get("globalError").and_then(Value::as_str) {
+      self.error_row(
+        &format!("RLM max depth set for this chat, but the global default was not saved: {error}"),
+        view,
+      );
     }
   }
 
@@ -744,36 +734,34 @@ impl SessionUi {
   pub(crate) async fn apply_reload_outcome(&mut self, outcome: ReloadNote, view: &mut AgentView) {
     self.reload = None;
     view.reload_box = None;
-    match outcome {
-      Ok(()) => {
-        self.rebuild_transcript(view).await;
-        let mut keybindings = view.editor.keybindings().clone();
-        keybindings.reload();
-        self.warning_rows(keybindings.warnings(), view);
-        view.editor.set_keybindings(keybindings);
-        // TS re-applies the settings theme (`getTheme` -> `setTheme`),
-        // re-reading the theme files.
-        let settings_theme = self
-          .client_settings
-          .as_ref()
-          .map(|settings| settings.theme().unwrap_or_default());
-        if let Some(name) = settings_theme {
-          let resolved = self.resolve_theme(&name);
-          view.theme = resolved.theme;
-          self.warning_rows(&resolved.warnings, view);
-        }
-        // TS `refreshConnectionCatalog`: the daemon's model catalog
-        // re-fetch lands through the run loop's channel.
-        self.spawn_model_catalog_refresh();
-        // The same refresh re-fetches the slash-command catalog
-        // (skills the reload may have changed).
-        self.spawn_command_catalog_refresh();
-        self.note("Reloaded keybindings, skills, prompts, themes", view);
-      }
-      Err(error) => {
-        self.error_row(&format!("Reload failed: {error:#}"), view);
-      }
+    if let Err(error) = outcome {
+      self.error_row(&format!("Reload failed: {error:#}"), view);
+      self.dirty = true;
+      return;
     }
+    self.rebuild_transcript(view).await;
+    let mut keybindings = view.editor.keybindings().clone();
+    keybindings.reload();
+    self.warning_rows(keybindings.warnings(), view);
+    view.editor.set_keybindings(keybindings);
+    // TS re-applies the settings theme (`getTheme` -> `setTheme`),
+    // re-reading the theme files.
+    let settings_theme = self
+      .client_settings
+      .as_ref()
+      .map(|settings| settings.theme().unwrap_or_default());
+    if let Some(name) = settings_theme {
+      let resolved = self.resolve_theme(&name);
+      view.theme = resolved.theme;
+      self.warning_rows(&resolved.warnings, view);
+    }
+    // TS `refreshConnectionCatalog`: the daemon's model catalog
+    // re-fetch lands through the run loop's channel.
+    self.spawn_model_catalog_refresh();
+    // The same refresh re-fetches the slash-command catalog
+    // (skills the reload may have changed).
+    self.spawn_command_catalog_refresh();
+    self.note("Reloaded keybindings, skills, prompts, themes", view);
     self.dirty = true;
   }
 

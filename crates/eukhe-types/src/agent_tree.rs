@@ -109,8 +109,9 @@ impl Node {
 
   #[must_use]
   pub fn info(&self) -> &Info {
-    match self {
-      Node::Leaf(info) | Node::Split { info, .. } => info,
+    {
+      let (Node::Leaf(info) | Node::Split { info, .. }) = self;
+      info
     }
   }
 

@@ -39,9 +39,10 @@ impl Options {
   }
 
   fn with(mut self, key: String, value: OptionValue) -> Self {
-    match self.entries.iter_mut().find(|(name, _)| *name == key) {
-      Some((_, slot)) => *slot = value,
-      None => self.entries.push((key, value)),
+    if let Some((_, slot)) = self.entries.iter_mut().find(|(name, _)| *name == key) {
+      *slot = value;
+    } else {
+      self.entries.push((key, value));
     }
     self
   }

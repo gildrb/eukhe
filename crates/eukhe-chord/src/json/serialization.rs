@@ -16,10 +16,13 @@ impl Serialize for JsonValue {
     match self {
       Self::Null => serializer.serialize_unit(),
       Self::Bool(flag) => serializer.serialize_bool(*flag),
-      Self::Number(number) => match number.as_safe_integer() {
-        Some(integer) => serializer.serialize_i64(integer),
-        None => serializer.serialize_f64(number.get()),
-      },
+      Self::Number(number) => {
+        if let Some(integer) = number.as_safe_integer() {
+          serializer.serialize_i64(integer)
+        } else {
+          serializer.serialize_f64(number.get())
+        }
+      }
       Self::String(text) => serializer.serialize_str(text),
       Self::Array(items) => {
         let mut sequence = serializer.serialize_seq(Some(items.len()))?;
@@ -331,9 +334,10 @@ impl SeqBuilder {
 
   fn finish(self) -> JsonValue {
     let array = JsonValue::Array(Arc::new(self.items));
-    match self.variant {
-      Some(variant) => wrap_variant(variant, array),
-      None => array,
+    if let Some(variant) = self.variant {
+      wrap_variant(variant, array)
+    } else {
+      array
     }
   }
 }
@@ -391,9 +395,10 @@ struct MapBuilder {
 impl MapBuilder {
   fn finish(self) -> JsonValue {
     let object = JsonValue::Object(Arc::new(self.object));
-    match self.variant {
-      Some(variant) => wrap_variant(variant, object),
-      None => object,
+    if let Some(variant) = self.variant {
+      wrap_variant(variant, object)
+    } else {
+      object
     }
   }
 }
@@ -406,10 +411,11 @@ impl ser::SerializeMap for MapBuilder {
     Ok(())
   }
   fn serialize_value<T: Serialize + ?Sized>(&mut self, value: &T) -> Result<(), JsonError> {
-    let key = self
-      .key
-      .take()
-      .ok_or_else(|| JsonError::Serialize("map value serialized before its key".to_owned()))?;
+    let Some(key) = self.key.take() else {
+      return Err(::core::convert::Into::into(JsonError::Serialize(
+        "map value serialized before its key".to_owned(),
+      )));
+    };
     self.object.insert(key, value.serialize(ValueSerializer)?);
     Ok(())
   }
@@ -631,10 +637,13 @@ impl From<&JsonValue> for serde_json::Value {
     match value {
       JsonValue::Null => Self::Null,
       JsonValue::Bool(flag) => Self::Bool(*flag),
-      JsonValue::Number(number) => match number.as_safe_integer() {
-        Some(integer) => Self::Number(integer.into()),
-        None => serde_json::Number::from_f64(number.get()).map_or(Self::Null, Self::Number),
-      },
+      JsonValue::Number(number) => {
+        if let Some(integer) = number.as_safe_integer() {
+          Self::Number(integer.into())
+        } else {
+          serde_json::Number::from_f64(number.get()).map_or(Self::Null, Self::Number)
+        }
+      }
       JsonValue::String(text) => Self::String(text.to_string()),
       JsonValue::Array(items) => Self::Array(items.iter().map(Self::from).collect()),
       JsonValue::Object(object) => Self::Object(

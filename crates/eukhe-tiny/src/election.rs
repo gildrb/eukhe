@@ -150,9 +150,10 @@ struct ProbeWire<'a> {
 
 /// What a failed connect met: no worker, or an unreachable socket.
 fn connect_failure(error: io::Error) -> Met {
-  match error.kind() {
-    io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused => Met::Missing,
-    _ => Met::Unreachable(error),
+  if let io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused = error.kind() {
+    Met::Missing
+  } else {
+    Met::Unreachable(error)
   }
 }
 
@@ -234,27 +235,37 @@ enum Seen<'a> {
 }
 
 fn read_do(reader: &mut Reader<'_>) -> Result<Do, WireError> {
-  Ok(match reader.tag_of(10, "what to do next")? {
-    0 => Do::Ping,
-    1 => Do::Shutdown,
-    2 => Do::Launch,
-    3 => Do::Use(match reader.tag_of(3, "what a need got")? {
-      0 => Got::Started,
-      1 => Got::Joined,
-      2.. => Got::Replaced,
-    }),
-    4 => Do::Fail(match reader.tag_of(5, "why a need failed")? {
-      0 => Why::Io,
-      1 => Why::Protocol,
-      2 => Why::Mistagged,
-      3 => Why::Vacant,
-      4.. => Why::Spawn,
-    }),
-    5 => Do::Lock,
-    6 => Do::Adopt,
-    7 => Do::Take,
-    8 => Do::Fault,
-    9.. => Do::Nothing,
+  const DONE: [Do; 10] = [
+    Do::Ping,
+    Do::Shutdown,
+    Do::Launch,
+    Do::Nothing,
+    Do::Nothing,
+    Do::Lock,
+    Do::Adopt,
+    Do::Take,
+    Do::Fault,
+    Do::Nothing,
+  ];
+  const GOT: [Got; 3] = [Got::Started, Got::Joined, Got::Replaced];
+  const WHY: [Why; 5] = [
+    Why::Io,
+    Why::Protocol,
+    Why::Mistagged,
+    Why::Vacant,
+    Why::Spawn,
+  ];
+  let tag = reader.tag_of(10, "what to do next")?;
+  Ok(match tag {
+    3 => {
+      let got = reader.tag_of(3, "what a need got")?;
+      Do::Use(GOT.get(got as usize).copied().unwrap_or(Got::Replaced))
+    }
+    4 => {
+      let why = reader.tag_of(5, "why a need failed")?;
+      Do::Fail(WHY.get(why as usize).copied().unwrap_or(Why::Spawn))
+    }
+    _ => DONE.get(tag as usize).copied().unwrap_or(Do::Nothing),
   })
 }
 
@@ -543,198 +554,5 @@ pub(crate) async fn request(
   }
 }
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::testing::ECHO;
-
-  fn connection() -> Connection {
-    let (stream, _peer) = UnixStream::pair().unwrap();
-    let (read, writer) = stream.into_split();
-    Connection {
-      reader: BufReader::new(read),
-      writer,
-    }
-  }
-
-  #[tokio::test]
-  async fn pong_tag_length_uses_unicode_characters() {
-    let exact = "é".repeat(STR_MAX);
-    let long = format!("{exact}é");
-    let pong = |tag| {
-      after_ping(
-        connection(),
-        Ok(Response::Ok {
-          reply: Reply::Pong { tag },
-        }),
-      )
-    };
-    let exact_met = pong(exact.clone());
-    let exact_probe = exact_met.probe_wire();
-    assert_eq!(exact_probe.tag, 2);
-    assert_eq!(exact_probe.text, Some(exact.as_str()));
-    let long_met = pong(long);
-    let long_probe = long_met.probe_wire();
-    assert_eq!(long_probe.tag, 4);
-    assert_eq!(long_probe.text, None);
-    let error = long_met.into_error();
-    assert_eq!(error.kind(), io::ErrorKind::InvalidData);
-    assert_eq!(
-      error.to_string(),
-      "the worker's launch tag is longer than the core reads"
-    );
-  }
-
-  #[tokio::test]
-  async fn probe_classifies_connect_and_call_failures() {
-    assert!(matches!(
-      connect_failure(io::Error::from(io::ErrorKind::NotFound)),
-      Met::Missing
-    ));
-    assert!(matches!(
-      connect_failure(io::Error::from(io::ErrorKind::ConnectionRefused)),
-      Met::Missing
-    ));
-    assert!(matches!(
-      connect_failure(io::Error::from(io::ErrorKind::PermissionDenied)),
-      Met::Unreachable(_)
-    ));
-    assert!(matches!(
-      after_ping(connection(), response(Line::Text("{".to_owned()))),
-      Met::Garbled(_)
-    ));
-    assert!(matches!(
-      after_ping(connection(), response(Line::TooLong)),
-      Met::Garbled(_)
-    ));
-    let invalid = read_line(&mut &b"\xff\n"[..], MAX_LINE_BYTES).await;
-    assert!(matches!(
-      after_ping(connection(), invalid.and_then(response)),
-      Met::Garbled(_)
-    ));
-    assert!(matches!(
-      after_ping(
-        connection(),
-        Err(io::Error::from(io::ErrorKind::InvalidData))
-      ),
-      Met::Garbled(_)
-    ));
-    assert!(matches!(
-      after_ping(connection(), response(Line::End)),
-      Met::Hung
-    ));
-    assert!(matches!(
-      after_ping(
-        connection(),
-        Err(io::Error::from(io::ErrorKind::UnexpectedEof))
-      ),
-      Met::Hung
-    ));
-    assert!(matches!(
-      after_ping(
-        connection(),
-        Err(io::Error::from(io::ErrorKind::BrokenPipe))
-      ),
-      Met::Hung
-    ));
-    assert!(matches!(
-      after_ping(connection(), Err(io::Error::other("serialize"))),
-      Met::Hung
-    ));
-  }
-
-  #[test]
-  fn heard_outcomes_keep_the_worker_wire_tags() {
-    assert_eq!(heard_tag(&Ok(Response::Ok { reply: Reply::Bye })), 0);
-    assert_eq!(
-      heard_tag(&Ok(Response::Err {
-        error: crate::protocol::WorkerFailure::BadRequest {
-          message: "bad".to_owned()
-        }
-      })),
-      1
-    );
-    assert_eq!(heard_tag(&response(Line::End)), 2);
-    assert_eq!(heard_tag(&response(Line::Text("{".to_owned()))), 3);
-    assert_eq!(
-      heard_tag(&Err(io::Error::from(io::ErrorKind::BrokenPipe))),
-      3
-    );
-  }
-  #[tokio::test]
-  async fn failure_uses_the_last_outcome_for_each_why() {
-    let dir = tempfile::tempdir().unwrap();
-    let home = TinyHome::under(dir.path());
-    let ping_error = io::Error::new(io::ErrorKind::PermissionDenied, "ping");
-    assert_eq!(
-      failure(
-        &home,
-        &ECHO,
-        "ours",
-        Why::Io,
-        Left::Pinged(Met::Unreachable(ping_error))
-      ),
-      TinyError::Io {
-        model: ECHO.id,
-        message: "ping".to_owned()
-      },
-    );
-    let shutdown_error = io::Error::new(io::ErrorKind::BrokenPipe, "shutdown");
-    assert_eq!(
-      failure(
-        &home,
-        &ECHO,
-        "ours",
-        Why::Io,
-        Left::Heard(Err(shutdown_error))
-      ),
-      TinyError::Io {
-        model: ECHO.id,
-        message: "shutdown".to_owned()
-      },
-    );
-    assert_eq!(
-      failure(
-        &home,
-        &ECHO,
-        "ours",
-        Why::Protocol,
-        Left::Heard(Ok(Response::Ok {
-          reply: Reply::Loaded
-        }))
-      ),
-      TinyError::Protocol {
-        model: ECHO.id,
-        message: "the worker answered a shutdown with Ok { reply: Loaded }".to_owned()
-      },
-    );
-    let pong = Met::Pong {
-      connection: connection(),
-      tag: "theirs".to_owned(),
-    };
-    let mistagged = failure(&home, &ECHO, "ours", Why::Mistagged, Left::Pinged(pong));
-    assert!(mistagged.to_string().contains("tag theirs, not ours"));
-    let vacant = failure(
-      &home,
-      &ECHO,
-      "ours",
-      Why::Vacant,
-      Left::Pinged(Met::Missing),
-    );
-    assert!(vacant.to_string().contains("no worker listens"));
-    let launched = TinyError::Spawn {
-      model: ECHO.id,
-      message: "launch failed".to_owned(),
-      log: home.log(ECHO.id, BACKEND),
-    };
-    assert_eq!(
-      failure(
-        &home,
-        &ECHO,
-        "ours",
-        Why::Spawn,
-        Left::NoSpawn(launched.clone())
-      ),
-      launched
-    );
-  }
-}
+#[path = "election_tests.rs"]
+mod tests;

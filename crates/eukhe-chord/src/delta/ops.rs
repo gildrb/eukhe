@@ -572,6 +572,96 @@ fn op_tuple(op: &JsonValue) -> Result<&[JsonValue], DeltaError> {
     .ok_or(DeltaError::Type("op is not a tuple"))
 }
 
+type PayloadCheck = fn(&[JsonValue]) -> Result<(), DeltaError>;
+
+/// One op verb's tuple rules: tuple arity, its error message, the optional
+/// payload type check that shapes the arity error, the path requirement,
+/// and the payload validation that runs after the path.
+struct VerbSpec {
+  verb: &'static str,
+  arity: usize,
+  error: &'static str,
+  shape: Option<fn(&[JsonValue]) -> bool>,
+  /// `Some(non_empty)` when the tuple carries a path at `items[1]`.
+  path: Option<bool>,
+  payload: Option<PayloadCheck>,
+}
+
+fn text_item(items: &[JsonValue]) -> bool {
+  items[2].is_string()
+}
+
+fn count_item(items: &[JsonValue]) -> bool {
+  is_non_negative_integer(&items[2])
+}
+
+fn splice_payload(items: &[JsonValue]) -> Result<(), DeltaError> {
+  splice_items(&items[2], &items[3], &items[4]).map(drop)
+}
+
+fn permutation_payload(items: &[JsonValue]) -> Result<(), DeltaError> {
+  assert_permutation(&items[2])
+}
+
+const VERB_SPECS: [VerbSpec; 7] = [
+  VerbSpec {
+    verb: "r",
+    arity: 2,
+    error: "r arity",
+    shape: None,
+    path: None,
+    payload: None,
+  },
+  VerbSpec {
+    verb: "s",
+    arity: 3,
+    error: "s arity",
+    shape: None,
+    path: Some(true),
+    payload: None,
+  },
+  VerbSpec {
+    verb: "d",
+    arity: 2,
+    error: "d arity",
+    shape: None,
+    path: Some(true),
+    payload: None,
+  },
+  VerbSpec {
+    verb: "a",
+    arity: 3,
+    error: "a shape",
+    shape: Some(text_item),
+    path: Some(true),
+    payload: None,
+  },
+  VerbSpec {
+    verb: "t",
+    arity: 3,
+    error: "t shape",
+    shape: Some(count_item),
+    path: Some(true),
+    payload: None,
+  },
+  VerbSpec {
+    verb: "p",
+    arity: 5,
+    error: "p arity",
+    shape: None,
+    path: Some(false),
+    payload: Some(splice_payload),
+  },
+  VerbSpec {
+    verb: "m",
+    arity: 3,
+    error: "m arity",
+    shape: None,
+    path: Some(false),
+    payload: Some(permutation_payload),
+  },
+];
+
 /// Verb, arity, and payload shape of a decoded op (`assertValidOp`): paths
 /// inline, no `#`, no short forms. Payloads are not inspected.
 ///
@@ -580,52 +670,19 @@ fn op_tuple(op: &JsonValue) -> Result<&[JsonValue], DeltaError> {
 /// The TS `TypeError` message for a malformed tuple, or [`UnsafePathError`] for an unsafe segment.
 pub fn assert_valid_op(op: &JsonValue) -> Result<(), DeltaError> {
   let items = op_tuple(op)?;
-  match items[0].as_str() {
-    Some("r") => {
-      if items.len() != 2 {
-        return Err(DeltaError::Type("r arity"));
-      }
-    }
-    Some("s") => {
-      if items.len() != 3 {
-        return Err(DeltaError::Type("s arity"));
-      }
-      assert_path_arg(&items[1], true)?;
-    }
-    Some("d") => {
-      if items.len() != 2 {
-        return Err(DeltaError::Type("d arity"));
-      }
-      assert_path_arg(&items[1], true)?;
-    }
-    Some("a") => {
-      if items.len() != 3 || !items[2].is_string() {
-        return Err(DeltaError::Type("a shape"));
-      }
-      assert_path_arg(&items[1], true)?;
-    }
-    Some("t") => {
-      if items.len() != 3 || !is_non_negative_integer(&items[2]) {
-        return Err(DeltaError::Type("t shape"));
-      }
-      assert_path_arg(&items[1], true)?;
-    }
-    Some("p") => {
-      if items.len() != 5 {
-        return Err(DeltaError::Type("p arity"));
-      }
-      assert_path_arg(&items[1], false)?;
-      splice_items(&items[2], &items[3], &items[4])?;
-    }
-    Some("m") => {
-      if items.len() != 3 {
-        return Err(DeltaError::Type("m arity"));
-      }
-      assert_path_arg(&items[1], false)?;
-      assert_permutation(&items[2])?;
-    }
+  let verb = items[0].as_str();
+  let Some(spec) = VERB_SPECS.iter().find(|spec| verb == Some(spec.verb)) else {
     // Silently skipping an unknown verb is how a newer producer's op vanishes.
-    _ => return Err(unknown_verb(&items[0])),
+    return Err(unknown_verb(&items[0]));
+  };
+  if items.len() != spec.arity || spec.shape.is_some_and(|shape| !shape(items)) {
+    return Err(DeltaError::Type(spec.error));
+  }
+  if let Some(non_empty) = spec.path {
+    assert_path_arg(&items[1], non_empty)?;
+  }
+  if let Some(payload) = spec.payload {
+    payload(items)?;
   }
   Ok(())
 }
@@ -705,7 +762,9 @@ fn wire_tuple(op: &JsonValue) -> Result<WireTuple<'_>, DeltaError> {
     Some("d") => WireTuple::Delete(wire_payload(0, "d arity")?.0),
     Some("a") => {
       let (path, payload) = wire_payload(1, "a arity")?;
-      let text = payload[0].as_str().ok_or(DeltaError::Type("a value"))?;
+      let Some(text) = payload[0].as_str() else {
+        return Err(::core::convert::Into::into(DeltaError::Type("a value")));
+      };
       WireTuple::Append(path, text)
     }
     Some("t") => {

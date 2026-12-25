@@ -97,14 +97,10 @@ impl TaskGraph {
   /// Never: every graph this module builds holds a `tasks` object.
   #[must_use]
   pub fn tasks(&self) -> &JsonObject {
-    match &self.0["tasks"] {
-      JsonValue::Object(tasks) => tasks,
-      JsonValue::Null
-      | JsonValue::Bool(_)
-      | JsonValue::Number(_)
-      | JsonValue::String(_)
-      | JsonValue::Array(_) => unreachable!("a task graph always holds a tasks object"),
-    }
+    let JsonValue::Object(tasks) = &self.0["tasks"] else {
+      unreachable!("a task graph always holds a tasks object")
+    };
+    tasks
   }
 
   /// The node of task `id`, or `None` when it is not live.
@@ -225,9 +221,10 @@ impl Revision for TaskGraph {
     let mut changed: HashMap<String, Option<TaskGraphNode>> = HashMap::new();
     let node =
       |changed: &HashMap<String, Option<TaskGraphNode>>, key: &str| -> Option<TaskGraphNode> {
-        match changed.get(key) {
-          Some(node) => node.clone(),
-          None => self.tasks().get(key).map(decode_node),
+        if let Some(node) = changed.get(key) {
+          node.clone()
+        } else {
+          self.tasks().get(key).map(decode_node)
         }
       };
     for change in &publication.changes {
@@ -278,9 +275,10 @@ impl Revision for TaskGraph {
       if node(&changed, &key).is_none() {
         continue;
       }
-      match created.iter_mut().find(|(other, _)| *other == key) {
-        Some((_, ids)) => ids.push(conversation.id),
-        None => created.push((key, vec![conversation.id])),
+      if let Some((_, ids)) = created.iter_mut().find(|(other, _)| *other == key) {
+        ids.push(conversation.id);
+      } else {
+        created.push((key, vec![conversation.id]));
       }
     }
     for (key, ids) in created {

@@ -343,12 +343,20 @@ impl RunRecord {
       .enumerate()
       .map(|(index, title)| WorkflowPhase {
         title: title.clone(),
-        state: match active_index {
-          Some(active) if index < active => WorkflowPhaseState::Done,
-          Some(active) if index > active => WorkflowPhaseState::Pending,
-          Some(_) | None if terminal => WorkflowPhaseState::Done,
-          Some(_) => WorkflowPhaseState::Active,
-          None => WorkflowPhaseState::Pending,
+        state: if let Some(active) = active_index {
+          if index < active {
+            WorkflowPhaseState::Done
+          } else if index > active {
+            WorkflowPhaseState::Pending
+          } else if terminal {
+            WorkflowPhaseState::Done
+          } else {
+            WorkflowPhaseState::Active
+          }
+        } else if terminal {
+          WorkflowPhaseState::Done
+        } else {
+          WorkflowPhaseState::Pending
         },
       })
       .collect();
@@ -393,10 +401,10 @@ impl RunRecord {
 
 /// Plain text answers are shown without JSON quotes.
 pub(super) fn answer_text(value: &serde_json::Value) -> std::borrow::Cow<'_, str> {
-  match value {
-    serde_json::Value::String(text) => std::borrow::Cow::Borrowed(text),
-    other => std::borrow::Cow::Owned(other.to_string()),
-  }
+  value.as_str().map_or_else(
+    || std::borrow::Cow::Owned(value.to_string()),
+    std::borrow::Cow::Borrowed,
+  )
 }
 
 pub(crate) static WORKFLOW_RUNS_DOC: ConversationDoc<WorkflowRuns> = v1_doc(
@@ -433,9 +441,10 @@ pub(crate) async fn tx_run(
     .doc(&WORKFLOW_RUNS_DOC, conversation_id)
     .await?
     .child("runs")?;
-  match runs.get(run_id)? {
-    None => Ok(None),
-    Some(item) => Ok(Some(from_json(&item.to_value()?)?)),
+  if let Some(item) = runs.get(run_id)? {
+    Ok(Some(from_json(&item.to_value()?)?))
+  } else {
+    Ok(None)
   }
 }
 

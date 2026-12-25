@@ -492,15 +492,15 @@ pub async fn wait_for_callback_or_manual_input<T: Clone + Send + Sync + 'static>
   let manual_callback = callback.cloned();
   let manual_error_slot = Arc::clone(&manual_error);
   let manual = tokio::spawn(async move {
-    let input = match manual_interaction.prompt(prompt).await {
-      Ok(input) => Some(input),
-      Err(error) => {
+    let input = manual_interaction
+      .prompt(prompt)
+      .await
+      .map_err(|error| {
         *manual_error_slot
           .lock()
           .unwrap_or_else(PoisonError::into_inner) = Some(error);
-        None
-      }
-    };
+      })
+      .ok();
     // The prompt settled the sign-in either way; the browser callback is
     // no longer waited on (cancel is a no-op once it settled).
     if let Some(callback) = &manual_callback {
@@ -515,9 +515,10 @@ pub async fn wait_for_callback_or_manual_input<T: Clone + Send + Sync + 'static>
       .clone()
   };
 
-  let value = match callback {
-    Some(callback) => callback.wait().await?,
-    None => None,
+  let value = if let Some(callback) = callback {
+    callback.wait().await?
+  } else {
+    None
   };
   if let Some(error) = take_manual_error() {
     return Err(error);

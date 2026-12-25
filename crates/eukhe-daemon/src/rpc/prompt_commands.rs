@@ -35,10 +35,12 @@ pub(crate) async fn prompt(
   state: &Arc<RpcState>,
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-  let message = payload
-    .get("message")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing("prompt", "a message"))?;
+  let Some(message) = payload.get("message").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "prompt",
+      "a message",
+    )));
+  };
   let images = protocol::command_images(payload);
   let behavior = protocol::command_streaming_behavior(payload);
   let handle = state.session.handle().await;
@@ -75,9 +77,10 @@ pub(crate) async fn prompt(
 
 /// Whether a submission failed because the conversation was busy.
 fn is_busy_refusal(error: &SessionError) -> bool {
-  match error {
-    SessionError::Other(inner) => inner.downcast_ref::<ConversationBusy>().is_some(),
-    _ => false,
+  if let SessionError::Other(inner) = error {
+    inner.downcast_ref::<ConversationBusy>().is_some()
+  } else {
+    false
   }
 }
 
@@ -132,10 +135,12 @@ pub(crate) async fn steer_or_follow_up(
   payload: &Value,
   name: &str,
 ) -> Result<ResponseData, RpcCommandError> {
-  let message = payload
-    .get("message")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing(name, "a message"))?;
+  let Some(message) = payload.get("message").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      name,
+      "a message",
+    )));
+  };
   let images = protocol::command_images(payload);
   let when_busy = if name == "steer" {
     WhenBusy::Steer
@@ -181,14 +186,5 @@ async fn begin_message(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use eukhe_durable::types::ConversationId;
-
-  #[test]
-  fn busy_refusals_are_recognized() {
-    let busy = SessionError::other(ConversationBusy::new(ConversationId::from_number(1)));
-    assert!(is_busy_refusal(&busy));
-    assert!(!is_busy_refusal(&SessionError::error("other")));
-  }
-}
+#[path = "prompt_commands_tests.rs"]
+mod tests;

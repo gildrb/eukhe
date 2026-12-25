@@ -119,29 +119,37 @@ fn stringify(value: Option<&PiJsonValue>) -> String {
 /// A script value in an error message: `undefined`, `a string`, `an array`,
 /// or its keys (`{ prompt }`).
 fn describe_value(value: Option<&PiJsonValue>) -> String {
-  match value {
-    None => "undefined".to_owned(),
-    Some(PiJsonValue::Null) => "null".to_owned(),
-    Some(PiJsonValue::Array(items)) => {
-      let described = if items.is_empty() {
-        "an empty array"
-      } else {
-        "an array"
-      };
-      described.to_owned()
-    }
-    Some(PiJsonValue::Object(object)) => {
-      if object.is_empty() {
-        return "{}".to_owned();
-      }
-      let keys: Vec<&str> = object.keys().take(6).map(String::as_str).collect();
-      let more = if object.len() > 6 { ", ..." } else { "" };
-      format!("{{ {}{more} }}", keys.join(", "))
-    }
-    Some(PiJsonValue::String(_)) => "a string".to_owned(),
-    Some(PiJsonValue::Number(_)) => "a number".to_owned(),
-    Some(PiJsonValue::Bool(_)) => "a boolean".to_owned(),
+  let Some(value) = value else {
+    return "undefined".to_owned();
+  };
+  if let PiJsonValue::String(_) = value {
+    return "a string".to_owned();
   }
+  if let PiJsonValue::Number(_) = value {
+    return "a number".to_owned();
+  }
+  if let PiJsonValue::Bool(_) = value {
+    return "a boolean".to_owned();
+  }
+  if value.is_null() {
+    return "null".to_owned();
+  }
+  if let PiJsonValue::Array(items) = value {
+    return if items.is_empty() {
+      "an empty array".to_owned()
+    } else {
+      "an array".to_owned()
+    };
+  }
+  let PiJsonValue::Object(object) = value else {
+    return "unknown".to_owned();
+  };
+  if object.is_empty() {
+    return "{}".to_owned();
+  }
+  let keys: Vec<&str> = object.keys().take(6).map(String::as_str).collect();
+  let more = if object.len() > 6 { ", ..." } else { "" };
+  format!("{{ {}{more} }}", keys.join(", "))
 }
 
 /// `an image`, `a classifier`.
@@ -302,10 +310,13 @@ fn to_model_type(value: Option<&PiJsonValue>) -> Result<ModelType, ModelsCallErr
 }
 
 fn to_provider(value: Option<&PiJsonValue>) -> Result<Option<&str>, ModelsCallError> {
-  match value {
-    None | Some(PiJsonValue::Null) => Ok(None),
-    Some(PiJsonValue::String(provider)) => Ok(Some(provider.as_str())),
-    Some(_) => Err(ModelsCallError::ProviderNotString),
+  let Some(value) = value.filter(|value| !value.is_null()) else {
+    return Ok(None);
+  };
+  if let PiJsonValue::String(provider) = value {
+    Ok(Some(provider.as_str()))
+  } else {
+    Err(ModelsCallError::ProviderNotString)
   }
 }
 
@@ -439,11 +450,11 @@ fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsC
     });
   };
   let state = object.get("state");
-  if record(state).is_none() {
+  let Some(_) = record(state) else {
     return fail(ContextProblem::StateNotAnObject {
       got: describe_value(state),
     });
-  }
+  };
   if let Some(images) = object.get("images") {
     let PiJsonValue::Array(images) = images else {
       return fail(ContextProblem::ImagesNotAnArray {
@@ -470,12 +481,12 @@ fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsC
         got: describe_value(Some(question)),
       });
     };
-    if !question
+    let Some(_) = question
       .get("instructions")
-      .is_some_and(PiJsonValue::is_string)
-    {
+      .filter(|value| value.is_string())
+    else {
       return fail(ContextProblem::NoInstructions { id: id.clone() });
-    }
+    };
     let criteria = question.get("criteria");
     let question_type = question.get("type");
     let Some(&(_, valid, problem)) = question_type
@@ -516,13 +527,15 @@ fn check_images_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallE
     block.get("type").and_then(PiJsonValue::as_str) == Some("text")
       && block.get("text").is_some_and(PiJsonValue::is_string)
   };
-  match first_invalid_block(blocks, |block| is_text(block) || is_image_block(block)) {
-    Some((index, block)) => fail(ContextProblem::NotAnInputBlock {
-      index,
-      got: describe_value(Some(block)),
-    }),
-    None => Ok(()),
-  }
+  first_invalid_block(blocks, |block| is_text(block) || is_image_block(block)).map_or(
+    Ok(()),
+    |(index, block)| {
+      fail(ContextProblem::NotAnInputBlock {
+        index,
+        got: describe_value(Some(block)),
+      })
+    },
+  )
 }
 
 /// Resolve the script's model by provider and id only, so a script-supplied
@@ -565,18 +578,19 @@ fn resolve_model(
     .copied()
     .find(|&other| other != model_type && models.get_model_of_type(other, provider, id).is_some());
   let (provider, id) = (provider.to_owned(), id.to_owned());
-  Err(match actual_type {
-    Some(actual) => ModelsCallError::WrongModelType {
+  Err(if let Some(actual) = actual_type {
+    ModelsCallError::WrongModelType {
       provider,
       id,
       actual,
       wanted: model_type,
-    },
-    None => ModelsCallError::UnknownModel {
+    }
+  } else {
+    ModelsCallError::UnknownModel {
       provider,
       id,
       wanted: model_type,
-    },
+    }
   })
 }
 
@@ -593,10 +607,12 @@ fn model_result<T: Serialize>(
   let text = if ok {
     format!("{label} done")
   } else {
-    format!(
-      "{label} {stop_reason}: {}",
-      error_message.unwrap_or_default()
-    )
+    {
+      format!(
+        "{label} {stop_reason}: {}",
+        error_message.unwrap_or_default()
+      )
+    }
   };
   let structured = to_json(value)
     .map_err(|source| SessionError::other(ModelsCallError::NotStrictJson { source }))?;
@@ -740,317 +756,5 @@ pub fn create_model_tools(classifier: &ClassifierDefault) -> Vec<Arc<ToolRegistr
 }
 
 #[cfg(test)]
-mod tests {
-  use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
-  use serde_json::json;
-
-  use super::*;
-  use eukhe_ai::models::{create_models, CreateModelsOptions};
-  use eukhe_chord::context::BACKGROUND_CONTEXT;
-
-  fn context() -> &'static Context {
-    &BACKGROUND_CONTEXT
-  }
-
-  fn faux_models() -> Models {
-    let models = create_models(CreateModelsOptions::default());
-    models.set_provider(faux_provider(RegisterFauxProviderOptions::default()).provider);
-    models
-  }
-
-  fn args(value: serde_json::Value) -> JsonValue {
-    JsonValue::from(value)
-  }
-
-  fn ids(value: &JsonValue) -> Vec<String> {
-    let value = serde_json::Value::from(value);
-    value
-      .as_array()
-      .expect("a model list")
-      .iter()
-      .map(|model| model["id"].as_str().expect("an id").to_owned())
-      .collect()
-  }
-
-  #[test]
-  fn maps_globals_to_tools() {
-    assert_eq!(
-      MODEL_CALL_GLOBALS.map(model_call_tool),
-      [Some(CLASSIFY_TOOL), Some(GENERATE_IMAGES_TOOL)]
-    );
-    assert_eq!(model_call_tool("models.getModelOfType"), None);
-  }
-
-  #[test]
-  fn describes_values() {
-    let values = [
-      None,
-      Some(json!(null)),
-      Some(json!([])),
-      Some(json!([1])),
-      Some(json!({})),
-      Some(json!({ "prompt": "x" })),
-      Some(json!({ "a": 1, "b": 2, "c": 3, "d": 4, "e": 5, "f": 6, "g": 7 })),
-      Some(json!("s")),
-      Some(json!(1)),
-      Some(json!(true)),
-    ];
-    let described: Vec<String> = values
-      .iter()
-      .map(|value| describe_value(value.as_ref()))
-      .collect();
-    assert_eq!(
-      described,
-      [
-        "undefined",
-        "null",
-        "an empty array",
-        "an array",
-        "{}",
-        "{ prompt }",
-        "{ a, b, c, d, e, f, ... }",
-        "a string",
-        "a number",
-        "a boolean",
-      ]
-    );
-  }
-
-  /// The script's message of a failed call.
-  fn rendered<T>(result: Result<T, ModelsCallError>) -> Result<T, String> {
-    result.map_err(|error| error.to_string())
-  }
-
-  #[test]
-  fn rejects_unknown_model_types() {
-    assert_eq!(
-      rendered(to_model_type(Some(&json!("image")))),
-      Ok(ModelType::Image)
-    );
-    assert_eq!(
-      rendered(to_model_type(Some(&json!("text")))),
-      Err("Unknown model type \"text\". Use \"chat\", \"image\", or \"classifier\".".to_owned())
-    );
-    assert_eq!(
-      rendered(to_model_type(None)),
-      Err("Unknown model type undefined. Use \"chat\", \"image\", or \"classifier\".".to_owned())
-    );
-    assert_eq!(
-      rendered(to_provider(Some(&json!(3)))),
-      Err("provider must be a string".to_owned())
-    );
-  }
-
-  #[test]
-  fn checks_classifier_contexts() {
-    let fail = |problem: &str| {
-      Err(format!(
-        "models.classify() {problem}. Expected context: {CLASSIFIER_CONTEXT_SHAPE}."
-      ))
-    };
-    let cases = [
-            (None, "expects a context object as its second argument, got undefined"),
-            (Some(json!({ "questions": {} })), "context.state must be an object, got undefined"),
-            (
-                Some(json!({ "state": {}, "images": {} })),
-                "context.images must be an array, got {}",
-            ),
-            (
-                Some(json!({ "state": {}, "images": [{ "type": "image", "data": "x" }] })),
-                "context.images[0] must be an image block, got { type, data }",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": {} })),
-                "context.questions must map question IDs to questions, got {}",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": "x" } })),
-                "context.questions.q must be a question object, got a string",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": { "type": "bool" } } })),
-                "context.questions.q.instructions must be a string",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": { "type": "choice", "instructions": "i", "criteria": {} } } })),
-                "context.questions.q is a \"choice\" question, so criteria must map each label to its meaning",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": { "type": "score", "instructions": "i", "criteria": [1] } } })),
-                "context.questions.q is a \"score\" question, so criteria must list the levels as strings, lowest first",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": { "type": "bool", "instructions": "i", "criteria": { "true": "y" } } } })),
-                "context.questions.q is a \"bool\" question, so criteria must be { true: string, false: string }",
-            ),
-            (
-                Some(json!({ "state": {}, "questions": { "q": { "type": "rank", "instructions": "i" } } })),
-                "context.questions.q.type must be \"choice\", \"score\", or \"bool\", got \"rank\"",
-            ),
-        ];
-    for (value, problem) in cases {
-      assert_eq!(
-        rendered(check_classifier_context(value.as_ref())),
-        fail(problem),
-        "{problem}"
-      );
-    }
-    let valid = json!({
-        "state": { "x": 1 },
-        "questions": {
-            "c": { "type": "choice", "instructions": "i", "criteria": { "a": "A" } },
-            "s": { "type": "score", "instructions": "i", "criteria": ["low", "high"] },
-            "b": { "type": "bool", "instructions": "i", "criteria": { "true": "y", "false": "n" } }
-        }
-    });
-    assert_eq!(rendered(check_classifier_context(Some(&valid))), Ok(()));
-    let read: SessionResult<ClassifierContext> = read_context("models.classify", Some(&valid));
-    assert!(read.is_ok(), "{read:?}");
-  }
-
-  #[test]
-  fn checks_images_contexts() {
-    let fail = |problem: &str| {
-      Err(format!("models.generateImages() {problem}. Expected context: {{ input: [{{ type: \"text\", text: <prompt> }}, ...optional {{ type: \"image\", data: <base64>, mimeType }} references] }}."))
-    };
-    assert_eq!(
-      rendered(check_images_context(Some(&json!("draw")))),
-      fail("expects a context object as its second argument, got a string")
-    );
-    assert_eq!(
-      rendered(check_images_context(Some(&json!({ "prompt": "draw" })))),
-      fail("context.input must be a non-empty array of blocks, got undefined")
-    );
-    assert_eq!(
-      rendered(check_images_context(Some(&json!({ "input": [] })))),
-      fail("context.input must be a non-empty array of blocks, got an empty array")
-    );
-    assert_eq!(
-      rendered(check_images_context(Some(
-        &json!({ "input": [{ "type": "text", "text": "t" }, { "text": "t" }] })
-      ))),
-      fail("context.input[1] must be a text or image block, got { text }")
-    );
-    assert_eq!(
-      rendered(check_images_context(Some(
-        &json!({ "input": [{ "type": "text", "text": "t" }, { "type": "image", "data": "d", "mimeType": "image/png" }] })
-      ))),
-      Ok(())
-    );
-  }
-
-  #[test]
-  fn resolves_models_by_provider_and_id() {
-    let models = faux_models();
-    let hint =
-      "List the classifier models you can use with models.getAvailableOfType(\"classifier\").";
-    assert_eq!(
-      rendered(
-        resolve_model(
-          "models.classify",
-          ModelType::Classifier,
-          Some(&json!({ "provider": "faux", "id": "faux-1" })),
-          &models
-        )
-        .map(|model| model.id().to_owned())
-      ),
-      Err(format!(
-        "\"faux/faux-1\" is a chat model, not a classifier model. {hint}"
-      ))
-    );
-    assert_eq!(
-      rendered(
-        resolve_model(
-          "models.classify",
-          ModelType::Classifier,
-          Some(&json!({ "provider": "faux", "id": "nope" })),
-          &models
-        )
-        .map(|model| model.id().to_owned())
-      ),
-      Err(format!("Unknown classifier model \"faux/nope\". {hint}"))
-    );
-    assert_eq!(
-            rendered(resolve_model("models.classify", ModelType::Classifier, None, &models).map(|model| model.id().to_owned())),
-            Err(format!("models.classify() expects a classifier model as its first argument, got undefined. models.getModelOfType() returns undefined for an unknown provider or id. {hint}"))
-        );
-    assert_eq!(
-            rendered(resolve_model("models.generateImages", ModelType::Image, Some(&json!("faux-1")), &models).map(|model| model.id().to_owned())),
-            Err("models.generateImages() expects an image model as its first argument, got a string. List the image models you can use with models.getAvailableOfType(\"image\").".to_owned())
-        );
-  }
-
-  #[tokio::test]
-  async fn lists_models_of_a_type_by_provider() {
-    let models = faux_models();
-    let listed = catalog_call(
-      "models.getModelsOfType",
-      Some(&args(json!(["chat", "faux"]))),
-      &models,
-      context(),
-    )
-    .await
-    .expect("a list")
-    .expect("defined");
-    assert_eq!(ids(&listed), ["faux-1"]);
-    let other = catalog_call(
-      "models.getModelsOfType",
-      Some(&args(json!(["chat", "other"]))),
-      &models,
-      context(),
-    )
-    .await
-    .expect("a list")
-    .expect("defined");
-    assert_eq!(ids(&other), Vec::<String>::new());
-    let images = catalog_call(
-      "models.getModelsOfType",
-      Some(&args(json!(["image", "faux"]))),
-      &models,
-      context(),
-    )
-    .await
-    .expect("a list")
-    .expect("defined");
-    assert_eq!(ids(&images), Vec::<String>::new());
-  }
-
-  #[tokio::test]
-  async fn gets_one_model_by_three_strings() {
-    let models = faux_models();
-    let found = catalog_call(
-      "models.getModelOfType",
-      Some(&args(json!(["chat", "faux", "faux-1"]))),
-      &models,
-      context(),
-    )
-    .await
-    .expect("a model")
-    .expect("defined");
-    let found = serde_json::Value::from(&found);
-    assert_eq!(
-      (found["id"].clone(), found.get("headers")),
-      (json!("faux-1"), None)
-    );
-    assert_eq!(
-      rendered(
-        catalog_call(
-          "models.getModelOfType",
-          Some(&args(json!(["classifier", "faux", "faux-1"]))),
-          &models,
-          context()
-        )
-        .await
-      ),
-      Ok(None)
-    );
-    assert_eq!(
-            rendered(catalog_call("models.getModelOfType", Some(&args(json!(["classifier", "faux/faux-1"]))), &models, context()).await),
-            Err("models.getModelOfType(type, provider, id) expects three strings, got (a string, a string). The provider and the id are separate arguments, for example models.getModelOfType(\"classifier\", \"typesafe\", \"jev-latest\").".to_owned())
-        );
-    assert_eq!(
-      rendered(catalog_call("models.getModelsOfType", None, &models, context()).await),
-      Err("Unknown model type undefined. Use \"chat\", \"image\", or \"classifier\".".to_owned())
-    );
-  }
-}
+#[path = "models_tests.rs"]
+mod tests;

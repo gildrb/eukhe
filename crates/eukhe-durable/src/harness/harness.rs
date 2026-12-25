@@ -123,9 +123,10 @@ impl Core {
     let options = self.options.clone();
     let report = Arc::clone(&self.report);
     async move {
-      let state: Option<AgentState> = match state.await? {
-        Some(value) => Some(from_json(&JsonValue::Object(value))?),
-        None => None,
+      let state: Option<AgentState> = if let Some(value) = state.await? {
+        Some(from_json(&JsonValue::Object(value))?)
+      } else {
+        None
       };
       let settings = Self::settings(&options);
       Ok(resolve_agent(
@@ -151,10 +152,12 @@ impl Core {
     let session = self.session.clone();
     let cx = cx.clone();
     async move {
-      let state: Option<AgentState> = match session.snapshot(&AGENT_DOC, id, &cx).await? {
-        Some(value) => Some(from_json(&JsonValue::Object(value))?),
-        None => None,
-      };
+      let state: Option<AgentState> =
+        if let Some(value) = session.snapshot(&AGENT_DOC, id, &cx).await? {
+          Some(from_json(&JsonValue::Object(value))?)
+        } else {
+          None
+        };
       let target = EnvTarget {
         conversation_id: id,
         cwd: state.and_then(|state| state.cwd),
@@ -265,9 +268,10 @@ impl SessionHooks for HarnessHooks {
   /// Signal and join task invocations after the close listeners and before
   /// Storage closes; writes no task outcome.
   fn before_close(&self) -> BoxFuture<'static, ()> {
-    match self.core.upgrade() {
-      Some(core) => core.tasks.join().boxed(),
-      None => future::ready(()).boxed(),
+    if let Some(core) = self.core.upgrade() {
+      core.tasks.join().boxed()
+    } else {
+      future::ready(()).boxed()
     }
   }
 
@@ -311,6 +315,15 @@ fn upgrade(core: &Weak<Core>) -> SessionResult<Arc<Core>> {
   core.upgrade().ok_or_else(harness_closed)
 }
 
+/// Run a callback with the live core, or report the closed Harness.
+fn with_core<T, F>(core: &Weak<Core>, run: F) -> BoxFuture<'static, SessionResult<T>>
+where
+  T: Send + 'static,
+  F: FnOnce(Arc<Core>) -> BoxFuture<'static, SessionResult<T>>,
+{
+  upgrade(core).map_or_else(|error| future::ready(Err(error)).boxed(), run)
+}
+
 impl Harness {
   /// Harness-private services, for sibling harness modules.
   pub(crate) fn core(&self) -> &Arc<Core> {
@@ -344,13 +357,15 @@ impl Harness {
   }
 
   fn new(storage: Arc<dyn Storage>, options: HarnessOptions, cx: &Context) -> SessionResult<Self> {
-    let report: Arc<dyn Fn(SessionError) + Send + Sync> = match &options.on_report {
-      Some(report) => Arc::clone(report),
-      None => Arc::new(|_| {}),
+    let report: Arc<dyn Fn(SessionError) + Send + Sync> = if let Some(report) = &options.on_report {
+      Arc::clone(report)
+    } else {
+      Arc::new(|_| {})
     };
-    let now: Arc<dyn Fn() -> f64 + Send + Sync> = match &options.now {
-      Some(now) => Arc::clone(now),
-      None => Arc::new(system_now),
+    let now: Arc<dyn Fn() -> f64 + Send + Sync> = if let Some(now) = &options.now {
+      Arc::clone(now)
+    } else {
+      Arc::new(system_now)
     };
     // TS `safeReport`/`safeNow` contain a host callback's throw; a Rust
     // `on_report` or clock cannot throw.
@@ -387,35 +402,31 @@ impl Harness {
         session: session.clone(),
         registry: Arc::clone(&options.registry),
         models: options.models.clone(),
-        agent: Arc::new(move |id, snapshot, cx| match upgrade(&agent_core) {
-          Ok(core) => core.resolve_agent(id, Some(snapshot), &cx),
-          Err(error) => future::ready(Err(error)).boxed(),
+        agent: Arc::new(move |id, snapshot, cx| {
+          with_core(&agent_core, move |core| {
+            core.resolve_agent(id, Some(snapshot), &cx)
+          })
         }),
         settings: Arc::clone(&settings),
-        env: Arc::new(move |id, cx| match upgrade(&env_core) {
-          Ok(core) => core.build_env(id, &cx),
-          Err(error) => future::ready(Err(error)).boxed(),
-        }),
+        env: Arc::new(move |id, cx| with_core(&env_core, move |core| core.build_env(id, &cx))),
         now: Arc::clone(&now),
         report: Arc::clone(&report),
         lost_request_cost: options.lost_request_cost.clone(),
         settle_outcome: Arc::new(settle_scheduler_outcome),
         withdraw_inputs: Arc::new(withdraw_queued_inputs),
         conversation: Arc::new(move |id, binding, cx| {
-          let core = match upgrade(&conversation_core) {
-            Ok(core) => core,
-            Err(error) => return future::ready(Err(error)).boxed(),
-          };
-          let storage = Arc::clone(&core.storage);
-          let read = core
-            .session
-            .read_on_line(async move { Ok(storage.conversation(id, &cx).await?) });
-          async move {
-            Ok(read.await?.map(|_| {
-              bound_conversation(id, binding, core.submissions.clone(), core.tasks.clone())
-            }))
-          }
-          .boxed()
+          with_core(&conversation_core, move |core| {
+            let storage = Arc::clone(&core.storage);
+            let read = core
+              .session
+              .read_on_line(async move { Ok(storage.conversation(id, &cx).await?) });
+            async move {
+              Ok(read.await?.map(|_| {
+                bound_conversation(id, binding, core.submissions.clone(), core.tasks.clone())
+              }))
+            }
+            .boxed()
+          })
         }),
         live_progress: live_progress.clone(),
         context: without_abort_signal(cx),
@@ -710,9 +721,12 @@ fn submission_services(
         follow_up_mode: settings.follow_up_mode,
       }
     }),
-    generation: Arc::new(move || match core.upgrade() {
-      Some(core) => Ok(core.generation()),
-      None => Err(harness_closed()),
+    generation: Arc::new(move || {
+      if let Some(core) = core.upgrade() {
+        Ok(core.generation())
+      } else {
+        Err(harness_closed())
+      }
     }),
     resume: Arc::new(move || tasks.resume()),
   }

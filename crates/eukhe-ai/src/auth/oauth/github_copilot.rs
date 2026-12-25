@@ -347,16 +347,20 @@ async fn start_device_flow(
   else {
     return Err(js_error("Invalid device code response fields"));
   };
-  let interval = match interval {
-    None => None,
-    Some(Value::Number(number)) => number.as_f64(),
-    Some(_) => return Err(js_error("Invalid device code response fields")),
-  };
+  let interval = interval
+    .map(|value| {
+      value
+        .as_f64()
+        .ok_or_else(|| js_error("Invalid device code response fields"))
+    })
+    .transpose()?;
 
   // The verification URI is opened in the user's browser and to prevent `open` from
   // opening an executable or similar, we force it to be a URL.
   let untrusted = || js_error("Untrusted verification_uri in device code response");
-  let parsed_uri = url::Url::parse(verification_uri).map_err(|_| untrusted())?;
+  let Ok(parsed_uri) = url::Url::parse(verification_uri) else {
+    return Err(::core::convert::Into::into(untrusted()));
+  };
   if !matches!(parsed_uri.scheme(), "https" | "http") {
     return Err(untrusted());
   }
@@ -395,25 +399,24 @@ async fn poll_access_token_once(
     });
   }
 
-  if let Some(error) = string_field(&raw, "error") {
-    return Ok(match error {
-      "authorization_pending" => OAuthDeviceCodePollResult::Pending,
-      "slow_down" => OAuthDeviceCodePollResult::SlowDown {
-        interval_seconds: raw.get("interval").and_then(Value::as_f64),
-      },
-      _ => {
-        let description_suffix = string_field(&raw, "error_description")
-          .filter(|description| !description.is_empty())
-          .map_or_default(|description| format!(": {description}"));
-        OAuthDeviceCodePollResult::Failed {
-          message: format!("Device flow failed: {error}{description_suffix}"),
-        }
-      }
+  let Some(error) = string_field(&raw, "error") else {
+    return Ok(OAuthDeviceCodePollResult::Failed {
+      message: "Invalid device token response".to_owned(),
+    });
+  };
+  if error == "authorization_pending" {
+    return Ok(OAuthDeviceCodePollResult::Pending);
+  }
+  if error == "slow_down" {
+    return Ok(OAuthDeviceCodePollResult::SlowDown {
+      interval_seconds: raw.get("interval").and_then(Value::as_f64),
     });
   }
-
+  let description_suffix = string_field(&raw, "error_description")
+    .filter(|description| !description.is_empty())
+    .map_or_default(|description| format!(": {description}"));
   Ok(OAuthDeviceCodePollResult::Failed {
-    message: "Invalid device token response".to_owned(),
+    message: format!("Device flow failed: {error}{description_suffix}"),
   })
 }
 

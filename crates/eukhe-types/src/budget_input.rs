@@ -214,14 +214,16 @@ fn assignments(
 /// The dimension a `key=value` key names.
 #[must_use]
 pub fn key_dimension(key: &str) -> Option<BudgetDimension> {
-  match key {
-    "cost" => Some(BudgetDimension::Cost),
-    "tokens" => Some(BudgetDimension::Tokens),
-    "time" => Some(BudgetDimension::Time),
-    "calls" => Some(BudgetDimension::ToolCalls),
-    "requests" => Some(BudgetDimension::Requests),
-    _ => None,
-  }
+  const DIMENSIONS: [(&str, BudgetDimension); 5] = [
+    ("cost", BudgetDimension::Cost),
+    ("tokens", BudgetDimension::Tokens),
+    ("time", BudgetDimension::Time),
+    ("calls", BudgetDimension::ToolCalls),
+    ("requests", BudgetDimension::Requests),
+  ];
+  DIMENSIONS
+    .iter()
+    .find_map(|&(name, dimension)| (key == name).then_some(dimension))
 }
 
 /// The `key=value` words of `/budget add`: amounts only.

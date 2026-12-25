@@ -67,13 +67,14 @@ pub(super) async fn stream_api_call(
   if signal.is_some_and(AbortSignal::aborted) {
     return Err(abort_error());
   }
-  let mut request = client.post(url);
-  for (name, value) in &headers {
-    request = request.header(name.as_str(), value.as_str());
-  }
-  let response = abortable(request.body(body).send(), signal)
-    .await?
-    .map_err(|_| fetch_failed())?;
+  let request = headers
+    .iter()
+    .fold(client.post(url), |request, (name, value)| {
+      request.header(name.as_str(), value.as_str())
+    });
+  let Ok(response) = abortable(request.body(body).send(), signal).await? else {
+    return Err(::core::convert::Into::into(fetch_failed()));
+  };
   let response = throw_error_if_not_ok(response, signal).await?;
   let headers = headers_to_record(response.headers());
   Ok(GenerateContentStream {
@@ -109,9 +110,9 @@ async fn throw_error_if_not_ok(
   } else {
     status.canonical_reason().unwrap_or_default()
   };
-  let text = abortable(response.text(), signal)
-    .await?
-    .map_err(|_| terminated())?;
+  let Ok(text) = abortable(response.text(), signal).await? else {
+    return Err(::core::convert::Into::into(terminated()));
+  };
   let error_body = if is_json {
     parse_response(&text)?
   } else {
@@ -197,9 +198,9 @@ impl HttpSource {
       if let Some(event) = self.buffered_event() {
         return Ok(Some(event));
       }
-      let chunk = abortable(self.response.chunk(), self.signal.as_ref())
-        .await?
-        .map_err(|_| terminated())?;
+      let Ok(chunk) = abortable(self.response.chunk(), self.signal.as_ref()).await? else {
+        return Err(::core::convert::Into::into(terminated()));
+      };
       let Some(bytes) = chunk else {
         // The SDK never flushes its streaming decoder: undecoded
         // trailing bytes are dropped.
@@ -248,9 +249,7 @@ fn chunk_error(chunk: &str) -> Option<Thrown> {
     .get("code")?
     .as_f64()
     .filter(|code| (400.0..600.0).contains(code))?;
-  let status = error
-    .get("status")
-    .map_or_else(|| "undefined".to_owned(), crate::utils::js::js_to_string);
+  let status = crate::api::undefined_or(error.get("status"), crate::utils::js::js_to_string);
   let message = format!("got status: {status}. {}", json_stringify(&parsed));
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
   // `code` is within 400..600.
@@ -297,9 +296,10 @@ fn generate_content_response_from_mldev(response: &JsonValue) -> JsonObject {
   let mut to = JsonObject::new();
   copy(&from, &mut to, "sdkHttpResponse");
   if let Some(candidates) = from.get("candidates").filter(|value| !value.is_null()) {
-    let candidates = match candidates {
-      JsonValue::Array(items) => JsonValue::Array(items.iter().map(candidate_from_mldev).collect()),
-      other => other.clone(),
+    let candidates = if let JsonValue::Array(items) = candidates {
+      JsonValue::Array(items.iter().map(candidate_from_mldev).collect())
+    } else {
+      candidates.clone()
     };
     to.insert("candidates".into(), candidates);
   }

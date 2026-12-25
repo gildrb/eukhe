@@ -314,9 +314,10 @@ impl Supervisor {
     active_session_id: Option<&str>,
     attached: &[String],
   ) -> Vec<String> {
-    let sessions: Vec<String> = match active_session_id {
-      Some(selector) => vec![selector.to_string()],
-      None => attached.to_vec(),
+    let sessions: Vec<String> = if let Some(selector) = active_session_id {
+      vec![selector.to_string()]
+    } else {
+      attached.to_vec()
     };
     connection.mark_detaching(sessions.clone());
     connection.bump_pause_epoch();

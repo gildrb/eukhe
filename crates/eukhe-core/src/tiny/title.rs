@@ -46,9 +46,8 @@ pub async fn generate_title(request: TitleRequest<'_>) -> Result<TitleOutcome, R
   }
   let session_model = request.session_model.map_or_default(super::model_selector);
   let settings = role_settings(request.cvars, Role::Tiny);
-  let candidate = match resolve(Role::Tiny, &settings, request.home, &session_model) {
-    Pick::Use(candidate) => candidate,
-    Pick::Unavailable => return Ok(TitleOutcome::Unavailable),
+  let Pick::Use(candidate) = resolve(Role::Tiny, &settings, request.home, &session_model) else {
+    return Ok(TitleOutcome::Unavailable);
   };
   let backends = TextBackends {
     client: request.client,
@@ -61,8 +60,9 @@ pub async fn generate_title(request: TitleRequest<'_>) -> Result<TitleOutcome, R
     &backends,
   )
   .await?;
-  Ok(match eukhe_tiny::normalize_title(&reply) {
-    Some(title) => TitleOutcome::Titled(title),
-    None => TitleOutcome::Empty,
+  Ok(if let Some(title) = eukhe_tiny::normalize_title(&reply) {
+    TitleOutcome::Titled(title)
+  } else {
+    TitleOutcome::Empty
   })
 }

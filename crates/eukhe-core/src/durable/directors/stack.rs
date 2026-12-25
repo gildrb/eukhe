@@ -183,10 +183,12 @@ fn read_loop(reply: &str, kinds: &[&LayerKind]) -> Result<Loop, WireError> {
   for _ in 0..layers {
     let kind = r.count()?;
     let budget = r.nat()?;
-    let kind = kinds.get(kind).ok_or(WireError::Malformed {
-      at: 0,
-      expected: "the number of a layer's kind",
-    })?;
+    let Some(kind) = kinds.get(kind) else {
+      return Err(::core::convert::Into::into(WireError::Malformed {
+        at: 0,
+        expected: "the number of a layer's kind",
+      }));
+    };
     stack.push(Layer {
       kind: (*kind).clone(),
       budget,

@@ -209,11 +209,11 @@ impl RlmRuntime {
       let agent = call.agent(cx).await?;
       return Ok((call.conversation_id(), (*agent).clone()));
     }
-    let root = self
-      .deps
-      .harness
-      .root()
-      .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+    let Some(root) = self.deps.harness.root() else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "the session is closed"
+      )));
+    };
     let agent = root.agent(cx).await?;
     Ok((root.id(), agent))
   }

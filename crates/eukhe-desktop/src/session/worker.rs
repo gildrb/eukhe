@@ -152,25 +152,25 @@ impl Worker<'_> {
     let window = self.window(selector)?;
     token.check_sent(Sent::Nothing)?;
     self.touch(&window);
-    let screenshot = match options.screenshot {
-      Some(caps) => {
-        let capture = self.backend.capture(&window)?;
-        let (screenshot, geometry) = frame::deliver(capture, &window, caps)?;
-        self.frames.insert(window.id.clone(), geometry);
-        Some(screenshot)
-      }
-      None => None,
+    let screenshot = if let Some(caps) = options.screenshot {
+      let capture = self.backend.capture(&window)?;
+      let (screenshot, geometry) = frame::deliver(capture, &window, caps)?;
+      self.frames.insert(window.id.clone(), geometry);
+      Some(screenshot)
+    } else {
+      None
     };
-    let tree = match &options.tree {
-      Some(tree) => Some(ax::snapshot(
+    let tree = if let Some(tree) = &options.tree {
+      Some(ax::snapshot(
         &mut self.backend,
         &mut self.registry,
         &window,
         tree,
         platform::ACTION_NAMES,
         token,
-      )?),
-      None => None,
+      )?)
+    } else {
+      None
     };
     if let Some(pid) = window.pid {
       self.listener.read(pid, began);
@@ -220,9 +220,10 @@ impl Worker<'_> {
     let window = self.window(selector)?;
     let _lease = InputLease::acquire(&self.options.input_lock, &self.options.holder, token)?;
     self.touch(&window);
-    let watch = match window.pid {
-      Some(pid) => self.listener.admit(pid, token)?,
-      None => InputWatch::Unwatched,
+    let watch = if let Some(pid) = window.pid {
+      self.listener.admit(pid, token)?
+    } else {
+      InputWatch::Unwatched
     };
     let attempt = Attempt {
       window: &window,
@@ -232,10 +233,9 @@ impl Worker<'_> {
     };
     let mut effects = Vec::with_capacity(steps.len());
     for step in steps {
-      let effect = match self.step(attempt, step) {
-        Ok(done) => Effect::Confirmed { done },
-        Err(error) => Effect::from(error),
-      };
+      let effect = self
+        .step(attempt, step)
+        .map_or_else(Effect::from, |done| Effect::Confirmed { done });
       let confirmed = matches!(effect, Effect::Confirmed { .. });
       effects.push(effect);
       if !confirmed {
@@ -438,41 +438,47 @@ impl Worker<'_> {
     read: Option<WindowRead<AxHandle>>,
   ) -> Error {
     if let Error::Refused(Refusal::Vanished) = error {
-      return match ax::refind_in(
+      return (ax::refind_in(
         &mut self.backend,
         &mut self.registry,
         attempt.window,
         reference,
         read,
         attempt.token,
-      ) {
-        Ok(candidate) => StaleRef {
-          reference,
-          cause: StaleCause::Destroyed { candidate },
-        }
-        .into(),
-        Err(search) => search,
-      };
+      ))
+      .map_or_else(
+        |search| search,
+        |candidate| {
+          StaleRef {
+            reference,
+            cause: StaleCause::Destroyed { candidate },
+          }
+          .into()
+        },
+      );
     }
     if let Error::Refused(Refusal::ReadsAs { role, label }) = error {
-      return match ax::find_read_as(
+      return (ax::find_read_as(
         &mut self.backend,
         &mut self.registry,
         attempt.window,
         reference,
         attempt.token,
-      ) {
-        Ok(candidate) => StaleRef {
-          reference,
-          cause: StaleCause::ReadsAs {
-            role,
-            label,
-            candidate,
-          },
-        }
-        .into(),
-        Err(search) => search,
-      };
+      ))
+      .map_or_else(
+        |search| search,
+        |candidate| {
+          StaleRef {
+            reference,
+            cause: StaleCause::ReadsAs {
+              role,
+              label,
+              candidate,
+            },
+          }
+          .into()
+        },
+      );
     }
     error
   }
@@ -549,7 +555,11 @@ impl Worker<'_> {
           .backend
           .props(&handle)
           .map_err(|error| self.stale(attempt, reference, error, None))?;
-        let bounds = props.bounds.ok_or(ElementError::NoBounds(reference))?;
+        let Some(bounds) = props.bounds else {
+          return Err(::core::convert::Into::into(ElementError::NoBounds(
+            reference,
+          )));
+        };
         Ok((Cow::Borrowed(attempt.window), bounds.center()))
       }
       PointTarget::Pixel(point) => {
@@ -596,8 +606,11 @@ impl Worker<'_> {
       let range = request.locate(&value)?;
       backend.select_range(handle, range, delivery)
     })?;
-    let text = utf16_slice(&readback.value, readback.range)
-      .ok_or_else(|| unconfirmed("the selection read back runs past the element's value"))?;
+    let Some(text) = utf16_slice(&readback.value, readback.range) else {
+      return Err(::core::convert::Into::into(unconfirmed(
+        "the selection read back runs past the element's value",
+      )));
+    };
     let offset = |units: usize| {
       u32::try_from(units).map_err(|_| unconfirmed("the selection read back is past 4 GiB of text"))
     };

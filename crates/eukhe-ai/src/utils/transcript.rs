@@ -59,14 +59,13 @@ pub fn normalize_context(context: Context) -> TranscriptContext {
     messages,
     tools,
   } = context;
-  let messages = match create_initial_system_message(system_prompt, tools) {
-    Some(initial) => {
-      let mut normalized = Vec::with_capacity(messages.len() + 1);
-      normalized.push(Message::System(initial));
-      normalized.extend(messages);
-      normalized
-    }
-    None => messages,
+  let messages = if let Some(initial) = create_initial_system_message(system_prompt, tools) {
+    let mut normalized = Vec::with_capacity(messages.len() + 1);
+    normalized.push(Message::System(initial));
+    normalized.extend(messages);
+    normalized
+  } else {
+    messages
   };
   TranscriptContext::from_normalized_messages(messages)
 }
@@ -82,11 +81,7 @@ pub fn get_initial_system_message<M: TranscriptMessage>(messages: &[M]) -> Optio
 /// Drop the leading system message for APIs that carry the prompt outside the message list.
 #[must_use]
 pub fn without_initial_system_message(messages: &[Message]) -> &[Message] {
-  if get_initial_system_message(messages).is_some() {
-    &messages[1..]
-  } else {
-    messages
-  }
+  get_initial_system_message(messages).map_or(messages, |_| &messages[1..])
 }
 
 /// Apply one system message's ordered tool removals and additions.
@@ -208,24 +203,22 @@ pub fn to_tool_declaration(tool: &Tool) -> Tool {
 /// JSON equality that, like comparing `JSON.stringify` output, is sensitive
 /// to object key order.
 fn json_equal_ordered(left: &JsonValue, right: &JsonValue) -> bool {
-  match (left, right) {
-    (JsonValue::Object(left), JsonValue::Object(right)) => {
-      left.len() == right.len()
-        && left
-          .iter()
-          .zip(right)
-          .all(|((left_key, left_value), (right_key, right_value))| {
-            left_key == right_key && json_equal_ordered(left_value, right_value)
-          })
-    }
-    (JsonValue::Array(left), JsonValue::Array(right)) => {
-      left.len() == right.len()
-        && left
-          .iter()
-          .zip(right)
-          .all(|(left, right)| json_equal_ordered(left, right))
-    }
-    _ => left == right,
+  if let (JsonValue::Object(left), JsonValue::Object(right)) = (left, right) {
+    left.len() == right.len()
+      && left
+        .iter()
+        .zip(right)
+        .all(|((left_key, left_value), (right_key, right_value))| {
+          left_key == right_key && json_equal_ordered(left_value, right_value)
+        })
+  } else if let (JsonValue::Array(left), JsonValue::Array(right)) = (left, right) {
+    left.len() == right.len()
+      && left
+        .iter()
+        .zip(right)
+        .all(|(left, right)| json_equal_ordered(left, right))
+  } else {
+    left == right
   }
 }
 

@@ -21,8 +21,11 @@ impl Worker {
   /// broadcasts its `message_start`/`message_end` pair.
   pub(crate) async fn handle_append_custom_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let row = CustomRow::parse(payload.get("message"))
-      .ok_or_else(|| anyhow::Error::msg("append_custom_message requires a custom message"))?;
+    let Some(row) = CustomRow::parse(payload.get("message")) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "append_custom_message requires a custom message",
+      )));
+    };
     write_custom_row(&hosted.main()?, row).await?;
     Ok(None)
   }
@@ -33,15 +36,20 @@ impl Worker {
   /// conversation is idle, else queued in the inbox for the next boundary.
   pub(crate) async fn handle_restore_next_turn(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let messages = payload
-      .get("messages")
-      .and_then(Value::as_array)
-      .ok_or_else(|| anyhow::Error::msg("restore_next_turn requires a messages array"))?;
-    let rows = messages
+    let Some(messages) = payload.get("messages").and_then(Value::as_array) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "restore_next_turn requires a messages array",
+      )));
+    };
+    let Some(rows) = messages
       .iter()
       .map(|message| CustomRow::parse(Some(message)))
       .collect::<Option<Vec<_>>>()
-      .ok_or_else(|| anyhow::Error::msg("restore_next_turn requires custom messages"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "restore_next_turn requires custom messages",
+      )));
+    };
     let main = hosted.main()?;
     for row in rows {
       write_custom_row(&main, row).await?;
@@ -57,10 +65,11 @@ impl Worker {
   /// `restored-action:<id>`, and the response carries the restored count.
   pub(crate) async fn handle_restore_actions(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let snapshot = payload
-      .get("snapshot")
-      .and_then(Value::as_object)
-      .ok_or_else(|| anyhow::Error::msg("restore_actions requires a snapshot"))?;
+    let Some(snapshot) = payload.get("snapshot").and_then(Value::as_object) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "restore_actions requires a snapshot",
+      )));
+    };
     let format_version = snapshot
       .get("formatVersion")
       .and_then(Value::as_u64)
@@ -70,16 +79,18 @@ impl Worker {
         "Unsupported session action recovery format version: {format_version}"
       ));
     }
-    let actions = snapshot
-      .get("actions")
-      .and_then(Value::as_array)
-      .ok_or_else(|| anyhow::Error::msg("restore_actions requires a snapshot actions array"))?;
+    let Some(actions) = snapshot.get("actions").and_then(Value::as_array) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "restore_actions requires a snapshot actions array",
+      )));
+    };
     let mut seen_ids = std::collections::HashSet::new();
     for action in actions {
-      let id = action
-        .get("id")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow::Error::msg("restore_actions requires an action id"))?;
+      let Some(id) = action.get("id").and_then(Value::as_str) else {
+        return Err(::core::convert::Into::into(anyhow::Error::msg(
+          "restore_actions requires an action id",
+        )));
+      };
       if !seen_ids.insert(id) {
         return Err(anyhow::anyhow!("Duplicate session action id: {id}"));
       }

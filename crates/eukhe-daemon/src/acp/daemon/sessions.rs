@@ -213,15 +213,20 @@ async fn target(
       (None, SessionStorage::Memory) => Target::Memory { cwd },
     }),
     StartKind::Load | StartKind::Resume => {
-      let session_id = params
-        .session_id
-        .clone()
-        .ok_or_else(|| StartError::InvalidParams("sessionId is required".to_string()))?;
-      let row = saved_sessions(link, connection, None)
+      let Some(session_id) = params.session_id.clone() else {
+        return Err(::core::convert::Into::into(StartError::InvalidParams(
+          "sessionId is required".to_string(),
+        )));
+      };
+      let Some(row) = saved_sessions(link, connection, None)
         .await?
         .into_iter()
         .find(|row| row.id == session_id)
-        .ok_or(StartError::NotFound(session_id))?;
+      else {
+        return Err(::core::convert::Into::into(StartError::NotFound(
+          session_id,
+        )));
+      };
       Ok(Target::Saved(SavedSessionTarget {
         session_path: row.path,
         cwd: PathBuf::from(row.cwd),
@@ -364,9 +369,13 @@ async fn prepare(
 
 /// Whether the session resolved a model; an unreadable state fails the start.
 fn has_model(state: Option<&Value>) -> Result<bool, StartError> {
-  let state = state.ok_or(StartError::Daemon(DaemonCommandError::Refused {
-    message: Some("the session's state could not be read".to_string()),
-  }))?;
+  let Some(state) = state else {
+    return Err(::core::convert::Into::into(StartError::Daemon(
+      DaemonCommandError::Refused {
+        message: Some("the session's state could not be read".to_string()),
+      },
+    )));
+  };
   Ok(!state.get("model").is_none_or(Value::is_null))
 }
 
@@ -504,19 +513,22 @@ pub(super) async fn release(link: &DaemonLink, connection: &Connection, session:
           })
           .await
       }
-      DaemonSessionLifecycle::Resident => match message_count(link, session).await? {
-        0 => discard(link, session).await,
-        _ => {
-          link
-            .request_ok(DaemonCommand::Detach {
-              id: None,
-              active_session_id: Some(session.active_session_id.clone()),
-              reason: Some(DetachReason::Switch),
-              rest: Map::default(),
-            })
-            .await
+      DaemonSessionLifecycle::Resident => {
+        if let 0 = message_count(link, session).await? {
+          discard(link, session).await
+        } else {
+          {
+            link
+              .request_ok(DaemonCommand::Detach {
+                id: None,
+                active_session_id: Some(session.active_session_id.clone()),
+                reason: Some(DetachReason::Switch),
+                rest: Map::default(),
+              })
+              .await
+          }
         }
-      },
+      }
     }
   }
   .await;
@@ -554,9 +566,10 @@ async fn discard(link: &DaemonLink, session: &DaemonSession) -> Result<(), Daemo
       rest: Map::default(),
     })
     .await?;
-  match session.session_file.as_ref() {
-    Some(path) => delete_saved(link, path).await,
-    None => Ok(()),
+  if let Some(path) = session.session_file.as_ref() {
+    delete_saved(link, path).await
+  } else {
+    Ok(())
   }
 }
 
@@ -634,17 +647,19 @@ pub(super) async fn handle_session_list(
   tx: producer::FrameSink,
 ) {
   let cwd = params.get("cwd").and_then(Value::as_str);
-  let reply = match saved_sessions(link, connection, cwd).await {
-    Ok(rows) => jsonrpc::response(
-      &id,
-      &json!({ "sessions": rows
+  let reply = (saved_sessions(link, connection, cwd).await).map_or_else(
+    |error| crate::acp::internal_error(&id, &error.to_string()),
+    |rows| {
+      jsonrpc::response(
+        &id,
+        &json!({ "sessions": rows
                 .into_iter()
                 .filter(|row| row.rlm_depth.unwrap_or(0) == 0 && row.parent_session_path.is_none())
                 .map(session_info)
                 .collect::<Vec<_>>() }),
-    ),
-    Err(error) => crate::acp::internal_error(&id, &error.to_string()),
-  };
+      )
+    },
+  );
   let _ = tx.send(reply);
 }
 

@@ -447,11 +447,12 @@ pub fn mcp_login_eligibility(
       record.status == RecordStatus::Connected && record.verified_at.is_some_and(|at| at > 0)
     })
     .map(|record| record.endpoint.clone());
-  let repair_endpoint = match exact_record {
-    Some(record) => bound_endpoint
+  let repair_endpoint = if let Some(record) = exact_record {
+    bound_endpoint
       .filter(|bound| bound == &record.endpoint)
-      .or_else(|| verified_endpoint.filter(|verified| verified == &record.endpoint)),
-    None => bound_endpoint,
+      .or_else(|| verified_endpoint.filter(|verified| verified == &record.endpoint))
+  } else {
+    bound_endpoint
   };
   if repair_endpoint
     .as_deref()

@@ -249,9 +249,10 @@ impl ContextState {
   }
 
   fn clone_root(&mut self) -> JsonValue {
-    match self.root {
-      Some(root) => self.clone_node(root),
-      None => JsonValue::Null,
+    if let Some(root) = self.root {
+      self.clone_node(root)
+    } else {
+      JsonValue::Null
     }
   }
 
@@ -322,13 +323,14 @@ impl ContextState {
         if self.array(parent).structural {
           return None;
         }
-        let current = match self.array(parent).base_overrides.get(&source_index) {
-          Some(value) => value.clone(),
-          None => self.nodes[parent]
+        let current = if let Some(value) = self.array(parent).base_overrides.get(&source_index) {
+          value.clone()
+        } else {
+          self.nodes[parent]
             .base
             .get_index(source_index)
             .cloned()
-            .unwrap_or_default(),
+            .unwrap_or_default()
         };
         if !current.strict_equals(&self.nodes[child].base) {
           return None;

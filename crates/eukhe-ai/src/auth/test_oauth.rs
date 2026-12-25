@@ -42,11 +42,15 @@ pub(crate) async fn resolve_api_key(
     Credential::ApiKey(credential) => return Ok(credential.key),
     Credential::OAuth(credential) => credential,
   };
-  let oauth = builtin_providers()
+  let Some(oauth) = builtin_providers()
     .into_iter()
     .find(|candidate| candidate.id == provider)
     .and_then(|candidate| candidate.auth.oauth)
-    .ok_or_else(|| format!("{provider} has no OAuth flow"))?;
+  else {
+    return Err(::core::convert::Into::into(format!(
+      "{provider} has no OAuth flow"
+    )));
+  };
   let credential = if date_now() >= credential.expires {
     let credential = oauth
       .refresh(

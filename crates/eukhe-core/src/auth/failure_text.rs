@@ -15,26 +15,13 @@ pub fn response_snippet(body: &str) -> String {
     line.push(' ');
     line.push_str(word);
   }
-  match line.char_indices().nth(MAX_SNIPPET_CHARS) {
-    Some((cut, _)) => format!("{}...", &line[..cut]),
-    None => line,
+  if let Some((cut, _)) = line.char_indices().nth(MAX_SNIPPET_CHARS) {
+    format!("{}...", &line[..cut])
+  } else {
+    line
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_snippet_is_one_bounded_line() {
-    assert_eq!(response_snippet("  no\n grant \t here "), "no grant here");
-    assert_eq!(response_snippet(" \n "), "(empty body)");
-    let long = "x".repeat(MAX_SNIPPET_CHARS + 50);
-    assert_eq!(
-      response_snippet(&long),
-      format!("{}...", "x".repeat(MAX_SNIPPET_CHARS))
-    );
-    let exact = "y".repeat(MAX_SNIPPET_CHARS);
-    assert_eq!(response_snippet(&exact), exact);
-  }
-}
+#[path = "failure_text_tests.rs"]
+mod tests;

@@ -27,10 +27,8 @@ pub async fn bind_endpoint(path: &Path) -> Result<Box<dyn TransportListener>> {
     restrict(path)?;
     return Ok(listener);
   }
-  match std::fs::symlink_metadata(path) {
-    Ok(_) => return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-    Err(error) => return Err(error.into()),
+  if crate::platform::fs::missing(std::fs::symlink_metadata(path))?.is_some() {
+    return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
   }
   let endpoint = short_endpoint(path)?;
   // No link names the endpoint: a socket file there is a dead owner's.
@@ -76,10 +74,15 @@ pub fn short_endpoint(path: &Path) -> Result<PathBuf> {
     "eukhe-{}",
     eukhe_types::platform::access::current_uid()
   ));
-  let base = [eukhe_types::platform::daemon_socket::socket_dir(), fallback]
+  let Some(base) = [eukhe_types::platform::daemon_socket::socket_dir(), fallback]
     .into_iter()
     .find(|base| is_addressable(&base.join(SHORT_DIR).join(&name)))
-    .ok_or_else(|| anyhow!("no socket dir is short enough for {}", path.display()))?;
+  else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "no socket dir is short enough for {}",
+      path.display()
+    )));
+  };
   let short_dir = base.join(SHORT_DIR);
   prepare_socket_dir(&base)?;
   prepare_socket_dir(&short_dir)?;
@@ -112,9 +115,5 @@ fn restrict(path: &Path) -> Result<()> {
 }
 
 fn remove_if_present(path: &Path) -> std::io::Result<()> {
-  match std::fs::remove_file(path) {
-    Ok(()) => Ok(()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-    Err(error) => Err(error),
-  }
+  crate::platform::fs::missing(std::fs::remove_file(path)).map(drop)
 }

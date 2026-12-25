@@ -110,24 +110,48 @@ pub(crate) enum Gate<'a> {
   Lookup(&'a str),
 }
 
+/// The fallback reasons in their wire order and their model-facing
+/// explanations, one row per variant.
+const FALLBACK_REASONS: [(FallbackReason, &str); 6] = [
+  (
+    FallbackReason::NotAllowed,
+    "allowedModels does not include it",
+  ),
+  (
+    FallbackReason::ModelListFailed,
+    "the list of available models could not be read",
+  ),
+  (
+    FallbackReason::NotFound,
+    "no model with a configured key has this name",
+  ),
+  (FallbackReason::NoKey, "its API key could not be found"),
+  (
+    FallbackReason::NotInSession,
+    "the session's model list does not include it",
+  ),
+  (
+    FallbackReason::WindowTooSmall,
+    "its context window is too small for the request",
+  ),
+];
+
 /// The fallback key of a reply (`p`, `s`, `r`); the purpose and the
 /// selector are the opaque 0 the requests send.
 fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
   reader.nat()?;
   reader.nat()?;
-  let at = 0;
-  match reader.nat()? {
-    0 => Ok(FallbackReason::NotAllowed),
-    1 => Ok(FallbackReason::ModelListFailed),
-    2 => Ok(FallbackReason::NotFound),
-    3 => Ok(FallbackReason::NoKey),
-    4 => Ok(FallbackReason::NotInSession),
-    5 => Ok(FallbackReason::WindowTooSmall),
-    _reason => Err(WireError::Malformed {
-      at,
+  let index = usize::try_from(reader.nat()?).ok();
+  let Some(reason) = index
+    .and_then(|index| FALLBACK_REASONS.get(index))
+    .map(|(reason, _)| *reason)
+  else {
+    return Err(WireError::Malformed {
+      at: 0,
       expected: "a fallback reason",
-    }),
-  }
+    });
+  };
+  Ok(reason)
 }
 
 /// Check `allowedModels` only for another model, while encoding the
@@ -195,9 +219,13 @@ pub(crate) fn settle<T>(
   let mut request = Writer::new();
   request.tag(1).tag(1).nat(0).nat(0);
   match &found {
-    Err(reason) => request.tag(0).nat(*reason as u64),
-    Ok(found) => request.tag(1).nat(found.context_window.min(NAT_MAX)),
-  };
+    Err(reason) => {
+      request.tag(0).nat(*reason as u64);
+    }
+    Ok(found) => {
+      request.tag(1).nat(found.context_window.min(NAT_MAX));
+    }
+  }
   request.nat(required_context_tokens.unwrap_or(0).min(NAT_MAX));
   Entry::AuxFallback.evaluate(&mut request, |reader| {
     match (reader.tag_of(3, "a route")?, found) {
@@ -284,21 +312,13 @@ impl AuxiliaryNotices {
     if !fresh {
       return None;
     }
-    let why = match reason {
-      FallbackReason::NotAllowed => "allowedModels does not include it",
-      FallbackReason::ModelListFailed => "the list of available models could not be read",
-      FallbackReason::NotFound => "no model with a configured key has this name",
-      FallbackReason::NoKey => "its API key could not be found",
-      FallbackReason::NotInSession => "the session's model list does not include it",
-      FallbackReason::WindowTooSmall => "its context window is too small for the request",
-    };
+    let why = FALLBACK_REASONS[*reason as usize].1;
     // A fallback needs a selector, so `Default` (no selector) never
     // reaches here; it reads as the role's own setting.
-    let named = match source {
-      RoleSource::All => format!("The all-roles model \"{selector}\" (modelRoles.all)"),
-      RoleSource::Own | RoleSource::Default => {
-        format!("The auxiliaryModel setting \"{selector}\"")
-      }
+    let named = if matches!(source, RoleSource::All) {
+      format!("The all-roles model \"{selector}\" (modelRoles.all)")
+    } else {
+      format!("The auxiliaryModel setting \"{selector}\"")
     };
     Some(format!(
       "{named} was not used for the {purpose}: {why}. The session model {session_model} ran it."
@@ -381,19 +401,21 @@ pub fn resolve_auxiliary_model(
       required_context_tokens(model)
     },
     |selector| {
-      let model = registry
+      let Some(model) = registry
         .get_rlm_searchable_models()
         .into_iter()
         .find(|model| canonical_match(model_key(model), selector))
         .cloned()
-        .ok_or(FallbackReason::NotFound)?;
+      else {
+        return Err(FallbackReason::NotFound);
+      };
       let resolved = registry.get_api_key_and_headers(&model);
       if !resolved.ok {
         return Err(FallbackReason::NoKey);
       }
-      let served = models
-        .get_model(&model.provider, &model.id)
-        .ok_or(FallbackReason::NotInSession)?;
+      let Some(served) = models.get_model(&model.provider, &model.id) else {
+        return Err(FallbackReason::NotInSession);
+      };
       Ok(Found {
         context_window: model.context_window,
         model: (served, resolved.api_key, resolved.headers),

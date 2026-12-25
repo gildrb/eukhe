@@ -272,77 +272,22 @@ impl Directive {
 
   /// The name rules use.
   #[must_use]
-  pub const fn as_str(self) -> &'static str {
+  pub fn as_str(self) -> &'static str {
     self.definition().0
   }
 
   /// The type of the directive's value.
   #[must_use]
-  pub const fn kind(self) -> ValueKind {
+  pub fn kind(self) -> ValueKind {
     self.definition().1
   }
 
-  const fn definition(self) -> (&'static str, ValueKind) {
-    use ValueKind::{Bool, Count, Prefixes};
-
-    match self {
-      Self::Store => ("store", Bool),
-      Self::DeveloperRole => ("developer_role", Bool),
-      Self::DeveloperRolePrefixes => ("developer_role_prefixes", Prefixes),
-      Self::ReasoningEffort => ("reasoning_effort", Bool),
-      Self::MaxTokensField => ("max_tokens_field", ValueKind::MaxTokensField),
-      Self::ReasoningContentOnAssistant => ("reasoning_content_on_assistant", Bool),
-      Self::ThinkingFormat => ("thinking_format", ValueKind::ThinkingFormat),
-      Self::AnthropicCacheControlPrefixes => ("anthropic_cache_control_prefixes", Prefixes),
-      Self::SessionAffinityHeaders => ("session_affinity_headers", Bool),
-      Self::SessionAffinityFormat => ("session_affinity_format", ValueKind::SessionAffinityFormat),
-      Self::LongCacheRetention => ("long_cache_retention", Bool),
-      Self::StrictTools => ("strict_tools", Bool),
-      Self::StrictCap => ("strict_cap", Count),
-      Self::GoogleValidatedTools => ("google_validated_tools", Bool),
-      Self::QwenChatTemplate => ("qwen_chat_template", Bool),
-      Self::AdaptiveThinking => ("adaptive_thinking", Bool),
-      Self::ThinkingBlockBinding => ("thinking_block_binding", Bool),
-      Self::ThinkingDisplay => ("thinking_display", Bool),
-      Self::BudgetEffort => ("budget_effort", Bool),
-      Self::BetweenToolsThinking => ("between_tools_thinking", Bool),
-      Self::DisabledThinking => ("disabled_thinking", Bool),
-      Self::PromptCaching => ("prompt_caching", Bool),
-      Self::ExplicitCacheBreakpoints => ("explicit_cache_breakpoints", Bool),
-      Self::GoogleThinkingLevel => ("google_thinking_level", Bool),
-      Self::ThinkingBudgets => ("thinking_budgets", ValueKind::ThinkingBudgets),
-      Self::ToolChoiceNative => ("tool_choice_native", Bool),
-      Self::ToolChoiceFree => ("tool_choice_free", Bool),
-      Self::PromptProgress => ("prompt_progress", Bool),
-      Self::ThinkingLadder => ("thinking_ladder", ValueKind::ThinkingLadder),
-      Self::GoogleToolCallIds => ("google_tool_call_ids", Bool),
-      Self::GoogleMultimodalFunctionResponse => ("google_multimodal_function_response", Bool),
-      Self::BedrockReasoning => ("bedrock_reasoning", ValueKind::BedrockReasoning),
-      Self::ToolCallIdLimit => ("tool_call_id_limit", Count),
-      Self::CompoundToolCallIds => ("compound_tool_call_ids", Bool),
-      Self::ServiceTierField => ("service_tier_field", Bool),
-      Self::ReasoningOffField => ("reasoning_off_field", Bool),
-      Self::EncryptedReasoning => ("encrypted_reasoning", Bool),
-      Self::ReasoningContentSignature => ("reasoning_content_signature", Bool),
-      Self::StopsOutputAtWindow => ("stops_output_at_window", Bool),
-      Self::ReasoningSummary => ("reasoning_summary", Bool),
-      Self::ReasoningOffNone => ("reasoning_off_none", Bool),
-      Self::DefaultOutputCap => ("default_output_cap", Bool),
-      Self::DefaultOutputCapPrefixes => ("default_output_cap_prefixes", Prefixes),
-      Self::ClampOutputToModelMax => ("clamp_output_to_model_max", Bool),
-      Self::ClampOutputToModelMaxPrefixes => ("clamp_output_to_model_max_prefixes", Prefixes),
-      Self::Endpoint(capability) => (capability.as_str(), ValueKind::Endpoint(capability)),
-    }
-  }
-
-  /// The directive's id in the compiled core: its index in [`Self::ALL`]
-  /// (the core's known directives are `0 .. ALL.len()`).
-  fn id(self) -> u64 {
-    Self::ALL
+  fn definition(self) -> (&'static str, ValueKind) {
+    let index = Self::ALL
       .iter()
       .position(|directive| *directive == self)
-      .and_then(|index| u64::try_from(index).ok())
-      .unwrap_or(u64::MAX)
+      .expect("every directive has a definition");
+    DEFINITIONS[index]
   }
 
   /// The directive named `name`.
@@ -357,7 +302,17 @@ impl Directive {
       .iter()
       .copied()
       .enumerate()
-      .find(|(_, directive)| directive.as_str() == name)
+      .find(|(index, _)| DEFINITIONS[*index].0 == name)
+  }
+
+  /// The directive's id in the compiled core: its index in [`Self::ALL`]
+  /// (the core's known directives are `0 .. ALL.len()`).
+  fn id(self) -> u64 {
+    Self::ALL
+      .iter()
+      .position(|directive| *directive == self)
+      .and_then(|index| u64::try_from(index).ok())
+      .unwrap_or(u64::MAX)
   }
 
   /// The capability this directive gives the endpoint of; `None` for a
@@ -370,6 +325,66 @@ impl Directive {
     Some(capability)
   }
 }
+
+/// The name and value kind of each directive, in [`Directive::ALL`] order.
+const DEFINITIONS: [(&str, ValueKind); 53] = [
+  ("store", ValueKind::Bool),
+  ("developer_role", ValueKind::Bool),
+  ("developer_role_prefixes", ValueKind::Prefixes),
+  ("reasoning_effort", ValueKind::Bool),
+  ("max_tokens_field", ValueKind::MaxTokensField),
+  ("reasoning_content_on_assistant", ValueKind::Bool),
+  ("thinking_format", ValueKind::ThinkingFormat),
+  ("anthropic_cache_control_prefixes", ValueKind::Prefixes),
+  ("session_affinity_headers", ValueKind::Bool),
+  ("session_affinity_format", ValueKind::SessionAffinityFormat),
+  ("long_cache_retention", ValueKind::Bool),
+  ("strict_tools", ValueKind::Bool),
+  ("strict_cap", ValueKind::Count),
+  ("google_validated_tools", ValueKind::Bool),
+  ("qwen_chat_template", ValueKind::Bool),
+  ("adaptive_thinking", ValueKind::Bool),
+  ("thinking_block_binding", ValueKind::Bool),
+  ("thinking_display", ValueKind::Bool),
+  ("budget_effort", ValueKind::Bool),
+  ("between_tools_thinking", ValueKind::Bool),
+  ("disabled_thinking", ValueKind::Bool),
+  ("prompt_caching", ValueKind::Bool),
+  ("explicit_cache_breakpoints", ValueKind::Bool),
+  ("google_thinking_level", ValueKind::Bool),
+  ("thinking_budgets", ValueKind::ThinkingBudgets),
+  ("tool_choice_native", ValueKind::Bool),
+  ("tool_choice_free", ValueKind::Bool),
+  ("prompt_progress", ValueKind::Bool),
+  ("thinking_ladder", ValueKind::ThinkingLadder),
+  ("google_tool_call_ids", ValueKind::Bool),
+  ("google_multimodal_function_response", ValueKind::Bool),
+  ("bedrock_reasoning", ValueKind::BedrockReasoning),
+  ("tool_call_id_limit", ValueKind::Count),
+  ("compound_tool_call_ids", ValueKind::Bool),
+  ("service_tier_field", ValueKind::Bool),
+  ("reasoning_off_field", ValueKind::Bool),
+  ("encrypted_reasoning", ValueKind::Bool),
+  ("reasoning_content_signature", ValueKind::Bool),
+  ("stops_output_at_window", ValueKind::Bool),
+  ("reasoning_summary", ValueKind::Bool),
+  ("reasoning_off_none", ValueKind::Bool),
+  ("default_output_cap", ValueKind::Bool),
+  ("default_output_cap_prefixes", ValueKind::Prefixes),
+  ("clamp_output_to_model_max", ValueKind::Bool),
+  ("clamp_output_to_model_max_prefixes", ValueKind::Prefixes),
+  ("count_tokens", ValueKind::Endpoint(Capability::CountTokens)),
+  ("list_models", ValueKind::Endpoint(Capability::ListModels)),
+  ("embed", ValueKind::Endpoint(Capability::Embed)),
+  (
+    "generate_image",
+    ValueKind::Endpoint(Capability::GenerateImage),
+  ),
+  ("tokenize", ValueKind::Endpoint(Capability::Tokenize)),
+  ("usage", ValueKind::Endpoint(Capability::Usage)),
+  ("web_search", ValueKind::Endpoint(Capability::WebSearch)),
+  ("compact", ValueKind::Endpoint(Capability::Compact)),
+];
 
 /// The type of a directive's value.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -1067,11 +1082,10 @@ impl Rulebook {
           continue;
         }
       };
-      match (
-        name_rules::rules(family.rules),
-        name_rules::rules(family.except),
-      ) {
-        (Ok(rules), Ok(except)) => {
+      let parsed = name_rules::rules(family.rules)
+        .and_then(|rules| name_rules::rules(family.except).map(|except| (rules, except)));
+      match parsed {
+        Ok((rules, except)) => {
           let compiled = Family {
             id: family.id,
             on: family.on,
@@ -1082,7 +1096,7 @@ impl Rulebook {
           };
           pending.push((compiled, family.outside));
         }
-        (Err(reason), _) | (Ok(_), Err(reason)) => errors.push(QuirksError::BadRule {
+        Err(reason) => errors.push(QuirksError::BadRule {
           family: family.id,
           reason,
         }),
@@ -1092,18 +1106,20 @@ impl Rulebook {
     let (mut families, outside_names): (Vec<_>, Vec<_>) = pending.into_iter().unzip();
     for (index, names) in outside_names.iter().enumerate() {
       for name in names {
-        match families.binary_search_by(|family| family.id.cmp(name)) {
-          Err(_) => errors.push(QuirksError::UndefinedOutside {
-            family: families[index].id.clone(),
-            outside: name.clone(),
-          }),
-          Ok(other) if !outside_names[other].is_empty() => {
+        if let Ok(other) = families.binary_search_by(|family| family.id.cmp(name)) {
+          if outside_names[other].is_empty() {
+            families[index].outside.push(other);
+          } else {
             errors.push(QuirksError::NestedOutside {
               family: families[index].id.clone(),
               outside: name.clone(),
             });
           }
-          Ok(other) => families[index].outside.push(other),
+        } else {
+          errors.push(QuirksError::UndefinedOutside {
+            family: families[index].id.clone(),
+            outside: name.clone(),
+          });
         }
       }
     }
@@ -1165,10 +1181,12 @@ impl Rulebook {
         let mut undefined = HashSet::new();
         let mut wire_on_capabilities = HashSet::new();
         for rule in &raw {
-          let defined = match rule.layer {
-            Layer::Family => family_exists(&rule.target),
-            Layer::Model => true,
-            Layer::Host => host_ids.contains(&rule.target),
+          let defined = if rule.layer == Layer::Family {
+            family_exists(&rule.target)
+          } else if rule.layer == Layer::Model {
+            true
+          } else {
+            host_ids.contains(&rule.target)
           };
           if !defined && undefined.insert((rule.layer, rule.target.as_str())) {
             errors.push(QuirksError::UndefinedTarget {
@@ -1289,9 +1307,10 @@ impl Rulebook {
           .iter()
           .enumerate()
           .map(|(index, family)| {
-            let verdicts = match family.on {
-              MatchOn::Id => on_id,
-              MatchOn::Names => on_names,
+            let verdicts = if family.on == MatchOn::Id {
+              on_id
+            } else {
+              on_names
             };
             verdicts[2 * index]
               && !verdicts[2 * index + 1]
@@ -1324,9 +1343,8 @@ impl Rulebook {
   /// The host `model` names for `lookup` (see the module docs): a host
   /// that does not serve `lookup` is skipped as if it named nothing.
   fn host(&self, model: ModelKey<'_>, lookup: Lookup) -> Option<&str> {
-    let serves = |host: &&String| match lookup {
-      Lookup::Capabilities => true,
-      Lookup::Wire => !self.capability_hosts.contains(host.as_str()),
+    let serves = |host: &&String| {
+      lookup == Lookup::Capabilities || !self.capability_hosts.contains(host.as_str())
     };
     self
       .by_api

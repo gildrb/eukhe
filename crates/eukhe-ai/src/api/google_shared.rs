@@ -302,13 +302,10 @@ fn google_tools(
     let mut declaration = JsonObject::new();
     declaration.insert("name".into(), tool.name.clone().into());
     declaration.insert("description".into(), tool.description.clone().into());
-    match field {
-      ToolSchemaField::Parameters => {
-        declaration.insert("parameters".into(), sanitize_for_open_api(&parameters));
-      }
-      ToolSchemaField::ParametersJsonSchema => {
-        declaration.insert("parametersJsonSchema".into(), parameters);
-      }
+    if let ToolSchemaField::Parameters = field {
+      declaration.insert("parameters".into(), sanitize_for_open_api(&parameters));
+    } else {
+      declaration.insert("parametersJsonSchema".into(), parameters);
     }
     declarations.push(JsonValue::Object(declaration));
   }
@@ -460,12 +457,14 @@ where
 /// `if (error instanceof Error && "status" in error && !("headers" in error))
 /// error.headers = undefined`.
 fn add_missing_headers(error: Thrown) -> Thrown {
-  match error.downcast_ref::<ErrorObject>() {
-    Some(object) if object.status.is_some() && object.headers.is_none() => {
-      let mut object = object.clone();
-      object.headers = Some(None);
-      Arc::new(object)
-    }
-    Some(_) | None => error,
+  let Some(object) = error.downcast_ref::<ErrorObject>() else {
+    return error;
+  };
+  if object.status.is_some() && object.headers.is_none() {
+    let mut object = object.clone();
+    object.headers = Some(None);
+    Arc::new(object)
+  } else {
+    error
   }
 }

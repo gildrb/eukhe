@@ -365,22 +365,21 @@ fn lock_states(paths: &[PathBuf]) -> anyhow::Result<Vec<LockDir>> {
     if let Some(parent) = path.parent() {
       let _ = std::fs::create_dir_all(parent);
     }
-    match LockDir::acquire_owned_retrying(
+    let guard = LockDir::acquire_owned_retrying(
       path,
       std::time::Duration::from_millis(LOCK_STALE_MS),
       100,
       std::time::Duration::from_millis(10),
-    ) {
-      Ok(guard) => guards.push(guard),
-      Err(error) => {
-        tracing::warn!(
-            error = %error,
-            path = %path.display(),
-            "cron jobs state lock not acquired; skipped"
-        );
-        anyhow::bail!("cron jobs state lock not acquired; skipped");
-      }
-    }
+    )
+    .map_err(|error| {
+      tracing::warn!(
+        error = %error,
+        path = %path.display(),
+        "cron jobs state lock not acquired; skipped"
+      );
+      anyhow::anyhow!("cron jobs state lock not acquired; skipped")
+    })?;
+    guards.push(guard);
   }
   Ok(guards)
 }
@@ -401,20 +400,19 @@ fn split_records<T: serde::de::DeserializeOwned>(records: Vec<Value>) -> (Vec<T>
   let mut read = Vec::new();
   let mut unread = Vec::new();
   for record in records {
-    match T::deserialize(&record) {
-      Ok(parsed) => read.push(parsed),
-      Err(_) => unread.push(record),
+    if let Ok(parsed) = T::deserialize(&record) {
+      read.push(parsed);
+    } else {
+      unread.push(record);
     }
   }
   (read, unread)
 }
 
 fn read_state_file(path: &Path, reading: Reading) -> anyhow::Result<CronJobsState> {
-  let raw = match std::fs::read_to_string(path) {
-    Ok(raw) => raw,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
-      return Ok(CronJobsState::default())
-    }
+  let raw = match crate::platform::fs::missing(std::fs::read_to_string(path)) {
+    Ok(Some(raw)) => raw,
+    Ok(None) => return Ok(CronJobsState::default()),
     Err(error) => return open_corrupt(path, &format!("cannot be read: {error}"), reading),
   };
   let Ok(Value::Object(mut object)) = serde_json::from_str::<Value>(&raw) else {
@@ -515,63 +513,5 @@ pub(crate) fn write_jobs_state(path: &Path, state: &CronJobsState) -> anyhow::Re
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn duplicate_ids_share_the_first_slot_but_keep_their_own_schedule() -> anyhow::Result<()> {
-    use crate::cron::{store::input, JobSource};
-
-    let job =
-      input("poll", "every 1m", 1_700_000_000_000).heartbeat(JobSource::Heartbeat, "poll")?;
-    let mut duplicate = job.clone();
-    duplicate.next_run_at = None;
-    let state = CronJobsState {
-      jobs: vec![job, duplicate],
-      ..Default::default()
-    };
-    let (slots, _) = state.project(|key, _| key, std::iter::empty());
-    assert_eq!(
-      slots
-        .iter()
-        .map(|slot| (slot.key, slot.fact.next))
-        .collect::<Vec<_>>(),
-      [(0, Some(1_700_000_060_000)), (0, None)]
-    );
-    Ok(())
-  }
-
-  #[test]
-  fn jobs_state_write_propagates_physical_failure() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("jobs.json");
-    std::fs::create_dir(&path).unwrap();
-    assert!(write_jobs_state(&path, &CronJobsState::default()).is_err());
-  }
-
-  /// Per-call-site served-path oracle (cron-jobs.ts:1697 passes
-  /// `{ mode: 0o600, fsync: true }` — the TS test pins
-  /// `expect(options).toMatchObject({ fsync: true, mode: 0o600 })`):
-  /// the cron state write opts in and syncs exactly once, landing exactly
-  /// `to_string_pretty(state) + "\n"` bytes.
-  #[test]
-  fn jobs_state_write_keeps_exactly_one_fsync() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("jobs.json");
-    let state = CronJobsState::default();
-    let expected = format!("{}\n", serde_json::to_string_pretty(&state).unwrap());
-    let before = crate::settings::storage::opt_in_fsync_calls();
-    write_jobs_state(&path, &state).unwrap();
-    assert_eq!(
-      crate::settings::storage::opt_in_fsync_calls(),
-      before + 1,
-      "the cron state write must keep its one opt-in fsync"
-    );
-    assert_eq!(std::fs::read_to_string(&path).unwrap(), expected);
-    assert_eq!(
-      crate::platform::perms::file_mode(&path),
-      Some(0o600),
-      "the durable write keeps the private mode"
-    );
-  }
-}
+#[path = "state_tests.rs"]
+mod tests;

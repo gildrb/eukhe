@@ -675,9 +675,10 @@ impl Renderer {
             crossterm::event::Event::Resize(..) => ui_tx.send(UiInput::Resize).is_ok(),
             // Wheel reports arrive only in fullscreen.
             crossterm::event::Event::Mouse(mouse) => {
-              match crate::screen_mode::wheel_scroll(mouse) {
-                Some(direction) => ui_tx.send(UiInput::Wheel(direction)).is_ok(),
-                None => true,
+              if let Some(direction) = crate::screen_mode::wheel_scroll(mouse) {
+                ui_tx.send(UiInput::Wheel(direction)).is_ok()
+              } else {
+                true
               }
             }
             crossterm::event::Event::FocusGained | crossterm::event::Event::FocusLost => true,

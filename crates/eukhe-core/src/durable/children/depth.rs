@@ -57,9 +57,10 @@ pub async fn set_max_depth_override(
     .commit(
       move |tx| async move {
         let draft = tx.doc(&MAX_DEPTH_DOC, conversation_id).await?;
-        match max_depth {
-          Some(max_depth) => draft.set("maxDepth", to_json(&max_depth)?)?,
-          None => draft.delete("maxDepth")?,
+        if let Some(max_depth) = max_depth {
+          draft.set("maxDepth", to_json(&max_depth)?)?;
+        } else {
+          draft.delete("maxDepth")?;
         }
         Ok(())
       },

@@ -101,9 +101,10 @@ impl MetadataEndpoint {
     } else {
       self.hostname.clone()
     };
-    match self.port {
-      Some(port) => format!("http://{host}:{port}"),
-      None => format!("http://{host}"),
+    if let Some(port) = self.port {
+      format!("http://{host}:{port}")
+    } else {
+      format!("http://{host}")
     }
   }
 }
@@ -217,18 +218,24 @@ async fn instance_metadata_endpoint(env: &CredentialEnv<'_>) -> ProviderResult<M
     )
     .await
     .unwrap_or_else(|| "IPv4".to_owned());
-    match mode.as_str() {
-      "IPv4" => "http://169.254.169.254".to_owned(),
-      "IPv6" => "http://[fd00:ec2::254]".to_owned(),
-      other => {
-        return Err(ProviderFailure::error(ErrorObject::new(format!(
-          "Unsupported endpoint mode: {other}. Select from IPv4,IPv6"
-        ))))
-      }
-    }
+    let endpoint = [
+      ("IPv4", "http://169.254.169.254"),
+      ("IPv6", "http://[fd00:ec2::254]"),
+    ]
+    .into_iter()
+    .find_map(|(key, url)| (key == mode).then_some(url))
+    .ok_or_else(|| {
+      ProviderFailure::error(ErrorObject::new(format!(
+        "Unsupported endpoint mode: {mode}. Select from IPv4,IPv6"
+      )))
+    })?;
+    endpoint.to_owned()
   };
-  let url = Url::parse(&endpoint)
-    .map_err(|_| ProviderFailure::error(ErrorObject::named("TypeError", "Invalid URL")))?;
+  let Ok(url) = Url::parse(&endpoint) else {
+    return Err(::core::convert::Into::into(ProviderFailure::error(
+      ErrorObject::named("TypeError", "Invalid URL"),
+    )));
+  };
   Ok(MetadataEndpoint::from_url(&url))
 }
 
@@ -333,15 +340,20 @@ pub(crate) async fn from_instance_metadata(
       METADATA_TIMEOUT,
     ))
     .await?;
-  match token {
-    Ok(token) => instance_credentials(resolution, &endpoint, Some(&token)).await,
-    Err(error) if error.status() == Some(400) => Err(ProviderFailure::provider(
+  if token
+    .as_ref()
+    .is_err_and(|error| error.status() == Some(400))
+  {
+    return Err(ProviderFailure::provider(
       "EC2 Metadata token request returned error",
-    )),
-    // Every other token failure falls back to IMDSv1 (which repeats a
-    // protocol or client error after the v1 guard).
-    Err(_) => instance_credentials(resolution, &endpoint, None).await,
+    ));
   }
+  if let Ok(token) = token {
+    return instance_credentials(resolution, &endpoint, Some(&token)).await;
+  }
+  // Every other token failure falls back to IMDSv1 (which repeats a
+  // protocol or client error after the v1 guard).
+  instance_credentials(resolution, &endpoint, None).await
 }
 
 /// `getInstanceMetadataRegion()`: the IMDS placement region, with the SDK's

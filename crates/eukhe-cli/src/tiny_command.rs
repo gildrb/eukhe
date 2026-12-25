@@ -157,7 +157,9 @@ pub fn run_translate_command(args: &[String]) -> i32 {
 }
 
 fn translate(args: &[String]) -> Result<(), TinyCommandError> {
-  let (language, words) = args.split_first().ok_or(TinyUsage::Translate)?;
+  let Some((language, words)) = args.split_first() else {
+    return Err(::core::convert::Into::into(TinyUsage::Translate));
+  };
   let text = words.join(" ");
   if text.trim().is_empty() {
     return Err(TinyUsage::Translate.into());
@@ -290,9 +292,10 @@ fn say(args: &[String]) -> Result<(), TinyCommandError> {
     speed: 1.0,
   };
   let audio = block_on(context.client.speak(model, request))??;
-  match args.out {
-    Some(out) => Ok(eukhe_tiny_onnx::write_wav(&out, &audio)?),
-    None => play(&audio),
+  if let Some(out) = args.out {
+    Ok(eukhe_tiny_onnx::write_wav(&out, &audio)?)
+  } else {
+    play(&audio)
   }
 }
 
@@ -424,10 +427,12 @@ pub(crate) async fn predict_follow_up(
         let selector = session
           .as_ref()
           .map_or_default(eukhe_core::tiny::model_selector);
-        match eukhe_core::tiny::resolve(Role::Tiny, &settings, &context.home, &selector) {
-          Pick::Use(candidate) => (candidate, Some(models), session),
-          Pick::Unavailable => return Ok(None),
-        }
+        let Pick::Use(candidate) =
+          eukhe_core::tiny::resolve(Role::Tiny, &settings, &context.home, &selector)
+        else {
+          return Ok(None);
+        };
+        (candidate, Some(models), session)
       }
     };
   let request = ChatRequest {

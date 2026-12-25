@@ -242,8 +242,8 @@ pub fn sweep_stale_staging_dirs(roots: &[&Path]) -> io::Result<StagingSweep> {
         };
         let path = entry.path();
         match form(&entry) {
-          Ok(form) => listed.push((path, entry.file_name().into_string().ok(), form)),
           Err(error) => sweep.failed.push((path, error)),
+          Ok(form) => listed.push((path, entry.file_name().into_string().ok(), form)),
         }
       }
       let seens: Vec<rule::Seen<'_>> = listed

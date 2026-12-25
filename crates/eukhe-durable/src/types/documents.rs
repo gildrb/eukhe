@@ -53,20 +53,13 @@ pub enum RewindableFork {
 
 impl From<LatestFork> for DocumentFork {
   fn from(fork: LatestFork) -> Self {
-    match fork {
-      LatestFork::Current => Self::Current,
-      LatestFork::Initial => Self::Initial,
-    }
+    [Self::Current, Self::Initial][fork as usize]
   }
 }
 
 impl From<RewindableFork> for DocumentFork {
   fn from(fork: RewindableFork) -> Self {
-    match fork {
-      RewindableFork::AsOf => Self::AsOf,
-      RewindableFork::Current => Self::Current,
-      RewindableFork::Initial => Self::Initial,
-    }
+    [Self::AsOf, Self::Current, Self::Initial][fork as usize]
   }
 }
 
@@ -102,18 +95,19 @@ impl ConversationSemantics {
   /// The semantics with `history` and `fork`; `None` for `latest` with `asOf`.
   #[must_use]
   pub fn from_parts(history: DocumentHistory, fork: DocumentFork) -> Option<Self> {
-    Some(match (history, fork) {
-      (DocumentHistory::Latest, DocumentFork::AsOf) => return None,
-      (DocumentHistory::Latest, DocumentFork::Current) => Self::Latest(LatestFork::Current),
-      (DocumentHistory::Latest, DocumentFork::Initial) => Self::Latest(LatestFork::Initial),
-      (DocumentHistory::Rewindable, DocumentFork::AsOf) => Self::Rewindable(RewindableFork::AsOf),
-      (DocumentHistory::Rewindable, DocumentFork::Current) => {
-        Self::Rewindable(RewindableFork::Current)
-      }
-      (DocumentHistory::Rewindable, DocumentFork::Initial) => {
-        Self::Rewindable(RewindableFork::Initial)
-      }
-    })
+    let variants = [
+      [
+        None,
+        Some(Self::Latest(LatestFork::Current)),
+        Some(Self::Latest(LatestFork::Initial)),
+      ],
+      [
+        Some(Self::Rewindable(RewindableFork::AsOf)),
+        Some(Self::Rewindable(RewindableFork::Current)),
+        Some(Self::Rewindable(RewindableFork::Initial)),
+      ],
+    ];
+    variants[history as usize][fork as usize]
   }
 }
 
@@ -426,8 +420,11 @@ impl DocumentWire {
       DocumentScope::Conversation { conversation_id } => {
         let history = required(self.history, "history", "a conversation document")?;
         let fork = required(self.fork, "fork", "a conversation document")?;
-        let semantics = ConversationSemantics::from_parts(history, fork)
-          .ok_or_else(|| E::custom("a latest conversation document cannot fork asOf"))?;
+        let Some(semantics) = ConversationSemantics::from_parts(history, fork) else {
+          return Err(::core::convert::Into::into(E::custom(
+            "a latest conversation document cannot fork asOf",
+          )));
+        };
         Ok(DocumentRecordScope::Conversation {
           conversation_id,
           semantics,

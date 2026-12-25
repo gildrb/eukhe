@@ -182,12 +182,15 @@ pub(crate) async fn generate(
       request.custom_instructions,
       request.replace_instructions,
     );
-    let prompt = messages.iter().find_map(|message| match message {
-      eukhe_types::session::AgentMessage::User(user) => match &user.content {
-        eukhe_types::ai::UserContent::Text(text) => Some(text.clone()),
-        eukhe_types::ai::UserContent::Blocks(_) => None,
-      },
-      _ => None,
+    let prompt = messages.iter().find_map(|message| {
+      if let eukhe_types::session::AgentMessage::User(user) = message {
+        match &user.content {
+          eukhe_types::ai::UserContent::Text(text) => Some(text.clone()),
+          eukhe_types::ai::UserContent::Blocks(_) => None,
+        }
+      } else {
+        None
+      }
     });
     // Nothing model-visible remains after filtering (TS answers the
     // fixed text without a request).
@@ -310,12 +313,14 @@ pub(crate) async fn write_summary(
     .await?;
   let settled = handle.wait(cx).await?;
   let state = &settled.record().state;
-  let entry = state.entry().ok_or_else(|| {
-    SessionError::error(format!(
-      "The branch summary was not written: {}",
-      state.reason().unwrap_or("unanswered")
-    ))
-  })?;
+  let Some(entry) = state.entry() else {
+    return Err(::core::convert::Into::into({
+      SessionError::error(format!(
+        "The branch summary was not written: {}",
+        state.reason().unwrap_or("unanswered")
+      ))
+    }));
+  };
   if let Some((key, usage)) = summary.usage {
     let id = conversation.id();
     conversation

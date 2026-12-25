@@ -141,10 +141,11 @@ impl KernelPool {
     if let Some(kernel) = kernels.get(&conversation_id) {
       return Ok(kernel.clone());
     }
-    let deps = self
-      .deps
-      .upgrade()
-      .ok_or_else(|| anyhow::anyhow!("the session is closed"))?;
+    let Some(deps) = self.deps.upgrade() else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "the session is closed"
+      )));
+    };
     let snapshot_dir = Self::snapshot_dir(&deps, conversation_id);
     if let Some(dir) = &snapshot_dir {
       crate::platform::perms::create_dir_all_private(dir).map_err(|error| {

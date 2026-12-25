@@ -187,10 +187,11 @@ where
   F: FnOnce(Tx) -> Fut + Send + 'static,
   Fut: Future<Output = SessionResult<T>> + Send + 'static,
 {
-  let conversation = harness
-    .conversation(conversation_id, &cx())
-    .await?
-    .ok_or_else(|| anyhow!("Conversation {conversation_id} does not exist"))?;
+  let Some(conversation) = harness.conversation(conversation_id, &cx()).await? else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "Conversation {conversation_id} does not exist"
+    )));
+  };
   Ok(conversation.commit(change, &cx()).await?)
 }
 
@@ -248,17 +249,16 @@ async fn progress_note(children: Arc<Children>, call: HostCall) -> anyhow::Resul
     tx_note(&tx, conversation_id, &noted, now).await
   })
   .await?;
-  Ok(match outcome {
-    NoteOutcome::Accepted => {
-      if let Some(sink) = &children.progress_note {
-        sink(message, now);
-      }
-      json!({ "accepted": true })
-    }
-    NoteOutcome::Throttled { retry_after_ms } => json!({
+  Ok(if let NoteOutcome::Throttled { retry_after_ms } = outcome {
+    json!({
         "accepted": false,
         "retry_after_ms": retry_after_ms
-    }),
+    })
+  } else {
+    if let Some(sink) = &children.progress_note {
+      sink(message, now);
+    }
+    json!({ "accepted": true })
   })
 }
 
@@ -371,9 +371,9 @@ pub(super) async fn delete_child_row(
   cx: &Context,
 ) -> anyhow::Result<RlmDeleteSubagentResult> {
   let state = read_children(harness, conversation_id, cx).await?;
-  let row = state
-    .select(target, "subagent")?
-    .ok_or_else(|| missing(target, "subagent"))?;
+  let Some(row) = state.select(target, "subagent")? else {
+    return Err(::core::convert::Into::into(missing(target, "subagent")));
+  };
   let task_id = row.task_id();
   if !row.settled {
     commit(harness, conversation_id, move |tx| async move {
@@ -504,9 +504,9 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     // no live child holds.
     let Some(row) = state.select(target, "child")? else {
       let tombstones = state.children.values().filter(|row| row.is_deleted());
-      let row = resolve(tombstones, target)
-        .selected(target, "child")?
-        .ok_or_else(|| missing(target, "child"))?;
+      let Some(row) = resolve(tombstones, target).selected(target, "child")? else {
+        return Err(::core::convert::Into::into(missing(target, "child")));
+      };
       deleted.push(row.task_id());
       continue;
     };
@@ -554,11 +554,10 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     )
     .map(|row| collect_result(row, now))
     .collect();
-  Ok(match waited {
-    Waited::Message => json!({ "results": results, "arrived": arrived, "end": "message" }),
-    Waited::Over | Waited::Arrived | Waited::Stopped => {
-      json!({ "results": results, "arrived": arrived })
-    }
+  Ok(if let Waited::Message = waited {
+    json!({ "results": results, "arrived": arrived, "end": "message" })
+  } else {
+    json!({ "results": results, "arrived": arrived })
   })
 }
 
@@ -677,19 +676,22 @@ async fn wait_for_verdicts(
       let Some(task_id) = pending else {
         return anyhow::Ok(Waited::Over);
       };
-      let message = match messages {
-        Messages::Ignore => false,
-        Messages::End => message_queued(harness, conversation_id).await?,
+      let message = if let Messages::End = messages {
+        message_queued(harness, conversation_id).await?
+      } else {
+        false
       };
       let view = View {
         message,
         arrived,
         own_work: false,
       };
-      match agent_tree::next(view) {
-        Action::ReadMessage => return Ok(Waited::Message),
-        Action::Integrate => return Ok(Waited::Arrived),
-        Action::WorkOwn | Action::Wait => {}
+      let action = agent_tree::next(view);
+      if let Action::ReadMessage = action {
+        return Ok(Waited::Message);
+      }
+      if let Action::Integrate = action {
+        return Ok(Waited::Arrived);
       }
       let woke = tokio::time::timeout_at(deadline, async {
         tokio::select! {
@@ -719,12 +721,12 @@ async fn wait_for_verdicts(
 /// Whether `publication` queues, places or settles an input of
 /// `conversation_id`.
 fn moves_inputs(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
-  publication.changes.iter().any(|change| match change {
-    CommitChange::Submission(record) => record.conversation_id == conversation_id,
-    CommitChange::Conversation(_)
-    | CommitChange::Entry(_)
-    | CommitChange::Task(_)
-    | CommitChange::Document(_) => false,
+  publication.changes.iter().any(|change| {
+    if let CommitChange::Submission(record) = change {
+      record.conversation_id == conversation_id
+    } else {
+      false
+    }
   })
 }
 
@@ -759,9 +761,10 @@ fn is_report(request_id: &str) -> bool {
 
 /// Resolves when `stop` fires; never without one.
 async fn stopped(stop: Option<&AbortSignal>) {
-  match stop {
-    Some(stop) => stop.cancelled().await,
-    None => std::future::pending().await,
+  if let Some(stop) = stop {
+    stop.cancelled().await;
+  } else {
+    let () = std::future::pending().await;
   }
 }
 
@@ -821,9 +824,9 @@ async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value
   let harness = children.harness.require()?;
   let conversation_id = conversation_of(&call);
   let state = read_children(&harness, conversation_id, &cx()).await?;
-  let row = state
-    .select(target, "child")?
-    .ok_or_else(|| missing(target, "child"))?;
+  let Some(row) = state.select(target, "child")? else {
+    return Err(::core::convert::Into::into(missing(target, "child")));
+  };
   let answer = read_answer(&harness, conversation_id, row, &cx()).await?;
   mark_read(&harness, conversation_id, &call, [row]).await?;
   let scoped = row

@@ -566,13 +566,13 @@ impl Composer {
   /// editor events have no host in the agents view.
   fn submitted(editor: &mut crate::editor::Editor, key: &str) -> Option<String> {
     editor.handle_input(key);
-    editor
-      .take_events()
-      .into_iter()
-      .find_map(|event| match event {
-        crate::editor::EditorEvent::Submitted(text) => Some(text),
-        _ => None,
-      })
+    editor.take_events().into_iter().find_map(|event| {
+      if let crate::editor::EditorEvent::Submitted(text) = event {
+        Some(text)
+      } else {
+        None
+      }
+    })
   }
 }
 
@@ -705,9 +705,10 @@ async fn open_roster_link(
     mut events,
     saved_sessions,
     saved_catalog_loaded,
-  } = match link {
-    Some(link) => link,
-    None => connect().await?,
+  } = if let Some(link) = link {
+    link
+  } else {
+    connect().await?
   };
   let roster_subscribe = || DaemonCommand::RosterSubscribe {
     id: None,
@@ -1284,9 +1285,10 @@ fn is_daemon_answer(input: &UiInput) -> bool {
 
 /// An unarmed timer never wakes the event loop.
 async fn wait_until(deadline: Option<tokio::time::Instant>) {
-  match deadline {
-    Some(at) => tokio::time::sleep_until(at).await,
-    None => std::future::pending().await,
+  if let Some(at) = deadline {
+    tokio::time::sleep_until(at).await;
+  } else {
+    std::future::pending::<()>().await;
   }
 }
 

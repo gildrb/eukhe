@@ -65,12 +65,9 @@ async fn load_radius_oauth_discovery(
   }
 
   let discovery = response.json()?;
-  match string_field(&discovery, "authorizationEndpoint") {
-    Some(endpoint) => Ok(endpoint.to_owned()),
-    None => Err(js_error(format!(
-      "Invalid Radius OAuth config from {gateway}"
-    ))),
-  }
+  string_field(&discovery, "authorizationEndpoint")
+    .map(str::to_owned)
+    .ok_or_else(|| js_error(format!("Invalid Radius OAuth config from {gateway}")))
 }
 
 /// An OAuth error response (`error` / `error_description`).
@@ -89,11 +86,13 @@ impl OAuthResponseError {
     message: &str,
   ) -> Self {
     let description = description.filter(|description| !description.is_empty());
-    let detail = match (&oauth_error, description) {
-      (Some(error), Some(description)) => format!("{error}: {description}"),
-      (Some(error), None) => error.clone(),
-      (None, Some(description)) => description,
-      (None, None) => status.to_string(),
+    let detail = if let Some(error) = &oauth_error {
+      description.map_or_else(
+        || error.clone(),
+        |description| format!("{error}: {description}"),
+      )
+    } else {
+      description.unwrap_or_else(|| status.to_string())
     };
     Self {
       oauth_error,
@@ -107,12 +106,11 @@ fn read_oauth_response_error(response: &FetchResponse, message: &str) -> OAuthRe
   let mut oauth_error = None;
   let mut description = None;
   if !text.is_empty() {
-    match serde_json::from_str::<Value>(text) {
-      Ok(data) => {
-        oauth_error = string_field(&data, "error").map(str::to_owned);
-        description = string_field(&data, "error_description").map(str::to_owned);
-      }
-      Err(_) => description = Some(text.clone()),
+    if let Ok(data) = serde_json::from_str::<Value>(text) {
+      oauth_error = string_field(&data, "error").map(str::to_owned);
+      description = string_field(&data, "error_description").map(str::to_owned);
+    } else {
+      description = Some(text.clone());
     }
   }
   OAuthResponseError::new(response.status, oauth_error, description, message)
@@ -224,11 +222,10 @@ async fn login_with_browser(
     instructions: Some("Continue in your browser.".to_owned()),
   });
 
-  let result = match callback.wait().await {
-    Ok(Some(credential)) => Ok(credential),
-    Ok(None) => Err(js_error("OAuth callback did not complete.")),
-    Err(error) => Err(error),
-  };
+  let result = callback
+    .wait()
+    .await
+    .and_then(|credential| credential.ok_or_else(|| js_error("OAuth callback did not complete.")));
   callback.close();
   result
 }
@@ -260,25 +257,23 @@ async fn request_device_authorization(
     .get("expires_in")
     .and_then(Value::as_f64)
     .filter(|value| *value != 0.0 && !value.is_nan());
-  match (
+  let (Some(device_code), Some(user_code), Some(verification_uri), Some(expires_in)) = (
     truthy("device_code"),
     truthy("user_code"),
     truthy("verification_uri"),
     expires_in,
-  ) {
-    (Some(device_code), Some(user_code), Some(verification_uri), Some(expires_in)) => {
-      Ok(DeviceAuthorizationResponse {
-        device_code,
-        user_code,
-        verification_uri,
-        expires_in,
-        interval: data.get("interval").and_then(Value::as_f64),
-      })
-    }
-    _ => Err(js_error(
+  ) else {
+    return Err(js_error(
       "Radius OAuth device authorization response is missing required fields",
-    )),
-  }
+    ));
+  };
+  Ok(DeviceAuthorizationResponse {
+    device_code,
+    user_code,
+    verification_uri,
+    expires_in,
+    interval: data.get("interval").and_then(Value::as_f64),
+  })
 }
 
 async fn poll_device_token(
@@ -302,19 +297,26 @@ async fn poll_device_token(
       let Some(response_error) = error.downcast_ref::<OAuthResponseError>() else {
         return Err(error);
       };
-      match response_error.oauth_error.as_deref() {
-        Some("authorization_pending") => Ok(OAuthDeviceCodePollResult::Pending),
-        Some("slow_down") => Ok(OAuthDeviceCodePollResult::SlowDown {
-          interval_seconds: None,
-        }),
-        Some("expired_token") => Ok(OAuthDeviceCodePollResult::Failed {
-          message: "Device authorization expired.".to_owned(),
-        }),
-        Some("access_denied") => Ok(OAuthDeviceCodePollResult::Failed {
-          message: "Device authorization was denied.".to_owned(),
-        }),
-        _ => Err(error),
+      let error_code = response_error.oauth_error.as_deref();
+      if error_code == Some("authorization_pending") {
+        return Ok(OAuthDeviceCodePollResult::Pending);
       }
+      if error_code == Some("slow_down") {
+        return Ok(OAuthDeviceCodePollResult::SlowDown {
+          interval_seconds: None,
+        });
+      }
+      if error_code == Some("expired_token") {
+        return Ok(OAuthDeviceCodePollResult::Failed {
+          message: "Device authorization expired.".to_owned(),
+        });
+      }
+      if error_code == Some("access_denied") {
+        return Ok(OAuthDeviceCodePollResult::Failed {
+          message: "Device authorization was denied.".to_owned(),
+        });
+      }
+      Err(error)
     }
   }
 }

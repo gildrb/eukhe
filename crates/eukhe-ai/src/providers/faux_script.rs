@@ -110,7 +110,9 @@ pub fn parse_faux_script(script: &str) -> Result<FauxScript, FauxScriptError> {
 /// response entry is neither a string nor an object, a `content` block is
 /// malformed, or `stopReason` is unknown.
 pub fn parse_faux_script_value(script: &JsonValue) -> Result<FauxScript, FauxScriptError> {
-  let object = script.as_object().ok_or(FauxScriptError::NotAnObject)?;
+  let Some(object) = script.as_object() else {
+    return Err(::core::convert::Into::into(FauxScriptError::NotAnObject));
+  };
   let model = FauxModelDefinition {
     id: object
       .get("modelId")
@@ -150,14 +152,19 @@ pub fn parse_faux_script_value(script: &JsonValue) -> Result<FauxScript, FauxScr
     .get("tokensPerSecond")
     .and_then(JsonValue::as_f64)
     .filter(|rate| *rate > 0.0);
-  let responses = match object.get("responses") {
-    None => Vec::new(),
-    Some(JsonValue::Array(entries)) => entries
-      .iter()
-      .map(parse_script_step)
-      .collect::<Result<Vec<_>, _>>()?,
-    Some(_) => return Err(FauxScriptError::ResponsesNotAnArray),
-  };
+  let responses = object
+    .get("responses")
+    .map(|responses| {
+      let Some(entries) = responses.as_array() else {
+        return Err(FauxScriptError::ResponsesNotAnArray);
+      };
+      entries
+        .iter()
+        .map(parse_script_step)
+        .collect::<Result<Vec<_>, _>>()
+    })
+    .transpose()?
+    .unwrap_or_default();
   let repeat_last_response = object
     .get("repeatLastResponse")
     .and_then(JsonValue::as_bool)
@@ -230,42 +237,47 @@ fn user_text(context: &TranscriptContext) -> String {
 
 /// Parse one scripted response entry into a queued faux step.
 fn parse_script_step(entry: &JsonValue) -> Result<FauxResponseStep, FauxScriptError> {
-  let content = match entry {
-    JsonValue::String(text) => ScriptedContent::Blocks(vec![faux_text(text.clone())]),
-    JsonValue::Object(map) => {
-      if map.get("systemPrompt").and_then(JsonValue::as_bool) == Some(true) {
-        ScriptedContent::SystemPromptEcho
-      } else if map.get("userText").and_then(JsonValue::as_bool) == Some(true) {
-        ScriptedContent::UserTextEcho
-      } else if let Some(blocks) = map.get("content").and_then(JsonValue::as_array) {
-        ScriptedContent::Blocks(
-          blocks
-            .iter()
-            .map(parse_content_block)
-            .collect::<Result<Vec<_>, _>>()?,
-        )
-      } else {
-        ScriptedContent::Blocks(vec![faux_text(
-          map
-            .get("text")
-            .and_then(JsonValue::as_str)
-            .unwrap_or_default(),
-        )])
-      }
+  let content = if let JsonValue::String(text) = entry {
+    ScriptedContent::Blocks(vec![faux_text(text.clone())])
+  } else if let JsonValue::Object(map) = entry {
+    if map.get("systemPrompt").and_then(JsonValue::as_bool) == Some(true) {
+      ScriptedContent::SystemPromptEcho
+    } else if map.get("userText").and_then(JsonValue::as_bool) == Some(true) {
+      ScriptedContent::UserTextEcho
+    } else if let Some(blocks) = map.get("content").and_then(JsonValue::as_array) {
+      ScriptedContent::Blocks(
+        blocks
+          .iter()
+          .map(parse_content_block)
+          .collect::<Result<Vec<_>, _>>()?,
+      )
+    } else {
+      ScriptedContent::Blocks(vec![faux_text(
+        map
+          .get("text")
+          .and_then(JsonValue::as_str)
+          .unwrap_or_default(),
+      )])
     }
-    JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => {
-      return Err(FauxScriptError::InvalidResponse)
-    }
+  } else {
+    return Err(FauxScriptError::InvalidResponse);
   };
-  let stop_reason = match entry.get("stopReason").and_then(JsonValue::as_str) {
-    Some("stop") => StopReason::Stop,
-    Some("length") => StopReason::Length,
-    Some("toolUse") => StopReason::ToolUse,
-    Some("error") => StopReason::Error,
-    Some("aborted") => StopReason::Aborted,
-    Some(other) => return Err(FauxScriptError::UnknownStopReason(other.to_owned())),
-    None if content.has_tool_call() => StopReason::ToolUse,
-    None => StopReason::Stop,
+  let stop_reason = if let Some(reason) = entry.get("stopReason").and_then(JsonValue::as_str) {
+    const REASONS: [(&str, StopReason); 5] = [
+      ("stop", StopReason::Stop),
+      ("length", StopReason::Length),
+      ("toolUse", StopReason::ToolUse),
+      ("error", StopReason::Error),
+      ("aborted", StopReason::Aborted),
+    ];
+    REASONS
+      .into_iter()
+      .find_map(|(key, stop)| (key == reason).then_some(stop))
+      .ok_or_else(|| FauxScriptError::UnknownStopReason(reason.to_owned()))?
+  } else if content.has_tool_call() {
+    StopReason::ToolUse
+  } else {
+    StopReason::Stop
   };
   // Scripted error text rides the message with `stopReason: "error"`, so
   // overflow-recovery harnesses can script provider overflow responses.
@@ -374,39 +386,52 @@ async fn held_until_released(gate: &Path) -> Result<(), Thrown> {
 
 /// Parse one scripted content block (thinking, text, or tool call).
 fn parse_content_block(block: &JsonValue) -> Result<FauxContentBlock, FauxScriptError> {
-  let object = block.as_object().ok_or(FauxScriptError::BlockNotAnObject)?;
-  match object.get("type").and_then(JsonValue::as_str) {
-    Some("thinking") => Ok(faux_thinking(
+  let Some(object) = block.as_object() else {
+    return Err(::core::convert::Into::into(
+      FauxScriptError::BlockNotAnObject,
+    ));
+  };
+  let block_type = object.get("type").and_then(JsonValue::as_str);
+  if block_type == Some("thinking") {
+    return Ok(faux_thinking(
       object
         .get("thinking")
         .and_then(JsonValue::as_str)
         .ok_or(FauxScriptError::MissingThinking)?,
-    )),
-    Some("text") => Ok(faux_text(
+    ));
+  }
+  if block_type == Some("text") {
+    return Ok(faux_text(
       object
         .get("text")
         .and_then(JsonValue::as_str)
         .ok_or(FauxScriptError::MissingText)?,
-    )),
-    Some("toolCall") => {
-      let name = object
-        .get("name")
-        .and_then(JsonValue::as_str)
-        .ok_or(FauxScriptError::MissingToolName)?;
-      let arguments = match object.get("arguments") {
-        None => JsonObject::new(),
-        Some(JsonValue::Object(arguments)) => arguments.clone(),
-        Some(_) => return Err(FauxScriptError::ToolArgumentsNotAnObject),
-      };
-      let id = object
-        .get("id")
-        .and_then(JsonValue::as_str)
-        .map(str::to_owned);
-      Ok(faux_tool_call(name, arguments, id))
-    }
-    Some(other) => Err(FauxScriptError::UnknownBlockType(other.to_owned())),
-    None => Err(FauxScriptError::MissingBlockType),
+    ));
   }
+  if block_type == Some("toolCall") {
+    let Some(name) = object.get("name").and_then(JsonValue::as_str) else {
+      return Err(::core::convert::Into::into(
+        FauxScriptError::MissingToolName,
+      ));
+    };
+    let arguments = if let Some(arguments) = object.get("arguments") {
+      let Some(arguments) = arguments.as_object() else {
+        return Err(FauxScriptError::ToolArgumentsNotAnObject);
+      };
+      arguments.clone()
+    } else {
+      JsonObject::new()
+    };
+    let id = object
+      .get("id")
+      .and_then(JsonValue::as_str)
+      .map(str::to_owned);
+    return Ok(faux_tool_call(name, arguments, id));
+  }
+  if let Some(other) = block_type {
+    return Err(FauxScriptError::UnknownBlockType(other.to_owned()));
+  }
+  Err(FauxScriptError::MissingBlockType)
 }
 
 /// The script's response queue. Every stream call takes its step here and
@@ -426,15 +451,14 @@ impl ScriptQueue {
   /// the queue ran dry, or `None` (the core's "No more faux responses
   /// queued" error).
   fn next_step(&mut self) -> Option<FauxResponseStep> {
-    match self.pending.pop_front() {
-      Some(step) => {
-        self.last_served = Some(step.clone());
-        Some(step)
-      }
-      None => self
+    if let Some(step) = self.pending.pop_front() {
+      self.last_served = Some(step.clone());
+      Some(step)
+    } else {
+      self
         .last_served
         .clone()
-        .filter(|_| self.repeat_last_response),
+        .filter(|_| self.repeat_last_response)
     }
   }
 }

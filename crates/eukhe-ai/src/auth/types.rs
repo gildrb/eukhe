@@ -173,10 +173,8 @@ impl AuthType {
   /// The wire string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::ApiKey => "api_key",
-      Self::OAuth => "oauth",
-    }
+    const NAMES: [&str; 2] = ["api_key", "oauth"];
+    NAMES[self as usize]
   }
 }
 

@@ -157,9 +157,8 @@ impl SemanticEdgeRecorder {
   pub fn open(identity: SemanticEdgeIdentity) -> Self {
     let mut state = RecorderState::default();
     let mut existing = Vec::new();
-    let replay_failed = match identity.ledger_path.as_deref() {
-      None => false,
-      Some(path) => match ledger::read_events(path) {
+    let replay_failed = if let Some(path) = identity.ledger_path.as_deref() {
+      match ledger::read_events(path) {
         Ok(None) => false,
         Ok(Some(events)) => {
           existing = events;
@@ -169,7 +168,9 @@ impl SemanticEdgeRecorder {
           disable(&mut state, path, &error.to_string());
           true
         }
-      },
+      }
+    } else {
+      false
     };
     if !replay_failed {
       let registered = existing.iter().any(|event| {
@@ -323,9 +324,12 @@ impl SemanticEdgeRecorder {
 pub fn last_committed_request_id(ledger_path: &Path) -> Option<String> {
   match ledger::read_events(ledger_path) {
     Ok(None) | Err(_) => None,
-    Ok(Some(events)) => events.into_iter().rev().find_map(|event| match event {
-      SemanticEdgeLedgerEvent::RequestFinished { request_id } => Some(request_id),
-      _ => None,
+    Ok(Some(events)) => events.into_iter().rev().find_map(|event| {
+      if let SemanticEdgeLedgerEvent::RequestFinished { request_id } = event {
+        Some(request_id)
+      } else {
+        None
+      }
     }),
   }
 }

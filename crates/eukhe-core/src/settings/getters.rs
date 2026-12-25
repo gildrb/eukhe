@@ -36,12 +36,10 @@ fn zero_as_default(decl: &Decl, value: u64) -> u64 {
   if value != 0 {
     return value;
   }
-  match decl.init {
-    Init::Nat(value) => value,
-    Init::Bool(_) | Init::Text(_) | Init::EmptyList | Init::List(_) | Init::Null => {
-      panic!("cvar `{}` has no number default", decl.id)
-    }
-  }
+  let Init::Nat(value) = decl.init else {
+    panic!("cvar `{}` has no number default", decl.id)
+  };
+  value
 }
 
 fn saturating_u32(value: u64) -> u32 {
@@ -61,10 +59,8 @@ impl SettingsManager {
   /// table's options and the enum's serde names disagree).
   pub(super) fn choice<T: DeserializeOwned>(&self, decl: &Decl) -> T {
     let text = self.cvars().text_ref(decl);
-    match T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text)) {
-      Ok(value) => value,
-      Err(error) => panic!("cvar `{}` option `{text}` does not parse: {error}", decl.id),
-    }
+    T::deserialize(serde::de::value::StrDeserializer::<serde::de::value::Error>::new(text))
+      .unwrap_or_else(|error| panic!("cvar `{}` option `{text}` does not parse: {error}", decl.id))
   }
 
   /// The text of a Text cvar as written; `None` when empty (unset).
@@ -673,11 +669,10 @@ impl SettingsManager {
   /// unset or not an object).
   #[must_use]
   pub fn get_mcp_servers(&self) -> serde_json::Map<String, Value> {
-    match self.cvars().value(&table::MCP_SERVERS) {
-      Value::Object(servers) => servers,
-      Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-        serde_json::Map::new()
-      }
+    if let Value::Object(servers) = self.cvars().value(&table::MCP_SERVERS) {
+      servers
+    } else {
+      serde_json::Map::new()
     }
   }
 

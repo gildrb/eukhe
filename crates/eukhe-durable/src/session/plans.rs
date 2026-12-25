@@ -308,12 +308,14 @@ fn plan_loaded(
 /// content, which includes a migration-only base so observers of the older
 /// shape receive the new value.
 pub(super) fn publishes(plan: &DocumentPlan) -> bool {
-  let change = match &plan.change {
-    None => doc_plan::Change::None,
-    Some(change) => match change.loaded {
-      Some(_) => doc_plan::Change::Loaded,
-      None => doc_plan::Change::Created,
-    },
+  let change = if let Some(change) = &plan.change {
+    if change.loaded.is_some() {
+      doc_plan::Change::Loaded
+    } else {
+      doc_plan::Change::Created
+    }
+  } else {
+    doc_plan::Change::None
   };
   let asked = Plan {
     retire: plan.retire,

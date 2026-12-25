@@ -213,9 +213,10 @@ pub fn scope_ancestors(records: &[UnifiedRecord], scope: &AgentsViewScope) -> Ve
 pub fn has_session_children(records: &[UnifiedRecord], key: &SelectionKey) -> bool {
   // Unlike scope lookup, a supplied active id never falls back to a
   // different runtime of the same session.
-  let root = match key.active_session_id.as_deref() {
-    Some(active) => find_record(records, "activeSessionId", Some(active)),
-    None => find_record(records, "sessionId", key.session_id.as_deref()),
+  let root = if let Some(active) = key.active_session_id.as_deref() {
+    find_record(records, "activeSessionId", Some(active))
+  } else {
+    find_record(records, "sessionId", key.session_id.as_deref())
   };
   root.is_some_and(|root| record_parents(records).contains(&Some(root)))
 }

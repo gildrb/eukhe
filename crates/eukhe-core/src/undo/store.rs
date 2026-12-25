@@ -369,9 +369,10 @@ impl Store {
   /// The tree and held paths of the snapshot of `turn`: a live one, else
   /// the session's first.
   pub(crate) async fn snapshot(&self, turn: u64) -> Result<Taken, UndoError> {
-    let tree = match self.resolve(&format!("{TURNS}{turn}")).await {
-      Ok(tree) => tree,
-      Err(_) => self.resolve(&format!("{BASE}{turn}")).await?,
+    let tree = if let Ok(tree) = self.resolve(&format!("{TURNS}{turn}")).await {
+      tree
+    } else {
+      self.resolve(&format!("{BASE}{turn}")).await?
     };
     let held_oid = self.resolve(&format!("{HELD}{turn}")).await?;
     let held = self.blob(&held_oid).await?;
@@ -483,13 +484,17 @@ fn sort_candidates(
       sorted.drop.push(path);
       continue;
     }
-    match std::fs::symlink_metadata(workspace.join(&path)) {
-      Ok(meta) if meta.is_file() && meta.len() > FILE_CAP_BYTES => {
-        sorted.drop.push(path.clone());
-        sorted.held.insert(path);
-      }
-      Ok(meta) if meta.is_file() || meta.file_type().is_symlink() => sorted.keep.push(path),
-      Ok(_) | Err(_) => sorted.drop.push(path),
+    let Ok(meta) = std::fs::symlink_metadata(workspace.join(&path)) else {
+      sorted.drop.push(path);
+      continue;
+    };
+    if meta.is_file() && meta.len() > FILE_CAP_BYTES {
+      sorted.drop.push(path.clone());
+      sorted.held.insert(path);
+    } else if meta.is_file() || meta.file_type().is_symlink() {
+      sorted.keep.push(path);
+    } else {
+      sorted.drop.push(path);
     }
   }
   sorted
@@ -502,10 +507,14 @@ fn parse_diff_tree(out: &[u8]) -> Result<Vec<Change>, UndoError> {
   let mut changes = Vec::new();
   while let Some(head) = fields.next() {
     let head = String::from_utf8_lossy(head);
-    let path = fields
+    let Some(path) = fields
       .next()
       .map(|p| String::from_utf8_lossy(p).into_owned())
-      .ok_or_else(|| UndoError::git("diff-tree record without a path"))?;
+    else {
+      return Err(::core::convert::Into::into(UndoError::git(
+        "diff-tree record without a path",
+      )));
+    };
     let parts: Vec<&str> = head.trim_start_matches(':').split(' ').collect();
     let [old_mode, new_mode, old_oid, new_oid, _status] = parts.as_slice() else {
       return Err(UndoError::git("unreadable diff-tree record"));

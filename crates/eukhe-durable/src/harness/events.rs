@@ -394,11 +394,10 @@ fn get<'a>(value: Option<&'a JsonValue>, key: &str) -> Option<&'a JsonValue> {
 
 /// JS `===` of two possibly absent values.
 fn same(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
-  match (left, right) {
-    (Some(left), Some(right)) => left.strict_equals(right),
-    (None, None) => true,
-    (Some(_), None) | (None, Some(_)) => false,
-  }
+  left.map_or_else(
+    || right.is_none(),
+    |left| right.is_some_and(|right| left.strict_equals(right)),
+  )
 }
 
 /// The typed parts of a view the events read.
@@ -952,16 +951,17 @@ fn translate(
     .iter()
     .enumerate()
     .map(|(index, slot)| (("nestedTools", index), slot, previous_nested(slot)));
-  for (at, slot, previous) in model_updates.chain(nested_updates) {
-    if let Some(previous) = previous
-      .filter(|previous| is_status(Some(previous), "running") && is_status(Some(slot), "running"))
-    {
-      let change = tool_update(view_ops, at, slot, previous);
-      if change.changed() {
-        events.push(change.event(slot));
-      }
-    }
-  }
+  events.extend(
+    model_updates
+      .chain(nested_updates)
+      .filter_map(|(at, slot, previous)| {
+        let previous = previous.filter(|previous| {
+          is_status(Some(previous), "running") && is_status(Some(slot), "running")
+        })?;
+        let change = tool_update(view_ops, at, slot, previous);
+        change.changed().then(|| change.event(slot))
+      }),
+  );
   let retry = get(generation, "retry");
   let retry_before = get(generation_before, "retry");
   if let (Some(generation), Some(retry), None) = (generation, retry, retry_before) {
@@ -1014,14 +1014,14 @@ fn translate(
     .iter()
     .rev()
     .filter(|slot| previous_nested(slot).is_none());
-  for slot in ending_slots(existing, added) {
+  events.extend(ending_slots(existing, added).map(|slot| {
     let task_id = nested_task(slot);
-    events.push(AgentEvent::ToolExecutionEnd {
+    AgentEvent::ToolExecutionEnd {
       call: call_of(slot),
       entry: None,
       result: nested_results.get(task_id.to_string().as_str()).cloned(),
-    });
-  }
+    }
+  }));
 
   // Entries in append order; a tool's end directly precedes its result's message, as in the coding agent.
   let mut started_partial = partial_before;
@@ -1063,27 +1063,24 @@ fn translate(
   let has_compaction = |list: &[JsonValue], task_id: &JsonValue| {
     list.iter().any(|status| status["taskId"] == *task_id)
   };
-  for status in compactions_before {
-    if !has_compaction(compactions, &status["taskId"]) {
-      events.push(AgentEvent::CompactionEnd {
+  events.extend(
+    compactions_before
+      .iter()
+      .filter(|status| !has_compaction(compactions, &status["taskId"]))
+      .map(|status| AgentEvent::CompactionEnd {
         task_id: decode(&status["taskId"]),
         reason: decode(&status["reason"]),
-      });
-    }
-  }
+      }),
+  );
   let mut turn_ended = false;
   for task in tasks.values() {
     let status = task.state.status();
     let generation_task = task.kind == GENERATION_KIND;
-    if generation_task && status == TaskStatus::Completing && held.insert(task.id) {
-      turn_ended = true;
-    }
+    turn_ended |= generation_task && status == TaskStatus::Completing && held.insert(task.id);
     if status != TaskStatus::Terminal {
       continue;
     }
-    if generation_task && !held.remove(&task.id) {
-      turn_ended = true;
-    }
+    turn_ended |= generation_task && !held.remove(&task.id);
     let message = match task.state.outcome() {
       Some(TaskOutcome::Faulted { error }) => Some(error.message.clone()),
       Some(TaskOutcome::Orphaned { reason }) => Some(reason.clone()),
@@ -1100,64 +1097,58 @@ fn translate(
       });
     }
   }
-  if turn_ended {
-    events.push(AgentEvent::TurnEnd);
-  }
+  events.extend(turn_ended.then_some(AgentEvent::TurnEnd));
   let run = now.live("run");
   let run_before = was.live("run");
   let run_changed = first_input(run) != first_input(run_before);
-  if let Some(run_before) = run_before {
-    if run_changed {
-      events.push(AgentEvent::RunEnd {
-        inputs: decode(&run_before["inputs"]),
-      });
-    }
+  if let Some(run_before) = run_before.filter(|_| run_changed) {
+    events.push(AgentEvent::RunEnd {
+      inputs: decode(&run_before["inputs"]),
+    });
   }
 
   // Submissions, document state, then what began.
   events.extend(submissions.iter().map(|record| AgentEvent::Submission {
     record: (*record).clone(),
   }));
-  if !same(now.inbox, was.inbox) {
-    events.push(AgentEvent::InboxUpdate {
+  events.extend(
+    (!same(now.inbox, was.inbox)).then(|| AgentEvent::InboxUpdate {
       items: queued(now.inbox),
-    });
-  }
+    }),
+  );
   // A retired document reads as its initial value, as in a snapshot.
-  if !same(now.agent, was.agent) {
-    events.push(AgentEvent::AgentChanged {
+  events.extend(
+    (!same(now.agent, was.agent)).then(|| AgentEvent::AgentChanged {
       agent: now.agent.map_or_default(decode),
-    });
-  }
-  if !same(now.usage, was.usage) {
-    events.push(AgentEvent::UsageChanged {
+    }),
+  );
+  events.extend(
+    (!same(now.usage, was.usage)).then(|| AgentEvent::UsageChanged {
       usage: now.usage.map_or_default(decode),
-    });
-  }
-  for status in compactions {
-    if !has_compaction(compactions_before, &status["taskId"]) {
-      events.push(AgentEvent::CompactionStart {
+    }),
+  );
+  events.extend(
+    compactions
+      .iter()
+      .filter(|status| !has_compaction(compactions_before, &status["taskId"]))
+      .map(|status| AgentEvent::CompactionStart {
         task_id: decode(&status["taskId"]),
         reason: decode(&status["reason"]),
         blocking: status["blocking"].as_bool().unwrap_or_default(),
-      });
-    }
-  }
-  if let Some(run) = run {
-    if run_changed {
-      events.push(AgentEvent::RunStart {
-        inputs: decode(&run["inputs"]),
-      });
-    }
-    let task_id = &run["taskId"];
-    if !same(Some(task_id), get(run_before, "taskId"))
+      }),
+  );
+  let Some(run) = run else { return events };
+  events.extend(run_changed.then(|| AgentEvent::RunStart {
+    inputs: decode(&run["inputs"]),
+  }));
+  let task_id = &run["taskId"];
+  events.extend(
+    (!same(Some(task_id), get(run_before, "taskId"))
       && tasks
         .get(&decode::<TaskId>(task_id))
-        .is_some_and(|record| record.kind == GENERATION_KIND)
-    {
-      events.push(AgentEvent::TurnStart);
-    }
-  }
+        .is_some_and(|record| record.kind == GENERATION_KIND))
+    .then_some(AgentEvent::TurnStart),
+  );
   events
 }
 
@@ -1211,19 +1202,21 @@ fn message_changes(view_ops: &[Op], message: &AssistantMessage) -> Vec<MessageCh
       for (offset, item) in items.iter().enumerate() {
         let content_index = start + offset;
         let block: AssistantContentBlock = decode(item);
-        changes.push(match item["type"].as_str() {
-          Some("text") => MessageChange::TextStart {
+        changes.push(if item["type"].as_str() == Some("text") {
+          MessageChange::TextStart {
             content_index,
             block,
-          },
-          Some("thinking") => MessageChange::ThinkingStart {
+          }
+        } else if item["type"].as_str() == Some("thinking") {
+          MessageChange::ThinkingStart {
             content_index,
             block,
-          },
-          _ => MessageChange::ToolcallStart {
+          }
+        } else {
+          MessageChange::ToolcallStart {
             content_index,
             block,
-          },
+          }
         });
       }
       continue;
@@ -1306,12 +1299,12 @@ fn tool_update(
     if !op.path().starts_with(&output_path) {
       continue;
     }
-    match op {
-      Op::Truncate(_, count) => trim_start += count,
-      Op::Append(_, text) => append.push_str(text),
-      Op::Replace(_) | Op::Set(..) | Op::Delete(_) | Op::Splice(..) | Op::Move(..) => {
-        set = true;
-      }
+    if let Op::Truncate(_, count) = op {
+      trim_start += count;
+    } else if let Op::Append(_, text) = op {
+      append.push_str(text);
+    } else {
+      set = true;
     }
   }
   let output_now = slot.get("output");
@@ -1343,23 +1336,5 @@ fn tool_update(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_removed_round_ends_only_its_unfinished_calls_in_order() {
-    let slots = JsonValue::parse(
-      r#"[
-                {"callId":"first","status":"running"},
-                {"callId":"second","status":"done"},
-                {"callId":"third","status":"pending"}
-            ]"#,
-    )
-    .unwrap();
-    let removed = slots.as_array().unwrap().iter().map(|slot| (slot, None));
-    let ended: Vec<_> = ending_slots(removed, std::iter::empty())
-      .map(call_id)
-      .collect();
-    assert_eq!(ended, ["first", "third"]);
-  }
-}
+#[path = "events_tests.rs"]
+mod tests;

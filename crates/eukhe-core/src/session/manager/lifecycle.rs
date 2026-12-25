@@ -44,9 +44,10 @@ impl SessionManager {
         manager.set_session_file(path, None);
         return Ok(manager);
       };
-      manager.session_id = match window.entries().first() {
-        Some(FileEntry::Header { header }) => header.id.to_string(),
-        _ => unreachable!("window validates header"),
+      manager.session_id = if let Some(FileEntry::Header { header }) = window.entries().first() {
+        header.id.to_string()
+      } else {
+        unreachable!("window validates header")
       };
       manager.session_file = Some(path);
       manager.adopt_window(window);

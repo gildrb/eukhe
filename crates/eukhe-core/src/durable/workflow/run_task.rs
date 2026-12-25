@@ -163,12 +163,13 @@ pub(crate) fn run_task(services: &Arc<RunServices>) -> RunTask {
       RUN_TASK_KIND,
       1,
       |input: &RunTaskInput| {
-        Ok(match input {
-          RunTaskInput::Run { .. } => RunCheckpoint::Run,
-          RunTaskInput::Report { owed } => RunCheckpoint::Report {
+        Ok(if let RunTaskInput::Report { owed } = input {
+          RunCheckpoint::Report {
             report: owed.report.clone(),
             withdrawn: owed.withdrawn,
-          },
+          }
+        } else {
+          RunCheckpoint::Run
         })
       },
       phase(|services, task, runtime, cx| Box::pin(abort(services, task, runtime, cx))),
@@ -187,9 +188,10 @@ pub(crate) fn run_task(services: &Arc<RunServices>) -> RunTask {
 /// The run whose record and report `task` serves: its own, or, for a task
 /// that carries an aborted run task's report, that task's.
 fn run_of(task: &Running) -> u64 {
-  match &task.input {
-    RunTaskInput::Run { .. } => task.id.get(),
-    RunTaskInput::Report { owed } => owed.run,
+  if let RunTaskInput::Report { owed } = &task.input {
+    owed.run
+  } else {
+    task.id.get()
   }
 }
 
@@ -271,7 +273,9 @@ pub(super) async fn script(
         .await?;
       let runs = read_runs(runtime.backend().as_ref(), conversation_id, cx).await?;
       let run_id = task_id.to_string();
-      let record = runs.runs.get(&run_id).ok_or_else(|| no_record(&run_id))?;
+      let Some(record) = runs.runs.get(&run_id) else {
+        return Err(::core::convert::Into::into(no_record(&run_id)));
+      };
       let boundary = if record.replay_store_committed {
         super::migration::StoreBoundary::Committed
       } else {
@@ -308,18 +312,20 @@ async fn run(
   if let Some(reason) = runtime.signal().reason() {
     return Err(SessionError::Aborted(reason));
   }
-  let (failed, output) = match outcome {
-    Err(error) => (true, error.to_string()),
-    Ok(result) => (
-      result.is_error == Some(true),
-      result
-        .output
-        .as_deref()
-        .unwrap_or_default()
-        .content_text("\n")
-        .into_owned(),
-    ),
-  };
+  let (failed, output) = (outcome).map_or_else(
+    |error| (true, error.to_string()),
+    |result| {
+      (
+        result.is_error == Some(true),
+        result
+          .output
+          .as_deref()
+          .unwrap_or_default()
+          .content_text("\n")
+          .into_owned(),
+      )
+    },
+  );
   let state = if failed {
     WorkflowRunState::Failed {
       error: output.clone(),
@@ -389,13 +395,14 @@ async fn submit_report(
     origin: InputOrigin::Report { report: header },
     entry: None,
   };
-  match services
+  if let Some(submitted) = services
     .closing
     .admit(|| conversation.submit(draft, cx))
     .await
   {
-    Some(submitted) => submitted,
-    None => Err(SessionError::Aborted(runtime.signal().cancelled().await)),
+    submitted
+  } else {
+    Err(SessionError::Aborted(runtime.signal().cancelled().await))
   }
 }
 
@@ -489,18 +496,21 @@ async fn abort(
 ) -> SessionResult<()> {
   let (conversation_id, run) = (task.conversation_id, run_of(&task));
   let run_id = run.to_string();
-  let carried = match task.checkpoint {
-    RunCheckpoint::Run => {
-      release_agents(&services, conversation_id, &run_id, &cx).await?;
-      None
-    }
-    RunCheckpoint::Report { report, withdrawn } => Some((report, withdrawn)),
+  let carried = if let RunCheckpoint::Report { report, withdrawn } = task.checkpoint {
+    Some((report, withdrawn))
+  } else {
+    release_agents(&services, conversation_id, &run_id, &cx).await?;
+    None
   };
-  let definition = runtime
+  let Some(definition) = runtime
     .registry()
     .task(RUN_TASK_KIND)
     .map(AnyTask::as_definition_ref)
-    .ok_or_else(|| SessionError::error(format!("{RUN_TASK_KIND} is not defined")))?;
+  else {
+    return Err(::core::convert::Into::into(SessionError::error(format!(
+      "{RUN_TASK_KIND} is not defined"
+    ))));
+  };
   runtime
     .commit(
       move |tx, _current| async move {

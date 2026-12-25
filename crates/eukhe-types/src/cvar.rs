@@ -143,12 +143,13 @@ fn command(words: Vec<String>) -> Result<Command, ParseErrorKind> {
       alias: head.clone(),
     },
   };
-  match words.next() {
-    Some(word) => Err(ParseErrorKind::Extra {
+  if let Some(word) = words.next() {
+    Err(ParseErrorKind::Extra {
       command: head,
       word,
-    }),
-    None => Ok(parsed),
+    })
+  } else {
+    Ok(parsed)
   }
 }
 
@@ -189,10 +190,10 @@ pub fn parse_script(text: &str) -> (Vec<Command>, Vec<ParseError>) {
     if trimmed.starts_with('#') || trimmed.starts_with("//") {
       continue;
     }
-    match parse_list(line) {
-      Ok(parsed) => commands.extend(parsed),
-      Err(kind) => errors.push(ParseError { line: at + 1, kind }),
-    }
+    (parse_list(line)).map_or_else(
+      |kind| errors.push(ParseError { line: at + 1, kind }),
+      |parsed| commands.extend(parsed),
+    );
   }
   (commands, errors)
 }
@@ -257,9 +258,10 @@ pub struct Aliases(Vec<(String, Vec<Command>)>);
 impl Aliases {
   /// Define `name`; a redefinition replaces the body in place.
   pub fn define(&mut self, name: String, body: Vec<Command>) {
-    match self.0.iter_mut().find(|(known, _)| *known == name) {
-      Some((_, old)) => *old = body,
-      None => self.0.push((name, body)),
+    if let Some((_, old)) = self.0.iter_mut().find(|(known, _)| *known == name) {
+      *old = body;
+    } else {
+      self.0.push((name, body));
     }
   }
 

@@ -506,13 +506,16 @@ fn print_run_reports(reports: Vec<eukhe_types::effects::RunReport>, json_mode: b
 /// The count of continuations without progress at which this run's
 /// autonomous run ended (`after` holds a no-progress stop `before` did not).
 fn no_progress_end(before: &AutonomousDocState, after: &AutonomousDocState) -> Option<u64> {
-  match after.last_stop {
-    Some(AutonomousStop::NoProgress { stalls }) if before != after => Some(stalls),
-    Some(
-      AutonomousStop::NoProgress { .. } | AutonomousStop::Checks(_) | AutonomousStop::Budget,
-    )
-    | None => None,
-  }
+  after
+    .last_stop
+    .filter(|_| before != after)
+    .and_then(|stop| {
+      if let AutonomousStop::NoProgress { stalls } = stop {
+        Some(stalls)
+      } else {
+        None
+      }
+    })
 }
 
 /// Task notices always go to stderr first. Only the JSON stream also
@@ -658,9 +661,10 @@ async fn run_exit(
     budget.filter(|report| refused || budget_ended || !report.limits.is_unlimited())
   {
     let detail = eukhe_tui::budget_text::report_detail(&report, eukhe_tui::budget_text::now_ms());
-    match state {
-      Some(state) => eprintln!("{detail} · {state}"),
-      None => eprintln!("{detail}"),
+    if let Some(state) = state {
+      eprintln!("{detail} · {state}");
+    } else {
+      eprintln!("{detail}");
     }
     if json_mode {
       let event = SessionEvent::BudgetUpdate {
@@ -738,11 +742,10 @@ async fn task_exit(
   let first = decide(Report::Unasked)?;
   let (task, reading) = match first.task {
     Task::Ask => {
-      let reading = match final_answer(result) {
-        Some(answer) => {
-          read_final_answer(&*final_answer_judge(opened), conversation.id(), &answer, cx).await
-        }
-        None => AnswerReading::Unjudged("the run left no final answer to read".to_owned()),
+      let reading = if let Some(answer) = final_answer(result) {
+        read_final_answer(&*final_answer_judge(opened), conversation.id(), &answer, cx).await
+      } else {
+        AnswerReading::Unjudged("the run left no final answer to read".to_owned())
       };
       let report = match &reading {
         AnswerReading::Done => Report::Done,
@@ -768,9 +771,10 @@ async fn task_exit(
     // The judge could not read the answer: the run never counts as
     // done, and its code says so.
     Task::Unjudged | Task::Ask => {
-      let reason = match &reading {
-        Some(AnswerReading::Unjudged(reason)) => crate::sanitize::text(reason),
-        Some(AnswerReading::Done | AnswerReading::Left(_)) | None => String::new(),
+      let reason = if let Some(AnswerReading::Unjudged(reason)) = &reading {
+        crate::sanitize::text(reason)
+      } else {
+        String::new()
       };
       report_task(
                 json_mode,
@@ -797,9 +801,10 @@ fn final_answer(result: &HeadlessTerminalResult) -> Option<Cow<'_, str>> {
 /// faux-scripted run (the `EUKHE_FAUX_SCRIPT` verification seam, which
 /// the product never sets) answers from the script's `judge` replies.
 fn final_answer_judge(opened: &HeadlessSession) -> std::sync::Arc<dyn Judge> {
-  match std::env::var("EUKHE_FAUX_SCRIPT") {
-    Ok(script) => std::sync::Arc::new(ScriptedJudge::from_script(&script)),
-    Err(_) => session_judge(&opened.session),
+  if let Ok(script) = std::env::var("EUKHE_FAUX_SCRIPT") {
+    std::sync::Arc::new(ScriptedJudge::from_script(&script))
+  } else {
+    session_judge(&opened.session)
   }
 }
 
@@ -807,12 +812,13 @@ fn final_answer_judge(opened: &HeadlessSession) -> std::sync::Arc<dyn Judge> {
 /// final answer. The texts are the model's: remote data, so the escapes
 /// and controls come out.
 fn remaining_items(reading: Option<&AnswerReading>) -> Vec<String> {
-  match reading {
-    Some(AnswerReading::Left(items)) => items
+  if let Some(AnswerReading::Left(items)) = reading {
+    items
       .iter()
       .map(|item| crate::sanitize::text(item))
-      .collect(),
-    Some(AnswerReading::Done | AnswerReading::Unjudged(_)) | None => Vec::new(),
+      .collect()
+  } else {
+    Vec::new()
   }
 }
 
@@ -949,9 +955,10 @@ async fn drive_prompts(
     seed_acceptance(harness, conversation.id(), acceptance, &opened.cwd, cx).await?;
   }
   for (prompt, images) in prompts(options) {
-    let prompt = match first.take() {
-      Some(rest) => rest,
-      None => begin_message(session.budget(), true, prompt).await?,
+    let prompt = if let Some(rest) = first.take() {
+      rest
+    } else {
+      begin_message(session.budget(), true, prompt).await?
     };
     let resources = &session.deps().resources;
     let (prompt, _) = eukhe_core::skills::expand_skill_command(&prompt, &resources.skills);
@@ -1143,10 +1150,10 @@ fn print_event(event: &SessionEvent) {
 }
 
 fn print_event_line(line: serde_json::Result<impl std::fmt::Display>) {
-  match line {
-    Ok(line) => println!("{line}"),
-    Err(error) => eprintln!("a session event does not serialize: {error}"),
-  }
+  line.map_or_else(
+    |error| eprintln!("a session event does not serialize: {error}"),
+    |line| println!("{line}"),
+  );
 }
 
 /// One session event's json-mode line: a `message_update` carries only its

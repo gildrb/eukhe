@@ -123,12 +123,14 @@ pub(crate) async fn run_manual_compaction(
     // stale before it could be placed.
     return Err(ManualCompactionError::Skipped(ALREADY_COMPACTED));
   };
-  let entry = read_entry(conversation, entry_id, cx)
+  let Some(entry) = read_entry(conversation, entry_id, cx)
     .await
     .map_err(|error| ManualCompactionError::session(&error))?
-    .ok_or_else(|| {
+  else {
+    return Err(::core::convert::Into::into({
       ManualCompactionError::Failed(format!("compaction entry {entry_id} is missing"))
-    })?;
+    }));
+  };
   Ok(eukhe_types::daemon::CompactionResult {
     summary: compaction_summary_text(&entry)
       .map_err(|error| ManualCompactionError::Failed(error.to_string()))?,
@@ -150,13 +152,15 @@ async fn summary_entry_id(
   let Some(submission_id) = result.submission_id else {
     return Ok(None);
   };
-  let handle = harness
+  let Some(handle) = harness
     .submission(submission_id, cx)
     .await
     .map_err(|error| ManualCompactionError::session(&error))?
-    .ok_or_else(|| {
+  else {
+    return Err(::core::convert::Into::into({
       ManualCompactionError::Failed(format!("compaction submission {submission_id} is missing"))
-    })?;
+    }));
+  };
   let settled = handle
     .wait(cx)
     .await
@@ -206,10 +210,12 @@ pub(crate) async fn abort_compactions(
   conversation: &Conversation,
   cx: &Context,
 ) -> SessionResult<Vec<TaskId>> {
-  let live: LiveState = match harness.snapshot(&LIVE_DOC, conversation.id(), cx).await? {
-    Some(value) => from_json(&JsonValue::Object(value))?,
-    None => LiveState::default(),
-  };
+  let live: LiveState =
+    if let Some(value) = harness.snapshot(&LIVE_DOC, conversation.id(), cx).await? {
+      from_json(&JsonValue::Object(value))?
+    } else {
+      LiveState::default()
+    };
   let tasks: Vec<TaskId> = live
     .compactions
     .unwrap_or_default()

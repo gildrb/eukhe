@@ -15,7 +15,7 @@ use eukhe_types::daemon::agent_tree::TreeStatus;
 
 use crate::activity::AgentActivity;
 use crate::agents_panel::AgentRow;
-use crate::chat::{ChatEntry, MessageBlock, StatusKind};
+use crate::chat::{ChatEntry, StatusKind};
 use crate::view::AgentView;
 
 /// The `app` key of every record.
@@ -210,9 +210,12 @@ impl RecordId {
 fn segment(name: &str) -> String {
   let segment: String = name
     .chars()
-    .map(|c| match c {
-      'A'..='Z' | 'a'..='z' | '0'..='9' | '_' | '.' | '+' | '-' => c,
-      _ => '-',
+    .map(|c| {
+      if let 'A'..='Z' | 'a'..='z' | '0'..='9' | '_' | '.' | '+' | '-' = c {
+        c
+      } else {
+        '-'
+      }
     })
     .take(SEGMENT_MAX)
     .collect();
@@ -470,10 +473,7 @@ pub(crate) fn run_end(chat: &[ChatEntry]) -> RunEnd {
         if let Some(error) = &message.error {
           return RunEnd::Failed(owned_line(error).unwrap_or(TURN_FAILED));
         }
-        if let Some(line) = message.blocks.iter().rev().find_map(|block| match block {
-          MessageBlock::Text(text) => last_line(text),
-          MessageBlock::Thinking(_) => None,
-        }) {
+        if let Some(line) = crate::chat::last_text_block(&message.blocks).and_then(last_line) {
           return RunEnd::Answered(line);
         }
       }

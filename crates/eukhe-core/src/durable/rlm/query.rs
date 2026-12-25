@@ -90,9 +90,9 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
   runtime.deps.host_requests.register(
         REQUEST,
         serve(runtime, |runtime, call| async move {
-            let api = call.call.ok_or_else(|| {
+            let Some(api) = call.call else { return Err(::core::convert::Into::into({
                 anyhow!("rlm.query runs inside an python cell: this request has no running cell to count its usage on")
-            })?;
+            })); };
             query_batch(runtime, api, &call.data).await
         }),
     );
@@ -150,11 +150,10 @@ fn read_calls(data: &Value) -> anyhow::Result<Vec<QueryCall>> {
           anyhow!("{REQUEST} call {index}: {key} must be a string")
         })
       };
-      let prompt = call
-        .get("prompt")
-        .and_then(Value::as_str)
-        .ok_or_else(|| anyhow!("{REQUEST} call {index}: prompt must be a string"))?
-        .to_owned();
+      let Some(prompt) = call.get("prompt").and_then(Value::as_str) else {
+        return Err(anyhow!("{REQUEST} call {index}: prompt must be a string"));
+      };
+      let prompt = prompt.to_owned();
       let context = optional(
         call.get("context"),
         |at| contexts.get(usize::try_from(at.as_u64()?).ok()?).cloned(),
@@ -270,11 +269,17 @@ fn resolve_model(
   runtime: &RlmRuntime,
   selector: Option<&str>,
 ) -> Result<eukhe_types::pi_ai::Model, ModelError> {
-  let selector = selector.ok_or(ModelError::Unset)?;
-  let model = selector
+  let Some(selector) = selector else {
+    return Err(ModelError::Unset);
+  };
+  let Some(model) = selector
     .split_once('/')
     .and_then(|(provider, id)| runtime.deps.models.get_model(provider, id))
-    .ok_or_else(|| ModelError::Unavailable(selector.to_owned()))?;
+  else {
+    return Err(::core::convert::Into::into(ModelError::Unavailable(
+      selector.to_owned(),
+    )));
+  };
   if let Some(allowlist) = runtime.deps.settings.manager().get_allowed_models() {
     if !model_allowed(selector, &allowlist) {
       return Err(
@@ -360,43 +365,5 @@ fn answer(reply: AssistantMessage, max_bytes: Option<u64>) -> Value {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_batch_payload_reads_its_shared_contexts() {
-    let calls = read_calls(&json!({
-        "calls": [
-            { "prompt": "a", "context": 0, "max_bytes": 3 },
-            { "prompt": "bb", "context": 0, "thinking": "low", "model": "p/m" },
-            { "prompt": "c" },
-        ],
-        "contexts": ["héllo"],
-    }))
-    .unwrap();
-    assert_eq!(
-      calls.iter().map(QueryCall::size).collect::<Vec<_>>(),
-      vec![7, 8, 1]
-    );
-    assert_eq!(
-      (
-        calls[0].max_bytes,
-        calls[1].thinking,
-        calls[1].model.as_deref()
-      ),
-      (Some(3), Some(ThinkingLevel::Low), Some("p/m"))
-    );
-    assert_eq!(
-      read_calls(&json!({ "calls": [{ "prompt": "a", "context": 1 }], "contexts": [] }))
-        .err()
-        .map(|error| error.to_string()),
-      Some("rlm.query_batch call 0: context must index contexts".to_owned())
-    );
-    assert_eq!(
-      read_calls(&json!({ "calls": [{ "prompt": "a", "colour": 1 }] }))
-        .err()
-        .map(|error| error.to_string()),
-      Some("rlm.query_batch call 0: unsupported keys: colour".to_owned())
-    );
-  }
-}
+#[path = "query_tests.rs"]
+mod tests;

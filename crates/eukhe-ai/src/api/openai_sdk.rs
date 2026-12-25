@@ -149,11 +149,12 @@ pub(crate) fn is_connection_error(error: &Thrown) -> Option<ConnectionFailure> {
   if object.status != Some(None) || object.headers != Some(None) {
     return None;
   }
-  match object.message.as_str() {
-    "Connection error." => Some(ConnectionFailure::Connect),
-    "Request timed out." => Some(ConnectionFailure::Timeout),
-    _ => None,
-  }
+  [
+    ("Connection error.", ConnectionFailure::Connect),
+    ("Request timed out.", ConnectionFailure::Timeout),
+  ]
+  .into_iter()
+  .find_map(|(message, failure)| (object.message == message).then_some(failure))
 }
 
 /// The SDK connection-error kinds.
@@ -187,32 +188,45 @@ impl HeaderBuilder {
 
   fn into_header_map(self) -> Result<HeaderMap, Thrown> {
     let mut map = HeaderMap::new();
-    for (name, value) in self.entries {
-      let header_name = HeaderName::from_bytes(name.as_bytes())
-        .map_err(|_| type_error(format!("Invalid header name: \"{name}\"")))?;
-      let header_value = HeaderValue::from_str(&value)
-        .map_err(|_| type_error(format!("Invalid header value for \"{name}\"")))?;
+    self.entries.into_iter().try_for_each(|(name, value)| {
+      let Ok(header_name) = HeaderName::from_bytes(name.as_bytes()) else {
+        return Err(::core::convert::Into::into(type_error(format!(
+          "Invalid header name: \"{name}\""
+        ))));
+      };
+      let Ok(header_value) = HeaderValue::from_str(&value) else {
+        return Err(::core::convert::Into::into(type_error(format!(
+          "Invalid header value for \"{name}\""
+        ))));
+      };
       map.append(header_name, header_value);
-    }
+      Ok::<(), Thrown>(())
+    })?;
     Ok(map)
   }
 }
 
 /// `X-Stainless-OS` of the supported platforms (`normalizePlatform`).
 fn stainless_os() -> String {
-  match std::env::consts::OS {
-    "macos" => "MacOS".to_owned(),
-    "linux" => "Linux".to_owned(),
-    other => format!("Other:{other}"),
+  let os = std::env::consts::OS;
+  if os == "macos" {
+    "MacOS".to_owned()
+  } else if os == "linux" {
+    "Linux".to_owned()
+  } else {
+    format!("Other:{os}")
   }
 }
 
 /// `X-Stainless-Arch` of the supported platforms (`normalizeArch`).
 fn stainless_arch() -> String {
-  match std::env::consts::ARCH {
-    "x86_64" => "x64".to_owned(),
-    "aarch64" => "arm64".to_owned(),
-    other => format!("other:{other}"),
+  let arch = std::env::consts::ARCH;
+  if arch == "x86_64" {
+    "x64".to_owned()
+  } else if arch == "aarch64" {
+    "arm64".to_owned()
+  } else {
+    format!("other:{arch}")
   }
 }
 
@@ -234,35 +248,42 @@ impl ChatEndpoint {
   ) -> OpenAiClient {
     let mut headers = ProviderHeaders::new();
     headers.insert("User-Agent".into(), Some(get_pi_user_agent().to_owned()));
-    for (name, value) in model.headers.iter().flatten() {
-      headers.insert(name.clone(), Some(value.clone()));
-    }
+    headers.extend(
+      model
+        .headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), Some(value.clone()))),
+    );
     if model.provider.as_str() == "github-copilot" {
       let has_images = has_copilot_vision_input(context.messages());
-      for (name, value) in build_copilot_dynamic_headers(context.messages(), has_images) {
-        headers.insert(name, Some(value));
-      }
+      headers.extend(
+        build_copilot_dynamic_headers(context.messages(), has_images)
+          .into_iter()
+          .map(|(name, value)| (name, Some(value))),
+      );
     }
     if let Some((id, format)) = session.filter(|(id, _)| !id.is_empty()) {
-      match format {
-        SessionAffinityFormat::OpenRouter => {
-          headers.insert("x-session-id".into(), Some(id.to_owned()));
+      if format == SessionAffinityFormat::OpenRouter {
+        headers.insert("x-session-id".into(), Some(id.to_owned()));
+      } else {
+        if format == SessionAffinityFormat::OpenAI {
+          headers.insert("session_id".into(), Some(id.to_owned()));
         }
-        SessionAffinityFormat::OpenAI | SessionAffinityFormat::OpenAINoSession => {
-          if format == SessionAffinityFormat::OpenAI {
-            headers.insert("session_id".into(), Some(id.to_owned()));
-          }
-          headers.insert("x-client-request-id".into(), Some(id.to_owned()));
-          if self == Self::Completions {
-            headers.insert("x-session-affinity".into(), Some(id.to_owned()));
-          }
+        headers.insert("x-client-request-id".into(), Some(id.to_owned()));
+        if self == Self::Completions {
+          headers.insert("x-session-affinity".into(), Some(id.to_owned()));
         }
       }
     }
     // Merge options headers last so they can override defaults.
-    for (name, value) in request.headers.iter().flatten() {
-      headers.insert(name.clone(), value.clone());
-    }
+    headers.extend(
+      request
+        .headers
+        .iter()
+        .flatten()
+        .map(|(name, value)| (name.clone(), value.clone())),
+    );
     OpenAiClient::new(OpenAiClientConfig {
       kind: OpenAiClientKind::OpenAI,
       api_key,
@@ -432,21 +453,21 @@ impl OpenAiClient {
   ) -> Result<OpenAiStreamResponse, Thrown> {
     let response = self.post(path, body, options, std::future::ready).await?;
     let signal = options.signal.clone();
-    let response = match response {
-      Ok(response) => response,
-      Err(_) if signal.as_ref().is_some_and(AbortSignal::aborted) => {
-        return Err(user_abort_error());
-      }
-      Err(_) => return Err(connection_error()),
+    let Ok(response) = response else {
+      return Err(if signal.as_ref().is_some_and(AbortSignal::aborted) {
+        user_abort_error()
+      } else {
+        connection_error()
+      });
     };
 
     let status = response.status().as_u16();
     let response_headers = response.headers().clone();
     if !response.status().is_success() {
-      let text = match response.text().await {
-        Ok(text) => text,
-        Err(error) => error.to_string(),
-      };
+      let text = response
+        .text()
+        .await
+        .unwrap_or_else(|error| error.to_string());
       return Err(status_error(status, &text, response_headers).thrown());
     }
     Ok(OpenAiStreamResponse {
@@ -476,7 +497,9 @@ impl OpenAiClient {
   ) -> Result<OpenAiJsonResponse, Thrown> {
     let (status, headers, text) = self
       .post(path, body, options, |sent| async move {
-        let response = sent.map_err(|_| connection_error())?;
+        let Ok(response) = sent else {
+          return Err(::core::convert::Into::into(connection_error()));
+        };
         let status = response.status().as_u16();
         let response_headers = response.headers().clone();
         let text = match response.text().await {
@@ -562,9 +585,10 @@ pub(crate) fn stream_failure_of(
       .and_then(|status| u16::try_from(status).ok());
     status.map(|status| (object, status))
   }) {
-    let body = match &object.error {
-      Some(SdkValue::Json(value)) => json_stringify(&json!({ "error": value })),
-      Some(SdkValue::Stream | SdkValue::Instance) | None => object.message.clone(),
+    let body = if let Some(SdkValue::Json(value)) = &object.error {
+      json_stringify(&json!({ "error": value }))
+    } else {
+      object.message.clone()
     };
     let headers: HashMap<String, String> =
       object.headers.clone().flatten().map_or_default(|headers| {

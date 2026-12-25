@@ -214,47 +214,9 @@ pub(crate) fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn command_wire_bare_and_envelope() {
-    rt::<DaemonCommandWire>(r#"{"type":"list","id":"c1","cwd":"/w","future":1}"#);
-    rt::<DaemonCommandWire>(
-      r#"{"type":"command","id":"e1","protocol":{"name":"eukhe.daemon","version":7},"clientId":"cl","command":{"type":"prompt","activeSessionId":"s1","message":"hi","queueIfBusy":true,"extra":"kept"}}"#,
-    );
-  }
-
-  #[test]
-  fn resume_cursor_and_replay_roundtrip() {
-    rt::<DaemonResumeCursor>(r#"{"generation":"g","sequence":3,"activeSessionId":"s"}"#);
-    rt::<DaemonResumeCursor>(r#"{"activeSessionId":"s","eventSequence":3}"#);
-    rt::<DaemonReplayInfo>(
-      r#"{"status":"unavailable","fromSequence":1,"toSequence":5,"fromCursor":{"generation":"g","sequence":1},"toCursor":{"generation":"g","sequence":5},"reason":"event_replay_not_available"}"#,
-    );
-  }
-}
+#[path = "daemon_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod capability_tests {
-  use super::DaemonServerCapability;
-
-  #[test]
-  fn server_capability_round_trips_known_and_unknown_words() {
-    let known = DaemonServerCapability::parse("idle_shutdown");
-    assert_eq!(known, DaemonServerCapability::IdleShutdown);
-    assert_eq!(
-      serde_json::to_string(&known).expect("serialize"),
-      "\"idle_shutdown\""
-    );
-    let unknown = DaemonServerCapability::parse("next_capability");
-    assert_eq!(
-      unknown,
-      DaemonServerCapability::Other("next_capability".to_owned())
-    );
-    assert_eq!(
-      serde_json::to_string(&unknown).expect("serialize"),
-      "\"next_capability\""
-    );
-  }
-}
+#[path = "daemon_capability_tests_tests.rs"]
+mod capability_tests;

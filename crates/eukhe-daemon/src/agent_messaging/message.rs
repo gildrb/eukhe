@@ -278,9 +278,11 @@ impl LinkAgentMessageController {
       command["audience"] = json!(audience);
     }
     if input.audience == AgentMessageAudience::Peer {
-      let token = self.worker_token.as_deref().ok_or_else(|| {
-        anyhow::anyhow!("Peer messaging requires an authenticated worker session")
-      })?;
+      let Some(token) = self.worker_token.as_deref() else {
+        return Err(::core::convert::Into::into({
+          anyhow::anyhow!("Peer messaging requires an authenticated worker session")
+        }));
+      };
       command["workerToken"] = json!(token);
     }
     let data = self
@@ -336,9 +338,10 @@ fn receipt_from_wire(data: &Value, input: AgentMessageSendInput) -> Option<Agent
   } else {
     AgentMessageDeliveryStatus::Queued
   };
-  let delivery_mode = match data.get("deliveryMode").and_then(Value::as_str) {
-    Some("follow_up") => "follow_up",
-    _ => "steer",
+  let delivery_mode = if let Some("follow_up") = data.get("deliveryMode").and_then(Value::as_str) {
+    "follow_up"
+  } else {
+    "steer"
   };
   Some(AgentMessageReceipt {
     id,

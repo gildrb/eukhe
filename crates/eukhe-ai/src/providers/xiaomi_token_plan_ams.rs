@@ -1,5 +1,5 @@
+use super::chat_baseline;
 use super::xiaomi_token_plan_ams_models::XIAOMI_TOKEN_PLAN_AMS_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -18,9 +18,7 @@ pub fn xiaomi_token_plan_ams_provider() -> Provider {
       )),
       oauth: None,
     },
-    models: builtin_baseline("xiaomi-token-plan-ams", || {
-      chat_models(&XIAOMI_TOKEN_PLAN_AMS_MODELS)
-    }),
+    models: chat_baseline("xiaomi-token-plan-ams", &XIAOMI_TOKEN_PLAN_AMS_MODELS),
     api: Some(ProviderApi::Single(openai_completions_api())),
     ..CreateProviderOptions::default()
   })

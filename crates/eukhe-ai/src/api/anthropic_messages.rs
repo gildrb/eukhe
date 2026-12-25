@@ -143,26 +143,27 @@ pub struct InvalidAnthropicOptions(String);
 
 fn parse_tool_choice(value: &JsonValue) -> Result<AnthropicToolChoice, InvalidAnthropicOptions> {
   match value {
-        JsonValue::String(choice) => match choice.as_str() {
-            "auto" => Ok(AnthropicToolChoice::Auto),
-            "any" => Ok(AnthropicToolChoice::Any),
-            "none" => Ok(AnthropicToolChoice::None),
-            other => Err(InvalidAnthropicOptions(format!(
-                "unknown toolChoice \"{other}\""
-            ))),
-        },
-        other => match (
-            other.get("type").and_then(JsonValue::as_str),
-            other.get("name").and_then(JsonValue::as_str),
-        ) {
-            (Some("tool"), Some(name)) => Ok(AnthropicToolChoice::Tool {
-                name: name.to_owned(),
-            }),
-            _ => Err(InvalidAnthropicOptions(format!(
-                "toolChoice must be \"auto\", \"any\", \"none\", or {{ type: \"tool\", name }}, got {other}"
-            ))),
-        },
+    JsonValue::String(choice) if choice == "auto" => Ok(AnthropicToolChoice::Auto),
+    JsonValue::String(choice) if choice == "any" => Ok(AnthropicToolChoice::Any),
+    JsonValue::String(choice) if choice == "none" => Ok(AnthropicToolChoice::None),
+    JsonValue::String(choice) => Err(InvalidAnthropicOptions(format!(
+      "unknown toolChoice \"{choice}\""
+    ))),
+    other => {
+      if let (Some("tool"), Some(name)) = (
+        other.get("type").and_then(JsonValue::as_str),
+        other.get("name").and_then(JsonValue::as_str),
+      ) {
+        Ok(AnthropicToolChoice::Tool {
+          name: name.to_owned(),
+        })
+      } else {
+        Err(InvalidAnthropicOptions(format!(
+            "toolChoice must be \"auto\", \"any\", \"none\", or {{ type: \"tool\", name }}, got {other}"
+        )))
+      }
     }
+  }
 }
 
 impl AnthropicOptions {
@@ -197,9 +198,10 @@ impl AnthropicOptions {
 
 /// The model's Anthropic compat block, when it has one.
 pub(crate) fn model_compat(model: &Model) -> Option<&AnthropicMessagesCompat> {
-  match &model.compat {
-    Some(ModelCompat::AnthropicMessages(compat)) => Some(compat),
-    _ => None,
+  if let Some(ModelCompat::AnthropicMessages(compat)) = &model.compat {
+    Some(compat)
+  } else {
+    None
   }
 }
 
@@ -412,10 +414,12 @@ fn create_client(model: &Model, inputs: &ClientInputs<'_>) -> (SdkClient, bool) 
     .filter(|id| !id.is_empty())
     .filter(|_| compat.send_session_affinity_headers)
   {
-    let header = match compat.session_affinity_format {
-      Some(AnthropicSessionAffinityFormat::OpenRouter) => "x-session-id",
-      None => "x-session-affinity",
-    };
+    let header =
+      if let Some(AnthropicSessionAffinityFormat::OpenRouter) = compat.session_affinity_format {
+        "x-session-id"
+      } else {
+        "x-session-affinity"
+      };
     session_affinity.insert(header.into(), Some(session_id.to_owned()));
   }
   let default_headers = merge_client_headers(&[
@@ -497,17 +501,19 @@ fn stream_sharing(
   options: ProviderStreamOptions,
   client_version: &ClientVersion,
 ) -> AssistantMessageEventStream {
-  match AnthropicOptions::from_provider_options(options) {
-    Ok(options) => stream_anthropic(
-      model,
-      context,
-      AnthropicOptions {
-        client_version: client_version.clone(),
-        ..options
-      },
-    ),
-    Err(error) => error_stream(model, error.to_string()),
-  }
+  AnthropicOptions::from_provider_options(options).map_or_else(
+    |error| error_stream(model, error.to_string()),
+    |options| {
+      stream_anthropic(
+        model,
+        context,
+        AnthropicOptions {
+          client_version: client_version.clone(),
+          ..options
+        },
+      )
+    },
+  )
 }
 
 /// TS `stream` with typed [`AnthropicOptions`]. Must be called inside a
@@ -694,9 +700,10 @@ async fn request_params(
       .map_err(StreamFailure::plain)?;
     if let Some(next) = next {
       // TS `{ ...nextParams, stream: true }`.
-      params = match next {
-        JsonValue::Object(object) => object,
-        _ => JsonObject::new(),
+      params = if let JsonValue::Object(object) = next {
+        object
+      } else {
+        JsonObject::new()
       };
       params.insert("stream".into(), true.into());
     }

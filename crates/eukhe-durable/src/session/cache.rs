@@ -11,10 +11,8 @@ const DEFAULT_DOCUMENT_RETENTION_MS: f64 = 600_000.0;
 /// (`f64::INFINITY` keeps documents); otherwise the default.
 #[must_use]
 pub fn document_retention(ms: Option<f64>) -> f64 {
-  match ms {
-    Some(ms) if ms >= 0.0 => ms,
-    _ => DEFAULT_DOCUMENT_RETENTION_MS,
-  }
+  ms.filter(|ms| *ms >= 0.0)
+    .unwrap_or(DEFAULT_DOCUMENT_RETENTION_MS)
 }
 
 /// Internal, for tests: how many documents the cache holds, how many are

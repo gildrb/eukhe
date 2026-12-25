@@ -55,12 +55,22 @@ fn print_package_command_help(command: PackageCommand, usage: std::fmt::Argument
 /// Run a package command, mirroring `handlePackageCommand`: validation and
 /// help here, the package manager subsystem below.
 pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
-  let (command, command_name, operands) = match args.first().map(String::as_str) {
-    Some("install") => (PackageCommand::Install, "install", " <source> [--local]"),
-    Some("remove" | "uninstall") => (PackageCommand::Remove, "remove", " <source> [--local]"),
-    Some("update") => (PackageCommand::Update, "update", " [source]"),
-    Some("list") => (PackageCommand::List, "list", ""),
-    _ => return HANDLED_OK,
+  const PACKAGE_COMMANDS: [(&str, PackageCommand, &str); 4] = [
+    ("install", PackageCommand::Install, " <source> [--local]"),
+    ("remove", PackageCommand::Remove, " <source> [--local]"),
+    ("update", PackageCommand::Update, " [source]"),
+    ("list", PackageCommand::List, ""),
+  ];
+  let Some((command, command_name, operands)) = args.first().and_then(|arg| {
+    let name = arg.as_str();
+    PACKAGE_COMMANDS
+      .iter()
+      .find_map(|&(known, command, usage)| {
+        let matched = known == name || (known == "remove" && name == "uninstall");
+        matched.then_some((command, known, usage))
+      })
+  }) else {
+    return HANDLED_OK;
   };
   let usage = format_args!("{APP_NAME} package {command_name}{operands}");
   let accepts_local = matches!(command, PackageCommand::Install | PackageCommand::Remove);
@@ -106,15 +116,15 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
       &format!("Missing {command_name} source."),
       Some(&format!("Usage: {usage}")),
     ),
-    (PackageCommand::Install, Some(source)) => {
-      match package_manager().install_and_persist(source, scope) {
-        Ok(()) => {
+    (PackageCommand::Install, Some(source)) => package_manager()
+      .install_and_persist(source, scope)
+      .map_or_else(
+        |error| fail(&error.to_string(), None),
+        |()| {
           println!("Installed {source}");
           HANDLED_OK
-        }
-        Err(error) => fail(&error.to_string(), None),
-      }
-    }
+        },
+      ),
     (PackageCommand::Remove, Some(source)) => {
       match package_manager().remove_and_persist(source, scope) {
         Ok(true) => {
@@ -137,13 +147,13 @@ pub fn handle_package_command(args: &[String]) -> PackageCommandOutcome {
       print_package_list(&package_manager().list_configured_packages());
       HANDLED_OK
     }
-    (PackageCommand::Update, source) => match package_manager().update(source) {
-      Ok(()) => {
+    (PackageCommand::Update, source) => package_manager().update(source).map_or_else(
+      |error| fail(&error.to_string(), None),
+      |()| {
         println!("Updated {}", source.unwrap_or("packages"));
         HANDLED_OK
-      }
-      Err(error) => fail(&error.to_string(), None),
-    },
+      },
+    ),
   }
 }
 
@@ -194,13 +204,14 @@ fn print_package_list(packages: &[eukhe_core::packages::ConfiguredPackage]) {
 
 fn configured_package_line(package: &eukhe_core::packages::ConfiguredPackage) -> String {
   let suffix = if package.filtered { " (filtered)" } else { "" };
-  match &package.installed_path {
-    Some(installed_path) => format!(
+  if let Some(installed_path) = &package.installed_path {
+    format!(
       "  {}{suffix}\n    {}",
       package.source,
       installed_path.display()
-    ),
-    None => format!("  {}{suffix}", package.source),
+    )
+  } else {
+    format!("  {}{suffix}", package.source)
   }
 }
 

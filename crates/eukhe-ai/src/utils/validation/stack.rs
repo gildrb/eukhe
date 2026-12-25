@@ -3,7 +3,7 @@ use super::keywords::{self, Reference};
 use super::resolve::{self, Resolved, RetrievedResource, StackFrame, DEFAULT_BASE};
 
 /// Direct references merge a fresh context on success. Anchors use the current one.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum RefScope {
   Fresh,
   Scoped,
@@ -125,13 +125,14 @@ impl<'s> Stack<'s> {
       self.resolved_resources.push((target, resource));
     }
     if let Some(retrieved) = result.retrieved_resource {
-      match self
+      if let Some(existing) = self
         .retrieved_resources
         .iter_mut()
         .find(|existing| std::ptr::eq(existing.target, retrieved.target))
       {
-        Some(existing) => *existing = retrieved,
-        None => self.retrieved_resources.push(retrieved),
+        *existing = retrieved;
+      } else {
+        self.retrieved_resources.push(retrieved);
       }
     }
     result.schema
@@ -158,13 +159,14 @@ impl<'s> Stack<'s> {
 
   /// Only IDs pushed inside the current retrieval contribute to its lexical base.
   fn lexical_scope(&self) -> (&str, &'s JsValue, &[&'s JsValue]) {
-    match self.retrieved_frames.last() {
-      Some(frame) => (
+    if let Some(frame) = self.retrieved_frames.last() {
+      (
         &frame.base,
         frame.schema,
         self.ids.get(frame.id_depth..).unwrap_or_default(),
-      ),
-      None => (DEFAULT_BASE, self.schema, &self.ids),
+      )
+    } else {
+      (DEFAULT_BASE, self.schema, &self.ids)
     }
   }
 
@@ -239,17 +241,10 @@ impl StackFrame<'_, '_> {
 
 /// `/^[A-Za-z][A-Za-z0-9+.-]*:/.test(id)`.
 fn has_scheme(id: &str) -> bool {
-  let mut chars = id.chars();
-  if !chars.next().is_some_and(|c| c.is_ascii_alphabetic()) {
+  let Some((scheme, _)) = id.split_once(':') else {
     return false;
-  }
-  for c in chars {
-    if c == ':' {
-      return true;
-    }
-    if !(c.is_ascii_alphanumeric() || matches!(c, '+' | '.' | '-')) {
-      return false;
-    }
-  }
-  false
+  };
+  let mut bytes = scheme.bytes();
+  bytes.next().is_some_and(|c| c.is_ascii_alphabetic())
+    && bytes.all(|c| c.is_ascii_alphanumeric() || matches!(c, b'+' | b'.' | b'-'))
 }

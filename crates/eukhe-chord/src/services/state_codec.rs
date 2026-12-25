@@ -166,12 +166,13 @@ impl<C> StateCodecRegistry<C> {
     instance: Option<&ServiceInstanceAddress>,
     member: &str,
   ) -> Result<&mut C, ChordError> {
-    match self.entries.get_mut(&state_key(instance, member)) {
-      Some(codec) => Ok(codec),
-      None => Err(ChordError::error(format!(
+    if let Some(codec) = self.entries.get_mut(&state_key(instance, member)) {
+      Ok(codec)
+    } else {
+      Err(ChordError::error(format!(
         "Unknown service state {}",
         describe_state(instance, member)
-      ))),
+      )))
     }
   }
 
@@ -279,8 +280,9 @@ fn state_key(instance: Option<&ServiceInstanceAddress>, member: &str) -> StateKe
 }
 
 fn describe_state(instance: Option<&ServiceInstanceAddress>, member: &str) -> String {
-  match instance {
-    None => member.to_owned(),
-    Some(instance) => format!("{}@{}.{member}", instance.key, instance.generation),
+  if let Some(instance) = instance {
+    format!("{}@{}.{member}", instance.key, instance.generation)
+  } else {
+    member.to_owned()
   }
 }

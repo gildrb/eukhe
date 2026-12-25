@@ -60,7 +60,7 @@ fn output(body: JsonValue) -> Result<JsonObject, Thrown> {
   }
   let state = result.get("state");
   if state.and_then(JsonValue::as_str) != Some("Completed") {
-    let detail = state.map_or_else(|| "undefined".to_owned(), js_to_string);
+    let detail = crate::api::undefined_or(state, js_to_string);
     return Err(error(format!(
       "{LABEL} run did not complete (state: {detail})"
     )));

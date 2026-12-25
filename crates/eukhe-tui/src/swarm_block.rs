@@ -404,9 +404,10 @@ pub(crate) fn mention_items(members: &[FamilyMember<'_>], root_name: &str) -> Ve
         name.clone()
       };
       let status = status_label(member.entry);
-      let description = match summary_admission(&member.entry["summary"]) {
-        Some(admission) => format!("agent, {status}, {}", admission_word(admission)),
-        None => format!("agent, {status}"),
+      let description = if let Some(admission) = summary_admission(&member.entry["summary"]) {
+        format!("agent, {status}, {}", admission_word(admission))
+      } else {
+        format!("agent, {status}")
       };
       CompletionItem {
         value: format!("@{handle}"),
@@ -502,9 +503,12 @@ fn roster_rows(lines: &[RosterLine], theme: &Theme, width: usize) -> Vec<Line> {
       muted,
     ),
   ]];
-  let status_text = |line: &RosterLine| match line.admission {
-    Some(admission) => format!("{} ({})", line.status, admission_word(admission)),
-    None => line.status.clone(),
+  let status_text = |line: &RosterLine| {
+    if let Some(admission) = line.admission {
+      format!("{} ({})", line.status, admission_word(admission))
+    } else {
+      line.status.clone()
+    }
   };
   let name_width = lines
     .iter()

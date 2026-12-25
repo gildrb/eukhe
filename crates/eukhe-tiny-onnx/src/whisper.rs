@@ -97,14 +97,11 @@ impl Engine for LazyModel<Whisper> {
       None
     } else {
       let token = format!("<|{}|>", request.language);
-      let id = model
-        .tokens
-        .lang_to_id
-        .get(&token)
-        .copied()
-        .ok_or_else(|| WorkerFailure::Inference {
+      let Some(id) = model.tokens.lang_to_id.get(&token).copied() else {
+        return Err(::core::convert::Into::into(WorkerFailure::Inference {
           message: format!("Whisper does not know the language `{}`", request.language),
-        })?;
+        }));
+      };
       Some((request.language.clone(), id))
     };
     let audio = resampled_samples(&request.audio, mel::SAMPLE_RATE);
@@ -169,12 +166,11 @@ impl Whisper {
   /// The greedy transcript of one encoded window, special tokens
   /// skipped, trimmed.
   fn decode(&mut self, hidden: &DynValue, language: i64) -> Result<String, WorkerFailure> {
-    let transcribe = self
-      .tokens
-      .task_to_id
-      .get("transcribe")
-      .copied()
-      .ok_or_else(|| inference("generation_config.json has no `transcribe` task"))?;
+    let Some(transcribe) = self.tokens.task_to_id.get("transcribe").copied() else {
+      return Err(::core::convert::Into::into(inference(
+        "generation_config.json has no `transcribe` task",
+      )));
+    };
     let mut ids = vec![
       self.tokens.decoder_start_token_id,
       language,
@@ -200,12 +196,16 @@ impl Whisper {
       for logit in logits.iter_mut().skip(timestamps) {
         *logit = f32::NEG_INFINITY;
       }
-      let next = logits
+      let Some(next) = logits
         .iter()
         .enumerate()
         .max_by(|left, right| left.1.total_cmp(right.1))
         .map(|(id, _)| id)
-        .ok_or_else(|| inference("the decoder returned no logits"))?;
+      else {
+        return Err(::core::convert::Into::into(inference(
+          "the decoder returned no logits",
+        )));
+      };
       let next = i64::try_from(next).map_err(inference)?;
       if next == self.tokens.eos_token_id {
         break;
@@ -231,9 +231,11 @@ impl Whisper {
           "encoder_hidden_states" => hidden,
       ])
       .map_err(inference)?;
-    let logits = outputs
-      .get("logits")
-      .ok_or_else(|| inference("the decoder has no `logits` output"))?;
+    let Some(logits) = outputs.get("logits") else {
+      return Err(::core::convert::Into::into(inference(
+        "the decoder has no `logits` output",
+      )));
+    };
     let (_, logits) = logits.try_extract_tensor::<f32>().map_err(inference)?;
     let vocabulary = logits.len() / ids.len();
     Ok(logits[logits.len() - vocabulary..].to_vec())

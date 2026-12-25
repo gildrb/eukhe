@@ -628,7 +628,11 @@ async fn execute_accept(
   outcome: &mut SessionCommandOutcome,
   cx: &Context,
 ) -> Result<(), SessionCommandError> {
-  let asked = parse_accept_command(&command.args).ok_or(SessionCommandError::AcceptUsage)?;
+  let Some(asked) = parse_accept_command(&command.args) else {
+    return Err(::core::convert::Into::into(
+      SessionCommandError::AcceptUsage,
+    ));
+  };
   let harness = session.harness();
   let id = conversation.id();
   let cwd = &session.deps().cwd;

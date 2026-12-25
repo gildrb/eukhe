@@ -291,15 +291,16 @@ impl Select {
         (reply, None)
       }
       MouseEventKind::Up(MouseButton::Left) => {
-        let rows: Vec<Row> = match self
+        let rows: Vec<Row> = if let Some((first, last)) = self
           .range
           .and_then(|(start, end)| Some((self.id(start.row)?, self.id(end.row)?)))
         {
-          Some((first, last)) => Self::rows(blocks, first, last)
+          Self::rows(blocks, first, last)
             .iter()
             .map(Row::of)
-            .collect(),
-          None => Vec::new(),
+            .collect()
+        } else {
+          Vec::new()
         };
         self.press = None;
         self.hold = None;

@@ -152,8 +152,8 @@ impl PanelAuthInteraction {
         PastePromptTone::Muted,
         PasteStyle::Visible,
       );
-      let input = match &prompt_signal {
-        Some(signal) => tokio::select! {
+      let input = if let Some(signal) = &prompt_signal {
+        tokio::select! {
             reason = signal.cancelled() => {
                 // The callback ended the race (its code goes to
                 // the exchange) unless the whole login aborted.
@@ -163,8 +163,9 @@ impl PanelAuthInteraction {
                 return Err(reason);
             }
             input = paste => input,
-        },
-        None => paste.await,
+        }
+      } else {
+        paste.await
       };
       let Some(input) = input else {
         return Err(self.cancel());

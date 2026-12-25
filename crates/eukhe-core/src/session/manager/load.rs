@@ -8,8 +8,9 @@ pub fn load_entries_from_file(file_path: &Path) -> Vec<FileEntry> {
     return Vec::new();
   };
   let entries = parse_session_entries(&content);
-  match entries.first() {
-    Some(FileEntry::Header { .. }) => entries,
-    _ => Vec::new(),
+  if let Some(FileEntry::Header { .. }) = entries.first() {
+    entries
+  } else {
+    Vec::new()
   }
 }

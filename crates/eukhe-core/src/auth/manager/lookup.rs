@@ -208,16 +208,17 @@ fn refreshed_entry(
     return credential;
   };
   let accounts = data.accounts(provider);
-  match accounts.first().map(|first| first.identity.clone()) {
-    Some(identity) => crate::auth::accounts::entry_of(&crate::auth::accounts::with_credential(
+  if let Some(identity) = accounts.first().map(|first| first.identity.clone()) {
+    crate::auth::accounts::entry_of(&crate::auth::accounts::with_credential(
       accounts,
       &identity,
       object.clone(),
-    )),
-    None => crate::auth::accounts::entry_of(&[crate::auth::accounts::Account::new(
+    ))
+  } else {
+    crate::auth::accounts::entry_of(&[crate::auth::accounts::Account::new(
       provider,
       object.clone(),
-    )]),
+    )])
   }
 }
 

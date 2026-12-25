@@ -59,9 +59,10 @@ pub(super) async fn request_mistral_stream(
   if let Some(signal) = &signal {
     signal.throw_if_aborted().map_err(MistralFailure::Thrown)?;
   }
-  let exchange = match &options.stream.request.fetch {
-    Some(fetch) => fetch(request),
-    None => default_fetch(request),
+  let exchange = if let Some(fetch) = &options.stream.request.fetch {
+    fetch(request)
+  } else {
+    default_fetch(request)
   };
   let response = exchange_until(
     exchange,
@@ -136,11 +137,13 @@ fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), Mi
   // `Headers.set` normalizes the value by stripping leading and trailing
   // HTTP whitespace.
   let trimmed = value.trim_matches([' ', '\t', '\n', '\r']);
-  let value = HeaderValue::from_str(trimmed).map_err(|_| {
-    MistralFailure::Thrown(type_error(format!(
-      "Headers.set: \"{trimmed}\" is an invalid header value."
-    )))
-  })?;
+  let Ok(value) = HeaderValue::from_str(trimmed) else {
+    return Err(::core::convert::Into::into({
+      MistralFailure::Thrown(type_error(format!(
+        "Headers.set: \"{trimmed}\" is an invalid header value."
+      )))
+    }));
+  };
   headers.insert(header, value);
   Ok(())
 }
@@ -182,11 +185,10 @@ fn apply_header_overrides(
   overrides: Option<&ProviderHeaders>,
 ) -> Result<(), MistralFailure> {
   for (name, value) in overrides.into_iter().flatten() {
-    match value {
-      None => {
-        headers.remove(header_name(name)?);
-      }
-      Some(value) => set_header(headers, name, value)?,
+    if let Some(value) = value {
+      set_header(headers, name, value)?;
+    } else {
+      headers.remove(header_name(name)?);
     }
   }
   Ok(())
@@ -257,44 +259,5 @@ async fn read_chunk(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::chat_completions_url;
-  use crate::utils::utf8_stream::Utf8StreamDecoder;
-
-  #[test]
-  fn decoder_joins_split_sequences() {
-    let bytes = "héllo 🌍".as_bytes();
-    let mut decoder = Utf8StreamDecoder::default();
-    let mut out = String::new();
-    for byte in bytes {
-      decoder.decode_into(std::slice::from_ref(byte), &mut out);
-    }
-    decoder.finish_into(&mut out);
-    assert_eq!(out, "héllo 🌍");
-  }
-
-  #[test]
-  fn decoder_replaces_invalid_bytes() {
-    let mut decoder = Utf8StreamDecoder::default();
-    let mut out = String::new();
-    decoder.decode_into(&[b'a', 0xFF, b'b', 0xE2, 0x82], &mut out);
-    decoder.finish_into(&mut out);
-    assert_eq!(out, "a\u{FFFD}b\u{FFFD}");
-  }
-
-  #[test]
-  fn url_keeps_base_path() {
-    assert_eq!(
-      chat_completions_url("https://api.mistral.ai")
-        .ok()
-        .map(String::from),
-      Some("https://api.mistral.ai/v1/chat/completions".to_owned())
-    );
-    assert_eq!(
-      chat_completions_url("http://host/proxy//")
-        .ok()
-        .map(String::from),
-      Some("http://host/proxy/v1/chat/completions".to_owned())
-    );
-  }
-}
+#[path = "transport_tests.rs"]
+mod tests;

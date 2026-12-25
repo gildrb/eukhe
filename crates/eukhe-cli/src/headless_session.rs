@@ -476,12 +476,13 @@ pub(crate) async fn stored_cwd(
   explicit_cwd_override: Option<&Path>,
   cx: &Context,
 ) -> SessionCwd {
-  let session_cwd = match explicit_cwd_override {
-    Some(cwd) => cwd.to_path_buf(),
-    None => read_session_cwd(location, cx)
+  let session_cwd = if let Some(cwd) = explicit_cwd_override {
+    cwd.to_path_buf()
+  } else {
+    read_session_cwd(location, cx)
       .await
       .filter(|cwd| !cwd.is_empty())
-      .map_or_else(|| fallback_cwd.to_path_buf(), PathBuf::from),
+      .map_or_else(|| fallback_cwd.to_path_buf(), PathBuf::from)
   };
   if session_cwd.exists() {
     return SessionCwd {
@@ -850,18 +851,18 @@ pub(crate) async fn session_open_guard(
           .and_then(serde_json::Value::as_str)
           .unwrap_or_default();
         return Err(
-          match eukhe_tui::session_open_error::holder_from_roster(
-            std::slice::from_ref(row),
-            &target,
-          ) {
-            Some(holder) => HeadlessSessionError::HeldByDaemonSession {
+          if let Some(holder) =
+            eukhe_tui::session_open_error::holder_from_roster(std::slice::from_ref(row), &target)
+          {
+            HeadlessSessionError::HeldByDaemonSession {
               holder,
               session_path: target,
-            },
-            None => HeadlessSessionError::ListedActive {
+            }
+          } else {
+            HeadlessSessionError::ListedActive {
               active_session_id: active_session_id.to_owned(),
               session_path: target,
-            },
+            }
           },
         );
       }
@@ -869,13 +870,13 @@ pub(crate) async fn session_open_guard(
   }
   let agent_dir = crate::config::get_agent_dir();
   eukhe_daemon::lease::acquire_runtime_session_lease(session_path, &agent_dir).map_err(|error| {
-    match error.downcast::<SessionAlreadyActiveError>() {
-      Ok(source) => HeadlessSessionError::Held {
+    error.downcast::<SessionAlreadyActiveError>().map_or_else(
+      HeadlessSessionError::LeaseCheck,
+      |source| HeadlessSessionError::Held {
         source,
         session_path: session_path.to_path_buf(),
       },
-      Err(error) => HeadlessSessionError::LeaseCheck(error),
-    }
+    )
   })
 }
 

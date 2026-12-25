@@ -248,9 +248,10 @@ pub(crate) fn publish(
       let mut restaged: Option<(Vec<u8>, String)> = None;
       let mut rebases = 0;
       loop {
-        let (base, staged) = match &restaged {
-          Some((head, text)) => (head.as_slice(), text.as_bytes()),
-          None => (base, bytes),
+        let (base, staged) = if let Some((head, text)) = &restaged {
+          (head.as_slice(), text.as_bytes())
+        } else {
+          (base, bytes)
         };
         let staged_at = temps.stage(staged, |temp| {
           let (seen, head) = match std::fs::read(target) {
@@ -355,11 +356,16 @@ fn place_new(temp: &Path, target: &Path) -> std::io::Result<()> {
 
 /// A dangling symlink also occupies the destination.
 fn destination_exists(target: &Path) -> std::io::Result<bool> {
-  match std::fs::symlink_metadata(target) {
-    Ok(_) => Ok(true),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
-    Err(error) => Err(error),
-  }
+  std::fs::symlink_metadata(target).map_or_else(
+    |error| {
+      if error.kind() == std::io::ErrorKind::NotFound {
+        Ok(false)
+      } else {
+        Err(error)
+      }
+    },
+    |_| Ok(true),
+  )
 }
 
 /// Create `path` with `bytes` and sync it; the returned handle holds the
@@ -656,9 +662,10 @@ pub(crate) fn write_file(
     store.record(&canonical, &text, Some(&seen))
   });
   let confirmation = format!("Successfully wrote {} bytes to {display}", persisted.len());
-  let mut rendered = match &tag {
-    Some(tag) => format!("[{display}#{tag}]\n{confirmation}"),
-    None => confirmation,
+  let mut rendered = if let Some(tag) = &tag {
+    format!("[{display}#{tag}]\n{confirmation}")
+  } else {
+    confirmation
   };
   if !warnings.is_empty() {
     rendered = format!("{rendered}\n\nWarnings:\n{}", warnings.join("\n"));
@@ -713,9 +720,10 @@ enum Action<'a> {
 
 impl Allowed<'_> {
   fn destination(&self) -> Option<&AllowedPath<'_>> {
-    match &self.action {
-      Action::Move { destination, .. } => Some(destination),
-      Action::Update(_) | Action::Delete => None,
+    if let Action::Move { destination, .. } = &self.action {
+      Some(destination)
+    } else {
+      None
     }
   }
 }
@@ -799,9 +807,12 @@ impl LockedWriter<'_> {
     use crate::commit::{outcome, Outcome, Placed as Spot, Pub, Warn};
     let source = &plan.source.real;
     let display = plan.source.display;
-    let spot = |result: &Result<Placed, EditError>| match result {
-      Ok(placed) => placed.spot(),
-      Err(_) => Spot::No,
+    let spot = |result: &Result<Placed, EditError>| {
+      if let Ok(placed) = result {
+        placed.spot()
+      } else {
+        Spot::No
+      }
     };
     let mut remove_warning = None;
     let (facts, staged, result) = match &plan.action {
@@ -959,9 +970,10 @@ impl LockedWriter<'_> {
     };
     let mut changes = Vec::with_capacity(allowed.len());
     for plan in allowed {
-      let next = match plan.action {
-        Action::Update(content) => Some(content.as_bytes()),
-        Action::Delete | Action::Move { .. } => None,
+      let next = if let Action::Update(content) = plan.action {
+        Some(content.as_bytes())
+      } else {
+        None
       };
       changes.push(Change {
         real: &plan.source.real,
@@ -1039,14 +1051,13 @@ impl EditWriter for LockedWriter<'_> {
     if let Some((at, why)) = crate::commit::check(&mets) {
       let plan = &allowed[at];
       let display = plan.source.display;
-      return Err(match (why, plan.destination()) {
-        (crate::commit::Why::Taken, Some(destination)) => {
+      return Err(
+        if let (crate::commit::Why::Taken, Some(destination)) = (why, plan.destination()) {
           destination_taken(display, destination.display)
-        }
-        (crate::commit::Why::Changed, _) | (crate::commit::Why::Taken, None) => {
+        } else {
           changed_on_disk(display)
-        }
-      });
+        },
+      );
     }
     self.witness_all(&allowed)?;
     let mut published = Vec::with_capacity(requests.len());

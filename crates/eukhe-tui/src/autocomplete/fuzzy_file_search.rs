@@ -178,9 +178,10 @@ fn walk_directory(
 fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestions> {
   let (raw_query, _is_at_prefix, is_quoted_prefix) = parse_path_prefix(at_prefix);
   let scoped_query = resolve_scoped_query(base, &raw_query);
-  let (walk_base, query) = match &scoped_query {
-    Some(scoped) => (scoped.base_dir.clone(), scoped.query.clone()),
-    None => (base.to_path_buf(), raw_query),
+  let (walk_base, query) = if let Some(scoped) = &scoped_query {
+    (scoped.base_dir.clone(), scoped.query.clone())
+  } else {
+    (base.to_path_buf(), raw_query)
   };
   let pattern = build_fd_path_query(&query);
   let full_path_mode = to_display_path(&query).contains('/');
@@ -214,9 +215,10 @@ fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestio
     .into_iter()
     .map(|(_, entry)| {
       let path = entry.path.strip_suffix('/').unwrap_or(&entry.path);
-      let display_path = match &scoped_query {
-        Some(scoped) => scoped_path_for_display(&scoped.display_base, path),
-        None => path.to_string(),
+      let display_path = if let Some(scoped) = &scoped_query {
+        scoped_path_for_display(&scoped.display_base, path)
+      } else {
+        path.to_string()
       };
       let name = path.rsplit('/').next().unwrap_or_default();
       let completion_path = if entry.is_directory {

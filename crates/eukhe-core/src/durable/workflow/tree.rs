@@ -11,9 +11,8 @@ use super::batch::{Batch, LeafPlace, Limit, Room};
 /// A writing scope has at least one path and no blank paths. Script calls
 /// trim them; kernel callers retain the original spelling in the task line.
 pub(super) fn scope(value: &Value, spelling: impl Fn(&str) -> &str) -> Option<Vec<String>> {
-  value
-    .as_array()
-    .filter(|paths| !paths.is_empty())?
+  let paths = value.as_array().filter(|paths| !paths.is_empty())?;
+  paths
     .iter()
     .map(|path| {
       let path = path.as_str().filter(|path| !path.trim().is_empty())?;
@@ -44,19 +43,20 @@ pub(crate) struct FactsError(&'static str);
 ///
 /// A missing or mistyped field.
 pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
-  let write_scope = reply
-    .get("writeScope")
-    .and_then(Value::as_array)
-    .ok_or(FactsError("writeScope must be a list"))?
+  let Some(list) = reply.get("writeScope").and_then(Value::as_array) else {
+    return Err(FactsError("writeScope must be a list"));
+  };
+  let Some(write_scope) = list
     .iter()
     .map(|path| path.as_str().map(str::to_owned))
     .collect::<Option<Vec<_>>>()
-    .ok_or(FactsError("writeScope must hold paths"))?;
-  let path = reply
-    .get("path")
-    .and_then(Value::as_str)
-    .ok_or(FactsError("path must be a string"))?
-    .to_owned();
+  else {
+    return Err(FactsError("writeScope must hold paths"));
+  };
+  let Some(path) = reply.get("path").and_then(Value::as_str) else {
+    return Err(FactsError("path must be a string"));
+  };
+  let path = path.to_owned();
   let limit = crate::durable::rlm::optional(
     reply.get("free"),
     |free| {
@@ -104,7 +104,8 @@ fn budget_amount(key: &str, value: &Value) -> Option<u64> {
     }
     _ => return None,
   };
-  let amount = (value.as_f64()? * scale).round();
+  let value = value.as_f64()?;
+  let amount = (value * scale).round();
   (0.0..=BUDGET_AMOUNT_MAX as f64)
     .contains(&amount)
     .then_some(amount as u64)
@@ -181,21 +182,22 @@ fn patch(value: Option<&Value>) -> Patch {
 /// What the settled child of an `rlm.answer` state wrote: its scoped
 /// hand-back when it finished, its unapplied patch when it failed.
 pub(crate) fn written(state: &Value) -> Written {
-  match state
+  if let Some(handback) = state
     .get("scopedHandback")
     .filter(|handback| !handback.is_null())
   {
-    Some(handback) => Written {
+    Written {
       patch: patch(handback.get("patch")),
       conflicts: paths(handback.get("outside"))
         .chain(paths(handback.get("conflicts")))
         .map(str::to_owned)
         .collect(),
-    },
-    None => Written {
+    }
+  } else {
+    Written {
       patch: patch(state.get("patch")),
       conflicts: Vec::new(),
-    },
+    }
   }
 }
 
@@ -225,9 +227,10 @@ impl Written {
 
   /// The batch end of this agent: its patch over `units` units.
   pub(crate) fn patch_over(&self, units: usize) -> Patch {
-    match self.patch.len() {
-      0 => vec![None; units],
-      _ => self.patch.clone(),
+    if let 0 = self.patch.len() {
+      vec![None; units]
+    } else {
+      self.patch.clone()
     }
   }
 }

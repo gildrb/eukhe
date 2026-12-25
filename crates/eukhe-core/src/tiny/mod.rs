@@ -160,9 +160,13 @@ impl RoleUnavailable {
 }
 
 fn candidate_text(candidate: &Candidate) -> String {
-  match candidate {
-    Candidate::Local(id) => format!("{}{id}", eukhe_tiny::LOCAL_PREFIX),
-    Candidate::Remote(selector) => selector.clone(),
+  if let Candidate::Local(id) = candidate {
+    format!("{}{id}", eukhe_tiny::LOCAL_PREFIX)
+  } else {
+    let Candidate::Remote(selector) = candidate else {
+      unreachable!("a candidate is local or remote");
+    };
+    selector.clone()
   }
 }
 
@@ -177,18 +181,22 @@ impl fmt::Display for RoleUnavailable {
       );
     }
     let chain: Vec<String> = self.chain.iter().map(candidate_text).collect();
-    let local = self.chain.iter().find_map(|candidate| match candidate {
-      Candidate::Local(id) => Some(id.as_str()),
-      Candidate::Remote(_) => None,
+    let local = self.chain.iter().find_map(|candidate| {
+      if let Candidate::Local(id) = candidate {
+        Some(id.as_str())
+      } else {
+        None
+      }
     });
     write!(
       f,
       "no model of the {role} role is available (chain: {})",
       chain.join(", ")
     )?;
-    match local {
-      Some(id) => write!(f, "; install one with `eukhe tiny-models download {id}`"),
-      None => Ok(()),
+    if let Some(id) = local {
+      write!(f, "; install one with `eukhe tiny-models download {id}`")
+    } else {
+      Ok(())
     }
   }
 }
@@ -236,9 +244,11 @@ pub async fn run_text(
 ) -> Result<String, RoleRunError> {
   match candidate {
     Candidate::Local(id) => {
-      let model = candidate
-        .local_model()
-        .ok_or_else(|| RoleRunError::UnknownLocal(id.clone()))?;
+      let Some(model) = candidate.local_model() else {
+        return Err(::core::convert::Into::into(RoleRunError::UnknownLocal(
+          id.clone(),
+        )));
+      };
       Ok(backends.client.chat(model, request).await?.text)
     }
     Candidate::Remote(selector) => {

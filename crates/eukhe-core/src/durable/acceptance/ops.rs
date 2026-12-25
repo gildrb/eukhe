@@ -19,14 +19,36 @@ pub(crate) fn core_error(error: eukhe_bend::Error) -> SessionError {
   SessionError::other(error)
 }
 
+/// The strength label and the acceptance label that carry the same
+/// result, one pair per distinct outcome.
+const LABELS: &[(AcceptanceLabel, strength::Label)] = &[
+  (AcceptanceLabel::Verified, strength::Label::Verified),
+  (AcceptanceLabel::Failed, strength::Label::Failed),
+  (AcceptanceLabel::Unverified, strength::Label::Unverified),
+  (
+    AcceptanceLabel::ChecksPassedUnconfined,
+    strength::Label::Passed,
+  ),
+  (
+    AcceptanceLabel::ChecksPassedNotCertified,
+    strength::Label::Uncertified,
+  ),
+];
+
+/// The acceptance label as the compiled core's autonomous rule reads it.
+const CORE_LABELS: &[(AcceptanceLabel, Label)] = &[
+  (AcceptanceLabel::Verified, Label::Verified),
+  (AcceptanceLabel::Failed, Label::Failed),
+  (AcceptanceLabel::Unverified, Label::Unverified),
+  (AcceptanceLabel::ChecksPassedUnconfined, Label::Passed),
+  (AcceptanceLabel::ChecksPassedNotCertified, Label::Passed),
+];
+
 pub(crate) fn label_of(label: strength::Label) -> AcceptanceLabel {
-  match label {
-    strength::Label::Verified => AcceptanceLabel::Verified,
-    strength::Label::Failed => AcceptanceLabel::Failed,
-    strength::Label::Unverified => AcceptanceLabel::Unverified,
-    strength::Label::Passed => AcceptanceLabel::ChecksPassedUnconfined,
-    strength::Label::Uncertified => AcceptanceLabel::ChecksPassedNotCertified,
-  }
+  LABELS
+    .iter()
+    .find(|(_, strength_label)| *strength_label == label)
+    .map_or(AcceptanceLabel::Unverified, |(acceptance, _)| *acceptance)
 }
 
 /// The state of `conversation` now for `doc`: its newest effect, its
@@ -166,17 +188,18 @@ pub(crate) struct MissingRequirement {
 /// Why a check is no check.
 pub(crate) fn missing_requirement(spec: &CheckSpec) -> Option<MissingRequirement> {
   let blank = |text: &str| text.trim().is_empty();
-  match spec {
-    CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } => blank(command)
-      .then_some(MissingRequirement {
-        missing: "a command",
-        refusal: "an acceptance check needs a command",
-      }),
-    CheckSpec::Judge { condition, .. } => blank(condition).then_some(MissingRequirement {
+  if let CheckSpec::Command { command, .. } | CheckSpec::Until { command, .. } = spec {
+    blank(command).then_some(MissingRequirement {
+      missing: "a command",
+      refusal: "an acceptance check needs a command",
+    })
+  } else if let CheckSpec::Judge { condition, .. } = spec {
+    blank(condition).then_some(MissingRequirement {
       missing: "a condition",
       refusal: "a judge check needs a condition",
-    }),
-    CheckSpec::Intent { .. } => None,
+    })
+  } else {
+    None
   }
 }
 
@@ -229,12 +252,12 @@ pub(crate) async fn assign(
         let (admitted, next) =
           verify::act(who, Op::Assign { checks: count }, &doc.core()).map_err(core_error)?;
         if !admitted {
-          return Err(SessionError::error(match who {
-            Actor::Owner => "the acceptance checks were refused: a task carries at most 64 checks",
-            Actor::Worker | Actor::Verifier => {
-              "only the task's owner sets its acceptance checks: this change was refused"
-            }
-          }));
+          let reason = if matches!(who, Actor::Owner) {
+            "the acceptance checks were refused: a task carries at most 64 checks"
+          } else {
+            "only the task's owner sets its acceptance checks: this change was refused"
+          };
+          return Err(SessionError::error(reason));
         }
         doc.checks = checks;
         // An attack was made on the checks it replaces.
@@ -333,17 +356,17 @@ impl AnswerChecks {
   /// passed, not certified, is checks passed there; the rule reads only
   /// that the claim ended, and the run's stop keeps the label itself.
   pub(crate) fn core(self) -> autonomous::Checks {
-    match self {
-      Self::Unchecked => autonomous::Checks::Unchecked,
-      Self::Returned => autonomous::Checks::Returned,
-      Self::Ended(label) => autonomous::Checks::Ended(match label {
-        AcceptanceLabel::Verified => Label::Verified,
-        AcceptanceLabel::Failed => Label::Failed,
-        AcceptanceLabel::Unverified => Label::Unverified,
-        AcceptanceLabel::ChecksPassedUnconfined | AcceptanceLabel::ChecksPassedNotCertified => {
-          Label::Passed
-        }
-      }),
+    if let Self::Ended(label) = self {
+      autonomous::Checks::Ended(
+        CORE_LABELS
+          .iter()
+          .find(|(acceptance, _)| *acceptance == label)
+          .map_or(Label::Passed, |(_, core)| *core),
+      )
+    } else if let Self::Unchecked = self {
+      autonomous::Checks::Unchecked
+    } else {
+      autonomous::Checks::Returned
     }
   }
 }
@@ -374,11 +397,12 @@ pub(crate) async fn checks_at(
     .as_ref()
     .filter(|record| record.task_id == task_id)
     .is_some_and(|record| record.r#continue.is_some());
-  Ok(match (returned, &doc.last_end) {
-    (false, Some(end)) => AnswerChecks::Ended(end.label),
+  Ok(if let (false, Some(end)) = (returned, &doc.last_end) {
+    AnswerChecks::Ended(end.label)
+  } else {
     // A claim went back, or the answer was no claim the verifier
     // judged: the run adds nothing of its own.
-    (true, _) | (false, None) => AnswerChecks::Returned,
+    AnswerChecks::Returned
   })
 }
 

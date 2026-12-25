@@ -33,9 +33,10 @@ pub(crate) mod option_object {
     value: &Option<Arc<JsonObject>>,
     serializer: S,
   ) -> Result<S::Ok, S::Error> {
-    match value {
-      Some(object) => serializer.collect_map(object.iter()),
-      None => serializer.serialize_none(),
+    if let Some(object) = value {
+      serializer.collect_map(object.iter())
+    } else {
+      serializer.serialize_none()
     }
   }
 

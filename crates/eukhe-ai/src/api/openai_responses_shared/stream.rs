@@ -75,7 +75,7 @@ fn error(message: impl Into<String>) -> Thrown {
 
 /// A JS template-literal interpolation of an optional JSON value.
 fn template(value: Option<&JsonValue>) -> String {
-  value.map_or_else(|| "undefined".to_owned(), js_to_string)
+  crate::api::undefined_or(value, js_to_string)
 }
 
 /// The truthy `key` field of `response_error`, stringified, or `fallback`.
@@ -97,9 +97,11 @@ fn join_parts(
   };
   join_with(
     separator,
-    items.iter().map(|item| match item.get(field(item)) {
-      None | Some(JsonValue::Null) => String::new(),
-      Some(value) => js_to_string(value),
+    items.iter().map(|item| {
+      item
+        .get(field(item))
+        .filter(|value| !value.is_null())
+        .map_or_else(String::new, js_to_string)
     }),
   )
 }
@@ -155,21 +157,19 @@ enum ToolScratch {
 
 /// A JS `Map` key for `event.output_index` (which may be absent).
 fn slot_key(event: &JsonValue) -> String {
-  event
-    .get("output_index")
-    .map_or_else(|| "undefined".to_owned(), json_stringify)
+  crate::api::undefined_or(event.get("output_index"), json_stringify)
 }
 
 /// TS `encodeTextSignatureV1(id, phase)`: `{ v: 1, id, phase? }`.
 fn encode_text_signature(id: Option<&JsonValue>, phase: Option<&JsonValue>) -> String {
   let mut payload = JsonObject::new();
   payload.insert("v".to_owned(), json!(1));
-  if let Some(id) = id {
-    payload.insert("id".to_owned(), id.clone());
-  }
-  if let Some(phase) = phase.filter(|phase| js_truthy(phase)) {
-    payload.insert("phase".to_owned(), phase.clone());
-  }
+  crate::api::insert_if_some(&mut payload, "id", id.cloned());
+  crate::api::insert_if_some(
+    &mut payload,
+    "phase",
+    phase.filter(|phase| js_truthy(phase)).cloned(),
+  );
   json_stringify(&JsonValue::Object(payload))
 }
 
@@ -183,6 +183,9 @@ pub(in crate::api) struct Processor<'a> {
   reasoning_blocks_by_id: HashMap<String, usize>,
   scratch: HashMap<usize, ToolScratch>,
 }
+
+type ProcessorEventHandler<'a> =
+  for<'r, 's> fn(&'r mut Processor<'a>, EventType, &'s JsonValue) -> Result<(), Thrown>;
 
 impl<'a> Processor<'a> {
   pub(in crate::api) fn new(
@@ -263,11 +266,12 @@ impl<'a> Processor<'a> {
             .and_then(|grammar| grammar.get(&name))
             .cloned()
             .unwrap_or_else(|| "input".to_owned());
+          let empty_input = json!("");
           let input = item
             .get("input")
             .filter(|input| js_truthy(input))
             .cloned()
-            .unwrap_or_else(|| json!(""));
+            .unwrap_or(empty_input);
           arguments.insert(property.clone(), input);
           ToolScratch::Custom(CustomInput {
             property,
@@ -338,9 +342,10 @@ impl<'a> Processor<'a> {
       if stored.get("encrypted_content").is_some_and(js_truthy) {
         continue;
       }
-      let mut merged = match stored {
-        JsonValue::Object(object) => object,
-        _ => JsonObject::new(),
+      let mut merged = if let JsonValue::Object(object) = stored {
+        object
+      } else {
+        JsonObject::new()
       };
       merged.insert(
         "encrypted_content".to_owned(),
@@ -373,9 +378,12 @@ impl<'a> Processor<'a> {
     if let Some(JsonValue::Array(items)) = response.get("output") {
       self.backfill_reasoning_signatures(items)?;
     }
-    if let Some(id) = response.get("id").filter(|id| js_truthy(id)) {
-      self.output.response_id = Some(js_to_string(id));
-    }
+    let previous_id = self.output.response_id.take();
+    self.output.response_id = response
+      .get("id")
+      .filter(|id| js_truthy(id))
+      .map(js_to_string)
+      .or(previous_id);
     if let Some(usage) = response.get("usage").filter(|usage| js_truthy(usage)) {
       let number =
         |value: Option<&JsonValue>| -> f64 { value.and_then(JsonValue::as_f64).unwrap_or(0.0) };
@@ -403,9 +411,10 @@ impl<'a> Processor<'a> {
     calculate_cost(self.model, &mut self.output.usage);
     let response_tier = response.get("service_tier").and_then(JsonValue::as_str);
     let request_tier = self.options.service_tier.as_deref();
-    let service_tier = match &self.options.resolve_service_tier {
-      Some(resolve) => resolve(response_tier, request_tier),
-      None => response_tier.or(request_tier).map(str::to_owned),
+    let service_tier = if let Some(resolve) = &self.options.resolve_service_tier {
+      resolve(response_tier, request_tier)
+    } else {
+      response_tier.or(request_tier).map(str::to_owned)
     };
     if let Some(service_tier) = service_tier {
       apply_service_tier_pricing(self.model, &mut self.output.usage, &service_tier);
@@ -416,9 +425,10 @@ impl<'a> Processor<'a> {
       .and_then(|details| details.get("reason"))
       .and_then(JsonValue::as_str)
       .filter(|reason| !reason.is_empty());
-    self.output.raw_stop_reason = match incomplete_reason {
-      Some(reason) => Some(format!("{}.{reason}", status.unwrap_or("undefined"))),
-      None => status.map(str::to_owned),
+    self.output.raw_stop_reason = if let Some(reason) = incomplete_reason {
+      Some(format!("{}.{reason}", status.unwrap_or("undefined")))
+    } else {
+      status.map(str::to_owned)
     };
     let mapped = map_stop_reason(status, incomplete_reason)?;
     self.output.stop_reason = mapped.stop_reason;
@@ -446,143 +456,221 @@ impl<'a> Processor<'a> {
     event_type: Option<EventType>,
     event: &JsonValue,
   ) -> Result<(), Thrown> {
-    match event_type {
-      Some(EventType::Created) => {
-        let id = event
-          .get("response")
-          .and_then(|response| response.get("id"));
-        self.output.response_id = id.map(js_to_string);
-      }
-      Some(EventType::OutputItemAdded | EventType::OutputItemDone) => {
-        let item = event.get("item").unwrap_or(&JsonValue::Null);
-        let Some(kind) = wire_type(item) else {
-          return Ok(());
-        };
-        if kind == ItemType::Message
-          && wire_tag(item, "phase") == Some(TextSignaturePhase::FinalAnswer)
-        {
-          self.output.stop_reason = StopReason::Stop;
-        }
-        let key = slot_key(event);
-        if event_type == Some(EventType::OutputItemAdded) {
-          self.create_slot(key, kind, item);
-        } else {
-          self.handle_output_item_done(&key, kind, item)?;
-        }
-      }
-      Some(
-        EventType::ReasoningSummaryTextDelta
-        | EventType::ReasoningTextDelta
-        | EventType::ReasoningSummaryPartDone,
-      ) => {
-        let Some((content_index, AssistantContentBlock::Thinking(block))) =
-          self.block(&slot_key(event))
-        else {
-          return Ok(());
-        };
-        let delta = if event_type == Some(EventType::ReasoningSummaryPartDone) {
-          "\n\n".to_owned()
-        } else {
-          template(event.get("delta"))
-        };
-        block.thinking = format!("{}{delta}", block.thinking).into();
-        self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
-          content_index,
-          delta,
-          partial,
-        });
-      }
-      Some(EventType::OutputTextDelta | EventType::RefusalDelta) => {
-        let Some((content_index, AssistantContentBlock::Text(block))) =
-          self.block(&slot_key(event))
-        else {
-          return Ok(());
-        };
-        let delta = template(event.get("delta"));
-        block.text = format!("{}{delta}", block.text).into();
-        self.emit(|partial| AssistantMessageEvent::TextDelta {
-          content_index,
-          delta,
-          partial,
-        });
-      }
-      Some(EventType::FunctionCallArgumentsDelta | EventType::FunctionCallArgumentsDone) => {
-        let Some((index, block, ToolScratch::Function { partial, parse })) =
-          self.tool_input(&slot_key(event))
-        else {
-          return Ok(());
-        };
-        if event_type == Some(EventType::FunctionCallArgumentsDelta) {
-          let delta = template(event.get("delta"));
-          partial.push_str(&delta);
-          block.arguments = parse_streaming_json_object(Some(partial));
-          *parse = ArgumentParse::Pending;
-          self.push_tool_call_delta(index, Some(delta));
-        } else {
-          let arguments = template(event.get("arguments"));
-          block.arguments = parse_tool_call_arguments(Some(&arguments));
-          *parse = ArgumentParse::Final;
-          let previous = std::mem::replace(partial, arguments);
-          match partial.strip_prefix(&previous) {
-            Some("") => {}
-            Some(delta) => {
-              let delta = delta.to_owned();
-              self.push_tool_call_delta(index, Some(delta));
-            }
-            // Rewritten arguments have no delta event: the live partial still takes them.
-            None => self.stream.publish_partial(self.output),
-          }
-        }
-      }
-      Some(EventType::CustomToolCallInputDelta | EventType::CustomToolCallInputDone) => {
-        let Some((index, block, ToolScratch::Custom(custom))) = self.tool_input(&slot_key(event))
-        else {
-          return Ok(());
-        };
-        let (input, close) = if event_type == Some(EventType::CustomToolCallInputDelta) {
-          (
-            format!("{}{}", custom.current(block), template(event.get("delta"))),
-            GrammarInputClose::KeepOpen,
-          )
-        } else {
-          (template(event.get("input")), GrammarInputClose::Close)
-        };
-        let delta = custom.append(block, input, close)?;
-        self.push_tool_call_delta(index, delta);
-      }
-      Some(EventType::Completed | EventType::Incomplete) => {
-        self.finalize_response(event.get("response"))?;
-      }
-      Some(EventType::Error) => {
-        return Err(error(format!(
-          "Error Code {}: {}",
-          template(event.get("code")),
-          template(event.get("message"))
-        )));
-      }
-      Some(EventType::Failed) => {
-        self.saw_terminal_response_event = true;
-        let response = event.get("response");
-        self.output.raw_stop_reason = response
-          .and_then(|response| response.get("status"))
-          .filter(|status| !status.is_null())
-          .map(js_to_string);
-        let response_error = response.and_then(|response| response.get("error"));
-        let details = response.and_then(|response| response.get("incomplete_details"));
-        let details_reason = details.and_then(|details| details.get("reason"));
-        let message = if response_error.is_some_and(js_truthy) {
-          let code = error_detail(response_error, "code", "unknown");
-          let message = error_detail(response_error, "message", "no message");
-          format!("{code}: {message}")
-        } else if details_reason.is_some_and(js_truthy) {
-          format!("incomplete: {}", template(details_reason))
-        } else {
-          "Unknown error (no error details in response)".to_owned()
-        };
-        return Err(error(message));
-      }
-      Some(EventType::Done | EventType::CodexRateLimits) | None => {}
+    let handlers: [(EventType, ProcessorEventHandler<'a>); 18] = [
+      (EventType::Created, Processor::event_created),
+      (EventType::OutputItemAdded, Processor::event_output_item),
+      (EventType::OutputItemDone, Processor::event_output_item),
+      (
+        EventType::ReasoningSummaryTextDelta,
+        Processor::event_reasoning_delta,
+      ),
+      (
+        EventType::ReasoningTextDelta,
+        Processor::event_reasoning_delta,
+      ),
+      (
+        EventType::ReasoningSummaryPartDone,
+        Processor::event_reasoning_delta,
+      ),
+      (EventType::OutputTextDelta, Processor::event_text_delta),
+      (EventType::RefusalDelta, Processor::event_text_delta),
+      (
+        EventType::FunctionCallArgumentsDelta,
+        Processor::event_function_call_arguments,
+      ),
+      (
+        EventType::FunctionCallArgumentsDone,
+        Processor::event_function_call_arguments,
+      ),
+      (
+        EventType::CustomToolCallInputDelta,
+        Processor::event_custom_tool_input,
+      ),
+      (
+        EventType::CustomToolCallInputDone,
+        Processor::event_custom_tool_input,
+      ),
+      (EventType::Completed, Processor::event_completed),
+      (EventType::Incomplete, Processor::event_completed),
+      (EventType::Error, Processor::event_error),
+      (EventType::Failed, Processor::event_failed),
+      (EventType::Done, Processor::event_ignored),
+      (EventType::CodexRateLimits, Processor::event_ignored),
+    ];
+    let Some(event_type) = event_type else {
+      return Ok(());
+    };
+    let Some(handler) = handlers
+      .into_iter()
+      .find_map(|(key, handler)| (key == event_type).then_some(handler))
+    else {
+      return Ok(());
+    };
+    handler(self, event_type, event)
+  }
+
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn event_created(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    let id = event
+      .get("response")
+      .and_then(|response| response.get("id"));
+    self.output.response_id = id.map(js_to_string);
+    Ok(())
+  }
+
+  fn event_output_item(&mut self, event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    let item = event.get("item").unwrap_or(&JsonValue::Null);
+    let Some(kind) = wire_type(item) else {
+      return Ok(());
+    };
+    if kind == ItemType::Message && wire_tag(item, "phase") == Some(TextSignaturePhase::FinalAnswer)
+    {
+      self.output.stop_reason = StopReason::Stop;
     }
+    let key = slot_key(event);
+    if event_type == EventType::OutputItemAdded {
+      self.create_slot(key, kind, item);
+    } else {
+      self.handle_output_item_done(&key, kind, item)?;
+    }
+    Ok(())
+  }
+
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn event_reasoning_delta(
+    &mut self,
+    event_type: EventType,
+    event: &JsonValue,
+  ) -> Result<(), Thrown> {
+    let Some((content_index, AssistantContentBlock::Thinking(block))) =
+      self.block(&slot_key(event))
+    else {
+      return Ok(());
+    };
+    let delta = if event_type == EventType::ReasoningSummaryPartDone {
+      "\n\n".to_owned()
+    } else {
+      template(event.get("delta"))
+    };
+    block.thinking = format!("{}{delta}", block.thinking).into();
+    self.emit(|partial| AssistantMessageEvent::ThinkingDelta {
+      content_index,
+      delta,
+      partial,
+    });
+    Ok(())
+  }
+
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn event_text_delta(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    let Some((content_index, AssistantContentBlock::Text(block))) = self.block(&slot_key(event))
+    else {
+      return Ok(());
+    };
+    let delta = template(event.get("delta"));
+    block.text = format!("{}{delta}", block.text).into();
+    self.emit(|partial| AssistantMessageEvent::TextDelta {
+      content_index,
+      delta,
+      partial,
+    });
+    Ok(())
+  }
+
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn event_function_call_arguments(
+    &mut self,
+    event_type: EventType,
+    event: &JsonValue,
+  ) -> Result<(), Thrown> {
+    let Some((index, block, ToolScratch::Function { partial, parse })) =
+      self.tool_input(&slot_key(event))
+    else {
+      return Ok(());
+    };
+    if event_type == EventType::FunctionCallArgumentsDelta {
+      let delta = template(event.get("delta"));
+      partial.push_str(&delta);
+      block.arguments = parse_streaming_json_object(Some(partial));
+      *parse = ArgumentParse::Pending;
+      self.push_tool_call_delta(index, Some(delta));
+    } else {
+      let arguments = template(event.get("arguments"));
+      block.arguments = parse_tool_call_arguments(Some(&arguments));
+      *parse = ArgumentParse::Final;
+      let previous = std::mem::replace(partial, arguments);
+      if let Some(delta) = partial.strip_prefix(&previous) {
+        if !delta.is_empty() {
+          let delta = delta.to_owned();
+          self.push_tool_call_delta(index, Some(delta));
+        }
+      } else {
+        // Rewritten arguments have no delta event: the live partial still takes them.
+        self.stream.publish_partial(self.output);
+      }
+    }
+    Ok(())
+  }
+
+  fn event_custom_tool_input(
+    &mut self,
+    event_type: EventType,
+    event: &JsonValue,
+  ) -> Result<(), Thrown> {
+    let Some((index, block, ToolScratch::Custom(custom))) = self.tool_input(&slot_key(event))
+    else {
+      return Ok(());
+    };
+    let (input, close) = if event_type == EventType::CustomToolCallInputDelta {
+      (
+        format!("{}{}", custom.current(block), template(event.get("delta"))),
+        GrammarInputClose::KeepOpen,
+      )
+    } else {
+      (template(event.get("input")), GrammarInputClose::Close)
+    };
+    let delta = custom.append(block, input, close)?;
+    self.push_tool_call_delta(index, delta);
+    Ok(())
+  }
+
+  fn event_completed(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    self.finalize_response(event.get("response"))
+  }
+
+  #[allow(clippy::unused_self)] // Handler table takes &mut Self uniformly.
+  fn event_error(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    Err(error(format!(
+      "Error Code {}: {}",
+      template(event.get("code")),
+      template(event.get("message"))
+    )))
+  }
+
+  fn event_failed(&mut self, _event_type: EventType, event: &JsonValue) -> Result<(), Thrown> {
+    self.saw_terminal_response_event = true;
+    let response = event.get("response");
+    self.output.raw_stop_reason = response
+      .and_then(|response| response.get("status"))
+      .filter(|status| !status.is_null())
+      .map(js_to_string);
+    let response_error = response.and_then(|response| response.get("error"));
+    let details = response.and_then(|response| response.get("incomplete_details"));
+    let details_reason = details.and_then(|details| details.get("reason"));
+    let message = if response_error.is_some_and(js_truthy) {
+      let code = error_detail(response_error, "code", "unknown");
+      let message = error_detail(response_error, "message", "no message");
+      format!("{code}: {message}")
+    } else if details_reason.is_some_and(js_truthy) {
+      format!("incomplete: {}", template(details_reason))
+    } else {
+      "Unknown error (no error details in response)".to_owned()
+    };
+    Err(error(message))
+  }
+
+  #[allow(clippy::unnecessary_wraps, clippy::unused_self)] // Handler table signature.
+  fn event_ignored(&mut self, _event_type: EventType, _event: &JsonValue) -> Result<(), Thrown> {
     Ok(())
   }
 
@@ -737,25 +825,32 @@ fn map_stop_reason(
   let Some(status) = status else {
     return Ok(stop(StopReason::Stop));
   };
-  Ok(match status {
-    // "in_progress" and "queued" are wonky ...
-    "completed" | "in_progress" | "queued" => stop(StopReason::Stop),
-    "incomplete" => {
-      if incomplete_reason == Some("max_output_tokens") {
-        stop(StopReason::Length)
-      } else {
-        MappedStop {
-          stop_reason: StopReason::Error,
-          error_message: Some(incomplete_reason.map_or_else(
-            || "Response incomplete without a provider reason".to_owned(),
-            |reason| format!("Response incomplete: {reason}"),
-          )),
-        }
+  let stop_reason = [
+    ("completed", StopReason::Stop),
+    ("in_progress", StopReason::Stop),
+    ("queued", StopReason::Stop),
+    ("failed", StopReason::Error),
+    ("cancelled", StopReason::Error),
+  ]
+  .into_iter()
+  .find_map(|(key, stop)| (key == status).then_some(stop));
+  if let Some(stop_reason) = stop_reason {
+    return Ok(stop(stop_reason));
+  }
+  if status == "incomplete" {
+    return Ok(if incomplete_reason == Some("max_output_tokens") {
+      stop(StopReason::Length)
+    } else {
+      MappedStop {
+        stop_reason: StopReason::Error,
+        error_message: Some(incomplete_reason.map_or_else(
+          || "Response incomplete without a provider reason".to_owned(),
+          |reason| format!("Response incomplete: {reason}"),
+        )),
       }
-    }
-    "failed" | "cancelled" => stop(StopReason::Error),
-    other => return Err(error(format!("Unhandled stop reason: {other}"))),
-  })
+    });
+  }
+  Err(error(format!("Unhandled stop reason: {status}")))
 }
 
 /// TS `processResponsesStream`. Errors of `events` propagate unchanged.

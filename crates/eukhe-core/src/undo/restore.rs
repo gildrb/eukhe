@@ -36,12 +36,14 @@ pub(super) async fn apply(
       Fix::Keep => continue,
       Fix::Remove => {}
       Fix::Write => {
-        let blob = entry.before.ok_or_else(|| {
-          UndoError::Answer(
-            format!("a write of {} the snapshot does not have", entry.path),
-            "/undo",
-          )
-        })?;
+        let Some(blob) = entry.before else {
+          return Err(::core::convert::Into::into({
+            UndoError::Answer(
+              format!("a write of {} the snapshot does not have", entry.path),
+              "/undo",
+            )
+          }));
+        };
         write(store, workspace, &entry.path, &blob).await?;
       }
     }

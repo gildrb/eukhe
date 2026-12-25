@@ -234,7 +234,7 @@ impl FacetLifecycle {
 
   fn assert_running(&self, operation: &str) -> Result<(), ChordError> {
     let state = lock(&self.inner).state;
-    if state != LifecycleState::SettingUp && state != LifecycleState::Active {
+    if !matches!(state, LifecycleState::SettingUp | LifecycleState::Active) {
       return Err(ChordError::error(format!(
         "Facet {} cannot {operation} while {}",
         self.id,
@@ -577,9 +577,12 @@ impl FacetEnvironment {
     let token = service.token().clone();
     let guard = self.access_guard();
     runtime.lifecycle.observe(Box::new(move || {
-      let kernel = kernel
-        .upgrade()
-        .ok_or_else(|| ChordError::error(format!("Service {} is disconnected", token.id())))?;
+      let Some(kernel) = kernel.upgrade() else {
+        return Err(::core::convert::Into::into(ChordError::error(format!(
+          "Service {} is disconnected",
+          token.id()
+        ))));
+      };
       kernel.slots.observe(&token, guard, handler)
     }))
   }
@@ -1190,12 +1193,13 @@ impl FacetKernel {
     }
     let mut by_source: Vec<(Arc<dyn RemoteServiceSource>, Vec<String>)> = Vec::new();
     for (service_id, service) in &external {
-      match by_source
+      if let Some((_, ids)) = by_source
         .iter_mut()
         .find(|(source, _)| same_source(source, &service.source))
       {
-        Some((_, ids)) => ids.push(service_id.clone()),
-        None => by_source.push((Arc::clone(&service.source), vec![service_id.clone()])),
+        ids.push(service_id.clone());
+      } else {
+        by_source.push((Arc::clone(&service.source), vec![service_id.clone()]));
       }
     }
     for (source, services) in by_source {
@@ -1218,18 +1222,19 @@ impl FacetKernel {
       let phase = kernel
         .as_ref()
         .map_or(GenerationPhase::Dead, |kernel| lock(&kernel.state).phase);
-      match phase {
+      if matches!(
+        phase,
         GenerationPhase::Activating
-        | GenerationPhase::Active
-        | GenerationPhase::Reloading
-        | GenerationPhase::Disposing => Ok(()),
-        GenerationPhase::Setup
-        | GenerationPhase::Assembling
-        | GenerationPhase::Connecting
-        | GenerationPhase::Dead => Err(ChordError::error(format!(
+          | GenerationPhase::Active
+          | GenerationPhase::Reloading
+          | GenerationPhase::Disposing
+      ) {
+        Ok(())
+      } else {
+        Err(ChordError::error(format!(
           "Facet service targets cannot be used during {}",
           phase.as_str()
-        ))),
+        )))
       }
     })
   }
@@ -1337,12 +1342,16 @@ impl FacetKernel {
       }
     }
     for (service_id, external_service) in external {
-      let services = lock(&self.inner.state)
+      let Some(services) = lock(&self.inner.state)
         .source_bindings
         .iter()
         .find(|(source, _)| same_source(source, &external_service.source))
         .map(|(_, services)| Arc::clone(services))
-        .ok_or_else(|| ChordError::error(format!("Service source for {service_id} is not open")))?;
+      else {
+        return Err(::core::convert::Into::into(ChordError::error(format!(
+          "Service source for {service_id} is not open"
+        ))));
+      };
       match external_service.mode {
         ServiceMode::Singleton => {
           let target = services

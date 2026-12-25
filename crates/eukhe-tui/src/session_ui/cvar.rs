@@ -125,16 +125,17 @@ impl SessionUi {
         if let Some(mode) = value_of("budget.limits").and_then(Value::as_str) {
           view.chrome.limits_on = mode == "on";
         }
-        let shown = parse_list(line)
-          .ok()
-          .and_then(|commands| match commands.as_slice() {
-            [Command::Set { id, .. } | Command::Toggle { id }] => reply
+        let shown = parse_list(line).ok().and_then(|commands| {
+          if let [Command::Set { id, .. } | Command::Toggle { id }] = commands.as_slice() {
+            reply
               .values
               .iter()
               .find(|value| value.id == *id)
-              .map(|CvarValue { id, value }| format!("{id} = {}", value_text(value))),
-            _ => None,
-          });
+              .map(|CvarValue { id, value }| format!("{id} = {}", value_text(value)))
+          } else {
+            None
+          }
+        });
         let scope = match target {
           CvarLineTarget::Session => "",
           CvarLineTarget::Global => " (global)",

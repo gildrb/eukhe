@@ -55,7 +55,11 @@ fn parse_add(args: &[String]) -> std::result::Result<WorkspaceCommand, Workspace
   while let Some(arg) = rest.next() {
     match arg.as_str() {
       "--path" => {
-        let value = rest.next().ok_or(WorkspaceUsageError::MissingPath)?;
+        let Some(value) = rest.next() else {
+          return Err(::core::convert::Into::into(
+            WorkspaceUsageError::MissingPath,
+          ));
+        };
         destination = Some(PathBuf::from(value));
       }
       option if option.starts_with('-') => {
@@ -65,7 +69,11 @@ fn parse_add(args: &[String]) -> std::result::Result<WorkspaceCommand, Workspace
       extra => return Err(WorkspaceUsageError::Extra(extra.to_owned())),
     }
   }
-  let name = name.ok_or(WorkspaceUsageError::MissingName { command: "add" })?;
+  let Some(name) = name else {
+    return Err(::core::convert::Into::into(
+      WorkspaceUsageError::MissingName { command: "add" },
+    ));
+  };
   Ok(WorkspaceCommand::Add { name, destination })
 }
 
@@ -99,7 +107,9 @@ fn single_name(
 }
 
 fn parse(args: &[String]) -> std::result::Result<WorkspaceCommand, WorkspaceUsageError> {
-  let (verb, rest) = args.split_first().ok_or(WorkspaceUsageError::Missing)?;
+  let Some((verb, rest)) = args.split_first() else {
+    return Err(::core::convert::Into::into(WorkspaceUsageError::Missing));
+  };
   match verb.as_str() {
     "add" => parse_add(rest),
     "list" => no_arguments(rest, WorkspaceCommand::List, "list"),
@@ -124,11 +134,10 @@ fn run(command: WorkspaceCommand) -> i32 {
     Ok(cwd) => cwd,
     Err(error) => return fail(format!("reading the working directory: {error}")),
   };
-  match block_on(execute(cwd, command)) {
-    Ok(Ok(())) => 0,
-    Ok(Err(error)) => fail(error),
-    Err(error) => fail(format!("cannot start the async runtime: {error}")),
-  }
+  block_on(execute(cwd, command)).map_or_else(
+    |error| fail(format!("cannot start the async runtime: {error}")),
+    |result| result.map_or_else(fail, |()| 0),
+  )
 }
 
 async fn execute(cwd: PathBuf, command: WorkspaceCommand) -> Result<()> {
@@ -178,85 +187,17 @@ async fn execute(cwd: PathBuf, command: WorkspaceCommand) -> Result<()> {
         undone.workspaces.join(", ")
       );
     }
-    WorkspaceCommand::Remove { name } => match jj::remove(&cwd, &name).await?.path {
-      Some(path) => println!("removed {name} at {}", path.display()),
-      None => println!("forgot {name} (no directory)"),
-    },
+    WorkspaceCommand::Remove { name } => {
+      if let Some(path) = jj::remove(&cwd, &name).await?.path {
+        println!("removed {name} at {}", path.display());
+      } else {
+        println!("forgot {name} (no directory)");
+      }
+    }
   }
   Ok(())
 }
 
 #[cfg(test)]
-mod tests {
-  use super::{parse, WorkspaceCommand, WorkspaceUsageError};
-
-  fn args(words: &[&str]) -> Vec<String> {
-    words.iter().map(|word| (*word).to_owned()).collect()
-  }
-
-  #[test]
-  fn parses_every_workspace_verb() {
-    assert_eq!(
-      parse(&args(&["add", "agent"])),
-      Ok(WorkspaceCommand::Add {
-        name: "agent".to_owned(),
-        destination: None,
-      })
-    );
-    assert_eq!(
-      parse(&args(&["add", "agent", "--path", "../agent-dir"])),
-      Ok(WorkspaceCommand::Add {
-        name: "agent".to_owned(),
-        destination: Some("../agent-dir".into()),
-      })
-    );
-    assert_eq!(parse(&args(&["list"])), Ok(WorkspaceCommand::List));
-    assert_eq!(parse(&args(&["status"])), Ok(WorkspaceCommand::Status));
-    assert_eq!(
-      parse(&args(&["merge", "agent"])),
-      Ok(WorkspaceCommand::Merge {
-        source: "agent".to_owned(),
-      })
-    );
-    assert_eq!(parse(&args(&["undo"])), Ok(WorkspaceCommand::Undo));
-    assert_eq!(
-      parse(&args(&["remove", "agent"])),
-      Ok(WorkspaceCommand::Remove {
-        name: "agent".to_owned(),
-      })
-    );
-  }
-
-  #[test]
-  fn refuses_missing_unknown_and_extra_arguments() {
-    assert_eq!(parse(&[]), Err(WorkspaceUsageError::Missing));
-    assert!(matches!(
-      parse(&args(&["lst"])),
-      Err(WorkspaceUsageError::Unknown { ref suggestion, .. }) if suggestion == &Some("list")
-    ));
-    assert!(matches!(
-      parse(&args(&["add"])),
-      Err(WorkspaceUsageError::MissingName { command: "add" })
-    ));
-    assert!(matches!(
-      parse(&args(&["add", "agent", "--path"])),
-      Err(WorkspaceUsageError::MissingPath)
-    ));
-    assert!(matches!(
-      parse(&args(&["add", "agent", "--verbose"])),
-      Err(WorkspaceUsageError::UnknownOption(_))
-    ));
-    assert!(matches!(
-      parse(&args(&["add", "agent", "other"])),
-      Err(WorkspaceUsageError::Extra(_))
-    ));
-    assert!(matches!(
-      parse(&args(&["status", "--json"])),
-      Err(WorkspaceUsageError::TakesNoArguments { command: "status" })
-    ));
-    assert!(matches!(
-      parse(&args(&["remove"])),
-      Err(WorkspaceUsageError::MissingName { command: "remove" })
-    ));
-  }
-}
+#[path = "workspace_command_tests.rs"]
+mod tests;

@@ -374,17 +374,18 @@ impl ProviderAdmission for LinkAdmission {
       .as_ref()
       .and_then(|data| data.get("queueLimit"))
       .and_then(Value::as_u64);
-    match queue_limit {
-      Some(queue_limit) => Err(AdmissionError::QueueFull(AdmissionRejected {
+    if let Some(queue_limit) = queue_limit {
+      Err(AdmissionError::QueueFull(AdmissionRejected {
         provider_id,
         queue_limit: u32::try_from(queue_limit).unwrap_or(u32::MAX),
-      })),
-      None => Err(AdmissionError::Unavailable {
+      }))
+    } else {
+      Err(AdmissionError::Unavailable {
         provider_id,
         reason: response
           .error
           .unwrap_or_else(|| "request failed".to_owned()),
-      }),
+      })
     }
   }
 }

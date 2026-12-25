@@ -82,12 +82,14 @@ fn authorization_result_from_callback(
   if state != expected_state {
     return Err(js_error("OAuth state mismatch"));
   }
-  let client_id = query_param(url, "client_id")
+  let Some(client_id) = query_param(url, "client_id")
     .map(|client_id| client_id.trim().to_owned())
     .filter(|client_id| !client_id.is_empty())
-    .ok_or_else(|| {
+  else {
+    return Err(::core::convert::Into::into({
       js_error("OpenAI OAuth registration callback did not contain an issued client ID")
-    })?;
+    }));
+  };
   Ok(AuthorizationResult { code, client_id })
 }
 
@@ -95,8 +97,11 @@ fn authorization_result_from_manual_input(
   input: &str,
   expected_state: &str,
 ) -> Result<AuthorizationResult, Thrown> {
-  let url = url::Url::parse(input.trim())
-    .map_err(|_| js_error("Paste the full callback URL from the browser"))?;
+  let Ok(url) = url::Url::parse(input.trim()) else {
+    return Err(::core::convert::Into::into(js_error(
+      "Paste the full callback URL from the browser",
+    )));
+  };
   let expected = url::Url::parse(REDIRECT_URI).map_err(|error| js_error(error.to_string()))?;
   if url.origin() != expected.origin() || url.path() != expected.path() {
     return Err(js_error(format!(
@@ -244,11 +249,7 @@ async fn request_token(fields: &[(&str, &str)], signal: &AbortSignal) -> Result<
   )
   .await?;
   if !response.ok() {
-    let text = if response.body.is_empty() {
-      &response.status_text
-    } else {
-      &response.body
-    };
+    let text = super::http::response_error_text(&response);
     return Err(js_error(format!(
       "OpenAI OAuth token request failed ({}): {text}",
       response.status
@@ -276,11 +277,15 @@ fn credential_from_token_response(
   let access = require_token_string(token, "access_token")?;
   let refresh = require_token_string(token, "refresh_token")?;
   let scope = require_token_string(token, "scope")?;
-  let expires_in = token
+  let Some(expires_in) = token
     .get("expires_in")
     .and_then(Value::as_f64)
     .filter(|value| value.is_finite() && *value > 0.0)
-    .ok_or_else(|| js_error("OpenAI OAuth token response has invalid expires_in"))?;
+  else {
+    return Err(::core::convert::Into::into(js_error(
+      "OpenAI OAuth token response has invalid expires_in",
+    )));
+  };
   let scopes: Vec<Value> = scope
     .split_whitespace()
     .map(|scope| Value::String(scope.to_owned()))
@@ -341,14 +346,16 @@ async fn refresh_access_token(
   credential: &OAuthCredential,
   signal: &AbortSignal,
 ) -> Result<OAuthCredential, Thrown> {
-  let client_id = credential
+  let Some(client_id) = credential
     .extra_str("clientId")
     .filter(|client_id| !client_id.trim().is_empty())
-    .ok_or_else(|| {
+  else {
+    return Err(::core::convert::Into::into({
       js_error(
         "Stored OpenAI OAuth credential does not contain an issued client ID; reconnect ChatGPT",
       )
-    })?;
+    }));
+  };
   let token = request_token(
     &[
       ("grant_type", "refresh_token"),
@@ -365,21 +372,24 @@ async fn refresh_access_token(
 /// `/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i`.
 fn is_uuid(value: &str) -> bool {
   value.len() == 36
-    && value.bytes().enumerate().all(|(index, byte)| match index {
-      8 | 13 | 18 | 23 => byte == b'-',
-      _ => byte.is_ascii_hexdigit(),
+    && value.bytes().enumerate().all(|(index, byte)| {
+      if matches!(index, 8 | 13 | 18 | 23) {
+        byte == b'-'
+      } else {
+        byte.is_ascii_hexdigit()
+      }
     })
 }
 
 /// `OpenAI` identifies each installation ("agent host") by a stable URI such as
 /// `urn:uuid:<uuid>`.
 fn agent_host_id(device_id: Option<String>) -> Result<String, Thrown> {
-  match device_id {
-    Some(device_id) if is_uuid(&device_id) => Ok(format!("urn:uuid:{}", device_id.to_lowercase())),
-    _ => Err(js_error(
+  let Some(device_id) = device_id.filter(|device_id| is_uuid(device_id)) else {
+    return Err(js_error(
       "Sign in with ChatGPT requires a device ID (UUID) for this installation",
-    )),
-  }
+    ));
+  };
+  Ok(format!("urn:uuid:{}", device_id.to_lowercase()))
 }
 
 async fn login_openai_chatgpt(

@@ -90,10 +90,10 @@ fn kind_of(metadata: &Metadata) -> EntryKind {
   reason = "Date.now() is a double; milliseconds since the epoch stay far below 2^53"
 )]
 fn now_ms() -> f64 {
-  match SystemTime::now().duration_since(UNIX_EPOCH) {
-    Ok(elapsed) => elapsed.as_millis() as f64,
-    Err(before) => -(before.duration().as_millis() as f64),
-  }
+  SystemTime::now().duration_since(UNIX_EPOCH).map_or_else(
+    |before| -(before.duration().as_millis() as f64),
+    |elapsed| elapsed.as_millis() as f64,
+  )
 }
 
 /// TS `entryOf`.
@@ -226,19 +226,17 @@ impl Scanner<'_> {
     if !self.traversed.insert((index, directory.to_owned())) {
       return Ok(None);
     }
-    match read_names(directory) {
-      Ok(names) => Ok(Some(names)),
-      Err(error) => {
-        // The watched directory itself must be readable; below it, unreadable
-        // directories are skipped.
-        if matches!(uv_code(&error), "ENOENT" | "ENOTDIR")
-          || (directory != target.path && is_denied(&error))
-        {
-          return Ok(None);
-        }
+    read_names(directory).map(Some).or_else(|error| {
+      // The watched directory itself must be readable; below it, unreadable
+      // directories are skipped.
+      if matches!(uv_code(&error), "ENOENT" | "ENOTDIR")
+        || (directory != target.path && is_denied(&error))
+      {
+        Ok(None)
+      } else {
         Err(fs_error(error, "scandir", directory))
       }
-    }
+    })
   }
 
   /// TS `scanDirectory(index, target, target.path)`: the same depth-first

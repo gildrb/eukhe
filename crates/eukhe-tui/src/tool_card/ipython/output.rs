@@ -100,13 +100,13 @@ impl CellOutput {
       section(error, ThemeColor::Muted);
     }
     if image_count > 0 {
-      let noun = if image_count == 1 { "image" } else { "images" };
+      let images = crate::memory_block::plural(image_count as u64, "image", "images");
       let state = if show_images {
         "rendered below"
       } else {
         "hidden"
       };
-      section(&format!("{image_count} {noun} {state}"), ThemeColor::Muted);
+      section(&format!("{images} {state}"), ThemeColor::Muted);
     }
   }
 }
@@ -145,17 +145,5 @@ fn format_ipython_error_summary(error: &IpythonError) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  #[test]
-  fn split_traceback_parts() {
-    let (output, traceback) = split_traceback(
-      "before\nTraceback (most recent call last):\n  File x\nValueError: boom",
-      None,
-    )
-    .unwrap();
-    assert_eq!(output, "before");
-    assert!(traceback.starts_with("Traceback"));
-    assert!(traceback.ends_with("boom"));
-  }
-}
+#[path = "output_tests.rs"]
+mod tests;

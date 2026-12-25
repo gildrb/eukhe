@@ -46,11 +46,10 @@ pub(crate) fn window(id: u32) -> Reply {
       // SAFETY: ScreenCaptureKit passes live objects or null for the
       // duration of the handler.
       let (content, error) = unsafe { (content.as_ref(), error.as_ref()) };
-      match (content, error) {
-        (Some(content), _) => capture(content, id, sender.clone()),
-        (None, error) => {
-          sender.try_send(Err(failure(error))).ok();
-        }
+      if let Some(content) = content {
+        capture(content, id, sender.clone());
+      } else {
+        sender.try_send(Err(failure(error))).ok();
       }
     },
   );
@@ -95,9 +94,10 @@ fn capture(content: &SCShareableContent, id: u32, sender: mpsc::SyncSender<Reply
   let on_image = RcBlock::new(move |image: *mut CGImage, error: *mut NSError| {
     // SAFETY: as for the content handler.
     let (image, error) = unsafe { (image.as_ref(), error.as_ref()) };
-    let reply = match image {
-      Some(image) => rgba(image).ok_or(CaptureFailure::Convert),
-      None => Err(failure(error)),
+    let reply = if let Some(image) = image {
+      rgba(image).ok_or(CaptureFailure::Convert)
+    } else {
+      Err(failure(error))
     };
     sender.try_send(reply).ok();
   });

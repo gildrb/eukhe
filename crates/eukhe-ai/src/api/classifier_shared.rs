@@ -83,9 +83,10 @@ pub(crate) async fn send(
   fetch: Option<&FetchFunction>,
   request: reqwest::Request,
 ) -> Result<reqwest::Response, Thrown> {
-  match fetch {
-    Some(fetch) => fetch(request).await,
-    None => CLIENT.execute(request).await.map_err(network_error),
+  if let Some(fetch) = fetch {
+    fetch(request).await
+  } else {
+    CLIENT.execute(request).await.map_err(network_error)
   }
 }
 
@@ -107,10 +108,16 @@ pub(crate) fn json_request(
 ) -> Result<reqwest::Request, Thrown> {
   let mut request = reqwest::Request::new(method, url);
   for (name, value) in headers {
-    let name = HeaderName::from_bytes(name.as_bytes())
-      .map_err(|_| type_error(format!("Invalid header name: \"{name}\"")))?;
-    let value = HeaderValue::from_str(value)
-      .map_err(|_| type_error(format!("Invalid header value: \"{value}\"")))?;
+    let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+      return Err(::core::convert::Into::into(type_error(format!(
+        "Invalid header name: \"{name}\""
+      ))));
+    };
+    let Ok(value) = HeaderValue::from_str(value) else {
+      return Err(::core::convert::Into::into(type_error(format!(
+        "Invalid header value: \"{value}\""
+      ))));
+    };
     request.headers_mut().insert(name, value);
   }
   *request.body_mut() = body.map(Into::into);
@@ -158,7 +165,9 @@ pub(crate) async fn fetch_json(
   timeout_ms: Option<f64>,
 ) -> Result<JsonResponse, Thrown> {
   let exchange = async {
-    let parsed_url = url::Url::parse(url).map_err(|_| type_error("Invalid URL"))?;
+    let Ok(parsed_url) = url::Url::parse(url) else {
+      return Err(::core::convert::Into::into(type_error("Invalid URL")));
+    };
     let request = json_request(method, parsed_url, headers, body)?;
     let response = send(fetch, request).await?;
     let status = response.status().as_u16();

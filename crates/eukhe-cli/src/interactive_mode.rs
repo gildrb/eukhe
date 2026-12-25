@@ -67,10 +67,14 @@ pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
       .notice();
       // The launch opens the view, not a session: the budget flags
       // are for the sessions created from it, and the view says so.
-      let notice = match (daemon_notice, tui_options.budget) {
-        (notice, None) => notice,
-        (Some(notice), Some(_)) => Some(format!("{notice} -- {BUDGET_VIEW_NOTICE}")),
-        (None, Some(_)) => Some(BUDGET_VIEW_NOTICE.to_string()),
+      let notice = if let Some(notice) = daemon_notice {
+        Some(if tui_options.budget.is_some() {
+          format!("{notice} -- {BUDGET_VIEW_NOTICE}")
+        } else {
+          notice
+        })
+      } else {
+        tui_options.budget.map(|_| BUDGET_VIEW_NOTICE.to_string())
       };
       (None, notice)
     } else {
@@ -208,9 +212,10 @@ async fn run_interactive_flow(
       eukhe_tui::theme_catalog::load_client_theme(base.client_settings.as_deref(), &theme_name);
     if !resolved_theme.warnings.is_empty() {
       let warnings = resolved_theme.warnings.join("\n");
-      status_message = Some(match status_message.take() {
-        Some(notice) => format!("{notice}\n{warnings}"),
-        None => warnings,
+      status_message = Some(if let Some(notice) = status_message.take() {
+        format!("{notice}\n{warnings}")
+      } else {
+        warnings
       });
     }
     let view_options = eukhe_tui::agents_view::AgentsViewOptions {
@@ -422,10 +427,11 @@ fn build_tui_options(
   // Test seam: a scripted faux daemon session (same contract as the print
   // runtime). Verification harness only; never set by the product.
   let script_path = std::env::var_os("EUKHE_FAUX_SCRIPT").map(PathBuf::from);
-  let session = match &options.session.fork {
-    Some(selector) => fork_startup_selection(options, selector)?,
-    None => continue_startup_selection(options)?
-      .unwrap_or_else(|| session_selection(&options.session, &session_dir)),
+  let session = if let Some(selector) = &options.session.fork {
+    fork_startup_selection(options, selector)?
+  } else {
+    continue_startup_selection(options)?
+      .unwrap_or_else(|| session_selection(&options.session, &session_dir))
   };
   // The chat markdown code-block indent reads the effective settings on
   // startup (TS `getCodeBlockIndent` -> `getMarkdownThemeWithSettings`).

@@ -6,8 +6,8 @@ use eukhe_types::daemon::agent_tree::CheckPhase;
 use super::bash::BashSettled;
 use super::{
   assistant_message_parts, event_to_update, pop_superseded_attempt_row, AgentView, ChatEntry,
-  CompactionReason, CompactionState, DaemonClientEvent, DaemonCommand, Duration, Map, MessageBlock,
-  RetryState, SessionUi, StatusKind, ToolResultView, TurnUpdate, Value, UI_REQUEST_TIMEOUT_MS,
+  CompactionReason, CompactionState, DaemonClientEvent, DaemonCommand, Duration, Map, RetryState,
+  SessionUi, StatusKind, ToolResultView, TurnUpdate, Value, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::activity::TurnPhase;
 use crate::snapshot::TurnOutcome;
@@ -515,13 +515,12 @@ impl SessionUi {
           self.push_turn_footer(view);
         }
         self.last_user_text = Some(text.clone());
-        match crate::custom_message::skill_invocation_entries(&text) {
-          Some(entries) => {
-            for entry in entries {
-              view.push_entry(entry);
-            }
+        if let Some(entries) = crate::custom_message::skill_invocation_entries(&text) {
+          for entry in entries {
+            view.push_entry(entry);
           }
-          None => view.push_entry(ChatEntry::User { text }),
+        } else {
+          view.push_entry(ChatEntry::User { text });
         }
       }
       // `session_info_changed`: the display name moved (the `/name`
@@ -960,11 +959,8 @@ impl SessionUi {
       self.turn_usage.add_message(message);
       view.chrome.cache_hit = self.turn_usage.cache_hit_percent();
     }
-    if let Some(text) = blocks.iter().rev().find_map(|block| match block {
-      MessageBlock::Text(text) => Some(text.clone()),
-      MessageBlock::Thinking(_) => None,
-    }) {
-      self.last_assistant_text = Some(text);
+    if let Some(text) = crate::chat::last_text_block(&blocks) {
+      self.last_assistant_text = Some(text.to_string());
     }
     let has_tool_calls = !tool_calls.is_empty();
     if starts_message {
@@ -981,29 +977,24 @@ impl SessionUi {
         self.end_open_message(view);
       }
     }
-    match self.streaming_index {
-      Some(index) => {
-        if let Some(ChatEntry::Assistant(open)) = view.chat.get_mut(index) {
-          open.blocks = blocks;
-          open.has_tool_calls = has_tool_calls;
-          open.streaming = streaming;
-        }
-        view.mark_entry_stale(index);
+    if let Some(index) = self.streaming_index {
+      if let Some(ChatEntry::Assistant(open)) = view.chat.get_mut(index) {
+        open.blocks = blocks;
+        open.has_tool_calls = has_tool_calls;
+        open.streaming = streaming;
       }
-      None => {
-        if !blocks.is_empty() {
-          view.push_entry(ChatEntry::Assistant(Box::new(
-            crate::chat::AssistantMessage {
-              blocks,
-              has_tool_calls,
-              streaming,
-              error: None,
-              aborted: false,
-            },
-          )));
-          self.streaming_index = Some(view.chat.len() - 1);
-        }
-      }
+      view.mark_entry_stale(index);
+    } else if !blocks.is_empty() {
+      view.push_entry(ChatEntry::Assistant(Box::new(
+        crate::chat::AssistantMessage {
+          blocks,
+          has_tool_calls,
+          streaming,
+          error: None,
+          aborted: false,
+        },
+      )));
+      self.streaming_index = Some(view.chat.len() - 1);
     }
     for (id, name, args) in &tool_calls {
       let aborted = self.aborted_tools.contains(id);
@@ -1061,12 +1052,13 @@ impl SessionUi {
     let Some(error) = crate::snapshot::assistant_error_row(message, tool_calls) else {
       return;
     };
-    let error = match abort_text {
-      Some(text) => crate::snapshot::AssistantErrorRow {
+    let error = if let Some(text) = abort_text {
+      crate::snapshot::AssistantErrorRow {
         text,
         aborted: true,
-      },
-      None => error,
+      }
+    } else {
+      error
     };
     self.turn_error_shown = true;
     if let Some(index) = open {

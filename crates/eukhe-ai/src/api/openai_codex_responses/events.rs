@@ -103,46 +103,28 @@ impl CodexStream<'_> {
         continue;
       };
       let event_type = parse_tag(tag);
-      match event_type {
-        Some(EventType::Error) => return Err(extract_codex_event_error(&event)),
-        Some(EventType::Failed) => {
-          let error = event
-            .get("response")
-            .and_then(|response| response.get("error"));
-          let code = error
-            .and_then(|error| error.get("code"))
-            .and_then(JsonValue::as_str)
-            .map(str::to_owned);
-          let message = error
-            .and_then(|error| error.get("message"))
-            .and_then(JsonValue::as_str)
-            .filter(|message| !message.is_empty())
-            .unwrap_or("Codex response failed");
-          return Err(codex_api_error(message.to_owned(), code));
+      if event_type == Some(EventType::Error) {
+        return Err(extract_codex_event_error(&event));
+      }
+      if event_type == Some(EventType::Failed) {
+        let error = event
+          .get("response")
+          .and_then(|response| response.get("error"));
+        let code = error
+          .and_then(|error| error.get("code"))
+          .and_then(JsonValue::as_str)
+          .map(str::to_owned);
+        let message = error
+          .and_then(|error| error.get("message"))
+          .and_then(JsonValue::as_str)
+          .filter(|message| !message.is_empty())
+          .unwrap_or("Codex response failed");
+        return Err(codex_api_error(message.to_owned(), code));
+      }
+      if event_type == Some(EventType::CodexRateLimits) {
+        if let Some(credential) = &credential {
+          crate::quota::record_codex_frame(self.model.provider.as_str(), credential, &event);
         }
-        Some(EventType::CodexRateLimits) => {
-          if let Some(credential) = &credential {
-            crate::quota::record_codex_frame(self.model.provider.as_str(), credential, &event);
-          }
-        }
-        Some(
-          EventType::Created
-          | EventType::OutputItemAdded
-          | EventType::ReasoningSummaryTextDelta
-          | EventType::ReasoningTextDelta
-          | EventType::ReasoningSummaryPartDone
-          | EventType::OutputTextDelta
-          | EventType::RefusalDelta
-          | EventType::FunctionCallArgumentsDelta
-          | EventType::FunctionCallArgumentsDone
-          | EventType::CustomToolCallInputDelta
-          | EventType::CustomToolCallInputDone
-          | EventType::OutputItemDone
-          | EventType::Done
-          | EventType::Completed
-          | EventType::Incomplete,
-        )
-        | None => {}
       }
       if let Some(started) = websocket_started.take() {
         *started = true;

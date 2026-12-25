@@ -71,18 +71,18 @@ pub(crate) async fn send_with_retries(
   let last_failure: Mutex<Option<(Thrown, ProviderError)>> = Mutex::new(None);
   let result = retry_provider_request(
     || async {
-      match client
+      (client
         .create_message_stream(params.clone(), &request_options)
-        .await
-      {
-        Ok(response) => Ok(response),
-        Err(failure) => {
-          let diagnostic = request_diagnostic(&failure);
-          *last_failure.lock().unwrap_or_else(PoisonError::into_inner) =
-            Some((failure.thrown.clone(), diagnostic));
-          Err(failure.thrown)
-        }
-      }
+        .await)
+        .map_or_else(
+          |failure| {
+            let diagnostic = request_diagnostic(&failure);
+            *last_failure.lock().unwrap_or_else(PoisonError::into_inner) =
+              Some((failure.thrown.clone(), diagnostic));
+            Err(failure.thrown)
+          },
+          Ok,
+        )
     },
     &ProviderRetryOptions::of(request, None),
   )
@@ -116,26 +116,33 @@ fn map_stop_reason(
   reason: &str,
   stop_details: Option<&JsonValue>,
 ) -> Result<(StopReason, Option<String>), UnhandledStopReason> {
-  match reason {
-    "end_turn" | "pause_turn" | "stop_sequence" => Ok((StopReason::Stop, None)),
-    "max_tokens" => Ok((StopReason::Length, None)),
-    "tool_use" => Ok((StopReason::ToolUse, None)),
-    "refusal" => {
-      let explanation = stop_details
-        .and_then(|details| details.get("explanation"))
-        .and_then(JsonValue::as_str)
-        .filter(|text| !text.is_empty())
-        .unwrap_or("The model refused to complete the request");
-      Ok((StopReason::Error, Some(explanation.to_owned())))
-    }
-    "sensitive" => Ok((
+  const REASONS: [(&str, StopReason); 5] = [
+    ("end_turn", StopReason::Stop),
+    ("pause_turn", StopReason::Stop),
+    ("stop_sequence", StopReason::Stop),
+    ("max_tokens", StopReason::Length),
+    ("tool_use", StopReason::ToolUse),
+  ];
+  if let Some((_, stop_reason)) = REASONS.into_iter().find(|(key, _)| *key == reason) {
+    return Ok((stop_reason, None));
+  }
+  if reason == "refusal" {
+    let explanation = stop_details
+      .and_then(|details| details.get("explanation"))
+      .and_then(JsonValue::as_str)
+      .filter(|text| !text.is_empty())
+      .unwrap_or("The model refused to complete the request");
+    return Ok((StopReason::Error, Some(explanation.to_owned())));
+  }
+  if reason == "sensitive" {
+    return Ok((
       StopReason::Error,
       Some("Provider stopped with: sensitive".to_owned()),
-    )),
-    other => Err(UnhandledStopReason {
-      reason: other.to_owned(),
-    }),
+    ));
   }
+  Err(UnhandledStopReason {
+    reason: reason.to_owned(),
+  })
 }
 
 /// JS `===` between two (possibly undefined) JSON values.
@@ -274,16 +281,17 @@ fn billed_model<'a>(
         .iter()
         .find(|fallback| fallback.provider == model.provider && fallback.model == response_model)
     });
-  match fallback {
-    Some(fallback) => (
+  if let Some(fallback) = fallback {
+    (
       Cow::Owned(Model {
         id: Arc::from(response_model),
         cost: fallback.cost.clone(),
         ..model.clone()
       }),
       None,
-    ),
-    None => (Cow::Borrowed(model), Some(response_model.to_owned())),
+    )
+  } else {
+    (Cow::Borrowed(model), Some(response_model.to_owned()))
   }
 }
 
@@ -337,44 +345,59 @@ struct EventFold<'a> {
   phase: MessagePhase,
 }
 
-impl EventFold<'_> {
+type EventHandler<'a> =
+  for<'r, 's> fn(&'r mut EventFold<'a>, &'s JsonValue) -> Result<(), StreamFailure>;
+
+impl<'a> EventFold<'a> {
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
     self.stream.push_partial(self.output, event);
   }
 
   /// Fold the wire event and publish its block transition, if any.
   fn apply(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
-    match wire_type(event) {
-      Some(EventType::MessageStart) => {
-        if let MessagePhase::BeforeStart = self.phase {
-          self.phase = MessagePhase::Started;
-        }
-        return self.message_start(event);
-      }
-      Some(EventType::ContentBlockStart) => return self.content_block_start(event),
-      Some(EventType::ContentBlockDelta) => self.content_block_delta(event),
-      Some(EventType::ContentBlockStop) => self.content_block_stop(event),
-      Some(EventType::MessageDelta) => return self.message_delta(event),
-      Some(EventType::MessageStop) => self.phase = MessagePhase::Stopped,
-      Some(EventType::Error) | None => {}
-    }
-    Ok(())
+    let handlers: [(EventType, EventHandler<'a>); 6] = [
+      (EventType::MessageStart, EventFold::message_start),
+      (EventType::ContentBlockStart, EventFold::content_block_start),
+      (EventType::ContentBlockDelta, EventFold::content_block_delta),
+      (EventType::ContentBlockStop, EventFold::content_block_stop),
+      (EventType::MessageDelta, EventFold::message_delta),
+      (EventType::MessageStop, EventFold::message_stop),
+    ];
+    let Some(event_type) = wire_type(event) else {
+      return Ok(());
+    };
+    let Some(handler) = handlers
+      .into_iter()
+      .find_map(|(key, handler)| (key == event_type).then_some(handler))
+    else {
+      return Ok(());
+    };
+    handler(self, event)
   }
 
   /// Keep the `input_transformations` array `holder` carries, if any.
   fn note_input_transformations(&mut self, holder: &JsonValue) {
-    if let Some(JsonValue::Array(transformations)) = holder.get("input_transformations") {
-      self.input_transformations = Some(transformations.clone());
-    }
+    let previous = self.input_transformations.take();
+    self.input_transformations = holder
+      .get("input_transformations")
+      .and_then(JsonValue::as_array)
+      .cloned()
+      .or(previous);
   }
 
   fn message_start(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
+    if let MessagePhase::BeforeStart = self.phase {
+      self.phase = MessagePhase::Started;
+    }
     let Some(message) = event.get("message") else {
       return Err(type_error("id"));
     };
-    if let Some(id) = message.get("id").and_then(JsonValue::as_str) {
-      self.output.response_id = Some(id.to_owned());
-    }
+    let previous_id = self.output.response_id.take();
+    self.output.response_id = message
+      .get("id")
+      .and_then(JsonValue::as_str)
+      .map(str::to_owned)
+      .or(previous_id);
     self.note_input_transformations(message);
     let response_model = message.get("model").and_then(JsonValue::as_str);
     if response_model != Some(self.model.id.as_ref()) {
@@ -493,23 +516,21 @@ impl EventFold<'_> {
     Ok(())
   }
 
-  fn content_block_delta(&mut self, event: &JsonValue) {
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn content_block_delta(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
     let delta = event.get("delta");
     let Some(content_index) = self.scratch.find(event.get("index")) else {
-      return;
+      return Ok(());
     };
     // JS concatenation converts a missing field to "undefined".
-    let field = |key: &str| {
-      delta
-        .and_then(|delta| delta.get(key))
-        .map_or_else(|| "undefined".to_owned(), js_to_string)
-    };
+    let field =
+      |key: &str| crate::api::undefined_or(delta.and_then(|delta| delta.get(key)), js_to_string);
 
     let block = &mut self.output.content[content_index];
     match delta.and_then(wire_type) {
       Some(DeltaType::Text) => {
         let AssistantContentBlock::Text(block) = block else {
-          return;
+          return Ok(());
         };
         let text = field("text");
         block.text = format!("{}{text}", block.text).into();
@@ -521,7 +542,7 @@ impl EventFold<'_> {
       }
       Some(DeltaType::Thinking) => {
         let AssistantContentBlock::Thinking(block) = block else {
-          return;
+          return Ok(());
         };
         let text = field("thinking");
         block.thinking = format!("{}{text}", block.thinking).into();
@@ -533,7 +554,7 @@ impl EventFold<'_> {
       }
       Some(DeltaType::InputJson) => {
         let AssistantContentBlock::ToolCall(block) = block else {
-          return;
+          return Ok(());
         };
         let text = field("partial_json");
         let partial_json = &mut self.scratch.partial_json[content_index];
@@ -547,18 +568,20 @@ impl EventFold<'_> {
       }
       Some(DeltaType::Signature) => {
         let AssistantContentBlock::Thinking(block) = block else {
-          return;
+          return Ok(());
         };
         let signature = block.thinking_signature.get_or_insert_with(String::new);
         signature.push_str(&field("signature"));
       }
       None => {}
     }
+    Ok(())
   }
 
-  fn content_block_stop(&mut self, event: &JsonValue) {
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn content_block_stop(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
     let Some(content_index) = self.scratch.find(event.get("index")) else {
-      return;
+      return Ok(());
     };
     self.scratch.index[content_index] = None;
     match &mut self.output.content[content_index] {
@@ -589,6 +612,13 @@ impl EventFold<'_> {
         });
       }
     }
+    Ok(())
+  }
+
+  #[allow(clippy::unnecessary_wraps)] // Handler table uses one Result signature.
+  fn message_stop(&mut self, _event: &JsonValue) -> Result<(), StreamFailure> {
+    self.phase = MessagePhase::Stopped;
+    Ok(())
   }
 
   fn message_delta(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
@@ -604,9 +634,8 @@ impl EventFold<'_> {
         map_stop_reason(reason, delta.and_then(|delta| delta.get("stop_details")))
           .map_err(|error| StreamFailure::message(error.to_string()))?;
       self.output.stop_reason = stop_reason;
-      if let Some(error_message) = error_message {
-        self.output.error_message = Some(error_message);
-      }
+      let previous_error = self.output.error_message.take();
+      self.output.error_message = error_message.or(previous_error);
     }
     if let Some(usage) = event.get("usage").filter(|usage| usage.is_object()) {
       WireUsage::read(usage).overwrite(&mut self.output.usage);

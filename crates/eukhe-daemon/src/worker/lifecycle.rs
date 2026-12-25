@@ -144,16 +144,20 @@ impl Worker {
     let flag = |name: &str| payload.get(name).and_then(Value::as_bool).unwrap_or(false);
     let rlm_quiescence = flag("waitForRlmQuiescence");
     let background_jobs = flag("waitForBackgroundJobs");
-    let hosted = self.session.get().ok_or(IdleWaitError::Initializing)?;
+    let Some(hosted) = self.session.get() else {
+      return Err(::core::convert::Into::into(IdleWaitError::Initializing));
+    };
     let main = hosted.main()?;
     // The hosted session's notice seam: wired with its config, so a
     // hosted session always has one.
-    let notices = self
+    let Some(notices) = self
       .job_notices
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .clone()
-      .ok_or(IdleWaitError::Initializing)?;
+    else {
+      return Err(::core::convert::Into::into(IdleWaitError::Initializing));
+    };
     loop {
       main.wait_for_idle(cx).await?;
       if !rlm_quiescence {

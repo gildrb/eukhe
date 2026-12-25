@@ -54,100 +54,102 @@ pub(super) fn discover(
       .iter()
       .find(|namespace| namespace.tools.iter().any(|name| name == tool))
   };
-  match name {
-    "describeTool" => {
-      let Some(name) = argument(0).and_then(JsonValue::as_str) else {
-        return Err(DiscoverError::NoToolName);
-      };
-      Ok(
-        tools
-          .iter()
-          .find(|tool| tool.name == name || tool.js_name == name)
-          .map(|tool| JsonValue::from(tool.description.as_str())),
-      )
-    }
-    "describeNamespace" => {
-      let Some(name) = argument(0).and_then(JsonValue::as_str) else {
-        return Err(DiscoverError::NoNamespaceName);
-      };
-      let Some(namespace) = start
-        .namespaces
+  if name == "describeTool" {
+    let Some(name) = argument(0).and_then(JsonValue::as_str) else {
+      return Err(DiscoverError::NoToolName);
+    };
+    return Ok(
+      tools
         .iter()
-        .find(|candidate| matches_namespace(candidate, name))
-      else {
-        return Ok(None);
-      };
-      let mut entries = vec![("name", JsonValue::from(namespace.name.as_str()))];
-      if let Some(description) = &namespace.description {
-        entries.push(("description", JsonValue::from(description.as_str())));
-      }
-      if let Some(instructions) = &namespace.instructions {
-        entries.push(("instructions", JsonValue::from(instructions.as_str())));
-      }
-      entries.push((
-        "tools",
-        namespace
-          .tools
-          .iter()
-          .map(|tool| JsonValue::from(to_codemode_identifier(tool)))
-          .collect(),
-      ));
-      Ok(Some(object(entries)))
-    }
-    _ => {
-      let Some(query) = argument(0).and_then(JsonValue::as_str) else {
-        return Err(DiscoverError::NoQuery);
-      };
-      let options = argument(1);
-      let limit = match options.and_then(|options| options.get("limit")) {
-        None | Some(JsonValue::Null) => DEFAULT_SEARCH_LIMIT,
-        Some(limit) => limit
-          .as_u64()
-          .filter(|limit| *limit > 0)
-          .and_then(|limit| usize::try_from(limit).ok())
-          .ok_or(DiscoverError::BadLimit)?,
-      };
-      let namespace = match options.and_then(|options| options.get("namespace")) {
-        None | Some(JsonValue::Null) => None,
-        Some(JsonValue::String(namespace)) => Some(namespace.as_ref()),
-        Some(_) => return Err(DiscoverError::NamespaceNotAString),
-      };
-      let documents: Vec<SearchDocument> = tools
-        .iter()
-        .filter_map(|tool| {
-          let own = namespace_of_tool(&tool.name);
-          if let Some(namespace) = namespace {
-            if !own.is_some_and(|own| matches_namespace(own, namespace)) {
-              return None;
-            }
-          }
-          let text = [
-            tool.name.clone(),
-            tool.name.replace('_', " "),
-            tool.description.clone(),
-            own.map_or_default(|own| own.name.clone()),
-            own
-              .and_then(|own| own.description.clone())
-              .unwrap_or_default(),
-          ]
-          .join(" ");
-          Some(SearchDocument {
-            name: tool.name.clone(),
-            text,
-          })
-        })
-        .collect();
-      let found: Vec<JsonValue> = rank_documents(query, &documents, limit)
-        .into_iter()
-        .filter_map(|name| tools.iter().find(|tool| tool.name == name))
-        .map(|tool| {
-          object([
-            ("name", JsonValue::from(tool.js_name.as_str())),
-            ("description", JsonValue::from(tool.description.as_str())),
-          ])
-        })
-        .collect();
-      Ok(Some(JsonValue::from(found)))
-    }
+        .find(|tool| tool.name == name || tool.js_name == name)
+        .map(|tool| JsonValue::from(tool.description.as_str())),
+    );
   }
+  if name == "describeNamespace" {
+    let Some(name) = argument(0).and_then(JsonValue::as_str) else {
+      return Err(DiscoverError::NoNamespaceName);
+    };
+    let Some(namespace) = start
+      .namespaces
+      .iter()
+      .find(|candidate| matches_namespace(candidate, name))
+    else {
+      return Ok(None);
+    };
+    let mut entries = vec![("name", JsonValue::from(namespace.name.as_str()))];
+    if let Some(description) = &namespace.description {
+      entries.push(("description", JsonValue::from(description.as_str())));
+    }
+    if let Some(instructions) = &namespace.instructions {
+      entries.push(("instructions", JsonValue::from(instructions.as_str())));
+    }
+    entries.push((
+      "tools",
+      namespace
+        .tools
+        .iter()
+        .map(|tool| JsonValue::from(to_codemode_identifier(tool)))
+        .collect(),
+    ));
+    return Ok(Some(object(entries)));
+  }
+  let Some(query) = argument(0).and_then(JsonValue::as_str) else {
+    return Err(DiscoverError::NoQuery);
+  };
+  let options = argument(1);
+  let limit = options
+    .and_then(|options| options.get("limit"))
+    .filter(|limit| !limit.is_null())
+    .map_or(Ok(DEFAULT_SEARCH_LIMIT), |limit| {
+      limit
+        .as_u64()
+        .filter(|limit| *limit > 0)
+        .and_then(|limit| usize::try_from(limit).ok())
+        .ok_or(DiscoverError::BadLimit)
+    })?;
+  let namespace = options
+    .and_then(|options| options.get("namespace"))
+    .filter(|namespace| !namespace.is_null())
+    .map_or(Ok(None), |namespace| {
+      namespace
+        .as_str()
+        .map(Some)
+        .ok_or(DiscoverError::NamespaceNotAString)
+    })?;
+  let documents: Vec<SearchDocument> = tools
+    .iter()
+    .filter_map(|tool| {
+      let own = namespace_of_tool(&tool.name);
+      if let Some(namespace) = namespace {
+        if !own.is_some_and(|own| matches_namespace(own, namespace)) {
+          return None;
+        }
+      }
+      let text = [
+        tool.name.clone(),
+        tool.name.replace('_', " "),
+        tool.description.clone(),
+        own.map_or_default(|own| own.name.clone()),
+        own
+          .and_then(|own| own.description.clone())
+          .unwrap_or_default(),
+      ]
+      .join(" ");
+      Some(SearchDocument {
+        name: tool.name.clone(),
+        text,
+      })
+    })
+    .collect();
+  let found: Vec<JsonValue> = rank_documents(query, &documents, limit)
+    .into_iter()
+    .filter_map(|name| tools.iter().find(|tool| tool.name == name))
+    .map(|tool| {
+      object([
+        ("name", JsonValue::from(tool.js_name.as_str())),
+        ("description", JsonValue::from(tool.description.as_str())),
+      ])
+    })
+    .collect();
+  Ok(Some(JsonValue::from(found)))
 }

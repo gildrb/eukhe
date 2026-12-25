@@ -220,41 +220,33 @@ pub(super) fn iteration_prompt(
   let left = state
     .remaining
     .map_or_default(|left| format!(", {left} turns left"));
-  let condition = match &state.condition {
-    Some(condition) => {
-      let (flag, ends) = if condition.until {
-        ("--until", "the loop ends when it holds")
-      } else {
-        ("--while", "the loop ends when it no longer holds")
-      };
-      let checked = if condition.stated {
-        "a judge checks it against each reply"
-      } else {
-        "the command runs after every turn"
-      };
-      format!(" {flag}: {} — {ends}; {checked}", condition.command)
-    }
-    None => String::new(),
-  };
-  let last = match state.last_check {
-    Some(check) => {
-      let shown = EvidenceView::Prompt.describe(check.evidence);
-      match doc
-        .check_output
-        .as_deref()
-        .filter(|output| !output.trim().is_empty())
-      {
-        Some(output) => {
-          format!(
-            "Last check at iteration {}: {shown}: {output}\n",
-            check.iteration
-          )
-        }
-        None => format!("Last check at iteration {}: {shown}.\n", check.iteration),
-      }
-    }
-    None => String::new(),
-  };
+  let condition = state.condition.as_ref().map_or_default(|condition| {
+    let (flag, ends) = [
+      ("--while", "the loop ends when it no longer holds"),
+      ("--until", "the loop ends when it holds"),
+    ][usize::from(condition.until)];
+    let checked = [
+      "the command runs after every turn",
+      "a judge checks it against each reply",
+    ][usize::from(condition.stated)];
+    format!(" {flag}: {} — {ends}; {checked}", condition.command)
+  });
+  let last = state.last_check.map_or_default(|check| {
+    let shown = EvidenceView::Prompt.describe(check.evidence);
+    let output = doc
+      .check_output
+      .as_deref()
+      .filter(|output| !output.trim().is_empty());
+    output.map_or_else(
+      || format!("Last check at iteration {}: {shown}.\n", check.iteration),
+      |output| {
+        format!(
+          "Last check at iteration {}: {shown}: {output}\n",
+          check.iteration
+        )
+      },
+    )
+  });
   let text = format!(
     "[loop iteration {iteration}{left}{condition}]\n{last}This repetition is the loop, \
          never a new message from the user: work toward the state that ends the loop, and end \
@@ -496,9 +488,12 @@ impl LoopHost {
         .items
         .iter()
         .filter(|entry| entry.kind == ASSISTANT_ENTRY.kind())
-        .find_map(|entry| match entry.model.as_ref()?.first()? {
-          Message::Assistant(message) => Some(answer_text(message)),
-          _ => None,
+        .find_map(|entry| {
+          if let Message::Assistant(message) = entry.model.as_ref()?.first()? {
+            Some(answer_text(message))
+          } else {
+            None
+          }
         }),
     )
   }
@@ -545,12 +540,10 @@ impl LoopHost {
         MAX_CHANGES_CHARS,
       )
     }));
-    match workspace_files(&self.cwd, MAX_FILES_CHARS).await {
-      Some(files) => parts.push(files),
-      None if snapshot.is_none() => {
-        parts.push("The harness could not read the workspace.".to_owned());
-      }
-      None => {}
+    if let Some(files) = workspace_files(&self.cwd, MAX_FILES_CHARS).await {
+      parts.push(files);
+    } else if snapshot.is_none() {
+      parts.push("The harness could not read the workspace.".to_owned());
     }
     let reply = self
       .judge

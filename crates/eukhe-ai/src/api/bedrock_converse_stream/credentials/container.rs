@@ -96,8 +96,11 @@ fn from_http(resolution: &Resolution<'_>) -> ProviderResult<FromHttp> {
             ))
         }
     };
-  let url = Url::parse(&host)
-    .map_err(|_| ProviderFailure::error(ErrorObject::named("TypeError", "Invalid URL")))?;
+  let Ok(url) = Url::parse(&host) else {
+    return Err(::core::convert::Into::into(ProviderFailure::error(
+      ErrorObject::named("TypeError", "Invalid URL"),
+    )));
+  };
   check_url(&url)?;
   Ok(FromHttp {
     url,
@@ -127,9 +130,12 @@ fn http_credentials(status: u16, body: &str) -> ProviderResult<AwsCredentials> {
   }
   let parsed = js_json_parse(body)
     .map_err(|error| ProviderFailure::error(ErrorObject::named("SyntaxError", error.message)))?;
-  let string = |key: &str| match parsed.get(key) {
-    Some(JsonValue::String(value)) => Some(value.clone()),
-    _ => None,
+  let string = |key: &str| {
+    if let Some(JsonValue::String(value)) = parsed.get(key) {
+      Some(value.clone())
+    } else {
+      None
+    }
   };
   let (Some(access_key_id), Some(secret_access_key), Some(token), Some(expiration)) = (
     string("AccessKeyId"),
@@ -184,13 +190,16 @@ async fn http_attempt(
     let body = response.bytes().await?;
     Ok::<_, reqwest::Error>((status, String::from_utf8_lossy(&body).into_owned()))
   };
-  match resolution.abortable(exchange).await? {
-    Ok((status, body)) => http_credentials(status, &body),
+  let (status, body) = resolution
+    .abortable(exchange)
+    .await?
     // `new CredentialsProviderError(String(e))` of a request failure.
-    Err(error) => Err(ProviderFailure::credentials(js_error_string(
-      &ErrorObject::new(error.to_string()).thrown(),
-    ))),
-  }
+    .map_err(|error| {
+      ProviderFailure::credentials(js_error_string(
+        &ErrorObject::new(error.to_string()).thrown(),
+      ))
+    })?;
+  http_credentials(status, &body)
 }
 
 /// `retryWrapper(provider, maxRetries, timeout)` around [`http_attempt`].
@@ -230,11 +239,13 @@ fn container_metadata_uri(
     ));
   }
   if let Some(full) = env.truthy_var("AWS_CONTAINER_CREDENTIALS_FULL_URI") {
-    let parsed = Url::parse(&full).map_err(|_| {
-      ProviderFailure::credentials_final(format!(
-        "{full} is not a valid container metadata service URL"
-      ))
-    })?;
+    let Ok(parsed) = Url::parse(&full) else {
+      return Err(::core::convert::Into::into({
+        ProviderFailure::credentials_final(format!(
+          "{full} is not a valid container metadata service URL"
+        ))
+      }));
+    };
     let hostname = parsed.host_str().unwrap_or_default();
     if !matches!(hostname, "localhost" | "127.0.0.1") {
       return Err(ProviderFailure::credentials_final(format!(
@@ -247,9 +258,10 @@ fn container_metadata_uri(
         "{protocol} is not a valid container metadata service protocol"
       )));
     }
-    let path = match parsed.query() {
-      Some(query) => format!("{}?{query}", parsed.path()),
-      None => parsed.path().to_owned(),
+    let path = if let Some(query) = parsed.query() {
+      format!("{}?{query}", parsed.path())
+    } else {
+      parsed.path().to_owned()
     };
     return Ok((MetadataEndpoint::from_url(&parsed), path));
   }
@@ -288,9 +300,11 @@ pub(crate) async fn from_http_then_container_metadata(
   resolution: &Resolution<'_>,
 ) -> ProviderResult<AwsCredentials> {
   let provider = from_http(resolution)?;
-  match run_from_http(resolution, &provider).await {
-    Ok(credentials) => Ok(credentials),
-    Err(failure) if failure.try_next_link => from_container_metadata(resolution).await,
-    Err(failure) => Err(failure),
+  let result = run_from_http(resolution, &provider).await;
+  if let Err(failure) = &result {
+    if failure.try_next_link {
+      return from_container_metadata(resolution).await;
+    }
   }
+  result
 }

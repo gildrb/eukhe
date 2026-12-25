@@ -19,13 +19,19 @@ pub fn routed_streams(
   let target_stream = target.stream;
   let target_simple = target.stream_simple;
   ProviderStreams {
-    stream: Arc::new(move |model, context, options| match route(model) {
-      Some(routed) => target_stream(&routed, context, options),
-      None => default_stream(model, context, options),
+    stream: Arc::new(move |model, context, options| {
+      if let Some(routed) = route(model) {
+        target_stream(&routed, context, options)
+      } else {
+        default_stream(model, context, options)
+      }
     }),
-    stream_simple: Arc::new(move |model, context, options| match route(model) {
-      Some(routed) => target_simple(&routed, context, options),
-      None => default_simple(model, context, options),
+    stream_simple: Arc::new(move |model, context, options| {
+      if let Some(routed) = route(model) {
+        target_simple(&routed, context, options)
+      } else {
+        default_simple(model, context, options)
+      }
     }),
     fetch_deferred: None,
     cancel_deferred: None,

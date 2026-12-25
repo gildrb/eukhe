@@ -116,17 +116,19 @@ impl AgentState {
     let mut aliases = Aliases::default();
     let mut errors = Vec::new();
     for entry in &self.aliases {
-      match parse_list(&entry.body) {
-        Ok(body) => aliases.define(entry.name.clone(), body),
-        Err(kind) => errors.push(SettingsError {
-          scope: SettingsScope::Global,
-          message: format!(
-            "agent state: alias `{}` does not parse: {}",
-            entry.name,
-            ParseError { line: 1, kind }
-          ),
-        }),
-      }
+      (parse_list(&entry.body)).map_or_else(
+        |kind| {
+          errors.push(SettingsError {
+            scope: SettingsScope::Global,
+            message: format!(
+              "agent state: alias `{}` does not parse: {}",
+              entry.name,
+              ParseError { line: 1, kind }
+            ),
+          });
+        },
+        |body| aliases.define(entry.name.clone(), body),
+      );
     }
     (aliases, errors)
   }
@@ -331,7 +333,9 @@ pub async fn save_agent_cfg(session: &EukheSession) -> Result<(), CvarLineError>
   let settings = &session.deps().settings;
   let _gate = session.cvar_gate().lock().await;
   let agent = settings.agent();
-  let name = agent.name().ok_or(CvarLineError::Unnamed)?;
+  let Some(name) = agent.name() else {
+    return Err(::core::convert::Into::into(CvarLineError::Unnamed));
+  };
   let sets = settings
     .agent_state()
     .sets

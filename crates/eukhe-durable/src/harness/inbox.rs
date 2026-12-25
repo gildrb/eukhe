@@ -86,8 +86,9 @@ impl InboxItem {
   /// The queued submission.
   #[must_use]
   pub fn id(&self) -> SubmissionId {
-    match self {
-      Self::Steer { id, .. } | Self::FollowUp { id, .. } | Self::Write { id, .. } => *id,
+    {
+      let (Self::Steer { id, .. } | Self::FollowUp { id, .. } | Self::Write { id, .. }) = self;
+      *id
     }
   }
 }
@@ -124,9 +125,10 @@ impl Serialize for InboxItem {
         };
         item.serialize_field("mode", mode)?;
         item.serialize_field("content", content)?;
-        match entry {
-          Some(entry) => item.serialize_field("entry", entry)?,
-          None => item.skip_field("entry")?,
+        if let Some(entry) = entry {
+          item.serialize_field("entry", entry)?;
+        } else {
+          item.skip_field("entry")?;
         }
         if *origin == InputOrigin::User {
           item.skip_field("origin")?;
@@ -161,7 +163,7 @@ fn inbox_checkpoint_when(value: &JsonObject, _ops: &[Op], _info: CheckpointInfo)
 }
 
 /// The `pi.inbox` document token (TS `InboxDoc`).
-pub static INBOX_DOC: ConversationDoc<InboxState> = match ConversationDoc::define(
+pub static INBOX_DOC: ConversationDoc<InboxState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: "pi.inbox",
     version: 1,
@@ -171,8 +173,9 @@ pub static INBOX_DOC: ConversationDoc<InboxState> = match ConversationDoc::defin
   },
   LatestFork::Initial,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("invalid pi.inbox definition"),
+  token
+} else {
+  panic!("invalid pi.inbox definition")
 };
 
 /// The settings a boundary reads, on the Session line.
@@ -349,9 +352,10 @@ pub async fn apply_boundary(
     let input = PlacedInput {
       content: from_json(&item["content"])?,
       entry: item.get("entry").map(from_json).transpose()?,
-      origin: match item.get("origin") {
-        Some(origin) => from_json(origin)?,
-        None => user_origin(),
+      origin: if let Some(origin) = item.get("origin") {
+        from_json(origin)?
+      } else {
+        user_origin()
       },
     };
     let entry = append_input(tx, conversation_id, input, now).await?;
@@ -450,9 +454,10 @@ pub(crate) fn has_queued_summary(items: &[JsonValue]) -> bool {
 /// it would bring back cut history.
 #[must_use]
 pub fn is_stale(boundary: &Boundary, entry: &EntryDraft) -> bool {
-  match (entry.head, boundary.head) {
-    (Some(EntryHead::Entry(head)), Some(start)) => head < start,
-    _ => false,
+  if let (Some(EntryHead::Entry(head)), Some(start)) = (entry.head, boundary.head) {
+    head < start
+  } else {
+    false
   }
 }
 

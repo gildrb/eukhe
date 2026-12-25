@@ -148,12 +148,8 @@ fn slugify(prompt: &str) -> String {
   let mut slug = String::with_capacity(prompt.len());
   let mut last_dash = false;
   for ch in prompt.chars() {
-    let mapped = if ch.is_ascii() {
-      Some(ch)
-    } else {
-      latin_base(ch)
-    };
-    for ch in mapped.into_iter().chain(std::iter::empty::<char>()) {
+    let mapped = ch.is_ascii().then_some(ch).or_else(|| latin_base(ch));
+    if let Some(ch) = mapped {
       if ch.is_ascii_alphanumeric() {
         slug.push(ch.to_ascii_lowercase());
         last_dash = false;
@@ -169,34 +165,43 @@ fn slugify(prompt: &str) -> String {
   out
 }
 
+/// Lowercase Latin letters outside ASCII, as inclusive `(first, last,
+/// base)` code-point rows.
+const LATIN_BASES: &[(u32, u32, char)] = &[
+  ('\u{00E0}' as u32, '\u{00E5}' as u32, 'a'),
+  ('\u{0101}' as u32, '\u{0105}' as u32, 'a'),
+  ('\u{00E6}' as u32, '\u{00E6}' as u32, 'a'),
+  ('\u{00E7}' as u32, '\u{00E7}' as u32, 'c'),
+  ('\u{0107}' as u32, '\u{010D}' as u32, 'c'),
+  ('\u{00E8}' as u32, '\u{00EB}' as u32, 'e'),
+  ('\u{0113}' as u32, '\u{011B}' as u32, 'e'),
+  ('\u{00EC}' as u32, '\u{00EF}' as u32, 'i'),
+  ('\u{0129}' as u32, '\u{0131}' as u32, 'i'),
+  ('\u{00F1}' as u32, '\u{00F1}' as u32, 'n'),
+  ('\u{0144}' as u32, '\u{0148}' as u32, 'n'),
+  ('\u{00F2}' as u32, '\u{00F6}' as u32, 'o'),
+  ('\u{00F8}' as u32, '\u{00F8}' as u32, 'o'),
+  ('\u{014D}' as u32, '\u{0151}' as u32, 'o'),
+  ('\u{015B}' as u32, '\u{0161}' as u32, 's'),
+  ('\u{00F9}' as u32, '\u{00FC}' as u32, 'u'),
+  ('\u{0169}' as u32, '\u{0173}' as u32, 'u'),
+  ('\u{00FD}' as u32, '\u{00FF}' as u32, 'y'),
+  ('\u{0177}' as u32, '\u{0177}' as u32, 'y'),
+  ('\u{017A}' as u32, '\u{017E}' as u32, 'z'),
+  ('\u{00F0}' as u32, '\u{00F0}' as u32, 'd'),
+  ('\u{013E}' as u32, '\u{013E}' as u32, 'l'),
+  ('\u{0155}' as u32, '\u{0159}' as u32, 'r'),
+  ('\u{0165}' as u32, '\u{0167}' as u32, 't'),
+];
+
 fn latin_base(ch: char) -> Option<char> {
   // to_lowercase() handles non-ASCII uppercase accents; to_ascii_lowercase
   // leaves them untouched.
   let lowercase = ch.to_lowercase().next().unwrap_or(ch);
-  let base = match lowercase {
-    '\u{00E0}'..='\u{00E5}' | '\u{0101}' | '\u{0103}' | '\u{0105}' | '\u{00E6}' => 'a', // NFKD splits ligatures; single letter suffices
-    '\u{00E7}' | '\u{0107}' | '\u{0109}' | '\u{010B}' | '\u{010D}' => 'c',
-    '\u{00E8}'..='\u{00EB}' | '\u{0113}' | '\u{0115}' | '\u{0117}' | '\u{0119}' | '\u{011B}' => 'e',
-    '\u{00EC}'..='\u{00EF}' | '\u{0129}' | '\u{012B}' | '\u{012D}' | '\u{012F}' | '\u{0131}' => 'i',
-    '\u{00F1}' | '\u{0144}' | '\u{0146}' | '\u{0148}' => 'n',
-    '\u{00F2}'..='\u{00F6}' | '\u{00F8}' | '\u{014D}' | '\u{014F}' | '\u{0151}' => 'o',
-    '\u{015B}' | '\u{015D}' | '\u{015F}' | '\u{0161}' => 's',
-    '\u{00F9}'..='\u{00FC}'
-    | '\u{0169}'
-    | '\u{016B}'
-    | '\u{016D}'
-    | '\u{016F}'
-    | '\u{0171}'
-    | '\u{0173}' => 'u',
-    '\u{00FD}' | '\u{00FF}' | '\u{0177}' => 'y',
-    '\u{017A}' | '\u{017C}' | '\u{017E}' => 'z',
-    '\u{00F0}' => 'd',
-    '\u{013E}' => 'l',
-    '\u{0155}' | '\u{0157}' | '\u{0159}' => 'r',
-    '\u{0165}' | '\u{0167}' => 't',
-    _ => return None,
-  };
-  Some(base)
+  let code = lowercase as u32;
+  LATIN_BASES
+    .iter()
+    .find_map(|(first, last, base)| (*first..=*last).contains(&code).then_some(*base))
 }
 
 fn normalize_model_search_text(value: &str) -> String {
@@ -389,118 +394,5 @@ pub fn kwargs_from_payload(payload: &Value) -> serde_json::Map<String, Value> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn normalizes_session_name() {
-    assert_eq!(
-      normalize_requested_rlm_subagent_session_name(Some("  worker "), "rlm.spawn").unwrap(),
-      Some("worker".to_string())
-    );
-    assert_eq!(
-      normalize_requested_rlm_subagent_session_name(None, "rlm.spawn").unwrap(),
-      None
-    );
-    assert!(normalize_requested_rlm_subagent_session_name(Some("   "), "rlm.spawn").is_err());
-    let long = "x".repeat(65);
-    assert!(normalize_requested_rlm_subagent_session_name(Some(&long), "rlm.spawn").is_err());
-  }
-
-  #[test]
-  fn normalizes_thinking_and_model() {
-    assert_eq!(
-      normalize_requested_rlm_subagent_thinking_level(Some("Medium"), "rlm.spawn").unwrap(),
-      Some("medium")
-    );
-    assert!(normalize_requested_rlm_subagent_thinking_level(Some("nope"), "rlm.spawn").is_err());
-    assert!(normalize_requested_rlm_subagent_model(Some("  "), "rlm.spawn").is_err());
-    assert_eq!(
-      normalize_requested_rlm_subagent_model(Some(" z-ai/glm-5.3 "), "rlm.spawn").unwrap(),
-      Some("z-ai/glm-5.3".to_string())
-    );
-  }
-
-  #[test]
-  fn default_session_name_shape() {
-    let name =
-      create_default_rlm_subagent_session_name("Fix the API!!  Now", "sub-1234567890abcdef");
-    assert!(name.starts_with("subagent-fix-the-api-now-"));
-    assert!(name.ends_with("cdef"));
-    assert!(name.chars().count() <= 64);
-  }
-
-  #[test]
-  fn model_matches_ranked_and_capped() {
-    let models = vec![
-      RlmModelInfo {
-        provider: "a".into(),
-        id: "glm-5.3".into(),
-        name: "GLM 5.3".into(),
-      },
-      RlmModelInfo {
-        provider: "pi".into(),
-        id: "glm-5.3-turbo".into(),
-        name: "GLM".into(),
-      },
-    ];
-    let matches = find_rlm_model_matches("glm-5.3", &models, 8);
-    assert_eq!(matches.len(), 2);
-    assert_eq!(
-      matches[0].selector, "a/glm-5.3",
-      "exact selector match ranks first"
-    );
-    let matches = find_rlm_model_matches("", &models, 1);
-    assert_eq!(matches.len(), 1, "empty query lists up to the limit");
-    let mut reversed = models;
-    reversed.reverse();
-    let matches = find_rlm_model_matches("", &reversed, 1);
-    assert_eq!(matches[0].selector, "a/glm-5.3");
-    assert_eq!(find_rlm_model_matches("", &reversed, 0), Vec::new());
-
-    let duplicate = RlmModelInfo {
-      name: "AAA".into(),
-      ..reversed[1].clone()
-    };
-    reversed.push(duplicate);
-    let matches = find_rlm_model_matches("glm-5.3", &reversed, 1);
-    assert_eq!(matches[0].name, "GLM 5.3");
-  }
-
-  #[test]
-  fn short_form_resolution_and_error_text() {
-    let models = vec![
-      RlmModelInfo {
-        provider: "local-inference".into(),
-        id: "z-ai/glm-5.3".into(),
-        name: "GLM".into(),
-      },
-      RlmModelInfo {
-        provider: "a".into(),
-        id: "glm-5.3".into(),
-        name: "GLM".into(),
-      },
-    ];
-    assert!(find_unique_rlm_short_form_model_match("glm-5.3", &models, None).is_none());
-    let one = &models[..1];
-    let fallback = &models[0];
-    assert!(
-      find_unique_rlm_short_form_model_match("glm-5.3", &models, Some(fallback)).is_none(),
-      "an ambiguous short form must not resolve through the matching parent model"
-    );
-    let resolved = find_unique_rlm_short_form_model_match("glm-5.3", one, None)
-      .map(super::RlmModelInfo::selector);
-    assert_eq!(resolved.as_deref(), Some("local-inference/z-ai/glm-5.3"));
-    assert_eq!(
-      find_unique_rlm_short_form_model_match("glm-5.3", &[], Some(fallback)),
-      Some(fallback),
-      "a matching parent resolves the reference when the catalog has no matches"
-    );
-    assert!(
-      find_unique_rlm_short_form_model_match("other", &[], Some(fallback)).is_none(),
-      "a nonmatching parent does not resolve a reference when the catalog has no matches"
-    );
-    let message = format_rlm_model_unavailable_error("glm-5.3", "spawn", &models);
-    assert!(message.contains("close matches"));
-  }
-}
+#[path = "rlm_runtime_tests.rs"]
+mod tests;

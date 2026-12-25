@@ -60,9 +60,10 @@ impl ChordError {
   /// unwrapping it when it already is a [`ChordError`].
   #[must_use]
   pub fn from_shared(error: Arc<dyn StdError + Send + Sync + 'static>) -> Self {
-    match error.downcast_ref::<ChordError>() {
-      Some(chord) => chord.clone(),
-      None => Self::External(error),
+    if let Some(chord) = error.downcast_ref::<ChordError>() {
+      chord.clone()
+    } else {
+      Self::External(error)
     }
   }
 
@@ -92,10 +93,9 @@ impl ChordError {
 
 impl From<BoxError> for ChordError {
   fn from(error: BoxError) -> Self {
-    match error.downcast::<ChordError>() {
-      Ok(chord) => *chord,
-      Err(error) => Self::External(Arc::from(error)),
-    }
+    error
+      .downcast::<ChordError>()
+      .map_or_else(|error| Self::External(Arc::from(error)), |chord| *chord)
   }
 }
 
@@ -139,10 +139,12 @@ impl StdError for AggregateError {}
 
 /// TS `throwCollectedErrors`: nothing, the single failure, or an aggregate.
 pub(crate) fn collected(mut errors: Vec<ChordError>, message: &str) -> Result<(), ChordError> {
-  match errors.len() {
-    0 => Ok(()),
-    1 => Err(errors.remove(0)),
-    _ => Err(AggregateError::new(errors, message).into()),
+  if errors.is_empty() {
+    Ok(())
+  } else if errors.len() == 1 {
+    Err(errors.remove(0))
+  } else {
+    Err(AggregateError::new(errors, message).into())
   }
 }
 

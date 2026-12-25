@@ -522,14 +522,16 @@ impl BudgetGate {
   /// other run.
   fn begin(&self, start: RunStart, begin: Begin) -> Result<Option<BudgetReport>, RunError> {
     let current = self.ledger.run()?;
-    let next = match begin {
-      Begin::New => self.ledger.next_run()?,
-      Begin::Current => NextRun::default(),
+    let next = if begin == Begin::New {
+      self.ledger.next_run()?
+    } else {
+      NextRun::default()
     };
     let (limits, run) = self.fill_run(start, begin, current.as_ref(), &next)?;
-    let started = match begin {
-      Begin::New => self.ledger.start_run(limits, run),
-      Begin::Current => self.ledger.set_run(limits, run),
+    let started = if begin == Begin::New {
+      self.ledger.start_run(limits, run)
+    } else {
+      self.ledger.set_run(limits, run)
     };
     match started {
       Ok(report) => {

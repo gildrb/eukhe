@@ -161,9 +161,10 @@ impl Spi {
       return FrontRequest::Rejected;
     };
     // SAFETY: `psn` lives through the synchronous call.
-    match unsafe { (front.set)(&raw const psn, wid, options) } {
-      0 => FrontRequest::Done,
-      _ => FrontRequest::Rejected,
+    if let 0 = unsafe { (front.set)(&raw const psn, wid, options) } {
+      FrontRequest::Done
+    } else {
+      FrontRequest::Rejected
     }
   }
 

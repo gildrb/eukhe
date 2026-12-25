@@ -531,13 +531,14 @@ fn create_aborted_message(partial: &AssistantMessage) -> AssistantMessage {
 /// Wait out one chunk: its tokens (under `tokenizer`) at
 /// `tokens_per_second`, or one yield without a rate.
 async fn schedule_chunk(chunk: &str, tokenizer: &Tokenizer, tokens_per_second: Option<f64>) {
-  match tokens_per_second.filter(|rate| *rate > 0.0) {
-    None => tokio::task::yield_now().await,
-    Some(rate) => {
+  if let Some(rate) = tokens_per_second.filter(|rate| *rate > 0.0) {
+    {
       #[allow(clippy::cast_precision_loss)] // A chunk's tokens are far below 2^53.
       let delay_ms = (tokenizer.count_text(chunk) as f64 / rate) * 1000.0;
       tokio::time::sleep(timer_duration(delay_ms)).await;
     }
+  } else {
+    tokio::task::yield_now().await;
   }
 }
 
@@ -694,24 +695,22 @@ async fn stream_with_deltas(
     }
   }
 
-  let done_reason = match message.stop_reason {
-    StopReason::Pending => return Err(Arc::new(MissingStopReason)),
-    StopReason::Error | StopReason::Aborted => {
-      let reason = if message.stop_reason == StopReason::Error {
-        ErrorReason::Error
-      } else {
-        ErrorReason::Aborted
-      };
-      stream.push_with_result(AssistantMessageEvent::Error {
-        reason,
-        error: message,
-      });
-      return Ok(());
-    }
-    StopReason::Stop | StopReason::Length | StopReason::ToolUse | StopReason::Deferred => {
-      done_reason(message.stop_reason)
-    }
-  };
+  if message.stop_reason == StopReason::Pending {
+    return Err(Arc::new(MissingStopReason));
+  }
+  if matches!(message.stop_reason, StopReason::Error | StopReason::Aborted) {
+    let reason = if message.stop_reason == StopReason::Error {
+      ErrorReason::Error
+    } else {
+      ErrorReason::Aborted
+    };
+    stream.push_with_result(AssistantMessageEvent::Error {
+      reason,
+      error: message,
+    });
+    return Ok(());
+  }
+  let done_reason = done_reason(message.stop_reason);
   stream.push_with_result(AssistantMessageEvent::Done {
     reason: done_reason,
     message,
@@ -765,9 +764,10 @@ async fn notify_response(
   request: &ProviderRequestOptions<Model>,
   model: &Model,
 ) -> Result<(), Thrown> {
-  match &request.on_response {
-    Some(on_response) => on_response(status_ok(), model).await,
-    None => Ok(()),
+  if let Some(on_response) = &request.on_response {
+    on_response(status_ok(), model).await
+  } else {
+    Ok(())
   }
 }
 
@@ -1134,15 +1134,12 @@ impl FauxCore {
     let final_message = if let Some(message) = final_message {
       message
     } else {
-      let message = match self
+      let message = (self
         .resolve_response(&step, &context, submission_options.as_ref(), &model)
-        .await
-      {
-        Ok(message) => message,
-        Err(error) => {
+        .await)
+        .unwrap_or_else(|error| {
           create_error_message(&error, &self.inner.api, &self.inner.provider, &model.id)
-        }
-      };
+        });
       if let Some(entry) = lock(&self.inner.deferred_responses).get_mut(&handle.id) {
         entry.final_message = Some(message.clone());
       }
@@ -1201,9 +1198,10 @@ impl FauxCore {
     if let Some(entry) = lock(&self.inner.deferred_responses).get_mut(&handle.id) {
       entry.cancelled = true;
     }
-    match &options {
-      Some(options) => notify_response(options, request_model).await,
-      None => Ok(()),
+    if let Some(options) = &options {
+      notify_response(options, request_model).await
+    } else {
+      Ok(())
     }
   }
 
@@ -1237,20 +1235,24 @@ impl FauxCore {
 /// Full stream options as the faux simple options: the `deferred` key of
 /// the API-specific options keeps its TS truthiness.
 fn simple_from_provider_options(options: ProviderStreamOptions) -> SimpleStreamOptions {
-  let deferred = options.extra.get("deferred").and_then(|value| match value {
-    JsonValue::Null => None,
-    JsonValue::Object(object) => Some(DeferredRequest::Window(
-      object
+  let deferred = options.extra.get("deferred").and_then(|value| {
+    if let JsonValue::Object(object) = value {
+      let window = object
         .get("window")
         .and_then(JsonValue::as_str)
-        .and_then(|window| match window {
-          "15m" => Some(DeferredWindow::Minutes15),
-          "1h" => Some(DeferredWindow::Hours1),
-          "24h" => Some(DeferredWindow::Hours24),
-          _ => None,
-        }),
-    )),
-    JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) => {
+        .and_then(|window| {
+          [
+            ("15m", DeferredWindow::Minutes15),
+            ("1h", DeferredWindow::Hours1),
+            ("24h", DeferredWindow::Hours24),
+          ]
+          .into_iter()
+          .find_map(|(key, candidate)| (key == window).then_some(candidate))
+        });
+      Some(DeferredRequest::Window(window))
+    } else if value.is_null() {
+      None
+    } else {
       Some(DeferredRequest::Flag(js_truthy(value)))
     }
   });

@@ -1,7 +1,7 @@
 use eukhe_types::pi_ai::IndexMap;
 
+use super::chat_baseline;
 use super::zai_models::ZAI_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::{anthropic_messages_api, openai_completions_api};
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -17,7 +17,7 @@ pub fn zai_provider() -> Provider {
       api_key: Some(env_api_key_auth("Z.AI API key", &["ZAI_API_KEY"])),
       oauth: None,
     },
-    models: builtin_baseline("zai", || chat_models(&ZAI_MODELS)),
+    models: chat_baseline("zai", &ZAI_MODELS),
     api: Some(ProviderApi::ByApi(IndexMap::from([
       ("anthropic-messages".to_owned(), anthropic_messages_api()),
       ("openai-completions".to_owned(), openai_completions_api()),

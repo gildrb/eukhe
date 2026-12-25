@@ -173,15 +173,16 @@ impl Supervisor {
       .get("workerInstanceId")
       .and_then(serde_json::Value::as_str)
       .filter(|stamped| !stamped.is_empty());
-    let instance = match stamped_instance {
-      Some(stamped) => stamped.to_string(),
-      None => resident
+    let instance = if let Some(stamped) = stamped_instance {
+      stamped.to_string()
+    } else {
+      resident
         .descriptor
         .lock()
         .await
         .worker_instance_id
         .clone()
-        .unwrap_or_default(),
+        .unwrap_or_default()
     };
     let counter = summary
       .get("rosterDeltaSequence")

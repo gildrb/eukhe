@@ -66,13 +66,13 @@ pub(super) struct Target<'w> {
 impl<'w> Target<'w> {
   pub(super) fn of(window: &'w Window) -> Result<Self, Error> {
     let pid = window.pid.and_then(|pid| i32::try_from(pid.0).ok());
-    match (pid, windows::server_id(window)) {
-      (Some(pid), Some(wid)) => Ok(Self { pid, wid, window }),
-      (None, _) | (_, None) => Err(refused(format!(
+    let (Some(pid), Some(wid)) = (pid, windows::server_id(window)) else {
+      return Err(refused(format!(
         "window {} has no owning process or window number",
         window.id
-      ))),
-    }
+      )));
+    };
+    Ok(Self { pid, wid, window })
   }
 
   /// `(x, y)` relative to the window's top-left, title bar included.
@@ -128,7 +128,11 @@ fn sent_error(
 }
 
 fn tagged(event: Option<Event>) -> Result<Event, Error> {
-  let event = event.ok_or_else(|| refused("Quartz did not create an input event"))?;
+  let Some(event) = event else {
+    return Err(::core::convert::Into::into(refused(
+      "Quartz did not create an input event",
+    )));
+  };
   event.set_field(FIELD_USER_DATA, SYNTHETIC_TAG);
   Ok(event)
 }
@@ -155,9 +159,11 @@ pub(super) fn make_key(
   target: &Target<'_>,
   purpose: Purpose,
 ) -> Result<(), Error> {
-  let context = spi
-    .connection()
-    .ok_or_else(|| unavailable("the SkyLight connection is unavailable"))?;
+  let Some(context) = spi.connection() else {
+    return Err(::core::convert::Into::into(unavailable(
+      "the SkyLight connection is unavailable",
+    )));
+  };
   let activation = tagged(Event::blank(source))?;
   activation.set_type(APPKIT_DEFINED);
   activation.set_flags(ACTIVATION_FLAGS);
@@ -376,11 +382,16 @@ pub(super) fn insert(
   element
     .write_text("AXSelectedText", text)
     .map_err(|code| ax::after_send(code, "inserting the text"))?;
-  match element.read("AXValue") {
-    Ok(Some(Value::Text(after))) if after == expected => Ok(Insertion::Inserted),
-    Ok(_) | Err(_) => Err(Error::Unverified(Unverified::AxUnconfirmed {
+  let inserted = matches!(
+    element.read("AXValue"),
+    Ok(Some(Value::Text(after))) if after == expected
+  );
+  if inserted {
+    Ok(Insertion::Inserted)
+  } else {
+    Err(Error::Unverified(Unverified::AxUnconfirmed {
       detail: "the text was inserted, but the field does not read as expected after it".into(),
-    })),
+    }))
   }
 }
 
@@ -691,12 +702,14 @@ pub(super) fn takeover<'a, T>(
   delivery: &'a Delivery<'a>,
   input: impl FnOnce(&Foreground<'a>) -> Result<T, Error>,
 ) -> Result<T, Error> {
-  let psn = spi.psn_of(target.pid).ok_or_else(|| {
-    refused(format!(
-      "{} has no process serial number",
-      target.window.app
-    ))
-  })?;
+  let Some(psn) = spi.psn_of(target.pid) else {
+    return Err(::core::convert::Into::into({
+      refused(format!(
+        "{} has no process serial number",
+        target.window.app
+      ))
+    }));
+  };
   let previous = spi.front_process();
   let handback = Handback {
     previous,
@@ -809,23 +822,5 @@ pub(super) fn foreground_pointer(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn insertion_replaces_the_selection_in_utf16_units() {
-    assert_eq!(replace_utf16("héllo", 1, 1, "e").as_deref(), Some("hello"));
-    assert_eq!(replace_utf16("ab", 2, 0, "c").as_deref(), Some("abc"));
-    // 😀 is two UTF-16 units: a range that splits it is refused.
-    assert_eq!(replace_utf16("😀x", 1, 0, "y"), None);
-    assert_eq!(replace_utf16("😀x", 2, 1, "y").as_deref(), Some("😀y"));
-    assert_eq!(replace_utf16("ab", 3, 0, "c"), None);
-  }
-
-  #[test]
-  fn modifiers_map_to_quartz_flags() {
-    let held = Modifiers::NONE.with(Modifier::Meta).with(Modifier::Shift);
-    assert_eq!(modifier_flags(held), 0x0012_0000);
-    assert_eq!(modifier_flags(Modifiers::NONE), 0);
-  }
-}
+#[path = "input_tests.rs"]
+mod tests;

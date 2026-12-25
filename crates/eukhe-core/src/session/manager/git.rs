@@ -44,9 +44,11 @@ pub fn capture_git_context(cwd: &Path) -> Option<GitContext> {
   Some(GitContext {
     // Display-only normalization: a remote that is not a valid package
     // source is recorded verbatim.
-    repo_url: remote.map(|url| match crate::packages::parse_git_url(&url) {
-      Ok(Some(source)) => source.repo,
-      Ok(None) | Err(_) => url,
+    repo_url: remote.map(|url| {
+      crate::packages::parse_git_url(&url)
+        .ok()
+        .flatten()
+        .map_or(url, |source| source.repo)
     }),
     commit,
     branch,

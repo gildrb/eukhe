@@ -29,15 +29,18 @@ enum RunEnd {
   Paused,
 }
 
+const RUN_END_STATUSES: [CellStatus; 4] = [
+  CellStatus::Ok,
+  CellStatus::Error,
+  CellStatus::Aborted,
+  CellStatus::Error,
+];
+
 impl RunEnd {
   /// The report header's status: a paused run reports the failure that
   /// paused it.
   fn status(self) -> CellStatus {
-    match self {
-      Self::Done => CellStatus::Ok,
-      Self::Failed | Self::Paused => CellStatus::Error,
-      Self::Stopped => CellStatus::Aborted,
-    }
+    RUN_END_STATUSES[self as usize]
   }
 }
 
@@ -73,9 +76,10 @@ async fn deliver(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Val
   let job = JobId::new(format!("factory-{}", report.run_id))?;
   let cx = background();
   let harness = runtime.deps.harness.require()?;
-  let conversation_id = match &call.call {
-    Some(api) => api.conversation_id(),
-    None => main_conversation_id(&harness, &cx).await?,
+  let conversation_id = if let Some(api) = &call.call {
+    api.conversation_id()
+  } else {
+    main_conversation_id(&harness, &cx).await?
   };
   let conversation = require_conversation(&harness, conversation_id, &cx).await?;
   let status = report.state.status();

@@ -101,15 +101,16 @@ impl Desktops {
     let screen = self.screen().await?;
     let owned = Arc::clone(screen);
     let mut job = tokio::task::spawn_blocking(move || work(owned.as_ref()));
-    let joined = match cx.abort_signal() {
-      None => job.await,
-      Some(signal) => tokio::select! {
+    let joined = if let Some(signal) = cx.abort_signal() {
+      tokio::select! {
           joined = &mut job => joined,
           _ = signal.cancelled() => {
               screen.cancel();
               job.await
           }
-      },
+      }
+    } else {
+      job.await
     };
     Ok(joined??)
   }

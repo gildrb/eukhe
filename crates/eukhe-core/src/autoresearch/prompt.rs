@@ -59,16 +59,8 @@ pub(crate) fn text(snapshot: &Snapshot, branch: Option<&str>) -> Option<String> 
     return None;
   }
   let branch = branch.map_or_else(String::new, |branch| format!(" Branch: `{branch}`."));
-  Some(match &snapshot.config {
-    None => format!(
-      "Autoresearch mode is on and this branch has no experiment yet.{branch} The user's \
-message that turned the mode on is the goal. Build the benchmark harness that measures it; \
-optimisation starts only after `autoresearch.init`.\n\nFollow the autoresearch skill. Write \
-`autoresearch.sh` in the repository root (exit 0 on success, a deterministic workload, one \
-`METRIC <name>=<value>` line for the primary metric), validate it with `bash autoresearch.sh`, \
-then call `await autoresearch.init(...)` with the goal and run the baseline."
-    ),
-    Some(config) => {
+  Some(if let Some(config) = &snapshot.config {
+    {
       let unit = if config.unit.is_empty() {
         String::new()
       } else {
@@ -80,15 +72,24 @@ then call `await autoresearch.init(...)` with the goal and run the baseline."
       });
       format!(
         "Autoresearch mode is on: experiment `{name}`.{branch} Goal: {goal}\n\nPrimary \
-metric `{metric}`{unit}, {better} is better.{cap}\n\nFollow the autoresearch skill. `await \
-autoresearch.state()` is the source of truth for the goal, scope, runs and notes; inspect recent \
-git history for context. Log a pending run before you run again. Continue the most promising \
-unfinished direction and keep iterating until the user stops you or the iteration cap is \
-reached. Preserve correctness; never game the benchmark.",
+  metric `{metric}`{unit}, {better} is better.{cap}\n\nFollow the autoresearch skill. `await \
+  autoresearch.state()` is the source of truth for the goal, scope, runs and notes; inspect recent \
+  git history for context. Log a pending run before you run again. Continue the most promising \
+  unfinished direction and keep iterating until the user stops you or the iteration cap is \
+  reached. Preserve correctness; never game the benchmark.",
         name = config.name,
         goal = config.goal,
         metric = config.metric,
       )
     }
+  } else {
+    format!(
+      "Autoresearch mode is on and this branch has no experiment yet.{branch} The user's \
+  message that turned the mode on is the goal. Build the benchmark harness that measures it; \
+  optimisation starts only after `autoresearch.init`.\n\nFollow the autoresearch skill. Write \
+  `autoresearch.sh` in the repository root (exit 0 on success, a deterministic workload, one \
+  `METRIC <name>=<value>` line for the primary metric), validate it with `bash autoresearch.sh`, \
+  then call `await autoresearch.init(...)` with the goal and run the baseline."
+    )
   })
 }

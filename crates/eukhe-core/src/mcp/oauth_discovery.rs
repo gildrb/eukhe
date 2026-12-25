@@ -12,7 +12,11 @@ pub(crate) const TOKEN_EXPIRY_BUFFER_MS: i64 = 5 * 60 * 1000;
 
 /// An absolute HTTPS URL without credentials or a fragment.
 pub(crate) fn validated_https_url(value: &str, name: &str) -> Result<Url> {
-  let url = Url::parse(value).map_err(|_| anyhow!("{name} must be an absolute HTTPS URL"))?;
+  let Ok(url) = Url::parse(value) else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "{name} must be an absolute HTTPS URL"
+    )));
+  };
   if url.scheme() != "https"
     || !url.username().is_empty()
     || url.password().is_some()
@@ -160,20 +164,25 @@ async fn discover_authorization_server(
       headers: Vec::new(),
       body: None,
     };
-    match http.request(request).await {
-      Ok(response) => {
-        if response.status == 404 {
-          continue;
-        }
-        match json_metadata(&response, candidate)
-          .and_then(|value| authorization_server_metadata(&value, issuer, require_exact_issuer))
-        {
-          Ok(metadata) => return Ok(metadata),
-          Err(error) => last_error = Some(error.to_string()),
-        }
-      }
-      Err(error) => last_error = Some(error.to_string()),
+    let Some(response) = http
+      .request(request)
+      .await
+      .map_err(|error| last_error = Some(error.to_string()))
+      .ok()
+    else {
+      continue;
+    };
+    if response.status == 404 {
+      continue;
     }
+    let Some(metadata) = json_metadata(&response, candidate)
+      .and_then(|value| authorization_server_metadata(&value, issuer, require_exact_issuer))
+      .map_err(|error| last_error = Some(error.to_string()))
+      .ok()
+    else {
+      continue;
+    };
+    return Ok(metadata);
   }
   bail!(
     "Could not discover OAuth metadata for {issuer}. Tried {}. Last error: {}",
@@ -202,12 +211,10 @@ fn resource_metadata(
   let Some(servers) = object
     .get("authorization_servers")
     .and_then(|value| value.as_array())
+    .filter(|servers| !servers.is_empty())
   else {
     bail!("Protected-resource metadata has no authorization_servers");
   };
-  if servers.is_empty() {
-    bail!("Protected-resource metadata has no authorization_servers");
-  }
   let mut issuers = Vec::new();
   for server in servers {
     let Some(issuer) = server.as_str() else {
@@ -318,10 +325,10 @@ async fn try_protected_resource_metadata(
     .await
     .ok()
     .and_then(|response| header_resource_metadata(response.header("www-authenticate")));
-  let candidate = match &header_url {
-    Some(pointer) => String::from(validated_https_url(pointer, "resource_metadata")?),
-    None => resource_metadata_url(resource_url),
-  };
+  let candidate = header_url.as_deref().map_or_else(
+    || Ok(resource_metadata_url(resource_url)),
+    |pointer| validated_https_url(pointer, "resource_metadata").map(String::from),
+  )?;
   let request = OAuthHttpRequest {
     method: OAuthHttpMethod::Get,
     url: candidate.clone(),
@@ -474,177 +481,5 @@ pub(crate) fn random_state() -> String {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn https_url_validation() {
-    assert!(validated_https_url("https://mcp.example/mcp", ENDPOINT_LABEL).is_ok());
-    let error = validated_https_url("notaurl", ENDPOINT_LABEL)
-      .unwrap_err()
-      .to_string();
-    assert_eq!(error, "MCP endpoint must be an absolute HTTPS URL");
-    let error = validated_https_url("http://insecure.example", ENDPOINT_LABEL)
-      .unwrap_err()
-      .to_string();
-    assert_eq!(
-      error,
-      "MCP endpoint must be an absolute HTTPS URL without credentials or a fragment"
-    );
-    let error = validated_https_url("https://user:pw@example.com", ENDPOINT_LABEL)
-      .unwrap_err()
-      .to_string();
-    assert_eq!(
-      error,
-      "MCP endpoint must be an absolute HTTPS URL without credentials or a fragment"
-    );
-  }
-
-  #[test]
-  fn canonical_resource_forms() {
-    assert_eq!(
-      canonical_resource(&Url::parse("https://root.example/").unwrap()),
-      "https://root.example"
-    );
-    assert_eq!(
-      canonical_resource(&Url::parse("https://root.example").unwrap()),
-      "https://root.example"
-    );
-    assert_eq!(
-      canonical_resource(&Url::parse("https://root.example/mcp").unwrap()),
-      "https://root.example/mcp"
-    );
-    let resource = Url::parse("https://mcp.example/mcp?tenant=a").unwrap();
-    assert_eq!(
-      canonical_resource(&resource),
-      "https://mcp.example/mcp?tenant=a"
-    );
-    assert_eq!(
-      resource_metadata_url(&resource),
-      "https://mcp.example/.well-known/oauth-protected-resource/mcp?tenant=a"
-    );
-  }
-
-  #[test]
-  fn authorization_server_metadata_urls_cover_both_locations() {
-    let issuer = Url::parse("https://login.example/tenant").unwrap();
-    assert_eq!(
-      authorization_server_metadata_urls(&issuer),
-      vec![
-        "https://login.example/.well-known/oauth-authorization-server/tenant".to_string(),
-        "https://login.example/tenant/.well-known/openid-configuration".to_string(),
-      ]
-    );
-  }
-
-  #[test]
-  fn metadata_validation_messages() {
-    let issuer = "https://login.example/tenant";
-    let error = authorization_server_metadata(&serde_json::json!({}), issuer, true)
-      .unwrap_err()
-      .to_string();
-    assert_eq!(
-      error,
-      format!("Authorization server metadata for {issuer} is missing its issuer")
-    );
-    let error = authorization_server_metadata(
-      &serde_json::json!({ "issuer": "https://wrong.example" }),
-      issuer,
-      true,
-    )
-    .unwrap_err()
-    .to_string();
-    assert_eq!(
-      error,
-      format!("Authorization server metadata issuer does not exactly match {issuer}")
-    );
-    let error = authorization_server_metadata(
-      &serde_json::json!({ "issuer": "https://other.example/tenant" }),
-      issuer,
-      false,
-    )
-    .unwrap_err()
-    .to_string();
-    assert_eq!(
-      error,
-      "Origin authorization server metadata issuer must stay on https://login.example"
-    );
-    let error =
-      authorization_server_metadata(&serde_json::json!({ "issuer": issuer }), issuer, true)
-        .unwrap_err()
-        .to_string();
-    assert_eq!(
-      error,
-      format!("Authorization server metadata for {issuer} is missing required endpoints")
-    );
-    let metadata = authorization_server_metadata(
-      &serde_json::json!({
-          "issuer": issuer,
-          "authorization_endpoint": "https://login.example/tenant/authorize",
-          "token_endpoint": "https://login.example/tenant/token",
-          "registration_endpoint": "https://login.example/tenant/register",
-          "scopes_supported": ["read", "write"],
-      }),
-      issuer,
-      true,
-    )
-    .unwrap();
-    assert_eq!(
-      metadata,
-      AuthServerMetadata {
-        issuer: issuer.to_string(),
-        authorization_endpoint: "https://login.example/tenant/authorize".to_string(),
-        token_endpoint: "https://login.example/tenant/token".to_string(),
-        registration_endpoint: Some("https://login.example/tenant/register".to_string()),
-        scopes_supported: Some(vec!["read".to_string(), "write".to_string()]),
-      }
-    );
-  }
-
-  #[test]
-  fn protected_resource_metadata_validation() {
-    let error = resource_metadata(
-      &serde_json::json!({ "resource": "https://other/mcp" }),
-      "https://mcp.example/mcp",
-    )
-    .unwrap_err()
-    .to_string();
-    assert_eq!(
-      error,
-      "Protected-resource metadata resource does not exactly match https://mcp.example/mcp"
-    );
-    let error = resource_metadata(
-      &serde_json::json!({ "resource": "https://mcp.example/mcp" }),
-      "https://mcp.example/mcp",
-    )
-    .unwrap_err()
-    .to_string();
-    assert_eq!(
-      error,
-      "Protected-resource metadata has no authorization_servers"
-    );
-  }
-
-  #[test]
-  fn www_authenticate_resource_metadata_pointer() {
-    assert_eq!(
-      header_resource_metadata(Some(
-        r#"Bearer realm="mcp", resource_metadata="https://metadata.example/rm""#
-      )),
-      Some("https://metadata.example/rm".to_string())
-    );
-    assert_eq!(header_resource_metadata(None), None);
-    assert_eq!(header_resource_metadata(Some("Basic realm=\"x\"")), None);
-  }
-
-  #[test]
-  fn pkce_shapes() {
-    let (verifier, challenge) = generate_pkce();
-    assert_eq!(verifier.len(), 43);
-    assert_eq!(challenge.len(), 43);
-    assert_ne!(verifier, challenge);
-    let state = random_state();
-    assert_eq!(state.len(), 43);
-    assert_ne!(state, random_state());
-  }
-}
+#[path = "oauth_discovery_tests.rs"]
+mod tests;

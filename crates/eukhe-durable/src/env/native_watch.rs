@@ -279,15 +279,14 @@ impl Drop for NativeFileWatcher {
 /// Run `work` on a blocking thread, as Node runs `fs` calls on its thread
 /// pool.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
-  match tokio::task::spawn_blocking(work).await {
-    Ok(value) => value,
-    Err(error) => match error.try_into_panic() {
+  tokio::task::spawn_blocking(work)
+    .await
+    .unwrap_or_else(|error| match error.try_into_panic() {
       Ok(payload) => panic::resume_unwind(payload),
       // Blocking tasks are only cancelled by a runtime shutting down, which
       // stops this task too.
       Err(error) => panic!("blocking watch task cancelled: {error}"),
-    },
-  }
+    })
 }
 
 impl Shared {
@@ -490,9 +489,11 @@ impl Shared {
         break;
       }
       if report == Report::Changes {
-        for path in diff(&state.snapshot, &scan.snapshot) {
-          changed.insert(self.reported(path));
-        }
+        changed.extend(
+          diff(&state.snapshot, &scan.snapshot)
+            .into_iter()
+            .map(|path| self.reported(path)),
+        );
       }
       state.snapshot = scan.snapshot;
       if self.polling.load(Ordering::SeqCst) {
@@ -559,25 +560,27 @@ impl Shared {
         .is_some_and(|entry| entry.kind == EntryKind::Directory)
     };
     for target in &self.targets {
-      for ancestor in ancestors_of(&target.path) {
-        if is_directory(&ancestor) {
-          let listener = Listener::Directory(ancestor.clone());
-          want(&ancestor, listener);
-        }
-      }
+      ancestors_of(&target.path)
+        .into_iter()
+        .filter(|ancestor| is_directory(ancestor))
+        .for_each(|ancestor| {
+          want(&ancestor, Listener::Directory(ancestor.clone()));
+        });
       if !is_directory(&target.path) {
         continue;
       }
       want(&target.path, Listener::Directory(target.path.clone()));
       if target.recursive {
-        for (path, entry) in snapshot.iter() {
-          if entry.kind == EntryKind::Directory
-            && *path != target.path
-            && is_within(path, &target.path)
-          {
-            want(path, Listener::Directory(path.clone()));
-          }
-        }
+        snapshot
+          .iter()
+          .filter(|(path, entry)| {
+            entry.kind == EntryKind::Directory
+              && path.as_str() != target.path
+              && is_within(path.as_str(), &target.path)
+          })
+          .for_each(|(path, _)| {
+            want(path.as_str(), Listener::Directory(path.clone()));
+          });
       }
     }
     #[cfg(target_os = "macos")]
@@ -691,9 +694,10 @@ impl Shared {
 
   /// TS `#onEvent`.
   fn on_event(self: &Arc<Self>, state: &mut State, directory: &str, filename: Option<&str>) {
-    let path = match filename {
-      None => directory.to_owned(),
-      Some(name) => join(directory, name),
+    let path = if let Some(name) = filename {
+      join(directory, name)
+    } else {
+      directory.to_owned()
     };
     // Events about unrelated siblings of an ancestor, or about excluded entries, are ignored.
     let relevant = self.in_scope(&path);
@@ -737,15 +741,16 @@ impl Shared {
 /// TS `#diff` before `#reported`: paths added, changed, or removed.
 fn diff<'a>(previous: &'a Snapshot, next: &'a Snapshot) -> Vec<&'a str> {
   let mut changed = Vec::new();
-  for (path, entry) in next {
-    if previous.get(path) != Some(entry) {
-      changed.push(path.as_str());
-    }
-  }
-  for path in previous.keys() {
-    if !next.contains_key(path) {
-      changed.push(path.as_str());
-    }
-  }
+  changed.extend(
+    next
+      .iter()
+      .filter_map(|(path, entry)| (previous.get(path) != Some(entry)).then_some(path.as_str())),
+  );
+  changed.extend(
+    previous
+      .keys()
+      .filter(|path| !next.contains_key(*path))
+      .map(String::as_str),
+  );
   changed
 }

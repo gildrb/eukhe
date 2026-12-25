@@ -161,13 +161,15 @@ impl SessionNavigation {
     }
     let live = self.live()?;
     let sessions_dir = sessions_dir_of(live.storage_dir.as_deref(), agent_dir)?;
-    let stem = input
+    let Some(stem) = input
       .file_stem()
       .and_then(|stem| stem.to_str())
       .filter(|stem| !stem.is_empty())
-      .ok_or_else(|| {
+    else {
+      return Err(::core::convert::Into::into({
         CommandFailure::plain(format!("Invalid session file name: {}", input.display()))
-      })?;
+      }));
+    };
     let target = sessions_dir.join(format!("{stem}.jsonl"));
     let in_place = canonical_session_path(&target) == canonical_session_path(input);
     if !in_place {
@@ -248,9 +250,10 @@ impl SessionNavigation {
 ///
 /// The agent's sessions directory does not resolve.
 fn sessions_dir_of(storage_dir: Option<&Path>, agent_dir: &Path) -> anyhow::Result<PathBuf> {
-  match storage_dir.and_then(Path::parent) {
-    Some(dir) => Ok(dir.to_path_buf()),
-    None => crate::paths::sessions_dir(agent_dir),
+  if let Some(dir) = storage_dir.and_then(Path::parent) {
+    Ok(dir.to_path_buf())
+  } else {
+    crate::paths::sessions_dir(agent_dir)
   }
 }
 
@@ -268,9 +271,12 @@ fn sessions_dir_of(storage_dir: Option<&Path>, agent_dir: &Path) -> anyhow::Resu
 /// temp removal fails.
 fn publish_import_copy(source: &Path, destination: &Path) -> anyhow::Result<()> {
   use anyhow::Context as _;
-  let name = destination
-    .file_name()
-    .ok_or_else(|| anyhow::anyhow!("invalid import destination {}", destination.display()))?;
+  let Some(name) = destination.file_name() else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "invalid import destination {}",
+      destination.display()
+    )));
+  };
   let mut temp_name = std::ffi::OsString::from(".");
   temp_name.push(name);
   temp_name.push(format!(".import-{}.tmp", uuid::Uuid::new_v4().simple()));

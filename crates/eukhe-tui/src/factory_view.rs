@@ -677,9 +677,10 @@ impl FactoryView {
 
   fn stats_line(run: &FactoryRunSnapshot) -> String {
     let elapsed = format_duration(run.elapsed_ms);
-    let budget = match run.budget_limit_ms {
-      Some(limit) => format!("budget {}/{}", elapsed, format_duration(limit)),
-      None => format!("elapsed {elapsed}"),
+    let budget = if let Some(limit) = run.budget_limit_ms {
+      format!("budget {}/{}", elapsed, format_duration(limit))
+    } else {
+      format!("elapsed {elapsed}")
     };
     let mut parts = vec![budget];
     let running = if let Some(usage) = &run.usage {

@@ -189,11 +189,13 @@ fn exclude_jj_from_git(root: &Path) -> std::io::Result<()> {
   let Some(file) = git_exclude_file(root) else {
     return Ok(());
   };
-  let text = match std::fs::read_to_string(&file) {
-    Ok(text) => text,
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => String::new(),
-    Err(error) => return Err(error),
-  };
+  let text = std::fs::read_to_string(&file).or_else(|error| {
+    if error.kind() == std::io::ErrorKind::NotFound {
+      Ok(String::new())
+    } else {
+      Err(error)
+    }
+  })?;
   if text
     .lines()
     .any(|line| line.trim() == ".jj/" || line.trim() == ".jj")
@@ -316,13 +318,12 @@ fn prepare_destination(dest: &Path) -> anyhow::Result<()> {
 
 /// `path` with its parent resolved when `path` itself does not exist yet.
 fn resolved_path(path: &Path) -> PathBuf {
-  match std::fs::canonicalize(path) {
-    Ok(resolved) => resolved,
-    Err(_) => match (path.parent(), path.file_name()) {
-      (Some(parent), Some(name)) => std::fs::canonicalize(parent)
-        .map_or_else(|_| path.to_path_buf(), |parent| parent.join(name)),
-      _ => path.to_path_buf(),
-    },
+  if let Ok(resolved) = std::fs::canonicalize(path) {
+    resolved
+  } else if let (Some(parent), Some(name)) = (path.parent(), path.file_name()) {
+    std::fs::canonicalize(parent).map_or_else(|_| path.to_path_buf(), |parent| parent.join(name))
+  } else {
+    path.to_path_buf()
   }
 }
 
@@ -462,9 +463,10 @@ async fn conflicted_paths(tree: &MergedTree) -> anyhow::Result<Vec<PathBuf>> {
 
 /// The tree of `commit`'s first parent, else the empty root tree.
 async fn parent_tree(repo: &Arc<ReadonlyRepo>, commit: &Commit) -> anyhow::Result<MergedTree> {
-  match commit.parent_ids().first() {
-    Some(id) => Ok(repo.store().get_commit_async(id).await?.tree()),
-    None => Ok(repo.store().root_commit().await.tree()),
+  if let Some(id) = commit.parent_ids().first() {
+    Ok(repo.store().get_commit_async(id).await?.tree())
+  } else {
+    Ok(repo.store().root_commit().await.tree())
   }
 }
 
@@ -578,10 +580,14 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
     bail!("workspace {name:?} already exists");
   }
   let root = workspace.workspace_root().to_path_buf();
-  let dest = match destination {
-    Some(path) if path.is_absolute() => path.to_path_buf(),
-    Some(path) => cwd.join(path),
-    None => default_destination(&root, &name)?,
+  let dest = if let Some(path) = destination {
+    if path.is_absolute() {
+      path.to_path_buf()
+    } else {
+      cwd.join(path)
+    }
+  } else {
+    default_destination(&root, &name)?
   };
   reject_workspace_overlap(&repo, &dest)?;
   repo = snapshot(&mut workspace, &repo, &current, Tracking::Ignored).await?;

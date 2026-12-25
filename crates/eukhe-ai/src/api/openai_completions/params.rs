@@ -9,6 +9,7 @@ use super::convert::{
 use super::tags::PartType;
 use super::OpenAICompletionsOptions;
 use crate::api::cache_breakpoints::placed_marks;
+use crate::api::insert_if_some;
 use crate::api::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use crate::api::simple_options::{
   clamp_thinking_budget_to_answer_room, openai_output_cap, resolve_sampling_params,
@@ -49,13 +50,14 @@ fn level_map(model: &Model, level: ModelThinkingLevel) -> Option<Option<&str>> {
 fn mapped_effort_or_default(model: &Model, effort: ThinkingLevel) -> &str {
   level_map(model, effort.into())
     .flatten()
-    .unwrap_or_else(|| effort.as_str())
+    .unwrap_or(effort.as_str())
 }
 
 /// Templates and Z.AI honor explicit nulls. Only a missing entry gets a default.
 fn template_effort(model: &Model, effort: Option<ThinkingLevel>) -> Option<&str> {
   let level = effort.map_or(ModelThinkingLevel::Off, ModelThinkingLevel::from);
-  level_map(model, level).unwrap_or_else(|| effort.map(ThinkingLevel::as_str))
+  let fallback = effort.map(ThinkingLevel::as_str);
+  level_map(model, level).unwrap_or(fallback)
 }
 
 fn insert(params: &mut JsonObject, key: &str, value: JsonValue) {
@@ -108,9 +110,11 @@ pub(crate) fn build_params(
   if (model.base_url.contains("api.openai.com") && cache_retention != CacheRetention::None)
     || long_retention
   {
-    if let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_deref()) {
-      insert(&mut params, "prompt_cache_key", json!(key));
-    }
+    insert_if_some(
+      &mut params,
+      "prompt_cache_key",
+      clamp_openai_prompt_cache_key(stream_options.session_id.as_deref()).map(|key| json!(key)),
+    );
   }
   if long_retention {
     insert(&mut params, "prompt_cache_retention", json!("24h"));
@@ -136,17 +140,19 @@ pub(crate) fn build_params(
     .max_tokens
     .filter(|tokens| *tokens != 0)
     .map(|tokens| openai_output_cap(model, tokens, compat.clamp_output_to_model_max));
-  if let Some(cap) = output_cap {
-    insert(&mut params, compat.max_tokens_field.as_str(), json!(cap));
-  }
+  insert_if_some(
+    &mut params,
+    compat.max_tokens_field.as_str(),
+    output_cap.map(|cap| json!(cap)),
+  );
 
-  if let Some(temperature) = stream_options.temperature {
-    insert(
-      &mut params,
-      "temperature",
-      crate::utils::js::js_number_value(temperature),
-    );
-  }
+  insert_if_some(
+    &mut params,
+    "temperature",
+    stream_options
+      .temperature
+      .map(crate::utils::js::js_number_value),
+  );
 
   // Anthropic proxies require even an empty tools array after tool use.
   // Z.AI streams tools only when declarations accompany the request.
@@ -190,10 +196,9 @@ pub(crate) fn build_params(
 
     // A top-level budget can accompany any format. Reasoning and the answer
     // share the cap, so reserve answer room before projecting either field.
-    let field = compat.thinking_token_budget_field.or_else(|| {
-      (compat.supports_thinking_token_budget == Some(true))
-        .then_some(ThinkingTokenBudgetField::ThinkingTokenBudget)
-    });
+    let budget_field_fallback = (compat.supports_thinking_token_budget == Some(true))
+      .then_some(ThinkingTokenBudgetField::ThinkingTokenBudget);
+    let field = compat.thinking_token_budget_field.or(budget_field_fallback);
     if let (Some(field), Some(budget)) = (field, thinking_budget) {
       insert(&mut params, field.as_str(), json!(budget));
     }
@@ -302,24 +307,15 @@ fn apply_thinking_format(
       values.extend(template.iter().filter_map(|(key, value)| {
         template_value(value, effort, mapped, thinking_budget).map(|value| (key.clone(), value))
       }));
-      if !values.is_empty() {
-        insert(params, field, JsonValue::Object(values));
-      }
+      insert_if_some(
+        params,
+        field,
+        (!values.is_empty()).then_some(JsonValue::Object(values)),
+      );
       mapped.filter(|_| baseten && compat.supports_reasoning_effort)
     }
     ThinkingFormat::OpenRouter | ThinkingFormat::StringThinking => {
-      let value = match effort {
-        Some(level) => Some(mapped_effort_or_default(model, level)),
-        None => level_map(model, ModelThinkingLevel::Off).unwrap_or(Some("none")),
-      };
-      if let Some(value) = value {
-        if compat.thinking_format == ThinkingFormat::OpenRouter {
-          insert(params, "reasoning", json!({ "effort": value }));
-        } else {
-          insert(params, "thinking", json!(value));
-        }
-      }
-      None
+      write_string_thinking(model, compat, effort, params)
     }
     ThinkingFormat::AntLing => {
       if let Some(level) = effort {
@@ -358,6 +354,27 @@ fn apply_thinking_format(
   if let Some(value) = wire_effort {
     insert(params, "reasoning_effort", json!(value));
   }
+}
+
+fn write_string_thinking<'a>(
+  model: &Model,
+  compat: &ResolvedCompat,
+  effort: Option<ThinkingLevel>,
+  params: &mut JsonObject,
+) -> Option<&'a str> {
+  let value = if let Some(level) = effort {
+    Some(mapped_effort_or_default(model, level))
+  } else {
+    level_map(model, ModelThinkingLevel::Off).unwrap_or(Some("none"))
+  };
+  if let Some(value) = value {
+    if compat.thinking_format == ThinkingFormat::OpenRouter {
+      insert(params, "reasoning", json!({ "effort": value }));
+    } else {
+      insert(params, "thinking", json!(value));
+    }
+  }
+  None
 }
 
 /// Explicit disable takes precedence over the lowest-effort fallback.

@@ -169,13 +169,12 @@ impl Scrubber {
     let mut copied = 0;
     for (&(start, end, class), token) in found.iter().zip(asked) {
       out.push_str(&input[copied..start]);
-      match token {
-        Token::Mapped(index) => {
-          out.push_str(class.name());
-          out.push('_');
-          out.push_str(&index.to_string());
-        }
-        Token::OneWay => out.push_str(&pseudonym(class, &input[start..end])),
+      if let Token::Mapped(index) = token {
+        out.push_str(class.name());
+        out.push('_');
+        out.push_str(&index.to_string());
+      } else {
+        out.push_str(&pseudonym(class, &input[start..end]));
       }
       copied = end;
     }
@@ -223,21 +222,21 @@ impl Scrubber {
       .map(|message| match message {
         Message::System(system) => {
           let mut system = system.clone();
-          match &mut system.content {
-            SystemContent::Text(text) => self.scrub_in_place(text),
-            SystemContent::Blocks(blocks) => {
-              for block in blocks {
-                self.scrub_arc_in_place(&mut block.text);
-              }
+          if let SystemContent::Text(text) = &mut system.content {
+            self.scrub_in_place(text);
+          } else if let SystemContent::Blocks(blocks) = &mut system.content {
+            for block in blocks {
+              self.scrub_arc_in_place(&mut block.text);
             }
           }
           Message::System(system)
         }
         Message::User(user) => {
           let mut user = user.clone();
-          match &mut user.content {
-            UserContent::Text(text) => self.scrub_in_place(text),
-            UserContent::Blocks(blocks) => self.scrub_text_blocks(blocks),
+          if let UserContent::Text(text) = &mut user.content {
+            self.scrub_in_place(text);
+          } else if let UserContent::Blocks(blocks) = &mut user.content {
+            self.scrub_text_blocks(blocks);
           }
           Message::User(user)
         }
@@ -279,20 +278,19 @@ impl Scrubber {
   /// with nothing to scrub keep their clone's copy untouched.
   #[must_use]
   pub fn scrub_json(&self, value: &serde_json::Value) -> serde_json::Value {
-    match value {
-      serde_json::Value::String(text) => {
-        serde_json::Value::String(self.scrub_cow(text).into_owned())
-      }
-      serde_json::Value::Array(items) => {
-        serde_json::Value::Array(items.iter().map(|item| self.scrub_json(item)).collect())
-      }
-      serde_json::Value::Object(map) => serde_json::Value::Object(
+    if let serde_json::Value::String(text) = value {
+      serde_json::Value::String(self.scrub_cow(text).into_owned())
+    } else if let serde_json::Value::Array(items) = value {
+      serde_json::Value::Array(items.iter().map(|item| self.scrub_json(item)).collect())
+    } else if let serde_json::Value::Object(map) = value {
+      serde_json::Value::Object(
         map
           .iter()
           .map(|(key, value)| (key.clone(), self.scrub_json(value)))
           .collect(),
-      ),
-      other => other.clone(),
+      )
+    } else {
+      value.clone()
     }
   }
 

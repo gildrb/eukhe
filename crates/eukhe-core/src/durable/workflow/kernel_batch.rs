@@ -41,11 +41,16 @@ impl Services {
 
 /// The scopes of a `tree.batch` request's agents, in order.
 fn scopes(data: &Value) -> anyhow::Result<Vec<Vec<String>>> {
-  data
+  let Some(agents) = data
     .get("agents")
     .and_then(Value::as_array)
     .filter(|agents| !agents.is_empty())
-    .ok_or_else(|| anyhow::anyhow!("tree.batch: agents must be a non-empty list"))?
+  else {
+    return Err(anyhow::anyhow!(
+      "tree.batch: agents must be a non-empty list"
+    ));
+  };
+  agents
     .iter()
     .map(|agent| {
       agent
@@ -101,8 +106,11 @@ async fn admit(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value>
   let leaves = (1_u32..)
     .zip(scopes)
     .map(|(ordinal, scope)| {
-      let leaf = place(&batch, &crowned, ordinal)
-        .ok_or_else(|| anyhow::anyhow!("tree.batch: agent {ordinal} has no place"))?;
+      let Some(leaf) = place(&batch, &crowned, ordinal) else {
+        return Err(::core::convert::Into::into(anyhow::anyhow!(
+          "tree.batch: agent {ordinal} has no place"
+        )));
+      };
       Ok(json!({
           "kwargs": tree::leaf_kwargs(&batch, &leaf),
           "head": access_line(&Access::Writes(scope)),
@@ -116,12 +124,16 @@ async fn admit(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value>
 async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   let conversation = services.conversation()?;
   let key = batch_key(&call.data)?;
-  let ordinal = call
+  let Some(ordinal) = call
     .data
     .get("ordinal")
     .and_then(Value::as_u64)
     .and_then(|ordinal| u32::try_from(ordinal).ok())
-    .ok_or_else(|| anyhow::anyhow!("tree.batch_end: ordinal must be a whole number"))?;
+  else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "tree.batch_end: ordinal must be a whole number"
+    )));
+  };
   let state = call.data.get("state").unwrap_or(&Value::Null);
   if state.get("settled") != Some(&Value::Bool(true)) {
     anyhow::bail!("tree.batch_end: agent {ordinal} has not settled");
@@ -131,10 +143,11 @@ async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   // their files; a caller's old snapshot is not proof they have settled.
   let state = match state.get("sessionId").and_then(Value::as_str) {
     Some(session_id) => {
-      let answer = services
-        .answer
-        .as_ref()
-        .ok_or_else(|| anyhow::anyhow!("tree.batch_end: rlm.answer is not registered"))?;
+      let Some(answer) = services.answer.as_ref() else {
+        return Err(::core::convert::Into::into(anyhow::anyhow!(
+          "tree.batch_end: rlm.answer is not registered"
+        )));
+      };
       answer(HostCall {
         data: json!({ "target": session_id }),
         cell_source_code: None,
@@ -153,9 +166,10 @@ async fn end(services: Arc<Services>, call: HostCall) -> anyhow::Result<Value> {
   if state.get("settled") != Some(&Value::Bool(true)) {
     anyhow::bail!("tree.batch_end: agent {ordinal} has not settled");
   }
-  let outcome = match state.get("status").and_then(Value::as_str) {
-    Some("done") => Outcome::Finished,
-    Some(_) | None => Outcome::Failed,
+  let outcome = if state.get("status").and_then(Value::as_str) == Some("done") {
+    Outcome::Finished
+  } else {
+    Outcome::Failed
   };
   let tree::Written { patch, conflicts } = tree::written(&state);
   let conversation_id = conversation.id();

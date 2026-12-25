@@ -5,12 +5,14 @@ impl Supervisor {
   /// Publish one supervisor-built session frame: serialized once, then
   /// shared by every attached connection.
   pub(crate) fn publish_session_event(&self, active_session_id: &str, frame: &Value) {
-    match serde_json::to_vec(frame) {
-      Ok(json) => self.publish_session_line(active_session_id, &event_line(json)),
-      Err(error) => self.log_line(&format!(
-        "session frame serialization failed (session {active_session_id}): {error}"
-      )),
-    }
+    (serde_json::to_vec(frame)).map_or_else(
+      |error| {
+        self.log_line(&format!(
+          "session frame serialization failed (session {active_session_id}): {error}"
+        ));
+      },
+      |json| self.publish_session_line(active_session_id, &event_line(json)),
+    );
   }
 
   /// Publish one session line to the session's attached connections
@@ -40,9 +42,10 @@ impl Supervisor {
     session_dir: Option<&str>,
   ) -> Result<std::sync::Arc<crate::rlm_ledger::RlmSpawnLedger>> {
     let default_dir = paths::sessions_dir(&self.options.agent_dir)?;
-    let requested = match session_dir {
-      Some(dir) => paths::expand_tilde(dir)?,
-      None => default_dir.clone(),
+    let requested = if let Some(dir) = session_dir {
+      paths::expand_tilde(dir)?
+    } else {
+      default_dir.clone()
     };
     if requested != default_dir {
       let log = paths::RotatingLog::new(paths::daemon_log_path(

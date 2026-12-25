@@ -385,9 +385,10 @@ impl ProviderWsTransportError {
   /// (`error.name`); the close-code presence decides it.
   #[must_use]
   pub fn error_name(&self) -> &'static str {
-    match self.close_code {
-      Some(_) => "WebSocketCloseError",
-      None => "Error",
+    if self.close_code.is_some() {
+      "WebSocketCloseError"
+    } else {
+      "Error"
     }
   }
 }
@@ -460,12 +461,13 @@ impl ProviderError {
       retry_after_ms: None,
       provider_error_type: None,
     };
-    match extract_parts_from_http(&http_error).message {
-      None => ProviderError::Http(http_error),
-      Some(message) => ProviderError::Http(ProviderHttpError {
+    if let Some(message) = extract_parts_from_http(&http_error).message {
+      ProviderError::Http(ProviderHttpError {
         message,
         ..http_error
-      }),
+      })
+    } else {
+      ProviderError::Http(http_error)
     }
   }
 }
@@ -534,6 +536,14 @@ pub enum OpenStreamBlock {
   None,
 }
 
+/// The compiled-core block for each [`OpenStreamBlock`].
+const OPEN_STREAM_BLOCKS: [rules::Block; 4] = [
+  rules::Block::Thinking,
+  rules::Block::Text,
+  rules::Block::ToolCall,
+  rules::Block::None,
+];
+
 /// Failure for a stream the provider ended without its terminal marker:
 /// the connection closed mid-block with no stop signal and no error frame
 /// (the silent drop class: the turn would otherwise settle as a completed
@@ -542,12 +552,7 @@ pub enum OpenStreamBlock {
 /// class when the retries exhaust.
 #[must_use]
 pub fn stream_drop_failure(open_block: OpenStreamBlock) -> StreamFailureError {
-  let block = match open_block {
-    OpenStreamBlock::Thinking => rules::Block::Thinking,
-    OpenStreamBlock::Text => rules::Block::Text,
-    OpenStreamBlock::ToolCall => rules::Block::ToolCall,
-    OpenStreamBlock::None => rules::Block::None,
-  };
+  let block = OPEN_STREAM_BLOCKS[open_block as usize];
   StreamFailureError {
     message: rules::dropped(block),
     info: StreamFailureInfo {
@@ -695,10 +700,8 @@ pub fn extract_stream_failure_info(error: &ProviderError) -> StreamFailureInfo {
       ..StreamFailureInfo::unknown()
     },
     ProviderError::Transport(transport) => StreamFailureInfo {
-      provider_error_type: match transport.error_name() {
-        "Error" => None,
-        name => Some(name.to_string()),
-      },
+      provider_error_type: (transport.error_name() != "Error")
+        .then(|| transport.error_name().to_string()),
       ..StreamFailureInfo::unknown()
     },
     ProviderError::Message(message) => StreamFailureInfo {
@@ -771,10 +774,9 @@ pub fn record_stream_failure(
     return;
   }
   let info = extract_stream_failure_info(error);
-  let details = match serde_json::to_value(&info) {
-    Ok(serde_json::Value::Object(map)) => Some(map),
-    Ok(_) | Err(_) => None,
-  };
+  let details = serde_json::to_value(&info)
+    .ok()
+    .and_then(|value| value.as_object().cloned());
   append_assistant_message_diagnostic(
     output,
     AssistantMessageDiagnostic {

@@ -321,13 +321,13 @@ impl<V: Revision> Inner<V> {
       };
       let frame_cx = without_abort_signal(cx);
       if !ops.is_empty() {
-        for (_, observer) in observers.iter() {
+        observers.iter().for_each(|(_, observer)| {
           observer.advance(&after, &ops, &frame_cx);
-        }
+        });
       }
-      for (_, observer) in observers.iter() {
+      observers.iter().for_each(|(_, observer)| {
         observer.publication(&before, &after, &ops, publication, &frame_cx);
-      }
+      });
     }
   }
 
@@ -337,12 +337,12 @@ impl<V: Revision> Inner<V> {
       state.closed = true;
       std::mem::take(&mut state.mounts)
     };
-    for mount in mounts.values() {
+    mounts.values().for_each(|mount| {
       let observers = Arc::clone(&lock(mount).observers);
-      for (_, observer) in observers.iter() {
-        observer.close_session(self.session.failure());
-      }
-    }
+      observers
+        .iter()
+        .for_each(|(_, observer)| observer.close_session(self.session.failure()));
+    });
   }
 }
 

@@ -47,7 +47,9 @@ const REASON_CHARS: usize = 200;
 /// [`UndoError::NoSnapshots`] for a session that keeps none, the ledger
 /// does not read, and every error of [`TurnSnapshots::undo`].
 pub async fn undo_turn(session: &EukheSession, cx: &Context) -> Result<UndoReply, UndoError> {
-  let snapshots = session.turn_snapshots().ok_or(UndoError::NoSnapshots)?;
+  let Some(snapshots) = session.turn_snapshots() else {
+    return Err(::core::convert::Into::into(UndoError::NoSnapshots));
+  };
   let main = session.main().id();
   let live = session
     .harness()
@@ -77,7 +79,9 @@ pub async fn turn_diff(
   session: &EukheSession,
   scope: DiffScope,
 ) -> Result<TurnDiffReply, UndoError> {
-  let snapshots = session.turn_snapshots().ok_or(UndoError::NoSnapshots)?;
+  let Some(snapshots) = session.turn_snapshots() else {
+    return Err(::core::convert::Into::into(UndoError::NoSnapshots));
+  };
   snapshots.ready().await;
   snapshots.diff(scope).await
 }
@@ -104,11 +108,7 @@ fn not_undone(ledger: &EffectsState, run: Option<u64>) -> Result<Vec<RanEffect>,
 /// Missing snapshot records and workspace paths are absent; all other IO
 /// errors still stop the operation.
 fn existing<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
-  match result {
-    Ok(value) => Ok(Some(value)),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-    Err(error) => Err(error),
-  }
+  crate::platform::fs::missing(result)
 }
 
 /// Why `/undo`, `/diff` or a turn's snapshot failed.
@@ -264,9 +264,12 @@ impl TurnSnapshots {
 
   /// Wait for the snapshot of the current turn, if one is being taken.
   pub(crate) async fn ready(&self) {
-    let done = match &*self.pending.lock().unwrap_or_else(PoisonError::into_inner) {
-      Pending::Idle => return,
-      Pending::Taking { done, .. } => done.clone(),
+    let done = {
+      let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
+      let Pending::Taking { done, .. } = &*pending else {
+        return;
+      };
+      done.clone()
     };
     done.await;
   }

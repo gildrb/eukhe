@@ -44,14 +44,15 @@ pub(crate) async fn deliver_message_over_peer_transport(
   audience: AgentMessageAudience,
 ) -> PeerDeliveryOutcome {
   let future = deliver_once(ticket, message, sender, delivery_mode, audience);
-  match tokio::time::timeout(
+  if let Ok(outcome) = tokio::time::timeout(
     std::time::Duration::from_millis(DELIVERY_TIMEOUT_MS),
     future,
   )
   .await
   {
-    Ok(outcome) => outcome,
-    Err(_) => PeerDeliveryOutcome::Lost,
+    outcome
+  } else {
+    PeerDeliveryOutcome::Lost
   }
 }
 
@@ -111,9 +112,11 @@ async fn deliver_once(
   if let Some(audience) = audience_field(audience) {
     payload["audience"] = json!(audience);
   }
-  match request(&mut writer, &mut reader, "worker_deliver_message", &payload).await {
-    Ok(response) => PeerDeliveryOutcome::Answered(Box::new(response)),
-    Err(_) => PeerDeliveryOutcome::Lost,
+  if let Ok(response) = request(&mut writer, &mut reader, "worker_deliver_message", &payload).await
+  {
+    PeerDeliveryOutcome::Answered(Box::new(response))
+  } else {
+    PeerDeliveryOutcome::Lost
   }
 }
 

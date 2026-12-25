@@ -249,17 +249,6 @@ impl Found {
   }
 }
 
-/// An act of the desk's reply (the core's `Act`).
-enum Act {
-  Load,
-  Check,
-  Fetch,
-  Store,
-  Wait,
-  Done,
-  Fail(String),
-}
-
 /// What a caller does next: an act, with the payload it means.
 enum Order {
   Load,
@@ -271,6 +260,22 @@ enum Order {
   /// The flight this caller waited on ended without an outcome (its
   /// leader unwound): the core's text of the failure.
   Unlanded(String),
+}
+
+impl Order {
+  /// Do this order for a caller of `provider`: the read (judged by the
+  /// core), fetch or write it asks for.
+  fn take(self, provider: &str, io: &mut impl RefreshIo) -> Next {
+    match self {
+      Order::Load => Next::Report(Found::load(provider, io.load())),
+      Order::Check => Next::Report(Found::check(io.check())),
+      Order::Fetch => Next::Report(io.fetch().map_or_else(Found::FetchFailed, Found::FetchOk)),
+      Order::Store(credential) => Next::Report(Found::Stored(io.store(credential, &peer_stands))),
+      Order::Wait => Next::Wait,
+      Order::Done(outcome) => Next::Over(outcome),
+      Order::Unlanded(text) => Next::Over(Err(unlanded(provider, &text))),
+    }
+  }
 }
 
 /// What a caller's order leads to: an event to report, a wait for its next
@@ -303,47 +308,6 @@ fn unlanded(provider: &str, text: &str) -> RefreshError {
   cause
 }
 
-impl Act {
-  /// The order this act gives, with the payload of the event it answers.
-  fn order(self, payload: Option<&Outcome>) -> Result<Order, eukhe_bend::Error> {
-    Ok(match self {
-      Act::Load => Order::Load,
-      Act::Check => Order::Check,
-      Act::Fetch => Order::Fetch,
-      Act::Store => match payload {
-        Some(Ok(credential)) => Order::Store(credential.clone()),
-        Some(Err(_)) | None => return Err(inconsistent("a store of a fetched credential")),
-      },
-      Act::Wait => Order::Wait,
-      Act::Done => Order::Done(
-        payload
-          .cloned()
-          .ok_or_else(|| inconsistent("a done with what an event found"))?,
-      ),
-      Act::Fail(cause) => Order::Unlanded(cause),
-    })
-  }
-}
-
-impl Order {
-  /// Do this order for a caller of `provider`: the read (judged by the
-  /// core), fetch or write it asks for.
-  fn take(self, provider: &str, io: &mut impl RefreshIo) -> Next {
-    match self {
-      Order::Load => Next::Report(Found::load(provider, io.load())),
-      Order::Check => Next::Report(Found::check(io.check())),
-      Order::Fetch => Next::Report(match io.fetch() {
-        Ok(credential) => Found::FetchOk(credential),
-        Err(cause) => Found::FetchFailed(cause),
-      }),
-      Order::Store(credential) => Next::Report(Found::Stored(io.store(credential, &peer_stands))),
-      Order::Wait => Next::Wait,
-      Order::Done(outcome) => Next::Over(outcome),
-      Order::Unlanded(text) => Next::Over(Err(unlanded(provider, &text))),
-    }
-  }
-}
-
 /// The desk of one document: the core's stepper, and the mailbox of each
 /// live caller (removed when the caller's refresh ends).
 struct Desk {
@@ -361,27 +325,40 @@ impl Desk {
     })
   }
 
-  /// The (caller, act) pairs the desk answers to `event`.
+  /// The (caller, order) pairs the desk answers to `event`, with the
+  /// payload of the event that prompted them.
   fn pairs(
     &mut self,
     event: impl FnOnce(&mut Writer),
-  ) -> Result<Vec<(u64, Act)>, eukhe_bend::Error> {
+    payload: Option<&Outcome>,
+  ) -> Result<Vec<(u64, Order)>, eukhe_bend::Error> {
     self.core.try_decide(event, |reader| {
       let count = reader.count()?;
       let mut pairs = Vec::with_capacity(count);
       for _ in 0..count {
         let caller = reader.nat()?;
-        let act = match reader.tag_of(7, "an act of the desk")? {
-          0 => Act::Load,
-          1 => Act::Check,
-          2 => Act::Fetch,
-          3 => Act::Store,
-          4 => Act::Wait,
-          5 => Act::Done,
+        let order = match reader.tag_of(7, "an act of the desk")? {
+          0 => Order::Load,
+          1 => Order::Check,
+          2 => Order::Fetch,
+          3 => match payload {
+            Some(Ok(credential)) => Order::Store(credential.clone()),
+            Some(Err(_)) | None => {
+              return Err(WireError::Malformed {
+                at: 0,
+                expected: "a store of a fetched credential",
+              })
+            }
+          },
+          4 => Order::Wait,
+          5 => Order::Done(payload.cloned().ok_or(WireError::Malformed {
+            at: 0,
+            expected: "a done with what an event found",
+          })?),
           // `tag_of` answers a tag below 7: this is 6.
-          _ => Act::Fail(reader.str()?.to_owned()),
+          _ => Order::Unlanded(reader.str()?.to_owned()),
         };
-        pairs.push((caller, act));
+        pairs.push((caller, order));
       }
       Ok(pairs)
     })
@@ -389,13 +366,8 @@ impl Desk {
 
   /// Deliver each pair to its caller's mailbox; a caller whose refresh
   /// ends leaves the desk's mailboxes.
-  fn deliver(
-    &mut self,
-    pairs: Vec<(u64, Act)>,
-    payload: Option<&Outcome>,
-  ) -> Result<(), eukhe_bend::Error> {
-    for (caller, act) in pairs {
-      let order = act.order(payload)?;
+  fn deliver(&mut self, pairs: Vec<(u64, Order)>) -> Result<(), eukhe_bend::Error> {
+    for (caller, order) in pairs {
       let ends = matches!(order, Order::Done(_) | Order::Unlanded(_));
       self
         .mailboxes
@@ -413,34 +385,44 @@ impl Desk {
   /// A caller of `provider` arrives with its mailbox: its number at the
   /// desk, the caller of the reply's one pair.
   fn arrive(&mut self, provider: &str, mailbox: Sender<Order>) -> Result<u64, eukhe_bend::Error> {
-    let pairs = self.pairs(|event| {
-      event.tag(0).str(provider);
-    })?;
-    let caller = match pairs.as_slice() {
-      [(caller, _)] => *caller,
-      _ => return Err(inconsistent("the arrival's one pair")),
+    let pairs = self.pairs(
+      |event| {
+        event.tag(0).str(provider);
+      },
+      None,
+    )?;
+    let caller = if let [(caller, _)] = pairs.as_slice() {
+      *caller
+    } else {
+      return Err(inconsistent("the arrival's one pair"));
     };
     self.mailboxes.insert(caller, mailbox);
-    self.deliver(pairs, None)?;
+    self.deliver(pairs)?;
     Ok(caller)
   }
 
   /// Caller `caller` found `found`.
   fn found(&mut self, caller: u64, found: Found) -> Result<(), eukhe_bend::Error> {
     let (code, payload) = found.split();
-    let pairs = self.pairs(|event| {
-      event.tag(1).nat(caller).nat(code);
-    })?;
-    self.deliver(pairs, payload.as_ref())
+    let pairs = self.pairs(
+      |event| {
+        event.tag(1).nat(caller).nat(code);
+      },
+      payload.as_ref(),
+    )?;
+    self.deliver(pairs)
   }
 
   /// Caller `caller` left with no outcome.
   fn unwind(&mut self, caller: u64) -> Result<(), eukhe_bend::Error> {
-    let pairs = self.pairs(|event| {
-      event.tag(2).nat(caller);
-    })?;
+    let pairs = self.pairs(
+      |event| {
+        event.tag(2).nat(caller);
+      },
+      None,
+    )?;
     self.mailboxes.remove(&caller);
-    self.deliver(pairs, None)
+    self.deliver(pairs)
   }
 
   /// How many wait on `provider`'s flight; `None` when it has none.

@@ -209,9 +209,10 @@ impl McpServiceRow {
     match self.connection_status {
       ConnectionStatus::Connected => (
         ThemeColor::Success,
-        match self.tool_count {
-          Some(tool_count) => Cow::Owned(format!("Connected - {tool_count} tools")),
-          None => Cow::Borrowed("Connected"),
+        if let Some(tool_count) = self.tool_count {
+          Cow::Owned(format!("Connected - {tool_count} tools"))
+        } else {
+          Cow::Borrowed("Connected")
         },
       ),
       ConnectionStatus::Pending => (ThemeColor::Warning, Cow::Borrowed("Needs verification")),

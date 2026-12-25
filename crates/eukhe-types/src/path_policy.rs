@@ -46,10 +46,10 @@ impl PathRule {
   /// The concrete path the rule names; `None` for a name rule.
   #[must_use]
   pub fn entry(&self) -> Option<&Path> {
-    match self {
-      Self::Tree(path) | Self::Dir(path) => Some(path),
-      Self::Named(_) => None,
-    }
+    let (Self::Tree(path) | Self::Dir(path)) = self else {
+      return None;
+    };
+    Some(path)
   }
 }
 

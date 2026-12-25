@@ -169,14 +169,15 @@ pub fn close_openai_codex_websocket_sessions(session_id: Option<&str>) {
   };
   let removed: Vec<Arc<CachedWebSocketConnection>> = {
     let mut cache = session_cache();
-    match cache_session_id(session_id) {
-      Some(session_id) => cache
+    if let Some(session_id) = cache_session_id(session_id) {
+      cache
         .remove(session_id)
-        .map_or_default(|entries| entries.into_values().collect()),
-      None => cache
+        .map_or_default(|entries| entries.into_values().collect())
+    } else {
+      cache
         .drain()
         .flat_map(|(_, entries)| entries.into_values())
-        .collect(),
+        .collect()
     }
   };
   for entry in &removed {
@@ -485,10 +486,12 @@ fn build_cached_websocket_request_body(
   let response_id = || JsonValue::String(continuation.last_response_id.clone());
   let mut next = JsonObject::new();
   for (key, value) in body.as_object().into_iter().flatten() {
-    let value = match key.as_str() {
-      "previous_response_id" => response_id(),
-      "input" => JsonValue::Array(delta.to_vec()),
-      _ => value.clone(),
+    let value = if key == "previous_response_id" {
+      response_id()
+    } else if key == "input" {
+      JsonValue::Array(delta.to_vec())
+    } else {
+      value.clone()
     };
     next.insert(key.clone(), value);
   }
@@ -540,10 +543,12 @@ pub(crate) async fn process_websocket_stream(
   // ChatGPT Codex Responses rejects `store: true` ("Store must be set to false").
   // WebSocket continuation still works via connection-scoped previous_response_id state.
   let full_body = request.body;
-  let request_body = match (&acquired.release, use_cached_context) {
-    (Release::Cached { entry, .. }, true) => build_cached_websocket_request_body(entry, full_body),
-    _ => full_body.clone(),
-  };
+  let request_body =
+    if let (Release::Cached { entry, .. }, true) = (&acquired.release, use_cached_context) {
+      build_cached_websocket_request_body(entry, full_body)
+    } else {
+      full_body.clone()
+    };
   if let Some(session_id) = cache_session_id(request.cache_session_id) {
     let input_items = body_input(&request_body).len() as u64;
     let previous_response_id = request_body

@@ -6,13 +6,17 @@ use super::provider_env::get_provider_env_value;
 
 /// Default ports of the schemes `proxy-from-env` knows.
 fn default_proxy_port(protocol: &str) -> Option<u16> {
-  match protocol {
-    "ftp" => Some(21),
-    "gopher" => Some(70),
-    "http" | "ws" => Some(80),
-    "https" | "wss" => Some(443),
-    _ => None,
-  }
+  const PORTS: [(&str, u16); 6] = [
+    ("ftp", 21),
+    ("gopher", 70),
+    ("http", 80),
+    ("ws", 80),
+    ("https", 443),
+    ("wss", 443),
+  ];
+  PORTS
+    .iter()
+    .find_map(|(scheme, port)| (*scheme == protocol).then_some(*port))
 }
 
 /// Error message for SOCKS/PAC proxy URLs.
@@ -65,10 +69,12 @@ fn strip_brackets(host: &str) -> &str {
 
 /// Decimal port prefix. The entry splitter already consumed JS whitespace.
 fn parse_int(text: &str) -> Option<i64> {
-  let (negative, digits) = match text.as_bytes().first() {
-    Some(b'-') => (true, &text[1..]),
-    Some(b'+') => (false, &text[1..]),
-    _ => (false, text),
+  let (negative, digits) = if let Some(rest) = text.strip_prefix('-') {
+    (true, rest)
+  } else if let Some(rest) = text.strip_prefix('+') {
+    (false, rest)
+  } else {
+    (false, text)
   };
   let end = digits.bytes().take_while(u8::is_ascii_digit).count();
   let value: i64 = digits[..end].parse().ok()?;
@@ -160,15 +166,18 @@ fn resolve_with(
   let Some(proxy) = get_proxy_for_url(target_url, env, process) else {
     return Ok(None);
   };
-  let proxy_url = Url::parse(&proxy).map_err(|_| ProxyError::InvalidUrl {
-    proxy,
-    reason: "Invalid URL".to_owned(),
-  })?;
-  match proxy_url.scheme() {
-    "http" | "https" => Ok(Some(proxy_url)),
-    other => Err(ProxyError::UnsupportedProtocol {
-      protocol: format!("{other}:"),
-    }),
+  let Ok(proxy_url) = Url::parse(&proxy) else {
+    return Err(::core::convert::Into::into(ProxyError::InvalidUrl {
+      proxy,
+      reason: "Invalid URL".to_owned(),
+    }));
+  };
+  if matches!(proxy_url.scheme(), "http" | "https") {
+    Ok(Some(proxy_url))
+  } else {
+    Err(ProxyError::UnsupportedProtocol {
+      protocol: format!("{}:", proxy_url.scheme()),
+    })
   }
 }
 
@@ -203,125 +212,5 @@ pub fn reqwest_proxy_for_target(
 }
 
 #[cfg(test)]
-mod tests {
-  use std::collections::HashMap;
-
-  use super::*;
-
-  fn resolve(
-    target: &str,
-    process: &[(&str, &str)],
-    env: Option<&ProviderEnv>,
-  ) -> Result<Option<String>, ProxyError> {
-    let process: HashMap<String, String> = process
-      .iter()
-      .map(|(key, value)| ((*key).to_owned(), (*value).to_owned()))
-      .collect();
-    let lookup = move |name: &str| process.get(name).filter(|value| !value.is_empty()).cloned();
-    resolve_with(target, env, &lookup).map(|url| url.map(|url| url.to_string()))
-  }
-
-  #[test]
-  fn respects_no_proxy_exclusions() {
-    let process = [
-      ("HTTPS_PROXY", "http://proxy.example:8080"),
-      ("NO_PROXY", "bedrock-runtime.us-east-1.amazonaws.com"),
-    ];
-    assert_eq!(
-      resolve(
-        "https://bedrock-runtime.us-east-1.amazonaws.com",
-        &process,
-        None
-      ),
-      Ok(None)
-    );
-  }
-
-  #[test]
-  fn resolves_http_and_https_proxy_urls() {
-    let process = [("HTTPS_PROXY", "http://proxy.example:8080")];
-    assert_eq!(
-      resolve(
-        "https://bedrock-runtime.us-east-1.amazonaws.com",
-        &process,
-        None
-      ),
-      Ok(Some("http://proxy.example:8080/".to_owned()))
-    );
-  }
-
-  #[test]
-  fn prefers_scoped_proxy_env_aliases_before_process_env_aliases() {
-    let process = [("https_proxy", "http://process-proxy.example:8080")];
-    let env: ProviderEnv = [(
-      "HTTPS_PROXY".to_owned(),
-      "http://scoped-proxy.example:8080".to_owned(),
-    )]
-    .into_iter()
-    .collect();
-    assert_eq!(
-      resolve(
-        "https://bedrock-runtime.us-east-1.amazonaws.com",
-        &process,
-        Some(&env)
-      ),
-      Ok(Some("http://scoped-proxy.example:8080/".to_owned()))
-    );
-  }
-
-  #[test]
-  fn rejects_socks_and_pac_proxy_urls_explicitly() {
-    let process = [("HTTPS_PROXY", "socks5://proxy.example:1080")];
-    let error = resolve(
-      "https://bedrock-runtime.us-east-1.amazonaws.com",
-      &process,
-      None,
-    )
-    .unwrap_err();
-    assert!(error
-      .to_string()
-      .contains(UNSUPPORTED_PROXY_PROTOCOL_MESSAGE));
-    assert_eq!(
-      error.to_string(),
-      format!("{UNSUPPORTED_PROXY_PROTOCOL_MESSAGE} Got socks5:")
-    );
-  }
-
-  #[test]
-  fn handles_subdomain_wildcards_ipv6_and_ports_in_no_proxy() {
-    let process = [
-      ("HTTPS_PROXY", "http://proxy.example:8080"),
-      (
-        "NO_PROXY",
-        "example.com, .wildcard.org, *.star.net, ::1, [2001:db8::1], 127.0.0.1:8080",
-      ),
-    ];
-    let proxied = Ok(Some("http://proxy.example:8080/".to_owned()));
-    for target in [
-      "https://example.com",
-      "https://api.example.com",
-      "https://wildcard.org",
-      "https://api.wildcard.org",
-      "https://star.net",
-      "https://api.star.net",
-      "https://[::1]:80",
-      "https://[2001:db8::1]",
-      "https://127.0.0.1:8080",
-    ] {
-      assert_eq!(resolve(target, &process, None), Ok(None), "{target}");
-    }
-    assert_eq!(resolve("https://notexample.com", &process, None), proxied);
-    assert_eq!(resolve("https://127.0.0.1:3000", &process, None), proxied);
-  }
-
-  #[test]
-  fn reports_invalid_proxy_urls_like_the_ts_message() {
-    let process = [("HTTPS_PROXY", "http://")];
-    assert_eq!(
-      resolve("https://example.com", &process, None)
-        .unwrap_err()
-        .to_string(),
-      "Invalid proxy URL \"http://\": Invalid URL"
-    );
-  }
-}
+#[path = "node_http_proxy_tests.rs"]
+mod tests;

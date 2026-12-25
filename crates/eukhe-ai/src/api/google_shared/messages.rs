@@ -69,9 +69,11 @@ fn assistant_part(block: &AssistantContentBlock, model: &Model) -> Option<JsonVa
     }
     part.insert("text".into(), sanitize_surrogates(text).into());
   }
-  if let Some(signature) = signature {
-    part.insert("thoughtSignature".into(), signature.into());
-  }
+  crate::api::insert_if_some(
+    &mut part,
+    "thoughtSignature",
+    signature.map(JsonValue::from),
+  );
   Some(JsonValue::Object(part))
 }
 
@@ -185,9 +187,10 @@ fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut
         .first()
         .is_some_and(|part| part.get("functionResponse").is_some())
     });
-  match merge_target {
-    Some(parts) => parts.push(function_response_part),
-    None => contents.push(content("user", vec![function_response_part])),
+  if let Some(parts) = merge_target {
+    parts.push(function_response_part);
+  } else {
+    contents.push(content("user", vec![function_response_part]));
   }
 
   // For Gemini < 3, add images in a separate user message.

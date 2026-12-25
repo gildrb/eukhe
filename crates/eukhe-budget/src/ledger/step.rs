@@ -404,10 +404,11 @@ fn step_reserve(
   request: ReserveRequest<'_>,
 ) -> Result<(State, Outcome), LedgerError> {
   let base = above(&state, request.agent);
-  let member = state
-    .members
-    .get_mut(request.agent)
-    .ok_or_else(|| LedgerError::NotMember(request.agent.to_owned()))?;
+  let Some(member) = state.members.get_mut(request.agent) else {
+    return Err(::core::convert::Into::into(LedgerError::NotMember(
+      request.agent.to_owned(),
+    )));
+  };
   let acct = state.account.to_acct();
   let (start, grant) = reserve_grant(&state.limits, base, &request, member.phase, &acct)?;
   member.keep = request.keep;
@@ -464,7 +465,9 @@ fn reserve_grant(
     .collect();
   let base = to_ask(mask(base, limits));
   let keep = to_ask(mask(request.keep, limits));
-  let (want, less) = offers.split_first().ok_or(LedgerError::NoOffer)?;
+  let Some((want, less)) = offers.split_first() else {
+    return Err(::core::convert::Into::into(LedgerError::NoOffer));
+  };
   let start = core::share_start(
     request.share,
     request.use_,
@@ -476,10 +479,9 @@ fn reserve_grant(
     request.now_ms,
     acct.until,
   )?;
-  let (want, less) = offers
-    .get(start..)
-    .and_then(<[core::Ask]>::split_first)
-    .ok_or(LedgerError::NoOffer)?;
+  let Some((want, less)) = offers.get(start..).and_then(<[core::Ask]>::split_first) else {
+    return Err(::core::convert::Into::into(LedgerError::NoOffer));
+  };
   let grant = core::reserve(
     request.use_,
     phase,
@@ -503,10 +505,11 @@ fn step_carve(
   limits: &BudgetLimits,
   now_ms: u64,
 ) -> Result<(State, Outcome), LedgerError> {
-  let member = state
-    .members
-    .get(agent)
-    .ok_or_else(|| LedgerError::NotMember(agent.to_owned()))?;
+  let Some(member) = state.members.get(agent) else {
+    return Err(::core::convert::Into::into(LedgerError::NotMember(
+      agent.to_owned(),
+    )));
+  };
   let acct = state.account.to_acct();
   let want = core::Ask {
     amt: to_amt(mask(limits_amounts(limits), &state.limits)),
@@ -635,9 +638,10 @@ pub(super) fn new_limits<'a>(
   after: &'a BudgetLimits,
 ) -> impl Iterator<Item = (BudgetDimension, u64)> + 'a {
   BudgetDimension::ALL.into_iter().filter_map(|dimension| {
-    match (before.get(dimension), after.get(dimension)) {
-      (None, Some(limit)) => Some((dimension, limit)),
-      (Some(_), _) | (None, None) => None,
+    if let (None, Some(limit)) = (before.get(dimension), after.get(dimension)) {
+      Some((dimension, limit))
+    } else {
+      None
     }
   })
 }

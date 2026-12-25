@@ -39,11 +39,7 @@ pub fn get_process_start_id(pid: i32) -> Option<String> {
 /// unreachable.
 pub fn read_active_orphan_processes(path: &Path) -> anyhow::Result<Vec<ActiveOrphanProcess>> {
   let owner_pid = i64::from(std::process::id());
-  let contents = match std::fs::read_to_string(path) {
-    Ok(c) => c,
-    Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
-    Err(e) => return Err(e.into()),
-  };
+  let contents = crate::platform::fs::missing(std::fs::read_to_string(path))?.unwrap_or_default();
   let mut latest: HashMap<i64, serde_json::Value> = HashMap::new();
   for line in contents.split('\n') {
     if line.is_empty() {
@@ -79,9 +75,10 @@ pub fn read_active_orphan_processes(path: &Path) -> anyhow::Result<Vec<ActiveOrp
 /// killing it cannot hit a reused pid.
 #[must_use]
 pub fn is_orphan_process_identity_current(orphan: &ActiveOrphanProcess) -> bool {
-  match &orphan.process_start_id {
-    None => false,
-    Some(recorded) => get_process_start_id(orphan.pid).as_deref() == Some(recorded.as_str()),
+  if let Some(recorded) = &orphan.process_start_id {
+    get_process_start_id(orphan.pid).as_deref() == Some(recorded.as_str())
+  } else {
+    false
   }
 }
 
@@ -128,15 +125,5 @@ pub fn reap_kernel_orphan_processes(journal: &Path, kernel_pid: i32) -> anyhow::
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn process_start_id_reads_the_platform_ladder() {
-    // Linux answers from /proc (`proc:`); macOS/BSD answer
-    // `ps:<lstart>` - the same ladder TS `getProcessStartId` walks.
-    let id = get_process_start_id(std::process::id() as i32);
-    let id = id.expect("own pid must be readable");
-    assert!(id.starts_with("proc:") || id.starts_with("ps:"));
-  }
-}
+#[path = "orphan_journal_tests.rs"]
+mod tests;

@@ -43,10 +43,7 @@ impl WorkflowRunState {
   /// Whether the run ended.
   #[must_use]
   pub fn is_terminal(&self) -> bool {
-    match self {
-      Self::Running => false,
-      Self::Done | Self::Failed { .. } | Self::Cancelled => true,
-    }
+    matches!(self, Self::Done | Self::Failed { .. } | Self::Cancelled)
   }
 }
 
@@ -84,10 +81,10 @@ impl WorkflowAgentStatus {
   /// Whether the agent ended.
   #[must_use]
   pub fn is_terminal(self) -> bool {
-    match self {
-      Self::Queued | Self::Running => false,
-      Self::Done | Self::Failed | Self::Cancelled | Self::Cached => true,
-    }
+    matches!(
+      self,
+      Self::Done | Self::Failed | Self::Cancelled | Self::Cached
+    )
   }
 }
 
@@ -134,31 +131,5 @@ pub struct WorkflowRunSnapshot {
 pub const WORKFLOW_LOG_TAIL: usize = 20;
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn sizes_round_trip_by_name() {
-    let names: Vec<Option<WorkflowSize>> = WorkflowSize::ALL
-      .iter()
-      .map(|size| WorkflowSize::parse(size.as_str()))
-      .collect();
-    assert_eq!(
-      names,
-      WorkflowSize::ALL
-        .iter()
-        .copied()
-        .map(Some)
-        .collect::<Vec<_>>()
-    );
-    assert_eq!(WorkflowSize::parse("huge"), None);
-    for (size, word) in [
-      (WorkflowSize::Small, "small"),
-      (WorkflowSize::Medium, "medium"),
-      (WorkflowSize::Large, "large"),
-    ] {
-      assert_eq!(size.as_str(), word);
-      assert_eq!(WorkflowSize::parse(word), Some(size));
-    }
-  }
-}
+#[path = "workflow_tests.rs"]
+mod tests;

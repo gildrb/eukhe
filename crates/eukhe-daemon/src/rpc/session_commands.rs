@@ -90,10 +90,12 @@ async fn switch_session(
   state: &Arc<RpcState>,
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-  let session_path = payload
-    .get("sessionPath")
-    .and_then(Value::as_str)
-    .ok_or_else(|| RpcCommandError::missing("switch_session", "a sessionPath"))?;
+  let Some(session_path) = payload.get("sessionPath").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "switch_session",
+      "a sessionPath",
+    )));
+  };
   state
     .session
     .replace(RpcEngineRequest::Open {
@@ -121,14 +123,13 @@ fn user_entry_text(entry: &EntryRecord) -> Option<String> {
   if !USER_ENTRY.is(Some(entry)) || hidden_input(entry).is_some() {
     return None;
   }
-  entry
-    .model
-    .as_ref()?
-    .iter()
-    .find_map(|message| match message {
-      Message::User(user) => Some(user.content.content_text("").into_owned()),
-      _ => None,
-    })
+  entry.model.as_ref()?.iter().find_map(|message| {
+    if let Message::User(user) = message {
+      Some(user.content.content_text("").into_owned())
+    } else {
+      None
+    }
+  })
 }
 
 /// `fork` (TS `runtimeHost.fork(entryId)`, position "before" the user
@@ -136,20 +137,28 @@ fn user_entry_text(entry: &EntryRecord) -> Option<String> {
 /// predecessor, or empty when it is the first entry) and move the
 /// connection onto the fork; the selected text rides the response.
 async fn fork(state: &Arc<RpcState>, payload: &Value) -> Result<ResponseData, RpcCommandError> {
-  let entry_id = payload
-    .get("entryId")
-    .and_then(parse_entry_id)
-    .ok_or_else(|| RpcCommandError::missing("fork", "an entryId"))?;
+  let Some(entry_id) = payload.get("entryId").and_then(parse_entry_id) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "fork",
+      "an entryId",
+    )));
+  };
   let lease = state.session.replacement_lease().await;
   let history = history(state).await?;
-  let index = history
-    .iter()
-    .position(|entry| entry.id == entry_id)
-    .ok_or(RpcCommandError::InvalidForkEntry)?;
-  let text = user_entry_text(&history[index]).ok_or(RpcCommandError::InvalidForkEntry)?;
-  let point = match index.checked_sub(1) {
-    Some(previous) => ForkPoint::Entry(history[previous].id),
-    None => ForkPoint::Start,
+  let Some(index) = history.iter().position(|entry| entry.id == entry_id) else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::InvalidForkEntry,
+    ));
+  };
+  let Some(text) = user_entry_text(&history[index]) else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::InvalidForkEntry,
+    ));
+  };
+  let point = if let Some(previous) = index.checked_sub(1) {
+    ForkPoint::Entry(history[previous].id)
+  } else {
+    ForkPoint::Start
   };
   fork_at(state, point).await?;
   drop(lease);
@@ -189,11 +198,13 @@ async fn fork_at(state: &Arc<RpcState>, point: ForkPoint) -> Result<(), RpcComma
     session.reload_main(&cx).await?;
     return Ok(state.session.reattach_pump(&session).await?);
   };
-  let sessions_dir = storage_dir
-    .parent()
-    .ok_or_else(|| RpcCommandError::StorageWithoutParent {
-      dir: storage_dir.clone(),
-    })?;
+  let Some(sessions_dir) = storage_dir.parent() else {
+    return Err(::core::convert::Into::into(
+      RpcCommandError::StorageWithoutParent {
+        dir: storage_dir.clone(),
+      },
+    ));
+  };
   let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
   fork_session(
     &SessionLocation::Durable(storage_dir.clone()),
@@ -255,11 +266,12 @@ async fn set_session_name(
   state: &Arc<RpcState>,
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-  let name = payload
-    .get("name")
-    .and_then(Value::as_str)
-    .map(str::trim)
-    .ok_or_else(|| RpcCommandError::missing("set_session_name", "a name"))?;
+  let Some(name) = payload.get("name").and_then(Value::as_str).map(str::trim) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "set_session_name",
+      "a name",
+    )));
+  };
   if name.is_empty() {
     return Err(RpcCommandError::EmptySessionName);
   }
@@ -382,50 +394,5 @@ async fn get_commands(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandE
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn entry_ids_parse_from_strings_and_numbers() {
-    assert_eq!(parse_entry_id(&json!("12")), Some(EntryId::from_number(12)));
-    assert_eq!(parse_entry_id(&json!(7)), Some(EntryId::from_number(7)));
-    assert_eq!(parse_entry_id(&json!("nope")), None);
-    assert_eq!(parse_entry_id(&Value::Null), None);
-  }
-
-  #[test]
-  fn message_stats_count_roles_and_usage() {
-    let messages = vec![
-      json!({ "role": "user", "content": "hi" }),
-      json!({
-          "role": "assistant",
-          "content": [
-              { "type": "text", "text": "x" },
-              { "type": "toolCall", "id": "c", "name": "t", "arguments": {} },
-          ],
-          "usage": {
-              "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1,
-              "cost": { "total": 0.5 },
-          },
-      }),
-      json!({ "role": "toolResult", "content": [] }),
-      json!({ "role": "custom", "content": "row" }),
-    ];
-    assert_eq!(
-      crate::session_stats::totals(None, "live", &message_stats(messages)),
-      json!({
-          "sessionFile": null,
-          "sessionId": "live",
-          "userMessages": 1,
-          "assistantMessages": 1,
-          "toolCalls": 1,
-          "toolResults": 1,
-          "totalMessages": 2,
-          "tokens": {
-              "input": 10, "output": 5, "cacheRead": 2, "cacheWrite": 1, "total": 18,
-          },
-          "cost": 0.5,
-      })
-    );
-  }
-}
+#[path = "session_commands_tests.rs"]
+mod tests;

@@ -89,12 +89,17 @@ pub fn expand_tilde_path(path: &str) -> PathBuf {
 
 /// The agent state directory, honoring `EUKHE_CODING_AGENT_DIR`.
 pub fn get_agent_dir() -> PathBuf {
-  match std::env::var(ENV_AGENT_DIR) {
-    Ok(dir) if !dir.is_empty() => expand_tilde_path(&dir),
-    _ => eukhe_types::platform::home_dir()
-      .unwrap_or_else(|| PathBuf::from("."))
-      .join(eukhe_types::platform::dirs::AGENT_DIR_NAME),
-  }
+  std::env::var(ENV_AGENT_DIR)
+    .ok()
+    .filter(|dir| !dir.is_empty())
+    .map_or_else(
+      || {
+        eukhe_types::platform::home_dir()
+          .unwrap_or_else(|| PathBuf::from("."))
+          .join(eukhe_types::platform::dirs::AGENT_DIR_NAME)
+      },
+      |dir| expand_tilde_path(&dir),
+    )
 }
 
 /// Truthy environment flag check, matching `isTruthyEnvFlag` in main.ts:
@@ -117,19 +122,5 @@ pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn expands_tilde() {
-    let _env = env_lock();
-    std::env::set_var("HOME", "/home/tester");
-    assert_eq!(expand_tilde_path("~"), PathBuf::from("/home/tester"));
-    assert_eq!(
-      expand_tilde_path("~/sessions"),
-      PathBuf::from("/home/tester/sessions")
-    );
-    assert_eq!(expand_tilde_path("/abs/path"), PathBuf::from("/abs/path"));
-    assert_eq!(expand_tilde_path("~foo"), PathBuf::from("~foo"));
-  }
-}
+#[path = "config_tests.rs"]
+mod tests;

@@ -66,9 +66,10 @@ fn main() -> Result<()> {
     std::process::exit(code);
   }
   let args = Args::parse_from(raw_args);
-  let path = match &args.session {
-    Some(p) => std::path::PathBuf::from(p),
-    None => newest_session()?,
+  let path = if let Some(p) = &args.session {
+    std::path::PathBuf::from(p)
+  } else {
+    newest_session()?
   };
   let stream = JsonlSessionStream::from_path(&path)?;
   let detail = eukhe_tui::chat::Detail::from_wire_name(&args.detail);

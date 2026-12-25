@@ -111,7 +111,7 @@ impl TurnUsage {
       parts.push(format_elapsed(elapsed));
     }
     if self.tools > 0 {
-      let noun = if self.tools == 1 { "tool" } else { "tools" };
+      let noun = crate::memory_block::plural_word(u64::from(self.tools), "tool", "tools");
       parts.push(match self.failed {
         0 => format!("{} {noun}", self.tools),
         failed => format!("{} {noun}, {failed} failed", self.tools),

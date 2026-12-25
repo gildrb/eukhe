@@ -217,11 +217,13 @@ async fn acquire_stop_input_pause(
       rest: Map::default(),
     })
     .await?;
-  let pause_id = data
+  let Some(pause_id) = data
     .get("pauseId")
     .and_then(Value::as_str)
     .map(str::to_string)
-    .ok_or(DaemonCommandError::NoPauseId)?;
+  else {
+    return Err(::core::convert::Into::into(DaemonCommandError::NoPauseId));
+  };
   {
     let mut guard = state.lock().await;
     if let Some(hosted) = guard.hosted_mut(acp_session_id) {

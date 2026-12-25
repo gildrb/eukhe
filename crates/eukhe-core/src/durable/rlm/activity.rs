@@ -22,15 +22,13 @@ pub enum BashActivityAction {
   Kill,
 }
 
+const ACTION_NAMES: [&str; 3] = ["list", "tail", "kill"];
+
 impl BashActivityAction {
   /// The kernel frame's action name.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::List => "list",
-      Self::Tail => "tail",
-      Self::Kill => "kill",
-    }
+    ACTION_NAMES[self as usize]
   }
 }
 
@@ -82,9 +80,10 @@ pub fn kernel_background_jobs(deps: &HostDeps, conversation: ConversationId) -> 
 /// ([`ReplKernelManager::job_output_progress`]): it moves while a job
 /// writes output. 0 without a booted kernel, never booting one.
 pub async fn kernel_job_progress(deps: &HostDeps, conversation: ConversationId) -> u64 {
-  match running_manager(deps, conversation) {
-    Ok(manager) => manager.job_output_progress().await,
-    Err(_) => 0,
+  if let Ok(manager) = running_manager(deps, conversation) {
+    manager.job_output_progress().await
+  } else {
+    0
   }
 }
 
@@ -103,9 +102,10 @@ pub async fn kernel_background_jobs_settled(deps: &HostDeps, conversation: Conve
 /// session closed. Best-effort by design: the roster, collect, and delete
 /// surfaces stay untouched.
 pub async fn release_settled_kernel(deps: &HostDeps, conversation: ConversationId) -> bool {
-  match deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
-    Some(pool) => pool.release(conversation).await,
-    None => false,
+  if let Some(pool) = deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
+    pool.release(conversation).await
+  } else {
+    false
   }
 }
 
@@ -115,9 +115,10 @@ pub async fn release_settled_kernel(deps: &HostDeps, conversation: ConversationI
 /// `to`, and its final snapshot lands in `to`'s directory. `false` when
 /// `from` had no kernel or the session closed.
 pub async fn transfer_kernel(deps: &HostDeps, from: ConversationId, to: ConversationId) -> bool {
-  match deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
-    Some(pool) => pool.transfer(from, to).await,
-    None => false,
+  if let Some(pool) = deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) {
+    pool.transfer(from, to).await
+  } else {
+    false
   }
 }
 
@@ -170,9 +171,11 @@ pub async fn kernel_factory_activity(
   cx: &Context,
 ) -> Result<Value, KernelActivityError> {
   if request.action == FactoryActivityAction::Run {
-    let spec_id = request.spec_id.clone().ok_or_else(|| {
-      KernelActivityError::Failed(anyhow::anyhow!("factory activity run requires specId"))
-    })?;
+    let Some(spec_id) = request.spec_id.clone() else {
+      return Err(::core::convert::Into::into({
+        KernelActivityError::Failed(anyhow::anyhow!("factory activity run requires specId"))
+      }));
+    };
     let host = factory_host(deps, conversation, cx)
       .await
       .map_err(KernelActivityError::Failed)?;

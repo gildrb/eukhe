@@ -73,10 +73,12 @@ fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
     .map(|(at, _)| from + at as u64 + 1);
   let end = end.or_else(|| newlines.next());
   let start = newlines.next().or_else(|| (from == 0).then_some(0));
-  match (end, start) {
-    (Some(end), Some(start)) => Search::Line { start, end },
-    (None, _) if from == 0 => Search::Empty,
-    (end, _) => Search::Before { end },
+  if let (Some(end), Some(start)) = (end, start) {
+    Search::Line { start, end }
+  } else if end.is_none() && from == 0 {
+    Search::Empty
+  } else {
+    Search::Before { end }
   }
 }
 
@@ -119,12 +121,14 @@ fn read_tail(path: &Path, mut file: &File, len: u64) -> Result<Tail, LedgerError
         })
       }
       Search::Line { start, end } => {
-        let line_len = usize::try_from(end - start - 1).map_err(|_| {
-          io(std::io::Error::new(
-            std::io::ErrorKind::InvalidData,
-            "a ledger record longer than memory",
-          ))
-        })?;
+        let Ok(line_len) = usize::try_from(end - start - 1) else {
+          return Err(::core::convert::Into::into({
+            io(std::io::Error::new(
+              std::io::ErrorKind::InvalidData,
+              "a ledger record longer than memory",
+            ))
+          }));
+        };
         // The line lies in this chunk unless it ends past it.
         let within = usize::try_from(start - from)
           .ok()
@@ -332,70 +336,15 @@ impl Locked {
 /// shared account any more. A link that is not there is fine.
 pub(super) fn remove_link(dir: &Path, session_id: &str) -> Result<(), LedgerError> {
   let link = Ledger::of(dir, session_id).link_path();
-  match std::fs::remove_file(&link) {
-    Ok(()) => Ok(()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-    Err(source) => Err(LedgerError::Io { path: link, source }),
-  }
+  std::fs::remove_file(&link).or_else(|source| {
+    if source.kind() == std::io::ErrorKind::NotFound {
+      Ok(())
+    } else {
+      Err(LedgerError::Io { path: link, source })
+    }
+  })
 }
 
 #[cfg(test)]
-mod tests {
-  use std::collections::BTreeMap;
-
-  use super::*;
-  use crate::record::Member;
-
-  /// The last complete line of `text` as the backward search finds it,
-  /// chunk by chunk of `size` bytes.
-  fn last_line(text: &str, size: usize) -> Option<(u64, u64)> {
-    let len = text.len() as u64;
-    let (mut to, mut end) = (len, None);
-    loop {
-      let from = to.saturating_sub(size as u64);
-      let bytes = &text.as_bytes()[usize::try_from(from).ok()?..usize::try_from(to).ok()?];
-      match search(bytes, from, end) {
-        Search::Line { start, end } => return Some((start, end)),
-        Search::Empty => return None,
-        Search::Before { end: found } => (to, end) = (from, found),
-      }
-    }
-  }
-
-  #[test]
-  fn the_last_complete_line_is_found_across_chunks() {
-    let long = "x".repeat(10);
-    let text = format!("a\n{long}\ntorn");
-    let line = Some((2, 2 + 10 + 1));
-    for size in [1, 2, 3, 4, 7, 16, 64] {
-      assert_eq!(last_line(&text, size), line, "chunk {size}");
-    }
-    assert_eq!(last_line(&format!("{long}\n"), 3), Some((0, 11)));
-    assert_eq!(last_line("torn", 3), None);
-    assert_eq!(last_line("", 3), None);
-  }
-
-  /// A last record longer than a chunk reads whole, and a torn line
-  /// after it is marked to be cut.
-  #[test]
-  fn a_last_record_longer_than_a_chunk_reads_whole() {
-    let dir = tempfile::tempdir().unwrap();
-    let path = dir.path().join("a.jsonl");
-    let state = State {
-      next_id: 7,
-      members: BTreeMap::from([("m".repeat(3 * CHUNK_BYTES), Member::default())]),
-      ..State::default()
-    };
-    let line = serde_json::json!({ "seq": 4, "state": state }).to_string();
-    std::fs::write(&path, format!("{{}}\n{line}\n{{\"seq\":5")).unwrap();
-    let file = File::open(&path).unwrap();
-    let len = file.metadata().unwrap().len();
-    let tail = read_tail(&path, &file, len).unwrap();
-    let last = tail.last.unwrap();
-    assert_eq!((last.seq, last.state), (4, state));
-    assert_eq!(
-      (tail.end, tail.after, tail.line_len),
-      (3 + line.len() as u64 + 1, After::Torn, line.len())
-    );
-  }
-}
+#[path = "file_tests.rs"]
+mod tests;

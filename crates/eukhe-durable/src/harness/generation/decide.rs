@@ -387,13 +387,14 @@ pub(crate) fn retry_note(
   cause: Option<NoteCause>,
   note: Option<RetryNote>,
 ) -> Option<RetryNote> {
-  match cause {
-    Some(cause) => Some(RetryNote {
+  if let Some(cause) = cause {
+    Some(RetryNote {
       attempt: at.attempt + 1,
       cause,
       spent: at.notes + 1,
-    }),
-    None => note,
+    })
+  } else {
+    note
   }
 }
 
@@ -545,7 +546,9 @@ pub(crate) fn round_end(rounds: Rounds, ending: Ending, limits: &Limits) -> Roun
       1 => Ok(RoundEnd::Reset),
       2 => Ok(RoundEnd::Capped),
       3 => {
-        let count = u32::try_from(r.nat()?).map_err(|_| entry::mismatch("a u32 count"))?;
+        let Ok(count) = u32::try_from(r.nat()?) else {
+          return Err(::core::convert::Into::into(entry::mismatch("a u32 count")));
+        };
         Ok(RoundEnd::Next(Rounds { count }))
       }
       4..=u32::MAX => Err(entry::mismatch("a round's end")),

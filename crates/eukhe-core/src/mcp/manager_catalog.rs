@@ -152,12 +152,16 @@ impl McpManager {
     &self,
     server: &str,
   ) -> Result<PasteInstallInputs, McpConnectionError> {
-    let service = self
+    let Some(service) = self
       .service_descriptor(server)
       .filter(|service| is_pasteable_token_service(service))
-      .ok_or_else(|| McpConnectionError::NotPasteable {
-        server: server.to_string(),
-      })?;
+    else {
+      return Err(::core::convert::Into::into(
+        McpConnectionError::NotPasteable {
+          server: server.to_string(),
+        },
+      ));
+    };
     let endpoint = service
       .transport
       .endpoint()
@@ -357,9 +361,10 @@ impl McpManager {
   #[cfg(test)]
   pub(crate) fn integration_endpoint(&self, server: &str) -> Option<String> {
     let integration = self.integrations.get(server)?;
-    match &integration.config {
-      McpServerConfig::Http { url, .. } => Some(url.clone()),
-      McpServerConfig::Stdio { .. } => None,
+    if let McpServerConfig::Http { url, .. } = &integration.config {
+      Some(url.clone())
+    } else {
+      None
     }
   }
 }

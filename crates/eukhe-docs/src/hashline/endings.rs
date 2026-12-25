@@ -51,41 +51,17 @@ fn seps(reader: &mut Reader<'_>) -> Result<Vec<SepRun>, WireError> {
 pub(crate) fn runs(ends: impl Iterator<Item = Option<LineEnding>>) -> Vec<EndRun> {
   let mut runs = Vec::<EndRun>::new();
   for end in ends {
-    match runs.last_mut() {
-      Some(run) if run.end == end => run.n += 1,
-      Some(_) | None => runs.push(EndRun { end, n: 1 }),
+    if let Some(run) = runs.last_mut() {
+      if run.end == end {
+        run.n += 1;
+        continue;
+      }
     }
+    runs.push(EndRun { end, n: 1 });
   }
   runs
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn runs_group_equal_neighbours() {
-    let ends = [
-      Some(LineEnding::CrLf),
-      Some(LineEnding::CrLf),
-      None,
-      Some(LineEnding::Lf),
-      None,
-    ];
-    assert_eq!(
-      runs(ends.into_iter()),
-      [
-        EndRun {
-          end: Some(LineEnding::CrLf),
-          n: 2
-        },
-        EndRun { end: None, n: 1 },
-        EndRun {
-          end: Some(LineEnding::Lf),
-          n: 1
-        },
-        EndRun { end: None, n: 1 },
-      ]
-    );
-  }
-}
+#[path = "endings_tests.rs"]
+mod tests;

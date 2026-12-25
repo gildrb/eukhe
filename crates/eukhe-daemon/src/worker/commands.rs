@@ -52,9 +52,11 @@ impl Worker {
         result.map_err(|error| CommandFailure::plain(format!("{error:#}"))),
       )
     };
-    let cvar = |result: CvarReply| match result {
-      Ok(data) => response_success(None, command_type, data),
-      Err(error) => cvar_failure(command_type, error),
+    let cvar = |result: CvarReply| {
+      (result).map_or_else(
+        |error| cvar_failure(command_type, error),
+        |data| response_success(None, command_type, data),
+      )
     };
     let side_question = |handle: fn(&SideQuestionManager, &Value) -> DaemonResponse| {
       handle(&self.side_questions, payload)
@@ -449,10 +451,11 @@ impl Worker {
     self.ready()?;
     let (history, usage, catalog, path, session_id) = {
       let core = lock_core(&self.core);
-      let view = core
-        .view
-        .as_ref()
-        .ok_or_else(|| anyhow::Error::msg(INITIALIZING))?;
+      let Some(view) = core.view.as_ref() else {
+        return Err(::core::convert::Into::into(anyhow::Error::msg(
+          INITIALIZING,
+        )));
+      };
       (
         view.translator.summary_history(),
         view.translator.mirror().usage.clone(),

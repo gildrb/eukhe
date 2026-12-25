@@ -58,7 +58,7 @@ impl From<RosterFixed> for SessionError {
 /// agent resolution composes them.
 fn model_roster(extensions: &[Arc<Extension>]) -> Vec<Tool> {
   let mut roster: IndexMap<&str, Tool> = IndexMap::new();
-  for tool in extensions
+  extensions
     .iter()
     .flat_map(|extension| extension.tools.iter())
     .filter(|tool| {
@@ -67,9 +67,9 @@ fn model_roster(extensions: &[Arc<Extension>]) -> Vec<Tool> {
         .as_ref()
         .is_none_or(|callers| callers.contains(&ToolCaller::Model))
     })
-  {
-    roster.insert(tool.name.as_str(), tool.tool());
-  }
+    .for_each(|tool| {
+      roster.insert(tool.name.as_str(), tool.tool());
+    });
   roster.into_values().collect()
 }
 
@@ -80,12 +80,10 @@ fn keep_roster(
   extensions: &[Arc<Extension>],
   change: impl FnOnce() -> RosterChange,
 ) -> SessionResult<()> {
-  match roster {
-    Some(fixed) if **fixed != *model_roster(extensions) => {
-      Err(RosterFixed { change: change() }.into())
-    }
-    Some(_) | None => Ok(()),
+  if roster.is_some_and(|fixed| **fixed != *model_roster(extensions)) {
+    return Err(RosterFixed { change: change() }.into());
   }
+  Ok(())
 }
 
 /// TS `/^[a-z][a-z0-9_-]*$/`.
@@ -348,9 +346,10 @@ impl Registry {
         .position(|existing| existing.name == extension.name);
       let name = extension.name.clone();
       let mut next = installed.to_vec();
-      match index {
-        Some(index) => next[index] = extension,
-        None => next.push(extension),
+      if let Some(index) = index {
+        next[index] = extension;
+      } else {
+        next.push(extension);
       }
       let roster = current.state.roster.clone();
       keep_roster(roster.as_ref(), &next, || RosterChange::Install(name))?;

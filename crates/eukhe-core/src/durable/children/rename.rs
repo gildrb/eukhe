@@ -53,11 +53,12 @@ pub(super) async fn rename(children: Arc<Children>, call: HostCall) -> anyhow::R
     })
     .transpose()?
     .filter(|selector| *selector != children.services.parent_session_id);
-  match selector {
-    None => rename_self(&children, &name, None).await?,
-    Some(selector) => {
+  if let Some(selector) = selector {
+    {
       rename_child(&children, conversation_of(&call), selector, name.clone()).await?;
     }
+  } else {
+    rename_self(&children, &name, None).await?;
   }
   Ok(json!({ "name": name }))
 }

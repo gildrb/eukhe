@@ -83,9 +83,10 @@ pub trait OAuthIntegration: Send + Sync {
   /// An OAuth credential's access token is its key; stored API keys and
   /// static MCP tokens resolve to none.
   fn api_key_for(&self, _provider_id: &str, credential: &AuthCredential) -> Option<String> {
-    match credential {
-      AuthCredential::Oauth { access, .. } => Some(access.clone()),
-      AuthCredential::ApiKey { .. } | AuthCredential::McpStaticToken { .. } => None,
+    if let AuthCredential::Oauth { access, .. } = credential {
+      Some(access.clone())
+    } else {
+      None
     }
   }
   /// Refresh an expired credential.
@@ -906,9 +907,10 @@ impl AuthStorage {
       .storage
       .with_lock(&mut |current| {
         let data = edit_storage_data(current.as_deref(), |data| {
-          Some(match next(data) {
-            Some(entry) => config::Edit::Set(provider.to_string(), entry),
-            None => config::Edit::Delete(provider.to_string()),
+          Some(if let Some(entry) = next(data) {
+            config::Edit::Set(provider.to_string(), entry)
+          } else {
+            config::Edit::Delete(provider.to_string())
           })
         })?;
         let content = data

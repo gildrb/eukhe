@@ -58,9 +58,10 @@ pub enum DescriptorTransport {
 impl DescriptorTransport {
   /// The concrete endpoint when this transport carries one.
   pub fn endpoint(&self) -> Option<&str> {
-    match self {
-      DescriptorTransport::Http { url } | DescriptorTransport::Sse { url } => Some(url),
-      _ => None,
+    if let DescriptorTransport::Http { url } | DescriptorTransport::Sse { url } = self {
+      Some(url)
+    } else {
+      None
     }
   }
 }

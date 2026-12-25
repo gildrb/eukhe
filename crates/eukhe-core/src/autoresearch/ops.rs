@@ -222,9 +222,10 @@ impl Autoresearch {
       flagged.push(run);
     }
     let before = session.snapshot()?;
-    let changed = match &session.workspace.repo {
-      Some(repo) => repo.dirty_paths().await?,
-      None => Vec::new(),
+    let changed = if let Some(repo) = &session.workspace.repo {
+      repo.dirty_paths().await?
+    } else {
+      Vec::new()
     };
     let deviated = before
       .config
@@ -307,9 +308,10 @@ impl Autoresearch {
   ) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
     let path = session.opened()?.store.notes_path();
-    let mut notes = match body {
-      Some(body) => body,
-      None => read_notes(&path)?,
+    let mut notes = if let Some(body) = body {
+      body
+    } else {
+      read_notes(&path)?
     };
     if let Some(idea) = idea {
       notes = add_idea(&notes, &idea);
@@ -523,11 +525,9 @@ fn tail(log: &Path) -> anyhow::Result<String> {
 }
 
 fn read_notes(path: &Path) -> anyhow::Result<String> {
-  match std::fs::read_to_string(path) {
-    Ok(notes) => Ok(notes),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
-    Err(error) => Err(error).with_context(|| format!("could not read {}", path.display())),
-  }
+  let notes = crate::platform::fs::missing(std::fs::read_to_string(path))
+    .with_context(|| format!("could not read {}", path.display()))?;
+  Ok(notes.unwrap_or_default())
 }
 
 fn write_notes(path: &Path, notes: &str) -> anyhow::Result<()> {
@@ -596,28 +596,5 @@ fn section_bounds(notes: &str, heading: &str) -> Option<(usize, usize)> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::{add_idea, set_section, CONSTRAINTS};
-
-  #[test]
-  fn ideas_append_under_their_heading() {
-    let notes = add_idea("# Plan\n\nmeasure first\n", "unroll the loop");
-    assert_eq!(
-      notes,
-      "# Plan\n\nmeasure first\n\n## Ideas\n\n- unroll the loop\n"
-    );
-    assert_eq!(
-      add_idea(&notes, "cache the table"),
-      "# Plan\n\nmeasure first\n\n## Ideas\n\n- unroll the loop\n- cache the table\n"
-    );
-  }
-
-  #[test]
-  fn a_section_is_replaced_in_place() {
-    let notes = "## Constraints\n\n- old\n\n## Ideas\n\n- x\n";
-    assert_eq!(
-      set_section(notes, CONSTRAINTS, "- new\n"),
-      "## Constraints\n\n- new\n\n## Ideas\n\n- x\n"
-    );
-  }
-}
+#[path = "ops_tests.rs"]
+mod tests;

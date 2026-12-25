@@ -268,26 +268,23 @@ impl Revision for ConversationView {
           }
           let path: Path = vec![Seg::from("docs"), Seg::from(kind)];
           let mounted_incarnation = incarnations.get(kind).copied();
-          match value {
-            None => {
-              if mounted_incarnation.map(|mounted| mounted.id) != Some(record.id) {
-                continue;
-              }
-              incarnations.remove(kind);
-              doc_ops.push(Op::Delete(path));
+          let Some(value) = value else {
+            if mounted_incarnation.map(|mounted| mounted.id) != Some(record.id) {
+              continue;
             }
-            Some(value) => {
-              let incarnation = Incarnation {
-                id: record.id,
-                version: *version,
-              };
-              if mounted_incarnation == Some(incarnation) {
-                doc_ops.extend(ops.iter().map(|op| prefixed(op, &path)));
-              } else {
-                incarnations.insert(kind.to_owned(), incarnation);
-                doc_ops.push(Op::Set(path, JsonValue::Object(Arc::clone(value))));
-              }
-            }
+            incarnations.remove(kind);
+            doc_ops.push(Op::Delete(path));
+            continue;
+          };
+          let incarnation = Incarnation {
+            id: record.id,
+            version: *version,
+          };
+          if mounted_incarnation == Some(incarnation) {
+            doc_ops.extend(ops.iter().map(|op| prefixed(op, &path)));
+          } else {
+            incarnations.insert(kind.to_owned(), incarnation);
+            doc_ops.push(Op::Set(path, JsonValue::Object(Arc::clone(value))));
           }
         }
         CommitChange::Entry(_)
@@ -308,9 +305,10 @@ impl Revision for ConversationView {
     };
     doc_ops.extend(entry_ops);
 
-    let (entries, entries_json) = match entries {
-      Some((list, json)) => (Arc::from(list), JsonValue::Array(Arc::new(json))),
-      None => (Arc::clone(&self.entries), self.entries_json.clone()),
+    let (entries, entries_json) = if let Some((list, json)) = entries {
+      (Arc::from(list), JsonValue::Array(Arc::new(json)))
+    } else {
+      (Arc::clone(&self.entries), self.entries_json.clone())
     };
     let next = ConversationView::new(
       Arc::clone(&self.conversation),

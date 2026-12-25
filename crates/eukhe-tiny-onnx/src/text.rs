@@ -50,8 +50,9 @@ impl Engine for TextEngine {
 /// prompt and the prefill (the model card's `chat_template.jinja`, minus
 /// tools and thinking).
 fn render(template: ChatTemplate, request: &ChatRequest) -> String {
-  match template {
-    ChatTemplate::ChatMl => {
+  {
+    let ChatTemplate::ChatMl = template;
+    {
       let mut prompt = String::from("<|startoftext|>");
       for (index, message) in request.messages.iter().enumerate() {
         let role = match message.role {
@@ -151,14 +152,13 @@ impl Graph {
         _ => {
           // `past_key_values.N.key` ↔ `present.N.key`,
           // `past_conv.N` ↔ `present_conv.N`.
-          let present = match name.strip_prefix("past_key_values.") {
-            Some(rest) => format!("present.{rest}"),
-            None => match name.strip_prefix("past_") {
-              Some(rest) => format!("present_{rest}"),
-              None => {
-                return Err(load(format!("{MODEL_FILE}: unsupported input `{name}`")));
-              }
-            },
+          let present = if let Some(rest) = name.strip_prefix("past_key_values.") {
+            format!("present.{rest}")
+          } else {
+            let Some(rest) = name.strip_prefix("past_") else {
+              return Err(load(format!("{MODEL_FILE}: unsupported input `{name}`")));
+            };
+            format!("present_{rest}")
           };
           let (Some(TensorElementType::Float32), Some(shape)) =
             (dtype.tensor_type(), dtype.tensor_shape())
@@ -254,15 +254,16 @@ impl Model {
         }
       }
     }
-    match template {
-      ChatTemplate::ChatMl => {
+    {
+      let ChatTemplate::ChatMl = template;
+      {
         if let Some(id) = tokenizer.token_to_id(CHAT_ML_TURN_END) {
           if !eos.contains(&id) {
             eos.push(id);
           }
         }
       }
-    }
+    };
     if eos.is_empty() {
       return Err(load(format!("{}: no eos_token_id", dir.display())));
     }
@@ -465,93 +466,5 @@ fn int_tensor(
 }
 
 #[cfg(test)]
-mod tests {
-  use std::path::PathBuf;
-  use std::time::Instant;
-
-  use eukhe_tiny::{
-    ChatMessage, ChatRequest, ChatRole, ChatTemplate, Device, Engine, EngineOptions, StopReason,
-  };
-
-  use super::{render, TextEngine};
-  use crate::runtime::Runtime;
-
-  fn title_request() -> ChatRequest {
-    ChatRequest {
-      messages: vec![
-        ChatMessage {
-          role: ChatRole::System,
-          content: "Write a short title for the user's request.".to_owned(),
-        },
-        ChatMessage {
-          role: ChatRole::User,
-          content: "How do I resize a btrfs partition on an encrypted LUKS volume?".to_owned(),
-        },
-      ],
-      prefill: "<title>".to_owned(),
-      stop: vec!["</title>".to_owned()],
-      max_tokens: 24,
-    }
-  }
-
-  #[test]
-  fn chat_ml_prompt() {
-    assert_eq!(
-            render(ChatTemplate::ChatMl, &title_request()),
-            "<|startoftext|><|im_start|>system\nWrite a short title for the user's request.<|im_end|>\n\
-             <|im_start|>user\nHow do I resize a btrfs partition on an encrypted LUKS volume?<|im_end|>\n\
-             <|im_start|>assistant\n<title>"
-        );
-  }
-
-  /// Needs `EUKHE_TINY_TEST_MODELS` (a directory with `lfm2.5-230m/` and,
-  /// optionally, `lfm2.5-350m/`, whose graph has a `num_logits_to_keep`
-  /// input) and `ORT_DYLIB_PATH`; skipped otherwise.
-  #[test]
-  fn lfm2_writes_a_title() {
-    let Some(models) = std::env::var_os("EUKHE_TINY_TEST_MODELS") else {
-      println!("SKIPPED: EUKHE_TINY_TEST_MODELS is not set");
-      return;
-    };
-    let Some(library) = std::env::var_os("ORT_DYLIB_PATH") else {
-      println!("SKIPPED: ORT_DYLIB_PATH is not set");
-      return;
-    };
-    for model in ["lfm2.5-230m", "lfm2.5-350m"] {
-      let dir = PathBuf::from(&models).join(model);
-      if !dir.is_dir() {
-        println!("SKIPPED {model}: {} is not a directory", dir.display());
-        continue;
-      }
-      let runtime = Runtime::new(&EngineOptions {
-        device: Device::Cpu,
-        dtype: String::new(),
-        runtime_library: PathBuf::from(&library),
-      })
-      .expect("runtime options");
-      let mut engine = TextEngine::new(dir, ChatTemplate::ChatMl, runtime);
-      let started = Instant::now();
-      engine.load().expect("load");
-      let loaded = started.elapsed();
-      let started = Instant::now();
-      let reply = engine.chat(&title_request()).expect("chat");
-      let generated = started.elapsed();
-      println!(
-        "{model} title: {:?} ({:?}); load {loaded:?}, chat {generated:?}",
-        reply.text, reply.stop
-      );
-      match reply.stop {
-        StopReason::Stop | StopReason::Eos => {}
-        StopReason::Length => panic!("{model}: no end within 24 tokens: {reply:?}"),
-      }
-      assert!(
-        !reply.text.trim().is_empty(),
-        "{model}: empty title: {reply:?}"
-      );
-      assert!(
-        !reply.text.contains("</title>"),
-        "{model}: stop string kept: {reply:?}"
-      );
-    }
-  }
-}
+#[path = "text_tests.rs"]
+mod tests;

@@ -25,9 +25,10 @@ impl IniSection {
 
   /// `section[key] = value` (an existing key keeps its position).
   pub(crate) fn set(&mut self, key: &str, value: String) {
-    match self.entries.iter_mut().find(|(name, _)| name == key) {
-      Some(entry) => entry.1 = value,
-      None => self.entries.push((key.to_owned(), value)),
+    if let Some(entry) = self.entries.iter_mut().find(|(name, _)| name == key) {
+      entry.1 = value;
+    } else {
+      self.entries.push((key.to_owned(), value));
     }
   }
 
@@ -153,9 +154,10 @@ fn match_prefixed_section(section_name: &str) -> Option<(&str, &str)> {
   let mut rest = section_name[prefix_end..].chars();
   let separator = rest.next().filter(|c| is_js_whitespace(*c))?;
   let rest = &section_name[prefix_end + separator.len_utf8()..];
-  let name = match rest.chars().next() {
-    Some(quote @ ('"' | '\'')) => rest[1..].strip_suffix(quote)?,
-    _ => rest,
+  let name = if let Some(quote @ ('"' | '\'')) = rest.chars().next() {
+    rest[1..].strip_suffix(quote)?
+  } else {
+    rest
   };
   (!name.is_empty() && name.chars().all(is_name_char)).then(|| (&section_name[..prefix_end], name))
 }
@@ -182,11 +184,12 @@ pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
       .and_then(|rest| rest.strip_suffix(']'))
     {
       current_sub_section = None;
-      current_section = match match_prefixed_section(section_name) {
-        Some((prefix, name)) => SECTION_TYPES
+      current_section = if let Some((prefix, name)) = match_prefixed_section(section_name) {
+        SECTION_TYPES
           .contains(&prefix)
-          .then(|| format!("{prefix}.{name}")),
-        None => Some(section_name.to_owned()),
+          .then(|| format!("{prefix}.{name}"))
+      } else {
+        Some(section_name.to_owned())
       };
       if matches!(section_name, "__proto__" | "profile __proto__") {
         return Err(InvalidProfileName(format!(
@@ -326,9 +329,10 @@ pub(crate) async fn load_shared_config_files(env: &CredentialEnv<'_>) -> SharedC
 pub(crate) fn merge_config_files(files: &SharedConfigFiles) -> IniFile {
   let mut merged = files.config_file.clone();
   for (name, section) in files.credentials_file.entries() {
-    match merged.get_mut(name) {
-      Some(existing) => existing.assign(section),
-      None => merged.set(name, section.clone()),
+    if let Some(existing) = merged.get_mut(name) {
+      existing.assign(section);
+    } else {
+      merged.set(name, section.clone());
     }
   }
   merged

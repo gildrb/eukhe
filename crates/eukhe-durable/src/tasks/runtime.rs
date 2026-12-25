@@ -40,10 +40,10 @@ pub(super) fn schedule<T, U: Send + 'static>(
   input: Result<T, impl Into<SessionError>>,
   start: impl FnOnce(T) -> BoxFuture<'static, SessionResult<U>>,
 ) -> BoxFuture<'static, SessionResult<U>> {
-  match input {
-    Ok(value) => start(value),
-    Err(error) => futures::future::ready(Err(error.into())).boxed(),
-  }
+  input.map_or_else(
+    |error| futures::future::ready(Err(error.into())).boxed(),
+    start,
+  )
 }
 
 /// Decode only successful backend replies, preserving the invocation error.

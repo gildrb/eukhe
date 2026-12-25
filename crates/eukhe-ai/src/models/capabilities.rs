@@ -97,16 +97,18 @@ impl Models {
     let capability = Capability::CountTokens;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
     let context = normalize_context(context);
-    match dialect {
-      Dialect::Anthropic => anthropic::count_tokens(&model, &context, &options).await,
-      Dialect::OpenAi => openai::count_tokens(&model, &context, &options).await,
-      Dialect::Google => google::count_tokens(&model, &context, &options).await,
-      Dialect::LlamaCpp => llama_cpp::count_tokens(&model, &context, &options).await,
-      Dialect::Xai | Dialect::OpenRouter | Dialect::DeepSeek | Dialect::ChatGpt => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::Anthropic {
+      anthropic::count_tokens(&model, &context, &options).await
+    } else if dialect == Dialect::OpenAi {
+      openai::count_tokens(&model, &context, &options).await
+    } else if dialect == Dialect::Google {
+      google::count_tokens(&model, &context, &options).await
+    } else if dialect == Dialect::LlamaCpp {
+      llama_cpp::count_tokens(&model, &context, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// The models the provider's API lists now (model discovery).
@@ -122,16 +124,18 @@ impl Models {
   ) -> Result<Vec<ListedModel>, CapabilityError> {
     let capability = Capability::ListModels;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-    match dialect {
-      Dialect::Anthropic => anthropic::list_models(&model, &options).await,
-      Dialect::OpenAi => openai::list_models(&model, &options).await,
-      Dialect::Google => google::list_models(&model, &options).await,
-      Dialect::ChatGpt => chatgpt::list_models(&model, &options).await,
-      Dialect::LlamaCpp | Dialect::Xai | Dialect::OpenRouter | Dialect::DeepSeek => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::Anthropic {
+      anthropic::list_models(&model, &options).await
+    } else if dialect == Dialect::OpenAi {
+      openai::list_models(&model, &options).await
+    } else if dialect == Dialect::Google {
+      google::list_models(&model, &options).await
+    } else if dialect == Dialect::ChatGpt {
+      chatgpt::list_models(&model, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// Embeds `request.inputs` with the provider's embedding model
@@ -149,19 +153,14 @@ impl Models {
   ) -> Result<Embeddings, CapabilityError> {
     let capability = Capability::Embed;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-    match dialect {
-      Dialect::OpenAi => openai::embed(&model, request, &options).await,
-      Dialect::Google => google::embed(&model, request, &options).await,
-      Dialect::Anthropic
-      | Dialect::LlamaCpp
-      | Dialect::Xai
-      | Dialect::OpenRouter
-      | Dialect::DeepSeek
-      | Dialect::ChatGpt => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::OpenAi {
+      openai::embed(&model, request, &options).await
+    } else if dialect == Dialect::Google {
+      google::embed(&model, request, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// Generates images with the provider's image model `request.model`.
@@ -178,20 +177,15 @@ impl Models {
   ) -> Result<GeneratedImages, CapabilityError> {
     let capability = Capability::GenerateImage;
     let dialect = served_dialect(model, capability)?;
-    match dialect {
-      Dialect::OpenAi => {
-        let (model, options) = self.apply_auth(model, options).await?;
-        openai::generate_image(&model, request, &options.request)
-          .await
-          .map_err(CapabilityError::from)
-      }
-      Dialect::OpenRouter => self.generate_catalog_image(model, request, options).await,
-      Dialect::Anthropic
-      | Dialect::Google
-      | Dialect::LlamaCpp
-      | Dialect::Xai
-      | Dialect::DeepSeek
-      | Dialect::ChatGpt => Err(unsupported(capability, model)),
+    if dialect == Dialect::OpenAi {
+      let (model, options) = self.apply_auth(model, options).await?;
+      openai::generate_image(&model, request, &options.request)
+        .await
+        .map_err(CapabilityError::from)
+    } else if dialect == Dialect::OpenRouter {
+      self.generate_catalog_image(model, request, options).await
+    } else {
+      Err(unsupported(capability, model))
     }
   }
 
@@ -279,19 +273,14 @@ impl Models {
   ) -> Result<Tokens, CapabilityError> {
     let capability = Capability::Tokenize;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-    match dialect {
-      Dialect::LlamaCpp => llama_cpp::tokenize(&model, text, &options).await,
-      Dialect::Xai => xai::tokenize(&model, text, &options).await,
-      Dialect::Anthropic
-      | Dialect::OpenAi
-      | Dialect::Google
-      | Dialect::OpenRouter
-      | Dialect::DeepSeek
-      | Dialect::ChatGpt => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::LlamaCpp {
+      llama_cpp::tokenize(&model, text, &options).await
+    } else if dialect == Dialect::Xai {
+      xai::tokenize(&model, text, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// The account's usage, credits, or balance on the provider.
@@ -307,19 +296,14 @@ impl Models {
   ) -> Result<AccountUsage, CapabilityError> {
     let capability = Capability::Usage;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-    match dialect {
-      Dialect::OpenRouter => openrouter::usage(&model, &options).await,
-      Dialect::DeepSeek => deepseek::usage(&model, &options).await,
-      Dialect::Anthropic
-      | Dialect::OpenAi
-      | Dialect::Google
-      | Dialect::LlamaCpp
-      | Dialect::Xai
-      | Dialect::ChatGpt => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::OpenRouter {
+      openrouter::usage(&model, &options).await
+    } else if dialect == Dialect::DeepSeek {
+      deepseek::usage(&model, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// Answers `request.query` with `model` and the provider's own web
@@ -337,19 +321,16 @@ impl Models {
   ) -> Result<WebSearchResult, CapabilityError> {
     let capability = Capability::WebSearch;
     let (dialect, model, options) = self.capability_request(model, capability, options).await?;
-    match dialect {
-      Dialect::Anthropic => anthropic::web_search(&model, request, &options).await,
-      Dialect::OpenAi => openai::web_search(&model, request, &options).await,
-      Dialect::Google => google::web_search(&model, request, &options).await,
-      Dialect::LlamaCpp
-      | Dialect::Xai
-      | Dialect::OpenRouter
-      | Dialect::DeepSeek
-      | Dialect::ChatGpt => {
-        return Err(unsupported(capability, &model));
-      }
-    }
-    .map_err(CapabilityError::from)
+    let result = if dialect == Dialect::Anthropic {
+      anthropic::web_search(&model, request, &options).await
+    } else if dialect == Dialect::OpenAi {
+      openai::web_search(&model, request, &options).await
+    } else if dialect == Dialect::Google {
+      google::web_search(&model, request, &options).await
+    } else {
+      return Err(unsupported(capability, &model));
+    };
+    result.map_err(CapabilityError::from)
   }
 
   /// Compacts `context` on the provider: the replacement items to send

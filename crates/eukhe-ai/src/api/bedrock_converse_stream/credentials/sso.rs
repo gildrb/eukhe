@@ -99,9 +99,11 @@ async fn create_token(
     "grantType".to_owned(),
     JsonValue::String("refresh_token".to_owned()),
   );
-  if let Some(value) = cached.get("refreshToken") {
-    body.insert("refreshToken".to_owned(), value.clone());
-  }
+  crate::api::insert_if_some(
+    &mut body,
+    "refreshToken",
+    cached.get("refreshToken").cloned(),
+  );
   let request = PreparedRequest {
     method: Method::POST,
     path_and_query: "/token".to_owned(),
@@ -123,13 +125,18 @@ async fn refresh_token(
   cached: &JsonObject,
 ) -> ProviderResult<SsoToken> {
   let response = create_token(resolution, sso_region, cached).await?;
-  let access_token = response
-    .get("accessToken")
-    .cloned()
-    .ok_or_else(|| missing_token_key("accessToken", false))?;
-  let expires_in = response
-    .get("expiresIn")
-    .ok_or_else(|| missing_token_key("expiresIn", false))?;
+  let Some(access_token) = response.get("accessToken").cloned() else {
+    return Err(::core::convert::Into::into(missing_token_key(
+      "accessToken",
+      false,
+    )));
+  };
+  let Some(expires_in) = response.get("expiresIn") else {
+    return Err(::core::convert::Into::into(missing_token_key(
+      "expiresIn",
+      false,
+    )));
+  };
   let expires_in = expires_in.as_f64().unwrap_or(f64::NAN);
   let expiration = now_ms() + expires_in * 1000.0;
   let expires_at = to_iso_string(expiration).map_err(ProviderFailure::error)?;
@@ -220,12 +227,18 @@ async fn sso_session_token(
       JsonObject::new()
     }
   };
-  let access_token = cached
-    .get("accessToken")
-    .ok_or_else(|| missing_token_key("accessToken", false))?;
-  let expires_at = cached
-    .get("expiresAt")
-    .ok_or_else(|| missing_token_key("expiresAt", false))?;
+  let Some(access_token) = cached.get("accessToken") else {
+    return Err(::core::convert::Into::into(missing_token_key(
+      "accessToken",
+      false,
+    )));
+  };
+  let Some(expires_at) = cached.get("expiresAt") else {
+    return Err(::core::convert::Into::into(missing_token_key(
+      "expiresAt",
+      false,
+    )));
+  };
   let existing = SsoToken {
     token: access_token.clone(),
     expiration: js_date_from_json(expires_at),
@@ -244,10 +257,11 @@ async fn sso_session_token(
   if now_ms() - last_attempt < 30.0 * 1000.0 {
     return validate_token_expiry(existing);
   }
-  for key in ["clientId", "clientSecret", "refreshToken"] {
-    if !cached.contains_key(key) {
-      return Err(missing_token_key(key, true));
-    }
+  if let Some(key) = ["clientId", "clientSecret", "refreshToken"]
+    .into_iter()
+    .find(|key| !cached.contains_key(*key))
+  {
+    return Err(missing_token_key(key, true));
   }
   env
     .state
@@ -255,17 +269,17 @@ async fn sso_session_token(
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
     .insert(session_name.to_owned(), now_ms());
-  match refresh_token(resolution, session_name, &sso_region, &cached).await {
-    Ok(token) => Ok(token),
-    Err(failure) => {
+  (refresh_token(resolution, session_name, &sso_region, &cached).await).map_or_else(
+    |failure| {
       // An abort is not a refresh failure.
       if signal_aborted(resolution) {
         Err(failure)
       } else {
         validate_token_expiry(existing)
       }
-    }
-  }
+    },
+    Ok,
+  )
 }
 
 /// The SSO fields of a profile after `sso-session` resolution.
@@ -308,19 +322,18 @@ async fn resolve_sso_credentials(
     let cached = sso_token_from_file(resolution.env, &fields.start_url)
       .await
       .ok_or_else(invalid)?;
-    match cached {
-      JsonValue::Null => {
-        return Err(ProviderFailure::error(ErrorObject::named(
-          "TypeError",
-          "Cannot read properties of null (reading 'expiresAt')",
-        )))
-      }
-      other => {
-        let expiration = other.get("expiresAt").map_or(f64::NAN, js_date_from_json);
-        let token = other.get("accessToken").cloned().unwrap_or(JsonValue::Null);
-        (token, expiration)
-      }
+    if cached.is_null() {
+      return Err(ProviderFailure::error(ErrorObject::named(
+        "TypeError",
+        "Cannot read properties of null (reading 'expiresAt')",
+      )));
     }
+    let expiration = cached.get("expiresAt").map_or(f64::NAN, js_date_from_json);
+    let token = cached
+      .get("accessToken")
+      .cloned()
+      .unwrap_or(JsonValue::Null);
+    (token, expiration)
   };
   let (token, expiration) = access_token;
   if expiration - now_ms() <= 0.0 {
@@ -381,23 +394,21 @@ async fn get_role_credentials(
       .and_then(|role| role.get(key))
       .filter(|value| js_truthy(value))
   };
-  match (
+  let (Some(access_key_id), Some(secret_access_key), Some(session_token), Some(_)) = (
     field("accessKeyId"),
     field("secretAccessKey"),
     field("sessionToken"),
     field("expiration"),
-  ) {
-    (Some(access_key_id), Some(secret_access_key), Some(session_token), Some(_)) => {
-      Ok(AwsCredentials {
-        access_key_id: js_to_string(access_key_id),
-        secret_access_key: js_to_string(secret_access_key),
-        session_token: Some(js_to_string(session_token)),
-      })
-    }
-    _ => Err(ProviderFailure::credentials_final(
+  ) else {
+    return Err(ProviderFailure::credentials_final(
       "SSO returns an invalid temporary credential.",
-    )),
-  }
+    ));
+  };
+  Ok(AwsCredentials {
+    access_key_id: js_to_string(access_key_id),
+    secret_access_key: js_to_string(secret_access_key),
+    session_token: Some(js_to_string(session_token)),
+  })
 }
 
 /// `fromSSO({ profile })()` for a profile `fromIni` classified as SSO.

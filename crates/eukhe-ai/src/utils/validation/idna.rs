@@ -64,13 +64,18 @@ pub(crate) fn is_idn_hostname(value: &str) -> bool {
       return false;
     }
     let direction = ace_body(label).map_or_else(|| unicode_label(label), puny_label);
-    domain = match (domain, direction) {
-      (_, None)
-      | (Label::RightToLeft, Some(Label::Nonletter))
-      | (Label::Nonletter, Some(Label::RightToLeft)) => return false,
-      (previous, Some(Label::Letter)) => previous,
-      (_, Some(label)) => label,
+    let Some(direction) = direction else {
+      return false;
     };
+    if matches!(
+      (domain, direction),
+      (Label::RightToLeft, Label::Nonletter) | (Label::Nonletter, Label::RightToLeft)
+    ) {
+      return false;
+    }
+    if direction != Label::Letter {
+      domain = direction;
+    }
   }
   true
 }
@@ -82,10 +87,7 @@ fn is_valid_label_length(label: &str) -> bool {
 fn normalize_hostname(value: &str) -> String {
   value
         .chars()
-        .map(|c| match c {
-            '\u{FF01}'..='\u{FF5E}' => char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c),
-            _ => c,
-        })
+        .map(|c| if let '\u{FF01}'..='\u{FF5E}' = c { char::from_u32(u32::from(c) - 0xFEE0).unwrap_or(c) } else { c })
         .nfc()
         .filter(|c| {
             !matches!(
@@ -110,6 +112,7 @@ fn ace_body(value: &str) -> Option<&str> {
   prefix.eq_ignore_ascii_case("xn--").then_some(body)
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Label {
   Letter,
   RightToLeft,
@@ -123,9 +126,11 @@ fn puny_label(body: &str) -> Option<Label> {
   let decoded = decode(&body.to_lowercase()).filter(|decoded| !decoded.is_ascii())?;
   // A decoded RTL label triggers the domain rule, but the original
   // A-label always starts with the letter `x` when that rule checks it.
-  Some(match unicode_label(&decoded)? {
-    Label::RightToLeft => Label::RightToLeft,
-    Label::Letter | Label::Nonletter => Label::Letter,
+  let label = unicode_label(&decoded)?;
+  Some(if label == Label::RightToLeft {
+    Label::RightToLeft
+  } else {
+    Label::Letter
   })
 }
 
@@ -147,18 +152,23 @@ fn unicode_label(value: &str) -> Option<Label> {
     }
     // `!prev` / `!next`: absent or U+0000.
     let next = chars.peek().copied().filter(|c| *c != '\0');
-    let allowed = match current {
+    let allowed = if current == '\u{00B7}' {
       // MIDDLE DOT (Catalan)
-      '\u{00B7}' => previous == Some('l') && next == Some('l'),
+      previous == Some('l') && next == Some('l')
+    } else if current == '\u{0375}' {
       // Greek KERAIA
-      '\u{0375}' => next.is_some_and(|c| test_char(&RE_SCRIPT_GREEK, c)),
+      next.is_some_and(|c| test_char(&RE_SCRIPT_GREEK, c))
+    } else if matches!(current, '\u{05F3}' | '\u{05F4}') {
       // Hebrew GERESH / GERSHAYIM
-      '\u{05F3}' | '\u{05F4}' => previous.is_some_and(|c| test_char(&RE_SCRIPT_HEBREW, c)),
+      previous.is_some_and(|c| test_char(&RE_SCRIPT_HEBREW, c))
+    } else if current == '\u{200C}' {
       // ZWNJ: RFC 5892 Appendix A.1
-      '\u{200C}' => previous.is_some_and(|c| !c.is_ascii() || test_char(&RE_VIRAMA, c)),
+      previous.is_some_and(|c| !c.is_ascii() || test_char(&RE_VIRAMA, c))
+    } else if current == '\u{200D}' {
       // ZWJ: RFC 5892 Appendix A.2
-      '\u{200D}' => previous.is_some_and(|c| test_char(&RE_VIRAMA, c)),
-      _ => true,
+      previous.is_some_and(|c| test_char(&RE_VIRAMA, c))
+    } else {
+      true
     };
     if !allowed {
       return None;
@@ -166,11 +176,16 @@ fn unicode_label(value: &str) -> Option<Label> {
     previous = Some(current);
   }
   let mut classes = value.chars().map(bidi_class);
-  let label = match classes.next()? {
-    Bidi::ArabicNumber => return None,
-    Bidi::Right => Label::RightToLeft,
-    Bidi::Left => Label::Letter,
-    Bidi::EuropeanNumber | Bidi::Neutral => Label::Nonletter,
+  let first = classes.next()?;
+  if first == Bidi::ArabicNumber {
+    return None;
+  }
+  let label = if first == Bidi::Right {
+    Label::RightToLeft
+  } else if first == Bidi::Left {
+    Label::Letter
+  } else {
+    Label::Nonletter
   };
   let rtl = matches!(label, Label::RightToLeft);
   let mut number = None;
@@ -261,10 +276,12 @@ fn decode(value: &str) -> Option<String> {
     let mut position = PUNYCODE_BASE;
     loop {
       let byte = input.next()?;
-      let digit = usize::from(match byte {
-        b'a'..=b'z' => byte - b'a',
-        b'0'..=b'9' => byte - b'0' + 26,
-        _ => return None,
+      let digit = usize::from(if let b'a'..=b'z' = byte {
+        byte - b'a'
+      } else if let b'0'..=b'9' = byte {
+        byte - b'0' + 26
+      } else {
+        return None;
       });
       insertion = insertion.checked_add(digit.checked_mul(weight)?)?;
       let limit = threshold(position, bias);
@@ -326,30 +343,5 @@ fn punycode_len(input: &str) -> usize {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn punycode_encoded_length() {
-    assert_eq!(punycode_len("münchen"), "mnchen-3ya".len());
-    assert_eq!(punycode_len("ü"), "tda".len());
-    assert!(is_idn_hostname(&"ü".repeat(57)));
-    assert!(!is_idn_hostname(&"ü".repeat(58)));
-    assert_eq!(decode("mnchen-3ya").as_deref(), Some("münchen"));
-    assert_eq!(decode("mnchen-3y!"), None);
-  }
-
-  #[test]
-  fn hostnames_follow_typebox() {
-    assert!(is_hostname("example.com"));
-    assert!(is_hostname("xn--mnchen-3ya.de"));
-    assert!(!is_hostname("example.com."));
-    assert!(!is_hostname("-bad.com"));
-    assert!(!is_hostname("ab--c.com"));
-    assert!(is_idn_hostname("münchen.de"));
-    assert!(is_idn_hostname("例え.テスト"));
-    assert!(!is_idn_hostname("a b"));
-    assert!(!is_idn_hostname("l·a"));
-    assert!(is_idn_hostname("l·l"));
-  }
-}
+#[path = "idna_tests.rs"]
+mod tests;

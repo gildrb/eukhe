@@ -80,8 +80,11 @@ impl TungsteniteWebSocket {
       .into_client_request()
       .map_err(|error| syntax_error(format!("Failed to construct 'WebSocket': {error}")))?;
     for (name, value) in headers {
-      let name = HeaderName::from_bytes(name.as_bytes())
-        .map_err(|_| syntax_error(format!("Invalid header name: \"{name}\"")))?;
+      let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+        return Err(::core::convert::Into::into(syntax_error(format!(
+          "Invalid header name: \"{name}\""
+        ))));
+      };
       let value = HeaderValue::try_from(value)
         .map_err(|error| syntax_error(format!("Invalid header value: {error}")))?;
       request.headers_mut().insert(name, value);
@@ -112,21 +115,21 @@ impl TungsteniteWebSocket {
 
 impl WebSocketLike for TungsteniteWebSocket {
   fn send(&self, data: String) -> Result<(), Thrown> {
-    match self.shared.ready_state.load(Ordering::SeqCst) {
-      READY_STATE_CONNECTING => Err(
+    let ready_state = self.shared.ready_state.load(Ordering::SeqCst);
+    if ready_state == READY_STATE_CONNECTING {
+      return Err(
         ErrorObject::named(
           "InvalidStateError",
           "Failed to execute 'send' on 'WebSocket': Still in CONNECTING state.",
         )
         .thrown(),
-      ),
-      READY_STATE_OPEN => {
-        // A closed worker drops the frame like a closed socket does.
-        let _ = self.commands.send(Command::Send(data));
-        Ok(())
-      }
-      _ => Ok(()),
+      );
     }
+    if ready_state == READY_STATE_OPEN {
+      // A closed worker drops the frame like a closed socket does.
+      let _ = self.commands.send(Command::Send(data));
+    }
+    Ok(())
   }
 
   fn close(&self, code: u16, reason: &str) {
@@ -198,9 +201,10 @@ async fn open(request: Request, proxy: Option<&Url>) -> Result<Socket, WsError> 
   let host = uri.host().unwrap_or_default();
   let secure = uri.scheme_str() == Some("wss");
   let port = uri.port_u16().unwrap_or(if secure { 443 } else { 80 });
-  let stream = match proxy {
-    Some(proxy) => tunnel(proxy, host, port).await?,
-    None => TcpStream::connect((host, port)).await?,
+  let stream = if let Some(proxy) = proxy {
+    tunnel(proxy, host, port).await?
+  } else {
+    TcpStream::connect((host, port)).await?
   };
   let (socket, _response) = tokio_tungstenite::client_async_tls(request, stream).await?;
   Ok(socket)
@@ -343,9 +347,10 @@ async fn run(
                 shared.listeners.dispatch(&WebSocketEvent::Message(WebSocketData::Binary(bytes.to_vec())));
             }
             Some(Ok(Message::Close(frame))) => {
-                match frame {
-                    Some(frame) => shared.closed(u16::from(frame.code), frame.reason.as_str(), true),
-                    None => shared.closed(CLOSE_CODE_NO_STATUS, "", true),
+                if let Some(frame) = frame {
+                  shared.closed(u16::from(frame.code), frame.reason.as_str(), true);
+                } else {
+                  shared.closed(CLOSE_CODE_NO_STATUS, "", true);
                 }
                 return;
             }

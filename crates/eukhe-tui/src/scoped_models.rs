@@ -310,12 +310,15 @@ impl ScopedModelsSelector {
     } else {
       let texts: Vec<String> = listed
         .iter()
-        .map(|key| match self.index_of(key) {
-          Some(index) => format!(
-            "{key} {} {} {}",
-            self.models[index].provider, self.models[index].id, self.labels[index]
-          ),
-          None => key.clone(),
+        .map(|key| {
+          if let Some(index) = self.index_of(key) {
+            format!(
+              "{key} {} {} {}",
+              self.models[index].provider, self.models[index].id, self.labels[index]
+            )
+          } else {
+            key.clone()
+          }
         })
         .collect();
       let positions: Vec<usize> = (0..listed.len()).collect();
@@ -514,9 +517,10 @@ impl ScopedModelsSelector {
       theme.fg_span(ThemeColor::Muted, self.count_text()),
     ])];
     let save = key_hint(kb, &["app.models.save"], "saves it to settings");
-    let note = match save {
-      Some(save) => format!("Applies to this session; {save}."),
-      None => "Applies to this session.".to_string(),
+    let note = if let Some(save) = save {
+      format!("Applies to this session; {save}.")
+    } else {
+      "Applies to this session.".to_string()
     };
     lines.push(truncate(vec![
       Span::raw(" "),

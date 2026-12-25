@@ -130,12 +130,11 @@ impl CredentialStore for InMemoryCredentialStore {
             let current = inner.credentials().get(&key).cloned();
             let next = f(current.clone()).await?;
             check_abort(task_signal.as_ref())?;
-            match next {
-              Some(next) => {
-                inner.credentials().insert(key, next.clone());
-                Ok(Some(next))
-              }
-              None => Ok(current),
+            if let Some(next) = next {
+              inner.credentials().insert(key, next.clone());
+              Ok(Some(next))
+            } else {
+              Ok(current)
             }
           },
           &options,

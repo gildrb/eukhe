@@ -107,13 +107,15 @@ pub(crate) fn tool_unavailable_message<'a>(
     }
   }
   suggestions.truncate(MAX_SUGGESTIONS);
-  match suggestions.as_slice() {
-    [] => format!("Tool {name} is not available"),
-    [only] => format!("Tool {name} is not available. Did you mean {only}?"),
-    closest => format!(
+  if suggestions.is_empty() {
+    format!("Tool {name} is not available")
+  } else if let [only] = suggestions.as_slice() {
+    format!("Tool {name} is not available. Did you mean {only}?")
+  } else {
+    format!(
       "Tool {name} is not available. Closest available: {}",
-      closest.join(", ")
-    ),
+      suggestions.join(", ")
+    )
   }
 }
 
@@ -185,11 +187,7 @@ pub(super) fn from_slot(
 }
 
 fn severity_text(severity: ToolDiagnosticSeverity) -> &'static str {
-  match severity {
-    ToolDiagnosticSeverity::Info => "info",
-    ToolDiagnosticSeverity::Warn => "warn",
-    ToolDiagnosticSeverity::Error => "error",
-  }
+  ["info", "warn", "error"][severity as usize]
 }
 
 fn render_diagnostics(diagnostics: &[ToolDiagnostic]) -> String {
@@ -322,9 +320,10 @@ pub(super) fn bound_content(
     .iter()
     .enumerate()
     .filter_map(|(index, item)| matches!(item, UserContentBlock::Text(_)).then_some(index));
-  let keep = match limits.retain {
-    OutputRetain::Head => texts.next(),
-    OutputRetain::Tail => texts.next_back(),
+  let keep = if limits.retain == OutputRetain::Tail {
+    texts.next_back()
+  } else {
+    texts.next()
   };
   let mut result = Vec::new();
   let mut text = Some(bounded.text);
@@ -347,35 +346,5 @@ pub(super) fn bound_content(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn an_unavailable_tool_names_the_closest_offered_tools() {
-    let message =
-      |name: &str, offered: &[&str]| tool_unavailable_message(name, offered.iter().copied());
-    assert_eq!(
-      message("ghost", &["echo", "read"]),
-      "Tool ghost is not available"
-    );
-    assert_eq!(
-      message("Raed", &["grep", "read", "edit", "read"]),
-      "Tool Raed is not available. Did you mean read?"
-    );
-    assert_eq!(
-            message("server__read", &["mcp__server_x9__read", "grep", "mcp__other__read"]),
-            "Tool server__read is not available. Closest available: mcp__other__read, mcp__server_x9__read"
-        );
-    assert_eq!(
-      message(
-        "x_find",
-        &["d_find", "find_x", "c_find", "a_find", "b_find", "fnd"]
-      ),
-      "Tool x_find is not available. Closest available: a_find, b_find, c_find"
-    );
-    assert_eq!(
-      message("lsp_ref", &["lsp_refs", "ast_ref"]),
-      "Tool lsp_ref is not available. Closest available: lsp_refs, ast_ref"
-    );
-  }
-}
+#[path = "result_tests.rs"]
+mod tests;

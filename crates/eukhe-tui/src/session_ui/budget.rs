@@ -95,9 +95,13 @@ impl SessionUi {
         return;
       }
     };
-    match self.budget_line(command, response, view).await {
-      Ok(line) => self.note(&line, view),
-      Err(error) => self.error_row(&error, view),
+    let line = self
+      .budget_line(command, response, view)
+      .await
+      .map_err(|error| self.error_row(&error, view))
+      .ok();
+    if let Some(line) = line {
+      self.note(&line, view);
     }
   }
 

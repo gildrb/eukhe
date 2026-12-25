@@ -215,55 +215,9 @@ pub(crate) fn error_message(message: &str) -> &str {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn first_line_trims_the_tail() {
-    assert_eq!(first_line("line one\nline two\n"), "line one");
-    assert_eq!(first_line("  padded  "), "padded");
-  }
-
-  #[test]
-  fn truncate_marks_the_cut() {
-    assert_eq!(truncate_text("short", 10), "short");
-    assert_eq!(truncate_text("  a long summary  ", 7), "a long ...");
-  }
-
-  #[test]
-  fn error_prefix_strips_only_the_prefix() {
-    assert_eq!(error_message("Error: boom"), "boom");
-    assert_eq!(error_message("boom"), "boom");
-  }
-}
+#[path = "incident_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod open_enum_tests {
-  use super::{EventClass, LogLevel};
-
-  #[test]
-  fn event_class_round_trips_kebab_words() {
-    let known = EventClass::parse("command-failure");
-    assert_eq!(known, EventClass::CommandFailure);
-    assert_eq!(
-      serde_json::to_string(&known).expect("serialize"),
-      "\"command-failure\""
-    );
-    let unknown = EventClass::parse("worker-freeze");
-    assert_eq!(unknown, EventClass::Other("worker-freeze".to_owned()));
-    assert_eq!(
-      serde_json::to_string(&unknown).expect("serialize"),
-      "\"worker-freeze\""
-    );
-  }
-
-  #[test]
-  fn log_level_round_trips_known_and_unknown_words() {
-    let known = LogLevel::parse("error");
-    assert_eq!(known, LogLevel::Error);
-    assert_eq!(known.as_str(), "error");
-    let unknown = LogLevel::parse("trace");
-    assert_eq!(unknown, LogLevel::Other("trace".to_owned()));
-    assert_eq!(unknown.as_str(), "trace");
-  }
-}
+#[path = "incident_open_enum_tests_tests.rs"]
+mod open_enum_tests;

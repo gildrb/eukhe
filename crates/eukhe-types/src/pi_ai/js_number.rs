@@ -53,9 +53,10 @@ pub mod option {
   // serde's `serialize_with` contract passes the field by reference.
   #[allow(clippy::ref_option)]
   pub fn serialize<S: Serializer>(value: &Option<f64>, serializer: S) -> Result<S::Ok, S::Error> {
-    match value {
-      Some(number) => super::serialize(number, serializer),
-      None => serializer.serialize_none(),
+    if let Some(number) = value {
+      super::serialize(number, serializer)
+    } else {
+      serializer.serialize_none()
     }
   }
 }

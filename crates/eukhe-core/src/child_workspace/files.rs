@@ -24,7 +24,7 @@ fn optional<T>(
 /// An absent entry is fine during cleanup. A non-directory ancestor
 /// still blocks the operation and must surface as an error.
 pub(super) fn if_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
-  optional(result, |error| error.kind() == io::ErrorKind::NotFound)
+  crate::platform::fs::missing(result)
 }
 
 /// A listed source may disappear or lose an ancestor directory before

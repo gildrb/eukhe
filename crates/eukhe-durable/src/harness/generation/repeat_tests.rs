@@ -1,0 +1,110 @@
+use eukhe_ai::providers::faux::{faux_assistant_message, FauxAssistantMessageOptions};
+use eukhe_types::pi_ai::{
+  AssistantContentBlock, JsonObject, JsonValue, Message, StopReason, TextContent, ToolCall,
+  ToolResultMessage, UserContent, UserContentBlock, UserMessage,
+};
+use serde_json::json;
+
+use super::{canonical_arguments, rounds_in_a_row};
+
+fn object(value: JsonValue) -> JsonObject {
+  let JsonValue::Object(object) = value else {
+    panic!("the test arguments must be a JSON object")
+  };
+  object
+}
+
+fn call(id: &str, arguments: JsonValue) -> ToolCall {
+  ToolCall {
+    id: id.to_owned(),
+    name: "read".to_owned(),
+    arguments: object(arguments),
+    ..ToolCall::default()
+  }
+}
+
+/// A reply with `calls` and stop reason `stop_reason`, then a result
+/// with `result` for each call.
+fn round(stop_reason: StopReason, calls: &[ToolCall], result: &str) -> Vec<Message> {
+  let mut round = vec![Message::Assistant(faux_assistant_message(
+    calls
+      .iter()
+      .cloned()
+      .map(AssistantContentBlock::ToolCall)
+      .collect::<Vec<_>>(),
+    FauxAssistantMessageOptions {
+      stop_reason: Some(stop_reason),
+      ..FauxAssistantMessageOptions::default()
+    },
+  ))];
+  round.extend(calls.iter().map(|call| {
+    Message::ToolResult(ToolResultMessage {
+      tool_call_id: call.id.clone(),
+      tool_name: call.name.clone(),
+      content: vec![UserContentBlock::Text(TextContent::new(result))],
+      details: None,
+      usage: None,
+      nested_calls: None,
+      is_error: false,
+      timestamp: 0,
+      duration_ms: None,
+    })
+  }));
+  round
+}
+
+#[test]
+fn canonical_arguments_ignore_the_intent_and_the_key_order() {
+  assert_eq!(
+    [
+      json!({"i": "first look", "path": "a.rs", "range": {"to": 9, "from": 1}}),
+      json!({"range": {"from": 1, "to": 9}, "path": "a.rs", "i": "look again"}),
+      json!({"range": {"from": 1, "to": 9}, "path": "a.rs"}),
+      // Only the top-level intent is left out.
+      json!({"path": "a.rs", "range": {"i": 1}}),
+    ]
+    .map(|arguments| canonical_arguments(&object(arguments))),
+    [
+      r#"{"path":"a.rs","range":{"from":1,"to":9}}"#.to_owned(),
+      r#"{"path":"a.rs","range":{"from":1,"to":9}}"#.to_owned(),
+      r#"{"path":"a.rs","range":{"from":1,"to":9}}"#.to_owned(),
+      r#"{"path":"a.rs","range":{"i":1}}"#.to_owned(),
+    ]
+  );
+}
+
+#[test]
+fn counts_the_rounds_with_the_same_calls_and_the_same_results() {
+  let calls = [call("c1", json!({"path": "a.rs", "i": "look"}))];
+  let next = [call("c9", json!({"i": "again", "path": "a.rs"}))];
+  let other = [call("c2", json!({"path": "b.rs"}))];
+  let same: Vec<Message> = [
+    round(StopReason::ToolUse, &calls, "one"),
+    // A reply with stop reason `stop` and tool calls is a round.
+    round(StopReason::Stop, &calls, "one"),
+  ]
+  .concat();
+  let changed: Vec<Message> = [
+    round(StopReason::ToolUse, &calls, "one"),
+    round(StopReason::ToolUse, &calls, "two"),
+  ]
+  .concat();
+  let steered: Vec<Message> = [
+    same.clone(),
+    vec![Message::User(UserMessage {
+      content: UserContent::Text("look at b.rs instead".to_owned()),
+      timestamp: 0,
+    })],
+  ]
+  .concat();
+  assert_eq!(
+    [
+      rounds_in_a_row::<Message>(&[], &next).get(),
+      rounds_in_a_row(&same, &next).get(),
+      rounds_in_a_row(&same, &other).get(),
+      rounds_in_a_row(&changed, &next).get(),
+      rounds_in_a_row(&steered, &next).get(),
+    ],
+    [1, 3, 1, 2, 1]
+  );
+}

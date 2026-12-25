@@ -57,13 +57,9 @@ impl Store {
   pub(crate) fn open(dir: PathBuf) -> anyhow::Result<(Store, Lab)> {
     fs::create_dir_all(&dir).with_context(|| format!("could not create {}", dir.display()))?;
     let path = dir.join(EVENTS);
-    let text = match fs::read(&path) {
-      Ok(bytes) => bytes,
-      Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
-      Err(error) => {
-        return Err(error).with_context(|| format!("could not read {}", path.display()))
-      }
-    };
+    let text = crate::platform::fs::missing(fs::read(&path))
+      .with_context(|| format!("could not read {}", path.display()))?
+      .unwrap_or_default();
     let whole = text
       .iter()
       .rposition(|byte| *byte == b'\n')
@@ -119,15 +115,16 @@ impl Store {
     let mut line = serde_json::to_string(event)?;
     line.push('\n');
     let path = self.dir.join(EVENTS);
-    let log = match &mut self.log {
-      Some(log) => log,
-      None => self.log.insert(
+    let log = if let Some(log) = &mut self.log {
+      log
+    } else {
+      self.log.insert(
         OpenOptions::new()
           .create(true)
           .append(true)
           .open(&path)
           .with_context(|| format!("could not open {}", path.display()))?,
-      ),
+      )
     };
     log
       .write_all(line.as_bytes())

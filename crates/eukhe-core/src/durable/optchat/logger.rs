@@ -208,12 +208,13 @@ impl Logger {
   ) {
     let mut retry_at: Option<tokio::time::Instant> = None;
     loop {
-      let first = match retry_at {
-        Some(at) => tokio::select! {
+      let first = if let Some(at) = retry_at {
+        tokio::select! {
             command = receiver.recv() => command,
             () = tokio::time::sleep_until(at) => Some(Command::Retry),
-        },
-        None => receiver.recv().await,
+        }
+      } else {
+        receiver.recv().await
       };
       let Some(first) = first else {
         break;
@@ -333,9 +334,10 @@ impl Logger {
       }
       None => None,
     };
-    let max = match gate {
-      Some(gate) => EntryId::from_number(tail.get().min(gate.get() - 1)),
-      None => tail,
+    let max = if let Some(gate) = gate {
+      EntryId::from_number(tail.get().min(gate.get() - 1))
+    } else {
+      tail
     };
     if logged.through.is_some_and(|through| through >= max) || max.get() == 0 {
       return Ok(());
@@ -378,9 +380,11 @@ impl Logger {
         };
         commit_cursor(&self.harness, conversation, logged.clone(), &self.cx).await?;
       }
-      match next {
-        Some(next) => cursor = Some(next),
-        None => return Ok(()),
+      {
+        let Some(next) = next else {
+          return Ok(());
+        };
+        cursor = Some(next);
       }
     }
   }
@@ -478,9 +482,11 @@ async fn root_conversations(harness: &Harness, cx: &Context) -> SessionResult<Ve
         .filter(|record| record.owner.is_none())
         .map(|record| record.id),
     );
-    match page.next {
-      Some(next) => cursor = Some(next),
-      None => return Ok(roots),
+    {
+      let Some(next) = page.next else {
+        return Ok(roots);
+      };
+      cursor = Some(next);
     }
   }
 }
@@ -503,29 +509,5 @@ async fn commit_cursor(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[tokio::test]
-  async fn a_thousand_wakes_keep_one_notification_and_preserve_ordered_controls() {
-    let (commands, mut receiver) = mpsc::unbounded_channel();
-    let link = LoggerLink {
-      commands,
-      wake_pending: Arc::new(AtomicBool::new(false)),
-    };
-    for _ in 0..1_000 {
-      link.wake();
-    }
-    let conversation = ConversationId::from_number(7);
-    assert!(link.commands.send(Command::Follow(conversation)).is_ok());
-    let (reply, _answer) = oneshot::channel();
-    assert!(link.commands.send(Command::Flush(reply)).is_ok());
-    let (done, _stopped) = oneshot::channel();
-    assert!(link.commands.send(Command::Stop(done)).is_ok());
-    assert_eq!(receiver.len(), 4, "only Wake may be coalesced");
-    assert!(matches!(receiver.recv().await, Some(Command::Wake)));
-    assert!(matches!(receiver.recv().await, Some(Command::Follow(id)) if id == conversation));
-    assert!(matches!(receiver.recv().await, Some(Command::Flush(_))));
-    assert!(matches!(receiver.recv().await, Some(Command::Stop(_))));
-  }
-}
+#[path = "logger_tests.rs"]
+mod tests;

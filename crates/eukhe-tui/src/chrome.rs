@@ -474,9 +474,10 @@ pub(crate) fn truncate_spans_to_width(spans: &[crate::Span], width: usize) -> Ve
     if consumed < str_width(&span.content) {
       let ellipsis = str_width(crate::glyphs::ELLIPSIS);
       while consumed + ellipsis > remaining {
-        match text.pop() {
-          Some(dropped) => consumed -= crate::width::char_width(dropped),
-          None => break,
+        if let Some(dropped) = text.pop() {
+          consumed -= crate::width::char_width(dropped);
+        } else {
+          break;
         }
       }
       if consumed + ellipsis > remaining {
@@ -525,9 +526,10 @@ fn land_marker(out: &mut Vec<crate::Span>, width: usize) {
       None => break,
     }
   }
-  match out.last_mut() {
-    Some(piece) => piece.content.push_str(crate::glyphs::ELLIPSIS),
-    None => {
+  if let Some(piece) = out.last_mut() {
+    piece.content.push_str(crate::glyphs::ELLIPSIS);
+  } else {
+    {
       if ellipsis <= width {
         out.push(crate::Span::raw(crate::glyphs::ELLIPSIS));
       }

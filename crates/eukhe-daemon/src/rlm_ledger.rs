@@ -403,11 +403,12 @@ impl RlmSpawnLedger {
       left
     };
     let tombstone_usage = |path: &str| -> SessionUsageSummary {
-      match snapshot_by_path.get(path).copied().flatten() {
-        Some(snapshot) => snapshot.clone(),
-        None => crate::session_store::read_session_info(Path::new(path))
+      if let Some(snapshot) = snapshot_by_path.get(path).copied().flatten() {
+        snapshot.clone()
+      } else {
+        crate::session_store::read_session_info(Path::new(path))
           .and_then(|info| info.usage)
-          .unwrap_or(ZERO_USAGE),
+          .unwrap_or(ZERO_USAGE)
       }
     };
     let mut contribution: HashMap<&str, SessionUsageSummary> = HashMap::new();

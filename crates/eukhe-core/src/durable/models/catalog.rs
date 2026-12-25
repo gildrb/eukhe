@@ -26,22 +26,24 @@ pub(super) fn with_catalog_models(
         continue;
       }
     };
-    match joining
+    if let Some((_, models)) = joining
       .iter_mut()
       .find(|(id, _)| *id == model.provider.as_str())
     {
-      Some((_, models)) => models.push(model),
-      None => joining.push((model.provider.as_str().to_owned(), vec![model])),
+      models.push(model);
+    } else {
+      joining.push((model.provider.as_str().to_owned(), vec![model]));
     }
   }
   let mut layered: Vec<Provider> = providers
     .into_iter()
-    .map(
-      |provider| match joining.iter().position(|(id, _)| *id == provider.id) {
-        Some(index) => with_models(provider, joining.swap_remove(index).1),
-        None => provider,
-      },
-    )
+    .map(|provider| {
+      if let Some(index) = joining.iter().position(|(id, _)| *id == provider.id) {
+        with_models(provider, joining.swap_remove(index).1)
+      } else {
+        provider
+      }
+    })
     .collect();
   layered.extend(
     joining

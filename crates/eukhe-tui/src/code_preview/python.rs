@@ -183,9 +183,10 @@ fn python_line_score(
     return 80;
   }
   if lead == Some(PreviewShape::Compound) {
-    return match first_python_child_line(lines, index) {
-      None => 20,
-      Some(child_index) => (later[child_index] - 5).max(20),
+    return if let Some(child_index) = first_python_child_line(lines, index) {
+      (later[child_index] - 5).max(20)
+    } else {
+      20
     };
   }
   if lead == Some(PreviewShape::DefLine) {

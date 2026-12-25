@@ -47,12 +47,13 @@ impl StateKey {
   /// The record id.
   #[must_use]
   pub fn id(&self) -> &str {
-    match self {
-      Self::Conversation(id)
+    {
+      let (Self::Conversation(id)
       | Self::Entry(id)
       | Self::Task(id)
       | Self::Submission(id)
-      | Self::Document(id) => id,
+      | Self::Document(id)) = self;
+      id
     }
   }
 }
@@ -284,10 +285,13 @@ impl StateTree {
               // an unknown parent.
               DocumentRecordScope::Task { task_id } => {
                 let task = task_id.to_string();
-                Some(match self.task_conversations.get(&task) {
-                  Some(conversation) => StateKey::Conversation(conversation.clone()),
-                  None => StateKey::Task(task),
-                })
+                Some(
+                  if let Some(conversation) = self.task_conversations.get(&task) {
+                    StateKey::Conversation(conversation.clone())
+                  } else {
+                    StateKey::Task(task)
+                  },
+                )
               }
             },
             &record.kind,
@@ -360,13 +364,14 @@ impl StateTree {
       let before = puts.len();
       let mut waiting = Vec::new();
       for (key, parent, node) in puts {
-        let parent_id = match &parent {
-          None => Some(NodeId::ROOT),
-          Some(parent) => self
+        let parent_id = if let Some(parent) = &parent {
+          self
             .ids
             .get(parent)
             .copied()
-            .filter(|id| self.journal.tree().contains(*id)),
+            .filter(|id| self.journal.tree().contains(*id))
+        } else {
+          Some(NodeId::ROOT)
         };
         match parent_id {
           Some(parent_id) => {

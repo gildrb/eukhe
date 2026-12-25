@@ -111,10 +111,13 @@ fn format_mistral_error(failure: &MistralFailure) -> String {
         )
       }
     }
-    MistralFailure::Thrown(thrown) => match thrown.downcast_ref::<ThrownValue>() {
-      Some(ThrownValue(value)) => safe_json_stringify(value),
-      None => thrown.to_string(),
-    },
+    MistralFailure::Thrown(thrown) => {
+      if let Some(ThrownValue(value)) = thrown.downcast_ref::<ThrownValue>() {
+        safe_json_stringify(value)
+      } else {
+        thrown.to_string()
+      }
+    }
   }
 }
 
@@ -338,15 +341,18 @@ pub fn stream_simple(
   // Models with a thinking level map use `reasoning_effort`; other
   // reasoning models use `prompt_mode`.
   let effort_map = thinking_level_map(model).filter(|_| model.reasoning);
-  let reasoning_effort = effort_map.and_then(|map| match reasoning {
-    Some(level) => Some(
-      map
-        .get(&level)
-        .cloned()
-        .flatten()
-        .unwrap_or_else(|| "high".to_owned()),
-    ),
-    None => map.get(&ModelThinkingLevel::Off).cloned().flatten(),
+  let reasoning_effort = effort_map.and_then(|map| {
+    if let Some(level) = reasoning {
+      Some(
+        map
+          .get(&level)
+          .cloned()
+          .flatten()
+          .unwrap_or_else(|| "high".to_owned()),
+      )
+    } else {
+      map.get(&ModelThinkingLevel::Off).cloned().flatten()
+    }
   });
   if model.reasoning && effort_map.is_none() && reasoning.is_some() {
     extra.insert("promptMode".into(), "reasoning".into());
@@ -371,15 +377,5 @@ pub fn streams() -> ProviderStreams {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn derives_nine_char_ids() {
-    assert_eq!(derive_mistral_tool_call_id("abc123456", 0), "abc123456");
-    assert_eq!(derive_mistral_tool_call_id("call_abc|123456", 0).len(), 9);
-    let mut normalizer = ToolCallIdNormalizer::default();
-    let first = normalizer.normalize("call|1");
-    assert_eq!(normalizer.normalize("call|1"), first);
-  }
-}
+#[path = "mistral_conversations_tests.rs"]
+mod tests;

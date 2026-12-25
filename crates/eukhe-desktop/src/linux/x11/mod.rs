@@ -160,15 +160,10 @@ pub(super) enum Kind {
 impl Kind {
   /// Windows a user works in: the window list keeps these.
   fn listed(self) -> bool {
-    match self {
-      Self::Normal | Self::Dialog | Self::Utility | Self::Toolbar | Self::Splash => true,
-      Self::Menu
-      | Self::Tooltip
-      | Self::Notification
-      | Self::Dock
-      | Self::Desktop
-      | Self::DragIcon => false,
-    }
+    matches!(
+      self,
+      Self::Normal | Self::Dialog | Self::Utility | Self::Toolbar | Self::Splash
+    )
   }
 }
 
@@ -191,12 +186,9 @@ pub(super) struct X11 {
 /// Connects to the display and finds the root window of its screen.
 pub(super) fn connect_root() -> Result<(RustConnection, xproto::Window), XError> {
   let (conn, screen) = RustConnection::connect(None)?;
-  let root = conn
-    .setup()
-    .roots
-    .get(screen)
-    .map(|screen| screen.root)
-    .ok_or(XError::NoScreen)?;
+  let Some(root) = conn.setup().roots.get(screen).map(|screen| screen.root) else {
+    return Err(::core::convert::Into::into(XError::NoScreen));
+  };
   Ok((conn, root))
 }
 
@@ -469,10 +461,13 @@ impl X11 {
       if current == outer.0 {
         return true;
       }
-      match self.parent(current) {
-        Some(parent) if parent != self.root => current = parent,
-        Some(_) | None => return false,
+      let Some(parent) = self.parent(current) else {
+        return false;
+      };
+      if parent == self.root {
+        return false;
       }
+      current = parent;
     }
     false
   }
@@ -564,10 +559,9 @@ impl X11 {
       app: self.app(top.client, pid),
       pid,
       bounds: placed,
-      focus: match focused {
-        Some(focus) if self.is_within(focus, top.client) => Focus::Focused,
-        Some(_) | None => Focus::Unfocused,
-      },
+      focus: focused
+        .filter(|focus| self.is_within(*focus, top.client))
+        .map_or(Focus::Unfocused, |_| Focus::Focused),
     })
   }
 
@@ -578,13 +572,15 @@ impl X11 {
       .windows()?
       .into_iter()
       .filter(|window| window.pid == Some(pid) && window.title == title);
-    match (matches.next(), matches.next()) {
-      (Some(window), None) => Ok(window),
-      (None, _) => Err(ax_refusal("the element's frame has no matching X window")),
-      (Some(_), Some(_)) => Err(ax_refusal(
+    let Some(window) = matches.next() else {
+      return Err(ax_refusal("the element's frame has no matching X window"));
+    };
+    if matches.next().is_some() {
+      return Err(ax_refusal(
         "the element's frame matches several X windows; refusing ambiguous input",
-      )),
+      ));
     }
+    Ok(window)
   }
 
   /// The top-level window shown at `(x, y)`, override-redirect popups
@@ -753,12 +749,9 @@ struct UserState {
 }
 
 fn present(conn: &RustConnection, name: &'static str) -> Result<Support, XError> {
-  Ok(
-    match x11rb::connection::RequestConnection::extension_information(conn, name)? {
-      Some(_) => Support::Supported,
-      None => Support::Unsupported,
-    },
-  )
+  let support = x11rb::connection::RequestConnection::extension_information(conn, name)?
+    .map_or(Support::Unsupported, |_| Support::Supported);
+  Ok(support)
 }
 
 /// Probes an extension only when the server offers it.
@@ -822,30 +815,5 @@ pub(in crate::linux) fn activate_process(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_class_names_the_app_and_the_instance_stands_in() {
-    assert_eq!(wm_class(b"gedit\0Gedit\0"), Some("Gedit"));
-    assert_eq!(wm_class(b"xterm\0"), Some("xterm"));
-    assert_eq!(wm_class(b""), None);
-  }
-
-  #[test]
-  fn window_ids_parse_back_or_name_the_missing_window() {
-    assert_eq!(
-      XWindow::of(&WindowId::new("4194307")),
-      Ok(XWindow(4_194_307))
-    );
-    let bad = WindowId::new("atspi:1");
-    assert_eq!(XWindow::of(&bad), Err(WindowError::NotFound(bad)));
-  }
-
-  #[test]
-  fn only_working_windows_are_listed() {
-    assert!(Kind::Dialog.listed());
-    assert!(!Kind::Menu.listed());
-    assert!(!Kind::Dock.listed());
-  }
-}
+#[path = "x11_tests.rs"]
+mod tests;

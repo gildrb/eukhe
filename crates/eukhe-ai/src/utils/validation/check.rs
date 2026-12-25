@@ -60,12 +60,16 @@ impl<'s> Engine<'_, 's> {
     }
     // The value's own keywords: one dispatch on its type. A non-finite
     // number carries none of the number keywords.
-    let passed = match value {
-      JsValue::Object(object) => self.check_object(cx, schema, value, object),
-      JsValue::Array(items) => self.check_array(cx, schema, items),
-      JsValue::String(text) => self.check_string(schema, text),
-      JsValue::Number(number) => Ok(!number.is_finite() || check_number(schema, *number)),
-      JsValue::Null | JsValue::Bool(_) | JsValue::Function(_) => Ok(true),
+    let passed = if let JsValue::Object(object) = value {
+      self.check_object(cx, schema, value, object)
+    } else if let JsValue::Array(items) = value {
+      self.check_array(cx, schema, items)
+    } else if let JsValue::String(text) = value {
+      self.check_string(schema, text)
+    } else if let JsValue::Number(number) = value {
+      Ok(!number.is_finite() || check_number(schema, *number))
+    } else {
+      Ok(true)
     }?;
     if !passed {
       return Ok(false);
@@ -207,9 +211,10 @@ impl<'s> Engine<'_, 's> {
     .into_iter()
     .flat_map(|members| keywords::active_dependencies(members, object))
     {
-      let holds = match dependency {
-        JsValue::Array(keys) => keywords::strings(keys).all(|key| object.has_property_key(key)),
-        _ => self.check_schema(cx, dependency, value)?,
+      let holds = if let JsValue::Array(keys) = dependency {
+        keywords::strings(keys).all(|key| object.has_property_key(key))
+      } else {
+        self.check_schema(cx, dependency, value)?
       };
       if !holds {
         return Ok(false);

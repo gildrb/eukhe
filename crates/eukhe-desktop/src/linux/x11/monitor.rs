@@ -200,16 +200,18 @@ fn run(x: &X11, stopped: &mpsc::Receiver<()>, mut handle: impl FnMut(&X11, Press
           handle(x, Press::Button);
         }
         // Device ids are reused once a device goes.
-        Event::XinputHierarchy(_) => match xtest_devices(x) {
-          Ok(devices) => xtest = devices,
-          Err(_) => return,
-        },
+        Event::XinputHierarchy(_) => {
+          if let Ok(devices) = xtest_devices(x) {
+            xtest = devices;
+          } else {
+            return;
+          }
+        }
         _ => {}
       }
     }
-    match stopped.recv_timeout(POLL) {
-      Err(RecvTimeoutError::Timeout) => {}
-      Ok(()) | Err(RecvTimeoutError::Disconnected) => return,
+    if !matches!(stopped.recv_timeout(POLL), Err(RecvTimeoutError::Timeout)) {
+      return;
     }
   }
 }

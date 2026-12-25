@@ -5,7 +5,7 @@ use eukhe_types::pi_ai::ProviderHeaders;
 use futures::future::BoxFuture;
 
 use super::anthropic_models::ANTHROPIC_MODELS;
-use super::{builtin_baseline, chat_models};
+use super::chat_baseline;
 use crate::api::builtin::anthropic_messages_api;
 use crate::auth::oauth::load_anthropic_oauth;
 use crate::auth::{
@@ -141,7 +141,7 @@ pub fn anthropic_provider() -> Provider {
         load: Arc::new(load_anthropic_oauth),
       })),
     },
-    models: builtin_baseline("anthropic", || chat_models(&ANTHROPIC_MODELS)),
+    models: chat_baseline("anthropic", &ANTHROPIC_MODELS),
     api: Some(ProviderApi::Single(anthropic_messages_api())),
     ..CreateProviderOptions::default()
   })

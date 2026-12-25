@@ -43,9 +43,9 @@ pub(super) async fn serve<W: Write>(
   loop {
     tokio::select! {
         biased;
-        request = requests.recv() => match request {
-            Some(request) => pending = shown(request, pending, input_open, &mut out),
-            None => return out,
+        request = requests.recv() => {
+            let Some(request) = request else { return out; };
+            pending = shown(request, pending, input_open, &mut out);
         },
         line = lines.recv(), if input_open && pending.is_some() => {
             pending = match (pending.take(), line) {

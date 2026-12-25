@@ -139,7 +139,9 @@ async fn build(staging: &Path, base: &Path) -> Result<PathBuf, BuildError> {
 async fn git(args: &[&str], cwd: &Path) -> Result<String, BuildError> {
   let args: Vec<&str> = NO_UPKEEP.iter().chain(args).copied().collect();
   let output = git_command(&args, cwd).stdin(Stdio::null()).output().await;
-  let output = super::files::if_present(output)?.ok_or(BuildError::NoGit)?;
+  let Some(output) = super::files::if_present(output)? else {
+    return Err(::core::convert::Into::into(BuildError::NoGit));
+  };
   if !output.status.success() {
     return Err(
       anyhow::anyhow!(

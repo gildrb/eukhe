@@ -180,9 +180,10 @@ async fn read_events(instance: Arc<Instance>, sink: Sink) {
         let Some(list) = registry.lists.get(&event.wd) else {
           continue;
         };
-        let filename = match &event.name {
-          Some(name) => name.to_string_lossy().into_owned(),
-          None => basename(&list.path).to_owned(),
+        let filename = if let Some(name) = &event.name {
+          name.to_string_lossy().into_owned()
+        } else {
+          basename(&list.path).to_owned()
         };
         for (_, listener) in &list.handles {
           notices.push(Notice::Event {

@@ -163,9 +163,10 @@ impl NativeBinaryReader {
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
       .clone();
-    match file {
-      Some(file) => Ok(file),
-      None => closed_result("Binary reader", &self.path),
+    if let Some(file) = file {
+      Ok(file)
+    } else {
+      closed_result("Binary reader", &self.path)
     }
   }
 

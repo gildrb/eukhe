@@ -36,10 +36,9 @@ pub struct ModelsRefreshResult {
 
 /// Awaits a spawned task, re-raising its panic.
 async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
-  match handle.await {
-    Ok(value) => value,
-    Err(error) => std::panic::resume_unwind(error.into_panic()),
-  }
+  handle
+    .await
+    .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
 }
 
 impl Models {
@@ -184,11 +183,9 @@ impl Models {
     generation: u64,
     signal: AbortSignal,
   ) -> Result<(), Thrown> {
-    let (stored_credential, credential_error) =
-      match self.read_credential(&provider.id, &signal).await {
-        Ok(credential) => (credential, None),
-        Err(error) => (None, Some(error)),
-      };
+    let read_credential = self.read_credential(&provider.id, &signal).await;
+    let credential_error = read_credential.as_ref().err().cloned();
+    let stored_credential = read_credential.ok().flatten();
 
     // Restore cached provider state before auth resolution or network access.
     self

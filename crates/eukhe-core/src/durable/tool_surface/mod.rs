@@ -157,11 +157,9 @@ pub(crate) async fn kernel_manager(
   api: &dyn ToolExecutionApi,
   cx: &Context,
 ) -> Result<ReplKernelManager, KernelAccessError> {
-  let pool = deps
-    .rlm_kernels
-    .get()
-    .and_then(Weak::upgrade)
-    .ok_or(KernelAccessError::NoKernel)?;
+  let Some(pool) = deps.rlm_kernels.get().and_then(Weak::upgrade) else {
+    return Err(::core::convert::Into::into(KernelAccessError::NoKernel));
+  };
   let cwd = deps.tool_cwd(
     api
       .agent(cx)
@@ -257,10 +255,11 @@ async fn call(
       Some(json!({ "tool": tool, "description": description })),
       super::rlm::now_millis(),
     )?;
-    let harness = deps
-      .harness
-      .get()
-      .ok_or_else(|| SessionError::error("the session is not open"))?;
+    let Some(harness) = deps.harness.get() else {
+      return Err(::core::convert::Into::into(SessionError::error(
+        "the session is not open",
+      )));
+    };
     let Some(conversation) = harness.conversation(api.conversation_id(), &cx).await? else {
       return Err(SessionError::error(
         "the calling conversation does not exist",
@@ -373,7 +372,11 @@ pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     move |params, api, cx| {
       let deps = deps.upgrade();
       async move {
-        let deps = deps.ok_or_else(|| SessionError::error("the session is closed"))?;
+        let Some(deps) = deps else {
+          return Err(::core::convert::Into::into(SessionError::error(
+            "the session is closed",
+          )));
+        };
         call(deps, params, api, cx).await
       }
     },

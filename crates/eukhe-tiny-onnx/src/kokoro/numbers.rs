@@ -107,15 +107,12 @@ impl Number {
       words.push("point");
       words.extend(digit_words(&self.fraction));
     }
-    match self.form {
-      NumberForm::Ordinal => {
-        if let Some(last) = words.last_mut() {
-          if let Some((_, ordinal)) = ORDINALS.iter().find(|(word, _)| *word == *last) {
-            *last = ordinal;
-          }
+    if let NumberForm::Ordinal = self.form {
+      if let Some(last) = words.last_mut() {
+        if let Some((_, ordinal)) = ORDINALS.iter().find(|(word, _)| *word == *last) {
+          *last = ordinal;
         }
       }
-      NumberForm::Plain | NumberForm::Grouped => {}
     }
     words
   }
@@ -193,48 +190,5 @@ fn below_hundred(value: u64, words: &mut Vec<&'static str>) {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn spell(digits: &str, fraction: &str, form: NumberForm) -> String {
-    Number {
-      digits: digits.to_owned(),
-      fraction: fraction.to_owned(),
-      form,
-    }
-    .words()
-    .join(" ")
-  }
-
-  #[test]
-  fn numbers_read_like_kokoro_js() {
-    let spelled = [
-      spell("1984", "", NumberForm::Plain),
-      spell("1900", "", NumberForm::Plain),
-      spell("1905", "", NumberForm::Plain),
-      spell("2005", "", NumberForm::Plain),
-      spell("2010", "", NumberForm::Plain),
-      spell("1984", "", NumberForm::Grouped),
-      spell("3", "14", NumberForm::Plain),
-      spell("21", "", NumberForm::Ordinal),
-      spell("1000000", "", NumberForm::Grouped),
-      spell("0", "", NumberForm::Plain),
-    ];
-    assert_eq!(
-      spelled,
-      [
-        "nineteen eighty four",
-        "nineteen hundred",
-        "nineteen oh five",
-        "two thousand five",
-        "twenty ten",
-        "one thousand nine hundred eighty four",
-        "three point one four",
-        "twenty first",
-        "one million",
-        "zero",
-      ]
-      .map(str::to_owned)
-    );
-  }
-}
+#[path = "numbers_tests.rs"]
+mod tests;

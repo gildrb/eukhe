@@ -13,8 +13,9 @@ pub(super) fn visible_blocks(message: &AssistantMessage) -> Vec<&MessageBlock> {
   message
     .blocks
     .iter()
-    .filter(|block| match block {
-      MessageBlock::Thinking(text) | MessageBlock::Text(text) => !text.trim().is_empty(),
+    .filter(|block| {
+      let (MessageBlock::Thinking(text) | MessageBlock::Text(text)) = block;
+      !text.trim().is_empty()
     })
     .collect()
 }

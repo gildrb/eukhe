@@ -476,9 +476,10 @@ impl TreeList {
     let mut stamp: Vec<u32> = vec![0; self.flat.len()];
     let mut generation = 0u32;
     for index in 0..self.flat.len() {
-      let id = match self.flat[index].data.entry.id() {
-        Some(id) => id.to_string(),
-        None => continue,
+      let id = if let Some(id) = self.flat[index].data.entry.id() {
+        id.to_string()
+      } else {
+        continue;
       };
       if !visible.contains(&id) {
         continue;
@@ -686,12 +687,13 @@ impl TreeList {
     if children.is_none_or(Vec::is_empty) {
       return false;
     }
-    match self.visible_parent.get(id).cloned().flatten() {
-      None => true,
-      Some(parent) => self
+    if let Some(parent) = self.visible_parent.get(id).cloned().flatten() {
+      self
         .visible_children
         .get(&Some(parent))
-        .is_some_and(|siblings| siblings.len() > 1),
+        .is_some_and(|siblings| siblings.len() > 1)
+    } else {
+      true
     }
   }
 

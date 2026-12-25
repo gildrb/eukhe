@@ -64,8 +64,11 @@ pub(in crate::linux) fn menu_press(
   menus::require_command(&item)?;
   let action: ActionProxyBlocking<'_> = read(a11y.proxy(&object))?;
   let names = a11y.action_names(&object)?;
-  let index = command_index(names.iter().map(String::as_str))
-    .ok_or_else(|| refused("the menu command has no single declared activation action"))?;
+  let Some(index) = command_index(names.iter().map(String::as_str)) else {
+    return Err(::core::convert::Into::into(refused(
+      "the menu command has no single declared activation action",
+    )));
+  };
   delivery.before_press(Sent::Nothing)?;
   ffi::accepted(
     action.do_action(index),
@@ -82,10 +85,11 @@ fn command_index<'a>(names: impl Iterator<Item = &'a str>) -> Option<i32> {
       .iter()
       .any(|command| name.eq_ignore_ascii_case(command))
   });
-  match (candidates.next(), candidates.next()) {
-    (Some((index, _)), None) => i32::try_from(index).ok(),
-    (None, _) | (Some(_), Some(_)) => None,
-  }
+  let first = candidates.next();
+  let second = candidates.next();
+  first
+    .filter(|_| second.is_none())
+    .and_then(|(index, _)| i32::try_from(index).ok())
 }
 
 /// Children whose parent link names `object` back: a detached popup or
@@ -99,13 +103,21 @@ fn menu_children(a11y: &A11y, object: &AxHandle) -> Result<Vec<AxHandle>, Error>
   children
     .iter()
     .map(|child| {
-      let child = AxHandle::of(child)
-        .filter(|child| child != object && child.bus == object.bus)
-        .ok_or_else(|| refused("a menu child belongs to another application"))?;
+      let Some(child) =
+        AxHandle::of(child).filter(|child| child != object && child.bus == object.bus)
+      else {
+        return Err(::core::convert::Into::into(refused(
+          "a menu child belongs to another application",
+        )));
+      };
       let parent = read(a11y.accessible(&child)?.parent())?;
-      match AxHandle::of(&parent) {
-        Some(parent) if parent == *object => Ok(child),
-        Some(_) | None => Err(refused("a menu child names another parent")),
+      if AxHandle::of(&parent)
+        .as_ref()
+        .is_some_and(|parent| parent == object)
+      {
+        Ok(child)
+      } else {
+        Err(refused("a menu child names another parent"))
       }
     })
     .collect()
@@ -270,21 +282,5 @@ fn accelerator(binding: &str) -> Option<&str> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_command_has_exactly_one_declared_activation() {
-    assert_eq!(command_index(std::iter::empty()), None);
-    assert_eq!(command_index(["show", "open"].into_iter()), None);
-    assert_eq!(command_index(["click", "activate"].into_iter()), None);
-    assert_eq!(command_index(["show", "aCtIvAtE"].into_iter()), Some(1));
-  }
-
-  #[test]
-  fn the_accelerator_is_the_third_field_of_a_key_binding() {
-    assert_eq!(accelerator("o;<Alt>f:o;<Primary>o"), Some("<Primary>o"));
-    assert_eq!(accelerator("o;<Alt>f:o;"), None);
-    assert_eq!(accelerator(""), None);
-  }
-}
+#[path = "menus_tests.rs"]
+mod tests;

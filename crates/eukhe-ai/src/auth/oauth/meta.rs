@@ -62,22 +62,22 @@ async fn start_device_authorization(signal: &AbortSignal) -> Result<DeviceAuthor
   }
   let verification_uri = trusted_http_url(json.get("verification_uri_complete"))
     .or_else(|| trusted_http_url(json.get("verification_uri")));
-  match (
+  let (Some(device_code), Some(user_code), Some(verification_uri)) = (
     super::truthy_str(&json, "device_code"),
     super::truthy_str(&json, "user_code"),
     verification_uri,
-  ) {
-    (Some(device_code), Some(user_code), Some(verification_uri)) => Ok(DeviceAuthorization {
-      device_code: device_code.to_owned(),
-      user_code: user_code.to_owned(),
-      verification_uri,
-      interval_seconds: positive_number(&json, "interval"),
-      expires_in_seconds: positive_number(&json, "expires_in"),
-    }),
-    _ => Err(js_error(format!(
+  ) else {
+    return Err(js_error(format!(
       "Invalid Meta device authorization response: {json}"
-    ))),
-  }
+    )));
+  };
+  Ok(DeviceAuthorization {
+    device_code: device_code.to_owned(),
+    user_code: user_code.to_owned(),
+    verification_uri,
+    interval_seconds: positive_number(&json, "interval"),
+    expires_in_seconds: positive_number(&json, "expires_in"),
+  })
 }
 
 async fn poll_once(
@@ -104,24 +104,31 @@ async fn poll_once(
       });
     }
   }
-  Ok(match json.get("error").and_then(Value::as_str) {
-    Some("authorization_pending") => OAuthDeviceCodePollResult::Pending,
-    Some("slow_down") => OAuthDeviceCodePollResult::SlowDown {
+  let error = json.get("error").and_then(Value::as_str);
+  if error == Some("authorization_pending") {
+    return Ok(OAuthDeviceCodePollResult::Pending);
+  }
+  if error == Some("slow_down") {
+    return Ok(OAuthDeviceCodePollResult::SlowDown {
       interval_seconds: positive_number(&json, "interval"),
-    },
-    Some("access_denied") => OAuthDeviceCodePollResult::Failed {
+    });
+  }
+  if error == Some("access_denied") {
+    return Ok(OAuthDeviceCodePollResult::Failed {
       message: "Meta login was denied.".to_owned(),
-    },
-    Some("expired_token") => OAuthDeviceCodePollResult::Failed {
+    });
+  }
+  if error == Some("expired_token") {
+    return Ok(OAuthDeviceCodePollResult::Failed {
       message: "Meta device authorization expired. Please restart login.".to_owned(),
-    },
-    _ => OAuthDeviceCodePollResult::Failed {
-      message: format!(
-        "Meta device token request failed with status {}{}",
-        response.status,
-        error_detail(&json)
-      ),
-    },
+    });
+  }
+  Ok(OAuthDeviceCodePollResult::Failed {
+    message: format!(
+      "Meta device token request failed with status {}{}",
+      response.status,
+      error_detail(&json)
+    ),
   })
 }
 

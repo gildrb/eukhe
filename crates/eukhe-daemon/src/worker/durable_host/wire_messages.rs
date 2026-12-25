@@ -63,29 +63,29 @@ pub fn assistant_wire_message(message: &AssistantMessage) -> Option<AgentMessage
       object.insert("stopReasonRaw".to_owned(), raw);
     }
   }
-  match serde_json::from_value(value) {
-    Ok(message) => Some(message),
-    Err(error) => {
+  (serde_json::from_value(value)).map_or_else(
+    |error| {
       eprintln!("eukhe-daemon worker: dropped an assistant message the wire cannot carry: {error}");
       None
-    }
-  }
+    },
+    Some,
+  )
 }
 
 /// `value` re-read as its wire type: the pi-ai messages and content blocks
 /// map onto the wire's message types. A value the wire type rejects is
 /// logged and dropped.
 pub(crate) fn to_wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Option<U> {
-  match serde_json::to_value(value).and_then(serde_json::from_value) {
-    Ok(wire) => Some(wire),
-    Err(error) => {
+  (serde_json::to_value(value).and_then(serde_json::from_value)).map_or_else(
+    |error| {
       eprintln!(
         "eukhe-daemon worker: dropped a value the wire cannot carry ({}): {error}",
         std::any::type_name::<U>()
       );
       None
-    }
-  }
+    },
+    |wire| Some(wire),
+  )
 }
 
 /// Attach `messages`: every shown entry mapped, in order. A user entry

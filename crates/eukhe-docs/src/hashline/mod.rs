@@ -330,18 +330,21 @@ fn write_request(file: &StagedFile) -> Option<WriteRequest<'_>> {
     StagedOp::Delete => WriteOp::Delete {
       before_raw: &file.before_raw,
     },
-    StagedOp::Update { persisted } => match &file.move_to {
-      Some(destination) => WriteOp::Move {
-        before_raw: &file.before_raw,
-        destination: &destination.absolute,
-        destination_display: &destination.display,
-        content: persisted,
-      },
-      None => WriteOp::Update {
-        before_raw: &file.before_raw,
-        content: persisted,
-      },
-    },
+    StagedOp::Update { persisted } => {
+      if let Some(destination) = &file.move_to {
+        WriteOp::Move {
+          before_raw: &file.before_raw,
+          destination: &destination.absolute,
+          destination_display: &destination.display,
+          content: persisted,
+        }
+      } else {
+        WriteOp::Update {
+          before_raw: &file.before_raw,
+          content: persisted,
+        }
+      }
+    }
   };
   Some(WriteRequest {
     absolute: &file.absolute,

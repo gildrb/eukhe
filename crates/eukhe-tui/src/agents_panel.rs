@@ -763,9 +763,10 @@ fn agent_line(row: &AgentRow, view: &PanelView<'_>, theme: &Theme) -> Line {
     }
   }
   if let Some(retry) = &row.retry {
-    let attempts = match retry.max_attempts {
-      Some(max) => format!("{}/{max}", retry.attempt),
-      None => retry.attempt.to_string(),
+    let attempts = if let Some(max) = retry.max_attempts {
+      format!("{}/{max}", retry.attempt)
+    } else {
+      retry.attempt.to_string()
     };
     let wait = wall_ms(&retry.retry_at).map_or_else(String::new, |at| {
       format!(" in {}s", at.saturating_sub(view.now_ms).div_ceil(1_000))

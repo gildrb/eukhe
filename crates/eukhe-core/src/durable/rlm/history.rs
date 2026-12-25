@@ -125,11 +125,11 @@ async fn entries(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value>
 
 /// `history.entry {id}`: one entry of the calling cell's conversation.
 async fn entry(runtime: &RlmRuntime, call: &HostCall) -> anyhow::Result<Value> {
-  let id = call
-    .data
-    .get("id")
-    .and_then(Value::as_u64)
-    .ok_or_else(|| anyhow!("history.entry id must be a non-negative integer"))?;
+  let Some(id) = call.data.get("id").and_then(Value::as_u64) else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "history.entry id must be a non-negative integer"
+    )));
+  };
   let conversation = conversation(runtime, call).await?;
   let page = conversation
     .entries(
@@ -170,17 +170,19 @@ fn kind_name(kind: &str) -> &str {
 }
 
 fn user_text(content: &UserContent, out: &mut Vec<String>) {
-  match content {
-    UserContent::Text(text) => out.push(text.clone()),
-    UserContent::Blocks(blocks) => blocks_text(blocks, out),
+  if let UserContent::Text(text) = content {
+    out.push(text.clone());
+  } else if let UserContent::Blocks(blocks) = content {
+    blocks_text(blocks, out);
   }
 }
 
 fn blocks_text(blocks: &[UserContentBlock], out: &mut Vec<String>) {
   for block in blocks {
-    match block {
-      UserContentBlock::Text(text) => out.push(text.text.to_string()),
-      UserContentBlock::Image(image) => out.push(format!("[image: {}]", image.mime_type)),
+    if let UserContentBlock::Text(text) = block {
+      out.push(text.text.to_string());
+    } else if let UserContentBlock::Image(image) = block {
+      out.push(format!("[image: {}]", image.mime_type));
     }
   }
 }
@@ -266,11 +268,15 @@ fn lines(text: &str) -> anyhow::Result<Vec<Value>> {
 /// `chat.view`: the view the model sees, one line per part.
 async fn view(memory: &Memory) -> anyhow::Result<Value> {
   let rendered = memory.render().await?;
-  let body = rendered
+  let Some(body) = rendered
     .text
     .strip_prefix("<chat>\n")
     .and_then(|rest| rest.strip_suffix("</chat>"))
-    .ok_or_else(|| anyhow!("the chat memory gave a view outside <chat> tags"))?;
+  else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "the chat memory gave a view outside <chat> tags"
+    )));
+  };
   Ok(json!({ "lines": lines(body)?, "messages": rendered.messages }))
 }
 
@@ -290,31 +296,16 @@ async fn zoom(memory: &Memory, data: &Value) -> anyhow::Result<Value> {
   }
   if count == 1 {
     let prefix = format!("{id}+0|");
-    let text = zoomed
-      .text
-      .strip_prefix(&prefix)
-      .ok_or_else(|| anyhow!("the chat memory gave message {id} without its {prefix} prefix"))?;
+    let Some(text) = zoomed.text.strip_prefix(&prefix) else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "the chat memory gave message {id} without its {prefix} prefix"
+      )));
+    };
     return Ok(json!({ "text": text }));
   }
   Ok(json!({ "lines": lines(&zoomed.text)? }))
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn view_lines_become_values() {
-    assert_eq!(
-      lines("0+4|user: m0 user: m1\n4+1|eukhe: hi | there\n").unwrap(),
-      vec![
-        json!({ "id": 0, "n": 4, "text": "user: m0 user: m1" }),
-        json!({ "id": 4, "n": 1, "text": "eukhe: hi | there" }),
-      ]
-    );
-    assert_eq!(
-      line("x|y").unwrap_err().to_string(),
-      "the chat memory gave a line that is not id+n|text: \"x|y\""
-    );
-  }
-}
+#[path = "history_tests.rs"]
+mod tests;

@@ -45,12 +45,7 @@ impl AbortSubmissionResult {
   /// The TS string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Aborted => "aborted",
-      Self::AlreadyPlaced => "already_placed",
-      Self::Settled => "settled",
-      Self::NotFound => "not_found",
-    }
+    ["aborted", "already_placed", "settled", "not_found"][self as usize]
   }
 }
 
@@ -371,10 +366,7 @@ impl Submission for SubmissionHandle {
 }
 
 fn type_name(kind: SubmissionType) -> &'static str {
-  match kind {
-    SubmissionType::Input => "input",
-    SubmissionType::Write => "write",
-  }
+  ["input", "write"][kind as usize]
 }
 
 /// Admit a submission inside a commit (spec §6); `Conversation.submit()` and
@@ -432,9 +424,11 @@ pub async fn admit_submission(
         .await?
         .child("items")?
         .value()?;
-      let items = items
-        .as_array()
-        .ok_or_else(|| SessionError::error("pi.inbox items is not an array"))?;
+      let Some(items) = items.as_array() else {
+        return Err(::core::convert::Into::into(SessionError::error(
+          "pi.inbox items is not an array",
+        )));
+      };
       if !has_queued_reset(items) {
         return append_write(tx, conversation_id, request_id, write.entry).await;
       }
@@ -486,9 +480,10 @@ pub async fn admit_submission(
     .await?;
   let id = record.id;
   let item = InboxItem::queued(id, draft)?;
-  let items = match &boundary {
-    Some(boundary) => boundary.items()?,
-    None => tx.doc(&INBOX_DOC, conversation_id).await?.child("items")?,
+  let items = if let Some(boundary) = &boundary {
+    boundary.items()?
+  } else {
+    tx.doc(&INBOX_DOC, conversation_id).await?.child("items")?
   };
   items.push([to_json(&item)?])?;
   let Some(boundary) = boundary.as_mut() else {

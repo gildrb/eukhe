@@ -49,13 +49,16 @@ pub(super) fn decide(sends: u32, dedups: bool, resends: u32, mode: Mode) -> Sess
     cap: resends,
   };
   let (_, verdict) = once::restart(journal, mode, policy, Seen::Dark);
-  match verdict {
-    Verdict::Launch => Ok(Send::Go),
-    Verdict::Interrupt => Ok(Send::Interrupted),
-    Verdict::Abandon => Ok(Send::Unsent),
-    Verdict::Skip | Verdict::Adopt | Verdict::Settled => Err(SessionError::error(
+  if verdict == Verdict::Launch {
+    Ok(Send::Go)
+  } else if verdict == Verdict::Interrupt {
+    Ok(Send::Interrupted)
+  } else if verdict == Verdict::Abandon {
+    Ok(Send::Unsent)
+  } else {
+    Err(SessionError::error(
       "A provider request is sent, interrupted or unsent at a restart",
-    )),
+    ))
   }
 }
 
@@ -82,10 +85,12 @@ impl Cut {
   /// Why a restart of a run of `mode` does not send again a request to a
   /// provider that drops every repeat of its key or not (`dedups`).
   pub(super) fn of(mode: Mode, dedups: bool) -> Self {
-    match (mode, dedups) {
-      (Mode::Stop, _) => Self::Stopped,
-      (Mode::Resume, false) => Self::Undeclared,
-      (Mode::Resume, true) => Self::Capped,
+    if mode == Mode::Stop {
+      Self::Stopped
+    } else if dedups {
+      Self::Capped
+    } else {
+      Self::Undeclared
     }
   }
 }
@@ -119,12 +124,13 @@ fn unknown(
       UnknownCause::RunStopped,
     ),
   };
-  let what = match key.and_then(|key| runtime.lost_request_cost(key)) {
-    Some(held) => format!(
+  let what = if let Some(held) = key.and_then(|key| runtime.lost_request_cost(key)) {
+    format!(
       "{why}. Up to {} stays counted until its usage is known.",
       dollars(held)
-    ),
-    None => format!("{why}."),
+    )
+  } else {
+    format!("{why}.")
   };
   Ok(UnknownEffect {
     id: format!("request:{}:{attempt}", runtime.task_id()),
@@ -236,79 +242,5 @@ pub(super) async fn fail_interrupted(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// A request to a provider that drops every repeat of its key goes
-  /// out once, then again after each restart that found it sent and
-  /// unanswered, `resends` times; the next restart ends it unknown
-  /// (spec O7).
-  #[test]
-  fn a_deduplicated_request_goes_out_again_at_most_its_resends() {
-    let sent = |sends, resends| decide(sends, true, resends, Mode::Resume).unwrap();
-    assert_eq!(
-      [sent(0, 2), sent(1, 2), sent(2, 2), sent(3, 2), sent(4, 2)],
-      [
-        Send::Go,
-        Send::Go,
-        Send::Go,
-        Send::Interrupted,
-        Send::Interrupted
-      ]
-    );
-    assert_eq!(
-      [sent(0, 0), sent(1, 0), sent(1, 5), sent(6, 5)],
-      [Send::Go, Send::Interrupted, Send::Go, Send::Interrupted]
-    );
-  }
-
-  /// A request to a provider that declares no deduplication goes out
-  /// once: a restart that found it sent ends it unknown, whatever the
-  /// resends (spec O7, sr01).
-  #[test]
-  fn an_undeclared_request_goes_out_once() {
-    let sent = |sends, resends| decide(sends, false, resends, Mode::Resume).unwrap();
-    assert_eq!(
-      [sent(0, 2), sent(1, 2), sent(1, 9), sent(2, 9)],
-      [
-        Send::Go,
-        Send::Interrupted,
-        Send::Interrupted,
-        Send::Interrupted
-      ]
-    );
-  }
-
-  /// A stopped run sends nothing: an unsent request is reported unsent, a
-  /// sent one unknown, whatever the resends left (spec O4, O5).
-  #[test]
-  fn a_stopped_run_sends_nothing() {
-    for dedups in [false, true] {
-      let stopped = |sends, resends| decide(sends, dedups, resends, Mode::Stop).unwrap();
-      assert_eq!(
-        [stopped(0, 2), stopped(1, 2), stopped(3, 2), stopped(1, 0)],
-        [
-          Send::Unsent,
-          Send::Interrupted,
-          Send::Interrupted,
-          Send::Interrupted
-        ]
-      );
-    }
-  }
-
-  /// Every send of one request carries one key; another request (another
-  /// attempt, generation or provider session) another key.
-  #[test]
-  fn one_key_per_request() {
-    let task = TaskId::from_number(7);
-    let first = key("session-a", task, 1);
-    assert_eq!(first, key("session-a", task, 1));
-    let others = [
-      key("session-a", task, 2),
-      key("session-a", TaskId::from_number(8), 1),
-      key("session-b", task, 1),
-    ];
-    assert!(others.iter().all(|other| *other != first), "{others:?}");
-  }
-}
+#[path = "resend_tests.rs"]
+mod tests;

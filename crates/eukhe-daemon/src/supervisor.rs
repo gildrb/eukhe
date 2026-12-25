@@ -392,12 +392,14 @@ impl Supervisor {
             .log
             .append(&format!("chat memory unavailable: {error:#}")),
         }
-        match open_file_limit {
-          Ok(limit) => supervisor.log.append(&format!("open file limit {limit}")),
-          Err(error) => supervisor
-            .log
-            .append(&format!("open file limit raise failed: {error}")),
-        }
+        (open_file_limit).map_or_else(
+          |error| {
+            supervisor
+              .log
+              .append(&format!("open file limit raise failed: {error}"));
+          },
+          |limit| supervisor.log.append(&format!("open file limit {limit}")),
+        );
 
         crate::boot_reap::reap_predecessors(&supervisor).await;
         let removed = socket::reap_stale_worker_sockets(&supervisor.options.socket_path).await;

@@ -255,9 +255,10 @@ fn legacy_resolution(user_bindings: &KeybindingsConfig) -> Vec<(&'static str, Ve
   }
   definitions()
     .map(|(id, definition)| {
-      let keys = match user_bindings.get(*id) {
-        Some(user_keys) => user_keys.iter().map(String::as_str).collect(),
-        None => definition
+      let keys = if let Some(user_keys) = user_bindings.get(*id) {
+        user_keys.iter().map(String::as_str).collect()
+      } else {
+        definition
           .default_keys
           .iter()
           .copied()
@@ -268,7 +269,7 @@ fn legacy_resolution(user_bindings: &KeybindingsConfig) -> Vec<(&'static str, Ve
                 .is_some_and(|scopes| scopes.contains(&scope))
             })
           })
-          .collect(),
+          .collect()
       };
       (*id, keys)
     })
@@ -565,9 +566,10 @@ impl KeybindingsManager {
           continue;
         };
         let action = Command::Action { id: id.to_string() };
-        match defaults.iter_mut().find(|(known, _)| *known == key) {
-          Some((_, body)) => body.push(action),
-          None => defaults.push((key, vec![action])),
+        if let Some((_, body)) = defaults.iter_mut().find(|(known, _)| *known == key) {
+          body.push(action);
+        } else {
+          defaults.push((key, vec![action]));
         }
       }
     }
@@ -612,9 +614,10 @@ impl KeybindingsManager {
   ///
   /// The bind runs an alias that cycles or does not exist.
   pub fn press(&self, data: &str) -> Result<Vec<Command>, ExpandError> {
-    match canonical_key(data) {
-      Some(key) => self.presses.press(&key),
-      None => Ok(Vec::new()),
+    if let Some(key) = canonical_key(data) {
+      self.presses.press(&key)
+    } else {
+      Ok(Vec::new())
     }
   }
 
@@ -795,9 +798,10 @@ fn format_key_text_on(key: &str, platform: LabelPlatform) -> String {
           "super" if platform.is_macos() => "Cmd".to_string(),
           other => {
             let mut c = other.chars();
-            match c.next() {
-              Some(first) => first.to_uppercase().collect::<String>() + c.as_str(),
-              None => String::new(),
+            if let Some(first) = c.next() {
+              first.to_uppercase().collect::<String>() + c.as_str()
+            } else {
+              String::new()
             }
           }
         })

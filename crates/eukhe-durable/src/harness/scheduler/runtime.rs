@@ -68,10 +68,10 @@ impl InvocationRuntime {
     &self,
     read: impl FnOnce() -> BoxFuture<'static, SessionResult<T>>,
   ) -> BoxFuture<'static, SessionResult<T>> {
-    match self.invocation.check() {
-      Ok(()) => read(),
-      Err(error) => futures::future::ready(Err(error)).boxed(),
-    }
+    self.invocation.check().map_or_else(
+      |error| futures::future::ready(Err(error)).boxed(),
+      |()| read(),
+    )
   }
 
   /// Commit after rereading the task on the line and gating the invocation.
@@ -204,8 +204,12 @@ impl TaskRuntimeBackend for InvocationRuntime {
     let invocation = Arc::clone(&self.invocation);
     self.gated(
       move |tx, current| async move {
-        let running = RunningTask::from_record(current.clone())
-          .ok_or_else(|| SessionError::error(format!("Task {} is not running", current.id)))?;
+        let Some(running) = RunningTask::from_record(current.clone()) else {
+          return Err(::core::convert::Into::into(SessionError::error(format!(
+            "Task {} is not running",
+            current.id
+          ))));
+        };
         if let Some(next) = change(tx.clone(), running).await? {
           inner.commit_state(&tx, &invocation, &current, next).await?;
         }
@@ -488,20 +492,14 @@ fn memo_of(record: Option<&AnyTaskRecord>, name: &str) -> Option<JsonValue> {
 
 /// The TS status string of a live state.
 pub(super) fn status_name(status: TaskStatus) -> &'static str {
-  match status {
-    TaskStatus::Pending => "pending",
-    TaskStatus::Running => "running",
-    TaskStatus::Waiting => "waiting",
-    TaskStatus::Completing => "completing",
-    TaskStatus::Terminal => "terminal",
-  }
+  ["pending", "running", "waiting", "completing", "terminal"][status as usize]
 }
 
 /// One timer of at most [`MAX_TIMER_DELAY`] milliseconds; rejects with the
 /// signal's reason when it aborts first. Like `setTimeout`, delays below one
 /// millisecond wait one.
 async fn delay(ms: f64, signal: &AbortSignal) -> SessionResult<()> {
-  let ms = if ms >= 1.0 { ms } else { 1.0 };
+  let ms = ms.max(1.0);
   tokio::select! {
       () = tokio::time::sleep(Duration::from_secs_f64(ms / 1000.0)) => Ok(()),
       reason = signal.cancelled() => Err(SessionError::Aborted(reason)),
@@ -510,11 +508,10 @@ async fn delay(ms: f64, signal: &AbortSignal) -> SessionResult<()> {
 
 /// Await a spawned resolution, resuming its panic.
 async fn joined<T>(handle: tokio::task::JoinHandle<SessionResult<T>>) -> SessionResult<T> {
-  match handle.await {
-    Ok(result) => result,
-    Err(error) => match error.try_into_panic() {
-      Ok(panic) => std::panic::resume_unwind(panic),
-      Err(error) => Err(SessionError::other(error)),
-    },
-  }
+  handle.await.unwrap_or_else(|error| {
+    (error.try_into_panic()).map_or_else(
+      |error| Err(SessionError::other(error)),
+      |panic| std::panic::resume_unwind(panic),
+    )
+  })
 }

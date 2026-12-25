@@ -73,6 +73,15 @@ impl FetchRequest {
   }
 }
 
+/// The body text of a failed response, or its status text when empty.
+pub(crate) fn response_error_text(response: &FetchResponse) -> &str {
+  if response.body.is_empty() {
+    &response.status_text
+  } else {
+    &response.body
+  }
+}
+
 /// `URLSearchParams` serialization.
 pub(crate) fn form_urlencode(fields: &[(&str, &str)]) -> String {
   let mut serializer = url::form_urlencoded::Serializer::new(String::new());
@@ -113,9 +122,10 @@ impl FetchResponse {
 
   /// A JSON object or array, else `Null`.
   pub(super) fn json_container(&self) -> serde_json::Value {
-    match self.json() {
-      Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) => json,
-      _ => serde_json::Value::Null,
+    if let Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) = self.json() {
+      json
+    } else {
+      serde_json::Value::Null
     }
   }
 
@@ -151,15 +161,14 @@ pub(crate) async fn fetch(
     }
     send(request).await
   };
-  match signal {
-    Some(signal) => {
-      signal.throw_if_aborted()?;
-      tokio::select! {
-          reason = signal.cancelled() => Err(reason),
-          response = exchange => response,
-      }
+  if let Some(signal) = signal {
+    signal.throw_if_aborted()?;
+    tokio::select! {
+        reason = signal.cancelled() => Err(reason),
+        response = exchange => response,
     }
-    None => exchange.await,
+  } else {
+    exchange.await
   }
 }
 

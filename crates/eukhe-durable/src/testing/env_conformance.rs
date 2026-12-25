@@ -61,9 +61,10 @@ fn get<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
 /// `new TextDecoder().decode(bytes)`.
 fn decode(bytes: &[u8]) -> String {
   let text = Utf8Decoder::new().decode_all(bytes);
-  match text.strip_prefix('\u{feff}') {
-    Some(rest) => rest.to_owned(),
-    None => text,
+  if let Some(rest) = text.strip_prefix('\u{feff}') {
+    rest.to_owned()
+  } else {
+    text
   }
 }
 

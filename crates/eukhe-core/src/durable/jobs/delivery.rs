@@ -57,9 +57,10 @@ impl Default for Slot {
 }
 
 fn wake(sink: Option<&JobSettledSink>) -> Wake {
-  match sink {
-    Some(_) => Wake::Notice,
-    None => Wake::None,
+  if sink.is_some() {
+    Wake::Notice
+  } else {
+    Wake::None
   }
 }
 

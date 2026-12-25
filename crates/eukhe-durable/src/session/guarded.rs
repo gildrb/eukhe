@@ -67,9 +67,10 @@ impl GuardedStorage {
   }
 
   fn assert_healthy(&self) -> Result<(), StorageError> {
-    match self.failure() {
-      Some(cause) => Err(StorageError::failed(SessionFailed::new(cause))),
-      None => Ok(()),
+    if let Some(cause) = self.failure() {
+      Err(StorageError::failed(SessionFailed::new(cause)))
+    } else {
+      Ok(())
     }
   }
 

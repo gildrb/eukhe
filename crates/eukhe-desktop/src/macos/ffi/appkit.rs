@@ -200,9 +200,12 @@ fn wait_opened(open: impl FnOnce(&Handler)) -> Result<i32, OpenFailure> {
 }
 
 fn file_url(path: &Path) -> Result<Retained<NSURL>, OpenFailure> {
-  let text = path
-    .to_str()
-    .ok_or_else(|| format!("{} is not valid UTF-8", path.display()))?;
+  let Some(text) = path.to_str() else {
+    return Err(::core::convert::Into::into(format!(
+      "{} is not valid UTF-8",
+      path.display()
+    )));
+  };
   Ok(NSURL::fileURLWithPath(&NSString::from_str(text)))
 }
 

@@ -20,21 +20,21 @@ impl SessionUi {
     let active_session_id = self.active_session_id.clone();
     let landings = self.catalog_updates.clone();
     tokio::spawn(async move {
-      let landing = match client
+      let landing = (client
         .request_ok(DaemonCommand::RefreshModels {
           id: None,
           active_session_id,
           providers: Vec::new(),
           rest: Map::default(),
         })
-        .await
-      {
-        Ok(answer) => CatalogLanding::Refreshed {
-          lines: report_lines(&answer),
-          catalog: ModelCatalogUpdate::of_answer(&answer),
-        },
-        Err(error) => CatalogLanding::RefreshFailed(format!("{error:#}")),
-      };
+        .await)
+        .map_or_else(
+          |error| CatalogLanding::RefreshFailed(format!("{error:#}")),
+          |answer| CatalogLanding::Refreshed {
+            lines: report_lines(&answer),
+            catalog: ModelCatalogUpdate::of_answer(&answer),
+          },
+        );
       let _ = landings.send(landing);
     });
   }

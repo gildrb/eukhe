@@ -104,16 +104,18 @@ impl SessionUi {
           return RoleRow::chat((!session.is_empty()).then(|| session.clone()));
         }
         let target = HubTarget::Role(role);
-        match settings.and_then(|settings| settings.model_role(role, &session)) {
-          Some(value) => RoleRow::from_value(target, &value),
-          None => unavailable(target),
+        if let Some(value) = settings.and_then(|settings| settings.model_role(role, &session)) {
+          RoleRow::from_value(target, &value)
+        } else {
+          unavailable(target)
         }
       })
       .collect();
     rows.push(
-      match settings.and_then(|settings| settings.all_roles_model()) {
-        Some(value) => RoleRow::from_value(HubTarget::AllRoles, &value),
-        None => unavailable(HubTarget::AllRoles),
+      if let Some(value) = settings.and_then(|settings| settings.all_roles_model()) {
+        RoleRow::from_value(HubTarget::AllRoles, &value)
+      } else {
+        unavailable(HubTarget::AllRoles)
       },
     );
     rows
@@ -121,11 +123,8 @@ impl SessionUi {
 
   async fn open_role_models(&mut self, target: HubTarget, view: &mut AgentView) {
     let local = match target {
-      HubTarget::Role(role) => match role.group() {
-        ModelRoleGroup::Chat => None,
-        ModelRoleGroup::Local => Some(role),
-      },
-      HubTarget::AllRoles => None,
+      HubTarget::Role(role) if role.group() == ModelRoleGroup::Local => Some(role),
+      _ => None,
     };
     let Some(role) = local else {
       let picker = self.role_picker(target, view).await;
@@ -301,9 +300,8 @@ impl SessionUi {
       );
       return;
     };
-    let effort = match applied.effort.as_deref() {
-      None => None,
-      Some(name) => {
+    let effort = if let Some(name) = applied.effort.as_deref() {
+      {
         let Some(level) = ModelThinkingLevel::parse(name) else {
           self.error_row(
             &format!("Could not save the {label} model: unknown effort {name}"),
@@ -313,6 +311,8 @@ impl SessionUi {
         };
         Some(level)
       }
+    } else {
+      None
     };
     let selector = format!("{}/{}", applied.provider, applied.model_id);
     if let Err(error) = settings.set_model_role(role, &selector, effort) {
@@ -338,30 +338,34 @@ impl SessionUi {
       );
       return;
     };
-    let cleared = match target {
-      HubTarget::Role(role) => settings.clear_model_role(role),
-      HubTarget::AllRoles => settings.clear_all_roles_model(),
+    let cleared = if let HubTarget::Role(role) = target {
+      settings.clear_model_role(role)
+    } else {
+      settings.clear_all_roles_model()
     };
     if let Err(error) = cleared {
       self.error_row(&format!("Could not clear {label}: {error:#}"), view);
     } else {
-      let now = match target {
-        HubTarget::Role(role) => settings
+      let now = if let HubTarget::Role(role) = target {
+        settings
           .model_role(role, &Self::session_model_selector(view))
           .map(|value| {
-            match value
+            if let Some(selector) = value
               .selector
               .filter(|_| value.source == ModelRoleSource::AllRoles)
             {
-              Some(selector) => format!("runs on {selector} (all roles)"),
-              None => format!("runs on {}", value.fallback),
+              format!("runs on {selector} (all roles)")
+            } else {
+              format!("runs on {}", value.fallback)
             }
-          }),
-        HubTarget::AllRoles => Some("each role runs on its own model or its default".to_owned()),
+          })
+      } else {
+        Some("each role runs on its own model or its default".to_owned())
       };
-      match now {
-        Some(now) => self.note(&format!("{label}: cleared, {now}"), view),
-        None => self.note(&format!("{label}: cleared"), view),
+      if let Some(now) = now {
+        self.note(&format!("{label}: cleared, {now}"), view);
+      } else {
+        self.note(&format!("{label}: cleared"), view);
       }
     }
     self.show_model_roles(view);
@@ -405,9 +409,10 @@ impl SessionUi {
   }
 
   pub(crate) fn model_refresh_due(&self) -> bool {
-    match self.models_fetched_at {
-      None => true,
-      Some(fetched) => fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL,
+    if let Some(fetched) = self.models_fetched_at {
+      fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL
+    } else {
+      true
     }
   }
 
@@ -524,7 +529,7 @@ impl SessionUi {
   }
 
   pub(super) async fn cycle_model(&mut self, direction: CycleDirection, view: &mut AgentView) {
-    let cycled = self
+    let Some(data) = self
       .bounded_request(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::CycleModel {
@@ -534,35 +539,33 @@ impl SessionUi {
           rest: Map::default(),
         },
       )
-      .await;
-    match cycled {
-      Ok(data) => {
-        if data == Value::Null {
-          self.note("No other models available to cycle", view);
-          return;
-        }
-        let model = data.get("model");
-        let provider = model
-          .and_then(|model| model.get("provider"))
-          .and_then(Value::as_str);
-        let model_id = model
-          .and_then(|model| model.get("id"))
-          .and_then(Value::as_str);
-        let Some((provider, model_id)) = provider.zip(model_id) else {
-          self.error_row("the cycle answer carried no model", view);
-          return;
-        };
-        let (provider, model_id) = (provider.to_string(), model_id.to_string());
-        self.model_selection.provider = Some(provider.clone());
-        self.model_selection.model = Some(model_id.clone());
-        self.refresh_model_label(&provider, &model_id, view).await;
-        self.note(&format!("Model: {provider}/{model_id}"), view);
-      }
-      Err(error) => {
-        // TS `showError`: the ! Error row with the error tone.
-        self.error_row(&format!("{error:#}"), view);
-      }
+      .await
+      .map_err(|error| self.error_row(&format!("{error:#}"), view))
+      .ok()
+    else {
+      self.dirty = true;
+      return;
+    };
+    if data == Value::Null {
+      self.note("No other models available to cycle", view);
+      return;
     }
+    let model = data.get("model");
+    let provider = model
+      .and_then(|model| model.get("provider"))
+      .and_then(Value::as_str);
+    let model_id = model
+      .and_then(|model| model.get("id"))
+      .and_then(Value::as_str);
+    let Some((provider, model_id)) = provider.zip(model_id) else {
+      self.error_row("the cycle answer carried no model", view);
+      return;
+    };
+    let (provider, model_id) = (provider.to_string(), model_id.to_string());
+    self.model_selection.provider = Some(provider.clone());
+    self.model_selection.model = Some(model_id.clone());
+    self.refresh_model_label(&provider, &model_id, view).await;
+    self.note(&format!("Model: {provider}/{model_id}"), view);
     self.dirty = true;
   }
 
@@ -578,12 +581,13 @@ impl SessionUi {
         },
       )
       .await;
-    match switched {
-      Ok(_) => self.show_thinking_level(level, view).await,
-      Err(error) => {
+    if let Err(error) = switched {
+      {
         // TS `showError`: the ! Error row with the error tone.
         self.error_row(&format!("{error:#}"), view);
       }
+    } else {
+      self.show_thinking_level(level, view).await;
     }
   }
 
@@ -592,7 +596,7 @@ impl SessionUi {
     direction: CycleDirection,
     view: &mut AgentView,
   ) {
-    let cycled = self
+    let Some(data) = self
       .bounded_request(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::CycleThinkingLevel {
@@ -602,19 +606,20 @@ impl SessionUi {
           rest: Map::default(),
         },
       )
-      .await;
-    match cycled {
-      Ok(Value::Null) => {
-        self.note("Current model offers no other thinking level", view);
-      }
-      Ok(data) => match data.get("level").and_then(Value::as_str) {
-        Some(level) => {
-          let level = level.to_string();
-          self.show_thinking_level(&level, view).await;
-        }
-        None => self.error_row("the cycle answer carried no thinking level", view),
-      },
-      Err(error) => self.error_row(&format!("{error:#}"), view),
+      .await
+      .map_err(|error| self.error_row(&format!("{error:#}"), view))
+      .ok()
+    else {
+      self.dirty = true;
+      return;
+    };
+    if data == Value::Null {
+      self.note("Current model offers no other thinking level", view);
+    } else if let Some(level) = data.get("level").and_then(Value::as_str) {
+      let level = level.to_string();
+      self.show_thinking_level(&level, view).await;
+    } else {
+      self.error_row("the cycle answer carried no thinking level", view);
     }
     self.dirty = true;
   }
@@ -630,10 +635,10 @@ impl SessionUi {
         },
       )
       .await;
-    view.chrome.thinking_suffix = match state {
-      Ok(data) => crate::chrome::tray_thinking_suffix(&data),
-      Err(_) => eukhe_types::ai::ModelThinkingLevel::parse(level)
-        .map(|parsed| parsed.wire_name().to_string()),
+    view.chrome.thinking_suffix = if let Ok(data) = state {
+      crate::chrome::tray_thinking_suffix(&data)
+    } else {
+      eukhe_types::ai::ModelThinkingLevel::parse(level).map(|parsed| parsed.wire_name().to_string())
     };
     self.note(&format!("Thinking level: {level}"), view);
   }
@@ -677,23 +682,7 @@ impl SessionUi {
 }
 
 fn role_catalog(target: HubTarget, catalog: &[CatalogModel]) -> Vec<CatalogModel> {
-  let takes_thinking = match target {
-    HubTarget::Role(ModelRole::Chat | ModelRole::Memory) => true,
-    HubTarget::Role(
-      ModelRole::Auxiliary
-      | ModelRole::Image
-      | ModelRole::Subagent
-      | ModelRole::Worker
-      | ModelRole::Gateway
-      | ModelRole::Query
-      | ModelRole::Titles
-      | ModelRole::Judge
-      | ModelRole::Translate
-      | ModelRole::Speech
-      | ModelRole::Dictation,
-    )
-    | HubTarget::AllRoles => false,
-  };
+  let takes_thinking = matches!(target, HubTarget::Role(ModelRole::Chat | ModelRole::Memory));
   let image_only = target == HubTarget::Role(ModelRole::Image);
   catalog
     .iter()
@@ -730,71 +719,15 @@ fn find_current_model_entry<'a>(
   provider: Option<&str>,
   model_id: &str,
 ) -> Option<&'a eukhe_types::ai::CatalogModel> {
-  match provider {
-    Some(provider) => catalog
+  if let Some(provider) = provider {
+    catalog
       .iter()
-      .find(|entry| entry.model.provider == provider && &*entry.model.id == model_id),
-    None => catalog.iter().find(|entry| &*entry.model.id == model_id),
+      .find(|entry| entry.model.provider == provider && &*entry.model.id == model_id)
+  } else {
+    catalog.iter().find(|entry| &*entry.model.id == model_id)
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn entry(provider: &str, id: &str) -> eukhe_types::ai::CatalogModel {
-    serde_json::from_value(serde_json::json!({
-        "id": id,
-        "name": format!("{provider}/{id}"),
-        "api": "openai-completions",
-        "provider": provider,
-        "baseUrl": "https://example.invalid/v1",
-        "reasoning": false,
-        "input": ["text"],
-        "cost": { "input": 0, "output": 0, "cacheRead": 0, "cacheWrite": 0 },
-        "contextWindow": 128_000,
-        "maxTokens": 4096,
-        "thinkingLevels": ["off"],
-        "serviceTiers": ["default"],
-    }))
-    .expect("mock model deserializes")
-  }
-
-  #[test]
-  fn the_provider_disambiguates_duplicate_ids() {
-    let catalog = vec![
-      entry("openrouter", "z-ai/glm-5.3"),
-      entry("local-inference", "z-ai/glm-5.3"),
-    ];
-    let resolved = find_current_model_entry(&catalog, Some("local-inference"), "z-ai/glm-5.3");
-    assert_eq!(
-      resolved.map(|entry| entry.model.provider.as_str()),
-      Some("local-inference"),
-      "the session's own provider's entry wins, not the first same-id entry"
-    );
-  }
-
-  #[test]
-  fn a_known_provider_never_adopts_another_providers_same_id() {
-    let catalog = vec![entry("openrouter", "z-ai/glm-5.3")];
-    let resolved = find_current_model_entry(&catalog, Some("local-inference"), "z-ai/glm-5.3");
-    assert!(
-      resolved.is_none(),
-      "a missing own-provider entry must resolve no current model"
-    );
-  }
-
-  #[test]
-  fn a_missing_provider_falls_back_to_the_id() {
-    let catalog = vec![
-      entry("openrouter", "z-ai/glm-5.3"),
-      entry("local-inference", "z-ai/glm-5.3"),
-    ];
-    let resolved = find_current_model_entry(&catalog, None, "z-ai/glm-5.3");
-    assert_eq!(
-      resolved.map(|entry| entry.model.provider.as_str()),
-      Some("openrouter"),
-      "without a provider the id-only fallback keeps resolving the first match"
-    );
-  }
-}
+#[path = "model_picker_tests.rs"]
+mod tests;

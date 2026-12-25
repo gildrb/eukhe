@@ -28,10 +28,7 @@ pub(crate) enum Route {
 /// root session when `gateway.rootHeartbeat` is set, else the newest
 /// session.
 pub(crate) fn home_route(root_heartbeat: Option<&str>) -> Route {
-  match root_heartbeat {
-    Some(_) => Route::Root,
-    None => Route::Follow,
-  }
+  root_heartbeat.map_or(Route::Follow, |_| Route::Root)
 }
 
 /// The root session among the saved root sessions (newest first): the
@@ -139,35 +136,5 @@ fn unix_ms(iso: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// `gateway.rootHeartbeat` routes the phone to the root session; unset,
-  /// to the newest session, as before the setting.
-  #[test]
-  fn the_root_heartbeat_routes_to_the_root_session() {
-    assert_eq!(home_route(Some("every 30 minutes")), Route::Root);
-    assert_eq!(home_route(None), Route::Follow);
-  }
-
-  /// The root session is the newest one named `root`; a session whose
-  /// first message is `root` is not it.
-  #[test]
-  fn the_root_session_is_found_by_its_name() {
-    let saved = |id: &str, name: Option<&str>, title: &str| SavedSession {
-      id: id.to_string(),
-      path: format!("/s/{id}"),
-      cwd: "/home/u".to_string(),
-      name: name.map(str::to_string),
-      title: Some(title.to_string()),
-      modified: "2026-11-01T08:00:00Z".to_string(),
-    };
-    let sessions = [
-      saved("first", None, ROOT_SESSION_NAME),
-      saved("newer", Some(ROOT_SESSION_NAME), ROOT_SESSION_NAME),
-      saved("older", Some(ROOT_SESSION_NAME), ROOT_SESSION_NAME),
-    ];
-    assert_eq!(root_session(&sessions), Some(&sessions[1]));
-    assert_eq!(root_session(&sessions[..1]), None);
-  }
-}
+#[path = "sessions_tests.rs"]
+mod tests;

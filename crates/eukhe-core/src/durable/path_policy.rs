@@ -260,10 +260,10 @@ pub(crate) async fn call_policy(
     let mut conversations: Vec<ConversationId> = conversation_id.into_iter().collect();
     conversations.extend(root.filter(|root| Some(*root) != conversation_id));
     for conversation in conversations {
-      match protected_files(&harness, conversation, &deps.cwd, cx).await {
-        Ok(files) => protect.extend(files),
-        Err(error) => tracing::warn!(%error, "the protected files of a check are unread"),
-      }
+      (protected_files(&harness, conversation, &deps.cwd, cx).await).map_or_else(
+        |error| tracing::warn!(%error, "the protected files of a check are unread"),
+        |files| protect.extend(files),
+      );
     }
   }
   session_policy(&deps.agent_dir, &deps.settings, workspace, &protect)

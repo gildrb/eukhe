@@ -2,18 +2,23 @@ use std::sync::LazyLock;
 
 /// Node `os.platform()` for the supported platforms.
 fn node_platform() -> &'static str {
-  match std::env::consts::OS {
-    "macos" => "darwin",
-    other => other,
+  let os = std::env::consts::OS;
+  if os == "macos" {
+    "darwin"
+  } else {
+    os
   }
 }
 
 /// Node `os.arch()` for the supported platforms.
 fn node_arch() -> &'static str {
-  match std::env::consts::ARCH {
-    "x86_64" => "x64",
-    "aarch64" => "arm64",
-    other => other,
+  let arch = std::env::consts::ARCH;
+  if arch == "x86_64" {
+    "x64"
+  } else if arch == "aarch64" {
+    "arm64"
+  } else {
+    arch
   }
 }
 
@@ -42,14 +47,5 @@ pub fn get_pi_user_agent() -> &'static str {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn formats_platform_release_and_arch() {
-    let agent = get_pi_user_agent();
-    assert!(agent.starts_with(&format!("pi ({} ", node_platform())));
-    assert!(agent.ends_with(&format!("; {})", node_arch())));
-    assert_ne!(node_release().len(), 0);
-  }
-}
+#[path = "pi_user_agent_tests.rs"]
+mod tests;

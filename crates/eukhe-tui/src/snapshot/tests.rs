@@ -1372,9 +1372,12 @@ fn transcript_replay_stacks_provider_failure_rows() {
   );
   let replies: Vec<&crate::chat::AssistantMessage> = chat
     .iter()
-    .filter_map(|entry| match entry {
-      ChatEntry::Assistant(message) => Some(message.as_ref()),
-      _ => None,
+    .filter_map(|entry| {
+      if let ChatEntry::Assistant(message) = entry {
+        Some(message.as_ref())
+      } else {
+        None
+      }
     })
     .collect();
   assert_eq!(replies.len(), 4);

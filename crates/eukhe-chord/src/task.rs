@@ -43,10 +43,9 @@ where
   };
   let handle = runtime.spawn(future);
   async move {
-    match handle.await {
-      Ok(result) => result,
-      Err(error) => std::panic::resume_unwind(error.into_panic()),
-    }
+    handle
+      .await
+      .unwrap_or_else(|error| std::panic::resume_unwind(error.into_panic()))
   }
   .boxed()
   .shared()

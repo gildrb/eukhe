@@ -30,22 +30,31 @@ pub(crate) fn scan_start(
   let (read, after) = cursor_after(cursor);
   let read = cursor.zip(read).map(|(cursor, after)| scan::Cursor {
     after,
-    mark: match cursor.get("order") {
-      None => scan::Mark::Absent,
-      Some(JsonValue::String(order)) if &**order == "ascending" => scan::Mark::Ascending,
-      Some(JsonValue::String(order)) if &**order == "descending" => scan::Mark::Descending,
-      Some(_) => scan::Mark::Other,
-    },
+    mark: cursor.get("order").and_then(JsonValue::as_str).map_or_else(
+      || {
+        if cursor.get("order").is_none() {
+          scan::Mark::Absent
+        } else {
+          scan::Mark::Other
+        }
+      },
+      |order| {
+        [
+          ("ascending", scan::Mark::Ascending),
+          ("descending", scan::Mark::Descending),
+        ]
+        .iter()
+        .find_map(|(name, mark)| (*name == order).then_some(*mark))
+        .unwrap_or(scan::Mark::Other)
+      },
+    ),
   });
   match expect_core(
     Entry::Scan,
     scan::start(requested.map(order_of), read, order_of(fallback)),
   ) {
     scan::Start::Begin { order, after: from } => Ok(ScanStart {
-      order: match order {
-        scan::Order::Ascending => ScanOrder::Ascending,
-        scan::Order::Descending => ScanOrder::Descending,
-      },
+      order: [ScanOrder::Ascending, ScanOrder::Descending][order as usize],
       after: if from { after } else { None },
     }),
     scan::Start::Refused(text) => Err(StorageError::request(text)),
@@ -55,10 +64,14 @@ pub(crate) fn scan_start(
 pub(super) fn cursor_after(cursor: Option<&Cursor>) -> (Option<scan::After>, Option<i64>) {
   let field = cursor.and_then(|cursor| cursor.get("after"));
   let after = safe_integer(field);
-  let read = cursor.map(|_| match (field, after) {
-    (None, _) => scan::After::Absent,
-    (Some(_), None) => scan::After::NotSafe,
-    (Some(_), Some(_)) => scan::After::Safe,
+  let read = cursor.map(|_| {
+    field.map_or(scan::After::Absent, |_| {
+      if after.is_some() {
+        scan::After::Safe
+      } else {
+        scan::After::NotSafe
+      }
+    })
   });
   (read, after)
 }
@@ -78,10 +91,7 @@ pub(super) fn safe_integer(value: Option<&JsonValue>) -> Option<i64> {
 }
 
 fn order_of(order: ScanOrder) -> scan::Order {
-  match order {
-    ScanOrder::Ascending => scan::Order::Ascending,
-    ScanOrder::Descending => scan::Order::Descending,
-  }
+  [scan::Order::Ascending, scan::Order::Descending][order as usize]
 }
 
 /// The continuation of a scan whose last returned item has `id`.

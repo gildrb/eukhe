@@ -430,12 +430,13 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       cx,
     )),
   };
-  let resumed = match stopped {
-    None => harness.resume(),
-    Some(stopped) => match harness.resume() {
+  let resumed = if let Some(stopped) = stopped {
+    match harness.resume() {
       Ok(()) => stopped.await,
       Err(error) => Err(error),
-    },
+    }
+  } else {
+    harness.resume()
   };
   if let Err(error) = resumed {
     if let Err(close_error) = session.close(cx).await {
@@ -764,9 +765,10 @@ async fn settle_main_agent(
   let stored = state.as_ref().and_then(|state| state.thinking_level);
   let mut change = AgentChange::default();
   let mut notice = None;
-  let model = match state.and_then(|state| state.model) {
-    Some(model) => models.get_model(&model.provider, &model.model_id),
-    None => match resolve_open_model(
+  let model = if let Some(model) = state.and_then(|state| state.model) {
+    models.get_model(&model.provider, &model.model_id)
+  } else {
+    match resolve_open_model(
       models,
       manager,
       config.model.as_ref(),
@@ -791,7 +793,7 @@ async fn settle_main_agent(
         tracing::warn!(%error, "the session has no model and none resolves");
         None
       }
-    },
+    }
   };
   let level = stored.unwrap_or_else(|| default_thinking_level(manager));
   let settled = model

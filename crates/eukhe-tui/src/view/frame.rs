@@ -165,9 +165,10 @@ impl AgentView {
       TranscriptBreak::Rebuild => "transcript rebuilt",
     };
     let rule = crate::glyphs::RULE;
-    let mut text = match &self.chrome.session_name {
-      Some(name) => format!("{rule}{rule} {label}: {name} "),
-      None => format!("{rule}{rule} {label} "),
+    let mut text = if let Some(name) = &self.chrome.session_name {
+      format!("{rule}{rule} {label}: {name} ")
+    } else {
+      format!("{rule}{rule} {label} ")
     };
     let used = crate::width::str_width(&text);
     text.push_str(&rule.repeat(width.saturating_sub(used)));

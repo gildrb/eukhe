@@ -512,9 +512,10 @@ fn diff_object(
       return;
     }
     let next = child_path(path, Seg::Key(Arc::clone(key)));
-    match before_object.get(key) {
-      Some(before_value) => diff_value(before_value, after_value, &next, batch),
-      None => batch.emit(Op::Set(next, after_value.clone())),
+    if let Some(before_value) = before_object.get(key) {
+      diff_value(before_value, after_value, &next, batch);
+    } else {
+      batch.emit(Op::Set(next, after_value.clone()));
     }
   }
   for (key, _) in before_object.shared_iter() {

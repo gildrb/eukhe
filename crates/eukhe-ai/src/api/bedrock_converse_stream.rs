@@ -147,34 +147,30 @@ fn extra_option<T: for<'de> Deserialize<'de>>(
   extra: &mut JsonObject,
   key: &str,
 ) -> Result<Option<T>, Thrown> {
-  match extra.remove(key) {
-    None | Some(JsonValue::Null) => Ok(None),
-    Some(value) => serde_json::from_value(value)
-      .map(Some)
-      .map_err(|error| type_error(format!("Invalid Bedrock option \"{key}\": {error}"))),
-  }
+  let Some(value) = extra.remove(key).filter(|value| !value.is_null()) else {
+    return Ok(None);
+  };
+  serde_json::from_value(value)
+    .map(Some)
+    .map_err(|error| type_error(format!("Invalid Bedrock option \"{key}\": {error}")))
 }
 
 /// Insert `key` into `map` only when `value` is present; `None` leaves the
 /// key absent.
-fn insert_if_some(map: &mut JsonObject, key: &str, value: Option<impl Into<JsonValue>>) {
-  if let Some(value) = value {
-    map.insert(key.to_owned(), value.into());
-  }
-}
+use super::insert_if_some;
 
 impl BedrockOptions {
   fn from_provider_options(options: ProviderStreamOptions) -> Result<Self, Thrown> {
     let ProviderStreamOptions { stream, mut extra } = options;
     let reasoning: Option<String> = extra_option(&mut extra, "reasoning")?;
-    let reasoning = match reasoning.as_deref() {
-      // TS `!options.reasoning`: the empty string is unset.
-      None | Some("") => None,
-      Some(level) => Some(
-        serde_json::from_value(JsonValue::String(level.to_owned()))
-          .map_err(|error| type_error(format!("Invalid Bedrock option \"reasoning\": {error}")))?,
-      ),
-    };
+    let reasoning = reasoning
+      .as_deref()
+      .filter(|level| !level.is_empty())
+      .map(|level| {
+        serde_json::from_value::<ThinkingLevel>(JsonValue::String(level.to_owned()))
+          .map_err(|error| type_error(format!("Invalid Bedrock option \"reasoning\": {error}")))
+      })
+      .transpose()?;
     Ok(Self {
       stream,
       region: extra_option(&mut extra, "region")?,
@@ -210,14 +206,17 @@ pub fn client_config(
 /// Human-readable prefixes for Bedrock SDK exception names: downstream retry
 /// logic matches patterns like `server.?error` and `service.?unavailable`.
 fn bedrock_error_prefix(name: &str) -> &str {
-  match name {
-    "InternalServerException" => "Internal server error",
-    "ModelStreamErrorException" => "Model stream error",
-    "ValidationException" => "Validation error",
-    "ThrottlingException" => "Throttling error",
-    "ServiceUnavailableException" => "Service unavailable",
-    other => other,
-  }
+  const PREFIXES: [(&str, &str); 5] = [
+    ("InternalServerException", "Internal server error"),
+    ("ModelStreamErrorException", "Model stream error"),
+    ("ValidationException", "Validation error"),
+    ("ThrottlingException", "Throttling error"),
+    ("ServiceUnavailableException", "Service unavailable"),
+  ];
+  PREFIXES
+    .into_iter()
+    .find_map(|(key, prefix)| (key == name).then_some(prefix))
+    .unwrap_or(name)
 }
 
 /// Points users at the AWS docs on supported data retention modes.
@@ -242,12 +241,13 @@ fn format_bedrock_error(failure: &BedrockFailure) -> String {
   } else {
     String::new()
   };
-  match service_exception {
-    Some(name) => format!(
+  if let Some(name) = service_exception {
+    format!(
       "{}: {core}{data_retention_hint}",
       bedrock_error_prefix(name)
-    ),
-    None => format!("{core}{data_retention_hint}"),
+    )
+  } else {
+    format!("{core}{data_retention_hint}")
   }
 }
 
@@ -255,7 +255,9 @@ fn format_bedrock_error(failure: &BedrockFailure) -> String {
 fn normalize_diagnostic_value(value: Option<&str>) -> Option<String> {
   let trimmed = js_trim(value?);
   let length = utf16_len(trimmed);
-  (length > 0 && length <= MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS).then(|| trimmed.to_owned())
+  (1..=MAX_BEDROCK_DIAGNOSTIC_VALUE_CHARS)
+    .contains(&length)
+    .then(|| trimmed.to_owned())
 }
 
 /// TS `appendBedrockFailureDiagnostic`: status, modeled error code, and
@@ -280,7 +282,7 @@ fn append_bedrock_failure_diagnostic(
         .and_then(|error| error.metadata_http_status_code.as_ref())
         .and_then(JsonValue::as_u64)
         .and_then(|status| u16::try_from(status).ok());
-      let name = (!thrown.is::<ThrownValue>()).then(|| error_name(thrown.as_ref()));
+      let name = (!thrown.is::<ThrownValue>()).then_some(error_name(thrown.as_ref()));
       (status, name, None)
     }
   };
@@ -359,17 +361,17 @@ fn build_command_input(
 ) -> Result<JsonObject, BedrockFailure> {
   let quirks = Quirks::of(model);
   let env = options.stream.request.env.as_ref();
+  let strict_tools = quirks.strict_tools();
   let supports_strict_mode = model
     .compat
     .as_ref()
     .and_then(|compat| compat.as_bedrock())
     .and_then(|compat| compat.supports_strict_mode)
-    .unwrap_or_else(|| quirks.strict_tools().unwrap_or(false));
+    .or(strict_tools)
+    .unwrap_or(false);
   let cache_retention = super::resolve_cache_retention(options.stream.cache_retention, env);
-  let inference_max_tokens = options
-    .stream
-    .max_tokens
-    .or_else(|| convert::is_anthropic_claude_model(model).then_some(model.max_tokens));
+  let claude_max_tokens = convert::is_anthropic_claude_model(model).then_some(model.max_tokens);
+  let inference_max_tokens = options.stream.max_tokens.or(claude_max_tokens);
   let messages = context.messages();
   // eukhe addition: the prompt's shared prefix and the session's tail.
   let (system_prefix, system_tail) = split_system_prompt(
@@ -450,7 +452,9 @@ struct StreamRun<'a> {
   response_request_id: Option<String>,
 }
 
-impl StreamRun<'_> {
+type StreamRunHandler<'a> = for<'r, 's> fn(&'r mut StreamRun<'a>, &'s JsonObject);
+
+impl<'a> StreamRun<'a> {
   /// The body of the TS `try` block up to `done`.
   async fn run(&mut self, context: &TranscriptContext) -> Result<DoneReason, BedrockFailure> {
     let config = client_config::resolve_client_config(self.model, self.options)
@@ -466,12 +470,10 @@ impl StreamRun<'_> {
       .await?;
     let empty = JsonObject::new();
     let input = command_input.as_object().unwrap_or(&empty);
-    let model_id = match input.get("modelId") {
-      None | Some(JsonValue::Null) => {
-        return Err(error("No value provided for input HTTP label: modelId."));
-      }
-      Some(model_id) => js_to_string(model_id),
+    let Some(model_id) = input.get("modelId").filter(|value| !value.is_null()) else {
+      return Err(error("No value provided for input HTTP label: modelId."));
     };
+    let model_id = js_to_string(model_id);
     let body = json_stringify(&JsonValue::Object(shape_codec::serialize_struct(
       smithy_schema::REQUEST,
       false,
@@ -519,52 +521,81 @@ impl StreamRun<'_> {
     }
     let empty = JsonObject::new();
     let event = data.as_object().unwrap_or(&empty);
-    match parse_tag(&item.member) {
-      Some(StreamMember::MessageStart) => {
-        if wire_tag(&data, "role") != Some(Role::Assistant) {
-          return Err(error(
-            "Unexpected assistant message start but got user message start instead",
-          ));
-        }
-        self
-          .target
-          .push_partial(&self.output, |partial| AssistantMessageEvent::Start {
-            partial,
-          });
-      }
-      Some(StreamMember::ContentBlockStart) => {
-        self
-          .blocks
-          .handle_content_block_start(event, &mut self.output, self.target);
-      }
-      Some(StreamMember::ContentBlockDelta) => {
-        self
-          .blocks
-          .handle_content_block_delta(event, &mut self.output, self.target);
-      }
-      Some(StreamMember::ContentBlockStop) => {
-        self
-          .blocks
-          .handle_content_block_stop(event, &mut self.output, self.target);
-      }
-      Some(StreamMember::MessageStop) => {
-        let raw = event
-          .get("stopReason")
-          .filter(|reason| !reason.is_null())
-          .map(js_to_string);
-        let (stop_reason, error_message) = convert::map_stop_reason(raw.as_deref());
-        self.output.raw_stop_reason = raw;
-        self.output.stop_reason = stop_reason;
-        if let Some(message) = error_message {
-          self.output.error_message = Some(message);
-        }
-      }
-      Some(StreamMember::Metadata) => {
-        handle_metadata(event, self.model, &mut self.output);
-      }
-      None => {}
+    let handlers: [(StreamMember, StreamRunHandler<'a>); 6] = [
+      (StreamMember::MessageStart, StreamRun::message_start),
+      (
+        StreamMember::ContentBlockStart,
+        StreamRun::content_block_start,
+      ),
+      (
+        StreamMember::ContentBlockDelta,
+        StreamRun::content_block_delta,
+      ),
+      (
+        StreamMember::ContentBlockStop,
+        StreamRun::content_block_stop,
+      ),
+      (StreamMember::MessageStop, StreamRun::message_stop),
+      (StreamMember::Metadata, StreamRun::metadata),
+    ];
+    let Some(member) = parse_tag(&item.member) else {
+      return Ok(());
+    };
+    if member == StreamMember::MessageStart && wire_tag(&data, "role") != Some(Role::Assistant) {
+      return Err(error(
+        "Unexpected assistant message start but got user message start instead",
+      ));
     }
+    let Some(handler) = handlers
+      .into_iter()
+      .find_map(|(key, handler)| (key == member).then_some(handler))
+    else {
+      return Ok(());
+    };
+    handler(self, event);
     Ok(())
+  }
+
+  fn message_start(&mut self, _event: &JsonObject) {
+    self
+      .target
+      .push_partial(&self.output, |partial| AssistantMessageEvent::Start {
+        partial,
+      });
+  }
+
+  fn content_block_start(&mut self, event: &JsonObject) {
+    self
+      .blocks
+      .handle_content_block_start(event, &mut self.output, self.target);
+  }
+
+  fn content_block_delta(&mut self, event: &JsonObject) {
+    self
+      .blocks
+      .handle_content_block_delta(event, &mut self.output, self.target);
+  }
+
+  fn content_block_stop(&mut self, event: &JsonObject) {
+    self
+      .blocks
+      .handle_content_block_stop(event, &mut self.output, self.target);
+  }
+
+  fn message_stop(&mut self, event: &JsonObject) {
+    let raw = event
+      .get("stopReason")
+      .filter(|reason| !reason.is_null())
+      .map(js_to_string);
+    let (stop_reason, error_message) = convert::map_stop_reason(raw.as_deref());
+    self.output.raw_stop_reason = raw;
+    self.output.stop_reason = stop_reason;
+    let previous_error = self.output.error_message.take();
+    self.output.error_message = error_message.or(previous_error);
+  }
+
+  fn metadata(&mut self, event: &JsonObject) {
+    handle_metadata(event, self.model, &mut self.output);
   }
 }
 
@@ -753,40 +784,5 @@ pub fn streams() -> ProviderStreams {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::client::SdkError;
-  use super::*;
-
-  #[test]
-  fn formats_service_exceptions_with_prefixes() {
-    let mut error = SdkError::plain("ValidationException", "bad");
-    error.service_exception = true;
-    assert_eq!(
-      format_bedrock_error(&BedrockFailure::Sdk(error)),
-      "Validation error: bad"
-    );
-    let mut error = SdkError::plain("FooException", "data retention mode 'x'");
-    error.service_exception = true;
-    assert_eq!(
-            format_bedrock_error(&BedrockFailure::Sdk(error)),
-            format!("FooException: data retention mode 'x' See {BEDROCK_DATA_RETENTION_DOCS_URL} for supported data retention modes.")
-        );
-    assert_eq!(
-      format_bedrock_error(&BedrockFailure::Sdk(SdkError::plain(
-        "Error",
-        "socket hang up"
-      ))),
-      "socket hang up"
-    );
-  }
-
-  #[test]
-  fn normalizes_diagnostic_values() {
-    assert_eq!(
-      normalize_diagnostic_value(Some("  id ")),
-      Some("id".to_owned())
-    );
-    assert_eq!(normalize_diagnostic_value(Some("   ")), None);
-    assert_eq!(normalize_diagnostic_value(Some(&"R".repeat(201))), None);
-  }
-}
+#[path = "bedrock_converse_stream_tests.rs"]
+mod tests;

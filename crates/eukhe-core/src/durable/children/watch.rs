@@ -97,10 +97,7 @@ pub(crate) fn verdict(
         Obs::Answered { replied } => request.tag(2).bool(replied),
         Obs::Broke => request.tag(3),
       };
-      request.tag(match mode {
-        ReportMode::Inbox => 0,
-        ReportMode::Silent => 1,
-      });
+      request.tag(mode as u32);
     },
     |reply| {
       Ok(match reply.tag_of(3, "a child task's call")? {
@@ -135,13 +132,16 @@ pub(super) fn get_clock(reply: &mut Reader<'_>) -> Result<(Option<u64>, u64, u64
   Ok((progress, reply.nat()?, reply.nat()?))
 }
 
+/// The child report each wire tag names, in tag order.
+const REPORTS: [Report; 5] = [
+  Report::Completed,
+  Report::Failed,
+  Report::Cancelled,
+  Report::Stalled,
+  Report::Unreachable,
+];
+
 pub(super) fn get_report(reply: &mut Reader<'_>) -> Result<Report, WireError> {
-  Ok(match reply.tag_of(5, "a child report")? {
-    0 => Report::Completed,
-    1 => Report::Failed,
-    2 => Report::Cancelled,
-    3 => Report::Stalled,
-    // `tag_of` answers a tag below 5: this is 4.
-    _ => Report::Unreachable,
-  })
+  let tag = reply.tag_of(5, "a child report")?;
+  Ok(REPORTS[tag as usize])
 }

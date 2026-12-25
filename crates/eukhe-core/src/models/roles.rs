@@ -39,6 +39,7 @@ impl RoleModel {
 }
 
 /// Where a model role lives in the settings.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RoleTarget {
   /// `defaultProvider`/`defaultModel`, switched through the session.
   Chat,
@@ -48,24 +49,60 @@ pub enum RoleTarget {
   Local(Role, &'static Decl),
 }
 
+const ROLE_TARGETS: [(ModelRole, RoleTarget); 13] = [
+  (ModelRole::Chat, RoleTarget::Chat),
+  (ModelRole::Memory, RoleTarget::Remote(&table::MEMORY_MODEL)),
+  (
+    ModelRole::Auxiliary,
+    RoleTarget::Remote(&table::AUXILIARY_MODEL),
+  ),
+  (ModelRole::Image, RoleTarget::Remote(&table::IMAGE_MODEL)),
+  (
+    ModelRole::Subagent,
+    RoleTarget::Remote(&table::SUBAGENT_DEFAULT_MODEL),
+  ),
+  (ModelRole::Worker, RoleTarget::Remote(&table::WORKER_MODEL)),
+  (
+    ModelRole::Gateway,
+    RoleTarget::Remote(&table::GATEWAY_SIGNAL_MODEL),
+  ),
+  (
+    ModelRole::Query,
+    RoleTarget::Remote(&table::RLM_QUERY_MODEL),
+  ),
+  (
+    ModelRole::Titles,
+    RoleTarget::Local(Role::Tiny, &table::MODEL_ROLE_TINY),
+  ),
+  (
+    ModelRole::Judge,
+    RoleTarget::Local(Role::Judge, &table::MODEL_ROLE_JUDGE),
+  ),
+  (
+    ModelRole::Translate,
+    RoleTarget::Local(Role::Translate, &table::MODEL_ROLE_TRANSLATE),
+  ),
+  (
+    ModelRole::Speech,
+    RoleTarget::Local(Role::Speech, &table::MODEL_ROLE_SPEECH),
+  ),
+  (
+    ModelRole::Dictation,
+    RoleTarget::Local(Role::Dictation, &table::MODEL_ROLE_DICTATION),
+  ),
+];
+
 /// The setting of `role` (the `/model` hub).
+///
+/// # Panics
+///
+/// Panics when the compiled role-target table lacks an entry for `role`.
 #[must_use]
 pub fn role_target(role: ModelRole) -> RoleTarget {
-  match role {
-    ModelRole::Chat => RoleTarget::Chat,
-    ModelRole::Memory => RoleTarget::Remote(&table::MEMORY_MODEL),
-    ModelRole::Auxiliary => RoleTarget::Remote(&table::AUXILIARY_MODEL),
-    ModelRole::Image => RoleTarget::Remote(&table::IMAGE_MODEL),
-    ModelRole::Subagent => RoleTarget::Remote(&table::SUBAGENT_DEFAULT_MODEL),
-    ModelRole::Worker => RoleTarget::Remote(&table::WORKER_MODEL),
-    ModelRole::Gateway => RoleTarget::Remote(&table::GATEWAY_SIGNAL_MODEL),
-    ModelRole::Query => RoleTarget::Remote(&table::RLM_QUERY_MODEL),
-    ModelRole::Titles => RoleTarget::Local(Role::Tiny, &table::MODEL_ROLE_TINY),
-    ModelRole::Judge => RoleTarget::Local(Role::Judge, &table::MODEL_ROLE_JUDGE),
-    ModelRole::Translate => RoleTarget::Local(Role::Translate, &table::MODEL_ROLE_TRANSLATE),
-    ModelRole::Speech => RoleTarget::Local(Role::Speech, &table::MODEL_ROLE_SPEECH),
-    ModelRole::Dictation => RoleTarget::Local(Role::Dictation, &table::MODEL_ROLE_DICTATION),
-  }
+  ROLE_TARGETS
+    .iter()
+    .find_map(|(candidate, target)| (*candidate == role).then_some(*target))
+    .expect("every model role has a settings target")
 }
 
 /// The setting of `role`'s own model; `None` for the chat, whose own

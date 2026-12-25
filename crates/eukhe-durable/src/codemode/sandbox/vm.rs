@@ -148,10 +148,10 @@ pub(super) fn run_vm(
   stop: &Arc<AtomicBool>,
 ) {
   let counters = Arc::new(Counters::default());
-  match start_vm(data, post, stop, &counters) {
-    Ok(vm) => serve(&vm, post, commands, stop, &counters),
-    Err(error) => crash(post, commands, &error),
-  }
+  (start_vm(data, post, stop, &counters)).map_or_else(
+    |error| crash(post, commands, &error),
+    |vm| serve(&vm, post, commands, stop, &counters),
+  );
 }
 
 /// Why the run crashed; its Display is the crash message.
@@ -332,11 +332,12 @@ fn thrown_text(value: &Value<'_>) -> String {
   if let Some(object) = value.as_object() {
     let name: Option<String> = object.get("name").ok();
     let message: Option<String> = object.get("message").ok();
-    return match (name, message) {
-      (Some(name), Some(message)) => format!("{name}: {message}"),
-      (Some(text), None) | (None, Some(text)) => text,
-      (None, None) => "unknown error".to_owned(),
-    };
+    if let (Some(name), Some(message)) = (name.as_deref(), message.as_deref()) {
+      return format!("{name}: {message}");
+    }
+    return name
+      .or(message)
+      .unwrap_or_else(|| "unknown error".to_owned());
   }
   value
     .as_string()
@@ -384,8 +385,11 @@ fn bridge(text: &str, post: &UnboundedSender<VmMessage>, counters: &Counters) {
 fn decode_bridge(text: &str, counters: &Counters) -> Result<VmMessage, BridgeDecodeError> {
   let parts: Vec<serde_json::Value> =
     serde_json::from_str(text).map_err(|source| BridgeDecodeError::NotJson { source })?;
-  let [kind, a, b, c] =
-    <[serde_json::Value; 4]>::try_from(parts).map_err(|_| BridgeDecodeError::NotFourValues)?;
+  let Ok([kind, a, b, c]) = <[serde_json::Value; 4]>::try_from(parts) else {
+    return Err(::core::convert::Into::into(
+      BridgeDecodeError::NotFourValues,
+    ));
+  };
   let text_of = |value: &serde_json::Value| -> Result<String, BridgeDecodeError> {
     value
       .as_str()
@@ -393,62 +397,72 @@ fn decode_bridge(text: &str, counters: &Counters) -> Result<VmMessage, BridgeDec
       .ok_or(BridgeDecodeError::MalformedField)
   };
   let optional_text = |value: &serde_json::Value| -> Result<Option<String>, BridgeDecodeError> {
-    match value {
-      serde_json::Value::Null => Ok(None),
-      other => text_of(other).map(Some),
+    if value.is_null() {
+      Ok(None)
+    } else {
+      text_of(value).map(Some)
     }
   };
-  match kind.as_str() {
-    Some(kind @ ("call" | "global")) => {
-      let id = a.as_u64().ok_or(BridgeDecodeError::NoCallId)?;
-      counters.issued.fetch_add(1, Ordering::SeqCst);
-      Ok(VmMessage::Call {
-        id,
-        target: if kind == "call" {
-          CodemodeCallTarget::Tool
-        } else {
-          CodemodeCallTarget::Global
-        },
-        name: text_of(&b)?,
-        args: optional_text(&c)?,
-      })
-    }
-    Some("output") => {
-      let item = match text_of(&a)?.as_str() {
-        "image" => CodemodeOutputItem::Image {
-          data: text_of(&b)?,
-          mime_type: text_of(&c)?,
-        },
-        "console" => CodemodeOutputItem::Text {
-          text: text_of(&b)?,
-          origin: TextOrigin::Console,
-        },
-        "text" => CodemodeOutputItem::Text {
-          text: text_of(&b)?,
-          origin: TextOrigin::Script,
-        },
-        _ => return Err(BridgeDecodeError::UnknownOutputKind),
+  let kind = kind.as_str();
+  if let Some(kind @ ("call" | "global")) = kind {
+    let Some(id) = a.as_u64() else {
+      return Err(::core::convert::Into::into(BridgeDecodeError::NoCallId));
+    };
+    counters.issued.fetch_add(1, Ordering::SeqCst);
+    Ok(VmMessage::Call {
+      id,
+      target: if kind == "call" {
+        CodemodeCallTarget::Tool
+      } else {
+        CodemodeCallTarget::Global
+      },
+      name: text_of(&b)?,
+      args: optional_text(&c)?,
+    })
+  } else if kind == Some("output") {
+    let output_kind = text_of(&a)?;
+    let item = if output_kind == "image" {
+      CodemodeOutputItem::Image {
+        data: text_of(&b)?,
+        mime_type: text_of(&c)?,
+      }
+    } else if output_kind == "console" {
+      CodemodeOutputItem::Text {
+        text: text_of(&b)?,
+        origin: TextOrigin::Console,
+      }
+    } else if output_kind == "text" {
+      CodemodeOutputItem::Text {
+        text: text_of(&b)?,
+        origin: TextOrigin::Script,
+      }
+    } else {
+      return Err(BridgeDecodeError::UnknownOutputKind);
+    };
+    Ok(VmMessage::Output(item))
+  } else if kind == Some("done") {
+    let during = Some((
+      counters.current.load(Ordering::SeqCst),
+      counters.issued.load(Ordering::SeqCst),
+    ));
+    let outcome = {
+      let Some(ok) = a.as_bool() else {
+        return Err(BridgeDecodeError::NoOkFlag);
       };
-      Ok(VmMessage::Output(item))
-    }
-    Some("done") => {
-      let during = Some((
-        counters.current.load(Ordering::SeqCst),
-        counters.issued.load(Ordering::SeqCst),
-      ));
-      let outcome = match a.as_bool() {
-        Some(true) => VmDoneOutcome::Completed {
+      if ok {
+        VmDoneOutcome::Completed {
           value: optional_text(&b)?,
           writes: text_of(&c)?,
-        },
-        Some(false) => VmDoneOutcome::Failed {
+        }
+      } else {
+        VmDoneOutcome::Failed {
           error: text_of(&b)?,
-        },
-        None => return Err(BridgeDecodeError::NoOkFlag),
-      };
-      Ok(VmMessage::Done(VmDone { outcome, during }))
-    }
-    _ => Err(BridgeDecodeError::UnknownKind),
+        }
+      }
+    };
+    Ok(VmMessage::Done(VmDone { outcome, during }))
+  } else {
+    Err(BridgeDecodeError::UnknownKind)
   }
 }
 

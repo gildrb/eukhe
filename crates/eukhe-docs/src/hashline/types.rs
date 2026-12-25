@@ -131,12 +131,13 @@ pub(super) fn anchor_lines(edits: &[Edit]) -> impl Iterator<Item = u32> + '_ {
 impl Edit {
   /// Payload line number the edit was parsed from.
   pub(crate) const fn line_num(&self) -> u32 {
-    match self {
-      Self::Insert { line_num, .. }
+    {
+      let (Self::Insert { line_num, .. }
       | Self::Delete { line_num, .. }
       | Self::Cut { line_num, .. }
       | Self::Paste { line_num, .. }
-      | Self::Block { line_num, .. } => *line_num,
+      | Self::Block { line_num, .. }) = self;
+      *line_num
     }
   }
 }

@@ -41,6 +41,7 @@ pub enum CreationModes {
   Private,
 }
 
+#[derive(Clone, Copy)]
 struct CreationModePair {
   file: u32,
   dir: u32,
@@ -48,19 +49,20 @@ struct CreationModePair {
 
 impl CreationModes {
   fn modes(self) -> CreationModePair {
-    match self {
-      Self::Umask => CreationModePair {
+    [
+      CreationModePair {
         file: 0o666,
         dir: 0o777,
       },
-      Self::Private => CreationModePair {
+      CreationModePair {
         file: eukhe_types::platform::access::PRIVATE_FILE_MODE,
         dir: eukhe_types::platform::access::PRIVATE_DIR_MODE,
       },
-    }
+    ][self as usize]
   }
 }
 
+#[derive(PartialEq, Eq)]
 enum WriteMode {
   Replace,
   Append,
@@ -214,12 +216,13 @@ async fn with_signal<T>(
   cx: &Context,
   path: &str,
 ) -> Result<T, FileError> {
-  match cx.abort_signal() {
-    None => work.await,
-    Some(signal) => tokio::select! {
+  if let Some(signal) = cx.abort_signal() {
+    tokio::select! {
         result = work => result,
         _ = signal.cancelled() => Err(abort_error(path)),
-    },
+    }
+  } else {
+    work.await
   }
 }
 
@@ -339,11 +342,14 @@ async fn make_temp_dir(prefix: &str) -> Result<String, FileError> {
   loop {
     let path = format!("{prefix}{}", random_suffix());
     let target = path.clone();
-    match blocking(move || std::fs::create_dir(&target)).await {
-      Ok(()) => return Ok(path),
-      Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
-      Err(error) => return Err(fs_error(error, "mkdtemp", &path)),
+    let result = blocking(move || std::fs::create_dir(&target)).await;
+    if let Err(error) = result {
+      if error.kind() == io::ErrorKind::AlreadyExists {
+        continue;
+      }
+      return Err(fs_error(error, "mkdtemp", &path));
     }
+    return Ok(path);
   }
 }
 
@@ -473,16 +479,13 @@ impl NativeExecutionEnv {
         .write_all(&content)
         .map_err(|error| fs_error(error, "write", path))
     };
-    match mode {
-      WriteMode::Replace => {
-        options.write(true).truncate(true);
-        with_signal(with_file(&resolved, options, write), cx, &resolved).await
-      }
-      WriteMode::Append => {
-        options.append(true);
-        with_file(&resolved, options, write).await?;
-        abort_result(cx, Some(&resolved))
-      }
+    if mode == WriteMode::Replace {
+      options.write(true).truncate(true);
+      with_signal(with_file(&resolved, options, write), cx, &resolved).await
+    } else {
+      options.append(true);
+      with_file(&resolved, options, write).await?;
+      abort_result(cx, Some(&resolved))
     }
   }
 
@@ -517,10 +520,10 @@ impl NativeExecutionEnv {
     cx: &Context,
   ) -> Result<(), FileError> {
     // POSIX opens a directory read-only; its fsync commits the entries.
-    let (directory, code, message) = match target {
-      FlushTarget::File => (false, FileErrorCode::IsDirectory, "Is a directory"),
-      FlushTarget::Directory => (true, FileErrorCode::NotDirectory, "Not a directory"),
-    };
+    let (directory, code, message) = [
+      (false, FileErrorCode::IsDirectory, "Is a directory"),
+      (true, FileErrorCode::NotDirectory, "Not a directory"),
+    ][target as usize];
     let mut options = OpenOptions::new();
     options.read(true).write(!directory);
     with_file(&resolved, options, move |file, path| {
@@ -586,11 +589,16 @@ impl NativeExecutionEnv {
   }
 
   async fn exists_inner(resolved: String) -> Result<bool, FileError> {
-    match Self::file_info_inner(resolved).await {
-      Ok(_) => Ok(true),
-      Err(error) if error.code == FileErrorCode::NotFound => Ok(false),
-      Err(error) => Err(error),
-    }
+    Self::file_info_inner(resolved)
+      .await
+      .map(|_| true)
+      .or_else(|error| {
+        if error.code == FileErrorCode::NotFound {
+          Ok(false)
+        } else {
+          Err(error)
+        }
+      })
   }
 
   async fn remove_inner(resolved: String, options: RemoveOptions) -> Result<(), FileError> {
@@ -619,11 +627,13 @@ impl NativeExecutionEnv {
     })
     .await
     .map_err(|error| fs_error(io::Error::other(error), "open", &resolved))?;
-    match removed {
-      Ok(()) => Ok(()),
-      Err((_, error)) if ignored_missing(options.force, &error) => Ok(()),
-      Err((syscall, error)) => Err(fs_error(error, syscall, &resolved)),
-    }
+    removed.or_else(|(syscall, error)| {
+      if ignored_missing(options.force, &error) {
+        Ok(())
+      } else {
+        Err(fs_error(error, syscall, &resolved))
+      }
+    })
   }
 
   fn kill_active_children(&self) {

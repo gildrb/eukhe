@@ -49,15 +49,16 @@ fn stream_with(
   run_google_stream(&VERTEX, model, context, options, |model, options| {
     let headers = options.stream.request.headers.as_ref();
     // A Vertex API key when provided, else ADC with project and location.
-    match resolve_api_key(options) {
-      Some(api_key) => create_client_with_api_key(model, api_key, headers),
-      None => create_client(
+    if let Some(api_key) = resolve_api_key(options) {
+      create_client_with_api_key(model, api_key, headers)
+    } else {
+      create_client(
         model,
         resolve_project(options)?,
         resolve_location(options)?,
         headers,
         options.stream.request.env.as_ref(),
-      ),
+      )
     }
   })
 }
@@ -71,10 +72,10 @@ pub fn stream_simple(
   context: &TranscriptContext,
   options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
-  match simple_request_options(model, context, options, None) {
-    Ok(options) => stream_with(model, context, Ok(options)),
-    Err(error) => lazy_stream(model, async move { Err(error) }),
-  }
+  simple_request_options(model, context, options, None).map_or_else(
+    |error| lazy_stream(model, async move { Err(error) }),
+    |options| stream_with(model, context, Ok(options)),
+  )
 }
 
 /// TS `createClient(model, project, location, headers, env)` (ADC).
@@ -135,9 +136,10 @@ fn resolve_custom_base_url(base_url: &str) -> Option<String> {
 /// the text, when it is no URL) between slashes is `v<digits>`, optionally
 /// `beta<digits>` after (the compiled core's [`ai_text::api_version`]).
 fn base_url_includes_api_version(base_url: &str) -> bool {
-  match url::Url::parse(base_url) {
-    Ok(url) => ai_text::api_version(url.path()),
-    Err(_) => ai_text::api_version(base_url),
+  if let Ok(url) = url::Url::parse(base_url) {
+    ai_text::api_version(url.path())
+  } else {
+    ai_text::api_version(base_url)
   }
 }
 

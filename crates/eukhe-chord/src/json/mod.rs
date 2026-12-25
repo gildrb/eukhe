@@ -132,18 +132,20 @@ impl JsonValue {
   /// The boolean.
   #[must_use]
   pub fn as_bool(&self) -> Option<bool> {
-    match self {
-      Self::Bool(flag) => Some(*flag),
-      _ => None,
+    if let Self::Bool(flag) = self {
+      Some(*flag)
+    } else {
+      None
     }
   }
 
   /// The number.
   #[must_use]
   pub fn as_number(&self) -> Option<JsonNumber> {
-    match self {
-      Self::Number(number) => Some(*number),
-      _ => None,
+    if let Self::Number(number) = self {
+      Some(*number)
+    } else {
+      None
     }
   }
 
@@ -168,43 +170,48 @@ impl JsonValue {
   /// The string.
   #[must_use]
   pub fn as_str(&self) -> Option<&str> {
-    match self {
-      Self::String(text) => Some(text),
-      _ => None,
+    if let Self::String(text) = self {
+      Some(text)
+    } else {
+      None
     }
   }
 
   /// The array items.
   #[must_use]
   pub fn as_array(&self) -> Option<&[JsonValue]> {
-    match self {
-      Self::Array(items) => Some(items),
-      _ => None,
+    if let Self::Array(items) = self {
+      Some(items)
+    } else {
+      None
     }
   }
 
   /// The object.
   #[must_use]
   pub fn as_object(&self) -> Option<&JsonObject> {
-    match self {
-      Self::Object(object) => Some(object),
-      _ => None,
+    if let Self::Object(object) = self {
+      Some(object)
+    } else {
+      None
     }
   }
 
   /// The array items for mutation, copying them first when shared.
   pub fn as_array_mut(&mut self) -> Option<&mut Vec<JsonValue>> {
-    match self {
-      Self::Array(items) => Some(Arc::make_mut(items)),
-      _ => None,
+    if let Self::Array(items) = self {
+      Some(Arc::make_mut(items))
+    } else {
+      None
     }
   }
 
   /// The object for mutation, copying it first when shared.
   pub fn as_object_mut(&mut self) -> Option<&mut JsonObject> {
-    match self {
-      Self::Object(object) => Some(Arc::make_mut(object)),
-      _ => None,
+    if let Self::Object(object) = self {
+      Some(Arc::make_mut(object))
+    } else {
+      None
     }
   }
 

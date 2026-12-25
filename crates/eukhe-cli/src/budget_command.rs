@@ -62,7 +62,11 @@ pub(crate) fn amount_dimension(option: &str) -> Option<BudgetDimension> {
 
 /// Parse the subcommand and its options.
 fn parse_budget_command(args: &[String]) -> Result<BudgetCommand, BudgetUsageError<'_>> {
-  let subcommand = args.first().ok_or(ArgumentError::Missing("budget"))?;
+  let Some(subcommand) = args.first() else {
+    return Err(::core::convert::Into::into(ArgumentError::Missing(
+      "budget",
+    )));
+  };
   let verb = match subcommand.as_str() {
     "show" => Verb::Show,
     "set" => Verb::Set,

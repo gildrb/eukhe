@@ -35,38 +35,35 @@ impl AnthropicEvents {
   }
 
   pub(crate) fn request_id(&self) -> Option<&str> {
-    self
-      .response
-      .headers()
-      .get("request-id")
-      .or_else(|| self.response.headers().get("x-request-id"))
-      .and_then(|value| value.to_str().ok())
+    let primary = self.response.headers().get("request-id");
+    let alternate = self.response.headers().get("x-request-id");
+    primary.or(alternate).and_then(|value| value.to_str().ok())
   }
 
   /// Keep the raw provider payload as the thrown message. The diagnostic
   /// uses its error details and falls back to the response's request id.
   fn sse_failure(&self, data: String) -> StreamFailure {
     let parsed = parse_json_with_repair(&data);
-    let (error_type, detail, request_id) = match &parsed {
-      Ok(value) => {
-        let error = value.get("error");
-        let field = |key: &str| {
-          error
-            .and_then(|error| error.get(key))
-            .and_then(JsonValue::as_str)
-        };
-        (
-          field("type"),
-          field("message"),
-          value.get("request_id").and_then(JsonValue::as_str),
-        )
-      }
-      Err(_) => (None, Some(data.as_str()), None),
+    let (error_type, detail, request_id) = if let Ok(value) = &parsed {
+      let error = value.get("error");
+      let field = |key: &str| {
+        error
+          .and_then(|error| error.get(key))
+          .and_then(JsonValue::as_str)
+      };
+      (
+        field("type"),
+        field("message"),
+        value.get("request_id").and_then(JsonValue::as_str),
+      )
+    } else {
+      (None, Some(data.as_str()), None)
     };
+    let fallback_request_id = self.request_id();
     let info = StreamFailureInfo {
       kind: classify_stream_failure(error_type, None),
       provider_error_type: error_type.map(str::to_owned),
-      request_id: request_id.or_else(|| self.request_id()).map(str::to_owned),
+      request_id: request_id.or(fallback_request_id).map(str::to_owned),
       raw: Some(truncate_raw_payload(&data)),
       ..StreamFailureInfo::unknown()
     };
@@ -104,18 +101,15 @@ impl AnthropicEvents {
 
   /// The next parsed message event; `None` at the end of the body.
   pub(crate) async fn next(&mut self) -> Result<Option<JsonValue>, StreamFailure> {
-    while let Some(sse) = self.next_sse().await? {
-      match sse.event.as_deref().and_then(parse_tag) {
-        Some(EventType::Error) => return Err(self.sse_failure(sse.data)),
-        None => continue,
-        Some(
-          EventType::MessageStart
-          | EventType::MessageDelta
-          | EventType::MessageStop
-          | EventType::ContentBlockStart
-          | EventType::ContentBlockDelta
-          | EventType::ContentBlockStop,
-        ) => {}
+    loop {
+      let Some(sse) = self.next_sse().await? else {
+        return Ok(None);
+      };
+      let Some(event_type) = sse.event.as_deref().and_then(parse_tag::<EventType>) else {
+        continue;
+      };
+      if matches!(event_type, EventType::Error) {
+        return Err(self.sse_failure(sse.data));
       }
       let event = parse_json_with_repair(&sse.data).map_err(|error| {
         StreamFailure::message(format!(
@@ -127,51 +121,9 @@ impl AnthropicEvents {
       })?;
       return Ok(Some(event));
     }
-    Ok(None)
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn decode_all(chunks: &[&str]) -> Vec<ServerSentEvent> {
-    let mut decoder = Decoder::new(Dialect::Anthropic);
-    let mut events = Vec::new();
-    for chunk in chunks {
-      decoder.append(chunk.as_bytes());
-      events.extend(std::iter::from_fn(|| decoder.next()));
-    }
-    events.extend(decoder.finish());
-    events
-  }
-
-  #[test]
-  fn decodes_crlf_cr_and_split_chunks() {
-    let events = decode_all(&[
-      "event: a\r\ndata: 1\r",
-      "\n\r\nevent:b\rdata:2\n",
-      "\n: c\ndata: 3",
-    ]);
-    assert_eq!(
-      events,
-      vec![
-        ServerSentEvent {
-          event: Some("a".into()),
-          data: "1".into(),
-          raw: vec!["event: a".into(), "data: 1".into()],
-        },
-        ServerSentEvent {
-          event: Some("b".into()),
-          data: "2".into(),
-          raw: vec!["event:b".into(), "data:2".into()],
-        },
-        ServerSentEvent {
-          event: None,
-          data: "3".into(),
-          raw: vec![": c".into(), "data: 3".into()],
-        },
-      ]
-    );
-  }
-}
+#[path = "sse_tests.rs"]
+mod tests;

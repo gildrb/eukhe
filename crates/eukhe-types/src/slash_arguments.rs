@@ -47,18 +47,12 @@ pub enum Lead {
 impl Lead {
   /// The fewest values before the options.
   fn least(self) -> usize {
-    match self {
-      Lead::None | Lead::Optional => 0,
-      Lead::Required => 1,
-    }
+    usize::from(matches!(self, Lead::Required))
   }
 
   /// The most values before the options.
   fn most(self) -> usize {
-    match self {
-      Lead::None => 0,
-      Lead::Optional | Lead::Required => 1,
-    }
+    usize::from(!matches!(self, Lead::None))
   }
 }
 

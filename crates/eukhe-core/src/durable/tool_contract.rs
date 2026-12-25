@@ -91,9 +91,10 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
     JsonValue::Object(node)
   };
   let json = node(schema.json(), intent.json());
-  match schema.typebox() {
-    Some(view) => ToolSchema::from_typebox(json, node(view, intent.typebox())),
-    None => ToolSchema::from(json),
+  if let Some(view) = schema.typebox() {
+    ToolSchema::from_typebox(json, node(view, intent.typebox()))
+  } else {
+    ToolSchema::from(json)
   }
 }
 

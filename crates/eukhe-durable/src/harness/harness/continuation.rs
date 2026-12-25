@@ -96,14 +96,14 @@ async fn prepare_system(
   let id = conversation.id();
   let tail = newest_entry(conversation, cx).await?;
   let view = read_context(&core.session, id, cx, None).await?;
-  let env = match core.build_env(id, cx).await {
-    Ok(env) => env,
-    Err(error) if cx.aborted() => return Err(error),
-    Err(error) => {
+  let env = core.build_env(id, cx).await.or_else(|error| {
+    if cx.aborted() {
+      Err(error)
+    } else {
       (core.report)(error);
-      None
+      Ok(None)
     }
-  };
+  })?;
   let input = PromptInput {
     conversation_id: id,
     agent: Arc::clone(agent),

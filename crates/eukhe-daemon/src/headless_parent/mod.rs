@@ -208,10 +208,11 @@ async fn serve(
         "type": "headless_parent_receipt",
         "deliveryId": delivery_id,
     });
-    match answer {
-      Ok(value) => receipt["receipt"] = value,
-      Err(error) => receipt["error"] = json!(error.to_string()),
-    }
+    let (field, value) = answer.map_or_else(
+      |error| ("error", json!(error.to_string())),
+      |value| ("receipt", value),
+    );
+    receipt[field] = value;
     if let Err(error) = held.send(receipt).await {
       tracing::warn!(%error, "the headless parent receipt was not sent");
       return;

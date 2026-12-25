@@ -22,15 +22,16 @@ pub(super) fn plan<T: PartialEq>(parent: Option<&T>, base: Option<&T>, child: Op
   let contents = [parent, base, child];
   let mut request = Writer::new();
   for (index, content) in contents.iter().enumerate() {
-    match content {
-      None => request.none(),
-      Some(content) => {
+    if let Some(content) = content {
+      {
         let first = contents[..index]
           .iter()
           .position(|earlier| *earlier == Some(*content))
           .unwrap_or(index);
         request.some().nat(first as u64)
       }
+    } else {
+      request.none()
     };
   }
   Entry::Sandbox.evaluate(&mut request, |reader| {

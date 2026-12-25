@@ -57,10 +57,7 @@ fn v(value: impl Into<serde_json::Value>) -> JsonValue {
 #[track_caller]
 fn q<T: DeserializeOwned>(value: impl Into<JsonValue>) -> T {
   let value = value.into();
-  match from_json(&value) {
-    Ok(typed) => typed,
-    Err(error) => panic!("invalid conformance literal {value}: {error}"),
-  }
+  (from_json(&value)).unwrap_or_else(|error| panic!("invalid conformance literal {value}: {error}"))
 }
 
 /// A typed ID from its number.
@@ -72,29 +69,24 @@ fn id<T: DeserializeOwned>(number: u64) -> T {
 /// The JSON a record serializes to.
 #[track_caller]
 fn j<T: Serialize + ?Sized>(value: &T) -> JsonValue {
-  match to_json(value) {
-    Ok(json) => json,
-    Err(error) => panic!("unserializable storage result: {error}"),
-  }
+  (to_json(value)).unwrap_or_else(|error| panic!("unserializable storage result: {error}"))
 }
 
 /// A numeric ID or sequence result as a number.
 #[track_caller]
 fn n<T: Serialize + ?Sized>(value: &T) -> u64 {
   let json = j(value);
-  match json.as_u64() {
-    Some(number) => number,
-    None => panic!("expected a numeric value, got {json}"),
+  if let Some(number) = json.as_u64() {
+    number
+  } else {
+    panic!("expected a numeric value, got {json}")
   }
 }
 
 /// An awaited storage call that must succeed.
 #[track_caller]
 fn ok<T>(result: Result<T, StorageError>) -> T {
-  match result {
-    Ok(value) => value,
-    Err(error) => panic!("unexpected storage failure: {error}"),
-  }
+  (result).unwrap_or_else(|error| panic!("unexpected storage failure: {error}"))
 }
 
 /// `await expect(operation).rejects.toThrow(includes)`; returns the error.
@@ -102,9 +94,8 @@ async fn rejects<T, F>(operation: F, includes: &str) -> StorageError
 where
   F: Future<Output = Result<T, StorageError>>,
 {
-  match operation.await {
-    Ok(_) => panic!("expected a rejection containing {includes:?}, but it resolved"),
-    Err(error) => {
+  if let Err(error) = operation.await {
+    {
       let message = error.to_string();
       assert!(
         message.contains(includes),
@@ -112,6 +103,8 @@ where
       );
       error
     }
+  } else {
+    panic!("expected a rejection containing {includes:?}, but it resolved")
   }
 }
 

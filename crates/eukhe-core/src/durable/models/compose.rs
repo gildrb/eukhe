@@ -87,15 +87,17 @@ fn compose_layers(builtins: Vec<Provider>, models_json: &Path) -> (Vec<Provider>
   });
   let mut configs = config.providers;
   let mut providers = Vec::with_capacity(builtins.len() + configs.len());
-  let mut compose = |id: &str, base, config| match compose_provider(id, base, config) {
-    Ok(provider) => Some(provider),
-    Err(source) => {
-      diagnostics.push(ModelsJsonError::Provider {
-        id: id.to_owned(),
-        source,
-      });
-      None
-    }
+  let mut compose = |id: &str, base, config| {
+    (compose_provider(id, base, config)).map_or_else(
+      |source| {
+        diagnostics.push(ModelsJsonError::Provider {
+          id: id.to_owned(),
+          source,
+        });
+        None
+      },
+      Some,
+    )
   };
   for base in builtins {
     let layered = configs
@@ -128,9 +130,10 @@ fn rewrite(config: &ProviderConfig, model: &Model) -> Result<Model, ModelBuildEr
 
 /// The live base catalog, empty for a provider defined only in models.json.
 fn base_catalog(base: Option<&Provider>) -> Result<Arc<[AnyModel]>, Thrown> {
-  match base {
-    Some(provider) => (provider.get_models)(),
-    None => Ok(Arc::default()),
+  if let Some(provider) = base {
+    (provider.get_models)()
+  } else {
+    Ok(Arc::default())
   }
 }
 
@@ -148,9 +151,10 @@ fn composed_models(
       .map(|model| rewrite(&config, model).map_err(|error| thrown(error.to_string())))
       .collect::<Result<Vec<_>, _>>()?;
     for model in custom.iter() {
-      match chat.iter().position(|entry| entry.id == model.id) {
-        Some(index) => chat[index] = model.clone(),
-        None => chat.push(model.clone()),
+      if let Some(index) = chat.iter().position(|entry| entry.id == model.id) {
+        chat[index] = model.clone();
+      } else {
+        chat.push(model.clone());
       }
     }
     let others = base_models
@@ -312,9 +316,10 @@ impl ApiKeyAuth for ConfiguredApiKeyAuth {
   // The trait returns a borrowed name; the fallback is a literal.
   #[allow(clippy::unnecessary_literal_bound)]
   fn name(&self) -> &str {
-    match &self.inherited {
-      Some(inherited) => inherited.name(),
-      None => "API key",
+    if let Some(inherited) = &self.inherited {
+      inherited.name()
+    } else {
+      "API key"
     }
   }
 
@@ -331,9 +336,10 @@ impl ApiKeyAuth for ConfiguredApiKeyAuth {
   ) -> BoxFuture<'_, Result<Option<AuthResult>, Thrown>> {
     Box::pin(async move {
       let stored = input.credential.clone();
-      let mut result = match &self.inherited {
-        Some(inherited) => inherited.resolve(input).await?,
-        None => stored.and_then(|credential| {
+      let mut result = if let Some(inherited) = &self.inherited {
+        inherited.resolve(input).await?
+      } else {
+        stored.and_then(|credential| {
           let key = credential.key?;
           Some(AuthResult {
             auth: ModelAuth {
@@ -343,7 +349,7 @@ impl ApiKeyAuth for ConfiguredApiKeyAuth {
             env: credential.env,
             source: Some("stored credential".to_owned()),
           })
-        }),
+        })
       };
       if result.is_none() && self.config.api_key.is_some() {
         let config = Arc::clone(&self.config);

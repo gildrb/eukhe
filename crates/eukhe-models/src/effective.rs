@@ -115,9 +115,10 @@ fn source<'a>(
   owned: &'a [Option<Model>],
   place: usize,
 ) -> Option<&'a Model> {
-  match place.checked_sub(owned.len()) {
-    Some(index) => compiled.get(index),
-    None => owned.get(place).and_then(Option::as_ref),
+  if let Some(index) = place.checked_sub(owned.len()) {
+    compiled.get(index)
+  } else {
+    owned.get(place).and_then(Option::as_ref)
   }
 }
 
@@ -144,9 +145,10 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
     let compat = compat.and_then(|model| model.compat.clone());
     let featured = featured.and_then(|model| model.featured);
     let headers = headers.and_then(|model| model.headers.clone());
-    let model = match ent.data.checked_sub(base) {
-      Some(index) => compiled.get(index).cloned(),
-      None => owned.get_mut(ent.data).and_then(Option::take),
+    let model = if let Some(index) = ent.data.checked_sub(base) {
+      compiled.get(index).cloned()
+    } else {
+      owned.get_mut(ent.data).and_then(Option::take)
     };
     // The union answers each entry of its sources once, at its place
     // (laws/catalog_union.bend).
@@ -166,30 +168,5 @@ fn assemble(bundled: Vec<Model>, compiled: &[Model]) -> Result<Vec<Model>, Error
 }
 
 #[cfg(test)]
-mod tests {
-  use std::sync::Arc;
-
-  use super::*;
-  use eukhe_types::ai::Api;
-
-  #[test]
-  fn repeated_keys_with_different_apis_keep_the_bundled_entry() {
-    let mut bundled = crate::transports::compiled_models()[0].clone();
-    bundled.provider = "shared-provider".to_owned();
-    bundled.id = Arc::from("shared-model");
-    bundled.api = Api::parse("bundled-api");
-    bundled.thinking_level_map = None;
-    bundled.compat = None;
-    bundled.featured = None;
-    bundled.headers = None;
-
-    let mut compiled = bundled.clone();
-    compiled.api = Api::parse("compiled-api");
-    compiled.featured = Some(true);
-
-    assert_eq!(
-      effective_catalog(vec![bundled.clone()], &[compiled]),
-      vec![bundled]
-    );
-  }
-}
+#[path = "effective_tests.rs"]
+mod tests;

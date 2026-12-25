@@ -53,9 +53,10 @@ struct NullOr<T>(Option<T>);
 
 impl<T: std::fmt::Display> std::fmt::Display for NullOr<T> {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-    match &self.0 {
-      Some(value) => value.fmt(f),
-      None => f.write_str("null"),
+    if let Some(value) = &self.0 {
+      value.fmt(f)
+    } else {
+      f.write_str("null")
     }
   }
 }
@@ -132,13 +133,12 @@ pub(crate) fn child_env(
   }
   let request = expect_core(Entry::ChildEnv, w.finish());
   let mut last = lock(&LAST);
-  let reply = match last.as_ref() {
-    Some((asked, answered)) if *asked == request => answered.clone(),
-    Some(_) | None => {
-      let reply = expect_core(Entry::ChildEnv, call(Entry::ChildEnv, &request));
-      *last = Some((request, reply.clone()));
-      reply
-    }
+  let reply = if let Some((_, answered)) = last.as_ref().filter(|(asked, _)| *asked == request) {
+    answered.clone()
+  } else {
+    let reply = expect_core(Entry::ChildEnv, call(Entry::ChildEnv, &request));
+    *last = Some((request, reply.clone()));
+    reply
   };
   drop(last);
   expect_core(Entry::ChildEnv, read_env(&reply, &values))
@@ -151,15 +151,12 @@ fn read_env(reply: &str, values: &[&str]) -> Result<HashMap<String, String>, Wir
   let mut env = HashMap::with_capacity(count);
   for _ in 0..count {
     let name = r.str()?;
-    let value = r
-      .str()?
-      .parse::<usize>()
-      .ok()
-      .and_then(|at| values.get(at))
-      .ok_or(WireError::Malformed {
+    let Some(value) = r.str()?.parse::<usize>().ok().and_then(|at| values.get(at)) else {
+      return Err(::core::convert::Into::into(WireError::Malformed {
         at: 0,
         expected: "the number of a value",
-      })?;
+      }));
+    };
     env.insert(name.to_owned(), (*value).to_owned());
   }
   r.end()?;
@@ -203,13 +200,12 @@ impl Inner {
   /// the ceiling.
   fn open_stderr_log(&self) -> Option<Arc<Mutex<StderrLog>>> {
     let path = self.options.stderr_log_path.as_ref()?;
-    match self.open_stderr_log_at(path) {
-      Ok(log) => Some(log),
-      Err(error) => {
+    self
+      .open_stderr_log_at(path)
+      .map_err(|error| {
         self.append_diagnostic(&format!("cannot open kernel stderr log: {error}"));
-        None
-      }
-    }
+      })
+      .ok()
   }
 
   fn open_stderr_log_at(&self, path: &std::path::Path) -> anyhow::Result<Arc<Mutex<StderrLog>>> {
@@ -227,12 +223,11 @@ impl Inner {
         self.append_diagnostic(&format!("cannot rotate kernel stderr log: {error}"));
       } else {
         let _ = std::fs::remove_file(&old);
-        match std::fs::rename(path, &old) {
-          Ok(()) => size = 0,
-          Err(error) => {
-            // A failed rotation must not cost the log: keep appending.
-            self.append_diagnostic(&format!("cannot rotate kernel stderr log: {error}"));
-          }
+        if let Err(error) = std::fs::rename(path, &old) {
+          // A failed rotation must not cost the log: keep appending.
+          self.append_diagnostic(&format!("cannot rotate kernel stderr log: {error}"));
+        } else {
+          size = 0;
         }
       }
     }
@@ -504,11 +499,9 @@ impl Inner {
           {
             active_id = None;
           }
-          let attribution = if active_id.is_some() {
-            HostAttribution::Live
-          } else {
-            HostAttribution::Settled
-          };
+          let attribution = active_id
+            .as_ref()
+            .map_or(HostAttribution::Settled, |_| HostAttribution::Live);
           IngressAction::Serve(self.prepare_event(event, attribution))
         }
         Admission::Refuse { id, refusal } => IngressAction::Refuse { id, refusal },
@@ -617,11 +610,7 @@ impl Inner {
         // Parsed actions are bounded by this one 64 KiB read (plus a
         // previously bounded partial frame); there is no read-ahead task.
         let mut chunk = vec![0u8; 64 * 1024];
-        loop {
-          let n = match reader.read(&mut chunk).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-          };
+        while let Ok(n @ 1..) = reader.read(&mut chunk).await {
           if poisoned {
             continue;
           }
@@ -662,30 +651,25 @@ impl Inner {
           pending.clear();
           decoded
         };
-        loop {
-          match reader.read(&mut buffer).await {
-            Ok(0) | Err(_) => break,
-            Ok(n) => {
-              pending.extend_from_slice(&buffer[..n]);
-              let decoded = decode(&mut pending);
-              let Some(inner) = inner.upgrade() else {
-                break;
-              };
-              inner.append_kernel_stderr_text(&decoded);
-              if let Some(log) = &log {
-                let mut log = lock(log);
-                if log.budget >= n as u64 {
-                  let _ = log.file.write_all(&buffer[..n]);
-                  let _ = log.file.flush();
-                  log.budget -= n as u64;
-                } else if log.budget > 0 {
-                  let _ = log
-                    .file
-                    .write_all(KERNEL_STDERR_LOG_BUDGET_MARKER.as_bytes());
-                  let _ = log.file.flush();
-                  log.budget = 0;
-                }
-              }
+        while let Ok(n @ 1..) = reader.read(&mut buffer).await {
+          pending.extend_from_slice(&buffer[..n]);
+          let decoded = decode(&mut pending);
+          let Some(inner) = inner.upgrade() else {
+            break;
+          };
+          inner.append_kernel_stderr_text(&decoded);
+          if let Some(log) = &log {
+            let mut log = lock(log);
+            if log.budget >= n as u64 {
+              let _ = log.file.write_all(&buffer[..n]);
+              let _ = log.file.flush();
+              log.budget -= n as u64;
+            } else if log.budget > 0 {
+              let _ = log
+                .file
+                .write_all(KERNEL_STDERR_LOG_BUDGET_MARKER.as_bytes());
+              let _ = log.file.flush();
+              log.budget = 0;
             }
           }
         }
@@ -703,16 +687,16 @@ impl Inner {
 
     let inner = Arc::downgrade(self);
     tokio::spawn(async move {
-      let exit = match child.wait().await {
-        Ok(status) => ExitInfo {
-          code: status.code(),
-          signal: crate::platform::process::termination_signal(&status),
-        },
-        Err(_) => ExitInfo {
+      let exit = child.wait().await.map_or_else(
+        |_| ExitInfo {
           code: None,
           signal: None,
         },
-      };
+        |status| ExitInfo {
+          code: status.code(),
+          signal: crate::platform::process::termination_signal(&status),
+        },
+      );
       let _ = exit_tx.send(Some(exit));
       let Some(inner) = inner.upgrade() else {
         return;
@@ -793,169 +777,5 @@ impl Inner {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::kernel::manager::ReplKernelManager;
-  use crate::kernel::shared::KernelManagerOptions;
-
-  fn manager() -> ReplKernelManager {
-    ReplKernelManager::new(KernelManagerOptions::default())
-  }
-
-  fn temp_root(tag: &str) -> std::path::PathBuf {
-    let dir = std::env::temp_dir().join(format!("pa-stderr-perms-{}-{tag}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&dir);
-    dir
-  }
-
-  /// The registry the rule gets is the provider and auth code's
-  /// (`credential_env_vars`, data the laws leave free): which names are
-  /// credentials and which are provider credentials, in any case, through
-  /// the real call. A credential leaves a child with no kept name; a
-  /// provider credential leaves even when kept; a large value and a name
-  /// of the base that comes twice cross whole.
-  #[test]
-  fn the_real_registry_names_the_credentials_of_a_child() {
-    let names = [
-      "OPENAI_API_KEY",
-      "openai_api_key",
-      "Aws_Session_Token",
-      "GOOGLE_API_KEY",
-      "GOOGLE_APPLICATION_CREDENTIALS",
-      "GITHUB_TOKEN",
-      "TOKENIZERS_PARALLELISM",
-      "MY_APIKEY",
-      "client_secret",
-      "PGPASSWORD",
-      "DB_PASSWD",
-      "GPG_PASSPHRASE",
-      "TLS_PRIVATE_KEY",
-      "S3_ACCESS_KEY",
-      "PATH",
-      "HOME",
-      "SSH_AUTH_SOCK",
-      "XAUTHORITY",
-      "SSH_ASKPASS",
-      "KEYTIMEOUT",
-      "AWS_PROFILE",
-      "AWS_REGION",
-      "COLORTERM",
-    ];
-    let big = "é".repeat(100_000);
-    let base: Vec<(String, String)> = names
-      .iter()
-      .map(|name| ((*name).to_owned(), big.clone()))
-      .chain([("HOME".to_owned(), "/home/user".to_owned())])
-      .collect();
-    let none = child_env(base.clone(), &HashMap::new(), &KeptCredentials::default());
-    let all = child_env(
-      base,
-      &HashMap::new(),
-      &KeptCredentials::new(names.iter().map(|name| (*name).to_owned())),
-    );
-    // (name, credential, provider credential)
-    let found: Vec<(&str, bool, bool)> = names
-      .into_iter()
-      .map(|name| (name, !none.contains_key(name), !all.contains_key(name)))
-      .collect();
-    assert_eq!(
-      found,
-      vec![
-        ("OPENAI_API_KEY", true, true),
-        ("openai_api_key", true, true),
-        ("Aws_Session_Token", true, true),
-        ("GOOGLE_API_KEY", true, true),
-        ("GOOGLE_APPLICATION_CREDENTIALS", true, true),
-        ("GITHUB_TOKEN", true, false),
-        ("TOKENIZERS_PARALLELISM", true, false),
-        ("MY_APIKEY", true, false),
-        ("client_secret", true, false),
-        ("PGPASSWORD", true, false),
-        ("DB_PASSWD", true, false),
-        ("GPG_PASSPHRASE", true, false),
-        ("TLS_PRIVATE_KEY", true, false),
-        ("S3_ACCESS_KEY", true, false),
-        ("PATH", false, false),
-        ("HOME", false, false),
-        ("SSH_AUTH_SOCK", false, false),
-        ("XAUTHORITY", false, false),
-        ("SSH_ASKPASS", false, false),
-        ("KEYTIMEOUT", false, false),
-        ("AWS_PROFILE", false, false),
-        ("AWS_REGION", false, false),
-        ("COLORTERM", false, false),
-      ]
-    );
-    assert_eq!(none.get("PATH"), Some(&big));
-    assert_eq!(none.get("HOME").map(String::as_str), Some("/home/user"));
-  }
-
-  /// Every name of the registry is a provider credential in any case.
-  #[test]
-  fn every_registry_name_leaves_a_child_in_any_case() {
-    let names: Vec<String> = credential_env_vars().map(str::to_ascii_lowercase).collect();
-    let base = names.iter().map(|name| (name.clone(), "x".to_owned()));
-    let env = child_env(base, &HashMap::new(), &KeptCredentials::new(names.clone()));
-    assert_eq!(env, HashMap::new());
-  }
-
-  #[test]
-  fn kernel_stderr_log_is_owner_only() {
-    let root = temp_root("create");
-    let path = root.join("artifacts").join("kernel-stderr.log");
-    let log = manager()
-      .inner
-      .open_stderr_log_at(&path)
-      .expect("stderr log opens");
-    drop(log);
-    assert_eq!(
-      crate::platform::perms::file_mode(&path),
-      Some(eukhe_types::platform::access::PRIVATE_FILE_MODE)
-    );
-    assert_eq!(
-      crate::platform::perms::file_mode(path.parent().expect("parent")),
-      Some(eukhe_types::platform::access::PRIVATE_DIR_MODE)
-    );
-    let _ = std::fs::remove_dir_all(&root);
-  }
-
-  #[test]
-  fn kernel_stderr_log_rotation_tightens_a_world_readable_log() {
-    use std::io::Write;
-
-    let root = temp_root("rotate");
-    let path = root.join("kernel-stderr.log");
-    std::fs::create_dir_all(&root).expect("dir");
-    let mut loose = std::fs::OpenOptions::new()
-      .create(true)
-      .write(true)
-      .truncate(true)
-      .open(&path)
-      .expect("loose log");
-    {
-      use std::os::unix::fs::PermissionsExt;
-      let _ = loose.set_permissions(std::fs::Permissions::from_mode(0o644));
-    }
-    loose
-      .write_all(&vec![0u8; (MAX_KERNEL_STDERR_LOG_BYTES + 1) as usize])
-      .expect("fill");
-    drop(loose);
-    let log = manager()
-      .inner
-      .open_stderr_log_at(&path)
-      .expect("stderr log opens");
-    drop(log);
-    let old = path.with_extension("log.old");
-    assert_eq!(
-      crate::platform::perms::file_mode(&old),
-      Some(eukhe_types::platform::access::PRIVATE_FILE_MODE),
-      "the rotated file holds the historical exception payloads"
-    );
-    assert_eq!(
-      crate::platform::perms::file_mode(&path),
-      Some(eukhe_types::platform::access::PRIVATE_FILE_MODE),
-      "the fresh log is tightened despite a loose predecessor"
-    );
-    let _ = std::fs::remove_dir_all(&root);
-  }
-}
+#[path = "startup_tests.rs"]
+mod tests;

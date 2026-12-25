@@ -25,6 +25,22 @@ use crate::utils::json_parse::js_json_parse;
 /// `LoginCredentialsFetcher.REFRESH_THRESHOLD`.
 const REFRESH_THRESHOLD_MS: f64 = 5.0 * 60.0 * 1000.0;
 
+/// Messages for access-denied error types returned by refresh.
+const REFRESH_ERROR_MESSAGES: [(&str, &str); 3] = [
+  (
+    "TOKEN_EXPIRED",
+    "Your session has expired. Please reauthenticate.",
+  ),
+  (
+    "USER_CREDENTIALS_CHANGED",
+    "Unable to refresh credentials because of a change in your password. Please reauthenticate with your new password.",
+  ),
+  (
+    "INSUFFICIENT_PERMISSIONS",
+    "Unable to refresh credentials due to insufficient permissions. You may be missing permission for the 'CreateOAuth2Token' action.",
+  ),
+];
+
 /// The login session's token cache file.
 fn token_file_path(resolution: &Resolution<'_>, login_session: &str) -> String {
   let env = resolution.env;
@@ -76,17 +92,17 @@ fn load_token(path: &str) -> ProviderResult<JsonObject> {
       .thrown(),
     ));
   }
-  match token {
-    JsonValue::Object(token) => Ok(token),
+  let JsonValue::Object(token) = token else {
     // Every validated token is an object (its keys were js_truthy).
-    other => Err(failure(
+    return Err(failure(
       &ErrorObject::named(
         "TypeError",
-        format!("Unexpected token {}", js_to_string(&other)),
+        format!("Unexpected token {}", js_to_string(&token)),
       )
       .thrown(),
-    )),
-  }
+    ));
+  };
+  Ok(token)
 }
 
 /// `new Date(token.accessToken.expiresAt).getTime()`.
@@ -104,7 +120,7 @@ fn to_credentials(token: &JsonObject) -> AwsCredentials {
       .get("accessToken")
       .and_then(|access_token| access_token.get(key))
   };
-  let string = |key: &str| field(key).map_or_else(|| "undefined".to_owned(), js_to_string);
+  let string = |key: &str| crate::api::undefined_or(field(key), js_to_string);
   AwsCredentials {
     access_key_id: string("accessKeyId"),
     secret_access_key: string("secretAccessKey"),
@@ -155,7 +171,9 @@ fn sec1_key_parts(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), DpopError> {
     let bits = inner.read(0x03).ok_or_else(invalid)?;
     public_key = bits.get(1..).map(<[u8]>::to_vec);
   }
-  let public_key = public_key.ok_or(DpopError::NoPublicKey)?;
+  let Some(public_key) = public_key else {
+    return Err(::core::convert::Into::into(DpopError::NoPublicKey));
+  };
   Ok((private_key, public_key))
 }
 
@@ -256,9 +274,10 @@ fn generate_dpop(token_path: &str, method: &str, endpoint: &str) -> ProviderResu
 /// `${protocol}//${hostname}${port ? ":" + port : ""}${path}` of a request.
 fn dpop_endpoint(url: &Url) -> String {
   let host = url.host_str().unwrap_or_default();
-  match url.port() {
-    Some(port) => format!("{}://{host}:{port}{}", url.scheme(), url.path()),
-    None => format!("{}://{host}{}", url.scheme(), url.path()),
+  if let Some(port) = url.port() {
+    format!("{}://{host}:{port}{}", url.scheme(), url.path())
+  } else {
+    format!("{}://{host}{}", url.scheme(), url.path())
   }
 }
 
@@ -397,19 +416,26 @@ async fn refresh(
     .downcast_ref::<ErrorObject>()
     .filter(|object| object.name == "AccessDeniedException")
   {
-    let error_type = match &object.error {
-      Some(SdkValue::Json(JsonValue::String(error_type))) => Some(error_type.as_str()),
-      _ => None,
+    let error_type = if let Some(SdkValue::Json(JsonValue::String(error_type))) = &object.error {
+      Some(error_type.as_str())
+    } else {
+      None
     };
-    let message = match error_type {
-            Some("TOKEN_EXPIRED") => "Your session has expired. Please reauthenticate.".to_owned(),
-            Some("USER_CREDENTIALS_CHANGED") => "Unable to refresh credentials because of a change in your password. Please reauthenticate with your new password.".to_owned(),
-            Some("INSUFFICIENT_PERMISSIONS") => "Unable to refresh credentials due to insufficient permissions. You may be missing permission for the 'CreateOAuth2Token' action.".to_owned(),
-            _ => format!(
-                "Failed to refresh token: {}. Please re-authenticate using `aws login`",
-                js_error_string(&error)
-            ),
-        };
+    let message = error_type
+      .and_then(|error_type| {
+        REFRESH_ERROR_MESSAGES
+          .into_iter()
+          .find_map(|(key, message)| (key == error_type).then_some(message))
+      })
+      .map_or_else(
+        || {
+          format!(
+            "Failed to refresh token: {}. Please re-authenticate using `aws login`",
+            js_error_string(&error)
+          )
+        },
+        str::to_owned,
+      );
     return Err(ProviderFailure::credentials_final(message));
   }
   if access_token_expiry(&fresh) > now_ms() {

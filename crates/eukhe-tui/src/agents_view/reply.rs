@@ -362,9 +362,10 @@ impl AgentsViewMode {
       self.running = false;
       return;
     }
-    match Composer::submitted(&mut reply.editor, key) {
-      Some(value) => self.submit_reply(reply, value, None),
-      None => self.composer = Composer::Reply(reply),
+    if let Some(value) = Composer::submitted(&mut reply.editor, key) {
+      self.submit_reply(reply, value, None);
+    } else {
+      self.composer = Composer::Reply(reply);
     }
   }
 
@@ -480,12 +481,12 @@ impl AgentsViewMode {
     let Some(reply) = self.reply_for(key) else {
       return;
     };
-    match result {
-      Ok(text) => reply.headline = Headline::Loaded(text),
-      Err(error) => {
-        reply.headline = Headline::Loaded(None);
-        self.set_status(&format!("Failed to load latest response: {error}"));
-      }
+    let error = result
+      .map(|text| reply.headline = Headline::Loaded(text))
+      .err();
+    if let Some(error) = error {
+      reply.headline = Headline::Loaded(None);
+      self.set_status(&format!("Failed to load latest response: {error}"));
     }
   }
 

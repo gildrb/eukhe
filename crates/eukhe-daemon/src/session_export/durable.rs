@@ -40,15 +40,16 @@ pub(crate) enum ExportThemes {
 impl ExportThemes {
   /// The `themePaths` of a command payload.
   pub(crate) fn from_payload(payload: &Value) -> Self {
-    match payload.get("themePaths").and_then(Value::as_array) {
-      Some(paths) => ExportThemes::Client(
+    if let Some(paths) = payload.get("themePaths").and_then(Value::as_array) {
+      ExportThemes::Client(
         paths
           .iter()
           .filter_map(Value::as_str)
           .map(PathBuf::from)
           .collect(),
-      ),
-      None => ExportThemes::Session,
+      )
+    } else {
+      ExportThemes::Session
     }
   }
 }

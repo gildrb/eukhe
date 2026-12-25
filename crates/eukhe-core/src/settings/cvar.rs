@@ -1,5 +1,4 @@
 use std::collections::HashMap;
-use std::fmt;
 use std::sync::{LazyLock, OnceLock};
 
 use eukhe_bend::rules::cvar::expand;
@@ -39,28 +38,225 @@ pub enum CvarType {
   Json,
 }
 
+const BOOL_TRUE: &[&str] = &["true", "on", "yes", "1"];
+const BOOL_FALSE: &[&str] = &["false", "off", "no", "0"];
+
+fn admits_bool(value: &Value, _options: &[&'static str]) -> bool {
+  value.is_boolean()
+}
+
+fn parse_bool(text: &str, _options: &[&'static str]) -> Option<Value> {
+  BOOL_TRUE
+    .contains(&text)
+    .then_some(Value::Bool(true))
+    .or_else(|| BOOL_FALSE.contains(&text).then_some(Value::Bool(false)))
+}
+
+fn admits_nat(value: &Value, _options: &[&'static str]) -> bool {
+  value.is_u64()
+}
+
+fn parse_nat(text: &str, _options: &[&'static str]) -> Option<Value> {
+  text.parse::<u64>().ok().map(Value::from)
+}
+
+fn admits_nat_or_off(value: &Value, _options: &[&'static str]) -> bool {
+  admits_nat(value, &[]) || OFF_WORDS.iter().any(|word| value.as_str() == Some(word))
+}
+
+fn parse_nat_or_off(text: &str, _options: &[&'static str]) -> Option<Value> {
+  parse_nat(text, &[]).or_else(|| {
+    OFF_WORDS
+      .contains(&text)
+      .then(|| Value::String(text.to_string()))
+  })
+}
+
+fn admits_text(value: &Value, _options: &[&'static str]) -> bool {
+  value.is_string()
+}
+
+#[allow(clippy::unnecessary_wraps)] // TypeRow's parse entries share one fallible signature.
+fn parse_text(text: &str, _options: &[&'static str]) -> Option<Value> {
+  Some(Value::String(text.to_string()))
+}
+
+fn admits_choice(value: &Value, options: &[&'static str]) -> bool {
+  value.as_str().is_some_and(|text| options.contains(&text))
+}
+
+fn parse_choice(text: &str, options: &[&'static str]) -> Option<Value> {
+  options
+    .contains(&text)
+    .then(|| Value::String(text.to_string()))
+}
+
+fn admits_list(value: &Value, _options: &[&'static str]) -> bool {
+  value
+    .as_array()
+    .is_some_and(|items| items.iter().all(Value::is_string))
+}
+
+fn parse_list_value(text: &str) -> Option<Value> {
+  let comma_separated = || {
+    Value::Array(
+      text
+        .split(',')
+        .map(str::trim)
+        .filter(|item| !item.is_empty())
+        .map(|item| Value::String(item.to_string()))
+        .collect(),
+    )
+  };
+  if text.trim_start().starts_with('[') {
+    serde_json::from_str::<Value>(text).ok()
+  } else {
+    Some(comma_separated())
+  }
+}
+
+fn parse_list(text: &str, _options: &[&'static str]) -> Option<Value> {
+  parse_list_value(text).filter(|value| admits_list(value, &[]))
+}
+
+fn admits_choice_list(value: &Value, options: &[&'static str]) -> bool {
+  value
+    .as_array()
+    .is_some_and(|items| items.iter().all(|item| admits_choice(item, options)))
+}
+
+fn parse_choice_list(text: &str, options: &[&'static str]) -> Option<Value> {
+  parse_list_value(text).filter(|value| admits_choice_list(value, options))
+}
+
+fn admits_json(_value: &Value, _options: &[&'static str]) -> bool {
+  true
+}
+
+fn parse_json(text: &str, _options: &[&'static str]) -> Option<Value> {
+  serde_json::from_str(text).ok()
+}
+
+fn name_bool(_options: &[&'static str]) -> String {
+  "a bool".to_string()
+}
+
+fn name_nat(_options: &[&'static str]) -> String {
+  "a whole number".to_string()
+}
+
+fn name_nat_or_off(_options: &[&'static str]) -> String {
+  "a whole number, off or none".to_string()
+}
+
+fn name_text(_options: &[&'static str]) -> String {
+  "a text".to_string()
+}
+
+fn name_choice(options: &[&'static str]) -> String {
+  format!("one of {}", options.join(", "))
+}
+
+fn name_list(_options: &[&'static str]) -> String {
+  "a list".to_string()
+}
+
+fn name_choice_list(options: &[&'static str]) -> String {
+  format!("a list of {}", options.join(", "))
+}
+
+fn name_json(_options: &[&'static str]) -> String {
+  "JSON".to_string()
+}
+
+struct TypeRow {
+  admits: fn(&Value, &[&'static str]) -> bool,
+  parse: fn(&str, &[&'static str]) -> Option<Value>,
+  name: fn(&[&'static str]) -> String,
+  cl_ty: cl::Ty,
+}
+
+const TYPE_ROWS: [TypeRow; 8] = [
+  TypeRow {
+    admits: admits_bool,
+    parse: parse_bool,
+    name: name_bool,
+    cl_ty: cl::Ty::Bool,
+  },
+  TypeRow {
+    admits: admits_nat,
+    parse: parse_nat,
+    name: name_nat,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_nat_or_off,
+    parse: parse_nat_or_off,
+    name: name_nat_or_off,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_text,
+    parse: parse_text,
+    name: name_text,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_choice,
+    parse: parse_choice,
+    name: name_choice,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_list,
+    parse: parse_list,
+    name: name_list,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_choice_list,
+    parse: parse_choice_list,
+    name: name_choice_list,
+    cl_ty: cl::Ty::Nat,
+  },
+  TypeRow {
+    admits: admits_json,
+    parse: parse_json,
+    name: name_json,
+    cl_ty: cl::Ty::Nat,
+  },
+];
+
 impl CvarType {
+  fn index(self) -> usize {
+    match self {
+      CvarType::Bool => 0,
+      CvarType::Nat => 1,
+      CvarType::NatOrOff => 2,
+      CvarType::Text => 3,
+      CvarType::Choice(_) => 4,
+      CvarType::List => 5,
+      CvarType::ChoiceList(_) => 6,
+      CvarType::Json => 7,
+    }
+  }
+
+  fn row(self) -> &'static TypeRow {
+    &TYPE_ROWS[self.index()]
+  }
+
+  fn options(self) -> &'static [&'static str] {
+    if let CvarType::Choice(options) | CvarType::ChoiceList(options) = self {
+      options
+    } else {
+      &[]
+    }
+  }
+
   /// `value` has this type.
   #[must_use]
   pub fn admits(self, value: &Value) -> bool {
-    match self {
-      CvarType::Bool => value.is_boolean(),
-      CvarType::Nat => value.is_u64(),
-      CvarType::NatOrOff => {
-        CvarType::Nat.admits(value) || CvarType::Choice(OFF_WORDS).admits(value)
-      }
-      CvarType::Text => value.is_string(),
-      CvarType::Choice(options) => value.as_str().is_some_and(|text| options.contains(&text)),
-      CvarType::List => value
-        .as_array()
-        .is_some_and(|items| items.iter().all(Value::is_string)),
-      CvarType::ChoiceList(options) => value.as_array().is_some_and(|items| {
-        items
-          .iter()
-          .all(|item| CvarType::Choice(options).admits(item))
-      }),
-      CvarType::Json => true,
-    }
+    (self.row().admits)(value, self.options())
   }
 
   /// The value a command writes as `text` (`set <id> <text>`).
@@ -70,63 +266,23 @@ impl CvarType {
   /// (each one of the options for a list of choices). Json: JSON.
   #[must_use]
   pub fn parse(self, text: &str) -> Option<Value> {
-    match self {
-      CvarType::Bool => match text {
-        "true" | "on" | "yes" | "1" => Some(Value::Bool(true)),
-        "false" | "off" | "no" | "0" => Some(Value::Bool(false)),
-        _ => None,
-      },
-      CvarType::Nat => text.parse::<u64>().ok().map(Value::from),
-      CvarType::NatOrOff => CvarType::Nat
-        .parse(text)
-        .or_else(|| CvarType::Choice(OFF_WORDS).parse(text)),
-      CvarType::Text => Some(Value::String(text.to_string())),
-      CvarType::Choice(options) => options
-        .contains(&text)
-        .then(|| Value::String(text.to_string())),
-      CvarType::List | CvarType::ChoiceList(_) => {
-        let value = if text.trim_start().starts_with('[') {
-          serde_json::from_str::<Value>(text).ok()?
-        } else {
-          Value::Array(
-            text
-              .split(',')
-              .map(str::trim)
-              .filter(|item| !item.is_empty())
-              .map(|item| Value::String(item.to_string()))
-              .collect(),
-          )
-        };
-        self.admits(&value).then_some(value)
-      }
-      CvarType::Json => serde_json::from_str(text).ok(),
-    }
+    (self.row().parse)(text, self.options())
   }
 
   /// The name of the type in messages.
   #[must_use]
   pub fn name(self) -> String {
-    match self {
-      CvarType::Bool => "a bool".to_string(),
-      CvarType::Nat => "a whole number".to_string(),
-      CvarType::NatOrOff => "a whole number, off or none".to_string(),
-      CvarType::Text => "a text".to_string(),
-      CvarType::Choice(options) => format!("one of {}", options.join(", ")),
-      CvarType::List => "a list".to_string(),
-      CvarType::ChoiceList(options) => format!("a list of {}", options.join(", ")),
-      CvarType::Json => "JSON".to_string(),
-    }
+    (self.row().name)(self.options())
   }
 }
 
 /// `value` as a command writes it: [`CvarType::parse`] reads it back.
 #[must_use]
 pub fn value_text(value: &Value) -> String {
-  match value {
-    Value::String(text) => text.clone(),
-    Value::Bool(_) | Value::Number(_) | Value::Null | Value::Array(_) | Value::Object(_) => {
-      value.to_string()
-    }
+  if let Value::String(text) = value {
+    text.clone()
+  } else {
+    value.to_string()
   }
 }
 
@@ -196,9 +352,10 @@ pub enum Flag {
 
 impl Flag {
   fn model(self) -> cl::Flag {
-    match self {
-      Flag::Persist => cl::Flag::Persist,
-      Flag::Replicate => cl::Flag::Replicate,
+    if self == Flag::Persist {
+      cl::Flag::Persist
+    } else {
+      cl::Flag::Replicate
     }
   }
 }
@@ -218,16 +375,7 @@ impl Decl {
   fn model(&self, number: u64, default: u64) -> cl::Decl {
     cl::Decl {
       id: number,
-      ty: match self.ty {
-        CvarType::Bool => cl::Ty::Bool,
-        CvarType::Nat
-        | CvarType::NatOrOff
-        | CvarType::Text
-        | CvarType::Choice(_)
-        | CvarType::List
-        | CvarType::ChoiceList(_)
-        | CvarType::Json => cl::Ty::Nat,
-      },
+      ty: self.ty.row().cl_ty,
       local: self.scope == CvarScope::Local,
       persist: self.persist,
       replicate: self.replicate,
@@ -256,33 +404,22 @@ impl Decl {
 /// When `n` is past the list: the core answered a number Rust never sent
 /// (an inconsistent build).
 fn place(n: u64, len: usize) -> usize {
-  match usize::try_from(n) {
-    Ok(at) if at < len => at,
-    _ => panic!("the cvar core answered the number {n}, past the {len} it was sent"),
-  }
+  usize::try_from(n)
+    .ok()
+    .filter(|at| *at < len)
+    .unwrap_or_else(|| panic!("the cvar core answered the number {n}, past the {len} it was sent"))
 }
 
 /// Why a declaration table is not a registry.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum RegistryError {
   /// A second declaration of `id`.
+  #[error("cvar `{id}` is declared twice")]
   Duplicate { id: &'static str },
   /// The default of `id` does not have its type.
+  #[error("the default of cvar `{id}` does not have its type")]
   BadDefault { id: &'static str },
 }
-
-impl fmt::Display for RegistryError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      RegistryError::Duplicate { id } => write!(f, "cvar `{id}` is declared twice"),
-      RegistryError::BadDefault { id } => {
-        write!(f, "the default of cvar `{id}` does not have its type")
-      }
-    }
-  }
-}
-
-impl std::error::Error for RegistryError {}
 
 /// The checked declarations: each id once, each default of its type.
 #[derive(Debug, PartialEq)]
@@ -341,9 +478,8 @@ impl Registry {
   }
 }
 
-static REGISTRY: LazyLock<Registry> = LazyLock::new(|| match Registry::new(table::DECLS) {
-  Ok(registry) => registry,
-  Err(error) => panic!("the cvar table is broken: {error}"),
+static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
+  Registry::new(table::DECLS).unwrap_or_else(|error| panic!("the cvar table is broken: {error}"))
 });
 
 /// The registry of [`table::DECLS`]. The composition root builds it at
@@ -392,9 +528,10 @@ pub enum LayerKind {
 
 impl LayerKind {
   fn model(self) -> cl::Layer {
-    match self {
-      LayerKind::Config => cl::Layer::Config,
-      LayerKind::Agent => cl::Layer::Agent,
+    if self == LayerKind::Config {
+      cl::Layer::Config
+    } else {
+      cl::Layer::Agent
     }
   }
 }
@@ -444,9 +581,10 @@ impl<'a> Refs<'a> {
       cl::Val::Nat(n) => {
         let decls = self.registry.decls;
         let at = place(n, decls.len() + self.values.len());
-        match at.checked_sub(decls.len()) {
-          Some(given) => self.values[given].clone(),
-          None => decls[at].init.value(),
+        if let Some(given) = at.checked_sub(decls.len()) {
+          self.values[given].clone()
+        } else {
+          decls[at].init.value()
         }
       }
     }
@@ -509,15 +647,19 @@ pub enum Target {
 }
 
 /// Why a command did not apply.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CvarError {
   /// A line of a cfg that does not parse.
+  #[error("{0}")]
   Parse(ParseError),
   /// An alias that runs itself, or a run of an alias that does not exist.
+  #[error("{0}")]
   Expand(ExpandError),
   /// No cvar `id` is declared.
+  #[error("no cvar `{id}`")]
   Undeclared { id: String },
   /// `value` does not have the type of cvar `id`.
+  #[error("`{value}` is not a value of `{id}` ({expected})")]
   BadValue {
     id: String,
     value: String,
@@ -525,63 +667,31 @@ pub enum CvarError {
   },
   /// Cvar `id` is Global: an agent cannot set it; only the global config
   /// can (`/set --global`).
+  #[error("`{id}` is a Global cvar: a session cannot set it (use `/set --global`)")]
   Global { id: String },
   /// `toggle` of cvar `id`, which is not a Bool.
+  #[error("`{id}` is not a bool: it cannot toggle")]
   NotBool { id: String },
   /// `action <id>` outside a key bind: only a client runs actions.
+  #[error("`action {id}` runs only from a key bind")]
   Action { id: String },
   /// Cvar `id` is kept as a document: only `settings.json` holds it.
+  #[error("`{id}` is kept in settings.json only: a cfg file or `/set` cannot set it")]
   Document { id: String },
 }
 
-impl fmt::Display for CvarError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      CvarError::Parse(error) => write!(f, "{error}"),
-      CvarError::Expand(error) => write!(f, "{error}"),
-      CvarError::Undeclared { id } => write!(f, "no cvar `{id}`"),
-      CvarError::BadValue {
-        id,
-        value,
-        expected,
-      } => write!(f, "`{value}` is not a value of `{id}` ({expected})"),
-      CvarError::Global { id } => write!(
-        f,
-        "`{id}` is a Global cvar: a session cannot set it (use `/set --global`)"
-      ),
-      CvarError::NotBool { id } => write!(f, "`{id}` is not a bool: it cannot toggle"),
-      CvarError::Action { id } => write!(f, "`action {id}` runs only from a key bind"),
-      CvarError::Document { id } => write!(
-        f,
-        "`{id}` is kept in settings.json only: a cfg file or `/set` cannot set it"
-      ),
-    }
-  }
-}
-
-impl std::error::Error for CvarError {}
-
 /// Why a write of a cfg file did not happen.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum CvarWriteError {
   /// The set is not valid (an undeclared cvar, a bad value, a Global
   /// cvar in an agent's cfg).
+  #[error("{0}")]
   Cvar(CvarError),
   /// The cfg file could not be read or written, or its name is not a
   /// plain file name.
+  #[error("{0}")]
   Io(String),
 }
-
-impl fmt::Display for CvarWriteError {
-  fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self {
-      CvarWriteError::Cvar(error) => write!(f, "{error}"),
-      CvarWriteError::Io(message) => write!(f, "{message}"),
-    }
-  }
-}
-
-impl std::error::Error for CvarWriteError {}
 
 /// The values of one agent: the config layer and its family, root first
 /// (the agent itself last).
@@ -733,9 +843,10 @@ impl Cvars {
   ///
   /// When `decl` is not declared in this registry.
   fn resolved_of(&self, decl: &Decl) -> &(Value, bool) {
-    match self.registry.index.get(decl.id) {
-      Some(&at) => &self.resolved()[at],
-      None => panic!("cvar `{}` is not in this registry", decl.id),
+    if let Some(&at) = self.registry.index.get(decl.id) {
+      &self.resolved()[at]
+    } else {
+      panic!("cvar `{}` is not in this registry", decl.id)
     }
   }
 
@@ -777,10 +888,11 @@ impl Cvars {
   /// When `decl` is not a Bool cvar (a getter reading the wrong type).
   #[must_use]
   pub fn bool(&self, decl: &Decl) -> bool {
-    match &self.resolved_of(decl).0 {
-      Value::Bool(value) => *value,
-      other => panic!("cvar `{}` is not a bool: {other}", decl.id),
-    }
+    let resolved = self.resolved_of(decl);
+    let Value::Bool(value) = &resolved.0 else {
+      panic!("cvar `{}` is not a bool: {}", decl.id, resolved.0);
+    };
+    *value
   }
 
   /// The value of a Nat cvar.
@@ -790,9 +902,10 @@ impl Cvars {
   /// When `decl` is not a Nat cvar.
   #[must_use]
   pub fn nat(&self, decl: &Decl) -> u64 {
-    match self.as_u64(decl) {
-      Some(value) => value,
-      None => panic!("cvar `{}` is not a whole number", decl.id),
+    if let Some(value) = self.as_u64(decl) {
+      value
+    } else {
+      panic!("cvar `{}` is not a whole number", decl.id)
     }
   }
 
@@ -811,10 +924,11 @@ impl Cvars {
   }
 
   pub(super) fn text_ref(&self, decl: &Decl) -> &str {
-    match &self.resolved_of(decl).0 {
-      Value::String(value) => value,
-      other => panic!("cvar `{}` is not a text: {other}", decl.id),
-    }
+    let resolved = self.resolved_of(decl);
+    let Value::String(value) = &resolved.0 else {
+      panic!("cvar `{}` is not a text: {}", decl.id, resolved.0);
+    };
+    value
   }
 
   /// The value of a Text cvar, `None` when empty (an optional setting
@@ -832,14 +946,15 @@ impl Cvars {
   /// When `decl` is not a List cvar.
   #[must_use]
   pub fn list(&self, decl: &Decl) -> Vec<String> {
-    match &self.resolved_of(decl).0 {
-      Value::Array(items) => items
-        .iter()
-        .filter_map(Value::as_str)
-        .map(str::to_string)
-        .collect(),
-      other => panic!("cvar `{}` is not a list: {other}", decl.id),
-    }
+    let resolved = self.resolved_of(decl);
+    let Value::Array(items) = &resolved.0 else {
+      panic!("cvar `{}` is not a list: {}", decl.id, resolved.0);
+    };
+    items
+      .iter()
+      .filter_map(Value::as_str)
+      .map(str::to_string)
+      .collect()
   }
 
   /// The values of the cvars clients see, in table order.
@@ -912,9 +1027,10 @@ impl Cvars {
     aliases: &mut Aliases,
     binds: &mut Binds,
   ) -> Vec<CvarError> {
-    let kind = match target {
-      Target::Config => LayerKind::Config,
-      Target::Profile | Target::Sets => LayerKind::Agent,
+    let kind = if target == Target::Config {
+      LayerKind::Config
+    } else {
+      LayerKind::Agent
     };
     let mut errors = Vec::new();
     for command in commands {
@@ -937,10 +1053,8 @@ impl Cvars {
           })
           .map_err(CvarError::Expand),
       };
-      match outcome {
-        Ok(sets) => self.layer_mut(target).0.extend(sets),
-        Err(error) => errors.push(error),
-      }
+      let layer = self.layer_mut(target);
+      outcome.map_or_else(|error| errors.push(error), |sets| layer.0.extend(sets));
     }
     errors
   }

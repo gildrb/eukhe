@@ -64,9 +64,11 @@ impl Inner {
         return Ok(waiting.boxed());
       }
       let record = inner.storage.task(id, &cx).await?;
-      let settled = record
-        .and_then(SettledTask::from_record)
-        .ok_or_else(|| SessionError::error(format!("Task {id} does not exist")))?;
+      let Some(settled) = record.and_then(SettledTask::from_record) else {
+        return Err(::core::convert::Into::into(SessionError::error(format!(
+          "Task {id} does not exist"
+        ))));
+      };
       Ok(futures::future::ready(Ok(settled)).boxed())
     });
     async move { found.await?.await }.boxed()

@@ -51,16 +51,17 @@ impl Inner {
   /// diagnostic) when no shared mount holds it: the snapshot of a wrapped
   /// kernel lives only where both sides see it.
   fn kernel_path(&self, host: &std::path::Path) -> Option<String> {
-    match &self.options.transport {
-      KernelTransport::Local => Some(host.to_string_lossy().into_owned()),
-      KernelTransport::Wrapped(wrapper) => match wrapper.path_map.to_sandbox(host) {
-        Ok(sandbox) => Some(sandbox.to_string_lossy().into_owned()),
-        Err(error) => {
+    if let KernelTransport::Wrapped(wrapper) = &self.options.transport {
+      return wrapper
+        .path_map
+        .to_sandbox(host)
+        .map_err(|error| {
           self.append_diagnostic(&format!("namespace snapshot skipped: {error}"));
-          None
-        }
-      },
+        })
+        .ok()
+        .map(|sandbox| sandbox.to_string_lossy().into_owned());
     }
+    Some(host.to_string_lossy().into_owned())
   }
 
   /// Serialize the user namespace to disk (best-effort, per-variable).
@@ -462,10 +463,11 @@ async fn stats_after_commit(
   let _guard = ProbeClaimGuard(claim);
   let probe =
     tokio::task::spawn_blocking(move || (manifest_stat_of(&payload), manifest_stat_of(&manifest)));
-  match tokio::time::timeout(STAT_TIMEOUT, probe).await {
-    Ok(Ok((payload, manifest))) => payload.zip(manifest),
-    Ok(Err(_)) | Err(_) => None,
-  }
+  tokio::time::timeout(STAT_TIMEOUT, probe)
+    .await
+    .ok()
+    .and_then(Result::ok)
+    .and_then(|(payload, manifest)| payload.zip(manifest))
 }
 fn manifest_stat_of(path: &std::path::Path) -> Option<ManifestStat> {
   std::fs::metadata(path).ok().map(|m| ManifestStat {

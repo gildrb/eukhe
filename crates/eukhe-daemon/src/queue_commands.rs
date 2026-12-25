@@ -95,21 +95,29 @@ impl Worker {
   /// Rejections are statuses, not errors; only a malformed request fails.
   pub(crate) async fn handle_mutate_queued_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let lane = wire_lane(payload.get("lane")).ok_or_else(|| {
-      anyhow::Error::msg("mutate_queued_message requires lane \"steering\" or \"followUp\"")
-    })?;
-    let index = payload
+    let Some(lane) = wire_lane(payload.get("lane")) else {
+      return Err(::core::convert::Into::into({
+        anyhow::Error::msg("mutate_queued_message requires lane \"steering\" or \"followUp\"")
+      }));
+    };
+    let Some(index) = payload
       .get("index")
       .and_then(Value::as_u64)
       .and_then(|index| usize::try_from(index).ok())
-      .ok_or_else(|| anyhow::Error::msg("mutate_queued_message requires an index"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "mutate_queued_message requires an index",
+      )));
+    };
     let expected = payload
       .get("expectedText")
       .and_then(Value::as_str)
       .unwrap_or_default();
-    let mutation = payload
-      .get("mutation")
-      .ok_or_else(|| anyhow::Error::msg("mutate_queued_message requires a mutation"))?;
+    let Some(mutation) = payload.get("mutation") else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "mutate_queued_message requires a mutation",
+      )));
+    };
     let status = self
       .mutate_queue(&hosted, lane, index, expected, Mutation::parse(mutation)?)
       .await?;

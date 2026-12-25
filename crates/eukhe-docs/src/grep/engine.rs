@@ -433,9 +433,10 @@ fn line_number(number: Option<u64>) -> io::Result<u64> {
 /// boundary) and ends with [`super::CUT_MARKER`] and the count of bytes cut,
 /// so a cut row cannot look like the whole line.
 fn row_text(bytes: &[u8], max_columns: usize) -> (String, bool) {
-  let body = match bytes.strip_suffix(b"\n") {
-    Some(line) => line.strip_suffix(b"\r").unwrap_or(line),
-    None => bytes,
+  let body = if let Some(line) = bytes.strip_suffix(b"\n") {
+    line.strip_suffix(b"\r").unwrap_or(line)
+  } else {
+    bytes
   };
   let line = String::from_utf8_lossy(body);
   if line.len() <= max_columns {

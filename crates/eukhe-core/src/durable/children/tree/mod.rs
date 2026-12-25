@@ -210,9 +210,10 @@ fn deadline_lim(deadline: Option<u64>) -> Lim {
 }
 
 fn deadline_ms(deadline: Lim) -> Option<u64> {
-  match deadline {
-    Lim::Unlimited => None,
-    Lim::Value(at) => Some(at),
+  if let Lim::Value(at) = deadline {
+    Some(at)
+  } else {
+    None
   }
 }
 
@@ -317,9 +318,10 @@ impl Local {
       |(crown, units), path| plan::refine(crown, units, path),
     );
     let (left_mask, right_mask) = (mask(&units, &left), mask(&units, &right));
-    let own_mask = match &own {
-      Some(own) => mask(&units, own),
-      None => plan::rest(&crown.tree.info().scope, &left_mask, &right_mask),
+    let own_mask = if let Some(own) = &own {
+      mask(&units, own)
+    } else {
+      plan::rest(&crown.tree.info().scope, &left_mask, &right_mask)
     };
     let hold = request
       .hold

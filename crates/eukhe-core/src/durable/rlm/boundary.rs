@@ -100,9 +100,12 @@ where
   F: Future<Output = anyhow::Result<Value>> + Send + 'static,
 {
   let weak = Weak::clone(weak);
-  Arc::new(move |call: HostCall| match weak.upgrade() {
-    Some(runtime) => handle(runtime, call).boxed(),
-    None => futures::future::ready(Err(anyhow::anyhow!(SESSION_ENDED))).boxed(),
+  Arc::new(move |call: HostCall| {
+    if let Some(runtime) = weak.upgrade() {
+      handle(runtime, call).boxed()
+    } else {
+      futures::future::ready(Err(anyhow::anyhow!(SESSION_ENDED))).boxed()
+    }
   })
 }
 
@@ -271,12 +274,13 @@ async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
   }
   let schedule = move |tx: eukhe_durable::session::Tx| async move {
     let draft = tx.doc(&BOUNDARY_DOC, id).await?;
-    let current: PendingRefine = match draft.get("refine")? {
-      Some(item) => from_json(&item.to_value()?)?,
-      None => PendingRefine {
+    let current: PendingRefine = if let Some(item) = draft.get("refine")? {
+      from_json(&item.to_value()?)?
+    } else {
+      PendingRefine {
         instructions: None,
         global: false,
-      },
+      }
     };
     // An absent field keeps the pending request's value.
     let merged = PendingRefine {
@@ -286,9 +290,10 @@ async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
     draft.set("refine", to_json(&merged)?)?;
     Ok(())
   };
-  match &call.call {
-    Some(api) => api.commit(schedule, &cx).await,
-    None => {
+  if let Some(api) = &call.call {
+    api.commit(schedule, &cx).await
+  } else {
+    {
       runtime
         .conversation(id, &cx)
         .await?

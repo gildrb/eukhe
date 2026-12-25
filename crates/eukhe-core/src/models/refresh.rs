@@ -145,19 +145,21 @@ async fn ask_provider(
   }) else {
     return Asked::Skipped(SkipReason::NoListingEndpoint);
   };
-  match models
+  (models
     .list_models(&model, ModelsCapabilityOptions::default())
-    .await
-  {
-    Ok(listed) => Asked::Listing(provider_listing(pinned, provider, &listed)),
-    Err(error) => Asked::Failed(
-      error
-        .to_string()
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" "),
-    ),
-  }
+    .await)
+    .map_or_else(
+      |error| {
+        Asked::Failed(
+          error
+            .to_string()
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" "),
+        )
+      },
+      |listed| Asked::Listing(provider_listing(pinned, provider, &listed)),
+    )
 }
 
 /// The report and overlay both use the same successful listing. A provider

@@ -40,11 +40,12 @@ pub fn compaction_summary_text(entry: &EntryRecord) -> Result<String, JsonError>
   let Some(compaction) = COMPACTION_ENTRY.narrow(entry.clone())? else {
     return Ok(String::new());
   };
-  Ok(match &compaction.data().summary {
-    Some(summary) => summary_body(summary),
-    None => user_text(entry.model.as_deref().unwrap_or_default())
+  Ok(if let Some(summary) = &compaction.data().summary {
+    summary_body(summary)
+  } else {
+    user_text(entry.model.as_deref().unwrap_or_default())
       .unwrap_or_default()
-      .to_owned(),
+      .to_owned()
   })
 }
 
@@ -67,17 +68,18 @@ pub(crate) fn previous_summary(head: &EntryRecord) -> Result<PreviousSummary, Js
   let Some(compaction) = COMPACTION_ENTRY.narrow(head.clone())? else {
     return Ok(PreviousSummary::default());
   };
-  Ok(match &compaction.data().summary {
-    Some(summary) => PreviousSummary {
+  Ok(if let Some(summary) = &compaction.data().summary {
+    PreviousSummary {
       summary: (!summary.summary.trim().is_empty()).then(|| summary.summary.clone()),
       read_files: summary.read_files.clone(),
       modified_files: summary.modified_files.clone(),
-    },
-    None => PreviousSummary {
+    }
+  } else {
+    PreviousSummary {
       summary: user_text(head.model.as_deref().unwrap_or_default()).map(str::to_owned),
       read_files: Vec::new(),
       modified_files: Vec::new(),
-    },
+    }
   })
 }
 
@@ -147,21 +149,5 @@ pub fn agent_messages<'a>(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn rendered_summary_wraps_the_text_and_the_file_lists() {
-    let summary = CompactionSummary {
-      summary: "The story so far.".to_owned(),
-      read_files: vec!["/a.rs".to_owned()],
-      modified_files: Vec::new(),
-    };
-    assert_eq!(
-            rendered_summary(&summary),
-            format!(
-                "{COMPACTION_SUMMARY_PREFIX}The story so far.\n\n<read-files>\n/a.rs\n</read-files>{COMPACTION_SUMMARY_SUFFIX}"
-            )
-        );
-  }
-}
+#[path = "head_tests.rs"]
+mod tests;

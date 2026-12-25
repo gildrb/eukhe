@@ -113,7 +113,9 @@ impl Backend {
       .read(true)
       .custom_flags(O_EVTONLY)
       .open(path)?;
-    let ident = usize::try_from(file.as_raw_fd()).map_err(|_| io::Error::from(Errno::EBADF))?;
+    let Ok(ident) = usize::try_from(file.as_raw_fd()) else {
+      return Err(::core::convert::Into::into(io::Error::from(Errno::EBADF)));
+    };
     let registration = KEvent::new(
       ident,
       EventFilter::EVFILT_VNODE,

@@ -78,10 +78,11 @@ impl TreeNavigation {
   /// The hosted session and its tree. These commands read the slot
   /// directly, without the run admission checks of a tree move.
   async fn load(&self) -> anyhow::Result<(std::sync::Arc<HostedSession>, SessionTree)> {
-    let hosted = self
-      .session
-      .get()
-      .ok_or_else(|| anyhow::anyhow!("Session is still initializing"))?;
+    let Some(hosted) = self.session.get() else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "Session is still initializing"
+      )));
+    };
     let main = hosted.main()?;
     let tree = SessionTree::load(hosted.harness(), main.id(), &BACKGROUND_CONTEXT).await?;
     Ok((hosted, tree))
@@ -175,8 +176,8 @@ impl MovePoint {
   /// target's parent).
   async fn before(harness: &Harness, record: &EntryRecord, cx: &Context) -> SessionResult<Self> {
     let conversation = conversation(harness, record.conversation_id, cx).await?;
-    let point = match record.id.get().checked_sub(1).filter(|id| *id > 0) {
-      Some(max) => conversation
+    let point = if let Some(max) = record.id.get().checked_sub(1).filter(|id| *id > 0) {
+      conversation
         .entries(
           ConversationEntryQuery {
             min_entry_id: None,
@@ -190,8 +191,9 @@ impl MovePoint {
         .await?
         .items
         .first()
-        .map(|entry| entry.id),
-      None => None,
+        .map(|entry| entry.id)
+    } else {
+      None
     };
     Ok(Self {
       source: record.conversation_id,
@@ -514,12 +516,14 @@ impl Worker {
     point: MovePoint,
     cx: &Context,
   ) -> Result<PreparedReplacement, CommandFailure> {
-    let sessions_dir = storage_dir.parent().ok_or_else(|| {
-      CommandFailure::plain(format!(
-        "Session storage {} has no parent",
-        storage_dir.display()
-      ))
-    })?;
+    let Some(sessions_dir) = storage_dir.parent() else {
+      return Err(::core::convert::Into::into({
+        CommandFailure::plain(format!(
+          "Session storage {} has no parent",
+          storage_dir.display()
+        ))
+      }));
+    };
     let forked_dir = sessions_dir.join(uuid::Uuid::now_v7().to_string());
     fork_session_conversation(
       &SessionLocation::Durable(storage_dir.to_path_buf()),
@@ -550,13 +554,15 @@ async fn fork_point(
   let harness = hosted.harness();
   let main = hosted.main()?;
   let tree = SessionTree::load(harness, main.id(), cx).await?;
-  let target = tree
-    .wire_entry(entry_id)
-    .ok_or(ForkPointError::InvalidEntry)?;
+  let Some(target) = tree.wire_entry(entry_id) else {
+    return Err(::core::convert::Into::into(ForkPointError::InvalidEntry));
+  };
   if at {
     return Ok((MovePoint::at(target), None));
   }
-  let text = user_entry_text(target).ok_or(ForkPointError::InvalidEntry)?;
+  let Some(text) = user_entry_text(target) else {
+    return Err(::core::convert::Into::into(ForkPointError::InvalidEntry));
+  };
   let point = MovePoint::before(harness, target, cx).await?;
   Ok((point, Some(text)))
 }

@@ -305,10 +305,7 @@ async fn execute(
       Err(error) => Err(error.into()),
     },
   };
-  match answered {
-    Ok(answer) => Ok(answer.result()),
-    Err(error) => error_result(&error),
-  }
+  (answered).map_or_else(|error| error_result(&error), |answer| Ok(answer.result()))
 }
 
 /// What the calling agent's model sees of a screenshot.
@@ -358,15 +355,16 @@ fn attach(
     (Shot::Take, Vision::Blind(blind), _) => (None, Some(blind.note().to_owned())),
     (Shot::Take, Vision::Sees { max_base64, .. }, Some(screenshot)) => {
       let length = image::base64_len(screenshot.png.len());
-      match max_base64.filter(|max| length > *max) {
-        Some(max) => (
+      if let Some(max) = max_base64.filter(|max| length > *max) {
+        (
           None,
           Some(format!(
             "No screenshot: its {length} base64 bytes are over this model's limit \
-                         of {max}; the tree is the view."
+                       of {max}; the tree is the view."
           )),
-        ),
-        None => (Some(screenshot), None),
+        )
+      } else {
+        (Some(screenshot), None)
       }
     }
   }

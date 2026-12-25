@@ -219,10 +219,13 @@ pub const MIN_ANSWER_TOKENS: u64 = 1024;
 /// Map `xhigh`/`max` to `high`; other levels unchanged.
 #[must_use]
 pub fn clamp_reasoning(effort: Option<ThinkingLevel>) -> Option<ThinkingLevel> {
-  match effort {
-    Some(ThinkingLevel::Xhigh | ThinkingLevel::Max) => Some(ThinkingLevel::High),
-    other => other,
-  }
+  effort.map(|level| {
+    if matches!(level, ThinkingLevel::Xhigh | ThinkingLevel::Max) {
+      ThinkingLevel::High
+    } else {
+      level
+    }
+  })
 }
 
 /// A budget, cap or size on the wire of the compiled budget rules: held at

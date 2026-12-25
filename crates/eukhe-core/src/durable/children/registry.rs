@@ -64,36 +64,40 @@ pub(crate) enum ChildStatus {
   Cancelled,
 }
 
+/// Each status's terminal flag, `collect` name and roster name: the
+/// three views of one status, in one table.
+const STATUS_FACTS: &[(ChildStatus, bool, &str, &str)] = &[
+  (ChildStatus::Spawning, false, "queued", "running"),
+  (ChildStatus::Running, false, "running", "running"),
+  (ChildStatus::Done, true, "done", "completed"),
+  (ChildStatus::Stopped, true, "stopped", "stopped"),
+  (ChildStatus::Error, true, "error", "error"),
+  (ChildStatus::Cancelled, true, "cancelled", "cancelled"),
+];
+
 impl ChildStatus {
+  fn facts(self) -> &'static (ChildStatus, bool, &'static str, &'static str) {
+    STATUS_FACTS
+      .iter()
+      .find(|(status, ..)| *status == self)
+      .expect("every child status has its row")
+  }
+
   /// Whether the run reached its verdict (TS `run.status` past running).
   pub(crate) fn is_terminal(self) -> bool {
-    match self {
-      Self::Spawning | Self::Running => false,
-      Self::Done | Self::Stopped | Self::Error | Self::Cancelled => true,
-    }
+    self.facts().1
   }
 
   /// `rlm.collect` status: `queued` | `running` | `done` | `stopped` |
   /// `error` | `cancelled`.
   pub(crate) fn collect_status(self) -> &'static str {
-    match self {
-      Self::Spawning => "queued",
-      Self::Running => "running",
-      Self::Done => "done",
-      Self::Stopped => "stopped",
-      Self::Error => "error",
-      Self::Cancelled => "cancelled",
-    }
+    self.facts().2
   }
 
   /// `rlm.list_subagents` status: `running` | `completed` | `stopped` |
   /// `error` | `cancelled`.
   pub(crate) fn roster_status(self) -> &'static str {
-    match self {
-      Self::Spawning => "running",
-      Self::Done => "completed",
-      Self::Running | Self::Stopped | Self::Error | Self::Cancelled => self.collect_status(),
-    }
+    self.facts().3
   }
 }
 
@@ -210,9 +214,10 @@ pub(crate) enum HandbackOutcome {
 
 impl HandbackOutcome {
   pub(super) fn integrated(&self) -> Option<&RlmChildHandback> {
-    match self {
-      Self::Done { handback } => Some(handback),
-      Self::Failed { .. } => None,
+    if let Self::Done { handback } = self {
+      Some(handback)
+    } else {
+      None
     }
   }
 
@@ -232,11 +237,14 @@ impl HandbackOutcome {
   pub(crate) fn cut_checks(&self) -> Option<RlmChildHandback> {
     let handback = self.integrated()?;
     let pending = |check: &CheckRun| matches!(check, CheckRun::Pending);
-    let cut = |check: &CheckRun| match check {
-      CheckRun::Pending => CheckRun::NotRun {
-        error: CHECKS_CUT.to_owned(),
-      },
-      CheckRun::None | CheckRun::NotRun { .. } | CheckRun::Ran { .. } => check.clone(),
+    let cut = |check: &CheckRun| {
+      if let CheckRun::Pending = check {
+        CheckRun::NotRun {
+          error: CHECKS_CUT.to_owned(),
+        }
+      } else {
+        check.clone()
+      }
     };
     (pending(&handback.child_check) || pending(&handback.parent_check)).then(|| RlmChildHandback {
       handback: handback.handback.clone(),
@@ -329,8 +337,8 @@ struct ChildAnswer {
   text: String,
 }
 
-static CHILD_ANSWER_DOC: ConversationDocFamily<ChildAnswer, ChildAnswer> =
-  match ConversationDocFamily::define(
+static CHILD_ANSWER_DOC: ConversationDocFamily<ChildAnswer, ChildAnswer> = if let Ok(token) =
+  ConversationDocFamily::define(
     DocFamilyDefinition {
       kind: "eukhe.rlm.child-answer",
       version: 1,
@@ -340,9 +348,10 @@ static CHILD_ANSWER_DOC: ConversationDocFamily<ChildAnswer, ChildAnswer> =
     },
     LatestFork::Initial,
   ) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.rlm.child-answer has a valid version"),
-  };
+  token
+} else {
+  panic!("eukhe.rlm.child-answer has a valid version")
+};
 
 /// Persist the canonical full answer in the same commit as settlement.
 pub(crate) async fn tx_put_answer(
@@ -369,16 +378,16 @@ pub(crate) async fn read_answer(
   cx: &Context,
 ) -> SessionResult<Option<String>> {
   let task_id = row.live_task().to_string();
-  match reader
+  reader
     .snapshot(&CHILD_ANSWER_DOC, (conversation_id, task_id.as_str()), cx)
     .await?
-  {
-    Some(value) => {
-      let answer: ChildAnswer = from_json(&JsonValue::Object(value))?;
-      Ok(Some(answer.text))
-    }
-    None => Ok(row.answer.clone()),
-  }
+    .map_or_else(
+      || Ok(row.answer.clone()),
+      |value| {
+        let answer: ChildAnswer = from_json(&JsonValue::Object(value))?;
+        Ok(Some(answer.text))
+      },
+    )
 }
 
 /// The deterministic identity of the child of task `task_id` in parent
@@ -542,9 +551,9 @@ pub(crate) async fn tx_row(
   task_id: TaskId,
 ) -> SessionResult<ChildRow> {
   let rows = tx_rows(tx, conversation_id).await?;
-  let item = rows
-    .get(row_id.to_string())?
-    .ok_or_else(|| missing_row(task_id))?;
+  let Some(item) = rows.get(row_id.to_string())? else {
+    return Err(::core::convert::Into::into(missing_row(task_id)));
+  };
   Ok(from_json(&item.to_value()?)?)
 }
 
@@ -729,12 +738,12 @@ pub(crate) enum Resolved<'a> {
 
 impl<'a> Resolved<'a> {
   pub(super) fn selected(self, target: &str, kind: &str) -> anyhow::Result<Option<&'a ChildRow>> {
-    match self {
-      Self::One(row) => Ok(Some(row)),
-      Self::None => Ok(None),
-      Self::Ambiguous => {
-        anyhow::bail!("RLM {kind} selector \"{target}\" is ambiguous in the current parent session")
-      }
+    if let Self::One(row) = self {
+      Ok(Some(row))
+    } else if let Self::None = self {
+      Ok(None)
+    } else {
+      anyhow::bail!("RLM {kind} selector \"{target}\" is ambiguous in the current parent session")
     }
   }
 }
@@ -752,57 +761,5 @@ pub(crate) fn resolve<'a>(rows: impl Iterator<Item = &'a ChildRow>, target: &str
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn child_identity_is_deterministic_per_task() {
-    let first = child_identity("parent", TaskId::from_number(7));
-    assert_eq!(first, child_identity("parent", TaskId::from_number(7)));
-    assert_ne!(first, child_identity("parent", TaskId::from_number(8)));
-    assert_ne!(first, child_identity("other", TaskId::from_number(7)));
-    assert!(first.rlm_child_id.starts_with("sub-"));
-    assert_eq!(first.rlm_child_id.len(), 12);
-    assert!(first.session_id.starts_with(&first.rlm_child_id[4..]));
-    assert!(uuid::Uuid::parse_str(&first.session_id).is_ok());
-  }
-
-  #[test]
-  fn usage_delta_subtracts_the_attributed_total() {
-    let previous = Usage {
-      input: 10,
-      output: 5,
-      total_tokens: 15,
-      cost: UsageCost {
-        total: 0.5,
-        ..UsageCost::default()
-      },
-      ..Usage::default()
-    };
-    let current = Usage {
-      input: 25,
-      output: 5,
-      reasoning: Some(3),
-      total_tokens: 33,
-      cost: UsageCost {
-        total: 1.25,
-        ..UsageCost::default()
-      },
-      ..Usage::default()
-    };
-    assert_eq!(
-      usage_delta(&current, &previous),
-      Usage {
-        input: 15,
-        reasoning: Some(3),
-        total_tokens: 18,
-        cost: UsageCost {
-          total: 0.75,
-          ..UsageCost::default()
-        },
-        ..Usage::default()
-      }
-    );
-    assert_eq!(usage_delta(&previous, &current), Usage::default());
-  }
-}
+#[path = "registry_tests.rs"]
+mod tests;

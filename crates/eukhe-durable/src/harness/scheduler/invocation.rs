@@ -165,9 +165,9 @@ impl InvocationBinding {
     cx: &Context,
     operation: impl FnOnce(&Context) -> BoxFuture<'static, SessionResult<T>>,
   ) -> BoxFuture<'static, SessionResult<T>> {
-    match self.check() {
-      Ok(()) => operation(&with_abort_signal(&self.signal(), cx)),
-      Err(error) => futures::future::ready(Err(error)).boxed(),
-    }
+    self.check().map_or_else(
+      |error| futures::future::ready(Err(error)).boxed(),
+      |()| operation(&with_abort_signal(&self.signal(), cx)),
+    )
   }
 }

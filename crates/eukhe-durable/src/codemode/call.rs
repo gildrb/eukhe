@@ -130,16 +130,18 @@ fn describe_call(call: &CodemodeHostCall) -> String {
 /// The text of a schema-less tool's collapsed output: a string, or an array
 /// of text and image blocks.
 fn text_of(value: Option<&JsonValue>) -> String {
-  match value {
-    Some(JsonValue::String(text)) => text.to_string(),
-    Some(JsonValue::Array(items)) => items
+  if let Some(JsonValue::String(text)) = value {
+    return text.to_string();
+  }
+  if let Some(JsonValue::Array(items)) = value {
+    return items
       .iter()
       .filter(|item| item.get("type").and_then(JsonValue::as_str) == Some("text"))
       .filter_map(|item| item.get("text").and_then(JsonValue::as_str))
       .collect::<Vec<_>>()
-      .join("\n"),
-    Some(_) | None => String::new(),
+      .join("\n");
   }
+  String::new()
 }
 
 /// What a script gets for a nested call. A tool with a schema resolves with
@@ -342,17 +344,18 @@ pub(super) async fn execute(
     let Some(namespace) = describe::namespace_of(&tool.name, &options.namespaces) else {
       continue;
     };
-    match namespaces
+    if let Some(entry) = namespaces
       .iter_mut()
       .find(|entry| entry.name == namespace.name)
     {
-      Some(entry) => entry.tools.push(tool.name.clone()),
-      None => namespaces.push(StartNamespace {
+      entry.tools.push(tool.name.clone());
+    } else {
+      namespaces.push(StartNamespace {
         name: namespace.name.clone(),
         description: namespace.description.clone(),
         instructions: namespace.instructions.clone(),
         tools: vec![tool.name.clone()],
-      }),
+      });
     }
   }
   let models = match options.models {
@@ -791,16 +794,16 @@ impl CodemodeCall {
     if self.stopped() {
       return;
     }
-    if let Some((index, other)) = other {
-      let call = &calls[index];
-      self.diverge(&format!(
-        "call {} is {}, but was {other}",
-        call.id,
-        describe_call(call)
-      ));
-    } else {
+    let Some((index, other)) = other else {
       self.finish_release(calls);
-    }
+      return;
+    };
+    let call = &calls[index];
+    self.diverge(&format!(
+      "call {} is {}, but was {other}",
+      call.id,
+      describe_call(call)
+    ));
   }
 
   /// Apply a journal commit: count its calls, deliver its results, and
@@ -871,45 +874,44 @@ impl CodemodeCall {
   }
 
   fn on_started(&mut self, fingerprint: String) {
-    match &self.start.fingerprint {
-      Some(recorded)
-        if !self
-          .options
-          .sandbox
-          .accepts_fingerprint(recorded, &fingerprint) =>
-      {
-        self.end(
-                    self.with_details(error_result(format!(
-                        "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
-                    ))),
-                    "Sandbox fingerprint changed".to_owned(),
-                );
-      }
-      Some(_) => self.open_gate(),
-      None => {
-        let task_id = self.api.task_id();
-        let committed = self.api.commit(
-          move |tx| async move {
-            let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
-            if let Some(start) = run.get("start")? {
-              if let Some(start) = start.as_draft() {
-                start.set("fingerprint", fingerprint)?;
-              }
-            }
-            Ok(())
-          },
-          &self.cx,
-        );
-        self.commits.push(
-          async move {
-            Work {
-              result: committed.await,
-              action: WorkAction::Fingerprint,
+    let Some(recorded) = &self.start.fingerprint else {
+      let task_id = self.api.task_id();
+      let committed = self.api.commit(
+        move |tx| async move {
+          let run = tx.doc(&CODEMODE_RUN_DOC, task_id).await?;
+          if let Some(start) = run.get("start")? {
+            if let Some(start) = start.as_draft() {
+              start.set("fingerprint", fingerprint)?;
             }
           }
-          .boxed(),
-        );
-      }
+          Ok(())
+        },
+        &self.cx,
+      );
+      self.commits.push(
+        async move {
+          Work {
+            result: committed.await,
+            action: WorkAction::Fingerprint,
+          }
+        }
+        .boxed(),
+      );
+      return;
+    };
+    if self
+      .options
+      .sandbox
+      .accepts_fingerprint(recorded, &fingerprint)
+    {
+      self.open_gate();
+    } else {
+      self.end(
+        self.with_details(error_result(format!(
+          "The script cannot resume: the sandbox changed since it started ({recorded} -> {fingerprint})."
+        ))),
+        "Sandbox fingerprint changed".to_owned(),
+      );
     }
   }
 
@@ -961,11 +963,10 @@ impl CodemodeCall {
     if call.target == CodemodeCallTarget::Tool {
       self.started_row(&call);
     }
-    let index = if self.replaying {
-      self.replay_index.get(&call.id).copied()
-    } else {
-      None
-    };
+    let index = self
+      .replaying
+      .then(|| self.replay_index.get(&call.id).copied())
+      .flatten();
     let Some(index) = index else {
       if self.released {
         self.waiting.push(call);
@@ -1006,8 +1007,11 @@ impl CodemodeCall {
   /// Replay: deliver journaled results in journal order, each once the VM
   /// has issued its call.
   fn deliver_replayed(&mut self) {
-    while self.next_replayed < self.replayed.len() && !self.stopped() {
-      let entry = &self.replayed[self.next_replayed];
+    while let Some(entry) = self
+      .replayed
+      .get(self.next_replayed)
+      .filter(|_| !self.stopped())
+    {
       // Only an issued call can have a ready result.
       let (id, at) = (entry.id, entry.at);
       let Some(outcome) = self.ready.remove(&id) else {
@@ -1037,17 +1041,19 @@ impl CodemodeCall {
     }
     // A count an earlier attempt recorded must match; a missing one is
     // recorded now.
-    if self.rerun {
-      let recorded = self.recorded_issued(seq);
-      if let Some(recorded) = recorded.filter(|recorded| *recorded != issued) {
-        let message = if seq == 0 {
-          format!("its first run made {issued} calls, where it had made {recorded}")
-        } else {
-          format!("after result {seq} it had made {issued} calls, where it had made {recorded}")
-        };
-        self.diverge(&message);
-        return;
-      }
+    if let Some(recorded) = self
+      .rerun
+      .then(|| self.recorded_issued(seq))
+      .flatten()
+      .filter(|recorded| *recorded != issued)
+    {
+      let message = if seq == 0 {
+        format!("its first run made {issued} calls, where it had made {recorded}")
+      } else {
+        format!("after result {seq} it had made {issued} calls, where it had made {recorded}")
+      };
+      self.diverge(&message);
+      return;
     }
     self.acks.insert(seq, issued);
     if !self.replaying {
@@ -1067,21 +1073,21 @@ impl CodemodeCall {
     if seq != self.next_replayed as u64 {
       return;
     }
-    if let Some(next) = self.replayed.get(self.next_replayed) {
-      if next.id > issued {
-        let message = format!(
-          "it waits without making call {}, which it made before",
-          next.id
-        );
-        self.diverge(&message);
-      }
+    let Some(next) = self.replayed.get(self.next_replayed) else {
+      // The last replayed result is acknowledged: continue live, admitting
+      // the calls the journal did not have once their count is committed.
+      self.replaying = false;
+      self.pump();
+      self.gate(Gated::Release);
       return;
+    };
+    if next.id > issued {
+      let message = format!(
+        "it waits without making call {}, which it made before",
+        next.id
+      );
+      self.diverge(&message);
     }
-    // The last replayed result is acknowledged: continue live, admitting
-    // the calls the journal did not have once their count is committed.
-    self.replaying = false;
-    self.pump();
-    self.gate(Gated::Release);
   }
 
   /// Let the held calls launch, and later live calls, each once its issued
@@ -1101,10 +1107,8 @@ impl CodemodeCall {
     self.commits.push(
       async move {
         let checked = check_held(&api, &calls, &cx).await;
-        let (result, other) = match checked {
-          Ok(other) => (Ok(()), other),
-          Err(error) => (Err(error), None),
-        };
+        let (result, other) =
+          checked.map_or_else(|error| (Err(error), None), |other| (Ok(()), other));
         Work {
           result,
           action: WorkAction::Released { calls, other },
@@ -1164,18 +1168,18 @@ impl CodemodeCall {
       .tools
       .iter()
       .any(|tool| tool.name == name && tool.structured);
-    let args = match &call.args {
-      None => PiJsonObject::new(),
-      Some(JsonValue::Object(object)) => object
+    let args = if let Some(JsonValue::Object(object)) = &call.args {
+      object
         .iter()
         .map(|(key, value)| (key.to_owned(), serde_json::Value::from(value)))
-        .collect(),
-      Some(_) => {
-        return futures::future::ready(Ok(CallDone::rejected(format!(
-          "Tool {name} arguments must be an object"
-        ))))
-        .boxed()
-      }
+        .collect()
+    } else if call.args.is_some() {
+      return futures::future::ready(Ok(CallDone::rejected(format!(
+        "Tool {name} arguments must be an object"
+      ))))
+      .boxed();
+    } else {
+      PiJsonObject::new()
     };
     let model = is_internal_tool(&name);
     let (api, cx) = (Arc::clone(&self.api), self.cx.clone());
@@ -1212,10 +1216,10 @@ impl CodemodeCall {
   /// catalog, or a host global.
   fn call_global(&self, call: &CodemodeHostCall) -> BoxFuture<'static, SessionResult<CallDone>> {
     if DISCOVERY_GLOBALS.contains(&call.name.as_str()) {
-      let done = match discover(&self.start, &call.name, call.args.as_ref()) {
-        Ok(value) => CallDone::resolved(value),
-        Err(error) => CallDone::rejected(error.to_string()),
-      };
+      let done = discover(&self.start, &call.name, call.args.as_ref()).map_or_else(
+        |error| CallDone::rejected(error.to_string()),
+        CallDone::resolved,
+      );
       return futures::future::ready(Ok(done)).boxed();
     }
     let cx = self.cx.clone();
@@ -1275,12 +1279,11 @@ impl CodemodeCall {
     }
     row.status = CodemodeCallStatus::Error;
     let diagnostics;
-    let error = match &done.outcome {
-      CodemodeOutcome::Err { message, .. } => message,
-      CodemodeOutcome::Ok { .. } => {
-        diagnostics = done.result.as_ref().map_or_default(error_diagnostics);
-        &diagnostics
-      }
+    let error = if let CodemodeOutcome::Err { message, .. } = &done.outcome {
+      message.as_str()
+    } else {
+      diagnostics = done.result.as_ref().map_or_default(error_diagnostics);
+      diagnostics.as_str()
     };
     if !error.is_empty() {
       row.error = Some(cut(error, ERROR_PREVIEW_CHARS));
@@ -1447,9 +1450,10 @@ fn global_result(
     Ok(value) => return Ok(CallDone::resolved(value)),
     Err(error) => error.to_string(),
   };
-  match abort_reason(cx) {
-    Some(reason) => Err(SessionError::Aborted(reason)),
-    None => Ok(CallDone::rejected(message)),
+  if let Some(reason) = abort_reason(cx) {
+    Err(SessionError::Aborted(reason))
+  } else {
+    Ok(CallDone::rejected(message))
   }
 }
 

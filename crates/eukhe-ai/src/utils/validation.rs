@@ -71,12 +71,11 @@ pub fn validate_tool_call(
   tools: &[Tool],
   tool_call: &ToolCall,
 ) -> Result<JsonValue, ValidationError> {
-  let tool = tools
-    .iter()
-    .find(|tool| tool.name == tool_call.name)
-    .ok_or_else(|| ValidationError::ToolNotFound {
+  let Some(tool) = tools.iter().find(|tool| tool.name == tool_call.name) else {
+    return Err(::core::convert::Into::into(ValidationError::ToolNotFound {
       name: tool_call.name.clone(),
-    })?;
+    }));
+  };
   validate_tool_arguments(tool, tool_call)
 }
 
@@ -111,15 +110,16 @@ pub fn validate_tool_arguments(
   tool_call: &ToolCall,
 ) -> Result<JsonValue, ValidationError> {
   std::thread::scope(|scope| {
-    match std::thread::Builder::new()
+    if let Ok(validation) = std::thread::Builder::new()
       .name("tool-argument-validation".to_owned())
       .stack_size(VALIDATION_STACK_BYTES)
       .spawn_scoped(scope, || validate_here(tool, tool_call))
     {
-      Ok(validation) => validation
+      validation
         .join()
-        .unwrap_or_else(|panic| std::panic::resume_unwind(panic)),
-      Err(_) => validate_here(tool, tool_call),
+        .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+    } else {
+      validate_here(tool, tool_call)
     }
   })
 }
@@ -192,23 +192,20 @@ impl<'s> Validators<'s> {
   /// `getSubSchemaValidator(schema)?.Check(value)`: `None` when the schema
   /// does not compile.
   fn check(&mut self, schema: &'s JsValue, value: &JsValue) -> Result<Option<bool>, JsError> {
-    match self.get(schema) {
-      Ok(validator) => validator.check(value).map(Some),
-      Err(_) => Ok(None),
+    if let Ok(validator) = self.get(schema) {
+      validator.check(value).map(Some)
+    } else {
+      Ok(None)
     }
   }
 }
 
 /// The text when `value` is a JS string (`typeof value === "string"`).
 fn js_string(value: &JsValue) -> Option<&str> {
-  match value {
-    JsValue::String(text) => Some(text),
-    JsValue::Null
-    | JsValue::Bool(_)
-    | JsValue::Number(_)
-    | JsValue::Array(_)
-    | JsValue::Object(_)
-    | JsValue::Function(_) => None,
+  if let JsValue::String(text) = value {
+    Some(text)
+  } else {
+    None
   }
 }
 
@@ -246,20 +243,18 @@ fn for_each_item<'s>(
   items_keyword: Option<&'s JsValue>,
   mut pass: impl FnMut(&mut JsValue, &'s JsValue) -> Result<(), JsError>,
 ) -> Result<(), JsError> {
-  match items_keyword {
-    Some(JsValue::Array(item_schemas)) => {
-      for (item, item_schema) in items.iter_mut().zip(item_schemas) {
-        if item_schema.is_truthy() {
-          pass(item, item_schema)?;
-        }
-      }
-    }
-    Some(item_schema) if item_schema.is_truthy() => {
-      for item in items {
+  if let Some(JsValue::Array(item_schemas)) = items_keyword {
+    for (item, item_schema) in items.iter_mut().zip(item_schemas) {
+      if item_schema.is_truthy() {
         pass(item, item_schema)?;
       }
     }
-    Some(_) | None => {}
+    return Ok(());
+  }
+  if let Some(item_schema) = items_keyword.filter(|schema| schema.is_truthy()) {
+    for item in items {
+      pass(item, item_schema)?;
+    }
   }
   Ok(())
 }
@@ -311,24 +306,30 @@ fn normalize_optional_nulls<'s>(
 
 /// `getSchemaTypes(schema)`.
 fn schema_types(schema: &JsValue) -> Result<&[JsValue], JsError> {
-  Ok(match schema.get_keyword("type")? {
-    Some(JsValue::Array(names)) => names,
-    Some(name @ JsValue::String(_)) => std::slice::from_ref(name),
-    Some(_) | None => &[],
+  let Some(type_) = schema.get_keyword("type")? else {
+    return Ok(&[]);
+  };
+  Ok(if let JsValue::Array(names) = type_ {
+    names
+  } else if matches!(type_, JsValue::String(_)) {
+    std::slice::from_ref(type_)
+  } else {
+    &[]
   })
 }
 
 /// `matchesJsonType(value, type)`.
 fn matches_json_type(value: &JsValue, type_: &str) -> bool {
-  match (type_, value) {
-    ("number", JsValue::Number(_))
-    | ("boolean", JsValue::Bool(_))
-    | ("string", JsValue::String(_))
-    | ("null", JsValue::Null)
-    | ("array", JsValue::Array(_))
-    | ("object", JsValue::Object(_)) => true,
-    ("integer", JsValue::Number(number)) => js_value::is_integer(*number),
-    _ => false,
+  match value {
+    JsValue::Number(number) => {
+      type_ == "number" || (type_ == "integer" && js_value::is_integer(*number))
+    }
+    JsValue::Bool(_) => type_ == "boolean",
+    JsValue::String(_) => type_ == "string",
+    JsValue::Null => type_ == "null",
+    JsValue::Array(_) => type_ == "array",
+    JsValue::Object(_) => type_ == "object",
+    JsValue::Function(_) => false,
   }
 }
 
@@ -472,14 +473,10 @@ fn coerce_with_json_schema<'s>(
   // An exact match wins over every conversion, even an earlier union arm.
   // Only matching containers can have children to coerce.
   if types.clone().any(|name| matches_json_type(&next, name)) {
-    match &mut next {
-      JsValue::Object(object) => apply_schema_object_coercion(object, schema, validators)?,
-      JsValue::Array(items) => apply_schema_array_coercion(items, schema, validators)?,
-      JsValue::Null
-      | JsValue::Bool(_)
-      | JsValue::Number(_)
-      | JsValue::String(_)
-      | JsValue::Function(_) => {}
+    if let JsValue::Object(object) = &mut next {
+      apply_schema_object_coercion(object, schema, validators)?;
+    } else if let JsValue::Array(items) = &mut next {
+      apply_schema_array_coercion(items, schema, validators)?;
     }
   } else if let Some(candidate) = types.find_map(|name| coerce_primitive_by_type(&next, name)) {
     debug_assert!(

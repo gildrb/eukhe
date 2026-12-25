@@ -56,15 +56,11 @@ impl SessionUi {
       ParsedHeartbeatCommand::Resume => update("resume"),
       ParsedHeartbeatCommand::Clear => update("clear"),
     };
-    let data = match self
-      .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request)
+    let Some(data) = self
+      .request_or_error(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), request, view)
       .await
-    {
-      Ok(data) => data,
-      Err(error) => {
-        self.error_row(&format!("{error:#}"), view);
-        return;
-      }
+    else {
+      return;
     };
     let heartbeat = data
       .get("heartbeat")
@@ -237,15 +233,15 @@ impl SessionUi {
         active_session_id: None,
         rest: Map::default(),
       };
-      let (heartbeats, fetch_error) = match super::bounded_refresh(
+      let (heartbeats, fetch_error) = super::bounded_refresh(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         client.request_ok(request),
       )
       .await
-      {
-        Ok(data) => (parse_heartbeats(&data), None),
-        Err(error) => (Vec::new(), Some(error)),
-      };
+      .map_or_else(
+        |error| (Vec::new(), Some(error)),
+        |data| (parse_heartbeats(&data), None),
+      );
       let _ = updates.send(HeartbeatsUpdate {
         epoch,
         heartbeats,

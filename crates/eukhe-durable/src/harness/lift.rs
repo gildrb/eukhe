@@ -96,22 +96,22 @@ fn apply(messages: &mut [Arc<Message>], site: &Site, lift: Lift) {
       rev,
       args,
       receipts,
-    } => match lift_arguments(messages, site, args) {
-      Ok(()) => {
-        let receipts: Vec<JsonValue> = receipts.iter().map(receipt_json).collect();
-        (
-          json!({ "outcome": "lifted", "receipts": receipts }),
-          Some(rev),
-        )
-      }
-      Err(error) => {
+    } => lift_arguments(messages, site, args).map_or_else(
+      |error| {
         tracing::warn!(%error, "a stored tool call is replayed as stored");
         (
           json!({ "outcome": "refused", "reason": error.to_string() }),
           None,
         )
-      }
-    },
+      },
+      |()| {
+        let receipts: Vec<JsonValue> = receipts.iter().map(receipt_json).collect();
+        (
+          json!({ "outcome": "lifted", "receipts": receipts }),
+          Some(rev),
+        )
+      },
+    ),
   };
   record(messages, site, receipt, rev.as_deref());
 }
@@ -122,16 +122,13 @@ fn lift_arguments(
   site: &Site,
   args: Vec<Arg>,
 ) -> Result<(), PlaceError> {
-  let tool_call = match messages.get_mut(site.assistant).map(Arc::make_mut) {
-    Some(Message::Assistant(assistant)) => match assistant.content.get_mut(site.block) {
-      Some(AssistantContentBlock::ToolCall(tool_call)) => tool_call,
-      Some(AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_)) | None => {
-        return Err(PlaceError::NoCall);
-      }
-    },
-    Some(Message::System(_) | Message::User(_) | Message::ToolResult(_)) | None => {
-      return Err(PlaceError::NoCall);
-    }
+  let Some(Message::Assistant(assistant)) = messages.get_mut(site.assistant).map(Arc::make_mut)
+  else {
+    return Err(PlaceError::NoCall);
+  };
+  let Some(AssistantContentBlock::ToolCall(tool_call)) = assistant.content.get_mut(site.block)
+  else {
+    return Err(PlaceError::NoCall);
   };
   tool_call.arguments = place(&tool_call.arguments, args)?;
   Ok(())
@@ -167,17 +164,13 @@ fn receipt_json(receipt: &Receipt) -> JsonValue {
 }
 
 fn details_mut<'a>(messages: &'a mut [Arc<Message>], site: &Site) -> Option<&'a mut JsonObject> {
-  match Arc::make_mut(messages.get_mut(site.result)?) {
-    Message::ToolResult(result) => match result.details.as_mut()? {
-      JsonValue::Object(details) => Some(details),
-      JsonValue::Null
-      | JsonValue::Bool(_)
-      | JsonValue::Number(_)
-      | JsonValue::String(_)
-      | JsonValue::Array(_) => None,
-    },
-    Message::System(_) | Message::User(_) | Message::Assistant(_) => None,
-  }
+  let Message::ToolResult(result) = Arc::make_mut(messages.get_mut(site.result)?) else {
+    return None;
+  };
+  let JsonValue::Object(details) = result.details.as_mut()? else {
+    return None;
+  };
+  Some(details)
 }
 
 /// The arguments a lift placed: each kept one the stored value at its
@@ -188,26 +181,28 @@ fn place(stored: &JsonObject, args: Vec<Arg>) -> Result<JsonObject, PlaceError> 
   for arg in args {
     let (key, value) = match arg {
       Arg::Kept { index, key } => {
-        let value = values
-          .get_mut(index)
-          .and_then(Option::take)
-          .ok_or(PlaceError::Stored(index))?;
+        let Some(value) = values.get_mut(index).and_then(Option::take) else {
+          return Err(::core::convert::Into::into(PlaceError::Stored(index)));
+        };
         (key, value.clone())
       }
-      Arg::Added { key, json } => match serde_json::from_str(&json) {
-        Ok(value) => (key, value),
-        Err(source) => return Err(PlaceError::Added { key, source }),
-      },
+      Arg::Added { key, json } => {
+        let value = serde_json::from_str(&json).map_err(|source| PlaceError::Added {
+          key: key.clone(),
+          source,
+        })?;
+        (key, value)
+      }
     };
     if placed.contains_key(&key) {
       return Err(PlaceError::Twice(key));
     }
     placed.insert(key, value);
   }
-  match values.iter().position(Option::is_some) {
-    Some(index) => Err(PlaceError::Dropped(index)),
-    None => Ok(placed),
-  }
+  values
+    .iter()
+    .position(Option::is_some)
+    .map_or(Ok(placed), |index| Err(PlaceError::Dropped(index)))
 }
 
 #[cfg(test)]

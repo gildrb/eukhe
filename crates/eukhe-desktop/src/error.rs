@@ -218,13 +218,14 @@ impl fmt::Display for StaleRef {
                      with; nothing was sent",
           Quoted(label.as_deref())
         )?;
-        match candidate {
-          Some(candidate) => write!(
+        if let Some(candidate) = candidate {
+          write!(
             f,
             "; {candidate} is the one other element this read of the window found with \
-                         the original role and label"
-          ),
-          None => Ok(()),
+                       the original role and label"
+          )
+        } else {
+          Ok(())
         }
       }
     }
@@ -236,12 +237,11 @@ pub(crate) struct Quoted<'a>(pub(crate) Option<&'a str>);
 
 impl fmt::Display for Quoted<'_> {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-    match self.0 {
-      Some(label) => {
-        f.write_str(" ")?;
-        crate::ax::tree::write_quoted_label(f, label)
-      }
-      None => Ok(()),
+    if let Some(label) = self.0 {
+      f.write_str(" ")?;
+      crate::ax::tree::write_quoted_label(f, label)
+    } else {
+      Ok(())
     }
   }
 }
@@ -486,34 +486,5 @@ refused_from!(
 );
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::types::WindowFilter;
-
-  /// A refusal that wraps a tagged error, or a string, reaches a tool's
-  /// details as JSON and reads back the same.
-  #[test]
-  fn refusals_round_trip_through_json() {
-    let reference = "e3"
-      .parse::<ElementRef>()
-      .unwrap_or_else(|error| panic!("{error:?}"));
-    let errors = [
-      Error::from(WindowError::NotFound(WindowId::new("9"))),
-      Error::from(WindowError::NoMatch(WindowFilter {
-        app: Some("Mail".to_owned()),
-        title: None,
-      })),
-      Error::from(ElementError::NoBounds(reference)),
-      Error::Refused(Refusal::Cancelled),
-    ];
-    let read: Vec<Result<Error, String>> = errors
-      .iter()
-      .map(|error| {
-        serde_json::to_string(error)
-          .and_then(|json| serde_json::from_str(&json))
-          .map_err(|error| error.to_string())
-      })
-      .collect();
-    assert_eq!(read, errors.map(Ok));
-  }
-}
+#[path = "error_tests.rs"]
+mod tests;

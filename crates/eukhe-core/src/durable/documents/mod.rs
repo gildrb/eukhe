@@ -71,9 +71,10 @@ impl DocumentsHost {
   ) -> DocumentsGate {
     let conversation = api.map(ToolExecutionApi::conversation_id);
     let deps = self.deps.upgrade();
-    let policy = match &deps {
-      Some(deps) => call_policy(deps, conversation, workspace, cx).await,
-      None => session_policy(&self.gate.agent_dir, &self.gate.settings, workspace, &[]),
+    let policy = if let Some(deps) = &deps {
+      call_policy(deps, conversation, workspace, cx).await
+    } else {
+      session_policy(&self.gate.agent_dir, &self.gate.settings, workspace, &[])
     };
     let editor = deps
       .and_then(|deps| deps.editor_permission.clone())
@@ -99,9 +100,10 @@ impl DocumentsHost {
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let lock_dir = deps.agent_dir.join("locks");
   let home = eukhe_types::platform::home_dir();
-  let documents = match &deps.storage_dir {
-    Some(dir) => Documents::journaled(lock_dir, home, Arc::new(seen_log::SeenLog::in_storage(dir))),
-    None => Documents::new(lock_dir, home),
+  let documents = if let Some(dir) = &deps.storage_dir {
+    Documents::journaled(lock_dir, home, Arc::new(seen_log::SeenLog::in_storage(dir)))
+  } else {
+    Documents::new(lock_dir, home)
   };
   let host = Arc::new(DocumentsHost {
     documents,

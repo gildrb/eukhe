@@ -17,15 +17,17 @@ pub struct SessionState {
 }
 
 /// The session-scope `eukhe.session` document (version 1).
-pub static SESSION_DOC: SessionDoc<SessionState> = match SessionDoc::define(DocDefinition {
-  kind: "eukhe.session",
-  version: 1,
-  initial: SessionState::default,
-  migrate: None,
-  checkpoint_when: None,
-}) {
-  Ok(token) => token,
-  Err(_) => panic!("eukhe.session has a valid version"),
+pub static SESSION_DOC: SessionDoc<SessionState> = if let Ok(token) =
+  SessionDoc::define(DocDefinition {
+    kind: "eukhe.session",
+    version: 1,
+    initial: SessionState::default,
+    migrate: None,
+    checkpoint_when: None,
+  }) {
+  token
+} else {
+  panic!("eukhe.session has a valid version")
 };
 
 /// Make `conversation_id` the session's main conversation, inside `tx`.

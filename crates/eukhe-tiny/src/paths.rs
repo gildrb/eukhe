@@ -12,17 +12,19 @@ pub enum Backend {
 impl Backend {
   #[must_use]
   pub fn id(self) -> &'static str {
-    match self {
-      Backend::Onnx => "onnx",
+    {
+      let Backend::Onnx = self;
+      "onnx"
     }
   }
 
   /// Parses [`Backend::id`].
   #[must_use]
   pub fn parse(id: &str) -> Option<Backend> {
-    match id {
-      "onnx" => Some(Backend::Onnx),
-      _ => None,
+    if let "onnx" = id {
+      Some(Backend::Onnx)
+    } else {
+      None
     }
   }
 }

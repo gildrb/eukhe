@@ -1,5 +1,5 @@
 use crate::keybindings::KeybindingsManager;
-use crate::menu_panel::{menu_list_layout, search_field_lines};
+use crate::menu_panel::{menu_list_layout, menu_move_selection, search_field_lines};
 use crate::search_input::SearchInput;
 use crate::theme::{Theme, ThemeColor};
 use crate::{Line, Span};
@@ -286,28 +286,14 @@ impl McpView {
       return McpViewAction::Cancel;
     }
     let matches = kb.matcher(key);
-    if matches("tui.select.up") {
-      if !self.filtered.is_empty() {
-        self.selected = self.selected.saturating_sub(1);
-      }
-      return McpViewAction::None;
-    }
-    if matches("tui.select.down") {
-      if !self.filtered.is_empty() {
-        self.selected = (self.selected + 1).min(self.filtered.len() - 1);
-      }
-      return McpViewAction::None;
-    }
-    if matches("tui.select.pageUp") || matches("tui.select.pageDown") {
-      let direction = if matches("tui.select.pageUp") {
-        -(self.visible_items as isize)
-      } else {
-        self.visible_items as isize
-      };
-      let count = self.filtered.len();
-      if count > 0 {
-        self.selected = (self.selected as isize + direction).clamp(0, count as isize - 1) as usize;
-      }
+    if let Some(selected) = menu_move_selection(
+      self.filtered.len(),
+      self.selected,
+      self.visible_items,
+      false,
+      matches,
+    ) {
+      self.selected = selected;
       return McpViewAction::None;
     }
     if matches("tui.select.confirm") {

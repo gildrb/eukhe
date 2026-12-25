@@ -38,7 +38,9 @@ where
   Arc::new(move |call| {
     let weak = Weak::clone(&weak);
     async move {
-      let owner = weak.upgrade().ok_or_else(|| anyhow::anyhow!(ended))?;
+      let Some(owner) = weak.upgrade() else {
+        return Err(::core::convert::Into::into(anyhow::anyhow!(ended)));
+      };
       answer(owner, call).await
     }
     .boxed()
@@ -93,29 +95,31 @@ fn register_payload_handlers(deps: &HostDeps, handlers: &HostRequestHandlers) {
 /// identity when wired (the daemon worker), else the private
 /// `<agent_dir>/cron-jobs.json` store bound to this session.
 fn register_heartbeats(deps: &HostDeps) {
-  let (store, mutation_hook) = match &deps.cron {
-    Some(wiring) => (Arc::clone(&wiring.store), wiring.mutation_hook.clone()),
-    None => (
+  let (store, mutation_hook) = if let Some(wiring) = &deps.cron {
+    (Arc::clone(&wiring.store), wiring.mutation_hook.clone())
+  } else {
+    (
       Arc::new(AgentCronJobStore::new(
         deps.agent_dir.join("cron-jobs.json"),
       )),
       None,
-    ),
+    )
   };
-  let (active_session_id, binding) = match deps
+  let (active_session_id, binding) = if let Some(binding) = deps
     .cron
     .as_ref()
     .and_then(|wiring| wiring.binding.as_ref())
   {
-    Some(binding) => (
+    (
       binding.active_session_id.clone(),
       SessionBinding {
         session_id: binding.session_id.clone(),
         session_file: binding.session_file.clone(),
         cwd: binding.cwd.clone(),
       },
-    ),
-    None => (deps.session_id.clone(), fallback_binding(deps)),
+    )
+  } else {
+    (deps.session_id.clone(), fallback_binding(deps))
   };
   let binding = Arc::new(binding);
   for request_type in RLM_HEARTBEAT_REQUESTS {

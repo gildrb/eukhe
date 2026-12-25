@@ -540,9 +540,10 @@ pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
       phase(services, abort),
     )
     .migrate(|input, checkpoint, _version| {
-      let checkpoint = match checkpoint.get("phase").and_then(JsonValue::as_str) {
-        Some("report") => fresh_watch(0, 0.0),
-        Some(_) | None => from_json(checkpoint)?,
+      let checkpoint = if checkpoint.get("phase").and_then(JsonValue::as_str) == Some("report") {
+        fresh_watch(0, 0.0)
+      } else {
+        from_json(checkpoint)?
       };
       Ok(Migrated {
         input: from_json(input)?,
@@ -776,10 +777,11 @@ async fn prompt(
   let (row_id, identity) = served_child(&services, &task);
   let mut images = Vec::new();
   for id in &task.input.user_entries {
-    let entry = runtime
-      .entry(EntryId::from_number(*id), &cx)
-      .await?
-      .ok_or_else(|| SessionError::error(format!("The hand-over's user entry {id} is gone")))?;
+    let Some(entry) = runtime.entry(EntryId::from_number(*id), &cx).await? else {
+      return Err(::core::convert::Into::into(SessionError::error(format!(
+        "The hand-over's user entry {id} is gone"
+      ))));
+    };
     images.extend(super::worker::entry_images(&entry));
   }
   let request = RlmChildPromptRequest {
@@ -1199,9 +1201,12 @@ async fn watch(
         &End::Failed(patch),
       );
       let dir = *dir;
-      let extra = match local.crown().tree.at(&[dir]).map(|node| node.info().limit) {
-        Some(eukhe_bend::rules::agent_tree::Lim::Value(limit)) => limit,
-        Some(eukhe_bend::rules::agent_tree::Lim::Unlimited) | None => 0,
+      let extra = if let Some(eukhe_bend::rules::agent_tree::Lim::Value(limit)) =
+        local.crown().tree.at(&[dir]).map(|node| node.info().limit)
+      {
+        limit
+      } else {
+        0
       };
       let Ok(redone) = failed.redo(dir, extra) else {
         return Ok(None);
@@ -1240,8 +1245,10 @@ async fn watch(
   let writer = tree_spawn
     .filter(|spawn| spawn.workspace() == WorkspaceMode::Isolated)
     .map(|spawn| spawn.handback(&identity.session_id, &identity.rlm_child_id));
-  let (handback, patch) = match (writer, ending, answered) {
-    (Some(request), true, true) => {
+  let (handback, patch) = if !ending {
+    (None, None)
+  } else if let Some(request) = writer {
+    if answered {
       let mut integrated =
         interruptible(&signal, hand_back(services.host.as_ref(), request.clone())).await?;
       if let Some(HandbackOutcome::Done { handback }) = &mut integrated {
@@ -1263,8 +1270,7 @@ async fn watch(
         handback.parent_check = checks.parent_check;
       }
       (integrated, None)
-    }
-    (Some(request), true, false) => {
+    } else {
       let patch = interruptible(&signal, measure(services.host.as_ref(), request)).await?;
       if matches!(seen, Seen::Failed { .. }) {
         services
@@ -1278,7 +1284,8 @@ async fn watch(
       }
       (None, Some(patch))
     }
-    (None, _, _) | (_, false, _) => (None, None),
+  } else {
+    (None, None)
   };
   let tree_spawn = task.input.tree;
   let recorder = services.semantic_edges.clone();
@@ -1380,18 +1387,22 @@ async fn hand_back(
   host: &dyn RlmSubagentHost,
   request: RlmChildHandbackRequest,
 ) -> Option<HandbackOutcome> {
-  match host.hand_back(request).await {
-    Ok(handback) => handback.map(|handback| HandbackOutcome::Done {
-      handback: Box::new(RlmChildHandback {
-        handback,
-        child_check: CheckRun::Pending,
-        parent_check: CheckRun::Pending,
-      }),
-    }),
-    Err(error) => Some(HandbackOutcome::Failed {
-      error: format!("{error:#}"),
-    }),
-  }
+  (host.hand_back(request).await).map_or_else(
+    |error| {
+      Some(HandbackOutcome::Failed {
+        error: format!("{error:#}"),
+      })
+    },
+    |handback| {
+      handback.map(|handback| HandbackOutcome::Done {
+        handback: Box::new(RlmChildHandback {
+          handback,
+          child_check: CheckRun::Pending,
+          parent_check: CheckRun::Pending,
+        }),
+      })
+    },
+  )
 }
 
 /// Publish an intermediate result without advancing the task phase.
@@ -1417,12 +1428,8 @@ async fn commit_row(
 /// say why.
 #[tracing::instrument(skip_all)]
 async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> HandbackChecks {
-  match host.check(request).await {
-    Ok(checks) => checks.unwrap_or(HandbackChecks {
-      child_check: CheckRun::None,
-      parent_check: CheckRun::None,
-    }),
-    Err(error) => {
+  (host.check(request).await).map_or_else(
+    |error| {
       let error = format!("{error:#}");
       HandbackChecks {
         child_check: CheckRun::NotRun {
@@ -1430,8 +1437,14 @@ async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> Han
         },
         parent_check: CheckRun::NotRun { error },
       }
-    }
-  }
+    },
+    |checks| {
+      checks.unwrap_or(HandbackChecks {
+        child_check: CheckRun::None,
+        parent_check: CheckRun::None,
+      })
+    },
+  )
 }
 
 /// The patch of a writer that did not finish, taking nothing back; empty
@@ -1641,11 +1654,15 @@ async fn abort(
   };
   let mut input = task.input;
   let reporter = if let Some(owed) = owed {
-    let definition = runtime
+    let Some(definition) = runtime
       .registry()
       .task(CHILD_TASK_KIND)
       .map(AnyTask::as_definition_ref)
-      .ok_or_else(|| SessionError::error(format!("{CHILD_TASK_KIND} is not defined")))?;
+    else {
+      return Err(::core::convert::Into::into(SessionError::error(format!(
+        "{CHILD_TASK_KIND} is not defined"
+      ))));
+    };
     input.owed = Some(owed);
     Some((definition, to_json(&input)?))
   } else {

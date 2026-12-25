@@ -75,11 +75,13 @@ pub(super) fn parse_frame(provider: &str, event: &Value, now_ms: u64) -> Option<
 
 /// The account-specific usage endpoint.
 pub(super) fn endpoint(credential: &PlanCredential<'_>) -> Result<UsageEndpoint, QuotaError> {
-  let account_id = credential
+  let Some(account_id) = credential
     .account_id
     .map(str::to_owned)
     .or_else(|| extract_account_id(credential.access).ok())
-    .ok_or(QuotaError::Unreadable)?;
+  else {
+    return Err(::core::convert::Into::into(QuotaError::Unreadable));
+  };
   let request = FetchRequest::get(USAGE_URL)
     .header("Authorization", format!("Bearer {}", credential.access))
     .header("chatgpt-account-id", account_id)

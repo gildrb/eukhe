@@ -222,7 +222,7 @@ fn live_checkpoint_when(value: &JsonObject, _ops: &[Op], _info: CheckpointInfo) 
 }
 
 /// The `pi.live` document token (TS `LiveDoc`).
-pub static LIVE_DOC: ConversationDoc<LiveState> = match ConversationDoc::define(
+pub static LIVE_DOC: ConversationDoc<LiveState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: "pi.live",
     version: 1,
@@ -232,8 +232,9 @@ pub static LIVE_DOC: ConversationDoc<LiveState> = match ConversationDoc::define(
   },
   LatestFork::Initial,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("invalid pi.live definition"),
+  token
+} else {
+  panic!("invalid pi.live definition")
 };
 
 /// Built-in task kinds that can own `pi.live.run`.
@@ -248,10 +249,10 @@ pub(crate) fn child_draft(draft: &Draft, key: &str) -> SessionResult<Option<Draf
 
 /// The task ID of a run, slot or compaction status, if any.
 fn task_id_of(draft: &Draft) -> SessionResult<Option<TaskId>> {
-  Ok(match draft.get("taskId")? {
-    Some(DraftItem::Value(value)) => value.as_u64().map(TaskId::from_number),
-    Some(DraftItem::Draft(_)) | None => None,
-  })
+  let Some(DraftItem::Value(value)) = draft.get("taskId")? else {
+    return Ok(None);
+  };
+  Ok(value.as_u64().map(TaskId::from_number))
 }
 
 /// The task that owns `pi.live.run`, if busy.
@@ -260,9 +261,10 @@ fn task_id_of(draft: &Draft) -> SessionResult<Option<TaskId>> {
 ///
 /// A tracker failure.
 pub fn run_task_id(live: &Draft) -> SessionResult<Option<TaskId>> {
-  match child_draft(live, "run")? {
-    Some(run) => task_id_of(&run),
-    None => Ok(None),
+  if let Some(run) = child_draft(live, "run")? {
+    task_id_of(&run)
+  } else {
+    Ok(None)
   }
 }
 
@@ -390,10 +392,17 @@ pub fn tool_slot(live: &Draft, task_id: TaskId) -> SessionResult<Option<Draft>> 
   while low < high {
     let middle = low + (high - low) / 2;
     let candidate = nested.child(middle)?;
-    match task_id_of(&candidate)? {
-      Some(id) if id == task_id => return Ok(Some(candidate)),
-      Some(id) if id < task_id => low = middle + 1,
-      Some(_) | None => high = middle,
+    let Some(id) = task_id_of(&candidate)? else {
+      high = middle;
+      continue;
+    };
+    if id == task_id {
+      return Ok(Some(candidate));
+    }
+    if id < task_id {
+      low = middle + 1;
+    } else {
+      high = middle;
     }
   }
   Ok(None)

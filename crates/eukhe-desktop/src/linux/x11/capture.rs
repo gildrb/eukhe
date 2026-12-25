@@ -60,9 +60,10 @@ fn to_rgba(data: &[u8], format: PixelFormat, size: PixelSize) -> Option<Vec<u8>>
   let words = data.get(..pixels * 4)?;
   let mut out = Vec::with_capacity(pixels * 4);
   for bytes in words.as_chunks::<4>().0 {
-    let pixel = match format.order {
-      ImageOrder::MSB_FIRST => u32::from_be_bytes(*bytes),
-      _ => u32::from_le_bytes(*bytes),
+    let pixel = if let ImageOrder::MSB_FIRST = format.order {
+      u32::from_be_bytes(*bytes)
+    } else {
+      u32::from_le_bytes(*bytes)
     };
     let (red, green, blue) = (
       channel(pixel, format.red),
@@ -98,7 +99,7 @@ impl X11 {
         "depth {depth} stores {bits:?} bits per pixel; only 32-bit pixels are read"
       )));
     }
-    let visual = setup
+    let Some(visual) = setup
       .roots
       .iter()
       .flat_map(|screen| &screen.allowed_depths)
@@ -110,16 +111,21 @@ impl X11 {
           VisualClass::TRUE_COLOR | VisualClass::DIRECT_COLOR
         )
       })
-      .ok_or_else(|| failed(format!("visual {visual:#x} is no true-color visual")))?;
+    else {
+      return Err(::core::convert::Into::into(failed(format!(
+        "visual {visual:#x} is no true-color visual"
+      ))));
+    };
     let rgb = visual.red_mask | visual.green_mask | visual.blue_mask;
     Ok(PixelFormat {
       order: setup.image_byte_order,
       red: visual.red_mask,
       green: visual.green_mask,
       blue: visual.blue_mask,
-      alpha: match depth {
-        32 => Alpha::Premultiplied(!rgb),
-        _ => Alpha::Opaque,
+      alpha: if let 32 = depth {
+        Alpha::Premultiplied(!rgb)
+      } else {
+        Alpha::Opaque
       },
     })
   }
@@ -127,16 +133,19 @@ impl X11 {
   /// `window`'s content, shadow excluded.
   pub(in crate::linux) fn capture(&self, window: &Window) -> Result<Capture, Error> {
     let client = XWindow::of(&window.id)?;
-    let placed = self
-      .placed(client)
-      .map_err(|_| WindowError::NotFound(window.id.clone()))?;
+    let Ok(placed) = self.placed(client) else {
+      return Err(::core::convert::Into::into(WindowError::NotFound(
+        window.id.clone(),
+      )));
+    };
     let named = match self.extensions.composite {
       Support::Supported => self.capture_named(client, placed)?,
       Support::Unsupported => None,
     };
-    match named {
-      Some(capture) => Ok(capture),
-      None => self.capture_screen(placed),
+    if let Some(capture) = named {
+      Ok(capture)
+    } else {
+      self.capture_screen(placed)
     }
   }
 
@@ -216,7 +225,7 @@ impl X11 {
       .map_err(XError::from)?
       .reply()
       .map_err(XError::from)?;
-    let shows = intersect(
+    let Some(shows) = intersect(
       rect,
       GlobalRect {
         x: 0,
@@ -224,8 +233,11 @@ impl X11 {
         width: u32::from(screen.width),
         height: u32::from(screen.height),
       },
-    )
-    .ok_or_else(|| failed("the window lies off the screen".to_owned()))?;
+    ) else {
+      return Err(::core::convert::Into::into(failed(
+        "the window lies off the screen".to_owned(),
+      )));
+    };
     let root = self
       .conn
       .get_window_attributes(self.root)
@@ -285,14 +297,16 @@ impl X11 {
       .map_err(XError::from)?
       .reply()
       .map_err(XError::from)?;
-    let data = to_rgba(&reply.data, format, size).ok_or_else(|| {
-      failed(format!(
-        "the server returned {} bytes for {}x{} pixels",
-        reply.data.len(),
-        size.width,
-        size.height
-      ))
-    })?;
+    let Some(data) = to_rgba(&reply.data, format, size) else {
+      return Err(::core::convert::Into::into({
+        failed(format!(
+          "the server returned {} bytes for {}x{} pixels",
+          reply.data.len(),
+          size.width,
+          size.height
+        ))
+      }));
+    };
     Rgba::new(size, data)
   }
 }
@@ -319,72 +333,5 @@ fn intersect(a: GlobalRect, b: GlobalRect) -> Option<GlobalRect> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  const BGRX: PixelFormat = PixelFormat {
-    order: ImageOrder::LSB_FIRST,
-    red: 0x00ff_0000,
-    green: 0x0000_ff00,
-    blue: 0x0000_00ff,
-    alpha: Alpha::Opaque,
-  };
-
-  #[test]
-  fn little_endian_bgrx_reads_as_opaque_rgba() {
-    let size = PixelSize {
-      width: 2,
-      height: 1,
-    };
-    let data = [0x30, 0x20, 0x10, 0x00, 0xff, 0x00, 0x00, 0x99];
-    assert_eq!(
-      to_rgba(&data, BGRX, size),
-      Some(vec![0x10, 0x20, 0x30, 0xff, 0x00, 0x00, 0xff, 0xff])
-    );
-    assert_eq!(to_rgba(&data[..4], BGRX, size), None);
-  }
-
-  #[test]
-  fn premultiplied_alpha_is_undone() {
-    let argb = PixelFormat {
-      alpha: Alpha::Premultiplied(0xff00_0000),
-      ..BGRX
-    };
-    let size = PixelSize {
-      width: 1,
-      height: 1,
-    };
-    // Half-transparent white, premultiplied: 0x80 in every channel.
-    assert_eq!(
-      to_rgba(&[0x80, 0x80, 0x80, 0x80], argb, size),
-      Some(vec![0xff, 0xff, 0xff, 0x80])
-    );
-  }
-
-  #[test]
-  fn a_window_partly_off_screen_is_cut_to_it() {
-    let screen = GlobalRect {
-      x: 0,
-      y: 0,
-      width: 100,
-      height: 100,
-    };
-    let window = GlobalRect {
-      x: -10,
-      y: 90,
-      width: 50,
-      height: 50,
-    };
-    assert_eq!(
-      intersect(window, screen),
-      Some(GlobalRect {
-        x: 0,
-        y: 90,
-        width: 40,
-        height: 10
-      })
-    );
-    let away = GlobalRect { x: 200, ..window };
-    assert_eq!(intersect(away, screen), None);
-  }
-}
+#[path = "capture_tests.rs"]
+mod tests;

@@ -42,17 +42,17 @@ fn parse_authorization_input(input: &str) -> Option<String> {
 }
 
 fn error_detail(body: &Value) -> Option<String> {
-  for key in ["error_description", "message", "error"] {
-    if let Some(Value::String(value)) = body.get(key) {
-      return Some(value.clone());
-    }
-  }
-  body
-    .get("error")
-    .and_then(Value::as_object)
-    .and_then(|error| error.get("message"))
-    .and_then(Value::as_str)
-    .map(str::to_owned)
+  ["error_description", "message", "error"]
+    .iter()
+    .find_map(|key| body.get(*key).and_then(Value::as_str).map(str::to_owned))
+    .or_else(|| {
+      body
+        .get("error")
+        .and_then(Value::as_object)
+        .and_then(|error| error.get("message"))
+        .and_then(Value::as_str)
+        .map(str::to_owned)
+    })
 }
 
 async fn exchange_authorization_code(
@@ -90,14 +90,12 @@ async fn exchange_authorization_code(
     Ok((response, body))
   };
   let (response, body) = exchange.await.map_err(|error| {
-    error_or_cancelled(
-      if timeout.aborted() {
-        js_error("OpenRouter OAuth token exchange timed out")
-      } else {
-        error
-      },
-      signal,
-    )
+    let error = if timeout.aborted() {
+      js_error("OpenRouter OAuth token exchange timed out")
+    } else {
+      error
+    };
+    error_or_cancelled(error, signal)
   })?;
 
   if !response.ok() {
@@ -110,10 +108,12 @@ async fn exchange_authorization_code(
     )));
   }
 
-  match body.get("key").and_then(Value::as_str) {
-    Some(key) if !key.is_empty() => Ok(OAuthCredential::new("", key, MAX_SAFE_INTEGER)),
-    _ => Err(js_error("OpenRouter OAuth response carries no \"key\"")),
-  }
+  body
+    .get("key")
+    .and_then(Value::as_str)
+    .filter(|key| !key.is_empty())
+    .map(|key| OAuthCredential::new("", key, MAX_SAFE_INTEGER))
+    .ok_or_else(|| js_error("OpenRouter OAuth response carries no \"key\""))
 }
 
 async fn login_open_router(

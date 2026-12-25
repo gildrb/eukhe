@@ -417,26 +417,24 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   };
   // `sleep` returns a `'static` future, so building it before the race
   // keeps the select's arms from borrowing `runtime`.
-  let timer = match (request.max_request_ms > 0.0).then_some(request.max_request_ms) {
-    Some(ms) => {
-      let until = runtime.now()? + ms;
-      Some(runtime.sleep(until, &cx))
-    }
-    None => None,
-  };
+  let timer = (request.max_request_ms > 0.0)
+    .then(|| -> SessionResult<_> {
+      let until = runtime.now()? + request.max_request_ms;
+      Ok(runtime.sleep(until, &cx))
+    })
+    .transpose()?;
   let mut completion = std::pin::pin!(models.complete_simple(&model, context, options.into()));
-  let (message, breached) = match timer {
-    Some(mut timer) => {
-      tokio::select! {
-          message = completion.as_mut() => (message, None),
-          outcome = &mut timer => {
-              outcome?;
-              deadline_controller.abort(None);
-              (completion.as_mut().await, Some(request.max_request_ms))
-          }
-      }
+  let (message, breached) = if let Some(mut timer) = timer {
+    tokio::select! {
+        message = completion.as_mut() => (message, None),
+        outcome = &mut timer => {
+            outcome?;
+            deadline_controller.abort(None);
+            (completion.as_mut().await, Some(request.max_request_ms))
+        }
     }
-    None => (completion.as_mut().await, None),
+  } else {
+    (completion.as_mut().await, None)
   };
   // An abort mark or close: the abort invocation or the reopened task
   // handles the committed state.

@@ -47,17 +47,18 @@ pub(super) struct JobDocState {
 
 /// One `eukhe.job` document per job, keyed by the job id (version 1); the
 /// seed is the value.
-pub(super) static JOB_DOC: SessionDocFamily<JobDocState, JobDocState> =
-  match SessionDocFamily::define(DocFamilyDefinition {
+pub(super) static JOB_DOC: SessionDocFamily<JobDocState, JobDocState> = if let Ok(token) =
+  SessionDocFamily::define(DocFamilyDefinition {
     kind: JOB_DOC_KIND,
     version: 1,
     initial: |seed| seed,
     migrate: None,
     checkpoint_when: None,
   }) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.job has a valid version"),
-  };
+  token
+} else {
+  panic!("eukhe.job has a valid version")
+};
 
 /// The one end of a job, which the writer commits as the retirement of
 /// its node (and, for an exit, the exit on the node first).

@@ -403,7 +403,7 @@ pub fn context_tree_rows(tree: &Value, width: usize, scope: ContextTreeScope) ->
     for row in &rows[CONTEXT_ROW_BUDGET..] {
       hidden_total.add_fold(&row.node.own_usage);
     }
-    let noun = if hidden_count == 1 { "agent" } else { "agents" };
+    let noun = crate::memory_block::plural_word(hidden_count as u64, "agent", "agents");
     summary = Some(HiddenAgents {
       label: format!("{hidden_count} more {noun}"),
       tokens: crate::chrome::format_token_count(hidden_total.spent_tokens()),

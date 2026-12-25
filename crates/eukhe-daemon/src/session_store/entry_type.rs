@@ -22,45 +22,46 @@ pub enum EntryType {
   Other(String),
 }
 
+type EntryConstructor = fn() -> EntryType;
+
 impl EntryType {
+  /// Every known tag and the variant it names: the one table `as_str` and
+  /// `known` both read, so a tag is spelled in one place only.
+  const KNOWN: [(&'static str, EntryConstructor); 13] = [
+    ("session", || Self::Session),
+    ("message", || Self::Message),
+    ("custom_message", || Self::CustomMessage),
+    ("custom", || Self::Custom),
+    ("model_change", || Self::ModelChange),
+    ("thinking_level_change", || Self::ThinkingLevelChange),
+    ("service_tier_change", || Self::ServiceTierChange),
+    ("session_info", || Self::SessionInfo),
+    ("session_state", || Self::SessionState),
+    ("label", || Self::Label),
+    ("compaction", || Self::Compaction),
+    ("branch_summary", || Self::BranchSummary),
+    ("child_usage_attributed", || Self::ChildUsageAttributed),
+  ];
+
+  /// # Panics
+  ///
+  /// Panics when the table omits a known variant.
   #[must_use]
   pub fn as_str(&self) -> &str {
-    match self {
-      Self::Session => "session",
-      Self::Message => "message",
-      Self::CustomMessage => "custom_message",
-      Self::Custom => "custom",
-      Self::ModelChange => "model_change",
-      Self::ThinkingLevelChange => "thinking_level_change",
-      Self::ServiceTierChange => "service_tier_change",
-      Self::SessionInfo => "session_info",
-      Self::SessionState => "session_state",
-      Self::Label => "label",
-      Self::Compaction => "compaction",
-      Self::BranchSummary => "branch_summary",
-      Self::ChildUsageAttributed => "child_usage_attributed",
-      Self::Other(tag) => tag,
+    if let Self::Other(tag) = self {
+      return tag;
     }
+    Self::KNOWN
+      .iter()
+      .find_map(|(tag, make)| (make() == *self).then_some(*tag))
+      .expect("every known entry type is in the table")
   }
 
   /// The known tag `text` names, `None` for any other text.
   fn known(text: &str) -> Option<Self> {
-    Some(match text {
-      "session" => Self::Session,
-      "message" => Self::Message,
-      "custom_message" => Self::CustomMessage,
-      "custom" => Self::Custom,
-      "model_change" => Self::ModelChange,
-      "thinking_level_change" => Self::ThinkingLevelChange,
-      "service_tier_change" => Self::ServiceTierChange,
-      "session_info" => Self::SessionInfo,
-      "session_state" => Self::SessionState,
-      "label" => Self::Label,
-      "compaction" => Self::Compaction,
-      "branch_summary" => Self::BranchSummary,
-      "child_usage_attributed" => Self::ChildUsageAttributed,
-      _ => return None,
-    })
+    Self::KNOWN
+      .iter()
+      .find_map(|(tag, make)| (*tag == text).then_some(make()))
   }
 
   /// Entry types that represent user intent (vs daemon bookkeeping).
@@ -139,24 +140,5 @@ impl Default for EntryType {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  #[test]
-  fn a_known_tag_parses_to_its_variant() {
-    assert_eq!(EntryType::from("message"), EntryType::Message);
-    assert_eq!(
-      EntryType::from("child_usage_attributed"),
-      EntryType::ChildUsageAttributed
-    );
-  }
-
-  #[test]
-  fn an_unknown_tag_keeps_its_text_through_serde() {
-    let parsed: EntryType = serde_json::from_str(r#""ledger_probe""#).expect("a string tag parses");
-    assert_eq!(parsed, EntryType::Other("ledger_probe".to_owned()));
-    assert_eq!(
-      serde_json::to_string(&parsed).expect("serializes"),
-      r#""ledger_probe""#
-    );
-  }
-}
+#[path = "entry_type_tests.rs"]
+mod tests;

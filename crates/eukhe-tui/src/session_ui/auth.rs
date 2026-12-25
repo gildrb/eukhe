@@ -107,10 +107,12 @@ impl SessionUi {
       self.note("/logout is not available in this client yet", view);
       return;
     };
-    let (provider, account) = match args.split_once(char::is_whitespace) {
-      Some((provider, account)) => (provider, Some(account.trim())),
-      None => (args, None),
-    };
+    let (provider, account) =
+      if let Some((provider, account)) = args.split_once(char::is_whitespace) {
+        (provider, Some(account.trim()))
+      } else {
+        (args, None)
+      };
     let outcome = auth.0.logout(provider, account).await;
     self.apply_auth_outcome(outcome, provider, view).await;
     self.dirty = true;
@@ -408,22 +410,20 @@ impl SessionUi {
   /// `command` names the entry the user ran (`/mcp` or `/plugins`), so a
   /// failed roster load reports the command that failed.
   pub(crate) async fn open_mcp_view(&mut self, command: &str, view: &mut AgentView, search: &str) {
-    let data = match self
-      .bounded_request(
+    let Some(data) = self
+      .request_or_note(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::GetMcpConnections {
           id: None,
           active_session_id: self.active_session_id.clone(),
           rest: Map::default(),
         },
+        view,
+        &format!("{command} failed: "),
       )
       .await
-    {
-      Ok(data) => data,
-      Err(error) => {
-        self.note(&format!("{command} failed: {error:#}"), view);
-        return;
-      }
+    else {
+      return;
     };
     let mut mcp_view =
       crate::mcp_view::McpView::from_response(&data, picker_viewport_rows(view.terminal_rows()));

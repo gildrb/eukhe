@@ -138,13 +138,13 @@ impl BudgetGate {
   ) -> Arc<BudgetGate> {
     let gate = Self::over(agent_dir, session_id);
     if let Some(parent) = parent_session_id {
-      let entered = gate
-        .ledger
-        .ensure_child(parent)
-        .and_then(|existing| match existing {
-          Some(_) => Ok(()),
-          None => gate.ledger.join(parent).map(drop),
-        });
+      let entered = gate.ledger.ensure_child(parent).and_then(|existing| {
+        if existing.is_some() {
+          Ok(())
+        } else {
+          gate.ledger.join(parent).map(drop)
+        }
+      });
       match entered {
         // A parent without a budget; a session with an account of
         // its own.
@@ -257,13 +257,10 @@ impl BudgetGate {
   /// is `false`).
   #[must_use]
   pub fn report(&self) -> Option<BudgetReport> {
-    match self.read() {
-      Ok(report) => report,
-      Err(error) => {
-        tracing::warn!(session_id = self.agent(), %error, "the budget ledger was not read");
-        None
-      }
-    }
+    (self.read()).unwrap_or_else(|error| {
+      tracing::warn!(session_id = self.agent(), %error, "the budget ledger was not read");
+      None
+    })
   }
 
   /// What the budget still admits for this agent; `None`: the session
@@ -500,11 +497,10 @@ impl BudgetGate {
     limits: BudgetLimits,
   ) -> Result<CarveOutcome, BudgetError> {
     let outcome = self.ledger.carve(self.agent(), child_session_id, limits)?;
-    match &outcome {
-      CarveOutcome::Carved { report } | CarveOutcome::Refused { report, .. } => {
-        self.publish(report);
-      }
-    }
+    {
+      let (CarveOutcome::Carved { report } | CarveOutcome::Refused { report, .. }) = &outcome;
+      self.publish(report);
+    };
     Ok(outcome)
   }
 
@@ -672,12 +668,9 @@ impl BudgetGate {
   /// reservation then stays held until the session opens again, which
   /// settles it at what it held.
   fn settle(&self, id: u64, spend: BudgetAmounts) {
-    match self.ledger.settle(id, spend) {
-      Ok(report) => self.publish(&report),
-      Err(error) => {
+    (self.ledger.settle(id, spend)).map_or_else(|error| {
         tracing::warn!(session_id = self.agent(), id, %error, "a budget reservation did not settle");
-      }
-    }
+      }, |report| self.publish(&report));
   }
 
   /// Keep the reservation of the deferred response `key` open until its

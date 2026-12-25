@@ -185,9 +185,8 @@ pub(crate) async fn execute_loop_command(
       condition,
       prompt,
     } => {
-      let (condition, prompt) = match condition {
-        None => (None, prompt),
-        Some(arg) => {
+      let (condition, prompt) = if let Some(arg) = condition {
+        {
           // Only an unquoted first word is looked up; a word
           // of a stated condition is looked up, never run.
           let found = !arg.quoted && host.resolves(&arg.word).await;
@@ -195,6 +194,8 @@ pub(crate) async fn execute_loop_command(
             resolve_condition(&arg, prompt, found).map_err(LoopCommandError::Args)?;
           (Some(condition), prompt)
         }
+      } else {
+        (None, prompt)
       };
       Input::Enter {
         limit,

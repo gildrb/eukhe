@@ -484,9 +484,11 @@ fn open_leaf(
     // pinned parent fd instead.
     Err(nix::errno::Errno::ELOOP) => {
       let target = nix::fcntl::readlinkat(Some(dir.0), leaf).map_err(io_from_errno)?;
-      let target = target.into_string().map_err(|_| {
-        std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 link target")
-      })?;
+      let Ok(target) = target.into_string() else {
+        return Err(::core::convert::Into::into({
+          std::io::Error::new(std::io::ErrorKind::InvalidData, "non-UTF-8 link target")
+        }));
+      };
       Ok(OpenLeaf::Symlink { target })
     }
     Err(nix::errno::Errno::ENOENT) => Ok(OpenLeaf::Missing),

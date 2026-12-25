@@ -25,12 +25,5 @@ pub(crate) fn is_codemode_identifier(text: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn reaches_the_core() {
-    assert_eq!(to_codemode_identifier("my-tool"), "my_tool");
-    assert!(is_codemode_identifier("tools"));
-  }
-}
+#[path = "identifier_tests.rs"]
+mod tests;

@@ -161,9 +161,10 @@ impl Request<'_> {
     let action = if let Some(message) = not_saved {
       message.to_owned()
     } else {
-      let path = match &self.original {
-        Some(original) => amend(&self.dir, rule, &original.markdown)?,
-        None => save(&self.dir, rule)?,
+      let path = if let Some(original) = &self.original {
+        amend(&self.dir, rule, &original.markdown)?
+      } else {
+        save(&self.dir, rule)?
       };
       format!("Saved rule to {}.", path.display())
     };
@@ -283,9 +284,10 @@ pub(crate) async fn generate(
     .flat_map(outputs)
     .filter(|output| !output.content.is_empty())
     .collect();
-  let mut prefix = match deps.optchat.get().and_then(Weak::upgrade) {
-    Some(chat) => chat.side_request(conversation.id(), messages, cx).await?,
-    None => messages,
+  let mut prefix = if let Some(chat) = deps.optchat.get().and_then(Weak::upgrade) {
+    chat.side_request(conversation.id(), messages, cx).await?
+  } else {
+    messages
   };
   let mut prompt = request.prompt()?;
   let mut last_candidate = None;

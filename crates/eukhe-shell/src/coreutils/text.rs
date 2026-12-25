@@ -5,10 +5,14 @@ use std::path::Path;
 use super::{broken, flags, message, operands_or, options, reason, Io, Output, Syntax};
 
 pub(super) fn echo(args: &[String]) -> Option<Output> {
-  let (newline, words) = match args.first().and_then(|arg| flags(arg)) {
-    Some("n") => (false, &args[1..]),
-    Some(_) => return None,
-    None => (true, args),
+  let (newline, words) = if let Some(flag) = args.first().and_then(|arg| flags(arg)) {
+    if flag == "n" {
+      (false, &args[1..])
+    } else {
+      return None;
+    }
+  } else {
+    (true, args)
   };
   let mut stdout = words.join(" ").into_bytes();
   if newline {
@@ -169,10 +173,14 @@ pub(super) fn wc(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
       }
       Ok(())
     })?;
-    let line = match opts.operands.first() {
-      Some(operand) if *operand != "-" => format!("{count} {operand}\n"),
-      _ => format!("{count}\n"),
-    };
+    let line = opts
+      .operands
+      .first()
+      .filter(|operand| **operand != "-")
+      .map_or_else(
+        || format!("{count}\n"),
+        |operand| format!("{count} {operand}\n"),
+      );
     output.write_all(line.as_bytes()).map_err(Failure::Write)
   }))
 }

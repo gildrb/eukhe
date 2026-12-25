@@ -389,13 +389,13 @@ impl ProcessIdentity {
   /// to take over the claim of a live owner is worse than to wait.
   #[must_use]
   pub fn is_alive(&self) -> bool {
-    match is_process_alive(self.pid) {
-      Ok(true) | Err(_) => {}
-      Ok(false) => return false,
+    if let Ok(false) = is_process_alive(self.pid) {
+      return false;
     }
-    match self.process_start_id.as_deref() {
-      None => true,
-      Some(expected) => process_start_id(self.pid).is_none_or(|current| current == expected),
+    if let Some(expected) = self.process_start_id.as_deref() {
+      process_start_id(self.pid).is_none_or(|current| current == expected)
+    } else {
+      true
     }
   }
 }
@@ -404,74 +404,8 @@ impl ProcessIdentity {
 /// both reachable on Linux (a pid without a /proc entry takes the
 /// kill(0) fallback), so the fallback is testable without /proc.
 #[cfg(test)]
-mod liveness_tests {
-  use super::*;
-
-  /// This very process reads alive wherever the probe lands: /proc's
-  /// state line on Linux, kill(0) + the process record where /proc is
-  /// not mounted.
-  #[test]
-  fn a_live_process_reads_alive() {
-    assert!(is_process_alive(std::process::id()).expect("liveness probe"));
-  }
-
-  /// A pid beyond `pid_t`'s range cannot name a process - and must not
-  /// wrap into kill's negative "every process" argument.
-  #[test]
-  fn a_pid_beyond_the_pidt_range_is_dead() {
-    assert!(!is_process_alive(u32::MAX).expect("liveness probe"));
-  }
-
-  /// A pid that cannot exist has no /proc entry even on Linux, so it
-  /// exercises the kill(0) fallback on both probe families and reads
-  /// dead.
-  #[test]
-  fn a_nonexistent_pid_reads_dead_through_the_fallback() {
-    assert!(!is_process_alive(100_000_000).expect("liveness probe"));
-  }
-
-  /// A dead pid answers `None` without spawning `ps`: the parent re-runs
-  /// this test with a `PATH` whose only `ps` is a fake that would turn
-  /// any spawn into `Some("ps:...")`.
-  #[test]
-  fn a_dead_pid_has_no_identity_and_spawns_no_ps() {
-    use std::os::unix::fs::PermissionsExt;
-    const CHILD: &str = "EUKHE_TYPES_DEAD_PID_PS_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-      let dir = tempfile::tempdir().expect("temp dir");
-      let fake_ps = dir.path().join("ps");
-      std::fs::write(&fake_ps, "#!/bin/sh\necho 'Thu Jan  1 00:00:00 1970'\n")
-        .expect("write the fake ps");
-      std::fs::set_permissions(&fake_ps, std::fs::Permissions::from_mode(0o755))
-        .expect("make the fake ps executable");
-      let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([
-          "--exact",
-          "platform::process::liveness_tests::a_dead_pid_has_no_identity_and_spawns_no_ps",
-        ])
-        .env(CHILD, "1")
-        .env("PATH", dir.path())
-        .output()
-        .expect("re-run with only the fake ps on PATH");
-      assert!(
-        output.status.success(),
-        "{}{}",
-        String::from_utf8_lossy(&output.stdout),
-        String::from_utf8_lossy(&output.stderr)
-      );
-      return;
-    }
-    // A spawned `ps` resolves to the fake and would answer `Some("ps:...")`.
-    let ps = std::process::Command::new("ps").output().unwrap();
-    assert!(
-      !ps.stdout.is_empty(),
-      "{}",
-      String::from_utf8_lossy(&ps.stdout)
-    );
-    assert_eq!(process_start_id(100_000_000), None);
-    assert!(process_start_id(std::process::id()).is_some());
-  }
-}
+#[path = "process_liveness_tests_tests.rs"]
+mod liveness_tests;
 
 /// The `/bin/ps` probes vs `ps` itself: the identity and zombie state
 /// must match byte-for-byte with `ps` unresolvable on `PATH` (the test
@@ -574,94 +508,8 @@ mod darwin_ps_probe_tests {
 /// resume restores SIGINT's default action. Runs in a re-exec'd child,
 /// whose death by the restored default action is the proof.
 #[cfg(test)]
-mod suspend_shield_tests {
-  use super::*;
-  use nix::sys::signal::{raise, Signal};
-  use std::os::unix::process::ExitStatusExt;
-
-  #[test]
-  fn shield_swallows_sigint_and_restore_returns_the_default_action() {
-    const CHILD: &str = "EUKHE_TYPES_SIGINT_SHIELD_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-      let output = std::process::Command::new(
-                std::env::current_exe().expect("test binary"),
-            )
-            .args([
-                "--exact",
-                "platform::process::suspend_shield_tests::shield_swallows_sigint_and_restore_returns_the_default_action",
-                "--nocapture",
-            ])
-            .env(CHILD, "1")
-            .output()
-            .expect("re-run the shield test in a child");
-      let stdout = String::from_utf8_lossy(&output.stdout);
-      let stderr = String::from_utf8_lossy(&output.stderr);
-      assert!(
-        stdout.contains("shield held"),
-        "the shield swallowed SIGINT twice before the restore:\n{stdout}{stderr}"
-      );
-      assert_eq!(
-        output.status.signal(),
-        Some(libc::SIGINT),
-        "the restored default action terminates on SIGINT:\n{stdout}{stderr}"
-      );
-      return;
-    }
-    ignore_sigint_for_suspend().expect("shield");
-    raise(Signal::SIGINT).expect("raise SIGINT under the shield");
-    // A second suspend window re-arms the same handler.
-    restore_default_sigint().expect("restore");
-    ignore_sigint_for_suspend().expect("re-arm the shield");
-    raise(Signal::SIGINT).expect("raise SIGINT under the re-armed shield");
-    println!("shield held");
-    restore_default_sigint().expect("restore");
-    raise(Signal::SIGINT).expect("raise SIGINT after the restore");
-    std::thread::sleep(std::time::Duration::from_secs(5));
-    panic!("SIGINT did not terminate the process after the restore");
-  }
-
-  /// A SIGINT generated inside the window but still pending when the
-  /// window closes is swallowed: the restore delivers it under the
-  /// raised shield. Pinned with a SIGINT pending on the restoring
-  /// thread itself (raised while that thread blocks it); before the
-  /// fix the restore lowered the shield first, and the pending signal
-  /// ran the default action at the unblock -- the TUI that died right
-  /// after its external editor exited.
-  #[test]
-  fn a_sigint_pending_at_the_restore_is_swallowed() {
-    const CHILD: &str = "EUKHE_TYPES_SIGINT_PENDING_CHILD";
-    if std::env::var_os(CHILD).is_none() {
-      let output = std::process::Command::new(std::env::current_exe().expect("test binary"))
-        .args([
-          "--exact",
-          "platform::process::suspend_shield_tests::a_sigint_pending_at_the_restore_is_swallowed",
-          "--nocapture",
-        ])
-        .env(CHILD, "1")
-        .output()
-        .expect("re-run the pending-SIGINT test in a child");
-      let stdout = String::from_utf8_lossy(&output.stdout);
-      let stderr = String::from_utf8_lossy(&output.stderr);
-      assert!(
-        output.status.success() && stdout.contains("pending SIGINT swallowed"),
-        "the SIGINT pending at the restore must not terminate the process \
-                 ({:?}):\n{stdout}{stderr}",
-        output.status
-      );
-      return;
-    }
-    let mut sigint = nix::sys::signal::SigSet::empty();
-    sigint.add(Signal::SIGINT);
-    ignore_sigint_for_suspend().expect("shield");
-    sigint.thread_block().expect("block SIGINT on this thread");
-    raise(Signal::SIGINT).expect("raise SIGINT inside the window");
-    restore_default_sigint().expect("restore");
-    sigint
-      .thread_unblock()
-      .expect("unblock SIGINT on this thread");
-    println!("pending SIGINT swallowed");
-  }
-}
+#[path = "process_suspend_shield_tests_tests.rs"]
+mod suspend_shield_tests;
 
 /// The executable-path probe: the own pid resolves to the running binary,
 /// and pid 0 (the no-process sentinel) never does. `PATH_MAX`-sized paths
@@ -669,24 +517,5 @@ mod suspend_shield_tests {
 /// one contract callers rely on - a resolved path names a live process's
 /// image, never a guess.
 #[cfg(test)]
-mod executable_path_tests {
-  use super::*;
-
-  #[test]
-  fn own_pid_resolves_and_zero_does_not() {
-    let resolved =
-      process_executable_path(std::process::id()).expect("the own pid's executable must resolve");
-    let current = std::env::current_exe().expect("current_exe");
-    let resolved_name = resolved
-      .file_name()
-      .map_or(String::new(), |name| name.to_string_lossy().to_string());
-    let current_name = current
-      .file_name()
-      .map_or(String::new(), |name| name.to_string_lossy().to_string());
-    assert_eq!(
-      resolved_name, current_name,
-      "the own pid must resolve to the running executable ({resolved:?} vs {current:?})"
-    );
-    assert_eq!(process_executable_path(0), None);
-  }
-}
+#[path = "process_executable_path_tests_tests.rs"]
+mod executable_path_tests;

@@ -184,9 +184,10 @@ impl WorkflowView {
       return WorkflowViewAction::None;
     }
     if kb.matches(key, "tui.select.confirm") {
-      return match self.cursor() {
-        Some(_) => WorkflowViewAction::OpenAgents,
-        None => WorkflowViewAction::None,
+      return if self.cursor().is_some() {
+        WorkflowViewAction::OpenAgents
+      } else {
+        WorkflowViewAction::None
       };
     }
     if key == "c" {

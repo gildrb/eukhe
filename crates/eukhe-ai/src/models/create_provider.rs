@@ -134,9 +134,10 @@ impl Catalog {
         let index = merged
           .iter()
           .position(|entry| entry.model_type() == model.model_type() && entry.id() == model.id());
-        match index {
-          Some(index) => merged[index] = model,
-          None => merged.push(model),
+        if let Some(index) = index {
+          merged[index] = model;
+        } else {
+          merged.push(model);
         }
       }
       merged.into()
@@ -293,15 +294,17 @@ pub(crate) fn build_provider(input: CreateProviderOptions) -> Provider {
       let (provider_id, request_model, handle) =
         (provider_id.clone(), model.clone(), handle.clone());
       lazy_stream(model, async move {
-        let fetch = implementation.ok_or_else(|| {
-          models_error(
-            ModelsErrorCode::Provider,
-            format!(
-              "Provider {provider_id} does not support deferred responses for \"{}\"",
-              request_model.api
-            ),
-          )
-        })?;
+        let Some(fetch) = implementation else {
+          return Err(::core::convert::Into::into({
+            models_error(
+              ModelsErrorCode::Provider,
+              format!(
+                "Provider {provider_id} does not support deferred responses for \"{}\"",
+                request_model.api
+              ),
+            )
+          }));
+        };
         Ok(fetch(&request_model, &handle, options))
       })
     }));

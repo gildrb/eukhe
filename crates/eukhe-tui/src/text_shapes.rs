@@ -133,9 +133,10 @@ impl<'t> Caps<'t> {
 
   /// Capture `index` (0: the whole fit); `None` when it took no part.
   pub(crate) fn get(&self, index: usize) -> Option<&str> {
-    match index.checked_sub(1) {
-      None => Some(self.whole.as_str()),
-      Some(group) => self.groups.get(group)?.as_deref(),
+    if let Some(group) = index.checked_sub(1) {
+      self.groups.get(group)?.as_deref()
+    } else {
+      Some(self.whole.as_str())
     }
   }
 

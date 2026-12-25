@@ -22,9 +22,10 @@ pub(crate) fn registered_abort(signal: &AbortSignal) -> impl Future<Output = ()>
 /// without one. The losing branch of a `select!` against a wait that must be
 /// cancelled by an abort.
 pub async fn abort_wait(signal: Option<&AbortSignal>) {
-  match signal {
-    Some(signal) => registered_abort(signal).await,
-    None => std::future::pending().await,
+  if let Some(signal) = signal {
+    registered_abort(signal).await;
+  } else {
+    let () = std::future::pending().await;
   }
 }
 
@@ -37,9 +38,10 @@ pub fn operation_signal(signal: Option<AbortSignal>) -> AbortSignal {
 /// Wait for the watch notification, which precedes token cancellation.
 /// An absent signal never resolves.
 pub(crate) async fn wait_for_abort_reason(signal: Option<&AbortSignal>) -> Thrown {
-  match signal {
-    Some(signal) => signal.cancelled().await,
-    None => std::future::pending().await,
+  if let Some(signal) = signal {
+    signal.cancelled().await
+  } else {
+    std::future::pending().await
   }
 }
 
@@ -101,60 +103,15 @@ pub async fn race_with_abort_signal<T: Send + 'static>(
   tokio::select! {
       biased;
       () = aborted => Err(abort_reason(signal)),
-      joined = &mut handle => match joined {
-          Ok(result) => result,
-          Err(error) if error.is_panic() => std::panic::resume_unwind(error.into_panic()),
-          Err(error) => Err(super::diagnostics::thrown(error)),
-      },
+      joined = &mut handle => joined.unwrap_or_else(|error| {
+          if error.is_panic() {
+            std::panic::resume_unwind(error.into_panic())
+          }
+          Err(super::diagnostics::thrown(error))
+      }),
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use std::sync::atomic::{AtomicBool, Ordering};
-  use std::sync::Arc;
-
-  use super::*;
-
-  #[tokio::test]
-  async fn returns_the_operation_result_while_the_signal_is_open() {
-    let signal = operation_signal(None);
-    assert!(!signal.aborted());
-    let result = race_with_abort_signal(async { Ok::<_, Thrown>(7) }, &signal).await;
-    assert_eq!(result.unwrap(), 7);
-    let failed = race_with_abort_signal(
-      async { Err::<i32, _>(ErrorObject::new("boom").thrown()) },
-      &signal,
-    )
-    .await;
-    assert_eq!(failed.unwrap_err().to_string(), "boom");
-  }
-
-  #[tokio::test]
-  async fn rejects_with_the_abort_reason_and_keeps_the_abandoned_operation_running() {
-    let controller = AbortController::new();
-    let signal = operation_signal(Some(controller.signal()));
-    let (release, released) = tokio::sync::oneshot::channel::<()>();
-    let finished = Arc::new(AtomicBool::new(false));
-    let flag = Arc::clone(&finished);
-    let operation = async move {
-      released.await.ok();
-      flag.store(true, Ordering::SeqCst);
-      Ok::<_, Thrown>(())
-    };
-    let race = race_with_abort_signal(operation, &signal);
-    let abort = async {
-      tokio::task::yield_now().await;
-      controller.abort(Some(ErrorObject::named("AbortError", "stop").thrown()));
-    };
-    let (result, ()) = tokio::join!(race, abort);
-    assert_eq!(result.unwrap_err().to_string(), "stop");
-    release.send(()).unwrap();
-    while !finished.load(Ordering::SeqCst) {
-      tokio::task::yield_now().await;
-    }
-
-    let already = race_with_abort_signal(async { Ok::<_, Thrown>(1) }, &signal).await;
-    assert_eq!(already.unwrap_err().to_string(), "stop");
-  }
-}
+#[path = "abort_tests.rs"]
+mod tests;

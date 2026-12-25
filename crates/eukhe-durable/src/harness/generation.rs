@@ -521,20 +521,19 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     .and_then(RetryNote::lowered)
     .unwrap_or(agent.thinking_level);
   // The compaction this preparation waited for, if it resumes after one.
-  let waited = match (compacted, &overflow) {
-    (Some(child), Some(_)) => Some((child, Compaction::Overflow)),
-    (Some(child), None) if blocked => Some((child, Compaction::Threshold)),
-    _ => None,
-  };
+  let waited = compacted.and_then(|child| {
+    overflow
+      .is_some()
+      .then_some((child, Compaction::Overflow))
+      .or_else(|| blocked.then_some((child, Compaction::Threshold)))
+  });
   if let Some((child, compaction)) = waited {
     let outcomes = runtime.outcomes::<CompactionResult>(&[child], &cx).await?;
     let (ended, failure) = compaction_end(outcomes.first());
     if after_compaction(compaction, ended).is_err() {
-      let text = match (overflow, failure) {
-        (Some(overflow), _) => overflow,
-        (None, Some(failure)) => failure,
-        (None, None) => "Compaction found nothing to compact".to_owned(),
-      };
+      let text = overflow
+        .or(failure)
+        .unwrap_or_else(|| "Compaction found nothing to compact".to_owned());
       return fail_model_error(&runtime, text, &cx).await;
     }
   }
@@ -544,16 +543,14 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let shown = replay_sections(&view.messages);
   let report_runtime = runtime.clone();
   let report = move |error: SessionError| report_runtime.report(error);
-  let env = match runtime.env(&cx).await {
-    Ok(env) => env,
-    Err(error) => {
-      if cx.aborted() {
-        return Err(error);
-      }
+  let env = runtime.env(&cx).await.or_else(|error| {
+    if cx.aborted() {
+      Err(error)
+    } else {
       report(error)?;
-      None
+      Ok(None)
     }
-  };
+  })?;
   let tokenizer = model_tokenizer(&resolved);
   let input = PromptInput {
     conversation_id,
@@ -586,14 +583,14 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     };
     // Only the first request reads the previous turn's threshold. Later
     // requests guard the window without rewriting the active turn.
-    let (tokens, last) = match (counted, task.input.rounds.is_first()) {
-      (Some(tokens), true) => (tokens, last_turn_tokens(&view)),
-      (Some(tokens), false) => (tokens, 0),
-      (None, first) => {
+    let first = task.input.rounds.is_first();
+    let (tokens, last) = counted.map_or_else(
+      || {
         let (tokens, last) = measured_context(&view, planned_messages(&entries), &tokenizer);
         (tokens, if first { last } else { 0 })
-      }
-    };
+      },
+      |tokens| (tokens, if first { last_turn_tokens(&view) } else { 0 }),
+    );
     plan(
       &view,
       policy,
@@ -889,16 +886,17 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   {
     options.stream.request.stream_idle_timeout_ms = Some(ms_f64(idle_after_stall(*idle_ms)));
   }
-  let window = match stream_options.deferred {
-    Some(DeferredRequest::Window(Some(window))) => window,
-    Some(DeferredRequest::Window(None) | DeferredRequest::Flag(_)) | None => {
-      DeferredWindow::Hours24
-    }
+  let window = if let Some(DeferredRequest::Window(Some(window))) = stream_options.deferred {
+    window
+  } else {
+    DeferredWindow::Hours24
   };
-  let window_ms = match window {
-    DeferredWindow::Minutes15 => 15.0 * 60_000.0,
-    DeferredWindow::Hours1 => 60.0 * 60_000.0,
-    DeferredWindow::Hours24 => 24.0 * 60.0 * 60_000.0,
+  let window_ms = if window == DeferredWindow::Minutes15 {
+    15.0 * 60_000.0
+  } else if window == DeferredWindow::Hours1 {
+    60.0 * 60_000.0
+  } else {
+    24.0 * 60.0 * 60_000.0
   };
   let sent_at = runtime.now()?;
   let (message, interruption) = stream_response(
@@ -1214,22 +1212,22 @@ async fn provider_tokens(
   let mut request = stream.simple_stream_options().stream.request;
   request.signal = Some(runtime.signal());
   let options = ModelsCapabilityOptions::from(CapabilityOptions { request });
-  match runtime
+  (runtime
     .models()
     .count_tokens(model, request_context(messages), options)
-    .await
-  {
-    Ok(count) => Some(count.input_tokens),
-    Err(error) => {
-      tracing::warn!(
-          provider = %model.provider,
-          model = %model.id,
-          %error,
-          "provider token count failed; the compaction threshold uses the local count"
-      );
-      None
-    }
-  }
+    .await)
+    .map_or_else(
+      |error| {
+        tracing::warn!(
+            provider = %model.provider,
+            model = %model.id,
+            %error,
+            "provider token count failed; the compaction threshold uses the local count"
+        );
+        None
+      },
+      |count| Some(count.input_tokens),
+    )
 }
 
 /// `{ reason }` failure detail.
@@ -1299,13 +1297,15 @@ async fn fail_no_model(
   reference: Option<&ModelRef>,
   cx: &Context,
 ) -> SessionResult<()> {
-  let message = match reference {
-    None => "No model is configured".to_owned(),
-    Some(reference) => format!(
-      "Model {}/{} is not available",
-      reference.provider, reference.model_id
-    ),
-  };
+  let message = reference.map_or_else(
+    || "No model is configured".to_owned(),
+    |reference| {
+      format!(
+        "Model {}/{} is not available",
+        reference.provider, reference.model_id
+      )
+    },
+  );
   fail_run(runtime, message, "no_model", |_| Ok(None), cx).await
 }
 

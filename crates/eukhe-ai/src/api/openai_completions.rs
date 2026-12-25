@@ -63,15 +63,15 @@ fn extra_option<T: DeserializeOwned>(
   options: &ProviderStreamOptions,
   key: &str,
 ) -> Result<Option<T>, InvalidOptionError> {
-  match options.extra.get(key) {
-    None | Some(JsonValue::Null) => Ok(None),
-    Some(value) => serde_json::from_value(value.clone())
-      .map(Some)
-      .map_err(|error| InvalidOptionError {
-        key: key.to_owned(),
-        message: error.to_string(),
-      }),
-  }
+  let Some(value) = options.extra.get(key).filter(|value| !value.is_null()) else {
+    return Ok(None);
+  };
+  serde_json::from_value(value.clone())
+    .map(Some)
+    .map_err(|error| InvalidOptionError {
+      key: key.to_owned(),
+      message: error.to_string(),
+    })
 }
 
 impl OpenAICompletionsOptions {
@@ -354,8 +354,8 @@ pub fn stream(
   context: &TranscriptContext,
   options: ProviderStreamOptions,
 ) -> AssistantMessageEventStream {
-  match OpenAICompletionsOptions::from_provider_options(options) {
-    Ok(options) => stream_with_options(model, context, options),
+  let options = match OpenAICompletionsOptions::from_provider_options(options) {
+    Ok(options) => options,
     Err(error) => {
       let stream = AssistantMessageEventStream::new();
       let output = crate::api::pending_message(model, model.api.clone());
@@ -371,9 +371,10 @@ pub fn stream(
         Err(failure),
         super::StreamEnd::WithResult,
       );
-      stream
+      return stream;
     }
-  }
+  };
+  stream_with_options(model, context, options)
 }
 
 /// TS `streamSimple`: provider-neutral options mapped onto

@@ -62,9 +62,13 @@ impl<'de> Deserialize<'de> for Limit {
           "time_s" => 1_000,
           _ => 1,
         };
-        let amount = amount.checked_mul(scale).ok_or_else(|| {
-          <D::Error as serde::de::Error>::custom("legacy workflow budget exceeds ledger precision")
-        })?;
+        let Some(amount) = amount.checked_mul(scale) else {
+          return Err(::core::convert::Into::into({
+            <D::Error as serde::de::Error>::custom(
+              "legacy workflow budget exceeds ledger precision",
+            )
+          }));
+        };
         Ok(Self { key, amount })
       }
     }
@@ -148,9 +152,10 @@ fn bounds(batch: &Batch) -> Bounds {
 }
 
 fn lim(value: Option<u64>) -> Lim {
-  match value {
-    Some(value) => Lim::Value(value),
-    None => Lim::Unlimited,
+  if let Some(value) = value {
+    Lim::Value(value)
+  } else {
+    Lim::Unlimited
   }
 }
 
@@ -165,10 +170,7 @@ fn dirs(path: &str) -> Vec<Dir> {
 fn path_text(dirs: &[Dir]) -> String {
   dirs
     .iter()
-    .map(|dir| match dir {
-      Dir::Left => 'L',
-      Dir::Right => 'R',
-    })
+    .map(|dir| if *dir == Dir::Left { 'L' } else { 'R' })
     .collect()
 }
 
@@ -206,9 +208,10 @@ fn normalized(path: &str, workspace: Option<&Path>) -> Result<String, BatchRefus
   };
   let target = Path::new(path.trim());
   let relative = if target.is_absolute() {
-    workspace
-      .and_then(|root| target.strip_prefix(root).ok())
-      .ok_or_else(bad)?
+    let Some(relative) = workspace.and_then(|root| target.strip_prefix(root).ok()) else {
+      return Err(bad());
+    };
+    relative
   } else {
     target
   };

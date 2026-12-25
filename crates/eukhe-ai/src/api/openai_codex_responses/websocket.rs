@@ -60,9 +60,10 @@ impl WebSocketListener {
   /// The next dispatched event; pending forever once the socket dropped
   /// its listener set (a socket that never fires again).
   pub(crate) async fn next(&mut self) -> WebSocketEvent {
-    match self.receiver.recv().await {
-      Some(event) => event,
-      None => std::future::pending().await,
+    if let Some(event) = self.receiver.recv().await {
+      event
+    } else {
+      std::future::pending().await
     }
   }
 }

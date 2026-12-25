@@ -1,4 +1,4 @@
-use eukhe_bend::rules::limits::{prefix, Key, Prefix};
+use eukhe_bend::rules::limits::{prefix, Prefix};
 use eukhe_types::budget::{BudgetDimension, RunKind, RunLimits};
 use eukhe_types::budget_input::{key_dimension, parse_limit, BudgetTextError};
 
@@ -52,12 +52,15 @@ fn run_prefix(message: &str, names: &[&str]) -> Result<Option<RunAsk>, BudgetTex
         Some(_) if !value.is_empty() => BudgetTextError::Repeated {
           name: key.to_owned(),
         },
-        Some(dimension) => match parse_limit(dimension, key, value) {
-          Ok(_) => BudgetTextError::Repeated {
-            name: key.to_owned(),
-          },
-          Err(error) => error,
-        },
+        Some(dimension) => {
+          if let Err(error) = parse_limit(dimension, key, value) {
+            error
+          } else {
+            BudgetTextError::Repeated {
+              name: key.to_owned(),
+            }
+          }
+        }
         None => BudgetTextError::UnknownWord { word },
       });
     }
@@ -68,13 +71,7 @@ fn run_prefix(message: &str, names: &[&str]) -> Result<Option<RunAsk>, BudgetTex
   }
   let mut set = RunLimits::default();
   for (key, value) in pairs {
-    let (dimension, name) = match key {
-      Key::Cost => (BudgetDimension::Cost, "cost"),
-      Key::Tokens => (BudgetDimension::Tokens, "tokens"),
-      Key::Time => (BudgetDimension::Time, "time"),
-      Key::Calls => (BudgetDimension::ToolCalls, "calls"),
-      Key::Requests => (BudgetDimension::Requests, "requests"),
-    };
+    let (dimension, name) = KEY_FACTS[key as usize];
     set = set.with(dimension, Some(parse_limit(dimension, name, &value)?));
   }
   Ok(Some(RunAsk {
@@ -86,6 +83,14 @@ fn run_prefix(message: &str, names: &[&str]) -> Result<Option<RunAsk>, BudgetTex
     rest,
   }))
 }
+
+const KEY_FACTS: [(BudgetDimension, &str); 5] = [
+  (BudgetDimension::Cost, "cost"),
+  (BudgetDimension::Tokens, "tokens"),
+  (BudgetDimension::Time, "time"),
+  (BudgetDimension::ToolCalls, "calls"),
+  (BudgetDimension::Requests, "requests"),
+];
 
 impl BudgetGate {
   /// The principal's message `text`: sent while the session runs
@@ -140,49 +145,5 @@ impl BudgetGate {
 }
 
 #[cfg(test)]
-mod tests {
-  use eukhe_types::budget::{LimitValue, RunLimits};
-
-  use super::{run_prefix, RunAsk};
-
-  /// A message's `/b` prefix names presets and limits; a message without
-  /// one has none, and a value that does not read is refused by name.
-  #[test]
-  fn the_b_prefix_reads_presets_and_limits() {
-    let read =
-      |text: &str| run_prefix(text, &["quick", "deep", "mine"]).map_err(|error| error.to_string());
-    let ask = |presets: &[&str], set: RunLimits, rest: &str| {
-      Ok(Some(RunAsk {
-        presets: presets.iter().map(|name| (*name).to_owned()).collect(),
-        set,
-        rest: rest.to_owned(),
-      }))
-    };
-    assert_eq!(
-      [
-        read("fix the parser"),
-        read("/budget"),
-        read("/b quick fix the parser"),
-        read("/b mine cost=2 time=unlimited fix it"),
-        read("/b cost=abc fix it"),
-        read("/b cost=1 cost=2 fix it"),
-      ],
-      [
-        Ok(None),
-        Ok(None),
-        ask(&["quick"], RunLimits::default(), "fix the parser"),
-        ask(
-          &["mine"],
-          RunLimits {
-            cost_micros: Some(LimitValue::At(2_000_000)),
-            time_ms: Some(LimitValue::Unlimited),
-            ..RunLimits::default()
-          },
-          "fix it"
-        ),
-        Err("cost \"abc\": expected dollars, like 1.50 or $1.50".to_string()),
-        Err("cost is given twice".to_string()),
-      ]
-    );
-  }
-}
+#[path = "prefix_tests.rs"]
+mod tests;

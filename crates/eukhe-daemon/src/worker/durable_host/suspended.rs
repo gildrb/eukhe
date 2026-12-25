@@ -136,7 +136,7 @@ fn migrate_suspended(value: &JsonObject, _from: u64) -> Result<SuspendedState, C
 }
 
 /// The conversation-scope `eukhe.daemon.suspended` document (version 2).
-static SUSPENDED_DOC: ConversationDoc<SuspendedState> = match ConversationDoc::define(
+static SUSPENDED_DOC: ConversationDoc<SuspendedState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: "eukhe.daemon.suspended",
     version: 2,
@@ -146,8 +146,9 @@ static SUSPENDED_DOC: ConversationDoc<SuspendedState> = match ConversationDoc::d
   },
   LatestFork::Current,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("eukhe.daemon.suspended has a valid version"),
+  token
+} else {
+  panic!("eukhe.daemon.suspended has a valid version")
 };
 
 /// Read the withdrawn inputs of `conversation_id` (defaults when never
@@ -161,12 +162,13 @@ pub(crate) async fn read_suspended(
   conversation_id: ConversationId,
   cx: &Context,
 ) -> SessionResult<SuspendedState> {
-  match harness
+  if let Some(value) = harness
     .snapshot(&SUSPENDED_DOC, conversation_id, cx)
     .await?
   {
-    Some(value) => from_json(&JsonValue::Object(value)).map_err(SessionError::other),
-    None => Ok(SuspendedState::default()),
+    from_json(&JsonValue::Object(value)).map_err(SessionError::other)
+  } else {
+    Ok(SuspendedState::default())
   }
 }
 

@@ -25,17 +25,19 @@ pub(crate) enum Resolved<'s> {
 impl<'s> Resolved<'s> {
   /// `value ?? fallback` treats `null` as absent.
   fn non_nullish(self) -> Option<Self> {
-    match self {
-      Self::Value(JsValue::Null) => None,
-      Self::Value(_) | Self::Function | Self::Number(_) => Some(self),
+    if matches!(self, Self::Value(JsValue::Null)) {
+      None
+    } else {
+      Some(self)
     }
   }
 
   /// The schema object, when this is one (`Schema.IsSchemaObject`).
   pub(crate) fn schema_object(self) -> Option<&'s JsValue> {
-    match self {
-      Self::Value(value @ JsValue::Object(_)) => Some(value),
-      Self::Value(_) | Self::Function | Self::Number(_) => None,
+    if let Self::Value(value @ JsValue::Object(_)) = self {
+      Some(value)
+    } else {
+      None
     }
   }
 }
@@ -119,26 +121,26 @@ fn pointer_index<'s>(index: &str, value: Resolved<'s>) -> Option<Resolved<'s>> {
   if is_unsafe_property_key(index) {
     return None;
   }
-  match value {
-    Resolved::Value(JsValue::Object(object)) => object
+  if let Resolved::Value(JsValue::Object(object)) = value {
+    return object
       .get_own(index)
       .map(Resolved::Value)
-      .or_else(|| NativeFunction::inherited(index).map(|_| Resolved::Function)),
-    Resolved::Value(JsValue::Array(items)) => {
-      if index == "length" {
-        return Some(Resolved::Number(usize_to_f64(items.len())));
-      }
-      if let Some(position) = array_index_key(index) {
-        return usize::try_from(position)
-          .ok()
-          .and_then(|position| items.get(position))
-          .map(Resolved::Value);
-      }
-      (ARRAY_METHODS.contains(&index) || NativeFunction::inherited(index).is_some())
-        .then_some(Resolved::Function)
-    }
-    Resolved::Value(_) | Resolved::Function | Resolved::Number(_) => None,
+      .or_else(|| NativeFunction::inherited(index).map(|_| Resolved::Function));
   }
+  if let Resolved::Value(JsValue::Array(items)) = value {
+    if index == "length" {
+      return Some(Resolved::Number(usize_to_f64(items.len())));
+    }
+    if let Some(position) = array_index_key(index) {
+      return usize::try_from(position)
+        .ok()
+        .and_then(|position| items.get(position))
+        .map(Resolved::Value);
+    }
+    return (ARRAY_METHODS.contains(&index) || NativeFunction::inherited(index).is_some())
+      .then_some(Resolved::Function);
+  }
+  None
 }
 
 /// `Pointer.Get(value, pointer)`.
@@ -152,26 +154,22 @@ fn pointer_get<'s>(value: &'s JsValue, pointer: &str) -> Option<Resolved<'s>> {
 fn first_found<T, E>(
   results: impl IntoIterator<Item = Result<Option<T>, E>>,
 ) -> Result<Option<T>, E> {
-  for result in results {
-    if let Some(found) = result? {
-      return Ok(Some(found));
-    }
-  }
-  Ok(None)
+  results
+    .into_iter()
+    .try_fold(None, |found, result| result.map(|value| found.or(value)))
 }
 
 fn find_dynamic_anchor<'s>(schema: &'s JsValue, name: &str) -> Option<&'s JsValue> {
-  if keywords::dynamic_anchor(schema) == Some(name) {
-    return Some(schema);
-  }
-  keywords::children(schema).find_map(|value| find_dynamic_anchor(value, name))
+  (keywords::dynamic_anchor(schema) == Some(name))
+    .then_some(schema)
+    .or_else(|| keywords::children(schema).find_map(|value| find_dynamic_anchor(value, name)))
 }
 
 fn schema_base<'a>(schema: &JsValue, base: &'a Url) -> Result<Cow<'a, Url>, JsError> {
-  match keywords::id(schema) {
-    Some(id) => new_url(id, base.as_str()).map(Cow::Owned),
-    None => Ok(Cow::Borrowed(base)),
-  }
+  keywords::id(schema).map_or_else(
+    || Ok(Cow::Borrowed(base)),
+    |id| new_url(id, base.as_str()).map(Cow::Owned),
+  )
 }
 
 fn find_base(schema: &JsValue, base: &Url, target: &JsValue) -> Result<Option<String>, JsError> {
@@ -222,10 +220,12 @@ fn match_hash<'s>(schema: &'s JsValue, reference: &Url) -> Result<Option<Resolve
     return Ok(None);
   };
   let fragment = decode_uri_component(fragment)?;
-  if !fragment.starts_with('/') {
-    return Ok(None);
-  }
-  Ok(pointer_get(schema, &fragment))
+  Ok(
+    fragment
+      .starts_with('/')
+      .then(|| pointer_get(schema, &fragment))
+      .flatten(),
+  )
 }
 
 fn match_schema<'s>(
@@ -249,28 +249,24 @@ fn from_value<'s>(
   base: &Url,
   reference: &Url,
 ) -> Result<Option<Resolved<'s>>, JsError> {
-  match schema {
-    JsValue::Array(items) => items.iter().try_fold(None, |result, item| {
+  if let JsValue::Array(items) = schema {
+    return items.iter().try_fold(None, |result, item| {
       from_value(item, base, reference).map(|found| found.or(result))
-    }),
-    JsValue::Object(object) => {
-      let next_base = schema_base(schema, base)?;
-      if let Some(found) = match_schema(schema, &next_base, reference)? {
-        return Ok(Some(found));
-      }
-      object
-        .entries()
-        .filter(|(key, _)| *key != "const" && *key != "enum")
-        .try_fold(None, |result, (_, value)| {
-          from_value(value, next_base.as_ref(), reference).map(|found| found.or(result))
-        })
-    }
-    JsValue::Null
-    | JsValue::Bool(_)
-    | JsValue::Number(_)
-    | JsValue::String(_)
-    | JsValue::Function(_) => Ok(None),
+    });
   }
+  if let JsValue::Object(object) = schema {
+    let next_base = schema_base(schema, base)?;
+    if let Some(found) = match_schema(schema, &next_base, reference)? {
+      return Ok(Some(found));
+    }
+    return object
+      .entries()
+      .filter(|(key, _)| *key != "const" && *key != "enum")
+      .try_fold(None, |result, (_, value)| {
+        from_value(value, next_base.as_ref(), reference).map(|found| found.or(result))
+      });
+  }
+  Ok(None)
 }
 
 /// `Resolve.Base(schema, base, target)`.
@@ -484,63 +480,5 @@ pub(crate) fn apply_ids(base: &str, ids: &[&JsValue]) -> Result<String, JsError>
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn pointer_get_reads_objects_arrays_and_inherited_members() {
-    let document = JsValue::from_json(&serde_json::json!({ "a": [{ "b~/c": true }], "n": null }));
-    assert!(matches!(
-      pointer_get(&document, "/a/0/b~0~1c"),
-      Some(Resolved::Value(JsValue::Bool(true)))
-    ));
-    assert!(
-      matches!(pointer_get(&document, "/a/length"), Some(Resolved::Number(length)) if length.to_bits() == 1.0_f64.to_bits())
-    );
-    assert!(matches!(
-      pointer_get(&document, "/a/map"),
-      Some(Resolved::Function)
-    ));
-    assert!(matches!(
-      pointer_get(&document, "/toString"),
-      Some(Resolved::Function)
-    ));
-    assert!(matches!(
-      pointer_get(&document, "/n"),
-      Some(Resolved::Value(JsValue::Null))
-    ));
-    assert!(pointer_get(&document, "/missing/x").is_none());
-    assert!(pointer_get(&document, "/constructor").is_none());
-  }
-
-  #[test]
-  fn resolve_finds_defs_and_ids() {
-    let document = JsValue::from_json(&serde_json::json!({
-        "$defs": { "A": { "$id": "A", "type": "string" }, "B": { "type": "number" } }
-    }));
-    let by_pointer = resolve(Some(&document), "", "#/$defs/B")
-      .expect("resolves")
-      .and_then(Resolved::schema_object);
-    assert_eq!(
-      by_pointer.map(|schema| keywords::id(schema).is_none()),
-      Some(true)
-    );
-    let by_id = resolve(Some(&document), "", "A")
-      .expect("resolves")
-      .and_then(Resolved::schema_object);
-    assert_eq!(by_id.and_then(keywords::id), Some("A"));
-    assert!(resolve(Some(&document), "", "missing")
-      .expect("resolves")
-      .is_none());
-    assert!(matches!(
-      resolve(Some(&document), "", "toString"),
-      Ok(Some(Resolved::Function))
-    ));
-    assert_eq!(
-      resolve(Some(&document), "", "http://[")
-        .map(|_| ())
-        .map_err(|error| error.message),
-      Err("Invalid URL".to_owned())
-    );
-  }
-}
+#[path = "resolve_tests.rs"]
+mod tests;

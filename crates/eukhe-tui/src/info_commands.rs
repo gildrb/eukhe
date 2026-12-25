@@ -282,9 +282,12 @@ fn is_version_header(rest: &str) -> bool {
 fn styled_spans(row: &[ClientSpan], theme: &Theme) -> Line {
   row
     .iter()
-    .map(|span| match span.color {
-      Some(color) => theme.fg(color, span.text.clone()),
-      None => Span::raw(span.text.clone()),
+    .map(|span| {
+      if let Some(color) = span.color {
+        theme.fg(color, span.text.clone())
+      } else {
+        Span::raw(span.text.clone())
+      }
     })
     .collect()
 }

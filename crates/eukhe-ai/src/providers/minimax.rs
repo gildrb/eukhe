@@ -1,5 +1,5 @@
+use super::chat_baseline;
 use super::minimax_models::MINIMAX_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::anthropic_messages_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -15,7 +15,7 @@ pub fn minimax_provider() -> Provider {
       api_key: Some(env_api_key_auth("MiniMax API key", &["MINIMAX_API_KEY"])),
       oauth: None,
     },
-    models: builtin_baseline("minimax", || chat_models(&MINIMAX_MODELS)),
+    models: chat_baseline("minimax", &MINIMAX_MODELS),
     api: Some(ProviderApi::Single(anthropic_messages_api())),
     ..CreateProviderOptions::default()
   })

@@ -222,12 +222,13 @@ impl Worker {
   pub(crate) async fn handle_get_rlm_max_depth_status(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
-    match read_max_depth_override(hosted.harness(), main.id(), cx()).await? {
-      Some(max_depth) => Ok(Some(json!({ "maxDepth": max_depth, "source": "chat" }))),
-      None => Ok(Some(json!({
+    if let Some(max_depth) = read_max_depth_override(hosted.harness(), main.id(), cx()).await? {
+      Ok(Some(json!({ "maxDepth": max_depth, "source": "chat" })))
+    } else {
+      Ok(Some(json!({
           "maxDepth": hosted.deps().role.rlm_max_depth,
           "source": "default",
-      }))),
+      })))
     }
   }
 }

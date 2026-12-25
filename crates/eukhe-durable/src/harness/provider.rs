@@ -27,7 +27,7 @@ fn initial_provider_state() -> ProviderState {
 
 /// Built-in provider state; every fork starts with a fresh identity instead
 /// of copying its parent.
-pub static PROVIDER_DOC: ConversationDoc<ProviderState> = match ConversationDoc::define(
+pub static PROVIDER_DOC: ConversationDoc<ProviderState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: "pi.provider",
     version: 1,
@@ -37,8 +37,9 @@ pub static PROVIDER_DOC: ConversationDoc<ProviderState> = match ConversationDoc:
   },
   LatestFork::Initial,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("pi.provider has a valid version"),
+  token
+} else {
+  panic!("pi.provider has a valid version")
 };
 
 /// Return the persisted identity without writing in the normal path. A

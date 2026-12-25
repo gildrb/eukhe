@@ -91,16 +91,16 @@ pub(crate) fn read_durable_session_info_blocking(dir: &Path) -> Option<SessionIn
 
 /// Absence means the document defaults; a read failure rejects the row.
 async fn storage_metadata(location: &SessionLocation, cx: &Context) -> Option<SessionMeta> {
-  match read_session_document(location, &SESSION_META_DOC, (), cx).await {
-    Ok(meta) => Some(meta.unwrap_or_default()),
-    Err(error) => {
+  (read_session_document(location, &SESSION_META_DOC, (), cx).await).map_or_else(
+    |error| {
       eprintln!(
         "eukhe-daemon: reading the session metadata of {} failed: {error}",
         location.path().display()
       );
       None
-    }
-  }
+    },
+    |meta| Some(meta.unwrap_or_default()),
+  )
 }
 
 /// The RLM lineage the durable storage in `dir` recorded

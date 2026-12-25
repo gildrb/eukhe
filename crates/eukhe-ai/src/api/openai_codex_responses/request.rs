@@ -91,11 +91,12 @@ pub(crate) fn build_request_body(
   let off_mapping = thinking_level_map(model).and_then(|map| map.get(&ModelThinkingLevel::Off));
   if let Some(reasoning_effort) = options.reasoning_effort.as_ref() {
     let effort: JsonValue = if reasoning_effort.as_str() == Some("none") {
-      match off_mapping {
-        None => json!("none"),
-        Some(mapped) => mapped
+      if let Some(mapped) = off_mapping {
+        mapped
           .as_ref()
-          .map_or(JsonValue::Null, |mapped| json!(mapped)),
+          .map_or(JsonValue::Null, |mapped| json!(mapped))
+      } else {
+        json!("none")
       }
     } else {
       // `model.thinkingLevelMap?.[effort] ?? effort`.
@@ -165,10 +166,11 @@ pub(crate) fn resolve_codex_service_tier(
 ) -> Option<String> {
   let keep_request = response_service_tier == Some("default")
     && matches!(request_service_tier, Some("flex" | "priority"));
+  let fallback = response_service_tier.or(request_service_tier);
   keep_request
     .then_some(request_service_tier)
     .flatten()
-    .or_else(|| response_service_tier.or(request_service_tier))
+    .or(fallback)
     .map(str::to_owned)
 }
 
@@ -222,7 +224,9 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
   } else {
     payload.as_bytes()
   };
-  let bytes = engine.decode(encoded).map_err(|_| failed())?;
+  let Ok(bytes) = engine.decode(encoded) else {
+    return Err(::core::convert::Into::into(failed()));
+  };
   // `atob` yields a binary string: one Latin-1 char per byte.
   let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
   let payload: JsonValue = serde_json::from_str(&text).map_err(|_| failed())?;
@@ -266,11 +270,10 @@ fn build_base_codex_headers(
     set_header(&mut headers, name, value)?;
   }
   for (name, value) in additional_headers.into_iter().flatten() {
-    match value {
-      None => {
-        headers.remove(header_name(name)?);
-      }
-      Some(value) => set_header(&mut headers, name, value)?,
+    if let Some(value) = value {
+      set_header(&mut headers, name, value)?;
+    } else {
+      headers.remove(header_name(name)?);
     }
   }
   set_header(&mut headers, "Authorization", &format!("Bearer {token}"))?;

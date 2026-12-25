@@ -491,51 +491,117 @@ fn task_value(write: &JsonValue) -> Option<(&JsonValue, i64)> {
   with_id(get(write, "value")).filter(|(task, _)| is_object(get(task, "state")))
 }
 
+type MainOperationParser = fn(&JsonValue, &str, &str) -> Result<MainOperation, StorageError>;
+
+fn invalid_write(description: &str, what: &str) -> StorageError {
+  corruption(format!("Invalid {what} in {description}"))
+}
+
+fn parse_record_write(
+  value: &JsonValue,
+  kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  with_id(get(value, "value"))
+    .map(|_| MainOperation::Record(value.clone()))
+    .ok_or_else(|| invalid_write(description, &format!("{kind} write")))
+}
+
+fn parse_task_write(
+  value: &JsonValue,
+  _kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  task_value(value)
+    .filter(|(task, _)| is_terminal(task))
+    .map(|(_, id)| MainOperation::Task {
+      id,
+      write: value.clone(),
+    })
+    .ok_or_else(|| invalid_write(description, "terminal task write"))
+}
+
+fn parse_retire_write(
+  value: &JsonValue,
+  _kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  safe_integer(get(value, "id"))
+    .map(|id| MainOperation::DocumentRetire {
+      id,
+      write: value.clone(),
+    })
+    .ok_or_else(|| invalid_write(description, "document retirement"))
+}
+
+fn parse_task_sidecar_write(
+  value: &JsonValue,
+  _kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  safe_integer(get(value, "id"))
+    .zip(ordinal(value))
+    .map(|(id, ordinal)| MainOperation::TaskSidecar { id, ordinal })
+    .ok_or_else(|| invalid_write(description, "task sidecar write"))
+}
+
+fn parse_document_create_write(
+  value: &JsonValue,
+  _kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  with_id(get(value, "record"))
+    .zip(ordinal(value))
+    .map(|((record, id), ordinal)| MainOperation::Document {
+      id,
+      record: Some(record.clone()),
+      ordinal,
+    })
+    .ok_or_else(|| invalid_write(description, "document creation"))
+}
+
+fn parse_document_change_write(
+  value: &JsonValue,
+  _kind: &str,
+  description: &str,
+) -> Result<MainOperation, StorageError> {
+  safe_integer(get(value, "id"))
+    .zip(ordinal(value))
+    .map(|(id, ordinal)| MainOperation::Document {
+      id,
+      record: None,
+      ordinal,
+    })
+    .ok_or_else(|| invalid_write(description, "document change"))
+}
+
+const MAIN_OPERATION_PARSERS: [(&str, MainOperationParser); 6] = [
+  ("conversation", parse_record_write),
+  ("entry", parse_record_write),
+  ("submission", parse_record_write),
+  ("task", parse_task_write),
+  ("document.retire", parse_retire_write),
+  ("task.sidecar", parse_task_sidecar_write),
+];
+
+const DOCUMENT_OPERATION_PARSERS: [(&str, MainOperationParser); 2] = [
+  ("document.create", parse_document_create_write),
+  ("document.change", parse_document_change_write),
+];
+
 fn validate_main_operation(
   value: &JsonValue,
   description: &str,
 ) -> Result<MainOperation, StorageError> {
-  let invalid = |what: &str| corruption(format!("Invalid {what} in {description}"));
-  let kind = type_of(value).ok_or_else(|| invalid("write"))?;
-  let id = || safe_integer(get(value, "id"));
-  let sidecar = || id().zip(ordinal(value));
-  match kind {
-    "conversation" | "entry" | "submission" => with_id(get(value, "value"))
-      .map(|_| MainOperation::Record(value.clone()))
-      .ok_or_else(|| invalid(&format!("{kind} write"))),
-    "task" => task_value(value)
-      .filter(|(task, _)| is_terminal(task))
-      .map(|(_, id)| MainOperation::Task {
-        id,
-        write: value.clone(),
-      })
-      .ok_or_else(|| invalid("terminal task write")),
-    "document.retire" => id()
-      .map(|id| MainOperation::DocumentRetire {
-        id,
-        write: value.clone(),
-      })
-      .ok_or_else(|| invalid("document retirement")),
-    "task.sidecar" => sidecar()
-      .map(|(id, ordinal)| MainOperation::TaskSidecar { id, ordinal })
-      .ok_or_else(|| invalid("task sidecar write")),
-    "document.create" => with_id(get(value, "record"))
-      .zip(ordinal(value))
-      .map(|((record, id), ordinal)| MainOperation::Document {
-        id,
-        record: Some(record.clone()),
-        ordinal,
-      })
-      .ok_or_else(|| invalid("document creation")),
-    "document.change" => sidecar()
-      .map(|(id, ordinal)| MainOperation::Document {
-        id,
-        record: None,
-        ordinal,
-      })
-      .ok_or_else(|| invalid("document change")),
-    _ => Err(corruption(format!("Unknown write type in {description}"))),
-  }
+  let Some(kind) = type_of(value) else {
+    return Err(invalid_write(description, "write"));
+  };
+  let parser = MAIN_OPERATION_PARSERS
+    .iter()
+    .chain(&DOCUMENT_OPERATION_PARSERS)
+    .find_map(|(name, parse)| (*name == kind).then_some(*parse))
+    .ok_or_else(|| corruption(format!("Unknown write type in {description}")))?;
+  parser(value, kind, description)
 }
 
 fn parse_main_marker(text: &str, line: usize) -> Result<MainMarker, StorageError> {
@@ -563,11 +629,14 @@ fn document_content<'a>(
   let content = value
     .filter(|content| safe_integer(get(content, "version")).is_some_and(|version| version >= 1))
     .ok_or_else(invalid)?;
-  match content_kind(content) {
-    Some("base") if is_object(get(content, "value")) => Ok(content),
-    Some("delta") if get(content, "ops").is_some_and(JsonValue::is_array) => Ok(content),
-    _ => Err(invalid()),
+  let kind = content_kind(content);
+  if let Some("base") = kind.filter(|_| is_object(get(content, "value"))) {
+    return Ok(content);
   }
+  if let Some("delta") = kind.filter(|_| get(content, "ops").is_some_and(JsonValue::is_array)) {
+    return Ok(content);
+  }
+  Err(invalid())
 }
 
 fn parse_sidecar_record(
@@ -586,24 +655,25 @@ fn parse_sidecar_record(
   else {
     return Err(invalid());
   };
-  let (sidecar, data) = match payload_type {
-    "task" => {
-      let (task, id) = task_value(payload)
-        .filter(|(task, _)| !is_terminal(task))
-        .ok_or_else(|| corruption(format!("Invalid live task record in {description}")))?;
-      (Sidecar::Task(id), task)
-    }
-    "document" => {
-      let id = safe_integer(get(payload, "id"))
-        .ok_or_else(|| corruption(format!("Invalid document record in {description}")))?;
-      let content = document_content(get(payload, "content"), &description)?;
-      (Sidecar::Document(id), content)
-    }
-    _ => {
-      return Err(corruption(format!(
-        "Unknown sidecar record type in {description}"
-      )))
-    }
+  let (sidecar, data) = if payload_type == "task" {
+    let Some((task, id)) = task_value(payload).filter(|(task, _)| !is_terminal(task)) else {
+      return Err(::core::convert::Into::into(corruption(format!(
+        "Invalid live task record in {description}"
+      ))));
+    };
+    (Sidecar::Task(id), task)
+  } else if payload_type == "document" {
+    let Some(id) = safe_integer(get(payload, "id")) else {
+      return Err(::core::convert::Into::into(corruption(format!(
+        "Invalid document record in {description}"
+      ))));
+    };
+    let content = document_content(get(payload, "content"), &description)?;
+    (Sidecar::Document(id), content)
+  } else {
+    return Err(corruption(format!(
+      "Unknown sidecar record type in {description}"
+    )));
   };
   Ok(SidecarRecord {
     value: data.clone(),
@@ -791,14 +861,14 @@ impl JsonlStorage {
     };
     // An fsync storage acknowledges a commit only once its marker is
     // durable; the same flush authorizes the reclamation below.
-    match self.run_plan(&acts, Some(&commit), cx).await {
-      Ok(true) => {}
-      Ok(false) => {
-        return Err(self.poison(plan_cause(JsonlPlanError(
-          "a commit's plan acknowledges nothing".to_owned(),
-        ))))
-      }
-      Err(cause) => return Err(self.poison(cause)),
+    let acked = self
+      .run_plan(&acts, Some(&commit), cx)
+      .await
+      .map_err(|cause| self.poison(cause))?;
+    if !acked {
+      return Err(self.poison(plan_cause(JsonlPlanError(
+        "a commit's plan acknowledges nothing".to_owned(),
+      ))));
     }
     let seq = prepared.apply();
     changes.adopt(&mut self.lock());
@@ -901,53 +971,50 @@ impl JsonlStorage {
 
     for (index, write) in prepared.writes().iter().enumerate() {
       let write = to_json(write).map_err(failed)?;
-      match type_of(&write) {
-        Some("conversation" | "entry" | "submission") => main_writes.push(write),
-        Some("document.retire") => {
-          if let Some(id) = safe_integer(get(&write, "id")) {
-            changes.retired.insert(id);
-          }
+      let kind = type_of(&write);
+      if matches!(kind, Some("conversation" | "entry" | "submission")) {
+        main_writes.push(write);
+      } else if kind == Some("document.retire") {
+        if let Some(id) = safe_integer(get(&write, "id")) {
+          changes.retired.insert(id);
+        }
+        main_writes.push(write);
+      } else if kind == Some("task") {
+        let value = &write["value"];
+        let terminal = is_terminal(value);
+        let id = &value["id"];
+        let task_id = safe_integer(Some(id));
+        if let Some(id) = task_id {
+          changes.final_tasks.insert(id, terminal);
+        }
+        if terminal {
           main_writes.push(write);
+        } else {
+          // The serialized task write is already the complete sidecar payload.
+          let id = id.clone();
+          let ordinal = add_sidecar(Sidecar::Task(task_id.unwrap_or(0)).file_name(), write);
+          main_writes.push(object([
+            ("type", "task.sidecar".into()),
+            ("id", id),
+            ("ordinal", number(ordinal)),
+          ]));
         }
-        Some("task") => {
-          let value = &write["value"];
-          let terminal = is_terminal(value);
-          let id = &value["id"];
-          let task_id = safe_integer(Some(id));
-          if let Some(id) = task_id {
-            changes.final_tasks.insert(id, terminal);
-          }
-          if terminal {
-            main_writes.push(write);
-          } else {
-            // The serialized task write is already the complete sidecar payload.
-            let id = id.clone();
-            let ordinal = add_sidecar(Sidecar::Task(task_id.unwrap_or(0)).file_name(), write);
-            main_writes.push(object([
-              ("type", "task.sidecar".into()),
-              ("id", id),
-              ("ordinal", number(ordinal)),
-            ]));
-          }
-        }
-        Some("document.create" | "document.change") => {
-          let content = &write["content"];
-          // Copied bases use kind-first order; declared bases are version-first.
-          let content = if prepared.is_resolved_copy(index) {
-            object([
-              ("kind", content["kind"].clone()),
-              ("version", content["version"].clone()),
-              ("value", content["value"].clone()),
-            ])
-          } else {
-            content.clone()
-          };
-          main_writes.push(changes.document_marker(&write, content, &mut add_sidecar));
-        }
-        // Prepared commits contain no `document.copy`; the TS switch
-        // has no other cases.
-        _ => {}
+      } else if matches!(kind, Some("document.create" | "document.change")) {
+        let content = &write["content"];
+        // Copied bases use kind-first order; declared bases are version-first.
+        let content = if prepared.is_resolved_copy(index) {
+          object([
+            ("kind", content["kind"].clone()),
+            ("version", content["version"].clone()),
+            ("value", content["value"].clone()),
+          ])
+        } else {
+          content.clone()
+        };
+        main_writes.push(changes.document_marker(&write, content, &mut add_sidecar));
       }
+      // Prepared commits contain no `document.copy`; the TS switch
+      // has no other cases.
     }
 
     let marker = object([
@@ -974,29 +1041,34 @@ impl JsonlStorage {
     let is_current_only_document =
       |id: i64| state.current_only_documents.contains(&id) || changes.current_only.contains(&id);
     let mut replacements: IndexMap<String, &str> = IndexMap::new();
-    for &id in &changes.retired {
-      if is_current_only_document(id) {
-        replacements.insert(Sidecar::Document(id).file_name(), "");
-      }
-    }
-    for &id in &changes.bases {
-      if !is_current_only_document(id) || changes.retired.contains(&id) {
-        continue;
-      }
-      let file = Sidecar::Document(id).file_name();
-      if let Some(content) = encoded.sidecars.get(&file) {
-        replacements.insert(file, content);
-      }
-    }
-    for (&id, &terminal) in &changes.final_tasks {
+    replacements.extend(
+      changes
+        .retired
+        .iter()
+        .filter(|&&id| is_current_only_document(id))
+        .map(|&id| (Sidecar::Document(id).file_name(), "")),
+    );
+    replacements.extend(
+      changes
+        .bases
+        .iter()
+        .filter(|&&id| is_current_only_document(id) && !changes.retired.contains(&id))
+        .filter_map(|&id| {
+          let file = Sidecar::Document(id).file_name();
+          encoded
+            .sidecars
+            .get(&file)
+            .map(|content| (file, content.as_str()))
+        }),
+    );
+    replacements.extend(changes.final_tasks.iter().filter_map(|(&id, &terminal)| {
       if !terminal {
-        continue;
+        return None;
       }
       let file = Sidecar::Task(id).file_name();
-      if state.live_task_sidecars.contains(&id) || encoded.sidecars.contains_key(&file) {
-        replacements.insert(file, "");
-      }
-    }
+      (state.live_task_sidecars.contains(&id) || encoded.sidecars.contains_key(&file))
+        .then_some((file, ""))
+    }));
     replacements
   }
 

@@ -884,18 +884,22 @@ fn wait_cap_ms(settings: &SettingsManager) -> u64 {
 
 /// Whether `context` attaches image blocks.
 fn context_has_images(context: &TranscriptContext) -> bool {
-  context.messages().iter().any(|message| match message {
-    Message::User(user) => user_content_has_images(&user.content),
-    _ => false,
+  context.messages().iter().any(|message| {
+    if let Message::User(user) = message {
+      user_content_has_images(&user.content)
+    } else {
+      false
+    }
   })
 }
 
 fn user_content_has_images(content: &UserContent) -> bool {
-  match content {
-    UserContent::Text(_) => false,
-    UserContent::Blocks(blocks) => blocks
+  if let UserContent::Blocks(blocks) = content {
+    blocks
       .iter()
-      .any(|block| matches!(block, UserContentBlock::Image { .. })),
+      .any(|block| matches!(block, UserContentBlock::Image { .. }))
+  } else {
+    false
   }
 }
 
@@ -1375,16 +1379,17 @@ fn failed_model_why(
 fn record_move(inner: &Inner, from: &str, to: &Model, reason: &str) {
   let to = model_reference(to);
   let mut moves = inner.moves.lock().unwrap_or_else(poisoned);
-  match moves
+  if let Some(recorded) = moves
     .iter_mut()
     .find(|recorded| recorded.from == from && recorded.to == to)
   {
-    Some(recorded) => reason.clone_into(&mut recorded.reason),
-    None => moves.push(ModelMove {
+    reason.clone_into(&mut recorded.reason);
+  } else {
+    moves.push(ModelMove {
       from: from.to_owned(),
       to,
       reason: reason.to_owned(),
-    }),
+    });
   }
 }
 
@@ -1686,17 +1691,18 @@ async fn create_wake_job(inner: &Inner, resume_at_ms: u64) -> Option<String> {
     .cron
     .as_ref()
     .and_then(|cron| cron.binding.as_ref());
-  let binding = match binding {
-    Some(binding) => SessionBinding {
+  let binding = if let Some(binding) = binding {
+    SessionBinding {
       session_id: binding.session_id.clone(),
       session_file: binding.session_file.clone(),
       cwd: binding.cwd.clone(),
-    },
-    None => SessionBinding {
+    }
+  } else {
+    SessionBinding {
       session_id: inner.deps.session_id.clone(),
       session_file: fallback_session_file(inner),
       cwd: inner.deps.cwd.display().to_string(),
-    },
+    }
   };
   let schedule_text = format!(
     "at {}",

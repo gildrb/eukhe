@@ -100,9 +100,10 @@ enum Side {
 
 impl PathMount {
   fn side(&self, side: Side) -> &Path {
-    match side {
-      Side::Sandbox => &self.sandbox,
-      Side::Host => &self.host,
+    if matches!(side, Side::Sandbox) {
+      &self.sandbox
+    } else {
+      &self.host
     }
   }
 }
@@ -152,9 +153,11 @@ impl PathMap {
     if !path.is_absolute() {
       return Err(PathMapError::Outside(path.to_path_buf()));
     }
-    let (index, rest) = self
-      .mount_of(path, from)
-      .ok_or_else(|| PathMapError::Outside(path.to_path_buf()))?;
+    let Some((index, rest)) = self.mount_of(path, from) else {
+      return Err(::core::convert::Into::into(PathMapError::Outside(
+        path.to_path_buf(),
+      )));
+    };
     let base = self.mounts[index].side(to);
     Ok(if rest.as_os_str().is_empty() {
       base.to_path_buf()
@@ -228,12 +231,14 @@ impl PathMap {
     request_type: &str,
     data: &mut Map<String, Value>,
   ) -> Result<(), PathMapError> {
-    let sandbox_cwd = data
+    let Some(sandbox_cwd) = data
       .get("cwd")
       .and_then(Value::as_str)
       .map(PathBuf::from)
       .filter(|cwd| cwd.is_absolute())
-      .ok_or(PathMapError::NoCwd)?;
+    else {
+      return Err(::core::convert::Into::into(PathMapError::NoCwd));
+    };
     let host_cwd = self.to_host(&sandbox_cwd)?;
     self.require_inside_on_disk(&host_cwd, &sandbox_cwd)?;
     data.insert(
@@ -595,9 +600,10 @@ impl KernelWrapper {
       shell_quote(&self.python),
     );
     let mut argv = self.argv_prefix.clone();
-    match self.command {
-      WrapperCommand::Argv => argv.extend(["sh".to_owned(), "-c".to_owned(), script]),
-      WrapperCommand::Shell => argv.push(script),
+    if self.command == WrapperCommand::Argv {
+      argv.extend(["sh".to_owned(), "-c".to_owned(), script]);
+    } else {
+      argv.push(script);
     }
     Ok(WrappedLaunch { argv, unmapped_env })
   }

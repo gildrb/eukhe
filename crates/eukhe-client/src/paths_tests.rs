@@ -1,0 +1,110 @@
+use std::ffi::OsString;
+use std::os::unix::ffi::OsStrExt;
+use std::sync::Mutex;
+
+use super::*;
+
+/// Environment mutations are process-global: every test takes this lock
+/// and restores the previous values on exit.
+static ENV_LOCK: Mutex<()> = Mutex::new(());
+
+fn set_env(name: &str, value: Option<&OsStr>) {
+  if let Some(value) = value {
+    std::env::set_var(name, value);
+  } else {
+    std::env::remove_var(name);
+  }
+}
+
+/// `body`'s result with the named variables set (`None` removes them),
+/// the previous values restored afterwards.
+fn with_env<T>(names: &[(&str, Option<&OsStr>)], body: impl FnOnce() -> T) -> T {
+  let _guard = ENV_LOCK
+    .lock()
+    .unwrap_or_else(std::sync::PoisonError::into_inner);
+  let previous: Vec<(&str, Option<OsString>)> = names
+    .iter()
+    .map(|(name, _)| (*name, std::env::var_os(name)))
+    .collect();
+  for (name, value) in names {
+    set_env(name, *value);
+  }
+  let result = body();
+  for (name, value) in previous {
+    set_env(name, value.as_deref());
+  }
+  result
+}
+
+/// Flag over env over default; `~` and relative paths on both the flag
+/// and the env; an empty env is no env. The default sits in the agent
+/// dir's run dir.
+#[test]
+fn the_socket_is_the_flag_then_the_env_then_the_default() {
+  let os = |value: &'static str| Some(OsStr::new(value));
+  let cwd = std::env::current_dir().unwrap();
+  let resolved = |env: Option<&OsStr>, explicit: Option<&str>| {
+    with_env(
+      &[
+        (ENV_DAEMON_SOCKET, env),
+        ("HOME", os("/home/tester")),
+        (eukhe_types::platform::dirs::ENV_AGENT_DIR, None),
+      ],
+      || resolve_daemon_socket_path(explicit.map(Path::new)),
+    )
+  };
+  let default = PathBuf::from("/home/tester/.eukhe/run/daemon.sock");
+  assert_eq!(
+    [
+      resolved(os("/env/d.sock"), None),
+      resolved(os("/env/d.sock"), Some("/flag/d.sock")),
+      resolved(None, Some("/flag/d.sock")),
+      resolved(None, None),
+      resolved(os(""), None),
+      resolved(os("~/env.sock"), None),
+      resolved(os("~"), None),
+      resolved(os("~other/env.sock"), None),
+      resolved(None, Some("~/flag.sock")),
+      resolved(os("rel/env.sock"), None),
+      resolved(None, Some("rel/flag.sock")),
+      resolved(os("/env/d.sock"), Some("")),
+    ],
+    [
+      PathBuf::from("/env/d.sock"),
+      PathBuf::from("/flag/d.sock"),
+      PathBuf::from("/flag/d.sock"),
+      default.clone(),
+      default,
+      PathBuf::from("/home/tester/env.sock"),
+      PathBuf::from("/home/tester"),
+      cwd.join("~other/env.sock"),
+      PathBuf::from("/home/tester/flag.sock"),
+      cwd.join("rel/env.sock"),
+      cwd.join("rel/flag.sock"),
+      cwd.clone(),
+    ]
+  );
+}
+
+/// Without `HOME` a tilde path stays as written (relative, so under
+/// the cwd).
+#[test]
+fn a_tilde_without_home_stays() {
+  let cwd = std::env::current_dir().unwrap();
+  let resolved = with_env(&[(ENV_DAEMON_SOCKET, None), ("HOME", None)], || {
+    resolve_daemon_socket_path(Some(Path::new("~/flag.sock")))
+  });
+  assert_eq!(resolved, cwd.join("~/flag.sock"));
+}
+
+/// A non-UTF-8 env value names its socket by its own bytes.
+#[test]
+fn a_non_utf8_env_socket_keeps_its_bytes() {
+  let raw = OsStr::from_bytes(b"/env/\xff.sock");
+  assert_eq!(
+    with_env(&[(ENV_DAEMON_SOCKET, Some(raw))], || {
+      resolve_daemon_socket_path(None)
+    }),
+    PathBuf::from(raw)
+  );
+}

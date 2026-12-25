@@ -78,14 +78,16 @@ fn library_path(option: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
   if !option.as_os_str().is_empty() {
     return option.to_owned();
   }
-  match env {
-    Some(path) if !path.is_empty() => PathBuf::from(path),
-    Some(_) | None => PathBuf::from(format!(
-      "{}onnxruntime{}",
-      std::env::consts::DLL_PREFIX,
-      std::env::consts::DLL_SUFFIX
-    )),
-  }
+  env.filter(|path| !path.is_empty()).map_or_else(
+    || {
+      PathBuf::from(format!(
+        "{}onnxruntime{}",
+        std::env::consts::DLL_PREFIX,
+        std::env::consts::DLL_SUFFIX
+      ))
+    },
+    PathBuf::from,
+  )
 }
 
 /// One worker's model. Cache only a complete load; a failed load can

@@ -204,9 +204,10 @@ impl AgentsViewMode {
         path.is_some_and(|path| saved.get("path").and_then(Value::as_str) == Some(path))
           || durable_id.is_some_and(|id| saved.get("id").and_then(Value::as_str) == Some(id))
       });
-      match existing {
-        Some(index) => self.saved[index] = row,
-        None => self.saved.push(row),
+      if let Some(index) = existing {
+        self.saved[index] = row;
+      } else {
+        self.saved.push(row);
       }
     }
     self.rebuild_rows();

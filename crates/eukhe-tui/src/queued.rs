@@ -94,7 +94,7 @@ impl CondensedCounts {
         InternalPromptOrigin::ChildStatus => "child status notice",
         InternalPromptOrigin::Other => "other internal prompt",
       };
-      let plural = if count == 1 { "" } else { "s" };
+      let plural = crate::memory_block::plural_suffix(count as u64);
       format!("{count} {name}{plural}")
     })
     .collect::<Vec<_>>();
@@ -309,9 +309,10 @@ pub struct QueueBrowseKeys {
 /// argument tokens), truncated with `...` to the padded content width, with
 /// a plain 1-col left pad and the row padded to the full width.
 fn preview_row(theme: &Theme, label: &str, message: &str, width: usize) -> Line {
-  let text = match message.split_once('\n') {
-    Some((first_line, _)) => first_line,
-    None => message,
+  let text = if let Some((first_line, _)) = message.split_once('\n') {
+    first_line
+  } else {
+    message
   };
   let padding_x = width.min(1);
   let mut line: crate::Line = vec![crate::Span::raw(" ".repeat(padding_x))];

@@ -149,36 +149,47 @@ pub enum ChildMessageKind {
   Redirect,
 }
 
+/// Each message kind's label, wire name and whether it steers a running
+/// turn, in enum order.
+const MESSAGE_KIND_FACTS: [(ChildMessageKind, &str, &str, bool); 3] = [
+  (ChildMessageKind::Task, "[task from parent]", "task", false),
+  (
+    ChildMessageKind::Context,
+    "[context from user via main]",
+    "context",
+    true,
+  ),
+  (
+    ChildMessageKind::Redirect,
+    "[redirect from user via main]",
+    "redirect",
+    true,
+  ),
+];
+
 impl ChildMessageKind {
+  fn facts(self) -> &'static (ChildMessageKind, &'static str, &'static str, bool) {
+    &MESSAGE_KIND_FACTS[self as usize]
+  }
+
   /// The label the message's content starts with (the child's doctrine
   /// names each).
   #[must_use]
   pub fn label(self) -> &'static str {
-    match self {
-      Self::Task => "[task from parent]",
-      Self::Context => "[context from user via main]",
-      Self::Redirect => "[redirect from user via main]",
-    }
+    self.facts().1
   }
 
   /// The wire name (`details.deliveryKind`).
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Task => "task",
-      Self::Context => "context",
-      Self::Redirect => "redirect",
-    }
+    self.facts().2
   }
 
   /// Whether the message joins a running turn at its next boundary
   /// (steer) instead of waiting for the turn to end.
   #[must_use]
   pub fn steers(self) -> bool {
-    match self {
-      Self::Task => false,
-      Self::Context | Self::Redirect => true,
-    }
+    self.facts().3
   }
 }
 
@@ -511,15 +522,13 @@ pub enum RlmChildActivityKind {
   Executing,
 }
 
+const ACTIVITY_NAMES: [&str; 3] = ["waiting", "writing", "executing"];
+
 impl RlmChildActivityKind {
   /// The wire string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Waiting => "waiting",
-      Self::Writing => "writing",
-      Self::Executing => "executing",
-    }
+    ACTIVITY_NAMES[self as usize]
   }
 }
 

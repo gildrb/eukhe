@@ -73,17 +73,19 @@ pub(crate) fn is_openai_reasoning_detail(detail: &JsonValue) -> bool {
   if !has_valid_common_reasoning_detail_fields(detail) {
     return false;
   }
-  match object_type(detail) {
-    Some(ReasoningDetailType::Summary) => detail.get("summary").is_some_and(JsonValue::is_string),
-    Some(ReasoningDetailType::Encrypted) => detail.get("data").is_some_and(JsonValue::is_string),
-    Some(ReasoningDetailType::Text) => {
+  let Some(detail_type) = object_type(detail) else {
+    return false;
+  };
+  match detail_type {
+    ReasoningDetailType::Summary => detail.get("summary").is_some_and(JsonValue::is_string),
+    ReasoningDetailType::Encrypted => detail.get("data").is_some_and(JsonValue::is_string),
+    ReasoningDetailType::Text => {
       detail.get("text").is_some_and(JsonValue::is_string)
         && matches!(
           detail.get("signature"),
           None | Some(JsonValue::Null | JsonValue::String(_))
         )
     }
-    None => false,
   }
 }
 
@@ -110,13 +112,10 @@ fn parse_legacy_encrypted_reasoning_detail(signature: Option<&str>) -> Option<Js
 /// property: an absent source value leaves the key `undefined`, which
 /// `JSON.stringify` omits, so it is removed.
 fn assign_from(target: &mut JsonObject, source: &JsonObject, key: &str) {
-  match source.get(key) {
-    Some(value) => {
-      target.insert(key.to_owned(), value.clone());
-    }
-    None => {
-      target.shift_remove(key);
-    }
+  if let Some(value) = source.get(key) {
+    target.insert(key.to_owned(), value.clone());
+  } else {
+    target.shift_remove(key);
   }
 }
 
@@ -184,19 +183,7 @@ fn object_type(object: &JsonObject) -> Option<ReasoningDetailType> {
 /// TS `normalizeToolCallId` inside `convertMessages`.
 fn normalize_tool_call_id(model: &Model, id: &str) -> String {
   // JS `replace(/[^a-zA-Z0-9_-]/g, "_")` works on UTF-16 code units.
-  fn sanitize(text: &str) -> String {
-    let mut out = String::with_capacity(text.len());
-    for c in text.chars() {
-      if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-        out.push(c);
-      } else {
-        for _ in 0..c.len_utf16() {
-          out.push('_');
-        }
-      }
-    }
-    out
-  }
+  let sanitize = crate::api::transform_messages::normalize_tool_call_id;
   if let Some((call, item)) = id.split_once('|') {
     let mut combined_id = sanitize(call);
     let call_len = combined_id.len();
@@ -519,27 +506,27 @@ fn convert_assistant(
       let custom_input_property = options
         .grammar_tool_input_properties
         .and_then(|properties| properties.get(&tool_call.name));
-      converted.push(match custom_input_property {
-        Some(property) => {
-          let input = get_grammar_tool_input(&tool_call.name, &tool_call.arguments, property)?;
-          json!({
-              "id": tool_call.id,
-              "type": "custom",
-              "custom": {
-                  "name": tool_call.name,
-                  "input": sanitize_surrogates(input),
-              },
-          })
-        }
-        None => json!({
+      let converted_call = if let Some(property) = custom_input_property {
+        let input = get_grammar_tool_input(&tool_call.name, &tool_call.arguments, property)?;
+        json!({
+            "id": tool_call.id,
+            "type": "custom",
+            "custom": {
+                "name": tool_call.name,
+                "input": sanitize_surrogates(input),
+            },
+        })
+      } else {
+        json!({
             "id": tool_call.id,
             "type": "function",
             "function": {
                 "name": tool_call.name,
                 "arguments": json_stringify(&JsonValue::Object(tool_call.arguments.clone())),
             },
-        }),
-      });
+        })
+      };
+      converted.push(converted_call);
     }
     assistant_msg.insert("tool_calls".into(), JsonValue::Array(converted));
   }
@@ -572,9 +559,12 @@ pub(crate) fn request_strict_plan(
     .iter()
     .skip(1)
     .filter(|_| transcript_tools.anchors_additions)
-    .filter_map(|message| match message {
-      Message::System(system) => system.tools_added.as_ref(),
-      Message::User(_) | Message::Assistant(_) | Message::ToolResult(_) => None,
+    .filter_map(|message| {
+      if let Message::System(system) = message {
+        system.tools_added.as_ref()
+      } else {
+        None
+      }
     })
     .flatten();
   StrictPlan::new(

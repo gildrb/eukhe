@@ -104,14 +104,8 @@ pub fn get_slash_command_context(
     if trimmed[1..command_end].contains(&'/') {
       return None;
     }
-    return match separator_index {
-      None => Some(SlashContext {
-        kind: SlashKind::Name,
-        prefix: trimmed_start,
-        command_name: None,
-        at_prompt_start: true,
-      }),
-      Some(index) => {
+    return if let Some(index) = separator_index {
+      {
         let command_name: String = trimmed[1..index].iter().collect();
         if command_name.is_empty() {
           return None;
@@ -123,6 +117,13 @@ pub fn get_slash_command_context(
           at_prompt_start: true,
         })
       }
+    } else {
+      Some(SlashContext {
+        kind: SlashKind::Name,
+        prefix: trimmed_start,
+        command_name: None,
+        at_prompt_start: true,
+      })
     };
   }
   // Anywhere else: a `/token` at the last whitespace boundary.

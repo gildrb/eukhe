@@ -131,9 +131,10 @@ async fn apply_deferred_prompts(
 /// An absent source must not wake the surface. In particular a pending
 /// timer must not restart merely because a different input won the select.
 async fn when_armed<F: Future>(source: Option<F>) -> F::Output {
-  match source {
-    Some(future) => future.await,
-    None => std::future::pending().await,
+  if let Some(future) = source {
+    future.await
+  } else {
+    std::future::pending().await
   }
 }
 

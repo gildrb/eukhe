@@ -28,9 +28,10 @@ impl TaskNode {
 
   /// The node this task hangs from: its owner task, or its conversation.
   pub(super) fn parent(&self) -> Node {
-    match self.owner {
-      Some(owner) => Node::Task(owner),
-      None => Node::Conversation(self.conversation_id),
+    if let Some(owner) = self.owner {
+      Node::Task(owner)
+    } else {
+      Node::Conversation(self.conversation_id)
     }
   }
 }
@@ -475,9 +476,10 @@ impl State {
         .next()
         .is_some()
     };
-    match conversation_id {
-      Some(id) => !busy(id),
-      None => !self.roots.iter().any(|root| busy(*root)),
+    if let Some(id) = conversation_id {
+      !busy(id)
+    } else {
+      !self.roots.iter().any(|root| busy(*root))
     }
   }
 }

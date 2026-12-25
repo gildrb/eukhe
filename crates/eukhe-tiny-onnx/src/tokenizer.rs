@@ -29,9 +29,10 @@ const fn byte_chars() -> [char; 256] {
       shifted += 1;
       255 + shifted
     };
-    chars[byte as usize] = match char::from_u32(code) {
-      Some(c) => c,
-      None => panic!("byte-level characters are scalar values"),
+    chars[byte as usize] = if let Some(c) = char::from_u32(code) {
+      c
+    } else {
+      panic!("byte-level characters are scalar values")
     };
     byte += 1;
   }

@@ -108,10 +108,11 @@ pub async fn import_legacy_session(
       path: storage_dir.to_owned(),
     });
   }
-  let (parent, staging) =
-    staging_dir(storage_dir, StagingKind::Import).ok_or_else(|| ImportError::StorageDir {
+  let Some((parent, staging)) = staging_dir(storage_dir, StagingKind::Import) else {
+    return Err(::core::convert::Into::into(ImportError::StorageDir {
       path: storage_dir.to_owned(),
-    })?;
+    }));
+  };
   tokio::fs::DirBuilder::new()
     .recursive(true)
     .mode(PRIVATE_DIR_MODE)
@@ -199,9 +200,11 @@ async fn write_storage(
   plan: ImportPlan,
   cx: &Context,
 ) -> Result<(), ImportError> {
-  let directory = directory.to_str().ok_or_else(|| ImportError::StorageDir {
-    path: directory.to_owned(),
-  })?;
+  let Some(directory) = directory.to_str() else {
+    return Err(::core::convert::Into::into(ImportError::StorageDir {
+      path: directory.to_owned(),
+    }));
+  };
   let storage = open_native_jsonl_storage(
     directory,
     cx,

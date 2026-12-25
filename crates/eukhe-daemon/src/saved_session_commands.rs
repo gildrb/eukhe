@@ -202,16 +202,16 @@ pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<Save
     return legacy;
   }
   let durable = SessionLocation::Durable(storage_dir);
-  let name = match read_session_document(&durable, &SESSION_META_DOC, (), cx).await {
-    Ok(meta) => meta.and_then(|meta| meta.name),
-    Err(error) => {
+  let name = (read_session_document(&durable, &SESSION_META_DOC, (), cx).await).map_or_else(
+    |error| {
       eprintln!(
         "eukhe-daemon: reading the session name of {} failed: {error}",
         durable.path().display()
       );
       None
-    }
-  };
+    },
+    |meta| meta.and_then(|meta| meta.name),
+  );
   let id = durable
     .path()
     .file_name()
@@ -243,12 +243,13 @@ fn is_saved_session_path(path: &Path, agent_dir: &Path) -> bool {
   let Some(name) = path.file_name() else {
     return false;
   };
-  let resolved = match std::fs::canonicalize(path) {
-    Ok(resolved) => resolved,
-    Err(_) => match path.parent().map(std::fs::canonicalize) {
+  let resolved = if let Ok(resolved) = std::fs::canonicalize(path) {
+    resolved
+  } else {
+    match path.parent().map(std::fs::canonicalize) {
       Some(Ok(parent)) => parent.join(name),
       Some(Err(_)) | None => return false,
-    },
+    }
   };
   [
     crate::paths::sessions_dir(agent_dir).ok(),
@@ -290,8 +291,12 @@ pub(crate) async fn rename_saved_session_storage(
   let storage_dir = location.storage_dir();
   let _lease = acquire_offline_lease(&storage_dir, agent_dir).await?;
   if !is_durable_storage(&storage_dir) {
-    let file = legacy_file(location)
-      .ok_or_else(|| anyhow::anyhow!("Session not found: {}", path.display()))?;
+    let Some(file) = legacy_file(location) else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "Session not found: {}",
+        path.display()
+      )));
+    };
     import_legacy_session(&file, &storage_dir, cx).await?;
   }
   commit_offline_meta(&storage_dir, OfflineMetaChange::Rename(name), cx).await
@@ -324,10 +329,10 @@ pub(crate) async fn delete_saved_session_storage(
   agent_dir: &Path,
   after_removed: &(dyn Fn(&Path) + Sync),
 ) -> Value {
-  match remove_saved_session(path, agent_dir, after_removed).await {
-    Ok(method) => json!({ "ok": true, "method": method }),
-    Err(error) => json!({ "ok": false, "error": error.to_string() }),
-  }
+  (remove_saved_session(path, agent_dir, after_removed).await).map_or_else(
+    |error| json!({ "ok": false, "error": error.to_string() }),
+    |method| json!({ "ok": true, "method": method }),
+  )
 }
 
 fn deletion_succeeded(result: &Value) -> bool {
@@ -636,11 +641,11 @@ impl Supervisor {
     if let Some(scope) = roster_row {
       return Ok(scope);
     }
-    let info = read_saved_session(Path::new(session_path), &BACKGROUND_CONTEXT)
-      .await
-      .ok_or_else(|| SessionNotFound {
+    let Some(info) = read_saved_session(Path::new(session_path), &BACKGROUND_CONTEXT).await else {
+      return Err(::core::convert::Into::into(SessionNotFound {
         path: session_path.to_owned(),
-      })?;
+      }));
+    };
     let role = info.role.unwrap_or(SavedRole {
       rlm_depth: 0,
       parent_session_path: None,
@@ -1132,403 +1137,9 @@ impl Worker {
 }
 
 #[cfg(test)]
-mod durable_saved_session_tests {
-  use super::*;
-  use crate::durable_test_support::{cx, Fixture, SESSION_ID};
-
-  const MAIN_FILE: &str = "main.jsonl";
-
-  /// A closed durable session of the fixture.
-  async fn saved_session(fixture: &Fixture) -> PathBuf {
-    let session = fixture.open(SESSION_ID).await;
-    session.close(cx()).await.expect("close");
-    fixture.storage_dir(SESSION_ID)
-  }
-
-  /// An offline rename writes the name document of the storage; the
-  /// read-only view reads it back.
-  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-  async fn renames_a_durable_storage() {
-    let fixture = Fixture::new();
-    let dir = saved_session(&fixture).await;
-    assert_eq!(
-      read_saved_session(&dir, cx()).await,
-      Some(SavedSessionInfo {
-        id: SESSION_ID.to_owned(),
-        name: None,
-        role: None,
-      })
-    );
-    rename_saved_session_storage(&dir, "renamed", &fixture.agent_dir, cx())
-      .await
-      .expect("rename");
-    let info = read_saved_session(&dir, cx()).await.expect("saved");
-    assert_eq!(info.name.as_deref(), Some("renamed"));
-  }
-
-  /// Offline writes need the session lease: a session another owner
-  /// holds is neither renamed nor deleted.
-  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-  async fn refuses_writes_while_the_lease_is_held() {
-    let fixture = Fixture::new();
-    let dir = saved_session(&fixture).await;
-    let held = crate::lease::acquire_runtime_session_lease(&dir, &fixture.agent_dir)
-      .expect("hold the lease");
-    let renamed = rename_saved_session_storage(&dir, "x", &fixture.agent_dir, cx()).await;
-    assert!(renamed.is_err(), "{renamed:?}");
-    let deleted = delete_saved_session_storage(&dir, &fixture.agent_dir, &|_| {}).await;
-    assert_eq!(deleted["ok"], false, "{deleted}");
-    assert!(dir.is_dir());
-    drop(held);
-    let deleted = delete_saved_session_storage(&dir, &fixture.agent_dir, &|_| {}).await;
-    assert_eq!(deleted["ok"], true, "{deleted}");
-    assert!(!dir.exists());
-  }
-
-  /// The socket's `sessionPath` must name a saved session: a storage
-  /// outside the sessions dir (directly or through `..`) is neither
-  /// renamed nor deleted.
-  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-  async fn refuses_paths_outside_the_sessions_dir() {
-    let fixture = Fixture::new();
-    let outside = fixture.agent_dir.join("outside");
-    std::fs::create_dir_all(&outside).expect("outside dir");
-    std::fs::write(outside.join(MAIN_FILE), "{}\n").expect("commit log");
-    for path in [outside.clone(), fixture.sessions.join("..").join("outside")] {
-      let renamed = rename_saved_session_storage(&path, "x", &fixture.agent_dir, cx())
-        .await
-        .expect_err("refused");
-      let error = format!(
-        "Session path is outside the sessions directory: {}",
-        path.display()
-      );
-      assert_eq!(renamed.to_string(), error);
-      let deleted = delete_saved_session_storage(&path, &fixture.agent_dir, &|_| {}).await;
-      assert_eq!(deleted, json!({ "ok": false, "error": error }));
-      assert!(outside.join(MAIN_FILE).is_file(), "{}", path.display());
-    }
-  }
-
-  /// A legacy file is imported by its rename (the name has no legacy
-  /// form the import carries); its header still answers the role, and
-  /// the delete removes both the storage and the file.
-  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-  async fn renames_and_deletes_a_legacy_file() {
-    let fixture = Fixture::new();
-    let legacy = fixture.sessions.join(format!("{SESSION_ID}.jsonl"));
-    std::fs::write(
-      &legacy,
-      format!(
-        "{}\n",
-        json!({
-            "type": "session",
-            "id": SESSION_ID,
-            "timestamp": "2026-09-21T00:00:00.000Z",
-            "cwd": fixture.cwd.to_string_lossy(),
-        })
-      ),
-    )
-    .unwrap();
-    rename_saved_session_storage(&legacy, "imported", &fixture.agent_dir, cx())
-      .await
-      .expect("rename");
-    let storage = fixture.storage_dir(SESSION_ID);
-    assert!(is_durable_storage(&storage));
-    let info = read_saved_session(&legacy, cx()).await.expect("saved");
-    assert_eq!(info.name.as_deref(), Some("imported"));
-    assert_eq!(
-      info.role,
-      Some(SavedRole {
-        rlm_depth: 0,
-        parent_session_path: None
-      })
-    );
-    let removed = std::sync::Mutex::new(Vec::new());
-    let deleted = delete_saved_session_storage(&legacy, &fixture.agent_dir, &|path| {
-      removed
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner)
-        .push(path.to_path_buf());
-    })
-    .await;
-    assert_eq!(deleted["ok"], true, "{deleted}");
-    assert!(!storage.exists() && !legacy.exists());
-    assert_eq!(
-      *removed
-        .lock()
-        .unwrap_or_else(std::sync::PoisonError::into_inner),
-      vec![legacy.clone()]
-    );
-    assert!(read_saved_session(&legacy, cx()).await.is_none());
-  }
-
-  /// A durable storage's delete takes its legacy import twin and the
-  /// twin's sidecars along: a twin left behind lists in the roster and
-  /// re-imports on open once the storage directory is gone.
-  #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-  async fn deleting_a_storage_removes_its_legacy_twin_and_sidecars() {
-    let fixture = Fixture::new();
-    let dir = saved_session(&fixture).await;
-    let legacy = fixture.sessions.join(format!("{SESSION_ID}.jsonl"));
-    std::fs::write(
-      &legacy,
-      format!(
-        "{}\n",
-        json!({
-            "type": "session",
-            "id": SESSION_ID,
-            "timestamp": "2026-09-21T00:00:00.000Z",
-            "cwd": fixture.cwd.to_string_lossy(),
-        })
-      ),
-    )
-    .unwrap();
-    for extension in LEGACY_SIDECAR_EXTENSIONS {
-      std::fs::write(legacy.with_extension(extension), "{}").unwrap();
-    }
-    let roster_ids = || {
-      crate::session_scan::list_sessions(&fixture.sessions)
-        .into_iter()
-        .map(|info| (info.id, info.path))
-        .collect::<Vec<_>>()
-    };
-    // Both forms present: the storage is the one row.
-    assert_eq!(roster_ids(), vec![(SESSION_ID.to_owned(), dir.clone())]);
-    let deleted = delete_saved_session_storage(&dir, &fixture.agent_dir, &|_| {}).await;
-    assert_eq!(deleted["ok"], true, "{deleted}");
-    let left = std::fs::read_dir(&fixture.sessions)
-      .unwrap()
-      .map(|entry| entry.unwrap().file_name())
-      .collect::<Vec<_>>();
-    assert_eq!(left, Vec::<std::ffi::OsString>::new());
-    assert_eq!(roster_ids(), Vec::new());
-  }
-}
+#[path = "saved_session_commands_durable_saved_session_tests_tests.rs"]
+mod durable_saved_session_tests;
 
 #[cfg(test)]
-mod tombstone_usage_tests {
-  use super::*;
-  use crate::session_store::SessionFile;
-  use serde_json::json;
-
-  /// TS `tombstoneSavedSessionDelete`: the two phases in one call. The
-  /// real delete handler keeps the phases SPLIT (the capture must ride
-  /// the file being alive and the tombstone waits for the removal to
-  /// succeed); only the tests use the combined shape.
-  fn tombstone_saved_session_delete(
-    agent_dir: &Path,
-    sessions_dir: &Path,
-    session_path: &str,
-    known_runtime_kind: Option<&str>,
-  ) -> usize {
-    let capture = capture_saved_session_delete(session_path, known_runtime_kind);
-    tombstone_saved_session_delete_captured(agent_dir, sessions_dir, &capture)
-  }
-
-  fn write_child_with_usage(dir: &Path) -> PathBuf {
-    let mut session = SessionFile::create("/work", None, 0);
-    let path = dir.join(format!("{}.jsonl", session.session_id()));
-    session.set_path(path.clone());
-    session.append_message(&json!({"role": "user", "content": "hi", "timestamp": 1u64}));
-    session.rewrite().unwrap();
-    let usage_row = json!({
-        "type": "message", "id": "m1",
-        "message": {
-            "role": "assistant",
-            "usage": {
-                "input": 2_000, "output": 200, "cacheRead": 0, "cacheWrite": 0,
-                "totalTokens": 2_200,
-                "cost": { "input": 0.35, "output": 0.05, "cacheRead": 0.0, "cacheWrite": 0.0, "total": 0.4 }
-            }
-        }
-    });
-    {
-      use std::io::Write;
-      let mut file = std::fs::OpenOptions::new()
-        .append(true)
-        .open(&path)
-        .unwrap();
-      writeln!(file, "{usage_row}").unwrap();
-    }
-    path
-  }
-
-  /// The saved-session delete captures the spend while the file is alive
-  /// and rides it on the tombstone: the deleted-descendant bucket still
-  /// bills the parent after the transcript is gone (the Rust-side
-  /// instance of TS #2506's Macroscope race - a tombstone whose usage
-  /// read lands after the trash finds nothing).
-  #[test]
-  fn saved_session_delete_captures_usage_before_the_unlink() {
-    let root = tempfile::tempdir().unwrap();
-    let agent_dir = root.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    let parent = sessions_dir.join("p.jsonl");
-    let child = write_child_with_usage(&sessions_dir);
-    std::fs::write(&parent, "{}").unwrap();
-    let ledger = crate::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
-    ledger
-      .append_spawn(&crate::rlm_ledger::RlmSpawnInput {
-        child_id: "sub-1".to_string(),
-        parent: parent.to_string_lossy().to_string(),
-        child: child.to_string_lossy().to_string(),
-        depth: 1,
-        name: "lane".to_string(),
-      })
-      .unwrap();
-    // The delete (a known subagent): the tombstone captures pre-unlink.
-    let captured = tombstone_saved_session_delete(
-      &agent_dir,
-      &sessions_dir,
-      &child.to_string_lossy(),
-      Some("subagent"),
-    );
-    assert_eq!(captured, 1, "the one edge received the snapshot");
-    let edges = ledger.edges(true).unwrap();
-    assert_eq!(edges.len(), 1);
-    let snapshot = edges[0]
-      .deleted_usage
-      .clone()
-      .expect("the snapshot rides the tombstone");
-    assert!((snapshot.cost - 0.4).abs() < 1e-9);
-    // The file goes (the trash/unlink below the tombstone): the bucket
-    // survives the removal - the snapshot is the source, not the file.
-    std::fs::remove_file(&child).unwrap();
-    let bucket = ledger.deleted_descendant_usage_by_parent().unwrap();
-    let parent_key = crate::lease::canonical_session_path(&parent)
-      .to_string_lossy()
-      .to_string();
-    assert!(
-      (bucket[&parent_key].cost - 0.4).abs() < 1e-9,
-      "the spend survives the transcript's removal"
-    );
-  }
-
-  /// A positively top-level session never tombstones (no capture, no
-  /// bucket): the delete is a plain file removal.
-  #[test]
-  fn top_level_deletes_never_capture() {
-    let root = tempfile::tempdir().unwrap();
-    let agent_dir = root.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    let top = write_child_with_usage(&sessions_dir);
-    let captured = tombstone_saved_session_delete(
-      &agent_dir,
-      &sessions_dir,
-      &top.to_string_lossy(),
-      Some("top-level"),
-    );
-    assert_eq!(captured, 0, "nothing tombstoned, nothing captured");
-    let ledger = crate::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
-    assert!(
-      ledger.edges(true).unwrap().is_empty(),
-      "no edges, no tombstone"
-    );
-  }
-
-  /// A final-component symlink delete keys the edge at its TARGET while
-  /// the link exists; the post-unlink phase 2 must reuse that key (the
-  /// link is gone, so re-canonicalizing the caller's path answers the
-  /// fallback form and would miss the edge entirely).
-  #[test]
-  fn symlink_delete_tombstones_the_edge_keyed_at_the_target() {
-    let root = tempfile::tempdir().unwrap();
-    let agent_dir = root.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    let (parent, child) = {
-      let parent = sessions_dir.join("p.jsonl");
-      let child = write_child_with_usage(&sessions_dir);
-      std::fs::write(&parent, "{}").unwrap();
-      (parent, child)
-    };
-    let ledger = crate::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
-    ledger
-      .append_spawn(&crate::rlm_ledger::RlmSpawnInput {
-        child_id: "sub-9".into(),
-        parent: parent.to_string_lossy().into(),
-        child: child.to_string_lossy().into(),
-        depth: 1,
-        name: "w".into(),
-      })
-      .unwrap();
-    let link = sessions_dir.join("link-to-child.jsonl");
-    std::os::unix::fs::symlink(&child, &link).unwrap();
-    let capture = capture_saved_session_delete(&link.to_string_lossy(), Some("subagent"));
-    std::fs::remove_file(&link).unwrap();
-    let captured = tombstone_saved_session_delete_captured(&agent_dir, &sessions_dir, &capture);
-    assert_eq!(
-      captured, 1,
-      "the pre-unlink key finds the edge the symlink pointed at"
-    );
-    let edges = ledger.edges(true).unwrap();
-    assert_eq!(edges.len(), 1);
-    assert_eq!(
-      edges[0].deleted,
-      Some(crate::rlm_ledger::RlmLedgerDeleteReason::User),
-      "the edge is tombstoned, not left live"
-    );
-    assert!(
-      edges[0].deleted_usage.is_some(),
-      "the captured usage rode the tombstone"
-    );
-  }
-
-  /// A non-regular session path (a FIFO) is never a session: the
-  /// capture reads nothing there - the blocking open would hang a
-  /// FIFO's read forever - and the tombstone still lands bare.
-  #[test]
-  fn a_non_regular_session_path_captures_nothing() {
-    // The short tempfile dir name keeps the socket path below the
-    // 108-byte SUN_LEN even under a long TMPDIR.
-    let root = tempfile::tempdir().unwrap();
-    let agent_dir = root.path().join("agent");
-    let sessions_dir = agent_dir.join("sessions");
-    std::fs::create_dir_all(&sessions_dir).unwrap();
-    let parent = sessions_dir.join("p.jsonl");
-    std::fs::write(&parent, "{}").unwrap();
-    let fifo = sessions_dir.join("fifo.jsonl");
-    std::os::unix::net::UnixListener::bind(&fifo).unwrap();
-    let ledger = crate::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
-    ledger
-      .append_spawn(&crate::rlm_ledger::RlmSpawnInput {
-        child_id: "sub-9".into(),
-        parent: parent.to_string_lossy().into(),
-        child: fifo.to_string_lossy().into(),
-        depth: 1,
-        name: "w".into(),
-      })
-      .unwrap();
-    let capture = capture_saved_session_delete(&fifo.to_string_lossy(), None);
-    match &capture {
-      SavedDeleteCapture::Child {
-        usage,
-        canonical_path,
-      } => {
-        assert!(
-          usage.is_none(),
-          "a non-regular path captures no usage (no blocking read)"
-        );
-        // The key is the canonical path (macOS's temp dir sits
-        // behind the /var -> /private/var symlink).
-        assert_eq!(
-          canonical_path,
-          &fifo.canonicalize().unwrap().to_string_lossy()
-        );
-      }
-      SavedDeleteCapture::TopLevel => {
-        panic!("an unreadable non-regular path is never positively top-level")
-      }
-    }
-    let captured = tombstone_saved_session_delete_captured(&agent_dir, &sessions_dir, &capture);
-    assert_eq!(captured, 0, "no usage snapshot to carry");
-    let edges = ledger.edges(true).unwrap();
-    assert_eq!(
-      edges[0].deleted,
-      Some(crate::rlm_ledger::RlmLedgerDeleteReason::User),
-      "the tombstone still lands bare"
-    );
-  }
-}
+#[path = "saved_session_commands_tombstone_usage_tests_tests.rs"]
+mod tombstone_usage_tests;

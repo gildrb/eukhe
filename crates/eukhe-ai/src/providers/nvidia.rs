@@ -1,5 +1,5 @@
+use super::chat_baseline;
 use super::nvidia_models::NVIDIA_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -15,7 +15,7 @@ pub fn nvidia_provider() -> Provider {
       api_key: Some(env_api_key_auth("NVIDIA API key", &["NVIDIA_API_KEY"])),
       oauth: None,
     },
-    models: builtin_baseline("nvidia", || chat_models(&NVIDIA_MODELS)),
+    models: chat_baseline("nvidia", &NVIDIA_MODELS),
     api: Some(ProviderApi::Single(openai_completions_api())),
     ..CreateProviderOptions::default()
   })

@@ -91,40 +91,57 @@ static_regexp!(
 );
 static_regexp!(UUID, r"^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$", "i");
 
+/// One validator per format name; unregistered formats pass.
+type FormatCheck = fn(&str) -> bool;
+
+const FORMATS: &[(&str, FormatCheck)] = &[
+  ("date-time", |value| {
+    value
+      .split_once(['T', 't'])
+      .is_some_and(|(date, time)| is_date(date) && is_time(time))
+  }),
+  ("date", is_date),
+  ("duration", |value| DURATION.test(value)),
+  ("email", |value| EMAIL.test(value)),
+  ("hostname", idna::is_hostname),
+  ("idn-email", |value| {
+    IDN_EMAIL.test(&value.nfc().collect::<String>())
+  }),
+  ("idn-hostname", idna::is_idn_hostname),
+  ("ipv4", |value| IPV4.test(value)),
+  ("ipv6", |value| IPV6.test(value)),
+  ("iri-reference", |value| {
+    !IRI_REFERENCE_INVALID_IRI_CHARS.test(value)
+      && !IRI_REFERENCE_MALFORMED_SCHEME.test(value)
+      && url::Url::parse("http://example.com")
+        .and_then(|base| base.join(value))
+        .is_ok()
+  }),
+  ("iri", is_iri),
+  ("json-pointer-uri-fragment", |value| {
+    JSON_POINTER_URI_FRAGMENT.test(value)
+  }),
+  ("json-pointer", |value| JSON_POINTER.test(value)),
+  ("regex", |value| JsRegExp::unicode(value).is_ok()),
+  ("relative-json-pointer", |value| {
+    RELATIVE_JSON_POINTER.test(value)
+  }),
+  ("time", is_time),
+  ("uri-reference", |value| URI_REFERENCE.test(value)),
+  ("uri-template", |value| URI_TEMPLATE.test(value)),
+  ("uri", |value| {
+    URI_SCHEME.test(value) && URI_REFERENCE.test(value)
+  }),
+  ("url", |value| url::Url::parse(value).is_ok()),
+  ("uuid", |value| UUID.test(value)),
+];
+
 /// `Format.Test(format, value)`: unregistered formats pass.
 pub(crate) fn test(format: &str, value: &str) -> bool {
-  match format {
-    "date-time" => value
-      .split_once(['T', 't'])
-      .is_some_and(|(date, time)| is_date(date) && is_time(time)),
-    "date" => is_date(value),
-    "duration" => DURATION.test(value),
-    "email" => EMAIL.test(value),
-    "hostname" => idna::is_hostname(value),
-    "idn-email" => IDN_EMAIL.test(&value.nfc().collect::<String>()),
-    "idn-hostname" => idna::is_idn_hostname(value),
-    "ipv4" => IPV4.test(value),
-    "ipv6" => IPV6.test(value),
-    "iri-reference" => {
-      !IRI_REFERENCE_INVALID_IRI_CHARS.test(value)
-        && !IRI_REFERENCE_MALFORMED_SCHEME.test(value)
-        && url::Url::parse("http://example.com")
-          .and_then(|base| base.join(value))
-          .is_ok()
-    }
-    "iri" => is_iri(value),
-    "json-pointer-uri-fragment" => JSON_POINTER_URI_FRAGMENT.test(value),
-    "json-pointer" => JSON_POINTER.test(value),
-    "regex" => JsRegExp::unicode(value).is_ok(),
-    "relative-json-pointer" => RELATIVE_JSON_POINTER.test(value),
-    "time" => is_time(value),
-    "uri-reference" => URI_REFERENCE.test(value),
-    "uri-template" => URI_TEMPLATE.test(value),
-    "uri" => URI_SCHEME.test(value) && URI_REFERENCE.test(value),
-    "url" => url::Url::parse(value).is_ok(),
-    "uuid" => UUID.test(value),
-    _ => true,
-  }
+  FORMATS
+    .iter()
+    .find_map(|(name, check)| (*name == format).then_some(*check))
+    .is_none_or(|check| check(value))
 }
 
 /// Both grammars check ASCII digits and field widths before conversion.
@@ -179,65 +196,5 @@ fn is_iri(value: &str) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn builtin_patterns_compile() {
-    for regexp in [
-      &DATE,
-      &DURATION,
-      &EMAIL,
-      &IDN_EMAIL,
-      &IPV4,
-      &IPV6,
-      &IRI_IPV_FUTURE_MATCH,
-      &IRI_INVALID_IRI_CHARS,
-      &IRI_REFERENCE_INVALID_IRI_CHARS,
-      &IRI_REFERENCE_MALFORMED_SCHEME,
-      &JSON_POINTER,
-      &JSON_POINTER_URI_FRAGMENT,
-      &RELATIVE_JSON_POINTER,
-      &TIME,
-      &URI_SCHEME,
-      &URI_REFERENCE,
-      &URI_TEMPLATE,
-      &UUID,
-    ] {
-      let _ = regexp.test("");
-    }
-  }
-
-  #[test]
-  fn formats_follow_typebox() {
-    let cases: [(&str, &str, bool); 24] = [
-      ("date", "2020-02-29", true),
-      ("date", "2021-02-29", false),
-      ("date-time", "2020-12-12T20:20:40+00:00", true),
-      ("date-time", "2020-12-12t20:20:40z", true),
-      ("date-time", "2020-12-12T20:20:40", false),
-      ("time", "23:59:60Z", true),
-      ("time", "22:59:60Z", false),
-      ("time", "23:59:60+01:00", false),
-      ("time", "22:59:60-01:00", true),
-      ("duration", "P1Y2M", true),
-      ("email", "a@b.co", true),
-      ("email", "a@", false),
-      ("ipv4", "192.168.0.1", true),
-      ("ipv6", "::1", true),
-      ("uuid", "123e4567-e89b-12d3-a456-426614174000", true),
-      ("uri", "https://example.com/a?b#c", true),
-      ("uri", "relative/path", false),
-      ("uri-reference", "relative/path", true),
-      ("url", "https://example.com", true),
-      ("url", "not a url", false),
-      ("regex", "(a", false),
-      ("json-pointer", "/a~1b", true),
-      ("iri", "http://[vF.addr]/x", true),
-      ("unknown-format", "anything", true),
-    ];
-    for (format, value, expected) in cases {
-      assert_eq!(test(format, value), expected, "{format} {value}");
-    }
-  }
-}
+#[path = "format_tests.rs"]
+mod tests;

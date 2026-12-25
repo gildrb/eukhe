@@ -81,36 +81,32 @@ impl SessionUi {
     let timeout = Duration::from_millis(UI_REQUEST_TIMEOUT_MS);
     let Some(word) = sub.first() else {
       self.list_ran_effects(view).await;
-      let listed = self
-        .bounded_request(
+      let Some(UnknownEffectsReply { effects }) = self
+        .request_json::<UnknownEffectsReply>(
           timeout,
           DaemonCommand::GetUnknownEffects {
             id: None,
             active_session_id: self.active_session_id.clone(),
             rest: Map::default(),
           },
+          view,
         )
         .await
-        .and_then(|data| {
-          serde_json::from_value::<UnknownEffectsReply>(data).map_err(anyhow::Error::from)
-        });
-      match listed {
-        Ok(UnknownEffectsReply { effects }) => {
-          let text = if effects.is_empty() {
-            "No step was treated as not run after a crash.".to_owned()
-          } else {
-            effects
-              .iter()
-              .map(UnknownEffect::line)
-              .collect::<Vec<_>>()
-              .join("\n")
-          };
-          self.unknown_effects = effects;
-          self.sync_effect_completions(view);
-          self.plain_row(&text, view);
-        }
-        Err(error) => self.error_row(&format!("{error:#}"), view),
-      }
+      else {
+        return;
+      };
+      let text = if effects.is_empty() {
+        "No step was treated as not run after a crash.".to_owned()
+      } else {
+        effects
+          .iter()
+          .map(UnknownEffect::line)
+          .collect::<Vec<_>>()
+          .join("\n")
+      };
+      self.unknown_effects = effects;
+      self.sync_effect_completions(view);
+      self.plain_row(&text, view);
       return;
     };
     let Some(resolution) = EffectResolution::from_word(word) else {
@@ -130,8 +126,8 @@ impl SessionUi {
       );
       return;
     }
-    let resolved = self
-      .bounded_request(
+    let Some(ResolvedEffectReply { effect }) = self
+      .request_json::<ResolvedEffectReply>(
         timeout,
         DaemonCommand::ResolveUnknownEffect {
           id: None,
@@ -140,66 +136,16 @@ impl SessionUi {
           resolution,
           rest: Map::default(),
         },
+        view,
       )
       .await
-      .and_then(|data| {
-        serde_json::from_value::<ResolvedEffectReply>(data).map_err(anyhow::Error::from)
-      });
-    match resolved {
-      Ok(ResolvedEffectReply { effect }) => {
-        self.note(&format!("Corrected {}", effect.line()), view);
-      }
-      Err(error) => self.error_row(&format!("{error:#}"), view),
-    }
+    else {
+      return;
+    };
+    self.note(&format!("Corrected {}", effect.line()), view);
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn effect(id: &str, kind: EffectKind, resolution: Option<EffectResolution>) -> UnknownEffect {
-    UnknownEffect {
-      id: id.to_owned(),
-      kind,
-      what: format!("bash: {id}"),
-      at: 0.0,
-      cause: None,
-      settled_run: None,
-      resolution,
-    }
-  }
-
-  /// Only a model request cut since the last ledger warns: a step
-  /// treated as not run waits for the end-of-run report, and a request
-  /// known before or corrected stays silent.
-  #[test]
-  fn only_newly_cut_requests_warn() {
-    let known = [effect("r1", EffectKind::Request, None)];
-    let next = [
-      effect("r1", EffectKind::Request, None),
-      effect("tool:c1", EffectKind::Tool, None),
-      effect("r2", EffectKind::Request, None),
-      effect("r3", EffectKind::Request, Some(EffectResolution::NotRun)),
-    ];
-    let cut: Vec<&str> = newly_cut_requests(&known, &next)
-      .map(|effect| effect.id.as_str())
-      .collect();
-    assert_eq!(cut, ["r2"]);
-  }
-
-  #[test]
-  fn a_request_row_says_what_stays_counted() {
-    let request = UnknownEffect {
-      what: "Model request to p/m cut by a crash, not resent (no deduplication declared). \
-                   Up to $0.42 stays counted until its usage is known."
-        .to_owned(),
-      ..effect("request:1:1", EffectKind::Request, None)
-    };
-    assert_eq!(
-      request_row(&request),
-      "! Model request to p/m cut by a crash, not resent (no deduplication declared). \
-             Up to $0.42 stays counted until its usage is known."
-    );
-  }
-}
+#[path = "effects_tests.rs"]
+mod tests;

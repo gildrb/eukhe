@@ -243,24 +243,26 @@ fn thinking_level(core: &SessionCore, model: Option<&Model>) -> String {
 /// The thinking levels the shown model supports (`["off"]` without a
 /// reasoning model).
 fn available_thinking_levels(model: Option<&Model>) -> Vec<String> {
-  match model {
-    Some(model) => eukhe_ai::models::get_supported_thinking_levels(model)
+  if let Some(model) = model {
+    eukhe_ai::models::get_supported_thinking_levels(model)
       .into_iter()
       .map(|level| level.as_str().to_string())
-      .collect(),
-    None => vec!["off".to_string()],
+      .collect()
+  } else {
+    vec!["off".to_string()]
   }
 }
 
 /// The service tiers the shown model honors (`["default"]` without one),
 /// by the quirks rulebook.
 fn available_service_tiers(model: Option<&Model>) -> Vec<String> {
-  match model {
-    Some(model) => eukhe_ai::quirks::service_tiers(model.into())
+  if let Some(model) = model {
+    eukhe_ai::quirks::service_tiers(model.into())
       .into_iter()
       .map(|tier| tier.as_str().to_string())
-      .collect(),
-    None => vec![eukhe_types::ai::ServiceTier::Default.as_str().to_string()],
+      .collect()
+  } else {
+    vec![eukhe_types::ai::ServiceTier::Default.as_str().to_string()]
   }
 }
 
@@ -477,10 +479,10 @@ pub(crate) fn emit_event_locked(core: &mut SessionCore, events: &EventPump, even
     meta: Some(meta),
     rest: Map::default(),
   };
-  match serde_json::to_vec(&outbound) {
-    Ok(payload) => events.send(OutboundFrame::session_event(payload)),
-    Err(error) => eprintln!("eukhe-daemon worker: session event serialization failed: {error}"),
-  }
+  (serde_json::to_vec(&outbound)).map_or_else(
+    |error| eprintln!("eukhe-daemon worker: session event serialization failed: {error}"),
+    |payload| events.send(OutboundFrame::session_event(payload)),
+  );
 }
 
 /// Emit `session_action_update` when the queue projection changed since
@@ -729,9 +731,12 @@ fn first_user_text<'a>(
   entries
     .filter(|entry| entry.kind == USER_ENTRY.kind())
     .filter(|entry| eukhe_core::durable::hidden_input(entry).is_none())
-    .find_map(|entry| match entry_model_message(entry) {
-      Some(Message::User(message)) => Some(user_text(&message.content)),
-      _ => None,
+    .find_map(|entry| {
+      if let Some(Message::User(message)) = entry_model_message(entry) {
+        Some(user_text(&message.content))
+      } else {
+        None
+      }
     })
 }
 

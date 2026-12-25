@@ -712,10 +712,10 @@ impl Shell {
       sink.output(chunk.step, chunk.stream, &chunk.bytes).await;
     }
     while let Some(joined) = running.join_next().await {
-      match joined {
-        Ok((at, status)) => steps[at].status = status,
-        Err(error) => tracing::warn!(%error, "a step's task failed"),
-      }
+      joined.map_or_else(
+        |error| tracing::warn!(%error, "a step's task failed"),
+        |(at, status)| steps[at].status = status,
+      );
     }
   }
 
@@ -871,9 +871,10 @@ async fn command(
 ) -> i32 {
   let builtin = tokio::task::spawn_blocking(move || {
     let mut empty = std::io::empty();
-    let input: &mut dyn Read = match &mut wired.stdin {
-      Some(file) => file,
-      None => &mut empty,
+    let input: &mut dyn Read = if let Some(file) = &mut wired.stdin {
+      file
+    } else {
+      &mut empty
     };
     let status = coreutils::run(
       &argv,
@@ -886,9 +887,10 @@ async fn command(
     );
     // The streams close here when the coreutil ran: a reader
     // before it sees the closed pipe and ends.
-    match status {
-      Some(status) => Builtin::Ran(status),
-      None => Builtin::External { argv, cwd, wired },
+    if let Some(status) = status {
+      Builtin::Ran(status)
+    } else {
+      Builtin::External { argv, cwd, wired }
     }
   })
   .await;
@@ -956,13 +958,13 @@ async fn command(
   let waited = child.wait().await;
   // It ended: what it left running is no longer this step's.
   group.0 = None;
-  match waited {
-    Ok(status) => exit_status(status),
-    Err(error) => {
+  waited.map_or_else(
+    |error| {
       tracing::warn!(%error, %program, "waiting for a step failed");
       1
-    }
-  }
+    },
+    exit_status,
+  )
 }
 
 /// A child's exit status as a shell reports it: 128 + the signal that

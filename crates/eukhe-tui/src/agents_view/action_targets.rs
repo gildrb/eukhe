@@ -70,12 +70,13 @@ impl ActionTargets {
   pub(super) fn has_children(&self, key: &SelectionKey) -> bool {
     // An explicit active id must never fall back to another runtime of
     // the same durable session (the attach identity guard).
-    let index = match key.active_session_id.as_deref() {
-      Some(active) => self.active.get(active),
-      None => key
+    let index = if let Some(active) = key.active_session_id.as_deref() {
+      self.active.get(active)
+    } else {
+      key
         .session_id
         .as_deref()
-        .and_then(|session| self.sessions.get(session)),
+        .and_then(|session| self.sessions.get(session))
     };
     index.is_some_and(|index| self.children[*index])
   }

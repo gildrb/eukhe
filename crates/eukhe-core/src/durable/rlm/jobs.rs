@@ -47,11 +47,17 @@ impl CellJobSettle {
     output: String,
     sink: Option<&JobSettledSink>,
   ) {
-    let (status, event) = match execution {
-      ExecuteStatus::Ok => (CellStatus::Ok, JobEvent::Exited(0)),
-      ExecuteStatus::Error => (CellStatus::Error, JobEvent::Exited(1)),
-      ExecuteStatus::Aborted => (CellStatus::Aborted, JobEvent::Killed),
-      ExecuteStatus::Killed => (CellStatus::Killed, JobEvent::Killed),
+    const SETTLES: [(CellStatus, Option<i64>); 4] = [
+      (CellStatus::Ok, Some(0)),
+      (CellStatus::Error, Some(1)),
+      (CellStatus::Aborted, None),
+      (CellStatus::Killed, None),
+    ];
+    let (status, exit) = SETTLES[execution as usize];
+    let event = if let Some(code) = exit {
+      JobEvent::Exited(code)
+    } else {
+      JobEvent::Killed
     };
     self.job.settle(JobResult { status, output }, sink);
     self.job.record(event);
@@ -111,9 +117,11 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
       let weak = Weak::clone(&weak);
       async move {
         let (ask, registered) = prepared?;
-        let runtime = weak
-          .upgrade()
-          .ok_or_else(|| anyhow::anyhow!(super::host::SESSION_ENDED))?;
+        let Some(runtime) = weak.upgrade() else {
+          return Err(::core::convert::Into::into(anyhow::anyhow!(
+            super::host::SESSION_ENDED
+          )));
+        };
         wait(runtime, call, ask, registered).await
       }
       .boxed()
@@ -181,11 +189,11 @@ async fn wait(
 /// `bash()` handle `local` settled, or that the wait was cancelled.
 #[tracing::instrument(skip_all)]
 async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-  let id = call
-    .data
-    .get("wait_id")
-    .and_then(Value::as_str)
-    .ok_or_else(|| anyhow::anyhow!("jobs.wait_event: wait_id must be a string"))?;
+  let Some(id) = call.data.get("wait_id").and_then(Value::as_str) else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "jobs.wait_event: wait_id must be a string"
+    )));
+  };
   let local = optional(
     call.data.get("local"),
     |value| value.as_u64().and_then(|index| usize::try_from(index).ok()),
@@ -210,12 +218,16 @@ async fn wait_event(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
 /// stopper.
 #[tracing::instrument(skip_all)]
 async fn cancel(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Value> {
-  let id = call
-    .data
-    .get("job")
-    .and_then(job_id)
-    .ok_or_else(|| anyhow::anyhow!("jobs: job must be a non-empty job id string"))?;
-  let job = find_job(&runtime, id).ok_or_else(|| anyhow::anyhow!("jobs: unknown job {id:?}"))?;
+  let Some(id) = call.data.get("job").and_then(job_id) else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "jobs: job must be a non-empty job id string"
+    )));
+  };
+  let Some(job) = find_job(&runtime, id) else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "jobs: unknown job {id:?}"
+    )));
+  };
   job.watch();
   job.kill();
   let settled = jobs::wait_until(
@@ -223,10 +235,7 @@ async fn cancel(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<Valu
     job.ended(),
   )
   .await;
-  let taken = match settled {
-    jobs::Wait::Settled(_) => true,
-    jobs::Wait::Detached => false,
-  };
+  let taken = matches!(settled, jobs::Wait::Settled(_));
   match job_notice::notice(None, taken) {
     Notice::Drop => {
       let _in_the_reply = job.take();

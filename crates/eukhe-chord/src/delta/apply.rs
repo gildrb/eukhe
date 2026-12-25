@@ -216,7 +216,11 @@ enum LeafEdit<'a> {
 
 impl LeafEdit<'_> {
   fn apply(self, root: &mut JsonValue, path: &[Seg]) -> Result<(), DeltaError> {
-    let (key, parent) = path.split_last().ok_or(DeltaError::Type("path is empty"))?;
+    let Some((key, parent)) = path.split_last() else {
+      return Err(::core::convert::Into::into(DeltaError::Type(
+        "path is empty",
+      )));
+    };
     match resolve_mut(root, parent)? {
       JsonValue::Array(items) => {
         let Seg::Index(index) = *key else {
@@ -238,13 +242,10 @@ impl LeafEdit<'_> {
       }
       JsonValue::Object(object) => {
         let key = key.object_key();
-        match self.replacement(|| object.get(&key), path)? {
-          Some(value) => {
-            Arc::make_mut(object).insert(key, value);
-          }
-          None => {
-            Arc::make_mut(object).remove(&key);
-          }
+        if let Some(value) = self.replacement(|| object.get(&key), path)? {
+          Arc::make_mut(object).insert(key, value);
+        } else {
+          Arc::make_mut(object).remove(&key);
         }
       }
       JsonValue::Null | JsonValue::Number(_) | JsonValue::Bool(_) | JsonValue::String(_) => {

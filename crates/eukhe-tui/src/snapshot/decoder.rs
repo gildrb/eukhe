@@ -301,9 +301,10 @@ pub fn event_to_update(event: SessionEvent) -> TurnUpdate {
       max_attempts: max_attempts.map(saturating_u32),
       delay_ms,
       error_message,
-      reason: match failover {
-        Some(Failover { backup_model, .. }) => RetryStartReason::Backup { backup_model },
-        None => RetryStartReason::Quick,
+      reason: if let Some(Failover { backup_model, .. }) = failover {
+        RetryStartReason::Backup { backup_model }
+      } else {
+        RetryStartReason::Quick
       },
     },
     SessionEvent::AutoRetryEnd {

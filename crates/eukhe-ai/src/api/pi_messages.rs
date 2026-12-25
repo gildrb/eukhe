@@ -12,6 +12,7 @@ use eukhe_types::pi_ai::{
 use futures::future::BoxFuture;
 use reqwest::header::{HeaderMap, HeaderName, HeaderValue};
 use serde::Deserialize;
+use serde_json::json;
 
 use super::ProviderStreams;
 use crate::types::{ProviderStreamOptions, SimpleStreamOptions, StreamOptions};
@@ -144,12 +145,13 @@ fn error(message: impl Into<String>) -> PiMessagesFailure {
 /// TS `parsePiMessagesErrorBody`: the parsed body when it is an object whose
 /// `error` is a non-array object.
 fn parse_pi_messages_error_body(body: &str) -> Option<JsonObject> {
-  match json_parse(body).ok()? {
-    JsonValue::Object(parsed) if parsed.get("error").is_some_and(JsonValue::is_object) => {
-      Some(parsed)
-    }
-    _ => None,
-  }
+  let JsonValue::Object(parsed) = json_parse(body).ok()? else {
+    return None;
+  };
+  parsed
+    .get("error")
+    .is_some_and(JsonValue::is_object)
+    .then_some(parsed)
 }
 
 fn truncate_diagnostic_string(value: &str) -> String {
@@ -196,13 +198,10 @@ fn create_pi_messages_response_error(
   details.insert("statusText".into(), status_text.into());
   // A parsed body always holds its `error` object (its parser returns one
   // only when `error` is an object); an unparsed one keeps the raw body.
-  match error_body.as_ref().and_then(|parsed| parsed.get("error")) {
-    Some(inner) => {
-      details.insert("error".into(), inner.clone());
-    }
-    None => {
-      details.insert("body".into(), truncate_diagnostic_string(body).into());
-    }
+  if let Some(inner) = error_body.as_ref().and_then(|parsed| parsed.get("error")) {
+    details.insert("error".into(), inner.clone());
+  } else {
+    details.insert("body".into(), truncate_diagnostic_string(body).into());
   }
   details.insert("timestampMs".into(), now_ms().into());
   PiMessagesFailure::Response {
@@ -290,14 +289,15 @@ impl EventConverter {
   /// Rust transcript cannot hold holes, so an index past the end fails.
   fn set_block(&mut self, index: usize, block: AssistantContentBlock) -> Result<(), Thrown> {
     let content = &mut self.partial.content;
-    match index.cmp(&content.len()) {
-      std::cmp::Ordering::Less => content[index] = block,
-      std::cmp::Ordering::Equal => content.push(block),
-      std::cmp::Ordering::Greater => {
-        return Err(type_error(format!(
-          "content index {index} is past the end of the partial message"
-        )));
-      }
+    if index > content.len() {
+      return Err(type_error(format!(
+        "content index {index} is past the end of the partial message"
+      )));
+    }
+    if index == content.len() {
+      content.push(block);
+    } else {
+      content[index] = block;
     }
     Ok(())
   }
@@ -316,9 +316,8 @@ impl EventConverter {
     self.partial.stop_reason = stop_reason;
     self.partial.usage = usage;
     self.partial.response_id = response_id;
-    if provider_thinking_level.is_some() {
-      self.partial.provider_thinking_level = provider_thinking_level;
-    }
+    let previous_thinking_level = self.partial.provider_thinking_level.take();
+    self.partial.provider_thinking_level = provider_thinking_level.or(previous_thinking_level);
     append_rewrite_diagnostic(&mut self.partial, rewrite);
   }
 
@@ -510,12 +509,13 @@ fn parse_pi_messages_event(raw: &str) -> Result<Option<JsonValue>, Thrown> {
     .split('\n')
     .find(|line| line.starts_with("data:"))
     .map(|line| js_trim(&line[5..]));
-  match data {
-    Some(data) if !data.is_empty() && data != "[DONE]" => {
-      json_parse(data).map(Some).map_err(thrown)
-    }
-    Some(_) | None => Ok(None),
+  let Some(data) = data else {
+    return Ok(None);
+  };
+  if data.is_empty() || data == "[DONE]" {
+    return Ok(None);
   }
+  json_parse(data).map(Some).map_err(thrown)
 }
 
 async fn abortable<T, E>(
@@ -590,11 +590,10 @@ fn resolve_cache_retention(
   cache_retention: Option<CacheRetention>,
   env: Option<&ProviderEnv>,
 ) -> Option<CacheRetention> {
-  if cache_retention.is_some() {
-    return cache_retention;
-  }
-  (get_provider_env_value("PI_CACHE_RETENTION", env).as_deref() == Some("long"))
-    .then_some(CacheRetention::Long)
+  let retention_fallback = (get_provider_env_value("PI_CACHE_RETENTION", env).as_deref()
+    == Some("long"))
+  .then_some(CacheRetention::Long);
+  cache_retention.or(retention_fallback)
 }
 
 /// TS `new URL(...)` of the base URL without trailing slashes plus `/messages`,
@@ -639,37 +638,42 @@ fn request_headers(api_key: &str, options: &StreamOptions) -> Result<HeaderMap, 
     ("accept".to_owned(), "text/event-stream".to_owned()),
     ("content-type".to_owned(), "application/json".to_owned()),
   ];
-  for (name, value) in
-    provider_headers_to_record(&[options.request.headers.as_ref()]).unwrap_or_default()
-  {
-    upsert(&mut record, name, value, |existing, value| {
-      *existing = value;
+  provider_headers_to_record(&[options.request.headers.as_ref()])
+    .unwrap_or_default()
+    .into_iter()
+    .for_each(|(name, value)| {
+      upsert(&mut record, name, value, |existing, value| {
+        *existing = value;
+      });
     });
-  }
   let mut combined: Vec<(HeaderName, String)> = Vec::new();
-  for (name, value) in record {
-    let name = HeaderName::from_bytes(name.as_bytes())
-      .map_err(|_| type_error(format!("Invalid header name: {name}")))?;
+  record.into_iter().try_for_each(|(name, value)| {
+    let Ok(name) = HeaderName::from_bytes(name.as_bytes()) else {
+      return Err(::core::convert::Into::into(type_error(format!(
+        "Invalid header name: {name}"
+      ))));
+    };
     upsert(&mut combined, name, value, |existing, value| {
       existing.push_str(", ");
       existing.push_str(&value);
     });
-  }
+    Ok::<(), Thrown>(())
+  })?;
   let mut headers = HeaderMap::new();
-  for (name, value) in combined {
-    let value = HeaderValue::from_str(&value)
-      .map_err(|_| type_error(format!("Invalid header value for {name}")))?;
+  combined.into_iter().try_for_each(|(name, value)| {
+    let Ok(value) = HeaderValue::from_str(&value) else {
+      return Err(::core::convert::Into::into(type_error(format!(
+        "Invalid header value for {name}"
+      ))));
+    };
     headers.insert(name, value);
-  }
+    Ok::<(), Thrown>(())
+  })?;
   Ok(headers)
 }
 
 /// Insert `value` under `key` only when it is present.
-fn insert_if_some(map: &mut JsonObject, key: &str, value: Option<JsonValue>) {
-  if let Some(value) = value {
-    map.insert(key.into(), value);
-  }
-}
+use super::insert_if_some;
 
 /// TS `JSON.stringify(payload)` input: `{ model, context, options }` with
 /// undefined options omitted.
@@ -756,9 +760,10 @@ async fn run_stream(
   let mut request = reqwest::Request::new(reqwest::Method::POST, url.clone());
   *request.headers_mut() = request_headers(api_key, &options.stream)?;
   *request.body_mut() = Some(json_stringify(&payload).into());
-  let exchange = match &request_options.fetch {
-    Some(fetch) => fetch(request),
-    None => default_fetch(request),
+  let exchange = if let Some(fetch) = &request_options.fetch {
+    fetch(request)
+  } else {
+    default_fetch(request)
   };
   let signal = request_options.signal.clone();
   let response = abortable(signal.as_ref(), exchange, PiMessagesFailure::from).await??;
@@ -826,8 +831,9 @@ fn create_error_event(
     reason.into(),
     now_ms(),
   );
-  let error = match failure {
-    PiMessagesFailure::Response { error, .. } | PiMessagesFailure::Thrown(error) => error,
+  let error = {
+    let (PiMessagesFailure::Response { error, .. } | PiMessagesFailure::Thrown(error)) = failure;
+    error
   };
   message.error_message = Some(error.to_string());
   if let (
@@ -892,9 +898,11 @@ pub fn stream_simple(
   options: SimpleStreamOptions,
 ) -> AssistantMessageEventStream {
   let mut extra = JsonObject::new();
-  if let Some(reasoning) = options.reasoning {
-    extra.insert("reasoning".into(), reasoning.as_str().into());
-  }
+  insert_if_some(
+    &mut extra,
+    "reasoning",
+    options.reasoning.map(|reasoning| json!(reasoning.as_str())),
+  );
   // The pi protocol's `toolChoice` is `"auto" | "none"`; it has no forced
   // choice, so a request that forces one leaves it unset.
   let tool_choice = match &options.tool_choice {

@@ -58,16 +58,20 @@ fn parse_args(args: &[String]) -> Result<Args<'_>, DashboardUsageError> {
       "--no-open" => parsed.browser = Browser::Skip,
       "--rotate-token" => parsed.rotation = eukhe_dashboard::Rotation::Rotate,
       "--port" => {
-        let value = rest.next().ok_or_else(|| missing("--port"))?;
-        let port = value
-          .parse::<u16>()
-          .ok()
-          .filter(|port| *port != 0)
-          .ok_or_else(|| DashboardUsageError::Port(value.clone()))?;
+        let Some(value) = rest.next() else {
+          return Err(::core::convert::Into::into(missing("--port")));
+        };
+        let Some(port) = value.parse::<u16>().ok().filter(|port| *port != 0) else {
+          return Err(::core::convert::Into::into(DashboardUsageError::Port(
+            value.clone(),
+          )));
+        };
         parsed.port = eukhe_dashboard::Port::Fixed(port);
       }
       "--allow-host" => {
-        let value = rest.next().ok_or_else(|| missing("--allow-host"))?;
+        let Some(value) = rest.next() else {
+          return Err(::core::convert::Into::into(missing("--allow-host")));
+        };
         // A bare host name: no scheme, port, path, or brackets
         // (the port does not matter; the Origin check pins it).
         let valid = !value.is_empty()
@@ -173,88 +177,5 @@ fn dashboard_config(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn strings(args: &[&str]) -> Vec<String> {
-    args.iter().map(|arg| (*arg).to_string()).collect()
-  }
-
-  #[test]
-  fn arguments_parse_or_explain() {
-    let args = strings(&[
-      "--no-open",
-      "--port",
-      "8377",
-      "--daemon-socket",
-      "/tmp/d.sock",
-      "--allow-host",
-      "Box.Tail1234.ts.net",
-      "--allow-host",
-      "phone-proxy",
-      "--rotate-token",
-    ]);
-    let parsed = parse_args(&args).unwrap();
-    assert_eq!(
-      (
-        parsed.browser,
-        parsed.port,
-        parsed.daemon_socket,
-        parsed.allowed_hosts,
-        parsed.rotation
-      ),
-      (
-        Browser::Skip,
-        eukhe_dashboard::Port::Fixed(8377),
-        Some("/tmp/d.sock"),
-        vec!["box.tail1234.ts.net".to_string(), "phone-proxy".to_string()],
-        eukhe_dashboard::Rotation::Rotate
-      )
-    );
-    let parsed = parse_args(&[]).unwrap();
-    assert_eq!(
-      (
-        parsed.browser,
-        parsed.port,
-        parsed.daemon_socket,
-        parsed.allowed_hosts,
-        parsed.rotation
-      ),
-      (
-        Browser::Open,
-        eukhe_dashboard::Port::Free,
-        None,
-        Vec::new(),
-        eukhe_dashboard::Rotation::Keep
-      )
-    );
-    let errors: Vec<String> = [
-      strings(&["--port"]),
-      strings(&["--port", "0"]),
-      strings(&["--port", "http"]),
-      strings(&["--open"]),
-      strings(&["--allow-host"]),
-      strings(&["--allow-host", "https://box.ts.net"]),
-      strings(&["--allow-host", "box.ts.net:443"]),
-    ]
-    .iter()
-    .map(|args| {
-      parse_args(args)
-        .err()
-        .map_or_default(|error| error.to_string())
-    })
-    .collect();
-    assert_eq!(
-      errors,
-      [
-        "--port requires a value",
-        "--port takes a port number (1-65535), not 0",
-        "--port takes a port number (1-65535), not http",
-        "unknown argument: --open",
-        "--allow-host requires a value",
-        "--allow-host takes a host name such as box.tail1234.ts.net, not https://box.ts.net",
-        "--allow-host takes a host name such as box.tail1234.ts.net, not box.ts.net:443",
-      ]
-    );
-  }
-}
+#[path = "dashboard_command_tests.rs"]
+mod tests;

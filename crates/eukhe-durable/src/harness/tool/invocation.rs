@@ -63,13 +63,12 @@ impl Reported {
 
 /// Keep unreported spend distinct from a reported zero.
 fn combined_usage(reported: Option<Usage>, own: Option<Usage>) -> Option<Usage> {
-  match (reported, own) {
-    (Some(mut total), Some(usage)) => {
+  reported.map_or(own, |mut total| {
+    if let Some(usage) = own {
       add_usage(&mut total, &usage);
-      Some(total)
     }
-    (reported, own) => reported.or(own),
-  }
+    Some(total)
+  })
 }
 
 /// A nested call's admission, shared by its `execute_tool()` and the
@@ -439,9 +438,10 @@ impl ToolExecutionApi for ToolInvocation {
         .snapshot(&NESTED_RESULT_DOC, (caller, &id.to_string()), &cx)
         .await?;
       // A copy the tool may change; a nested call the scheduler faulted or orphaned stored none.
-      match stored {
-        Some(stored) => Ok(from_json::<NestedResultState>(&JsonValue::Object(stored))?.result),
-        None => Ok(fallback_result(id, &name, &settled.outcome)),
+      if let Some(stored) = stored {
+        Ok(from_json::<NestedResultState>(&JsonValue::Object(stored))?.result)
+      } else {
+        Ok(fallback_result(id, &name, &settled.outcome))
       }
     }
     .boxed()
@@ -451,15 +451,7 @@ impl ToolExecutionApi for ToolInvocation {
 /// A call of effect `effect` starts once its probe's record is durable (a
 /// file write); any other starts as it executes.
 fn starts_at_probe(effect: EffectKind) -> bool {
-  match effect {
-    EffectKind::Write => true,
-    EffectKind::Tool
-    | EffectKind::Request
-    | EffectKind::Job
-    | EffectKind::Spawn
-    | EffectKind::Fire
-    | EffectKind::Message => false,
-  }
+  matches!(effect, EffectKind::Write)
 }
 
 /// The invocation's reporting state for `tool`, with its truncation
@@ -554,11 +546,9 @@ pub(super) async fn run(
     Err(error) => Err(error),
   };
   let aborted = runtime.signal().aborted();
-  let ending = reporting
-    .journal()
-    .call
-    .end(executed, aborted)
-    .ok_or_else(|| reporting.settled_error())?;
+  let Some(ending) = reporting.journal().call.end(executed, aborted) else {
+    return Err(::core::convert::Into::into(reporting.settled_error()));
+  };
   let (ending, result) = match ending {
     Ending::Finished(result) => (ToolEnding::Completed, result),
     // A throw, from `execute()` or from building the environment, ends the task `failed`, which cancels what

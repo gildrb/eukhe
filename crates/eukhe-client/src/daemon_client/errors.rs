@@ -61,13 +61,18 @@ impl CommandFailed {
   ///
   /// The daemon refused the command, or the request itself failed.
   pub fn check(settled: Result<DaemonResponse>) -> Result<DaemonResponse, Self> {
-    match settled {
-      Ok(response) if response.success => Ok(response),
-      Ok(response) => Err(Self::Refused {
-        message: response.error,
-      }),
-      Err(error) => Err(Self::Request(error)),
-    }
+    settled.map_or_else(
+      |error| Err(Self::Request(error)),
+      |response| {
+        if response.success {
+          Ok(response)
+        } else {
+          Err(Self::Refused {
+            message: response.error,
+          })
+        }
+      },
+    )
   }
 }
 
@@ -228,8 +233,12 @@ pub fn rejected_provider_unauthenticated(error: &anyhow::Error) -> Option<String
   error
     .chain()
     .filter_map(|cause| cause.downcast_ref::<RequestRejected>())
-    .find_map(|rejected| match &rejected.error_info {
-      Some(DaemonErrorInfo::ModelProviderUnauthenticated { provider }) => Some(provider.clone()),
-      _ => None,
+    .find_map(|rejected| {
+      if let Some(DaemonErrorInfo::ModelProviderUnauthenticated { provider }) = &rejected.error_info
+      {
+        Some(provider.clone())
+      } else {
+        None
+      }
     })
 }

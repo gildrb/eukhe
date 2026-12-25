@@ -29,7 +29,11 @@ pub(crate) fn checked_copy_source(
   stored: Option<StoredDocument>,
   record: &DocumentCreate,
 ) -> Result<StoredDocument, String> {
-  let stored = stored.ok_or_else(|| format!("Fork source document {id} cannot be read"))?;
+  let Some(stored) = stored else {
+    return Err(::core::convert::Into::into(format!(
+      "Fork source document {id} cannot be read"
+    )));
+  };
   let source = &stored.record;
   if !matches!(source.scope, DocumentRecordScope::Conversation { .. })
     || source.scope.semantics() != record.scope.semantics()

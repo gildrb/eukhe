@@ -40,9 +40,10 @@ pub const DEFAULT_PROGRESS_POLICY: ProgressPolicy = ProgressPolicy {
 };
 
 /// Default `settings.max_tool_rounds`: tool rounds one run may make.
-pub const DEFAULT_MAX_TOOL_ROUNDS: NonZeroU32 = match NonZeroU32::new(250) {
-  Some(rounds) => rounds,
-  None => panic!("250 is not zero"),
+pub const DEFAULT_MAX_TOOL_ROUNDS: NonZeroU32 = if let Some(rounds) = NonZeroU32::new(250) {
+  rounds
+} else {
+  panic!("250 is not zero")
 };
 
 /// Default `settings.request_resends`: the times a model request a restart
@@ -61,8 +62,8 @@ pub const INSTRUCTIONS_KEY: &str = "instructions";
 
 /// Built-in agent document; rewindable so forks start from the agent at
 /// their fork entry.
-pub static AGENT_DOC: RewindableConversationDoc<AgentState> =
-  match RewindableConversationDoc::define(
+pub static AGENT_DOC: RewindableConversationDoc<AgentState> = if let Ok(token) =
+  RewindableConversationDoc::define(
     DocDefinition {
       kind: "pi.agent",
       version: 1,
@@ -72,9 +73,10 @@ pub static AGENT_DOC: RewindableConversationDoc<AgentState> =
     },
     RewindableFork::AsOf,
   ) {
-    Ok(token) => token,
-    Err(_) => panic!("pi.agent has a valid version"),
-  };
+  token
+} else {
+  panic!("pi.agent has a valid version")
+};
 
 /// Default `settings.context_retention_ms`: ten minutes.
 const DEFAULT_CONTEXT_RETENTION_MS: f64 = 600_000.0;
@@ -112,17 +114,15 @@ pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
       reserve_tokens: compaction
         .and_then(|compaction| compaction.reserve_tokens)
         .unwrap_or(DEFAULT_COMPACTION_POLICY.reserve_tokens),
-      trigger_tokens: match compaction.and_then(|compaction| compaction.trigger_tokens) {
-        Some(trigger) => Some(trigger),
-        None
-          if compaction
+      trigger_tokens: compaction
+        .and_then(|compaction| compaction.trigger_tokens)
+        .or_else(|| {
+          compaction
             .and_then(|compaction| compaction.reserve_tokens)
-            .is_some() =>
-        {
-          None
-        }
-        None => DEFAULT_COMPACTION_POLICY.trigger_tokens,
-      },
+            .is_none()
+            .then_some(DEFAULT_COMPACTION_POLICY.trigger_tokens)
+            .flatten()
+        }),
       keep_recent_tokens: compaction
         .and_then(|compaction| compaction.keep_recent_tokens)
         .unwrap_or(DEFAULT_COMPACTION_POLICY.keep_recent_tokens),
@@ -537,16 +537,17 @@ fn select_extensions(
       names.iter().map(String::as_str).collect()
     }
     edit => {
-      let base: Vec<&str> = match &settings.extensions {
-        Some(extensions) => extensions
+      let base: Vec<&str> = if let Some(extensions) = &settings.extensions {
+        extensions
           .iter()
           .map(|extension| extension.name.as_str())
-          .collect(),
-        None => snapshot
+          .collect()
+      } else {
+        snapshot
           .installed()
           .iter()
           .map(|extension| extension.name.as_str())
-          .collect(),
+          .collect()
       };
       let (add, remove) = match edit {
         Some(super::types::ExtensionSelection::Edit { add, remove }) => (

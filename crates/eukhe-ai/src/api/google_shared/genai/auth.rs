@@ -67,9 +67,10 @@ impl NodeAuth {
       }
       Self::GoogleAuth(options) => {
         let credential = get_client(options.as_ref(), signal).await?;
-        for (name, value) in credential.request_headers() {
-          append_header_if_absent(headers, &name, &value);
-        }
+        credential
+          .request_headers()
+          .into_iter()
+          .for_each(|(name, value)| append_header_if_absent(headers, &name, &value));
       }
     }
     Ok(())
@@ -91,9 +92,13 @@ impl AccessCredential {
       "authorization".to_owned(),
       format!("Bearer {}", self.access_token),
     )];
-    if let Some(project) = self.quota_project_id.as_ref().filter(|p| !p.is_empty()) {
-      headers.push(("x-goog-user-project".to_owned(), project.clone()));
-    }
+    headers.extend(
+      self
+        .quota_project_id
+        .as_ref()
+        .filter(|p| !p.is_empty())
+        .map(|project| ("x-goog-user-project".to_owned(), project.clone())),
+    );
     headers
   }
 }
@@ -131,15 +136,15 @@ fn absolute(path: &Path) -> PathBuf {
 /// `fs.createReadStream(path)` + `JSON.parse`.
 fn read_credential_file(path: &Path) -> Result<JsonValue, Thrown> {
   let text = std::fs::read_to_string(path).map_err(|io_error| {
-    let message = match io_error.kind() {
-      std::io::ErrorKind::NotFound => format!(
+    let message = if io_error.kind() == std::io::ErrorKind::NotFound {
+      format!(
         "ENOENT: no such file or directory, open '{}'",
         path.display()
-      ),
-      std::io::ErrorKind::PermissionDenied => {
-        format!("EACCES: permission denied, open '{}'", path.display())
-      }
-      _ => format!("{io_error}, open '{}'", path.display()),
+      )
+    } else if io_error.kind() == std::io::ErrorKind::PermissionDenied {
+      format!("EACCES: permission denied, open '{}'", path.display())
+    } else {
+      format!("{io_error}, open '{}'", path.display())
     };
     error(message)
   })?;
@@ -152,14 +157,16 @@ fn read_application_credentials(path: &str) -> Result<JsonValue, Thrown> {
   if path.is_empty() {
     return Err(error("The file path is invalid."));
   }
-  let resolved = std::fs::canonicalize(path)
-        .ok()
-        .filter(|resolved| resolved.is_file())
-        .ok_or_else(|| {
-            error(format!(
-                "The file at {path} does not exist, or it is not a file. ENOENT: no such file or directory, lstat '{path}'"
-            ))
-        })?;
+  let Some(resolved) = std::fs::canonicalize(path)
+    .ok()
+    .filter(|resolved| resolved.is_file())
+  else {
+    return Err(::core::convert::Into::into({
+      error(format!(
+          "The file at {path} does not exist, or it is not a file. ENOENT: no such file or directory, lstat '{path}'"
+      ))
+    }));
+  };
   read_credential_file(&resolved)
 }
 
@@ -212,39 +219,37 @@ async fn credential_from_json(
 ) -> Result<AccessCredential, Thrown> {
   let quota_project_id = string_field(json, "quota_project_id").map(str::to_owned);
   let assertion;
-  let fields = match json.get("type").and_then(JsonValue::as_str) {
-    Some("authorized_user") => {
-      let client_id = required_field(json, "client_id")?;
-      let client_secret = required_field(json, "client_secret")?;
-      let refresh_token = required_field(json, "refresh_token")?;
-      vec![
-        ("refresh_token", refresh_token),
-        ("client_id", client_id),
-        ("client_secret", client_secret),
-        ("grant_type", "refresh_token"),
-      ]
-    }
-    Some(
-      kind @ ("external_account"
-      | "impersonated_service_account"
-      | "external_account_authorized_user"
-      | "gdch_service_account"),
-    ) => {
-      return Err(error(format!(
-        "Unsupported Google credential type for Vertex AI: {kind}"
-      )));
-    }
-    _ => {
-      assertion = sign_jwt_assertion(
-        required_field(json, "client_email")?,
-        required_field(json, "private_key")?,
-        crate::utils::now_ms(),
-      )?;
-      vec![
-        ("grant_type", JWT_BEARER_GRANT_TYPE),
-        ("assertion", &assertion),
-      ]
-    }
+  let credential_type = json.get("type").and_then(JsonValue::as_str);
+  let fields = if credential_type == Some("authorized_user") {
+    let client_id = required_field(json, "client_id")?;
+    let client_secret = required_field(json, "client_secret")?;
+    let refresh_token = required_field(json, "refresh_token")?;
+    vec![
+      ("refresh_token", refresh_token),
+      ("client_id", client_id),
+      ("client_secret", client_secret),
+      ("grant_type", "refresh_token"),
+    ]
+  } else if let Some(
+    kind @ ("external_account"
+    | "impersonated_service_account"
+    | "external_account_authorized_user"
+    | "gdch_service_account"),
+  ) = credential_type
+  {
+    return Err(error(format!(
+      "Unsupported Google credential type for Vertex AI: {kind}"
+    )));
+  } else {
+    assertion = sign_jwt_assertion(
+      required_field(json, "client_email")?,
+      required_field(json, "private_key")?,
+      crate::utils::now_ms(),
+    )?;
+    vec![
+      ("grant_type", JWT_BEARER_GRANT_TYPE),
+      ("assertion", &assertion),
+    ]
   };
   let tokens = post_form(GOOGLE_TOKEN_URL, &fields, signal).await?;
   Ok(AccessCredential {
@@ -359,15 +364,13 @@ async fn send_buffered(
   signal: Option<&AbortSignal>,
 ) -> Result<(u16, String), Thrown> {
   let exchange = async {
-    let response = request
-      .send()
-      .await
-      .map_err(|_| type_error("fetch failed"))?;
+    let Ok(response) = request.send().await else {
+      return Err(::core::convert::Into::into(type_error("fetch failed")));
+    };
     let status = response.status().as_u16();
-    let text = response
-      .text()
-      .await
-      .map_err(|_| type_error("terminated"))?;
+    let Ok(text) = response.text().await else {
+      return Err(::core::convert::Into::into(type_error("terminated")));
+    };
     Ok((status, text))
   };
   with_abort_priority(exchange, signal).await?
@@ -432,103 +435,5 @@ async fn compute_credential(signal: Option<&AbortSignal>) -> Result<AccessCreden
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn api_key_header_is_added_once() {
-    let auth = NodeAuth::new(Some("key".to_owned()), None);
-    let mut headers = vec![("content-type".to_owned(), "application/json".to_owned())];
-    let runtime = tokio::runtime::Builder::new_current_thread()
-      .build()
-      .unwrap();
-    runtime
-      .block_on(auth.add_auth_headers(&mut headers, "https://x", None))
-      .unwrap();
-    runtime
-      .block_on(auth.add_auth_headers(&mut headers, "https://x", None))
-      .unwrap();
-    assert_eq!(
-      headers,
-      vec![
-        ("content-type".to_owned(), "application/json".to_owned()),
-        ("x-goog-api-key".to_owned(), "key".to_owned()),
-      ]
-    );
-  }
-
-  #[test]
-  fn ephemeral_tokens_are_rejected() {
-    let auth = NodeAuth::new(Some("auth_tokens/abc".to_owned()), None);
-    let mut headers = Vec::new();
-    let runtime = tokio::runtime::Builder::new_current_thread()
-      .build()
-      .unwrap();
-    let error = runtime
-      .block_on(auth.add_auth_headers(&mut headers, "https://x", None))
-      .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "Ephemeral tokens are only supported by the live API."
-    );
-  }
-
-  #[test]
-  fn missing_key_file_reports_enoent() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-      .build()
-      .unwrap();
-    let options = GoogleAuthOptions {
-      key_filename: "/nonexistent/eukhe-google-key.json".to_owned(),
-    };
-    let error = runtime
-      .block_on(get_client(Some(&options), None))
-      .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "ENOENT: no such file or directory, open '/nonexistent/eukhe-google-key.json'"
-    );
-  }
-
-  #[test]
-  fn credential_files_require_their_fields() {
-    let runtime = tokio::runtime::Builder::new_current_thread()
-      .build()
-      .unwrap();
-    let error = runtime
-      .block_on(credential_from_json(
-        &json!({ "type": "authorized_user" }),
-        None,
-      ))
-      .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "The incoming JSON object does not contain a client_id field"
-    );
-    let error = runtime
-      .block_on(credential_from_json(
-        &json!({ "type": "service_account" }),
-        None,
-      ))
-      .unwrap_err();
-    assert_eq!(
-      error.to_string(),
-      "The incoming JSON object does not contain a client_email field"
-    );
-  }
-
-  #[test]
-  fn quota_project_becomes_user_project_header() {
-    let credential = AccessCredential {
-      access_token: "token".to_owned(),
-      quota_project_id: Some("billing".to_owned()),
-    };
-    assert_eq!(
-      credential.request_headers(),
-      vec![
-        ("authorization".to_owned(), "Bearer token".to_owned()),
-        ("x-goog-user-project".to_owned(), "billing".to_owned()),
-      ]
-    );
-  }
-}
+#[path = "auth_tests.rs"]
+mod tests;

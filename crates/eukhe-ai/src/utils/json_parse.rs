@@ -45,11 +45,13 @@ fn unicode_escape(bytes: &[u8], start: usize) -> Result<(char, usize), usize> {
   fn hex4(bytes: &[u8], start: usize) -> Result<u16, usize> {
     let mut unit = 0u16;
     for index in start..start + 4 {
-      let digit = bytes
+      let Some(digit) = bytes
         .get(index)
         .and_then(|byte| char::from(*byte).to_digit(16))
         .and_then(|digit| u16::try_from(digit).ok())
-        .ok_or(index)?;
+      else {
+        return Err(::core::convert::Into::into(index));
+      };
       unit = (unit << 4) | digit;
     }
     Ok(unit)
@@ -155,6 +157,14 @@ pub fn json_parse(text: &str) -> Result<JsonValue, JsonSyntaxError> {
   js_json::parse(text)
 }
 
+/// Parse `json`, retrying once on its repaired text when repair changes it.
+fn parse_with_repair_once<T, E>(json: &str, parse: impl Fn(&str) -> Result<T, E>) -> Result<T, E> {
+  parse(json).or_else(|error| match repair_json(json) {
+    Cow::Borrowed(_) => Err(error),
+    Cow::Owned(repaired) => parse(&repaired),
+  })
+}
+
 /// `JSON.parse(json)`, retried once on the repaired text when repair changes
 /// it, then read in the relaxed dialect of omp's `parseJsonWithRepair`
 /// (`packages/utils/src/json-parse.ts:296-302`): single quotes, unquoted
@@ -167,12 +177,7 @@ pub fn json_parse(text: &str) -> Result<JsonValue, JsonSyntaxError> {
 /// original text when repair changes nothing, otherwise the error of the
 /// repaired text.
 pub fn parse_json_with_repair(json: &str) -> Result<JsonValue, JsonSyntaxError> {
-  js_json::parse(json)
-    .or_else(|error| match repair_json(json) {
-      Cow::Borrowed(_) => Err(error),
-      Cow::Owned(repaired) => js_json::parse(&repaired),
-    })
-    .or_else(|error| relaxed::parse(json).ok_or(error))
+  parse_with_repair_once(json, js_json::parse).or_else(|error| relaxed::parse(json).ok_or(error))
 }
 
 /// The key of the parse error in the arguments of a call whose final
@@ -213,14 +218,17 @@ pub fn parse_tool_call_arguments(json: Option<&str>) -> JsonObject {
     Err(error) => error.message,
   };
   // Bounded like omp's `boundRawToolArguments`.
-  let raw = match json.char_indices().nth(INVALID_ARGUMENTS_RAW_LIMIT) {
-    Some((cut, _)) => {
-      let (kept, dropped) = json.split_at(cut);
-      let dropped = dropped.chars().count();
-      format!("{kept}… [truncated {dropped} chars]")
-    }
-    None => json.to_owned(),
-  };
+  let raw = json
+    .char_indices()
+    .nth(INVALID_ARGUMENTS_RAW_LIMIT)
+    .map_or_else(
+      || json.to_owned(),
+      |(cut, _)| {
+        let (kept, dropped) = json.split_at(cut);
+        let dropped = dropped.chars().count();
+        format!("{kept}… [truncated {dropped} chars]")
+      },
+    );
   JsonObject::from_iter([
     (PARSE_ERROR_KEY.to_owned(), JsonValue::String(error)),
     (RAW_JSON_KEY.to_owned(), JsonValue::String(raw)),
@@ -234,11 +242,14 @@ pub fn parse_tool_call_arguments(json: Option<&str>) -> JsonObject {
 /// are skipped for every intermediate delta.
 fn may_be_complete(json: &str) -> bool {
   let trimmed = json.trim_matches([' ', '\t', '\n', '\r']).as_bytes();
-  match trimmed.first() {
-    Some(b'{') => trimmed.last() == Some(&b'}'),
-    Some(b'[') => trimmed.last() == Some(&b']'),
-    Some(b'"') => trimmed.len() > 1 && trimmed.last() == Some(&b'"'),
-    Some(_) | None => true,
+  if trimmed.first() == Some(&b'{') {
+    trimmed.last() == Some(&b'}')
+  } else if trimmed.first() == Some(&b'[') {
+    trimmed.last() == Some(&b']')
+  } else if trimmed.first() == Some(&b'"') {
+    trimmed.len() > 1 && trimmed.last() == Some(&b'"')
+  } else {
+    true
   }
 }
 
@@ -253,14 +264,10 @@ pub fn parse_streaming_json(partial_json: Option<&str>) -> JsonValue {
     .then(|| parse_json_with_repair(partial_json))
     .and_then(Result::ok);
   strict.unwrap_or_else(|| {
-    let recovered = partial::parse(partial_json).or_else(|error| match repair_json(partial_json) {
-      Cow::Borrowed(_) => Err(error),
-      Cow::Owned(repaired) => partial::parse(&repaired),
-    });
-    match recovered {
-      Ok(JsonValue::Null) | Err(_) => JsonValue::Object(JsonObject::new()),
-      Ok(value) => value,
-    }
+    parse_with_repair_once(partial_json, partial::parse)
+      .ok()
+      .filter(|value| !value.is_null())
+      .unwrap_or_else(|| JsonValue::Object(JsonObject::new()))
   })
 }
 
@@ -271,103 +278,13 @@ pub fn parse_streaming_json(partial_json: Option<&str>) -> JsonValue {
 /// `JsonObject` and becomes `{}`.
 #[must_use]
 pub fn parse_streaming_json_object(partial_json: Option<&str>) -> JsonObject {
-  match parse_streaming_json(partial_json) {
-    JsonValue::Object(object) => object,
-    JsonValue::Null
-    | JsonValue::Bool(_)
-    | JsonValue::Number(_)
-    | JsonValue::String(_)
-    | JsonValue::Array(_) => JsonObject::new(),
+  if let JsonValue::Object(object) = parse_streaming_json(partial_json) {
+    object
+  } else {
+    JsonObject::new()
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use serde_json::json;
-
-  use super::*;
-
-  #[test]
-  fn repairs_control_characters_and_invalid_escapes() {
-    assert_eq!(repair_json("{\"a\":\"x\ny\"}"), "{\"a\":\"x\\ny\"}");
-    assert_eq!(repair_json(r#"{"a":"C:\path"}"#), r#"{"a":"C:\\path"}"#);
-    assert_eq!(repair_json(r#"{"a":"\u00e9\q"}"#), r#"{"a":"\u00e9\\q"}"#);
-    assert_eq!(repair_json("\"\u{1}\""), "\"\\u0001\"");
-    assert_eq!(repair_json("\"ab\\"), "\"ab\\\\");
-    assert_eq!(
-      parse_json_with_repair(r#"{"a":"C:\path"}"#).unwrap(),
-      json!({"a": "C:\\path"})
-    );
-  }
-
-  #[test]
-  fn parses_streaming_json() {
-    assert_eq!(parse_streaming_json(None), json!({}));
-    assert_eq!(parse_streaming_json(Some("  ")), json!({}));
-    assert_eq!(
-      parse_streaming_json(Some(r#"{"path": "a.t"#)),
-      json!({"path": "a.t"})
-    );
-    assert_eq!(parse_streaming_json(Some("null")), JsonValue::Null);
-    assert_eq!(parse_streaming_json_object(Some("[1]")), JsonObject::new());
-  }
-
-  #[test]
-  fn repairs_the_relaxed_dialect_after_the_strict_parses() {
-    assert_eq!(
-      parse_json_with_repair("{'path': 'a.rs', case: True, skip: None,}"),
-      Ok(json!({"path": "a.rs", "case": true, "skip": null}))
-    );
-    assert_eq!(
-      parse_json_with_repair(r#"{"a": 1"#),
-      Err(JsonSyntaxError {
-        message: "Expected ',' or '}' after property value in JSON at position 7 (line 1 column 8)"
-          .to_owned()
-      })
-    );
-  }
-
-  #[test]
-  fn final_tool_call_arguments_keep_the_parse_error_and_the_raw_text() {
-    let invalid = |error: &str, raw: &str| {
-      JsonObject::from_iter([
-        (PARSE_ERROR_KEY.to_owned(), json!(error)),
-        (RAW_JSON_KEY.to_owned(), json!(raw)),
-      ])
-    };
-    assert_eq!(parse_tool_call_arguments(None), JsonObject::new());
-    assert_eq!(parse_tool_call_arguments(Some(" \n")), JsonObject::new());
-    assert_eq!(
-      parse_tool_call_arguments(Some("{path: 'a.rs'}")),
-      JsonObject::from_iter([("path".to_owned(), json!("a.rs"))])
-    );
-    // The streaming preview auto-closes a truncated call; the final
-    // parse keeps none of its keys.
-    assert_eq!(
-      parse_streaming_json_object(Some(r#"{"path": "a.rs", "text": "x"#)),
-      JsonObject::from_iter([
-        ("path".to_owned(), json!("a.rs")),
-        ("text".to_owned(), json!("x")),
-      ])
-    );
-    assert_eq!(
-      parse_tool_call_arguments(Some(r#"{"path": "a.rs", "text": "x"#)),
-      invalid(
-        "Unterminated string in JSON at position 27 (line 1 column 28)",
-        r#"{"path": "a.rs", "text": "x"#
-      )
-    );
-    assert_eq!(
-      parse_tool_call_arguments(Some("[1]")),
-      invalid("Tool call arguments are not a JSON object", "[1]")
-    );
-    let long = format!("{{\"text\": \"{}", "é".repeat(600));
-    assert_eq!(
-      parse_tool_call_arguments(Some(&long)),
-      invalid(
-        "Unterminated string in JSON at position 610 (line 1 column 611)",
-        &format!("{}… [truncated 98 chars]", &long[..long.len() - 196])
-      )
-    );
-  }
-}
+#[path = "json_parse_tests.rs"]
+mod tests;

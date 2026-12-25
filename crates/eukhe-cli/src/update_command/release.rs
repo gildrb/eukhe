@@ -133,21 +133,27 @@ impl Releases {
     if json.version != release.version {
       return Ok(Pin::OtherVersion(json.version));
     }
-    let hash = json
+    let Some(hash) = json
       .assets
       .into_values()
       .flat_map(|asset| std::iter::once(asset.gz).chain(asset.xz))
       .find(|archive| archive.url.rsplit('/').next() == Some(file))
       .map(|archive| archive.hash)
-      .ok_or_else(|| anyhow!("{url} pins {} without a hash for {file}", release.version))?;
-    let pinned = hash
-      .strip_prefix("sha256-")
-      .and_then(|digest| {
-        base64::engine::general_purpose::STANDARD
-          .decode(digest)
-          .ok()
-      })
-      .ok_or_else(|| anyhow!("{url} pins {file} with a malformed hash {hash:?}"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "{url} pins {} without a hash for {file}",
+        release.version
+      )));
+    };
+    let Some(pinned) = hash.strip_prefix("sha256-").and_then(|digest| {
+      base64::engine::general_purpose::STANDARD
+        .decode(digest)
+        .ok()
+    }) else {
+      return Err(::core::convert::Into::into(anyhow!(
+        "{url} pins {file} with a malformed hash {hash:?}"
+      )));
+    };
     let listed: Vec<u8> = (0..sha256.len())
       .step_by(2)
       .map(|at| u8::from_str_radix(&sha256[at..at + 2], 16))

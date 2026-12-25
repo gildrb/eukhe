@@ -338,9 +338,9 @@ impl CodemodeSandbox {
   /// The static prelude does not contain exactly one insertion boundary.
   pub fn with_store_replay_boundary_v1(&self) -> Result<Self, CodemodeStoreReplayError> {
     const AT: &str = "\tfunction serializeWrites() {";
-    let (before, after) = vm::PRELUDE_SOURCE
-      .split_once(AT)
-      .ok_or(CodemodeStoreReplayError)?;
+    let Some((before, after)) = vm::PRELUDE_SOURCE.split_once(AT) else {
+      return Err(::core::convert::Into::into(CodemodeStoreReplayError));
+    };
     if after.contains(AT) {
       return Err(CodemodeStoreReplayError);
     }
@@ -496,9 +496,10 @@ fn check_globals(globals: &[CodemodeDeclaredGlobal]) -> Result<(), CodemodeStart
       namespaces.push(parts[0]);
     }
   }
-  match namespaces.into_iter().find(|name| names.contains(name)) {
-    Some(name) => Err(CodemodeStartError::GlobalNamespace(name.to_owned())),
-    None => Ok(()),
+  if let Some(name) = namespaces.into_iter().find(|name| names.contains(name)) {
+    Err(CodemodeStartError::GlobalNamespace(name.to_owned()))
+  } else {
+    Ok(())
   }
 }
 
@@ -545,20 +546,22 @@ fn parse_bridge_json(json: &str, what: &str) -> Result<JsonValue, BridgeError> {
 
 fn parse_store_writes(json: &str) -> Result<CodemodeStoreWrites, BridgeError> {
   let entries = parse_bridge_json(json, "store writes")?;
-  let entries = entries
-    .as_array()
-    .ok_or_else(|| BridgeError("store writes are not an array".to_owned()))?;
+  let Some(entries) = entries.as_array() else {
+    return Err(::core::convert::Into::into(BridgeError(
+      "store writes are not an array".to_owned(),
+    )));
+  };
   let mut writes = CodemodeStoreWrites::default();
   for entry in entries {
     let malformed = || BridgeError("store writes contain a malformed entry".to_owned());
     let items = entry.as_array().ok_or_else(malformed)?;
-    match items {
-      [JsonValue::String(key)] => writes.delete.push(key.to_string()),
-      [JsonValue::String(key), JsonValue::String(value)] => {
-        let parsed = parse_bridge_json(value, &format!("store value for {key:?}"))?;
-        writes.set.insert(key.to_string(), parsed);
-      }
-      _ => return Err(malformed()),
+    if let [JsonValue::String(key)] = items {
+      writes.delete.push(key.to_string());
+    } else if let [JsonValue::String(key), JsonValue::String(value)] = items {
+      let parsed = parse_bridge_json(value, &format!("store value for {key:?}"))?;
+      writes.set.insert(key.to_string(), parsed);
+    } else {
+      return Err(malformed());
     }
   }
   Ok(writes)
@@ -566,9 +569,11 @@ fn parse_store_writes(json: &str) -> Result<CodemodeStoreWrites, BridgeError> {
 
 fn parse_script_error(json: &str) -> Result<CodemodeError, BridgeError> {
   let parsed = parse_bridge_json(json, "script error")?;
-  let object = parsed
-    .as_object()
-    .ok_or_else(|| BridgeError("script error is not an object".to_owned()))?;
+  let Some(object) = parsed.as_object() else {
+    return Err(::core::convert::Into::into(BridgeError(
+      "script error is not an object".to_owned(),
+    )));
+  };
   let malformed = || BridgeError("script error is malformed".to_owned());
   let optional = |key: &str| {
     object
@@ -653,21 +658,22 @@ impl Execution {
     });
     let finish = loop {
       let timer = async {
-        match deadline {
-          Some(Some(at)) => tokio::time::sleep_until(at).await,
-          Some(None) | None => std::future::pending::<()>().await,
+        if let Some(Some(at)) = deadline {
+          tokio::time::sleep_until(at).await;
+        } else {
+          std::future::pending::<()>().await;
         }
       };
       tokio::select! {
-          message = messages.recv() => match message {
-              Some(message) => {
-                  if let Some(finish) = self.receive(message) {
-                      break finish;
-                  }
+          message = messages.recv() => {
+              let Some(message) = message else {
+                  break Finish::failed(sandbox_error(
+                      "The sandbox VM stopped without a result".to_owned(),
+                  ));
+              };
+              if let Some(finish) = self.receive(message) {
+                  break finish;
               }
-              None => break Finish::failed(sandbox_error(
-                  "The sandbox VM stopped without a result".to_owned(),
-              )),
           },
           () = timer => break Finish::failed(
               CodemodeError {

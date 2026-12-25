@@ -416,7 +416,9 @@ pub(crate) async fn nested_client(
     (Some(custom), None) => (custom, None),
     (None, _) => rule_set_endpoint(config.service, &real_region, use_fips, use_dual_stack),
   };
-  let endpoint = Url::parse(&endpoint).map_err(|_| invalid_url())?;
+  let Ok(endpoint) = Url::parse(&endpoint) else {
+    return Err(::core::convert::Into::into(invalid_url()));
+  };
   let mut builder = reqwest::Client::builder().no_proxy().http1_only();
   if let Some(proxy) = config.proxy {
     let proxy = reqwest::Proxy::all(proxy.as_str())
@@ -450,14 +452,11 @@ pub(crate) struct AttemptError {
 pub(crate) fn retry_after_hint(headers: &HeaderMap) -> Option<f64> {
   for (name, value) in headers {
     if let Ok(value) = value.to_str() {
-      match name.as_str() {
-        "retry-after" => {
-          return retry_after_seconds(value).map(|seconds| now_ms() + seconds * 1000.0);
-        }
-        "x-amz-retry-after" => {
-          return value.parse::<f64>().ok().map(|millis| now_ms() + millis);
-        }
-        _ => {}
+      if name == "retry-after" {
+        return retry_after_seconds(value).map(|seconds| now_ms() + seconds * 1000.0);
+      }
+      if name == "x-amz-retry-after" {
+        return value.parse::<f64>().ok().map(|millis| now_ms() + millis);
       }
     }
   }
@@ -643,7 +642,7 @@ fn json_body_error(reply: &HttpReply) -> AttemptError {
     .err()
     .map_or_else(String::new, |error| error.message);
   AttemptError {
-    retry: Retry::classify("SyntaxError", Some(reply.status), || false),
+    retry: Retry::classify("SyntaxError", Some(reply.status), bool::default),
     error: ErrorObject::named("SyntaxError", message).thrown(),
     retry_after: None,
   }
@@ -682,7 +681,7 @@ pub(crate) fn rest_json_error(reply: &HttpReply) -> AttemptError {
   let message = string_field("message")
     .or_else(|| string_field("Message"))
     .unwrap_or_else(|| "Unknown".to_owned());
-  let retry = Retry::classify(&name, Some(reply.status), || false);
+  let retry = Retry::classify(&name, Some(reply.status), bool::default);
   let mut error = ErrorObject::named(name, message);
   error.error = body.get("error").cloned().map(SdkValue::Json);
   error.metadata_http_status_code = Some(JsonValue::from(reply.status));

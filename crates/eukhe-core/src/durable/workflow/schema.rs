@@ -104,20 +104,26 @@ pub(crate) fn validate(value: &Value, schema: &Value) -> Result<(), SchemaMismat
 }
 
 fn type_name(value: &Value) -> &'static str {
-  match value {
-    Value::Null => "null",
-    Value::Bool(_) => "boolean",
-    Value::Number(_) => "number",
-    Value::String(_) => "string",
-    Value::Array(_) => "array",
-    Value::Object(_) => "object",
+  if value.is_null() {
+    "null"
+  } else if value.is_boolean() {
+    "boolean"
+  } else if value.is_number() {
+    "number"
+  } else if value.is_string() {
+    "string"
+  } else if value.is_array() {
+    "array"
+  } else {
+    "object"
   }
 }
 
 fn has_type(value: &Value, name: &str) -> bool {
-  match name {
-    "integer" => value.as_i64().is_some() || value.as_u64().is_some(),
-    other => type_name(value) == other,
+  if name == "integer" {
+    value.as_i64().is_some() || value.as_u64().is_some()
+  } else {
+    type_name(value) == name
   }
 }
 
@@ -220,48 +226,5 @@ fn check(value: &Value, schema: &Value, path: &str) -> Result<(), SchemaMismatch
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  #[test]
-  fn the_last_fenced_block_wins() {
-    let answer = "first ```json\n{\"a\":1}\n``` then\n```json\n{\"a\":2}\n```";
-    assert_eq!(extract_json(answer), Some(json!({"a": 2})));
-    assert_eq!(
-      extract_json("Result: {\"ok\": true}."),
-      Some(json!({"ok": true}))
-    );
-    assert_eq!(extract_json("no json here"), None);
-  }
-
-  #[test]
-  fn validates_the_subset() {
-    let schema = json!({
-        "type": "object",
-        "required": ["findings"],
-        "properties": {
-            "findings": {
-                "type": "array",
-                "items": {
-                    "type": "object",
-                    "required": ["severity"],
-                    "properties": { "severity": { "enum": ["high", "low"] } }
-                }
-            }
-        }
-    });
-    assert_eq!(
-      validate(&json!({"findings": [{"severity": "high"}]}), &schema).map_err(|e| e.to_string()),
-      Ok(())
-    );
-    assert_eq!(
-      validate(&json!({"findings": [{"severity": "mid"}]}), &schema).map_err(|e| e.to_string()),
-      Err("$.findings[0].severity: \"mid\" is not one of [\"high\",\"low\"]".to_owned())
-    );
-    assert_eq!(
-      validate(&json!({}), &schema).map_err(|e| e.to_string()),
-      Err("$: missing required property findings".to_owned())
-    );
-  }
-}
+#[path = "schema_tests.rs"]
+mod tests;

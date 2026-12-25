@@ -30,9 +30,10 @@ impl Worker {
         if !include_inactive && !job_is_live(job) {
           return false;
         }
-        match selector {
-          Some(selector) => job.active_session_id == selector,
-          None => true,
+        if let Some(selector) = selector {
+          job.active_session_id == selector
+        } else {
+          true
         }
       })
       .map(|job| job_wire(&job))
@@ -121,11 +122,15 @@ impl Worker {
     self.ready_session()?;
     let job_id = payload_text(payload, "jobId");
     drop(self.bound_core());
-    let job = self
+    let Some(job) = self
       .scheduled
       .store()
       .cancel(job_id, crate::util::now_ms())?
-      .ok_or_else(|| anyhow::anyhow!("No cron job found: {job_id}"))?;
+    else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "No cron job found: {job_id}"
+      )));
+    };
     self.scheduled.rearm(Some(&job)).await;
     Ok(Some(json!({ "job": job_wire(&job) })))
   }

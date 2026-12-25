@@ -661,9 +661,10 @@ impl KeyedBinding {
       Ok::<(), ChordError>(())
     };
     let closing = async {
-      match subscription {
-        Some(subscription) => subscription.close(context).await,
-        None => Ok(()),
+      if let Some(subscription) = subscription {
+        subscription.close(context).await
+      } else {
+        Ok(())
       }
     };
     let (started, closed) = futures::join!(starting, closing);
@@ -740,9 +741,10 @@ impl KeyedBinding {
           let Some(address) = &instance_snapshot.instance else {
             continue;
           };
-          match self.instances.get(&address.key) {
-            None => self.spawn(instance_snapshot, context)?,
-            Some(instance) => instance.facade.install(instance_snapshot, context)?,
+          if let Some(instance) = self.instances.get(&address.key) {
+            instance.facade.install(instance_snapshot, context)?;
+          } else {
+            self.spawn(instance_snapshot, context)?;
           }
         }
         Ok(())
@@ -768,9 +770,10 @@ impl KeyedBinding {
             "Keyed state update has no instance address",
           ));
         };
-        match self.instance_at(&address) {
-          Some(instance) => instance.facade.update(&member, sequence, &ops, context),
-          None => Ok(()),
+        if let Some(instance) = self.instance_at(&address) {
+          instance.facade.update(&member, sequence, &ops, context)
+        } else {
+          Ok(())
         }
       }
     }
@@ -960,9 +963,11 @@ impl BindingInner {
   fn handle_access(self: &Arc<Self>) -> AccessGuard {
     let binding = Arc::downgrade(self);
     Arc::new(move || {
-      let binding = binding
-        .upgrade()
-        .ok_or_else(|| ChordError::error("Remote service binding is disposed"))?;
+      let Some(binding) = binding.upgrade() else {
+        return Err(::core::convert::Into::into(ChordError::error(
+          "Remote service binding is disposed",
+        )));
+      };
       lock(&binding.state).assert_live()?;
       (binding.assert_access)()
     })
@@ -1386,12 +1391,11 @@ fn apply_singleton_update(
   match update {
     ServiceProviderUpdate::Reset { snapshot } => {
       validate_reset_snapshot(&snapshot, service_id, ServiceMode::Singleton)?;
-      match snapshot.instances.first() {
-        None => {
-          facade.clear();
-          Ok(())
-        }
-        Some(instance) => facade.install(instance, context),
+      if let Some(instance) = snapshot.instances.first() {
+        facade.install(instance, context)
+      } else {
+        facade.clear();
+        Ok(())
       }
     }
     ServiceProviderUpdate::Unavailable => {

@@ -1,5 +1,5 @@
 use super::{
-  AgentView, ChatEntry, DaemonCommand, Duration, Map, SessionUi, StatusKind,
+  AgentView, ChatEntry, DaemonCommand, Duration, Map, SessionUi, StatusKind, Value,
   ANTHROPIC_SUBSCRIPTION_AUTH_WARNING, UI_REQUEST_TIMEOUT_MS,
 };
 use crate::glyphs::WARN;
@@ -186,5 +186,55 @@ impl SessionUi {
       self.last_status_index = None;
       self.dirty = true;
     }
+  }
+
+  /// Run one bounded request; report an `error_row` on failure and yield
+  /// `None` so the caller exits its flow.
+  pub(crate) async fn request_or_error(
+    &mut self,
+    timeout: Duration,
+    command: DaemonCommand,
+    view: &mut AgentView,
+  ) -> Option<Value> {
+    self
+      .bounded_request(timeout, command)
+      .await
+      .map_err(|error| self.error_row(&format!("{error:#}"), view))
+      .ok()
+  }
+
+  /// Run one bounded request; report a plain note (`label` before the
+  /// error) on failure and yield `None` so the caller exits its flow.
+  pub(crate) async fn request_or_note(
+    &mut self,
+    timeout: Duration,
+    command: DaemonCommand,
+    view: &mut AgentView,
+    label: &str,
+  ) -> Option<Value> {
+    self
+      .bounded_request(timeout, command)
+      .await
+      .map_err(|error| self.note(&format!("{label}{error:#}"), view))
+      .ok()
+  }
+
+  /// Run one bounded request and decode its JSON answer as `T`; report
+  /// an `error_row` on either failure and yield `None`.
+  pub(crate) async fn request_json<T>(
+    &mut self,
+    timeout: Duration,
+    command: DaemonCommand,
+    view: &mut AgentView,
+  ) -> Option<T>
+  where
+    T: serde::de::DeserializeOwned,
+  {
+    self
+      .bounded_request(timeout, command)
+      .await
+      .and_then(|data| serde_json::from_value::<T>(data).map_err(anyhow::Error::from))
+      .map_err(|error| self.error_row(&format!("{error:#}"), view))
+      .ok()
   }
 }

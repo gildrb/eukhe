@@ -1,5 +1,7 @@
 use serde_json::Value;
 
+type FieldCheck = (&'static str, fn(&Value) -> bool);
+
 const COMPLETIONS_FLAGS: &[&str] = &[
   "zaiToolStream",
   "sendSessionAffinityHeaders",
@@ -39,37 +41,58 @@ const THINKING_FORMATS: &[&str] = &[
 ///
 #[must_use]
 pub fn is_model_compat(api: &str, compat: Option<&serde_json::Map<String, Value>>) -> bool {
+  const FLAG_APIS: [(&str, &[&str]); 4] = [
+    ("openai-responses", OPENAI_RESPONSES_KEYS),
+    ("openai-codex-responses", OPENAI_RESPONSES_KEYS),
+    ("azure-openai-responses", OPENAI_RESPONSES_KEYS),
+    ("anthropic-messages", ANTHROPIC_MESSAGES_KEYS),
+  ];
   let Some(compat) = compat else {
     return true;
   };
-  let flags = match api {
-    "openai-completions" => {
-      return compat
-        .iter()
-        .all(|(key, value)| completions_field_valid(key, value))
-    }
-    "openai-responses" | "openai-codex-responses" | "azure-openai-responses" => {
-      OPENAI_RESPONSES_KEYS
-    }
-    "anthropic-messages" => ANTHROPIC_MESSAGES_KEYS,
-    _ => return false,
+  if api == "openai-completions" {
+    return compat
+      .iter()
+      .all(|(key, value)| completions_field_valid(key, value));
+  }
+  let Some((_, flags)) = FLAG_APIS.iter().find(|(name, _)| *name == api) else {
+    return false;
   };
   compat
     .iter()
     .all(|(key, value)| flags.contains(&key.as_str()) && value.is_boolean())
 }
 
+fn max_tokens_field_valid(value: &Value) -> bool {
+  matches!(value.as_str(), Some("max_completion_tokens" | "max_tokens"))
+}
+
+fn thinking_format_valid(value: &Value) -> bool {
+  THINKING_FORMATS.contains(&value.as_str().unwrap_or_default())
+}
+
+fn cache_control_format_valid(value: &Value) -> bool {
+  value.as_str() == Some("anthropic")
+}
+
+fn vercel_gateway_routing_valid(value: &Value) -> bool {
+  object_fields(value, |key, value| {
+    matches!(key, "only" | "order") && string_list_valid(value)
+  })
+}
+
 fn completions_field_valid(key: &str, value: &Value) -> bool {
-  match key {
-    "maxTokensField" => matches!(value.as_str(), Some("max_completion_tokens" | "max_tokens")),
-    "thinkingFormat" => THINKING_FORMATS.contains(&value.as_str().unwrap_or_default()),
-    "cacheControlFormat" => value.as_str() == Some("anthropic"),
-    "openRouterRouting" => open_router_routing_valid(value),
-    "vercelGatewayRouting" => object_fields(value, |key, value| {
-      matches!(key, "only" | "order") && string_list_valid(value)
-    }),
-    _ => COMPLETIONS_FLAGS.contains(&key) && value.is_boolean(),
+  const FIELD_CHECKS: [FieldCheck; 5] = [
+    ("maxTokensField", max_tokens_field_valid),
+    ("thinkingFormat", thinking_format_valid),
+    ("cacheControlFormat", cache_control_format_valid),
+    ("openRouterRouting", open_router_routing_valid),
+    ("vercelGatewayRouting", vercel_gateway_routing_valid),
+  ];
+  if let Some((_, check)) = FIELD_CHECKS.iter().find(|(name, _)| *name == key) {
+    return check(value);
   }
+  COMPLETIONS_FLAGS.contains(&key) && value.is_boolean()
 }
 
 fn object_fields(value: &Value, valid: impl Fn(&str, &Value) -> bool) -> bool {
@@ -122,147 +145,5 @@ fn threshold_valid(value: &Value) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  fn compat(value: Value) -> serde_json::Map<String, Value> {
-    match value {
-      Value::Object(map) => map,
-      _ => unreachable!(),
-    }
-  }
-
-  #[test]
-  fn absent_compat_is_always_valid() {
-    assert!(is_model_compat("gemini", None));
-    assert!(is_model_compat("openai-completions", None));
-  }
-
-  #[test]
-  fn completions_compat_accepts_declared_keys_only() {
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"supportsStore": true, "thinkingFormat": "zai"})
-      ))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"supportsStore": true, "nope": 1})))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"supportsStore": "yes"})))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"thinkingFormat": "ultra"})))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"cacheControlFormat": "openai"})))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"maxTokensField": "maxOutputTokens"})))
-    ));
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"maxTokensField": "max_completion_tokens"})))
-    ));
-  }
-
-  #[test]
-  fn responses_compat_shape() {
-    assert!(is_model_compat(
-      "openai-responses",
-      Some(&compat(json!({"sendSessionIdHeader": true})))
-    ));
-    assert!(is_model_compat(
-      "azure-openai-responses",
-      Some(&compat(json!({"supportsLongCacheRetention": false})))
-    ));
-    assert!(!is_model_compat(
-      "openai-responses",
-      Some(&compat(json!({"supportsStore": true})))
-    ));
-    assert!(!is_model_compat(
-      "openai-responses",
-      Some(&compat(json!({"sendSessionIdHeader": "no"})))
-    ));
-  }
-
-  #[test]
-  fn anthropic_compat_shape() {
-    assert!(is_model_compat(
-      "anthropic-messages",
-      Some(&compat(json!({"supportsEagerToolInputStreaming": true})))
-    ));
-    assert!(!is_model_compat(
-      "anthropic-messages",
-      Some(&compat(json!({"sendSessionIdHeader": true})))
-    ));
-  }
-
-  #[test]
-  fn unknown_api_rejects_compat_objects() {
-    assert!(!is_model_compat(
-      "gemini",
-      Some(&compat(json!({"supportsLongCacheRetention": true})))
-    ));
-  }
-
-  #[test]
-  fn nested_routing_types_are_checked() {
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"openRouterRouting": {"allow_fallbacks": true, "order": ["a"]}})
-      ))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"openRouterRouting": {"allow_fallbacks": "yes"}})
-      ))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"openRouterRouting": {"data_collection": "maybe"}})
-      ))
-    ));
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"openRouterRouting": {"data_collection": "deny"}})
-      ))
-    ));
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"openRouterRouting": {
-          "sort": {"by": "throughput", "partition": null},
-          "max_price": {"prompt": "auto", "completion": 1.5},
-          "preferred_min_throughput": {"p50": 100},
-          "preferred_max_latency": 30,
-      }})))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"openRouterRouting": {"max_price": {"prompt": {"deep": 1}}}})
-      ))
-    ));
-    assert!(is_model_compat(
-      "openai-completions",
-      Some(&compat(
-        json!({"vercelGatewayRouting": {"only": ["prov-a"], "order": []}})
-      ))
-    ));
-    assert!(!is_model_compat(
-      "openai-completions",
-      Some(&compat(json!({"vercelGatewayRouting": {"only": "prov-a"}})))
-    ));
-  }
-}
+#[path = "compat_tests.rs"]
+mod tests;

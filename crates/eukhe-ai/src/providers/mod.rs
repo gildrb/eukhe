@@ -121,6 +121,11 @@ pub(crate) fn chat_models(catalog: &ChatModelCatalog) -> Vec<AnyModel> {
   catalog.values().cloned().map(AnyModel::Chat).collect()
 }
 
+/// The shared chat baseline of provider `id`.
+pub(crate) fn chat_baseline(id: &'static str, catalog: &ChatModelCatalog) -> Arc<[AnyModel]> {
+  builtin_baseline(id, || chat_models(catalog))
+}
+
 /// A generated image catalog as provider models.
 pub(crate) fn image_models(catalog: &ImageModelCatalog) -> Vec<AnyModel> {
   catalog.values().cloned().map(AnyModel::Image).collect()

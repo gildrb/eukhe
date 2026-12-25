@@ -78,9 +78,10 @@ impl AdmissionController {
     on_queued: QueuedNotice,
   ) -> ProviderPermit {
     let mut notice = WaitingNotice(Some(on_queued));
-    match priority {
-      AdmissionPriority::Interactive => self.interactive(&mut notice).await,
-      AdmissionPriority::Background => self.background(&mut notice).await,
+    if priority == AdmissionPriority::Interactive {
+      self.interactive(&mut notice).await
+    } else {
+      self.background(&mut notice).await
     }
   }
 
@@ -149,10 +150,10 @@ impl AdmissionController {
                 continue;
               }
             };
-            match permit {
-              Some(permit) => return permit,
-              None => break,
+            if let Some(permit) = permit {
+              return permit;
             }
+            break;
           }
           // Leave exactly once before reoffering; never retain a granted slot
           // while an interactive acquisition is outside the ticket queue.

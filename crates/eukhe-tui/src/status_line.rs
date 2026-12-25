@@ -477,9 +477,8 @@ fn activity_segments(dock: &ActivityDock, theme: &Theme) -> Vec<Line> {
       ThemeColor::Muted
     }
   };
-  let plural = |count: usize, one: &str, many: &str| {
-    format!("{count} {}", if count == 1 { one } else { many })
-  };
+  let plural =
+    |count: usize, one: &str, many: &str| crate::memory_block::plural(count as u64, one, many);
   let mut segments = Vec::new();
   if let Some(label) = &dock.loop_label {
     let tone = if label.paused {

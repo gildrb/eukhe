@@ -130,10 +130,9 @@ async fn post_json_rpc(
     .and_then(|value| value.to_str().ok())
     .unwrap_or_default()
     .to_string();
-  let bytes = response
-    .bytes()
-    .await
-    .map_err(|_| PROBE_ERROR_INVALID_RESPONSE)?;
+  let Ok(bytes) = response.bytes().await else {
+    return Err(::core::convert::Into::into(PROBE_ERROR_INVALID_RESPONSE));
+  };
   let payload = parse_rpc_response(status, &content_type, &bytes)?;
   Ok((status, session_id, payload))
 }
@@ -147,7 +146,9 @@ fn parse_rpc_response(
 ) -> Result<Option<serde_json::Value>, &'static str> {
   let is_sse = content_type.contains("text/event-stream");
   let value = if is_sse {
-    let text = std::str::from_utf8(body).map_err(|_| PROBE_ERROR_INVALID_RESPONSE)?;
+    let Ok(text) = std::str::from_utf8(body) else {
+      return Err(::core::convert::Into::into(PROBE_ERROR_INVALID_RESPONSE));
+    };
     let mut parsed = None;
     for line in text.lines() {
       if let Some(data) = line.strip_prefix("data:") {

@@ -116,12 +116,12 @@ where
       OAuthDeviceCodePollResult::Failed { message } => return Err(js_error(message)),
       OAuthDeviceCodePollResult::SlowDown { interval_seconds } => {
         slow_down_responses += 1;
-        interval_ms = match interval_seconds {
-          Some(seconds) if seconds.is_finite() && seconds > 0.0 => {
-            MINIMUM_INTERVAL_MS.max((seconds * 1000.0).floor())
-          }
-          _ => MINIMUM_INTERVAL_MS.max(interval_ms + SLOW_DOWN_INTERVAL_INCREMENT_MS),
-        };
+        interval_ms = interval_seconds
+          .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
+          .map_or_else(
+            || MINIMUM_INTERVAL_MS.max(interval_ms + SLOW_DOWN_INTERVAL_INCREMENT_MS),
+            |seconds| MINIMUM_INTERVAL_MS.max((seconds * 1000.0).floor()),
+          );
       }
       OAuthDeviceCodePollResult::Pending => {}
     }

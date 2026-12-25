@@ -197,9 +197,10 @@ impl Worker {
   /// whose transcript holds every message).
   pub(crate) async fn handle_get_chat_view(&self) -> CommandResult {
     let hosted = self.ready_session()?;
-    let view = match hosted.deps().memory.as_ref() {
-      Some(_) => pinned_chat_view(&hosted).await?,
-      None => None,
+    let view = if hosted.deps().memory.as_ref().is_some() {
+      pinned_chat_view(&hosted).await?
+    } else {
+      None
     };
     Ok(Some(serde_json::to_value(
       eukhe_types::daemon::ChatViewReply { view },
@@ -215,9 +216,10 @@ impl Worker {
   pub(crate) async fn handle_get_memory(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let zoom = memory_zoom(payload, "zoom")?;
-    let memory = match hosted.deps().memory.as_ref() {
-      Some(memory) => Some(memory_snapshot(memory, zoom, &self.config.agent_dir).await?),
-      None => None,
+    let memory = if let Some(memory) = hosted.deps().memory.as_ref() {
+      Some(memory_snapshot(memory, zoom, &self.config.agent_dir).await?)
+    } else {
+      None
     };
     Ok(Some(serde_json::to_value(MemoryReply { memory })?))
   }
@@ -230,9 +232,10 @@ impl Worker {
   pub(crate) async fn handle_get_memory_tree(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let node = memory_zoom(payload, "node")?;
-    let tree = match hosted.deps().memory.as_ref() {
-      Some(memory) => Some(memory_tree(memory, node, &self.config.agent_dir).await?),
-      None => None,
+    let tree = if let Some(memory) = hosted.deps().memory.as_ref() {
+      Some(memory_tree(memory, node, &self.config.agent_dir).await?)
+    } else {
+      None
     };
     Ok(Some(serde_json::to_value(MemoryTreeReply { tree })?))
   }
@@ -244,10 +247,11 @@ impl Worker {
   /// `undefined` field.
   pub(crate) async fn handle_get_tool_definition(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    let name = payload
-      .get("name")
-      .and_then(Value::as_str)
-      .ok_or_else(|| anyhow::Error::msg("get_tool_definition requires a name"))?;
+    let Some(name) = payload.get("name").and_then(Value::as_str) else {
+      return Err(::core::convert::Into::into(anyhow::Error::msg(
+        "get_tool_definition requires a name",
+      )));
+    };
     let agent = hosted.main()?.agent(&BACKGROUND_CONTEXT).await?;
     let mut data = serde_json::Map::new();
     if let Some(tool) = agent.tools.iter().find(|tool| tool.name == name) {
@@ -380,9 +384,10 @@ async fn memory_snapshot(
   zoom: Option<MemoryZoom>,
   agent_dir: &std::path::Path,
 ) -> anyhow::Result<MemorySnapshot> {
-  let text = match zoom {
-    Some(MemoryZoom { id, count }) => memory.zoom(id, count).await?.text,
-    None => unframed_view(&memory.render().await?.text).to_string(),
+  let text = if let Some(MemoryZoom { id, count }) = zoom {
+    memory.zoom(id, count).await?.text
+  } else {
+    unframed_view(&memory.render().await?.text).to_string()
   };
   Ok(MemorySnapshot {
     status: memory_status(memory, agent_dir).await?,
@@ -484,9 +489,10 @@ async fn render_system_prompt(hosted: &HostedSession, cx: &Context) -> SessionRe
         if cx.aborted() {
           return Err(error);
         }
-        match input.shown.get(&section.key) {
-          Some(kept) => kept.clone(),
-          None => continue,
+        if let Some(kept) = input.shown.get(&section.key) {
+          kept.clone()
+        } else {
+          continue;
         }
       }
     };

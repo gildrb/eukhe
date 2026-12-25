@@ -1,5 +1,5 @@
 use super::{headless::wait_idle_holds, AgentView, InteractiveOptions, SessionUi};
-use crate::chat::{ChatEntry, MessageBlock};
+use crate::chat::ChatEntry;
 use crate::client_settings::Prediction;
 use crate::terminal_status::{blocked, RunEnd};
 use std::time::Duration;
@@ -122,10 +122,9 @@ fn exchange(chat: &[ChatEntry]) -> Option<(&str, &str)> {
       if message.aborted || message.error.is_some() {
         return None;
       }
-      answer = message.blocks.iter().rev().find_map(|block| match block {
-        MessageBlock::Text(text) => Some(text.trim()).filter(|s| !s.is_empty()),
-        MessageBlock::Thinking(_) => None,
-      });
+      answer = crate::chat::last_text_block(&message.blocks)
+        .map(str::trim)
+        .filter(|s| !s.is_empty());
       answer?;
     }
   }
@@ -133,16 +132,5 @@ fn exchange(chat: &[ChatEntry]) -> Option<(&str, &str)> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn history_follows_the_most_recent_matching_transition() {
-    let history = ["test", "review it", "test", "fix it", "test"].map(str::to_owned);
-    assert_eq!(continuation(&history, "test").as_deref(), Some("review it"));
-    assert_eq!(continuation(&history, "unrelated"), None);
-    assert_eq!(clean("one\ntwo"), None);
-    assert_eq!(clean("<next>"), None);
-    assert_eq!(tail("日本語", 5), "語");
-  }
-}
+#[path = "prediction_tests.rs"]
+mod tests;

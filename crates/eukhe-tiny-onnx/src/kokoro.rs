@@ -102,13 +102,11 @@ impl Engine for LazyModel<Kokoro> {
           .collect()
       })
       .collect();
-    let space = model
-      .vocabulary
-      .get(&' ')
-      .copied()
-      .ok_or_else(|| WorkerFailure::Load {
+    let Some(space) = model.vocabulary.get(&' ').copied() else {
+      return Err(::core::convert::Into::into(WorkerFailure::Load {
         message: "tokenizer.json has no space phoneme".to_owned(),
-      })?;
+      }));
+    };
     let speed = [request.speed];
     let mut samples = Vec::new();
     for chunk in chunks(sentences, space) {
@@ -126,9 +124,11 @@ impl Engine for LazyModel<Kokoro> {
                     "speed" => TensorRef::from_array_view(([1], &speed[..])).map_err(inference)?,
                 ])
                 .map_err(inference)?;
-      let waveform = outputs
-        .get("waveform")
-        .ok_or_else(|| inference("the model has no `waveform` output"))?;
+      let Some(waveform) = outputs.get("waveform") else {
+        return Err(::core::convert::Into::into(inference(
+          "the model has no `waveform` output",
+        )));
+      };
       let (_, waveform) = waveform.try_extract_tensor::<f32>().map_err(inference)?;
       samples.extend_from_slice(waveform);
     }
@@ -155,12 +155,8 @@ impl Voices {
           .flatten()
           .filter_map(|entry| {
             let path = entry.ok()?.path();
-            match path.extension() {
-              Some(extension) if extension == "bin" => {
-                Some(path.file_stem()?.to_string_lossy().into_owned())
-              }
-              Some(_) | None => None,
-            }
+            path.extension().filter(|extension| *extension == "bin")?;
+            Some(path.file_stem()?.to_string_lossy().into_owned())
           })
           .collect();
         available.sort();
@@ -237,47 +233,5 @@ fn chunks(sentences: Vec<Vec<i64>>, space: i64) -> Vec<Vec<i64>> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn chunks_fill_up_to_the_limit_on_sentence_and_word_boundaries() {
-    const SPACE: i64 = 16;
-    let long: Vec<i64> = (0..600)
-      .map(|index| if index == 300 { SPACE } else { 1 })
-      .collect();
-    let unbroken = vec![2; 520];
-    let grouped = chunks(
-      vec![vec![3; 200], vec![4; 300], vec![5; 20], long, unbroken],
-      SPACE,
-    );
-    let mut first = vec![3; 200];
-    first.push(SPACE);
-    first.extend(vec![4; 300]);
-    let mut second = vec![5; 20];
-    second.push(SPACE);
-    second.extend(vec![1; 300]);
-    assert_eq!(
-      grouped,
-      vec![first, second, vec![1; 299], vec![2; 510], vec![2; 10]]
-    );
-  }
-
-  #[test]
-  fn unknown_voice_names_the_installed_ones() {
-    let dir = tempfile::tempdir().expect("temp dir");
-    for name in ["bf_emma.bin", "af_heart.bin", "notes.txt"] {
-      std::fs::write(dir.path().join(name), b"").expect("voice file");
-    }
-    let mut voices = Voices {
-      dir: dir.path().to_path_buf(),
-      loaded: HashMap::new(),
-    };
-    assert_eq!(
-      voices.get("af_nobody").map(<[f32]>::len),
-      Err(WorkerFailure::Inference {
-        message: "unknown voice `af_nobody`; available: af_heart, bf_emma".to_owned(),
-      })
-    );
-  }
-}
+#[path = "kokoro_tests.rs"]
+mod tests;

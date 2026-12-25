@@ -15,6 +15,10 @@ use crate::worker::OutboundType;
 use eukhe_bend::rules::restart_turn::GaveUp;
 use std::borrow::Cow;
 
+fn cloned_option<T: Clone>(value: Option<&T>) -> Option<T> {
+  value.cloned()
+}
+
 /// The routing fields of a worker `session_event` frame, read straight off
 /// the payload bytes (no tree); the bytes then ride to the attached
 /// clients untouched.
@@ -424,16 +428,16 @@ impl Supervisor {
           .compaction_journal
           .lock()
           .expect("compaction journal lock");
-        match journal.pending(&descriptor.root_active_session_id) {
-          Ok(pending) => pending.cloned(),
-          Err(error) => {
+        (journal.pending(&descriptor.root_active_session_id)).map_or_else(
+          |error| {
             self.log_line(&format!(
               "terminal compaction journal retry failed for {}: {error:#}",
               descriptor.root_active_session_id
             ));
             None
-          }
-        }
+          },
+          cloned_option,
+        )
       };
       if let Some(record) = pending {
         payload["interruptedCompaction"] = serde_json::json!({

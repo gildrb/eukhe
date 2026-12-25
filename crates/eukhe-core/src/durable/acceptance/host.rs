@@ -28,13 +28,14 @@ impl AcceptanceHost {
   /// The conversation a host request targets: the executing tool call's
   /// conversation, else the root.
   fn target(&self, call: &HostCall) -> anyhow::Result<ConversationId> {
-    match &call.call {
-      Some(api) => Ok(api.conversation_id()),
-      None => self
+    if let Some(api) = &call.call {
+      Ok(api.conversation_id())
+    } else {
+      self
         .harness
         .root()
         .map(|root| root.id())
-        .ok_or_else(|| SessionError::error("Harness is closed").into()),
+        .ok_or_else(|| SessionError::error("Harness is closed").into())
     }
   }
 

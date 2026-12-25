@@ -161,12 +161,16 @@ impl TryFrom<OutcomeRepr> for CodemodeOutcome {
     if repr.ok {
       return Ok(Self::Ok { value: repr.value });
     }
-    let message = repr.message.ok_or(OutcomeReprError::NoMessage)?;
-    let properties = match repr.properties {
-      None => None,
-      Some(JsonValue::Object(object)) => Some(JsonObject::clone(&object)),
-      Some(_) => return Err(OutcomeReprError::PropertiesNotAnObject),
+    let Some(message) = repr.message else {
+      return Err(::core::convert::Into::into(OutcomeReprError::NoMessage));
     };
+    let properties = repr.properties.map_or(Ok(None), |value| {
+      if let JsonValue::Object(object) = value {
+        Ok(Some(JsonObject::clone(&object)))
+      } else {
+        Err(OutcomeReprError::PropertiesNotAnObject)
+      }
+    })?;
     Ok(Self::Err {
       message,
       properties,

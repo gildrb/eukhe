@@ -61,9 +61,10 @@ impl BashStatus {
   /// Parse the wire word.
   #[must_use]
   pub fn parse(status: String) -> Self {
-    match status.as_str() {
-      "running" => Self::Running,
-      _ => Self::Other(status),
+    if let "running" = status.as_str() {
+      Self::Running
+    } else {
+      Self::Other(status)
     }
   }
 

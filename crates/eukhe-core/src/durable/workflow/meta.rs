@@ -211,21 +211,26 @@ impl Parser<'_> {
 
   fn value(&mut self) -> Result<Value, WorkflowMetaError> {
     self.trivia();
-    match self.peek() {
-      Some('{') => self.object(),
-      Some('[') => self.array(),
-      Some(quote @ ('"' | '\'' | '`')) => self.string(quote).map(Value::String),
-      Some(c) if c == '-' || c.is_ascii_digit() => self.number(),
-      Some(_) => {
-        let word = self.word();
-        match word.as_str() {
-          "true" => Ok(Value::Bool(true)),
-          "false" => Ok(Value::Bool(false)),
-          "null" => Ok(Value::Null),
-          _ => Err(self.error(LiteralProblem::NotALiteral)),
-        }
-      }
-      None => Err(self.error(LiteralProblem::EndsEarly)),
+    let Some(c) = self.peek() else {
+      return Err(self.error(LiteralProblem::EndsEarly));
+    };
+    if c == '{' {
+      return self.object();
+    }
+    if c == '[' {
+      return self.array();
+    }
+    if matches!(c, '"' | '\'' | '`') {
+      return self.string(c).map(Value::String);
+    }
+    if c == '-' || c.is_ascii_digit() {
+      return self.number();
+    }
+    match self.word().as_str() {
+      "true" => Ok(Value::Bool(true)),
+      "false" => Ok(Value::Bool(false)),
+      "null" => Ok(Value::Null),
+      _ => Err(self.error(LiteralProblem::NotALiteral)),
     }
   }
 
@@ -243,10 +248,12 @@ impl Parser<'_> {
     self.eat('{');
     let mut object = Map::new();
     self.sequence('}', LiteralProblem::ExpectedCommaOrBrace, |parser| {
-      let key = match parser.peek() {
-        Some(quote @ ('"' | '\'')) => parser.string(quote)?,
-        Some(c) if c.is_alphabetic() || c == '_' || c == '$' => parser.word(),
-        Some(_) | None => return Err(parser.error(LiteralProblem::ExpectedKey)),
+      let key = if let Some(quote @ ('"' | '\'')) = parser.peek() {
+        parser.string(quote)?
+      } else if matches!(parser.peek(), Some(c) if c.is_alphabetic() || c == '_' || c == '$') {
+        parser.word()
+      } else {
+        return Err(parser.error(LiteralProblem::ExpectedKey));
       };
       parser.trivia();
       if !parser.eat(':') {
@@ -309,25 +316,30 @@ impl Parser<'_> {
         return Err(self.error(LiteralProblem::UnterminatedString));
       };
       self.at += escaped.len_utf8();
-      out.push(match escaped {
-        'n' => '\n',
-        't' => '\t',
-        'r' => '\r',
-        'b' => '\u{8}',
-        'f' => '\u{c}',
-        '0' => '\0',
-        'u' => {
-          let hex = self
-            .rest()
-            .get(..4)
-            .ok_or_else(|| self.error(LiteralProblem::ShortUnicodeEscape))?;
-          let code = u32::from_str_radix(hex, 16)
-            .map_err(|error| self.error(LiteralProblem::UnicodeEscapeHex(error)))?;
-          self.at += 4;
-          char::from_u32(code)
-            .ok_or_else(|| self.error(LiteralProblem::UnicodeEscapeScalar { code }))?
-        }
-        other => other,
+      out.push(if escaped == 'u' {
+        let Some(hex) = self.rest().get(..4) else {
+          return Err(self.error(LiteralProblem::ShortUnicodeEscape));
+        };
+        let code = u32::from_str_radix(hex, 16)
+          .map_err(|error| self.error(LiteralProblem::UnicodeEscapeHex(error)))?;
+        self.at += 4;
+        let Some(character) = char::from_u32(code) else {
+          return Err(self.error(LiteralProblem::UnicodeEscapeScalar { code }));
+        };
+        character
+      } else {
+        const ESCAPES: &[(char, char)] = &[
+          ('n', '\n'),
+          ('t', '\t'),
+          ('r', '\r'),
+          ('b', '\u{8}'),
+          ('f', '\u{c}'),
+          ('0', '\0'),
+        ];
+        ESCAPES
+          .iter()
+          .find(|(from, _)| *from == escaped)
+          .map_or(escaped, |(_, to)| *to)
       });
     }
   }
@@ -338,69 +350,24 @@ impl Parser<'_> {
       .find(|c: char| !(c.is_ascii_digit() || matches!(c, '-' | '+' | '.' | 'e' | 'E')))
       .unwrap_or_else(|| self.rest().len());
     let text = &self.rest()[..length];
-    let value = if let Ok(integer) = text.parse::<i64>() {
-      Value::Number(integer.into())
-    } else {
-      let float: f64 = text
-        .parse()
-        .map_err(|error| self.error(LiteralProblem::Number(error)))?;
-      Value::Number(
-        Number::from_f64(float).ok_or_else(|| self.error(LiteralProblem::NonFiniteNumber))?,
-      )
-    };
+    let value = text.parse::<i64>().map_or_else(
+      |_| {
+        text
+          .parse::<f64>()
+          .map_err(|error| self.error(LiteralProblem::Number(error)))
+          .and_then(|float| {
+            Number::from_f64(float)
+              .map(Value::Number)
+              .ok_or_else(|| self.error(LiteralProblem::NonFiniteNumber))
+          })
+      },
+      |integer| Ok(Value::Number(integer.into())),
+    )?;
     self.at += length;
     Ok(value)
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn parse_script_text(script: &str) -> Result<ParsedScript, String> {
-    parse_script(script).map_err(|e| e.to_string())
-  }
-
-  #[test]
-  fn a_literal_meta_parses_and_the_body_declares_it() {
-    let script = "// review\nexport const meta = {\n  name: 'review',\n  description: \"Find bugs\",\n  phases: [{ title: 'Scan' }, 'Fix',],\n};\nreturn 1;";
-    assert_eq!(
-            parse_script_text(script),
-            Ok(ParsedScript {
-                meta: WorkflowMeta {
-                    name: "review".to_owned(),
-                    description: "Find bugs".to_owned(),
-                    phases: vec!["Scan".to_owned(), "Fix".to_owned()],
-                },
-                body: "const meta = {\"name\":\"review\",\"description\":\"Find bugs\",\"phases\":[{\"title\":\"Scan\"},\"Fix\"]};\nreturn 1;".to_owned(),
-            })
-        );
-  }
-
-  #[test]
-  fn a_call_or_identifier_is_not_a_literal() {
-    assert_eq!(
-            parse_script_text("export const meta = { name: makeName(), description: 'd', phases: [] };"),
-            Err("meta must be a pure literal: an identifier or call is not a literal at `(), description: 'd', ph`".to_owned())
-        );
-    assert_eq!(
-            parse_script_text("export const meta = { name: `a${x}`, description: 'd', phases: [] };"),
-            Err("meta must be a pure literal: a template substitution is not a literal at `{x}`, description: 'd', `".to_owned())
-        );
-  }
-
-  #[test]
-  fn a_missing_field_or_meta_is_rejected() {
-    assert_eq!(
-      parse_script_text("export const meta = { name: 'a', phases: [] };"),
-      Err("meta.description must be a non-empty string".to_owned())
-    );
-    assert_eq!(
-      parse_script_text("return 1;"),
-      Err(
-        "a workflow script starts with `export const meta = { name, description, phases }`"
-          .to_owned()
-      )
-    );
-  }
-}
+#[path = "meta_tests.rs"]
+mod tests;

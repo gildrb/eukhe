@@ -189,10 +189,13 @@ fn upgrade<L: DaemonLauncher>(
     let first = match first {
       // The tab left before it paired.
       Ok(None) => return,
-      Ok(Some(Some(text))) => match serde_json::from_str::<Pairing>(text.as_str()) {
-        Ok(Pairing::Pair { token }) => First::Pair(token),
-        Err(_) => First::NotPairing,
-      },
+      Ok(Some(Some(text))) => {
+        if let Ok(Pairing::Pair { token }) = serde_json::from_str::<Pairing>(text.as_str()) {
+          First::Pair(token)
+        } else {
+          First::NotPairing
+        }
+      }
       // A binary first frame, or none in time.
       Ok(Some(None)) | Err(_) => First::NoText,
     };

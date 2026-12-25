@@ -105,9 +105,10 @@ pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
 async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyhow::Result<Value> {
   let lab = of(deps);
   let data = &call.data;
-  let conversation = match &call.call {
-    Some(api) => api.conversation_id(),
-    None => deps.harness.root().context("the Harness is closed")?.id(),
+  let conversation = if let Some(api) = &call.call {
+    api.conversation_id()
+  } else {
+    deps.harness.root().context("the Harness is closed")?.id()
   };
   let reply = match request {
     Request::Init => lab.init(init_args(data)?).await?,

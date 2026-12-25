@@ -71,7 +71,7 @@ fn fixed_digits(text: &str, count: usize) -> Option<(i64, &str)> {
   let value = digits.bytes().try_fold(0_i64, |value, byte| {
     byte
       .is_ascii_digit()
-      .then(|| value * 10 + i64::from(byte - b'0'))
+      .then_some(value * 10 + i64::from(byte - b'0'))
   })?;
   Some((value, rest))
 }
@@ -101,7 +101,7 @@ fn nonempty_digit_run(text: &str) -> Option<(&str, &str)> {
     .bytes()
     .position(|byte| !byte.is_ascii_digit())
     .unwrap_or(text.len());
-  (end != 0).then(|| (&text[..end], &text[end..]))
+  (end != 0).then_some((&text[..end], &text[end..]))
 }
 
 /// JS `Date.parse` for the ECMAScript date-time string format
@@ -308,16 +308,16 @@ pub(crate) fn json_property<'a>(
   value: &'a JsonValue,
   key: &str,
 ) -> Result<Option<&'a JsonValue>, ErrorObject> {
-  match value {
-    JsonValue::Null => Err(ErrorObject::named(
+  if value.is_null() {
+    return Err(ErrorObject::named(
       "TypeError",
       format!("Cannot read properties of null (reading '{key}')"),
-    )),
-    JsonValue::Object(object) => Ok(object.get(key)),
-    JsonValue::Array(_) | JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) => {
-      Ok(None)
-    }
+    ));
   }
+  let JsonValue::Object(object) = value else {
+    return Ok(None);
+  };
+  Ok(object.get(key))
 }
 
 /// Node `path.join(base, rest)` with POSIX normalization.
@@ -332,16 +332,14 @@ pub(crate) fn node_path_join(parts: &[&str]) -> String {
   let trailing_slash = joined.ends_with('/');
   let mut segments: Vec<&str> = Vec::new();
   for segment in joined.split('/') {
-    match segment {
-      "" | "." => {}
-      ".." => {
-        if segments.last().is_some_and(|last| *last != "..") {
-          segments.pop();
-        } else if !absolute {
-          segments.push("..");
-        }
+    if segment == ".." {
+      if segments.last().is_some_and(|last| *last != "..") {
+        segments.pop();
+      } else if !absolute {
+        segments.push("..");
       }
-      other => segments.push(other),
+    } else if !matches!(segment, "" | ".") {
+      segments.push(segment);
     }
   }
   let mut normalized = segments.join("/");

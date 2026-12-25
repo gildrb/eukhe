@@ -374,9 +374,10 @@ impl SupervisorChildSessions {
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner)
       .clone();
-    match source {
-      Some(source) => source().await,
-      None => Ok(Vec::new()),
+    if let Some(source) = source {
+      source().await
+    } else {
+      Ok(Vec::new())
     }
   }
 
@@ -461,15 +462,16 @@ impl SupervisorChildSessionsInner {
           self.agent_dir.display()
         )
       })?;
-    let (parent, legacy) = match &identity.session_id {
-      Some(session_id) => (
+    let (parent, legacy) = if let Some(session_id) = &identity.session_id {
+      (
         work_root.join(WORKSPACES_DIR).join(session_id),
         self.agent_dir.join(WORKSPACES_DIR).join(session_id),
-      ),
-      None => (
+      )
+    } else {
+      (
         work_root.join(WORKSPACES_DIR).join(EPHEMERAL_PARENT),
         std::env::temp_dir().join("eukhe-rlm-workspaces"),
-      ),
+      )
     };
     eukhe_core::platform::perms::create_dir_all_private(&parent)
       .with_context(|| format!("create the workspaces dir {}", parent.display()))?;
@@ -534,22 +536,5 @@ mod first_prompt;
 mod lifecycle;
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// Regression: the global `rlmMaxDepth` was saved but never applied;
-  /// a new session now starts from it.
-  #[test]
-  fn new_sessions_start_from_the_global_rlm_max_depth() {
-    let dir = tempfile::TempDir::new().unwrap();
-    let read = || {
-      configured_rlm_max_depth(&eukhe_core::settings::SettingsManager::create(
-        dir.path(),
-        dir.path(),
-      ))
-    };
-    let unset = read();
-    std::fs::write(dir.path().join("settings.json"), r#"{"rlmMaxDepth": 5}"#).unwrap();
-    assert_eq!([unset, read()], [DEFAULT_RLM_MAX_DEPTH, 5]);
-  }
-}
+#[path = "rlm_children_tests.rs"]
+mod tests;

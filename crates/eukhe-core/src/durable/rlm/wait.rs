@@ -206,15 +206,16 @@ pub(super) async fn wait_registered(
   abort: impl Future<Output = ()>,
 ) -> Result<Ended, WaitError> {
   let deps = &runtime.deps;
-  let (mode, jobs) = match &ask.named {
-    None => (Targets::Any, deps.jobs.agent_jobs()),
-    Some(ids) => (
+  let (mode, jobs) = if let Some(ids) = &ask.named {
+    (
       Targets::Named,
       ids
         .iter()
         .map(|job| find_job(runtime, job).ok_or_else(|| WaitError::UnknownJob(job.clone())))
         .collect::<Result<Vec<Job>, WaitError>>()?,
-    ),
+    )
+  } else {
+    (Targets::Any, deps.jobs.agent_jobs())
   };
   let watching = Watching::new(jobs, deps.job_settled.clone());
   let length = Duration::from_secs(wait_any::timeout_secs(ask.timeout_secs));
@@ -242,9 +243,10 @@ pub(super) async fn wait_registered(
       }
       state.cancelled
     };
-    let children = match mode {
-      Targets::Any => running_children(runtime, conversation).await,
-      Targets::Named => 0,
+    let children = if mode == Targets::Any {
+      running_children(runtime, conversation).await
+    } else {
+      0
     };
     let message = deps.jobs.queued_input(conversation) || deps.jobs.notice_in_admission();
     targets.extend(watching.jobs.iter().map(Job::target));
@@ -270,15 +272,16 @@ pub(super) async fn wait_registered(
     }
     match wait_any::poll(mode, signals, &targets) {
       Pick::Take(index) => {
-        return Ok(match index.checked_sub(local_count) {
-          None => Ended::Local(index),
-          Some(at) => {
+        return Ok(if let Some(at) = index.checked_sub(local_count) {
+          {
             // Running children are never taken: past the
             // handles only the jobs are ever ready.
             let job = &watching.jobs[at];
             let _taken = job.take();
             Ended::Job(job.clone())
           }
+        } else {
+          Ended::Local(index)
         });
       }
       Pick::Nothing => return Err(WaitError::Nothing),
@@ -302,15 +305,15 @@ async fn running_children(runtime: &RlmRuntime, conversation: ConversationId) ->
   let Some(harness) = runtime.deps.harness.get() else {
     return 0;
   };
-  match crate::durable::children::unsettled_children(&harness, conversation, &super::background())
+  crate::durable::children::unsettled_children(&harness, conversation, &super::background())
     .await
-  {
-    Ok(children) => children.count,
-    Err(error) => {
-      tracing::debug!(%error, "jobs.wait could not read the subagents");
-      0
-    }
-  }
+    .map_or_else(
+      |error| {
+        tracing::debug!(%error, "jobs.wait could not read the subagents");
+        0
+      },
+      |children| children.count,
+    )
 }
 
 /// A job as `jobs.list` and `jobs.wait` answer it: `running` or how it
@@ -463,9 +466,9 @@ pub(crate) fn served(code: &str) -> Option<Ask> {
       None => return None,
     });
   }
-  let named = match target_arg {
-    None | Some("None") => None,
+  let named = match target_arg.filter(|value| *value != "None") {
     Some(value) => Some(targets(value)?),
+    None => None,
   };
   Some(Ask {
     named,
@@ -475,7 +478,8 @@ pub(crate) fn served(code: &str) -> Option<Ask> {
 }
 
 fn keyword_value(after_name: &str) -> Option<&str> {
-  Some(after_name.trim_start().strip_prefix('=')?.trim())
+  let value = after_name.trim_start().strip_prefix('=')?;
+  Some(value.trim())
 }
 
 /// Nonempty items split at top-level commas, for both arguments and target
@@ -493,7 +497,9 @@ fn split_top(args: &str) -> Option<impl Iterator<Item = &str>> {
     match ch {
       '\'' | '"' => quote = Some(ch),
       '[' | '(' => depth += 1,
-      ']' | ')' => depth = depth.checked_sub(1)?,
+      ']' | ')' => {
+        depth = depth.checked_sub(1)?;
+      }
       ',' if depth == 0 => {
         parts.push(&args[start..at]);
         start = at + 1;
@@ -523,11 +529,12 @@ fn targets(value: &str) -> Option<Vec<String>> {
         .strip_prefix('(')
         .and_then(|rest| rest.strip_suffix(')'))
     });
-  let ids = match inner {
-    Some(inner) => split_top(inner)?
+  let ids = if let Some(inner) = inner {
+    split_top(inner)?
       .map(string)
-      .collect::<Option<Vec<String>>>()?,
-    None => vec![string(value)?],
+      .collect::<Option<Vec<String>>>()?
+  } else {
+    vec![string(value)?]
   };
   (!ids.is_empty()).then_some(ids)
 }
@@ -535,13 +542,15 @@ fn targets(value: &str) -> Option<Vec<String>> {
 /// A quoted string literal without escapes.
 fn string(value: &str) -> Option<String> {
   let quote = value.chars().next().filter(|ch| matches!(ch, '\'' | '"'))?;
-  let body = value.strip_prefix(quote)?.strip_suffix(quote)?;
+  let body = value
+    .strip_prefix(quote)
+    .and_then(|body| body.strip_suffix(quote))?;
   (!body.is_empty() && !body.contains(['\\', '\'', '"'])).then(|| body.to_owned())
 }
 
 /// A non-negative number literal as whole seconds, rounded up.
 fn seconds(value: &str) -> Option<u64> {
-  let secs: f64 = value.parse().ok()?;
+  let secs = value.parse::<f64>().ok()?;
   (secs.is_finite() && secs >= 0.0).then(|| {
     #[expect(
       clippy::cast_possible_truncation,
@@ -554,194 +563,5 @@ fn seconds(value: &str) -> Option<u64> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::super::query::QueryLedger;
-  use super::*;
-
-  async fn gated_target_wait(cancel: bool) {
-    let fixture = super::super::tests::Fixture::new();
-    let session = fixture.open_configured(|_| {}).await;
-    let runtime = Arc::new(RlmRuntime {
-      deps: Arc::clone(session.deps()),
-      kernels: Arc::new(super::super::KernelPool::new(session.deps())),
-      queries: QueryLedger::default(),
-      waits: Waits::default(),
-    });
-    let conversation = runtime.deps.harness.root().expect("root").id();
-    let (resolving_tx, resolving_rx) = tokio::sync::oneshot::channel();
-    let (release_tx, release_rx) = tokio::sync::oneshot::channel();
-    let registered = Registered::new(&runtime.waits, Some("early".to_owned()));
-    let waiting = {
-      let runtime = Arc::clone(&runtime);
-      tokio::spawn(async move {
-        let target = async move {
-          resolving_tx.send(()).expect("target observer");
-          release_rx.await.expect("release target");
-          conversation
-        };
-        let Some(conversation) = registered.resolve(target).await else {
-          return Ok(Ended::Cancelled);
-        };
-        wait_registered(
-          &runtime,
-          conversation,
-          Ask {
-            named: Some(Vec::new()),
-            local: vec![Target::Running],
-            timeout_secs: Some(60),
-          },
-          registered,
-          std::future::pending(),
-        )
-        .await
-      })
-    };
-    let bound = Duration::from_secs(1);
-    tokio::time::timeout(bound, resolving_rx)
-      .await
-      .expect("target began")
-      .expect("target");
-    runtime.waits.event("early", (!cancel).then_some(0), cancel);
-    if !cancel {
-      release_tx.send(()).expect("release target");
-    }
-    // Cancellation must not need target resolution to finish.
-    let ended = tokio::time::timeout(bound, waiting)
-      .await
-      .expect("one early event settles the wait promptly")
-      .expect("wait task")
-      .expect("wait");
-    assert!(matches!(
-      (&ended, cancel),
-      (Ended::Local(0), false) | (Ended::Cancelled, true)
-    ));
-    assert!(
-      runtime.waits.open().is_empty(),
-      "settlement withdrew registration"
-    );
-    session
-      .close(&super::super::background())
-      .await
-      .expect("close");
-  }
-
-  #[tokio::test]
-  async fn completion_during_target_resolution_is_retained_without_a_second_event() {
-    gated_target_wait(false).await;
-  }
-
-  #[tokio::test]
-  async fn cancellation_interrupts_gated_target_resolution_and_withdraws_registration() {
-    gated_target_wait(true).await;
-  }
-
-  #[tokio::test]
-  async fn registrations_are_withdrawn_on_unpolled_drop_and_resolution_failure() {
-    let waits = Waits::default();
-    let registered = Registered::new(&waits, Some("unpolled".to_owned()));
-    let unpolled = async move { registered.resolve(std::future::pending::<()>()).await };
-    drop(unpolled);
-    assert!(waits.open().is_empty());
-
-    let registered = Registered::new(&waits, Some("failed".to_owned()));
-    let failed = async move {
-      registered
-        .resolve(async { Err::<(), _>("target failed") })
-        .await
-    };
-    assert_eq!(failed.await, Some(Err("target failed")));
-    assert!(waits.open().is_empty());
-  }
-
-  #[tokio::test]
-  async fn the_real_host_handler_owns_events_before_its_first_poll_and_cleans_up_every_exit() {
-    let fixture = super::super::tests::Fixture::new();
-    let session = fixture.open_configured(|_| {}).await;
-    let runtime = Arc::new(RlmRuntime {
-      deps: Arc::clone(session.deps()),
-      kernels: Arc::new(super::super::KernelPool::new(session.deps())),
-      queries: QueryLedger::default(),
-      waits: Waits::default(),
-    });
-    super::super::jobs::register(&runtime);
-    let handler = runtime
-      .deps
-      .host_requests
-      .get("jobs.wait")
-      .expect("wait handler");
-    let call = || crate::durable::HostCall {
-      data: json!({ "wait_id": "early", "targets": [], "local": ["running"], "timeout_s": 60 }),
-      cell_source_code: None,
-      call: None,
-      signal: None,
-    };
-
-    let unpolled = handler(call());
-    drop(unpolled);
-    assert!(
-      runtime.waits.open().is_empty(),
-      "never-polled host future owns its guard"
-    );
-
-    let waiting = handler(call());
-    runtime.waits.event("early", Some(0), false);
-    let reply = tokio::time::timeout(Duration::from_secs(1), waiting)
-      .await
-      .expect("one event before the first poll settles the wait")
-      .expect("wait result");
-    assert_eq!(reply, json!({ "end": "local", "index": 0 }));
-    assert!(runtime.waits.open().is_empty());
-
-    session
-      .close(&super::super::background())
-      .await
-      .expect("close");
-    let failed = handler(call())
-      .await
-      .expect_err("closed session cannot resolve the target");
-    assert_eq!(failed.to_string(), "the session is closed");
-    assert!(
-      runtime.waits.open().is_empty(),
-      "target error withdrew registration"
-    );
-  }
-
-  fn ask(named: Option<&[&str]>, timeout_secs: Option<u64>) -> Ask {
-    Ask {
-      named: named.map(|ids| ids.iter().map(|id| (*id).to_owned()).collect()),
-      local: Vec::new(),
-      timeout_secs,
-    }
-  }
-
-  /// Only a lone wait with literal arguments runs without the kernel.
-  #[test]
-  fn a_lone_literal_wait_is_served() {
-    assert_eq!(
-      [
-        served("await jobs.wait()"),
-        served("# wait\nawait rlm.jobs.wait('cell-1')\n"),
-        served("print(await jobs.wait([\"cell-1\", 'shell-2'], timeout_s=90.5))"),
-        served("await jobs.wait(targets=('cell-1',))"),
-        served("await jobs.wait(None, timeout_s=0)"),
-        served("job = await jobs.wait()"),
-        served("await jobs.wait(h)"),
-        served("await jobs.wait()\nprint(1)"),
-        served("await jobs.wait('a\\'b')"),
-        served("await jobs.wait(timeout_s=-1)"),
-      ],
-      [
-        Some(ask(None, None)),
-        Some(ask(Some(&["cell-1"]), None)),
-        Some(ask(Some(&["cell-1", "shell-2"]), Some(91))),
-        Some(ask(Some(&["cell-1"]), None)),
-        Some(ask(None, Some(0))),
-        None,
-        None,
-        None,
-        None,
-        None,
-      ]
-    );
-  }
-}
+#[path = "wait_tests.rs"]
+mod tests;

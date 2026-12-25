@@ -167,7 +167,7 @@ impl Models {
       transform_headers,
     } = options;
     let request = provider_options.request_mut();
-    let resolution = self
+    let Some(resolution) = self
       .get_auth_for_model(
         model,
         AuthResolutionOverrides {
@@ -178,12 +178,14 @@ impl Models {
         },
       )
       .await?
-      .ok_or_else(|| {
+    else {
+      return Err(::core::convert::Into::into({
         models_error(
           ModelsErrorCode::Auth,
           format!("Provider is not configured: {}", model.provider_id()),
         )
-      })?;
+      }));
+    };
     let auth = resolution.auth;
 
     let api_key = request.api_key.take().or(auth.api_key);
@@ -258,11 +260,10 @@ impl Models {
       let Some(event) = events.next().await else {
         break false;
       };
-      let decided = match &event {
-        AssistantMessageEvent::Start { .. } => None,
+      let decided = if let AssistantMessageEvent::Error { error, .. } = &event {
         // The provider classified the failure as unauthenticated
         // (its newest `provider_stream_failure` diagnostic).
-        AssistantMessageEvent::Error { error, .. } => Some(
+        Some(
           error
             .diagnostics
             .as_deref()
@@ -272,19 +273,12 @@ impl Models {
             .find(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))
             .and_then(|diagnostic| diagnostic.details.as_ref()?.get("kind")?.as_str())
             == Some(StreamFailureKind::Auth.as_str()),
-        ),
+        )
+      } else if matches!(event, AssistantMessageEvent::Start { .. }) {
+        None
+      } else {
         // Prompt progress: the server accepted the request.
-        AssistantMessageEvent::PromptProgress { .. }
-        | AssistantMessageEvent::TextStart { .. }
-        | AssistantMessageEvent::TextDelta { .. }
-        | AssistantMessageEvent::TextEnd { .. }
-        | AssistantMessageEvent::ThinkingStart { .. }
-        | AssistantMessageEvent::ThinkingDelta { .. }
-        | AssistantMessageEvent::ThinkingEnd { .. }
-        | AssistantMessageEvent::ToolCallStart { .. }
-        | AssistantMessageEvent::ToolCallDelta { .. }
-        | AssistantMessageEvent::ToolCallEnd { .. }
-        | AssistantMessageEvent::Done { .. } => Some(false),
+        Some(false)
       };
       held.push(event);
       if let Some(rejected) = decided {
@@ -442,15 +436,17 @@ impl Models {
     };
     watched_lazy_stream(model, watch, async move {
       let provider = this.require_provider(&request)?;
-      let fetch_deferred = provider.fetch_deferred.clone().ok_or_else(|| {
-        models_error(
-          ModelsErrorCode::Provider,
-          format!(
-            "Provider {} does not support deferred responses",
-            request.provider
-          ),
-        )
-      })?;
+      let Some(fetch_deferred) = provider.fetch_deferred.clone() else {
+        return Err(::core::convert::Into::into({
+          models_error(
+            ModelsErrorCode::Provider,
+            format!(
+              "Provider {} does not support deferred responses",
+              request.provider
+            ),
+          )
+        }));
+      };
       let (request_model, request_options) = this.apply_auth(&request, options).await?;
       Ok(fetch_deferred(&request_model, &handle, request_options))
     })
@@ -483,15 +479,17 @@ impl Models {
     options: ModelsDeferredCancelOptions,
   ) -> Result<(), Thrown> {
     let provider = self.require_provider(model)?;
-    let cancel_deferred = provider.cancel_deferred.clone().ok_or_else(|| {
-      models_error(
-        ModelsErrorCode::Provider,
-        format!(
-          "Provider {} does not support deferred responses",
-          model.provider
-        ),
-      )
-    })?;
+    let Some(cancel_deferred) = provider.cancel_deferred.clone() else {
+      return Err(::core::convert::Into::into({
+        models_error(
+          ModelsErrorCode::Provider,
+          format!(
+            "Provider {} does not support deferred responses",
+            model.provider
+          ),
+        )
+      }));
+    };
     let (request_model, request_options) = self.apply_auth(model, options).await?;
     cancel_deferred(&request_model, handle, request_options).await
   }
@@ -503,15 +501,17 @@ impl Models {
     options: ModelsImagesOptions,
   ) -> Result<AssistantImages, Thrown> {
     let provider = self.require_provider(model)?;
-    let generate_images = provider.generate_images.clone().ok_or_else(|| {
-      models_error(
-        ModelsErrorCode::Provider,
-        format!(
-          "Provider {} does not support image generation",
-          model.provider
-        ),
-      )
-    })?;
+    let Some(generate_images) = provider.generate_images.clone() else {
+      return Err(::core::convert::Into::into({
+        models_error(
+          ModelsErrorCode::Provider,
+          format!(
+            "Provider {} does not support image generation",
+            model.provider
+          ),
+        )
+      }));
+    };
     let (request_model, request_options) = self.apply_auth(model, options).await?;
     Ok(generate_images(&request_model, context, request_options).await)
   }
@@ -540,15 +540,17 @@ impl Models {
   ) -> Result<ClassifierResult, Thrown> {
     assert_classifier_input_supported(model, context).map_err(|error| Arc::new(error) as Thrown)?;
     let provider = self.require_provider(model)?;
-    let classify = provider.classify.clone().ok_or_else(|| {
-      models_error(
-        ModelsErrorCode::Provider,
-        format!(
-          "Provider {} does not support classification",
-          model.provider
-        ),
-      )
-    })?;
+    let Some(classify) = provider.classify.clone() else {
+      return Err(::core::convert::Into::into({
+        models_error(
+          ModelsErrorCode::Provider,
+          format!(
+            "Provider {} does not support classification",
+            model.provider
+          ),
+        )
+      }));
+    };
     let (request_model, request_options) = self.apply_auth(model, options).await?;
     Ok(classify(&request_model, context, request_options).await)
   }

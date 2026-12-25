@@ -11,6 +11,7 @@ use super::constrained_sampling::{
   get_grammar_tool_input, get_json_schema_tool_parameters, resolve_grammar_constrained_sampling,
   StrictPlan, StrictSupport, StrictToolParameters,
 };
+use super::insert_if_some;
 use super::transform_messages::{images, normalize_tool_call_id, transform_messages};
 use crate::quirks::Quirks;
 use crate::types::{
@@ -439,9 +440,14 @@ fn convert_assistant_message(
         );
         object.insert("status".to_owned(), json!("completed"));
         object.insert("id".to_owned(), json!(msg_id));
-        if let Some(phase) = parsed_signature.and_then(|parsed| parsed.phase) {
-          object.insert("phase".to_owned(), json!(phase));
-        }
+        insert_if_some(
+          &mut object,
+          "phase",
+          parsed_signature
+            .as_ref()
+            .and_then(|parsed| parsed.phase)
+            .map(|phase| json!(phase)),
+        );
         output.push(JsonValue::Object(object));
       }
       AssistantContentBlock::ToolCall(tool_call) => {
@@ -458,9 +464,7 @@ fn convert_assistant_message(
 
         let mut item = JsonObject::new();
         item.insert("type".to_owned(), json!(kind));
-        if let Some(item_id) = item_id {
-          item.insert("id".to_owned(), json!(item_id));
-        }
+        insert_if_some(&mut item, "id", item_id.map(JsonValue::from));
         item.insert("call_id".to_owned(), json!(call_id));
         item.insert("name".to_owned(), json!(tool_call.name));
         if let Some(property) = custom_input_property {
@@ -475,9 +479,14 @@ fn convert_assistant_message(
           );
         }
         if is_same_model {
-          if let Some(namespace) = &tool_call.namespace {
-            item.insert("namespace".to_owned(), json!(namespace));
-          }
+          insert_if_some(
+            &mut item,
+            "namespace",
+            tool_call
+              .namespace
+              .as_ref()
+              .map(|namespace| json!(namespace)),
+          );
         }
         output.push(JsonValue::Object(item));
       }
@@ -547,9 +556,7 @@ pub fn convert_responses_tools(
       if defer_loading {
         item.insert("defer_loading".to_owned(), true.into());
       }
-      if let Some(strict) = strict {
-        item.insert("strict".to_owned(), json!(strict));
-      }
+      insert_if_some(&mut item, "strict", strict.map(|strict| json!(strict)));
       Ok(JsonValue::Object(item))
     })
     .collect()

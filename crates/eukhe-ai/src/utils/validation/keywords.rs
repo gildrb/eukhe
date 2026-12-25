@@ -14,14 +14,10 @@ pub(crate) fn is_schema(value: &JsValue) -> bool {
 
 /// `schema.key` when `key in schema`.
 pub(crate) fn get<'s>(schema: &'s JsValue, key: &str) -> Option<&'s JsValue> {
-  match schema {
-    JsValue::Object(object) => object.get_own(key),
-    JsValue::Null
-    | JsValue::Bool(_)
-    | JsValue::Number(_)
-    | JsValue::String(_)
-    | JsValue::Array(_)
-    | JsValue::Function(_) => None,
+  if let JsValue::Object(object) = schema {
+    object.get_own(key)
+  } else {
+    None
   }
 }
 
@@ -31,9 +27,10 @@ fn string<'s>(schema: &'s JsValue, key: &str) -> Option<&'s str> {
 
 /// A finite number (`Guard.IsNumber`).
 fn number(schema: &JsValue, key: &str) -> Option<f64> {
-  match get(schema, key) {
-    Some(JsValue::Number(number)) if number.is_finite() => Some(*number),
-    _ => None,
+  if let Some(JsValue::Number(number)) = get(schema, key) {
+    number.is_finite().then_some(*number)
+  } else {
+    None
   }
 }
 
@@ -42,19 +39,22 @@ fn schema_value<'s>(schema: &'s JsValue, key: &str) -> Option<&'s JsValue> {
 }
 
 fn schema_array<'s>(schema: &'s JsValue, key: &str) -> Option<&'s [JsValue]> {
-  match get(schema, key) {
-    Some(JsValue::Array(items)) if items.iter().all(is_schema) => Some(items),
-    _ => None,
+  if let Some(JsValue::Array(items)) = get(schema, key) {
+    items.iter().all(is_schema).then_some(items)
+  } else {
+    None
   }
 }
 
 /// An array whose elements are all strings.
 fn string_array(value: &JsValue) -> Option<&[JsValue]> {
-  match value {
-    JsValue::Array(items) if items.iter().all(|item| matches!(item, JsValue::String(_))) => {
-      Some(items)
-    }
-    _ => None,
+  if let JsValue::Array(items) = value {
+    items
+      .iter()
+      .all(|item| matches!(item, JsValue::String(_)))
+      .then_some(items)
+  } else {
+    None
   }
 }
 
@@ -73,14 +73,12 @@ pub(crate) enum Members<'s> {
 
 impl<'s> Members<'s> {
   pub(super) fn of(value: &'s JsValue) -> Option<Self> {
-    match value {
-      JsValue::Object(object) => Some(Self::Object(object)),
-      JsValue::Array(items) => Some(Self::Array(items)),
-      JsValue::Null
-      | JsValue::Bool(_)
-      | JsValue::Number(_)
-      | JsValue::String(_)
-      | JsValue::Function(_) => None,
+    if let JsValue::Object(object) = value {
+      Some(Self::Object(object))
+    } else if let JsValue::Array(items) = value {
+      Some(Self::Array(items))
+    } else {
+      None
     }
   }
 
@@ -217,10 +215,13 @@ pub(crate) enum Items<'s> {
 }
 
 pub(crate) fn items(schema: &JsValue) -> Option<Items<'_>> {
-  match get(schema, "items")? {
-    value @ (JsValue::Object(_) | JsValue::Bool(_)) => Some(Items::Unsized(value)),
-    JsValue::Array(items) if items.iter().all(is_schema) => Some(Items::Sized(items)),
-    _ => None,
+  let value = get(schema, "items")?;
+  if matches!(value, JsValue::Object(_) | JsValue::Bool(_)) {
+    Some(Items::Unsized(value))
+  } else if let JsValue::Array(items) = value {
+    items.iter().all(is_schema).then_some(Items::Sized(items))
+  } else {
+    None
   }
 }
 
@@ -245,9 +246,10 @@ pub(crate) fn prefix_items(schema: &JsValue) -> Option<&[JsValue]> {
 }
 
 pub(crate) fn unique_items(schema: &JsValue) -> Option<bool> {
-  match get(schema, "uniqueItems") {
-    Some(JsValue::Bool(flag)) => Some(*flag),
-    _ => None,
+  if let Some(JsValue::Bool(flag)) = get(schema, "uniqueItems") {
+    Some(*flag)
+  } else {
+    None
   }
 }
 
@@ -311,9 +313,10 @@ pub(crate) fn const_(schema: &JsValue) -> Option<&JsValue> {
 }
 
 pub(crate) fn enum_(schema: &JsValue) -> Option<&[JsValue]> {
-  match get(schema, "enum") {
-    Some(JsValue::Array(options)) => Some(options),
-    _ => None,
+  if let Some(JsValue::Array(options)) = get(schema, "enum") {
+    Some(options)
+  } else {
+    None
   }
 }
 

@@ -295,9 +295,8 @@ fn classify_key(bytes: &[u8], first: Option<&Event>) -> Option<Event> {
   }
 }
 
-/// The key a CSI/SS3 final byte names: the arrows, Home/End, and the first
-/// four function keys. `None` for every other byte.
-fn final_key_code(fin: u8) -> Option<KeyCode> {
+/// The arrow/Home/End keys a legacy final byte names.
+pub(crate) fn cursor_key_code(fin: u8) -> Option<KeyCode> {
   [
     (b'A', KeyCode::Up),
     (b'B', KeyCode::Down),
@@ -305,13 +304,24 @@ fn final_key_code(fin: u8) -> Option<KeyCode> {
     (b'D', KeyCode::Left),
     (b'H', KeyCode::Home),
     (b'F', KeyCode::End),
-    (b'P', KeyCode::F(1)),
-    (b'Q', KeyCode::F(2)),
-    (b'R', KeyCode::F(3)),
-    (b'S', KeyCode::F(4)),
   ]
   .into_iter()
   .find_map(|(byte, code)| (byte == fin).then_some(code))
+}
+
+/// The key a CSI/SS3 final byte names: the arrows, Home/End, and the first
+/// four function keys. `None` for every other byte.
+pub(crate) fn final_key_code(fin: u8) -> Option<KeyCode> {
+  cursor_key_code(fin).or_else(|| {
+    [
+      (b'P', KeyCode::F(1)),
+      (b'Q', KeyCode::F(2)),
+      (b'R', KeyCode::F(3)),
+      (b'S', KeyCode::F(4)),
+    ]
+    .into_iter()
+    .find_map(|(byte, code)| (byte == fin).then_some(code))
+  })
 }
 
 /// SS3 (`ESC O <fin>`): arrows, Home/End, F1-F4.

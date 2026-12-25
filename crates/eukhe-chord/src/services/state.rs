@@ -448,13 +448,9 @@ impl MutableReplicatedState {
         .map_err(ChordError::from)
         .and_then(|draft| mutate(draft).map_err(|error| ChordError::from(error.into())))
         .and_then(|()| change.prepare().map_err(ChordError::from));
-      match attempt {
-        Ok(prepared) => Ok(prepared),
-        Err(error) => {
-          change.abort();
-          Err(error)
-        }
-      }
+      attempt.inspect_err(|_error| {
+        change.abort();
+      })
     })
   }
 
@@ -809,13 +805,9 @@ impl ReplicatedStateReplica {
         "Replicated state snapshot is not a base operation batch",
       ))
     };
-    let next = match next {
-      Ok(next) => next,
-      Err(error) => {
-        self.clear();
-        return Err(error);
-      }
-    };
+    let next = next.inspect_err(|_error| {
+      self.clear();
+    })?;
     self.adopt(
       next,
       context,
@@ -835,12 +827,13 @@ impl ReplicatedStateReplica {
   ) -> Result<(), ChordError> {
     let (current, expected) = {
       let state = lock(&self.inner.state);
-      match (&state.value, state.sequence) {
-        (Some(value), Some(current)) => (value.clone(), current + 1),
-        _ => {
+      if let (Some(value), Some(current)) = (&state.value, state.sequence) {
+        (value.clone(), current + 1)
+      } else {
+        {
           return Err(ChordError::error(
             "Replicated state received an update before hydration",
-          ))
+          ));
         }
       }
     };
@@ -850,13 +843,9 @@ impl ReplicatedStateReplica {
         "Replicated state update sequence has a gap",
       ));
     }
-    let next = match apply_immutable(&current, ops) {
-      Ok(next) => next,
-      Err(error) => {
-        self.clear();
-        return Err(error.into());
-      }
-    };
+    let next = apply_immutable(&current, ops).inspect_err(|_error| {
+      self.clear();
+    })?;
     self.adopt(
       next,
       context,

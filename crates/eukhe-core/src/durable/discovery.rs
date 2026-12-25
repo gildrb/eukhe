@@ -61,8 +61,9 @@ impl SessionLocation {
   /// The durable directory or legacy file.
   #[must_use]
   pub fn path(&self) -> &Path {
-    match self {
-      Self::Durable(path) | Self::Legacy(path) => path,
+    {
+      let (Self::Durable(path) | Self::Legacy(path)) = self;
+      path
     }
   }
 
@@ -338,9 +339,10 @@ pub async fn read_main_transcript(
         .scan_entries(&query, ENTRY_PAGE_SIZE, cursor.as_ref(), cx)
         .await?;
       entries.extend(page.items);
-      match page.next {
-        Some(next) => cursor = Some(next),
-        None => break,
+      if let Some(next) = page.next {
+        cursor = Some(next);
+      } else {
+        break;
       }
     }
     entries.reverse();
@@ -408,9 +410,11 @@ async fn open_view(
       path: dir.to_owned(),
     });
   }
-  let directory = dir.to_str().ok_or_else(|| DiscoveryError::NotUtf8 {
-    path: dir.to_owned(),
-  })?;
+  let Some(directory) = dir.to_str() else {
+    return Err(::core::convert::Into::into(DiscoveryError::NotUtf8 {
+      path: dir.to_owned(),
+    }));
+  };
   let storage: Arc<dyn Storage> = Arc::new(read_only::open_read_only(directory, cx).await?);
   Ok((Session::new(Arc::clone(&storage)), storage))
 }
@@ -429,11 +433,12 @@ async fn snapshot_doc<D: DocToken>(
   locator: D::Locator<'_>,
   cx: &Context,
 ) -> SessionResult<Option<D::Value>> {
-  match session.snapshot(token, locator, cx).await? {
-    Some(value) => from_json(&JsonValue::Object(value))
+  if let Some(value) = session.snapshot(token, locator, cx).await? {
+    from_json(&JsonValue::Object(value))
       .map(Some)
-      .map_err(SessionError::other),
-    None => Ok(None),
+      .map_err(SessionError::other)
+  } else {
+    Ok(None)
   }
 }
 

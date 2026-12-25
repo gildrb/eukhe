@@ -66,9 +66,12 @@ fn amounts(cost_micros: u64, tokens: u64, tool_calls: u64) -> Value {
 /// as its owner sees it: `free` is all of it.
 fn untouched(session_id: &str, limits: &Value, free: &Value) -> Value {
   let zero = amounts(0, 0, 0);
-  let source = |key: &str| match limits.get(key) {
-    Some(_) => json!({ "source": "set" }),
-    None => json!({ "source": "until_finished" }),
+  let source = |key: &str| {
+    if (limits.get(key)).is_some() {
+      json!({ "source": "set" })
+    } else {
+      json!({ "source": "until_finished" })
+    }
   };
   json!({
       "sessionId": session_id,

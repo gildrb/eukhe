@@ -82,10 +82,7 @@ impl Backend {
 
   pub(crate) fn capabilities(&mut self) -> Capabilities {
     let extensions = self.x.extensions();
-    let accessibility = match self.a11y() {
-      Ok(_) => Access::Granted,
-      Err(_) => Access::Denied,
-    };
+    let accessibility = self.a11y().map_or(Access::Denied, |_| Access::Granted);
     let both = |a: Support, b: Support| match (a, b) {
       (Support::Supported, Support::Supported) => Support::Supported,
       (Support::Unsupported, _) | (_, Support::Unsupported) => Support::Unsupported,
@@ -281,9 +278,10 @@ impl AxRead for Backend {
   }
 
   fn liveness(&mut self, handle: &AxHandle) -> Liveness {
-    match self.a11y() {
-      Ok(a11y) => a11y.liveness(handle),
-      Err(_) => Liveness::Alive,
+    if let Ok(a11y) = self.a11y() {
+      a11y.liveness(handle)
+    } else {
+      Liveness::Alive
     }
   }
 
@@ -292,25 +290,14 @@ impl AxRead for Backend {
   }
 
   fn value_settable(&mut self, handle: &AxHandle) -> Settable {
-    match self.a11y() {
-      Ok(a11y) => a11y.value_settable(handle),
-      Err(_) => Settable::Unknown,
+    if let Ok(a11y) = self.a11y() {
+      a11y.value_settable(handle)
+    } else {
+      Settable::Unknown
     }
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn only_a_wayland_display_is_refused_and_xwayland_is_driven() {
-    let some = Some(OsStr::new(":0"));
-    let wayland = Some(OsStr::new("wayland-0"));
-    assert_eq!(server(some, None), Server::X11);
-    assert_eq!(server(some, wayland), Server::X11);
-    assert_eq!(server(None, wayland), Server::WaylandOnly);
-    assert_eq!(server(Some(OsStr::new("")), wayland), Server::WaylandOnly);
-    assert_eq!(server(None, None), Server::Absent);
-  }
-}
+#[path = "linux_tests.rs"]
+mod tests;

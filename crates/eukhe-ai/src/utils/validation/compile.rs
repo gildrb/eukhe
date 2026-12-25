@@ -104,20 +104,16 @@ impl<'s> Builder<'_, 's> {
   }
 
   fn build_keywords(&mut self, schema: &'s JsValue) -> Result<(), JsError> {
-    match schema {
-      JsValue::Object(_) => {}
-      JsValue::Bool(_) | JsValue::Array(_) | JsValue::Function(_) => return Ok(()),
-      JsValue::Null | JsValue::Number(_) | JsValue::String(_) => {
-        return Err(in_operator_error(schema))
-      }
+    if let JsValue::Bool(_) | JsValue::Array(_) | JsValue::Function(_) = schema {
+      return Ok(());
+    }
+    if !matches!(schema, JsValue::Object(_)) {
+      return Err(in_operator_error(schema));
     }
     if let Some(additional) = keywords::additional_properties(schema) {
       let ignored = !self.use_unevaluated
-        && match additional {
-          JsValue::Bool(flag) => *flag,
-          JsValue::Object(object) => object.len() == 0,
-          _ => false,
-        };
+        && (matches!(additional, JsValue::Bool(true))
+          || matches!(additional, JsValue::Object(object) if object.len() == 0));
       if !ignored && can_additional_properties_fast(schema).is_none() {
         self.regexps.unicode(&properties_pattern(schema))?;
         self.build_schema(additional)?;
@@ -144,13 +140,13 @@ impl<'s> Builder<'_, 's> {
         self.build_schema(property_schema)?;
       }
     }
-    if let Some(names) = keywords::property_names(schema) {
-      self.build_schema(names)?;
-    }
+    keywords::property_names(schema)
+      .map(|names| self.build_schema(names))
+      .transpose()?;
     self.build_array_keywords(schema)?;
-    if let Some(pattern) = keywords::pattern(schema) {
-      self.regexps.unicode(pattern)?;
-    }
+    keywords::pattern(schema)
+      .map(|pattern| self.regexps.unicode(pattern))
+      .transpose()?;
     for reference in keywords::references(schema) {
       let (_, target) = self.stack.resolve(reference)?;
       self.create_function(ref_target(target))?;
@@ -160,9 +156,9 @@ impl<'s> Builder<'_, 's> {
       self.build_schema(keywords::then(schema).unwrap_or(&TRUE_SCHEMA))?;
       self.build_schema(keywords::else_(schema).unwrap_or(&TRUE_SCHEMA))?;
     }
-    if let Some(negated) = keywords::not(schema) {
-      self.build_schema(negated)?;
-    }
+    keywords::not(schema)
+      .map(|negated| self.build_schema(negated))
+      .transpose()?;
     for operand in keywords::combinations(schema).flat_map(|(_, operands)| operands) {
       self.build_schema(operand)?;
     }
@@ -186,24 +182,21 @@ impl<'s> Builder<'_, 's> {
       self.build_schema(additional)?;
     }
     let contains = keywords::contains(schema);
-    if let Some(contains) = contains.filter(|_| keywords::min_contains(schema) != Some(0.0)) {
-      self.build_schema(contains)?;
-    }
-    match item_schemas {
-      Some(Items::Sized(tuple)) => {
-        for item_schema in tuple {
-          self.build_schema(item_schema)?;
-        }
+    contains
+      .filter(|_| keywords::min_contains(schema) != Some(0.0))
+      .map(|contains| self.build_schema(contains))
+      .transpose()?;
+    if let Some(Items::Sized(tuple)) = item_schemas {
+      for item_schema in tuple {
+        self.build_schema(item_schema)?;
       }
-      Some(Items::Unsized(item_schema)) => self.build_schema(item_schema)?,
-      None => {}
+    } else if let Some(Items::Unsized(item_schema)) = item_schemas {
+      self.build_schema(item_schema)?;
     }
-    if let (Some(contains), Some(_)) = (
-      contains,
-      keywords::max_contains(schema).or_else(|| keywords::min_contains(schema)),
-    ) {
-      self.build_schema(contains)?;
-    }
+    contains
+      .zip(keywords::max_contains(schema).or_else(|| keywords::min_contains(schema)))
+      .map(|(contains, _)| self.build_schema(contains))
+      .transpose()?;
     if let Some(prefix) = keywords::prefix_items(schema) {
       for prefix_schema in prefix {
         self.build_schema(prefix_schema)?;

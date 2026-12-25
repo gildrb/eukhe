@@ -382,9 +382,12 @@ fn run_start_first(events: &[AgentEvent]) -> Vec<&AgentEvent> {
   };
   let placed: Vec<EntryId> = events
     .iter()
-    .filter_map(|event| match event {
-      AgentEvent::Submission { record } => record.state.entry(),
-      _ => None,
+    .filter_map(|event| {
+      if let AgentEvent::Submission { record } = event {
+        record.state.entry()
+      } else {
+        None
+      }
     })
     .collect();
   let placed_entry = |event: Option<&AgentEvent>| match event {
@@ -741,9 +744,10 @@ impl EventTranslator {
       details: None,
       started_at_ms: Some(unix_ms(now_ms())),
     };
-    match self.tool_mut(call_id) {
-      Some(running) => *running = tool,
-      None => self.mirror.tools.push(tool),
+    if let Some(running) = self.tool_mut(call_id) {
+      *running = tool;
+    } else {
+      self.mirror.tools.push(tool);
     }
   }
 
@@ -1085,9 +1089,10 @@ impl EventTranslator {
         block,
       } => {
         let content = &mut self.mirror.partial.as_mut()?.content;
-        match content.get_mut(*content_index) {
-          Some(slot) => *slot = block.clone(),
-          None => content.push(block.clone()),
+        if let Some(slot) = content.get_mut(*content_index) {
+          *slot = block.clone();
+        } else {
+          content.push(block.clone());
         }
         self.ended_blocks.push(*content_index);
         Some(match block {
@@ -1169,25 +1174,29 @@ impl EventTranslator {
       self.ended_blocks.clear();
     } else if kind == COMPACTION_ENTRY.kind() {
       // Reported by its `compaction_end`.
-      match eukhe_core::durable::compaction::compaction_summary_text(entry) {
-        Ok(summary) => self.summaries.push(PlacedSummary {
-          task_id: entry.by_task_id,
-          entry_id: entry.id,
-          summary,
-          tokens_before: self
-            .mirror
-            .entries
-            .iter()
-            .rev()
-            .map(Arc::as_ref)
-            .find_map(assistant_context_tokens)
-            .unwrap_or(0),
-        }),
-        Err(error) => eprintln!(
-          "eukhe-daemon worker: compaction entry {} has malformed data: {error}",
-          entry.id
-        ),
-      }
+      (eukhe_core::durable::compaction::compaction_summary_text(entry)).map_or_else(
+        |error| {
+          eprintln!(
+            "eukhe-daemon worker: compaction entry {} has malformed data: {error}",
+            entry.id
+          );
+        },
+        |summary| {
+          self.summaries.push(PlacedSummary {
+            task_id: entry.by_task_id,
+            entry_id: entry.id,
+            summary,
+            tokens_before: self
+              .mirror
+              .entries
+              .iter()
+              .rev()
+              .map(Arc::as_ref)
+              .find_map(assistant_context_tokens)
+              .unwrap_or(0),
+          });
+        },
+      );
     } else if kind == USER_ENTRY.kind() && self.suppressed_input_row() {
       // The input row entered just before its input: the row already
       // shows the user message (an injected custom turn).

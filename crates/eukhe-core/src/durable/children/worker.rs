@@ -226,6 +226,16 @@ async fn worker_rows(
   )
 }
 
+/// The run state each child status reports to main.
+const RUN_STATES: [(ChildStatus, WorkerRunState); 6] = [
+  (ChildStatus::Spawning, WorkerRunState::Running),
+  (ChildStatus::Running, WorkerRunState::Running),
+  (ChildStatus::Done, WorkerRunState::Finished),
+  (ChildStatus::Stopped, WorkerRunState::Stopped),
+  (ChildStatus::Error, WorkerRunState::Failed),
+  (ChildStatus::Cancelled, WorkerRunState::Cancelled),
+];
+
 /// Where a worker row stands, `paused` when main paused the tree.
 fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
   if paused && !row.status.is_terminal() {
@@ -234,13 +244,21 @@ fn run_state(row: &ChildRow, paused: bool) -> WorkerRunState {
   if !row.settled {
     return WorkerRunState::Running;
   }
-  match row.status {
-    ChildStatus::Spawning | ChildStatus::Running => WorkerRunState::Running,
-    ChildStatus::Done => WorkerRunState::Finished,
-    ChildStatus::Stopped => WorkerRunState::Stopped,
-    ChildStatus::Error => WorkerRunState::Failed,
-    ChildStatus::Cancelled => WorkerRunState::Cancelled,
-  }
+  RUN_STATES
+    .iter()
+    .find(|(status, _)| *status == row.status)
+    .map_or(WorkerRunState::Running, |(_, state)| *state)
+}
+
+/// The worker main works with: the active named default, any active
+/// worker, the named default, else the first created.
+fn preferred_worker(rows: &[ChildRow]) -> Option<&ChildRow> {
+  let active = || rows.iter().filter(|row| !row.idle());
+  active()
+    .find(|row| row.session_name == DEFAULT_WORKER)
+    .or_else(|| active().next())
+    .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
+    .or_else(|| rows.first())
 }
 
 /// The wire row of one worker.
@@ -436,13 +454,7 @@ pub async fn worker_session_command(
   cx: &Context,
 ) -> anyhow::Result<Option<String>> {
   let rows = worker_rows(reader, conversation_id, cx).await?;
-  let active = rows.iter().find(|row| !row.idle());
-  let row = active
-    .filter(|row| row.session_name == DEFAULT_WORKER)
-    .or(active)
-    .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
-    .or_else(|| rows.first());
-  let Some(row) = row else {
+  let Some(row) = preferred_worker(&rows) else {
     return Ok(None);
   };
   host
@@ -486,11 +498,16 @@ async fn assign_call(
     .unwrap_or(false);
   let harness = children.harness.require()?;
   let requested = optional_text(&params, "worker")?;
-  let target = match requested {
-    Some(name) => QueueTarget::Worker { name },
-    None if fresh => QueueTarget::Fresh,
-    None => QueueTarget::Any,
-  };
+  let target = requested.map_or_else(
+    || {
+      if fresh {
+        QueueTarget::Fresh
+      } else {
+        QueueTarget::Any
+      }
+    },
+    |name| QueueTarget::Worker { name },
+  );
   let handed = hand_over(&harness, &*api, note, &cx).await?;
   let from = handed.from;
   let count = handed.messages.len();
@@ -557,29 +574,30 @@ async fn forward_call(
   api: Arc<dyn ToolExecutionApi>,
   cx: Context,
 ) -> SessionResult<ToolExecutionResult> {
-  let kind = match params.get("kind").and_then(Value::as_str) {
-    Some("context") => ChildMessageKind::Context,
-    Some("redirect") => ChildMessageKind::Redirect,
-    _ => {
-      return Err(SessionError::type_error(
-        "`kind` must be \"context\" or \"redirect\"",
-      ))
-    }
+  const KINDS: [(&str, ChildMessageKind); 2] = [
+    ("context", ChildMessageKind::Context),
+    ("redirect", ChildMessageKind::Redirect),
+  ];
+  let Some(kind) = params.get("kind").and_then(Value::as_str).and_then(|kind| {
+    KINDS
+      .iter()
+      .find(|(name, _)| *name == kind)
+      .map(|(_, kind)| *kind)
+  }) else {
+    return Err(SessionError::type_error(
+      "`kind` must be \"context\" or \"redirect\"",
+    ));
   };
   let note = optional_text(&params, "note")?;
   let harness = children.harness.require()?;
   let conversation_id = api.conversation_id();
   let rows = worker_rows(&*api, conversation_id, &cx).await?;
   let requested = optional_text(&params, "worker")?;
-  let name = match requested {
-    Some(name) => name,
-    None => rows
-      .iter()
-      .find(|row| !row.idle() && row.session_name == DEFAULT_WORKER)
-      .or_else(|| rows.iter().find(|row| !row.idle()))
-      .or_else(|| rows.iter().find(|row| row.session_name == DEFAULT_WORKER))
-      .or_else(|| rows.first())
-      .map_or_else(|| DEFAULT_WORKER.to_owned(), |row| row.session_name.clone()),
+  let name = if let Some(name) = requested {
+    name
+  } else {
+    preferred_worker(&rows)
+      .map_or_else(|| DEFAULT_WORKER.to_owned(), |row| row.session_name.clone())
   };
   let Some(row) = rows.iter().find(|row| row.session_name == name) else {
     return Err(SessionError::error(format!(
@@ -682,10 +700,12 @@ async fn status_call(
     state
       .queue
       .iter()
-      .filter(|item| match &item.target {
-        QueueTarget::Any => true,
-        QueueTarget::Worker { name: target } => target == name,
-        QueueTarget::Fresh => false,
+      .filter(|item| {
+        if let QueueTarget::Worker { name: target } = &item.target {
+          target == name
+        } else {
+          matches!(&item.target, QueueTarget::Any)
+        }
       })
       .count()
   };
@@ -708,10 +728,12 @@ async fn status_call(
     .iter()
     .enumerate()
     .map(|(index, item)| {
-      let target = match &item.target {
-        QueueTarget::Any => "any".to_owned(),
-        QueueTarget::Fresh => "fresh".to_owned(),
-        QueueTarget::Worker { name } => name.clone(),
+      let target = if let QueueTarget::Worker { name } = &item.target {
+        name.clone()
+      } else if let QueueTarget::Any = &item.target {
+        "any".to_owned()
+      } else {
+        "fresh".to_owned()
       };
       json!({
           "id": item.id,

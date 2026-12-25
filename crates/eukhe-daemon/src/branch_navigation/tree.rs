@@ -75,9 +75,10 @@ fn through(
     if let Some(index) = index.checked_sub(1) {
       return (lineage.own[index].1, lineage.own[index].2);
     }
-    match lineage.parent {
-      Some(parent) => current = parent.conversation_id,
-      None => break,
+    if let Some(parent) = lineage.parent {
+      current = parent.conversation_id;
+    } else {
+      break;
     }
   }
   (None, 0)
@@ -320,9 +321,10 @@ async fn user_conversations(
         .into_iter()
         .filter(|record| record.owner.is_none()),
     );
-    match page.next {
-      Some(next) => cursor = Some(next),
-      None => break,
+    if let Some(next) = page.next {
+      cursor = Some(next);
+    } else {
+      break;
     }
   }
   Ok(conversations)
@@ -355,9 +357,10 @@ async fn own_entries(
         .into_iter()
         .filter(|entry| entry.conversation_id == conversation.id),
     );
-    match page.next {
-      Some(next) => cursor = Some(next),
-      None => break,
+    if let Some(next) = page.next {
+      cursor = Some(next);
+    } else {
+      break;
     }
   }
   entries.reverse();

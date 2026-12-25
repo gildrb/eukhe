@@ -34,9 +34,8 @@ pub(crate) enum StatusEntry {
 
 impl StatusEntry {
   pub(crate) fn path(&self) -> &str {
-    match self {
-      StatusEntry::Tracked { path, .. } | StatusEntry::Untracked { path } => path,
-    }
+    let (StatusEntry::Tracked { path, .. } | StatusEntry::Untracked { path }) = self;
+    path
   }
 }
 
@@ -261,9 +260,13 @@ fn records<'a>(
   output: &'a [u8],
   command: &str,
 ) -> Result<impl Iterator<Item = &'a str>, SnapshotError> {
-  let text = std::str::from_utf8(output).map_err(|_| SnapshotError::MalformedStatus {
-    detail: format!("{command} output is not UTF-8"),
-  })?;
+  let Ok(text) = std::str::from_utf8(output) else {
+    return Err(::core::convert::Into::into(
+      SnapshotError::MalformedStatus {
+        detail: format!("{command} output is not UTF-8"),
+      },
+    ));
+  };
   Ok(text.split('\0').filter(|record| !record.is_empty()))
 }
 

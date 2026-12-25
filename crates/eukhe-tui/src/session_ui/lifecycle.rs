@@ -2,9 +2,9 @@ use super::{
   attach_data_from_response, create_session, mpsc, reconstruct, resume_hint_from_stats,
   ActivityUpdates, AgentView, BTreeMap, CatalogLanding, ChatEntry, CompactionAbortNote, Context,
   DaemonClient, DaemonCommand, DockFold, Duration, HashSet, InteractiveOptions, LoaderTokenTracker,
-  LoopView, Map, MessageBlock, PromptOrder, PromptSubmitNote, ReattachOutcome, RebuildKind,
-  ReloadNote, Result, ResyncBash, SessionSelection, SessionUi, Value, EXIT_DETACH_TIMEOUT_MS,
-  EXIT_STATS_TIMEOUT_MS, UI_REQUEST_TIMEOUT_MS,
+  LoopView, Map, PromptOrder, PromptSubmitNote, ReattachOutcome, RebuildKind, ReloadNote, Result,
+  ResyncBash, SessionSelection, SessionUi, Value, EXIT_DETACH_TIMEOUT_MS, EXIT_STATS_TIMEOUT_MS,
+  UI_REQUEST_TIMEOUT_MS,
 };
 use crate::activity::TurnPhase;
 
@@ -457,18 +457,12 @@ impl SessionUi {
     self.roster.clear();
     self.subagents_focused = false;
     self.subscribe_roster().await;
-    match dock_fold {
-      DockFold::FirstFrame => {
-        self.heartbeat_catalog.clear();
-        self.fetch_heartbeat_catalog().await;
-      }
-      DockFold::Fresh => {
-        self.heartbeat_catalog.clear();
-        self.spawn_heartbeat_refresh();
-      }
-      // The held dock keeps its data: an already-up surface's dock
-      // must not flicker away while the background refresh runs.
-      DockFold::Held => {}
+    if matches!(dock_fold, DockFold::FirstFrame) {
+      self.heartbeat_catalog.clear();
+      self.fetch_heartbeat_catalog().await;
+    } else if matches!(dock_fold, DockFold::Fresh) {
+      self.heartbeat_catalog.clear();
+      self.spawn_heartbeat_refresh();
     }
     self.spawn_command_catalog_refresh();
     self.activity_group = crate::chrome::ActivityGroup::Subagents;
@@ -494,19 +488,7 @@ impl SessionUi {
     self.pending_thinking_suffix = reconstructed.thinking_suffix;
     self.context = reconstructed.context_usage;
     self.budget = reconstructed.budget;
-    self.last_assistant_text = reconstructed
-      .chat
-      .iter()
-      .rev()
-      .find_map(|entry| match entry {
-        ChatEntry::Assistant(message) => {
-          message.blocks.iter().rev().find_map(|block| match block {
-            MessageBlock::Text(text) => Some(text.clone()),
-            MessageBlock::Thinking(_) => None,
-          })
-        }
-        _ => None,
-      });
+    self.last_assistant_text = crate::chat::last_assistant_text(&reconstructed.chat);
     self.pending_queue = Some(reconstructed.queued);
     self.pending_snapshot = Some(reconstructed.chat);
     self.pending_open_message = reconstructed.open_message;
@@ -600,9 +582,10 @@ impl SessionUi {
       self.speed_clock = crate::gen_speed::SpeedClock::default();
       view.chrome.speed = None;
     }
-    view.clear_chat(match kind {
-      RebuildKind::Rebind => crate::view::TranscriptBreak::Session,
-      RebuildKind::Resync => crate::view::TranscriptBreak::Resync,
+    view.clear_chat(if matches!(kind, RebuildKind::Rebind) {
+      crate::view::TranscriptBreak::Session
+    } else {
+      crate::view::TranscriptBreak::Resync
     });
     // The rebuilt transcript invalidates the tracked status row.
     self.last_status_index = None;
@@ -692,17 +675,16 @@ impl SessionUi {
     }
     view.retry = None;
     view.compaction = None;
-    match self.resynced_phase {
-      Some(phase) => {
-        let anchor = self
-          .rebuild_keeps_clock
-          .then_some(view.working_since)
-          .flatten()
-          .or_else(|| self.loader_anchor_ms.and_then(Self::loader_anchor_instant))
-          .unwrap_or_else(std::time::Instant::now);
-        self.start_loader_at(view, phase, anchor);
-      }
-      None => Self::stop_loader(view),
+    if let Some(phase) = self.resynced_phase {
+      let anchor = self
+        .rebuild_keeps_clock
+        .then_some(view.working_since)
+        .flatten()
+        .or_else(|| self.loader_anchor_ms.and_then(Self::loader_anchor_instant))
+        .unwrap_or_else(std::time::Instant::now);
+      self.start_loader_at(view, phase, anchor);
+    } else {
+      Self::stop_loader(view);
     }
     if let Some(picker) = view.heartbeats_picker.as_mut() {
       picker.apply_catalog(self.heartbeat_catalog.clone(), None);

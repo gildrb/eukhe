@@ -2,13 +2,14 @@ use eukhe_bend::rules::overflow::{self as rule, Reply, Stop};
 use eukhe_types::pi_ai::{AssistantMessage, StopReason};
 
 fn stop(reason: StopReason) -> Stop {
-  match reason {
-    StopReason::Stop => Stop::Stop,
-    StopReason::Length => Stop::Length,
-    StopReason::Pending | StopReason::ToolUse | StopReason::Aborted | StopReason::Deferred => {
-      Stop::Other
-    }
-    StopReason::Error => Stop::Error,
+  if matches!(reason, StopReason::Stop) {
+    Stop::Stop
+  } else if matches!(reason, StopReason::Length) {
+    Stop::Length
+  } else if matches!(reason, StopReason::Error) {
+    Stop::Error
+  } else {
+    Stop::Other
   }
 }
 

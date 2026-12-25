@@ -415,9 +415,10 @@ fn rightmost(mut node: &PieceNode) -> &PieceNode {
 }
 
 fn extend_rightmost(node: &mut PieceNode, amount: usize) {
-  match node.right.as_deref_mut() {
-    Some(right) => extend_rightmost(right, amount),
-    None => node.piece.length += amount,
+  if let Some(right) = node.right.as_deref_mut() {
+    extend_rightmost(right, amount);
+  } else {
+    node.piece.length += amount;
   }
   update(node);
 }

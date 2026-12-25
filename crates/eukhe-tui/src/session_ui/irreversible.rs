@@ -30,23 +30,21 @@ impl SessionUi {
   /// `/effects`' first part: the session's ledger of irreversible
   /// effects that ran.
   pub(super) async fn list_ran_effects(&mut self, view: &mut AgentView) {
-    let listed = self
-      .bounded_request(
+    let Some(RanEffectsReply { effects }) = self
+      .request_json(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::GetRanEffects {
           id: None,
           active_session_id: self.active_session_id.clone(),
           rest: Map::default(),
         },
+        view,
       )
       .await
-      .and_then(|data| {
-        serde_json::from_value::<RanEffectsReply>(data).map_err(anyhow::Error::from)
-      });
-    match listed {
-      Ok(RanEffectsReply { effects }) => self.plain_row(&ledger_text(&effects), view),
-      Err(error) => self.error_row(&format!("{error:#}"), view),
-    }
+    else {
+      return;
+    };
+    self.plain_row(&ledger_text(&effects), view);
   }
 
   /// `/undo`: restore the workspace to the start of the newest prompt not
@@ -57,21 +55,21 @@ impl SessionUi {
       self.note_as("Usage: /undo", StatusKind::Warning, view);
       return;
     }
-    let undone = self
-      .bounded_request(
+    let Some(reply) = self
+      .request_json::<UndoReply>(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::UndoTurn {
           id: None,
           active_session_id: self.active_session_id.clone(),
           rest: Map::default(),
         },
+        view,
       )
       .await
-      .and_then(|data| serde_json::from_value::<UndoReply>(data).map_err(anyhow::Error::from));
-    match undone {
-      Ok(reply) => self.plain_row(undo_text(&reply).trim_end(), view),
-      Err(error) => self.error_row(&format!("{error:#}"), view),
-    }
+    else {
+      return;
+    };
+    self.plain_row(undo_text(&reply).trim_end(), view);
   }
 
   /// `/diff [all]`: what changed since the last prompt started, or since
@@ -81,8 +79,8 @@ impl SessionUi {
       self.note_as("Usage: /diff [all]", StatusKind::Warning, view);
       return;
     };
-    let diffed = self
-      .bounded_request(
+    let Some(reply) = self
+      .request_json::<TurnDiffReply>(
         Duration::from_millis(UI_REQUEST_TIMEOUT_MS),
         DaemonCommand::GetTurnDiff {
           id: None,
@@ -90,30 +88,16 @@ impl SessionUi {
           scope,
           rest: Map::default(),
         },
+        view,
       )
       .await
-      .and_then(|data| serde_json::from_value::<TurnDiffReply>(data).map_err(anyhow::Error::from));
-    match diffed {
-      Ok(reply) => self.plain_row(diff_text(&reply).trim_end(), view),
-      Err(error) => self.error_row(&format!("{error:#}"), view),
-    }
+    else {
+      return;
+    };
+    self.plain_row(diff_text(&reply).trim_end(), view);
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn diff_takes_no_word_or_all() {
-    assert_eq!(
-      ["", " all ", "ALL", "since"].map(diff_scope),
-      [
-        Some(DiffScope::Turn),
-        Some(DiffScope::All),
-        Some(DiffScope::All),
-        None
-      ]
-    );
-  }
-}
+#[path = "irreversible_tests.rs"]
+mod tests;

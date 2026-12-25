@@ -129,9 +129,10 @@ pub(crate) fn bounds(crown: &Crown, event: &CrownEvent) -> Bounds {
   Bounds {
     max_depth,
     max_nodes,
-    margin: match crown.tree.info().deadline {
-      Lim::Unlimited => 0,
-      Lim::Value(_) => MARGIN_MS,
+    margin: if let Lim::Value(_) = crown.tree.info().deadline {
+      MARGIN_MS
+    } else {
+      0
     },
   }
 }
@@ -140,9 +141,10 @@ pub(crate) fn bounds(crown: &Crown, event: &CrownEvent) -> Bounds {
 /// the room, whichever is more; nothing under an unlimited room.
 #[must_use]
 pub(crate) fn hold(room: Lim, worst_request: u64) -> u64 {
-  match room {
-    Lim::Unlimited => 0,
-    Lim::Value(room) => worst_request.saturating_mul(2).max(room / 10),
+  if let Lim::Value(room) = room {
+    worst_request.saturating_mul(2).max(room / 10)
+  } else {
+    0
   }
 }
 

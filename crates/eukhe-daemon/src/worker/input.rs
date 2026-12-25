@@ -153,7 +153,9 @@ pub(crate) fn parse_custom_message(
   let Some(value) = value.filter(|value| !value.is_null()) else {
     return Ok(None);
   };
-  let object = value.as_object().ok_or(InvalidCustomMessage)?;
+  let Some(object) = value.as_object() else {
+    return Err(::core::convert::Into::into(InvalidCustomMessage));
+  };
   if message_role(value) != Some(MessageRole::Custom) {
     return Err(InvalidCustomMessage);
   }
@@ -543,9 +545,10 @@ impl Worker {
         error: error.to_string(),
       });
     }
-    match outcome.error {
-      Some(error) => Err(error.to_string()),
-      None => Ok(outcome.rule_result.map(|text| json!({ "text": text }))),
+    if let Some(error) = outcome.error {
+      Err(error.to_string())
+    } else {
+      Ok(outcome.rule_result.map(|text| json!({ "text": text })))
     }
   }
 

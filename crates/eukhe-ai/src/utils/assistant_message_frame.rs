@@ -110,11 +110,8 @@ enum BlockKind {
 
 impl BlockKind {
   const fn as_str(self) -> &'static str {
-    match self {
-      Self::Text => "text",
-      Self::Thinking => "thinking",
-      Self::ToolCall => "toolCall",
-    }
+    const NAMES: [&str; 3] = ["text", "thinking", "toolCall"];
+    NAMES[self as usize]
   }
 }
 
@@ -180,12 +177,14 @@ fn block_frame(
   ) -> Result<AssistantMessageFrame, AssistantMessageFrameError>,
 ) -> Result<Option<AssistantMessageFrame>, AssistantMessageFrameError> {
   partial.read(|message| {
-    let block = message.content.get(index).ok_or_else(|| {
-      error(format!(
-        "{} event has no content block at index {index}",
-        event.type_name()
-      ))
-    })?;
+    let Some(block) = message.content.get(index) else {
+      return Err(::core::convert::Into::into({
+        error(format!(
+          "{} event has no content block at index {index}",
+          event.type_name()
+        ))
+      }));
+    };
     encode(index, block).map(Some)
   })
 }

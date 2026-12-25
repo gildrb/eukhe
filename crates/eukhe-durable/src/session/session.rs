@@ -746,9 +746,10 @@ pub struct OnLineDocument {
 }
 
 fn check_cancelled(signal: Option<&AbortSignal>) -> SessionResult<()> {
-  match signal.and_then(AbortSignal::reason) {
-    Some(reason) => Err(SessionError::Aborted(reason)),
-    None => Ok(()),
+  if let Some(reason) = signal.and_then(AbortSignal::reason) {
+    Err(SessionError::Aborted(reason))
+  } else {
+    Ok(())
   }
 }
 
@@ -865,9 +866,10 @@ impl SessionInner {
   }
 
   fn healthy(state: &SessionState) -> SessionResult<()> {
-    match &state.failure {
-      Some(cause) => Err(SessionError::session_failed(Arc::clone(cause))),
-      None => Ok(()),
+    if let Some(cause) = &state.failure {
+      Err(SessionError::session_failed(Arc::clone(cause)))
+    } else {
+      Ok(())
     }
   }
 
@@ -934,9 +936,10 @@ impl SessionInner {
               })
             })
             .await;
-          let end = match inner.lock().failure.clone() {
-            Some(error) => SessionEnd::Failed { error },
-            None => SessionEnd::Closed,
+          let end = if let Some(error) = inner.lock().failure.clone() {
+            SessionEnd::Failed { error }
+          } else {
+            SessionEnd::Closed
           };
           inner.closed.send_replace(Some(end));
           result
@@ -953,10 +956,8 @@ impl SessionInner {
     }
     let cx = cx.clone();
     async move {
-      match await_with_context(closing, &cx).await {
-        Ok(result) => result,
-        Err(reason) => Err(SessionError::Aborted(reason)),
-      }
+      (await_with_context(closing, &cx).await)
+        .unwrap_or_else(|reason| Err(SessionError::Aborted(reason)))
     }
   }
 

@@ -47,17 +47,18 @@ pub(crate) struct Lineage {
 }
 
 /// The session-scope `eukhe.daemon.session` document (version 1).
-pub(crate) static SESSION_META_DOC: SessionDoc<SessionMeta> =
-  match SessionDoc::define(DocDefinition {
+pub(crate) static SESSION_META_DOC: SessionDoc<SessionMeta> = if let Ok(token) =
+  SessionDoc::define(DocDefinition {
     kind: "eukhe.daemon.session",
     version: 1,
     initial: SessionMeta::default,
     migrate: None,
     checkpoint_when: None,
   }) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.daemon.session has a valid version"),
-  };
+  token
+} else {
+  panic!("eukhe.daemon.session has a valid version")
+};
 
 /// The session's metadata (defaults when never written).
 ///
@@ -68,9 +69,10 @@ pub(crate) async fn read_session_meta(
   harness: &Harness,
   cx: &Context,
 ) -> SessionResult<SessionMeta> {
-  match harness.snapshot(&SESSION_META_DOC, (), cx).await? {
-    Some(value) => from_json(&JsonValue::Object(value)).map_err(SessionError::other),
-    None => Ok(SessionMeta::default()),
+  if let Some(value) = harness.snapshot(&SESSION_META_DOC, (), cx).await? {
+    from_json(&JsonValue::Object(value)).map_err(SessionError::other)
+  } else {
+    Ok(SessionMeta::default())
   }
 }
 
@@ -84,9 +86,10 @@ pub(crate) async fn set_session_name(
   name: Option<String>,
   cx: &Context,
 ) -> SessionResult<()> {
-  let value = match name {
-    Some(name) => to_json(&name).map_err(SessionError::other)?,
-    None => JsonValue::Null,
+  let value = if let Some(name) = name {
+    to_json(&name).map_err(SessionError::other)?
+  } else {
+    JsonValue::Null
   };
   harness
     .commit(
@@ -211,9 +214,12 @@ pub(crate) async fn commit_offline_meta(
   change: OfflineMetaChange<'_>,
   cx: &Context,
 ) -> anyhow::Result<()> {
-  let directory = dir
-    .to_str()
-    .ok_or_else(|| anyhow::anyhow!("session storage path {} is not UTF-8", dir.display()))?;
+  let Some(directory) = dir.to_str() else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "session storage path {} is not UTF-8",
+      dir.display()
+    )));
+  };
   let storage = open_native_jsonl_storage(
     directory,
     cx,

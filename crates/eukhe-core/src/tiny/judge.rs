@@ -72,10 +72,7 @@ pub fn classifier_model(model: &CatalogModel) -> ClassifierModel {
 fn classifier_models() -> Arc<[AnyModel]> {
   CATALOG
     .iter()
-    .filter(|model| match model.kind {
-      ModelKind::Text { .. } => true,
-      ModelKind::SpeechToText | ModelKind::TextToSpeech => false,
-    })
+    .filter(|model| matches!(model.kind, ModelKind::Text { .. }))
     .map(|model| AnyModel::Classifier(classifier_model(model)))
     .collect()
 }
@@ -117,10 +114,8 @@ pub fn local_provider(agent_dir: &Path) -> Provider {
     )])),
     ..CreateProviderOptions::default()
   };
-  match create_provider(options) {
-    Ok(provider) => provider,
-    Err(error) => panic!("the local provider has a classifier: {error}"),
-  }
+  create_provider(options)
+    .unwrap_or_else(|error| panic!("the local provider has a classifier: {error}"))
 }
 
 /// Adds the `local` provider to `models` unless a provider of that id (a
@@ -176,22 +171,25 @@ pub async fn judge_classifier(
         }
         Some(_) | None => None,
       },
-      Candidate::Remote(selector) => match selector.split_once('/') {
-        Some((provider, id)) => models
-          .get_available_of_type(
-            ModelType::Classifier,
-            Some(provider),
-            AuthOperationOptions::default(),
-          )
-          .await
-          .map_err(|source| JudgeClassifierError::Provider {
-            provider: provider.to_owned(),
-            source,
-          })?
-          .into_iter()
-          .find(|model| model.id() == id),
-        None => None,
-      },
+      Candidate::Remote(selector) => {
+        if let Some((provider, id)) = selector.split_once('/') {
+          models
+            .get_available_of_type(
+              ModelType::Classifier,
+              Some(provider),
+              AuthOperationOptions::default(),
+            )
+            .await
+            .map_err(|source| JudgeClassifierError::Provider {
+              provider: provider.to_owned(),
+              source,
+            })?
+            .into_iter()
+            .find(|model| model.id() == id)
+        } else {
+          None
+        }
+      }
     };
     if let Some(AnyModel::Classifier(model)) = found {
       return Ok(model);
@@ -290,28 +288,31 @@ async fn classify(
   model: &ClassifierModel,
   context: &ClassifierContext,
 ) -> ClassifierResult {
-  let answered = match eukhe_tiny::find(&model.id) {
-    Some(local) => match super::worker_exe() {
+  let answered = if let Some(local) = eukhe_tiny::find(&model.id) {
+    match super::worker_exe() {
       Ok(worker_exe) => {
         let settings = SettingsManager::create(agent_dir, agent_dir);
         let client = super::client(agent_dir, settings.cvars(), worker_exe);
         judge_all(&client, local, context).await
       }
       Err(error) => Err(JudgeError::UnknownExecutable(error)),
-    },
-    None => Err(JudgeError::NotInCatalog {
+    }
+  } else {
+    Err(JudgeError::NotInCatalog {
       model: model.id.to_string(),
-    }),
+    })
   };
   // The result's error message is where the failure becomes text.
-  let (answers, stop_reason, error_message) = match answered {
-    Ok(answers) => (answers, ClassifierStopReason::Stop, None),
-    Err(error) => (
-      IndexMap::new(),
-      ClassifierStopReason::Error,
-      Some(error.to_string()),
-    ),
-  };
+  let (answers, stop_reason, error_message) = answered.map_or_else(
+    |error| {
+      (
+        IndexMap::new(),
+        ClassifierStopReason::Error,
+        Some(error.to_string()),
+      )
+    },
+    |answers| (answers, ClassifierStopReason::Stop, None),
+  );
   ClassifierResult {
     api: model.api.clone(),
     provider: model.provider.clone(),

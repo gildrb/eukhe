@@ -224,9 +224,12 @@ pub struct AssistantMessage {
 impl AssistantMessage {
   /// Tool calls in content order, including repeated IDs.
   pub fn tool_calls(&self) -> impl Iterator<Item = &ToolCall> {
-    self.content.iter().filter_map(|block| match block {
-      AssistantContentBlock::ToolCall(call) => Some(call),
-      AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
+    self.content.iter().filter_map(|block| {
+      if let AssistantContentBlock::ToolCall(call) = block {
+        Some(call)
+      } else {
+        None
+      }
     })
   }
 }
@@ -410,22 +413,5 @@ impl From<ToolResultMessage> for Message {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::DiagnosticKind;
-
-  #[test]
-  fn diagnostic_kind_round_trips_known_and_unknown_words() {
-    let known = DiagnosticKind::parse("provider_stream_failure");
-    assert_eq!(known, DiagnosticKind::ProviderStreamFailure);
-    assert_eq!(
-      serde_json::to_string(&known).expect("serialize"),
-      "\"provider_stream_failure\""
-    );
-    let unknown = DiagnosticKind::parse("new_diagnostic");
-    assert_eq!(unknown, DiagnosticKind::Other("new_diagnostic".to_owned()));
-    assert_eq!(
-      serde_json::to_string(&unknown).expect("serialize"),
-      "\"new_diagnostic\""
-    );
-  }
-}
+#[path = "message_tests.rs"]
+mod tests;

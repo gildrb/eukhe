@@ -487,9 +487,9 @@ fn display_path(
   path: &Path,
 ) -> Result<String, GlobError> {
   if let (false, Some(visible_root)) = (path.starts_with(root), visible_root) {
-    let relative = path
-      .strip_prefix(canonical_root)
-      .map_err(|_| GlobError::EscapedRoot)?;
+    let Ok(relative) = path.strip_prefix(canonical_root) else {
+      return Err(::core::convert::Into::into(GlobError::EscapedRoot));
+    };
     return Ok(
       visible_root
         .join(relative)

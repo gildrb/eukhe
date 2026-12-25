@@ -231,11 +231,12 @@ pub trait FamilyDocToken: DocToken {}
 pub trait RewindableDocToken: DocToken {}
 
 fn object_of<T: Serialize>(kind: &str, value: &T) -> Result<Arc<JsonObject>, DocumentError> {
-  match to_json(value)? {
-    JsonValue::Object(object) => Ok(object),
-    _ => Err(DocumentError::NotAnObject {
+  if let JsonValue::Object(object) = to_json(value)? {
+    Ok(object)
+  } else {
+    Err(DocumentError::NotAnObject {
       kind: kind.to_owned(),
-    }),
+    })
   }
 }
 

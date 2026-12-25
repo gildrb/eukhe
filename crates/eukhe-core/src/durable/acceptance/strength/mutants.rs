@@ -8,23 +8,91 @@ pub(crate) enum Lang {
   Other,
 }
 
+type Swap = (&'static str, &'static str);
+
+const COMMON_SWAPS: &[Swap] = &[
+  ("<", "<="),
+  ("<=", "<"),
+  (">", ">="),
+  (">=", ">"),
+  ("+", "-"),
+  ("-", "+"),
+  ("*", "+"),
+];
+const EQUALITY_SWAPS: &[Swap] = &[("==", "!="), ("!=", "==")];
+const LOGIC_SWAPS: &[Swap] = &[("&&", "||"), ("||", "&&")];
+const BOOLEAN_SWAPS: &[Swap] = &[("true", "false"), ("false", "true")];
+const STRICT_SWAPS: &[Swap] = &[("===", "!=="), ("!==", "===")];
+const PYTHON_SWAPS: &[Swap] = &[
+  ("and", "or"),
+  ("or", "and"),
+  ("True", "False"),
+  ("False", "True"),
+];
+const CONSTRUCTOR_SWAPS: &[Swap] = &[("True{}", "False{}"), ("False{}", "True{}")];
+
+/// Each language's file extensions, comment marker and token swap groups.
+struct LangFacts {
+  lang: Lang,
+  extensions: &'static [&'static str],
+  comment: &'static str,
+  swaps: &'static [&'static [Swap]],
+}
+
+const LANG_FACTS: &[LangFacts] = &[
+  LangFacts {
+    lang: Lang::Rust,
+    extensions: &["rs"],
+    comment: "//",
+    swaps: &[EQUALITY_SWAPS, LOGIC_SWAPS, BOOLEAN_SWAPS],
+  },
+  LangFacts {
+    lang: Lang::Script,
+    extensions: &["ts", "tsx", "js", "jsx", "mjs", "cjs", "mts", "cts"],
+    comment: "//",
+    swaps: &[EQUALITY_SWAPS, LOGIC_SWAPS, BOOLEAN_SWAPS, STRICT_SWAPS],
+  },
+  LangFacts {
+    lang: Lang::Python,
+    extensions: &["py"],
+    comment: "#",
+    swaps: &[EQUALITY_SWAPS, PYTHON_SWAPS],
+  },
+  LangFacts {
+    lang: Lang::Bend,
+    extensions: &["bend"],
+    comment: "#",
+    swaps: &[CONSTRUCTOR_SWAPS, LOGIC_SWAPS],
+  },
+  LangFacts {
+    lang: Lang::Other,
+    extensions: &[],
+    comment: "#",
+    swaps: &[EQUALITY_SWAPS, LOGIC_SWAPS],
+  },
+];
+
+fn lang_facts(lang: Lang) -> &'static LangFacts {
+  LANG_FACTS
+    .iter()
+    .find(|facts| facts.lang == lang)
+    .expect("every language has its facts")
+}
+
 impl Lang {
   pub(crate) fn of(path: &str) -> Self {
-    match path.rsplit_once('.').map(|(_, ext)| ext) {
-      Some("rs") => Self::Rust,
-      Some("ts" | "tsx" | "js" | "jsx" | "mjs" | "cjs" | "mts" | "cts") => Self::Script,
-      Some("py") => Self::Python,
-      Some("bend") => Self::Bend,
-      _ => Self::Other,
-    }
+    let Some((_, extension)) = path.rsplit_once('.') else {
+      return Self::Other;
+    };
+    LANG_FACTS
+      .iter()
+      .find(|facts| facts.extensions.contains(&extension))
+      .map_or(Self::Other, |facts| facts.lang)
   }
 
   /// What opens a line comment.
   fn comment(self) -> &'static str {
-    match self {
-      Self::Rust | Self::Script => "//",
-      Self::Python | Self::Bend | Self::Other => "#",
-    }
+    lang_facts(self).comment
   }
 }
 
@@ -50,17 +118,16 @@ fn code_mask(lang: Lang, line: &str) -> Vec<bool> {
       break;
     }
     let quote = bytes[i];
-    let opens = match quote {
-      b'"' => true,
-      b'\'' => match lang {
+    let opens = quote == b'"'
+      || (quote == b'\'' && {
         // A char literal ('x', '\n'); a lifetime ('a) is code.
-        Lang::Rust => bytes.get(i + 1) == Some(&b'\\') || bytes.get(i + 2) == Some(&b'\''),
-        Lang::Script | Lang::Python | Lang::Other => true,
-        Lang::Bend => false,
-      },
-      b'`' => lang == Lang::Script,
-      _ => false,
-    };
+        if lang == Lang::Rust {
+          bytes.get(i + 1) == Some(&b'\\') || bytes.get(i + 2) == Some(&b'\'')
+        } else {
+          lang != Lang::Bend
+        }
+      })
+      || (quote == b'`' && lang == Lang::Script);
     if !opens {
       i += 1;
       continue;
@@ -105,38 +172,10 @@ fn places<'a>(line: &'a str, mask: &'a [bool], token: &'a str) -> impl Iterator<
 }
 
 /// The token swaps of a language: (from, to).
-fn swaps(lang: Lang) -> impl Iterator<Item = (&'static str, &'static str)> {
-  type Swap = (&'static str, &'static str);
-  const COMMON: &[Swap] = &[
-    ("<", "<="),
-    ("<=", "<"),
-    (">", ">="),
-    (">=", ">"),
-    ("+", "-"),
-    ("-", "+"),
-    ("*", "+"),
-  ];
-  const EQUALITY: &[Swap] = &[("==", "!="), ("!=", "==")];
-  const LOGIC: &[Swap] = &[("&&", "||"), ("||", "&&")];
-  const BOOLEANS: &[Swap] = &[("true", "false"), ("false", "true")];
-  const STRICT: &[Swap] = &[("===", "!=="), ("!==", "===")];
-  const PYTHON: &[Swap] = &[
-    ("and", "or"),
-    ("or", "and"),
-    ("True", "False"),
-    ("False", "True"),
-  ];
-  const CONSTRUCTORS: &[Swap] = &[("True{}", "False{}"), ("False{}", "True{}")];
-  let groups: &[&[Swap]] = match lang {
-    Lang::Rust => &[EQUALITY, LOGIC, BOOLEANS],
-    Lang::Script => &[EQUALITY, LOGIC, BOOLEANS, STRICT],
-    Lang::Python => &[EQUALITY, PYTHON],
-    Lang::Bend => &[CONSTRUCTORS, LOGIC],
-    Lang::Other => &[EQUALITY, LOGIC],
-  };
-  COMMON
+fn swaps(lang: Lang) -> impl Iterator<Item = Swap> {
+  COMMON_SWAPS
     .iter()
-    .chain(groups.iter().copied().flatten())
+    .chain(lang_facts(lang).swaps.iter().copied().flatten())
     .copied()
 }
 
@@ -220,25 +259,27 @@ fn dropped_line(lang: Lang, line: &str, trimmed: &str) -> Option<String> {
   if DECLARES.iter().any(|word| trimmed.starts_with(word)) {
     return None;
   }
-  match lang {
-    Lang::Rust | Lang::Script => trimmed.ends_with(';').then(String::new),
-    Lang::Python => {
-      const BLOCKS: &[&str] = &[
-        "if ", "elif ", "else", "for ", "while ", "try", "except", "finally", "with ", "pass",
-        "break", "continue", "raise",
-      ];
-      if trimmed.ends_with([':', '(', '[', '{', ',', '\\'])
-        || BLOCKS.iter().any(|word| trimmed.starts_with(word))
-      {
-        return None;
-      }
-      // An empty block is no Python: the statement becomes `pass`.
-      let indent = &line[..line.len() - trimmed.len()];
-      Some(format!("{indent}pass"))
-    }
-    Lang::Other => Some(String::new()),
-    Lang::Bend => None,
+  if matches!(lang, Lang::Rust | Lang::Script) {
+    return trimmed.ends_with(';').then(String::new);
   }
+  if lang == Lang::Python {
+    const BLOCKS: &[&str] = &[
+      "if ", "elif ", "else", "for ", "while ", "try", "except", "finally", "with ", "pass",
+      "break", "continue", "raise",
+    ];
+    if trimmed.ends_with([':', '(', '[', '{', ',', '\\'])
+      || BLOCKS.iter().any(|word| trimmed.starts_with(word))
+    {
+      return None;
+    }
+    // An empty block is no Python: the statement becomes `pass`.
+    let indent = &line[..line.len() - trimmed.len()];
+    return Some(format!("{indent}pass"));
+  }
+  if lang == Lang::Other {
+    return Some(String::new());
+  }
+  None
 }
 
 /// Every break of line `number` (text `line`) of the file at `path`.
@@ -290,34 +331,30 @@ pub(crate) fn of_line(path: &str, number: u32, line: &str) -> Vec<Mutant> {
           .map(|value| replace(at, old, &value.saturating_add(1).to_string()))
       }),
   );
-  match lang {
-    Lang::Rust | Lang::Script => {
-      found.extend(
-        line
-          .match_indices('!')
-          .filter(|&(at, _)| {
-            mask[at]
-              && line
-                .as_bytes()
-                .get(at + 1)
-                .copied()
-                .is_some_and(|b| word(b) || b == b'(')
-          })
-          .map(|(at, _)| mutant(splice(line, at, 1, ""), "`!` dropped".to_owned())),
-      );
-    }
-    Lang::Python => {
-      const NOT: &str = "not";
-      found.extend(places(line, &mask, NOT).map(|at| {
-        let len = if line.as_bytes().get(at + NOT.len()) == Some(&b' ') {
-          NOT.len() + 1
-        } else {
-          NOT.len()
-        };
-        mutant(splice(line, at, len, ""), "`not` dropped".to_owned())
-      }));
-    }
-    Lang::Bend | Lang::Other => {}
+  if matches!(lang, Lang::Rust | Lang::Script) {
+    found.extend(
+      line
+        .match_indices('!')
+        .filter(|&(at, _)| {
+          mask[at]
+            && line
+              .as_bytes()
+              .get(at + 1)
+              .copied()
+              .is_some_and(|b| word(b) || b == b'(')
+        })
+        .map(|(at, _)| mutant(splice(line, at, 1, ""), "`!` dropped".to_owned())),
+    );
+  } else if lang == Lang::Python {
+    const NOT: &str = "not";
+    found.extend(places(line, &mask, NOT).map(|at| {
+      let len = if line.as_bytes().get(at + NOT.len()) == Some(&b' ') {
+        NOT.len() + 1
+      } else {
+        NOT.len()
+      };
+      mutant(splice(line, at, len, ""), "`not` dropped".to_owned())
+    }));
   }
   if let Some(text) = dropped_line(lang, line, trimmed) {
     found.push(mutant(text, "line dropped".to_owned()));
@@ -358,98 +395,5 @@ pub(crate) fn sample(mutants: Vec<Mutant>, max: usize, seed: u64) -> Vec<Mutant>
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn changes(path: &str, line: &str) -> Vec<String> {
-    of_line(path, 1, line)
-      .into_iter()
-      .map(|mutant| format!("{} => {}", mutant.change, mutant.text))
-      .collect()
-  }
-
-  #[test]
-  fn each_language_breaks_its_code_and_never_its_strings_or_comments() {
-    assert_eq!(
-      changes(
-        "src/lib.rs",
-        "    if a < b && !done { total += 1; } // a < b"
-      ),
-      [
-        "`<` to `<=` =>     if a <= b && !done { total += 1; } // a < b",
-        "`&&` to `||` =>     if a < b || !done { total += 1; } // a < b",
-        "`1` to `2` =>     if a < b && !done { total += 2; } // a < b",
-        "`!` dropped =>     if a < b && done { total += 1; } // a < b",
-      ]
-    );
-    assert_eq!(
-      changes("app.py", "    return n > 0 and not seen  # n > 0"),
-      [
-        "`>` to `>=` =>     return n >= 0 and not seen  # n > 0",
-        "`and` to `or` =>     return n > 0 or not seen  # n > 0",
-        "`0` to `1` =>     return n > 1 and not seen  # n > 0",
-        "`not` dropped =>     return n > 0 and seen  # n > 0",
-      ]
-    );
-    assert_eq!(
-      changes("app.py", "    total = total + price"),
-      [
-        "`+` to `-` =>     total = total - price",
-        "line dropped =>     pass",
-      ]
-    );
-    assert_eq!(
-      changes("app.py", "    x = (not"),
-      ["`not` dropped =>     x = (", "line dropped =>     pass",]
-    );
-    assert_eq!(
-      changes("app.py", "    return not(x)"),
-      ["`not` dropped =>     return (x)"]
-    );
-    assert_eq!(
-      changes("x.ts", "  log(\"a < b\", a === b);"),
-      [
-        "`===` to `!==` =>   log(\"a < b\", a !== b);",
-        "line dropped => ",
-      ]
-    );
-    assert_eq!(
-      changes("bend/f.bend", "      Nat.is_le(a, 3n) => True{}"),
-      [
-        "`True{}` to `False{}` =>       Nat.is_le(a, 3n) => False{}",
-        "`is_le` to `is_lt` =>       Nat.is_lt(a, 3n) => True{}",
-        "`3` to `4` =>       Nat.is_le(a, 4n) => True{}",
-      ]
-    );
-    assert_eq!(changes("src/lib.rs", "// a < b").len(), 0);
-    assert_eq!(
-      changes("src/lib.rs", "fn f<'a>(x: &'a str) -> Vec<u8> {").len(),
-      0
-    );
-  }
-
-  #[test]
-  fn a_sample_takes_one_break_of_each_line_in_turn() {
-    let line = |line, change: &str| Mutant {
-      path: "a.py".to_owned(),
-      line,
-      text: String::new(),
-      change: change.to_owned(),
-    };
-    let all = vec![
-      line(1, "a"),
-      line(1, "b"),
-      line(2, "c"),
-      line(3, "d"),
-      line(3, "e"),
-    ];
-    assert_eq!(
-      sample(all.clone(), 4, 0),
-      vec![line(1, "a"), line(2, "c"), line(3, "d"), line(1, "b")]
-    );
-    assert_eq!(
-      sample(all, 3, 1),
-      vec![line(1, "b"), line(2, "c"), line(3, "e")]
-    );
-  }
-}
+#[path = "mutants_tests.rs"]
+mod tests;

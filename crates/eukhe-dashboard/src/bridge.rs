@@ -390,12 +390,15 @@ impl Tab {
               .with_context(|| format!("no saved root session at {path}"))?,
             resume,
           },
-          (None, None) => match sessions.into_iter().next() {
-            Some(saved) => Target::Saved { saved, resume },
-            None => Target::New {
-              cwd: self.config.new_session_cwd.clone(),
-            },
-          },
+          (None, None) => {
+            if let Some(saved) = sessions.into_iter().next() {
+              Target::Saved { saved, resume }
+            } else {
+              Target::New {
+                cwd: self.config.new_session_cwd.clone(),
+              }
+            }
+          }
           (Some(_), Some(_)) => {
             anyhow::bail!("open takes a sessionId or a path, not both")
           }
@@ -581,11 +584,12 @@ impl Tab {
             )
           }
         };
-        let exported = match self.client.request_ok(command).await {
-          Ok(_) => tokio::fs::read(&file)
+        let exported = if let Err(error) = self.client.request_ok(command).await {
+          Err(error.context("export the session"))
+        } else {
+          tokio::fs::read(&file)
             .await
-            .with_context(|| format!("read {}", file.display())),
-          Err(error) => Err(error.context("export the session")),
+            .with_context(|| format!("read {}", file.display()))
         };
         if let Err(error) = tokio::fs::remove_dir_all(&folder).await {
           tracing::warn!(%error, folder = %folder.display(), "could not remove the export folder");
@@ -852,11 +856,10 @@ impl Tab {
         .and_then(|status| DaemonReplayStatus::deserialize(status).ok())
         .unwrap_or(DaemonReplayStatus::Unavailable)
     });
-    let messages = match replay {
-      Some(DaemonReplayStatus::Complete) => Value::Null,
-      Some(DaemonReplayStatus::Partial | DaemonReplayStatus::Unavailable) | None => {
-        take(&mut snapshot, "messages").unwrap_or_else(|| json!([]))
-      }
+    let messages = if let Some(DaemonReplayStatus::Complete) = replay {
+      Value::Null
+    } else {
+      take(&mut snapshot, "messages").unwrap_or_else(|| json!([]))
     };
     tracing::info!(%path, %active_session_id, ?replay, "a tab attached");
     Ok(Answer::Opened {

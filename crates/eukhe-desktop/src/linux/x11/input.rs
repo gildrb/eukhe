@@ -134,9 +134,10 @@ enum Edge {
 }
 
 fn edge_type(edge: Edge, down: u8, up: u8) -> u8 {
-  match edge {
-    Edge::Press => down,
-    Edge::Release => up,
+  if matches!(edge, Edge::Press) {
+    down
+  } else {
+    up
   }
 }
 
@@ -191,9 +192,10 @@ impl Xtest<'_> {
 /// `InputFailed`.
 fn failure(sent: Sent, detail: impl Into<Detail>) -> Error {
   let detail = detail.into();
-  match sent {
-    Sent::Nothing => platform_refusal(detail),
-    Sent::Some => input_failed(detail),
+  if matches!(sent, Sent::Some) {
+    input_failed(detail)
+  } else {
+    platform_refusal(detail)
   }
 }
 
@@ -268,9 +270,10 @@ impl<'a> Gesture<'a> {
 
   fn pause(&self, duration: Duration) -> Result<(), Error> {
     self.flush()?;
-    match self.delivery.token().wait(duration) {
-      Ok(()) => Ok(()),
-      Err(_) => self.delivery.before_press(self.sent),
+    if let Ok(()) = self.delivery.token().wait(duration) {
+      Ok(())
+    } else {
+      self.delivery.before_press(self.sent)
     }
   }
 
@@ -340,10 +343,7 @@ impl<'a> Gesture<'a> {
       }
     }
     let flushed = self.flush();
-    match (first, flushed) {
-      (Some(error), _) => Err(error),
-      (None, flushed) => flushed,
-    }
+    first.map_or(flushed, Err)
   }
 
   fn finish(&mut self) -> Result<(), Error> {
@@ -388,11 +388,12 @@ fn detents(dx: i32, dy: i32) -> [(u8, u32); 2] {
 
 /// A global point as root coordinates.
 fn root_point(point: GlobalPoint) -> Result<(i16, i16), Error> {
-  match (coordinate(point.x), coordinate(point.y)) {
-    (Some(x), Some(y)) => Ok((x, y)),
-    _ => Err(platform_refusal(
+  if let (Some(x), Some(y)) = (coordinate(point.x), coordinate(point.y)) {
+    Ok((x, y))
+  } else {
+    Err(platform_refusal(
       "the point lies outside the X coordinate range",
-    )),
+    ))
   }
 }
 
@@ -425,10 +426,10 @@ impl X11 {
     if let Pair::Unprobed = self.pair {
       self.pair = match self.extensions.xinput {
         Support::Unsupported => Pair::Unavailable("the X server lacks XInput 2.2".into()),
-        Support::Supported => match Mpx::acquire() {
-          Ok(mpx) => Pair::Ready(Box::new(mpx)),
-          Err(error) => Pair::Unavailable(error.to_string().into()),
-        },
+        Support::Supported => (Mpx::acquire()).map_or_else(
+          |error| Pair::Unavailable(error.to_string().into()),
+          |mpx| Pair::Ready(Box::new(mpx)),
+        ),
       };
     }
   }
@@ -484,15 +485,14 @@ impl X11 {
       .map_err(|error| platform_refusal(error.to_string()))?;
     match delivery.mode {
       DeliveryMode::Background => {
-        match self.shown_at(at.0, at.1)? {
-          Some(top) if self.is_within(target.0, top) => {}
-          Some(top) => {
-            return Err(unavailable(format!(
-              "window {} covers the point, and a background click would reach it",
-              top.0
-            )));
-          }
-          None => return Err(unavailable("no window shows the point")),
+        let Some(top) = self.shown_at(at.0, at.1)? else {
+          return Err(unavailable("no window shows the point"));
+        };
+        if !self.is_within(target.0, top) {
+          return Err(unavailable(format!(
+            "window {} covers the point, and a background click would reach it",
+            top.0
+          )));
         }
         self.probe_pair();
         let mpx = self.pair()?;
@@ -581,17 +581,15 @@ impl X11 {
       | KeyButMask::BUTTON3
       | KeyButMask::BUTTON4
       | KeyButMask::BUTTON5;
-    match (keys, pointer) {
-      (Some(keys), Some(pointer)) => {
-        if keys.keys.iter().any(|byte| *byte != 0)
-          || u16::from(pointer.mask) & u16::from(buttons) != 0
-        {
-          Held::Holding
-        } else {
-          Held::Released
-        }
-      }
-      _ => Held::Unknown,
+    let (Some(keys), Some(pointer)) = (keys, pointer) else {
+      return Held::Unknown;
+    };
+    let active =
+      keys.keys.iter().any(|byte| *byte != 0) || u16::from(pointer.mask) & u16::from(buttons) != 0;
+    if active {
+      Held::Holding
+    } else {
+      Held::Released
     }
   }
 
@@ -653,21 +651,26 @@ fn type_strokes(
   for stroke in strokes {
     match stroke {
       Stroke::Mapped { modifiers, key } => {
-        gesture.holding(modifiers, |gesture| match key {
-          Some(code) => gesture.tap(*code),
-          None => Ok(()),
+        gesture.holding(modifiers, |gesture| {
+          if let Some(code) = key {
+            gesture.tap(*code)
+          } else {
+            Ok(())
+          }
         })?;
       }
       Stroke::Borrowed { keysym } => {
-        let spare = keymap.spare().ok_or_else(|| {
-          failure(
-            gesture.sent,
-            format!(
-              "the keyboard layout lacks keysym {:#x} and has no free keycode to lend it",
-              keysym.0
-            ),
-          )
-        })?;
+        let Some(spare) = keymap.spare() else {
+          return Err(::core::convert::Into::into({
+            failure(
+              gesture.sent,
+              format!(
+                "the keyboard layout lacks keysym {:#x} and has no free keycode to lend it",
+                keysym.0
+              ),
+            )
+          }));
+        };
         let width = keymap.per_code().max(1);
         let row = vec![keysym.0; usize::from(width)];
         lend(main, spare, width, &row).map_err(|error| gesture.failed(&error))?;
@@ -694,28 +697,5 @@ fn lend(main: &RustConnection, code: Keycode, width: u8, keysyms: &[u32]) -> Res
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn scroll_lines_become_detents_of_the_matching_buttons() {
-    assert_eq!(detents(0, 3), [(5, 3), (7, 0)]);
-    assert_eq!(detents(-2, -1), [(4, 1), (6, 2)]);
-    assert_eq!(detents(0, 1_000), [(5, MAX_DETENTS), (7, 0)]);
-  }
-
-  #[test]
-  fn points_round_into_root_coordinates() {
-    assert_eq!(root_point(GlobalPoint { x: 10.4, y: 20.6 }), Ok((10, 21)));
-    assert!(root_point(GlobalPoint {
-      x: f64::NAN,
-      y: 0.0
-    })
-    .is_err());
-    assert!(root_point(GlobalPoint {
-      x: 70_000.0,
-      y: 0.0
-    })
-    .is_err());
-  }
-}
+#[path = "input_tests.rs"]
+mod tests;

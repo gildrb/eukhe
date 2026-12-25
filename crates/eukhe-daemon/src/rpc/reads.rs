@@ -32,9 +32,10 @@ pub(super) async fn conversation_state<T>(
 where
   T: Default + serde::Serialize + serde::de::DeserializeOwned + 'static,
 {
-  match harness.snapshot(document, conversation_id, cx).await? {
-    Some(value) => Ok(from_json(&JsonValue::Object(value))?),
-    None => Ok(T::default()),
+  if let Some(value) = harness.snapshot(document, conversation_id, cx).await? {
+    Ok(from_json(&JsonValue::Object(value))?)
+  } else {
+    Ok(T::default())
   }
 }
 
@@ -101,38 +102,5 @@ pub(crate) fn last_assistant_text(messages: &[Value]) -> Option<String> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use eukhe_types::pi_ai::{ImageContent, TextContent, UserContentBlock};
-  use serde_json::json;
-
-  #[test]
-  fn previews_join_text_blocks() {
-    let content = UserContent::Blocks(vec![
-      UserContentBlock::Text(TextContent::new("look")),
-      UserContentBlock::Image(ImageContent {
-        data: "aGk=".to_string(),
-        mime_type: "image/png".to_string(),
-      }),
-      UserContentBlock::Text(TextContent::new("here")),
-    ]);
-    assert_eq!(content_preview(&content), "look here");
-    assert_eq!(content_preview(&UserContent::Text("plain".into())), "plain");
-  }
-
-  #[test]
-  fn last_assistant_text_concatenates_text_blocks() {
-    let messages = vec![
-      json!({ "role": "assistant", "content": [{ "type": "text", "text": "old" }] }),
-      json!({ "role": "user", "content": "hi" }),
-      json!({ "role": "assistant", "content": [
-                { "type": "thinking", "thinking": "hm" },
-                { "type": "text", "text": "a" },
-                { "type": "text", "text": "b" },
-            ] }),
-      json!({ "role": "toolResult", "content": [] }),
-    ];
-    assert_eq!(last_assistant_text(&messages), Some("ab".to_string()));
-    assert_eq!(last_assistant_text(&messages[1..2]), None);
-  }
-}
+#[path = "reads_tests.rs"]
+mod tests;

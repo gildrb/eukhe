@@ -76,8 +76,8 @@ fn migrate_directors(value: &JsonObject, _from: u64) -> Result<DirectorState, Ca
 }
 
 /// The Director stack of one conversation.
-pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> =
-  match RewindableConversationDoc::define(
+pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> = if let Ok(token) =
+  RewindableConversationDoc::define(
     DocDefinition {
       kind: "eukhe.directors",
       version: 2,
@@ -87,9 +87,10 @@ pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> =
     },
     RewindableFork::AsOf,
   ) {
-    Ok(token) => token,
-    Err(_) => panic!("eukhe.directors has a valid version"),
-  };
+  token
+} else {
+  panic!("eukhe.directors has a valid version")
+};
 
 /// `eukhe.directors`: the stack (bottom first), the loop of the
 /// conversation's last run, the work-left Director's last decision, and

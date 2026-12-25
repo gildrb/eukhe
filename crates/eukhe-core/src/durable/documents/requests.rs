@@ -95,12 +95,19 @@ pub(super) enum Done {
 impl Done {
   /// The model-facing text.
   pub(super) fn rendered(&self) -> &str {
-    match self {
-      Self::Read(reply) => &reply.rendered,
-      Self::Write(reply) => &reply.rendered,
-      Self::Edit(reply) => &reply.rendered,
-      Self::Grep(reply) => &reply.rendered,
-      Self::Glob(reply) => &reply.rendered,
+    if let Self::Read(reply) = self {
+      &reply.rendered
+    } else if let Self::Write(reply) = self {
+      &reply.rendered
+    } else if let Self::Edit(reply) = self {
+      &reply.rendered
+    } else if let Self::Grep(reply) = self {
+      &reply.rendered
+    } else {
+      let Self::Glob(reply) = self else {
+        unreachable!("every document reply is one variant")
+      };
+      &reply.rendered
     }
   }
 
@@ -595,6 +602,124 @@ impl Witness for SessionWitness<'_> {
 /// Run one call on `documents`, resolving relative paths against `cwd`,
 /// each path access through `gate`, each write recorded by `witness`
 /// before it lands. Blocking: file I/O, and the witness for its record.
+type Performer = fn(
+  &Documents,
+  Function,
+  &Path,
+  JsonObject,
+  &dyn AccessGate,
+  &dyn Witness,
+) -> Result<Done, Rejection>;
+
+fn perform_read(
+  documents: &Documents,
+  function: Function,
+  cwd: &Path,
+  args: JsonObject,
+  gate: &dyn AccessGate,
+  _witness: &dyn Witness,
+) -> Result<Done, Rejection> {
+  invoke(
+    function,
+    args,
+    |args: ReadArgs| {
+      documents
+        .read(cwd, &args.path, gate)
+        .map(|view| Done::Read(read_reply(view)))
+    },
+    read_rejection,
+  )
+}
+
+fn perform_write(
+  documents: &Documents,
+  function: Function,
+  cwd: &Path,
+  args: JsonObject,
+  gate: &dyn AccessGate,
+  witness: &dyn Witness,
+) -> Result<Done, Rejection> {
+  invoke(
+    function,
+    args,
+    |args: WriteArgs| {
+      documents
+        .write(cwd, &args.path, &args.content, gate, witness)
+        .map(|outcome| Done::Write(write_reply(outcome)))
+    },
+    write_rejection,
+  )
+}
+
+fn perform_edit(
+  documents: &Documents,
+  function: Function,
+  cwd: &Path,
+  args: JsonObject,
+  gate: &dyn AccessGate,
+  witness: &dyn Witness,
+) -> Result<Done, Rejection> {
+  invoke(
+    function,
+    args,
+    |args: EditArgs| {
+      documents
+        .edit(cwd, &args.input, gate, witness)
+        .map(|outcome| Done::Edit(edit_reply(outcome)))
+    },
+    edit_rejection,
+  )
+}
+
+fn perform_grep(
+  documents: &Documents,
+  function: Function,
+  cwd: &Path,
+  args: JsonObject,
+  gate: &dyn AccessGate,
+  _witness: &dyn Witness,
+) -> Result<Done, Rejection> {
+  invoke(
+    function,
+    args,
+    |args: GrepArgs| {
+      documents
+        .grep(cwd, &args.into_request(), gate)
+        .map(|output| Done::Grep(grep_reply(output)))
+    },
+    grep_rejection,
+  )
+}
+
+fn perform_glob(
+  documents: &Documents,
+  function: Function,
+  cwd: &Path,
+  args: JsonObject,
+  gate: &dyn AccessGate,
+  _witness: &dyn Witness,
+) -> Result<Done, Rejection> {
+  invoke(
+    function,
+    args,
+    |args: GlobArgs| {
+      documents
+        .glob(cwd, &args.into_request(), gate)
+        .map(|output| Done::Glob(glob_reply(output)))
+    },
+    glob_rejection,
+  )
+}
+
+/// The performer of each document function, in `Function::ALL` order.
+const PERFORMERS: [Performer; 5] = [
+  perform_read,
+  perform_write,
+  perform_edit,
+  perform_grep,
+  perform_glob,
+];
+
 fn perform_blocking(
   documents: &Documents,
   function: Function,
@@ -603,58 +728,7 @@ fn perform_blocking(
   gate: &dyn AccessGate,
   witness: &dyn Witness,
 ) -> Result<Done, Rejection> {
-  match function {
-    Function::Read => invoke(
-      function,
-      args,
-      |args: ReadArgs| {
-        documents
-          .read(cwd, &args.path, gate)
-          .map(|view| Done::Read(read_reply(view)))
-      },
-      read_rejection,
-    ),
-    Function::Write => invoke(
-      function,
-      args,
-      |args: WriteArgs| {
-        documents
-          .write(cwd, &args.path, &args.content, gate, witness)
-          .map(|outcome| Done::Write(write_reply(outcome)))
-      },
-      write_rejection,
-    ),
-    Function::Edit => invoke(
-      function,
-      args,
-      |args: EditArgs| {
-        documents
-          .edit(cwd, &args.input, gate, witness)
-          .map(|outcome| Done::Edit(edit_reply(outcome)))
-      },
-      edit_rejection,
-    ),
-    Function::Grep => invoke(
-      function,
-      args,
-      |args: GrepArgs| {
-        documents
-          .grep(cwd, &args.into_request(), gate)
-          .map(|output| Done::Grep(grep_reply(output)))
-      },
-      grep_rejection,
-    ),
-    Function::Glob => invoke(
-      function,
-      args,
-      |args: GlobArgs| {
-        documents
-          .glob(cwd, &args.into_request(), gate)
-          .map(|output| Done::Glob(glob_reply(output)))
-      },
-      glob_rejection,
-    ),
-  }
+  PERFORMERS[function as usize](documents, function, cwd, args, gate, witness)
 }
 
 /// Who performs a call.
@@ -735,12 +809,13 @@ async fn record_accesses(
   if accesses.is_empty() {
     return Vec::new();
   }
-  let (call, conversation) = match api {
-    Some(api) => (api.call_id().to_owned(), Some(api.conversation_id())),
-    None => (
+  let (call, conversation) = if let Some(api) = api {
+    (api.call_id().to_owned(), Some(api.conversation_id()))
+  } else {
+    (
       format!("fs-{}", uuid::Uuid::new_v4().simple()),
       deps.harness.root().map(|root| root.id()),
-    ),
+    )
   };
   let Some(conversation) = conversation else {
     return Vec::new();

@@ -35,9 +35,10 @@ pub(super) enum Raced<T> {
 /// already passed or a signal already aborted ends the wait at its first
 /// poll unless the event is ready by then.
 pub(super) async fn race<F: Future>(work: F, exits: Exits) -> Raced<F::Output> {
-  let (mut wait, opened) = Wait::open(match exits.deadline {
-    Some(_) => Deadline::Set,
-    None => Deadline::Never,
+  let (mut wait, opened) = Wait::open(if exits.deadline.is_some() {
+    Deadline::Set
+  } else {
+    Deadline::Never
   });
   // What came, kept: a finished future is not polled again.
   let mut output = None;
@@ -78,9 +79,10 @@ pub(super) async fn race<F: Future>(work: F, exits: Exits) -> Raced<F::Output> {
       cancel: reason.is_some(),
       deadline: late,
     };
-    match wait.poll(ready) {
-      None => Poll::Pending,
-      Some(end) => Poll::Ready(raced(end, &mut output, &mut reason)),
+    if let Some(end) = wait.poll(ready) {
+      Poll::Ready(raced(end, &mut output, &mut reason))
+    } else {
+      Poll::Pending
     }
   })
   .await

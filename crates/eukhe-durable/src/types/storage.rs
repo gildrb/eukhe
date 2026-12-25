@@ -98,10 +98,7 @@ impl ScanOrder {
   /// The TS string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Ascending => "ascending",
-      Self::Descending => "descending",
-    }
+    ["ascending", "descending"][self as usize]
   }
 }
 

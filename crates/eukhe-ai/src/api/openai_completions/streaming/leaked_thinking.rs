@@ -204,11 +204,10 @@ impl LeakedThinkingScanner {
     self.line_indent = indent
       .filter(|_| line.bytes().all(|byte| byte == b' '))
       .map(|indent| indent + line.len());
-    match out.last_mut() {
-      Some(Scanned::Text(last)) => last.push_str(text),
-      Some(Scanned::Thinking(_) | Scanned::ImpliedClose) | None => {
-        out.push(Scanned::Text(text.to_owned()));
-      }
+    if let Some(Scanned::Text(last)) = out.last_mut() {
+      last.push_str(text);
+    } else {
+      out.push(Scanned::Text(text.to_owned()));
     }
   }
 }

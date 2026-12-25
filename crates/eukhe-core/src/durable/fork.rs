@@ -155,10 +155,11 @@ async fn fork_into(
       path: new_dir.to_owned(),
     });
   }
-  let (parent, staging) =
-    staging_dir(new_dir, StagingKind::Fork).ok_or_else(|| ForkError::TargetDir {
+  let Some((parent, staging)) = staging_dir(new_dir, StagingKind::Fork) else {
+    return Err(::core::convert::Into::into(ForkError::TargetDir {
       path: new_dir.to_owned(),
-    })?;
+    }));
+  };
   tokio::fs::DirBuilder::new()
     .recursive(true)
     .mode(PRIVATE_DIR_MODE)
@@ -434,9 +435,11 @@ async fn fork_storage(
   cwd: Option<&Path>,
   cx: &Context,
 ) -> Result<ConversationId, ForkError> {
-  let directory = dir.to_str().ok_or_else(|| ForkError::TargetDir {
-    path: dir.to_owned(),
-  })?;
+  let Some(directory) = dir.to_str() else {
+    return Err(::core::convert::Into::into(ForkError::TargetDir {
+      path: dir.to_owned(),
+    }));
+  };
   let storage = open_native_jsonl_storage(
     directory,
     cx,
@@ -448,12 +451,13 @@ async fn fork_storage(
   .await?;
   let harness = Harness::open(Arc::new(storage), harness_options(), cx).await?;
   let forked = async {
-    let source = match conversation {
-      Some(id) => harness
+    let source = if let Some(id) = conversation {
+      harness
         .conversation(id, cx)
         .await?
-        .ok_or_else(|| SessionError::error(format!("Conversation {id} does not exist")))?,
-      None => main_conversation(&harness, cx).await?,
+        .ok_or_else(|| SessionError::error(format!("Conversation {id} does not exist")))?
+    } else {
+      main_conversation(&harness, cx).await?
     };
     fork_main_conversation(&harness, &source, at, cwd, cx).await
   }

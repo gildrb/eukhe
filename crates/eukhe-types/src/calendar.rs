@@ -169,11 +169,11 @@ pub fn split_offset_ms(time: &str) -> Option<(&str, Option<i64>)> {
   }
   let (clock, sign, offset) = if let Some((clock, offset)) = time.rsplit_once('+') {
     (clock, 1, offset)
-  } else if let Some((clock, offset)) = time.rsplit_once('-').filter(|(clock, _)| !clock.is_empty())
-  {
-    (clock, -1, offset)
   } else {
-    return Some((time, None));
+    let Some((clock, offset)) = time.rsplit_once('-').filter(|(clock, _)| !clock.is_empty()) else {
+      return Some((time, None));
+    };
+    (clock, -1, offset)
   };
   let mut fields = offset.split(':');
   let hours = fields.next()?.parse::<i32>().ok()?;

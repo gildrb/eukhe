@@ -17,11 +17,15 @@ pub fn resolve_stdin_idle_timeout_ms(raw: Option<&str>) -> u64 {
   let Some(raw) = raw.filter(|raw| !raw.is_empty()) else {
     return DEFAULT_STDIN_IDLE_TIMEOUT_MS;
   };
-  match raw.parse::<u64>() {
-    Ok(0) => 0,
-    Ok(value) => value.min(MAX_STDIN_IDLE_TIMEOUT_MS),
-    Err(_) => DEFAULT_STDIN_IDLE_TIMEOUT_MS,
-  }
+  raw
+    .parse::<u64>()
+    .map_or(DEFAULT_STDIN_IDLE_TIMEOUT_MS, |value| {
+      if value == 0 {
+        0
+      } else {
+        value.min(MAX_STDIN_IDLE_TIMEOUT_MS)
+      }
+    })
 }
 
 /// Read all content from a piped stdin without ever hanging the boot
@@ -37,14 +41,12 @@ pub fn read_piped_stdin(idle_timeout_ms: u64) -> Option<String> {
   std::thread::spawn(move || {
     let mut stdin = std::io::stdin().lock();
     let mut buffer = [0u8; 8192];
-    loop {
-      match stdin.read(&mut buffer) {
-        Ok(0) | Err(_) => break,
-        Ok(read) => {
-          if sender.send(buffer[..read].to_vec()).is_err() {
-            break;
-          }
-        }
+    while let Ok(read) = stdin.read(&mut buffer) {
+      if read == 0 {
+        break;
+      }
+      if sender.send(buffer[..read].to_vec()).is_err() {
+        break;
       }
     }
   });
@@ -69,66 +71,15 @@ fn collect_from(receiver: &Receiver<Vec<u8>>, idle_timeout_ms: u64) -> (Vec<u8>,
   let idle_window = Duration::from_millis(idle_timeout_ms);
   let mut data = Vec::new();
   loop {
-    match receiver.recv_timeout(idle_window) {
-      Ok(chunk) => data.extend_from_slice(&chunk),
-      Err(RecvTimeoutError::Timeout) => return (data, true),
-      Err(RecvTimeoutError::Disconnected) => return (data, false),
+    let result = receiver.recv_timeout(idle_window);
+    if let Ok(chunk) = result.as_ref() {
+      data.extend_from_slice(chunk);
+    } else {
+      return (data, matches!(result, Err(RecvTimeoutError::Timeout)));
     }
   }
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn idle_timeout_resolves_from_the_env_like_ts() {
-    assert_eq!(resolve_stdin_idle_timeout_ms(None), 250);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("")), 250);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("junk")), 250);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("-5")), 250);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("0")), 0);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("1200")), 1200);
-    assert_eq!(resolve_stdin_idle_timeout_ms(Some("999999")), 30_000);
-  }
-
-  #[test]
-  fn collect_drains_until_eof() {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    for chunk in [b"one ".to_vec(), b"two".to_vec()] {
-      sender.send(chunk).expect("send");
-    }
-    drop(sender);
-    let (data, idle_expired) = collect_from(&receiver, 5000);
-    assert_eq!(data, b"one two");
-    assert!(!idle_expired);
-  }
-
-  #[test]
-  fn collect_gives_up_after_the_idle_window() {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    sender.send(b"first".to_vec()).expect("send");
-    // The producer stays open but silent: the window expires.
-    let (data, idle_expired) = collect_from(&receiver, 30);
-    assert_eq!(data, b"first");
-    assert!(idle_expired);
-  }
-
-  #[test]
-  fn a_live_producer_resets_the_window() {
-    let (sender, receiver) = std::sync::mpsc::channel();
-    let producer = std::thread::spawn(move || {
-      for tick in 0..4 {
-        std::thread::sleep(Duration::from_millis(20));
-        if sender.send(vec![b'0' + tick as u8]).is_err() {
-          return;
-        }
-      }
-    });
-    // Chunks every 20ms keep the 60ms window alive across the run.
-    let (data, idle_expired) = collect_from(&receiver, 60);
-    assert!(!idle_expired);
-    assert_eq!(data, b"0123");
-    producer.join().expect("producer finished");
-  }
-}
+#[path = "piped_stdin_tests.rs"]
+mod tests;

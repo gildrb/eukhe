@@ -18,15 +18,13 @@ impl ServerSentEvent {
     let line = String::from_utf8_lossy(bytes);
     let (field, value) = line.split_once(':').unwrap_or((&line, ""));
     let value = value.strip_prefix(' ').unwrap_or(value);
-    match field {
-      "event" => self.event = Some(value.to_owned()),
-      "data" => {
-        // The final newline distinguishes an empty field from no data.
-        self.data.reserve(value.len() + 1);
-        self.data.push_str(value);
-        self.data.push('\n');
-      }
-      _ => {}
+    if field == "event" {
+      self.event = Some(value.to_owned());
+    } else if field == "data" {
+      // The final newline distinguishes an empty field from no data.
+      self.data.reserve(value.len() + 1);
+      self.data.push_str(value);
+      self.data.push('\n');
     }
     if dialect == Dialect::Anthropic {
       self.raw.push(line.into_owned());

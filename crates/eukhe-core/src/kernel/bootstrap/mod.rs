@@ -82,9 +82,10 @@ pub struct EnsureKernelPythonOptions {
 
 impl EnsureKernelPythonOptions {
   pub(crate) fn report(&self, message: &str) {
-    match &self.on_progress {
-      Some(handler) => handler(message),
-      None => eprintln!("{message}"),
+    if let Some(handler) = &self.on_progress {
+      handler(message);
+    } else {
+      eprintln!("{message}");
     }
   }
 }
@@ -159,9 +160,10 @@ impl KernelPython {
   /// `<python> (Python <version>)`, or `<python> (EUKHE_KERNEL_PYTHON)`.
   #[must_use]
   pub fn describe(&self) -> String {
-    match self.version {
-      Some(version) => format!("{} (Python {version})", self.python.display()),
-      None => format!("{} (EUKHE_KERNEL_PYTHON)", self.python.display()),
+    if let Some(version) = self.version {
+      format!("{} (Python {version})", self.python.display())
+    } else {
+      format!("{} (EUKHE_KERNEL_PYTHON)", self.python.display())
     }
   }
 }
@@ -237,9 +239,10 @@ fn pinned_kernel(
   python_path: Vec<PathBuf>,
   cwd: Option<&Path>,
 ) -> anyhow::Result<KernelPython> {
-  let project = match cwd {
-    Some(cwd) => cwd.to_path_buf(),
-    None => std::env::current_dir()?,
+  let project = if let Some(cwd) = cwd {
+    cwd.to_path_buf()
+  } else {
+    std::env::current_dir()?
   };
   let project_lock = project_lock_path(&project);
   let project_packages = toolchain::KernelDir::resolve()?.project_packages(&project_lock);
@@ -306,14 +309,15 @@ pub fn kernel_state(cwd: Option<&Path>) -> anyhow::Result<KernelFetchState> {
     return Ok(KernelFetchState::Ready(named_kernel(python, python_path)?));
   }
   let lock = runtime_lock_file()?;
-  match toolchain::ready(&lock)? {
-    Some(toolchain) => Ok(KernelFetchState::Ready(pinned_kernel(
+  if let Some(toolchain) = toolchain::ready(&lock)? {
+    Ok(KernelFetchState::Ready(pinned_kernel(
       toolchain,
       lock,
       python_path,
       cwd,
-    )?)),
-    None => Ok(KernelFetchState::NotFetched),
+    )?))
+  } else {
+    Ok(KernelFetchState::NotFetched)
   }
 }
 

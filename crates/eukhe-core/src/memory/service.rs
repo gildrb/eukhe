@@ -237,10 +237,7 @@ enum Outcome {
 
 impl From<anyhow::Result<Reply>> for Outcome {
   fn from(result: anyhow::Result<Reply>) -> Self {
-    match result {
-      Ok(reply) => Self::Ok(reply),
-      Err(error) => Self::Error(format!("{error:#}")),
-    }
+    result.map_or_else(|error| Self::Error(format!("{error:#}")), Self::Ok)
   }
 }
 

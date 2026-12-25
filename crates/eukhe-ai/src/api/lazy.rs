@@ -145,12 +145,13 @@ where
       },
     );
     let drive = async {
-      match &idle {
-        Some(idle) => idle
+      if let Some(idle) = &idle {
+        idle
           .within(work)
           .await
-          .unwrap_or_else(|| Some(idle.stall())),
-        None => work.await,
+          .unwrap_or_else(|| Some(idle.stall()))
+      } else {
+        work.await
       }
     };
     let failure = tokio::select! {
@@ -229,9 +230,11 @@ pub fn lazy_api(load: LoadApi, capabilities: LazyApiCapabilities) -> ProviderStr
       let (request_model, handle) = (model.clone(), handle.clone());
       lazy_stream(model, async move {
         let implementation = load().await?;
-        let fetch = implementation
-          .fetch_deferred
-          .ok_or_else(|| Arc::new(LazyApiError::FetchDeferredUnsupported) as Thrown)?;
+        let Some(fetch) = implementation.fetch_deferred else {
+          return Err(::core::convert::Into::into(
+            Arc::new(LazyApiError::FetchDeferredUnsupported) as Thrown,
+          ));
+        };
         Ok(fetch(&request_model, &handle, options))
       })
     }));
@@ -242,9 +245,11 @@ pub fn lazy_api(load: LoadApi, capabilities: LazyApiCapabilities) -> ProviderStr
       let (model, handle) = (model.clone(), handle.clone());
       Box::pin(async move {
         let implementation = load().await?;
-        let cancel = implementation
-          .cancel_deferred
-          .ok_or_else(|| Arc::new(LazyApiError::CancelDeferredUnsupported) as Thrown)?;
+        let Some(cancel) = implementation.cancel_deferred else {
+          return Err(::core::convert::Into::into(
+            Arc::new(LazyApiError::CancelDeferredUnsupported) as Thrown,
+          ));
+        };
         cancel(&model, &handle, options).await
       })
     }));

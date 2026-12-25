@@ -272,9 +272,11 @@ impl Worker {
 
 /// The field `key` of a budget command, or the refusal that names it.
 fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::Result<T> {
-  let value = payload
-    .get(key)
-    .ok_or_else(|| anyhow::anyhow!("{key} is required"))?;
+  let Some(value) = payload.get(key) else {
+    return Err(::core::convert::Into::into(anyhow::anyhow!(
+      "{key} is required"
+    )));
+  };
   serde::Deserialize::deserialize(value).map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 

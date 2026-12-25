@@ -44,9 +44,10 @@ impl Unit for u8 {
       }
       cp = cp << 6 | u32::from(c & 0x3f);
     }
-    match char::from_u32(cp) {
-      Some(c) => (c, need),
-      None => (char::REPLACEMENT_CHARACTER, need),
+    if let Some(c) = char::from_u32(cp) {
+      (c, need)
+    } else {
+      (char::REPLACEMENT_CHARACTER, need)
     }
   }
 

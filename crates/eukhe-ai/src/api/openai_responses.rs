@@ -2,6 +2,7 @@ use eukhe_bend::rules::model_facts;
 use serde_json::json;
 
 use super::constrained_sampling::create_grammar_tool_input_properties;
+use super::insert_if_some;
 use super::openai_prompt_cache::clamp_openai_prompt_cache_key;
 use super::openai_responses_shared::{
   apply_reasoning_context, convert_responses_messages, convert_responses_tools,
@@ -84,9 +85,10 @@ pub(crate) fn get_compat(model: &Model) -> ResolvedCompat {
   let flag = |read: fn(&crate::types::OpenAIResponsesCompat) -> Option<bool>, default: bool| {
     compat.and_then(read).unwrap_or(default)
   };
+  let session_affinity_fallback = quirks.session_affinity_format();
   let session_affinity_format = compat
     .and_then(|compat| compat.session_affinity_format)
-    .or_else(|| quirks.session_affinity_format())
+    .or(session_affinity_fallback)
     .unwrap_or(crate::types::SessionAffinityFormat::OpenAI);
   ResolvedCompat {
     supports_mid_convo_system_messages: flag(
@@ -178,13 +180,12 @@ fn effective_service_tier(
   options: &ProviderStreamOptions,
   api: &OpenAIResponsesOptions,
 ) -> Option<JsonValue> {
-  api.service_tier.clone().or_else(|| {
-    options
-      .stream
-      .service_tier
-      .filter(|_| model_facts::flag(Quirks::of(model).service_tier_field(), true))
-      .map(|tier| json!(tier.as_str()))
-  })
+  let tier_fallback = options
+    .stream
+    .service_tier
+    .filter(|_| model_facts::flag(Quirks::of(model).service_tier_field(), true))
+    .map(|tier| json!(tier.as_str()));
+  api.service_tier.clone().or(tier_fallback)
 }
 
 #[derive(Clone, Copy)]
@@ -287,9 +288,11 @@ pub(super) fn build_params(
   params.insert("input".to_owned(), JsonValue::Array(messages));
   params.insert("stream".to_owned(), json!(true));
   if cache_retention != CacheRetention::None {
-    if let Some(key) = clamp_openai_prompt_cache_key(stream_options.session_id.as_deref()) {
-      params.insert("prompt_cache_key".to_owned(), json!(key));
-    }
+    insert_if_some(
+      &mut params,
+      "prompt_cache_key",
+      clamp_openai_prompt_cache_key(stream_options.session_id.as_deref()).map(|key| json!(key)),
+    );
   }
   if !omit_unsupported_fields {
     if let Some((field, value)) = prompt_cache_field(compat, cache_retention) {
@@ -302,29 +305,34 @@ pub(super) fn build_params(
   }
 
   if !omit_unsupported_fields {
-    if let Some(max_tokens) = stream_options
-      .max_tokens
-      .filter(|tokens| *tokens != 0 && (!openai || compat.supports_max_output_tokens))
-    {
-      let max_tokens = openai_output_cap(model, max_tokens, clamps_output_to_model_max(model));
-      params.insert(
-        "max_output_tokens".to_owned(),
-        json!(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS)),
-      );
-    }
-    if let Some(temperature) = stream_options.temperature {
-      params.insert("temperature".to_owned(), json!(temperature));
-    }
+    insert_if_some(
+      &mut params,
+      "max_output_tokens",
+      stream_options
+        .max_tokens
+        .filter(|tokens| *tokens != 0 && (!openai || compat.supports_max_output_tokens))
+        .map(|max_tokens| {
+          let max_tokens = openai_output_cap(model, max_tokens, clamps_output_to_model_max(model));
+          json!(max_tokens.max(OPENAI_RESPONSES_MIN_OUTPUT_TOKENS))
+        }),
+    );
+    insert_if_some(
+      &mut params,
+      "temperature",
+      stream_options
+        .temperature
+        .map(|temperature| json!(temperature)),
+    );
   }
   if openai {
-    if let Some(service_tier) = effective_service_tier(model, options, api) {
-      params.insert("service_tier".to_owned(), service_tier);
-    }
+    insert_if_some(
+      &mut params,
+      "service_tier",
+      effective_service_tier(model, options, api),
+    );
   }
   tools.insert_into(&mut params)?;
-  if let Some(tool_choice) = &api.tool_choice {
-    params.insert("tool_choice".to_owned(), tool_choice.clone());
-  }
+  insert_if_some(&mut params, "tool_choice", api.tool_choice.clone());
 
   let reasoning_effort = reasoning_effort_of(api);
   if model.reasoning {
@@ -358,16 +366,15 @@ pub(super) fn build_params(
 
 /// `options.reasoningEffort ?? (options.reasoningSummary ? "medium" : undefined)`.
 fn reasoning_effort_of(api: &OpenAIResponsesOptions) -> Option<(ThinkingLevel, bool)> {
+  let fallback = api
+    .reasoning_summary
+    .as_deref()
+    .filter(|summary| !summary.is_empty())
+    .map(|_| (ThinkingLevel::Medium, false));
   api
     .reasoning_effort
     .map(|effort| (effort, true))
-    .or_else(|| {
-      api
-        .reasoning_summary
-        .as_deref()
-        .filter(|summary| !summary.is_empty())
-        .map(|_| (ThinkingLevel::Medium, false))
-    })
+    .or(fallback)
 }
 
 /// The `reasoning` (and `include`) of a request with a reasoning effort.
@@ -383,8 +390,9 @@ fn insert_reasoning(
   let effort = if explicit {
     thinking_level_map(model)
       .and_then(|map| map.get(&ModelThinkingLevel::from(effort)))
-      .and_then(Clone::clone)
-      .unwrap_or_else(|| effort.as_str().to_owned())
+      .and_then(Option::as_deref)
+      .unwrap_or(effort.as_str())
+      .to_owned()
   } else {
     effort.as_str().to_owned()
   };
@@ -674,9 +682,11 @@ pub(super) fn simple_options(
 
 pub(super) fn simple_extra(model: &Model, options: &SimpleStreamOptions) -> JsonObject {
   let mut extra = JsonObject::new();
-  if let Some(tool_choice) = &options.tool_choice {
-    extra.insert("toolChoice".to_owned(), responses_tool_choice(tool_choice));
-  }
+  insert_if_some(
+    &mut extra,
+    "toolChoice",
+    options.tool_choice.as_ref().map(responses_tool_choice),
+  );
   if let Some(reasoning) = options.reasoning {
     let clamped = clamp_thinking_level(model, ModelThinkingLevel::from(reasoning));
     if clamped != ModelThinkingLevel::Off {

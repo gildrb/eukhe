@@ -183,11 +183,12 @@ impl SessionUi {
   }
 
   pub(crate) fn apply_bash_activity(&mut self, update: BashActivityUpdate, view: &mut AgentView) {
-    let session = match &update {
-      BashActivityUpdate::List { session, .. }
+    let session = {
+      let (BashActivityUpdate::List { session, .. }
       | BashActivityUpdate::Tail { session, .. }
       | BashActivityUpdate::Refresh { session }
-      | BashActivityUpdate::Error { session, .. } => session,
+      | BashActivityUpdate::Error { session, .. }) = &update;
+      session
     };
     if session != &self.active_session_id {
       return;
@@ -233,9 +234,10 @@ impl SessionUi {
         generation,
         ..
       } => {
-        let detail_matches = match (&view.bash_view, &activity_id) {
-          (Some(bash_view), Some(id)) => bash_view.detail_id().as_deref() == Some(id),
-          _ => true,
+        let detail_matches = if let (Some(bash_view), Some(id)) = (&view.bash_view, &activity_id) {
+          bash_view.detail_id().as_deref() == Some(id)
+        } else {
+          true
         };
         if view.bash_view.is_some() && detail_matches {
           if let Some(bash_view) = view.bash_view.as_mut() {
@@ -500,17 +502,20 @@ impl SessionUi {
         .chat
         .iter()
         .position(|entry| matches!(entry, ChatEntry::BashExecution(card) if card.id == card_id));
-      let card = match mounted {
-        Some(index) => match view.chat.get_mut(index) {
-          Some(ChatEntry::BashExecution(card)) => Some(&mut **card),
-          _ => None,
-        },
-        None => view.pending_bash.iter_mut().find(|card| card.id == card_id),
+      let card = if let Some(index) = mounted {
+        if let Some(ChatEntry::BashExecution(card)) = view.chat.get_mut(index) {
+          Some(&mut **card)
+        } else {
+          None
+        }
+      } else {
+        view.pending_bash.iter_mut().find(|card| card.id == card_id)
       };
       if let Some(card) = card {
-        match &error_message {
-          Some(message) => card.set_failed(message),
-          None => card.set_complete(exit_code, cancelled, omitted, artifact),
+        if let Some(message) = &error_message {
+          card.set_failed(message);
+        } else {
+          card.set_complete(exit_code, cancelled, omitted, artifact);
         }
       }
       if let Some(index) = mounted {
@@ -554,20 +559,5 @@ impl SessionUi {
 }
 
 #[cfg(test)]
-mod bash_bang_tests {
-  use super::already_running_warning;
-  use crate::keybindings::KeybindingsManager;
-
-  #[test]
-  fn the_running_guard_names_the_clear_key() {
-    let warning = already_running_warning(&KeybindingsManager::new());
-    assert!(
-      warning.starts_with(&format!(
-        "{} A bash command is already running. Press ",
-        crate::glyphs::WARN
-      )) && warning.ends_with(" to cancel it first."),
-      "the guard sentence matches TS: {warning}"
-    );
-    assert!(warning.contains("Ctrl+C"));
-  }
-}
+#[path = "bash_bash_bang_tests_tests.rs"]
+mod bash_bang_tests;

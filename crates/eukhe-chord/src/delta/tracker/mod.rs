@@ -196,14 +196,14 @@ impl Tracker {
     state.status = Status::Prepared;
     let cell = register(&mut tracker, state);
     let mut state = cell.lock();
-    match materialize_prepared(&cell, &mut state, Some(&current)) {
-      Ok(prepared) => Ok(prepared),
-      Err(error) => {
+    (materialize_prepared(&cell, &mut state, Some(&current))).map_or_else(
+      |error| {
         state.status = Status::Aborted;
         state.release();
         Err(error)
-      }
-    }
+      },
+      Ok,
+    )
   }
 
   /// Adopt a preparation: an infallible pointer swap after the checks.
@@ -343,9 +343,11 @@ fn materialize_prepared(
   let value = if ops.is_empty() {
     base.clone()
   } else if state.simple_object_materialization {
-    match state.root {
-      Some(root) => state.clone_node(root),
-      None => return Err(TrackerError::SettledOverlay),
+    {
+      let Some(root) = state.root else {
+        return Err(TrackerError::SettledOverlay);
+      };
+      state.clone_node(root)
     }
   } else if ops
     .iter()
@@ -410,9 +412,10 @@ impl Change {
       return Err(TrackerError::SettledOverlay);
     };
     let state = cell.lock();
-    match state.root {
-      Some(root) => Ok(Draft::new(Arc::clone(cell), root, state.is_array(root))),
-      None => Err(TrackerError::SettledOverlay),
+    if let Some(root) = state.root {
+      Ok(Draft::new(Arc::clone(cell), root, state.is_array(root)))
+    } else {
+      Err(TrackerError::SettledOverlay)
     }
   }
 

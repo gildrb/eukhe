@@ -417,10 +417,8 @@ impl VocabCore {
     assert_eq!(cur.u8(), 2, "unsupported ctok vocabulary version");
     let fold_quotes = cur.u8() & 1 != 0;
     let message_overhead = u32::from(cur.u8());
-    let allcaps_min = match cur.u8() {
-      0 => None,
-      n => Some(usize::from(n)),
-    };
+    let allcaps_byte = cur.u8();
+    let allcaps_min = (allcaps_byte != 0).then_some(usize::from(allcaps_byte));
     let byte_token_count = usize::from(cur.u16());
     let piece_count = cur.u32();
 

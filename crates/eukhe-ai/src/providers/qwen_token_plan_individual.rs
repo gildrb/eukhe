@@ -1,5 +1,5 @@
+use super::chat_baseline;
 use super::qwen_token_plan_individual_models::QWEN_TOKEN_PLAN_INDIVIDUAL_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_completions_api;
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
@@ -20,9 +20,10 @@ pub fn qwen_token_plan_individual_provider() -> Provider {
       )),
       oauth: None,
     },
-    models: builtin_baseline("qwen-token-plan-individual", || {
-      chat_models(&QWEN_TOKEN_PLAN_INDIVIDUAL_MODELS)
-    }),
+    models: chat_baseline(
+      "qwen-token-plan-individual",
+      &QWEN_TOKEN_PLAN_INDIVIDUAL_MODELS,
+    ),
     api: Some(ProviderApi::Single(openai_completions_api())),
     ..CreateProviderOptions::default()
   })

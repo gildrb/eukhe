@@ -427,12 +427,14 @@ impl RemoteServiceProvider {
     let service = service.as_ref();
     let mut state = self.lock_active()?;
     let registration = state.allowed_remote(service)?;
-    let singleton = registration.singleton.as_ref().ok_or_else(|| {
-      RemoteServiceError::new(
-        RemoteServiceErrorCode::ServiceNotFound,
-        format!("Remote service {} has no local provider", service.id()),
-      )
-    })?;
+    let Some(singleton) = registration.singleton.as_ref() else {
+      return Err(::core::convert::Into::into({
+        RemoteServiceError::new(
+          RemoteServiceErrorCode::ServiceNotFound,
+          format!("Remote service {} has no local provider", service.id()),
+        )
+      }));
+    };
     Ok(Arc::clone(&singleton.implementation))
   }
 
@@ -564,10 +566,10 @@ impl RemoteServiceProvider {
         Some(InstanceMember::Method) => Ok(Arc::clone(&instance.implementation)),
       }
     })();
-    match target {
-      Ok(implementation) => implementation.invoke(&call.member, call.args, context),
-      Err(error) => futures::future::ready(Err(error)).boxed(),
-    }
+    target.map_or_else(
+      |error| futures::future::ready(Err(error)).boxed(),
+      |implementation| implementation.invoke(&call.member, call.args, context),
+    )
   }
 
   /// Open one subscription. Updates buffer until
@@ -1179,9 +1181,10 @@ impl RemoteServiceEndpoint {
     publish: &ServiceUpdatePublisher,
     context: &Context,
   ) -> MethodFuture {
-    match self.control(&call, publish) {
-      Some(result) => futures::future::ready(result).boxed(),
-      None => self.provider.invoke(call, context),
+    if let Some(result) = self.control(&call, publish) {
+      futures::future::ready(result).boxed()
+    } else {
+      self.provider.invoke(call, context)
     }
   }
 
@@ -1204,12 +1207,13 @@ impl RemoteServiceEndpoint {
       } => Some(self.subscribe(subscription_id, &service_id, mode, publish)),
       ServiceControlCall::Unsubscribe { subscription_id } => {
         let subscription = lock(&self.state).subscriptions.remove(&subscription_id);
-        Some(match subscription {
-          None => Err(ChordError::error("Service subscription was not found")),
-          Some(subscription) => {
+        Some(if let Some(subscription) = subscription {
+          {
             subscription.close();
             Ok(None)
           }
+        } else {
+          Err(ChordError::error("Service subscription was not found"))
         })
       }
     }

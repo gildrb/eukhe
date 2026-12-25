@@ -21,8 +21,7 @@ use eukhe_types::pi_ai::{
 };
 use eukhe_types::platform::kill_point::kill_point;
 use serde::de::Error as _;
-use serde::ser::SerializeMap;
-use serde::{Deserialize, Deserializer, Serialize, Serializer};
+use serde::{Deserialize, Deserializer, Serialize};
 
 pub use self::arguments::{
   repair_arguments, ArgAlias, ArgDialect, ArgumentError, RefusedArg, Repair, Repaired,
@@ -115,32 +114,21 @@ pub enum ToolTaskCheckpoint {
 /// version 1 task that was already holding its outcome as `completing` when
 /// the Harness upgraded finishes with a version 1 result, `{ entryId,
 /// control? }` without `kind`, which reads as a model-issued call's.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(
+  tag = "kind",
+  rename_all = "camelCase",
+  rename_all_fields = "camelCase"
+)]
 pub enum ToolTaskResult {
   /// `{ kind: "model", entryId, control? }`.
   Model {
     entry_id: EntryId,
+    #[serde(skip_serializing_if = "Option::is_none")]
     control: Option<ToolControl>,
   },
   /// `{ kind: "nested" }`.
   Nested,
-}
-
-impl Serialize for ToolTaskResult {
-  fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
-    let mut map = serializer.serialize_map(None)?;
-    match self {
-      Self::Model { entry_id, control } => {
-        map.serialize_entry("kind", "model")?;
-        map.serialize_entry("entryId", entry_id)?;
-        if let Some(control) = control {
-          map.serialize_entry("control", control)?;
-        }
-      }
-      Self::Nested => map.serialize_entry("kind", "nested")?,
-    }
-    map.end()
-  }
 }
 
 /// The wire shape of every [`ToolTaskResult`] version.
@@ -158,17 +146,20 @@ struct ToolTaskResultWire {
 impl<'de> Deserialize<'de> for ToolTaskResult {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     let wire = ToolTaskResultWire::deserialize(deserializer)?;
-    match wire.kind.as_deref() {
-      Some("nested") => Ok(Self::Nested),
-      // Version 1 results have no kind; they are model-issued calls'.
-      None | Some("model") => Ok(Self::Model {
-        entry_id: wire
-          .entry_id
-          .ok_or_else(|| D::Error::missing_field("entryId"))?,
-        control: wire.control,
-      }),
-      Some(other) => Err(D::Error::unknown_variant(other, &["model", "nested"])),
+    let kind = wire.kind.as_deref();
+    if kind == Some("nested") {
+      return Ok(Self::Nested);
     }
+    if let Some(other) = kind.filter(|kind| *kind != "model") {
+      return Err(D::Error::unknown_variant(other, &["model", "nested"]));
+    }
+    // Version 1 results have no kind; they are model-issued calls'.
+    Ok(Self::Model {
+      entry_id: wire
+        .entry_id
+        .ok_or_else(|| D::Error::missing_field("entryId"))?,
+      control: wire.control,
+    })
   }
 }
 
@@ -262,14 +253,15 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
     replay: tool.replay_of(),
     probe: None,
   };
-  let changed = match &input {
-    ToolTaskInput::Nested { call, .. } => (!json_equal(
+  let changed = if let ToolTaskInput::Nested { call, .. } = &input {
+    (!json_equal(
       &PiJsonValue::Object(call.arguments.clone()),
       &PiJsonValue::Object(args.clone()),
     ))
     .then(|| to_json(&args))
-    .transpose()?,
-    ToolTaskInput::Model { .. } => None,
+    .transpose()?
+  } else {
+    None
   };
   let journal = begin_call(&runtime, Attempt::First, changed, |_| Some(intent), &cx).await?;
   kill_point(effect_of(&tool).name(), "intended");
@@ -295,14 +287,13 @@ async fn begin_call(
       move |tx, current| async move {
         let live = tx.doc(&LIVE_DOC, conversation_id).await?;
         if let Some(slot) = tool_slot(&live, task_id)? {
-          match begin {
-            Begin::Start => {
-              slot.set("status", "running")?;
-              if let Some(arguments) = changed {
-                slot.set("arguments", arguments)?;
-              }
+          if let Begin::Start = begin {
+            slot.set("status", "running")?;
+            if let Some(arguments) = changed {
+              slot.set("arguments", arguments)?;
             }
-            Begin::Clear => clear_progress(&slot)?,
+          } else {
+            clear_progress(&slot)?;
           }
         }
         Ok(checkpoint(current.checkpoint).map(|checkpoint| NextTaskState::Running { checkpoint }))
@@ -341,14 +332,18 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
   let recovery = match (call, tool, probe) {
     (Some(call), Some((tool, now)), Some(probe)) => {
       let policy = repeat_policy(stored, now);
-      match probed(&probe, record, Mode::Resume, policy).await {
-        Verdict::Launch => Recover::Rerun { call, tool },
-        Verdict::Adopt => return adopted(&runtime, &input, &call, &cx).await,
-        Verdict::Interrupt => Recover::Interrupted {
+      let verdict = probed(&probe, record, Mode::Resume, policy).await;
+      if verdict == Verdict::Launch {
+        Recover::Rerun { call, tool }
+      } else if verdict == Verdict::Adopt {
+        return adopted(&runtime, &input, &call, &cx).await;
+      } else if verdict == Verdict::Interrupt {
+        Recover::Interrupted {
           call,
           tool: Some(tool),
-        },
-        Verdict::Abandon | Verdict::Skip | Verdict::Settled => return Err(inconsistent_verdict()),
+        }
+      } else {
+        return Err(inconsistent_verdict());
       }
     }
     (call, tool, _unprobed) => effect::recover(call, stored, tool),
@@ -390,9 +385,10 @@ async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()
   let (call, tool) = resolve_call(&runtime, &task.input, &cx).await?;
   let retain = retain_of(tool.as_deref());
   // Abandoned after a restart (`TaskOptions.abandon_on_restart`): say whether the call may have run.
-  let cause = match task.abort_reason {
-    Some(TaskAbortReason::Restart) => AbortCause::Restart,
-    None => AbortCause::Requested,
+  let cause = if let Some(TaskAbortReason::Restart) = task.abort_reason {
+    AbortCause::Restart
+  } else {
+    AbortCause::Requested
   };
   let (intent, record) = match task.checkpoint {
     ToolTaskCheckpoint::Call => (Intent::Unrecorded, None),
@@ -405,28 +401,28 @@ async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()
     }
     Stop::Interrupted(call) => {
       // A stopped run launches nothing, whatever the policy.
-      let verdict = match tool.as_ref().and_then(|tool| tool.probe.as_ref()) {
-        Some(probe) => probed(probe, record, Mode::Stop, Policy::Never).await,
-        None => Verdict::Interrupt,
+      let verdict = if let Some(probe) = tool.as_ref().and_then(|tool| tool.probe.as_ref()) {
+        probed(probe, record, Mode::Stop, Policy::Never).await
+      } else {
+        Verdict::Interrupt
       };
-      match verdict {
-        Verdict::Adopt => return adopted(&runtime, &task.input, &call, &cx).await,
-        Verdict::Abandon => {
-          let message = format!(
-            "Tool {} did not run: a restart ended its caller before its change landed",
-            call.name
-          );
-          (call, "abandoned", message, None)
-        }
-        Verdict::Interrupt => {
-          let message = format!(
-                        "Tool {} was interrupted by a restart and may have partially run. {INTERRUPTED_NEXT_STEP}",
-                        call.name
-                    );
-          let noted = unknown(&runtime, &call, tool.as_deref(), UnknownCause::RunStopped)?;
-          (call, "interrupted", message, Some(noted))
-        }
-        Verdict::Launch | Verdict::Skip | Verdict::Settled => return Err(inconsistent_verdict()),
+      if verdict == Verdict::Adopt {
+        return adopted(&runtime, &task.input, &call, &cx).await;
+      } else if verdict == Verdict::Abandon {
+        let message = format!(
+          "Tool {} did not run: a restart ended its caller before its change landed",
+          call.name
+        );
+        (call, "abandoned", message, None)
+      } else if verdict == Verdict::Interrupt {
+        let message = format!(
+          "Tool {} was interrupted by a restart and may have partially run. {INTERRUPTED_NEXT_STEP}",
+          call.name
+        );
+        let noted = unknown(&runtime, &call, tool.as_deref(), UnknownCause::RunStopped)?;
+        (call, "interrupted", message, Some(noted))
+      } else {
+        return Err(inconsistent_verdict());
       }
     }
     Stop::Abandoned(call) => {
@@ -463,9 +459,10 @@ async fn probed(
   mode: Mode,
   policy: Policy,
 ) -> Verdict {
-  let seen = match record {
-    Some(record) => (probe.look)(record).await,
-    None => Seen::Dark,
+  let seen = if let Some(record) = record {
+    (probe.look)(record).await
+  } else {
+    Seen::Dark
   };
   let (_, verdict) = once::restart([Record::Intended, Record::Started], mode, policy, seen);
   verdict
@@ -475,11 +472,10 @@ async fn probed(
 /// now says `now`: a repeat is safe only when both say so (the effect
 /// gate's rule, `once_tool_gate_agrees`).
 fn repeat_policy(stored: Replay, now: Replay) -> Policy {
-  match (stored, now) {
-    (Replay::Safe, Replay::Safe) => Policy::Safe,
-    (Replay::Safe | Replay::Unsafe, Replay::Unsafe) | (Replay::Unsafe, Replay::Safe) => {
-      Policy::Never
-    }
+  if matches!((stored, now), (Replay::Safe, Replay::Safe)) {
+    Policy::Safe
+  } else {
+    Policy::Never
   }
 }
 
@@ -536,10 +532,7 @@ async fn interrupt(
   let ending = ToolEnding::Failed {
     message: message.clone(),
   };
-  let cause = match tool {
-    Some(_) => UnknownCause::NotRepeatSafe,
-    None => UnknownCause::ToolGone,
-  };
+  let cause = tool.map_or(UnknownCause::ToolGone, |_| UnknownCause::NotRepeatSafe);
   let noted = unknown(runtime, call, tool, cause)?;
   settle(
     runtime,
@@ -566,14 +559,15 @@ fn unknown(
 ) -> SessionResult<UnknownEffect> {
   let kind = tool.map_or(EffectKind::Tool, effect_of);
   let mut values = call.arguments.values();
-  let shown = match (values.next(), values.next()) {
-    (Some(PiJsonValue::String(text)), None) => text.clone(),
-    _ => PiJsonValue::Object(call.arguments.clone()).to_string(),
+  let shown = if let (Some(PiJsonValue::String(text)), None) = (values.next(), values.next()) {
+    text.clone()
+  } else {
+    PiJsonValue::Object(call.arguments.clone()).to_string()
   };
-  let what = match shown.char_indices().nth(NOTED_ARGUMENT_CHARS) {
-    Some((cut, _)) => format!("{}: {}…", call.name, &shown[..cut]),
-    None => format!("{}: {shown}", call.name),
-  };
+  let what = shown.char_indices().nth(NOTED_ARGUMENT_CHARS).map_or_else(
+    || format!("{}: {shown}", call.name),
+    |(cut, _)| format!("{}: {}…", call.name, &shown[..cut]),
+  );
   Ok(UnknownEffect {
     id: format!("{}:{}", kind.name(), call.id),
     kind,
@@ -596,9 +590,10 @@ fn effect_of(tool: &ToolRegistration) -> EffectKind {
 
 /// The gate's policy of a tool's replay.
 fn policy(replay: ToolReplay) -> Replay {
-  match replay {
-    ToolReplay::Safe => Replay::Safe,
-    ToolReplay::Unsafe => Replay::Unsafe,
+  if replay == ToolReplay::Safe {
+    Replay::Safe
+  } else {
+    Replay::Unsafe
   }
 }
 
@@ -666,17 +661,12 @@ async fn resolve_call(
         let Message::Assistant(message) = entry.into_entry().model?.into_iter().next()? else {
           return None;
         };
-        message
-          .content
-          .into_iter()
-          .find_map(|content| match content {
-            AssistantContentBlock::ToolCall(call) if call.id == *call_id => {
-              Some(ToolHookCall { call, parent: None })
-            }
-            AssistantContentBlock::ToolCall(_)
-            | AssistantContentBlock::Text(_)
-            | AssistantContentBlock::Thinking(_) => None,
-          })
+        message.content.into_iter().find_map(|content| {
+          let AssistantContentBlock::ToolCall(call) = content else {
+            return None;
+          };
+          (call.id == *call_id).then_some(ToolHookCall { call, parent: None })
+        })
       })
     }
   };
@@ -881,9 +871,10 @@ where
   let task_id = runtime.task_id().erase();
   // Abort every nested call this call owns, lowest id first.
   // A crash in between leaves the call in `execute`: a safe rerun reattaches to the calls, an interruption ends here.
-  let index = match runtime.snapshot(&NESTED_CALLS_DOC, task_id, cx).await? {
-    Some(index) => from_json::<NestedCalls>(&JsonValue::Object(index))?,
-    None => NestedCalls::default(),
+  let index = if let Some(index) = runtime.snapshot(&NESTED_CALLS_DOC, task_id, cx).await? {
+    from_json::<NestedCalls>(&JsonValue::Object(index))?
+  } else {
+    NestedCalls::default()
   };
   let mut nested_ids: Vec<TaskId> = index.calls.into_values().collect();
   nested_ids.sort_unstable();
@@ -899,10 +890,15 @@ where
       move |tx, _current| async move {
         let live = tx.doc(&LIVE_DOC, conversation_id).await?;
         let slot = tool_slot(&live, task_id)?;
-        let progress = match (published, &slot) {
-          (Some(published), _) => Some(published),
-          (None, Some(slot)) => Some(from_json::<SlotProgress>(&slot.value()?)?),
-          (None, None) => None,
+        let progress = if let Some(published) = published {
+          Some(published)
+        } else {
+          slot
+            .as_ref()
+            .map(|slot| -> SessionResult<SlotProgress> {
+              Ok(from_json::<SlotProgress>(&slot.value()?)?)
+            })
+            .transpose()?
         };
         let result = build(progress.as_ref());
         if let Some(effect) = &noted {

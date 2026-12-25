@@ -136,11 +136,16 @@ impl AxHandle {
     let mut out: *const CFType = ptr::null();
     // SAFETY: `out` is writable; a successful copy stores a +1 value.
     let error = unsafe { self.0.copy_attribute_value(&name, NonNull::from(&mut out)) };
-    match AxCode::check(error) {
-      Ok(()) => Ok(retained(out).as_deref().and_then(decode)),
-      Err(AxCode::NoValue) => Ok(None),
-      Err(code) => Err(code),
-    }
+    AxCode::check(error).map_or_else(
+      |code| {
+        if code == AxCode::NoValue {
+          Ok(None)
+        } else {
+          Err(code)
+        }
+      },
+      |()| Ok(retained(out).as_deref().and_then(decode)),
+    )
   }
 
   /// `names`' values in one round trip; one entry per name, in order. A
@@ -166,9 +171,12 @@ impl AxHandle {
     // SAFETY: every entry of the reply is a CF object.
     let values = unsafe { CFRetained::cast_unchecked::<CFArray<CFType>>(array) };
     (0..count)
-      .map(|index| match values.get(index) {
-        Some(value) => batch_entry(&value),
-        None => Err(AxCode::Failure),
+      .map(|index| {
+        if let Some(value) = values.get(index) {
+          batch_entry(&value)
+        } else {
+          Err(AxCode::Failure)
+        }
       })
       .collect()
   }
@@ -217,9 +225,11 @@ impl AxHandle {
       length: isize::try_from(length).map_err(|_| AxCode::IllegalArgument)?,
     };
     // SAFETY: `range` is a live CFRange for the CFRange AXValue type.
-    let value =
-      unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&range).cast::<c_void>()) }
-        .ok_or(AxCode::Failure)?;
+    let Some(value) =
+      (unsafe { AXValue::new(AXValueType::CFRange, NonNull::from(&range).cast::<c_void>()) })
+    else {
+      return Err(::core::convert::Into::into(AxCode::Failure));
+    };
     self.write(attribute, &value)
   }
 

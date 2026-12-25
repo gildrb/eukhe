@@ -87,10 +87,11 @@ pub(crate) fn resolve_condition(
 /// unterminated quote, both polarities.
 pub(crate) fn parse_loop_command(args: &str) -> Result<LoopCommand, String> {
   let trimmed = args.trim();
-  match trimmed {
-    "--stop" => return Ok(LoopCommand::Stop),
-    "--status" => return Ok(LoopCommand::Status),
-    _ => {}
+  if trimmed == "--stop" {
+    return Ok(LoopCommand::Stop);
+  }
+  if trimmed == "--status" {
+    return Ok(LoopCommand::Status);
   }
   let (limit, rest) = take_limit(trimmed)?;
   let (condition, rest) = take_condition(rest)?;
@@ -101,13 +102,17 @@ pub(crate) fn parse_loop_command(args: &str) -> Result<LoopCommand, String> {
   })
 }
 
+const TIME_UNITS: &[(&[&str], u64)] = &[
+  (&["s", "sec", "secs", "second", "seconds"], 1_000),
+  (&["m", "min", "mins", "minute", "minutes"], 60_000),
+  (&["h", "hr", "hrs", "hour", "hours"], 3_600_000),
+];
+
 fn unit_ms(unit: &str) -> Option<u64> {
-  match unit {
-    "s" | "sec" | "secs" | "second" | "seconds" => Some(1_000),
-    "m" | "min" | "mins" | "minute" | "minutes" => Some(60_000),
-    "h" | "hr" | "hrs" | "hour" | "hours" => Some(3_600_000),
-    _ => None,
-  }
+  TIME_UNITS
+    .iter()
+    .find(|(names, _)| names.contains(&unit))
+    .map(|(_, milliseconds)| *milliseconds)
 }
 
 /// A positive amount. The wire bounds the resulting count or total milliseconds.
@@ -146,8 +151,9 @@ fn compound_duration(token: &str) -> Result<LoopLimit, String> {
       return Err(LOOP_USAGE.to_owned());
     }
     total = total.and_then(|sum| {
-      let unit = unit_ms(&after[..letters])
-        .ok_or("Loop duration unit must be seconds, minutes, or hours.")?;
+      let Some(unit) = unit_ms(&after[..letters]) else {
+        return Err("Loop duration unit must be seconds, minutes, or hours.");
+      };
       add_duration(sum, &rest[..digits], unit)
     });
     rest = &after[letters..];
@@ -380,18 +386,17 @@ pub(crate) fn describe_condition(condition: &LoopCondition) -> String {
 
 /// The line of a loop that just started.
 pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
-  let limit = match doc.limit {
-        None => String::new(),
-        Some(LoopLimit::Iterations { iterations }) => format!(
-            " Limited to {iterations} {word} after the first turn ({total} turns at most). {iterations} of {iterations} {word} remaining.",
-            word = repeats_word(iterations),
-            total = iterations.saturating_add(1)
-        ),
-        Some(LoopLimit::Duration { duration_ms }) => {
-            let spelled = budget(duration_ms);
-            format!(" Limited to {spelled}. {spelled} limit.")
-        }
-    };
+  let limit = doc.limit.map_or_else(String::new, |limit| match limit {
+    LoopLimit::Iterations { iterations } => format!(
+      " Limited to {iterations} {word} after the first turn ({total} turns at most). {iterations} of {iterations} {word} remaining.",
+      word = repeats_word(iterations),
+      total = iterations.saturating_add(1)
+    ),
+    LoopLimit::Duration { duration_ms } => {
+      let spelled = budget(duration_ms);
+      format!(" Limited to {spelled}. {spelled} limit.")
+    }
+  });
   let keys = "Esc suspends the ongoing loop; /loop again to disable.";
   if let Some(condition) = doc.state.condition.as_ref().filter(|c| c.stated) {
     return format!(
@@ -424,67 +429,90 @@ fn in_parens(output: Option<&str>) -> String {
   previewed_line(output).map_or_default(|line| format!(" ({line})"))
 }
 
+/// The satisfied line for each `(stated, until)` pair, with `{detail}`
+/// replaced by the judge reason or the condition command.
+const SATISFIED: [[&str; 2]; 2] = [
+  [
+    "Loop condition {detail} no longer holds. Loop mode disabled.",
+    "Loop condition {detail} is now satisfied. Loop mode disabled.",
+  ],
+  [
+    "Loop done: a model judge found the condition no longer met{detail}.",
+    "Loop done: a model judge found the condition met{detail}.",
+  ],
+];
+
 /// The line of a loop that ended: why it ended (stopped, satisfied, broken
 /// check, out of turns or time, failed turns, budget).
 pub(crate) fn end_message(doc: &LoopDoc, end: LoopEnd) -> String {
-  let condition = doc.state.condition.as_ref();
-  let stated = condition.is_some_and(|c| c.stated);
-  let command = condition.map_or_default(|condition| quote_command(&condition.command));
-  match end {
-    LoopEnd::Stopped => "Loop mode disabled.".to_owned(),
-    LoopEnd::OutOfTurns => "Loop limit reached. Loop mode disabled.".to_owned(),
-    LoopEnd::OutOfTime => "Loop time limit reached. Loop mode disabled.".to_owned(),
-    LoopEnd::TurnsFailed => "Loop stopped: 3 turns failed in a row.".to_owned(),
-    LoopEnd::OutOfBudget => "Loop stopped: the budget funds no further turn.".to_owned(),
-    LoopEnd::Satisfied => {
-      let until = condition.is_none_or(|c| c.until);
-      let reason = in_parens(doc.check_output.as_deref());
-      match (stated, until) {
-        (true, true) => {
-          format!("Loop done: a model judge found the condition met{reason}.")
-        }
-        (true, false) => {
-          format!("Loop done: a model judge found the condition no longer met{reason}.")
-        }
-        (false, true) => {
-          format!("Loop condition {command} is now satisfied. Loop mode disabled.")
-        }
-        (false, false) => {
-          format!("Loop condition {command} no longer holds. Loop mode disabled.")
-        }
-      }
-    }
-    LoopEnd::CheckBroke if stated => format!(
-      "Loop stopped: the judge could not decide{}.",
-      in_parens(doc.check_output.as_deref())
+  const END_TEXTS: &[(LoopEnd, &str)] = &[
+    (LoopEnd::Stopped, "Loop mode disabled."),
+    (
+      LoopEnd::OutOfTurns,
+      "Loop limit reached. Loop mode disabled.",
     ),
-    LoopEnd::CheckBroke => {
-      let detail =
-        previewed_line(doc.check_output.as_deref()).map_or_default(|line| format!(": {line}"));
-      let head = format!("Loop stopped: the condition command {command}");
-      match doc.state.last_check.map(|check| check.evidence) {
-        Some(LoopEvidence::TimedOut) => {
-          format!("{head} timed out after {}s.", CONDITION_TIMEOUT_MS / 1_000)
-        }
-        Some(LoopEvidence::SpawnFailed) => format!("{head} could not start{detail}."),
-        Some(LoopEvidence::Exited { code: 127 }) => {
-          format!("{head} could not run (exit 127: command not found).")
-        }
-        Some(LoopEvidence::Exited { code: 126 }) => {
-          format!("{head} could not run (exit 126: not executable).")
-        }
-        Some(LoopEvidence::Exited { code }) => {
-          format!("{head} failed (exit {code}){detail}.")
-        }
-        Some(
-          LoopEvidence::NoStatus
-          | LoopEvidence::Cancelled
-          | LoopEvidence::Ruled { .. }
-          | LoopEvidence::Unruled,
-        )
-        | None => format!("{head} ended with no exit status{detail}."),
-      }
+    (
+      LoopEnd::OutOfTime,
+      "Loop time limit reached. Loop mode disabled.",
+    ),
+    (
+      LoopEnd::TurnsFailed,
+      "Loop stopped: 3 turns failed in a row.",
+    ),
+    (
+      LoopEnd::OutOfBudget,
+      "Loop stopped: the budget funds no further turn.",
+    ),
+  ];
+  if let Some(text) = END_TEXTS
+    .iter()
+    .find(|(kind, _)| *kind == end)
+    .map(|(_, text)| *text)
+  {
+    return text.to_owned();
+  }
+  let condition = doc.state.condition.as_ref();
+  let stated = condition.is_some_and(|condition| condition.stated);
+  let command = condition.map_or_default(|condition| quote_command(&condition.command));
+  if end == LoopEnd::CheckBroke {
+    if stated {
+      return format!(
+        "Loop stopped: the judge could not decide{}.",
+        in_parens(doc.check_output.as_deref())
+      );
     }
+    let detail =
+      previewed_line(doc.check_output.as_deref()).map_or_default(|line| format!(": {line}"));
+    let head = format!("Loop stopped: the condition command {command}");
+    return broke_text(
+      &head,
+      &detail,
+      doc.state.last_check.map(|check| check.evidence),
+    );
+  }
+  let until = condition.is_none_or(|condition| condition.until);
+  let detail = if stated {
+    in_parens(doc.check_output.as_deref())
+  } else {
+    command
+  };
+  SATISFIED[usize::from(stated)][usize::from(until)].replace("{detail}", &detail)
+}
+
+/// Why a condition command ended the loop without deciding it.
+fn broke_text(head: &str, detail: &str, evidence: Option<LoopEvidence>) -> String {
+  if let Some(LoopEvidence::TimedOut) = evidence {
+    format!("{head} timed out after {}s.", CONDITION_TIMEOUT_MS / 1_000)
+  } else if let Some(LoopEvidence::SpawnFailed) = evidence {
+    format!("{head} could not start{detail}.")
+  } else if let Some(LoopEvidence::Exited { code: 127 }) = evidence {
+    format!("{head} could not run (exit 127: command not found).")
+  } else if let Some(LoopEvidence::Exited { code: 126 }) = evidence {
+    format!("{head} could not run (exit 126: not executable).")
+  } else if let Some(LoopEvidence::Exited { code }) = evidence {
+    format!("{head} failed (exit {code}){detail}.")
+  } else {
+    format!("{head} ended with no exit status{detail}.")
   }
 }
 
@@ -497,10 +525,9 @@ pub(super) enum EvidenceView {
 
 impl EvidenceView {
   pub(super) fn describe(&self, evidence: LoopEvidence) -> Cow<'static, str> {
-    let phrase = |status: &'static str, prompt: &'static str| match self {
-      Self::Status => status,
-      Self::Prompt => prompt,
-    };
+    let is_status = matches!(self, Self::Status);
+    let phrase =
+      |status: &'static str, prompt: &'static str| if is_status { status } else { prompt };
     let text = match evidence {
       LoopEvidence::Exited { code } => {
         let prefix = phrase("exit", "the command exited");
@@ -527,18 +554,23 @@ impl EvidenceView {
 /// `/loop --status`: where the loop is and why.
 pub(crate) fn status_message(doc: &LoopDoc, now_ms: u64) -> String {
   let state = &doc.state;
-  let head = match state.phase {
-    LoopPhase::Off => return "Loop: off".to_owned(),
-    LoopPhase::Ended { .. } => {
-      return match &doc.message {
-        Some(message) => format!("Loop: off. Last loop: {message}"),
-        None => "Loop: off".to_owned(),
-      }
-    }
-    LoopPhase::Armed => "Loop: next prompt repeats".to_owned(),
-    LoopPhase::Paused => "Loop: paused (the next prompt you send repeats)".to_owned(),
-    LoopPhase::Turn => format!("Loop: running iteration {}", state.iteration),
-    LoopPhase::Judging => format!("Loop: checking after iteration {}", state.iteration),
+  if let LoopPhase::Ended { .. } = state.phase {
+    return if let Some(message) = &doc.message {
+      format!("Loop: off. Last loop: {message}")
+    } else {
+      "Loop: off".to_owned()
+    };
+  }
+  let head = if state.phase == LoopPhase::Off {
+    return "Loop: off".to_owned();
+  } else if state.phase == LoopPhase::Armed {
+    "Loop: next prompt repeats".to_owned()
+  } else if state.phase == LoopPhase::Paused {
+    "Loop: paused (the next prompt you send repeats)".to_owned()
+  } else if state.phase == LoopPhase::Turn {
+    format!("Loop: running iteration {}", state.iteration)
+  } else {
+    format!("Loop: checking after iteration {}", state.iteration)
   };
   let mut parts = vec![head];
   if let (Some(remaining), Some(LoopLimit::Iterations { iterations })) =
@@ -572,354 +604,5 @@ pub(crate) fn status_message(doc: &LoopDoc, now_ms: u64) -> String {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// A `/loop` command once its condition is classified.
-  #[derive(Debug, PartialEq, Eq)]
-  enum Parsed {
-    Stop,
-    Status,
-    Enter {
-      limit: Option<LoopLimit>,
-      condition: Option<LoopCondition>,
-      prompt: Option<String>,
-    },
-  }
-
-  /// Parse `args` and classify its condition, the shell finding exactly
-  /// the words `true`, `test`, `bun` and `node`.
-  fn parse(args: &str) -> Result<Parsed, String> {
-    Ok(match parse_loop_command(args)? {
-      LoopCommand::Stop => Parsed::Stop,
-      LoopCommand::Status => Parsed::Status,
-      LoopCommand::Enter {
-        limit,
-        condition: None,
-        prompt,
-      } => Parsed::Enter {
-        limit,
-        condition: None,
-        prompt,
-      },
-      LoopCommand::Enter {
-        limit,
-        condition: Some(arg),
-        prompt,
-      } => {
-        let found = matches!(arg.word.as_str(), "true" | "test" | "bun" | "node");
-        let (condition, prompt) = resolve_condition(&arg, prompt, found)?;
-        Parsed::Enter {
-          limit,
-          condition: Some(condition),
-          prompt,
-        }
-      }
-    })
-  }
-
-  /// A loop whose condition is `text` in words, and whose prompt is that
-  /// text too.
-  #[allow(clippy::unnecessary_wraps)]
-  fn stated(limit: Option<LoopLimit>, text: &str, until: bool) -> Result<Parsed, String> {
-    Ok(Parsed::Enter {
-      limit,
-      condition: Some(LoopCondition {
-        command: text.to_owned(),
-        until,
-        stated: true,
-      }),
-      prompt: Some(text.to_owned()),
-    })
-  }
-
-  #[allow(clippy::unnecessary_wraps)]
-  fn enter(
-    limit: Option<LoopLimit>,
-    condition: Option<(&str, bool)>,
-    prompt: Option<&str>,
-  ) -> Result<Parsed, String> {
-    Ok(Parsed::Enter {
-      limit,
-      condition: condition.map(|(command, until)| LoopCondition {
-        command: command.to_owned(),
-        until,
-        stated: false,
-      }),
-      prompt: prompt.map(str::to_owned),
-    })
-  }
-
-  const COUNT_20: Option<LoopLimit> = Some(LoopLimit::Iterations { iterations: 20 });
-  const TEN_MINUTES: Option<LoopLimit> = Some(LoopLimit::Duration {
-    duration_ms: 600_000,
-  });
-
-  /// The reference rows of the loop syntax ("loop limit parsing" and
-  /// "loop condition parsing"): each argument string, its parse or its
-  /// message.
-  #[test]
-  fn arguments_parse_as_the_reference_rows() {
-    let rows: Vec<(&str, Result<Parsed, String>)> = vec![
-            ("", enter(None, None, None)),
-            (
-                "10",
-                enter(Some(LoopLimit::Iterations { iterations: 10 }), None, None),
-            ),
-            ("10min", enter(TEN_MINUTES, None, None)),
-            ("10 minutes", enter(TEN_MINUTES, None, None)),
-            (
-                "1h30m",
-                enter(
-                    Some(LoopLimit::Duration {
-                        duration_ms: 5_400_000,
-                    }),
-                    None,
-                    None,
-                ),
-            ),
-            (
-                "3 keep polishing",
-                enter(
-                    Some(LoopLimit::Iterations { iterations: 3 }),
-                    None,
-                    Some("keep polishing"),
-                ),
-            ),
-            (
-                "10m fix the build",
-                enter(TEN_MINUTES, None, Some("fix the build")),
-            ),
-            ("keep going", enter(None, None, Some("keep going"))),
-            (
-                "0",
-                Err("Loop count must be a positive integer.".to_owned()),
-            ),
-            ("-1", Err(LOOP_USAGE.to_owned())),
-            ("1.5h", Err(LOOP_USAGE.to_owned())),
-            ("10x10", Err(LOOP_USAGE.to_owned())),
-            (
-                "10fortnights",
-                Err("Loop duration unit must be seconds, minutes, or hours.".to_owned()),
-            ),
-            ("10m", enter(TEN_MINUTES, None, None)),
-            (
-                "2h30min",
-                enter(
-                    Some(LoopLimit::Duration {
-                        duration_ms: 9_000_000,
-                    }),
-                    None,
-                    None,
-                ),
-            ),
-            (
-                "10m keep refactoring",
-                enter(TEN_MINUTES, None, Some("keep refactoring")),
-            ),
-            (
-                "5 fix the bug",
-                enter(
-                    Some(LoopLimit::Iterations { iterations: 5 }),
-                    None,
-                    Some("fix the bug"),
-                ),
-            ),
-            (
-                "10 minutes keep going",
-                enter(TEN_MINUTES, None, Some("keep going")),
-            ),
-            ("   ", enter(None, None, None)),
-            ("0m", Err("Loop duration must be positive.".to_owned())),
-            (
-                "20 --until 'bun test' fix the failing tests",
-                enter(
-                    COUNT_20,
-                    Some(("bun test", true)),
-                    Some("fix the failing tests"),
-                ),
-            ),
-            (
-                "--until 'bun test'",
-                enter(None, Some(("bun test", true)), None),
-            ),
-            (
-                "--while 'test -f GO'",
-                enter(None, Some(("test -f GO", false)), None),
-            ),
-            (
-                "--until='bun test'",
-                enter(None, Some(("bun test", true)), None),
-            ),
-            (
-                "--until \"bun test\"",
-                enter(None, Some(("bun test", true)), None),
-            ),
-            (
-                "--until true keep going",
-                enter(None, Some(("true", true)), Some("keep going")),
-            ),
-            ("--until '--foo'", enter(None, Some(("--foo", true)), None)),
-            (
-                "10 minutes --until \"a  b\" go",
-                enter(TEN_MINUTES, Some(("a  b", true)), Some("go")),
-            ),
-            (
-                "10m --until \"a  b\" go",
-                enter(TEN_MINUTES, Some(("a  b", true)), Some("go")),
-            ),
-            (
-                "--until 'bun test",
-                Err("--until has an unterminated quote.".to_owned()),
-            ),
-            (
-                "--until 'a' --while 'b'",
-                Err("Use only one of --while or --until.".to_owned()),
-            ),
-            (
-                "keep going --until it works",
-                enter(None, None, Some("keep going --until it works")),
-            ),
-            (
-                "--until \"node -e \\\"process.exit(0)\\\"\" fix it",
-                enter(
-                    None,
-                    Some(("node -e \"process.exit(0)\"", true)),
-                    Some("fix it"),
-                ),
-            ),
-            (
-                "--while \"test \\\"$READY\\\" = yes\" continue",
-                enter(
-                    None,
-                    Some(("test \"$READY\" = yes", false)),
-                    Some("continue"),
-                ),
-            ),
-            (
-                "--until 'bun test'\nfix the tests",
-                enter(None, Some(("bun test", true)), Some("fix the tests")),
-            ),
-            // The owner's message: a condition in words, never the
-            // command `you`.
-            (
-                "--until you should definitely be iterating on that skill until it works reliably. you should and could test this out on the https://github.com/gildrb/dotfiles repository.",
-                stated(
-                    None,
-                    "you should definitely be iterating on that skill until it works reliably. you should and could test this out on the https://github.com/gildrb/dotfiles repository.",
-                    true,
-                ),
-            ),
-            (
-                "20 --until the tests pass and the README says so",
-                stated(COUNT_20, "the tests pass and the README says so", true),
-            ),
-            (
-                "--while the build is still red",
-                stated(None, "the build is still red", false),
-            ),
-            (
-                "--until=everything is green",
-                stated(None, "everything is green", true),
-            ),
-            (
-                "--until it's done, keep fixing \"edge\" cases",
-                stated(None, "it's done, keep fixing \"edge\" cases", true),
-            ),
-            (
-                "--until test -f DONE keep going",
-                enter(None, Some(("test", true)), Some("-f DONE keep going")),
-            ),
-            ("--stop", Ok(Parsed::Stop)),
-            ("--status", Ok(Parsed::Status)),
-        ];
-    for (args, expected) in rows {
-      assert_eq!(parse(args), expected, "/loop {args}");
-    }
-  }
-
-  /// The malformed-flag rows: the message names the flag and the fix.
-  #[test]
-  fn malformed_flags_are_refused_naming_the_fix() {
-    let needs = "needs a condition: a quoted command";
-    let rows = [
-      ("--until --while 'bun test'", needs),
-      ("--until -f GO keep going", needs),
-      ("--until", needs),
-      ("--until ''", needs),
-      ("--untl 'bun test'", "Unknown /loop flag --untl"),
-      ("--until-ish 'bun test'", "Unknown /loop flag --until-ish"),
-      ("--until123 fix", "Unknown /loop flag --until123"),
-      ("--until, keep going", "Unknown /loop flag --until,"),
-      ("--stop now", "Unknown /loop flag --stop"),
-    ];
-    for (args, part) in rows {
-      let error = parse_loop_command(args).expect_err(args);
-      assert!(error.contains(part), "/loop {args}: {error}");
-    }
-  }
-
-  fn ended(condition: LoopCondition, evidence: LoopEvidence, output: &str) -> LoopDoc {
-    let mut doc = LoopDoc::default();
-    doc.state.condition = Some(condition);
-    doc.state.last_check = Some(eukhe_types::loop_mode::LoopCheck {
-      iteration: 1,
-      evidence,
-    });
-    doc.check_output = Some(output.to_owned());
-    doc
-  }
-
-  /// The lines of a stated condition name the judge, never a command;
-  /// a command that is not found says so plainly.
-  #[test]
-  fn the_lines_name_who_decided() {
-    let words = LoopCondition {
-      command: "the tests pass".to_owned(),
-      until: true,
-      stated: true,
-    };
-    let mut doc = LoopDoc::default();
-    doc.state.condition = Some(words.clone());
-    doc.state.prompt = "the tests pass".to_owned();
-    assert_eq!(
-            enabled_message(&doc),
-            "Loop on: repeats after each turn until a model judge finds this met: \"the tests pass\". Esc suspends the ongoing loop; /loop again to disable."
-        );
-    assert_eq!(describe_condition(&words), "until (judged): the tests pass");
-    assert_eq!(
-            end_message(
-                &ended(
-                    words.clone(),
-                    LoopEvidence::Ruled { met: true },
-                    "the diff adds the test and the answer shows it green"
-                ),
-                LoopEnd::Satisfied
-            ),
-            "Loop done: a model judge found the condition met (the diff adds the test and the answer shows it green)."
-        );
-    assert_eq!(
-      end_message(
-        &ended(words, LoopEvidence::Unruled, "the judge's request failed"),
-        LoopEnd::CheckBroke
-      ),
-      "Loop stopped: the judge could not decide (the judge's request failed)."
-    );
-    let you = LoopCondition {
-      command: "you".to_owned(),
-      until: true,
-      stated: false,
-    };
-    assert_eq!(
-      end_message(
-        &ended(
-          you,
-          LoopEvidence::Exited { code: 127 },
-          "bash: line 1: you: command not found"
-        ),
-        LoopEnd::CheckBroke
-      ),
-      "Loop stopped: the condition command `you` could not run (exit 127: command not found)."
-    );
-  }
-}
+#[path = "args_tests.rs"]
+mod tests;

@@ -51,9 +51,10 @@ impl AbortSignal {
   /// True when no signal was provided, or the provided one has not fired.
   #[must_use]
   pub fn is_active(signal: Option<&AbortSignal>) -> bool {
-    match signal {
-      None => true,
-      Some(s) => !s.is_aborted(),
+    if let Some(s) = signal {
+      !s.is_aborted()
+    } else {
+      true
     }
   }
 
@@ -98,25 +99,5 @@ pub(crate) fn merge_signals(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[tokio::test]
-  async fn aborted_signal_short_circuits() {
-    let signal = AbortSignal::aborted();
-    assert!(signal.is_aborted());
-    signal.cancelled().await;
-  }
-
-  #[tokio::test]
-  async fn any_merges_sources() {
-    let a = AbortSignal::new();
-    let merged = AbortSignal::any(vec![Some(a.clone()), Some(AbortSignal::new())]).unwrap();
-    assert!(!merged.is_aborted());
-    a.abort();
-    // merged fires via the spawned listener
-    tokio::time::timeout(std::time::Duration::from_secs(1), merged.cancelled())
-      .await
-      .expect("merged signal should fire");
-  }
-}
+#[path = "cancellation_tests.rs"]
+mod tests;

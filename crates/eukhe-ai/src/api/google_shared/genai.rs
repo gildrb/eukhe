@@ -42,9 +42,8 @@ pub(crate) enum ResourceScope {
 impl ResourceScope {
   #[cfg(test)]
   const fn as_str(self) -> &'static str {
-    match self {
-      Self::Collection => "COLLECTION",
-    }
+    let Self::Collection = self;
+    "COLLECTION"
   }
 }
 
@@ -469,15 +468,14 @@ impl GoogleGenAi {
 /// `Headers.append(name, value)` on an ordered header list.
 fn append_header(headers: &mut Vec<(String, String)>, name: &str, value: &str) {
   let lowered = name.to_lowercase();
-  match headers
+  if let Some((_, existing)) = headers
     .iter_mut()
     .find(|(existing, _)| *existing == lowered)
   {
-    Some((_, existing)) => {
-      existing.push_str(", ");
-      existing.push_str(value);
-    }
-    None => headers.push((lowered, value.to_owned())),
+    existing.push_str(", ");
+    existing.push_str(value);
+  } else {
+    headers.push((lowered, value.to_owned()));
   }
 }
 

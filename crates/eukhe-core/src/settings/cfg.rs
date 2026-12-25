@@ -220,13 +220,10 @@ pub(super) fn config_layer(
         }
       }
       cvars = Cvars::new(registry, config);
-      match trust {
-        TrustLevel::Trusted => aliases = project_aliases,
-        TrustLevel::Untrusted => {
-          if project_aliases != aliases {
-            withheld.push(format!("{CONFIG_CFG} aliases"));
-          }
-        }
+      if matches!(trust, TrustLevel::Trusted) {
+        aliases = project_aliases;
+      } else if project_aliases != aliases {
+        withheld.push(format!("{CONFIG_CFG} aliases"));
       }
     }
   }
@@ -277,12 +274,10 @@ fn project_set(set: &Set, trust: TrustLevel) -> ProjectSet {
 
 /// `command` sets or toggles cvar `id`.
 fn writes(command: &Command, id: &str) -> bool {
-  match command {
-    Command::Set { id: target, .. } | Command::Toggle { id: target } => target == id,
-    Command::Alias { .. } | Command::Bind { .. } | Command::Action { .. } | Command::Run { .. } => {
-      false
-    }
-  }
+  matches!(
+    command,
+    Command::Set { id: target, .. } | Command::Toggle { id: target } if target == id
+  )
 }
 
 /// `content` (a cfg script) with `sets` written in: the last set of each
@@ -293,9 +288,10 @@ fn writes(command: &Command, id: &str) -> bool {
 pub(super) fn replace_sets(content: &str, sets: &[Set]) -> String {
   let mut changes: Vec<(&str, Option<&Set>)> = Vec::new();
   for set in sets {
-    match changes.iter_mut().find(|(id, _)| *id == set.id) {
-      Some((_, pending)) => *pending = Some(set),
-      None => changes.push((&set.id, Some(set))),
+    if let Some((_, pending)) = changes.iter_mut().find(|(id, _)| *id == set.id) {
+      *pending = Some(set);
+    } else {
+      changes.push((&set.id, Some(set)));
     }
   }
   rewrite_sets(content, changes)

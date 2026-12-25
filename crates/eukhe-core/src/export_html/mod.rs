@@ -57,9 +57,10 @@ fn session_basename(session_file: &Path) -> String {
   let name = session_file
     .file_name()
     .map_or_default(|name| name.to_string_lossy().into_owned());
-  match name.strip_suffix(".jsonl") {
-    Some(stripped) => stripped.to_string(),
-    None => name,
+  if let Some(stripped) = name.strip_suffix(".jsonl") {
+    stripped.to_string()
+  } else {
+    name
   }
 }
 
@@ -173,9 +174,12 @@ fn session_data_from_file(input_path: &Path) -> Result<SessionExportData> {
   let entries = manager.get_all_entries();
   let Some(header) = entries
     .iter()
-    .find_map(|entry| match entry {
-      FileEntry::Header { .. } => Some(serde_json::to_value(entry)),
-      _ => None,
+    .find_map(|entry| {
+      if let FileEntry::Header { .. } = entry {
+        Some(serde_json::to_value(entry))
+      } else {
+        None
+      }
     })
     .transpose()?
   else {

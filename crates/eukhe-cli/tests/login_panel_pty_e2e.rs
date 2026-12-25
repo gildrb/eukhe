@@ -136,16 +136,18 @@ impl ProviderAuthCommands for ScriptedProviderAuth {
     let name = provider.name.clone();
     Box::pin(async move {
       panel.progress("Opening the browser...");
-      match panel
+      if (panel
         .paste_prompt(
           "Paste the authorization code:",
           PastePromptTone::Muted,
           PasteStyle::Visible,
         )
-        .await
+        .await)
+        .is_some()
       {
-        Some(_) => ProviderAuthOutcome::Status(format!("Logged in to {name}.")),
-        None => ProviderAuthOutcome::Cancelled,
+        ProviderAuthOutcome::Status(format!("Logged in to {name}."))
+      } else {
+        ProviderAuthOutcome::Cancelled
       }
     })
   }

@@ -237,18 +237,20 @@ impl super::SessionUi {
       };
       let fetched =
         super::bounded_refresh(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), cycle).await;
-      let update = match fetched {
-        Ok(data) => FactoryUpdate::Snapshot {
-          session: active_session_id,
-          epoch,
-          data,
-        },
-        Err(error) => FactoryUpdate::Error {
-          session: active_session_id,
+      let error_session = active_session_id.clone();
+      let data_session = active_session_id;
+      let update = fetched.map_or_else(
+        |error| FactoryUpdate::Error {
+          session: error_session,
           epoch,
           error,
         },
-      };
+        |data| FactoryUpdate::Snapshot {
+          session: data_session,
+          epoch,
+          data,
+        },
+      );
       let _ = tx.send(update);
     });
   }
@@ -304,23 +306,18 @@ impl super::SessionUi {
       }
       return;
     }
-    match payload {
-      Ok(data) => match Self::fold_factory_reply(&mut self.factory_graph, data) {
-        Some(runs) => {
-          if let Some(factory_view) = view.factory_view.as_mut() {
-            factory_view.set_error(None);
-            factory_view.apply_runs(runs);
-          }
+    let outcome = payload.map_err(|error| error.to_string()).and_then(|data| {
+      Self::fold_factory_reply(&mut self.factory_graph, data)
+        .ok_or_else(|| crate::factory_view::MALFORMED_REPLY_ERROR.to_string())
+    });
+    if let Some(factory_view) = view.factory_view.as_mut() {
+      match outcome {
+        Ok(runs) => {
+          factory_view.set_error(None);
+          factory_view.apply_runs(runs);
         }
-        None => {
-          if let Some(factory_view) = view.factory_view.as_mut() {
-            factory_view.set_error(Some(crate::factory_view::MALFORMED_REPLY_ERROR.to_string()));
-          }
-        }
-      },
-      Err(error) => {
-        if let Some(factory_view) = view.factory_view.as_mut() {
-          factory_view.set_error(Some(error.to_string()));
+        Err(error) => {
+          factory_view.set_error(Some(error));
         }
       }
     }
@@ -346,33 +343,5 @@ impl super::SessionUi {
 }
 
 #[cfg(test)]
-mod fold_tests {
-  use super::super::SessionUi;
-  use serde_json::json;
-
-  /// The malformed fold keeps the dock's cached reply (the Cursor
-  /// review finding): a bad batch never replaces the last good reply,
-  /// so the dock's live-run count and a later remount keep reading it
-  /// instead of painting a fake empty state.
-  #[test]
-  fn a_malformed_batch_never_replaces_the_cached_reply() {
-    let mut cache = json!({"runs": [{"runId": "r1", "machine": {}}]});
-    let taken = SessionUi::fold_factory_reply(&mut cache, json!({"boom": true}));
-    assert!(
-      taken.is_none(),
-      "a reply without the runs list is not taken"
-    );
-    assert_eq!(
-      cache["runs"][0]["runId"], "r1",
-      "the last good reply survives the malformed fold"
-    );
-    // ...and a well-formed batch replaces the cache and parses.
-    let taken = SessionUi::fold_factory_reply(
-      &mut cache,
-      json!({"runs": [{"runId": "r2", "machine": {}}]}),
-    );
-    let runs = taken.expect("the well-formed batch is taken");
-    assert_eq!(runs.len(), 1);
-    assert_eq!(cache["runs"][0]["runId"], "r2");
-  }
-}
+#[path = "factory_fold_tests_tests.rs"]
+mod fold_tests;

@@ -70,12 +70,11 @@ impl Live {
       .iter()
       .filter(|ticket| {
         ticket.class == class
-          && match (ticket.status, state) {
+          && matches!(
+            (ticket.status, state),
             (Status::Granted | Status::Held, TicketCount::Holding)
-            | (Status::Queued, TicketCount::Waiting) => true,
-            (Status::Queued | Status::Preempted, TicketCount::Holding)
-            | (Status::Granted | Status::Held | Status::Preempted, TicketCount::Waiting) => false,
-          }
+              | (Status::Queued, TicketCount::Waiting)
+          )
       })
       .count()
   }

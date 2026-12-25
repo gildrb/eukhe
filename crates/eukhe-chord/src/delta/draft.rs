@@ -47,28 +47,28 @@ impl DraftItem {
   /// The handle, for containers.
   #[must_use]
   pub fn as_draft(&self) -> Option<&Draft> {
-    match self {
-      Self::Draft(draft) => Some(draft),
-      Self::Value(_) => None,
-    }
+    let Self::Draft(draft) = self else {
+      return None;
+    };
+    Some(draft)
   }
 
   /// The handle, for containers.
   #[must_use]
   pub fn into_draft(self) -> Option<Draft> {
-    match self {
-      Self::Draft(draft) => Some(draft),
-      Self::Value(_) => None,
-    }
+    let Self::Draft(draft) = self else {
+      return None;
+    };
+    Some(draft)
   }
 
   /// The primitive value.
   #[must_use]
   pub fn as_value(&self) -> Option<&JsonValue> {
-    match self {
-      Self::Value(value) => Some(value),
-      Self::Draft(_) => None,
-    }
+    let Self::Value(value) = self else {
+      return None;
+    };
+    Some(value)
   }
 
   /// The current JSON content.
@@ -226,9 +226,10 @@ impl Draft {
   /// [`TrackerError::SettledOverlay`] once the change settled, [`TrackerError::PreparedReadOnly`] for writes during preparation, and the operation's own TS errors.
   pub fn child(&self, key: impl Into<Seg>) -> Result<Draft, TrackerError> {
     let key = key.into();
-    match self.get(key.clone())? {
-      Some(DraftItem::Draft(draft)) => Ok(draft),
-      _ => Err(TrackerError::NotAContainer(key.to_string())),
+    if let Some(DraftItem::Draft(draft)) = self.get(key.clone())? {
+      Ok(draft)
+    } else {
+      Err(TrackerError::NotAContainer(key.to_string()))
     }
   }
 

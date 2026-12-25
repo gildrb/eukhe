@@ -23,10 +23,10 @@ pub(crate) enum Slot {
 
 impl Slot {
   pub(crate) fn parent(&self) -> Option<NodeId> {
-    match self {
-      Self::Root => None,
-      Self::Key(parent, _) | Self::Entry(parent, ..) => Some(*parent),
-    }
+    let (Self::Key(parent, _) | Self::Entry(parent, ..)) = self else {
+      return None;
+    };
+    Some(*parent)
   }
 }
 
@@ -394,11 +394,8 @@ impl ContextState {
       if is_array_length(property) {
         return Ok(Some(Item::Value(length_json(self.array_length(node)))));
       }
-      return match array_index(property) {
-        Some(index) => self.get_array_index(node, index),
-        // Inherited array members are functions: no JSON value.
-        None => Ok(None),
-      };
+      // Inherited array members are functions: no JSON value.
+      return array_index(property).map_or(Ok(None), |index| self.get_array_index(node, index));
     }
     let key = property.object_key();
     let Some((value, placement)) = self.object_entry(node, &key) else {
@@ -573,9 +570,10 @@ impl ContextState {
     let mut indices: Vec<(u32, Arc<str>)> = Vec::new();
     let mut strings = Vec::new();
     for key in retained.chain(appended).cloned() {
-      match canonical_array_index(&key) {
-        Some(index) => indices.push((index, key)),
-        None => strings.push(key),
+      if let Some(index) = canonical_array_index(&key) {
+        indices.push((index, key));
+      } else {
+        strings.push(key);
       }
     }
     indices.sort_by_key(|(index, _)| *index);
@@ -866,20 +864,22 @@ fn string_to_number(text: &str) -> f64 {
 
 /// `StrUnsignedDecimalLiteral` without `Infinity`.
 fn is_decimal_literal(text: &str) -> bool {
-  let (mantissa, exponent) = match text.find(['e', 'E']) {
-    Some(at) => (&text[..at], Some(&text[at + 1..])),
-    None => (text, None),
+  let (mantissa, exponent) = if let Some(at) = text.find(['e', 'E']) {
+    (&text[..at], Some(&text[at + 1..]))
+  } else {
+    (text, None)
   };
   let (whole, fraction) = mantissa.split_once('.').unwrap_or((mantissa, ""));
   let digits = |part: &str| part.chars().all(|digit| digit.is_ascii_digit());
   if !digits(whole) || !digits(fraction) || (whole.is_empty() && fraction.is_empty()) {
     return false;
   }
-  match exponent {
-    None => true,
-    Some(exponent) => {
+  if let Some(exponent) = exponent {
+    {
       let exponent = exponent.strip_prefix(['+', '-']).unwrap_or(exponent);
       !exponent.is_empty() && digits(exponent)
     }
+  } else {
+    true
   }
 }

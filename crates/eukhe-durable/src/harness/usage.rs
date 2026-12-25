@@ -35,14 +35,11 @@ impl UsageBucket {
   /// The document key.
   #[must_use]
   pub fn key(self) -> &'static str {
-    match self {
-      Self::Models => "models",
-      Self::Tools => "tools",
-    }
+    ["models", "tools"][self as usize]
   }
 }
 
-pub static USAGE_DOC: ConversationDoc<UsageState> = match ConversationDoc::define(
+pub static USAGE_DOC: ConversationDoc<UsageState> = if let Ok(token) = ConversationDoc::define(
   DocDefinition {
     kind: "pi.usage",
     version: 1,
@@ -52,8 +49,9 @@ pub static USAGE_DOC: ConversationDoc<UsageState> = match ConversationDoc::defin
   },
   LatestFork::Initial,
 ) {
-  Ok(token) => token,
-  Err(_) => panic!("pi.usage has a valid version"),
+  token
+} else {
+  panic!("pi.usage has a valid version")
 };
 
 /// Add `usage` to one bucket of the conversation's `pi.usage`, in the commit
@@ -74,10 +72,11 @@ pub async fn record_usage(
     .await?
     .child(bucket.key())?;
   // Own keys only: a tool may be called `toString`.
-  match totals.get(key)?.and_then(DraftItem::into_draft) {
+  if let Some(total) = totals.get(key)?.and_then(DraftItem::into_draft) {
+    add_usage_to_draft(&total, usage)?;
+  } else {
     // Optional counters are omitted; drafts take strict JSON.
-    None => totals.set(key, to_json(usage)?)?,
-    Some(total) => add_usage_to_draft(&total, usage)?,
+    totals.set(key, to_json(usage)?)?;
   }
   Ok(())
 }
@@ -156,9 +155,10 @@ pub fn add_usage_state(sum: &mut UsageState, state: &UsageState) {
     (&mut sum.tools, &state.tools),
   ] {
     for (key, usage) in bucket {
-      match totals.get_mut(key) {
-        Some(total) => add_usage(total, usage),
-        None => {
+      if let Some(total) = totals.get_mut(key) {
+        add_usage(total, usage);
+      } else {
+        {
           totals.insert(key.clone(), *usage);
         }
       }

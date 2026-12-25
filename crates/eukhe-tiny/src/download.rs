@@ -328,14 +328,16 @@ async fn rename(from: &Path, to: &Path) -> Result<(), DownloadError> {
 }
 
 async fn remove_dir_all_if_present(path: &Path) -> Result<(), DownloadError> {
-  match tokio::fs::remove_dir_all(path).await {
-    Ok(()) => Ok(()),
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
-    Err(source) => Err(DownloadError::Io {
-      path: path.to_path_buf(),
-      source,
-    }),
-  }
+  tokio::fs::remove_dir_all(path).await.or_else(|source| {
+    if source.kind() == std::io::ErrorKind::NotFound {
+      Ok(())
+    } else {
+      Err(DownloadError::Io {
+        path: path.to_path_buf(),
+        source,
+      })
+    }
+  })
 }
 
 /// Makes the entries of `dir` durable.

@@ -58,9 +58,11 @@ pub(super) fn build_chat_payload(
       .collect::<Result<Vec<_>, _>>()?;
     payload.insert("tools".into(), JsonValue::Array(tools));
   }
-  if let Some(temperature) = options.stream.temperature {
-    payload.insert("temperature".into(), js_number_value(temperature));
-  }
+  crate::api::insert_if_some(
+    &mut payload,
+    "temperature",
+    options.stream.temperature.map(js_number_value),
+  );
   if let Some(max_tokens) = options.stream.max_tokens {
     payload.insert(
       "maxTokens".into(),
@@ -81,9 +83,15 @@ pub(super) fn build_chat_payload(
   {
     payload.insert("toolChoice".into(), mapped);
   }
-  if let Some(prompt_mode) = options.prompt_mode.as_ref().filter(|mode| js_truthy(mode)) {
-    payload.insert("promptMode".into(), prompt_mode.clone());
-  }
+  crate::api::insert_if_some(
+    &mut payload,
+    "promptMode",
+    options
+      .prompt_mode
+      .as_ref()
+      .filter(|mode| js_truthy(mode))
+      .cloned(),
+  );
   if let Some(effort) = options
     .reasoning_effort
     .as_ref()
@@ -250,33 +258,31 @@ fn map_tool_choice(choice: &JsonValue) -> Result<Option<JsonValue>, Thrown> {
     }
   }
   // `choice.function.name`
-  let function = match choice {
-    JsonValue::Object(object) => object.get("function"),
-    JsonValue::Null => {
-      return Err(type_error(
-        "Cannot read properties of null (reading 'function')",
-      ))
-    }
-    JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::String(_) | JsonValue::Array(_) => None,
+  let function = if choice.is_null() {
+    return Err(type_error(
+      "Cannot read properties of null (reading 'function')",
+    ));
+  } else if let JsonValue::Object(object) = choice {
+    object.get("function")
+  } else {
+    None
   };
-  let name = match function {
-    None => {
-      return Err(type_error(
-        "Cannot read properties of undefined (reading 'name')",
-      ))
-    }
-    Some(JsonValue::Null) => {
-      return Err(type_error(
-        "Cannot read properties of null (reading 'name')",
-      ))
-    }
-    Some(JsonValue::Object(function)) => function.get("name").cloned(),
-    Some(_) => None,
-  };
-  let mut function = JsonObject::new();
-  if let Some(name) = name {
-    function.insert("name".into(), name);
+  if function.is_none() {
+    return Err(type_error(
+      "Cannot read properties of undefined (reading 'name')",
+    ));
   }
+  if let Some(JsonValue::Null) = function {
+    return Err(type_error(
+      "Cannot read properties of null (reading 'name')",
+    ));
+  }
+  let name = function
+    .and_then(JsonValue::as_object)
+    .and_then(|function| function.get("name"))
+    .cloned();
+  let mut function = JsonObject::new();
+  crate::api::insert_if_some(&mut function, "name", name);
   Ok(Some(json!({ "type": "function", "function": function })))
 }
 
@@ -344,21 +350,21 @@ pub(super) fn to_mistral_wire_payload(payload: &JsonValue) -> Result<JsonObject,
     remap_property(&mut wire_payload, source, target);
   }
   // `payload.messages.map(...)`
-  let messages = match payload.get("messages") {
-    Some(JsonValue::Array(messages)) => messages
-      .iter()
-      .map(to_mistral_wire_message)
-      .collect::<Result<Vec<_>, _>>()?,
-    Some(JsonValue::Null) => {
-      return Err(type_error("Cannot read properties of null (reading 'map')"))
-    }
-    None => {
-      return Err(type_error(
-        "Cannot read properties of undefined (reading 'map')",
-      ))
-    }
-    Some(_) => return Err(type_error("payload.messages.map is not a function")),
+  let Some(messages_value) = payload.get("messages") else {
+    return Err(type_error(
+      "Cannot read properties of undefined (reading 'map')",
+    ));
   };
+  if messages_value.is_null() {
+    return Err(type_error("Cannot read properties of null (reading 'map')"));
+  }
+  let Some(messages) = messages_value.as_array() else {
+    return Err(type_error("payload.messages.map is not a function"));
+  };
+  let messages = messages
+    .iter()
+    .map(to_mistral_wire_message)
+    .collect::<Result<Vec<_>, _>>()?;
   wire_payload.insert("messages".into(), JsonValue::Array(messages));
 
   if let Some(JsonValue::Object(response_format)) = wire_payload.get("response_format") {
@@ -409,34 +415,5 @@ fn to_mistral_wire_content_chunk(chunk: &JsonValue) -> JsonValue {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn remap_appends_new_target_and_keeps_order() {
-    let JsonValue::Object(mut record) = json!({ "a": 1, "maxTokens": 2, "b": 3 }) else {
-      unreachable!()
-    };
-    remap_property(&mut record, "maxTokens", "max_tokens");
-    assert_eq!(
-      json_stringify(&JsonValue::Object(record)),
-      r#"{"a":1,"b":3,"max_tokens":2}"#
-    );
-  }
-
-  #[test]
-  fn tool_result_text_variants() {
-    assert_eq!(
-      build_tool_result_text(" x ", true, false, true),
-      "[tool error] x\n[tool image omitted: model does not support images]"
-    );
-    assert_eq!(
-      build_tool_result_text("", true, true, false),
-      "(see attached image)"
-    );
-    assert_eq!(
-      build_tool_result_text("", false, false, true),
-      "[tool error] (no tool output)"
-    );
-  }
-}
+#[path = "payload_tests.rs"]
+mod tests;

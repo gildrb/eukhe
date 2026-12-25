@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::fmt::Write as _;
 
 use eukhe_chord::json::to_json;
 use indexmap::IndexSet;
@@ -68,7 +67,7 @@ fn number_text(number: f64) -> String {
 
 /// Whether a line terminator ends a `//` comment here.
 fn is_line_terminator(c: char) -> bool {
-  matches!(c, '\r' | '\n' | '\u{2028}' | '\u{2029}')
+  ['\r', '\n', '\u{2028}', '\u{2029}'].contains(&c)
 }
 
 /// One tool as a member of the `tools` object: `name(args: T): Promise<R>;`
@@ -220,27 +219,26 @@ fn resolve_ref<'a>(reference: &str, root: &'a Value) -> Option<&'a Value> {
     };
     current = object.get(&key)?;
   }
-  match current {
-    Value::Bool(_) | Value::Object(_) => Some(current),
-    Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => None,
-  }
+  matches!(current, Value::Bool(_) | Value::Object(_)).then_some(current)
 }
 
 /// The first of `first` or `second` that holds a JSON array.
 fn first_array<'a>(first: Option<&'a Value>, second: Option<&'a Value>) -> Option<&'a [Value]> {
-  match (first, second) {
-    (Some(Value::Array(values)), _) | (_, Some(Value::Array(values))) => Some(values),
-    _ => None,
+  if let (Some(Value::Array(values)), _) | (_, Some(Value::Array(values))) = (first, second) {
+    Some(values)
+  } else {
+    None
   }
 }
 
 fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
-  let object = match schema {
-    Value::Bool(false) => return "never".to_owned(),
-    Value::Object(object) => object,
-    Value::Bool(true) | Value::Null | Value::Number(_) | Value::String(_) | Value::Array(_) => {
-      return "unknown".to_owned()
+  let Value::Object(object) = schema else {
+    return if matches!(schema, Value::Bool(false)) {
+      "never"
+    } else {
+      "unknown"
     }
+    .to_owned();
   };
   if let Some(Value::String(reference)) = object.get("$ref") {
     if context.resolving.contains(reference) || context.expansions >= MAX_REF_EXPANSIONS {
@@ -290,8 +288,13 @@ fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
       .collect::<Vec<_>>()
       .join(" & ");
   }
-  match object.get("type") {
-    Some(Value::Array(types)) => union(
+  model_type(object, context)
+}
+
+fn model_type(object: &Map<String, Value>, context: &mut Context<'_>) -> String {
+  let kind = object.get("type");
+  if let Some(Value::Array(types)) = kind {
+    return union(
       types
         .iter()
         .map(|entry| {
@@ -300,31 +303,42 @@ fn to_type(schema: &Value, context: &mut Context<'_>) -> String {
           to_type(&Value::Object(variant), context)
         })
         .collect(),
-    ),
-    Some(Value::String(name)) => match name.as_str() {
-      "string" => "string".to_owned(),
-      "number" | "integer" => "number".to_owned(),
-      "boolean" => "boolean".to_owned(),
-      "null" => "null".to_owned(),
-      "array" => array_type(object, context),
-      "object" => object_type(object, context),
-      _ => "unknown".to_owned(),
-    },
-    Some(Value::Null | Value::Bool(_) | Value::Number(_) | Value::Object(_)) => {
+    );
+  }
+  if let Some(Value::String(name)) = kind {
+    const PRIMITIVES: [(&str, &str); 5] = [
+      ("string", "string"),
+      ("number", "number"),
+      ("integer", "number"),
+      ("boolean", "boolean"),
+      ("null", "null"),
+    ];
+    if let Some(primitive) = PRIMITIVES
+      .iter()
+      .find_map(|(expected, rendered)| (*expected == name.as_str()).then_some(*rendered))
+    {
+      return primitive.to_owned();
+    }
+    return if name == "array" {
+      array_type(object, context)
+    } else if name == "object" {
+      object_type(object, context)
+    } else {
       "unknown".to_owned()
-    }
-    None => {
-      if ["properties", "additionalProperties", "required"]
-        .iter()
-        .any(|key| object.contains_key(*key))
-      {
-        object_type(object, context)
-      } else if object.contains_key("items") || object.contains_key("prefixItems") {
-        array_type(object, context)
-      } else {
-        "unknown".to_owned()
-      }
-    }
+    };
+  }
+  if kind.is_some() {
+    return "unknown".to_owned();
+  }
+  if ["properties", "additionalProperties", "required"]
+    .iter()
+    .any(|key| object.contains_key(*key))
+  {
+    object_type(object, context)
+  } else if object.contains_key("items") || object.contains_key("prefixItems") {
+    array_type(object, context)
+  } else {
+    "unknown".to_owned()
   }
 }
 
@@ -342,10 +356,10 @@ fn array_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String 
 }
 
 fn description_of(property: &Value) -> &str {
-  match property.get("description") {
-    Some(Value::String(description)) => description.trim(),
-    _ => "",
-  }
+  property
+    .get("description")
+    .and_then(Value::as_str)
+    .map_or("", str::trim)
 }
 
 /// A tag value deduplicated like a JS `Set` of numbers and strings.
@@ -384,9 +398,10 @@ fn constraint_tags(schema: &Value) -> String {
         ("maximum", "exclusiveMaximum"),
       ] {
         if schema.get(exclusive) == Some(&Value::Bool(true)) {
-          match schema.remove(inclusive) {
-            Some(bound) => schema.insert(exclusive.to_owned(), bound),
-            None => schema.remove(exclusive),
+          if let Some(bound) = schema.remove(inclusive) {
+            schema.insert(exclusive.to_owned(), bound)
+          } else {
+            schema.remove(exclusive)
           };
         }
       }
@@ -394,10 +409,12 @@ fn constraint_tags(schema: &Value) -> String {
     })
     .collect();
   let mut tags: Vec<String> = Vec::new();
-  let is_integer = |schema: &Map<String, Value>| match schema.get("type") {
-    Some(Value::String(name)) => name == "integer",
-    Some(Value::Array(types)) => types.iter().any(|entry| entry == "integer"),
-    _ => false,
+  let is_integer = |schema: &Map<String, Value>| {
+    let kind = schema.get("type");
+    kind.and_then(Value::as_str) == Some("integer")
+      || kind
+        .and_then(Value::as_array)
+        .is_some_and(|types| types.iter().any(|entry| entry == "integer"))
   };
   if schemas.iter().any(is_integer) {
     tags.push("@integer".to_owned());
@@ -419,11 +436,10 @@ fn constraint_tags(schema: &Value) -> String {
     }
     let mut seen: Vec<TagValue<'_>> = Vec::new();
     for value in values {
-      let tag_value = match value {
-        Value::Number(number) => number.as_f64().map(TagValue::Number),
-        Value::String(text) => Some(TagValue::Text(text)),
-        Value::Null | Value::Bool(_) | Value::Array(_) | Value::Object(_) => None,
-      };
+      let tag_value = value
+        .as_f64()
+        .map(TagValue::Number)
+        .or_else(|| value.as_str().map(TagValue::Text));
       let Some(tag_value) = tag_value else {
         continue;
       };
@@ -461,27 +477,28 @@ fn constraint_tags(schema: &Value) -> String {
 
 /// Line terminators as `\uXXXX`, so a tag stays on its comment line.
 fn escape_line_terminators(tag: &str) -> String {
-  let mut escaped = String::with_capacity(tag.len());
-  for c in tag.chars() {
-    if is_line_terminator(c) {
-      let _ = write!(escaped, "\\u{:04x}", u32::from(c));
-    } else {
-      escaped.push(c);
-    }
-  }
-  escaped
+  tag
+    .chars()
+    .map(|c| {
+      if is_line_terminator(c) {
+        format!("\\u{:04x}", u32::from(c))
+      } else {
+        c.to_string()
+      }
+    })
+    .collect()
 }
 
 fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String {
   let empty = Map::new();
-  let properties = match schema.get("properties") {
-    Some(Value::Object(properties)) => properties,
-    _ => &empty,
-  };
-  let required: &[Value] = match schema.get("required") {
-    Some(Value::Array(required)) => required,
-    _ => &[],
-  };
+  let properties = schema
+    .get("properties")
+    .and_then(Value::as_object)
+    .unwrap_or(&empty);
+  let required: &[Value] = schema
+    .get("required")
+    .and_then(Value::as_array)
+    .map_or(&[], Vec::as_slice);
   let mut names: Vec<&str> = properties.keys().map(String::as_str).collect();
   // JS `sort()` compares UTF-16 code units.
   names.sort_by(|left, right| left.encode_utf16().cmp(right.encode_utf16()));
@@ -503,13 +520,13 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
   // An absent additionalProperties allows unknown keys when the object has
   // no properties.
   let unknown = Value::Bool(true);
-  match schema.get("additionalProperties") {
-    Some(Value::Bool(false)) => {}
-    None if !names.is_empty() => {}
-    additional => {
-      let additional = additional.unwrap_or(&unknown);
-      members.push(format!("[key: string]: {};", to_type(additional, context)));
-    }
+  let additional = match schema.get("additionalProperties") {
+    Some(Value::Bool(false)) => None,
+    None if !names.is_empty() => None,
+    value => Some(value.unwrap_or(&unknown)),
+  };
+  if let Some(additional) = additional {
+    members.push(format!("[key: string]: {};", to_type(additional, context)));
   }
   if members.is_empty() {
     return "{}".to_owned();
@@ -524,9 +541,10 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
         .filter(|line| !line.is_empty())
         .map(str::to_owned)
         .collect();
-      let tags = match context.tags {
-        Tags::Shown => constraint_tags(property),
-        Tags::Omitted => String::new(),
+      let tags = if context.tags == Tags::Shown {
+        constraint_tags(property)
+      } else {
+        String::new()
       };
       if !tags.is_empty() {
         lines.push(tags);
@@ -555,220 +573,5 @@ fn object_type(schema: &Map<String, Value>, context: &mut Context<'_>) -> String
 }
 
 #[cfg(test)]
-mod tests {
-  use serde_json::json;
-
-  use super::*;
-
-  #[test]
-  fn primitive_and_boolean_schemas() {
-    assert_eq!(schema_to_type(&json!(true)), "unknown");
-    assert_eq!(schema_to_type(&json!(false)), "never");
-    assert_eq!(schema_to_type(&json!(3)), "unknown");
-    assert_eq!(schema_to_type(&json!({"type": "integer"})), "number");
-    assert_eq!(
-      schema_to_type(&json!({"type": ["string", "null"]})),
-      "string | null"
-    );
-    assert_eq!(schema_to_type(&json!({"type": "date"})), "unknown");
-    assert_eq!(schema_to_type(&json!({})), "unknown");
-  }
-
-  #[test]
-  fn const_enum_and_unions() {
-    assert_eq!(schema_to_type(&json!({"const": "a\"b"})), "\"a\\\"b\"");
-    assert_eq!(
-      schema_to_type(&json!({"enum": ["a", 1, "a", null]})),
-      "\"a\" | 1 | null"
-    );
-    assert_eq!(schema_to_type(&json!({"enum": []})), "never");
-    assert_eq!(
-      schema_to_type(
-        &json!({"anyOf": [{"type": "string"}, {"type": "number"}, {"type": "string"}]})
-      ),
-      "string | number"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"oneOf": [{"type": "string"}, {}]})),
-      "unknown"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"allOf": [{"enum": ["a", "b"]}, {}, {"type": "string"}]})),
-      "(\"a\" | \"b\") & string"
-    );
-    assert_eq!(schema_to_type(&json!({"allOf": [{}]})), "unknown");
-  }
-
-  #[test]
-  fn arrays_and_tuples() {
-    assert_eq!(
-      schema_to_type(&json!({"type": "array", "items": {"type": "string"}})),
-      "Array<string>"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"prefixItems": [{"type": "string"}, {"type": "number"}]})),
-      "[string, number]"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"type": "array", "items": [{"type": "null"}]})),
-      "[null]"
-    );
-    assert_eq!(schema_to_type(&json!({"type": "array"})), "unknown[]");
-  }
-
-  #[test]
-  fn objects_on_one_line() {
-    assert_eq!(
-      schema_to_type(&json!({
-          "type": "object",
-          "properties": {"b": {"type": "number"}, "a": {"type": "string"}, "my-key": {}},
-          "required": ["a"],
-          "additionalProperties": false
-      })),
-      "{ a: string; b?: number; \"my-key\"?: unknown; }"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"type": "object"})),
-      "{ [key: string]: unknown; }"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"type": "object", "additionalProperties": false})),
-      "{}"
-    );
-    assert_eq!(
-      schema_to_type(&json!({"additionalProperties": {"type": "number"}})),
-      "{ [key: string]: number; }"
-    );
-  }
-
-  #[test]
-  fn objects_with_comments() {
-    let schema = json!({
-        "type": "object",
-        "properties": {
-            "limit": {
-                "type": "integer",
-                "description": "  How many.\nAt most 100. ",
-                "minimum": 1,
-                "maximum": 100,
-                "default": 20
-            },
-            "nested": {
-                "type": "object",
-                "properties": {"x": {"type": "string", "description": "X"}}
-            },
-            "query": {"type": "string"}
-        },
-        "required": ["query"],
-        "additionalProperties": true
-    });
-    assert_eq!(
-            schema_to_type(&schema),
-            "{\n  // How many.\n  // At most 100.\n  // @integer @minimum 1 @maximum 100 @default 20\n  limit?: number;\n  nested?: {\n    // X\n    x?: string;\n  };\n  query: string;\n  [key: string]: unknown;\n}"
-        );
-    assert_eq!(
-            schema_to_type_within(&schema, 150),
-            "{\n  // How many.\n  // At most 100.\n  limit?: number;\n  nested?: {\n    // X\n    x?: string;\n  };\n  query: string;\n  [key: string]: unknown;\n}"
-        );
-    assert_eq!(schema_to_type_within(&schema, 10), "unknown");
-  }
-
-  #[test]
-  fn constraint_tags_merge_branches_and_bounds() {
-    let schema = json!({
-        "properties": {
-            "n": {
-                "anyOf": [{"type": "integer", "minimum": 5, "exclusiveMaximum": true, "maximum": 9}, {"type": "null"}],
-                "minimum": 2,
-                "maximum": 50,
-                "format": "int",
-                "default": null,
-                "deprecated": true
-            },
-            "s": {"type": "string", "pattern": "a\nb", "minLength": 1.5, "uniqueItems": true}
-        }
-    });
-    assert_eq!(
-            schema_to_type(&schema),
-            "{\n  // @integer @minimum 5 @maximum 50 @exclusiveMaximum 9 @format int @deprecated\n  n?: number | null;\n  // @minLength 1.5 @pattern a\\u000ab @uniqueItems\n  s?: string;\n}"
-        );
-  }
-
-  #[test]
-  fn long_tags_are_left_out() {
-    let long = "x".repeat(80);
-    let schema = json!({"properties": {"a": {"type": "string", "pattern": long, "default": "d"}}});
-    assert_eq!(
-      schema_to_type(&schema),
-      "{\n  // @default \"d\"\n  a?: string;\n}"
-    );
-  }
-
-  #[test]
-  fn local_references() {
-    let schema = json!({
-        "$defs": {"Name": {"type": "string"}, "a/b": {"type": "number"}, "Node": {"properties": {"next": {"$ref": "#/$defs/Node"}}}},
-        "properties": {
-            "name": {"$ref": "#/$defs/Name"},
-            "escaped": {"$ref": "#/$defs/a~1b"},
-            "encoded": {"$ref": "#/%24defs/Name"},
-            "malformed": {"$ref": "#/$defs/%E0"},
-            "remote": {"$ref": "https://example.com/schema"},
-            "node": {"$ref": "#/$defs/Node"},
-            "flag": {"$ref": "#/$defs/missing"}
-        }
-    });
-    assert_eq!(
-            schema_to_type(&schema),
-            "{ encoded?: string; escaped?: number; flag?: unknown; malformed?: unknown; name?: string; node?: { next?: unknown; }; remote?: unknown; }"
-        );
-    assert_eq!(schema_to_type(&json!({"$ref": "#"})), "unknown");
-  }
-
-  #[test]
-  fn ref_expansions_are_bounded() {
-    let mut properties = Map::new();
-    for index in 0..33 {
-      properties.insert(format!("p{index:02}"), json!({"$ref": "#/$defs/T"}));
-    }
-    let schema = json!({"$defs": {"T": {"type": "string"}}, "properties": properties});
-    let rendered = schema_to_type(&schema);
-    assert!(
-      rendered.ends_with("p31?: string; p32?: unknown; }"),
-      "{rendered}"
-    );
-  }
-
-  #[test]
-  fn tool_signature_and_sample() {
-    let tool = CodemodeToolDeclaration {
-      name: "my-tool".to_owned(),
-      description: Some("  Reads a file.\n".to_owned()),
-      input_schema: Some(json!({"properties": {"path": {"type": "string"}}, "required": ["path"]})),
-      output_schema: Some(json!({"type": "string"})),
-    };
-    assert_eq!(
-      render_tool_signature(&tool, 16_000),
-      "my_tool(args: { path: string; }): Promise<string>;"
-    );
-    assert_eq!(
-      render_tool_signature(&tool, 5),
-      "my_tool(args: unknown): Promise<string>;"
-    );
-    assert_eq!(
-            render_tool_sample(&tool),
-            "Reads a file.\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { my_tool(args: { path: string; }): Promise<string>; };\n```"
-        );
-    let bare = CodemodeToolDeclaration {
-      name: "x".to_owned(),
-      description: None,
-      input_schema: None,
-      output_schema: None,
-    };
-    assert_eq!(
-            render_tool_sample(&bare),
-            "\n\ncodemode tool declaration:\n```ts\ndeclare const tools: { x(args: unknown): Promise<unknown>; };\n```"
-        );
-    assert_eq!(render_tool_output_type(None), "unknown");
-  }
-}
+#[path = "declarations_tests.rs"]
+mod tests;

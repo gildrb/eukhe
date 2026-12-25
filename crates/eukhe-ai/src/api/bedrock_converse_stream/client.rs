@@ -226,21 +226,23 @@ fn partition_dns_suffixes(region: &str) -> (&'static str, &'static str) {
   let global = region
     .strip_suffix("-global")
     .and_then(|id| aws_text::PARTITIONS.iter().position(|name| *name == id));
-  SUFFIXES[global
-    .or_else(|| aws_text::partition(region))
-    .unwrap_or_default()]
+  let partition = aws_text::partition(region);
+  SUFFIXES[global.or(partition).unwrap_or_default()]
 }
 
 /// The SDK's boolean env config (`booleanSelector`).
 fn boolean_env(name: &str) -> Result<bool, SdkError> {
-  match get_provider_env_value(name, None).as_deref() {
-    None | Some("false") => Ok(false),
-    Some("true") => Ok(true),
-    Some(other) => Err(SdkError::plain(
+  let value = get_provider_env_value(name, None);
+  if value.as_deref() == Some("true") {
+    return Ok(true);
+  }
+  if let Some(other) = value.as_deref().filter(|other| *other != "false") {
+    return Err(SdkError::plain(
       "Error",
       format!("Cannot load env \"{name}\". Expected \"true\" or \"false\", got {other}."),
-    )),
+    ));
   }
+  Ok(false)
 }
 
 /// The endpoint ruleset of `bedrock-runtime`.
@@ -305,12 +307,11 @@ fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
   let mut headers: Vec<(String, String)> = Vec::new();
   for (name, value) in response.headers() {
     let value = String::from_utf8_lossy(value.as_bytes()).into_owned();
-    match headers.iter_mut().find(|(key, _)| key == name.as_str()) {
-      Some(entry) => {
-        entry.1.push_str(", ");
-        entry.1.push_str(&value);
-      }
-      None => headers.push((name.as_str().to_owned(), value)),
+    if let Some(entry) = headers.iter_mut().find(|(key, _)| key == name.as_str()) {
+      entry.1.push_str(", ");
+      entry.1.push_str(&value);
+    } else {
+      headers.push((name.as_str().to_owned(), value));
     }
   }
   headers
@@ -563,9 +564,10 @@ fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, Sdk
 
 /// A thrown structure has no fields when its payload is not an object.
 fn exception_data(value: JsonValue) -> JsonObject {
-  match value {
-    JsonValue::Object(data) => data,
-    _ => JsonObject::new(),
+  if let JsonValue::Object(data) = value {
+    data
+  } else {
+    JsonObject::new()
   }
 }
 
@@ -596,12 +598,10 @@ fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, B
             "Cannot destructure property 'value' of 'message.headers[\":message-type\"]' as it is undefined.",
         )));
   };
-  let message_type = match message_type {
-    HeaderValue::String(kind) => parse_tag(kind),
-    HeaderValue::Bool(_)
-    | HeaderValue::Integer(_)
-    | HeaderValue::Binary(_)
-    | HeaderValue::Uuid(_) => None,
+  let message_type = if let HeaderValue::String(kind) = message_type {
+    parse_tag(kind)
+  } else {
+    None
   };
   match message_type {
     Some(MessageType::Error) => {
@@ -633,10 +633,10 @@ fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, B
       Ok(read_event_member(&member, message.body)?.map(|value| StreamItem { member, value }))
     }
     None => {
-      let event_type = message
-        .headers
-        .get(":event-type")
-        .map_or_else(|| "undefined".to_owned(), HeaderValue::to_js_string);
+      let event_type = crate::api::undefined_or(
+        message.headers.get(":event-type"),
+        HeaderValue::to_js_string,
+      );
       Err(BedrockFailure::Sdk(SdkError::plain(
         "Error",
         format!("Unrecognizable event type: {event_type}"),
@@ -708,9 +708,10 @@ enum Auth<'a> {
 #[allow(clippy::too_many_lines)]
 pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, BedrockFailure> {
   let config = request.config;
-  let region = match &config.region {
-    Some(region) => region.clone(),
-    None => resolve_default_region(config.profile.as_deref(), request.signal).await?,
+  let region = if let Some(region) = &config.region {
+    region.clone()
+  } else {
+    resolve_default_region(config.profile.as_deref(), request.signal).await?
   };
   let endpoint = resolve_endpoint(config, &region)?;
   let auth = match (&config.token, &config.credentials) {
@@ -919,9 +920,9 @@ async fn deserialize_http_error(
     Ok(text) => text,
     Err(error) => return error,
   };
+  // The deserializer middleware decorates the `SyntaxError`.
   let data = match parse_body(text.as_bytes()) {
     Ok(data) => data,
-    // The deserializer middleware decorates the `SyntaxError`.
     Err(error) => return with_deserialization_context(error, status, headers),
   };
   let object = data.as_object();
@@ -984,48 +985,5 @@ fn civil(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn parses_imf_fixdates() {
-    let ms = parse_http_date("Tue, 06 Oct 2026 20:25:28 GMT").expect("parses");
-    assert_eq!(civil(ms), (2026, 10, 6, 20, 25, 28));
-    assert_eq!(parse_http_date("garbage"), None);
-    let mut skew = ClockSkew::default();
-    let date = "Sun, 1 Jan 1970 00:00:-9223372036854775 GMT";
-    assert!(skew.update(&[("date".to_owned(), date.to_owned())]));
-    assert_eq!(skew.signing_time(), UNIX_EPOCH);
-  }
-
-  #[test]
-  fn sanitizes_error_codes_like_the_sdk() {
-    assert_eq!(
-      sanitize_error_code("ValidationException:http://internal.amazon.com/coral/"),
-      "ValidationException"
-    );
-    assert_eq!(
-      sanitize_error_code("com.amazon#ThrottlingException"),
-      "ThrottlingException"
-    );
-  }
-
-  #[test]
-  fn resolves_partition_dns_suffixes() {
-    assert_eq!(partition_dns_suffixes("us-east-1").0, "amazonaws.com");
-    assert_eq!(partition_dns_suffixes("cn-north-1").0, "amazonaws.com.cn");
-    assert_eq!(partition_dns_suffixes("us-iso-east-1").0, "c2s.ic.gov");
-    assert_eq!(partition_dns_suffixes("mars").0, "amazonaws.com");
-  }
-
-  #[test]
-  fn classifies_retryable_errors() {
-    let mut throttled = SdkError::plain("ThrottlingException", "slow");
-    throttled.service_exception = true;
-    assert_eq!(retry_for(&throttled), Some(Retry::THROTTLING));
-    let refused =
-      SdkError::plain("Error", "connect ECONNREFUSED 127.0.0.1:1").with_code("ECONNREFUSED");
-    assert_eq!(retry_for(&refused), Some(Retry::TRANSIENT));
-    assert_eq!(retry_for(&request_aborted()), None);
-  }
-}
+#[path = "client_tests.rs"]
+mod tests;

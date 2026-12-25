@@ -187,11 +187,12 @@ impl Backend {
       menus: support(accessibility),
       applications: Support::Supported,
       escape_stop: support(quartz::listen_event_access() && session.secure_input.is_none()),
-      secure_input: match session.secure_input {
-        Some(pid) => SecureInput::On {
+      secure_input: if let Some(pid) = session.secure_input {
+        SecureInput::On {
           app: appkit::app(pid).and_then(|app| app.name),
-        },
-        None => SecureInput::Off,
+        }
+      } else {
+        SecureInput::Off
       },
       screen: ScreenState {
         lock: if session.locked {
@@ -328,9 +329,15 @@ impl Backend {
       }
       Err(code) => return Err(ax::refused(code, "asking whether the value is writable")),
     }
-    let field = match element.read("AXSubrole") {
-      Ok(Some(Value::Text(subrole))) if subrole == "AXSecureTextField" => FieldKind::Secure,
-      Ok(_) | Err(_) => FieldKind::Plain,
+    let subrole = element.read("AXSubrole");
+    let secure = matches!(
+      &subrole,
+      Ok(Some(Value::Text(subrole))) if subrole == "AXSecureTextField"
+    );
+    let field = if secure {
+      FieldKind::Secure
+    } else {
+      FieldKind::Plain
     };
     let pid = element_pid(element)?;
     let write = || {
@@ -350,11 +357,13 @@ impl Backend {
 
   /// The listed window `element` sits in, as input addresses it.
   fn element_window(&mut self, element: &AxHandle) -> Result<Window, Error> {
-    let wid = ax::element_window_id(&self.spi, element).ok_or_else(|| {
-      Error::Refused(Refusal::Ax {
-        detail: "the element's window could not be identified".into(),
-      })
-    })?;
+    let Some(wid) = ax::element_window_id(&self.spi, element) else {
+      return Err(::core::convert::Into::into({
+        Error::Refused(Refusal::Ax {
+          detail: "the element's window could not be identified".into(),
+        })
+      }));
+    };
     self
       .windows()?
       .into_iter()
@@ -465,9 +474,10 @@ impl Backend {
     let Ok(Some(Value::Text(value))) = element.read("AXValue") else {
       return Err(unread());
     };
-    let focus = match element.read("AXFocused") {
-      Ok(Some(Value::Bool(true))) => Focus::Focused,
-      Ok(_) | Err(_) => Focus::Unfocused,
+    let focus = if matches!(element.read("AXFocused"), Ok(Some(Value::Bool(true)))) {
+      Focus::Focused
+    } else {
+      Focus::Unfocused
     };
     Ok(SelectionReadback {
       range: Utf16Range {
@@ -586,16 +596,13 @@ impl AxRead for Backend {
     let total = u32::try_from(children.len()).unwrap_or(u32::MAX);
     let actions = handle.actions().unwrap_or_default();
     let mut props = ax::props(&values, total, bounds, actions, ax::linked_label)?;
-    match answer {
-      ax::Answer::Answered => {
-        let kept = total.min(max_children);
-        children.truncate(usize::try_from(kept).unwrap_or(usize::MAX));
-        props.unread_children = Unread::Count(total - kept);
-      }
-      ax::Answer::Unanswered => {
-        props.unread_children = Unread::Unknown;
-        props.fields = Completeness::Partial;
-      }
+    if answer == ax::Answer::Answered {
+      let kept = total.min(max_children);
+      children.truncate(usize::try_from(kept).unwrap_or(usize::MAX));
+      props.unread_children = Unread::Count(total - kept);
+    } else {
+      props.unread_children = Unread::Unknown;
+      props.fields = Completeness::Partial;
     }
     Ok((props, children))
   }
@@ -616,9 +623,10 @@ impl AxRead for Backend {
   /// An app answers `InvalidUIElement` only for an element it no longer
   /// has; a busy app answers otherwise.
   fn liveness(&mut self, handle: &AxHandle) -> Liveness {
-    match handle.read("AXRole") {
-      Err(AxCode::InvalidElement) => Liveness::Gone,
-      Ok(_) | Err(_) => Liveness::Alive,
+    if matches!(handle.read("AXRole"), Err(AxCode::InvalidElement)) {
+      Liveness::Gone
+    } else {
+      Liveness::Alive
     }
   }
 
@@ -627,11 +635,13 @@ impl AxRead for Backend {
   }
 
   fn value_settable(&mut self, handle: &AxHandle) -> Settable {
-    match handle.settable("AXValue") {
-      Ok(true) => Settable::Yes,
-      Ok(false) => Settable::No,
-      Err(_) => Settable::Unknown,
-    }
+    handle.settable("AXValue").map_or(Settable::Unknown, |ok| {
+      if ok {
+        Settable::Yes
+      } else {
+        Settable::No
+      }
+    })
   }
 }
 

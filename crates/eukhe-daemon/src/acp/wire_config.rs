@@ -71,10 +71,10 @@ pub(super) async fn handle_set_config_option(
     refresh_wire_config(link, &daemon_session_id, &config, &producer).await
   }
   .await;
-  let response = match outcome {
-    Ok(options) => jsonrpc::response(&id, &config_options_value(&options)),
-    Err(error) => error.response(&id),
-  };
+  let response = (outcome).map_or_else(
+    |error| error.response(&id),
+    |options| jsonrpc::response(&id, &config_options_value(&options)),
+  );
   let _ = tx.send(response);
 }
 
@@ -174,12 +174,16 @@ async fn apply_wire_config(
       let models = fetch_available_models(link, daemon_session_id)
         .await
         .map_err(|source| WireConfigError::DiscoveryUnavailable { source })?;
-      let model = models
+      let Some(model) = models
         .iter()
         .find(|model| model_value(&model.provider, &model.id) == value)
-        .ok_or_else(|| WireConfigError::UnavailableModel {
-          value: value.to_string(),
-        })?;
+      else {
+        return Err(::core::convert::Into::into(
+          WireConfigError::UnavailableModel {
+            value: value.to_string(),
+          },
+        ));
+      };
       let response = link
         .request(DaemonCommand::SetModel {
           id: None,
@@ -201,10 +205,12 @@ async fn apply_wire_config(
       let Some(state) = fetch_connection_state(link, daemon_session_id).await else {
         return Err(WireConfigError::StateUnreadable);
       };
-      let levels: Vec<String> = match state.get("availableThinkingLevels") {
-        Some(levels) => serde_json::from_value(levels.clone())
-          .map_err(|source| WireConfigError::LevelsMalformed { source })?,
-        None => return Err(WireConfigError::LevelsMissing),
+      let levels: Vec<String> = {
+        let Some(levels) = state.get("availableThinkingLevels") else {
+          return Err(WireConfigError::LevelsMissing);
+        };
+        serde_json::from_value(levels.clone())
+          .map_err(|source| WireConfigError::LevelsMalformed { source })?
       };
       let supported =
         levels.iter().any(|level| level != "off") && levels.iter().any(|level| level == value);

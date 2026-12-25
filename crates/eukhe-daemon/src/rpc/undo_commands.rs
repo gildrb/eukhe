@@ -34,8 +34,12 @@ pub(crate) async fn get_turn_diff(
   state: &Arc<RpcState>,
   payload: &Value,
 ) -> Result<ResponseData, RpcCommandError> {
-  let scope =
-    diff_scope(payload).map_err(|_| RpcCommandError::missing("get_turn_diff", "scope"))?;
+  let Ok(scope) = diff_scope(payload) else {
+    return Err(::core::convert::Into::into(RpcCommandError::missing(
+      "get_turn_diff",
+      "scope",
+    )));
+  };
   let session = state.session.session().await;
   let reply = turn_diff(&session, scope).await?;
   ResponseData::serialized(reply)

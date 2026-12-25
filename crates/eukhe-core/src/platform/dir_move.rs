@@ -18,12 +18,14 @@ use super::fs::{rename_no_replace, sync_directory};
 /// `AlreadyExists` when `from` and `to` both hold a directory this move did
 /// not make (nothing is removed); else the OS error.
 pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
-  let parent = to.parent().ok_or_else(|| {
-    io::Error::new(
-      io::ErrorKind::InvalidInput,
-      format!("{} has no parent directory", to.display()),
-    )
-  })?;
+  let Some(parent) = to.parent() else {
+    return Err(::core::convert::Into::into({
+      io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("{} has no parent directory", to.display()),
+      )
+    }));
+  };
   let lock = fs::File::open(parent)?;
   lock.lock()?;
   let (staging, mark) = (sibling(to, ".moving"), sibling(to, ".moved"));
@@ -37,23 +39,22 @@ pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
   if !not_found_as(fs::symlink_metadata(from).map(|meta| meta.is_dir()), false)? {
     return Ok(());
   }
-  match rename_no_replace(from, to) {
-    Ok(()) => {
-      sync_directory(parent)?;
-      return from.parent().map_or(Ok(()), sync_directory);
-    }
-    Err(error) if error.kind() == io::ErrorKind::CrossesDevices => {}
-    Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {
-      return Err(io::Error::new(
-        io::ErrorKind::AlreadyExists,
-        format!(
-          "{} and {} both hold a directory",
-          from.display(),
-          to.display()
-        ),
-      ));
-    }
-    Err(error) => return Err(error),
+  let Err(error) = rename_no_replace(from, to) else {
+    sync_directory(parent)?;
+    return from.parent().map_or(Ok(()), sync_directory);
+  };
+  if error.kind() == io::ErrorKind::AlreadyExists {
+    return Err(io::Error::new(
+      io::ErrorKind::AlreadyExists,
+      format!(
+        "{} and {} both hold a directory",
+        from.display(),
+        to.display()
+      ),
+    ));
+  }
+  if error.kind() != io::ErrorKind::CrossesDevices {
+    return Err(error);
   }
   copy_tree(from, &staging)?;
   fs::File::create(&mark)?.sync_all()?;
@@ -76,10 +77,7 @@ fn finish(from: &Path, mark: &Path, parent: &Path) -> io::Result<()> {
 /// `result` with `io::ErrorKind::NotFound` read as `absent`: the entry is
 /// already not there, which is an outcome the caller accepts.
 fn not_found_as<T>(result: io::Result<T>, absent: T) -> io::Result<T> {
-  match result {
-    Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(absent),
-    outcome => outcome,
-  }
+  super::fs::or_missing(result, absent)
 }
 
 /// `path` with `suffix` appended to its last component.
@@ -97,12 +95,15 @@ fn exists(path: &Path) -> io::Result<bool> {
 /// Remove the entry at `path` (a directory with everything under it; a
 /// symlink itself, not its target); nothing there is no error.
 fn remove(path: &Path) -> io::Result<()> {
-  let removed = match fs::symlink_metadata(path) {
-    Ok(meta) if meta.is_dir() => fs::remove_dir_all(path),
-    Ok(_) => fs::remove_file(path),
-    Err(error) => Err(error),
+  let Some(meta) = super::fs::missing(fs::symlink_metadata(path))? else {
+    return Ok(());
   };
-  not_found_as(removed, ())
+  let removed = if meta.is_dir() {
+    fs::remove_dir_all(path)
+  } else {
+    fs::remove_file(path)
+  };
+  super::fs::missing(removed).map(drop)
 }
 
 /// Copy the directory `from` to the new `to`: files with their bytes and

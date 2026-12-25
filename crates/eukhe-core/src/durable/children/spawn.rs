@@ -130,10 +130,16 @@ fn spawn_kwargs(
         .map(str::to_owned),
     )
   };
-  let report = match optional_string_kwarg(kwargs, "report", operation)? {
-    None | Some("inbox") => ReportMode::Inbox,
-    Some("silent") => ReportMode::Silent,
-    Some(_) => bail!("{operation} report must be \"inbox\" or \"silent\""),
+  let report = if let Some(value) = optional_string_kwarg(kwargs, "report", operation)? {
+    if value == "silent" {
+      ReportMode::Silent
+    } else if value == "inbox" {
+      ReportMode::Inbox
+    } else {
+      bail!("{operation} report must be \"inbox\" or \"silent\"");
+    }
+  } else {
+    ReportMode::Inbox
   };
   Ok(SpawnKwargs {
     name,
@@ -286,9 +292,10 @@ impl Gathered {
 
 /// The place of child `dir` of a session at `place`.
 fn child_place(place: &TreePlace, dir: Dir, half: &Half) -> TreePlace {
-  let (role, step) = match dir {
-    Dir::Left => (TreeRole::Left, 'L'),
-    Dir::Right => (TreeRole::Right, 'R'),
+  let (role, step) = if dir == Dir::Left {
+    (TreeRole::Left, 'L')
+  } else {
+    (TreeRole::Right, 'R')
   };
   TreePlace {
     role,
@@ -464,11 +471,12 @@ pub(super) async fn admit_spawns(
             )
             .await?;
           if let Some(local) = local.as_mut() {
-            match slot {
-              Slot::Side { dir: Dir::Left } => local.left = Some(task_id.get()),
-              Slot::Side { dir: Dir::Right } => local.right = Some(task_id.get()),
-              Slot::Help { .. } => local.helps.push(task_id.get()),
-              Slot::Root | Slot::External => {}
+            if let Slot::Side { dir: Dir::Left } = slot {
+              local.left = Some(task_id.get());
+            } else if let Slot::Side { dir: Dir::Right } = slot {
+              local.right = Some(task_id.get());
+            } else if let Slot::Help { .. } = slot {
+              local.helps.push(task_id.get());
             }
           }
           let identity = child_identity(&parent_session_id, task_id);
@@ -545,15 +553,17 @@ pub(super) async fn admit_spawns(
   let mut handles = Vec::with_capacity(task_ids.len());
   let mut failures = Vec::new();
   for task_id in &task_ids {
-    match wait_for_admission(&harness, conversation_id, *task_id).await {
-      Ok(row) => handles.push(RlmSpawnHandle {
-        rlm_child_id: row.rlm_child_id,
-        name: row.session_name,
-        session_dir: row.session_dir.unwrap_or_default(),
-        model: row.model.unwrap_or_default(),
-      }),
-      Err(error) => failures.push(format!("{error:#}")),
-    }
+    (wait_for_admission(&harness, conversation_id, *task_id).await).map_or_else(
+      |error| failures.push(format!("{error:#}")),
+      |row| {
+        handles.push(RlmSpawnHandle {
+          rlm_child_id: row.rlm_child_id,
+          name: row.session_name,
+          session_dir: row.session_dir.unwrap_or_default(),
+          model: row.model.unwrap_or_default(),
+        });
+      },
+    );
   }
   if failures.is_empty() {
     return Ok(handles);
@@ -592,9 +602,10 @@ async fn rollback_admission(
   previous: Option<Local>,
 ) {
   let rollback = commit(harness, conversation_id, move |tx| async move {
-    match previous {
-      Some(local) => tree::tx_put_local(&tx, conversation_id, &local).await?,
-      None => {
+    if let Some(local) = previous {
+      tree::tx_put_local(&tx, conversation_id, &local).await?;
+    } else {
+      {
         tx.doc(&tree::TREE_DOC, conversation_id)
           .await?
           .set("local", Value::Null)?;
@@ -656,10 +667,11 @@ pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Resu
   )?;
   let admission = node.map_or(Admission::Help, Admission::External);
   let handles = admit_spawns(&children, call.call.as_ref(), vec![spec], admission).await?;
-  let handle = handles
-    .into_iter()
-    .next()
-    .ok_or_else(|| anyhow!("{OPERATION} admitted no child"))?;
+  let Some(handle) = handles.into_iter().next() else {
+    return Err(::core::convert::Into::into(anyhow!(
+      "{OPERATION} admitted no child"
+    )));
+  };
   Ok(serde_json::to_value(&handle)?)
 }
 
@@ -782,10 +794,11 @@ pub(super) async fn show_spawn_failure(
     .closing
     .admit(|| async {
       let entry = notice.draft()?;
-      let conversation = harness
-        .conversation(api.conversation_id(), &cx())
-        .await?
-        .ok_or_else(|| anyhow!("the calling conversation does not exist"))?;
+      let Some(conversation) = harness.conversation(api.conversation_id(), &cx()).await? else {
+        return Err(::core::convert::Into::into(anyhow!(
+          "the calling conversation does not exist"
+        )));
+      };
       conversation
         .submit(
           SubmissionDraft::Write(WriteSubmissionDraft {
@@ -863,14 +876,19 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
 /// The keys a check of `kind` takes (the `CheckSpec` wire shape); `None`
 /// for a kind that is no check.
 fn check_keys(kind: &str) -> Option<&'static [&'static str]> {
-  let keys: &'static [&'static str] = match kind {
-    "command" => &["kind", "command", "expect", "timeoutMs", "protect"],
-    "judge" => &["kind", "condition", "evidence", "model"],
-    "until" => &["kind", "command", "timeoutMs"],
-    "intent" => &["kind", "model"],
-    _ => return None,
-  };
-  Some(keys)
+  const CHECK_KEYS: &[(&str, &[&str])] = &[
+    (
+      "command",
+      &["kind", "command", "expect", "timeoutMs", "protect"],
+    ),
+    ("judge", &["kind", "condition", "evidence", "model"]),
+    ("until", &["kind", "command", "timeoutMs"]),
+    ("intent", &["kind", "model"]),
+  ];
+  CHECK_KEYS
+    .iter()
+    .find(|(name, _)| *name == kind)
+    .map(|(_, keys)| *keys)
 }
 
 /// One check of `accept`: a `CheckSpec` object. A kernel's `snake_case`
@@ -972,15 +990,15 @@ fn admission_failure(task_id: TaskId, state: &TaskState) -> Option<anyhow::Error
   let TaskState::Terminal { outcome } = state else {
     return None;
   };
-  Some(match outcome {
-    TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } => {
-      anyhow!("{}", error.message)
-    }
-    TaskOutcome::Orphaned { reason } => anyhow!("{reason}"),
-    TaskOutcome::Completed { .. } | TaskOutcome::Aborted { .. } => {
-      anyhow!("RLM child task {task_id} ended before its child was created")
-    }
-  })
+  if let TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } = outcome {
+    Some(anyhow!("{}", error.message))
+  } else if let TaskOutcome::Orphaned { reason } = outcome {
+    Some(anyhow!("{reason}"))
+  } else {
+    Some(anyhow!(
+      "RLM child task {task_id} ended before its child was created"
+    ))
+  }
 }
 
 /// Wait until the `spawn` phase of `task_id` admitted its child (the row

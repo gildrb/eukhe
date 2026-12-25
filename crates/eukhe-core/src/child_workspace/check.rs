@@ -76,9 +76,10 @@ impl CheckRun {
         workspace,
       } => {
         let (seconds, tenths) = (duration_ms / 1000, duration_ms % 1000 / 100);
-        let lines = match outcome {
-          CheckOutcome::Passed => Vec::new(),
-          CheckOutcome::Failed { .. } | CheckOutcome::TimedOut => last_lines(output, VERDICT_LINES),
+        let lines = if matches!(outcome, CheckOutcome::Passed) {
+          Vec::new()
+        } else {
+          last_lines(output, VERDICT_LINES)
         };
         let verdict = outcome.verdict();
         let mut text = if lines.is_empty() {
@@ -212,9 +213,13 @@ pub(super) fn detect(dir: &Path, touched: &[PathBuf]) -> Option<String> {
     let targets = if tests.is_empty() { projects } else { tests };
     let args: Vec<String> = targets
       .iter()
-      .map(|target| match target.to_string_lossy() {
-        name if name.is_empty() => ".".to_owned(),
-        name => quote(&name),
+      .map(|target| {
+        let name = target.to_string_lossy();
+        if name.is_empty() {
+          ".".to_owned()
+        } else {
+          quote(&name)
+        }
       })
       .collect();
     steps.push(format!("python -m pytest {}", args.join(" ")));
@@ -322,10 +327,14 @@ async fn run(
   })
   .await;
   let outcome = match ended {
-    Ok(Ok(status)) => match status.code() {
-      Some(0) => CheckOutcome::Passed,
-      code => CheckOutcome::Failed { code },
-    },
+    Ok(Ok(status)) => {
+      let code = status.code();
+      if code == Some(0) {
+        CheckOutcome::Passed
+      } else {
+        CheckOutcome::Failed { code }
+      }
+    }
     Ok(Err(error)) => {
       tail.extend_from_slice(format!("\nreading the check failed: {error}").as_bytes());
       CheckOutcome::Failed { code: None }

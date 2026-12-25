@@ -151,10 +151,14 @@ pub fn resolve_azure_base_url(
     .map(str::to_owned)
     .or_else(|| get_provider_env_value("AZURE_OPENAI_RESOURCE_NAME", env));
 
-  let resolved = base_url
+  let Some(resolved) = base_url
     .or_else(|| resource_name.as_deref().map(build_default_base_url))
     .or_else(|| (!model_base_url.is_empty()).then(|| model_base_url.to_owned()))
-    .ok_or(AzureConfigError::MissingBaseUrl)?;
+  else {
+    return Err(::core::convert::Into::into(
+      AzureConfigError::MissingBaseUrl,
+    ));
+  };
 
   normalize_azure_base_url(&resolved)
 }

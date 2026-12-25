@@ -45,10 +45,7 @@ impl Role {
   /// Whether a provider (text) model can serve the role.
   #[must_use]
   pub fn takes_remote(self) -> bool {
-    match self {
-      Role::Tiny | Role::Judge | Role::Translate => true,
-      Role::Speech | Role::Dictation => false,
-    }
+    matches!(self, Role::Tiny | Role::Judge | Role::Translate)
   }
 }
 
@@ -65,9 +62,10 @@ impl Candidate {
   /// Parses a selector: `local/<id>` is local, anything else remote.
   #[must_use]
   pub fn parse(selector: &str) -> Candidate {
-    match selector.strip_prefix(LOCAL_PREFIX) {
-      Some(id) => Candidate::Local(id.to_owned()),
-      None => Candidate::Remote(selector.to_owned()),
+    if let Some(id) = selector.strip_prefix(LOCAL_PREFIX) {
+      Candidate::Local(id.to_owned())
+    } else {
+      Candidate::Remote(selector.to_owned())
     }
   }
 
@@ -130,9 +128,10 @@ pub fn pick<'a, T: PartialEq>(chain: &'a [T], up: &[T]) -> Pick<&'a T> {
         0 => {
           let bound = u32::try_from(chain.len()).unwrap_or(u32::MAX);
           let at = reader.tag_of(bound, "a model of the chain")?;
-          match usize::try_from(at).ok().and_then(|at| chain.get(at)) {
-            Some(model) => Pick::Use(model),
-            None => {
+          if let Some(model) = usize::try_from(at).ok().and_then(|at| chain.get(at)) {
+            Pick::Use(model)
+          } else {
+            {
               return Err(WireError::Malformed {
                 at: 0,
                 expected: "a model of the chain",

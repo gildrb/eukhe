@@ -1,0 +1,126 @@
+use super::*;
+use crate::session_store::{session_file_name, SessionFile};
+use std::path::PathBuf;
+
+fn temp_dir() -> PathBuf {
+  let dir = std::env::temp_dir().join(format!("pa-catalog-{}", uuid::Uuid::new_v4()));
+  std::fs::create_dir_all(&dir).unwrap();
+  dir
+}
+
+fn write_session(dir: &Path, cwd: &str, name: Option<&str>) -> (String, PathBuf) {
+  let mut session = SessionFile::create(cwd, None, 0);
+  if let Some(name) = name {
+    session.append_session_info(name);
+  }
+  session.append_message(&serde_json::json!({
+      "role": "user", "content": "hi", "timestamp": 1u64
+  }));
+  let path = dir.join(session_file_name(session.session_id()));
+  session.set_path(path.clone());
+  session.rewrite().unwrap();
+  (session.session_id().to_string(), path)
+}
+
+#[test]
+fn resolves_by_id_prefix_and_exact_name() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  let (id, _path) = write_session(&dir, "/work/a", Some("alpha"));
+  let found = resolve_saved_session(&dir, &archive, &id[..8], "/work/a")
+    .unwrap()
+    .expect("id prefix resolves");
+  assert_eq!(found.id, id);
+  let found = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
+    .unwrap()
+    .expect("name resolves");
+  assert_eq!(found.id, id);
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn local_scope_wins_and_global_is_the_fallback() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  let (id, _path) = write_session(&dir, "/work/a", Some("alpha"));
+  // A different cwd still resolves through the global pass.
+  let found = resolve_saved_session(&dir, &archive, "alpha", "/work/other")
+    .unwrap()
+    .expect("global fallback");
+  assert_eq!(found.id, id);
+  // The local pass serves the session's own cwd.
+  let found = resolve_saved_session(&dir, &archive, &id[..8], "/work/a")
+    .unwrap()
+    .expect("local pass");
+  assert_eq!(found.cwd, "/work/a");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn ambiguous_selectors_carry_the_ts_error() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  write_session(&dir, "/work/a", Some("alpha"));
+  write_session(&dir, "/work/a", Some("alpha"));
+  let error = resolve_saved_session(&dir, &archive, "alpha", "/work/a").unwrap_err();
+  assert_eq!(error.to_string(), "Ambiguous session selector \"alpha\"");
+  let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn an_archived_match_restores_into_the_sessions_dir() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  std::fs::create_dir_all(&archive).unwrap();
+  let (id, path) = write_session(&archive, "/work/a", Some("alpha"));
+  // The archived file restores and resolves with its live path.
+  let found = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
+    .unwrap()
+    .expect("archived name resolves");
+  assert_eq!(found.id, id);
+  assert_eq!(found.path, dir.join(session_file_name(&id)));
+  assert!(dir.join(session_file_name(&id)).is_file(), "restored live");
+  assert!(!path.is_file(), "left the archive");
+  // After the restore the live catalog serves the selector, and a
+  // second resolve does not fail (no stale archive row).
+  let again = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
+    .unwrap()
+    .expect("live again");
+  assert_eq!(again.path, dir.join(session_file_name(&id)));
+}
+
+#[test]
+fn live_matches_win_over_archived_ones() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  std::fs::create_dir_all(&archive).unwrap();
+  let (live_id, _path) = write_session(&dir, "/work/a", Some("alpha"));
+  let (archived_id, _path) = write_session(&archive, "/work/a", Some("alpha"));
+  let found = resolve_saved_session(&dir, &archive, "alpha", "/work/a")
+    .unwrap()
+    .expect("resolves");
+  assert_eq!(found.id, live_id);
+  assert!(archive.join(session_file_name(&archived_id)).is_file());
+  assert!(dir.join(session_file_name(&live_id)).is_file());
+}
+
+#[test]
+fn an_ambiguous_archive_selector_carries_the_ts_error() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  std::fs::create_dir_all(&archive).unwrap();
+  write_session(&archive, "/work/a", Some("alpha"));
+  write_session(&archive, "/work/a", Some("alpha"));
+  let error = resolve_saved_session(&dir, &archive, "alpha", "/work/a").unwrap_err();
+  assert_eq!(error.to_string(), "Ambiguous session selector \"alpha\"");
+}
+
+#[test]
+fn a_miss_is_none_not_an_error() {
+  let dir = temp_dir();
+  let archive = dir.join("archive");
+  write_session(&dir, "/work/a", Some("alpha"));
+  let found = resolve_saved_session(&dir, &archive, "ghost", "/work/a").unwrap();
+  assert!(found.is_none());
+  let _ = std::fs::remove_dir_all(&dir);
+}

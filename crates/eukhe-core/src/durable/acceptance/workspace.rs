@@ -107,11 +107,10 @@ impl StateParts {
   /// there is none of them (no effect, no user message, no workspace),
   /// the state of a conversation that never had an acceptance or a turn.
   pub(crate) fn state(&self) -> u64 {
-    let print = match self.print {
-      Some(print) => print,
-      None if self.marks == Marks::default() => return 0,
-      None => [0; 32],
-    };
+    if self.print.is_none() && self.marks == Marks::default() {
+      return 0;
+    }
+    let print = self.print.unwrap_or([0; 32]);
     let mut hasher = Sha256::new();
     hasher.update(self.marks.effect.to_le_bytes());
     hasher.update(self.marks.user.to_le_bytes());
@@ -141,9 +140,10 @@ pub(crate) async fn state_parts(
   cx: &Context,
 ) -> SessionResult<StateParts> {
   let marks = marks(conversation, cx).await?;
-  let print = match workspace {
-    Some(cwd) => Some(fingerprint(cwd).await),
-    None => None,
+  let print = if let Some(cwd) = workspace {
+    Some(fingerprint(cwd).await)
+  } else {
+    None
   };
   Ok(StateParts { marks, print })
 }
@@ -282,9 +282,10 @@ fn hash_file(path: &Path, hasher: &mut Sha256) {
     return;
   };
   if meta.is_file() && meta.len() <= MAX_HASHED_FILE {
-    match std::fs::read(path) {
-      Ok(bytes) => field(hasher, &Sha256::digest(&bytes)),
-      Err(_) => field(hasher, b"unreadable"),
+    if let Ok(bytes) = std::fs::read(path) {
+      field(hasher, &Sha256::digest(&bytes));
+    } else {
+      field(hasher, b"unreadable");
     }
   } else {
     hash_meta(&meta, hasher);
@@ -415,9 +416,12 @@ fn user_text(content: &UserContent) -> String {
     UserContent::Text(text) => text.clone(),
     UserContent::Blocks(blocks) => blocks
       .iter()
-      .map(|block| match block {
-        UserContentBlock::Text(text) => text.text.to_string(),
-        UserContentBlock::Image(_) => "[image]".to_owned(),
+      .map(|block| {
+        if let UserContentBlock::Text(text) = block {
+          text.text.to_string()
+        } else {
+          "[image]".to_owned()
+        }
       })
       .collect::<Vec<_>>()
       .join("\n"),
@@ -465,137 +469,5 @@ pub(crate) async fn user_messages(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// The fingerprint of a plain directory moves with a file's content
-  /// change, a new file and a removed one, and stands when nothing
-  /// changed, a file rewritten with the same bytes included.
-  #[test]
-  fn a_directory_fingerprint_moves_with_every_file_change() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let first = fingerprint_blocking(dir.path());
-    assert_eq!(first, fingerprint_blocking(dir.path()));
-    std::fs::write(dir.path().join("a.txt"), "one").expect("write");
-    let written = fingerprint_blocking(dir.path());
-    assert_ne!(written, first);
-    std::fs::write(dir.path().join("a.txt"), "one more").expect("write");
-    let grown = fingerprint_blocking(dir.path());
-    assert_ne!(grown, written);
-    std::thread::sleep(std::time::Duration::from_millis(20));
-    std::fs::write(dir.path().join("a.txt"), "one more").expect("write");
-    assert_eq!(fingerprint_blocking(dir.path()), grown);
-    std::fs::remove_file(dir.path().join("a.txt")).expect("remove");
-    assert_eq!(fingerprint_blocking(dir.path()), first);
-  }
-
-  /// The fingerprint of a git workspace moves with a tracked edit and
-  /// with an untracked file's content, never with an ignored file.
-  #[test]
-  fn a_git_fingerprint_moves_with_tracked_and_untracked_changes() {
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let run = |args: &[&str]| {
-      let status = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("git runs");
-      assert!(status.success(), "git {args:?}");
-    };
-    run(&["init", "-q"]);
-    std::fs::write(root.join(".gitignore"), "ignored.txt\n").expect("write");
-    std::fs::write(root.join("tracked.txt"), "v1").expect("write");
-    run(&["add", "."]);
-    run(&["commit", "-q", "-m", "init"]);
-    let clean = fingerprint_blocking(root);
-    std::fs::write(root.join("ignored.txt"), "noise").expect("write");
-    assert_eq!(fingerprint_blocking(root), clean, "an ignored file");
-    std::fs::write(root.join("tracked.txt"), "v2").expect("write");
-    let edited = fingerprint_blocking(root);
-    assert_ne!(edited, clean, "a tracked edit");
-    std::fs::write(root.join("new.txt"), "a").expect("write");
-    let untracked = fingerprint_blocking(root);
-    assert_ne!(untracked, edited, "an untracked file");
-    std::fs::write(root.join("new.txt"), "b").expect("write");
-    assert_ne!(fingerprint_blocking(root), untracked, "its content");
-  }
-
-  /// The work a judge reads as committed: nothing outside git, before
-  /// the first commit and when nothing was committed since the baseline;
-  /// else the log since the baseline (every commit without one) and the
-  /// diff from it (from the empty tree without one) to `HEAD`.
-  #[test]
-  fn the_committed_work_is_the_log_and_the_diff_since_the_baseline() {
-    let plain = tempfile::tempdir().expect("tempdir");
-    assert_eq!(committed_blocking(plain.path(), None), None, "no git");
-    let dir = tempfile::tempdir().expect("tempdir");
-    let root = dir.path();
-    let run = |args: &[&str]| {
-      let status = Command::new("git")
-        .args(args)
-        .current_dir(root)
-        .env("GIT_AUTHOR_NAME", "t")
-        .env("GIT_AUTHOR_EMAIL", "t@t")
-        .env("GIT_COMMITTER_NAME", "t")
-        .env("GIT_COMMITTER_EMAIL", "t@t")
-        .env("GIT_AUTHOR_DATE", "2026-01-01T00:00:00Z")
-        .env("GIT_COMMITTER_DATE", "2026-01-01T00:00:00Z")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .expect("git runs");
-      assert!(status.success(), "git {args:?}");
-    };
-    let commit = |message: &str| {
-      run(&["add", "."]);
-      run(&["-c", "commit.gpgsign=false", "commit", "-q", "-m", message]);
-      String::from_utf8_lossy(&git(root, &["rev-parse", "HEAD"]).expect("a head"))
-        .trim()
-        .to_owned()
-    };
-    run(&["init", "-q", "-b", "main"]);
-    assert_eq!(committed_blocking(root, None), None, "no commit yet");
-    std::fs::write(root.join("a.txt"), "one\n").expect("write");
-    let first = commit("first");
-    assert_eq!(
-      committed_blocking(root, Some(&first)),
-      None,
-      "nothing committed since"
-    );
-    std::fs::write(root.join("a.txt"), "two\n").expect("write");
-    let second = commit("second");
-    let log = |sha: &str, message: &str, file: &str| {
-      format!(
-                "commit {sha}{}\nAuthor: t <t@t>\nDate:   Thu Jan 1 00:00:00 2026 +0000\n\n    {message}\n\n a.txt | {file}",
-                if sha == second { " (HEAD -> main)" } else { "" }
-            )
-    };
-    let head = "Commits since the checks were set (`git log --stat`):";
-    let diff = "Their changes (`git diff` from the commit the checks were set on to `HEAD`):";
-    let index = |from: &str, to: &str| format!("diff --git a/a.txt b/a.txt\n{from}index {to}");
-    assert_eq!(
-            committed_blocking(root, Some(&first)),
-            Some(format!(
-                "{head}\n{}\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n{diff}\n{}\n--- a/a.txt\n+++ b/a.txt\n@@ -1 +1 @@\n-one\n+two",
-                log(&second, "second", "2 +-"),
-                index("", "5626abf..f719efd 100644")
-            ))
-        );
-    assert_eq!(
-            committed_blocking(root, None),
-            Some(format!(
-                "{head}\n{}\n 1 file changed, 1 insertion(+), 1 deletion(-)\n\n{}\n 1 file changed, 1 insertion(+)\n\n{diff}\n{}\n--- /dev/null\n+++ b/a.txt\n@@ -0,0 +1 @@\n+two",
-                log(&second, "second", "2 +-"),
-                log(&first, "first", "1 +"),
-                index("new file mode 100644\n", "0000000..f719efd")
-            ))
-        );
-  }
-}
+#[path = "workspace_tests.rs"]
+mod tests;

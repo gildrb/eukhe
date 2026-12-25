@@ -132,15 +132,15 @@ impl Supervisor {
       }
       Err(error) => Err(error),
     };
-    match bucket {
-      Ok(bucket) => Some((ticket, crate::rlm_roster::bucket_by_family(bucket))),
-      Err(error) => {
+    (bucket).map_or_else(
+      |error| {
         self.log_line(&format!(
           "Could not refresh deleted-descendant usage: {error:#}"
         ));
         None
-      }
-    }
+      },
+      |bucket| Some((ticket, crate::rlm_roster::bucket_by_family(bucket))),
+    )
   }
 
   /// Recompute the deleted-descendant bucket and rewrite the roster
@@ -248,13 +248,10 @@ impl Supervisor {
     })
     .await
     .unwrap_or_else(|error| Err(anyhow::anyhow!(error)));
-    match seeded {
-      Ok(seeded) => seeded,
-      Err(error) => {
-        self.log_line(&format!("Could not prepare roster seed rows: {error:#}"));
-        Vec::new()
-      }
-    }
+    (seeded).unwrap_or_else(|error| {
+      self.log_line(&format!("Could not prepare roster seed rows: {error:#}"));
+      Vec::new()
+    })
   }
 
   /// The bounded background hydration over rows the event path seeded

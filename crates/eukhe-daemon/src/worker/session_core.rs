@@ -193,10 +193,10 @@ impl SessionCore {
       eukhe_core::durable::pending::PendingWorkError,
     >,
   ) {
-    match read {
-      Ok(waiting_on) => self.waiting_on = waiting_on,
-      Err(error) => tracing::warn!(%error, "the summary keeps its last waitingOn"),
-    }
+    (read).map_or_else(
+      |error| tracing::warn!(%error, "the summary keeps its last waitingOn"),
+      |waiting_on| self.waiting_on = waiting_on,
+    );
   }
 
   /// A run is active on the shown conversation (its committed

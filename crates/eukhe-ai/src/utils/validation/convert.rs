@@ -15,6 +15,51 @@ pub(crate) struct Converter {
 
 type Converted = Result<Option<JsValue>, JsError>;
 
+/// One schema kind's conversion.
+type ConvertFn = fn(&Converter, &JsonValue, &mut JsValue) -> Converted;
+
+const CONVERTERS: &[(&str, ConvertFn)] = &[
+  ("Array", |converter, type_, value| {
+    converter.convert_array(type_, value)
+  }),
+  ("Boolean", |_, _, value| {
+    Ok(try_boolean(value).map(JsValue::Bool))
+  }),
+  ("Enum", |converter, type_, value| {
+    let evaluated = algebra::evaluate(type_)?;
+    converter.convert_type(&evaluated, value)
+  }),
+  ("Integer", |_, _, value| {
+    Ok(try_number(value).map(|number| JsValue::Number(number.trunc())))
+  }),
+  ("Intersect", |converter, type_, value| {
+    let evaluated = algebra::evaluate(&algebra::instantiate(type_))?;
+    converter.convert_type(&evaluated, value)
+  }),
+  ("Literal", |_, type_, value| from_literal(type_, value)),
+  ("Null", |_, _, value| {
+    Ok(try_null(value).then_some(JsValue::Null))
+  }),
+  ("Number", |_, _, value| {
+    Ok(try_number(value).map(JsValue::Number))
+  }),
+  ("Object", |converter, type_, value| {
+    converter.convert_object(type_, value, "properties")
+  }),
+  ("Record", |converter, type_, value| {
+    converter.convert_object(type_, value, "patternProperties")
+  }),
+  ("String", |_, _, value| {
+    Ok(try_string(value).map(JsValue::String))
+  }),
+  ("Tuple", |converter, type_, value| {
+    converter.convert_tuple(type_, value).map(|()| None)
+  }),
+  ("Union", |converter, type_, value| {
+    converter.convert_union(type_, value)
+  }),
+];
+
 impl Converter {
   /// `Value.Convert(type, value)` with its result discarded.
   pub(crate) fn convert(&self, type_: &JsonValue, value: &mut JsValue) -> Result<(), JsError> {
@@ -24,28 +69,13 @@ impl Converter {
   /// `FromType(context, type, value)`: mutates `value` in place and returns
   /// `Some` when the TS returns a different value.
   fn convert_type(&self, type_: &JsonValue, value: &mut JsValue) -> Converted {
-    match algebra::kind(type_) {
-      Some("Array") => self.convert_array(type_, value),
-      Some("Boolean") => Ok(try_boolean(value).map(JsValue::Bool)),
-      Some("Enum") => {
-        let evaluated = algebra::evaluate(type_)?;
-        self.convert_type(&evaluated, value)
-      }
-      Some("Integer") => Ok(try_number(value).map(|number| JsValue::Number(number.trunc()))),
-      Some("Intersect") => {
-        let evaluated = algebra::evaluate(&algebra::instantiate(type_))?;
-        self.convert_type(&evaluated, value)
-      }
-      Some("Literal") => from_literal(type_, value),
-      Some("Null") => Ok(try_null(value).then_some(JsValue::Null)),
-      Some("Number") => Ok(try_number(value).map(JsValue::Number)),
-      Some("Object") => self.convert_object(type_, value, "properties"),
-      Some("Record") => self.convert_object(type_, value, "patternProperties"),
-      Some("String") => Ok(try_string(value).map(JsValue::String)),
-      Some("Tuple") => self.convert_tuple(type_, value).map(|()| None),
-      Some("Union") => self.convert_union(type_, value),
-      _ => Ok(None),
-    }
+    algebra::kind(type_)
+      .and_then(|kind| {
+        CONVERTERS
+          .iter()
+          .find_map(|(name, convert)| (*name == kind).then_some(*convert))
+      })
+      .map_or(Ok(None), |convert| convert(self, type_, value))
   }
 
   /// `value[key] = FromType(type, value[key])`.
@@ -161,14 +191,12 @@ impl Converter {
 /// `Clone(value)` (`system/memory/clone.mjs`): plain objects drop the unsafe
 /// keys (`__proto__`, `constructor`, `prototype`).
 fn typebox_clone(value: &JsValue) -> JsValue {
-  match value {
-    JsValue::Array(items) => JsValue::Array(items.iter().map(typebox_clone).collect()),
-    JsValue::Object(object) => JsValue::Object(object.clone_safe(typebox_clone)),
-    JsValue::Null
-    | JsValue::Bool(_)
-    | JsValue::Number(_)
-    | JsValue::String(_)
-    | JsValue::Function(_) => value.clone(),
+  if let JsValue::Array(items) = value {
+    JsValue::Array(items.iter().map(typebox_clone).collect())
+  } else if let JsValue::Object(object) = value {
+    JsValue::Object(object.clone_safe(typebox_clone))
+  } else {
+    value.clone()
   }
 }
 
@@ -181,13 +209,14 @@ fn from_literal(type_: &JsonValue, value: &JsValue) -> Converted {
   if strict_equals(&constant, value) {
     return Ok(None);
   }
-  let converted = match constant {
-    JsValue::Bool(_) => try_boolean(value).map(JsValue::Bool),
-    JsValue::Number(_) => try_number(value).map(JsValue::Number),
-    JsValue::String(_) => try_string(value).map(JsValue::String),
-    JsValue::Null | JsValue::Array(_) | JsValue::Object(_) | JsValue::Function(_) => {
-      return Err(JsError::new(JsErrorKind::Error, "Unreachable"));
-    }
+  let converted = if matches!(constant, JsValue::Bool(_)) {
+    try_boolean(value).map(JsValue::Bool)
+  } else if matches!(constant, JsValue::Number(_)) {
+    try_number(value).map(JsValue::Number)
+  } else if matches!(constant, JsValue::String(_)) {
+    try_string(value).map(JsValue::String)
+  } else {
+    return Err(JsError::new(JsErrorKind::Error, "Unreachable"));
   };
   Ok(converted.filter(|converted| strict_equals(&constant, converted)))
 }
@@ -219,12 +248,16 @@ fn try_boolean(value: &JsValue) -> Option<bool> {
 
 /// `TryNumber`.
 fn try_number(value: &JsValue) -> Option<f64> {
-  match value {
-    JsValue::Bool(flag) => Some(f64::from(*flag)),
-    JsValue::Number(number) => number.is_finite().then_some(*number),
-    JsValue::Null => Some(0.0),
-    JsValue::String(text) => number_from_string(text),
-    JsValue::Array(_) | JsValue::Object(_) | JsValue::Function(_) => None,
+  if let JsValue::Bool(flag) = value {
+    Some(f64::from(*flag))
+  } else if let JsValue::Number(number) = value {
+    number.is_finite().then_some(*number)
+  } else if matches!(value, JsValue::Null) {
+    Some(0.0)
+  } else if let JsValue::String(text) = value {
+    number_from_string(text)
+  } else {
+    None
   }
 }
 
@@ -262,8 +295,7 @@ fn try_null(value: &JsValue) -> bool {
     JsValue::Number(number) => *number == 0.0,
     JsValue::Null => true,
     JsValue::String(text) => {
-      text.is_empty()
-        || text == "0"
+      ["", "0"].contains(&text.as_str())
         || text.eq_ignore_ascii_case("undefined")
         || text.eq_ignore_ascii_case("null")
     }
@@ -273,11 +305,15 @@ fn try_null(value: &JsValue) -> bool {
 
 /// `TryString`.
 fn try_string(value: &JsValue) -> Option<String> {
-  match value {
-    JsValue::Bool(flag) => Some(flag.to_string()),
-    JsValue::Number(number) => number.is_finite().then(|| number_to_js_string(*number)),
-    JsValue::Null => Some("null".to_owned()),
-    JsValue::String(text) => Some(text.clone()),
-    JsValue::Array(_) | JsValue::Object(_) | JsValue::Function(_) => None,
+  if let JsValue::Bool(flag) = value {
+    Some(flag.to_string())
+  } else if let JsValue::Number(number) = value {
+    number.is_finite().then(|| number_to_js_string(*number))
+  } else if matches!(value, JsValue::Null) {
+    Some("null".to_owned())
+  } else if let JsValue::String(text) = value {
+    Some(text.clone())
+  } else {
+    None
   }
 }

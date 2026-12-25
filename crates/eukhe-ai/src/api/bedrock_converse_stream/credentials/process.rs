@@ -179,11 +179,13 @@ async fn resolve_process_credentials(
     .abortable(exec(command))
     .await?
     .map_err(|error| ProviderFailure::credentials(error.to_string()))?;
-  let data = js_json_parse(js_trim(&stdout)).map_err(|_| {
-    ProviderFailure::credentials(format!(
-      "Profile {profile_name} credential_process returned invalid JSON."
-    ))
-  })?;
+  let Ok(data) = js_json_parse(js_trim(&stdout)) else {
+    return Err(::core::convert::Into::into({
+      ProviderFailure::credentials(format!(
+        "Profile {profile_name} credential_process returned invalid JSON."
+      ))
+    }));
+  };
   validated_process_credentials(profile_name, &data)
     .map_err(|error| ProviderFailure::credentials(error.message))
 }

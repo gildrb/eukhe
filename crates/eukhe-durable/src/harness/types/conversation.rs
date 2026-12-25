@@ -170,11 +170,7 @@ impl SubmissionAbort {
   /// The TS string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::Aborted => "aborted",
-      Self::AlreadyPlaced => "already_placed",
-      Self::Settled => "settled",
-    }
+    ["aborted", "already_placed", "settled"][self as usize]
   }
 }
 
@@ -326,11 +322,7 @@ impl TaskBlockedReason {
   /// The TS string.
   #[must_use]
   pub fn as_str(self) -> &'static str {
-    match self {
-      Self::MissingTask => "missing_task",
-      Self::TaskTooOld => "task_too_old",
-      Self::MigrationFailed => "migration_failed",
-    }
+    ["missing_task", "task_too_old", "migration_failed"][self as usize]
   }
 }
 

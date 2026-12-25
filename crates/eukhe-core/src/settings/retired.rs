@@ -35,11 +35,12 @@ struct Entry {
 
 /// The settings file of `scope` as the record names it.
 fn file(storage: &dyn SettingsStorage, scope: SettingsScope) -> String {
-  let path = match scope {
-    SettingsScope::Global => storage.global_location().map(std::path::Path::to_path_buf),
-    SettingsScope::Project => storage
+  let path = if scope == SettingsScope::Global {
+    storage.global_location().map(std::path::Path::to_path_buf)
+  } else {
+    storage
       .project_dir()
-      .map(|dir| dir.join(CONFIG_DIR_NAME).join("settings.json")),
+      .map(|dir| dir.join(CONFIG_DIR_NAME).join("settings.json"))
   };
   match (path, scope) {
     (Some(path), _) => path.to_string_lossy().into_owned(),
@@ -158,33 +159,5 @@ pub(crate) fn note_named(storage: &dyn SettingsStorage, settings: &[RetiredSetti
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use crate::settings::InMemorySettingsStorage;
-
-  const TELEMETRY: RetiredSetting = RetiredSetting {
-    scope: SettingsScope::Global,
-    id: "telemetry",
-  };
-  const CHANNEL: RetiredSetting = RetiredSetting {
-    scope: SettingsScope::Project,
-    id: "updateChannel",
-  };
-
-  /// A retired setting is named until a session names it; one saved out
-  /// of its file stays to name until then.
-  #[test]
-  fn each_retired_setting_is_named_once() {
-    let storage = InMemorySettingsStorage::default();
-    let first = unnamed(&storage, &[TELEMETRY]);
-    note_pending(&storage, &[CHANNEL]);
-    let with_pending = unnamed(&storage, &[TELEMETRY]);
-    note_named(&storage, &[TELEMETRY, CHANNEL]);
-    note_pending(&storage, &[TELEMETRY]);
-    let after = unnamed(&storage, &[TELEMETRY]);
-    assert_eq!(
-      (first, with_pending, after),
-      (vec![TELEMETRY], vec![TELEMETRY, CHANNEL], Vec::new())
-    );
-  }
-}
+#[path = "retired_tests.rs"]
+mod tests;

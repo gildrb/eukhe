@@ -72,20 +72,18 @@ fn get_mistral_cached_prompt_tokens(usage: &JsonObject, prompt_tokens: f64) -> f
       .and_then(|details| details.get(inner))
       .filter(|value| !value.is_null())
   };
-  let raw_cached_tokens = nested("promptTokensDetails", "cachedTokens")
-    .or_else(|| nested("prompt_tokens_details", "cached_tokens"))
-    .or_else(|| nested("promptTokenDetails", "cachedTokens"))
-    .or_else(|| nested("prompt_token_details", "cached_tokens"))
-    .or_else(|| {
-      usage
-        .get("numCachedTokens")
-        .filter(|value| !value.is_null())
-    })
-    .or_else(|| {
-      usage
-        .get("num_cached_tokens")
-        .filter(|value| !value.is_null())
-    });
+  let cached_fallback = ["numCachedTokens", "num_cached_tokens"]
+    .into_iter()
+    .find_map(|key| usage.get(key).filter(|value| !value.is_null()));
+  let raw_cached_tokens = [
+    ("promptTokensDetails", "cachedTokens"),
+    ("prompt_tokens_details", "cached_tokens"),
+    ("promptTokenDetails", "cachedTokens"),
+    ("prompt_token_details", "cached_tokens"),
+  ]
+  .into_iter()
+  .find_map(|(outer, inner)| nested(outer, inner))
+  .or(cached_fallback);
   let cached_tokens = raw_cached_tokens
     .and_then(JsonValue::as_f64)
     .filter(|number| number.is_finite())
@@ -95,29 +93,37 @@ fn get_mistral_cached_prompt_tokens(usage: &JsonObject, prompt_tokens: f64) -> f
 
 /// TS `mapChatStopReason`.
 fn map_chat_stop_reason(reason: &str) -> (StopReason, Option<String>) {
-  match reason {
-    "stop" => (StopReason::Stop, None),
-    "length" | "model_length" => (StopReason::Length, None),
-    "tool_calls" => (StopReason::ToolUse, None),
-    "error" => (
+  const REASONS: [(&str, StopReason); 4] = [
+    ("stop", StopReason::Stop),
+    ("length", StopReason::Length),
+    ("model_length", StopReason::Length),
+    ("tool_calls", StopReason::ToolUse),
+  ];
+  if let Some((_, stop_reason)) = REASONS.into_iter().find(|(key, _)| *key == reason) {
+    return (stop_reason, None);
+  }
+  if reason == "error" {
+    return (
       StopReason::Error,
       // Mistral reports transient server failures this way; "server error" makes the message retryable.
       Some("Provider stopped with: error (server error)".to_owned()),
-    ),
-    other => (
-      StopReason::Error,
-      Some(format!("Provider stopped with: {other}")),
-    ),
+    );
   }
+  (
+    StopReason::Error,
+    Some(format!("Provider stopped with: {reason}")),
+  )
 }
 
 /// A JS string's text, or the `?? ""` default for a missing/null value.
 fn text_or_empty(value: Option<&JsonValue>) -> String {
-  match value {
-    None | Some(JsonValue::Null) => String::new(),
-    Some(JsonValue::String(text)) => text.clone(),
-    Some(other) => js_to_string(other),
+  let Some(value) = value.filter(|value| !value.is_null()) else {
+    return String::new();
+  };
+  if let JsonValue::String(text) = value {
+    return text.clone();
   }
+  js_to_string(value)
 }
 
 impl ChatStreamState<'_> {
@@ -227,43 +233,44 @@ impl ChatStreamState<'_> {
   }
 
   fn apply_content(&mut self, content: &JsonValue) -> Result<(), Thrown> {
-    let items: &[JsonValue] = match content {
-      JsonValue::String(_) => std::slice::from_ref(content),
-      JsonValue::Array(items) => items,
-      JsonValue::Null => return Ok(()),
-      JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Object(_) => {
-        return Err(type_error("delta.content is not iterable"))
-      }
+    let items: &[JsonValue] = if let JsonValue::Array(items) = content {
+      items
+    } else if matches!(content, JsonValue::String(_)) {
+      std::slice::from_ref(content)
+    } else if content.is_null() {
+      return Ok(());
+    } else {
+      return Err(type_error("delta.content is not iterable"));
     };
     for item in items {
-      match item {
-        JsonValue::String(text) => self.append_text(text.clone()),
-        JsonValue::Null => {
-          return Err(type_error(
-            "Cannot read properties of null (reading 'type')",
-          ))
-        }
-        JsonValue::Object(chunk) => match chunk
+      if item.is_null() {
+        return Err(type_error(
+          "Cannot read properties of null (reading 'type')",
+        ));
+      }
+      if let JsonValue::String(text) = item {
+        self.append_text(text.clone());
+        continue;
+      }
+      if let JsonValue::Object(chunk) = item {
+        let chunk_type = chunk
           .get("type")
           .and_then(JsonValue::as_str)
-          .and_then(parse_tag)
-        {
-          Some(ChunkType::Thinking) => {
-            let delta: String = chunk
-              .get("thinking")
-              .and_then(JsonValue::as_array)
-              .into_iter()
-              .flatten()
-              .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
-              .collect();
-            if !delta.is_empty() {
-              self.append_thinking(delta);
-            }
+          .and_then(parse_tag);
+        if chunk_type == Some(ChunkType::Thinking) {
+          let delta: String = chunk
+            .get("thinking")
+            .and_then(JsonValue::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|part| part.get("text").and_then(JsonValue::as_str))
+            .collect();
+          if !delta.is_empty() {
+            self.append_thinking(delta);
           }
-          Some(ChunkType::Text) => self.append_text(text_or_empty(chunk.get("text"))),
-          None => {}
-        },
-        JsonValue::Bool(_) | JsonValue::Number(_) | JsonValue::Array(_) => {}
+        } else if chunk_type == Some(ChunkType::Text) {
+          self.append_text(text_or_empty(chunk.get("text")));
+        }
       }
     }
     Ok(())
@@ -275,26 +282,29 @@ impl ChatStreamState<'_> {
       .get("index")
       .filter(|value| !value.is_null())
       .map(js_to_string);
-    let call_id = match tool_call.get("id").and_then(JsonValue::as_str) {
-      Some(id) if !id.is_empty() && id != "null" => id.to_owned(),
-      _ => derive_mistral_tool_call_id(&format!("toolcall:{}", index.as_deref().unwrap_or("0")), 0),
+    let call_id = tool_call
+      .get("id")
+      .and_then(JsonValue::as_str)
+      .filter(|id| !id.is_empty() && *id != "null")
+      .map_or_else(
+        || derive_mistral_tool_call_id(&format!("toolcall:{}", index.as_deref().unwrap_or("0")), 0),
+        str::to_owned,
+      );
+    let key = if let Some(index) = index {
+      ToolKey::Index(index)
+    } else {
+      ToolKey::Id(call_id.clone())
     };
-    let key = match index {
-      Some(index) => ToolKey::Index(index),
-      None => ToolKey::Id(call_id.clone()),
-    };
-    let function = match tool_call.get("function") {
-      Some(JsonValue::Object(function)) => function,
-      Some(JsonValue::Null) => {
-        return Err(type_error(
-          "Cannot read properties of null (reading 'name')",
-        ))
-      }
-      _ => {
-        return Err(type_error(
-          "Cannot read properties of undefined (reading 'name')",
-        ))
-      }
+    let function = tool_call.get("function");
+    if function.is_some_and(JsonValue::is_null) {
+      return Err(type_error(
+        "Cannot read properties of null (reading 'name')",
+      ));
+    }
+    let Some(JsonValue::Object(function)) = function else {
+      return Err(type_error(
+        "Cannot read properties of undefined (reading 'name')",
+      ));
     };
 
     if !self.tool_blocks.contains_key(&key) {
@@ -375,10 +385,9 @@ impl ChatStreamState<'_> {
       .get("finish_reason")
       .filter(|reason| js_truthy(reason))
     {
-      let reason = match reason {
-        JsonValue::String(reason) => reason.clone(),
-        other => js_to_string(other),
-      };
+      let reason = reason
+        .as_str()
+        .map_or_else(|| js_to_string(reason), str::to_owned);
       let (stop_reason, error_message) = map_chat_stop_reason(&reason);
       self.output.raw_stop_reason = Some(reason);
       self.output.stop_reason = stop_reason;
@@ -387,19 +396,16 @@ impl ChatStreamState<'_> {
       }
     }
 
-    let delta = match choice.get("delta") {
-      Some(JsonValue::Null) => {
-        return Err(type_error(
-          "Cannot read properties of null (reading 'content')",
-        ))
-      }
-      Some(delta) => delta,
-      None => {
-        return Err(type_error(
-          "Cannot read properties of undefined (reading 'content')",
-        ))
-      }
+    let Some(delta) = choice.get("delta") else {
+      return Err(type_error(
+        "Cannot read properties of undefined (reading 'content')",
+      ));
     };
+    if delta.is_null() {
+      return Err(type_error(
+        "Cannot read properties of null (reading 'content')",
+      ));
+    }
     if let Some(content) = delta.get("content") {
       self.apply_content(content)?;
     }
@@ -463,30 +469,5 @@ pub(super) async fn consume_chat_stream(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use serde_json::json;
-
-  #[test]
-  fn cached_tokens_follow_the_alias_chain() {
-    let JsonValue::Object(usage) = json!({
-        "prompt_tokens_details": { "cached_tokens": null },
-        "num_cached_tokens": 5,
-    }) else {
-      unreachable!()
-    };
-    assert!((get_mistral_cached_prompt_tokens(&usage, 4.0) - 4.0).abs() < f64::EPSILON);
-  }
-
-  #[test]
-  fn stop_reasons() {
-    assert!(matches!(
-      map_chat_stop_reason("model_length"),
-      (StopReason::Length, None)
-    ));
-    assert_eq!(
-      map_chat_stop_reason("x").1.as_deref(),
-      Some("Provider stopped with: x")
-    );
-  }
-}
+#[path = "consume_tests.rs"]
+mod tests;

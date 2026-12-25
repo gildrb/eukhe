@@ -161,26 +161,23 @@ impl<'s> Engine<'_, 's> {
       });
       ok = false;
     }
-    match value {
-      JsValue::Object(object) => {
-        ok &= self.error_object(cx, path, schema, value, object)?;
-      }
-      JsValue::Array(items) => {
-        ok &= self.error_array(cx, path, schema, items)?;
-      }
-      JsValue::String(text) => {
-        ok &= self.error_string(cx, path, schema, text)?;
-      }
-      JsValue::Number(number) => {
-        ok &= !number.is_finite() || error_number(cx, path, schema, *number);
-      }
-      JsValue::Null | JsValue::Bool(_) | JsValue::Function(_) => {}
-    }
+    ok &= if let JsValue::Object(object) = value {
+      self.error_object(cx, path, schema, value, object)?
+    } else if let JsValue::Array(items) = value {
+      self.error_array(cx, path, schema, items)?
+    } else if let JsValue::String(text) = value {
+      self.error_string(cx, path, schema, text)?
+    } else if let JsValue::Number(number) = value {
+      !number.is_finite() || error_number(cx, path, schema, *number)
+    } else {
+      true
+    };
     for reference in keywords::references(schema) {
       let (scope, target) = self.stack.resolve(reference)?;
-      ok &= match scope {
-        RefScope::Fresh => self.error_ref(cx, path, target, value)?,
-        RefScope::Scoped => self.error_scoped_ref(cx, path, target, value)?,
+      ok &= if scope == RefScope::Fresh {
+        self.error_ref(cx, path, target, value)?
+      } else {
+        self.error_scoped_ref(cx, path, target, value)?
       };
     }
     ok &= keywords::const_(schema).is_none_or(|constant| {
@@ -369,16 +366,15 @@ impl<'s> Engine<'_, 's> {
   ) -> ErrorResult {
     let mut dependencies_ok = true;
     for (key, dependency) in keywords::active_dependencies(keywords::dependencies(schema), object) {
-      dependencies_ok &= match dependency {
-        JsValue::Array(keys) => {
-          let present = keywords::strings(keys).all(|name| object.has_property_key(name));
-          if !present {
-            cx.reports
-              .record(|| error("dependencies", path, required_when_present(&key, keys)));
-          }
-          present
+      dependencies_ok &= if let JsValue::Array(keys) = dependency {
+        let present = keywords::strings(keys).all(|name| object.has_property_key(name));
+        if !present {
+          cx.reports
+            .record(|| error("dependencies", path, required_when_present(&key, keys)));
         }
-        _ => self.error_schema(cx, path, dependency, value)?,
+        present
+      } else {
+        self.error_schema(cx, path, dependency, value)?
       };
     }
     for (key, dependency) in
@@ -520,15 +516,12 @@ impl<'s> Engine<'_, 's> {
         .require(matched > 0.0, "contains", path, contains_message);
     }
     if let Some(item_schemas) = item_schemas {
-      match item_schemas {
-        Items::Sized(tuple) => {
-          ok &= self.error_items(cx, path, tuple, items)?;
-        }
-        Items::Unsized(item_schema) => {
-          let offset = prefix_items.map_or(0, <[JsValue]>::len);
-          for (index, item) in items.iter().enumerate().skip(offset) {
-            ok &= self.error_item(cx, path, index, item_schema, item)?;
-          }
+      if let Items::Sized(tuple) = item_schemas {
+        ok &= self.error_items(cx, path, tuple, items)?;
+      } else if let Items::Unsized(item_schema) = item_schemas {
+        let offset = prefix_items.map_or(0, <[JsValue]>::len);
+        for (index, item) in items.iter().enumerate().skip(offset) {
+          ok &= self.error_item(cx, path, index, item_schema, item)?;
         }
       }
     }

@@ -68,9 +68,11 @@ pub(super) fn plan_import(content: &str) -> Result<ImportPlan, ImportError> {
   // Migration fills ids and versions in place; it never turns a non-header
   // row into a header, so the first row is answered once, by the match below.
   migrate_to_current_version(&mut entries);
-  let (session_id, cwd) = match entries.first() {
-    Some(FileEntry::Header { header }) => (header.id.to_string(), header.cwd.clone()),
-    _ => return Err(ImportError::MissingHeader),
+  let (session_id, cwd) = {
+    let Some(FileEntry::Header { header }) = entries.first() else {
+      return Err(ImportError::MissingHeader);
+    };
+    (header.id.to_string(), header.cwd.clone())
   };
   // A header-only file has no entries, so no leaf (the header is not one).
   let leaf_id = entries

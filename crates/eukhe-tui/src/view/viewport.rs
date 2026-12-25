@@ -117,9 +117,12 @@ impl Blocks<'_> {
       return &self.live[block - settled];
     }
     let (view, width) = (self.view, self.width);
-    self.settled[block].get_or_insert_with(|| match block.checked_sub(1) {
-      Some(index) => view.render_entry_at(index, width),
-      None => view.splash_rows(width),
+    self.settled[block].get_or_insert_with(|| {
+      if let Some(index) = block.checked_sub(1) {
+        view.render_entry_at(index, width)
+      } else {
+        view.splash_rows(width)
+      }
     })
   }
 

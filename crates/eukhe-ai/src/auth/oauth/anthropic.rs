@@ -142,9 +142,12 @@ fn credential_from(data: &TokenData) -> OAuthCredential {
     (super::ORGANIZATION_EXTRA, organization),
   ]
   .into_iter()
-  .fold(credential, |credential, (key, value)| match value {
-    Some(value) => credential.with_extra(key, serde_json::Value::String(value)),
-    None => credential,
+  .fold(credential, |credential, (key, value)| {
+    if let Some(value) = value {
+      credential.with_extra(key, serde_json::Value::String(value))
+    } else {
+      credential
+    }
   })
 }
 
@@ -217,9 +220,10 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
     })
   };
   // Without a callback server, login continues with the pasted redirect URL.
-  let callback = match start_callback_server(CALLBACK_PORT).await {
-    Ok(callback) => Some(callback),
-    Err(_) => start_callback_server(0).await.ok(),
+  let callback = if let Ok(callback) = start_callback_server(CALLBACK_PORT).await {
+    Some(callback)
+  } else {
+    start_callback_server(0).await.ok()
   };
   let redirect_uri = callback.as_ref().map_or_else(
     || REDIRECT_URI.to_owned(),
@@ -273,9 +277,9 @@ async fn login_anthropic(interaction: &ProviderAuthInteraction) -> Result<OAuthC
         }
     }
     .await;
-  if let Some(callback) = &callback {
-    callback.close();
-  }
+  callback
+    .as_ref()
+    .map(super::callback_server::OAuthCallbackServer::close);
   result
 }
 

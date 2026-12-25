@@ -106,11 +106,10 @@ impl CrashFs {
         } else {
           std::fs::remove_file(path)
         };
-        match removed {
-          Ok(()) => {}
-          Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-          Err(error) => panic!("drop {}: {error}", path.display()),
-        }
+        let () = removed
+          .err()
+          .filter(|error| error.kind() != std::io::ErrorKind::NotFound)
+          .map_or((), |error| panic!("drop {}: {error}", path.display()));
       }
     }
   }

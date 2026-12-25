@@ -40,9 +40,10 @@ async fn run() -> Result<ExitCode> {
           other => return Err(anyhow!("unknown supervisor option: {other}")),
         }
       }
-      let agent_dir = match agent_dir {
-        Some(dir) => dir,
-        None => eukhe_daemon::paths::agent_dir()?,
+      let agent_dir = if let Some(dir) = agent_dir {
+        dir
+      } else {
+        eukhe_daemon::paths::agent_dir()?
       };
       let options = eukhe_daemon::supervisor::SupervisorOptions {
         socket_path: socket_path

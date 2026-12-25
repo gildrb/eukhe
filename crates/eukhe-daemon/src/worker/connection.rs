@@ -260,30 +260,29 @@ pub(crate) enum OutboundType {
 }
 
 impl OutboundType {
+  /// Every outbound type and its wire name: one table for both directions.
+  const NAMED: [(Self, &'static str); 7] = [
+    (Self::Response, "response"),
+    (Self::SessionEvent, "session_event"),
+    (Self::SideQuestionEvent, "side_question_event"),
+    (Self::EditorPermission, "editor_permission"),
+    (Self::StateTreeUpdate, "state_tree_update"),
+    (Self::HeartbeatsChanged, "heartbeats_changed"),
+    (Self::CronChanged, "cron_changed"),
+  ];
+
   pub(crate) fn as_str(self) -> &'static str {
-    match self {
-      Self::Response => "response",
-      Self::SessionEvent => "session_event",
-      Self::SideQuestionEvent => "side_question_event",
-      Self::EditorPermission => "editor_permission",
-      Self::StateTreeUpdate => "state_tree_update",
-      Self::HeartbeatsChanged => "heartbeats_changed",
-      Self::CronChanged => "cron_changed",
-    }
+    Self::NAMED
+      .iter()
+      .find_map(|(kind, name)| (*kind == self).then_some(*name))
+      .expect("every outbound type is named")
   }
 
   /// The type a header names; `None` for any other name.
   pub(crate) fn parse(outbound_type: &str) -> Option<Self> {
-    Some(match outbound_type {
-      "response" => Self::Response,
-      "session_event" => Self::SessionEvent,
-      "side_question_event" => Self::SideQuestionEvent,
-      "editor_permission" => Self::EditorPermission,
-      "state_tree_update" => Self::StateTreeUpdate,
-      "heartbeats_changed" => Self::HeartbeatsChanged,
-      "cron_changed" => Self::CronChanged,
-      _ => return None,
-    })
+    Self::NAMED
+      .iter()
+      .find_map(|(kind, name)| (*name == outbound_type).then_some(*kind))
   }
 }
 
@@ -1170,9 +1169,10 @@ impl Worker {
   /// One command's answer: an attach serialized while its transcript is
   /// read, every other command typed.
   pub(crate) async fn answer(&self, command_type: &str, payload: &Value) -> WorkerAnswer {
-    match command_type {
-      "attach" => self.attach_answer(payload, self.run_limit_error().await),
-      _ => WorkerAnswer::Typed(self.dispatch(command_type, payload).await),
+    if let "attach" = command_type {
+      self.attach_answer(payload, self.run_limit_error().await)
+    } else {
+      WorkerAnswer::Typed(self.dispatch(command_type, payload).await)
     }
   }
 
@@ -1216,9 +1216,10 @@ impl Worker {
 
     let settings = self.connection_settings();
     let mut core = self.core.lock().unwrap();
-    let retained = match payload.get("connectionToken").and_then(Value::as_str) {
-      Some(token) => self.register_session_attach(token, &client_id),
-      None => true,
+    let retained = if let Some(token) = payload.get("connectionToken").and_then(Value::as_str) {
+      self.register_session_attach(token, &client_id)
+    } else {
+      true
     };
     if retained {
       // A client is back: the session is no longer left.
@@ -1325,18 +1326,20 @@ impl Worker {
       }
     }
 
-    match line {
-      Ok(line) => WorkerAnswer::Attached {
+    (line).map_or_else(
+      |error| {
+        WorkerAnswer::Typed(response_failure(
+          None,
+          "attach",
+          &format!("Session attach result could not be serialized: {error}"),
+          None,
+        ))
+      },
+      |line| WorkerAnswer::Attached {
         active_session_id,
         line,
       },
-      Err(error) => WorkerAnswer::Typed(response_failure(
-        None,
-        "attach",
-        &format!("Session attach result could not be serialized: {error}"),
-        None,
-      )),
-    }
+    )
   }
 
   /// Register one connection's retained attach (the per-connection

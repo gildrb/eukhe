@@ -203,10 +203,9 @@ impl Inner {
           biased;
           handled = &mut handled => handled,
           reason = signal.cancelled() => {
-              match tokio::time::timeout(ABORT_GRACE, &mut handled).await {
-                  Ok(handled) => handled,
-                  Err(_elapsed) => Err(SessionError::Aborted(reason)),
-              }
+              tokio::time::timeout(ABORT_GRACE, &mut handled)
+                  .await
+                  .unwrap_or_else(|_elapsed| Err(SessionError::Aborted(reason)))
           }
       };
       previous = Some(PhaseResult {
@@ -375,14 +374,11 @@ impl Inner {
         TransactionScope::default(),
       )
       .await;
-    match result {
-      Ok(current) => current,
-      Err(error) => {
-        self.end(invocation);
-        self.fail_session(error);
-        None
-      }
-    }
+    (result).unwrap_or_else(|error| {
+      self.end(invocation);
+      self.fail_session(error);
+      None
+    })
   }
 
   /// End an invocation: its runtime operations reject from now on, its
@@ -486,13 +482,14 @@ impl Inner {
           .candidate(*id, Some(&overlay))
           .map(|member| (member.owner, is_live(member)))
       };
-      let member = match staged {
-        Some(member) => Some(member),
-        None => self
+      let member = if let Some(member) = staged {
+        Some(member)
+      } else {
+        self
           .storage
           .task(*id, &self.context)
           .await?
-          .map(|member| (member.owner, is_live(&member))),
+          .map(|member| (member.owner, is_live(&member)))
       };
       let Some((owner, live)) = member else {
         return Err(SessionError::error(format!("Task {id} does not exist")));
@@ -617,30 +614,36 @@ impl State {
 
 /// Identity of two optional definitions; two absent ones are the same.
 fn same_task(left: Option<&AnyTask>, right: Option<&AnyTask>) -> bool {
-  match (left, right) {
-    (None, None) => true,
-    (Some(left), Some(right)) => AnyTask::ptr_eq(left, right),
-    (None, Some(_)) | (Some(_), None) => false,
-  }
+  left.map_or_else(
+    || right.is_none(),
+    |left| right.is_some_and(|right| AnyTask::ptr_eq(left, right)),
+  )
 }
 
 /// A JSON value interpolated into a JS template literal (`${value}`);
 /// `undefined` when absent.
 fn template_string(value: Option<&JsonValue>) -> String {
-  match value {
-    None => "undefined".to_owned(),
-    Some(JsonValue::String(text)) => text.to_string(),
-    Some(JsonValue::Object(_)) => "[object Object]".to_owned(),
-    Some(JsonValue::Array(items)) => items
+  let Some(value) = value else {
+    return "undefined".to_owned();
+  };
+  if let JsonValue::String(text) = value {
+    return text.to_string();
+  }
+  if matches!(value, JsonValue::Object(_)) {
+    return "[object Object]".to_owned();
+  }
+  if let JsonValue::Array(items) = value {
+    return items
       .iter()
-      .map(|item| match item {
-        JsonValue::Null => String::new(),
-        other => template_string(Some(other)),
+      .map(|item| {
+        if matches!(item, JsonValue::Null) {
+          String::new()
+        } else {
+          template_string(Some(item))
+        }
       })
       .collect::<Vec<_>>()
-      .join(","),
-    Some(other @ (JsonValue::Null | JsonValue::Bool(_) | JsonValue::Number(_))) => {
-      other.to_string()
-    }
+      .join(",");
   }
+  value.to_string()
 }

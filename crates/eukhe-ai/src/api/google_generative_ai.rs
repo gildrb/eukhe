@@ -49,8 +49,11 @@ fn stream_with(
   options: Result<GoogleRequestOptions, Thrown>,
 ) -> AssistantMessageEventStream {
   run_google_stream(&GENERATIVE_AI, model, context, options, |model, options| {
-    let api_key = request_api_key(&options.stream.request)
-      .ok_or_else(|| super::no_api_key_error(&model.provider))?;
+    let Some(api_key) = request_api_key(&options.stream.request) else {
+      return Err(::core::convert::Into::into(super::no_api_key_error(
+        &model.provider,
+      )));
+    };
     create_client(model, api_key, options.stream.request.headers.as_ref())
   })
 }
@@ -67,10 +70,10 @@ pub fn stream_simple(
   let Some(api_key) = request_api_key(&options.stream.request) else {
     return failed_stream(model, super::no_api_key_error(&model.provider));
   };
-  match simple_request_options(model, context, options, Some(&api_key)) {
-    Ok(options) => stream_with(model, context, Ok(options)),
-    Err(error) => failed_stream(model, error),
-  }
+  simple_request_options(model, context, options, Some(&api_key)).map_or_else(
+    |error| failed_stream(model, error),
+    |options| stream_with(model, context, Ok(options)),
+  )
 }
 
 /// TS `createClient(model, apiKey, headers)`.

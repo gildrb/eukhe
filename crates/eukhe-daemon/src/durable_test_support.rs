@@ -148,25 +148,28 @@ pub(crate) async fn loop_sends(conversation: &Conversation) -> Vec<(String, Opti
     .into_iter()
     .filter(|entry| entry.kind == USER_ENTRY.kind())
     .filter_map(|entry| {
-      let iteration = match UserData::decode(entry.data.as_ref())
+      let iteration = if let InputOrigin::Loop { iteration } = UserData::decode(entry.data.as_ref())
         .expect("the user entry")
         .origin
       {
-        InputOrigin::Loop { iteration } => Some(iteration),
-        _ => None,
+        Some(iteration)
+      } else {
+        None
       };
-      match entry.model.as_ref()?.first()? {
-        Message::User(message) => match &message.content {
+      if let Message::User(message) = entry.model.as_ref()?.first()? {
+        match &message.content {
           UserContent::Text(text) => {
-            let text = match text.split_once("\n[/loop]\n") {
-              Some((_, prompt)) => prompt.to_owned(),
-              None => text.clone(),
+            let text = if let Some((_, prompt)) = text.split_once("\n[/loop]\n") {
+              prompt.to_owned()
+            } else {
+              text.clone()
             };
             Some((text, iteration))
           }
           UserContent::Blocks(_) => None,
-        },
-        _ => None,
+        }
+      } else {
+        None
       }
     })
     .collect()

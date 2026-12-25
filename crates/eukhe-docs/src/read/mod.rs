@@ -67,12 +67,13 @@ fn open_error(
   authored: &str,
   display: impl FnOnce() -> String,
 ) -> ReadError {
-  match source.kind() {
-    std::io::ErrorKind::NotFound => ReadError::NotFound(authored.to_owned()),
-    _ => ReadError::Io {
+  if let std::io::ErrorKind::NotFound = source.kind() {
+    ReadError::NotFound(authored.to_owned())
+  } else {
+    ReadError::Io {
       display: display(),
       source,
-    },
+    }
   }
 }
 
@@ -200,7 +201,9 @@ pub(crate) fn read_under(
         ..url
       }
       .names()?;
-      let located = locate(&names).ok_or_else(|| ReadError::NotFound(authored.clone()))?;
+      let Some(located) = locate(&names) else {
+        return Err(::core::convert::Into::into(ReadError::NotFound(authored)));
+      };
       (located, split.path, split.selector)
     }
   };
@@ -353,9 +356,10 @@ fn project_path(
   let shown = view::view(&selector, utf8, size > MAX_SNAPSHOT_FILE_BYTES, &lines);
   let page = page(&lines, &shown, &display, size);
   let tag = shown.tag.then(|| store.record(open, &text, None));
-  let rendered = match (&tag, shown.raw) {
-    (Some(tag), false) => format!("[{display}#{tag}]\n{}", page.text),
-    _ => page.text,
+  let rendered = if let (Some(tag), false) = (&tag, shown.raw) {
+    format!("[{display}#{tag}]\n{}", page.text)
+  } else {
+    page.text
   };
   let rendered = with_notices(rendered, &page.diags);
   Ok(ReadView {

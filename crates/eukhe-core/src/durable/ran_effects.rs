@@ -55,9 +55,10 @@ pub async fn record_in(
 ) -> SessionResult<RanEffect> {
   let live = tx.doc(&LIVE_DOC, conversation_id).await?;
   let live: LiveState = from_json(&live.value()?)?;
-  let run = match run_key(&live) {
-    Some(key) => begin_run(tx, conversation_id, &key).await?,
-    None => effects_state(tx, conversation_id).await?.run + 1,
+  let run = if let Some(key) = run_key(&live) {
+    begin_run(tx, conversation_id, &key).await?
+  } else {
+    effects_state(tx, conversation_id).await?.run + 1
   };
   record_ran(tx, conversation_id, draft, run).await
 }
@@ -128,12 +129,12 @@ pub(crate) async fn record_effects(
         "Harness is closed",
       )),
     };
-    match effect {
-      Ok(effect) => recorded.push(effect),
-      Err(error) => {
+    (effect).map_or_else(
+      |error| {
         tracing::warn!(%error, key, "an irreversible effect that ran was not recorded");
-      }
-    }
+      },
+      |effect| recorded.push(effect),
+    );
   }
   recorded
 }
@@ -176,15 +177,16 @@ async fn mcp_call_ran(deps: Weak<HostDeps>, call: HostCall) -> anyhow::Result<Va
     .filter(|command| !command.is_empty())
     .with_context(|| format!("{MCP_RAN_REQUEST} needs a command"))?;
   let unique = uuid::Uuid::new_v4().simple();
-  let (key, conversation) = match &call.call {
-    Some(api) => (
+  let (key, conversation) = if let Some(api) = &call.call {
+    (
       format!("{}:mcp-{unique}", api.call_id()),
       Some(api.conversation_id()),
-    ),
-    None => (
+    )
+  } else {
+    (
       format!("kernel:mcp-{unique}"),
       deps.harness.root().map(|root| root.id()),
-    ),
+    )
   };
   let conversation = conversation.context("the session closed")?;
   let draft = draft(
@@ -287,9 +289,10 @@ impl Runs {
   /// longer, or one the ledger numbered that started and ended unseen,
   /// reports; a live run the ledger has not numbered is numbered.
   async fn step(&mut self, cx: &Context) -> SessionResult<()> {
-    let live = match self.harness.snapshot(&LIVE_DOC, self.main, cx).await? {
-      Some(live) => from_json::<LiveState>(&JsonValue::Object(live))?,
-      None => LiveState::default(),
+    let live = if let Some(live) = self.harness.snapshot(&LIVE_DOC, self.main, cx).await? {
+      from_json::<LiveState>(&JsonValue::Object(live))?
+    } else {
+      LiveState::default()
     };
     let key = run_key(&live);
     let state = read_effects_state(&self.harness, self.main, cx).await?;

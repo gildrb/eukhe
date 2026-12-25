@@ -109,9 +109,10 @@ fn observe(
       sink.push(event);
     }
     let result = inner.result().now_or_never();
-    match &result {
-      Some(message) => settle_request(&recorder, &request_id, message),
-      None => recorder.fail_request(&request_id),
+    if let Some(message) = &result {
+      settle_request(&recorder, &request_id, message);
+    } else {
+      recorder.fail_request(&request_id);
     }
     sink.end(result);
   });
@@ -156,15 +157,21 @@ fn turn_fingerprint(
   tail: &JsonValue,
 ) -> [u8; 32] {
   let messages = context.messages();
-  let leading_system = messages.iter().find_map(|message| match message {
-    Message::System(system) => Some(system),
-    _ => None,
+  let leading_system = messages.iter().find_map(|message| {
+    if let Message::System(system) = message {
+      Some(system)
+    } else {
+      None
+    }
   });
   let tools: Vec<_> = messages
     .iter()
-    .filter_map(|message| match message {
-      Message::System(system) => Some((&system.tools_added, &system.tools_removed)),
-      _ => None,
+    .filter_map(|message| {
+      if let Message::System(system) = message {
+        Some((&system.tools_added, &system.tools_removed))
+      } else {
+        None
+      }
     })
     .collect();
   let body = serde_json::json!({

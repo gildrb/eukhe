@@ -183,13 +183,17 @@ impl ConfigSelector {
   /// The checked state of one item row.
   #[must_use]
   pub fn checked(&self, key: &str) -> Option<bool> {
-    self.rows.iter().find_map(|row| match row {
-      SelectorRow::Item {
+    self.rows.iter().find_map(|row| {
+      if let SelectorRow::Item {
         key: row_key,
         checked,
         ..
-      } => (row_key == key).then_some(*checked),
-      _ => None,
+      } = row
+      {
+        (row_key == key).then_some(*checked)
+      } else {
+        None
+      }
     })
   }
 
@@ -608,245 +612,9 @@ fn handle_key_event(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn kb() -> KeybindingsManager {
-    KeybindingsManager::new()
-  }
-
-  fn theme() -> Theme {
-    Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
-  }
-
-  fn rows() -> Vec<SelectorRow> {
-    vec![
-      SelectorRow::Group("Resources".to_string()),
-      SelectorRow::Item {
-        key: "kernel".to_string(),
-        label: "Kernel".to_string(),
-        checked: true,
-        type_label: "tool".to_string(),
-        path: "eukhe-core/kernel".to_string(),
-      },
-      SelectorRow::Item {
-        key: "browser".to_string(),
-        label: "Browser".to_string(),
-        checked: false,
-        type_label: "tool".to_string(),
-        path: "eukhe-core/browser".to_string(),
-      },
-    ]
-  }
-
-  #[test]
-  fn escape_closes_and_space_toggles() {
-    let mut selector = ConfigSelector::new(rows());
-    assert_eq!(
-      selector.handle_key("escape", &kb()),
-      Some(SelectorAction::Close)
-    );
-    let mut selector = ConfigSelector::new(rows());
-    assert_eq!(
-      selector.handle_key("space", &kb()),
-      Some(SelectorAction::Toggle {
-        key: "kernel".to_string(),
-        enabled: false
-      })
-    );
-    assert_eq!(selector.checked("kernel"), Some(false));
-  }
-
-  /// TS `ConfigSelectorComponent.handleInput`'s final arm hands every
-  /// non-intercepted key to the search `Input`, so the word and line
-  /// kills (ctrl+w, ctrl+u) edit the filter.
-  #[test]
-  fn word_and_line_edits_reach_the_filter() {
-    let mut selector = ConfigSelector::new(rows());
-    for key in ["k", "e", "r", "n", "e", "l"] {
-      selector.handle_key(key, &kb());
-    }
-    assert_eq!(selector.query(), "kernel");
-    selector.handle_key("ctrl+w", &kb());
-    assert_eq!(selector.query(), "", "ctrl+w deletes the typed word");
-    for key in ["b", "r", "o", "w", "s", "e", "r"] {
-      selector.handle_key(key, &kb());
-    }
-    assert_eq!(selector.query(), "browser");
-    selector.handle_key("ctrl+u", &kb());
-    assert_eq!(selector.query(), "", "ctrl+u clears the line");
-  }
-
-  /// The filter's full grammar: home+delete edits the head, undo takes
-  /// an edit back (TS the search `Input`'s bindings on the whole key
-  /// ids).
-  #[test]
-  fn cursor_and_undo_bindings_reach_the_filter() {
-    let mut selector = ConfigSelector::new(rows());
-    for key in ["a", "b", "c"] {
-      selector.handle_key(key, &kb());
-    }
-    assert_eq!(selector.query(), "abc");
-    selector.handle_key("home", &kb());
-    selector.handle_key("delete", &kb());
-    assert_eq!(selector.query(), "bc", "home+delete removes the head");
-    selector.handle_key("ctrl+-", &kb());
-    assert_eq!(selector.query(), "abc", "undo takes the delete back");
-  }
-
-  /// The no-match edge state recovers through the same grammar: a
-  /// garbage query that empties the list backspaces away, and the rows
-  /// return.
-  #[test]
-  fn the_no_match_state_recovers_through_backspace() {
-    let mut selector = ConfigSelector::new(rows());
-    for key in ["z", "z"] {
-      selector.handle_key(key, &kb());
-    }
-    assert!(selector.filtered.is_empty(), "garbage matches no row");
-    selector.handle_key("backspace", &kb());
-    selector.handle_key("backspace", &kb());
-    assert_eq!(selector.query(), "");
-    assert_eq!(selector.filtered.len(), rows().len(), "every row returns");
-  }
-
-  /// The frame renders through the shared menu grammar: the title, the
-  /// search field, the marker row, and the hint status row (the hints
-  /// ride the bottom row, not a header line).
-  #[test]
-  fn the_frame_renders_through_the_shared_menu_grammar() {
-    let selector = ConfigSelector::new(rows());
-    let lines = selector.render(&theme(), 80, &kb());
-    let rendered: Vec<String> = lines
-      .iter()
-      .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-      .collect();
-    assert!(rendered
-      .iter()
-      .any(|row| row.contains("Resource Configuration")));
-    assert!(rendered.iter().any(|row| row.contains("[x] Kernel")));
-    assert!(rendered
-      .iter()
-      .any(|row| row.contains(&format!("Space toggle{}Esc close", crate::glyphs::SEP))));
-  }
-}
+#[path = "config_selector_tests.rs"]
+mod tests;
 
 #[cfg(test)]
-mod keybind_tests {
-  use super::*;
-  use crate::keybindings::KeybindingsConfig;
-
-  fn selector() -> ConfigSelector {
-    ConfigSelector::new(vec![SelectorRow::Item {
-      key: "0".to_string(),
-      label: "resource one".to_string(),
-      checked: false,
-      type_label: "mcp".to_string(),
-      path: "/tmp/one".to_string(),
-    }])
-  }
-
-  fn manager(entries: &[(&str, &[&str])]) -> KeybindingsManager {
-    let mut bindings = KeybindingsConfig::new();
-    for (id, keys) in entries {
-      bindings.insert(
-        (*id).to_string(),
-        keys.iter().map(|k| (*k).to_string()).collect(),
-      );
-    }
-    KeybindingsManager::with_user_bindings(&bindings)
-  }
-
-  /// TS #2493: with the default bindings ctrl+c rides
-  /// `tui.select.cancel` (its default includes the key), so the
-  /// selector CLOSES on it exactly like the TS component -- the exit
-  /// branch sits behind the cancel check, in the TS order.
-  #[test]
-  fn default_bindings_close_on_ctrl_c() {
-    let mut selector = selector();
-    let kb = KeybindingsManager::new();
-    assert_eq!(
-      selector.handle_key("ctrl+c", &kb),
-      Some(SelectorAction::Close),
-      "the cancel default owns ctrl+c first, like TS"
-    );
-    assert_eq!(
-      selector.handle_key("escape", &kb),
-      Some(SelectorAction::Close)
-    );
-  }
-
-  /// TS #2493: the exit is a real keybinding -- remap `tui.select.cancel`
-  /// away from ctrl+c and the freed key now reaches `app.clear` and
-  /// EXITS instead of closing (the pre-fix literal ignored the table).
-  #[test]
-  fn a_remapped_cancel_routes_ctrl_c_to_the_exit_binding() {
-    let mut selector = selector();
-    let kb = manager(&[("tui.select.cancel", &["escape"])]);
-    assert_eq!(
-      selector.handle_key("ctrl+c", &kb),
-      Some(SelectorAction::Exit),
-      "the freed ctrl+c now rides app.clear and exits"
-    );
-    assert_eq!(
-      selector.handle_key("escape", &kb),
-      Some(SelectorAction::Close)
-    );
-  }
-
-  /// A remapped `app.clear` exits on its own key while ctrl+c keeps
-  /// closing through the cancel default.
-  #[test]
-  fn a_remapped_app_clear_exits_on_its_own_key() {
-    let mut selector = selector();
-    let kb = manager(&[("app.clear", &["ctrl+q"])]);
-    assert_eq!(
-      selector.handle_key("ctrl+q", &kb),
-      Some(SelectorAction::Exit),
-      "the remapped app.clear key exits"
-    );
-    assert_eq!(
-      selector.handle_key("ctrl+c", &kb),
-      Some(SelectorAction::Close),
-      "the cancel default still owns ctrl+c"
-    );
-  }
-
-  /// A rebound `tui.editor.deleteCharBackward` moves with the table
-  /// (TS the search `Input`'s binding): the remapped key edits the
-  /// filter and the freed key no longer deletes.
-  #[test]
-  fn a_remapped_backspace_binding_edits_the_filter() {
-    let mut selector = selector();
-    let kb = manager(&[("tui.editor.deleteCharBackward", &["ctrl+h"])]);
-    for key in ["a", "b"] {
-      selector.handle_key(key, &kb);
-    }
-    selector.handle_key("ctrl+h", &kb);
-    assert_eq!(selector.query(), "a", "the remapped binding deletes");
-    selector.handle_key("backspace", &kb);
-    assert_eq!(
-      selector.query(),
-      "a",
-      "the freed backspace matches no binding and never edits"
-    );
-  }
-
-  /// With both bindings remapped away from ctrl+c the key is a plain
-  /// no-op (a control character never edits the filter): nothing
-  /// hard-codes it anymore.
-  #[test]
-  fn ctrl_c_is_a_noop_once_both_bindings_move_off_it() {
-    let mut selector = selector();
-    let kb = manager(&[
-      ("tui.select.cancel", &["escape"]),
-      ("app.clear", &["ctrl+q"]),
-    ]);
-    assert_eq!(
-      selector.handle_key("ctrl+c", &kb),
-      None,
-      "ctrl+c matches no binding and never reaches the filter"
-    );
-    assert_eq!(selector.query(), "", "the control key edited nothing");
-  }
-}
+#[path = "config_selector_keybind_tests_tests.rs"]
+mod keybind_tests;

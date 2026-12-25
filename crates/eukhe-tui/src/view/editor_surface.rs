@@ -200,8 +200,9 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
 
 /// Split `text` after its first `at` chars (the whole text when shorter).
 fn split_at_chars(text: &str, at: usize) -> (&str, &str) {
-  match text.char_indices().nth(at) {
-    Some((index, _)) => (&text[..index], &text[index..]),
-    None => (text, ""),
+  if let Some((index, _)) = text.char_indices().nth(at) {
+    (&text[..index], &text[index..])
+  } else {
+    (text, "")
   }
 }

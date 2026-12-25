@@ -160,12 +160,13 @@ impl Judge for ModelJudge {
   fn judge(&self, request: JudgeRequest, cx: &Context) -> BoxFuture<'_, JudgeReply> {
     let cx = cx.clone();
     async move {
-      let selector = match request.model.clone() {
-        Some(selector) => Some(selector),
-        None => match self.session_model(request.conversation_id, &cx).await {
+      let selector = if let Some(selector) = request.model.clone() {
+        Some(selector)
+      } else {
+        match self.session_model(request.conversation_id, &cx).await {
           Ok(selector) => selector,
           Err(error) => return JudgeReply::Unavailable(error.to_string()),
-        },
+        }
       };
       let Some(selector) = selector else {
         return JudgeReply::Unavailable(
@@ -190,19 +191,21 @@ impl Judge for ModelJudge {
       let mut options: ModelsSimpleStreamOptions = SimpleStreamOptions::default().into();
       options.options.stream.request.signal = cx.abort_signal();
       let reply = self.models.complete_simple(&model, context, options).await;
-      match reply.stop_reason {
-        StopReason::Stop | StopReason::Length | StopReason::ToolUse => {
-          JudgeReply::Text(reply.content.content_text("").into_owned())
-        }
-        StopReason::Aborted => JudgeReply::Stopped,
-        StopReason::Error => JudgeReply::Unavailable(
+      if matches!(
+        reply.stop_reason,
+        StopReason::Stop | StopReason::Length | StopReason::ToolUse
+      ) {
+        JudgeReply::Text(reply.content.content_text("").into_owned())
+      } else if let StopReason::Aborted = reply.stop_reason {
+        JudgeReply::Stopped
+      } else if let StopReason::Error = reply.stop_reason {
+        JudgeReply::Unavailable(
           reply
             .error_message
             .unwrap_or_else(|| "the judge's request failed".to_owned()),
-        ),
-        StopReason::Pending | StopReason::Deferred => {
-          JudgeReply::Unavailable("the judge's request did not complete".to_owned())
-        }
+        )
+      } else {
+        JudgeReply::Unavailable("the judge's request did not complete".to_owned())
       }
     }
     .boxed()
@@ -308,10 +311,12 @@ pub(super) async fn judge_reply(
 /// The answer a judge's reply gives: its first word, PASS or FAIL in any
 /// case; any other reply is unreadable.
 pub(crate) fn read_answer(reply: &JudgeReply) -> Answer {
-  match reply {
-    JudgeReply::Unavailable(_) => Answer::Unavailable,
-    JudgeReply::Stopped => Answer::Stopped,
-    JudgeReply::Text(text) => read_text_answer(text),
+  if let JudgeReply::Text(text) = reply {
+    read_text_answer(text)
+  } else if let JudgeReply::Unavailable(_) = reply {
+    Answer::Unavailable
+  } else {
+    Answer::Stopped
   }
 }
 
@@ -360,9 +365,10 @@ fn changed<'a>(cwd: &Path, protected: &'a [ProtectedFile]) -> Option<&'a Protect
 
 /// The first `max` characters, marked only when more text followed.
 pub(super) fn cut(text: &str, max: usize) -> String {
-  match text.char_indices().nth(max) {
-    Some((end, _)) => format!("{}\n... [truncated]", &text[..end]),
-    None => text.to_owned(),
+  if let Some((end, _)) = text.char_indices().nth(max) {
+    format!("{}\n... [truncated]", &text[..end])
+  } else {
+    text.to_owned()
   }
 }
 
@@ -686,37 +692,5 @@ impl Gatherer {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// The judge's answer is its reply's first word; anything else is
-  /// unreadable, never a pass.
-  #[test]
-  fn a_judges_answer_is_its_first_word() {
-    let text = |reply: &str| read_answer(&JudgeReply::Text(reply.to_owned()));
-    assert_eq!(
-      [
-        text("PASS\nThe tests ran green."),
-        text("  pass."),
-        text("FAIL: the output shows 2 failures"),
-        text("Fail"),
-        text("PASSING is not shown"),
-        text("The condition holds. PASS"),
-        text(""),
-        read_answer(&JudgeReply::Unavailable("no model".to_owned())),
-        read_answer(&JudgeReply::Stopped),
-      ],
-      [
-        Answer::Yes,
-        Answer::Yes,
-        Answer::No,
-        Answer::No,
-        Answer::Unreadable,
-        Answer::Unreadable,
-        Answer::Unreadable,
-        Answer::Unavailable,
-        Answer::Stopped,
-      ]
-    );
-  }
-}
+#[path = "evidence_tests.rs"]
+mod tests;

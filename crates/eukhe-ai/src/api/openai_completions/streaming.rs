@@ -87,10 +87,11 @@ impl<'a> ToolDelta<'a> {
   fn parse(call: &'a JsonValue) -> Self {
     let function = call.get("function").filter(|value| js_truthy(value));
     let custom = call.get("custom").filter(|value| js_truthy(value));
+    let custom_name = custom.and_then(|value| value.get("name"));
     let name = function
       .and_then(|value| value.get("name"))
       .filter(|name| !name.is_null())
-      .or_else(|| custom.and_then(|value| value.get("name")))
+      .or(custom_name)
       .and_then(JsonValue::as_str)
       .unwrap_or_default();
     Self {
@@ -110,14 +111,24 @@ impl<'a> ToolDelta<'a> {
 
 /// TS `mapStopReason`.
 pub(crate) fn map_stop_reason(reason: &str) -> (StopReason, Option<String>) {
-  match reason {
-    "stop" | "end" => (StopReason::Stop, None),
-    "length" => (StopReason::Length, None),
-    "function_call" | "tool_calls" => (StopReason::ToolUse, None),
-    other => (
-      StopReason::Error,
-      Some(format!("Provider finish_reason: {other}")),
-    ),
+  const REASONS: [(&str, StopReason); 5] = [
+    ("stop", StopReason::Stop),
+    ("end", StopReason::Stop),
+    ("length", StopReason::Length),
+    ("function_call", StopReason::ToolUse),
+    ("tool_calls", StopReason::ToolUse),
+  ];
+  let stop_reason = REASONS
+    .into_iter()
+    .find_map(|(key, stop)| (key == reason).then_some(stop))
+    .unwrap_or(StopReason::Error);
+  if stop_reason == StopReason::Error {
+    (
+      stop_reason,
+      Some(format!("Provider finish_reason: {reason}")),
+    )
+  } else {
+    (stop_reason, None)
   }
 }
 
@@ -380,10 +391,11 @@ impl<'a> StreamState<'a> {
 
   fn ensure_tool_call_block(&mut self, delta: &ToolDelta<'_>) -> usize {
     // The provider index wins over an id; either can arrive late.
+    let by_id = delta.id.and_then(|id| self.tool_blocks_by_id.get(id));
     let existing = delta
       .stream_index
       .and_then(|key| self.tool_blocks_by_index.get(&key))
-      .or_else(|| delta.id.and_then(|id| self.tool_blocks_by_id.get(id)))
+      .or(by_id)
       .copied();
     let index = existing.unwrap_or_else(|| {
       self
@@ -469,9 +481,12 @@ impl<'a> StreamState<'a> {
       }
     }
     // eukhe addition: remember the tier that served the request.
-    if let Some(service_tier) = chunk.get("service_tier").and_then(JsonValue::as_str) {
-      self.response_service_tier = Some(service_tier.to_owned());
-    }
+    let previous_tier = self.response_service_tier.take();
+    self.response_service_tier = chunk
+      .get("service_tier")
+      .and_then(JsonValue::as_str)
+      .map(str::to_owned)
+      .or(previous_tier);
     let chunk_usage = chunk.get("usage").filter(|usage| js_truthy(usage));
     if let Some(usage) = chunk_usage {
       self.output.usage = parse_chunk_usage(usage, self.model);
@@ -502,9 +517,8 @@ impl<'a> StreamState<'a> {
       self.output.raw_stop_reason = Some(finish_reason.to_owned());
       let (stop_reason, error_message) = map_stop_reason(finish_reason);
       self.output.stop_reason = stop_reason;
-      if let Some(error_message) = error_message {
-        self.output.error_message = Some(error_message);
-      }
+      let previous_error = self.output.error_message.take();
+      self.output.error_message = error_message.or(previous_error);
     }
 
     let Some(delta) = choice.get("delta").filter(|delta| js_truthy(delta)) else {
@@ -519,12 +533,11 @@ impl<'a> StreamState<'a> {
     self.has_reasoning_field |= reasoning.is_some();
 
     if let Some(content) = nonempty(delta.get("content")) {
-      match &mut self.leaked_thinking {
-        Some(scanner) => {
-          let pieces = scanner.feed(content);
-          self.append_scanned(pieces);
-        }
-        None => self.append_text(content),
+      if let Some(scanner) = &mut self.leaked_thinking {
+        let pieces = scanner.feed(content);
+        self.append_scanned(pieces);
+      } else {
+        self.append_text(content);
       }
     }
 

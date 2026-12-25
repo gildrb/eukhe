@@ -89,12 +89,14 @@ impl super::SessionUi {
             },
           )
           .await;
-        match cancelled {
-          Ok(_) => self.toast(&format!("Workflow run {run_id} cancelled"), view),
-          Err(error) => match view.workflow_view.as_mut() {
-            Some(page) => page.set_error(Some(format!("{error:#}"))),
-            None => self.error_row(&format!("{error:#}"), view),
-          },
+        if let Err(error) = cancelled {
+          if let Some(page) = view.workflow_view.as_mut() {
+            page.set_error(Some(format!("{error:#}")));
+          } else {
+            self.error_row(&format!("{error:#}"), view);
+          }
+        } else {
+          self.toast(&format!("Workflow run {run_id} cancelled"), view);
         }
         self.spawn_workflow_refresh();
       }

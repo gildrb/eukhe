@@ -266,9 +266,11 @@ impl A11y {
   /// The frame showing `window`: an application of the window's process
   /// with one frame of its title, or of its title and place.
   pub(super) fn window_root(&self, window: &Window) -> Result<AxHandle, Error> {
-    let pid = window.pid.ok_or_else(|| {
-      refused("the window names no process, so its accessibility tree is unknown")
-    })?;
+    let Some(pid) = window.pid else {
+      return Err(::core::convert::Into::into({
+        refused("the window names no process, so its accessibility tree is unknown")
+      }));
+    };
     let mut titled = Vec::new();
     for app in self
       .applications()?
@@ -455,18 +457,14 @@ impl A11y {
     let Ok(proxy) = self.accessible(handle) else {
       return Settable::Unknown;
     };
-    match (proxy.get_interfaces(), proxy.get_state()) {
-      (Ok(interfaces), Ok(states)) => {
-        let editable =
-          interfaces.contains(Interface::EditableText) && states.contains(State::Editable);
-        let settable = editable || interfaces.contains(Interface::Value);
-        if settable {
-          Settable::Yes
-        } else {
-          Settable::No
-        }
-      }
-      (Err(_), _) | (_, Err(_)) => Settable::Unknown,
+    let (Ok(interfaces), Ok(states)) = (proxy.get_interfaces(), proxy.get_state()) else {
+      return Settable::Unknown;
+    };
+    let editable = interfaces.contains(Interface::EditableText) && states.contains(State::Editable);
+    if editable || interfaces.contains(Interface::Value) {
+      Settable::Yes
+    } else {
+      Settable::No
     }
   }
 
@@ -488,8 +486,11 @@ impl A11y {
       }));
     }
     let names = self.action_names(handle)?;
-    let index = activation(&names, toggles(role))
-      .ok_or_else(|| refused("the element offers no activation action"))?;
+    let Some(index) = activation(&names, toggles(role)) else {
+      return Err(::core::convert::Into::into(refused(
+        "the element offers no activation action",
+      )));
+    };
     self.do_action(handle, index, delivery)
   }
 
@@ -572,8 +573,11 @@ impl A11y {
     }
     let caret: TextProxyBlocking<'_> = read(self.proxy(handle))?;
     let at = read(caret.caret_offset())?.max(0);
-    let length = i32::try_from(text.chars().count())
-      .map_err(|_| refused("the text is too long for one insert"))?;
+    let Ok(length) = i32::try_from(text.chars().count()) else {
+      return Err(::core::convert::Into::into(refused(
+        "the text is too long for one insert",
+      )));
+    };
     let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
     delivery.before_press(Sent::Nothing)?;
     editable
@@ -604,7 +608,11 @@ impl A11y {
   pub(super) fn key_focus(&self, handle: &AxHandle) -> Result<KeyFocus, Error> {
     let proxy = self.accessible(handle)?;
     let (states, app) = (read(proxy.get_state())?, read(proxy.get_application())?);
-    let app = AxHandle::of(&app).ok_or_else(|| refused("the element names no application"))?;
+    let Some(app) = AxHandle::of(&app) else {
+      return Err(::core::convert::Into::into(refused(
+        "the element names no application",
+      )));
+    };
     let application: ApplicationProxyBlocking<'_> = read(self.proxy(&app))?;
     let toolkit = application.toolkit_name().unwrap_or_default();
     let version = application.version().unwrap_or_default();
@@ -659,8 +667,11 @@ impl A11y {
     delivery: &Delivery<'_>,
   ) -> Result<SelectionReadback, Error> {
     let value = self.text(handle)?;
-    let (start, end) = text::char_span(&value, range)
-      .ok_or_else(|| refused("the range runs past the element's text"))?;
+    let Some((start, end)) = text::char_span(&value, range) else {
+      return Err(::core::convert::Into::into(refused(
+        "the range runs past the element's text",
+      )));
+    };
     let text: TextProxyBlocking<'_> = read(self.proxy(handle))?;
     let selections = read(text.get_n_selections())?;
     delivery.before_press(Sent::Nothing)?;
@@ -677,22 +688,29 @@ impl A11y {
         detail: detail.into(),
       })
     };
-    let value = self
-      .text(handle)
-      .map_err(|_| unconfirmed("the selection was set, but the text could not be read back"))?;
+    let Ok(value) = self.text(handle) else {
+      return Err(::core::convert::Into::into(unconfirmed(
+        "the selection was set, but the text could not be read back",
+      )));
+    };
     let selected = text.get_n_selections().is_ok_and(|count| count > 0);
     let (start, end) = if selected {
       text
         .get_selection(0)
         .map_err(|_| unconfirmed("the selection was set, but could not be read back"))?
     } else {
-      let caret = text
-        .caret_offset()
-        .map_err(|_| unconfirmed("the caret was set, but could not be read back"))?;
+      let Ok(caret) = text.caret_offset() else {
+        return Err(::core::convert::Into::into(unconfirmed(
+          "the caret was set, but could not be read back",
+        )));
+      };
       (caret, caret)
     };
-    let range = text::utf16_span(&value, start, end)
-      .ok_or_else(|| unconfirmed("the selection read back runs past the element's text"))?;
+    let Some(range) = text::utf16_span(&value, start, end) else {
+      return Err(::core::convert::Into::into(unconfirmed(
+        "the selection read back runs past the element's text",
+      )));
+    };
     let focus = if self
       .accessible(handle)
       .and_then(|proxy| read(proxy.get_state()))
@@ -908,44 +926,5 @@ fn props(read: Read) -> AxProps {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn a_press_takes_an_activation_never_an_unrelated_action() {
-    let names = ["buffer.delete-line", "Do Default"];
-    assert_eq!(activation(&names, Toggle::No), Some(1));
-    let swatch = ["select", "activate"];
-    assert_eq!(activation(&swatch, Toggle::No), Some(1));
-    assert_eq!(activation(&["select"], Toggle::No), Some(0));
-    assert_eq!(activation(&["check"], Toggle::No), None);
-    assert_eq!(activation(&["check"], Toggle::Yes), Some(0));
-    assert_eq!(activation(&["click_ancestor"], Toggle::No), Some(0));
-  }
-
-  #[test]
-  fn an_element_with_unread_labels_gets_no_identity() {
-    let read = |title: Option<&str>| Read {
-      native_role: Some("push button".to_owned()),
-      title: title.map(str::to_owned),
-      description: Some(String::new()),
-      value: None,
-      state: Some(StateSet::new(State::Enabled)),
-      bounds: None,
-      actions: Vec::new(),
-      child_count: Some(0),
-      children: Completeness::Whole,
-      unread_children: Unread::Count(0),
-    };
-    let whole = props(read(Some("OK")));
-    assert_eq!(whole.role, AxRole::Button);
-    assert_eq!(whole.label(), Some("OK"));
-    assert!(whole.identity.is_some());
-    assert_eq!(whole.fields, Completeness::Whole);
-    assert_eq!(whole.availability, Availability::Enabled);
-    let partial = props(read(None));
-    assert_eq!(partial.identity, None);
-    assert_eq!(partial.label_read, Completeness::Partial);
-    assert_eq!(partial.fields, Completeness::Partial);
-  }
-}
+#[path = "a11y_tests.rs"]
+mod tests;

@@ -59,11 +59,12 @@ fn split_mention(text: &str) -> Option<(&str, &str)> {
 /// Whether `token` names an existing path below `cwd` (or an absolute or
 /// `~` path): the file-mention reading of an `@token`.
 fn names_path(cwd: &std::path::Path, token: &str) -> bool {
-  let path = match token.strip_prefix("~/") {
-    Some(rest) => eukhe_types::platform::home_dir()
+  let path = if let Some(rest) = token.strip_prefix("~/") {
+    eukhe_types::platform::home_dir()
       .unwrap_or_default()
-      .join(rest),
-    None => cwd.join(token),
+      .join(rest)
+  } else {
+    cwd.join(token)
   };
   path.exists()
 }
@@ -251,26 +252,5 @@ impl SessionUi {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn only_an_unquoted_leading_token_is_a_mention() {
-    assert_eq!(
-      [
-        split_mention("@worker-1 check the tests"),
-        split_mention("@worker-1"),
-        split_mention("@\"my file.txt\" explain"),
-        split_mention("ask @worker-1"),
-        split_mention("@ hello"),
-      ],
-      [
-        Some(("worker-1", "check the tests")),
-        Some(("worker-1", "")),
-        None,
-        None,
-        None,
-      ]
-    );
-  }
-}
+#[path = "agents_tests.rs"]
+mod tests;

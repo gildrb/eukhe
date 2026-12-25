@@ -341,12 +341,13 @@ fn custom_report_line(entry: &EntryRecord, custom_type: &str, text: &str) -> Str
         details.get("message")?.as_str()?,
       ))
     });
-  match reply {
-    Some((from, message)) => format!(
+  if let Some((from, message)) = reply {
+    format!(
       "[{}] {message}",
       crate::agent_messaging::sanitize_message_header_value(from)
-    ),
-    None => format!("[{custom_type}] {text}"),
+    )
+  } else {
+    format!("[{custom_type}] {text}")
   }
 }
 

@@ -7,8 +7,8 @@ use eukhe_durable::documents::ConversationDoc;
 use eukhe_durable::session::{SessionError, SessionResult};
 use eukhe_durable::types::{LatestFork, TaskId};
 use eukhe_types::acceptance::{
-  AcceptanceCheck, AcceptanceEnd, AttackMark, AttackOutcome, CheckResult, StrengthBar,
-  StrengthMark, DEFAULT_MAX_RETURNS,
+  AcceptanceCheck, AcceptanceEnd, AttackMark, CheckResult, StrengthBar, StrengthMark,
+  DEFAULT_MAX_RETURNS,
 };
 use serde::{Deserialize, Serialize};
 
@@ -98,12 +98,15 @@ impl AcceptanceDoc {
     self
       .checks
       .iter()
-      .map(|check| match &check.result {
-        None => Slot::Open,
-        Some(result) => Slot::Judged {
-          verdict: result.verdict,
-          at: result.at,
-        },
+      .map(|check| {
+        if let Some(result) = &check.result {
+          Slot::Judged {
+            verdict: result.verdict,
+            at: result.at,
+          }
+        } else {
+          Slot::Open
+        }
       })
       .collect()
   }
@@ -127,10 +130,14 @@ impl AcceptanceDoc {
       .attacks
       .iter()
       .filter(|attack| attack.at == now)
-      .map(|attack| match attack.outcome {
-        AttackOutcome::Survived | AttackOutcome::Fails => Outcome::Survived,
-        AttackOutcome::Clean => Outcome::Clean,
-        AttackOutcome::Unrun => Outcome::Unrun,
+      .map(|attack| {
+        const OUTCOMES: [Outcome; 4] = [
+          Outcome::Survived,
+          Outcome::Survived,
+          Outcome::Clean,
+          Outcome::Unrun,
+        ];
+        OUTCOMES[attack.outcome as usize]
       })
       .collect()
   }

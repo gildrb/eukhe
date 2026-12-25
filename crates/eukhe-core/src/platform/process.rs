@@ -17,9 +17,10 @@ pub enum Signal {
 
 impl Signal {
   fn nix(self) -> nix::sys::signal::Signal {
-    match self {
-      Signal::Term => nix::sys::signal::Signal::SIGTERM,
-      Signal::Kill => nix::sys::signal::Signal::SIGKILL,
+    if self == Signal::Term {
+      nix::sys::signal::Signal::SIGTERM
+    } else {
+      nix::sys::signal::Signal::SIGKILL
     }
   }
 }
@@ -190,10 +191,14 @@ pub fn pid_exists(pid: u32) -> bool {
 /// platform with no pidfd arm.
 #[cfg(target_os = "linux")]
 pub fn open_pidfd(pid: u32) -> std::io::Result<OwnedFd> {
-  let pid = i32::try_from(pid)
+  let Some(pid) = i32::try_from(pid)
     .ok()
     .and_then(rustix::process::Pid::from_raw)
-    .ok_or_else(|| std::io::Error::from(rustix::io::Errno::INVAL))?;
+  else {
+    return Err(::core::convert::Into::into(std::io::Error::from(
+      rustix::io::Errno::INVAL,
+    )));
+  };
   Ok(rustix::process::pidfd_open(
     pid,
     rustix::process::PidfdFlags::empty(),
@@ -229,9 +234,10 @@ pub enum PidfdSignal {
 #[cfg(target_os = "linux")]
 #[must_use]
 pub fn pidfd_signal(fd: &OwnedFd, signal: Signal) -> PidfdSignal {
-  let signal = match signal {
-    Signal::Term => rustix::process::Signal::TERM,
-    Signal::Kill => rustix::process::Signal::KILL,
+  let signal = if signal == Signal::Term {
+    rustix::process::Signal::TERM
+  } else {
+    rustix::process::Signal::KILL
   };
   match rustix::process::pidfd_send_signal(fd, signal) {
     Ok(()) => PidfdSignal::Delivered,
@@ -311,8 +317,11 @@ pub async fn wait_for_exit(pid: u32) -> std::io::Result<()> {
     }
   }
 
-  let ident =
-    usize::try_from(pid).map_err(|_| std::io::Error::from(std::io::ErrorKind::InvalidInput))?;
+  let Ok(ident) = usize::try_from(pid) else {
+    return Err(::core::convert::Into::into(std::io::Error::from(
+      std::io::ErrorKind::InvalidInput,
+    )));
+  };
   let kq = Kqueue::new()?;
   // The block drops the `KEvent` value (its `udata` raw pointer is
   // `!Send`) before the first `.await`.
@@ -378,21 +387,5 @@ pub fn termination_signal(status: &std::process::ExitStatus) -> Option<i32> {
 /// process resolves at once, so a worker that died before its watch
 /// registered still reports an exit.
 #[cfg(test)]
-mod exit_wait_tests {
-  use super::*;
-
-  #[tokio::test]
-  async fn wait_for_exit_resolves_at_once_for_a_reaped_pid() {
-    let mut child = std::process::Command::new("sleep")
-      .arg("600")
-      .spawn()
-      .expect("spawn sleep");
-    let pid = child.id();
-    child.kill().expect("kill sleep");
-    child.wait().expect("reap sleep");
-    assert!(
-      wait_for_exit(pid).await.is_ok(),
-      "a reaped pid resolves at once"
-    );
-  }
-}
+#[path = "process_exit_wait_tests_tests.rs"]
+mod exit_wait_tests;

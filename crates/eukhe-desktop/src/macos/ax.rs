@@ -146,18 +146,20 @@ impl NodeValues {
   }
 
   fn text(&self, index: usize) -> Option<&str> {
-    match self.get(index) {
-      Ok(Some(Value::Text(text))) => Some(text),
-      Ok(_) | Err(_) => None,
-    }
+    let Ok(Some(Value::Text(text))) = self.get(index) else {
+      return None;
+    };
+    Some(text)
   }
 
   fn flag(&self, index: usize, default: bool) -> bool {
-    match self.get(index) {
-      Ok(Some(Value::Bool(flag))) => *flag,
-      Ok(Some(Value::Int(number))) => *number != 0,
-      Ok(_) | Err(_) => default,
+    if let Ok(Some(Value::Bool(flag))) = self.get(index) {
+      return *flag;
     }
+    if let Ok(Some(Value::Int(number))) = self.get(index) {
+      return *number != 0;
+    }
+    default
   }
 
   /// The children a walk read, and whether the app answered for them.
@@ -167,10 +169,10 @@ impl NodeValues {
     };
     let slot = &mut self.values[offset];
     let answer = answered(slot);
-    match std::mem::replace(slot, Ok(None)) {
-      Ok(Some(Value::Elements(children))) => (children, answer),
-      Ok(_) | Err(_) => (Vec::new(), answer),
-    }
+    let Ok(Some(Value::Elements(children))) = std::mem::replace(slot, Ok(None)) else {
+      return (Vec::new(), answer);
+    };
+    (children, answer)
   }
 }
 
@@ -257,9 +259,10 @@ pub(super) fn props(
       .and_then(|value| nonempty_owned(stringify(value)))
   });
   let linked_answered = linked_label.is_ok();
-  let (title, description) = match linked_label {
-    Ok(Some(label)) => (Some(label), None),
-    Ok(None) | Err(_) => (own_title, own_description.or(placeholder)),
+  let (title, description) = if let Ok(Some(label)) = linked_label {
+    (Some(label), None)
+  } else {
+    (own_title, own_description.or(placeholder))
   };
   let label_read = label_complete(values, &native_role, title.is_some(), has_own_label);
   let role_name = window_control_name(
@@ -272,10 +275,9 @@ pub(super) fn props(
   } else {
     None
   };
-  let fields = match identity {
-    Some(_) => Completeness::Whole,
-    None => Completeness::Partial,
-  };
+  let fields = identity
+    .as_ref()
+    .map_or(Completeness::Partial, |_| Completeness::Whole);
   Ok(AxProps {
     role: Role::from_macos(&native_role),
     availability: if values.flag(ENABLED, true) {
@@ -354,10 +356,10 @@ fn label_complete(
 /// An absent string is an answer; an error or a value of another type is
 /// not.
 fn label_answered(read: &Read) -> bool {
-  match read {
-    Ok(None | Some(Value::Text(_))) | Err(AxCode::NoValue | AxCode::AttributeUnsupported) => true,
-    Ok(Some(_)) | Err(_) => false,
-  }
+  matches!(
+    read,
+    Ok(None | Some(Value::Text(_))) | Err(AxCode::NoValue | AxCode::AttributeUnsupported)
+  )
 }
 
 /// The name a window's own unlabelled button takes from its subrole.
@@ -369,13 +371,17 @@ fn window_control_name(
   if labelled || !is_button(native_role) {
     return None;
   }
-  match subrole? {
-    "AXCloseButton" => Some("close"),
-    "AXMinimizeButton" => Some("minimize"),
-    "AXZoomButton" => Some("zoom"),
-    "AXFullScreenButton" => Some("full screen"),
-    _ => None,
-  }
+  const SUBROLES: [(&str, &str); 4] = [
+    ("AXCloseButton", "close"),
+    ("AXMinimizeButton", "minimize"),
+    ("AXZoomButton", "zoom"),
+    ("AXFullScreenButton", "full screen"),
+  ];
+  subrole.and_then(|subrole| {
+    SUBROLES
+      .iter()
+      .find_map(|&(name, label)| (subrole == name).then_some(label))
+  })
 }
 
 /// Rows, cells, buttons and file icons report selection; Finder's icon
@@ -413,16 +419,14 @@ fn identity(
       TITLE => title.hash(&mut hasher),
       VALUE => value.hash(&mut hasher),
       DESCRIPTION => description.hash(&mut hasher),
-      URL => match read {
-        Ok(Some(Value::Url(url))) => Some(url.as_str()),
-        Ok(_) | Err(_) => None,
+      URL => {
+        let Ok(Some(Value::Url(url))) = read else {
+          None.hash(&mut hasher);
+          continue;
+        };
+        Some(url.as_str()).hash(&mut hasher);
       }
-      .hash(&mut hasher),
-      _ => match read {
-        Ok(Some(Value::Text(text))) if !text.is_empty() => Some(text.as_str()),
-        Ok(_) | Err(_) => None,
-      }
-      .hash(&mut hasher),
+      _ => read_text(read).hash(&mut hasher),
     }
   }
   Some(hasher.finish())
@@ -430,10 +434,10 @@ fn identity(
 
 /// The non-empty text of a read, ignoring errors and other types.
 fn read_text(read: &Read) -> Option<&str> {
-  match read {
-    Ok(Some(Value::Text(text))) if !text.is_empty() => Some(text.as_str()),
-    Ok(_) | Err(_) => None,
-  }
+  let Ok(Some(Value::Text(text))) = read else {
+    return None;
+  };
+  (!text.is_empty()).then_some(text.as_str())
 }
 
 /// A value as stable text: numbers as numbers, an element (a radio
@@ -462,17 +466,16 @@ pub(super) fn stringify(value: &Value) -> Option<String> {
 }
 
 fn element_bounds(position: &Read, size: &Read) -> Option<ElementBounds> {
-  match (position, size) {
-    (Ok(Some(Value::Point { x, y })), Ok(Some(Value::Size { width, height }))) => {
-      Some(ElementBounds {
-        x: *x,
-        y: *y,
-        width: *width,
-        height: *height,
-      })
-    }
-    (Ok(_) | Err(_), Ok(_) | Err(_)) => None,
-  }
+  let (Ok(Some(Value::Point { x, y })), Ok(Some(Value::Size { width, height }))) = (position, size)
+  else {
+    return None;
+  };
+  Some(ElementBounds {
+    x: *x,
+    y: *y,
+    width: *width,
+    height: *height,
+  })
 }
 
 /// The label of a linked title element: its value, as static text holds
@@ -496,10 +499,10 @@ pub(super) fn application(pid: i32) -> AxHandle {
 }
 
 pub(super) fn element(read: Read) -> Option<AxHandle> {
-  match read {
-    Ok(Some(Value::Element(element))) => Some(element),
-    Ok(_) | Err(_) => None,
-  }
+  let Ok(Some(Value::Element(element))) = read else {
+    return None;
+  };
+  Some(element)
 }
 
 /// The window element of `window` in its app: the one with its window
@@ -581,135 +584,12 @@ pub(super) fn native_role(element: &AxHandle) -> Result<String, Error> {
 
 /// Whether the app reports itself active.
 pub(super) fn reports_active(pid: i32) -> Option<bool> {
-  match application(pid).read("AXFrontmost") {
-    Ok(Some(Value::Bool(active))) => Some(active),
-    Ok(_) | Err(_) => None,
-  }
+  let Ok(Some(Value::Bool(active))) = application(pid).read("AXFrontmost") else {
+    return None;
+  };
+  Some(active)
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  fn values(entries: &[(usize, Read)], read: NodeRead) -> NodeValues {
-    let range = read.attributes();
-    let mut values: Vec<Read> = vec![Err(AxCode::NoValue); range.len()];
-    for (index, value) in entries {
-      values[index - range.start] = value.clone();
-    }
-    NodeValues {
-      values,
-      first: range.start,
-    }
-  }
-
-  #[allow(clippy::unnecessary_wraps, reason = "a read as the batch gives it")]
-  fn text(text: &str) -> Read {
-    Ok(Some(Value::Text(text.to_owned())))
-  }
-
-  fn read(entries: &[(usize, Read)]) -> Result<AxProps, Error> {
-    props(
-      &values(entries, NodeRead::Props),
-      0,
-      WalkBounds::Read,
-      Vec::new(),
-      |_| Ok(None),
-    )
-  }
-
-  #[test]
-  fn a_button_reads_its_title_value_state_and_bounds() {
-    let props = read(&[
-      (ROLE, text("AXButton")),
-      (TITLE, text("Press me")),
-      (ENABLED, Ok(Some(Value::Bool(false)))),
-      (POSITION, Ok(Some(Value::Point { x: 10.0, y: 20.0 }))),
-      (
-        SIZE,
-        Ok(Some(Value::Size {
-          width: 80.0,
-          height: 24.0,
-        })),
-      ),
-    ])
-    .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(props.role, Role::Button);
-    assert_eq!(props.title.as_deref(), Some("Press me"));
-    assert_eq!(props.availability, Availability::Disabled);
-    assert_eq!(props.bounds.map(|bounds| bounds.center().x), Some(50.0));
-    assert_eq!(props.label_read, Completeness::Whole);
-    assert_eq!(props.fields, Completeness::Whole);
-  }
-
-  #[test]
-  fn an_unlabelled_window_button_takes_its_subrole_name() {
-    let props = read(&[(ROLE, text("AXButton")), (SUBROLE, text("AXCloseButton"))])
-      .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(props.label(), Some("close"));
-  }
-
-  #[test]
-  fn a_field_without_a_label_uses_its_placeholder() {
-    let props = read(&[(ROLE, text("AXTextField")), (PLACEHOLDER, text("Name"))])
-      .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(props.label(), Some("Name"));
-  }
-
-  #[test]
-  fn an_unanswered_identifying_field_leaves_no_identity() {
-    let props = read(&[
-      (ROLE, text("AXButton")),
-      (HELP, Err(AxCode::CannotComplete)),
-    ])
-    .unwrap_or_else(|error| panic!("{error}"));
-    assert_eq!(props.identity, None);
-    assert_eq!(props.fields, Completeness::Partial);
-    // AppKit fails some attributes on every read: that is an answer.
-    let props = read(&[(ROLE, text("AXButton")), (HELP, Err(AxCode::Failure))])
-      .unwrap_or_else(|error| panic!("{error}"));
-    assert!(props.identity.is_some());
-  }
-
-  #[test]
-  fn a_gone_element_is_vanished_and_an_untrusted_process_is_refused() {
-    assert_eq!(
-      read(&[(ROLE, Err(AxCode::InvalidElement))]).err(),
-      Some(Error::Refused(Refusal::Vanished))
-    );
-    assert_eq!(
-      read(&[(ROLE, Err(AxCode::ApiDisabled))]).err(),
-      Some(Error::Refused(Refusal::NotPermitted {
-        permission: Permission::Accessibility
-      }))
-    );
-  }
-
-  #[test]
-  fn numbers_print_at_their_stored_precision() {
-    assert_eq!(
-      stringify(&Value::Float(f64::from(0.185f32), Width::Single)).as_deref(),
-      Some("0.185")
-    );
-    assert_eq!(stringify(&Value::Int(1)).as_deref(), Some("1"));
-    assert_eq!(
-      stringify(&Value::Range {
-        location: 0,
-        length: 1
-      }),
-      None
-    );
-  }
-
-  #[test]
-  fn a_write_the_app_did_not_answer_may_have_landed() {
-    assert!(matches!(
-      after_send(AxCode::CannotComplete, "pressing"),
-      Error::Unverified(Unverified::AxUnconfirmed { .. })
-    ));
-    assert!(matches!(
-      after_send(AxCode::ActionUnsupported, "pressing"),
-      Error::Refused(Refusal::Ax { .. })
-    ));
-  }
-}
+#[path = "ax_tests.rs"]
+mod tests;

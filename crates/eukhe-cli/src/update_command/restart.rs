@@ -27,13 +27,10 @@ pub(crate) fn print_build_identity() -> i32 {
     version: crate::config::version().to_string(),
     identity: Identity::this(),
   };
-  match serde_json::to_string(&printed) {
-    Ok(line) => {
-      println!("{line}");
-      0
-    }
-    Err(error) => crate::public_command::fail(error),
-  }
+  serde_json::to_string(&printed).map_or_else(crate::public_command::fail, |line| {
+    println!("{line}");
+    0
+  })
 }
 
 /// The `/restart` seam of one process: the install it may update, and the
@@ -96,12 +93,11 @@ impl Restarter for InstallRestarter {
   }
 
   fn prepare(&self) -> Result<Target, String> {
-    match &self.install {
-      Some(install) => {
-        self.apply_staged(install)?;
-        target_of(&install.launcher)
-      }
-      None => this_target(),
+    if let Some(install) = &self.install {
+      self.apply_staged(install)?;
+      target_of(&install.launcher)
+    } else {
+      this_target()
     }
   }
 
@@ -156,19 +152,5 @@ fn target_of(exe: &Path) -> Result<Target, String> {
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[test]
-  fn the_notice_shows_once_and_only_after_an_update_is_staged() {
-    let restarter = InstallRestarter::new(None);
-    let before = restarter.take_notice();
-    restarter.stage("0.10.2".to_string());
-    let first = restarter.take_notice();
-    let second = restarter.take_notice();
-    assert_eq!(
-      [before, first, second],
-      [None, Some(STAGED_NOTICE.to_string()), None]
-    );
-  }
-}
+#[path = "restart_tests.rs"]
+mod tests;

@@ -343,18 +343,19 @@ async fn run_link(resolution: &Resolution<'_>, link: ChainLink) -> ProviderResul
 
 /// `fromEnv()` of `@aws-sdk/credential-provider-env`.
 pub(crate) fn from_env(env: &CredentialEnv<'_>) -> ProviderResult<AwsCredentials> {
-  match (
+  if let (Some(access_key_id), Some(secret_access_key)) = (
     env.truthy_var(AWS_ACCESS_KEY_ID_ENV),
     env.truthy_var(AWS_SECRET_ACCESS_KEY_ENV),
   ) {
-    (Some(access_key_id), Some(secret_access_key)) => Ok(AwsCredentials {
+    Ok(AwsCredentials {
       access_key_id,
       secret_access_key,
       session_token: env.truthy_var(AWS_SESSION_TOKEN_ENV),
-    }),
-    _ => Err(ProviderFailure::credentials(
+    })
+  } else {
+    Err(ProviderFailure::credentials(
       "Unable to find environment variable credentials.",
-    )),
+    ))
   }
 }
 

@@ -57,9 +57,10 @@ fn level(pid: i32, path: &[String]) -> Result<Level, Error> {
     let element = current.elements.swap_remove(index);
     resolved.push(current.items.swap_remove(index).title);
     let menu = children(&element)?.into_iter().next();
-    let elements = match menu {
-      Some(menu) => children(&menu)?,
-      None => Vec::new(),
+    let elements = if let Some(menu) = menu {
+      children(&menu)?
+    } else {
+      Vec::new()
     };
     current = describe(&names, elements, &resolved);
   }
@@ -92,10 +93,10 @@ fn describe(names: &Names, elements: Vec<AxHandle>, path: &[String]) -> Level {
 }
 
 fn text(read: Option<&Read>) -> Option<&str> {
-  match read {
-    Some(Ok(Some(Value::Text(text)))) => Some(text),
-    Some(Ok(_) | Err(_)) | None => None,
-  }
+  let Some(Ok(Some(Value::Text(text)))) = read else {
+    return None;
+  };
+  Some(text)
 }
 
 fn item(values: &[Read], path: &[String]) -> Option<MenuItem> {
@@ -106,17 +107,23 @@ fn item(values: &[Read], path: &[String]) -> Option<MenuItem> {
   Some(MenuItem {
     title: title.to_owned(),
     path: item_path,
-    availability: match values.get(1) {
-      Some(Ok(Some(Value::Bool(false)))) => Availability::Disabled,
-      Some(Ok(_) | Err(_)) | None => Availability::Enabled,
+    availability: if matches!(values.get(1), Some(Ok(Some(Value::Bool(false))))) {
+      Availability::Disabled
+    } else {
+      Availability::Enabled
     },
-    check: match text(values.get(2)) {
-      Some(mark) if !mark.is_empty() => Check::Checked,
-      Some(_) | None => Check::Unchecked,
+    check: if text(values.get(2)).is_some_and(|mark| !mark.is_empty()) {
+      Check::Checked
+    } else {
+      Check::Unchecked
     },
-    submenu: match values.get(5) {
-      Some(Ok(Some(Value::Elements(children)))) if !children.is_empty() => Submenu::Opens,
-      Some(Ok(_) | Err(_)) | None => Submenu::Leaf,
+    submenu: if matches!(
+      values.get(5),
+      Some(Ok(Some(Value::Elements(children)))) if !children.is_empty()
+    ) {
+      Submenu::Opens
+    } else {
+      Submenu::Leaf
     },
     shortcut: shortcut(text(values.get(3)), values.get(4)),
   })
@@ -130,9 +137,10 @@ fn shortcut(key: Option<&str>, modifiers: Option<&Read>) -> Option<String> {
   if characters.next().is_some() || character.is_control() {
     return None;
   }
-  let bits = match modifiers {
-    Some(Ok(Some(Value::Int(bits)))) => *bits,
-    Some(Ok(_) | Err(_)) | None => 0,
+  let bits = if let Some(Ok(Some(Value::Int(bits)))) = modifiers {
+    *bits
+  } else {
+    0
   };
   let held = [
     (1, Modifier::Shift),
@@ -158,7 +166,9 @@ fn shortcut(key: Option<&str>, modifiers: Option<&Read>) -> Option<String> {
 
 /// The element of the command `path` names (exact native titles).
 fn command(pid: i32, path: &[String]) -> Result<(AxHandle, MenuItem), Error> {
-  let (last, parents) = path.split_last().ok_or(MenuError::PathLength)?;
+  let Some((last, parents)) = path.split_last() else {
+    return Err(::core::convert::Into::into(MenuError::PathLength));
+  };
   let mut level = level(pid, parents)?;
   let index = menus::match_label(&level.items, last)?;
   Ok((
@@ -224,38 +234,5 @@ pub(super) fn press(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  #[allow(clippy::unnecessary_wraps, reason = "a read as the batch gives it")]
-  fn text(text: &str) -> Read {
-    Ok(Some(Value::Text(text.to_owned())))
-  }
-
-  #[test]
-  fn an_item_reads_its_state_check_submenu_and_shortcut() {
-    let values = [
-      text("Save As…"),
-      Ok(Some(Value::Bool(true))),
-      text("✓"),
-      text("S"),
-      Ok(Some(Value::Int(1))),
-      Ok(Some(Value::Elements(Vec::new()))),
-    ];
-    let item = item(&values, &["File".to_owned()]).unwrap_or_else(|| panic!("no item"));
-    assert_eq!(item.path, ["File", "Save As…"]);
-    assert_eq!(item.check, Check::Checked);
-    assert_eq!(item.submenu, Submenu::Leaf);
-    assert_eq!(item.shortcut.as_deref(), Some("shift+meta+s"));
-  }
-
-  #[test]
-  fn a_separator_is_no_item_and_a_no_command_shortcut_drops_meta() {
-    assert_eq!(item(&[text("")], &[]), None);
-    assert_eq!(
-      shortcut(Some("x"), Some(&Ok(Some(Value::Int(4 | 8))))).as_deref(),
-      Some("ctrl+x")
-    );
-    assert_eq!(shortcut(Some("\u{8}"), None), None);
-  }
-}
+#[path = "menus_tests.rs"]
+mod tests;

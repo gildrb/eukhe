@@ -149,25 +149,21 @@ impl Inner {
         Some(REPAIR_STEP_TIMEOUT_MS),
       )
       .await;
-    match result {
-      Ok(r) => {
-        if r.result.status == ExecuteStatus::Ok {
-          lock(&self.guarded).pending_rebootstrap = false;
-          true
-        } else {
-          let detail = r.result.error.as_ref().map_or_else(
-            || r.result.stderr.trim_end().to_string(),
-            |e| e.evalue.clone(),
-          );
-          self.append_diagnostic(&format!("protocol repair bootstrap failed: {detail}"));
-          false
-        }
-      }
-      Err(error) => {
-        self.append_diagnostic(&format!("protocol repair bootstrap error: {error:#}"));
-        false
-      }
+    let Ok(reply) = result.inspect_err(|error| {
+      self.append_diagnostic(&format!("protocol repair bootstrap error: {error:#}"));
+    }) else {
+      return false;
+    };
+    if reply.result.status == ExecuteStatus::Ok {
+      lock(&self.guarded).pending_rebootstrap = false;
+      return true;
     }
+    let detail = reply.result.error.as_ref().map_or_else(
+      || reply.result.stderr.trim_end().to_string(),
+      |e| e.evalue.clone(),
+    );
+    self.append_diagnostic(&format!("protocol repair bootstrap failed: {detail}"));
+    false
   }
 
   /// A fresh kernel started after a discarded repair has none of the runtime

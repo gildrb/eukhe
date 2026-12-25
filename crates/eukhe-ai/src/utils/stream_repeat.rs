@@ -134,10 +134,10 @@ impl StreamRepeat {
       .unwrap_or(DEFAULT_STREAM_REPEAT_LIMIT);
     let cut = AbortController::new();
     let wrapped = request.signal.take();
-    request.signal = Some(match &wrapped {
-      Some(caller) => AbortSignal::any(&[caller.clone(), cut.signal()]),
-      None => cut.signal(),
-    });
+    request.signal = Some(wrapped.as_ref().map_or_else(
+      || cut.signal(),
+      |caller| AbortSignal::any(&[caller.clone(), cut.signal()]),
+    ));
     Self {
       guard: RepetitionGuard::new(limit),
       cut,
@@ -149,31 +149,23 @@ impl StreamRepeat {
   /// failure. A `start` begins an attempt (a failover's sibling sends
   /// its own): the guard counts the lines of one attempt only.
   pub(crate) fn watch(&mut self, event: &AssistantMessageEvent) -> Option<ProviderError> {
-    let cut = match event {
-      AssistantMessageEvent::TextDelta {
-        content_index,
-        delta,
-        ..
-      }
-      | AssistantMessageEvent::ThinkingDelta {
-        content_index,
-        delta,
-        ..
-      } => self.guard.push(*content_index, delta)?,
-      AssistantMessageEvent::Start { .. } => {
-        self.guard = RepetitionGuard::new(self.guard.limit());
-        return None;
-      }
-      AssistantMessageEvent::PromptProgress { .. }
-      | AssistantMessageEvent::TextStart { .. }
-      | AssistantMessageEvent::TextEnd { .. }
-      | AssistantMessageEvent::ThinkingStart { .. }
-      | AssistantMessageEvent::ThinkingEnd { .. }
-      | AssistantMessageEvent::ToolCallStart { .. }
-      | AssistantMessageEvent::ToolCallDelta { .. }
-      | AssistantMessageEvent::ToolCallEnd { .. }
-      | AssistantMessageEvent::Done { .. }
-      | AssistantMessageEvent::Error { .. } => return None,
+    let cut = if let AssistantMessageEvent::TextDelta {
+      content_index,
+      delta,
+      ..
+    }
+    | AssistantMessageEvent::ThinkingDelta {
+      content_index,
+      delta,
+      ..
+    } = event
+    {
+      self.guard.push(*content_index, delta)?
+    } else if let AssistantMessageEvent::Start { .. } = event {
+      self.guard = RepetitionGuard::new(self.guard.limit());
+      return None;
+    } else {
+      return None;
     };
     let limit = self.guard.limit();
     tracing::debug!(

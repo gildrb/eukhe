@@ -56,10 +56,7 @@ impl From<()> for Outcome {
 
 impl<E: Into<BoxError>> From<Result<(), E>> for Outcome {
   fn from(result: Result<(), E>) -> Self {
-    match result {
-      Ok(()) => Self::Done,
-      Err(error) => Self::failed(error),
-    }
+    result.map_or_else(Self::failed, |()| Self::Done)
   }
 }
 

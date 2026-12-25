@@ -71,20 +71,8 @@ fn clock_ms() -> f64 {
 }
 
 #[cfg(test)]
-mod test_clock {
-  use std::sync::atomic::{AtomicU64, Ordering};
-
-  static OFFSET_MS: AtomicU64 = AtomicU64::new(0);
-
-  /// Move `Date.now()` forward by `ms` (TS `vi.setSystemTime`).
-  pub(crate) fn set_offset_ms(ms: f64) {
-    OFFSET_MS.store(ms.to_bits(), Ordering::SeqCst);
-  }
-
-  pub(super) fn offset_ms() -> f64 {
-    f64::from_bits(OFFSET_MS.load(Ordering::SeqCst))
-  }
-}
+#[path = "openai_codex_responses_test_clock_tests.rs"]
+mod test_clock;
 
 #[cfg(not(test))]
 mod test_clock {
@@ -254,11 +242,15 @@ async fn run(
   stream: &AssistantMessageEventStream,
 ) -> Result<DoneReason, Thrown> {
   let request_options = &options.stream.request;
-  let api_key = request_options
+  let Some(api_key) = request_options
     .api_key
     .clone()
     .filter(|key| !key.is_empty())
-    .ok_or_else(|| super::no_api_key_error(&model.provider))?;
+  else {
+    return Err(::core::convert::Into::into(super::no_api_key_error(
+      &model.provider,
+    )));
+  };
 
   let account_id = extract_account_id(&api_key)?;
   let compat = responses_compat(model);
@@ -269,10 +261,12 @@ async fn run(
       .and_then(|compat| compat.supports_openai_grammar_tools)
       .unwrap_or(false),
   )?;
-  let cache_session_id = match options.stream.cache_retention {
-    Some(eukhe_types::pi_ai::CacheRetention::None) => None,
-    _ => options.stream.session_id.clone(),
-  };
+  let cache_session_id =
+    if let Some(eukhe_types::pi_ai::CacheRetention::None) = options.stream.cache_retention {
+      None
+    } else {
+      options.stream.session_id.clone()
+    };
   let codex_session_id = clamp_openai_prompt_cache_key(cache_session_id.as_deref());
   let body = build_request_body(
     model,

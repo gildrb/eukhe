@@ -80,7 +80,6 @@ impl std::fmt::Display for McpLaneRequest {
     }
   }
 }
-
 /// Why an MCP lane request ([`ReplKernelManager::mcp_tool_call`],
 /// [`ReplKernelManager::mcp_resource`]) failed.
 #[derive(Debug, thiserror::Error)]
@@ -190,10 +189,12 @@ impl LaneFrame {
   /// The wire budget starts at the host call, not after stdin admission.
   fn after_admission(mut self, elapsed: Duration) -> anyhow::Result<String> {
     if let Some(timeout) = self.timeout {
-      let remaining = timeout
+      let Some(remaining) = timeout
         .checked_sub(elapsed)
         .filter(|remaining| !remaining.is_zero())
-        .ok_or(LaneAdmissionExpired)?;
+      else {
+        return Err(::core::convert::Into::into(LaneAdmissionExpired));
+      };
       self.frame["timeout_ms"] = json!(remaining.as_secs_f64() * 1_000.0);
     }
     let mut line = self.frame.to_string();
@@ -208,13 +209,14 @@ async fn commit_lane_frame(
   deadline: Option<tokio::time::Sleep>,
   write: impl Future<Output = anyhow::Result<()>>,
 ) -> anyhow::Result<()> {
-  match deadline {
-    Some(deadline) => tokio::select! {
+  if let Some(deadline) = deadline {
+    tokio::select! {
       biased;
       () = deadline => Err(LaneAdmissionExpired.into()),
       result = write => result,
-    },
-    None => write.await,
+    }
+  } else {
+    write.await
   }
 }
 
@@ -368,9 +370,10 @@ impl MemoSlot {
   }
 
   fn outcome(&self) -> anyhow::Result<()> {
-    match &*lock(&self.failed) {
-      Some(err) => Err(anyhow!("{err}")),
-      None => Ok(()),
+    if let Some(err) = &*lock(&self.failed) {
+      Err(anyhow!("{err}"))
+    } else {
+      Ok(())
     }
   }
 
@@ -890,12 +893,8 @@ impl ReplKernelManager {
       }
       result
     });
-    match wait_signal.as_ref() {
-      None => task.await.unwrap_or_else(|join_error| {
-        slot.finish(Some(anyhow!("{join_error}")));
-        Err(anyhow!("{join_error}"))
-      }),
-      Some(signal) => {
+    if let Some(signal) = wait_signal.as_ref() {
+      {
         let wait = slot.wait();
         tokio::select! {
             r = wait => {
@@ -909,6 +908,11 @@ impl ReplKernelManager {
             }
         }
       }
+    } else {
+      task.await.unwrap_or_else(|join_error| {
+        slot.finish(Some(anyhow!("{join_error}")));
+        Err(anyhow!("{join_error}"))
+      })
     }
   }
 
@@ -1293,15 +1297,18 @@ impl ReplKernelManager {
         request: request(),
         bound_ms,
       }),
-      LaneReply::Failed(fields) => Err(match fields.get("error").and_then(Value::as_str) {
-        Some(message) => McpLaneError::Failed {
-          message: message.to_owned(),
+      LaneReply::Failed(fields) => Err(
+        if let Some(message) = fields.get("error").and_then(Value::as_str) {
+          McpLaneError::Failed {
+            message: message.to_owned(),
+          }
+        } else {
+          McpLaneError::Status {
+            request: request(),
+            status: reply_status(&fields).map(str::to_owned),
+          }
         },
-        None => McpLaneError::Status {
-          request: request(),
-          status: reply_status(&fields).map(str::to_owned),
-        },
-      }),
+      ),
     }
   }
 

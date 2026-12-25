@@ -31,15 +31,17 @@ pub(super) struct NestedCalls {
 }
 
 /// `pi.tool.nested`: [`NestedCalls`] of one tool task.
-pub(super) static NESTED_CALLS_DOC: TaskDoc<NestedCalls> = match TaskDoc::define(DocDefinition {
-  kind: "pi.tool.nested",
-  version: 1,
-  initial: NestedCalls::default,
-  migrate: None,
-  checkpoint_when: None,
-}) {
-  Ok(token) => token,
-  Err(_) => panic!("invalid pi.tool.nested definition"),
+pub(super) static NESTED_CALLS_DOC: TaskDoc<NestedCalls> = if let Ok(token) =
+  TaskDoc::define(DocDefinition {
+    kind: "pi.tool.nested",
+    version: 1,
+    initial: NestedCalls::default,
+    migrate: None,
+    checkpoint_when: None,
+  }) {
+  token
+} else {
+  panic!("invalid pi.tool.nested definition")
 };
 
 /// The task of nested call `key` of the tool task `caller`, from the
@@ -70,15 +72,16 @@ pub struct NestedResultState {
 /// in the nested call's terminal commit; one document per result, so no
 /// write rewrites other results. Retires with the caller.
 pub static NESTED_RESULT_DOC: TaskDocFamily<NestedResultState, NestedResultState> =
-  match TaskDocFamily::define(DocFamilyDefinition {
+  if let Ok(token) = TaskDocFamily::define(DocFamilyDefinition {
     kind: "pi.tool.nested-result",
     version: 1,
     initial: |seed: NestedResultState| seed,
     migrate: None,
     checkpoint_when: None,
   }) {
-    Ok(token) => token,
-    Err(_) => panic!("invalid pi.tool.nested-result definition"),
+    token
+  } else {
+    panic!("invalid pi.tool.nested-result definition")
   };
 
 /// What a nested call is made with.
@@ -262,12 +265,16 @@ pub(super) fn nested_result(
 /// item as its string, one image as itself, nothing as `""`, and anything
 /// else as the content list.
 pub(super) fn output_value(output: &[UserContentBlock]) -> SessionResult<JsonValue> {
-  Ok(match output {
-    [] => JsonValue::from(""),
-    [UserContentBlock::Text(text)] => JsonValue::from(text.text.as_ref()),
-    [only @ UserContentBlock::Image(_)] => to_json(only)?,
-    list => to_json(&list)?,
-  })
+  if output.is_empty() {
+    return Ok(JsonValue::from(""));
+  }
+  if let [UserContentBlock::Text(text)] = output {
+    return Ok(JsonValue::from(text.text.as_ref()));
+  }
+  if let [only @ UserContentBlock::Image(_)] = output {
+    return Ok(to_json(only)?);
+  }
+  Ok(to_json(&output)?)
 }
 
 /// What the caller gets for a nested call without a stored result: one the
@@ -373,14 +380,16 @@ pub(super) fn check_key(key: &str) -> SessionResult<()> {
 /// Structural JSON equality; object key order does not matter, and numbers
 /// compare by value, as JS `===` does.
 pub(super) fn json_equal(a: &PiJsonValue, b: &PiJsonValue) -> bool {
-  match (a, b) {
-    (PiJsonValue::Number(a), PiJsonValue::Number(b)) => a.as_f64() == b.as_f64(),
-    (PiJsonValue::Array(a), PiJsonValue::Array(b)) => {
-      a.len() == b.len() && a.iter().zip(b).all(|(a, b)| json_equal(a, b))
-    }
-    (PiJsonValue::Object(a), PiJsonValue::Object(b)) => objects_equal(a, b),
-    (a, b) => a == b,
+  if let (PiJsonValue::Number(a), PiJsonValue::Number(b)) = (a, b) {
+    return a.as_f64() == b.as_f64();
   }
+  if let (PiJsonValue::Array(a), PiJsonValue::Array(b)) = (a, b) {
+    return a.len() == b.len() && a.iter().zip(b).all(|(a, b)| json_equal(a, b));
+  }
+  if let (PiJsonValue::Object(a), PiJsonValue::Object(b)) = (a, b) {
+    return objects_equal(a, b);
+  }
+  a == b
 }
 
 fn objects_equal(a: &PiJsonObject, b: &PiJsonObject) -> bool {
@@ -391,73 +400,5 @@ fn objects_equal(a: &PiJsonObject, b: &PiJsonObject) -> bool {
 }
 
 #[cfg(test)]
-mod tests {
-  use std::sync::Arc;
-
-  use eukhe_chord::json::{from_json, JsonValue};
-  use eukhe_types::pi_ai::ToolCall;
-
-  use super::{check_reattach, ToolTaskInput};
-  use crate::harness::tests::support::context;
-  use crate::session::{create_session, SessionError, SessionOptions};
-  use crate::storage::MemoryStorage;
-  use crate::tasks::{define_task, TaskDefinition};
-  use crate::types::{ConversationOwnership, TaskOptions, TaskOwnership};
-
-  fn json(text: &str) -> JsonValue {
-    JsonValue::parse(text).expect("valid JSON literal")
-  }
-
-  /// A key naming a task whose stored input is no tool task input fails
-  /// with that decoding error, not as a call made with another tool.
-  #[tokio::test]
-  async fn fails_a_reattach_with_the_decoding_error_of_the_stored_input() {
-    let session = create_session(Arc::new(MemoryStorage::new()), SessionOptions::default());
-    let stored = json(r#"{"kind":"nested"}"#);
-    let task = define_task(
-      TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
-        "test.stored",
-        1,
-        |_: &JsonValue| Ok(json(r#"{"phase":"run"}"#)),
-        |_task, _runtime, _cx| async { Ok(()) },
-      )
-      .phase("run", |_task, _runtime, _cx| async { Ok(()) }),
-    );
-    let (definition, input) = (task.as_definition_ref(), stored.clone());
-    let existing = session
-      .commit(
-        move |tx| async move {
-          let conversation = tx
-            .create_conversation(ConversationOwnership::Ownerless)
-            .await?
-            .id;
-          let options = TaskOptions {
-            ownership: TaskOwnership::Conversation,
-            conversation_id: Some(conversation),
-            background: None,
-            abandon_on_restart: None,
-          };
-          tx.create_task(definition, input, options).await
-        },
-        context(),
-      )
-      .await
-      .expect("create the stored task");
-    let call = ToolCall {
-      id: "c1/k".to_owned(),
-      name: "echo".to_owned(),
-      ..ToolCall::default()
-    };
-    let failure = session
-      .commit(
-        move |tx| async move { check_reattach(&tx, existing, existing, &call).await },
-        context(),
-      )
-      .await
-      .expect_err("the reattach fails");
-    let decoding = from_json::<ToolTaskInput>(&stored).expect_err("no tool task input");
-    assert!(matches!(failure, SessionError::Json(_)), "{failure:?}");
-    assert_eq!(failure.to_string(), decoding.to_string());
-    session.close(context()).await.expect("close the session");
-  }
-}
+#[path = "nested_tests.rs"]
+mod tests;

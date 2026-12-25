@@ -166,9 +166,10 @@ fn limited_items(
 /// `item` added to the group of `source`, a new group in order of first
 /// appearance.
 fn push_grouped<K: PartialEq>(groups: &mut Vec<(K, Vec<String>)>, source: K, item: String) {
-  match groups.iter_mut().find(|(word, _)| *word == source) {
-    Some((_, items)) => items.push(item),
-    None => groups.push((source, vec![item])),
+  if let Some((_, items)) = groups.iter_mut().find(|(word, _)| *word == source) {
+    items.push(item);
+  } else {
+    groups.push((source, vec![item]));
   }
 }
 

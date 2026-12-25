@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
+use super::chat_baseline;
 use super::xai_models::XAI_MODELS;
-use super::{builtin_baseline, chat_models};
 use crate::api::builtin::openai_responses_api;
 use crate::auth::oauth::load_xai_oauth;
 use crate::auth::{env_api_key_auth, lazy_oauth, LazyOAuthInput, ProviderAuth};
@@ -23,7 +23,7 @@ pub fn xai_provider() -> Provider {
         load: Arc::new(load_xai_oauth),
       })),
     },
-    models: builtin_baseline("xai", || chat_models(&XAI_MODELS)),
+    models: chat_baseline("xai", &XAI_MODELS),
     api: Some(ProviderApi::Single(openai_responses_api())),
     ..CreateProviderOptions::default()
   })

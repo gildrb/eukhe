@@ -103,10 +103,10 @@ pub fn normalize_title(raw: &str) -> Option<String> {
     .map_or(opened, |(before, _)| before);
   let line = inner.lines().map(str::trim).find(|line| !line.is_empty())?;
   let line = line.trim_matches(is_title_edge);
-  let unlabeled = match line.get(..6) {
-    Some(label) if label.eq_ignore_ascii_case("title:") => &line[6..],
-    Some(_) | None => line,
-  };
+  let unlabeled = line
+    .get(..6)
+    .filter(|label| label.eq_ignore_ascii_case("title:"))
+    .map_or(line, |_| &line[6..]);
   let mut title = String::with_capacity(unlabeled.len());
   for word in unlabeled.split_whitespace().take(TITLE_MAX_WORDS) {
     if !title.is_empty() {
@@ -183,10 +183,10 @@ pub fn parse_label(reply: &str, labels: &[String]) -> Option<usize> {
     .iter()
     .enumerate()
     .filter(|(_, label)| label.eq_ignore_ascii_case(word));
-  match (folded.next(), folded.next()) {
-    (Some((index, _)), None) => Some(index),
-    (Some(_), Some(_)) | (None, _) => None,
-  }
+  folded
+    .next()
+    .filter(|_| folded.next().is_none())
+    .map(|(index, _)| index)
 }
 
 /// The English name of an ISO 639-1 code a translation targets; any other
@@ -309,9 +309,10 @@ pub fn translation_text(
 #[must_use]
 pub fn remote_reply_text(request: &ChatRequest, text: &str) -> String {
   let trimmed = text.trim_start();
-  let after = match trimmed.strip_prefix(request.prefill.as_str()) {
-    Some(rest) => rest,
-    None => trimmed,
+  let after = if let Some(rest) = trimmed.strip_prefix(request.prefill.as_str()) {
+    rest
+  } else {
+    trimmed
   };
   let end = request
     .stop

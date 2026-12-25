@@ -39,12 +39,8 @@ fn strict_pid(raw: Option<&str>) -> Option<u32> {
 /// Remove `path`, ignoring a file already gone; warn about any other
 /// failure with the caller's message.
 fn remove_quietly(path: &Path, message: &str) {
-  match std::fs::remove_file(path) {
-    Ok(()) => {}
-    Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-    Err(error) => {
-      tracing::warn!(%error, path = %path.display(), "{message}");
-    }
+  if let Err(error) = crate::platform::fs::missing(std::fs::remove_file(path)) {
+    tracing::warn!(%error, path = %path.display(), "{message}");
   }
 }
 
@@ -81,10 +77,14 @@ fn leftover(lock_name: &str, file_name: &str) -> Leftover {
   else {
     return Leftover::Other;
   };
-  match strict_pid(token.split_once('-').map(|(pid, _)| pid)) {
-    Some(owner) if aside => Leftover::Aside(is_process_alive(owner)),
-    Some(owner) => Leftover::Candidate(is_process_alive(owner)),
-    None => Leftover::Other,
+  let Some(owner) = strict_pid(token.split_once('-').map(|(pid, _)| pid)) else {
+    return Leftover::Other;
+  };
+  let alive = is_process_alive(owner);
+  if aside {
+    Leftover::Aside(alive)
+  } else {
+    Leftover::Candidate(alive)
   }
 }
 
@@ -176,11 +176,13 @@ fn verdict(seen: Seen) -> Result<Verdict, Error> {
     Seen::NoOwner(Some(age_ms)) => request.tag(3).some().nat(age_ms.min(NAT_MAX)),
   };
   Entry::KernelLocal.query(&mut request, |reader| {
-    Ok(match reader.tag_of(3, "a lock attempt's end")? {
-      0 => Verdict::Got,
-      1 => Verdict::Busy,
-      // `tag_of` answers a tag below 3: this is 2.
-      _ => Verdict::Free,
+    let tag = reader.tag_of(3, "a lock attempt's end")?;
+    Ok(if tag == 0 {
+      Verdict::Got
+    } else if tag == 1 {
+      Verdict::Busy
+    } else {
+      Verdict::Free
     })
   })
 }
@@ -281,27 +283,5 @@ pub(crate) async fn acquire_bootstrap_lock(venv: &Path) -> anyhow::Result<impl D
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-
-  /// The sweep's and the attempt's verdicts come from the compiled core:
-  /// a dead attempt's candidate and stale lock go, a live one's and any
-  /// other file stay; a lock naming no owner frees past 30 s, not at it.
-  #[test]
-  fn the_lock_verdicts_come_from_the_compiled_core() {
-    let files = [
-      Leftover::Candidate(false),
-      Leftover::Candidate(true),
-      Leftover::Aside(false),
-      Leftover::Other,
-    ];
-    assert_eq!(
-      (
-        keeps(&files).expect("the sweep"),
-        verdict(Seen::NoOwner(Some(30_001))).expect("an old lock"),
-        verdict(Seen::NoOwner(Some(30_000))).expect("a young lock"),
-      ),
-      (vec![false, true, false, true], Verdict::Free, Verdict::Busy)
-    );
-  }
-}
+#[path = "dir_lock_tests.rs"]
+mod tests;

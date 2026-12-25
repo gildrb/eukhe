@@ -18,6 +18,7 @@ use crate::api::cache_breakpoints::{
   has_assistant_cache_breakpoint, has_cache_breakpoint, placed_marks,
 };
 use crate::api::constrained_sampling::{StrictPlan, StrictSupport};
+use crate::api::insert_if_some;
 use crate::api::simple_options::thinking_budget_for_level;
 use crate::api::tool_result_content::sent_blocks;
 use crate::api::transform_messages::transform_messages;
@@ -111,34 +112,20 @@ fn get_cache_control(
   env: Option<&ProviderEnv>,
 ) -> Option<JsonValue> {
   let retention = crate::api::resolve_cache_retention(cache_retention, env);
-  match retention {
-    CacheRetention::None => None,
-    CacheRetention::Long if get_anthropic_compat(model).supports_long_cache_retention => {
-      Some(json!({ "type": "ephemeral", "ttl": "1h" }))
-    }
-    CacheRetention::Long | CacheRetention::Short => Some(json!({ "type": "ephemeral" })),
+  if retention == CacheRetention::None {
+    return None;
+  }
+  if retention == CacheRetention::Long && get_anthropic_compat(model).supports_long_cache_retention
+  {
+    Some(json!({ "type": "ephemeral", "ttl": "1h" }))
+  } else {
+    Some(json!({ "type": "ephemeral" }))
   }
 }
 
 /// TS `normalizeToolCallId`: Anthropic's id pattern and 64-char limit.
 pub(crate) fn normalize_tool_call_id(id: &str) -> String {
-  let replaced: String = id
-    .chars()
-    .map(|c| {
-      if c.is_ascii_alphanumeric() || c == '_' || c == '-' {
-        c
-      } else {
-        '_'
-      }
-    })
-    .collect();
-  // Non-ASCII chars became `_`, so code units equal chars here except for
-  // astral chars, which JS replaces per surrogate (two `_`).
-  id.chars()
-    .zip(replaced.chars())
-    .flat_map(|(original, replaced)| std::iter::repeat_n(replaced, original.len_utf16()))
-    .take(64)
-    .collect()
+  crate::api::transform_messages::normalize_tool_call_id(id)
 }
 
 fn image_block(data: &str, mime_type: &str) -> JsonValue {
@@ -273,28 +260,34 @@ fn convert_messages(
         if let Some(native) = settings.native_tools {
           let added = message.tools_added.as_deref().unwrap_or_default();
           let redefined: HashSet<&str> = added.iter().map(|tool| tool.name.as_str()).collect();
-          for tool in message.tools_removed.iter().flatten() {
-            if redefined.contains(tool.name.as_str()) {
-              continue;
-            }
+          for tool in message
+            .tools_removed
+            .iter()
+            .flatten()
+            .filter(|tool| !redefined.contains(tool.name.as_str()))
+          {
             let name = wire_tool_name(&tool.name, settings.is_oauth_token);
             blocks.push(json!({
                 "type": "tool_removal",
                 "tool": { "type": "tool_reference", "name": name },
             }));
           }
-          for definition in convert_tools(
-            added,
-            settings.is_oauth_token,
-            native.supports_eager_tool_input_streaming,
-            native.strict,
-            None,
-          )? {
-            blocks.push(json!({
-                "type": "tool_addition",
-                "tool": { "type": "tool_definition", "definition": definition },
-            }));
-          }
+          blocks.extend(
+            convert_tools(
+              added,
+              settings.is_oauth_token,
+              native.supports_eager_tool_input_streaming,
+              native.strict,
+              None,
+            )?
+            .into_iter()
+            .map(|definition| {
+              json!({
+                  "type": "tool_addition",
+                  "tool": { "type": "tool_definition", "definition": definition },
+              })
+            }),
+          );
         }
         if !blocks.is_empty() {
           pending_system.push(json!({ "role": "system", "content": blocks }));
@@ -368,11 +361,12 @@ fn convert_messages(
               let text = sanitize_surrogates(&thinking.thinking);
               let empty_signature = settings.allow_empty_signature.then_some("");
               let signature = signature.or(empty_signature);
-              blocks.push(match signature {
-                Some(signature) => json!({
+              blocks.push(if let Some(signature) = signature {
+                json!({
                     "type": "thinking", "thinking": text, "signature": signature,
-                }),
-                None => json!({ "type": "text", "text": text }),
+                })
+              } else {
+                json!({ "type": "text", "text": text })
               });
             }
             AssistantContentBlock::ToolCall(call) => {
@@ -421,8 +415,8 @@ fn convert_messages(
 
   if let (Some(cache_control), Some(last)) = (settings.cache_control, params.last_mut()) {
     if matches!(wire_tag(last, "role"), Some(Role::User | Role::System)) {
-      match last.get_mut("content") {
-        Some(JsonValue::Array(blocks)) => {
+      if let Some(content) = last.get_mut("content") {
+        if let JsonValue::Array(blocks) = content {
           if let Some(block) = blocks.last_mut() {
             let marked = matches!(
               wire_type(block),
@@ -436,14 +430,12 @@ fn convert_messages(
             );
             mark_cache_control(block, Some(cache_control), marked);
           }
-        }
-        Some(JsonValue::String(text)) => {
+        } else if let JsonValue::String(text) = content {
           let text = std::mem::take(text);
           last["content"] = json!([
               { "type": "text", "text": text, "cache_control": cache_control },
           ]);
         }
-        _ => {}
       }
     }
   }
@@ -478,9 +470,10 @@ fn record_effort<'a>(
   if *tail == Some(effort) {
     return;
   }
-  match inserts.iter_mut().find(|(at, _)| *at == index) {
-    Some(existing) => effort.clone_into(&mut existing.1),
-    None => inserts.push((index, effort.to_owned())),
+  if let Some(existing) = inserts.iter_mut().find(|(at, _)| *at == index) {
+    effort.clone_into(&mut existing.1);
+  } else {
+    inserts.push((index, effort.to_owned()));
   }
   *tail = Some(effort);
 }
@@ -494,9 +487,10 @@ fn plan_effort_controls<'a>(
   records: &'a [EffortRecord],
   current: Option<&'a str>,
 ) -> EffortPlan<'a> {
-  let top_level = match records.first() {
-    Some((_, first)) => first.as_deref(),
-    None => current,
+  let top_level = if let Some((_, first)) = records.first() {
+    first.as_deref()
+  } else {
+    current
   };
   let mut inserts: Vec<(usize, String)> = Vec::new();
   let mut tail = top_level;
@@ -686,10 +680,10 @@ fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool
 
 /// A tool's schema field: absent or `null` reads as `empty`.
 fn schema_field<'a>(parameters: &'a JsonValue, key: &str, empty: &'a JsonValue) -> &'a JsonValue {
-  match parameters.get(key) {
-    None | Some(JsonValue::Null) => empty,
-    Some(value) => value,
-  }
+  parameters
+    .get(key)
+    .filter(|value| !value.is_null())
+    .unwrap_or(empty)
 }
 
 /// TS `convertTools`.
@@ -733,9 +727,11 @@ pub(crate) fn convert_tools(
         })
       };
       converted.insert("input_schema".into(), input_schema);
-      if let Some(cache_control) = cache_control.filter(|_| index == last) {
-        converted.insert("cache_control".into(), cache_control.clone());
-      }
+      insert_if_some(
+        &mut converted,
+        "cache_control",
+        cache_control.filter(|_| index == last).cloned(),
+      );
       Ok(JsonValue::Object(converted))
     })
     .collect()
@@ -787,18 +783,16 @@ fn get_beta_features(
       .filter(|feature| seen.insert(feature.clone()))
       .collect()
   };
-  match configured {
-    Some(None) => return Vec::new(),
-    Some(Some(value)) => {
-      return dedupe(
+  if let Some(configured) = configured {
+    return configured.map_or_else(Vec::new, |value| {
+      dedupe(
         value
           .split(',')
           .map(|feature| js_trim(feature).to_owned())
           .filter(|feature| !feature.is_empty())
           .collect(),
-      );
-    }
-    None => {}
+      )
+    });
   }
   let mut features: Vec<String> = Vec::new();
   if is_oauth_token {
@@ -887,9 +881,12 @@ pub(crate) fn build_params(
   let added_tools = conversation
     .iter()
     .filter(|_| native_tool_changes)
-    .filter_map(|message| match message {
-      Message::System(system) => system.tools_added.as_ref(),
-      Message::User(_) | Message::Assistant(_) | Message::ToolResult(_) => None,
+    .filter_map(|message| {
+      if let Message::System(system) = message {
+        system.tools_added.as_ref()
+      } else {
+        None
+      }
     })
     .flatten();
   let strict = StrictPlan::new(
@@ -1004,10 +1001,11 @@ pub(crate) fn build_params(
     }));
     system.push(json!({ "type": "text", "text": CLAUDE_CODE_SYSTEM_PROMPT }));
   }
-  for (text, marked) in [(&system_prefix, prefix_mark), (&system_tail, tail_mark)] {
-    if !text.is_empty() {
-      system.push(system_block(&sanitize_surrogates(text), marked));
-    }
+  for (text, marked) in [(&system_prefix, prefix_mark), (&system_tail, tail_mark)]
+    .into_iter()
+    .filter(|(text, _)| !text.is_empty())
+  {
+    system.push(system_block(&sanitize_surrogates(text), marked));
   }
   if !system.is_empty() {
     params.insert("system".into(), JsonValue::Array(system));
@@ -1038,12 +1036,12 @@ pub(crate) fn build_params(
   }
 
   let recorded_effort = effort_plan.map(|plan| {
-    if let Some(thinking) = effort_thinking {
-      params.insert("thinking".into(), thinking);
-    }
-    if let Some(effort) = plan.top_level {
-      params.insert("output_config".into(), json!({ "effort": effort }));
-    }
+    insert_if_some(&mut params, "thinking", effort_thinking);
+    insert_if_some(
+      &mut params,
+      "output_config",
+      plan.top_level.map(|effort| json!({ "effort": effort })),
+    );
     plan.tail.unwrap_or(NO_EFFORT).to_owned()
   });
   if !mid_convo_effort && model.reasoning {
@@ -1076,9 +1074,11 @@ pub(crate) fn build_params(
             quirks.budget_effort() == Some(true)
           }
       });
-      if let Some(effort) = effort {
-        params.insert("output_config".into(), json!({ "effort": effort }));
-      }
+      insert_if_some(
+        &mut params,
+        "output_config",
+        effort.map(|effort| json!({ "effort": effort })),
+      );
     } else if options.thinking_enabled == Some(false) {
       if quirks.between_tools_thinking() == Some(true) {
         // Sonnet 5.5 rejects `disabled`; `between_tools` is
@@ -1134,75 +1134,5 @@ pub(crate) fn build_params(
 }
 
 #[cfg(test)]
-mod tests {
-  use super::*;
-  use eukhe_types::pi_ai::TextContent;
-
-  fn tool_result(is_error: bool) -> ToolResultMessage {
-    ToolResultMessage {
-      tool_call_id: "c1".to_string(),
-      tool_name: "shot".to_string(),
-      content: vec![
-        UserContentBlock::Text(TextContent::new("failed")),
-        UserContentBlock::Image(eukhe_types::pi_ai::ImageContent {
-          data: "AA==".to_string(),
-          mime_type: "image/png".to_string(),
-        }),
-      ],
-      details: None,
-      usage: None,
-      nested_calls: None,
-      is_error,
-      timestamp: 1,
-      duration_ms: None,
-    }
-  }
-
-  /// Regression: an error tool result that carried an image was sent
-  /// with the image block, which Anthropic refuses ("all content must be
-  /// type `text` if `is_error` is true"); every later request of the
-  /// session failed the same way. Its images now go as text lines; a
-  /// successful result keeps them.
-  #[test]
-  fn an_error_tool_result_sends_text_only() {
-    assert_eq!(
-      (
-        convert_tool_result(&tool_result(true)),
-        convert_tool_result(&tool_result(false)),
-      ),
-      (
-        json!({
-            "type": "tool_result",
-            "tool_use_id": "c1",
-            "content": "failed\n[image omitted: error result]",
-            "is_error": true,
-        }),
-        json!({
-            "type": "tool_result",
-            "tool_use_id": "c1",
-            "content": [
-                { "type": "text", "text": "failed" },
-                {
-                    "type": "image",
-                    "source": { "type": "base64", "media_type": "image/png", "data": "AA==" },
-                },
-            ],
-            "is_error": false,
-        }),
-      )
-    );
-  }
-
-  #[test]
-  fn normalizes_tool_call_ids() {
-    assert_eq!(normalize_tool_call_id("call|abc.def"), "call_abc_def");
-    assert_eq!(normalize_tool_call_id(&"a".repeat(70)), "a".repeat(64));
-    assert_eq!(normalize_tool_call_id("x😀"), "x__");
-  }
-
-  #[test]
-  fn claude_code_names() {
-    assert_eq!(to_claude_code_name("todowrite"), "TodoWrite");
-    assert_eq!(to_claude_code_name("custom"), "custom");
-  }
-}
+#[path = "params_tests.rs"]
+mod tests;

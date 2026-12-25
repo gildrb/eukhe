@@ -33,15 +33,17 @@ impl EntryLabels {
 }
 
 /// The session-scope `eukhe.daemon.labels` document (version 1).
-pub(crate) static LABELS_DOC: SessionDoc<EntryLabels> = match SessionDoc::define(DocDefinition {
-  kind: "eukhe.daemon.labels",
-  version: 1,
-  initial: EntryLabels::default,
-  migrate: None,
-  checkpoint_when: None,
-}) {
-  Ok(token) => token,
-  Err(_) => panic!("eukhe.daemon.labels has a valid version"),
+pub(crate) static LABELS_DOC: SessionDoc<EntryLabels> = if let Ok(token) =
+  SessionDoc::define(DocDefinition {
+    kind: "eukhe.daemon.labels",
+    version: 1,
+    initial: EntryLabels::default,
+    migrate: None,
+    checkpoint_when: None,
+  }) {
+  token
+} else {
+  panic!("eukhe.daemon.labels has a valid version")
 };
 
 /// The session's active labels (empty when never written).
@@ -50,9 +52,10 @@ pub(crate) static LABELS_DOC: SessionDoc<EntryLabels> = match SessionDoc::define
 ///
 /// The document cannot be read or decoded.
 pub(crate) async fn read_labels(harness: &Harness, cx: &Context) -> SessionResult<EntryLabels> {
-  match harness.snapshot(&LABELS_DOC, (), cx).await? {
-    Some(value) => from_json(&JsonValue::Object(value)).map_err(SessionError::other),
-    None => Ok(EntryLabels::default()),
+  if let Some(value) = harness.snapshot(&LABELS_DOC, (), cx).await? {
+    from_json(&JsonValue::Object(value)).map_err(SessionError::other)
+  } else {
+    Ok(EntryLabels::default())
   }
 }
 
@@ -67,23 +70,25 @@ pub(crate) async fn set_label(
   label: Option<String>,
   cx: &Context,
 ) -> SessionResult<()> {
-  let value = match label {
-    Some(label) => Some(
+  let value = if let Some(label) = label {
+    Some(
       to_json(&EntryLabel {
         label,
         timestamp: crate::util::now_iso(),
       })
       .map_err(SessionError::other)?,
-    ),
-    None => None,
+    )
+  } else {
+    None
   };
   harness
     .commit(
       move |tx| async move {
         let draft = tx.doc(&LABELS_DOC, ()).await?;
-        match value {
-          Some(value) => assign_json(&draft, entry_id.as_str(), &value)?,
-          None => {
+        if let Some(value) = value {
+          assign_json(&draft, entry_id.as_str(), &value)?;
+        } else {
+          {
             if draft.get(entry_id.as_str())?.is_some() {
               draft.delete(entry_id.as_str())?;
             }

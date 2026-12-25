@@ -461,9 +461,10 @@ impl MemoryTreeView {
       row.push(theme.fg_span(ThemeColor::Dim, tags));
     }
     row.push(Span::raw("  "));
-    row.push(match &node.summary {
-      Some(summary) => theme.fg_span(ThemeColor::Text, summary_line(summary)),
-      None => theme.fg_span(ThemeColor::Dim, "(not summarized yet)"),
+    row.push(if let Some(summary) = &node.summary {
+      theme.fg_span(ThemeColor::Text, summary_line(summary))
+    } else {
+      theme.fg_span(ThemeColor::Dim, "(not summarized yet)")
     });
     let clipped = line_width(&row) > width;
     let row = truncate_line(&row, width, crate::glyphs::ELLIPSIS);
@@ -571,14 +572,15 @@ impl MemoryTreeView {
     let (content, spans) = self.layout(theme, width);
     self.spans = spans;
     let muted = theme.fg_style(ThemeColor::Muted);
-    let mut header = match &self.status {
-      Some(status) => wrapped(&memory_status_header(status), 1, muted, width),
-      None => wrapped(
+    let mut header = if let Some(status) = &self.status {
+      wrapped(&memory_status_header(status), 1, muted, width)
+    } else {
+      wrapped(
         &format!("memory: loading{}", crate::glyphs::ELLIPSIS),
         1,
         muted,
         width,
-      ),
+      )
     };
     if let Some(error) = self
       .status

@@ -163,9 +163,11 @@ pub(super) fn open_document(
       return finder(front_window);
     }
   };
-  let app = appkit::app(pid)
-    .and_then(|app| application(app.path?, &[]))
-    .ok_or_else(|| platform(format!("the app that opened {target:?} is not readable")))?;
+  let Some(app) = appkit::app(pid).and_then(|app| application(app.path?, &[])) else {
+    return Err(::core::convert::Into::into(platform(format!(
+      "the app that opened {target:?} is not readable"
+    ))));
+  };
   Ok(Opened {
     application: running(&app, pid),
     window: wait_window(pid, front_window),
@@ -175,10 +177,14 @@ pub(super) fn open_document(
 /// Finder, which a reveal brings in front.
 fn finder(front_window: impl Fn(i32) -> Option<Window>) -> Result<Opened, Error> {
   let running = appkit::running_apps();
-  let finder = running
+  let Some(finder) = running
     .iter()
     .find(|app| app.bundle_id.as_deref() == Some("com.apple.finder"))
-    .ok_or_else(|| platform("Finder is not running".to_owned()))?;
+  else {
+    return Err(::core::convert::Into::into(platform(
+      "Finder is not running".to_owned(),
+    )));
+  };
   let unreadable = || platform("Finder's bundle is not readable".to_owned());
   let path = finder.path.as_deref().ok_or_else(unreadable)?;
   let app = application(path.to_path_buf(), &running).ok_or_else(unreadable)?;

@@ -147,8 +147,9 @@ impl BudgetGate {
 /// or `python` runs a program ([`PROGRAM_LABEL`], counted in the run's
 /// `program_runs`, B22), any other a tool.
 pub(super) fn tool_label(name: &str) -> String {
-  match name {
-    "bash" | crate::durable::rlm::PYTHON_TOOL_NAME => format!("{PROGRAM_LABEL}{name}"),
-    _ => format!("tool:{name}"),
+  if let "bash" | crate::durable::rlm::PYTHON_TOOL_NAME = name {
+    format!("{PROGRAM_LABEL}{name}")
+  } else {
+    format!("tool:{name}")
   }
 }

@@ -466,9 +466,10 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
       let deadline = tokio::time::Instant::now() + Duration::from_millis(PROMPT_TIMEOUT_MS);
       let turn = {
         let mut calls = this.durable_calls();
-        match calls.cohorts.remove(&request.session_id) {
-          Some(cohort) => calls.first_prompts.turn(cohort),
-          None => Turn::Open,
+        if let Some(cohort) = calls.cohorts.remove(&request.session_id) {
+          calls.first_prompts.turn(cohort)
+        } else {
+          Turn::Open
         }
       };
       let leader = match turn {

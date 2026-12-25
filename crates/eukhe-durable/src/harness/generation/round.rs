@@ -159,9 +159,10 @@ pub(super) async fn start_next_call(
 
 /// The wording of a reply's output limit, by the output tokens the provider reported.
 pub(super) fn output_limit(tokens: u64) -> String {
-  match tokens {
-    0 => "the output limit".to_owned(),
-    tokens => format!("the {tokens}-token output limit"),
+  if tokens == 0 {
+    "the output limit".to_owned()
+  } else {
+    format!("the {tokens}-token output limit")
   }
 }
 
@@ -191,12 +192,12 @@ async fn truncated_rows(
         let row = hook(&warning, &api, cx);
         let rows = Arc::clone(&rows);
         async move {
-          if let Some(row) = row.await? {
+          row.await?.into_iter().for_each(|row| {
             rows
               .lock()
               .unwrap_or_else(PoisonError::into_inner)
               .push(row);
-          }
+          });
           Ok(())
         }
       },
@@ -549,7 +550,7 @@ pub(super) async fn finish_tool_round(
     .collect();
   let outcomes = runtime.outcomes(&typed, cx).await?;
   let mut controls: IndexMap<TaskId, Option<ToolControl>> = IndexMap::with_capacity(tools.len());
-  for (id, outcome) in tools.iter().zip(outcomes) {
+  controls.extend(tools.iter().zip(outcomes).map(|(id, outcome)| {
     let control = match outcome {
       // Version 1 results have no kind; every result a generation's round reads is a model-issued call's.
       TaskOutcome::Completed {
@@ -563,13 +564,15 @@ pub(super) async fn finish_tool_round(
       | TaskOutcome::Orphaned { .. }
       | TaskOutcome::Faulted { .. } => None,
     };
-    controls.insert(*id, control);
-  }
+    (*id, control)
+  }));
   let live = runtime.snapshot(&LIVE_DOC, conversation_id, cx).await?;
-  let slots: Vec<ToolSlot> = match live.as_ref().and_then(|live| live.get("tools")) {
-    Some(tools) => from_json(tools)?,
-    None => Vec::new(),
-  };
+  let slots: Vec<ToolSlot> = live
+    .as_ref()
+    .and_then(|live| live.get("tools"))
+    .map(from_json)
+    .transpose()?
+    .unwrap_or_default();
   let results: Vec<EntryId> = slots.iter().filter_map(|slot| slot.entry).collect();
   let api = runtime.hook_api();
   runtime
@@ -680,9 +683,10 @@ pub(super) async fn finish_tool_round(
                 .collect::<Result<Vec<_>, _>>()?;
               inputs.push(users)?;
             }
-            let feedback = match warning {
-              Some(row) => Some(tx.append_entry(conversation_id, *row).await?.id),
-              None => None,
+            let feedback = if let Some(row) = warning {
+              Some(tx.append_entry(conversation_id, *row).await?.id)
+            } else {
+              None
             };
             let input = to_json(&GenerationInput { rounds, feedback })?;
             let next = create_generation(&tx, &generation, conversation_id, input).await?;
@@ -714,10 +718,10 @@ pub(super) async fn finish_tool_round(
         if !outcome.users.is_empty() {
           start_run(&tx, &generation, conversation_id, &live, outcome.users).await?;
         }
-        match failure {
-          Some(text) => failed(text, "run_limit").map(Some),
-          None => Ok(Some(completed(assistant))),
-        }
+        failure.map_or_else(
+          || Ok(Some(completed(assistant))),
+          |text| failed(text, "run_limit").map(Some),
+        )
       },
       cx,
     )

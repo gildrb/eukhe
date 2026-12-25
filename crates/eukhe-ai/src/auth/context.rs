@@ -17,12 +17,13 @@ impl AuthContext for DefaultProviderAuthContext {
 
   fn file_exists<'a>(&'a self, path: &'a str) -> BoxFuture<'a, bool> {
     Box::pin(async move {
-      let resolved = match path.strip_prefix('~') {
-        Some(rest) => match std::env::home_dir() {
-          Some(home) => format!("{}{rest}", home.display()),
-          None => return false,
-        },
-        None => path.to_owned(),
+      let resolved = if let Some(rest) = path.strip_prefix('~') {
+        let Some(home) = std::env::home_dir() else {
+          return false;
+        };
+        format!("{}{rest}", home.display())
+      } else {
+        path.to_owned()
       };
       tokio::fs::metadata(resolved).await.is_ok()
     })

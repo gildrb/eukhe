@@ -14,13 +14,16 @@ pub enum Shell {
 
 impl Shell {
   fn from_name(name: &str) -> Option<Shell> {
-    match name {
-      "bash" => Some(Shell::Bash),
-      "zsh" => Some(Shell::Zsh),
-      "fish" => Some(Shell::Fish),
-      "nu" | "nushell" => Some(Shell::Nu),
-      _ => None,
-    }
+    const SHELLS: [(&str, Shell); 5] = [
+      ("bash", Shell::Bash),
+      ("zsh", Shell::Zsh),
+      ("fish", Shell::Fish),
+      ("nu", Shell::Nu),
+      ("nushell", Shell::Nu),
+    ];
+    SHELLS
+      .iter()
+      .find_map(|&(known, shell)| (known == name).then_some(shell))
   }
 }
 
@@ -299,9 +302,12 @@ fn fish_flag(at: &str, flag: &Flag) -> String {
   let names: Vec<String> = flag
     .names
     .iter()
-    .map(|name| match name.strip_prefix("--") {
-      Some(long) => format!(" -l {long}"),
-      None => format!(" -s {}", name.trim_start_matches('-')),
+    .map(|name| {
+      if let Some(long) = name.strip_prefix("--") {
+        format!(" -l {long}")
+      } else {
+        format!(" -s {}", name.trim_start_matches('-'))
+      }
     })
     .collect();
   let value = if flag.value { " -r" } else { "" };

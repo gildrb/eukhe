@@ -49,15 +49,16 @@ fn layers(manifest: &SnapshotManifest) -> impl Iterator<Item = Layer<'_>> {
     excluded: &manifest.excluded,
     excluded_list: "excluded",
   };
-  let baseline = match &manifest.baseline {
-    Some(Baseline::HeadTree { entries, excluded }) => Some(Layer {
+  let baseline = if let Some(Baseline::HeadTree { entries, excluded }) = &manifest.baseline {
+    Some(Layer {
       entries,
       list: "baseline",
       deletions: Deletions::Forbidden,
       excluded,
       excluded_list: "baseline excluded",
-    }),
-    Some(Baseline::External) | None => None,
+    })
+  } else {
+    None
   };
   std::iter::once(delta).chain(baseline)
 }

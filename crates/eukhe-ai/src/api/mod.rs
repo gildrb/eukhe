@@ -92,6 +92,26 @@ impl<M> ProviderRequestOptions<M> {
   }
 }
 
+/// Insert `key` into `map` only when `value` is present; `None` leaves the
+/// key absent.
+pub(crate) fn insert_if_some(
+  map: &mut eukhe_types::pi_ai::JsonObject,
+  key: &str,
+  value: Option<impl Into<JsonValue>>,
+) {
+  if let Some(value) = value {
+    map.insert(key.to_owned(), value.into());
+  }
+}
+
+/// Render `value` when present, else the JS string `"undefined"`.
+pub(crate) fn undefined_or<T: ?Sized>(
+  value: Option<&T>,
+  render: impl FnOnce(&T) -> String,
+) -> String {
+  value.map_or_else(|| "undefined".to_owned(), render)
+}
+
 /// The message of a request that has no API key for its provider.
 pub(crate) fn no_api_key_message(provider: impl std::fmt::Display) -> String {
   format!("No API key for provider: {provider}")

@@ -78,9 +78,10 @@ const fn v1_doc<T: Default>(
     },
   };
 
-  match ConversationDoc::define(definition, fork) {
-    Ok(token) => token,
-    Err(_) => panic!("version one is a valid document version"),
+  if let Ok(token) = ConversationDoc::define(definition, fork) {
+    token
+  } else {
+    panic!("version one is a valid document version")
   }
 }
 
@@ -103,9 +104,10 @@ pub(crate) async fn append_recorded_entry(
     .commit(
       move |tx| async move {
         let draft = tx.doc(outcomes_doc, conversation_id).await?;
-        let mut recorded: HashMap<String, bool> = match draft.get("recorded")? {
-          Some(item) => eukhe_chord::json::from_json(&item.to_value()?)?,
-          None => HashMap::new(),
+        let mut recorded: HashMap<String, bool> = if let Some(item) = draft.get("recorded")? {
+          eukhe_chord::json::from_json(&item.to_value()?)?
+        } else {
+          HashMap::new()
         };
         if recorded.contains_key(key.as_str()) {
           return Ok(());

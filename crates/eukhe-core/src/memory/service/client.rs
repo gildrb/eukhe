@@ -328,10 +328,11 @@ impl Subscription {
     writer.write_all(line.as_bytes()).await?;
     writer.flush().await?;
     let mut lines = BufReader::new(read_half).lines();
-    let ack = lines
-      .next_line()
-      .await?
-      .ok_or_else(|| anyhow::anyhow!("the chat owner hung up on a subscription"))?;
+    let Some(ack) = lines.next_line().await? else {
+      return Err(::core::convert::Into::into(anyhow::anyhow!(
+        "the chat owner hung up on a subscription"
+      )));
+    };
     let frame: ReplyFrame = serde_json::from_str(&ack)?;
     match (frame.id, frame.outcome) {
       (SUBSCRIPTION_ID, Outcome::Ok(Reply::Subscribed)) => Ok(Subscription { lines, writer }),
