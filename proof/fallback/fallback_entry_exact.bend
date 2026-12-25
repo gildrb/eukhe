@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW fallback_entry_exact
-#
-# PROOF: the entry answers a value only for a list read whole with nothing
-# left (fbx.top), which is the list encoding of the Nats it read
-# (Wire.wire_list_exact) with its count and every Nat within the wire
-# (NL.nl.nl), and only when those Nats parse; a parse is exact: the Nats
-# are the request's (LA.fbb.parse_px).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../bend/ffi_fallback.bend as FFb
@@ -21,18 +13,15 @@ import ./base.bend as LA
 def fbx.G(s: String) -> Type:
   Sigma<&1, &1, Fb.In, x => {s == Fallback.fb_req(x, "") : String} & {Fallback.fb_fits(x) == True{} : Bool}>
 
-# the list encoding of a request's Nats is its spelling
 def fbx.eq(+s: String, +xs: List<&2, Nat>, +x: Fb.In, es: {s == Wr.put_list(~Nat, ~Wr.put_nat, xs, "") : String}, v: {xs == Fallback.fb_nats(x) : List<&2, Nat>}) -> {s == Fallback.fb_req(x, "") : String}:
   %v : {s == Wr.put_list(~Nat, ~Wr.put_nat, _, "") : String}
   es
 
-# a request whose Nats fit the wire fits
 def fbx.fits(+xs: List<&2, Nat>, +x: Fb.In, f: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}, +v: {xs == Fallback.fb_nats(x) : List<&2, Nat>}) -> {Fallback.fb_fits(x) == True{} : Bool}:
   %v : {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, _)), LawsBase.wire_nats_fit(Fallback.fb_nats(x))) == True{} : Bool}
   %v : {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(_)) == True{} : Bool}
   f
 
-# a parsed request: the spelling and the fit of its Nats are its own
 def fbx.done(+s: String, +xs: List<&2, Nat>, +x: Fb.In, es: {s == Wr.put_list(~Nat, ~Wr.put_nat, xs, "") : String}, f: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}, +v: {xs == Fallback.fb_nats(x) : List<&2, Nat>}) -> fbx.G(s):
   (x, (fbx.eq(s, xs, x, es, v), fbx.fits(xs, x, f, v)))
 

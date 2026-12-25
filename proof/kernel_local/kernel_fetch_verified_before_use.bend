@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW kernel_fetch_verified_before_use
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

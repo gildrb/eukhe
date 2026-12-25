@@ -16,25 +16,16 @@ use super::gate::least_first;
 use super::BudgetGate;
 use crate::settings::BudgetLimitsMode;
 
-/// What a run's limits fill from besides what the principal set, read
-/// when the run starts.
 #[derive(Debug, Clone, PartialEq)]
 pub struct RunFacts {
-  /// How the session's model is paid for.
   pub auth: AuthClass,
-  /// `budget.limits`.
   pub limits: BudgetLimitsMode,
-  /// `budget.planReserve`: percent of each plan window left to the user.
   pub plan_reserve: u64,
-  /// `budget.profile` as written.
   pub profile: Value,
-  /// `budget.presets` as written.
   pub presets: Value,
 }
 
 impl RunFacts {
-  /// The facts of a gate whose runs do not fill (a side gate): the
-  /// principal's limits only.
   fn side() -> RunFacts {
     RunFacts {
       auth: AuthClass::ApiKey,
@@ -46,31 +37,19 @@ impl RunFacts {
   }
 }
 
-/// The model of one of the session's provider requests, as the gate saw
-/// it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenModel {
   pub provider: String,
-  /// Whether the catalog prices its tokens.
   pub priced: bool,
 }
 
-/// Reads the [`RunFacts`] of the session: its settings and the auth of
-/// `model` (`None` before the session's first request). Implementations
-/// read local files only; no network IO.
 pub type RunFactsFn = Arc<dyn Fn(Option<&SeenModel>) -> RunFacts + Send + Sync>;
 
-/// How the session's runs fill: the kind of run its first effect starts
-/// and where the facts come from.
 struct RunFill {
   kind: RunKind,
   facts: RunFactsFn,
 }
 
-/// The runs of a gate: how they fill, one start at a time, the model of
-/// the session's last request, whether the current run's first work
-/// request is still to come, whether the session's account has a run (its
-/// first effect starts none), and the plan notices.
 pub(super) struct Runs {
   fill: OnceLock<RunFill>,
   starting: Mutex<()>,
@@ -93,53 +72,34 @@ impl Default for Runs {
   }
 }
 
-/// One run's start.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RunStart {
   pub kind: RunKind,
-  /// What the principal set for this run only (`/budget set`, a `/b`
-  /// pair).
   pub set: RunLimits,
-  /// The `/b` presets of the run's message, in order (the last one
-  /// that limits a dimension decides it).
   pub presets: Vec<String>,
-  /// Replaces what the principal set for every run of the session
-  /// (flags, a create config, the SDK); `None` keeps it.
   pub standing: Option<RunLimits>,
 }
 
-/// Which run a fill is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Begin {
-  /// A new run: its spend counts from now.
   New,
-  /// The current run: its spend still counts from its start, what the
-  /// principal set for it stays under the new set.
   Current,
 }
 
-/// Why a run did not start. The session's budget is as it was.
 #[derive(Debug, thiserror::Error)]
 pub enum RunError {
   #[error(transparent)]
   Ledger(#[from] LedgerError),
   #[error(transparent)]
   Core(#[from] eukhe_bend::Error),
-  /// A `budget.profile` or `budget.presets` value that is no limit.
   #[error("budget.{key}: {reason}")]
   Settings { key: String, reason: String },
-  /// A `/b` preset that is neither shipped nor in `budget.presets`.
   #[error("no budget preset named `{0}` (shipped: quick, deep; others: budget.presets)")]
   Preset(String),
-  /// Limits below the floor of one request (B17).
   #[error("{0}")]
   Floor(BelowFloor),
 }
 
-/// Limits that cannot hold the least first request of a run beside its
-/// final answer (B17), refused when they are set: the first short
-/// dimension, its limit and who set it, and what the request and the
-/// final answer's reserve ask in it at the least.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BelowFloor {
   pub dimension: BudgetDimension,
@@ -149,19 +109,12 @@ pub struct BelowFloor {
   pub keep: u64,
 }
 
-/// What the checks before an agent's work request decided.
 pub(super) enum Checked {
-  /// The request goes on.
   Go,
-  /// The run's first request cannot fit beside its final answer:
-  /// nothing is sent; the error text.
   Floor(String),
-  /// The run reached its plan share: its final answer is due.
   Plan(PlanShare),
 }
 
-/// The settings keys of one layer, each with its dimension and the scale
-/// of its number (dollars and seconds as written).
 const LAYER_KEYS: [(&str, BudgetDimension, f64); 5] = [
   ("cost", BudgetDimension::Cost, 1_000_000.0),
   ("tokens", BudgetDimension::Tokens, 1.0),
@@ -170,9 +123,6 @@ const LAYER_KEYS: [(&str, BudgetDimension, f64); 5] = [
   ("requests", BudgetDimension::Requests, 1.0),
 ];
 
-/// One layer as the settings write it: `{"cost": 2.5, "time": 3600,
-/// "toolCalls": "unlimited", "untilFinished": true}`; `untilFinished`
-/// makes money and tokens unlimited where the layer names neither.
 fn layer(key: &str, value: &Value) -> Result<RunLimits, RunError> {
   let wrong = |reason: String| RunError::Settings {
     key: key.to_owned(),
@@ -202,7 +152,6 @@ fn layer(key: &str, value: &Value) -> Result<RunLimits, RunError> {
             Some(amount) if amount > 0.0 && (amount * scale).is_finite() => {
               // Whole units of the ledger, at least one.
               #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-              // positive and finite, saturating
               let at = (amount * scale).ceil() as u64;
               Some(LimitValue::At(at))
             }
@@ -233,7 +182,6 @@ fn layer(key: &str, value: &Value) -> Result<RunLimits, RunError> {
   })
 }
 
-/// The entry `name` of a settings object (`null` when absent).
 fn entry<'a>(object: &'a Value, name: &str) -> &'a Value {
   object
     .as_object()
@@ -241,8 +189,6 @@ fn entry<'a>(object: &'a Value, name: &str) -> &'a Value {
     .unwrap_or(&Value::Null)
 }
 
-/// The principal's profile layer for runs of `kind`, as `profile`
-/// (`budget.profile`) writes it.
 fn profile_layer(kind: RunKind, profile: &Value) -> Result<RunLimits, RunError> {
   layer(
     &format!("profile.{}", kind.slug()),
@@ -250,13 +196,7 @@ fn profile_layer(kind: RunKind, profile: &Value) -> Result<RunLimits, RunError> 
   )
 }
 
-/// The limits a run of `kind` paid by `auth` gets with limits on when the
-/// principal sets none: `profile` (`budget.profile`) for the kind, else
-/// the limits profile; unlimited where neither fills.
-///
 /// # Errors
-///
-/// A profile value that is no limit, and the compiled core's failures.
 pub fn active_profile(
   kind: RunKind,
   auth: AuthClass,
@@ -274,21 +214,13 @@ pub fn active_profile(
   Ok(filled.lims)
 }
 
-/// The plan windows told of per provider, in this process: a window is
-/// told once until a reading below the line.
 static TOLD: LazyLock<Mutex<HashMap<String, Vec<String>>>> = LazyLock::new(Mutex::default);
 
 impl BudgetGate {
-  /// Makes the session's runs fill: its first effect starts a run of
-  /// `kind` when it has no budget, and each run reads `facts`. The first
-  /// call stays.
   pub fn fill_runs(&self, kind: RunKind, facts: RunFactsFn) {
-    // A second fill is dropped: the session's first stays.
     let _ = self.runs.fill.set(RunFill { kind, facts });
   }
 
-  /// The session sends a request to `model`: its next run reads its
-  /// auth.
   pub(super) fn saw(&self, model: SeenModel) {
     *self
       .runs
@@ -297,19 +229,15 @@ impl BudgetGate {
       .unwrap_or_else(PoisonError::into_inner) = Some(model);
   }
 
-  /// Whether the session's runs fill ([`Self::fill_runs`]).
   pub(super) fn fills_runs(&self) -> bool {
     self.runs.fill.get().is_some()
   }
 
-  /// The kind of run the session's first effect starts.
   #[must_use]
   pub fn run_kind(&self) -> Option<RunKind> {
     self.runs.fill.get().map(|fill| fill.kind)
   }
 
-  /// The kind of the session's run: the current run's kind, else the
-  /// kind its fills start ([`Self::run_kind`]), else the default.
   fn session_run_kind(&self, current: Option<&RunRecord>) -> RunKind {
     current
       .map(|run| run.kind)
@@ -317,23 +245,16 @@ impl BudgetGate {
       .unwrap_or_default()
   }
 
-  /// How the model of the session's last request is paid for: a plan
-  /// login, an API key or a local model; an API key before the
-  /// session's first request and for a gate whose runs do not fill.
-  /// Blocking file IO.
   #[must_use]
   pub fn auth(&self) -> AuthClass {
     self.facts().auth
   }
 
-  /// The plan notices of the session's requests: a plan window's last
-  /// reading passed the line while limits are off.
   #[must_use]
   pub fn plan_notices(&self) -> broadcast::Receiver<PlanNotice> {
     self.runs.notices.subscribe()
   }
 
-  /// The facts of the session now.
   pub(super) fn facts(&self) -> RunFacts {
     self.runs.fill.get().map_or_else(RunFacts::side, |fill| {
       let seen = self
@@ -346,16 +267,7 @@ impl BudgetGate {
     })
   }
 
-  /// Starts a new run: fills its limits and opens or renews the
-  /// session's account with them, the run's spend counted from now. A
-  /// session that draws from another account (a child) runs in its
-  /// parent's: nothing changes (`None`). Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// A profile or preset that is no limit, an unknown preset, limits
-  /// below the floor of one request ([`RunError::Floor`], B17), and the
-  /// ledger's or the compiled core's failures: the budget is as it was.
   pub fn start_run(&self, start: RunStart) -> Result<Option<BudgetReport>, RunError> {
     let _serial = self
       .runs
@@ -365,25 +277,12 @@ impl BudgetGate {
     self.begin(start, Begin::New)
   }
 
-  /// Sets the limits of the session's current run, as the principal asks
-  /// them over what was set for it before (a dimension left unset fills
-  /// as at the run's start): the run's budget is replaced from now, its
-  /// spend still counted from its start. Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// [`LedgerError::NotRoot`] for a session that draws from another
-  /// account, and the failures of [`Self::start_run`].
   pub fn set(&self, limits: impl Into<RunLimits>) -> Result<BudgetReport, RunError> {
     self.set_current(limits.into(), Vec::new(), None)
   }
 
-  /// [`Self::set`] with `/b` presets after the run's own (a `/b`
-  /// message that joins the running run).
-  ///
   /// # Errors
-  ///
-  /// As [`Self::set`].
   pub fn set_asked(
     &self,
     limits: RunLimits,
@@ -392,30 +291,12 @@ impl BudgetGate {
     self.set_current(limits, presets, None)
   }
 
-  /// Sets what the principal asks of every run of the session (flags, a
-  /// create config, the SDK); the current run fills with it now.
-  /// Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// As [`Self::set`].
   pub fn set_standing(&self, limits: impl Into<RunLimits>) -> Result<BudgetReport, RunError> {
     self.set_current(RunLimits::default(), Vec::new(), Some(limits.into()))
   }
 
-  /// Sets limits for the session's next run, as the principal asks them
-  /// while the session runs nothing (`/budget set` while idle) over what
-  /// was set for it before: the next run starts with them, the `/b`
-  /// pairs of its message over them. They are in the ledger before this
-  /// returns, so a restart keeps them. Returns the report that shows
-  /// them ([`BudgetReport::next`]). Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// The failures of [`Self::start_run`] for the next run as it would
-  /// start now (limits below the floor of one request: [`RunError::Floor`],
-  /// B17), [`LedgerError::NotRoot`] for a session that draws from another
-  /// account, and the ledger's failures: the next run is as it was.
   pub fn set_next(&self, limits: RunLimits) -> Result<BudgetReport, RunError> {
     self.change_next(|next| NextRun {
       limits: limits.over(next.limits),
@@ -423,14 +304,7 @@ impl BudgetGate {
     })
   }
 
-  /// Adds `amounts` to the session's next run (`/budget add` while
-  /// idle): a dimension the run leaves unlimited takes the amount as its
-  /// limit. Kept in the ledger as [`Self::set_next`]. Returns the report
-  /// that shows them. Blocking file IO.
-  ///
   /// # Errors
-  ///
-  /// As [`Self::set_next`].
   pub fn add_next(&self, amounts: BudgetAmounts) -> Result<BudgetReport, RunError> {
     self.change_next(|next| NextRun {
       limits: next.limits,
@@ -445,9 +319,6 @@ impl BudgetGate {
     })
   }
 
-  /// Change what the next run starts with while no run starts; the
-  /// report that shows it, published. A change the next run would not
-  /// start with now is refused.
   fn change_next(&self, change: impl Fn(&NextRun) -> NextRun) -> Result<BudgetReport, RunError> {
     let _serial = self
       .runs
@@ -456,8 +327,6 @@ impl BudgetGate {
       .unwrap_or_else(PoisonError::into_inner);
     let current = self.ledger.run()?;
     let kind = self.session_run_kind(current.as_ref());
-    // The next run as it would fill now: limits it would refuse are
-    // refused here, when they are set.
     self.fill_run(
       RunStart {
         kind,
@@ -472,9 +341,6 @@ impl BudgetGate {
     Ok(report)
   }
 
-  /// The first dimension of `limits` that cannot hold the least first
-  /// request of a run beside its final answer ([`least_first`]), if
-  /// any; `source` names who set each limit.
   fn below_floor(
     &self,
     limits: &BudgetLimits,
@@ -518,8 +384,6 @@ impl BudgetGate {
       .ok_or_else(|| LedgerError::NotRoot(self.agent().to_owned()).into())
   }
 
-  /// [`Self::start_run`] or [`Self::set`] while this gate starts no
-  /// other run.
   fn begin(&self, start: RunStart, begin: Begin) -> Result<Option<BudgetReport>, RunError> {
     let current = self.ledger.run()?;
     let next = if begin == Begin::New {
@@ -541,16 +405,11 @@ impl BudgetGate {
         self.changed(&report);
         Ok(Some(report))
       }
-      // A child runs in its parent's account.
       Err(LedgerError::NotRoot(_)) => Ok(None),
       Err(error) => Err(error.into()),
     }
   }
 
-  /// The limits and the record of the run `start` begins (`begin`) over
-  /// the session's `current` run, with `next` set or added for it while
-  /// the session was idle. Limits below the floor of one request are
-  /// refused ([`RunError::Floor`]).
   fn fill_run(
     &self,
     start: RunStart,
@@ -658,9 +517,6 @@ impl BudgetGate {
     Ok((limits, run))
   }
 
-  /// The first effect of a session that fills its runs and has no run
-  /// yet starts its first run. Blocking file IO until the session's
-  /// account has a run.
   pub(super) fn ensure_run(&self) -> Result<(), RunError> {
     if let Some(fill) = self.runs.fill.get() {
       if self.runs.ran.load(Ordering::Relaxed) {
@@ -685,11 +541,6 @@ impl BudgetGate {
     Ok(())
   }
 
-  /// Before a work request of the agent to `model` that asks at least
-  /// `first` beside its final-answer reserve `keep`: the session's first
-  /// run starts; the run's first work request must fit its limits (the
-  /// floor); a plan login's quota at its share wraps the run up (limits
-  /// on) or is told once (limits off). Blocking file IO.
   pub(super) fn check_work(
     &self,
     model: &SeenModel,
@@ -697,8 +548,6 @@ impl BudgetGate {
     keep: BudgetAmounts,
   ) -> Result<Checked, RunError> {
     match self.ensure_run() {
-      // Limits a setting gave below the floor, found at the run's
-      // start: the request is refused with them.
       Err(RunError::Floor(below)) => return Ok(Checked::Floor(below.to_string())),
       started => started?,
     }
@@ -746,7 +595,6 @@ impl BudgetGate {
             self.publish(&report);
             Ok(Checked::Plan(plan))
           }
-          // A ledger without the agent: nothing to wrap up.
           Err(LedgerError::NoBudget(_) | LedgerError::NotMember(_)) => Ok(Checked::Go),
           Err(error) => Err(error.into()),
         }
@@ -758,8 +606,6 @@ impl BudgetGate {
     }
   }
 
-  /// Tells each window of `quota` at or past `1000 - reserve` permille
-  /// used that was not told since a reading below it.
   fn tell_plan(
     &self,
     quota: &PlanQuota,
@@ -785,8 +631,6 @@ impl BudgetGate {
       .into_iter()
       .filter_map(|place| quota.windows.get(place))
       .for_each(|window| {
-        // No subscriber is no error: the surfaces that show
-        // notices subscribe at their start.
         let _ = self.runs.notices.send(PlanNotice {
           provider: quota.provider.clone(),
           window: window.clone(),
@@ -797,10 +641,6 @@ impl BudgetGate {
   }
 }
 
-/// `first` as the ledger reserves it on an account holding exactly
-/// `limits` (B2, B17): with a time limit, its duration cut to the time the
-/// final-answer reserve `keep` leaves, never below the request's floor (an
-/// ask below the floor keeps its own).
 fn clipped(first: BudgetAmounts, limits: &BudgetLimits, keep: BudgetAmounts) -> BudgetAmounts {
   BudgetAmounts {
     time_ms: limits.time_ms.map_or(first.time_ms, |limit| {
@@ -812,11 +652,6 @@ fn clipped(first: BudgetAmounts, limits: &BudgetLimits, keep: BudgetAmounts) -> 
   }
 }
 
-/// The [`RunFacts`] of a session whose settings are `settings`, its
-/// credentials in `<agent_dir>/auth.json`: a provider logged in by OAuth
-/// is a plan, one with a key (stored or from the environment) an API key,
-/// a model the catalog prices at nothing without a stored credential a
-/// local model. Before the session's first request: an API key.
 pub(crate) fn session_facts(
   settings: Arc<crate::durable::settings::EukheSettings>,
   agent_dir: std::path::PathBuf,

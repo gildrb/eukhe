@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_answers
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp

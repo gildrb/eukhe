@@ -283,7 +283,6 @@ fn engine_inputs_show_as_hidden_custom_messages() {
           "timestamp": 7,
       })),
     );
-    // The wire type every client decodes keeps the flag.
     let shown = entry_wire_message(&entry).expect("shown");
     let wire: AgentMessage = to_wire(&shown).expect("decodes");
     let AgentMessage::Custom(custom) = wire else {
@@ -303,8 +302,6 @@ fn engine_inputs_show_as_hidden_custom_messages() {
     let message = entry_wire_message(&user_entry("mine", origin.clone())).expect("shown");
     assert_eq!(message["role"], "user", "{origin:?}");
   }
-  // A transcript (attach, `get_messages`, a resume) shows the user's
-  // prompt and the answers, and the continuation only as hidden.
   let entries = [
     user_entry("optimize the parser", None),
     record("pi.assistant", Some(assistant(1, "stop")), None),
@@ -323,9 +320,6 @@ fn engine_inputs_show_as_hidden_custom_messages() {
   assert_eq!(messages[2]["display"], false);
 }
 
-/// A workflow's settled-job report stays full for the model, but reaches
-/// clients as a shown `job_settled` custom row (the TUI shows its first
-/// line, not the raw result body).
 #[test]
 fn job_settled_report_is_a_compact_custom_row() {
   let text = "[job-settled job:workflow-70 status:ok]\n\nResume your work using the result below.\n\n{\"title\":\"long result\"}";

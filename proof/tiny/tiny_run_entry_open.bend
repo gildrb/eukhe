@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_open
-#
-# PROOF: the spelled open reads back whole with nothing left (tre.open),
-# so the entry opens the model's run of it (Tn.need, Tn.seat compute to
-# the spec's sp_open) and spells its first reply as the spec does
-# (tre.reply).
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

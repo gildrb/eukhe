@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_res_spells
-#
-# PROOF of LAW command_ffi_res_spells: by the reply tag; a path is spelled
-# as the entry writes a list of strings (LACommandEntry.ce_strs), the rest
-# is the same wire primitives.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

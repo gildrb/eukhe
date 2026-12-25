@@ -1,36 +1,18 @@
-# cargo-deny configuration for the eukhe Rust workspace.
-# Runs in the local full gate (`make ci-local`) and via `make deny`.
 
 [graph]
 all-features = true
 
 [advisories]
 version = 2
-# Fail the build on any reachable vulnerability or withdrawn advisory.
 yanked = "deny"
-# Triaged exceptions — every entry must carry a reason and a review date;
-# a landed fix upstream means the entry is removed instead of silenced.
 ignore = [
-  # RUSTSEC-2026-0372: unmaintained zvariant_derive via atspi 0.30/zbus 5.19;
-  # derive macro, build-time only, no advisory-known vulnerability; no upstream
-  # fix (atspi has no zbus-6 release yet). Review 2027-02-24.
   "RUSTSEC-2026-0372",
-  # RUSTSEC-2026-0370: unmaintained zvariant via atspi 0.30/zbus 5.19; D-Bus
-  # wire-format types, build-time only, no advisory-known vulnerability; no
-  # upstream fix (atspi has no zbus-6 release yet). Review 2027-02-24.
   "RUSTSEC-2026-0370",
-  # RUSTSEC-2026-0371: unmaintained zbus_names via atspi 0.30/zbus 5.19; D-Bus
-  # name types, build-time only, no advisory-known vulnerability; no upstream
-  # fix (atspi has no zbus-6 release yet). Review 2027-02-24.
   "RUSTSEC-2026-0371",
 ]
 
 [licenses]
 version = 2
-# Deny-by-default; the allowlist below is the exact set carried by the
-# dependency graph (verified with `cargo deny check licenses`).
-# The exact set carried by the dependency graph (verified with
-# `cargo deny check licenses`); unmatched entries are removed on bump.
 allow = [
   "Apache-2.0",
   "Apache-2.0 WITH LLVM-exception",
@@ -42,21 +24,12 @@ allow = [
   "Zlib",
   "Unicode-3.0",
   "CDLA-Permissive-2.0",
-  # uluru 3.1.0, pulled by gix-pack (the Git object store of jj-lib's git
-  # backend): file-level copyleft only; no eukhe code is changed by it.
   "MPL-2.0",
 ]
-# Development-only tools are not shipped; we keep the graph tight instead of
-# adding private/exceptions stanzas.
 
 [bans]
-# Multiple versions of a crate are allowed (few genuine duplicates exist and
-# cargo resolves them fine); duplicates and wildcards are surfaced instead.
 multiple-versions = "warn"
 wildcards = "deny"
-# Version-less `path` dependencies between the workspace's own crates
-# (all `publish = false`) are not registry wildcards; registry and git
-# wildcards stay denied.
 allow-wildcard-paths = true
 highlight = "all"
 deny = []
@@ -64,9 +37,6 @@ skip = []
 skip-tree = []
 
 [sources]
-# Everything comes from crates.io, except crossterm: the workspace patches it
-# with its fork (root Cargo.toml [patch.crates-io], pinned by commit), the
-# one git source allowed.
 unknown-registry = "deny"
 unknown-git = "deny"
 allow-registry = ["https://github.com/rust-lang/crates.io-index"]

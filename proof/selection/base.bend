@@ -1,17 +1,6 @@
-# eukhe: lemmas shared by the proofs of laws/selection.bend
-#
-# The model's helpers and the spec's agree on every cell: once a cell is
-# a constructor both compute the same comparison (sl_le, sl_same), so the
-# order of two cells, a mode's selection and the answers built from them
-# agree for every argument. Below them: the Nat order facts the proofs
-# use, and the count of a press that counts on.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
-
-# Logic
-# -----
 
 def ls.clash(b: Bool, G: Type) -> Type:
   match b:
@@ -20,16 +9,12 @@ def ls.clash(b: Bool, G: Type) -> Type:
     case True{}:
       G
 
-# False is not True: anything follows
 def ls.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
   %e : ls.clash(_, G)
   Unit{}
 
 def ls.absurd_t(-G: Type, e: {True{} == False{} : Bool}) -> G:
   ls.absurd(G, Equal.sym(Bool, True{}, False{}, e))
-
-# Nat order
-# ---------
 
 def ls.and_tt(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
@@ -45,7 +30,6 @@ def ls.zcl(n: Nat, G: Type) -> Type:
     case 1n+p:
       Unit
 
-# 1 + n is not 0: anything follows
 def ls.succ_zero(-G: Type, -n: Nat, e: {1n+n == 0n : Nat}) -> G:
   %e : ls.zcl(_, G)
   Unit{}
@@ -64,7 +48,6 @@ def ls.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       ls.absurd({b == True{} : Bool}, e)
 
-# a at most b: b is not below a
 def ls.le_nlt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_lt(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -115,7 +98,6 @@ def ls.le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.is_le(a, b) == True{} : Bool}, 
     case 1n+p 1n+q 1n+r:
       ls.le_trans(p, q, r, h1, h2)
 
-# x is at most p + x
 def ls.le_add(p: Nat, +x: Nat) -> {Nat.is_le(x, Nat.add(p, x)) == True{} : Bool}:
   match p:
     case 0n:
@@ -134,7 +116,6 @@ def ls.lt_not_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.
     case 1n+p 1n+q:
       ls.lt_not_le(p, q, h)
 
-# x not at most c: c + 1 is at most x
 def ls.nle_lt(x: Nat, c: Nat, h: {Nat.is_le(x, c) == False{} : Bool}) -> {Nat.is_le(1n+c, x) == True{} : Bool}:
   match x c:
     case 0n q:
@@ -171,7 +152,6 @@ def ls.lt_le(a: Nat, b: Nat, c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2:
 def ls.lt_succ(+x: Nat, +c: Nat, h: {Nat.is_lt(x, c) == True{} : Bool}) -> {Nat.is_lt(x, 1n+c) == True{} : Bool}:
   ls.lt_le(x, c, 1n+c, h, ls.le_succ(c))
 
-# e + 1 at most x: x is not at most e
 def ls.succ_le_nle(e: Nat, x: Nat, h: {Nat.is_le(1n+e, x) == True{} : Bool}) -> {Nat.is_le(x, e) == False{} : Bool}:
   match e x:
     case 0n 0n:
@@ -182,9 +162,6 @@ def ls.succ_le_nle(e: Nat, x: Nat, h: {Nat.is_le(1n+e, x) == True{} : Bool}) -> 
       ls.absurd({Nat.is_le(0n, 1n+p) == False{} : Bool}, h)
     case 1n+p 1n+q:
       ls.succ_le_nle(p, q, h)
-
-# Nat sums
-# --------
 
 def ls.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -259,7 +236,6 @@ def ls.sub_le_zero(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Na
     case 1n+p 1n+q:
       ls.sub_le_zero(p, q, h)
 
-# p - j is one more than p - (j + 1) when j < p
 def ls.sub_pos(p: Nat, j: Nat, h: {Nat.is_le(1n+j, p) == True{} : Bool}) -> {Nat.sub(p, j) == 1n+Nat.sub(p, 1n+j) : Nat}:
   match p j:
     case 0n q:
@@ -270,7 +246,6 @@ def ls.sub_pos(p: Nat, j: Nat, h: {Nat.is_le(1n+j, p) == True{} : Bool}) -> {Nat
     case 1n+q 1n+r:
       ls.sub_pos(q, r, h)
 
-# what M.row_nb answers from index j: 0, or past j
 def ls.nbok(n: Nat, +j: Nat) -> Bool:
   match n:
     case 0n:
@@ -278,7 +253,6 @@ def ls.nbok(n: Nat, +j: Nat) -> Bool:
     case 1n+p:
       Nat.is_le(j, p)
 
-# the larger of L and N, less L, is 0 when N is at most L
 def ls.hz.k(b: Bool, +L: Nat, +N: Nat, eb: {Nat.is_le(L, N) == b : Bool}, h: {Nat.is_le(N, L) == True{} : Bool}) -> {Nat.sub(M.max.pick(b, L, N), L) == 0n : Nat}:
   match b:
     case True{}:
@@ -288,9 +262,6 @@ def ls.hz.k(b: Bool, +L: Nat, +N: Nat, eb: {Nat.is_le(L, N) == b : Bool}, h: {Na
 
 def ls.hz(+L: Nat, +N: Nat, h: {Nat.is_le(N, L) == True{} : Bool}) -> {Nat.sub(M.max.pick(Nat.is_le(L, N), L, N), L) == 0n : Nat}:
   ls.hz.k(Nat.is_le(L, N), L, N, {==}, h)
-
-# Token lists
-# -----------
 
 def ls.isnil(l: List<&2, Selection.SlTok>, G: Type) -> Type:
   match l:
@@ -318,9 +289,6 @@ def ls.app_assoc(xs: List<&2, Selection.SlTok>, -ys: List<&2, Selection.SlTok>, 
     case Con{x, +rest}:
       %ls.app_assoc(rest, ys, zs) : {x <> List.append(&2, Selection.SlTok, List.append(&2, Selection.SlTok, rest, ys), zs) == x <> _ : List<&2, Selection.SlTok>}
       {==}
-
-# Cells and answers
-# -----------------
 
 def ls.le(a: M.Cell, b: M.Cell) -> {M.cell_le(a, b) == Selection.sl_le(a, b) : Bool}:
   match a:
@@ -365,10 +333,6 @@ def ls.quiet(+m: M.Mode, +last: Maybe<&2, M.Click>) -> {M.quiet(m, last) == Sele
   %Equal.sym(Maybe<&2, M.Rng>, M.sel(m), Selection.sl_sel(m), ls.sel(m)) : {M.Res{M.St{m, last}, M.Out{_, None{}, M.PanNone{}, False{}}} == Selection.sl_quiet(m, last) : M.Res}
   {==}
 
-# Presses
-# -------
-
-# a press on the cell of the last press, at most 400 ms later, counts on
 def ls.clicks(+r: Nat, +x: Nat, +t1: Nat, +t2: Nat, n: Nat, near: {Bool.and(Nat.is_le(t1, t2), Nat.is_le(Nat.sub(t2, t1), 400n)) == True{} : Bool}) -> {M.clicks(Some{M.Click{M.Cell{r, x}, t1, n}}, M.Cell{r, x}, t2) == M.next(n) : Nat}:
   %Equal.sym(Bool, Nat.is_eq(r, r), True{}, ls.eq_refl(r)) : {M.near(Bool.and(Bool.and(_, Nat.is_eq(x, x)), Bool.and(Nat.is_le(t1, t2), Nat.is_le(Nat.sub(t2, t1), 400n))), n) == M.next(n) : Nat}
   %Equal.sym(Bool, Nat.is_eq(x, x), True{}, ls.eq_refl(x)) : {M.near(Bool.and(_, Bool.and(Nat.is_le(t1, t2), Nat.is_le(Nat.sub(t2, t1), 400n))), n) == M.next(n) : Nat}

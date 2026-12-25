@@ -1,7 +1,3 @@
-# eukhe: lemmas of area agent_crown for reachable crowns (T14): every
-# event keeps the running help leaves at running nodes, and the nodes plus
-# the help leaves within max_nodes
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
@@ -14,10 +10,6 @@ import ./view.bend as V
 import ./step.bend as St
 import ./grow.bend as Gw
 
-# Help leaf edits
-# ---------------
-
-# a change of the help leaves keeps a Bool property of them
 def ac_reach.HR(r: A.HRes, P: List<&2, A.Help> -> Bool) -> Data:
   match r:
     case A.HOk{xs}:
@@ -43,10 +35,6 @@ def ac_reach.or_end(ok: Bool, -x: Bool) -> {Bool.or(Bool.not(T.running(A.end_st(
     case False{}:
       {==}
 
-# No orphan
-# ---------
-
-# a swept help leaf runs only at a node that runs
 def ac_reach.one_placed(r: Bool, +st: T.Status, +late: Bool) -> {Bool.or(Bool.not(T.running(A.sweep_st(Bool.or(Bool.not(r), late), st))), r) == True{} : Bool}:
   match r:
     case True{}:
@@ -80,7 +68,6 @@ def ac_reach.placed_app(+t: T.Node, hs: List<&2, A.Help>, +x: A.Help, +h: {CS.pl
         case A.Help{+p, +st, lim, sp, dl}:
           AR.at_reach.and_t(Bool.or(Bool.not(T.running(st)), CS.runs_at(S.node_at(p, t))), CS.placed_in(t, List.append(&2, A.Help, rest, [x])), AR.at_reach.and_l(Bool.or(Bool.not(T.running(st)), CS.runs_at(S.node_at(p, t))), CS.placed_in(t, rest), h), ac_reach.placed_app(t, rest, x, AR.at_reach.and_r(Bool.or(Bool.not(T.running(st)), CS.runs_at(S.node_at(p, t))), CS.placed_in(t, rest), h), h2))
 
-# the node at p of the view runs: so does the node at p of the tree
 def ac_reach.runs_tree(+p: List<&2, T.Dir>, +t: T.Node, +hs: List<&2, A.Help>, -n: T.Node, em: {A.node_at(p, A.view(t, hs)) == Some{n} : Maybe<&2, T.Node>}, er: {T.running(T.st_of(T.info(n))) == True{} : Bool}) -> {CS.runs_at(S.node_at(p, t)) == True{} : Bool}:
   %St.ac_step.runs_node(p, t) : {_ == True{} : Bool}
   %V.ac_view.runs_shift(p, t, A.loads(hs), True{}) : {_ == True{} : Bool}
@@ -198,7 +185,6 @@ def ac_reach.hres_placed(+r: A.HRes, +t: T.Node, +hs: List<&2, A.Help>, +h: {CS.
     case A.HNo{why}:
       h
 
-# every event keeps every running help leaf at a running node
 def ac_reach.step_placed(+b: T.Bounds, +c: A.Crown, +e: A.CEv, +h: {CS.helps_placed(c) == True{} : Bool}) -> {CS.helps_placed(A.cafter(A.hstep(b, c, e), c)) == True{} : Bool}:
   match c:
     case A.Crown{+t, +hs}:
@@ -219,15 +205,10 @@ def ac_reach.run_placed_all(evs: List<&2, A.CEv>, +b: T.Bounds, +c: A.Crown, +h:
     case Con{+e, es}:
       ac_reach.run_placed_all(es, b, A.cafter(A.hstep(b, c, e), c), ac_reach.step_placed(b, c, e, h))
 
-# Nodes bound
-# -----------
-
-# l <= x + l
 def ac_reach.le_add_l(+x: Nat, +l: Nat) -> {Nat.is_le(l, Nat.add(x, l)) == True{} : Bool}:
   %AR.at_reach.add_comm(l, x) : {Nat.is_le(l, _) == True{} : Bool}
   AR.at_reach.le_add_r(l, x)
 
-# x + l <= n: x <= n - l
 def ac_reach.le_sub(+x: Nat, l: Nat, n: Nat, h: {Nat.is_le(Nat.add(x, l), n) == True{} : Bool}) -> {Nat.is_le(x, Nat.sub(n, l)) == True{} : Bool}:
   match l:
     case 0n:
@@ -239,7 +220,6 @@ def ac_reach.le_sub(+x: Nat, l: Nat, n: Nat, h: {Nat.is_le(Nat.add(x, l), n) == 
         case 1n+m:
           ac_reach.le_sub(x, q, m, AR.at_reach.tr(Nat, Nat.add(x, 1n+q), 1n+Nat.add(x, q), z => {Nat.is_le(z, 1n+m) == True{} : Bool}, AR.at_reach.add_succ(x, q), h))
 
-# x <= n - l and l <= n: x + l <= n
 def ac_reach.sub_back(+x: Nat, +l: Nat, +n: Nat, hx: {Nat.is_le(x, Nat.sub(n, l)) == True{} : Bool}, hl: {Nat.is_le(l, n) == True{} : Bool}) -> {Nat.is_le(Nat.add(x, l), n) == True{} : Bool}:
   %AR.at_reach.add_comm(l, x) : {Nat.is_le(_, n) == True{} : Bool}
   AR.at_reach.fit_sub(l, x, n, hl, hx)
@@ -277,7 +257,6 @@ def ac_reach.depth_cb(b: T.Bounds, -hs: List<&2, A.Help>) -> {T.bound_depth(A.cb
     case T.Bounds{d, n, m}:
       {==}
 
-# the code's count of the crown within n
 def ac_reach.nb(c: A.Crown, n: Nat) -> Bool:
   match c:
     case A.Crown{t, hs}:
@@ -408,7 +387,6 @@ def ac_reach.hres_nb(+r: A.HRes, +t: T.Node, +hs: List<&2, A.Help>, +n: Nat, +h:
     case A.HNo{why}:
       h
 
-# every event keeps the nodes plus the help leaves within max_nodes
 def ac_reach.step_nb(+b: T.Bounds, +c: A.Crown, +e: A.CEv, +h: {ac_reach.nb(c, T.bound_nodes(b)) == True{} : Bool}) -> {ac_reach.nb(A.cafter(A.hstep(b, c, e), c), T.bound_nodes(b)) == True{} : Bool}:
   match c:
     case A.Crown{+t, +hs}:
@@ -431,7 +409,6 @@ def ac_reach.run_nb_all(evs: List<&2, A.CEv>, +b: T.Bounds, +c: A.Crown, +h: {ac
     case Con{+e, es}:
       ac_reach.run_nb_all(es, b, A.cafter(A.hstep(b, c, e), c), ac_reach.step_nb(b, c, e, h))
 
-# the spec's count is the code's
 def ac_reach.nodes_eq(c: A.Crown, +n: Nat) -> {Nat.is_le(CS.crown_nodes(c), n) == ac_reach.nb(c, n) : Bool}:
   match c:
     case A.Crown{+t, +hs}:

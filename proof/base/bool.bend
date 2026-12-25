@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: bool
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/command/paths.bend as Command
@@ -28,7 +26,6 @@ def pt.not_t(+b: Bool, h: {b == False{} : Bool}) -> {Bool.not(b) == True{} : Boo
   %Equal.sym(Bool, b, False{}, h) : {Bool.not(_) == True{} : Bool}
   {==}
 
-# a true right side makes the or true
 def ppr.or_r(a: Bool, +b: Bool, h: {b == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -43,11 +40,6 @@ def ppr.or_l(a: Bool, b: Bool, h: {a == True{} : Bool}) -> {Bool.or(a, b) == Tru
     case False{}:
       LLogicLogic.absurd({b == True{} : Bool}, h)
 
-# Loading
-# -------
-
-# a head of a true or keeps it true: or(a, or(A, B)) from or(A, B), in the
-# loaded place and in the reported place
 def ppr.or_in_l(a: Bool, +x: Bool, +y: Bool, h: {Bool.or(x, y) == True{} : Bool}) -> {Bool.or(Bool.or(a, x), y) == True{} : Bool}:
   match a:
     case True{}:
@@ -62,16 +54,12 @@ def ppr.or_in_r(a: Bool, x: Bool, +y: Bool, h: {Bool.or(x, y) == True{} : Bool})
     case False{}:
       ppr.or_r(a, y, h)
 
-# a true or with a false-making implication
 def ppr.or_mono(a: Bool, +x: Bool, +y: Bool, f: {x == True{} : Bool} -> {y == True{} : Bool}, h: {Bool.or(a, x) == True{} : Bool}) -> {Bool.or(a, y) == True{} : Bool}:
   match a:
     case True{}:
       {==}
     case False{}:
       f(h)
-
-# Bools
-# -----
 
 def rp.or_l(a: Bool, -b: Bool, ea: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:

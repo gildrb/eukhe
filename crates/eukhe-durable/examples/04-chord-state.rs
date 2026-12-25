@@ -1,5 +1,3 @@
-//! Expose a document through Chord.
-//! Run: `cargo run -p eukhe-durable --example 04-chord-state`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -40,10 +38,7 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Session, Chord, and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -70,18 +65,11 @@ pub async fn run(
     )
     .await?;
 
-  // document_state() never creates a document. It returns a hydrated read-only
-  // Chord state bound to the current concrete incarnation.
   let Some(notes_state) = session.document_state(&NOTES, chat.id, context).await? else {
     return Err("notes are absent".into());
   };
-  // The listener sends each line to `run`, which writes it to `out` in
-  // delivery order. Chord delivers asynchronously (TS: on a microtask that
-  // runs before `await session.commit()` resumes); Rust tasks give no such
-  // ordering, so `run` waits for the update delivery before unsubscribing.
   let (sink, mut lines) = mpsc::unbounded_channel();
   let stop_notes = notes_state.subscribe(move |value, _delivery_context, delivery| {
-    // A closed receiver only means `run` stopped listening.
     let _ = sink.send((
       delivery.kind,
       format!(

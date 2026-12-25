@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW budget_share_lone_identical
-#
-# PROOF: when no offer fits, the start is 0 (bsm.nf0) and both
-# reservations are one (bsl.shift0). When one fits, the start is the place
-# j of the first offer c0 that fits (bsm.ff). Then the phase and the id
-# refuse both alike; else reserve picks, of c0 and the offers after it,
-# c0 at place 0 (bsl.pick_c0), and of all the offers c0 at place j (the
-# pick is the first that fits: br.pick_ok; two first places are one:
-# bsl.uniq): the same grant, its place j later (bsl.grant_eq).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs
@@ -16,7 +6,6 @@ import ../../laws/budget_share.bend as BudgetShare
 import ./base/model.bend as BSM
 import ../budget/base/reserve.bend as BR
 
-# the answer from place 0 is itself
 def bsl.shift0(g: B.Grant) -> {BudgetShare.ss_shift(0n, g) == g : B.Grant}:
   match g:
     case B.Granted{+i, +c, +a2, +lo}:
@@ -24,12 +13,10 @@ def bsl.shift0(g: B.Grant) -> {BudgetShare.ss_shift(0n, g) == g : B.Grant}:
     case B.Refused{w, p}:
       {==}
 
-# the offer m is some x that fits: m fits
 def bsl.mf(+u: B.Use, +base: B.Ask, +keep: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, -m: Maybe<&2, B.Ask>, -x: B.Ask, em: {m == Some{x} : Maybe<&2, B.Ask>}, fx: {S.fits(u, base, keep, x, f, now, un) == True{} : Bool}) -> {BudgetShare.ss_mfits(u, base, keep, m, f, now, un) == True{} : Bool}:
   %Equal.sym(Maybe<&2, B.Ask>, m, Some{x}, em) : {BudgetShare.ss_mfits(u, base, keep, _, f, now, un) == True{} : Bool}
   fx
 
-# two places, each fitting with none before it fitting, are one
 def bsl.uniq(j: Nat, k: Nat, xs: List<&2, B.Ask>, +u: B.Use, +base: B.Ask, +keep: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, bj: {S.none_fit(u, base, keep, S.before(j, xs), f, now, un) == True{} : Bool}, fj: {BudgetShare.ss_mfits(u, base, keep, S.nth(j, xs), f, now, un) == True{} : Bool}, bk: {S.none_fit(u, base, keep, S.before(k, xs), f, now, un) == True{} : Bool}, fk: {BudgetShare.ss_mfits(u, base, keep, S.nth(k, xs), f, now, un) == True{} : Bool}) -> {j == k : Nat}:
   match j k xs:
     case 0n 0n ys:
@@ -47,7 +34,6 @@ def bsl.uniq(j: Nat, k: Nat, xs: List<&2, B.Ask>, +u: B.Use, +base: B.Ask, +keep
     case 1n+j2 1n+k2 Con{+y, +t}:
       Equal.cong(Nat, Nat, z => 1n+z, j2, k2, bsl.uniq(j2, k2, t, u, base, keep, f, now, un, BR.br.and_r(Bool.not(S.fits(u, base, keep, y, f, now, un)), S.none_fit(u, base, keep, S.before(j2, t), f, now, un), bj), fj, BR.br.and_r(Bool.not(S.fits(u, base, keep, y, f, now, un)), S.none_fit(u, base, keep, S.before(k2, t), f, now, un), bk), fk))
 
-# the pick of all the offers is the first that fits: c0 at place j
 def bsl.pick_eq(pk: B.Pick, +u: B.Use, +base: B.Ask, +keep: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, +want: B.Ask, +less: List<&2, B.Ask>, +j: Nat, +c0: B.Ask, po: BR.br.PickOk(pk, u, base, keep, f, now, un, want, less), e: {S.nth(j, want <> less) == Some{c0} : Maybe<&2, B.Ask>}, nb: {S.none_fit(u, base, keep, S.before(j, want <> less), f, now, un) == True{} : Bool}, fc: {S.fits(u, base, keep, c0, f, now, un) == True{} : Bool}) -> {pk == B.Fit{j, c0} : B.Pick}:
   match pk:
     case B.Fit{+j2, +x}:
@@ -62,7 +48,6 @@ def bsl.pick_eq(pk: B.Pick, +u: B.Use, +base: B.Ask, +keep: B.Ask, +f: B.Amt, +n
       (pa, pl) = po
       BR.br.absurd({B.NoFit{d} == B.Fit{j, c0} : B.Pick}, BSM.bsm.false_true(S.fits(u, base, keep, c0, f, now, un), BR.br.nf_nth(j, want <> less, u, base, keep, f, now, un, c0, e, pa), fc))
 
-# an offer that fits lacks nothing
 def bsl.lack_none(l: Maybe<&2, B.Dim>, +u: B.Use, +base: B.Ask, +keep: B.Ask, +c0: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, lo: BR.br.LackOk(l, u, base, keep, c0, f, now, un), fc: {S.fits(u, base, keep, c0, f, now, un) == True{} : Bool}) -> {l == None{} : Maybe<&2, B.Dim>}:
   match l:
     case None{}:
@@ -71,7 +56,6 @@ def bsl.lack_none(l: Maybe<&2, B.Dim>, +u: B.Use, +base: B.Ask, +keep: B.Ask, +c
       (na, ns) = lo
       BR.br.absurd({Some{d} == None{} : Maybe<&2, B.Dim>}, BSM.bsm.false_true(S.fits(u, base, keep, c0, f, now, un), na, fc))
 
-# the pick of c0, which fits, and then rest is c0 at place 0
 def bsl.pick_c0(rest: List<&2, B.Ask>, +u: B.Use, +base: B.Ask, +keep: B.Ask, +f: B.Amt, +now: Nat, +un: Nat, +c0: B.Ask, fc: {S.fits(u, base, keep, c0, f, now, un) == True{} : Bool}) -> {B.pick(rest, u, base, keep, f, now, un, c0, 0n) == B.Fit{0n, c0} : B.Pick}:
   match rest:
     case Nil{}:
@@ -81,7 +65,6 @@ def bsl.pick_c0(rest: List<&2, B.Ask>, +u: B.Use, +base: B.Ask, +keep: B.Ask, +f
       %Equal.sym(Maybe<&2, B.Dim>, B.lack(B.need(u, base, keep, c0), f, now, un), None{}, bsl.lack_none(B.lack(B.need(u, base, keep, c0), f, now, un), u, base, keep, c0, f, now, un, BR.br.lack_ok(u, base, keep, c0, f, now, un), fc)) : {B.pick.or(_, 0n, c0, B.pick(t, u, base, keep, f, now, un, h, 1n)) == B.Fit{0n, c0} : B.Pick}
       {==}
 
-# c0 granted at place 0, read j later, is c0 granted at place j
 def bsl.grant_eq(c0: B.Ask, +j: Nat, +u: B.Use, +p: B.Phase, +id: Nat, +now: Nat, +base: B.Ask, +keep: B.Ask, +step: B.Ask, +f: B.Amt, +s: B.Amt, +l: B.Amt, +o: B.Amt, +h: List<&2, B.Hold>, +un: Nat) -> {BudgetShare.ss_shift(j, B.reserve.pick(B.Fit{0n, c0}, u, p, id, now, base, keep, step, f, s, l, o, h, un)) == B.reserve.pick(B.Fit{j, c0}, u, p, id, now, base, keep, step, f, s, l, o, h, un) : B.Grant}:
   match c0:
     case B.Ask{x, m}:
@@ -104,13 +87,11 @@ def bsl.open(okb: Bool, +u: B.Use, +p: B.Phase, +id: Nat, +now: Nat, +base: B.As
     case False{}:
       {==}
 
-# from c0, the first offer that fits, at place j: the same answer
 def bsl.acct(a: B.Acct, +u: B.Use, +p: B.Phase, +id: Nat, +now: Nat, +base: B.Ask, +keep: B.Ask, +step: B.Ask, +want: B.Ask, +less: List<&2, B.Ask>, +c0: B.Ask, +rest: List<&2, B.Ask>, +j: Nat, e: {S.nth(j, want <> less) == Some{c0} : Maybe<&2, B.Ask>}, nb: {S.none_fit(u, base, keep, S.before(j, want <> less), S.free(a), now, S.until(a)) == True{} : Bool}, fc: {S.fits(u, base, keep, c0, S.free(a), now, S.until(a)) == True{} : Bool}) -> {BudgetShare.ss_shift(j, B.reserve(u, p, id, now, base, keep, step, c0, rest, a)) == B.reserve(u, p, id, now, base, keep, step, want, less, a) : B.Grant}:
   match a:
     case B.Acct{+f, +s, +l, +o, +h, +un}:
       bsl.open(B.allows(p, u), u, p, id, now, base, keep, step, want, less, f, s, l, o, h, un, c0, rest, j, e, nb, fc)
 
-# the claim from place j
 def bsl.Same(+j: Nat, +u: B.Use, +p: B.Phase, +id: Nat, +now: Nat, +base: B.Ask, +keep: B.Ask, +step: B.Ask, +want: B.Ask, +less: List<&2, B.Ask>, +a: B.Acct) -> Type:
   {BudgetShare.ss_shift(j, B.reserve(u, p, id, now, base, keep, step, BudgetShare.ss_offer(j, want, less), BudgetShare.ss_after(j, want <> less), a)) == B.reserve(u, p, id, now, base, keep, step, want, less, a) : B.Grant}
 

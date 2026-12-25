@@ -33,30 +33,17 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// One fattening assistant reply (the seeded session bulk).
 const FATTENING_TURNS: usize = 3;
 const FATTEN_REPLY_CHARS: usize = 4 * 1024 * 1024;
 
-/// The mocked-slow review's reply delay: far past the settled turn's
-/// completion (the settle must never wait for it).
 const REVIEW_DELAY_MS: u64 = 6_000;
 
-/// The mocked-slow summarizer's reply delay (the interrupted-compaction
-/// window the ctrl+c lands in).
 const SUMMARIZER_DELAY_MS: u64 = 6_000;
 
-/// The bounded window between the durable summary persist and the
-/// completion event (the trace's `emit.compaction_persist` ->
-/// `auto.end_emitted`): sub-second is the measured contract on the mega
-/// session; the bound leaves headroom for a loaded gate VM.
 const COMPLETION_BOUND_MS: u64 = 2_000;
 
-/// A declining review reply (the TS `AutoRefineReview` JSON shape).
 const REVIEW_DECLINE: &str = r#"{"shouldRefine": false, "rationale": "one-off tool output"}"#;
 
-/// The deferral test's failure diagnostics: the mock's request
-/// classifications and the daemon trace's auto-refine phases, so a
-/// timeout names the phase the round actually reached.
 fn deferral_diagnostics(mock: &StallMock, trace_path: &Path) -> String {
   let requests = mock.requests.lock().expect("mock lock").clone();
   let mut parts: Vec<String> = vec![format!(
@@ -100,25 +87,13 @@ fn deferral_diagnostics(mock: &StallMock, trace_path: &Path) -> String {
   parts.join(" ")
 }
 
-/// An approving review reply (the TS `AutoRefineReview` JSON shape).
 const REVIEW_APPROVE: &str =
   r#"{"shouldRefine": true, "rationale": "the fattening markers recur"}"#;
 
-/// The refinement plan the mock answers the retained review's planner
-/// call with: an empty edits array, the shape `plan_refinement` parses.
 const REFINE_EMPTY_PLAN: &str = r#"{"edits": [], "rationale": "no durable evidence"}"#;
 
-/// The fixed compaction summary the mock answers the summarizer with
-/// (the marker the compacted context must carry on the next request).
 const CHECKPOINT_SUMMARY: &str = "the checkpoint summary";
 
-/// An OpenAI-compatible SSE mock with per-request-type behavior: normal
-/// turns answer the scripted reply (the fattening turns grow the
-/// session; the crossing turn reports the over-threshold usage), the
-/// compaction summarizer answers the fixed summary (optionally delayed —
-/// the in-flight compaction the ctrl+c interrupts), and the auto-refine
-/// review's reply is delayed past the whole settle (the heavyweight
-/// phase the completion path must never wait on).
 struct StallMock {
   requests: Arc<Mutex<Vec<Value>>>,
   turn_requests: Arc<Mutex<Vec<Instant>>>,
@@ -267,9 +242,6 @@ fn is_refine_plan_request(body: &Value) -> bool {
   })
 }
 
-/// The completion call's body; `None` for anything that is no completion
-/// call (POST) of the daemon's - an empty connection, or a localhost port
-/// scanner's `GET /v1/models` - which the mock never records.
 fn read_body(reader: &mut BufReader<TcpStream>) -> std::io::Result<Option<Value>> {
   let mut head = String::new();
   loop {
@@ -398,9 +370,6 @@ fn serve(
   write_sse(&mut stream, &reply, &usage)
 }
 
-/// The daemon child's stderr lands beside the trace (its `eprintln`
-/// diagnostics — a failed background round names its error) so the
-/// deferral test can surface them.
 fn daemon_stderr_path(trace_path: &Path) -> std::path::PathBuf {
   trace_path.with_file_name("daemon-stderr.log")
 }
@@ -493,7 +462,6 @@ impl TimedClient {
     }
   }
 
-  /// Park session events for `quiet_ms` more.
   fn drain_events(&mut self, quiet_ms: u64) {
     let deadline = Instant::now() + Duration::from_millis(quiet_ms);
     self
@@ -537,8 +505,6 @@ fn read_trace(path: &Path) -> Vec<(String, u128)> {
     .collect()
 }
 
-/// One entry id -> parent id map of the session file; panics on an
-/// unparsable line (the consistency contract).
 fn session_chain(session_dir: &Path) -> (bool, Vec<(String, String)>) {
   let session_file = session_dir
     .read_dir()
@@ -645,9 +611,6 @@ fn prompt_and_wait(client: &mut TimedClient, id: &str, session_id: &str, message
   response
 }
 
-/// The seeded mega session (~12MB): the seed turn plus the fattening
-/// turns, then the crossing turn whose reported usage fires the
-/// threshold arm.
 fn seed_mega_session(client: &mut TimedClient, session_id: &str, mock: &StallMock) {
   prompt_and_wait(client, "p0", session_id, "seed turn");
   for turn in 0..FATTENING_TURNS {
@@ -658,8 +621,6 @@ fn seed_mega_session(client: &mut TimedClient, session_id: &str, mock: &StallMoc
       &format!("fattening turn {turn}"),
     );
   }
-  // Every fattening turn's request reached the mock before the crossing
-  // turn admits (the seeded bulk is on the wire).
   let expected_turns = 1 + FATTENING_TURNS;
   assert!(
     mock.turn_request_count() >= expected_turns,
@@ -668,11 +629,6 @@ fn seed_mega_session(client: &mut TimedClient, session_id: &str, mock: &StallMoc
   );
 }
 
-/// A mocked-slow review never holds the settled compaction: the crossing
-/// turn's `prompt_and_wait` resolves while the review is still in
-/// flight, the completion event fired within the bounded window of the
-/// durable summary persist (trace), a prompt admitted mid-review runs
-/// against the compacted context, and the session file stays consistent.
 #[test]
 #[ignore = "seeds ~12MB; asserts the compaction completion contract"]
 fn mocked_slow_review_never_holds_the_settled_compaction() {
@@ -693,8 +649,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
   let settle_at = Instant::now();
   let settle_duration = settle_at.duration_since(settle_started);
 
-  // The review was armed and its (delayed) reply had NOT landed when
-  // the settle resolved: the completion path never waited on it.
   assert!(
     mock
       .review_request_at
@@ -739,7 +693,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     );
   }
 
-  // The review's delayed reply lands in the background (bounded wait).
   let deadline = Instant::now() + Duration::from_secs(20);
   while Instant::now() < deadline {
     if mock
@@ -762,8 +715,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "the settle resolved before the review's reply ({settle_at:?} < {review_replied_at:?})"
   );
 
-  // The trace: the completion event fired within the bounded window of
-  // the durable summary persist, and the review started after it.
   let trace = read_trace(&trace_path);
   let persist = trace
     .iter()
@@ -787,8 +738,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
     "no review round started after the completion event"
   );
 
-  // The declined review surfaces nothing, and the session file stays
-  // consistent with the compacted history.
   client.drain_events(500);
   assert!(
     !client.events.iter().any(|(event, _)| {
@@ -800,13 +749,6 @@ fn mocked_slow_review_never_holds_the_settled_compaction() {
   assert!(has_compaction, "the compaction entry persisted");
 }
 
-/// The operator's ctrl+c datapoint: an `abort_compaction` against the
-/// in-flight threshold run (the loader) settles to the aborted
-/// `compaction_end` with a consistent session (no compaction entry, the
-/// parent chain intact); the interrupted turn fails with `Compaction was
-/// aborted` instead of sending the context its compaction judged too large
-/// (pi-durable 1.2), and the next prompt runs — the
-/// interruptible/idempotent contract the post-summary bookkeeping must keep.
 #[test]
 #[ignore = "seeds ~12MB; asserts the interrupted-compaction contract"]
 fn interrupted_threshold_compaction_settles_consistent() {
@@ -815,8 +757,6 @@ fn interrupted_threshold_compaction_settles_consistent() {
   let session_dir = agent_dir.join("sessions");
   let mock = StallMock::start();
   write_fixture(&agent_dir, &session_dir, &mock.url());
-  // The summarizer's reply is held in flight: the ctrl+c lands in the
-  // compaction's loader window.
   mock
     .summarizer_delay_ms
     .store(SUMMARIZER_DELAY_MS, Ordering::SeqCst);
@@ -827,14 +767,11 @@ fn interrupted_threshold_compaction_settles_consistent() {
   let session_id = create_and_attach(&mut client, &session_dir);
   seed_mega_session(&mut client, &session_id, &mock);
 
-  // The crossing turn: the threshold arm's summarizer is held.
   client.send_command(
     "px",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
   );
 
-  // The compaction_start broadcast arrives (the loader), then the
-  // ctrl+c (`abort_compaction` on the wire) from a second client.
   let deadline = Instant::now() + Duration::from_secs(30);
   loop {
     if client
@@ -868,8 +805,6 @@ fn interrupted_threshold_compaction_settles_consistent() {
   assert_eq!(aborted["success"], true, "abort failed: {aborted}");
   let abort_ack = Instant::now();
 
-  // The interrupted run settles fast (the abort never waits out the
-  // held summarizer) and fails: the too-large context is never sent.
   let crossed = client.read_response("px");
   let settled_at = Instant::now();
   assert_eq!(
@@ -884,7 +819,6 @@ fn interrupted_threshold_compaction_settles_consistent() {
   );
   client.drain_events(500);
 
-  // The aborted end event and the durable cancelled row broadcast.
   assert!(
     client.events.iter().any(|(event, _)| {
       event["type"] == "compaction_end"
@@ -907,13 +841,9 @@ fn interrupted_threshold_compaction_settles_consistent() {
     "the cancelled outcome row never broadcast"
   );
 
-  // No compaction entry landed (the abort pre-dated the commit) and
-  // the session file stays consistent.
   let (has_compaction, _) = session_chain(&session_dir);
   assert!(!has_compaction, "an aborted compaction committed an entry");
 
-  // The next prompt runs (the interrupt lost nothing: the seeded bulk is
-  // still in the session for its own compaction or request).
   prompt_and_wait(
     &mut client,
     "pn",
@@ -939,12 +869,6 @@ fn interrupted_threshold_compaction_settles_consistent() {
   );
 }
 
-/// An approving review that lands while the next turn is streaming never
-/// runs its refinement mid-stream: the round defers (TS
-/// `_pendingAutoRefineReview` retained behind
-/// `_shouldSkipAutoRefineForActiveAgent`), the streaming turn settles
-/// untouched, and the retained review runs its refinement at the next
-/// serviced boundary without a new review model call.
 #[test]
 #[ignore = "seeds ~12MB; asserts the deferred-refinement contract"]
 fn approving_review_while_a_turn_streams_defers_its_refinement() {
@@ -975,8 +899,6 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     }),
   );
 
-  // The approval lands mid-stream (bounded wait on the mock's reply
-  // stamp).
   let deadline = Instant::now() + Duration::from_secs(20);
   while Instant::now() < deadline
     && mock
@@ -996,8 +918,6 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     "the approval never landed"
   );
 
-  // The deferred round surfaced no refinement rows while the turn was
-  // streaming.
   client.drain_events(300);
   assert!(
     !client.events.iter().any(|(event, _)| {
@@ -1006,8 +926,6 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
     "the deferred refinement surfaced rows while the turn streamed"
   );
 
-  // The streaming turn settles normally; its settle services the
-  // retained review.
   let settled = client.read_response("pn");
   assert_eq!(
     settled["success"], true,
@@ -1015,8 +933,6 @@ fn approving_review_while_a_turn_streams_defers_its_refinement() {
   );
   let turn_settled_at = Instant::now();
 
-  // The retained review's refinement outcome row arrives (bounded
-  // wait) AFTER the streaming turn settled — never mid-stream.
   let mut outcome_at = None;
   let deadline = Instant::now() + Duration::from_secs(20);
   while Instant::now() < deadline {

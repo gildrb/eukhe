@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_step_look: the stored text reads back whole as the body; the reply's Nats are the spec's
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

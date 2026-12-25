@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW wait_terms_exact
-# Each term by induction on the signals; stops and exits from their parts.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws

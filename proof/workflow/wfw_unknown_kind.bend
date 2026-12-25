@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW wfw_unknown_kind
-#
-# PROOF: the kind tag reads as itself or Bad (ws_nat_read); a tag of 2 or
-# more is no kind: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr

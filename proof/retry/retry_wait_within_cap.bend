@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_wait_within_cap
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
@@ -14,9 +12,6 @@ def rx.not_gt_of_le(c: Cmp, e: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c)
       {==}
     case GT{}:
       LLogicLogic.absurd({True{} == False{} : Bool}, e)
-
-# (R2) The wait, exactly
-# ----------------------
 
 def rx.not_over(over: Bool, +jitter: Nat, +s: Nat, +cap: Nat, e: {over == False{} : Bool}) -> {R.wait.server(over, jitter, s, cap) == R.After{Nat.max(jitter, s)} : R.Delay}:
   match over:

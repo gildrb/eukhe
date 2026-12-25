@@ -1,45 +1,10 @@
-# ffi_auth_flight: the compiled Bend core's stepper for the OAuth refresh
-# flights of one auth document (bend/auth_flight.bend section The desk the
-# Rust runs). Rust `auth::flight` opens one per document, sends it each
-# caller's events in the order they come and does what each reply says.
-# Its state is the desk: the live callers and where each stands. The codec
-# is the wire format of bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    the empty input (an empty desk)               reply: empty
-#   step    Ev
-#   Ev      0 a caller arrives (provider: String)
-#           1 a caller found (caller: Nat, what: Nat): 0 a fresh credential
-#             at the load, 1 an expired one, 2 no refresh can start, 3 a
-#             fresh credential at the check, 4 none, 5 a fetched
-#             credential, 6 a failed fetch, 7 the store's outcome
-#           2 a caller unwinds (caller: Nat)
-#           3 how many wait on a provider's flight (provider: String)
-#   reply to 0, 1, 2: a List of (caller: Nat, Act)
-#   Act     0 load | 1 check | 2 fetch | 3 store this event's credential |
-#           4 wait | 5 done with this event's payload | 6 failed (text:
-#           String)
-#   reply to 3: Maybe<Nat> (none: the provider has no flight in flight)
-#
-# The new caller of an arrival is the caller of its reply's one pair. An
-# event that names no live caller, or a found the caller's place does not
-# take, answers "auth_flight: out of turn" and keeps the desk. A malformed
-# event (an unknown tag or what, a bad number, input left over) answers
-# "auth_flight: malformed event" and keeps the desk; an open that is not
-# empty answers "auth_flight: malformed open" and the refused stepper
-# answers every step "auth_flight: the open was refused".
-# laws/auth_flight/entry.bend pins the entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./auth_flight.bend as M
 
-# the desk, or a refused open
 type St is Data:
   Open{d: M.Desk}
   Shut{}
-
-# The event
-# ---------
 
 def get_ev.what(k: Nat, t: Nat, s: String) -> W.Dec<M.DEv>:
   match t:
@@ -117,9 +82,6 @@ def get_ev(r: W.Dec<Nat>) -> W.Dec<M.DEv>:
     case W.Bad{}:
       W.Bad{}
 
-# The reply
-# ---------
-
 def put_act(a: M.Act, rest: String) -> String:
   match a:
     case M.DoLoad{}:
@@ -159,9 +121,6 @@ def put_out(o: M.DOut) -> String:
     case M.Off{}:
       W.err("auth_flight: out of turn")
 
-# The stepper
-# -----------
-
 def open.fin(empty: Bool) -> St & String:
   match empty:
     case True{}:
@@ -169,7 +128,6 @@ def open.fin(empty: Bool) -> St & String:
     case False{}:
       (Shut{}, W.err("auth_flight: malformed open"))
 
-# open: an empty desk
 def open(input: String) -> St & String:
   open.fin(String.is_empty(input))
 
@@ -192,7 +150,6 @@ def step.go(+d: M.Desk, r: W.Dec<M.DEv>) -> St & String:
     case W.Bad{}:
       (Open{d}, W.err("auth_flight: malformed event"))
 
-# step: one caller's event
 def step(st: St, input: String) -> St & String:
   match st:
     case Open{+d}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW layout_exact
-# The layout's widths are the model's widths of every column (the spec's
-# on the table measured by display width); its pads are the model's pads
-# counted column by column (LPads.gwp.all), which are the spec's on the
-# table measured.
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth

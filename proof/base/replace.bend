@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: replace
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../bend/semver.bend as Sv
@@ -27,7 +25,6 @@ def rk.canon_tail(rr: List<&2, Sv.Dig>, -r: Sv.Dig, h: {Bool.not(Rp.zero(Rp.top(
     case r2 <> rr2:
       h
 
-# canonical digits are the digits semver.bend writes for their value
 def rk.h1(ds: List<&2, Sv.Dig>, +h: {Rp.canon(ds) == True{} : Bool}) -> {Sv.Num.dec(Sv.Num.val(ds)) == ds : List<&2, Sv.Dig>}:
   match ds:
     case Nil{}:
@@ -113,7 +110,6 @@ def rk.inc_nz_cons(d: Sv.Dig, rest: List<&2, Sv.Dig>, +h: {Rp.canon(d <> rest) =
         case +r <> +rr:
           LSemver.rk.nz_d0(Sv.Num.inc(r <> rr), ih(rk.canon_tail(rr, r, h)))
 
-# the next number of canonical digits has a most significant digit that is not 0
 def rk.inc_nz(ds: List<&2, Sv.Dig>, h: {Rp.canon(ds) == True{} : Bool}) -> {LLogicBool.rk.nz(Sv.Num.inc(ds)) == True{} : Bool}:
   match ds:
     case Nil{}:
@@ -128,7 +124,6 @@ def rk.canon_dec(n: Nat) -> {Rp.canon(Sv.Num.dec(n)) == True{} : Bool}:
     case 1n++p:
       rk.canon_of_nz(Sv.Num.inc(Sv.Num.dec(p)), rk.inc_nz(Sv.Num.dec(p), rk.canon_dec(p)))
 
-# digits semver.bend reads back as written are canonical
 def rk.h2(+ds: List<&2, Sv.Dig>, h: {Sv.Num.digs_eq(Sv.Num.dec(Sv.Num.val(ds)), ds) == True{} : Bool}) -> {Rp.canon(ds) == True{} : Bool}:
   %LSemver.rk.digs_sound(Sv.Num.dec(Sv.Num.val(ds)), ds, h) : {Rp.canon(_) == True{} : Bool}
   rk.canon_dec(Sv.Num.val(ds))

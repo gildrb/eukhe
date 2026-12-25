@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW push_agrees_always
-
 import Base
 import ../../laws/optchat.bend as Optchat
 import ./push_agrees_always/optchat.bend as LLOptchat

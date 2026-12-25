@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proofs of area doc_plan
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_plan.bend as Dp
@@ -15,8 +13,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
-
-# ---- logic ----
 
 def dp.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -40,9 +36,6 @@ def dp.under(-s: String, -s1: String, -y: String, -f: String -> String, e: {s ==
   %p : {s == f(_) : String}
   e
 
-# ---- the model ----
-
-# the definition's version above the stored one by 1 + d is above it
 def dp.lt_up(stored: Nat, -d: Nat) -> {True{} == Nat.is_lt(stored, Nat.add(stored, 1n+d)) : Bool}:
   match stored:
     case 0n:
@@ -50,7 +43,6 @@ def dp.lt_up(stored: Nat, -d: Nat) -> {True{} == Nat.is_lt(stored, Nat.add(store
     case 1n+s:
       dp.lt_up(s, d)
 
-# a stored version at or above the definition's (by d) is not below it
 def dp.not_lt_up(version: Nat, d: Nat) -> {False{} == Nat.is_lt(Nat.add(version, d), version) : Bool}:
   match version:
     case 0n:
@@ -70,8 +62,6 @@ def dp.put_content(c: Dp.Content) -> {FDp.put_content(c) == DocPlan.spell_conten
       {==}
     case Dp.NewDelta{}:
       {==}
-
-# ---- round trips ----
 
 def dp.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -94,7 +84,6 @@ def dp.change(c: Dp.Change, +re: Bool, +w: Bool, +rest: String) -> {FDp.get_publ
       %dp.bool(w, rest) : {FDp.get_publishes.writes(re, Dp.OfLoaded{}, _) == Wr.Got{FDp.QPublishes{re, Dp.OfLoaded{}, w}, rest} : Wr.Dec<FDp.Req>}
       {==}
 
-# a question that fits reads back: the entry is at its last step
 def dp.reads(+q: FDp.Req, +rest: String, +h: {DocPlan.req_fits(q) == True{} : Bool}) -> {FDp.ffi(DocPlan.spell_req(q, rest)) == FDp.ffi.done(q, Wr.end(rest)) : String}:
   match q:
     case FDp.QContent{+s, +v, +o}:
@@ -108,8 +97,6 @@ def dp.reads(+q: FDp.Req, +rest: String, +h: {DocPlan.req_fits(q) == True{} : Bo
       %dp.bool(re, DocPlan.spell_change(c, Wr.put_bool(w, rest))) : {FDp.ffi.got(FDp.get_publishes(_)) == FDp.ffi.done(FDp.QPublishes{re, c, w}, Wr.end(rest)) : String}
       %Equal.sym(Wr.Dec<FDp.Req>, FDp.get_publishes.change(re, Wr.get_nat(DocPlan.spell_change(c, Wr.put_bool(w, rest)))), Wr.Got{FDp.QPublishes{re, c, w}, rest}, dp.change(c, re, w, rest)) : {FDp.ffi.got(_) == FDp.ffi.done(FDp.QPublishes{re, c, w}, Wr.end(rest)) : String}
       {==}
-
-# ---- exactness: what the decoder reads is spelled and fits ----
 
 def dp.PNF(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -145,7 +132,6 @@ def dp.pb_go(+s: String, d: Wr.Dec<Bool>, +ed: {Wr.get_bool(s) == d : Wr.Dec<Boo
 def dp.pb(+s: String) -> dp.PB(s, Wr.get_bool(s)):
   dp.pb_go(s, Wr.get_bool(s), {==})
 
-# what the request decoder's answer says about its input s
 def dp.PR(s: String, d: Wr.Dec<FDp.Req>) -> Type:
   match d:
     case Wr.Got{+q, r}:
@@ -223,12 +209,8 @@ def dp.pr_top(+s: String, d: Wr.Dec<Nat>, pn: dp.PNF(s, d)) -> dp.PR(s, FDp.get_
     case Wr.Bad{}:
       Unit{}
 
-# every question the decoder reads is spelled, fits, and so is the input
-# after it
 def dp.pr(+s: String) -> dp.PR(s, FDp.get_req(Wr.get_nat(s))):
   dp.pr_top(s, Wr.get_nat(s), dp.pnf(s))
-
-# ---- replies ----
 
 def dp.content_not_err(c: Dp.Content) -> {LawsBase.wire_opens_err(FDp.put_content(c)) == False{} : Bool}:
   match c:
@@ -239,7 +221,6 @@ def dp.content_not_err(c: Dp.Content) -> {LawsBase.wire_opens_err(FDp.put_conten
     case Dp.NewDelta{}:
       {==}
 
-# an answer is never the error form
 def dp.answer_not_err(q: FDp.Req) -> {LawsBase.wire_opens_err(FDp.ffi.done(q, True{})) == False{} : Bool}:
   match q:
     case FDp.QContent{s, v, o}:

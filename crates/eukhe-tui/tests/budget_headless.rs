@@ -189,8 +189,6 @@ fn the_status_line_follows_the_budget_and_the_command_changes_it() {
       response: Err("the budget ledger call did not finish: the runtime is shutting down"),
       events: Vec::new(),
     }),
-    // The answer carries the added budget; the update after it a
-    // request that settled meanwhile.
     Some("add_budget") => Some(Reply {
       response: Ok(json!({ "budget": report(3_000_000, 420_000, "working") })),
       events: vec![budget_update(&report(3_000_000, 500_000, "working"))],
@@ -237,7 +235,6 @@ fn the_status_line_follows_the_budget_and_the_command_changes_it() {
       status
         .first()
         .map(|line| line.contains("12/50 calls, $0.42/$2.00 (set)")),
-      // The answer of `/budget add` is its row in the transcript.
       seen("budget: 12/50 tool calls, $0.42/$3.00 (set)"),
       status
         .last()

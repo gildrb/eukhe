@@ -17,7 +17,6 @@ use crate::harness::tool::tests::support::{done, results, submit_and_wait, tool_
 use crate::harness::types::{ToolCaller, ToolExecutionResult, ToolRegistration};
 use crate::types::SubmissionStatus;
 
-/// Runs of each test tool, by name.
 #[derive(Clone, Default)]
 pub(super) struct Runs(Arc<Mutex<Vec<String>>>);
 
@@ -26,16 +25,11 @@ impl Runs {
     lock(&self.0).push(entry);
   }
 
-  /// Every run, `<tool>:<arguments>`, in order.
   pub(super) fn all(&self) -> Vec<String> {
     lock(&self.0).clone()
   }
 }
 
-/// A faux chat with code mode and the test tools: `echo` (`echo <text>`),
-/// `status` (a schema tool whose error result carries a value), `fail`
-/// (a schema-less tool that fails), and `gh_search_issues` (callable only
-/// by scripts, not by the model).
 pub(super) struct Setup {
   pub(super) chat: ChatSetup,
   pub(super) runs: Runs,
@@ -58,7 +52,6 @@ pub(super) fn options(sandbox: CodemodeSandbox) -> CodemodeToolOptions {
   }
 }
 
-/// Install a test tool that records its runs in `runs`.
 pub(super) fn add_tool(
   chat: &ChatSetup,
   runs: &Runs,
@@ -139,7 +132,6 @@ pub(super) fn setup() -> Setup {
   setup_with(options(sandbox()))
 }
 
-/// The faux answers: one code mode call of `code`, then `done`.
 pub(super) fn queue_script(chat: &ChatSetup, code: &str) {
   chat.faux.set_responses(vec![
     call_with("codemode", json!({ "code": code }), "c1").into(),
@@ -147,7 +139,6 @@ pub(super) fn queue_script(chat: &ChatSetup, code: &str) {
   ]);
 }
 
-/// The code mode call's result message in `chat`.
 pub(super) async fn codemode_result(chat: &OpenChat) -> ToolResultMessage {
   let entries = all_entries(&chat.root, context()).await.unwrap();
   results(&entries)
@@ -156,7 +147,6 @@ pub(super) async fn codemode_result(chat: &OpenChat) -> ToolResultMessage {
     .expect("a code mode result")
 }
 
-/// Run `code` as one code mode call over fresh memory storage.
 pub(super) async fn run_script(setup: &Setup, code: &str) -> ToolResultMessage {
   queue_script(&setup.chat, code);
   let chat = crate::harness::tests::chat_support::open_chat(
@@ -175,7 +165,6 @@ pub(super) async fn run_script(setup: &Setup, code: &str) -> ToolResultMessage {
   result
 }
 
-/// The result's text, with the wall time line, which varies, replaced.
 pub(super) fn text(message: &ToolResultMessage) -> String {
   message
     .content
@@ -197,7 +186,6 @@ pub(super) fn text(message: &ToolResultMessage) -> String {
     .join("\n")
 }
 
-/// A counter for tools that change behaviour on their second run.
 pub(super) fn counter() -> Arc<AtomicUsize> {
   Arc::new(AtomicUsize::new(0))
 }

@@ -1,8 +1,6 @@
 use eukhe_bend::rules::budget::{Amt, Ask};
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BUDGET_AMOUNT_MAX};
 
-/// `amounts` for the core, each within a budget's range: the spent
-/// dimensions (time is the deadline, not an amount).
 pub(crate) fn to_amt(amounts: BudgetAmounts) -> Amt {
   Amt {
     cost: amounts.cost_micros.min(BUDGET_AMOUNT_MAX),
@@ -12,8 +10,6 @@ pub(crate) fn to_amt(amounts: BudgetAmounts) -> Amt {
   }
 }
 
-/// `amounts` as an ask of the core: the spent dimensions and `time_ms`
-/// as its duration, each within a budget's range.
 pub(crate) fn to_ask(amounts: BudgetAmounts) -> Ask {
   Ask {
     amt: to_amt(amounts),
@@ -48,14 +44,12 @@ pub(crate) fn add(a: BudgetAmounts, b: BudgetAmounts) -> BudgetAmounts {
   }
 }
 
-/// `a` less `b` in each dimension, never below zero.
 pub(crate) fn sub(a: BudgetAmounts, b: BudgetAmounts) -> BudgetAmounts {
   BudgetDimension::ALL.into_iter().fold(a, |left, dimension| {
     left.with(dimension, a.get(dimension).saturating_sub(b.get(dimension)))
   })
 }
 
-/// Each dimension's limit, 0 where there is none.
 pub(crate) fn limits_amounts(limits: &BudgetLimits) -> BudgetAmounts {
   BudgetDimension::ALL
     .into_iter()
@@ -64,22 +58,15 @@ pub(crate) fn limits_amounts(limits: &BudgetLimits) -> BudgetAmounts {
     })
 }
 
-/// What the account counts of `amounts`: the limited spent dimensions,
-/// within a budget's range, no time.
 pub(crate) fn counted(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
   from_amt(to_amt(mask(amounts, limits)))
 }
 
-/// The deadline of a budget set with `limits` at `now`: the limit is a
-/// duration from now, and a budget without a time limit has none. Every
-/// `Op::Open` takes its `deadline_ms` from here.
 #[must_use]
 pub(crate) fn deadline_ms(limits: &BudgetLimits, now: u64) -> Option<u64> {
   limits.time_ms.map(|ms| now.saturating_add(ms))
 }
 
-/// `amounts` with every dimension that `limits` leaves unlimited set to
-/// zero: the ledger counts nothing there, so nothing is asked of it.
 #[must_use]
 pub fn mask(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
   BudgetDimension::ALL
@@ -90,8 +77,6 @@ pub fn mask(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
     })
 }
 
-/// The part of `amounts` no limit of `limits` counts, within a budget's
-/// range, no time.
 pub(crate) fn unlimited(amounts: BudgetAmounts, limits: &BudgetLimits) -> BudgetAmounts {
   let kept = BudgetDimension::ALL
     .into_iter()
@@ -102,7 +87,6 @@ pub(crate) fn unlimited(amounts: BudgetAmounts, limits: &BudgetLimits) -> Budget
   from_amt(to_amt(kept))
 }
 
-/// The limits that limit exactly the non-zero dimensions of `amounts`.
 #[must_use]
 pub fn limits_of(amounts: BudgetAmounts) -> BudgetLimits {
   BudgetDimension::ALL

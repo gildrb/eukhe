@@ -20,12 +20,8 @@ const AZURE_ENV_KEYS: [&str; 4] = [
   "AZURE_OPENAI_API_KEY",
 ];
 
-/// Serializes process-env mutation within this binary (TS runs the cases of
-/// a file sequentially).
 static ENV_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// TS `beforeEach` / `afterEach`: clears the Azure env vars and restores the
-/// originals on drop.
 struct AzureEnv {
   originals: Vec<(&'static str, Option<std::ffi::OsString>)>,
   _lock: tokio::sync::MutexGuard<'static, ()>,
@@ -87,7 +83,6 @@ fn azure_model() -> Model {
   get_builtin_model("azure", "gpt-4o-mini").expect("azure/gpt-4o-mini")
 }
 
-/// Options with `apiKey: "test-api-key"` and the API-specific `extra` keys.
 fn options(extra: &JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions {
     extra: extra.as_object().expect("object").clone(),
@@ -97,7 +92,6 @@ fn options(extra: &JsonValue) -> ProviderStreamOptions {
   options
 }
 
-/// The completed-response body the mock answers with.
 fn completed_response() -> MockResponse {
   MockResponse::sse(sse_events(&[
     json!({ "type": "response.created", "sequence_number": 0, "response": { "id": "resp_azure" } }),
@@ -109,7 +103,6 @@ fn completed_response() -> MockResponse {
   ]))
 }
 
-/// Streams with `options` and returns the result and the single request.
 async fn run(
   model: &Model,
   context: &TranscriptContext,
@@ -130,14 +123,12 @@ fn single(requests: Vec<CapturedRequest>) -> CapturedRequest {
   requests.into_iter().next().expect("request")
 }
 
-/// TS `captureClientBaseUrl`: the request URL `{baseURL}/responses?api-version=v1`.
 async fn capture_request_url(base_url: &str) -> String {
   std::env::set_var("AZURE_OPENAI_BASE_URL", base_url);
   let (_, requests) = run(&azure_model(), &context(), options(&json!({}))).await;
   single(requests).url
 }
 
-/// TS `captureClientHeaders`.
 async fn capture_client_headers(headers: Option<ProviderHeaders>) -> CapturedRequest {
   let mut options = options(&json!({ "azureBaseUrl": "https://my-resource.openai.azure.com" }));
   options.stream.request.headers = headers;
@@ -151,8 +142,6 @@ async fn capture_params(extra: &JsonValue, session_id: Option<String>) -> JsonVa
   let (_, requests) = run(&azure_model(), &context(), options).await;
   single(requests).body
 }
-
-// --- azure base URL normalization ---
 
 #[tokio::test]
 async fn normalizes_cognitive_services_root_endpoints_to_openai_v1() {
@@ -240,8 +229,6 @@ async fn strips_query_params_when_normalizing_azure_host_urls() {
 #[tokio::test]
 async fn preserves_query_params_on_non_azure_proxy_urls() {
   let _env = AzureEnv::new().await;
-  // The SDK appends the path to the preserved `baseURL` string, so the
-  // kept query absorbs `/responses` (as the TS SDK's `buildURL` does).
   let url = capture_request_url("https://my-proxy.example.com/v1?custom=true").await;
   assert_eq!(
     url,
@@ -331,8 +318,6 @@ async fn builds_correct_default_url_from_azure_openai_resource_name() {
   );
 }
 
-// --- azure provider stream events ---
-
 #[tokio::test]
 async fn forwards_parsed_events_in_order_before_normalizing_the_response() {
   let _env = AzureEnv::new().await;
@@ -375,8 +360,6 @@ async fn forwards_parsed_events_in_order_before_normalizing_the_response() {
   assert_eq!(result.stop_reason, StopReason::Stop);
   assert_eq!(result.response_id.as_deref(), Some("resp_azure"));
 }
-
-// --- azure user agent ---
 
 #[tokio::test]
 async fn uses_pi_s_user_agent_by_default() {

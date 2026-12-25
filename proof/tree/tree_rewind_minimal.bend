@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_rewind_minimal
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -18,7 +16,6 @@ def pt.changed_app(xs: List<&2, Tr.Op>, +ys: List<&2, Tr.Op>, +a: List<&2, Tr.En
       +i = Bool.not(Tr.same(Tr.get(a, Tr.Op.k(o)), Tr.get(b, Tr.Op.k(o))))
       LBool.tree.pt.and_t(i, Tr.changed(a, b, List.append(&2, Tr.Op, r, ys)), LLogicBool.and_l(i, Tr.changed(a, b, r), cx), pt.changed_app(r, ys, a, b, LLogicBool.and_r(i, Tr.changed(a, b, r), cx), cy))
 
-# a node one side holds and the other lacks differs
 def pt.same_has(m1: Maybe<&2, Tr.Ent>, m2: Maybe<&2, Tr.Ent>, h1: {Maybe.is_some(&2, Tr.Ent, m1) == True{} : Bool}, h2: {Maybe.is_some(&2, Tr.Ent, m2) == False{} : Bool}) -> {Bool.not(Tr.same(m1, m2)) == True{} : Bool}:
   match m1 m2:
     case None{} _:

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW auto_entry_reads_only_requests
-# PROOF: whatever each stage of the entry reads is the spelling of what it
-# read, then its rest, and fits the wire (the wire's exactness laws, tag by
-# tag: an unknown prior tag is Bad); each stage carries the input spelled up
-# to its field, so an answer that is not the malformed error comes from a
-# request read whole, nothing left. Every Bad answers the error, which the
-# premise rules out.
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr
@@ -17,12 +9,8 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def gro.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# The prior
-# ---------
 
 def gro.Prior(s: String, d: Wr.Dec<Maybe<&2, Pr.Prior>>) -> Type:
   match d:
@@ -47,8 +35,6 @@ def gro.prior.s(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's prior decoder reads is a spelled prior that fits,
-# then the rest
 def gro.prior(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> gro.Prior(s, FPr.get_prior.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -64,9 +50,6 @@ def gro.prior(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# The request
-# -----------
-
 def gro.G(s: String) -> Type:
   Sigma<&1, &1, Progress.gs.Req, q => {(s, Progress.gs_fits(q)) == (Progress.gs_spell_req(q), True{}) : String & Bool}>
 
@@ -75,7 +58,6 @@ def gro.pair(+s: String, +q: Progress.gs.Req, e: {s == Progress.gs_spell_req(q) 
   %Equal.sym(Bool, Progress.gs_fits(q), True{}, f) : {(Progress.gs_spell_req(q), _) == (Progress.gs_spell_req(q), True{}) : String & Bool}
   {==}
 
-# the end check: nothing left is the request, anything left the error
 def gro.end(+s: String, +t: Nat, +cap: Nat, +p: Maybe<&2, Pr.Prior>, +work: Nat, r: String, pre: {s == Wr.put_nat(t, Wr.put_nat(cap, Progress.gs_spell_prior(p, Wr.put_nat(work, r)))) : String}, f: {Progress.gs_fits(Progress.gs.Req{t, cap, p, work}) == True{} : Bool}, other: {String.eq(FPr.run.end(Wr.end(r), t, cap, p, work), Wr.err("progress: malformed request")) == False{} : Bool}) -> gro.G(s):
   match r:
     case SNil{}:

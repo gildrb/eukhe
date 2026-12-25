@@ -5,13 +5,9 @@ use eukhe_bend::rules::undo::Fix;
 use super::store::{Blob, Store};
 use super::{existing, Entry, UndoError};
 
-/// The mode git gives a symlink.
 const SYMLINK_MODE: &str = "120000";
-/// The mode git gives an executable file.
 const EXECUTABLE_MODE: &str = "100755";
 
-/// Apply `fixes` (one per entry) to the workspace of `store`; the paths it
-/// changed, sorted.
 pub(super) async fn apply(
   store: &Store,
   entries: Vec<Entry>,
@@ -29,7 +25,6 @@ pub(super) async fn apply(
       remove(workspace, &entry.path)?;
     }
   }
-  // Entries are already in path order, including removals.
   let mut restored = Vec::new();
   for (entry, fix) in entries.into_iter().zip(fixes) {
     match fix {
@@ -52,8 +47,6 @@ pub(super) async fn apply(
   Ok(restored)
 }
 
-/// Remove the file or symlink at `path`, then each parent directory it
-/// leaves empty, up to the workspace.
 fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
   let full = workspace.join(path);
   existing(std::fs::remove_file(&full))?;
@@ -61,7 +54,6 @@ fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
   while let Some(parent) =
     dir.filter(|parent| *parent != workspace && parent.starts_with(workspace))
   {
-    // A directory that is not empty stays: stop there.
     if std::fs::remove_dir(parent).is_err() {
       break;
     }
@@ -70,7 +62,6 @@ fn remove(workspace: &Path, path: &str) -> Result<(), UndoError> {
   Ok(())
 }
 
-/// Write the snapshot's `blob` at `path`, replacing what is there.
 async fn write(store: &Store, workspace: &Path, path: &str, blob: &Blob) -> Result<(), UndoError> {
   let full = workspace.join(path);
   if let Some(parent) = full.parent() {
@@ -78,8 +69,6 @@ async fn write(store: &Store, workspace: &Path, path: &str, blob: &Blob) -> Resu
   }
   let content = store.blob(&blob.oid).await?;
   if let Some(meta) = existing(std::fs::symlink_metadata(&full))? {
-    // A directory that still holds files (held back ones) stays: the
-    // write fails rather than touch them.
     if meta.is_dir() {
       std::fs::remove_dir(&full)?;
     } else {

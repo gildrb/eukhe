@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_skip_tail_clears: a tail's skip of some bytes computes
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

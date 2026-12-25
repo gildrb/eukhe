@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_entry_move
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

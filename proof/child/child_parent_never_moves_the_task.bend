@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_parent_never_moves_the_task
-# Event by event: each event of the parent keeps the phase and the mark;
-# a poll and a cancel or delete are no events of the parent, against the
-# premise.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

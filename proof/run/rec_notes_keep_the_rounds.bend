@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW rec_notes_keep_the_rounds
-#
-# PROOF: rec.leak and rec.empty keep the rounds on both arms, whatever
-# the cap test gives, at any row and any rounds in a row; a repeat as the
-# spec counts it is no fresh call (LRR.rr.rounds_off), and rec.ran keeps
-# the rounds on both arms of a repeat.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as RunRecover

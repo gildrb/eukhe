@@ -16,8 +16,6 @@ use tokio::task::JoinHandle;
 use super::session::ConnectionOutputs;
 use crate::worker::durable_host::translator::{CoalesceMode, EventTranslator};
 
-/// The pump's translation state: the shared event translator (which also
-/// fills each run's `agent_end` messages).
 struct Translation {
   translator: EventTranslator,
 }
@@ -28,8 +26,6 @@ impl Translation {
   }
 }
 
-/// One attached pump. [`EventPump::stop`] detaches it; dropping it without
-/// a stop leaves the event watch to the Harness close.
 pub(crate) struct EventPump {
   stream: AgentEventStream,
   translation: Arc<Mutex<Translation>>,
@@ -40,9 +36,6 @@ pub(crate) struct EventPump {
   checks: JoinHandle<()>,
 }
 
-/// The change gate of the `loop_update` and `budget_update`
-/// frames: record `next` as the connection's last published value and
-/// answer whether it differs from the one before.
 fn changed<T: PartialEq + Clone>(last: &Mutex<T>, next: &T) -> bool {
   let mut last = last.lock().unwrap_or_else(PoisonError::into_inner);
   if *last == *next {
@@ -54,16 +47,7 @@ fn changed<T: PartialEq + Clone>(last: &Mutex<T>, next: &T) -> bool {
 }
 
 impl EventPump {
-  /// Attach to `session`'s current main conversation. `last_loop` is the
-  /// connection's last published loop: a `loop_update` frame publishes
-  /// only when the loop differs from it (TS change-gated emits), so the
-  /// watch's first value publishes nothing unless it changed across a
-  /// replacement. `last_budget` gates the `budget_update` frames of the
-  /// session's budget the same way.
-  ///
   /// # Errors
-  ///
-  /// The event or loop watch cannot attach (the Harness is closed).
   pub(crate) async fn attach(
     session: &EukheSession,
     outputs: &ConnectionOutputs,
@@ -101,8 +85,6 @@ impl EventPump {
       outputs.clone(),
       Arc::clone(last_budget),
     ));
-    // The acceptance: the watch's first value is the state at attach
-    // (`get_state` answers it); every change after it is a frame.
     let mut changes = watch_acceptance_updates(session.harness(), conversation_id, cx)?;
     let acceptance_outputs = outputs.clone();
     let acceptance = tokio::spawn(async move {
@@ -113,8 +95,6 @@ impl EventPump {
         acceptance_outputs.write_events([SessionEvent::AcceptanceUpdate { acceptance }]);
       }
     });
-    // Each report of a child's hand-back check is a frame; one missed
-    // while the connection lagged is not sent again.
     let mut reports = session.checks();
     let check_outputs = outputs.clone();
     let checks = tokio::spawn(async move {
@@ -140,11 +120,7 @@ impl EventPump {
     })
   }
 
-  /// Detach: stop the event watch, publish the translator's held frame,
-  /// and end the loop, budget, acceptance and check watches.
   pub(crate) async fn stop(self) {
-    // The watch's terminal result carries nothing the connection
-    // reports: the pump only ever stops on purpose.
     let _end = self.stream.stop().await;
     let held = self
       .translation
@@ -160,10 +136,6 @@ impl EventPump {
   }
 }
 
-/// Publish the session's budget, then each change of it, as one
-/// `budget_update` frame whenever it differs from `last` (the connection's
-/// last published budget). The first read is ledger file IO, on the
-/// blocking pool.
 #[tracing::instrument(skip_all)]
 #[expect(
   clippy::assigning_clones,
@@ -174,8 +146,6 @@ async fn forward_budget(
   outputs: ConnectionOutputs,
   last: Arc<Mutex<Option<BudgetReport>>>,
 ) {
-  // Subscribed before the first read: a change the read misses is
-  // delivered after it.
   let mut updates = gate.watch();
   let mut budget = match tokio::task::spawn_blocking(move || gate.report()).await {
     Ok(budget) => budget,

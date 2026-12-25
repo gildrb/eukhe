@@ -37,7 +37,6 @@ async fn open(setup: &crate::harness::tests::chat_support::ChatSetup) -> OpenCha
     .unwrap()
 }
 
-/// `pi.live.nestedTools` as plain JSON.
 async fn nested_slots(chat: &OpenChat) -> serde_json::Value {
   let live = live(&chat.harness, chat.root.id()).await.expect("pi.live");
   plain(&live.nested_tools.unwrap_or_default())
@@ -94,7 +93,6 @@ async fn reports_nested_calls_in_pi_live_nested_tools_and_as_tool_events_with_th
       "arguments": {},
       "status": "running",
   });
-  // Storage holds the running slot; its progress reaches the observers only.
   assert_eq!(slots, json!([slot.clone()]));
   assert!(slots[0]["taskId"].is_number() && slots[0]["parentTaskId"].is_number());
   let (late, _) = listen(&chat.harness, chat.root.id()).await;
@@ -120,7 +118,6 @@ async fn reports_nested_calls_in_pi_live_nested_tools_and_as_tool_events_with_th
   let nested_end = end_result(&events, "c1/1").expect("the nested end carries its result");
   assert_eq!(nested_text(&nested_end), "slow done");
   assert!(!nested_end.is_error);
-  // Events name the call's task and, for a nested call, the calling one.
   let tasks = tool_tasks(&chat.harness).await;
   let (parent, child) = (tasks[0].id, tasks[1].id);
   let Some(AgentEvent::ToolExecutionEnd { call: nested, .. }) = end_of(&events, "c1/1") else {
@@ -285,7 +282,6 @@ async fn reports_the_output_of_several_running_nested_calls_and_shows_them_to_a_
       })
       .collect()
   };
-  // The second slot writes first, so a wrong slot index in the update path would show.
   wrote[1].resolve(());
   eventually(|| {
     let count = updates().len();
@@ -321,7 +317,6 @@ async fn reports_the_output_of_several_running_nested_calls_and_shows_them_to_a_
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A nested call of `chatty` with `progress: false`.
 fn quiet(
   api: &Arc<dyn crate::harness::types::ToolExecutionApi>,
   cx: &eukhe_chord::context::Context,
@@ -394,7 +389,6 @@ async fn commits_only_the_status_of_a_nested_call_made_with_progress_false_and_k
     .submit(InputSubmissionDraft::new("go"), context())
     .await
     .unwrap();
-  // `details()` resolved before this, so a progress commit would have landed already.
   running.wait().await;
   let slots = nested_slots(&chat).await;
   assert_eq!(
@@ -461,7 +455,6 @@ async fn loses_the_running_output_of_a_nested_call_made_with_progress_false_when
   submit_and_wait(&chat.root, "go").await;
   chat.harness.wait_for_idle(context()).await.unwrap();
   stream.stop().await;
-  // The abort's result is built from the slot, which never got the output.
   let result = end_result(&events, "c1/1").expect("the nested end carries its result");
   assert!(result.is_error);
   assert_eq!(result.structured_output, None);
@@ -566,7 +559,6 @@ async fn shows_a_nested_calls_arguments_in_its_slot_as_made_then_unbounded_as_it
   submission.wait(context()).await.unwrap();
   chat.harness.wait_for_idle(context()).await.unwrap();
   stream.stop().await;
-  // The start event carries the arguments the call runs with; the task input keeps the ones it was made with.
   let start = lock(&events)
     .iter()
     .find_map(|event| match event {
@@ -592,7 +584,6 @@ async fn shows_a_nested_calls_arguments_in_its_slot_as_made_then_unbounded_as_it
   chat.harness.close(context()).await.unwrap();
 }
 
-/// `{ callId, status, summary }` of each nested slot.
 fn slot_summaries(slots: &serde_json::Value) -> Vec<serde_json::Value> {
   slots
     .as_array()
@@ -633,7 +624,6 @@ async fn finds_each_nested_calls_slot_after_slots_in_the_middle_were_removed() {
         let (before, checked, sink) = (before.clone(), checked.clone(), Arc::clone(&sink));
         async move {
           exec(&api, "echo", json!({ "text": "n1" }), &cx).await?;
-          // n2 makes m1 and m2 and settles, which removes them from between n2 and n3.
           exec(&api, "inner", json!({}), &cx).await?;
           exec(&api, "echo", json!({ "text": "n3" }), &cx).await?;
           exec(&api, "echo", json!({ "text": "n4" }), &cx).await?;
@@ -683,7 +673,6 @@ async fn shows_a_finished_nested_call_as_a_done_slot_with_its_summary_until_its_
   let setup = setup();
   let release = deferred::<()>();
   let checked = deferred::<()>();
-  // Diagnostics win over output for the error text, which is cut to 500 characters.
   add_tool(
     &setup.registry,
     tool("verbose", |_, _, _| async {
@@ -723,7 +712,6 @@ async fn shows_a_finished_nested_call_as_a_done_slot_with_its_summary_until_its_
     )
     .unwrap();
   }
-  // An error with mixed content: programs get the list, the summary its text.
   add_tool(
     &setup.registry,
     tool("broken", |_, _, _| async {

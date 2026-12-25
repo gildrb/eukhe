@@ -9,7 +9,6 @@ use eukhe_types::pi_ai::{AssistantMessage, Context, StopReason};
 use mistral_support::{mock_fetch, MockResponse};
 use serde_json::json;
 
-/// TS `createFetch(finishReason)` + `streamMistral(...).result()`.
 async fn run(finish_reason: &str) -> AssistantMessage {
   let model = get_builtin_model("mistral", "devstral-medium-latest").expect("model");
   let context = normalize_context(
@@ -54,7 +53,6 @@ async fn preserves_raw_mistral_finish_reasons_for_provider_error_stops() {
     message.error_message.as_deref(),
     Some("Provider stopped with: error (server error)")
   );
-  // #10487
   assert!(is_retryable_assistant_error(&message));
 }
 

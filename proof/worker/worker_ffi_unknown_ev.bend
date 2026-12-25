@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW worker_ffi_unknown_ev
-#
-# PROOF of LAW worker_ffi_unknown_ev: the state reads back (wr_st); the
-# event tag 6 + n reads as itself or as Bad (ws_nat_read); both ways the
-# event is Bad (wu_ev), so the request is malformed.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../bend/ffi_worker.bend as FWk

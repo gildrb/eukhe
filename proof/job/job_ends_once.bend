@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW job_ends_once
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job
 import ./base.bend as LA
 
-# a live job reports one end iff its events hold one
 def pj.once(es: List<&2, Jb.JEv>, +cap: Maybe<&2, Nat>, +k: Nat, +d: Nat) -> {List.length(&2, Jb.End, Jb.ends.go(es, cap, Jb.Live{k, d})) == Jb.once(Jb.has_end(es)) : Nat}:
   match es:
     case Nil{}:

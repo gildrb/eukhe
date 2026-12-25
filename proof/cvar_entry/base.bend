@@ -1,7 +1,3 @@
-# eukhe: lemmas of area cvar_entry: the entries' encoders write what the
-# spec's spellers write and their decoders read what the spec's readers
-# read (laws/cvar_entry.bend, cvs_*), on every input.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv
@@ -10,9 +6,6 @@ import ../../laws/cvar/entry.bend as Cvar
 import ../../laws/cvar_entry.bend as CvarEntry
 import ../cvar/alias_expand_exact.bend as PAE
 import ../cvar/bind_press_exact.bend as PBP
-
-# Encoders
-# --------
 
 def cve.val(v: Cv.Val, rest: String) -> {FCv.put_val(v, rest) == CvarEntry.cvs_spell_val(v, rest) : String}:
   match v:
@@ -35,9 +28,6 @@ def cve.cmd(c: Cv.Cmd, rest: String) -> {FCv.put_cmd(c, rest) == CvarEntry.cvs_s
       {==}
     case Cv.CGone{n}:
       {==}
-
-# Decoders
-# --------
 
 def cve.v_nat(d: Wr.Dec<Nat>) -> {FCv.get_val.nat(d) == CvarEntry.cvs_read_val.nat(d) : Wr.Dec<Cv.Val>}:
   match d:
@@ -377,9 +367,6 @@ def cve.t_binds(d: Wr.Dec<List<&2, Cv.KeyBind>>) -> {FCv.get_table.binds(d) == C
 def cve.table(+s: String) -> {FCv.get_table(s) == CvarEntry.cvs_read_table(s) : Wr.Dec<FCv.St>}:
   %cve.binds_get(s) : {FCv.get_table.binds(Wr.get_list(~Cv.KeyBind, ~FCv.get_bind, s)) == CvarEntry.cvs_read_table.binds(_) : Wr.Dec<FCv.St>}
   cve.t_binds(Wr.get_list(~Cv.KeyBind, ~FCv.get_bind, s))
-
-# The entries
-# -----------
 
 def cve.run(q: FCv.Xreq) -> {FCv.ffi.run(q) == CvarEntry.cvs_expand.run(q) : String}:
   match q:

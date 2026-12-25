@@ -1,35 +1,11 @@
-# ffi_effort: the entry of the compiled Bend core for the thinking ladder
-# of a model (bend/infer.bend section 6 and bend/effort.bend: the offer,
-# the S10 clamp and cycle; crates/eukhe-ai `models/ladder.rs`). One
-# request, one reply, in the wire format of bend/wire.bend:
-#
-#   request (a constructor)                  reply
-#   0 Offered{f: Facts}                      List<Lv>    Ef.offered(m)
-#   1 Clamp{f: Facts, l: Lv}                 Lv          Ef.clamp(m, l)
-#   2 Cycle{f: Facts, l: Lv, d: Dir}         Maybe<Lv>   Ef.cycle(m, l, d)
-#
-# where m is If.lad.model(If.lad.reasons(flag, by_map, explicit),
-# explicit, rule, Defaults{reasoning, plain}) and Facts is the record
-# (flag: Bool, by_map: Bool, explicit: Maybe<LvMap>, rule: Maybe<LvMap>,
-# reasoning: List<Lv>, plain: List<Lv>). A level is its tag (off 0 .. max
-# 6), an entry its tag (missing 0, null 1, wire 2), a map its 7 entries in
-# ladder order, a direction its tag (forward 0, backward 1). A malformed
-# request, or one with input left over, answers the error form. Pure: no
-# IO, no @unsafe, no foreign effect.
-
 import Base
 import ./wire.bend as W
 import ./effort.bend as Ef
 import ./infer.bend as If
 
-# Decoding
-# --------
-
-# two decoded values, in order
 type P2<-A: Data, -B: Data> is Data:
   P2{fst: A, snd: B}
 
-# the value of d paired with the next value, read by get from d's rest
 def seq.fin(~A: Data, ~B: Data, a: A, d: W.Dec<B>) -> W.Dec<P2<A, B>>:
   match d:
     case W.Got{b, r}:
@@ -44,7 +20,6 @@ def seq(~A: Data, ~B: Data, ~get: String -> W.Dec<B>, d: W.Dec<A>) -> W.Dec<P2<A
     case W.Bad{}:
       W.Bad{}
 
-# a level, by tag
 def get_lv.tag(t: Nat, s: String) -> W.Dec<Ef.Lv>:
   match t:
     case 0n:
@@ -86,7 +61,6 @@ def get_lv.go(d: W.Dec<Nat>) -> W.Dec<Ef.Lv>:
 def get_lv(s: String) -> W.Dec<Ef.Lv>:
   get_lv.go(W.get_nat(s))
 
-# an entry of a map, by tag
 def get_ent.tag(t: Nat, s: String) -> W.Dec<Ef.Ent>:
   match t:
     case 0n:
@@ -112,7 +86,6 @@ def get_ent.go(d: W.Dec<Nat>) -> W.Dec<Ef.Ent>:
 def get_ent(s: String) -> W.Dec<Ef.Ent>:
   get_ent.go(W.get_nat(s))
 
-# a map: the entries of off .. max
 def get_map.of(d: W.Dec<P2<P2<P2<P2<P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>>) -> W.Dec<Ef.LvMap>:
   match d:
     case W.Got{q, r}:
@@ -129,7 +102,6 @@ def get_map.of(d: W.Dec<P2<P2<P2<P2<P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.
 def get_map(s: String) -> W.Dec<Ef.LvMap>:
   get_map.of(seq(~P2<P2<P2<P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, ~Ef.Ent, ~get_ent, seq(~P2<P2<P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, Ef.Ent>, ~Ef.Ent, ~get_ent, seq(~P2<P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, Ef.Ent>, ~Ef.Ent, ~get_ent, seq(~P2<P2<Ef.Ent, Ef.Ent>, Ef.Ent>, ~Ef.Ent, ~get_ent, seq(~P2<Ef.Ent, Ef.Ent>, ~Ef.Ent, ~get_ent, seq(~Ef.Ent, ~Ef.Ent, ~get_ent, get_ent(s))))))))
 
-# a Maybe<LvMap>: 0 None, 1 then the map
 def get_mmap.some(d: W.Dec<Ef.LvMap>) -> W.Dec<Maybe<&2, Ef.LvMap>>:
   match d:
     case W.Got{m, r}:
@@ -158,7 +130,6 @@ def get_mmap.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Ef.LvMap>>:
 def get_mmap(s: String) -> W.Dec<Maybe<&2, Ef.LvMap>>:
   get_mmap.go(W.get_nat(s))
 
-# a cycle direction, by tag
 def get_dir.tag(t: Nat, s: String) -> W.Dec<Ef.Dir>:
   match t:
     case 0n:
@@ -183,9 +154,6 @@ def get_dir(s: String) -> W.Dec<Ef.Dir>:
 def get_lvs(s: String) -> W.Dec<List<&2, Ef.Lv>>:
   W.get_list(~Ef.Lv, ~get_lv, s)
 
-# The facts of a model
-# --------------------
-
 type Facts is Data:
   Facts{flag: Bool, by_map: Bool, explicit: Maybe<&2, Ef.LvMap>, rule: Maybe<&2, Ef.LvMap>, reasoning: List<&2, Ef.Lv>, plain: List<&2, Ef.Lv>}
 
@@ -204,14 +172,10 @@ def get_facts.of(d: W.Dec<P2<P2<P2<P2<P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, Mayb
 def get_facts(s: String) -> W.Dec<Facts>:
   get_facts.of(seq(~P2<P2<P2<P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, Maybe<&2, Ef.LvMap>>, List<&2, Ef.Lv>>, ~List<&2, Ef.Lv>, ~get_lvs, seq(~P2<P2<P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, Maybe<&2, Ef.LvMap>>, ~List<&2, Ef.Lv>, ~get_lvs, seq(~P2<P2<Bool, Bool>, Maybe<&2, Ef.LvMap>>, ~Maybe<&2, Ef.LvMap>, ~get_mmap, seq(~P2<Bool, Bool>, ~Maybe<&2, Ef.LvMap>, ~get_mmap, seq(~Bool, ~Bool, ~W.get_bool, W.get_bool(s)))))))
 
-# the S10 model whose ladder the facts give
 def model(f: Facts) -> Ef.Mdl:
   match f:
     case Facts{flag, by_map, +explicit, rule, reasoning, plain}:
       If.lad.model(If.lad.reasons(flag, by_map, explicit), explicit, rule, If.Defaults{reasoning, plain})
-
-# Requests
-# --------
 
 type Req is Data:
   Offered{f: Facts}
@@ -264,16 +228,9 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# a request
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Encoding
-# --------
-# The request as Rust's `Writer` spells it (`models/ladder.rs`): the
-# inverse of get_req, used by the laws (laws/base.bend `core entries`).
-
-# a level (a request's field and a reply): its tag off 0 .. max 6
 def put_lv(l: Ef.Lv, rest: String) -> String:
   W.put_nat(Ef.Lv.idx(l), rest)
 
@@ -322,9 +279,6 @@ def put_req(q: Req, rest: String) -> String:
     case Cycle{f, l, d}:
       W.put_nat(2n, put_facts(f, put_lv(l, put_dir(d, rest))))
 
-# Replies
-# -------
-
 def put_mlv(m: Maybe<&2, Ef.Lv>, rest: String) -> String:
   match m:
     case None{}:
@@ -332,7 +286,6 @@ def put_mlv(m: Maybe<&2, Ef.Lv>, rest: String) -> String:
     case Some{l}:
       W.put_nat(1n, put_lv(l, rest))
 
-# the reply to a request
 def answer(q: Req) -> String:
   match q:
     case Offered{f}:
@@ -342,7 +295,6 @@ def answer(q: Req) -> String:
     case Cycle{f, l, d}:
       put_mlv(Ef.cycle(model(f), l, d), "")
 
-# whole is W.end(rest): nothing is left after the request
 def ffi.done(whole: Bool, q: Req) -> String:
   match whole:
     case True{}:
@@ -357,6 +309,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("ladder request: malformed")
 
-# the entry: decode the request, answer it
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

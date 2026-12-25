@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW keep_unjustified_refused: the code's beats is
-# the spec's all_beaten (AgLog.ag.beats_eq), its justification test the
-# law's (AE.ev.just)
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS

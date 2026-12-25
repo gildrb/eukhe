@@ -16,17 +16,11 @@ use crate::session_store::{block_on_storage, is_durable_storage, read_session_in
 use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::{commit_offline_meta, OfflineMetaChange};
 
-/// One tree member of a stopped root: its durable session id and file
-/// (TS `cancelScheduledJobsForSessionTree`'s `{ sessionId, sessionFile }`
-/// rows).
 struct TreeMember {
   session_id: String,
   session_file: PathBuf,
 }
 
-/// The ledger's parent→child map (TS `rlmSpawnLedger().family()`'s
-/// `parentSessionPath` walk): every non-deleted edge keyed by its
-/// canonical parent path.
 fn children_by_parent(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -47,10 +41,6 @@ fn children_by_parent(
   map
 }
 
-/// The stopped root's session tree (TS `cancelScheduledJobsForSessionTree`'s
-/// BFS): the root file plus every descendant the ledger reaches from it.
-/// A child whose own parent edge is missing from the ledger stays out (the
-/// same reachability TS has — the ledger is the only topology store).
 fn session_tree(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -97,15 +87,6 @@ fn session_tree(
   members
 }
 
-/// Cancel the stopped session tree's scheduled jobs (TS
-/// `cancelScheduledJobsForSessionTree`): every member whose artifact
-/// partition still holds a `scheduled-jobs.json` registers on a fresh
-/// session-artifacts store and cancels by session file. A live worker
-/// covering any tree member owns its stores again — the stale stop must
-/// not kill new schedules — so the whole walk aborts on a coverage hit
-/// (`live_files` holds the canonical paths of every resident worker's
-/// session file, collected before the synchronous walk). Returns how
-/// many jobs the store cancelled, or the store's lock/write failure.
 pub(crate) fn cancel_scheduled_jobs_for_tree(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -113,7 +94,6 @@ pub(crate) fn cancel_scheduled_jobs_for_tree(
   live_files: &HashSet<String>,
 ) -> Result<usize> {
   let members = session_tree(agent_dir, sessions_dir, root_session_file);
-  // A worker covering any tree member owns its stores again.
   if members.iter().any(|member| {
     live_files.contains(
       &canonical_session_path(&member.session_file)
@@ -158,14 +138,6 @@ pub(crate) fn cancel_scheduled_jobs_for_tree(
   Ok(cancelled)
 }
 
-/// The killed session's `archived` state belt (TS `finalizeArchivedWorkerStop`
-/// -> `catalog.archive`): the worker's own close records the state; when it
-/// died before its close wrote it, the supervisor records it here so the
-/// wake scans and saved-catalog folds treat the session as archived. The
-/// marker lands in the durable storage's `eukhe.daemon.session` document
-/// under the session lease; a legacy file not imported yet is imported
-/// first (under the same lease), and is never written. A session already
-/// archived (or unreadable) is a no-op.
 pub(crate) fn ensure_archived_state(agent_dir: &Path, root_session_file: &Path) -> Result<()> {
   let path = canonical_session_path(root_session_file);
   let location = SessionLocation::from_path(path);
@@ -195,8 +167,6 @@ pub(crate) fn ensure_archived_state(agent_dir: &Path, root_session_file: &Path) 
   }
   let _lease = crate::lease::acquire_runtime_session_lease(&dir, agent_dir)?;
   block_on_storage(async {
-    // Re-checked under the lease: another owner may have imported the
-    // file since the read above.
     if let Some(legacy) = legacy.filter(|_| !is_durable_storage(&dir)) {
       import_legacy_session(legacy, &dir, &BACKGROUND_CONTEXT).await?;
     }
@@ -204,10 +174,6 @@ pub(crate) fn ensure_archived_state(agent_dir: &Path, root_session_file: &Path) 
   })?
 }
 
-/// The finalize of a root-kill stop (TS `finalizeArchivedWorkerStop`): the
-/// tree's scheduled jobs cancel durably and the root file carries the
-/// `archived` state. `live_files` is the registry's live coverage set,
-/// collected after the stopped worker left it.
 pub(crate) fn finalize_archived_stop(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -234,23 +200,10 @@ pub(crate) fn finalize_archived_stop(
   (cancelled, cancel_error.or(archive_error))
 }
 
-/// The kill route's deleted-child finalize (the `rlmLedgerDelete` marker):
-/// the `rlmChildId` whose ledger tombstone was persisted before the kill.
-/// The usage capture is keyed by the child's session path - the tombstoned
-/// edges there carry the delete reason - and the child id narrows a raced
-/// path to the exact edge the tombstone recorded.
 pub(crate) struct DeletedChild {
   pub child_id: String,
 }
 
-/// The capture core: every tombstoned edge at the child's session path
-/// (all of them, or only the delete marker's `rlmChildId`) receives the
-/// amendment delete record carrying the transcript's own-usage snapshot.
-/// The transcript is read post-settlement (the kill reply is the flush
-/// barrier) and the sweep never runs before this returns, so the frozen
-/// file is the source. Returns the amended edge count; `None` when the
-/// path is not a deleted child (a live child, a plain kill, an unnamed
-/// raced path) - the caller keeps the transcript and the retryability.
 pub(crate) fn append_deleted_child_usage_amendments(
   ledger: &RlmSpawnLedger,
   session_file: &str,
@@ -268,7 +221,6 @@ pub(crate) fn append_deleted_child_usage_amendments(
     }
   }
   if tombstoned.is_empty() {
-    // Not a deleted child: nothing to capture, no sweep to arm.
     return None;
   }
   let summary = crate::session_usage::read_session_usage(&path)
@@ -279,8 +231,6 @@ pub(crate) fn append_deleted_child_usage_amendments(
       continue;
     };
     let Some(summary) = &summary else {
-      // No billable work: a zero snapshot adds nothing - skip the
-      // amendment (the bucket reads zero either way).
       continue;
     };
     if ledger
@@ -295,16 +245,11 @@ pub(crate) fn append_deleted_child_usage_amendments(
 }
 
 pub(crate) enum StopIntent {
-  /// A kill must record the archive before forwarding the request.
   Archive,
-  /// A routine stop stays resumable unless an earlier kill requested archival.
   PreserveArchive,
 }
 
 impl Supervisor {
-  /// The registry's live coverage set (TS `findWorkerBySessionFile`'s
-  /// scan equivalent): every resident worker's session file,
-  /// canonical, collected after the stopped worker left the registry.
   pub(crate) async fn live_session_files(self: &Arc<Self>) -> HashSet<String> {
     let mut live: HashSet<String> = HashSet::new();
     for resident in self.registry.list().await {
@@ -327,8 +272,6 @@ impl Supervisor {
     live
   }
 
-  /// A supervisor restart must finish an accepted stop instead of relaunching
-  /// the worker. A rejected write leaves the descriptor and recovery flag intact.
   pub(crate) async fn persist_stop_tombstone(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -340,8 +283,6 @@ impl Supervisor {
     if !had_durable_timestamp {
       descriptor.stop_requested_at = Some(crate::util::now_iso());
     }
-    // A routine stop can rely on an earlier durable kill. An explicit
-    // archive must persist its intent even when a timestamp exists.
     let (archive, require_write) = match intent {
       StopIntent::Archive => (true, true),
       StopIntent::PreserveArchive => (old_archive_on_stop.unwrap_or(false), !had_durable_timestamp),
@@ -363,19 +304,6 @@ impl Supervisor {
     Ok(())
   }
 
-  /// The durable half of a kill stop (TS `finalizeArchivedWorkerStop` +
-  /// `deleteRlmSubagentArtifacts`), run after the stopped worker left
-  /// the registry: the session tree's scheduled jobs cancel (the belt
-  /// behind the worker's own close-time cancel) and the root file
-  /// carries the `archived` state. `deleted_child` carries the
-  /// `rlmChildId` of a ledger-tombstoned delete, whose artifact
-  /// partition goes with the tombstone (best-effort, never fails the
-  /// deletion).
-  /// Returns whether the archived-state belt settled (`true` when the
-  /// root file already carries or now carries the `archived` state; the
-  /// belt is a no-op for a live-covered tree, which counts as settled).
-  /// The adoption scan keeps the stop tombstone when it did not, so a
-  /// later boot retries the belt.
   pub(crate) async fn finalize_worker_stop(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -441,9 +369,6 @@ impl Supervisor {
     settled
   }
 
-  /// The tombstoned edges' child id at one session path (the adoption
-  /// finalize's ledger consult): `None` when nothing is tombstoned
-  /// there - a plain kill, an untouched subagent, a top-level session.
   async fn tombstoned_child_at(self: &Arc<Self>, session_file: &str) -> Option<String> {
     let ledger = self.rlm_spawn_ledger_for(None).await.ok()?;
     let path = crate::lease::canonical_session_path(Path::new(session_file));
@@ -457,12 +382,6 @@ impl Supervisor {
       .map(|edge| edge.child_id.clone())
   }
 
-  /// The deleted child's durable usage capture: read the frozen
-  /// transcript's own usage and append the amendment delete record
-  /// carrying the snapshot (the spend survives the transcript's later
-  /// removal, a saved-session delete, and daemon restarts). Best effort
-  /// by contract - a capture failure logs and leaves the lazy file
-  /// fallback in force.
   pub(crate) async fn capture_deleted_child_usage(
     self: &Arc<Self>,
     session_file: &str,
@@ -485,14 +404,6 @@ impl Supervisor {
     }
   }
 
-  /// The ephemeral stop's schedule cancel (TS
-  /// `cancelEphemeralWorkerScheduledJobs`): a client-owned worker's
-  /// schedules die with the registration (the owned tree cancels, no
-  /// archived-state belt — the owned stop is not a kill). The stopping
-  /// worker's own file is excluded from the live coverage set (TS's
-  /// `exclude` argument to `cancelScheduledJobsForSessionTree`): the
-  /// worker is still in the registry at this point of the stop, and its
-  /// own file must not cover the tree the stop is cancelling.
   pub(crate) async fn finalize_owned_stop(self: &Arc<Self>, resident: &Arc<ResidentWorker>) {
     let root_session_file = resident
       .descriptor

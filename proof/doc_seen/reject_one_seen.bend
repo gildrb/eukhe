@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW reject_one_seen
-#
-# PROOF: the anchor's line is seen (the guard's membership is the spec's),
-# so no anchor is unseen and the verdict on no anchor computes.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

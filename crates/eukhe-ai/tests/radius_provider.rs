@@ -53,7 +53,6 @@ fn radius_config() -> RadiusGatewayConfig {
   }
 }
 
-/// Serves `body` as JSON for every request.
 async fn serve_json(body: JsonValue) -> String {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let address = listener.local_addr().expect("address");
@@ -105,10 +104,6 @@ fn does_not_apply_the_public_radius_catalog_to_custom_gateways() {
   assert!((provider.get_models)().expect("models").is_empty());
 }
 
-/// TS mocks `globalThis.fetch` for the default gateway; the Rust config
-/// loader has no injectable fetch, so the refreshed catalog is served by a
-/// local gateway instead. A custom gateway has no static baseline, so the
-/// replacement check is that the refreshed models are exactly the config's.
 #[tokio::test]
 async fn replaces_the_static_public_catalog_with_refreshed_models() {
   let gateway = serve_json(radius_config_json("https://radius.example/v1")).await;
@@ -141,7 +136,6 @@ async fn replaces_the_static_public_catalog_with_refreshed_models() {
   assert_eq!(balanced.base_url, "https://radius.example/v1");
   assert_eq!(balanced.context_window, 424_242);
   assert!(models.get_model("radius", "organization-only").is_some());
-  // Models disabled by the organization must not reappear from the shipped catalog.
   assert_eq!(
     models
       .get_models(Some("radius"))

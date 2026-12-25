@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_enter_on_row
-#
-# PROOF of LAW command_enter_on_row: the line q p answers through the
-# row of the selection at q (KR.kr_key); the place i holds e, a child of
-# q, so the row is e and Enter picks it (KR.kr_hit). key.row_enter on e
-# and cmd_enter agree: the typed word names e (names of lows) is
-# cmd_eq/cmd_in of cmd_lower against cmd_last and the aliases, done is
-# a default or no child (kids.any is cmd_has_kid), join is cmd_render;
-# the typed and fresh answers then agree case by case.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -39,7 +29,6 @@ def eor_at(full: Bool, +k: Bool, r: Bool, g: Bool, l: List<&2, Nat>, line: List<
     case False{}:
       eor_fresh(k, g, l)
 
-# Enter on the row e is cmd_enter
 def eor_pick(e: Cmd.Ent, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, +p: List<&2, Nat>) -> {Cmd.key.pick(Cmd.Enter{}, e, t, line, p) == Command.cmd_enter(t, e, p, line) : Cmd.Out}:
   match e:
     case Cmd.Ent{+pp, +a, +r, f, +g}:

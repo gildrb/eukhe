@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area wire share
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../base/logic/bool.bend as LLogicBool
@@ -9,8 +7,6 @@ import ../base/logic/nat.bend as LLogicNat
 import ../base/nat.bend as LNat
 import ../base/pair.bend as LPair
 
-# ---- Nat: zero, mul, order ----
-
 def wn_isz(n: Nat) -> Bool:
   match n:
     case 0n:
@@ -18,7 +14,6 @@ def wn_isz(n: Nat) -> Bool:
     case 1n+p:
       False{}
 
-# 1 + n is not 0
 def wn_succ_nz(-G: Type, -n: Nat, e: {1n+n == 0n : Nat}) -> G:
   LLogicLogic.absurd(G, Equal.cong(Nat, Bool, wn_isz, 1n+n, 0n, e))
 
@@ -86,7 +81,6 @@ def wn_um0(+d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.mod(Nat
     case 10n+p:
       LLogicLogic.absurd({Nat.mod(Nat.add(10n+p, Nat.mul(10n, 0n)), 10n) == 10n+p : Nat}, h)
 
-# a digit d below 10 then v: (d + 10 * v) / 10 == v
 def wn_ud(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.div(Nat.add(d, Nat.mul(10n, v)), 10n) == v : Nat}:
   match v:
     case 0n:
@@ -97,7 +91,6 @@ def wn_ud(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat
       %Equal.sym(Nat, Nat.div(10n+Nat.add(d, Nat.mul(10n, w)), 10n), 1n+Nat.div(Nat.add(d, Nat.mul(10n, w)), 10n), LPair.wn_div_step(Nat.add(d, Nat.mul(10n, w)))) : {_ == 1n+w : Nat}
       Equal.cong(Nat, Nat, k => 1n+k, Nat.div(Nat.add(d, Nat.mul(10n, w)), 10n), w, wn_ud(w, d, h))
 
-# a digit d below 10 then v: (d + 10 * v) % 10 == d
 def wn_um(+v: Nat, +d: Nat, h: {LLogicBool.wn_lt10(d) == True{} : Bool}) -> {Nat.mod(Nat.add(d, Nat.mul(10n, v)), 10n) == d : Nat}:
   match v:
     case 0n:
@@ -122,7 +115,6 @@ def wn_okc_lt(t: List<&2, Nat>, +d: Nat, c: {LLogicBool.wn_okc(t, d) == True{} :
     case Con{e, u}:
       LLogicBool.and_l(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c)
 
-# a canonical list is not worth 0
 def wn_vp(u: List<&2, Nat>, +e: Nat, -G: Type, cu: {LLogicBool.wn_okc(u, e) == True{} : Bool}, eq: {LLogicNat.wo_value(e <> u) == 0n : Nat}) -> G:
   match u:
     case Nil{}:
@@ -170,7 +162,6 @@ def wn_lt(t: List<&2, Nat>) -> @d: Nat -> @g: Nat -> {LLogicBool.wn_okc(t, d) ==
       d => g => c => h =>
         wn_lth(LLogicNat.wo_value(e <> u), g, e, u, {==}, LLogicBool.and_r(LLogicBool.wn_lt10(d), LLogicBool.wn_okc(u, e), c), h, wn_lt(u))
 
-# the digits of the value of a canonical list are that list
 def wn_lv(+t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} : Bool}) -> {LLogicList.wn_full(LLogicNat.wo_value(d <> t)) == d <> t : List<&2, Nat>}:
   +he = wn_okc_lt(t, d, c)
   +ed = wn_ud(LLogicNat.wo_value(t), d, he)
@@ -183,8 +174,6 @@ def wn_lv(+t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} : B
   %Equal.sym(List<&2, Nat>, LLogicList.wn_L(LLogicNat.wo_value(d <> t), LLogicNat.wo_value(t)), t, wn_lt(t)(d, LLogicNat.wo_value(d <> t), c, fuel)) : {d <> _ == d <> t : List<&2, Nat>}
   {==}
 
-# ---- the decoder ----
-
 def wn_isgot(r: Wr.Dec<Nat>) -> Bool:
   match r:
     case Wr.Got{v, s}:
@@ -195,13 +184,6 @@ def wn_isgot(r: Wr.Dec<Nat>) -> Bool:
 def wn_bad_got(-G: Type, -n: Nat, -s: String, e: {Wr.Bad{} == Wr.Got{n, s} : Wr.Dec<Nat>}) -> G:
   LLogicLogic.absurd(G, Equal.cong(Wr.Dec<Nat>, Bool, wn_isgot, Wr.Bad{}, Wr.Got{n, s}, e))
 
-# ---- wire: u32 ----
-
-# ---- wire: U32 (prefix wu_) ----
-
-# Bool / Nat kit (copied from the bend skill, examples/sort/proof/kit.bend)
-
-# a motive that is the goal G at True and trivial at False
 def wu_Clash(b: Bool, G: Type) -> Type:
   match b:
     case False{}:
@@ -209,7 +191,6 @@ def wu_Clash(b: Bool, G: Type) -> Type:
     case True{}:
       G
 
-# False == True proves anything
 def wu_absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
   %e : wu_Clash(_, G)
   Unit{}

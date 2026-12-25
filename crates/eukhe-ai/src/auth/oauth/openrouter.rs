@@ -21,7 +21,6 @@ const AUTHORIZE_URL: &str = "https://openrouter.ai/auth";
 const TOKEN_URL: &str = "https://openrouter.ai/api/v1/auth/keys";
 const LOGIN_TIMEOUT_MS: u64 = 5 * 60 * 1000;
 const TOKEN_EXCHANGE_TIMEOUT_MS: u64 = 30_000;
-/// `Number.MAX_SAFE_INTEGER`: the key never expires.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 fn parse_authorization_input(input: &str) -> Option<String> {
@@ -122,7 +121,6 @@ async fn login_open_router(
   let pkce = generate_pkce()?;
   let verifier = pkce.verifier.clone();
   let complete_signal = interaction.signal.clone();
-  // OpenRouter sends no `state`; the random path keeps stray requests from completing the sign-in.
   let callback = start_oauth_callback_server(OAuthCallbackServerOptions {
     provider_name: "OpenRouter".to_owned(),
     host: callback_host(),
@@ -210,7 +208,6 @@ impl OAuthAuth for OpenRouterOAuth {
   }
 }
 
-/// The `OpenRouter` OAuth flow (`openRouterOAuth`).
 #[must_use]
 pub fn open_router_oauth() -> Arc<dyn OAuthAuth> {
   shared(OpenRouterOAuth)

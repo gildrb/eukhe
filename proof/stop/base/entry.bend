@@ -1,8 +1,3 @@
-# eukhe: lemmas of LAW stop_entry_reads_only_spelled: a predicate per
-# answer of the entry's reader (sre.Q: what it read is the input), carried
-# field by field with the wire's exactness laws (wire_nat_exact,
-# wire_bool_exact: a decoded value is exactly its spelling, then the rest)
-
 import Base
 import ../../../bend/ffi_stop.bend as FS
 import ../../../bend/wire.bend as Wr
@@ -11,7 +6,6 @@ import ../../../laws/wire.bend as Wire
 import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 
-# the reader's answer d to the input s: a request read is s spelled
 def sre.Q(d: Wr.Dec<FS.Ask>, s: String) -> Type:
   match d:
     case Wr.Got{a, rest}:
@@ -19,13 +13,8 @@ def sre.Q(d: Wr.Dec<FS.Ask>, s: String) -> Type:
     case Wr.Bad{}:
       Unit
 
-# s spelled up to a field a is s spelled up to its spelling b
 def sre.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# The walk: cut, text, broken, pending, then the window's facts: window,
-# catalog, prompt, out, cuttable
-# ----------------------------------------------------------------------
 
 def sre.walk9(+s: String, +c: Bool, +t: Bool, +b: Bool, +p: Bool, +w: Nat, +ca: Nat, +pr: Nat, +o: Nat, +r: String, +pre: {s == Wr.put_nat(0n, Wr.put_bool(c, Wr.put_bool(t, Wr.put_bool(b, Wr.put_bool(p, Wr.put_nat(w, Wr.put_nat(ca, Wr.put_nat(pr, Wr.put_nat(o, r))))))))) : String}, d: Wr.Dec<Bool>, +ed: {Wr.get_bool(r) == d : Wr.Dec<Bool>}) -> sre.Q(FS.get_walk.cuttable(c, t, b, p, w, ca, pr, o, d), s):
   match d:
@@ -90,9 +79,6 @@ def sre.walk1(+s: String, +r: String, +pre: {s == Wr.put_nat(0n, r) : String}, d
     case Wr.Bad{}:
       Unit{}
 
-# The round note: max, done
-# -------------------------
-
 def sre.rounds2(+s: String, +m: Nat, +r: String, +pre: {s == Wr.put_nat(1n, Wr.put_nat(m, r)) : String}, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(r) == d : Wr.Dec<Nat>}) -> sre.Q(FS.get_rounds.done(m, d), s):
   match d:
     case Wr.Got{+n, +r2}:
@@ -106,9 +92,6 @@ def sre.rounds1(+s: String, +r: String, +pre: {s == Wr.put_nat(1n, r) : String},
       sre.rounds2(s, m, r1, sre.step(z => Wr.put_nat(1n, z), s, r, Wr.put_nat(m, r1), pre, Wire.wire_nat_exact(r, m, r1, ed)), Wr.get_nat(r1), {==})
     case Wr.Bad{}:
       Unit{}
-
-# The tag
-# -------
 
 def sre.tag(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> sre.Q(FS.get_ask.tag(d), s):
   match d:

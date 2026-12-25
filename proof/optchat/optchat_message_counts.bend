@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_message_counts
-# Both arms of a message (a batch or none) keep the T they are given, the
-# sizes, the ready merges and the busy calls (mc.go); the message gives
-# them T + 1 (LAS.cover.val_inc).
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode

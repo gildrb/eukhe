@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW arg_repair_repairs
-#
-# PROOF: admitted arguments each repair taking their seen, no earlier one
-# holding their name (AW.aw.build), so the walk over them repairs
-# (AW.aw.rep); the code's sent keys are the spec's (rs.keys).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec

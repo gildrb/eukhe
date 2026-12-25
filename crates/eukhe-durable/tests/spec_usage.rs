@@ -30,16 +30,11 @@ use eukhe_types::pi_ai::{AssistantMessage, TextContent, ToolCall, UserContentBlo
 use futures::future::{BoxFuture, FutureExt};
 use serde::{Deserialize, Serialize};
 
-// ─── Names the spec leaves to the application ────────────────────────────────
-
-/// A payment receipt (`payments.charge()` result).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 struct Receipt {
   id: String,
 }
 
-/// The user's settings store (TS `SettingsManager`; its overloaded `get` by
-/// key is one method per key). Implementations read and write live values.
 trait SettingsManager: Send + Sync {
   fn get_timeout_ms(&self) -> f64;
   fn get_auto_compact(&self) -> bool;
@@ -60,9 +55,6 @@ enum Report {
   Report,
 }
 
-/// The values and functions the spec declares but never defines (TS
-/// `declare const` / `declare function`). Implementations are the host
-/// application's.
 trait App: Send + Sync + 'static {
   fn context(&self) -> Context;
   fn storage(&self) -> Arc<dyn Storage>;
@@ -106,14 +98,12 @@ trait App: Send + Sync + 'static {
   fn anchor(&self) -> Task<(), Hold, (), ()>;
   fn reporter(&self) -> Task<(), Report, (), ()>;
   fn subagent_tool(&self) -> Arc<ToolRegistration>;
-  /// The coding tools (`read`, `edit`, `bash`), and the extension holding them.
   fn read_tool(&self) -> Arc<ToolRegistration>;
   fn edit_tool(&self) -> Arc<ToolRegistration>;
   fn bash_tool(&self, command_prefix: Option<&str>) -> Arc<ToolRegistration>;
   fn coding_tools(&self) -> Arc<Extension>;
 }
 
-/// TS `section(key, () => text)`.
 fn text_section(
   key: &str,
   render: impl Fn() -> Option<String> + Send + Sync + 'static,
@@ -138,8 +128,6 @@ fn current_dir() -> SessionResult<String> {
   )
 }
 
-// ─── Section 5.1 types ───────────────────────────────────────────────────────
-
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 enum Charge {
@@ -160,7 +148,6 @@ enum Follow {
   Follow,
 }
 
-/// TS `object` input `{}`.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct EmptyObject {}
 
@@ -188,25 +175,15 @@ static PLAN_MODE_DOC: LazyLock<ConversationDoc<PlanModeState>> = LazyLock::new(|
   .expect("a valid definition")
 });
 
-// ─── Sequences ───────────────────────────────────────────────────────────────
-
-/// One sequence of the spec: an async block over its arguments.
 type Sequence<A, T> = Box<dyn Fn(A) -> BoxFuture<'static, SessionResult<T>> + Send + Sync>;
 
 struct Sequences {
-  /// Section 2.2: a tool's commit creates a configured child.
   child_in_tool_commit: Sequence<(Tx, TaskId), ()>,
-  /// Section 2.2: settings read live through getters.
   live_settings: Box<dyn Fn() -> Arc<dyn HarnessSettingsSource> + Send + Sync>,
-  /// Section 2.2: an environment per conversation.
   container_env: Sequence<(), Harness>,
-  /// Sections 2.2 and 7.1: host setup, tool filters, extension selection, plan mode, and reload.
   host: Sequence<(), Harness>,
-  /// Section 7.3: a named subagent's spawn commit.
   spawn: Sequence<Tx, ()>,
-  /// Section 4: table reads before the first table write; documents stay usable.
   table_rules: Sequence<(), ()>,
-  /// Section 3.4: drafts are revoked after their commit.
   revoked_draft: Sequence<(), ()>,
 }
 
@@ -215,7 +192,6 @@ struct Examples {
   payment: Task<(), Charge, PaymentResult, ()>,
 }
 
-/// The user's settings, read live through getters.
 struct UserSettings {
   manager: Arc<dyn SettingsManager>,
 }
@@ -236,15 +212,12 @@ impl HarnessSettingsSource for UserSettings {
   }
 }
 
-/// Never called: the declared names have no values.
 #[expect(clippy::too_many_lines, reason = "one TS function, ported whole")]
 fn examples(app: &Arc<dyn App>) -> Examples {
   let app = Arc::clone(app);
   let read_tool = app.read_tool();
   let edit_tool = app.edit_tool();
   let bash_tool = app.bash_tool(None);
-
-  // ─── Section 7.1: extensions and host setup ──────────────────────────────────
 
   let context_files = {
     let app = Arc::clone(&app);
@@ -282,7 +255,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
         || Some("You are an expert coding assistant.".to_owned()),
         Some(false),
       ),
-      // The environment the host built for this conversation, in the conversation's directory.
       section(
         "cwd",
         |input, _context| {
@@ -317,7 +289,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       ..Extension::default()
     })
   };
-  // A role and a review loop, for conversations that select it.
   let reviewer = {
     let app = Arc::clone(&app);
     define_extension(Extension {
@@ -363,15 +334,11 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       ..Extension::default()
     })
   };
-  // A bash inside a Python virtualenv for one conversation: it replaces CodingTools' bash in place,
-  // and Timing, if selected, wraps it.
   let venv = define_extension(Extension {
     name: "venv".to_owned(),
     tools: vec![app.bash_tool(Some("source .venv/bin/activate"))],
     ..Extension::default()
   });
-
-  // ─── Section 7.2: hooks reading extension state ──────────────────────────────
 
   let plan_mode = {
     let app = Arc::clone(&app);
@@ -380,7 +347,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       hooks: vec![hook(
         &TOOL_TASK,
         ToolHooks {
-          // An absent document means plan mode is off.
           before_tool: Some(Arc::new(move |call, api, context| {
             let snapshot = api.snapshot(&*PLAN_MODE_DOC, api.conversation_id(), context);
             let writes = app.writes(call);
@@ -402,9 +368,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
     })
   };
 
-  // ─── Section 7.3: subagents ──────────────────────────────────────────────────
-
-  // The tool removes its own extension from the child: the extension is set once defined.
   let subagent_extension: Arc<OnceLock<Arc<Extension>>> = Arc::default();
   let subagent = {
     let (app, itself) = (Arc::clone(&app), Arc::clone(&subagent_extension));
@@ -437,11 +400,9 @@ fn examples(app: &Arc<dyn App>) -> Examples {
                     if let Some(existing) = existing.items.first() {
                       return Ok(existing.id);
                     }
-                    // Starts as a copy of this conversation's agent: model, thinking level, cwd, extensions, tools.
                     let created = tx
                       .create_conversation(ConversationOwnership::Task { task_id })
                       .await?;
-                    // Without this extension, the child is not offered this tool.
                     configure(
                       &tx,
                       created.id,
@@ -510,8 +471,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
     ..Extension::default()
   });
 
-  // ─── Section 7.4 ─────────────────────────────────────────────────────────────
-
   let chat = define_extension(Extension {
     name: "chat".to_owned(),
     sections: vec![text_section(
@@ -522,8 +481,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
     ..Extension::default()
   });
 
-  // ─── Section 5.1: a task with intent, effect, outcome ────────────────────────
-
   let payment = {
     let (prepare_app, charge_app, abort_app) =
       (Arc::clone(&app), Arc::clone(&app), Arc::clone(&app));
@@ -532,7 +489,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
         "app.payment",
         1,
         |(): &()| Ok(Charge::Prepare),
-        // The abort handler decides the outcome; returning without one faults the task.
         move |task, runtime, context: Context| {
           let cancelled = abort_app.cancel(&task.checkpoint);
           async move {
@@ -553,7 +509,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
           }
         },
       )
-      // Intent, effect, outcome.
       .phase("prepare", move |_task, runtime, context: Context| {
         let key = prepare_app.new_key();
         async move {
@@ -572,11 +527,10 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       .phase("charge", move |task, runtime, context: Context| {
         let app = Arc::clone(&charge_app);
         async move {
-          // Rust has no per-phase narrowing: the handler checks its checkpoint.
           let Charge::Charge { key } = &task.checkpoint else {
             return Err(SessionError::error("charge runs the charge checkpoint"));
           };
-          let receipt = app.charge(key).await?; // idempotent by key
+          let receipt = app.charge(key).await?;
           runtime
             .commit(
               move |tx, current| async move {
@@ -607,19 +561,15 @@ fn examples(app: &Arc<dyn App>) -> Examples {
     .phase("follow", |_task, _runtime, _context| async { Ok(()) }),
   );
 
-  // ─── Sequences ───────────────────────────────────────────────────────────────
-
   let sequences = Sequences {
     child_in_tool_commit: {
       let (app, read_tool) = (Arc::clone(&app), Arc::clone(&read_tool));
       Box::new(move |(tx, task_id): (Tx, TaskId)| {
         let (app, read_tool) = (Arc::clone(&app), Arc::clone(&read_tool));
         async move {
-          // In a tool's commit. The child starts as a copy of this conversation's agent: model, extensions, tools, cwd.
           let child = tx
             .create_conversation(ConversationOwnership::Task { task_id })
             .await?;
-          // A cheaper model, only the read tool, and its own worktree; everything else stays as copied.
           configure(
             &tx,
             child.id,
@@ -640,7 +590,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       let app = Arc::clone(&app);
       Box::new(move || {
         let manager = app.manager();
-        // No Session write; every conversation follows at its next threshold check.
         manager.set_auto_compact(false);
         Arc::new(UserSettings { manager })
       })
@@ -651,8 +600,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       Box::new(move |()| {
         let app = Arc::clone(&app);
         async move {
-          // Absent: the conversation runs locally. Only conversations with this document run in a container.
-          // Subagents do not copy it: their creator writes it too when they should run in the container.
           static CONTAINER_DOC: LazyLock<ConversationDoc<ContainerState>> = LazyLock::new(|| {
             ConversationDoc::define(
               DocDefinition {
@@ -687,7 +634,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
                   let cwd = target.cwd.unwrap_or_else(|| "/work".to_owned());
                   app.container_env(&image, &cwd, &context).await?
                 }
-                // Cached NodeExecutionEnv per directory.
                 None => app.local_env(&match target.cwd {
                   Some(cwd) => cwd,
                   None => current_dir()?,
@@ -741,7 +687,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
           }
           let local_app = Arc::clone(&app);
           let env: EnvFactory = Arc::new(move |target: EnvTarget, _context: &Context| {
-            // Cached NodeExecutionEnv per directory.
             let env = match target.cwd {
               Some(cwd) => Ok(local_app.local_env(&cwd)),
               None => current_dir().map(|cwd| local_app.local_env(&cwd)),
@@ -749,7 +694,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
             async move { env.map(Some) }.boxed()
           });
           let options = HarnessOptions {
-            // Reviewer is installed but not selected by default: only conversations that select it get its role and hooks.
             settings: Some(Arc::new(LiveSettings::new(HarnessSettings {
               extensions: Some(vec![
                 app.coding_tools(),
@@ -764,7 +708,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
             ..HarnessOptions::new(app.models(), Arc::new(registry.clone()))
           };
           let harness = Harness::open(app.storage(), options, &context).await?;
-          // The conversation remembers its model and directory; a restart elsewhere keeps both.
           let root = harness
             .root(
               RootOptions {
@@ -788,7 +731,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
               &context,
             )
             .await?;
-          // edit is offered again
           root
             .configure(
               AgentChange {
@@ -798,7 +740,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
               &context,
             )
             .await?;
-          // every tool of the selected extensions again
           root
             .configure(
               AgentChange {
@@ -810,7 +751,7 @@ fn examples(app: &Arc<dyn App>) -> Examples {
             .await?;
 
           registry.install(timing)?;
-          registry.install(Arc::clone(&venv))?; // installed, but not in the default selection
+          registry.install(Arc::clone(&venv))?;
           let conversation = &root;
           conversation
             .configure(
@@ -826,7 +767,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
             .await?;
 
           registry.install(plan_mode)?;
-          // PlanMode is in the default selection; /plan toggles this conversation's state.
           let root_id = root.id();
           root
             .commit(
@@ -842,9 +782,8 @@ fn examples(app: &Arc<dyn App>) -> Examples {
 
           registry.install(subagent)?;
           registry.install(chat)?;
-          registry.install(skills_v2)?; // same name: conversations selecting skills render v2 at their next request
-          registry.uninstall(&skills)?; // selecting conversations get a system delta removing its section; nothing is rewritten
-                                        // Restart: the host installs its extensions again; stored names resolve against them.
+          registry.install(skills_v2)?;
+          registry.uninstall(&skills)?;
           Ok(harness)
         }
         .boxed()
@@ -856,7 +795,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
       Box::new(move |tx: Tx| {
         let (app, subagent_tools) = (Arc::clone(&app), Arc::clone(&subagent_tools));
         async move {
-          // In subagentTool's spawn commit, after the name checks:
           let anchor = tx
             .create_task(
               app.anchor().as_definition_ref(),
@@ -869,7 +807,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
               },
             )
             .await?;
-          // Owned by a task of the parent: starts as a copy of the parent's agent.
           let child = tx
             .create_conversation(ConversationOwnership::Task { task_id: anchor })
             .await?;
@@ -905,11 +842,11 @@ fn examples(app: &Arc<dyn App>) -> Examples {
             .session()
             .commit(
               move |tx| async move {
-                let conversation = tx.conversation(conversation_id).await?; // table read
+                let conversation = tx.conversation(conversation_id).await?;
                 let live = tx.doc(&LIVE_DOC, conversation_id).await?;
 
-                tx.append_entry(conversation_id, message).await?; // first table write
-                live.delete("generation")?; // document mutation remains valid
+                tx.append_entry(conversation_id, message).await?;
+                live.delete("generation")?;
                 tx.create_task(
                   follow.as_definition_ref(),
                   JsonValue::from(serde_json::json!({})),
@@ -920,7 +857,7 @@ fn examples(app: &Arc<dyn App>) -> Examples {
                     abandon_on_restart: None,
                   },
                 )
-                .await?; // further table writes are fine
+                .await?;
                 let _ = conversation;
                 Ok(())
               },
@@ -945,7 +882,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
               &app.context(),
             )
             .await?;
-          // TS `escaped.generation = undefined`; fails: the draft was revoked.
           escaped.delete("generation")?;
           Ok(())
         }
@@ -959,8 +895,6 @@ fn examples(app: &Arc<dyn App>) -> Examples {
 #[test]
 fn compiles_the_specs_usage_examples() {
   let compiled: fn(&Arc<dyn App>) -> Examples = examples;
-  // TS `expectTypeOf(examples).returns.toHaveProperty("sequences")`: the
-  // returned value carries the sequences (and `Payment`).
   let parts: fn(Examples) -> _ = |examples| {
     let Examples {
       sequences:
@@ -981,6 +915,5 @@ fn compiles_the_specs_usage_examples() {
       payment,
     )
   };
-  // TS `expect(examples).toBeTypeOf("function")`.
   let _ = (compiled, parts);
 }

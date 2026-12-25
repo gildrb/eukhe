@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW launcher_commit_stops_closed
-#
-# Every gate of `la_closed` is closed (induction), so the commit stops;
-# the runs it counts (`busy_count`) are the runs of bs that the filter
-# keeps (induction on bs).
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

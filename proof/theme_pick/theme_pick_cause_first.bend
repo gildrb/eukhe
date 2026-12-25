@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_pick_cause_first: a pick that warns takes
-# its cause from the search for the first file that blames the name
-# (LA.pk.blame_first), one that does not has none
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

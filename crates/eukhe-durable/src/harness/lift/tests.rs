@@ -14,7 +14,6 @@ use super::{place, PlaceError};
 use crate::harness::context::{derive_view, order_tool_results};
 use crate::types::{ConversationId, EntryId, EntryRecord};
 
-/// The shared messages of a view as plain ones.
 fn plain(messages: &[Arc<Message>]) -> Vec<Message> {
   messages
     .iter()
@@ -49,7 +48,6 @@ fn user(text: &str) -> Message {
   })
 }
 
-/// One assistant answer calling `(name, id, arguments)` in order.
 fn calling(calls: &[(&str, &str, &JsonValue)]) -> Message {
   let blocks: Vec<_> = calls
     .iter()
@@ -78,9 +76,6 @@ fn result(id: &str, name: &str, details: &JsonValue) -> Message {
   })
 }
 
-/// A transcript stored before 9695afec6 (zoom@1), with a current edit
-/// call, an MCP call (a family the table lacks), and a zoom rev that never
-/// existed.
 fn old_transcript() -> (
   Vec<EntryRecord>,
   Vec<(&'static str, &'static str, JsonValue)>,
@@ -110,10 +105,6 @@ fn old_transcript() -> (
   (entries, calls)
 }
 
-/// The zoom@1 call replays as a zoom@2 call (its arguments are a zoom@2
-/// call's as stored) with its receipt; the current call and the foreign
-/// one are untouched; the stranded one replays as stored, with its
-/// receipt.
 #[test]
 fn an_old_transcript_replays_in_the_current_dialect() {
   let (entries, calls) = old_transcript();
@@ -145,8 +136,6 @@ fn an_old_transcript_replays_in_the_current_dialect() {
   );
 }
 
-/// The same transcript renders the same bytes twice; the lifted view
-/// replays as itself; a turn added after it leaves its bytes.
 #[test]
 fn a_replay_renders_the_same_bytes() {
   let (mut entries, _) = old_transcript();
@@ -165,8 +154,6 @@ fn a_replay_renders_the_same_bytes() {
   );
 }
 
-/// Each kept argument takes its stored value under its new name, in the
-/// lift's order; an added one takes its parsed value.
 #[test]
 fn a_lift_places_stored_and_added_arguments() {
   let stored = object(json!({ "a": 1, "file": "x.rs", "x": [2] }));
@@ -193,8 +180,6 @@ fn a_lift_places_stored_and_added_arguments() {
   );
 }
 
-/// A placement that would drop, repeat or invent an argument, or add one
-/// that is not JSON, is refused.
 #[test]
 fn a_placement_that_loses_an_argument_is_refused() {
   let stored = object(json!({ "a": 1, "b": 2 }));

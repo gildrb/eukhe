@@ -2,7 +2,6 @@ use std::io::Read;
 use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
-/// Poll interval for the capture timeout loop.
 const POLL_INTERVAL: Duration = Duration::from_millis(50);
 
 fn command(program: &str, args: &[&str], cwd: Option<&std::path::Path>) -> Command {
@@ -14,7 +13,6 @@ fn command(program: &str, args: &[&str], cwd: Option<&std::path::Path>) -> Comma
   command
 }
 
-/// Run a command with inherited stdio, failing on a non-zero exit.
 pub fn run_command(
   program: &str,
   args: &[&str],
@@ -30,7 +28,6 @@ pub fn run_command(
   anyhow::bail!("{program} {} failed with {exit_status}", args.join(" "));
 }
 
-/// Run a command capturing stdout/stderr, trimmed like the TS capture helper.
 pub fn run_command_capture(
   program: &str,
   args: &[&str],
@@ -97,7 +94,6 @@ fn read_pipe(pipe: Option<impl Read>) -> String {
   text
 }
 
-/// Node-style spawn failure text (`spawn npm ENOENT`).
 fn spawn_error(program: &str, error: &std::io::Error) -> String {
   if error.kind() == std::io::ErrorKind::NotFound {
     return format!("spawn {program} ENOENT");

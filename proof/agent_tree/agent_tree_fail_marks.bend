@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW agent_tree_fail_marks
-#
-# PROOF: the fail of a running node puts fail_node(n, q) at p
-# (E.at_edit.edit_at, E.at_edit.fail_run, E.at_edit.node_at_put); below
-# it fail_node cancels each child (cancel_all), whose node at rest has the
-# cancel status of the old one (CM.at_cm.gen); a leaf has no node below
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S
@@ -12,7 +5,6 @@ import ../../laws/agent_tree.bend as AgentTree
 import ./base/edit.bend as E
 import ./agent_tree_cancel_marks.bend as CM
 
-# the node at d :: rest below fail_node(n, q) has the cancel status of m
 def at_fm.below(+d: T.Dir, +rest: List<&2, T.Dir>, +n: T.Node, +q: List<&2, Maybe<&2, Nat>>, -m: T.Node, f: {S.node_at(Con{d, rest}, n) == Some{m} : Maybe<&2, T.Node>}) -> {AgentTree.status_of(S.node_at(Con{d, rest}, T.fail_node(n, q))) == Some{AgentTree.cancel_status(T.st_of(T.info(m)))} : Maybe<&2, T.Status>}:
   match d:
     case T.GoL{}:

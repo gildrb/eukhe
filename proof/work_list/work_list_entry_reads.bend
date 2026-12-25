@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_list_entry_reads
-#
-# PROOF: the spec's spelling of the items is the list encoder's
-# (LA.wlb.bools, LLog.pe.put_list), and a list of Bools whose count fits
-# reads back with the rest untouched (LLog.pe.rt).
-
 import Base
 import ../../bend/ffi_work_list.bend as FWl
 import ../../bend/wire.bend as Wr

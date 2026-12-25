@@ -1,7 +1,6 @@
 use super::*;
 
 const HIRES: ImageTokenization = anthropic(2576, 4784, true);
-/// The Anthropic-wire fallback: the high-res numbers, unmeasured.
 const HIRES_FALLBACK: ImageTokenization = anthropic(2576, 4784, false);
 const STANDARD: ImageTokenization = CLAUDE_STANDARD;
 const GPT_PATCH: ImageTokenization = GPT_5_5;
@@ -63,8 +62,6 @@ fn splits_claude_at_4_7() {
   ] {
     assert_eq!(resolve("anthropic", id, ""), Some(HIRES), "{id}");
   }
-  // Separator-collapsed revisions parse as two digits: `claude-opus-45` is
-  // Opus 4.5 (standard), `claude-opus-47` is Opus 4.7 (high-res).
   assert_eq!(resolve("anthropic", "claude-opus-45", ""), Some(STANDARD));
   assert_eq!(resolve("anthropic", "claude-opus-47", ""), Some(HIRES));
 }
@@ -171,10 +168,8 @@ fn marks_the_gpt_rules_measured_against_billed_usage_as_verified() {
   ] {
     assert!(verified(&rule_for("openai-codex", id)), "{id}");
   }
-  // gpt-5.4 and older follow the guide without a billing probe.
   assert!(!verified(&rule_for("openai", "gpt-5.4")));
   assert!(!verified(&rule_for("openai-codex", "gpt-5.3-codex")));
-  // Lines after 6.1 size like gpt-5.6 but are not measured yet.
   for id in ["gpt-6.2-sol", "gpt-7-luna"] {
     let rule = rule_for("openai-codex", id);
     assert!(!verified(&rule), "{id}");
@@ -188,8 +183,6 @@ fn marks_the_gpt_rules_measured_against_billed_usage_as_verified() {
 
 #[test]
 fn marks_the_gemini_sonnet_and_grok_rules_measured_on_antigravity_and_xai_as_verified() {
-  // Cloud Code Assist bills every Gemini image 1,089 tokens; Google's own
-  // API keeps the documented 1,120.
   for id in [
     "gemini-2.5-flash-lite",
     "gemini-3.1-flash-lite",
@@ -205,7 +198,6 @@ fn marks_the_gemini_sonnet_and_grok_rules_measured_on_antigravity_and_xai_as_ver
     );
   }
   assert_eq!(rule_for("google", "gemini-3.8-flash"), FIXED_1120);
-  // Sonnet's standard tier is verified on every host; Opus 4.6 is not measured.
   assert_eq!(
     rule_for("google-antigravity", "claude-sonnet-4-6"),
     CLAUDE_STANDARD_VERIFIED
@@ -215,8 +207,6 @@ fn marks_the_gemini_sonnet_and_grok_rules_measured_on_antigravity_and_xai_as_ver
     "google-antigravity",
     "claude-opus-4-6"
   )));
-  // Grok 4.6 through 4.20 bill 32px patches resized past 2,401, plus a few
-  // tokens per image.
   for (provider, id) in [
     ("xai-oauth", "grok-4.6"),
     ("xai-oauth", "grok-4.7"),
@@ -228,7 +218,6 @@ fn marks_the_gemini_sonnet_and_grok_rules_measured_on_antigravity_and_xai_as_ver
     assert_eq!(tokens(&rule, 1568, 1562, Some(ImageDetail::Original)), 2442);
     assert_eq!(tokens(&rule, 2048, 2048, Some(ImageDetail::Original)), 2442);
   }
-  // Older Grok lines keep the wire's unverified GPT pricing.
   assert_eq!(
     resolve("xai-oauth", "grok-4.5", "openai-responses"),
     Some(GPT_PATCH)
@@ -238,9 +227,7 @@ fn marks_the_gemini_sonnet_and_grok_rules_measured_on_antigravity_and_xai_as_ver
 #[test]
 fn sizes_each_detail_level_the_way_the_guide_lists_for_that_model() {
   let astra = rule_for("openai", "gpt-6-astra");
-  // Guide example: astra `high` keeps a 4096×512 image (65,535px limit).
   assert_eq!(tokens(&astra, 4096, 512, Some(ImageDetail::High)), 2458);
-  // Astra `original` has no resizing budget; gpt-5.5 caps at 10,000 patches.
   assert_eq!(
     tokens(&astra, 4096, 4096, Some(ImageDetail::Original)),
     19_661
@@ -254,7 +241,6 @@ fn sizes_each_detail_level_the_way_the_guide_lists_for_that_model() {
     ),
     12_000
   );
-  // gpt-5.6 `high` fits 2048px first.
   assert_eq!(
     tokens(
       &rule_for("openai", "gpt-5.6-sol"),
@@ -264,7 +250,6 @@ fn sizes_each_detail_level_the_way_the_guide_lists_for_that_model() {
     ),
     615
   );
-  // gpt-5.4 sizes `auto` like `high` (2,500 patches).
   let gpt54 = rule_for("openai", "gpt-5.4-mini");
   assert_eq!(tokens(&gpt54, 1932, 1920, None), 2940);
   assert_eq!(
@@ -319,12 +304,10 @@ fn falls_back_to_the_wire_apis_rule_when_the_lineage_has_none() {
       "{api}"
     );
   }
-  // Grok has no lineage rule: xAI's OpenAI-compatible wire prices it as GPT.
   assert_eq!(
     resolve("xai", "grok-4", "openai-responses"),
     Some(GPT_PATCH)
   );
-  // The lineage rule wins over the wire carrying it.
   assert_eq!(
     resolve(
       "openrouter",
@@ -337,7 +320,6 @@ fn falls_back_to_the_wire_apis_rule_when_the_lineage_has_none() {
     resolve("", "gemini-3.5-flash", "anthropic-messages"),
     Some(FIXED_1120)
   );
-  // An unregistered API carries no rule.
   assert_eq!(resolve("", "qwen/qwen3-vl", "some-future-api"), None);
 }
 
@@ -359,8 +341,6 @@ fn keeps_separator_collapsed_gpt_revisions_off_the_gpt_5_6_sizing() {
 
 #[test]
 fn uses_the_models_identity() {
-  // A `ModelRef` is always classified from its id; no separate identity
-  // overrides it.
   assert_eq!(
     resolve("anthropic", "claude-opus-4-6", "anthropic-messages"),
     Some(STANDARD)
@@ -377,7 +357,6 @@ fn prices_deepseek_v4_1_flash_by_its_own_vision_config_on_every_host() {
     ),
     ("openrouter", "deepseek/deepseek-v4.1-flash", "openrouter"),
     ("deepseek", "deepseek-flash", "openai-completions"),
-    // DeepSeek's API serves the retired preview id with the current Flash.
     (
       "deepseek",
       "deepseek-v4-flash-vision-exp",
@@ -396,7 +375,6 @@ fn prices_deepseek_v4_1_flash_by_its_own_vision_config_on_every_host() {
       "{provider}/{id}"
     );
   }
-  // Hosts still running the V4.0 vision preview keep their wire fallback.
   assert_eq!(
     resolve(
       "openrouter",
@@ -413,7 +391,6 @@ fn prices_deepseek_v4_1_flash_by_its_own_vision_config_on_every_host() {
     ),
     Some(GPT_PATCH)
   );
-  // An unmeasured later Flash release is not priced by V4.1's rule.
   assert_eq!(
     resolve("fireworks", "deepseek-v4.2-flash", "openai-completions"),
     Some(GPT_PATCH)
@@ -434,14 +411,12 @@ fn matches_the_per_frame_input_token_deltas_measured_on_live_requests() {
     tokens(&GPT_PATCH, 1932, 1920, Some(ImageDetail::Auto)),
     4392
   );
-  // `high` resizes to a 2,500-patch budget; `low` fits 512px.
   assert_eq!(
     tokens(&GPT_PATCH, 1932, 1920, Some(ImageDetail::High)),
     2940
   );
   assert_eq!(tokens(&GPT_PATCH, 1932, 1920, Some(ImageDetail::Low)), 308);
   assert_eq!(tokens(&HIRES, 1932, 1920, None), 4761);
-  // The standard tier shrinks to the largest size under its 1,568-token cap.
   assert_eq!(tokens(&STANDARD, 1932, 1920, None), 40 * 39);
   assert_eq!(tokens(&STANDARD, 1568, 1568, None), 39 * 39);
 }
@@ -466,12 +441,8 @@ fn follows_openais_documented_patch_examples() {
 fn resizes_anthropic_images_like_the_reference_implementation() {
   assert_eq!(tokens(&HIRES, 200, 100, None), 8 * 4);
   assert_eq!(tokens(&HIRES, 4000, 4000, None), 69 * 69);
-  // Guide examples on the standard tier: A4 scan 1075×1520 → 924×1307,
-  // 1920×1080 screenshot → 1456×819.
   assert_eq!(tokens(&STANDARD, 1075, 1520, None), 33 * 47);
   assert_eq!(tokens(&STANDARD, 1920, 1080, None), 52 * 30);
-  // Near-square: the short edge follows the original aspect, so 3000×2999
-  // lands at 1092×1092 (39²), not 40·39.
   assert_eq!(tokens(&STANDARD, 3000, 2999, None), 39 * 39);
   assert_eq!(tokens(&STANDARD, 2999, 3000, None), 39 * 39);
   assert_eq!(tokens(&FIXED_1120, 2048, 2048, None), 1120);
@@ -479,8 +450,6 @@ fn resizes_anthropic_images_like_the_reference_implementation() {
 
 #[test]
 fn matches_deepseek_v4_1_flash_billing_measured_through_openrouter() {
-  // Input-token delta over a text-only request, identical on Fireworks and
-  // DeepInfra: upscaled to the 544² floor, then 42px cells up to the cap.
   for (width, height, expected) in [
     (256, 256, 184),
     (512, 512, 184),
@@ -504,7 +473,6 @@ fn matches_deepseek_v4_1_flash_billing_measured_through_openrouter() {
 
 #[test]
 fn resizes_deepseek_images_like_the_reference_processor_at_extreme_aspect_ratios() {
-  // Values from `plan_image_grid` in DeepSeek's `inference/image_processor.py`.
   assert_eq!(tokens(&DEEPSEEK_PATCH, 1, 8192, None), 1024);
   assert_eq!(tokens(&DEEPSEEK_PATCH, 8192, 1, None), 1024);
   assert_eq!(tokens(&DEEPSEEK_PATCH, 64, 8192, None), 590);
@@ -513,7 +481,6 @@ fn resizes_deepseek_images_like_the_reference_processor_at_extreme_aspect_ratios
   assert_eq!(tokens(&DEEPSEEK_PATCH, 2000, 100, None), 179);
 }
 
-// Billed image tokens for a known pixel size.
 #[test]
 fn billed_tokens_match_openais_documented_patch_examples() {
   let size = |width, height| Some(ImageSize { width, height });
@@ -521,7 +488,6 @@ fn billed_tokens_match_openais_documented_patch_examples() {
     billed_image_tokens(size(1024, 1024), Some(ImageDetail::High), None),
     1229
   );
-  // 4096x4096 patches exceed the 2,500 budget and shrink to 50x50 patches.
   assert_eq!(
     billed_image_tokens(size(2048, 2048), Some(ImageDetail::High), None),
     3000

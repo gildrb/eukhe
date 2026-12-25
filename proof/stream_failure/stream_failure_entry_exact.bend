@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW stream_failure_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_stream_failure.bend answers Got{x,
-# rest} only for an input that is the spec's spelling of what it read so
-# far before rest, every number and length within the wire (sfx.*: per
-# field kind a predicate on its decoder's answer: wire_nat_exact and
-# wire_nat_decoded_fits, the string lemmas of LE.dcw.str, and sfx.mstr,
-# sfx.mnat, sfx.cause, sfx.block built from them; each stage carries `pre`,
-# the input spelled up to its field). The entry answers a value only for a
-# request read whole with nothing left: that input is the spelled request
-# (sfx.top).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf
@@ -31,7 +19,6 @@ def sfx.RP(s: String, d: Wr.Dec<FSf.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# Maybe<String>
 def sfx.MSP(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -63,7 +50,6 @@ def sfx.mstr.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def sfx.mstr(+s: String) -> sfx.MSP(s, FSf.get_mstr(s)):
   sfx.mstr.at(s, Wr.get_nat(s), {==})
 
-# Maybe<Nat>
 def sfx.MNP(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -95,7 +81,6 @@ def sfx.mnat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def sfx.mnat(+s: String) -> sfx.MNP(s, FSf.get_mnat(s)):
   sfx.mnat.at(s, Wr.get_nat(s), {==})
 
-# a cause
 def sfx.CP(s: String, d: Wr.Dec<Sf.Cause>) -> Type:
   match d:
     case Wr.Got{k, r}:
@@ -143,7 +128,6 @@ def sfx.cause.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
 def sfx.cause(+s: String) -> sfx.CP(s, FSf.get_cause(s)):
   sfx.cause.at(s, Wr.get_nat(s), {==})
 
-# a block
 def sfx.BP(s: String, d: Wr.Dec<Sf.Block>) -> Type:
   match d:
     case Wr.Got{b, r}:
@@ -179,7 +163,6 @@ def sfx.classify.st(-s: String, +t: Maybe<&2, String>, +s1: String, pre: {s == W
     case Wr.Bad{}:
       Unit{}
 
-
 def sfx.classify.t(-s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, dd: Wr.Dec<Maybe<&2, String>>, pp: sfx.MSP(s0, dd)) -> sfx.RP(s, FSf.get_classify.t(dd)):
   match dd:
     case Wr.Got{+t, +rr}:
@@ -195,7 +178,6 @@ def sfx.message.r(-s: String, +k: Sf.Cause, +t: Maybe<&2, String>, +st: Maybe<&2
       (Equal.trans(String, s, Wr.put_nat(1n, StreamFailure.sp_w_cause(k, StreamFailure.sp_w_mstr(t, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(d, s4))))), Wr.put_nat(1n, StreamFailure.sp_w_cause(k, StreamFailure.sp_w_mstr(t, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(r, rr)))))), pre, Equal.cong(String, String, z => Wr.put_nat(1n, StreamFailure.sp_w_cause(k, StreamFailure.sp_w_mstr(t, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(d, z))))), s4, StreamFailure.sp_w_mstr(r, rr), e)), LBool.cb_and_intro(StreamFailure.sp_fit_mstr(t), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r))), ft, LBool.cb_and_intro(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r)), fst, LBool.cb_and_intro(StreamFailure.sp_fit_mstr(d), StreamFailure.sp_fit_mstr(r), fd, fr))))
     case Wr.Bad{}:
       Unit{}
-
 
 def sfx.message.d(-s: String, +k: Sf.Cause, +t: Maybe<&2, String>, +st: Maybe<&2, Nat>, +s3: String, pre: {s == Wr.put_nat(1n, StreamFailure.sp_w_cause(k, StreamFailure.sp_w_mstr(t, StreamFailure.sp_w_mnat(st, s3)))) : String}, ft: {StreamFailure.sp_fit_mstr(t) == True{} : Bool}, fst: {StreamFailure.sp_fit_mnat(st) == True{} : Bool}, dd: Wr.Dec<Maybe<&2, String>>, pp: sfx.MSP(s3, dd)) -> sfx.RP(s, FSf.get_message.d(k, t, st, dd)):
   match dd:
@@ -236,7 +218,6 @@ def sfx.http.r(-s: String, +m: String, +st: Maybe<&2, Nat>, +bt: Maybe<&2, Strin
       (Equal.trans(String, s, Wr.put_nat(2n, Wr.put_str(m, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, StreamFailure.sp_w_mstr(sdk, s6))))))), Wr.put_nat(2n, Wr.put_str(m, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, StreamFailure.sp_w_mstr(sdk, StreamFailure.sp_w_mstr(r, rr)))))))), pre, Equal.cong(String, String, z => Wr.put_nat(2n, Wr.put_str(m, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, StreamFailure.sp_w_mstr(sdk, z))))))), s6, StreamFailure.sp_w_mstr(r, rr), e)), LBool.cb_and_intro(LawsBase.wire_fits(String.length(m)), Bool.and(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))))), fm, LBool.cb_and_intro(StreamFailure.sp_fit_mnat(st), Bool.and(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))))), fst, LBool.cb_and_intro(StreamFailure.sp_fit_mstr(bt), Bool.and(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)))), fbt, LBool.cb_and_intro(StreamFailure.sp_fit_mstr(d), Bool.and(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r))), fd, LBool.cb_and_intro(StreamFailure.sp_fit_mstr(code), Bool.and(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r)), fcode, LBool.cb_and_intro(StreamFailure.sp_fit_mstr(sdk), StreamFailure.sp_fit_mstr(r), fsdk, fr)))))))
     case Wr.Bad{}:
       Unit{}
-
 
 def sfx.http.sdk(-s: String, +m: String, +st: Maybe<&2, Nat>, +bt: Maybe<&2, String>, +d: Maybe<&2, String>, +code: Maybe<&2, String>, +s5: String, pre: {s == Wr.put_nat(2n, Wr.put_str(m, StreamFailure.sp_w_mnat(st, StreamFailure.sp_w_mstr(bt, StreamFailure.sp_w_mstr(d, StreamFailure.sp_w_mstr(code, s5)))))) : String}, fm: {LawsBase.wire_fits(String.length(m)) == True{} : Bool}, fst: {StreamFailure.sp_fit_mnat(st) == True{} : Bool}, fbt: {StreamFailure.sp_fit_mstr(bt) == True{} : Bool}, fd: {StreamFailure.sp_fit_mstr(d) == True{} : Bool}, fcode: {StreamFailure.sp_fit_mstr(code) == True{} : Bool}, dd: Wr.Dec<Maybe<&2, String>>, pp: sfx.MSP(s5, dd)) -> sfx.RP(s, FSf.get_http.sdk(m, st, bt, d, code, dd)):
   match dd:
@@ -294,7 +275,6 @@ def sfx.fromstop.r(-s: String, +raw: Maybe<&2, String>, +s1: String, pre: {s == 
     case Wr.Bad{}:
       Unit{}
 
-
 def sfx.fromstop.raw(-s: String, +s0: String, pre: {s == Wr.put_nat(3n, s0) : String}, dd: Wr.Dec<Maybe<&2, String>>, pp: sfx.MSP(s0, dd)) -> sfx.RP(s, FSf.get_fromstop.raw(dd)):
   match dd:
     case Wr.Got{+raw, +rr}:
@@ -311,7 +291,6 @@ def sfx.drop.b(-s: String, +s0: String, pre: {s == Wr.put_nat(4n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-
 def sfx.stalled.ms(-s: String, +s0: String, pre: {s == Wr.put_nat(5n, s0) : String}, dd: Wr.Dec<String>, pp: LE.dcw.SP(s0, dd)) -> sfx.RP(s, FSf.get_stalled.ms(dd)):
   match dd:
     case Wr.Got{+ms, +rr}:
@@ -319,7 +298,6 @@ def sfx.stalled.ms(-s: String, +s0: String, pre: {s == Wr.put_nat(5n, s0) : Stri
       (Equal.trans(String, s, Wr.put_nat(5n, s0), Wr.put_nat(5n, Wr.put_str(ms, rr)), pre, Equal.cong(String, String, z => Wr.put_nat(5n, z), s0, Wr.put_str(ms, rr), e)), fms)
     case Wr.Bad{}:
       Unit{}
-
 
 def sfx.shown.line(-s: String, +s0: String, pre: {s == Wr.put_nat(6n, s0) : String}, dd: Wr.Dec<String>, pp: LE.dcw.SP(s0, dd)) -> sfx.RP(s, FSf.get_shown.line(dd)):
   match dd:
@@ -329,7 +307,6 @@ def sfx.shown.line(-s: String, +s0: String, pre: {s == Wr.put_nat(6n, s0) : Stri
     case Wr.Bad{}:
       Unit{}
 
-
 def sfx.repeating.q(-s: String, +limit: Nat, +period: Nat, +s2: String, pre: {s == Wr.put_nat(7n, Wr.put_nat(limit, Wr.put_nat(period, s2))) : String}, flimit: {LawsBase.wire_fits(limit) == True{} : Bool}, fperiod: {LawsBase.wire_fits(period) == True{} : Bool}, dd: Wr.Dec<String>, pp: LE.dcw.SP(s2, dd)) -> sfx.RP(s, FSf.get_repeating.q(limit, period, dd)):
   match dd:
     case Wr.Got{+q, +rr}:
@@ -337,7 +314,6 @@ def sfx.repeating.q(-s: String, +limit: Nat, +period: Nat, +s2: String, pre: {s 
       (Equal.trans(String, s, Wr.put_nat(7n, Wr.put_nat(limit, Wr.put_nat(period, s2))), Wr.put_nat(7n, Wr.put_nat(limit, Wr.put_nat(period, Wr.put_str(q, rr)))), pre, Equal.cong(String, String, z => Wr.put_nat(7n, Wr.put_nat(limit, Wr.put_nat(period, z))), s2, Wr.put_str(q, rr), e)), LBool.cb_and_intro(LawsBase.wire_fits(limit), Bool.and(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q))), flimit, LBool.cb_and_intro(LawsBase.wire_fits(period), LawsBase.wire_fits(String.length(q)), fperiod, fq)))
     case Wr.Bad{}:
       Unit{}
-
 
 def sfx.repeating.period(-s: String, +limit: Nat, +s1: String, pre: {s == Wr.put_nat(7n, Wr.put_nat(limit, s1)) : String}, flimit: {LawsBase.wire_fits(limit) == True{} : Bool}, dd: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == dd : Wr.Dec<Nat>}) -> sfx.RP(s, FSf.get_repeating.period(limit, dd)):
   match dd:
@@ -384,7 +360,6 @@ def sfx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def sfx.top(-s: String, d: Wr.Dec<FSf.Req>, rp: sfx.RP(s, d), ok: {LawsBase.wire_opens_err(FSf.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FSf.Req, r => {s == StreamFailure.sp_w_req(r, "") : String} & {StreamFailure.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

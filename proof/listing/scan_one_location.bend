@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_one_location
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -8,8 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../base/staging.bend as LStg
 import ./base/scan.bend as LA
 
-# a name listed as a storage has an entry; one listed as a legacy file has
-# none: not both
 def ol.go(+n: String, +es: List<&2, Sg.Seen>, a: Bool, ea: {Listing.sp_has_store(n, LA.ls.sp_scan.go(es, es)) == a : Bool},
   b: Bool, eb: {Listing.sp_has_legacy(n, LA.ls.sp_scan.go(es, es)) == b : Bool}) -> {Bool.and(a, b) == False{} : Bool}:
   match a:

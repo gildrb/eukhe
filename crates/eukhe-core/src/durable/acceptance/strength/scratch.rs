@@ -3,12 +3,9 @@ use std::path::{Path, PathBuf};
 
 use super::super::workspace::git;
 
-/// Ignored directories a check reads: dependency stores, copied whole.
 const DEPENDENCY_DIRS: &[&str] = &["node_modules", ".venv", "venv"];
-/// Directories a non-git copy leaves out.
 const SKIPPED_DIRS: &[&str] = &[".git", "target", "__pycache__"];
 
-/// A scratch copy of a workspace, removed on drop.
 #[derive(Debug)]
 pub(crate) struct Scratch {
   root: PathBuf,
@@ -22,17 +19,11 @@ impl Scratch {
 
 impl Drop for Scratch {
   fn drop(&mut self) {
-    // Best effort: a copy left behind is temp-dir garbage, never the
-    // user's files.
     drop(std::fs::remove_dir_all(&self.root));
   }
 }
 
-/// Copy `workspace` into a new scratch directory.
-///
 /// # Errors
-///
-/// The scratch directory or a file could not be written.
 pub(crate) fn copy(workspace: &Path) -> io::Result<Scratch> {
   let root = std::env::temp_dir().join(format!("eukhe-strength-{}", uuid::Uuid::new_v4().simple()));
   std::fs::create_dir_all(&root)?;
@@ -58,7 +49,6 @@ pub(crate) fn copy(workspace: &Path) -> io::Result<Scratch> {
   Ok(scratch)
 }
 
-/// Copy one file or symlink (a deleted tracked file is skipped).
 fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
   let Ok(meta) = std::fs::symlink_metadata(source) else {
     return Ok(());
@@ -71,13 +61,11 @@ fn copy_entry(source: &Path, target: &Path) -> io::Result<()> {
     return symlink(&link, target);
   }
   if meta.is_dir() {
-    // A submodule's directory: copied whole.
     return copy_tree(source, target, SKIPPED_DIRS);
   }
   std::fs::copy(source, target).map(drop)
 }
 
-/// Copy the tree at `source` to `target`, leaving out `skipped` names.
 fn copy_tree(source: &Path, target: &Path, skipped: &[&str]) -> io::Result<()> {
   std::fs::create_dir_all(target)?;
   for entry in std::fs::read_dir(source)? {

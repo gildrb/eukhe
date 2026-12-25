@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_list_entry_is_model
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (work_list_entry_reads), so the entry answers the model's hand-back,
-# encoded as the spec spells it (wlm.reply).
-
 import Base
 import ../../bend/work_list.bend as Wl
 import ../../bend/ffi_work_list.bend as FWl

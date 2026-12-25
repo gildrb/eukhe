@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_names_plain
-#
-# PROOF: by induction on the names, from any names at: each name goes
-# one below, so the walk reverses the names onto at.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

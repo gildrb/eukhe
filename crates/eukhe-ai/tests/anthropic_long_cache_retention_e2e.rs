@@ -95,7 +95,6 @@ fn with_long_cache_retention(model: &Model) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// `Err` describes the failed expectation.
 async fn expect_long_cache_retention_accepted(model: &Model, api_key: &str) -> Result<(), String> {
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = Some(api_key.to_owned());
@@ -124,7 +123,6 @@ async fn expect_long_cache_retention_accepted(model: &Model, api_key: &str) -> R
   Ok(())
 }
 
-/// Runs each keyed case with TS `{ retry: 2 }` and panics listing failures.
 async fn run_probe_cases(cases: Vec<(String, Model, Option<String>)>, label: &str) {
   let mut failures = Vec::new();
   for (name, model, api_key) in cases {

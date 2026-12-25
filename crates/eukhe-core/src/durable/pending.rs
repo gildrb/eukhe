@@ -10,35 +10,24 @@ use super::jobs::{Job, JobKind};
 use super::rlm::kernel_background_jobs;
 use super::workflow::unsettled_run_tasks;
 
-/// One running session job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PendingJob {
   pub id: JobId,
   pub kind: JobKind,
   pub label: String,
-  /// When the job started, in Unix milliseconds.
   pub started_at_ms: u64,
 }
 
-/// What a conversation still waits on.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PendingWork {
-  /// Running session jobs (cells and scripts that detached), oldest first.
   pub jobs: Vec<PendingJob>,
-  /// The session's own jobs are pending by the job table's account
-  /// ([`super::jobs::JobTable::pending_work`]): one runs, or one settled
-  /// with a result kept for a wait that no notice took yet.
   pub held_results: bool,
-  /// Running background `bash()` commands of the conversation's kernel.
   pub kernel_jobs: usize,
-  /// Children whose report is still owed.
   pub children: usize,
-  /// Workflow runs whose report is still owed.
   pub workflow_runs: usize,
 }
 
 impl PendingWork {
-  /// Nothing runs that will wake the session.
   #[must_use]
   pub fn is_none(&self) -> bool {
     self.jobs.is_empty()
@@ -49,21 +38,13 @@ impl PendingWork {
   }
 }
 
-/// Why the pending work could not be read.
 #[derive(Debug, thiserror::Error)]
 pub enum PendingWorkError {
-  /// The children or workflow-run document read failed.
   #[error("cannot read the conversation's pending work: {0}")]
   Read(#[from] SessionError),
 }
 
-/// The work `conversation` still owns. A user bash is not counted: it
-/// never wakes the session (its owner reads its result).
-///
 /// # Errors
-///
-/// A children or workflow-run document read failure (callers count an
-/// unknown as pending: unknown never reads idle).
 pub async fn pending_work(
   deps: &HostDeps,
   harness: &Harness,

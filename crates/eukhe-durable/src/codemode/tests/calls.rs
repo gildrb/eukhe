@@ -21,7 +21,6 @@ fn details(message: &eukhe_types::pi_ai::ToolResultMessage) -> CodemodeToolDetai
   from_json(&details).unwrap()
 }
 
-/// `(id, name, args, status, error)` of each row.
 fn rows(
   details: &CodemodeToolDetails,
 ) -> Vec<(u64, String, String, CodemodeCallStatus, Option<String>)> {
@@ -40,7 +39,6 @@ fn rows(
     .collect()
 }
 
-/// The script's returned value: the last line of the result's text.
 fn returned(message: &eukhe_types::pi_ai::ToolResultMessage) -> JsonValue {
   let text = text(message);
   JsonValue::parse(text.lines().last().expect("a line"))
@@ -143,7 +141,6 @@ async fn a_rejected_discovery_call_rejects_in_the_script() {
     r#"try { await searchTools("x", { limit: 0 }); } catch (error) { return error.message; }"#,
   )
   .await;
-  // A returned string is output as it is.
   assert_eq!(
     text(&message).lines().last(),
     Some("searchTools() limit must be a positive integer")
@@ -266,8 +263,6 @@ async fn invalid_source_options_end_the_call_with_an_error() {
   assert_eq!(setup.runs.all(), Vec::<String>::new());
 }
 
-/// The budget counts the reading model's tokens (`o200k_base` here: the
-/// catalog names no tokenizer for the faux model): each ` the` is one.
 #[tokio::test]
 async fn cuts_output_to_its_token_budget_and_reports_a_failed_spill() {
   let setup = setup();
@@ -307,8 +302,6 @@ async fn the_scripts_deadline_ends_a_busy_script() {
   let setup = setup();
   let message = run_script(&setup, "// @options: {\"timeout_ms\": 50}\nwhile (true) {}").await;
   assert!(message.is_error);
-  // The run's deadline is what remains of the script's own when the VM
-  // starts.
   let text = text(&message);
   assert!(
         text.starts_with("Script failed\nWall time <t> seconds\nOutput:\nScript error:\nScript timed out: Execution timed out after "),
@@ -344,8 +337,6 @@ async fn the_codemode_section_lists_only_the_tools_the_model_lacks() {
   ] {
     assert!(request.contains(expected), "{expected} in {request}");
   }
-  // The model's own tools are in its tool list, not in the section; the
-  // code mode tool itself is not callable from scripts.
   assert!(!request.contains("### `echo`"), "{request}");
   assert!(!request.contains("### `codemode`"), "{request}");
 }

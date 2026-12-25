@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_wait_exact
-# The step is the spec's (retry_step_exact); the jitter and the server's
-# wait agree case by case: a step of 0 or not, no server wait, no cap or
-# a positive one.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

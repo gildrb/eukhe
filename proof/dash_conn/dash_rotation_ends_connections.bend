@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_rotation_ends_connections
-#
-# PROOF: the shipped stepper answers the spelled frames as the model does
-# (dceh.go, from dash_conn_entry_history); Rust's comparison of the
-# socket's token with the rotated file fails (LA.drt.unmatched), so the
-# frame check refuses with "not valid any more" (dash_frame_stored) and
-# the socket closes (LA.drt.frame_refuse); a closed socket answers
-# `closed` to every later frame (LA.drt.closed).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa
@@ -16,7 +7,6 @@ import ../dash/dash_frame_stored.bend as PDashFrameStored
 import ./dash_conn_entry_history.bend as PDashConnEntryHistory
 import ./base.bend as LA
 
-# the frame after the rotation is refused with "not valid any more"
 def drte.frame(+a: List<&2, Nat>, +g: Da.Disk, +b: List<&2, Nat>, +rotated: {Dash.sp_stored(g) == Some{b} : Maybe<&2, List<&2, Nat>>}, other: {DashConn.cv_bytes_same(a, b) == False{} : Bool}) -> {Da.frame(g, DashConn.cv_rust_match(Some{a}, g)) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}:
   %Equal.sym(Bool, DashConn.cv_rust_match(Some{a}, g), False{}, LA.drt.unmatched(a, g, b, rotated, other)) : {Da.frame(g, _) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}
   LA.drt.snd({Da.frame(g, True{}) == Da.Admit{} : Da.Pass}, {Da.frame(g, False{}) == Da.Refuse{Dash.sp_wrong()} : Da.Pass}, Dash.dash_frame_stored(g, LA.drt.holds(Dash.sp_stored(g), b, rotated)))

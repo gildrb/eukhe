@@ -1,15 +1,6 @@
-# eukhe: the proof of LAW cron_step_exact
-# Each event of the model's step applies, to every record it reaches, the
-# per-job step the spec names (cs.job, cs.recs); the dead check, the
-# update of a corrupt file, another writer's records and the new job are
-# the spec's (cs.live, cs.upd, cs.raw, cs.create).
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_step.bend as CronStep
-
-# One job
-# -------
 
 def cs.keep(b: Bool, x: Nat, r: List<&2, Nat>) -> {Cr.drop.put(b, x, r) == CronStep.keep_run_spec(b, x, r) : List<&2, Nat>}:
   match b:
@@ -88,9 +79,6 @@ def cs.recs(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>) -> {
           %cs.recs(e, c, dead, t) : {Cr.Raw{x} <> Cr.recs(e, c, dead, t) == Cr.Raw{x} <> _ : List<&2, Cr.Rec>}
           {==}
 
-# The file
-# --------
-
 def cs.live(b: Bool, -a1: Cr.S, -a2: Cr.S, -s1: Cr.S, ha: {a1 == a2 : Cr.S}) -> {Cr.step.alive(b, a1, s1) == CronStep.live_spec(b, a2, s1) : Cr.S}:
   match b:
     case False{}:
@@ -105,7 +93,6 @@ def cs.raw(bad: Maybe<&2, Nat>, a: Cr.S, s1: Cr.S) -> {Cr.step.raw(bad, a, s1) =
     case Some{t}:
       {==}
 
-# an update: the records take the event, a corrupt file is moved aside
 def cs.upd(bad: Maybe<&2, Nat>, +aside: List<&2, Nat>, +e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +rs: List<&2, Cr.Rec>, +rd: List<&2, Nat>, +n: Nat) -> {Cr.S{None{}, Cr.recs(e, c, dead, rs), rd, dead, c, n, Cr.heal(bad, aside)} == Cr.S{None{}, CronStep.recs_spec(e, c, dead, rs), rd, dead, c, n, CronStep.healed_spec(bad, aside)} : Cr.S}:
   match bad:
     case None{}:
@@ -115,12 +102,10 @@ def cs.upd(bad: Maybe<&2, Nat>, +aside: List<&2, Nat>, +e: Cr.Ev, +c: Nat, +dead
       %cs.recs(e, c, dead, rs) : {Cr.S{None{}, Cr.recs(e, c, dead, rs), rd, dead, c, n, t <> aside} == Cr.S{None{}, _, rd, dead, c, n, t <> aside} : Cr.S}
       {==}
 
-# a change of the records alone
 def cs.kept(+bad: Maybe<&2, Nat>, +aside: List<&2, Nat>, +e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +rs: List<&2, Cr.Rec>, +rd: List<&2, Nat>, +n: Nat) -> {Cr.S{bad, Cr.recs(e, c, dead, rs), rd, dead, c, n, aside} == Cr.S{bad, CronStep.recs_spec(e, c, dead, rs), rd, dead, c, n, aside} : Cr.S}:
   %cs.recs(e, c, dead, rs) : {Cr.S{bad, Cr.recs(e, c, dead, rs), rd, dead, c, n, aside} == Cr.S{bad, _, rd, dead, c, n, aside} : Cr.S}
   {==}
 
-# a new job
 def cs.create(bad: Maybe<&2, Nat>, sc: Cr.Sched, +aside: List<&2, Nat>, +rs: List<&2, Cr.Rec>, +rd: List<&2, Nat>, +dead: List<&2, Nat>, +c: Nat, +n: Nat) -> {Cr.S{None{}, List.append(&2, Cr.Rec, rs, [Cr.Known{Cr.Job{n, sc, Cr.Active{}, Some{Cr.first(sc, c)}, 0n, None{}, Nil{}, Nil{}, Nil{}}}]), rd, dead, c, 1n+n, Cr.heal(bad, aside)} == Cr.S{None{}, List.append(&2, Cr.Rec, rs, [Cr.Known{CronStep.new_job_spec(n, sc, c)}]), rd, dead, c, 1n+n, CronStep.healed_spec(bad, aside)} : Cr.S}:
   match bad:
     case None{}:
@@ -135,8 +120,6 @@ def cs.create(bad: Maybe<&2, Nat>, sc: Cr.Sched, +aside: List<&2, Nat>, +rs: Lis
           {==}
         case Cr.Every{k}:
           {==}
-
-# CronStep
 
 def CronStep.cron_step_exact(s, e):
   match s:

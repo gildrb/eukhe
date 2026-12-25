@@ -22,7 +22,6 @@ use crate::harness::types::{
 use crate::session::SessionError;
 use crate::types::TaskOutcome;
 
-/// Hooks whose `before_compact` answers `decide()`.
 fn before_compact<F>(decide: F) -> CompactionHooks
 where
   F: Fn(&CompactionRequest) -> Result<Option<CompactionDecision>, SessionError>
@@ -37,7 +36,6 @@ where
   }
 }
 
-/// Assert a `{ status: "completed", result: {} }` outcome.
 fn assert_nothing(outcome: &TaskOutcome<CompactionResult>) {
   assert_eq!(
     *outcome,
@@ -186,7 +184,6 @@ async fn fails_with_no_model_without_a_configured_model() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// Input tokens a compaction added to the ledger.
 async fn compaction_input(chat: &Chat) -> u64 {
   let before = input_tokens(chat).await;
   result(chat, compact(chat, None).await).await;
@@ -231,7 +228,6 @@ async fn retries_a_retryable_error_with_the_pinned_request_and_counts_every_atte
   chat.faux.summary(step(move |_| {
     let (root, setup) = (root.clone(), Arc::clone(&setup));
     async move {
-      // Changed during the attempt: the retry still uses the pinned request.
       root
         .configure(set_thinking(ModelThinkingLevel::Low), context())
         .await
@@ -312,7 +308,6 @@ async fn caps_max_tokens_at_the_models_output_limit_and_sends_no_tools() {
   chat.faux.summary(summary("SUMMARY"));
   result(&chat, compact(&chat, None).await).await;
   let request = chat.faux.summary_requests()[0].clone();
-  // 0.8 * 2000 = 1600, above the model's 900.
   assert_eq!(request.options.unwrap().stream.max_tokens, Some(900));
   assert_eq!(request.messages.len(), 2);
   assert!(!request
@@ -337,7 +332,6 @@ async fn fails_with_model_error(
     failure_reason(&outcome),
     (message.to_owned(), Some(reason("model_error")))
   );
-  // The retry policy allows two retries after the first attempt.
   assert_eq!(chat.faux.summary_requests().len(), requests);
   assert_eq!(live(&chat).await.compactions, None);
   assert!(!kinds(&chat.root)

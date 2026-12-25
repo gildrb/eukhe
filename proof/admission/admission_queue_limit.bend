@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW admission_queue_limit
-#
-# PROOF: the newest ticket is the one the admit appends (pat.lasted),
-# whose status is the model's admit.ia.st(free, full) with full the
-# model's test of the laws' count (br.queued, pac.le): rejected exactly
-# when not free (not held) and full (pql.st).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

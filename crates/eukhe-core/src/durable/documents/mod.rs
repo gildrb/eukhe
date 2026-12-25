@@ -26,43 +26,26 @@ use super::HostDeps;
 use crate::memory::Memory;
 use crate::resources::LoadedResources;
 
-/// The extension's name.
 pub const DOCUMENTS_EXTENSION: &str = "eukhe.documents";
 
-/// The wire `edit` tool's name.
 pub const EDIT_TOOL_NAME: &str = Function::Edit.identity().name;
 
-/// What the requests and the tools share.
 pub(crate) struct DocumentsHost {
   documents: Documents,
   claims: Arc<Claims>,
-  /// The root of `repo://`: the session's working directory.
   workspace: PathBuf,
-  /// The skills `skill://` serves.
   resources: Arc<LoadedResources>,
-  /// The chat memory `memory://` serves; `None` without one.
   memory: Option<Memory>,
-  /// The session (its MCP servers and kernels) `mcp://` reads through;
-  /// weak: the session's host requests own this host.
   deps: Weak<HostDeps>,
-  /// The gate's inputs once the session closed: the agent dir and
-  /// settings the path policy derives its protected and own sets from.
   gate: GateInputs,
 }
 
-/// What the gate of a call reads once the session closed.
 pub(crate) struct GateInputs {
   pub(crate) agent_dir: PathBuf,
   pub(crate) settings: Arc<EukheSettings>,
 }
 
 impl DocumentsHost {
-  /// The gate of one call of `api`'s conversation (a kernel request
-  /// without one: none) working in `workspace`: the session's path
-  /// policy, whose own set refuses a write, and the session's editor
-  /// sink, asked about each irreversible access; each question's id
-  /// starts with the id of `api`'s tool call (a kernel request: a fresh
-  /// id).
   async fn gate(
     &self,
     workspace: &Path,
@@ -94,8 +77,6 @@ impl DocumentsHost {
   }
 }
 
-/// The documents extension of one session. Path locks live under
-/// `<agent dir>/locks`, shared by every session of the eukhe home.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let lock_dir = deps.agent_dir.join("locks");

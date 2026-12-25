@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW sel_wrap_joins
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
 import ./base.bend as LS
 import ./sel_release_copies.bend as PSelReleaseCopies
-
-# The release copies sl_copy of its range (LAW sel_release_copies). The
-# spec puts a newline only before a row that does not continue the row
-# above, and glyph tokens hold none; over a row and its continuations
-# there is no such row.
 
 def swj.toks(xs: List<&2, Selection.SlGl>, +i: Nat) -> {Selection.sl_nls(Selection.sl_toks(xs, i)) == 0n : Nat}:
   match xs:
@@ -38,7 +31,6 @@ def swj.k(b: Bool, x: List<&2, Selection.SlTok>, -y: List<&2, Selection.SlTok>, 
     case False{}:
       {==}
 
-# rows from 1 + i on, each continuing the row above, add no newline
 def swj.conts(rows: List<&2, M.Row>, +i: Nat, +a: M.Cell, +b: M.Cell, hc: {Selection.sl_all_cont(rows) == True{} : Bool}) -> {Selection.sl_nls(Selection.sl_rows(rows, 1n+i, a, b)) == 0n : Nat}:
   match rows:
     case Nil{}:

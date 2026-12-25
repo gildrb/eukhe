@@ -90,8 +90,6 @@ impl SessionUi {
       }
     });
     if side_bash.is_none() {
-      // Main-thread bash clears any side-question state first (TS
-      // `clearSideQuestion({ abort: true })`).
       self.clear_side_question(true, view);
     }
     view.editor.add_to_history(text);
@@ -119,8 +117,6 @@ impl SessionUi {
         self.side_bash = None;
       }
       if run_id.is_some() && self.side_bash_discarded == run_id {
-        // The pane discarded this run, but it never started, so
-        // no bash_end will arrive to consume the marker.
         self.side_bash_discarded = None;
       }
       self.error_row(&format!("{error:#}"), view);
@@ -248,8 +244,6 @@ impl SessionUi {
         }
       }
       BashActivityUpdate::Refresh { .. } => {
-        // Issue a fresh list from the main loop; its own response
-        // lands through this channel with a current epoch.
         self.spawn_bash_activity_refresh();
         return;
       }
@@ -339,8 +333,6 @@ impl SessionUi {
             .await;
           match result {
             Ok(_) => {
-              // The killed row settles immediately: the main
-              // loop re-issues the list under a fresh epoch.
               let _ = tx.send(BashActivityUpdate::Refresh { session });
             }
             Err(error) => {
@@ -375,8 +367,6 @@ impl SessionUi {
         self.abort_user_bash();
         return;
       }
-      // A different run claimed the slot, so the discarded run lost
-      // the race and can never start: render this run normally.
       self.side_bash_discarded = None;
     }
     let own_side_bash = self
@@ -384,13 +374,9 @@ impl SessionUi {
       .as_ref()
       .is_some_and(|run| run_id == Some(run.run_id.as_str()));
     if transient && !own_side_bash {
-      // Another client's side-conversation run: it renders only in
-      // that client's pane, never in this window's chat.
       return;
     }
     if own_side_bash && view.side_pane.is_some() {
-      // The same component as the main thread, mounted inside the
-      // pane (TS `sideQuestionComponent.addBash`).
       if let Some(pane) = view.side_pane.as_mut() {
         pane.bash = Some(crate::side_question::PaneBash::new_running(
           command,
@@ -466,8 +452,6 @@ impl SessionUi {
         return;
       }
     }
-    // An own side run: settle the pane's row and seed the follow-up
-    // transcript (TS `finishSideQuestionBash`).
     if let Some(run) = self.side_bash.take() {
       let own_run = run_id == Some(run.run_id.as_str());
       let pane_mounted = view
@@ -496,8 +480,6 @@ impl SessionUi {
       }
     }
     if let Some(card_id) = self.user_bash_card.take() {
-      // The run's card: the transcript entry when the turn streamed
-      // it, else the hold above the indicator.
       let mounted = view
         .chat
         .iter()
@@ -522,8 +504,6 @@ impl SessionUi {
         view.mark_entry_stale(index);
       }
     } else if let Some(message) = error_message {
-      // Transient failures surface in the owning client's pane,
-      // not here (TS `showError`: the `! Error:` row).
       if !transient {
         self.error_row(&format!("Bash command failed: {message}"), view);
       }

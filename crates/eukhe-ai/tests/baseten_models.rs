@@ -9,10 +9,8 @@ use eukhe_ai::providers::all::get_builtin_model;
 use eukhe_types::pi_ai::{Model, ModelThinkingLevel};
 use serde_json::json;
 
-/// Serializes process-env mutation within this binary.
 static ENV_LOCK: Mutex<()> = Mutex::new(());
 
-/// Restores `BASETEN_API_KEY` on drop (the TS `afterEach`).
 struct RestoreEnv(Option<String>);
 
 impl Drop for RestoreEnv {
@@ -34,8 +32,6 @@ fn keeps_both_glm_5_2_endpoints_text_only() {
   assert_json_eq(&baseten("zai-org/GLM-5.2-Fast").input, &json!(["text"]));
 }
 
-/// The catalog half of the TS case; its `chat_template_args` payload
-/// assertions are deferred to the `openai-completions` module.
 #[test]
 fn models_kimi_k2_6_reasoning_as_an_explicit_off_on_toggle() {
   let model = baseten("moonshotai/Kimi-K2.6");

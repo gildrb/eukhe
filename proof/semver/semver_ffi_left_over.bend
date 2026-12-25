@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW semver_ffi_left_over
-#
-# PROOF of LAW semver_ffi_left_over: a request that fits reads back whole
-# before any rest (wire_str_round_trip, and the list loop of
-# proof/semver/base.bend: sv_tags_rt); the rest is not empty, so the
-# entry answers the left-over error before it looks at the request.
-
 import Base
 import ../../bend/ffi_semver.bend as FSv
 import ../../bend/wire.bend as Wr
@@ -26,7 +19,6 @@ def slo.series(+w: String, +r: String, +rest: String, +h: {Semver.series_fits(w,
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, rest)), Wr.Got{r, rest}, Wire.wire_str_round_trip(r, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, rest} : Wr.Dec<FSv.Req>}
   {==}
 
-# a request that fits reads back whole, the rest after it untouched
 def slo.dec(q: FSv.Req, +rest: String, h: {Semver.req_fits(q) == True{} : Bool}) -> {FSv.get_req(Semver.spell_req_then(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FSv.Req>}:
   match q:
     case FSv.QRelease{+c, +ts}:

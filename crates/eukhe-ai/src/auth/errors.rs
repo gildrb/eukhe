@@ -4,13 +4,10 @@ use eukhe_chord::context::{AbortController, AbortSignal};
 
 use crate::utils::diagnostics::{ErrorObject, Thrown};
 
-/// `new Error(message)`.
 pub(crate) fn js_error(message: impl Into<String>) -> Thrown {
   named_error("Error", message)
 }
 
-/// The error reported when a request fails: a cancellation once the signal
-/// aborted, the request's own error otherwise.
 pub(crate) fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown {
   if signal.aborted() {
     js_error("Login cancelled")
@@ -19,13 +16,10 @@ pub(crate) fn error_or_cancelled(error: Thrown, signal: &AbortSignal) -> Thrown 
   }
 }
 
-/// An `Error` with a custom `name`.
 pub(crate) fn named_error(name: &str, message: impl Into<String>) -> Thrown {
   ErrorObject::named(name, message).thrown()
 }
 
-/// `AbortSignal.timeout(ms)`: aborts with a `TimeoutError` after `ms`.
-/// Needs a tokio runtime; the timer task ends with the timeout.
 pub(crate) fn timeout_signal(ms: u64) -> AbortSignal {
   let controller = AbortController::new();
   let signal = controller.signal();
@@ -39,7 +33,6 @@ pub(crate) fn timeout_signal(ms: u64) -> AbortSignal {
   signal
 }
 
-/// `Date.now()`: epoch milliseconds as a JS number.
 pub(crate) fn date_now() -> f64 {
   let elapsed = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)

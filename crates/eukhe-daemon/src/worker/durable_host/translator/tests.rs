@@ -117,7 +117,6 @@ fn streaming_builds_the_partial_from_text_thinking_and_toolcall_changes() {
     start[0]["assistantMessageEvent"],
     json!({ "type": "start" })
   );
-  // The streaming partial's `pending` stop reason is shown as `stop`.
   assert_eq!(start[0]["message"]["stopReason"], "stop");
 
   let frames = translator.translate_wire(&update(json!([
@@ -147,7 +146,6 @@ fn streaming_builds_the_partial_from_text_thinking_and_toolcall_changes() {
   assert_eq!(frames[1]["message"]["content"][0]["thinking"], "plan");
   assert!(frames[2]["assistantMessageEvent"].get("delta").is_none());
   assert_eq!(frames[6]["assistantMessageEvent"]["delta"], "ls");
-  // Each frame carries the full partial after its change.
   assert_eq!(
     frames[6]["message"]["content"],
     json!([
@@ -187,7 +185,6 @@ fn coalescing_merges_same_kind_and_replaces_on_a_kind_switch() {
   assert!(translator.flush_wire().is_none());
   assert!(!translator.has_parked());
 
-  // A kind switch replaces the parked update.
   translator.translate_wire(&update(json!([
         { "type": "text_delta", "contentIndex": 0, "delta": "c" },
         { "type": "thinking_start", "contentIndex": 1, "block": { "type": "thinking", "thinking": "" } },
@@ -548,7 +545,6 @@ fn a_handover_commit_opens_the_next_run_before_its_placed_input() {
   assert_eq!(
     types(&frames),
     [
-      // The unstreamed answer streams start to end (immediate mode).
       "message_start",
       "message_update",
       "message_update",
@@ -589,7 +585,6 @@ fn an_input_row_shows_in_place_of_its_user_entry() {
       json!({ "type": "message_end", "message": row }),
     ]
   );
-  // A later user entry (nothing before it stands for it) shows again.
   let user_two = json!({ "role": "user", "content": "again", "timestamp": 6 });
   let frames = translator.translate_batch_wire(&[event(json!({
       "type": "message_end", "entry": entry(5, "pi.user", Some(user_two.clone()), None)
@@ -670,10 +665,8 @@ fn tool_output_windows_trim_utf16_units_and_append() {
     json!({ "content": [{ "type": "text", "text": "héllo 😀 world" }], "details": null })
   );
   assert_eq!(frame["args"], json!({ "command": "ls" }));
-  // "héllo " is 6 UTF-16 units.
   let frame = tool_update(&mut translator, &json!({ "output": { "trimStart": 6 } }));
   assert_eq!(frame["partialResult"]["content"][0]["text"], "😀 world");
-  // One unit ends inside the surrogate pair: the whole char goes.
   let frame = tool_update(
     &mut translator,
     &json!({ "output": { "trimStart": 1, "append": "!" } }),
@@ -714,7 +707,6 @@ fn a_starting_status_shows_its_message_as_the_loader_note() {
         "details": details,
     })
   );
-  // Removed details (`Some(null)`, which JSON cannot spell) clear the note.
   let frames = translator.translate_wire(&AgentEvent::ToolExecutionUpdate {
     call: ToolEventCall {
       tool_call_id: "c1".to_owned(),
@@ -776,7 +768,6 @@ fn a_faulted_tool_ends_with_its_batch_failure_or_the_bare_fact() {
     })]
   );
 
-  // A standalone failure after the tool ended cannot explain the next call.
   translator.translate_wire(&event(json!({
       "type": "task_failed", "taskId": 9, "kind": "pi.tool", "message": "late",
   })));
@@ -875,7 +866,6 @@ fn custom_entries_go_out_as_a_message_pair() {
   );
   assert_eq!(translator.mirror().entries.len(), 2);
 
-  // Other display-only entries add no frames.
   let state = entry(
     7,
     "eukhe.custom-state",
@@ -1082,7 +1072,6 @@ fn an_unsuccessful_automatic_compaction_ends_after_its_outcome_row() {
     })
   );
 
-  // With nothing held, a row is its pair alone.
   let frames = translator.translate_wire(&outcome_row(
     7,
     "Auto-compaction skipped: Already compacted",
@@ -1123,7 +1112,6 @@ fn a_background_compaction_ends_when_its_queued_summary_lands() {
   let frames = translator.translate_wire(&event(json!({ "type": "entry_appended", "entry": row })));
   assert_eq!(types(&frames), ["message_start", "message_end"]);
 
-  // The run's boundary places the summary (the generation's commit).
   let wrapped = "The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>";
   let mut summary = entry(
     9,
@@ -1302,7 +1290,6 @@ fn run_end_clears_the_live_state() {
   translator.translate_wire(&update(json!([
       { "type": "text_start", "contentIndex": 0, "block": { "type": "text", "text": "" } },
   ])));
-  // Any other frame flushes the parked update first.
   let before = unix_ms(now_ms());
   let frames = translator.translate_wire(&event(json!({
       "type": "tool_execution_start", "toolCallId": "c1", "toolName": "bash", "args": {},
@@ -1310,7 +1297,6 @@ fn run_end_clears_the_live_state() {
   let after = unix_ms(now_ms());
   assert_eq!(types(&frames), ["message_update", "tool_execution_start"]);
   assert!(!translator.has_parked());
-  // The running tool records when its start arrived.
   let started = translator.mirror().tools[0].started_at_ms;
   assert!(
     started.is_some_and(|at| (before..=after).contains(&at)),
@@ -1329,7 +1315,6 @@ fn run_end_clears_the_live_state() {
     })
   );
   let frames = translator.translate_wire(&event(json!({ "type": "run_end", "inputs": [3] })));
-  // The run ended inside the retry episode: it closes failed first.
   assert_eq!(
     frames,
     [
@@ -1360,8 +1345,6 @@ fn auto_retry_frames() {
     message["errorMessage"] = json!(error);
     event(json!({ "type": "message_end", "entry": entry(id, "pi.assistant", Some(message), None) }))
   };
-  // The second attempt's retry ends a minute from now: the frame carries
-  // what is left of that wait.
   let at = now_ms() + 60_000.0;
   let frames = translator.translate_batch_wire(&[
     failed(4, "overloaded"),
@@ -1387,7 +1370,6 @@ fn auto_retry_frames() {
     Some(&json!({ "type": "auto_retry_end", "success": true, "attempt": 1 }))
   );
 
-  // A second episode that gives up closes at the turn's end.
   translator.translate_batch_wire(&[
     failed(6, "down"),
     event(json!({ "type": "auto_retry_start", "attempt": 1, "at": 0.0, "errorMessage": "down" })),
@@ -1399,8 +1381,6 @@ fn auto_retry_frames() {
     json!({ "type": "auto_retry_end", "success": false, "attempt": 1,
                 "finalError": "still down" })
   );
-  // The turn_end carries the turn's terminal (failed) assistant message
-  // and its (empty) tool results, no separate error.
   assert_eq!(frames[1]["type"], "turn_end");
   assert_eq!(frames[1]["message"]["errorMessage"], "still down");
   assert_eq!(frames[1]["toolResults"], json!([]));
@@ -1418,7 +1398,6 @@ fn a_retried_attempt_ends_its_streamed_message_before_the_retry_starts() {
             { "type": "thinking_start", "contentIndex": 0, "block": { "type": "thinking", "thinking": "" } },
             { "type": "thinking_delta", "contentIndex": 0, "delta": "plan" },
         ])));
-    // A reply cut at the output limit while still reasoning.
     let cut = assistant(
       json!([{ "type": "thinking", "thinking": "plan" }]),
       "length",
@@ -1432,7 +1411,6 @@ fn a_retried_attempt_ends_its_streamed_message_before_the_retry_starts() {
           "type": "message_end", "entry": entry(4, "pi.assistant", Some(cut), None),
       })),
     ]);
-    // Coalesced: the parked thinking delta; immediate: the block's end.
     assert_eq!(
       types(&frames),
       ["message_update", "message_end", "auto_retry_start"],
@@ -1440,7 +1418,6 @@ fn a_retried_attempt_ends_its_streamed_message_before_the_retry_starts() {
     );
     assert_eq!(frames[1]["message"]["stopReason"], "length");
     assert_eq!(translator.mirror().partial, None);
-    // The retry's answer closes the episode recovered.
     let answer = assistant(json!([{ "type": "text", "text": "ok" }]), "stop", 1);
     let frames = translator.translate_wire(&event(json!({
         "type": "message_end", "entry": entry(5, "pi.assistant", Some(answer), None),

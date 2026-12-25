@@ -1,18 +1,8 @@
-# eukhe: the proof of LAW all_switch_keeps_others
-#
-# PROOF: split the settings into fields and the role: every role but
-# speech and dictation is reached (the premise is True == False); speech
-# and dictation keep their own setting through the switch and, taking no
-# chat model, resolve the same under any all-roles setting (split on their
-# own setting).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles
 import ../base/logic/logic.bend as LLogicLogic
 
-# a role that takes no chat model resolves the same under any all-roles
-# setting
 def kos.local(+r: Mr.Role, c: Mr.Choice, -x: Mr.Choice, -y: Mr.Choice, +t: {Mr.takes_chat(r) == False{} : Bool}) -> {Some{Mr.source(r, c, x)} == Some{Mr.source(r, c, y)} : Maybe<&2, Mr.Src>}:
   match c:
     case Mr.Unset{}:

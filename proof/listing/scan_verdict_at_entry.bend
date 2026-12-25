@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW scan_verdict_at_entry
-#
-# PROOF: the code's scan answers each entry in place (vn.nth: the verdict
-# at the length of pre is the code's pick of e against the whole listing),
-# the code's pick is the spec's verdict (ls.pick), and an entry's verdict
-# lists n as a storage, resp. a legacy file, exactly as R5 says
-# (lsv.store1, lsv.legacy1).
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls
@@ -13,7 +5,6 @@ import ../../laws/listing.bend as Listing
 import ./base/scan.bend as LA
 import ./base/verdict.bend as LV
 
-# the verdict at the place of e is the code's pick of e
 def vn.nth(pre: List<&2, Sg.Seen>, +e: Sg.Seen, +post: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> {Listing.sp_nth(Ls.scan.go(List.append(&2, Sg.Seen, pre, e <> post), all), List.length(&2, Sg.Seen, pre)) == Some{Ls.pick(e, all)} : Maybe<&2, Ls.Pick>}:
   match pre:
     case Nil{}:

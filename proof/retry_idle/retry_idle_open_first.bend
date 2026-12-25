@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_idle_open_first
-# A spelled 1 ms open is read whole (LA.ri.open_spelled) and arms the
-# model's open: its fire at 0 sleeps 1 + e - 0. A deadline of 0 computes to
-# a stall, and the stalled state answers every event nothing (so.last of
-# idle_stalls_once).
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

@@ -27,16 +27,12 @@ import math
 import sys
 from pathlib import Path
 
-import models_dev  # same release-scripts directory
+import models_dev
 
 ROOT = Path(__file__).resolve().parents[3]
 
-# The bundled asset names (spec §3.2; TS bundledCatalogFiles).
 BUNDLED_CATALOG_FILES = ("models.bundled.json",)
 
-# Release-gate minimum (spec §3.2/§3.9): the models asset carries the
-# models.dev models the compiled catalog lacks, over 29 distinct transport
-# tuples at the pinned snapshot (the gate catches a truncated asset).
 MIN_MODEL_TRANSPORT_TUPLES = 20
 
 
@@ -45,14 +41,6 @@ def fail(message: str) -> None:
   sys.exit(1)
 
 
-# --------------------------------------------------------------------------
-# Validation (imported by the release packer: assemble_artifacts.py,
-# package_release.py, verify_release.py)
-# --------------------------------------------------------------------------
-
-# The runtime's strict model entry schema (CatalogModelSchema:
-# deny_unknown_fields, TS strictObject): one unknown key makes the strict
-# parse drop the WHOLE asset, so the packaging gate rejects it too.
 _MODEL_ENTRY_KEYS = {
   "id",
   "name",
@@ -177,11 +165,6 @@ def validate_bundled_catalog_dir(directory, allow_small_fixture: bool = False) -
       directory / "models.bundled.json", allow_small_fixture
     ),
   }
-
-
-# --------------------------------------------------------------------------
-# Generation
-# --------------------------------------------------------------------------
 
 
 def models_body() -> str:

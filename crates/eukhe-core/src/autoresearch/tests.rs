@@ -33,8 +33,6 @@ fn git(repo: &Path, args: &[&str]) -> String {
   String::from_utf8_lossy(&out.stdout).trim().to_owned()
 }
 
-/// A repository on `main` with one commit; a throwaway repo, so it
-/// carries its own identity and never signs.
 fn repository(dir: &Path) {
   git(dir, &["init", "-q", "-b", "main"]);
   git(dir, &["config", "user.name", "autoresearch test"]);
@@ -81,7 +79,6 @@ enum HookDecision {
   Refuse,
 }
 
-/// Hooks that answer `allow` before each step and keep what they saw.
 struct Hooks {
   decision: HookDecision,
   asked: Mutex<Vec<String>>,
@@ -122,7 +119,6 @@ impl Steps for Hooks {
   }
 }
 
-/// The `autoresearch` system prompt section for the Lab's current view.
 async fn section(lab: &Autoresearch) -> Option<String> {
   let (snapshot, branch) = lab.view().await.unwrap();
   super::prompt::text(&snapshot, branch.as_deref())
@@ -171,7 +167,6 @@ async fn the_loop_runs_end_to_end_on_a_real_repository() {
   repository(&repo);
   let lab = lab(home.path(), &repo);
 
-  // `/autoresearch <goal>` from a clean tree: a new branch, mode on.
   let begun = lab.begin("Speed up the parser").await.unwrap();
   let date = crate::platform::local_time(std::time::SystemTime::now()).unwrap();
   let branch = format!(
@@ -181,8 +176,6 @@ async fn the_loop_runs_end_to_end_on_a_real_repository() {
   assert_eq!(begun, Branch::Created(branch.clone()));
   assert_eq!(git(&repo, &["branch", "--show-current"]), branch);
 
-  // The setup phase of the system prompt section: the harness first, on
-  // this branch; the goal is the user's message, not repeated here.
   let setup = section(&lab).await.expect("the mode is on");
   assert!(
     setup.starts_with(&format!(
@@ -197,7 +190,6 @@ The user's message that turned the mode on is the goal."
   );
   assert!(!setup.contains("Speed up the parser"), "{setup}");
 
-  // The harness, then init: the harness becomes the baseline commit.
   std::fs::write(repo.join("autoresearch.sh"), HARNESS).unwrap();
   let init = lab
     .init(InitArgs {
@@ -223,8 +215,6 @@ The user's message that turned the mode on is the goal."
     "autoresearch: harness"
   );
 
-  // The loop phase: the experiment, its metric and cap, and the loop's
-  // instructions.
   let looping = section(&lab).await.expect("the mode is on");
   assert!(
     looping.starts_with(&format!(
@@ -236,7 +226,6 @@ Follow the autoresearch skill."
   );
   assert!(looping.ends_with("never game the benchmark."), "{looping}");
 
-  // Baseline: passes, parses both metrics, keeps (nothing to commit).
   let baseline = run(&lab).await;
   assert_eq!(baseline["run"]["passed"], json!(true));
   assert_eq!(baseline["run"]["metric"], json!("10"));
@@ -250,7 +239,6 @@ Follow the autoresearch skill."
   assert_eq!(kept.value["git"], json!("nothing to commit"));
   assert_eq!(kept.value["state"]["baseline"], json!("10"));
 
-  // A better run kept: committed with its result.
   std::fs::write(repo.join("value.txt"), "8\n").unwrap();
   assert_eq!(run(&lab).await["run"]["metric"], json!("8"));
   let kept = lab.log(log(Status::Keep, "cache the table")).await.unwrap();
@@ -263,11 +251,8 @@ Follow the autoresearch skill."
     "cache the table\n\nResult: {\"status\":\"keep\",\"time_ms\":8}"
   );
   assert_eq!(kept.value["state"]["best"], json!("8"));
-  // Runs do not change the section: the loop keeps one recorded text.
   assert_eq!(section(&lab).await.as_ref(), Some(&looping));
 
-  // A worse run: the Lab refuses its keep and logs nothing; the discard
-  // resets the tree (tracked change and untracked file).
   std::fs::write(repo.join("value.txt"), "9\n").unwrap();
   run(&lab).await;
   std::fs::write(repo.join("junk.txt"), "scratch\n").unwrap();
@@ -281,8 +266,6 @@ Follow the autoresearch skill."
   );
   assert!(!repo.join("junk.txt").exists());
 
-  // A failing run: not passed, logged as a crash; the fourth log reaches
-  // the cap, which stops the loop and turns the mode off.
   std::fs::write(repo.join("exit.txt"), "1\n").unwrap();
   let crashed = run(&lab).await;
   assert_eq!(crashed["run"]["passed"], json!(false));
@@ -293,11 +276,9 @@ Follow the autoresearch skill."
     .unwrap();
   assert_eq!(stopped.value["stopped"], json!(true));
   assert_eq!(stopped.mode, Mode::Off);
-  // Mode off: no section.
   assert_eq!(section(&lab).await, None);
   assert!(!repo.join("exit.txt").exists());
 
-  // A reopen replays the log to the very same state.
   let live = lab.snapshot().await.unwrap();
   let workspace = Workspace::of(&repo).await.unwrap();
   let dir = Store::dir_of(&home.path().join("autoresearch"), &workspace);
@@ -305,8 +286,6 @@ Follow the autoresearch skill."
   assert_eq!(replayed.snapshot().unwrap(), live);
 }
 
-/// The branch of a long prompt is a few of its words; a taken name gets
-/// `-2`; a resumed session keeps the branch it is on, whatever the goal.
 #[tokio::test]
 async fn the_branch_name_is_short_unique_and_stable() {
   let home = tempfile::tempdir().unwrap();
@@ -326,15 +305,11 @@ tokenizer, and keep every existing test passing while you iterate on the benchma
   assert_eq!(begun, Branch::Created(second.clone()));
   assert_eq!(git(&repo, &["branch", "--show-current"]), second);
 
-  // A resume on the branch, with another goal: the name stays.
   let resumed = lab.begin("a different goal altogether").await.unwrap();
   assert_eq!(resumed, Branch::Kept(second.clone()));
   assert_eq!(git(&repo, &["branch", "--show-current"]), second);
 }
 
-/// Each step of a run goes to the caller's hooks, as a `bash` call's do
-/// (spec I4, I12): asked before it runs, handed over once it ran; a step
-/// the hooks refuse does not run, and the reply says why.
 #[tokio::test]
 async fn a_runs_steps_go_through_the_callers_hooks() {
   let home = tempfile::tempdir().unwrap();
@@ -390,11 +365,6 @@ async fn a_runs_steps_go_through_the_callers_hooks() {
   );
 }
 
-/// The `autoresearch.init` host request of a real session, from a clean
-/// tree that holds the harness: the init starts the loop's autonomous run
-/// (its state a durable JSON document) and the reply is exact JSON. A
-/// limit past `Number.MAX_SAFE_INTEGER` failed that commit after the init
-/// had taken effect, so the model read a failure.
 #[tokio::test]
 async fn the_init_host_request_starts_the_loop_and_answers_exact_json() {
   use eukhe_ai::models::{create_models, CreateModelsOptions};

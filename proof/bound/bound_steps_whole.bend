@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_steps_whole: every text adds its bytes and newlines and sets whether the output ends inside a line, whatever the stream stored; a look reads only those counts
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
@@ -7,7 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/bound.bend as Bound
 import ./base.bend as LBound
 
-# a stream's counts, its stored bytes set aside
 def sw.cnt(s: Bd.St) -> Bd.St:
   match s:
     case Bd.St{c, b, nl, op, sd}:
@@ -53,7 +50,6 @@ def sw.nl(s: Bd.St) -> Nat:
     case Bd.St{c, b, nl, op, sd}:
       nl
 
-# a text adds its counts, whatever the stream stored
 def sw.out(s: Bd.St, +n: Nat, +k: Nat, o: Bool) -> {sw.cnt(Bound.bd_fst.act(Bd.out(s, n, k, o))) == Bd.St{sw.cap(s), Nat.add(sw.b(s), n), Nat.add(sw.nl(s), k), o, 0n} : Bd.St}:
   match s:
     case Bd.St{c, +b, +nl, op, +sd}:
@@ -66,7 +62,6 @@ def sw.cnt_eq(s: Bd.St, +rest: List<&2, Bound.BdText>, +n: Nat, +k: Nat, o: Bool
     case Bd.St{c, b, nl, op, sd}:
       {==}
 
-# the counts after the texts depend only on the counts before them
 def sw.same(es: List<&2, Bound.BdText>, +s: Bd.St) -> {sw.cnt(Bound.bd_drive(es, s)) == sw.cnt(Bound.bd_drive(es, sw.cnt(s))) : Bd.St}:
   match es:
     case Nil{}:
@@ -102,7 +97,6 @@ def sw.sum(es: List<&2, Bound.BdText>, +c: Bd.Cap, +b: Nat, +nl: Nat, op: Bool) 
           %LBound.bnd.add_assoc(nl, k, Bound.bd_sum_k(rest)) : {Bd.St{c, Nat.add(Nat.add(b, n), Bound.bd_sum_n(rest)), Nat.add(Nat.add(nl, k), Bound.bd_sum_k(rest)), Bound.bd_last(rest, o), 0n} == Bd.St{c, Nat.add(Nat.add(b, n), Bound.bd_sum_n(rest)), _, Bound.bd_last(rest, o), 0n} : Bd.St}
           {==}
 
-# a look reads only the counts
 def sw.look(s: Bd.St, x: Bd.Body) -> {Bound.bd_seen_slice(Bd.look(s, x)) == Bound.bd_seen_slice(Bd.look(sw.cnt(s), x)) : Bd.Slice}:
   match s:
     case Bd.St{c, b, nl, op, sd}:

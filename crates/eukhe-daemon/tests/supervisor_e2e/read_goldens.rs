@@ -30,8 +30,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
   );
   let created = client.read_response("c1");
   assert_eq!(created["success"], true, "create failed: {created}");
-  // `id` is the short display/selector id; `sessionId` is the persisted
-  // session UUID (what `get_session_header` / `get_session_stats` report).
   let session_id = created["data"]["id"]
     .as_str()
     .or_else(|| created["data"]["sessionId"].as_str())
@@ -42,8 +40,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
     .expect("sessionId in create response")
     .to_string();
 
-  // Attach like the lifecycle test: the turn's streamed events go to
-  // attached clients only.
   client.send_command(
     "a1",
     &serde_json::json!({ "type": "attach", "activeSessionId": session_id }),
@@ -57,12 +53,8 @@ fn session_stats_and_header_match_live_daemon_goldens() {
   );
   let (ack, mut turn_lines) = client.read_response_and_lines("p1");
   assert_eq!(ack["success"], true, "prompt failed: {ack}");
-  // The turn's events may precede the prompt reply (TS order), so the
-  // lines buffered during the ack count toward the drain.
   client.take_session_event(&mut turn_lines, "turn_end");
 
-  // get_session_header: same key set and header shape as the TS golden:
-  // {"header": { type, version, id, timestamp, cwd, parentSession?, rlmDepth?, git? }}.
   client.send_command(
     "h1",
     &serde_json::json!({ "type": "get_session_header", "activeSessionId": session_id }),
@@ -86,8 +78,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
     .keys()
     .map(String::as_str)
     .collect();
-  // The TS session-file header key order (the comment above): the JSON
-  // map preserves insertion order, so this is the wire byte order.
   assert_eq!(
     header_keys,
     vec!["type", "version", "id", "timestamp", "cwd", "rlmDepth"]
@@ -113,8 +103,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
   assert_eq!(data["toolResults"], 0);
   assert_eq!(data["totalMessages"], 2);
   assert_eq!(data["cost"], 0.0);
-  // The faux provider's usage (engine-decided numbers): the total sums
-  // the parts.
   let tokens = &data["tokens"];
   let part = |key: &str| tokens[key].as_u64().expect("token count");
   assert!(part("input") > 0 && part("output") > 0, "tokens: {tokens}");
@@ -144,7 +132,6 @@ fn session_stats_and_header_match_live_daemon_goldens() {
     ]
   );
 
-  // Unknown active session selector fails with the TS error string.
   client.send_command(
     "h2",
     &serde_json::json!({ "type": "get_session_stats", "activeSessionId": "nope" }),

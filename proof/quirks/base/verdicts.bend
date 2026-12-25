@@ -1,23 +1,9 @@
-# eukhe: lemmas of area quirks: the model's verdicts, rule by rule
-#
-# The verdict at index i of verdicts.go(rs, known, i0) is the verdict of
-# rule i on the rules after it, whose clash scan (clash.go) starts at the
-# index i0 + i + 1. qv.cg_none and qv.cg_some read that scan: no hit means
-# no later rule clashes; a hit at J is a rule that clashes, J - n places
-# on from where the scan started at n; qv.cg_first: no rule before it
-# clashes.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/infer.bend as If
 import ../../../laws/quirks.bend as Quirks
 import ../base.bend as QP
 
-# Logic
-# -----
-
-
-# a True that is False proves anything
 def qv.absurd_tf(-G: Type, e: {True{} == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
@@ -28,11 +14,9 @@ def qv.is_some(-A: Data, m: Maybe<&2, A>) -> Bool:
     case Some{x}:
       True{}
 
-# None is never Some
 def qv.none_some(-A: Data, -G: Type, -x: A, e: {None{} == Some{x} : Maybe<&2, A>}) -> G:
   Logic.absurd(G, Equal.cong(Maybe<&2, A>, Bool, m => qv.is_some(A, m), None{}, Some{x}, e))
 
-# Some is never None
 def qv.some_none(-A: Data, -G: Type, -x: A, e: {Some{x} == None{} : Maybe<&2, A>}) -> G:
   qv.absurd_tf(G, Equal.cong(Maybe<&2, A>, Bool, m => qv.is_some(A, m), Some{x}, None{}, e))
 
@@ -43,12 +27,8 @@ def qv.or(-A: Data, d: A, m: Maybe<&2, A>) -> A:
     case Some{x}:
       x
 
-# Some is one to one
 def qv.some_inj(-A: Data, +x: A, -y: A, e: {Some{x} == Some{y} : Maybe<&2, A>}) -> {x == y : A}:
   Equal.cong(Maybe<&2, A>, A, m => qv.or(A, x, m), Some{x}, Some{y}, e)
-
-# Numbers
-# -------
 
 def qv.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -64,7 +44,6 @@ def qv.add_succ(n: Nat, -k: Nat) -> {Nat.add(n, 1n+k) == 1n+Nat.add(n, k) : Nat}
     case 1n+p:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, 1n+k), 1n+Nat.add(p, k), qv.add_succ(p, k))
 
-# n + k is never below n
 def qv.lt_add(n: Nat, k: Nat) -> {Nat.is_lt(Nat.add(n, k), n) == False{} : Bool}:
   match n:
     case 0n:
@@ -76,10 +55,6 @@ def qv.lt_add(n: Nat, k: Nat) -> {Nat.is_lt(Nat.add(n, k), n) == False{} : Bool}
     case 1n+p:
       qv.lt_add(p, k)
 
-# The model's clash scan
-# ----------------------
-
-# no hit: no rule of xs clashes with r
 def qv.cg_none(xs: List<&2, If.Rule>, +r: If.Rule, +n: Nat, b: Bool, eb: {If.clash.head(r, xs) == b : Bool}, e: {If.clash.go(xs, r, n, b) == None{} : Maybe<&2, Nat>}, k: Nat, -s: If.Rule, g: {List.get(&2, If.Rule, xs, k) == Some{s} : Maybe<&2, If.Rule>}) -> {Quirks.qs_clash(r, s) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -96,11 +71,9 @@ def qv.cg_none(xs: List<&2, If.Rule>, +r: If.Rule, +n: Nat, b: Bool, eb: {If.cla
             case 1n+k1:
               qv.cg_none(t, r, 1n+n, If.clash.head(r, t), {==}, e, k1, s, g)
 
-# a hit at J: the rule J - n places on clashes with r
 def qv.HIT(xs: List<&2, If.Rule>, r: If.Rule, n: Nat, J: Nat) -> Type:
   Sigma<&1, &1, Nat, k => {J == Nat.add(n, k) : Nat} & {Quirks.qs_clash_at(r, List.get(&2, If.Rule, xs, k)) == True{} : Bool}>
 
-# a hit in t, scanned from 1 + n, is a hit in x <> t from n
 def qv.hit_next(-x: If.Rule, -t: List<&2, If.Rule>, -r: If.Rule, +n: Nat, -J: Nat, h: qv.HIT(t, r, 1n+n, J)) -> qv.HIT(x <> t, r, n, J):
   (k, p) = h
   (ej, ec) = p
@@ -118,7 +91,6 @@ def qv.cg_some(xs: List<&2, If.Rule>, +r: If.Rule, +n: Nat, -J: Nat, b: Bool, eb
         case False{}:
           qv.hit_next(x, t, r, n, J, qv.cg_some(t, r, 1n+n, J, If.clash.head(r, t), {==}, e))
 
-# a hit at J is the first: no rule before it clashes with r
 def qv.cg_first(xs: List<&2, If.Rule>, +r: If.Rule, +n: Nat, +J: Nat, b: Bool, eb: {If.clash.head(r, xs) == b : Bool}, e: {If.clash.go(xs, r, n, b) == Some{J} : Maybe<&2, Nat>}, k: Nat, -s: If.Rule, g: {List.get(&2, If.Rule, xs, k) == Some{s} : Maybe<&2, If.Rule>}, lt: {Nat.is_lt(Nat.add(n, k), J) == True{} : Bool}) -> {Quirks.qs_clash(r, s) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -136,9 +108,6 @@ def qv.cg_first(xs: List<&2, If.Rule>, +r: If.Rule, +n: Nat, +J: Nat, b: Bool, e
             case 1n+k1:
               +lt1 = Equal.trans(Bool, Nat.is_lt(1n+Nat.add(n, k1), J), Nat.is_lt(Nat.add(n, 1n+k1), J), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, J), 1n+Nat.add(n, k1), Nat.add(n, 1n+k1), Equal.sym(Nat, Nat.add(n, 1n+k1), 1n+Nat.add(n, k1), qv.add_succ(n, k1))), lt)
               qv.cg_first(t, r, 1n+n, J, If.clash.head(r, t), {==}, e, k1, s, g, lt1)
-
-# The verdict on one rule
-# -----------------------
 
 def qv.isF(m: Maybe<&2, If.Verdict>) -> Bool:
   match m:
@@ -179,7 +148,6 @@ def qv.at(m: Maybe<&2, If.Verdict>) -> Nat:
         case If.ClashAt{j}:
           j
 
-# a fine verdict: the scan found no clash
 def qv.v_fine(k: Bool, c: Maybe<&2, Nat>, e: {Some{If.verdict(k, c)} == Some{If.Fine{}} : Maybe<&2, If.Verdict>}) -> {c == None{} : Maybe<&2, Nat>}:
   match k:
     case False{}:
@@ -191,7 +159,6 @@ def qv.v_fine(k: Bool, c: Maybe<&2, Nat>, e: {Some{If.verdict(k, c)} == Some{If.
         case Some{j}:
           Logic.absurd({Some{j} == None{} : Maybe<&2, Nat>}, Equal.cong(Maybe<&2, If.Verdict>, Bool, qv.isF, Some{If.ClashAt{j}}, Some{If.Fine{}}, e))
 
-# a clash verdict: the scan hit
 def qv.v_clash(k: Bool, c: Maybe<&2, Nat>, -J: Nat, e: {Some{If.verdict(k, c)} == Some{If.ClashAt{J}} : Maybe<&2, If.Verdict>}) -> {c == Some{J} : Maybe<&2, Nat>}:
   match k:
     case False{}:
@@ -203,7 +170,6 @@ def qv.v_clash(k: Bool, c: Maybe<&2, Nat>, -J: Nat, e: {Some{If.verdict(k, c)} =
         case Some{j}:
           Equal.cong(Nat, Maybe<&2, Nat>, x => Some{x}, j, J, Equal.cong(Maybe<&2, If.Verdict>, Nat, qv.at, Some{If.ClashAt{j}}, Some{If.ClashAt{J}}, e))
 
-# a verdict says a known directive exactly when it is known
 def qv.v_heard(k: Bool, c: Maybe<&2, Nat>) -> {Quirks.qs_heard(Some{If.verdict(k, c)}) == k : Bool}:
   match k:
     case False{}:
@@ -215,10 +181,6 @@ def qv.v_heard(k: Bool, c: Maybe<&2, Nat>) -> {Quirks.qs_heard(Some{If.verdict(k
         case Some{j}:
           {==}
 
-# The verdicts, rule by rule
-# --------------------------
-
-# rule i's verdict says its directive is known exactly when it is
 def qv.heard(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, -r: If.Rule, at: {List.get(&2, If.Rule, rs, i) == Some{r} : Maybe<&2, If.Rule>}) -> {Quirks.qs_heard(List.get(&2, If.Verdict, If.verdicts.go(rs, known, i0), i)) == Quirks.qs_mem(known, Quirks.qs_dir(r)) : Bool}:
   match rs:
     case Nil{}:
@@ -233,7 +195,6 @@ def qv.heard(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, -r:
         case 1n+i1:
           qv.heard(rest, known, 1n+i0, i1, r, at)
 
-# a fine rule i clashes with no later rule j
 def qv.fine(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, j: Nat, -r: If.Rule, -s: If.Rule, at: {List.get(&2, If.Rule, rs, i) == Some{r} : Maybe<&2, If.Rule>}, fine: {List.get(&2, If.Verdict, If.verdicts.go(rs, known, i0), i) == Some{If.Fine{}} : Maybe<&2, If.Verdict>}, later: {List.get(&2, If.Rule, rs, j) == Some{s} : Maybe<&2, If.Rule>}, after: {Nat.is_lt(i, j) == True{} : Bool}) -> {Quirks.qs_clash(r, s) == False{} : Bool}:
   match rs:
     case Nil{}:
@@ -254,7 +215,6 @@ def qv.fine(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, j: N
             case 1n+j1:
               qv.fine(rest, known, 1n+i0, i1, j1, r, s, at, fine, later, after)
 
-# a clash verdict of rule i: the index of a later rule it clashes with
 def qv.CL(rs: List<&2, If.Rule>, r: If.Rule, i0: Nat, i: Nat, J: Nat) -> Type:
   Sigma<&1, &1, Nat, p => {J == Nat.add(i0, p) : Nat} & ({Nat.is_lt(i, p) == True{} : Bool} & {Quirks.qs_clash_at(r, List.get(&2, If.Rule, rs, p)) == True{} : Bool})>
 
@@ -280,7 +240,6 @@ def qv.clash(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, -r:
         case 1n+i1:
           qv.cl_next(r1, rest, r, i0, i1, J, qv.clash(rest, known, 1n+i0, i1, r, J, at, v))
 
-# a clash verdict of rule i at J: no rule k between them clashes
 def qv.first(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, k: Nat, -r: If.Rule, -s: If.Rule, +J: Nat, at: {List.get(&2, If.Rule, rs, i) == Some{r} : Maybe<&2, If.Rule>}, v: {List.get(&2, If.Verdict, If.verdicts.go(rs, known, i0), i) == Some{If.ClashAt{J}} : Maybe<&2, If.Verdict>}, mid: {List.get(&2, If.Rule, rs, k) == Some{s} : Maybe<&2, If.Rule>}, after: {Nat.is_lt(i, k) == True{} : Bool}, before: {Nat.is_lt(Nat.add(i0, k), J) == True{} : Bool}) -> {Quirks.qs_clash(r, s) == False{} : Bool}:
   match rs:
     case Nil{}:
@@ -303,10 +262,6 @@ def qv.first(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i0: Nat, i: Nat, k: 
               +b1 = Equal.trans(Bool, Nat.is_lt(1n+Nat.add(i0, k1), J), Nat.is_lt(Nat.add(i0, 1n+k1), J), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(z, J), 1n+Nat.add(i0, k1), Nat.add(i0, 1n+k1), Equal.sym(Nat, Nat.add(i0, 1n+k1), 1n+Nat.add(i0, k1), qv.add_succ(i0, k1))), before)
               qv.first(rest, known, 1n+i0, i1, k1, r, s, J, at, v, mid, after, b1)
 
-# The count of faults
-# -------------------
-
-# no verdict is a fault exactly when every verdict is fine
 def qv.faults(vs: List<&2, If.Verdict>) -> {Nat.is_eq(Quirks.qs_faults(vs), 0n) == If.fine_all(vs) : Bool}:
   match vs:
     case Nil{}:

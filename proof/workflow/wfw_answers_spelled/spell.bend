@@ -1,9 +1,3 @@
-# eukhe: lemmas of the workflow entry proofs: the spelling
-#
-# The laws' spelling of a request is the entry's encoding (sp.req), and
-# the laws' spelled reply is the entry's answer (sp.answer). A spelled
-# request that fits reads whole (sp.ffi): the entry answers its end check.
-
 import Base
 import ../../../bend/ffi_workflow.bend as FW
 import ../../../bend/wire.bend as Wr
@@ -59,7 +53,6 @@ def sp.pool(p: W.Pool, -rest: String) -> {Workflow.wfw_spell_pool(p, rest) == FW
     case W.Pool{t, l}:
       {==}
 
-# the laws' spelling of a request is the entry's encoding
 def sp.req(q: FW.Req, +rest: String) -> {Workflow.wfw_spell_req(q, rest) == FW.put_req(q, rest) : String}:
   match q:
     case FW.AdmitReq{+prior, +k, +rows, +p}:
@@ -95,7 +88,6 @@ def sp.limits(l: W.Limits) -> {Workflow.wfw_spell_limits(l) == FW.put_limits(l, 
     case W.Limits{c, m}:
       {==}
 
-# the laws' spelled reply is the entry's answer, turned around
 def sp.answer(q: FW.Req) -> {FW.answer(q) == Workflow.wfw_spell_answer(q) : String}:
   match q:
     case FW.AdmitReq{prior, k, rows, p}:
@@ -103,8 +95,6 @@ def sp.answer(q: FW.Req) -> {FW.answer(q) == Workflow.wfw_spell_answer(q) : Stri
     case FW.LimitsReq{c, m, cap}:
       Equal.sym(String, Workflow.wfw_spell_limits(W.effective(W.Limits{c, m}, cap)), FW.put_limits(W.effective(W.Limits{c, m}, cap), ""), sp.limits(W.effective(W.Limits{c, m}, cap)))
 
-# a spelled request that fits reads whole: the entry answers its end check
-# on what is left
 def sp.ffi(+q: FW.Req, +rest: String, fits: {Workflow.wfw_req_fits(q) == True{} : Bool}) -> {FW.ffi(Workflow.wfw_spell_req(q, rest)) == FW.ffi.end(Wr.end(rest), q) : String}:
   %Equal.sym(String, Workflow.wfw_spell_req(q, rest), FW.put_req(q, rest), sp.req(q, rest)) : {FW.ffi(_) == FW.ffi.end(Wr.end(rest), q) : String}
   %LA.pww.req(q, rest, fits) : {FW.ffi.go(_) == FW.ffi.end(Wr.end(rest), q) : String}

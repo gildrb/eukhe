@@ -16,38 +16,18 @@ use serde_json::Value;
 
 use super::{HostCall, HostDeps, OpenedSession, ServiceStop};
 
-/// Hands one irreversible effect a subagent session ran to its parent,
-/// which records it in its ledger when it is the root and else hands it
-/// on; answers the effect as the root recorded it. The daemon worker of a
-/// child session sets it (`relay_ran_effect` over its supervisor link);
-/// `None`: the session is a root and records in its own ledger.
 pub type RanEffectRelay =
   Arc<dyn Fn(RanEffectDraft) -> BoxFuture<'static, SessionResult<RanEffect>> + Send + Sync>;
 
-/// Receives the report of each root run that ended with something to
-/// report (spec I6): the daemon sends it as `run_report` after the run's
-/// `agent_end`; a headless run prints it. Called from the session's run
-/// service, once per run.
 pub type RunReportSink = Arc<dyn Fn(RunReport) + Send + Sync>;
 
-/// The ledger key of the root run `live` holds: its first input; `None`
-/// while no run is live.
 #[must_use]
 pub fn run_key(live: &LiveState) -> Option<String> {
   let run = live.run.as_ref()?;
   run.inputs.first().map(|input| format!("in{input}"))
 }
 
-/// Record `draft` in the ledger of `conversation_id` in the commit `tx`,
-/// in the run live in that conversation, numbered first when the ledger
-/// has not numbered it yet (an effect can land before the run service
-/// sees its run start). While no run is live (a subagent's effect while
-/// its root is idle) it goes to the root's next run: that run's report
-/// lists it.
-///
 /// # Errors
-///
-/// Document access or draft failures, or the ledger's core call failed.
 pub async fn record_in(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -63,12 +43,7 @@ pub async fn record_in(
   record_ran(tx, conversation_id, draft, run).await
 }
 
-/// Record `draft` in the ledger of `conversation_id` in a commit of its
-/// own (a root's effect, or a subagent's its relay brought up).
-///
 /// # Errors
-///
-/// The commit failed (see [`record_in`]).
 pub async fn record_on(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -83,8 +58,6 @@ pub async fn record_on(
     .await
 }
 
-/// The draft of an irreversible effect the session `deps` ran: `key`
-/// names it within the session (`<call>:<step>`).
 pub(crate) fn draft(
   deps: &HostDeps,
   key: &str,
@@ -108,10 +81,6 @@ pub(crate) fn draft(
   }
 }
 
-/// Record `drafts`, the irreversible effects a call in `conversation_id`
-/// ran, in order: in the root's ledger (through the relay in a subagent).
-/// The effects as recorded; one that could not be recorded is logged and
-/// left out (it ran: the call's result stands).
 pub(crate) async fn record_effects(
   deps: &HostDeps,
   conversation_id: ConversationId,
@@ -139,8 +108,6 @@ pub(crate) async fn record_effects(
   recorded
 }
 
-/// What the model reads after the output of the call that ran
-/// `recorded`: one [`RanEffect::tool_note`] per line; empty for none.
 pub(crate) fn tool_notes(recorded: &[RanEffect]) -> String {
   recorded
     .iter()
@@ -149,13 +116,8 @@ pub(crate) fn tool_notes(recorded: &[RanEffect]) -> String {
     .join("\n")
 }
 
-/// The kernel host request that records an MCP call.
 const MCP_RAN_REQUEST: &str = "effects.ran";
 
-/// Register the kernel's [`MCP_RAN_REQUEST`]: `{"kind": "mcpCall",
-/// "command": "mcp <server>.<tool>"}`, sent after a call of an MCP tool
-/// its server does not declare read-only. The reply is `{"effect":
-/// <RanEffect>, "note": "[irreversible: …]"}`.
 pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
   let weak = Arc::downgrade(deps);
   deps.host_requests.register(
@@ -204,11 +166,7 @@ async fn mcp_call_ran(deps: Weak<HostDeps>, call: HostCall) -> anyhow::Result<Va
   Ok(serde_json::json!({ "note": effect.tool_note(), "effect": effect }))
 }
 
-/// Start the run service of a root session (one that records in its own
-/// ledger) when it opens.
 pub(crate) fn install(deps: &Arc<HostDeps>) {
-  // Observe the actual transition, not the coalesced ledger ticks: a
-  // new run may already be writing by the time the ledger catches up.
   deps.add_service(Box::new(|opened| {
     async move {
       let main = opened.main.id();
@@ -253,8 +211,6 @@ pub(crate) fn install(deps: &Arc<HostDeps>) {
   deps.add_service(Box::new(move |opened| start(opened, sink)));
 }
 
-/// Whether `publication` changed `conversation_id`'s live run state or
-/// its ledger.
 fn changes_runs(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
   let live = LIVE_DOC.definition().kind;
   let ledger = eukhe_durable::harness::effects::EFFECTS_DOC
@@ -274,8 +230,6 @@ fn changes_runs(publication: &CommitPublication, conversation_id: ConversationId
   })
 }
 
-/// The runs the service follows: the one live as last seen, with its
-/// number, and the key of the last run it reported (or found ended).
 struct Runs {
   harness: Harness,
   main: ConversationId,
@@ -285,9 +239,6 @@ struct Runs {
 }
 
 impl Runs {
-  /// Read the live run and the ledger: a run seen live that is no
-  /// longer, or one the ledger numbered that started and ended unseen,
-  /// reports; a live run the ledger has not numbered is numbered.
   async fn step(&mut self, cx: &Context) -> SessionResult<()> {
     let live = if let Some(live) = self.harness.snapshot(&LIVE_DOC, self.main, cx).await? {
       from_json::<LiveState>(&JsonValue::Object(live))?
@@ -333,8 +284,6 @@ impl Runs {
     Ok(())
   }
 
-  /// The run `key` (number `run`) ended: its report goes to the sink
-  /// unless it is empty.
   fn report(&mut self, state: &EffectsState, key: String, run: u64) -> SessionResult<()> {
     self.reported = Some(key);
     let report = run_report(state, run)?;
@@ -348,8 +297,6 @@ impl Runs {
   }
 }
 
-/// What the run service's queue carries: a commit that may have moved a
-/// run, or a barrier answered once every earlier entry was read.
 enum Tick {
   Commit,
   Barrier(tokio::sync::oneshot::Sender<()>),
@@ -363,8 +310,6 @@ fn start(
     let main = opened.main.id();
     let harness = opened.harness.clone();
     let cx = BACKGROUND_CONTEXT.clone();
-    // The run ended before this open was reported then (or lost with
-    // the process that saw it end).
     let reported = read_effects_state(&harness, main, &cx).await?.run_key;
     let mut runs = Runs {
       harness: harness.clone(),
@@ -373,7 +318,6 @@ fn start(
       live: None,
       reported,
     };
-    // Before scheduling resumes: a run taken up again keeps its number.
     runs.step(&cx).await?;
     let (ticks, mut ticked) = tokio::sync::mpsc::unbounded_channel::<Tick>();
     let barriers = ticks.clone();
@@ -382,15 +326,11 @@ fn start(
       let queued = barriers.send(Tick::Barrier(answer)).is_ok();
       async move {
         if queued {
-          // A stopped service answers nothing more: nothing
-          // is left to report.
           let _ = answered.await;
         }
       }
       .boxed()
     });
-    // One service per session: a second open of the same deps keeps
-    // the first barrier.
     let _ = opened.deps.runs_barrier.set(barrier);
     let commits = harness.subscribe_commits(Arc::new(
       move |publication: &CommitPublication, _cx: &Context| {
@@ -408,8 +348,6 @@ fn start(
             () = closing.notified() => None,
         };
         let Some(tick) = tick else { break };
-        // A burst of commits is one read; the barriers in it are
-        // answered after that read.
         let mut answers: Vec<_> = match tick {
           Tick::Commit => Vec::new(),
           Tick::Barrier(answer) => vec![answer],
@@ -426,8 +364,6 @@ fn start(
           let _ = answer.send(());
         }
       }
-      // The last commits before the close: a run that ended just
-      // before it still reports.
       if let Err(error) = runs.step(&cx).await {
         tracing::warn!(%error, "the run service could not read the runs at close");
       }

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW agent_tree_cancel_takes
-#
-# PROOF: the cancel is the edit at p (E.at_edit.edit_at), which with the
-# node n at p is the local cancel of n, always Took{cancel_all(n)}, put
-# back at p
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

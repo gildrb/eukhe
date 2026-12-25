@@ -1,15 +1,6 @@
-# eukhe: lemmas shared by the proofs of area shape: logic and lists of
-# places.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape
-
-# Logic
-# -----
-
-# Lists of places
-# ---------------
 
 def shb.app_nil(xs: List<&2, S.St>) -> {List.append(&2, S.St, xs, Nil{}) == xs : List<&2, S.St>}:
   match xs:
@@ -25,7 +16,6 @@ def shb.app_assoc(xs: List<&2, S.St>, +ys: List<&2, S.St>, +zs: List<&2, S.St>) 
     case x <> +t:
       Equal.cong(List<&2, S.St>, List<&2, S.St>, r => x <> r, List.append(&2, S.St, List.append(&2, S.St, t, ys), zs), List.append(&2, S.St, t, List.append(&2, S.St, ys, zs)), shb.app_assoc(t, ys, zs))
 
-# the first place of a list, as a list
 def shb.take1(xs: List<&2, S.St>) -> List<&2, S.St>:
   match xs:
     case Nil{}:
@@ -33,7 +23,6 @@ def shb.take1(xs: List<&2, S.St>) -> List<&2, S.St>:
     case x <> t:
       [x]
 
-# the end condition distributes over a list's halves
 def shb.keep_app(e: Bool, xs: List<&2, S.St>, +ys: List<&2, S.St>) -> {Shape.sp_keep(e, List.append(&2, S.St, xs, ys)) == List.append(&2, S.St, Shape.sp_keep(e, xs), Shape.sp_keep(e, ys)) : List<&2, S.St>}:
   match e:
     case False{}:
@@ -48,7 +37,6 @@ def shb.keep_app(e: Bool, xs: List<&2, S.St>, +ys: List<&2, S.St>) -> {Shape.sp_
           %Equal.sym(List<&2, S.St>, Shape.sp_keep(True{}, List.append(&2, S.St, t, ys)), List.append(&2, S.St, Shape.sp_keep(True{}, t), Shape.sp_keep(True{}, ys)), shb.keep_app(True{}, t, ys)) : {List.append(&2, S.St, a, _) == List.append(&2, S.St, List.append(&2, S.St, a, Shape.sp_keep(True{}, t)), Shape.sp_keep(True{}, ys)) : List<&2, S.St>}
           Equal.sym(List<&2, S.St>, List.append(&2, S.St, List.append(&2, S.St, a, Shape.sp_keep(True{}, t)), Shape.sp_keep(True{}, ys)), List.append(&2, S.St, a, List.append(&2, S.St, Shape.sp_keep(True{}, t), Shape.sp_keep(True{}, ys))), shb.app_assoc(a, Shape.sp_keep(True{}, t), Shape.sp_keep(True{}, ys)))
 
-# the first of no readings is none
 def shb.take1_nil(e: Bool) -> {Nil{} == shb.take1(Shape.sp_keep(e, Nil{})) : List<&2, S.St>}:
   match e:
     case False{}:

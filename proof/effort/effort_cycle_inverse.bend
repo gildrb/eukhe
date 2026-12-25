@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW effort_cycle_inverse
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
 
-# backward undoes forward on an ascending pre ++ [l] ++ post
 def pe.bf(pre: List<&2, Ef.Lv>, +l: Ef.Lv, post: List<&2, Ef.Lv>, +h: {Ef.asc(List.append(&2, Ef.Lv, pre, l <> post)) == True{} : Bool}) -> {LA.pe.tl(List.append(&2, Ef.Lv, pre, l <> post), LA.pe.tl(List.append(&2, Ef.Lv, pre, l <> post), l, Ef.Forward{}), Ef.Backward{}) == l : Ef.Lv}:
   match pre:
     case Nil{}:

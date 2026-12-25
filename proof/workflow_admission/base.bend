@@ -1,5 +1,3 @@
-# eukhe: shared proofs for unbounded admission and its no-pool grammar.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../bend/workflow_admission.bend as A
@@ -15,8 +13,6 @@ import ../workflow/wfw_answers_spelled/spell.bend as Spell
 import ../workflow/wfw_reads_only_requests.bend as Read
 import ../base/logic/bool.bend as BoolProof
 
-# This projection exists only in proofs: a fresh one-unit call of the old
-# rule agrees with the unbounded adapter. No pool is retained or shipped.
 def first(d: W.Admit & W.Pool) -> W.Admit:
   (a, p) = d
   a
@@ -47,7 +43,6 @@ def concurrency.ok(l: W.Limits, +c: Nat, +cap: Nat,
     case W.Limits{+v, m}:
       BoolProof.and_r(Nat.is_eq(m, 0n), Bool.and(Nat.is_le(v, c), Old.wf_conc_ok(v, c, cap)), h)
 
-# Read the independently spelled fields using the old field codecs.
 def read.spelled(+q: F.Req, +rest: String, +fits: {Laws.wa_req_fits(q) == True{} : Bool}) -> {F.get_req(Laws.wa_spell_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<F.Req>}:
   match q:
     case F.AdmitReq{+prior, +k, +rows}:
@@ -74,8 +69,6 @@ def entry.spelled(+q: F.Req, +rest: String, fits: {Laws.wa_req_fits(q) == True{}
   %Equal.sym(Wr.Dec<F.Req>, F.get_req(Laws.wa_spell_req(q, rest)), Wr.Got{q, rest}, read.spelled(q, rest, fits)) : {F.ffi.go(_) == F.ffi.end(Wr.end(rest), q) : String}
   {==}
 
-# Parser inversion reuses the already-proven status/prior/row grammar.
-# Only this new request's two field sequences need their own proof.
 def exact.pack(-s: String, -q: F.Req, -rest: String,
   e: {s == Laws.wa_spell_req(q, rest) : String}, f: {Laws.wa_req_fits(q) == True{} : Bool}) -> Laws.wa_decoded(s, Wr.Got{q, rest}):
   %Equal.sym(String, s, Laws.wa_spell_req(q, rest), e) : {(_, Laws.wa_req_fits(q)) == (Laws.wa_spell_req(q, rest), True{}) : String & Bool}

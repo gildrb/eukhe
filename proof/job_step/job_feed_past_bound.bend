@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_feed_past_bound
-# Past the bound the output is cut to 0 bytes, and 0 bytes change nothing.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

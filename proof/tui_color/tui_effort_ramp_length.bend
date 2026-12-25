@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tui_effort_ramp_length
-
 import Base
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
@@ -14,8 +12,6 @@ def pu.length_go(+left: Nat, +done: Nat, +lo: TC.Px, +hi: TC.Px, +n: Nat) -> {Li
 
 def tui_effort_ramp_length(+lo: TC.Px, +hi: TC.Px, +n: Nat) -> {List.length(&2, TC.Px, TC.ramp(lo, hi, n)) == n : Nat}:
   pu.length_go(n, 0n, lo, hi, n)
-
-# (T3) Terminal colors
 
 def TuiColor.tui_effort_ramp_length(lo, hi, n):
   tui_effort_ramp_length(lo, hi, n)

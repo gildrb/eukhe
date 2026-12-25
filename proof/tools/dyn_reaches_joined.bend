@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dyn_reaches_joined
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

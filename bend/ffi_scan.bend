@@ -1,33 +1,10 @@
-# ffi_scan: the compiled Bend core's entry for where a built-in storage
-# scan starts (bend/scan.bend). Rust `eukhe_bend::rules::scan` calls it
-# through `eukhe_bend::call` once per scan page.
-#
-# Request (crates/eukhe-bend/WIRE.md), a question:
-#   tag 0  start: the order asked (0 none, 1 ascending, 2 descending), the
-#          cursor (0 none; 1, then its `after` field: 0 absent, 1 not a safe
-#          integer, 2 a safe integer; then its `order` field: 0 absent,
-#          1 "ascending", 2 "descending", 3 anything else), the scan's
-#          default order (0 ascending, 1 descending)
-#          -> 0, the order (0 ascending, 1 descending), whether the scan
-#             continues after the cursor's id (Bool) | 1, the refusal (String)
-#   tag 1  cursor id: the cursor (0 none; 1, then its `after` field as above)
-#          -> 0 no id | 1 the cursor's id | 2, the refusal (String)
-# A malformed request answers the error form "scan: malformed request";
-# input left after the request answers "scan: input left after the
-# request": never a default. laws/scan.bend (section entry) states this
-# file's laws. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./scan.bend as Sc
 
-# A request of the entry
 type Req is Data:
   QStart{asked: Maybe<&2, Sc.Order>, cursor: Maybe<&2, Sc.Cursor>, fallback: Sc.Order}
   QId{cursor: Maybe<&2, Sc.After>}
-
-# Requests
-# --------
 
 def get_after(r: W.Dec<Nat>) -> W.Dec<Sc.After>:
   match r:
@@ -170,9 +147,6 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# Replies
-# -------
-
 def put_order(o: Sc.Order, rest: String) -> String:
   match o:
     case Sc.Asc{}:
@@ -196,7 +170,6 @@ def put_id(x: Sc.Id) -> String:
     case Sc.RefuseId{t}:
       W.put_nat(2n, W.put_str(t, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QStart{asked, c, f}:
@@ -218,6 +191,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("scan: malformed request")
 
-# the entry: decode the question, answer the model's answer
 def ffi(input: String) -> String:
   ffi.got(get_req(W.get_nat(input)))

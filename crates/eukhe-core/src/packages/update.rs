@@ -11,13 +11,7 @@ struct UpdateTarget<'a, T> {
 }
 
 impl PackageManager {
-  /// Update configured packages. With a source, only packages with the same
-  /// identity update; an unknown source is an error with a suggestion.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a given source matches no configured package,
-  /// or when a package's update or reinstall fails.
   pub fn update(&mut self, source: Option<&str>) -> Result<()> {
     let identity = source.map(|source| source_identity(&parse_source(source), self.cwd()));
     let configured = self.effective_packages();
@@ -42,7 +36,6 @@ impl PackageManager {
       return Ok(());
     }
 
-    // Validate every selected source before any probes or installs.
     let mut npm_candidates = Vec::new();
     let mut git_candidates = Vec::new();
     for (source, scope) in sources {
@@ -63,7 +56,6 @@ impl PackageManager {
       }
     }
 
-    // Probe each npm package; missing or unreadable versions always update.
     let (user_batch, project_batch): (Vec<_>, Vec<_>) = npm_candidates
       .into_iter()
       .filter(|candidate| self.should_update_npm_source(&candidate.parsed, candidate.scope))
@@ -102,12 +94,9 @@ impl PackageManager {
     let Some(installed_version) = installed_version else {
       return true;
     };
-    // Preserve the existing update policy when the lookup fails.
     self.latest_npm_version(&source.name).ok() != Some(installed_version)
   }
 
-  /// One batched npm install per scope, labeled with the single source or
-  /// the scope-wide label.
   fn update_npm_batch(
     &self,
     sources: &[UpdateTarget<'_, NpmSource>],
@@ -135,8 +124,6 @@ impl PackageManager {
     )
   }
 
-  /// `No matching package found for <source>` with the configured source the
-  /// input most plausibly meant, if any.
   fn build_no_matching_package_message<'a>(
     source: &str,
     configured: impl Iterator<Item = &'a serde_json::Value>,

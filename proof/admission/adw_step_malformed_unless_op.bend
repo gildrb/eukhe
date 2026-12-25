@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_step_malformed_unless_op
-#
-# PROOF: the decoder reads only spelled ops that fit, the rest after them
-# untouched (asx.op); when it reads none the entry answers the malformed
-# error, which the premise excludes.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

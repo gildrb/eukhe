@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW admission_fifo
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
@@ -9,9 +7,6 @@ import ./base/bool.bend as LABool
 import ./base/logic.bend as LALogic
 import ./base/admission/terms.bend as AT
 import ./base/admission/bridge.bend as LBr
-
-# Grants within a class go oldest first
-# -------------------------------------
 
 def ad.or_f(x: Bool) -> {Bool.or(x, False{}) == x : Bool}:
   match x:
@@ -24,7 +19,6 @@ def ad.or_nt(-x: Bool, -y: Bool, e: {x == False{} : Bool}) -> {Bool.or(Bool.not(
   %Equal.sym(Bool, x, False{}, e) : {Bool.or(Bool.not(_), y) == True{} : Bool}
   {==}
 
-# with no waiter seen yet, every holder is in order
 def ad.f_any(t: List<&2, Ad.Tk>, +c: Ad.Cls, b: Bool, e: {AT.fifo(c, t, True{}) == True{} : Bool}) -> {AT.fifo(c, t, b) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -77,8 +71,6 @@ def ad.f_pre_ia_on(l: Ad.Lim, t: List<&2, Ad.Tk>, +s: Bool) -> {AT.fifo(Ad.Ia{},
     case Ad.Cap{p}:
       ad.f_pre_ia(t, s)
 
-# the background order after an interactive admit's preemption: none held
-# on a capped provider, the order before on an unlimited one
 def ad.f_pre_bg_on(l: Ad.Lim, t: List<&2, Ad.Tk>, e: {AT.fifo(Ad.Bg{}, t, False{}) == True{} : Bool}) -> {AT.fifo(Ad.Bg{}, Ad.preempt.on(l, t), False{}) == True{} : Bool}:
   match l:
     case Ad.Unl{}:
@@ -106,8 +98,6 @@ def ad.fapp_ok(x: Bool, s: Bool, w: Bool, n: Nat, ok: {Bool.or(Bool.not(x), Bool
     case True{} False{} False{}:
       ok
 
-# a ticket appended keeps the order, if it takes no slot while an older
-# one of its class waits
 def ad.f_app(t: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool, +x: Ad.Tk, +e: {AT.fifo(c, t, s) == True{} : Bool}, ok: {Bool.or(Bool.not(Ad.hit(Ad.Holding{}, c, x)), Bool.and(Bool.not(s), Ad.isz(Ad.cnt(Ad.Waiting{}, c, t)))) == True{} : Bool}) -> {AT.fifo(c, List.append(&2, Ad.Tk, t, [x]), s) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -117,7 +107,6 @@ def ad.f_app(t: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool, +x: Ad.Tk, +e: {AT.fifo(c
       +hw = Ad.hit(Ad.Waiting{}, c, h)
       LABool.ad.and_t(Bool.not(Bool.and(s, hh)), AT.fifo(c, List.append(&2, Ad.Tk, r, [x]), Bool.or(s, hw)), LALogic.ad.and_l(Bool.not(Bool.and(s, hh)), AT.fifo(c, r, Bool.or(s, hw)), e), ad.f_app(r, c, Bool.or(s, hw), x, LALogic.ad.and_r(Bool.not(Bool.and(s, hh)), AT.fifo(c, r, Bool.or(s, hw)), e), ad.fapp_ok(Ad.hit(Ad.Holding{}, c, x), s, hw, Ad.cnt(Ad.Waiting{}, c, r), ok)))
 
-# a ticket that ends keeps the order
 def ad.f_end(t: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool, k: Nat, +e: {AT.fifo(c, t, s) == True{} : Bool}) -> {AT.fifo(c, Ad.put(t, k, Ad.Ended{}), s) == True{} : Bool}:
   match t k:
     case Nil{} _:
@@ -146,7 +135,6 @@ def ad.fcol0(+hc: Ad.Cls, hs: Ad.Sts, +r: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool,
     case Ad.Ended{}:
       LALogic.ad.absurd({AT.fifo(c, Ad.Tk{hc, Ad.Held{}} <> r, s) == True{} : Bool}, g)
 
-# collecting a grant keeps the order
 def ad.f_col(t: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool, k: Nat, +e: {AT.fifo(c, t, s) == True{} : Bool}, g: {LALogic.ad.isg(Ad.get(t, k)) == True{} : Bool}) -> {AT.fifo(c, Ad.put(t, k, Ad.Held{}), s) == True{} : Bool}:
   match t k:
     case Nil{} _:
@@ -158,7 +146,6 @@ def ad.f_col(t: List<&2, Ad.Tk>, +c: Ad.Cls, +s: Bool, k: Nat, +e: {AT.fifo(c, t
       +hw = Ad.hit(Ad.Waiting{}, c, Ad.Tk{hc, hs})
       LABool.ad.and_t(Bool.not(Bool.and(s, hh)), AT.fifo(c, Ad.put(r, p, Ad.Held{}), Bool.or(s, hw)), LALogic.ad.and_l(Bool.not(Bool.and(s, hh)), AT.fifo(c, r, Bool.or(s, hw)), e), ad.f_col(r, c, Bool.or(s, hw), p, LALogic.ad.and_r(Bool.not(Bool.and(s, hh)), AT.fifo(c, r, Bool.or(s, hw)), e), g))
 
-# a grant to class c takes its oldest waiter
 def ad.f_mark(t: List<&2, Ad.Tk>, +c: Ad.Cls, e: {AT.fifo(c, t, False{}) == True{} : Bool}) -> {AT.fifo(c, Ad.mark(c, t), False{}) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -186,8 +173,6 @@ def ad.f_mark(t: List<&2, Ad.Tk>, +c: Ad.Cls, e: {AT.fifo(c, t, False{}) == True
         case _ Ad.Ended{}:
           ad.f_mark(r, c, e)
 
-# a grant to the other class keeps the order: (c, d) is (Ia, Bg) or
-# (Bg, Ia)
 def ad.f_tail(+c: Ad.Cls, +h: Ad.Tk, -r: List<&2, Ad.Tk>, +s: Bool, e: {AT.fifo(c, h <> r, s) == True{} : Bool}) -> {AT.fifo(c, r, Bool.or(s, Ad.hit(Ad.Waiting{}, c, h))) == True{} : Bool}:
   LALogic.ad.and_r(Bool.not(Bool.and(s, Ad.hit(Ad.Holding{}, c, h))), AT.fifo(c, r, Bool.or(s, Ad.hit(Ad.Waiting{}, c, h))), e)
 

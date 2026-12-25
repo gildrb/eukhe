@@ -11,7 +11,6 @@ async fn fails_rather_than_silently_losing_a_requested_spill() {
     .tempdir()
     .expect("temp dir");
   let root = dir.path().to_str().expect("utf-8 temp dir").to_owned();
-  // Edition 2021; this binary runs no other test.
   std::env::set_var("TMPDIR", format!("{root}/missing"));
   let env = NativeExecutionEnv::new(NativeExecutionEnvOptions {
     cwd: root,

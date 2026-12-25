@@ -5,12 +5,9 @@ use url::Url;
 
 use super::oauth_http::{OAuthHttp, OAuthHttpMethod, OAuthHttpRequest};
 
-/// The MCP endpoint's label in validation errors.
 const ENDPOINT_LABEL: &str = "MCP endpoint";
-/// Bearer-token expiry head start: a token never dies mid-request.
 pub(crate) const TOKEN_EXPIRY_BUFFER_MS: i64 = 5 * 60 * 1000;
 
-/// An absolute HTTPS URL without credentials or a fragment.
 pub(crate) fn validated_https_url(value: &str, name: &str) -> Result<Url> {
   let Ok(url) = Url::parse(value) else {
     return Err(::core::convert::Into::into(anyhow!(
@@ -27,8 +24,6 @@ pub(crate) fn validated_https_url(value: &str, name: &str) -> Result<Url> {
   Ok(url)
 }
 
-/// The RFC 9728 resource indicator for an MCP endpoint: the origin when the
-/// path is the root and no query is present, else origin+path+query.
 pub(crate) fn canonical_resource(url: &Url) -> String {
   if url.path() == "/" && url.query().is_none() {
     return url.origin().ascii_serialization();
@@ -42,7 +37,6 @@ pub(crate) fn canonical_resource(url: &Url) -> String {
   resource
 }
 
-/// RFC 8414 + pathful OIDC metadata candidates for one issuer.
 fn authorization_server_metadata_urls(issuer: &Url) -> Vec<String> {
   let path = issuer.path().trim_end_matches('/');
   vec![
@@ -57,7 +51,6 @@ fn authorization_server_metadata_urls(issuer: &Url) -> Vec<String> {
   ]
 }
 
-/// Authorization-server metadata (RFC 8414 shape).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AuthServerMetadata {
   pub issuer: String,
@@ -67,7 +60,6 @@ pub(crate) struct AuthServerMetadata {
   pub scopes_supported: Option<Vec<String>>,
 }
 
-/// Validate one metadata document against its issuer.
 fn authorization_server_metadata(
   value: &serde_json::Value,
   issuer: &str,
@@ -129,7 +121,6 @@ fn authorization_server_metadata(
   })
 }
 
-/// A JSON metadata document: 200 with an `application/json` body.
 fn json_metadata(
   response: &super::oauth_http::OAuthHttpResponse,
   url: &str,
@@ -144,8 +135,6 @@ fn json_metadata(
     .map_err(|_| anyhow!("GET {url} did not return application/json"))
 }
 
-/// Discover the authorization-server metadata for an issuer, trying both
-/// candidate locations (404 continues to the next).
 async fn discover_authorization_server(
   http: &dyn OAuthHttp,
   issuer: &str,
@@ -191,7 +180,6 @@ async fn discover_authorization_server(
   )
 }
 
-/// Protected-resource metadata (RFC 9728 shape).
 #[derive(Debug)]
 struct ProtectedResourceMetadata {
   resource: String,
@@ -229,7 +217,6 @@ fn resource_metadata(
   })
 }
 
-/// The RFC 9728 well-known location for one resource.
 fn resource_metadata_url(resource: &Url) -> String {
   let path = if resource.path() == "/" {
     ""
@@ -247,8 +234,6 @@ fn resource_metadata_url(resource: &Url) -> String {
   url
 }
 
-/// The `resource_metadata` pointer in a `WWW-Authenticate` header, with the
-/// quoted-pair escapes removed.
 fn header_resource_metadata(value: Option<&str>) -> Option<String> {
   static POINTER: std::sync::OnceLock<fancy_regex::Regex> = std::sync::OnceLock::new();
   let pointer = POINTER.get_or_init(|| {
@@ -272,17 +257,12 @@ fn header_resource_metadata(value: Option<&str>) -> Option<String> {
   Some(out)
 }
 
-/// What discovery resolved for one MCP endpoint.
 pub(crate) struct Discovery {
   pub metadata: AuthServerMetadata,
-  /// The RFC 9728 resource indicator when the login is PRM-based.
   pub resource: Option<String>,
-  /// The RFC 8414/OIDC issuer a PRM-based login selected.
   pub issuer: Option<String>,
 }
 
-/// Discover RFC 9728 protected-resource metadata before the origin-level
-/// authorization-server fallback.
 pub(crate) async fn discover(http: &dyn OAuthHttp, url: &str) -> Result<Discovery> {
   let resource_url = validated_https_url(url, ENDPOINT_LABEL)?;
   let protected = try_protected_resource_metadata(http, &resource_url).await?;
@@ -307,9 +287,6 @@ pub(crate) async fn discover(http: &dyn OAuthHttp, url: &str) -> Result<Discover
 
 type ProtectedDiscovery = Option<(AuthServerMetadata, String, String)>;
 
-/// Probe protected-resource metadata: the `WWW-Authenticate`
-/// `resource_metadata` pointer first, then the RFC well-known location.
-/// `None` when the server serves no RFC 9728 metadata.
 async fn try_protected_resource_metadata(
   http: &dyn OAuthHttp,
   resource_url: &Url,
@@ -346,7 +323,6 @@ async fn try_protected_resource_metadata(
   Ok(Some((server, metadata.resource, issuer)))
 }
 
-/// RFC 7591 dynamic client registration.
 pub(crate) async fn register_client(
   http: &dyn OAuthHttp,
   registration_endpoint: &str,
@@ -386,7 +362,6 @@ pub(crate) async fn register_client(
     })
 }
 
-/// A token endpoint response: the fields the flow persists.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct TokenResponse {
   pub access_token: String,
@@ -394,7 +369,6 @@ pub(crate) struct TokenResponse {
   pub expires_in: Option<i64>,
 }
 
-/// POST one token grant; the response is validated the way the TS flow does.
 pub(crate) async fn exchange_token(
   http: &dyn OAuthHttp,
   token_endpoint: &str,
@@ -456,7 +430,6 @@ pub(crate) async fn exchange_token(
   })
 }
 
-/// URL-safe random bytes (the TS `btoa`-style encoding, padding stripped).
 fn base64url(bytes: &[u8]) -> String {
   base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
 }
@@ -467,15 +440,12 @@ fn random_bytes(len: usize) -> Vec<u8> {
   bytes
 }
 
-/// A PKCE pair: the verifier is the token-exchange secret, the challenge
-/// travels in the authorization URL.
 pub(crate) fn generate_pkce() -> (String, String) {
   let verifier = base64url(&random_bytes(32));
   let challenge = base64url(Sha256::digest(verifier.as_bytes()).as_slice());
   (verifier, challenge)
 }
 
-/// A random, URL-safe CSRF `state`, independent of the PKCE verifier.
 pub(crate) fn random_state() -> String {
   base64url(&random_bytes(32))
 }

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_flag_unknown_default
-# Each default is a closed request; the entry runs on it.
-
 import Base
 import ../../bend/ffi_model_facts.bend as FMF
 import ../../bend/infer.bend as If

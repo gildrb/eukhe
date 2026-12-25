@@ -1,7 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: the
-# reader over the items an IPv6 writes (groups joined by `:`, an IPv4
-# last, a `::` between the groups before it and after it)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -11,9 +7,6 @@ import ./chars.bend as LIp
 import ./read.bend as LRd
 import ./quad.bend as LQd
 
-# Lists of groups
-# ---------------
-
 def pit.app_one(xs: List<&2, String>, -g: String, -ys: List<&2, String>) -> {List.append(&2, String, List.append(&2, String, xs, [g]), ys) == List.append(&2, String, xs, g <> ys) : List<&2, String>}:
   match xs:
     case Nil{}:
@@ -22,7 +15,6 @@ def pit.app_one(xs: List<&2, String>, -g: String, -ys: List<&2, String>) -> {Lis
       %pit.app_one(rest, g, ys) : {x <> List.append(&2, String, List.append(&2, String, rest, [g]), ys) == x <> _ : List<&2, String>}
       {==}
 
-# the groups gs pushed one by one
 def pit.pushes(gs: List<&2, String>, acc: Ip.Acc) -> Ip.Acc:
   match gs:
     case Nil{}:
@@ -56,9 +48,6 @@ def pit.pushes_r(gs: List<&2, String>, -l: List<&2, String>, +r: List<&2, String
       %pit.app_one(r, g, rest) : {pit.pushes(rest, Ip.Acc{True{}, l, List.append(&2, String, r, [g])}) == Ip.Acc{True{}, l, _} : Ip.Acc}
       pit.pushes_r(rest, l, List.append(&2, String, r, [g]))
 
-# Joins
-# -----
-
 def pit.jtail(y: String, ys: List<&2, String>, t: String) -> String:
   match ys:
     case Nil{}:
@@ -66,7 +55,6 @@ def pit.jtail(y: String, ys: List<&2, String>, t: String) -> String:
     case z <> zs:
       String.append(y, SCon{':', S.join(z <> zs, t)})
 
-# items whose first starts with c
 def pit.join_cons(-c: Char, -y: String, ys: List<&2, String>, -t: String) -> {S.join(SCon{c, y} <> ys, t) == SCon{c, pit.jtail(y, ys, t)} : String}:
   match ys:
     case Nil{}:
@@ -74,7 +62,6 @@ def pit.join_cons(-c: Char, -y: String, ys: List<&2, String>, -t: String) -> {S.
     case z <> zs:
       {==}
 
-# a group, `:`, then a hex digit c, read from where a group may start
 def pit.sep_open(+g: String, +c: Char, +J: String, +acc: Ip.Acc, +hg: {S.group(g) == True{} : Bool}, +hc: {S.hex(c) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(String.append(g, SCon{':', SCon{c, J}})), Ip.Open{}, acc) == Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, g)) : Ip.Read}:
   +hx = LIp.pip.and_l(S.all_hex(g), Bool.and(Nat.is_le(1n, String.length(g)), Nat.is_le(String.length(g), 4n)), hg)
   +X = {Ip.Col{} <> (Ip.Sym.of(c) <> Ip.Sym.list(J)) : List<&2, Ip.Sym>}
@@ -85,7 +72,6 @@ def pit.sep_open(+g: String, +c: Char, +J: String, +acc: Ip.Acc, +hg: {S.group(g
   %Equal.sym(String, Ip.group(st), g, LRd.prd.group_is(g, X, hx, {==})) : {Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, _)) == Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, g)) : Ip.Read}
   {==}
 
-# a group, `:`, then a hex digit c, read from the start of the text
 def pit.sep_begin(+g: String, +c: Char, +J: String, +acc: Ip.Acc, +hg: {S.group(g) == True{} : Bool}, +hc: {S.hex(c) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(String.append(g, SCon{':', SCon{c, J}})), Ip.Begin{}, acc) == Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, g)) : Ip.Read}:
   +hx = LIp.pip.and_l(S.all_hex(g), Bool.and(Nat.is_le(1n, String.length(g)), Nat.is_le(String.length(g), 4n)), hg)
   +X = {Ip.Col{} <> (Ip.Sym.of(c) <> Ip.Sym.list(J)) : List<&2, Ip.Sym>}
@@ -96,8 +82,6 @@ def pit.sep_begin(+g: String, +c: Char, +J: String, +acc: Ip.Acc, +hg: {S.group(
   %Equal.sym(String, Ip.group(st), g, LRd.prd.group_is(g, X, hx, {==})) : {Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, _)) == Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(J), Ip.Open{}, Ip.Acc.push(acc, g)) : Ip.Read}
   {==}
 
-
-# one group, then t, read from where a group may start
 def pit.single_open(+g: String, +t: String, +acc: Ip.Acc, +hg: {S.group(g) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(String.append(g, t)), Ip.Open{}, acc) == Ip.finish(Ip.Acc.push(acc, g), None{}, Ip.Sym.list(t)) : Ip.Read}:
   +hx = LIp.pip.and_l(S.all_hex(g), Bool.and(Nat.is_le(1n, String.length(g)), Nat.is_le(String.length(g), 4n)), hg)
   +st = List.append(&2, Ip.Sym, Ip.Sym.list(g), Ip.Sym.list(t))
@@ -107,7 +91,6 @@ def pit.single_open(+g: String, +t: String, +acc: Ip.Acc, +hg: {S.group(g) == Tr
   %Equal.sym(String, Ip.group(st), g, LRd.prd.group_is(g, Ip.Sym.list(t), hx, LRd.prd.run_end(t, ht))) : {Ip.finish(Ip.Acc.push(acc, _), None{}, Ip.Sym.list(t)) == Ip.finish(Ip.Acc.push(acc, g), None{}, Ip.Sym.list(t)) : Ip.Read}
   {==}
 
-# one group, then t, read from the start of the text
 def pit.single_begin(+g: String, +t: String, +acc: Ip.Acc, +hg: {S.group(g) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(String.append(g, t)), Ip.Begin{}, acc) == Ip.finish(Ip.Acc.push(acc, g), None{}, Ip.Sym.list(t)) : Ip.Read}:
   +hx = LIp.pip.and_l(S.all_hex(g), Bool.and(Nat.is_le(1n, String.length(g)), Nat.is_le(String.length(g), 4n)), hg)
   +st = List.append(&2, Ip.Sym, Ip.Sym.list(g), Ip.Sym.list(t))
@@ -117,7 +100,6 @@ def pit.single_begin(+g: String, +t: String, +acc: Ip.Acc, +hg: {S.group(g) == T
   %Equal.sym(String, Ip.group(st), g, LRd.prd.group_is(g, Ip.Sym.list(t), hx, LRd.prd.run_end(t, ht))) : {Ip.finish(Ip.Acc.push(acc, _), None{}, Ip.Sym.list(t)) == Ip.finish(Ip.Acc.push(acc, g), None{}, Ip.Sym.list(t)) : Ip.Read}
   {==}
 
-# an IPv4 alone, then t, read from where a group may start
 def pit.items_q(q: Maybe<&2, Ip.Quad>, +acc: Ip.Acc, +t: String, +hq: {S.mquad_ok(q) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(S.join(S.quad_items(q), t)), Ip.Open{}, acc) == Ip.finish(acc, q, Ip.Sym.list(t)) : Ip.Read}:
   match q:
     case None{}:
@@ -126,7 +108,6 @@ def pit.items_q(q: Maybe<&2, Ip.Quad>, +acc: Ip.Acc, +t: String, +hq: {S.mquad_o
       %Equal.sym(String, String.append(S.quad_text(x, ""), t), S.quad_text(x, t), LQd.pqd.qt_app(x, t)) : {Ip.read(Ip.Sym.list(_), Ip.Open{}, acc) == Ip.finish(acc, Some{x}, Ip.Sym.list(t)) : Ip.Read}
       LQd.pqd.quad_open(x, t, acc, hq, LRd.prd.drun_end4(t, LRd.prd.stops6_4(t, ht)))
 
-# a group g, then the items of rest and q, read from where a group may start
 def pit.more_open(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +acc: Ip.Acc, +t: String, +hg: {S.group(g) == True{} : Bool}, +hr: {S.groups(rest) == True{} : Bool}, +hq: {S.mquad_ok(q) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool},
   ih: @acc2: Ip.Acc -> {Ip.read(Ip.Sym.list(S.join(List.append(&2, String, rest, S.quad_items(q)), t)), Ip.Open{}, acc2) == Ip.finish(pit.pushes(rest, acc2), q, Ip.Sym.list(t)) : Ip.Read}) ->
   {Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> rest, S.quad_items(q)), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes(g <> rest, acc), q, Ip.Sym.list(t)) : Ip.Read}:
@@ -160,7 +141,6 @@ def pit.more_open(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +a
           %pit.join_cons(c2, y, ys, t) : {Ip.read(Ip.Sym.list(_), Ip.Open{}, Ip.Acc.push(acc, g)) == Ip.finish(pit.pushes(rest2, Ip.Acc.push(Ip.Acc.push(acc, g), SCon{c2, y})), q, Ip.Sym.list(t)) : Ip.Read}
           ih(Ip.Acc.push(acc, g))
 
-# the items of gs and q, then t, read from where a group may start
 def pit.items_open(gs: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +acc: Ip.Acc, +t: String, +hg: {S.groups(gs) == True{} : Bool}, +hq: {S.mquad_ok(q) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(S.join(List.append(&2, String, gs, S.quad_items(q)), t)), Ip.Open{}, acc) == Ip.finish(pit.pushes(gs, acc), q, Ip.Sym.list(t)) : Ip.Read}:
   match gs:
     case Nil{}:
@@ -170,7 +150,6 @@ def pit.items_open(gs: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +acc: Ip.Acc, +
       +hgr = LIp.pip.and_r(S.group(g), S.groups(rest), hg)
       pit.more_open(rest, q, g, acc, t, hgg, hgr, hq, ht, acc2 => pit.items_open(rest, q, acc2, t, hgr, hq, ht))
 
-# a group g, then the items of rest and q, read from the start of the text
 def pit.more_begin(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +acc: Ip.Acc, +t: String, +hg: {S.group(g) == True{} : Bool}, +hr: {S.groups(rest) == True{} : Bool}, +hq: {S.mquad_ok(q) == True{} : Bool}, +ht: {S.stops6(t) == True{} : Bool},
   ih: @acc2: Ip.Acc -> {Ip.read(Ip.Sym.list(S.join(List.append(&2, String, rest, S.quad_items(q)), t)), Ip.Open{}, acc2) == Ip.finish(pit.pushes(rest, acc2), q, Ip.Sym.list(t)) : Ip.Read}) ->
   {Ip.read(Ip.Sym.list(S.join(List.append(&2, String, g <> rest, S.quad_items(q)), t)), Ip.Begin{}, acc) == Ip.finish(pit.pushes(g <> rest, acc), q, Ip.Sym.list(t)) : Ip.Read}:
@@ -204,7 +183,6 @@ def pit.more_begin(rest: List<&2, String>, +q: Maybe<&2, Ip.Quad>, +g: String, +
           %pit.join_cons(c2, y, ys, t) : {Ip.read(Ip.Sym.list(_), Ip.Open{}, Ip.Acc.push(acc, g)) == Ip.finish(pit.pushes(rest2, Ip.Acc.push(Ip.Acc.push(acc, g), SCon{c2, y})), q, Ip.Sym.list(t)) : Ip.Read}
           ih(Ip.Acc.push(acc, g))
 
-# the groups g and rest, then `::` and J, read from where a group may start
 def pit.left_open(rest: List<&2, String>, +g: String, +J: String, +l0: List<&2, String>, +r0: List<&2, String>, +hg: {S.groups(g <> rest) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(S.join(g <> rest, SCon{':', SCon{':', J}})), Ip.Open{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> rest), r0}) : Ip.Read}:
   match rest:
     case Nil{}:
@@ -233,7 +211,6 @@ def pit.left_open(rest: List<&2, String>, +g: String, +J: String, +l0: List<&2, 
           %pit.app_one(l0, g, SCon{c2, y} <> rest2) : {Ip.read(Ip.Sym.list(S.join(SCon{c2, y} <> rest2, SCon{':', SCon{':', J}})), Ip.Open{}, Ip.Acc{False{}, List.append(&2, String, l0, [g]), r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, _, r0}) : Ip.Read}
           pit.left_open(rest2, SCon{c2, y}, J, List.append(&2, String, l0, [g]), r0, hr)
 
-# the groups g and rest, then `::` and J, read from the start of the text
 def pit.left_begin(rest: List<&2, String>, +g: String, +J: String, +l0: List<&2, String>, +r0: List<&2, String>, +hg: {S.groups(g <> rest) == True{} : Bool}) -> {Ip.read(Ip.Sym.list(S.join(g <> rest, SCon{':', SCon{':', J}})), Ip.Begin{}, Ip.Acc{False{}, l0, r0}) == Ip.read(Ip.Sym.list(J), Ip.Open{}, Ip.Acc{True{}, List.append(&2, String, l0, g <> rest), r0}) : Ip.Read}:
   match rest:
     case Nil{}:

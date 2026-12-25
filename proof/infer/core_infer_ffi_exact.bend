@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW core_infer_ffi_exact
-# The entry's decoder reads every input as the laws' reader does, stage by
-# stage (ie.*, the tool list through ../director/list_ext.bend). The
-# model's rank (a merge sort over a binary counter of trees) is the laws'
-# stable insertion sort: the counter keeps the tools in order (pin.lv,
-# pin.dl), the merge is a stable merge (pi2.*), and merging two sorted
-# lists is sorting their concatenation (pin.n, pin.msort). The plan is
-# then the laws' plan, spelled alike.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../bend/ffi_infer.bend as FIn
@@ -15,9 +6,6 @@ import ../../laws/infer.bend as Infer
 import ../base/nat.bend as LNat
 import ../base/logic/logic.bend as LLogic
 import ../director/list_ext.bend as LX
-
-# Reading
-# -------
 
 def ie.mnat_some(r: Wr.Dec<Nat>) -> {FIn.get_mnat.some(r) == Infer.ir.mnat.some(r) : Wr.Dec<Maybe<&2, Nat>>}:
   match r:
@@ -88,10 +76,6 @@ def ie.req(+s: String) -> {FIn.get_req(s) == Infer.ir.read(s) : Wr.Dec<FIn.Req>}
   %ie.mnat_go(Wr.get_nat(s)) : {FIn.get_req(s) == Infer.ir.req.cap(_) : Wr.Dec<FIn.Req>}
   ie.req1(FIn.get_mnat(s))
 
-# Ordering facts
-# --------------
-
-# b not at most a: a at most b
 def pin.flip(+a: Nat, +b: Nat, h: {Nat.is_le(b, a) == False{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -103,11 +87,6 @@ def pin.flip(+a: Nat, +b: Nat, h: {Nat.is_le(b, a) == False{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       pin.flip(p, q, h)
 
-# The merge sort is a stable sort
-# -------------------------------
-
-# x put before the first tool of priority at most x's (the laws' is.ins,
-# with the model's priority)
 def pis.ins(+x: If.ToolPrio, ys: List<&2, If.ToolPrio>) -> List<&2, If.ToolPrio>:
   match ys:
     case Nil{}:
@@ -122,7 +101,6 @@ def pis.sort(ts: List<&2, If.ToolPrio>) -> List<&2, If.ToolPrio>:
     case t <> rest:
       pis.ins(t, pis.sort(rest))
 
-# a stable merge: the left list wins a tie
 def pis.merge(xs: List<&2, If.ToolPrio>, ys: List<&2, If.ToolPrio>) -> List<&2, If.ToolPrio>:
   match xs ys:
     case Nil{} zs:
@@ -172,7 +150,6 @@ def pin.merge_nil_r(xs: List<&2, If.ToolPrio>) -> {pis.merge(xs, Nil{}) == xs : 
     case x <> xt:
       {==}
 
-# merging one tool is putting it in
 def pin.n1(ys: List<&2, If.ToolPrio>, +x: If.ToolPrio) -> {pis.merge(x <> Nil{}, ys) == pis.ins(x, ys) : List<&2, If.ToolPrio>}:
   match ys:
     case Nil{}:
@@ -230,7 +207,6 @@ def pin.nc(+a: If.ToolPrio, +at: List<&2, If.ToolPrio>, +b: If.ToolPrio, +bt: Li
       %Equal.sym(Bool, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), False{}, eax) : {b <> pis.merge(Infer.is.if(List<&2, If.ToolPrio>, _, x <> a <> at, a <> pis.ins(x, at)), bt) == b <> pis.merge(a <> pis.ins(x, at), bt) : List<&2, If.ToolPrio>}
       {==}
 
-# putting x into a merge is merging after putting x into the left list
 def pin.n(xs: List<&2, If.ToolPrio>, ys: List<&2, If.ToolPrio>, +x: If.ToolPrio) -> {pis.ins(x, pis.merge(xs, ys)) == pis.merge(pis.ins(x, xs), ys) : List<&2, If.ToolPrio>}:
   match xs ys:
     case Nil{} +zs:
@@ -240,16 +216,12 @@ def pin.n(xs: List<&2, If.ToolPrio>, ys: List<&2, If.ToolPrio>, +x: If.ToolPrio)
     case +a <> +at +b <> +bt:
       pin.nc(a, at, b, bt, x, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(a)), {==}, Nat.is_le(If.ToolPrio.prio(a), If.ToolPrio.prio(x)), {==}, Nat.is_le(If.ToolPrio.prio(b), If.ToolPrio.prio(x)), {==}, pin.n(at, b <> bt, x), pin.n(a <> at, bt, x))
 
-# merging two sorted lists sorts their concatenation
 def pin.msort(xs: List<&2, If.ToolPrio>, +ys: List<&2, If.ToolPrio>) -> {pis.merge(pis.sort(xs), pis.sort(ys)) == pis.sort(List.append(&2, If.ToolPrio, xs, ys)) : List<&2, If.ToolPrio>}:
   match xs:
     case Nil{}:
       pin.merge_nil_l(pis.sort(ys))
     case +x <> +rest:
       Equal.trans(List<&2, If.ToolPrio>, pis.merge(pis.ins(x, pis.sort(rest)), pis.sort(ys)), pis.ins(x, pis.merge(pis.sort(rest), pis.sort(ys))), pis.ins(x, pis.sort(List.append(&2, If.ToolPrio, rest, ys))), Equal.sym(List<&2, If.ToolPrio>, pis.ins(x, pis.merge(pis.sort(rest), pis.sort(ys))), pis.merge(pis.ins(x, pis.sort(rest)), pis.sort(ys)), pin.n(pis.sort(rest), pis.sort(ys), x)), Equal.cong(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, w => pis.ins(x, w), pis.merge(pis.sort(rest), pis.sort(ys)), pis.sort(List.append(&2, If.ToolPrio, rest, ys)), pin.msort(rest, ys)))
-
-# The counter keeps the tools in order
-# ------------------------------------
 
 def pin.app_nil(xs: List<&2, If.ToolPrio>) -> {List.append(&2, If.ToolPrio, xs, Nil{}) == xs : List<&2, If.ToolPrio>}:
   match xs:
@@ -265,7 +237,6 @@ def pin.app_assoc(xs: List<&2, If.ToolPrio>, +ys: List<&2, If.ToolPrio>, +zs: Li
     case +x <> +rest:
       Equal.cong(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, w => x <> w, List.append(&2, If.ToolPrio, List.append(&2, If.ToolPrio, rest, ys), zs), List.append(&2, If.ToolPrio, rest, List.append(&2, If.ToolPrio, ys, zs)), pin.app_assoc(rest, ys, zs))
 
-# the leaves of a tree, left to right
 def pin.lv(t: If.TTree) -> List<&2, If.ToolPrio>:
   match t:
     case If.TTip{}:
@@ -275,7 +246,6 @@ def pin.lv(t: If.TTree) -> List<&2, If.ToolPrio>:
     case If.TNode{l, r}:
       List.append(&2, If.ToolPrio, pin.lv(l), pin.lv(r))
 
-# the leaves of a counter: the highest digit (the earliest tools) first
 def pin.dl(ds: If.TDig) -> List<&2, If.ToolPrio>:
   match ds:
     case If.TEnd{}:
@@ -330,9 +300,6 @@ def pin.rank(+ts: List<&2, If.ToolPrio>) -> {If.rank(ts) == pis.sort(ts) : List<
   +J = If.tjoin(B, If.TTip{})
   +lvj = Equal.trans(List<&2, If.ToolPrio>, pin.lv(J), List.append(&2, If.ToolPrio, pin.dl(B), Nil{}), ts, pin.join(B, If.TTip{}), Equal.trans(List<&2, If.ToolPrio>, List.append(&2, If.ToolPrio, pin.dl(B), Nil{}), pin.dl(B), ts, pin.app_nil(pin.dl(B)), pin.build(ts, If.TEnd{})))
   Equal.trans(List<&2, If.ToolPrio>, If.tsort(J), pis.sort(pin.lv(J)), pis.sort(ts), pin.tsort(J), Equal.cong(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, w => pis.sort(w), pin.lv(J), ts, lvj))
-
-# The plan
-# --------
 
 def pin.id(t: If.ToolPrio) -> {If.ToolPrio.id(t) == Infer.is.id(t) : Nat}:
   match t:
@@ -415,9 +382,6 @@ def pin.plan(+cap: Maybe<&2, Nat>, +ts: List<&2, If.ToolPrio>, +need: List<&2, N
   %Equal.sym(List<&2, If.ToolPrio>, Pair.snd(List<&2, If.ToolPrio>, List<&2, If.ToolPrio>, If.strict.of(cap, ts)), lo, pin.loose(cap, ts)) : {If.plan.loose(_, need) == Infer.is.plan(cap, ts, need) : If.Plan}
   %pin.needs(lo, need) : {If.plan.loose(lo, need) == Infer.is.plan.of(_, lo) : If.Plan}
   pin.plan_of(If.needs.go(lo, need, If.needs.at(lo, need)), lo)
-
-# Spelling and the entry
-# ----------------------
 
 def ie.put_plan(p: If.Plan) -> {FIn.put_plan(p, "") == Infer.is.put_plan(p) : String}:
   match p:

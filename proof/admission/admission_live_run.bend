@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW admission_live_run
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_left_entry_refuses
-#
-# PROOF: the entry answers either a step, which opens with its tag (never
-# 'E': Wire.wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/progress.bend as Pg
 import ../../bend/work_left.bend as Wl

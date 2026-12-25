@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW commit_answer_is_reply
-#
-# PROOF: the model's reply reports applied what landed
-# (edit_reports_what_landed), which with no conflict is landed.go; the
-# notes of the model's fates are Written for each landed publish up to the
-# first failure (dcw.written), and an error only when the first publish
-# failed, so nothing landed (dcw.failure).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit
 import ./base.bend as LA
 import ./edit_reports_what_landed.bend as PEditReportsWhatLanded
 
-# no file of an untried tail is written
 def dcw.untried(fs: List<&2, Cm.Doc>, +k: Nat, +n: Nat) -> {DocCommit.sp_written(Cm.reports(DocCommit.sp_untried(fs), k), n) == Nil{} : List<&2, Nat>}:
   match fs:
     case Nil{}:
@@ -20,7 +11,6 @@ def dcw.untried(fs: List<&2, Cm.Doc>, +k: Nat, +n: Nat) -> {DocCommit.sp_written
     case f <> rest:
       dcw.untried(rest, k, 1n+n)
 
-# the files written are the files that landed
 def dcw.written(fs: List<&2, Cm.Doc>, +k: Nat, +n: Nat) -> {DocCommit.sp_written(Cm.reports(DocCommit.sp_fates(fs), k), n) == Cm.landed.go(fs, n) : List<&2, Nat>}:
   match fs:
     case Nil{}:
@@ -53,7 +43,6 @@ def dcw.lands_first(a: Bool, -G: Type, e: {Bool.and(a, False{}) == True{} : Bool
     case False{}:
       LA.dcw.ft(G, e)
 
-# an error only when the first publish failed
 def dcw.failure(fs: List<&2, Cm.Doc>, e: {Bool.and(Cm.any.failed(DocCommit.sp_fates(fs)), Bool.not(Cm.any.landed(DocCommit.sp_fates(fs)))) == True{} : Bool}) -> {Nil{} == Cm.landed.go(fs, 0n) : List<&2, Nat>}:
   match fs:
     case Nil{}:

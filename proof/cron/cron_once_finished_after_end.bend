@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_once_finished_after_end
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron.bend as Cron

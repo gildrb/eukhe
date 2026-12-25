@@ -1,25 +1,16 @@
-# eukhe: the proof of LAW search_nodup_exact
-#
-# PROOF: by induction on xs. The empty list has no duplicate. y <> t has
-# one either because y is in t (search_mem_exact splits t as mid ++ y <>
-# post: x is y, pre is empty) or because t has one (y put before pre).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
 
-# some x is in xs twice, where it says
 def ndx.Ex(xs: List<&2, Nat>) -> Type:
   &x: Nat -> &pre: List<&2, Nat> -> &mid: List<&2, Nat> -> &post: List<&2, Nat> -> {xs == List.append(&2, Nat, pre, x <> List.append(&2, Nat, mid, x <> post)) : List<&2, Nat>}
 
-# y again in t
 def ndx.dup(+y: Nat, -t: List<&2, Nat>, r: &mid: List<&2, Nat> -> &post: List<&2, Nat> -> {t == List.append(&2, Nat, mid, y <> post) : List<&2, Nat>}) -> ndx.Ex(y <> t):
   (mid, r1) = r
   (post, pf) = r1
   (y, (Nil{}, (mid, (post, Equal.cong(List<&2, Nat>, List<&2, Nat>, z => y <> z, t, List.append(&2, Nat, mid, y <> post), pf)))))
 
-# a duplicate in t: y goes before pre
 def ndx.cons(+y: Nat, -t: List<&2, Nat>, r: ndx.Ex(t)) -> ndx.Ex(y <> t):
   (x, r1) = r
   (pre, r2) = r1

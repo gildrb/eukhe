@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_here_drops
-#
-# PROOF: by induction on the segments before the `.`, from any names at:
-# `.` keeps at.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

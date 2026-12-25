@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW logged_counts_logs: after any history no row is
-# of a later segment (the invariant of best_is_best, PBB.ah.Inv). Per
-# event, the state an accepted step leaves (AE.ev.*): a start or an init
-# appends an abandoned row, which has no status; a log appends one logged
-# row of the segment; a flag keeps every row's segment and status; a new
-# segment counts no earlier row
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS
@@ -16,9 +9,6 @@ import ./base/history.bend as AH
 import ./base/events.bend as AE
 import ./best_is_best/order.bend as AO
 import ./best_is_best.bend as PBB
-
-# Counts
-# ------
 
 def lcl.st(s: ArS.St) -> {ArS.St.logged(s) == ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)) : Nat}:
   match s:
@@ -32,7 +22,6 @@ def lcl.snoc(rs: List<&2, ArS.Row>, +ys: List<&2, ArS.Row>, +seg: Nat) -> {ArS.l
     case +r <> +t:
       Equal.trans(Nat, Nat.add(ArS.logged.at(r, seg), ArS.logged(ArS.snoc(t, ys), seg)), Nat.add(ArS.logged.at(r, seg), Nat.add(ArS.logged(t, seg), ArS.logged(ys, seg))), Nat.add(Nat.add(ArS.logged.at(r, seg), ArS.logged(t, seg)), ArS.logged(ys, seg)), Equal.cong(Nat, Nat, y => Nat.add(ArS.logged.at(r, seg), y), ArS.logged(ArS.snoc(t, ys), seg), Nat.add(ArS.logged(t, seg), ArS.logged(ys, seg)), lcl.snoc(t, ys, seg)), Equal.sym(Nat, Nat.add(Nat.add(ArS.logged.at(r, seg), ArS.logged(t, seg)), ArS.logged(ys, seg)), Nat.add(ArS.logged.at(r, seg), Nat.add(ArS.logged(t, seg), ArS.logged(ys, seg))), AH.ah.add_assoc(ArS.logged.at(r, seg), ArS.logged(t, seg), ArS.logged(ys, seg))))
 
-# an abandoned row has no status: it is never counted
 def lcl.gone(s: ArS.St, +seg: Nat) -> {ArS.logged(ArM.ar_gone(s), seg) == 0n : Nat}:
   match s:
     case ArS.St{c, sg, mode, runs, pend}:
@@ -45,11 +34,9 @@ def lcl.gone(s: ArS.St, +seg: Nat) -> {ArS.logged(ArM.ar_gone(s), seg) == 0n : N
               %Equal.sym(Bool, Bool.and(Nat.is_eq(sg, seg), False{}), False{}, AE.ev.and_false(Nat.is_eq(sg, seg))) : {Nat.add(ArS.one(_), 0n) == 0n : Nat}
               {==}
 
-# the rows, then the abandoned pending run, counted in segment g
 def lcl.ab(+s: ArS.St, +g: Nat) -> {ArS.logged(ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), g) == ArS.logged(ArM.ar_runs(s), g) : Nat}:
   Equal.trans(Nat, ArS.logged(ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), g), Nat.add(ArS.logged(ArM.ar_runs(s), g), ArS.logged(ArM.ar_gone(s), g)), ArS.logged(ArM.ar_runs(s), g), lcl.snoc(ArM.ar_runs(s), ArM.ar_gone(s), g), Equal.trans(Nat, Nat.add(ArS.logged(ArM.ar_runs(s), g), ArS.logged(ArM.ar_gone(s), g)), Nat.add(ArS.logged(ArM.ar_runs(s), g), 0n), ArS.logged(ArM.ar_runs(s), g), Equal.cong(Nat, Nat, y => Nat.add(ArS.logged(ArM.ar_runs(s), g), y), ArS.logged(ArM.ar_gone(s), g), 0n, lcl.gone(s, g)), AH.ah.add_zero(ArS.logged(ArM.ar_runs(s), g))))
 
-# no row of a later segment: none counted in the next one
 def lcl.next(rs: List<&2, ArS.Row>, +seg: Nat, +hb: {AO.ah.below(rs, seg) == True{} : Bool}) -> {ArS.logged(rs, 1n+seg) == 0n : Nat}:
   match rs:
     case Nil{}:
@@ -60,7 +47,6 @@ def lcl.next(rs: List<&2, ArS.Row>, +seg: Nat, +hb: {AO.ah.below(rs, seg) == Tru
       %Equal.sym(Bool, Nat.is_eq(sg, 1n+seg), False{}, AO.ah.le_ne(sg, seg, h1)) : {Nat.add(ArS.one(Bool.and(_, ArS.has(st))), ArS.logged(t, 1n+seg)) == 0n : Nat}
       lcl.next(t, seg, h2)
 
-# a flag keeps every row's segment and status
 def lcl.flag_at(hit: Bool, r: ArS.Row, -t: List<&2, ArS.Row>, q: List<&2, ArS.Row> & Bool, +seg: Nat, hq: {ArS.logged(AE.ev.fst(q), seg) == ArS.logged(t, seg) : Nat}) -> {ArS.logged(AE.ev.fst(ArP.flag.at(hit, r, t, q)), seg) == ArS.logged(r <> t, seg) : Nat}:
   match hit:
     case True{}:
@@ -79,17 +65,12 @@ def lcl.flag(rs: List<&2, ArS.Row>, +n: Nat, +seg: Nat) -> {ArS.logged(AE.ev.fst
     case +r <> +t:
       lcl.flag_at(ArP.flag.hit(r, n), r, t, ArP.flag.rows(t, n), seg, lcl.flag(t, n, seg))
 
-# The steps
-# ---------
-
 def lcl.G(+s: ArS.St, e: ArS.Ev, s2: ArS.St) -> Type:
   {ArS.St.logged(s2) == AutoresearchHistory.ar_logged_next(s, e) : Nat}
 
-# a state whose rows are those of s, then the abandoned run, in the segment
 def lcl.abst(+s: ArS.St, e: ArS.Ev, +s2: ArS.St, -x: ArS.St, h: {s2 == x : ArS.St}, hx: {ArS.St.logged(x) == ArS.logged(ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), ArM.ar_seg(s)) : Nat}, hn: {AutoresearchHistory.ar_logged_next(s, e) == ArS.St.logged(s) : Nat}) -> lcl.G(s, e, s2):
   Equal.trans(Nat, ArS.St.logged(s2), ArS.St.logged(x), AutoresearchHistory.ar_logged_next(s, e), Equal.cong(ArS.St, Nat, y => ArS.St.logged(y), s2, x, h), Equal.trans(Nat, ArS.St.logged(x), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), AutoresearchHistory.ar_logged_next(s, e), Equal.trans(Nat, ArS.St.logged(x), ArS.logged(ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), ArM.ar_seg(s)), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), hx, lcl.ab(s, ArM.ar_seg(s))), Equal.trans(Nat, ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), ArS.St.logged(s), AutoresearchHistory.ar_logged_next(s, e), Equal.sym(Nat, ArS.St.logged(s), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), lcl.st(s)), Equal.sym(Nat, AutoresearchHistory.ar_logged_next(s, e), ArS.St.logged(s), hn))))
 
-# a line, an end or the mode: same segment and rows
 def lcl.same(+s: ArS.St, e: ArS.Ev, +s2: ArS.St, h: AE.ev.Same(s, s2), hn: {AutoresearchHistory.ar_logged_next(s, e) == ArS.St.logged(s) : Nat}) -> lcl.G(s, e, s2):
   (hc, r) = h
   (hs, hr) = r
@@ -97,7 +78,6 @@ def lcl.same(+s: ArS.St, e: ArS.Ev, +s2: ArS.St, h: AE.ev.Same(s, s2), hn: {Auto
   +e2 = Equal.cong(Nat, Nat, g => ArS.logged(ArM.ar_runs(s), g), ArM.ar_seg(s2), ArM.ar_seg(s), hs)
   Equal.trans(Nat, ArS.St.logged(s2), ArS.logged(ArM.ar_runs(s2), ArM.ar_seg(s2)), AutoresearchHistory.ar_logged_next(s, e), lcl.st(s2), Equal.trans(Nat, ArS.logged(ArM.ar_runs(s2), ArM.ar_seg(s2)), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s2)), AutoresearchHistory.ar_logged_next(s, e), e1, Equal.trans(Nat, ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s2)), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), AutoresearchHistory.ar_logged_next(s, e), e2, Equal.trans(Nat, ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), ArS.St.logged(s), AutoresearchHistory.ar_logged_next(s, e), Equal.sym(Nat, ArS.St.logged(s), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), lcl.st(s)), Equal.sym(Nat, AutoresearchHistory.ar_logged_next(s, e), ArS.St.logged(s), hn)))))
 
-# Init: per segment flag and experiment
 def lcl.init_st(+c: ArS.Cfg, f: Bool, +h: Bool, cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>, inv: PBB.ah.I(cfg, seg, runs, pend)) -> {ArS.St.logged(AS.as.InitSt(ArS.St{cfg, seg, mode, runs, pend}, c, f, h)) == AutoresearchHistory.ar_logged_next(ArS.St{cfg, seg, mode, runs, pend}, ArS.Init{c, f, h}) : Nat}:
   match f:
     case False{}:
@@ -124,7 +104,6 @@ def lcl.init(+c: ArS.Cfg, +f: Bool, +h: Bool, +s: ArS.St, +s2: ArS.St, -eff: ArS
   (p3, r3) = r2
   Equal.trans(Nat, ArS.St.logged(s2), ArS.St.logged(AS.as.InitSt(s, c, f, h)), AutoresearchHistory.ar_logged_next(s, ArS.Init{c, f, h}), Equal.cong(ArS.St, Nat, y => ArS.St.logged(y), s2, AS.as.InitSt(s, c, f, h), p3), lcl.init_s(c, f, h, s, inv))
 
-# Log: one logged row of the segment
 def lcl.log(s: ArS.St, +st: ArS.Status, +d: String, -w: Maybe<&2, String>, -v: Nat, +s2: ArS.St, hl: ArM.ar_logged(s, st, d, s2)) -> lcl.G(s, ArS.Log{st, d, w, v}, s2):
   match s:
     case ArS.St{+c, +seg, mode, +runs, pend}:
@@ -145,7 +124,6 @@ def lcl.log(s: ArS.St, +st: ArS.Status, +d: String, -w: Maybe<&2, String>, -v: N
               +e5 = AS.as.add_one(ArS.logged(runs, seg))
               Equal.trans(Nat, ArS.St.logged(s2), ArS.logged(ArM.ar_runs(s2), ArM.ar_seg(s2)), 1n+ArS.logged(runs, seg), lcl.st(s2), Equal.trans(Nat, ArS.logged(ArM.ar_runs(s2), ArM.ar_seg(s2)), ArS.logged(ArS.snoc(runs, [row]), ArM.ar_seg(s2)), 1n+ArS.logged(runs, seg), e1, Equal.trans(Nat, ArS.logged(ArS.snoc(runs, [row]), ArM.ar_seg(s2)), ArS.logged(ArS.snoc(runs, [row]), seg), 1n+ArS.logged(runs, seg), e2, Equal.trans(Nat, ArS.logged(ArS.snoc(runs, [row]), seg), Nat.add(ArS.logged(runs, seg), ArS.logged([row], seg)), 1n+ArS.logged(runs, seg), e3, Equal.trans(Nat, Nat.add(ArS.logged(runs, seg), ArS.logged([row], seg)), Nat.add(ArS.logged(runs, seg), 1n), 1n+ArS.logged(runs, seg), e4, e5)))))
 
-# Flag: rows walked, segments and statuses kept
 def lcl.flag_st(+s: ArS.St, +n: Nat, -r: String, +s2: ArS.St, h: AE.ev.FlagSt(s, n, s2)) -> lcl.G(s, ArS.Flag{n, r}, s2):
   +x = {ArS.St{ArM.ar_cfg(s), ArM.ar_seg(s), ArM.ar_mode(s), AE.ev.fst(ArP.flag.rows(ArM.ar_runs(s), n)), ArM.ar_pend(s)} : ArS.St}
   Equal.trans(Nat, ArS.St.logged(s2), ArS.St.logged(x), ArS.St.logged(s), Equal.cong(ArS.St, Nat, y => ArS.St.logged(y), s2, x, h), Equal.trans(Nat, ArS.St.logged(x), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), ArS.St.logged(s), lcl.flag(ArM.ar_runs(s), n, ArM.ar_seg(s)), Equal.sym(Nat, ArS.St.logged(s), ArS.logged(ArM.ar_runs(s), ArM.ar_seg(s)), lcl.st(s))))

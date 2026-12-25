@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW mrw_entry_exact
-#
-# PROOF: a decoder answer Got{x, r} means the input is the spec's
-# spelling of x before r, with x within the wire (LME.mee.rp); the entry
-# answers a value only for r empty: a left-over or malformed input answers
-# the error form.
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

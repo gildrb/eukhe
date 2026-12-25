@@ -8,7 +8,7 @@
     * { margin: 0; padding: 0; box-sizing: border-box; }
 
     :root {
-      --line-height: 18px; /* 12px font * 1.5 */
+      --line-height: 18px;
       --sidebar-width: 400px;
       --sidebar-min-width: 240px;
       --sidebar-max-width: 840px;

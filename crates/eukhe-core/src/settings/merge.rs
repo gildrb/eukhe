@@ -3,21 +3,10 @@ use serde_json::{Map, Value};
 
 use super::types::{document_value, Settings};
 
-/// Settings that map names to entries: an entry is one unit, so an
-/// override entry replaces the base entry of its name whole and never
-/// takes keys (a URL, a credential) from it; the compiled core merges them
-/// (`config::merge`, `laws/config.bend` `project_entry_never_merges`,
-/// `global_entry_kept`).
 const ENTRY_MAPS: &[&str] = &["mcpServers"];
 
-/// Settings that are one unit (where the kernel runs and how it reaches
-/// it): an override replaces the base value whole, as the merge of a map
-/// with one entry.
 const UNITS: &[&str] = &["kernelTransport"];
 
-/// Deep merge: overrides win; nested objects merge recursively; arrays and
-/// scalars replace (`deepMergeSettings`); the entries of [`ENTRY_MAPS`]
-/// and the values of [`UNITS`] go through the core's merge.
 pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
   let mut base_value = document_value(base);
   let overrides_value = document_value(overrides);
@@ -61,13 +50,10 @@ pub fn deep_merge(base: &Settings, overrides: &Settings) -> Settings {
   serde_json::from_value(base_value).unwrap_or_default()
 }
 
-/// Both callers skip null overrides, so only two objects recurse.
 fn merge_values(base: &mut Value, overrides: Value) {
   match (base, overrides) {
     (Value::Object(base_obj), Value::Object(overrides_obj)) => {
       for (key, value) in overrides_obj {
-        // `null` means the key is unset (TS documents omit undefined
-        // keys); it must never override a real value.
         if value.is_null() {
           continue;
         }

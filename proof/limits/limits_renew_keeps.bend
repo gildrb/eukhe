@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_renew_keeps
-#
-# PROOF: the renewal rebuilds the account with its spent, lent, overrun and holds; its deadline is the spec's per time limit (lrk.until).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L

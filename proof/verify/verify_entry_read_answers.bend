@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_entry_read_answers
-#
-# PROOF: the entry reads every input as the laws' reader does (vr.req);
-# where that reader finds the whole request q, the entry answers its
-# decision on q (vr.got_some), encoded as the spec spells it (ve.answer).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

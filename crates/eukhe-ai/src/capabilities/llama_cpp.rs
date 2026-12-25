@@ -14,8 +14,6 @@ use crate::utils::transcript::resolve_transcript_tools;
 
 const LABEL: &str = "llama.cpp";
 
-/// `POST <root><path>` with `body`; the bearer header only when a
-/// non-empty key is configured (keyless servers are common).
 async fn post(
   model: &Model,
   options: &ProviderRequestOptions,
@@ -35,16 +33,12 @@ async fn post(
   .await
 }
 
-/// The token ids of a `/tokenize` response: plain ids, or `{id, piece}`
-/// objects when pieces were requested.
 fn token_ids(body: &JsonValue) -> Result<Vec<u64>, Thrown> {
   items(LABEL, "tokenization", body.get("tokens"), |token| {
     token.get("id").unwrap_or(token).as_u64()
   })
 }
 
-/// The transcript's input tokens: the chat template rendered by the server
-/// (`/apply-template`), tokenized as a chat completion would be.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn count_tokens(
   model: &Model,
@@ -93,7 +87,6 @@ pub(crate) async fn count_tokens(
   })
 }
 
-/// The token ids of `text`, without special tokens.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn tokenize(
   model: &Model,

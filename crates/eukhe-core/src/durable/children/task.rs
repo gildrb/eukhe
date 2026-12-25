@@ -46,66 +46,38 @@ use crate::durable::observe::semantic_edges::{
 };
 use crate::durable::settings::EukheSettings;
 
-/// The task kind.
 pub(crate) const CHILD_TASK_KIND: &str = "eukhe.rlm.child";
-/// One long-poll slice of the settle watch.
 pub(crate) const WATCH_WAIT_SLICE_MS: u64 = 60_000;
-/// Re-poll cadence after a slice ends without a settled child; each failed
-/// poll in a row doubles it, so the failed polls that report a child
-/// unreachable span a minute and more (a restarting worker is back by
-/// then).
 pub(crate) const WATCH_POLL_INTERVAL_MS: f64 = 2_000.0;
-/// The error text of a run the user cancelled (no notice is owed).
 const CANCELLED_BY_USER: &str = "Cancelled by user";
-/// Ordinal of a report's first submission; each redelivery of a withdrawn
-/// submission takes the next one.
 const FIRST_REPORT_ORDINAL: u32 = 1;
 
-/// What the child-task phases need from the session.
 pub(crate) struct ChildrenServices {
   pub(crate) host: Arc<dyn RlmSubagentHost>,
   pub(crate) parent_session_id: String,
   pub(crate) cwd: std::path::PathBuf,
-  /// This (the parent) session's depth; children run one deeper.
   pub(crate) rlm_depth: u32,
   pub(crate) rlm_max_depth: u32,
-  /// The parent's semantic-edge recorder: a settled child's return is
-  /// claimed on it before its notice (TS `recordChildReturned`).
   pub(crate) semantic_edges: Option<Arc<SemanticEdgeRecorder>>,
-  /// The parent's closing gate: a closing parent admits no report.
   pub(crate) closing: SessionClosing,
-  /// The session settings: `subagentStallMs`, the blocking budget.
   pub(crate) settings: Arc<EukheSettings>,
-  /// The session's budget: a child draws from it (or is carved an
-  /// allotment out of it) and gives it back when the child's task ends
-  /// ([`super::budget`]).
   pub(crate) budget: Arc<BudgetGate>,
-  /// The session's check feed: each hand-back check's reports.
   pub(crate) checks: tokio::sync::broadcast::Sender<eukhe_types::daemon::agent_tree::CheckProgress>,
-  /// The child tasks whose watch polled since this session opened (by
-  /// task id): the pause before a re-poll is this session's own.
   pub(crate) polled: Mutex<HashSet<u64>>,
-  /// The session's Harness: a tick of the tree aborts the tasks of the
-  /// children past their deadline.
   pub(crate) harness: HarnessCell,
-  /// The session's place in the agent tree; `None`: outside or above it.
   pub(crate) place: Option<TreePlace>,
 }
 
-/// Where a child task's child sits in the agent tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TreeSpawn {
-  /// The child's place, as its session reads it.
   pub(crate) place: TreePlace,
-  /// The units its scope masks (paths relative to the workspace root).
   pub(crate) units: Vec<String>,
   pub(crate) scope: Vec<bool>,
   pub(crate) slot: Slot,
 }
 
 impl TreeSpawn {
-  /// Main's root: the whole workspace, outside main's (absent) crown.
   pub(crate) fn root() -> Self {
     Self {
       place: tree::root_place(),
@@ -115,9 +87,6 @@ impl TreeSpawn {
     }
   }
 
-  /// Where the child works: a writer of a split in its own
-  /// copy-on-write copy; a help leaf (read-only) and main's root (main
-  /// writes nothing) in the parent's directory.
   pub(crate) fn workspace(&self) -> WorkspaceMode {
     match self.slot {
       Slot::Side { .. } | Slot::External => WorkspaceMode::Isolated,
@@ -125,7 +94,6 @@ impl TreeSpawn {
     }
   }
 
-  /// The hand-back (or measure) request of the child `session_id`.
   fn handback(&self, session_id: &str, rlm_child_id: &str) -> RlmChildHandbackRequest {
     RlmChildHandbackRequest {
       session_id: session_id.to_owned(),
@@ -136,7 +104,6 @@ impl TreeSpawn {
   }
 }
 
-/// What the child spent in the session crown's dimension.
 fn tree_spent(local: &Local, usage: Option<&Usage>) -> u64 {
   local
     .dimension
@@ -144,7 +111,6 @@ fn tree_spent(local: &Local, usage: Option<&Usage>) -> u64 {
     .map_or(0, |(dimension, usage)| tree::spent(usage, dimension))
 }
 
-/// Input of one child task (the validated `rlm.spawn` request).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChildTaskInput {
@@ -155,58 +121,28 @@ pub(crate) struct ChildTaskInput {
   pub(crate) thinking: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) spawned_by_request_id: Option<String>,
-  /// The depth bound in force at the spawn (a runtime override or the
-  /// configured bound); `None` on tasks admitted before it was recorded.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) max_depth: Option<u32>,
-  /// The child's place in the agent tree (its workspace follows from
-  /// it); `None` on tasks admitted before the tree (the shared
-  /// workspace, no hand-back).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) tree: Option<TreeSpawn>,
-  /// Set on a task that carries the report an aborted child task owed:
-  /// it starts in the report phase. An abort cannot wait for the parent
-  /// to place a report, so it hands the report to this task, which the
-  /// abort does not reach.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) owed: Option<OwedReport>,
-  /// Whether the settled child reports to the parent's inbox (absent in
-  /// tasks admitted before it: the inbox).
   #[serde(default, skip_serializing_if = "ReportMode::is_inbox")]
   pub(crate) report: ReportMode,
-  /// Set on a re-task (`assign`) of the existing child of this spawn
-  /// task: the task starts in the prompt phase on that child; its row
-  /// and identity are that task's, while this task's own id names its
-  /// prompt and its report's request ids.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) child: Option<u64>,
-  /// What the prompt is to the child (a re-task may carry the user's
-  /// context or redirect to an idle child); absent: a task.
   #[serde(default, skip_serializing_if = "is_task")]
   pub(crate) kind: ChildMessageKind,
-  /// More details of the prompt's row (`userMessages`, `note`).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) details: Option<serde_json::Map<String, serde_json::Value>>,
-  /// The parent's user entries (entry ids, in order) a hand-over carries:
-  /// their images go with the prompt, read from the transcript when the
-  /// prompt goes out (the task input holds no image bytes).
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) user_entries: Vec<u64>,
-  /// The child is a worker of a main session (`sessionShape`
-  /// `main-worker`): it keeps a chat of its own and gets the worker
-  /// doctrine, and main's worker tools reach it.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) worker: bool,
-  /// The checks the child's task starts with (`rlm.spawn`'s `accept`),
-  /// set by this parent as their owner when the child is created.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) accept: Option<AcceptanceSeed>,
-  /// The items of the child's work list (a split half's `items`): it
-  /// hands back stopped while one is not accounted done.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) items: Vec<String>,
-  /// Set on a worker task dispatched from the durable queue: a spawn
-  /// failure returns its assignment to the queue under this target.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) queue_target: Option<super::worker_queue::QueueTarget>,
 }
@@ -219,15 +155,11 @@ fn is_task(kind: &ChildMessageKind) -> bool {
   *kind == ChildMessageKind::Task
 }
 
-/// Where a settled child's outcome goes.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ReportMode {
-  /// A follow-up input to the parent (the `rlm.spawn` default).
   #[default]
   Inbox,
-  /// Only the registry row: the spawner reads the outcome itself (a
-  /// dynamic workflow's agents), and the row keeps the full answer.
   Silent,
 }
 
@@ -241,19 +173,14 @@ impl ReportMode {
   }
 }
 
-/// A report an aborted child task hands on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OwedReport {
-  /// The child task the report is of: its registry row and the report's
-  /// request ids are that task's.
   pub(crate) child: u64,
   pub(crate) report: ChildReport,
-  /// Submissions the parent withdrew so far.
   pub(crate) withdrawn: u32,
 }
 
-/// Checkpoint of one child task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub(crate) enum ChildCheckpoint {
@@ -262,31 +189,22 @@ pub(crate) enum ChildCheckpoint {
   #[serde(rename_all = "camelCase")]
   Watch {
     poll: u64,
-    /// Harness clock before which the next poll of this session does
-    /// not start (a reopened parent's first poll runs at once).
     next_poll_at: f64,
-    /// The watch's clock on the child (absent in checkpoints stored
-    /// before it: a fresh clock).
     #[serde(default)]
     vigil: Vigil,
   },
   Report {
     report: ChildReport,
-    /// Submissions of the report the parent's inbox withdrew before
-    /// placing them; the next one takes the next request id.
     #[serde(default)]
     withdrawn: u32,
   },
 }
 
-/// The task definition: `Task<input, checkpoint, final status, no hooks>`.
 pub(crate) type ChildTask = Task<ChildTaskInput, ChildCheckpoint, ChildStatus, ()>;
 type Runtime = TaskRuntime<ChildTaskInput, ChildCheckpoint, ChildStatus, ()>;
 type Running = RunningTask<ChildTaskInput, ChildCheckpoint, ChildStatus>;
 type Next = NextTaskState<ChildCheckpoint, ChildStatus>;
 
-/// A spawn, re-task or replacement reporter belongs to the conversation,
-/// not to its calling tool.
 pub(super) fn child_options(conversation_id: ConversationId) -> TaskOptions {
   TaskOptions {
     ownership: TaskOwnership::Conversation,
@@ -296,20 +214,14 @@ pub(super) fn child_options(conversation_id: ConversationId) -> TaskOptions {
   }
 }
 
-/// The follow-up request id of submission `ordinal` of the report of child
-/// task `task_id`.
 pub(crate) fn report_request_id(task_id: TaskId, ordinal: u32) -> String {
   format!("rlm:{task_id}:report:{ordinal}")
 }
 
-/// The idempotency key of the host request `verb` of child task `task_id`:
-/// a rerun of the request names the same one, so the host runs it once.
 fn host_key(task_id: TaskId, verb: &str) -> String {
   format!("rlm:{task_id}:{verb}")
 }
 
-/// The request that aborts (`cancel`) or stops (`stop`) the run of child
-/// `session_id`, keyed by the child task `task_id` it serves.
 fn cancel_request(task_id: TaskId, session_id: &str, verb: &str) -> RlmChildCancelRequest {
   RlmChildCancelRequest {
     idempotency_key: host_key(task_id, verb),
@@ -317,8 +229,6 @@ fn cancel_request(task_id: TaskId, session_id: &str, verb: &str) -> RlmChildCanc
   }
 }
 
-/// Report a failed host call on child task `task_id`: `context` names the
-/// call that failed, as the task's log and the spawning caller carry it.
 fn report_host_failure(
   runtime: &Runtime,
   task_id: TaskId,
@@ -333,21 +243,15 @@ fn report_host_failure(
   Ok(())
 }
 
-/// Where the parent's inbox holds a submission of the report; `S` is the
-/// handle the report phase waits on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fate<S> {
   Queued(S),
   Withdrawn,
   Placed,
-  /// The parent read the report itself (`rlm.collect`, `rlm.answer`):
-  /// a queued submission was withdrawn for the read, or none was made.
   Read,
 }
 
 impl<S> Fate<S> {
-  /// The fate of `submission` in `state`: placed once it has a
-  /// transcript entry, withdrawn once it settled without one.
   pub(crate) fn of(state: &SubmissionState, submission: S) -> Self {
     if state.entry().is_some() {
       Self::Placed
@@ -359,29 +263,18 @@ impl<S> Fate<S> {
   }
 }
 
-/// The report phase's next move.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ReportStep<S> {
-  /// Submit the report under this ordinal (a known request id finds its
-  /// submission).
   Submit(u32),
-  /// Wait for the queued submission to settle.
   Wait(S),
-  /// The inbox withdrew it: the checkpoint counts this many withdrawn,
-  /// and the next invocation submits it again under the next ordinal.
   Again(u32),
-  /// It reached the parent's transcript: the task ends.
   Done,
 }
 
-/// The ordinal of the next submission of a report the parent's inbox
-/// withdrew `withdrawn` submissions of.
 fn report_ordinal(withdrawn: u32) -> u32 {
   FIRST_REPORT_ORDINAL + withdrawn
 }
 
-/// The count of withdrawn submissions of a report whose next submission
-/// goes under `ordinal` (a reply of the compiled core).
 fn withdrawn_of(ordinal: u64) -> SessionResult<u32> {
   u32::try_from(ordinal)
     .ok()
@@ -389,12 +282,6 @@ fn withdrawn_of(ordinal: u64) -> SessionResult<u32> {
     .ok_or_else(|| SessionError::error(format!("a report ordinal out of range: {ordinal}")))
 }
 
-/// The one report rule (`owe.next` in `bend/child.bend`, run by the
-/// compiled Bend core; `child_ffi_answers`): the move of the report phase
-/// whose report had `withdrawn` submissions withdrawn, when its current
-/// submission has `fate` (`None`: not submitted). It submits again only
-/// once it saw its submission withdrawn, so at most one submission of the
-/// report is ever live (`child_one_live`).
 pub(crate) fn report_step<S>(
   withdrawn: u32,
   fate: Option<Fate<S>>,
@@ -423,18 +310,12 @@ pub(crate) fn report_step<S>(
           SessionError::error("the RLM child report move waits on no queued submission")
         }),
         2 => withdrawn_of(reply.nat()?).map(ReportStep::Again),
-        // `tag_of` answers a tag below 4: this is 3.
         _ => Ok(ReportStep::Done),
       })
     },
   )
 }
 
-/// The report an abort of the task at `checkpoint` hands on (`cut.ph` in
-/// `bend/child.bend`, run by the compiled Bend core; `child_ffi_answers`):
-/// the report phase's, under its request ids, or the cancelled report a
-/// delete of the running child `row` owes (`cancelled`: the row's delete
-/// mark while the child has not ended).
 fn owed_on_abort(
   checkpoint: &ChildCheckpoint,
   child: TaskId,
@@ -468,10 +349,8 @@ fn owed_on_abort(
           .tag(kind)
           .nat(u64::from(report_ordinal(withdrawn)));
       } else {
-        // The abort reads no clock: the watch phase goes as an empty one.
         request.tag(0).none().nat(0).nat(0);
       }
-      // A delete of a child that has not ended owes the cancelled report.
       request.bool(cancelled);
     },
     |reply| {
@@ -483,7 +362,6 @@ fn owed_on_abort(
           ))
         }
         1 => Ok(Some((get_report(reply)?, reply.nat()?))),
-        // `tag_of` answers a tag below 3: this is 2.
         _ => Ok(None),
       })
     },
@@ -512,7 +390,6 @@ fn owed_on_abort(
   }))
 }
 
-/// Define the child task over `services`.
 pub(crate) fn child_task(services: &Arc<ChildrenServices>) -> ChildTask {
   fn phase<F>(
     services: &Arc<ChildrenServices>,
@@ -565,13 +442,10 @@ fn fresh_watch(poll: u64, next_poll_at: f64) -> ChildCheckpoint {
   }
 }
 
-/// The error of a task whose checkpoint names another phase than the one
-/// running: a corrupted task, never one the definition starts.
 fn phase_mismatch(phase: &str) -> SessionError {
   SessionError::error(format!("RLM child {phase} phase without its checkpoint"))
 }
 
-/// A watch or delivery wait yields to an abort mark or a closing Harness.
 async fn interruptible<F: Future>(signal: &AbortSignal, work: F) -> SessionResult<F::Output> {
   tokio::select! {
       value = work => Ok(value),
@@ -604,10 +478,6 @@ impl ChildrenServices {
   }
 }
 
-/// The task ids `task` works under: the spawn task whose registry row it
-/// owns, and the task whose id names its report's request ids and the host
-/// requests' idempotency keys (its own, or the aborted task's it reports
-/// for).
 fn task_ids(task: &Running) -> (TaskId, TaskId) {
   let request_id = task
     .input
@@ -618,9 +488,6 @@ fn task_ids(task: &Running) -> (TaskId, TaskId) {
   (row_id, request_id)
 }
 
-/// The child `task` serves: its registry row's key and its host identity,
-/// both derived from the spawn task. The spawn phase runs on the spawn
-/// task itself, so the row there is the task's own id.
 fn served_child(services: &ChildrenServices, task: &Running) -> (TaskId, RlmChildIdentity) {
   let (row_id, _) = task_ids(task);
   (row_id, child_identity(&services.parent_session_id, row_id))
@@ -639,9 +506,6 @@ async fn require_row(
     .ok_or_else(|| missing_row(row_id))
 }
 
-/// `spawn`: create the child session under the task's identity. A failed
-/// admission removes the row (no child exists) and fails the task with the
-/// host's error, which the `rlm.spawn` caller receives.
 async fn spawn(
   services: Arc<ChildrenServices>,
   task: Running,
@@ -653,9 +517,6 @@ async fn spawn(
   let requeue_input = task.input.queue_target.as_ref().map(|_| task.input.clone());
   let parent_session_id = services.parent_session_id.clone();
   let spawn_max_depth = task.input.max_depth.unwrap_or(services.rlm_max_depth);
-  // Exactly once (spec O1, O7): the task and its row are the intent; the
-  // host dedupes a repeat of the spawn on its idempotency key and the
-  // child's identity, so a spawn a restart repeats creates one child.
   kill_point("spawn", "intended");
   let request = RlmChildSpawnRequest {
     idempotency_key: host_key(task_id, "spawn"),
@@ -679,8 +540,6 @@ async fn spawn(
   };
   kill_point("spawn", "started");
   let spawned = services.host.spawn(request).await;
-  // No child exists after a failed spawn: the allotment carved for it at
-  // admission returns whole.
   if spawned.is_err() {
     services.release(&runtime, &row.session_id).await?;
   }
@@ -735,10 +594,6 @@ async fn spawn(
   Ok(())
 }
 
-/// Record the end of the child of `tree` in the session's local crown:
-/// what `usage` says it spent, then `end`. A child outside the session's
-/// crown (main's root, a node of a crown its spawner keeps) records
-/// nothing.
 async fn tx_settle(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -759,11 +614,6 @@ async fn tx_settle(
   Ok(())
 }
 
-/// `prompt`: admit the task prompt (one retry, as the old route did). A
-/// prompt that cannot be admitted cancels the child and reports the
-/// failure. The prompt goes out while the spawning tool call may still
-/// run: a cell that spawns and then waits on the child (`rlm.collect`
-/// with a timeout) must see it run.
 async fn prompt(
   services: Arc<ChildrenServices>,
   task: Running,
@@ -814,7 +664,6 @@ async fn prompt(
         " after a failed prompt",
       )
       .await?;
-    // The child got no task: its budget goes back.
     services.release(&runtime, &identity.session_id).await?;
   }
   let now = runtime.now()?;
@@ -834,8 +683,6 @@ async fn prompt(
           row.status = ChildStatus::Error;
           row.error = Some(error.clone());
           row.failure = Some(ChildFailure::Undelivered);
-          // A silent child's end goes to its caller through its
-          // row, never to the inbox.
           row.settled = !report.is_inbox();
         })
         .await?;
@@ -870,8 +717,6 @@ fn completed(result: ChildStatus) -> Next {
   }
 }
 
-/// The registered `eukhe.rlm.child` task definition of this phase, for
-/// starting the next queued assignment on an idle worker.
 fn worker_task_definition(runtime: &Runtime) -> Option<Arc<dyn TaskDefinitionRef>> {
   runtime
     .registry()
@@ -879,8 +724,6 @@ fn worker_task_definition(runtime: &Runtime) -> Option<Arc<dyn TaskDefinitionRef
     .map(AnyTask::as_definition_ref)
 }
 
-/// A worker that just became available takes the oldest queued assignment
-/// in the same commit, unless the parent is closing or the tree is paused.
 async fn dispatch_settled_worker(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -906,19 +749,16 @@ fn report_next(report: ChildReport) -> Next {
   }
 }
 
-/// What one poll of the watch read, with what a report of it needs.
 enum Seen {
-  /// The child is unsettled (running, or idle with background jobs).
   Unsettled,
-  /// The poll got no answer.
-  Unreached { error: anyhow::Error },
-  /// The child's run failed.
+  Unreached {
+    error: anyhow::Error,
+  },
   Failed {
     failure: ChildFailure,
     error: String,
     acceptance: Option<RlmChildVerdict>,
   },
-  /// The child's run answered; `work`: the hand-back of its work list.
   Answered {
     answer_preview: Option<String>,
     acceptance: Option<RlmChildVerdict>,
@@ -926,11 +766,6 @@ enum Seen {
   },
 }
 
-/// The task's next state after the watch's poll `poll`, which ended at
-/// `now`, read `seen` and got `call` (`verdict` in `bend/child.bend`):
-/// watch on, report, or end; `row` takes the child's end and the verdict
-/// of its acceptance. A child that answered through an agent message, and
-/// every child of a silent task, owes no notice.
 fn watched_next(
   call: Call,
   seen: Seen,
@@ -940,10 +775,7 @@ fn watched_next(
   stall: std::time::Duration,
 ) -> SessionResult<Next> {
   let (why, reports) = match call {
-    // Each failed poll in a row doubles the pause.
     Call::Watches(vigil) => {
-      // A long poll that ended without a settle already waited its slice;
-      // only failed polls back off before the next one.
       let delay = if vigil.failures == 0 {
         0.0
       } else {
@@ -1021,17 +853,12 @@ fn watched_next(
   })
 }
 
-/// Keep the verdict on the child's final state its harness read; a poll
-/// that read none leaves the row's earlier verdict in place.
 fn keep_acceptance(row: &mut ChildRow, acceptance: Option<&RlmChildVerdict>) {
   if let Some(acceptance) = acceptance {
     row.acceptance = Some(acceptance.clone());
   }
 }
 
-/// The row of a child the watch ends as failed with `failure`, and the
-/// report of it; `acceptance` is the verdict on the child's final state
-/// its harness read, when it read one.
 fn watch_failed(
   row: &mut ChildRow,
   failure: ChildFailure,
@@ -1051,12 +878,6 @@ fn watch_failed(
   }
 }
 
-/// `watch`: one long-poll per invocation. Every poll commits progress (the
-/// attributed usage, the watch's clock, the next deadline), so a restarted
-/// parent resumes the watch where it stopped and never bills a child
-/// twice. The clock counts the time of this invocation only: a parent's
-/// own downtime is not the child's. The pause before a re-poll is the
-/// polling session's: a reopened parent's first poll runs at once.
 async fn watch(
   services: Arc<ChildrenServices>,
   task: Running,
@@ -1082,8 +903,6 @@ async fn watch(
     runtime.sleep(next_poll_at, &cx).await?;
   }
   let (row_id, identity) = served_child(&services, &task);
-  // The long poll yields to an abort mark or a closing Harness: the
-  // invocation is joined before the abort handler runs.
   let signal = runtime.signal();
   let observed = interruptible(
     &signal,
@@ -1097,8 +916,6 @@ async fn watch(
   let now = runtime.now()?;
   let stall = services.settings.manager().get_subagent_stall();
   let report = task.input.report;
-  // A paused child starts nothing, so it owes no progress: the time of a
-  // wait that saw it paused is not the stall clock's.
   let elapsed = if observed
     .as_ref()
     .is_ok_and(|observation| observation.paused)
@@ -1315,7 +1132,6 @@ async fn watch(
         }
         row.progress = progress.or(row.progress);
         if let Some(local) = redone {
-          // The child runs again: its watch starts over.
           tree::tx_put_local(&tx, conversation_id, &local).await?;
           super::registry::tx_put_row(&tx, conversation_id, &row).await?;
           return Ok(Some(NextTaskState::Running {
@@ -1354,7 +1170,6 @@ async fn watch(
             tx_put_answer(&tx, conversation_id, task_id, answer).await?;
           }
         }
-        // A reply with items left is no hand-back: the parent gets the stopped report.
         let called = called.unwrap_or_else(|| {
           call(Obs::Answered {
             replied: finished && row.replied_since_task,
@@ -1368,8 +1183,6 @@ async fn watch(
       &cx,
     )
     .await?;
-  // A tick cancelled the children past their deadline (and those under
-  // them): their tasks abort.
   let late = std::mem::take(&mut *late.lock().unwrap_or_else(PoisonError::into_inner));
   if let Some(harness) = services.harness.get() {
     for id in late {
@@ -1379,9 +1192,6 @@ async fn watch(
   Ok(())
 }
 
-/// Hand an ended writer's workspace back into the parent's by its
-/// scope, its checks still to run; `None` for a child in the shared
-/// workspace.
 #[tracing::instrument(skip(host))]
 async fn hand_back(
   host: &dyn RlmSubagentHost,
@@ -1405,7 +1215,6 @@ async fn hand_back(
   )
 }
 
-/// Publish an intermediate result without advancing the task phase.
 async fn commit_row(
   runtime: &Runtime,
   conversation_id: ConversationId,
@@ -1424,8 +1233,6 @@ async fn commit_row(
     .await
 }
 
-/// The checks of an integrated writer; checks the host could not run
-/// say why.
 #[tracing::instrument(skip_all)]
 async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> HandbackChecks {
   (host.check(request).await).map_or_else(
@@ -1447,8 +1254,6 @@ async fn check(host: &dyn RlmSubagentHost, request: RlmChildCheckRequest) -> Han
   )
 }
 
-/// The patch of a writer that did not finish, taking nothing back; empty
-/// when it cannot be read (the workspace keeps the work either way).
 #[tracing::instrument(skip(host))]
 async fn measure(host: &dyn RlmSubagentHost, request: RlmChildHandbackRequest) -> Patch {
   host
@@ -1461,17 +1266,6 @@ async fn measure(host: &dyn RlmSubagentHost, request: RlmChildHandbackRequest) -
     .unwrap_or_default()
 }
 
-/// `report`: deliver the owed report, then end the task. The child is
-/// settled once its report is admitted, but the report stays owed until
-/// it reaches the parent's transcript: a queued input the parent's inbox
-/// withdraws (a conversation abort) settles unanswered without an entry,
-/// and the report is submitted again under the next request id once the
-/// aborted run is over (an input queued behind a run that ends by abort
-/// waits for the next run). When the abort is a close's (a daemon
-/// shutdown, a session switch), the closing parent admits no submission
-/// and the reopened session delivers the report. A report the parent
-/// read itself (the row's `read`, set by `rlm.collect` / `rlm.answer`)
-/// reached it: a queued submission is withdrawn and none is made.
 async fn report(
   services: Arc<ChildrenServices>,
   task: Running,
@@ -1494,8 +1288,6 @@ async fn report(
         ))
       })
   };
-  // The waits yield to an abort mark or a closing Harness; a rerun finds
-  // the same submission by its request id.
   let signal = runtime.signal();
   let mut fate: Option<Fate<Arc<dyn Submission>>> = None;
   let again = loop {
@@ -1568,8 +1360,6 @@ async fn report(
             checkpoint: ChildCheckpoint::Report { report, withdrawn },
           }));
         }
-        // A report read before its first submission settles the
-        // child here.
         let row = tx_update_row(&tx, conversation_id, task_id, |row| {
           row.settled = true;
           row.report_submission = None;
@@ -1584,17 +1374,6 @@ async fn report(
     .await
 }
 
-/// Abort: a delete (the row's `deletion`) owes the cancelled notice;
-/// a plain cancel suppresses the no-reply notice (TS
-/// `run.suppressTerminalNotice`). A child whose prompt may have been
-/// admitted is cancelled at the host; a delete tears it down itself.
-///
-/// An owed report (the report phase's, or a delete's) is handed to a new
-/// task that starts in the report phase under the same request ids: the
-/// one report rule (submit, wait for placement, submit again under the
-/// next id after each withdrawal) then delivers it, also when the abort
-/// that reached this task withdrew it. The abort that reached this task
-/// does not reach the new one (`bend/child.bend`, `cut.ph`).
 async fn abort(
   services: Arc<ChildrenServices>,
   task: Running,
@@ -1721,8 +1500,6 @@ async fn abort(
           if patch.is_some() {
             row.patch = patch;
           }
-          // The new task settles the row once it admits the
-          // report.
           row.reporter = reporter.map(TaskId::get);
           row.settled = row.reporter.is_none();
         })

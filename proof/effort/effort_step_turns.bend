@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW effort_step_turns
-# The step stores the clamp of the level the cycle gives, which is that
-# level: it is offered (CM.cm.cycle_in) and the clamp keeps an offered
-# level (LA.pe.clamp_keep); with none it keeps the stored level.
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort

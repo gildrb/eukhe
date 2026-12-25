@@ -6,30 +6,14 @@ use sha2::{Digest, Sha256};
 
 pub const AGENT_DIR_ENV: &str = "EUKHE_CODING_AGENT_DIR";
 pub use eukhe_core::settings::SESSION_DIR_ENV;
-/// The user's agent state directory name (shared with every crate through
-/// eukhe-types).
 pub const CONFIG_DIR_NAME: &str = eukhe_types::platform::dirs::AGENT_DIR_NAME;
 
-/// The home directory for state layout. Unresolvable home is an explicit
-/// error, not a degraded `/tmp` default: the daemon owns durable state and
-/// must refuse to start rather than write it outside the user profile
-/// (TS `getAgentDir` throws when `os.homedir()` fails).
-///
 /// # Errors
-///
-/// Returns an error when the home directory cannot be resolved from the
-/// supported environment variables.
 pub fn home_dir() -> Result<PathBuf> {
   eukhe_types::platform::home_dir().ok_or_else(|| anyhow!("home directory not found: set HOME"))
 }
 
-/// Expand a leading `~`/`~/` against [`home_dir`]; other paths pass through.
-///
 /// # Errors
-///
-/// Returns an error when expanding `~`/`~/` needs the home directory and
-/// [`home_dir`] cannot resolve it; every other path passes through
-/// unchanged.
 pub fn expand_tilde(path: &str) -> Result<PathBuf> {
   if let Some(rest) = path.strip_prefix("~/") {
     Ok(home_dir()?.join(rest))
@@ -40,14 +24,7 @@ pub fn expand_tilde(path: &str) -> Result<PathBuf> {
   }
 }
 
-/// The agent state root: the `EUKHE_CODING_AGENT_DIR` override
-/// when set (tilde expanded), else [`CONFIG_DIR_NAME`] under the home
-/// directory.
-///
 /// # Errors
-///
-/// Returns an error when the override cannot be tilde-expanded, or when the
-/// fallback needs the home directory and [`home_dir`] cannot resolve it.
 pub fn agent_dir() -> Result<PathBuf> {
   match std::env::var_os(AGENT_DIR_ENV) {
     Some(dir) if !dir.is_empty() => expand_tilde(&dir.to_string_lossy()),
@@ -55,15 +32,7 @@ pub fn agent_dir() -> Result<PathBuf> {
   }
 }
 
-/// The sessions root by the one sessionDir precedence
-/// ([`eukhe_core::settings::resolve_session_dir`]): the environment
-/// override, then the global `sessionDir` setting, then
-/// `<agent-dir>/sessions`.
-///
 /// # Errors
-///
-/// Returns an error when a value names the home directory and it is not
-/// known.
 pub fn sessions_dir(agent_dir: &Path) -> Result<PathBuf> {
   let settings = eukhe_core::settings::SettingsManager::create(agent_dir, agent_dir);
   Ok(eukhe_core::settings::resolve_session_dir(None, &settings, agent_dir)?.path)
@@ -74,14 +43,7 @@ pub fn logs_dir(agent_dir: &Path) -> PathBuf {
   agent_dir.join("logs")
 }
 
-/// Create the directory and any missing parents with mode 0700 (no
-/// window), then set 0700 on the directory itself, also when it existed.
-/// Only for eukhe's own directories: the agent dir, the sessions root and
-/// the dirs under them.
-///
 /// # Errors
-///
-/// Returns an error when the directory cannot be created or made private.
 pub fn ensure_dir(path: &Path) -> Result<()> {
   eukhe_core::platform::perms::create_dir_all_private(path)
     .with_context(|| format!("create the private dir {}", path.display()))?;
@@ -89,7 +51,6 @@ pub fn ensure_dir(path: &Path) -> Result<()> {
     .with_context(|| format!("set mode 0700 on {}", path.display()))
 }
 
-/// sha256 hex, first `chars` characters.
 #[must_use]
 pub fn hash_key(input: &str, chars: usize) -> String {
   let digest = Sha256::digest(input.as_bytes());
@@ -101,8 +62,6 @@ pub fn hash_key(input: &str, chars: usize) -> String {
     .to_string()
 }
 
-/// Log path for a daemon socket (port of `getDaemonLogPath`): readable basename
-/// plus an 8-char hash of the normalized socket path.
 #[must_use]
 pub fn daemon_log_path(socket_path: &Path, agent_dir: &Path) -> PathBuf {
   let normalized = socket_path.to_string_lossy().to_string();
@@ -113,8 +72,6 @@ pub fn daemon_log_path(socket_path: &Path, agent_dir: &Path) -> PathBuf {
   logs_dir(agent_dir).join(format!("{base}.{}.log", hash_key(&normalized, 8)))
 }
 
-/// Rotating log appender: keep the file bounded with one generation rotation
-/// (port of `appendRotatingLog`).
 pub struct RotatingLog {
   path: PathBuf,
   max_bytes: u64,
@@ -130,8 +87,6 @@ impl RotatingLog {
   }
 
   pub fn append(&self, line: &str) {
-    // The log lives in `<agent-dir>/logs`; create it if this is the first
-    // write (a fresh agent dir has no logs directory yet).
     if let Some(parent) = self.path.parent() {
       let _ = std::fs::create_dir_all(parent);
     }
@@ -165,7 +120,6 @@ impl RotatingLog {
 
 use std::io::Write as _;
 
-/// Age of a file's mtime, for stale-lease detection.
 #[must_use]
 pub fn mtime_age(path: &Path) -> Option<Duration> {
   let modified = std::fs::metadata(path).and_then(|m| m.modified()).ok()?;

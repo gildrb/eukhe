@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_any_step_counts_moves
-#
-# PROOF: by the event and the phase; a settle of a running job and an
-# unwatch of a kept one place it by a route: either route's answer
-# counts one delivery exactly when it sends (wsc.live, wsc.kept).
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

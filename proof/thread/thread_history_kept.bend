@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW thread_history_kept
-#
-# PROOF: end is the log's (thb.log_chat); the turns add no line start
-# (thk.turns, thk.app). By induction on the view (thk.view): a line that
-# starts before end is kept, as the spec keeps it; at the first line that
-# does not, the walk stops, and since the starts ascend no later start is
-# before end either (thk.none: a start at least one not before end is not
-# before end, thk.le_lt), so the spec keeps nothing more.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
@@ -48,7 +39,6 @@ def thk.lt_zero(b: Nat) -> {Nat.is_lt(b, 0n) == False{} : Bool}:
     case 1n+p:
       {==}
 
-# a start at least one not before e is not before e
 def thk.le_lt(a: Nat, b: Nat, e: Nat, hab: {Nat.is_le(a, b) == True{} : Bool}, hae: {Nat.is_lt(a, e) == False{} : Bool}) -> {Nat.is_lt(b, e) == False{} : Bool}:
   match a b e:
     case _ _ 0n:
@@ -60,7 +50,6 @@ def thk.le_lt(a: Nat, b: Nat, e: Nat, hab: {Nat.is_le(a, b) == True{} : Bool}, h
     case 1n+p 1n+q 1n+f:
       thk.le_lt(p, q, f, hab, hae)
 
-# ascending after a start not before e: nothing more is before e
 def thk.none(xs: List<&2, Nat>, +prev: Nat, +e: Nat, h: {S.ascending.go(xs, prev) == True{} : Bool}, hp: {Nat.is_lt(prev, e) == False{} : Bool}) -> {S.before(e, xs) == Nil{} : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -71,7 +60,6 @@ def thk.none(xs: List<&2, Nat>, +prev: Nat, +e: Nat, h: {S.ascending.go(xs, prev
       %Equal.sym(Bool, Nat.is_lt(x, e), False{}, hx) : {List.append(&2, Nat, S.below(_, x), S.before(e, t)) == Nil{} : List<&2, Nat>}
       thk.none(t, x, e, LA.thb.and_r(Nat.is_le(prev, x), S.ascending.go(t, x), hh), hx)
 
-# the rest of an ascending list ascends
 def thk.asc_tail(xs: List<&2, Nat>, +prev: Nat, h: {S.ascending.go(xs, prev) == True{} : Bool}) -> {S.ascending(xs) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -88,7 +76,6 @@ def thk.step(b: Bool, +lg: List<&2, Th.Msg>, +st: Nat, +c: Nat, +t: List<&2, Th.
       %Equal.sym(List<&2, Nat>, S.before(e, S.view_starts(t)), Nil{}, thk.none(S.view_starts(t), st, e, asc, eb)) : {Nil{} == _ : List<&2, Nat>}
       {==}
 
-# the kept lines' starts are the view's starts before end
 def thk.view(+lg: List<&2, Th.Msg>, view: List<&2, Th.Span>, +e: Nat, asc: {S.ascending(S.view_starts(view)) == True{} : Bool}) -> {S.line_starts(Th.lines(lg, List.take(&2, Th.Span, view, Th.history_lines.go(Th.starts(view), e)))) == S.before(e, S.view_starts(view)) : List<&2, Nat>}:
   match view:
     case Nil{}:

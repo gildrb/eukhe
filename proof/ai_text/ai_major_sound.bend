@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW ai_major_sound
-#
-# PROOF: a stripped "gemini-" was there (mnb.sp); digits right after it
-# are the answer (aitm.dig_sound); else a stripped `live-` was there and
-# the digits after it are the answer.
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/ai_text.bend as AiText

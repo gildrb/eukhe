@@ -6,7 +6,6 @@ use eukhe_types::pi_ai::{AssistantImages, JsonValue, UserContentBlock};
 
 const LABEL: &str = "OpenRouter";
 
-/// The image blocks of an image-generation result.
 pub(crate) fn images_of(output: &AssistantImages) -> Vec<GeneratedImage> {
   output
     .output
@@ -21,7 +20,6 @@ pub(crate) fn images_of(output: &AssistantImages) -> Vec<GeneratedImage> {
     .collect()
 }
 
-/// The credit usage of the request's API key.
 pub(crate) async fn usage(
   model: &Model,
   options: &ProviderRequestOptions,

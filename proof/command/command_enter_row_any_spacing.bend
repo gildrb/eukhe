@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW command_enter_row_any_spacing
-#
-# PROOF of LAW command_enter_row_any_spacing: the loose line cuts into
-# the words of q with empty words among them and the last word p
-# (LSp.sp_cut); the walk skips the empty words at the root and at a
-# declared path, so it lands where the walk over q lands, and the line
-# answers through the row of the selection at q (LSp.sp_key), with the
-# line itself passed through. The place i holds e, a child of q, so the
-# row is e (LA.kr_hit), and Enter on e with the typed word p and the
-# loose line is cmd_enter of that line (eor_pick of
-# command_enter_on_row, which holds for any line).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

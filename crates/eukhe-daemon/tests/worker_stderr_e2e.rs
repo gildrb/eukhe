@@ -27,8 +27,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, (key, value): (&str, &str)) -> 
 mod command_client;
 type Client = command_client::Client<20, 20, 5>;
 
-/// The active session id a create response answered (the summary's `id`,
-/// the same id that names the worker's stderr log).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> String {
   client.send_command(request_id, &json!({ "type": "create", "config": config }));
   let created = client.read_response(request_id);
@@ -50,7 +48,6 @@ fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
   script_path
 }
 
-/// The worker stderr logs currently in the daemon's logs dir.
 fn worker_stderr_logs(agent_dir: &Path) -> Vec<String> {
   std::fs::read_dir(agent_dir.join("logs"))
     .expect("logs dir exists")
@@ -74,8 +71,6 @@ fn worker_stderr_lands_in_the_per_worker_log_and_prunes_retention() {
     let mtime = filetime::FileTime::from_unix_time(i64::from(index), 0);
     filetime::set_file_mtime(&path, mtime).expect("set mtime");
   }
-  // EUKHE_DAEMON_DEBUG makes the real worker narrate its boot on stderr
-  // (accepted connection, auth ok): the capture's observable content.
   let _daemon = spawn_daemon(&socket, &agent_dir, ("EUKHE_DAEMON_DEBUG", "1"));
 
   let script_path = write_script(dir.path(), &["first scripted"]);
@@ -161,7 +156,6 @@ fn never_ready_worker_failure_carries_the_captured_stderr_tail() {
     "the tail holds the worker's dying stderr: {message}"
   );
 
-  // The same evidence stays on disk in the per-worker log.
   let logs = worker_stderr_logs(&agent_dir);
   assert_eq!(logs.len(), 1, "one launch, one captured log: {logs:?}");
   let contents =

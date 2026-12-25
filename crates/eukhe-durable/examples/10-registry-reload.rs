@@ -1,6 +1,3 @@
-//! Reload extension code through the registry.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 10-registry-reload
 use std::io::Write;
 use std::sync::Arc;
 
@@ -55,7 +52,6 @@ fn files(tools: Vec<Arc<ToolRegistration>>) -> Arc<Extension> {
   })
 }
 
-/// The root agent's tools as `name: description`, JSON-encoded.
 async fn tools(root: &Conversation) -> Result<String, BoxError> {
   let agent = root.agent(&BACKGROUND_CONTEXT).await?;
   let described: Vec<String> = agent
@@ -66,11 +62,7 @@ async fn tools(root: &Conversation) -> Result<String, BoxError> {
   Ok(serde_json::to_string(&described)?)
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -94,19 +86,12 @@ pub async fn run(
   .await?;
   let root = harness.root(RootOptions::default(), context).await?;
 
-  // Reloading is installing a new object with the same name: it replaces
-  // the old one in place, in one publication, so no conversation ever sees
-  // it missing. A task phase that already started keeps the snapshot it
-  // took; the next phase uses the new code.
   registry.install(files(vec![
     Arc::clone(&read),
     example_tool("grep", "Search files, faster"),
   ]))?;
   writeln!(out, "after reload: {}", tools(&root).await?)?;
 
-  // Another extension may wrap a tool by name. The wrap applies where the
-  // wrapping extension is selected, and survives reloads of the wrapped
-  // tool.
   let audit = define_extension(Extension {
     wraps: vec![wrap_tool(&read, |tool| {
       Ok(Arc::new(ToolRegistration {
@@ -119,8 +104,6 @@ pub async fn run(
   registry.install(Arc::clone(&audit))?;
   writeln!(out, "with audit: {}", tools(&root).await?)?;
 
-  // Uninstall removes an extension by name; conversations that select it
-  // stop getting its code.
   registry.uninstall(&audit)?;
   writeln!(out, "after uninstall: {}", tools(&root).await?)?;
 

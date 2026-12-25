@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW crown_free_is_spec
-#
-# PROOF: the code's view and node lookup are the spec's (base/view.bend);
-# the code's free of a node is the spec's room (agent_tree's
-# at_edit.room_free).
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

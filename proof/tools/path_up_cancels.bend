@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_up_cancels
-#
-# PROOF: by induction on the segments before the name, from any names at:
-# the name goes one below and `..` comes back to at.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

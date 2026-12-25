@@ -48,17 +48,9 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The bundled-catalog validation gate lives in .github/scripts/release/ (the same
-# code the assemble_artifacts.py pipeline packs with).
 sys.path.insert(0, str(ROOT / ".github" / "scripts" / "release"))
 from bundle_catalog import BUNDLED_CATALOG_FILES, validate_bundled_catalog_dir  # noqa: E402
 
-# The shipped-content policy (runtime dev-only files, user-facing docs) lives
-# with the CI payload producer so the local dry-run and the published
-# tarball carry identical content; this packer imports it instead of
-# redefining it. verify_release.py already imports from the same module.
-# The Linux fail-closed decoder gates (strict binary+decoder pairing, DWARF
-# rejection, decoder leak guards) come from the same module too.
 from assemble_artifacts import (  # noqa: E402
   RUNTIME_EXCLUDED_NAMES,
   RUNTIME_EXCLUDED_SUFFIXES,
@@ -68,12 +60,8 @@ from assemble_artifacts import (  # noqa: E402
   fail_if_decoder_in_tree,
   pack_tarball,
 )
-# `--root` re-anchors asset discovery (workspace version, rlm,
-# skills, README, LICENSE) so integration tests can package synthetic trees.
 
 
-# The TS copy-binary-assets exclusion set: development caches never ship and
-# the staging walk rejects them (a stale .venv must not ride the artifact).
 EXCLUDED_NAMES = {
   "node_modules",
   ".venv",
@@ -86,10 +74,6 @@ EXCLUDED_NAMES = {
 }
 EXCLUDED_SUFFIXES = (".pyc", ".egg-info")
 
-# Required assets after staging (TS validateBinaryAssets + the bundled
-# catalog assets the catalog spec §3.2 layer 2 requires): the kernel sidecar
-# must carry its manifest and the REPL entry point, and the bundled catalog
-# assets must sit beside the executable.
 REQUIRED_FILES = (
   "eukhe",
   "package.json",
@@ -98,13 +82,11 @@ REQUIRED_FILES = (
   "THIRD-PARTY-NOTICES",
   "models.bundled.json",
   "rlm/pyproject.toml",
-  # Eukhe's package lock: what a kernel installs on demand, with hashes.
   "rlm/requirements-kernel.txt",
   "rlm/src/rlm/repl.py",
 )
 REQUIRED_DIRS = ("rlm/src/rlm", "skills")
 
-# Tree assets copied with the exclusion filter; everything else is a single file.
 TREE_ASSETS = ("rlm", "skills")
 
 
@@ -239,8 +221,6 @@ def stage(root, binary, version, stage_dir, catalog_assets, binary_name):
   staged_binary = stage_dir / binary_name
   shutil.copy2(binary, staged_binary)
   staged_binary.chmod(0o755)
-  # The bundled catalog assets ride beside the executable (the runtime's
-  # <packageDir>/models.bundled.json resolution).
   for name in BUNDLED_CATALOG_FILES:
     shutil.copy2(catalog_assets / name, stage_dir / name)
   for name in TREE_ASSETS:
@@ -254,14 +234,8 @@ def stage(root, binary, version, stage_dir, catalog_assets, binary_name):
     else:
       copy_tree(root / name, stage_dir / name)
   shutil.copy2(root / "README.md", stage_dir / "README.md")
-  # The license ships with the binary (TS binaryAssets keeps LICENSE beside
-  # it; the release pipeline packages it the same way), and with it the
-  # notices the licenses of the ported code and data require in every copy.
   shutil.copy2(root / "LICENSE", stage_dir / "LICENSE")
   shutil.copy2(root / "THIRD-PARTY-NOTICES", stage_dir / "THIRD-PARTY-NOTICES")
-  # The version manifest: the binary reads the exe-adjacent package.json
-  # for `--version` (cargo embeds the same version, so the manifest
-  # records the pin and the staged binary must agree with it).
   (stage_dir / "package.json").write_text(
     json.dumps(
       {
@@ -312,8 +286,6 @@ def pin_version(binary, stage_dir, version, binary_name):
       f"error: version pin mismatch: binary reports {compiled!r}, release "
       f"version is {version!r}; rebuild the binary or pass --version {compiled}"
     )
-  # The staged copy resolves the packaged manifest (exe-adjacent
-  # package.json): it must report the same pinned version.
   probe = subprocess.run(
     [str(stage_dir / binary_name), "--version"],
     capture_output=True,
@@ -340,8 +312,6 @@ def sha256_file(path):
 
 
 def write_tar(stage_dir, output):
-  # The release assembler's deterministic packer: sorted members, fixed
-  # owner/mtime/modes, gzip mtime 0, link entries refused.
   pack_tarball(stage_dir, output, [path.name for path in stage_dir.iterdir()])
   with tarfile.open(output) as tar:
     listed = sorted(name for name in tar.getnames() if name.strip())

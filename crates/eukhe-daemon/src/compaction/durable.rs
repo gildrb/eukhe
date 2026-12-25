@@ -22,25 +22,17 @@ use eukhe_types::pi_ai::UserContent;
 
 use crate::worker::durable_host::bridge::{inbox_previews, stop_turn, QueuedInput};
 
-/// The skip of a session with no history before the keep window (TS
-/// `CompactionSkippedError`).
 pub(crate) const TOO_SHORT_TO_COMPACT: &str =
   "Session is too short to compact -- try again once it grows";
-/// The skip of a context that already starts at its compaction summary.
 pub(crate) const ALREADY_COMPACTED: &str = "Already compacted";
-/// The error of an aborted manual compaction (TS `compact()` abort arm).
 pub(crate) const COMPACTION_CANCELLED: &str = "Compaction cancelled";
 
-/// Why a manual compaction produced no summary.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum ManualCompactionError {
-  /// Nothing to compact; the TS skip message.
   #[error("{0}")]
   Skipped(&'static str),
-  /// `abort_compaction` (or a conversation abort) ended the task.
   #[error("{COMPACTION_CANCELLED}")]
   Aborted,
-  /// The summarizer or the Harness failed.
   #[error("{0}")]
   Failed(String),
 }
@@ -51,25 +43,13 @@ impl ManualCompactionError {
   }
 }
 
-/// Whether the newest entry of the context is its compaction summary (TS
-/// `prepareCompaction`: the last entry is a compaction). The kept tail the
-/// summary retains was appended before it, so only an entry appended after
-/// the summary makes the context compactable again.
 fn already_compacted(view: &ContextView) -> bool {
   view.head.as_deref().is_some_and(|head| {
     COMPACTION_ENTRY.is(Some(head)) && view.entries.iter().all(|entry| entry.id <= head.id)
   })
 }
 
-/// Run one manual compaction of `conversation` and answer its TS
-/// `CompactionResult`. The task summarizes while the conversation keeps
-/// working; its summary is placed at once when idle, otherwise at the next
-/// boundary, and this resolves once the summary entry exists.
-///
 /// # Errors
-///
-/// [`ManualCompactionError::Skipped`] when there is nothing to compact,
-/// `Aborted` when the task was aborted, `Failed` otherwise.
 pub(crate) async fn run_manual_compaction(
   harness: &Harness,
   deps: &HostDeps,
@@ -119,8 +99,6 @@ pub(crate) async fn run_manual_compaction(
   };
   let entry_id = summary_entry_id(harness, &result, cx).await?;
   let Some(entry_id) = entry_id else {
-    // The summarizer declined (an extension hook) or the summary went
-    // stale before it could be placed.
     return Err(ManualCompactionError::Skipped(ALREADY_COMPACTED));
   };
   let Some(entry) = read_entry(conversation, entry_id, cx)
@@ -139,8 +117,6 @@ pub(crate) async fn run_manual_compaction(
   })
 }
 
-/// The summary entry of a completed compaction: appended directly, or
-/// placed through its write submission (waited for here).
 async fn summary_entry_id(
   harness: &Harness,
   result: &CompactionResult,
@@ -176,7 +152,6 @@ async fn summary_entry_id(
   }
 }
 
-/// One entry of `conversation` by id.
 pub(crate) async fn read_entry(
   conversation: &Conversation,
   id: EntryId,
@@ -197,14 +172,7 @@ pub(crate) async fn read_entry(
   Ok(page.items.into_iter().find(|entry| entry.id == id))
 }
 
-/// `abort_compaction`: abort every live compaction task of `conversation`
-/// (the manual run and the automatic threshold/overflow runs alike). Answers
-/// the aborted tasks; none live is a success (the TS handler always replies
-/// success).
-///
 /// # Errors
-///
-/// The `pi.live` read or an abort fails.
 pub(crate) async fn abort_compactions(
   harness: &Harness,
   conversation: &Conversation,
@@ -228,20 +196,9 @@ pub(crate) async fn abort_compactions(
   Ok(tasks)
 }
 
-/// The auto-continue prompt: the input
-/// that resumes a turn a manual compaction interrupted when nothing queued
-/// drives it.
 pub(crate) const AUTO_CONTINUE_PROMPT: &str = "Resume the user's latest intent. Re-read kept recent messages above the summary to confirm the latest request. If it supersedes earlier plans in the summary, follow it. If no work remains, say so briefly; do not invent work.";
 
-/// Abort the running turn of `conversation` for a manual compaction, wait
-/// until the conversation is idle (the compaction summarizes a settled
-/// transcript), and answer the inputs queued behind it. The abort
-/// withdraws them, but a compaction keeps the queues: the caller submits
-/// them again once the compaction ended (`resubmit_queued`).
-///
 /// # Errors
-///
-/// The `pi.inbox` read, the abort or the idle wait fails.
 pub(crate) async fn interrupt_turn(
   harness: &Harness,
   conversation: &Conversation,
@@ -252,25 +209,13 @@ pub(crate) async fn interrupt_turn(
   Ok(queued)
 }
 
-/// Whether a manual compaction that interrupted a turn resumes it: one
-/// that compacted, or was skipped as a no-op (too short, already
-/// compacted); a cancel or a failure leaves the turn stopped.
 pub(crate) fn resumes_interrupted_turn(
   outcome: &Result<eukhe_types::daemon::CompactionResult, ManualCompactionError>,
 ) -> bool {
   matches!(outcome, Ok(_) | Err(ManualCompactionError::Skipped(_)))
 }
 
-/// Resume the turn a manual compaction interrupted with the
-/// auto-continue prompt. Queued input drives the resume instead: the
-/// prompt is admitted only on
-/// an idle conversation with nothing queued, so the resubmitted inputs, a
-/// continuation, or a prompt sent during the compaction take the
-/// session first. Answers whether the prompt was admitted.
-///
 /// # Errors
-///
-/// The admission fails for another reason than a busy conversation.
 pub(crate) async fn submit_auto_continue(
   conversation: &Conversation,
   cx: &Context,

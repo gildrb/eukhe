@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_entry_exact
-#
-# PROOF: the decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number and count within the wire
-# (bx.req, field by field); the entry answers the model's decision only for
-# a request read whole with nothing left (bex.top).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/ffi_budget.bend as FBg

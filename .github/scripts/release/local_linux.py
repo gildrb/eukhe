@@ -15,10 +15,8 @@ from pathlib import Path
 
 WORKFLOW = ".github/workflows/eukhe-release.yml"
 IMAGE = "ghcr.io/gildrb/eukhe-build"
-# https://static.rust-lang.org/rustup/archive/<RUSTUP_VERSION>/x86_64-unknown-linux-gnu/rustup-init.sha256
 RUSTUP_INIT_SHA256 = "dda7234360b7f578ca8b0ddcb80145646fa61a67c1720a5abc7051b35c9fcb71"
 
-# Rootless Docker can silently ignore limits without cgroup delegation.
 SETUP = r"""
 set -euo pipefail
 if [[ ${EUKHE_CGROUP_DRIVER:-} != none ]] && [[ $(</sys/fs/cgroup/cpu.max) != [0-9]* || $(</sys/fs/cgroup/memory.max) != [0-9]* ]]; then
@@ -46,7 +44,6 @@ cargo fetch --locked --target "$TARGET"
 """
 )
 
-# Only the outer tar goes to stdout. The tag snapshot arrives on stdin.
 BUILD = (
   SETUP
   + r"""
@@ -109,7 +106,6 @@ def build(sha: str, scratch: Path) -> Path:
     subprocess.check_output([*git, "show", f"{sha}:{WORKFLOW}"], text=True)
   )
 
-  # An empty CLI config keeps host proxies and registry credentials out.
   host = os.environ.get("DOCKER_HOST", f"unix:///run/user/{os.getuid()}/docker.sock")
   if not host.startswith("unix:///"):
     raise SystemExit("expected a local Docker socket")
@@ -143,8 +139,6 @@ def build(sha: str, scratch: Path) -> Path:
   fetch = f"{scratch.name}-fetch"
   dist = f"{scratch.name}-dist"
   bundle = scratch / "linux-x64.tar"
-  # One anonymous volume holds source, toolchain and dependencies. Remove
-  # its offline user first, then its owner, even if the gate cancels us.
   with ExitStack() as cleanup:
     cleanup.callback(subprocess.run, [*docker, "rm", "-fv", fetch], check=True)
     with subprocess.Popen(
@@ -152,8 +146,6 @@ def build(sha: str, scratch: Path) -> Path:
     ) as archive:
       subprocess.run(
         [
-          # slirp4netns forwards the host's DNS. Docker's default
-          # resolv.conf drops localhost and leaves only tailnet DNS.
           *run,
           "--name",
           fetch,

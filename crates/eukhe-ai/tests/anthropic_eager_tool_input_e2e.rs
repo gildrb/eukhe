@@ -51,8 +51,6 @@ fn get_probe_priority(model: &Model) -> f64 {
   let model_id = model.id.to_lowercase();
   let mut priority = model.cost.input + model.cost.output;
 
-  // Prefer current Claude 4 Haiku routes when present: they are cheap and avoid
-  // stale Claude 3.x aliases that can remain in catalogs after upstream removal.
   if model_id.contains("haiku") && (model_id.contains("4-5") || model_id.contains("4.5")) {
     priority -= 1000.0;
   } else if model_id.contains("sonnet") && (model_id.contains("4-") || model_id.contains("4.")) {
@@ -97,7 +95,6 @@ fn with_eager_tool_input_streaming(model: &Model) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// `Err` describes the failed expectation.
 async fn expect_tool_enabled_request_accepted(model: &Model, api_key: &str) -> Result<(), String> {
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = Some(api_key.to_owned());
@@ -134,7 +131,6 @@ async fn expect_tool_enabled_request_accepted(model: &Model, api_key: &str) -> R
   Ok(())
 }
 
-/// Runs each keyed case with TS `{ retry: 2 }` and panics listing failures.
 async fn run_probe_cases(cases: Vec<(String, Model, Option<String>)>, label: &str) {
   let mut failures = Vec::new();
   for (name, model, api_key) in cases {

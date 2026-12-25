@@ -12,7 +12,6 @@ use crate::worker::durable_host::suspended::{resubmit_request, SuspendedState, W
 use crate::worker::{lock_core, mutate_withdrawn, set_withdrawn};
 use crate::worker::{resubmit_suspended, CommandResult, HostedSession, Worker};
 
-/// TS `QueuedMessageLane`: wire names `"steering"` and `"followUp"`.
 fn wire_lane(value: Option<&Value>) -> Option<QueuedMode> {
   match value.and_then(Value::as_str) {
     Some("steering") => Some(QueuedMode::Steer),
@@ -21,20 +20,16 @@ fn wire_lane(value: Option<&Value>) -> Option<QueuedMode> {
   }
 }
 
-/// Where a queued input lives.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Origin {
   Inbox,
-  /// An abort suspended it or an input-pause lease holds it.
   Withdrawn,
 }
 
-/// The mutation's `type` is none of `delete`, `move`, `replace`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 #[error("mutate_queued_message requires mutation.type \"delete\", \"move\", or \"replace\"")]
 struct UnknownMutationType;
 
-/// One parsed mutation.
 enum Mutation {
   Delete,
   Move {
@@ -47,7 +42,6 @@ enum Mutation {
   },
 }
 
-/// A mutation's outcome (wire `status`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "lowercase")]
 enum MutationStatus {
@@ -91,8 +85,6 @@ impl Mutation {
 }
 
 impl Worker {
-  /// `mutate_queued_message { lane, index, expectedText, mutation }`.
-  /// Rejections are statuses, not errors; only a malformed request fails.
   pub(crate) async fn handle_mutate_queued_message(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let Some(lane) = wire_lane(payload.get("lane")) else {
@@ -135,8 +127,6 @@ impl Worker {
     expected: &str,
     mutation: Mutation,
   ) -> SessionResult<MutationStatus> {
-    // The queue as the client saw it: inbox inputs, then the
-    // withdrawn ones (suspended and held keep their membership).
     let mut queue: Vec<(Origin, QueuedInput)> = {
       let core = lock_core(&self.core);
       core
@@ -189,7 +179,6 @@ impl Worker {
         lane: target,
       } => {
         let (_, input) = &mut queue[position];
-        // The user rewrote the input: the words are now theirs.
         input.content = content;
         input.origin = InputOrigin::User;
         input.text = if text.is_empty() {
@@ -198,7 +187,6 @@ impl Worker {
           text
         };
         if let Some(target) = target.filter(|target| *target != lane) {
-          // A lane change moves the item to the back of the queue.
           input.mode = target;
           let item = queue.remove(position);
           queue.push(item);
@@ -208,17 +196,6 @@ impl Worker {
     self.apply_queue(hosted, &original, queue).await
   }
 
-  /// Make the queue `next`: withdraw the inbox submissions from the first
-  /// changed position on and admit them again in order; suspended inputs
-  /// stay suspended in their new order.
-  ///
-  /// Exactly once (spec O1, O5, O7): before anything is withdrawn, the
-  /// inputs to admit again are stashed in the durable withdrawn store
-  /// under their request ids. A crash after a withdrawal leaves each one
-  /// there, suspended and resumable, never lost; a resume skips one whose
-  /// submission was never withdrawn (still queued), and an admission that
-  /// a crash or a resume repeats dedupes on its request id. The final
-  /// store write drops the stash.
   async fn apply_queue(
     &self,
     hosted: &HostedSession,
@@ -243,7 +220,6 @@ impl Worker {
     })
     .await?;
     kill_point("message", "intended");
-    // Withdraw every inbox submission from the first difference on.
     let mut taken = std::collections::HashSet::new();
     for (origin, input) in &original[unchanged..] {
       if *origin != Origin::Inbox {
@@ -272,8 +248,6 @@ impl Worker {
       }
     }
     kill_point("message", "started");
-    // The reordered withdrawn inputs keep each one's membership
-    // (abort-suspended vs pause-held), and the durable store follows.
     let held_ids: std::collections::HashSet<_> = {
       let core = lock_core(&self.core);
       core.held.iter().map(|input| input.id).collect()
@@ -311,8 +285,6 @@ impl Worker {
     Ok(MutationStatus::Applied)
   }
 
-  /// `resume_queue`: the inputs an abort suspended are admitted again;
-  /// the failure string is TS-verbatim for the empty queue.
   pub(crate) async fn handle_resume_queue(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let resumed = resubmit_suspended(&hosted, &self.core, &self.events).await?;

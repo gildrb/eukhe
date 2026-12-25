@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW crown_tree_alone
-#
-# PROOF: with no help leaf the bounds keep max_nodes (n - 0 = n), the view
-# is the tree and its undoing the new tree (base/view.bend
-# ac_view.shift_nil), and the sweep of no help leaf is none.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

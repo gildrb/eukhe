@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW headless_settle_entry_reads_only_requests
-#
-# PROOF: each decoder stage of bend/ffi_headless_settle.bend answers
-# Got{x, rest} only for an input that spells x before rest, every count
-# within the wire (hso.*: a predicate per stage, carried with
-# wire_bool_exact, wire_nat_exact and wire_nat_decoded_fits); a value is
-# answered only for a request read whole, with nothing left (hso.top).
-
 import Base
 import ../../bend/headless_settle.bend as Hs
 import ../../bend/ffi_headless_settle.bend as FHs
@@ -102,14 +94,12 @@ def hso.busy(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bool
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and fits
 def hso.req(+s: String) -> hso.RP(s, FHs.get_facts(s)):
   hso.busy(s, Wr.get_bool(s), {==})
 
 def hso.T(s: String) -> Type:
   Sigma<&1, &1, Hs.Facts, f => {s == SpW.w_settle_req(f, "") : String} & {SpW.fit_settle(f) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def hso.top(-s: String, x: Wr.Dec<Hs.Facts>, rp: hso.RP(s, x), ok: {LawsBase.wire_opens_err(FHs.ffi.got(x)) == False{} : Bool}) -> hso.T(s):
   match x:
     case Wr.Got{+f, rest}:

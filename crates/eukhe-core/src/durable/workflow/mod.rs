@@ -1,17 +1,3 @@
-//! `eukhe.workflow`: dynamic workflows. The `workflow` tool starts a run of
-//! a model-written JavaScript orchestration script and returns at once with
-//! the run's id. The run is a background `eukhe.workflow.run` task of the
-//! calling conversation ([`run_task`]): the script runs on the code mode
-//! sandbox (`eukhe_durable::codemode`), deterministic, journaled, and
-//! replayed after a worker restart, and its end reaches the conversation as
-//! a `[job-settled job:workflow-<id> ...]` report that wakes the model. The
-//! script's `agent()` calls are nodes of the session's agent tree
-//! (`eukhe.children`): a read-only agent is a help leaf; the writing agents
-//! a script starts together form a group that starts in batches
-//! ([`batch`]), each a balanced binary tree whose integrators the harness
-//! runs. All agents share the run size's concurrency queue. Each run's
-//! progress lives in `eukhe.workflow.runs`; failures retain partial answers.
-
 pub(crate) mod batch;
 mod batch_doc;
 pub(crate) mod command;
@@ -60,20 +46,11 @@ use meta::parse_script;
 use run_doc::{read_runs, run_task_id, tx_put_run, tx_run, tx_run_of_call, RunRecord};
 use run_task::{run_task, RunServices, RunTask, RunTaskInput};
 
-/// The extension name.
 pub const EXTENSION_NAME: &str = "eukhe.workflow";
-/// The tool name.
 pub const WORKFLOW_TOOL_NAME: &str = "workflow";
-/// Version of the script the tool builds (prelude and header) and of the
-/// run's contract: a run started by another version is not replayed by
-/// this one. Version 4 removes imposed lifetime/tree quotas and drains
-/// initiated work before reporting.
 pub const WORKFLOW_MODULE_VERSION: u32 = 4;
 
 const WORKFLOW_DESCRIPTION: &str = include_str!("../../prompts/layers/workflow.md");
-/// The workflow API the script runs on. Generated from `prelude.ts` by
-/// `make embedded-js` (never hand-edited); `script.d.ts` types the globals
-/// `globals.rs` installs.
 const PRELUDE: &str = include_str!("prelude.js");
 const NO_RUNTIME: &str =
   "dynamic workflows need the eukhe daemon: this session has no subagent runtime";
@@ -85,8 +62,6 @@ struct Shared {
   task: RunTask,
 }
 
-/// The `eukhe.workflow` extension of a session: the `workflow` tool and the
-/// `eukhe.workflow.run` task.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   install(&WorkflowConfig {
@@ -99,22 +74,15 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   })
 }
 
-/// Inputs of [`install`].
 pub(crate) struct WorkflowConfig {
-  /// The `rlm.*` host requests the `wf.*` globals send.
   pub(crate) host_requests: HostRequestRegistry,
   pub(crate) harness: HarnessCell,
   pub(crate) settings: Arc<EukheSettings>,
-  /// Whether the session has a real subagent runtime (a daemon host).
   pub(crate) has_runtime: bool,
-  /// Whether this session owns a nonempty writing scope.
   pub(crate) writable: bool,
-  /// The session's closing gate: a closing conversation admits no report.
   pub(crate) closing: SessionClosing,
 }
 
-/// The extension over `config`; registers the kernel's writing-batch
-/// requests ([`kernel_batch`]).
 pub(crate) fn install(config: &WorkflowConfig) -> Arc<Extension> {
   kernel_batch::register(&config.host_requests, &config.harness);
   let services = Arc::new(WorkflowServices {
@@ -217,8 +185,6 @@ fn now_ms() -> f64 {
     .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
-/// The script runs inside its own async body, then drains initiated work
-/// and durable updates before nominal completion.
 fn source(record: &RunRecord, writable: bool, request: &str, body: &str) -> String {
   let request = serde_json::Value::String(request.to_owned());
   format!(
@@ -229,7 +195,6 @@ fn source(record: &RunRecord, writable: bool, request: &str, body: &str) -> Stri
     )
 }
 
-/// What the tool answers once the run of `run_id` started.
 fn started(run_id: &str, record: &RunRecord) -> SessionResult<ToolExecutionResult> {
   let text = format!(
         "workflow run {run_id} ({name}): started in the background. Watch it with /workflows. Its result arrives as a [job-settled job:workflow-{run_id} ...] message that starts a new turn. Do not poll for it: do the other work first; when only this result remains, tell the user the run started and end your turn, then resume the task when the result arrives.",
@@ -243,9 +208,6 @@ fn started(run_id: &str, record: &RunRecord) -> SessionResult<ToolExecutionResul
   })
 }
 
-/// Start a run: validate the call, then, in one commit, create the run's
-/// background task and its record. A rerun of the call (a restart cut it
-/// off) finds the run it started and answers the same.
 async fn execute(
   shared: &Shared,
   args: &PiJsonValue,
@@ -274,7 +236,6 @@ async fn execute(
     .map(str::trim)
     .filter(|run| !run.is_empty())
     .map(str::to_owned);
-  // The script sees the meta error as a TypeError message.
   let parsed = parse_script(script).map_err(|error| SessionError::type_error(error.to_string()))?;
   let limits = effective_limits(
     size,
@@ -313,8 +274,6 @@ async fn execute(
   started(&run_id, &record)
 }
 
-/// Inspect every recorded child identity, including failed rows and retries,
-/// and wait for actual live children to stop before releasing batch scope.
 pub(crate) async fn cancel_agents(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -333,7 +292,6 @@ pub(crate) async fn cancel_agents(
   Ok(())
 }
 
-/// Cancel unsettled batches only after their recorded children stopped.
 pub(crate) async fn return_batches(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -365,13 +323,7 @@ pub(crate) async fn return_batches(
   Ok(())
 }
 
-/// Cancel the run `run_id` of `conversation_id`: abort its background task
-/// (whose abort reports the cancel to the conversation), cancel its live
-/// agents, and mark it cancelled. `false` when no running run has that id.
-///
 /// # Errors
-///
-/// Document, task, or child-cancel failures.
 pub async fn cancel_run(
   harness: &Harness,
   conversation_id: ConversationId,

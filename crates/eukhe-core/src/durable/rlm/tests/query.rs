@@ -12,7 +12,6 @@ use super::{
   entries, kernel_test_lock, python, result_text, results, settle, submit, text, Fixture,
 };
 
-/// A faux step answering `reply` that keeps the request's messages.
 fn answering(reply: &'static str, seen: &Arc<Mutex<Vec<Vec<Message>>>>) -> FauxResponseStep {
   let seen = Arc::clone(seen);
   FauxResponseStep::factory(move |context, _options, _state, _model| {
@@ -61,8 +60,6 @@ async fn a_query_answers_the_cell_as_a_value_and_leaves_no_entry() {
       result_text(&tool_results[0]),
     ),
     (
-      // The session's own rows of the turn, then the cell's call and
-      // result: the query added no entry.
       vec![
         "pi.user",
         "pi.system",
@@ -121,8 +118,6 @@ async fn a_batch_never_runs_more_queries_than_the_cap() {
   );
   let in_flight = Arc::new(AtomicUsize::new(0));
   let peak = Arc::new(AtomicUsize::new(0));
-  // Each query waits for a second one: a wave of two passes, and any
-  // run of more than two at once shows in the peak.
   let pair = Arc::new(tokio::sync::Barrier::new(2));
   let step = || {
     let (in_flight, peak, pair) = (Arc::clone(&in_flight), Arc::clone(&peak), Arc::clone(&pair));

@@ -4,8 +4,6 @@ use super::{
 };
 use crate::width::{is_punctuation_char, str_width};
 
-/// Both directions skip whitespace, then one marker or one run of
-/// punctuation or word characters. Segments arrive nearest first.
 fn word_distance(segments: impl Iterator<Item = Segment>) -> usize {
   let mut segments = segments.peekable();
   let mut distance = 0;
@@ -35,7 +33,6 @@ fn word_distance(segments: impl Iterator<Item = Segment>) -> usize {
   distance
 }
 
-/// A wrapped segment's final boundary belongs to its successor.
 fn last_column(lines: &[VisualLine], index: usize) -> usize {
   let line = lines[index];
   if lines
@@ -49,8 +46,6 @@ fn last_column(lines: &[VisualLine], index: usize) -> usize {
 }
 
 impl Editor {
-  // ---- cursor movement --------------------------------------------------
-
   pub(crate) fn set_cursor_col(&mut self, col: usize) {
     self.cursor_col = col;
     self.preferred_visual_col = None;
@@ -59,7 +54,6 @@ impl Editor {
 
   pub(crate) fn move_to_line_start(&mut self) {
     self.last_action = None;
-    // Home lands after the hidden bang prefix (TS `moveToLineStart`).
     self.set_cursor_col(self.line_start_col(self.cursor_line));
   }
 
@@ -69,21 +63,16 @@ impl Editor {
     self.set_cursor_col(len);
   }
 
-  /// Move to the start of the whole text (TS has no doc jump; the
-  /// standard `Ctrl+Home` / macOS `Cmd+Up` editors' motion).
   pub(crate) fn move_to_doc_start(&mut self) {
     self.cursor_line = 0;
     self.move_to_line_start();
   }
 
-  /// Move to the end of the whole text (`Ctrl+End` / `Cmd+Down`).
   pub(crate) fn move_to_doc_end(&mut self) {
     self.cursor_line = self.lines.len() - 1;
     self.move_to_line_end();
   }
 
-  /// The first line of the paragraph containing `line` (paragraphs are
-  /// blank-line separated; the bang prefix's line 0 is its own).
   fn paragraph_start(&self, mut line: usize) -> usize {
     while line > 0 && self.lines[line].trim().is_empty() {
       line -= 1;
@@ -94,7 +83,6 @@ impl Editor {
     line
   }
 
-  /// The last line of the paragraph containing `line`.
   fn paragraph_end(&self, mut line: usize) -> usize {
     let last = self.lines.len() - 1;
     while line < last && self.lines[line].trim().is_empty() {
@@ -106,17 +94,11 @@ impl Editor {
     line
   }
 
-  /// Move up one paragraph (readline's `backward-paragraph` shape): from
-  /// inside a paragraph to its first line; already at the paragraph's
-  /// first line, to the previous paragraph's first line. `Ctrl+Up`.
   pub(crate) fn move_paragraph_backward(&mut self) {
     self.cursor_line = self.paragraph_start(self.cursor_line.saturating_sub(1));
     self.move_to_line_start();
   }
 
-  /// Move down one paragraph (readline's `forward-paragraph`):
-  /// `Ctrl+Down` lands at the END of the current paragraph's last line;
-  /// already at that line, at the next paragraph's end.
   pub(crate) fn move_paragraph_forward(&mut self) {
     let next = (self.cursor_line + 1).min(self.lines.len() - 1);
     self.cursor_line = self.paragraph_end(next);
@@ -143,8 +125,6 @@ impl Editor {
     }
     let before = char_prefix(&self.lines[self.cursor_line], self.cursor_col);
     let back = distance(self.segment(&before));
-    // The hidden bang prefix floors the move (TS
-    // `moveCursorHorizontally` clamps at the line start).
     self.set_cursor_col(self.cursor_col.saturating_sub(back).max(line_start));
   }
 
@@ -160,7 +140,6 @@ impl Editor {
     }
   }
 
-  /// Only a plain Right remembers the visual column at the end of the document.
   fn move_right_by(&mut self, distance: impl FnOnce(Vec<Segment>) -> usize) -> bool {
     self.last_action = None;
     let line = &self.lines[self.cursor_line];
@@ -218,8 +197,6 @@ impl Editor {
   pub fn build_visual_line_map(&self, width: usize) -> Vec<VisualLine> {
     let mut visual_lines = Vec::new();
     for (i, line) in self.lines.iter().enumerate() {
-      // The hidden bang prefix on line 0 offsets the visual map
-      // (TS `buildVisualLineMap` slices the display line first).
       let hidden = self.line_start_col(i);
       let display = char_suffix(line, hidden);
       let line_vis_width = str_width(&display);
@@ -309,7 +286,6 @@ impl Editor {
     let logical_len = self.lines[target_vl.logical_line].chars().count();
     self.cursor_col = target_col.min(logical_len);
 
-    // Snap to atomic segment boundaries so the cursor never lands mid-marker.
     for seg in self.segment(&self.lines[self.cursor_line]) {
       if seg.index > self.cursor_col {
         break;

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW child_watch_takes_the_call
-# The step's next phase on the watch's verdict is the phase of the call
-# in inbox mode, verdict by verdict (pw.called).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

@@ -1,26 +1,9 @@
-# eukhe: the laws of area admission: the stepper, whole
-#
-# The opens, ops and replies of bend/ffi_admission.bend, spelled and read
-# by the spec alone and answered by the controller's spec
-# (laws/admission.bend `ads_step`).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd
 import ../../bend/wire.bend as Wr
 import ../admission.bend as Admission
 import ../base.bend as LawsBase
-
-# The stepper, whole: the opens, ops and replies of the grammar (the
-# header of bend/ffi_admission.bend) spelled and read with the wire
-# primitives of bend/wire.bend and these helpers alone, never with the
-# entry's own encoders or decoders, and answered by the spec of the
-# controller (ads_step, admission_step_exact). A state the stepper holds
-# is the refused state (adw_shut_refuses) or adl_live(st) of a state st
-# of the model: an open gives adl_live of the state with no ticket, and
-# every step keeps that form (adw_open_exact, adw_step_exact), so every
-# reply follows from the spec: a reply that is no error is the controller
-# the spec reaches, spelled; every error is one of the entry's texts.
 
 def ads_read_admit(d: Wr.Dec<Ad.Cls>) -> Wr.Dec<Ad.Op>:
   match d:
@@ -29,7 +12,6 @@ def ads_read_admit(d: Wr.Dec<Ad.Cls>) -> Wr.Dec<Ad.Op>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# tags: 0 interactive, 1 background
 def ads_read_cls.tag(n: Nat, s: String) -> Wr.Dec<Ad.Cls>:
   match n:
     case 0n:
@@ -70,7 +52,6 @@ def ads_read_cap(d: Wr.Dec<Nat>) -> Wr.Dec<Ad.Lim>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# tags: 0 unlimited, 1 a cap of 1 + p slots
 def ads_read_lim.tag(n: Nat, s: String) -> Wr.Dec<Ad.Lim>:
   match n:
     case 0n:
@@ -111,8 +92,6 @@ def ads_read_release(d: Wr.Dec<Nat>) -> Wr.Dec<Ad.Op>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# tags: 0 admit (a class), 1 collect, 2 release, 3 leave (a ticket),
-# 4 limits (a limit, providerMaxQueued)
 def ads_read_op.tag(n: Nat, s: String) -> Wr.Dec<Ad.Op>:
   match n:
     case 0n:
@@ -135,7 +114,6 @@ def ads_read_op.go(d: Wr.Dec<Nat>) -> Wr.Dec<Ad.Op>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the op at the start of s
 def ads_read_op(s: String) -> Wr.Dec<Ad.Op>:
   ads_read_op.go(Wr.get_nat(s))
 
@@ -171,8 +149,6 @@ def ads_spell_lv(t: Ad.Lv, rest: String) -> String:
     case Ad.Lv{k, c, s}:
       Wr.put_nat(k, ads_spell_cls(c, ads_spell_sts(s, rest)))
 
-# the reply: the limit, providerMaxQueued, the live tickets, the next
-# ticket's number
 def ads_spell_live(x: Ad.Live, rest: String) -> String:
   match x:
     case Ad.Live{l, q, ts, n}:
@@ -193,15 +169,9 @@ def ads_stepper.go(+st: Ad.St, d: Wr.Dec<Ad.Op>) -> FAd.St & String:
     case Wr.Bad{}:
       (FAd.Running{Admission.adl_live(st)}, Wr.err("admission: malformed op"))
 
-# a step of the controller of state st: the spec's next state and its
-# spelling, for the op s spells when nothing is left after it; else the
-# state stays, with one of the two error texts
 def ads_stepper(+st: Ad.St, s: String) -> FAd.St & String:
   ads_stepper.go(st, ads_read_op(s))
 
-# LAW adw_step_exact: on every input a step of the controller of any model state is the spec's: the state the spec's op reaches and its spelling, for the op the input spells (read by the spec's reader) when nothing is left after it; else the state stays with `E admission: input left over` or `E admission: malformed op`
-# EXCLUDES: an op read otherwise than the grammar spells it, a state other
-#   than the spec's, a reply spelled otherwise, a state changed by a bad op
 law adw_step_exact:
   for +st: Ad.St
   for +s: String
@@ -240,17 +210,12 @@ def ads_read_open.go(d: Wr.Dec<Ad.Lim>) -> Wr.Dec<+Sigma<Ad.Lim, x => Nat>>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the open at the start of s: the limit, then providerMaxQueued
 def ads_read_open(s: String) -> Wr.Dec<+Sigma<Ad.Lim, x => Nat>>:
   ads_read_open.go(ads_read_lim(s))
 
-# an open: the controller of the limits s spells with no ticket, and its
-# spelling, when nothing is left after them; else the refused state with
-# one of the two error texts
 def ads_open(s: String) -> FAd.St & String:
   ads_open.go(ads_read_open(s))
 
-# the op Rust writes for o
 def ads_spell_op(o: Ad.Op, rest: String) -> String:
   match o:
     case Ad.Admit{c}:
@@ -264,8 +229,6 @@ def ads_spell_op(o: Ad.Op, rest: String) -> String:
     case Ad.Limit{l, q}:
       Wr.put_nat(4n, ads_spell_lim(l, Wr.put_nat(q, rest)))
 
-# LAW adw_step_spelled: every op Rust writes whose numbers fit the wire, spelled by the spec, takes the controller of any model state to the spec's next state
-# EXCLUDES: an op Rust writes refused or read as another
 law adw_step_spelled:
   for +st: Ad.St
   for +o: Ad.Op

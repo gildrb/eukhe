@@ -80,8 +80,6 @@ class TheMappingTestCase(unittest.TestCase):
     self.assertIn("non-crate path .github/workflows/eukhe-release.yml", out)
 
   def test_a_renames_removed_side_counts_too(self):
-    # A rename from a non-crate path INTO a crate: the change removed the
-    # old path, so the full selection runs.
     rc, out, outputs = run_mapper(
       [
         "crates/eukhe-cli/src/new.rs\tdocs/old-location.md",
@@ -130,8 +128,6 @@ class TheMappingTestCase(unittest.TestCase):
     self.assertIn("unknown crate eukhe-future", out)
 
   def test_an_empty_filename_row_fails_safe(self):
-    # A row whose path column is empty must never narrow the selection
-    # to nothing: the full selection runs instead.
     rc, out, outputs = run_mapper(
       [
         "\tcrates/eukhe-core/src/lib.rs",
@@ -150,8 +146,6 @@ class TheMappingTestCase(unittest.TestCase):
     self.assertEqual(outputs["scope"], "all")
 
   def test_a_whitespace_prefixed_path_is_a_non_crate_path(self):
-    # The fields are read raw: a path with a leading space (or any
-    # non-crate prefix) must never be stripped into a crate mapping.
     rc, out, outputs = run_mapper(
       [
         " crates/eukhe-core/src/lib.rs",

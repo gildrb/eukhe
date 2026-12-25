@@ -23,12 +23,6 @@ const SCAN_PAGE_SIZE: usize = 256;
 const MISSING_RESULT_TEXT: &str =
   "Tool result unavailable: history ends before this call completed.";
 
-/// Whether an assistant message is left out of model context: `aborted`,
-/// `error`, and `deferred` answers stay in the transcript only, and so does
-/// a `length` stop with no text and no tool call: cut reasoning, which
-/// replayed leads the model down the same dead end (the length ladder of
-/// laws/stop.bend R7 retries without it; omp
-/// `shouldDropTruncatedThinkingOnlyAssistant`).
 fn is_excluded(message: &Message) -> bool {
   let Message::Assistant(assistant) = message else {
     return false;
@@ -50,18 +44,12 @@ fn is_excluded(message: &Message) -> bool {
   })
 }
 
-/// Head marker and newest visible entry that fix one committed context range.
 #[derive(Clone, Debug)]
 pub(crate) struct ContextBounds {
-  /// The newest visible head marker at or before the tail; its `head` is set.
   pub(crate) head: Option<Arc<EntryRecord>>,
   pub(crate) tail: EntryId,
 }
 
-/// Capture the bounds of the current context, or of the context cut off at
-/// the visible entry `at`, with two O(1) reads. Run this on the Session line;
-/// entries at or below the tail are immutable, so [`derive_context`] can then
-/// scan them off the line.
 pub(crate) async fn capture_context_bounds(
   storage: &dyn Storage,
   conversation_id: ConversationId,
@@ -91,11 +79,6 @@ pub(crate) async fn capture_context_bounds(
   Ok(Some(ContextBounds { head, tail }))
 }
 
-/// One context read: the visible entries it scanned, from the head marker's
-/// head, or transcript start, through `bounds.tail`, oldest first, and the
-/// view derived from them. Entries at or below the tail never change, so a
-/// later read with the same head marker extends both. Every field shares the
-/// entries and messages of the view: extending a range copies pointers.
 #[derive(Debug)]
 pub(crate) struct ContextRange {
   pub(crate) bounds: ContextBounds,
@@ -103,24 +86,14 @@ pub(crate) struct ContextRange {
   derived: Derived,
 }
 
-/// The projected view and the information needed to extend it.
 #[derive(Debug)]
 struct Derived {
   view: ContextView,
-  /// Targets of the edits in `entries`.
   edited: HashSet<EntryId>,
-  /// `view.messages` from the contributed messages before the last
-  /// assistant message. Tool results are ordered within the messages up to
-  /// the next assistant message, so later entries cannot change these.
   settled: Vec<Arc<Message>>,
-  /// Contributed messages from the last assistant message on, before tool
-  /// result ordering.
   open: Vec<Arc<Message>>,
 }
 
-/// Derive within captured bounds, reusing an earlier range of this conversation.
-/// With the same head marker, only entries after its tail are scanned. The
-/// returned view shares its entries and messages with the retained range.
 pub(crate) async fn read_context_from_bounds(
   session: &Session,
   conversation_id: ConversationId,
@@ -166,7 +139,6 @@ pub(crate) async fn read_context_from_bounds(
   Ok((range.derived.view.clone(), Some(range)))
 }
 
-/// Enqueue synchronously, including for callers that poll the read later.
 pub(crate) fn context_bounds(
   session: &Session,
   conversation_id: ConversationId,
@@ -180,9 +152,6 @@ pub(crate) fn context_bounds(
   })
 }
 
-/// Committed context of one conversation: bounds captured on the Session
-/// line, entries derived off it. The line read is enqueued at the call, as
-/// the TS promise starts eagerly.
 pub(crate) fn read_context(
   session: &Session,
   conversation_id: ConversationId,
@@ -199,12 +168,6 @@ pub(crate) fn read_context(
   .boxed()
 }
 
-/// Derive the active transcript and model context of one conversation within
-/// captured bounds.
-///
-/// H = newest visible head marker; the range runs from `H.head` (or transcript
-/// start) through the tail. Per target, the newest edit in the range wins.
-/// Context entries are H followed by the range's non-head entries.
 pub(crate) async fn derive_context(
   storage: &dyn Storage,
   conversation_id: ConversationId,
@@ -227,12 +190,6 @@ fn empty_view() -> ContextView {
   }
 }
 
-/// The context view the committed `entries` of one conversation derive:
-/// every visible entry, oldest first, as a context read scans them. The
-/// newest head marker bounds the range, as `capture_context_bounds` finds
-/// it. A worker derives the context it shows from its event mirror with
-/// this, without a storage read. Plain records are copied into the view;
-/// shared ones are shared.
 #[must_use]
 pub fn derive_view<E>(entries: &[E]) -> ContextView
 where
@@ -251,12 +208,8 @@ where
   derive(head.as_ref(), &range).view
 }
 
-/// Derive the view from the visible `entries` of one range under the head
-/// marker `head`.
 fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Derived {
   let mut edits: HashMap<EntryId, &ContextEdit> = HashMap::new();
-  // Edits of every entry in the range count, including older head markers
-  // that `select_active()` drops.
   for entry in entries {
     for edit in entry.edits.iter().flatten() {
       edits.insert(edit.target, edit);
@@ -271,9 +224,6 @@ fn derive(head: Option<&Arc<EntryRecord>>, entries: &[Arc<EntryRecord>]) -> Deri
   project(head, active, contributions, edited, None)
 }
 
-/// Both a fresh range and an extension settle only their open messages.
-/// The ordered prefix stays shared; moving the system prompt affects only
-/// the view, never the prefix used by the next read.
 fn project(
   head: Option<&Arc<EntryRecord>>,
   mut entries: Vec<Arc<EntryRecord>>,
@@ -314,7 +264,6 @@ fn project(
   }
 }
 
-/// Derive the context view from the entries scanned within `bounds`.
 fn derive_range(bounds: ContextBounds, entries: Vec<Arc<EntryRecord>>) -> ContextRange {
   let derived = derive(bounds.head.as_ref(), &entries);
   ContextRange {
@@ -324,10 +273,6 @@ fn derive_range(bounds: ContextBounds, entries: Vec<Arc<EntryRecord>>) -> Contex
   }
 }
 
-/// `previous` extended by the entries `added` after its tail under the same
-/// head marker: only their contributions and the open messages are derived.
-/// An added edit can change an earlier entry, so it derives the whole range
-/// again.
 fn extend_range(
   previous: &ContextRange,
   bounds: ContextBounds,
@@ -358,19 +303,6 @@ fn extend_range(
   }
 }
 
-/// Move the system prompt to the front. A run's input is committed before
-/// generation renders the system prompt, so a transcript starts with user
-/// messages followed by the baseline system message; under a head marker (a
-/// compaction or reset) the summary and the kept turns, answers and tool
-/// results too, come before the baseline that replaced every earlier system
-/// message. Providers treat only a leading system message as the initial
-/// prompt and tool set: without it, the prompt rides mid-conversation
-/// behind the summary, so every compaction writes it to the prompt cache
-/// again, and a later tool change rewrites the request's tool list and
-/// invalidates the whole prompt cache. So the system message that only user
-/// messages precede leads, and under `head` the first system message does:
-/// the prompt and tools are the same request prefix before and after a
-/// compaction.
 fn lead_with_system(
   mut messages: Vec<Arc<Message>>,
   head: Option<&EntryRecord>,
@@ -393,8 +325,6 @@ fn lead_with_system(
   messages
 }
 
-/// One active entry's model messages after its edit and excluded stop
-/// reasons, before tool result ordering.
 fn contribute(entry: &EntryRecord, edit: Option<&ContextEdit>) -> Arc<[Arc<Message>]> {
   let contributed: &[Message] = match edit.map(|edit| &edit.action) {
     Some(ContextEditAction::Omit) => return Arc::new([]),
@@ -409,9 +339,6 @@ fn contribute(entry: &EntryRecord, edit: Option<&ContextEdit>) -> Arc<[Arc<Messa
     .collect()
 }
 
-/// Move the ordered messages before the last assistant message of `open` to
-/// `settled`. `order_tool_results()` of a sequence equals the concatenation
-/// over its parts when each later part starts with an assistant message.
 fn settle(
   mut settled: Vec<Arc<Message>>,
   mut open: Vec<Arc<Message>>,
@@ -427,8 +354,6 @@ fn settle(
   (settled, open)
 }
 
-/// The raw active entries within captured bounds, without deriving model
-/// context.
 pub(crate) async fn active_entries(
   storage: &dyn Storage,
   conversation_id: ConversationId,
@@ -446,8 +371,6 @@ pub(crate) async fn active_entries(
   )
 }
 
-/// The visible range of `bounds`: from the head marker's head, or transcript
-/// start, through the tail.
 async fn scan_context(
   storage: &dyn Storage,
   conversation_id: ConversationId,
@@ -458,7 +381,6 @@ async fn scan_context(
   scan_range(storage, conversation_id, start, bounds.tail, cx).await
 }
 
-/// Visible entries within `min_entry_id..=max_entry_id`, oldest first.
 async fn scan_range(
   storage: &dyn Storage,
   conversation_id: ConversationId,
@@ -488,8 +410,6 @@ async fn scan_range(
   Ok(range)
 }
 
-/// The head marker followed by the range's non-head entries, or the whole
-/// range without a marker.
 fn select_active_refs<'a>(
   head: Option<&'a Arc<EntryRecord>>,
   range: &'a [Arc<EntryRecord>],
@@ -502,12 +422,6 @@ fn select_active_refs<'a>(
   )
 }
 
-/// Place each assistant's tool results directly after it in call order.
-/// Results are taken from the messages before the next assistant; a missing
-/// result is synthesized and unmatched results are dropped. Each stamped
-/// call is then lifted to its family's current dialect (`harness/lift.rs`):
-/// a call's lift depends on that call alone, so the order of a sequence is
-/// still the concatenation of the order of its parts.
 #[must_use]
 pub fn order_tool_results(messages: &[Arc<Message>]) -> Vec<Arc<Message>> {
   let mut ordered = Vec::with_capacity(messages.len());

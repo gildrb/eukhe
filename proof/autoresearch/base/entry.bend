@@ -1,9 +1,3 @@
-# eukhe: lemmas the proofs of area autoresearch share: the stepper entry
-# bend/ffi_autoresearch.bend
-#
-# The entry spells replies as the laws do (ae.snap, ae.serve); the entry
-# reads back every request the laws spell that fits the wire (ae.req).
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/ffi_autoresearch.bend as FAr
@@ -22,9 +16,6 @@ import ../../wire/wire_bool_round_trip.bend as PWBoolRt
 import ../../wire/wire_strs_round_trip.bend as PWStrsRt
 import ../../base/logic/bool.bend as LLogicBool
 
-# Logic
-# -----
-
 def ae.l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   LLogicBool.and_l(a, b, e)
 
@@ -34,9 +25,6 @@ def ae.r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == True
 def ae.and(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
-
-# The replies
-# -----------
 
 def ae.mnat(m: Maybe<&2, Nat>, -rest: String) -> {ArE.ar_w_mnat(m, rest) == FAr.put_mnat(m, rest) : String}:
   match m:
@@ -192,15 +180,12 @@ def ae.mpend(p: Maybe<&2, ArS.Pend>, -rest: String) -> {ArE.ar_w_mnat(ArE.ar_mpe
         case ArS.Pend{id, kvs, fin}:
           {==}
 
-# the snapshot's tail after the best: the logged count and the confidence
 def ae.sx1(+runs: List<&2, ArS.Row>, +seg: Nat, conf: Maybe<&2, Nat>) -> String:
   Wr.put_nat(ArS.logged(runs, seg), ArE.ar_w_mnat(conf, ""))
 
-# ... from the pending id on
 def ae.sx3(+c: Maybe<&2, ArS.Cfg>, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>) -> String:
   ArE.ar_w_mnat(ArE.ar_mpending(pend), ArE.ar_w_mdec(ArS.first(runs, seg), ArE.ar_w_mdec(ArS.last(runs, seg), ae.sx1(runs, seg, ArT.St.confidence(ArS.St{c, seg, mode, runs, pend})))))
 
-# the entry spells the snapshot as the laws do
 def ae.snap(s: ArS.St) -> {ArE.ar_w_snap(s) == FAr.put_snap(s) : String}:
   match s:
     case ArS.St{+c, +seg, +mode, +runs, +pend}:
@@ -226,16 +211,12 @@ def ae.answer(r: ArS.Res, +s: ArS.St) -> {FAr.answer(r, s) == (FAr.Live{ArM.ar_a
     case ArS.Refuse{t}:
       {==}
 
-# a whole request runs as the laws' model asks
 def ae.serve(+s: ArS.St, q: FAr.Q) -> {FAr.serve(s, q) == (FAr.Live{ArE.ar_next(s, q)}, ArE.ar_reply(s, q)) : FAr.St & String}:
   match q:
     case FAr.QEv{e}:
       ae.answer(ArP.step(s, e), s)
     case FAr.QSnap{}:
       Equal.cong(String, FAr.St & String, x => (FAr.Live{s}, x), FAr.put_snap(s), ArE.ar_w_snap(s), Equal.sym(String, ArE.ar_w_snap(s), FAr.put_snap(s), ae.snap(s)))
-
-# Spelled requests read back
-# --------------------------
 
 def ae.rn(+n: Nat, rest: String, f: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   +r = rest
@@ -306,7 +287,6 @@ def ae.rmstr(m: Maybe<&2, String>, +rest: String, f: {ArE.ar_fits_mstr(m) == Tru
       %ae.rs(t, rest, f) : {Wr.Got{Some{t}, rest} == FAr.get_maybe.some(String, _) : Wr.Dec<Maybe<&2, String>>}
       {==}
 
-# the spelling of a configuration from its direction on
 def ae.x4(+d: ArS.Dir, +sec: List<&2, String>, +scope: List<&2, String>, +off: List<&2, String>, max: Maybe<&2, Nat>, rest: String) -> String:
   Wr.put_nat(ArE.ar_w_dir(d), LawsBase.wire_spell_strs(sec, LawsBase.wire_spell_strs(scope, LawsBase.wire_spell_strs(off, ArE.ar_w_mnat(max, rest)))))
 
@@ -330,7 +310,6 @@ def ae.rcfg(c: ArS.Cfg, +rest: String, +f: {ArE.ar_fits_cfg(c) == True{} : Bool}
       %ae.rmnat(max, rest, ae.r(Bool.and(LawsBase.wire_strs_fit(sec), Bool.and(LawsBase.wire_strs_fit(scope), LawsBase.wire_strs_fit(off))), ArE.ar_fits_mnat(max), fB)) : {Wr.Got{ArS.Cfg{a, b, m, u, d, sec, scope, off, max}, rest} == FAr.get_cfg.max(a, b, m, u, d, sec, scope, off, _) : Wr.Dec<ArS.Cfg>}
       {==}
 
-# the entry reads back every request the laws spell that fits the wire
 def ae.req(q: FAr.Q, +f: {ArE.ar_fits(q) == True{} : Bool}) -> {Wr.Got{q, ""} == FAr.get_q(ArE.ar_w_req(q)) : Wr.Dec<FAr.Q>}:
   match q:
     case FAr.QEv{e}:

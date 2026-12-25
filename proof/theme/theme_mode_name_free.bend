@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_mode_name_free
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/palette.bend as TPalette

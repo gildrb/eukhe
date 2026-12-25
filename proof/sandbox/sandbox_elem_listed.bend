@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW sandbox_elem_listed
-#
-# PROOF: by induction on the values before x: at x, Nat.is_eq(x, x) is
-# true (LA.px.eq_refl); a value before it leaves an or whose right side,
-# the rest's answer, is already true.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

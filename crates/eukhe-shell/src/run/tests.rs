@@ -7,7 +7,6 @@ use ShellEffect::{Exec, Net, Outside, Protected, Read, Secret, Write};
 
 use super::*;
 
-/// What the sink saw of one step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 struct Streamed {
   command: String,
@@ -16,7 +15,6 @@ struct Streamed {
   status: Option<i32>,
 }
 
-/// Keeps every step's output, by step.
 #[derive(Default)]
 struct Record(Mutex<BTreeMap<u64, Streamed>>);
 
@@ -41,7 +39,6 @@ impl Sink for Record {
   }
 }
 
-/// One step that ran, with the output the sink saw of it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Seen {
   run: StepRun,
@@ -49,8 +46,6 @@ struct Seen {
   stderr: String,
 }
 
-/// The steps that ran with their output; every step began and ended in
-/// the sink with its command and status.
 fn seen(ran: &Ran, record: &Record) -> Vec<Seen> {
   let streamed = record.0.lock();
   ran
@@ -73,10 +68,6 @@ fn seen(ran: &Ran, record: &Record) -> Vec<Seen> {
     .collect()
 }
 
-/// A work dir with a `bin` of stand-in programs (`curl`, `tool`) that
-/// print their arguments; the shell's `PATH` is that `bin`, then the
-/// system's. The workspace is `work`; `guard` is protected, `keys` a
-/// secret, `agent` eukhe's own config (all outside `work`).
 struct Bench {
   dir: tempfile::TempDir,
 }
@@ -102,7 +93,6 @@ impl Bench {
     self.dir.path().join("work")
   }
 
-  /// `name` in the own `agent` dir, as the refusal names it (real).
   fn agent(&self, name: &str) -> PathBuf {
     std::fs::canonicalize(self.dir.path().join("agent"))
       .unwrap()
@@ -125,7 +115,6 @@ impl Bench {
     self.shell_at(self.work())
   }
 
-  /// A shell whose working directory is `cwd`.
   fn shell_at(&self, cwd: PathBuf) -> Shell {
     let path = format!("{}:/usr/bin:/bin", self.dir.path().join("bin").display());
     Shell::new(
@@ -152,8 +141,6 @@ fn ran(step: u64, command: &str, effects: &[ShellEffect], stdout: &str, status: 
   }
 }
 
-/// Every step runs unasked, an irreversible one too; a step that writes
-/// an own path is refused, and it and every later step do not run.
 #[tokio::test]
 async fn every_step_runs_unasked_and_an_own_write_stops_the_script() {
   let bench = Bench::new();
@@ -204,10 +191,6 @@ async fn every_step_runs_unasked_and_an_own_write_stops_the_script() {
   );
 }
 
-/// A pipeline is checked whole before any of its stages starts (they run
-/// together): a pipeline with no own write runs every stage; one whose
-/// second stage writes an own path runs no stage, the script ends refused
-/// at that stage's id, and no later step runs.
 #[tokio::test]
 async fn an_own_write_in_a_pipeline_runs_none_of_its_stages() {
   let bench = Bench::new();
@@ -287,9 +270,6 @@ async fn shell_state_chains_and_external_programs() {
   );
 }
 
-/// A script outside the grammar is one step of the external shell with
-/// every effect its commands hold: it runs unasked, and is refused whole
-/// when one of its commands writes an own path.
 #[tokio::test]
 async fn a_script_outside_the_grammar_is_one_step_with_every_effect_it_holds() {
   let bench = Bench::new();
@@ -330,10 +310,6 @@ async fn a_script_outside_the_grammar_is_one_step_with_every_effect_it_holds() {
   assert!(!bench.agent("f").exists());
 }
 
-/// Regression: the commands of a pipeline run together, so a command
-/// that stops reading ends the endless one before it. `yes` dies of
-/// SIGPIPE (141); the own `cat` between them ends with the same status
-/// when its output pipe closes.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_pipeline_ends_when_its_last_command_stops_reading() {
   let bench = Bench::new();
@@ -379,9 +355,6 @@ async fn a_pipeline_ends_when_its_last_command_stops_reading() {
   );
 }
 
-/// A refused command of a pipeline runs none of it: every command is
-/// judged before any runs, so the endless `yes` before the refused `cat`
-/// never starts.
 #[tokio::test]
 async fn a_refused_command_runs_none_of_its_pipeline() {
   let bench = Bench::new();
@@ -411,11 +384,6 @@ async fn a_refused_command_runs_none_of_its_pipeline() {
   );
 }
 
-/// Regression (audit H4, H2, M4): a step had one effect, so a write
-/// redirection of a `Net` or `Exec` step, a write outside the workspace
-/// or to a protected place, and a read of a secret counted only its main
-/// effect. Every effect of a step is its own, so each irreversible one
-/// is recorded.
 #[tokio::test]
 async fn every_effect_of_a_step_counts() {
   let bench = Bench::new();
@@ -444,7 +412,6 @@ async fn every_effect_of_a_step_counts() {
   );
 }
 
-/// The steps of `ran` that access a secret.
 fn secret_steps(ran: &Ran) -> Vec<u64> {
   ran
     .steps
@@ -454,12 +421,6 @@ fn secret_steps(ran: &Ran) -> Vec<u64> {
     .collect()
 }
 
-/// Regression: every step run in a working directory that held a secret
-/// (the home dir) had `Secret`, so `echo hi`, `date` and `git -C repo
-/// log` there counted as irreversible. Only a step that reads the
-/// directory because it names no path of its own and descends into it
-/// (`rg x`, `grep -r x`, `find -name x`, `du`) reads the secret in it; a
-/// shallow `ls` names the entries and reads nothing below them.
 #[tokio::test]
 async fn only_a_step_that_reads_its_working_directory_reads_a_secret_in_it() {
   let bench = Bench::new();
@@ -478,10 +439,6 @@ async fn only_a_step_that_reads_its_working_directory_reads_a_secret_in_it() {
   );
 }
 
-/// A shallow `ls` of a directory that only holds a secret below it (the
-/// bench dir over `keys`) names the entries and reads no secret. A
-/// recursive `ls -R` of it, `find` and `rg` over it, a listing of the
-/// secret itself and a read inside it read the secret.
 #[tokio::test]
 async fn a_shallow_ls_of_a_secret_holding_directory_reads_no_secret() {
   let bench = Bench::new();
@@ -497,8 +454,6 @@ async fn a_shallow_ls_of_a_secret_holding_directory_reads_no_secret() {
   assert_eq!((secret_steps(&got), got.steps.len()), ((1..6).collect(), 6));
 }
 
-/// Asks about each step in order and refuses one (`refused`), keeping
-/// every question, and when each question and each step's end came.
 struct Editor {
   refused: u64,
   asked: Mutex<Vec<(u64, String, ShellEffects)>>,
@@ -533,8 +488,6 @@ impl Steps for Editor {
   }
 }
 
-/// Each step that ran goes to the hooks at its own end, before the next
-/// step is asked about or starts; a pipeline's steps end together.
 #[tokio::test]
 async fn each_step_goes_to_the_hooks_at_its_own_end() {
   let bench = Bench::new();
@@ -566,9 +519,6 @@ async fn each_step_goes_to_the_hooks_at_its_own_end() {
   );
 }
 
-/// A step the hooks refuse does not run, and neither does any later
-/// step: the script ends `Rejected` there. An own write is refused before
-/// the hooks are asked about it.
 #[tokio::test]
 async fn a_step_before_refuses_stops_the_script() {
   let bench = Bench::new();

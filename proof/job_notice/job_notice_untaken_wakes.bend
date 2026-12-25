@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_notice_untaken_wakes
-#
-# PROOF: every stopper; the entry computes on the spelled request; the
-# agent's stop refutes the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/job_notice.bend as JN

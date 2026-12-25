@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW irreversible_entry_req_exact
-#
-# PROOF: the decoder stages of irreversible_entry_exact (irx.tag) show that
-# whatever get_req decodes is the spelling of a request that fits, then
-# its rest; h names what it decoded.
-
 import Base
 import ../../bend/ffi_irreversible.bend as FIr
 import ../../bend/wire.bend as Wr

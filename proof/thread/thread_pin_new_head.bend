@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW thread_pin_new_head
-#
-# PROOF: the pin's head differs from the call's (the premise moved), so
-# the call pins the fresh render under its own head: both claims compute
-# (thp.keep, by cases on the head comparison).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th

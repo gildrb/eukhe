@@ -6,14 +6,10 @@ import base64
 import io
 from pathlib import Path
 
-# Keep in sync with ATTACHMENT_DISPLAY_MIME in src/core/kernel/index.ts.
 _ATTACHMENT_DISPLAY_MIME = "application/vnd.eukhe.attachment+json"
 
 _MAX_SOURCE_IMAGE_BYTES = 20_000_000
 _MAX_SOURCE_IMAGE_PIXELS = 36_000_000
-# Anthropic's recommended long side (Claude scales larger images down to it)
-# and the attachment size omp keeps images under; a model's own
-# inputLimits.images.resize lowers them.
 _MAX_ATTACHMENT_DIMENSION = 1568
 _MAX_ATTACHMENT_BYTES = 500 * 1024
 _TRANSPARENCY_BACKGROUND = "#888888"
@@ -21,7 +17,6 @@ _JPEG_QUALITY = 80
 _JPEG_QUALITY_LADDER = (70, 60, 50, 40)
 _SCALES = (1.0, 0.75, 0.5, 0.35, 0.25)
 
-# Matches IMAGE_MIME_TYPES in src/utils/mime.ts.
 _IMAGE_SIGNATURES = (
   ("image/png", b"\x89PNG\r\n\x1a\n"),
   ("image/jpeg", b"\xff\xd8\xff"),
@@ -299,8 +294,6 @@ async def run(*paths: str) -> str:
       "per message; attach them in smaller groups."
     )
 
-  # Validate every path before emitting anything, so a later failure never
-  # leaves a partial subset injected.
   validated = [_validate_image(path) for path in paths]
   resize_notes = []
   for filepath, mime, size, dimensions in validated:

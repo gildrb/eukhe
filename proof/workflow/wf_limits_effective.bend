@@ -1,12 +1,8 @@
-# eukhe: the proof of LAW wf_limits_effective
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow
 import ./base.bend as LA
 
-# with a cap 1+x the concurrency is W.capped(b, c, 1+x), b whether c <=
-# 1+x: c when it is (at most the cap), else the cap (below c)
 def pwl.capped(b: Bool, +c: Nat, +m: Nat, +x: Nat, e: {Nat.is_le(c, 1n+x) == b : Bool}) -> {Workflow.wf_limits_ok(W.Limits{W.capped(b, c, 1n+x), m}, c, m, 1n+x) == True{} : Bool}:
   match b:
     case True{}:

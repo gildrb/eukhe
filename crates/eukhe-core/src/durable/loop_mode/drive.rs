@@ -30,22 +30,12 @@ use crate::durable::autonomous::{
 use crate::durable::entries::custom_entry_draft;
 use crate::durable::HarnessCell;
 
-/// How long the shell's lookup of a condition's first word may take.
 const LOOKUP_TIMEOUT_MS: u64 = 5_000;
-/// How many of the newest entries the judge of a stated condition reads to
-/// find the turn's final answer.
 const RECENT_ENTRIES: usize = 32;
-/// The most characters of the final answer the judge reads.
 const MAX_ANSWER_CHARS: usize = 12_000;
-/// The most characters of the workspace's changes the judge reads.
 const MAX_CHANGES_CHARS: usize = 40_000;
-/// The most characters of the files git does not track the judge reads.
 const MAX_FILES_CHARS: usize = 24_000;
 
-/// The services of the loop: the session's Harness, the runner of the
-/// condition command and of the lookup of its first word (in the session
-/// cwd), the judge of a stated condition, the session cwd, and whether the
-/// budget funds one more turn (blocking: ledger file IO).
 #[derive(Clone)]
 pub(crate) struct LoopHost {
   pub(crate) harness: HarnessCell,
@@ -55,12 +45,10 @@ pub(crate) struct LoopHost {
   pub(crate) funded: Arc<dyn Fn() -> bool + Send + Sync>,
 }
 
-/// The text of an answer: its text blocks.
 fn answer_text(message: &AssistantMessage) -> String {
   message.content.content_text("\n").into_owned()
 }
 
-/// `text` cut to `max` chars.
 fn cut(text: &str, max: usize) -> String {
   if text.chars().count() <= max {
     return text.to_owned();
@@ -69,7 +57,6 @@ fn cut(text: &str, max: usize) -> String {
   format!("{prefix}\n... [truncated]")
 }
 
-/// The judge's reason: its reply after the PASS or FAIL that opens it.
 fn reason(reply: &str) -> String {
   let rest = reply
     .trim_start()
@@ -80,25 +67,17 @@ fn reason(reply: &str) -> String {
     .to_owned()
 }
 
-/// Where a decision is carried out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-  /// At the final answer of this generation task: an iteration starts as
-  /// the answer's continuation.
   Yield(TaskId),
-  /// Outside a run: an iteration starts as a submission.
   Idle,
 }
 
-/// A fresh send settles through the run-end observer. Only a resumed
-/// submission takes its outcome from the stored status.
 enum Delivery {
   Fresh,
   Resume,
 }
 
-/// What happened, before the facts the commit adds (the clock, the
-/// iteration the state names).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Input {
   Enter {
@@ -111,19 +90,15 @@ pub(crate) enum Input {
   Prompt {
     task_id: TaskId,
   },
-  /// The turn in flight settled.
   TurnSettled(TurnOutcome),
   Judged {
     iteration: u64,
     evidence: LoopEvidence,
     output: String,
   },
-  /// Take up the pending work.
   TakeUp,
 }
 
-/// Capture the admission boundary in the commit that starts the wait. An
-/// input already queued may reach the transcript only after that commit.
 async fn waiting_after(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -140,8 +115,6 @@ async fn waiting_after(
   )
 }
 
-/// Read the input this generation answers, not a previous turn's prompt.
-/// Admission order distinguishes prompts even in the same millisecond.
 async fn prompt_to_adopt(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -185,13 +158,9 @@ async fn prompt_to_adopt(
   Ok((!text.trim().is_empty()).then_some(text))
 }
 
-/// The facts of one decision that Rust gathers outside the commit.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Facts {
-  /// The session is not idle: queued user input, unsettled children or
-  /// workflow runs, or (outside a run) a run in flight.
   pub(crate) blocked: bool,
-  /// The budget funds one more turn.
   pub(crate) funded: bool,
 }
 
@@ -199,17 +168,8 @@ pub(crate) fn core_error(error: &eukhe_bend::Error) -> SessionError {
   SessionError::error(format!("the loop's decision failed: {error}"))
 }
 
-/// The marker line that closes an iteration's loop frame.
 pub(crate) const LOOP_FRAME_END: &str = "[/loop]";
 
-/// The text an iteration submits: the loop's prompt framed as the loop it
-/// is. A bare repetition reads as a fresh message from the user, and the
-/// model answers the repetition — that it is repeated, that the user
-/// seems stuck — instead of working toward the condition. The frame names
-/// the iteration, the condition that ends the loop, and the last check's
-/// outcome, so each turn starts from the loop's state;
-/// [`LOOP_FRAME_END`] closes it. Pure presentation at the boundary: the
-/// compiled core's `Submit` text is carried unchanged inside the frame.
 #[must_use]
 pub(super) fn iteration_prompt(
   doc: &LoopDoc,
@@ -255,7 +215,6 @@ pub(super) fn iteration_prompt(
   (text, InputOrigin::Loop { iteration })
 }
 
-/// The display row of a loop's end.
 fn notice_row(
   text: String,
   end: LoopEnd,
@@ -270,15 +229,7 @@ fn notice_row(
   )?)
 }
 
-/// One decision in one commit: the event built from `input`, `facts` and
-/// the stored state goes to the compiled core; its next state and what
-/// Rust keeps beside it are written; a reported end appends its display
-/// row when `notice` (a command reports its own). Returns the written
-/// document and the core's act.
-///
 /// # Errors
-///
-/// The core's refusal (a number past the wire), or commit failures.
 pub(crate) async fn decide(
   conversation: &Conversation,
   input: Input,
@@ -321,8 +272,6 @@ pub(crate) async fn decide(
               now_ms: now,
               funded: facts.funded,
             },
-            // The turn settled before and its check never
-            // answered: take the check up.
             LoopPhase::Judging => LoopEvent::Restart,
             LoopPhase::Off | LoopPhase::Armed | LoopPhase::Paused | LoopPhase::Ended { .. } => {
               return Ok((before, LoopAct::Rest))
@@ -347,7 +296,6 @@ pub(crate) async fn decide(
         let (next, act) = step(&before.state, &event).map_err(|e| core_error(&e))?;
         doc.state = next;
         if let (LoopEvent::Enter { limit, .. }, false) = (event, before.state.phase.is_on()) {
-          // A new loop: nothing of the last one stays.
           doc = LoopDoc {
             state: doc.state,
             loop_id: Some(format!("{now:x}")),
@@ -399,7 +347,6 @@ pub(crate) async fn decide(
 }
 
 impl LoopHost {
-  /// The conversation `conversation_id` of the open Harness.
   pub(crate) async fn conversation(
     &self,
     conversation_id: ConversationId,
@@ -408,7 +355,6 @@ impl LoopHost {
     conversation_of(&self.harness.require()?, conversation_id, cx).await
   }
 
-  /// The facts of a decision in `mode` on `conversation_id`.
   pub(crate) async fn facts(
     &self,
     harness: &Harness,
@@ -429,8 +375,6 @@ impl LoopHost {
     Ok(Facts { blocked, funded })
   }
 
-  /// Run the condition command once and read its evidence: the exit
-  /// status, never the output.
   async fn check(&self, condition: &LoopCondition) -> (LoopEvidence, String) {
     match self
       .gates
@@ -454,9 +398,6 @@ impl LoopHost {
     }
   }
 
-  /// Whether the shell that runs condition commands finds `word`: an
-  /// executable on PATH or a shell builtin (`type -t`). A lookup that
-  /// cannot run finds nothing.
   pub(crate) async fn resolves(&self, word: &str) -> bool {
     let quoted = format!("'{}'", word.replace('\'', r"'\''"));
     self
@@ -468,8 +409,6 @@ impl LoopHost {
       })
   }
 
-  /// The final answer of the turn that settled: `answer` when the hook
-  /// holds it, else the newest answer in the transcript.
   async fn final_answer(
     &self,
     conversation: &Conversation,
@@ -482,7 +421,6 @@ impl LoopHost {
     let page = conversation
       .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
       .await?;
-    // Newest first.
     Ok(
       page
         .items
@@ -498,15 +436,7 @@ impl LoopHost {
     )
   }
 
-  /// Ask the judge whether the stated condition holds: the evidence is
-  /// the turn's final answer and the workspace's changes, gathered here;
-  /// no word of the condition runs. A judge that fails or answers
-  /// neither PASS nor FAIL could not rule.
-  ///
   /// # Errors
-  ///
-  /// `cx` was cancelled (nothing is learned: the check runs again), or a
-  /// read failure.
   async fn rule(
     &self,
     conversation: &Conversation,
@@ -577,8 +507,6 @@ impl LoopHost {
     })
   }
 
-  /// Send an iteration with a stable request id: a second send queues
-  /// nothing. A refused submission is a failed turn, never a pause.
   async fn send(
     delivery: Delivery,
     conversation: &Conversation,
@@ -620,16 +548,7 @@ impl LoopHost {
     }
   }
 
-  /// Decide on `input`, then carry out every act it leads to: check the
-  /// condition (run its command, or ask the judge of a stated condition,
-  /// with `answer` the turn's final answer when the hook holds it) and
-  /// decide on its evidence, start the next iteration (as the
-  /// continuation this returns in [`Mode::Yield`], as a submission in
-  /// [`Mode::Idle`]), or take up a turn in flight.
-  ///
   /// # Errors
-  ///
-  /// Read, commit or submission failures.
   pub(crate) async fn drive(
     &self,
     conversation: &Conversation,
@@ -665,8 +584,6 @@ impl LoopHost {
           Self::send(Delivery::Fresh, conversation, &doc, iteration, &text, cx).await
         }
         (LoopAct::Resume { iteration, text }, Mode::Idle) => {
-          // An adopted prompt or a continuation is already in
-          // the transcript. Only a submission needs a resend.
           let continued = doc
             .yield_record
             .is_some_and(|record| record.iteration == iteration);
@@ -686,10 +603,6 @@ impl LoopHost {
     }
   }
 
-  /// Start iteration `iteration` as a submission. A submission the
-  /// session refuses is a failed turn: the loop counts it and goes on
-  /// (the check, the next iteration) or ends at the cap of failed turns;
-  /// it never pauses.
   pub(crate) async fn start(
     &self,
     conversation: &Conversation,
@@ -715,15 +628,10 @@ impl LoopHost {
   }
 }
 
-/// How a turn whose prompt is in the transcript settled, as the
-/// transcript records it: the newest prompt or answer decides. An answer
-/// that ended its turn (`stop`) ran; an answer cut or failed, or no
-/// answer after the prompt, failed.
 async fn recorded_outcome(conversation: &Conversation, cx: &Context) -> SessionResult<TurnOutcome> {
   let page = conversation
     .entries(ConversationEntryQuery::default(), RECENT_ENTRIES, None, cx)
     .await?;
-  // Newest first.
   let ran = page
         .items
         .iter()
@@ -739,8 +647,6 @@ async fn recorded_outcome(conversation: &Conversation, cx: &Context) -> SessionR
   })
 }
 
-/// The request id of iteration `iteration`'s turn of `doc`'s loop, sent
-/// again `resends` times before (a cut turn is sent again under a new id).
 pub(super) fn turn_request_id(doc: &LoopDoc, iteration: u64, resends: u64) -> String {
   let loop_id = doc.loop_id.as_deref().unwrap_or("0");
   if resends == 0 {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_token_class
-#
-# PROOF: a class is one item, one byte of its byte class (GS.gs.m1 for the
-# alternatives); per shape of the bytes.
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems

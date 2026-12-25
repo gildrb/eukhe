@@ -8,7 +8,6 @@ use super::super::document_updates::{watch, DocumentUpdates, Snapshot};
 use super::docs::ACCEPTANCE_DOC_KIND;
 use super::ops::acceptance_state;
 
-/// Changes to one conversation's acceptance state.
 pub type AcceptanceUpdates = DocumentUpdates<AcceptanceState>;
 
 impl Snapshot for AcceptanceState {
@@ -19,7 +18,6 @@ impl Snapshot for AcceptanceState {
   }
 }
 
-/// Watch the acceptance of `conversation_id`: the current state first, then every change. Cancelling `cx` ends the stream.
 /// # Errors
 pub fn watch_acceptance_updates(
   harness: &Harness,

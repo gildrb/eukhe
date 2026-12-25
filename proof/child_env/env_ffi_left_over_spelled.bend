@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW env_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's own encoding of it (pes.req),
-# which reads back whole with the rest after it (pce.req_rt); a rest that
-# is not empty is input left over.
-
 import Base
 import ../../bend/ffi_child_env.bend as FEnv
 import ../../bend/wire.bend as Wr

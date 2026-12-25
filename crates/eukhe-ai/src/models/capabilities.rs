@@ -17,7 +17,6 @@ use crate::capabilities::{
 use crate::types::{ImagesOptions, ProviderRequestOptions};
 use crate::utils::transcript::normalize_context;
 
-/// Capability options plus the Models-only request transforms.
 pub type ModelsCapabilityOptions = ModelsRequestOptions<CapabilityOptions>;
 
 impl RequestOptions<Model> for CapabilityOptions {
@@ -36,8 +35,6 @@ fn unsupported(capability: Capability, model: &Model) -> CapabilityError {
   })
 }
 
-/// The dialect `model`'s provider natively serves `capability` on, or the
-/// unsupported error.
 fn served_dialect(model: &Model, capability: Capability) -> Result<Dialect, CapabilityError> {
   let Support::Native { dialect, .. } = capabilities_of(model).support(capability) else {
     return Err(unsupported(capability, model));
@@ -46,16 +43,11 @@ fn served_dialect(model: &Model, capability: Capability) -> Result<Dialect, Capa
 }
 
 impl Models {
-  /// What `model`'s provider supports, from the quirks rulebook. Sends
-  /// nothing.
   #[must_use]
   pub fn capabilities(&self, model: &Model) -> Capabilities {
     capabilities_of(model)
   }
 
-  /// The capabilities of each distinct API and base URL among the chat
-  /// models of `provider`, in catalog order. Empty for an unknown
-  /// provider or one without chat models. Sends nothing.
   #[must_use]
   pub fn provider_capabilities(&self, provider: &str) -> Vec<Capabilities> {
     let mut seen: HashSet<(String, String)> = HashSet::new();
@@ -67,8 +59,6 @@ impl Models {
       .collect()
   }
 
-  /// The dialect that serves `capability` for `model`, and the model and
-  /// options with the provider's auth applied.
   async fn capability_request(
     &self,
     model: &Model,
@@ -80,13 +70,7 @@ impl Models {
     Ok((dialect, request_model, request_options.request))
   }
 
-  /// Counts the input tokens `context` costs on `model`, with the
-  /// provider's own counter.
-  ///
   /// # Errors
-  ///
-  /// [`CapabilityError::Unsupported`] when the provider has no counter;
-  /// [`CapabilityError::Request`] for setup and request failures.
   #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
   pub async fn count_tokens(
     &self,
@@ -111,11 +95,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// The models the provider's API lists now (model discovery).
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider))]
   pub async fn list_models(
     &self,
@@ -138,12 +118,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// Embeds `request.inputs` with the provider's embedding model
-  /// `request.model`.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider, embedding_model = %request.model))]
   pub async fn embed(
     &self,
@@ -163,11 +138,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// Generates images with the provider's image model `request.model`.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider, image_model = %request.model))]
   pub async fn generate_image(
     &self,
@@ -189,8 +160,6 @@ impl Models {
     }
   }
 
-  /// Image generation through the provider's catalog image model, which
-  /// has its own wire API (`openrouter-images`).
   async fn generate_catalog_image(
     &self,
     model: &Model,
@@ -211,8 +180,6 @@ impl Models {
       },
       transform_headers,
     } = options;
-    // The `onPayload`/`onResponse` hooks observe chat-model requests; the
-    // image request has its own model type, so they stay out of it.
     let images_options = ModelsRequestOptions {
       options: ImagesOptions {
         request: ProviderRequestOptions {
@@ -259,11 +226,7 @@ impl Models {
     Ok(images)
   }
 
-  /// Token ids of `text` in `model`'s vocabulary.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
   pub async fn tokenize(
     &self,
@@ -283,11 +246,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// The account's usage, credits, or balance on the provider.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider))]
   pub async fn usage(
     &self,
@@ -306,12 +265,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// Answers `request.query` with `model` and the provider's own web
-  /// search tool.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
   pub async fn web_search(
     &self,
@@ -333,12 +287,7 @@ impl Models {
     result.map_err(CapabilityError::from)
   }
 
-  /// Compacts `context` on the provider: the replacement items to send
-  /// as the next request's input.
-  ///
   /// # Errors
-  ///
-  /// As [`Models::count_tokens`].
   #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
   pub async fn compact(
     &self,

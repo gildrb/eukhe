@@ -1,45 +1,29 @@
 use crate::wire::{saturate, Reader, WireError, Writer, NAT_MAX};
 use crate::{expect_core, Entry, Stepper};
 
-/// A tree node: `(l, i)` covers the `2^l` messages from `i·2^l` on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub struct Node {
   pub l: u32,
   pub i: u64,
 }
 
-/// The sizes the planner works with, in bytes of line text, and its job
-/// slots (§3.2, §4).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Sizes {
-  /// A line whose message is not summarized yet.
   pub placeholder: usize,
-  /// The view's sawtooth: past `ceiling`, a batch merges it down to
-  /// `floor`.
   pub ceiling: usize,
   pub floor: usize,
-  /// The compaction view's sawtooth.
   pub compaction_ceiling: usize,
   pub compaction_floor: usize,
-  /// Compactor calls at once; also how many unbuilt lines may sit before
-  /// a message whose node starts.
   pub jobs: usize,
 }
 
-/// How the log's last batch left the view.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LastBatch {
-  /// At or under its floor (or no batch yet).
   Settled,
-  /// Still over its floor: the next message merges what it can.
   Shrinking,
-  /// Still over its floor, and the last message has no batch line (the
-  /// owner died between the two writes): that batch runs at the open.
   Missed,
 }
 
-/// A batch that ran: its merged parents in merge order (maybe none), the
-/// view after it, and whether the view is still over its floor.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Batch {
   pub merged: Vec<Node>,
@@ -47,26 +31,18 @@ pub struct Batch {
   pub shrinking: bool,
 }
 
-/// Who the compactor's next calls serve (H2.1).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Demand {
-  /// No turn waits: the gist's order (§4).
   Background,
-  /// A turn waits for the view: only the view's unbuilt lines start; the
-  /// ready merges wait until the view settles.
   Turn,
 }
 
-/// The chat's planner, kept in the compiled core.
 #[derive(Debug)]
 pub struct Planner {
   stepper: Stepper,
 }
 
 impl Planner {
-  /// The planner of a loaded chat: `total` messages, every built node
-  /// with its size, the view folded from the log and how its last batch
-  /// left it. A [`LastBatch::Missed`] batch runs now and comes back.
   pub fn open(
     sizes: Sizes,
     total: u64,
@@ -102,8 +78,6 @@ impl Planner {
     (Planner { stepper }, batch)
   }
 
-  /// Message `T` arrives: the batch it ran, if one ran (log it even when
-  /// it merged nothing).
   pub fn message(&mut self) -> Option<Batch> {
     self.stepper.decide(
       |w| {
@@ -113,7 +87,6 @@ impl Planner {
     )
   }
 
-  /// Node `node` was built, `size` bytes.
   pub fn built(&mut self, node: Node, size: usize) {
     self.stepper.decide(
       |w| {
@@ -125,18 +98,14 @@ impl Planner {
     );
   }
 
-  /// The node's call started (or failed, waiting to be tried again).
   pub fn started(&mut self, node: Node) {
     self.node_event(2, node);
   }
 
-  /// The node may start again.
   pub fn freed(&mut self, node: Node) {
     self.node_event(3, node);
   }
 
-  /// A turn starts to wait (H2.1): the calls it stops, which the chat's
-  /// owner stops (in no particular order).
   pub fn hold(&mut self) -> Vec<Node> {
     self.stepper.decide(
       |w| {
@@ -146,10 +115,6 @@ impl Planner {
     )
   }
 
-  /// The nodes to start now, within the free job slots, in order (§4
-  /// "The order"), under the due mark `due`: only view lines and ready
-  /// merges that start before message `due` (the largest end a request
-  /// asked to see summarized; `laws/optchat.bend` H4).
   pub fn candidates(&mut self, demand: Demand, due: u64) -> Vec<Node> {
     let tag = demand as u32 + 5;
     self.stepper.decide(
@@ -160,8 +125,6 @@ impl Planner {
     )
   }
 
-  /// A compaction's view of `node` (§4): the compaction view's lines up
-  /// to it, stopping at the first unbuilt line.
   pub fn context(&mut self, node: Node) -> Vec<Node> {
     self.stepper.decide(
       |w| {
@@ -172,8 +135,6 @@ impl Planner {
     )
   }
 
-  /// How many nodes are being built (or failed, waiting to be tried
-  /// again).
   pub fn busy_count(&mut self) -> usize {
     self.stepper.decide(
       |w| {
@@ -209,7 +170,6 @@ fn get_nodes(reader: &mut Reader<'_>) -> Result<Vec<Node>, WireError> {
 }
 
 fn get_batch(reader: &mut Reader<'_>) -> Result<Option<Batch>, WireError> {
-  // `tag_of` answers a tag below 2: 0 no batch ran, 1 a batch ran.
   Ok(if reader.tag_of(2, "a batch: none or ran")? == 0 {
     None
   } else {

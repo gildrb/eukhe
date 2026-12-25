@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW stall_retry_extends
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
@@ -11,9 +9,6 @@ def rp.lt_add_succ(k: Nat, +j: Nat) -> {Nat.is_lt(k, Nat.add(k, 1n+j)) == True{}
       {==}
     case 1n+p:
       rp.lt_add_succ(p, j)
-
-# (R5) The stall
-# --------------
 
 def stall_extends(+idle: Nat, positive: {Nat.is_gt(idle, 0n) == True{} : Bool}) -> {Nat.is_lt(idle, R.stall.next(idle)) == True{} : Bool}:
   match idle:

@@ -10,25 +10,16 @@ use super::{ResidentWorker, RouteAdmission, Supervisor};
 use crate::timeouts::QUIESCE_ANSWER_MS;
 use crate::work_gate::{idle_shutdown_commits, QuiesceAnswer};
 
-/// The gate an idle shutdown holds while it decides.
 #[derive(Default)]
 pub(crate) struct ReplacementGate {
-  /// An idle shutdown is deciding.
   deciding: AtomicBool,
-  /// Worker launches in flight (each holds a [`LaunchTicket`]).
   launches: AtomicUsize,
-  /// Wakes the launches that wait for the decision.
   opened: Notify,
 }
 
 impl ReplacementGate {
-  /// Enter one worker launch (a create, a relaunch, an adoption); wait
-  /// while an idle shutdown decides. After the wait the caller checks
-  /// whether the supervisor is shutting down.
   pub(crate) async fn enter_launch(&self) -> LaunchTicket<'_> {
     loop {
-      // Register for the wake before the gate is read, so an open
-      // between the read and the wait is not missed.
       let opened = self.opened.notified();
       tokio::pin!(opened);
       opened.as_mut().enable();
@@ -41,15 +32,12 @@ impl ReplacementGate {
     }
   }
 
-  /// End the decision: the launches that waited go on.
   pub(crate) fn open(&self) {
     self.deciding.store(false, Ordering::SeqCst);
     self.opened.notify_waiters();
   }
 }
 
-/// One worker launch in flight; an idle shutdown that starts meanwhile is
-/// busy.
 pub(crate) struct LaunchTicket<'a> {
   gate: &'a ReplacementGate,
 }
@@ -60,24 +48,16 @@ impl Drop for LaunchTicket<'_> {
   }
 }
 
-/// The idle shutdown's decision.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum IdleShutdown {
-  /// Every worker quiesced. The replacement gate stays closed: the
-  /// caller sets the shutdown gate and then opens it.
   Commit,
-  /// Some session has work: the workers were released and the gate is
-  /// open again.
   Busy,
 }
 
 impl Supervisor {
-  /// Phases 1 and 2 of the idle shutdown, and phase 3 when it does not
-  /// commit (see the module docs).
   pub(super) async fn decide_idle_shutdown(self: &Arc<Self>) -> IdleShutdown {
     let gate = &self.replacement_gate;
     if gate.deciding.swap(true, Ordering::SeqCst) {
-      // Another idle shutdown decides: this one does not wait for it.
       return IdleShutdown::Busy;
     }
     if gate.launches.load(Ordering::SeqCst) > 0 {
@@ -118,8 +98,6 @@ impl Supervisor {
         )
         .await
       {
-        // The worker's own hold opens its gate when the release
-        // does not reach it.
         self.log_line(&format!(
           "session worker {} release failed: {error:#}",
           resident.worker_id
@@ -131,9 +109,6 @@ impl Supervisor {
     IdleShutdown::Busy
   }
 
-  /// The answer of a worker that left its quiesce unanswered: busy only
-  /// with work recorded in the supervisor's roster (the rows the worker
-  /// last pushed).
   fn unanswered_quiesce(&self, resident: &ResidentWorker, error: &anyhow::Error) -> QuiesceAnswer {
     let recorded = self
       .roster

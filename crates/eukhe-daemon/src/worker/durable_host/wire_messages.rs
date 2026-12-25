@@ -17,24 +17,16 @@ use serde_json::{json, Map, Value};
 mod presence;
 pub(crate) use presence::{entry_has_wire_message, wire_message_counts};
 
-/// The entry's model message the wire shows (its first), when it has one.
 #[must_use]
 pub(crate) fn entry_model_message(entry: &EntryRecord) -> Option<&Message> {
   entry.model.as_deref().and_then(<[Message]>::first)
 }
 
-/// The wire `AgentMessage` for one entry (attach snapshot, `get_messages`,
-/// `message_start`/`message_end`), or None for entries the transcript does not show.
-///
-/// A `compactionSummary` built here carries `tokensBefore: 0`; use
-/// [`transcript_messages`] for a transcript, which measures it from the
-/// preceding answer.
 #[must_use]
 pub fn entry_wire_message(entry: &EntryRecord) -> Option<Value> {
   entry_wire_message_with(entry, 0)
 }
 
-/// The timestamp of a row that `entry_wire_message` emits, without its payload.
 pub(crate) fn entry_wire_timestamp(entry: &EntryRecord) -> Option<u64> {
   if !entry_has_wire_message(entry) {
     return None;
@@ -45,10 +37,6 @@ pub(crate) fn entry_wire_timestamp(entry: &EntryRecord) -> Option<u64> {
   Some(entry_timestamp(entry))
 }
 
-/// The wire form of one assistant message: the pi-ai message, with the stop
-/// reasons the wire does not know (`pending` on a streaming partial,
-/// `deferred`) shown as `stop`, and `rawStopReason` also under the old
-/// `stopReasonRaw` key.
 #[must_use]
 pub fn assistant_wire_message(message: &AssistantMessage) -> Option<AgentMessage> {
   let mut value = serde_json::to_value(message).ok()?;
@@ -72,9 +60,6 @@ pub fn assistant_wire_message(message: &AssistantMessage) -> Option<AgentMessage
   )
 }
 
-/// `value` re-read as its wire type: the pi-ai messages and content blocks
-/// map onto the wire's message types. A value the wire type rejects is
-/// logged and dropped.
 pub(crate) fn to_wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Option<U> {
   (serde_json::to_value(value).and_then(serde_json::from_value)).map_or_else(
     |error| {
@@ -88,25 +73,17 @@ pub(crate) fn to_wire<T: Serialize, U: DeserializeOwned>(value: &T) -> Option<U>
   )
 }
 
-/// Attach `messages`: every shown entry mapped, in order. A user entry
-/// covered by the legacy input row before it (a model-less `eukhe.custom`
-/// row with `input: true`, an injected custom turn written before inputs
-/// carried their own entry) shows as that row only.
 #[must_use]
 pub fn transcript_messages(entries: &[EntryRecord]) -> Vec<Value> {
   transcript_messages_of(entries)
 }
 
-/// [`transcript_messages`] over any in-order run of entries (an active
-/// context selected out of the mirror).
 pub(crate) fn transcript_messages_of<'a>(
   entries: impl IntoIterator<Item = &'a EntryRecord>,
 ) -> Vec<Value> {
   transcript_rows(entries).collect()
 }
 
-/// [`transcript_messages_of`] one row at a time: a caller that serializes
-/// the rows as they come holds one row, never the whole transcript.
 pub(crate) fn transcript_rows<'a, I>(entries: I) -> impl Iterator<Item = Value> + use<'a, I>
 where
   I: IntoIterator<Item = &'a EntryRecord>,
@@ -132,7 +109,6 @@ where
   })
 }
 
-/// [`entry_wire_message`] with the `tokensBefore` a compaction summary shows.
 pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -> Option<Value> {
   let kind = entry.kind.as_str();
   let first = entry_model_message(entry);
@@ -152,7 +128,6 @@ pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -
       .and_then(|message| serde_json::to_value(message).ok());
   }
   if kind == COMPACTION_ENTRY.kind() {
-    // A malformed row maps to nothing, like `entry_data`.
     let summary = compaction_summary_text(entry).ok()?;
     return Some(json!({
         "role": "compactionSummary",
@@ -177,8 +152,6 @@ pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -
     }));
   }
   if kind == COMPACTION_SUMMARY_ENTRY.kind() {
-    // The imported `compactionSummary` row: its data is the old message
-    // without the role.
     let Value::Object(mut object) = Value::from(entry.data.as_ref()?) else {
       return None;
     };
@@ -188,8 +161,6 @@ pub(crate) fn entry_wire_message_with(entry: &EntryRecord, tokens_before: u64) -
   None
 }
 
-/// The context size an assistant entry's answer measured (its usage total,
-/// else the sum of its counters), or None for other entries.
 pub(crate) fn assistant_context_tokens(entry: &EntryRecord) -> Option<u64> {
   if entry.kind != ASSISTANT_ENTRY.kind() {
     return None;
@@ -217,9 +188,6 @@ fn custom_message(entry: &EntryRecord) -> Option<Value> {
   Some(Value::Object(message))
 }
 
-/// The wire form of a settled background job's report: a shown custom
-/// message whose content is the full text the model reads and whose
-/// first line is the compact status row clients display.
 fn job_settled_report(entry: &EntryRecord) -> Option<Value> {
   if entry.kind != USER_ENTRY.kind() {
     return None;
@@ -244,10 +212,6 @@ fn job_settled_report(entry: &EntryRecord) -> Option<Value> {
   }))
 }
 
-/// The wire form of an engine's own input ([`HiddenInput`]): a custom
-/// message with `display: false`; the TUI shows the engine continuations
-/// among them as one dim labelled row (`[reminder]`, `[auto]`, ...) and
-/// hides the rest. The model's copy stays the entry's user message.
 fn hidden_message(hidden: &HiddenInput<'_>) -> Value {
   json!({
       "role": "custom",
@@ -282,12 +246,10 @@ fn bash_message(entry: &EntryRecord) -> Option<Value> {
   Some(Value::Object(message))
 }
 
-/// The entry's typed data, or None when absent or of another shape.
 pub(crate) fn entry_data<T: DeserializeOwned>(entry: &EntryRecord) -> Option<T> {
   serde_json::from_value(Value::from(entry.data.as_ref()?)).ok()
 }
 
-/// The model message's timestamp when present, else the data's, else 0.
 fn entry_timestamp(entry: &EntryRecord) -> u64 {
   if let Some(message) = entry_model_message(entry) {
     return message.timestamp();

@@ -1,19 +1,9 @@
-# eukhe: the proof of LAW effort_clamp_up_first
-#
-# The clamp scans l, then up the ladder from l, then down from the level
-# below l to off: the scan meets k after passed-over levels only
-# (cn.cov_scan, a closed table over every l and k), and a passed-over level
-# of a clear list is not offered (cn.clear_out), so the scan stops at k.
-# When the scan meets no level the clamp falls to the first offered level,
-# which is off (cn.first_off). An offered l is k itself (cn.self_eq).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/effort.bend as Ef
 import ../../laws/effort/depth.bend as Effort
 import ./base.bend as LA
 
-# y equal to a skipped x yet not skipped: impossible
 def cn.contra(+l: Ef.Lv, +k: Ef.Lv, -y: Ef.Lv, -x: Ef.Lv, eq: {y == x : Ef.Lv}, hy: {Bool.not(Effort.effort_skipped(l, k, y)) == True{} : Bool}, sk: {Effort.effort_skipped(l, k, x) == True{} : Bool}) -> {False{} == True{} : Bool}:
   %sk : {Bool.not(_) == True{} : Bool}
   %eq : {Bool.not(Effort.effort_skipped(l, k, _)) == True{} : Bool}
@@ -27,7 +17,6 @@ def cn.clear_out.at(+y: Ef.Lv, +x: Ef.Lv, b: Bool, e: {Ef.Lv.eq(y, x) == b : Boo
       %Equal.sym(Bool, Ef.Lv.eq(y, x), False{}, e) : {Bool.or(_, Ef.has(rest, x)) == False{} : Bool}
       ih
 
-# a skipped level of a clear list is not in it
 def cn.clear_out(xs: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, +x: Ef.Lv, +c: {Effort.effort_clear(xs, l, k) == True{} : Bool}, +sk: {Effort.effort_skipped(l, k, x) == True{} : Bool}) -> {Ef.has(xs, x) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -37,7 +26,6 @@ def cn.clear_out(xs: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, +x: Ef.Lv, +c: {Effo
       +hr = LA.pe.and_r(Bool.not(Effort.effort_skipped(l, k, y)), Effort.effort_clear(rest, l, k), c)
       cn.clear_out.at(y, x, Ef.Lv.eq(y, x), {==}, rest, l, k, hy, sk, cn.clear_out(rest, l, k, x, hr, sk))
 
-# the levels of xs up to the first k, each but k skipped from l to k
 def cn.cov(xs: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv) -> Bool:
   match xs:
     case Nil{}:
@@ -45,7 +33,6 @@ def cn.cov(xs: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv) -> Bool:
     case +x <> rest:
       Bool.or(Ef.Lv.eq(x, k), Bool.and(Effort.effort_skipped(l, k, x), cn.cov(rest, l, k)))
 
-# the scan from l meets k after skipped levels only
 def cn.cov_scan(l: Ef.Lv, k: Ef.Lv) -> {cn.cov(Ef.scan(l), l, k) == True{} : Bool}:
   match l:
     case Ef.Off{}:
@@ -161,7 +148,6 @@ def cn.cov_scan(l: Ef.Lv, k: Ef.Lv) -> {cn.cov(Ef.scan(l), l, k) == True{} : Boo
         case Ef.Max{}:
           {==}
 
-# The first scan element is l. When it differs from k, coverage skips it.
 def cn.head(+l: Ef.Lv, k: Ef.Lv) -> {cn.cov(l <> List.drop(&2, Ef.Lv, Ef.scan(l), 1n), l, k) == True{} : Bool}:
   match l:
     case Ef.Off{}:
@@ -191,7 +177,6 @@ def cn.refl_t(+y: Ef.Lv, r: List<&2, Ef.Lv>) -> {True{} == Bool.or(Ef.Lv.eq(y, y
 def cn.refl_contra(+y: Ef.Lv, +r: List<&2, Ef.Lv>, hy: {Bool.or(Ef.Lv.eq(y, y), Ef.has(r, y)) == False{} : Bool}) -> {True{} == False{} : Bool}:
   Equal.trans(Bool, True{}, Bool.or(Ef.Lv.eq(y, y), Ef.has(r, y)), False{}, cn.refl_t(y, r), hy)
 
-# l is off and lad has off but not l: impossible
 def cn.off_contra(+lad: List<&2, Ef.Lv>, -l: Ef.Lv, el: {l == Ef.Off{} : Ef.Lv}, hl: {Ef.has(lad, l) == False{} : Bool}, ho: {Ef.has(lad, Ef.Off{}) == True{} : Bool}) -> {False{} == True{} : Bool}:
   %hl : {_ == True{} : Bool}
   %Equal.sym(Ef.Lv, l, Ef.Off{}, el) : {Ef.has(lad, _) == True{} : Bool}
@@ -320,7 +305,6 @@ def cn.first_off.y(+y: Ef.Lv, +r: List<&2, Ef.Lv>, +l: Ef.Lv, c: Bool, ec: {Ef.L
       +hy = cn.clear_out(y <> r, l, Ef.Off{}, y, hc, cn.sk_off(l, y, el, ec))
       Logic.absurd_true({y == Ef.Off{} : Ef.Lv}, cn.refl_contra(y, r, hy))
 
-# with every level but off skipped, and l not in lad, lad starts at off
 def cn.first_off(lad: List<&2, Ef.Lv>, +l: Ef.Lv, c: Bool, ec: {Ef.Lv.eq(l, Ef.Off{}) == c : Bool}, hc: {Effort.effort_clear(lad, l, Ef.Off{}) == True{} : Bool}, hl: {Ef.has(lad, l) == False{} : Bool}, ho: {Ef.has(lad, Ef.Off{}) == True{} : Bool}) -> {Ef.first(lad, Ef.Off{}) == Ef.Off{} : Ef.Lv}:
   match lad:
     case Nil{}:
@@ -340,7 +324,6 @@ def cn.tr_clear(lad: List<&2, Ef.Lv>, +l: Ef.Lv, -k: Ef.Lv, ek: {k == Ef.Off{} :
   %ek : {Effort.effort_clear(lad, l, _) == True{} : Bool}
   hc
 
-# the scan stops at the first level of lad, which is k when only skipped levels come before it
 def cn.find(xs: List<&2, Ef.Lv>, +lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, b: Bool, eb: {Ef.at(xs, k) == b : Bool}, +hk: {Ef.has(lad, k) == True{} : Bool}, +hc: {Effort.effort_clear(lad, l, k) == True{} : Bool}, +hl: {Ef.has(lad, l) == False{} : Bool}, +cv: {cn.cov(xs, l, k) == True{} : Bool}) -> {Ef.find.go(xs, lad, Ef.first(lad, Ef.Off{}), Ef.in.at(xs, lad)) == k : Ef.Lv}:
   match xs:
     case Nil{}:
@@ -377,7 +360,6 @@ def cn.clamp_at(b: Bool, +lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, eb: {Ef.ha
     case False{}:
       cn.find(Ef.scan(l), lad, l, k, Ef.at(Ef.scan(l), k), {==}, hk, hc, eb, cn.cov_scan(l, k))
 
-# the clamp lands where effort_lands says
 def cn.near_clamp(+lad: List<&2, Ef.Lv>, +l: Ef.Lv, +k: Ef.Lv, +near: {Effort.effort_lands(lad, l, k) == True{} : Bool}) -> {Ef.clamp.in(lad, l) == k : Ef.Lv}:
   +hk = LA.pe.and_l(Ef.has(lad, k), Effort.effort_clear(lad, l, k), near)
   +hc = LA.pe.and_r(Ef.has(lad, k), Effort.effort_clear(lad, l, k), near)

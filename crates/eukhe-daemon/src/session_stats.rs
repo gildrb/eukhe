@@ -11,26 +11,6 @@ use eukhe_types::usage::{calculate_context_tokens, valid_assistant_usage};
 use crate::session_store::{EntryType, SessionFile};
 use crate::state_getters::ContextMeter;
 
-/// Compute the `get_session_stats` response data for one session file.
-/// `meter` is the engine model's context window and tokenizer; `None`
-/// omits `contextUsage`, matching TS sessions without a model.
-///
-/// TS `getSessionStats` sums `state.messages` — the in-memory
-/// conversation, which after a compaction holds only what the latest
-/// compaction kept (the session reloads at the boundary, so the
-/// pre-boundary ancestry is gone from the active transcript; the
-/// saved-list rows and the `/context` totals stay whole-file cumulative
-/// on their own walks). TS `buildSessionContext` walks the leaf-to-root
-/// PATH only, so the token/cost totals walk the ACTIVE BRANCH
-/// (gap-bridged: a ghost-parent gap — one lost append — never drops
-/// spend the session really logged) from the latest compaction's
-/// `firstKeptEntryId` onward: a `branch_to` that moved away from a fork
-/// leaves the abandoned sibling rows OUT of the rebuilt in-memory list,
-/// and a compaction sitting on that abandoned branch never bounds the
-/// active one. The summarizer's own usage rides the `compaction` entry,
-/// never a message, so it stays out of the active totals. `contextUsage`
-/// keeps the strict branch — the context count mirrors what the model
-/// actually sees.
 #[must_use]
 pub fn session_stats(store: &SessionFile, meter: Option<&ContextMeter>) -> Value {
   let (durable_messages, boundary) = kept_region_messages(store);
@@ -57,8 +37,6 @@ pub fn session_stats(store: &SessionFile, meter: Option<&ContextMeter>) -> Value
   stats
 }
 
-/// The stored and live stats share the same wire order, including a null
-/// session file for an in-memory conversation.
 pub(crate) fn totals(path: Option<&Path>, session_id: &str, counts: &WindowStats) -> Value {
   let total = counts
     .input
@@ -84,7 +62,6 @@ pub(crate) fn totals(path: Option<&Path>, session_id: &str, counts: &WindowStats
   })
 }
 
-/// Count a displayed row and pass assistant rows to transcript accounting.
 pub(crate) fn count_row(mut counts: WindowStats, message: &Value) -> (WindowStats, Option<&Value>) {
   counts.total_messages += 1;
   match message_role(message) {
@@ -100,7 +77,6 @@ pub(crate) fn count_row(mut counts: WindowStats, message: &Value) -> (WindowStat
   (counts, None)
 }
 
-/// The stored and RPC transcripts charge their own assistant rows.
 pub(crate) fn count_messages(
   messages: impl IntoIterator<Item = impl Borrow<Value>>,
 ) -> WindowStats {
@@ -115,19 +91,6 @@ pub(crate) fn count_messages(
     })
 }
 
-/// The messages TS `state.messages` holds after the latest compaction:
-/// TS `buildSessionContext` walks the leaf-to-root PATH (the active
-/// branch only) and keeps the messages from the latest compaction's
-/// `firstKeptEntryId` onward — a sibling branch written after the
-/// boundary (a `branch_to` moved away from it) is NOT in the rebuilt
-/// in-memory list. The walk therefore follows the active branch,
-/// gap-bridged (a lost append must not drop spend the session really
-/// logged — the accounting bridge), restricted to the kept region; a
-/// compaction sitting off the active branch (one written on the branch
-/// that was moved away from) never bounds the active list, exactly like
-/// the TS path walk that only sees its own ancestry's compaction.
-/// Returns the kept-region messages and the boundary position (`None`
-/// without a chain compaction — the whole chain is kept).
 fn kept_region_messages(store: &SessionFile) -> (impl Iterator<Item = &Value> + '_, Option<usize>) {
   let entries = store.entries();
   let chain = store.branch_bridged_positions();
@@ -154,9 +117,6 @@ fn kept_region_messages(store: &SessionFile) -> (impl Iterator<Item = &Value> + 
   (messages, boundary)
 }
 
-/// `contextUsage` for one whole store (the `get_context_tree` child
-/// nodes): `None` when the model's window is unknown, matching
-/// `session_stats`.
 pub(crate) fn store_context_usage(
   store: &SessionFile,
   meter: Option<&ContextMeter>,
@@ -164,8 +124,6 @@ pub(crate) fn store_context_usage(
   let ContextMeter { window, tokenizer } = meter?;
   let branch = store.branch();
   let context_window = *window;
-  // The latest compaction entry on the branch, if any (TS
-  // `getLatestCompactionEntry`).
   let compaction_index = branch
     .iter()
     .rposition(|entry| entry.type_ == EntryType::Compaction);
@@ -186,7 +144,6 @@ pub(crate) fn store_context_usage(
     }
   }
 
-  // The last valid assistant usage anchors the size. Tokenize only later messages.
   let (base, trailing) = branch
     .iter()
     .enumerate()
@@ -211,7 +168,6 @@ pub(crate) fn store_context_usage(
   }))
 }
 
-/// `toolCall` content blocks on one assistant message.
 fn tool_call_count(message: &Value) -> u64 {
   message
     .get("content")
@@ -224,7 +180,5 @@ fn tool_call_count(message: &Value) -> u64 {
     })
 }
 
-// The unit battery lives in the child module (session_stats::tests); its
-// use-super glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;

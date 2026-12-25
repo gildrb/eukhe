@@ -25,23 +25,17 @@ use serde_json::json;
 
 pub(crate) use sse::SseEventStream;
 
-/// `VERSION` of the pinned `openai` package.
 pub(crate) const OPENAI_SDK_VERSION: &str = "7.19.0";
 
-/// `OpenAI.DEFAULT_TIMEOUT`: 10 minutes.
 const DEFAULT_TIMEOUT_MS: f64 = 600_000.0;
 
-/// Which SDK client class sends the request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OpenAiClientKind {
-  /// `new OpenAI(...)`: `Authorization: Bearer <apiKey>`.
   OpenAI,
-  /// `new AzureOpenAI(...)`: `api-key: <apiKey>`, redirects not followed.
   AzureOpenAI,
 }
 
 impl OpenAiClientKind {
-  /// `${this.constructor.name}/JS ${VERSION}`.
   fn user_agent(self) -> String {
     let name = match self {
       Self::OpenAI => "OpenAI",
@@ -51,27 +45,22 @@ impl OpenAiClientKind {
   }
 }
 
-/// Client construction options (`ClientOptions` subset).
 #[derive(Clone)]
 pub(crate) struct OpenAiClientConfig {
   pub kind: OpenAiClientKind,
   pub api_key: String,
   pub base_url: String,
-  /// `defaultHeaders`: merged over the SDK headers; `None` deletes one.
   pub default_headers: ProviderHeaders,
-  /// `defaultQuery` (Azure: `api-version`).
   pub default_query: Vec<(String, String)>,
   pub fetch: Option<FetchFunction>,
 }
 
-/// Per-request options (`RequestOptions` subset).
 #[derive(Debug, Clone, Default)]
 pub(crate) struct OpenAiRequestOptions {
   pub signal: Option<AbortSignal>,
   pub timeout_ms: Option<f64>,
 }
 
-/// A streaming response: TS `{ data: Stream, response }` of `withResponse()`.
 pub(crate) struct OpenAiStreamResponse {
   pub status: u16,
   pub headers: HeaderMap,
@@ -88,18 +77,15 @@ impl std::fmt::Debug for OpenAiStreamResponse {
   }
 }
 
-/// A non-streaming response: TS `{ data, response }` of `withResponse()`.
 #[derive(Debug)]
 pub(crate) struct OpenAiJsonResponse {
   pub status: u16,
   pub headers: HeaderMap,
-  /// The parsed body; `null` for an empty JSON body (TS `undefined`).
   pub data: JsonValue,
 }
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-/// `AzureOpenAI` sets `redirect: "manual"` when it sends `api-key`.
 static NO_REDIRECT_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
   reqwest::Client::builder()
     .redirect(reqwest::redirect::Policy::none())
@@ -107,12 +93,10 @@ static NO_REDIRECT_CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     .unwrap_or_default()
 });
 
-/// An `OpenAIError` (a plain `Error` subclass).
 fn openai_error(message: impl Into<String>) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// An `APIError` with `status`, `headers`, and the parsed `error` body.
 pub(crate) fn api_error(
   status: Option<u16>,
   error: Option<JsonValue>,
@@ -127,23 +111,18 @@ pub(crate) fn api_error(
   object
 }
 
-/// `APIUserAbortError`: "Request was aborted.".
 fn user_abort_error() -> Thrown {
   api_error(None, None, Some("Request was aborted."), None).thrown()
 }
 
-/// `APIConnectionTimeoutError`: "Request timed out.".
 fn timeout_error() -> Thrown {
   api_error(None, None, Some("Request timed out."), None).thrown()
 }
 
-/// `APIConnectionError`: "Connection error.".
 fn connection_error() -> Thrown {
   api_error(None, None, Some("Connection error."), None).thrown()
 }
 
-/// Whether `error` is one of the SDK's connection errors (connect failure
-/// or timeout before the response headers).
 pub(crate) fn is_connection_error(error: &Thrown) -> Option<ConnectionFailure> {
   let object = error.downcast_ref::<ErrorObject>()?;
   if object.status != Some(None) || object.headers != Some(None) {
@@ -157,15 +136,12 @@ pub(crate) fn is_connection_error(error: &Thrown) -> Option<ConnectionFailure> {
   .find_map(|(message, failure)| (object.message == message).then_some(failure))
 }
 
-/// The SDK connection-error kinds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ConnectionFailure {
   Connect,
   Timeout,
 }
 
-/// TS `buildHeaders`: later sources override earlier ones by
-/// case-insensitive name; a `None` value deletes the header.
 struct HeaderBuilder {
   entries: Vec<(String, String)>,
 }
@@ -206,7 +182,6 @@ impl HeaderBuilder {
   }
 }
 
-/// `X-Stainless-OS` of the supported platforms (`normalizePlatform`).
 fn stainless_os() -> String {
   let os = std::env::consts::OS;
   if os == "macos" {
@@ -218,7 +193,6 @@ fn stainless_os() -> String {
   }
 }
 
-/// `X-Stainless-Arch` of the supported platforms (`normalizeArch`).
 fn stainless_arch() -> String {
   let arch = std::env::consts::ARCH;
   if arch == "x86_64" {
@@ -230,7 +204,6 @@ fn stainless_arch() -> String {
   }
 }
 
-/// The two `OpenAI` chat resources differ in their session headers.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum ChatEndpoint {
   Completions,
@@ -318,7 +291,6 @@ impl ChatEndpoint {
   }
 }
 
-/// An SDK client bound to one configuration.
 pub(crate) struct OpenAiClient {
   config: OpenAiClientConfig,
 }
@@ -328,7 +300,6 @@ impl OpenAiClient {
     Self { config }
   }
 
-  /// TS `buildURL(path, query)`.
   fn build_url(&self, path: &str) -> Result<url::Url, Thrown> {
     let base = &self.config.base_url;
     let joined = if base.ends_with('/') && path.starts_with('/') {
@@ -354,7 +325,6 @@ impl OpenAiClient {
     Ok(url)
   }
 
-  /// TS `buildHeaders`: SDK defaults, auth, `defaultHeaders`, body headers.
   fn build_headers(&self, timeout_ms: f64) -> Result<HeaderMap, Thrown> {
     let mut headers = HeaderBuilder::new();
     headers.set("Accept", Some("application/json"));
@@ -386,8 +356,6 @@ impl OpenAiClient {
     headers.into_header_map()
   }
 
-  /// Only the headers are timed for SSE. JSON also reads its body within
-  /// the deadline. The caller handles send failures according to the resource.
   async fn post<T, F: Future<Output = T>>(
     &self,
     path: &str,
@@ -438,13 +406,7 @@ impl OpenAiClient {
     }
   }
 
-  /// `this._client.post(path, { body, stream: true, signal, timeout })`
-  /// followed by `.withResponse()`.
-  ///
   /// # Errors
-  ///
-  /// The SDK errors: `APIUserAbortError`, `APIConnectionTimeoutError`,
-  /// `APIConnectionError`, a status `APIError`, an invalid timeout.
   pub(crate) async fn post_stream(
     &self,
     path: &str,
@@ -477,18 +439,7 @@ impl OpenAiClient {
     })
   }
 
-  /// `this._client.post(path, { body, signal, timeout })` followed by
-  /// `.withResponse()` for a non-streaming request: the response body is
-  /// read under the same deadline as the headers (`parseResponseWithTimeout`)
-  /// and parsed by `defaultParseResponse` (JSON media types as JSON, `null`
-  /// for an empty JSON body, otherwise the text). Added for
-  /// `openrouter-images`.
-  ///
   /// # Errors
-  ///
-  /// The SDK errors: `APIUserAbortError`, `APIConnectionTimeoutError`,
-  /// `APIConnectionError`, a status `APIError`, an invalid timeout, and the
-  /// `SyntaxError` of an invalid JSON body.
   pub(crate) async fn post_json(
     &self,
     path: &str,
@@ -537,7 +488,6 @@ impl OpenAiClient {
   }
 }
 
-/// TS `makeStatusError(status, safeJSON(errText), errMessage, headers)`.
 fn status_error(status: u16, text: &str, headers: HeaderMap) -> ErrorObject {
   let parsed: Option<JsonValue> = serde_json::from_str(text).ok();
   let (error, message) = match parsed {
@@ -557,11 +507,6 @@ fn status_error(status: u16, text: &str, headers: HeaderMap) -> ErrorObject {
   api_error(Some(status), error, message, Some(headers))
 }
 
-/// eukhe addition: the provider stream-failure classification of an error
-/// a request through this SDK ended with, for
-/// [`record_stream_failure`](crate::utils::stream_failure::record_stream_failure).
-/// `raw_stop_reason` is the message's raw stop reason when a terminal
-/// response event set one (a failed or incomplete response).
 pub(crate) fn stream_failure_of(
   error: &Thrown,
   raw_stop_reason: Option<&str>,

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW alias_runs_first_of_name
-# The run takes the body of the first alias named n (LE.ex.body_first);
-# that body only sets or toggles, so it expands to itself (PRB.pv.flat),
-# reversed back by fin.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

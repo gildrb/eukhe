@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_resume_rechecks_only_fail_fast
-#
-# PROOF: case on the state and a wait's policy: only a failFast wait
-# resumes with the check (witness: its checkpoint); every other state
-# resumes without it, contradicting the premise yes.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl
@@ -30,5 +24,3 @@ def TaskLife.task_life_resume_rechecks_only_fail_fast(s, yes):
       Logic.absurd(trr.G(Tl.Completing{o}), yes)
     case Tl.Terminal{o}:
       Logic.absurd(trr.G(Tl.Terminal{o}), yes)
-
-# Join

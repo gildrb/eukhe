@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW revive_ffi_exact
-#
-# PROOF: each decoder stage answers a value only for an input that spells
-# it before the rest, every number within the wire (wire_nat_exact,
-# wire_nat_decoded_fits, wire_bool_exact): rvx.* carries the spelled
-# prefix stage by stage; the entry answers no error only for a request
-# read whole with nothing left (rvx.top).
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv
@@ -25,7 +17,6 @@ def rvx.and2(a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Boo
     case False{}:
       ha
 
-# the facts f spelled before r
 def rvx.spell(f: Rv.Facts, r: String) -> String:
   match f:
     case Rv.Facts{fl, a, l, b, n, m, k}:
@@ -37,9 +28,6 @@ def rvx.FP(s: String, d: Wr.Dec<Rv.Facts>) -> Type:
       {s == rvx.spell(f, r) : String} & {Revive.rv_fits(f) == True{} : Bool}
     case Wr.Bad{}:
       Unit
-
-# Numbers and flags
-# -----------------
 
 def rvx.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -75,9 +63,6 @@ def rvx.bool.at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
 
 def rvx.bool(+s: String) -> rvx.BP(s, Wr.get_bool(s)):
   rvx.bool.at(s, Wr.get_bool(s), {==})
-
-# The lease and the busy evidence
-# -------------------------------
 
 def rvx.LP(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -151,9 +136,6 @@ def rvx.busy.go(-s: String, d: Wr.Dec<Nat>, np: rvx.NP(s, d)) -> rvx.BuP(s, FR.g
 def rvx.busy(+s: String) -> rvx.BuP(s, FR.get_busy(Wr.get_nat(s))):
   rvx.busy.go(s, Wr.get_nat(s), rvx.nat(s))
 
-# The facts, stage by stage
-# -------------------------
-
 def rvx.skew(-s: String, +fl: Bool, +a: Bool, +l: Maybe<&2, Nat>, +b: Rv.Busy, +n: Nat, +m: Nat, -s7: String, pre: {s == Wr.put_bool(fl, Wr.put_bool(a, Revive.rv_spell_lease(l, Revive.rv_spell_busy(b, Wr.put_nat(n, Wr.put_nat(m, s7)))))) : String}, fla: {Revive.rv_lease_fits(l) == True{} : Bool}, fb: {Revive.rv_busy_fits(b) == True{} : Bool}, fn: {LawsBase.wire_fits(n) == True{} : Bool}, fm: {LawsBase.wire_fits(m) == True{} : Bool}, d: Wr.Dec<Nat>, np: rvx.NP(s7, d)) -> rvx.FP(s, FR.get_facts.skew(fl, a, l, b, n, m, d)):
   match d:
     case Wr.Got{+k, +r}:
@@ -207,9 +189,6 @@ def rvx.facts(-s: String, d: Wr.Dec<Bool>, bp: rvx.BP(s, d)) -> rvx.FP(s, FR.get
       rvx.facts_lease(s, fl, r, bp, Wr.get_bool(r), rvx.bool(r))
     case Wr.Bad{}:
       Unit{}
-
-# The entry
-# ---------
 
 def rvx.G(s: String) -> Type:
   Sigma<&1, &1, Rv.Facts, f => {s == Revive.rv_spell(f) : String} & {Revive.rv_fits(f) == True{} : Bool}>

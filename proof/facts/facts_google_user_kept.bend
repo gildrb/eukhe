@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW facts_google_user_kept
-#
-# PROOF: the rule is ordered (LA.fg.tokens), the user's budget is the
-# model's (LA.fg.at), and a budget inside the range is held as it is
-# (LA.fg.kept).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

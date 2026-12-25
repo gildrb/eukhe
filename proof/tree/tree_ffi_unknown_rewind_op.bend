@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_unknown_rewind_op
-#
-# PROOF: the note tag 0 and the rewind tag 1 read back (tf.rt); the count
-# reads as itself or Bad, and so does the first op's tag (ws_nat_read); an
-# op tag of 2 or more is no op, so the list is Bad however many ops it
-# counts: the malformed error, the core kept.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

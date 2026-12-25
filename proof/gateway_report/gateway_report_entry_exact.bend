@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW gateway_report_entry_exact
-#
-# PROOF: each decoder of bend/ffi_gateway_report.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with x
-# within the wire (grx.*: a predicate per decoder answer, carried stage by
-# stage with the Nat and string exactness lemmas of the doc_commit entry,
-# dcw.nat and dcw.str, and gateway_answer's Bool and Maybe predicates,
-# gax.bool and gax.maybe). The entry answers a value only for a request
-# read whole with nothing left: that input is the spelled request
-# (grx.top).
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr
@@ -22,9 +11,6 @@ import ../base/staging.bend as LStg
 import ../base/bool.bend as LBool
 import ../base/wire_dec.bend as LE
 import ../gateway_answer/gateway_answer_entry_exact.bend as PGax
-
-# Answers
-# -------
 
 def grx.AP(s: String, d: Wr.Dec<Ga.Answer>) -> Type:
   match d:
@@ -72,9 +58,6 @@ def grx.answer.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> grx.AP(s, 
 def grx.answer(+s: String) -> grx.AP(s, FGr.get_answer(Wr.get_nat(s))):
   grx.answer.go(s, Wr.get_nat(s), LE.dcw.nat(s))
 
-# Ends
-# ----
-
 def grx.EP(s: String, d: Wr.Dec<Gr.End>) -> Type:
   match d:
     case Wr.Got{e, r}:
@@ -116,9 +99,6 @@ def grx.end.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> grx.EP(s, FGr
 def grx.end(+s: String) -> grx.EP(s, FGr.get_end(Wr.get_nat(s))):
   grx.end.go(s, Wr.get_nat(s), LE.dcw.nat(s))
 
-# The request
-# -----------
-
 def grx.RP(s: String, d: Wr.Dec<FGr.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -151,7 +131,6 @@ def grx.req.held(-s: String, d: Wr.Dec<Ga.Answer>, ap: grx.AP(s, d)) -> grx.RP(s
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def grx.top(-s: String, d: Wr.Dec<FGr.Req>, rp: grx.RP(s, d), ok: {LawsBase.wire_opens_err(FGr.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FGr.Req, v => {s == GatewayReport.gr_w_req(v, "") : String} & {GatewayReport.gr_fit(v) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

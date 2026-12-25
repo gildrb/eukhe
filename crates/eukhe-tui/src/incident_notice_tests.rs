@@ -12,7 +12,6 @@ fn log_line(fields: &[(&str, serde_json::Value)]) -> IncidentLogEntry {
     .expect("the fixture line parses")
 }
 
-/// ISO-8601 UTC with millisecond precision (the daemon's `ts` shape).
 fn iso_ms(ms: i64) -> String {
   let (year, month, day, hour, minute, second) = utc_parts(ms);
   let millis = ms.rem_euclid(1_000);
@@ -79,12 +78,10 @@ fn command_timeout_line(base_ms: i64, minutes_ago: i64, socket_path: &str) -> In
     ])
 }
 
-const BASE_MS: i64 = 1_789_597_800_000; // 2026-09-16T22:30:00Z
+const BASE_MS: i64 = 1_789_597_800_000;
 
 #[test]
 fn anchors_each_subjects_timeout_burst_at_its_own_clusters_latest_timeout() {
-  // Several daemon sockets, each with its own stall: the per-subject
-  // cluster lookup must never leak or mis-anchor across subjects.
   let other_socket = "/tmp/eukhe-501/daemon-other.sock";
   let spaced_socket = "/tmp/eukhe-501/daemon-spaced.sock";
   let mut entries = Vec::new();
@@ -157,19 +154,16 @@ fn derives_an_update_restart_only_from_repeated_successful_starts() {
 
 #[test]
 fn the_notice_time_formats_like_the_ts_label_style() {
-  // Same UTC calendar day: the bare time.
   assert_eq!(
     format_incident_notice_time(BASE_MS - 120_000, BASE_MS),
     "22:28"
   );
-  // Another day in the same year: M/D HH:MM.
   let yesterday =
     eukhe_types::incident::timestamp_to_ms("2026-09-15T22:30:00.000Z").expect("the fixture date");
   assert_eq!(
     format_incident_notice_time(yesterday, BASE_MS),
     "9/15 22:30"
   );
-  // Across a year boundary: YY/M/D HH:MM.
   let last_year =
     eukhe_types::incident::timestamp_to_ms("2025-03-05T01:02:03.000Z").expect("the fixture date");
   assert_eq!(
@@ -267,8 +261,6 @@ fn surfaces_a_crash_at_the_end_of_agent_jsonl_old_without_a_trailing_newline() {
       "msg": "Session worker 5b1d3aeb91ee stderr: uncaught exception: Error: write EPIPE",
   })
   .to_string();
-  // The rotated .old's final line has no trailing newline (a frozen
-  // file): the bridge still reads it whole.
   std::fs::write(logs.join("agent.jsonl.old"), &crash).expect("write old log");
   std::fs::write(&log_path, "").expect("write empty log");
   let mut state = IncidentNoticeState::new();
@@ -341,8 +333,6 @@ fn a_missing_log_keeps_the_offsets_and_ages_the_notice_out() {
   ));
   assert_eq!(state.log_offset, offset);
   assert_eq!(state.log_file_id, file_id);
-  // The notice expires with its window (entries older than 24h drop) --
-  // Some -> None IS a changed line, so the poll reports it for re-render.
   let later = BASE_MS + INCIDENT_NOTICE_WINDOW_MS + 1_000;
   assert!(refresh_incident_notice_state(&mut state, &log_path, later));
   assert!(state.notice.is_none());
@@ -377,7 +367,6 @@ fn the_initial_read_drops_a_torn_leading_line_but_keeps_a_boundary_line() {
   refresh_incident_notice_state(&mut state, &log_path, BASE_MS);
   let notice = state.notice.as_ref().expect("the crash notice");
   assert_eq!(notice.subject, "worker 5b1d3aeb91ee");
-  // The bounded read consumed exactly the tail window of bytes.
   assert_eq!(
     state.log_offset,
     Some(payload.len() as u64),

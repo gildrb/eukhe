@@ -1,22 +1,14 @@
-/// A number as written: its digits, its decimal digits, and how it was
-/// written.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Number {
-  /// The integer digits, group commas removed.
   pub(crate) digits: String,
-  /// The digits after the decimal point; empty: none.
   pub(crate) fraction: String,
   pub(crate) form: NumberForm,
 }
 
-/// How a number was written.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum NumberForm {
-  /// Plain digits (`1984`): four of them read as a year.
   Plain,
-  /// With group commas (`1,984`): never a year.
   Grouped,
-  /// With an ordinal suffix (`21st`).
   Ordinal,
 }
 
@@ -51,7 +43,6 @@ const SCALES: [(u64, &str); 4] = [
   (1_000_000, "million"),
   (1_000, "thousand"),
 ];
-/// Cardinal words → their ordinals (the last word of an ordinal number).
 const ORDINALS: [(&str, &str); 33] = [
   ("zero", "zeroth"),
   ("one", "first"),
@@ -89,7 +80,6 @@ const ORDINALS: [(&str, &str); 33] = [
 ];
 
 impl Number {
-  /// The words of the number.
   pub(crate) fn words(&self) -> Vec<&'static str> {
     let mut words = Vec::new();
     match self.digits.parse::<u64>() {
@@ -125,9 +115,6 @@ fn digit_words(digits: &str) -> impl Iterator<Item = &'static str> + '_ {
     .map(|digit| ONES[usize::from(digit - b'0')])
 }
 
-/// A four-digit number read as a year (kokoro-js `split_num`): `1984` →
-/// nineteen eighty-four, `1900` → nineteen hundred, `1905` → nineteen oh
-/// five; below 1100 or within ten of a millennium, a cardinal.
 fn year(value: u64, words: &mut Vec<&'static str>) {
   if value < 1_100 || value % 1_000 < 10 {
     cardinal(value, words);

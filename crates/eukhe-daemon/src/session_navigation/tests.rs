@@ -89,7 +89,6 @@ async fn new_session_then_switch_back() {
   assert_eq!(state(&worker).await["sessionId"], before["sessionId"]);
   assert_eq!(message_count(&worker).await, 2, "user, assistant");
 
-  // Switching to the live session itself reopens it.
   let same = dispatch(
     &worker,
     "switch_session",

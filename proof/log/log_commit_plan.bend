@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_commit_plan
-#
-# Each piece of the plan is the spec's piece: the appends and the flushes
-# of the sidecars from any index (pl.apps, pl.flushes), the directory flush
-# when an entry is fresh (pl.dir, pl.fresh); the spec's appends of lists
-# then compute away, case by case on fsync and main.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../laws/log.bend as Log
@@ -43,8 +36,6 @@ def pl.fresh(ds: List<&2, Bool>) -> {Lr.plan.fresh(ds) == Log.log_fresh(ds) : Bo
         case False{}:
           {==}
 
-# with fsync, for main.jsonl's entry durable (tail [Ack]) or not
-# (tail [FlushDir, Ack])
 def pl.synced(+ds: List<&2, Bool>, +tail: List<&2, Lr.Act>) -> {Lr.plan.appends(ds, 0n, Lr.plan.flushes(ds, 0n, Lr.plan.dir(Lr.plan.fresh(ds), Lr.AppendMain{} <> Lr.FlushMain{} <> tail))) == List.append(&2, Lr.Act, Log.log_appends(Log.log_ixs(ds, 0n)), List.append(&2, Lr.Act, Log.log_flushes(Log.log_ixs(ds, 0n)), List.append(&2, Lr.Act, Log.log_dir(Log.log_fresh(ds)), Lr.AppendMain{} <> Lr.FlushMain{} <> tail))) : List<&2, Lr.Act>}:
   +mid = {Lr.AppendMain{} <> Lr.FlushMain{} <> tail : List<&2, Lr.Act>}
   +fl = Log.log_flushes(Log.log_ixs(ds, 0n))

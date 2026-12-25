@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_user_end_keeps
-#
-# PROOF: the premise is rewritten into the goal (lb.When); the phase is
-# split: off and ended leave no goal (the premise is False), every phase
-# of a loop that is on computes, for `/loop` and for a stop, to the
-# stopped state with every other field as it was.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

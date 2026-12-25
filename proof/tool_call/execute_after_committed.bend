@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW execute_after_committed
-# Every history from w0 is a shape (LA.ep.from_w0); no shape holds an
-# early run (LA.ep.early).
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc

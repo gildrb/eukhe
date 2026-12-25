@@ -26,13 +26,10 @@ use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::provider_retry::HttpDate;
 use crate::utils::wire_type::parse_tag;
 
-/// The SDK version the request headers announce.
 const SDK_VERSION: &str = "3.1126.0";
 
-/// `DEFAULT_MAX_ATTEMPTS`.
 const MAX_ATTEMPTS: u32 = 3;
 
-/// The deserializer middleware's hint for failures while reading a response.
 pub(crate) const DESERIALIZATION_HINT: &str =
     "\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.";
 
@@ -47,7 +44,6 @@ const NODEJS_TRANSIENT_CODES: [&str; 8] = [
   "EAI_AGAIN",
 ];
 
-/// `$metadata` of an SDK error.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct SdkMetadata {
   pub(crate) http_status_code: Option<u16>,
@@ -55,27 +51,18 @@ pub(crate) struct SdkMetadata {
   pub(crate) clock_skew_corrected: bool,
 }
 
-/// An `Error` the AWS SDK throws out of `send()` or the event stream.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SdkError {
   pub(crate) name: String,
   pub(crate) message: String,
-  /// `instanceof BedrockRuntimeServiceException`.
   pub(crate) service_exception: bool,
-  /// `"$metadata" in error`: `None` when the property is absent; a modeled
-  /// event-stream exception has the property with an `undefined` value
-  /// (`Some` with every field empty).
   pub(crate) metadata: Option<SdkMetadata>,
-  /// Node's `err.code` (`ECONNREFUSED`, ...).
   pub(crate) code: Option<String>,
-  /// The modeled `@retryable` trait (`$retryable`).
   pub(crate) retryable: bool,
-  /// `$response` headers, when the error carries the raw response.
   pub(crate) response_headers: Option<Vec<(String, String)>>,
 }
 
 impl SdkError {
-  /// A plain `Error` with a name.
   pub(crate) fn plain(name: impl Into<String>, message: impl Into<String>) -> Self {
     Self {
       name: name.into(),
@@ -93,7 +80,6 @@ impl SdkError {
     self
   }
 
-  /// The `ErrorObject` view `normalizeProviderError` probes.
   pub(crate) fn to_error_object(&self) -> ErrorObject {
     ErrorObject {
       name: self.name.clone(),
@@ -106,7 +92,6 @@ impl SdkError {
         .map(JsonValue::from),
       response: self.response_headers.as_ref().map(|_| SdkResponse {
         status_code: None,
-        // The raw response body is an already consumed stream.
         body: Some(SdkValue::Stream),
       }),
       ..ErrorObject::default()
@@ -114,12 +99,10 @@ impl SdkError {
   }
 }
 
-/// The plain SDK error for a codec or event failure carrying a name and message.
 fn plain_from_error(error: ErrorObject) -> SdkError {
   SdkError::plain(error.name, error.message)
 }
 
-/// What a Bedrock request or stream failed with (TS `unknown` in `catch`).
 #[derive(Debug, Clone)]
 pub(crate) enum BedrockFailure {
   Sdk(SdkError),
@@ -138,29 +121,23 @@ impl From<SdkError> for BedrockFailure {
   }
 }
 
-/// The node handler's `AbortError` for an aborted request.
 fn request_aborted() -> SdkError {
   SdkError::plain("AbortError", "Request aborted")
 }
 
-/// One unmarshalled `ConverseStreamOutput` item: `{ [member]: value }`.
 #[derive(Debug, Clone)]
 pub(crate) struct StreamItem {
   pub(crate) member: String,
   pub(crate) value: StreamValue,
 }
 
-/// The value of a stream item.
 #[derive(Debug, Clone)]
 pub(crate) enum StreamValue {
-  /// A deserialized event structure.
   Data(JsonValue),
-  /// A modeled exception delivered as an event member.
   Exception(SdkError, JsonObject),
 }
 
 impl StreamItem {
-  /// The item as the SDK yields it (blobs as base64).
   pub(crate) fn to_json(&self) -> JsonValue {
     let value = match &self.value {
       StreamValue::Data(data) => data.clone(),
@@ -183,36 +160,23 @@ impl StreamItem {
   }
 }
 
-/// The request `stream` sends.
 pub(crate) struct SendRequest<'a> {
   pub(crate) model: &'a Model,
-  /// The `modelId` HTTP label (from the possibly replaced payload).
   pub(crate) model_id: String,
   pub(crate) config: &'a BedrockClientConfig,
-  /// The serialized `ConverseStreamRequest` body.
   pub(crate) body: String,
-  /// The caller headers (TS `providerHeadersToRecord(options.headers)`).
   pub(crate) custom_headers: Option<&'a IndexMap<String, String>>,
   pub(crate) on_response: Option<&'a OnResponse<Model>>,
   pub(crate) signal: Option<&'a AbortSignal>,
-  /// Retries after the first attempt (the request's `max_retries`);
-  /// `None`: the SDK's default, [`MAX_ATTEMPTS`] attempts in all.
   pub(crate) max_retries: Option<u32>,
 }
 
-/// TS `isReservedHeader`: `host`, `authorization`, and `x-amz-*` participate
-/// in signing and are never overwritten by caller headers.
 fn is_reserved_header(key: &str) -> bool {
   let lower = key.to_lowercase();
   lower.starts_with("x-amz-") || lower == "authorization" || lower == "host"
 }
 
-/// The `aws.partition` outputs: `(dnsSuffix, dualStackDnsSuffix)` of the
-/// partition a `<partition>-global` pseudo-region names, else of the
-/// partition whose region shape `region` has (the compiled core's
-/// [`aws_text::partition`]), else of `aws`.
 fn partition_dns_suffixes(region: &str) -> (&'static str, &'static str) {
-  /// Per partition of [`aws_text::PARTITIONS`], in its order.
   const SUFFIXES: [(&str, &str); 8] = [
     ("amazonaws.com", "api.aws"),
     ("amazonaws.com.cn", "api.amazonwebservices.com.cn"),
@@ -230,7 +194,6 @@ fn partition_dns_suffixes(region: &str) -> (&'static str, &'static str) {
   SUFFIXES[global.or(partition).unwrap_or_default()]
 }
 
-/// The SDK's boolean env config (`booleanSelector`).
 fn boolean_env(name: &str) -> Result<bool, SdkError> {
   let value = get_provider_env_value(name, None);
   if value.as_deref() == Some("true") {
@@ -245,7 +208,6 @@ fn boolean_env(name: &str) -> Result<bool, SdkError> {
   Ok(false)
 }
 
-/// The endpoint ruleset of `bedrock-runtime`.
 fn resolve_endpoint(config: &BedrockClientConfig, region: &str) -> Result<url::Url, SdkError> {
   let use_fips = boolean_env("AWS_USE_FIPS_ENDPOINT")?;
   let use_dual_stack = boolean_env("AWS_USE_DUALSTACK_ENDPOINT")?;
@@ -281,15 +243,11 @@ fn resolve_endpoint(config: &BedrockClientConfig, region: &str) -> Result<url::U
     .map_err(|_| SdkError::plain("TypeError", format!("Invalid URL: {endpoint}")))
 }
 
-/// `findHeader(/^x-[\w-]+-request-?id$/, headers)` of the deserializer
-/// middleware: the value of the first request-id header (the compiled
-/// core's [`aws_text::request_id_header`]).
 fn find_request_id_header(headers: &[(String, String)]) -> Option<String> {
   let names: Vec<&str> = headers.iter().map(|(name, _)| name.as_str()).collect();
   aws_text::request_id_header(&names).map(|index| headers[index].1.clone())
 }
 
-/// `deserializeMetadata().requestId`.
 fn metadata_request_id(headers: &[(String, String)]) -> Option<String> {
   ["x-amzn-requestid", "x-amzn-request-id", "x-amz-request-id"]
     .iter()
@@ -301,8 +259,6 @@ fn metadata_request_id(headers: &[(String, String)]) -> Option<String> {
     })
 }
 
-/// The response headers in arrival order, lowercased, duplicates joined
-/// with `, ` (node's `IncomingMessage.headers`).
 fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
   let mut headers: Vec<(String, String)> = Vec::new();
   for (name, value) in response.headers() {
@@ -317,7 +273,6 @@ fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
   headers
 }
 
-/// RFC 7231 IMF-fixdate (`Tue, 06 Oct 2026 20:25:28 GMT`) in epoch ms.
 fn parse_http_date(value: &str) -> Option<i64> {
   HttpDate::gmt(value)?.prefix_millis()
 }
@@ -330,14 +285,12 @@ fn now_ms() -> i64 {
     })
 }
 
-/// The per-client mutable state the SDK keeps (`systemClockOffset`).
 #[derive(Default)]
 struct ClockSkew {
   offset_ms: i128,
 }
 
 impl ClockSkew {
-  /// `getUpdatedSystemClockOffset`; `true` when the offset changed.
   fn update(&mut self, headers: &[(String, String)]) -> bool {
     let Some(server_ms) = headers
       .iter()
@@ -365,7 +318,6 @@ impl ClockSkew {
 fn retry_for(error: &SdkError) -> Option<Retry> {
   let metadata = error.metadata.as_ref();
   let status = metadata.and_then(|m| m.http_status_code);
-  // Runtime abort suppresses transient failures, but throttling takes priority.
   if error.name == "AbortError" {
     return (status == Some(429)).then_some(Retry::THROTTLING);
   }
@@ -380,7 +332,6 @@ fn retry_for(error: &SdkError) -> Option<Retry> {
   })
 }
 
-/// `parseRetryAfterHeader` of the error's raw response, in ms from now.
 // Millisecond differences are far below 2^53.
 #[allow(clippy::cast_precision_loss)]
 fn retry_after_hint_ms(error: &SdkError) -> Option<f64> {
@@ -402,7 +353,6 @@ fn retry_after_hint_ms(error: &SdkError) -> Option<f64> {
   None
 }
 
-/// `StandardRetryStrategy.refreshRetryTokenForRetry`'s delay.
 // The delay is a non-negative millisecond count far below 2^53.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn retry_delay_ms(error: &SdkError, retry: Retry, retry_count: u32) -> u64 {
@@ -411,7 +361,6 @@ fn retry_delay_ms(error: &SdkError, retry: Retry, retry_count: u32) -> u64 {
   delay.clamp(0.0, MAXIMUM_RETRY_DELAY_MS) as u64
 }
 
-/// The user agent the SDK sends (`os/<platform>#<release>`).
 fn user_agent(bearer: bool) -> String {
   let platform = match std::env::consts::OS {
     "macos" => "darwin",
@@ -427,7 +376,6 @@ fn user_agent(bearer: bool) -> String {
     )
 }
 
-/// The HTTP client of one request handler.
 fn http_client(handler: &BedrockRequestHandler) -> Result<reqwest::Client, SdkError> {
   let builder = reqwest::Client::builder().http1_only();
   let builder = match handler {
@@ -442,7 +390,6 @@ fn http_client(handler: &BedrockRequestHandler) -> Result<reqwest::Client, SdkEr
     .map_err(|error| SdkError::plain("Error", error.to_string()))
 }
 
-/// Node's error for a failed request (before any response).
 fn connection_error(error: &reqwest::Error, url: &url::Url) -> SdkError {
   let host = url.host_str().unwrap_or_default().to_owned();
   let port = url.port_or_known_default().unwrap_or(443);
@@ -471,13 +418,10 @@ fn connection_error(error: &reqwest::Error, url: &url::Url) -> SdkError {
   SdkError::plain("Error", error.to_string())
 }
 
-/// Node's error for a response body that failed mid-read.
 fn body_aborted() -> SdkError {
   SdkError::plain("Error", "aborted").with_code("ECONNRESET")
 }
 
-/// Races `future` against an abort: `None` the moment the signal aborts,
-/// the future's own outcome otherwise.
 async fn race_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSignal>) -> Option<T> {
   let Some(signal) = signal else {
     return Some(future.await);
@@ -488,7 +432,6 @@ async fn race_abort<T>(future: impl Future<Output = T>, signal: Option<&AbortSig
   }
 }
 
-/// A response body reader that fails like node when the signal aborts.
 struct BodyReader {
   response: reqwest::Response,
   signal: Option<AbortSignal>,
@@ -514,12 +457,9 @@ impl BodyReader {
   }
 }
 
-/// `send` reads the first item under the retry policy. Only the tail is
-/// read by the consumer, and only after handling the current item.
 pub(super) struct ConverseStream {
   pub(super) first: Option<StreamItem>,
   pub(super) tail: StreamReader,
-  /// `response.$metadata.requestId`.
   pub(super) request_id: Option<String>,
 }
 
@@ -528,7 +468,6 @@ pub(super) struct StreamReader {
   chunker: MessageChunker,
 }
 
-/// A header value that must be present (`message.headers[name].value`).
 fn required_header(message: &EventMessage<'_>, name: &str) -> Result<String, SdkError> {
   message
     .headers
@@ -542,8 +481,6 @@ fn required_header(message: &EventMessage<'_>, name: &str) -> Result<String, Sdk
     })
 }
 
-/// Both frame kinds carry the same modeled members. Unknown members must
-/// be identified before parsing: an exception can have a non-JSON body.
 fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, SdkError> {
   let Some(Shape::Struct(shape)) = STREAM_OUTPUT.member(name) else {
     return Ok(None);
@@ -562,7 +499,6 @@ fn read_event_member(name: &str, body: &[u8]) -> Result<Option<StreamValue>, Sdk
   }))
 }
 
-/// A thrown structure has no fields when its payload is not an object.
 fn exception_data(value: JsonValue) -> JsonObject {
   if let JsonValue::Object(data) = value {
     data
@@ -571,7 +507,6 @@ fn exception_data(value: JsonValue) -> JsonObject {
   }
 }
 
-/// `JSON.parse` of a response body (`{}` for an empty body).
 fn parse_body(body: &[u8]) -> Result<JsonValue, SdkError> {
   if body.is_empty() {
     return Ok(JsonValue::Object(JsonObject::new()));
@@ -580,7 +515,6 @@ fn parse_body(body: &[u8]) -> Result<JsonValue, SdkError> {
     .map_err(|error| SdkError::plain("SyntaxError", error.message))
 }
 
-/// An event-stream message's `:message-type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum MessageType {
@@ -589,8 +523,6 @@ enum MessageType {
   Event,
 }
 
-/// `getMessageUnmarshaller` + `deserializeEventStream` for one message:
-/// `Ok(None)` for an unknown event (skipped).
 fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, BedrockFailure> {
   let Some(message_type) = message.headers.get(":message-type") else {
     return Err(BedrockFailure::Sdk(SdkError::plain(
@@ -618,7 +550,6 @@ fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, B
       let code = required_header(message, ":exception-type")?;
       Err(match read_event_member(&code, message.body)? {
         Some(StreamValue::Exception(error, _)) => BedrockFailure::Sdk(error),
-        // A non-error member thrown as a bare object.
         Some(StreamValue::Data(value)) => {
           BedrockFailure::Thrown(ThrownValue(JsonValue::Object(exception_data(value))).thrown())
         }
@@ -645,8 +576,6 @@ fn unmarshal_message(message: &EventMessage<'_>) -> Result<Option<StreamItem>, B
   }
 }
 
-/// Whether a stream member structure is a modeled event-stream exception
-/// (it carries a `$fault`).
 fn is_exception_shape(shape_name: &str) -> bool {
   matches!(
     shape_name,
@@ -658,8 +587,6 @@ fn is_exception_shape(shape_name: &str) -> bool {
   )
 }
 
-/// `readEventMember` for an error structure: the modeled exception, whose
-/// message is `message ?? Message ?? "Unknown"`.
 fn stream_exception(name: &str, data: &JsonObject) -> SdkError {
   let message = data
     .get("message")
@@ -678,7 +605,6 @@ fn stream_exception(name: &str, data: &JsonObject) -> SdkError {
 }
 
 impl StreamReader {
-  /// Drain buffered frames before polling the transport, even on abort.
   pub(super) async fn read_item(&mut self) -> Result<Option<StreamItem>, BedrockFailure> {
     loop {
       while let Some(message) = self.chunker.next_message().map_err(plain_from_error)? {
@@ -695,15 +621,11 @@ impl StreamReader {
   }
 }
 
-/// How a request authenticates. The client config builder fixes it once: the
-/// bearer token when the API key resolves, else `SigV4` with the configured
-/// or default-chain credentials.
 enum Auth<'a> {
   SigV4(AwsCredentials),
   Bearer(&'a str),
 }
 
-/// TS `client.send(command, { abortSignal })`.
 // Mirrors the SDK middleware stack in order; splitting it would hide that.
 #[allow(clippy::too_many_lines)]
 pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, BedrockFailure> {
@@ -754,7 +676,6 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
     ),
     ("host".to_owned(), host),
   ];
-  // TS `addCustomHeadersMiddleware` (build step, before signing).
   for (key, value) in request
     .custom_headers
     .into_iter()
@@ -782,7 +703,6 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
       format!("attempt={}; max={max_attempts}", attempts + 1),
     );
     let outcome = attempt(&request, &client, &url, &region, &auth, headers, &mut clock).await;
-    // Callbacks and bare thrown objects bypass SDK retries.
     let Err(BedrockFailure::Sdk(error)) = outcome else {
       return outcome;
     };
@@ -795,8 +715,6 @@ pub(super) async fn send(request: SendRequest<'_>) -> Result<ConverseStream, Bed
   }
 }
 
-/// One attempt: sign, send, `onResponse`, deserialize the error or the
-/// first event.
 async fn attempt(
   request: &SendRequest<'_>,
   client: &reqwest::Client,
@@ -839,7 +757,6 @@ async fn attempt(
 
   let status = response.status().as_u16();
   let headers = response_headers(&response);
-  // TS `addResponseHeadersMiddleware`: the raw response, before the body.
   if let Some(on_response) = request.on_response {
     on_response(
       ProviderResponse {
@@ -873,7 +790,6 @@ async fn attempt(
     body,
     chunker: MessageChunker::default(),
   };
-  // Only the eager read gets deserialization metadata and can trigger a retry.
   match tail.read_item().await {
     Ok(first) => Ok(ConverseStream {
       first,
@@ -887,10 +803,6 @@ async fn attempt(
   }
 }
 
-/// The deserializer middleware's decoration of a failed read: its hint,
-/// `$metadata` (status, request id), and the raw `$response` headers. An
-/// error that already carries `$metadata` (a modeled event-stream
-/// exception) only gains the raw response.
 fn with_deserialization_context(
   mut error: SdkError,
   status: u16,
@@ -908,8 +820,6 @@ fn with_deserialization_context(
   error
 }
 
-/// `AwsRestJsonProtocol.handleError` (behind the deserializer middleware)
-/// for a non-2xx response.
 async fn deserialize_http_error(
   status: u16,
   headers: &[(String, String)],
@@ -978,7 +888,6 @@ async fn deserialize_http_error(
   }
 }
 
-/// The UTC calendar date of `ms` (for tests of the date parser).
 #[cfg(test)]
 fn civil(ms: i64) -> (i64, u32, u32, u32, u32, u32) {
   super::sigv4::civil_from_unix(u64::try_from(ms / 1000).unwrap_or(0))

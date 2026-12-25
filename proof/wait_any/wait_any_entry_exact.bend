@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW wait_any_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_wait_any.bend answers Got{x,
-# rest} only for an input that is the grammar's spelling of x before
-# rest, with every Nat of x within the wire (wx.*: a predicate per decoder
-# answer, carried stage by stage with wire_nat_exact, wire_bool_exact,
-# wire_list_exact and wire_nat_decoded_fits; a target, phase or event
-# read is the code SpW spells for it: wx.tg, wx.ph, wx.ev). The entry
-# answers a value only for a request read whole with nothing left: that
-# input is the spelled request (wx.top).
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../bend/ffi_wait_any.bend as FWa
@@ -25,7 +14,6 @@ import ../wire_ffi/base.bend as LWF
 import ../base/staging.bend as LStg
 import ./base.bend as LW
 
-# what a decoder answer says about the input s
 def wx.RP(s: String, d: Wr.Dec<FWa.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -33,15 +21,12 @@ def wx.RP(s: String, d: Wr.Dec<FWa.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# s is f(a) and a is b: s is f(b)
 def wx.then(-s: String, -f: String -> String, -a: String, -b: String, pre: {s == f(a) : String}, e: {a == b : String}) -> {s == f(b) : String}:
   Equal.trans(String, s, f(a), f(b), pre, Equal.cong(String, String, f, a, b, e))
 
-# s is f(a) and the codes a are b: s is f(b)
 def wx.then_ns(-s: String, -f: List<&2, Nat> -> String, -a: List<&2, Nat>, -b: List<&2, Nat>, pre: {s == f(a) : String}, e: {a == b : List<&2, Nat>}) -> {s == f(b) : String}:
   Equal.trans(String, s, f(a), f(b), pre, Equal.cong(List<&2, Nat>, String, f, a, b, e))
 
-# s is f(a) and the code a is b: s is f(b)
 def wx.then_n(-s: String, -f: Nat -> String, -a: Nat, -b: Nat, pre: {s == f(a) : String}, e: {a == b : Nat}) -> {s == f(b) : String}:
   Equal.trans(String, s, f(a), f(b), pre, Equal.cong(Nat, String, f, a, b, e))
 
@@ -51,9 +36,6 @@ def wx.and_l(a: Bool, b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == Tr
       {==}
     case False{}:
       h
-
-# Codes read
-# ----------
 
 def wx.TG(n: Nat, m: Maybe<&2, Wa.Tgt>) -> Type:
   match m:
@@ -93,7 +75,6 @@ def wx.tc_cons(+n: Nat, +rest: List<&2, Nat>, a: Maybe<&2, Wa.Tgt>, ta: wx.TG(n,
     case None{}:
       Unit{}
 
-# targets read are the targets whose codes ns are
 def wx.tc(ns: List<&2, Nat>) -> wx.TC(ns, FWa.tgts(ns)):
   match ns:
     case Nil{}:
@@ -139,13 +120,9 @@ def wx.ev(n: Nat) -> wx.EV(n, FWa.ev_of(n)):
     case 4n+k:
       Unit{}
 
-# the codes ns of targets xs: as many targets as codes, so the count fits
 def wx.len_fits(+ns: List<&2, Nat>, +xs: List<&2, Wa.Tgt>, e: {ns == SpW.c_tgts(xs) : List<&2, Nat>}, f: {LawsBase.wire_fits(List.length(&2, Nat, ns)) == True{} : Bool}) -> {LawsBase.wire_fits(List.length(&2, Wa.Tgt, xs)) == True{} : Bool}:
   +len = Equal.trans(Nat, List.length(&2, Wa.Tgt, xs), List.length(&2, Nat, SpW.c_tgts(xs)), List.length(&2, Nat, ns), Equal.sym(Nat, List.length(&2, Nat, SpW.c_tgts(xs)), List.length(&2, Wa.Tgt, xs), LW.wa.tgts_len(xs)), Equal.cong(List<&2, Nat>, Nat, z => List.length(&2, Nat, z), SpW.c_tgts(xs), ns, Equal.sym(List<&2, Nat>, ns, SpW.c_tgts(xs), e)))
   Equal.trans(Bool, LawsBase.wire_fits(List.length(&2, Wa.Tgt, xs)), LawsBase.wire_fits(List.length(&2, Nat, ns)), True{}, Equal.cong(Nat, Bool, z => LawsBase.wire_fits(z), List.length(&2, Wa.Tgt, xs), List.length(&2, Nat, ns), len), f)
-
-# A poll
-# ------
 
 def wx.P1(n: Bool, s: String) -> String:
   Wr.put_nat(0n, Wr.put_bool(n, s))
@@ -192,9 +169,6 @@ def wx.poll(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d:
       wx.poll.cancel(s, n, s2, wx.then(s, z => Wr.put_nat(0n, z), s1, Wr.put_bool(n, s2), pre, Wire.wire_bool_exact(s1, n, s2, ed)), Wr.get_bool(s2), {==})
     case Wr.Bad{}:
       Unit{}
-
-# A step
-# ------
 
 def wx.S1(k: Bool, s: String) -> String:
   Wr.put_nat(1n, Wr.put_bool(k, s))
@@ -249,9 +223,6 @@ def wx.step(-s: String, +s1: String, pre: {s == Wr.put_nat(1n, s1) : String}, d:
     case Wr.Bad{}:
       Unit{}
 
-# A timeout
-# ---------
-
 def wx.secs(-s: String, +s2: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(1n, s2)) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> wx.RP(s, FWa.get_timeout.ms(d)):
   match d:
     case Wr.Got{+t, +s3}:
@@ -273,9 +244,6 @@ def wx.timeout(-s: String, +s1: String, pre: {s == Wr.put_nat(2n, s1) : String},
     case Wr.Bad{}:
       Unit{}
 
-# The request
-# -----------
-
 def wx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> wx.RP(s, FWa.get_req.start(d)):
   match d:
     case Wr.Got{+t, +s1}:
@@ -291,7 +259,6 @@ def wx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def wx.top(-s: String, d: Wr.Dec<FWa.Req>, rp: wx.RP(s, d), ok: {LawsBase.wire_opens_err(FWa.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FWa.Req, q => {s == SpW.w_req(q, "") : String} & {SpW.fit(q) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

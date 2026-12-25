@@ -21,56 +21,24 @@ pub use eukhe_types::slash_commands::{
 pub const COMPACTION_OUTCOME_CUSTOM_TYPE: &str = "compaction_outcome";
 pub const REFINEMENT_OUTCOME_CUSTOM_TYPE: &str = "refinement_outcome";
 pub const REFINEMENT_NOTICE_CUSTOM_TYPE: &str = "refinement_notice";
-/// Audit entry type recording each applied refinement.
 pub const REFINEMENT_AUDIT_CUSTOM_TYPE: &str = "eukhe.refinement";
-/// The custom type of the harness-digest rows older sessions carry; they
-/// never reach the model.
 pub const HARNESS_DIGEST_CUSTOM_TYPE: &str = "harness_digest";
-/// The durable single-row disclosure of one provider-retry episode
-/// (SANCTIONED DIVERGENCE from TS, operator ruling 2026-09-23: the TS chat
-/// leaves one error row per failed attempt, which a 429-storm turned into
-/// chat spam): a `provider_retry_outcome` custom message carrying the one
-/// resolved/terminal row of the whole episode, with
-/// `{success, attempts, finalError}` details. Like the compaction outcome
-/// it is a user-facing disclosure, never model context — `convert_to_llm`
-/// drops it.
 pub const PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE: &str = "provider_retry_outcome";
 pub const HEARTBEAT_PROMPT_CUSTOM_TYPE: &str = "heartbeat_prompt";
-/// TS `ASYNC_BASH_COMPLETION_CUSTOM_TYPE`: the durable row a detached
-/// kernel bash completion admits as the woken turn's injected prompt.
 pub const ASYNC_BASH_COMPLETION_CUSTOM_TYPE: &str = "async_bash_completion";
-/// The durable row a settled detached `python` cell admits as the woken
-/// turn's injected prompt.
 pub const JOB_SETTLED_CUSTOM_TYPE: &str = "job_settled";
-/// TS `SESSION_RENAMED_CUSTOM_TYPE` (#2529): the displayed notice a
-/// rename that changed an existing name leaves in the renamed session's
-/// transcript.
 pub const SESSION_RENAMED_CUSTOM_TYPE: &str = "session_renamed";
-/// TS `ASYNC_BASH_COMPLETION_PREVIEW_LABEL`: the queue-strip label the
-/// notice's queued row carries (the TUI renders it with its own label,
-/// no lane prefix).
 pub const ASYNC_BASH_COMPLETION_PREVIEW_LABEL: &str = "Background command finished";
-/// The queue-strip preview label for a parked heartbeat fire (TS
-/// `HEARTBEAT_PROMPT_PREVIEW_LABEL`): the queued row reads
-/// `Heartbeat prompt: <content>` instead of the lane-labeled preview.
 pub const HEARTBEAT_PROMPT_PREVIEW_LABEL: &str = "Heartbeat prompt";
 
-/// Why an unsuccessful compaction ran (TS `CompactionOutcomeReason`): the
-/// automatic threshold trigger, the overflow recovery, or the model's
-/// `compact.run` request consumed at a turn boundary.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionOutcomeReason {
-  /// The context crossed the auto-compaction threshold.
   Threshold,
-  /// A context-overflow recovery attempt.
   Overflow,
-  /// The model requested the compaction (`compact.run`).
   Requested,
 }
 
 impl CompactionOutcomeReason {
-  /// The wire `reason` string: the outcome row's `details.reason` and the
-  /// `compaction_end` event's `reason`.
   #[must_use]
   pub fn wire(self) -> &'static str {
     match self {
@@ -81,19 +49,14 @@ impl CompactionOutcomeReason {
   }
 }
 
-/// How an unsuccessful compaction ended (TS `CompactionOutcome`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CompactionOutcomeKind {
-  /// Nothing to summarize (TS `CompactionSkippedError`).
   Skipped,
-  /// Aborted mid-run.
   Cancelled,
-  /// The summarization failed.
   Failed,
 }
 
 impl CompactionOutcomeKind {
-  /// The wire `outcome` string: the outcome row's `details.outcome`.
   #[must_use]
   pub fn wire(self) -> &'static str {
     match self {
@@ -110,22 +73,11 @@ fn now_millis() -> u64 {
     .map_or(0, |duration| duration.as_millis() as u64)
 }
 
-/// The resolved-line text of a retry episode that recovered: the last
-/// error plus how many retries it took. This is the ONE line the episode
-/// leaves in the chat (live and rebuilt), replacing the per-attempt error
-/// rows TS keeps.
 #[must_use]
 pub fn provider_retry_recovered_text(attempts: u32, last_error: &str) -> String {
   format!("Recovered after {attempts} retries: {last_error}")
 }
 
-/// The terminal-line text of a retry episode that gave up: the same text
-/// the TS `auto_retry_end` live row carries, so the durable row and the
-/// live one read identically. A zero-attempt failure (the
-/// failure-scoped disclosure of a permanent classification on the first
-/// attempt) never retried, so it reads as the plain provider failure it
-/// is -- TS never emits this shape (that omission is the silent empty
-/// message the disclosure now covers).
 #[must_use]
 pub fn provider_retry_exhausted_text(attempts: u32, final_error: &str) -> String {
   if attempts == 0 {
@@ -135,8 +87,6 @@ pub fn provider_retry_exhausted_text(attempts: u32, final_error: &str) -> String
   }
 }
 
-/// The retry episode row text: recovered line on success, exhausted line
-/// otherwise.
 #[must_use]
 pub fn provider_retry_outcome_text(success: bool, attempts: u32, error: &str) -> String {
   if success {
@@ -146,9 +96,6 @@ pub fn provider_retry_outcome_text(success: bool, attempts: u32, error: &str) ->
   }
 }
 
-/// The durable disclosure row of one provider-retry episode (see
-/// [`PROVIDER_RETRY_OUTCOME_CUSTOM_TYPE`]): `content` carries the row text
-/// the chat renders, `details` the structured verdict.
 #[must_use]
 pub fn create_provider_retry_outcome_message(
   success: bool,
@@ -170,11 +117,6 @@ pub fn create_provider_retry_outcome_message(
   }
 }
 
-/// The durable disclosure row for an unsuccessful compaction (TS
-/// `createCompactionOutcomeMessage`): a `compaction_outcome` custom message
-/// carrying the outcome message and `{reason, outcome}` details. It is a
-/// user-facing disclosure, never model context — `convert_to_llm` drops it,
-/// so the KV-cacheable prefix is unaffected.
 #[must_use]
 pub fn create_compaction_outcome_message(
   content: &str,
@@ -194,7 +136,6 @@ pub fn create_compaction_outcome_message(
   }
 }
 
-/// The report of one heartbeat fire: the sanitized schedule and the run.
 #[must_use]
 pub fn heartbeat_report(job: &AgentCronJob) -> Report {
   Report::Heartbeat {
@@ -203,13 +144,6 @@ pub fn heartbeat_report(job: &AgentCronJob) -> Report {
   }
 }
 
-/// The durable heartbeat delivery row (TS `createHeartbeatPromptMessage`):
-/// a `heartbeat_prompt` custom message carrying the job's prompt under the
-/// `[heartbeat: <schedule> run#<n>]` header, with the job's run bookkeeping
-/// in details. The header value is sanitized like every other
-/// `[<kind> ...]` header (TS `sanitizeMessageHeaderValue`); the daemon's
-/// fire delivers the row as the turn's injected prompt, so the transcript
-/// renders the heartbeat component instead of a plain user message.
 #[must_use]
 pub fn create_heartbeat_prompt_message(
   job: &AgentCronJob,
@@ -243,13 +177,9 @@ pub fn create_heartbeat_prompt_message(
   }
 }
 
-/// The job-settled notice's output preview bounds: a settled job's
-/// transcript renders its first lines (the script's head) and its last
-/// lines (where the outcome lives), never the whole wall.
 const JOB_OUTPUT_PREVIEW_LINES: usize = 12;
 const JOB_OUTPUT_PREVIEW_BYTES: usize = 1200;
 
-/// Cap command echoes as in the effects report; keep outcome lines intact.
 fn preview_line(line: &str) -> Cow<'_, str> {
   if line.starts_with("$ ") {
     command_excerpt(line)
@@ -258,12 +188,9 @@ fn preview_line(line: &str) -> Cow<'_, str> {
   }
 }
 
-/// Called only when the line or byte budget was exceeded.
 #[must_use]
 fn preview_job_output(output: &str, lines: usize) -> String {
   let bytes = output.len();
-  // A lone oversized line has no useful head/tail line boundary. Keep
-  // byte-bounded ends, rounding each cut inward to a UTF-8 boundary.
   if lines == 1 {
     if output.starts_with("$ ") {
       return command_excerpt(output).into_owned();
@@ -293,18 +220,6 @@ fn preview_job_output(output: &str, lines: usize) -> String {
   preview
 }
 
-/// The row a settled job admits as the woken turn's injected prompt (the
-/// daemon's one job-settled wake; ADR 0010):
-/// - a background kernel `bash()` command (TS
-///   `createAsyncBashCompletionMessage`): an `async_bash_completion` row
-///   carrying `[bash-done pid:N exit:M]` (`... stopped-by:S]` when a stop
-///   ended it) plus the JSON-encoded command, with
-///   `{pid, command, exitCode[, stoppedBy]}` in details; a later kernel
-///   read that reaches the model first withdraws it through its details
-///   (`bash.consumed`);
-/// - a detached `python` cell or `bash` tool script: a `job_settled` row
-///   carrying `[job-settled job:ID status:S]` plus its bounded output,
-///   with `{job, status}` in details.
 #[must_use]
 pub fn create_job_settled_message(
   settled: &JobSettled,
@@ -318,7 +233,6 @@ pub fn create_job_settled_message(
       exit_code,
       stopped_by,
     } => {
-      // TS `JSON.stringify(details.command)`: the quoted, escaped command.
       let mut details = serde_json::json!({
           "pid": pid,
           "command": command,
@@ -327,8 +241,6 @@ pub fn create_job_settled_message(
       if let Some(stopper) = stopped_by {
         details["stoppedBy"] = serde_json::Value::from(stopper.label());
       }
-      // The row is one line even for a script: the quoted excerpt.
-      // The ledger (details.command) keeps the whole script.
       let excerpt = serde_json::to_string(&command_excerpt(command)).unwrap_or_default();
       (
         ASYNC_BASH_COMPLETION_CUSTOM_TYPE,
@@ -378,8 +290,6 @@ pub fn create_job_settled_message(
   }
 }
 
-/// Bash output rendered as a fenced block with a fence longer than any
-/// backtick run inside the output.
 fn bash_output_to_text(
   output: &str,
   exit_code: Option<i64>,
@@ -416,7 +326,6 @@ fn bash_output_to_text(
   text
 }
 
-/// Bash execution as user-facing text for LLM context.
 #[must_use]
 pub fn bash_execution_to_text(message: &eukhe_types::session::BashExecutionMessage) -> String {
   format!(
@@ -441,8 +350,6 @@ fn text_block(text: impl Into<Arc<str>>) -> UserContentBlock {
   })
 }
 
-/// The LLM message view of session messages: session-only roles become user
-/// text turns; bookkeeping custom types drop out entirely.
 #[must_use]
 pub fn convert_to_llm(messages: &[AgentMessage]) -> Vec<AgentMessage> {
   let mut out = Vec::new();

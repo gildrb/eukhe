@@ -1,8 +1,3 @@
-# eukhe: lemmas of LAW run_ffi_answers_spelled (also used by
-# run_ffi_left_over_spelled and run_ffi_reads_only_requests): the entry's
-# encoders write the grammar's spelling, field by field and tag by tag,
-# and its answer is the spelled value of the decision
-
 import Base
 import ../../../bend/ffi_run.bend as FRn
 import ../../../bend/run/decision.bend as RnDecision
@@ -10,9 +5,6 @@ import ../../../bend/run/recovery.bend as RnRecovery
 import ../../../bend/run/state.bend as RnState
 import ../../../bend/wire.bend as Wr
 import ../../../laws/run/entry.bend as Run
-
-# Requests
-# --------
 
 def sp.lim(l: RnDecision.Lim, +r: String) -> {FRn.put_lim(l, r) == Run.run_spell_lim(l, r) : String}:
   match l:
@@ -89,7 +81,6 @@ def sp.rk(x: RnRecovery.Rk, +r: String) -> {FRn.put_rk(x, r) == Run.run_spell_rk
     case RnRecovery.Empties{}:
       {==}
 
-# the entry's encoder writes the grammar's spelling of every request
 def sp.ask(a: FRn.Ask, +rest: String) -> {FRn.put_ask(a, rest) == Run.run_spell_ask(a, rest) : String}:
   match a:
     case FRn.AskReply{+l, +t, +reply, +stream}:
@@ -116,9 +107,6 @@ def sp.ask(a: FRn.Ask, +rest: String) -> {FRn.put_ask(a, rest) == Run.run_spell_
       {==}
     case FRn.AskPoll{retryable, failures, retries}:
       {==}
-
-# Answers
-# -------
 
 def sp.then(x: RnDecision.Then, +r: String) -> {FRn.put_then(x, r) == Run.run_spell_then(x, r) : String}:
   match x:
@@ -170,7 +158,6 @@ def sp.help(x: RnDecision.Help, +r: String) -> {FRn.put_help(x, r) == Run.run_sp
     case RnDecision.Lowers{row}:
       {==}
 
-# the entry's answer to a request is the spelled value of its decision
 def sp.answer(a: FRn.Ask) -> {FRn.answer(a) == Run.run_spell_answer(a) : String}:
   match a:
     case FRn.AskReply{l, t, reply, stream}:

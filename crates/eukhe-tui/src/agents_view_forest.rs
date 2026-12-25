@@ -15,9 +15,6 @@ pub use selection::{ancestor_session_ids, resolve_selection};
 pub use summary::{selection_key, session_title, summary_identity};
 pub(crate) use summary::{session_model, NO_MESSAGES_PLACEHOLDER};
 
-/// The session available to open, rename or reply to. An empty field
-/// never shadows a usable file. Presence-only checks (delete, fallback
-/// to a child's parent) deliberately have different wire semantics.
 pub(crate) enum SessionTarget<'a> {
   Live(&'a str),
   Saved(&'a str),
@@ -31,8 +28,6 @@ impl<'a> SessionTarget<'a> {
   }
 }
 
-/// The scope of a scoped agents view (TS `AgentsViewScopeKey` plus the
-/// display name): the subtree root the view lists descendants of.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentsViewScope {
   pub session_id: Option<String>,
@@ -40,77 +35,44 @@ pub struct AgentsViewScope {
   pub session_name: Option<String>,
 }
 
-/// One rendered list row (TS `AgentsViewRow`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentsViewRow {
-  /// Which of the three row shapes this row renders as.
   pub kind: RowKind,
   pub section: Section,
   pub identity: String,
-  /// The agent row this row is nested under (summary rows and nested
-  /// children carry their parent's identity).
   pub parent_identity: Option<String>,
-  /// The merged summary the open action acts on (summary rows reuse
-  /// their parent's).
   pub summary: Value,
   pub title: String,
   pub model: String,
-  /// Own usage cost plus every descendant's (TS `recursiveCost`).
   pub cost: f64,
   pub age: String,
-  /// Nesting depth: 0 for top-level agent rows.
   pub depth: usize,
-  /// The tree guide drawn before a row inside a live tree (a tree with
-  /// a running node renders whole): the ancestors' `|  ` or blank
-  /// cells, then the row's own `|- ` or `` `- ``. `None` outside live
-  /// trees, where `depth` indents the row.
   pub guide: Option<String>,
-  /// Every descendant session under this row (TS `descendantCount`).
   pub descendant_count: usize,
-  /// Live running descendants (TS `runningSubagentCount`).
   pub running_subagent_count: usize,
-  /// The summary row's list is expanded (TS `expanded`).
   pub expanded: bool,
-  /// The row's children carry a spawn program (TS `hasSpawnCode`):
-  /// true on the summary row (or, in a live tree, the parent row)
-  /// whose children carry code, computed where the children are known.
   pub has_spawn_code: bool,
 }
 
-/// The four list row shapes (TS `AgentsViewRowKind`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RowKind {
-  /// A top-level agent row.
   Agent,
-  /// The subagents summary line under an agent (TS
-  /// `subagent-summary`; the operator's 2026-09-28 one-line merge).
   SubagentSummary,
-  /// A nested child row inside an expanded list (TS `subagent`).
   Subagent,
-  /// A read-only spawn-program line (TS `subagent-code`).
   Code,
 }
 
-/// The summary line's identity prefix (TS `subagent-summary` keeps the
-/// `subagents:` prefix, so a carried selection restores onto it).
 pub(crate) const SUMMARY_ROW_PREFIX: &str = "subagents:";
 
-/// Whether a row identity is one of a parent's summary lines: such
-/// identities pin selection fallbacks to summary rows, which reuse
-/// their parent's session key.
 pub(crate) fn is_summary_row_identity(identity: &str) -> bool {
   identity.starts_with(SUMMARY_ROW_PREFIX)
 }
 
 impl AgentsViewRow {
-  /// Child fallback and delete arming use field presence, even for
-  /// malformed values. Opening the target still requires a usable string.
   pub(crate) fn has_session_field(&self) -> bool {
     self.summary.get("activeSessionId").is_some() || self.summary.get("sessionFile").is_some()
   }
 
-  /// Rows the selection may land on (TS `selectable`): the program's
-  /// code rows are read-only context, every session row selects.
   #[must_use]
   pub fn selectable(&self) -> bool {
     match self.kind {
@@ -119,9 +81,6 @@ impl AgentsViewRow {
     }
   }
 
-  /// The parent whose children's spawn program this row shows or hides:
-  /// a summary line speaks for its parent, a live tree's parent row for
-  /// itself.
   #[must_use]
   pub(crate) fn program_owner(&self) -> Option<&str> {
     match self.kind {
@@ -132,24 +91,15 @@ impl AgentsViewRow {
   }
 }
 
-/// One session's stable selection key (TS `AgentsViewSelectionKey`): a
-/// row's identity flips when its session persists or re-attaches, so the
-/// session ids re-find it across those transitions.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SelectionKey {
   pub session_id: Option<String>,
   pub active_session_id: Option<String>,
 }
 
-/// One recursive rollup over the record hierarchy (TS
-/// `AgentsViewRecursiveRollup`).
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct Rollup {
   pub cost: f64,
-  /// Every descendant subagent's spend (the running line's aggregate
-  /// cost cell): each child's recursive rollup plus this record's
-  /// deleted-descendant bucket. Status-independent -- running, idle,
-  /// and inactive descendants all bill.
   pub descendants: f64,
   pub descendant_count: usize,
 }

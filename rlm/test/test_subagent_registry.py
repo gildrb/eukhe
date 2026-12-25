@@ -61,8 +61,6 @@ class RlmSubagentRegistryTest(unittest.TestCase):
     self.assertEqual(subagents[0].status, "error")
 
   def test_lists_cancelled_subagents_from_host(self) -> None:
-    # The row of a child whose run was cancelled (Esc on the cell that
-    # waited on it) stays in the roster until the child is deleted.
     host_request = AsyncMock(
       return_value={
         "subagents": [
@@ -375,8 +373,6 @@ class RlmSubagentRegistryTest(unittest.TestCase):
     )
 
   def test_deletes_a_running_subagent_whose_row_reads_cancelled(self) -> None:
-    # The delete aborts a running child's run: the deleted row the host
-    # answers with reads `cancelled`.
     deleted_payload = {
       "rlm_child_id": "sub-a1b2c3d4",
       "active_session_id": "active-child",
@@ -560,22 +556,17 @@ class RlmProgressNoteTest(unittest.TestCase):
       asyncio.run(rlm_module.rlm.progress_note("   "))
     with self.assertRaisesRegex(ValueError, "at most 512"):
       asyncio.run(rlm_module.rlm.progress_note("x" * 513))
-    # At the bound the message is accepted.
     host_request = AsyncMock(return_value={"accepted": True})
     with patch.object(rlm_module, "host_request", host_request):
       result = asyncio.run(rlm_module.rlm.progress_note("x" * 512))
     self.assertTrue(result.accepted)
 
   def test_progress_note_measures_utf16_length_at_the_boundary(self) -> None:
-    # 512 astral characters are 1024 UTF-16 code units under the host's
-    # message.length measure, so they must fail validation before the call.
     with self.assertRaisesRegex(ValueError, "at most 512"):
       asyncio.run(rlm_module.rlm.progress_note("🎉" * 512))
-    # A BMP character plus one astral character crosses the same bound.
     with self.assertRaisesRegex(ValueError, "at most 512"):
       asyncio.run(rlm_module.rlm.progress_note("a" * 511 + "🎉"))
 
-    # 256 astral characters are exactly 512 UTF-16 code units: accepted.
     host_request = AsyncMock(return_value={"accepted": True})
     with patch.object(rlm_module, "host_request", host_request):
       result = asyncio.run(rlm_module.rlm.progress_note("🎉" * 256))
@@ -583,8 +574,6 @@ class RlmProgressNoteTest(unittest.TestCase):
     self.assertTrue(result.accepted)
     host_request.assert_awaited_once_with("rlm.progress.note", {"message": "🎉" * 256})
 
-    # Lone surrogates are valid Python strings that json.dumps escapes and
-    # the host accepts, so each must count as one UTF-16 code unit, not raise.
     host_request = AsyncMock(return_value={"accepted": True})
     with patch.object(rlm_module, "host_request", host_request):
       result = asyncio.run(rlm_module.rlm.progress_note("\ud800"))

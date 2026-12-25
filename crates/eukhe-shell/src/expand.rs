@@ -4,17 +4,12 @@ use std::path::Path;
 
 use crate::parse::{is_glob_meta, Part, Quoting, Word};
 
-/// What expansion reads: the shell's variables, the last status, the
-/// directory patterns are relative to.
 pub(crate) struct Scope<'a> {
   pub vars: &'a BTreeMap<String, String>,
   pub status: i32,
   pub cwd: &'a Path,
 }
 
-/// One field being built: its text, the same text as a glob pattern
-/// (quoted characters escaped), and whether an unquoted pattern character
-/// is in it.
 #[derive(Default)]
 struct Field {
   text: String,
@@ -37,8 +32,6 @@ impl Field {
 }
 
 impl Scope<'_> {
-  /// Only a bare variable can supply field separators or disappear when empty.
-  /// Every other part contributes one fragment with the returned quoting.
   fn resolve<'a>(&'a self, part: &'a Part) -> (Cow<'a, str>, Option<Quoting>) {
     match part {
       Part::Lit { text, quoting } => (Cow::Borrowed(text), Some(*quoting)),
@@ -54,13 +47,10 @@ impl Scope<'_> {
     }
   }
 
-  /// The word as one string: no splitting, no pathname expansion
-  /// (assignment values, redirection targets).
   pub(crate) fn text(&self, word: &Word) -> String {
     word.parts.iter().map(|part| self.resolve(part).0).collect()
   }
 
-  /// The word's fields after splitting and pathname expansion.
   pub(crate) fn fields(&self, word: &Word) -> Vec<String> {
     let mut done = Vec::new();
     let mut field: Option<Field> = None;
@@ -102,7 +92,6 @@ impl Scope<'_> {
   }
 }
 
-/// The segment holds an unescaped pattern character.
 fn has_meta(pattern: &str) -> bool {
   let mut chars = pattern.chars();
   while let Some(c) = chars.next() {
@@ -115,7 +104,6 @@ fn has_meta(pattern: &str) -> bool {
   false
 }
 
-/// Join a path prefix and a name.
 fn join(base: &str, name: &str) -> String {
   if base.is_empty() || base.ends_with('/') {
     format!("{base}{name}")
@@ -124,8 +112,6 @@ fn join(base: &str, name: &str) -> String {
   }
 }
 
-/// The paths under `cwd` the pattern matches, sorted; one segment at a
-/// time, hidden names only for a segment that starts with `.`.
 fn glob(cwd: &Path, text: &str, pattern: &str) -> Vec<String> {
   let mut bases = vec![String::new()];
   for (at, (literal, segment)) in text.split('/').zip(pattern.split('/')).enumerate() {

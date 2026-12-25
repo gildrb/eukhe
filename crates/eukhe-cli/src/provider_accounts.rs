@@ -5,11 +5,8 @@ use eukhe_daemon::limits_text::LocalClock;
 use eukhe_tui::provider_auth::{AccountRow, ProviderAccounts, ProviderAuthOutcome};
 use serde_json::{json, Value};
 
-/// The prefix of an MCP server's entry: one credential, never accounts.
 const MCP_PREFIX: &str = "mcp:";
 
-/// Each provider's stored accounts, sorted by provider id; MCP servers
-/// and providers without an account are left out.
 pub(crate) fn stored_accounts(auth: &AuthStorage) -> Vec<(String, Vec<Account>)> {
   let data = auth.get_all();
   let mut stored: Vec<(String, Vec<Account>)> = auth
@@ -26,8 +23,6 @@ pub(crate) fn stored_accounts(auth: &AuthStorage) -> Vec<(String, Vec<Account>)>
   stored
 }
 
-/// The listing rows of `stored`: each account's label, and while its limit
-/// lasts at `now_ms`, the local time it resets.
 pub(crate) fn listing(
   stored: &[(String, Vec<Account>)],
   now_ms: u64,
@@ -56,8 +51,6 @@ pub(crate) fn listing(
     .collect()
 }
 
-/// The JSON listing: `{"providers":[{"provider", "accounts":[{"place",
-/// "identity", "limitedUntilMs"}]}]}`.
 pub(crate) fn listing_json(stored: &[(String, Vec<Account>)]) -> Value {
   let providers: Vec<Value> = stored
     .iter()
@@ -79,7 +72,6 @@ pub(crate) fn listing_json(stored: &[(String, Vec<Account>)]) -> Value {
   json!({ "providers": providers })
 }
 
-/// `1. a@x.com, 2. b@y.com`.
 fn numbered(accounts: &[Account]) -> String {
   accounts
     .iter()
@@ -89,11 +81,6 @@ fn numbered(accounts: &[Account]) -> String {
     .join(", ")
 }
 
-/// Remove one stored account of `provider` (blocking: the auth store's
-/// file lock): the one `account` names (a place from 1 or an identity);
-/// without one, the provider's only account, or an MCP server's
-/// credential. Several accounts and none named, or a name no account has,
-/// answer the error that lists them.
 pub(crate) fn logout(
   agent_dir: &Path,
   provider: &str,

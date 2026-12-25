@@ -27,9 +27,6 @@ fn nested(values: &[i32]) -> JsonValue {
   JsonValue::Object(Arc::new(object))
 }
 
-/// TS mutates the frozen prepared write and expects a throw. Rust exposes the
-/// prepared writes only by shared reference; the closest observable check is
-/// that changing a copy of an exposed write leaves the commit unchanged.
 #[tokio::test]
 async fn does_not_expose_retained_state_through_a_prepared_commit() {
   let cx = &*BACKGROUND_CONTEXT;

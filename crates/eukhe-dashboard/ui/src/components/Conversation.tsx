@@ -1,9 +1,3 @@
-// The conversation: turns (the user's bubble, then the assistant's
-// thinking, tools and text in order, then a meta row), the streaming
-// message, the one activity line, the loop line, the running checks'
-// lines, pending and queued messages, and "Latest" when scrolled up. It
-// sticks to the bottom only while the reader is there.
-
 import * as Collapsible from "@radix-ui/react-collapsible";
 import * as stylex from "@stylexjs/stylex";
 import { ArrowDown, ChevronDown } from "lucide-preact";
@@ -54,7 +48,6 @@ import { Prose } from "./Markdown.tsx";
 const STICK_PX = 48;
 const TAIL_LINES = 3;
 
-/** Thinking time per streamed block, measured live (history has none). */
 const thinkingMs = new Map<string, number>();
 
 const blockKey = (message: Message, index: number) => `${String(message.timestamp)}:${index}`;
@@ -125,8 +118,6 @@ function toolState(tool: Tool, now: number): string {
         : "";
   }
 }
-
-// ------------------------------------------------------------- pieces --
 
 function Disclosure({
   label,
@@ -292,8 +283,6 @@ function Bubble({
   );
 }
 
-// -------------------------------------------------------------- turns --
-
 type TurnGroup = { start: number; messages: Message[] };
 
 function groupTurns(messages: Message[]): TurnGroup[] {
@@ -367,7 +356,6 @@ function Items({ items, settled, now }: { items: Item[]; settled: boolean; now: 
   return <>{out}</>;
 }
 
-/** The streaming assistant message: text renders as it comes, thinking times itself. */
 function Live({
   message,
   now,
@@ -460,7 +448,6 @@ type TurnProps = {
   results: Map<string, Message>;
   notes: Note[];
   now: number;
-  /** Changes whenever the turn must render again. */
   signature: string;
 };
 
@@ -590,7 +577,6 @@ const TurnView = memo(
     }
     for (const [index, item] of notes.entries()) {
       answer.push(
-        // A command's answer and the end-of-run message keep their lines.
         item.kind === "output" || item.kind === "report" ? (
           <pre
             key={`note:${index}`}
@@ -645,8 +631,6 @@ function turnSignature(
     session.turn.running ? tick : 0,
   ].join("|");
 }
-
-// ----------------------------------------------------------- the tail --
 
 function notice(text: string) {
   store.set({ notice: text });
@@ -726,7 +710,6 @@ function PendingList({ session }: { session: Session }) {
   );
 }
 
-/** One line per running hand-back check of the session's children: elapsed time, command, last line. */
 function CheckLines({ session, now }: { session: Session; now: number }) {
   return (
     <>
@@ -739,7 +722,6 @@ function CheckLines({ session, now }: { session: Session; now: number }) {
   );
 }
 
-/** The session's `/loop` while it is on: its phase, then what it counts and checks. */
 function LoopLine({ session, now }: { session: Session; now: number }) {
   const line = loopLine(session.loop, now);
   if (!line) return null;
@@ -770,8 +752,6 @@ function Center({
     </div>
   );
 }
-
-// ------------------------------------------------------- conversation --
 
 export function Conversation({ routeId }: { routeId: string | null }) {
   const session = useStore((state) => state.session);
@@ -929,7 +909,6 @@ export function Conversation({ routeId }: { routeId: string | null }) {
   );
 }
 
-/** Stop the running turn (Esc, or the composer's Stop). */
 export function stopTurn(): void {
   request("abort").catch((error: Error) => notice(`Not stopped. ${error.message}`));
 }

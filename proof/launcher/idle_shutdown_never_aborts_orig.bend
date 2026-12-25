@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW idle_shutdown_never_aborts
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

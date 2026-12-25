@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_file_entry_malformed_exact
-# The entry reads every input as the laws' reader does (LCfw.cfe.pass);
-# where that reader finds no whole request, the entry answers its error
-# form.
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_file.bend as CF

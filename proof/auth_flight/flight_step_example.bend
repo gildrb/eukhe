@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW flight_step_example
-# Closed: both sides compute.
-
 import Base
 import ../../laws/auth_flight/entry.bend as AuthFlightEntry
 

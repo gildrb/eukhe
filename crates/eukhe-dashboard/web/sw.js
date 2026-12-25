@@ -1,7 +1,3 @@
-// Self-destructing service worker. Earlier builds registered a cache-first
-// worker; the browser's update check fetches this file, which takes over,
-// deletes every cache, unregisters itself and reloads each open tab from
-// the network. Nothing registers a worker any more.
 
 self.addEventListener('install', () => {
   self.skipWaiting();

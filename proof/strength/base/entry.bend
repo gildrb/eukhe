@@ -1,10 +1,3 @@
-# eukhe: lemmas of the entry proofs of area strength: a spelled request
-# that fits the wire reads back with the rest untouched (se.vlabel to
-# se.req: the numbers by wire_nat_round_trip through LE.ve.nat, the slots
-# and the actor as the verify entry reads them, a round trip of the
-# gauges written here), and the entry's reply encoders are the spec
-# spellers (se.put_*, se.recorded, se.answer)
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
@@ -15,9 +8,6 @@ import ../../../spec/verified/verify_wire.bend as SVW
 import ../../../spec/verified/strength_wire.bend as SW
 import ../../../laws/base.bend as LawsBase
 import ../../verify/base/entry.bend as LE
-
-# Round trips: the value, then the rest, reads back from its spelling
-# -------------------------------------------------------------------
 
 def se.vlabel(l: V.Label, rest: String) -> {Wr.Got{l, rest} == FS.get_vlabel(Wr.get_nat(Wr.put_nat(SW.w_vlabel(l), rest))) : Wr.Dec<V.Label>}:
   match l:
@@ -68,10 +58,6 @@ def se.gauge(g: St.Gauge, +rest: String, h: {SW.fit_gauge(g) == True{} : Bool}) 
       %se.mark(m, rest, hm) : {Wr.Got{St.Gauge{b, m}, rest} == FS.get_gauge.mark(b, _) : Wr.Dec<St.Gauge>}
       {==}
 
-# Gauges
-# ------
-
-# the items of a list of gauges, then rest
 def se.items(xs: List<&2, St.Gauge>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -87,12 +73,10 @@ def se.w_go(xs: List<&2, St.Gauge>, -rest: String) -> {Wr.put_list.go(~St.Gauge,
       %Equal.sym(Nat & String, Wr.put_list.go(~St.Gauge, ~SW.w_gauge, t, rest), (List.length(&2, St.Gauge, t), se.items(t, rest)), se.w_go(t, rest)) : {Wr.put_list.step(~St.Gauge, ~SW.w_gauge, x, _) == (1n+List.length(&2, St.Gauge, t), SW.w_gauge(x, se.items(t, rest))) : Nat & String}
       {==}
 
-# the spelled gauges are their count, then the items
 def se.w_gauges(+xs: List<&2, St.Gauge>, -rest: String) -> {SW.w_gauges(xs, rest) == Wr.put_nat(List.length(&2, St.Gauge, xs), se.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~St.Gauge, ~SW.w_gauge, xs, rest), (List.length(&2, St.Gauge, xs), se.items(xs, rest)), se.w_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, St.Gauge, xs), se.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x, then t
 def se.go_rt(+t: List<&2, St.Gauge>, +x: St.Gauge, +rest: String, hx: {SW.fit_gauge(x) == True{} : Bool}, ht: {SW.fit_gauges.items(t) == True{} : Bool}) -> {Wr.get_list.go(~St.Gauge, ~FS.get_gauge, List.length(&2, St.Gauge, t), FS.get_gauge(SW.w_gauge(x, se.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, St.Gauge>>}:
   match t:
     case Nil{}:
@@ -107,7 +91,6 @@ def se.go_rt(+t: List<&2, St.Gauge>, +x: St.Gauge, +rest: String, hx: {SW.fit_ga
       %Equal.sym(Wr.Dec<List<&2, St.Gauge>>, Wr.get_list.go(~St.Gauge, ~FS.get_gauge, List.length(&2, St.Gauge, u), FS.get_gauge(r2)), Wr.Got{y <> u, rest}, se.go_rt(u, y, rest, hy, hu)) : {Wr.get_list.cons(St.Gauge, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, St.Gauge>>}
       {==}
 
-# the gauges, their count and every number within the wire, read back
 def se.gauges(xs: List<&2, St.Gauge>, +rest: String, h: {SW.fit_gauges(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FS.get_gauges(SW.w_gauges(xs, rest)) : Wr.Dec<List<&2, St.Gauge>>}:
   match xs:
     case Nil{}:
@@ -122,10 +105,6 @@ def se.gauges(xs: List<&2, St.Gauge>, +rest: String, h: {SW.fit_gauges(xs) == Tr
       %LE.ve.nat(1n+List.length(&2, St.Gauge, t), se.items(x <> t, rest), hn) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~St.Gauge, ~FS.get_gauge, _) : Wr.Dec<List<&2, St.Gauge>>}
       Equal.sym(Wr.Dec<List<&2, St.Gauge>>, Wr.get_list.go(~St.Gauge, ~FS.get_gauge, List.length(&2, St.Gauge, t), FS.get_gauge(SW.w_gauge(x, se.items(t, rest)))), Wr.Got{x <> t, rest}, se.go_rt(t, x, rest, hx, ht))
 
-# Requests
-# --------
-
-# a spelled request that fits reads back, and the rest is untouched
 def se.req(q: FS.Req, +rest: String, h: {SW.fit_req(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FS.get_req(Wr.get_nat(SW.w_req(q, rest))) : Wr.Dec<FS.Req>}:
   match q:
     case FS.QSettle{+l, +now, +gs}:
@@ -175,9 +154,6 @@ def se.req(q: FS.Req, +rest: String, h: {SW.fit_req(q) == True{} : Bool}) -> {Wr
       %LE.ve.nat(now, SW.w_gauge(g, rest), hn) : {Wr.Got{FS.QStrength{now, g}, rest} == FS.get_req.strength(_) : Wr.Dec<FS.Req>}
       %se.gauge(g, rest, hg) : {Wr.Got{FS.QStrength{now, g}, rest} == FS.get_req.strength_g(now, _) : Wr.Dec<FS.Req>}
       {==}
-
-# Replies: the encoders are the spec spellers
-# ------------------------------------------
 
 def se.put_label(l: St.Label, rest: String) -> {FS.put_label(l, rest) == Wr.put_nat(SW.w_label(l), rest) : String}:
   match l:
@@ -261,7 +237,6 @@ def se.recorded(r: Bool & List<&2, St.Gauge>) -> {FS.put_recorded(r) == SW.w_rec
   %se.put_go(gs, "") : {Wr.put_bool(ok, Wr.put_list.fin(Wr.put_list.go(~St.Gauge, ~FS.put_gauge, gs, ""))) == Wr.put_bool(ok, Wr.put_list.fin(_)) : String}
   {==}
 
-# the reply of a request is the spec's spelling of the model's decision
 def se.answer(q: FS.Req) -> {FS.answer(q) == SW.w_reply(q) : String}:
   match q:
     case FS.QSettle{l, now, gs}:

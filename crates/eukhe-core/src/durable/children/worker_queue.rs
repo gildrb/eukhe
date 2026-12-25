@@ -116,7 +116,6 @@ fn tx_write_state(draft: &Draft, state: &WorkersState) -> SessionResult<()> {
   write_doc(draft, state)
 }
 
-/// Inside a commit: the user's messages through `cursor` are handed over.
 pub(super) async fn tx_hand_over(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -152,8 +151,6 @@ pub(super) async fn set_paused(
     .await
 }
 
-/// Start `assignment` on a worker when `target` resolves to one, else keep
-/// it in the bounded queue; the hand-over cursor moves only when accepted.
 pub(super) async fn offer_assignment(
   children: &Arc<Children>,
   api: &Arc<dyn ToolExecutionApi>,
@@ -277,8 +274,6 @@ fn queue_full_message(target: &QueueTarget, bound: usize) -> String {
   )
 }
 
-/// A free worker takes the oldest queued assignment it can run, in the
-/// same commit that freed it.
 pub(super) async fn dispatch_after_worker(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -297,8 +292,6 @@ pub(super) async fn dispatch_after_worker(
   Ok(dispatched)
 }
 
-/// Dispatch the queue of `conversation_id` in its own commit (resume,
-/// restart, deletion recovery).
 pub(crate) async fn dispatch_queued(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -525,9 +518,6 @@ async fn apply_plan(
   }
 }
 
-/// A queued task whose host spawn failed returns its assignment to the front
-/// of the queue under its original target, even above the bound, so no
-/// accepted assignment is lost.
 pub(super) async fn requeue_failed_spawn(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -560,7 +550,6 @@ pub(super) async fn requeue_failed_spawn(
   Ok(())
 }
 
-/// A deleted worker's queued assignments become free for any worker.
 pub(super) async fn retarget_deleted(
   tx: &Tx,
   conversation_id: ConversationId,

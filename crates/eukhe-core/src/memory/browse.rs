@@ -8,22 +8,15 @@ use super::labeled;
 use super::store::{LoadMode, Store};
 use super::view::{line_text, Part, View};
 
-/// What the written page holds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BrowseSummary {
   pub messages: u64,
   pub nodes: u64,
   pub view_lines: u64,
-  /// Whether the view came from a live owner.
   pub live_view: bool,
 }
 
-/// Write the memory in `dir` as one HTML page at `out`.
-///
 /// # Errors
-///
-/// Returns an error when the chat files cannot be read or the page cannot
-/// be written.
 pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseSummary> {
   let (store, chat, problems, live) = load(dir).await?;
   let parts = chat_view(&chat, live.as_ref()).parts();
@@ -126,28 +119,18 @@ pub async fn write_browse_page(dir: &Path, out: &Path) -> anyhow::Result<BrowseS
   })
 }
 
-/// The chat as a reader sees it, without taking ownership.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ReadView {
-  /// The agent's rendering of the view.
   pub text: String,
   pub messages: u64,
   pub summaries: u64,
   pub view_lines: u64,
   pub view_bytes: u64,
-  /// Messages whose view line is not summarized yet.
   pub unsummarized: u64,
-  /// Whether a live owner answered (its view), or the view is the saved
-  /// one.
   pub live: bool,
 }
 
-/// Read the chat in `dir`: the live owner's view when one answers, else
-/// the saved one. Never claims ownership.
-///
 /// # Errors
-///
-/// Returns an error when the chat files cannot be read.
 pub async fn read_view(dir: &Path) -> anyhow::Result<ReadView> {
   let (_, chat, _, live) = load(dir).await?;
   let view = chat_view(&chat, live.as_ref());
@@ -166,9 +149,6 @@ fn chat_view<'a>(chat: &'a Chat, live: Option<&'a View>) -> &'a View {
   live.unwrap_or_else(|| chat.view())
 }
 
-/// The chat files and the saved view, read without taking ownership: the
-/// view folds from the log (a chat from before the merge batches were
-/// logged imports its saved view in memory; the owner logs it).
 async fn load(dir: &Path) -> anyhow::Result<(Store, Chat, Vec<String>, Option<View>)> {
   let live = super::service::live_parts(dir).await;
   let (store, mut loaded, saved) = super::saved::open(dir, LoadMode::ReadOnly)?;

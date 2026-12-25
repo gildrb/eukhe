@@ -202,14 +202,12 @@ class RemoteCallTest(unittest.TestCase):
         }
       )
       events = self.repl.until_done(rid)
-      # The typed `done` is the call's one frame: no backstop `error` event.
       self.assertEqual([e["event"] for e in events if e.get("id") == rid], ["done"])
       done = events[-1]
       done.pop("event")
       return done
 
     nan = call("nan", "not_a_number", {})
-    # Newer Pythons append the value (": nan") to the ValueError text.
     error = nan.pop("error", "")
     self.assertEqual(nan, {"id": "nan", "status": "error", "reason": "unencodable"})
     self.assertTrue(

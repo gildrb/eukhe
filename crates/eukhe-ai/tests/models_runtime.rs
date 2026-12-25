@@ -184,7 +184,6 @@ fn swallows_provider_source_failures_for_both_all_provider_and_single_provider_l
     models.get_models(Some("broken")),
     [] as [eukhe_ai::types::Model; 0]
   );
-  // precise failures come from the provider directly
   let broken = models.get_provider("broken").expect("broken");
   assert_eq!((broken.get_models)().expect_err("boom").to_string(), "boom");
 }
@@ -395,7 +394,6 @@ async fn restores_cached_models_before_waiting_for_network_auth() {
   finish_auth.notify_one();
 }
 
-/// A models store over one shared entry (the TS object-literal store).
 struct SharedEntryStore {
   entry: Arc<Mutex<Option<ModelsStoreEntry>>>,
 }
@@ -777,7 +775,6 @@ async fn always_gives_providers_a_concrete_signal() {
   assert!(!signal.aborted());
 }
 
-/// Records the signal of every storage call.
 struct SignalRecordingStore {
   signals: Arc<Mutex<Vec<Option<AbortSignal>>>>,
 }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_deferred_polls_until_deadline
-#
-# PROOF: the reply's step is the rule over the grown counts (LA.rk.reply_rule): a poll while waited < wait, else the deadline.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

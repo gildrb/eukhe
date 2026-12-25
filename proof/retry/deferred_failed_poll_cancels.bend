@@ -1,16 +1,9 @@
-# eukhe: the proof of LAW deferred_failed_poll_cancels
-# The repoll test (retryable, below retry.maxRetries, time left) fails
-# when the failure is not retryable, the failures reached the limit
-# (fails <= failed, so not failed < fails) or no ms is left (left = 0, so
-# not left > 0); a failed repoll test cancels.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# a <= b gives not b < a
 def pf.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_lt(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -22,7 +15,6 @@ def pf.le_not_lt(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 1n+p 1n+q:
       pf.le_not_lt(p, q, h)
 
-# left = 0 gives not left > 0
 def pf.zero_not_gt(left: Nat, h: {Nat.is_eq(left, 0n) == True{} : Bool}) -> {Nat.is_gt(left, 0n) == False{} : Bool}:
   match left:
     case 0n:
@@ -30,7 +22,6 @@ def pf.zero_not_gt(left: Nat, h: {Nat.is_eq(left, 0n) == True{} : Bool}) -> {Nat
     case 1n+k:
       LLogicLogic.absurd({Nat.is_gt(1n+k, 0n) == False{} : Bool}, h)
 
-# the limit reached, or no ms left: the last two conjuncts of the test fail
 def pf.or_case(c: Bool, +fails: Nat, +failed: Nat, +left: Nat, ec: {Nat.is_le(fails, failed) == c : Bool}, h: {Bool.or(c, Nat.is_eq(left, 0n)) == True{} : Bool}) -> {Bool.and(Nat.is_lt(failed, fails), Nat.is_gt(left, 0n)) == False{} : Bool}:
   match c:
     case True{}:

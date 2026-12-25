@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_pending_never_continues
-#
-# PROOF: the walk is the spec's (LA.stb.walk), whose picks are never PendingWork's, case by case.
-
 import Base
 import ../../bend/stop.bend as S
 import ../../spec/harness/stop.bend as StSpec

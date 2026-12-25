@@ -1,17 +1,3 @@
-# eukhe: lemmas the proofs of area tool_call share
-#
-# The stepper opens taking reports (tp.opened). From there, by induction
-# on the events, every reply is S2's (tp.spec, a proof-side scaffold the
-# laws do not read):
-# tp.taking while no end came, tp.over after it. The journal laws then
-# speak of S2's replies only (tp.j_over, tp.s_open, tp.k_over,
-# tp.k_open). After any events the stepper holds a call ended exactly
-# when an end came (tp.fed_taking, tp.fed_over), and one more event is
-# answered as S2 asks (tp.answer).
-#
-# The world: every history from w0 is one of seven shapes (ep.from_w0),
-# and each world law holds of every shape.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tool_call.bend as Tc
@@ -20,15 +6,9 @@ import ../../bend/wire.bend as Wr
 import ../../laws/tool_call.bend as ToolCall
 import ../../spec/harness/effect.bend as Sp
 
-# Logic
-# -----
-
-# s spelled up to a field a is s spelled up to its spelling b
 def tp.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-
-# S2's replies, spelled; ended: an end came before
 def tp.spec(es: List<&2, Tc.Ev>, ended: Bool) -> List<&2, String>:
   match es:
     case Nil{}:
@@ -48,10 +28,6 @@ def tp.spec(es: List<&2, Tc.Ev>, ended: Bool) -> List<&2, String>:
             case True{}:
               "3," <> tp.spec(rest, True{})
 
-# The stepper's replies
-# ---------------------
-
-# after the end, every reply is S2's for an ended call
 def tp.over(es: List<&2, Tc.Ev>) -> {ToolCall.tc_replies(es, FTc.Call{Tc.Ended{}}) == tp.spec(es, True{}) : List<&2, String>}:
   match es:
     case Nil{}:
@@ -76,7 +52,6 @@ def tp.over(es: List<&2, Tc.Ev>) -> {ToolCall.tc_replies(es, FTc.Call{Tc.Ended{}
               %tp.over(rest) : {"3," <> ToolCall.tc_replies(rest, FTc.Call{Tc.Ended{}}) == "3," <> _ : List<&2, String>}
               {==}
 
-# while no end came, every reply is S2's for a running call
 def tp.taking(es: List<&2, Tc.Ev>) -> {ToolCall.tc_replies(es, FTc.Call{Tc.Taking{}}) == tp.spec(es, False{}) : List<&2, String>}:
   match es:
     case Nil{}:
@@ -101,7 +76,6 @@ def tp.taking(es: List<&2, Tc.Ev>) -> {ToolCall.tc_replies(es, FTc.Call{Tc.Takin
               %tp.over(rest) : {"2,0," <> ToolCall.tc_replies(rest, FTc.Call{Tc.Ended{}}) == "2,0," <> _ : List<&2, String>}
               {==}
 
-# an open, of a first attempt or a rerun, takes reports
 def tp.opened(first: Bool) -> {FTc.Call{Tc.Taking{}} == ToolCall.tc_opened(first) : FTc.St}:
   match first:
     case True{}:
@@ -109,15 +83,10 @@ def tp.opened(first: Bool) -> {FTc.Call{Tc.Taking{}} == ToolCall.tc_opened(first
     case False{}:
       {==}
 
-# the stepper as opened answers S2's replies
 def tp.model(+first: Bool, +es: List<&2, Tc.Ev>) -> {tp.spec(es, False{}) == ToolCall.tc_replies(es, ToolCall.tc_opened(first)) : List<&2, String>}:
   %tp.opened(first) : {tp.spec(es, False{}) == ToolCall.tc_replies(es, _) : List<&2, String>}
   Equal.sym(List<&2, String>, ToolCall.tc_replies(es, FTc.Call{Tc.Taking{}}), tp.spec(es, False{}), tp.taking(es))
 
-# The journal of S2's replies
-# ---------------------------
-
-# after the end, no reply journals a settle
 def tp.j_over(es: List<&2, Tc.Ev>) -> {0n == List.length(&2, String, ToolCall.tc_journaled(tp.spec(es, True{}))) : Nat}:
   match es:
     case Nil{}:
@@ -129,8 +98,6 @@ def tp.j_over(es: List<&2, Tc.Ev>) -> {0n == List.length(&2, String, ToolCall.tc
         case Tc.End{t, a}:
           tp.j_over(rest)
 
-# before the end, the replies journal one settle when an end comes, else
-# none
 def tp.s_open(es: List<&2, Tc.Ev>) -> {ToolCall.tc_once(ToolCall.tc_ends(es)) == List.length(&2, String, ToolCall.tc_journaled(tp.spec(es, False{}))) : Nat}:
   match es:
     case Nil{}:
@@ -143,7 +110,6 @@ def tp.s_open(es: List<&2, Tc.Ev>) -> {ToolCall.tc_once(ToolCall.tc_ends(es)) ==
           %tp.j_over(rest) : {1n == 1n+_ : Nat}
           {==}
 
-# one record and at most one more is at most two
 def tp.le_once(b: Bool) -> {Nat.is_le(1n+ToolCall.tc_once(b), 2n) == True{} : Bool}:
   match b:
     case True{}:
@@ -151,7 +117,6 @@ def tp.le_once(b: Bool) -> {Nat.is_le(1n+ToolCall.tc_once(b), 2n) == True{} : Bo
     case False{}:
       {==}
 
-# after the end, no report is stored, as none comes before the end
 def tp.k_over(es: List<&2, Tc.Ev>) -> {ToolCall.tc_kept(es, tp.spec(es, True{})) == ToolCall.tc_before_end(es, True{}) : List<&2, Bool>}:
   match es:
     case Nil{}:
@@ -164,7 +129,6 @@ def tp.k_over(es: List<&2, Tc.Ev>) -> {ToolCall.tc_kept(es, tp.spec(es, True{}))
         case Tc.End{t, a}:
           tp.k_over(rest)
 
-# before the end, every report is stored, as it comes before the end
 def tp.k_open(es: List<&2, Tc.Ev>) -> {ToolCall.tc_kept(es, tp.spec(es, False{})) == ToolCall.tc_before_end(es, False{}) : List<&2, Bool>}:
   match es:
     case Nil{}:
@@ -177,11 +141,6 @@ def tp.k_open(es: List<&2, Tc.Ev>) -> {ToolCall.tc_kept(es, tp.spec(es, False{})
         case Tc.End{t, a}:
           tp.k_over(rest)
 
-
-# The stepper after a history
-# ---------------------------
-
-# the call the stepper holds: ended or taking reports
 def tp.cof(b: Bool) -> Tc.C:
   match b:
     case True{}:
@@ -189,7 +148,6 @@ def tp.cof(b: Bool) -> Tc.C:
     case False{}:
       Tc.Taking{}
 
-# after the end, every event keeps the call ended
 def tp.fed_over(pre: List<&2, Tc.Ev>) -> {ToolCall.tc_fed(pre, FTc.Call{Tc.Ended{}}) == FTc.Call{Tc.Ended{}} : FTc.St}:
   match pre:
     case Nil{}:
@@ -209,8 +167,6 @@ def tp.fed_over(pre: List<&2, Tc.Ev>) -> {ToolCall.tc_fed(pre, FTc.Call{Tc.Ended
             case False{} False{}:
               tp.fed_over(rest)
 
-# from a call taking reports, the events leave it ended exactly when an
-# end is among them
 def tp.fed_taking(pre: List<&2, Tc.Ev>) -> {ToolCall.tc_fed(pre, FTc.Call{Tc.Taking{}}) == FTc.Call{tp.cof(ToolCall.tc_ends(pre))} : FTc.St}:
   match pre:
     case Nil{}:
@@ -230,7 +186,6 @@ def tp.fed_taking(pre: List<&2, Tc.Ev>) -> {ToolCall.tc_fed(pre, FTc.Call{Tc.Tak
             case False{} False{}:
               tp.fed_over(rest)
 
-# one event, to a call ended (b) or not, is answered as S2 asks
 def tp.answer(b: Bool, e: Tc.Ev) -> {ToolCall.tc_reply(FTc.step(FTc.Call{tp.cof(b)}, ToolCall.tc_spell(e))) == ToolCall.tc_answer(b, e) : String}:
   match b:
     case True{}:
@@ -262,22 +217,14 @@ def tp.answer(b: Bool, e: Tc.Ev) -> {ToolCall.tc_reply(FTc.step(FTc.Call{tp.cof(
             case False{} False{}:
               {==}
 
-# The world
-# ---------
-# From w0, every history reaches one of seven shapes (ep.step: the world
-# after one event of a shape is the shape after it; ep.run: by induction
-# on the events). Each world law holds of every shape (ep.early, ep.once),
-# and a history without a commit stays at w0 (ep.inert).
-
-# The worlds a history reaches
 type Shape is Data:
-  ShA{}                 # w0: nothing committed
-  ShB{}                 # committed, at the call checkpoint
-  ShCU{r: Bool}         # unsafe intent recorded, run once (r: running)
-  ShCS{r: Bool, n: Nat} # safe intent recorded, run 1+n times
-  ShD0{}                # settled before any intent
-  ShDU{}                # settled after an unsafe intent, run once
-  ShDS{n: Nat}          # settled after a safe intent, run 1+n times
+  ShA{}
+  ShB{}
+  ShCU{r: Bool}
+  ShCS{r: Bool, n: Nat}
+  ShD0{}
+  ShDU{}
+  ShDS{n: Nat}
 
 def embed(s: Shape) -> Sp.World:
   match s:
@@ -380,7 +327,6 @@ def shstep.cs(r: Bool, n: Nat, e: Sp.Ev) -> Shape:
         case Sp.Abort{k}:
           ShDS{n}
 
-# the shape after one event
 def shstep(s: Shape, e: Sp.Ev) -> Shape:
   match s:
     case ShA{}:
@@ -422,7 +368,6 @@ def shstep(s: Shape, e: Sp.Ev) -> Shape:
     case ShDS{n}:
       ShDS{n}
 
-# the shape after the events es, in order, from s
 def shrun(es: List<&2, Sp.Ev>, s: Shape) -> Shape:
   match es:
     case Nil{}:
@@ -516,7 +461,6 @@ def ep.step_cs(+r: Bool, +n: Nat, +e: Sp.Ev) -> {embed(shstep.cs(r, n, e)) == To
             case False{}:
               {==}
 
-# the world after one event of a shape is the shape after it
 def ep.step(+s: Shape, +e: Sp.Ev) -> {embed(shstep(s, e)) == ToolCall.ef_step(embed(s), e) : Sp.World}:
   match s:
     case ShA{}:
@@ -606,7 +550,6 @@ def ep.step(+s: Shape, +e: Sp.Ev) -> {embed(shstep(s, e)) == ToolCall.ef_step(em
         case Sp.Abort{k}:
           {==}
 
-# every history from a shape is the shapes it reaches
 def ep.run(es: List<&2, Sp.Ev>, +s: Shape) -> {ToolCall.ef_run(es, embed(s)) == embed(shrun(es, s)) : Sp.World}:
   match es:
     case Nil{}:
@@ -615,11 +558,9 @@ def ep.run(es: List<&2, Sp.Ev>, +s: Shape) -> {ToolCall.ef_run(es, embed(s)) == 
       %ep.step(s, e) : {ToolCall.ef_run(rest, _) == embed(shrun(rest, shstep(s, e))) : Sp.World}
       ep.run(rest, shstep(s, e))
 
-# every history from w0 is a shape
 def ep.from_w0(+es: List<&2, Sp.Ev>) -> {ToolCall.ef_run(es, Sp.w0()) == embed(shrun(es, ShA{})) : Sp.World}:
   ep.run(es, ShA{})
 
-# no shape holds an early run
 def ep.early(s: Shape) -> {Sp.early(embed(s)) == 0n : Nat}:
   match s:
     case ShA{}:
@@ -637,7 +578,6 @@ def ep.early(s: Shape) -> {Sp.early(embed(s)) == 0n : Nat}:
     case ShDS{n}:
       {==}
 
-# every shape ran at most once, or recorded a safe intent
 def ep.once(s: Shape) -> {Bool.or(Sp.safe_intent(embed(s)), Nat.is_le(Sp.effects(embed(s)), 1n)) == True{} : Bool}:
   match s:
     case ShA{}:
@@ -655,7 +595,6 @@ def ep.once(s: Shape) -> {Bool.or(Sp.safe_intent(embed(s)), Nat.is_le(Sp.effects
     case ShDS{n}:
       {==}
 
-# a history without a commit stays at w0
 def ep.inert(es: List<&2, Sp.Ev>, no: {Sp.commits(es) == False{} : Bool}) -> {shrun(es, ShA{}) == ShA{} : Shape}:
   match es:
     case Nil{}:

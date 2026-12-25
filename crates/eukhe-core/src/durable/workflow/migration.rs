@@ -1,6 +1,3 @@
-//! Versioned continuation of v3 workflow source without changing its
-//! journaled host call signatures, Promise identities or script body.
-
 use std::sync::Arc;
 
 use eukhe_durable::codemode::CodemodeToolOptions;
@@ -46,9 +43,6 @@ fn replace_once(source: &str, from: &str, to: &str) -> SessionResult<String> {
   Ok(source.replacen(from, to, 1))
 }
 
-/// Passive tracking adds no host call before the historical completion
-/// boundary. Newly executed replies mark the live boundary; only then may
-/// reader settlements wake writers that the old prelude did not wake.
 pub(super) fn prepare(code: &str) -> SessionResult<Source<'_>> {
   if code.starts_with("// eukhe workflow v4\n") {
     return Ok(Source::Current(code));
@@ -95,8 +89,6 @@ pub(super) fn prepare(code: &str) -> SessionResult<Source<'_>> {
   Ok(Source::V3(format!("{prelude}\n{COMPLETION}{BODY}{body}")))
 }
 
-/// Normalize only v3 live requests, after code mode has verified their old
-/// journal signatures. Both old readers and writers hold one shared permit.
 pub(super) fn options(
   options: &Arc<CodemodeToolOptions>,
   concurrency: u32,
@@ -155,5 +147,4 @@ pub(super) fn options(
   Ok(Arc::new(options))
 }
 
-/// Generated from migration/v3.ts alongside the current prelude.
 const COMPLETION: &str = include_str!("migration/v3.js");

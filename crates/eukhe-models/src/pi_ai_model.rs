@@ -6,17 +6,13 @@ use eukhe_types::pi_ai;
 
 use crate::Model;
 
-/// Why a pi-ai model has no registry form.
 #[derive(Debug, thiserror::Error)]
 pub enum ConversionError {
-  /// The compatibility block serialized to a JSON value other than an
-  /// object.
   #[error("the compat block of {model} has no registry form: expected an object, got {value}")]
   CompatNotAnObject {
     model: String,
     value: serde_json::Value,
   },
-  /// The compatibility block did not serialize.
   #[error("the compat block of {model} has no registry form: {source}")]
   CompatUnserializable {
     model: String,
@@ -25,12 +21,7 @@ pub enum ConversionError {
   },
 }
 
-/// The registry form of one pi-ai catalog model.
-///
 /// # Errors
-///
-/// Fails when the compatibility block does not serialize to a JSON object
-/// (the registry keeps it as the raw map).
 pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
   Ok(Model {
     id: Arc::clone(&model.id),
@@ -72,8 +63,6 @@ pub fn registry_model(model: &pi_ai::Model) -> Result<Model, ConversionError> {
   })
 }
 
-/// The registry keeps the compat block as its raw JSON map (both forms
-/// share the TS wire shape).
 fn registry_compat(id: &str, compat: &pi_ai::ModelCompat) -> Result<ModelCompat, ConversionError> {
   match serde_json::to_value(compat) {
     Ok(serde_json::Value::Object(raw)) => Ok(ModelCompat { raw }),

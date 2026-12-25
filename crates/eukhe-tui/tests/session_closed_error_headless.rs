@@ -97,7 +97,6 @@ fn attach_data(id: &str) -> Value {
 }
 
 fn assert_close_error_survives_a_later_note(reason: &'static str, explanation: &str) {
-  // The ambient TMUX variable adds a startup notice; scrub it.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -114,8 +113,6 @@ fn assert_close_error_survives_a_later_note(reason: &'static str, explanation: &
         needle: error_row.clone(),
         timeout_ms: BARRIER_TIMEOUT_MS,
       },
-      // A later status note: it rewrites the newest note row in place,
-      // which used to be the `session closed (<reason>)` note.
       HeadlessStep::Submit("/name".to_string()),
       HeadlessStep::WaitRender {
         needle: "Session name: closing session".to_string(),

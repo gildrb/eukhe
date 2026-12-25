@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW due_keeps_all
-# When every view line and every ready merge starts before the mark, the
-# mark cuts none of them (dka.lines, dka.nodes): the chat the queue reads
-# under it is the chat (dka.st), so both queries answer as without it.
-
 import Base
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/queue.bend as OQueue
@@ -11,7 +6,6 @@ import ../../spec/memory/optchat.bend as S
 import ../../laws/optchat.bend as Optchat
 import ../base/logic/bool.bend as LLogicBool
 
-# the leading lines before the mark are all lines that start before it
 def dka.lines(v: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, v) == True{} : Bool}) -> {OQueue.lines.before(due, v) == v : List<&2, ONode.Node>}:
   match v:
     case Nil{}:
@@ -23,7 +17,6 @@ def dka.lines(v: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, v) ==
       %Equal.sym(List<&2, ONode.Node>, OQueue.lines.before(due, rest), rest, dka.lines(rest, due, LLogicBool.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
       {==}
 
-# so are the merges before it
 def dka.nodes(rs: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, rs) == True{} : Bool}) -> {OQueue.nodes.before(due, rs) == rs : List<&2, ONode.Node>}:
   match rs:
     case Nil{}:
@@ -35,7 +28,6 @@ def dka.nodes(rs: List<&2, ONode.Node>, +due: Nat, e: {S.starts_before(due, rs) 
       %Equal.sym(List<&2, ONode.Node>, OQueue.nodes.before(due, rest), rest, dka.nodes(rest, due, LLogicBool.and_r(lt, S.starts_before(due, rest), e2))) : {h <> _ == h <> rest : List<&2, ONode.Node>}
       {==}
 
-# the chat under the mark is the chat
 def dka.st(+due: Nat, s: OState.St, el: {S.starts_before(due, OState.St.view(s)) == True{} : Bool}, er: {S.starts_before(due, OState.St.ready(s)) == True{} : Bool}) -> {OQueue.St.due(due, s) == s : OState.St}:
   match s:
     case OState.St{+t, +info, +view, +shrink, +cview, +ready, +busy}:

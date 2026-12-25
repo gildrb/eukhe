@@ -3,8 +3,6 @@ use std::borrow::Cow;
 use eukhe_bend::rules::tool_result::{self, Block, Sent};
 use eukhe_types::pi_ai::{TextContent, UserContentBlock};
 
-/// The blocks a tool result with `content` sends, in order: a block kept
-/// is borrowed, a block sent as a line is a new text block.
 pub(crate) fn sent_blocks(
   content: &[UserContentBlock],
   is_error: bool,
@@ -16,7 +14,6 @@ pub(crate) fn sent_blocks(
       UserContentBlock::Image(_) => Block::Image,
     })
     .collect();
-  // One answer per block: the rule refuses a reply of another count.
   content
     .iter()
     .zip(tool_result::sent(is_error, &kinds))

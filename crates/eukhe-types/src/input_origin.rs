@@ -3,9 +3,6 @@ use serde::{Deserialize, Serialize};
 use crate::job::{BashStopper, CellStatus, JobId};
 use crate::pi_ai::StreamFailureKind;
 
-/// The kind of context the removed goal engine submitted as input. Old
-/// sessions hold it in their `pi.user` entries and inbox items
-/// ([`InputOrigin::Goal`]), so it still decodes; nothing produces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum GoalContextKind {
@@ -15,8 +12,6 @@ pub enum GoalContextKind {
 }
 
 impl GoalContextKind {
-  /// The header word: `continuation`, `budget-limit`, or
-  /// `objective-updated`.
   #[must_use]
   pub fn label(self) -> &'static str {
     match self {
@@ -27,43 +22,21 @@ impl GoalContextKind {
   }
 }
 
-/// The producer of one user-role input.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub enum InputOrigin {
-  /// A person's words, or a client prompt sent on their behalf.
   User,
-  /// A context of the removed goal engine: old sessions hold it; nothing
-  /// produces it now.
   Goal { context: GoalContextKind },
-  /// An iteration of `/loop`: the loop's prompt, sent as iteration
-  /// `iteration` (the first turn is 1).
   Loop { iteration: u64 },
-  /// An autonomous-mode continuation.
   Autonomous { nudge: AutonomousNudge },
-  /// A continuation a Director layer added (a forced tool call that the
-  /// model has not made yet).
   Director,
-  /// The marker that resumes a session the provider quota parked.
   QuotaResume,
-  /// The prompt that resumes a turn a manual compaction interrupted
-  /// (the auto-continue prompt).
   CompactionResume,
-  /// The prompt that continues a turn the supervisor ended (its worker
-  /// stopped answering or kept crashing) once the session reopened.
   RestartResume,
-  /// A report of work outside this conversation.
   Report { report: Report },
 }
 
 impl InputOrigin {
-  /// The custom type of an engine's own input: the model reads it as
-  /// user input, but no transcript shows it as the user's words. The
-  /// wire, `get_messages`, the session export, and every client carry it
-  /// as a hidden custom message of this type (`display: false`, the
-  /// origin in its `details`). `None` for the inputs that stay user
-  /// messages: a person's words, a `/loop` iteration (the user's own
-  /// prompt again), and reports (their rows show them).
   #[must_use]
   pub fn hidden_custom_type(&self) -> Option<&'static str> {
     match self {
@@ -78,28 +51,21 @@ impl InputOrigin {
   }
 }
 
-/// Why autonomous mode continued a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum AutonomousNudge {
-  /// The answer had no terminal evidence.
   Continuation,
-  /// A quality gate failed.
   GateFailed,
 }
 
-/// How a child run ended without an explicit reply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum ChildExit {
-  /// The parent deleted the running child.
   Cancelled,
-  /// The child finished without sending a message back.
   NoReply,
 }
 
 impl ChildExit {
-  /// The header word: `cancelled` or `no-reply`.
   #[must_use]
   pub fn label(self) -> &'static str {
     match self {
@@ -109,7 +75,6 @@ impl ChildExit {
   }
 }
 
-/// Why a child run failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
   tag = "cause",
@@ -117,30 +82,16 @@ impl ChildExit {
   rename_all_fields = "camelCase"
 )]
 pub enum ChildFailure {
-  /// The child's last model request failed at its provider.
   Provider { kind: StreamFailureKind },
-  /// The child's run was aborted before it answered.
   Aborted,
-  /// The child stopped mid-run while its parent session was down.
   Interrupted,
-  /// No live worker process hosts the child any more (the supervisor's
-  /// process verdict, never a count of failed requests). Whatever the
-  /// run was doing when its worker died may or may not have taken
-  /// effect (ADR 0011: effects unknown).
   WorkerExited,
-  /// The task prompt never reached the child.
   Undelivered,
-  /// The child showed no progress for `subagentStallMs`; its run was
-  /// stopped.
   Stalled,
-  /// The child's polls failed `CHILD_POLL_FAILURES` times in a row while
-  /// its worker process was alive or restarting.
   Unreachable,
 }
 
 impl std::fmt::Display for ChildFailure {
-  /// The header word: `provider-<kind>`, `aborted`, `interrupted`,
-  /// `worker-exited`, `undelivered`, `stalled`, or `unreachable`.
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
       Self::Provider { kind } => write!(formatter, "provider-{kind}"),
@@ -154,25 +105,16 @@ impl std::fmt::Display for ChildFailure {
   }
 }
 
-/// Who sent an agent message, seen from the recipient: one of its tree
-/// neighbours (agents message only their parent and their own children),
-/// a peer session, or a person outside the tree (`eukhe send`, a client).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Kin {
-  /// The recipient's parent agent.
   Parent,
-  /// One of the recipient's children.
   Child,
-  /// Another running session, outside the recipient's family tree.
   Peer,
-  /// A person (or a client acting for one).
   User,
 }
 
 impl Kin {
-  /// How a sender called `name` is labeled in report headers and chat
-  /// lines: `parent:name`, `child:name`, `peer:name`, or a user's bare name.
   #[must_use]
   pub fn sender_label(self, name: &str) -> String {
     match self {
@@ -184,34 +126,31 @@ impl Kin {
   }
 }
 
-/// A report delivered as input. Header values are sanitized by the
-/// producer: they hold no brackets, newlines, commas, or colons.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "report", rename_all = "camelCase")]
 pub enum Report {
-  /// A message from the recipient's parent, one of its children, or a
-  /// user; `name` is the sender's name.
-  AgentMessage { from: Kin, name: String },
-  /// A child run ended without an explicit reply.
-  ChildExited { child: String, exit: ChildExit },
-  /// A child run answered with `left` of the `items` of its work list
-  /// not done.
+  AgentMessage {
+    from: Kin,
+    name: String,
+  },
+  ChildExited {
+    child: String,
+    exit: ChildExit,
+  },
   ChildStopped {
     child: String,
     left: usize,
     items: usize,
   },
-  /// A child run failed. `failure` is absent on reports recorded before
-  /// failures were typed.
   ChildFailed {
     child: String,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     failure: Option<ChildFailure>,
   },
-  /// A heartbeat fire.
-  Heartbeat { schedule: String, run: u64 },
-  /// A detached kernel bash command finished; `stopped_by` is absent
-  /// unless a stop request ended it.
+  Heartbeat {
+    schedule: String,
+    run: u64,
+  },
   #[serde(rename_all = "camelCase")]
   BashDone {
     pid: u32,
@@ -219,12 +158,13 @@ pub enum Report {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     stopped_by: Option<BashStopper>,
   },
-  /// A detached `python` cell settled.
-  JobSettled { job: JobId, status: CellStatus },
+  JobSettled {
+    job: JobId,
+    status: CellStatus,
+  },
 }
 
 impl Report {
-  /// The header line the model text starts with.
   #[must_use]
   pub fn header(&self) -> String {
     match self {
@@ -265,10 +205,6 @@ impl Report {
     }
   }
 
-  /// The model text: the header, then a blank line and `body` when the
-  /// body is not empty. A report of settled work ([`Report::resumes`])
-  /// puts [`RESUME_LINE`] between them ([`RESUME_ALONE`] without a body),
-  /// so the turn it wakes takes the task up again.
   #[must_use]
   pub fn render(&self, body: &str) -> String {
     let header = self.header();
@@ -280,10 +216,6 @@ impl Report {
     }
   }
 
-  /// Whether the report hands back settled work to resume the task from:
-  /// a finished `bash()` command or job, a child that ended without a
-  /// reply, stopped with items left or failed. A message, a heartbeat,
-  /// and a child its parent cancelled carry no result to resume from.
   #[must_use]
   pub fn resumes(&self) -> bool {
     matches!(
@@ -299,12 +231,7 @@ impl Report {
     )
   }
 
-  /// The body of `text`, a text [`Report::render`] produced (the resume
-  /// line dropped; a text rendered before it existed reads the same).
-  ///
   /// # Errors
-  ///
-  /// `text` does not start with this report's header.
   pub fn body<'a>(&self, text: &'a str) -> Result<&'a str, ReportTextError> {
     let header = self.header();
     let Some(rest) = text.strip_prefix(&header) else {
@@ -325,22 +252,15 @@ impl Report {
   }
 }
 
-/// The line after the header of a report of settled work with a body
-/// (omp's async-result notice): the woken turn resumes the task with the
-/// result instead of acknowledging the notice.
 pub const RESUME_LINE: &str = "Resume your work using the result below.";
-/// The resume line of a report of settled work without a body.
 pub const RESUME_ALONE: &str = "Resume your work.";
 
-/// A report's text that does not start with the report's header.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("report text does not start with its header {header}")]
 pub struct ReportTextError {
   header: String,
 }
 
-// Keep the stored type name in serde's diagnostics. Only the sender needs
-// adaptation; every other variant decodes straight into the public type.
 impl<'de> Deserialize<'de> for Report {
   fn deserialize<D: serde::Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     use Report as ReportRecord;
@@ -388,8 +308,6 @@ impl<'de> Deserialize<'de> for Report {
   }
 }
 
-/// Older agent messages recorded the sender as a single header label.
-/// A typed `from` takes precedence even when the name is absent.
 fn deserialize_sender<'de, D: serde::Deserializer<'de>>(
   deserializer: D,
 ) -> Result<(Kin, String), D::Error> {

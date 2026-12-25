@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW retry_terms_exact
-# Each accessor on each constructor computes.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry_ffi.bend as RetryFfi

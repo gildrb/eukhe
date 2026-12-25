@@ -1,22 +1,13 @@
 use super::decode_jwt_payload;
 use crate::auth::OAuthCredential;
 
-/// The `openai-codex` provider id.
 const OPENAI_CODEX: &str = "openai-codex";
-/// The access token's claim holding the `ChatGPT` workspace.
 const AUTH_CLAIM: &str = "https://api.openai.com/auth";
-/// The access token's claim holding the user's profile.
 const PROFILE_CLAIM: &str = "https://api.openai.com/profile";
-/// The extra a login flow stores the account's email in.
 pub const EMAIL_EXTRA: &str = "email";
-/// The extra a login flow stores the account's organization in.
 pub const ORGANIZATION_EXTRA: &str = "organizationId";
-/// The extra the Codex login stores its workspace in.
 const ACCOUNT_ID_EXTRA: &str = "accountId";
 
-/// The identity of `credential`, a login of `provider_id`: `email
-/// [organization]`, `email`, `[organization]`, or empty when the login
-/// carries neither. The Codex token names its email and workspace itself.
 #[must_use]
 pub fn oauth_identity(provider_id: &str, credential: &OAuthCredential) -> String {
   let extra = |key: &str| {

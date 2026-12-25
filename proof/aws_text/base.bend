@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area aws_text: R1 the shape of a
-# region (awb.w_*, awb.shape_app, awb.ss_*), R2 the request-id header
-# (awb.rid_*). The prefix strip and the logic come from
-# proof/model_name/base.bend.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/phrase.bend as P
@@ -13,9 +8,6 @@ import ../../laws/phrase.bend as Phrase
 import ../../laws/aws_text.bend as AwsText
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../model_name/base.bend as LA
-
-# R1: the digits of a region's number
-# ----------------------------------
 
 def awb.n_true(s: String) -> {A.shape.n(s, True{}) == ModelName.sp_digits(s) : Bool}:
   match s:
@@ -34,9 +26,6 @@ def awb.n_false(s: String) -> {A.shape.n(s, False{}) == AwsText.sp_digs(s) : Boo
       match x:
         case Chr{+xc}:
           LA.mnb.and2(Tp.is_dig(Chr{xc}), A.shape.n(t, True{}), ModelName.sp_digits(t), awb.n_true(t))
-
-# R1: the shape, sound
-# --------------------
 
 def awb.WP(s: String, seen: Bool, v: Bool) -> Type:
   match v:
@@ -82,7 +71,6 @@ def awb.w_at(+xc: U32, +t: String, +seen: Bool, g: Bool, eg: {P.is_word(Chr{xc})
     case False{}:
       awb.w_seen(xc, t, seen)
 
-# what shape.w accepts is W, `-`, N
 def awb.w_sp(s: String, +seen: Bool) -> awb.WP(s, seen, A.shape.w(s, seen)):
   match s:
     case SNil{}:
@@ -119,9 +107,6 @@ def awb.ss_m(+p: String, -r: String, m: Maybe<&2, String>, v: LA.mnb.SP(String.a
     case Some{+r0}:
       awb.ss_fin(p, r, r0, v, awb.wp_true(r0, h))
 
-# R1: the shape, complete
-# -----------------------
-
 def awb.w_app(w: String, +n: String, +seen: Bool, hw: {AwsText.sp_words0(w) == True{} : Bool}, hs: {Bool.or(seen, Bool.not(String.is_empty(w))) == True{} : Bool}, hn: {AwsText.sp_digs(n) == True{} : Bool}) -> {A.shape.w(String.append(w, String.append("-", n)), seen) == True{} : Bool}:
   match w:
     case SNil{}:
@@ -147,9 +132,6 @@ def awb.shape_app(+p: String, w: String, +n: String, hw: {AwsText.sp_words(w) ==
       %Equal.sym(Maybe<&2, String>, M.strip(String.append(p, "-"), String.append(String.append(p, "-"), y)), Some{y}, LA.mnb.strip_app(String.append(p, "-"), y)) : {A.shape.on(_) == True{} : Bool}
       awb.w_app(SCon{x, t}, n, False{}, hw, {==}, hn)
 
-# R2: the request-id header, complete
-# -----------------------------------
-
 def awb.rid_app(m: String, +k: Bool, +seen: Bool, hm: {AwsText.sp_wds0(m) == True{} : Bool}, hs: {Bool.or(seen, Bool.not(String.is_empty(m))) == True{} : Bool}) -> {A.rid.go(String.append(m, AwsText.sp_rid_tail(k)), seen) == True{} : Bool}:
   match m:
     case SNil{}:
@@ -172,9 +154,6 @@ def awb.rid_app(m: String, +k: Bool, +seen: Bool, hm: {AwsText.sp_wds0(m) == Tru
           +hh = hm
           +y = String.append(t, AwsText.sp_rid_tail(k))
           LA.mnb.or_rl(P.pm.and(seen, v => A.rid.tail(SCon{Chr{xc}, y})), P.pm.and(A.is_wd(Chr{xc}), w => A.rid.go(y, True{})), LA.mnb.and_lt(A.is_wd(Chr{xc}), A.rid.go(y, True{}), LA.mnb.and_l(A.is_wd(Chr{xc}), AwsText.sp_wds0(t), hh), awb.rid_app(t, k, True{}, LA.mnb.and_r(A.is_wd(Chr{xc}), AwsText.sp_wds0(t), hh), {==})))
-
-# R2: the request-id header, sound
-# --------------------------------
 
 def awb.AllP(p: String, s: String, b: Bool) -> Type:
   match b:
@@ -256,7 +235,6 @@ def awb.rid_or(-s: String, -seen: Bool, b1: Bool, v1: awb.RidP(s, seen, b1), b2:
     case False{}:
       v2
 
-# what rid.go accepts is M, then a tail
 def awb.rid_sp(s: String, +seen: Bool) -> awb.RidP(s, seen, A.rid.go(s, seen)):
   match s:
     case SNil{}:

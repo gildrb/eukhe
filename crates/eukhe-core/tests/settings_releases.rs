@@ -6,12 +6,10 @@ use std::path::{Path, PathBuf};
 use eukhe_core::settings::cvar::registry;
 use serde_json::{json, Value};
 
-/// The stored schemas.
 fn fixtures_dir() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/settings_releases")
 }
 
-/// Each stored schema: its file name and content.
 fn stored() -> Vec<(String, Value)> {
   let mut files: Vec<(String, Value)> = std::fs::read_dir(fixtures_dir())
     .expect("the settings release fixtures")
@@ -33,11 +31,6 @@ fn stored() -> Vec<(String, Value)> {
   files
 }
 
-/// What differs when the current build loads one stored document: its
-/// settings errors, each setting whose value is not the one the schema's
-/// release gave it, and each setting since retired that the document held
-/// and the load does not name retired (`settings/migrate.rs` drops it,
-/// whatever its value, and names it once).
 fn differences(name: &str, index: usize, case: &Value) -> Vec<String> {
   let dir = tempfile::tempdir().expect("tempdir");
   let document = case["settings"].as_object().expect("a settings document");
@@ -68,8 +61,6 @@ fn differences(name: &str, index: usize, case: &Value) -> Vec<String> {
   errors.chain(effects).collect()
 }
 
-/// Whether `document` sets the dotted `id` (nested sections or a dotted
-/// key).
 fn holds(document: &serde_json::Map<String, Value>, id: &str) -> bool {
   if document.contains_key(id) {
     return true;
@@ -129,7 +120,6 @@ fn the_current_schema_is_stored() {
   );
 }
 
-/// A stable name for a stored schema.
 fn fnv1a(bytes: &[u8]) -> u64 {
   bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, byte| {
     (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)

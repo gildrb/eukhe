@@ -4,14 +4,12 @@ use std::str::FromStr;
 
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// A modifier key.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Modifier {
   Ctrl,
   Alt,
   Shift,
-  /// Command on macOS, Super elsewhere.
   Meta,
 }
 
@@ -37,7 +35,6 @@ impl Modifier {
   }
 }
 
-/// A set of held modifiers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct Modifiers(u8);
 
@@ -62,7 +59,6 @@ impl Modifiers {
     }
   }
 
-  /// The held modifiers in press order: ctrl, alt, shift, meta.
   pub fn iter(self) -> impl Iterator<Item = Modifier> {
     Modifier::ALL
       .into_iter()
@@ -85,7 +81,6 @@ impl<'de> Deserialize<'de> for Modifiers {
   }
 }
 
-/// A function key, F1 through F24.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct FunctionKey(u8);
 
@@ -96,7 +91,6 @@ impl FunctionKey {
   }
 }
 
-/// A key that is not a modifier.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Key {
   Enter,
@@ -118,18 +112,15 @@ pub enum Key {
   NumLock,
   PrintScreen,
   Function(FunctionKey),
-  /// The key that types this character, lowercased.
   Char(char),
 }
 
-/// A chord component: a modifier or a key.
 #[derive(Clone, Copy)]
 enum Part {
   Modifier(Modifier),
   Key(Key),
 }
 
-/// Names a chord component takes, ignoring ASCII case.
 const NAMES: &[(&str, Part)] = &[
   ("ctrl", Part::Modifier(Modifier::Ctrl)),
   ("control", Part::Modifier(Modifier::Ctrl)),
@@ -201,18 +192,15 @@ fn function_key(name: &str) -> Option<FunctionKey> {
   (1..=24).contains(&number).then_some(FunctionKey(number))
 }
 
-/// Modifiers held while one key is pressed, or the modifiers alone.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub struct Chord {
   pub modifiers: Modifiers,
-  /// `None`: the chord presses and releases its modifiers alone.
   pub key: Option<Key>,
 }
 
 impl FromStr for Chord {
   type Err = KeyError;
 
-  /// Parses `cmd+shift+p`: `+`-separated names, at most one non-modifier.
   fn from_str(chord: &str) -> Result<Self, KeyError> {
     chord.split('+').map(str::trim).try_fold(
       Self {
@@ -313,7 +301,6 @@ impl<'de> Deserialize<'de> for Chord {
   }
 }
 
-/// Why a chord did not parse.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum KeyError {

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW server_peer_served_only_recorded_own
-#
-# PROOF: case by case on the decisions: another uid answers OtherUid, no
-# record NoRecord, another pid OtherPid; so Served means the uid is the
-# client's (spb.eq_true), a record above 0, and the pid equal to it.
-
 import Base
 import ../../bend/server_peer.bend as Sp
 import ../../laws/server_peer.bend as ServerPeer

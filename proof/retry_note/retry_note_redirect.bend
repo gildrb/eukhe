@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_note_redirect
-# The calls the code lists are the laws' listing (LARetryNote.rn.calls);
-# then both texts compute to note.rs's fixed words around the fields.
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

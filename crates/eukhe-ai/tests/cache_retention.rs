@@ -13,13 +13,11 @@ use eukhe_types::pi_ai::{
 };
 use serde_json::json;
 
-/// A chat API module's `stream` function.
 type StreamFn =
   fn(&Model, &TranscriptContext, ProviderStreamOptions) -> AssistantMessageEventStream;
 
 type Captured = Arc<Mutex<Option<JsonValue>>>;
 
-/// `Date.now()`.
 fn now() -> u64 {
   let elapsed = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
@@ -27,7 +25,6 @@ fn now() -> u64 {
   u64::try_from(elapsed.as_millis()).expect("epoch milliseconds fit u64")
 }
 
-/// The shared `normalizeContext({ systemPrompt, messages })` of the suite.
 fn raw_context() -> Context {
   serde_json::from_value(json!({
       "systemPrompt": "You are a helpful assistant.",
@@ -40,12 +37,10 @@ fn context() -> TranscriptContext {
   normalize_context(raw_context())
 }
 
-/// TS `getModel(provider, id)`.
 fn get_model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("no built-in model {provider}/{id}"))
 }
 
-/// TS `{ ...model, ...overrides }`.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 fn with_overrides(model: &Model, overrides: JsonValue) -> Model {
@@ -57,8 +52,6 @@ fn with_overrides(model: &Model, overrides: JsonValue) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// TS `stopAfterPayload(capture)`: records the payload, then throws
-/// `PayloadCaptured`.
 fn stop_after_payload() -> (OnPayload<Model>, Captured) {
   let captured: Captured = Arc::default();
   let sink = Arc::clone(&captured);
@@ -69,12 +62,9 @@ fn stop_after_payload() -> (OnPayload<Model>, Captured) {
   (on_payload, captured)
 }
 
-/// `PI_CACHE_RETENTION` as the test leaves it.
 #[derive(Clone, Copy)]
 enum PiCacheRetention {
-  /// Deleted by `beforeEach`.
   Unset,
-  /// `process.env.PI_CACHE_RETENTION = "long"`.
   Long,
 }
 
@@ -86,7 +76,6 @@ fn pi_cache_retention_env(value: PiCacheRetention) -> ProviderEnv {
   ProviderEnv::from([("PI_CACHE_RETENTION".to_owned(), value.to_owned())])
 }
 
-/// The options of one captured request.
 struct Request {
   api_key: &'static str,
   cache_retention: Option<CacheRetention>,
@@ -120,8 +109,6 @@ impl Request {
   }
 }
 
-/// Streams with `stopAfterPayload`, drains the (failing) stream, and returns
-/// the captured payload.
 async fn capture(
   stream: StreamFn,
   model: &Model,
@@ -143,7 +130,6 @@ async fn capture(
   payload
 }
 
-/// Live variant through the compat `stream` (env API key injection).
 async fn capture_live(model: &Model, env: PiCacheRetention) -> Option<JsonValue> {
   let (on_payload, captured) = stop_after_payload();
   let mut options = ProviderStreamOptions::default();
@@ -167,7 +153,6 @@ fn require_env(name: &str) {
   );
 }
 
-/// TS `expect(value).toBeUndefined()` on a payload field.
 #[track_caller]
 fn assert_absent(payload: &JsonValue, key: &str) {
   assert_eq!(payload.get(key), None, "{key} must be absent: {payload}");
@@ -495,7 +480,6 @@ async fn openai_responses_should_use_the_supported_long_cache_field_for_gpt_6_lu
     .await;
 }
 
-/// TS `createCompletionsModel(compat)`.
 fn create_completions_model(compat: Option<JsonValue>) -> Model {
   let mut value = json!({
       "id": "test-model",
@@ -515,7 +499,6 @@ fn create_completions_model(compat: Option<JsonValue>) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// `model.compat?.[key]` (`Null` when unset).
 fn compat_field(model: &Model, key: &str) -> JsonValue {
   serde_json::to_value(model).expect("serialize model")["compat"][key].clone()
 }

@@ -8,7 +8,6 @@ pub(super) fn first_block(edits: &[Edit]) -> Option<u32> {
   })
 }
 
-/// Reject an edit stream that contains a block locator.
 pub(crate) fn reject_block_edits(edits: &[Edit]) -> Result<(), EditError> {
   if let Some(line_num) = first_block(edits) {
     return Err(EditError::apply(format!(

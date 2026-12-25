@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_margin_exact: the margin's lines, reverse and least are the spec's
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

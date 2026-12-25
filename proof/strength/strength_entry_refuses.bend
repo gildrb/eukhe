@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_entry_refuses
-#
-# PROOF: the entry answers the error form for every input but a request
-# read whole with nothing left, and its answer to such a request never
-# opens with 'E' (SX.sx.answer_ok).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

@@ -42,7 +42,6 @@ use crate::types::{
   TaskOutcomeError,
 };
 
-/// The pinned summarization request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SummaryRequest {
@@ -51,12 +50,8 @@ pub struct SummaryRequest {
   pub thinking_level: ModelThinkingLevel,
   pub stream_options: ConversationStreamOptions,
   pub max_tokens: f64,
-  /// Newest entry of the context the range was selected from.
   pub tail: EntryId,
-  /// First entry kept verbatim; the summary's `head`.
   pub first_kept: EntryId,
-  /// Wall-clock deadline of the request, in milliseconds; `0` sends
-  /// none. Stored requests without the field read the default.
   #[serde(
     default = "default_max_request_ms",
     serialize_with = "eukhe_types::pi_ai::js_number::serialize"
@@ -64,8 +59,6 @@ pub struct SummaryRequest {
   pub max_request_ms: f64,
 }
 
-/// Active replacements for retained assistant entries after `cut`. Raw entries
-/// stay intact; only thinking blocks are omitted from model context.
 fn context_edits_without_thinking(
   view: &crate::harness::types::ContextView,
   cut: usize,
@@ -110,7 +103,6 @@ fn context_edits_without_thinking(
   (!edits.is_empty()).then_some(edits)
 }
 
-/// The pinned request of a durable backoff and when it ends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RetryRequest {
   #[serde(flatten)]
@@ -118,19 +110,14 @@ pub struct RetryRequest {
   pub until: f64,
 }
 
-/// Checkpoint of `pi.compaction`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum CompactionCheckpoint {
-  /// `{ phase: "select" }`.
   Select,
-  /// `{ phase: "summarize", ...request }`.
   Summarize(SummaryRequest),
-  /// `{ phase: "retry", ...request, until }`.
   Retry(RetryRequest),
 }
 
-/// The typed `pi.compaction` task.
 pub type CompactionTask =
   Task<CompactionInput, CompactionCheckpoint, CompactionResult, CompactionHooks>;
 
@@ -139,9 +126,6 @@ type Runtime =
 type Current = RunningTask<CompactionInput, CompactionCheckpoint, CompactionResult>;
 type Next = NextTaskState<CompactionCheckpoint, CompactionResult>;
 
-/// Built-in compaction task (spec §8.7): select an old prefix of the model
-/// context, summarize it, and place a summary entry whose `head` is the
-/// first kept entry.
 pub static COMPACTION_TASK: LazyLock<CompactionTask> = LazyLock::new(|| {
   define_task(
     TaskDefinition::new(
@@ -156,19 +140,13 @@ pub static COMPACTION_TASK: LazyLock<CompactionTask> = LazyLock::new(|| {
   )
 });
 
-/// Request IDs of summary write submissions start with this.
 const SUMMARY_REQUEST_PREFIX: &str = "compaction:";
 
-/// The request ID of the write submission that places the summary of the
-/// conversation-owned compaction `task_id` (spec §8.7): its settlement
-/// tells a host when (`done`) or whether (`stale`) that summary landed.
 #[must_use]
 pub fn summary_request_id(task_id: TaskId) -> String {
   format!("{SUMMARY_REQUEST_PREFIX}{task_id}")
 }
 
-/// The compaction whose summary the write submission `request_id` places
-/// ([`summary_request_id`]); `None` for any other request.
 #[must_use]
 pub fn summary_task_id(request_id: &str) -> Option<TaskId> {
   request_id
@@ -197,7 +175,6 @@ async fn collect_decision(
     .each(
       |hooks: &CompactionHooks| hooks.before_compact.clone(),
       |hook| {
-        // Later hooks are not asked once one decided.
         let pending = decision
           .lock()
           .unwrap_or_else(PoisonError::into_inner)
@@ -312,8 +289,6 @@ async fn select(task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
     .await
 }
 
-/// `min(floor(0.8 * reserveTokens), model.maxTokens)`, the model's value
-/// only when positive.
 fn max_tokens(reserve_tokens: f64, model_max_tokens: u64) -> f64 {
   let budget = (0.8 * reserve_tokens).floor();
   if model_max_tokens > 0 {
@@ -323,9 +298,6 @@ fn max_tokens(reserve_tokens: f64, model_max_tokens: u64) -> f64 {
   }
 }
 
-/// The pinned `maxTokens` as pi-ai's integer option. TS forwards any number;
-/// pi-ai's Rust options hold only non-negative integers, so a negative pin
-/// (from a negative `reserveTokens`) is rejected instead of coerced.
 fn request_max_tokens(max_tokens: f64) -> SessionResult<u64> {
   if max_tokens.fract() != 0.0 || !(0.0..=eukhe_chord::json::MAX_SAFE_INTEGER).contains(&max_tokens)
   {
@@ -341,8 +313,6 @@ fn request_max_tokens(max_tokens: f64) -> SessionResult<u64> {
   Ok(max_tokens as u64)
 }
 
-/// The checkpoint a phase handler was dispatched for; the scheduler
-/// dispatches by `phase`, so another variant is a corrupt record.
 fn phase_mismatch(expected: &str) -> SessionError {
   SessionError::type_error(format!(
     "pi.compaction checkpoint is not in phase {expected}"
@@ -360,7 +330,6 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
     return fail_no_model(&runtime, Some(&request.model), &cx).await;
   };
   let conversation_id = runtime.conversation_id();
-  // The context at `tail` is immutable, so this is the range `select` chose.
   let view = runtime
     .context(
       conversation_id,
@@ -370,8 +339,6 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
       },
     )
     .await?;
-  // TS `findIndex` yields -1 when absent, and `slice(0, -1)` drops the last
-  // contribution.
   let cut = view
     .entries
     .iter()
@@ -436,8 +403,6 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   } else {
     (completion.as_mut().await, None)
   };
-  // An abort mark or close: the abort invocation or the reopened task
-  // handles the committed state.
   runtime
     .signal()
     .throw_if_aborted()
@@ -445,12 +410,6 @@ async fn summarize(task: Current, runtime: Runtime, cx: Context) -> SessionResul
   classify(runtime, request, message, breached, edits, &cx).await
 }
 
-/// Classify a summarization response in one commit that adds its usage to
-/// `pi.usage`: place a summary, back off for a retryable error the retry
-/// policy allows, or fail with `model_error`. `breached` carries the
-/// deadline in milliseconds the request ran past: the response of a
-/// request its deadline aborted never places a summary and never retries,
-/// because the same request would spend the same time again.
 async fn classify(
   runtime: Runtime,
   request: SummaryRequest,
@@ -567,9 +526,6 @@ async fn retry(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
     .await
 }
 
-/// End a compaction: clear its live status and commit the terminal state
-/// `outcome` builds, in one commit, so no observer sees a terminal
-/// compaction whose status is still on the live board.
 async fn settle(
   runtime: &Runtime,
   outcome: impl FnOnce() -> SessionResult<Next> + Send + 'static,
@@ -604,8 +560,6 @@ async fn abort(_task: Current, runtime: Runtime, cx: Context) -> SessionResult<(
   .await
 }
 
-/// Place a summary supplied by a hook in its own commit. `typed` is the
-/// typed summary `summary` renders (eukhe addition).
 async fn place(runtime: &Runtime, placement: SummaryPlacement, cx: &Context) -> SessionResult<()> {
   let commit_runtime = runtime.clone();
   runtime
@@ -622,13 +576,6 @@ async fn place(runtime: &Runtime, placement: SummaryPlacement, cx: &Context) -> 
     .await
 }
 
-/// Place the summary entry and complete (spec §8.7). A blocking compaction,
-/// owned by its generation, appends it: the generation holds the run and
-/// waits. A conversation-owned one admits it as a write submission, placed
-/// at once when idle, otherwise at the next boundary, or settled `stale`.
-///
-/// REMINDER: nothing else may append to a busy conversation, so every
-/// non-blocking summary goes through admission.
 async fn place_summary(
   tx: &Tx,
   runtime: &Runtime,
@@ -692,7 +639,6 @@ async fn place_summary(
   })
 }
 
-/// Remove the status and complete without a summary.
 async fn complete(runtime: &Runtime, cx: &Context) -> SessionResult<()> {
   settle(
     runtime,
@@ -725,7 +671,6 @@ async fn fail_no_model(
   settle(runtime, move || failed(message, "no_model"), cx).await
 }
 
-/// `{ reason }` failure detail.
 #[derive(Serialize)]
 struct FailureDetail<'a> {
   reason: &'a str,

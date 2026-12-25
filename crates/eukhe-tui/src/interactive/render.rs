@@ -5,8 +5,6 @@ use super::{
 };
 use crate::screen_mode::ScreenMode;
 
-/// One typed string as key events: characters become `Char` presses, `\n`
-/// becomes Enter, and `\t` becomes Tab (the keys autocomplete reacts to).
 fn typed_keys(text: &str) -> impl Iterator<Item = KeyEvent> + '_ {
   use crossterm::event::{KeyCode, KeyModifiers};
   text.chars().map(|c| {
@@ -32,9 +30,6 @@ fn mouse_input(mouse: crossterm::event::MouseEvent) -> UiInput {
   })
 }
 
-/// Seed the static chrome state for a fresh interactive run: the splash
-/// version and cwd, the subagent depth, and the empty activity dock a
-/// fresh session mounts.
 pub(super) fn apply_startup_chrome(view: &mut AgentView, options: &InteractiveOptions) {
   view.chrome.version.clone_from(&options.version);
   view.chrome.cwd = options.cwd.to_string_lossy().to_string();
@@ -42,9 +37,6 @@ pub(super) fn apply_startup_chrome(view: &mut AgentView, options: &InteractiveOp
   view.chrome.activity = Some(crate::chrome::ActivityDock::default());
 }
 
-/// The tmux keyboard notice (TS `checkTmuxKeyboardSetup`): warn once per
-/// start when tmux runs without `extended-keys`. Runs `tmux show` read-only
-/// against the ambient socket; a timeout or error suppresses the notice.
 pub(super) async fn check_tmux_keyboard_setup() -> Option<String> {
   if std::env::var("TMUX").is_err() {
     return None;
@@ -82,46 +74,27 @@ pub(super) async fn check_tmux_keyboard_setup() -> Option<String> {
   None
 }
 
-/// Rendering sink: the inline terminal or headless frame capture.
 pub(super) enum Renderer {
   Terminal {
     term: crate::inline_term::InlineTerminal,
-    /// The screen mode the terminal is set up for; `None` until the
-    /// first frame and after a resume: the next draw sets the screen
-    /// up for the view's mode (a fullscreen one repaints whole).
     shown: Option<ScreenMode>,
-    /// The reader's channel and force-quit guard: the external-editor
-    /// cycle stops and respawns the session reader around the child
-    /// run, and the terminal renderer owns the seeds for the respawn.
     ui_tx: mpsc::UnboundedSender<UiInput>,
     exit_guard: ExitGuard,
   },
   Headless {
     width: u16,
     height: u16,
-    /// Plain text of every history row composed so far (a replay
-    /// starts it over).
     history: Vec<String>,
     frames: Vec<String>,
-    /// The plan asked for the terminal's frame gate
-    /// ([`HeadlessStep::FrameGate`]).
     frame_gate: bool,
   },
 }
 
-/// The renderer handoff of one suspend cycle (TS `handleCtrlZ`):
-/// `stop` hands the terminal to the shell (the live area left as output,
-/// raw mode off); `resume` takes it back after SIGCONT with every mode
-/// re-applied and a new live area below the shell's output.
 struct TerminalHandoff<'a> {
   term: &'a mut crate::inline_term::InlineTerminal,
   shown: &'a mut Option<ScreenMode>,
 }
 
-/// A tty stopped at the shell prompt (a pending Ctrl+S) must flow before
-/// the first frame and on resume. Linux lifts the stop when `cfmakeraw`
-/// clears IXON, xnu does not, so the explicit lift follows the raw write
-/// (verified by the flow e2e's launch and suspend routes).
 fn enable_raw_input() -> Result<()> {
   terminal::enable_raw_mode()?;
   eukhe_types::platform::terminal::restart_output();
@@ -130,8 +103,6 @@ fn enable_raw_input() -> Result<()> {
 
 impl crate::suspend::SuspendTerminal for TerminalHandoff<'_> {
   fn stop(&mut self) -> Result<()> {
-    // The raw-mode bracket takes the enhanced-key modes with it
-    // (TS `stop` on suspend: paste markers off, kitty flags popped).
     let mut out = std::io::stdout();
     let _ = crate::enhanced_keys::disable(&mut out);
     if !crate::screen_mode::leave_alt_screen(&mut out) {
@@ -144,8 +115,6 @@ impl crate::suspend::SuspendTerminal for TerminalHandoff<'_> {
 
   fn resume(&mut self) -> Result<()> {
     enable_raw_input()?;
-    // Re-apply the resolved key modes; querying kitty here would
-    // monopolize the event-reader lock for the probe's 2s budget.
     crate::enhanced_keys::enable(&mut std::io::stdout())?;
     let (width, height) = terminal::size()?;
     *self.term = crate::inline_term::InlineTerminal::new(width, height);
@@ -153,19 +122,6 @@ impl crate::suspend::SuspendTerminal for TerminalHandoff<'_> {
   }
 }
 
-/// Run the terminal handoffs a handled key requested.
-///
-/// TS `handleCtrlZ` (`app.suspend`, default ctrl+z): hand the terminal
-/// to the shell and stop the process group; execution continues here once
-/// the user foregrounds the process (SIGCONT), where the cycle re-applies
-/// raw mode and the key modes and takes the screen back (TS `ui.start()`).
-///
-/// TS `openExternalEditor`: hand the terminal to the editor, then resume.
-/// The input reader would steal the editor's keys, so it stops (flag +
-/// join) and respawns after the resume.
-///
-/// Headless runs keep no terminal renderer (TS never registers the
-/// actions without one), so both requests are observed and dropped.
 pub(super) async fn hand_terminal_to_requests(
   session: &mut SessionUi,
   view: &mut AgentView,
@@ -204,11 +160,7 @@ pub(super) async fn hand_terminal_to_requests(
     Ok(()) => crate::external_editor::edit(&command, &view.editor.get_expanded_text()).await,
     Err(error) => Err(error),
   };
-  // The suspend cycle's order: SIGINT is back to the default before the
-  // surface takes the terminal.
   let _ = signals.restore_sigint();
-  // TS resumes in a `finally`: the surface returns even when the editor
-  // run failed.
   if let Err(error) = handoff.resume() {
     session.error_row(&format!("{error:#}"), view);
   }
@@ -216,16 +168,6 @@ pub(super) async fn hand_terminal_to_requests(
   session.apply_external_editor_outcome(outcome, view);
 }
 
-/// Start the session surface's terminal input reader (the setup mount and
-/// the external-editor cycle's respawn both call it). One reader thread
-/// feeds the loop; crossterm events are process-global, so the reader
-/// registry joins the previous surface's reader before this one starts
-/// polling. The reader also observes Ctrl+C pairs for the exit guard:
-/// this thread stays alive when the UI loop is wedged, so the force-quit
-/// contract holds regardless of loop state. The paste-aware variant
-/// coalesces a marker-less multi-line keystroke burst (tmux 3.2 and older
-/// forward pastes without bracketed markers) into one editor paste -- TS
-/// `StdinBuffer`'s `isRawMultilinePaste`.
 fn spawn_session_reader(ui_tx: mpsc::UnboundedSender<UiInput>, exit_guard: ExitGuard) {
   use crate::input::ReaderInput::{BurstPaste, Event};
   use crossterm::event::Event as TerminalEvent;
@@ -324,14 +266,10 @@ impl Renderer {
     }
   }
 
-  /// Whether this run owns a real terminal (the force-quit guard arms on
-  /// terminal runs; headless verification keeps deterministic teardown).
   pub(super) fn is_terminal(&self) -> bool {
     matches!(self, Renderer::Terminal { .. })
   }
 
-  /// Whether frames wait out `MIN_RENDER_INTERVAL`: always on a
-  /// terminal, on request for a headless capture.
   pub(super) fn frame_gated(&self) -> bool {
     match self {
       Renderer::Terminal { .. } => true,
@@ -339,10 +277,6 @@ impl Renderer {
     }
   }
 
-  /// Paint one frame on the terminal; headless runs capture through
-  /// [`Renderer::paint`] instead. The first frame (and the
-  /// first after a resume or a `/settings` switch) sets the screen up
-  /// for the view's mode.
   pub(super) fn draw(&mut self, view: &mut AgentView) -> Result<()> {
     let Renderer::Terminal { term, shown, .. } = self else {
       return Ok(());
@@ -378,10 +312,6 @@ impl Renderer {
     }
   }
 
-  /// Paint a session frame or capture it as plain text (headless assertions).
-  /// Inline: every history row composed so far, then the live area.
-  /// Fullscreen: the screen-sized frame. A frame that has not changed
-  /// does not add a duplicate.
   pub(super) fn paint(&mut self, session: &mut SessionUi, view: &mut AgentView) -> Result<()> {
     session.dirty = false;
     let Renderer::Headless {
@@ -421,8 +351,6 @@ impl Renderer {
     Ok(())
   }
 
-  /// The headless capture's frames (None on a terminal renderer): the
-  /// render barriers wait on these.
   pub(super) fn headless_frames(&self) -> Option<&[String]> {
     match self {
       Renderer::Headless { frames, .. } => Some(frames),
@@ -430,23 +358,12 @@ impl Renderer {
     }
   }
 
-  /// Teardown. A `handoff` exit (agents-back, `/resume`) clears the live
-  /// area so the next surface starts its own there (a fullscreen surface
-  /// keeps the alternate screen for the next one to repaint), and keeps
-  /// raw mode on (the in-process gap would otherwise echo keypresses).
-  /// Every other exit leaves the live area as the final output with the
-  /// cursor on the line below it (a fullscreen surface leaves the
-  /// alternate screen and prints the transcript to the normal screen),
-  /// then restores the terminal -- the resume hint the composition root
-  /// prints next lands right below the transcript.
   pub(super) fn finish(self, handoff: SurfaceExit, view: &AgentView) -> Vec<String> {
     let ending = matches!(handoff, SurfaceExit::Process);
     if ending && self.is_terminal() {
       crate::enhanced_keys::release_for_exit();
     }
     crate::input::request_reader_stop();
-    // A process exit turns wheel reporting off with the alternate
-    // screen before the drain, so no report lands in the shell.
     let fullscreen_shown = ending
       && matches!(
         &self,
@@ -485,9 +402,6 @@ impl Renderer {
   }
 }
 
-/// The fullscreen exit's output on the normal screen (after the
-/// alternate screen is left): the splash and every entry, the rows inline
-/// mode leaves in scrollback, with the cursor on the line below them.
 pub(super) fn print_transcript(
   view: &AgentView,
   width: u16,
@@ -496,7 +410,6 @@ pub(super) fn print_transcript(
 ) -> std::io::Result<()> {
   let rows = view.render_history(usize::from(width));
   let mut term = crate::inline_term::InlineTerminal::new(width, height);
-  // A rejected frame is kept for `take_rejection`; the exit goes on.
   let _painted = term.paint(
     out,
     crate::inline_term::InlineFrame {
@@ -508,28 +421,14 @@ pub(super) fn print_transcript(
   term.release(out)
 }
 
-/// How the chat surface ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum SurfaceExit {
-  /// The process ends (or prints and exits): the live area stays as
-  /// output and the terminal is restored.
   Process,
-  /// Another surface takes the terminal in-process: the live area is
-  /// cleared for it and raw mode stays on.
   Handoff,
 }
 
-/// The spinner's wall-clock cadence (TS `Loader` `DEFAULT_INTERVAL_MS`):
-/// the animation phase advances one frame per 80ms of animating time
-/// regardless of the render rate.
 pub(super) const SPINNER_INTERVAL_MS: u128 = 80;
 
-/// The animating loader's next phase boundary, the wake the select needs
-/// while a quiet turn waits out its stream: TS `Loader`'s `setInterval`
-/// keeps painting the 80ms cadence through quiet turns, and this
-/// boundary is that interval's timer. The wake always precedes the
-/// phase change it observes -- an off-by-one here parks the loop for a
-/// whole boundary instead of firing at the phase edge.
 pub(super) fn next_spinner_deadline(
   started: std::time::Instant,
   now: std::time::Instant,

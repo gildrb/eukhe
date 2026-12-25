@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_lowers_once
-#
-# PROOF: a row one past the cap is neither under it nor at it; the ladder quits whatever the level.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ./base.bend as LA

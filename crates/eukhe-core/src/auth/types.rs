@@ -5,10 +5,6 @@ use serde::{Deserialize, Serialize};
 pub enum AuthCredential {
   #[serde(rename = "api_key")]
   ApiKey { key: String },
-  /// A pasted MCP static token (the inline paste flow for
-  /// `requires-setup` token services): the literal bearer value plus the
-  /// endpoint it is bound to. No expiry — usable until removed or replaced.
-  /// Setup field ids are metadata, never environment variables to read.
   #[serde(rename = "mcp_static_token")]
   McpStaticToken {
     bearer: String,
@@ -20,42 +16,26 @@ pub enum AuthCredential {
     access: String,
     refresh: Option<String>,
     expires: i64,
-    /// The `ChatGPT` account the Codex Subscription token carries
-    /// (TS stores the codex login's `accountId` next to the
-    /// credentials; the request path re-extracts it from the token,
-    /// like TS).
     #[serde(rename = "accountId", default, skip_serializing_if = "Option::is_none")]
     account_id: Option<String>,
-    /// The GitHub Enterprise domain the Copilot login ran against (TS
-    /// stores the copilot login's `enterpriseUrl` next to the
-    /// credentials; the refresh and the model base URL resolve through
-    /// it).
     #[serde(
       rename = "enterpriseUrl",
       default,
       skip_serializing_if = "Option::is_none"
     )]
     enterprise_url: Option<String>,
-    /// Endpoint binding for MCP logins (`mcp:<server>` credentials): the
-    /// MCP endpoint the token was issued for; consumers refuse to send
-    /// it elsewhere.
     #[serde(rename = "endpoint", default, skip_serializing_if = "Option::is_none")]
     endpoint: Option<String>,
-    /// The token endpoint the token was exchanged at (refreshes reuse it).
     #[serde(
       rename = "tokenEndpoint",
       default,
       skip_serializing_if = "Option::is_none"
     )]
     token_endpoint: Option<String>,
-    /// The OAuth client the login registered/pre-configured.
     #[serde(rename = "clientId", default, skip_serializing_if = "Option::is_none")]
     client_id: Option<String>,
-    /// RFC 9728 resource indicator; its presence marks a
-    /// protected-resource-metadata login.
     #[serde(rename = "resource", default, skip_serializing_if = "Option::is_none")]
     resource: Option<String>,
-    /// RFC 8414/OIDC issuer selected by the protected-resource metadata.
     #[serde(rename = "issuer", default, skip_serializing_if = "Option::is_none")]
     issuer: Option<String>,
   },
@@ -72,9 +52,6 @@ impl AuthCredential {
   }
 }
 
-/// auth.json document: provider id -> its accounts (`super::accounts`), or
-/// an MCP server's one credential. Unknown providers (custom OAuth shapes)
-/// survive round-trips.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 pub struct AuthStorageData(pub serde_json::Map<String, serde_json::Value>);
 
@@ -84,8 +61,6 @@ impl AuthStorageData {
     self.0.get(provider)
   }
 
-  /// The provider's credential: its first account's, or an MCP server's
-  /// own.
   #[must_use]
   pub fn credential(&self, provider: &str) -> Option<AuthCredential> {
     let entry = self.0.get(provider)?;
@@ -98,7 +73,6 @@ impl AuthStorageData {
     serde_json::from_value(serde_json::Value::Object(first.credential)).ok()
   }
 
-  /// The provider's accounts, in order (none for an MCP server).
   #[must_use]
   pub fn accounts(&self, provider: &str) -> Vec<super::accounts::Account> {
     match self.0.get(provider) {
@@ -109,7 +83,6 @@ impl AuthStorageData {
     }
   }
 
-  /// Make `credential` the provider's one credential (its only account).
   pub fn insert(&mut self, provider: &str, credential: &AuthCredential) {
     if let Ok(serde_json::Value::Object(object)) = serde_json::to_value(credential) {
       let entry = if super::accounts::keeps_accounts(provider) {
@@ -131,7 +104,6 @@ impl AuthStorageData {
   }
 }
 
-/// Where a usable credential came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum AuthSource {
@@ -141,11 +113,9 @@ pub enum AuthSource {
   Fallback,
   ModelsJsonKey,
   ModelsJsonCommand,
-  /// Marked stale; kept for a later explicit re-login.
   Stale,
 }
 
-/// Auth status without credential values.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AuthStatus {
@@ -154,7 +124,6 @@ pub struct AuthStatus {
   pub label: Option<String>,
 }
 
-/// A stale-marking token for one credential source value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AuthSourceToken {
   pub provider: String,

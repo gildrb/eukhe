@@ -11,9 +11,7 @@ use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
-/// Each corpus case: (argv, needs per-binary sandbox HOME).
 const CORPUS: &[&[&str]] = &[
-  // Help and version.
   &["--version"],
   &["-v"],
   &["--help"],
@@ -50,11 +48,9 @@ const CORPUS: &[&[&str]] = &[
   &["help", "session"],
   &["help", "session", "export"],
   &["help", "config"],
-  // Typos produce suggestions.
   &["help", "schedul"],
   &["help", "schedule", "bogus"],
   &["help", "help", "help"],
-  // Argument parser diagnostics.
   &["-x"],
   &["-x", "--thinking", "bogus"],
   &["--mode"],
@@ -74,8 +70,6 @@ const CORPUS: &[&[&str]] = &[
   &["--list-models"],
   &["--list-models", "gpt"],
   &["--list-models=gpt"],
-  // Daemon client connect failure against a socket that never exists: the
-  // full error text (socket + daemon log path) is deterministic.
   &[
     "--daemon-socket",
     "/nonexistent-eukhe-daemon-differential.sock",
@@ -105,7 +99,6 @@ const CORPUS: &[&[&str]] = &[
     "stop",
     "some-agent",
   ],
-  // Flag interdependency validation.
   &["--fork", "x", "--continue"],
   &["--fork", "x", "--resume", "y"],
   &["--fork", "x", "--no-session"],
@@ -119,7 +112,6 @@ const CORPUS: &[&[&str]] = &[
     "--mode",
     "json",
   ],
-  // Removed commands.
   &["daemon"],
   &["daemon", "foo"],
   &["app"],
@@ -138,7 +130,6 @@ const CORPUS: &[&[&str]] = &[
   &["shutdown"],
   &["shutdown", "--json"],
   &["shutdown", "--force", "--json"],
-  // Public command routing and validation.
   &["--offline", "status"],
   &["--verbose", "status", "--json"],
   &["--help", "status"],
@@ -164,7 +155,6 @@ const CORPUS: &[&[&str]] = &[
   &["attach", "a", "--resume=x"],
   &["attach", "a", "--continue"],
   &["attach", "a", "--fork"],
-  // model/session command rewrites.
   &["model"],
   &["model", "bogus"],
   &["model", "list", "x", "y"],
@@ -180,10 +170,7 @@ const CORPUS: &[&[&str]] = &[
   &["session", "export"],
   &["session", "export", "a", "b", "c"],
   &["session", "export", "--x"],
-  // config command validation (the interactive view itself is excluded:
-  // it needs a terminal).
   &["config", "x"],
-  // update command validation.
   &["update", "--self"],
   &["update", "package"],
   &["update", "--extensions"],
@@ -191,7 +178,6 @@ const CORPUS: &[&[&str]] = &[
   &["update", "self", "pkg"],
   &["update", "--bogus"],
   &["update", "--force", "--self"],
-  // package command validation.
   &["package"],
   &["package", "bogus"],
   &["package", "uninstall"],
@@ -215,7 +201,6 @@ const CORPUS: &[&[&str]] = &[
   &["package", "update", "--extension", "x", "y"],
   &["package", "update", "--extensions", "--rollback"],
   &["package", "update", "--stable", "some-source"],
-  // MCP management (stateful cases share one sandbox HOME per binary).
   &["mcp"],
   &["mcp", "bogus"],
   &["mcp", "list", "x"],
@@ -303,7 +288,6 @@ fn run(binary: &Path, args: &[&str], sandbox: &Path) -> InvocationOutput {
     .env("EUKHE_CODING_AGENT_DIR", sandbox.join("agent"))
     .env("TMPDIR", sandbox.join("tmp"))
     .env("TMPDIR", sandbox.join("tmp"))
-    // An inherited daemon socket would aim discovery at the real daemon.
     .env_remove("EUKHE_DAEMON_SOCKET")
     .env("EUKHE_OFFLINE", "1")
     .current_dir(sandbox.join("cwd"))
@@ -317,24 +301,16 @@ fn run(binary: &Path, args: &[&str], sandbox: &Path) -> InvocationOutput {
   }
 }
 
-/// Normalize version numbers so the TS product version (0.9.x) and the Rust
-/// workspace version can be compared structurally.
 fn normalize(text: &str, sandbox_roots: &[&Path]) -> String {
   let mut text = text.to_string();
-  // Sandbox paths leak into cwd-related error messages; normalize them so
-  // the per-binary sandbox roots compare equal.
   for root in sandbox_roots {
     text = text.replace(&root.display().to_string(), "<SANDBOX>");
   }
-  // Docs paths in login guidance resolve to each binary's own install dir
-  // (package dir); compare the shape, not the installation location.
   text = normalize_docs_paths(&text);
   text = normalize_prompt_command_rows(&text);
   normalize_versions(&text)
 }
 
-/// Remove the `prompt` command row from top-level help (the Rust binary
-/// lists a command the TS binary does not have yet).
 fn normalize_prompt_command_rows(text: &str) -> String {
   text
     .lines()
@@ -346,7 +322,6 @@ fn normalize_prompt_command_rows(text: &str) -> String {
     .join("\n")
 }
 
-/// Replace `<any dir>/docs/providers.md|models.md` lines with a placeholder.
 fn normalize_docs_paths(text: &str) -> String {
   text
     .lines()
@@ -384,8 +359,6 @@ fn normalize_versions(text: &str) -> String {
       {
         let _ = write!(out, "X{}.X.X", if trailing { "." } else { "" });
       } else {
-        // Non-version digit runs are kept verbatim: trimming here
-        // would corrupt adjacent separators (e.g. git fetch ranges).
         out.push_str(token);
       }
     } else {
@@ -484,7 +457,6 @@ fn differential_env_flag_cases_match_ts_binary() {
   let rs_sandbox = sandbox("rs-env");
   let sandbox_roots: Vec<&Path> = vec![&ts_sandbox, &rs_sandbox];
 
-  // EUKHE_STARTUP_BENCHMARK is rejected outside interactive mode.
   for case in [&["-p", "hi"][..], &["--print"][..], &["--mode", "json"][..]] {
     let ts_out = run_with_env(&ts, case, &ts_sandbox, &[("EUKHE_STARTUP_BENCHMARK", "1")]);
     let rs_out = run_with_env(
@@ -518,8 +490,6 @@ fn fixture_session() -> String {
     + "\n"
 }
 
-/// The base64-embedded session data of an exported file, decoded and parsed
-/// (the wire contract is the decoded JSON, not the base64 bytes).
 fn exported_session_data(html: &str) -> serde_json::Value {
   use base64::Engine as _;
   let marker = "session-data\" type=\"application/json\">";
@@ -532,8 +502,6 @@ fn exported_session_data(html: &str) -> serde_json::Value {
   serde_json::from_slice(&decoded).expect("session data JSON")
 }
 
-/// The theme CSS custom properties as a sorted set (the TS exporter emits
-/// them in file order, the Rust one sorted - the values are the contract).
 fn exported_css_vars(html: &str) -> Vec<String> {
   let mut vars: Vec<String> = html
     .lines()
@@ -545,10 +513,6 @@ fn exported_css_vars(html: &str) -> Vec<String> {
   vars
 }
 
-/// Differential parity for `session export`: the same fixture exported by
-/// the TS binary and the Rust binary prints the same success line and
-/// produces files carrying the same session data, the same theme CSS
-/// variables, and the same template scaffolding.
 #[test]
 fn differential_session_export_matches_ts_binary() {
   let Some(ts) = ts_binary() else {
@@ -596,14 +560,11 @@ fn differential_session_export_matches_ts_binary() {
   let rs_html =
     std::fs::read_to_string(rs_sandbox.join("cwd").join("out.html")).expect("Rust export");
 
-  // Same session data: header, entries, leaf.
   assert_eq!(
     exported_session_data(&ts_html),
     exported_session_data(&rs_html)
   );
-  // Same theme CSS custom properties.
   assert_eq!(exported_css_vars(&ts_html), exported_css_vars(&rs_html));
-  // Same template scaffolding (the product export template, verbatim).
   for marker in [
     "<title>Session Export</title>",
     "hamburger",
@@ -614,7 +575,6 @@ fn differential_session_export_matches_ts_binary() {
     assert!(rs_html.contains(marker), "Rust export has {marker}");
   }
 
-  // The missing-file error is the same surface too.
   let ts_missing = run(&ts, &["session", "export", "nope.jsonl"], &ts_sandbox);
   let rs_missing = run(&rust, &["session", "export", "nope.jsonl"], &rs_sandbox);
   assert_eq!(ts_missing.exit_code, rs_missing.exit_code);

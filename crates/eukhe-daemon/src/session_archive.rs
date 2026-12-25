@@ -10,26 +10,20 @@ use crate::lease::canonical_session_path;
 use crate::session_store::{is_durable_storage, session_file_name};
 use eukhe_types::session::is_valid_session_id;
 
-/// Archive directory name under the agent dir.
 pub const ARCHIVE_DIR_NAME: &str = "sessions-archive";
 
-/// The archive location for one agent dir.
 pub fn archive_dir(agent_dir: &Path) -> PathBuf {
   agent_dir.join(ARCHIVE_DIR_NAME)
 }
 
-/// One sessions-dir file the policy evaluates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SweepCandidate {
   pub path: PathBuf,
   pub session_id: String,
   pub modified: SystemTime,
-  /// Resident or scheduled-work-protected: never archived, but counted
-  /// toward the count cap.
   pub protected: bool,
 }
 
-/// Sessions the policy retires, oldest first (the order they archive).
 pub fn plan_archive<'a>(
   candidates: &'a [SweepCandidate],
   policy: &SessionArchivePolicy,
@@ -44,8 +38,6 @@ pub fn plan_archive<'a>(
       continue;
     }
     if let (Some(max_age), Ok(age)) = (max_age, now.duration_since(candidate.modified)) {
-      // The boundary is inclusive: a session is archival the moment it
-      // reaches the age threshold.
       if age >= max_age {
         doomed.push(candidate);
       }
@@ -53,8 +45,6 @@ pub fn plan_archive<'a>(
   }
   if let Some(max_sessions) = policy.max_sessions {
     if candidates.len() > max_sessions {
-      // Keep the newest `max_sessions` files by mtime (ties by path
-      // for determinism); everything older archives unless protected.
       let mut ranked: Vec<&SweepCandidate> = candidates.iter().collect();
       ranked.sort_by(|left, right| {
         right
@@ -75,9 +65,6 @@ pub fn plan_archive<'a>(
   doomed
 }
 
-/// One sweep over the sessions directory: collect candidates, plan, move
-/// the doomed files into the archive. Returns the archived session ids.
-/// Idempotent; a move failure skips that file (the next sweep retries).
 pub fn sweep_sessions(
   sessions_dir: &Path,
   archive_dir: &Path,
@@ -104,8 +91,6 @@ pub fn sweep_sessions(
     match move_all(&moves) {
       Ok(()) => archived.push(candidate.session_id.clone()),
       Err(error) => {
-        // A failed move leaves the session in place; the sweep
-        // retries on its next pass. Degrade, never fail the batch.
         eprintln!(
           "session archive: could not move {}: {error:#}",
           candidate.path.display()
@@ -116,9 +101,6 @@ pub fn sweep_sessions(
   Ok(archived)
 }
 
-/// The moves that carry one session from its directory into `target_dir`:
-/// a durable storage `<id>/` with the legacy `<id>.jsonl` it was imported
-/// from (when that file is still beside it), or a legacy file alone.
 fn session_moves(path: &Path, session_id: &str, target_dir: &Path) -> Vec<(PathBuf, PathBuf)> {
   let Some(parent) = path.parent() else {
     return Vec::new();
@@ -140,9 +122,6 @@ fn session_moves(path: &Path, session_id: &str, target_dir: &Path) -> Vec<(PathB
   moves
 }
 
-/// Run every move of one session; the storage goes first, so a failure
-/// leaves at most the imported legacy file behind (the storage is the
-/// session).
 fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<()> {
   for (source, destination) in moves {
     move_path(source, destination)?;
@@ -150,9 +129,6 @@ fn move_all(moves: &[(PathBuf, PathBuf)]) -> Result<()> {
   Ok(())
 }
 
-/// Restore an archived session into the sessions directory (the resume
-/// path): returns the restored session path (the storage directory, or
-/// the legacy file of a session never imported).
 pub fn restore_session(
   archive_dir: &Path,
   sessions_dir: &Path,
@@ -189,8 +165,6 @@ pub fn restore_session(
   ))
 }
 
-/// Rename with a copy+delete fallback (rename fails across filesystems);
-/// a directory copies recursively.
 fn move_path(source: &Path, destination: &Path) -> Result<()> {
   if fs::rename(source, destination).is_ok() {
     return Ok(());
@@ -222,10 +196,6 @@ fn copy_dir(source: &Path, destination: &Path) -> Result<()> {
   Ok(())
 }
 
-/// One candidate per session directly under the sessions dir (the archive
-/// layout never nests): every durable storage `<id>/` (recency: its newest
-/// file) and every legacy file with a valid first-line `session` header
-/// whose storage does not exist yet.
 fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<SweepCandidate> {
   let mut candidates = Vec::new();
   for (item, modified) in crate::session_scan::roster_items(sessions_dir) {
@@ -239,7 +209,6 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
         (path, session_id)
       }
       crate::session_scan::RosterItem::Legacy(path) => {
-        // A session file is a valid first-line `session` header with an id.
         let Some(header) = crate::session_store::read_session_header(&path) else {
           continue;
         };
@@ -256,17 +225,9 @@ fn collect_candidates(sessions_dir: &Path, protected: &HashSet<PathBuf>) -> Vec<
   candidates
 }
 
-/// Sweep cadence (TS idle-eviction precedent: a boot sweep, then a
-/// periodic re-sweep at the TS max sweep interval).
 const SWEEP_INTERVAL: Duration = Duration::from_mins(5);
-/// The periodic loop sleeps in chunks so a shutdown exits promptly.
 const SWEEP_SLEEP_CHUNK: Duration = Duration::from_secs(5);
 
-/// The daemon's archive-sweep loop: one sweep at boot, then every
-/// [`SWEEP_INTERVAL`] until the supervisor shuts down. Each pass also
-/// sweeps the staging leftovers ([`run_staging_sweep`]). Sweep failures
-/// log and retry on the next pass (the sweep is best-effort housekeeping;
-/// it must never take the daemon down).
 pub(crate) async fn archive_sweep_loop(supervisor: &std::sync::Arc<crate::supervisor::Supervisor>) {
   let report = |name: &str, result: Result<()>| {
     if let Err(error) = result {
@@ -288,11 +249,6 @@ pub(crate) async fn archive_sweep_loop(supervisor: &std::sync::Arc<crate::superv
   }
 }
 
-/// One sweep of the import and fork staging directories, delete tombstones
-/// and staging lock files that a crash left behind, at every depth of the
-/// roots where they are made: the sessions dir and the session artifacts
-/// tree (child sessions). A staging dir that a live process holds is never
-/// removed (eukhe-core `sweep_stale_staging_dirs`).
 async fn run_staging_sweep(
   supervisor: &std::sync::Arc<crate::supervisor::Supervisor>,
 ) -> Result<()> {
@@ -320,11 +276,6 @@ async fn run_staging_sweep(
   Ok(())
 }
 
-/// One sweep: resolve the policy from the current settings, collect the
-/// protected paths (resident workers' session files plus sessions with
-/// active scheduled jobs — the disk analogue of the TS idle-eviction
-/// `hasRegisteredCronJob` guard), and move the retired sessions into the
-/// archive directory.
 pub(crate) async fn run_archive_sweep(
   supervisor: &std::sync::Arc<crate::supervisor::Supervisor>,
 ) -> Result<()> {
@@ -345,8 +296,6 @@ pub(crate) async fn run_archive_sweep(
       protected.insert(canonical_session_path(Path::new(session_file)));
     }
   }
-  // Active scheduled jobs own their saved session files: a wake target
-  // must never move (TS `hasRegisteredCronJob` parity for the disk sweep).
   for job in crate::scheduling_catalog::scan_scheduled_jobs(&agent_dir) {
     if job.status == eukhe_core::cron::JobStatus::Active && !job.session_file.is_empty() {
       protected.insert(canonical_session_path(Path::new(&job.session_file)));

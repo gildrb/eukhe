@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_array
-#
-# PROOF: by cases on the value, a string's shape and the `items.type`
-# (ca.lone: the one-item array exactly for `string`).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

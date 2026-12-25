@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_gate_on_bytes
-#
-# PROOF: each disk computes.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

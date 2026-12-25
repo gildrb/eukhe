@@ -9,9 +9,6 @@ use super::{
 const DEFAULT_DELIVERY_MODE: &str = "steer";
 
 pub(crate) struct HeartbeatsUpdate {
-  /// The refresh epoch this snapshot belongs to: a response older than
-  /// the session's current epoch is stale and never overwrites a newer
-  /// catalog.
   pub epoch: u64,
   pub heartbeats: Vec<HeartbeatEntry>,
   pub fetch_error: Option<super::RefreshError>,
@@ -74,7 +71,6 @@ impl SessionUi {
     let next_run = field("nextRunAt").unwrap_or_else(|| "-".to_string());
     let text = match (&command, heartbeat) {
       (ParsedHeartbeatCommand::Status, Some(heartbeat)) => {
-        // TS `showHeartbeat`: a plain text block, not a status.
         self.plain_row(&heartbeat_status_text(heartbeat), view);
         None
       }
@@ -83,8 +79,6 @@ impl SessionUi {
         "Heartbeat set\nDelivery: {}\nNext run: {next_run}",
         field("deliveryMode").unwrap_or_else(|| DEFAULT_DELIVERY_MODE.to_string())
       )),
-      // TS: a pause, resume or clear with no heartbeat changes
-      // nothing, so it refreshes nothing either.
       (_, None) => {
         self.note("No active heartbeat", view);
         self.dirty = true;
@@ -251,12 +245,8 @@ impl SessionUi {
   }
 
   pub(crate) fn apply_heartbeat_update(&mut self, update: HeartbeatsUpdate, view: &mut AgentView) {
-    // The refresh slot frees whether the response landed, failed, or
-    // timed out; a burst's queued refresh runs next.
     self.heartbeat_refresh_in_flight = false;
     let queued = std::mem::take(&mut self.heartbeat_refresh_queued);
-    // A response from an older refresh never overwrites the newer
-    // catalog (an in-flight refresh raced a fresher epoch).
     if update.epoch < self.heartbeat_refresh_epoch {
       if queued {
         self.spawn_heartbeat_refresh();

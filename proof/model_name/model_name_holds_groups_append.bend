@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW model_name_holds_groups_append
-#
-# PROOF: by induction on g1: a group's row is put before the verdicts of
-# the groups after it, and what follows a row can be appended after it
-# (LH.mnh.row_app).
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

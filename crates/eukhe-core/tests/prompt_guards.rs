@@ -17,8 +17,6 @@ use eukhe_core::prompts::system_prompt::{
 };
 use eukhe_core::skills::load_skills_from_dir;
 
-/// The workspace bundled skills directory (source-checkout layout):
-/// eukhe-core lives at `<root>/crates/eukhe-core`.
 fn bundled_skills_dir() -> std::path::PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR"))
     .ancestors()
@@ -36,9 +34,6 @@ fn sorted_bundled_skills() -> Vec<eukhe_core::skills::Skill> {
   loaded.skills
 }
 
-/// Strings that only dynamic segments generate. If one of these ever
-/// appears in a static layer file, the cached prefix has started leaking
-/// per-session content.
 const DYNAMIC_ONLY_MARKERS: &[&str] = &[
   "Working directory:",
   "Recursive agent depth:",
@@ -93,8 +88,6 @@ fn cached_prefix_is_stable_across_sessions() {
   }];
   let second = system_prompt_breakdown(&options);
 
-  // The cacheable prefix is byte-identical and exactly the layered static
-  // content; every per-session value lives after it.
   assert_eq!(first.cached_prefix_len, second.cached_prefix_len);
   assert_eq!(
     &first.assembled[..first.cached_prefix_len],
@@ -108,7 +101,6 @@ fn cached_prefix_is_stable_across_sessions() {
     )
   );
 
-  // The tails carry each session's own values.
   let first_tail = &first.assembled[first.cached_prefix_len..];
   assert!(first_tail.contains("Current date: "));
   assert!(first_tail.contains("Working directory: /first/cwd"));
@@ -122,15 +114,12 @@ fn cached_prefix_is_stable_across_sessions() {
   assert!(second_tail.contains("You are a child agent spawned by orchestrator."));
   assert!(second_tail.contains("# Project Context"));
   assert!(second_tail.contains("# Additional Guidance"));
-  // The constant closing `<critical>` block follows the appended prompt;
-  // the project's instructions and the environment follow it.
   let closing = eukhe_core::prompts::closing_block(None).expect("the layered prompt closes");
   assert!(second_tail.contains(&format!(
     "And one more thing.\n\n{closing}\n\n# Project Context"
   )));
   assert!(second_tail.ends_with("Working directory: /completely/different"));
 
-  // Static segments all sit inside the cached prefix, dynamic ones after.
   for segment in &first.segments {
     let inside = first
       .assembled
@@ -145,15 +134,6 @@ fn cached_prefix_is_stable_across_sessions() {
   }
 }
 
-/// Host-request types that are host-internal plumbing, not model-facing
-/// programmatic tools (the prompt must not document them). The `@remote`
-/// decorator sends `remote.register`; the model reaches the functions it
-/// announces through `dyn`. `jobs.wait_event` is the kernel telling a
-/// `jobs.wait` in flight that one of its `bash()` handles settled. The
-/// workflow tool's agents read the session's tree facts
-/// (`rlm.tree_facts`); a factory's writing states admit and end their batches
-/// through `tree.batch*`, and its executor reports each run's end to the
-/// agent through `factory.report`.
 const INTERNAL_HOST_REQUESTS: &[&str] = &[
   "model.info",
   "mcp.config",
@@ -168,8 +148,6 @@ const INTERNAL_HOST_REQUESTS: &[&str] = &[
   "factory.report",
 ];
 
-/// Map one registered host-request type to the prompt token that documents
-/// it. `None` when the request is host-internal.
 fn prompt_token_for_host_request(request: &str) -> Option<String> {
   if INTERNAL_HOST_REQUESTS.contains(&request) {
     return None;
@@ -178,7 +156,6 @@ fn prompt_token_for_host_request(request: &str) -> Option<String> {
     match request {
       "rlm.run" => "rlm.spawn",
       "rlm.progress.note" => "rlm.progress_note",
-      // `directors.remind` and `directors.force_tool` both send it.
       "directors.push" => "directors.remind",
       "agent_observe.list" | "agent_message.list_agents" => "agent_observe.list_agents",
       "agent_observe.get" => "agent_observe.get_agent",
@@ -194,9 +171,6 @@ fn prompt_token_for_host_request(request: &str) -> Option<String> {
   )
 }
 
-/// Kernel-side programmatic tools implemented by the vendored
-/// `eukhe-runtime` package (generic MCP calls). Update together with
-/// the runtime sidecar.
 const KERNEL_LOCAL_TOKENS: &[&str] = &[
   "mcp.list_tools",
   "mcp.call_tool",
@@ -204,8 +178,6 @@ const KERNEL_LOCAL_TOKENS: &[&str] = &[
   "mcp.describe_tool",
 ];
 
-/// The harness-state API of the vendored runtime (`rlm.harness` CRUD and
-/// `rlm.get_harness_state`). Update together with the runtime sidecar.
 const HARNESS_TOKENS: &[&str] = &[
   "rlm.harness.create_memory",
   "rlm.harness.update_memory",
@@ -226,7 +198,6 @@ const HARNESS_TOKENS: &[&str] = &[
   "rlm.get_harness_state",
 ];
 
-/// A host-request type literal: lowercase dotted name (`rlm.collect`).
 fn is_request_type_literal(literal: &str) -> bool {
   !literal.is_empty()
     && literal
@@ -239,12 +210,6 @@ fn is_request_type_literal(literal: &str) -> bool {
     && literal.contains('.')
 }
 
-/// Scan the eukhe-core sources for every host-request type the session engine
-/// registers: `handlers.register("<type>", ...)` literals plus
-/// `for request_type in [ "<type>", ... ]` loop tables. Test-only modules
-/// (`tests.rs` files and `tests/` directories, compiled under
-/// `#[cfg(test)]`) register probe handlers that are not product surface, so
-/// the scan skips them.
 fn registered_host_requests() -> BTreeSet<String> {
   let src_root = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
   let mut found = BTreeSet::new();
@@ -266,8 +231,6 @@ fn registered_host_requests() -> BTreeSet<String> {
         continue;
       }
       let source = std::fs::read_to_string(&path).expect("read source");
-      // Direct registrations: the first string literal after each
-      // `.register(` (the request type comes first in the call).
       for remainder in source.split(".register(").skip(1) {
         if let Some(literal) = first_string_literal(remainder) {
           if is_request_type_literal(&literal) {
@@ -275,7 +238,6 @@ fn registered_host_requests() -> BTreeSet<String> {
           }
         }
       }
-      // Loop tables: `for request_type in [ "a.b", ... ]`.
       for remainder in source.split("for request_type in").skip(1) {
         let Some(open) = remainder.find('[') else {
           continue;
@@ -317,9 +279,6 @@ fn all_string_literals(text: &str) -> Vec<String> {
   literals
 }
 
-/// Kernel-bound REPL names from the real bootstrap code (`rlm`, `bash`,
-/// `mcp`, and the `rlm.fs` document functions), derived from
-/// `build_rlm_bootstrap_code`.
 fn kernel_bound_names() -> BTreeSet<String> {
   let code = eukhe_core::kernel::bootstrap::build_rlm_bootstrap_code(&[]);
   let mut names = BTreeSet::new();
@@ -341,8 +300,6 @@ fn kernel_bound_names() -> BTreeSet<String> {
   names
 }
 
-/// One bundled Python skill's public module-level functions (column-zero
-/// `def`/`async def` only, so nested helpers stay out).
 fn python_skill_functions(package_path: &Path) -> Vec<String> {
   let mut functions = Vec::new();
   let mut stack = vec![package_path.to_path_buf()];
@@ -377,10 +334,6 @@ fn python_skill_functions(package_path: &Path) -> Vec<String> {
   functions
 }
 
-/// Bundled skills that are auth-gated builtin MCP integrations: they are
-/// disabled in sessions whose user is not logged into the integration, so
-/// the prompt documents them only through the dynamic skills inventory (and
-/// its generic "additional skills may exist" note), not as API surface.
 fn auth_gated_bundled_skills() -> BTreeSet<String> {
   eukhe_core::mcp::BUILTIN_MCP_CATALOG
     .iter()
@@ -388,8 +341,6 @@ fn auth_gated_bundled_skills() -> BTreeSet<String> {
     .collect()
 }
 
-/// (import name, public functions) for every bundled Python skill that is
-/// always available (auth-gated integrations excluded).
 fn bundled_python_skills() -> Vec<(String, Vec<String>)> {
   let gated = auth_gated_bundled_skills();
   sorted_bundled_skills()
@@ -412,9 +363,6 @@ fn bundled_python_skills() -> Vec<(String, Vec<String>)> {
     .collect()
 }
 
-/// The surface tokens the prompt is allowed to document: kernel-bound names,
-/// registered host requests, bundled Python skills, and the runtime-package
-/// (harness + generic MCP) API.
 fn allowed_surface_tokens() -> BTreeSet<String> {
   let mut allowed = BTreeSet::new();
   allowed.extend(kernel_bound_names());
@@ -435,9 +383,6 @@ fn allowed_surface_tokens() -> BTreeSet<String> {
   allowed
 }
 
-/// The surface tokens the prompt MUST document. Stricter than the allowed
-/// set: skill entry points (`run`/`status`) are callable through the module
-/// itself, so the module bullet suffices for them.
 fn required_surface_tokens() -> BTreeSet<String> {
   let mut required = BTreeSet::new();
   for request in registered_host_requests() {
@@ -460,8 +405,6 @@ fn required_surface_tokens() -> BTreeSet<String> {
   required
 }
 
-/// Surface tokens a markdown text documents: bullet entries whose first
-/// backtick token is a lowercase module path.
 fn bullet_tokens(text: &str) -> BTreeSet<String> {
   let mut documented = BTreeSet::new();
   for line in text.lines() {
@@ -487,8 +430,6 @@ fn bullet_tokens(text: &str) -> BTreeSet<String> {
   documented
 }
 
-/// Every bundled skill's `SKILL.md` and `references/*.md`, concatenated:
-/// what the model reaches by progressive disclosure.
 fn bundled_skill_text() -> String {
   let mut text = String::new();
   for skill in sorted_bundled_skills() {
@@ -537,8 +478,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
     );
   }
 
-  // Nothing phantom in a skill's API list: a bullet on a skill module or
-  // `mcp` names a real function.
   let skill_modules: BTreeSet<String> = bundled_python_skills()
     .into_iter()
     .map(|(import, _)| import)
@@ -554,7 +493,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
     }
   }
 
-  // Once: the system prompt never carries a skill's API.
   let both: Vec<&String> = core.intersection(&skill_bullets).collect();
   assert!(
     both.is_empty(),
@@ -580,15 +518,6 @@ fn each_tool_is_documented_once_in_the_core_layer_or_its_skill() {
   }
 }
 
-/// The packaged skill set at TS tip `f62dae4d0`
-/// (`packages/coding-agent/skills/`) minus the upstream product skill and
-/// the network web-search skill this fork drops, and the `edit`
-/// skill the kernel's document functions replaced — the generic `mcp` doc
-/// skill in, the per-service linear/notion pair out (TS removed theirs when
-/// the generic MCP surface landed) — plus this fork's `autoresearch`,
-/// `directors`, `factory` and `subagents` (the `rlm.*` subagent API the
-/// core layer no longer carries), plus `jj-workspaces` (the `eukhe workspace`
-/// checkouts).
 const TS_PACKAGED_SKILL_SET: &[&str] = &[
   "agent-message",
   "agent-observe",
@@ -605,9 +534,6 @@ const TS_PACKAGED_SKILL_SET: &[&str] = &[
   "subagents",
 ];
 
-/// The bundled skills directory matches the TS packaged set name-for-name:
-/// the generic `mcp` skill is present and markdown-only, and the retired
-/// per-service pair (linear/notion) is gone.
 #[test]
 fn bundled_skills_match_the_ts_packaged_set() {
   let skills = sorted_bundled_skills();
@@ -632,19 +558,9 @@ fn bundled_skills_match_the_ts_packaged_set() {
   );
 }
 
-/// Description size limit of the Agent Skills standard (bytes).
 const DESCRIPTION_LIMIT: usize = 1024;
-/// Body budget of a bundled `SKILL.md` (bytes after the frontmatter): the
-/// procedure and judgment only; signatures and long reference go to
-/// `references/`.
 const BODY_BUDGET: usize = 2560;
 
-/// Every bundled skill loads without a diagnostic; its description is
-/// within the limit and unlike every other one (distinct triggers); its body
-/// is within the budget; every relative link in it resolves; and every
-/// golden routing example in `evals/cases.jsonl` is a
-/// `{prompt, expect_skill, expect}` object whose `expect_skill` is a
-/// bundled skill or `null`.
 #[test]
 fn bundled_skills_stay_within_the_prompt_budget() {
   let loaded = load_skills_from_dir(&bundled_skills_dir(), "package");
@@ -708,9 +624,6 @@ fn bundled_skills_stay_within_the_prompt_budget() {
   }
 }
 
-/// The generic mcp skill loads through the normal markdown discovery and
-/// renders in the `<skills>` inventory exactly like any other markdown
-/// skill: one `- name: description` line, without a `(python: ...)` import.
 #[test]
 fn generic_mcp_skill_renders_in_the_prompt_inventory() {
   let mut options = BuildSystemPromptOptions {
@@ -732,7 +645,6 @@ fn generic_mcp_skill_renders_in_the_prompt_inventory() {
     inventory.lines().any(|line| line.starts_with("- mcp: ")),
     "a markdown skill's line names no python import:\n{inventory}"
   );
-  // The prompt documents the discovery surface the skill describes.
   options.generic_mcp_servers = vec!["notion".into()];
   let second = system_prompt_breakdown(&options);
   assert!(second

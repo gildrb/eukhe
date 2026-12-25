@@ -16,7 +16,6 @@ use super::docs::LOOP_MODE_DOC;
 use super::drive::{core_error, decide, iteration_prompt, Facts, Input, LoopHost, Mode};
 use crate::durable::autonomous::read_doc;
 
-/// The loop extension's hook registration on `pi.generation`.
 pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
   let before = host.clone();
   let yielded = host.clone();
@@ -57,8 +56,6 @@ pub(crate) fn generation_hooks(host: &LoopHost) -> HookRegistration {
 }
 
 impl LoopHost {
-  /// A loop that waits for its prompt adopts the newest prompt the user
-  /// sent after it started waiting.
   async fn adopt(&self, api: &HookApi, cx: &Context) -> SessionResult<()> {
     let conversation_id = api.conversation_id();
     if !read_doc(api, &LOOP_MODE_DOC, conversation_id, cx)
@@ -87,8 +84,6 @@ impl LoopHost {
     Ok(())
   }
 
-  /// The loop's step at a final answer; `Some` continues the run with
-  /// the loop's prompt as its next iteration.
   #[tracing::instrument(skip_all)]
   async fn on_yield(
     &self,
@@ -108,8 +103,6 @@ impl LoopHost {
       let (_, act) = step(&doc.state, &LoopEvent::Restart).map_err(|error| core_error(&error))?;
       return Ok(match act {
         LoopAct::Resume { iteration, text } if iteration == record.iteration => {
-          // The frame the original continuation carried: a rerun
-          // repeats it byte for byte, nothing is decided again.
           Some(iteration_prompt(&doc, iteration, &text))
         }
         LoopAct::Resume { .. }
@@ -121,7 +114,6 @@ impl LoopHost {
         | LoopAct::Defer => None,
       });
     }
-    // A turn whose first request never asked (a rerun) is adopted here.
     self.adopt(api, cx).await?;
     let conversation = self.conversation(conversation_id, cx).await?;
     self

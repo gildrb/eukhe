@@ -21,14 +21,12 @@ fn env(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// Fails the case unless every variable in `names` is set.
 fn require_env(names: &[&str]) {
   for name in names {
     assert!(env(name).is_some(), "{name} must be set to run this test");
   }
 }
 
-/// TS `hasAzureOpenAICredentials()`.
 fn require_azure_credentials() {
   require_env(&["AZURE_OPENAI_API_KEY"]);
   assert!(
@@ -37,8 +35,6 @@ fn require_azure_credentials() {
   );
 }
 
-/// TS `resolveAzureDeploymentName()`: `AZURE_OPENAI_DEPLOYMENT_NAME_MAP` is a
-/// comma-separated `modelId=deploymentName` list.
 fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map = env("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   let mut found = None;
@@ -61,7 +57,6 @@ fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   found
 }
 
-/// TS `hasBedrockCredentials()`.
 fn require_bedrock_credentials() {
   assert!(
         env("AWS_PROFILE").is_some()
@@ -71,12 +66,10 @@ fn require_bedrock_credentials() {
     );
 }
 
-/// TS `resolveApiKey(provider)`: the resolved OAuth token.
 fn oauth_token(variable: &str) -> String {
   env(variable).unwrap_or_else(|| panic!("{variable} must be set to run this test"))
 }
 
-/// Vertex `{ project, location }` (`GOOGLE_CLOUD_PROJECT || GCLOUD_PROJECT`).
 fn vertex_options() -> JsonValue {
   let project = env("GOOGLE_CLOUD_PROJECT")
     .or_else(|| env("GCLOUD_PROJECT"))
@@ -90,7 +83,6 @@ fn model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("model {provider}/{id}"))
 }
 
-/// Options with API-specific keys (TS `StreamOptions & Record<string, unknown>`).
 fn options(extra: &JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions::default();
   if let JsonValue::Object(entries) = extra {
@@ -120,8 +112,6 @@ fn websocket(api_key: String, extra: &JsonValue) -> ProviderStreamOptions {
   options
 }
 
-/// TS `{ retry: N }`: runs `attempt` until it passes, at most `attempts` times,
-/// and re-raises the last failure.
 async fn with_retry<F, Fut>(attempts: u32, attempt: F)
 where
   F: Fn() -> Fut,
@@ -164,8 +154,6 @@ fn context(system_prompt: &str, messages: Vec<Message>, tools: Option<Vec<Tool>>
   }
 }
 
-/// Calculator tool definition (same as examples). `StringEnum` because Google's
-/// API doesn't support the `anyOf`/`const` patterns `Type.Enum` generates.
 fn calculator_tool() -> Tool {
   let schema = Type::object([
     (
@@ -294,8 +282,6 @@ async fn handle_tool_call(model: Model, options: ProviderStreamOptions) {
         };
         assert_eq!(tool_call.name, "math_operation");
         accumulated_tool_args.push_str(&delta);
-        // `arguments` is always a (possibly empty) parsed object while streaming;
-        // the Rust type guarantees it is never undefined/null.
       }
       AssistantMessageEvent::ToolCallEnd {
         content_index,
@@ -466,7 +452,7 @@ async fn multi_turn(model: Model, options: ProviderStreamOptions) {
   let mut all_text_content = String::new();
   let mut has_seen_thinking = false;
   let mut has_seen_tool_calls = false;
-  let max_turns = 5; // Prevent infinite loops
+  let max_turns = 5;
 
   for _ in 0..max_turns {
     let response = common::env_models()
@@ -531,7 +517,6 @@ async fn multi_turn(model: Model, options: ProviderStreamOptions) {
   assert!(all_text_content.contains("887"), "{all_text_content}");
 }
 
-/// One ignored live case: `attempts` is the TS `{ retry: N }`.
 macro_rules! live {
   ($name:ident, $reason:literal, $attempts:literal, $body:expr) => {
     #[tokio::test]
@@ -544,7 +529,6 @@ macro_rules! live {
 
 const NO_OPTIONS: JsonValue = JsonValue::Null;
 
-// Gemini Provider (gemini-2.5-flash)
 macro_rules! gemini {
   ($name:ident, $scenario:ident, $extra:expr) => {
     live!(
@@ -581,7 +565,6 @@ gemini!(
 );
 gemini!(gemini_should_handle_image_input, handle_image, NO_OPTIONS);
 
-// Google Vertex Provider (gemini-3-flash-preview)
 macro_rules! vertex {
     ($name:ident, $scenario:ident, $thinking:expr) => {
         live!(
@@ -642,8 +625,6 @@ vertex!(
   NO_OPTIONS
 );
 
-/// TS `{ ...getModel("openai", "gpt-4o-mini"), api: "openai-completions" }`
-/// without `compat`.
 fn openai_completions_model() -> Model {
   Model {
     api: Api::parse("openai-completions"),
@@ -652,7 +633,6 @@ fn openai_completions_model() -> Model {
   }
 }
 
-// OpenAI Completions Provider (gpt-4o-mini)
 macro_rules! openai_completions {
   ($name:ident, $scenario:ident) => {
     live!(
@@ -677,7 +657,6 @@ openai_completions!(
 openai_completions!(openai_completions_should_handle_streaming, handle_streaming);
 openai_completions!(openai_completions_should_handle_image_input, handle_image);
 
-/// A suite keyed by one env var: `provider/model` with per-case options.
 macro_rules! keyed {
     ($name:ident, $reason:literal, [$($var:literal),+], $attempts:literal, $provider:literal, $model:literal, $scenario:ident, $extra:expr) => {
         live!($name, $reason, $attempts, async {
@@ -687,7 +666,6 @@ macro_rules! keyed {
     };
 }
 
-// DeepSeek Provider (deepseek-flash via OpenAI Completions)
 macro_rules! deepseek {
   ($name:ident, $scenario:ident, $extra:expr) => {
     keyed!(
@@ -728,7 +706,6 @@ deepseek!(
   json!({ "reasoningEffort": "high" })
 );
 
-// OpenAI Responses Provider (gpt-5.4)
 macro_rules! openai_responses {
   ($name:ident, $attempts:literal, $scenario:ident, $extra:expr) => {
     keyed!(
@@ -780,7 +757,6 @@ openai_responses!(
   NO_OPTIONS
 );
 
-// Anthropic Provider (claude-haiku-4-5)
 macro_rules! anthropic {
   ($name:ident, $scenario:ident, $extra:expr) => {
     keyed!(
@@ -816,7 +792,6 @@ anthropic!(
   NO_OPTIONS
 );
 
-// Azure OpenAI Responses Provider (gpt-4o-mini)
 macro_rules! azure {
     ($name:ident, $scenario:ident) => {
         live!(
@@ -852,8 +827,6 @@ azure!(
   handle_image
 );
 
-/// The five-case suite most OpenAI-compatible providers share, inside a
-/// module named after the provider so the test path reads `<provider>::<case>`.
 macro_rules! five_case_suite {
     ($prefix:ident, $reason:literal, [$($var:literal),+], $provider:literal, $model:literal, $thinking:expr) => {
         mod $prefix {
@@ -867,7 +840,6 @@ macro_rules! five_case_suite {
     };
 }
 
-// xAI Provider (grok-4.7 via OpenAI Responses)
 five_case_suite!(
   xai,
   "needs XAI_API_KEY; run with --ignored",
@@ -876,7 +848,6 @@ five_case_suite!(
   "grok-4.7",
   json!({ "reasoningEffort": "medium" })
 );
-// Groq Provider (gpt-oss-20b via OpenAI Completions)
 five_case_suite!(
   groq,
   "needs GROQ_API_KEY; run with --ignored",
@@ -885,7 +856,6 @@ five_case_suite!(
   "openai/gpt-oss-20b",
   json!({ "reasoningEffort": "medium" })
 );
-// Cerebras Provider (gpt-oss-120b via OpenAI Completions)
 five_case_suite!(
   cerebras,
   "needs CEREBRAS_API_KEY; run with --ignored",
@@ -894,7 +864,6 @@ five_case_suite!(
   "gpt-oss-120b",
   json!({ "reasoningEffort": "medium" })
 );
-// Cloudflare Workers AI Provider (Kimi K2.6 via OpenAI Completions)
 five_case_suite!(
   cloudflare_workers_ai,
   "needs CLOUDFLARE_API_KEY and CLOUDFLARE_ACCOUNT_ID; run with --ignored",
@@ -903,7 +872,6 @@ five_case_suite!(
   "@cf/moonshotai/kimi-k2.6",
   json!({ "reasoningEffort": "medium" })
 );
-// Cloudflare AI Gateway → Workers AI (Kimi K2.6 via /compat)
 five_case_suite!(
   cloudflare_ai_gateway_workers_ai,
   "needs CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID and CLOUDFLARE_GATEWAY_ID; run with --ignored",
@@ -917,7 +885,6 @@ five_case_suite!(
   json!({ "reasoningEffort": "medium" })
 );
 
-/// Cloudflare AI Gateway BYOK suites: the upstream key goes in `Authorization`.
 macro_rules! gateway_byok {
     ($prefix:ident, $reason:literal, $key_var:literal, $model:literal, $effort:literal) => {
         mod $prefix {
@@ -951,7 +918,6 @@ macro_rules! gateway_byok {
         }
     };
 }
-// Cloudflare AI Gateway → OpenAI BYOK (gpt-5.1 via /openai responses)
 gateway_byok!(
     cloudflare_ai_gateway_openai_byok,
     "needs CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID and OPENAI_API_KEY; run with --ignored",
@@ -959,7 +925,6 @@ gateway_byok!(
     "gpt-5.1",
     "medium"
 );
-// Cloudflare AI Gateway → Anthropic BYOK (claude-sonnet-4-5 via /anthropic messages)
 gateway_byok!(
     cloudflare_ai_gateway_anthropic_byok,
     "needs CLOUDFLARE_API_KEY, CLOUDFLARE_ACCOUNT_ID, CLOUDFLARE_GATEWAY_ID and ANTHROPIC_API_KEY; run with --ignored",
@@ -968,7 +933,6 @@ gateway_byok!(
     "high"
 );
 
-// Hugging Face Provider (Kimi-K2.5 via OpenAI Completions)
 five_case_suite!(
   huggingface,
   "needs HF_TOKEN; run with --ignored",
@@ -978,7 +942,6 @@ five_case_suite!(
   json!({ "reasoningEffort": "medium" })
 );
 
-// Together AI Provider (Kimi-K3 via OpenAI Completions)
 five_case_suite!(
   together,
   "needs TOGETHER_API_KEY; run with --ignored",
@@ -998,7 +961,6 @@ keyed!(
   NO_OPTIONS
 );
 
-// Baseten Provider (GLM 5.2 via OpenAI Completions): every case uses the options.
 mod baseten {
   use super::*;
   macro_rules! baseten {
@@ -1013,7 +975,6 @@ mod baseten {
   baseten!(should_handle_multi_turn_with_thinking_and_tools, multi_turn);
 }
 
-// NVIDIA NIM Provider (Nemotron 3 Ultra via OpenAI Completions)
 five_case_suite!(
   nvidia,
   "needs NVIDIA_API_KEY; run with --ignored",
@@ -1023,7 +984,6 @@ five_case_suite!(
   json!({ "reasoningEffort": "high" })
 );
 
-// OpenRouter Provider (glm-4.5v via OpenAI Completions)
 mod openrouter {
   use super::*;
   macro_rules! openrouter {
@@ -1063,7 +1023,6 @@ mod openrouter {
   openrouter!(should_handle_image_input, 3, handle_image, NO_OPTIONS);
 }
 
-/// Vercel AI Gateway suites (via Anthropic Messages).
 macro_rules! vercel {
   ($prefix:ident, $model:literal) => {
     mod $prefix {
@@ -1134,7 +1093,6 @@ vercel!(
   "openai/gpt-5.1-codex-max"
 );
 
-// zAI Provider (glm-5.2 via OpenAI Completions)
 five_case_suite!(
   zai,
   "needs ZAI_API_KEY; run with --ignored",
@@ -1154,7 +1112,6 @@ keyed!(
   NO_OPTIONS
 );
 
-// Mistral Provider (devstral-medium-latest); thinking cases use mistral-small-2603.
 mod mistral_devstral {
   use super::*;
   macro_rules! case {
@@ -1203,7 +1160,6 @@ mod mistral_devstral {
   );
 }
 
-// Mistral Provider (pixtral-12b with image support)
 mod mistral_pixtral {
   use super::*;
   macro_rules! case {
@@ -1226,7 +1182,6 @@ mod mistral_pixtral {
   case!(should_handle_image_input, handle_image);
 }
 
-// MiniMax Provider (MiniMax-M2.7 via Anthropic Messages)
 five_case_suite!(
   minimax,
   "needs MINIMAX_API_KEY; run with --ignored",
@@ -1235,7 +1190,6 @@ five_case_suite!(
   "MiniMax-M2.7",
   json!({ "thinkingEnabled": true, "thinkingBudgetTokens": 2048 })
 );
-// Kimi For Coding Provider (kimi-for-coding via Anthropic Messages)
 five_case_suite!(
   kimi_coding,
   "needs KIMI_API_KEY; run with --ignored",
@@ -1244,7 +1198,6 @@ five_case_suite!(
   "kimi-for-coding",
   json!({ "thinkingEnabled": true, "thinkingBudgetTokens": 2048 })
 );
-// Meta Provider (muse-spark-1.3 via OpenAI Responses)
 five_case_suite!(
   meta,
   "needs META_API_KEY; run with --ignored",
@@ -1253,7 +1206,6 @@ five_case_suite!(
   "muse-spark-1.3",
   json!({ "thinkingEnabled": true, "thinkingBudgetTokens": 2048 })
 );
-// Xiaomi MiMo (API billing) Provider (MiMo-V2.5-Pro via Anthropic Messages)
 five_case_suite!(
   xiaomi,
   "needs XIAOMI_API_KEY; run with --ignored",
@@ -1262,7 +1214,6 @@ five_case_suite!(
   "mimo-v2.5-pro",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Xiaomi MiMo Token Plan Provider, CN region
 five_case_suite!(
   xiaomi_token_plan_cn,
   "needs XIAOMI_TOKEN_PLAN_CN_API_KEY; run with --ignored",
@@ -1271,7 +1222,6 @@ five_case_suite!(
   "mimo-v2.5-pro",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Xiaomi MiMo Token Plan Provider, AMS region
 five_case_suite!(
   xiaomi_token_plan_ams,
   "needs XIAOMI_TOKEN_PLAN_AMS_API_KEY; run with --ignored",
@@ -1280,7 +1230,6 @@ five_case_suite!(
   "mimo-v2.5-pro",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Xiaomi MiMo Token Plan Provider, SGP region
 five_case_suite!(
   xiaomi_token_plan_sgp,
   "needs XIAOMI_TOKEN_PLAN_SGP_API_KEY; run with --ignored",
@@ -1289,7 +1238,6 @@ five_case_suite!(
   "mimo-v2.5-pro",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Qwen Token Plan Provider (Qwen3.7-Max, international)
 five_case_suite!(
   qwen_token_plan,
   "needs QWEN_TOKEN_PLAN_API_KEY; run with --ignored",
@@ -1298,7 +1246,6 @@ five_case_suite!(
   "qwen3.7-max",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Qwen Token Plan Individual Provider (Qwen3.8-Max, international)
 five_case_suite!(
   qwen_token_plan_individual,
   "needs QWEN_TOKEN_PLAN_API_KEY; run with --ignored",
@@ -1307,7 +1254,6 @@ five_case_suite!(
   "qwen3.8-max",
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
-// Qwen Token Plan Provider (Qwen3.7-Max, CN region)
 five_case_suite!(
   qwen_token_plan_cn,
   "needs QWEN_TOKEN_PLAN_CN_API_KEY; run with --ignored",
@@ -1317,7 +1263,6 @@ five_case_suite!(
   json!({ "thinkingEnabled": true, "reasoningEffort": "high" })
 );
 
-// Ant Ling Provider (Ling 2.6 Flash via OpenAI Completions); thinking uses Ring-2.6-1T.
 mod ant_ling {
   use super::*;
   macro_rules! case {
@@ -1360,7 +1305,6 @@ mod ant_ling {
   );
 }
 
-/// A case authenticated with the OAuth token in `$var`.
 macro_rules! oauth {
   ($name:ident, $reason:literal, $var:literal, $attempts:literal, $provider:literal, $model:literal, $scenario:ident, $extra:expr) => {
     live!($name, $reason, $attempts, async {
@@ -1374,7 +1318,6 @@ macro_rules! oauth {
   };
 }
 
-// Anthropic OAuth Provider (claude-sonnet-4-6)
 mod anthropic_oauth_sonnet_4_6 {
   use super::*;
   macro_rules! case {
@@ -1411,7 +1354,6 @@ mod anthropic_oauth_sonnet_4_6 {
   case!(should_handle_image_input, handle_image, NO_OPTIONS);
 }
 
-// Anthropic OAuth Provider (claude-opus-4-6 with adaptive thinking)
 mod anthropic_oauth_opus_4_6 {
   use super::*;
   macro_rules! case {
@@ -1453,7 +1395,6 @@ mod anthropic_oauth_opus_4_6 {
   case!(should_handle_image_input, handle_image, NO_OPTIONS);
 }
 
-// GitHub Copilot Provider (gpt-5.3-codex via OpenAI Completions); thinking uses gpt-5-mini.
 mod github_copilot_gpt_5_3_codex {
   use super::*;
   macro_rules! case {
@@ -1514,7 +1455,6 @@ mod github_copilot_gpt_5_3_codex {
   );
 }
 
-// GitHub Copilot Provider (claude-sonnet-4.6 via Anthropic Messages)
 mod github_copilot_claude_sonnet_4_6 {
   use super::*;
   macro_rules! case {
@@ -1554,7 +1494,6 @@ mod github_copilot_claude_sonnet_4_6 {
   case!(should_handle_image_input, 3, handle_image, NO_OPTIONS);
 }
 
-// OpenAI Codex Provider (gpt-5.5)
 mod openai_codex {
   use super::*;
   macro_rules! case {
@@ -1591,7 +1530,6 @@ mod openai_codex {
   case!(should_handle_image_input, handle_image, NO_OPTIONS);
 }
 
-// OpenAI Codex Provider (gpt-5.5 via WebSocket)
 mod openai_codex_websocket {
   use super::*;
   macro_rules! case {
@@ -1629,7 +1567,6 @@ mod openai_codex_websocket {
 
 const BEDROCK_SONNET: &str = "global.anthropic.claude-sonnet-4-5-20250929-v1:0";
 
-// Amazon Bedrock Provider (claude-sonnet-4-5)
 mod bedrock_claude_sonnet_4_5 {
   use super::*;
   macro_rules! case {
@@ -1660,7 +1597,6 @@ mod bedrock_claude_sonnet_4_5 {
   case!(should_handle_image_input, handle_image, NO_OPTIONS);
 }
 
-/// Options whose `onPayload` records the provider payload.
 fn capturing(extra: &JsonValue) -> (ProviderStreamOptions, Arc<Mutex<Option<JsonValue>>>) {
   let captured = Arc::new(Mutex::new(None));
   let sink = Arc::clone(&captured);
@@ -1700,7 +1636,6 @@ async fn say_hi(llm: &Model, options: ProviderStreamOptions) {
   );
 }
 
-// Amazon Bedrock Provider (claude-opus-4-6 interleaved thinking)
 mod bedrock_claude_opus_4_6 {
   use super::*;
 
@@ -1769,21 +1704,15 @@ mod ollama {
   use super::*;
   use std::process::{Child, Command, Stdio};
 
-  /// TS `afterAll`: kills the `ollama serve` this case started.
   struct OllamaServer(Child);
 
   impl Drop for OllamaServer {
     fn drop(&mut self) {
-      // The server may already have exited (e.g. one was already running);
-      // there is nothing to clean up then.
       let _ = self.0.kill();
       let _ = self.0.wait();
     }
   }
 
-  /// TS `beforeAll`: requires `ollama` (and `PI_NO_LOCAL_LLM` unset), pulls
-  /// `gpt-oss:20b` when missing, starts `ollama serve`, and waits until
-  /// `/api/tags` answers.
   async fn start() -> (OllamaServer, Model) {
     assert!(
       env("PI_NO_LOCAL_LLM").is_none(),
@@ -1820,7 +1749,6 @@ mod ollama {
         .expect("spawn ollama serve"),
     );
 
-    // Readiness poll of an external process (TS: first check after 1s, then every 500ms).
     let ready = async {
       tokio::time::sleep(std::time::Duration::from_secs(1)).await;
       loop {

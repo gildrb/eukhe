@@ -2,17 +2,14 @@ use std::borrow::Cow;
 
 use super::js_value::{JsObject, JsValue};
 
-/// `Schema.IsSchemaObject`.
 pub(crate) fn is_schema_object(value: &JsValue) -> bool {
   matches!(value, JsValue::Object(_))
 }
 
-/// `Schema.IsSchema`: a schema object or a boolean schema.
 pub(crate) fn is_schema(value: &JsValue) -> bool {
   matches!(value, JsValue::Object(_) | JsValue::Bool(_))
 }
 
-/// `schema.key` when `key in schema`.
 pub(crate) fn get<'s>(schema: &'s JsValue, key: &str) -> Option<&'s JsValue> {
   if let JsValue::Object(object) = schema {
     object.get_own(key)
@@ -25,7 +22,6 @@ fn string<'s>(schema: &'s JsValue, key: &str) -> Option<&'s str> {
   get(schema, key).and_then(super::js_string)
 }
 
-/// A finite number (`Guard.IsNumber`).
 fn number(schema: &JsValue, key: &str) -> Option<f64> {
   if let Some(JsValue::Number(number)) = get(schema, key) {
     number.is_finite().then_some(*number)
@@ -46,7 +42,6 @@ fn schema_array<'s>(schema: &'s JsValue, key: &str) -> Option<&'s [JsValue]> {
   }
 }
 
-/// An array whose elements are all strings.
 fn string_array(value: &JsValue) -> Option<&[JsValue]> {
   if let JsValue::Array(items) = value {
     items
@@ -58,13 +53,10 @@ fn string_array(value: &JsValue) -> Option<&[JsValue]> {
   }
 }
 
-/// Type names and required keys ignore non-string elements during coercion.
 pub(crate) fn strings(items: &[JsValue]) -> impl Iterator<Item = &str> + Clone {
   items.iter().filter_map(super::js_string)
 }
 
-/// A keyword whose value `Guard.IsObject` accepts: a plain object or an array
-/// (whose entries are its indices).
 #[derive(Clone, Copy)]
 pub(crate) enum Members<'s> {
   Object(&'s JsObject),
@@ -89,7 +81,6 @@ impl<'s> Members<'s> {
     }
   }
 
-  /// `Object.entries(value)`. Only array entries need synthesized names.
   pub(crate) fn entries(self) -> impl Iterator<Item = (Cow<'s, str>, &'s JsValue)> {
     let (object, items) = self.parts();
     object
@@ -104,7 +95,6 @@ impl<'s> Members<'s> {
       )
   }
 
-  /// `Object.getOwnPropertyNames(value)` (arrays add `length`).
   pub(crate) fn keys(self) -> impl Iterator<Item = Cow<'s, str>> {
     let length = matches!(self, Self::Array(_)).then_some(Cow::Borrowed("length"));
     self.entries().map(|(key, _)| key).chain(length)
@@ -127,7 +117,6 @@ impl<'s> Members<'s> {
   }
 }
 
-/// Child values in JS enumeration order, including data keywords.
 pub(super) fn children(value: &JsValue) -> impl Iterator<Item = &JsValue> {
   Members::of(value).into_iter().flat_map(Members::values)
 }
@@ -141,7 +130,6 @@ fn members<'s>(
   members.values().all(valid).then_some(members)
 }
 
-/// `required`: an array of strings.
 pub(crate) fn required(schema: &JsValue) -> Option<&[JsValue]> {
   get(schema, "required").and_then(string_array)
 }
@@ -150,7 +138,6 @@ pub(crate) fn additional_properties(schema: &JsValue) -> Option<&JsValue> {
   schema_value(schema, "additionalProperties")
 }
 
-/// `dependencies`: each value a schema or an array of strings.
 pub(crate) fn dependencies(schema: &JsValue) -> Option<Members<'_>> {
   members(schema, "dependencies", |value| {
     is_schema(value) || string_array(value).is_some()
@@ -167,7 +154,6 @@ pub(crate) fn dependent_schemas(schema: &JsValue) -> Option<Members<'_>> {
   members(schema, "dependentSchemas", is_schema)
 }
 
-/// Only present keys activate dependencies, including inherited properties.
 pub(super) fn active_dependencies<'s: 'a, 'a>(
   members: Option<Members<'s>>,
   object: &'a JsObject,
@@ -186,7 +172,6 @@ pub(crate) fn properties(schema: &JsValue) -> Option<Members<'_>> {
   members(schema, "properties", is_schema)
 }
 
-/// `propertyNames`: any object (arrays included) or boolean.
 pub(crate) fn property_names(schema: &JsValue) -> Option<&JsValue> {
   get(schema, "propertyNames").filter(|value| value.is_object() || is_schema(value))
 }
@@ -207,7 +192,6 @@ pub(crate) fn contains(schema: &JsValue) -> Option<&JsValue> {
   schema_value(schema, "contains")
 }
 
-/// `items`: a schema (unsized) or an array of schemas (sized).
 #[derive(Clone, Copy)]
 pub(crate) enum Items<'s> {
   Unsized(&'s JsValue),
@@ -296,7 +280,6 @@ pub(super) enum Reference<'s> {
   Dynamic(&'s str),
 }
 
-/// Resolution is stateful: each target runs before the next reference resolves.
 pub(super) fn references(schema: &JsValue) -> impl Iterator<Item = Reference<'_>> {
   [
     string(schema, "$ref").map(Reference::Direct),
@@ -307,7 +290,6 @@ pub(super) fn references(schema: &JsValue) -> impl Iterator<Item = Reference<'_>
   .flatten()
 }
 
-/// `const` (any value, `null` included).
 pub(crate) fn const_(schema: &JsValue) -> Option<&JsValue> {
   get(schema, "const")
 }
@@ -336,7 +318,6 @@ pub(crate) fn not(schema: &JsValue) -> Option<&JsValue> {
   schema_value(schema, "not")
 }
 
-/// Schema operands run in keyword order, with fresh contexts for every member.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum Combination {
   All,
@@ -382,7 +363,6 @@ pub(crate) fn unevaluated_properties(schema: &JsValue) -> Option<&JsValue> {
   schema_value(schema, "unevaluatedProperties")
 }
 
-/// `$id` on a schema object.
 pub(crate) fn id(schema: &JsValue) -> Option<&str> {
   string(schema, "$id")
 }
@@ -395,7 +375,6 @@ pub(crate) fn dynamic_anchor(schema: &JsValue) -> Option<&str> {
   string(schema, "$dynamicAnchor")
 }
 
-/// `$recursiveAnchor: true`.
 pub(crate) fn is_recursive_anchor_true(schema: &JsValue) -> bool {
   matches!(get(schema, "$recursiveAnchor"), Some(JsValue::Bool(true)))
 }

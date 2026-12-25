@@ -1,12 +1,3 @@
-# ffi_workflow_admission: workflow admission without a lifetime pool.
-# Wire: bend/wire.bend, using the existing workflow prior/status/row tags.
-#   request 0, prior: Maybe<Sts>, key: Nat, rows: List<Row>
-#           1, concurrency: Nat, user cap: Nat (0: no cap)
-#   reply   admission tag (0 ended | 1 reattach | 2, index reuse | 3 spawn)
-#           effective concurrency: Nat
-# Replies contain no pool or max-agents field. Malformed and overlong
-# requests use the same error form and validation as the existing codecs.
-
 import Base
 import ./wire.bend as W
 import ./workflow.bend as M

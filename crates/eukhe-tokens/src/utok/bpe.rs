@@ -12,9 +12,6 @@ use crate::utok::{
   utf::{DecodedChars, Unit, decoded_cp_units},
 };
 
-/// Firefox/rustc Fx hash: multiplicative word-at-a-time mixing. Rank
-/// lookups hash short byte keys on every merge step; `SipHash` is the
-/// dominant cost there (~30% end-to-end at the default hasher).
 #[derive(Default)]
 struct FxHasher(u64);
 
@@ -48,15 +45,10 @@ type FxMap = HashMap<Box<[u8]>, u32, Fx>;
 
 const SHORT_MAX: usize = 15;
 
-/// A [`pack`]ed short key as four `u32` words. A `u128` key is 16-byte
-/// aligned, which pads every `(key, rank)` bucket from 20 to 32 bytes; the
-/// rank table holds one bucket per short token, ~6 MB of padding on o200k
-/// and Qwen3 combined.
 #[derive(Clone, Copy, PartialEq, Eq)]
 struct ShortKey([u32; 4]);
 
 impl Hash for ShortKey {
-  /// Two word-sized writes: the same Fx mixing a `u128` key got.
   #[inline]
   fn hash<H: Hasher>(&self, state: &mut H) {
     let [a, b, c, d] = self.0;
@@ -65,12 +57,6 @@ impl Hash for ShortKey {
   }
 }
 
-/// Pack a key of ≤15 bytes losslessly into 128 bits: bytes little-endian
-/// at bits 0..len*8, zero padding, length tag at bits 120..128 (a
-/// 15-byte key leaves the top byte free, so equal packs imply equal keys
-/// even across lengths and with NUL bytes). Built from two overlapping
-/// unaligned reads — a variable-length memcpy here benched slower than
-/// hashing the raw bytes; the overlap region ORs identical bits.
 #[inline]
 #[allow(
   clippy::cast_possible_truncation,
@@ -101,18 +87,6 @@ fn pack(key: &[u8]) -> Option<ShortKey> {
   ]))
 }
 
-/// Per-thread memo of merge-loop counts for 2..=15-byte pieces: the dynamic
-/// piece cache of [toks](https://github.com/actual-computer/toks)
-/// (`docs/kernels.md` §6). Pieces the vocabulary misses were 6-22% of the
-/// pieces of English prose, a TypeScript codebase and its Markdown docs, and
-/// 64-84% of them repeated within the same text; a hit costs one probe
-/// where the merge run costs a rank lookup per pair and per merge.
-///
-/// Direct-mapped, overwrite on fill, 16 Ki slots (384 KiB a thread). A slot
-/// holds the merge count of its key under one table, named by
-/// [`RankTable::id`] (0 marks an empty slot); that count depends only on
-/// the key bytes and the table, so an entry stays exact across calls,
-/// inputs and UTF flavors.
 pub(crate) struct PieceMemo {
   slots: Box<[MemoSlot; Self::SLOTS]>,
 }
@@ -146,7 +120,6 @@ impl PieceMemo {
     }
   }
 
-  /// Run `f` with this thread's memo.
   pub(crate) fn with<R>(f: impl FnOnce(&mut Self) -> R) -> R {
     MEMO.with_borrow_mut(f)
   }
@@ -166,30 +139,12 @@ impl PieceMemo {
   }
 }
 
-/// Source of [`RankTable::id`]s; 0 is [`PieceMemo`]'s empty slot.
 static NEXT_TABLE_ID: AtomicU32 = AtomicU32::new(1);
 
-/// Token bytes → rank map decoded from a UTOK1 blob.
-///
-/// Split by key length into three stores, matching the merge loop's
-/// query mix (measured on o200k, M4 Max: +18% english / +34% code /
-/// +14% cjk end-to-end vs a single `FxMap<Box<[u8]>, u32>`):
-///
-/// - 2 bytes — direct-indexed table: the merge seed loop queries every adjacent
-///   byte pair, so over half of all lookups land here as one array load.
-/// - other ≤15 bytes — [`pack`]ed [`ShortKey`]s in an Fx map: KV inline in the
-///   table, no `Box` pointer chase, no byte-wise compare.
-/// - >15 bytes — plain byte-keyed Fx map (~3% of vocab; spans this long are
-///   > almost always misses).
 pub(crate) struct RankTable {
-  /// Rank of 2-byte token `[a, b]` at `a << 8 | b`; `u32::MAX` where
-  /// absent (ranks are vocab indices, far below the sentinel).
   pairs: Box<[u32; 65536]>,
-  /// Tokens of 1 or 3..=15 bytes, keyed by [`pack`].
   short: HashMap<ShortKey, u32, Fx>,
-  /// Tokens longer than 15 bytes.
   long: FxMap,
-  /// Longest token in bytes; callers may use it to bound scans.
   #[cfg_attr(
     not(test),
     allow(
@@ -198,22 +153,12 @@ pub(crate) struct RankTable {
     )
   )]
   pub(crate) max_token_len: usize,
-  /// This table's name in [`PieceMemo`] slots.
   id: u32,
 }
 
 impl RankTable {
-  /// Pieces longer than this merge through
-  /// [`merge_long`](Self::merge_long): [`merge`](Self::merge) rescans every
-  /// pair after each merge, quadratic in the piece length.
   const LONG_PIECE: usize = 128;
 
-  /// Parse a zstd-compressed UTOK1 blob. Panics on malformed data — the
-  /// blobs are compile-time embedded, so corruption is a build error.
-  ///
-  /// Zero-length entries are *skipped*: packers emit merge-unreachable
-  /// ("dead") vocab slots as empty strings to keep rank contiguity, and
-  /// those ranks must never be produced.
   pub(crate) fn parse(zst: &[u8]) -> Self {
     let raw = zstd::decode_all(zst).expect("utoken: zstd decode failed");
     let mut p = &raw[..];
@@ -257,7 +202,6 @@ impl RankTable {
     }
   }
 
-  /// Rank of an exact token byte sequence, if present.
   #[inline]
   pub(crate) fn rank(&self, piece: &[u8]) -> Option<u32> {
     if let [a, b] = piece {
@@ -271,7 +215,6 @@ impl RankTable {
     }
   }
 
-  /// Append the BPE token ids of one pre-tokenized piece to `out`.
   pub(crate) fn encode_piece(&self, piece: &[u8], out: &mut Vec<u32>) {
     if let Some(rank) = self.rank(piece) {
       out.push(rank);
@@ -290,7 +233,6 @@ impl RankTable {
     );
   }
 
-  /// Token count of one pre-tokenized piece without materializing ids.
   pub(crate) fn count_piece(&self, piece: &[u8], memo: &mut PieceMemo) -> u32 {
     if self.rank(piece).is_some() {
       return 1;
@@ -298,11 +240,6 @@ impl RankTable {
     self.count_merged(piece, memo)
   }
 
-  /// Token count of `piece` from the merge loop alone: unlike
-  /// [`count_piece`](Self::count_piece), a whole-piece table hit is not
-  /// short-circuited, so entries the merges cannot reach stay split. Jev
-  /// resolves whole pieces against a separate vocabulary and uses its
-  /// base table only for merging.
   pub(crate) fn count_merged(&self, piece: &[u8], memo: &mut PieceMemo) -> u32 {
     let Some(key) = (2..=SHORT_MAX)
       .contains(&piece.len())
@@ -330,10 +267,6 @@ impl RankTable {
     n
   }
 
-  /// tiktoken's `byte_pair_merge`: start from single bytes, repeatedly
-  /// merge the adjacent pair with the lowest rank, then emit each final
-  /// span via `emit(start, end)`. `rank_of` prices a span, `u32::MAX` when
-  /// it is no token.
   fn merge(piece: &[u8], rank_of: impl Fn(&[u8]) -> u32, mut emit: impl FnMut(usize, usize)) {
     if piece.is_empty() {
       return;
@@ -381,11 +314,6 @@ impl RankTable {
     }
   }
 
-  /// [`merge`](Self::merge) in O(n log n) for long pieces. Pending pairs sit
-  /// in a min-heap keyed by (rank, start): the lowest rank still merges
-  /// first, and among equal ranks the leftmost pair, exactly as the linear
-  /// rescan picks. A merge leaves the heap entries of the pairs it changed
-  /// stale; they are skipped when popped.
   fn merge_long(piece: &[u8], rank_of: impl Fn(&[u8]) -> u32, mut emit: impl FnMut(usize, usize)) {
     const NONE: usize = usize::MAX;
     let len = piece.len();
@@ -451,16 +379,10 @@ fn read_token<'a>(p: &mut &'a [u8]) -> &'a [u8] {
   p.split_off(..len).unwrap()
 }
 
-/// A full BPE tokenizer: piece splitter + rank table + family flags.
 pub(crate) struct BpeEncoding {
   pub(crate) table: RankTable,
   pub(crate) splitter: Splitter,
-  /// Apply Unicode NFC to input before splitting (Qwen3).
   pub(crate) nfc: bool,
-  /// HF `ignore_merges`: whole-piece vocab hit bypasses the merge loop
-  /// (GLM-5). The engine already short-circuits whole-piece hits, which
-  /// is proven equivalent for GLM-5 (see GLM tests); flag kept for
-  /// documentation and any future divergence.
   #[allow(
     dead_code,
     reason = "retained to document the GLM-5 tokenizer behavior"
@@ -488,10 +410,6 @@ impl BpeEncoding {
   }
 }
 
-/// Normalize/transcode as required, split with `splitter`, and feed each
-/// piece's UTF-8 bytes to `f`. Crate-visible so count-only families that
-/// price pieces differently (Jev) reuse the normalization and splitting
-/// unchanged.
 pub(crate) fn for_each_piece<U: Unit>(
   splitter: &Splitter,
   nfc: bool,
@@ -515,7 +433,6 @@ pub(crate) fn for_each_piece<U: Unit>(
   splitter.for_each_piece(units, |piece| f(piece_bytes(piece, &mut buf)));
 }
 
-/// UTF-8 bytes of one non-UTF-8 piece, re-encoded into `buf` and reused.
 fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> &'a [u8] {
   buf.clear();
   buf.reserve(piece.len());
@@ -534,15 +451,12 @@ fn piece_bytes<'a, U: Unit>(piece: &'a [U], buf: &'a mut Vec<u8>) -> &'a [u8] {
   buf
 }
 
-/// Permissive whole-input decode (malformed units → U+FFFD).
 fn decode_lossy<U: Unit>(units: &[U]) -> String {
   let mut s = String::with_capacity(units.len());
   s.extend(DecodedChars::new(units));
   s
 }
 
-/// NFC quick-check over the decoded codepoint stream, allocation-free
-/// (conservative: `false` means "may need normalization").
 fn nfc_quick<U: Unit>(units: &[U]) -> bool {
   ucd::is_nfc_codepoints(decoded_cp_units(units))
 }

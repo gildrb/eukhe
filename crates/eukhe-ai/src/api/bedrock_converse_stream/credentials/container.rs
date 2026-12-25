@@ -12,21 +12,17 @@ use crate::env_api_keys::AWS_CONTAINER_AUTHORIZATION_TOKEN_ENV;
 use crate::utils::diagnostics::ErrorObject;
 use crate::utils::json_parse::js_json_parse;
 
-/// `DEFAULT_LINK_LOCAL_HOST`.
 const DEFAULT_LINK_LOCAL_HOST: &str = "http://169.254.170.2";
 
-/// `fromHttp`'s request and retry timing: `timeout` 1000 ms, 3 retries.
 const HTTP_TIMEOUT: Duration = Duration::from_secs(1);
 const HTTP_MAX_RETRIES: u32 = 3;
 
-/// The checkUrl rejection message.
 const URL_NOT_ACCEPTED: &str =
   "URL not accepted. It must either be HTTPS or match one of the following:
   - loopback CIDR 127.0.0.0/8 or [::1/128]
   - ECS container host 169.254.170.2
   - EKS container host 169.254.170.23 or [fd00:ec2::23]";
 
-/// `checkUrl(url)`.
 fn check_url(url: &Url) -> ProviderResult<()> {
   if url.scheme() == "https" || accepted_host(url.host_str().unwrap_or_default()) {
     return Ok(());
@@ -34,8 +30,6 @@ fn check_url(url: &Url) -> ProviderResult<()> {
   Err(ProviderFailure::credentials(URL_NOT_ACCEPTED))
 }
 
-/// The hosts `checkUrl` accepts besides HTTPS: the ECS and EKS container
-/// hosts, the loopback hosts, and the `127.0.0.0/8` loopback CIDR.
 fn accepted_host(hostname: &str) -> bool {
   matches!(
     hostname,
@@ -48,9 +42,6 @@ fn accepted_host(hostname: &str) -> bool {
   ) || is_loopback_ipv4(hostname)
 }
 
-/// The `127.0.0.0/8` form of `checkUrl`: a bracketed host is IPv6, accepted
-/// only by the list above; otherwise four dot-separated components, the
-/// first `127`, the rest JS-parsed into `0.0..=255.0`.
 fn is_loopback_ipv4(hostname: &str) -> bool {
   if hostname.contains('[') {
     return false;
@@ -69,21 +60,18 @@ fn is_loopback_ipv4(hostname: &str) -> bool {
     && components.len() == 4
 }
 
-/// A constructed `fromHttp` provider.
 struct FromHttp {
   url: Url,
   token: Option<String>,
   token_file: Option<String>,
 }
 
-/// `fromHttp(options)` construction: the endpoint URL and its checks.
 fn from_http(resolution: &Resolution<'_>) -> ProviderResult<FromHttp> {
   let env = resolution.env;
   let relative = env.var("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI");
   let full = env.var("AWS_CONTAINER_CREDENTIALS_FULL_URI");
   let token = env.var(AWS_CONTAINER_AUTHORIZATION_TOKEN_ENV);
   let token_file = env.var("AWS_CONTAINER_AUTHORIZATION_TOKEN_FILE");
-  // The SDK warns on the console when both forms of a setting are present.
   let host = match (
         relative.filter(|relative| !relative.is_empty()),
         full.filter(|full| !full.is_empty()),
@@ -109,7 +97,6 @@ fn from_http(resolution: &Resolution<'_>) -> ProviderResult<FromHttp> {
   })
 }
 
-/// `validateToken(token)`.
 fn validate_token(token: String) -> ProviderResult<String> {
   if token.contains("\r\n") {
     return Err(ProviderFailure::credentials(
@@ -119,9 +106,6 @@ fn validate_token(token: String) -> ProviderResult<String> {
   Ok(token)
 }
 
-/// `getCredentials(response)`. Its rejections bypass `fromHttp`'s
-/// try/catch (the promise is returned, not awaited), so they keep their own
-/// `tryNextLink`: JSON and date errors stop the chain.
 fn http_credentials(status: u16, body: &str) -> ProviderResult<AwsCredentials> {
   if status != 200 {
     return Err(ProviderFailure::credentials(format!(
@@ -155,7 +139,6 @@ fn http_credentials(status: u16, body: &str) -> ProviderResult<AwsCredentials> {
   })
 }
 
-/// One `fromHttp` attempt.
 async fn http_attempt(
   resolution: &Resolution<'_>,
   provider: &FromHttp,
@@ -202,7 +185,6 @@ async fn http_attempt(
   http_credentials(status, &body)
 }
 
-/// `retryWrapper(provider, maxRetries, timeout)` around [`http_attempt`].
 async fn run_from_http(
   resolution: &Resolution<'_>,
   provider: &FromHttp,
@@ -223,7 +205,6 @@ async fn run_from_http(
   http_attempt(resolution, provider).await
 }
 
-/// `getCmdsUri()` of `fromContainerMetadata`.
 fn container_metadata_uri(
   resolution: &Resolution<'_>,
 ) -> ProviderResult<(MetadataEndpoint, String)> {
@@ -270,7 +251,6 @@ fn container_metadata_uri(
     ))
 }
 
-/// `fromContainerMetadata(init)()` (no retries).
 async fn from_container_metadata(resolution: &Resolution<'_>) -> ProviderResult<AwsCredentials> {
   let (endpoint, path) = container_metadata_uri(resolution)?;
   let headers: Vec<(&str, String)> = resolution
@@ -290,12 +270,7 @@ async fn from_container_metadata(resolution: &Resolution<'_>) -> ProviderResult<
   imds_credentials(&body)
 }
 
-/// `chain(fromHttp(init), fromContainerMetadata(init))()`.
-///
 /// # Errors
-///
-/// The construction errors of `fromHttp` (an invalid or rejected URL), else
-/// the chain's last error, or the signal's reason.
 pub(crate) async fn from_http_then_container_metadata(
   resolution: &Resolution<'_>,
 ) -> ProviderResult<AwsCredentials> {

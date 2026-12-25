@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW restart_window_append
-# The window ages and tests each age on its own, in order, so the ages kept
-# from xs ++ ys are those kept from xs, then from ys (srw.keep_app); the
-# premises name each part (the tail of a list that starts with 0).
-
 import Base
 import ../../bend/supervise.bend as Su
 import ../../laws/supervise.bend as Supervise
@@ -14,7 +9,6 @@ def srw.put_app(b: Bool, +x: Nat, p: List<&2, Nat>, +q: List<&2, Nat>) -> {Su.ke
     case False{}:
       {==}
 
-# the ages kept from xs ++ ys: those kept from xs, then those kept from ys
 def srw.keep_app(+w: Nat, +g: Nat, xs: List<&2, Nat>, +ys: List<&2, Nat>) -> {Su.keep(w, Su.older(g, List.append(&2, Nat, xs, ys))) == List.append(&2, Nat, Su.keep(w, Su.older(g, xs)), Su.keep(w, Su.older(g, ys))) : List<&2, Nat>}:
   match xs:
     case Nil{}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tool_result_entry_is_model
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (tool_result_entry_reads), so the entry answers the model's plan,
-# encoded as the spec spells it (LA.trb.outs).
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../bend/ffi_tool_result.bend as FTr

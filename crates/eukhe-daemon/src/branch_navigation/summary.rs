@@ -28,66 +28,48 @@ use eukhe_types::pi_ai::{
 use eukhe_types::session::FileEntry;
 use serde_json::Value;
 
-/// The summarizer call cap (TS `maxTokens: 2048`).
 const BRANCH_SUMMARY_MAX_TOKENS: u64 = 2048;
-/// The window assumed for a model that reports none.
 const DEFAULT_CONTEXT_WINDOW: u64 = 128_000;
 
-/// A finished summary, ready to persist.
 pub(crate) struct BranchSummary {
   pub(crate) summary: String,
-  /// `{ readFiles, modifiedFiles }`.
   pub(crate) details: Value,
-  /// The call's spend under its `provider/modelId` key; `None` when no
-  /// request was needed.
   pub(crate) usage: Option<(String, Usage)>,
 }
 
-/// How a summary run ended.
 pub(crate) enum SummaryOutcome {
   Complete(Box<BranchSummary>),
-  /// `abort_branch_summary` cancelled it.
   Aborted,
   Failed(SummaryError),
 }
 
-/// Why a branch summary produced no summary.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SummaryError {
-  /// The main conversation's agent did not resolve.
   #[error(transparent)]
   Agent(#[from] SessionError),
   #[error("No model selected for the branch summary")]
   NoModel,
   #[error("Model {provider}/{model_id} not found")]
   ModelNotFound { provider: String, model_id: String },
-  /// The provider's error text, as the reply carried it.
   #[error("{0}")]
   Provider(String),
-  /// The reply ended in error without a message.
   #[error("Branch summary failed")]
   Failed,
   #[error("Branch summary did not complete")]
   Incomplete,
 }
 
-/// A summary run: how it ended, and the notice to show when the
-/// `auxiliaryModel` setting was set but not used.
 pub(crate) struct SummaryRun {
   pub(crate) outcome: SummaryOutcome,
   pub(crate) notice: Option<String>,
 }
 
-/// What to summarize and how.
 pub(crate) struct SummaryRequest<'a> {
-  /// The abandoned branch, oldest first.
   pub(crate) entries: &'a [FileEntry],
   pub(crate) custom_instructions: Option<&'a str>,
-  /// Replace the default prompt instead of appending the custom focus.
   pub(crate) replace_instructions: bool,
 }
 
-/// Summarize the abandoned branch with the auxiliary model, or `main`'s.
 pub(crate) async fn generate(
   deps: &HostDeps,
   main: &Conversation,
@@ -146,8 +128,6 @@ pub(crate) async fn generate(
       ))
     },
     |selector| {
-      // The error itself stays out of the notice: an auth error can
-      // hold credential material.
       available
         .map_err(|_| FallbackReason::ModelListFailed)?
         .into_iter()
@@ -192,8 +172,6 @@ pub(crate) async fn generate(
         None
       }
     });
-    // Nothing model-visible remains after filtering (TS answers the
-    // fixed text without a request).
     let Some(prompt) = prompt else {
       let finalized = finalize_branch_summary("", &preparation);
       return SummaryOutcome::Complete(Box::new(BranchSummary {
@@ -263,15 +241,7 @@ fn details_value(read_files: Vec<String>, modified_files: Vec<String>) -> Value 
   .unwrap_or(Value::Null)
 }
 
-/// Write `summary` into `conversation` (TS `branchWithSummary`): the entry
-/// goes through a write submission keyed by the conversation, so a repeat
-/// never duplicates it, and the call's spend joins the conversation's
-/// `pi.usage`. Returns the summary entry.
-///
 /// # Errors
-///
-/// The draft, the submission, or the usage commit fails, or the write was
-/// not placed.
 pub(crate) async fn write_summary(
   conversation: &Conversation,
   from_id: String,

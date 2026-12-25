@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_certified_needs_strong
-#
-# PROOF: the model's shown fold is the spec's count of strong checks
-# (LS.sg.shown); that count is 0, so shown is false.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

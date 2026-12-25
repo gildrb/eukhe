@@ -29,7 +29,6 @@ use crate::durable::directors::{
 };
 use crate::durable::entries::custom_entry_draft;
 
-/// The autonomous extension's hook registration on `pi.generation`.
 pub(crate) fn generation_hooks(host: &AutonomousHost) -> HookRegistration {
   let after = host.clone();
   let yielded = host.clone();
@@ -101,8 +100,6 @@ impl YieldRecord {
 }
 
 impl AutonomousHost {
-  /// The Director stack's step at a final answer; `Some` continues the
-  /// run with that user text and origin.
   #[tracing::instrument(skip_all)]
   async fn on_yield(
     &self,
@@ -130,17 +127,11 @@ impl AutonomousHost {
       .await?
       .unwrap_or_default();
     let limits = (self.limits)();
-    // Only an enabled autonomous run can add a layer in `begin`.
     if state.stack.is_empty() && !autonomous.as_ref().is_some_and(|run| run.enabled) {
-      // No Director: the loop hands back, and nothing is written.
       return Ok(None);
     }
-    // The work the session did so far, for the run's progress check:
-    // the cache reads the entries it did not read yet.
     let conversation = self.conversation(conversation_id, cx).await?;
     let work = read_work(&self.work, &conversation, cx).await?;
-    // What the session's budget admits now, and what the checks did
-    // with this answer (the verifier ran before this hook).
     let budget = SessionBudget::of(budget_report(&self.budget).await?.as_ref());
     let checks = checks_at(api, conversation_id, task_id, cx).await?;
     let (reading, left) = self
@@ -177,11 +168,6 @@ impl AutonomousHost {
     }
   }
 
-  /// The final-answer judge's reading of `answer` when the core asks for
-  /// it (`autonomous_asks_iff`: a claim of the autonomous run that passed
-  /// while the budget admits work), with the items it listed as left;
-  /// else not read. One request, before the step's commit: the step
-  /// decides with it.
   async fn read_passing_claim(
     &self,
     answer: &AssistantMessage,
@@ -211,14 +197,6 @@ impl AutonomousHost {
     )
   }
 
-  /// Count the response to a forced request for the layer that forced it
-  /// (the topmost forced call not made yet): a call of its tool makes the
-  /// call; a response without it is a miss. Only the responses that the
-  /// generation judges count: a stop, a length cut, or tool use. The
-  /// generation fails with [`ForcedToolError::NotCalled`] at the miss
-  /// after the `tries` retries, so that miss removes the layer and
-  /// appends the display row of the failure in one commit: the next
-  /// request goes unforced.
   #[tracing::instrument(skip_all)]
   async fn mark_forced_response(
     &self,
@@ -288,50 +266,30 @@ impl AutonomousHost {
   }
 }
 
-/// The session's budget as a step sees it: what it admits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct SessionTerms {
   budget: SessionBudget,
 }
 
-/// The verdicts of one step, top layer first, and what they write.
 #[derive(Debug, Default, PartialEq)]
 struct Pass {
   verdicts: Vec<Verdict>,
-  /// The reminders' texts, top first: they lead the continuation.
   reminders: Vec<String>,
-  /// The continuation of the layer that said Again.
   continuation: Option<(String, InputOrigin)>,
-  /// Written when the loop goes on: the autonomous run after its
-  /// continuation.
   autonomous_continued: Option<AutonomousDocState>,
-  /// Appended when the loop goes on: the display row that tells the user
-  /// the autonomous run went on with the work its answer left.
   left_row: Option<EntryDraft>,
-  /// Written whatever the loop does: the stopped autonomous run.
   autonomous_stopped: Option<AutonomousDocState>,
-  /// The forced call whose layer aborted.
   abort: Option<ForcedToolError>,
-  /// Written whatever the loop does: the verdict of the run's progress
-  /// check, when the run would continue.
   stall: Option<Stall>,
-  /// Written whatever the loop does: the display row of a run the
-  /// progress check ended.
   notice: Option<(String, EntryDraft)>,
 }
 
-/// The run's progress check at a step: its verdict, and the count of
-/// continuations in a row with no new work that steers the run
-/// (`directors.stallSteps`; twice it ends the run not done).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct RunCheck {
   stall: Stall,
   cap: u64,
 }
 
-/// The run's progress check at a continuation of the run whose first
-/// input is `input`, the session's work being `work` now. The first check
-/// of a run has nothing to compare with: it starts the count.
 fn run_check(
   prior: Option<&RunProgress>,
   input: Option<SubmissionId>,
@@ -349,8 +307,6 @@ fn run_check(
   }
 }
 
-/// The display row of a run the progress check ended after `stalls`
-/// continuations in a row with no new work.
 fn no_progress_notice(stalls: u64, now: u64) -> SessionResult<(String, EntryDraft)> {
   let reason = no_progress_reason(stalls);
   let row = custom_entry_draft(
@@ -363,10 +319,6 @@ fn no_progress_notice(stalls: u64, now: u64) -> SessionResult<(String, EntryDraf
   Ok((reason, row))
 }
 
-/// What the step knows of the final answer: how it ended, what the checks
-/// did with it, and the final-answer judge's reading of it with the items
-/// it listed as left (read only for a claim of the autonomous run that
-/// passed).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct AnswerAt {
   stop_reason: StopReason,
@@ -375,14 +327,6 @@ struct AnswerAt {
   left: Vec<String>,
 }
 
-/// Start a new loop when the stored one belongs to another run (its first
-/// input differs) or ended, refreshing the autonomous budget (the run's
-/// continuation steps); then put the autonomous run on the stack when it
-/// drives continuations and has no layer yet. It goes below the pushed
-/// layers (reminders and forced calls), so those decide first and a
-/// reminder rides on its continuation. It always has room:
-/// `directors.stackCap` caps the pushed layers only, and the stack keeps
-/// its place ([`DirectorLimits::bound`]).
 fn begin(
   mut stack: Vec<Layer>,
   previous: Option<RunLoop>,
@@ -404,7 +348,6 @@ fn begin(
       .iter()
       .any(|layer| layer.kind == LayerKind::Autonomous)
   {
-    // No autonomous layer: all remaining layers are pushed.
     stack.insert(
       0,
       Layer {
@@ -420,21 +363,6 @@ fn begin(
   }
 }
 
-/// The verdict of each layer of `stack` (bottom first), top first, down to
-/// the first one that decides (not Leave, not Lead), from the session
-/// state:
-/// - Autonomous: leaves when off; else the compiled core decides from the
-///   checks' outcome at the answer, the budget and the final-answer
-///   judge's reading: a continuation (Again: with its prompt, or with the
-///   work the answer of a passing claim left) that the progress check
-///   lets go on (at its cap asking for another approach), or Yield (the
-///   checks' return continues the run, the run stopped, or the progress
-///   check ended it not done).
-/// - Reminder: its text leads the continuation (Lead): it leaves with the
-///   continuation, and stays when the step ends the loop.
-/// - `ForceTool`: leaves once the model called the tool; else Again while
-///   it has budget (the continuation only names the forced call: the
-///   forced request's soft prompt asks for it), then Abort.
 fn judge(
   stack: &[Layer],
   autonomous: &AutonomousDocState,
@@ -489,9 +417,6 @@ fn judge(
   Ok(pass)
 }
 
-/// The enabled autonomous run's verdict: the compiled core's step, and for
-/// a continuation (with its prompt, or with the work the answer of a
-/// passing claim left) the progress check's.
 fn autonomous_verdict(
   pass: &mut Pass,
   autonomous: &AutonomousDocState,
@@ -507,8 +432,6 @@ fn autonomous_verdict(
     session.budget.rule(),
     answer.reading,
   )? {
-    // A reading not given (the run changed between the read and the
-    // commit): the answer stands.
     AutonomousYield::Inactive | AutonomousYield::Ask => return Ok(Verdict::Yield),
     AutonomousYield::Stop { next, .. } => {
       pass.autonomous_stopped = Some(next);
@@ -525,7 +448,6 @@ fn autonomous_verdict(
     ),
   };
   pass.stall = Some(check.stall);
-  // The model reads why the next continuations count.
   let end = check.cap.saturating_mul(2);
   let text = match check.stall {
         Stall::Stop { stalls } => {
@@ -550,37 +472,24 @@ fn autonomous_verdict(
   Ok(Verdict::Again)
 }
 
-/// What a step's commit works on.
 #[derive(Debug)]
 struct StepInput {
   task_id: TaskId,
   input: Option<SubmissionId>,
-  /// What the step read before its commit (`None`: absent; the commit
-  /// does not create the document).
   autonomous: Option<AutonomousDocState>,
   answer: AnswerAt,
   limits: DirectorLimits,
-  /// The session's work now (`WorkLedger::count`).
   work: u64,
-  /// The conversation's newest input entry now.
   newest_input: Option<EntryId>,
-  /// The session's budget at the step.
   session: SessionTerms,
 }
 
-/// What a step's commit did: the continuation, and the forced call that
-/// failed the loop.
 #[derive(Debug)]
 struct Step {
   continuation: Option<(String, InputOrigin)>,
   abort: Option<ForcedToolError>,
 }
 
-/// One step of the loop in one commit: judge the stack on the committed
-/// state, tick the loop, and write the stack, what the run found left of
-/// its task, the autonomous changes, the run's progress check (and the
-/// notice of a run it ended), and the decision for `task_id` (a rerun
-/// repeats it).
 #[tracing::instrument(skip_all)]
 async fn commit_step(
   conversation: &Conversation,
@@ -619,8 +528,6 @@ async fn commit_step(
           limits.stall_steps,
         );
         let pass = judge(&run.stack, &autonomous_state, &answer, check, session, now)?;
-        // A reminder leaves only with the continuation it leads
-        // (`Verdict::Lead`): when the step ends the loop, it stays.
         let ticked = run.tick(&pass.verdicts, limits.bound());
         state.stack = ticked.stack;
         state.run = Some(RunLoop {
@@ -628,8 +535,6 @@ async fn commit_step(
           left: ticked.left,
           end: ticked.end,
         });
-        // What the run found left: the work the judge read in its
-        // answer, or why the progress check ended it.
         let (no_progress, notice) = pass.notice.unzip();
         state.found_left = found_left(
           state.found_left.as_ref(),
@@ -690,8 +595,6 @@ async fn commit_step(
     .await
 }
 
-/// The display row of a forced call that failed: the user sees why the run
-/// ended and that the forced call left the stack; the model does not.
 fn forced_call_failure(error: &ForcedToolError) -> SessionResult<EntryDraft> {
   Ok(custom_entry_draft(
     DIRECTOR_NOTICE_CUSTOM_TYPE,

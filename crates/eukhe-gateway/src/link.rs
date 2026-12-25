@@ -16,10 +16,6 @@ use tokio::sync::{mpsc, watch};
 use crate::sessions::{SavedSession, SessionRef};
 use eukhe_client::saved_sessions::DaemonLauncher;
 
-/// The wait before the next attempt to reach the daemon, after `last`
-/// (none: the first attempt). The compiled Bend core decides
-/// (`bend/gateway_backoff.bend`, laws `laws/gateway_backoff.bend`): 250 ms,
-/// then doubling, at most 10 s. `last` is always a wait it answered.
 pub(crate) fn reconnect_delay(last: Option<Duration>) -> Duration {
   eukhe_bend::decide(
     eukhe_bend::Entry::GatewayBackoff,
@@ -32,24 +28,18 @@ pub(crate) fn reconnect_delay(last: Option<Duration>) -> Duration {
   )
 }
 
-/// The session the gateway is attached to.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Binding {
   pub(crate) session: SessionRef,
   pub(crate) active_session_id: String,
-  /// The create config that (re)opens it.
   pub(crate) create_config: Value,
 }
 
-/// An opened session and whether it ran a turn at attach time.
 pub(crate) struct Opened {
   pub(crate) binding: Binding,
   pub(crate) streaming: bool,
 }
 
-/// Whether a daemon of `daemon` build means the gateway stops so its
-/// service restarts it on that build: a newer or otherwise different build,
-/// while an older daemon keeps serving this gateway.
 pub(crate) fn stop_for_daemon_build(daemon: Build<'_>) -> bool {
   matches!(
     relation(Build::THIS, daemon),
@@ -57,32 +47,24 @@ pub(crate) fn stop_for_daemon_build(daemon: Build<'_>) -> bool {
   )
 }
 
-/// How a reconnect ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Reconnect {
   Connected,
-  /// The daemon now answering runs a newer or otherwise different build;
-  /// the gateway stops so its service restarts it on that build.
   OtherBuild,
-  /// SIGINT or SIGTERM arrived first.
   ShuttingDown,
 }
 
-/// One live daemon connection plus what it takes to replace it.
 pub(crate) struct Link<L> {
   socket_path: PathBuf,
   launcher: L,
   shutdown: watch::Receiver<bool>,
   pub(crate) client: DaemonClient,
   pub(crate) events: mpsc::UnboundedReceiver<DaemonClientEvent>,
-  /// Fires when the supervisor connection's reader ends.
   pub(crate) reader_dead: watch::Receiver<bool>,
 }
 
 type Connection = (DaemonClient, mpsc::UnboundedReceiver<DaemonClientEvent>);
 
-/// Connect to the daemon on `socket_path` and greet it once; never starts
-/// one.
 #[tracing::instrument(skip_all, fields(socket = %socket_path.display()))]
 async fn connect_daemon(socket_path: &Path) -> anyhow::Result<Connection> {
   let (client, events) = DaemonClient::connect(socket_path)
@@ -94,7 +76,6 @@ async fn connect_daemon(socket_path: &Path) -> anyhow::Result<Connection> {
   Ok((client, events))
 }
 
-/// Both startup and recovery may launch a daemon; passive retries never do.
 async fn ensure_connection(
   launcher: &impl DaemonLauncher,
   socket_path: &Path,
@@ -104,11 +85,7 @@ async fn ensure_connection(
 }
 
 impl<L: DaemonLauncher> Link<L> {
-  /// The first connection; the launcher starts the daemon when needed.
-  ///
   /// # Errors
-  ///
-  /// The launcher cannot start a daemon, or the connection fails.
   #[tracing::instrument(skip_all, fields(socket = %socket_path.display()))]
   pub(crate) async fn connect(
     socket_path: PathBuf,
@@ -126,13 +103,10 @@ impl<L: DaemonLauncher> Link<L> {
     })
   }
 
-  /// Whether the supervisor connection is gone (its reader ended, or its
-  /// death watch closed).
   pub(crate) fn is_dead(&self) -> bool {
     *self.reader_dead.borrow() || self.reader_dead.has_changed().is_err()
   }
 
-  /// Use a new connection in place of the dead one.
   fn install(&mut self, (client, events): Connection) {
     self.client.close();
     self.reader_dead = client.reader_dead();
@@ -141,9 +115,6 @@ impl<L: DaemonLauncher> Link<L> {
     tracing::info!("reconnected to the daemon");
   }
 
-  /// Replace a dead connection: the launcher (re)starts the daemon, and
-  /// failed attempts retry with a doubling delay until one connects or
-  /// shutdown begins.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn reconnect(&mut self) -> Reconnect {
     let mut delay = reconnect_delay(None);
@@ -187,12 +158,7 @@ impl<L: DaemonLauncher> Link<L> {
     }
   }
 
-  /// One connection attempt to a daemon that another client started;
-  /// never starts one (the last daemon stopped on request).
-  ///
   /// # Errors
-  ///
-  /// No daemon answers on the socket.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn try_reconnect(&mut self) -> anyhow::Result<()> {
     let connection = connect_daemon(&self.socket_path).await?;
@@ -200,11 +166,7 @@ impl<L: DaemonLauncher> Link<L> {
     Ok(())
   }
 
-  /// The saved root sessions of `session_dir`, newest first.
-  ///
   /// # Errors
-  ///
-  /// The request fails or the answer has another shape.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn root_sessions(
     &self,
@@ -214,13 +176,7 @@ impl<L: DaemonLauncher> Link<L> {
     list_root_sessions(&self.client, SessionDir::At(session_dir), cwd).await
   }
 
-  /// Open a session as a resident one (a saved `session_path`, else a new
-  /// session) and attach to it. The daemon reuses a live worker of the
-  /// same session, so the CLI and the gateway share it.
-  ///
   /// # Errors
-  ///
-  /// The create or the attach fails, or an answer lacks the session ids.
   #[tracing::instrument(skip(self, create_config))]
   pub(crate) async fn open(
     &self,
@@ -257,11 +213,7 @@ impl<L: DaemonLauncher> Link<L> {
     })
   }
 
-  /// Stop receiving the events of `active_session_id`.
-  ///
   /// # Errors
-  ///
-  /// The detach request fails.
   #[tracing::instrument(skip(self))]
   pub(crate) async fn detach(&self, active_session_id: &str) -> anyhow::Result<()> {
     self

@@ -5,28 +5,21 @@ use crate::quirks::{Quirks, Rulebook};
 use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::Entry;
 
-/// The Bend wire has seven rungs, in `ModelThinkingLevel` declaration order.
 const RUNGS: u32 = 7;
 const _: () = assert!(ModelThinkingLevel::ALL.len() == RUNGS as usize);
 
-/// A level's rung is its index in [`ModelThinkingLevel::ALL`].
 const fn rung(level: ModelThinkingLevel) -> usize {
   level as usize
 }
 
-/// The entry of one level in a ladder map (model `Ef.Ent`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum MapEntry {
-  /// The map names no entry for the level.
   Missing,
-  /// The entry is `null`: the model does not take the level.
   Null,
-  /// The entry is a wire string.
   Wire,
 }
 
 impl MapEntry {
-  /// The entry's tag on the wire (`bend/ffi_effort.bend`).
   const fn tag(self) -> u32 {
     self as u32
   }
@@ -34,20 +27,12 @@ impl MapEntry {
 
 type Entries = [MapEntry; RUNGS as usize];
 
-/// Whether a model reasons (model `If.lad.reasons`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reasons {
-  /// The model's reasoning flag alone.
   ByFlag(bool),
-  /// The flag, or an explicit map that gives a level a wire string
-  /// (registry models, #2858).
   ByFlagOrMap(bool),
 }
 
-/// Everything the ladder rule reads of a model (model `If.lad.model`):
-/// whether it reasons, its explicit map and the rulebook's ladder for it
-/// (each entry projected to [`MapEntry`]), and the rulebook's default
-/// ladders.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct LadderFacts {
   reasons: Reasons,
@@ -69,7 +54,6 @@ impl LadderFacts {
     }
   }
 
-  /// The facts on the wire (`bend/ffi_effort.bend` `Facts`).
   fn write(&self, writer: &mut Writer) {
     let (flag, by_map) = match self.reasons {
       Reasons::ByFlag(flag) => (flag, false),
@@ -98,8 +82,6 @@ impl LadderFacts {
   }
 }
 
-/// One call of the compiled ladder rule (`bend/ffi_effort.bend`): the
-/// request `tag` with the facts and `write`'s fields, the reply by `read`.
 fn ladder_call<T>(
   tag: u32,
   facts: &LadderFacts,
@@ -117,17 +99,11 @@ fn ladder_call<T>(
   )
 }
 
-/// A rung on the wire.
 fn read_level(reader: &mut Reader<'_>) -> Result<ModelThinkingLevel, WireError> {
   let tag = reader.tag_of(RUNGS, "a ladder level")?;
   Ok(ModelThinkingLevel::ALL[tag as usize])
 }
 
-/// The rungs a model offers, in ladder order (the module docs, rule 2;
-/// `laws/effort/ladder.bend` `quirk_ladder_offered_exact`, `quirk_ladder_plain_exact`;
-/// `laws/infer.bend` `quirk_ladder_explicit_decides`, `quirk_ladder_rule_decides`,
-/// `quirk_ladder_default_decides`, `quirk_ladder_flag_reasons`,
-/// `quirk_ladder_map_reasons`, `quirk_ladder_reasons_only_so`).
 fn offered(facts: &LadderFacts) -> Vec<ModelThinkingLevel> {
   ladder_call(
     0,
@@ -137,10 +113,6 @@ fn offered(facts: &LadderFacts) -> Vec<ModelThinkingLevel> {
   )
 }
 
-/// The offered rung `level` clamps to: `level` itself, else the lowest
-/// offered rung up the ladder from it, else the highest one down; rung 0
-/// (`off`) when the model offers none (`laws/effort/depth.bend` S10
-/// `effort_clamp_up_first`, `effort_clamp_none`).
 fn clamp(facts: &LadderFacts, level: ModelThinkingLevel) -> ModelThinkingLevel {
   ladder_call(
     1,
@@ -152,11 +124,6 @@ fn clamp(facts: &LadderFacts, level: ModelThinkingLevel) -> ModelThinkingLevel {
   )
 }
 
-/// The rung one cycle step moves to (TS `cycleThinkingLevel`): from the
-/// clamp of `level`, the next offered rung `Forward` or the previous one
-/// `Backward`, wrapping at the ends; `None` when fewer than two rungs are
-/// offered (`laws/effort/depth.bend` S10 `effort_cycle_moves`,
-/// `effort_cycle_from_clamp`, `effort_cycle_next`, `effort_cycle_prev`).
 fn cycle(
   facts: &LadderFacts,
   level: ModelThinkingLevel,
@@ -180,8 +147,6 @@ fn cycle(
   )
 }
 
-/// The rule ladder of a model (the module docs, rule 1): the rulebook's
-/// ladder for a reasoning model of a custom provider.
 fn rule_ladder<'a>(
   model: impl Into<crate::quirks::ModelKey<'a>>,
   provider: &str,
@@ -194,7 +159,6 @@ fn rule_ladder<'a>(
   }
 }
 
-/// Project either ordered map into ladder order, keeping null distinct from missing.
 fn entries<'a>(
   map: impl IntoIterator<Item = (&'a ModelThinkingLevel, &'a Option<String>)>,
 ) -> Entries {
@@ -209,10 +173,6 @@ fn entries<'a>(
   entries
 }
 
-/// The chosen ladder that the requests of `model` use (the module docs,
-/// rule 1): the explicit `thinkingLevelMap`, else the rulebook's ladder
-/// for a reasoning model of a custom provider. `None`: every level goes
-/// out in the wire API's own form.
 #[must_use]
 pub fn thinking_level_map(model: &Model) -> Option<&ThinkingLevelMap> {
   model
@@ -221,7 +181,6 @@ pub fn thinking_level_map(model: &Model) -> Option<&ThinkingLevelMap> {
     .or_else(|| rule_ladder(model, model.provider.as_str(), model.reasoning))
 }
 
-/// The ladder facts of a pi-ai model.
 fn facts(model: &Model) -> LadderFacts {
   LadderFacts::new(
     Reasons::ByFlag(model.reasoning),
@@ -230,9 +189,6 @@ fn facts(model: &Model) -> LadderFacts {
   )
 }
 
-/// The ladder facts of a registry model. Its rule ladder is read with the
-/// flag alone: an explicit map, the only other source of reasoning, wins
-/// over the rule ladder anyway.
 fn registry_facts(model: &eukhe_types::ai::Model) -> LadderFacts {
   LadderFacts::new(
     Reasons::ByFlagOrMap(model.reasoning),
@@ -241,26 +197,16 @@ fn registry_facts(model: &eukhe_types::ai::Model) -> LadderFacts {
   )
 }
 
-/// The thinking levels `model` offers, in ladder order (the module docs,
-/// rule 2).
 #[must_use]
 pub fn get_supported_thinking_levels(model: &Model) -> Vec<ModelThinkingLevel> {
   offered(&facts(model))
 }
 
-/// The offered level closest to `level`: the requested one, else the next
-/// higher offered level, else the next lower one; `off` when the model
-/// offers none.
 #[must_use]
 pub fn clamp_thinking_level(model: &Model, level: ModelThinkingLevel) -> ModelThinkingLevel {
   clamp(&facts(model), level)
 }
 
-/// The level one cycle step moves to (TS `cycleThinkingLevel`): from the
-/// level the model runs `current` at (its clamp), the next level of the
-/// offered ladder `Forward` or the previous one `Backward`, wrapping at
-/// the ends. `None` when the ladder offers fewer than two levels: no step
-/// changes anything.
 #[must_use]
 pub fn cycle_thinking_level(
   model: &Model,
@@ -270,14 +216,11 @@ pub fn cycle_thinking_level(
   cycle(&facts(model), current, direction)
 }
 
-/// The thinking levels a registry model (`eukhe_types::ai::Model`)
-/// offers, in ladder order: the rule of [`get_supported_thinking_levels`].
 #[must_use]
 pub fn registry_thinking_levels(model: &eukhe_types::ai::Model) -> Vec<ModelThinkingLevel> {
   offered(&registry_facts(model))
 }
 
-/// [`clamp_thinking_level`] over a registry model.
 #[must_use]
 pub fn registry_clamp_thinking_level(
   model: &eukhe_types::ai::Model,
@@ -286,11 +229,6 @@ pub fn registry_clamp_thinking_level(
   clamp(&registry_facts(model), level)
 }
 
-/// The quirks rulebook's thinking ladder of a registry model (the rule of
-/// its host, model id or family), in catalog key order. Unlike
-/// the chosen ladder (the module docs, rule 1), it does not look at the
-/// provider or the reasoning flag: the caller decides where it applies.
-/// `None`: no rule gives a ladder.
 #[must_use]
 pub fn registry_rule_ladder(
   model: &eukhe_types::ai::Model,

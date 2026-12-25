@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW sel_drag_scrolls_up
-#
-# While a selection is being made the scroll step is M.pan of the drag's
-# cell (LD.sdg.held), and a row above lo asks for a step up.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection

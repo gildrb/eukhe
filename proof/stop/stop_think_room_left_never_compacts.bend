@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_room_left_never_compacts
-#
-# PROOF: room under the window fails the window test (LR.str.bound_room); a failed window test is no compaction (LR.str.no_shrink).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

@@ -1,12 +1,7 @@
-# eukhe: the lift refines the call_lift specification
-#
-# PROOF: induction on the table (clm.fam): a row whose name differs leaves both sides at the rest's lift (the induction hypothesis), the matching row reduces both sides to the lift at the family's current rev; there step_of is next (clm.step), walk is the ops of the spec's chain (clm.walk, induction on the fuel, with List.append(o, Nil) == o), and on a found chain apply_ops is ops (clm.ops: apply_op is op, through has == taken, rename == move, arg_key == key_of) on kept == stored (clm.kept).
-
 import Base
 import ../../../bend/call_lift.bend as Cl
 import ../../../spec/harness/lift.bend as Sp
 
-# the ops of a chain, when there is one
 def clm.mops(m: Maybe<&2, List<&2, Cl.Step>>) -> Maybe<&2, List<&2, Cl.Op>>:
   match m:
     case None{}:
@@ -21,9 +16,6 @@ def clm.append_nil(+o: List<&2, Cl.Op>) -> {List.append(&2, Cl.Op, o, Nil{}) == 
     case Con{x, +rest}:
       %clm.append_nil(rest) : {Con{x, List.append(&2, Cl.Op, rest, Nil{})} == Con{x, _} : List<&2, Cl.Op>}
       {==}
-
-# Lookups
-# -------
 
 def clm.step_pick(hit: Bool, x: Cl.Step, m: Maybe<&2, Cl.Step>) -> {Cl.step_of.pick(hit, x, m) == Sp.pick_step(hit, x, m) : Maybe<&2, Cl.Step>}:
   match hit:
@@ -42,9 +34,6 @@ def clm.step(+ss: List<&2, Cl.Step>, +r: String) -> {Cl.step_of(ss, r) == Sp.nex
           %clm.step(rest, r) : {Cl.step_of.pick(String.eq(a, r), Cl.Step{a, b, o}, Cl.step_of(rest, r)) == Sp.pick_step(String.eq(a, r), Cl.Step{a, b, o}, _) : Maybe<&2, Cl.Step>}
           clm.step_pick(String.eq(a, r), Cl.Step{a, b, o}, Cl.step_of(rest, r))
 
-# The path
-# --------
-
 def clm.join2(arr: Bool, +o: List<&2, Cl.Op>, a: String, b: String, m: Maybe<&2, List<&2, Cl.Step>>) -> {clm.mops(Sp.chain.join(Cl.Step{a, b, o}, arr, m)) == Cl.walk.join(o, arr, clm.mops(m)) : Maybe<&2, List<&2, Cl.Op>>}:
   match arr:
     case True{}:
@@ -61,7 +50,6 @@ def clm.join(+o: List<&2, Cl.Op>, a: String, b: String, arr: Bool, -w: Maybe<&2,
   %h : {clm.mops(Sp.chain.join(Cl.Step{a, b, o}, arr, m)) == Cl.walk.join(o, arr, _) : Maybe<&2, List<&2, Cl.Op>>}
   clm.join2(arr, o, a, b, m)
 
-# the code's walk is the ops of the spec's chain
 def clm.walk(fuel: Nat, +ss: List<&2, Cl.Step>, +cur: String, found: Maybe<&2, Cl.Step>) -> {clm.mops(Sp.chain(fuel, ss, cur, found)) == Cl.walk(fuel, ss, cur, found) : Maybe<&2, List<&2, Cl.Op>>}:
   match fuel:
     case 0n:
@@ -75,9 +63,6 @@ def clm.walk(fuel: Nat, +ss: List<&2, Cl.Step>, +cur: String, found: Maybe<&2, C
             case Cl.Step{a, +b, +o}:
               %clm.step(ss, b) : {clm.mops(Sp.chain.join(Cl.Step{a, b, o}, String.eq(b, cur), Sp.chain(f, ss, cur, _))) == Cl.walk.join(o, String.eq(b, cur), Cl.walk(f, ss, cur, Cl.step_of(ss, b))) : Maybe<&2, List<&2, Cl.Op>>}
               clm.join(o, a, b, String.eq(b, cur), Cl.walk(f, ss, cur, Cl.step_of(ss, b)), Sp.chain(f, ss, cur, Cl.step_of(ss, b)), clm.walk(f, ss, cur, Cl.step_of(ss, b)))
-
-# The ops
-# -------
 
 def clm.key(a: Cl.Arg) -> {Cl.arg_key(a) == Sp.key_of(a) : String}:
   match a:
@@ -164,9 +149,6 @@ def clm.kept(ks: List<&2, String>, +i: Nat) -> {Cl.kept(ks, i) == Sp.stored(ks, 
       %clm.kept(rest, 1n+i) : {Con{Cl.Kept{i, k}, Cl.kept(rest, 1n+i)} == Con{Cl.Kept{i, k}, _} : List<&2, Cl.Arg>}
       {==}
 
-# The lift
-# --------
-
 def clm.done(cur: String, st: Cl.St) -> {Cl.lift.done(cur, st) == Sp.lift_spec.done(cur, st) : Cl.Lift}:
   match st:
     case Cl.St{a, rs}:
@@ -188,7 +170,6 @@ def clm.at(at: Bool, +cur: String, +ks: List<&2, String>, m: Maybe<&2, List<&2, 
     case False{}:
       clm.path(cur, ks, m)
 
-# the matching row: both sides lift at the family's current rev
 def clm.row(+r: String, +ks: List<&2, String>, n: String, +c: String, +s: List<&2, Cl.Step>) -> {Cl.lift.fam(r, ks, Some{Cl.Fam{n, c, s}}) == Sp.lift_spec.cur(r, ks, Some{c}, s) : Cl.Lift}:
   %clm.step(s, r) : {Cl.lift.at(String.eq(r, c), c, ks, Cl.walk(List.length(&2, Cl.Step, s), s, c, Cl.step_of(s, r))) == Sp.lift_spec.at(String.eq(r, c), c, ks, Sp.chain(List.length(&2, Cl.Step, s), s, c, _)) : Cl.Lift}
   %clm.walk(List.length(&2, Cl.Step, s), s, c, Cl.step_of(s, r)) : {Cl.lift.at(String.eq(r, c), c, ks, _) == Sp.lift_spec.at(String.eq(r, c), c, ks, Sp.chain(List.length(&2, Cl.Step, s), s, c, Cl.step_of(s, r))) : Cl.Lift}
@@ -210,7 +191,6 @@ def clm.fam(+t: List<&2, Cl.Fam>, +f: String, +r: String, +ks: List<&2, String>)
         case Cl.Fam{+n, +c, +s}:
           clm.fam_pick(String.eq(n, f), r, ks, n, c, s, Cl.fam_of(rest, f), Sp.current(rest, f), Sp.steps_of(rest, f), clm.fam(rest, f, r, ks))
 
-# Cl.lift is the spec's lift_spec, for every table and call
 def clm.refines(+t: List<&2, Cl.Fam>, c: Cl.Call) -> {Cl.lift(t, c) == Sp.lift_spec(t, c) : Cl.Lift}:
   match c:
     case Cl.Call{+f, +r, +ks}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_any_takes_first_settled
-#
-# PROOF: the code's first settled index past pre, none of which counts
-# as settled, is |pre| (wap.first, by induction on pre); a found index
-# ends the poll whatever the cancel and the cap say.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

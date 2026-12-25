@@ -2,7 +2,6 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::text::join_with;
 
-/// JS truthiness of a JSON value.
 #[must_use]
 pub(crate) fn js_truthy(value: &JsonValue) -> bool {
   match value {
@@ -14,9 +13,6 @@ pub(crate) fn js_truthy(value: &JsonValue) -> bool {
   }
 }
 
-/// Whether `c` is removed by JS `String.prototype.trim` (`WhiteSpace` and
-/// `LineTerminator` code points). Differs from [`char::is_whitespace`]: JS trims
-/// U+FEFF and keeps U+0085.
 #[must_use]
 pub(crate) const fn is_js_whitespace(c: char) -> bool {
   matches!(
@@ -26,13 +22,11 @@ pub(crate) const fn is_js_whitespace(c: char) -> bool {
   )
 }
 
-/// JS `string.trim()`.
 #[must_use]
 pub(crate) fn js_trim(text: &str) -> &str {
   text.trim_matches(is_js_whitespace)
 }
 
-/// Shared `Number(string)` grammar; callers retain their own radix rounding.
 pub(crate) fn number_with_radix(text: &str, parse_radix: impl FnOnce(&str, u32) -> f64) -> f64 {
   let trimmed = js_trim(text);
   match trimmed.as_bytes() {
@@ -42,26 +36,20 @@ pub(crate) fn number_with_radix(text: &str, parse_radix: impl FnOnce(&str, u32) 
     [b'0', b'x' | b'X', _, ..] => parse_radix(&trimmed[2..], 16),
     [b'0', b'o' | b'O', _, ..] => parse_radix(&trimmed[2..], 8),
     [b'0', b'b' | b'B', _, ..] => parse_radix(&trimmed[2..], 2),
-    // Rust accepts case-insensitive inf, infinity and NaN in addition
-    // to the signed decimal grammar. JS only accepts Infinity as above.
     _ if trimmed.contains(['i', 'I', 'n', 'N']) => f64::NAN,
     _ => trimmed.parse().unwrap_or(f64::NAN),
   }
 }
 
-/// JS `string.length`: UTF-16 code units.
 #[must_use]
 pub(crate) fn utf16_len(text: &str) -> usize {
   text.chars().map(char::len_utf16).sum()
 }
-/// JS `Number.parseFloat(text)`: the longest decimal-literal prefix after
-/// leading whitespace (`"1000ms"` → 1000, `"Infinity"` → ∞), `NaN` when none.
 #[must_use]
 pub(crate) fn js_parse_float(text: &str) -> f64 {
   decimal_prefix(text.trim_start_matches(is_js_whitespace))
 }
 
-/// The caller strips its own whitespace: JS and HTTP clients differ on BOM and NEL.
 pub(crate) fn decimal_prefix(text: &str) -> f64 {
   let bytes = text.as_bytes();
   let mut end = usize::from(matches!(bytes.first(), Some(b'+' | b'-')));
@@ -77,7 +65,6 @@ pub(crate) fn decimal_prefix(text: &str) -> f64 {
   if bytes.get(end) == Some(&b'.') {
     end = scan_digits(bytes, end + 1);
   }
-  // A sign or decimal point alone is not a mantissa.
   if end == integer_start || &text[integer_start..end] == "." {
     return f64::NAN;
   }
@@ -91,8 +78,6 @@ pub(crate) fn decimal_prefix(text: &str) -> f64 {
   text[..end].parse().unwrap_or(f64::NAN)
 }
 
-/// The index just past the run of ASCII digits at `start`, which may be the
-/// end of `bytes` (an empty run ends there).
 fn scan_digits(bytes: &[u8], start: usize) -> usize {
   start
     + bytes[start..]
@@ -101,11 +86,8 @@ fn scan_digits(bytes: &[u8], start: usize) -> usize {
       .unwrap_or(bytes.len() - start)
 }
 
-/// Largest magnitude below which an integral double is printed as an integer.
 const MAX_EXACT_INTEGER: f64 = 9_007_199_254_740_992.0;
 
-/// A JS number as JSON: integral values below 2^53 become integers (JS prints
-/// `1`, not `1.0`); non-finite values become `null`, as `JSON.stringify` writes them.
 #[must_use]
 pub(crate) fn js_number_value(number: f64) -> JsonValue {
   if !number.is_finite() {
@@ -119,8 +101,6 @@ pub(crate) fn js_number_value(number: f64) -> JsonValue {
   serde_json::Number::from_f64(number).map_or(JsonValue::Null, JsonValue::Number)
 }
 
-/// ECMAScript `Number::toString(x)` (radix 10): fixed notation for
-/// 1e-6 ≤ |x| < 1e21 and exponent notation otherwise.
 pub(crate) struct JsNumber(pub(crate) f64);
 
 impl std::fmt::Display for JsNumber {
@@ -148,7 +128,6 @@ impl std::fmt::Display for JsNumber {
       return write!(formatter, "{number:e}");
     }
 
-    // LowerExp omits the plus sign on positive exponents.
     let mut scientific = format!("{number:e}");
     if let Some(position) = scientific.find('e') {
       scientific.insert(position + 1, '+');
@@ -157,13 +136,11 @@ impl std::fmt::Display for JsNumber {
   }
 }
 
-/// ECMAScript `Number::toString(x)` (radix 10).
 #[must_use]
 pub(crate) fn number_to_js_string(number: f64) -> String {
   JsNumber(number).to_string()
 }
 
-// Preserve exact integer text outside the range of lossless f64 conversion.
 fn json_number_text(number: &serde_json::Number, missing: &str) -> String {
   if let Some(integer) = number.as_i64() {
     integer.to_string()
@@ -175,7 +152,6 @@ fn json_number_text(number: &serde_json::Number, missing: &str) -> String {
       .map_or_else(|| missing.to_owned(), number_to_js_string)
   }
 }
-/// JS `String(value)` for a JSON value.
 #[must_use]
 pub(crate) fn js_to_string(value: &JsonValue) -> String {
   match value {
@@ -197,8 +173,6 @@ pub(crate) fn js_to_string(value: &JsonValue) -> String {
   }
 }
 
-/// The array index a JS property key denotes: a canonical decimal below
-/// 2^32 - 1. JS objects enumerate such keys first, in ascending order.
 #[must_use]
 pub(crate) fn array_index_key(key: &str) -> Option<u32> {
   if !matches!(key.as_bytes(), [b'0'] | [b'1'..=b'9', ..]) {
@@ -207,8 +181,6 @@ pub(crate) fn array_index_key(key: &str) -> Option<u32> {
   key.parse::<u32>().ok().filter(|index| *index != u32::MAX)
 }
 
-// No array index has the sentinel rank, so stable sorting leaves all named
-// properties in their original order.
 fn key_rank(key: &str) -> u32 {
   array_index_key(key).unwrap_or(u32::MAX)
 }
@@ -217,8 +189,6 @@ fn in_js_order(map: &JsonObject) -> bool {
   map.keys().is_sorted_by_key(|key| key_rank(key))
 }
 
-/// `entries` in JS own-key order: array-index keys first (ascending), then
-/// the rest in insertion order.
 #[must_use]
 pub(crate) fn js_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V)>) -> Vec<(K, V)> {
   let mut entries: Vec<_> = entries.into_iter().collect();
@@ -226,7 +196,6 @@ pub(crate) fn js_order<K: AsRef<str>, V>(entries: impl IntoIterator<Item = (K, V
   entries
 }
 
-/// Keys in JS own-key order.
 #[must_use]
 pub(crate) fn js_key_order<K: AsRef<str>>(keys: impl IntoIterator<Item = K>) -> Vec<K> {
   js_order(keys.into_iter().map(|key| (key, ())))
@@ -235,7 +204,6 @@ pub(crate) fn js_key_order<K: AsRef<str>>(keys: impl IntoIterator<Item = K>) -> 
     .collect()
 }
 
-/// Reuse the map when it already enumerates in JS order.
 #[must_use]
 pub(crate) fn js_ordered_object(map: JsonObject) -> JsonObject {
   if in_js_order(&map) {
@@ -245,7 +213,6 @@ pub(crate) fn js_ordered_object(map: JsonObject) -> JsonObject {
   }
 }
 
-/// Borrow the original iterator unless the keys need sorting.
 pub(crate) fn js_object_entries(map: &JsonObject) -> impl Iterator<Item = (&String, &JsonValue)> {
   let mut entries = map.iter();
   let sorted = if in_js_order(map) {
@@ -256,7 +223,6 @@ pub(crate) fn js_object_entries(map: &JsonObject) -> impl Iterator<Item = (&Stri
   entries.chain(sorted)
 }
 
-/// JS `JSON.stringify(value)`.
 #[must_use]
 pub(crate) fn json_stringify(value: &JsonValue) -> String {
   let mut out = String::new();
@@ -264,13 +230,11 @@ pub(crate) fn json_stringify(value: &JsonValue) -> String {
   out
 }
 
-/// JS `JSON.stringify(value, null, 2)`.
 #[must_use]
 pub(crate) fn json_stringify_pretty(value: &JsonValue) -> String {
   json_stringify_indent(value, "  ")
 }
 
-/// JS `JSON.stringify(value, null, indent)` with a string indent.
 #[must_use]
 pub(crate) fn json_stringify_indent(value: &JsonValue, indent: &str) -> String {
   let mut out = String::new();

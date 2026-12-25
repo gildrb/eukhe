@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW arg_repair_ambiguous
-#
-# PROOF: the admitted arguments pre, b, mid each repair taking their seen
-# (AW.aw.build); the names are fresh, so no argument of mid is read as b's
-# name (AW.aw.fresh_mid), and the names taken find b's key for it
-# (AW.aw.after_app, AW.aw.first_after); a, repaired alone and read as that
-# name (am.n), refuses as ambiguous, and the walk over the admitted ones
-# refuses just so (AW.aw.rej).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
@@ -20,7 +11,6 @@ import ./base/walk.bend as AW
 def am.amb(c: String, f: String, k: String) -> Ar.Refusal:
   Ar.Ambiguous{c, f, k}
 
-# the key read k, repaired alone, its name nm taken by the key j
 def am.n(n: Ar.Named, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ss: List<&2, Ar.Seen>, +r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val, +j: String, hn: {SV.sv.nok(Ar.lookup(k, rs), Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, n) == True{} : Bool}, h1: {Bool.not(ArgRepair.ar_rejected(Ar.go.cons(Ar.step.named(n, ps, Nil{}, Nil{}, k, v), Ar.Repaired{Nil{}, Nil{}}))) == True{} : Bool}, hf: {Ar.first_of(ArgSpec.name_of(ps, als, k), ss) == Some{j} : Maybe<&2, String>}) -> {Ar.step.named(n, ps, ss, r0, k, v) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, k), j, k}} : Ar.Step}:
   match n:
     case Ar.NRefused{y, x}:
@@ -41,7 +31,6 @@ def am.dm(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&
     case Some{+p}:
       am.n(Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, p), ps, cl, als, rs, ss, [Ar.RAlias{k, p}], p, v, j, SV.sv.named(ps, cl, als, rs, p), h1, hf)
 
-# the argument a, repaired alone, its name taken by the key j
 def am.step(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, a: Ar.Arg, +j: String, h1: {Bool.not(ArgRepair.ar_rejected(ArgRepair.ar_alone(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, a))) == True{} : Bool}, hf: {Ar.first_of(ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, a)), ss) == Some{j} : Maybe<&2, String>}) -> {Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, a) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, a)), j, ArgSpec.key_read(ks, a)}} : Ar.Step}:
   match a:
     case Ar.Arg{+k, +m, +v}:
@@ -54,7 +43,6 @@ def am.step(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<
       %ek : {Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, Ar.Arg{k, m, v}) == Ar.StepNo{Ar.Ambiguous{ArgSpec.name_of(ps, als, _), j, _}} : Ar.Step}
       am.dm(dm, ps, cl, als, rs, ss, k, v, j, h1c, hfc)
 
-# the names taken after pre, b, mid find b's key for b's name
 def am.first(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, +pre: List<&2, Ar.Arg>, +b: Ar.Arg, +mid: List<&2, Ar.Arg>, +nm: String, eb: {nm == ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, b)) : String}, hm: {ArgSpec.member(nm, ArgSpec.names(ps, als, ks, mid)) == False{} : Bool}) -> {Ar.first_of(nm, AW.aw.after(ps, als, ks, List.append(&2, Ar.Arg, pre, b <> mid), Nil{})) == Some{ArgSpec.key_read(ks, b)} : Maybe<&2, String>}:
   +y = AW.aw.after(ps, als, ks, pre, Nil{})
   +nb = ArgSpec.name_of(ps, als, ArgSpec.key_read(ks, b))

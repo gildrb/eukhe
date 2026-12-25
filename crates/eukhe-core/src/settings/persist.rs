@@ -3,35 +3,21 @@ use std::fmt;
 use eukhe_bend::rules::config;
 use serde_json::{Map, Value};
 
-/// What the value a setter wrote does: it applies, or the project's
-/// `config.cfg` sets the same setting over it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[must_use]
 pub enum Persisted {
-  /// The written value is the value that applies.
   Applies,
-  /// The project sets these settings, so the written values (saved as
-  /// the default) do not apply in it.
   Shadowed(Vec<Shadow>),
 }
 
-/// A written setting that the project sets over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Shadow {
-  /// The setting (its cvar id).
   pub id: String,
-  /// The file that sets it (a path, or a name when the storage has no
-  /// files).
   pub file: String,
 }
 
 impl Persisted {
-  /// `Ok` when the written value applies; else an error that names each
-  /// file that shadows it (for a caller that shows a failure).
-  ///
   /// # Errors
-  ///
-  /// A higher layer sets a written setting.
   pub fn applied(self) -> anyhow::Result<()> {
     match self {
       Persisted::Applies => Ok(()),
@@ -67,51 +53,37 @@ impl fmt::Display for Persisted {
   }
 }
 
-/// How a read of a settings document ended.
 #[derive(Debug)]
 pub(crate) enum DocRead {
-  /// No file: a write starts from the empty document.
   Missing,
-  /// The document, a JSON object.
   Parsed(Map<String, Value>),
-  /// The file is there but it is not a JSON object: the reason.
   Broken(BrokenDocument),
 }
 
-/// Why a settings document (or a parent on a key path) cannot be edited.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum BrokenDocument {
-  /// The document parses, but not to an object.
   #[error("the document is not a JSON object")]
   NotAnObject,
-  /// The document does not parse.
   #[error("{0}")]
   Json(#[source] serde_json::Error),
-  /// The file could not be read (the whole cause chain renders).
   #[error("{0:#}")]
   Unreadable(#[source] anyhow::Error),
-  /// A writer's read of the settings file that does not parse.
   #[error("the settings file does not parse: {0}")]
   Unparsed(#[source] Box<BrokenDocument>),
-  /// A parent on the key path is not an object.
   #[error("`{at}` is not an object, so `{path}` cannot be written")]
   ParentNotObject { at: String, path: String },
 }
 
-/// Why an edit of a settings document cannot apply.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SettingsEditError {
   #[error("an empty key path")]
   EmptyPath,
-  /// The core refuses an edit of a broken read: its reason.
   #[error(transparent)]
   Broken(BrokenDocument),
-  /// The core refuses an edit of a read that is not broken.
   #[error("the document was refused")]
   Refused,
 }
 
-/// Classify the content of a settings file (`None`: no file).
 pub(crate) fn read_document(content: Option<&str>) -> DocRead {
   let Some(content) = content else {
     return DocRead::Missing;
@@ -125,16 +97,12 @@ pub(crate) fn read_document(content: Option<&str>) -> DocRead {
   }
 }
 
-/// One change of a key path.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum KeyEdit {
   Set(Value),
   Remove,
 }
 
-/// The read of the value at a key of a parent: none (or `null`) is a
-/// missing document, an object a parsed one, anything else a broken one
-/// (an edit under it would drop that value).
 fn child_read(document: &Map<String, Value>, at: &[&str], path: &[&str]) -> DocRead {
   match at.last().and_then(|key| document.get(*key)) {
     None | Some(Value::Null) => DocRead::Missing,
@@ -148,17 +116,7 @@ fn child_read(document: &Map<String, Value>, at: &[&str], path: &[&str]) -> DocR
   }
 }
 
-/// Apply `edit` at `path` of the document `read` (the read of a writer
-/// under its lock): the compiled core decides each level of the path
-/// (`Cf.rmw`), the innermost first; the level above sets its key to the
-/// object below. Returns the document to write and the value the edit
-/// replaced. A removal under a parent that is not there removes nothing
-/// (the path is absent).
-///
 /// # Errors
-///
-/// The core refuses a broken read: the reason of the read (the document,
-/// or a parent on `path` that is not an object).
 pub(crate) fn edit_read(
   read: DocRead,
   path: &[&str],
@@ -167,14 +125,7 @@ pub(crate) fn edit_read(
   edit_level(read, path, 1, edit)
 }
 
-/// Apply `edits` in order to the document `read`, each with [`edit_read`]
-/// over what the one before wrote: the document to write, or `None` when
-/// no edit changed it (a set always does; a removal does when its key was
-/// there).
-///
 /// # Errors
-///
-/// As [`edit_read`], for the first edit the core refuses.
 pub(crate) fn edit_document(
   read: DocRead,
   edits: Vec<(Vec<&str>, KeyEdit)>,
@@ -192,7 +143,6 @@ pub(crate) fn edit_document(
   })
 }
 
-/// [`edit_read`] at the level of `path[depth - 1]`.
 fn edit_level(
   read: DocRead,
   path: &[&str],

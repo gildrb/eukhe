@@ -16,7 +16,6 @@ use futures::future::BoxFuture;
 use serde_json::{json, Value};
 use tempfile::NamedTempFile;
 
-/// `{ env: async (name) => table[name], fileExists: async () => false }`.
 struct TableAuthContext {
   env: HashMap<String, String>,
 }
@@ -31,8 +30,6 @@ impl AuthContext for TableAuthContext {
   }
 }
 
-/// The identity token file (`/tmp/identity.jwt` in TS, where the SDK is
-/// mocked and never reads it).
 fn identity_token_file() -> NamedTempFile {
   let mut file = NamedTempFile::new().expect("temp file");
   file
@@ -41,7 +38,6 @@ fn identity_token_file() -> NamedTempFile {
   file
 }
 
-/// TS `federationEnv`.
 fn federation_env(identity_token_file: &str) -> Vec<(String, String)> {
   vec![
     ("ANTHROPIC_FEDERATION_RULE_ID".into(), "fdrl_test".into()),
@@ -77,7 +73,6 @@ fn provider_env(env: &[(String, String)]) -> ProviderEnv {
   env.iter().cloned().collect()
 }
 
-/// TS `resolveWithEnv`.
 async fn resolve_with_env(env: &[(String, String)]) -> Value {
   let auth = anthropic_provider()
     .auth
@@ -103,8 +98,6 @@ fn test_context() -> TranscriptContext {
   }))
 }
 
-/// The SDK's `config` as sent in the token exchange: TS `expectedConfig`
-/// plus the jwt-bearer grant fields.
 fn expected_exchange_body(service_account_id: Option<&str>) -> Value {
   let mut body = json!({
       "grant_type": "urn:ietf:params:oauth:grant-type:jwt-bearer",
@@ -125,7 +118,6 @@ fn paths(captured: &Captured) -> Vec<String> {
     .collect()
 }
 
-/// The single token exchange and the single messages request.
 fn exchange_and_message(captured: &Captured) -> (CapturedRequest, CapturedRequest) {
   let all = requests(captured);
   assert_eq!(
@@ -136,7 +128,6 @@ fn exchange_and_message(captured: &Captured) -> (CapturedRequest, CapturedReques
   (all[0].clone(), all[1].clone())
 }
 
-/// TS `expect(createParams?.betas ?? []).not.toContain("oauth-2025-04-20")`.
 fn assert_no_oauth_beta(request: &CapturedRequest) {
   let betas = request.header("anthropic-beta").unwrap_or_default();
   assert!(
@@ -147,7 +138,6 @@ fn assert_no_oauth_beta(request: &CapturedRequest) {
   );
 }
 
-/// TS `apiKey: null`, `authToken: null`, federated `Authorization`.
 fn assert_federated(message: &CapturedRequest) {
   assert_eq!(message.header("x-api-key"), None);
   assert_eq!(
@@ -253,8 +243,6 @@ async fn hands_the_sdk_a_federation_config_instead_of_a_key() {
 
   let (exchange, message) = exchange_and_message(&captured);
   assert_eq!(exchange.body, expected_exchange_body(Some("svac_test")));
-  // No auth on the exchange itself; the federated token is the only
-  // Authorization of the messages request.
   assert_eq!(exchange.header("authorization"), None);
   assert_eq!(exchange.header("x-api-key"), None);
   assert_federated(&message);
@@ -305,7 +293,6 @@ async fn lets_an_explicit_api_key_win_over_federation_env() {
     .result()
     .await;
 
-  // `config` undefined: no token exchange.
   assert_eq!(paths(&captured), ["/v1/messages"]);
   let message = &requests(&captured)[0];
   assert_eq!(message.header("x-api-key").as_deref(), Some("explicit-key"));
@@ -327,6 +314,5 @@ async fn does_not_federate_other_anthropic_messages_providers() {
   let message = stream(&kimi, &test_context(), options).result().await;
 
   assert_eq!(message.stop_reason, StopReason::Error);
-  // The SDK client was never constructed: nothing was sent.
   assert!(requests(&captured).is_empty());
 }

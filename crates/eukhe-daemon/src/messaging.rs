@@ -10,27 +10,14 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::registry::ResidentWorker;
 use crate::supervisor::Supervisor;
 
-/// The route budget of the sender-summary read and of the delivery. The
-/// worker queues a delivered message and answers at once (it does not wait
-/// for a turn), so a live worker answers well inside this bound; a wedged
-/// target fails the send in 30 s instead of holding the sender's tool call
-/// for the 24 h turn budget of `routing::WORKER_REQUEST_TIMEOUT_MS`.
 const MESSAGE_ROUTE_TIMEOUT_MS: u64 = 30_000;
 
-/// An agent endpoint. A headless sender carries its roster row; a target
-/// carries its outbound connection.
 enum Route<Parent> {
-  /// A session worker (resident, or woken from its saved session).
   Worker(Arc<ResidentWorker>),
   Headless(Parent),
 }
 
 impl Supervisor {
-  /// `send_message`: route to the target worker as `worker_deliver_message`,
-  /// or to the registered headless parent the target names. An unknown
-  /// target is not final: the supervisor wakes the saved session the
-  /// selector names (catalog resolve + worker reuse) before giving up
-  /// with the TS unknown-session error.
   pub(crate) async fn handle_send_message(
     self: &Arc<Self>,
     command_id: &str,
@@ -93,7 +80,6 @@ impl Supervisor {
         }
         None
       }
-      // A CLI-origin send is a user's. Agents reach only parent or children.
       AgentMessageAudience::Family => match &source {
         Some(Route::Worker(resident)) => Some(self.kin_view(resident).await.map_err(detailed)?),
         Some(Route::Headless(parent)) => Some(
@@ -105,8 +91,6 @@ impl Supervisor {
         None => None,
       },
     };
-    // The source summary, once read (the wake reads it for its scope;
-    // the sender endpoint reuses it).
     let mut source_summary: Option<Value> = None;
     let target: Route<HeadlessTarget> = if let Some(parent) =
       self.headless_parents.target(target_active_session_id)
@@ -131,8 +115,6 @@ impl Supervisor {
         Ok(resident) => resident,
         Err(_) if audience == AgentMessageAudience::Peer => return Err(unknown()),
         Err(error) => {
-          // Only a wake needs the sender's cwd before the self-target
-          // guard. Borrow the same summary for the later endpoint.
           let wake_source = if let Some(Route::Worker(sender)) = &source {
             let summary = self.source_worker_summary(sender).await.map_err(detailed)?;
             let summary: &Value = source_summary.insert(summary);
@@ -184,10 +166,7 @@ impl Supervisor {
         };
         sender_endpoint_from_summary(&summary, client_id)
       }
-      // A headless parent's endpoint is its registered roster row.
       Some(Route::Headless(parent)) => sender_endpoint_from_summary(&parent.summary, client_id),
-      // CLI origin: the TS worker attributes client-sent messages to
-      // the client id (`createAgentSessionMessageSender`).
       None => json!({ "clientId": client_id }),
     };
     let payload = |target_active_session_id| {
@@ -236,9 +215,6 @@ impl Supervisor {
     }
   }
 
-  /// The send source's live session summary (`get_state`), strict: the
-  /// read's error fails the send (the roster's own `worker_summary`
-  /// downgrades an unreachable worker to a recovering row instead).
   async fn source_worker_summary(&self, resident: &Arc<ResidentWorker>) -> Result<Value> {
     let state = self
       .route_command_typed(
@@ -262,16 +238,6 @@ impl Supervisor {
       .ok_or_else(|| anyhow!("source session state unavailable"))
   }
 
-  /// Wake the saved session an unknown target selector names (the TS
-  /// `send_message` wake block): catalog-resolve the selector, reuse a
-  /// resident worker that already hosts the file, or spawn one over it.
-  /// `Unknown` keeps the caller's unknown-session error; `Failed` carries
-  /// the wake's own error (a catalog ambiguity outranks the miss, like
-  /// the TS `Ambiguous session selector` propagation). An agent sender's
-  /// `kin` view refuses a session that is not its parent or child before
-  /// anything wakes. `script` is the faux script file an attach's
-  /// `recoveryConfig` names (a scripted client's create config, the
-  /// verification seam): the woken worker runs it as a create's would.
   pub(crate) async fn wake_saved_target(
     self: &Arc<Self>,
     resolve_error: &anyhow::Error,
@@ -330,15 +296,11 @@ impl Supervisor {
       return WakeOutcome::Failed(refusal);
     }
     let session_path = info.path.to_string_lossy().to_string();
-    // A registered headless parent's storage is leased by its client
-    // process: it is reached over its registration, never woken.
     if self.headless_parents.hosts_file(&info.path) {
       return WakeOutcome::Failed(format!(
         "Session {selector} runs in a headless client, not in this daemon"
       ));
     }
-    // Reuse before spawning (TS `createOrReuseWorker`): a resident
-    // worker already hosting the file serves the wake.
     if let Some(resident) = self.registry.find_by_session_file(&session_path).await {
       return WakeOutcome::Woken(resident);
     }
@@ -362,12 +324,6 @@ impl Supervisor {
     self.launch_revival_wake(create, &session_path).await
   }
 
-  /// Launch one revival create under the caller's route budget. The
-  /// launch detaches and runs to completion (the round-7 bots' finding:
-  /// dropping the future skipped the launch's own cleanup); a timeout
-  /// tries the join lookup first and answers with the retryable budget
-  /// note otherwise. A launch refusal joins the rival resident that won
-  /// the session lease (the concurrent-wake race).
   pub(crate) async fn launch_revival_wake(
     self: &Arc<Self>,
     create: DaemonCommand,
@@ -407,17 +363,6 @@ impl Supervisor {
 }
 
 impl Supervisor {
-  /// The deferred ledger fallback for the `send_message` wake: resolve
-  /// a selector the saved-session catalog missed against the spawn
-  /// ledger's live child edges (the child id, the child's session-id
-  /// file stem, or the child's name), then wake one worker over the
-  /// child's session file - the daemon-default ledger the spawn
-  /// admission appends to (TS `rlmSpawnLedger()`). `None` keeps the
-  /// caller's unknown-session error; `Some(Failed)` carries the wake's
-  /// own error (an ambiguous selector outranks the miss, like the
-  /// catalog's). An agent sender's `kin` view keeps only its own
-  /// children (and parent) among the matches, and refuses when every
-  /// match is outside them.
   async fn wake_ledger_child(
     self: &Arc<Self>,
     selector: &str,
@@ -455,8 +400,6 @@ impl Supervisor {
       1 => {
         let edge = matches.pop().expect("one match");
         let session_file = edge.child.clone();
-        // The create names no cwd: launch_worker takes the one the
-        // child's session recorded, and refuses when there is none.
         let depth = crate::session_store::read_session_info(std::path::Path::new(&session_file))
           .map_or(edge.depth, |info| info.rlm_depth);
         Some(
@@ -471,20 +414,12 @@ impl Supervisor {
     }
   }
 
-  /// Spawn one worker over a ledger child's session file (the same
-  /// create the saved-session wake uses), with the same concurrent-wake
-  /// protections the roster wake carries: reuse before launch, and a
-  /// launch refusal joins the rival's registered resident instead of
-  /// failing the command (the second bot round's finding: the durable-id
-  /// path is the revival children actually take).
   async fn launch_ledger_child_wake(
     self: &Arc<Self>,
     session_file: &str,
     child_id: &str,
     depth: u32,
   ) -> WakeOutcome {
-    // Reuse before spawning (TS `createOrReuseWorker`): a concurrent
-    // revival may already host the file.
     if let Some(resident) = self.registry.find_by_session_file(session_file).await {
       return WakeOutcome::Woken(resident);
     }
@@ -505,9 +440,6 @@ impl Supervisor {
   }
 }
 
-/// Whether a ledger child edge answers a wake selector: by its recorded
-/// name, its RLM child id, or its persisted session id (the session-file
-/// stem).
 fn ledger_edge_matches(edge: &crate::rlm_ledger::RlmLedgerEdge, selector: &str) -> bool {
   edge.name == selector
     || edge.child_id == selector
@@ -516,9 +448,6 @@ fn ledger_edge_matches(edge: &crate::rlm_ledger::RlmLedgerEdge, selector: &str) 
       .is_some_and(|stem| stem == selector)
 }
 
-/// Sender endpoint for an agent-origin message: the source session's live
-/// summary (the TS supervisor reads the same fields from its roster
-/// entry).
 fn sender_endpoint_from_summary(summary: &Value, client_id: &str) -> Value {
   let mut sender = json!({
       "activeSessionId": summary
@@ -556,14 +485,9 @@ fn sender_endpoint_from_summary(summary: &Value, client_id: &str) -> Value {
   sender
 }
 
-/// The wake outcome for an unknown `send_message` target.
 pub(crate) enum WakeOutcome {
-  /// The saved session was woken (or reused); the resident serves it.
   Woken(Arc<ResidentWorker>),
-  /// No saved session matched: the caller answers with the TS
-  /// unknown-session error.
   Unknown,
-  /// The wake itself failed; the error is final.
   Failed(String),
 }
 

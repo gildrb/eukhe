@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_delete_flag
-#
-# PROOF: the request tag 2 and the phase read back; the flag does not
-# read, so the abort answers the delete flag error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

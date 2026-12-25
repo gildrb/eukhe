@@ -1,5 +1,3 @@
-# eukhe: proof that a non-malformed reply requires a valid prefix.
-
 import Base
 import ../../bend/ffi_workflow_admission.bend as F
 import ../../bend/wire.bend as Wr

@@ -1,27 +1,8 @@
-# eukhe: lemmas of the proof of LAW sel_release_copies: one row
-#
-# The spec picks a row's glyphs by comparing cells (sl_pick); the model
-# reads the row as a range of glyph indexes: from the first glyph that
-# reaches the first column (M.row_lo) to past the last one that starts at
-# or before the last column and counts (M.row_nb). src.colf is the spec's
-# pick read by columns: on a row strictly inside the range every glyph
-# passes, the first row bounds the start, the last row the end
-# (src.pick). Columns grow along a row, so a glyph past the end leaves no
-# later glyph in (src.colf_out, src.nb_out), and after the first glyph
-# that reaches the start every later one does (src.lo_at, src.colf_from).
-# src.range: the tokens of the picked glyphs, the trailing blanks dropped
-# when trim, are the span of the model's range.
-
 import Base
 import ../../../bend/selection.bend as M
 import ../../../laws/selection.bend as Selection
 import ../base.bend as LS
 
-# The column filter
-# -----------------
-
-# glyphs from column c and index j on that start at or before `to` and
-# reach `from`
 def src.colf(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, +to: Maybe<&2, Nat>) -> List<&2, Selection.SlGl>:
   match gs:
     case Nil{}:
@@ -29,7 +10,6 @@ def src.colf(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, +to: Ma
     case Con{+g, rest}:
       Selection.sl_pick.k(Bool.and(M.before(c, to), M.reach(from, g, c)), Selection.SlGl{j, g}, src.colf(rest, M.gnext(g, c), 1n+j, from, to))
 
-# a glyph reaches `from` when its last cell is at or past it
 def src.reachL(from: Maybe<&2, Nat>, L: Nat) -> Bool:
   match from:
     case None{}:
@@ -55,7 +35,6 @@ def src.next_eq(g: Nat, +c: Nat) -> {M.gnext(g, c) == Selection.sl_next(g, c) : 
     case 1n+p:
       {==}
 
-# a glyph starts at or after column c, and its last cell too
 def src.c_le_last(g: Nat, +c: Nat) -> {Nat.is_le(c, M.glast(g, c)) == True{} : Bool}:
   match g:
     case 0n:
@@ -65,9 +44,6 @@ def src.c_le_last(g: Nat, +c: Nat) -> {Nat.is_le(c, M.glast(g, c)) == True{} : B
 
 def src.c_le_next(+g: Nat, +c: Nat) -> {Nat.is_le(c, M.gnext(g, c)) == True{} : Bool}:
   LS.ls.le_trans(c, M.glast(g, c), 1n+M.glast(g, c), src.c_le_last(g, c), LS.ls.le_succ(M.glast(g, c)))
-
-# The row's bounds from its row id
-# --------------------------------
 
 def src.tof(qb1: Bool, qb2: Bool, c2: Nat) -> Maybe<&2, Nat>:
   match qb1:
@@ -111,8 +87,6 @@ def src.pw.a(qa1: Bool, qa2: Bool, -A1: Bool, -A2: Bool, +c1: Nat, +L: Nat, ea1:
         case False{}:
           LS.ls.absurd({Bool.or(A1, Bool.and(A2, Nat.is_le(c1, L))) == Nat.is_le(c1, L) : Bool}, ha)
 
-# the spec's pick of row R, a row in the range, is the column filter of
-# its bounds
 def src.pick(gs: List<&2, Nat>, +c: Nat, +j: Nat, +R: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +qb1: Bool, +qb2: Bool, +qa1: Bool, +qa2: Bool, +eb1: {Nat.is_lt(R, r2) == qb1 : Bool}, +eb2: {Nat.is_eq(R, r2) == qb2 : Bool}, +ea1: {Nat.is_lt(r1, R) == qa1 : Bool}, +ea2: {Nat.is_eq(r1, R) == qa2 : Bool}, +hb: {Bool.or(qb1, qb2) == True{} : Bool}, +ha: {Bool.or(qa1, qa2) == True{} : Bool}) -> {Selection.sl_pick(gs, c, j, R, M.Cell{r1, c1}, M.Cell{r2, c2}) == src.colf(gs, c, j, src.fromf(qa1, qa2, c1), src.tof(qb1, qb2, c2)) : List<&2, Selection.SlGl>}:
   match gs:
     case Nil{}:
@@ -130,9 +104,6 @@ def src.pick(gs: List<&2, Nat>, +c: Nat, +j: Nat, +R: Nat, +r1: Nat, +c1: Nat, +
       %src.next_eq(g, c) : {Selection.sl_pick.k(Bool.and(M.before(c, TO), M.reach(FROM, g, c)), Selection.SlGl{j, g}, src.colf(rest, _, 1n+j, FROM, TO)) == RHS : List<&2, Selection.SlGl>}
       {==}
 
-# Monotone columns
-# ----------------
-
 def src.out.k(b: Bool, +c: Nat, +c2: Nat, +t: Nat, eb: {Nat.is_le(c2, t) == b : Bool}, h: {Nat.is_le(c, t) == False{} : Bool}, le: {Nat.is_le(c, c2) == True{} : Bool}) -> {Nat.is_le(c2, t) == False{} : Bool}:
   match b:
     case True{}:
@@ -140,7 +111,6 @@ def src.out.k(b: Bool, +c: Nat, +c2: Nat, +t: Nat, eb: {Nat.is_le(c2, t) == b : 
     case False{}:
       eb
 
-# past `to` at c, past it at any later column
 def src.before_mono(+c: Nat, +c2: Nat, to: Maybe<&2, Nat>, h: {M.before(c, to) == False{} : Bool}, le: {Nat.is_le(c, c2) == True{} : Bool}) -> {M.before(c2, to) == False{} : Bool}:
   match to:
     case None{}:
@@ -165,7 +135,6 @@ def src.nb_out(gs: List<&2, Nat>, +c: Nat, +j: Nat, +to: Maybe<&2, Nat>, +t: Boo
       %Equal.sym(Bool, M.before(c, to), False{}, h) : {M.nb.pick(0n, Bool.and(_, M.counts(t, g)), j) == 0n : Nat}
       {==}
 
-# a glyph past column f reaches it
 def src.reach_past(from: Maybe<&2, Nat>, +g: Nat, +c: Nat, h: {src.reachL(from, c) == True{} : Bool}) -> {M.reach(from, g, c) == True{} : Bool}:
   match from:
     case None{}:
@@ -173,7 +142,6 @@ def src.reach_past(from: Maybe<&2, Nat>, +g: Nat, +c: Nat, h: {src.reachL(from, 
     case Some{+f}:
       LS.ls.le_trans(f, c, M.glast(g, c), h, src.c_le_last(g, c))
 
-# a glyph that reaches column f leaves every later column past f
 def src.reach_next(from: Maybe<&2, Nat>, +g: Nat, +c: Nat, h: {M.reach(from, g, c) == True{} : Bool}) -> {src.reachL(from, M.gnext(g, c)) == True{} : Bool}:
   match from:
     case None{}:
@@ -188,7 +156,6 @@ def src.reach_mono(from: Maybe<&2, Nat>, +g: Nat, +c: Nat, h: {src.reachL(from, 
     case Some{+f}:
       LS.ls.le_trans(f, c, M.gnext(g, c), h, src.c_le_next(g, c))
 
-# once past `from`, the first glyph is the first that reaches it
 def src.lo_at(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, h: {src.reachL(from, c) == True{} : Bool}) -> {M.row_lo(gs, c, j, from) == j : Nat}:
   match gs:
     case Nil{}:
@@ -229,7 +196,6 @@ def src.nbok(gs: List<&2, Nat>, +c: Nat, +j: Nat, +to: Maybe<&2, Nat>, +t: Bool)
     case Con{+g, +rest}:
       src.nbok.k(M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), Bool.and(M.before(c, to), M.counts(t, g)), j, src.nbok(rest, M.gnext(g, c), 1n+j, to, t))
 
-# past `from` the filter is the filter with no start
 def src.colf_from(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, +to: Maybe<&2, Nat>, +h: {src.reachL(from, c) == True{} : Bool}) -> {src.colf(gs, c, j, from, to) == src.colf(gs, c, j, None{}, to) : List<&2, Selection.SlGl>}:
   match gs:
     case Nil{}:
@@ -239,10 +205,6 @@ def src.colf_from(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, +t
       %src.colf_from(rest, M.gnext(g, c), 1n+j, from, to, src.reach_mono(from, g, c, h)) : {Selection.sl_pick.k(Bool.and(M.before(c, to), True{}), Selection.SlGl{j, g}, src.colf(rest, M.gnext(g, c), 1n+j, from, to)) == Selection.sl_pick.k(Bool.and(M.before(c, to), True{}), Selection.SlGl{j, g}, _) : List<&2, Selection.SlGl>}
       {==}
 
-# The range
-# ---------
-
-# the span the model answers for the range from L, N its count past L
 def src.sp(+L: Nat, +N: Nat, +i: Nat) -> List<&2, Selection.SlTok>:
   Selection.sl_span(Nat.sub(M.max.pick(Nat.is_le(L, N), L, N), L), i, L)
 
@@ -259,7 +221,6 @@ def src.toks_nil(xs: List<&2, Selection.SlGl>, +i: Nat, e: {Selection.sl_toks(xs
         case Selection.SlGl{k, g}:
           LS.ls.cons_nil({Selection.SlGl{k, g} <> rest == Nil{} : List<&2, Selection.SlGl>}, Selection.SlG{i, k}, Selection.sl_toks(rest, i), e)
 
-# the glyph j, kept, with nothing kept after it
 def src.last1(t: Bool, g: Nat, +j: Nat, +i: Nat) -> {Selection.sl_toks(Selection.sl_keep.k(Nil{}, t, Selection.SlGl{j, g}), i) == src.sp(j, M.nb.pick(0n, M.counts(t, g), j), i) : List<&2, Selection.SlTok>}:
   match t:
     case False{}:
@@ -277,7 +238,6 @@ def src.last1(t: Bool, g: Nat, +j: Nat, +i: Nat) -> {Selection.sl_toks(Selection
           %Equal.sym(Nat, Nat.sub(j, j), 0n, LS.ls.sub_self(j)) : {[Selection.SlG{i, j}] == Selection.sl_span(1n+_, i, j) : List<&2, Selection.SlTok>}
           {==}
 
-# 1 + p less j, j at most p
 def src.sub_succ(p: Nat, j: Nat, h: {Nat.is_le(j, p) == True{} : Bool}) -> {Nat.sub(1n+p, j) == 1n+Nat.sub(p, j) : Nat}:
   match p j:
     case q 0n:
@@ -288,12 +248,10 @@ def src.sub_succ(p: Nat, j: Nat, h: {Nat.is_le(j, p) == True{} : Bool}) -> {Nat.
     case 1n+q 1n+r:
       src.sub_succ(q, r, h)
 
-# with j <= p, the model's span from j over 1 + p
 def src.rb.sp(+j: Nat, +p: Nat, +i: Nat, jp: {Nat.is_le(j, p) == True{} : Bool}) -> {src.sp(1n+j, 1n+p, i) == Selection.sl_span(Nat.sub(p, j), i, 1n+j) : List<&2, Selection.SlTok>}:
   %Equal.sym(Bool, Nat.is_le(j, p), True{}, jp) : {Selection.sl_span(Nat.sub(M.max.pick(_, 1n+j, 1n+p), 1n+j), i, 1n+j) == Selection.sl_span(Nat.sub(p, j), i, 1n+j) : List<&2, Selection.SlTok>}
   {==}
 
-# with j < p, the span from j + 1 over p - j holds a glyph
 def src.span_pos(+p: Nat, +j: Nat, +i: Nat, ok: {Nat.is_le(1n+j, p) == True{} : Bool}) -> {Selection.sl_span(Nat.sub(p, j), i, 1n+j) == Selection.SlG{i, 1n+j} <> Selection.sl_span(Nat.sub(p, 1n+j), i, 2n+j) : List<&2, Selection.SlTok>}:
   %Equal.sym(Nat, Nat.sub(p, j), 1n+Nat.sub(p, 1n+j), LS.ls.sub_pos(p, j, ok)) : {Selection.sl_span(_, i, 1n+j) == Selection.SlG{i, 1n+j} <> Selection.sl_span(Nat.sub(p, 1n+j), i, 2n+j) : List<&2, Selection.SlTok>}
   {==}
@@ -308,7 +266,6 @@ def src.rb.cons(ks: List<&2, Selection.SlGl>, t: Bool, +g: Nat, +j: Nat, +i: Nat
       %eks : {Selection.SlG{i, j} <> Selection.sl_toks(y <> ys, i) == Selection.SlG{i, j} <> _ : List<&2, Selection.SlTok>}
       {==}
 
-# the kept glyphs after glyph j are ks, and the model's count past it is n
 def src.rb.k(n: Nat, +ks: List<&2, Selection.SlGl>, t: Bool, +g: Nat, +j: Nat, +i: Nat, +eks: {Selection.sl_toks(ks, i) == src.sp(1n+j, n, i) : List<&2, Selection.SlTok>}, +ok: {LS.ls.nbok(n, 1n+j) == True{} : Bool}) -> {Selection.sl_toks(Selection.sl_keep.k(ks, t, Selection.SlGl{j, g}), i) == src.sp(j, M.nb.pick(n, M.counts(t, g), j), i) : List<&2, Selection.SlTok>}:
   match n:
     case 0n:
@@ -328,7 +285,6 @@ def src.rb.at(b: Bool, +g: Nat, +rest: List<&2, Nat>, +c: Nat, +j: Nat, +to: May
     case True{}:
       src.rb.k(M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), Selection.sl_keep(src.colf(rest, M.gnext(g, c), 1n+j, None{}, to), t), t, g, j, i, ih, src.nbok(rest, M.gnext(g, c), 1n+j, to, t))
 
-# past `from`: the tokens of the kept glyphs are the model's span from j
 def src.rb(gs: List<&2, Nat>, +c: Nat, +j: Nat, +to: Maybe<&2, Nat>, +t: Bool, +i: Nat) -> {Selection.sl_toks(Selection.sl_keep(src.colf(gs, c, j, None{}, to), t), i) == src.sp(j, M.row_nb(gs, c, j, to, t), i) : List<&2, Selection.SlTok>}:
   match gs:
     case Nil{}:
@@ -343,8 +299,6 @@ def src.and_false(b: Bool) -> {False{} == Bool.and(b, False{}) : Bool}:
     case False{}:
       {==}
 
-# a glyph before `from`: dropped by both; the model's count past it adds
-# at most this index, and the range starts past it
 def src.ra.miss(n: Nat, h: Bool, +L: Nat, +j: Nat, +i: Nat, ge: {Nat.is_le(1n+j, L) == True{} : Bool}) -> {src.sp(L, M.nb.pick(n, h, j), i) == src.sp(L, n, i) : List<&2, Selection.SlTok>}:
   match n:
     case 0n:
@@ -367,8 +321,6 @@ def src.ra.at(r: Bool, +g: Nat, +rest: List<&2, Nat>, +c: Nat, +j: Nat, +from: M
       %Equal.sym(List<&2, Selection.SlTok>, Selection.sl_toks(Selection.sl_keep(src.colf(rest, M.gnext(g, c), 1n+j, from, to), t), i), src.sp(L, M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), i), ih) : {_ == src.sp(L, M.row_nb(g <> rest, c, j, to, t), i) : List<&2, Selection.SlTok>}
       Equal.sym(List<&2, Selection.SlTok>, src.sp(L, M.nb.pick(M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), Bool.and(M.before(c, to), M.counts(t, g)), j), i), src.sp(L, M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), i), src.ra.miss(M.row_nb(rest, M.gnext(g, c), 1n+j, to, t), Bool.and(M.before(c, to), M.counts(t, g)), L, j, i, src.lo_ge(rest, M.gnext(g, c), 1n+j, from)))
 
-# the tokens of a row's picked glyphs, the trailing blanks dropped when t,
-# are the span of the model's range
 def src.range(gs: List<&2, Nat>, +c: Nat, +j: Nat, +from: Maybe<&2, Nat>, +to: Maybe<&2, Nat>, +t: Bool, +i: Nat) -> {Selection.sl_toks(Selection.sl_keep(src.colf(gs, c, j, from, to), t), i) == src.sp(M.row_lo(gs, c, j, from), M.row_nb(gs, c, j, to, t), i) : List<&2, Selection.SlTok>}:
   match gs:
     case Nil{}:

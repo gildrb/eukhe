@@ -1,22 +1,3 @@
-//! The extension registry of an eukhe session, installed in prompt order:
-//! `eukhe.prompt`, `eukhe.settings`, `eukhe.undo` (a top-level session
-//! with durable storage), `eukhe.rlm`,
-//! `eukhe.compaction`, `eukhe.retry_outcome`, `eukhe.optchat`,
-//! `eukhe.acceptance`, `eukhe.autonomous`, `eukhe.children`, `eukhe.workflow`, `eukhe.documents`, `eukhe.shell`,
-//! `eukhe.computer` (its tools only while `computer.enabled` is on),
-//! `eukhe.dyn`, `codemode`, and last `eukhe.closing`, whose `<critical>`
-//! block ends the system prompt. Every tool
-//! schema is built with the intent `i` and a version
-//! (`tool_contract::build`), and the roster is fixed once every extension
-//! is installed: a tool that comes later goes behind `dyn`. Every tool's
-//! `execute` runs behind the session's budget gate
-//! (`budget::BudgetGate::wrap_tool`). Main (a root
-//! in the `main-worker` shape, [`SessionShape::Main`]) offers only the
-//! compiled core's main roster (`eukhe_bend::rules::runners::main_roster`):
-//! read-only tools and the worker tools; every other session offers no
-//! worker tool. A help agent offers the read-only roster plus `workflow`
-//! for further delegation, with its empty write scope preserved.
-
 use std::sync::Arc;
 
 use eukhe_bend::rules::runners::{self, ChatMemory};
@@ -32,16 +13,9 @@ use super::{
   workflow,
 };
 
-/// A registry with every eukhe extension of the session installed and its
-/// roster fixed.
-///
 /// # Errors
-///
-/// An extension fails to install (duplicate names).
 pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   let registry = create_registry();
-  // Help agents add workflow delegation without exposing Python or bash.
-  // Other single-shape sessions offer every tool their extensions bring.
   let help_leaf = deps
     .role
     .tree
@@ -56,8 +30,6 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
     ),
     (SessionShape::Single, false) => None,
     (SessionShape::Main, false) => {
-      // `eukhe.optchat` installs in every session; main's roster
-      // takes its tools when main has chat memory.
       let chat = if deps.memory.is_some() {
         ChatMemory::On
       } else {
@@ -83,7 +55,6 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
       .map(|tool| {
         Arc::new(ToolRegistration {
           parameters: tool_contract::build(&tool.parameters),
-          // Every tool call passes the session's budget.
           execute: deps.budget.wrap_tool(&tool.name, Arc::clone(&tool.execute)),
           ..(**tool).clone()
         })
@@ -97,12 +68,8 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   let [prompt_extension, closing_extension] = prompt::extensions(deps);
   install(prompt_extension)?;
   install(settings::extension(deps))?;
-  // First of the `before_request` hooks: the `/skill:` tokens of the
-  // user messages expand before the run-shaping hooks read the request.
   install(skill_expand::extension(deps))?;
   install(super::stream_rules::extension(deps))?;
-  // A top-level session's turn snapshots start at the first request
-  // preparation and hold its tools until taken.
   if let Some(snapshots) = &deps.turn_snapshots {
     install(crate::undo::extension(deps, snapshots))?;
   }
@@ -113,12 +80,8 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   install(super::loop_mode::extension(deps))?;
   install(acceptance::extension(deps))?;
   install(autonomous::extension(deps))?;
-  // After the Director stack's step: the work-left Director decides only
-  // a final answer the stack did not continue.
   install(directors::work_left_extension(deps))?;
   install(children::extension(deps))?;
-  // After a paused child run's wait: the notices due are written just
-  // before the request reads its context.
   install(budget::extension(deps))?;
   install(workflow::extension(deps))?;
   install(documents::extension(deps))?;
@@ -127,8 +90,6 @@ pub fn create_eukhe_registry(deps: &Arc<HostDeps>) -> SessionResult<Registry> {
   install(tool_surface::extension(deps))?;
   install(codemode::extension(deps))?;
   install(closing_extension)?;
-  // A root numbers its runs and reports each run's end; every session
-  // records the MCP calls its kernel makes.
   super::ran_effects::install(deps);
   super::ran_effects::register_host_requests(deps);
   registry.fix_roster();

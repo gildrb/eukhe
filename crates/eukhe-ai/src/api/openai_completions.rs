@@ -33,25 +33,15 @@ use crate::utils::stream_failure::{
 };
 use crate::utils::transcript::{get_declared_tools, resolve_transcript};
 
-/// TS `OpenAICompletionsOptions`: the shared stream options plus the
-/// completions-specific fields.
 #[derive(Debug, Clone, Default)]
 pub struct OpenAICompletionsOptions {
   pub stream: StreamOptions,
-  /// `ChatCompletionToolChoiceOption`: `"auto"`, `"none"`, `"required"`, or
-  /// `{ type: "function", function: { name } }`.
   pub tool_choice: Option<JsonValue>,
   pub reasoning_effort: Option<ThinkingLevel>,
-  /// `disableReasoning`: the caller turned reasoning off
-  /// ([`SimpleStreamOptions::disable_reasoning`]).
   pub disable_reasoning: bool,
-  /// Token budgets per thinking level. Used with
-  /// `compat.thinkingTokenBudgetField`/`supportsThinkingTokenBudget` or a
-  /// `{ "$var": "thinking.budget" }` chat-template value.
   pub thinking_budgets: Option<ThinkingBudgets>,
 }
 
-/// An invalid API-specific option in [`ProviderStreamOptions::extra`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Invalid openai-completions option \"{key}\": {message}")]
 pub struct InvalidOptionError {
@@ -75,11 +65,7 @@ fn extra_option<T: DeserializeOwned>(
 }
 
 impl OpenAICompletionsOptions {
-  /// Read the completions keys from `options.extra`.
-  ///
   /// # Errors
-  ///
-  /// A present key whose value has the wrong shape.
   pub fn from_provider_options(options: ProviderStreamOptions) -> Result<Self, InvalidOptionError> {
     let tool_choice = options.extra.get("toolChoice").cloned();
     let reasoning_effort = extra_option(&options, "reasoningEffort")?;
@@ -95,9 +81,6 @@ impl OpenAICompletionsOptions {
   }
 }
 
-/// TS `stream` with typed options.
-///
-/// Must be called inside a tokio runtime.
 #[must_use]
 pub fn stream_with_options(
   model: &Model,
@@ -105,7 +88,6 @@ pub fn stream_with_options(
   options: OpenAICompletionsOptions,
 ) -> AssistantMessageEventStream {
   let compat = get_compat(model);
-  // eukhe addition: too many explicit cache breakpoints fail before the request is built.
   if compat.cache_control_format == Some(CacheControlFormat::Anthropic) {
     if let Some(error) = excess_breakpoints_error(model, context.messages()) {
       return error;
@@ -122,11 +104,8 @@ pub fn stream_with_options(
   stream
 }
 
-/// The failure a run ends with: the thrown error plus the classification
-/// the eukhe stream-failure diagnostic records.
 struct RunError {
   error: Thrown,
-  /// eukhe addition: set when the stream ended without its stop signal.
   stream_drop: Option<OpenStreamBlock>,
 }
 
@@ -210,7 +189,6 @@ async fn run(
   );
 }
 
-/// Provider-specific message and diagnostics of the TS `catch` block.
 fn classify_failure(
   options: &OpenAICompletionsOptions,
   output: &AssistantMessage,
@@ -219,8 +197,6 @@ fn classify_failure(
   let error = &run_error.error;
   let aborted = options.stream.request.aborted();
   let mut message = provider_error_display(error, None);
-  // Some providers via OpenRouter give additional information in this
-  // field; append it only when the normalized message lacks it.
   if let Some(raw) = raw_error_metadata(error).filter(|raw| !message.contains(raw)) {
     message.push('\n');
     message.push_str(&raw);
@@ -232,7 +208,6 @@ fn classify_failure(
         info: stream_drop_failure(open_block).info,
       });
     }
-    // A provider error stop such as `content_filter` classifies by its raw stop reason.
     let error_stop = output
       .raw_stop_reason
       .as_deref()
@@ -241,7 +216,6 @@ fn classify_failure(
   })
 }
 
-/// `error?.error?.metadata?.raw` when truthy, as `String(raw)`.
 fn raw_error_metadata(error: &Thrown) -> Option<String> {
   let object = error.downcast_ref::<ErrorObject>()?;
   let Some(SdkValue::Json(body)) = &object.error else {
@@ -251,7 +225,6 @@ fn raw_error_metadata(error: &Thrown) -> Option<String> {
   js_truthy(raw).then(|| js_to_string(raw))
 }
 
-/// The block a dropped stream was inside when it ended.
 fn open_stream_block(output: &AssistantMessage) -> OpenStreamBlock {
   use crate::types::AssistantContentBlock;
   match output.content.last() {
@@ -314,7 +287,6 @@ async fn run_stream(
   if request.aborted() {
     return Err(error_message("Request was aborted").into());
   }
-  // Only a nonempty finish_reason moves the pending message to a stop.
   if state.output.stop_reason == StopReason::Pending {
     if compat.supports_finish_reason {
       return Err(RunError {
@@ -344,10 +316,6 @@ async fn run_stream(
   Ok(())
 }
 
-/// TS `stream`: options in `extra` (`toolChoice`, `reasoningEffort`,
-/// `thinkingBudgets`).
-///
-/// Must be called inside a tokio runtime.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -377,13 +345,6 @@ pub fn stream(
   stream_with_options(model, context, options)
 }
 
-/// TS `streamSimple`: provider-neutral options mapped onto
-/// [`OpenAICompletionsOptions`].
-///
-/// TS throws synchronously when no API key is available; here the same
-/// error ends the returned stream (the `stream` call reports it).
-///
-/// Must be called inside a tokio runtime.
 #[must_use]
 pub fn stream_simple(
   model: &Model,
@@ -416,7 +377,6 @@ pub fn stream_simple(
   )
 }
 
-/// The `openai-completions` module: TS `{ stream, streamSimple }`.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

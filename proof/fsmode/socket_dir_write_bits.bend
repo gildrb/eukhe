@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW socket_dir_write_bits
-# The entry answers the spelled request with the laws' reply
-# (fsmode_ffi_answers): a dir of this uid is refused exactly when the
-# write bit test wbit(m, 16) or wbit(m, 2) holds. For m = 64 h + c the
-# test reads only c (sw.w16, sw.w2: Nat.divmod.go counts 64 h in whole
-# rounds of 16 and of 2, adding 4 h and 32 h to the quotient, which keeps
-# its parity), and for c = 8 g + o with g, o below 8 the 64 cases compute
-# to the POSIX digit table (sw.digits).
-
 import Base
 import ../../bend/ffi_fsmode.bend as FFs
 import ../../bend/fsmode.bend as Fs
@@ -14,10 +5,6 @@ import ../../laws/fsmode.bend as Fsmode
 import ./base.bend as LA
 import ./fsmode_ffi_answers.bend as PFsmodeFfiAnswers
 
-# The quotient's growth
-# ---------------------
-
-# d plus 4 h (sw.q4) and plus 32 h (sw.q32), the h on top
 def sw.q4(h: Nat, d: Nat) -> Nat:
   match h:
     case 0n:
@@ -60,10 +47,6 @@ def sw.q32_more(h: Nat, -d: Nat) -> {sw.q32(h, 32n+d) == 32n+sw.q32(h, d) : Nat}
     case 1n++j:
       Equal.cong(Nat, Nat, z => 32n+z, sw.q32(j, 32n+d), 32n+sw.q32(j, d), sw.q32_more(j, d))
 
-# Nat.divmod.go over 64 h then c
-# ------------------------------
-
-# by 16: 64 more counted are 4 more rounds
 def sw.go16(h: Nat, +c: Nat, +d: Nat) -> {Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 15n, d, 0n) == Nat.divmod.go(c, 15n, sw.q4(h, d), 0n) : Nat & Nat}:
   match h:
     case 0n:
@@ -73,7 +56,6 @@ def sw.go16(h: Nat, +c: Nat, +d: Nat) -> {Nat.divmod.go(Nat.add(Nat.mul(h, 64n),
         sw.go16(j, c, 4n+d),
         Equal.cong(Nat, Nat & Nat, z => Nat.divmod.go(c, 15n, z, 0n), sw.q4(j, 4n+d), 4n+sw.q4(j, d), sw.q4_four(j, d)))
 
-# by 2: 64 more counted are 32 more rounds
 def sw.go2(h: Nat, +c: Nat, +d: Nat) -> {Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 1n, d, 0n) == Nat.divmod.go(c, 1n, sw.q32(h, d), 0n) : Nat & Nat}:
   match h:
     case 0n:
@@ -83,7 +65,6 @@ def sw.go2(h: Nat, +c: Nat, +d: Nat) -> {Nat.divmod.go(Nat.add(Nat.mul(h, 64n), 
         sw.go2(j, c, 32n+d),
         Equal.cong(Nat, Nat & Nat, z => Nat.divmod.go(c, 1n, z, 0n), sw.q32(j, 32n+d), 32n+sw.q32(j, d), sw.q32_more(j, d)))
 
-# the quotient grows by what the accumulator starts with
 def sw.fst4(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, sw.q4(h, d), r)) == sw.q4(h, Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r))) : Nat}:
   match n:
     case 0n:
@@ -108,7 +89,6 @@ def sw.fst32(n: Nat, +m: Nat, +h: Nat, +d: Nat, +r: Nat) -> {Pair.fst(Nat, Nat, 
         case 1n++mp:
           sw.fst32(np, mp, h, d, 1n+r)
 
-# the remainder never reads the quotient
 def sw.snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
@@ -120,7 +100,6 @@ def sw.snd(n: Nat, +m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Na
         case 1n++mp:
           sw.snd(np, mp, d, e, 1n+r)
 
-# 4 h and 32 h are even: the parity is the parity of the rest
 def sw.par4(h: Nat, +x: Nat, +e: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(sw.q4(h, x), 1n, e, 0n)) == Pair.snd(Nat, Nat, Nat.divmod.go(x, 1n, e, 0n)) : Nat}:
   match h:
     case 0n:
@@ -139,9 +118,6 @@ def sw.par32(h: Nat, +x: Nat, +e: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(sw.q
         sw.snd(sw.q32(j, x), 1n, 16n+e, e, 0n),
         sw.par32(j, x, e))
 
-# The write bits read only the low six bits
-# -----------------------------------------
-
 def sw.w16(+h: Nat, +c: Nat) -> {Fsmode.wbit(c, 16n) == Fsmode.wbit(Nat.add(Nat.mul(h, 64n), c), 16n) : Bool}:
   +y = {Pair.fst(Nat, Nat, Nat.divmod.go(c, 15n, 0n, 0n)) : Nat}
   %Equal.sym(Nat & Nat, Nat.divmod.go(Nat.add(Nat.mul(h, 64n), c), 15n, 0n, 0n), Nat.divmod.go(c, 15n, sw.q4(h, 0n), 0n), sw.go16(h, c, 0n)) : {Fsmode.wbit(c, 16n) == Nat.is_eq(Pair.snd(Nat, Nat, Nat.divmod.go(Pair.fst(Nat, Nat, _), 1n, 0n, 0n)), 1n) : Bool}
@@ -156,10 +132,6 @@ def sw.w2(+h: Nat, +c: Nat) -> {Fsmode.wbit(c, 2n) == Fsmode.wbit(Nat.add(Nat.mu
   %Equal.sym(Nat, Pair.snd(Nat, Nat, Nat.divmod.go(sw.q32(h, y), 1n, 0n, 0n)), Pair.snd(Nat, Nat, Nat.divmod.go(y, 1n, 0n, 0n)), sw.par32(h, y, 0n)) : {Fsmode.wbit(c, 2n) == Nat.is_eq(_, 1n) : Bool}
   {==}
 
-# The digit table
-# ---------------
-
-# a digit past 7 is excluded by its premise
 def sw.big(-G: Type, q: Nat, e: {Nat.is_lt(8n+q, 8n) == True{} : Bool}) -> G:
   match q:
     case 0n:
@@ -167,7 +139,6 @@ def sw.big(-G: Type, q: Nat, e: {Nat.is_lt(8n+q, 8n) == True{} : Bool}) -> G:
     case 1n+r:
       LA.fsmode.pf.absurdF(G, e)
 
-# for octal digits g and o, the write test of 8 g + o is the POSIX table
 def sw.digits(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.is_lt(o, 8n) == True{} : Bool}) -> {Fsmode.dir_reply.dir(True{}, Bool.or(Fsmode.wbit(Nat.add(Nat.mul(g, 8n), o), 16n), Fsmode.wbit(Nat.add(Nat.mul(g, 8n), o), 2n))) == Fsmode.write_reply(Bool.or(Fsmode.writes(g), Fsmode.writes(o))) : String}:
   match g:
     case 0n:
@@ -333,7 +304,6 @@ def sw.digits(g: Nat, o: Nat, gd: {Nat.is_lt(g, 8n) == True{} : Bool}, od: {Nat.
     case 8n+p:
       sw.big({Fsmode.dir_reply.dir(True{}, Bool.or(Fsmode.wbit(Nat.add(Nat.mul(8n+p, 8n), o), 16n), Fsmode.wbit(Nat.add(Nat.mul(8n+p, 8n), o), 2n))) == Fsmode.write_reply(Bool.or(Fsmode.writes(8n+p), Fsmode.writes(o))) : String}, p, gd)
 
-# Nat.is_eq(u, u)
 def sw.eq_refl(u: Nat) -> {Nat.is_eq(u, u) == True{} : Bool}:
   match u:
     case 0n:

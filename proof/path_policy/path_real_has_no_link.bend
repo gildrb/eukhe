@@ -1,19 +1,12 @@
-# eukhe: the proof of LAW path_real_has_no_link
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base.bend as LA
 
-# 1. The real path
-# ----------------
-
-# the invariant of a resolution's result
 def pp.ok(+ls: List<&2, Pp.Link>, +r: Pp.Res) -> Bool:
   Bool.or(Pp.Res.looped(r), Pp.linkfree(ls, Pp.Res.at(r)))
 
-# `..` keeps a link-free prefix link-free
 def pp.lf_up(+ls: List<&2, Pp.Link>, at: List<&2, Nat>, h: {Pp.linkfree(ls, at) == True{} : Bool}) -> {Pp.linkfree(ls, Pp.up(at)) == True{} : Bool}:
   match at:
     case Nil{}:
@@ -28,7 +21,6 @@ def pp.inv_up(looped: Bool, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, h: {Bool
     case False{}:
       pp.lf_up(ls, at, h)
 
-# a name pushed while looped or with no link at it keeps the invariant
 def pp.inv_name(looped: Bool, m: Maybe<&2, Pp.Link>, +lf: Bool, h: {Bool.or(looped, lf) == True{} : Bool}) -> {Bool.or(Bool.or(looped, Maybe.is_some(&2, Pp.Link, m)), Bool.and(Maybe.is_none(&2, Pp.Link, m), lf)) == True{} : Bool}:
   match looped:
     case True{}:
@@ -40,7 +32,6 @@ def pp.inv_name(looped: Bool, m: Maybe<&2, Pp.Link>, +lf: Bool, h: {Bool.or(loop
         case Some{l}:
           {==}
 
-# a name with no link at it keeps a link-free prefix link-free
 def pp.inv_none(+ls: List<&2, Pp.Link>, +n: Nat, +at: List<&2, Nat>, +looped: Bool, e: {None{} == Pp.link.find(ls, n <> at) : Maybe<&2, Pp.Link>}, h: {Bool.or(looped, Pp.linkfree(ls, at)) == True{} : Bool}) -> {Bool.or(looped, Pp.linkfree(ls, n <> at)) == True{} : Bool}:
   %e : {Bool.or(looped, Bool.and(Maybe.is_none(&2, Pp.Link, _), Pp.linkfree(ls, at))) == True{} : Bool}
   h
@@ -85,8 +76,6 @@ def pp.go_lf(fuel: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: Lis
 
 def pp.path_real_has_no_link(+ls: List<&2, Pp.Link>, +segs: List<&2, Tl.Seg>) -> {Bool.or(Pp.Res.looped(Pp.real(ls, segs)), Pp.linkfree(ls, Pp.Res.at(Pp.real(ls, segs)))) == True{} : Bool}:
   pp.go_lf(Pp.max_links(), segs, ls, Nil{}, False{}, Pp.look.at(ls, segs, Nil{}), {==}, {==})
-
-# (G1) Path policy
 
 def PathPolicy.path_real_has_no_link(ls, segs):
   pp.path_real_has_no_link(ls, segs)

@@ -1,7 +1,3 @@
-# eukhe: lemmas of the unknown-tag proofs of area worker: a tag past the
-# last one reads as itself when it fits and as Bad when too long
-# (LAWireSpell.ws_nat_read); both ways each tag dispatch answers Bad.
-
 import Base
 import ../../../bend/worker.bend as Wk
 import ../../../bend/ffi_worker.bend as FWk

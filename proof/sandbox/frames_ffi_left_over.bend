@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW frames_ffi_left_over
-# The reader reads the request back with the input after it; that input
-# is not empty, so the request is not the whole input (Wr.end is String.is_empty).
-
 import Base
 import ../../bend/ffi_frames.bend as FFr
 import ../../bend/wire.bend as Wr

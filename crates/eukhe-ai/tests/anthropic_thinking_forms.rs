@@ -8,8 +8,6 @@ use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_types::pi_ai::{ModelThinkingLevel, ThinkingLevel};
 use serde_json::{json, Value as JsonValue};
 
-/// The `thinking` and `output_config` fields `stream_simple` sends for the
-/// built-in `provider`/`id` at `level` (`None`: thinking off).
 async fn wire(provider: &str, id: &str, level: Option<ThinkingLevel>) -> [JsonValue; 2] {
   let options = SimpleStreamOptions {
     reasoning: level,
@@ -19,9 +17,6 @@ async fn wire(provider: &str, id: &str, level: Option<ThinkingLevel>) -> [JsonVa
   ["thinking", "output_config"].map(|key| payload.get(key).cloned().unwrap_or(JsonValue::Null))
 }
 
-/// `thinking.display` goes out on adaptive thinking only where the model
-/// accepts it, adaptive Claude 4.7 and later (Opus 4.6 and Sonnet 4.6+
-/// reject it with a 400). Budget thinking keeps it.
 #[tokio::test]
 async fn adaptive_thinking_display_rides_on_claude_4_7_and_later_only() {
   let high = Some(ThinkingLevel::High);
@@ -50,11 +45,6 @@ async fn adaptive_thinking_display_rides_on_claude_4_7_and_later_only() {
   );
 }
 
-/// Thinking off on an adaptive-only Claude model (Opus/Sonnet 4.6 and
-/// later) omits `thinking`, which the API reads as adaptive, and pins the
-/// lowest effort. Haiku 5.5 takes an explicit `disabled` (its compat
-/// `disabledThinking`) except on `OpenCode` Go, and a budget model keeps
-/// `disabled`.
 #[tokio::test]
 async fn thinking_off_on_adaptive_only_claude_pins_the_lowest_effort() {
   let low = [JsonValue::Null, json!({ "effort": "low" })];
@@ -83,8 +73,6 @@ async fn thinking_off_on_adaptive_only_claude_pins_the_lowest_effort() {
   );
 }
 
-/// `OpenCode` Go's Claude Haiku 5.5 offers efforts up to `xhigh`: `max`
-/// runs at `xhigh`.
 #[test]
 fn opencode_go_claude_haiku_5_5_tops_out_at_xhigh() {
   let model = builtin_model("opencode-go", "claude-haiku-5-5", &json!({}));
@@ -94,8 +82,6 @@ fn opencode_go_claude_haiku_5_5_tops_out_at_xhigh() {
   );
 }
 
-/// Kimi For Coding `HighSpeed` does not think: it offers no level, so every
-/// level runs as thinking off, an explicit `disabled`.
 #[tokio::test]
 async fn kimi_for_coding_highspeed_offers_no_thinking_level() {
   let id = "kimi-for-coding-highspeed";
@@ -110,8 +96,6 @@ async fn kimi_for_coding_highspeed_offers_no_thinking_level() {
   );
 }
 
-/// Vercel AI Gateway's Qwen3 235B and Qwen3 Coder models think on a
-/// budget; thinking off is an explicit `disabled`.
 #[tokio::test]
 async fn vercel_qwen3_235b_and_coder_think_on_a_budget() {
   let budget = json!({ "type": "enabled", "budget_tokens": 2048, "display": "summarized" });
@@ -135,9 +119,6 @@ async fn vercel_qwen3_235b_and_coder_think_on_a_budget() {
   }
 }
 
-/// Cloudflare AI Gateway's Claude Fable 5.1 takes per-message effort and
-/// binds signed thinking to its prefix: a level sends
-/// `thinking.block_binding`.
 #[tokio::test]
 async fn cloudflare_claude_fable_5_1_binds_thinking_to_its_prefix() {
   assert_eq!(
@@ -158,9 +139,6 @@ async fn cloudflare_claude_fable_5_1_binds_thinking_to_its_prefix() {
   );
 }
 
-/// Thinking off on Claude Sonnet 5.5, which rejects `disabled`, is its
-/// lowest setting `between_tools`, with no effort pinned (its compat
-/// `supportsBetweenToolsThinking`).
 #[tokio::test]
 async fn thinking_off_on_claude_sonnet_5_5_is_between_tools() {
   let between = [json!({ "type": "between_tools" }), JsonValue::Null];
@@ -174,9 +152,6 @@ async fn thinking_off_on_claude_sonnet_5_5_is_between_tools() {
   );
 }
 
-/// Claude Opus 4.5 thinks on a budget and also takes the level as
-/// `output_config.effort`, `minimal` as `low` (its thinking mode
-/// `anthropic-budget-effort`). Other budget models take none.
 #[tokio::test]
 async fn claude_opus_4_5_sends_its_budget_with_the_effort() {
   let budget =
@@ -202,10 +177,6 @@ async fn claude_opus_4_5_sends_its_budget_with_the_effort() {
   );
 }
 
-/// `MiniMax` drives thinking with the `thinking.type: adaptive` tag alone:
-/// no effort and no display, at every level (its catalog `effortMap`
-/// `"adaptive"`); its
-/// thinking off stays an explicit `disabled`.
 #[tokio::test]
 async fn minimax_thinks_by_the_adaptive_tag_alone() {
   let adaptive = [json!({ "type": "adaptive" }), JsonValue::Null];
@@ -230,8 +201,6 @@ async fn minimax_thinks_by_the_adaptive_tag_alone() {
   );
 }
 
-/// `MiniMax-M3` answers in at most 128000 tokens on the `MiniMax` hosts: 512K
-/// is its pricing-tier boundary, not its output ceiling.
 #[tokio::test]
 async fn minimax_m3_caps_its_answer_at_128k() {
   let mut caps = Vec::new();
@@ -243,11 +212,6 @@ async fn minimax_m3_caps_its_answer_at_128k() {
   assert_eq!(caps, [(128_000, json!(128_000)), (128_000, json!(128_000))]);
 }
 
-/// Z.AI's GLM rides its Anthropic endpoint
-/// (`https://api.z.ai/api/anthropic`), GLM-5.3-Flash and the high-speed
-/// lanes its `OpenAI`-compatible coding endpoint. GLM 5.2 and later think on
-/// a budget with the level as the effort; older GLM on a budget alone;
-/// thinking off is `disabled`.
 #[tokio::test]
 async fn zai_glm_rides_the_anthropic_endpoint() {
   let route = |id: &str| {

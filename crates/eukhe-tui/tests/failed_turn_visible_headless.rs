@@ -8,8 +8,6 @@ use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode
 use headless::options;
 use serde_json::{json, Value};
 
-/// How long the mock holds the prompt before the daemon side answers: the
-/// window the indicator must cover on its own.
 const ADMISSION_DELAY_MS: u64 = 600;
 
 const ERROR: &str = "No API key for provider: cloudflare-ai-gateway";
@@ -25,8 +23,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one client connection until it closes (bounded accept, so the
-  /// plan teardown join always finishes).
   fn serve(self) {
     self
       .listener
@@ -93,8 +89,6 @@ impl MockSupervisor {
           &empty_session::attach_data(id, "failed turn session"),
         ),
         "prompt" => {
-          // The daemon side stays silent for the admission window,
-          // then admits the prompt and streams the incident's turn.
           let mut event_writer = writer.try_clone().expect("clone event socket");
           let id = id.to_string();
           std::thread::spawn(move || {
@@ -135,7 +129,6 @@ fn write_json(writer: &mut UnixStream, value: &Value) {
   let _ = writer.flush();
 }
 
-/// The failed attempt as the worker committed it: no content, the error.
 fn failed_message() -> Value {
   json!({
       "role": "assistant",
@@ -153,9 +146,6 @@ fn failed_message() -> Value {
   })
 }
 
-/// The incident's wire sequence (captured from the 0.10.45 daemon): the
-/// primary's 429 fails over to a provider without a key, the failed
-/// attempt lands, the retry loop gives up, the turn and the run end.
 fn incident_events() -> Vec<Value> {
   let user = json!({
       "role": "user",
@@ -191,7 +181,6 @@ fn incident_events() -> Vec<Value> {
 
 #[test]
 fn a_failed_turn_shows_the_indicator_then_exactly_one_error_with_its_report() {
-  // The ambient TMUX variable adds a startup notice to the transcript.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -204,7 +193,6 @@ fn a_failed_turn_shows_the_indicator_then_exactly_one_error_with_its_report() {
   let plan = HeadlessPlan {
     steps: vec![
       HeadlessStep::Submit("say hi".to_string()),
-      // Inside the admission window: nothing came back yet.
       HeadlessStep::WaitMs(ADMISSION_DELAY_MS / 2),
       HeadlessStep::WaitRender {
         needle: "has no credentials".to_string(),
@@ -230,7 +218,6 @@ fn a_failed_turn_shows_the_indicator_then_exactly_one_error_with_its_report() {
     outcome.frames.join("\n=====\n")
   );
 
-  // The end of the failed turn: one error row, its report, no loader.
   let last = outcome.frames.last().expect("a final frame");
   assert_eq!(
     last.matches(ERROR).count(),

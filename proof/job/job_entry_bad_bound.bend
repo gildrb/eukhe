@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_entry_bad_bound
-# The entry reads a number first; one it reads is spelled (wire_nat_exact)
-# and fits (wire_nat_decoded_fits), which the premise rules out; so it
-# reads none and answers the bad bound.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/ffi_job_rewind.bend as FJr

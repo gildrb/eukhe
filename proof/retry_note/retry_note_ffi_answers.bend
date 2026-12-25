@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_note_ffi_answers
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../bend/ffi_retry_note.bend as FRn
@@ -12,8 +10,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/wire.bend as LWire
 import ../../laws/retry_note.bend as RetryNote
 import ./base.bend as LARetryNote
-
-# PROOF of LAW retry_note_ffi_answers: the attempt and the cause read back with nothing left (rn.reads: rn.rt_cause, rn.list_rt over the wire round trips), and the entry answers the model's note.
 
 def RetryNote.retry_note_ffi_answers(q, fit):
   match q:

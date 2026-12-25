@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_query_no_code
-#
-# PROOF: the query is the one piece state=s (LQ.qa.addr, LQ.qa.kv1): no piece is named error or code.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

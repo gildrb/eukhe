@@ -1,17 +1,9 @@
-# eukhe: the fuel of the spec's readings (laws/shape/match.bend R4): a reading
-# never has more chars after it than its place (shu.pf: every place of a
-# list below n keeps its readings below n), and any fuel past the chars
-# after every place of a list reads the same readings (shu.fi).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
 import ./has.bend as LH
-
-# Logic and Nat
-# -------------
 
 def shu.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -50,7 +42,6 @@ def shu.lt_succ(a: Nat, n: Nat, h: {Nat.is_lt(a, n) == True{} : Bool}) -> {Nat.i
         case 1n+m:
           shu.lt_succ(p, m, h)
 
-# one less than a count below n is below n
 def shu.lt_dec(a: Nat, +n: Nat, h: {Nat.is_lt(a, n) == True{} : Bool}) -> {Nat.is_lt(Shape.sp_dec(a), n) == True{} : Bool}:
   match a:
     case 0n:
@@ -62,7 +53,6 @@ def shu.lt_dec(a: Nat, +n: Nat, h: {Nat.is_lt(a, n) == True{} : Bool}) -> {Nat.i
         case 1n+m:
           shu.lt_succ(p, m, h)
 
-# a below b below g + 1: a below g
 def shu.lt_lt(a: Nat, b: Nat, g: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_lt(b, 1n+g) == True{} : Bool}) -> {Nat.is_lt(a, g) == True{} : Bool}:
   match a:
     case 0n:
@@ -86,10 +76,6 @@ def shu.lt_lt(a: Nat, b: Nat, g: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2
             case 1n+k:
               shu.lt_lt(p, q, k, h1, h2)
 
-# Places below a count
-# --------------------
-
-# every place of xs has fewer than n chars after it
 def shu.fits(+n: Nat, xs: List<&2, S.St>) -> Bool:
   match xs:
     case Nil{}:
@@ -128,9 +114,6 @@ def shu.if(b: Bool, +n: Nat, +xs: List<&2, S.St>, h: {shu.fits(n, xs) == True{} 
       h
     case False{}:
       {==}
-
-# Leaves keep their places below n
-# --------------------------------
 
 def shu.eat(u: String, +ci: Bool, s: S.St, +n: Nat, +h: {Nat.is_lt(Shape.sp_left(s), n) == True{} : Bool}) -> {shu.fits(n, Shape.sp_eat(u, ci, s)) == True{} : Bool}:
   match u:
@@ -193,7 +176,6 @@ def shu.end(s: S.St, +n: Nat, h: {Nat.is_lt(Shape.sp_left(s), n) == True{} : Boo
     case S.St{+pos, +left, +word, +rest, +caps}:
       shu.if(String.is_empty(rest), n, [S.St{pos, left, word, rest, caps}], shu.one(n, S.St{pos, left, word, rest, caps}, h))
 
-# a capture keeps the places' counts
 def shu.cap(+n: Nat, xs: List<&2, S.St>, +k: Nat, +at: Nat, +from: String) -> {shu.fits(n, Shape.sp_cap(xs, k, at, from)) == shu.fits(n, xs) : Bool}:
   match xs:
     case Nil{}:
@@ -221,8 +203,6 @@ def shu.moved_lt.if(b: Bool, +y: S.St, +l: Nat, +g: Nat, e: {Nat.is_lt(Shape.sp_
     case False{}:
       {==}
 
-# the rounds that read a char from a place with l chars after it, l below
-# g + 1, have fewer than g chars after them
 def shu.moved_lt(+g: Nat, +l: Nat, xs: List<&2, S.St>, +hl: {Nat.is_lt(l, 1n+g) == True{} : Bool}) -> {shu.fits(g, Shape.sp_moved(l, xs)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -236,9 +216,6 @@ def shu.ahead(+neg: Bool, xs: List<&2, S.St>, +s: S.St, +n: Nat, +h: {Nat.is_lt(
       shu.if(neg, n, [s], shu.one(n, s, h))
     case x <> t:
       shu.if(Bool.not(neg), n, [s], shu.one(n, s, h))
-
-# Readings keep places below n
-# ----------------------------
 
 def shu.pf(f: Nat, ps: List<&2, S.Piece>, L: List<&2, S.St>, +base: Nat, +n: Nat, +h: {shu.fits(n, L) == True{} : Bool}) -> {shu.fits(n, Shape.sp_reads(f, ps, L, base)) == True{} : Bool}:
   match f:
@@ -364,12 +341,10 @@ def shu.app2(-X1: List<&2, S.St>, -X2: List<&2, S.St>, -Y1: List<&2, S.St>, -Y2:
   %Equal.sym(List<&2, S.St>, X2, Y2, h2) : {List.append(&2, S.St, Y1, _) == List.append(&2, S.St, Y1, Y2) : List<&2, S.St>}
   {==}
 
-# no place of a list fits below 0
 def shu.fits0(-G: Type, +x: S.St, -t: List<&2, S.St>, h: {shu.fits(0n, x <> t) == True{} : Bool}) -> G:
   +a = {Nat.is_lt(Shape.sp_left(x), 0n) : Bool}
   Logic.absurd(G, Equal.trans(Bool, False{}, a, True{}, Equal.sym(Bool, a, False{}, shu.lt_zero(Shape.sp_left(x))), shu.and_l(a, shu.fits(0n, t), h)))
 
-# any fuel past the chars after every place of L reads the same readings
 def shu.fi(f1: Nat, f2: Nat, ps: List<&2, S.Piece>, L: List<&2, S.St>, +base: Nat, +h1: {shu.fits(f1, L) == True{} : Bool}, +h2: {shu.fits(f2, L) == True{} : Bool}) -> {Shape.sp_reads(f1, ps, L, base) == Shape.sp_reads(f2, ps, L, base) : List<&2, S.St>}:
   match f1:
     case 0n:

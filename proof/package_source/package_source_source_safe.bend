@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW package_source_source_safe
-#
-# PROOF: an `npm:` source is accepted only when the code finds no argument
-# defect in its spec and no relative-path defect in its package name
-# (LA.psb.arg, LA.psb.rel); a git source is a safe git answer
-# (LA.psb.git); a local path is safe as given.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga

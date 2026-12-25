@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_refusal_first_drop
-# pre is kept whole (LW.wh.ref); at d the refusal asks whether d's id is
-# declared in pre (not spec_no_id, LR.rs.some_no_id) and whether its
-# default has its type (LW.wh.typed); d is dropped, so one fails
-# (LW.wh.reason).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

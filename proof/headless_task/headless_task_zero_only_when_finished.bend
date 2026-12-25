@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_zero_only_when_finished
-#
-# PROOF: project the zero result from the shared case analysis.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_label_uncertified_iff
-#
-# PROOF: by cases on verify's label; a passing one is not certified exactly when
-# the model's certified, the spec's (LS.sg.certified), is false (LS.sg.uc).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

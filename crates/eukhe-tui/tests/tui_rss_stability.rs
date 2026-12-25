@@ -183,7 +183,6 @@ fn stream_turn(writer: &mut UnixStream) {
         "message": { "role": "user", "content": "keep working", "timestamp": 1 },
     })),
   );
-  // Assistant stream: start, deltas, tool call, end.
   write_json(
     writer,
     &event(json!({
@@ -216,7 +215,6 @@ fn stream_turn(writer: &mut UnixStream) {
         ])),
     })),
   );
-  // Tool execution with partial and final results (large outputs).
   write_json(
     writer,
     &event(json!({
@@ -278,7 +276,6 @@ fn interactive_session_rss_plateaus_over_long_stream() {
     height: 30,
   };
 
-  // RSS sampler: every 100ms while the session runs.
   let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
   let samples = std::sync::Arc::new(std::sync::Mutex::new(Vec::<u64>::new()));
   let recorded = std::sync::Arc::clone(&samples);
@@ -293,8 +290,6 @@ fn interactive_session_rss_plateaus_over_long_stream() {
     .enable_all()
     .build()
     .expect("tokio runtime");
-  // The mock runs on its own blocking thread; the interactive loop runs
-  // on the runtime.
   let handle = std::thread::spawn(move || supervisor.serve());
   let (outcome_tx, outcome_rx) = std::sync::mpsc::channel();
   std::thread::spawn(move || {
@@ -312,7 +307,6 @@ fn interactive_session_rss_plateaus_over_long_stream() {
   let outcome = outcome.expect("interactive run succeeded");
   assert_eq!(outcome.active_session_id, "s1");
 
-  // Plateau analysis on the resident-memory samples.
   let samples = samples.lock().unwrap().clone();
   assert!(
     samples.len() >= 8,

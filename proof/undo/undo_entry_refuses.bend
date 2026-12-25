@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW undo_entry_refuses
-#
-# PROOF: the entry answers either a decision, which opens with a Nat or a count (never 'E': wire_nat_not_err), or the one error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/undo.bend as U
 import ../../bend/ffi_undo.bend as FU

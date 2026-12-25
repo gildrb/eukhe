@@ -2,12 +2,6 @@ use eukhe_types::session::FileEntry;
 use serde_json::Value;
 use std::path::PathBuf;
 
-/// PR #277 made the loader tolerant of foreign spellings: the raw `OpenAI`
-/// wire value `tool_calls` deserializes through `StopReason`'s serde alias
-/// to the canonical `toolUse`, so a captured foreign line reserializes with
-/// the canonical spelling. The corpus keeps the foreign line as captured
-/// (it is the record of what the loader must accept), so the comparison
-/// canonicalizes that one known alias instead of asserting identity on it.
 fn canonicalize_foreign_spelling(mut value: Value) -> Value {
   if let Some(stop_reason) = value
     .get_mut("message")
@@ -61,10 +55,6 @@ fn committed_fixture_roundtrips() {
   assert!(lines > 0, "no fixture lines found to verify");
 }
 
-/// Live sessions are opt-in: they are real user data whose presence and
-/// contents vary per machine (and per daemon crash), so a default test run
-/// must not depend on them. Set `EUKHE_TYPES_LIVE_SESSIONS=1` (optionally with
-/// `EUKHE_TYPES_SESSIONS_DIR` pointing at a sessions tree) to sweep them.
 #[test]
 fn live_captured_sessions_roundtrip_losslessly() {
   if std::env::var_os("EUKHE_TYPES_LIVE_SESSIONS").as_deref() != Some(std::ffi::OsStr::new("1")) {

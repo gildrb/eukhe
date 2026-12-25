@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW touches_exact
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

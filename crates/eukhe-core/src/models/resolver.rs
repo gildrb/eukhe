@@ -11,7 +11,6 @@ use eukhe_bend::{expect_core, Entry};
 use eukhe_types::ai::Model;
 use eukhe_types::pi_ai::ModelThinkingLevel;
 
-/// A resolved model plus an explicit thinking level from the pattern.
 #[derive(Debug, Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ScopedModel<'a> {
@@ -20,7 +19,6 @@ pub struct ScopedModel<'a> {
   pub thinking_level: Option<ModelThinkingLevel>,
 }
 
-/// True when a model id looks like an alias (no date suffix).
 fn is_alias(id: &str) -> bool {
   let Some([b'-', date @ ..]) = id.as_bytes().last_chunk::<9>() else {
     return true;
@@ -29,12 +27,6 @@ fn is_alias(id: &str) -> bool {
   !std::str::from_utf8(date).is_ok_and(|date| date.parse::<u32>().is_ok())
 }
 
-/// Model ids a provider's catalog once carried that now name another of
-/// its models: `(provider, id, the model id it names)`. Cloudflare AI
-/// Gateway's Claude route listed the dotted spellings of the Claude ids;
-/// the gateway serves them under the dashed ids, which its catalog now
-/// carries alone, so a dotted id a user typed or saved names the dashed
-/// model.
 const MODEL_ID_ALIASES: [(&str, &str, &str); 8] = [
   (CLOUDFLARE, "claude-fable-5.1", "claude-fable-5-1"),
   (CLOUDFLARE, "claude-haiku-4.5", "claude-haiku-4-5"),
@@ -47,8 +39,6 @@ const MODEL_ID_ALIASES: [(&str, &str, &str); 8] = [
 ];
 const CLOUDFLARE: &str = "cloudflare-ai-gateway";
 
-/// The model id `provider`'s alias `id` names ([`MODEL_ID_ALIASES`]);
-/// `None` when `id` is no alias of `provider`. Both compare without case.
 #[must_use]
 pub fn model_id_alias(provider: &str, id: &str) -> Option<&'static str> {
   let id = id.trim();
@@ -58,7 +48,6 @@ pub fn model_id_alias(provider: &str, id: &str) -> Option<&'static str> {
     .map(|(_, _, target)| *target)
 }
 
-/// The model of `models` that `provider`'s alias `id` names.
 fn aliased_model<'a>(
   provider: &str,
   id: &str,
@@ -68,7 +57,6 @@ fn aliased_model<'a>(
   models.find(|model| model.provider.eq_ignore_ascii_case(provider) && model.id.as_ref() == target)
 }
 
-/// An ambiguous match stops the search. Only a miss tries the next spelling.
 pub(crate) fn unique_or_else<T>(
   mut matches: impl Iterator<Item = T>,
   fallback: impl FnOnce() -> Option<T>,
@@ -79,9 +67,6 @@ pub(crate) fn unique_or_else<T>(
   matches.next().is_none().then_some(first)
 }
 
-/// Exact reference match: canonical provider/id, provider/id split (an
-/// alias of the provider included, [`MODEL_ID_ALIASES`]), or an
-/// unambiguous bare id.
 #[must_use]
 pub fn find_exact_model_reference_match<'a, I>(reference: &str, models: I) -> Option<&'a Model>
 where
@@ -91,8 +76,6 @@ where
   exact_reference(reference, &models.into_iter(), model_key, aliased_model)
 }
 
-/// A catalog key is normally already lowercase. Keep Unicode's full string
-/// mapping for custom providers and ids, including contextual final sigma.
 fn lowercase(value: &str) -> Cow<'_, str> {
   if value
     .bytes()
@@ -104,8 +87,6 @@ fn lowercase(value: &str) -> Cow<'_, str> {
   }
 }
 
-/// Compare the complete spelling without formatting every catalog entry.
-/// Both fields can contain slashes, so the provider fixes the boundary.
 pub(crate) fn canonical_match((provider, id): (&str, &str), normalized: &str) -> bool {
   normalized
     .strip_prefix(lowercase(provider).as_ref())
@@ -113,8 +94,6 @@ pub(crate) fn canonical_match((provider, id): (&str, &str), normalized: &str) ->
     .is_some_and(|tail| lowercase(id) == tail)
 }
 
-/// A slash-prefixed suffix either lies within the id or crosses the
-/// separator into a provider that itself contains slashes.
 pub(crate) fn suffix_match((provider, id): (&str, &str), suffix: &str) -> bool {
   let id = lowercase(id);
   id.ends_with(suffix)
@@ -124,8 +103,6 @@ pub(crate) fn suffix_match((provider, id): (&str, &str), suffix: &str) -> bool {
       .is_some_and(|prefix| lowercase(provider).ends_with(prefix))
 }
 
-/// Both catalogs use the same match priority. Only the registry accepts
-/// provider aliases after a qualified miss.
 pub(crate) fn exact_reference<'a, M: 'a, I: Iterator<Item = &'a M> + Clone>(
   reference: &str,
   available_models: &I,
@@ -157,8 +134,6 @@ pub(crate) fn exact_reference<'a, M: 'a, I: Iterator<Item = &'a M> + Clone>(
       return bare();
     }
     let alias_or_bare = || alias(provider, id, available_models.clone()).or_else(bare);
-    // Without padding around the separator, a qualified match would
-    // already have matched the full spelling.
     if unchanged {
       return alias_or_bare();
     }
@@ -187,7 +162,6 @@ fn fuzzy_match_model<'a>(
     .max_by_key(|model| (is_alias(&model.id), &model.id))
 }
 
-/// Rebuild an unknown id on a provider template (custom/unlisted models).
 #[must_use]
 pub fn build_fallback_model(
   provider: &str,
@@ -207,7 +181,6 @@ pub fn build_fallback_model(
   Some(model)
 }
 
-/// Prefer the first available id in priority order, then catalog order.
 fn preferred_or_first<'a, 'id>(
   mut models: impl Iterator<Item = &'a Model> + Clone,
   ids: impl IntoIterator<Item = &'id str>,
@@ -218,8 +191,6 @@ fn preferred_or_first<'a, 'id>(
     .or_else(|| models.next())
 }
 
-/// Preferred default: the first available model that is its provider's
-/// default (the quirks rulebook's `provider_defaults`).
 #[must_use]
 pub fn find_preferred_default_model(available_models: &[impl Borrow<Model>]) -> Option<&Model> {
   available_models
@@ -247,11 +218,6 @@ struct ParsedModelResult<'a> {
   warning: Option<String>,
 }
 
-/// `model:level` parsing; colon-suffixed ids (`OpenRouter` `:exacto`) fall
-/// through when the suffix is not a valid level. `provider`: the provider
-/// every candidate belongs to, whose retired thinking-variant ids and
-/// aliases resolve to their model, and whose ids match only exactly
-/// ([`fuzzy_exact`]).
 fn parse_model_pattern<'a>(
   pattern: &str,
   available_models: &'a [impl Borrow<Model>],
@@ -275,8 +241,6 @@ fn parse_model_pattern<'a>(
     }
     let (prefix, suffix) = candidate.rsplit_once(':')?;
     let level = ModelThinkingLevel::parse(suffix);
-    // The outermost suffix sets the level, the outermost invalid one
-    // supplies a warning only if a shorter pattern resolves.
     if candidate.len() == pattern.len() {
       thinking_level = level;
     }
@@ -290,14 +254,6 @@ fn parse_model_pattern<'a>(
   }
 }
 
-/// Exact match first, then a retired thinking variant of `provider`
-/// (`X-thinking` names `X` when no model carries the id itself) or an
-/// alias of `provider` ([`MODEL_ID_ALIASES`]), then fuzzy
-/// (`tryMatchModel`). A selector that names a provider (`provider`, or a
-/// `provider/` prefix naming a provider of `available_models`) resolves
-/// exactly or not at all: a fuzzy match inside a provider runs another
-/// model than the one named (`openrouter/anthropic/claude-opus-4` would
-/// run `anthropic/claude-opus-4.8:batch`).
 fn fuzzy_exact<'a>(
   pattern: &str,
   available_models: &'a [impl Borrow<Model>],
@@ -325,7 +281,6 @@ fn fuzzy_exact<'a>(
   fuzzy_match_model(pattern, available_models)
 }
 
-/// The logical model of `provider` a thinking-variant id names.
 fn thinking_variant<'a>(
   provider: &str,
   id: &str,
@@ -335,7 +290,6 @@ fn thinking_variant<'a>(
   models.find(|model| model.id.eq_ignore_ascii_case(&logical))
 }
 
-/// A catalog's selector spellings are independent of the wildcard pattern.
 fn glob_groups(models: &[impl Borrow<Model>]) -> Vec<[Cow<'_, str>; 2]> {
   models
     .iter()
@@ -349,9 +303,6 @@ fn glob_groups(models: &[impl Borrow<Model>]) -> Vec<[Cow<'_, str>; 2]> {
     .collect()
 }
 
-/// Resolve model patterns to scoped models: exact/fuzzy for plain patterns,
-/// glob expansion for wildcard patterns; `pattern:level` applies a level.
-/// Each warning ([`scope_matches`]) goes to stderr.
 #[must_use]
 pub fn resolve_model_scope_from_models<'a>(
   patterns: &[String],
@@ -364,16 +315,12 @@ pub fn resolve_model_scope_from_models<'a>(
   matched.models
 }
 
-/// The models a scope's patterns name, and what the user is warned of.
 #[derive(Debug, Default)]
 pub struct ScopeMatches<'a> {
   pub models: Vec<ScopedModel<'a>>,
-  /// A pattern that matches no model, or names an invalid level.
   pub warnings: Vec<String>,
 }
 
-/// The scoped models of `patterns` among `available_models`, in pattern
-/// order, each once, with the warnings of the patterns that miss.
 #[must_use]
 pub fn scope_matches<'a>(
   patterns: &[String],
@@ -399,7 +346,6 @@ pub fn scope_matches<'a>(
         Entry::Glob,
         glob::match_groups(GlobOptions::default(), &variants, spellings),
       );
-      // A duplicate-only pattern matched, even though it adds no rows.
       let mut matching = available_models
         .iter()
         .zip(hits)
@@ -425,7 +371,6 @@ pub fn scope_matches<'a>(
   matched
 }
 
-/// The `provider/id` selector spelling of a model.
 pub(crate) fn model_reference(model: &Model) -> String {
   format!("{}/{}", model.provider, model.id)
 }
@@ -447,9 +392,6 @@ fn model_not_found(display: &str) -> String {
   format!("Model \"{display}\" not found. Use \"eukhe model list\" to see available models.")
 }
 
-/// A slash can be part of a bare id, and a custom provider's id may hold
-/// one too (`split_once('/')` then names no provider): try the selector
-/// verbatim before parsing any level or shorthand.
 fn unscoped_cli_model<'a>(pattern: &str, models: &'a [Model]) -> Option<ParsedModelResult<'a>> {
   let lower = lowercase(pattern);
   models
@@ -463,16 +405,7 @@ fn unscoped_cli_model<'a>(pattern: &str, models: &'a [Model]) -> Option<ParsedMo
     .or_else(|| parse_model_pattern(pattern, models, /*strict*/ true, None))
 }
 
-/// Resolve one model from `--provider`/`--model` flags against the full
-/// catalog (not just auth-configured models). A selector that names a
-/// provider (`--provider`, or a `provider/` prefix) resolves to that
-/// provider's model of the id, its retired thinking variant or its alias
-/// ([`MODEL_ID_ALIASES`]), else to "not found": never to another model
-/// of the provider, nor to an id the catalog does not have.
-///
 /// # Errors
-///
-/// An empty catalog, unknown provider or unresolved selector.
 pub fn resolve_cli_model<'a>(
   cli_provider: Option<&str>,
   cli_model: &str,
@@ -495,8 +428,6 @@ pub fn resolve_cli_model<'a>(
     let Some((provider, key)) = canonical(flag) else {
       return Err(unknown_provider(flag));
     };
-    // Case conversion can change byte lengths. The separator belongs to
-    // the input, even when the provider itself contains slashes.
     let pattern = cli_model
       .match_indices('/')
       .nth(provider.matches('/').count())
@@ -524,16 +455,6 @@ pub fn resolve_cli_model<'a>(
   })
 }
 
-/// Provider-failover candidates for `current`: the other providers serving
-/// the same model id, in catalog order starting after `current`'s provider,
-/// one per provider.
-///
-/// The list is what the provider-failover loop walks when the current
-/// provider exhausts its retries; the caller passes the auth-configured
-/// catalog (`ModelRegistry::get_available`) so unconfigured providers never
-/// surprise the user with a switch. Rotation keeps the chain stable for
-/// every starting provider: with catalog order A, B, C the candidates for
-/// B are C then A.
 #[must_use]
 pub fn failover_candidates(current: &Model, available: &[Model]) -> Vec<Model> {
   alternate_providers(current, available, model_key)
@@ -552,7 +473,6 @@ pub(crate) fn alternate_providers<M: Clone>(
       candidates.push(model);
     }
   }
-  // Order by the provider's first appearance, not its first matching model.
   let position = |p: &str| available.iter().position(|m| key(m).0 == p);
   if let Some(start) = position(provider) {
     candidates.sort_unstable_by_key(|m| {
@@ -563,27 +483,15 @@ pub(crate) fn alternate_providers<M: Clone>(
   candidates.into_iter().cloned().collect()
 }
 
-/// Inputs to the startup-model lookup (TS `findInitialModel`, composed with
-/// the `--models`-scope handling from `prepareSessionOptions`).
 #[derive(Clone, Copy)]
 pub struct InitialModelOptions<'a> {
-  /// Explicit `--provider` flag.
   pub cli_provider: Option<&'a str>,
-  /// Explicit `--model` flag (a `provider/model` reference is inferred).
   pub cli_model: Option<&'a str>,
-  /// Models resolved from `--models` patterns (against the available
-  /// catalog, TS `resolveModelScope`).
   pub scoped_models: &'a [ScopedModel<'a>],
-  /// A continued/resumed session skips the scoped-model step (TS
-  /// `isContinuing`).
   pub is_continuing: bool,
-  /// Saved default provider (settings `defaultProvider`).
   pub default_provider: Option<&'a str>,
-  /// Saved default model id (settings `defaultModel`).
   pub default_model_id: Option<&'a str>,
-  /// The full catalog (custom + built-in, auth not filtered).
   pub all_models: &'a [Model],
-  /// The auth-configured catalog (TS `refreshAvailableModels`).
   pub available_models: &'a [Model],
 }
 
@@ -597,28 +505,9 @@ impl InitialModelOptions<'_> {
   }
 }
 
-/// The startup model, in the TS priority order:
-/// 1. CLI flags (`--provider` + `--model`, resolved against the full catalog;
-///    an unresolved flagged model resolves to `None`, the caller's error)
-/// 2. `--provider` alone: that provider's saved default, else its provider
-///    default, else its first model — authenticated models first, then the
-///    full catalog (an `--api-key` run); an unknown provider resolves to
-///    `None`
-/// 3. The `--models` scope: the saved default when it is in scope, else the
-///    first scoped model (skipped for a continued session)
-/// 4. The saved settings default, rebuilt from the provider template when the
-///    saved id is missing from the catalog
-/// 5. The first available model that is its provider's default
-/// 6. The first available model.
-///
-/// `None` past step 2 means no model has credentials; it never falls back
-/// to an unauthenticated catalog model.
-/// [`initial_model_unavailable_message`] phrases the miss for the caller.
 #[must_use]
 pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
   if let Some(provider) = options.cli_provider {
-    // A flagged model that cannot resolve fails the whole lookup; the
-    // caller surfaces the error (TS exits the process at this point).
     if let Some(pattern) = options.cli_model {
       return resolve_cli_model(Some(provider), pattern, options.all_models)
         .ok()
@@ -649,8 +538,6 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
   let available = options.available_models;
   saved
     .and_then(|key| {
-      // A saved id missing from this build's snapshot survives on the
-      // provider template.
       available
         .iter()
         .find(|model| model_key(model) == key)
@@ -660,8 +547,6 @@ pub fn find_initial_model(options: &InitialModelOptions<'_>) -> Option<Model> {
     .or_else(|| preferred_available(available).cloned())
 }
 
-/// Keep the credentialed and scoped hits that supplied the facts. A saved
-/// pick uses those exact rows, including the first matching scope's level.
 fn checked_default<'a, 'catalog>(
   saved: Option<(&str, &str)>,
   mut all: impl Iterator<Item = &'catalog Model>,
@@ -692,8 +577,6 @@ fn unscoped(model: &Model) -> ScopedModel<'_> {
   }
 }
 
-/// The facts of the saved default of `options`; `None` when nothing is
-/// saved. The CLI flags of `options` are not read.
 #[must_use]
 pub fn saved_default_facts(options: &InitialModelOptions<'_>) -> Option<SavedDefaultFacts> {
   checked_default(
@@ -705,7 +588,6 @@ pub fn saved_default_facts(options: &InitialModelOptions<'_>) -> Option<SavedDef
   .map(|(facts, _)| facts)
 }
 
-/// The pick and notice are independent: a miss may substitute or refuse.
 pub(crate) struct DefaultSelection<'a> {
   pub selected: Option<ScopedModel<'a>>,
   pub miss: Option<DefaultMiss>,
@@ -719,7 +601,6 @@ pub(crate) fn default_selection<'a, 'catalog>(
 ) -> DefaultSelection<'a> {
   let checked = checked_default(saved, all, available, scope);
   let facts = checked.map(|(facts, _)| facts);
-  // Existence suffices for the rule. Search provider defaults only on Next.
   let has_next = !available.is_empty();
   let (selected, miss) = match resolve_default(facts, has_next) {
     DefaultResolution::Saved => (checked.and_then(|(_, row)| row), None),
@@ -736,12 +617,6 @@ pub(crate) fn default_selection<'a, 'catalog>(
   DefaultSelection { selected, miss }
 }
 
-/// The first check the saved default of `options` fails, in this order:
-/// the full catalog, the catalog with credentials, the `--models` scope
-/// (when one is set and the session is not continuing). `None` when
-/// nothing is saved or the saved default passes every check. The CLI
-/// flags of `options` are not read: callers ask only when no flag picks
-/// the model.
 #[must_use]
 pub fn saved_default_miss(options: &InitialModelOptions<'_>) -> Option<DefaultMiss> {
   match resolve_default(saved_default_facts(options), true) {
@@ -759,9 +634,6 @@ pub(crate) fn unavailable_catalog_message(catalog_len: usize) -> String {
   }
 }
 
-/// Why [`find_initial_model`] resolved nothing for `options`, naming the
-/// fix: an empty catalog, the flagged model's resolution error, an unknown
-/// `--provider`, or no model with credentials.
 #[must_use]
 pub fn initial_model_unavailable_message(options: &InitialModelOptions<'_>) -> String {
   match (options.cli_provider, options.cli_model) {

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW account_entry_exact
-#
-# PROOF: the entry answers a value only for a list read whole with nothing
-# left (acx.top), which is the list encoding of the Nats it read
-# (Wire.wire_list_exact) with its count and every Nat within the wire
-# (NL.nl.nl), and only when those Nats parse; a parse is exact: the Nats
-# are the request's (LA.acb.parse_px).
-
 import Base
 import ../../bend/account.bend as Ac
 import ../../bend/ffi_account.bend as FAc
@@ -21,18 +13,15 @@ import ./base.bend as LA
 def acx.G(s: String) -> Type:
   Sigma<&1, &1, Ac.In, x => {s == Account.ac_req(x, "") : String} & {Account.ac_fits(x) == True{} : Bool}>
 
-# the list encoding of a request's Nats is its spelling
 def acx.eq(+s: String, +xs: List<&2, Nat>, +x: Ac.In, es: {s == Wr.put_list(~Nat, ~Wr.put_nat, xs, "") : String}, v: {xs == Account.ac_nats(x) : List<&2, Nat>}) -> {s == Account.ac_req(x, "") : String}:
   %v : {s == Wr.put_list(~Nat, ~Wr.put_nat, _, "") : String}
   es
 
-# a request whose Nats fit the wire fits
 def acx.fits(+xs: List<&2, Nat>, +x: Ac.In, f: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}, +v: {xs == Account.ac_nats(x) : List<&2, Nat>}) -> {Account.ac_fits(x) == True{} : Bool}:
   %v : {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, _)), LawsBase.wire_nats_fit(Account.ac_nats(x))) == True{} : Bool}
   %v : {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(_)) == True{} : Bool}
   f
 
-# a parsed request: the spelling and the fit of its Nats are its own
 def acx.done(+s: String, +xs: List<&2, Nat>, +x: Ac.In, es: {s == Wr.put_list(~Nat, ~Wr.put_nat, xs, "") : String}, f: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}, +v: {xs == Account.ac_nats(x) : List<&2, Nat>}) -> acx.G(s):
   (x, (acx.eq(s, xs, x, es, v), acx.fits(xs, x, f, v)))
 

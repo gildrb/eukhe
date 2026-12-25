@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_looped_never_inside
-#
-# PROOF: the class of a path is the model's class of the real path it
-# reaches, demoted by its loop (pcc.cls_eq); a looped demotion is never
-# Inside (pli.demote: Inside becomes Outside, the others stay).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy

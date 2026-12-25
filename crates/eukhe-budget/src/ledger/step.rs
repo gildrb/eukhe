@@ -9,8 +9,6 @@ use crate::record::{
 use eukhe_types::budget::{BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase};
 use std::collections::BTreeMap;
 
-/// `limits` with `amount` added in every dimension it is non-zero in (a
-/// dimension that had no limit gets one).
 pub(super) fn raise(
   limits: BudgetLimits,
   amount: BudgetAmounts,
@@ -30,15 +28,11 @@ pub(super) fn raise(
     })
 }
 
-/// The final-answer reserves of the members above `agent` in the account
-/// (its parent, the parent's parent, up to the owner), as they were
-/// asked (unmasked).
 pub(super) fn above(state: &State, agent: &str) -> BudgetAmounts {
   let first = state
     .members
     .get(agent)
     .and_then(|member| member.parent.as_deref());
-  // A chain longer than the members is a cycle in a forged file.
   std::iter::successors(first.and_then(|id| state.members.get(id)), |member| {
     member
       .parent
@@ -51,8 +45,6 @@ pub(super) fn above(state: &State, agent: &str) -> BudgetAmounts {
   })
 }
 
-/// Milliseconds left before the deadline after the reserves of the agents
-/// above `agent` and `own` (the agent's own reserve).
 pub(super) fn time_left(state: &State, agent: &str, own: u64, now: u64) -> u64 {
   state
     .account
@@ -62,11 +54,6 @@ pub(super) fn time_left(state: &State, agent: &str, own: u64, now: u64) -> u64 {
     .saturating_sub(own)
 }
 
-/// `offers` of a reservation of `agent` for `use_` at `now`, each clipped
-/// to the time left for it before the deadline (the reserves above and,
-/// for work and a side request, its own `keep` left), never below
-/// `min_ms` (an offer asking less keeps its own). Unclipped without a
-/// time limit.
 pub(super) fn clip_offers(
   state: &State,
   agent: &str,
@@ -95,10 +82,6 @@ pub(super) fn clip_offers(
   }
 }
 
-/// The reserve a request of `agent` for `use_` leaves: `keep`, and for a
-/// side request at least the reserve the agent's turns recorded, whichever
-/// gate asks for it: one that never sent a turn (a compaction's, a
-/// memory's) knows no reserve of its own (B6).
 pub(super) fn side_keep(
   state: &State,
   agent: &str,
@@ -120,8 +103,6 @@ pub(super) fn side_keep(
   }
 }
 
-/// How many agents share what is free when `agent` asks (B13): the asking
-/// one and every other Working member of the account that holds nothing.
 pub(super) fn sharing(state: &State, agent: &str) -> u64 {
   let waiting = state
     .members
@@ -139,9 +120,6 @@ pub(super) fn sharing(state: &State, agent: &str) -> u64 {
   u64::try_from(waiting).map_or(u64::MAX, |others| others.saturating_add(1))
 }
 
-/// The account after every open hold of `agent` was settled at its held
-/// amount: what a crashed or ended agent left in flight has an unknown
-/// cost, bounded by its reservation.
 fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
   let acct = account
     .holds
@@ -153,7 +131,6 @@ fn settle_held(account: Account, agent: &str) -> Result<Account, LedgerError> {
   Ok(Account::from_acct(&acct, account.holds, None))
 }
 
-/// Every member at `phase`, with no short recorded.
 fn reset(members: BTreeMap<String, Member>, phase: BudgetPhase) -> BTreeMap<String, Member> {
   let mut members = members;
   for member in members.values_mut() {
@@ -163,14 +140,10 @@ fn reset(members: BTreeMap<String, Member>, phase: BudgetPhase) -> BTreeMap<Stri
   members
 }
 
-/// Every member back to `Working`, as after added budget or a new
-/// allotment.
 pub(super) fn resume(members: BTreeMap<String, Member>) -> BTreeMap<String, Member> {
   reset(members, BudgetPhase::Working)
 }
 
-/// The state and the core's answer after `op` on `state`: the one place an
-/// account's state changes, used to write a record and to audit one.
 pub(super) fn step(state: State, op: &Op) -> Result<(State, Outcome), LedgerError> {
   match op {
     Op::Open {
@@ -251,8 +224,6 @@ pub(super) fn step(state: State, op: &Op) -> Result<(State, Outcome), LedgerErro
   }
 }
 
-/// Both opening and renewing a run validate the limits and the absolute
-/// deadline before calling the compiled core.
 pub(super) fn checked_amounts(
   limits: &BudgetLimits,
   until: u64,
@@ -631,8 +602,6 @@ fn step_reclaim(
   })
 }
 
-/// The dimensions newly limited by a change, including an explicit
-/// limit of zero. Preflight, funding and the run's sources agree.
 pub(super) fn new_limits<'a>(
   before: &'a BudgetLimits,
   after: &'a BudgetLimits,
@@ -646,8 +615,6 @@ pub(super) fn new_limits<'a>(
   })
 }
 
-/// Funding extends a running clock through the core. A newly limited
-/// clock starts at its own deadline only after the core succeeds.
 fn funded(
   state: State,
   limits: BudgetLimits,

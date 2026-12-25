@@ -11,7 +11,6 @@ use eukhe_tui::auth_panel::AuthPanelRequest;
 use super::*;
 
 thread_local! {
-    /// Browser launches on this test's runtime thread.
     static BROWSER_OPENS: Cell<usize> = const { Cell::new(0) };
 }
 
@@ -19,7 +18,6 @@ fn count_browser_open(_url: &str) {
   BROWSER_OPENS.with(|opens| opens.set(opens.get() + 1));
 }
 
-/// One request the scripted pane saw.
 #[derive(Debug, Clone, PartialEq)]
 enum Seen {
   AuthUrl(String, Option<String>),
@@ -34,8 +32,6 @@ enum Seen {
   },
 }
 
-/// A scripted pane: answers each paste prompt from the queue (an empty
-/// queue answers Esc) and records every request.
 struct ScriptedPane {
   surface: LoginSurface,
   seen: Arc<Mutex<Vec<Seen>>>,
@@ -95,8 +91,6 @@ impl ScriptedPane {
     }
   }
 
-  /// Every request the login sent: the pane closes and drains its queue
-  /// (the fire-and-forget rows land after the login returns).
   async fn finish(self) -> Vec<Seen> {
     let ScriptedPane {
       surface,
@@ -126,8 +120,6 @@ type Attempt = Arc<
     + Sync,
 >;
 
-/// A scripted pi-ai flow: each login attempt runs the script with its
-/// attempt number.
 struct ScriptedFlow {
   attempt: Attempt,
   attempts: AtomicUsize,
@@ -184,9 +176,6 @@ impl OAuthAuth for ScriptedFlow {
   }
 }
 
-/// The browser login of the callback flows: the method select, the
-/// authorization URL (state `st`), the manual paste, then the exchange
-/// (`exchange` answers per attempt).
 fn browser_flow(
   inputs: Arc<Mutex<Vec<String>>>,
   exchange: impl Fn(usize) -> Result<OAuthCredential, String> + Send + Sync + 'static,
@@ -233,7 +222,6 @@ fn agent_dir(dir: &tempfile::TempDir) -> std::path::PathBuf {
   agent
 }
 
-/// The provider's first stored account.
 fn stored(agent: &Path, provider_id: &str) -> serde_json::Value {
   let document: serde_json::Value =
     serde_json::from_str(&std::fs::read_to_string(agent.join("auth.json")).unwrap()).unwrap();
@@ -268,7 +256,6 @@ async fn the_browser_login_stores_the_credential_and_reports_the_ts_status() {
       agent.join("auth.json").display()
     ))
   );
-  // The cleaned paste reaches the flow as its code and state.
   assert_eq!(
     *inputs.lock().unwrap(),
     vec!["code=abc&state=st".to_string()]
@@ -291,8 +278,6 @@ async fn the_browser_login_stores_the_credential_and_reports_the_ts_status() {
     }
   );
   assert_eq!(BROWSER_OPENS.with(Cell::get), 1);
-  // The packaged auth.json wire shape: the TS credential with its
-  // `accountId`.
   let stored = stored(&agent, OPENAI_CODEX_PROVIDER_ID);
   assert_eq!(stored["type"], "oauth");
   assert_eq!(stored["access"], "codex-access");
@@ -307,8 +292,6 @@ async fn the_browser_login_stores_the_credential_and_reports_the_ts_status() {
   );
 }
 
-/// A paste from another login attempt (or without a code) is a notice on
-/// the same panel: the field re-mounts and the flow never sees it.
 #[tokio::test]
 async fn a_rejected_paste_notices_and_re_prompts() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -342,16 +325,12 @@ async fn a_rejected_paste_notices_and_re_prompts() {
       RedirectInputError::MissingCode.to_string(),
     ]
   );
-  // A bare code takes the login's own state.
   assert_eq!(
     *inputs.lock().unwrap(),
     vec!["code=abc&state=st".to_string()]
   );
 }
 
-/// A failed exchange is a notice on the same panel, not an error row: the
-/// login starts again (the browser tab stays), and the cancelled re-prompt
-/// ends it silently without a credential.
 #[tokio::test]
 async fn a_failed_exchange_notices_and_retries() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -383,9 +362,6 @@ async fn a_failed_exchange_notices_and_retries() {
   assert!(!agent.join("auth.json").exists());
 }
 
-/// The device flows: the Copilot domain prompt accepts a blank answer,
-/// the verification URL renders with its code, Copilot adds its waiting
-/// line, and the enterprise domain rides the credential.
 #[tokio::test]
 async fn the_device_login_renders_the_code_and_stores_the_enterprise_domain() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -453,8 +429,6 @@ async fn the_device_login_renders_the_code_and_stores_the_enterprise_domain() {
   assert_eq!(stored["enterpriseUrl"], "company.ghe.com");
 }
 
-/// A cancelled pane never receives the credential (#2770: no write after
-/// the exit) -- the regression test for the abort-cleanup contract.
 #[tokio::test]
 async fn a_cancelled_pane_writes_no_credential() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -463,7 +437,6 @@ async fn a_cancelled_pane_writes_no_credential() {
     Box::pin(async { Ok(OAuthCredential::new("r", "a", 1_800_000_000_000.0)) })
   }));
   let pane = ScriptedPane::start(Vec::new());
-  // The pane exits right before the flow returns.
   pane
     .surface
     .panel
@@ -479,7 +452,6 @@ async fn a_cancelled_pane_writes_no_credential() {
   );
 }
 
-/// The pane's exit aborts a login that is still waiting (a device poll).
 #[tokio::test]
 async fn an_exited_pane_aborts_the_running_login() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -516,8 +488,6 @@ async fn a_failed_flow_reports_the_ts_error_row() {
   assert!(!agent.join("auth.json").exists());
 }
 
-/// A flow's login method select: the device-code choice takes the flow's
-/// `device_code` option, and a flow without one fails naming it.
 #[tokio::test]
 async fn the_device_code_method_takes_the_flows_device_option() {
   fn method_flow(options: &'static [&'static str]) -> ScriptedFlow {
@@ -570,9 +540,6 @@ async fn the_device_code_method_takes_the_flows_device_option() {
   );
 }
 
-/// The credential round-trip: the stored credential reloads, resolves
-/// while unexpired, and refreshes at expiry through the provider
-/// integration (the same `AuthStorage` every surface uses).
 #[tokio::test]
 async fn the_stored_credential_round_trips_and_refreshes() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -600,8 +567,6 @@ async fn the_stored_credential_round_trips_and_refreshes() {
     auth.get_api_key(XAI_PROVIDER_ID),
     Some("grok-access".to_string())
   );
-  // An expired credential refreshes through the integration's flow and
-  // the fresh token resolves.
   let mut data = auth.get_all();
   if let Some(document) = data.0.get_mut(XAI_PROVIDER_ID) {
     document["accounts"][0]["expires"] = serde_json::json!(1);

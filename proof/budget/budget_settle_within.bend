@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_settle_within
-#
-# PROOF: a held id: free becomes free and the hold less the spend, the
-# overrun grows by the spend past free and the hold. A spend within the
-# hold is within free and the hold, so nothing is past them and what is
-# left plus the spend is free and the hold.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

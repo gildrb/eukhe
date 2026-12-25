@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_act_never_answers
-#
-# PROOF: act by act at any counts (LR.str.never_answers): Pass does not help; Exec's calls go to the tools; a noted retry, a failure and a compaction are no answer, whatever count is left.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

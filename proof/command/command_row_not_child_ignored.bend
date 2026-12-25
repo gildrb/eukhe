@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_row_not_child_ignored
-#
-# PROOF of LAW command_row_not_child_ignored: the line keyed below q
-# answers Tab and Enter through the row of the selection at q, with a row
-# and with none (KB.kb_key); a place that holds no child of q gives no row
-# (kr_miss_of), the same as no selection.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

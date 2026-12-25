@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW tui_resolves_split
-# No roles: the fold's base. Roles xs then ys: induction on xs, the head
-# role's test and-ed in front (rsp.assoc).
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
 
-# a and (b and c) is (a and b) and c
 def rsp.assoc(a: Bool, -b: Bool, -c: Bool) -> {Bool.and(a, Bool.and(b, c)) == Bool.and(Bool.and(a, b), c) : Bool}:
   match a:
     case True{}:

@@ -1,11 +1,3 @@
-# eukhe: lemmas the proofs of area headless_exit share: a failure below
-# the command and the wait fails the exit; a failed compaction fails the
-# transcript; the cause is E1's first failure, with the failures the
-# delivered final answer excuses dropped (hx.cause_eq, against
-# Sp.exit_cause); the entry's
-# decoder is the laws' reader (spec/durable/headless_wire.bend), stage by
-# stage; a spelled request reads back whole
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/ffi_headless_exit.bend as FHx
@@ -16,12 +8,6 @@ import ../../spec/durable/headless.bend as Sp
 import ../../spec/durable/headless_wire.bend as SpW
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# Failures
-# --------
-
-# a run that did not fail leaves the code to the transcript; one that
-# failed sets it to 1 (a budget refusal: unless the final answer was
-# delivered)
 def hx.run_fails(run: Hx.Run, -p: Hx.Primary, -c: Bool, ba: Bool, h: {Hx.code(Hx.by_primary(p, c, ba)) == 1n : Nat}) -> {Hx.code(Hx.by_run(run, p, c, ba)) == 1n : Nat}:
   match run:
     case Hx.NoRun{}:
@@ -57,8 +43,6 @@ def hx.run_fails(run: Hx.Run, -p: Hx.Primary, -c: Bool, ba: Bool, h: {Hx.code(Hx
             case False{}:
               {==}
 
-# a failed command or a give-up exits 1, and the wait at the deadline
-# without the final answer; below them the run decides
 def hx.facts_fail(cf: Bool, w: Hx.Wait, -run: Hx.Run, -p: Hx.Primary, -c: Bool, ba: Bool, h: {Hx.code(Hx.by_run(run, p, c, ba)) == 1n : Nat}) -> {HeadlessExit.code_of(Hx.decide(Hx.Facts{cf, w, run, p, c, ba})) == 1n : Nat}:
   match cf:
     case True{}:
@@ -76,7 +60,6 @@ def hx.facts_fail(cf: Bool, w: Hx.Wait, -run: Hx.Run, -p: Hx.Primary, -c: Bool, 
             case False{}:
               {==}
 
-# whatever the terminal entry, a failed compaction leaves code 1
 def hx.comp_fails(p: Hx.Primary, ba: Bool) -> {Hx.code(Hx.by_primary(p, True{}, ba)) == 1n : Nat}:
   match p:
     case Hx.PNothing{}:
@@ -100,10 +83,6 @@ def hx.comp_fails(p: Hx.Primary, ba: Bool) -> {Hx.code(Hx.by_primary(p, True{}, 
         case False{}:
           {==}
 
-# The cause
-# ---------
-
-# below the transcript, the model's cause is the compaction flag
 def hx.flags_eq(c: Bool, ba: Bool) -> {Hx.by_flags(c, ba) == Sp.first([Sp.when(c, Hx.CCompactionFailed{})], Sp.unfailed(ba)) : Hx.Cause}:
   match c:
     case True{}:
@@ -115,8 +94,6 @@ def hx.flags_eq(c: Bool, ba: Bool) -> {Hx.by_flags(c, ba) == Sp.first([Sp.when(c
         case False{}:
           {==}
 
-# below the run, the model's cause is the first of the last two
-# failures
 def hx.tail(p: Hx.Primary, +c: Bool, +ba: Bool) -> {Hx.by_primary(p, c, ba) == Sp.first([Sp.counts(Sp.primary_cause(p), ba), Sp.when(c, Hx.CCompactionFailed{})], Sp.unfailed(ba)) : Hx.Cause}:
   match p:
     case Hx.PNothing{}:
@@ -156,8 +133,6 @@ def hx.tail(p: Hx.Primary, +c: Bool, +ba: Bool) -> {Hx.by_primary(p, c, ba) == S
         case False{}:
           {==}
 
-# below the wait, the model's cause is the first of the last four
-# failures
 def hx.run_eq(run: Hx.Run, +p: Hx.Primary, +c: Bool, +ba: Bool) -> {Hx.by_run(run, p, c, ba) == Sp.first([Sp.counts(Sp.run_cause(run), ba), Sp.counts(Sp.primary_cause(p), ba), Sp.when(c, Hx.CCompactionFailed{})], Sp.unfailed(ba)) : Hx.Cause}:
   match run:
     case Hx.NoRun{}:
@@ -221,7 +196,6 @@ def hx.run_eq(run: Hx.Run, +p: Hx.Primary, +c: Bool, +ba: Bool) -> {Hx.by_run(ru
             case False{}:
               {==}
 
-# the model's cause is E1's (Sp.exit_cause)
 def hx.cause_eq(f: Hx.Facts) -> {Hx.cause(f) == Sp.exit_cause(f) : Hx.Cause}:
   match f:
     case Hx.Facts{cf, w, +run, +p, +c, +ba}:
@@ -244,9 +218,6 @@ def hx.cause_eq(f: Hx.Facts) -> {Hx.cause(f) == Sp.exit_cause(f) : Hx.Cause}:
                   hx.run_eq(run, p, c, True{})
                 case False{}:
                   {==}
-
-# The reader
-# ----------
 
 def hx.wait(d: Wr.Dec<Nat>) -> {FHx.get_wait(d) == SpW.r_wait(d) : Wr.Dec<Hx.Wait>}:
   match d:
@@ -387,12 +358,8 @@ def hx.command(d: Wr.Dec<Bool>) -> {FHx.get_facts.command(d) == SpW.r_exit.comma
     case Wr.Bad{}:
       {==}
 
-# the entry reads a request as the laws' reader does
 def hx.req(+s: String) -> {FHx.get_facts(s) == SpW.r_exit(s) : Wr.Dec<Hx.Facts>}:
   hx.command(Wr.get_bool(s))
-
-# Read back
-# ---------
 
 def hx.reason_rt(r: Hx.Reason, -rest: String) -> {SpW.r_reason(Wr.get_nat(SpW.w_reason(r, rest))) == Wr.Got{r, rest} : Wr.Dec<Hx.Reason>}:
   match r:
@@ -457,8 +424,6 @@ def hx.primary_rt(p: Hx.Primary, -rest: String) -> {SpW.r_primary(Wr.get_nat(SpW
     case Hx.PBudgetRefused{}:
       {==}
 
-# a spelled request reads back (with the laws' reader), and the rest is
-# untouched
 def hx.req_rt(+f: Hx.Facts, +rest: String) -> {SpW.r_exit(SpW.w_exit_req(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Hx.Facts>}:
   match f:
     case Hx.Facts{+cf, +w, +run, +p, +c, +ba}:

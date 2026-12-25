@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW kin_not_kin_refused
-#
-# PROOF: the sender is not the target (other), so the spec not admitting (no) means no edge either way (kb.or_false_l, kb.or_false_r); the decision is the three-step verdict (kp.decide_eq), which then falls through the parent and child steps to the refusal.
-
 import Base
 import ../../bend/kin.bend as K
 import ../../spec/agents/kin.bend as KinSpec
 import ../../laws/kin.bend as Kin
 import ./base.bend as LK
-
 
 def Kin.kin_not_kin_refused(s, t, cs, ps, other, no):
   +o = other

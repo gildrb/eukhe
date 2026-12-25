@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW agent_tree_result_integrates
-#
-# PROOF: the split's patch is its children's overlays, then its own patch
-# (seq_apply_r); each overlay applies the child's writes inside its scope
-# (overlay_applies_r); the empty base patch leaves the files
-# (agent_tree_apply_ends)
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

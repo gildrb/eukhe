@@ -3,7 +3,6 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 use crate::utils::js::{js_number_value, js_ordered_object};
 use crate::utils::validation::js_value::string_to_number;
 
-/// Keyword literals: JSON's and Python's (`json-lexer.ts:85-92`).
 const KEYWORDS: [(&str, JsonValue); 6] = [
   ("true", JsonValue::Bool(true)),
   ("false", JsonValue::Bool(false)),
@@ -13,20 +12,15 @@ const KEYWORDS: [(&str, JsonValue); 6] = [
   ("None", JsonValue::Null),
 ];
 
-/// JS-only atoms a bareword never stands for: a tool must not run with a
-/// non-finite or undefined argument read as a string (`json-lexer.ts:98-104`).
 const NON_RECOVERABLE_BAREWORDS: [&str; 5] =
   ["NaN", "Infinity", "-Infinity", "+Infinity", "undefined"];
 
-/// Whether an unquoted value is read as a string at this position: only
-/// inside a container, never as the whole document.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Barewords {
   Recovered,
   Refused,
 }
 
-/// `text` in the relaxed dialect, or `None` when even the dialect rejects it.
 pub(crate) fn parse(text: &str) -> Option<JsonValue> {
   let mut parser = Parser {
     text,
@@ -39,9 +33,6 @@ pub(crate) fn parse(text: &str) -> Option<JsonValue> {
   (parser.pos == parser.bytes.len()).then_some(value)
 }
 
-/// The index of the first byte at or after `index` that is not whitespace or
-/// part of a `//` or `/* */` comment. An unterminated block comment runs to
-/// the end; a lone `/` stays.
 fn skip_insignificant(bytes: &[u8], mut index: usize) -> usize {
   loop {
     while let Some(b' ' | b'\t' | b'\n' | b'\r') = bytes.get(index) {
@@ -102,9 +93,6 @@ impl Parser<'_> {
     }
   }
 
-  /// A string opened by `quote` at the cursor (`json-lexer.ts:228-357`). A
-  /// double quote closes at the first unescaped `"`, as in JSON; a single
-  /// quote closes only before a value terminator.
   fn string(&mut self, quote: u8) -> Option<String> {
     let mut out = String::new();
     let mut index = self.pos + 1;
@@ -124,7 +112,6 @@ impl Parser<'_> {
         continue;
       }
       out.push_str(&self.text[run_start..index]);
-      // A backslash at the end leaves the string unterminated.
       let escape = *self.bytes.get(index + 1)?;
       index += 2;
       if escape == b'\'' {
@@ -150,8 +137,6 @@ impl Parser<'_> {
     None
   }
 
-  /// Whether a single quote closes its string: the next significant byte
-  /// ends a value, or the input ends (`json-lexer.ts:364-372`).
   fn quote_closes(&self, from: usize) -> bool {
     matches!(
       self.bytes.get(skip_insignificant(self.bytes, from)),
@@ -159,8 +144,6 @@ impl Parser<'_> {
     )
   }
 
-  /// A numeric token read with JS `Number(token)`; a non-finite or
-  /// malformed token is rejected (`json-lexer.ts:380-391`).
   fn number(&mut self) -> Option<JsonValue> {
     let start = self.pos;
     self.pos += self.bytes[start..]
@@ -171,8 +154,6 @@ impl Parser<'_> {
     number.is_finite().then(|| js_number_value(number))
   }
 
-  /// A keyword at the cursor that no identifier character continues
-  /// (`Truex` is no keyword).
   fn keyword(&mut self) -> Option<JsonValue> {
     let rest = &self.bytes[self.pos..];
     let (word, value) = KEYWORDS.iter().find(|(word, _)| {
@@ -185,8 +166,6 @@ impl Parser<'_> {
     Some(value.clone())
   }
 
-  /// An unquoted value up to `,`, `}`, `]`, or a line end, trailing
-  /// whitespace trimmed (`json-lexer.ts:437-461`).
   fn bareword(&mut self) -> Option<String> {
     let start = self.pos;
     let mut index = start;
@@ -213,7 +192,6 @@ impl Parser<'_> {
     Some(word.to_owned())
   }
 
-  /// An unquoted key: up to `:`, `,`, `}`, or whitespace; never empty.
   fn unquoted_key(&mut self) -> Option<String> {
     let start = self.pos;
     self.pos += self.bytes[start..]
@@ -231,7 +209,6 @@ impl Parser<'_> {
     self.pos += 1;
     loop {
       self.skip_insignificant();
-      // Leading, repeated and trailing commas all denote an absent item.
       let next = *self.bytes.get(self.pos)?;
       if next != close && next != b',' {
         parse_item(self)?;

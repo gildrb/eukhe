@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW replacement_terminates
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
@@ -7,25 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/logic/nat.bend as LLogicNat
 import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# ---- replace ----
-
-# proof_replace: the replacement laws of LAWS.bend section supervisor (D1), on the
-# model bend/replace.bend.
-#
-# - replace_never_downgrades_spec: a start replaces the daemon only with a
-#   build of a higher rank (`pr.replace_older`), and the rank order is
-#   transitive (`pr.lt_trans`), so the daemon after a start is below no
-#   daemon before it (`pr.rising` in its proof).
-# - replacement_terminates: each replacement moves the daemon to a build of
-#   bs of a higher rank, so the count of the builds of bs above the daemon
-#   falls by one at least (`pr.above_strict`); the first daemon has at most
-#   |bs| - 1 builds of bs above it (`pr.above_member`).
-# - background_never_replaces: the verdict of a background start is always
-#   a keep.
-
-# Logic
-# -----
 
 def replace.pr.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -59,9 +38,6 @@ def pr.build_eq_rank(a: Rp.Build, b: Rp.Build, e: {Rp.build_eq(a, b) == True{} :
     case Rp.Build{+ra, +ia} Rp.Build{+rb, +ib}:
       pr.ranks_eq_sound(ra, rb, replace.pr.and_r(String.eq(ia, ib), Rp.ranks_eq(ra, rb), e))
 
-# (D1) replacement_terminates
-# ---------------------------
-
 def pr.one(b: Bool) -> Nat:
   match b:
     case True{}:
@@ -69,7 +45,6 @@ def pr.one(b: Bool) -> Nat:
     case False{}:
       0n
 
-# the builds of bs above rank r
 def pr.above(bs: List<&2, Rp.Build>, +r: List<&2, Nat>) -> Nat:
   match bs:
     case Nil{}:
@@ -88,7 +63,6 @@ def pr.weak.put(p: Bool, q: Bool, +x: Nat, +y: Nat, rb: List<&2, Nat>, rc: List<
     case False{} False{}:
       ih
 
-# rank rc above rank rb: fewer builds above rc than above rb
 def pr.above_weak(bs: List<&2, Rp.Build>, +rb: List<&2, Nat>, +rc: List<&2, Nat>, +h: {Rp.lt(rb, rc) == True{} : Bool}) -> {Nat.is_le(pr.above(bs, rc), pr.above(bs, rb)) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -117,7 +91,6 @@ def pr.member.put(be: Bool, +e: Rp.Build, +t: List<&2, Rp.Build>, +c: Rp.Build, 
     case False{}:
       pr.strict.put(Rp.lt(Rp.Build.rank(c), Rp.Build.rank(e)), Rp.lt(rb, Rp.Build.rank(e)), pr.above(t, Rp.Build.rank(c)), pr.above(t, rb), rb, Rp.Build.rank(c), Rp.Build.rank(e), {==}, {==}, h, ih(m))
 
-# a build c of bs above rank rb: c and the builds above it are above rb
 def pr.above_strict(bs: List<&2, Rp.Build>, +rb: List<&2, Nat>, +c: Rp.Build, +h: {Rp.lt(rb, Rp.Build.rank(c)) == True{} : Bool}, m: {Rp.has(bs, c) == True{} : Bool}) -> {Nat.is_le(1n+pr.above(bs, Rp.Build.rank(c)), pr.above(bs, rb)) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -155,7 +128,6 @@ def pr.member_len.put(be: Bool, +e: Rp.Build, +t: List<&2, Rp.Build>, +c: Rp.Bui
     case False{}:
       pr.mlen.put(Rp.lt(Rp.Build.rank(c), Rp.Build.rank(e)), pr.above(t, Rp.Build.rank(c)), List.length(&2, Rp.Build, t), ih(m))
 
-# a build c of bs: at most |bs| - 1 builds of bs above it
 def pr.above_member(bs: List<&2, Rp.Build>, +c: Rp.Build, m: {Rp.has(bs, c) == True{} : Bool}) -> {Nat.is_le(1n+pr.above(bs, Rp.Build.rank(c)), List.length(&2, Rp.Build, bs)) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -170,7 +142,6 @@ def pr.count.put(v: Rp.Verdict, +c: Rp.Build, +b: Rp.Build, -k: Rp.Caller, +rest
     case Rp.Keep{r}:
       ih(b)
 
-# from the daemon b, the replacements are at most the builds of bs above b
 def pr.count_le(ss: List<&2, Rp.Start>, +bs: List<&2, Rp.Build>, +b: Rp.Build, +cov: {Rp.covers(bs, ss) == True{} : Bool}) -> {Nat.is_le(Rp.replaced.go(ss, Some{b}), pr.above(bs, Rp.Build.rank(b))) == True{} : Bool}:
   match ss:
     case Nil{}:

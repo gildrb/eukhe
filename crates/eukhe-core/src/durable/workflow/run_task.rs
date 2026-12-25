@@ -1,19 +1,3 @@
-//! The `eukhe.workflow.run` durable task: one per run, background and
-//! owned by the conversation that called `workflow`, so the run outlives
-//! the tool call (the call returns at once) and resumes after a restart.
-//!
-//! Phases: `run` (the script on the code mode sandbox; a restart replays
-//! its journal), `report` (a follow-up input to the conversation with a
-//! request id, so a rerun cannot report twice, held until it reaches the
-//! transcript and submitted again under the next id when the inbox
-//! withdraws it: the children's report rule, [`report_step`]), then
-//! terminal. A close of the Harness stops the `run` phase without an
-//! outcome, and the reopened session runs it again. An abort of the task
-//! (`/workflows` cancel) cancels the run's agents, marks the run
-//! cancelled, and hands the cancelled report to a new task that starts in
-//! the `report` phase, which the abort does not reach. A run's end and its
-//! abort release batch scopes after all recorded live children stopped.
-
 use eukhe_ai::utils::text::MessageContent;
 use std::sync::Arc;
 
@@ -39,60 +23,39 @@ use super::{cancel_agents, return_batches};
 use crate::durable::children::{report_step, Fate, ReportStep};
 use crate::durable::deps::{HarnessCell, SessionClosing};
 
-/// The task kind.
 pub(crate) const RUN_TASK_KIND: &str = "eukhe.workflow.run";
-/// The reason of a run the user cancelled.
 const CANCELLED_BY_USER: &str = "Cancelled by user";
 
-/// What the run task's phases need from the session.
 pub(crate) struct RunServices {
-  /// The sandbox and the `wf.*` globals.
   pub(crate) options: Arc<CodemodeToolOptions>,
-  /// The session's Harness: the cancel of a run's agents.
   pub(crate) harness: HarnessCell,
-  /// The session's closing gate: a closing conversation admits no report.
   pub(crate) closing: SessionClosing,
 }
 
-/// Input of one run task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "camelCase")]
 pub(crate) enum RunTaskInput {
-  /// Run the script: `code` is the source the sandbox runs.
   Run { code: String },
-  /// Deliver the report an aborted run task owed.
   Report { owed: OwedReport },
 }
 
-/// A report an aborted run task hands on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct OwedReport {
-  /// The run task the report is of: its record and the report's request
-  /// ids are that task's.
   pub(crate) run: u64,
   pub(crate) report: RunReport,
-  /// Submissions the conversation withdrew so far.
   pub(crate) withdrawn: u32,
 }
 
-/// The report of an ended run.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunReport {
-  /// How the run ended, as the report header says it.
   pub(crate) status: CellStatus,
-  /// The report body: the run's header line, its problems, how to
-  /// resume it, then the script's output.
   pub(crate) body: String,
 }
 
 impl RunReport {
-  /// The report of run `run_id`, whose record is `record`, with the
-  /// script's `output`.
   pub(super) fn ended(run_id: &str, record: &RunRecord, output: &str) -> Self {
-    // A run reports only once it ended; a running state cannot reach
-    // here and reports as an error.
     let (status, word, retried) = match &record.state {
       WorkflowRunState::Done if record.has_failures() => (CellStatus::Error, "failed", true),
       WorkflowRunState::Done => (CellStatus::Ok, "done", false),
@@ -116,41 +79,27 @@ impl RunReport {
   }
 }
 
-/// Checkpoint of one run task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub(crate) enum RunCheckpoint {
   Run,
-  Report {
-    report: RunReport,
-    /// Submissions of the report the conversation's inbox withdrew
-    /// before placing them; the next one takes the next request id.
-    withdrawn: u32,
-  },
+  Report { report: RunReport, withdrawn: u32 },
 }
 
-/// The task definition: `Task<input, checkpoint, final run state, no hooks>`.
 pub(crate) type RunTask = Task<RunTaskInput, RunCheckpoint, WorkflowRunState, ()>;
 type Runtime = TaskRuntime<RunTaskInput, RunCheckpoint, WorkflowRunState, ()>;
 type Running = RunningTask<RunTaskInput, RunCheckpoint, WorkflowRunState>;
 type PhaseFuture = futures::future::BoxFuture<'static, SessionResult<()>>;
 
-/// The job id the report of run `run` carries (`workflow-<run>`).
-///
 /// # Errors
-///
-/// None in practice: a task id holds only digits.
 pub(crate) fn report_job(run: u64) -> SessionResult<JobId> {
   JobId::new(format!("workflow-{run}")).map_err(|error| SessionError::error(error.to_string()))
 }
 
-/// The follow-up request id of submission `ordinal` of the report of run
-/// `run`.
 pub(crate) fn report_request_id(run: u64, ordinal: u32) -> String {
   format!("workflow:{run}:report:{ordinal}")
 }
 
-/// Define the run task over `services`.
 pub(crate) fn run_task(services: &Arc<RunServices>) -> RunTask {
   let phase = |handler: fn(Arc<RunServices>, Running, Runtime, Context) -> PhaseFuture| {
     let services = Arc::clone(services);
@@ -185,8 +134,6 @@ pub(crate) fn run_task(services: &Arc<RunServices>) -> RunTask {
   )
 }
 
-/// The run whose record and report `task` serves: its own, or, for a task
-/// that carries an aborted run task's report, that task's.
 fn run_of(task: &Running) -> u64 {
   if let RunTaskInput::Report { owed } = &task.input {
     owed.run
@@ -195,7 +142,6 @@ fn run_of(task: &Running) -> u64 {
   }
 }
 
-/// Both the original run and a replacement reporter outlive their caller.
 pub(super) async fn create_background_task(
   tx: &Tx,
   definition: Arc<dyn TaskDefinitionRef>,
@@ -215,7 +161,6 @@ pub(super) async fn create_background_task(
   .await
 }
 
-/// Stop any recorded live children before releasing their batch scopes.
 async fn release_agents(
   services: &RunServices,
   conversation_id: ConversationId,
@@ -231,9 +176,6 @@ async fn release_agents(
     .map_err(|error| SessionError::error(format!("{error:#}")))
 }
 
-/// v3 replays its original body and host signatures. Keep its journal and
-/// start data, but reopen a nominal pre-drain outcome once so queued work
-/// cannot be hidden by code mode's already-completed fast path.
 pub(super) async fn script(
   services: &RunServices,
   task: &Running,
@@ -294,10 +236,6 @@ pub(super) async fn script(
   .await
 }
 
-/// `run`: run the script to its end, then commit the run's end and move
-/// to `report`. A run that did not end done cancels its live agents. An
-/// abort or a close of the Harness stops the script and commits nothing:
-/// the abort handler or the reopened session takes over.
 async fn run(
   services: Arc<RunServices>,
   task: Running,
@@ -352,7 +290,6 @@ async fn run(
     .await
 }
 
-/// The conversation that owns run task `task`.
 async fn owner(
   runtime: &Runtime,
   task: &Running,
@@ -369,11 +306,6 @@ async fn owner(
     })
 }
 
-/// Submit `report` of run `run` to the conversation as a follow-up under
-/// submission `ordinal`. The request id makes a rerun return the first
-/// submission instead of queueing a second report. A closing conversation
-/// admits none: the report stays owed to the reopened session, and the
-/// invocation waits for the close to end it.
 async fn submit_report(
   services: &RunServices,
   runtime: &Runtime,
@@ -406,10 +338,6 @@ async fn submit_report(
   }
 }
 
-/// `report`: deliver the run's report, then end the task. The run is
-/// settled once its report is admitted; the report stays owed until it
-/// reaches the transcript (the children's rule, `report` in
-/// `children/task.rs`).
 async fn report(
   services: Arc<RunServices>,
   task: Running,
@@ -483,11 +411,6 @@ async fn report(
     .await
 }
 
-/// Abort (`/workflows` cancel): cancel the run's live agents, mark the run
-/// and its live agents cancelled, and hand the report on to a new task
-/// that starts in the `report` phase under the same request ids: the
-/// cancelled report, or the report the `report` phase owed. The abort
-/// that reached this task does not reach the new one.
 async fn abort(
   services: Arc<RunServices>,
   task: Running,
@@ -533,7 +456,6 @@ async fn abort(
           },
         };
         let reporter = create_background_task(&tx, definition, conversation_id, &input).await?;
-        // The new task settles the run once it admits the report.
         record.reporter = Some(reporter.get());
         record.settled = false;
         tx_put_run(&tx, conversation_id, &run_id, &mut record).await?;

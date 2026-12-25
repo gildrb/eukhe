@@ -1,7 +1,3 @@
-# eukhe: lemmas of the refine_plan entry proofs: a decoded value is
-# spelled and fits (rpx.*: a predicate per decoder answer, carried stage
-# by stage with the wire exactness laws): the primitives and the edits
-
 import Base
 import ../../../bend/refine_plan.bend as Rp
 import ../../../bend/ffi_refine_plan.bend as FRp
@@ -13,9 +9,6 @@ import ../../base/wire_dec.bend as LE
 import ../../base/staging.bend as LStg
 import ../../base/bool.bend as LBool
 import ../../base/logic/bool.bend as LLogicBool
-
-# Primitives
-# ----------
 
 def rpx.bool.P(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
@@ -31,7 +24,6 @@ def rpx.bool.at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
     case Wr.Bad{}:
       Unit{}
 
-# a Bool decoded is spelled
 def rpx.bool(+s: String) -> rpx.bool.P(s, Wr.get_bool(s)):
   rpx.bool.at(s, Wr.get_bool(s), {==})
 
@@ -50,12 +42,8 @@ def rpx.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a Nat decoded is spelled, and fits
 def rpx.nat(+s: String) -> rpx.nat.P(s, Wr.get_nat(s)):
   rpx.nat.at(s, Wr.get_nat(s), {==})
-
-# Edits
-# -----
 
 def rpx.verb.P(s: String, d: Wr.Dec<Rp.Verb>) -> Type:
   match d:

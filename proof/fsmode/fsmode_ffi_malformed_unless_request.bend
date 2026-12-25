@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW fsmode_ffi_malformed_unless_request
-# Each decoder of bend/ffi_fsmode.bend answers Got{x, rest} only for an
-# input that is the laws' spelling of x before rest, with every number and
-# length within the wire (fx.*: a predicate per decoder answer, carried
-# stage by stage with the wire's exactness laws wire_nat_exact,
-# wire_str_exact and their fits wire_nat_decoded_fits,
-# wire_str_decoded_fits). The entry answers anything but its error form
-# only for a request read whole with nothing left: that input is the
-# spelled request (fx.top).
-
 import Base
 import ../../bend/ffi_fsmode.bend as FFs
 import ../../bend/fsmode.bend as Fs
@@ -21,10 +11,6 @@ import ../wire/wire_str_exact.bend as PWireStrExact
 import ../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ./base.bend as LA
 
-# The spelling with a rest
-# ------------------------
-
-# the request a written before r (spell_ask(a) is fx.spell(a, ""))
 def fx.cwd_head(c: Maybe<&2, String>, x: String) -> String:
   match c:
     case None{}:
@@ -66,19 +52,12 @@ def fx.spell_nil(a: Fs.Ask) -> {fx.spell(a, "") == Fsmode.spell_ask(a) : String}
         case Some{p}:
           {==}
 
-# Logic
-# -----
-
 def fx.and_tt(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
 
-# s is the tag t then s1, and s1 is x: s is the tag t then x
 def fx.after(-s: String, +t: Nat, -s1: String, -x: String, pre: {s == Wr.put_nat(t, s1) : String}, e: {s1 == x : String}) -> {s == Wr.put_nat(t, x) : String}:
   Equal.trans(String, s, Wr.put_nat(t, s1), Wr.put_nat(t, x), pre, Equal.cong(String, String, z => Wr.put_nat(t, z), s1, x, e))
-
-# Primitives
-# ----------
 
 def fx.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -116,17 +95,12 @@ def fx.str.at(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<St
 def fx.str(+s: String) -> fx.SP(s, Wr.get_str(s)):
   fx.str.at(s, Wr.get_str(s), {==})
 
-# Requests
-# --------
-
 def fx.AP(s: String, d: Wr.Dec<Fs.Ask>) -> Type:
   match d:
     case Wr.Got{a, r}:
       {s == fx.spell(a, r) : String} & {Fsmode.ask_fits(a) == True{} : Bool}
     case Wr.Bad{}:
       Unit
-
-# a socket dir: the node, the owner's uid, this uid, the mode bits
 
 def fx.NdP(s: String, d: Wr.Dec<Fs.Node>) -> Type:
   match d:
@@ -203,8 +177,6 @@ def fx.dir(-s: String, -s1: String, pre: {s == Wr.put_nat(0n, s1) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-# a peer: its uid, this uid
-
 def fx.peer.own(-s: String, +p: Nat, -s2: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(p, s2)) : String}, fp: {LawsBase.wire_fits(p) == True{} : Bool}, d: Wr.Dec<Nat>, np: fx.NP(s2, d)) -> fx.AP(s, FFs.get_peer.own(p, d)):
   match d:
     case Wr.Got{+o, +r}:
@@ -223,8 +195,6 @@ def fx.peer(-s: String, -s1: String, pre: {s == Wr.put_nat(1n, s1) : String}, d:
     case Wr.Bad{}:
       Unit{}
 
-# what eukhe creates: 0 a dir, 1 a file
-
 def fx.made.tag(t: Nat, -s: String, -s1: String, -r: String, pre: {s == Wr.put_nat(2n, s1) : String}, e: {s1 == Wr.put_nat(t, r) : String}) -> fx.AP(s, FFs.get_made.tag(t, r)):
   match t:
     case 0n:
@@ -241,8 +211,6 @@ def fx.made(-s: String, -s1: String, pre: {s == Wr.put_nat(2n, s1) : String}, d:
       fx.made.tag(t, s, s1, r, pre, e)
     case Wr.Bad{}:
       Unit{}
-
-# a create's cwd: none, or a path; then what metadata found
 
 def fx.cfits(c: Maybe<&2, String>) -> Bool:
   match c:
@@ -305,8 +273,6 @@ def fx.cwd(-s: String, -s1: String, pre: {s == Wr.put_nat(3n, s1) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-# the request
-
 def fx.ask.tag(t: Nat, +s1: String, -s: String, pre: {s == Wr.put_nat(t, s1) : String}) -> fx.AP(s, FFs.get_ask.tag(t, s1)):
   match t:
     case 0n:
@@ -331,13 +297,9 @@ def fx.ask.go(-s: String, d: Wr.Dec<Nat>, np: fx.NP(s, d)) -> fx.AP(s, FFs.get_a
 def fx.ask(+s: String) -> fx.AP(s, FFs.get_ask(s)):
   fx.ask.go(s, Wr.get_nat(s), fx.nat(s))
 
-# The entry
-# ---------
-
 def fx.goal(+s: String) -> Type:
   &a: Fs.Ask -> {s == Fsmode.spell_ask(a) : String} & {Fsmode.ask_fits(a) == True{} : Bool}
 
-# an answer other than the error form: a request read whole, nothing left
 def fx.top(+s: String, d: Wr.Dec<Fs.Ask>, ap: fx.AP(s, d), other: {String.eq(FFs.run(d), "E fsmode: malformed request") == False{} : Bool}) -> fx.goal(s):
   match d:
     case Wr.Got{+a, rest}:

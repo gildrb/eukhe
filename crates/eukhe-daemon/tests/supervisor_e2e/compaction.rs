@@ -59,8 +59,6 @@ fn compaction_commands_scripted_session() {
   );
   let attached = client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
-  // The attach snapshot's connection state defaults to auto-compaction on,
-  // like the TS settings default.
   assert_eq!(
     attached["data"]["snapshot"]["state"]["autoCompactionEnabled"],
     serde_json::json!(true)
@@ -89,7 +87,6 @@ fn compaction_commands_scripted_session() {
     "skip carries no result"
   );
 
-  // Two scripted turns so the session has history before the kept tail.
   for (id, message) in [("p1", "hi"), ("p2", "again")] {
     client.send_command(
       id,
@@ -97,11 +94,9 @@ fn compaction_commands_scripted_session() {
     );
     let (prompt_ack, mut turn_lines) = client.read_response_and_lines(id);
     assert_eq!(prompt_ack["success"], true, "prompt failed");
-    // The turn_end event may precede the prompt reply (TS order).
     let _ = client.take_session_event(&mut turn_lines, "turn_end");
   }
 
-  // Unknown session selector fails with the TS routing error.
   client.send_command(
     "cp-missing",
     &serde_json::json!({ "type": "compact", "activeSessionId": "no-such-session" }),
@@ -110,8 +105,6 @@ fn compaction_commands_scripted_session() {
   assert_eq!(missing["success"], false);
   assert_eq!(missing["error"], golden["compact"]["unknownSessionError"]);
 
-  // First compact: the scripted delay keeps it in flight. A second client
-  // observes `isCompacting` mid-run, then aborts it.
   client.send_command(
     "cp1",
     &serde_json::json!({
@@ -157,8 +150,6 @@ fn compaction_commands_scripted_session() {
   assert_eq!(state["data"]["isSessionActive"], serde_json::json!(true));
   assert_eq!(state["data"]["isStreaming"], serde_json::json!(false));
 
-  // Abort the in-flight compaction: success without data, then the
-  // cancelled compact response and aborted `compaction_end` event.
   second.send_command(
     "ab1",
     &serde_json::json!({
@@ -184,8 +175,6 @@ fn compaction_commands_scripted_session() {
     "aborted compaction_end shape"
   );
 
-  // Second compact: the next scripted result answers with the TS
-  // `CompactionResult` response shape.
   client.send_command(
     "cp2",
     &serde_json::json!({
@@ -198,8 +187,6 @@ fn compaction_commands_scripted_session() {
   assert_eq!(compacted["success"], true, "compact failed: {compacted}");
   assert_eq!(compacted["command"], "compact");
   let data = &compacted["data"];
-  // A key-set check: `serde_json` objects are BTreeMap-backed (sorted),
-  // while the golden preserves the TS wire's insertion order.
   let mut data_keys: Vec<&str> = data
     .as_object()
     .expect("compact data object")
@@ -217,8 +204,6 @@ fn compaction_commands_scripted_session() {
   golden_keys.sort_unstable();
   assert_eq!(data_keys, golden_keys, "CompactionResult key set");
   assert_eq!(data["summary"], serde_json::json!("second summary"));
-  // Durable counts `tokensBefore` over the pre-summary context (the old
-  // scripted engine echoed a scripted number).
   assert!(
     data["tokensBefore"]
       .as_u64()
@@ -230,11 +215,9 @@ fn compaction_commands_scripted_session() {
     data.get("usage").is_none(),
     "usage never rides the compact response (TS parity)"
   );
-  // The second compact emitted its own start event before the reply.
   let start = client.take_session_event(&mut cp2_lines, "compaction_start");
   assert_eq!(start["type"], serde_json::json!("compaction_start"));
 
-  // The success `compaction_end` event carries the same result.
   let end_success = client.take_session_event(&mut cp2_lines, "compaction_end");
   let golden_end = &golden["compactionEndSuccess"];
   assert_eq!(end_success["type"], golden_end["type"]);
@@ -248,8 +231,6 @@ fn compaction_commands_scripted_session() {
   );
   assert!(end_success.get("errorMessage").is_none());
 
-  // The compacted read: `compactionSummary` message first, retained
-  // messages after it (the scripted empty cut keeps the whole transcript).
   client.send_command(
     "gm1",
     &serde_json::json!({ "type": "get_messages", "activeSessionId": session_id }),
@@ -265,7 +246,6 @@ fn compaction_commands_scripted_session() {
     "the empty scripted cut retains the transcript after the summary: {messages:?}"
   );
 
-  // The compaction is durable: a fresh attach replays the compacted view.
   let (mut third, _hello) = Client::connect(&socket);
   third.send_command(
     "a3",
@@ -285,8 +265,6 @@ fn compaction_commands_scripted_session() {
     serde_json::json!(1)
   );
 
-  // set_auto_compaction: success without data; the flag lands in the
-  // connection state.
   client.send_command(
     "sac1",
     &serde_json::json!({
@@ -326,7 +304,6 @@ fn compaction_commands_scripted_session() {
   let enabled = client.read_response("sac2");
   assert_eq!(enabled["success"], true, "re-enable failed: {enabled}");
 
-  // abort_compaction with nothing running still succeeds (TS parity).
   client.send_command(
     "ab2",
     &serde_json::json!({

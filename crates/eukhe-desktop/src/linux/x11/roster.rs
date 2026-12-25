@@ -4,7 +4,6 @@ use super::{Kind, XError, XWindow, X11};
 use crate::error::Error;
 use crate::roster::{Listing, RosterWindow};
 
-/// The layer a window of `kind` sits in, as the roster names layers.
 fn layer(kind: Kind, override_redirect: bool) -> i32 {
   if override_redirect {
     return 101;
@@ -18,13 +17,10 @@ fn layer(kind: Kind, override_redirect: bool) -> i32 {
   }
 }
 
-/// Opacity from `_NET_WM_OPACITY`, where `0xffff_ffff` is opaque.
 fn alpha(opacity: Option<u32>) -> f64 {
   opacity.map_or(1.0, |opacity| f64::from(opacity) / f64::from(u32::MAX))
 }
 
-/// Mapped top-level windows with a process, front to back. Windows naming
-/// no process are left out.
 pub(crate) fn window_roster() -> Result<Vec<RosterWindow>, Error> {
   let x = X11::open()?;
   let listed = x.windows()?;

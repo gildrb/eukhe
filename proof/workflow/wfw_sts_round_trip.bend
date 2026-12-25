@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wfw_sts_round_trip
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow

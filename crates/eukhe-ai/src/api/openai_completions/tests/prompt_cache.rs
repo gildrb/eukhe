@@ -9,8 +9,6 @@ use crate::types::{
   StreamOptions,
 };
 
-/// TS `createModel(overrides)`: `gpt-4o-mini` without its compat, as an
-/// `openai-completions` model, with `overrides` merged on top.
 // Test helpers take literal JSON by value, mirroring the TS call shape.
 #[allow(clippy::needless_pass_by_value)]
 fn create_model(overrides: JsonValue) -> Model {
@@ -35,7 +33,6 @@ struct CaptureOptions {
   env: Option<ProviderEnv>,
 }
 
-/// TS `captureRequest(options, model)`: the payload and the sent request.
 async fn capture_request(options: CaptureOptions, model: &Model) -> (JsonValue, Recorded) {
   let ctx = context(json!({
       "systemPrompt": "sys",
@@ -46,7 +43,6 @@ async fn capture_request(options: CaptureOptions, model: &Model) -> (JsonValue, 
       request: ProviderRequestOptions {
         api_key: Some("test-key".to_owned()),
         headers: options.headers,
-        // TS `delete process.env.PI_CACHE_RETENTION` in `beforeEach`.
         env: Some(options.env.unwrap_or_default()),
         ..ProviderRequestOptions::default()
       },

@@ -14,15 +14,10 @@ use serde_json::Value;
 use super::error::DocReadError;
 use crate::worker::durable_host::wire_messages::transcript_messages_of;
 
-/// The context the RPC handlers run their durable operations under: the
-/// connection never cancels an admitted operation (the TS handlers await
-/// their session calls to completion).
 pub(crate) fn rpc_context() -> Context {
   BACKGROUND_CONTEXT.clone()
 }
 
-/// The `pi.live` and `pi.inbox` documents both start at their type's
-/// default when absent. A present document must decode successfully.
 pub(super) async fn conversation_state<T>(
   harness: &Harness,
   document: &ConversationDoc<T>,
@@ -39,7 +34,6 @@ where
   }
 }
 
-/// Whether a run is active on `conversation_id` (`pi.live.run`).
 pub(crate) async fn is_busy(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -53,8 +47,6 @@ pub(crate) async fn is_busy(
   )
 }
 
-/// The active context of `conversation` as wire `AgentMessage` JSON (TS
-/// `session.state.messages`).
 pub(crate) async fn context_messages(
   conversation: &Conversation,
   cx: &Context,
@@ -67,12 +59,10 @@ pub(crate) async fn context_messages(
   ))
 }
 
-/// The main conversation's resolved agent.
 pub(crate) async fn main_agent(session: &EukheSession, cx: &Context) -> SessionResult<Agent> {
   session.main().agent(cx).await
 }
 
-/// The catalog model the agent's model reference names, when it resolves.
 pub(crate) fn agent_model(session: &EukheSession, agent: &Agent) -> Option<Model> {
   let model = agent.model.as_ref()?;
   session
@@ -81,14 +71,10 @@ pub(crate) fn agent_model(session: &EukheSession, agent: &Agent) -> Option<Model
     .get_model(&model.provider, &model.model_id)
 }
 
-/// One queued input's text preview: its text blocks joined by a space
-/// (the TS action-preview shape; images contribute nothing).
 pub(crate) fn content_preview(content: &UserContent) -> String {
   content.content_text(" ").into_owned()
 }
 
-/// The concatenated text blocks of the last assistant message in
-/// `messages` (TS `getLastAssistantText`); `None` without one.
 pub(crate) fn last_assistant_text(messages: &[Value]) -> Option<String> {
   let message = messages
     .iter()

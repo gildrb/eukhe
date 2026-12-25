@@ -17,13 +17,6 @@ use serde::{Deserialize, Serialize};
 use super::run::AutonomousDocState;
 use crate::autonomous::DEFAULT_AUTONOMOUS_CONTINUATION_PROMPT;
 
-/// Version 1 recorded a continuation without its origin. Versions 1 and 2
-/// could record the removed no-progress backoff (`{"type":"wait","until":
-/// ms}`). The record only replays a decision on a crash rerun, so the
-/// migration drops such a record and the rerun decides again. Versions 1
-/// to 3 held the removed goal's progress check and the generation it last
-/// accounted: both are dropped, so the run's progress check starts its own
-/// count.
 fn migrate_loop(value: &JsonObject, from: u64) -> Result<LoopState, CallbackError> {
   let mut value = value.clone();
   let outcome = value
@@ -55,10 +48,6 @@ pub(crate) static LOOP_DOC: ConversationDoc<LoopState> = if let Ok(token) = Conv
   panic!("eukhe.goal.loop has a valid version")
 };
 
-/// Version 1 held the removed own limits (turns, tokens, time, the
-/// continuation cap) and gates with their counts: they are dropped (the
-/// budget and the checks hold those terms now), and a last stop by a gate
-/// or a limit reads as the checks' or the budget's.
 fn migrate_autonomous(value: &JsonObject, _from: u64) -> Result<AutonomousDocState, CallbackError> {
   let old: serde_json::Value = from_json(&JsonValue::Object(Arc::new(value.clone())))?;
   let last_stop = match old.get("lastStop").and_then(serde_json::Value::as_str) {
@@ -101,24 +90,15 @@ pub static AUTONOMOUS_DOC: ConversationDoc<AutonomousDocState> = if let Ok(token
   panic!("eukhe.autonomous has a valid version")
 };
 
-/// `eukhe.goal.loop`: what the hooks already decided, keyed by the asking
-/// generation task, so a rerun after a crash repeats the decision.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct LoopState {
-  /// The last `on_yield` decision.
   #[serde(default, rename = "yield", skip_serializing_if = "Option::is_none")]
   pub yield_record: Option<YieldRecord>,
-  /// The autonomous run's progress check at its last continuation.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub progress: Option<RunProgress>,
 }
 
-/// The autonomous run's progress check at its last continuation: whose it
-/// is (the run's first input), the work the session had done then
-/// (`crate::durable::children::WorkLedger::count`), and the continuations
-/// in a row that did no new work. A new run (a new user input) starts the
-/// count again.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct RunProgress {
@@ -128,7 +108,6 @@ pub(crate) struct RunProgress {
   pub stalls: u64,
 }
 
-/// One `on_yield` decision of generation `task_id`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct YieldRecord {
@@ -136,22 +115,14 @@ pub(crate) struct YieldRecord {
   pub outcome: YieldOutcome,
 }
 
-/// The decided outcome of one final answer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub(crate) enum YieldOutcome {
-  /// Continue the run with this user text.
   Continue { text: String, origin: InputOrigin },
-  /// End the run.
   End,
 }
 
-/// The committed value of `token` in `conversation_id`; `None` when the
-/// document does not exist.
-///
 /// # Errors
-///
-/// Read failures, or a value that does not decode.
 pub(crate) async fn read_doc<D>(
   reader: &(impl DocumentReader + ?Sized),
   token: &D,
@@ -167,12 +138,7 @@ where
   Ok(Some(from_json(&JsonValue::Object(value))?))
 }
 
-/// The draft of `token` in `conversation_id` (created with its initial
-/// value when absent) and its current typed value.
-///
 /// # Errors
-///
-/// Transaction failures, or a value that does not decode.
 pub(crate) async fn open_doc<D>(
   tx: &Tx,
   token: &D,
@@ -186,11 +152,7 @@ where
   Ok((draft, value))
 }
 
-/// Replace the draft's value with `value`, leaf by leaf.
-///
 /// # Errors
-///
-/// Encoding or draft failures.
 pub(crate) fn write_doc<T: Serialize>(draft: &Draft, value: &T) -> SessionResult<()> {
   let encoded = to_json(value)?;
   let Some(fields) = encoded.as_object() else {

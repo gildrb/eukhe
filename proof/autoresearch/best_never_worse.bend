@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW best_never_worse
-# The step's answer is the state after it (ar_after); by cases on the
-# event: a refusal keeps the state; an init, a start, a line, a finish, a
-# mode and every log but a keep append only rows that keep nothing
-# (abandoned or not kept: AH.ah.last_ab, AH.ah.last_nk), so the best stays;
-# a keep appends its metric x (AH.ah.last_keep), which beats every kept
-# metric (keep.beats), so the last (AH.ah.beats_last); an init with a new
-# segment moves the segment (excluded by `same`), a flag by `nf`.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -18,7 +9,6 @@ import ../../laws/autoresearch/model.bend as ArM
 import ../../laws/autoresearch/history.bend as AutoresearchHistory
 import ./base/history.bend as AH
 
-# a keep's metric beats the last kept one
 def ah.nw_bo(+c: ArS.Cfg, +x: ArD.Dec, b: Maybe<&2, ArD.Dec>, h: {ArS.beats.at(ArS.Cfg.dir(c), x, b) == True{} : Bool}) -> AutoresearchHistory.ar_better.of(Some{c}, Some{x}, b):
   match b:
     case None{}:
@@ -98,7 +88,6 @@ def ah.nw_init(er: Maybe<&2, String>, old: Maybe<&2, ArS.Cfg>, fresh: Bool, harn
             case False{}:
               ah.nw_same(ArP.same(o, c), c, ArS.Cfg.metric(o), Some{o}, seg, mode, runs, pend)
 
-# the claim for a step's answer r on state s
 def ah.NW(+s: ArS.St, r: ArS.Res) -> Type:
   AutoresearchHistory.ar_not_worse(s, ArM.ar_after(r, s))
 

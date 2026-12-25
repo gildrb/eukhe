@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW verify_success_needs_every_check
-#
-# PROOF: case on the claim, on what is due and on the label
-# (LA.va.go_said): every step but the settling of a label that reports
-# every check confirmed, on that same label, refutes the premise; the
-# label is the spec's (LAW verify_label_is_spec).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

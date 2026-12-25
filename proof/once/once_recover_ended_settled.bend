@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_recover_ended_settled
-#
-# PROOF: by the life: an absent, pending or running life is no end (the
-# premise is refuted); a ran, unknown or unstarted one computes to a
-# settled.
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

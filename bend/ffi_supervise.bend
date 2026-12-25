@@ -1,19 +1,3 @@
-# ffi_supervise: the compiled Bend core's entry for the restart budget
-# (bend/supervise.bend `decide`). Rust `restart_budget::decide` calls it
-# through `eukhe_bend::call`.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record
-#   k, w, base, max: Nat   the budget's configuration (M.Cfg)
-#   ages: List<Nat>        the ages (ms, newest first) of the failures in
-#                          the window, relative to the last failure
-#   gap:  Nat              the ms since the last failure (Rust saturates
-#                          it at w: a gap of a whole window drops every age)
-# Reply: a record
-#   ages: List<Nat>        the new ages, this failure at 0 in front
-#   verdict: tag           0 Relaunch{failure: Nat, backoff: Nat},
-#                          1 GiveUp{failures: Nat}
-# A malformed request or input left over answers the wire error form.
-
 import Base
 import ./wire.bend as W
 import ./supervise.bend as M
@@ -29,8 +13,6 @@ def put_ages(xs: List<&2, Nat>, rest: String) -> String:
 
 def get_ages(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
-
-# the configuration: four Nats
 
 def put_cfg(c: M.Cfg, rest: String) -> String:
   match c:
@@ -67,8 +49,6 @@ def get_cfg.k(r: W.Dec<Nat>) -> W.Dec<M.Cfg>:
 
 def get_cfg(s: String) -> W.Dec<M.Cfg>:
   get_cfg.k(W.get_nat(s))
-
-# the verdict: a tag and its fields
 
 def put_verdict(v: M.Verdict, rest: String) -> String:
   match v:
@@ -119,8 +99,6 @@ def get_verdict.of(r: W.Dec<Nat>) -> W.Dec<M.Verdict>:
 def get_verdict(s: String) -> W.Dec<M.Verdict>:
   get_verdict.of(W.get_nat(s))
 
-# the request
-
 def put_req(q: Req, rest: String) -> String:
   match q:
     case Req{c, a, g}:
@@ -150,8 +128,6 @@ def get_req.cfg(r: W.Dec<M.Cfg>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.cfg(get_cfg(s))
 
-# the reply
-
 def put_reply(p: Reply, rest: String) -> String:
   match p:
     case Reply{a, v}:
@@ -174,7 +150,6 @@ def get_reply.ages(r: W.Dec<List<&2, Nat>>) -> W.Dec<Reply>:
 def get_reply(s: String) -> W.Dec<Reply>:
   get_reply.ages(get_ages(s))
 
-# the decision on a request: the model's state is the ages and their count
 def decide.of(d: M.Decision) -> Reply:
   match d:
     case M.Decision{s, v}:

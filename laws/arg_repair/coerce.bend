@@ -1,30 +1,11 @@
-# eukhe: the laws of area arg_repair, R7: values read as the declared type
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
 
-# (H1) Charitable argument repair: values (R7, spec/harness/arguments.bend S4)
-# ---------------------------------------------------------------------------
-# Ar.coerce, the reading every repaired argument's value gets
-# (laws/arg_repair.bend arg_repair_outs). Every input is free: any declared
-# name, `items.type`, value, text, f64 reading and shape. The rows below
-# are S4's; whitespace, words and bounds come from outside the code: Unicode
-# White_Space (PropList.txt), the requirement's boolean words (`true`,
-# `1`, `yes`, `on`; `false`, `0`, `no`, `off`), Rust's i64 bounds
-# (`i64::MIN` = -9223372036854775808, `i64::MAX` = 9223372036854775807) and
-# `str::parse::<i64>`'s grammar `[+-]?[0-9]+`, RFC 8259's `true`/`false`.
-
-# Spec helpers
-# ------------
-
-# a code point, or a range of them
 type Cp is Data:
   CpOne{x: U32}
   CpSpan{lo: U32, hi: U32}
 
-# Unicode White_Space (PropList.txt; Rust `char::is_whitespace`, which
-# `str::trim` strips), in code point order
 def sp_white_cps() -> List<&2, Cp>:
   [CpSpan{9, 13}, CpOne{32}, CpOne{133}, CpOne{160}, CpOne{5760}, CpSpan{8192, 8202}, CpOne{8232}, CpOne{8233}, CpOne{8239}, CpOne{8287}, CpOne{12288}]
 
@@ -47,7 +28,6 @@ def sp_white(c: Char) -> Bool:
     case Chr{+x}:
       sp_in_cps(x, sp_white_cps())
 
-# every char of s is White_Space (the empty text too)
 def sp_all_white(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -55,7 +35,6 @@ def sp_all_white(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(sp_white(c), sp_all_white(t))
 
-# the last char of the text c then t is White_Space
 def sp_ends_white(t: String, c: Char) -> Bool:
   match t:
     case SNil{}:
@@ -63,8 +42,6 @@ def sp_ends_white(t: String, c: Char) -> Bool:
     case SCon{d, u}:
       sp_ends_white(u, d)
 
-# a text with no White_Space at either end (the empty text too): what
-# `str::trim` leaves
 def sp_bare(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -86,7 +63,6 @@ def sp_lower.at(up: Bool, x: U32) -> U32:
     case False{}:
       x
 
-# Rust `to_ascii_lowercase`: `A`..`Z` as `a`..`z`, every other char kept
 def sp_lower(s: String) -> String:
   match s:
     case SNil{}:
@@ -107,12 +83,9 @@ def sp_bool.of(yes: Bool, no: Bool) -> Maybe<&2, Ar.To>:
         case False{}:
           None{}
 
-# the requirement's boolean words, in its order
 def sp_bool.word(+w: String) -> Maybe<&2, Ar.To>:
   sp_bool.of(ArgSpec.member(w, ["true", "1", "yes", "on"]), ArgSpec.member(w, ["false", "0", "no", "off"]))
 
-# S4: the boolean a text (none past 4,096 chars) spells, its ASCII lower case
-# one of the requirement's words
 def sp_bool(m: Maybe<&2, String>) -> Maybe<&2, Ar.To>:
   match m:
     case None{}:
@@ -120,7 +93,6 @@ def sp_bool(m: Maybe<&2, String>) -> Maybe<&2, Ar.To>:
     case Some{u}:
       sp_bool.word(sp_lower(u))
 
-# a decimal digit
 type Dig is Data:
   D0{}
   D1{}
@@ -179,7 +151,6 @@ def sp_zero(d: Dig) -> Bool:
     case D9{}:
       False{}
 
-# the text of digits
 def sp_digs(ds: List<&2, Dig>) -> String:
   match ds:
     case Nil{}:
@@ -187,7 +158,6 @@ def sp_digs(ds: List<&2, Dig>) -> String:
     case d <> t:
       SCon{sp_dig(d), sp_digs(t)}
 
-# n zeros
 def sp_zeros(n: Nat) -> String:
   match n:
     case 0n:
@@ -195,7 +165,6 @@ def sp_zeros(n: Nat) -> String:
     case 1n+p:
       SCon{'0', sp_zeros(p)}
 
-# an integer's sign as written
 type Sign is Data:
   SgNone{}
   SgPlus{}
@@ -210,9 +179,6 @@ def sp_sign(s: Sign) -> String:
     case SgMinus{}:
       "-"
 
-# canonical digits d (no leading zero) fit i64 for a sign: fewer than 19
-# digits, or 19 digits not past i64::MAX's (|i64::MIN|'s for `-`); digit
-# strings of one length compare as numbers in digit order (String.is_le)
 def sp_fits(s: Sign, +d: String) -> Bool:
   match s:
     case SgMinus{}:
@@ -229,8 +195,6 @@ def sp_when(b: Bool, t: Ar.To) -> Maybe<&2, Ar.To>:
     case False{}:
       None{}
 
-# S4: the integer of sign s and canonical digits d (not zero), as its JSON
-# text, when it fits i64
 def sp_int(+s: Sign, +d: String) -> Maybe<&2, Ar.To>:
   match s:
     case SgMinus{}:
@@ -252,7 +216,6 @@ def sp_all_digits(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(sp_digit(c), sp_all_digits(t))
 
-# one or more ASCII digits
 def sp_some_digits(+s: String) -> Bool:
   Bool.and(Bool.not(String.is_empty(s)), sp_all_digits(s))
 
@@ -267,7 +230,6 @@ def sp_int_text.at(minus: Bool, plus: Bool, c: Char, t: String) -> Bool:
         case False{}:
           sp_some_digits(SCon{c, t})
 
-# `[+-]?[0-9]+`: an optional sign, then one or more ASCII digits
 def sp_int_text(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -282,7 +244,6 @@ def sp_int_m(m: Maybe<&2, String>) -> Bool:
     case Some{u}:
       sp_int_text(u)
 
-# RFC 8259's literal names
 def sp_json_bool(b: Bool) -> String:
   match b:
     case True{}:
@@ -290,7 +251,6 @@ def sp_json_bool(b: Bool) -> String:
     case False{}:
       "false"
 
-# S4 for `string`: a number or a boolean as its JSON text; nothing else
 def sp_as_string(v: Ar.Val) -> Maybe<&2, Ar.To>:
   match v:
     case Ar.VBool{b}:
@@ -306,7 +266,6 @@ def sp_as_string(v: Ar.Val) -> Maybe<&2, Ar.To>:
     case Ar.VObj{}:
       None{}
 
-# S4 for `number`: a string's f64 reading; nothing else
 def sp_as_number(v: Ar.Val) -> Maybe<&2, Ar.To>:
   match v:
     case Ar.VStr{t, n, sh}:
@@ -335,7 +294,6 @@ def sp_shape_obj(sh: Ar.Shape) -> Bool:
     case Ar.SBracket{a}:
       False{}
 
-# S4 for `object`: a string opening with `{` that reads as an object
 def sp_as_object(v: Ar.Val) -> Maybe<&2, Ar.To>:
   match v:
     case Ar.VStr{t, n, sh}:
@@ -367,9 +325,6 @@ def sp_as_array.str(it: Maybe<&2, String>, sh: Ar.Shape) -> Maybe<&2, Ar.To>:
     case Ar.SBrace{o}:
       sp_lone(it)
 
-# S4 for `array`: a string opening with `[` as the array it reads as (none
-# when it reads as none); another string, for `items.type` `string`, as
-# the one-item array of it
 def sp_as_array(it: Maybe<&2, String>, v: Ar.Val) -> Maybe<&2, Ar.To>:
   match v:
     case Ar.VStr{t, n, sh}:
@@ -385,14 +340,6 @@ def sp_as_array(it: Maybe<&2, String>, v: Ar.Val) -> Maybe<&2, Ar.To>:
     case Ar.VObj{}:
       None{}
 
-# Laws (R7)
-# ---------
-
-# LAW arg_repair_coerce_trims (R7, S4): a string's text with White_Space
-# before and after it is read, for every declared argument, as the text
-# alone (no White_Space at either end)
-# EXCLUDES: ASCII-only trimming, U+0085 or U+3000 kept, U+FEFF trimmed, one
-#   end trimmed, a char inside dropped
 law arg_repair_coerce_trims:
   for +p: Maybe<&2, Ar.Prop>
   for +a: String
@@ -405,11 +352,6 @@ law arg_repair_coerce_trims:
   for hu: {sp_bare(u) == True{} : Bool}
   {Ar.coerce(p, Ar.VStr{Some{String.append(a, String.append(u, b))}, n, sh}) == Ar.coerce(p, Ar.VStr{Some{u}, n, sh}) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_bool (R7, S4): for `boolean`, a string whose text
-# (trimmed) in ASCII lower case is one of the requirement's words is that
-# boolean; any other text, or none (past 4,096 chars), is not read
-# EXCLUDES: a word dropped or added, `on`/`off` swapped, a case-sensitive
-#   reading, a non-ASCII char folded
 law arg_repair_coerce_bool:
   for +n: String
   for +it: Maybe<&2, String>
@@ -419,11 +361,6 @@ law arg_repair_coerce_bool:
   for hm: {sp_bare_m(m) == True{} : Bool}
   {Ar.coerce(Some{Ar.Prop{n, Some{"boolean"}, it}}, Ar.VStr{m, num, sh}) == sp_bool(m) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_int (R7, S4): for `integer`, a sign, any zeros,
-# then digits that open with no zero are the integer of those digits (`-`
-# only for `-`) when it fits i64, else not read
-# EXCLUDES: a bound off by one, |i64::MIN| refused, a leading zero kept, a
-#   `+` kept, a length counted wrong
 law arg_repair_coerce_int:
   for +n: String
   for +it: Maybe<&2, String>
@@ -436,9 +373,6 @@ law arg_repair_coerce_int:
   for nz: {sp_zero(d) == False{} : Bool}
   {Ar.coerce(Some{Ar.Prop{n, Some{"integer"}, it}}, Ar.VStr{Some{String.append(sp_sign(s), String.append(sp_zeros(z), sp_digs(d <> ds)))}, num, sh}) == sp_int(s, sp_digs(d <> ds)) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_int_zero (R7, S4): for `integer`, a sign then one
-# or more zeros is 0 (`-0` too)
-# EXCLUDES: `-0` read as `-0`, zeros refused
 law arg_repair_coerce_int_zero:
   for +n: String
   for +it: Maybe<&2, String>
@@ -448,10 +382,6 @@ law arg_repair_coerce_int_zero:
   for +z: Nat
   {Ar.coerce(Some{Ar.Prop{n, Some{"integer"}, it}}, Ar.VStr{Some{String.append(sp_sign(s), sp_zeros(1n+z))}, num, sh}) == Some{Ar.TNum{"0"}} : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_int_text (R7, S4): for `integer`, a string with no
-# text, or whose text (trimmed) is not `[+-]?[0-9]+`, is not read
-# EXCLUDES: a sign alone, a sign doubled, a decimal point, a non-ASCII
-#   digit read
 law arg_repair_coerce_int_text:
   for +n: String
   for +it: Maybe<&2, String>
@@ -462,37 +392,24 @@ law arg_repair_coerce_int_text:
   for hi: {sp_int_m(m) == False{} : Bool}
   {Ar.coerce(Some{Ar.Prop{n, Some{"integer"}, it}}, Ar.VStr{m, num, sh}) == None{} : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_string (R7, S4): for `string`, a number or a
-# boolean is its JSON text; nothing else is read
-# EXCLUDES: `True`/`1` for a boolean, a string or a container read
 law arg_repair_coerce_string:
   for +n: String
   for +it: Maybe<&2, String>
   for +v: Ar.Val
   {Ar.coerce(Some{Ar.Prop{n, Some{"string"}, it}}, v) == sp_as_string(v) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_number (R7, S4): for `number`, a string is its f64
-# reading (none: not read); nothing else is read
-# EXCLUDES: a boolean read as a number, a string's text read instead
 law arg_repair_coerce_number:
   for +n: String
   for +it: Maybe<&2, String>
   for +v: Ar.Val
   {Ar.coerce(Some{Ar.Prop{n, Some{"number"}, it}}, v) == sp_as_number(v) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_object (R7, S4): for `object`, a string opening
-# with `{` that reads as an object is that object; nothing else is read
-# EXCLUDES: broken `{` text read, `[` text read as an object
 law arg_repair_coerce_object:
   for +n: String
   for +it: Maybe<&2, String>
   for +v: Ar.Val
   {Ar.coerce(Some{Ar.Prop{n, Some{"object"}, it}}, v) == sp_as_object(v) : Maybe<&2, Ar.To>}
 
-# LAW arg_repair_coerce_array (R7, S4): for `array`, a string opening with
-# `[` is the array it reads as (broken: not read); another string is the
-# one-item array of it when `items.type` is `string`; nothing else is read
-# EXCLUDES: broken `[` text wrapped, a lone string wrapped for other items
 law arg_repair_coerce_array:
   for +n: String
   for +it: Maybe<&2, String>

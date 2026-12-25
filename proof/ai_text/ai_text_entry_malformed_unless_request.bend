@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW ai_text_entry_malformed_unless_request
-#
-# PROOF: the Bad arm answers exactly the malformed error, which contradicts
-# the premise; a request read is the spelling of a request that fits, then
-# its rest (awe.rp_all).
-
 import Base
 import ../../bend/ffi_ai_text.bend as FT
 import ../../bend/wire.bend as Wr

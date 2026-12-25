@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW failover_return_progress
-# Within the budget, once every provider of the chain was tried
-# (LW.fw.all_seen), the walk takes the return pick over the chain order
-# after the provider that just failed; that order holds x (LW.fw.order_mem)
-# and a return to x may go out by the model's test exactly when R3's
-# (LW.fw.return_wait), so the pick is a switch (LW.fw.back_some).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

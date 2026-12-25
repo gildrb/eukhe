@@ -4,7 +4,6 @@ use tokio_util::sync::CancellationToken;
 
 use super::abort::registered_abort;
 
-/// The abort listeners of a combined signal.
 #[derive(Debug)]
 struct Listeners {
   controller: AbortController,
@@ -13,7 +12,6 @@ struct Listeners {
 }
 
 impl Listeners {
-  /// Forward an abort that already happened at a source.
   fn forward_pending_abort(&self) {
     if self.controller.signal().aborted() {
       return;
@@ -24,18 +22,13 @@ impl Listeners {
   }
 }
 
-/// A combined signal and the cleanup that detaches it from its sources.
 #[derive(Debug)]
 pub struct CombinedAbortSignal {
-  /// `None` when no source signal was given.
   pub signal: Option<AbortSignal>,
   listeners: Option<Listeners>,
 }
 
 impl CombinedAbortSignal {
-  /// Stop following the source signals. A source abort that happened
-  /// before this call still reaches the combined signal (TS listeners fire
-  /// synchronously), later ones do not.
   pub fn cleanup(&self) {
     if let Some(listeners) = &self.listeners {
       listeners.forward_pending_abort();
@@ -44,14 +37,7 @@ impl CombinedAbortSignal {
   }
 }
 
-/// TS `combineAbortSignals(signals)`: no signal for no sources, the source
-/// itself for one, otherwise a new signal that aborts with the reason of the
-/// first source to abort (immediately when one already has).
-///
 /// # Panics
-///
-/// With two or more pending sources the listener runs as a Tokio task, so the
-/// call must happen inside a Tokio runtime.
 #[must_use]
 pub fn combine_abort_signals(signals: &[Option<AbortSignal>]) -> CombinedAbortSignal {
   let active: Vec<&AbortSignal> = signals.iter().flatten().collect();
@@ -92,7 +78,6 @@ pub fn combine_abort_signals(signals: &[Option<AbortSignal>]) -> CombinedAbortSi
       );
       let stopped = Box::pin(stop.clone().cancelled_owned());
       if let Either::Left((((), index, _), _)) = select(aborts, stopped).await {
-        // An abort observed after `cleanup()` never propagates.
         if !stop.is_cancelled() {
           controller.abort(watched[index].reason());
         }

@@ -6,8 +6,6 @@ use serde_json::Value;
 use super::types::{AcpSessionUpdate, TextBlock};
 use super::wire_events::{completed_tool_call, tool_call_start, tool_result_text};
 
-/// The updates that replay `messages` (the `get_messages` rows, oldest
-/// first) of a session that runs in `cwd`.
 pub(super) fn replay_updates(messages: &[Value], cwd: &Path) -> Vec<AcpSessionUpdate> {
   messages
     .iter()
@@ -16,8 +14,6 @@ pub(super) fn replay_updates(messages: &[Value], cwd: &Path) -> Vec<AcpSessionUp
     .collect()
 }
 
-/// One history row's updates: a user message's text, an assistant
-/// message's text, thinking and tool calls, a tool result's end.
 fn message_updates(index: usize, message: &Value, cwd: &Path) -> Vec<AcpSessionUpdate> {
   match message_role(message) {
     Some(MessageRole::User) => content_parts(&message["content"])
@@ -76,7 +72,6 @@ fn assistant_block(message_id: &str, block: &Value, cwd: &Path) -> Option<AcpSes
   }
 }
 
-/// A tool result: its call's end, with the call's output.
 fn tool_result_update(message: &Value) -> Option<AcpSessionUpdate> {
   Some(completed_tool_call(
     message["toolCallId"].as_str()?.to_string(),

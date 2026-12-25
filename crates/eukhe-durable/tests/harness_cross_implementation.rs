@@ -28,10 +28,8 @@ use eukhe_types::pi_ai::{
 };
 use serde::Serialize;
 
-/// The fixed Harness clock and faux message timestamp.
 const NOW: u64 = 1_000_000;
 
-/// Set in the child process this test spawns: crash into that directory.
 const CRASH_DIR_ENV: &str = "EUKHE_DURABLE_HARNESS_CROSS_CRASH_DIR";
 
 fn cx() -> &'static Context {
@@ -42,13 +40,9 @@ fn fixtures() -> PathBuf {
   Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/harness_cross")
 }
 
-/// What `probe` does once it has reported its details (durable in TS; in
-/// eukhe they are published to live observers only).
 #[derive(Clone, Copy)]
 enum AfterDetails {
-  /// Die like a crashed process (TS `process.exit(0)`).
   Exit,
-  /// Finish normally.
   Finish,
 }
 
@@ -132,8 +126,6 @@ struct Opened {
   runs: Arc<AtomicUsize>,
 }
 
-/// Open the Harness over the JSONL directory, with `probe` installed and the
-/// root on the faux model.
 async fn open(directory: &Path, after: AfterDetails) -> Opened {
   let faux = faux_provider(RegisterFauxProviderOptions {
     api: Some("faux".to_owned()),
@@ -187,7 +179,6 @@ async fn open(directory: &Path, after: AfterDetails) -> Opened {
   }
 }
 
-/// The child process: submit the input and die inside `probe`.
 async fn crash(directory: &Path) -> ! {
   let opened = open(directory, AfterDetails::Exit).await;
   opened.faux.set_responses(vec![call_probe().into()]);
@@ -200,7 +191,6 @@ async fn crash(directory: &Path) -> ! {
   panic!("the tool never crashed");
 }
 
-/// Run [`crash`] in a child process of this test binary.
 fn crash_in_child(test_name: &str, directory: &Path) {
   let status = Command::new(std::env::current_exe().unwrap())
     .args([
@@ -232,7 +222,6 @@ fn query<T: serde::de::DeserializeOwned>(value: serde_json::Value) -> T {
   from_json(&JsonValue::from(value)).unwrap()
 }
 
-/// Every page of one Storage scan.
 macro_rules! scan_all {
   ($storage:expr, $method:ident, $query:expr) => {{
     let query = $query;
@@ -252,7 +241,6 @@ macro_rules! scan_all {
   }};
 }
 
-/// TS `dumpStorage`: everything a reader observes through the Storage API.
 async fn dump_storage(storage: &dyn Storage) -> JsonValue {
   let conversations = scan_all!(
     storage,
@@ -315,8 +303,6 @@ async fn dump_storage(storage: &dyn Storage) -> JsonValue {
   ])
 }
 
-/// TS `ContextView` as `JSON.stringify` writes it (`head` omitted when
-/// absent).
 fn context_json(view: &ContextView) -> JsonValue {
   let mut object = JsonObject::new();
   if let Some(head) = &view.head {
@@ -328,8 +314,6 @@ fn context_json(view: &ContextView) -> JsonValue {
   JsonValue::from(object)
 }
 
-/// Resume the crashed storage in `directory` (TS `resume.ts`) and return the
-/// final state.
 async fn resume(directory: &Path) -> JsonValue {
   let opened = open(directory, AfterDetails::Finish).await;
   opened.faux.set_responses(vec![answer().into()]);
@@ -361,7 +345,6 @@ fn copy_dir(source: &Path, target: &Path) {
   }
 }
 
-/// The directory's files, sorted by name, as text.
 fn files(directory: &Path) -> Vec<(String, String)> {
   let mut files: Vec<(String, String)> = std::fs::read_dir(directory)
     .unwrap()
@@ -391,8 +374,6 @@ fn assert_same_files(actual: &[(String, String)], expected: &[(String, String)])
   }
 }
 
-/// Replace every `"sessionId":"<uuid>"` value: the `pi.provider` document's
-/// random `UUIDv7`, the one value two crash runs legitimately disagree on.
 fn without_session_ids(files: Vec<(String, String)>) -> Vec<(String, String)> {
   const KEY: &str = "\"sessionId\":\"";
   files
@@ -413,7 +394,6 @@ fn without_session_ids(files: Vec<(String, String)>) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Compare section by section first, for readable failures, then whole.
 #[track_caller]
 fn assert_same_state(actual: &JsonValue, expected: &JsonValue) {
   assert_eq!(
@@ -448,8 +428,6 @@ fn fixture_state(name: &str) -> JsonValue {
   JsonValue::parse(&std::fs::read_to_string(fixtures().join(name)).unwrap()).unwrap()
 }
 
-/// Resume a copy of the crash fixture `crashed` in Rust; the state and the
-/// JSONL files must equal what TS produced from the same storage.
 async fn assert_resumes_like_ts(crashed: &str) {
   let temp = tempfile::tempdir().unwrap();
   let directory = temp.path().join("jsonl");
@@ -462,24 +440,16 @@ async fn assert_resumes_like_ts(crashed: &str) {
   );
 }
 
-/// TS → Rust: resume the storage a crashed TS process left.
 #[tokio::test]
 async fn resumes_ts_crash_like_ts() {
   assert_resumes_like_ts("ts-crash").await;
 }
 
-/// Rust → TS: resume the storage a crashed Rust process left; TS resumed
-/// the same storage into `rust-crash-resumed*`.
 #[tokio::test]
 async fn resumes_rust_crash_like_ts() {
   assert_resumes_like_ts("rust-crash").await;
 }
 
-/// The records of `probe`'s progress (output, then details and the
-/// diagnostic) in the crash fixtures: TS and eukhe before S2 commit each
-/// progress update to `pi.live` (seq 9 and 10). Eukhe now keeps progress in
-/// memory, so a crashed Rust process leaves the
-/// fixture storage without these two commits.
 fn without_progress(files: Vec<(String, String)>) -> Vec<(String, String)> {
   files
     .into_iter()
@@ -493,11 +463,6 @@ fn without_progress(files: Vec<(String, String)>) -> Vec<(String, String)> {
     .collect()
 }
 
-/// The record of a model request's send that eukhe commits as its stream
-/// starts (`sends` in the generation's `request` checkpoint: the request is
-/// an exactly-once effect, spec O9): TS keeps no such record. Drops each
-/// such task record and its write in its commit, whose later writes move
-/// up one ordinal.
 fn without_sends(files: Vec<(String, String)>) -> Vec<(String, String)> {
   let mut dropped: Vec<(u64, u64, u64)> = Vec::new();
   let mut files: Vec<(String, String)> = files
@@ -559,9 +524,6 @@ fn without_sends(files: Vec<(String, String)>) -> Vec<(String, String)> {
   files
 }
 
-/// A crashed Rust process leaves the `rust-crash` fixture again (the storage
-/// the crashed TS process left), less the progress commits, and less the
-/// request's send record ([`without_sends`]).
 #[tokio::test]
 async fn crash_leaves_the_fixture_storage() {
   if let Some(directory) = std::env::var_os(CRASH_DIR_ENV) {
@@ -581,8 +543,6 @@ async fn crash_leaves_the_fixture_storage() {
   );
 }
 
-/// Rewrite `fixtures/harness_cross/rust-crash` from a crashed child process;
-/// rerun the TS resume over a copy of it afterwards.
 #[tokio::test]
 #[ignore = "regenerates a fixture"]
 async fn regenerate_rust_crash_fixture() {

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_dir_rule_protects
-#
-# PROOF: a Dir rule on p covers p (the same path) and x/p (its parent is
-# p), the k ++ p with at most one name k (pcd.cov); so the rules cover it
-# (pcc.covers_app), the policy protects it and, not Secret, it is
-# Protected (pcc.protects_class).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -13,7 +6,6 @@ import ./base.bend as LA
 import ./base/root.bend as LAR
 import ./base/class.bend as LAC
 
-# nothing is below 0
 def pcd.lt0(n: Nat) -> {Nat.is_lt(n, 0n) == False{} : Bool}:
   match n:
     case 0n:

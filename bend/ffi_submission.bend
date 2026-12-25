@@ -1,32 +1,7 @@
-# ffi_submission: the compiled Bend core's entry for one staged change of
-# a submission's lifecycle (bend/submission.bend). Rust
-# `eukhe_bend::rules::submission::step` calls it through `eukhe_bend::call`
-# for every staged change a commit applies.
-#
-# Request (crates/eukhe-bend/WIRE.md): the submission, then the change.
-#   submission: tag 0 queued input | 1 input placed at entry (Nat)
-#     | 2 input answered (entry, answer: Nats) | 3 input unanswered before
-#     its placement | 4 input unanswered at its entry (Nat) | 5 queued write
-#     | 6 write placed at entry (Nat) | 7 write unanswered
-#   change: tag 0 place at entry (Nat) | 1 answer (Nat) | 2 settle unanswered
-# Reply: tag 0 the submission stays | 1 it moves to the submission that
-# follows (spelled as above) | 2 the change is refused, then why: 0 the
-# submission is not queued, 1 it is not a placed input.
-# A malformed request (an unknown tag, a bad number) answers the error form
-# "submission: malformed request"; input left after the request answers
-# "submission: input left after the request": never a default.
-# laws/submission.bend (section entry) states this file's laws. Pure: no
-# IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./submission.bend as Sb
 
-# Requests
-# --------
-
-# a submission with one entry: t 0 placed input, 1 input unanswered at its
-# entry, 2 placed write
 def get_sub.one(r: W.Dec<Nat>, t: Nat) -> W.Dec<Sb.Sub>:
   match r:
     case W.Got{e, s}:
@@ -82,7 +57,6 @@ def get_sub(r: W.Dec<Nat>) -> W.Dec<Sb.Sub>:
     case W.Bad{}:
       W.Bad{}
 
-# a change with one entry: t 0 place, 1 answer
 def get_change.one(r: W.Dec<Nat>, t: Nat) -> W.Dec<Sb.Change>:
   match r:
     case W.Got{n, s}:
@@ -111,9 +85,6 @@ def get_change(r: W.Dec<Nat>) -> W.Dec<Sb.Change>:
       get_change.tag(t, s)
     case W.Bad{}:
       W.Bad{}
-
-# Replies
-# -------
 
 def put_sub(x: Sb.Sub, rest: String) -> String:
   match x:
@@ -152,9 +123,6 @@ def put_out(o: Sb.Out) -> String:
     case Sb.Refused{y}:
       W.put_nat(2n, put_why(y, ""))
 
-# The entry
-# ---------
-
 def ffi.done(x: Sb.Sub, c: Sb.Change, end: Bool) -> String:
   match end:
     case True{}:
@@ -176,6 +144,5 @@ def ffi.got(r: W.Dec<Sb.Sub>) -> String:
     case W.Bad{}:
       W.err("submission: malformed request")
 
-# the entry: decode the submission and the change, answer the outcome
 def ffi(input: String) -> String:
   ffi.got(get_sub(W.get_nat(input)))

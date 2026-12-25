@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW edit_exact: the new lines are the spec's fresh
-# pieces, the rest is the edit itself
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

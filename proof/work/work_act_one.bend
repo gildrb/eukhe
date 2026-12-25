@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW work_act_one
-# An act's number is a tower: its height says whether it has a call and
-# which, its bottom is its result (LAWork.wt.tower); the laws' Maybe
-# equality is the model's on every case.
-
 import Base
 import ../../laws/work.bend as Work
 import ./base.bend as LWork

@@ -344,7 +344,6 @@ impl OAuthAuth for KimiCodingOAuth {
   }
 }
 
-/// The Kimi Code (subscription) OAuth flow (`kimiCodingOAuth`).
 #[must_use]
 pub fn kimi_coding_oauth() -> Arc<dyn OAuthAuth> {
   shared(KimiCodingOAuth)

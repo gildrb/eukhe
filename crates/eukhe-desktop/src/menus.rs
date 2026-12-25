@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::ax::Availability;
 
-/// Whether a menu item shows a check mark.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Check {
@@ -12,7 +11,6 @@ pub enum Check {
   Unchecked,
 }
 
-/// Whether a menu item opens a submenu.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Submenu {
@@ -20,8 +18,6 @@ pub enum Submenu {
   Opens,
 }
 
-/// One item of a native application menu. `path` holds the native labels,
-/// ellipses included.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MenuItem {
   pub title: String,
@@ -32,12 +28,8 @@ pub struct MenuItem {
   pub shortcut: Option<String>,
 }
 
-/// Most labels a path holds.
 const MAX_DEPTH: usize = 32;
 
-/// A menu-bar path of 1 to 32 non-blank labels without NUL, such as
-/// `["File", "Export…"]`. Labels match ignoring case and a trailing
-/// ellipsis.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<String>", into = "Vec<String>")]
 pub struct MenuPath(Vec<String>);
@@ -72,7 +64,6 @@ impl From<MenuPath> for Vec<String> {
   }
 }
 
-/// The label without surrounding blanks or a trailing `...` or `…`.
 fn normalized(label: &str) -> &str {
   let label = label.trim();
   label
@@ -82,13 +73,9 @@ fn normalized(label: &str) -> &str {
     .trim_end()
 }
 
-/// Most labels a miss names, and most characters of each.
 const MAX_OFFERED_LABELS: usize = 40;
 const MAX_OFFERED_CHARS: usize = 80;
 
-/// The one item of `items` labelled `label`: an exact case-insensitive
-/// label first, then one equal once ellipses are dropped. Each tier needs
-/// exactly one match; order and enabled state never break ties.
 pub(crate) fn match_label(items: &[MenuItem], label: &str) -> Result<usize, MenuError> {
   let folded = label.trim().to_lowercase();
   let mut exact = items
@@ -141,7 +128,6 @@ fn offered(items: &[MenuItem]) -> Offered {
   }
 }
 
-/// Refuses an item that is no command a press can run.
 pub(crate) fn require_command(item: &MenuItem) -> Result<(), MenuError> {
   match (item.availability, item.submenu) {
     (Availability::Disabled, _) => Err(MenuError::Disabled {
@@ -155,7 +141,6 @@ pub(crate) fn require_command(item: &MenuItem) -> Result<(), MenuError> {
   }
 }
 
-/// Which matching tier found several items.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Tier {
@@ -163,11 +148,9 @@ pub enum Tier {
   Normalized,
 }
 
-/// The labels a menu level offers, as a miss names them.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Offered {
   pub items: Vec<OfferedItem>,
-  /// Labels left out.
   pub more: usize,
 }
 
@@ -201,7 +184,6 @@ impl fmt::Display for Offered {
   }
 }
 
-/// Why a menu path names no command.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum MenuError {

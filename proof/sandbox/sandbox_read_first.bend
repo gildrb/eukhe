@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW sandbox_read_first
-#
-# PROOF: the first file's path is p (LA.px.eq_refl), so the read stops at it.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

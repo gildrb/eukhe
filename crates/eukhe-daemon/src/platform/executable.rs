@@ -3,18 +3,13 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 
-/// The program a worker launch executes and the argv[0] it carries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct WorkerImage {
-  /// The path handed to the exec.
   pub(crate) program: PathBuf,
-  /// The argv[0] override: set when `program` is not the product path
-  /// itself, so process listings still name the product binary.
   pub(crate) arg0: Option<OsString>,
 }
 
 impl WorkerImage {
-  /// A command that executes this image with its argv[0].
   pub(crate) fn command(&self) -> tokio::process::Command {
     let mut command = tokio::process::Command::new(&self.program);
     if let Some(arg0) = &self.arg0 {
@@ -24,17 +19,12 @@ impl WorkerImage {
   }
 }
 
-/// The supervisor's own image, resolved for a worker launch.
-///
 /// # Errors
-///
-/// Returns an error when the running executable cannot be resolved.
 pub(crate) fn worker_image() -> Result<WorkerImage> {
   let current = std::env::current_exe().context("resolve the supervisor executable")?;
   Ok(worker_image_for(&current))
 }
 
-/// [`worker_image`] for a resolved `current_exe()` path.
 fn worker_image_for(current: &Path) -> WorkerImage {
   #[cfg(target_os = "linux")]
   {

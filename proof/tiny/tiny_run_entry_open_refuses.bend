@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_open_refuses
-#
-# PROOF: the entry opens either the run of an open read whole, whose
-# first reply never opens with 'E' (tre.reply_ok), or the refused state
-# with the one error form; so an answer that opens with 'E' is that.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

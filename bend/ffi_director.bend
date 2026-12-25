@@ -1,24 +1,6 @@
-# ffi_director: the entry of the Director stack (bend/director.bend) in
-# the compiled Bend core. Rust (crates/eukhe-core/src/durable/directors)
-# sends one loop step and reads the loop after it.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record
-#   cap: Nat, loop: Loop, verdicts: List<Verdict>
-# with
-#   Layer   = a record (kind: Nat, budget: Nat)
-#   Verdict = tag 0 Defer | 1 Again | 2 Yield | 3 Stack (Layer) | 4 Unstack
-#             | 5 Abort | 6 Lead
-#   Out     = tag 0 Cont | 1 Hand | 2 Failed
-#   Loop    = a record (left: Nat, stack: List<Layer> top first,
-#             end: Maybe<Out>)
-# Reply: the Loop after D.tick(cap, loop, verdicts).
-
 import Base
 import ./wire.bend as W
 import ./director.bend as D
-
-# Layers
-# ------
 
 def put_layer(l: D.Layer, rest: String) -> String:
   match l:
@@ -41,9 +23,6 @@ def get_layer.k(r: W.Dec<Nat>) -> W.Dec<D.Layer>:
 
 def get_layer(s: String) -> W.Dec<D.Layer>:
   get_layer.k(W.get_nat(s))
-
-# Verdicts
-# --------
 
 def put_verdict(v: D.Verdict, rest: String) -> String:
   match v:
@@ -98,9 +77,6 @@ def get_verdict.go(r: W.Dec<Nat>) -> W.Dec<D.Verdict>:
 def get_verdict(s: String) -> W.Dec<D.Verdict>:
   get_verdict.go(W.get_nat(s))
 
-# Outcomes
-# --------
-
 def put_out(o: D.Out, rest: String) -> String:
   match o:
     case D.Cont{}:
@@ -154,9 +130,6 @@ def get_end.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, D.Out>>:
 def get_end(s: String) -> W.Dec<Maybe<&2, D.Out>>:
   get_end.go(W.get_nat(s))
 
-# Loops
-# -----
-
 def put_loop(l: D.Loop, rest: String) -> String:
   match l:
     case D.Loop{n, st, e}:
@@ -185,9 +158,6 @@ def get_loop.left(r: W.Dec<Nat>) -> W.Dec<D.Loop>:
 
 def get_loop(s: String) -> W.Dec<D.Loop>:
   get_loop.left(W.get_nat(s))
-
-# The request
-# -----------
 
 type Req is Data:
   Req{cap: Nat, loop: D.Loop, verdicts: List<&2, D.Verdict>}
@@ -221,9 +191,6 @@ def get_req.cap(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.cap(W.get_nat(s))
 
-# The entry
-# ---------
-
 def ffi.run(q: Req) -> String:
   match q:
     case Req{c, l, vs}:
@@ -243,6 +210,5 @@ def ffi.go(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("director: malformed request")
 
-# one loop step: the request in, the loop after it out
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

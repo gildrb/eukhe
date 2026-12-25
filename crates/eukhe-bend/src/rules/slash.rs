@@ -1,7 +1,6 @@
 use crate::wire::{WireError, Writer};
 use crate::Entry;
 
-/// The candidate to suggest for the typed name `typed`, if any.
 #[must_use]
 pub fn suggestion<'a>(typed: &str, candidates: &[&'a str]) -> Option<&'a str> {
   let mut request = Writer::new();

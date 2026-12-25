@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_head_full_keeps: a fill reads only its first k lines, and one that runs out of bytes inside what was stored stops the same on the whole output
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
@@ -51,7 +49,6 @@ def hf.lt_sub(y: Nat, b: Nat, +s: Nat, hy: {Nat.is_le(y, b) == True{} : Bool}, h
     case 1n+p 1n+q:
       hf.lt_sub(p, q, s, hy, h)
 
-# the budget left after a line that fits is still short of the rest
 def hf.prem(+y: Nat, +t: Nat, +p: Nat, +b: Nat, e: {Nat.is_le(y, b) == True{} : Bool}, h: {Nat.is_lt(b, Nat.add(Nat.add(y, t), p)) == True{} : Bool}) -> {Nat.is_lt(Nat.sub(b, y), Nat.add(t, p)) == True{} : Bool}:
   hf.lt_sub(y, b, Nat.add(t, p), e, Equal.trans(Bool, Nat.is_lt(b, Nat.add(y, Nat.add(t, p))), Nat.is_lt(b, Nat.add(Nat.add(y, t), p)), True{}, Equal.cong(Nat, Bool, z => Nat.is_lt(b, z), Nat.add(y, Nat.add(t, p)), Nat.add(Nat.add(y, t), p), Equal.sym(Nat, Nat.add(Nat.add(y, t), p), Nat.add(y, Nat.add(t, p)), LBound.bnd.add_assoc(y, t, p))), h))
 
@@ -62,7 +59,6 @@ def hf.zero(xs: List<&2, Nat>, b: Nat) -> {Bd.fill(xs, 0n, b) == Bd.Win{0n, 0n} 
     case +x <> +r:
       {==}
 
-# a fill reads only its first k lines
 def hf.take(ys: List<&2, Nat>, +a: List<&2, Nat>, +z: List<&2, Nat>, k: Nat, +b: Nat, h: {Nat.is_le(k, List.length(&2, Nat, ys)) == True{} : Bool}) -> {Bd.fill(List.append(&2, Nat, ys, a), k, b) == Bd.fill(List.append(&2, Nat, ys, z), k, b) : Bd.Win}:
   match ys:
     case Nil{}:
@@ -85,7 +81,6 @@ def hf.pick(fits: Bool, +y: Nat, +b: Nat, +w1: Bd.Win, +w2: Bd.Win, e: {Nat.is_l
     case False{}:
       {==}
 
-# past the cap's bytes, the stored piece and the whole next line both stop the fill
 def hf.last(+q: Nat, +x: Nat, +rest: List<&2, Nat>, k: Nat, +b: Nat, +part: {Nat.is_le(1n+q, x) == True{} : Bool}, +h: {Nat.is_lt(b, 1n+q) == True{} : Bool}) -> {Bd.fill([1n+q], k, b) == Bd.fill(x <> rest, k, b) : Bd.Win}:
   match k:
     case 0n:
@@ -95,7 +90,6 @@ def hf.last(+q: Nat, +x: Nat, +rest: List<&2, Nat>, k: Nat, +b: Nat, +part: {Nat
       %Equal.sym(Bool, Nat.is_le(x, b), False{}, hf.lt_not_le(b, x, hf.lt_le(b, 1n+q, x, h, part))) : {Bd.fill.pick(False{}, 1n+q, Bd.fill(Nil{}, j, Nat.sub(b, 1n+q))) == Bd.fill.pick(_, x, Bd.fill(rest, j, Nat.sub(b, x))) : Bd.Win}
       {==}
 
-# a fill that runs out of bytes before the end of what a head stored stops the same on the whole output
 def hf.over(ys: List<&2, Nat>, +p: Nat, +x: Nat, +rest: List<&2, Nat>, k: Nat, +b: Nat, +part: {Nat.is_le(p, x) == True{} : Bool}, h: {Nat.is_lt(b, Nat.add(Bound.bd_total(ys), p)) == True{} : Bool}) -> {Bd.fill(List.append(&2, Nat, ys, Bound.bd_part(p)), k, b) == Bd.fill(List.append(&2, Nat, ys, x <> rest), k, b) : Bd.Win}:
   match ys:
     case Nil{}:
@@ -115,7 +109,6 @@ def hf.over(ys: List<&2, Nat>, +p: Nat, +x: Nat, +rest: List<&2, Nat>, k: Nat, +
         case 1n++j:
           hf.pick(Nat.is_le(y, b), y, b, Bd.fill(List.append(&2, Nat, r, Bound.bd_part(p)), j, Nat.sub(b, y)), Bd.fill(List.append(&2, Nat, r, x <> rest), j, Nat.sub(b, y)), {==}, e => hf.over(r, p, x, rest, j, Nat.sub(b, y), part, hf.prem(y, Bound.bd_total(r), p, b, e, h)))
 
-# what a head stored is not empty, and the whole output is not either: a line that does not fit is cut the same
 def hf.of(w: Bd.Win, ys: List<&2, Nat>, p: Nat, +x: Nat, +rest: List<&2, Nat>, +c: Nat, ne: {Nat.is_lt(0n, Nat.add(List.length(&2, Nat, ys), p)) == True{} : Bool}) -> {Bd.keep.of(w, List.append(&2, Nat, ys, Bound.bd_part(p)), c) == Bd.keep.of(w, List.append(&2, Nat, ys, x <> rest), c) : Bd.Win}:
   match w:
     case Bd.Win{wb, wl}:

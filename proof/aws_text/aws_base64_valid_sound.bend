@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW aws_base64_valid_sound
-#
-# PROOF: the code's verdict is the spec's (awq.decides); a spec verdict 0
-# has a length that is a multiple of 4 and a valid text (awq.fin0); a
-# valid text is base64 chars, then the padding (awq.valid_sp).
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

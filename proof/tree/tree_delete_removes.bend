@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_delete_removes
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -10,9 +8,6 @@ import ./base/bool.bend as LABool
 import ./base/logic.bend as LALogic
 import ./base/nat.bend as LANat
 import ./base/tree/has.bend as LATreeHas
-
-# Delete: removes, within
-# -----------------------
 
 def pt.removes_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.at(s, gone) == hit : Bool}, +x: Nat, +ex: {Tr.elem(gone, x) == True{} : Bool}) -> {Tr.has(Tr.prune.go(s, gone, hit), x) == False{} : Bool}:
   match s:
@@ -32,7 +27,6 @@ def pt.removes_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.
 def pt.removes_nz(+t: List<&2, Tr.Ent>, +x: Nat) -> {Tr.has(Tr.prune(t, x), x) == False{} : Bool}:
   pt.removes_go(t, [x], Tr.gone.at(t, [x]), {==}, x, LABool.pt.or_tl(Nat.is_eq(x, x), False{}, Equal.sym(Bool, True{}, Nat.is_eq(x, x), LANat.pt.eq_refl(x))))
 
-# a key above a parent is not the root
 def pt.key_nz(p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Nat.is_eq(k, 0n) == False{} : Bool}:
   match p k:
     case 0n 0n:
@@ -42,7 +36,6 @@ def pt.key_nz(p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Nat.is
     case _ 1n+q:
       {==}
 
-# no node of a rooted list is the root
 def pt.rooted_nz(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +rs: {Tr.rooted.go(s, all) == True{} : Bool}) -> {Tr.has(s, 0n) == False{} : Bool}:
   match s:
     case Nil{}:
@@ -54,7 +47,6 @@ def pt.rooted_nz(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +rs: {Tr.rooted.go
       +lt = LLogicBool.and_l(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.has(all, p)), oe)
       Equal.trans(Bool, Tr.has(e <> r, 0n), Tr.has(r, 0n), False{}, LATreeHas.pt.has_miss(e, r, 0n, pt.key_nz(p, k, lt)), pt.rooted_nz(r, all, LLogicBool.and_r(Tr.ok(all, k, p), Tr.rooted.go(r, all), rs)))
 
-# a delete of the root changes nothing, and the root is no node
 def delete_removes(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, +x: Nat) -> {Tr.has(Tr.apply(t, Tr.Do{Tr.Del{x}}), x) == False{} : Bool}:
   match x:
     case 0n:

@@ -1,9 +1,6 @@
 use crate::keybindings::KeybindingsManager;
 use std::fmt::Write;
 
-/// The `/hotkeys` reference. Keys render from the effective binding set;
-/// a disabled binding (an empty user override) omits its conditional row,
-/// like TS (`${interrupt ? ...}`).
 #[must_use]
 pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
   let cursor_up = kb.key_text("tui.editor.cursorUp");

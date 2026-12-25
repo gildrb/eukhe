@@ -109,9 +109,6 @@ fn typebox_schemas_convert_like_node() {
   }
 }
 
-/// The same JSON as plain parameters (no `TypeBox` markers) skips
-/// `Value.Convert`: `Type.Integer()` truncates `"42.7"`, `{ type: "integer" }`
-/// rejects it.
 #[test]
 fn plain_json_parameters_do_not_convert() {
   let schema = Type::object([("n", Type::integer())]);

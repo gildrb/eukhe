@@ -12,9 +12,6 @@ use serde_json::Value;
 
 use super::{lock_core, CommandResult, Worker};
 
-/// Replace the installed session's forwarder, releasing the slot lock
-/// before aborting and awaiting the previous task. Closing installs no
-/// successor; awaiting releases the task's owned session and memory handles.
 pub(super) async fn replace_forwarder(
   slot: &std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   task: Option<tokio::task::JoinHandle<()>>,
@@ -37,29 +34,20 @@ pub(super) async fn replace_forwarder(
   }
 }
 
-/// Why an idle wait ended without the session settling.
 #[derive(Debug, thiserror::Error)]
 enum IdleWaitError {
-  /// No hosted session (or no notice seam) yet.
   #[error("Session is still initializing")]
   Initializing,
   #[error(transparent)]
   Session(#[from] SessionError),
   #[error(transparent)]
   Pending(#[from] PendingWorkError),
-  /// The compiled core's quiescence rule answered no decision.
   #[error(transparent)]
   Settle(#[from] eukhe_bend::Error),
 }
 
 impl Worker {
-  /// Graceful stop: abort the run, close the session (the Harness
-  /// flushes, the lease releases), and release the pane. The resume entry
-  /// stays: a later create resumes the session where it stopped. The
-  /// connection loop exits the process after replying.
   pub(crate) async fn handle_shutdown(&self) -> CommandResult {
-    // The admission gate closes first: a racing command must see the
-    // stop before the close starts.
     lock_core(&self.core).shutdown_requested = true;
     self
       .side_questions
@@ -89,11 +77,6 @@ impl Worker {
     Ok(None)
   }
 
-  /// `worker_handover`: a supervisor of another build takes the session
-  /// to its own build. The admission closes first, then the work is
-  /// recorded resumable through the handover exit (no abort, no close:
-  /// the next worker resumes the run from the storage). The connection
-  /// loop exits the process after replying.
   pub(crate) async fn handle_handover(&self) -> CommandResult {
     lock_core(&self.core).shutdown_requested = true;
     if let Err(error) =
@@ -105,14 +88,7 @@ impl Worker {
     Ok(None)
   }
 
-  /// Bind the live session's schedule catalog (TS `rebindCronJobsToState`):
-  /// the artifact partition, the job rebind, the scheduler start. Runs at
-  /// create and after every session replacement.
-  ///
   /// # Errors
-  ///
-  /// Returns the bind failure: the artifact directory or the durable job
-  /// rebind could not be written.
   pub(crate) async fn bind_scheduled_jobs(&self) -> anyhow::Result<()> {
     let binding = {
       let core = lock_core(&self.core);
@@ -124,21 +100,6 @@ impl Worker {
     Ok(())
   }
 
-  /// Wait until the main conversation is idle (no live run, nothing
-  /// queued) and every event batch reached the wire. With
-  /// `waitForRlmQuiescence` (TS `waitForRlmQuiescence`) the barrier also
-  /// owns descendant work: the `eukhe.rlm.child` tasks are background
-  /// tasks the idle scope does not reach, so it waits for every
-  /// unsettled child task to end, then for the idle the report it
-  /// submitted (the terminal notice turn) leads to, until no child is
-  /// left unsettled. A background workflow run (`eukhe.workflow.run`)
-  /// counts the same: the barrier waits for its task and the turn its
-  /// report starts. With `waitForBackgroundJobs` too (a parent's child
-  /// settle watch, an ACP prompt's settle) it also holds while the work
-  /// a turn's end leaves running runs ([`pending_work`]: the session's
-  /// jobs and the kernel's background jobs) and while a settled job's
-  /// notice is being admitted: each wakes the session into another run,
-  /// so the session is not quiescent before they end.
   async fn wait_until_idle(&self, payload: &Value) -> Result<(), IdleWaitError> {
     let cx = &BACKGROUND_CONTEXT;
     let flag = |name: &str| payload.get(name).and_then(Value::as_bool).unwrap_or(false);
@@ -192,8 +153,6 @@ impl Worker {
         limit_hit: false,
       };
       match settle(&facts)? {
-        // With no limit stated the rule never gives up; a give-up
-        // would end the hold like a finish.
         Settle::Done | Settle::GiveUp => break,
         Settle::Wait => {}
       }
@@ -202,8 +161,6 @@ impl Worker {
           job.ended().await;
         }
       } else if pending.kernel_jobs > 0 {
-        // The last job's completion notice is admitted before the
-        // settle fires, so the next idle wait holds for its turn.
         kernel_background_jobs_settled(hosted.deps(), main.id()).await;
       } else if wakes > 0 {
         changed.await;
@@ -213,15 +170,11 @@ impl Worker {
     Ok(())
   }
 
-  /// `wait_for_idle`: park until the session is idle.
   pub(crate) async fn handle_wait_for_idle(&self, payload: &Value) -> CommandResult {
     self.wait_until_idle(payload).await?;
     Ok(None)
   }
 
-  /// `wait_for_headless_completion`: settle the headless run first (the
-  /// same idle wait), then answer the autonomous-run status of the main
-  /// conversation, with the session's budget it ran under.
   pub(crate) async fn handle_wait_for_headless_completion(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     self.wait_until_idle(payload).await?;
@@ -236,9 +189,6 @@ impl Worker {
   }
 }
 
-/// TS `activeLifecycleForSession`: a resident subagent is visible before
-/// its first message; a message-less top-level session is a draft; a busy
-/// run is live even before its first message lands.
 pub(super) fn active_lifecycle(
   runtime_kind: RuntimeKind,
   messageless: bool,

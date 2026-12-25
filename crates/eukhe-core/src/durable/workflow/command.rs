@@ -1,30 +1,20 @@
 use eukhe_types::workflow::WorkflowSize;
 
-/// Why `/dynamic-workflow` arguments did not parse.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DynamicWorkflowArgsError {
-  /// No size after `--size`, or no request.
   #[error("Usage: /dynamic-workflow [--size small|medium|large] <request>")]
   Usage,
-  /// A size that is not `small`, `medium` or `large`.
   #[error("Unknown workflow size: {name} (small, medium, or large)")]
   UnknownSize { name: String },
 }
 
-/// Parsed `/dynamic-workflow` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct DynamicWorkflowArgs {
-  /// `None`: the `workflow.size` setting decides.
   pub(crate) size: Option<WorkflowSize>,
   pub(crate) request: String,
 }
 
-/// Parse `args`: an optional leading `--size <size>` (or `--size=<size>`),
-/// then the request.
-///
 /// # Errors
-///
-/// A missing or unknown size, or an empty request.
 pub(crate) fn parse_dynamic_workflow_args(
   args: &str,
 ) -> Result<DynamicWorkflowArgs, DynamicWorkflowArgsError> {

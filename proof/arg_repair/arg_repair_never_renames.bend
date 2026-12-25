@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_never_renames
-#
-# PROOF: by induction over the arguments, the sent keys and the names
-# taken generalized (nr.go): a refused step refuses the call; a repaired
-# step's name satisfies the naming facts (sv.step): a declared key keeps
-# its name, an unaliased key keeps its name (nr.one); a decoded key claims
-# nothing.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
@@ -14,7 +6,6 @@ import ./base.bend as AB
 import ./base/step.bend as SV
 import ./base/look.bend as PSpec
 
-# the claim about a verdict, the sent keys ks given
 def nr.KO(ps: List<&2, Ar.Prop>, als: List<&2, Ar.KV>, ks: List<&2, String>, args: List<&2, Ar.Arg>, v: Ar.Verdict) -> Bool:
   match v:
     case Ar.Repaired{os, rs}:
@@ -36,7 +27,6 @@ def nr.alias(ha: Maybe<&2, String>, -dec: Bool, -k: String, -c: String, h: {SV.s
     case Some{a}:
       {==}
 
-# the claim for one argument, from the naming facts of its key read
 def nr.one(dm: Maybe<&2, String>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +k: String, +c: String, h: {SV.sv.nok2(Ar.lookup(ArgRepair.ar_cur(dm, k), rs), Ar.lookup(ArgRepair.ar_cur(dm, k), als), Ar.found(Ar.prop(ArgRepair.ar_cur(dm, k), ps)), cl, ArgRepair.ar_cur(dm, k), c) == True{} : Bool}) -> {ArgRepair.ar_keys_ok.one(ps, als, dm, k, c) == True{} : Bool}:
   match dm:
     case Some{p}:

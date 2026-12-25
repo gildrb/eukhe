@@ -1,8 +1,5 @@
 use serde_json::Value;
 
-/// The JSON value an answer ends with: its last fenced block that parses
-/// (```` ```json ```` or a bare fence), else the whole answer, else the
-/// span from its first `{` or `[` to its last `}` or `]`.
 pub(crate) fn extract_json(answer: &str) -> Option<Value> {
   let mut blocks = Vec::new();
   let mut rest = answer;
@@ -31,8 +28,6 @@ pub(crate) fn extract_json(answer: &str) -> Option<Value> {
     .flatten()
 }
 
-/// The first place a value does not match a schema: its path (`$`,
-/// `$.key`, `$[0]`, ...) and why.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{path}: {reason}")]
 pub(crate) struct SchemaMismatch {
@@ -40,43 +35,32 @@ pub(crate) struct SchemaMismatch {
   pub(crate) reason: MismatchReason,
 }
 
-/// Why a value does not match its schema.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub(crate) enum MismatchReason {
-  /// `type` names one type; the value has another.
   #[error("expected {expected}, got {got}")]
   Type { expected: String, got: &'static str },
-  /// `type` lists types; the value has none of them.
   #[error("expected one of {}, got {got}", JsonList(.expected))]
   AnyType {
     expected: Vec<Value>,
     got: &'static str,
   },
-  /// The value is not one of `enum`.
   #[error("{value} is not one of {}", JsonList(.options))]
   NotInEnum {
     value: Box<Value>,
     options: Vec<Value>,
   },
-  /// The value is not `const`.
   #[error("expected {expected}")]
   NotConst { expected: Box<Value> },
-  /// An object lacks a `required` property.
   #[error("missing required property {key}")]
   MissingRequired { key: String },
-  /// An object has a property `properties` does not name, under
-  /// `additionalProperties: false`.
   #[error("unexpected property {key}")]
   UnexpectedProperty { key: String },
-  /// An array is shorter than `minItems`.
   #[error("expected at least {min} items")]
   TooFewItems { min: u64 },
-  /// An array is longer than `maxItems`.
   #[error("expected at most {max} items")]
   TooManyItems { max: u64 },
 }
 
-/// Values shown as one compact JSON array.
 struct JsonList<'a>(&'a [Value]);
 
 impl std::fmt::Display for JsonList<'_> {
@@ -94,11 +78,7 @@ impl std::fmt::Display for JsonList<'_> {
   }
 }
 
-/// Check `value` against `schema`; the first mismatch, with its path.
-///
 /// # Errors
-///
-/// The first mismatch.
 pub(crate) fn validate(value: &Value, schema: &Value) -> Result<(), SchemaMismatch> {
   check(value, schema, "$")
 }

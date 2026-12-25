@@ -11,12 +11,7 @@ use crate::types::{ConversationId, TaskId};
 use super::{Inner, TaskScheduler};
 
 impl TaskScheduler {
-  /// Resolve with the task's terminal receipt.
-  ///
   /// # Errors
-  ///
-  /// `Task {id} does not exist`, `Harness is closed`, a cancelled `cx`, or a
-  /// Session failure.
   pub(crate) fn wait_for_task(
     &self,
     id: TaskId,
@@ -25,12 +20,7 @@ impl TaskScheduler {
     self.inner.wait_for_task(id, cx)
   }
 
-  /// Resolve when ordinary traversal from the conversation, or from every
-  /// ownerless conversation for `None`, reaches no live non-background task.
-  ///
   /// # Errors
-  ///
-  /// `Harness is closed`, or a cancelled `cx`.
   pub(crate) fn wait_for_idle(
     &self,
     conversation_id: Option<ConversationId>,
@@ -48,7 +38,6 @@ impl Inner {
   ) -> BoxFuture<'static, SessionResult<SettledTask>> {
     let inner = self.arc();
     let cx = cx.clone();
-    // Check and register on the line so no terminal publication falls between them.
     let found = self.session.read_on_line(async move {
       let waiting = {
         let state = inner.lock();

@@ -7,11 +7,9 @@ use eukhe_bend::rules::semver::{series, Series};
 use sha2::{Digest, Sha256};
 use tokio::io::AsyncWriteExt;
 
-/// A connection that stalls this long fails the request.
 const READ_TIMEOUT: Duration = Duration::from_secs(60);
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// The release platform of this build, as the tarball names it.
 pub(super) const PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", target_arch = "x86_64"))
 {
   Some("linux-x64")
@@ -23,38 +21,30 @@ pub(super) const PLATFORM: Option<&str> = if cfg!(all(target_os = "linux", targe
   None
 };
 
-/// A published release.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Release {
-  /// `X.Y.Z`.
   pub version: String,
-  /// `eukhe-vX.Y.Z`.
   pub tag: String,
 }
 
 impl Release {
-  /// The xz archive of `platform`.
   pub(super) fn archive(&self, platform: &str) -> String {
     format!("eukhe-{}-{platform}.tar.xz", self.version)
   }
 }
 
-/// The fields of `release.json` this command reads.
 #[derive(serde::Deserialize)]
 struct ReleaseJson {
   version: String,
   tag: String,
 }
 
-/// The fields of the pinned `nix/release.json` this command reads.
 #[derive(serde::Deserialize)]
 struct PinJson {
   version: String,
   assets: std::collections::BTreeMap<String, PinAsset>,
 }
 
-/// One system's entry: the `.tar.gz` archive (the flake's source), and its
-/// `.tar.xz` twin under `xz`.
 #[derive(serde::Deserialize)]
 struct PinAsset {
   #[serde(flatten)]
@@ -65,25 +55,16 @@ struct PinAsset {
 #[derive(serde::Deserialize)]
 struct PinArchive {
   url: String,
-  /// `sha256-<base64>`.
   hash: String,
 }
 
-/// What the pinned `nix/release.json` says of a release's tarball.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Pin {
-  /// It pins this release, with the same sha256.
   Same,
-  /// It pins another version (named): only SHA256SUMS checks the tarball.
   OtherVersion(String),
-  /// It could not be fetched or read (why): only SHA256SUMS checks the
-  /// tarball.
   Unavailable(String),
 }
 
-/// The releases of one repository (`https://github.com/<repo>/releases`, or
-/// a mirror of its layout), and the `nix/release.json` its main branch
-/// pins.
 pub(super) struct Releases {
   http: reqwest::Client,
   base: String,
@@ -105,8 +86,6 @@ impl Releases {
     })
   }
 
-  /// Fetch and decode errors make the optional pin unavailable. A pin
-  /// we could read must still pass all the checks below.
   async fn read_pin(&self) -> Result<PinJson, String> {
     let url = &self.pin;
     let body = self
@@ -119,10 +98,6 @@ impl Releases {
     serde_json::from_slice(&body).map_err(|error| format!("{url} is not a release.json: {error}"))
   }
 
-  /// Checks `sha256`, the sum SHA256SUMS lists for `file` of `release`,
-  /// against the hash `nix/release.json` on main pins, as install.sh
-  /// does: a pin of this release with another hash fails; a pin of
-  /// another version, or none to fetch, leaves SHA256SUMS alone.
   #[tracing::instrument(skip_all, fields(file))]
   pub(super) async fn pin(&self, release: &Release, file: &str, sha256: &str) -> Result<Pin> {
     let url = &self.pin;
@@ -165,7 +140,6 @@ impl Releases {
     Ok(Pin::Same)
   }
 
-  /// The newest release: `latest/download/release.json`.
   #[tracing::instrument(skip_all)]
   pub(super) async fn latest(&self) -> Result<Release> {
     let url = format!("{}/latest/download/release.json", self.base);
@@ -191,7 +165,6 @@ impl Releases {
     })
   }
 
-  /// The sha256 that the release's `SHA256SUMS` lists for `file`.
   #[tracing::instrument(skip_all, fields(file))]
   pub(super) async fn checksum(&self, release: &Release, file: &str) -> Result<String> {
     let url = format!("{}/download/{}/SHA256SUMS", self.base, release.tag);
@@ -215,8 +188,6 @@ impl Releases {
     }
   }
 
-  /// Streams `file` of `release` to `target`; fails unless its sha256 is
-  /// `sha256`.
   #[tracing::instrument(skip_all, fields(file))]
   pub(super) async fn download(
     &self,

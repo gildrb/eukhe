@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW failover_in_chain
-# A switch is a pick over the chain order after the provider that just
-# failed (LW.fw.split), whose providers are all below len
-# (LW.fw.order_below); a pick goes to one of them (LW.fw.fresh_lt,
-# LW.fw.back_lt).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

@@ -14,7 +14,6 @@ pub(super) fn start<const N: usize, F>(
 where
   F: Future<Output = ()> + Send + 'static,
 {
-  // Dropping an Unsubscribe keeps its listener registered.
   let unsubscribe = move || {
     for subscription in &subscriptions {
       subscription.unsubscribe();
@@ -22,7 +21,6 @@ where
   };
   let close = Arc::new(Notify::new());
   let signal = Arc::clone(&close);
-  // A close before the first poll leaves a permit for the task.
   let on_close = session
     .subscribe_close(Arc::new(move || signal.notify_one()))
     .inspect_err(|_| unsubscribe())?;
@@ -40,7 +38,6 @@ where
   })))
 }
 
-/// The final commits of a settling run still need their outcome rows.
 pub(super) async fn drain<Event>(
   mut events: UnboundedReceiver<Event>,
   close: Arc<Notify>,

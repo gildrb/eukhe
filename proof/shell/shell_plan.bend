@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shell_plan
-#
-# PROOF: a verdict is a refusal exactly when some part writes an own path
-# (PShellVerdictConcat.svc.refused_of), which is the planned step's flag.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW wfw_reads_only_requests
-#
-# PROOF: whatever a decoder of the entry reads is the laws' spelling of
-# what it read, then its rest, and fits the wire (wc.*, tag by tag with
-# the wire's exactness laws: an unknown tag is Bad; the rows by the list
-# loop); each stage carries the input spelled up to its field (`pre`), so
-# an answer that is no error comes from a request read whole, nothing
-# left, and is the spelled reply (wc.fin with sp.answer).
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/workflow.bend as W
@@ -19,12 +10,8 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/base/spell.bend as LAWireSpell
 import ./wfw_answers_spelled/spell.bend as SP
 
-# s spelled up to a field a is s spelled up to its spelling b
 def wc.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Statuses and the prior
-# ----------------------
 
 def wc.Sts(s: String, d: Wr.Dec<W.Sts>) -> Type:
   match d:
@@ -54,7 +41,6 @@ def wc.sts.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a status decoded is spelled
 def wc.sts(+s: String) -> wc.Sts(s, FW.get_sts(s)):
   wc.sts.go(s, Wr.get_nat(s), {==})
 
@@ -85,12 +71,8 @@ def wc.prior.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a prior decoded is spelled
 def wc.prior(+s: String) -> wc.Prior(s, FW.get_prior(s)):
   wc.prior.go(s, Wr.get_nat(s), {==})
-
-# Rows
-# ----
 
 def wc.Row(s: String, d: Wr.Dec<W.Row>) -> Type:
   match d:
@@ -114,14 +96,12 @@ def wc.row.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a row decoded is spelled, and its key fits
 def wc.row(+s: String) -> wc.Row(s, FW.get_row(s)):
   wc.row.go(s, Wr.get_nat(s), {==})
 
 def wc.cons_fit(x: W.Row, -t: List<&2, W.Row>, fx: {Workflow.wfw_row_fits(x) == True{} : Bool}, ft: {Workflow.wfw_rows_fit(t) == True{} : Bool}) -> {Workflow.wfw_rows_fit(x <> t) == True{} : Bool}:
   LAWireSpell.ws_and_tt(Workflow.wfw_row_fits(x), Workflow.wfw_rows_fit(t), fx, ft)
 
-# what the item loop's answer says about its input s (m + 1 rows)
 def wc.PL(s: String, m: Nat, d: Wr.Dec<List<&2, W.Row>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -141,7 +121,6 @@ def wc.rows.step(-s: String, +x: W.Row, +s3: String, -k: Nat, ex: {s == Workflow
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled rows that fit
 def wc.rows.loop(m: Nat, cur: Wr.Dec<W.Row>, +s: String, pc: wc.Row(s, cur)) ->
   wc.PL(s, m, Wr.get_list.go(~W.Row, ~FW.get_row, m, cur)):
   match m cur:
@@ -157,7 +136,6 @@ def wc.rows.loop(m: Nat, cur: Wr.Dec<W.Row>, +s: String, pc: wc.Row(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a rows decoder's answer says about its input s
 def wc.LS(s: String, d: Wr.Dec<List<&2, W.Row>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -207,12 +185,8 @@ def wc.rows.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a list of rows decoded is spelled, and its count and keys fit
 def wc.rows(+s: String) -> wc.LS(s, Wr.get_list(~W.Row, ~FW.get_row, s)):
   wc.rows.top(s, Wr.get_nat(s), {==})
-
-# The pool
-# --------
 
 def wc.Pool(s: String, d: Wr.Dec<W.Pool>) -> Type:
   match d:
@@ -237,12 +211,8 @@ def wc.pool.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a pool decoded is spelled, and fits
 def wc.pool(+s: String) -> wc.Pool(s, FW.get_pool(s)):
   wc.pool.go(s, Wr.get_nat(s), {==})
-
-# The request
-# -----------
 
 def wc.Req(s: String, d: Wr.Dec<FW.Req>) -> Type:
   match d:
@@ -334,26 +304,18 @@ def wc.req.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def wc.req(+s: String) -> wc.Req(s, FW.get_req(s)):
   wc.req.go(s, Wr.get_nat(s), {==})
-
-# The entry
-# ---------
 
 def wc.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FW.Req, q => {(s, (Workflow.wfw_req_fits(q), a)) == (Workflow.wfw_spell_req(q, ""), (True{}, Workflow.wfw_spell_answer(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def wc.top_eq(+s: String, +q: FW.Req, +a: String, e: {s == Workflow.wfw_spell_req(q, "") : String}, f: {Workflow.wfw_req_fits(q) == True{} : Bool}, ea: {a == Workflow.wfw_spell_answer(q) : String}) -> {(s, (Workflow.wfw_req_fits(q), a)) == (Workflow.wfw_spell_req(q, ""), (True{}, Workflow.wfw_spell_answer(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, Workflow.wfw_spell_req(q, ""), e) : {(_, (Workflow.wfw_req_fits(q), a)) == (Workflow.wfw_spell_req(q, ""), (True{}, Workflow.wfw_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(Bool, Workflow.wfw_req_fits(q), True{}, f) : {(Workflow.wfw_spell_req(q, ""), (_, a)) == (Workflow.wfw_spell_req(q, ""), (True{}, Workflow.wfw_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(String, a, Workflow.wfw_spell_answer(q), ea) : {(Workflow.wfw_spell_req(q, ""), (True{}, _)) == (Workflow.wfw_spell_req(q, ""), (True{}, Workflow.wfw_spell_answer(q))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def wc.fin(+s: String, +q: FW.Req, r: String, pre: {s == Workflow.wfw_spell_req(q, r) : String}, f: {Workflow.wfw_req_fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FW.ffi.end(Wr.end(r), q)) == False{} : Bool}) -> wc.G(s, FW.ffi.end(Wr.end(r), q)):
   match r:
     case SNil{}:

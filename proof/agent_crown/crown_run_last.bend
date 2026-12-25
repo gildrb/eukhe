@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW crown_run_last
-#
-# PROOF: induction on evs, the crown generalized: with no event before e,
-# crun takes one step (cafter and clanded agree on every step); with h
-# first, both sides start from the crown h left.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

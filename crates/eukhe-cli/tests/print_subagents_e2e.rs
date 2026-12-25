@@ -10,9 +10,6 @@ use serde_json::{json, Value};
 mod eukhe;
 use eukhe::{daemon_mode_args, eukhe_command};
 
-/// Stops a supervisor left on the sandbox's socket (a run tied to its own
-/// supervisor leaves none; a test owns its sandbox either way) when the
-/// test ends, passing or not.
 struct SandboxedDaemon {
   socket: PathBuf,
 }
@@ -39,7 +36,6 @@ impl Drop for SandboxedDaemon {
     if writeln!(stream, "{frame}").is_err() || stream.flush().is_err() {
       return;
     }
-    // Readiness: the shutdown answer, then the supervisor closes.
     let _ = BufReader::new(reader)
       .lines()
       .map_while(Result::ok)
@@ -47,7 +43,6 @@ impl Drop for SandboxedDaemon {
   }
 }
 
-/// The text of every message the json stream ended.
 fn ended_messages(stdout: &str) -> Vec<Value> {
   stdout
     .lines()
@@ -75,8 +70,6 @@ fn run_json(
   )
 }
 
-/// A headless `eukhe` on the isolated `home` and daemon `socket`, its
-/// parent on `script` and every child on `child_script`.
 fn headless_command(
   home: &Path,
   socket: &Path,
@@ -90,7 +83,6 @@ fn headless_command(
     .env("EUKHE_FAUX_SCRIPT", script.to_string())
     .env("EUKHE_FAUX_CHILD_SCRIPT", child_script)
     .env("EUKHE_OFFLINE", "1")
-    // A supervisor the test fails to stop takes its workers down soon.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -101,18 +93,11 @@ fn headless_command(
   command
 }
 
-/// The kernel cell a parent spawns its read-only child with.
 const SPAWN_CELL: &str =
   "handle = await rlm.spawn(\"run the lane task\", name=\"kid\")\nprint(handle.rlm_child_id)";
 
-/// The kernel cell a parent starts a child that runs code with (a
-/// read-only help leaf cannot): a split whose `kid` writes in its own
-/// copy, the other half deleted at once (every child runs the one child
-/// script), so `kid` is the one running child.
 const SPLIT_CELL: &str = "handle, spare = await rlm.split({\"scope\": [\"kid\"], \"task\": \"run the lane task\", \"name\": \"kid\"}, {\"scope\": [\"spare\"], \"task\": \"stand by\", \"name\": \"spare\"})\nawait rlm.delete_subagent(spare)\nprint(handle.rlm_child_id)";
 
-/// The parent's script: the spawn turn running `cell`, then a text answer
-/// for each turn a report or a message wakes.
 fn spawn_script(cell: &str, answers: &[&str]) -> Value {
   let mut responses = vec![
     json!({ "content": [
@@ -124,16 +109,12 @@ fn spawn_script(cell: &str, answers: &[&str]) -> Value {
   json!({ "responses": responses })
 }
 
-/// Write the children's script into `home`.
 fn write_child_script(home: &Path, script: &Value) -> PathBuf {
   let path = home.join("child-script.json");
   std::fs::write(&path, script.to_string()).unwrap();
   path
 }
 
-/// The live processes of the sandbox: every process (but this test) whose
-/// environment names `home` as its HOME or whose command line names `home`
-/// or `socket`, by pid, with its command line.
 fn sandbox_processes(home: &Path, socket: &Path) -> BTreeMap<u32, String> {
   let home_entry = format!("HOME={}", home.display());
   let home_text = home.display().to_string();
@@ -150,7 +131,6 @@ fn sandbox_processes(home: &Path, socket: &Path) -> BTreeMap<u32, String> {
     if pid == std::process::id() {
       continue;
     }
-    // A process that exits during the scan reads as nothing.
     let environ = std::fs::read(entry.path().join("environ")).unwrap_or_default();
     let cmdline = std::fs::read(entry.path().join("cmdline"))
       .unwrap_or_default()
@@ -170,8 +150,6 @@ fn sandbox_processes(home: &Path, socket: &Path) -> BTreeMap<u32, String> {
   found
 }
 
-/// Wait (bounded) until the sandbox's live processes are exactly `kept`;
-/// returns the processes it ended with.
 fn wait_sandbox_processes(home: &Path, socket: &Path, kept: &[u32]) -> BTreeMap<u32, String> {
   let deadline = Instant::now() + Duration::from_secs(60);
   loop {
@@ -183,9 +161,6 @@ fn wait_sandbox_processes(home: &Path, socket: &Path, kept: &[u32]) -> BTreeMap<
   }
 }
 
-/// `rlm.spawn` from a headless session creates its child through the
-/// daemon supervisor (started on demand), and the child's report wakes
-/// the parent: its next scripted turn answers and the run exits 0.
 #[test]
 fn print_json_spawn_reports_back_and_wakes_the_parent() {
   let home = tempfile::TempDir::new().unwrap();
@@ -227,11 +202,8 @@ fn print_json_spawn_reports_back_and_wakes_the_parent() {
   );
 }
 
-/// The project rule the AGENTS.md of the reach test carries.
 const PROJECT_RULE: &str = "Run tests with nextest, never plain cargo test (rule 7f3a).";
 
-/// Every session file (`main.jsonl`) under `dir` whose path names a child
-/// (`sub-<id>`), with its text.
 fn child_session_files(dir: &Path) -> Vec<(PathBuf, String)> {
   let mut found = Vec::new();
   let Ok(entries) = std::fs::read_dir(dir) else {
@@ -253,10 +225,6 @@ fn child_session_files(dir: &Path) -> Vec<(PathBuf, String)> {
   found
 }
 
-/// The project's AGENTS.md reaches the model in a headless run: the root's
-/// request carries it (the scripted root echoes its system prompt), and so
-/// does the request of a child working in its own isolated copy, from the
-/// copy's AGENTS.md (the child's session records its prompt sections).
 #[test]
 fn print_json_the_project_agents_md_reaches_the_root_and_its_isolated_child() {
   let home = tempfile::TempDir::new().unwrap();
@@ -296,7 +264,6 @@ fn print_json_the_project_agents_md_reaches_the_root_and_its_isolated_child() {
           .is_some_and(|text| text.contains(&root_heading))),
     "the root's system prompt carries the project's AGENTS.md: {stdout}\nstderr: {stderr}"
   );
-  // The kid ran a request; its deleted sibling may have run none.
   let children = child_session_files(&home.path().join("agent"));
   assert!(
     children
@@ -307,8 +274,6 @@ fn print_json_the_project_agents_md_reaches_the_root_and_its_isolated_child() {
   );
 }
 
-/// The children's script of the messaging runs: the child messages its
-/// parent from its kernel, then reports.
 fn messaging_child_script() -> Value {
   let send_cell = "import agent_message\nreceipt = await agent_message.send(\"kid says hi\", receiver_role=\"parent\")\nprint(receipt)";
   json!({ "responses": [
@@ -319,9 +284,6 @@ fn messaging_child_script() -> Value {
     ] })
 }
 
-/// A child's `agent_message.send(..., receiver_role="parent")` reaches its
-/// headless parent: the message lands in the parent conversation as an
-/// agent message, a later parent turn answers, and the run exits 0.
 #[test]
 fn print_json_child_messages_its_headless_parent() {
   let home = tempfile::TempDir::new().unwrap();
@@ -336,8 +298,6 @@ fn print_json_child_messages_its_headless_parent() {
 
   assert_eq!(code, 0, "stdout: {stdout}\nstderr: {stderr}");
   let messages = ended_messages(&stdout);
-  // The child's message, as the agent-message card from the parent's
-  // child.
   let delivered = messages
     .iter()
     .position(|message| {
@@ -355,17 +315,12 @@ fn print_json_child_messages_its_headless_parent() {
       .any(|message| message["role"] == "assistant"),
     "a parent turn answered after the message: {stdout}"
   );
-  // The message was the child's reply: its exit owes no no-reply notice.
   assert!(
     !stdout.contains("no-reply child:kid"),
     "the child's message counts as its reply: {stdout}"
   );
 }
 
-/// A headless session messages and observes its own child: the
-/// `agent_message.*` and `agent_observe.*` host handlers are wired for it,
-/// and the supervisor admits it as the child's parent (law
-/// `kin_admit_iff`: a parent reaches its own children).
 #[test]
 fn print_json_parent_messages_and_observes_its_child() {
   let home = tempfile::TempDir::new().unwrap();
@@ -412,9 +367,6 @@ fn print_json_parent_messages_and_observes_its_child() {
   );
 }
 
-/// When a `-p` run whose child messaged it exits, nothing it started
-/// remains: the supervisor it started for its children drained, and the
-/// children and their kernels stopped with it.
 #[test]
 fn print_run_leaves_no_process_behind() {
   let home = tempfile::TempDir::new().unwrap();
@@ -432,8 +384,6 @@ fn print_run_leaves_no_process_behind() {
   assert!(left.is_empty(), "processes outlived the run: {left:#?}");
 }
 
-/// An RPC session that spawned a child leaves nothing behind once its
-/// client closes stdin.
 #[test]
 fn rpc_session_leaves_no_process_behind() {
   let home = tempfile::TempDir::new().unwrap();
@@ -466,7 +416,6 @@ fn rpc_session_leaves_no_process_behind() {
   let prompt = json!({ "type": "prompt", "message": "spawn the kid", "id": "p1" });
   writeln!(stdin, "{prompt}").unwrap();
   stdin.flush().unwrap();
-  // Readiness: the turn the child's report woke ended.
   let deadline = Instant::now() + Duration::from_secs(60);
   let mut seen = Vec::new();
   loop {
@@ -490,9 +439,6 @@ fn rpc_session_leaves_no_process_behind() {
   assert!(left.is_empty(), "processes outlived the session: {left:#?}");
 }
 
-/// A daemon that already listened is the user's: a `-p` run that hosted
-/// its children there leaves it running, and stops only the children it
-/// spawned.
 #[test]
 fn print_run_keeps_a_running_daemon_and_stops_its_children() {
   let home = tempfile::TempDir::new().unwrap();
@@ -506,7 +452,6 @@ fn print_run_keeps_a_running_daemon_and_stops_its_children() {
   let sandbox = SandboxedDaemon {
     socket: socket.clone(),
   };
-  // Readiness: the daemon accepts connections.
   let deadline = Instant::now() + Duration::from_secs(30);
   while eukhe_types::platform::transport::connect_blocking(
     &socket,

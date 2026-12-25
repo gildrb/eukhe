@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW launcher_ffi_answers
-# A run start and a quiesce are closed strings: they compute. A commit and
-# an adoption carry a number of the request: the wire's round trip reads
-# it back (LWire.pw6.nat), the answers read back one by one
-# (LLa.la.bools_rt), and the decision is the laws' (LLa.la.commits,
-# LLa.la.adopt_n).
-
 import Base
 import ../../bend/ffi_launcher.bend as FLa
 import ../../bend/launcher.bend as La

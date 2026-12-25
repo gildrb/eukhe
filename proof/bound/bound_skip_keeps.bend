@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_skip_keeps: a head's skip, and a skip of no byte, compute
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

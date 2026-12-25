@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW log_stepper_open_reads_only_a_bool
-#
-# A Bool that reads gives the prefix of the input (wire_bool_exact);
-# input left over or no Bool answers the error form, which the premise
-# refutes.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg

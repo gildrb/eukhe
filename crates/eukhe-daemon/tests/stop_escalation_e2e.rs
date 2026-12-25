@@ -41,8 +41,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Liveness that ignores zombies (a killed child nobody has reaped yet
-/// keeps its `/proc` entry until the status is collected).
 fn process_alive(pid: u32) -> bool {
   let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
     return false;
@@ -54,7 +52,6 @@ fn process_alive(pid: u32) -> bool {
   !state.starts_with('Z') && !state.starts_with('X')
 }
 
-/// One client connection over the supervisor socket.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -120,8 +117,6 @@ impl Client {
   }
 }
 
-/// One session over the daemon: its addressable id and the durable id the
-/// descriptor and the session file carry.
 struct Session {
   active_id: String,
   session_id: String,
@@ -171,7 +166,6 @@ fn write_script(dir: &Path) -> PathBuf {
   script
 }
 
-/// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, active_id: &str) -> PathBuf {
   let stats = client.request(
     "stats",
@@ -185,9 +179,6 @@ fn session_file_of(client: &mut Client, active_id: &str) -> PathBuf {
   )
 }
 
-/// The stopped session's descriptor: its path and the worker pid it
-/// names (the retirement removes the file when the stop proves the
-/// process gone).
 fn worker_descriptor_of(agent_dir: &Path, socket: &Path, session_id: &str) -> (PathBuf, u32) {
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
   let found = std::fs::read_dir(&descriptor_dir)
@@ -206,29 +197,16 @@ fn worker_descriptor_of(agent_dir: &Path, socket: &Path, session_id: &str) -> (P
   (found, pid)
 }
 
-/// The session's catalog state (`archived` after a kill, else `active`):
-/// the durable storage (`<sessions>/<id>/`) keeps it in its session
-/// document, which the catalog reader folds (the old test scanned the
-/// `session_state` rows of a `<id>.jsonl` file).
 fn session_state(session_file: &Path) -> String {
   eukhe_daemon::session_store::read_session_info(session_file)
     .and_then(|info| info.state)
     .unwrap_or_default()
 }
 
-/// A hung session worker — one that ignores the routed kill and the stop's
-/// graceful `shutdown` — dies inside the escalation window (the two route
-/// budgets, the TERM grace, the SIGKILL hard deadline), its descriptor
-/// dies with it, its session lease frees (the dead-owner reclaim a fresh
-/// open runs), and the session reopens. Before the fix the route timeout
-/// skipped the stop entirely: the worker stayed stopped-but-alive,
-/// holding the lease behind a route that never answers.
 #[test]
 fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
-  // The sessions dir exists before the create: the lease keys on the
-  // canonical session path.
   std::fs::create_dir_all(agent_dir.join("sessions")).expect("sessions dir");
   let socket = dir.path().join("escalation.sock");
   let daemon = spawn_supervisor(&socket, &agent_dir);
@@ -247,8 +225,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     "the live worker's socket exists"
   );
 
-  // The live worker holds the runtime lease: a fresh open's acquire
-  // refuses (the premise the escalation must break).
   assert!(
     eukhe_daemon::lease::acquire_runtime_session_lease(&session_file, &agent_dir).is_err(),
     "the live worker must hold the session lease"
@@ -314,22 +290,15 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     !descriptor.exists(),
     "the provably-dead worker's descriptor must be gone"
   );
-  // A SIGKILLed worker never unlinks its own socket: the stop that
-  // proved it dead removed the endpoint for it.
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&worker_socket),
     "the escalated stop must remove the dead worker's socket"
   );
-  // The kill's durable half ran on the failed route: the session file
-  // carries the archived state.
   assert_eq!(session_state(&session_file), "archived");
 
-  // The lease freed: a newcomer acquires it through the dead-owner
-  // reclaim (the same acquire a fresh worker runs at open).
   let lease = eukhe_daemon::lease::acquire_runtime_session_lease(&session_file, &agent_dir)
     .expect("the dead worker's lease must be reclaimable");
   drop(lease);
-  // The session reopens (the end-user symptom of finding #5 is gone).
   let reopened = client.request(
     "reopen",
     &json!({
@@ -348,8 +317,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
     "the stopped session must reopen: {reopened}"
   );
 
-  // The reopened worker is a normal citizen: the wire kill cleans it up
-  // (no leftovers for the test machine).
   let reopened_id = reopened["data"]["activeSessionId"]
     .as_str()
     .or_else(|| reopened["data"]["id"].as_str())
@@ -364,11 +331,6 @@ fn a_hung_worker_is_killed_within_the_escalation_window_and_its_lease_frees() {
   drop(daemon);
 }
 
-/// A well-behaved worker keeps the clean stop: the wire kill answers
-/// success without waiting out any route budget, the worker exits on its
-/// own routed close (no survivor line in the log), the descriptor dies
-/// with the proven-gone process, the lease frees, and the stopped session
-/// reopens.
 #[test]
 fn a_well_behaved_worker_keeps_the_clean_stop() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -381,8 +343,6 @@ fn a_well_behaved_worker_keeps_the_clean_stop() {
   let session_file = session_file_of(&mut client, &session.active_id);
   let (descriptor, worker_pid) = worker_descriptor_of(&agent_dir, &socket, &session.session_id);
 
-  // THE STOP: the well-behaved kill answers quickly (the graceful close
-  // settles inside the route budget; no escalation window is spent).
   let sent = Instant::now();
   let killed = client.request(
     "kill",
@@ -395,7 +355,6 @@ fn a_well_behaved_worker_keeps_the_clean_stop() {
     "the clean stop must not wait out a route budget: {elapsed:?}"
   );
 
-  // The worker exits on its own routed close.
   let deadline = Instant::now() + Duration::from_secs(15);
   while process_alive(worker_pid) && Instant::now() < deadline {
     std::thread::sleep(Duration::from_millis(50));
@@ -409,14 +368,12 @@ fn a_well_behaved_worker_keeps_the_clean_stop() {
     "the cleanly stopped worker's descriptor must be gone"
   );
   assert_eq!(session_state(&session_file), "archived");
-  // The clean stop never reports a survivor.
   let log = std::fs::read_to_string(eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir))
     .unwrap_or_default();
   assert!(
     !log.contains("survived the shutdown escalation"),
     "the clean stop must not log a survivor: {log}"
   );
-  // The lease freed and the session reopens.
   let lease = eukhe_daemon::lease::acquire_runtime_session_lease(&session_file, &agent_dir)
     .expect("the stopped session's lease must be free");
   drop(lease);
@@ -438,8 +395,6 @@ fn a_well_behaved_worker_keeps_the_clean_stop() {
     "the stopped session must reopen: {reopened}"
   );
 
-  // The reopened worker is a normal citizen: the wire kill cleans it up
-  // (no leftovers for the test machine).
   let reopened_id = reopened["data"]["activeSessionId"]
     .as_str()
     .or_else(|| reopened["data"]["id"].as_str())

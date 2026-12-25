@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ends
-
 import Base
 import ../../bend/run/measure.bend as RnMeasure
 import ../../bend/run/state.bend as RnState
@@ -10,10 +8,6 @@ import ../base/nat.bend as LNat
 import ../base/run.bend as LRun
 import ./base.bend as LA
 
-# The bound
-# ---------
-
-# a generation: 2 + (U + 2)·(polls + 2), U = retries + notes
 def G_eq(+P: Nat, +U: Nat) -> {LLogicNat.G(P, U) == 2n+Nat.mul(2n+U, 2n+P) : Nat}:
   +Y = Nat.add(P, Nat.mul(U, LLogicNat.Q(P)))
   %Equal.sym(Nat, Nat.add(P, 0n), P, LNat.add_zero(P)) : {1n+Nat.add(LLogicNat.Q(P), Nat.add(3n+_, Nat.mul(U, LLogicNat.Q(P)))) == 2n+Nat.mul(2n+U, 2n+P) : Nat}
@@ -21,7 +15,6 @@ def G_eq(+P: Nat, +U: Nat) -> {LLogicNat.G(P, U) == 2n+Nat.mul(2n+U, 2n+P) : Nat
   %Equal.sym(Nat, Nat.add(P, Nat.add(2n, Y)), Nat.add(2n, Nat.add(P, Y)), LNat.add_lcomm(P, 2n, Y)) : {6n+Nat.add(P, Y) == 4n+_ : Nat}
   {==}
 
-# bound(cfg) is M at the start
 def bound_m(+cfg: RnState.Cfg) -> {RnMeasure.bound(cfg) == LLogicNat.M(cfg, RnState.init(cfg)) : Nat}:
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
@@ -40,14 +33,9 @@ def run_append(xs: List<&2, RnState.Ev>, -ys: List<&2, RnState.Ev>, +cfg: RnStat
     case e <> rest:
       run_append(rest, ys, cfg, RnStep.step(cfg, s, e))
 
-# The laws
-# --------
-
 def run_ends(+cfg: RnState.Cfg, +xs: List<&2, RnState.Ev>, h: {List.length(&2, RnState.Ev, xs) == RnMeasure.bound(cfg) : Nat}, +more: List<&2, RnState.Ev>) -> {RnState.done(RnStep.run(cfg, List.append(&2, RnState.Ev, xs, more))) == True{} : Bool}:
   %Equal.sym(RnState.St, RnStep.run.go(List.append(&2, RnState.Ev, xs, more), cfg, RnState.init(cfg)), RnStep.run.go(more, cfg, RnStep.run.go(xs, cfg, RnState.init(cfg))), run_append(xs, more, cfg, RnState.init(cfg))) : {RnState.done(_) == True{} : Bool}
   LRun.stays_done(more, cfg, RnStep.run.go(xs, cfg, RnState.init(cfg)), LRun.ends(xs, cfg, RnState.init(cfg), 0n, Equal.trans(Nat, List.length(&2, RnState.Ev, xs), RnMeasure.bound(cfg), LLogicNat.M(cfg, RnState.init(cfg)), h, bound_m(cfg))))
-
-# (H4) Every run ends
 
 def Run.run_ends(cfg, evs, long, more):
   run_ends(cfg, evs, long, more)

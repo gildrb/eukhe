@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_within_exact
-#
-# PROOF: by unfolding for no act and one act; by induction on the first run
-# for two (pgt.within_split, pgt.within_join).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

@@ -1,38 +1,12 @@
-# ffi_path_own: the own paths (bend/path_own.bend) as an entry of the
-# compiled Bend core (crates/eukhe-bend/src/rules/path_own.rs). Rust
-# gathers the facts: the own rules and the real path, every name interned
-# by Rust (equal names, equal numbers; paths deepest first), the judge's
-# class of the path and whether the access writes; the model decides. The
-# rules cross as one list (bend/wire_flat.bend): a rule is 0 then its path
-# (Tree) or 1 then its path (Dir). The wire format is bend/wire.bend
-# (crates/eukhe-bend/WIRE.md is the grammar):
-#
-#   request  List<Nat> List<Nat> Nat Bool
-#            (the own rules, the path, the judge's class: 0 Inside,
-#            1 Outside, 2 Protected, 3 Secret; it writes)
-#   reply    0, c (the judge's class c: no own rule names the write) |
-#            1, i (Own: the write the rule at place i names, from 0)
-#
-# Every input that is not exactly one request (an unknown rule tag or
-# class, a name after the last end mark, a number past the wire, input
-# left over) answers the error form "path_own: malformed request", never a
-# default. laws/path_own.bend states this file's laws; PROOF.bend proves
-# them. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./wire_flat.bend as Fl
 import ./path_policy.bend as Pp
 import ./path_own.bend as Po
 
-# A request of the entry
 type Req is Data:
   Req{rs: List<&2, Po.Rule>, at: List<&2, Nat>, c: Pp.Cls, w: Bool}
 
-# The rules
-# ---------
-
-# the rule a path of the flat list spells
 def rule.of(xs: List<&2, Nat>) -> Maybe<&2, Po.Rule>:
   match xs:
     case Nil{}:
@@ -64,7 +38,6 @@ def rules.of(xss: List<&2, List<&2, Nat>>) -> Maybe<&2, List<&2, Po.Rule>>:
     case xs <> rest:
       rules.cons(rule.of(xs), rules.of(rest))
 
-# the rules a flat list spells; None when it spells none
 def rules.flat(m: Maybe<&2, List<&2, List<&2, Nat>>>) -> Maybe<&2, List<&2, Po.Rule>>:
   match m:
     case None{}:
@@ -72,7 +45,6 @@ def rules.flat(m: Maybe<&2, List<&2, List<&2, Nat>>>) -> Maybe<&2, List<&2, Po.R
     case Some{xss}:
       rules.of(xss)
 
-# the class a code names
 def cls.of(n: Nat) -> Maybe<&2, Pp.Cls>:
   match n:
     case 0n:
@@ -86,7 +58,6 @@ def cls.of(n: Nat) -> Maybe<&2, Pp.Cls>:
     case 4n+u:
       None{}
 
-# the code of a class
 def cls(c: Pp.Cls) -> Nat:
   match c:
     case Pp.Inside{}:
@@ -97,9 +68,6 @@ def cls(c: Pp.Cls) -> Nat:
       2n
     case Pp.Secret{}:
       3n
-
-# Requests
-# --------
 
 def get_ns(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
@@ -149,9 +117,6 @@ def get_req.rules(r: W.Dec<List<&2, Nat>>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.rules(get_ns(s))
 
-# Replies
-# -------
-
 def put_wc(x: Po.Wc, rest: String) -> String:
   match x:
     case Po.Judged{c}:
@@ -159,7 +124,6 @@ def put_wc(x: Po.Wc, rest: String) -> String:
     case Po.Own{i}:
       W.put_nat(1n, W.put_nat(i, rest))
 
-# the model's decision on a request, encoded
 def answer(q: Req) -> String:
   match q:
     case Req{rs, at, c, w}:
@@ -182,6 +146,5 @@ def run(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       malformed()
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   run(get_req(input))

@@ -13,44 +13,34 @@ use objc2_core_graphics::{
   CGEventTapProxy, CGEventType,
 };
 
-/// One event a tap saw.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct TapEvent {
   pub(crate) kind: u32,
   pub(crate) keycode: i64,
   pub(crate) flags: u64,
-  /// The process that posted it; 0 for the user's own devices.
   pub(crate) source_pid: i64,
-  /// `kCGEventSourceUserData`, which this backend tags its events with.
   pub(crate) user_data: i64,
-  /// The process `WindowServer` routes it to (annotated session tap).
   pub(crate) target_pid: i64,
 }
 
-/// Why a tap did not start.
 #[derive(Debug)]
 pub(crate) enum TapError {
-  /// No event-listening access: the tap was refused.
   Refused,
   Thread(io::Error),
 }
 
-/// A running tap; dropping it stops its thread.
 pub(crate) struct Tap {
   stopping: Arc<AtomicBool>,
   run_loop: RemoteLoop,
   thread: Option<JoinHandle<()>>,
 }
 
-/// A run loop another thread may stop.
 struct RemoteLoop(CFRetained<CFRunLoop>);
 
 // SAFETY: the only call made through it from another thread is
 // `CFRunLoopStop`, which CoreFoundation documents as thread-safe.
 unsafe impl Send for RemoteLoop {}
 
-/// How long the tap thread runs its loop before checking for a stop that
-/// came before the loop ran.
 const LOOP_SLICE: f64 = 0.25;
 
 struct Context<F> {
@@ -59,8 +49,6 @@ struct Context<F> {
 }
 
 impl Tap {
-  /// Watches events of the CG types `kinds` at the annotated session tap,
-  /// calling `on_event` on the tap's thread for each.
   pub(crate) fn listen<F>(name: &str, kinds: &[u32], on_event: F) -> Result<Self, TapError>
   where
     F: FnMut(&TapEvent) + Send + 'static,

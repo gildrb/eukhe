@@ -1,11 +1,3 @@
-# eukhe: what each decoder answer of the loop entry says about its input
-# (le.ci_*): a Got answer comes from the spelling of the value, which fits
-# the wire. Each stage is a wire value its exactness law inverts
-# (wire_nat_exact, wire_str_exact, wire_bool_exact), threading `pre`, the
-# input spelled so far (le.into); a decoded value fits
-# (wire_nat_decoded_fits, wire_str_decoded_fits). Used by
-# loop_ffi_reads_only_requests and loop_ffi_malformed_unless_request.
-
 import Base
 import ../../../bend/loop.bend as Lp
 import ../../../bend/ffi_loop.bend as FLp
@@ -20,14 +12,9 @@ import ../../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# ---- threading ----
-
-# the input spelled so far, one value further: s is f of a, and a is b
 def le.into(-s: String, -f: String -> String, -a: String, -b: String, pre: {s == f(a) : String}, e: {a == b : String}) -> {s == f(b) : String}:
   %e : {s == f(_) : String}
   pre
-
-# ---- primitives ----
 
 def le.ci_nat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -81,8 +68,6 @@ def le.ci_bool_at(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec
 
 def le.ci_bool_all(+s: String) -> le.ci_bool(s, Wr.get_bool(s)):
   le.ci_bool_at(s, Wr.get_bool(s), {==})
-
-# ---- Maybe<Nat>, Maybe<String> ----
 
 def le.ci_mnat(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -154,8 +139,6 @@ def le.ct_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_mstr(s, F
 def le.ci_mstr_all(+s: String) -> le.ci_mstr(s, FLp.get_mstr(s)):
   le.ct_go(s, Wr.get_nat(s), le.ci_nat_all(s))
 
-# ---- the condition ----
-
 def le.ci_cond(s: String, d: Wr.Dec<Lp.Cond>) -> Type:
   match d:
     case Wr.Got{+c, r}:
@@ -218,8 +201,6 @@ def le.cc_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_cond(s, F
 def le.ci_cond_all(+s: String) -> le.ci_cond(s, FLp.get_cond(s)):
   le.cc_go(s, Wr.get_nat(s), le.ci_nat_all(s))
 
-# ---- the evidence ----
-
 def le.ci_evid(s: String, d: Wr.Dec<Lp.Evid>) -> Type:
   match d:
     case Wr.Got{+v, r}:
@@ -271,8 +252,6 @@ def le.cv_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_evid(s, F
 
 def le.ci_evid_all(+s: String) -> le.ci_evid(s, FLp.get_evid(s)):
   le.cv_go(s, Wr.get_nat(s), le.ci_nat_all(s))
-
-# ---- the end and the phase ----
 
 def le.ci_end(s: String, d: Wr.Dec<Lp.End>) -> Type:
   match d:
@@ -353,8 +332,6 @@ def le.cp_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_phase(s, 
 def le.ci_phase_all(+s: String) -> le.ci_phase(s, FLp.get_phase(s)):
   le.cp_go(s, Wr.get_nat(s), le.ci_nat_all(s))
 
-# ---- the last evidence ----
-
 def le.ci_last(s: String, d: Wr.Dec<Lp.Last>) -> Type:
   match d:
     case Wr.Got{+z, r}:
@@ -399,8 +376,6 @@ def le.cl_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_last(s, F
 
 def le.ci_last_all(+s: String) -> le.ci_last(s, FLp.get_last(s)):
   le.cl_go(s, Wr.get_nat(s), le.ci_nat_all(s))
-
-# ---- the state ----
 
 def le.ci_st(s: String, d: Wr.Dec<Lp.St>) -> Type:
   match d:
@@ -511,11 +486,8 @@ def le.cs_phase(-s0: String, r: Wr.Dec<Lp.Phase>, cp: le.ci_phase(s0, r)) -> le.
     case Wr.Bad{}:
       Unit{}
 
-# every state the reader reads is spelled, and fits
 def le.ci_st_all(+s: String) -> le.ci_st(s, FLp.get_st(s)):
   le.cs_phase(s, FLp.get_phase(s), le.ci_phase_all(s))
-
-# ---- limits and outcomes ----
 
 def le.ci_limit(s: String, d: Wr.Dec<Lp.Limit>) -> Type:
   match d:
@@ -588,8 +560,6 @@ def le.co_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_out(s, FL
 
 def le.ci_out_all(+s: String) -> le.ci_out(s, FLp.get_out(s)):
   le.co_go(s, Wr.get_nat(s), le.ci_nat_all(s))
-
-# ---- events ----
 
 def le.ci_ev(s: String, d: Wr.Dec<Lp.Ev>) -> Type:
   match d:
@@ -798,11 +768,8 @@ def le.ce_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_ev(s, FLp
     case Wr.Bad{}:
       Unit{}
 
-# every event the reader reads is spelled, and fits
 def le.ci_ev_all(+s: String) -> le.ci_ev(s, FLp.get_ev(s)):
   le.ce_go(s, Wr.get_nat(s), le.ci_nat_all(s))
-
-# ---- the request ----
 
 def le.ci_req(s: String, d: Wr.Dec<FLp.Req>) -> Type:
   match d:
@@ -945,6 +912,5 @@ def le.cr_go(-s: String, d: Wr.Dec<Nat>, cn: le.ci_nat(s, d)) -> le.ci_req(s, FL
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits
 def le.ci_req_all(+s: String) -> le.ci_req(s, FLp.get_req(s)):
   le.cr_go(s, Wr.get_nat(s), le.ci_nat_all(s))

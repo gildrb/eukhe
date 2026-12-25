@@ -49,9 +49,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// The sequential mock provider: one SSE answer per request in order
-/// (the cell-start tool call, the turn-end reply, then the wake reply
-/// every later request reads).
 fn spawn_mock(next: &'static AtomicUsize) -> PathBuf {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
   let url = format!(
@@ -181,7 +178,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// One live session's create through the supervisor route.
 fn create_session(client: &mut Client, id: &str, dir: &Path, agent_dir: &Path) -> (String, String) {
   let sessions = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions).expect("sessions dir");
@@ -244,8 +240,6 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
   )
   .expect("write models.json");
 
-  // First generation: the session starts the detached watcher and goes
-  // idle (the turn settles while `sleep 12` keeps running).
   let mut supervisor = spawn_daemon(&socket, &agent_dir);
   let mut client = Client::connect_checked(&socket);
   let (active_id, session_id) = create_session(&mut client, "c1", &dir, &agent_dir);
@@ -258,7 +252,6 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     }),
   );
   assert_eq!(started["success"], true, "first turn failed: {started}");
-  // The session's durable storage (`<sessions>/<id>/`).
   let session_file = agent_dir.join("sessions").join(&session_id);
   assert!(
     supervisor
@@ -291,14 +284,11 @@ fn a_detached_bash_completion_wakes_the_idle_session_across_a_supervisor_restart
     messages.contains("[bash-done pid:"),
     "the bash-done notice never landed: {messages}"
   );
-  // The durable row: the async-bash-completion custom entry persisted.
   assert!(
     session_rows_containing(&session_file, "async_bash_completion") > 0,
     "the async_bash_completion row never persisted"
   );
 
-  // Teardown: stop the session through the live supervisor so the
-  // worker (and its kernel + watcher) do not leak past the test.
   client.exchange(
     "k1",
     &json!({ "type": "kill", "activeSessionId": active_id }),
@@ -331,7 +321,6 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
   )
   .expect("write faux script");
 
-  // First generation: a scripted session with a 5s heartbeat.
   let mut supervisor = spawn_daemon(&socket, &agent_dir);
   let mut client = Client::connect_checked(&socket);
   let sessions = agent_dir.join("sessions");
@@ -385,13 +374,11 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
     "first turn failed: {first_turn}"
   );
 
-  // At least one scheduled fire delivered before the crash.
   let rows_before_restart = wait_until(Duration::from_secs(20), || {
     let rows = session_rows_containing(&session_file, "heartbeat_prompt");
     (rows > 0).then_some(rows)
   });
 
-  // The supervisor dies hard and relaunches; the worker is re-adopted.
   drop(client);
   supervisor.kill_supervisor();
   std::fs::remove_file(&socket).ok();
@@ -420,12 +407,6 @@ fn a_heartbeat_keeps_firing_across_a_supervisor_restart() {
   );
 }
 
-/// The boot-time wake interplay with the storm gates (the ~200-agent
-/// boot crash class): one plain boot after a supervisor kill -9 — the
-/// ADOPTED-ALIVE worker with a due heartbeat fires (the wake survives
-/// re-adoption), while the KILLED sibling (archived, jobs cancelled,
-/// stop tombstoned) never resurrects (the #2592/#2642 gates hold; the
-/// parked scheduler wakes only its own session, never a dead one).
 #[test]
 fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibling() {
   let root = tempfile::TempDir::new().expect("temp dir");
@@ -487,8 +468,6 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
   let (dead_active, dead_session) = created_ids[1].clone();
   let wake_file = agent_dir.join("sessions").join(&wake_session);
 
-  // The wake lane carries the due heartbeat; the dead lane is wire-
-  // killed (its jobs cancel and its file archives — the stop gates).
   let heartbeat = client.exchange(
     "hb",
     &json!({
@@ -508,7 +487,6 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
   );
   assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-  // At least one fire delivered before the crash.
   let rows_before_restart = wait_until(Duration::from_secs(20), || {
     let rows = session_rows_containing(&wake_file, "heartbeat_prompt");
     (rows > 0).then_some(rows)
@@ -527,8 +505,6 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
       .then_some(())
   });
 
-  // THE STORM GATE: the killed lane never resurrects across the boot
-  // window, while the adopted worker's due fire keeps landing.
   let window = Instant::now() + Duration::from_secs(20);
   while Instant::now() < window {
     let roster = client.listed_sessions();
@@ -554,11 +530,6 @@ fn a_boot_fires_the_adopted_worker_due_job_and_never_resurrects_the_killed_sibli
   );
 }
 
-/// The main-conversation entries of a durable session storage whose JSON
-/// carries `needle`, read through the read-only view a live worker
-/// tolerates (sessions are `<sessions>/<id>/` storages; the old test
-/// counted the lines of a `<id>.jsonl` file). A storage not written yet
-/// counts nothing.
 fn session_rows_containing(storage: &Path, needle: &str) -> usize {
   let runtime = tokio::runtime::Builder::new_current_thread()
     .enable_all()

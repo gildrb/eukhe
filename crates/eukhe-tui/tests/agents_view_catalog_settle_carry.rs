@@ -194,14 +194,8 @@ async fn a_successful_load_settles_the_anchor_wait_when_the_row_is_missing() {
 
   let plan = AgentsHeadlessPlan {
     steps: vec![
-      // Enter while the catalog is still loading (the mock holds its
-      // answer for CATALOG_ANSWER_DELAY_MS): the wait arms the hint.
       AgentsStep::Key("enter".to_string()),
-      // The load lands inside this window without the anchor's row;
-      // the settle retires the hint with it.
       AgentsStep::WaitSettle { timeout_ms: 2500 },
-      // Enter after the settled load: the default row opens —
-      // pre-fix this Enter re-armed the loading hint instead.
       AgentsStep::Key("enter".to_string()),
     ],
     width: 120,
@@ -254,8 +248,6 @@ async fn the_carried_catalog_paints_the_first_frame_and_skips_the_refetch() {
   let saved_requests = Arc::clone(&mock.saved_requests);
   let server = std::thread::spawn(move || mock.serve());
 
-  // Run 1: the catalog loads and the anchor (a saved row) opens — the
-  // run ends with a selection, so the link hands back to the flow.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2500 },
@@ -283,8 +275,6 @@ async fn the_carried_catalog_paints_the_first_frame_and_skips_the_refetch() {
     .link
     .expect("the opening run hands its roster link back to the flow");
 
-  // Run 2 (the chat handoff's re-entry): the SAME link, and the carried
-  // catalog paints on the first frame with no second fetch.
   let plan = AgentsHeadlessPlan {
     steps: vec![AgentsStep::WaitSettle { timeout_ms: 600 }],
     width: 120,
@@ -327,7 +317,6 @@ async fn a_carried_catalog_settles_the_entry_anchor_at_open() {
   let saved_requests = Arc::clone(&mock.saved_requests);
   let server = std::thread::spawn(move || mock.serve());
 
-  // Run one loads the catalog and opens a row, handing the link back.
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2500 },
@@ -414,8 +403,6 @@ async fn a_late_stream_frame_never_clobbers_the_settled_catalog() {
   );
   let link = run.link.expect("the opening run hands its link back");
 
-  // Run two: the carried Inactive section carries the SETTLED row - the
-  // response's name - never the late frame's stale one.
   let plan = AgentsHeadlessPlan {
     steps: vec![AgentsStep::WaitSettle { timeout_ms: 600 }],
     width: 120,

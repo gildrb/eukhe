@@ -14,13 +14,10 @@ fn cli_binary() -> PathBuf {
   PathBuf::from(env!("CARGO_BIN_EXE_eukhe"))
 }
 
-/// Run the CLI with its state pinned to a fixture agent dir: no daemon,
-/// no network (offline), stdout and stderr captured separately.
 fn run(args: &[&str], agent_dir: &Path) -> Output {
   command(args, agent_dir).output().expect("run the CLI")
 }
 
-/// The CLI command [`run`] runs, for a test that drives the process itself.
 fn command(args: &[&str], agent_dir: &Path) -> Command {
   let mut command = Command::new(cli_binary());
   command
@@ -55,7 +52,6 @@ fn stderr(output: &Output) -> String {
   String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// A fresh agent dir per test; the tempfile guard keeps it alive.
 struct Fixture(tempfile::TempDir);
 
 impl Fixture {
@@ -80,8 +76,6 @@ fn help_beats_version_and_every_validation() {
     stdout(&output)
   );
 
-  // Help is recognized before option validation: an invalid option next
-  // to --help still prints help, exit 0.
   let output = run(&["--tyop", "--help"], fixture.path());
   assert_eq!(output.status.code(), Some(0), "{}", stderr(&output));
   assert!(stdout(&output).contains("Usage:"));
@@ -172,7 +166,6 @@ fn empty_results_are_silent_success_or_plain_zero_lines() {
   assert_eq!(output.status.code(), Some(0));
   assert_eq!(stdout(&output), "No background services.\n");
   assert_eq!(stderr(&output), "");
-  // `doctor`, `doctor --fix` and `shutdown` say it the same way.
   for args in [&["doctor"] as &[&str], &["doctor", "--fix"], &["shutdown"]] {
     let output = run(args, fixture.path());
     assert_eq!(
@@ -185,8 +178,6 @@ fn empty_results_are_silent_success_or_plain_zero_lines() {
   }
 }
 
-/// Piped management tables keep the terminal's space-padded columns: no
-/// tabs, the header padded to its column.
 #[test]
 fn piped_tables_stay_space_padded() {
   let fixture = Fixture::new("piped-tables");
@@ -207,7 +198,6 @@ fn piped_tables_stay_space_padded() {
     "a row splits on spaces:\n{tiny_out}"
   );
 
-  // A stale socket file nobody listens on: `doctor` lists it as a row.
   let socket = fixture.path().join("daemon.sock");
   drop(std::os::unix::net::UnixListener::bind(&socket).expect("bind the stale socket"));
   let doctor = run(&["doctor"], fixture.path());
@@ -224,8 +214,6 @@ fn piped_tables_stay_space_padded() {
   assert!(doctor_out.contains("orphan-file"), "{doctor_out}");
 }
 
-/// `status --json` and `doctor --json` print the services as a top-level
-/// array (no wrapping object), each row with its pid and status.
 #[test]
 fn status_and_doctor_json_are_the_service_array() {
   let fixture = Fixture::new("status-json");
@@ -236,7 +224,6 @@ fn status_and_doctor_json_are_the_service_array() {
     assert_eq!(stderr(&output), "");
   }
 
-  // A stale socket file: one row, its fields at the top level of the row.
   let socket = fixture.path().join("daemon.sock");
   drop(std::os::unix::net::UnixListener::bind(&socket).expect("bind the stale socket"));
   for command in ["status", "doctor"] {
@@ -297,8 +284,6 @@ fn a_json_usage_failure_exits_2() {
   assert_eq!(parsed["reason"], "invalid_arguments");
 }
 
-/// `tiny-models` names its models dir on stdout, after the table, as part
-/// of the listing.
 #[test]
 fn tiny_models_names_its_dir_on_stdout() {
   let fixture = Fixture::new("tiny-models-dir");
@@ -315,8 +300,6 @@ fn tiny_models_names_its_dir_on_stdout() {
   assert_eq!(stderr(&output), "");
 }
 
-/// Ctrl+C is how the foreground dashboard stops: a clean exit 0 on
-/// SIGINT.
 #[test]
 fn the_dashboard_stops_cleanly_on_ctrl_c() {
   use std::io::{BufRead, BufReader};
@@ -331,14 +314,11 @@ fn the_dashboard_stops_cleanly_on_ctrl_c() {
   let mut child = command(&["dashboard", "--no-open", "--port", &port], fixture.path())
     .spawn()
     .expect("start the dashboard");
-  // The URL on stdout means the server is listening.
   let mut url = String::new();
   BufReader::new(child.stdout.take().expect("dashboard stdout"))
     .read_line(&mut url)
     .expect("read the dashboard URL");
   assert!(url.contains("#token="), "dashboard URL: {url:?}");
-  // The Ctrl+C handler is installed right after the URL prints; a short
-  // pause keeps the signal from beating it.
   std::thread::sleep(Duration::from_millis(500));
   let kill = Command::new("kill")
     .args(["-INT", &child.id().to_string()])
@@ -364,8 +344,6 @@ fn a_closed_stdout_ends_a_read_quietly() {
   use std::process::Command as Cmd;
 
   let fixture = Fixture::new("closed-stdout");
-  // `| head -1`: stdout closes after the first line; the read must end
-  // with exit 0 and no panic report on stderr.
   let child = Cmd::new("sh")
     .arg("-c")
     .arg(format!(

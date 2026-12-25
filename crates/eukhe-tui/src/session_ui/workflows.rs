@@ -9,15 +9,12 @@ use super::AgentView;
 use crate::session_ui::{picker_viewport_rows, UI_REQUEST_TIMEOUT_MS};
 use crate::workflow_view::{parse_workflow_runs, WorkflowView, WorkflowViewAction};
 
-/// One background refresh's delivery: the session it asked about and the
-/// epoch it was issued under (a late or foreign reply never repaints).
 pub(crate) struct WorkflowUpdate {
   session: String,
   epoch: u64,
   runs: Result<Vec<WorkflowRunSnapshot>, WorkflowFetchError>,
 }
 
-/// Why a workflow refresh failed.
 #[derive(Debug, thiserror::Error)]
 enum WorkflowFetchError {
   #[error("malformed workflow reply (no runs list)")]
@@ -26,22 +23,18 @@ enum WorkflowFetchError {
   Refresh(#[from] super::RefreshError),
 }
 
-/// The workflow lane's state on the session UI.
 #[derive(Default)]
 pub(crate) struct WorkflowLane {
-  /// The last good runs (the dock count and the page mount).
   pub(crate) runs: Vec<WorkflowRunSnapshot>,
   in_flight: bool,
   epoch: u64,
 }
 
 impl super::SessionUi {
-  /// Whether the daemon advertises the `workflow_activity` lane.
   pub(crate) fn workflow_activity_supported(&self) -> bool {
     self.advertises("workflow_activity")
   }
 
-  /// Open the `/workflows` page from the cached runs, then refresh.
   pub(crate) fn open_workflows_page(&mut self, view: &mut AgentView) {
     if !self.workflow_activity_supported() {
       self.note(
@@ -59,7 +52,6 @@ impl super::SessionUi {
     self.spawn_workflow_refresh();
   }
 
-  /// One key press while the page is open.
   pub(super) async fn apply_workflow_view_action(
     &mut self,
     action: WorkflowViewAction,
@@ -103,7 +95,6 @@ impl super::SessionUi {
     }
   }
 
-  /// Fetch the runs in the background; at most one fetch in flight.
   pub(crate) fn spawn_workflow_refresh(&mut self) {
     if !self.workflow_activity_supported() || self.workflow_lane.in_flight {
       return;
@@ -132,7 +123,6 @@ impl super::SessionUi {
     });
   }
 
-  /// Fold one delivery into the cache, the open page, and the dock.
   pub(crate) fn apply_workflow_update(&mut self, update: WorkflowUpdate, view: &mut AgentView) {
     self.workflow_lane.in_flight = false;
     if update.session != self.active_session_id || update.epoch != self.workflow_lane.epoch {

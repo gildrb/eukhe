@@ -5,24 +5,17 @@ use eukhe_bend::{Entry, Stepper};
 
 use super::{GlobError, GlobMatch};
 
-/// A glob's ranking in the core.
 pub(super) struct Ranking {
   core: Stepper,
 }
 
-/// What the core answers for a page.
 pub(super) struct Page {
-  /// The page's paths, newest first, then by path.
   pub(super) matches: Vec<GlobMatch>,
-  /// The `skip` of the next page, when paths follow this one.
   pub(super) next_skip: Option<u64>,
-  /// The number of ranked paths, when the skip is at or past their end.
   pub(super) past_end: Option<u64>,
 }
 
 impl Ranking {
-  /// A ranking for the page of `skip` and `limit` (none: the default
-  /// page); numbers past the wire's range are cut to it.
   pub(super) fn open(skip: u64, limit: Option<NonZeroUsize>) -> Ranking {
     let (core, ()) = eukhe_bend::expect_core(
       Entry::DocGlob,
@@ -40,12 +33,7 @@ impl Ranking {
     Ranking { core }
   }
 
-  /// Feeds the next matched path, changed at `modified_ms`; `spell`
-  /// makes its display path only when the core can still keep it.
-  ///
   /// # Errors
-  ///
-  /// The error of `spell`.
   pub(super) fn meet(
     &mut self,
     modified_ms: u64,
@@ -71,7 +59,6 @@ impl Ranking {
     Ok(())
   }
 
-  /// The page of the paths met so far. A directory's path ends in `/`.
   pub(super) fn page(mut self) -> Page {
     self.core.decide(
       |request| {

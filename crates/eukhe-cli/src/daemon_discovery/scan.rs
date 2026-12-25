@@ -3,15 +3,10 @@ use std::path::{Path, PathBuf};
 
 use super::{directory_entries, state_root_matches, DaemonStateRoot, DiscoveredDaemonProcess};
 
-/// True when an `ss`/`ps`-reported process name is this product.
 fn process_name_matches(name: &str, app_name: &str) -> bool {
   name == app_name
 }
 
-/// Parse `ss -lxp` output into the product daemons listening on unix sockets
-/// (TS `parseSsListeners`): LISTEN rows with a unix socket path (a file, or
-/// an abstract name spelling a path, shown as `@/...`) and an owner
-/// process named like the app.
 pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<DiscoveredDaemonProcess> {
   stdout
     .split('\n')
@@ -38,7 +33,6 @@ pub(crate) fn parse_ss_listeners(stdout: &str, app_name: &str) -> Vec<Discovered
     .collect()
 }
 
-/// `users:(("name",pid=123,...))` -- the first owner of a listening socket.
 fn ss_listener_owner(line: &str) -> Option<(&str, u32)> {
   let (_, rest) = line.split_once("users:((\"")?;
   let name = rest.split('"').next()?;
@@ -49,8 +43,6 @@ fn ss_listener_owner(line: &str) -> Option<(&str, u32)> {
   Some((name, pid))
 }
 
-/// Parse `lsof -nP -F pn -U` output into listening unix socket owners, one
-/// per (pid, socket) pair (TS `parseLsofListeners`).
 pub(crate) fn parse_lsof_listeners(stdout: &str) -> Vec<DiscoveredDaemonProcess> {
   let mut daemons = Vec::new();
   let mut seen = std::collections::HashSet::new();
@@ -77,8 +69,6 @@ pub(crate) fn parse_lsof_listeners(stdout: &str) -> Vec<DiscoveredDaemonProcess>
   daemons
 }
 
-/// Parse `ps -axo pid=,comm=,args=` output into pids whose command or argv0
-/// names this product (TS `parseEukheProcessIds`).
 pub(crate) fn parse_eukhe_process_ids(stdout: &str, app_name: &str) -> Vec<u32> {
   stdout
     .split('\n')
@@ -99,8 +89,6 @@ pub(crate) fn parse_eukhe_process_ids(stdout: &str, app_name: &str) -> Vec<u32> 
     .collect()
 }
 
-/// Parse `ps -o pid=,etimes=` output into a pid -> uptime-seconds map
-/// (TS `parsePsEtimes`).
 pub(crate) fn parse_ps_etimes(stdout: &str) -> HashMap<u32, u64> {
   let mut uptimes = HashMap::new();
   for line in stdout.split('\n') {
@@ -116,8 +104,6 @@ pub(crate) fn parse_ps_etimes(stdout: &str) -> HashMap<u32, u64> {
   uptimes
 }
 
-/// Run one command, capturing stdout; a missing tool or failure yields None
-/// (TS `spawnSyncHidden` + error/status guards).
 pub(super) fn capture_stdout(program: &str, args: &[&str]) -> Option<String> {
   let output = std::process::Command::new(program)
     .args(args)
@@ -131,7 +117,6 @@ pub(super) fn capture_stdout(program: &str, args: &[&str]) -> Option<String> {
   }
 }
 
-/// Union of discovered processes by pid + socket (TS `mergeDiscoveredDaemonProcesses`).
 pub(crate) fn merge_discovered(
   groups: &[Vec<DiscoveredDaemonProcess>],
 ) -> Vec<DiscoveredDaemonProcess> {
@@ -144,11 +129,6 @@ pub(crate) fn merge_discovered(
   by_identity.into_values().collect()
 }
 
-/// Every live process and the unix-socket inodes it holds, from
-/// `/proc/<pid>/fd/*` symlinks shaped `socket:[<inode>]`, with the pid's
-/// `/proc/<pid>/comm` name. Ascending pid order keeps the census
-/// deterministic; processes whose fd directory or comm cannot be read
-/// (permission, or the process exited mid-scan) are skipped silently.
 #[cfg(target_os = "linux")]
 pub(super) fn proc_socket_inodes() -> Vec<(u32, String, std::collections::HashSet<String>)> {
   let mut processes = Vec::new();
@@ -179,15 +159,6 @@ pub(super) fn proc_socket_inodes() -> Vec<(u32, String, std::collections::HashSe
   processes
 }
 
-/// The dependency-free Linux listening census (operator-mandated fallback
-/// for tool-less root-user systems): map
-/// `/proc/net/unix` listeners to their owning pids and keep those whose
-/// comm name is this product. Visibility matches `ss -lxp`: uid 0 sees
-/// every daemon on the machine, an unprivileged user only its own -- other
-/// users' `/proc/<pid>/fd` is unreadable, exactly the pid info `ss` hides
-/// from non-root callers. TS has no equivalent fallback (`daemon-ps.ts`
-/// yields nothing without `ss`/`lsof`), so the three discovery e2e tests
-/// fail on stock root-user Linux images that ship neither tool.
 #[cfg(target_os = "linux")]
 fn scan_proc_listeners(app_name: &str) -> Vec<DiscoveredDaemonProcess> {
   let Ok(unix) = std::fs::read("/proc/net/unix") else {
@@ -215,13 +186,11 @@ fn scan_proc_listeners(app_name: &str) -> Vec<DiscoveredDaemonProcess> {
   daemons
 }
 
-/// macOS has no `/proc`; the fallback census finds nothing.
 #[cfg(not(target_os = "linux"))]
 fn scan_proc_listeners(_app_name: &str) -> Vec<DiscoveredDaemonProcess> {
   Vec::new()
 }
 
-/// Attach `ps` uptimes to the discovered daemons (TS `enrichUptimes`).
 fn enrich_uptimes(mut daemons: Vec<DiscoveredDaemonProcess>) -> Vec<DiscoveredDaemonProcess> {
   if daemons.is_empty() {
     return daemons;
@@ -240,13 +209,6 @@ fn enrich_uptimes(mut daemons: Vec<DiscoveredDaemonProcess>) -> Vec<DiscoveredDa
   daemons
 }
 
-/// Every listening product daemon the OS reports inside the given state
-/// root (TS `scanAllListeningDaemons`): `ss -lxp` on Linux; `lsof` (by name
-/// and by pid) on macOS. The root filter runs here -- before the uptime
-/// enrichment and before any caller sees a result -- so a daemon outside the
-/// root an invocation was handed is never enumerated as a target, probed,
-/// or signaled. Paths on the never-touch list are excluded even when the
-/// root itself points at them (see the module docs).
 pub(crate) fn scan_all_listening_daemons(
   app_name: &str,
   root: &DaemonStateRoot,
@@ -259,11 +221,6 @@ pub(crate) fn scan_all_listening_daemons(
   enrich_uptimes(in_root)
 }
 
-/// The raw OS census, machine-wide (TS `scanAllListeningDaemons`): callers
-/// must filter to a state root before acting on any result. The `/proc`
-/// fallback joins the `lsof` groups so a system with neither `ss` nor
-/// `lsof` (the stock root-user Linux images the gate runs on) still gets a
-/// real census instead of a silently empty one.
 fn scan_listening_daemons_machine_wide(app_name: &str) -> Vec<DiscoveredDaemonProcess> {
   if let Some(stdout) = capture_stdout("ss", &["-lxp"]) {
     return parse_ss_listeners(&stdout, app_name);

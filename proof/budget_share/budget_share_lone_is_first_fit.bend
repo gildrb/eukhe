@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_share_lone_is_first_fit
-#
-# PROOF: alone, an offer that fits is within the share (what is free past
-# the reserves divided by 1: bsm.within_plain, bsa.div_one), so the first
-# scan's test is the fit (bsm.ok_plain) and it finds the first offer that
-# fits (bsm.ff).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

@@ -5,21 +5,16 @@ use eukhe_core::platform::{local_time, LocalTime};
 use eukhe_types::budget::{grouped_count as count, AuthClass, LimitValue, RunKind, RunLimits};
 use eukhe_types::quota::QuotaWindow;
 
-/// What `/budget off` and `eukhe budget off` answer.
 pub const LIMITS_OFF: &str =
   "Limits off: runs go until finished; a limit set for a run still applies.";
 
-/// An instant broken down in a time zone; `None` when the zone cannot
-/// convert it.
 pub type LocalClock<'a> = &'a dyn Fn(u64) -> Option<LocalTime>;
 
-/// The local time zone of this process.
 #[must_use]
 pub fn local_clock(epoch_ms: u64) -> Option<LocalTime> {
   local_time(UNIX_EPOCH + Duration::from_millis(epoch_ms)).ok()
 }
 
-/// The local calendar day of an instant, counted from 1970-01-01.
 #[allow(
   clippy::cast_possible_wrap,
   reason = "epoch seconds stay far inside the i64 range"
@@ -28,9 +23,6 @@ fn local_day(epoch_ms: u64, local: &LocalTime) -> i64 {
   ((epoch_ms / 1_000) as i64 + local.offset_seconds).div_euclid(86_400)
 }
 
-/// When `at_ms` is in local time, seen at `now_ms`: `19:35` today, `Sat
-/// 14:00` within the week, `2026-08-01 14:00` later; `None` when the zone
-/// cannot convert either instant.
 #[must_use]
 pub fn local_when(at_ms: u64, now_ms: u64, clock: LocalClock<'_>) -> Option<String> {
   const WEEKDAYS: [&str; 7] = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
@@ -47,7 +39,6 @@ pub fn local_when(at_ms: u64, now_ms: u64, clock: LocalClock<'_>) -> Option<Stri
   })
 }
 
-/// A time limit in its largest whole unit: `4 h`, `90 min`, `45 s`.
 fn hours(ms: u64) -> String {
   match (ms % 3_600_000, ms % 60_000) {
     (0, _) => format!("{} h", ms / 3_600_000),
@@ -56,7 +47,6 @@ fn hours(ms: u64) -> String {
   }
 }
 
-/// `a`, `a and b`, `a, b and c`.
 fn listed(items: &[String]) -> String {
   match items {
     [] => String::new(),
@@ -65,8 +55,6 @@ fn listed(items: &[String]) -> String {
   }
 }
 
-/// The limited dimensions of `limits` as the on line names them: `4 h,
-/// 4,000 tool calls and 3,200 requests`.
 fn work_limits(limits: &RunLimits) -> Vec<String> {
   let at = |value: Option<LimitValue>| value.and_then(LimitValue::at);
   let mut items = Vec::new();
@@ -89,11 +77,6 @@ fn work_limits(limits: &RunLimits) -> Vec<String> {
   items
 }
 
-/// What `/budget on` and `eukhe budget on` answer: the numbers the active
-/// profile enforces per message (`profile(kind)`: the limits a run of
-/// that kind fills with limits on), the time of the loop, scheduled and
-/// autoresearch runs, and, with a plan login (`plan_line`: the percent of
-/// each plan window a run ends at), the plan clause.
 #[must_use]
 pub fn limits_on_line(plan_line: Option<u64>, profile: &dyn Fn(RunKind) -> RunLimits) -> String {
   let work = listed(&work_limits(&profile(RunKind::Interactive)));
@@ -124,10 +107,6 @@ pub fn limits_on_line(plan_line: Option<u64>, profile: &dyn Fn(RunKind) -> RunLi
   format!("Limits on: runs end with their answer at {at}{kinds}; /budget off turns them off.")
 }
 
-/// The line `/budget on` and `eukhe budget on` answer for a model paid by
-/// `auth`: the plan clause only for a plan login (at `100 - reserve` % of
-/// each window), the numbers of the active profile (`profile`, the
-/// setting `budget.profile`, over the limits profile).
 #[must_use]
 pub fn on_line(auth: AuthClass, reserve: u64, profile: &serde_json::Value) -> String {
   let plan = match auth {
@@ -135,16 +114,12 @@ pub fn on_line(auth: AuthClass, reserve: u64, profile: &serde_json::Value) -> St
     AuthClass::ApiKey | AuthClass::Local => None,
   };
   limits_on_line(plan, &|kind: RunKind| {
-    // A profile setting that does not read leaves the limits profile
-    // alone: its error is the run's, when one starts.
     active_profile(kind, auth, profile)
       .or_else(|_| active_profile(kind, auth, &serde_json::Value::Null))
       .unwrap_or_default()
   })
 }
 
-/// A plan window as the notice names it: `the 5-hour window`, `the 7-day
-/// opus window`, or by its label when its length is unknown.
 fn window_name(window: &QuotaWindow) -> String {
   let qualifier = window
     .label
@@ -161,11 +136,6 @@ fn window_name(window: &QuotaWindow) -> String {
   format!("the {length}{qualifier} window")
 }
 
-/// The notice a run with limits off gets when the last reading of a plan
-/// window passed `100 - reserve_percent` % used: `Plan usage at 80 % of
-/// the 5-hour window (resets 18:40); the run continues. /budget on ends
-/// runs at this point.` The reset time is local (`clock`), with its day
-/// when it is not today.
 #[must_use]
 pub fn plan_usage_line(
   window: &QuotaWindow,

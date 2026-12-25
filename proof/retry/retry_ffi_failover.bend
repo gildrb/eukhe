@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_failover
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R

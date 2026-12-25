@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW restart_ffi_malformed_unless_request
-#
-# PROOF: each field the entry's decoder reads is exactly its spelling, then
-# its rest (wire_nat_exact, wire_list_exact with wire_nats_spells), and every
-# number and count it reads fits (wire_nat_decoded_fits, LWF.wrb.nats_fit);
-# the stages carry the input spelled up to their field (`pre`). So a request
-# the decoder reads is the input's spelled prefix, and when it reads none
-# the entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_supervise.bend as FS
 import ../../bend/supervise.bend as Su
@@ -21,12 +12,9 @@ import ../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../wire/base/spell.bend as LAWireSpell
 import ../wire_ffi/base.bend as LWF
 
-# s spelled up to a field a is s spelled up to its spelling b
 def smu.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# a request the decoder reads: the input is its spelling, then the rest,
-# and its numbers fit
 def smu.Req(s: String, d: Wr.Dec<FS.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -79,7 +67,6 @@ def smu.w(+s: String, +k: Nat, +s1: String, pre: {s == Wr.put_nat(k, s1) : Strin
     case Wr.Bad{}:
       Unit{}
 
-# the request the decoder reads is the input's spelled prefix, and fits
 def smu.k(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> smu.Req(s, FS.get_req.cfg(FS.get_cfg.k(d))):
   match d:
     case Wr.Got{+k, +s1}:

@@ -1,7 +1,3 @@
-# eukhe: lemmas of the desk's safety proofs about its callers: their
-# numbers (each held once, below the next one's), who is live after a
-# cut, a set, an unwait or a wake, and who a wake names.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/auth_flight.bend as F
@@ -12,12 +8,6 @@ import ../../../laws/auth_flight/safety.bend as SS
 import ./entry.bend as LAE
 import ./logic.bend as AL
 import ./desk.bend as D
-
-# Caller numbers
-# --------------
-# Every live caller's number is below the next one's (ad.below), and the
-# numbers fall from the newest to the oldest (ad.desc): each number is
-# held once.
 
 def ad.below(+m: Nat, cs: List<&2, F.Cl>) -> Bool:
   match cs:
@@ -55,7 +45,6 @@ def ad.below_set_at(hit: Bool, +j: Nat, +p: String, o: F.At, +a: F.At, +t: List<
       %ih : {Bool.and(Nat.is_lt(j, m), ad.below(m, r)) == Bool.and(Nat.is_lt(j, m), _) : Bool}
       {==}
 
-# a set keeps the numbers
 def ad.below_set(+m: Nat, +k: Nat, +a: F.At, cs: List<&2, F.Cl>) -> {ad.below(m, D.af_set(k, a, cs)) == ad.below(m, cs) : Bool}:
   match cs:
     case Nil{}:
@@ -90,7 +79,6 @@ def ad.below_cut_at(hit: Bool, +j: Nat, +p: String, +o: F.At, +t: List<&2, F.Cl>
     case False{}:
       AL.ad.and_tt(Nat.is_lt(j, m), ad.below(m, r), hj, ih)
 
-# a cut keeps every number below m
 def ad.below_cut(+m: Nat, +k: Nat, cs: List<&2, F.Cl>, h: {ad.below(m, cs) == True{} : Bool}) -> {ad.below(m, D.af_cut(k, cs)) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -154,10 +142,6 @@ def ad.desc_unwait(+p: String, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : B
           +h2 = h
           ad.desc_unwait_at(S.af_waits(p, F.Cl{j, q, o}), j, q, o, D.af_unwait(p, t), ad.below_unwait(j, p, t, AL.ad.and_l(ad.below(j, t), ad.desc(t), h2)), ad.desc_unwait(p, t, AL.ad.and_r(ad.below(j, t), ad.desc(t), h2)))
 
-# Who is live
-# -----------
-
-# a caller numbered below every live number is not live
 def ad.lt_ne2(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -180,7 +164,6 @@ def ad.below_dead(+k: Nat, cs: List<&2, F.Cl>, h: {ad.below(k, cs) == True{} : B
           %Equal.sym(Bool, Nat.is_eq(j, k), False{}, ad.lt_ne2(j, k, AL.ad.and_l(Nat.is_lt(j, k), ad.below(k, t), h2))) : {Bool.or(_, SS.af_live(k, t)) == False{} : Bool}
           ad.below_dead(k, t, AL.ad.and_r(Nat.is_lt(j, k), ad.below(k, t), h2))
 
-# from b || x with b false, x
 def ad.or_false(+b: Bool, +x: Bool, eb: {b == False{} : Bool}, h: {Bool.or(b, x) == True{} : Bool}) -> {x == True{} : Bool}:
   match b:
     case True{}:
@@ -197,7 +180,6 @@ def ad.live_below_at(v: Bool, +j: Nat, +k: Nat, +m: Nat, +t: List<&2, F.Cl>, +ev
     case False{}:
       ih(ad.or_false(Nat.is_eq(j, k), SS.af_live(k, t), ev, hl))
 
-# a live caller's number is below the next one's
 def ad.live_below(+k: Nat, +m: Nat, cs: List<&2, F.Cl>, hb: {ad.below(m, cs) == True{} : Bool}, hl: {SS.af_live(k, cs) == True{} : Bool}) -> {Nat.is_lt(k, m) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -208,7 +190,6 @@ def ad.live_below(+k: Nat, +m: Nat, cs: List<&2, F.Cl>, hb: {ad.below(m, cs) == 
           +hb2 = hb
           ad.live_below_at(Nat.is_eq(j, k), j, k, m, t, {==}, hb2, hl, h => ad.live_below(k, m, t, AL.ad.and_r(Nat.is_lt(j, m), ad.below(m, t), hb2), h))
 
-# from b || x false, b false; and x false
 def ad.nor_l(+b: Bool, +x: Bool, h: {Bool.or(b, x) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
@@ -229,9 +210,6 @@ def ad.nor_ff(+b: Bool, +x: Bool, hb: {b == False{} : Bool}, hx: {x == False{} :
 
 def ad.or_true_r(+b: Bool, +x: Bool, h: {x == True{} : Bool}) -> {Bool.or(b, x) == True{} : Bool}:
   AL.ad.or_r(b, x, h)
-
-# The found caller
-# ----------------
 
 def ad.j_of(m: Maybe<&2, F.Cl>) -> Nat:
   match m:
@@ -260,7 +238,6 @@ def ad.at_of(m: Maybe<&2, F.Cl>) -> F.At:
         case F.Cl{j, p, a}:
           a
 
-# the caller a find hit is the one found
 def ad.hit_j(-j0: Nat, -p0: String, -o0: F.At, -j: Nat, -p: String, -o: F.At, at: {Some{F.Cl{j0, p0, o0}} == Some{F.Cl{j, p, o}} : Maybe<&2, F.Cl>}) -> {j0 == j : Nat}:
   Equal.cong(Maybe<&2, F.Cl>, Nat, m => ad.j_of(m), Some{F.Cl{j0, p0, o0}}, Some{F.Cl{j, p, o}}, at)
 
@@ -277,7 +254,6 @@ def ad.find_live_at(v: Bool, +j0: Nat, +p0: String, +o0: F.At, +k: Nat, +t: List
     case False{}:
       AL.ad.or_r(Nat.is_eq(j0, k), SS.af_live(k, t), ih(at))
 
-# a caller found is live
 def ad.find_live(+k: Nat, cs: List<&2, F.Cl>, -x: F.Cl, at: {S.af_find(k, cs) == Some{x} : Maybe<&2, F.Cl>}) -> {SS.af_live(k, cs) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -295,7 +271,6 @@ def ad.live_set_at(hit: Bool, +j0: Nat, +p: String, o: F.At, +a: F.At, +t: List<
       %ih : {Bool.or(Nat.is_eq(j0, j), SS.af_live(j, r)) == Bool.or(Nat.is_eq(j0, j), _) : Bool}
       {==}
 
-# a set keeps who is live
 def ad.live_set(+j: Nat, +k: Nat, +a: F.At, cs: List<&2, F.Cl>) -> {SS.af_live(j, D.af_set(k, a, cs)) == SS.af_live(j, cs) : Bool}:
   match cs:
     case Nil{}:
@@ -312,7 +287,6 @@ def ad.dead_cut_at(hit: Bool, +j0: Nat, +p: String, +o: F.At, +t: List<&2, F.Cl>
     case False{}:
       ad.nor_ff(Nat.is_eq(j0, j), SS.af_live(j, r), hj, ih)
 
-# a caller not live is not live after a cut
 def ad.dead_cut(+j: Nat, +k: Nat, cs: List<&2, F.Cl>, h: {SS.af_live(j, cs) == False{} : Bool}) -> {SS.af_live(j, D.af_cut(k, cs)) == False{} : Bool}:
   match cs:
     case Nil{}:
@@ -331,7 +305,6 @@ def ad.dead_unwait_at(hit: Bool, +j0: Nat, +q: String, +o: F.At, +r: List<&2, F.
     case False{}:
       ad.nor_ff(Nat.is_eq(j0, j), SS.af_live(j, r), hj, ih)
 
-# a caller not live is not live after an unwait
 def ad.dead_unwait(+j: Nat, +p: String, cs: List<&2, F.Cl>, h: {SS.af_live(j, cs) == False{} : Bool}) -> {SS.af_live(j, D.af_unwait(p, cs)) == False{} : Bool}:
   match cs:
     case Nil{}:
@@ -350,7 +323,6 @@ def ad.dead_wake_at(hit: Bool, +j0: Nat, +q: String, +o: F.At, +a: F.Act, +r: Li
     case False{}:
       ih
 
-# a wake names no caller that is not live
 def ad.dead_wake(+j: Nat, +p: String, +a: F.Act, cs: List<&2, F.Cl>, h: {SS.af_live(j, cs) == False{} : Bool}) -> {SS.af_names_in(j, D.af_wake(p, a, cs)) == 0n : Nat}:
   match cs:
     case Nil{}:
@@ -369,7 +341,6 @@ def ad.gone_cut_at(v: Bool, +j0: Nat, +p: String, +o: F.At, +t: List<&2, F.Cl>, 
     case False{}:
       ad.nor_ff(Nat.is_eq(j0, k), SS.af_live(k, D.af_cut(k, t)), ev, ih)
 
-# with every number held once, a cut of k leaves no k
 def ad.gone_cut(+k: Nat, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : Bool}) -> {SS.af_live(k, D.af_cut(k, cs)) == False{} : Bool}:
   match cs:
     case Nil{}:
@@ -380,7 +351,6 @@ def ad.gone_cut(+k: Nat, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : Bool}) 
           +h2 = h
           ad.gone_cut_at(Nat.is_eq(j0, k), j0, p, o, t, k, {==}, AL.ad.and_l(ad.below(j0, t), ad.desc(t), h2), ad.gone_cut(k, t, AL.ad.and_r(ad.below(j0, t), ad.desc(t), h2)))
 
-# f(a) from f(b) and a == b
 def ad.tr(f: Bool -> Bool, +a: Bool, +b: Bool, e: {a == b : Bool}, h: {f(b) == True{} : Bool}) -> {f(a) == True{} : Bool}:
   Equal.trans(Bool, f(a), f(b), True{}, Equal.cong(Bool, Bool, f, a, b, e), h)
 
@@ -395,7 +365,6 @@ def ad.live_cut_ne_at(v: Bool, +j0: Nat, +p: String, +o: F.At, +t: List<&2, F.Cl
       %ih : {Bool.or(Nat.is_eq(j0, j), SS.af_live(j, D.af_cut(k, t))) == Bool.or(Nat.is_eq(j0, j), _) : Bool}
       {==}
 
-# a cut of k keeps every other caller's liveness
 def ad.live_cut_ne(+j: Nat, +k: Nat, cs: List<&2, F.Cl>, +ne: {Nat.is_eq(k, j) == False{} : Bool}) -> {SS.af_live(j, D.af_cut(k, cs)) == SS.af_live(j, cs) : Bool}:
   match cs:
     case Nil{}:
@@ -412,7 +381,6 @@ def ad.live_cut_sub_v(v: Bool, +j: Nat, +k: Nat, +cs: List<&2, F.Cl>, +ev: {SS.a
     case False{}:
       Logic.absurd_true({SS.af_live(j, cs) == True{} : Bool}, Equal.trans(Bool, True{}, SS.af_live(j, D.af_cut(k, cs)), False{}, Equal.sym(Bool, SS.af_live(j, D.af_cut(k, cs)), True{}, h), ad.dead_cut(j, k, cs, ev)))
 
-# a caller live after a cut was live before it
 def ad.live_cut_sub(+j: Nat, +k: Nat, +cs: List<&2, F.Cl>, h: {SS.af_live(j, D.af_cut(k, cs)) == True{} : Bool}) -> {SS.af_live(j, cs) == True{} : Bool}:
   ad.live_cut_sub_v(SS.af_live(j, cs), j, k, cs, {==}, h)
 
@@ -425,7 +393,6 @@ def ad.ends_names_at(v: Bool, +j: Nat, +a: F.Act, +t: List<&2, F.To>, +k: Nat, +
       %Equal.sym(Bool, Nat.is_eq(j, k), False{}, ev) : {Nat.is_lt(0n, Nat.add(S.af_bit(_), SS.af_names_in(k, t))) == True{} : Bool}
       ih(ad.tr(b => Nat.is_lt(0n, Nat.add(S.af_bit(Bool.and(b, SS.af_ending(a))), SS.af_ends_in(k, t))), False{}, Nat.is_eq(j, k), Equal.sym(Bool, Nat.is_eq(j, k), False{}, ev), h))
 
-# a pair that ends k's refresh names k
 def ad.ends_names(+k: Nat, xs: List<&2, F.To>, h: {Nat.is_lt(0n, SS.af_ends_in(k, xs)) == True{} : Bool}) -> {Nat.is_lt(0n, SS.af_names_in(k, xs)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -450,8 +417,6 @@ def ad.live_or_ends_at(hit: Bool, v: Bool, +j0: Nat, +q: String, +o: F.At, +t: L
       %Equal.sym(Bool, Nat.is_eq(j0, j), False{}, ev) : {Bool.or(Bool.or(_, SS.af_live(j, D.af_unwait(p, t))), Nat.is_lt(0n, SS.af_ends_in(j, D.af_wake(p, a, t)))) == True{} : Bool}
       ih(ad.or_false(Nat.is_eq(j0, j), SS.af_live(j, t), ev, h))
 
-# a live caller stays live through an unwait, or the wake of the same
-# callers ends its refresh
 def ad.live_or_ends(+j: Nat, +p: String, +a: F.Act, cs: List<&2, F.Cl>, +ea: {SS.af_ending(a) == True{} : Bool}, h: {SS.af_live(j, cs) == True{} : Bool}) -> {Bool.or(SS.af_live(j, D.af_unwait(p, cs)), Nat.is_lt(0n, SS.af_ends_in(j, D.af_wake(p, a, cs)))) == True{} : Bool}:
   match cs:
     case Nil{}:
@@ -482,8 +447,6 @@ def ad.wake_once_at(hit: Bool, v: Bool, +j0: Nat, +q: String, +o: F.At, +t: List
       %Equal.sym(Bool, Nat.is_eq(j0, k), False{}, ev) : ({SS.af_names_in(k, D.af_wake(p, a, t)) == 1n : Nat} & {Bool.or(_, SS.af_live(k, D.af_unwait(p, t))) == False{} : Bool})
       ih(named)
 
-# with every number held once, a caller a wake names is named once and
-# is not live after the unwait of the same callers
 def ad.wake_once(+k: Nat, +p: String, +a: F.Act, cs: List<&2, F.Cl>, h: {ad.desc(cs) == True{} : Bool}, named: {Nat.is_lt(0n, SS.af_names_in(k, D.af_wake(p, a, cs))) == True{} : Bool}) -> ({SS.af_names_in(k, D.af_wake(p, a, cs)) == 1n : Nat} & {SS.af_live(k, D.af_unwait(p, cs)) == False{} : Bool}):
   match cs:
     case Nil{}:

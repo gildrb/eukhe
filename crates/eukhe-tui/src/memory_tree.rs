@@ -13,18 +13,12 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{line_width, truncate_line};
 use crate::{Line, Span};
 
-/// The frame's rows outside the header and the content window: the rule,
-/// the blank under the header, the key hint, and the trailing blank.
 const FIXED_FRAME_ROWS: usize = 4;
 
-/// The scroll indicator's row (shown when the window is partial).
 const SCROLL_INDICATOR_ROWS: usize = 1;
 
-/// The columns before a row's tree indent: the selection pointer and a
-/// space.
 const POINTER_COLUMNS: usize = 2;
 
-/// One line of the tree, `id+n`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 struct NodeKey {
   id: u64,
@@ -58,32 +52,22 @@ impl From<NodeKey> for MemoryZoom {
   }
 }
 
-/// What one level of the tree holds on the client.
 #[derive(Debug)]
 enum Level {
-  /// Asked, not answered yet.
   Loading,
-  /// Summary lines, oldest first.
   Lines(Vec<MemoryTreeNode>),
-  /// The one message under an `id+1` line.
   Message(MemoryTreeMessage),
-  /// The daemon names no line there.
   NoLine,
-  /// The session keeps no chat memory.
   NoMemory,
-  /// The fetch failed; opening the line again asks again.
   Failed(UiFetchError),
 }
 
-/// A selectable row group: a node's line (with its full summary while
-/// selected) or a message under its `id+1` node.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Item {
   Node(NodeKey),
   Message(NodeKey),
 }
 
-/// Where an item's rows sit in the last laid-out content.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct ItemSpan {
   item: Item,
@@ -91,11 +75,9 @@ struct ItemSpan {
   last: usize,
 }
 
-/// One flattened row group, in display order.
 struct FlatRow<'a> {
   kind: RowKind<'a>,
   depth: usize,
-  /// The node this row opens under; `None` at the top level.
   parent: Option<NodeKey>,
 }
 
@@ -124,50 +106,33 @@ enum Direction {
   Forward,
 }
 
-/// How an open key treats a node that is already open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum OpenKey {
-  /// Right: step into the first child.
   Descend,
-  /// Enter: close it again.
   Toggle,
 }
 
-/// One fetched level: the line asked (`None` for the view) and the
-/// daemon's answer (`Ok(None)`: the session keeps no chat memory).
 #[derive(Debug)]
 pub(crate) struct MemoryTreeFetch {
   pub node: Option<MemoryZoom>,
   pub reply: Result<Option<MemoryTree>, UiFetchError>,
 }
 
-/// The outcome of one key press on the tree.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryTreeAction {
-  /// Consumed (navigation, or an inert key).
   None,
-  /// Close the panel.
   Close,
-  /// A line opened whose children are not cached: fetch them.
   Fetch(MemoryZoom),
 }
 
-/// The `/memory` tree panel's state.
 #[derive(Debug)]
 pub struct MemoryTreeView {
-  /// The newest status a reply carried; `None` until the first lands.
   status: Option<MemoryStatusSnapshot>,
-  /// Every fetched level, keyed by the line it opens (`None`: the view).
   levels: HashMap<Option<NodeKey>, Level>,
-  /// The open lines.
   expanded: HashSet<NodeKey>,
   selected: Option<Item>,
-  /// The content window's first row.
   scroll: usize,
-  /// The content window's height from the last paint (a render always
-  /// precedes a key press).
   visible_rows: usize,
-  /// The item spans from the last paint.
   spans: Vec<ItemSpan>,
 }
 
@@ -178,7 +143,6 @@ impl Default for MemoryTreeView {
 }
 
 impl MemoryTreeView {
-  /// A tree whose top level is being fetched.
   #[must_use]
   pub fn new() -> Self {
     Self {
@@ -192,8 +156,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// Fold one fetched level in. The first top level selects the newest
-  /// line (the bottom of the view).
   pub(crate) fn apply(&mut self, fetch: MemoryTreeFetch) {
     let level = match fetch.reply {
       Ok(None) => Level::NoMemory,
@@ -213,8 +175,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// Every row group in display order: each level's rows, an open
-  /// line's level right under it.
   fn flatten(&self) -> Vec<FlatRow<'_>> {
     let mut out = Vec::new();
     self.walk(None, 0, &mut out);
@@ -248,8 +208,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// The selectable items in display order, each with the line it
-  /// opens under.
   fn items(&self) -> Vec<(Item, Option<NodeKey>)> {
     self
       .flatten()
@@ -272,8 +230,6 @@ impl MemoryTreeView {
     self.reveal();
   }
 
-  /// Keep the selected item in the window: a short one whole, a tall
-  /// one (a long message or summary) filling the window.
   fn reveal(&mut self) {
     let Some(span) = self.selected_span() else {
       return;
@@ -290,8 +246,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// One step: a tall selected item scrolls through its own rows
-  /// first; otherwise the selection moves to the neighbouring item.
   fn step(&mut self, direction: Direction) {
     let visible = self.visible_rows.max(1);
     if let Some(span) = self.selected_span() {
@@ -328,9 +282,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// Right/Enter on a line: open it (fetching its level unless cached
-  /// or already in flight). On an open line, Right steps into its first
-  /// child and Enter closes it. A message opens nothing.
   fn open(&mut self, key: OpenKey) -> MemoryTreeAction {
     let Some(Item::Node(node)) = self.selected else {
       return MemoryTreeAction::None;
@@ -364,7 +315,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// Left: close the selected open line, else select its parent line.
   fn back(&mut self) {
     let Some(item) = self.selected else {
       return;
@@ -384,9 +334,6 @@ impl MemoryTreeView {
     }
   }
 
-  /// One key press: the arrows and page keys move, Right/Enter open,
-  /// Left closes or climbs, Esc/q/Ctrl+C close the panel; every other
-  /// key is consumed.
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> MemoryTreeAction {
     if key == "ctrl+c" || key == "q" {
       return MemoryTreeAction::Close;
@@ -427,9 +374,6 @@ impl MemoryTreeView {
     MemoryTreeAction::None
   }
 
-  /// A node's line: the pointer, the tree indent and open marker,
-  /// `id+n`, the date span, the kind tags and the summary's first line,
-  /// cut to `width`; and whether the cut hid anything.
   fn node_row(
     &self,
     theme: &Theme,
@@ -474,7 +418,6 @@ impl MemoryTreeView {
     )
   }
 
-  /// The content rows at `width` and where each item sits in them.
   fn layout(&self, theme: &Theme, width: usize) -> (Vec<Line>, Vec<ItemSpan>) {
     let mut lines: Vec<Line> = Vec::new();
     let mut spans = Vec::new();
@@ -557,10 +500,6 @@ impl MemoryTreeView {
     (lines, spans)
   }
 
-  /// Render the panel at the current row budget: the rule, the status
-  /// header (and the compactor's unresolved failure), a blank, the
-  /// content window, the scroll indicator when the window is partial,
-  /// the key hint and one blank under it. Never taller than the budget.
   pub fn render(
     &mut self,
     theme: &Theme,
@@ -628,7 +567,6 @@ impl MemoryTreeView {
     lines
   }
 
-  /// The selection pointer cell in front of `item`'s first row.
   fn pointer(&self, item: Option<Item>) -> String {
     if item.is_some() && self.selected == item {
       format!("{} ", crate::glyphs::POINTER)
@@ -638,8 +576,6 @@ impl MemoryTreeView {
   }
 }
 
-/// `YYYY-MM-DD` and `HH:MM` of an RFC 3339 date in its own (local)
-/// offset; `None` for anything else.
 fn stamp(date: &str) -> Option<(&str, &str)> {
   let (day, rest) = date.split_once('T')?;
   let time = rest.get(..5)?;
@@ -650,10 +586,6 @@ fn stamp(date: &str) -> Option<(&str, &str)> {
   well_formed.then_some((day, time))
 }
 
-/// A node's dates, compact: `2026-10-01 09:00` alone when both ends fall
-/// in one minute, else ` -> ` and the end without what it shares with the
-/// start: `09:30` the same day, `10-02 10:00` the same year, the full
-/// date otherwise. Dates that do not parse show as sent.
 pub(crate) fn date_span(first: &str, last: &str) -> String {
   let arrow = crate::glyphs::ARROW;
   let (Some((first_day, first_time)), Some((last_day, last_time))) = (stamp(first), stamp(last))
@@ -676,13 +608,10 @@ pub(crate) fn date_span(first: &str, last: &str) -> String {
   }
 }
 
-/// A message's date, compact: `2026-10-03 08:00`.
 fn message_date(date: &str) -> String {
   stamp(date).map_or_else(|| one_line(date), |(day, time)| format!("{day} {time}"))
 }
 
-/// The kinds under a node: `user 3, talk 2, tool 4`, in the daemon's
-/// order (most frequent first).
 pub(crate) fn kind_tags(kinds: &[MemoryKindCount]) -> String {
   kinds
     .iter()
@@ -691,13 +620,10 @@ pub(crate) fn kind_tags(kinds: &[MemoryKindCount]) -> String {
     .join(", ")
 }
 
-/// A summary's first line, sanitized to one display line.
 pub(crate) fn summary_line(summary: &str) -> String {
   one_line(summary.lines().next().unwrap_or_default())
 }
 
-/// The key hint: move, open, back, close -- each only while bound; the
-/// close names Ctrl+C when the cancel binding is gone (always handled).
 fn hint_text(kb: &KeybindingsManager) -> String {
   let close = kb.key_label_or("tui.select.cancel", "Ctrl+C");
   [

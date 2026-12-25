@@ -62,7 +62,6 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
     .unwrap();
   assert_eq!(placed.state.status(), SubmissionStatus::Done);
 
-  // Raw history is unchanged; one summary entry heads the first kept entry, u3.
   let after = all_entries(&chat.root, context()).await.unwrap();
   assert_eq!(after[..before.len()], before[..]);
   let marker = after.last().unwrap();
@@ -85,7 +84,6 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
     "The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>"
   );
 
-  // The model context is the summary followed by the kept entries.
   let view = chat
     .root
     .context(context(), crate::harness::types::ContextOptions::default())
@@ -100,8 +98,6 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
     [wrapped, text("u3", 100), text("a3", 100)]
   );
 
-  // The summarizer saw the serialized prefix, the prompt, and the
-  // instructions, without tools or caching.
   let request = chat.faux.summary_requests()[0].clone();
   assert_eq!(request.messages.len(), 2);
   let prompt = user_text(request.messages.get(1));
@@ -117,12 +113,9 @@ async fn places_the_summary_at_once_when_idle_and_keeps_raw_history() {
   assert_eq!(options.stream.session_id, Some(provider.session_id));
   assert_eq!(options.deferred, None);
 
-  // The summarizer's spend is in the ledger, and nothing counts it again later.
   assert!(input_tokens(&chat).await > usage_before);
   turn(&chat, "next", "done").await;
   let agent = chat.faux.last_agent_messages();
-  // The next request: one complete system baseline leading, then the
-  // summary, the kept turn and the new input.
   assert_eq!(
     agent.iter().map(role).collect::<Vec<_>>(),
     ["system", "user", "user", "assistant", "user"]
@@ -268,7 +261,6 @@ async fn compaction_strips_retained_thinking_only_from_active_replay() {
   chat.harness.close(context()).await.unwrap();
 }
 
-// Regression coverage for #10424.
 #[tokio::test]
 async fn creates_provider_state_before_a_legacy_conversations_summarization_request() {
   let chat = open(OpenOptions::default()).await;
@@ -332,7 +324,6 @@ async fn keeps_working_while_busy_and_places_the_summary_at_the_next_final_bound
   );
   let placed = submission(&chat, id).await.wait(context()).await.unwrap();
   assert_eq!(placed.state.status(), SubmissionStatus::Done);
-  // The summary follows the answer; the kept range still includes the busy turn.
   let kinds = kinds(&chat.root).await;
   assert_eq!(
     kinds[kinds.len() - 3..],
@@ -377,7 +368,6 @@ async fn places_a_queued_summary_at_post_tools_and_the_run_continues_in_the_comp
     input.wait(context()).await.unwrap().state.status(),
     SubmissionStatus::Done
   );
-  // The continuation request starts with the summary.
   let continuation = chat.faux.last_agent_messages();
   assert!(first_user_text(&continuation).contains("<summary>\nSUMMARY\n</summary>"));
   let kinds = kinds(&chat.root).await;
@@ -393,8 +383,6 @@ async fn places_a_queued_summary_at_post_tools_and_the_run_continues_in_the_comp
   chat.harness.close(context()).await.unwrap();
 }
 
-/// An aborted run leaves its follow-up queued (a failed run would run it);
-/// a manual compaction places its summary and then runs the follow-up.
 #[tokio::test]
 async fn runs_follow_ups_left_by_an_aborted_run_after_placing_the_summary() {
   let chat = open(OpenOptions::default()).await;
@@ -433,7 +421,6 @@ async fn runs_follow_ups_left_by_an_aborted_run_after_placing_the_summary() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// Assert `id` settled `unanswered` with `stale`.
 async fn assert_stale(chat: &super::Chat, id: crate::types::SubmissionId) {
   let record = submission(chat, id).await.status(context()).await.unwrap();
   assert_eq!(record.state.status(), SubmissionStatus::Unanswered);
@@ -479,8 +466,6 @@ async fn does_not_make_the_conversation_busy_a_submission_during_summarization_s
     .faux
     .agent(gated(&answer_gate, answer("a4"), Some(&answer_reached)));
   let input = submit(&chat, "u4").await;
-  // Placed and answered immediately with the uncompacted context, not
-  // queued behind the compaction.
   assert_eq!(
     input.status(context()).await.unwrap().state.status(),
     SubmissionStatus::Placed
@@ -490,8 +475,6 @@ async fn does_not_make_the_conversation_busy_a_submission_during_summarization_s
     first_user_text(&chat.faux.last_agent_messages()),
     text("u1", 100)
   );
-  // The summary is ready while the run is busy, so it queues and lands
-  // after the answer.
   summary_gate.resolve(());
   let outcome = result(&chat, id).await;
   let placed = submission(&chat, submission_id(&outcome)).await;
@@ -557,7 +540,6 @@ async fn lets_the_compaction_that_cuts_furthest_win_whatever_finishes_first() {
   assert!(matches!(later, TaskOutcome::Completed { .. }));
   first.resolve(());
   let outcome = result(&chat, early).await;
-  // The early compaction cut at u3, before the later cut at u4.
   assert_stale(&chat, submission_id(&outcome)).await;
   let messages = chat
     .root
@@ -573,7 +555,6 @@ async fn lets_the_compaction_that_cuts_furthest_win_whatever_finishes_first() {
 async fn places_an_older_selected_summary_that_cuts_later_than_the_newer_one() {
   let chat = open(OpenOptions::default()).await;
   history(&chat).await;
-  // A: small budget, late cut; selected first, finishes last.
   let gate = deferred();
   let reached = deferred();
   chat
@@ -581,7 +562,6 @@ async fn places_an_older_selected_summary_that_cuts_later_than_the_newer_one() {
     .summary(gated(&gate, summary("A"), Some(&reached)));
   let a = compact(&chat, None).await;
   reached.wait().await;
-  // B: larger budget, earlier cut; placed first.
   chat.set_policy(CompactionPolicy {
     keep_recent_tokens: 350.0,
     ..MANUAL
@@ -618,8 +598,6 @@ async fn places_an_older_selected_summary_that_cuts_later_than_the_newer_one() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// Two summaries queued in one busy run, selected with `keeps`; the second
-/// is stale only when it cuts before the first.
 async fn places_two_queued_summaries_in_one_boundary(keeps: [f64; 2], stale: bool) {
   let chat = open(OpenOptions::default()).await;
   history(&chat).await;
@@ -707,8 +685,6 @@ async fn is_aborted_by_conversation_abort_an_already_queued_summary_survives_it(
     .iter()
     .any(|kind| kind == "pi.compaction"));
 
-  // Queued while busy, then Esc: the queued write stays and lands with the
-  // next run's boundary.
   let busy = deferred();
   chat
     .faux
@@ -754,7 +730,6 @@ async fn is_ordinary_work_idle_waits_include_it() {
   let id = compact(&chat, None).await;
   reached.wait().await;
   let wait = tokio::spawn(chat.root.wait_for_idle(context()));
-  // TS sleeps 20 ms; flushing pending work shows the same: it still waits.
   assert!(!settled(&wait).await);
   gate.resolve(());
   wait.await.unwrap().unwrap();
@@ -778,7 +753,6 @@ async fn enables_scheduling_right_after_open() {
     },
   );
   let id = root.compact(None, context()).await.unwrap();
-  // get_task() only reads, so progress here comes from compact() itself.
   wait_for(
     || {
       let task = harness.get_task(id, context());

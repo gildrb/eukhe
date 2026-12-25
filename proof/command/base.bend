@@ -1,11 +1,3 @@
-# eukhe: lemmas the proofs of area command share
-#
-# Shared lemmas of the proofs of LAWS.bend section commands
-# (bend/command.bend): the logic and list kit, the model's helpers equal
-# to the spec helpers (same/cmd_eq, by_path/cmd_lookup, kid/cmd_is_kid,
-# lows/cmd_lower, join/cmd_render, ...), the words of a rendered line,
-# and the walk over the names of a declared path. Lemma names: cb_.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../bend/ffi_command.bend as FCmd
@@ -46,9 +38,6 @@ def cb_not_true(+a: Bool, e: {Bool.not(a) == True{} : Bool}) -> {a == False{} : 
     case True{}:
       LLogicLogic.absurd({True{} == False{} : Bool}, e)
 
-# Lists
-# -----
-
 def cb_app_nil(-A: Data, xs: List<&2, A>) -> {List.append(&2, A, xs, Nil{}) == xs : List<&2, A>}:
   match xs:
     case Nil{}:
@@ -80,9 +69,6 @@ def cb_eq_sym(a: List<&2, Nat>, b: List<&2, Nat>) -> {Command.cmd_eq(a, b) == Co
       %cb_nat_sym(x, y) : {Bool.and(Nat.is_eq(x, y), Command.cmd_eq(xs, ys)) == Bool.and(_, Command.cmd_eq(ys, xs)) : Bool}
       %cb_eq_sym(xs, ys) : {Bool.and(Nat.is_eq(x, y), Command.cmd_eq(xs, ys)) == Bool.and(Nat.is_eq(x, y), _) : Bool}
       {==}
-
-# Lowercase
-# ---------
 
 def cb_le_lt(a: Nat, b: Nat) -> {Nat.is_le(a, b) == Bool.not(Nat.is_lt(b, a)) : Bool}:
   match a b:
@@ -120,13 +106,11 @@ def cb_pick_up(b: Bool, -c: Nat) -> {Cmd.low.pick(b, c) == Command.cmd_lower.up(
     case False{}:
       {==}
 
-# the model's low is cmd_lower.c
 def cb_low(+c: Nat) -> {Cmd.low(c) == Command.cmd_lower.c(c) : Nat}:
   %cb_le_lt(65n, c) : {Cmd.low(c) == Command.cmd_lower.up(Bool.and(_, Nat.is_lt(c, 91n)), c) : Nat}
   %cb_le_succ(c, 90n) : {Cmd.low(c) == Command.cmd_lower.up(Bool.and(Nat.is_le(65n, c), _), c) : Nat}
   cb_pick_up(Bool.and(Nat.is_le(65n, c), Nat.is_le(c, 90n)), c)
 
-# the model's lows is cmd_lower
 def cb_lows(w: List<&2, Nat>) -> {Cmd.lows(w) == Command.cmd_lower(w) : List<&2, Nat>}:
   match w:
     case Nil{}:
@@ -136,14 +120,12 @@ def cb_lows(w: List<&2, Nat>) -> {Cmd.lows(w) == Command.cmd_lower(w) : List<&2,
       %cb_low(c) : {Cmd.low(c) <> Cmd.lows(r) == _ <> Cmd.lows(r) : List<&2, Nat>}
       {==}
 
-# a name is its own lowercase
 def cb_name_low(+w: List<&2, Nat>, h: {Command.cmd_name_ok(w) == True{} : Bool}) -> {Command.cmd_lower(w) == w : List<&2, Nat>}:
   LLogicNat.cb_eq(Command.cmd_lower(w), w, LLogicBool.and_r(Command.cmd_typed(w), Command.cmd_eq(Command.cmd_lower(w), w), h))
 
 def cb_name_lows(+w: List<&2, Nat>, h: {Command.cmd_name_ok(w) == True{} : Bool}) -> {Cmd.lows(w) == w : List<&2, Nat>}:
   Equal.trans(List<&2, Nat>, Cmd.lows(w), Command.cmd_lower(w), w, cb_lows(w), cb_name_low(w, h))
 
-# a typed word has no space
 def cb_typed_spaceless(w: List<&2, Nat>, h: {Command.cmd_typed(w) == True{} : Bool}) -> {Command.cmd_spaceless(w) == True{} : Bool}:
   match w:
     case Nil{}:
@@ -154,10 +136,6 @@ def cb_typed_spaceless(w: List<&2, Nat>, h: {Command.cmd_typed(w) == True{} : Bo
 def cb_name_spaceless(+w: List<&2, Nat>, h: {Command.cmd_name_ok(w) == True{} : Bool}) -> {Command.cmd_spaceless(w) == True{} : Bool}:
   cb_typed_spaceless(w, LLogicBool.and_l(Command.cmd_typed(w), Command.cmd_eq(Command.cmd_lower(w), w), h))
 
-# Words
-# -----
-
-# the chars of w put before the first word of ws
 def cb_put(w: List<&2, Nat>, ws: List<&2, List<&2, Nat>>) -> List<&2, List<&2, Nat>>:
   match w:
     case Nil{}:
@@ -165,7 +143,6 @@ def cb_put(w: List<&2, Nat>, ws: List<&2, List<&2, Nat>>) -> List<&2, List<&2, N
     case Con{c, r}:
       Cmd.put_word(c, cb_put(r, ws))
 
-# the words of a spaceless w and then s: w joins the first word of s
 def cb_words_app(w: List<&2, Nat>, -s: List<&2, Nat>, +h: {Command.cmd_spaceless(w) == True{} : Bool}) -> {Cmd.words(List.append(&2, Nat, w, s)) == cb_put(w, Cmd.words(s)) : List<&2, List<&2, Nat>>}:
   match w:
     case Nil{}:
@@ -184,7 +161,6 @@ def cb_put_con(w: List<&2, Nat>, -v: List<&2, Nat>, -rest: List<&2, List<&2, Nat
       %Equal.sym(List<&2, List<&2, Nat>>, cb_put(r, v <> rest), List.append(&2, Nat, r, v) <> rest, cb_put_con(r, v, rest)) : {Cmd.put_word(c, _) == (c <> List.append(&2, Nat, r, v)) <> rest : List<&2, List<&2, Nat>>}
       {==}
 
-# the words of a space and then the rendered words of rest
 def cb_words_sep(rest: List<&2, List<&2, Nat>>, +h: {Command.cmd_all_spaceless(rest) == True{} : Bool}) -> {Cmd.words(Command.cmd_sep(rest)) == Nil{} <> rest : List<&2, List<&2, Nat>>}:
   match rest:
     case Nil{}:
@@ -197,14 +173,12 @@ def cb_words_sep(rest: List<&2, List<&2, Nat>>, +h: {Command.cmd_all_spaceless(r
       %cb_words_app(v, Command.cmd_sep(r), hv) : {Nil{} <> Cmd.words(List.append(&2, Nat, v, Command.cmd_sep(r))) == Nil{} <> _ : List<&2, List<&2, Nat>>}
       {==}
 
-# the words of a rendered nonempty list of spaceless words are the list
 def cb_words_render(+x: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, +h: {Command.cmd_all_spaceless(x <> rest) == True{} : Bool}) -> {Cmd.words(Command.cmd_render(x <> rest)) == x <> rest : List<&2, List<&2, Nat>>}:
   %cb_app_nil(Nat, x) : {Cmd.words(Command.cmd_render(x <> rest)) == _ <> rest : List<&2, List<&2, Nat>>}
   %cb_put_con(x, Nil{}, rest) : {Cmd.words(Command.cmd_render(x <> rest)) == _ : List<&2, List<&2, Nat>>}
   %cb_words_sep(rest, LLogicBool.and_r(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h)) : {Cmd.words(Command.cmd_render(x <> rest)) == cb_put(x, _) : List<&2, List<&2, Nat>>}
   cb_words_app(x, Command.cmd_sep(rest), LLogicBool.and_l(Command.cmd_spaceless(x), Command.cmd_all_spaceless(rest), h))
 
-# the words of q and then the words of r, spaceless, render to q ++ r
 def cb_words_render_app(q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, +more: List<&2, List<&2, Nat>>, h: {Command.cmd_all_spaceless(List.append(&2, List<&2, Nat>, q, w <> more)) == True{} : Bool}) -> {Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, w <> more))) == List.append(&2, List<&2, Nat>, q, w <> more) : List<&2, List<&2, Nat>>}:
   match q:
     case Nil{}:
@@ -219,7 +193,6 @@ def cb_all_spaceless_app(a: List<&2, List<&2, Nat>>, -b: List<&2, List<&2, Nat>>
     case Con{+w, +r}:
       LBool.cb_and_intro(Command.cmd_spaceless(w), Command.cmd_all_spaceless(List.append(&2, List<&2, Nat>, r, b)), LLogicBool.and_l(Command.cmd_spaceless(w), Command.cmd_all_spaceless(r), ha), cb_all_spaceless_app(r, b, LLogicBool.and_r(Command.cmd_spaceless(w), Command.cmd_all_spaceless(r), ha), hb))
 
-# names are spaceless words
 def cb_names_spaceless(ws: List<&2, List<&2, Nat>>, +h: {Command.cmd_names_ok(ws) == True{} : Bool}) -> {Command.cmd_all_spaceless(ws) == True{} : Bool}:
   match ws:
     case Nil{}:
@@ -234,11 +207,9 @@ def cb_names_app_r(a: List<&2, List<&2, Nat>>, -b: List<&2, List<&2, Nat>>, h: {
     case Con{+w, +r}:
       cb_names_app_r(r, b, LLogicBool.and_r(Command.cmd_name_ok(w), Command.cmd_names_ok(List.append(&2, List<&2, Nat>, r, b)), h))
 
-# the last name of a path of names is a name
 def cb_names_last(+q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, h: {Command.cmd_names_ok(List.append(&2, List<&2, Nat>, q, [x])) == True{} : Bool}) -> {Command.cmd_name_ok(x) == True{} : Bool}:
   LLogicBool.and_l(Command.cmd_name_ok(x), True{}, cb_names_app_r(q, [x], h))
 
-# the words before the last, and the last
 def cb_cut_go(ws: List<&2, List<&2, Nat>>, -p: List<&2, Nat>, -w: List<&2, Nat>) -> {Cmd.cut.go(List.append(&2, List<&2, Nat>, ws, [p]), w) == (w <> ws, p) : List<&2, List<&2, Nat>> & List<&2, Nat>}:
   match ws:
     case Nil{}:
@@ -262,16 +233,12 @@ def cb_join_go(rest: List<&2, List<&2, Nat>>, +w: List<&2, Nat>) -> {Cmd.join.go
       %cb_join_go(r, v) : {List.append(&2, Nat, w, 32n <> Cmd.join.go(r, v)) == List.append(&2, Nat, w, 32n <> _) : List<&2, Nat>}
       {==}
 
-# the model's join is cmd_render
 def cb_join(ws: List<&2, List<&2, Nat>>) -> {Cmd.join(ws) == Command.cmd_render(ws) : List<&2, Nat>}:
   match ws:
     case Nil{}:
       {==}
     case Con{+w, +r}:
       cb_join_go(r, w)
-
-# The table
-# ---------
 
 def cb_ent_path(e: Cmd.Ent) -> {Cmd.Ent.path(e) == Command.cmd_ent_path(e) : List<&2, List<&2, Nat>>}:
   match e:
@@ -285,7 +252,6 @@ def cb_pick(b: Bool, -e: Cmd.Ent, -m: Maybe<&2, Cmd.Ent>) -> {Cmd.pick(b, e, m) 
     case False{}:
       {==}
 
-# the model's by_path is cmd_lookup
 def cb_by_path(t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>) -> {Cmd.by_path(t, p) == Command.cmd_lookup(t, p) : Maybe<&2, Cmd.Ent>}:
   match t:
     case Nil{}:
@@ -317,7 +283,6 @@ def cb_kid_root(-y: List<&2, Nat>, ys: List<&2, List<&2, Nat>>) -> {Cmd.kid(Nil{
     case Con{z, zs}:
       {==}
 
-# the model's kid is cmd_is_kid
 def cb_kid(q: List<&2, List<&2, Nat>>, p: List<&2, List<&2, Nat>>) -> {Cmd.kid(q, p) == Command.cmd_is_kid(q, p) : Bool}:
   match q p:
     case Nil{} Nil{}:
@@ -335,7 +300,6 @@ def cb_kid(q: List<&2, List<&2, Nat>>, p: List<&2, List<&2, Nat>>) -> {Cmd.kid(q
       %LCommand.cb_same(x, y) : {Bool.and(Cmd.same(x, y), Cmd.kid(xs, z <> zs)) == Bool.and(_, Cmd.kid(xs, z <> zs)) : Bool}
       {==}
 
-# the model's kids.any is cmd_has_kid
 def cb_kids_any(t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>) -> {Cmd.kids.any(t, q) == Command.cmd_has_kid(t, q) : Bool}:
   match t:
     case Nil{}:
@@ -345,7 +309,6 @@ def cb_kids_any(t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>) -> {Cmd.kids.
       %cb_kid(q, p) : {Bool.or(Cmd.kid(q, p), Cmd.kids.any(rest, q)) == Bool.or(_, Cmd.kids.any(rest, q)) : Bool}
       {==}
 
-# the model's has is cmd_in
 def cb_has(xs: List<&2, List<&2, Nat>>, +x: List<&2, Nat>) -> {Cmd.has(xs, x) == Command.cmd_in(x, xs) : Bool}:
   match xs:
     case Nil{}:
@@ -362,7 +325,6 @@ def cb_last_go(p: List<&2, List<&2, Nat>>, -x: List<&2, Nat>) -> {Cmd.last.go(p,
     case Con{y, rest}:
       cb_last_go(rest, y)
 
-# the model's last is cmd_last
 def cb_last(p: List<&2, List<&2, Nat>>) -> {Cmd.last(p) == Command.cmd_last(p) : List<&2, Nat>}:
   match p:
     case Nil{}:
@@ -379,7 +341,6 @@ def cb_alias_cond(+q: List<&2, List<&2, Nat>>, +p: List<&2, List<&2, Nat>>, +a: 
   %cb_kid(q, p) : {Bool.and(Cmd.kid(q, p), Cmd.has(a, x)) == Bool.and(_, Cmd.has(a, x)) : Bool}
   {==}
 
-# no child of q has the alias x: by_alias finds none
 def cb_alias_none(t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +h: {Command.cmd_alias_kid(t, q, x) == False{} : Bool}) -> {Cmd.by_alias(t, q, x) == None{} : Maybe<&2, Cmd.Ent>}:
   match t:
     case Nil{}:
@@ -390,9 +351,6 @@ def cb_alias_none(t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +x: List<&2
       +hb = Equal.trans(Bool, b, c, False{}, cb_alias_cond(q, p, a, x), cb_or_false_l(c, Command.cmd_alias_kid(rest, q, x), h))
       Equal.trans(Maybe<&2, Cmd.Ent>, Cmd.pick(b, Cmd.Ent{p, a, r, f, g}, Cmd.by_alias(rest, q, x)), Cmd.by_alias(rest, q, x), None{}, cb_pick_false(b, Cmd.Ent{p, a, r, f, g}, Cmd.by_alias(rest, q, x), hb), cb_alias_none(rest, q, x, cb_or_false_r(c, Command.cmd_alias_kid(rest, q, x), h)))
 
-# Declared paths
-# --------------
-
 def cb_some_none(m: Maybe<&2, Cmd.Ent>, h: {Command.cmd_some(m) == False{} : Bool}) -> {m == None{} : Maybe<&2, Cmd.Ent>}:
   match m:
     case None{}:
@@ -400,7 +358,6 @@ def cb_some_none(m: Maybe<&2, Cmd.Ent>, h: {Command.cmd_some(m) == False{} : Boo
     case Some{e}:
       cb_absurd2({Some{e} == None{} : Maybe<&2, Cmd.Ent>}, h)
 
-# the entry m (an answer of cmd_lookup) has the path p
 def cb_fits(m: Maybe<&2, Cmd.Ent>, p: List<&2, List<&2, Nat>>) -> Bool:
   match m:
     case None{}:
@@ -415,7 +372,6 @@ def cb_fits_at(b: Bool, -e: Cmd.Ent, -m: Maybe<&2, Cmd.Ent>, -p: List<&2, List<&
     case False{}:
       ih
 
-# cmd_lookup answers an entry of the path it was asked for
 def cb_lookup_fits(t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>) -> {cb_fits(Command.cmd_lookup(t, p), p) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -431,7 +387,6 @@ def cb_decl_names_at(b: Bool, +q: List<&2, List<&2, Nat>>, +p: List<&2, List<&2,
     case False{}:
       ih(d)
 
-# in a well-formed table every name of a declared path is a name
 def cb_decl_names(t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, +ok: {Command.cmd_wf(t) == True{} : Bool}, d: {Command.cmd_declared(t, p) == True{} : Bool}) -> {Command.cmd_names_ok(p) == True{} : Bool}:
   match t:
     case Nil{}:
@@ -440,7 +395,6 @@ def cb_decl_names(t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, +ok: {Comma
       +hh = LLogicBool.and_l(Bool.and(Command.cmd_names_ok(q), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok)
       cb_decl_names_at(Command.cmd_path_eq(q, p), q, p, Cmd.Ent{q, a, r, f, g}, Command.cmd_lookup(rest, p), {==}, LLogicBool.and_l(Command.cmd_names_ok(q), Command.cmd_names_ok(a), hh), d, d2 => cb_decl_names(rest, p, LLogicBool.and_r(Bool.and(Command.cmd_names_ok(q), Command.cmd_names_ok(a)), Command.cmd_wf(rest), ok), d2))
 
-# every name of a walked path is a name
 def cb_walks_names(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, ok: {Command.cmd_wf(t) == True{} : Bool}, h: {Command.cmd_walks(t, q) == True{} : Bool}) -> {Command.cmd_names_ok(q) == True{} : Bool}:
   match q:
     case Nil{}:
@@ -448,17 +402,12 @@ def cb_walks_names(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, ok: {Comma
     case Con{+x, +rest}:
       cb_decl_names(t, x <> rest, ok, LList.cb_walks_decl(rest, x, t, Nil{}, h))
 
-# the words of the line of a walked path q and a spaceless last word p
 def cb_words_last(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, ok: {Command.cmd_wf(t) == True{} : Bool}, on: {Command.cmd_walks(t, q) == True{} : Bool}, hp: {Command.cmd_spaceless(p) == True{} : Bool}) -> {Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p]))) == List.append(&2, List<&2, Nat>, q, [p]) : List<&2, List<&2, Nat>>}:
   cb_words_render_app(q, p, Nil{}, cb_all_spaceless_app(q, [p], cb_names_spaceless(q, cb_walks_names(t, q, ok, on)), LBool.cb_and_intro(Command.cmd_spaceless(p), True{}, hp, {==})))
 
-# ... and its cut: the path, and the last word
 def cb_cut_last(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, ok: {Command.cmd_wf(t) == True{} : Bool}, on: {Command.cmd_walks(t, q) == True{} : Bool}, hp: {Command.cmd_spaceless(p) == True{} : Bool}) -> {Cmd.cut(Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])))) == (q, p) : List<&2, List<&2, Nat>> & List<&2, Nat>}:
   %Equal.sym(List<&2, List<&2, Nat>>, Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p]))), List.append(&2, List<&2, Nat>, q, [p]), cb_words_last(t, q, p, ok, on, hp)) : {Cmd.cut(_) == (q, p) : List<&2, List<&2, Nat>> & List<&2, Nat>}
   cb_cut(q, p)
-
-# The walk
-# --------
 
 def cb_st.of(m: Maybe<&2, Cmd.Ent>, p: List<&2, List<&2, Nat>>) -> Cmd.St:
   match m:
@@ -467,7 +416,6 @@ def cb_st.of(m: Maybe<&2, Cmd.Ent>, p: List<&2, List<&2, Nat>>) -> Cmd.St:
     case Some{e}:
       Cmd.Walk{p, e}
 
-# the state of the walk at path q: the root, or q with its entry
 def cb_st(t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>) -> Cmd.St:
   match q:
     case Nil{}:
@@ -475,7 +423,6 @@ def cb_st(t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>) -> Cmd.St:
     case Con{+x, +rest}:
       cb_st.of(Command.cmd_lookup(t, x <> rest), x <> rest)
 
-# q is the root or declared
 def cb_at(t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>) -> Bool:
   match q:
     case Nil{}:
@@ -490,7 +437,6 @@ def cb_at_app(-t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, -x: List<&2, Na
     case Con{y, ys}:
       d
 
-# a walked path is the root or declared
 def cb_walks_at(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, h: {Command.cmd_walks(t, q) == True{} : Bool}) -> {cb_at(t, q) == True{} : Bool}:
   match q:
     case Nil{}:
@@ -524,14 +470,12 @@ def cb_alias_some(m: Maybe<&2, Cmd.Ent>, -t: List<&2, Cmd.Ent>, -q: List<&2, Lis
     case Some{e}:
       {==}
 
-# a word whose lowercase x names a declared child of q finds it
 def cb_search_hit(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, +x: List<&2, Nat>, hl: {Cmd.lows(w) == x : List<&2, Nat>}, hd: {Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, [x])) == True{} : Bool}) -> {Cmd.search(t, q, Cmd.lows(w)) == Command.cmd_lookup(t, List.append(&2, List<&2, Nat>, q, [x])) : Maybe<&2, Cmd.Ent>}:
   +qx = List.append(&2, List<&2, Nat>, q, [x])
   %Equal.sym(List<&2, Nat>, Cmd.lows(w), x, hl) : {Cmd.search(t, q, _) == Command.cmd_lookup(t, qx) : Maybe<&2, Cmd.Ent>}
   %Equal.sym(Maybe<&2, Cmd.Ent>, Cmd.by_path(t, qx), Command.cmd_lookup(t, qx), cb_by_path(t, qx)) : {Cmd.search.alias(_, t, q, x) == Command.cmd_lookup(t, qx) : Maybe<&2, Cmd.Ent>}
   cb_alias_some(Command.cmd_lookup(t, qx), t, q, x, hd)
 
-# a word whose lowercase x names no child of q finds none
 def cb_search_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, +x: List<&2, Nat>, hl: {Cmd.lows(w) == x : List<&2, Nat>}, +miss: {Command.cmd_takes(t, q, x) == False{} : Bool}) -> {Cmd.search(t, q, Cmd.lows(w)) == None{} : Maybe<&2, Cmd.Ent>}:
   +qx = List.append(&2, List<&2, Nat>, q, [x])
   +hn = cb_or_false_l(Command.cmd_declared(t, qx), Command.cmd_alias_kid(t, q, x), miss)
@@ -540,7 +484,6 @@ def cb_search_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<
   %Equal.sym(Maybe<&2, Cmd.Ent>, Command.cmd_lookup(t, qx), None{}, cb_some_none(Command.cmd_lookup(t, qx), hn)) : {Cmd.search.alias(_, t, q, x) == None{} : Maybe<&2, Cmd.Ent>}
   cb_alias_none(t, q, x, cb_or_false_r(Command.cmd_declared(t, qx), Command.cmd_alias_kid(t, q, x), miss))
 
-# a step on a typed word is a step on a nonempty word
 def cb_step_word(w: List<&2, Nat>, -s: Cmd.St, -t: List<&2, Cmd.Ent>, h: {Command.cmd_typed(w) == True{} : Bool}) -> {Cmd.step(s, t, w) == Cmd.step.word(s, t, w) : Cmd.St}:
   match w:
     case Nil{}:
@@ -558,8 +501,6 @@ def cb_step_walk(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List
       %Equal.sym(Maybe<&2, Cmd.Ent>, Cmd.search(t, q, Cmd.lows(x)), Command.cmd_lookup(t, qx), cb_search_hit(t, q, x, x, cb_name_lows(x, hx), d)) : {Cmd.step.walk(_, q, Cmd.Ent.free(e), x) == cb_st.of(Command.cmd_lookup(t, qx), qx) : Cmd.St}
       cb_land_walk(Command.cmd_lookup(t, qx), q, Cmd.Ent.free(e), x, qx, d, cb_lookup_fits(t, qx))
 
-# one step of the walk: from the state of q, a declared child's name
-# lands on the state of the child
 def cb_step(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>, +ok: {Command.cmd_wf(t) == True{} : Bool}, at: {cb_at(t, q) == True{} : Bool}, +d: {Command.cmd_declared(t, List.append(&2, List<&2, Nat>, q, [x])) == True{} : Bool}) -> {Cmd.step(cb_st(t, q), t, x) == cb_st(t, List.append(&2, List<&2, Nat>, q, [x])) : Cmd.St}:
   match q:
     case Nil{}:
@@ -571,9 +512,6 @@ def cb_step(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, +x: List<&2, Nat>
       +hx = cb_names_last(y <> ys, x, cb_decl_names(t, List.append(&2, List<&2, Nat>, y <> ys, [x]), ok, d))
       cb_step_walk(Command.cmd_lookup(t, y <> ys), t, y <> ys, x, at, hx, d)
 
-# the walk lemma: from the state of q (the root, or q declared), the
-# names of r whose prefixes after q are declared land on the state of
-# q ++ r
 def cb_walk(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +ok: {Command.cmd_wf(t) == True{} : Bool}, at: {cb_at(t, q) == True{} : Bool}, +h: {Command.cmd_walks.go(r, t, q) == True{} : Bool}) -> {Cmd.walk(r, t, cb_st(t, q)) == cb_st(t, List.append(&2, List<&2, Nat>, q, r)) : Cmd.St}:
   match r:
     case Nil{}:
@@ -586,11 +524,9 @@ def cb_walk(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +q: List<&2, List
       %LList.cb_app_assoc(List<&2, Nat>, q, [x], more) : {Cmd.walk(more, t, cb_st(t, qx)) == cb_st(t, _) : Cmd.St}
       cb_walk(more, t, qx, ok, cb_at_app(t, q, x, d), LLogicBool.and_r(Command.cmd_declared(t, qx), Command.cmd_walks.go(more, t, qx), h))
 
-# the walk of a walked path from the root lands on its state
 def cb_walk_root(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, ok: {Command.cmd_wf(t) == True{} : Bool}, h: {Command.cmd_walks(t, r) == True{} : Bool}) -> {Cmd.walk(r, t, Cmd.Top{}) == cb_st(t, r) : Cmd.St}:
   cb_walk(r, t, Nil{}, ok, {==}, h)
 
-# a walk over a ++ b is a walk over a, then over b
 def cb_walk_app(a: List<&2, List<&2, Nat>>, -b: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, s: Cmd.St) -> {Cmd.walk(List.append(&2, List<&2, Nat>, a, b), t, s) == Cmd.walk(b, t, Cmd.walk(a, t, s)) : Cmd.St}:
   match a:
     case Nil{}:
@@ -605,7 +541,6 @@ def cb_step_rest(w: List<&2, Nat>, -t: List<&2, Cmd.Ent>, -q: List<&2, List<&2, 
     case Con{c, r}:
       {==}
 
-# argument text takes every word after it
 def cb_walk_rest(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +ws: List<&2, List<&2, Nat>>) -> {Cmd.walk(r, t, Cmd.Rest{q, ws}) == Cmd.Rest{q, List.append(&2, List<&2, Nat>, ws, r)} : Cmd.St}:
   match r:
     case Nil{}:
@@ -624,7 +559,6 @@ def cb_step_lost(w: List<&2, Nat>, -t: List<&2, Cmd.Ent>, -q: List<&2, List<&2, 
     case Con{c, r}:
       {==}
 
-# an unknown word stays
 def cb_walk_lost(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, -q: List<&2, List<&2, Nat>>, -x: List<&2, Nat>) -> {Cmd.walk(r, t, Cmd.OffPath{q, x}) == Cmd.OffPath{q, x} : Cmd.St}:
   match r:
     case Nil{}:
@@ -640,7 +574,6 @@ def cb_step_stray(w: List<&2, Nat>, -t: List<&2, Cmd.Ent>) -> {Cmd.step(Cmd.Stra
     case Con{c, r}:
       {==}
 
-# a stray first word stays
 def cb_walk_stray(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>) -> {Cmd.walk(r, t, Cmd.Stray{}) == Cmd.Stray{} : Cmd.St}:
   match r:
     case Nil{}:
@@ -649,8 +582,6 @@ def cb_walk_stray(r: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>) -> {Cmd.wal
       %Equal.sym(Cmd.St, Cmd.step(Cmd.Stray{}, t, w), Cmd.Stray{}, cb_step_stray(w, t)) : {Cmd.walk(more, t, _) == Cmd.Stray{} : Cmd.St}
       cb_walk_stray(more, t)
 
-# where a word that names no child of q lands: a stray first word, or
-# below a declared q the start of its text or an unknown word
 def cb_miss(t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, w: List<&2, Nat>) -> Cmd.St:
   match q:
     case Nil{}:
@@ -667,8 +598,6 @@ def cb_miss_walk(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List
       %Equal.sym(Maybe<&2, Cmd.Ent>, Cmd.search(t, q, Cmd.lows(w)), None{}, cb_search_miss(t, q, w, Command.cmd_lower(w), cb_lows(w), miss)) : {Cmd.step.walk(_, q, f, w) == Cmd.step.miss(f, q, w) : Cmd.St}
       {==}
 
-# the miss step: from the state of q (the root, or q declared), a typed
-# word that names no child of q lands on cb_miss
 def cb_step_miss(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, at: {cb_at(t, q) == True{} : Bool}, hw: {Command.cmd_typed(w) == True{} : Bool}, miss: {Command.cmd_takes(t, q, Command.cmd_lower(w)) == False{} : Bool}) -> {Cmd.step(cb_st(t, q), t, w) == cb_miss(t, q, w) : Cmd.St}:
   match q:
     case Nil{}:
@@ -678,23 +607,18 @@ def cb_step_miss(+t: List<&2, Cmd.Ent>, q: List<&2, List<&2, Nat>>, +w: List<&2,
     case Con{+y, +ys}:
       cb_miss_walk(Command.cmd_lookup(t, y <> ys), t, y <> ys, w, at, hw, miss)
 
-# the names of a walked path q, a typed word w that names no child of
-# q, then more: the walk lands on cb_miss, then takes more
 def cb_walk_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, +more: List<&2, List<&2, Nat>>, +ok: {Command.cmd_wf(t) == True{} : Bool}, +on: {Command.cmd_walks(t, q) == True{} : Bool}, word: {Command.cmd_typed(w) == True{} : Bool}, miss: {Command.cmd_takes(t, q, Command.cmd_lower(w)) == False{} : Bool}) -> {Cmd.walk(List.append(&2, List<&2, Nat>, q, w <> more), t, Cmd.Top{}) == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}:
   %Equal.sym(Cmd.St, Cmd.walk(List.append(&2, List<&2, Nat>, q, w <> more), t, Cmd.Top{}), Cmd.walk(w <> more, t, Cmd.walk(q, t, Cmd.Top{})), cb_walk_app(q, w <> more, t, Cmd.Top{})) : {_ == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}
   %Equal.sym(Cmd.St, Cmd.walk(q, t, Cmd.Top{}), cb_st(t, q), cb_walk_root(q, t, ok, on)) : {Cmd.walk(w <> more, t, _) == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}
   %Equal.sym(Cmd.St, Cmd.step(cb_st(t, q), t, w), cb_miss(t, q, w), cb_step_miss(t, q, w, cb_walks_at(t, q, on), word, miss)) : {Cmd.walk(more, t, _) == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}
   {==}
 
-# the same from the line of those words (all spaceless)
 def cb_line_miss(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>, +more: List<&2, List<&2, Nat>>, +ok: {Command.cmd_wf(t) == True{} : Bool}, +on: {Command.cmd_walks(t, q) == True{} : Bool}, +word: {Command.cmd_typed(w) == True{} : Bool}, after: {Command.cmd_all_spaceless(more) == True{} : Bool}, miss: {Command.cmd_takes(t, q, Command.cmd_lower(w)) == False{} : Bool}) -> {Cmd.walk(Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, w <> more))), t, Cmd.Top{}) == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}:
   +line = List.append(&2, List<&2, Nat>, q, w <> more)
   +hs = cb_all_spaceless_app(q, w <> more, cb_names_spaceless(q, cb_walks_names(t, q, ok, on)), LBool.cb_and_intro(Command.cmd_spaceless(w), Command.cmd_all_spaceless(more), cb_typed_spaceless(w, word), after))
   %Equal.sym(List<&2, List<&2, Nat>>, Cmd.words(Command.cmd_render(line)), line, cb_words_render_app(q, w, more, hs)) : {Cmd.walk(_, t, Cmd.Top{}) == Cmd.walk(more, t, cb_miss(t, q, w)) : Cmd.St}
   cb_walk_miss(t, q, w, more, ok, on, word, miss)
 
-# a walk at a declared path q answers through the row of the selection
-# at q
 def kr_st_of(m: Maybe<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, p: List<&2, Nat>, sel: Cmd.Sel, k: Cmd.Press, s: {Command.cmd_some(m) == True{} : Bool}) -> {Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) == Cmd.key.at(cb_st.of(m, q), t, line, p, sel, k) : Cmd.Out}:
   match m:
     case None{}:
@@ -702,8 +626,6 @@ def kr_st_of(m: Maybe<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +t: List<&2, Cm
     case Some{e}:
       {==}
 
-# the walk over a declared path q (or the root) answers through the row
-# of the selection at q
 def kr_walked(q: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +line: List<&2, Nat>, p: List<&2, Nat>, sel: Cmd.Sel, k: Cmd.Press, ok: {Command.cmd_wf(t) == True{} : Bool}, +on: {Command.cmd_walks(t, q) == True{} : Bool}) -> {Cmd.key.row(Cmd.row(sel, t, q), k, t, line, p) == Cmd.key.at(Cmd.walk(q, t, Cmd.Top{}), t, line, p, sel, k) : Cmd.Out}:
   match q:
     case Nil{}:
@@ -712,12 +634,10 @@ def kr_walked(q: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +line: List<&2,
       %Equal.sym(Cmd.St, Cmd.walk(x <> rest, t, Cmd.Top{}), cb_st(t, x <> rest), cb_walk_root(x <> rest, t, ok, on)) : {Cmd.key.row(Cmd.row(sel, t, x <> rest), k, t, line, p) == Cmd.key.at(_, t, line, p, sel, k) : Cmd.Out}
       kr_st_of(Command.cmd_lookup(t, x <> rest), x <> rest, t, line, p, sel, k, LList.cb_walks_decl(rest, x, t, Nil{}, on))
 
-# the line q p: Tab or Enter answers through the row of the selection at q
 def kr_key(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +p: List<&2, Nat>, sel: Cmd.Sel, k: Cmd.Press, +ok: {Command.cmd_wf(t) == True{} : Bool}, +on: {Command.cmd_walks(t, q) == True{} : Bool}, word: {Command.cmd_spaceless(p) == True{} : Bool}) -> {Cmd.key.row(Cmd.row(sel, t, q), k, t, Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])), p) == Cmd.key(t, Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])), sel, k) : Cmd.Out}:
   %Equal.sym(List<&2, List<&2, Nat>> & List<&2, Nat>, Cmd.cut(Cmd.words(Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])))), (q, p), cb_cut_last(t, q, p, ok, on, word)) : {Cmd.key.row(Cmd.row(sel, t, q), k, t, Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])), p) == Cmd.key.cut(_, t, Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])), sel, k) : Cmd.Out}
   kr_walked(q, t, Command.cmd_render(List.append(&2, List<&2, Nat>, q, [p])), p, sel, k, ok, on)
 
-# a place that holds the child e of q gives the row e
 def kr_hit_kid(e: Cmd.Ent, +q: List<&2, List<&2, Nat>>, c: {Command.cmd_is_kid(q, Command.cmd_ent_path(e)) == True{} : Bool}) -> {Some{e} == Cmd.row.kid(Cmd.kid(q, Cmd.Ent.path(e)), e) : Maybe<&2, Cmd.Ent>}:
   match e:
     case Cmd.Ent{+pp, a, r, f, g}:
@@ -729,9 +649,6 @@ def kr_hit(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +i: Nat, +e: Cmd.
   %Equal.sym(Maybe<&2, Cmd.Ent>, List.get(&2, Cmd.Ent, t, i), Some{e}, at) : {Some{e} == Cmd.row.of(_, q) : Maybe<&2, Cmd.Ent>}
   kr_hit_kid(e, q, c)
 
-# ---- lists of strings ----
-
-# the items of a list of strings, then rest
 def cfr_ss_items(xs: List<&2, String>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -747,12 +664,10 @@ def cfr_ss_put_go(xs: List<&2, String>, -rest: String) -> {Wr.put_list.go(~Strin
       %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, t, rest), (List.length(&2, String, t), cfr_ss_items(t, rest)), cfr_ss_put_go(t, rest)) : {Wr.put_list.step(~String, ~Wr.put_str, x, _) == (1n+List.length(&2, String, t), Wr.put_str(x, cfr_ss_items(t, rest))) : Nat & String}
       {==}
 
-# a list of strings is its count, then its items
 def cfr_ss_put(+xs: List<&2, String>, -rest: String) -> {Wr.put_list(~String, ~Wr.put_str, xs, rest) == Wr.put_nat(List.length(&2, String, xs), cfr_ss_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, xs, rest), (List.length(&2, String, xs), cfr_ss_items(xs, rest)), cfr_ss_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, String, xs), cfr_ss_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def cfr_ss_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {CommandEntry.cmd_strs_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, t), Wr.get_str(Wr.put_str(x, cfr_ss_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}:
   match t:
     case Nil{}:
@@ -763,7 +678,6 @@ def cfr_ss_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {CommandE
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(Wr.put_str(y, cfr_ss_items(u, rest)))), Wr.Got{y <> u, rest}, cfr_ss_go_rt(u, y, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(x)), CommandEntry.cmd_strs_all(y <> u), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
       {==}
 
-# a list of strings that fits reads back
 def cfr_strs_rt(+xs: List<&2, String>, +rest: String, h: {CommandEntry.cmd_strs_fit(xs) == True{} : Bool}) -> {FCmd.get_strs(FCmd.put_strs(xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, String>>}:
   match xs:
     case Nil{}:

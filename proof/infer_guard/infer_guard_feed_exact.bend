@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW infer_guard_feed_exact
-# The gate on the window's chunks changes no answer (gb.cover), and each
-# period's test on the counters is the spec's on the chunks (gb.least).
-
 import Base
 import ../../bend/infer.bend as If
 import ../../bend/infer_guard.bend as M

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW color_ffi_malformed_exact
-# The entry reads every input as the laws' reader does; where that reader
-# finds no whole request, the entry answers its error form.
-
 import Base
 import ../../bend/ffi_color.bend as FCo
 import ../../bend/wire.bend as Wr

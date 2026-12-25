@@ -35,8 +35,6 @@ fn host(dir: &Path) -> Arc<DocumentsHost> {
   })
 }
 
-/// `function` with `args` in `dir`: the performed call, or the rejection
-/// message.
 async fn call(
   host: &Arc<DocumentsHost>,
   dir: &Path,
@@ -60,20 +58,17 @@ async fn call(
   .map_err(|rejection| rejection.message)
 }
 
-/// What an edit did.
 #[derive(Debug, PartialEq, Eq)]
 enum Outcome {
   Applied,
   Unseen,
 }
 
-/// A long file after one bounded read that cut its middle.
 struct Session {
   dir: tempfile::TempDir,
   host: Arc<DocumentsHost>,
   content: String,
   tag: String,
-  /// The last row shown before the cut and the first row after it.
   edges: [u64; 2],
 }
 
@@ -116,8 +111,6 @@ impl Session {
     }
   }
 
-  /// Replace the lines `first..=last` with one line, with the tag of the
-  /// read; an edit that applies is undone on disk, so the tag stays live.
   async fn edit(&self, first: u64, last: u64) -> Outcome {
     let input = format!(
       "[{FILE}#{}]\nPUT {first}.={last}:\n+changed {first}",
@@ -146,9 +139,6 @@ async fn a_cut_read_marks_seen_only_the_rows_it_shows_and_a_reveal_lets_the_retr
   assert_eq!(session.edit(after - 1, after).await, Outcome::Applied);
 }
 
-/// Four edits of shown lines apply, so the store drops the read's snapshot;
-/// then an edit of a line in the cut middle is still rejected (with no
-/// snapshot no line is seen) and its retry applies.
 #[tokio::test(flavor = "multi_thread")]
 async fn an_evicted_snapshot_sees_no_line_and_a_reveal_still_lets_the_retry_apply() {
   let session = Session::read().await;

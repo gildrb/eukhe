@@ -24,19 +24,14 @@ use eukhe_types::effects::RunReport;
 
 use crate::mode::{AppMode, RunOptions};
 
-/// Why a headless session did not open. The `Display` is the `Error:` text
-/// the CLI prints (and the RPC replacement's wire error).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum HeadlessSessionError {
-  /// A `--fork` / `--resume` selector matched no session or several
-  /// (main.ts formatting: the message plus the browse hint).
   #[error(
         "{}.{}\nOpen eukhe and press left-arrow to browse sessions.",
         .0.message(),
         .0.suggestion().unwrap_or_default()
     )]
   Selector(#[source] SessionSelectorError),
-  /// The selected session path has no absolute form.
   #[error("{0}")]
   AbsolutePath(#[source] std::io::Error),
   #[error("Cannot fork: source session file is not a regular file: {}", .0.display())]
@@ -45,7 +40,6 @@ pub(crate) enum HeadlessSessionError {
   ForkSourceInvalid(PathBuf),
   #[error("{0:#}")]
   Fork(#[source] ForkError),
-  /// A fresh storage's lease failed (environmental: its uuid is new).
   #[error("could not lease the fresh session {}: {source:#}", .dir.display())]
   FreshLease {
     dir: PathBuf,
@@ -66,32 +60,26 @@ pub(crate) enum HeadlessSessionError {
   ChatMemory(#[source] anyhow::Error),
   #[error("MCP manager construction failed: {0}")]
   McpManager(#[source] tokio::task::JoinError),
-  /// The `--budget-*` limits did not become the session's budget.
   #[error("cannot set the session's budget: {0}")]
   Budget(#[source] eukhe_core::durable::budget::RunError),
   #[error("cannot set the session's budget: {0}")]
   BudgetTask(#[source] tokio::task::JoinError),
-  /// Reading or reconfiguring the main conversation's agent failed.
   #[error("{0:#}")]
   Agent(#[source] SessionError),
   #[error("{0:#}")]
   Model(#[source] eukhe_core::durable::ModelsError),
-  /// The daemon roster probe failed.
   #[error("Could not check active sessions: {0:#}")]
   ActiveSessionsCheck(#[source] anyhow::Error),
-  /// A live daemon session hosts the session (its roster row).
   #[error("{}", already_active_error(.holder, .session_path))]
   HeldByDaemonSession {
     holder: SessionHolder,
     session_path: PathBuf,
   },
-  /// A live daemon row hosts the session but names no holder.
   #[error("Session is already active in {active_session_id}: {}", .session_path.display())]
   ListedActive {
     active_session_id: String,
     session_path: PathBuf,
   },
-  /// Another live process holds the session's runtime lease.
   #[error("{}", hold_refusal(.source, .session_path))]
   Held {
     #[source]
@@ -102,21 +90,17 @@ pub(crate) enum HeadlessSessionError {
   LeaseCheck(#[source] anyhow::Error),
 }
 
-/// What a headless open did in place of the session the flags named. The
-/// run goes on; the CLI tells it on stderr and in the json stream's
-/// session line (`notice`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ResumeNotice {
-  /// `--resume` named another project's session: it was forked into
-  /// this project as `session_id`.
   Forked {
     selector: String,
     project: String,
     session_id: String,
   },
-  /// The session's stored working directory is gone: the session
-  /// continues in `cwd`.
-  Relocated { stored: PathBuf, cwd: PathBuf },
+  Relocated {
+    stored: PathBuf,
+    cwd: PathBuf,
+  },
 }
 
 impl std::fmt::Display for ResumeNotice {
@@ -140,7 +124,6 @@ impl std::fmt::Display for ResumeNotice {
   }
 }
 
-/// The co-existence refusal for a session another process leases.
 fn hold_refusal(active: &SessionAlreadyActiveError, session_path: &Path) -> String {
   refusal_message(
     &HoldIdentity {
@@ -151,27 +134,17 @@ fn hold_refusal(active: &SessionAlreadyActiveError, session_path: &Path) -> Stri
   )
 }
 
-/// One opened headless session and the runtime lease guarding its storage
-/// (`None` for memory sessions and for an open that reuses the caller's
-/// lease).
 pub(crate) struct HeadlessSession {
   pub session: Arc<EukheSession>,
   pub lease: Option<SessionLease>,
   pub session_id: String,
   pub cwd: PathBuf,
-  /// The fork source, when the session was forked from another one.
   pub parent_session: Option<PathBuf>,
-  /// What the open did in place of the session the flags named.
   pub notice: Option<ResumeNotice>,
-  /// The session's job-settled wake (its in-flight notices count toward
-  /// quiescence).
   pub wakes: HeadlessWakes,
-  /// The end-of-run reports of its runs, until printed.
   pub reports: RunReports,
 }
 
-/// The sessions directory (the `--session-dir` flag, else the agent dir's
-/// `sessions`).
 pub(crate) fn sessions_dir(options: &RunOptions) -> Cow<'_, Path> {
   options.session.session_dir.as_deref().map_or_else(
     || Cow::Owned(options.config.agent_dir.join("sessions")),
@@ -179,35 +152,28 @@ pub(crate) fn sessions_dir(options: &RunOptions) -> Cow<'_, Path> {
   )
 }
 
-/// The selection a target resolves to before anything opens.
 pub(crate) enum Selection {
-  /// `--no-session`: memory storage.
   Memory,
-  /// A fresh durable session at `cwd`.
-  Fresh { cwd: PathBuf },
-  /// An existing session.
+  Fresh {
+    cwd: PathBuf,
+  },
   Open {
     location: SessionLocation,
     reuse_lease: bool,
-    /// `--cwd` wins over the stored cwd.
     cwd_override: Option<PathBuf>,
   },
-  /// Fork `source` into a fresh session at the CLI cwd; `other_project`
-  /// when `--resume` named it from another project.
   Fork {
     source: SessionLocation,
     other_project: Option<OtherProject>,
   },
 }
 
-/// A `--resume` selector that named another project's session.
 pub(crate) struct OtherProject {
   selector: String,
   project: String,
 }
 
 impl OtherProject {
-  /// The notice of its fork into this project as `session_id`.
   pub(crate) fn forked_as(self, session_id: String) -> ResumeNotice {
     ResumeNotice::Forked {
       selector: self.selector,
@@ -217,26 +183,17 @@ impl OtherProject {
   }
 }
 
-/// The cwd an opened session runs in, and the notice when it is not the
-/// stored one because that directory is gone.
 pub(crate) struct SessionCwd {
   pub cwd: PathBuf,
   pub notice: Option<ResumeNotice>,
 }
 
-/// Open the session `target` selects.
-///
 /// # Errors
-///
-/// The selector, lease, fork, faux-script, or open failure, as the
-/// `Error:` text the CLI prints.
 pub(crate) async fn open_headless_session(
   options: &RunOptions,
   target: RpcEngineRequest,
   cx: &Context,
 ) -> Result<HeadlessSession, HeadlessSessionError> {
-  // The `--budget-*` limits are for the session the command line names
-  // or starts; a session an RPC client switches to keeps its own.
   let config = &options.config;
   let (selection, budget) = match target {
     RpcEngineRequest::Startup => (select(options, cx).await?, config.budget),
@@ -292,15 +249,12 @@ pub(crate) async fn open_headless_session(
       reuse_lease,
       cwd_override,
     } => {
-      // A legacy `<id>.jsonl` opens as the sibling `<id>/` storage
-      // (the daemon worker's rule too).
       let dir = location.storage_dir();
       let session_id = dir
         .file_name()
         .map_or_default(|name| name.to_string_lossy().into_owned());
       let SessionCwd { cwd, notice } =
         stored_cwd(&location, &config.cwd, cwd_override.as_deref(), cx).await;
-      // A failed open's early return drops the lease (released).
       let lease = if reuse_lease {
         None
       } else {
@@ -325,8 +279,6 @@ pub(crate) async fn open_headless_session(
       opened
     }
   };
-  // The `--budget-*` flags are what the principal sets for every run of
-  // the session (a resumed session's own limits included).
   if let Some(limits) = budget {
     let gate = opened.session.budget();
     tokio::task::spawn_blocking(move || gate.set_standing(limits))
@@ -340,15 +292,7 @@ pub(crate) async fn open_headless_session(
   Ok(opened)
 }
 
-/// Fork `source` into a fresh session storage whose main conversation runs
-/// at `cwd` (TS `forkFrom` into this project), leased before anything
-/// writes it (the source is only read, never leased). Returns the new
-/// session id, its storage dir, and the lease.
-///
 /// # Errors
-///
-/// An empty or invalid source, the fresh lease failure, or the fork
-/// failure.
 pub(crate) async fn fork_into_fresh(
   options: &RunOptions,
   source: &SessionLocation,
@@ -375,14 +319,7 @@ pub(crate) async fn fork_into_fresh(
   Ok((session_id, dir, lease))
 }
 
-/// The session a `--fork <selector>` names (a path, a local or a global
-/// session id prefix; a leading `~` expands against the home dir). Every
-/// resolution shape forks -- a GLOBAL session is exactly what `--fork` is
-/// for (another project's session copied into this cwd).
-///
 /// # Errors
-///
-/// The selector error, with the browse hint.
 pub(crate) async fn resolve_fork_source(
   options: &RunOptions,
   selector: &str,
@@ -399,13 +336,7 @@ pub(crate) async fn resolve_fork_source(
   })
 }
 
-/// The CLI flag selection (TS `createSessionManager`: noSession -> fork ->
-/// resume -> continue -> create). `--resume` of another project's session
-/// forks it into this project.
-///
 /// # Errors
-///
-/// The selector error (with the browse hint).
 pub(crate) async fn select(
   options: &RunOptions,
   cx: &Context,
@@ -414,8 +345,6 @@ pub(crate) async fn select(
     return Ok(Selection::Memory);
   }
   let cwd = &options.config.cwd;
-  // Every resolution shape forks -- a GLOBAL session is exactly what
-  // --fork is for (another project's session copied into this cwd).
   if let Some(selector) = &options.session.fork {
     let source = resolve_fork_source(options, selector, cx).await?;
     return Ok(Selection::Fork {
@@ -438,8 +367,6 @@ pub(crate) async fn select(
     return match resolved {
       ResolvedListing::Path(location) => reopen(location),
       ResolvedListing::Local(listing) => reopen(listing.location),
-      // Another project's session forks into this one: the run goes
-      // on here, and the source stays that project's.
       ResolvedListing::Global(listing) => Ok(Selection::Fork {
         source: listing.location,
         other_project: Some(OtherProject {
@@ -466,10 +393,6 @@ fn absolute_location(location: SessionLocation) -> Result<SessionLocation, Headl
   })
 }
 
-/// The cwd an opened session runs in: the explicit `--cwd` override
-/// (main.ts `explicitCwdOverride`; the CLI changed into it), else the
-/// stored session cwd, else the fallback. A stored cwd that is gone
-/// leaves the session in the fallback, with the notice that says so.
 pub(crate) async fn stored_cwd(
   location: &SessionLocation,
   fallback_cwd: &Path,
@@ -507,19 +430,15 @@ fn jsonl(dir: PathBuf) -> SessionStorage {
   SessionStorage::Jsonl { dir, fsync: true }
 }
 
-/// The end-of-run reports of a headless session's root runs, in order,
-/// kept until the run's output prints them after the run's events.
 #[derive(Clone, Default)]
 pub(crate) struct RunReports(Arc<std::sync::Mutex<Vec<RunReport>>>);
 
 impl RunReports {
-  /// Keep each report the session's run service hands over.
   fn wire(&self, config: &mut SessionConfig) {
     let kept = self.clone();
     config.run_report = Some(Arc::new(move |report| kept.lock().push(report)));
   }
 
-  /// The reports kept so far, oldest first; they are kept no more.
   pub(crate) fn take(&self) -> Vec<RunReport> {
     std::mem::take(&mut *self.lock())
   }
@@ -532,12 +451,6 @@ impl RunReports {
   }
 }
 
-/// Open a session with the CLI inputs ([`session_config`]), its
-/// job-settled wake, its end-of-run reports, and its subagent runtime,
-/// like a daemon worker's: a settled background job or kernel command, or
-/// a child's report, wakes the session into its next turn. Children run
-/// as daemon child sessions ([`crate::headless_children`]; the supervisor
-/// starts on the first spawn).
 async fn open(
   options: &RunOptions,
   cwd: PathBuf,
@@ -583,15 +496,8 @@ async fn open(
   })
 }
 
-/// The guideline of a headless print or json run's root (`eukhe -p`): the
-/// agent works the task through and reports at the end, and a run whose
-/// final answer names work left exits 1 with what remains
-/// (`bend/headless_task.bend`).
 const HEADLESS_GUIDELINE: &str = "This run is headless (`eukhe -p`): nobody answers a question before it ends, and its exit code says whether the task is done. Work the whole task through before your final answer: make a reasonable assumption where you would ask, and treat a failed command as something to fix, not a reason to stop. Your final answer is the run's report: say what you did and how you checked it, and list plainly any part that is not done and why. A run whose final answer lists work left exits 1 and prints what remains.";
 
-/// The prompt guidelines of a headless session's root: a print or json run
-/// ends with an exit code that says whether its task is done
-/// ([`HEADLESS_GUIDELINE`]); an RPC session's client keeps its own state.
 fn headless_guidelines(mode: AppMode) -> Vec<String> {
   match mode {
     AppMode::Print | AppMode::Json => vec![HEADLESS_GUIDELINE.to_owned()],
@@ -599,8 +505,6 @@ fn headless_guidelines(mode: AppMode) -> Vec<String> {
   }
 }
 
-/// The open inputs from the CLI flags: model and thinking (a new root's
-/// agent), prompt inputs, chat memory, and the faux-script models.
 async fn session_config(
   options: &RunOptions,
   cwd: &Path,
@@ -618,8 +522,6 @@ async fn session_config(
   };
   session.thinking = config.thinking;
   session.host = options.app_mode.session_host();
-  // A `-p` prompt (and every prompt of a headless session) is a
-  // headless run.
   session.run_kind = eukhe_types::budget::RunKind::Headless;
   session.prompt = PromptConfig {
     custom_system_prompt: config.system_prompt.clone(),
@@ -648,8 +550,6 @@ async fn session_config(
     });
     let (models, _provider) = create_faux_script_models(script);
     session.models = Some(models);
-    // The faux harness keeps the classic continuing conversation
-    // (its scripts assert carried context; no chat memory offline).
   } else {
     session.model = flag_model(options);
     let chat_memory =
@@ -676,7 +576,6 @@ async fn session_config(
   Ok(session)
 }
 
-/// `--model` (with `--provider`) as a model request.
 fn flag_model(options: &RunOptions) -> Option<ModelRequest> {
   options.config.model.as_ref().map(|pattern| ModelRequest {
     provider: options.config.provider.clone(),
@@ -684,13 +583,6 @@ fn flag_model(options: &RunOptions) -> Option<ModelRequest> {
   })
 }
 
-/// An existing session keeps its agent, except what the flags ask for:
-/// `--model` / `--thinking` reconfigure the main conversation, and a main
-/// conversation without a model (an imported legacy session that never
-/// recorded one) gets the run's model (the faux script's, the flags', or
-/// the settings default). `--model` without `--thinking` carries the
-/// session's level to the new model ([`carried_thinking_level`]), as a
-/// model switch in a live session does.
 async fn apply_flag_model(
   options: &RunOptions,
   session: &EukheSession,
@@ -716,7 +608,6 @@ async fn apply_flag_model(
     )),
     (None, None) => ThinkingRequest::Default,
   };
-  // `--thinking` alone keeps the session's model.
   let requested = match agent.model {
     Some(model) if options.config.model.is_none() => Some(ModelRequest::from(model)),
     _ => std::env::var("EUKHE_FAUX_SCRIPT").map_or_else(
@@ -754,7 +645,6 @@ async fn apply_flag_model(
     .map_err(HeadlessSessionError::Agent)
 }
 
-/// Point the main conversation's agent at `cwd`.
 async fn set_main_cwd(
   session: &EukheSession,
   cwd: &Path,
@@ -773,10 +663,6 @@ async fn set_main_cwd(
     .map_err(HeadlessSessionError::Agent)
 }
 
-/// Lease a fresh storage before anything writes it. A fresh storage's lease
-/// cannot be contended (its uuid is new), so an acquire failure is
-/// environmental (the lease directory); the session fails closed rather
-/// than run unguarded.
 fn lease_fresh(dir: &Path, agent_dir: &Path) -> Result<SessionLease, HeadlessSessionError> {
   eukhe_daemon::lease::acquire_runtime_session_lease(dir, agent_dir).map_err(|source| {
     HeadlessSessionError::FreshLease {
@@ -786,10 +672,6 @@ fn lease_fresh(dir: &Path, agent_dir: &Path) -> Result<SessionLease, HeadlessSes
   })
 }
 
-/// Guard an in-process open of a persisted session: probe the daemon's live
-/// roster (refuse a session a live daemon worker already hosts,
-/// `SessionAlreadyActiveError`), then acquire the runtime lease. Returns the
-/// HELD lease -- the caller owns its lifetime.
 pub(crate) async fn session_open_guard(
   socket_path: Option<&str>,
   session_path: &Path,
@@ -802,7 +684,6 @@ pub(crate) async fn session_open_guard(
   .await
   {
     Ok(connection) => Some(connection),
-    // No daemon: the lease below is the whole guard.
     Err(error) if eukhe_client::daemon_client::is_connect_failure(&error) => None,
     Err(error) => {
       return Err(HeadlessSessionError::ActiveSessionsCheck(

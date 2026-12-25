@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area listing share: the scan
-
 import Base
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
@@ -7,10 +5,6 @@ import ../../../laws/listing.bend as Listing
 import ../../../laws/base.bend as LawsBase
 import ../../base/staging.bend as LStg
 
-# ---- the scan: the code is the spec's verdicts ----
-
-# the spec's verdicts on es, each entry read against the listing all
-# (sp_pick of each)
 def ls.sp_scan.go(es: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> List<&2, Ls.Pick>:
   match es:
     case Nil{}:
@@ -20,7 +14,6 @@ def ls.sp_scan.go(es: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> List<&2, Ls
 
 def ls.sp_scan(+es: List<&2, Sg.Seen>) -> List<&2, Ls.Pick>:
   ls.sp_scan.go(es, es)
-
 
 def ls.hidden(s: String) -> {Ls.hidden(s) == Listing.sp_hidden(s) : Bool}:
   match s:
@@ -92,8 +85,6 @@ def ls.scan_go(es: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> {Ls.scan.go(es
       %ls.scan_go(rest, all) : {Ls.pick(e, all) <> Ls.scan.go(rest, all) == Ls.pick(e, all) <> _ : List<&2, Ls.Pick>}
       {==}
 
-# ---- what the spec's picks say ----
-
 def ls.or_true(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
   match a:
     case True{}:
@@ -101,7 +92,6 @@ def ls.or_true(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
     case False{}:
       {==}
 
-# a stem's pick is no storage
 def ls.legacy_not_store(+n: String, g: Bool, s: String) -> {Listing.sp_is_store(n, Listing.sp_legacy(g, s)) == False{} : Bool}:
   match g:
     case True{}:
@@ -116,7 +106,6 @@ def ls.stem_not_store(+n: String, m: Maybe<&2, String>, +all: List<&2, Sg.Seen>)
     case Some{+st}:
       ls.legacy_not_store(n, Bool.or(Bool.or(String.is_empty(st), Bool.or(LawsBase.text_same(st, "."), LawsBase.text_same(st, ".."))), LawsBase.text_has_name(st, all)), st)
 
-# a directory's pick is no legacy file
 def ls.dir_not_legacy(+n: String, main: Bool, hid: Bool, s: String) -> {Listing.sp_is_legacy(n, Listing.sp_dir(main, hid, s)) == False{} : Bool}:
   match main hid:
     case True{} True{}:
@@ -128,7 +117,6 @@ def ls.dir_not_legacy(+n: String, main: Bool, hid: Bool, s: String) -> {Listing.
     case False{} False{}:
       {==}
 
-# a storage picked under id s is listed under the name s
 def ls.dir_store(+n: String, main: Bool, hid: Bool, +s: String, h: {Listing.sp_is_store(n, Listing.sp_dir(main, hid, s)) == True{} : Bool}) -> {LawsBase.text_same(s, n) == True{} : Bool}:
   match main hid:
     case True{} True{}:
@@ -145,7 +133,6 @@ def ls.name(e: Sg.Seen) -> Sg.Name:
     case Sg.Seen{n, k}:
       n
 
-# an entry picked as a storage under n has the name n
 def ls.store_named(+n: String, e: Sg.Seen, +all: List<&2, Sg.Seen>, h: {Listing.sp_is_store(n, Listing.sp_pick(e, all)) == True{} : Bool}) -> {LawsBase.text_named(n, ls.name(e)) == True{} : Bool}:
   match e:
     case Sg.Seen{nm, k}:
@@ -174,7 +161,6 @@ def ls.hsn.at(+n: String, x: Sg.Seen, -r: List<&2, Sg.Seen>, +all: List<&2, Sg.S
           %Equal.sym(Bool, LawsBase.text_has_name(n, r), True{}, ih(h)) : {Bool.or(LawsBase.text_named(n, nm), _) == True{} : Bool}
           ls.or_true(LawsBase.text_named(n, nm))
 
-# a name listed as a storage is the name of an entry
 def ls.has_store_named(+n: String, xs: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>, h: {Listing.sp_has_store(n, ls.sp_scan.go(xs, all)) == True{} : Bool}) -> {LawsBase.text_has_name(n, xs) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -202,7 +188,6 @@ def ls.legacy_stem(+n: String, m: Maybe<&2, String>, +all: List<&2, Sg.Seen>, h:
     case Some{+st}:
       ls.leg(n, Bool.or(String.is_empty(st), Bool.or(LawsBase.text_same(st, "."), LawsBase.text_same(st, ".."))), LawsBase.text_has_name(st, all), st, all, {==}, h)
 
-# an entry picked as a legacy file under n: no entry has the name n
 def ls.legacy_free(+n: String, e: Sg.Seen, +all: List<&2, Sg.Seen>, h: {Listing.sp_is_legacy(n, Listing.sp_pick(e, all)) == True{} : Bool}) -> {LawsBase.text_has_name(n, all) == False{} : Bool}:
   match e:
     case Sg.Seen{nm, k}:
@@ -227,15 +212,12 @@ def ls.hlf.at(+n: String, x: Sg.Seen, -r: List<&2, Sg.Seen>, +all: List<&2, Sg.S
     case False{}:
       ih(h)
 
-# a name listed as a legacy file is the name of no entry
 def ls.has_legacy_free(+n: String, xs: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>, h: {Listing.sp_has_legacy(n, ls.sp_scan.go(xs, all)) == True{} : Bool}) -> {LawsBase.text_has_name(n, all) == False{} : Bool}:
   match xs:
     case Nil{}:
       LStg.stg.absurdF({LawsBase.text_has_name(n, all) == False{} : Bool}, h)
     case +x <> +r:
       ls.hlf.at(n, x, r, all, Listing.sp_is_legacy(n, Listing.sp_pick(x, all)), {==}, h, h2 => ls.has_legacy_free(n, r, all, h2))
-
-# ---- an import ----
 
 def ls.or_assoc(a: Bool, +b: Bool, +c: Bool) -> {Bool.or(a, Bool.or(b, c)) == Bool.or(Bool.or(a, b), c) : Bool}:
   match a:
@@ -286,7 +268,6 @@ def ls.leg_false(+n: String, g: Bool, +st: String, ne: {LawsBase.text_same(st, n
     case False{}:
       ne
 
-# an entry's storage pick does not depend on the listing
 def ls.ks_one(+n: String, x: Sg.Seen, +es: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> {Listing.sp_is_store(n, Listing.sp_pick(x, all)) == Listing.sp_is_store(n, Listing.sp_pick(x, es)) : Bool}:
   match x:
     case Sg.Seen{nm, k}:

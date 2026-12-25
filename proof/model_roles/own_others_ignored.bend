@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW own_others_ignored
-#
-# PROOF: the row of role r is the source of r's own setting
-# (LA.pmr.at); setting role q's own setting keeps r's field when q is not
-# r (ooi.kept: the field of r is mr_put(q, r, c, old), which the premise
-# turns into old).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles
 import ./base.bend as LA
 
-# role r's own setting is kept when another role's is set
 def ooi.kept(o: Mr.Owns, -q: Mr.Role, r: Mr.Role, -c: Mr.Choice, h: {ModelRoles.mr_role_eq(q, r) == False{} : Bool}) -> {Mr.own(ModelRoles.mr_set_own(o, q, c), r) == Mr.own(o, r) : Mr.Choice}:
   match o:
     case Mr.Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}:

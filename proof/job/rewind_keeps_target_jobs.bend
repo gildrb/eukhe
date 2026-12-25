@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rewind_keeps_target_jobs
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

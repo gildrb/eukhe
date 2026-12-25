@@ -1,28 +1,7 @@
-# ffi_work_left: the entry of the compiled Bend core that decides whether
-# a run goes on past a final answer that leaves task work undone
-# (bend/work_left.bend; Rust: eukhe-bend rules/work_left.rs `step`).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  four Bools: an autonomous run or a loop drives the run, input
-#            is queued, the run acted, the budget admits more work; then
-#            the progress check: 0 go | 1 stop, each with its count of
-#            stalls (Nat), the Director loop's steps left (Nat), then the
-#            judge's reading: 0 not read | 1 no work left | 2 work left |
-#            3 no verdict
-#   reply    0 continue, with the steps left after it (Nat) | 1 yield |
-#            2 ask the judge
-#
-# Malformed input, or input left after the request, answers
-# `E work_left: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./progress.bend as Pg
 import ./work_left.bend as Wl
-
-# Requests
-# --------
 
 def get_stall.count(stop: Bool, r: W.Dec<Nat>) -> W.Dec<Pg.Run>:
   match stop:
@@ -118,14 +97,9 @@ def get_facts.driven(x: W.Dec<Bool>) -> W.Dec<Wl.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_facts(s: String) -> W.Dec<Wl.Facts>:
   get_facts.driven(W.get_bool(s))
 
-# Replies
-# -------
-
-# the spelling of a step
 def put_step(s: Wl.Step, rest: String) -> String:
   match s:
     case Wl.Continue{m}:
@@ -149,6 +123,5 @@ def ffi.got(r: W.Dec<Wl.Facts>) -> String:
     case W.Bad{}:
       W.err("work_left: malformed request")
 
-# the entry: decode the facts, answer the step
 def ffi(input: String) -> String:
   ffi.got(get_facts(input))

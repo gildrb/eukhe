@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_unretryable_error_fails
-#
-# PROOF: the reply's step is the rule over the grown counts (LA.rk.reply_rule).
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

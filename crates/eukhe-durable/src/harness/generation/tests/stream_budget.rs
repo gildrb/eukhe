@@ -3,7 +3,6 @@ use eukhe_types::pi_ai::{AssistantMessage, StopReason};
 
 use super::super::decide;
 
-/// A failed message whose newest stream failure recorded `details`.
 fn failure(error: &str, details: &serde_json::Value) -> AssistantMessage {
   let mut value = serde_json::json!({
       "role": "assistant", "content": [], "api": "openai-completions",
@@ -42,7 +41,6 @@ fn limits(retries: u32, streams: u32) -> decide::Limits {
   }
 }
 
-/// A cut inside the budget retries on the stream budget.
 #[test]
 fn a_cut_below_the_budget_retries() {
   let step = decide::after_reply(
@@ -66,9 +64,6 @@ fn a_cut_below_the_budget_retries() {
   ));
 }
 
-/// A cut at the budget's end goes on as without the flag: with the retry
-/// budget spent (the attempts grew with the stream retries) the run fails
-/// on the model — today's turn-failure path.
 #[test]
 fn a_cut_past_the_budget_fails_like_today() {
   let step = decide::after_reply(
@@ -83,9 +78,6 @@ fn a_cut_past_the_budget_fails_like_today() {
   assert!(matches!(step, decide::Step::Fail(decide::Failure::Model)));
 }
 
-/// A budget of `0` decides as without the flag from the first cut: with
-/// retries left, the retry of `retry.maxRetries` (today's behavior); with
-/// none, one attempt then the failure.
 #[test]
 fn a_budget_of_zero_is_todays_behavior() {
   let retry = decide::after_reply(
@@ -119,8 +111,6 @@ fn a_budget_of_zero_is_todays_behavior() {
   assert!(matches!(fail, decide::Step::Fail(decide::Failure::Model)));
 }
 
-/// A status-classified failure (a 429) never spends the stream budget: it
-/// retries on `retry.maxRetries` and leaves the cut counter alone.
 #[test]
 fn a_status_failure_spends_no_stream_retry() {
   let reply = decide::Reply::<()>::Error {
@@ -140,8 +130,6 @@ fn a_status_failure_spends_no_stream_retry() {
   ));
 }
 
-/// The checkpoint records the spent stream retries and reads them back;
-/// a checkpoint from before the counter decodes without it.
 #[test]
 fn the_retry_checkpoint_carries_the_stream_retries() {
   use eukhe_chord::json::{from_json, to_json};
@@ -179,10 +167,6 @@ fn the_retry_checkpoint_carries_the_stream_retries() {
   );
 }
 
-/// The cut classification: a stream the provider ended without its
-/// terminal marker, and a transport word with no status ("terminated"),
-/// are cuts; a status-classified failure, an auth or permission failure,
-/// a stall and a repetition cut are not.
 #[test]
 fn the_stream_cut_classification() {
   let drop = failure("terminated", &serde_json::json!({ "kind": "stream_drop" }));

@@ -1,9 +1,7 @@
 use std::cmp::Ordering;
 
-/// The separator of the POSIX paths the watcher works on (TS `sep`).
 pub(super) const SEP: &str = "/";
 
-/// Node's `path.posix.dirname`.
 pub(super) fn dirname(path: &str) -> &str {
   if path.is_empty() {
     return ".";
@@ -40,7 +38,6 @@ pub(super) fn dirname(path: &str) -> &str {
   )
 }
 
-/// Ancestors of `path`, nearest first, up to the root.
 pub(super) fn ancestors_of(path: &str) -> Vec<String> {
   let mut result = Vec::new();
   let mut current = dirname(path);
@@ -54,7 +51,6 @@ pub(super) fn ancestors_of(path: &str) -> Vec<String> {
   }
 }
 
-/// Whether `path` is `ancestor` or below it.
 pub(super) fn is_within(path: &str, ancestor: &str) -> bool {
   if path == ancestor {
     return true;
@@ -66,7 +62,6 @@ pub(super) fn is_within(path: &str, ancestor: &str) -> bool {
   }
 }
 
-/// `${directory.endsWith(sep) ? directory : directory + sep}${name}`.
 pub(super) fn join(directory: &str, name: &str) -> String {
   if directory.ends_with(SEP) {
     format!("{directory}{name}")
@@ -75,10 +70,6 @@ pub(super) fn join(directory: &str, name: &str) -> String {
   }
 }
 
-/// `relative(ancestor, path).split(sep)` for a `path` strictly below the
-/// resolved `ancestor`: the components after it. Node's `relative` resolves
-/// both paths first, which for the paths the watcher builds (a resolved target
-/// joined with entry names) only drops empty components.
 pub(super) fn components_below<'a>(ancestor: &str, path: &'a str) -> Vec<&'a str> {
   path[ancestor.len()..]
     .split(SEP)
@@ -86,12 +77,10 @@ pub(super) fn components_below<'a>(ancestor: &str, path: &'a str) -> Vec<&'a str
     .collect()
 }
 
-/// libuv's `uv__basename_r`: what follows the last `/`, or the whole path.
 pub(super) fn basename(path: &str) -> &str {
   path.rfind('/').map_or(path, |index| &path[index + 1..])
 }
 
-/// JS's default `Array.prototype.sort` order: UTF-16 code units.
 pub(super) fn compare_utf16(left: &str, right: &str) -> Ordering {
   left.encode_utf16().cmp(right.encode_utf16())
 }

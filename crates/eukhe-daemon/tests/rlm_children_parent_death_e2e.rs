@@ -38,18 +38,12 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   spawn_supervisor_with(socket, agent_dir, &[])
 }
 
-/// [`spawn_supervisor`] with `env` set in the supervisor (its workers
-/// inherit it).
 fn spawn_supervisor_with(socket: &Path, agent_dir: &Path, env: &[(&str, String)]) -> Daemon {
   let mut command = supervisor_command(socket, agent_dir);
-  command
-    // Hermetic agent dir: the ambient environment exports a real
-    // agent dir; point every fallback at the test sandbox instead.
-    .env("EUKHE_CODING_AGENT_DIR", agent_dir)
-    .env(
-      eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
-      "15000",
-    );
+  command.env("EUKHE_CODING_AGENT_DIR", agent_dir).env(
+    eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
+    "15000",
+  );
   for (name, value) in env {
     command.env(name, value);
   }
@@ -65,8 +59,6 @@ use rlm_parent::{
   wait_until, Client,
 };
 
-/// The `list --all` surface: resident summaries plus the passive ledger
-/// rows (TS `buildSessionList`).
 fn all_roster_summaries(client: &mut Client, id: &str) -> Vec<Value> {
   client.send_command(id, &json!({ "type": "list", "all": true }));
   let list = client.read_response(id);
@@ -77,9 +69,6 @@ fn all_roster_summaries(client: &mut Client, id: &str) -> Vec<Value> {
     .expect("sessions array")
 }
 
-/// The child's scripted engine: one held response keeps its task turn
-/// running while the parent dies, so the death close lands on a live child
-/// (TS closes running children - abort, archive, dispose).
 fn write_child_script(dir: &Path) -> PathBuf {
   let script = dir.join("child.json");
   std::fs::write(
@@ -90,7 +79,6 @@ fn write_child_script(dir: &Path) -> PathBuf {
   script
 }
 
-/// The parent's faux script whose turns run the spawn cell.
 fn write_parent_script(dir: &Path, first_cell: &str) -> PathBuf {
   let script = dir.join("parent.json");
   std::fs::write(
@@ -110,10 +98,6 @@ fn write_parent_script(dir: &Path, first_cell: &str) -> PathBuf {
   script
 }
 
-/// A worker's process id, read from its durable descriptor (the
-/// supervisor persists the live pid and its start identity at every
-/// spawn). The identity check guards the signal against a stale pid: the
-/// process we signal must be the worker that owns `active_session_id`.
 fn worker_pid(agent_dir: &Path, socket: &Path, active_session_id: &str) -> u32 {
   let descriptor_path = worker_descriptor_path(agent_dir, socket, active_session_id);
   let descriptor: Value = serde_json::from_str(
@@ -134,14 +118,11 @@ fn worker_pid(agent_dir: &Path, socket: &Path, active_session_id: &str) -> u32 {
   pid
 }
 
-/// The durable descriptor of the worker serving `active_session_id`; a
-/// stop removes it once the process is provably gone.
 fn worker_descriptor_path(agent_dir: &Path, socket: &Path, active_session_id: &str) -> PathBuf {
   eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket)
     .join(format!("{active_session_id}.json"))
 }
 
-/// Send `signal` (`KILL`, `STOP`) to the process `pid`.
 fn send_signal(pid: u32, signal: &str) {
   let status = Command::new("kill")
     .arg(format!("-{signal}"))
@@ -151,9 +132,6 @@ fn send_signal(pid: u32, signal: &str) {
   assert!(status.success(), "kill -{signal} {pid} failed: {status}");
 }
 
-/// A supervisor whose parent session spawned one RLM child that is still
-/// running its task turn (its scripted response is held). Fields drop in
-/// order: the client and the supervisor before the temp dir.
 struct RunningChild {
   client: Client,
   _daemon: Daemon,
@@ -166,9 +144,6 @@ struct RunningChild {
   _dir: tempfile::TempDir,
 }
 
-/// Start a supervisor, create the parent, and run its spawn turn; return
-/// once the child is resident in the supervisor and tracked as running by
-/// the parent.
 fn spawn_running_child() -> RunningChild {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
@@ -202,8 +177,6 @@ fn spawn_running_child() -> RunningChild {
     .expect("parent session id")
     .to_string();
 
-  // Turn 1: the kernel cell spawns the child through the parent's own
-  // registry (the `rlm.spawn` host surface).
   run_turn(&mut client, &parent_id, "spawn the kid", "t1");
   let spawned: Value =
     serde_json::from_str(&await_receipt(&spawn_receipt)).expect("spawn receipt json");
@@ -221,8 +194,6 @@ fn spawn_running_child() -> RunningChild {
     std::fs::read_to_string(&spawn_error).unwrap_or_default()
   );
 
-  // The child runs: its worker session is resident in the supervisor and
-  // tracked in the parent's registry.
   let child_row = wait_until(&mut client, Duration::from_mins(1), |client| {
     let rows = rlm_children_rows(client, "g1", &parent_id);
     rows
@@ -252,8 +223,6 @@ fn spawn_running_child() -> RunningChild {
   }
 }
 
-/// The child's durable session text (its storage directory
-/// `<child-dir>/<session-id>/`).
 fn child_session_text(agent_dir: &Path, parent_session_id: &str, child_id: &str) -> String {
   let child_dir = agent_dir
     .join("session-artifacts")
@@ -268,17 +237,8 @@ fn child_session_text(agent_dir: &Path, parent_session_id: &str, child_id: &str)
   storage_text(&storage)
 }
 
-/// A parent worker killed with SIGKILL cannot run any teardown (#246's
-/// closes all live in the worker), so the supervisor's death monitoring
-/// closes its resident children: the spawned child's worker leaves the
-/// roster, its session archives, the respawned parent relists the child
-/// as a settled row from the surviving spawn edge, and the child stays
-/// visible as a passive ledger row (the close is a plain stop - the
-/// spawn edge survives, no delete record).
 #[test]
 fn sigkill_closes_the_spawned_child_and_passivates_the_row() {
-  // Bindings drop in reverse: the client and the supervisor before the
-  // temp dir.
   let RunningChild {
     _dir,
     agent_dir,
@@ -291,12 +251,9 @@ fn sigkill_closes_the_spawned_child_and_passivates_the_row() {
     mut client,
   } = spawn_running_child();
 
-  // The hard kill: SIGKILL bypasses every worker-side close path.
   let pid = worker_pid(&agent_dir, &socket, &parent_id);
   send_signal(pid, "KILL");
 
-  // The supervisor's death monitoring closes the child: its worker
-  // leaves the resident roster.
   wait_until(&mut client, Duration::from_mins(1), |client| {
     let summaries = roster_summaries(client, "l2");
     summaries
@@ -327,8 +284,6 @@ fn sigkill_closes_the_spawned_child_and_passivates_the_row() {
   assert_eq!(passive_row["isSessionActive"], false);
   assert_eq!(passive_row["parentActiveSessionId"], json!(parent_id));
 
-  // The ledger carried the close as a stop, never a delete: the spawn
-  // record stands and no tombstone exists.
   let ledger_dir = agent_dir.join(eukhe_daemon::rlm_ledger::RLM_LEDGER_DIR);
   let ledger = std::fs::read_dir(&ledger_dir)
     .expect("ledger dir")
@@ -346,12 +301,6 @@ fn sigkill_closes_the_spawned_child_and_passivates_the_row() {
   );
 }
 
-/// A child worker that hangs (SIGSTOP) is still stopped when its parent
-/// dies: it leaves the parent-death close unanswered for the stop grace,
-/// so the supervisor stops its process (SIGTERM, then the group's
-/// SIGKILL) well before the responsiveness probe would, keeps its session
-/// (no archive), relaunches the parent, and the idle shutdown then
-/// commits.
 #[test]
 fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
   let RunningChild {
@@ -369,7 +318,6 @@ fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
   let child_descriptor = worker_descriptor_path(&agent_dir, &socket, &child_active_session_id);
   let parent_pid = worker_pid(&agent_dir, &socket, &parent_id);
 
-  // The child hangs, then its parent dies.
   send_signal(child_pid, "STOP");
   send_signal(parent_pid, "KILL");
   let killed = Instant::now();
@@ -386,7 +334,6 @@ fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
     killed.elapsed()
   );
 
-  // Its session stays as after a crash: not archived.
   let child_session = child_session_text(&agent_dir, &parent_session_id, &child_id);
   assert!(
     !child_session.contains("\"archived\""),
@@ -417,8 +364,6 @@ fn a_hung_child_of_a_dead_parent_is_stopped_within_the_grace() {
   }
 }
 
-/// The kernel cell of the spawn turn for the semantic-edge e2e: spawn one
-/// RLM child through the product surface and record its id + session dir.
 fn semantic_spawn_cell(receipt: &Path, error_receipt: &Path) -> String {
   format!(
         "import json, traceback\ntry:\n    handle = await rlm.spawn(\"child task text\", name=\"kid\")\n    open({receipt:?}, \"w\").write(json.dumps({{\"rlm_child_id\": handle.rlm_child_id, \"session_dir\": str(handle.session_dir)}}))\n    print(handle.rlm_child_id)\nexcept Exception:\n    open({error_receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
@@ -427,9 +372,6 @@ fn semantic_spawn_cell(receipt: &Path, error_receipt: &Path) -> String {
     )
 }
 
-/// Parse one semantic-edge ledger file into its events. A file that does
-/// not exist yet reads as empty: the settle poll runs ahead of the
-/// parent's return recording.
 fn semantic_ledger(path: &Path) -> Vec<LedgerEvent> {
   let Ok(contents) = std::fs::read_to_string(path) else {
     return Vec::new();
@@ -441,12 +383,6 @@ fn semantic_ledger(path: &Path) -> Vec<LedgerEvent> {
     .collect()
 }
 
-/// A spawned child's ledger names the spawning request, and the parent
-/// records the child's return before its next request starts (TS
-/// `semanticParentSessionId`/`spawnedByRequestId` +
-/// `recordChildReturned`; the spawn runs mid-turn through the product
-/// `rlm.spawn` surface, and both engines are real over the faux
-/// provider).
 #[test]
 fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_return() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -497,8 +433,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     .expect("parent session file")
     .to_string();
 
-  // Turn 1: the kernel cell spawns the child mid-turn through the
-  // product `rlm.spawn` surface.
   run_turn(&mut client, &parent_id, "spawn the kid", "t1");
   let spawned: Value =
     serde_json::from_str(&await_receipt(&spawn_receipt)).expect("spawn receipt json");
@@ -560,8 +494,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     std::thread::sleep(Duration::from_millis(200));
   };
 
-  // The parent's first turn is the spawning request (the cell runs
-  // inside it, so the anchor names it).
   let spawning_request = parent_ledger
     .iter()
     .find_map(|event| match event {
@@ -611,9 +543,6 @@ fn a_spawned_child_ledger_names_its_spawning_request_and_the_parent_records_the_
     );
 }
 
-/// The durable session id the child's `session_registered` names (the
-/// parent-side `child_returned` assertions pin the same id across both
-/// ledgers).
 fn child_ledger_session_id(ledger: &[LedgerEvent]) -> String {
   ledger
     .iter()
@@ -624,8 +553,6 @@ fn child_ledger_session_id(ledger: &[LedgerEvent]) -> String {
     .expect("the child registered")
 }
 
-/// The child sessions the parent's spawns created: one directory per child
-/// id under the parent's session artifacts.
 fn child_dirs(agent_dir: &Path, parent_session_id: &str) -> Vec<PathBuf> {
   std::fs::read_dir(agent_dir.join("session-artifacts").join(parent_session_id)).map_or_default(
     |entries| {
@@ -643,7 +570,6 @@ fn child_dirs(agent_dir: &Path, parent_session_id: &str) -> Vec<PathBuf> {
   )
 }
 
-/// The spawn records of the spawn ledger.
 fn ledger_spawns(agent_dir: &Path) -> usize {
   std::fs::read_dir(agent_dir.join(eukhe_daemon::rlm_ledger::RLM_LEDGER_DIR)).map_or_default(
     |entries| {
@@ -656,14 +582,6 @@ fn ledger_spawns(agent_dir: &Path) -> usize {
   )
 }
 
-/// Exactly-once spawns (spec O1, O2, O7): the parent worker dies by
-/// `SIGKILL` at the spawn's lifecycle point `point` (`EUKHE_TEST_KILL_AT`:
-/// `intended` once the child task and its row are durable, `started` just
-/// before the host spawns, `finished` once the spawn's result is durable).
-/// The supervisor relaunches the parent, whose child task resumes; its
-/// spawn carries the same idempotency key and child identity, so the
-/// parent ends with at most one child however many times the spawn ran,
-/// and the turn ends.
 fn spawn_killed_at(point: &str) -> usize {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");
@@ -714,7 +632,6 @@ fn spawn_killed_at(point: &str) -> usize {
     assert!(Instant::now() < deadline, "spawn:{point} was never reached");
     std::thread::sleep(Duration::from_millis(20));
   }
-  // The relaunched parent serves the session again and its turn ends.
   wait_until(&mut client, Duration::from_mins(2), |_| {
     let pid = std::panic::catch_unwind(|| worker_pid(&agent_dir, &socket, &parent_id)).ok()?;
     (pid != first_pid).then_some(())
@@ -729,7 +646,6 @@ fn spawn_killed_at(point: &str) -> usize {
     );
     (client.read_response(&id)["success"] == true).then_some(())
   });
-  // The resumed child task settles: its spawn ran at most once more.
   std::thread::sleep(Duration::from_secs(2));
   let children = child_dirs(&agent_dir, &parent_session_id);
   assert!(

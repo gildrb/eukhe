@@ -3,51 +3,6 @@ import ./wire.bend as W
 import ./cron.bend as Cr
 import ./cron_store.bend as CS
 
-# ffi_cron: the per-job decisions of the cron job store
-# (bend/cron_store.bend `take`, `clear`, `recover`, `finish`, `cancel`,
-# `resume`, `halt`, `edit`, `make`, `open`, on the clock unit CS.MINUTE:
-# times in ms) as an entry of the compiled Bend core. A request is one
-# job's facts:
-#   status  0 active | 1 paused | 2 finished | 3 cancelled
-#   plan    0 a one-shot | 1 an interval, then its ms | 2 a rule (a cron
-#           expression; Rust evaluates it)
-#   fact    a status, a plan, the next run (Maybe ms), the failures in a
-#           row (a Nat)
-# and a tag, then
-#   0  a claim pass: a fact, whether a claim of it is on record (T|F), the
-#      time it is due by, the clock (ms)
-#   1  a claim's verdict: whose (0 this process's, then T|F it still runs
-#      it here; 1 another's, then T|F that process is dead)
-#   2  a recovery: a fact, whether a claim of it was cleared (T|F)
-#   3  a finish step: a fact, whether it ran (T) or was skipped (F),
-#      whether it failed (T|F), the clock
-#   4  a cancel: a fact
-#   5  a resume: a fact, the clock
-#   6  a user's hold: a fact, then 0 pause | 1 stop | 2 delete
-#   7  an edit: a fact, the first run of a new schedule (Maybe ms)
-#   8  a new job: its first run (ms)
-#   9  a corrupt file: whether the read is for an update (T|F)
-# Reply (a next run: 0 none | 1 at, then the ms | 2 the rule's next match
-# after the clock):
-#   0  0 not due | 1 roll, then the next run | 2 claim, then the next run
-#   1  T (clear the claim) | F (keep it)
-#   2  0 kept | 1 interrupted, then a status and a next run (Maybe ms) |
-#      2 fired again (active, due at its cleared claim's occurrence)
-#   3  0 untouched | 1 ran | 2 skipped; ran and skipped then a status, a
-#      next run and the failures in a row
-#   4  0 already cancelled | 1 cut, then a status and a next run (Maybe ms)
-#   5  0 resumed, then a status, a next run and the failures in a row |
-#      1 ended (finished or cancelled) | 2 not recurring
-#   6  as 4: 0 unchanged | 1 cut, then a status and a next run (Maybe ms)
-#   7  0 locked (finished or cancelled) | 1 edited, then a status and a
-#      next run (Maybe ms)
-#   8  a status, the first run (ms), the failures in a row
-#   9  T (move the file aside) | F (leave it in place)
-# Any other input: the error form.
-
-# Decoding
-# --------
-
 def get_status.tag(t: Nat, s: String) -> W.Dec<Cr.Status>:
   match t:
     case 0n:
@@ -144,7 +99,6 @@ def get_fact.status(r: W.Dec<Cr.Status>) -> W.Dec<CS.Fact>:
     case W.Bad{}:
       W.Bad{}
 
-# the fact at the start of s
 def get_fact(s: String) -> W.Dec<CS.Fact>:
   get_fact.status(get_status(W.get_nat(s)))
 
@@ -361,12 +315,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<CS.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<CS.Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_status(st: Cr.Status, rest: String) -> String:
   match st:
@@ -450,10 +400,6 @@ def put_made(x: CS.Made, rest: String) -> String:
     case CS.Made{st, n, k}:
       put_status(st, W.put_nat(n, W.put_nat(k, rest)))
 
-# The entry
-# ---------
-
-# the answer to a request
 def answer(a: CS.Ask) -> String:
   match a:
     case CS.AskTake{f, c, d, n}:

@@ -17,7 +17,6 @@ use super::deps::HostDeps;
 use crate::resources::LoadedResources;
 use crate::skills::{skill_block, Skill};
 
-/// Registered even when the session has no skills.
 pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   define_extension(Extension {
     hooks: vec![hook_registration(
@@ -62,7 +61,6 @@ fn expand_request(
       }
     }
   }
-  // Keep tool calls and their results together and the cached prefix intact.
   if let Some(text) = notice {
     request.messages.push(Arc::new(Message::User(UserMessage {
       content: UserContent::Text(text),
@@ -89,7 +87,6 @@ fn hook_registration(
         let cwd = Arc::clone(&cwd);
         async move {
           tokio::task::spawn_blocking(move || {
-            // The notice is advisory. Writes still require a successful claim.
             let notice = claims.notice(&cwd).unwrap_or_else(|error| {
               tracing::warn!(%error, "could not read peer claims");
               None

@@ -9,27 +9,14 @@ use super::protocol::ResponseData;
 use super::reads::rpc_context;
 use crate::worker::diff_scope;
 
-/// `undo_turn`: restore the workspace to the start of the newest turn not
-/// undone.
-///
 /// # Errors
-///
-/// A run is going, nothing is left to undo, that turn has no snapshot, or
-/// git or file IO failed.
 pub(crate) async fn undo_turn(state: &Arc<RpcState>) -> Result<ResponseData, RpcCommandError> {
   let session = state.session.session().await;
   let reply = undo_session_turn(&session, &rpc_context()).await?;
   ResponseData::serialized(reply)
 }
 
-/// `get_turn_diff { scope }`: what changed in the workspace since the
-/// start of the newest turn not undone (`turn`, the default) or of the
-/// first turn (`all`).
-///
 /// # Errors
-///
-/// A `scope` other than `turn` or `all`, no turn yet, that turn has no
-/// snapshot, or git IO failed.
 pub(crate) async fn get_turn_diff(
   state: &Arc<RpcState>,
   payload: &Value,

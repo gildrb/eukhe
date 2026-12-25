@@ -1,8 +1,6 @@
 use super::{long, long_value, short_value};
 use eukhe_types::shell::{ShellEffect, ShellEffects};
 
-/// `sed` long options that only change how the script reads its input
-/// (`--expression` and `--in-place` are checked apart).
 const SED_LONG: &[&str] = &[
   "null-data",
   "posix",
@@ -15,7 +13,6 @@ const SED_LONG: &[&str] = &[
   "zero-terminated",
 ];
 
-/// The scripts given by option, operands and in-place flag.
 pub(super) struct SedCall<'a> {
   scripts: Vec<&'a str>,
   operands: Vec<&'a str>,
@@ -23,7 +20,6 @@ pub(super) struct SedCall<'a> {
   script_file: bool,
 }
 
-/// Only known-safe scripts can be classified as reads or in-place writes.
 pub(super) fn classify(parsed: Option<SedCall<'_>>) -> ShellEffects {
   let Some(call) = parsed else {
     return ShellEffects::of(&[ShellEffect::Exec]);
@@ -43,7 +39,6 @@ pub(super) fn classify(parsed: Option<SedCall<'_>>) -> ShellEffects {
 }
 
 impl<'a> SedCall<'a> {
-  /// With no `-e` or `-f`, the first operand is the script.
   pub(super) fn in_place_files(&self) -> &[&'a str] {
     if !self.in_place {
       return &[];
@@ -53,8 +48,6 @@ impl<'a> SedCall<'a> {
   }
 }
 
-/// The options and operands of `args`; `None` when an option is unknown
-/// or `-e` lacks its script.
 pub(super) fn parse(args: &[String]) -> Option<SedCall<'_>> {
   let mut call = SedCall {
     scripts: Vec::new(),
@@ -85,7 +78,6 @@ pub(super) fn parse(args: &[String]) -> Option<SedCall<'_>> {
       for (at, flag) in flags.char_indices() {
         match flag {
           'n' | 'E' | 'r' | 's' | 'u' | 'z' => {}
-          // The rest of the word is the backup suffix.
           'i' => {
             call.in_place = true;
             break;
@@ -95,7 +87,6 @@ pub(super) fn parse(args: &[String]) -> Option<SedCall<'_>> {
             short_value(&flags[at + 1..], &mut rest)?;
             break;
           }
-          // The value is the script, not a file.
           'e' => {
             call.scripts.push(short_value(&flags[at + 1..], &mut rest)?);
             break;
@@ -108,9 +99,6 @@ pub(super) fn parse(args: &[String]) -> Option<SedCall<'_>> {
   Some(call)
 }
 
-/// Whether `script` holds only known-safe commands: print, delete, quit,
-/// hold-space moves, blocks, `s` and `y` (with `s` flags that run and
-/// write nothing).
 fn known_script(script: &str) -> bool {
   let bytes = script.as_bytes();
   let mut at = 0;
@@ -165,8 +153,6 @@ fn known_script(script: &str) -> bool {
       }
       _ => return false,
     }
-    // A command ends at a blank, `;`, a newline, `}` or the end of the
-    // script.
     if !matches!(
       bytes.get(at),
       None | Some(b' ' | b'\t' | b'\n' | b';' | b'}')
@@ -176,8 +162,6 @@ fn known_script(script: &str) -> bool {
   }
 }
 
-/// Move `at` past the next `end` in `bytes` that no `\` escapes: false
-/// when none follows.
 fn past(bytes: &[u8], at: &mut usize, end: u8) -> bool {
   while let Some(&byte) = bytes.get(*at) {
     *at += 1;
@@ -190,8 +174,6 @@ fn past(bytes: &[u8], at: &mut usize, end: u8) -> bool {
   false
 }
 
-/// Move `at` past an address (`N`, `$`, `/regex/`): false when none is
-/// there.
 fn address(bytes: &[u8], at: &mut usize) -> bool {
   match bytes.get(*at) {
     Some(byte) if byte.is_ascii_digit() => {
@@ -212,7 +194,6 @@ fn address(bytes: &[u8], at: &mut usize) -> bool {
   }
 }
 
-/// Move `at` past blanks.
 fn blank(bytes: &[u8], at: &mut usize) {
   while bytes
     .get(*at)

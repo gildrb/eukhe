@@ -1,29 +1,3 @@
-# ffi_screen: the compiled core's entry for the interface model
-# (bend/screen.bend): the transcript ledger, the pace, the vertical
-# stack and the paint decision, called per frame by crates/eukhe-tui
-# (`view/ledger.rs`, `pace.rs`, `view/stack.rs`, `inline_term.rs`). The
-# wire format is bend/wire.bend (crates/eukhe-bend/WIRE.md).
-#
-# A request is one constructor:
-#   0 Run{tx, events}           the events of a frame on the blocks after
-#                               the committed prefix (law
-#                               tx_committed_inert); answers the Tx
-#   1 Pace{min, k, pace, n}     n characters arrive, then a frame (pace.run
-#                               of [Chunk{n}, Frame]); answers the Pace
-#   2 Stack{heights, y, rows}   vstack; answers the rects
-#   3 Paint{checks}             the paint decision (resync of present) on
-#                               the checks run so far, in order (at most
-#                               three: the frame, its full redraw, its
-#                               fresh redraw); answers a Step
-# Tx = blocks (a List of Blk = id, state tag (0 active, 1 final, 2
-# committed), len), next, width. Ev tags: 0 Open, 1 Grow{id, n}, 2 Fin{id},
-# 3 Flush, 4 Resize{w}. Pace = recv, shown.
-# Rect = y, h. Step: 0 (run the next check), 1 frame full (Put), 2 frame
-# (Fresh) or 3 frame (Kept); a frame is the index of the attempt that
-# built it (0 the frame, 1 its full redraw, 2 its fresh redraw). A
-# malformed request (or input left over, or more than three checks)
-# answers the error form, never a default.
-
 import Base
 import ./wire.bend as W
 import ./screen.bend as Sc
@@ -33,9 +7,6 @@ type Req is Data:
   ReqPace{min: Nat, k: Nat, p: Sc.Pace, n: Nat}
   ReqStack{hs: List<&2, Nat>, y: Nat, rows: Nat}
   ReqPaint{ks: List<&2, Bool>}
-
-# Encoders
-# --------
 
 def put_st(s: Sc.St, rest: String) -> String:
   match s:
@@ -79,7 +50,6 @@ def put_rect(r: Sc.Rect, rest: String) -> String:
     case Sc.Rect{y, h}:
       W.put_nat(y, W.put_nat(h, rest))
 
-# the paint decision, or None while the next check must run
 def put_step(m: Maybe<&2, Sc.Paint>, rest: String) -> String:
   match m:
     case None{}:
@@ -93,7 +63,6 @@ def put_step(m: Maybe<&2, Sc.Paint>, rest: String) -> String:
         case Sc.Kept{f}:
           W.put_nat(3n, W.put_nat(f, rest))
 
-# the encoding of a request (what Rust writes)
 def put_req(q: Req, rest: String) -> String:
   match q:
     case ReqRun{t, es}:
@@ -104,9 +73,6 @@ def put_req(q: Req, rest: String) -> String:
       W.put_nat(2n, W.put_list(~Nat, ~W.put_nat, hs, W.put_nat(y, W.put_nat(rows, rest))))
     case ReqPaint{ks}:
       W.put_nat(3n, W.put_list(~Bool, ~W.put_bool, ks, rest))
-
-# Decoders
-# --------
 
 def get_st.tag(n: Nat, s: String) -> W.Dec<Sc.St>:
   match n:
@@ -355,19 +321,9 @@ def get_req.of(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the head of s (what the entry reads)
 def get_req(s: String) -> W.Dec<Req>:
   get_req.of(W.get_nat(s))
 
-# The paint decision
-# ------------------
-
-# The model's paint (resync of present) with the frames as the indexes of
-# the attempts that built them: 0 the frame, 1 its full redraw, 2 its
-# fresh redraw. Rust runs a check only when the model's paint still
-# depends on it: the decision on the checks run so far is the paint when
-# every result of the checks not yet run gives that same paint, else None
-# (run the next check).
 def paint.of(a: Bool, b: Bool, c: Bool) -> Sc.Paint:
   Sc.resync(Sc.present(0n, 1n, a, b), 2n, c)
 
@@ -399,7 +355,6 @@ def paint.keep(same: Bool, p: Sc.Paint) -> Maybe<&2, Sc.Paint>:
     case False{}:
       None{}
 
-# the paint both halves decide, when they decide the same one
 def paint.both(m: Maybe<&2, Sc.Paint>, n: Maybe<&2, Sc.Paint>) -> Maybe<&2, Sc.Paint>:
   match m n:
     case Some{+p} Some{q}:
@@ -423,7 +378,6 @@ def paint.d1(+a: Bool) -> Maybe<&2, Sc.Paint>:
 def paint.d0() -> Maybe<&2, Sc.Paint>:
   paint.both(paint.d1(False{}), paint.d1(True{}))
 
-# the decision on the checks run so far (at most three; more: None)
 def paint.decide(ks: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
   match ks:
     case Nil{}:
@@ -450,14 +404,9 @@ def paint.reply.fit(fits: Bool, ks: List<&2, Bool>) -> String:
     case False{}:
       W.err("screen: more than three checks")
 
-# the reply to the checks run so far: more than three is an error
 def paint.reply(+ks: List<&2, Bool>) -> String:
   paint.reply.fit(Nat.is_le(List.length(&2, Bool, ks), 3n), ks)
 
-# The entry
-# ---------
-
-# the model's answer to a request, encoded
 def answer(q: Req) -> String:
   match q:
     case ReqRun{t, es}:

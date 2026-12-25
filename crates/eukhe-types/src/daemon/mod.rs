@@ -6,36 +6,17 @@ use crate::JsonMap;
 
 pub const DAEMON_PROTOCOL_NAME: &str = "eukhe.daemon";
 pub const DAEMON_PROTOCOL_VERSION: u64 = 7;
-/// Revision 33: the acceptance gains `attacks`, the blind attacks on the
-/// checks made on the newest state the verifier attacked (`outcome`
-/// survived, clean or unrun, `at`, `path`, `witness`, `required`, `got`,
-/// `note`, `attackedAt`). Revision 32: the acceptance label gains
-/// `checks_passed_not_certified` (every check confirmed, but not shown to
-/// catch broken code); a command and an until check gain `strength` (the
-/// share of deliberate breaks it must catch, percent); each check gains
-/// `strength`, the verifier's last measurement (`caught`, `ran`,
-/// `planned`, `at`, `survivors`, `note`, `measuredAt`).
 pub const DAEMON_SCHEMA_REVISION: u64 = 33;
 pub const DAEMON_SCHEMA_ID: &str = "protocol-7-schema-33-683bc1f7dffc";
-/// The server capability that advertises `shutdown` with `ifIdle`: the
-/// supervisor stops only when every session is idle, and refuses a busy
-/// daemon with [`DaemonErrorInfo::DaemonBusy`]. A daemon without it does
-/// not know `ifIdle` and would stop unconditionally.
 pub const IDLE_SHUTDOWN_CAPABILITY: &str = "idle_shutdown";
 
 pub type DaemonClientId = String;
 pub type DaemonCommandId = String;
 pub type DaemonEventId = String;
 pub type DaemonEventSequence = u64;
-/// Client capability wire strings (a closed TS union, open on the wire
-/// for older/newer builds, so carried as raw strings).
 pub type DaemonClientCapability = String;
 
 crate::pi_ai::open_string_enum! {
-    /// A server capability the daemon hello advertises (TS
-    /// `DaemonServerCapability`): open on the wire for older/newer
-    /// builds; a word this build does not know stays in
-    /// [`DaemonServerCapability::Other`].
     pub enum DaemonServerCapability {
         AttachSnapshot => "attach_snapshot",
         EventSequence => "event_sequence",
@@ -87,11 +68,6 @@ pub struct DaemonEventCursor {
   pub sequence: DaemonEventSequence,
 }
 
-/// Resume cursor accepted on attach. The TS wire shape is a union: either a
-/// `DaemonEventCursor` (`generation` + `sequence`, optionally with
-/// `activeSessionId`) or a bare `eventSequence` with optional
-/// `activeSessionId`. A single optional-field struct accepts both forms and
-/// serializes each back to its original shape.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonResumeCursor {
@@ -202,8 +178,6 @@ pub use worker::{
   DurableDaemonCreateCommand, PayloadEncoding, WorkerLiveness,
 };
 
-/// Round-trip helper shared by the daemon wire tests: a parsed type must
-/// serialize back to the exact original value.
 #[cfg(test)]
 pub(crate) fn rt<T: serde::Serialize + for<'de> serde::Deserialize<'de>>(json: &str) {
   let original: serde_json::Value = serde_json::from_str(json).unwrap();

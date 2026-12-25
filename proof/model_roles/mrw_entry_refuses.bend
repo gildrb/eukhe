@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW mrw_entry_refuses
-#
-# PROOF: a decoder answer Bad{} answers the malformed-request error; a
-# request with input left over the left-over error; a request read whole a
-# table, which is no error (LME.mee.not_err).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

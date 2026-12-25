@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/gone
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -9,8 +7,6 @@ import ../logic.bend as LALogic
 import ./above.bend as LATreeAbove
 import ./elem.bend as LATreeElem
 
-# a delete's walk over the nodes it may remove drops the keys of the walk
-# over every node
 def tc.drops_fx(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +eh: {Tr.gone.at(s, gone) == hit : Bool}, +x: Nat, +ng: {LALogic.tc.nall(gone, x) == True{} : Bool}, +g: {LALogic.tc.gb(gone, x, s) == True{} : Bool}, +st: {Tr.sorted(s) == True{} : Bool}, +dk: {LALogic.tc.desc(s) == True{} : Bool}) -> {LALogic.tc.dgo(s, gone, hit) == LALogic.tc.dgo(LALogic.tc.fx(s, x), gone, Tr.gone.at(LALogic.tc.fx(s, x), gone)) : List<&2, Nat>}:
   match s:
     case Nil{}:

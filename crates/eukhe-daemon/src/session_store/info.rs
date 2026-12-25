@@ -4,8 +4,6 @@ use super::{
 };
 use crate::types::MessageRole;
 
-/// Port of `readSessionInfo`'s fold (single pass, no resume cache): the durable
-/// metadata the daemon list surfaces for one session file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionInfo {
   pub path: PathBuf,
@@ -14,9 +12,6 @@ pub struct SessionInfo {
   pub name: Option<String>,
   pub state: Option<String>,
   pub model: Option<(String, String)>,
-  /// The last persisted `thinking_level_change` level (the durable row
-  /// `set_thinking_level` writes); agents-view summaries surface it for
-  /// sessions without a live worker (top-level and subagent alike).
   pub thinking_level: Option<String>,
   pub parent_session_path: Option<String>,
   pub rlm_depth: u32,
@@ -24,41 +19,15 @@ pub struct SessionInfo {
   pub modified: String,
   pub message_count: usize,
   pub first_message: String,
-  /// Every user/assistant message text, concatenated, capped at
-  /// `SESSION_LIST_SEARCH_TEXT_MAX_CHARS` (TS `allMessagesText`: the
-  /// agents-view full-transcript search corpus).
   pub all_messages_text: String,
-  /// TS `SessionInfo.usage`: the own-usage summary — assistant
-  /// aggregates plus summarization calls, minus every attributed child
-  /// block (`session_usage::UsageScan`; the child's own row carries the
-  /// child spend). `None` when the session recorded no billable work.
   pub usage: Option<crate::session_usage::SessionUsageSummary>,
-  /// TS `SessionInfo.deletedDescendantUsage`: the recursive spend of
-  /// ledger-tombstoned descendants, attached by the catalog's listing
-  /// arm from the spawn ledger's deleted-descendant bucket (one read
-  /// per list, keyed by canonical parent path — TS
-  /// `withPassiveRlmDescendantInfos`). The agents-view recursive cost
-  /// rollup bills it to this row's own cost. Never set by the file
-  /// scan: it is ledger-derived, not transcript-derived.
   pub deleted_descendant_usage: Option<crate::session_usage::SessionUsageSummary>,
 }
 
-/// TS `SESSION_LIST_SEARCH_TEXT_MAX_CHARS`: the transcript search-text cap.
 pub const SESSION_LIST_SEARCH_TEXT_MAX_CHARS: usize = 64 * 1024;
 
-/// The roster fold's read-buffer size: the default 8 KiB chunks a grown
-/// session file into one read syscall per 8 KiB (a 1,000-file cold scan
-/// paid thousands of extra reads); one 64 KiB fill reads the typical
-/// session in a single syscall. Line semantics are `BufRead::read_line`'s
-/// either way - only the syscall chunking changes, never the folded
-/// bytes or the resume cursor.
 const SESSION_SCAN_READ_BUF_BYTES: usize = 64 * 1024;
 
-/// TS `appendCappedSearchText`: space-join the texts, cut the final
-/// addition so the corpus never grows past the cap. `used` is the corpus's
-/// char count before this append; the returned count is the corpus's char
-/// count after it, so the fold keeps an O(1) running counter instead of
-/// re-counting the capped string for every message.
 pub(super) fn append_capped_search_text(current: &mut String, text: &str, used: usize) -> usize {
   if text.is_empty() || used >= SESSION_LIST_SEARCH_TEXT_MAX_CHARS {
     return used;
@@ -100,31 +69,13 @@ impl SessionInfoGeneration {
   }
 }
 
-/// TS `SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES`: the cross-file memory
-/// budget on retained per-assistant-message usage records. Whole-state
-/// LRU eviction can force a full catalog rescan every refresh, so keep
-/// large families (~2k sessions, 150k usage entries) and growth headroom
-/// resident (session-manager.ts).
 const SESSION_SCAN_MAX_RETAINED_USAGE_ENTRIES: usize = 400_000;
 
-/// The cached-state count ceiling: files with no usage records never trip
-/// the usage budget, so the state count needs its own cap. The cap must
-/// sit well ABOVE a catalog refresh's working set (every saved session
-/// plus every passive child walks into the cache on one list; TS's design
-/// point is ~2k sessions resident) - a cap inside the working set would
-/// evict mid-walk and thrash every pass into a full rescan. 4096 keeps
-/// the ~2k families plus headroom while bounding unbounded-growth; eviction
-/// stays LRU-first (never the old clear-all).
 pub(super) const SESSION_SCAN_MAX_CACHED_STATES: usize = 4096;
 
-/// TS `sessionScanStates` + `storeSessionScanState`'s accounting: the
-/// states map with its insertion order (JS Map iteration order — the LRU
-/// eviction walks from the front) and the retained-usage-entry counter.
 #[derive(Default)]
 pub(super) struct SessionInfoScanCache {
   pub(super) states: HashMap<PathBuf, SessionScanState>,
-  /// Oldest first. One ordinal per live state keeps the recency index
-  /// bounded even when the same roster is refreshed indefinitely.
   pub(super) order: std::collections::BTreeMap<u64, PathBuf>,
   pub(super) ordinal_by_path: HashMap<PathBuf, u64>,
   pub(super) next_ordinal: u64,
@@ -132,7 +83,6 @@ pub(super) struct SessionInfoScanCache {
 }
 
 impl SessionInfoScanCache {
-  /// TS `dropSessionScanState`.
   pub(super) fn drop_state(&mut self, path: &Path) {
     if let Some(state) = self.states.remove(path) {
       self.retained_usage_entries -= state.accounted_usage_entries;
@@ -147,8 +97,6 @@ impl SessionInfoScanCache {
   }
 
   fn mark_recent(&mut self, path: &Path) {
-    // Rollover is unreachable in practice, but rebuilding the tiny
-    // (at most 4096 entries) recency index preserves exact LRU order.
     if self.next_ordinal == u64::MAX {
       let ordered: Vec<PathBuf> = self.order.values().cloned().collect();
       self.order.clear();
@@ -166,8 +114,6 @@ impl SessionInfoScanCache {
     self.order.insert(ordinal, path.to_path_buf());
   }
 
-  /// The unchanged-file hit re-stores in TS (`storeSessionScanState
-  /// (filePath, previous)`) — LRU recency without re-accounting.
   pub(super) fn touch(&mut self, path: &Path) {
     if self.states.contains_key(path) {
       self.remove_ordinal(path);
@@ -175,8 +121,6 @@ impl SessionInfoScanCache {
     }
   }
 
-  /// TS `storeSessionScanState`: (re-)store with fresh accounting, then
-  /// evict insertion-order-first states until the budget holds.
   pub(super) fn store_state(&mut self, path: &Path, state: SessionScanState) {
     self.drop_state(path);
     let mut state = state;
@@ -202,21 +146,8 @@ pub(super) fn session_info_cache() -> &'static std::sync::Mutex<SessionInfoScanC
   CACHE.get_or_init(|| std::sync::Mutex::new(SessionInfoScanCache::default()))
 }
 
-/// TS `SESSION_SCAN_RESUME_TAIL_BYTES`: the trailing window of the consumed
-/// prefix a resumed scan verifies before trusting the cached fold state
-/// (`scannedPrefixIntact`). The product appends, so a same-identity,
-/// same-size rewrite is the aliasing risk the check covers.
 pub(super) const SESSION_SCAN_RESUME_TAIL_BYTES: usize = 16;
 
-/// TS `SessionScanAccumulator`: the per-file fold state a resume continues
-/// from. The finished [`SessionInfo`] is derived from this; the cached state
-/// carries the accumulator so a grown file folds ONLY its appended entries.
-/// Clone is the snapshot fold's copy (TS `snapshotSessionInfo`). Serialize is
-/// the persisted sidecar's form ([`super::info_sidecar`]): a released lease
-/// holder writes it, a cold process loads it and folds only the tail.
-/// Persisted in `<stem>.info-cache.json`: any change to this fold's semantics
-/// or fields must bump `info_sidecar::INFO_SIDECAR_VERSION`, or old sessions
-/// keep the old build's prefix fold.
 #[derive(Clone, Default, Serialize, Deserialize)]
 pub(super) struct SessionScanAccumulator {
   header: Option<SessionHeader>,
@@ -227,32 +158,19 @@ pub(super) struct SessionScanAccumulator {
   pub(super) message_count: usize,
   pub(super) first_message: String,
   pub(super) all_messages_text: String,
-  /// [`SessionScanAccumulator::all_messages_text`]'s char count, kept in
-  /// lockstep by the only writer (`append_capped_search_text`): the cap
-  /// guard and the append read this O(1) counter instead of re-counting
-  /// the capped string per message (an O(messages x cap) fold tax).
   pub(super) search_text_chars: usize,
   last_activity_ms: Option<u64>,
   usage_scan: crate::session_usage::UsageScan,
 }
 
-/// One cached scan state (TS `SessionScanState`): the generation the state
-/// was certified at, the fold accumulator, the consumed-prefix cursor, the
-/// resume tail, and the derived info. Serialize is the persisted sidecar's
-/// form: `info` and the retained-usage accounting are skipped (the load
-/// rebuilds the row through the fold and `store_state` recounts).
 #[derive(Serialize, Deserialize)]
 pub(super) struct SessionScanState {
   generation: SessionInfoGeneration,
   pub(super) acc: SessionScanAccumulator,
-  /// Bytes consumed through the end of the last complete line.
   offset: u64,
-  /// The trailing window of the consumed prefix (TS `advanceScanTail`).
   pub(super) tail: [u8; SESSION_SCAN_RESUME_TAIL_BYTES],
   #[serde(skip)]
   info: Option<SessionInfo>,
-  /// Usage entries counted against the retained bound at the last store
-  /// (TS `accountedUsageEntries`).
   #[serde(skip)]
   accounted_usage_entries: usize,
 }
@@ -269,8 +187,6 @@ impl SessionScanState {
     }
   }
 
-  /// The resume copy: the fold state travels, the derived info does not
-  /// (the appended entries rebuild it).
   pub(super) fn clone_for_resume(&self) -> Self {
     Self {
       generation: self.generation,
@@ -282,19 +198,12 @@ impl SessionScanState {
     }
   }
 
-  /// Only growth of the same inode can resume a changed generation.
   fn grew_to(&self, generation: &SessionInfoGeneration) -> bool {
     self.generation.dev == generation.dev
       && self.generation.ino == generation.ino
       && self.generation.len < generation.len
   }
 
-  /// TS `advanceScanTail`: the consumed prefix's trailing window. A line at
-  /// least as long as the window keeps only its last bytes plus the
-  /// newline; a short line rolls into the previous window first. Both
-  /// cases copy inside the fixed window — the old shape allocated a
-  /// fresh `Vec` per line just to keep the last 16 bytes, so the scan
-  /// paid a `line.len()+17` allocation for every row it folded.
   pub(super) fn advance_tail(&mut self, line: &[u8]) {
     let keep = SESSION_SCAN_RESUME_TAIL_BYTES - 1;
     let suffix = &line[line.len().saturating_sub(keep)..];
@@ -303,14 +212,6 @@ impl SessionScanState {
     self.tail[keep] = b'\n';
   }
 
-  /// TS `scannedPrefixIntact`: the bytes just before the cursor match the
-  /// cached window, proving the resume starts where the cached fold left
-  /// off (a torn write or a rewrite that raced the scan is caught here).
-  /// Session files are append-only between whole-file rewrites; an
-  /// in-place interior edit that keeps the identity, growth, and this
-  /// window intact defeats the check on TS too - outside the writer
-  /// model (session-manager.ts: "In-place interior edits that defeat all
-  /// four are outside the writer model").
   fn prefix_intact(&self, file: &fs::File) -> bool {
     use std::io::{Read, Seek, SeekFrom};
     if self.offset == 0 {
@@ -327,10 +228,6 @@ impl SessionScanState {
   }
 }
 
-/// The listing fold only needs message metadata after the search corpus is
-/// full. Unknown fields are skipped by serde; the fields the fold reads
-/// ride as borrowed raw spans (zero copy, no materialization), so a row
-/// re-parses only the spans its arm touches instead of the whole entry.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(super) struct SessionInfoMessage<'a> {
@@ -342,13 +239,8 @@ pub(super) struct SessionInfoMessage<'a> {
   pub(super) model: Option<&'a serde_json::value::RawValue>,
   #[serde(default, borrow)]
   pub(super) timestamp: Option<&'a serde_json::value::RawValue>,
-  /// The lenient scan-side shape ([`crate::session_usage::ScanUsage`]):
-  /// a partial persisted block must not reject the row.
   #[serde(default)]
   usage: Option<crate::session_usage::ScanUsage>,
-  /// The message's `content`, borrowed from the scanned line (zero
-  /// copy, no materialization): the corpus and first-message text read
-  /// it only when the fold's guard passes.
   #[serde(default, borrow)]
   pub(super) content: Option<&'a serde_json::value::RawValue>,
 }
@@ -376,25 +268,16 @@ pub(super) struct SessionInfoEntry<'a> {
   pub(super) thinking_level: Option<&'a serde_json::value::RawValue>,
   #[serde(default, borrow)]
   pub(super) message: Option<SessionInfoMessage<'a>>,
-  /// `child_usage_attributed`: the parent entry the aggregate folds into.
   #[serde(borrow, default)]
   pub(super) target_id: Option<Cow<'a, str>>,
   #[serde(default)]
   child_usage: Option<crate::session_usage::ScanUsage>,
   #[serde(default)]
   aggregate_usage: Option<crate::session_usage::ScanUsage>,
-  /// `compaction`/`branch_summary`: the summarization call's own usage.
   #[serde(default)]
   usage: Option<crate::session_usage::ScanUsage>,
 }
 
-/// Read a session's list metadata. A durable storage (the `<id>/`
-/// directory, also named by the `<id>.jsonl` it was imported from) reads
-/// through its storage views; a legacy file not imported yet folds TS
-/// `readSessionInfo` over the resumable per-file scan states: an unchanged
-/// file answers from the cached fold, a grown file folds ONLY its appended
-/// entries after the prefix-tail check, and a rewritten file rescans from
-/// the top.
 #[must_use]
 pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
   if let Some(dir) = super::durable_storage_of(path) {
@@ -404,17 +287,10 @@ pub fn read_session_info(path: &Path) -> Option<SessionInfo> {
   read_session_info_from(&mut file, path)
 }
 
-/// [`read_session_info`] over an already-open handle: the roster gate
-/// shares one open with the fold (the gate reads the first line, the fold
-/// rewinds the same handle and folds from byte 0), every other caller
-/// passes a fresh open.
 pub(crate) fn read_session_info_from(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
   read_session_info_cached(file, path).map(resolve_parent_link)
 }
 
-/// A legacy row's parent link names the parent's storage once the parent
-/// was imported. Resolved at every read, not cached: the parent's import
-/// happens after the child's row was folded.
 fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
   info.parent_session_path = info
     .parent_session_path
@@ -426,7 +302,6 @@ fn resolve_parent_link(mut info: SessionInfo) -> SessionInfo {
 fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionInfo> {
   let generation = SessionInfoGeneration::from_metadata(&file.metadata().ok()?);
 
-  // The unchanged case answers from the cache; the grown case resumes.
   let state = {
     let mut cache = session_info_cache().lock().ok()?;
     match cache.states.get(path) {
@@ -435,15 +310,11 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
         cache.touch(path);
         return info;
       }
-      Some(cached) if cached.grew_to(&generation) => {
-        // A failed in-memory prefix check forces a cold read,
-        // not a second attempt against the persisted sidecar.
-        Some(if cached.prefix_intact(file) {
-          cached.clone_for_resume()
-        } else {
-          SessionScanState::fresh(generation)
-        })
-      }
+      Some(cached) if cached.grew_to(&generation) => Some(if cached.prefix_intact(file) {
+        cached.clone_for_resume()
+      } else {
+        SessionScanState::fresh(generation)
+      }),
       _ => None,
     }
   };
@@ -490,10 +361,6 @@ fn read_session_info_cached(file: &mut fs::File, path: &Path) -> Option<SessionI
 }
 
 impl SessionScanState {
-  /// Fold lines from the cursor (TS `scanSessionLines`): a complete line
-  /// advances the cursor and the tail; an unterminated final line is
-  /// never consumed (it may still be an in-progress append) and is
-  /// returned as the snapshot-only torn tail. `None` = the abort arm.
   fn scan_from_cursor(
     &mut self,
     reader: &mut std::io::BufReader<&mut fs::File>,
@@ -523,11 +390,6 @@ impl SessionScanState {
     Some(String::new())
   }
 
-  /// Derive the listing row (the tail of the old full scan). A non-empty
-  /// torn tail folds into a SNAPSHOT copy of the accumulator (TS
-  /// `snapshotSessionInfo`): the valid unterminated final line reaches
-  /// the row, while the consumed prefix - the resumable state - stays
-  /// untouched for the scan that sees the terminating newline.
   pub(super) fn build_info(
     &self,
     path: &Path,
@@ -577,34 +439,19 @@ impl SessionScanState {
   }
 }
 
-/// The text fold of one message's `content`, from the raw span the typed
-/// parse borrowed: parsing the span back yields the identical `Value`
-/// [`message_text`] read from a fully re-parsed entry, without walking the
-/// whole line a second time. `None` content and an unparsable span both
-/// read as empty text — exactly what [`message_text`] returns for a
-/// message without content.
 pub(super) fn message_content_text(content: Option<&serde_json::value::RawValue>) -> String {
   content.map_or_default(|raw| {
     crate::types::content_to_text(&serde_json::from_str::<Value>(raw.get()).unwrap_or_default())
   })
 }
 
-/// Read a borrowed raw span the way the owned-`Value` fold read it:
-/// `Some` only when the field is present and a JSON string, with escapes
-/// unescaped exactly like the `Value` string the full parse materialized
-/// (`Cow::Owned` when the span carries escapes, `Cow::Borrowed` when it
-/// does not — the zero-copy case, the only difference from `Value::as_str`
-/// being the allocation it skips).
 pub(super) fn raw_string(raw: Option<&serde_json::value::RawValue>) -> Option<Cow<'_, str>> {
   serde_json::from_str(raw?.get()).ok()
 }
 
-/// `Value::as_u64` over a borrowed raw span: `Some` only when the field is
-/// present and a JSON number a `u64` parses.
 pub(super) fn raw_u64(raw: Option<&serde_json::value::RawValue>) -> Option<u64> {
   serde_json::from_str(raw?.get()).ok()
 }
-/// Trim a parsed string once, keeping an already-owned untrimmed value.
 fn nonempty_trimmed_string(value: Option<Cow<'_, str>>) -> Option<String> {
   let value = value?;
   let trimmed = value.trim();
@@ -617,8 +464,6 @@ fn nonempty_trimmed_string(value: Option<Cow<'_, str>>) -> Option<String> {
   }
 }
 
-/// Fold one complete line into the scan state (the old scan-loop body).
-/// `None` = the abort arm (a `model_change` without its model identity).
 pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Option<()> {
   let trimmed = raw.trim();
   if trimmed.is_empty() {
@@ -712,7 +557,6 @@ pub(super) fn fold_scan_entry(acc: &mut SessionScanAccumulator, raw: &str) -> Op
   Some(())
 }
 
-/// Most recent valid session for a cwd (port of `findMostRecentSessionForCwd`).
 #[must_use]
 pub fn find_most_recent_session_for_cwd(session_dir: &Path, cwd: &str) -> Option<PathBuf> {
   list_sessions(session_dir)

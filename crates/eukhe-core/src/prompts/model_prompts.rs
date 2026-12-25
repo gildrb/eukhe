@@ -13,13 +13,10 @@ const MODEL_PROMPT_FILES: &[(&str, &str)] = &[];
 
 const USER_MODEL_PROMPTS_TOML: &str = "model-prompts.toml";
 
-/// `display: true` rows of this type stay out of LLM context
-/// (`entries::is_display_only_custom_type`).
 pub const MODEL_PROMPT_ERROR_CUSTOM_TYPE: &str = "model_prompt_error";
 
 const SHIPPED_SOURCE: &str = "shipped model_prompts.toml";
 
-/// `extras` is `None` whenever `errors` is non-empty.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct ModelPromptResolution {
   pub extras: Option<String>,
@@ -40,8 +37,6 @@ struct ModelPromptsDoc {
   rule: Vec<Rule>,
 }
 
-/// A rule's patterns are globs globset accepts, with literal separators,
-/// matched case-insensitively (the compiled core decides).
 const RULE_GLOB: GlobOptions = GlobOptions {
   literal_separator: true,
   case_insensitive: true,
@@ -55,8 +50,6 @@ fn parse_layer(toml_text: &str, source: &str) -> (Vec<Rule>, Vec<String>) {
   let mut rules = doc.rule;
   let mut errors = Vec::new();
   for rule in &mut rules {
-    // The layer's diagnostic renders the core's refusal once.
-    // A single error disables all matching, so keep the original patterns.
     for pattern in &rule.r#match {
       if let Err(error) = expect_core(Entry::Glob, glob::check(pattern)) {
         errors.push(format!("{source}: pattern {pattern:?}: {error}"));
@@ -69,7 +62,6 @@ fn parse_layer(toml_text: &str, source: &str) -> (Vec<Rule>, Vec<String>) {
           Component::ParentDir | Component::RootDir | Component::Prefix(_)
         )
       }) {
-        // Normalize equivalent spellings before resolution and deduplication.
         *name = Path::new(name)
           .components()
           .filter(|component| !matches!(component, Component::CurDir))
@@ -88,15 +80,11 @@ fn parse_layer(toml_text: &str, source: &str) -> (Vec<Rule>, Vec<String>) {
   (rules, errors)
 }
 
-/// Strips a trailing `:<level>` only when it parses as a thinking level, mirroring the model
-/// parser.
 fn selector_segments(selector: &str) -> Vec<&str> {
   let (selector, _) = crate::models::resolver::split_thinking_level(selector);
   selector.split('/').collect()
 }
 
-/// Per rule, whether one of its patterns matches the selector's final
-/// segments (any number of them, joined by `/`); one core call for all.
 fn rules_applying(rules: &[&Rule], segments: &[&str]) -> Vec<bool> {
   let texts: Vec<String> = (1..=segments.len())
     .map(|count| segments[segments.len() - count..].join("/"))
@@ -108,7 +96,6 @@ fn rules_applying(rules: &[&Rule], segments: &[&str]) -> Vec<bool> {
   expect_core(Entry::Glob, glob::match_rules(RULE_GLOB, &patterns, &texts))
 }
 
-// Check the file type before opening: opening a FIFO can wait forever for a writer.
 fn read_regular_file(path: &Path) -> io::Result<String> {
   if !std::fs::metadata(path)?.is_file() {
     return Err(io::Error::new(
@@ -228,7 +215,6 @@ pub fn load_model_prompts(selector: Option<&str>, agent_dir: &Path) -> ModelProm
   resolve_model_prompts(selector, MODEL_PROMPTS_TOML, MODEL_PROMPT_FILES, agent_dir)
 }
 
-/// The status-row text reporting `errors`.
 #[must_use]
 pub fn model_prompt_error_text(errors: &[String]) -> String {
   let list = errors

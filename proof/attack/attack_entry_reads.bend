@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_entry_reads
-#
-# PROOF: the laws' reader is the entry's decoder (LR.ar.req), which reads a
-# spelled request back with nothing left (LE.ae.req).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

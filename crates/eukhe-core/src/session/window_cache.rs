@@ -56,13 +56,9 @@ pub(super) struct Snapshot {
   pub compaction_count: usize,
   pub stats: WindowStats,
   pub first_user: Option<serde_json::Value>,
-  /// Whether the active branch already carries an [`crate::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] row: the subscription warning's once-per-session-lifecycle gate, hydrated from the walk.
-  /// Older sidecars deserialize this as `false` (the conservative default: the warning shows again rather than being suppressed by a cache that predates the flag).
   #[serde(default)]
   pub anthropic_warning_shown: bool,
   pub non_bootstrap: bool,
-  /// The open's walk retained every file row (no compaction boundary was found): the retained window covers the whole session file, so the owning manager's entries hold every persisted row.
-  /// Older sidecars deserialize this as `false` (the conservative default).
   #[serde(default)]
   pub retained_whole_file: bool,
 }
@@ -122,7 +118,6 @@ pub(super) fn save(path: &Path, snapshot: &Snapshot) -> io::Result<()> {
   result
 }
 
-/// Persist the live certified snapshot for `path` to the sidecar cache.
 /// # Errors
 pub fn flush(path: &Path) -> io::Result<()> {
   let snapshot = live_snapshots()
@@ -135,18 +130,12 @@ pub fn flush(path: &Path) -> io::Result<()> {
     Ok(())
   }
 }
-/// Whether the caller holds the session's exclusive runtime lease: only a lease holder may
-/// serve its retained rows as the historical snapshot (no other writer can extend the file under it).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AppendOwnership {
-  /// Caller retains the canonical session's exclusive runtime lease.
   SessionLeaseHeld,
-  /// No runtime lease: another writer may extend the file.
   Unleased,
 }
 
-// JSON decimal parsing need not round-trip every IEEE value. The subtotal must
-// retain its bits so continuing chronological additions matches the full reader.
 pub(super) mod float_bits {
   use serde::{Deserialize, Deserializer, Serializer};
   // serde's `serialize_with` contract pins `&T` - the lint's by-value

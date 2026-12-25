@@ -1,13 +1,8 @@
-# eukhe: lemmas the proofs of area optchat share: the shipped over-budget
-# test (OFit.over, which takes each line's size off the budget) is the
-# view's size above the budget (OFit.view_size, the sum the laws speak of)
-
 import Base
 import ../../../bend/optchat/fit.bend as OFit
 import ../../../bend/optchat/info.bend as OInfo
 import ../../../bend/optchat/node.bend as ONode
 
-# z + r > b exactly when z > b, or else r > b - z
 def ov.add_gt(z: Nat, +r: Nat, b: Nat) -> {Nat.is_gt(Nat.add(z, r), b) == Bool.or(Nat.is_gt(z, b), Nat.is_gt(r, Nat.sub(b, z))) : Bool}:
   match z b:
     case 0n 0n:
@@ -19,7 +14,6 @@ def ov.add_gt(z: Nat, +r: Nat, b: Nat) -> {Nat.is_gt(Nat.add(z, r), b) == Bool.o
     case 1n+p 1n+q:
       ov.add_gt(p, r, q)
 
-# nothing is above every b: 0 > b is False
 def ov.zero_gt(b: Nat) -> {False{} == Nat.is_gt(0n, b) : Bool}:
   match b:
     case 0n:
@@ -27,7 +21,6 @@ def ov.zero_gt(b: Nat) -> {False{} == Nat.is_gt(0n, b) : Bool}:
     case 1n+q:
       {==}
 
-# the shipped test is the size's
 def ov.over(+ph: Nat, +info: OInfo.Info, v: List<&2, ONode.Node>, +b: Nat) -> {OFit.over(ph, info, v, b) == Nat.is_gt(OFit.view_size(ph, info, v), b) : Bool}:
   match v:
     case Nil{}:

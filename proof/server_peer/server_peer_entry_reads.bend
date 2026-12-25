@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW server_peer_entry_reads
-#
-# PROOF: each of the four fields is the wire's Nat decoder on its own
-# spelling (wire_nat_round_trip, each Nat within the wire), in the order
-# Rust spells them; the last leaves rest.
-
 import Base
 import ../../bend/ffi_server_peer.bend as FSp
 import ../../bend/wire.bend as Wr
@@ -13,7 +7,6 @@ import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
 import ./base.bend as LA
 
-# the decode of n spelled before r, turned around
 def spr.back(+n: Nat, +r: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, r} == Wr.get_nat(Wr.put_nat(n, r)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, r)), Wr.Got{n, r}, Wire.wire_nat_round_trip(n, r, h))
 

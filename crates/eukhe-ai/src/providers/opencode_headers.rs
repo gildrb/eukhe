@@ -29,8 +29,6 @@ fn with_session_header(options: &mut StreamOptions) {
     .insert(OPENCODE_SESSION_HEADER.to_owned(), Some(session_id));
 }
 
-/// Adds `OpenCode`'s required per-conversation routing header before API
-/// dispatch.
 #[must_use]
 pub fn with_opencode_session_header(streams: ProviderStreams) -> ProviderStreams {
   let stream = Arc::clone(&streams.stream);
@@ -44,7 +42,6 @@ pub fn with_opencode_session_header(streams: ProviderStreams) -> ProviderStreams
       with_session_header(&mut options.stream);
       stream_simple(model, context, options)
     }),
-    // `{ ...streams, ... }` keeps the deferred methods.
     fetch_deferred: streams.fetch_deferred,
     cancel_deferred: streams.cancel_deferred,
   }

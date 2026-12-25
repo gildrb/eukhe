@@ -12,11 +12,9 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// JSONL supervisor client.
 type Client = command_client::Client<120, 240>;
 
 impl Client {
-  /// Send `command`; its response's data, which must be a success.
   fn data(&mut self, id: &str, command: &Value) -> Value {
     self.command(id, command)["data"].take()
   }
@@ -26,7 +24,6 @@ fn bash(script: &str) -> Value {
   json!({ "content": [{ "type": "toolCall", "name": "bash", "arguments": { "script": script } }] })
 }
 
-/// One prompt, run to its end.
 fn turn(client: &mut Client, session: &str, at: usize) {
   client.data(
     &format!("p{at}"),
@@ -51,8 +48,6 @@ fn two_turns_diff_and_undo_back_to_the_start() {
   let agent_dir = dir.path().join("agent");
   let sessions_dir = agent_dir.join("sessions");
   let workspace = dir.path().join("ws");
-  // The OS temp dir is scratch (its writes count as inside), so the
-  // outside files go under the target's temp dir.
   let outside_dir = tempfile::TempDir::new_in(env!("CARGO_TARGET_TMPDIR")).expect("outside dir");
   let outside = outside_dir.path();
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
@@ -137,8 +132,6 @@ fn two_turns_diff_and_undo_back_to_the_start() {
     "u3",
     &json!({ "type": "undo_turn", "activeSessionId": session }),
   );
-  // The ledger: one effect per prompt, the step writing outside, in runs
-  // 1 and 2.
   let entry = |at: usize| ledger[at].clone();
   let names = |at: usize, path: &Path| {
     (

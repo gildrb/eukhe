@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW privacy_ip_entry_odd
-#
-# PROOF: the request reads back as the strings spelled
-# (wire_strs_round_trip); an odd count of them pairs into nothing
-# (pen.pairs_odd), which answers the error form.
-
 import Base
 import ../../bend/ffi_privacy.bend as FP
 import ../../bend/wire.bend as Wr

@@ -71,11 +71,10 @@ def gaps_of(root: Path) -> list[str]:
   gaps = []
   if not laws_path.exists() or not proof_path.exists():
     return gaps + ["LAWS.bend and PROOF.bend must both exist at the root"]
-  # the files that may declare laws: LAWS.bend and the laws/ files it imports
   law_files = [laws_path] + [
     p for p in imports(laws_path.read_text(), laws_path) if laws_dir in p.parents
   ]
-  home = {}  # law -> the file that declares it
+  home = {}
   for lf in law_files:
     if not lf.exists():
       continue
@@ -86,7 +85,6 @@ def gaps_of(root: Path) -> list[str]:
     gaps.append("PROOF.bend: does not import ./LAWS.bend")
   if DEF.search(proof):
     gaps.append("PROOF.bend: holds a def; it only imports the proof/ files")
-  # the proof/ files PROOF.bend imports: they may fill laws
   proof_files = {p for p in imports(proof, proof_path) if proof_dir in p.parents}
 
   filled = set()

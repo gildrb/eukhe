@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auto_judge_exact
-# The prior's stalls held below t (Nat.min with t - 1) are the spec's
-# held count; the check is the spec's on each verdict.
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../laws/progress.bend as Progress
@@ -42,7 +38,6 @@ def gje.zero(sp: Nat) -> {0n == Progress.gj_held.at(Nat.is_lt(sp, 0n), 1n+sp, 1n
     case 1n+k:
       {==}
 
-# min(s, u) is s held below 1 + u
 def gje.held1(s: Nat, u: Nat) -> {Nat.min(s, u) == Progress.gj_held(1n+u, s) : Nat}:
   match s u:
     case 0n _:
@@ -53,7 +48,6 @@ def gje.held1(s: Nat, u: Nat) -> {Nat.min(s, u) == Progress.gj_held(1n+u, s) : N
       +b = Nat.is_lt(sp, 1n+q)
       Equal.trans(Nat, 1n+Nat.min(sp, q), 1n+Progress.gj_held.at(b, sp, 1n+q), Progress.gj_held.at(b, 1n+sp, 2n+q), Equal.cong(Nat, Nat, n => 1n+n, Nat.min(sp, q), Progress.gj_held.at(b, sp, 1n+q), gje.held1(sp, q)), gje.at_succ(b, sp, q))
 
-# min(s, t - 1) is s held below t
 def gje.held(t: Nat, +s: Nat) -> {Nat.min(s, Nat.sub(t, 1n)) == Progress.gj_held(t, s) : Nat}:
   match t:
     case 0n:

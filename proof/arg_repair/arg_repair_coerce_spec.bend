@@ -1,18 +1,7 @@
-# eukhe: the proof of LAW arg_repair_coerce_spec
-#
-# PROOF: the model's spelling helpers and the spec's compute the same
-# answer on every input: each pair is equal by induction over the string
-# (cs.lstrip, cs.lower, cs.digits, cs.unzero) or by cases on the Bool it
-# branches on (cs.*_at); the reading of each declared type then matches
-# case by case (cs.val).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
 import ../../laws/arg_repair.bend as ArgRepair
-
-# Text
-# ----
 
 def cs.lstrip_at(w: Bool, c: Char, t: String, -r: String) -> {Ar.lstrip.at(w, c, t, r) == ArgSpec.lead.at(w, c, t, r) : String}:
   match w:
@@ -80,9 +69,6 @@ def cs.word(+w: String) -> {Ar.word(w) == ArgSpec.truth(w) : Maybe<&2, Ar.To>}:
   %cs.or_false(String.eq(w, "1")) : {Ar.word(w) == ArgSpec.truth.of(Bool.or(String.eq(w, "true"), Bool.or(String.eq(w, "yes"), Bool.or(String.eq(w, "on"), _))), ArgSpec.member(w, ["false", "no", "off", "0"])) : Maybe<&2, Ar.To>}
   %cs.or_false(String.eq(w, "0")) : {Ar.word(w) == ArgSpec.truth.of(Bool.or(String.eq(w, "true"), Bool.or(String.eq(w, "yes"), Bool.or(String.eq(w, "on"), String.eq(w, "1")))), Bool.or(String.eq(w, "false"), Bool.or(String.eq(w, "no"), Bool.or(String.eq(w, "off"), _)))) : Maybe<&2, Ar.To>}
   cs.word_of(Bool.or(String.eq(w, "true"), Bool.or(String.eq(w, "yes"), Bool.or(String.eq(w, "on"), String.eq(w, "1")))), Bool.or(String.eq(w, "false"), Bool.or(String.eq(w, "no"), Bool.or(String.eq(w, "off"), String.eq(w, "0")))))
-
-# Integers
-# --------
 
 def cs.digits(s: String) -> {Ar.digits(s) == ArgSpec.all_digits(s) : Bool}:
   match s:
@@ -170,9 +156,6 @@ def cs.int(s: String) -> {Ar.int(s) == ArgSpec.integer(s) : Maybe<&2, Ar.To>}:
       {==}
     case SCon{+c, t}:
       cs.signed(Char.is_eq(c, '-'), Char.is_eq(c, '+'), c, t)
-
-# Readings
-# --------
 
 def cs.bool(m: Maybe<&2, String>) -> {Ar.spell.bool(m) == ArgSpec.read_bool(m) : Maybe<&2, Ar.To>}:
   match m:

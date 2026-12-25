@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_refused_when_spent
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Workflow

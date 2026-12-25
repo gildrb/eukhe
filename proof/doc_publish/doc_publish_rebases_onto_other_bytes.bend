@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW doc_publish_rebases_onto_other_bytes
-#
-# PROOF: the version is not the base (other), so the re-read meets other
-# bytes; rebases are left (left: the code's bound is the spec's 3), so the
-# code rebases, and the run goes on based on the version with the rebased
-# change. A version equal to the base, or no rebase left, contradicts a
-# premise.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../laws/doc_publish.bend as DocPublish

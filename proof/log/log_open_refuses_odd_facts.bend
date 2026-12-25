@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_open_refuses_odd_facts
-#
-# The newline at i lies inside a file of len bytes exactly when 1 + i <=
-# len, that is i < len (pl.le_succ_lt).
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../laws/log.bend as Log

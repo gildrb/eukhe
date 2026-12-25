@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW error_body_show_body
-#
-# PROOF: without a prefix both sides compute; with one, the code's
-# `<q> (<s>): <x>` is the label then `: ` then x by appending's
-# associativity (LA.ebs.label).
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

@@ -1,10 +1,3 @@
-# theme_model (spec): what the theme model's helpers mean (laws in
-# laws/theme_model.bend): a token's value in a file, the token list, the
-# required tokens, the first of two optional values and a value with a
-# default, a value's color, a palette's values, and the colors each shipped
-# theme paints. Written without calling the model: the laws pin the model
-# to these. A spec: the shipped code never calls it.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
@@ -13,8 +6,6 @@ import ../../bend/theme/reader.bend as TReader
 import ../../bend/theme/bundled.bend as TBundled
 import ./rules.bend as Ts
 
-# a token every file must write: all but refinementHeader (14),
-# refinementSummary (15), mdBody (18), background (57), foreground (58)
 def required(+t: U32) -> Bool:
   Bool.not(Bool.or(U32.is_eq(t, 14), Bool.or(U32.is_eq(t, 15), Bool.or(U32.is_eq(t, 18), Bool.or(U32.is_eq(t, 57), U32.is_eq(t, 58))))))
 
@@ -35,8 +26,6 @@ def dark() -> List<&2, Co.Rgb>:
   Co.Rgb{40, 50, 40}, Co.Rgb{60, 40, 40}, Co.Rgb{1, 95, 0}, Co.Rgb{94, 0, 0},
   Co.Rgb{38, 38, 48}, Co.Rgb{24, 24, 30}, Co.Rgb{229, 229, 231}]
 
-# the colors every token of the shipped themes paints (the tables a Rust
-# test checks crates/eukhe-theme/themes/*.json paint)
 def forge() -> List<&2, Co.Rgb>:
   [Co.Rgb{212, 175, 93}, Co.Rgb{127, 94, 71}, Co.Rgb{212, 175, 93}, Co.Rgb{127, 94, 71},
   Co.Rgb{142, 193, 132}, Co.Rgb{246, 156, 142}, Co.Rgb{235, 164, 116}, Co.Rgb{169, 160, 152},
@@ -71,7 +60,6 @@ def light() -> List<&2, Co.Rgb>:
   Co.Rgb{232, 240, 232}, Co.Rgb{240, 232, 232}, Co.Rgb{218, 251, 225}, Co.Rgb{255, 235, 233},
   Co.Rgb{237, 237, 242}, Co.Rgb{248, 248, 248}, Co.Rgb{0, 0, 0}]
 
-# a file's reading as an optional resolved file: none when it failed
 def loaded(r: TReader.Read) -> Maybe<&2, TFile.Th>:
   match r:
     case TReader.Loaded{th}:

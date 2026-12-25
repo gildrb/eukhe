@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_entry_follows_the_cap
-#
-# PROOF: each spelled request is the entry's encoding of its recover request, which fits the wire, so the entry answers the encoded decision (run_ffi_answers); under the cap the decision is the next note (LR.str.think_under), at it, with no lower level, the failure (LR.str.think_quit).
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/wire.bend as Wr
@@ -12,7 +8,6 @@ import ../run/run_ffi_answers.bend as PRunFfiAnswers
 import ./base/recover.bend as LR
 import ../../laws/stop/recover.bend as StopRecover
 
-# the entry answers the spelled request with the encoded decision
 def ste.wire(+c: Nat, +le: Nat, +re: Nat, +rp: Nat, +w: Nat, +ca: Nat, +p: Nat, +o: Nat, +row: Nat, fit: {StopRecover.think_fits(c, le, re, rp, w, ca, p, o, row) == True{} : Bool}) -> {FRn.ffi(StopRecover.think_ask(c, le, re, rp, w, ca, p, o, row)) == FRn.put_help(RnDecision.decide.recover(RnRecovery.RCfg{c, le, re, rp}, RnDecision.Thought{w, ca, p, o, False{}, False{}}, RnRecovery.Longs{}, row), "") : String}:
   RunEntry.run_ffi_answers(FRn.AskRecover{RnRecovery.RCfg{c, le, re, rp}, RnDecision.Thought{w, ca, p, o, False{}, False{}}, RnRecovery.Longs{}, row}, fit)
 

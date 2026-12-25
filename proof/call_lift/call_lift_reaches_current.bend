@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_reaches_current
-#
-# PROOF: the lookup finds the family (cll.fam_found); the call is not at its current rev (the premise), and the walk from the step leaving r follows the chain ys (cll.walk_chain, induction on ys and the fuel: each step found arrives at the chain's next rev, String.eq soundness turning the test into that rev; the current rev ends it, else the walk goes on), answering the chain's ops; the lift applies them to the stored arguments (kept == stored, cll.kept_stored) and stamps the current rev (cll.done_as).
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

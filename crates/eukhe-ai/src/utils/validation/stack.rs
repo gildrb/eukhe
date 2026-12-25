@@ -50,13 +50,11 @@ impl<'s> Stack<'s> {
       .find(|retrieved| std::ptr::eq(retrieved.target, schema))
   }
 
-  /// `Stack.LexicalBaseURL()`.
   pub(crate) fn lexical_base_url(&self) -> Result<String, JsError> {
     let (base, _, ids) = self.lexical_scope();
     resolve::apply_ids(base, ids)
   }
 
-  /// `Stack.Push(schema)`. (`$anchor` scopes are tracked by `TypeBox` but never read.)
   pub(crate) fn push(&mut self, schema: &'s JsValue) {
     if !keywords::is_schema_object(schema) {
       return;
@@ -81,7 +79,6 @@ impl<'s> Stack<'s> {
     }
   }
 
-  /// `Stack.Pop(schema)`.
   pub(crate) fn pop(&mut self, schema: &'s JsValue) {
     if !keywords::is_schema_object(schema) {
       return;
@@ -157,7 +154,6 @@ impl<'s> Stack<'s> {
     })
   }
 
-  /// Only IDs pushed inside the current retrieval contribute to its lexical base.
   fn lexical_scope(&self) -> (&str, &'s JsValue, &[&'s JsValue]) {
     if let Some(frame) = self.retrieved_frames.last() {
       (
@@ -196,7 +192,6 @@ impl<'s> Stack<'s> {
     });
   }
 
-  /// Visits the `$dynamicAnchor`s of a resource, stopping at nested `$id`s.
   fn resource_anchors(schema: &'s JsValue, visit: &mut impl FnMut(&'s JsValue)) {
     for child in keywords::children(schema) {
       if keywords::id(child).is_some() {
@@ -223,7 +218,6 @@ impl<'s> Stack<'s> {
 }
 
 impl StackFrame<'_, '_> {
-  /// Only direct references need to choose between the two bases.
   pub(super) fn reference_base(&self) -> &str {
     if !self.in_retrieved_frame
       && self
@@ -239,7 +233,6 @@ impl StackFrame<'_, '_> {
   }
 }
 
-/// `/^[A-Za-z][A-Za-z0-9+.-]*:/.test(id)`.
 fn has_scheme(id: &str) -> bool {
   let Some((scheme, _)) = id.split_once(':') else {
     return false;

@@ -40,7 +40,6 @@ fn is_opt_in_for_ordinary_reasoning_models() {
   );
 }
 
-/// TS `it.each`: one case per model id.
 #[test]
 fn exposes_xhigh_and_max_for_openai_codex() {
   for model_id in [

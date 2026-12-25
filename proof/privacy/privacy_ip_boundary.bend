@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW privacy_ip_boundary
-#
-# PROOF: the last char of the text before is c (pip.last2_snoc); a word
-# char is free of neither edge (pip.word_not_free, pip.word_not_edge4), so
-# neither grammar reads on.
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/privacy/context.bend as Cx

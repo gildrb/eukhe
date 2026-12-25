@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/calm
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./bit.bend as LAAdmissionBit
@@ -12,7 +10,6 @@ def ad.calm.tr(-a2: Nat, -a3: Nat, -b2: Nat, -b3: Nat, e2: {a2 == b2 : Nat}, e3:
   %e3 : {AT.calm.n(a2, _) == True{} : Bool}
   h
 
-# calm stays calm as counts drop
 def ad.calm_m2(-b: Nat, c: Nat, h: {AT.calm.n(1n+b, c) == True{} : Bool}) -> {AT.calm.n(b, c) == True{} : Bool}:
   match c:
     case 0n:
@@ -38,8 +35,6 @@ def ad.calm_mono(x2: Bool, x3: Bool, +b: Nat, +c: Nat, h: {AT.calm.n(Ad.bit(x2, 
     case True{} True{}:
       ad.calm_m3(b, c, ad.calm_m2(b, 1n+c, h))
 
-# an interactive waiter: no background slot is held, so calm with any
-# waiters
 def ad.calm_ia(-b: Nat, hb: Nat, -w: Nat, c: {AT.calm.n(1n+w, hb) == True{} : Bool}) -> {AT.calm.n(b, hb) == True{} : Bool}:
   match hb:
     case 0n:

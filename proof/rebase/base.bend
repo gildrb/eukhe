@@ -1,13 +1,6 @@
-# eukhe: lemmas of the proofs of area rebase: logic, Nat order, the
-# lists the rule cuts (take, drop, append, length), and facts of the spec
-# (spec/harness/rebase.bend) the laws share
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec
-
-# Logic
-# -----
 
 def rb.If(b: Bool, t: Type, f: Type) -> Type:
   match b:
@@ -16,7 +9,6 @@ def rb.If(b: Bool, t: Type, f: Type) -> Type:
     case False{}:
       f
 
-# True is not False
 def rb.absurd(-A: Type, e: {True{} == False{} : Bool}) -> A:
   %e : rb.If(_, Unit, A)
   Unit{}
@@ -68,9 +60,6 @@ def rb.and_comm(a: Bool, b: Bool) -> {Bool.and(a, b) == Bool.and(b, a) : Bool}:
     case False{} False{}:
       {==}
 
-# Nat order
-# ---------
-
 def rb.eq_true(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
@@ -103,7 +92,6 @@ def rb.le_refl(a: Nat) -> {Nat.is_le(a, a) == True{} : Bool}:
     case 1n+p:
       rb.le_refl(p)
 
-# 1 + a <= b is a < b
 def rb.le_succ(a: Nat, b: Nat) -> {Nat.is_le(1n+a, b) == Nat.is_lt(a, b) : Bool}:
   match a b:
     case 0n 0n:
@@ -126,7 +114,6 @@ def rb.lt_le(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 1n+p 1n+q:
       rb.lt_le(p, q, e)
 
-# a < b <= c: a < c
 def rb.lt_le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool}, bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
     case 0n 0n _:
@@ -142,7 +129,6 @@ def rb.lt_le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_lt(a, b) == True{} : Bool
     case 1n+p 1n+q 1n+r:
       rb.lt_le_trans(p, q, r, ab, bc)
 
-# a <= b and a != b: a < b
 def rb.le_ne_lt(a: Nat, b: Nat, le: {Nat.is_le(a, b) == True{} : Bool}, ne: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat.is_lt(a, b) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -154,7 +140,6 @@ def rb.le_ne_lt(a: Nat, b: Nat, le: {Nat.is_le(a, b) == True{} : Bool}, ne: {Nat
     case 1n+p 1n+q:
       rb.le_ne_lt(p, q, le, ne)
 
-# a < b: a is not b
 def rb.lt_ne(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -166,7 +151,6 @@ def rb.lt_ne(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_e
     case 1n+p 1n+q:
       rb.lt_ne(p, q, e)
 
-# b <= a: a < b is false
 def rb.le_not_lt(a: Nat, b: Nat, e: {Nat.is_le(b, a) == True{} : Bool}) -> {Nat.is_lt(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -206,16 +190,12 @@ def rb.sub_self(a: Nat) -> {Nat.sub(a, a) == 0n : Nat}:
     case 1n+p:
       rb.sub_self(p)
 
-# (a + b) - a is b
 def rb.add_sub(a: Nat, +b: Nat) -> {Nat.sub(Nat.add(a, b), a) == b : Nat}:
   match a:
     case 0n:
       rb.sub_zero(b)
     case 1n+p:
       rb.add_sub(p, b)
-
-# Lists
-# -----
 
 def rb.take_zero(xs: List<&2, Nat>) -> {List.take(&2, Nat, xs, 0n) == Nil{} : List<&2, Nat>}:
   match xs:
@@ -238,10 +218,6 @@ def rb.lt_zero(a: Nat) -> {Nat.is_lt(a, 0n) == False{} : Bool}:
     case 1n+p:
       {==}
 
-# The spec
-# --------
-
-# valid edits have no first bad edit
 def rb.none_true(m: Maybe<&2, Nat>, e: {RbSpec.none(m) == True{} : Bool}) -> {m == None{} : Maybe<&2, Nat>}:
   match m:
     case None{}:
@@ -264,7 +240,6 @@ def rb.LC(l: List<&2, Nat>, G: Type) -> Type:
     case Con{x, r}:
       G
 
-# Nil is not a cons
 def rb.nil_con(-A: Type, -j: Nat, -l: List<&2, Nat>, e: {Nil{} == j <> l : List<&2, Nat>}) -> A:
   %e : rb.LC(_, A)
   Unit{}
@@ -276,7 +251,6 @@ def rb.NZ(n: Nat, G: Type) -> Type:
     case 1n+p:
       G
 
-# 0 is not a successor
 def rb.zero_succ(-A: Type, -q: Nat, e: {0n == 1n+q : Nat}) -> A:
   %e : rb.NZ(_, A)
   Unit{}
@@ -297,7 +271,6 @@ def rb.le_of_succ(a: Nat, b: Nat, e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {
     case 1n+p 1n+q:
       rb.le_of_succ(p, q, e)
 
-# b - a is one more than b - (1 + a) when a < b
 def rb.sub_succ(a: Nat, b: Nat, e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.sub(b, a) == 1n+Nat.sub(b, 1n+a) : Nat}:
   match a:
     case 0n:
@@ -373,14 +346,10 @@ def rb.len_take(y: List<&2, Nat>, n: Nat, e: {Nat.is_le(n, List.length(&2, Nat, 
         case 1n+q:
           Equal.cong(Nat, Nat, z => 1n+z, List.length(&2, Nat, List.take(&2, Nat, r, q)), q, rb.len_take(r, q, e))
 
-# the lines [s, t) of b within b are t - s lines
 def rb.len_region(+b: List<&2, Nat>, +s: Nat, +t: Nat, inside: {Nat.is_le(t, List.length(&2, Nat, b)) == True{} : Bool}) -> {List.length(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s))) == Nat.sub(t, s) : Nat}:
   +le = rb.sub_le(t, List.length(&2, Nat, b), s, inside)
   +d = List.drop(&2, Nat, b, s)
   rb.len_take(d, Nat.sub(t, s), Equal.trans(Bool, Nat.is_le(Nat.sub(t, s), List.length(&2, Nat, d)), Nat.is_le(Nat.sub(t, s), Nat.sub(List.length(&2, Nat, b), s)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(Nat.sub(t, s), z), List.length(&2, Nat, d), Nat.sub(List.length(&2, Nat, b), s), rb.len_drop(b, s)), le))
-
-# Prefixes
-# --------
 
 def rb.st.app(a: List<&2, Nat>, +c: List<&2, Nat>, y: List<&2, Nat>, e: {RbSpec.starts(List.append(&2, Nat, a, c), y) == True{} : Bool}) -> {RbSpec.starts(c, List.drop(&2, Nat, y, List.length(&2, Nat, a))) == True{} : Bool}:
   match a:
@@ -421,7 +390,6 @@ def rb.st.len(w: List<&2, Nat>, y: List<&2, Nat>, e: {RbSpec.starts(w, y) == Tru
         case Con{+d, +yt}:
           rb.st.len(wt, yt, rb.and_r(Nat.is_eq(x, d), RbSpec.starts(wt, yt), e))
 
-# a nonempty window at j of h ends within h
 def rb.st.bound(j: Nat, h: List<&2, Nat>, +x: Nat, +wt: List<&2, Nat>, e: {RbSpec.starts(x <> wt, List.drop(&2, Nat, h, j)) == True{} : Bool}) -> {Nat.is_le(Nat.add(j, 1n+List.length(&2, Nat, wt)), List.length(&2, Nat, h)) == True{} : Bool}:
   match j:
     case 0n:
@@ -436,9 +404,6 @@ def rb.st.bound(j: Nat, h: List<&2, Nat>, +x: Nat, +wt: List<&2, Nat>, e: {RbSpe
           rb.absurdF({Nat.is_le(1n+Nat.add(q, 1n+List.length(&2, Nat, wt)), 0n) == True{} : Bool}, e)
         case Con{d, ht}:
           rb.st.bound(q, ht, x, wt, e)
-
-# Copies
-# ------
 
 def rb.cp.nil(q: Bool, -w: List<&2, Nat>, eq: {RbSpec.starts(w, Nil{}) == q : Bool}, +j0: Nat, +j: Nat, -l: List<&2, Nat>, e: {RbSpec.put(q, j0, Nil{}) == j <> l : List<&2, Nat>})
   -> {Nat.is_le(j0, j) == True{} : Bool} & {RbSpec.starts(w, List.drop(&2, Nat, Nil{}, Nat.sub(j, j0))) == True{} : Bool}:
@@ -468,7 +433,6 @@ def rb.cp.con(q: Bool, +c: Nat, -t: List<&2, Nat>, -w: List<&2, Nat>, eq: {RbSpe
     case False{}:
       rb.cp.fin(c, t, w, j0, j, ih(e))
 
-# a copy found is at or after j0, and the window starts the lines there
 def rb.cp.mem(x: List<&2, Nat>, +w: List<&2, Nat>, +j0: Nat, +j: Nat, +l: List<&2, Nat>, e: {RbSpec.copies.go(x, w, j0) == j <> l : List<&2, Nat>})
   -> {Nat.is_le(j0, j) == True{} : Bool} & {RbSpec.starts(w, List.drop(&2, Nat, x, Nat.sub(j, j0))) == True{} : Bool}:
   match x:
@@ -482,12 +446,8 @@ def rb.cp.one.fin(-h: List<&2, Nat>, -w: List<&2, Nat>, +j: Nat, both: {Nat.is_l
   %rb.sub_zero(j) : {RbSpec.starts(w, List.drop(&2, Nat, h, _)) == True{} : Bool}
   st
 
-# the one copy of w in h starts h's lines at j
 def rb.cp.one(+h: List<&2, Nat>, +w: List<&2, Nat>, +j: Nat, e: {RbSpec.copies(h, w) == [j] : List<&2, Nat>}) -> {RbSpec.starts(w, List.drop(&2, Nat, h, j)) == True{} : Bool}:
   rb.cp.one.fin(h, w, j, rb.cp.mem(h, w, 0n, j, Nil{}, e))
-
-# Same lines
-# ----------
 
 def rb.same_eq(a: List<&2, Nat>, b: List<&2, Nat>, e: {RbSpec.same(a, b) == True{} : Bool}) -> {a == b : List<&2, Nat>}:
   match a b:

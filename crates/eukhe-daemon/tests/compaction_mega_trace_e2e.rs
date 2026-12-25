@@ -31,14 +31,9 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// One fattening assistant reply (the seeded session bulk).
 const FATTENING_TURNS: usize = 8;
 const FATTEN_REPLY_CHARS: usize = 6 * 1024 * 1024;
 
-/// An OpenAI-compatible SSE mock: every request is answered with the
-/// scripted reply; the crossing turn (request index `FATTENING_TURNS`
-/// plus one) reports the over-threshold usage so the post-turn
-/// threshold check fires a compaction over the fattened session.
 struct MegaMock {
   requests: Arc<Mutex<Vec<Value>>>,
   port: u16,
@@ -71,8 +66,6 @@ impl MegaMock {
 mod completion;
 use completion::{chunk, small_usage};
 
-/// The crossing turn's reported usage: over the tiny reserve, so the
-/// settled turn's threshold check fires.
 fn crossing_usage() -> Value {
   json!({
       "prompt_tokens": 126_000, "completion_tokens": 10, "total_tokens": 126_010,
@@ -109,7 +102,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
     reader.read_exact(&mut body_bytes)?;
   }
   let body: Value = serde_json::from_slice(&body_bytes).unwrap_or(Value::Null);
-  // Classify before the request log takes the value.
   let is_turn_request = body
     .get("messages")
     .and_then(|m| m.as_array())
@@ -124,8 +116,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
   requests.lock().expect("mock lock").push(body);
   let turn_index = {
     let guard = requests.lock().expect("mock lock");
-    // The current request is already pushed: the prior turns are the
-    // turn requests before it.
     guard[..index]
       .iter()
       .filter(|request| {
@@ -200,7 +190,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, trace_path: &Path) -> Daemo
 struct TimedClient {
   reader: BufReader<std::os::unix::net::UnixStream>,
   writer: std::os::unix::net::UnixStream,
-  /// Every parked session event with its wire arrival time.
   events: Vec<(Value, Instant)>,
 }
 
@@ -254,8 +243,6 @@ impl TimedClient {
     }
   }
 
-  /// Read lines until the response for `id` arrives, parking broadcast
-  /// session events with their arrival times.
   fn read_response(&mut self, id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_secs(600);
     loop {
@@ -271,7 +258,6 @@ impl TimedClient {
   }
 }
 
-/// Parse the trace lines into a (phase, elapsed micros) table.
 fn read_trace(path: &Path) -> Vec<(String, u128, Value)> {
   let content = std::fs::read_to_string(path).unwrap_or_default();
   content
@@ -287,8 +273,6 @@ fn read_trace(path: &Path) -> Vec<(String, u128, Value)> {
     .collect()
 }
 
-// Measurement harness, not a correctness test: seeds a ~50MB session
-// and prints the phase table; run explicitly with --ignored.
 #[test]
 #[ignore = "measurement harness: seeds ~50MB and prints the phase table"]
 fn mega_session_threshold_compaction_phase_measurement() {
@@ -359,8 +343,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
   let attached = client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // The seed turn (small usage): keeps the threshold quiet while the
-  // fattening turns grow the session.
   client.send_command(
     "p0",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
@@ -368,8 +350,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
   let seeded = client.read_response("p0");
   assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
-  // Fatten the session: FATTENING_TURNS assistant replies of ~6MB each
-  // persist to the session file and ride the live context.
   for turn in 0..FATTENING_TURNS {
     let id = format!("f{turn}");
     client.send_command(
@@ -419,7 +399,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
     "the compaction's summarizer request never arrived ({summarizer_requests})"
   );
 
-  // The trace table.
   let trace = read_trace(&trace_path);
   assert!(
     trace
@@ -436,7 +415,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
     println!("PHASE {phase:>32} elapsed={elapsed:>9}us delta={delta:>9}us {detail}");
   }
 
-  // The wire view: the loader window a client sees.
   let mut loader_window = None;
   let mut notice_gap = None;
   for (index, (event, at)) in client.events.iter().enumerate() {
@@ -494,8 +472,6 @@ fn mega_session_threshold_compaction_phase_measurement() {
   std::fs::write(&summary_path, summary.to_string()).expect("write summary");
   println!("summary written: {}", summary_path.display());
   println!("trace file: {}", trace_path.display());
-  // The driver's artifact dir (the tempdir dies with the test): copy the
-  // trace + summary out when the harness asks for it.
   if let Ok(out_dir) = std::env::var("EUKHE_MEGA_OUT_DIR") {
     let out_dir = PathBuf::from(out_dir);
     std::fs::create_dir_all(&out_dir).expect("artifact dir");

@@ -26,8 +26,6 @@ use crate::utils::transcript::normalize_context;
 
 static TEST_LOCK: LazyLock<tokio::sync::Mutex<()>> = LazyLock::new(|| tokio::sync::Mutex::new(()));
 
-/// Serializes tests over the module's process-wide caches and resets them
-/// on both ends (TS `afterEach`).
 pub(crate) struct Isolation {
   _guard: tokio::sync::MutexGuard<'static, ()>,
 }
@@ -51,7 +49,6 @@ impl Drop for Isolation {
   }
 }
 
-/// TS `mockToken(accountId)`.
 pub(crate) fn mock_token(account_id: &str) -> String {
   let payload = base64::engine::general_purpose::STANDARD.encode(
     serde_json::to_string(
@@ -62,7 +59,6 @@ pub(crate) fn mock_token(account_id: &str) -> String {
   format!("aaa.{payload}.bbb")
 }
 
-/// The Codex test model (`gpt-5.1-codex` unless overridden by `patch`).
 pub(crate) fn model_with(patch: JsonValue) -> Model {
   let mut model = json!({
       "id": "gpt-5.1-codex",
@@ -86,7 +82,6 @@ pub(crate) fn model() -> Model {
   model_with(json!({}))
 }
 
-/// A message from its TS literal.
 pub(crate) fn message(value: JsonValue) -> Message {
   serde_json::from_value(value).expect("valid message")
 }
@@ -95,7 +90,6 @@ pub(crate) fn user(text: &str, timestamp: u64) -> Message {
   message(json!({ "role": "user", "content": text, "timestamp": timestamp }))
 }
 
-/// TS `normalizeContext({ systemPrompt, messages, tools })`.
 pub(crate) fn context(
   system_prompt: Option<&str>,
   messages: Vec<Message>,
@@ -108,7 +102,6 @@ pub(crate) fn context(
   })
 }
 
-/// `normalizeContext({ systemPrompt: "You are a helpful assistant.", messages: [user] })`.
 pub(crate) fn say_hello() -> TranscriptContext {
   context(
     Some("You are a helpful assistant."),
@@ -121,8 +114,6 @@ pub(crate) fn assistant(message: AssistantMessage) -> Message {
   Message::Assistant(message)
 }
 
-/// The concatenated text of the first text block, like the TS
-/// `content.find((c) => c.type === "text")?.text`.
 pub(crate) fn first_text(message: &AssistantMessage) -> Option<String> {
   let value = serde_json::to_value(message).expect("serializable");
   value["content"]
@@ -133,14 +124,12 @@ pub(crate) fn first_text(message: &AssistantMessage) -> Option<String> {
     .map(str::to_owned)
 }
 
-/// Collect every event of `stream`.
 pub(crate) async fn collect_events(
   stream: &AssistantMessageEventStream,
 ) -> Vec<AssistantMessageEvent> {
   stream.events().collect().await
 }
 
-/// TS `buildSSEPayload`.
 pub(crate) fn build_sse_payload(
   status: &str,
   include_done: bool,
@@ -185,7 +174,6 @@ pub(crate) fn build_sse_payload(
   format!("{}\n\n", lines.join("\n\n"))
 }
 
-/// The four non-terminal events of a "Hello" text response.
 pub(crate) fn hello_events() -> Vec<JsonValue> {
   vec![
     json!({
@@ -207,7 +195,6 @@ pub(crate) fn hello_events() -> Vec<JsonValue> {
   ]
 }
 
-/// `data:` frames of `events`, blank-line separated.
 pub(crate) fn sse_frames(events: &[JsonValue]) -> String {
   let lines: Vec<String> = events
     .iter()
@@ -216,7 +203,6 @@ pub(crate) fn sse_frames(events: &[JsonValue]) -> String {
   format!("{}\n\n", lines.join("\n\n"))
 }
 
-/// One captured `fetch` call.
 #[derive(Debug, Clone)]
 pub(crate) struct FetchCall {
   pub url: String,
@@ -226,7 +212,6 @@ pub(crate) struct FetchCall {
 }
 
 impl FetchCall {
-  /// TS `decodeCodexRequestBody`.
   pub(crate) fn json_body(&self) -> Option<JsonValue> {
     let body = self.body.as_ref()?;
     let bytes = if self
@@ -242,7 +227,6 @@ impl FetchCall {
   }
 }
 
-/// Recorded `fetch` calls (TS `vi.fn` mock calls).
 #[derive(Debug, Default)]
 pub(crate) struct FetchRecorder {
   calls: Mutex<Vec<FetchCall>>,
@@ -266,7 +250,6 @@ impl FetchRecorder {
   }
 }
 
-/// A `fetch` mock answering each call with `respond(call_index, call)`.
 pub(crate) fn mock_fetch(
   respond: impl Fn(usize, &FetchCall) -> BoxFuture<'static, Result<reqwest::Response, Thrown>>
     + Send
@@ -295,7 +278,6 @@ pub(crate) fn mock_fetch(
   (fetch, recorder)
 }
 
-/// An HTTP response for a `fetch` mock.
 pub(crate) fn http_response(
   status: u16,
   headers: &[(&str, &str)],
@@ -308,7 +290,6 @@ pub(crate) fn http_response(
   reqwest::Response::from(builder.body(body).expect("valid response"))
 }
 
-/// A complete `text/event-stream` response.
 pub(crate) fn sse_response(body: &str) -> reqwest::Response {
   http_response(
     200,
@@ -317,7 +298,6 @@ pub(crate) fn sse_response(body: &str) -> reqwest::Response {
   )
 }
 
-/// A `text/event-stream` response whose body sends `body` and then stays open.
 pub(crate) fn open_sse_response(body: &str) -> reqwest::Response {
   let chunk = Bytes::from(body.to_owned());
   let stream =
@@ -329,7 +309,6 @@ pub(crate) fn open_sse_response(body: &str) -> reqwest::Response {
   )
 }
 
-/// Sets the flag when dropped (a cancelled response body).
 pub(crate) struct DropFlag(pub Arc<AtomicBool>);
 
 impl Drop for DropFlag {
@@ -338,15 +317,11 @@ impl Drop for DropFlag {
   }
 }
 
-/// What one mock connection does when the transport sends a frame.
 pub(crate) enum SendReply {
-  /// Dispatch these events asynchronously (TS `queueMicrotask`).
   Events(Vec<WebSocketEvent>),
-  /// Fail `send` synchronously.
   Throw(String),
 }
 
-/// `message` events carrying `events` as JSON text.
 pub(crate) fn messages(events: Vec<JsonValue>) -> SendReply {
   SendReply::Events(
     events
@@ -356,27 +331,19 @@ pub(crate) fn messages(events: Vec<JsonValue>) -> SendReply {
   )
 }
 
-/// Configuration of the mock `WebSocket` class.
 pub(crate) struct MockWebSocketConfig {
-  /// Dispatch `open` after construction.
   pub open: bool,
-  /// Expose `readyState` (OPEN, CLOSED after `close()`).
   pub ready_state: bool,
-  /// `send(data)`: connection id (1-based), parsed frame, 1-based index of
-  /// the frame across all connections.
   pub on_send: Box<OnSend>,
 }
 
-/// `MockWebSocket.send` behavior.
 pub(crate) type OnSend = dyn Fn(usize, &JsonValue, usize) -> SendReply + Send + Sync;
 
-/// What the mock class observed.
 #[derive(Debug, Default)]
 pub(crate) struct MockWebSocketRecorder {
   pub connections: AtomicUsize,
   pub closed: AtomicUsize,
   pub headers: Mutex<Vec<IndexMap<String, String>>>,
-  /// `(connection id, frame)` per `send`.
   pub sent: Mutex<Vec<(usize, JsonValue)>>,
 }
 
@@ -471,7 +438,6 @@ impl WebSocketLike for MockWebSocket {
   }
 }
 
-/// Install the mock `WebSocket` class.
 pub(crate) fn mock_websocket(config: MockWebSocketConfig) -> Arc<MockWebSocketRecorder> {
   let recorder = Arc::new(MockWebSocketRecorder::default());
   let config = Arc::new(config);
@@ -500,7 +466,6 @@ pub(crate) fn mock_websocket(config: MockWebSocketConfig) -> Arc<MockWebSocketRe
   recorder
 }
 
-/// A `fetch` that answers 500 "unexpected fetch" (TS tests that must not fetch).
 pub(crate) fn unexpected_fetch() -> (FetchFunction, Arc<FetchRecorder>) {
   mock_fetch(|_, _| {
     Box::pin(async {

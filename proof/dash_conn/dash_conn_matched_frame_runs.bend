@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_matched_frame_runs
-#
-# PROOF: the frame's pass checks the stored token, which is the spec's
-# (dash_stored_spec); the file holds one, and Rust matched: it runs and
-# the socket stays paired (dmf.holds).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da

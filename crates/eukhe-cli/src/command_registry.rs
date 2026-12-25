@@ -1,7 +1,6 @@
 use crate::config::APP_NAME;
 use crate::table::pad_end;
 
-/// A registered public command.
 #[derive(Debug, Clone)]
 pub struct CommandSpec {
   pub path: &'static [&'static str],
@@ -10,7 +9,6 @@ pub struct CommandSpec {
   pub description: Option<&'static str>,
   pub options: &'static [&'static str],
   pub examples: &'static [&'static str],
-  /// Shorter names of a top-level command (`tiny` for `tiny-models`).
   pub aliases: &'static [&'static str],
 }
 
@@ -48,7 +46,6 @@ impl CommandSpec {
   }
 }
 
-/// The options of `budget set` and `budget add`.
 const BUDGET_AMOUNT_OPTIONS: [&str; 7] = [
   "--account <account>   daemon (the default) or a session id",
   "--cost <USD>          Dollars (1.50 or $1.50)",
@@ -59,7 +56,6 @@ const BUDGET_AMOUNT_OPTIONS: [&str; 7] = [
   "--json                Print JSON",
 ];
 
-/// All public command specs, in registry order.
 pub const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec::new(&["help"], "help [command]", "Show command help"),
     CommandSpec::new(&["agents"], "agents", "Search and open sessions"),
@@ -527,7 +523,8 @@ of the current directory.",
 one from the current files (uncommitted edits included); `add`, `status` and `merge` snapshot the \
 working copy into its commit, so there is no commit step; `merge` merges another workspace's \
 changes into this one without blocking (conflicting files keep both sides with conflict markers); \
-`undo` restores the previous operation and checks every workspace out at it; `remove` forgets a \
+`undo` restores the previous operation and checks every clean workspace out at it \
+(unsaved edits stay); `remove` forgets a \
 workspace and deletes its directory. `list` shows the recorded working-copy commit. The first add \
 initializes a jj repo at the repository root, colocated with git when the root has a .git \
 directory (adding .jj/ to its exclude file).",
@@ -843,11 +840,9 @@ lists, from the same table this help prints.",
     CommandSpec::new(&["completion", "nu"], "completion nu", "The nushell script"),
 ];
 
-/// Command names that once existed and now print removal guidance.
 pub const REMOVED_COMMAND_NAMES: &[&str] =
   &["app", "daemon", "install", "manage", "remove", "uninstall"];
 
-/// The top-level public command names.
 pub fn public_command_names() -> Vec<&'static str> {
   COMMAND_SPECS
     .iter()
@@ -856,7 +851,6 @@ pub fn public_command_names() -> Vec<&'static str> {
     .collect()
 }
 
-/// The aliases of the top-level commands, each with its command.
 pub fn command_aliases() -> impl Iterator<Item = (&'static str, &'static CommandSpec)> {
   COMMAND_SPECS
     .iter()
@@ -864,8 +858,6 @@ pub fn command_aliases() -> impl Iterator<Item = (&'static str, &'static Command
     .flat_map(|spec| spec.aliases.iter().map(move |alias| (*alias, spec)))
 }
 
-/// Every top-level option as the help prints it: its spellings and its
-/// description.
 pub fn top_level_options() -> impl Iterator<Item = (&'static str, &'static str)> {
   TOP_LEVEL_OPTION_GROUPS
     .iter()
@@ -1047,12 +1039,10 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
     },
 ];
 
-/// Look up a command spec by its exact path.
 pub fn get_command_spec(path: &[&str]) -> Option<&'static CommandSpec> {
   COMMAND_SPECS.iter().find(|spec| spec.path == path)
 }
 
-/// Direct children, in registry order.
 pub(crate) fn get_child_command_specs<'a>(
   path: &'a [&str],
 ) -> impl Iterator<Item = &'static CommandSpec> + 'a {
@@ -1067,13 +1057,10 @@ pub(crate) fn child_names(path: &[&str]) -> Vec<&'static str> {
     .collect()
 }
 
-/// Suggest the closest candidate command name (the slash-command
-/// suggestion rule from the compiled core).
 pub fn find_command_suggestion<'a>(input: &str, candidates: &[&'a str]) -> Option<&'a str> {
   eukhe_bend::rules::slash::suggestion(input, candidates)
 }
 
-/// The full `--help` output, mirroring `formatTopLevelHelp`.
 pub fn format_top_level_help() -> String {
   let commands: Vec<_> = get_child_command_specs(&[]).collect();
   let command_width = commands
@@ -1129,7 +1116,6 @@ pub fn format_top_level_help() -> String {
   )
 }
 
-/// Per-command help output, mirroring `formatCommandHelp`.
 pub fn format_command_help(path: &[&str]) -> Option<String> {
   let spec = get_command_spec(path)?;
   let children: Vec<_> = get_child_command_specs(path).collect();

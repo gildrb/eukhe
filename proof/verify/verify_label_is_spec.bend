@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_label_is_spec
-#
-# PROOF: the model's folds are the spec's counts (LL.vl.refuted, LL.vl.holds);
-# then the cases of the count of the refuted, of the checks and of
-# confinement (LL.vl.label.of).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

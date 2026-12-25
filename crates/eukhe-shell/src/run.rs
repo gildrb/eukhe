@@ -20,32 +20,19 @@ use crate::parse::{self, Command, FileMode, Link, Pipeline, Redirect};
 use crate::paths::Judged;
 use crate::shown::quote;
 
-/// Which of the script's streams a chunk of output went to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Stream {
   Stdout,
   Stderr,
 }
 
-/// Where a script's output goes while it runs. Each step that passed the
-/// gate begins; then the bytes it writes to the script's stdout and
-/// stderr arrive as it writes them (the steps of a pipeline run together,
-/// so their chunks interleave; output piped or redirected elsewhere does
-/// not arrive); then it ends with its status.
 pub trait Sink: Sync {
   fn begin(&self, step: u64, command: &str) -> impl Future<Output = ()> + Send;
   fn output(&self, step: u64, stream: Stream, bytes: &[u8]) -> impl Future<Output = ()> + Send;
   fn end(&self, step: u64, status: i32) -> impl Future<Output = ()> + Send;
 }
 
-/// What the caller does around each step besides the own check: the
-/// editor's say before an irreversible step runs (spec I12), and the
-/// step's record once it ran (spec I4).
 pub trait Steps: Sync {
-  /// Whether step `step` (`command`, with `effects`) may run; `false`
-  /// refuses it, and it and every later step do not run. Asked once
-  /// per step, in step order, after the step's own check and before any
-  /// command of its pipeline starts.
   fn allows(
     &self,
     step: u64,
@@ -53,20 +40,13 @@ pub trait Steps: Sync {
     effects: ShellEffects,
   ) -> impl Future<Output = bool> + Send;
 
-  /// Reserve all known output paths together after every step passed
-  /// `allows`, before opening any redirection or starting a command.
-  /// The caller resolves aliases when reserving paths.
-  /// An error stops the script with the caller's explanation.
   fn claim(&self, _paths: Vec<PathBuf>) -> impl Future<Output = Result<(), String>> + Send {
     std::future::ready(Ok(()))
   }
 
-  /// `ran` ended (each step of a pipeline once the pipeline ended, in
-  /// step order); the next step starts after this returns.
   fn ran(&self, ran: &StepRun) -> impl Future<Output = ()> + Send;
 }
 
-/// Nothing stops a step before it runs, nothing is kept of it after.
 pub struct Unasked;
 
 impl Steps for Unasked {
@@ -84,8 +64,6 @@ impl Steps for Unasked {
   }
 }
 
-/// One step that ran and its exit status (its output went to the
-/// [`Sink`]).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StepRun {
   pub step: u64,
@@ -94,57 +72,49 @@ pub struct StepRun {
   pub status: i32,
 }
 
-/// How a script ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum End {
-  /// No step was refused; `status` is the last step's.
-  Finished { status: i32 },
-  /// A step ran `exit`.
-  Exited { status: i32 },
-  /// A part of this step writes an own path (eukhe's own config and
-  /// credentials, the session record, a protected file of a check): it,
-  /// every later step, and the other steps of its pipeline did not run.
+  Finished {
+    status: i32,
+  },
+  Exited {
+    status: i32,
+  },
   Refused {
     step: u64,
     command: String,
     effects: ShellEffects,
     own: OwnWrite,
   },
-  /// [`Steps`] refused this step (the editor rejected it): it, every
-  /// later step, and the other steps of its pipeline did not run.
   Rejected {
     step: u64,
     command: String,
     effects: ShellEffects,
   },
-  /// The pipeline starting at `step` could not reserve its outputs.
-  /// No part of it or any later step ran.
-  Unclaimed { step: u64, reason: String },
+  Unclaimed {
+    step: u64,
+    reason: String,
+  },
 }
 
-/// How a script ran: the steps that ran, in order, and how it ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ran {
   pub steps: Vec<StepRun>,
   pub end: End,
 }
 
-/// Whether a command is a pipeline by itself: only then do its shell
-/// state changes (`cd`, `export`, assignments, `exit`) apply, as in bash.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Place {
   Alone,
   Piped,
 }
 
-/// All commands and output paths of a pipeline, preflighted together.
 #[derive(Default)]
 struct Plan {
   stages: Vec<Planned>,
   outputs: Vec<PathBuf>,
 }
 
-/// Expanded arguments and file targets, before any stream is opened.
 #[derive(Default)]
 struct Expanded {
   argv: Vec<String>,
@@ -152,20 +122,15 @@ struct Expanded {
   redirects: Vec<Redirect<String>>,
 }
 
-/// One command of a pipeline, expanded and classified.
 struct Planned {
   step: u64,
   expanded: Expanded,
-  /// The step as it will run, for people.
   command: String,
   effects: ShellEffects,
-  /// The first own path the step writes: the step is refused.
   own: Option<OwnWrite>,
 }
 
 impl Expanded {
-  /// Both a simple command and the fallback shell are one step. Show
-  /// exactly the arguments that will run, including any added by classify.
   fn plan(self, step: u64, parts: &[StepPart], own: Option<OwnWrite>) -> Planned {
     let (effects, _) = gate::verdict(parts);
     let words = self
@@ -204,11 +169,8 @@ fn shown_redirect(redirect: &Redirect<String>) -> String {
   }
 }
 
-/// Where a command's fd 1 or fd 2 goes.
 enum Target {
-  /// The script's stdout or stderr: to the [`Sink`].
   Capture(Stream),
-  /// A file or the next command's input pipe.
   Open(File),
 }
 
@@ -221,25 +183,19 @@ impl Target {
   }
 }
 
-/// The streams of one command.
 struct Wired {
-  /// `None` reads as empty input.
   stdin: Option<File>,
   stdout: File,
   stderr: File,
 }
 
-/// Why a command's streams could not be wired; its Display is the line
-/// the script's stderr gets.
 #[derive(Debug, thiserror::Error)]
 enum WireError {
-  /// A pipe between commands, or to a captured stream, could not open.
   #[error("eukhe-shell: pipe: {source}\n")]
   Pipe {
     #[source]
     source: std::io::Error,
   },
-  /// A redirection's file could not open.
   #[error("eukhe-shell: {target}: {source}\n")]
   Redirect {
     target: String,
@@ -248,15 +204,12 @@ enum WireError {
   },
 }
 
-/// A chunk a command wrote to the script's stdout or stderr.
 struct Chunk {
   step: u64,
   stream: Stream,
   bytes: Vec<u8>,
 }
 
-/// An own coreutil's answer: its status, or its streams back for the
-/// external program.
 enum Builtin {
   Ran(i32),
   External {
@@ -266,15 +219,11 @@ enum Builtin {
   },
 }
 
-/// Kills an external command's process group when the command is
-/// dropped before it ended (a killed script), so every process it
-/// started stops and the script's pipes close.
 struct GroupKill(Option<i32>);
 
 impl Drop for GroupKill {
   fn drop(&mut self) {
     if let Some(group) = self.0 {
-      // A group already gone has nothing left to kill.
       let _ = nix::sys::signal::killpg(
         nix::unistd::Pid::from_raw(group),
         nix::sys::signal::Signal::SIGKILL,
@@ -283,10 +232,6 @@ impl Drop for GroupKill {
   }
 }
 
-/// The state a script runs in: the working directory, the variables (the
-/// exported ones are the environment of external programs), the last
-/// exit status, and the external shell that runs scripts outside the
-/// grammar.
 #[derive(Debug, Clone)]
 pub struct Shell {
   cwd: PathBuf,
@@ -296,8 +241,6 @@ pub struct Shell {
   external: PathBuf,
 }
 
-/// A pipe whose read end streams to the sink as `stream` of `step`; the
-/// write end.
 fn capture(
   step: u64,
   stream: Stream,
@@ -333,9 +276,6 @@ fn capture(
 }
 
 impl Shell {
-  /// A shell in `cwd` whose environment is `env` (every variable
-  /// exported); `external` runs the scripts outside the grammar
-  /// (`bash`).
   pub fn new(
     cwd: impl Into<PathBuf>,
     env: impl IntoIterator<Item = (String, String)>,
@@ -351,16 +291,11 @@ impl Shell {
     }
   }
 
-  /// The working directory (`cd` changes it).
   #[must_use]
   pub fn cwd(&self) -> &Path {
     &self.cwd
   }
 
-  /// Run `script`: every step runs unasked but one that writes an own
-  /// path, or that `hooks` refuses, which ends the script; each step
-  /// that ran goes to `hooks` at its end. `paths` classes the paths a
-  /// step names. The output streams to `sink`.
   #[tracing::instrument(level = "debug", skip_all, fields(cwd = %self.cwd.display()))]
   pub async fn run(
     &mut self,
@@ -390,8 +325,6 @@ impl Shell {
       }
       Err(unsupported) => {
         tracing::debug!(why = unsupported.0, "the script runs in the external shell");
-        // One step: the external shell runs every command the
-        // script holds, so the step has each one's parts.
         let mut parts = vec![StepPart {
           own: ShellEffects::of(&[ShellEffect::Exec]),
           names_secret: false,
@@ -424,8 +357,6 @@ impl Shell {
     }
   }
 
-  /// A command's assignments, fields and redirections (with their
-  /// targets), expanded and classified in the shell's state.
   fn expand(
     &self,
     command: &Command,
@@ -464,18 +395,6 @@ impl Shell {
     (expanded, parts, own)
   }
 
-  /// The parts of one expanded command (bend/tools.bend `Piece`; the
-  /// compiled core joins their effects) and the first own path it
-  /// writes: the command's own effects ([`classify`], which also makes a
-  /// `git` step that is not `Exec` run with the untrusted-repository
-  /// arguments), each redirection's (a write to, a read of the target's
-  /// class: a secret target names a secret; a write to an own path
-  /// writes own), and the paths it names: a word that is a secret or
-  /// holds one names a secret, and so does the working directory when
-  /// the command reads it because it names no path ([`reads_cwd`]); for
-  /// a command that writes, a word outside the workspace is `Outside`, a
-  /// protected one `Protected`, a secret one names a secret, an own one
-  /// writes own.
   fn parts(
     &self,
     expanded: &mut Expanded,
@@ -560,7 +479,6 @@ impl Shell {
     (parts, own_written)
   }
 
-  /// Expand and classify a pipeline's commands, numbered from `first`.
   fn plan(&self, pipeline: &Pipeline, first: u64, paths: &PathPolicy) -> Plan {
     let mut plan = Plan {
       stages: Vec::with_capacity(pipeline.commands.len()),
@@ -573,10 +491,6 @@ impl Shell {
     plan
   }
 
-  /// Run a pipeline's commands together unless one is refused (an own
-  /// write, then `hooks`, in step order); `Some` when the script ends
-  /// here. A refused command runs no command of its pipeline. Each step
-  /// that ran goes to `hooks` before the next one starts.
   async fn pipeline(
     &mut self,
     plan: Plan,
@@ -645,10 +559,6 @@ impl Shell {
     })
   }
 
-  /// Run a pipeline's commands together, each one's stdout the next
-  /// one's stdin, and stream what reaches the script's stdout and stderr
-  /// to `sink`. Append the steps in pipeline order and fill in their
-  /// statuses as each command ends.
   async fn launch(
     &mut self,
     planned: Vec<Planned>,
@@ -684,7 +594,6 @@ impl Shell {
         step: stage.step,
         command: stage.command,
         effects: stage.effects,
-        // A command whose task fails without a status failed.
         status: 1,
       });
       let mut wired = match wired {
@@ -698,7 +607,6 @@ impl Shell {
       };
       let Expanded { argv, assigns, .. } = stage.expanded;
       if let Some((status, message)) = self.state(&argv, &assigns, place) {
-        // A closed stderr loses only the message.
         let _ = wired.stderr.write_all(message.as_bytes());
         steps[at].status = status;
         continue;
@@ -719,10 +627,6 @@ impl Shell {
     }
   }
 
-  /// The streams of `stage`: `stdin` (the pipe from the command before
-  /// it), `stdout` (the pipe to the command after it, or the script's
-  /// stdout), and the script's stderr, then its redirections in order.
-  /// The error is the redirection or pipe that could not open.
   fn wire(
     &self,
     stage: &Planned,
@@ -770,8 +674,6 @@ impl Shell {
       };
       fds[(fd as usize).clamp(1, 2) - 1] = output;
     }
-    // Only fd 1 and fd 2 reach here. The second can share the first
-    // pipe (e.g. `2>&1`) only when both capture the same stream.
     let mut captured: Option<(Stream, File)> = None;
     let mut open = |target: Target| -> std::io::Result<File> {
       match target {
@@ -796,10 +698,6 @@ impl Shell {
     })
   }
 
-  /// A shell state command (`cd`, `export`, `unset`, `exit`, or
-  /// assignments alone): its status and error message. Its changes
-  /// apply only to a command that is a pipeline by itself, as in bash.
-  /// `None` for any other command.
   fn state(
     &mut self,
     argv: &[String],
@@ -858,9 +756,6 @@ impl Shell {
   }
 }
 
-/// Run one command on its streams: the own coreutil, else the external
-/// program in `cwd` with `env` and `assigns` in its environment. Its exit
-/// status.
 #[tracing::instrument(level = "debug", skip_all, fields(program = %argv[0]))]
 async fn command(
   argv: Vec<String>,
@@ -903,8 +798,6 @@ async fn command(
     }
   };
   let program = &argv[0];
-  // A relative path names a file under the shell's directory, not
-  // under this process's.
   let path = if program.contains('/') {
     cwd.join(program)
   } else {
@@ -933,7 +826,6 @@ async fn command(
       .stderr(Stdio::from(stderr))
       .process_group(0)
       .kill_on_drop(true);
-    // The command keeps the streams' descriptors until it drops.
     command.spawn()
   };
   let mut child = match spawned {
@@ -945,7 +837,6 @@ async fn command(
         _ => (error.to_string(), 126),
       };
       if let Ok(report) = &mut report {
-        // A closed stderr loses only the message.
         let _ = writeln!(report, "eukhe-shell: {program}: {message}");
       }
       return status;
@@ -956,7 +847,6 @@ async fn command(
   let _running = pid.map(eukhe_types::platform::group_journal::RunningGroup::record);
   let mut group = GroupKill(pid.and_then(|pid| i32::try_from(pid).ok()));
   let waited = child.wait().await;
-  // It ended: what it left running is no longer this step's.
   group.0 = None;
   waited.map_or_else(
     |error| {
@@ -967,8 +857,6 @@ async fn command(
   )
 }
 
-/// A child's exit status as a shell reports it: 128 + the signal that
-/// killed it.
 fn exit_status(status: std::process::ExitStatus) -> i32 {
   #[cfg(unix)]
   {
@@ -984,8 +872,6 @@ fn exit_status(status: std::process::ExitStatus) -> i32 {
   }
 }
 
-/// The own path a step that writes `real` (judged `class`) reaches; a step
-/// that only reads it reaches none.
 fn reaches_own(
   paths: &PathPolicy,
   real: &RealPath,
@@ -999,9 +885,6 @@ fn reaches_own(
   }
 }
 
-/// Whether naming `real` (judged `judged`) reads a secret: it is or holds
-/// one, unless a shallow `ls` names only its entries and the secret lies
-/// below it.
 fn names_secret(paths: &PathPolicy, real: &RealPath, judged: Judged, shallow: bool) -> bool {
   judged.holds_secret && !(shallow && paths.ancestor_of_secret_of_resolved(real))
 }

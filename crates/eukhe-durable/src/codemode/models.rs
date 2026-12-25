@@ -17,25 +17,17 @@ use crate::harness::define::define_tool;
 use crate::harness::types::{ToolCaller, ToolExecutionApi, ToolExecutionResult, ToolRegistration};
 use crate::session::{SessionError, SessionResult};
 
-/// Why the embedding could not resolve the session's default classifier:
-/// its own error, whose Display is the message the script gets.
 pub type ClassifierResolveError = Box<dyn std::error::Error + Send + Sync + 'static>;
 
-/// Resolves the classifier of a `models.classify()` call whose model is
-/// `null` or `undefined`, from the session's model collection and the
-/// calling conversation's chat model (`provider/id`; empty: none).
 pub type ClassifierResolver = Arc<
   dyn Fn(Models, String) -> BoxFuture<'static, Result<ClassifierModel, ClassifierResolveError>>
     + Send
     + Sync,
 >;
 
-/// How `models.classify()` gets its model when the script names none.
 #[derive(Clone)]
 pub enum ClassifierDefault {
-  /// No default: the script names a classifier model (the TS behavior).
   Unset,
-  /// The embedding resolves one (eukhe: the `judge` role).
   Resolver(ClassifierResolver),
 }
 
@@ -48,12 +40,8 @@ impl std::fmt::Debug for ClassifierDefault {
   }
 }
 
-/// Reserved names of code mode's internal tools; they are never listed to
-/// scripts or the model.
 pub const CODEMODE_INTERNAL_PREFIX: &str = "pi.codemode.";
-/// The internal tool behind `models.classify()`.
 pub(crate) const CLASSIFY_TOOL: &str = "pi.codemode.models.classify";
-/// The internal tool behind `models.generateImages()`.
 pub(crate) const GENERATE_IMAGES_TOOL: &str = "pi.codemode.models.generateImages";
 
 const CLASSIFY_GLOBAL: &str = "models.classify";
@@ -64,31 +52,23 @@ const MODEL_CALLS: [(&str, &str); 2] = [
   (GENERATE_IMAGES_GLOBAL, GENERATE_IMAGES_TOOL),
 ];
 
-/// `MODEL_CALLS`: the internal tool behind a script global
-/// (`models.classify` → [`CLASSIFY_TOOL`], `models.generateImages` →
-/// [`GENERATE_IMAGES_TOOL`]).
 pub(crate) fn model_call_tool(global: &str) -> Option<&'static str> {
   MODEL_CALLS
     .iter()
     .find_map(|(name, tool)| (*name == global).then_some(*tool))
 }
 
-/// The globals of `MODEL_CALLS`, in `Object.keys` order.
 pub(crate) const MODEL_CALL_GLOBALS: [&str; 2] = [MODEL_CALLS[0].0, MODEL_CALLS[1].0];
 
 const GET_MODELS_OF_TYPE: &str = "models.getModelsOfType";
 const GET_AVAILABLE_OF_TYPE: &str = "models.getAvailableOfType";
 const GET_MODEL_OF_TYPE: &str = "models.getModelOfType";
 
-/// The catalog functions, host globals of the `models` namespace.
 pub(crate) const CATALOG_GLOBALS: [&str; 3] =
   [GET_MODELS_OF_TYPE, GET_AVAILABLE_OF_TYPE, GET_MODEL_OF_TYPE];
 
-/// `models.classify()` and `models.generateImages()` calls one script may
-/// have in flight; the rest wait.
 pub(crate) const MAX_CONCURRENT_MODEL_CALLS: usize = 4;
 
-/// The `models` section of the code mode tool description.
 pub(crate) const MODELS_DESCRIPTION: &str = concat!(
     "`models` (async):\n",
     "- `models.getModelsOfType(type, provider?)`, `models.getAvailableOfType(type, provider?)` (authed only), `models.getModelOfType(type, provider, id)`; `type`: \"chat\"|\"image\"|\"classifier\".\n",
@@ -97,8 +77,6 @@ pub(crate) const MODELS_DESCRIPTION: &str = concat!(
     "At most 4 classify/generateImages calls run at once.",
 );
 
-/// The line [`MODELS_DESCRIPTION`] gains with a
-/// [`ClassifierDefault::Resolver`].
 pub(crate) const CLASSIFIER_DEFAULT_DESCRIPTION: &str =
   "`models.classify(null, ...)` uses the session's default classifier.";
 
@@ -106,18 +84,13 @@ fn record(value: Option<&PiJsonValue>) -> Option<&serde_json::Map<String, PiJson
   value.and_then(PiJsonValue::as_object)
 }
 
-/// `JSON.stringify(value)`; `undefined` for an absent value.
 fn stringify(value: Option<&PiJsonValue>) -> String {
   let Some(value) = value else {
     return "undefined".to_owned();
   };
-  // Parsed JSON is always strict JSON; serde's text is the closest
-  // rendering of anything else.
   to_json(value).map_or_else(|_| value.to_string(), |json| json.to_string())
 }
 
-/// A script value in an error message: `undefined`, `a string`, `an array`,
-/// or its keys (`{ prompt }`).
 fn describe_value(value: Option<&PiJsonValue>) -> String {
   let Some(value) = value else {
     return "undefined".to_owned();
@@ -152,7 +125,6 @@ fn describe_value(value: Option<&PiJsonValue>) -> String {
   format!("{{ {}{more} }}", keys.join(", "))
 }
 
-/// `an image`, `a classifier`.
 fn with_article(word: &str) -> String {
   let article = if word.starts_with(['a', 'e', 'i', 'o', 'u']) {
     "an"
@@ -162,8 +134,6 @@ fn with_article(word: &str) -> String {
   format!("{article} {word}")
 }
 
-/// `List the <type> models you can use with ...`: the hint of a model
-/// argument that resolves to no model of the wanted type.
 fn list_hint(model_type: ModelType) -> String {
   let type_name = model_type.as_str();
   format!(
@@ -171,54 +141,44 @@ fn list_hint(model_type: ModelType) -> String {
   )
 }
 
-/// Why a `models.*` call of a script fails; its Display is the message of
-/// the Error the script gets.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ModelsCallError {
-  /// `got` is the `JSON.stringify` of the type argument.
   #[error("Unknown model type {got}. Use \"chat\", \"image\", or \"classifier\".")]
   UnknownModelType { got: String },
   #[error("provider must be a string")]
   ProviderNotString,
-  /// A catalog entry did not serialize.
   #[error("{source}")]
   ModelInfo {
     #[source]
     source: serde_json::Error,
   },
-  /// A catalog entry or a call's result is not strict JSON.
   #[error("{source}")]
   NotStrictJson {
     #[source]
     source: eukhe_chord::json::JsonError,
   },
-  /// The checked context did not read as the request context of `name()`.
   #[error("{name}() could not read its context: {source}")]
   ReadContext {
     name: String,
     #[source]
     source: serde_json::Error,
   },
-  /// `name()` resolved a model of another type.
   #[error(
         "{name}() resolved {}, not the requested model type",
         with_article(.resolved.as_str())
     )]
   ResolvedWrongType { name: String, resolved: ModelType },
-  /// Listing the models with configured auth failed (the thrown value).
   #[error("{source}")]
   Available {
     #[source]
     source: eukhe_chord::context::AbortReason,
   },
-  /// `got` describes each argument.
   #[error("models.getModelOfType(type, provider, id) expects three strings, got ({got}). The provider and the id are separate arguments, for example models.getModelOfType(\"classifier\", \"typesafe\", \"jev-latest\").")]
   ModelOfTypeArguments { got: String },
   #[error("models.classify() {problem}. Expected context: {CLASSIFIER_CONTEXT_SHAPE}.")]
   ClassifierContext { problem: ContextProblem },
   #[error("models.generateImages() {problem}. Expected context: {{ input: [{{ type: \"text\", text: <prompt> }}, ...optional {{ type: \"image\", data: <base64>, mimeType }} references] }}.")]
   ImagesContext { problem: ContextProblem },
-  /// The model argument of `name()` is `null` or `undefined`.
   #[error(
         "{name}() expects {} model as its first argument, got {got}. models.getModelOfType() returns undefined for an unknown provider or id. {}",
         with_article(.wanted.as_str()),
@@ -229,7 +189,6 @@ pub(crate) enum ModelsCallError {
     wanted: ModelType,
     got: String,
   },
-  /// The model argument of `name()` names no provider and id.
   #[error(
         "{name}() expects {} model as its first argument, got {got}. {}",
         with_article(.wanted.as_str()),
@@ -240,7 +199,6 @@ pub(crate) enum ModelsCallError {
     wanted: ModelType,
     got: String,
   },
-  /// `provider/id` is a model of another type.
   #[error(
         "\"{provider}/{id}\" is {} model, not {} model. {}",
         with_article(.actual.as_str()),
@@ -261,8 +219,6 @@ pub(crate) enum ModelsCallError {
   },
 }
 
-/// What is wrong with the context argument of `models.classify()` or
-/// `models.generateImages()`; each `got` describes the script's value.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum ContextProblem {
   #[error("expects a context object as its second argument, got {got}")]
@@ -291,7 +247,6 @@ pub(crate) enum ContextProblem {
         "context.questions.{id} is a \"bool\" question, so criteria must be {{ true: string, false: string }}"
     )]
   BoolCriteria { id: String },
-  /// `got` is the `JSON.stringify` of the type.
   #[error("context.questions.{id}.type must be \"choice\", \"score\", or \"bool\", got {got}")]
   QuestionType { id: String, got: String },
   #[error("context.input must be a non-empty array of blocks, got {got}")]
@@ -320,8 +275,6 @@ fn to_provider(value: Option<&PiJsonValue>) -> Result<Option<&str>, ModelsCallEr
   }
 }
 
-/// Catalog entry for scripts. `headers` is dropped because configured
-/// headers can carry credentials.
 fn to_model_info(model: &AnyModel) -> Result<JsonValue, ModelsCallError> {
   let mut info =
     serde_json::to_value(model).map_err(|source| ModelsCallError::ModelInfo { source })?;
@@ -339,10 +292,6 @@ fn model_infos(models: &[AnyModel]) -> Result<JsonValue, ModelsCallError> {
   Ok(JsonValue::from(infos))
 }
 
-/// `catalogCall`: what a script's call of catalog global `name` with its
-/// spread argument list `args` (a JSON array after the JS round trip;
-/// `None` = undefined) resolves to. `Ok(None)` = undefined. `Err` = the
-/// thrown Error.
 pub(crate) async fn catalog_call(
   name: &str,
   args: Option<&JsonValue>,
@@ -398,8 +347,6 @@ fn is_strings<'a>(mut values: impl ExactSizeIterator<Item = &'a PiJsonValue>) ->
   values.len() > 0 && values.all(PiJsonValue::is_string)
 }
 
-/// The first block of `blocks` that `is_valid` refuses; `None` when all
-/// are valid.
 fn first_invalid_block(
   blocks: &[PiJsonValue],
   is_valid: impl Fn(&PiJsonValue) -> bool,
@@ -440,8 +387,6 @@ const CRITERIA_RULES: [(&str, CriteriaCheck, CriteriaProblem); 3] = [
   ),
 ];
 
-/// Check a script's classifier context, so mistakes fail with the expected
-/// shape instead of a provider error.
 fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallError> {
   let fail = |problem: ContextProblem| Err(ModelsCallError::ClassifierContext { problem });
   let Some(object) = record(context) else {
@@ -505,8 +450,6 @@ fn check_classifier_context(context: Option<&PiJsonValue>) -> Result<(), ModelsC
   Ok(())
 }
 
-/// Check a script's image context, so mistakes such as `{ prompt }` fail
-/// with the expected shape.
 fn check_images_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallError> {
   let fail = |problem: ContextProblem| Err(ModelsCallError::ImagesContext { problem });
   let Some(object) = record(context) else {
@@ -538,9 +481,6 @@ fn check_images_context(context: Option<&PiJsonValue>) -> Result<(), ModelsCallE
   )
 }
 
-/// Resolve the script's model by provider and id only, so a script-supplied
-/// baseUrl or headers never receive the credentials, with errors that say
-/// what to do.
 fn resolve_model(
   name: &str,
   model_type: ModelType,
@@ -594,8 +534,6 @@ fn resolve_model(
   })
 }
 
-/// The result of a model call as the tool returns it: the whole result for
-/// the script, usage counted by the Harness.
 fn model_result<T: Serialize>(
   label: &str,
   stop_reason: &str,
@@ -625,7 +563,6 @@ fn model_result<T: Serialize>(
   })
 }
 
-/// Read the checked script context into a request context.
 fn read_context<T: serde::de::DeserializeOwned>(
   name: &str,
   context: Option<&PiJsonValue>,
@@ -735,10 +672,6 @@ where
   define_tool(tool)
 }
 
-/// The internal tools behind `models.classify()` (its model, when the
-/// script names none, from `classifier`) and `models.generateImages()`:
-/// callers [`ToolCaller::Tools`] only, an unknown structured output,
-/// parameters `{ model: unknown, context: unknown }`.
 pub fn create_model_tools(classifier: &ClassifierDefault) -> Vec<Arc<ToolRegistration>> {
   let classifier = classifier.clone();
   vec![

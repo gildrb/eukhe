@@ -53,8 +53,6 @@ fn legacy_read_session_info(path: &Path) -> Option<SessionInfo> {
           entry.fields.get("modelId")?.as_str()?.to_string(),
         ));
       }
-      // The last persisted level wins, like `model_change`: a later
-      // `set_thinking_level` overwrites the creation prefix.
       EntryType::ThinkingLevelChange => {
         if let Some(level) = entry
           .fields
@@ -351,7 +349,6 @@ fn a_torn_trailing_line_folds_once_completed() {
   }
   let partial = read_session_info(&path).unwrap();
   assert_eq!(partial.message_count, 0, "a torn line must not fold");
-  // The completed line folds exactly once, and the row matches the oracle.
   {
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
     file
@@ -378,8 +375,6 @@ fn a_same_size_rewrite_rescans_from_the_top() {
   );
   let first = read_session_info(&path).unwrap();
   assert_eq!(first.name.as_deref(), Some("before"));
-  // A same-size rewrite with different early content: the resume must not
-  // answer the stale row (TS resumes only strictly-grown files).
   let line =
     json!({"type":"session_info","id":"n","timestamp":"2026-09-23T00:00:00.000Z","name":"after!"})
       .to_string();
@@ -390,7 +385,6 @@ fn a_same_size_rewrite_rescans_from_the_top() {
   let content = fs::read_to_string(&path).unwrap();
   let rewritten = content.replacen(&before_line, &line, 1);
   assert_eq!(rewritten.len(), content.len());
-  // Force the mtime tick so the generation is not byte-equal.
   let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
   let _ = fs::write(&path, rewritten.as_bytes());
   let file = fs::File::open(&path).unwrap();
@@ -452,14 +446,12 @@ fn a_failed_prefix_check_rescans_from_byte_zero() {
   let rewritten = content.replacen(&before_line, &line, 1);
   assert_eq!(rewritten.len(), content.len());
   let _ = fs::write(&path, rewritten.as_bytes());
-  // The file also grows: a valid appended line enters the resume path.
   append_rows(
     &path,
     &[
       json!({"type":"message","id":"m1","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"user","content":"grown","timestamp":1_790_110_000_000_u64}}),
     ],
   );
-  // Force the mtime tick so the generation is not byte-equal.
   let past = std::time::SystemTime::now() - std::time::Duration::from_secs(10);
   let file = fs::File::open(&path).unwrap();
   let _ = file.set_modified(past);
@@ -473,12 +465,6 @@ fn a_failed_prefix_check_rescans_from_byte_zero() {
   assert_fold_matches(&path);
 }
 
-/// The persisted scan-state sidecar: a state written at lease release and
-/// loaded on a process-cache miss resumes the fold of the appended tail -
-/// whole-row equality against the full fold, including a prefix-targeted
-/// attribution (the resumed fold must find the prefix id in the persisted
-/// per-id map). A replacement file (a new inode) rejects the stale sidecar
-/// and rescans whole.
 #[test]
 fn a_persisted_scan_state_resumes_like_the_full_fold() {
   let dir = test_dir();
@@ -521,8 +507,6 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
     path.with_extension("info-cache.json").is_file(),
     "the release write persists the state"
   );
-  // The sidecar carries message text (the search corpus, the first
-  // message): it is owner-only like the session files it derives from.
   assert_eq!(
     eukhe_core::platform::perms::file_mode(&path.with_extension("info-cache.json")),
     Some(eukhe_types::platform::access::PRIVATE_FILE_MODE)
@@ -536,8 +520,6 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
     &[attribution("x2", "a2", 0.02, 0.52), assistant("a4", 0.4)],
   );
   assert_fold_matches(&path);
-  // A replacement file (a new inode): the stale sidecar fails the
-  // same-file ladder and the scan runs cold from byte zero.
   let replacement = dir.join("replacement.jsonl");
   append_rows(
     &replacement,
@@ -555,13 +537,6 @@ fn a_persisted_scan_state_resumes_like_the_full_fold() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// The sidecar round trip through a real lease, for a session opened by
-/// a symlinked dir (macOS `/var`, a symlinked `~/.eukhe`): the release
-/// persists what the holder's raw-path reads cached, though the lease
-/// keys the file canonically. The next read then serves a valid sidecar
-/// (here a name the file does not carry - a cold scan cannot produce
-/// it), and scans cold past a corrupt one or one at another version.
-/// The persisted-sidecar twin of the test above.
 #[test]
 fn a_symlinked_lease_release_persists_a_sidecar_the_next_read_serves() {
   let dir = test_dir();
@@ -621,7 +596,6 @@ fn a_valid_unterminated_final_line_folds_into_the_snapshot() {
   let info = read_session_info(&path).unwrap();
   assert_eq!(info.name.as_deref(), Some("tail-name"));
   assert_fold_matches(&path);
-  // Completing the line folds it into the consumed prefix exactly once.
   {
     let mut file = fs::OpenOptions::new().append(true).open(&path).unwrap();
     file.write_all(b"\n").unwrap();
@@ -646,8 +620,6 @@ fn zero_usage_states_are_capped_by_count_not_only_the_usage_budget() {
     let info = read_session_info(&path).unwrap();
     assert_eq!(info.message_count, 1);
   }
-  // The cache really populated past the cap and stayed capped: LRU-first
-  // eviction dropped the earliest-written files, the latest stay resident.
   let cache = super::session_info_cache().lock().unwrap();
   assert_eq!(
     super::SESSION_SCAN_MAX_CACHED_STATES,
@@ -709,12 +681,6 @@ fn scan_cache_recency_tracks_updates_and_removals_without_growth() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// The old-record regression (the Mac bug's shape): a session created
-/// days ago whose messages carry no numeric timestamp. The fold's
-/// `modified` is the header's own creation timestamp - TS
-/// `getSessionModifiedDateFromLastActivity` - so the agents-view age
-/// column keeps reading the record's real age across re-enumeration
-/// (rescans and mtime cache busts), never a scan-time `now()`.
 #[test]
 fn no_timestamp_record_modified_is_the_header_time_across_rescans() {
   let dir = test_dir();
@@ -725,14 +691,10 @@ fn no_timestamp_record_modified_is_the_header_time_across_rescans() {
       json!({"type":"session","id":"stub","timestamp":"2026-09-20T12:00:00.000Z","cwd":"/test","rlmDepth":1}),
     ],
   );
-  // A stamped mtime distinct from both the header time and the scan
-  // time: whichever value `modified` carries names its source.
   filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(1_790_110_000, 0)).unwrap();
   let info = read_session_info(&path).unwrap();
   assert_eq!(info.created, "2026-09-20T12:00:00.000Z");
   assert_eq!(info.modified, "2026-09-20T12:00:00.000Z");
-  // The rescan (no-timestamp records never certify into the cache) and
-  // an mtime cache bust both keep the durable header value.
   assert_eq!(
     read_session_info(&path).unwrap().modified,
     "2026-09-20T12:00:00.000Z"
@@ -746,9 +708,6 @@ fn no_timestamp_record_modified_is_the_header_time_across_rescans() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// A header timestamp no parser accepts: TS falls to `stats.mtime`, and
-/// the fold follows the file's own mtime - including after an mtime
-/// cache bust - never the scan time.
 #[test]
 fn unparseable_header_modified_falls_back_to_the_file_mtime() {
   let dir = test_dir();
@@ -773,9 +732,6 @@ fn unparseable_header_modified_falls_back_to_the_file_mtime() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// A record with real message timestamps keeps its live source: the
-/// newest user/assistant message timestamp wins over the header fallback
-/// and the file mtime.
 #[test]
 fn message_timestamps_still_win_over_the_header_fallback() {
   let dir = test_dir();
@@ -788,7 +744,6 @@ fn message_timestamps_still_win_over_the_header_fallback() {
       json!({"type":"message","id":"m2","timestamp":"2026-09-24T00:00:01.000Z","message":{"role":"assistant","content":"ok","timestamp":1_790_110_001_000_u64,"provider":"p","model":"m"}}),
     ],
   );
-  // A future mtime proves the message timestamp wins over it too.
   filetime::set_file_mtime(&path, filetime::FileTime::from_unix_time(1_800_000_000, 0)).unwrap();
   let info = read_session_info(&path).unwrap();
   assert_eq!(
@@ -799,9 +754,6 @@ fn message_timestamps_still_win_over_the_header_fallback() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// An impossible calendar date in the header (2026-02-31): the parser
-/// rejects it instead of normalizing it into March (TS `Date.parse`
-/// rejects it too), so the fold falls to the file's mtime.
 #[test]
 fn impossible_calendar_date_header_falls_back_to_the_file_mtime() {
   let dir = test_dir();
@@ -821,9 +773,6 @@ fn impossible_calendar_date_header_falls_back_to_the_file_mtime() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// A real epoch mtime renders as the epoch date: a durable zero stays
-/// distinct from an unavailable value (blank), and neither is ever a
-/// fabricated scan-time age.
 #[test]
 fn epoch_zero_mtime_renders_the_epoch_not_blank() {
   let dir = test_dir();
@@ -839,19 +788,12 @@ fn epoch_zero_mtime_renders_the_epoch_not_blank() {
   fs::remove_dir_all(dir).unwrap();
 }
 
-/// The corpus text reads the `content` span the typed parse borrows; the
-/// full-parse path (the legacy reference fold above) re-parses the entry
-/// and reads the same subtree through `message_text`. This matrix pins
-/// the two extractions together for every content shape the fold can
-/// meet on disk, then folds the same rows end to end: each row's text,
-/// the first-message pick, and the capped corpus must agree.
 #[test]
 fn content_borrow_matches_full_parse_across_content_matrix() {
   let header =
     json!({"type":"session","id":"s","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"});
   let row = |id: &str, message: Value| json!({"type":"message","id":id,"timestamp":"2026-09-23T00:00:00.000Z","message":message});
   let messages = vec![
-    // plain string content, user role
     (row("m0", json!({"role":"user","content":"hello"})), "hello"),
     (
       row(
@@ -863,7 +805,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "line1\nline2 \"quoted\" \\ \"é世界\"",
     ),
-    // text blocks join with a space (TS `contentToText`)
     (
       row(
         "m2",
@@ -871,7 +812,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "hello world",
     ),
-    // non-text blocks and blocks without string text are skipped
     (
       row(
         "m3",
@@ -879,7 +819,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "visible",
     ),
-    // empty array, empty string, missing content, null content, scalar content
     (row("m4", json!({"role":"assistant","content":[]})), ""),
     (row("m5", json!({"role":"assistant","content":""})), ""),
     (row("m6", json!({"role":"assistant"})), ""),
@@ -892,8 +831,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "",
     ),
-    // tool results never feed the corpus, but the extraction still
-    // agrees on their shape
     (
       row(
         "m10",
@@ -901,7 +838,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "tool output",
     ),
-    // a block object with extra unknown fields
     (
       row(
         "m11",
@@ -909,8 +845,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "extra fields",
     ),
-    // deeply nested unicode escapes inside the content — including a
-    // surrogate pair — at the JSON byte level
     (
       row(
         "m12",
@@ -921,14 +855,10 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
       ),
       "未詠 emoji 🚀 tail",
     ),
-    // a message object with only role (no content at all)
     (row("m13", json!({"role":"user"})), ""),
-    // scalar content under the user role
     (row("m14", json!({"role":"user","content":true})), ""),
   ];
 
-  // Row-level differential: the borrowed-span extraction equals the
-  // full-parse `message_text` for every row in the matrix.
   for (entry, expected) in &messages {
     let line = entry.to_string();
     let full: SessionEntry = serde_json::from_str(&line).unwrap();
@@ -967,7 +897,6 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   assert!(info.all_messages_text.starts_with("hello line1"));
   assert!(info.all_messages_text.chars().count() <= SESSION_LIST_SEARCH_TEXT_MAX_CHARS);
 
-  // A session whose only user text is empty keeps the no-message label.
   let empty_dir = test_dir();
   let empty_path = empty_dir.join("session.jsonl");
   append_rows(
@@ -990,28 +919,13 @@ fn content_borrow_matches_full_parse_across_content_matrix() {
   fs::remove_dir_all(empty_dir).unwrap();
 }
 
-/// The borrowed metadata reads match the full-parse `Value` reads for
-/// every shape the fold can meet on disk: the typed parse borrows the
-/// entry's scalar fields (`Cow`) and its object fields (raw spans), and
-/// each arm parses its span back only when the arm runs. This matrix pins
-/// the span's parse-back to the `Value` read per row, checks the typed
-/// parse still rejects exactly the rows the owned struct rejected, and
-/// folds the accepted rows end to end against the legacy full-parse
-/// reference.
 #[test]
 #[allow(clippy::used_underscore_binding)] // the envelope scalars the fold
-                                          // keeps only for acceptance (`_timestamp`, `_parent_id`) are READ here to
-                                          // pin that acceptance, which is exactly the matrix's point
 fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
-  // Rows are written from raw JSON so the escapes ride the bytes both
-  // extraction paths walk.
   let rows: Vec<&str> = vec![
     r#"{"type":"custom","id":"plain-id","timestamp":"2026-09-23T00:00:00.000Z"}"#,
-    // escaped scalars: the type tag, id, timestamp, parentId
     r#"{"type":"custom","id":"escaped id","timestamp":"2026-09-23T00:00:00.000Z","parentId":"pérent"}"#,
-    // a string carrying every JSON escape class
     r#"{"type":"custom","id":"q\"uo\\te\/bfnrt\u00e9","timestamp":"2026-09-23T00:00:00.000Z"}"#,
-    // name shapes: present, absent, null, non-string, escaped, padded
     r#"{"type":"session_info","id":"n0","timestamp":"2026-09-23T00:00:00.000Z","name":"fresh name"}"#,
     r#"{"type":"session_info","id":"n1","timestamp":"2026-09-23T00:00:00.000Z"}"#,
     r#"{"type":"session_info","id":"n2","timestamp":"2026-09-23T00:00:00.000Z","name":null}"#,
@@ -1019,22 +933,17 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     r#"{"type":"session_info","id":"n4","timestamp":"2026-09-23T00:00:00.000Z","name":"escéped"}"#,
     r#"{"type":"session_info","id":"n5","timestamp":"2026-09-23T00:00:00.000Z","name":"   "}"#,
     r#"{"type":"session_info","id":"n6","timestamp":"2026-09-23T00:00:00.000Z","name":"   trimmed   "}"#,
-    // state shapes: hidden/sleep normalize; non-string status; non-object
     r#"{"type":"session_state","id":"s0","timestamp":"2026-09-23T00:00:00.000Z","state":{"status":"hidden"}}"#,
     r#"{"type":"session_state","id":"s1","timestamp":"2026-09-23T00:00:00.000Z","state":{"status":"sl\u0065ep"}}"#,
     r#"{"type":"session_state","id":"s2","timestamp":"2026-09-23T00:00:00.000Z","state":{"status":42}}"#,
     r#"{"type":"session_state","id":"s3","timestamp":"2026-09-23T00:00:00.000Z","state":42}"#,
-    // model_change: escaped modelId; the abort shapes
     r#"{"type":"model_change","id":"mc0","timestamp":"2026-09-23T00:00:00.000Z","provider":"prov","modelId":"m\u00f3del"}"#,
     r#"{"type":"model_change","id":"mc1","timestamp":"2026-09-23T00:00:00.000Z","provider":"prov","modelId":42}"#,
     r#"{"type":"model_change","id":"mc2","timestamp":"2026-09-23T00:00:00.000Z","provider":42,"modelId":"m"}"#,
     r#"{"type":"model_change","id":"mc3","timestamp":"2026-09-23T00:00:00.000Z","provider":"prov"}"#,
-    // thinking_level_change: escaped, empty-after-trim, non-string
     r#"{"type":"thinking_level_change","id":"t0","timestamp":"2026-09-23T00:00:00.000Z","thinkingLevel":"h\u0069gh"}"#,
     r#"{"type":"thinking_level_change","id":"t1","timestamp":"2026-09-23T00:00:00.000Z","thinkingLevel":"   "}"#,
     r#"{"type":"thinking_level_change","id":"t2","timestamp":"2026-09-23T00:00:00.000Z","thinkingLevel":42}"#,
-    // message shapes: role absent/null/non-string/escaped, timestamp
-    // float/string/huge/null, provider/model partial pairs
     r#"{"type":"message","id":"m0","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"assistant","content":"ok","timestamp":123,"provider":"p","model":"m"}}"#,
     r#"{"type":"message","id":"m1","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"assist\u0061nt","content":"escaped role matches","timestamp":456}}"#,
     r#"{"type":"message","id":"m2","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":42,"content":"non-string role"}}"#,
@@ -1046,18 +955,12 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     r#"{"type":"message","id":"m8","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"assistant","content":"model absent","provider":"p"}}"#,
     r#"{"type":"message","id":"m9","timestamp":"2026-09-23T00:00:00.000Z","message":null}"#,
     r#"{"type":"message","id":"m10","timestamp":"2026-09-23T00:00:00.000Z"}"#,
-    // a non-object message: the typed parse rejects the row (the
-    // owned struct did too), the reference fold's dispatch is a no-op
     r#"{"type":"message","id":"m11","timestamp":"2026-09-23T00:00:00.000Z","message":"plain string"}"#,
-    // child_usage_attributed: a non-string targetId rejects the row
-    // (the owned Option<String> rejected it too)
     r#"{"type":"child_usage_attributed","id":"c0","timestamp":"2026-09-23T00:00:00.000Z","targetId":"x"}"#,
     r#"{"type":"child_usage_attributed","id":"c1","timestamp":"2026-09-23T00:00:00.000Z","targetId":42}"#,
-    // rows the typed parse still rejects: non-string required scalars
     r#"{"type":42,"id":"x","timestamp":"2026-09-23T00:00:00.000Z"}"#,
     r#"{"type":"custom","id":42,"timestamp":"2026-09-23T00:00:00.000Z"}"#,
     r#"{"type":"custom","id":"x","timestamp":42}"#,
-    // usage blocks ride the same typed lenient shape on both paths
     r#"{"type":"message","id":"u0","timestamp":"2026-09-23T00:00:00.000Z","message":{"role":"assistant","content":"u","usage":{"inputTokens":1,"cost":{"input":0.5}}}}"#,
   ];
 
@@ -1148,7 +1051,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
           );
         }
       }
-      // Both envelopes reject a non-string envelope scalar.
       (None, None) => {}
       (None, Some(full)) => {
         let rejected = ["targetId"].iter().any(|field| {
@@ -1166,8 +1068,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
     }
   }
 
-  // Fold-level differential: the accepted rows fold end to end and the
-  // production fold matches the legacy full-parse reference.
   let header =
     json!({"type":"session","id":"s","timestamp":"2026-09-23T00:00:00.000Z","cwd":"/test"});
   let dir = test_dir();
@@ -1196,7 +1096,6 @@ fn borrowed_metadata_reads_match_full_parse_across_shape_matrix() {
   assert!(info.all_messages_text.contains("escaped role matches"));
   assert_eq!(info.modified, crate::util::iso_from_unix_ms(456));
 
-  // The abort rows kill the whole file's row on both paths.
   for aborting in [rows[15], rows[16], rows[17]] {
     let abort_dir = test_dir();
     let abort_path = abort_dir.join("session.jsonl");

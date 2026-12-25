@@ -25,7 +25,6 @@ fn int(value: f64) -> JsonValue {
   JsonValue::try_from(value).unwrap()
 }
 
-/// Change, prepare, check replay and base immutability, adopt.
 fn settle(tracker: &Tracker, mutate: impl FnOnce(&Draft)) -> JsonValue {
   let base_root = tracker.value();
   let base = clone(&base_root);
@@ -49,8 +48,6 @@ fn rows(count: usize, row: impl Fn(usize) -> String) -> JsonValue {
 fn with(key: &str, value: JsonValue) -> JsonValue {
   JsonValue::from(JsonObject::from_iter([(key, value)]))
 }
-
-// ─── Transactional overlay lifecycle ─────────────────────────────────────────
 
 #[test]
 fn materializes_an_immutable_next_revision_and_adopts_it_by_pointer_swap() {
@@ -451,8 +448,6 @@ fn rejects_non_container_roots() {
   );
 }
 
-// ─── Policy view ─────────────────────────────────────────────────────────────
-
 #[test]
 fn supports_native_reads_keys_iteration_and_json() {
   let tracker = track(j(r#"{"values":[1,2,3],"object":{"a":1}}"#)).unwrap();
@@ -505,7 +500,6 @@ fn keeps_string_operation_forms() {
   let state = change.state().unwrap();
   let current = text(&state, "text");
   state.set("text", format!("{}xyz", &current[3..])).unwrap();
-  // The TS case sets `marker` from a `valueOf` coercion callback.
   state.set("marker", 1).unwrap();
   state.child("values").unwrap().splice(1, 1, [4]).unwrap();
   let prepared = change.prepare().unwrap();
@@ -591,7 +585,6 @@ fn orders_new_integer_like_object_keys_before_strings_for_recipe_visible_reads()
 
 #[test]
 fn orders_integer_like_keys_on_null_prototype_objects() {
-  // Prototypes are not represented: a null-prototype object is a plain object.
   let tracker = track(j(r#"{"object":{"label":"x"}}"#)).unwrap();
   let base = clone(&tracker.value());
   let change = tracker.begin_change();
@@ -700,7 +693,6 @@ fn matches_native_splice_fill_and_copy_within_semantics() {
     settle(&tracker, |draft| mutate(&draft.child("values").unwrap()));
     assert_eq!(tracker.value()["values"], j(native));
   };
-  // Native results of `[1,2,3]` with these arguments.
   compare("[1,9,3]", &|values| {
     values.splice(1, 1, [9]).unwrap();
   });
@@ -833,8 +825,6 @@ fn uses_one_proxy_identity_per_accessed_container() {
   );
   change.abort();
 }
-
-// ─── By-value placements ─────────────────────────────────────────────────────
 
 #[test]
 fn clones_property_index_push_unshift_splice_fill_and_copy_within_placements() {
@@ -1109,8 +1099,6 @@ fn shares_immutable_operation_placements_with_the_materialized_candidate() {
   tracker.adopt(&prepared).unwrap();
   assert!(tracker.value().strict_equals(prepared.value()));
 }
-
-// ─── Piece arrays ────────────────────────────────────────────────────────────
 
 #[test]
 fn keeps_adoption_independent_from_detached_permutation_metadata() {
@@ -1785,16 +1773,12 @@ fn inserts_100000_items_with_unshift_and_splice() {
   }
 }
 
-// ─── Randomized transactions ─────────────────────────────────────────────────
-
-/// The TS test's mulberry32 generator.
 fn random(mut seed: i32) -> impl FnMut() -> f64 {
   move || {
     #[allow(clippy::cast_possible_wrap)] // the TS `| 0` reinterprets the constant as int32
     let increment = 0x6d2b_79f5_u32 as i32;
     seed = seed.wrapping_add(increment);
     #[allow(clippy::cast_possible_wrap, clippy::cast_sign_loss)]
-    // JS int32/uint32 reinterpretation
     {
       let mut value = (seed ^ ((seed as u32 >> 15) as i32)).wrapping_mul(1 | seed);
       value = value.wrapping_add((value ^ ((value as u32 >> 7) as i32)).wrapping_mul(0x3d | value))
@@ -1808,7 +1792,6 @@ fn item(value: i64) -> JsonValue {
   j(&format!(r#"{{"id":{value},"score":{}}}"#, value % 7))
 }
 
-/// The TS `mutate` on a plain document.
 #[allow(clippy::cast_precision_loss)] // values stay far below 2^53
 fn mutate_model(document: &mut JsonValue, choice: u32, value: i64) {
   let object = document.as_object_mut().unwrap();
@@ -1870,7 +1853,6 @@ fn mutate_model(document: &mut JsonValue, choice: u32, value: i64) {
   }
 }
 
-/// The TS `mutate` on a draft.
 #[allow(clippy::cast_precision_loss)] // values stay far below 2^53
 fn mutate_draft(document: &Draft, choice: u32, value: i64) {
   let values = document.child("values").unwrap();
@@ -1937,7 +1919,6 @@ fn matches_policy_detached_replay_and_adopted_state_after_multi_operation_transa
       let state = change.state().unwrap();
       for operation in 0..5 {
         #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        // floor of [0, 11)
         let choice = (rng() * 11.0).floor() as u32;
         let value = i64::from(seed) * 10_000 + transaction * 10 + operation;
         mutate_model(&mut expected, choice, value);
@@ -1974,8 +1955,6 @@ fn matches_policy_detached_replay_and_adopted_state_after_multi_operation_transa
   }
 }
 
-// ─── Object emission scaling ─────────────────────────────────────────────────
-
 #[test]
 fn orders_many_reverse_depth_object_edits_through_the_bounded_fallback() {
   let mut initial = j(r#"{"value":0}"#);
@@ -2007,8 +1986,6 @@ fn orders_many_reverse_depth_object_edits_through_the_bounded_fallback() {
   tracker.adopt(&prepared).unwrap();
   expect_alias_free(&tracker.value());
 }
-
-// ─── Security and storage-style cloning ─────────────────────────────────────
 
 #[test]
 fn defines_own_properties() {

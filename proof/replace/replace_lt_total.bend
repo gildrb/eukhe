@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW replace_lt_total
-#
-# PROOF of LAW replace_lt_total: by induction on both ranks (rlt.go): an
-# empty rank is below every nonempty one, so neither or both are empty; of
-# two nonempty ranks, two first numbers neither of which decides are equal
-# (rlt.head) and leave the rest unordered both ways (rlt.tail).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

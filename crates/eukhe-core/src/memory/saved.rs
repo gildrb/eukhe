@@ -8,13 +8,9 @@ use super::store::{optional, write_synced, LoadMode, Loaded, Store};
 use super::view::Part;
 use crate::platform::fs::sync_directory;
 
-/// The saved view.
 pub(crate) const VIEW_FILE: &str = "view.json";
-/// The directory of the messages' images.
 pub(crate) const IMAGES_DIR: &str = "images";
 
-/// Read the cache after both streams. A browser can ignore any cache
-/// failure; the owner must not replace a file it could not read.
 pub(super) fn open(
   dir: &Path,
   mode: LoadMode,
@@ -39,34 +35,19 @@ pub(super) fn open(
   Ok((store, loaded, view))
 }
 
-/// The saved view's parts, `None` when the chat has never saved one.
-///
 /// # Errors
-///
-/// Returns an error when the file exists but cannot be read or parsed.
 fn load_view(dir: &Path) -> io::Result<Option<Vec<Part>>> {
   let pairs: Option<Vec<(u32, u64)>> = read_json(&dir.join(VIEW_FILE))?;
   Ok(pairs.map(|pairs| pairs.into_iter().map(|(l, i)| Part { l, i }).collect()))
 }
 
-/// Replace the saved view.
-///
 /// # Errors
-///
-/// Returns an error when the file cannot be written, synced or renamed.
 pub(crate) fn save_view(dir: &Path, parts: &[Part]) -> io::Result<()> {
   let pairs: Vec<(u32, u64)> = parts.iter().map(|part| (part.l, part.i)).collect();
   write_atomic(dir, VIEW_FILE, &pairs)
 }
 
-/// Save the images of message `id`, before its line is written. A crash
-/// in between leaves images no line names: the next message of the same
-/// id replaces them, or removes them when it carries none.
-///
 /// # Errors
-///
-/// Returns an error when the directory or the file cannot be written,
-/// synced, renamed or removed.
 pub(crate) fn save_images(dir: &Path, id: u64, images: &[ImageContent]) -> io::Result<()> {
   let images_dir = dir.join(IMAGES_DIR);
   let name = format!("{id}.json");
@@ -83,12 +64,7 @@ pub(crate) fn save_images(dir: &Path, id: u64, images: &[ImageContent]) -> io::R
   write_atomic(&images_dir, &name, images)
 }
 
-/// The images of message `id`: none when it carried none (every message
-/// logged before images were kept).
-///
 /// # Errors
-///
-/// Returns an error when the file exists but cannot be read or parsed.
 pub(crate) fn load_images(dir: &Path, id: u64) -> io::Result<Vec<ImageContent>> {
   Ok(read_json(&dir.join(IMAGES_DIR).join(format!("{id}.json")))?.unwrap_or_default())
 }
@@ -102,8 +78,6 @@ fn read_json<T: serde::de::DeserializeOwned>(path: &Path) -> io::Result<Option<T
     .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))
 }
 
-/// Temp file + fsync + rename + directory fsync: a crash leaves the old
-/// file or the new one, never half of either.
 fn write_atomic<T: serde::Serialize + ?Sized>(dir: &Path, name: &str, value: &T) -> io::Result<()> {
   let bytes = serde_json::to_vec(value).map_err(io::Error::other)?;
   let temp = dir.join(format!(".{name}.tmp"));

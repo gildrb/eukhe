@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_unknown_record
-#
-# PROOF: the note tag 0 reads back (tf.rt); the record tag reads as itself
-# or Bad (ws_nat_read); a tag of 2 or more is no record: Bad, the malformed
-# error, the core kept.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr

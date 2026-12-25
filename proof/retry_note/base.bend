@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proofs of area retry_note
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
@@ -16,9 +14,6 @@ import ../wire/wire_nat_too_long.bend as PWireNatTooLong
 import ../base/logic/string.bend as LLogicString
 import ../../laws/retry_note.bend as RetryNote
 
-# ---- logic ----
-
-
 def rn.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case True{}:
@@ -33,8 +28,6 @@ def rn.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
 
-# ---- the text ----
-
 def rn.append_nil(a: String) -> {String.append(a, "") == a : String}:
   match a:
     case SNil{}:
@@ -43,8 +36,6 @@ def rn.append_nil(a: String) -> {String.append(a, "") == a : String}:
       %rn.append_nil(t) : {SCon{c, String.append(t, "")} == SCon{c, _} : String}
       {==}
 
-# the join of the shown calls r after a first text h is h, then the code's
-# calls after the first
 def rn.join_go(r: List<&2, Rn.Call>, +h: String) -> {String.join.go(RetryNote.shown_spec(r), h, "; ") == String.append(h, Rn.calls.rest(r)) : String}:
   match r:
     case Nil{}:
@@ -54,7 +45,6 @@ def rn.join_go(r: List<&2, Rn.Call>, +h: String) -> {String.join.go(RetryNote.sh
       %Equal.sym(String, String.join.go(RetryNote.shown_spec(t), cs, "; "), String.append(cs, Rn.calls.rest(t)), rn.join_go(t, cs)) : {String.append(h, String.append("; ", _)) == String.append(h, String.append("; ", String.append(Rn.call(Rn.Call{ta, ar}), Rn.calls.rest(t)))) : String}
       {==}
 
-# the code's calls are the shown calls joined by "; "
 def rn.calls(cs: List<&2, Rn.Call>) -> {String.join(RetryNote.shown_spec(cs), "; ") == Rn.calls(cs) : String}:
   match cs:
     case Nil{}:
@@ -66,23 +56,17 @@ def rn.under(-s: String, -s1: String, -y: String, -f: String -> String, e: {s ==
   %p : {s == f(_) : String}
   e
 
-# ---- round trips ----
-
-# a Nat that fits reads back
 def rn.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
-# a text that fits reads back
 def rn.str(+a: String, +rest: String, h: {LawsBase.wire_fits(String.length(a)) == True{} : Bool}) -> {Wr.Got{a, rest} == Wr.get_str(Wr.put_str(a, rest)) : Wr.Dec<String>}:
   Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, rest)), Wr.Got{a, rest}, Wire.wire_str_round_trip(a, rest, h))
 
-# a call whose texts fit reads back
 def rn.rt_call(+ta: String, +ar: String, +rest: String, ht: {LawsBase.wire_fits(String.length(ta)) == True{} : Bool}, ha: {LawsBase.wire_fits(String.length(ar)) == True{} : Bool}) -> {FRn.get_call(RetryNote.spell_call(Rn.Call{ta, ar}, rest)) == Wr.Got{Rn.Call{ta, ar}, rest} : Wr.Dec<Rn.Call>}:
   %rn.str(ta, Wr.put_str(ar, rest), ht) : {FRn.get_call.tool(_) == Wr.Got{Rn.Call{ta, ar}, rest} : Wr.Dec<Rn.Call>}
   %rn.str(ar, rest, ha) : {FRn.get_call.args(ta, _) == Wr.Got{Rn.Call{ta, ar}, rest} : Wr.Dec<Rn.Call>}
   {==}
 
-# the spelled calls xs, then rest
 def rn.items(xs: List<&2, Rn.Call>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -90,7 +74,6 @@ def rn.items(xs: List<&2, Rn.Call>, rest: String) -> String:
     case Con{x, t}:
       RetryNote.spell_call(x, rn.items(t, rest))
 
-# the list loop of the spec speller is the count and the items
 def rn.put_go(xs: List<&2, Rn.Call>, -rest: String) -> {Wr.put_list.go(~Rn.Call, ~RetryNote.spell_call, xs, rest) == (List.length(&2, Rn.Call, xs), rn.items(xs, rest)) : Nat & String}:
   match xs:
     case Nil{}:
@@ -99,25 +82,21 @@ def rn.put_go(xs: List<&2, Rn.Call>, -rest: String) -> {Wr.put_list.go(~Rn.Call,
       %Equal.sym(Nat & String, Wr.put_list.go(~Rn.Call, ~RetryNote.spell_call, t, rest), (List.length(&2, Rn.Call, t), rn.items(t, rest)), rn.put_go(t, rest)) : {Wr.put_list.step(~Rn.Call, ~RetryNote.spell_call, x, _) == (1n+List.length(&2, Rn.Call, t), RetryNote.spell_call(x, rn.items(t, rest))) : Nat & String}
       {==}
 
-# the spec spelling of a list of calls is its count, then its items
 def rn.put_list(+xs: List<&2, Rn.Call>, -rest: String) -> {Wr.put_list(~Rn.Call, ~RetryNote.spell_call, xs, rest) == Wr.put_nat(List.length(&2, Rn.Call, xs), rn.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Rn.Call, ~RetryNote.spell_call, xs, rest), (List.length(&2, Rn.Call, xs), rn.items(xs, rest)), rn.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Rn.Call, xs), rn.items(xs, rest)) : String}
   {==}
 
-# the tail of calls that fit fits
 def rn.fit_tail(x: Rn.Call, -t: List<&2, Rn.Call>, h: {RetryNote.calls_fit(x <> t) == True{} : Bool}) -> {RetryNote.calls_fit(t) == True{} : Bool}:
   match x:
     case Rn.Call{+ta, +ar}:
       rn.and_r(Bool.and(LawsBase.wire_fits(String.length(ta)), LawsBase.wire_fits(String.length(ar))), RetryNote.calls_fit(t), h)
 
-# the head of calls that fit reads back
 def rn.rt_head(x: Rn.Call, -t: List<&2, Rn.Call>, +rest: String, h: {RetryNote.calls_fit(x <> t) == True{} : Bool}) -> {FRn.get_call(RetryNote.spell_call(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Rn.Call>}:
   match x:
     case Rn.Call{+ta, +ar}:
       +hh = rn.and_l(Bool.and(LawsBase.wire_fits(String.length(ta)), LawsBase.wire_fits(String.length(ar))), RetryNote.calls_fit(t), h)
       rn.rt_call(ta, ar, rest, rn.and_l(LawsBase.wire_fits(String.length(ta)), LawsBase.wire_fits(String.length(ar)), hh), rn.and_r(LawsBase.wire_fits(String.length(ta)), LawsBase.wire_fits(String.length(ar)), hh))
 
-# the decoder's loop reads back the items of calls that fit
 def rn.loop(+t: List<&2, Rn.Call>, +x: Rn.Call, +rest: String, +hf: {RetryNote.calls_fit(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Rn.Call, ~FRn.get_call, List.length(&2, Rn.Call, t), FRn.get_call(RetryNote.spell_call(x, rn.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Rn.Call>>}:
   match t:
     case Nil{}:
@@ -129,7 +108,6 @@ def rn.loop(+t: List<&2, Rn.Call>, +x: Rn.Call, +rest: String, +hf: {RetryNote.c
       %Equal.sym(Wr.Dec<List<&2, Rn.Call>>, Wr.get_list.go(~Rn.Call, ~FRn.get_call, List.length(&2, Rn.Call, u), FRn.get_call(r2)), Wr.Got{y <> u, rest}, rn.loop(u, y, rest, rn.fit_tail(x, y <> u, hf))) : {Wr.get_list.cons(Rn.Call, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Rn.Call>>}
       {==}
 
-# a list of calls that fits reads back
 def rn.list_rt(+xs: List<&2, Rn.Call>, +rest: String, hl: {LawsBase.wire_fits(List.length(&2, Rn.Call, xs)) == True{} : Bool}, hi: {RetryNote.calls_fit(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~Rn.Call, ~FRn.get_call, Wr.put_list(~Rn.Call, ~RetryNote.spell_call, xs, rest)) : Wr.Dec<List<&2, Rn.Call>>}:
   match xs:
     case Nil{}:
@@ -141,14 +119,12 @@ def rn.list_rt(+xs: List<&2, Rn.Call>, +rest: String, hl: {LawsBase.wire_fits(Li
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Rn.Call, x <> t), items)), Wr.Got{List.length(&2, Rn.Call, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, Rn.Call, x <> t), items, hl)) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~Rn.Call, ~FRn.get_call, _) : Wr.Dec<List<&2, Rn.Call>>}
       Equal.sym(Wr.Dec<List<&2, Rn.Call>>, Wr.get_list.go(~Rn.Call, ~FRn.get_call, List.length(&2, Rn.Call, t), FRn.get_call(RetryNote.spell_call(x, rn.items(t, rest)))), Wr.Got{x <> t, rest}, rn.loop(t, x, rest, hi))
 
-# three Nats that fit read back
 def rn.rt_three(+a: Nat, +b: Nat, +c: Nat, +rest: String, ha: {LawsBase.wire_fits(a) == True{} : Bool}, hb: {LawsBase.wire_fits(b) == True{} : Bool}, hc: {LawsBase.wire_fits(c) == True{} : Bool}) -> {Wr.Got{FRn.Three{a, b, c}, rest} == FRn.get_three(Wr.get_nat(Wr.put_nat(a, Wr.put_nat(b, Wr.put_nat(c, rest))))) : Wr.Dec<FRn.Three>}:
   %rn.nat(a, Wr.put_nat(b, Wr.put_nat(c, rest)), ha) : {Wr.Got{FRn.Three{a, b, c}, rest} == FRn.get_three(_) : Wr.Dec<FRn.Three>}
   %rn.nat(b, Wr.put_nat(c, rest), hb) : {Wr.Got{FRn.Three{a, b, c}, rest} == FRn.get_three.b(a, _) : Wr.Dec<FRn.Three>}
   %rn.nat(c, rest, hc) : {Wr.Got{FRn.Three{a, b, c}, rest} == FRn.get_three.c(a, b, _) : Wr.Dec<FRn.Three>}
   {==}
 
-# a cause whose numbers, texts and count fit reads back
 def rn.rt_cause(+c: Rn.Cause, +rest: String, +h: {RetryNote.cause_fits(c) == True{} : Bool}) -> {FRn.get_cause(Wr.get_nat(RetryNote.spell_cause(c, rest))) == Wr.Got{c, rest} : Wr.Dec<Rn.Cause>}:
   match c:
     case Rn.Repeated{+p, +l}:
@@ -187,7 +163,6 @@ def rn.rt_cause(+c: Rn.Cause, +rest: String, +h: {RetryNote.cause_fits(c) == Tru
       %rn.nat(ms, rest, h) : {FRn.get_stalled(_) == Wr.Got{Rn.Stalled{ms}, rest} : Wr.Dec<Rn.Cause>}
       {==}
 
-# a request that fits reads back: the entry is at its last step
 def rn.reads(+q: FRn.Req, +rest: String, +h: {RetryNote.req_fits(q) == True{} : Bool}) -> {FRn.ffi(RetryNote.spell_req(q, rest)) == FRn.ffi.done(q, Wr.end(rest)) : String}:
   match q:
     case FRn.Req{+a, +c}:
@@ -195,9 +170,6 @@ def rn.reads(+q: FRn.Req, +rest: String, +h: {RetryNote.req_fits(q) == True{} : 
       %Equal.sym(Wr.Dec<Rn.Cause>, FRn.get_cause(Wr.get_nat(RetryNote.spell_cause(c, rest))), Wr.Got{c, rest}, rn.rt_cause(c, rest, rn.and_r(LawsBase.wire_fits(a), RetryNote.cause_fits(c), h))) : {FRn.ffi.got(FRn.get_req.cause(a, _)) == FRn.ffi.done(FRn.Req{a, c}, Wr.end(rest)) : String}
       {==}
 
-# ---- exactness: what each decoder reads is spelled ----
-
-# what a Nat decoder's answer says about its input s
 def rn.PN(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -215,7 +187,6 @@ def rn.pn_go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def rn.pn(+s: String) -> rn.PN(s, Wr.get_nat(s)):
   rn.pn_go(s, Wr.get_nat(s), {==})
 
-# what a text decoder's answer says about its input s
 def rn.PS(s: String, d: Wr.Dec<String>) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -233,7 +204,6 @@ def rn.ps_go(+s: String, d: Wr.Dec<String>, +ed: {Wr.get_str(s) == d : Wr.Dec<St
 def rn.ps(+s: String) -> rn.PS(s, Wr.get_str(s)):
   rn.ps_go(s, Wr.get_str(s), {==})
 
-# what a call decoder's answer says about its input s
 def rn.PC(s: String, d: Wr.Dec<Rn.Call>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -258,7 +228,6 @@ def rn.pc_tool(-s: String, d: Wr.Dec<String>, p1: rn.PS(s, d)) -> rn.PC(s, FRn.g
 def rn.pc(+s: String) -> rn.PC(s, FRn.get_call(s)):
   rn.pc_tool(s, Wr.get_str(s), rn.ps(s))
 
-# what the item loop's answer says about its input s (m + 1 items)
 def rn.PLL(s: String, m: Nat, d: Wr.Dec<List<&2, Rn.Call>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -266,7 +235,6 @@ def rn.PLL(s: String, m: Nat, d: Wr.Dec<List<&2, Rn.Call>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# one more spelled call before the rest of the loop
 def rn.ll_step(-s: String, +x: Rn.Call, -s3: String, -k: Nat, d: Wr.Dec<List<&2, Rn.Call>>, ih: rn.PLL(s3, k, d), px: rn.PC(s, Wr.Got{x, s3})) -> rn.PLL(s, 1n+k, Wr.get_list.cons(Rn.Call, x, d)):
   match d:
     case Wr.Got{+ys, +r}:
@@ -275,7 +243,6 @@ def rn.ll_step(-s: String, +x: Rn.Call, -s3: String, -k: Nat, d: Wr.Dec<List<&2,
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled calls
 def rn.ll_loop(m: Nat, cur: Wr.Dec<Rn.Call>, +s: String, pc: rn.PC(s, cur)) -> rn.PLL(s, m, Wr.get_list.go(~Rn.Call, ~FRn.get_call, m, cur)):
   match m cur:
     case 0n Wr.Got{x, s3}:
@@ -287,7 +254,6 @@ def rn.ll_loop(m: Nat, cur: Wr.Dec<Rn.Call>, +s: String, pc: rn.PC(s, cur)) -> r
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list-of-calls decoder's answer says about its input s
 def rn.PLS(s: String, d: Wr.Dec<List<&2, Rn.Call>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -295,7 +261,6 @@ def rn.PLS(s: String, d: Wr.Dec<List<&2, Rn.Call>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the count spelled before the items is the list's length
 def rn.ll_eq(-s: String, -s2: String, -m: Nat, +xs: List<&2, Rn.Call>, -r: String, en: {s == Wr.put_nat(1n+m, s2) : String}, e1: {s2 == rn.items(xs, r) : String}, e2: {List.length(&2, Rn.Call, xs) == 1n+m : Nat}) -> {s == Wr.put_list(~Rn.Call, ~RetryNote.spell_call, xs, r) : String}:
   %Equal.sym(String, Wr.put_list(~Rn.Call, ~RetryNote.spell_call, xs, r), Wr.put_nat(List.length(&2, Rn.Call, xs), rn.items(xs, r)), rn.put_list(xs, r)) : {s == _ : String}
   %Equal.sym(Nat, List.length(&2, Rn.Call, xs), 1n+m, e2) : {s == Wr.put_nat(_, rn.items(xs, r)) : String}
@@ -310,7 +275,6 @@ def rn.ll_conv(-s: String, -s2: String, -m: Nat, en: {s == Wr.put_nat(1n+m, s2) 
     case Wr.Bad{}:
       Unit{}
 
-# the count 0 is the empty list; else the item loop runs
 def rn.ll_nat(+s: String, n: Nat, +s2: String, en: {s == Wr.put_nat(n, s2) : String}) -> rn.PLS(s, Wr.get_list.start(~Rn.Call, ~FRn.get_call, Wr.Got{n, s2})):
   match n:
     case 0n:
@@ -328,7 +292,6 @@ def rn.ll_top(+s: String, d: Wr.Dec<Nat>, pn: rn.PN(s, d)) -> rn.PLS(s, Wr.get_l
 def rn.pls(+s: String) -> rn.PLS(s, Wr.get_list(~Rn.Call, ~FRn.get_call, s)):
   rn.ll_top(s, Wr.get_nat(s), rn.pn(s))
 
-# what the three-Nat decoder's answer says about its input s
 def rn.P3(s: String, d: Wr.Dec<FRn.Three>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -362,7 +325,6 @@ def rn.p3_a(+s: String, d: Wr.Dec<Nat>, pn: rn.PN(s, d)) -> rn.P3(s, FRn.get_thr
 def rn.p3(+s: String) -> rn.P3(s, FRn.get_three(Wr.get_nat(s))):
   rn.p3_a(s, Wr.get_nat(s), rn.pn(s))
 
-# what a cause decoder's answer says about its input s
 def rn.PCa(s: String, d: Wr.Dec<Rn.Cause>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -468,7 +430,6 @@ def rn.pca_tag(+s: String, d: Wr.Dec<Nat>, pn: rn.PN(s, d)) -> rn.PCa(s, FRn.get
 def rn.pca(+s: String) -> rn.PCa(s, FRn.get_cause(Wr.get_nat(s))):
   rn.pca_tag(s, Wr.get_nat(s), rn.pn(s))
 
-# what the request decoder's answer says about its input s
 def rn.PR(s: String, d: Wr.Dec<FRn.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -490,33 +451,24 @@ def rn.pr_top(+s: String, d: Wr.Dec<Nat>, pn: rn.PN(s, d)) -> rn.PR(s, FRn.get_r
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and so is the input after it
 def rn.pr(+s: String) -> rn.PR(s, FRn.get_req(Wr.get_nat(s))):
   rn.pr_top(s, Wr.get_nat(s), rn.pn(s))
-
-# ---- replies ----
 
 def rn.sfin(p: Nat & String, rest: String) -> {LawsBase.wire_opens_err(Wr.put_str.fin(p, rest)) == False{} : Bool}:
   match p:
     case (n, b):
       Wire.wire_nat_not_err(n, String.reverse.go(b, rest))
 
-# a spelled text opens with its length, never with 'E'
 def rn.str_not_err(a: String, rest: String) -> {LawsBase.wire_opens_err(Wr.put_str(a, rest)) == False{} : Bool}:
   rn.sfin(Wr.put_str.go(a, SNil{}, 0n), rest)
 
-# a spelled text is no error form
 def rn.put_not_err(-G: Type, +x: String, -t: String, e: {Wr.put_str(x, "") == Wr.err(t) : String}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_str(x, "")), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_str(x, "")), False{}, rn.str_not_err(x, "")), Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), Wr.put_str(x, ""), Wr.err(t), e)))
 
-# ---- fits: every number, text and count the request decoder reads fits the wire ----
-
-# both sides of an and hold, so it does
 def rn.and2(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   hb
 
-# Unit at Bad, G at Got
 def rn.dec_if(d: Wr.Dec<String>, G: Type) -> Type:
   match d:
     case Wr.Got{a, r}:
@@ -527,8 +479,6 @@ def rn.dec_if(d: Wr.Dec<String>, G: Type) -> Type:
 def rn.got_bad(-a: String, -r: String, -G: Type, e: {Wr.Bad{} == Wr.Got{a, r} : Wr.Dec<String>}) -> G:
   %e : rn.dec_if(_, G)
   Unit{}
-
-# ---- Nat ----
 
 def rn.FN(d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -547,10 +497,6 @@ def rn.fn_go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def rn.fn(+s: String) -> rn.FN(Wr.get_nat(s)):
   rn.fn_go(s, Wr.get_nat(s), {==})
 
-# ---- String ----
-
-# a decoded text's length was read as a Nat: one past the wire makes the
-# read Bad (wire_nat_too_long)
 def rn.str_fits_b(b: Bool, +s: String, +a: String, +r: String, eb: {LawsBase.wire_fits(String.length(a)) == b : Bool}, es: {s == Wr.put_nat(String.length(a), LLogicString.wr_app(a, r)) : String}, ed: {Wr.get_str(s) == Wr.Got{a, r} : Wr.Dec<String>}) -> {LawsBase.wire_fits(String.length(a)) == True{} : Bool}:
   match b:
     case True{}:
@@ -583,8 +529,6 @@ def rn.fs_go(+s: String, d: Wr.Dec<String>, +ed: {Wr.get_str(s) == d : Wr.Dec<St
 def rn.fs(+s: String) -> rn.FS(Wr.get_str(s)):
   rn.fs_go(s, Wr.get_str(s), {==})
 
-# ---- Call ----
-
 def rn.FC(d: Wr.Dec<Rn.Call>) -> Type:
   match d:
     case Wr.Got{c, r}:
@@ -611,9 +555,6 @@ def rn.fc_tool(d: Wr.Dec<String>, ft: rn.FS(d)) -> rn.FC(FRn.get_call.tool(d)):
 def rn.fc(+s: String) -> rn.FC(FRn.get_call(s)):
   rn.fc_tool(Wr.get_str(s), rn.fs(s))
 
-# ---- List<Call> ----
-
-# the item loop's answer (m + 1 items): the calls fit and there are m + 1
 def rn.FLL(m: Nat, d: Wr.Dec<List<&2, Rn.Call>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -676,8 +617,6 @@ def rn.fl_top(d: Wr.Dec<Nat>, fn: rn.FN(d)) -> rn.FLS(Wr.get_list.start(~Rn.Call
 def rn.fls(+s: String) -> rn.FLS(Wr.get_list(~Rn.Call, ~FRn.get_call, s)):
   rn.fl_top(Wr.get_nat(s), rn.fn(s))
 
-# ---- three Nats ----
-
 def rn.F3(d: Wr.Dec<FRn.Three>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -710,8 +649,6 @@ def rn.f3_a(d: Wr.Dec<Nat>, fa: rn.FN(d)) -> rn.F3(FRn.get_three(d)):
 
 def rn.f3(+s: String) -> rn.F3(FRn.get_three(Wr.get_nat(s))):
   rn.f3_a(Wr.get_nat(s), rn.fn(s))
-
-# ---- Cause ----
 
 def rn.FCa(d: Wr.Dec<Rn.Cause>) -> Type:
   match d:
@@ -818,8 +755,6 @@ def rn.fca_tag(d: Wr.Dec<Nat>) -> rn.FCa(FRn.get_cause(d)):
 def rn.fca(+s: String) -> rn.FCa(FRn.get_cause(Wr.get_nat(s))):
   rn.fca_tag(Wr.get_nat(s))
 
-# ---- Req ----
-
 def rn.FR(d: Wr.Dec<FRn.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -841,11 +776,8 @@ def rn.fr_top(d: Wr.Dec<Nat>, fa: rn.FN(d)) -> rn.FR(FRn.get_req(d)):
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads fits the wire
 def rn.fr(+s: String) -> rn.FR(FRn.get_req(Wr.get_nat(s))):
   rn.fr_top(Wr.get_nat(s), rn.fn(s))
-
-# ---- the shape of a text ----
 
 def rn.app_assoc(a: String, -b: String, -c: String) -> {String.append(String.append(a, b), c) == String.append(a, String.append(b, c)) : String}:
   match a:
@@ -854,11 +786,8 @@ def rn.app_assoc(a: String, -b: String, -c: String) -> {String.append(String.app
     case SCon{h, t}:
       Equal.cong(String, String, z => SCon{h, z}, String.append(String.append(t, b), c), String.append(t, String.append(b, c)), rn.app_assoc(t, b, c))
 
-# a reported limit, then rest: its words with the number in place
 def rn.lim(+t: Nat, +rest: String) -> {String.append(Rn.limit(1n+t), rest) == String.append("the ", String.append(Nat.show(1n+t), String.append("-token output limit", rest))) : String}:
   Equal.cong(String, String, z => String.append("the ", z), String.append(String.append(Nat.show(1n+t), String.append("-token output limit", "")), rest), String.append(Nat.show(1n+t), String.append(String.append("-token output limit", ""), rest)), rn.app_assoc(Nat.show(1n+t), String.append("-token output limit", ""), rest))
-
-# ---- whole seconds ----
 
 def rn.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -881,8 +810,6 @@ def rn.add_assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.
     case 1n++p:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(Nat.add(p, b), c), Nat.add(p, Nat.add(b, c)), rn.add_assoc(p, b, c))
 
-# divmod's loop over 1 + m more: one more in the quotient, the count of
-# the divisor starting again
 def rn.dm_step(m: Nat, +n: Nat, -d: Nat, -r: Nat) -> {Nat.divmod.go(Nat.add(1n+m, n), m, d, r) == Nat.divmod.go(n, Nat.add(m, r), 1n+d, 0n) : Nat & Nat}:
   match m:
     case 0n:
@@ -891,7 +818,6 @@ def rn.dm_step(m: Nat, +n: Nat, -d: Nat, -r: Nat) -> {Nat.divmod.go(Nat.add(1n+m
       %rn.add_succ(mp, r) : {Nat.divmod.go(Nat.add(2n+mp, n), 1n+mp, d, r) == Nat.divmod.go(n, _, 1n+d, 0n) : Nat & Nat}
       rn.dm_step(mp, n, d, 1n+r)
 
-# 1 + n is never below 1
 def rn.nlt_one(n: Nat) -> {Nat.is_lt(1n+n, 1n) == False{} : Bool}:
   match n:
     case 0n:
@@ -899,7 +825,6 @@ def rn.nlt_one(n: Nat) -> {Nat.is_lt(1n+n, 1n) == False{} : Bool}:
     case 1n+x:
       {==}
 
-# divmod's loop over less than the divisor: the quotient stays
 def rn.dm_small(n: Nat, m: Nat, -d: Nat, -r: Nat, small: {Nat.is_lt(n, 1n+m) == True{} : Bool}) -> {Pair.fst(Nat, Nat, Nat.divmod.go(n, m, d, r)) == d : Nat}:
   match n:
     case 0n:
@@ -911,7 +836,6 @@ def rn.dm_small(n: Nat, m: Nat, -d: Nat, -r: Nat, small: {Nat.is_lt(n, 1n+m) == 
         case 1n+mp:
           rn.dm_small(np, mp, d, 1n+r, small)
 
-# s whole divisors, then less than one: the quotient grows by s
 def rn.dm_whole(s: Nat, +m: Nat, +rem: Nat, +d: Nat, +small: {Nat.is_lt(rem, 1n+m) == True{} : Bool}) -> {Pair.fst(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(s, 1n+m), rem), m, d, 0n)) == Nat.add(s, d) : Nat}:
   match s:
     case 0n:
@@ -924,6 +848,5 @@ def rn.dm_whole(s: Nat, +m: Nat, +rem: Nat, +d: Nat, +small: {Nat.is_lt(rem, 1n+
       %rn.add_succ(p, d) : {Pair.fst(Nat, Nat, Nat.divmod.go(y, m, 1n+d, 0n)) == _ : Nat}
       rn.dm_whole(p, m, rem, 1n+d, small)
 
-# s * 1000 + rem ms, rem below 1000, is s whole seconds
 def rn.div1000(+s: Nat, +rem: Nat, +below: {Nat.is_lt(rem, 1000n) == True{} : Bool}) -> {Nat.div(Nat.add(Nat.mul(s, 1000n), rem), 1000n) == s : Nat}:
   Equal.trans(Nat, Nat.div(Nat.add(Nat.mul(s, 1000n), rem), 1000n), Nat.add(s, 0n), s, rn.dm_whole(s, 999n, rem, 0n, below), rn.add_zero(s))

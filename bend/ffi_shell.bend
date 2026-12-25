@@ -1,39 +1,11 @@
-# ffi_shell: the shell step (bend/tools.bend part 4) as an entry of the
-# compiled Bend core (crates/eukhe-shell/src/run.rs through
-# crates/eukhe-bend/src/rules/shell.rs). Rust gathers the facts of a step:
-# per part of the step, its own effect codes, whether it names a path
-# that is or holds a secret and whether it writes an own path; the model
-# decides the step's effects and whether it runs. A request names its
-# question (crates/eukhe-bend/WIRE.md is the grammar):
-#
-#   tag 3  verdict  the parts (one List<Nat> of bend/wire_flat.bend: each
-#                   part is [1 when it names a secret path else 0, 1 when
-#                   it writes an own path else 0, then its own codes])
-#                   -> the step's effects (List<Nat>, `pieces.effs`), then
-#                      0 (it runs) | 1 (it is refused): `verdict`
-#
-# Tags 0 to 2 name no question (they were the approval gate's `step`,
-# `allows` and `answer`); the tags keep their numbers.
-#
-# Every input that is not exactly one request (an unknown tag, a part with
-# no flag or a flag past 1, a number past the wire, input left over)
-# answers the error form "shell: malformed request", never a default.
-# laws/shell.bend states this file's laws; PROOF.bend proves them. Pure:
-# no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./wire_flat.bend as Fl
 import ./tools.bend as Tl
 
-# A request of the entry
 type Req is Data:
   QVerdict{parts: List<&2, Tl.Piece>}
 
-# Parts
-# -----
-
-# a flag of a part: 0 is False, 1 is True, anything else spells nothing
 def flag.of(f: Nat) -> Maybe<&2, Bool>:
   match f:
     case 0n:
@@ -63,8 +35,6 @@ def piece.secret(m: Maybe<&2, Bool>, xs: List<&2, Nat>) -> Maybe<&2, Tl.Piece>:
         case w <> own:
           piece.mine(s, flag.of(w), own)
 
-# the piece an inner list of the flat parts spells: its two flags, then
-# its codes
 def piece.of(xs: List<&2, Nat>) -> Maybe<&2, Tl.Piece>:
   match xs:
     case Nil{}:
@@ -96,9 +66,6 @@ def pieces.flat(m: Maybe<&2, List<&2, List<&2, Nat>>>) -> Maybe<&2, List<&2, Tl.
       None{}
     case Some{xss}:
       pieces.of(xss)
-
-# Requests
-# --------
 
 def get_ns(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
@@ -140,9 +107,6 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_verdict(v: Tl.Verdict, rest: String) -> String:
   match v:
     case Tl.Runs{}:
@@ -150,7 +114,6 @@ def put_verdict(v: Tl.Verdict, rest: String) -> String:
     case Tl.Refused{}:
       W.put_nat(1n, rest)
 
-# the model's decision on a request, encoded
 def answer(q: Req) -> String:
   match q:
     case QVerdict{+ps}:
@@ -173,6 +136,5 @@ def run(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       malformed()
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   run(get_req(input))

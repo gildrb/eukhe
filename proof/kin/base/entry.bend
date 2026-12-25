@@ -1,10 +1,3 @@
-# eukhe: lemmas of the entry proofs of area kin: a spelled request reads
-# back (ke.req_rt), the reply encoder spells the spec's decision and
-# landing (ke.answer), no reply opens with 'E' (ke.answer_ok), and a
-# decoded request is spelled (kx.*: a predicate per decoder stage, carried
-# with the wire exactness lemmas of proof/base/wire_dec.bend and the list
-# lemmas of proof/base/wire_strs.bend)
-
 import Base
 import ../../../bend/kin.bend as K
 import ../../../bend/ffi_kin.bend as FK
@@ -18,9 +11,6 @@ import ../../base/bool.bend as LBool
 import ../../base/logic/bool.bend as LLogicBool
 import ../../base/staging.bend as LStg
 
-# The edge columns
-# ----------------
-
 def ke.fit(xs: List<&2, String>) -> {Kin.kin_fit_strs(xs) == DocCommit.sp_fit_strs(xs) : Bool}:
   match xs:
     case Nil{}:
@@ -33,9 +23,6 @@ def ke.fit_to(+xs: List<&2, String>, h: {Kin.kin_fit_strs(xs) == True{} : Bool})
 
 def ke.fit_back(+xs: List<&2, String>, h: {DocCommit.sp_fit_strs(xs) == True{} : Bool}) -> {Kin.kin_fit_strs(xs) == True{} : Bool}:
   Equal.trans(Bool, Kin.kin_fit_strs(xs), DocCommit.sp_fit_strs(xs), True{}, ke.fit(xs), h)
-
-# Round trip
-# ----------
 
 def ke.req_rt(q: FK.Req, +rest: String, h: {Kin.kin_fit_req(q) == True{} : Bool}) -> {FK.get_req(Kin.kin_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FK.Req>}:
   match q:
@@ -67,9 +54,6 @@ def ke.req_rt(q: FK.Req, +rest: String, h: {Kin.kin_fit_req(q) == True{} : Bool}
         case K.Parked{}:
           {==}
 
-# Replies
-# -------
-
 def ke.verdict(v: K.Verdict) -> {FK.put_verdict(v) == Kin.kin_w_verdict(v) : String}:
   match v:
     case K.Admit{r}:
@@ -85,8 +69,6 @@ def ke.verdict(v: K.Verdict) -> {FK.put_verdict(v) == Kin.kin_w_verdict(v) : Str
         case K.NotKin{}:
           {==}
 
-# the entry's answer is the core's decision or landing, spelled as the
-# laws spell it
 def ke.answer(q: FK.Req) -> {FK.answer(q) == Kin.kin_w_reply(q) : String}:
   match q:
     case FK.QAdmit{sn, tg, cs, ps}:
@@ -107,7 +89,6 @@ def ke.verdict_ok(v: K.Verdict) -> {LawsBase.wire_opens_err(FK.put_verdict(v)) =
     case K.Refuse{f}:
       {==}
 
-# no answer opens with 'E'
 def ke.answer_ok(q: FK.Req) -> {LawsBase.wire_opens_err(FK.answer(q)) == False{} : Bool}:
   match q:
     case FK.QAdmit{sn, tg, cs, ps}:
@@ -120,9 +101,6 @@ def ke.answer_ok(q: FK.Req) -> {LawsBase.wire_opens_err(FK.answer(q)) == False{}
           {==}
         case K.Parked{}:
           {==}
-
-# Decoded requests are spelled
-# ----------------------------
 
 def kx.RP(s: String, x: Wr.Dec<FK.Req>) -> Type:
   match x:
@@ -199,7 +177,6 @@ def kx.tag(t: Nat, +s1: String, -s: String, pre: {s == Wr.put_nat(t, s1) : Strin
     case 2n+u:
       Unit{}
 
-# a request decoded is spelled, and fits
 def kx.go(-s: String, d: Wr.Dec<Nat>, np: LD.dcw.NP(s, d)) -> kx.RP(s, FK.get_req.start(d)):
   match d:
     case Wr.Got{t, s1}:
@@ -210,7 +187,6 @@ def kx.go(-s: String, d: Wr.Dec<Nat>, np: LD.dcw.NP(s, d)) -> kx.RP(s, FK.get_re
 def kx.T(s: String) -> Type:
   Sigma<&1, &1, FK.Req, q => {s == Kin.kin_w_req(q, "") : String} & {Kin.kin_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def kx.top(-s: String, x: Wr.Dec<FK.Req>, rp: kx.RP(s, x), ok: {LawsBase.wire_opens_err(FK.ffi.got(x)) == False{} : Bool}) -> kx.T(s):
   match x:
     case Wr.Got{+q, rest}:

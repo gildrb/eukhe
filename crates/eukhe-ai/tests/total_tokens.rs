@@ -25,12 +25,10 @@ fn env_value(name: &str) -> Option<String> {
   std::env::var(name).ok().filter(|value| !value.is_empty())
 }
 
-/// The env var a `describe.skipIf(!process.env.X)` block needs.
 fn require_env(name: &str) -> String {
   env_value(name).unwrap_or_else(|| panic!("{name} is not set; this live test needs it"))
 }
 
-/// TS `resolveApiKey(provider)` (test/oauth.ts) as `PI_TEST_<PROVIDER>_TOKEN`.
 fn oauth_token(provider: &str) -> String {
   require_env(&format!(
     "PI_TEST_{}_TOKEN",
@@ -38,7 +36,6 @@ fn oauth_token(provider: &str) -> String {
   ))
 }
 
-/// TS `hasAzureOpenAICredentials` (test/azure-utils.ts).
 fn require_azure_openai_credentials() {
   assert!(
         env_value("AZURE_OPENAI_API_KEY").is_some()
@@ -48,7 +45,6 @@ fn require_azure_openai_credentials() {
     );
 }
 
-/// TS `resolveAzureDeploymentName` (test/azure-utils.ts).
 fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map_value = env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   map_value.split(',').find_map(|entry| {
@@ -59,7 +55,6 @@ fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   })
 }
 
-/// TS `hasBedrockCredentials` (test/bedrock-utils.ts).
 fn require_bedrock_credentials() {
   assert!(
         env_value("AWS_PROFILE").is_some()
@@ -70,13 +65,11 @@ fn require_bedrock_credentials() {
     );
 }
 
-/// TS `hasCloudflareWorkersAICredentials` (test/cloudflare-utils.ts).
 fn require_cloudflare_workers_ai_credentials() {
   require_env("CLOUDFLARE_API_KEY");
   require_env("CLOUDFLARE_ACCOUNT_ID");
 }
 
-/// TS `hasCloudflareAiGatewayCredentials` (test/cloudflare-utils.ts).
 fn require_cloudflare_ai_gateway_credentials() {
   require_cloudflare_workers_ai_credentials();
   require_env("CLOUDFLARE_GATEWAY_ID");
@@ -86,7 +79,6 @@ fn model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).unwrap_or_else(|| panic!("built-in model {provider}/{id}"))
 }
 
-/// TS `{ ...baseModel, api: "openai-completions" }` with `compat` dropped.
 fn as_openai_completions(model: &Model) -> Model {
   let mut value = serde_json::to_value(model).expect("model json");
   let object = value.as_object_mut().expect("model object");
@@ -95,7 +87,6 @@ fn as_openai_completions(model: &Model) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// `StreamOptionsWithExtras`: `apiKey` plus provider extras.
 fn options(api_key: Option<String>, extra: &JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = api_key;
@@ -103,7 +94,6 @@ fn options(api_key: Option<String>, extra: &JsonValue) -> ProviderStreamOptions 
   options
 }
 
-/// TS `{ retry }`: up to `attempts` runs; the last failure propagates.
 async fn with_retry<F, Fut>(attempts: usize, mut attempt: F)
 where
   F: FnMut() -> Fut,
@@ -121,7 +111,6 @@ where
   }
 }
 
-/// Generate a long system prompt to trigger caching (>2k bytes for most providers)
 static LONG_SYSTEM_PROMPT: LazyLock<String> = LazyLock::new(|| {
   format!(
         "You are a helpful assistant. Be concise in your responses.\n\nHere is some additional context that makes this system prompt long enough to trigger caching:\n\n{}\n\nRemember: Always be helpful and concise.",
@@ -134,7 +123,6 @@ async fn test_total_tokens_with_cache(
   llm: &Model,
   options: ProviderStreamOptions,
 ) -> (Usage, Usage) {
-  // First request - no cache
   let context1: Context = serde_json::from_value(json!({
       "systemPrompt": *LONG_SYSTEM_PROMPT,
       "messages": [{
@@ -155,9 +143,8 @@ async fn test_total_tokens_with_cache(
     response1.error_message
   );
 
-  // Second request - should trigger cache read (same system prompt, add conversation)
   let mut messages = context1.messages;
-  messages.push(Message::Assistant(response1.clone())); // Include previous assistant response
+  messages.push(Message::Assistant(response1.clone()));
   messages.push(
     serde_json::from_value(json!({
         "role": "user",
@@ -204,14 +191,12 @@ fn assert_total_tokens_equals_components(usage: &Usage) {
   assert_eq!(usage.total_tokens, computed);
 }
 
-/// Whether a case also expects cache activity (the Anthropic cases).
 #[derive(Clone, Copy)]
 enum CacheActivity {
   Expected,
   NotChecked,
 }
 
-/// One TS `it` body with `{ retry: 3 }`.
 async fn run(
   label: &str,
   llm: &Model,
@@ -232,7 +217,6 @@ async fn run(
 
     match cache {
       CacheActivity::Expected => {
-        // Anthropic should have cache activity
         let has_cache = second.cache_read > 0 || second.cache_write > 0 || first.cache_write > 0;
         assert!(has_cache);
       }
@@ -241,8 +225,6 @@ async fn run(
   })
   .await;
 }
-
-// Anthropic
 
 #[tokio::test]
 #[ignore = "needs ANTHROPIC_API_KEY; run with --ignored"]
@@ -275,8 +257,6 @@ async fn anthropic_oauth_claude_sonnet_4_should_return_total_tokens_equal_to_sum
   .await;
 }
 
-// OpenAI
-
 #[tokio::test]
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
 async fn openai_completions_gpt_4o_mini_should_return_total_tokens_equal_to_sum_of_components() {
@@ -292,7 +272,6 @@ async fn openai_completions_gpt_4o_mini_should_return_total_tokens_equal_to_sum_
   .await;
 }
 
-/// TS names this case "claude-haiku-4.5" but runs `openai/gpt-4o`.
 #[tokio::test]
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
 async fn openai_responses_claude_haiku_4_5_should_return_total_tokens_equal_to_sum_of_components() {
@@ -326,8 +305,6 @@ async fn azure_openai_responses_gpt_4o_mini_should_return_total_tokens_equal_to_
   .await;
 }
 
-// Google
-
 #[tokio::test]
 #[ignore = "needs GEMINI_API_KEY; run with --ignored"]
 async fn google_gemini_2_5_flash_should_return_total_tokens_equal_to_sum_of_components() {
@@ -336,7 +313,6 @@ async fn google_gemini_2_5_flash_should_return_total_tokens_equal_to_sum_of_comp
   run("Google", &llm, None, &json!({}), CacheActivity::NotChecked).await;
 }
 
-/// Cases whose TS body passes `apiKey: process.env.<VAR>`.
 async fn run_with_env_key(label: &str, var: &str, provider: &str, id: &str, extra: &JsonValue) {
   let key = require_env(var);
   let llm = model(provider, id);
@@ -416,7 +392,6 @@ async fn hugging_face_kimi_k2_5_should_return_total_tokens_equal_to_sum_of_compo
   .await;
 }
 
-/// TS names this case "Kimi-K2.6" but runs `moonshotai/Kimi-K3`.
 #[tokio::test]
 #[ignore = "needs TOGETHER_API_KEY; run with --ignored"]
 async fn together_ai_kimi_k2_6_should_return_total_tokens_equal_to_sum_of_components() {
@@ -597,8 +572,6 @@ async fn vercel_ai_gateway_gemini_2_5_flash_should_return_total_tokens_equal_to_
   .await;
 }
 
-// OpenRouter - Multiple backend providers
-
 #[tokio::test]
 #[ignore = "needs OPENROUTER_API_KEY; run with --ignored"]
 async fn openrouter_claude_sonnet_4_should_return_total_tokens_equal_to_sum_of_components() {
@@ -652,7 +625,6 @@ async fn openrouter_gemini_2_5_flash_should_return_total_tokens_equal_to_sum_of_
   .await;
 }
 
-/// TS repeats the `deepseek/deepseek-chat` case verbatim.
 #[tokio::test]
 #[ignore = "needs OPENROUTER_API_KEY; run with --ignored"]
 async fn openrouter_deepseek_chat_should_return_total_tokens_equal_to_sum_of_components_2() {
@@ -665,8 +637,6 @@ async fn openrouter_deepseek_chat_should_return_total_tokens_equal_to_sum_of_com
   )
   .await;
 }
-
-// GitHub Copilot (OAuth)
 
 #[tokio::test]
 #[ignore = "needs PI_TEST_GITHUB_COPILOT_TOKEN; run with --ignored"]
@@ -715,8 +685,6 @@ async fn amazon_bedrock_claude_sonnet_4_5_should_return_total_tokens_equal_to_su
   )
   .await;
 }
-
-// OpenAI Codex (OAuth)
 
 #[tokio::test]
 #[ignore = "needs PI_TEST_OPENAI_CODEX_TOKEN; run with --ignored"]

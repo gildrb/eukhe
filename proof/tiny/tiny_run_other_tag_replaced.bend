@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tiny_run_other_tag_replaced
-#
-# PROOF: the code's char by char comparison (Tn.same, the laws'
-# text_same: LA.te.same) answers True only for equal texts
-# (LStaging.stg.same_eq), which the premise excludes; so it answers
-# False, and on False the first ping shuts the worker down and the check
-# fails as mistagged.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/base.bend as LawsBase
@@ -13,7 +5,6 @@ import ../../laws/tiny/elect.bend as TinyElect
 import ../base/staging.bend as LStaging
 import ./base.bend as LA
 
-# the code's comparison of two texts that differ is False
 def tot.ne(b: Bool, +t: String, +m: String, eb: {Tn.same(t, m) == b : Bool}, ne: {t != m : String}) -> {b == False{} : Bool}:
   match b:
     case True{}:

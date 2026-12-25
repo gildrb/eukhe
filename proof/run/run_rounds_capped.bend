@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW run_rounds_capped
-
 import Base
 import ../../bend/run/measure.bend as RnMeasure
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep
 import ../../laws/run/model.bend as Run
 import ./base.bend as LA
-
-# The laws' conclusions
-# ---------------------
 
 def lt_add(x: Nat, -r: Nat) -> {Nat.is_lt(x, Nat.add(x, 1n+r)) == True{} : Bool}:
   match x:
@@ -21,7 +16,6 @@ def lt_of(n: Nat, -r: Nat, -cap: Nat, eq: {Nat.add(n, 1n+r) == cap : Nat}) -> {N
   %eq : {Nat.is_lt(n, _) == True{} : Bool}
   lt_add(n, r)
 
-# a run that did not fail made fewer than max(cap, 1) rounds
 def rounds_of(+cfg: RnState.Cfg, +s: RnState.St, +k: Nat, i: LA.InvS(cfg, s, k)) -> Or({RnState.failed(s) == True{} : Bool}, {Nat.is_lt(k, Nat.max(RnState.Cfg.cap(cfg), 1n)) == True{} : Bool}):
   (cp, co) = i
   match co:

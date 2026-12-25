@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_run_waits
-#
-# PROOF: a case per phase and outcome. The outcome the phase waits for
-# makes the premise True == False; every other one computes to the run
-# kept and nothing to do. An ended run computes so on every outcome.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/run.bend as TinyRun

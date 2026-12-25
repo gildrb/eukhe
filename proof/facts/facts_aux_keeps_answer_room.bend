@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_aux_keeps_answer_room
-#
-# PROOF: the code's sum-avoiding cap is min(B + a, top) (the lemmas of
-# facts_aux_cap_within), which is B + a when that sum is at most top.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

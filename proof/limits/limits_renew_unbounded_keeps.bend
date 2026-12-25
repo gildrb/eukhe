@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_renew_unbounded_keeps
-#
-# PROOF: a spent dimension renews by its limit (lmb.free); without a number it keeps what is free (luk.v); time holds no amount.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B

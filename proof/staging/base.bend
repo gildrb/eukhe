@@ -1,23 +1,9 @@
-# eukhe: lemmas the proofs of area staging share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
 import ../../laws/base.bend as LawsBase
 import ../base/staging.bend as LStg
-
-# ---- staging ----
-
-# proof_staging: the staging, sweep and listing laws of laws/staging.bend
-# (D2): a sweep never removes a held, young, unreached or unswept entry,
-# and removes every stale free leftover it reaches; the real rule judges
-# exactly the names Rust mints; a session is listed once, under the
-# storage it opens as.
-
-# Logic and numbers
-# -----------------
-
 
 def pg.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -38,9 +24,6 @@ def pg.eq_refl(+a: Nat) -> {Nat.is_eq(a, a) == True{} : Bool}:
     case 1n+p:
       pg.eq_refl(p)
 
-# Sweep
-# -----
-
 def pg.put_app(+n: Sg.Node, a: List<&2, Sg.Node>, +c: List<&2, Sg.Node>, b: Bool) -> {Sg.sweep.put(n, List.append(&2, Sg.Node, a, c), b) == List.append(&2, Sg.Node, Sg.sweep.put(n, a, b), c) : List<&2, Sg.Node>}:
   match b:
     case True{}:
@@ -57,14 +40,10 @@ def pg.sweep_app(pre: List<&2, Sg.Node>, +x: List<&2, Sg.Node>) -> {List.append(
       %pg.sweep_app(rest, x) : {Sg.sweep.put(n, List.append(&2, Sg.Node, Sg.sweep(rest), Sg.sweep(x)), Sg.removes(n)) == Sg.sweep.put(n, _, Sg.removes(n)) : List<&2, Sg.Node>}
       {==}
 
-# a node the sweep keeps: the sweep of the whole is the sweep of the parts
 def pg.kept(+pre: List<&2, Sg.Node>, +n: Sg.Node, +post: List<&2, Sg.Node>, no: {False{} == Sg.removes(n) : Bool}) -> {Sg.sweep(List.append(&2, Sg.Node, pre, n <> post)) == List.append(&2, Sg.Node, Sg.sweep(pre), Sg.sweep(post)) : List<&2, Sg.Node>}:
   %pg.sweep_app(pre, n <> post) : {_ == List.append(&2, Sg.Node, Sg.sweep(pre), Sg.sweep(post)) : List<&2, Sg.Node>}
   %no : {List.append(&2, Sg.Node, Sg.sweep(pre), Sg.sweep.put(n, Sg.sweep(post), _)) == List.append(&2, Sg.Node, Sg.sweep(pre), Sg.sweep(post)) : List<&2, Sg.Node>}
   {==}
-
-# An import
-# ---------
 
 def pg.or_assoc(a: Bool, +b: Bool, +c: Bool) -> {Bool.or(Bool.or(a, b), c) == Bool.or(a, Bool.or(b, c)) : Bool}:
   match a:
@@ -102,12 +81,6 @@ def pg.dur_app(es: List<&2, Sg.Ent>, +x: List<&2, Sg.Ent>) -> {List.append(&2, N
         case Sg.Legacy{s, r}:
           pg.dur_app(rest, x)
 
-# ---- the real rule: the sweep ----
-
-# The code of the real rule is its spec (laws/staging.bend): the same
-# decisions, helper by helper.
-
-# ch.is(c, 46) is the test for '.'
 def rr.dot(c: Char) -> {Sg.ch.is(c, 46) == Char.is_eq(c, '.') : Bool}:
   match c:
     case Chr{x}:
@@ -156,7 +129,6 @@ def rr.met_lock(sw: Bool, th: Bool) -> {Sg.met.lock(sw, th) == Staging.sp_met.lo
     case False{} False{}:
       {==}
 
-# the code's split, as the spec's
 def rr.sp(m: Maybe<&2, Sg.Split>) -> Maybe<&2, Staging.SpCut>:
   match m:
     case None{}:
@@ -215,7 +187,6 @@ def rr.uuid(m: Maybe<&2, String>) -> {Sg.uuid(m) == Staging.sp_uuid(m) : Bool}:
     case Some{s}:
       rr.hexn(32n, s)
 
-# the uuid of a label's prefix
 def rr.lab(+p: String, +a: String) -> {Sg.uuid(Sg.unprefix(p, a)) == Staging.sp_uuid(Staging.sp_unprefix(p, a)) : Bool}:
   %rr.unprefix(p, a) : {Sg.uuid(Sg.unprefix(p, a)) == Staging.sp_uuid(_) : Bool}
   rr.uuid(Sg.unprefix(p, a))
@@ -287,8 +258,6 @@ def rr.met(e: Sg.Seen, +all: List<&2, Sg.Seen>) -> {Sg.met(e, all) == Staging.sp
             case Sg.KOther{}:
               {==}
 
-# the code's test (less, or equal then nanos at most) is the order by
-# seconds, then nanoseconds, for every comparison of the seconds
 def rr.by(c: Cmp, +a: Nat, +b: Nat) -> {Bool.or(Cmp.is_lt(c), Bool.and(Cmp.is_eq(c), Nat.is_le(a, b))) == Staging.sp_time_le.by(c, a, b) : Bool}:
   match c:
     case LT{}:
@@ -314,16 +283,10 @@ def rr.stale_all(+now: Sg.Time, ts: List<&2, Sg.Time>) -> {Sg.stale_all(now, ts)
       %rr.stale_all(now, rest) : {Bool.and(Sg.stale(now, t), Sg.stale_all(now, rest)) == Bool.and(Sg.stale(now, t), _) : Bool}
       {==}
 
-# the plan's staleness is the spec's: judge is judge.go on sp_all_old
 def rr.judge_old(c: Sg.Cand, l: Sg.Lock, +now: Sg.Time, +own: Sg.Time, +inner: List<&2, Sg.Time>) -> {Sg.judge.go(Staging.sp_all_old(now, own <> inner), c, l) == Sg.judge(c, l, now, own, inner) : Sg.Plan}:
   %rr.stale_all(now, own <> inner) : {Sg.judge.go(_, c, l) == Sg.judge.go(Sg.stale_all(now, own <> inner), c, l) : Sg.Plan}
   {==}
 
-# ---- the real rule: the sweep's class of an entry ----
-
-# ---- the real rule: the names Rust mints ----
-
-# no char of s is '.'
 def rr.nodot(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -338,7 +301,6 @@ def rr.not_t(+b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Boo
     case False{}:
       {==}
 
-# a text with no '.' has no last '.'
 def rr.cut_none(z: String, h: {rr.nodot(z) == True{} : Bool}) -> {Staging.sp_cut(z) == None{} : Maybe<&2, Staging.SpCut>}:
   match z:
     case SNil{}:
@@ -351,7 +313,6 @@ def rr.cut_none(z: String, h: {rr.nodot(z) == True{} : Bool}) -> {Staging.sp_cut
       %Equal.sym(Bool, Char.is_eq(c, '.'), False{}, hc) : {Staging.sp_cut.put(None{}, _, c, t) == None{} : Maybe<&2, Staging.SpCut>}
       {==}
 
-# t, a '.', then a text z with no '.': the last '.' is that one
 def rr.cut_last(t: String, +z: String, +h: {rr.nodot(z) == True{} : Bool}) -> {Staging.sp_cut(String.append(t, SCon{'.', z})) == Some{Staging.SpCut{t, z}} : Maybe<&2, Staging.SpCut>}:
   match t:
     case SNil{}:
@@ -372,7 +333,6 @@ def rr.in_nodot.at(+c: Char, +x: Char, -r: String, b: Bool, eb: {Char.is_eq(c, x
     case False{}:
       ih(hin)
 
-# a char of a text with no '.' is no '.'
 def rr.in_nodot(+c: Char, cs: String, hin: {Staging.sp_in(c, cs) == True{} : Bool}, hcs: {rr.nodot(cs) == True{} : Bool}) -> {Char.is_eq(c, '.') == False{} : Bool}:
   match cs:
     case SNil{}:
@@ -383,7 +343,6 @@ def rr.in_nodot(+c: Char, cs: String, hin: {Staging.sp_in(c, cs) == True{} : Boo
       +hr = LStg.stg.and_r(Bool.not(Char.is_eq(x, '.')), rr.nodot(r), hh)
       rr.in_nodot.at(c, x, r, Char.is_eq(c, x), {==}, hin, hx, h2 => rr.in_nodot(c, r, h2, hr))
 
-# lowercase hex digits have no '.'
 def rr.hex_nodot(n: Nat, s: String, h: {Staging.sp_hexn(n, s) == True{} : Bool}) -> {rr.nodot(s) == True{} : Bool}:
   match n:
     case 0n:
@@ -403,7 +362,6 @@ def rr.hex_nodot(n: Nat, s: String, h: {Staging.sp_hexn(n, s) == True{} : Bool})
           %Equal.sym(Bool, Char.is_eq(c, '.'), False{}, hc) : {Bool.and(Bool.not(_), rr.nodot(t)) == True{} : Bool}
           ht
 
-# a label, '-' and a uuid have no '.'
 def rr.lab_nodot(l: Staging.SpLab, +id: String, h: {rr.nodot(id) == True{} : Bool}) -> {rr.nodot(String.append(Staging.sp_label(l), SCon{'-', id})) == True{} : Bool}:
   match l:
     case Staging.SpImport{}:
@@ -413,7 +371,6 @@ def rr.lab_nodot(l: Staging.SpLab, +id: String, h: {rr.nodot(id) == True{} : Boo
     case Staging.SpDeleted{}:
       h
 
-# the tail of a minted name is a label, '-' and a uuid
 def rr.lab_tail(l: Staging.SpLab, +id: String, u: {Staging.sp_hexn(32n, id) == True{} : Bool}) -> {Staging.sp_tail(String.append(Staging.sp_label(l), SCon{'-', id})) == True{} : Bool}:
   match l:
     case Staging.SpImport{}:
@@ -426,7 +383,6 @@ def rr.lab_tail(l: Staging.SpLab, +id: String, u: {Staging.sp_hexn(32n, id) == T
       %Equal.sym(Bool, Staging.sp_hexn(32n, id), True{}, u) : {Bool.or(False{}, Bool.or(False{}, _)) == True{} : Bool}
       {==}
 
-# every name Rust mints is swept
 def rr.minted(+t: String, +l: Staging.SpLab, +id: String, full: {String.is_empty(t) == False{} : Bool}, +u: {Staging.sp_hexn(32n, id) == True{} : Bool}) -> {Staging.sp_swept(Staging.sp_mint(t, l, id)) == True{} : Bool}:
   +z = String.append(Staging.sp_label(l), SCon{'-', id})
   +hz = rr.lab_nodot(l, id, rr.hex_nodot(32n, id, u))
@@ -434,7 +390,6 @@ def rr.minted(+t: String, +l: Staging.SpLab, +id: String, full: {String.is_empty
   %Equal.sym(Bool, String.is_empty(t), False{}, full) : {Bool.and(Bool.not(_), Staging.sp_tail(z)) == True{} : Bool}
   rr.lab_tail(l, id, u)
 
-# n + k + 1 is not n
 def rr.ne_add(n: Nat, +k: Nat) -> {Nat.is_eq(Nat.add(n, 1n+k), n) == False{} : Bool}:
   match n:
     case 0n:
@@ -442,16 +397,12 @@ def rr.ne_add(n: Nat, +k: Nat) -> {Nat.is_eq(Nat.add(n, 1n+k), n) == False{} : B
     case 1n+m:
       rr.ne_add(m, k)
 
-# a name and its lock file's name are not the same
 def rr.lock_ne(+x: String) -> {LawsBase.text_same(String.append(x, ".lock"), x) == False{} : Bool}:
   +el = Equal.trans(Bool, Nat.is_eq(String.length(String.append(x, ".lock")), String.length(x)), Nat.is_eq(Nat.add(String.length(x), 5n), String.length(x)), False{},
     Equal.cong(Nat, Bool, z => Nat.is_eq(z, String.length(x)), String.length(String.append(x, ".lock")), Nat.add(String.length(x), 5n), LStg.stg.len_app(x, ".lock")),
     rr.ne_add(String.length(x), 4n))
   LStg.stg.same_len(String.append(x, ".lock"), x, el)
 
-# ---- the real rule: where a class is, and what a judged name is ----
-
-# the class of the entry after pre is the class at the index |pre|
 def mm.at(pre: List<&2, Sg.Seen>, +x: Sg.Seen, +post: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> {List.get(&2, Sg.Met, Sg.meet.go(List.append(&2, Sg.Seen, pre, x <> post), all), List.length(&2, Sg.Seen, pre)) == Some{Sg.met(x, all)} : Maybe<&2, Sg.Met>}:
   match pre:
     case Nil{}:
@@ -459,13 +410,10 @@ def mm.at(pre: List<&2, Sg.Seen>, +x: Sg.Seen, +post: List<&2, Sg.Seen>, +all: L
     case e <> +rest:
       mm.at(rest, x, post, all)
 
-# an entry anywhere in a listing gets the class Staging.sp_met gives it there
 def mm.found(+pre: List<&2, Sg.Seen>, +x: Sg.Seen, +post: List<&2, Sg.Seen>, -w: Sg.Met, r: {Staging.sp_met(x, List.append(&2, Sg.Seen, pre, x <> post)) == w : Sg.Met}) -> {List.get(&2, Sg.Met, Sg.meet(List.append(&2, Sg.Seen, pre, x <> post)), List.length(&2, Sg.Seen, pre)) == Some{w} : Maybe<&2, Sg.Met>}:
   +es = List.append(&2, Sg.Seen, pre, x <> post)
   Equal.trans(Maybe<&2, Sg.Met>, List.get(&2, Sg.Met, Sg.meet(es), List.length(&2, Sg.Seen, pre)), Some{Sg.met(x, es)}, Some{w}, mm.at(pre, x, post, es),
     Equal.cong(Sg.Met, Maybe<&2, Sg.Met>, z => Some{z}, Sg.met(x, es), w, Equal.trans(Sg.Met, Sg.met(x, es), Staging.sp_met(x, es), w, rr.met(x, es), r)))
-
-# Impossible classes
 
 def mi.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -485,7 +433,6 @@ def mi.val(m: Maybe<&2, Sg.Met>) -> Sg.Met:
     case Some{x}:
       x
 
-# G at a judged directory, nothing to prove elsewhere
 def mi.TL(m: Sg.Met, G: Type) -> Type:
   match m:
     case Sg.MKeep{}:
@@ -497,7 +444,6 @@ def mi.TL(m: Sg.Met, G: Type) -> Type:
     case Sg.MOrphan{}:
       Unit
 
-# G at a judged lock file, nothing to prove elsewhere
 def mi.TO(m: Sg.Met, G: Type) -> Type:
   match m:
     case Sg.MKeep{}:
@@ -517,7 +463,6 @@ def mi.absurd_o(-G: Type, -m: Sg.Met, e: {m == Sg.MOrphan{} : Sg.Met}, u: mi.TO(
   %e : mi.TO(_, G)
   u
 
-# a lock file's class is never a judged directory
 def mi.lock_l(-G: Type, a: Bool, b: Bool) -> mi.TL(Staging.sp_met.lock(a, b), G):
   match a b:
     case True{} True{}:
@@ -536,7 +481,6 @@ def mi.file_l(-G: Type, m: Maybe<&2, String>, +all: List<&2, Sg.Seen>) -> mi.TL(
     case Some{+x}:
       mi.lock_l(G, Staging.sp_swept(x), LawsBase.text_has_name(x, all))
 
-# a directory with no swept name is never judged
 def mi.dirf_l(-G: Type, main: Bool) -> mi.TL(Staging.sp_met.dir(False{}, main), G):
   match main:
     case True{}:
@@ -544,7 +488,6 @@ def mi.dirf_l(-G: Type, main: Bool) -> mi.TL(Staging.sp_met.dir(False{}, main), 
     case False{}:
       Unit{}
 
-# a directory is never a judged lock file
 def mi.dir_o(-G: Type, a: Bool, main: Bool) -> mi.TO(Staging.sp_met.dir(a, main), G):
   match a main:
     case True{} True{}:
@@ -556,9 +499,6 @@ def mi.dir_o(-G: Type, a: Bool, main: Bool) -> mi.TO(Staging.sp_met.dir(a, main)
     case False{} False{}:
       Unit{}
 
-# Texts taken apart
-
-# s ends with p, x before it
 def mi.US(p: String, s: String, m: Maybe<&2, String>) -> Type:
   match m:
     case None{}:
@@ -587,7 +527,6 @@ def mi.uns.found(b: Bool, +s: String, +p: String, -m: Maybe<&2, String>, eb: {La
     case False{}:
       ih
 
-# text_unsuffix(p, s) is Some{x} only when s is x then p
 def mi.uns(+p: String, s: String) -> mi.US(p, s, LawsBase.text_unsuffix(p, s)):
   match s:
     case SNil{}:
@@ -595,7 +534,6 @@ def mi.uns(+p: String, s: String) -> mi.US(p, s, LawsBase.text_unsuffix(p, s)):
     case SCon{+c, +t}:
       mi.uns.found(LawsBase.text_same(SCon{c, t}, p), SCon{c, t}, p, LawsBase.text_cons(c, LawsBase.text_unsuffix(p, t)), {==}, mi.uns.cons(c, t, p, LawsBase.text_unsuffix(p, t), mi.uns(p, t)))
 
-# w is b, a '.', then a
 def mi.CS(w: String, m: Maybe<&2, Staging.SpCut>) -> Type:
   match m:
     case None{}:
@@ -618,7 +556,6 @@ def mi.cut.put(r: Maybe<&2, Staging.SpCut>, d: Bool, +c: Char, +t: String, ed: {
         case False{}:
           Unit{}
 
-# Staging.sp_cut splits a text only at a '.'
 def mi.cut(w: String) -> mi.CS(w, Staging.sp_cut(w)):
   match w:
     case SNil{}:
@@ -626,7 +563,6 @@ def mi.cut(w: String) -> mi.CS(w, Staging.sp_cut(w)):
     case SCon{+c, +t}:
       mi.cut.put(Staging.sp_cut(t), Char.is_eq(c, '.'), c, t, {==}, mi.cut(t))
 
-# a is p then r
 def mi.PS(p: String, a: String, m: Maybe<&2, String>) -> Type:
   match m:
     case None{}:
@@ -646,7 +582,6 @@ def mi.pre.if(b: Bool, +x: Char, +y: Char, -pt: String, -st: String, m: Maybe<&2
     case False{}:
       Unit{}
 
-# Staging.sp_unprefix(p, a) is Some{r} only when a is p then r
 def mi.pre(p: String, a: String) -> mi.PS(p, a, Staging.sp_unprefix(p, a)):
   match p:
     case SNil{}:
@@ -658,7 +593,6 @@ def mi.pre(p: String, a: String) -> mi.PS(p, a, Staging.sp_unprefix(p, a)):
         case SCon{+y, +st}:
           mi.pre.if(Char.is_eq(x, y), x, y, pt, st, Staging.sp_unprefix(pt, st), {==}, mi.pre(pt, st))
 
-# a judged tail: a label, '-' and a 32-digit lowercase hex uuid
 def mi.TS(a: String) -> Type:
   Sigma<&1, &1, Staging.SpLab, l => Sigma<&1, &1, String, id => {a == String.append(Staging.sp_label(l), SCon{'-', id}) : String} & {Staging.sp_hexn(32n, id) == True{} : Bool}>>
 
@@ -700,7 +634,6 @@ def mi.tail.i(b: Bool, +a: String, eb: {Staging.sp_uuid(Staging.sp_unprefix("imp
 def mi.tail(+a: String, h: {Staging.sp_tail(a) == True{} : Bool}) -> mi.TS(a):
   mi.tail.i(Staging.sp_uuid(Staging.sp_unprefix("import-", a)), a, {==}, h)
 
-# s is a name Rust mints
 def mi.MS(s: String) -> Type:
   Sigma<&1, &1, String, t => Sigma<&1, &1, Staging.SpLab, l => Sigma<&1, &1, String, id => {s == Staging.sp_mint(t, l, id) : String} & ({String.is_empty(t) == False{} : Bool} & {Staging.sp_hexn(32n, id) == True{} : Bool})>>>
 
@@ -724,7 +657,6 @@ def mi.swept.cut(-c: Char, -w: String, m: Maybe<&2, Staging.SpCut>, cs: mi.CS(w,
           +ha = LStg.stg.and_r(Bool.not(String.is_empty(b)), Staging.sp_tail(a), hh)
           mi.swept.fin(c, w, b, a, cs, ec, rr.not_t(String.is_empty(b), hb), mi.tail(a, ha))
 
-# a swept name is a name Rust mints
 def mi.swept(s: String, h: {Staging.sp_swept(s) == True{} : Bool}) -> mi.MS(s):
   match s:
     case SNil{}:

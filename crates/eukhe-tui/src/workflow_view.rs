@@ -10,8 +10,6 @@ mod render;
 #[cfg(test)]
 mod tests;
 
-/// Parse the `workflow_activity` reply `{runs: [...]}`; `None` when the
-/// reply has no runs list.
 #[must_use]
 pub fn parse_workflow_runs(data: &Value) -> Option<Vec<WorkflowRunSnapshot>> {
   let runs = data.get("runs")?.as_array()?;
@@ -23,7 +21,6 @@ pub fn parse_workflow_runs(data: &Value) -> Option<Vec<WorkflowRunSnapshot>> {
   )
 }
 
-/// Runs still running (the dock count).
 #[must_use]
 pub fn running_runs(runs: &[WorkflowRunSnapshot]) -> usize {
   runs
@@ -32,40 +29,30 @@ pub fn running_runs(runs: &[WorkflowRunSnapshot]) -> usize {
     .count()
 }
 
-/// What a key press asks the session UI to do.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkflowViewAction {
   None,
-  /// Open the agents view (on an agent row).
   OpenAgents,
-  /// Cancel the run (the confirmation was given).
-  Cancel {
-    run_id: String,
-  },
+  Cancel { run_id: String },
   Close,
 }
 
-/// One selectable row: an agent of a run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Cursor {
   run: usize,
   agent: usize,
 }
 
-/// The page's state.
 #[derive(Debug)]
 pub struct WorkflowView {
   runs: Vec<WorkflowRunSnapshot>,
-  /// The selected agent, by run id and ordinal, so a refresh keeps it.
   selected: Option<(String, u32)>,
-  /// The run whose cancel waits for `y`.
   confirming: Option<String>,
   error: Option<String>,
   viewport_rows: usize,
 }
 
 impl WorkflowView {
-  /// The page over `runs` (newest first), the first agent selected.
   #[must_use]
   pub fn new(runs: Vec<WorkflowRunSnapshot>, viewport_rows: usize) -> Self {
     let mut view = Self {
@@ -79,7 +66,6 @@ impl WorkflowView {
     view
   }
 
-  /// Apply a refreshed batch; the selection stays on the same agent.
   pub fn apply_runs(&mut self, runs: Vec<WorkflowRunSnapshot>) {
     self.runs = runs;
     if self.cursor().is_none() {
@@ -96,12 +82,10 @@ impl WorkflowView {
     }
   }
 
-  /// The page's error line (a failed refresh or cancel).
   pub fn set_error(&mut self, error: Option<String>) {
     self.error = error.map(|text| crate::menu_panel::scrub_controls(&text));
   }
 
-  /// The runs shown.
   #[must_use]
   pub fn runs(&self) -> &[WorkflowRunSnapshot] {
     &self.runs
@@ -164,7 +148,6 @@ impl WorkflowView {
     self.selected = self.cursor_key(Some(cursors[next]));
   }
 
-  /// One key id.
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> WorkflowViewAction {
     if let Some(run_id) = self.confirming.take() {
       if key == "y" {
@@ -201,14 +184,12 @@ impl WorkflowView {
     WorkflowViewAction::None
   }
 
-  /// The page's rows.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     render::render(self, theme, width, kb)
   }
 }
 
-/// The status glyph and color of an agent.
 #[must_use]
 pub fn agent_style(status: WorkflowAgentStatus) -> (&'static str, crate::theme::ThemeColor) {
   match status {

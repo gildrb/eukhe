@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cwd_opens_only_named_dir
-# The entry answers the spelled cwd request with the laws' reply
-# (fsmode_ffi_answers); that reply is "0," only for a non-empty path where
-# a dir is: every other reply is another string ("1,", "2,", "3,").
-
 import Base
 import ../../bend/ffi_fsmode.bend as FFs
 import ../../bend/fsmode.bend as Fs
@@ -13,7 +8,6 @@ import ./fsmode_ffi_answers.bend as PFsmodeFfiAnswers
 def co.goal(c: Maybe<&2, String>, s: Fs.Stat) -> Type:
   &p: String -> {c == Some{p} : Maybe<&2, String>} & {String.is_empty(p) == False{} : Bool} & {s == Fs.ADir{} : Fs.Stat}
 
-# another reply than "0,"
 def co.ne(-G: Type, +x: String, e: {x == "0," : String}, ne: {String.eq(x, "0,") == False{} : Bool}) -> G:
   LA.fsmode.pf.absurdF(G, Equal.trans(Bool, False{}, String.eq(x, "0,"), True{}, Equal.sym(Bool, String.eq(x, "0,"), False{}, ne), Equal.cong(String, Bool, z => String.eq(z, "0,"), x, "0,", e)))
 

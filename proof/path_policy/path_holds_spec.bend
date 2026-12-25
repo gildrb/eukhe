@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_holds_spec
-#
-# PROOF of LAW path_holds_spec: the model's test is under a secret or
-# above one; each half is the spec's (proof/path_policy/base/spec.bend).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/spec.bend as PathPolicySpec

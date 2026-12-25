@@ -4,9 +4,6 @@ use eukhe_bend::wire::{Reader, WireError, Writer};
 use eukhe_bend::{expect_core, Entry, Stepper};
 use eukhe_types::daemon::AdmissionPriority;
 
-/// A live ticket's status: it waits, holds a slot its waiter has not
-/// collected, holds a collected permit, or held a background permit an
-/// interactive request took the slot from (on a capped provider).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Status {
   Queued,
@@ -15,7 +12,6 @@ pub(super) enum Status {
   Preempted,
 }
 
-/// One live ticket.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) struct Ticket {
   pub(super) number: u64,
@@ -23,21 +19,13 @@ pub(super) struct Ticket {
   pub(super) status: Status,
 }
 
-/// The limits and the live tickets of one provider, as the last reply of
-/// the rule gave them.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Live {
-  /// `providerMaxQueued`.
   pub(super) queue_limit: u32,
-  /// The live tickets, oldest first.
   pub(super) tickets: Vec<Ticket>,
-  /// The number of the next ticket.
   pub(super) next: u64,
 }
 
-/// What a ticket's holder does: admit a request of a class (it gets ticket
-/// `next`), collect a granted permit, release a collected permit, leave
-/// (drop a waiter, granted or not), or set the limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Op {
   Admit(AdmissionPriority),
@@ -54,7 +42,6 @@ pub(super) enum TicketCount {
 }
 
 impl Live {
-  /// The status of ticket `number`; `None` once it ended.
   pub(super) fn status(&self, number: u64) -> Option<Status> {
     self
       .tickets
@@ -63,7 +50,6 @@ impl Live {
       .map(|at| self.tickets[at].status)
   }
 
-  /// The tickets of `class` that hold a slot or wait in the queue.
   pub(super) fn count(&self, class: AdmissionPriority, state: TicketCount) -> usize {
     self
       .tickets
@@ -80,14 +66,12 @@ impl Live {
   }
 }
 
-/// The rule's state of one provider in the Bend heap.
 #[derive(Debug)]
 pub(super) struct Rule {
   stepper: Stepper,
 }
 
 impl Rule {
-  /// A provider with these limits and no ticket, and its state.
   pub(super) fn open(limit: Option<NonZeroU32>, queue_limit: u32) -> (Rule, Live) {
     let opened = Stepper::open_with(
       Entry::Admission,
@@ -101,7 +85,6 @@ impl Rule {
     (Rule { stepper }, live)
   }
 
-  /// One op; the provider's new state.
   pub(super) fn step(&mut self, op: Op) -> Live {
     self.stepper.decide(
       |writer| match op {
@@ -134,19 +117,15 @@ fn write_class(request: &mut Writer, class: AdmissionPriority) -> &mut Writer {
   })
 }
 
-/// `providerMaxInFlight`: unlimited, or `1 + p` slots.
 fn write_limit(request: &mut Writer, limit: Option<NonZeroU32>) -> &mut Writer {
   request.optional(limit, |writer, limit| writer.u32(limit.get() - 1))
 }
 
-/// The classes by their wire tags.
 const CLASSES: [AdmissionPriority; 2] = [
   AdmissionPriority::Interactive,
   AdmissionPriority::Background,
 ];
 
-/// The statuses of a live ticket by their wire tags (tag 4, ended, never
-/// comes back: an ended ticket leaves).
 const STATUSES: [Status; 4] = [
   Status::Queued,
   Status::Granted,
@@ -155,7 +134,6 @@ const STATUSES: [Status; 4] = [
 ];
 
 fn read_live(reader: &mut Reader<'_>) -> Result<Live, WireError> {
-  // The limit comes back as it went out; the controller keeps its own.
   if reader.tag_of(2, "a limit")? == 1 {
     reader.u32()?;
   }

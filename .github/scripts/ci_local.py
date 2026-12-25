@@ -71,8 +71,6 @@ ROOT = Path(__file__).resolve().parents[2]
 USAGE = "usage: .github/scripts/ci_local.py fast|pre-push|full|lock"
 MODE = ""
 
-# A change: (path, old path) rows, the old path of a rename or copy, empty
-# for the others (the rows of ci_pr_crates.py).
 Rows = list[tuple[str, str]]
 
 
@@ -112,7 +110,6 @@ def gate(name: str, step, *args) -> None:
   try:
     step(*args)
   except FileNotFoundError as missing:
-    # A command that is not installed: the shell's 127.
     print(f"{missing.filename}: command not found", file=sys.stderr)
     code = 127
   except Failed as failed:
@@ -188,11 +185,6 @@ def docs_only(paths: list[str]) -> bool:
   return bool(paths) and all(path.endswith(".md") and "/" not in path for path in paths)
 
 
-# The paths no crate builds or tests from: the gate tooling, the GitHub and
-# Nix files, the agent rules, the docs (spec/), and the laws and proofs (the
-# proofs and laws lock gates check them, spec/'s Bend files included). (The
-# other .github/scripts/ files, release/ among them, and README.md stay
-# code: eukhe-cli's packaging tests run and copy them.)
 GATE_TOOLING = (
   ".github/scripts/ci_*",
   ".github/scripts/test_ci_*",
@@ -227,8 +219,6 @@ def outside_crates(path: str) -> bool:
   return path == "" or any(fnmatchcase(path, pattern) for pattern in OUTSIDE_CRATES)
 
 
-# A change the proofs gate must check: a Bend file, the generated core and
-# its entry list, or the scripts and toolchain pin the gate runs.
 BEND_INPUTS = (
   "*.bend",
   "bend/*",
@@ -318,9 +308,6 @@ def tests_touched(rows: Rows) -> None:
   )
 
 
-# The TypeScript tree under crates/ with its own toolchain and check, which
-# no embedded JavaScript is generated from: the TypeScript SDK (`make
-# sdk-ts`).
 OWN_TYPESCRIPT = ("crates/eukhe-sdk/ts/*",)
 
 
@@ -354,17 +341,6 @@ def proofs(rows: Rows, base: str) -> None:
   run("python3", ".github/scripts/bend_proofs.py", "--base", base)
 
 
-# The laws against the committed LAWS.lock (the bend skill's `gate.py
-# --lock-only`, seconds), when a law, a spec helper, the lock or the skill
-# pin changed: a law changed without the user's re-lock fails here.
-# BEND_SKILL: the skill directory (default: the commit BEND_SKILL_REV of
-# .github/scripts/toolchain.env, .github/scripts/pinned_skill.py).
-# LOCK_FLAGS: what the lock freezes depends on them; `make lock` passes them
-# and the lock keeps them, so a bare `gate.py . --lock-only` checks the same
-# way, and the check here passes them too (other ones are an ERROR)
-# (`--code 'bend/*'`: the defs under bend/ are the code, every def a law
-# reaches outside it is a spec helper and frozen; `--freeze`: every doc and
-# every .bend file under spec/, byte for byte).
 LOCK_FLAGS = (
   "--code",
   "bend/*",
@@ -525,9 +501,6 @@ def clean_env() -> dict[str, str]:
     "USER": os.environ.get("USER", ""),
     "LANG": os.environ.get("LANG") or "C.UTF-8",
     "BEND_NO_TELEMETRY": "1",
-    # The tests' fixture repos are their own: ambient git config (a
-    # global commit signature whose signing agent a clean env has no
-    # socket for) must not turn every fixture commit into a failure.
     "GIT_CONFIG_GLOBAL": "/dev/null",
     "GIT_CONFIG_SYSTEM": "/dev/null",
     "GIT_CONFIG_NOSYSTEM": "1",
@@ -675,9 +648,6 @@ def rust_lane() -> None:
 
 
 def full() -> int:
-  # The full gate builds the workspace once: incremental files only add
-  # size, and a non-incremental build is one sccache keeps (the nightly
-  # worktree's path is the same every night). clean_env passes it on.
   os.environ["CARGO_INCREMENTAL"] = "0"
   start = time.monotonic()
   gate(
@@ -696,10 +666,6 @@ def full() -> int:
   gate("lean version", check_lean)
   gate("fmt", make, "fmt")
   gate("crate layers", run, "python3", ".github/scripts/check_crate_layers.py", ".")
-  # The other lane runs in a forked process, its output in a log. The
-  # rlm tests send SIGINT, so it takes the default SIGINT action
-  # (Ctrl+C then stops every lane). The Rust lane runs in the foreground:
-  # its pty tests need the terminal state of a foreground job.
   log = tempfile.TemporaryFile(mode="w+", errors="replace")
   sys.stdout.flush()
   sys.stderr.flush()
@@ -743,7 +709,6 @@ def pre_push() -> int:
   start = os.environ.get("PRE_COMMIT_FROM_REF", "")
   for name in ("GIT_DIR", "GIT_WORK_TREE", "GIT_INDEX_FILE"):
     os.environ.pop(name, None)
-  # The gates check this worktree, so it must be the pushed commit.
   pushed = subprocess.run(
     ["git", "rev-parse", f"{to}^{{commit}}"], stdout=subprocess.PIPE, text=True
   ).stdout.strip()
@@ -775,8 +740,6 @@ def pre_push() -> int:
   gate("bend version", check_bend)
   gate("fmt", make, "fmt")
   gate("secrets", secrets_range, f"{base}..{to}")
-  # A push to a branch other than main (an integration branch) stops here:
-  # main's push runs the rest once, when the branch merges.
   branch = os.environ.get("PRE_COMMIT_REMOTE_BRANCH", "")
   if branch and branch != "refs/heads/main":
     print(
@@ -835,11 +798,6 @@ def main() -> int:
   load_mise()
   os.environ.pop("RUSTUP_TOOLCHAIN", None)
   os.environ["BEND_NO_TELEMETRY"] = "1"
-  # The pinned Bend (.github/scripts/pinned_bend.py) leads PATH, and
-  # BEND_BIN names it for .github/scripts/bend_core.py and
-  # .github/scripts/bend_proofs.py (a mise python3 shim rewrites PATH), so
-  # every gate runs it whatever a version manager's default is. check_bend
-  # fails, naming the version, without it.
   bend = pinned_bend.find()
   if bend is not None:
     os.environ["PATH"] = f"{os.path.dirname(bend)}:{os.environ['PATH']}"

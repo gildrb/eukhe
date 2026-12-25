@@ -19,23 +19,16 @@ use eukhe_tui::client_settings::{
 use eukhe_types::cvar::Command;
 use eukhe_types::model_roles::ModelRole;
 
-/// The agent-log component theme warnings go to.
 const THEME_LOG_COMPONENT: &str = "coding-agent.theme";
 
-/// The agent-log component rejected frames go to.
 const RENDER_LOG_COMPONENT: &str = "tui-render";
 
-/// The run's theme flags (TS `additionalThemePaths`/`noThemes`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CliThemeFlags {
-  /// `--theme <path>` entries, cwd-resolved.
   pub paths: Vec<PathBuf>,
-  /// `--no-themes`: the resource system's themes stay unregistered.
   pub no_themes: bool,
 }
 
-/// The seam handle the interactive run carries (TS injects the same
-/// settings manager into the interactive mode).
 #[derive(Clone)]
 pub struct CliClientSettings {
   cwd: PathBuf,
@@ -81,8 +74,6 @@ macro_rules! str_setting {
   };
 }
 
-/// Where the config layer takes setting `decl` from (the hub's source
-/// column): no file, the global files, or the project's.
 fn config_source(manager: &SettingsManager, decl: &Decl) -> ModelRoleSource {
   manager
     .config_scope(decl)
@@ -127,8 +118,6 @@ impl ClientSettings for CliClientSettings {
   }
 
   fn default_service_tier(&self) -> String {
-    // The wire name of the persisted default tier (TS
-    // `getDefaultServiceTier()`).
     self
       .manager()
       .get_default_service_tier()
@@ -224,8 +213,6 @@ impl ClientSettings for CliClientSettings {
         session_model.to_owned()
       }
     };
-    // The role's own setting, else the all-roles model, else its
-    // default (`role_model`, the compiled core's rule).
     let resolved = role_model(manager.cvars(), role);
     let (decl, fallback) = match role_target(role) {
       RoleTarget::Chat => (
@@ -253,8 +240,6 @@ impl ClientSettings for CliClientSettings {
         (decl, fallback)
       }
       RoleTarget::Local(tiny, decl) => {
-        // What runs once the primary is unset: the role's chain
-        // without it (`pick` in bend/tiny.bend, compiled).
         let settings = eukhe_core::tiny::RoleSettings {
           primary: String::new(),
           ..eukhe_core::tiny::role_settings(manager.cvars(), tiny)

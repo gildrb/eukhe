@@ -17,10 +17,8 @@ use eukhe_durable::types::{ContextEditAction, EntryId, EntryRecord};
 use eukhe_types::custom_type::OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE;
 use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessage, Message, StopReason};
 
-/// Entries read per page while walking the transcript backwards.
 const PAGE: usize = 64;
 
-/// The primary terminal result of a headless run.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum HeadlessPrimary {
   Answer(Vec<AssistantContentBlock>),
@@ -53,7 +51,6 @@ impl From<AssistantMessage> for HeadlessPrimary {
 }
 
 impl HeadlessPrimary {
-  /// The primary as the exit rule's fact (`headless_exit`).
   pub(crate) fn kind(&self) -> Primary {
     match self {
       Self::Answer(_) => Primary::Answer,
@@ -67,48 +64,33 @@ impl HeadlessPrimary {
   }
 }
 
-/// One compaction outcome trailing the terminal result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct CompactionOutcome {
   pub content: String,
   pub outcome: CompactionResult,
 }
 
-/// How a compaction ended, as its outcome row's `outcome` detail says.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CompactionResult {
   Failed,
-  /// Any other outcome word, or none.
   Other,
 }
 
-/// The selected terminal result.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct HeadlessTerminalResult {
   pub primary: Option<HeadlessPrimary>,
   pub compaction_outcomes: Vec<CompactionOutcome>,
-  /// The warnings trailing the primary, oldest first: the answer hit the
-  /// output limit and is truncated.
   pub warnings: Vec<String>,
 }
 
-/// What one transcript entry means for the selection.
 enum Step {
-  /// A trailing compaction outcome.
   Outcome(CompactionOutcome),
-  /// A trailing warning about the answer it follows.
   Warning(String),
-  /// Bookkeeping or an internal notice: keep walking.
   Skip,
-  /// The selection ends here, with this primary (or none).
   Stop(Option<HeadlessPrimary>),
 }
 
-/// Select the terminal result of `conversation`.
-///
 /// # Errors
-///
-/// A transcript read failure.
 pub(crate) async fn select_terminal_result(
   conversation: &Conversation,
   cx: &Context,
@@ -123,8 +105,6 @@ pub(crate) async fn select_terminal_result(
   Ok(walk.result)
 }
 
-/// The selection so far, newest entry first: the result, and the entries
-/// a newer entry omits from the model's context.
 #[derive(Default)]
 struct Walk {
   result: HeadlessTerminalResult,
@@ -132,11 +112,6 @@ struct Walk {
 }
 
 impl Walk {
-  /// Take the next older entry; true once the selection ended. A reply
-  /// a newer entry omits from the model's context (a cut reply the stop
-  /// walk dropped: `pi.drop`) is no result: print mode prints the last
-  /// assistant message of the model's context, which no longer holds
-  /// it.
   fn take(&mut self, entry: EntryRecord) -> bool {
     self.omitted.extend(
       entry
@@ -179,9 +154,7 @@ fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
   let has_model = entry.model.is_some();
   let custom = match CUSTOM_ENTRY.narrow(entry) {
     Ok(Some(custom)) => custom,
-    // Model messages end the walk; durable bookkeeping does not.
     Ok(None) if has_model => return Step::Stop(None),
-    // A corrupt custom row cannot hide earlier valid rows.
     Ok(None) | Err(_) => return Step::Skip,
   };
   let data = custom.data();
@@ -200,8 +173,6 @@ fn step(entry: EntryRecord, omitted: &HashSet<EntryId>) -> Step {
         CompactionResult::Other
       },
     }),
-    // The row after an answer that hit the output limit and was
-    // kept as it is: the answer is the primary.
     OUTPUT_LIMIT_NOTICE_CUSTOM_TYPE => Step::Warning(content()),
     REFINEMENT_OUTCOME_CUSTOM_TYPE
     | REFINEMENT_NOTICE_CUSTOM_TYPE

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW arg_repair_unknown_rejects
-#
-# PROOF: by induction over the arguments, the names taken generalized
-# (ru.go): a closed schema's repaired step reads a declared key or an
-# alias (sv.step, sv.nok_cl), so when the unknown key is this argument's
-# the step refuses; else the rest of the call is refused.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
@@ -32,7 +25,6 @@ def ru.known(dec: Bool, ha: Maybe<&2, String>, h: {Bool.or(dec, Maybe.is_some(&2
         case Some{x}:
           {==}
 
-# a closed schema's repaired step reads a declared key or an alias
 def ru.head(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +k: String, +m: Maybe<&2, String>, +c: String, hn: {SV.sv.nok2(Ar.lookup(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), rs), Ar.lookup(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), als), Ar.found(Ar.prop(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), ps)), True{}, ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), c) == True{} : Bool}) -> {Bool.and(Bool.not(ArgSpec.is_some(ArgSpec.declared(ArgRepair.ar_cur(ArgSpec.decoding(ks, k, m), k), ps))), ArgRepair.ar_none(ArgSpec.first_text(ArgRepair.ar_cur(ArgSpec.decoding(ks, k, m), k), als))) == False{} : Bool}:
   +cur = ArgRepair.ar_cur(Ar.decoded(ks, k, m), k)
   %PSpec.rs.decoded(ks, k, m) : {Bool.and(Bool.not(ArgSpec.is_some(ArgSpec.declared(ArgRepair.ar_cur(_, k), ps))), ArgRepair.ar_none(ArgSpec.first_text(ArgRepair.ar_cur(_, k), als))) == False{} : Bool}

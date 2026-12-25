@@ -16,43 +16,26 @@ use self::theme::export_theme;
 mod fixtures;
 mod theme;
 
-/// The app name in generated export file names.
 pub const EXPORT_APP_NAME: &str = "eukhe";
 
 const TEMPLATE_HTML: &str = include_str!("../../assets/export-html/template.html");
 const TEMPLATE_CSS: &str = include_str!("../../assets/export-html/template.css");
-/// Generated from `template.ts` by `make embedded-js` (never hand-edited);
-/// `session-data.d.ts` types the [`SessionExportData`] it reads.
 const TEMPLATE_JS: &str = include_str!("../../assets/export-html/template.js");
-/// Vendored third-party scripts, as shipped.
 const MARKED_JS: &str = include_str!("../../assets/export-html/vendor/marked.min.js");
 const HIGHLIGHT_JS: &str = include_str!("../../assets/export-html/vendor/highlight.min.js");
 
-/// The session data embedded into an exported file. Field names are the
-/// template's wire contract (`template.ts` decodes the base64 blob and
-/// destructures these keys): `header`, `entries`, `leafId`, `systemPrompt`,
-/// `tools`. Absent optional sections are omitted, which the template treats
-/// as "not present".
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionExportData {
-  /// The session header entry (`type: "session"` line), as written.
   pub header: Value,
-  /// Every non-header entry in file order, as written.
   pub entries: Vec<Value>,
-  /// The current leaf entry id (the exported tree's default position).
   pub leaf_id: Option<String>,
-  /// The session's assembled system prompt, when the exporter knows it.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub system_prompt: Option<String>,
-  /// The session's registered tools (`name`/`description`/`parameters`),
-  /// when the exporter knows them.
   #[serde(skip_serializing_if = "Option::is_none")]
   pub tools: Option<Vec<Value>>,
 }
 
-/// The `.jsonl` suffix of a session file name, without the extension (TS
-/// `basename(sessionFile, ".jsonl")`).
 fn session_basename(session_file: &Path) -> String {
   let name = session_file
     .file_name()
@@ -64,8 +47,6 @@ fn session_basename(session_file: &Path) -> String {
   }
 }
 
-/// The default HTML output file name (TS
-/// `` `${APP_NAME}-session-${basename}.html` ``), relative like the TS one.
 #[must_use]
 pub fn default_html_output_path(session_file: &Path) -> String {
   format!(
@@ -74,9 +55,6 @@ pub fn default_html_output_path(session_file: &Path) -> String {
   )
 }
 
-/// Fill the export template: the CSS block, the inline scripts, and the
-/// base64 session data (TS `generateHtml`; each placeholder appears once, so
-/// substitution is first-occurrence like the TS `replace`).
 fn generate_html(data: &SessionExportData, theme: &theme::ExportTheme) -> String {
   let session_data = serde_json::to_string(data).unwrap_or_default();
   let session_data = base64::engine::general_purpose::STANDARD.encode(session_data);
@@ -93,25 +71,13 @@ fn generate_html(data: &SessionExportData, theme: &theme::ExportTheme) -> String
     .replacen("{{HIGHLIGHT_JS}}", HIGHLIGHT_JS, 1)
 }
 
-/// Write the export file and return the output path as the caller will
-/// report it (the given path verbatim, or the default name).
 fn write_export(html: &str, session_file: &Path, output_path: Option<&str>) -> Result<String> {
   let output = output_path.map_or_else(|| default_html_output_path(session_file), str::to_string);
   std::fs::write(&output, html)?;
   Ok(output)
 }
 
-/// Export a session to HTML (the daemon worker's `export_html` command).
-///
-/// `theme` is the session's configured theme, resolved by the caller
-/// through [`eukhe_theme::ThemeSources`] (the resolver the terminal UI
-/// uses); `session_file` is the session's JSONL path, which names the
-/// default output file; a given `output_path` is used verbatim (the caller
-/// resolves it against the session's cwd).
-///
 /// # Errors
-///
-/// Returns an error when the export file cannot be written.
 pub fn export_session_to_html(
   data: &SessionExportData,
   theme: &eukhe_theme::Palette,
@@ -122,20 +88,7 @@ pub fn export_session_to_html(
   write_export(&html, session_file, output_path)
 }
 
-/// Export a saved session to HTML (the CLI `session export` command). A
-/// directory is a durable storage, read through a read-only view (the
-/// session may be open elsewhere); a `.jsonl` file whose sibling storage
-/// exists exports that storage (it is the session since its import); a
-/// legacy file not imported yet loads read-only like a session open (repair
-/// and migration in memory, nothing written), so exporting never imports.
-///
-/// `theme` is the configured theme, resolved by the caller.
-///
 /// # Errors
-///
-/// Returns an error when the input does not exist, cannot be read, or holds
-/// no entries (no file is written then), or when the export file cannot be
-/// written.
 pub async fn export_from_path(
   input_path: &Path,
   output_path: Option<&str>,
@@ -164,9 +117,6 @@ pub async fn export_from_path(
   write_export(&html, input_path, output_path)
 }
 
-/// Build the export data from a legacy session file: the header entry, every
-/// other entry in file order, and the last entry's id as the leaf (the TS
-/// `SessionManager` index build).
 fn session_data_from_file(input_path: &Path) -> Result<SessionExportData> {
   let cwd = std::env::current_dir().unwrap_or_default();
   let mut manager = SessionManager::in_memory(&cwd);
@@ -210,7 +160,6 @@ pub(crate) mod tests {
   use eukhe_chord::context::BACKGROUND_CONTEXT;
   use std::io::Write;
 
-  /// The session data an export file embeds, decoded.
   pub(crate) fn embedded_data(html: &str) -> Value {
     let marker = "session-data\" type=\"application/json\">";
     let start = html.find(marker).expect("session data element");
@@ -247,9 +196,6 @@ pub(crate) mod tests {
     path
   }
 
-  /// A fixture session exports to a self-contained HTML file: the template
-  /// scaffolding, the theme CSS variables, and the base64 session data
-  /// decoding to the exact header/entries/leaf shape.
   #[tokio::test]
   async fn export_from_path_shape() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -268,7 +214,6 @@ pub(crate) mod tests {
     assert!(html.contains("Session Export"));
     assert!(html.contains("--accent: #d4af5d;"));
     assert!(html.contains("marked.min.js") || html.contains("marked"));
-    // The embedded session data decodes to the session's rows.
     let data = embedded_data(&html);
     assert_eq!(data["header"]["type"], "session");
     assert_eq!(data["header"]["id"], "sess-1");
@@ -283,9 +228,6 @@ pub(crate) mod tests {
     );
   }
 
-  /// The default output name is the branded session basename (TS
-  /// `` `${APP_NAME}-session-<basename>.html` ``) and the file lands in
-  /// the working directory.
   #[tokio::test]
   async fn default_output_name() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -306,7 +248,6 @@ pub(crate) mod tests {
     assert!(cwd.path().join(&returned).exists());
   }
 
-  /// A missing input file is the TS error, verbatim.
   #[tokio::test]
   async fn missing_input_file() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -324,8 +265,6 @@ pub(crate) mod tests {
     );
   }
 
-  /// A legacy file without entries (empty, or no session header) is an
-  /// error, and no export file is written.
   #[tokio::test]
   async fn empty_legacy_file_errors_without_output() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -347,9 +286,6 @@ pub(crate) mod tests {
     assert!(!out.exists(), "an empty export file was written");
   }
 
-  /// Regression (`Theme not found: dusk-apple`): a theme the terminal UI
-  /// shows -- a registered file whose name differs from its file name --
-  /// resolves through the same sources and exports with its own colors.
   #[test]
   fn a_registered_theme_exports() {
     let dir = tempfile::TempDir::new().expect("temp dir");
@@ -394,8 +330,6 @@ pub(crate) mod tests {
     );
   }
 
-  /// The export data shape serializes with the template's wire keys
-  /// (camelCase, header/entries/leafId order).
   #[test]
   fn export_data_wire_keys() {
     let data = SessionExportData {
@@ -408,7 +342,6 @@ pub(crate) mod tests {
     let raw = serde_json::to_string(&data).expect("serialize");
     assert!(raw.contains("\"systemPrompt\":\"the prompt\""));
     assert!(raw.contains("\"leafId\":null"));
-    // Absent optional sections are omitted, not null (TS JSON.stringify).
     assert!(!raw.contains("\"tools\""));
   }
 }

@@ -1,4 +1,3 @@
-/// Image pixel dimensions (TS `ImageDimensions`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ImageDimensions {
   pub width_px: u32,
@@ -8,8 +7,6 @@ pub struct ImageDimensions {
 const KITTY_PREFIX: &str = "\x1b_G";
 const ITERM2_PREFIX: &str = "\x1b]1337;File=";
 
-/// Whether a rendered row carries an image placement sequence (TS
-/// `isImageLine`; multi-row images carry a cursor-up prefix first).
 pub fn is_image_line(line: &str) -> bool {
   line.contains(KITTY_PREFIX) || line.contains(ITERM2_PREFIX)
 }
@@ -119,19 +116,8 @@ fn webp_dimensions(bytes: &[u8]) -> Option<ImageDimensions> {
   }
 }
 
-/// The bounded-prefix decode budget for [`get_image_dimensions_prefix`]
-/// (the image-heavy session-open fix): every supported format's dimension
-/// header lives in the first bytes, and a payload whose header spills past
-/// the budget reports `None` (its row renders the payload size instead).
 pub const IMAGE_DIMENSIONS_PREFIX_BYTES: usize = 1024;
 
-/// Read an image's pixel dimensions from a BOUNDED PREFIX of its base64
-/// payload (the render-path skip: image-heavy tool results carry megabytes
-/// of base64, and the transcript's image rows must never decode the whole
-/// string to draw their metadata). `None` for unsupported mime types,
-/// payloads that do not decode at the quantum-aligned prefix, or headers
-/// that spill past [`IMAGE_DIMENSIONS_PREFIX_BYTES`]; the caller renders
-/// the size-only placeholder then.
 pub fn get_image_dimensions_prefix(
   base64_data: &str,
   mime_type: &str,
@@ -155,8 +141,6 @@ pub fn get_image_dimensions_prefix(
   }
 }
 
-/// The textual fallback for an image that cannot be displayed (TS
-/// `imageFallback`): `[Image: filename? [mime] WxH?]`.
 pub fn image_fallback(
   mime_type: &str,
   dimensions: Option<ImageDimensions>,

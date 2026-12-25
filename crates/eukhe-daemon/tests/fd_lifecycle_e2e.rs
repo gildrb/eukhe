@@ -32,9 +32,6 @@ use daemon::{daemon_env, supervisor_args};
 use process::Daemon;
 use process_table::{child_pids_of, process_alive};
 
-/// Sample the open-fd set of a process: one class per fd (`socket`,
-/// `pipe`, `memfd`, `device`, `file`). Returns an empty snapshot for a dead
-/// pid. Linux reads the `/proc/<pid>/fd` link targets.
 #[cfg(target_os = "linux")]
 fn fd_snapshot(pid: u32) -> Vec<String> {
   let dir = PathBuf::from(format!("/proc/{pid}/fd"));
@@ -62,9 +59,6 @@ fn fd_snapshot(pid: u32) -> Vec<String> {
     .collect()
 }
 
-/// Sample the open-fd set of a process: one class per fd. Without
-/// `/proc`, `lsof` lists it (`-F ft`: each file's fd and type; the
-/// non-numeric fds - cwd, program text, mappings - are no descriptors).
 #[cfg(not(target_os = "linux"))]
 fn fd_snapshot(pid: u32) -> Vec<String> {
   let output = Command::new("/usr/sbin/lsof")
@@ -95,7 +89,6 @@ fn fd_snapshot(pid: u32) -> Vec<String> {
   classes
 }
 
-/// Histogram of the fd classes.
 fn fd_classes(classes: &[String]) -> Vec<(String, usize)> {
   let mut counts: HashMap<String, usize> = HashMap::new();
   for class in classes {
@@ -123,7 +116,6 @@ fn spawn_daemon(mut launcher: Command, socket: &Path, agent_dir: &Path) -> Daemo
 mod command_client;
 type Client = command_client::Client<15, 30, 5>;
 
-/// The worker pid for a session, from the supervisor's persisted descriptor.
 fn worker_pid(agent_dir: &Path, socket_path: &Path, worker_id: &str) -> Option<u32> {
   use sha2::Digest as _;
   let digest = sha2::Sha256::digest(socket_path.to_string_lossy().as_bytes());
@@ -155,15 +147,8 @@ fn wait_until(deadline: Duration, mut probe: impl FnMut() -> bool) {
 }
 
 const CYCLES: usize = 20;
-/// fds that may legitimately sit open on top of the steady state: the test
-/// client's own connection plus short-lived inflight work.
 const FD_SLACK: usize = 6;
 
-/// The fd regression test: across a create/prompt/kill cycle set, the
-/// supervisor's open-fd count must stay at its steady baseline (its client
-/// connection, one transport per live worker, the listener, and files).
-/// A monotonically growing fd class here is an EMFILE factory under the
-/// supervisor's restart loops.
 #[test]
 fn supervisor_fd_count_stable_across_session_cycles() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -226,8 +211,6 @@ fn supervisor_fd_count_stable_across_session_cycles() {
     let prompt = client.read_response(&format!("p{cycle}"));
     assert_eq!(prompt["success"], true, "prompt failed: {prompt}");
 
-    // While the worker is alive, record its own fd count too: a
-    // per-session worker leak shows up here before the supervisor's.
     let worker_fds = fd_snapshot(pid);
     if cycle % 5 == 0 {
       println!(
@@ -266,7 +249,6 @@ fn supervisor_fd_count_stable_across_session_cycles() {
     }
   }
 
-  // Baseline: the steady state after the warm-up cycle.
   let baseline = counts[0];
   for (index, count) in counts.iter().enumerate() {
     assert!(
@@ -282,10 +264,6 @@ fn supervisor_fd_count_stable_across_session_cycles() {
   );
 }
 
-/// Per-turn fd stability inside one long-lived worker: the owner-facing
-/// symptom is a worker slowly filling its fd table across turns, then
-/// crashing with EMFILE into the supervisor's restart loop. Sample the
-/// worker's fds across many prompts on the same session.
 #[test]
 fn worker_fd_count_stable_across_prompts() {
   const PROMPTS: usize = 30;
@@ -377,10 +355,6 @@ fn read_exact_timeout(stream: &mut UnixStream, buffer: &mut [u8], deadline: Inst
   }
 }
 
-/// A raw private-frame probe against a worker's own socket: connect, consume
-/// the hello frame, drop. The supervisor's liveness probes and direct
-/// clients (`get_direct_worker_transport`) do exactly this shape, and every
-/// peer delivery opens one.
 fn probe_worker(socket: &Path) {
   let mut stream =
     eukhe_types::platform::transport::connect_std(socket).expect("connect worker socket");
@@ -400,7 +374,6 @@ fn probe_worker(socket: &Path) {
   assert_eq!(header["outboundType"], "daemon_hello");
 }
 
-/// The persisted worker descriptor's socket path.
 fn worker_socket_path(agent_dir: &Path, socket: &Path, worker_id: &str) -> PathBuf {
   let descriptor_dir = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket);
   let content = std::fs::read_to_string(descriptor_dir.join(format!("{worker_id}.json")))
@@ -409,10 +382,6 @@ fn worker_socket_path(agent_dir: &Path, socket: &Path, worker_id: &str) -> PathB
   PathBuf::from(value["socketPath"].as_str().expect("socket path"))
 }
 
-/// One live worker keeps serving across open/close client connections: a
-/// worker whose fd table grows per connection dies of EMFILE after enough
-/// probes, direct clients, and peer deliveries (each agent message opens
-/// one). The per-connection event fan-out must die with the connection.
 #[test]
 fn worker_fd_table_stable_across_client_connection_churn() {
   const PROBES: usize = 15;
@@ -453,7 +422,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
   let worker_socket = worker_socket_path(&agent_dir, &socket, &session_id);
   assert!(process_alive(pid), "worker {pid} is alive");
 
-  // Warm-up probes, then the baseline.
   for _ in 0..2 {
     probe_worker(&worker_socket);
   }
@@ -469,7 +437,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
     probe_worker(&worker_socket);
     std::thread::sleep(Duration::from_millis(20));
   }
-  // Let the worker's read loops observe EOF and the fan-out tasks exit.
   std::thread::sleep(Duration::from_millis(500));
   let final_table = fd_snapshot(pid);
   println!(
@@ -485,7 +452,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
     fd_classes(&final_table)
   );
 
-  // The worker still serves after the churn: a routed command round-trips.
   client.send_command(
     "g1",
     &serde_json::json!({ "type": "get_last_assistant_text", "activeSessionId": session_id }),
@@ -493,7 +459,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
   let last = client.read_response("g1");
   assert_eq!(last["success"], true, "routed command failed: {last}");
 
-  // And the supervisor held its own baseline through the churn.
   let supervisor_fds = fd_snapshot(supervisor_pid);
   assert!(
     supervisor_fds.len() <= 20,
@@ -517,12 +482,6 @@ fn worker_fd_table_stable_across_client_connection_churn() {
   });
 }
 
-/// The supervisor's restart loop must not leak worker processes when the
-/// create replay keeps failing (a corrupt session store): each failed
-/// relaunch kills the worker it spawned, the failure budget is exhausted,
-/// the roster drops the session, and no orphan `eukhe-daemon` process is left
-/// holding its socket. This is the "failure 4/5 restart loop" shape from
-/// the owner-facing EMFILE report.
 #[test]
 fn supervisor_restart_loop_leaves_no_orphan_workers() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -577,7 +536,6 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
     .status()
     .expect("send SIGKILL to worker");
 
-  // The restart loop runs to its failure budget and removes the session.
   wait_until(Duration::from_mins(1), || {
     client.send_command("l", &serde_json::json!({ "type": "list" }));
     let list = client.read_response("l");
@@ -586,8 +544,6 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
       .is_some_and(std::vec::Vec::is_empty)
   });
 
-  // No orphan worker survives the loop: every spawned worker either
-  // served or was killed with its failed relaunch.
   std::thread::sleep(Duration::from_millis(500));
   let orphans = child_pids_of(supervisor_pid)
     .into_iter()
@@ -598,8 +554,6 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
     "orphan worker processes survived the restart loop: {orphans:?}"
   );
 
-  // The supervisor's own fd table returns to its baseline: each failed
-  // relaunch cost one routed connection while it lived, none after.
   std::thread::sleep(Duration::from_millis(500));
   let final_fds = fd_snapshot(supervisor_pid);
   println!(
@@ -616,8 +570,6 @@ fn supervisor_restart_loop_leaves_no_orphan_workers() {
   );
 }
 
-/// A supervisor started under a low soft fd limit raises it to the hard
-/// limit before it binds its socket (macOS starts every process at 256).
 #[cfg(target_os = "linux")]
 #[test]
 fn supervisor_raises_a_low_soft_fd_limit_to_the_hard_limit() {

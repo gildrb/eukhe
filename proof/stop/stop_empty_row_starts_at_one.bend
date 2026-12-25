@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_empty_row_starts_at_one
-#
-# PROOF: by cases on the note: after any note but an empty note the empties in a row are 0, below the cap of 3, so the empty reply gets note 1; an empty note contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/run/recovery.bend as RnRecovery

@@ -13,11 +13,8 @@ use tokio::task::JoinHandle;
 
 use super::{HandleId, Listener, Notice, Sink};
 
-/// `O_EVTONLY` of `<sys/fcntl.h>`: a descriptor for event notifications only,
-/// which does not keep its volume from being unmounted.
 const O_EVTONLY: i32 = 0x0000_8000;
 
-/// Events read per `kevent` call.
 const EVENT_BATCH: usize = 64;
 
 const NO_WAIT: timespec = timespec {
@@ -35,7 +32,6 @@ fn vnode_flags() -> FilterFlag {
     | FilterFlag::NOTE_REVOKE
 }
 
-/// The kqueue descriptor, registrable with the tokio reactor.
 struct KqueueFd(Kqueue);
 
 impl AsRawFd for KqueueFd {
@@ -44,8 +40,6 @@ impl AsRawFd for KqueueFd {
   }
 }
 
-/// One watched vnode: dropping `_file` closes the descriptor, which removes
-/// its registration.
 struct Watch {
   handle: HandleId,
   _file: File,
@@ -54,7 +48,6 @@ struct Watch {
 
 #[derive(Default)]
 struct Registry {
-  /// Keyed by the watched descriptor, the registration's `ident`.
   watches: HashMap<usize, Watch>,
   next_handle: HandleId,
 }
@@ -70,8 +63,6 @@ impl Instance {
   }
 }
 
-/// The native watches of one watcher. The kqueue and its reader task start
-/// with the first watch.
 pub(super) struct Backend {
   sink: Sink,
   instance: Option<Arc<Instance>>,
@@ -105,8 +96,6 @@ impl Backend {
     Ok(instance)
   }
 
-  /// Watch `path` (following symbolic links), reporting to `listener`;
-  /// fails with the OS error of `open` or `kevent`.
   pub(super) fn add(&mut self, path: &str, listener: Listener) -> io::Result<HandleId> {
     let instance = self.instance()?;
     let file = OpenOptions::new()
@@ -143,8 +132,6 @@ impl Backend {
     Ok(handle)
   }
 
-  /// Stop one handle: closing its descriptor drops the registration. No
-  /// event is read for the handle afterwards.
   pub(super) fn remove(&self, handle: HandleId) {
     let Some(instance) = &self.instance else {
       return;
@@ -155,7 +142,6 @@ impl Backend {
       .retain(|_, watch| watch.handle != handle);
   }
 
-  /// Stop every handle and close the kqueue.
   pub(super) fn close(&mut self) {
     if let Some(reader) = self.reader.take() {
       reader.abort();
@@ -172,7 +158,6 @@ impl Drop for Backend {
   }
 }
 
-/// Read events as they arrive and pass them to the sink, without names.
 async fn read_events(instance: Arc<Instance>, sink: Sink) {
   let empty = KEvent::new(
     0,
@@ -188,21 +173,21 @@ async fn read_events(instance: Arc<Instance>, sink: Sink) {
       sink(vec![Notice::Broken]);
       return;
     };
-    let count = match ready.try_io(|fd| {
-      match fd.get_ref().0.kevent(&[], &mut events, Some(NO_WAIT)) {
-        // Nothing pending: clear readiness and wait for more.
-        Ok(0) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
-        Ok(count) => Ok(count),
-        Err(errno) => Err(io::Error::from(errno)),
-      }
-    }) {
-      Ok(Ok(count)) => count,
-      Err(_would_block) => continue,
-      Ok(Err(_error)) => {
-        sink(vec![Notice::Broken]);
-        return;
-      }
-    };
+    let count =
+      match ready.try_io(
+        |fd| match fd.get_ref().0.kevent(&[], &mut events, Some(NO_WAIT)) {
+          Ok(0) => Err(io::Error::from(io::ErrorKind::WouldBlock)),
+          Ok(count) => Ok(count),
+          Err(errno) => Err(io::Error::from(errno)),
+        },
+      ) {
+        Ok(Ok(count)) => count,
+        Err(_would_block) => continue,
+        Ok(Err(_error)) => {
+          sink(vec![Notice::Broken]);
+          return;
+        }
+      };
     let notices: Vec<Notice> = {
       let registry = instance.registry();
       events[..count]

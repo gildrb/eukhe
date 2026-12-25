@@ -6,33 +6,19 @@ use serde::Deserialize;
 use super::service::ImportItem;
 use super::{labeled, Kind, Memory};
 
-/// A user message longer than this that repeats an earlier one exactly is
-/// a repeated paste and is skipped; shorter repeats ("continue") stay.
 const PASTE_CHARS: usize = 280;
-/// Items per import request (each request is one socket line).
 const BATCH_ITEMS: usize = 500;
-/// Bytes of text per import request.
 const BATCH_BYTES: usize = 8 * 1024 * 1024;
 
-/// What an import wrote.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ImportReport {
-  /// The id of the first imported message (`None` when nothing was new).
   pub first: Option<u64>,
   pub count: u64,
-  /// Sessions read.
   pub sessions: u64,
-  /// Subagent sessions and repeated pastes left out.
   pub skipped: u64,
 }
 
-/// Import the root sessions found in `paths` (session `.jsonl` files or
-/// directories searched recursively), oldest first.
-///
 /// # Errors
-///
-/// Returns an error when a path cannot be read or the owner refuses a
-/// batch.
 pub async fn import_sessions(memory: &Memory, paths: &[PathBuf]) -> anyhow::Result<ImportReport> {
   let mut files = Vec::new();
   for path in paths {
@@ -125,15 +111,12 @@ fn collect_session_files(path: &Path, files: &mut Vec<PathBuf>) -> anyhow::Resul
   Ok(())
 }
 
-/// One session's importable messages.
 struct Session {
   path: PathBuf,
   start: String,
   items: Vec<ImportItem>,
 }
 
-/// A row field read only when it has the expected shape; any other value
-/// reads as absent instead of failing the row.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Field<T> {
@@ -151,7 +134,6 @@ impl<T> Field<T> {
   }
 }
 
-/// The row `type`s the import tells apart.
 #[derive(Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum RowKind {
@@ -215,8 +197,6 @@ struct Block {
   text: Option<Field<String>>,
 }
 
-/// The user's messages and each turn's final reply. `None` for subagent
-/// sessions and files without a session header.
 fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
   let text = std::fs::read_to_string(path)
     .map_err(|error| anyhow::anyhow!("cannot read {}: {error}", path.display()))?;
@@ -236,7 +216,6 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
   let mut items = Vec::new();
   let mut reply: Option<ImportItem> = None;
   for line in lines {
-    // A torn or foreign line is skipped, like the chat's own loader.
     let Ok(entry) = serde_json::from_str::<EntryRow>(line) else {
       continue;
     };
@@ -285,7 +264,6 @@ fn parse_session(path: &Path) -> anyhow::Result<Option<Session>> {
   }))
 }
 
-/// The text blocks of a stored message, joined by newlines.
 fn message_text(content: Option<Content>) -> String {
   match content {
     Some(Content::Text(text)) => text,
@@ -303,8 +281,6 @@ fn message_text(content: Option<Content>) -> String {
   }
 }
 
-/// A session timestamp (UTC ISO) as the local RFC 3339 date the chat
-/// stores; other shapes are kept as written.
 fn local_date(timestamp: &str) -> anyhow::Result<String> {
   if let Some(instant) = crate::platform::parse_utc_iso(timestamp) {
     Ok(crate::platform::local_time(instant)?.rfc3339())

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW flight_one_fetch_each
-# A caller that fetches leads (AD.ad.fetch_le), and every run keeps at
-# most one leader per provider (POL.pol.run, flight_one_leader).
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S

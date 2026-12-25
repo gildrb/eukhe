@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_message_request_id
-#
-# PROOF: the message is its parts in order, the request id last (LA.sfm.rid).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

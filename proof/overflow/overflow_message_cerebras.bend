@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_message_cerebras
-#
-# PROOF: the code's message test is its strict form (LA.ovb.message); the premises make the message non-empty, nothing calm and Cerebras' pattern found, and the provider is "cerebras", so the overflow arm or the Cerebras arm holds (ocb.or_true).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

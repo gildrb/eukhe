@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW alias_runs_nested
-# The laws' lookup of a and b is the model's body of each (LE.ex.body_of);
-# the table holds an alias, so the run of a leaves a level for the run of
-# b. The sets of a's body go onto the accumulator (LE.ex.go_app), b's body
-# expands to itself (PRB.pv.flat), and fin puts both in order (rev twice).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW doc_publish_rebases_bounded
-#
-# PROOF: the version is not the base (other), so the re-read meets other
-# bytes; no rebase is left (spent: the code's bound is the spec's 3), so
-# the code refuses, and the run ends refused (dpb.done). A version equal to
-# the base, or a rebase left, contradicts a premise.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../laws/doc_publish.bend as DocPublish

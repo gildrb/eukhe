@@ -9,7 +9,6 @@ use crate::session::DocumentCacheSizes;
 use crate::storage::MemoryStorage;
 use crate::types::{ConversationId, ConversationOwnership};
 
-/// Resolved values compare by bits: every one is exact.
 #[test]
 fn resolves_document_retention_over_its_ten_minute_default() {
   let retention = |document_retention_ms| {
@@ -33,12 +32,10 @@ fn resolves_document_retention_over_its_ten_minute_default() {
   );
 }
 
-/// Wait for every job queued on the Session line so far.
 async fn settle_line(harness: &Harness) {
   harness.read_on_line(async { Ok(()) }).await.unwrap();
 }
 
-/// An empty commit; its end evicts what expired.
 async fn empty_commit(harness: &Harness) {
   harness
     .commit(|_tx| async move { Ok(()) }, context())
@@ -98,7 +95,6 @@ async fn evicts_unobserved_harness_documents_under_the_live_retention_setting() 
   empty_commit(&harness).await;
   assert_eq!(harness.document_cache_sizes(), resident);
 
-  // A setting changed while the Harness runs applies at the next use.
   settings.update(|settings| settings.document_retention_ms = Some(0.0));
   assert!(harness
     .snapshot(&AGENT_DOC, conversation_id, context())

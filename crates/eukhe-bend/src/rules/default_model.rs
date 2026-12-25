@@ -1,16 +1,10 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 
-/// Why the saved default model (settings `defaultProvider`/`defaultModel`)
-/// cannot be the startup model. The startup chain never moves past the
-/// saved default in silence: the caller reports the reason.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum DefaultMiss {
-  /// The model catalog has no model with this provider and id.
   NotInCatalog,
-  /// The provider of the model has no credentials.
   NoCredentials,
-  /// The set `enabledModels` scope does not include the model.
   NotInScope,
 }
 
@@ -24,10 +18,6 @@ impl std::fmt::Display for DefaultMiss {
   }
 }
 
-/// What the resolution knows of the saved default model
-/// (`bend/default_model.bend` `In`): whether the full catalog has it,
-/// whether the catalog with credentials has it, and whether a set
-/// `--models` scope (the session is not continuing) leaves it out.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct SavedDefaultFacts {
   pub in_catalog: bool,
@@ -35,18 +25,11 @@ pub struct SavedDefaultFacts {
   pub out_of_scope: bool,
 }
 
-/// What the startup chain resolves with no model requested
-/// (`bend/default_model.bend` `Res`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum DefaultResolution {
-  /// The saved default runs.
   Saved,
-  /// The chain's pick without the saved default runs; in place of the
-  /// saved default (for this reason) when one is saved.
   Next(Option<DefaultMiss>),
-  /// Nothing is saved and no model has credentials.
   Nothing,
-  /// The saved default cannot run and no model runs in its place.
   Refused(DefaultMiss),
 }
 
@@ -55,25 +38,13 @@ fn read_miss(reader: &mut Reader<'_>) -> Result<DefaultMiss, WireError> {
   Ok(match reader.tag_of(3, "a reason")? {
     0 => DefaultMiss::NotInCatalog,
     1 => DefaultMiss::NoCredentials,
-    // `tag_of` answers a tag below 3: this is 2.
     _ => DefaultMiss::NotInScope,
   })
 }
 
-/// The resolution rule (`bend/default_model.bend` `resolve`, run by the
-/// compiled core): the saved default's checks in order (the catalog, the
-/// credentials, the scope), and whether the chain picks a model without
-/// it (`has_next`). A saved default without credentials never gives way
-/// to another provider.
-///
 /// # Panics
-///
-/// When the compiled core fails or answers out of shape: an inconsistent
-/// build ([`crate::expect_core`]).
 #[must_use]
 pub fn resolve_default(saved: Option<SavedDefaultFacts>, has_next: bool) -> DefaultResolution {
-  // The model ids are opaque to the rule: the saved default is 0 and
-  // the chain's pick 1.
   let mut request = Writer::new();
   let facts = saved.unwrap_or_default();
   request
@@ -95,7 +66,6 @@ pub fn resolve_default(saved: Option<SavedDefaultFacts>, has_next: bool) -> Defa
         }
       }
       1 => DefaultResolution::Nothing,
-      // `tag_of` answers a tag below 3: this is 2.
       _ => DefaultResolution::Refused(read_miss(reader)?),
     })
   })

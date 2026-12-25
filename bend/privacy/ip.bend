@@ -1,44 +1,6 @@
-# privacy/ip: which text at a candidate position of the outbound scrubber
-# (crates/eukhe-ai/src/privacy) is an IP address, as the compiled core
-# runs it (bend/ffi_privacy.bend; Rust: eukhe-bend rules/privacy.rs, asked
-# by eukhe-ai privacy/detect.rs). laws/privacy/ip.bend pins it against
-# spec/harness/privacy.bend.
-#
-# A candidate is the text before the position (`before`, the end of its
-# line: at most the 48 bytes before it) and the text from it (`rest`, at
-# most 48 chars: an address is at most 45 chars, and the grammar reads at
-# most two chars past one). Rust sends every char that is no ASCII as its
-# class: U+00AA (a word char) or U+00A0 (any other).
-#
-# 1. IPv6 (RFC 4291 text form): eight groups of 1 to 4 hex digits split
-#    by `:`, or fewer around one `::` (three to seven explicit groups); the
-#    last two groups may be written as an IPv4. One group holds a decimal
-#    digit (an IPv4 does). No word char, `:` or `.` touches it on either
-#    side. So `a::before`, `std::sync::Arc`, `dead::beef`, `xs[1::2]`, the
-#    loopback `::1` and the link-local `fe80::1` are no address. Its value
-#    (128 bits, however written) is no IPv4 compatible (`::/96`, which
-#    holds the loopback `::1` and the unspecified `::`) or mapped
-#    (`::ffff:0:0/96`) whose first octet is 0, 127 or 255: so
-#    `0:0:0:0:0:0:0:1`, `0:0:0::1` and `::ffff:127.0.0.1` are none.
-# 2. IPv4: four dotted decimal octets, 0 to 255, no leading zero. No word
-#    char or `.` before it, and no product name and `/` (`Chrome/120.0.0.0`);
-#    no word char after it, nor a `.` or `-` and a letter or digit (a fifth
-#    part, a pre-release). The first octet is not 0 (unspecified), 127
-#    (loopback) or 255 (mask, broadcast). Not in a version's context: the
-#    line before it, blanks dropped, ends with a requirement operator (`==`
-#    `>=` `<=` `~=` `!=` `^` `~`), or, quotes, `=`, `:`, `(`, `<`, `>`,
-#    `[`, `,` dropped too, its last word (ASCII letters, digits, `_`) holds
-#    `version` or is `ver`, `v`, `release` or `tag`, in any case.
-# 3. A candidate is an IPv6, else an IPv4, else none: the answer is the
-#    address's length in chars.
-
 import Base
 import ./context.bend as Cx
 
-# Symbols
-# -------
-
-# a char of rest, by what the grammar asks of it
 type Sym is Data:
   Dig{c: Char}
   Hx{c: Char}
@@ -56,8 +18,6 @@ def Sym.when(hit: Bool, y: Sym, miss: Sym) -> Sym:
     case False{}:
       miss
 
-# Dig: 0-9; Hx: a-f, A-F; Col: `:`; Dot: `.`; Let: the other ASCII
-# letters; Und: `_` and the word mark U+00AA; Dash: `-`; Oth: the rest
 def Sym.of(c: Char) -> Sym:
   match c:
     case Chr{+x}:
@@ -70,7 +30,6 @@ def Sym.list(s: String) -> List<&2, Sym>:
     case SCon{c, t}:
       Sym.of(c) <> Sym.list(t)
 
-# no word char, `:` or `.`
 def Sym.free(y: Sym) -> Bool:
   match y:
     case Dig{c}:
@@ -90,7 +49,6 @@ def Sym.free(y: Sym) -> Bool:
     case Oth{}:
       True{}
 
-# an ASCII letter or digit
 def Sym.alnum(y: Sym) -> Bool:
   match y:
     case Dig{c}:
@@ -110,7 +68,6 @@ def Sym.alnum(y: Sym) -> Bool:
     case Oth{}:
       False{}
 
-# a word char: an ASCII letter or digit, `_`, the word mark
 def Sym.word(y: Sym) -> Bool:
   match y:
     case Dig{c}:
@@ -130,10 +87,6 @@ def Sym.word(y: Sym) -> Bool:
     case Oth{}:
       False{}
 
-# Runs
-# ----
-
-# a run of chars, and what follows it
 type Cut is Data:
   Cut{s: String, rest: List<&2, Sym>}
 
@@ -142,7 +95,6 @@ def run.cons(c: Char, r: Cut) -> Cut:
     case Cut{h, rest}:
       Cut{SCon{c, h}, rest}
 
-# the hex digits at the start of ss, and what follows them
 def run(ss: List<&2, Sym>) -> Cut:
   match ss:
     case Nil{}:
@@ -166,7 +118,6 @@ def run(ss: List<&2, Sym>) -> Cut:
         case Oth{}:
           Cut{SNil{}, Oth{} <> t}
 
-# the decimal digits at the start of ss, and what follows them
 def drun(ss: List<&2, Sym>) -> Cut:
   match ss:
     case Nil{}:
@@ -190,16 +141,11 @@ def drun(ss: List<&2, Sym>) -> Cut:
         case Oth{}:
           Cut{SNil{}, Oth{} <> t}
 
-# Octets and quads
-# ----------------
-
-# a 3-digit octet a b c (a is no 0) is at most 255
 def le255(a: Char, b: Char, c: Char) -> Bool:
   match a b c:
     case Chr{+x} Chr{+y} Chr{z}:
       Bool.or(U32.is_lt(x, 50), Bool.and(U32.is_eq(x, 50), Bool.or(U32.is_lt(y, 53), Bool.and(U32.is_eq(y, 53), U32.is_le(z, 53)))))
 
-# 1 to 3 decimal digits, no leading zero, at most 255
 def oct_ok(ds: String) -> Bool:
   match ds:
     case SNil{}:
@@ -219,11 +165,9 @@ def oct_ok(ds: String) -> Bool:
                 case SCon{d, t4}:
                   False{}
 
-# four dotted decimal octets
 type Quad is Data:
   Quad{a: String, b: String, c: String, d: String}
 
-# a quad, and what follows it
 type QCut is Data:
   QCut{q: Quad, rest: List<&2, Sym>}
 
@@ -239,11 +183,9 @@ def oct.of(r: Cut) -> Maybe<&2, Cut>:
     case Cut{+ds, rest}:
       oct.ok(oct_ok(ds), ds, rest)
 
-# an octet at the start of ss (its whole digit run), and what follows it
 def oct(ss: List<&2, Sym>) -> Maybe<&2, Cut>:
   oct.of(drun(ss))
 
-# a dot, then an octet
 def dot_oct(ss: List<&2, Sym>) -> Maybe<&2, Cut>:
   match ss:
     case Nil{}:
@@ -295,27 +237,16 @@ def quad.a(m: Maybe<&2, Cut>) -> Maybe<&2, QCut>:
     case Some{Cut{a, rest}}:
       quad.b(a, dot_oct(rest))
 
-# a quad at the start of ss, and what follows it
 def quad(ss: List<&2, Sym>) -> Maybe<&2, QCut>:
   quad.a(oct(ss))
 
-# IPv6
-# ----
-
-# an address read: its groups (before the `::`, after it), and the IPv4
-# that ends it
 type Addr is Data:
   Full{gs: List<&2, String>, q: Maybe<&2, Quad>}
   Gap{l: List<&2, String>, r: List<&2, String>, q: Maybe<&2, Quad>}
 
-# the groups read so far: whether a `::` came, the groups before it,
-# the groups after it
 type Acc is Data:
   Acc{gap: Bool, l: List<&2, String>, r: List<&2, String>}
 
-# where the reader is: the start of the text; inside a group that started
-# at start, with room for that many more hex digits; inside a run of more
-# than four hex digits; where a group may start (after `::` or `:`)
 type Mode is Data:
   Begin{}
   Grp{start: List<&2, Sym>, room: Nat}
@@ -347,7 +278,6 @@ def Acc.addr(acc: Acc, q: Maybe<&2, Quad>) -> Addr:
 def finish(acc: Acc, q: Maybe<&2, Quad>, rest: List<&2, Sym>) -> Read:
   Got{Acc.addr(acc, q), rest}
 
-# the IPv4 that ends the address, read from its first group's start
 def quad_end(acc: Acc, m: Maybe<&2, QCut>) -> Read:
   match m:
     case None{}:
@@ -355,7 +285,6 @@ def quad_end(acc: Acc, m: Maybe<&2, QCut>) -> Read:
     case Some{QCut{q, rest}}:
       finish(acc, Some{q}, rest)
 
-# the group that started at start
 def group.of(r: Cut) -> String:
   match r:
     case Cut{g, rest}:
@@ -364,7 +293,6 @@ def group.of(r: Cut) -> String:
 def group(start: List<&2, Sym>) -> String:
   group.of(run(start))
 
-# the reading ends at rest, before a char that is no hex digit, `:` or `.`
 def read.stop(m: Mode, acc: Acc, rest: List<&2, Sym>) -> Read:
   match m:
     case Begin{}:
@@ -376,8 +304,6 @@ def read.stop(m: Mode, acc: Acc, rest: List<&2, Sym>) -> Read:
     case Open{}:
       finish(acc, None{}, rest)
 
-# a `:` that no hex digit or `:` follows: only where a group may start
-# does the reading end before it
 def read.colon(m: Mode, acc: Acc, rest: List<&2, Sym>) -> Read:
   match m:
     case Begin{}:
@@ -389,9 +315,6 @@ def read.colon(m: Mode, acc: Acc, rest: List<&2, Sym>) -> Read:
     case Open{}:
       finish(acc, None{}, rest)
 
-# read the address, one symbol at a time (the reader of
-# crates/eukhe-ai/src/privacy/detect.rs before the core ran it, symbol by
-# symbol)
 def read(ss: List<&2, Sym>, m: Mode, acc: Acc) -> Read:
   match ss:
     case Nil{}:
@@ -513,7 +436,6 @@ def read(ss: List<&2, Sym>, m: Mode, acc: Acc) -> Read:
         case Oth{}:
           read.stop(m, acc, Oth{} <> t)
 
-# the length of what an address holds besides its groups: an IPv4 is two
 def Quad.n(q: Maybe<&2, Quad>) -> Nat:
   match q:
     case None{}:
@@ -521,7 +443,6 @@ def Quad.n(q: Maybe<&2, Quad>) -> Nat:
     case Some{x}:
       2n
 
-# eight explicit groups, or three to seven around a `::`
 def counted(a: Addr) -> Bool:
   match a:
     case Full{+gs, q}:
@@ -530,7 +451,6 @@ def counted(a: Addr) -> Bool:
       +n = Nat.add(Nat.add(List.length(&2, String, l), List.length(&2, String, r)), Quad.n(q))
       Bool.and(Nat.is_le(3n, n), Nat.is_le(n, 7n))
 
-# g holds a decimal digit
 def dig_in(g: String) -> Bool:
   match g:
     case SNil{}:
@@ -545,7 +465,6 @@ def digs(gs: List<&2, String>) -> Bool:
     case g <> rest:
       Bool.or(dig_in(g), digs(rest))
 
-# a group holds a decimal digit, or an IPv4 ends the address
 def digit(a: Addr) -> Bool:
   match a:
     case Full{gs, q}:
@@ -560,7 +479,6 @@ def ans(ok: Bool, n: Nat) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# the chars before a position: the one before the last, the last
 def last2(s: String, p: Maybe<&2, Char>, q: Maybe<&2, Char>) -> Maybe<&2, Char> & Maybe<&2, Char>:
   match s:
     case SNil{}:
@@ -576,7 +494,6 @@ def last.of(r: Maybe<&2, Char> & Maybe<&2, Char>) -> Maybe<&2, Char>:
 def last(s: String) -> Maybe<&2, Char>:
   last.of(last2(s, None{}, None{}))
 
-# no word char, `:` or `.` before an IPv6
 def edge6(m: Maybe<&2, Char>) -> Bool:
   match m:
     case None{}:
@@ -584,7 +501,6 @@ def edge6(m: Maybe<&2, Char>) -> Bool:
     case Some{c}:
       Sym.free(Sym.of(c))
 
-# no word char or `.` follows an IPv6 (the reader stops at no hex digit)
 def after6(rest: List<&2, Sym>) -> Bool:
   match rest:
     case Nil{}:
@@ -592,14 +508,9 @@ def after6(rest: List<&2, Sym>) -> Bool:
     case y <> t:
       Sym.free(y)
 
-# the value of an address: 32 lowercase hex digits
-# -------------------------------------------------
-
-# a group as its four hex digits, lowercase
 def pad(+g: String) -> String:
   String.append(String.repeat("0", Nat.sub(4n, String.length(g))), String.to_lower(g))
 
-# groups as their hex digits, one after another
 def hexs(gs: List<&2, String>) -> String:
   match gs:
     case Nil{}:
@@ -607,7 +518,6 @@ def hexs(gs: List<&2, String>) -> String:
     case g <> rest:
       String.append(pad(g), hexs(rest))
 
-# a decimal number written after acc
 def dval(s: String, acc: U32) -> U32:
   match s:
     case SNil{}:
@@ -615,15 +525,12 @@ def dval(s: String, acc: U32) -> U32:
     case SCon{Chr{x}, t}:
       dval(t, U32.add(U32.mul(acc, 10), U32.sub(x, 48)))
 
-# the lowercase hex digit of a value 0 to 15
 def nib(+v: U32) -> Char:
   Chr{U32.add(v, U32.add(48, U32.mul(Bool.to_u32(U32.is_ge(v, 10)), 39)))}
 
-# a byte (0 to 255) as its two hex digits, then rest
 def byte(+v: U32, rest: String) -> String:
   SCon{nib(U32.shrn(v, 4n)), SCon{nib(U32.and(v, 15)), rest}}
 
-# an IPv4 as its eight hex digits
 def hexq(q: Quad) -> String:
   match q:
     case Quad{a, b, c, d}:
@@ -636,8 +543,6 @@ def mhexq(q: Maybe<&2, Quad>) -> String:
     case Some{x}:
       hexq(x)
 
-# the value of an address: its groups, the `::` filled with zero groups,
-# then its IPv4
 def value6(a: Addr) -> String:
   match a:
     case Full{gs, q}:
@@ -646,9 +551,6 @@ def value6(a: Addr) -> String:
       +n = Nat.add(Nat.add(List.length(&2, String, l), List.length(&2, String, r)), Quad.n(q))
       String.append(hexs(List.append(&2, String, l, List.append(&2, String, List.replicate(String, Nat.sub(8n, n), "0"), r))), mhexq(q))
 
-# a value that reaches no one: an IPv4 compatible (the first 96 bits
-# zero: `::1` and `::` too) or mapped (`::ffff:0:0/96`) whose first octet
-# is 0, 127 or 255
 def special6(+v: String) -> Bool:
   +o = String.drop(v, 24n)
   Bool.and(Bool.or(String.starts_with(v, "000000000000000000000000"), String.starts_with(v, "00000000000000000000ffff")), Bool.or(String.starts_with(o, "00"), Bool.or(String.starts_with(o, "7f"), String.starts_with(o, "ff"))))
@@ -668,20 +570,14 @@ def v6.go(ok: Bool, s: String) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# the IPv6 at the start of s after before: its length in chars
 def v6(before: String, s: String) -> Maybe<&2, Nat>:
   v6.go(edge6(last(before)), s)
 
-# IPv4
-# ----
-
-# not 0.x (unspecified), 127.x (loopback), 255.x (mask, broadcast)
 def first_ok(q: Quad) -> Bool:
   match q:
     case Quad{+a, b, c, d}:
       Bool.not(Bool.or(String.eq(a, "0"), Bool.or(String.eq(a, "127"), String.eq(a, "255"))))
 
-# no word char, `.` or `-` and an ASCII letter or digit after an IPv4
 def after4.sep(rest: List<&2, Sym>) -> Bool:
   match rest:
     case Nil{}:
@@ -712,7 +608,6 @@ def after4(rest: List<&2, Sym>) -> Bool:
         case Oth{}:
           True{}
 
-# an ASCII letter
 def alpha(m: Maybe<&2, Char>) -> Bool:
   match m:
     case None{}:
@@ -722,7 +617,6 @@ def alpha(m: Maybe<&2, Char>) -> Bool:
         case Chr{+x}:
           Bool.or(Cx.in(x, 65, 90), Cx.in(x, 97, 122))
 
-# no word char or `.` before an IPv4
 def Sym.edge4(y: Sym) -> Bool:
   match y:
     case Dig{c}:
@@ -742,7 +636,6 @@ def Sym.edge4(y: Sym) -> Bool:
     case Oth{}:
       True{}
 
-# the chars before an IPv4: no word char or `.`, no letter and `/`
 def edge4(r: Maybe<&2, Char> & Maybe<&2, Char>) -> Bool:
   match r:
     case (p, q):
@@ -767,14 +660,8 @@ def v4.go(ok: Bool, s: String) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# the IPv4 at the start of s after before: its length in chars
 def v4(+before: String, s: String) -> Maybe<&2, Nat>:
   v4.go(Bool.and(edge4(last2(before, None{}, None{})), Bool.not(Cx.vctx(before))), s)
 
-# The answer
-# ----------
-
-# the address at the start of rest after before (an IPv6, else an IPv4):
-# its length in chars
 def ip(+before: String, +rest: String) -> Maybe<&2, Nat>:
   Maybe.or(&2, Nat, v6(before, rest), v4(before, rest))

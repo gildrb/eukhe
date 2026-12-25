@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW settle_reached
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
@@ -13,7 +11,6 @@ def pc.NZ(n: Nat, A: Type) -> Type:
     case 1n+p:
       Unit
 
-# 1+n is not 0
 def pc.succ_zero(-A: Type, -n: Nat, e: {1n+n == 0n : Nat}) -> A:
   %e : pc.NZ(_, A)
   Unit{}
@@ -25,7 +22,6 @@ def pc.le_zero_eq(x: Nat, e: {Nat.is_le(x, 0n) == True{} : Bool}) -> {x == 0n : 
     case 1n+p:
       LLogicLogic.absurd({1n+p == 0n : Nat}, e)
 
-# h + x <= m <= h leaves x = 0
 def pc.rest_zero(h: Nat, x: Nat, m: Nat, e1: {Nat.is_le(Nat.add(h, x), m) == True{} : Bool}, e2: {Nat.is_le(m, h) == True{} : Bool}) -> {x == 0n : Nat}:
   match h m:
     case 0n 0n:

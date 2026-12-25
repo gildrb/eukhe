@@ -5,9 +5,6 @@ use serde_json::Value;
 
 use eukhe_core::mcp::AcpMcpServerConfig;
 
-/// Why an ACP `session/new` `mcpServers` list fails admission (the TS
-/// `resolveAcpMcpServers` texts, verbatim): the ACP `invalid params`
-/// `reason`.
 #[derive(Debug, thiserror::Error)]
 pub enum AcpMcpConfigError {
   #[error("MCP server names must start with an alphanumeric character and contain at most 64 alphanumeric, underscore, or hyphen characters")]
@@ -38,7 +35,6 @@ pub enum AcpMcpConfigError {
   UrlNotHttp { server: String },
 }
 
-/// Which name/value list of a server an entry belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum EntryLabel {
   Header,
@@ -54,16 +50,12 @@ impl std::fmt::Display for EntryLabel {
   }
 }
 
-/// Why admitted ACP MCP servers cannot add their tools (TS
-/// `acpMcpToolNames`): the ACP internal error's details.
 #[derive(Debug, thiserror::Error)]
 pub enum AcpMcpToolNameError {
   #[error("Invalid ACP MCP server name: {name}")]
   InvalidName { name: String },
 }
 
-/// Wire shape of one `session/new` `mcpServers` entry (ACP SDK
-/// `McpServer` union: stdio by `command`, http by `type`).
 #[derive(Debug)]
 struct WireServer {
   name: String,
@@ -86,15 +78,10 @@ enum WireKind {
   },
 }
 
-/// TS `SERVER_NAME_PATTERN`: admission allows up to 64 characters.
 const SERVER_NAME_PATTERN_MAX: usize = 64;
 
-/// TS `acpMcpToolNames` pattern: tool names stay within providers'
-/// 64-char tool-name limits (`mcp_list_tools_<name>`).
 const TOOL_NAME_PATTERN_MAX: usize = 48;
 
-/// TS `/^[A-Za-z0-9][A-Za-z0-9_-]{0, max-1}$/`: one leading alphanumeric,
-/// then up to `max - 1` more of alphanumerics, `_`, or `-`.
 fn server_name_matches_pattern(name: &str, max: usize) -> bool {
   let mut chars = name.chars();
   let first = chars.next().is_some_and(|c| c.is_ascii_alphanumeric());
@@ -106,7 +93,6 @@ fn server_name_matches_pattern(name: &str, max: usize) -> bool {
     && rest.chars().count() < max
 }
 
-/// Node `validateHeaderName`: an RFC 7230 token.
 fn valid_header_name(name: &str) -> bool {
   !name.is_empty()
     && name.chars().all(|c| {
@@ -118,15 +104,12 @@ fn valid_header_name(name: &str) -> bool {
     })
 }
 
-/// Node `validateHeaderValue`: printable + HTAB, no NUL/CR/LF.
 fn valid_header_value(value: &str) -> bool {
   value
     .chars()
     .all(|c| c == '\t' || (' '..='~').contains(&c) || c as u32 >= 0x80)
 }
 
-/// TS `entries()`: name/value pairs into a map with duplicate detection.
-/// Header identity is case-insensitive; environment identity is exact.
 fn entries(
   server: &str,
   label: EntryLabel,
@@ -174,10 +157,6 @@ fn entries(
   Ok(result)
 }
 
-/// The SDK zod entry filter (`vecSkipError(zMcpServer)`): entries that
-/// do not match the `McpServer` union are silently DROPPED before the
-/// handler sees them. Required fields are strict; unknown keys (including
-/// `type` on stdio entries) are stripped by the schema.
 fn parse_wire(server: &Value) -> Option<WireServer> {
   let object = server.as_object()?;
   let name = object.get("name")?.as_str()?.to_string();
@@ -185,8 +164,6 @@ fn parse_wire(server: &Value) -> Option<WireServer> {
     .get("type")
     .and_then(Value::as_str)
     .unwrap_or_default();
-  // Union order matters: http matches before stdio, so an entry with
-  // url+headers AND command parses as http.
   if server_type == "http" || server_type == "sse" {
     let url = object.get("url")?.as_str()?.to_string();
     let headers = pair_list(object, "headers")?;
@@ -225,8 +202,6 @@ fn string_list(object: &serde_json::Map<String, Value>, key: &str) -> Option<Vec
     .collect()
 }
 
-/// z.array(zHttpHeader)/z.array(zEnvVariable): a single invalid item fails
-/// the whole entry (unlike the top-level vecSkipError).
 fn pair_list(object: &serde_json::Map<String, Value>, key: &str) -> Option<Vec<(String, String)>> {
   let list = object.get(key)?.as_array()?;
   list
@@ -239,8 +214,6 @@ fn pair_list(object: &serde_json::Map<String, Value>, key: &str) -> Option<Vec<(
     .collect()
 }
 
-/// Validate an http(s) URL without embedded credentials (TS `new URL`
-/// parsing plus the protocol/username/password checks).
 fn validate_http_url(server: &str, url: &str) -> Result<(), AcpMcpConfigError> {
   let Some(parsed) = parse_url(url) else {
     return Err(::core::convert::Into::into(AcpMcpConfigError::InvalidUrl {
@@ -264,9 +237,6 @@ struct ParsedUrl {
   password: Option<String>,
 }
 
-/// Minimal URL split for the admission checks: scheme, credentials, rest.
-/// Handles exactly what the TS checks read — `url.protocol`,
-/// `url.username`, and `url.password`.
 fn parse_url(url: &str) -> Option<ParsedUrl> {
   let (scheme, rest) = url.split_once(':')?;
   if scheme.is_empty()
@@ -287,9 +257,6 @@ fn parse_url(url: &str) -> Option<ParsedUrl> {
   })
 }
 
-/// Resolve the wire `mcpServers` array into session server configs,
-/// porting the TS validation exactly (error text included). The session
-/// cwd is attached to every stdio server.
 pub fn resolve_acp_mcp_servers(
   servers: &[Value],
   cwd: &Path,
@@ -297,8 +264,6 @@ pub fn resolve_acp_mcp_servers(
   let mut names: HashSet<String> = HashSet::new();
   let mut resolved = Vec::new();
   for server in servers {
-    // Schema-invalid entries are dropped before validation (SDK
-    // `vecSkipError`): admission never reports them.
     let Some(WireServer { name, kind }) = parse_wire(server) else {
       continue;
     };
@@ -342,8 +307,6 @@ pub fn resolve_acp_mcp_servers(
   Ok(resolved)
 }
 
-/// TS `new URL(url).toString()` lowercases the scheme; admission echoes
-/// nothing back on the wire, so the port mirrors just that normalization.
 fn normalize_url(url: &str) -> String {
   match url.split_once(':') {
     Some((scheme, rest)) if !scheme.is_empty() => format!("{}:{}", scheme.to_lowercase(), rest),
@@ -351,9 +314,6 @@ fn normalize_url(url: &str) -> String {
   }
 }
 
-/// The tool names an ACP MCP server adds (TS `acpMcpToolNames`):
-/// `mcp_list_tools_<name>` and `mcp_call_<name>` per server. Names that
-/// pass admission but overflow the tool-name limit fail here.
 pub fn acp_mcp_tool_names(
   servers: &[AcpMcpServerConfig],
 ) -> Result<Vec<String>, AcpMcpToolNameError> {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_adaptive_else_flag
-#
-# PROOF: both requests read the answer back (LAMF.mfb.ans); Fx.adaptive
-# of None is Fx.flag with the default false, the flag request's decision.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

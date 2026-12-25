@@ -9,54 +9,29 @@ use crate::cron::store::{
 };
 use crate::cron::{AgentCronJob, DEFAULT_HEARTBEAT_DELIVERY_MODE};
 
-/// The embedding's cron wiring for the kernel's `rlm_heartbeat.*` host
-/// requests (TS daemon-mode wires its `AgentCronJobStore.forSessionArtifacts()`
-/// into the session runtime): the shared store plus the durable session
-/// identity the kernel-created jobs bind to.
 #[derive(Clone)]
 pub struct KernelCronWiring {
-  /// The daemon worker's scheduled-jobs store.
   pub store: std::sync::Arc<crate::cron::store::AgentCronJobStore>,
-  /// The session identity kernel-created jobs bind to; `None` until the
-  /// embedding knows it (the engine falls back to the in-memory
-  /// manager's identity).
   pub binding: Option<KernelCronBinding>,
-  /// The post-mutation seam for kernel `rlm_heartbeat.*` requests (TS
-  /// daemon-mode's `removeQueuedHeartbeatFollowUp` +
-  /// `cronScheduler.wake()` inside its rlm heartbeat controllers):
-  /// the daemon worker's hook; `None` leaves mutations unannounced
-  /// (the embedded/standalone default).
   pub mutation_hook: Option<RlmHeartbeatMutationHook>,
 }
 
-/// The live/durable session identity for kernel-created rlm heartbeats.
 #[derive(Clone, Debug)]
 pub struct KernelCronBinding {
-  /// The live active session id the daemon routes commands by (TS
-  /// `options.activeSessionId`): the supervisor's `heartbeat_manage`
-  /// resolves it.
   pub active_session_id: String,
-  /// The durable session id the store partitions by.
   pub session_id: String,
-  /// The durable session file the rebind pass moves jobs through.
   pub session_file: String,
-  /// The session working directory.
   pub cwd: String,
 }
 
-// Opaque like the store it carries: the store handle has no meaningful
-// debug form, and config structs embedding the wiring derive `Debug`.
 impl std::fmt::Debug for KernelCronWiring {
   fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     f.debug_struct("KernelCronWiring")
       .field("binding", &self.binding)
-      // The store + the hook are deliberately opaque (the type has no
-      // meaningful debug form): `..` documents the omission.
       .finish_non_exhaustive()
   }
 }
 
-/// The `snake_case` heartbeat payload returned to the rlm-heartbeat skill.
 #[must_use]
 pub fn rlm_heartbeat_host_response(job: &AgentCronJob) -> Value {
   json!({
@@ -75,31 +50,16 @@ pub fn rlm_heartbeat_host_response(job: &AgentCronJob) -> Value {
   })
 }
 
-/// One kernel `rlm_heartbeat.*` mutation: the changed job plus the
-/// daemon-side post-mutation work it owes (TS daemon-mode runs
-/// `removeQueuedHeartbeatFollowUp` and `cronScheduler.wake()` inside its
-/// `createRlmHeartbeatForState` / `updateRlmHeartbeatForState` /
-/// `deleteRlmHeartbeatForState` controllers).
-///
-/// `drop_queued` is the TS update condition: instruction/interval/pause/
-/// delivery updates withdraw the queued fire, a label-only or resume-only
-/// update does not, and every delete does.
 #[derive(Debug, Clone)]
 pub struct RlmHeartbeatMutation {
   pub job: AgentCronJob,
   pub drop_queued: bool,
 }
 
-/// The embedding's seam for kernel rlm heartbeat mutations: invoked by the
-/// `rlm_heartbeat.*` host handlers after the store mutation, before the
-/// response returns. The daemon worker installs the hook that withdraws
-/// the queued fire and re-arms the scheduler.
 pub type RlmHeartbeatMutationHook = std::sync::Arc<
   dyn Fn(RlmHeartbeatMutation) -> Pin<Box<dyn Future<Output = ()> + Send>> + Send + Sync,
 >;
 
-/// One handled `rlm_heartbeat.*` request: the wire response plus the
-/// mutation the request made (catalog reads carry none).
 #[derive(Debug)]
 pub struct RlmHeartbeatHostOutcome {
   pub response: Value,
@@ -115,14 +75,7 @@ impl RlmHeartbeatHostOutcome {
   }
 }
 
-/// Handle an `rlm_heartbeat.*` host request from the bundled rlm-heartbeat
-/// skill. These heartbeats are internal to the active session and never read
-/// or mutate the user-level /heartbeat.
-///
 /// # Errors
-///
-/// Returns an error when the request payload's fields are invalid, the
-/// schedule text cannot be parsed, or the request type is unknown.
 pub fn handle_rlm_heartbeat_host_request(
   request_type: &str,
   payload: &Value,
@@ -165,7 +118,6 @@ pub fn handle_rlm_heartbeat_host_request(
                 .map(rlm_heartbeat_host_response)
                 .collect::<Vec<_>>(),
         }),
-        // A catalog read mutates nothing: no post-mutation work.
         mutation: None,
       })
     }
@@ -187,8 +139,6 @@ pub fn handle_rlm_heartbeat_host_request(
         ..Default::default()
       };
       let heartbeat = store.create_rlm_heartbeat(&create_input)?;
-      // TS `createRlmHeartbeatForState` never withdraws a queued
-      // fire; it only wakes the scheduler.
       Ok(RlmHeartbeatHostOutcome::changed(
         Some(heartbeat),
         /*drop_queued*/ false,
@@ -232,14 +182,11 @@ pub fn handle_rlm_heartbeat_host_request(
           now: Some(now),
         },
       )?;
-      // TS wakes only when the update found the job.
       Ok(RlmHeartbeatHostOutcome::changed(heartbeat, drop_queued))
     }
     "rlm_heartbeat.delete" => {
       let id = required("id")?;
       let heartbeat = store.delete_rlm_heartbeat(active_session_id, id, now)?;
-      // TS `deleteRlmHeartbeatForState` always withdraws the
-      // queued fire of the deleted job.
       Ok(RlmHeartbeatHostOutcome::changed(
         heartbeat, /*drop_queued*/ true,
       ))
@@ -248,7 +195,6 @@ pub fn handle_rlm_heartbeat_host_request(
   }
 }
 
-/// The session identity fields heartbeat creation needs.
 pub struct SessionBinding {
   pub session_id: String,
   pub session_file: String,

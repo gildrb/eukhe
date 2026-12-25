@@ -1,33 +1,15 @@
-# glob/items: globset's regex of parsed tokens (step 2 of bend/glob/), as
-# lists of byte items: one byte of a class (`One`) or any run of bytes of
-# a class (`Star`). globset's regex reads bytes (`(?-u)`), so `?` and
-# `[..]` take one byte of the UTF-8 text, and a class with a non-ASCII
-# char holds that char's bytes as regex-syntax reads `\xNN` escapes.
-# `case_insensitive` folds ASCII letters only (`(?-u)(?i)`).
-
 import Base
 import ./parse.bend as GParse
 
-# Items
-# -----
-
-# the builder options a caller sets: `*`, `?` never match `/` (sep:
-# globset's literal_separator); ASCII letters match either case (fold)
 type Opts is Data:
   Opts{sep: Bool, fold: Bool}
 
-# a range of bytes
 type BR is Data:
   BR{lo: U32, hi: U32}
 
-# a class of bytes
 type BC is Data:
-  # every byte (regex `.`: globset sets dot_matches_new_line)
   BAny{}
-  # every byte but `/` (`[^/]`)
   BNotSl{}
-  # the bytes of the ranges (none of them when negated); with fold, an
-  # ASCII letter of either case
   BSet{neg: Bool, fold: Bool, rs: List<&2, BR>}
 
 type It is Data:
@@ -55,11 +37,9 @@ def utf8.b(+x: U32, rest: List<&2, U32>, b: Bool) -> List<&2, U32>:
     case False{}:
       utf8.c(x, rest, U32.is_lt(x, 2048))
 
-# the UTF-8 bytes of the char of code x, before rest
 def utf8(+x: U32, rest: List<&2, U32>) -> List<&2, U32>:
   utf8.b(x, rest, U32.is_lt(x, 128))
 
-# the UTF-8 bytes of a text
 def bytes(s: String) -> List<&2, U32>:
   match s:
     case SNil{}:
@@ -74,7 +54,6 @@ def lit.go(bs: List<&2, U32>, +fold: Bool) -> List<&2, It>:
     case +b <> r:
       One{BSet{False{}, fold, [BR{b, b}]}} <> lit.go(r, fold)
 
-# each byte as a range of itself, before rest
 def singles(bs: List<&2, U32>, rest: List<&2, BR>) -> List<&2, BR>:
   match bs:
     case Nil{}:
@@ -87,7 +66,6 @@ def split_last.cons(b: U32, p: List<&2, U32> & U32) -> List<&2, U32> & U32:
     case (i, l):
       (b <> i, l)
 
-# a non-empty byte list: all but the last, and the last
 def split_last(r: List<&2, U32>, b: U32) -> List<&2, U32> & U32:
   match r:
     case Nil{}:
@@ -116,9 +94,6 @@ def rg.k(+lo: U32, +hi: U32, rest: List<&2, BR>, same: Bool) -> List<&2, BR>:
     case False{}:
       rg.multi(utf8(lo, Nil{}), hi, rest)
 
-# the regex class items of the range lo..hi: lo's bytes, then a `-`
-# between lo's last byte and hi's first, then hi's other bytes; one char
-# alone is its bytes
 def rg.bytes(+lo: U32, +hi: U32, rest: List<&2, BR>) -> List<&2, BR>:
   rg.k(lo, hi, rest, U32.is_eq(lo, hi))
 
@@ -145,7 +120,6 @@ def one_or_star(sep: Bool, star: Bool) -> It:
     case False{} False{}:
       One{BAny{}}
 
-# the alternatives of globset's regex of one token
 def tok(o: Opts, t: GParse.Tok) -> List<&2, List<&2, It>>:
   match o:
     case Opts{sep, +fold}:
@@ -179,7 +153,6 @@ def seq.cross(as: List<&2, List<&2, It>>, +bs: List<&2, List<&2, It>>) -> List<&
     case a <> r:
       List.append(&2, List<&2, It>, seq.pre(a, bs), seq.cross(r, bs))
 
-# the alternatives of one token list: each token's alternatives in turn
 def seq(+o: Opts, ts: List<&2, GParse.Tok>) -> List<&2, List<&2, It>>:
   match ts:
     case Nil{}:
@@ -194,7 +167,6 @@ def alts(+o: Opts, xs: List<&2, List<&2, GParse.Tok>>) -> List<&2, List<&2, It>>
     case a <> r:
       List.append(&2, List<&2, It>, seq(o, a), alts(o, r))
 
-# globset's regex of the pattern, as alternatives of byte items
 def items(o: Opts, g: GParse.Glob) -> List<&2, List<&2, It>>:
   match g:
     case GParse.Glob{xs, solo}:

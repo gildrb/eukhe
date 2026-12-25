@@ -14,14 +14,6 @@ use serde::{Deserialize, Serialize};
 
 use super::bridge::{content_preview, QueuedInput, QueuedMode};
 
-/// One withdrawn input: its lane, content, the entry it is placed as when
-/// not `pi.user`, and origin. `id` is the withdrawn submission's id when the
-/// input had one (an abort withdrew it from the inbox); admissions an input
-/// pause held before their submission carry none and preview by content
-/// alone. `request` is the request id its resubmission carries, fixed when
-/// it entered the store: a resubmission repeated after a crash (the store
-/// cleared only after it) dedupes onto the admitted one, so the input is
-/// delivered once (spec O7). Inputs a build before it stored carry none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub(crate) struct WithdrawnInput {
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -48,17 +40,12 @@ impl From<&QueuedInput> for WithdrawnInput {
   }
 }
 
-/// The request id of the resubmission of the withdrawn submission `id`:
-/// one per withdrawn submission, since a resubmitted input is a new
-/// submission with its own id.
 #[must_use]
 pub(crate) fn resubmit_request(id: eukhe_durable::types::SubmissionId) -> String {
   format!("resubmit:{id}")
 }
 
 impl WithdrawnInput {
-  /// The queue-strip projection of this input (the id is not live: the
-  /// projection only ever compares identity within one worker life).
   #[must_use]
   pub(crate) fn queued(&self) -> QueuedInput {
     QueuedInput {
@@ -78,7 +65,6 @@ impl WithdrawnInput {
   }
 }
 
-/// The `eukhe.daemon.suspended` document value.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct SuspendedState {
   #[serde(default)]
@@ -88,8 +74,6 @@ pub(crate) struct SuspendedState {
 }
 
 impl SuspendedState {
-  /// The queue-strip rows: abort-suspended inputs first, then the
-  /// pause-held ones (both lanes interleave by mode in the projection).
   #[must_use]
   pub(crate) fn queued(&self) -> Vec<QueuedInput> {
     self
@@ -101,8 +85,6 @@ impl SuspendedState {
   }
 }
 
-/// The document checkpoints when both lists empty, so a cleared queue
-/// collapses its history like the inbox does.
 fn suspended_checkpoint_when(
   value: &JsonObject,
   _ops: &[eukhe_chord::delta::Op],
@@ -117,7 +99,6 @@ fn suspended_checkpoint_when(
   empty("suspended") && empty("held")
 }
 
-/// Version 1 inputs carry no origin: they read as the user's input.
 fn migrate_suspended(value: &JsonObject, _from: u64) -> Result<SuspendedState, CallbackError> {
   let origin = to_json(&InputOrigin::User)?;
   let mut value = value.clone();
@@ -151,12 +132,7 @@ static SUSPENDED_DOC: ConversationDoc<SuspendedState> = if let Ok(token) = Conve
   panic!("eukhe.daemon.suspended has a valid version")
 };
 
-/// Read the withdrawn inputs of `conversation_id` (defaults when never
-/// written).
-///
 /// # Errors
-///
-/// The document cannot be read or decoded.
 pub(crate) async fn read_suspended(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -172,11 +148,7 @@ pub(crate) async fn read_suspended(
   }
 }
 
-/// Replace the withdrawn inputs of `conversation_id` in one commit.
-///
 /// # Errors
-///
-/// The commit fails, or a value does not encode.
 pub(crate) async fn write_suspended(
   harness: &Harness,
   conversation_id: ConversationId,

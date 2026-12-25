@@ -13,30 +13,16 @@ use crate::harness::live::LIVE_DOC;
 use crate::session::{SessionError, SessionResult};
 use crate::types::{SubmissionSettlement, TaskId};
 
-/// The header every send of a request carries its idempotency key in.
 pub const IDEMPOTENCY_KEY_HEADER: &str = "Idempotency-Key";
 
-/// What the `request` phase does with its request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Send {
-  /// Record one more send, then send it.
   Go,
-  /// It ends unknown: nothing is sent.
   Interrupted,
-  /// It never went out and its run was stopped: nothing to report.
   Unsent,
 }
 
-/// What a run of `mode` does with a request that went out `sends` times
-/// before, to a provider that drops every repeat of its key or not
-/// (`dedups`), which may then go out again `resends` times after the
-/// first: the compiled core's verdict for its journal (intended, then one
-/// start per send).
-///
 /// # Errors
-///
-/// A verdict the core never gives a request that is not ended (an
-/// inconsistent build).
 pub(super) fn decide(sends: u32, dedups: bool, resends: u32, mode: Mode) -> SessionResult<Send> {
   let journal = std::iter::once(Record::Intended).chain((0..sends).map(|_| Record::Started));
   let dedup = if dedups {
@@ -62,28 +48,18 @@ pub(super) fn decide(sends: u32, dedups: bool, resends: u32, mode: Mode) -> Sess
   }
 }
 
-/// The idempotency key of the request of attempt `attempt` of the
-/// generation `task`, in the provider session `provider_session`: the
-/// same for every send of that request, another for every other request.
 pub(super) fn key(provider_session: &str, task: TaskId, attempt: u64) -> String {
   once::key(provider_session, &format!("request:{task}:{attempt}"))
 }
 
-/// Why a cut request is not sent again.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Cut {
-  /// A restart found it cut; its provider declares no deduplication.
   Undeclared,
-  /// A restart found it cut; it went out again as often as
-  /// `retry.maxResends` allows.
   Capped,
-  /// Its run was stopped.
   Stopped,
 }
 
 impl Cut {
-  /// Why a restart of a run of `mode` does not send again a request to a
-  /// provider that drops every repeat of its key or not (`dedups`).
   pub(super) fn of(mode: Mode, dedups: bool) -> Self {
     if mode == Mode::Stop {
       Self::Stopped
@@ -95,14 +71,6 @@ impl Cut {
   }
 }
 
-/// The ledger's record of the request of attempt `attempt` of the
-/// runtime's generation to `model` (`provider/model-id`), sent under the
-/// idempotency key `key`, cut as `cut` says and never answered: what was
-/// cut, why it is not sent again, and the money the host's budget keeps
-/// counted for it (its reservation, charged in full by the restart) until
-/// its usage is known. A model request's outcome is settled by its
-/// provider's usage report, never by the user, so the record asks
-/// nothing of the user.
 fn unknown(
   runtime: &Runtime,
   attempt: u64,
@@ -143,13 +111,7 @@ fn unknown(
   })
 }
 
-/// The request a stopped run leaves unknown: the ledger's record of the
-/// request of attempt `attempt` (key `key`) when it went out (`sends`
-/// times) and no reply came, else nothing.
-///
 /// # Errors
-///
-/// The clock, or an inconsistent build ([`decide`]).
 pub(super) fn cut_by_stop(
   runtime: &Runtime,
   attempt: u64,
@@ -163,12 +125,6 @@ pub(super) fn cut_by_stop(
   }
 }
 
-/// The run goes on after its request of attempt `attempt` to `model`
-/// (key `key`) was cut and is not sent again (`cut`): the request is
-/// noted unknown and, in the same commit, what it streamed before the cut
-/// (a committed partial) becomes its aborted entry with its usage, and the
-/// generation prepares a new request (`next`, the next attempt: a new
-/// effect with its own key and reservation, sr141).
 pub(super) async fn go_on_interrupted(
   runtime: &Runtime,
   attempt: u64,
@@ -194,12 +150,6 @@ pub(super) async fn go_on_interrupted(
     .await
 }
 
-/// End the run: its request of attempt `attempt` to `model` (key `key`)
-/// was cut, is not sent again (`cut`), and the run made as many new
-/// requests after cut ones as `retry.maxRetries` allows. The run's inputs
-/// settle `unanswered` with `request_interrupted`, and, in the same
-/// commit, the request is noted unknown and what it streamed before the
-/// cut becomes its aborted entry with its usage.
 pub(super) async fn fail_interrupted(
   runtime: &Runtime,
   attempt: u64,

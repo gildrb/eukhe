@@ -27,8 +27,6 @@ mod durable_store;
 
 use durable_store::{legacy_storage, try_read_transcript};
 
-/// One saved-session fixture: header, display name, and a user/assistant
-/// exchange.
 fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> PathBuf {
   let path = dir.join(format!("{id}.jsonl"));
   let mut content = format!(
@@ -51,8 +49,6 @@ fn write_fixture(dir: &Path, id: &str, name: &str, turns: &[(&str, &str)]) -> Pa
   path
 }
 
-/// The daemon-connection ask behind one raw command: the hello-greeting
-/// envelope, the request, and the response line.
 fn ask(socket: &Path, command: &serde_json::Value) -> Option<serde_json::Value> {
   let stream = eukhe_types::platform::transport::connect_std(socket).ok()?;
   let write_half = stream.try_clone().ok()?;
@@ -79,12 +75,6 @@ fn ask(socket: &Path, command: &serde_json::Value) -> Option<serde_json::Value> 
   serde_json::from_str(&response).ok()
 }
 
-/// The create config with the faux engine's script file (the daemon
-/// worker's verification seam: `{"engine": "faux", ...}` drives the
-/// REAL agent engine over the scripted provider, so the send path has a
-/// real worker with real session persistence behind it — the resumed
-/// fixture file gains the reply's user message exactly like a live
-/// session would).
 fn faux_engine_config(dir: &Path, responses: &[&str]) -> serde_json::Value {
   let script = dir.join("faux-engine.json");
   std::fs::write(
@@ -99,7 +89,6 @@ fn faux_engine_config(dir: &Path, responses: &[&str]) -> serde_json::Value {
     .to_string(),
   )
   .expect("write faux script");
-  // Every client create names the session's working directory.
   serde_json::json!({ "script": script.to_string_lossy(), "cwd": dir.to_string_lossy() })
 }
 
@@ -126,11 +115,6 @@ fn view_options(socket: &Path, session_dir: &Path, config: serde_json::Value) ->
   }
 }
 
-/// The reply composer against a LIVE session: the space arm, the typed
-/// reply, and Enter deliver the prompt through the view's UNATTACHED
-/// roster client (the supervisor routes it — the verification item),
-/// the status reports the send, and the session's own transcript holds
-/// the reply.
 #[tokio::test]
 async fn reply_to_live_session_delivers_the_prompt() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -138,12 +122,8 @@ async fn reply_to_live_session_delivers_the_prompt() {
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
   let supervisor = spawn_supervisor(dir.path());
-  // Two scripted responses: the warm-up turn consumes the first, the
-  // view's reply the second.
   let config = faux_engine_config(dir.path(), &["warm reply", "the reply landed"]);
 
-  // Create the live session through the daemon itself (the roster row
-  // the view lists).
   let created = ask(
     &supervisor.0.socket,
     &serde_json::json!({ "type": "create", "config": config }),
@@ -157,8 +137,6 @@ async fn reply_to_live_session_delivers_the_prompt() {
     .and_then(serde_json::Value::as_str)
     .expect("the created session is live")
     .to_string();
-  // The raw roster must carry the fresh worker before the view runs
-  // (the view's rows come from roster_subscribe's snapshot).
   let roster_carries = |tries: usize| {
     (0..tries).any(|attempt| {
       if attempt > 0 {
@@ -238,7 +216,6 @@ async fn reply_to_live_session_delivers_the_prompt() {
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 1000 },
-      // The live row sits at the top of the Idle section.
       AgentsStep::Key("space".to_string()),
       AgentsStep::Type("ping".to_string()),
       AgentsStep::Key("enter".to_string()),
@@ -286,11 +263,6 @@ async fn reply_to_live_session_delivers_the_prompt() {
   );
 }
 
-/// The reply composer against a SAVED row: the space arm shows the
-/// resume placeholder, Enter resumes the fixture into a live session
-/// (`create` with the session path) and delivers the reply, and the
-/// fixture's durable storage (imported on that open) gains the reply's
-/// user message.
 #[tokio::test]
 async fn reply_to_saved_session_resumes_and_sends() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -311,8 +283,6 @@ async fn reply_to_saved_session_resumes_and_sends() {
   let plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 1000 },
-      // The saved row lists in the Inactive section; it is the
-      // only row.
       AgentsStep::Key("space".to_string()),
       AgentsStep::WaitRender {
         needle: "Write a prompt to resume this session".to_string(),
@@ -351,7 +321,6 @@ async fn reply_to_saved_session_resumes_and_sends() {
     reply_persisted,
     "the resumed session's storage holds the reply: {texts:?}"
   );
-  // The resumed session is live on the daemon.
   let list = ask(&supervisor.0.socket, &serde_json::json!({ "type": "list" }))
     .expect("the list answered")
     .get("data")

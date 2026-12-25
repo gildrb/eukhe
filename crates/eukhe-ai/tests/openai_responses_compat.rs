@@ -16,7 +16,6 @@ fn model(provider: &str, id: &str) -> Model {
   get_builtin_model(provider, id).expect("model")
 }
 
-/// `{ ...base, ...patch }` on the model's JSON shape.
 fn with_fields(base: &Model, patch: &JsonValue) -> Model {
   let mut value = serde_json::to_value(base).expect("model json");
   let object = value.as_object_mut().expect("model object");
@@ -45,8 +44,6 @@ fn done_response() -> MockResponse {
   MockResponse::sse("data: [DONE]\n\n")
 }
 
-/// Streams `model` with `options` (api key and fetch filled in) against
-/// `response`; returns the single captured request and the final message.
 async fn run(
   model: &Model,
   context: &TranscriptContext,
@@ -111,8 +108,6 @@ fn gpt_5_4() -> Model {
   model("openai", "gpt-5.4")
 }
 
-// openai-responses provider defaults
-
 #[tokio::test]
 async fn omits_reasoning_when_no_reasoning_is_requested() {
   let model = model("github-copilot", "gpt-5-mini");
@@ -160,8 +155,6 @@ async fn forwards_required_tool_choice() {
   assert_eq!(tools[0]["name"], json!("ping"));
 }
 
-/// eukhe: the provider-neutral forced choices: `"required"`, and
-/// `{type: "function", name}` for a named tool.
 #[tokio::test]
 async fn maps_forced_simple_tool_choices() {
   let mut seen = Vec::new();
@@ -244,11 +237,6 @@ async fn sets_strict_mode_explicitly_for_cloudflare_openai_responses_tools() {
   );
 }
 
-/// Thinking off (the caller turns reasoning off) sends the model's disable
-/// mode: `none` for `OpenAI`'s GPT-5.6 generation (`none-effort`), else the
-/// lowest effort the model offers (`lowest-effort`), also on hosts without
-/// the explicit `none` (GitHub Copilot) and on xAI. A request that names no
-/// effort and does not turn reasoning off sends no `reasoning`.
 #[tokio::test]
 async fn sends_the_off_effort_when_thinking_is_off() {
   for (provider, model_id, effort) in [
@@ -479,7 +467,6 @@ async fn omits_openai_cache_affinity_headers_when_cache_retention_is_none() {
   assert_eq!(captured.client_request_id, None);
 }
 
-/// `expect(actual).toBeCloseTo(expected, 12)`.
 fn assert_close(actual: f64, expected: f64) {
   assert!(
     (actual - expected).abs() < 0.5e-12,
@@ -493,7 +480,6 @@ async fn applies_cost_multiplier_for_requested_and_returned_service_tier() {
     ("gpt-5.4", "priority", "priority", 2.0),
     ("gpt-5.5", "priority", "priority", 2.5),
     ("gpt-5.5", "flex", "flex", 0.5),
-    // GPT-6 models report Fast mode as "fast" even when "priority" is requested (#10034)
     ("gpt-6-luna", "priority", "fast", 2.0),
     ("gpt-6-luna", "fast", "fast", 2.0),
   ] {
@@ -538,8 +524,6 @@ async fn applies_cost_multiplier_for_requested_and_returned_service_tier() {
   }
 }
 
-// openai-responses max_output_tokens compat
-
 #[tokio::test]
 async fn sends_max_output_tokens_by_default() {
   let mut options = ProviderStreamOptions::default();
@@ -549,9 +533,6 @@ async fn sends_max_output_tokens_by_default() {
   assert_eq!(request.body["max_output_tokens"], json!(1024));
 }
 
-/// A Responses request asks for at most 64000 output tokens
-/// (`OPENAI_MAX_OUTPUT_TOKENS`) and never more than the model's max; a
-/// local backend takes the model's whole max.
 #[tokio::test]
 async fn holds_max_output_tokens_under_the_host_ceiling() {
   let hosted = gpt_5_4();
@@ -568,7 +549,6 @@ async fn holds_max_output_tokens_under_the_host_ceiling() {
   assert_eq!(sent, [json!(64_000), json!(hosted.max_tokens)]);
 }
 
-/// Hosted Responses models respect the output ceiling even without a caller cap.
 #[tokio::test]
 async fn bundled_catalog_models_take_the_host_ceiling() {
   let catalog: JsonValue = serde_json::from_str(include_str!(

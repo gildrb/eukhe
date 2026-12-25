@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW strict_within_cap
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 import ../base/nat.bend as LNat
-
-# The strict schema budget
-# ------------------------
 
 def pi.take_len(xs: List<&2, If.ToolPrio>, n: Nat) -> {Nat.is_le(List.length(&2, If.ToolPrio, List.take(&2, If.ToolPrio, xs, n)), n) == True{} : Bool}:
   match xs n:

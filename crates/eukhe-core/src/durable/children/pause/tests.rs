@@ -13,7 +13,6 @@ use crate::durable::rlm::tests::{
 };
 use crate::durable::EukheSession;
 
-/// The text of each user entry, in transcript order.
 fn user_texts(all: &[EntryRecord]) -> Vec<String> {
   all
     .iter()
@@ -36,8 +35,6 @@ fn user_texts(all: &[EntryRecord]) -> Vec<String> {
     .collect()
 }
 
-/// Queue `text` as a steer of `origin` (it starts a run when the session
-/// is idle), then tell the run pause it arrived.
 async fn deliver(
   session: &EukheSession,
   text: &str,
@@ -80,7 +77,6 @@ async fn a_pause_finishes_the_running_call_holds_the_next_request_and_keeps_mess
   let id = submit(&session, "go").await;
   wait_for_live_output(&live, "started\n").await;
 
-  // Paused while the cell runs: the cell is not cancelled, it finishes.
   pause
     .set(PauseAction::Pause, &BACKGROUND_CONTEXT)
     .await
@@ -99,10 +95,8 @@ async fn a_pause_finishes_the_running_call_holds_the_next_request_and_keeps_mess
       held: true
     }
   );
-  // No new model request started.
   assert_eq!(fixture.faux.state().call_count, 1);
 
-  // A note waits; the user's words wake the run.
   deliver(
     &session,
     "a note from a sibling",
@@ -124,8 +118,6 @@ async fn a_pause_finishes_the_running_call_holds_the_next_request_and_keeps_mess
       .collect::<Vec<_>>(),
     [(false, "started\n42".to_owned())]
   );
-  // The run went on where it parked: one more request, which read the
-  // kept messages once, in arrival order, after the call's result.
   assert_eq!(
     user_texts(&all),
     ["go", "a note from a sibling", "the user's words"]
@@ -135,9 +127,6 @@ async fn a_pause_finishes_the_running_call_holds_the_next_request_and_keeps_mess
   session.close(&BACKGROUND_CONTEXT).await.expect("close");
 }
 
-/// Bug 5a (docs/harness.md H5.7): a report reaches the paused idle worker
-/// and starts a run, which holds before its first request; the user's
-/// message that wakes it joins that first request, not the next round.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_run_started_while_paused_takes_the_waking_message_into_its_first_request() {
   let _kernel = kernel_test_lock().await;
@@ -168,8 +157,6 @@ async fn a_run_started_while_paused_takes_the_waking_message_into_its_first_requ
   assert_eq!(settle(&session, report).await, SubmissionStatus::Done);
   assert_eq!(settle(&session, words).await, SubmissionStatus::Done);
   let all = entries(&session).await;
-  // One request, which read the report and the user's words, in order,
-  // before its reply.
   assert_eq!(fixture.faux.state().call_count, 1);
   assert_eq!(
     user_texts(&all),

@@ -36,18 +36,12 @@ use eukhe_chord::json::{from_json, JsonValue};
 use eukhe_durable::harness::types::InputSubmissionDraft;
 use eukhe_durable::harness::{LiveState, LIVE_DOC};
 
-/// A new session id (a `UUIDv7`, the form the engine stores).
 #[must_use]
 pub fn new_session_id() -> String {
   uuid::Uuid::now_v7().to_string()
 }
 
-/// Open `config` as a session of an embedding host: each of its runs, and
-/// a budget set before its first prompt, is an SDK run (B15).
-///
 /// # Errors
-///
-/// The session's storage, settings, models or harness do not open.
 pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSession, OpenError> {
   let config = SessionConfig {
     run_kind: RunKind::Sdk,
@@ -56,8 +50,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   eukhe_core::durable::open_session(config, cx).await
 }
 
-/// Run a fallible ledger operation off the async executor. A failed
-/// join and a refusal by the ledger retain their own error types.
 async fn ledger<T, E>(
   operation: impl FnOnce() -> Result<T, E> + Send + 'static,
 ) -> anyhow::Result<T>
@@ -70,20 +62,7 @@ where
     .map_err(Into::into)
 }
 
-/// Submit `text` to `conversation` of `session` as the user's input, as a
-/// new run of the session (its limits renewed: [`set_budget`], the limits
-/// set for it while the session was idle used up; a `/b` prefix of `text`
-/// fills it with the presets and limits it asks, and the model gets what
-/// follows the prefix), wait until its run settles, then until the
-/// conversation is idle (continuations, queued input and compaction
-/// included).
-///
 /// # Errors
-///
-/// A `/b` prefix that does not read, the run's limits do not fill (a
-/// `budget.*` setting that is no limit, a ledger that cannot be written),
-/// the submission is refused (the session closed, `cx` cancelled), or a
-/// wait fails.
 pub async fn prompt(
   session: &EukheSession,
   conversation: &Conversation,
@@ -101,13 +80,7 @@ pub async fn prompt(
   Ok(())
 }
 
-/// The chat models of `models` whose providers have credentials (a stored
-/// key or login, the provider's environment key, or a configured
-/// `apiKey`).
-///
 /// # Errors
-///
-/// An auth check or a provider's model list fails.
 pub async fn available_models(models: &Models) -> anyhow::Result<Vec<Model>> {
   models
     .get_available(None, eukhe_ai::auth::AuthOperationOptions::default())
@@ -115,13 +88,7 @@ pub async fn available_models(models: &Models) -> anyhow::Result<Vec<Model>> {
     .map_err(|error| anyhow::anyhow!("list the available models: {error}"))
 }
 
-/// Start streaming `conversation`'s events: one batch per commit, from the
-/// moment of the call. The stream's start is its [`Events::snapshot`].
-///
 /// # Errors
-///
-/// The session's harness cannot attach the watch (closed, `cx`
-/// cancelled).
 pub async fn watch(
   session: &EukheSession,
   conversation: &Conversation,
@@ -131,19 +98,13 @@ pub async fn watch(
     eukhe_durable::harness::watch_events(session.harness(), conversation.id(), cx).await?;
   let (sender, batches) = mpsc::unbounded_channel();
   stream.start(Arc::new(move |batch, _cx| {
-    // A dropped receiver only means nobody reads any more.
     let _ = sender.send(batch);
     futures::future::ready(Ok(())).boxed()
   }))?;
   Ok(Events { stream, batches })
 }
 
-/// The ledger of `conversation`'s steps a restart could not tell the
-/// outcome of and treated as not run, oldest first, corrected or not.
-///
 /// # Errors
-///
-/// The ledger cannot be read (the session closed, `cx` cancelled).
 pub async fn unknown_effects(
   session: &EukheSession,
   conversation: &Conversation,
@@ -155,13 +116,7 @@ pub async fn unknown_effects(
   )
 }
 
-/// Correct `conversation`'s uncorrected entry `id` as `resolution`: the
-/// entry as corrected, or `None` when the ledger holds no uncorrected
-/// entry of that id (never noted, or corrected already).
-///
 /// # Errors
-///
-/// The commit fails (the session closed, `cx` cancelled).
 pub async fn resolve_unknown_effect(
   session: &EukheSession,
   conversation: &Conversation,
@@ -185,13 +140,7 @@ pub async fn resolve_unknown_effect(
   )
 }
 
-/// Follow `conversation`'s ledger: the current ledger first, then the
-/// ledger after every change (an effect noted or resolved). Dropping the
-/// stream stops it.
-///
 /// # Errors
-///
-/// The session's harness cannot attach the watch (closed).
 pub fn watch_unknown_effects(
   session: &EukheSession,
   conversation: &Conversation,
@@ -204,12 +153,7 @@ pub fn watch_unknown_effects(
   )?)
 }
 
-/// The ledger of the irreversible effects that ran in `session` (a root
-/// session's: its subagents' too), by id.
-///
 /// # Errors
-///
-/// The ledger cannot be read (the session closed, `cx` cancelled).
 pub async fn ran_effects(session: &EukheSession, cx: &Context) -> anyhow::Result<Vec<RanEffect>> {
   Ok(
     eukhe_durable::harness::effects::read_ran_effects(session.harness(), session.main().id(), cx)
@@ -217,13 +161,7 @@ pub async fn ran_effects(session: &EukheSession, cx: &Context) -> anyhow::Result
   )
 }
 
-/// Follow the ledger of the irreversible effects that ran in `session`:
-/// the current ledger first, then the ledger after every effect recorded.
-/// Dropping the stream stops it.
-///
 /// # Errors
-///
-/// The session's harness cannot attach the watch (closed).
 pub fn watch_ran_effects(session: &EukheSession, cx: &Context) -> anyhow::Result<RanEffectUpdates> {
   Ok(eukhe_durable::harness::effects::watch_ran_effects(
     session.harness(),
@@ -232,30 +170,13 @@ pub fn watch_ran_effects(session: &EukheSession, cx: &Context) -> anyhow::Result
   )?)
 }
 
-/// Which runs of a session [`set_budget`] limits.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BudgetScope {
-  /// As `/budget set`: the limits of the running run, or, while the
-  /// session runs nothing, of its next run only (a `/b` pair of that
-  /// prompt going over them). Limits set for the next run are in the
-  /// budget's ledger before [`set_budget`] answers: a session opened
-  /// again after a crash still starts its next run with them.
   Run,
-  /// The session's standing limits, as a create's `budget` config: every
-  /// run's from now on, the running run's included.
   Standing,
 }
 
-/// Set the limits of `session`'s runs that `scope` names (each prompt is
-/// a run): a dimension `limits` leaves unset fills as the session's runs
-/// do (`budget.limits` off: unlimited, until finished). Answers the
-/// budget's state; limits for the next run show in its `next`.
-///
 /// # Errors
-///
-/// The session draws from another session's budget (the [`BudgetError`]
-/// `NotRoot`), a `budget.*` setting is no limit, the session's live state
-/// does not read, or the ledger cannot be written.
 pub async fn set_budget(
   session: &EukheSession,
   limits: impl Into<RunLimits>,
@@ -264,8 +185,6 @@ pub async fn set_budget(
 ) -> anyhow::Result<BudgetReport> {
   let gate = session.budget();
   let limits = limits.into();
-  // Standing limits never depend on the main conversation. For a run,
-  // choose the ledger operation from the same pi.live snapshot we read.
   let set = match scope {
     BudgetScope::Standing => BudgetGate::set_standing,
     BudgetScope::Run => {
@@ -285,15 +204,7 @@ pub async fn set_budget(
   ledger(move || set(&gate, limits)).await
 }
 
-/// Add `amounts` to `session`'s budget; answers the budget's state. A
-/// session that used its budget up works again; a session without a
-/// budget gets `amounts` as its budget.
-///
 /// # Errors
-///
-/// The session's budget comes from a parent session (the [`BudgetError`]
-/// `NotRoot`: add to the parent's), the sum is too large, or the ledger
-/// cannot be written.
 pub async fn add_budget(
   session: &EukheSession,
   amounts: BudgetAmounts,
@@ -302,41 +213,23 @@ pub async fn add_budget(
   ledger(move || gate.add(amounts)).await
 }
 
-/// The state of `session`'s budget: its limits and what is free, held,
-/// spent and lent to child sessions. `None`: the session has no budget.
-///
 /// # Errors
-///
-/// The read did not finish (the runtime is shutting down).
 pub async fn budget_report(session: &EukheSession) -> anyhow::Result<Option<BudgetReport>> {
   let gate = session.budget();
   Ok(tokio::task::spawn_blocking(move || gate.report()).await?)
 }
 
-/// Follow `session`'s budget: the receiver holds the budget's state and
-/// changes with every reservation, settlement, allotment to a child and
-/// added budget, so a host can show it and react (add budget when the
-/// phase leaves [`budget::BudgetPhase::Working`]).
 #[must_use]
 pub fn watch_budget(session: &EukheSession) -> tokio::sync::watch::Receiver<Option<BudgetReport>> {
   session.budget().watch()
 }
 
-/// Follow `session`'s plan notices: a plan window's last reading passed
-/// `100 - budget.planReserve` percent used while limits are off (once per
-/// window until a reading below the line). The run continues.
 #[must_use]
 pub fn watch_plan_notices(session: &EukheSession) -> tokio::sync::broadcast::Receiver<PlanNotice> {
   session.budget().plan_notices()
 }
 
-/// Audit `session`'s budget: every record of its ledger replayed, and the
-/// settled spends added up against the total the budget reports.
-///
 /// # Errors
-///
-/// The session has no budget (the [`BudgetError`] `NoBudget`), or its
-/// ledger does not read.
 pub async fn audit_budget(session: &EukheSession) -> anyhow::Result<BudgetAudit> {
   let gate = session.budget();
   let audit = ledger(move || gate.audit()).await?;
@@ -349,38 +242,29 @@ pub async fn audit_budget(session: &EukheSession) -> anyhow::Result<BudgetAudit>
   })
 }
 
-/// A conversation's event stream (see [`watch`]).
 pub struct Events {
   stream: AgentEventStream,
   batches: mpsc::UnboundedReceiver<AgentEventBatch>,
 }
 
 impl Events {
-  /// The conversation's state when the stream started.
   #[must_use]
   pub fn snapshot(&self) -> &SnapshotEvent {
     self.stream.snapshot()
   }
 
-  /// The next batch, waiting for one; `None` once the stream stopped and
-  /// every batch was read.
   pub async fn next(&mut self) -> Option<AgentEventBatch> {
     self.batches.recv().await
   }
 
-  /// The next batch already delivered, without waiting. After
-  /// [`prompt`] returns, [`Events::delivered`] makes every batch it
-  /// committed readable here.
   pub fn try_next(&mut self) -> Option<AgentEventBatch> {
     self.batches.try_recv().ok()
   }
 
-  /// Resolves once every batch committed so far is readable.
   pub async fn delivered(&self) {
     self.stream.delivered().await;
   }
 
-  /// Stop the stream; batches already delivered stay readable.
   pub async fn stop(&self) {
     self.stream.stop().await;
   }

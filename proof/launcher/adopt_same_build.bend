@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW adopt_same_build
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher
 import ../base/logic/nat.bend as LLogicNat
-
-# (A6) adopt_same_build
-# ---------------------
 
 def ps.AD(x: La.Adoption, A: Type) -> Type:
   match x:

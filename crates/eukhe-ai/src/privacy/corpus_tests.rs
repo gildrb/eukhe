@@ -1,8 +1,6 @@
 use super::*;
 
-/// Code and data that pass the scrubber unchanged, one snippet each.
 pub(super) const UNTOUCHED: &[&str] = &[
-    // CSS
     "a::before { content: \"\\2192\"; }",
     ".btn::after { content: ''; display: block; }",
     "p::first-line, li::marker { color: #ffcc00; }",
@@ -15,7 +13,6 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "background: url(\"data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNkYPhfDwAChwGA60e6kgAAAABJRU5ErkJggg==\");",
     "color: rgba(0, 0, 0, 0.5); transition: all 0.3s;",
     ".sk-folding-cube-animation-delay { animation-delay: 0.3s; }",
-    // Rust, C++, PHP, Ruby
     "use std::fmt::Display;",
     "impl std::fmt::Debug for Foo {}",
     "Foo::bar(baz)",
@@ -33,13 +30,11 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "std::cout << \"ab::cd\" << std::endl;",
     "u32::MAX + i64::from(1)",
     "crate::a1::b2::c3",
-    // Python
     "evens = xs[::2]; odds = xs[1::2]; rev = xs[::-1]",
     "grid[0:10, 1:3]",
     "@dataclass\nclass Point:",
     "@app.route(\"/users/<int:id>\")",
     "result = a @ b.T",
-    // Versions
     "version = \"1.2.3.4\"",
     "\"version\": \"4.17.21\"",
     "v0.10.62",
@@ -51,16 +46,12 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "tag v1.2.3.4-rc1, release 2.4.1.3-beta",
     "[assembly: AssemblyVersion(\"1.2.3.4\")]",
     "go 1.21.0",
-    // Git
     "commit 3f2a9c1d8e7b6a5f4e3d2c1b0a9f8e7d6c5b4a39",
     "Merge: 1a2b3c4 5d6e7f8",
     "git checkout a1b2c3d && git cherry-pick 4e5f6a7",
-    // UUIDs
     "id: \"550e8400-e29b-41d4-a716-446655440000\"",
     "019a0000-0000-7000-8000-000000000001",
-    // Colors
     "fill=\"#ffcc00\" stroke=\"#FFF\"",
-    // Times
     "2026-11-01T12:34:56.789Z",
     "[2026-11-01 12:34:56,789] INFO started",
     "created_at: 1730419200000",
@@ -68,24 +59,20 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "2026-11-01T12:00:00+0000 and +05:30",
     "Date.UTC(2024, 0, 1)",
     "12:34:56",
-    // Long literals
     "const MAX: u64 = 18446744073709551615;",
     "Number.MAX_SAFE_INTEGER === 9007199254740991",
     "let n = 1234567890123;",
     "1_000_000_000_000",
     "3.141592653589793",
     "x = 1.4526018159083012",
-    // Base64, base32, digests
     "assert_eq!(encode(b\"foobar\"), \"Zm9vYmFy\");",
     "\"SGVsbG8sIFdvcmxkIQ==\"",
     "QG27EKNQC5TKFMCG",
     "md5: CB32B1C9311E88B86491FCE424F6961B",
     "sha256:9f86d081884c7d659a2feaa0c55ad015a3bf4f1b2b0b822cd15d6c15b0f00a08",
-    // JSON and ids
     "{\"id\": 1234567890123456789, \"user_id\": \"u_8f3a2b\", \"order\": \"ORD-2024-000123\"}",
     "{\"zip\": \"94103-1234\", \"ext\": \"x123\"}",
     "{\"count\": 12, \"next\": \"/api/items?page=2&per_page=100\"}",
-    // Numbers that look like phones
     "const PORT = 8080; const TIMEOUT_MS = 30000;",
     "x = a +1.5e10;",
     "count += 12345678;",
@@ -94,33 +81,28 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "range(1000000, 9999999)",
     "ISBN 978-0-13-468599-1",
     "bump 20241101-120000-0001",
-    // Imports and paths
     "import { foo } from \"../lib/utils/index.js\";",
     "use crate::privacy::Scrubber;",
     "#include <boost/asio.hpp>",
     "from django.db import models",
     "/usr/local/lib/python3.12/site-packages/numpy/__init__.py",
     "C:\\Program Files\\Git\\bin\\git.exe",
-    // Dotted names and URLs
     "foo.bar.baz",
     "window.location.href = \"/login\";",
     "self.config.api.base_url",
     "package com.example.app;",
     "os.path.join(root, \"a.txt\")",
     "fetch(\"https://api.example.com/v1/users\")",
-    // `@` that is no email
     "<img src=\"icon@2x.png\" srcset=\"logo@3x.webp 3x\">",
     "\"@types/node\": \"^20.11.5\"",
     "git clone git@github.com:org/repo.git",
     "user@host:~$ ls",
     "\"repository\": \"git@gitlab.com:group/project.git\"",
-    // `Bearer` that is no credential
     "Use Bearer authentication for every request.",
     "headers[\"Authorization\"] = f\"Bearer {token}\"",
     "Authorization: Bearer ${process.env.TOKEN}",
     "\"Bearer \" + accessToken",
     "Bearer authentication_scheme_description_text",
-    // Addresses that identify no one
     "listen 0.0.0.0:8080; proxy_pass http://127.0.0.1:3000;",
     "netmask 255.255.255.0",
     "bind [::1]:9000",
@@ -129,17 +111,12 @@ pub(super) const UNTOUCHED: &[&str] = &[
     "connect 0:0:0::1 now",
     "connect ::ffff:127.0.0.1 now",
     "ab:cd:ef:01:23:45",
-    // Hashline reads
     "[foo.css#1A2B]\n12:a::before {",
-    // Uppercase identifiers
     "const SHA256_DIGEST_LENGTH = 32; ES256 HS512",
-    // Published test card numbers
     "stripe test card 4242 4242 4242 4242, exp 12/34",
     "4111111111111111",
 ];
 
-/// Personal values in context: the text, and the value in it that must
-/// become a reversible token.
 pub(super) const PERSONAL: &[(&str, &str)] = &[
   (
     "\"author\": \"A. Writer <writer@example.org>\"",
@@ -158,10 +135,7 @@ pub(super) const PERSONAL: &[(&str, &str)] = &[
   ("mapped ::ffff:192.0.2.128 here", "::ffff:192.0.2.128"),
 ];
 
-/// Credentials in context: the text, and the secret in it that must
-/// never reach the provider.
 pub(super) fn secrets() -> Vec<(String, String)> {
-  // (text before, the secret's prefix, the rest of the secret, text after)
   const PARTS: &[(&str, &str, &str, &str)] = &[
     (
       "OPENAI_API_KEY=",
@@ -243,7 +217,6 @@ pub(super) fn secrets() -> Vec<(String, String)> {
     .collect()
 }
 
-/// No detector changes code or data: the corpus passes byte for byte.
 #[test]
 fn code_and_data_pass_unchanged() {
   let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
@@ -257,7 +230,6 @@ fn code_and_data_pass_unchanged() {
   assert_eq!(changed, Vec::<(&str, String)>::new());
 }
 
-/// Every personal value leaves as a token and comes back as itself.
 #[test]
 fn personal_values_become_tokens_that_come_back() {
   let scrubber = Scrubber::new(&[], TokenMap::default());
@@ -268,7 +240,6 @@ fn personal_values_become_tokens_that_come_back() {
   }
 }
 
-/// Restoring the scrubbed corpus gives the corpus back.
 #[test]
 fn the_corpus_round_trips() {
   let scrubber = Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default());
@@ -281,8 +252,6 @@ fn the_corpus_round_trips() {
   }
 }
 
-/// The addresses of `spans` (start, end) that the scan reaches: none
-/// inside another.
 fn reached(text: &str, spans: impl Iterator<Item = (usize, usize)>) -> Vec<&str> {
   let mut done = 0;
   let mut found = Vec::new();
@@ -295,9 +264,6 @@ fn reached(text: &str, spans: impl Iterator<Item = (usize, usize)>) -> Vec<&str>
   found
 }
 
-/// The addresses the core answers at every position of `text` where an
-/// address could start after a boundary (no word char before it), asked
-/// directly, one candidate per position: no gate.
 fn core_addresses(text: &str) -> Vec<&str> {
   let mut starts = Vec::new();
   let mut candidates = Vec::new();
@@ -318,7 +284,6 @@ fn core_addresses(text: &str) -> Vec<&str> {
   )
 }
 
-/// The addresses the scrubber's one call per text finds (`Ips::of`).
 fn scrubber_addresses(text: &str) -> Vec<&str> {
   let ips = detect::Ips::of(text);
   reached(
@@ -329,11 +294,6 @@ fn scrubber_addresses(text: &str) -> Vec<&str> {
   )
 }
 
-/// Bridge (the core's IP grammar, laws/privacy/ip.bend): every position
-/// of every snippet, asked of the core directly, holds no address in code
-/// and data, and exactly the personal values that are IP addresses
-/// (`std::net::IpAddr` reads them); the scrubber's gated call finds the
-/// same addresses.
 #[test]
 fn the_core_finds_exactly_the_personal_addresses() {
   let secrets = secrets();
@@ -361,10 +321,6 @@ fn the_core_finds_exactly_the_personal_addresses() {
   assert_eq!(seen, expected);
 }
 
-/// Regression (a remote session corrupted a stylesheet): the model read
-/// `a::before` as `aIP_4d040core` and wrote that back. Now the model reads
-/// the stylesheet as it is (a personal value in it as a token), and the
-/// file it writes back from what it read is the file, byte for byte.
 #[test]
 fn a_stylesheet_read_and_written_back_through_the_scrub_is_unchanged() {
   let file = "/* staging origin 203.0.113.7 */\n.card::before { content: \"\"; }\n.card::after,\nli::marker { color: #ffcc00; }\n";

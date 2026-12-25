@@ -1,18 +1,7 @@
-# eukhe: lemmas the proofs of area admission share: logic
-
 import Base
 import ../../../bend/admission.bend as Ad
 import ./admission/terms.bend as AT
 
-# ---- admission ----
-
-# proof_admission: the admission laws of laws/admission.bend (rule H3 of
-# its header) over the model in bend/admission.bend.
-
-# Logic
-# -----
-
-# a type picked by a Bool: a rewrite through it refutes False == True
 def ad.BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
     case True{}:
@@ -24,7 +13,6 @@ def ad.absurd(-A: Type, e: {False{} == True{} : Bool}) -> A:
   %e : ad.BD(_, A, Unit)
   Unit{}
 
-# what a count of mode m, class c sees of ticket mb
 def ad.at(+m: Ad.Mode, +c: Ad.Cls, mb: Maybe<&2, Ad.Tk>) -> Bool:
   match mb:
     case None{}:
@@ -34,9 +22,6 @@ def ad.at(+m: Ad.Mode, +c: Ad.Cls, mb: Maybe<&2, Ad.Tk>) -> Bool:
 
 def ad.absurd_t(-A: Type, e: {True{} == False{} : Bool}) -> A:
   ad.absurd(A, Equal.sym(Bool, True{}, False{}, e))
-
-# Bools and numbers
-# -----------------
 
 def ad.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -52,17 +37,12 @@ def ad.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       ad.absurd({b == True{} : Bool}, e)
 
-# a Some{c} that is not: refuted through its class
 def ad.mis(m: Maybe<&2, Ad.Cls>, c: Ad.Cls) -> Bool:
   match m:
     case None{}:
       False{}
     case Some{d}:
       Ad.Cls.eq(d, c)
-
-# The invariant: no lost wake-up, and background slots only while no
-# interactive request waits
-# ------------------------------------------------------------------
 
 def ad.ok.n(+l: Ad.Lim, +hi: Nat, +wi: Nat, +hb: Nat, +wb: Nat) -> Bool:
   Bool.and(Bool.not(Maybe.is_some(&2, Ad.Cls, Ad.pick.go(Ad.room(l, Nat.add(hi, hb)), wi, hi, wb))), AT.calm.n(wi, hb))
@@ -82,7 +62,6 @@ def ad.ok.tr(-l: Ad.Lim, -a1: Nat, -a2: Nat, -a3: Nat, -a4: Nat, -b1: Nat, -b2: 
   %e4 : {ad.ok.n(l, a1, a2, a3, _) == True{} : Bool}
   h
 
-# an interactive waiter: no slot is free
 def ad.ok_room(r: Bool, -w: Nat, -hi: Nat, -wb: Nat, -c: Bool, h: {Bool.and(Bool.not(Maybe.is_some(&2, Ad.Cls, Ad.pick.go(r, 1n+w, hi, wb))), c) == True{} : Bool}) -> {r == False{} : Bool}:
   match r:
     case True{}:
@@ -97,9 +76,6 @@ def ad.isg(m: Maybe<&2, Ad.Tk>) -> Bool:
     case _:
       False{}
 
-# Logic
-# -----
-
 def al.Clash(b: Bool, G: Type) -> Type:
   match b:
     case False{}:
@@ -107,7 +83,6 @@ def al.Clash(b: Bool, G: Type) -> Type:
     case True{}:
       G
 
-# True == False proves anything
 def al.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
   %Equal.sym(Bool, True{}, False{}, e) : al.Clash(_, G)
   Unit{}
@@ -120,7 +95,6 @@ def ad.m_bg(-X: Type, -m: Maybe<&2, Ad.Cls>, e: {m == Some{Ad.Bg{}} : Maybe<&2, 
   %e : ad.BD(ad.mis(_, Ad.Bg{}), X, Unit)
   u
 
-# ticket mb with status x
 def ad.set(mb: Maybe<&2, Ad.Tk>, x: Ad.Sts) -> Maybe<&2, Ad.Tk>:
   match mb:
     case None{}:
@@ -128,10 +102,6 @@ def ad.set(mb: Maybe<&2, Ad.Tk>, x: Ad.Sts) -> Maybe<&2, Ad.Tk>:
     case Some{Ad.Tk{c, s}}:
       Some{Ad.Tk{c, x}}
 
-# Finding, setting and dropping a ticket by its number
-# ----------------------------------------------------
-
-# the status of a model ticket as the live controller finds it
 def al.st(m: Maybe<&2, Ad.Tk>) -> Maybe<&2, Ad.Sts>:
   match m:
     case None{}:

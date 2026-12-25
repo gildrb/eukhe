@@ -21,8 +21,6 @@ fn catalog_model(models: &Models, provider: &str, id: &str) -> Model {
     .unwrap_or_else(|| panic!("{provider}/{id} in the catalog"))
 }
 
-/// A capabilities row: `native` capabilities with their dialect, every
-/// other capability unsupported, in [`Capability::ALL`] order.
 fn row(
   provider: &str,
   api: &str,
@@ -173,8 +171,6 @@ fn unsupported_of<T: std::fmt::Debug>(result: Result<T, CapabilityError>) -> Uns
 #[tokio::test]
 async fn an_operation_the_provider_lacks_is_unsupported_before_any_auth_or_request() {
   let models = models();
-  // groq has no capability rules and no credential: reaching auth would
-  // fail with an auth error instead.
   let groq = catalog_model(&models, "groq", "llama-3.1-8b-instant");
   let options = ModelsCapabilityOptions::default;
   let context = || Context {

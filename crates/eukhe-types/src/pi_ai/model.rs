@@ -12,25 +12,19 @@ use super::settings::{
 use super::string_enum::string_enum;
 use super::{Api, ClassifierApi, ImageApi, JsonValue, ProviderId};
 
-/// Per-million-token prices of one pricing tier (TS `ModelCostRates`).
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCostRates {
-  /// $/million tokens.
   #[serde(serialize_with = "super::js_number::serialize")]
   pub input: f64,
-  /// $/million tokens.
   #[serde(serialize_with = "super::js_number::serialize")]
   pub output: f64,
-  /// $/million tokens.
   #[serde(serialize_with = "super::js_number::serialize")]
   pub cache_read: f64,
-  /// $/million tokens.
   #[serde(serialize_with = "super::js_number::serialize")]
   pub cache_write: f64,
 }
 
-/// A request-wide pricing tier.
 #[derive(Debug, Clone, Copy, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCostTier {
@@ -42,12 +36,10 @@ pub struct ModelCostTier {
   pub cache_read: f64,
   #[serde(serialize_with = "super::js_number::serialize")]
   pub cache_write: f64,
-  /// Use this tier for requests whose total input usage exceeds this token count.
   pub input_tokens_above: u64,
 }
 
 impl ModelCostTier {
-  /// The tier's rates.
   #[must_use]
   pub const fn rates(&self) -> ModelCostRates {
     ModelCostRates {
@@ -59,7 +51,6 @@ impl ModelCostTier {
   }
 }
 
-/// A model's prices.
 #[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelCost {
@@ -71,13 +62,11 @@ pub struct ModelCost {
   pub cache_read: f64,
   #[serde(serialize_with = "super::js_number::serialize")]
   pub cache_write: f64,
-  /// Request-wide pricing tiers. The highest matching input threshold applies to the full request.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tiers: Option<Vec<ModelCostTier>>,
 }
 
 impl ModelCost {
-  /// The base rates.
   #[must_use]
   pub const fn rates(&self) -> ModelCostRates {
     ModelCostRates {
@@ -89,7 +78,6 @@ impl ModelCost {
   }
 }
 
-/// Cache-safe image resize profile.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelImageResizeOptions {
@@ -97,33 +85,26 @@ pub struct ModelImageResizeOptions {
   pub max_width: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_height: Option<u64>,
-  /// Maximum base64-encoded payload size in bytes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_bytes: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub jpeg_quality: Option<u64>,
 }
 
-/// Image input limits.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelImageInputLimits {
-  /// Cache-safe resize profile applied before a new image enters conversation history.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub resize: Option<ModelImageResizeOptions>,
-  /// Maximum images accepted in one provider message.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_per_message: Option<u64>,
-  /// Maximum images accepted across one provider request.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_per_request: Option<u64>,
 }
 
-/// Provider input limits.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ModelInputLimits {
-  /// Maximum serialized provider request size in bytes.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_request_bytes: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -131,7 +112,6 @@ pub struct ModelInputLimits {
 }
 
 string_enum! {
-    /// An input or output modality.
     pub enum Modality {
         Text => "text",
         Image => "image",
@@ -139,14 +119,12 @@ string_enum! {
 }
 
 string_enum! {
-    /// The optional `type` of a chat model.
     pub enum ChatModelType {
         Chat => "chat",
     }
 }
 
 string_enum! {
-    /// What a catalog entry is for. Decides which `Models` operation accepts it.
     pub enum ModelType {
         Chat => "chat",
         Image => "image",
@@ -154,7 +132,6 @@ string_enum! {
     }
 }
 
-/// Chat model: usable with `stream()` and friends.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", try_from = "ModelWire")]
 pub struct Model {
@@ -164,41 +141,30 @@ pub struct Model {
   pub provider: ProviderId,
   pub base_url: String,
   pub input: Vec<Modality>,
-  /// Provider input limits and cache-safe preprocessing metadata.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input_limits: Option<ModelInputLimits>,
   pub cost: ModelCost,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub headers: Option<IndexMap<String, String>>,
-  /// Chat is the default model type, so models without `type` are chat models.
   #[serde(rename = "type", default, skip_serializing_if = "Option::is_none")]
   pub model_type: Option<ChatModelType>,
   pub reasoning: bool,
-  /// Maps pi thinking levels to provider/model-specific values. Missing keys
-  /// use provider defaults; `None` marks a level unsupported.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub thinking_level_map: Option<ThinkingLevelMap>,
-  /// Prompt cache lifetimes per retention tier. Unset when unknown.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub prompt_cache: Option<ModelPromptCache>,
   pub context_window: u64,
   pub max_tokens: u64,
-  /// Default sampling parameters for this model; per-request keys override these.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub sampling_params: Option<SamplingParams>,
-  /// Sampling parameter overrides selected by the effective pi thinking level.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub sampling_params_by_thinking_level: Option<SamplingParamsByThinkingLevel>,
-  /// Compatibility overrides. If not set, auto-detected from `base_url`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub compat: Option<ModelCompat>,
-  /// eukhe addition: the model picker lists a featured model first within
-  /// its provider.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub featured: Option<bool>,
 }
 
-/// Deserialization mirror of [`Model`]: `compat` is parsed once `api` is known.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ModelWire {
@@ -264,7 +230,6 @@ impl TryFrom<ModelWire> for Model {
   }
 }
 
-/// Image-generation model (`type: "image"`): usable with `generateImages()` only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "image", rename_all = "camelCase")]
 pub struct ImageModel {
@@ -279,11 +244,9 @@ pub struct ImageModel {
   pub cost: ModelCost,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub headers: Option<IndexMap<String, String>>,
-  /// Output modalities. Always includes `image`; `text` means the model can also return text blocks.
   pub output: Vec<Modality>,
 }
 
-/// Structured classifier model (`type: "classifier"`): usable with `classify()` only.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename = "classifier", rename_all = "camelCase")]
 pub struct ClassifierModel {
@@ -301,10 +264,6 @@ pub struct ClassifierModel {
   pub context_window: u64,
 }
 
-/// Anything a provider can list (TS `AnyModel`). Narrow with `isModelType()`.
-///
-/// Serialized untagged (each model carries its `type`); deserialized by
-/// `type`, where an absent or `null` type is a chat model.
 // Mirrors the TS `AnyModel` union by value; chat models dominate catalogs.
 #[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, PartialEq, Serialize)]
@@ -333,8 +292,6 @@ impl<'de> Deserialize<'de> for AnyModel {
   }
 }
 
-/// The fields every model record carries, so one read answers for all three
-/// types ([`AnyModel`] dispatches once per accessor instead of once per read).
 trait ModelRecord {
   fn id(&self) -> &str;
   fn name(&self) -> &str;
@@ -448,7 +405,6 @@ impl ModelRecord for ClassifierModel {
 }
 
 impl AnyModel {
-  /// The record behind the type tag: one dispatch for every field read.
   fn record(&self) -> &dyn ModelRecord {
     match self {
       Self::Chat(model) => model,
@@ -465,7 +421,6 @@ impl AnyModel {
     }
   }
 
-  /// The model's [`ModelType`].
   #[must_use]
   pub const fn model_type(&self) -> ModelType {
     match self {
@@ -500,7 +455,6 @@ impl AnyModel {
     self.record().base_url()
   }
 
-  /// Replace the base URL.
   pub fn set_base_url(&mut self, base_url: String) {
     *self.record_mut().base_url_mut() = base_url;
   }

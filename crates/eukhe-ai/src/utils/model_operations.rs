@@ -9,23 +9,17 @@ use super::diagnostics::Thrown;
 use super::models_error::{ModelsError, ModelsErrorCode};
 use super::now_ms;
 
-/// The type of a model. Models without `type` are chat models.
 #[must_use]
 pub const fn get_model_type(model: &AnyModel) -> ModelType {
   model.model_type()
 }
 
-/// Runtime-checked model type test, including legacy chat models without `type`.
 #[must_use]
 pub fn is_model_type(model: &AnyModel, model_type: ModelType) -> bool {
   get_model_type(model) == model_type
 }
 
-/// Narrow to a chat model.
-///
 /// # Errors
-///
-/// `provider` [`ModelsError`] when the model is not a chat model.
 pub fn assert_chat_model(model: &AnyModel) -> Result<&Model, ModelsError> {
   let AnyModel::Chat(chat) = model else {
     return Err(not_a(model, "a chat"));
@@ -33,11 +27,7 @@ pub fn assert_chat_model(model: &AnyModel) -> Result<&Model, ModelsError> {
   Ok(chat)
 }
 
-/// Narrow to an image model.
-///
 /// # Errors
-///
-/// `provider` [`ModelsError`] when the model is not an image model.
 pub fn assert_image_model(model: &AnyModel) -> Result<&ImageModel, ModelsError> {
   let AnyModel::Image(image) = model else {
     return Err(not_a(model, "an image"));
@@ -45,11 +35,7 @@ pub fn assert_image_model(model: &AnyModel) -> Result<&ImageModel, ModelsError> 
   Ok(image)
 }
 
-/// Narrow to a classifier model.
-///
 /// # Errors
-///
-/// `provider` [`ModelsError`] when the model is not a classifier model.
 pub fn assert_classifier_model(model: &AnyModel) -> Result<&ClassifierModel, ModelsError> {
   let AnyModel::Classifier(classifier) = model else {
     return Err(not_a(model, "a classifier"));
@@ -57,12 +43,7 @@ pub fn assert_classifier_model(model: &AnyModel) -> Result<&ClassifierModel, Mod
   Ok(classifier)
 }
 
-/// Rejects classifier images for models whose catalog entry does not accept image input.
-///
 /// # Errors
-///
-/// `provider` [`ModelsError`] when `context` has images and the model's
-/// `input` lacks `image`.
 pub fn assert_classifier_input_supported(
   model: &ClassifierModel,
   context: &ClassifierContext,
@@ -84,7 +65,6 @@ pub fn assert_classifier_input_supported(
   Ok(())
 }
 
-/// `Model <provider>/<id> is not <kind> model`.
 fn not_a(model: &AnyModel, kind: &str) -> ModelsError {
   ModelsError::new(
     ModelsErrorCode::Provider,
@@ -96,7 +76,6 @@ fn not_a(model: &AnyModel, kind: &str) -> ModelsError {
   )
 }
 
-/// The failed result of an image-generation request.
 #[must_use]
 pub fn image_error_result(model: &ImageModel, error: &Thrown, aborted: bool) -> AssistantImages {
   AssistantImages {
@@ -116,7 +95,6 @@ pub fn image_error_result(model: &ImageModel, error: &Thrown, aborted: bool) -> 
   }
 }
 
-/// The failed result of a classifier request.
 #[must_use]
 pub fn classifier_error_result(
   model: &ClassifierModel,

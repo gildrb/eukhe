@@ -1,6 +1,5 @@
 use std::process::Command;
 
-/// The exit code and stderr of `eukhe-daemon <args>`.
 fn run_daemon(args: &[&str]) -> (Option<i32>, String) {
   let output = Command::new(env!("CARGO_BIN_EXE_eukhe-daemon"))
     .args(args)

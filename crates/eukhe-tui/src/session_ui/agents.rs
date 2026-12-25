@@ -9,43 +9,26 @@ use crate::swarm_block::{
   agent_name, family_members, mention_items, resolve_agent, roster_lines, AgentLookup, SwarmRow,
 };
 
-/// One backgrounded agent request's answer, folded on the UI loop.
 #[derive(Debug)]
 pub(crate) enum AgentsUpdate {
-  /// A settled `@name message` delivery.
   Message(AgentMessageOutcome),
-  /// A worker request (`super::workers`).
   Worker(super::workers::WorkerOutcome),
 }
 
-/// One settled `@name message` delivery (the backgrounded request's
-/// fold-back).
 #[derive(Debug)]
 pub(crate) struct AgentMessageOutcome {
-  /// The submit-time active id: the outcome applies only while the
-  /// client still holds that session.
   pub(crate) active_session_id: String,
-  /// The agent's display name.
   pub(crate) target: String,
-  /// The submitted prompt (`@name message`): a failure restores it into
-  /// an empty editor.
   pub(crate) draft: String,
-  /// The resume's missing-directory notice on success; the daemon
-  /// failure otherwise.
   pub(crate) result: Result<Option<String>, DeliveryError>,
 }
 
-/// Whether the main prompt's leading `@token` was an agent message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum MentionRoute {
-  /// Not an agent: the prompt continues to the main model.
   NotAgent,
-  /// Routed to an agent, or refused with an error row.
   Handled,
 }
 
-/// The prompt's leading `@token` and the message after it; `None` when
-/// the prompt does not start with an unquoted `@token`.
 fn split_mention(text: &str) -> Option<(&str, &str)> {
   let rest = text.strip_prefix('@')?;
   if rest.starts_with('"') {
@@ -56,8 +39,6 @@ fn split_mention(text: &str) -> Option<(&str, &str)> {
   (!token.is_empty()).then(|| (token, rest[end..].trim()))
 }
 
-/// Whether `token` names an existing path below `cwd` (or an absolute or
-/// `~` path): the file-mention reading of an `@token`.
 fn names_path(cwd: &std::path::Path, token: &str) -> bool {
   let path = if let Some(rest) = token.strip_prefix("~/") {
     eukhe_types::platform::home_dir()
@@ -70,9 +51,6 @@ fn names_path(cwd: &std::path::Path, token: &str) -> bool {
 }
 
 impl SessionUi {
-  /// The display name the family's `parent/child` paths use for this
-  /// session: its roster row's name, else its own session name, else
-  /// its active id. Borrowed: all three come from `&self`.
   fn family_root_name(&self) -> std::borrow::Cow<'_, str> {
     let keys = self.family_identity().keys();
     self
@@ -96,8 +74,6 @@ impl SessionUi {
       )
   }
 
-  /// Route a prompt that starts with `@token` to the family agent it
-  /// names (see the module docs for the file-mention rule).
   pub(super) fn route_agent_mention(
     &mut self,
     text: &str,
@@ -148,8 +124,6 @@ impl SessionUi {
       view.editor.set_text(text);
       return MentionRoute::Handled;
     }
-    // The reply box's ladder: the follow-up key queues, Enter steers a
-    // generating agent and wakes an idle one.
     let streaming = match behavior {
       SubmitBehavior::FollowUp => Some(StreamingBehavior::FollowUp),
       SubmitBehavior::Steer => steer_when_streaming(&summary),
@@ -170,7 +144,6 @@ impl SessionUi {
       text: message.to_string(),
       behavior: streaming,
       resume_config,
-      // The answer comes back to this chat as `name -> you`.
       reply_to: Some(active_session_id.clone()),
     };
     let draft = text.to_string();
@@ -191,7 +164,6 @@ impl SessionUi {
     MentionRoute::Handled
   }
 
-  /// Fold one backgrounded agent request's answer.
   pub(crate) fn apply_agents_update(&mut self, update: AgentsUpdate, view: &mut AgentView) {
     match update {
       AgentsUpdate::Message(outcome) => self.apply_agent_message_outcome(outcome, view),
@@ -199,10 +171,6 @@ impl SessionUi {
     }
   }
 
-  /// Fold one settled `@name message` delivery: a failure is an error
-  /// row and the draft returns to an empty editor; a resume into a
-  /// fallback directory says so. A session switch since the submit
-  /// drops it.
   fn apply_agent_message_outcome(&mut self, outcome: AgentMessageOutcome, view: &mut AgentView) {
     if outcome.active_session_id != self.active_session_id {
       return;
@@ -223,8 +191,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/agents`: the family as inline rows (name, status, depth, model,
-  /// note), tree-indented.
   pub(super) fn handle_agents_command(&mut self, args: &str, text: &str, view: &mut AgentView) {
     if !args.trim().is_empty() {
       view.editor.set_text(text);
@@ -243,7 +209,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Hand the family's names to the prompt's `@` completions.
   pub(super) fn refresh_agent_mentions(&self, view: &mut AgentView) {
     let members = family_members(&self.roster, &self.family_identity());
     let items = mention_items(&members, &self.family_root_name());

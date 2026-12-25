@@ -3,18 +3,13 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{line_width, str_width, truncate_line, wrap_line};
 use crate::{Line, Span};
 
-/// How a run of text is colored.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Ink {
-  /// The terminal's own colors.
   Plain,
-  /// A theme text role.
   Role(ThemeColor),
-  /// A style the content chose itself (syntax colors, nested renderers).
   Content(Style),
 }
 
-/// The state of a tool call, as a status mark shows it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Status {
   Queued,
@@ -24,23 +19,15 @@ pub(crate) enum Status {
   Aborted,
 }
 
-/// The cells a status mark takes: the width of `ok`; the one-cell marks
-/// (`x`, the working icon, the queued dot) pad to it, so the names after
-/// them line up.
 pub(crate) const STATUS_MARK_WIDTH: usize = 2;
 
-/// One piece of a text row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Inline {
-  /// Text in one ink.
   Run { text: String, ink: Ink },
-  /// A status mark in the status color: the status glyph, the working
-  /// icon while running.
   Status { status: Status },
 }
 
 impl Inline {
-  /// Text in the terminal's own colors.
   pub(crate) fn plain(text: impl Into<String>) -> Self {
     Inline::Run {
       text: text.into(),
@@ -48,7 +35,6 @@ impl Inline {
     }
   }
 
-  /// Text in a theme role.
   pub(crate) fn role(text: impl Into<String>, role: ThemeColor) -> Self {
     Inline::Run {
       text: text.into(),
@@ -57,7 +43,6 @@ impl Inline {
   }
 }
 
-/// A span another renderer already styled keeps its style.
 impl From<Span> for Inline {
   fn from(span: Span) -> Self {
     Inline::Run {
@@ -67,35 +52,30 @@ impl From<Span> for Inline {
   }
 }
 
-/// How a text row fits the width it gets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Fit {
-  /// As is; an enclosing inset cuts it.
   Keep,
-  /// Cut to the width, ending in an ellipsis when cut.
   Ellipsis,
 }
 
-/// One node of a card.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Element {
-  /// One row of inline pieces, fitted to the width.
-  Text { inlines: Vec<Inline>, fit: Fit },
-  /// A wrapped row whose first line leads with `gutter`; later lines
-  /// indent by the gutter's width.
+  Text {
+    inlines: Vec<Inline>,
+    fit: Fit,
+  },
   Row {
     gutter: Vec<Inline>,
     body: Vec<Inline>,
   },
-  /// Children from top to bottom.
   Column(Vec<Element>),
-  /// The child moved right by `left` blank columns; every row is cut at
-  /// the width.
-  Inset { left: usize, child: Box<Element> },
+  Inset {
+    left: usize,
+    child: Box<Element>,
+  },
 }
 
 impl Element {
-  /// A row with nothing on it.
   pub(crate) fn blank() -> Self {
     Element::Text {
       inlines: Vec::new(),
@@ -103,12 +83,10 @@ impl Element {
     }
   }
 
-  /// One text row.
   pub(crate) fn text(fit: Fit, inlines: Vec<Inline>) -> Self {
     Element::Text { inlines, fit }
   }
 
-  /// A row another renderer already styled, kept as is.
   pub(crate) fn line(line: Line) -> Self {
     Element::Text {
       inlines: line.into_iter().map(Inline::from).collect(),
@@ -117,11 +95,9 @@ impl Element {
   }
 }
 
-/// The animation frame the working icon shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Tick(pub(crate) usize);
 
-/// Draw an element into rows at `width`.
 pub(crate) fn render(element: &Element, theme: &Theme, width: usize, tick: Tick) -> Vec<Line> {
   let mut rows = Vec::new();
   Painter { theme, tick }.paint(element, width, &mut rows);
@@ -194,8 +170,6 @@ impl Painter<'_> {
     }
   }
 
-  /// The status mark, padded to the two cells of `ok` so the rows'
-  /// names line up whatever the status.
   fn status(&self, status: Status) -> Span {
     let (icon, role) = match status {
       Status::Queued => (crate::glyphs::DOT_OFF, ThemeColor::Muted),

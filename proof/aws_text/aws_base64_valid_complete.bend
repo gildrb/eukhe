@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW aws_base64_valid_complete
-#
-# PROOF: the code's verdict is the spec's over the chunks' text (awq.decides);
-# that text is b ++ e, of a length that is a multiple of 4, and valid
-# (awq.valid_app).
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

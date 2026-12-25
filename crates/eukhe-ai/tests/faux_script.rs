@@ -386,8 +386,6 @@ async fn parses_the_repeat_last_response_script_key_into_the_registration() {
   assert_eq!(faux.get_pending_response_count(), 0);
   assert_eq!(faux.call_count(), 2);
 
-  // The knob stays off unless the script opts in: the finite queue and
-  // its exhaustion error are the response-budget contract.
   let parsed = parse_faux_script_value(&json!({ "responses": ["only"] })).expect("script parses");
   assert!(!parsed.repeat_last_response);
 }
@@ -399,8 +397,6 @@ async fn repeat_last_response_switched_on_after_serving_replays_the_last_step() 
 
   let first = complete(&models, &faux).await;
   let last = complete(&models, &faux).await;
-  // The queue is dry and the mode was off while it drained; switching
-  // repeat-last on now still has the last served step recorded.
   faux.set_repeat_last_response(true);
   let replay = complete(&models, &faux).await;
 
@@ -481,9 +477,6 @@ async fn aborting_during_the_delay_ends_the_stream_aborted() {
   );
 }
 
-/// `holdUntilReleased`: the request connects to the harness's gate and
-/// stays in flight until the harness closes the connection -- a hold ended
-/// by a condition, not a clock.
 #[tokio::test]
 async fn hold_until_released_holds_the_request_until_the_gate_closes() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -507,7 +500,6 @@ async fn hold_until_released_holds_the_request_until_the_gate_closes() {
   assert_eq!(released.stop_reason, StopReason::Stop);
 }
 
-/// A gate nothing listens on fails the request loudly.
 #[tokio::test]
 async fn hold_until_released_without_a_listener_fails_the_request() {
   let dir = tempfile::TempDir::new().expect("temp dir");

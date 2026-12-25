@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW reveal_then_retry
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
@@ -53,10 +51,6 @@ def pv.sub_cons(xs: List<&2, Nat>, +b: Ds.Iv, +ys: List<&2, Ds.Iv>, +h: {DocSeen
       +hr = LA.documents.pv.and_r(DocSeen.seen.In(x, ys), DocSeen.seen.Sub(rest, ys), h)
       LA.pv.and_tt(DocSeen.seen.In(x, b <> ys), DocSeen.seen.Sub(rest, b <> ys), pv.in_cons(b, x, ys, hm), pv.sub_cons(rest, b, ys, hr))
 
-# A rejection, then a retry
-# -------------------------
-
-# every anchor is seen or unseen
 def pv.cover.go(+seen: List<&2, Ds.Iv>, +a: Ds.At, +rest: List<&2, Ds.At>, b: Bool, e: {Ds.mem(Ds.At.line(a), seen) == b : Bool}, ih: {DocSeen.seen.Sub(Ds.lines(rest), List.append(&2, Ds.Iv, Ds.points(Ds.lines(Ds.unseen(seen, rest))), seen)) == True{} : Bool}) -> {DocSeen.seen.Sub(Ds.lines(a <> rest), List.append(&2, Ds.Iv, Ds.points(Ds.lines(Ds.unseen.put(a, Ds.unseen(seen, rest), b))), seen)) == True{} : Bool}:
   match b:
     case True{}:
@@ -81,7 +75,6 @@ def pv.short.go(+a: Ds.At, u: List<&2, Ds.At>, +k: Nat, b: Bool, ih: {Nat.is_le(
     case False{}:
       ih
 
-# a rejection has no more unseen anchors than anchors
 def pv.short(+seen: List<&2, Ds.Iv>, ats: List<&2, Ds.At>, n: Nat, h: {Nat.is_le(List.length(&2, Ds.At, ats), n) == True{} : Bool}) -> {Nat.is_le(List.length(&2, Ds.At, Ds.unseen(seen, ats)), n) == True{} : Bool}:
   match ats n:
     case Nil{} 0n:
@@ -93,7 +86,6 @@ def pv.short(+seen: List<&2, Ds.Iv>, ats: List<&2, Ds.At>, n: Nat, h: {Nat.is_le
     case +a <> +rest 1n+(+k):
       pv.short.go(a, Ds.unseen(seen, rest), k, Ds.mem(Ds.At.line(a), seen), pv.short(seen, rest, k, h))
 
-# the retry after a rejection with unseen anchors x <> rest, whole or not
 def pv.retry.fit(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, +x: Ds.At, +rest: List<&2, Ds.At>, eu: {Ds.unseen(seen, ats) == x <> rest : List<&2, Ds.At>}, cover: {DocSeen.seen.Sub(Ds.lines(ats), List.append(&2, Ds.Iv, Ds.points(Ds.lines(x <> rest)), seen)) == True{} : Bool}, b: Bool) -> {Ds.Step.applied(Ds.edit(Ds.reveal(Ds.lines(x <> rest), seen, b), ats)) == b : Bool}:
   match b:
     case True{}:

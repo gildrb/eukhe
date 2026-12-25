@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_first_deferred_reply_is_the_job_model
-
 import Base
 import ../../bend/retry.bend as R
 import ../../bend/run/decision.bend as RnDecision

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW confidence_none_below_3
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS

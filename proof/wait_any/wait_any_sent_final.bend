@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_any_sent_final
-#
-# PROOF: case analysis on the event: a sent phase stays sent.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

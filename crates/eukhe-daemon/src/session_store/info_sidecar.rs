@@ -5,15 +5,8 @@ use serde::{Deserialize, Serialize};
 
 use super::info::{session_info_cache, SessionScanState};
 
-/// The sidecar format version: a sidecar serves only at exactly this
-/// version; any other version (an older or a newer build's) is a cold
-/// scan, the behavior without a sidecar. Bump on any change to
-/// [`SessionScanAccumulator`](super::info::SessionScanAccumulator) or
-/// [`UsageScan`](crate::session_usage::UsageScan) - the persisted fold's
-/// fields or semantics.
 const INFO_SIDECAR_VERSION: u32 = 1;
 
-/// The on-disk envelope: the version gate plus the scan state.
 #[derive(Serialize, Deserialize)]
 struct InfoSidecar {
   version: u32,
@@ -24,9 +17,6 @@ fn sidecar_path(path: &Path) -> PathBuf {
   path.with_extension("info-cache.json")
 }
 
-/// Load the persisted scan state for `path`: `None` on any failure - a
-/// missing sidecar, an unparsable one, or a version this build does not
-/// serve - so the caller scans cold, exactly as it does without one.
 #[must_use]
 pub(super) fn load(path: &Path) -> Option<SessionScanState> {
   let data = std::fs::read(sidecar_path(path)).ok()?;
@@ -34,15 +24,6 @@ pub(super) fn load(path: &Path) -> Option<SessionScanState> {
   (sidecar.version == INFO_SIDECAR_VERSION).then_some(sidecar.state)
 }
 
-/// The lease-release write: persist the cached scan state for `path` (the
-/// path form the lease holder opened and read the file by - the scan
-/// cache's key, and the form the load derives the sidecar path from) so
-/// the next process that opens the file folds only what was appended
-/// since. A fresh temp file, then the rename - a torn write never
-/// replaces a loadable sidecar, and a reader that races the rename sees
-/// either the old or the new whole file. A miss writes nothing; a failed
-/// write costs the next open its warm resume, nothing more - the same
-/// error policy as the window sidecar's flush.
 pub(crate) fn persist_info_sidecar(path: &Path) {
   let Some(state) = session_info_cache().lock().ok().and_then(|cache| {
     cache

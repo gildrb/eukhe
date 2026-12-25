@@ -1,10 +1,6 @@
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// Serialize a present field: `Some(None)` as `null`, `Some(Some(v))` as `v`.
-///
 /// # Errors
-///
-/// Returns the serializer's error.
 // serde's `with` contract passes the field by reference.
 #[allow(clippy::ref_option)]
 pub fn serialize<S: Serializer, T: Serialize>(
@@ -17,11 +13,7 @@ pub fn serialize<S: Serializer, T: Serialize>(
   }
 }
 
-/// Deserialize a present field; absence is handled by `#[serde(default)]`.
-///
 /// # Errors
-///
-/// Returns the deserializer's error.
 pub fn deserialize<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
   deserializer: D,
 ) -> Result<Option<Option<T>>, D::Error> {

@@ -1,20 +1,9 @@
-# eukhe: the proof of LAW privacy_entry_step_spec
-#
-# PROOF: the entry decodes the tag, the codes, then the texts or indexes
-# with the same wire decoders the laws' reader uses; its classes and its
-# zips are the laws' (pst.class_of, pst.vals, pst.refs); a whole event is
-# applied as the laws apply it (pen.reply, pen.found) and anything else
-# keeps the map with the malformed form (pst.of).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../bend/ffi_privacy.bend as FP
 import ../../bend/wire.bend as Wr
 import ./base/entry.bend as LPE
 import ../../laws/privacy/entry.bend as PrivacyEntry
-
-# Classes and zips
-# ----------------
 
 def pst.class_of(n: Nat) -> {Tk.Class.of(n) == PrivacyEntry.read_class(n) : Maybe<&2, Tk.Class>}:
   match n:
@@ -107,9 +96,6 @@ def pst.restore_of(m: Maybe<&2, List<&2, Tk.Ref>>) -> {FP.restore.of(m) == Priva
     case None{}:
       {==}
 
-# The event applied
-# -----------------
-
 def pst.apply(+b: Tk.Book, e: FP.Ev) -> {FP.apply(b, e) == PrivacyEntry.ev_reply(b, Some{e}) : FP.St & String}:
   match e:
     case FP.Scrub{+vs}:
@@ -132,16 +118,12 @@ def pst.none(w: Bool, +b: Tk.Book) -> {(FP.Live{b}, Wr.err("privacy: malformed e
     case False{}:
       {==}
 
-# an event read, then input s: answered as the laws say
 def pst.of(+b: Tk.Book, m: Maybe<&2, FP.Ev>, +s: String) -> {FP.step.ev(b, FP.ev.of(m, s)) == PrivacyEntry.ev_reply(b, PrivacyEntry.read_ev.end(Wr.end(s), m)) : FP.St & String}:
   match m:
     case Some{e}:
       pst.end(Wr.end(s), b, e)
     case None{}:
       pst.none(Wr.end(s), b)
-
-# The decoders
-# ------------
 
 def pst.texts(+b: Tk.Book, +cs: List<&2, Nat>, d: Wr.Dec<List<&2, String>>) -> {FP.step.ev(b, FP.get_scrub.vals(cs, d)) == PrivacyEntry.ev_reply(b, PrivacyEntry.read_ev.texts(cs, d)) : FP.St & String}:
   match d:

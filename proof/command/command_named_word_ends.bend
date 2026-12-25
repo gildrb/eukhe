@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_named_word_ends
-#
-# PROOF of LAW command_named_word_ends: the walk over the line's words
-# lands after the named word on the entry's path with that entry
-# (nm_walk_line, nothing after it), which finishes as the entry's own
-# answer (nm_finish_ent).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

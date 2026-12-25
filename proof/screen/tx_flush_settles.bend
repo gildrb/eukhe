@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tx_flush_settles
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

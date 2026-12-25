@@ -22,7 +22,6 @@ use crate::types::{
   SubmissionStatus, TaskOutcome, TaskOutcomeStatus, TaskQuery, TaskState, TaskStatus,
 };
 
-/// The tool result messages of the conversation's tool result entries.
 async fn results(root: &crate::harness::Conversation) -> Vec<ToolResultMessage> {
   all_entries(root, context())
     .await
@@ -216,7 +215,6 @@ async fn ends_a_turn_at_the_generations_hold_before_its_successors_turn_starts()
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   add_task(&setup.registry, script.node().clone(), None).unwrap();
   add_tool(&setup.registry, define_tool(noop()), None).unwrap();
-  // An extension's hook starts work owned by the generation, which holds it while the next turn runs.
   let weak = Arc::downgrade(&script);
   add_hooks(
     &setup.registry,
@@ -281,9 +279,6 @@ async fn ends_a_turn_at_the_generations_hold_before_its_successors_turn_starts()
   harness.close(context()).await.unwrap();
 }
 
-/// TS proxies `models` so that `streamSimple` returns `invalidFinalStream`;
-/// Rust replaces the faux provider's `stream_simple` the same way the
-/// generation tests do.
 #[tokio::test]
 async fn keeps_run_control_with_a_faulted_generation_until_its_owned_work_drains_and_fails_the_harness_on_a_failed_final_commit(
 ) {
@@ -334,12 +329,10 @@ async fn keeps_run_control_with_a_faulted_generation_until_its_owned_work_drains
   let waiter = tokio::spawn(submission.wait(context()));
   assert!(!settled(&waiter).await);
   assert_eq!(run_task(&harness, &root).await, Some(generation));
-  // The faulted outcome is cancellation intent: the hooked work is aborted, then the run settles.
   let logged = &script;
   wait_for(|| async move { logged.logged("abort:hooked") }, 5000).await;
   storage.arm(generation);
   script.open("abort.hooked");
-  // The final commit, with the run's cleanup, fails: nothing of the cleanup lands, and the Harness fails.
   let end = harness.closed().await;
   assert!(
     matches!(&end, SessionEnd::Failed { error } if error.to_string() == "disk gone"),
@@ -350,7 +343,6 @@ async fn keeps_run_control_with_a_faulted_generation_until_its_owned_work_drains
     other => panic!("expected SessionFailed, got {other:?}"),
   }
   harness.close(context()).await.unwrap();
-  // Reopening finalizes the run; the partial becomes one aborted entry.
   let reopened = open_chat(storage.reopen() as _, &setup, None)
     .await
     .unwrap();

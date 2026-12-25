@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW adw_step_unknown_op
-#
-# PROOF: the op tag reads as itself or Bad (ws_nat_read), and a tag of 5
-# or more is no op: Bad, the malformed error form, the controller kept.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

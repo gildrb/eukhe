@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_entry_exact
-#
-# PROOF: each decoder of bend/ffi_slash_suggest.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with x
-# within the wire (ssx.*: a predicate per decoder answer, carried stage by
-# stage with the shared string and list exactness lemmas: dcw.str,
-# dcw.strs.list). The entry answers a value only for a request read whole
-# with nothing left: that input is the spelled request (ssx.top).
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/ffi_slash_suggest.bend as FSs
@@ -46,7 +37,6 @@ def ssx.typed(+s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> ssx.RP(s, F
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def ssx.top(-s: String, d: Wr.Dec<FSs.Req>, rp: ssx.RP(s, d), ok: {LawsBase.wire_opens_err(FSs.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FSs.Req, r => {s == SlashSuggest.sp_w_req(r, "") : String} & {SlashSuggest.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

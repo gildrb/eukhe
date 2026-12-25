@@ -1,7 +1,3 @@
-# eukhe: lemmas of LAW tree_replay_spec: on a sorted tree the model's set
-# is the spec's put (the node's key dropped, the node inserted in key
-# order), and so a rewind's patch is the spec's.
-
 import Base
 import ../../../bend/tree.bend as Tr
 import ../../../spec/durable/tree.bend as TS
@@ -29,7 +25,6 @@ def ts.lt_gt(-G: Type, e: {LT{} == GT{} : Cmp}) -> G:
   %e : ts.CT(_, Unit, Unit, G)
   Unit{}
 
-# a above b: b is not a
 def ts.gt_ne(a: Nat, b: Nat, h: {Nat.cmp(a, b) == GT{} : Cmp}) -> {Nat.is_eq(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -45,7 +40,6 @@ def ts.gt_nlt(+a: Nat, +b: Nat, h: {Nat.cmp(a, b) == GT{} : Cmp}) -> {Nat.is_lt(
   %Equal.sym(Cmp, Nat.cmp(a, b), GT{}, h) : {Cmp.is_lt(_) == False{} : Bool}
   {==}
 
-# a node below the first key of r goes in front
 def ts.ins_head(+e: Tr.Ent, r: List<&2, Tr.Ent>, h: {TS.first_above(TS.key(e), r) == True{} : Bool}) -> {TS.ins(r, e, TS.ins.first(e, r)) == e <> r : List<&2, Tr.Ent>}:
   match r:
     case Nil{}:
@@ -54,7 +48,6 @@ def ts.ins_head(+e: Tr.Ent, r: List<&2, Tr.Ent>, h: {TS.first_above(TS.key(e), r
       %Equal.sym(Bool, TS.first_above(TS.key(e), h2 <> r2), True{}, h) : {TS.ins(h2 <> r2, e, _) == e <> h2 <> r2 : List<&2, Tr.Ent>}
       {==}
 
-# no node of a sorted r is at a key below its first: the spec drops none
 def ts.without_above(+r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} : Bool}, +sr: {Tr.sorted(r) == True{} : Bool}) -> {TS.without(r, k) == r : List<&2, Tr.Ent>}:
   Equal.trans(List<&2, Tr.Ent>, TS.without(r, k), Tr.unset(r, k), r, Equal.sym(List<&2, Tr.Ent>, Tr.unset(r, k), TS.without(r, k), LB.ts.unset(r, k)), LATreeUnset.tc.unset_above(r, k, ar, sr))
 
@@ -62,7 +55,6 @@ def ts.above_rw(-a: Nat, -b: Nat, -r: List<&2, Tr.Ent>, e: {a == b : Nat}, h: {T
   %Equal.sym(Nat, a, b, e) : {Tr.above(_, r) == True{} : Bool}
   h
 
-# a set at the key of the first node
 def ts.set_eq(+k: Nat, +p: Nat, +v: Nat, +ph: Nat, +vh: Nat, +rest: List<&2, Tr.Ent>, +ar: {Tr.above(k, rest) == True{} : Bool}, +sr: {Tr.sorted(rest) == True{} : Bool}) -> {Tr.Ent{k, p, v} <> rest == TS.put(Tr.Ent{k, ph, vh} <> rest, Tr.Ent{k, p, v}) : List<&2, Tr.Ent>}:
   +E = {Tr.Ent{k, p, v} : Tr.Ent}
   %LANat.pt.eq_refl(k) : {E <> rest == TS.ins(TS.keep.if(Bool.not(_), Tr.Ent{k, ph, vh}, TS.without(rest, k)), E, TS.ins.first(E, TS.keep.if(Bool.not(_), Tr.Ent{k, ph, vh}, TS.without(rest, k)))) : List<&2, Tr.Ent>}
@@ -92,7 +84,6 @@ def ts.set_at(c: Cmp, +k: Nat, +p: Nat, +v: Nat, +kh: Nat, +ph: Nat, +vh: Nat, +
       %Equal.sym(List<&2, Tr.Ent>, Tr.set(rest, E), TS.put(rest, E), ih) : {H <> _ == H <> TS.put(rest, E) : List<&2, Tr.Ent>}
       {==}
 
-# on a sorted tree the model's set of node {k, p, v} is the spec's put
 def ts.set(t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, +st: {Tr.sorted(t) == True{} : Bool}) -> {Tr.set(t, Tr.Ent{k, p, v}) == TS.put(t, Tr.Ent{k, p, v}) : List<&2, Tr.Ent>}:
   match t:
     case Nil{}:
@@ -103,7 +94,6 @@ def ts.set(t: List<&2, Tr.Ent>, +k: Nat, +p: Nat, +v: Nat, +st: {Tr.sorted(t) ==
           +sr = LLogicBool.and_r(Tr.above(kh, rest), Tr.sorted(rest), st)
           ts.set_at(Nat.cmp(k, kh), k, p, v, kh, ph, vh, rest, {==}, st, ts.set(rest, k, p, v, sr))
 
-# one exact op on a sorted tree
 def ts.exact(+t: List<&2, Tr.Ent>, o: Tr.Op, +st: {Tr.sorted(t) == True{} : Bool}) -> {Tr.exact(t, o) == TS.exact(t, o) : List<&2, Tr.Ent>}:
   match o:
     case Tr.Put{+k, +p, +v}:
@@ -111,7 +101,6 @@ def ts.exact(+t: List<&2, Tr.Ent>, o: Tr.Op, +st: {Tr.sorted(t) == True{} : Bool
     case Tr.Del{x}:
       LB.ts.unset(t, x)
 
-# a rewind's ops on a sorted tree
 def ts.patch(ops: List<&2, Tr.Op>, +t: List<&2, Tr.Ent>, +st: {Tr.sorted(t) == True{} : Bool}) -> {Tr.patch(ops, t) == TS.patch(ops, t) : List<&2, Tr.Ent>}:
   match ops:
     case Nil{}:

@@ -1,14 +1,8 @@
-# eukhe: the matcher's chars, leaves and capture helpers equal the spec's
-# (laws/shape/match.bend R1-R4), one lemma each.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../bend/text_pat.bend as TP
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
-
-# Chars
-# -----
 
 def shl.rgs_go(rs: List<&2, S.Rg>, h: Bool, +x: U32) -> {S.in_rgs.go(rs, h, x) == Bool.or(h, Shape.sp_codes(rs, x)) : Bool}:
   match rs:
@@ -54,7 +48,6 @@ def shl.fold(fold: Bool, +st: S.Chars, +x: U32) -> {S.is_in.fold(fold, st, Chr{x
       %Equal.sym(Char, S.swap(Chr{x}), Chr{Shape.sp_other(x)}, shl.swap_at(x, S.in_range(x, 65, 90), S.in_range(x, 97, 122))) : {S.in_set(st, _) == Shape.sp_names(st, Shape.sp_other(x)) : Bool}
       shl.set(st, Shape.sp_other(x))
 
-# R1: the code's class test is the spec's
 def shl.cls(k: S.Cls, c: Char) -> {S.is_in(k, c) == Shape.sp_cls(k, c) : Bool}:
   match k:
     case S.Cls{+st, neg, fold}:
@@ -64,7 +57,6 @@ def shl.cls(k: S.Cls, c: Char) -> {S.is_in(k, c) == Shape.sp_cls(k, c) : Bool}:
           %Equal.sym(Bool, S.is_in.fold(fold, st, Chr{x}), Bool.and(fold, Shape.sp_names(st, Shape.sp_other(x))), shl.fold(fold, st, x)) : {Bool.xor(neg, Bool.or(Shape.sp_names(st, x), _)) == Shape.sp_cls(S.Cls{st, neg, fold}, Chr{x}) : Bool}
           {==}
 
-# R2: the code's word chars are the spec's
 def shl.word(c: Char) -> {S.is_word(c) == Shape.sp_word(c) : Bool}:
   match c:
     case Chr{v}:
@@ -77,7 +69,6 @@ def shl.low_at(+x: U32, u: Bool) -> {S.low.at(x, u) == Chr{Shape.sp_other.at(x, 
     case False{}:
       {==}
 
-# R4: chars compared as Lit and Fold ask
 def shl.same(fold: Bool, x: Char, y: Char) -> {S.lit.same(fold, x, y) == Shape.sp_ch_eq(fold, x, y) : Bool}:
   match fold:
     case True{}:
@@ -90,9 +81,6 @@ def shl.same(fold: Bool, x: Char, y: Char) -> {S.lit.same(fold, x, y) == Shape.s
       match x y:
         case Chr{a} Chr{b}:
           {==}
-
-# Leaves
-# ------
 
 def shl.pred(n: Nat) -> {S.pred(n) == Shape.sp_dec(n) : Nat}:
   match n:
@@ -126,7 +114,6 @@ def shl.lit_go(u: String, +fold: Bool, ok: Bool, rest: String, +pos: Nat, +left:
         case False{}:
           {==}
 
-# R4: Lit and Fold
 def shl.lit(u: String, fold: Bool, s: S.St) -> {S.m2l(S.lit(u, fold, s)) == Shape.sp_eat(u, fold, s) : List<&2, S.St>}:
   match s:
     case S.St{pos, left, word, rest, caps}:
@@ -161,7 +148,6 @@ def shl.less(room: Maybe<&2, Nat>) -> {S.run.less(room) == Shape.sp_less(room) :
         case 1n+m:
           {==}
 
-# a guarded step of a run: taken, the readings past it then those here
 def shl.or_else(b: Bool, -X: List<&2, S.St>, +Y: List<&2, S.St>, +Z: List<&2, S.St>, +acc: List<&2, S.St>, h: {X == List.append(&2, S.St, Y, List.append(&2, S.St, Z, acc)) : List<&2, S.St>}) -> {S.or_else(b, k => X, List.append(&2, S.St, Z, acc)) == List.append(&2, S.St, List.append(&2, S.St, Shape.sp_if(b, Y), Z), acc) : List<&2, S.St>}:
   match b:
     case True{}:
@@ -187,7 +173,6 @@ def shl.run_go(rest: String, +c: S.Cls, +need: Nat, +room: Maybe<&2, Nat>, +pos:
       +y = {Shape.sp_run.go(t, c, Shape.sp_dec(need), Shape.sp_less(room), 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps) : List<&2, S.St>}
       shl.or_else(Bool.and(Shape.sp_room(room), Shape.sp_cls(c, x)), S.run.go(t, c, Shape.sp_dec(need), Shape.sp_less(room), 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, List.append(&2, S.St, z, acc)), y, z, acc, shl.run_go(t, c, Shape.sp_dec(need), Shape.sp_less(room), 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, List.append(&2, S.St, z, acc)))
 
-# R4: Run
 def shl.run(+c: S.Cls, +need: Nat, +room: Maybe<&2, Nat>, s: S.St) -> {S.run(c, need, room, s) == Shape.sp_run(c, need, room, s) : List<&2, S.St>}:
   match s:
     case S.St{+pos, +left, +word, +rest, +caps}:
@@ -235,7 +220,6 @@ def shl.same_got(g: Maybe<&2, Maybe<&2, S.Got>>, s: S.St) -> {S.m2l(S.same.got(g
                 case S.St{pos, left, word, rest, caps}:
                   shl.same_go(Nat.sub(to, at), from, True{}, rest, pos, left, word, caps)
 
-# R4: Same
 def shl.same_k(k: Nat, s: S.St) -> {S.m2l(S.same(k, s)) == Shape.sp_same(k, s) : List<&2, S.St>}:
   match k:
     case 0n:
@@ -254,7 +238,6 @@ def shl.next_word(s: String) -> {S.next_word(s) == Shape.sp_starts_word(s) : Boo
     case SCon{x, t}:
       shl.word(x)
 
-# R4: Bound, Begin, End
 def shl.bound(s: S.St) -> {S.m2l(S.bound(s)) == Shape.sp_bound(s) : List<&2, S.St>}:
   match s:
     case S.St{+pos, left, +word, +rest, +caps}:
@@ -270,9 +253,6 @@ def shl.end(s: S.St) -> {S.m2l(S.end(s)) == Shape.sp_end(s) : List<&2, S.St>}:
   match s:
     case S.St{pos, left, word, +rest, caps}:
       shl.keep(String.is_empty(rest), S.St{pos, left, word, rest, caps})
-
-# Captures and the compound pieces' helpers
-# -----------------------------------------
 
 def shl.ncaps(ps: List<&2, S.Piece>) -> {S.ncaps(ps) == Shape.sp_ncaps(ps) : Nat}:
   match ps:

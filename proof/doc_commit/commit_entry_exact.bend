@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW commit_entry_exact
-#
-# PROOF: each decoder of bend/ffi_doc_commit.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of x before rest, with x
-# within the wire (a predicate per decoder answer, carried stage by stage
-# with wire_nat_exact, wire_bool_exact, wire_str_exact, a too long count
-# refused by wire_nat_too_long, and one exactness lemma per list item:
-# Met, Fate, String, Ent). The entry answers a value only for a request
-# read whole with nothing left: that input is the spelled request.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
@@ -140,11 +130,9 @@ def dcw.req.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.RP(s, FCm
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and fits the wire
 def dcw.req(+s: String) -> dcw.RP(s, FCm.get_req(s)):
   dcw.req.go(s, Wr.get_nat(s), LE.dcw.nat(s))
 
-# a value answered: a request read whole, nothing left
 def dcw.top(-s: String, d: Wr.Dec<FCm.Req>, rp: dcw.RP(s, d), ok: {LawsBase.wire_opens_err(FCm.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FCm.Req, r => {s == DocCommit.sp_w_req(r, "") : String} & {DocCommit.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

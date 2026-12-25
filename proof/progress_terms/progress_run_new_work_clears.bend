@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_run_new_work_clears
-#
-# PROOF: an act the session never did grows its work (pp.new_work of
-# proof/progress/base.bend), so the check clears the count.
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_ffi_out_back
-#
-# PROOF of LAW command_ffi_out_back: a key reply is its line, then two
-# Bools. When the length of the line fits, the round trip reads it back
-# (command_ffi_out_round_trip); when it does not, the reader reads that
-# length first and refuses it (Wire.wire_nat_too_long), so the whole
-# reply is no reply.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr
@@ -16,7 +8,6 @@ import ../base/wire.bend as LWire
 import ../base/logic/string.bend as LLogicString
 import ./command_ffi_out_round_trip.bend as PCommandFfiOutRoundTrip
 
-# a string whose length is past the wire reads as no string
 def cob_str_long(+a: String, +r: String, h: {LawsBase.wire_fits(String.length(a)) == False{} : Bool}) -> {Wr.get_str(Wr.put_str(a, r)) == Wr.Bad{} : Wr.Dec<String>}:
   %Equal.sym(String, Wr.put_str(a, r), Wr.put_nat(String.length(a), LLogicString.wr_app(a, r)), LWire.wr_put_str(a, r)) : {Wr.get_str(_) == Wr.Bad{} : Wr.Dec<String>}
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(String.length(a), LLogicString.wr_app(a, r))), Wr.Bad{}, Wire.wire_nat_too_long(String.length(a), LLogicString.wr_app(a, r), h)) : {Wr.get_str.go(_) == Wr.Bad{} : Wr.Dec<String>}

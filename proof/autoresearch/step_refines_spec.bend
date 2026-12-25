@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW step_refines_spec: event by event, the code's
-# step is the spec's (spec/autoresearch/step.bend); the helpers both use
-# for rows and metrics are shown equal first
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/line.bend as ArL
@@ -14,9 +10,6 @@ import ../../laws/autoresearch/model.bend as Autoresearch
 import ./base/log.bend as AgLog
 import ./baseline_is_first.bend as PBaselineIsFirst
 import ./logged_is_segment.bend as PLoggedIsSegment
-
-# Metrics of a run
-# ----------------
 
 def asr.lookup_at(b: Bool, -v: ArD.Dec, -r: Maybe<&2, ArD.Dec>) -> {ArS.lookup.at(b, v, r) == SP.kv_value.at(b, v, r) : Maybe<&2, ArD.Dec>}:
   match b:
@@ -63,9 +56,6 @@ def asr.put(kvs: List<&2, ArL.Kv>, +n: String, +d: ArD.Dec) -> {ArS.put(kvs, n, 
       %asr.put(t, n, d) : {ArS.put.at(String.eq(k, n), k, v, t, n, d, ArS.put(t, n, d)) == SP.kv_set.at(String.eq(k, n), k, v, t, n, d, _) : List<&2, ArL.Kv>}
       asr.put_at(String.eq(k, n), k, v, t, n, d, ArS.put(t, n, d))
 
-# Rows
-# ----
-
 def asr.row(+m: String, -seg: Nat, p: ArS.Pend, -st: Maybe<&2, ArS.Status>, -desc: String) -> {ArS.row(m, seg, p, st, desc) == SP.row_of(m, seg, p, st, desc) : ArS.Row}:
   match p:
     case ArS.Pend{id, +kvs, fin}:
@@ -95,12 +85,10 @@ def asr.app(rs: List<&2, ArS.Row>, -x: List<&2, ArS.Row>) -> {ArS.snoc(rs, x) ==
       %asr.app(t, x) : {h <> ArS.snoc(t, x) == h <> _ : List<&2, ArS.Row>}
       {==}
 
-# the rows after an abandon
 def asr.rows_gone(+m: String, +seg: Nat, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>) -> {ArS.snoc(runs, ArS.abandon(m, seg, pend)) == List.append(&2, ArS.Row, runs, SP.gone(m, seg, pend)) : List<&2, ArS.Row>}:
   %asr.gone(m, seg, pend) : {ArS.snoc(runs, ArS.abandon(m, seg, pend)) == List.append(&2, ArS.Row, runs, _) : List<&2, ArS.Row>}
   asr.app(runs, ArS.abandon(m, seg, pend))
 
-# the rows after a log
 def asr.rows_log(+m: String, +seg: Nat, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +st: ArS.Status, +desc: String) -> {ArS.snoc(runs, [ArS.row(m, seg, p, Some{st}, desc)]) == List.append(&2, ArS.Row, runs, [SP.row_of(m, seg, p, Some{st}, desc)]) : List<&2, ArS.Row>}:
   %asr.row(m, seg, p, Some{st}, desc) : {ArS.snoc(runs, [ArS.row(m, seg, p, Some{st}, desc)]) == List.append(&2, ArS.Row, runs, [_]) : List<&2, ArS.Row>}
   asr.app(runs, [ArS.row(m, seg, p, Some{st}, desc)])
@@ -137,9 +125,6 @@ def asr.last(rs: List<&2, ArS.Row>, +seg: Nat) -> {ArS.last(rs, seg) == SP.last_
       %PBaselineIsFirst.BaselineIsFirst.kept(r, seg) : {ArS.last.at(ArS.kept(r, seg), ArS.last(t, seg)) == SP.last_kept.or(_, SP.last_kept(t, seg)) : Maybe<&2, ArD.Dec>}
       %asr.last(t, seg) : {ArS.last.at(ArS.kept(r, seg), ArS.last(t, seg)) == SP.last_kept.or(ArS.kept(r, seg), _) : Maybe<&2, ArD.Dec>}
       asr.last_or(ArS.kept(r, seg), ArS.last(t, seg))
-
-# Init
-# ----
 
 def asr.char(c: Char, -r: Bool) -> {Bool.and(ArL.name_char(ArL.code(c)), r) == Bool.and(SL.is_name(SL.code(c)), r) : Bool}:
   match c:
@@ -229,9 +214,6 @@ def asr.init(c: ArS.Cfg, s: ArS.St, fresh: Bool, h: Bool) -> {ArP.init(s, c, fre
           %asr.name(cm) : {ArP.init.check(ArP.init.err.name(ArP.name_ok(cm), mx), old, ArS.Cfg{a, g, cm, u, cd, sec, sc, off, mx}, fresh, h, seg, runs, pend) == SP.init.checked(_, SP.cap_ok(mx), old, ArS.Cfg{a, g, cm, u, cd, sec, sc, off, mx}, fresh, h, seg, runs, pend) : ArS.Res}
           asr.init_chk(ArP.name_ok(cm), mx, ArS.Cfg{a, g, cm, u, cd, sec, sc, off, mx}, old, fresh, h, seg, runs, pend)
 
-# A run starts, its output, its end, the mode
-# -------------------------------------------
-
 def asr.start(b: Bool, -n: Nat, c: ArS.Cfg, +seg: Nat, -mode: ArS.Mode, +runs: List<&2, ArS.Row>, +pend: Maybe<&2, ArS.Pend>) -> {ArP.begin.at(b, n, c, seg, mode, runs, pend) == SP.start(b, n, c, seg, mode, runs, pend) : ArS.Res}:
   match b:
     case False{}:
@@ -298,9 +280,6 @@ def asr.mode(s: ArS.St, -m: ArS.Mode) -> {ArP.set_mode(s, m) == SP.set_mode(s, m
     case ArS.St{cfg, seg, mode, runs, pend}:
       {==}
 
-# Flags
-# -----
-
 def asr.set_flag(r: ArS.Row) -> {ArP.flag.set(r) == SP.flagged(r) : ArS.Row}:
   match r:
     case ArS.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
@@ -352,9 +331,6 @@ def asr.flag(s: ArS.St, +n: Nat, +reason: String) -> {ArP.flag(s, n, reason) == 
   %AgLog.ag.some_eq(reason) : {ArP.flag.reason(ArL.some(reason), s, n) == SP.flag.why(_, s, n) : ArS.Res}
   asr.flag_why(ArL.some(reason), s, n)
 
-# Logs
-# ----
-
 def asr.cap(c: Maybe<&2, ArS.Cfg>, -n: Nat) -> {ArP.capped(c, n) == SP.at_cap(c, n) : Bool}:
   match c:
     case None{}:
@@ -375,7 +351,6 @@ def asr.end(stop: Bool, -cfg: Maybe<&2, ArS.Cfg>, -seg: Nat, -mode: ArS.Mode, -r
     case False{}:
       {==}
 
-# the end of a log, on the same rows
 def asr.end_rows(+cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, -mode: ArS.Mode, +r: List<&2, ArS.Row>, -eff: ArS.Eff) -> {ArP.log.end(ArP.capped(cfg, ArS.logged(r, seg)), cfg, seg, mode, r, eff) == SP.logged.with(SP.at_cap(cfg, SG.logged_count(r, seg)), cfg, seg, mode, r, eff) : ArS.Res}:
   %asr.cap(cfg, SG.logged_count(r, seg)) : {ArP.log.end(ArP.capped(cfg, ArS.logged(r, seg)), cfg, seg, mode, r, eff) == SP.logged.with(_, cfg, seg, mode, r, eff) : ArS.Res}
   %PLoggedIsSegment.LoggedIsSegment.go(r, seg) : {ArP.log.end(ArP.capped(cfg, ArS.logged(r, seg)), cfg, seg, mode, r, eff) == SP.logged.with(ArP.capped(cfg, _), cfg, seg, mode, r, eff) : ArS.Res}
@@ -489,9 +464,6 @@ def asr.log(s: ArS.St, st: ArS.Status, +desc: String, +why: Maybe<&2, String>, +
                       asr.crash(passed, cfg, seg, mode, runs, id, kvs, desc, why, devs)
                     case ArS.Checks{}:
                       asr.checks(passed, cfg, seg, mode, runs, id, kvs, desc, why, devs)
-
-# The step
-# --------
 
 def Autoresearch.step_refines_spec(s, e):
   match e:

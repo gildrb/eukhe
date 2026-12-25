@@ -3,34 +3,20 @@ use std::path::Path;
 
 use eukhe_core::models::ModelAllowlistRefusal;
 
-/// The daemon allowlist's loaded state (settings `allowedModels`, global
-/// scope). A security guardrail fails CLOSED: a settings document that
-/// could not be loaded is an unknown policy, never an unrestricted one.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonAllowlist {
-  /// No `allowedModels` configured: unrestricted (TS parity).
   Unrestricted,
-  /// The configured patterns.
   Allowed(Vec<String>),
-  /// The global settings document could not be loaded (lock contention,
-  /// read, or parse failure): the configured policy is unknown, so every
-  /// resolution fails loudly instead of bypassing it.
   Unreadable(String),
 }
 
-/// Load the daemon allowlist state (settings `allowedModels`, global
-/// scope).
 pub(crate) fn load(cwd: &Path, agent_dir: &Path) -> DaemonAllowlist {
   from_settings(&eukhe_core::settings::SettingsManager::create(
     cwd, agent_dir,
   ))
 }
 
-/// The allowlist state of already-loaded settings (callers that read
-/// other keys from the same document load it once).
 pub(crate) fn from_settings(settings: &eukhe_core::settings::SettingsManager) -> DaemonAllowlist {
-  // Only a global document that failed to load is an unknown policy; a
-  // setting-level error (a relative `trustedProjects` entry) is not.
   if let Some(error) = settings.global_load_error() {
     return DaemonAllowlist::Unreadable(error.to_string());
   }
@@ -57,10 +43,6 @@ pub(crate) fn from_settings(settings: &eukhe_core::settings::SettingsManager) ->
   }
 }
 
-/// Enforce the allowlist on a resolved selector: `Ok(())` when allowed
-/// (and when no allowlist is configured), the loud typed refusal for an
-/// off-allowlist model, and a fail-closed error when the configured
-/// policy could not be read.
 pub(crate) fn assert_allowed(allowlist: &DaemonAllowlist, selector: &str) -> Result<()> {
   match allowlist {
     DaemonAllowlist::Unrestricted => Ok(()),

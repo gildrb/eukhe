@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW wake_runs
-#
-# PROOF of LAW wake_runs: by the state and the event: a resume
-# runs the tree in either mode, a message runs a running tree (it passes)
-# and a paused one when it wakes; every other event contradicts the
-# premise.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

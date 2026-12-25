@@ -47,8 +47,6 @@ fn fields(payload: &Value) -> &Value {
   &payload["additionalModelRequestFields"]
 }
 
-/// The catalog's Opus 4.8 row: its thinking-level map sends native `xhigh`
-/// (the effort comes from the map, not from the model id).
 fn opus_48() -> Model {
   get_model("amazon-bedrock", "global.anthropic.claude-opus-4-8")
 }
@@ -63,8 +61,6 @@ async fn maps_xhigh_reasoning_to_effort_xhigh_for_claude_opus_4_8() {
   assert_adaptive(&opus_48().id, "xhigh", "xhigh").await;
 }
 
-/// Adaptive thinking without block binding: only prefix-bound models bind
-/// (Fable 5.1+, Opus, Sonnet and Haiku 5.5).
 async fn assert_adaptive(model_id: &str, reasoning: &str, effort: &str) {
   let model = get_model("amazon-bedrock", model_id);
   let payload = capture_payload(&model, json!({ "reasoning": reasoning })).await;
@@ -103,9 +99,6 @@ async fn maps_xhigh_reasoning_to_effort_xhigh_for_claude_fable_5() {
   assert_adaptive("global.anthropic.claude-fable-5", "xhigh", "xhigh").await;
 }
 
-/// Signed thinking binds only on prefix-bound models (Fable 5.1+, Opus,
-/// Sonnet and Haiku 5.5); the 4.7 to 5 line sends no `block_binding` and
-/// no binding beta.
 #[tokio::test]
 async fn block_binding_goes_only_to_prefix_bound_models() {
   let mut bound = Vec::new();
@@ -141,7 +134,6 @@ async fn block_binding_goes_only_to_prefix_bound_models() {
   );
 }
 
-// https://github.com/earendil-works/pi/issues/10324
 #[tokio::test]
 async fn sends_block_binding_and_the_binding_beta_for_claude_opus_5_5() {
   let model = get_model("amazon-bedrock", "global.anthropic.claude-opus-5-5");
@@ -153,9 +145,6 @@ async fn sends_block_binding_and_the_binding_beta_for_claude_opus_5_5() {
   );
 }
 
-/// Bedrock rejects `block_binding` on 4.6 models (#10324), and adaptive
-/// Opus 4.6 gets no `display` (only adaptive generation 4.7 and later
-/// takes it).
 #[tokio::test]
 async fn omits_block_binding_and_display_for_opus_4_6() {
   let model = get_model("amazon-bedrock", "global.anthropic.claude-opus-4-6-v1");
@@ -169,8 +158,6 @@ async fn omits_block_binding_and_display_for_opus_4_6() {
   );
 }
 
-/// Only Opus 4.6 is adaptive on Bedrock: Sonnet 4.6 there, regional
-/// profiles included, takes budget thinking.
 #[tokio::test]
 async fn sonnet_4_6_takes_budget_thinking_on_bedrock() {
   for model_id in [
@@ -289,8 +276,6 @@ async fn injects_cache_points_when_model_name_identifies_a_supported_claude_mode
   assert!(last.get("cachePoint").is_some());
 }
 
-/// eukhe addition: with a cache breakpoint the shared prefix and the
-/// session's tail are system blocks of their own, each with a cache point.
 #[tokio::test]
 async fn a_cache_breakpoint_gives_the_shared_prefix_its_own_cache_point() {
   let model = profile_model("Claude Sonnet 4.6", "global.anthropic.claude-opus-4-6-v1");
@@ -332,8 +317,6 @@ async fn falls_back_to_fixed_budget_thinking_for_non_adaptive_claude_via_model_n
   assert!(fields(&payload).get("anthropic_beta").is_none());
 }
 
-/// Budget thinking carries the interleaved-thinking beta only when the
-/// caller sets `interleavedThinking`.
 #[tokio::test]
 async fn budget_thinking_sends_the_interleaved_beta_only_when_asked() {
   let model = get_model(
@@ -355,7 +338,6 @@ async fn budget_thinking_sends_the_interleaved_beta_only_when_asked() {
   );
 }
 
-// Regression for #9331: the configured thinking level never reached OpenAI models on Bedrock.
 #[tokio::test]
 async fn sends_reasoning_as_reasoning_effort_for_gpt_6_and_gpt_5_6() {
   for (reasoning, effort) in [
@@ -399,10 +381,6 @@ fn budget_thinking(budget: u64) -> Value {
   json!({ "thinking": { "type": "enabled", "budget_tokens": budget, "display": "summarized" } })
 }
 
-/// Every reasoning model outside the adaptive and effort modes sends
-/// Anthropic's budget thinking block: gpt-oss, Nova, `DeepSeek`, GLM, Grok
-/// before 4.6 and the rest, with the default budget of the level (high past
-/// high).
 #[tokio::test]
 async fn non_claude_budget_models_send_the_thinking_budget() {
   for model_id in [
@@ -424,8 +402,6 @@ async fn non_claude_budget_models_send_the_thinking_budget() {
   }
 }
 
-/// The effort mode on Bedrock (Grok 4.6+, the
-/// `*.moonshotai.kimi-k3` profiles) sends `reasoning.effort`.
 #[tokio::test]
 async fn effort_mode_models_send_a_nested_reasoning_effort() {
   for model_id in [
@@ -472,10 +448,6 @@ async fn off_fields(model_id: &str) -> Option<Value> {
   payload.get("additionalModelRequestFields").cloned()
 }
 
-/// Thinking off: Claude Haiku 5.5 takes the explicit `disabled` with
-/// the lowest effort (`compat.disabledThinking`); the other prefix-bound
-/// models think adaptively without a thinking field, so they send the bare
-/// adaptive tag with the block binding and its beta; the rest send nothing.
 #[tokio::test]
 async fn thinking_off_is_disabled_on_haiku_5_5_and_the_bare_binding_on_prefix_bound_claude() {
   assert_eq!(

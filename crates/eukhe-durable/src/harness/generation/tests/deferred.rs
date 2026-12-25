@@ -17,11 +17,6 @@ use crate::harness::types::{ConversationStreamOptions, InputSubmissionDraft, Par
 use crate::storage::MemoryStorage;
 use crate::types::SubmissionStatus;
 
-/// The observed failure: one failed fetch of a deferred job threw its
-/// handle away and sent the request again, so the provider ran (and
-/// billed) the work two times. Now the run polls the same job again: the
-/// provider sees one request, and the poll after the failure gets the
-/// answer.
 #[tokio::test]
 async fn a_retryable_failed_poll_polls_the_same_job_again() {
   let setup = chat_setup(RegisterFauxProviderOptions {
@@ -36,8 +31,6 @@ async fn a_retryable_failed_poll_polls_the_same_job_again() {
     FauxAssistantMessageOptions::default(),
   )
   .into()]);
-  // The first fetch fails as a server error would; the next ones are
-  // the provider's.
   let mut provider = setup.faux.provider.clone();
   let fetch = provider.fetch_deferred.clone().expect("faux fetches");
   let failed = AtomicBool::new(false);

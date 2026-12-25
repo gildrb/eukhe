@@ -30,18 +30,10 @@ use crate::types::{Service, ServiceCatalogueEntry, ServiceMode, ServiceToken};
 
 use super::slots::{HostServiceSlots, KeyedSource, LocalKeyedServiceRegistry};
 
-/// One application unit: declares its service requirements and provisions
-/// during a synchronous setup.
 pub trait Facet: Send + Sync {
-  /// The unique, non-empty facet ID.
   fn id(&self) -> &str;
 
-  /// Declare requirements, provisions, owned resources, and lifecycle
-  /// callbacks.
-  ///
   /// # Errors
-  ///
-  /// A failure aborts the host generation (or the reload).
   fn setup(&self, env: &FacetEnvironment) -> Result<(), BoxError>;
 }
 
@@ -63,7 +55,6 @@ where
   }
 }
 
-/// Define a facet from its ID and setup function (TS `defineFacet`).
 pub fn define_facet<F, E>(id: &str, setup: F) -> Arc<dyn Facet>
 where
   F: Fn(&FacetEnvironment) -> Result<(), E> + Send + Sync + 'static,
@@ -75,12 +66,8 @@ where
   })
 }
 
-/// A service implementation handed to [`FacetEnvironment::provide`] or a
-/// [`ServiceSpawner`].
 pub enum ServiceImplementation<T> {
-  /// A typed process-local implementation (local services only).
   Local(T),
-  /// A described implementation (required by remotely exposable services).
   Remote(Arc<dyn RemoteServiceObject>),
 }
 
@@ -105,7 +92,6 @@ impl<T> fmt::Debug for ServiceImplementation<T> {
   }
 }
 
-/// A type-erased implementation.
 #[derive(Clone)]
 pub(super) enum Erased {
   Local(Arc<dyn Any + Send + Sync>),
@@ -127,8 +113,6 @@ impl Erased {
     }
   }
 
-  /// The remote object, or the TS "implementation must be an object"
-  /// failure for a typed value.
   fn object(&self, service_id: &str) -> Result<Arc<dyn RemoteServiceObject>, ChordError> {
     match self {
       Self::Object(object) => Ok(Arc::clone(object)),
@@ -294,7 +278,6 @@ impl FacetLifecycle {
     Ok(())
   }
 
-  /// The failure for a generation this lifecycle is not prepared in.
   fn assert_prepared(&self) -> Result<(), ChordError> {
     if lock(&self.inner).state != LifecycleState::Prepared {
       return Err(ChordError::error(format!(
@@ -376,10 +359,6 @@ struct SpawnerInner {
   installer: Mutex<Option<Installer>>,
 }
 
-/// The deferred spawning capability returned by
-/// [`FacetEnvironment::provide_many`]. Instances spawned while active stay
-/// staged until the host connects them, and outlive provider reloads only
-/// through their facet generation.
 pub struct ServiceSpawner<T> {
   inner: Arc<SpawnerInner>,
   implementation: PhantomData<fn(T)>,
@@ -428,13 +407,7 @@ impl SpawnerInner {
 }
 
 impl<T: Send + Sync + 'static> ServiceSpawner<T> {
-  /// Spawn instance `key` while the facet is active. The returned closer
-  /// (also owned by the facet) retires it.
-  ///
   /// # Errors
-  ///
-  /// An inactive facet, an empty or live key, an invalid implementation,
-  /// or a failure installing the instance.
   pub fn spawn(
     &self,
     key: &str,
@@ -518,9 +491,6 @@ impl FacetRuntime {
   }
 }
 
-/// A facet's setup environment. Clones share one facet generation; the
-/// environment stays usable for `own`, `replicated_state`, and spawning
-/// after setup, as in TS.
 #[derive(Clone)]
 pub struct FacetEnvironment {
   kernel: Weak<KernelInner>,
@@ -537,12 +507,7 @@ impl FacetEnvironment {
     Arc::new(move || lifecycle.assert_service_access())
   }
 
-  /// Declare a hard dependency on one singleton service and return its
-  /// stable handle.
-  ///
   /// # Errors
-  ///
-  /// Called after setup.
   pub fn use_service<T>(&self, service: &Service<T>) -> Result<ServiceHandle, ChordError> {
     let runtime = &self.runtime;
     runtime.lifecycle.assert_setting_up("acquire services")?;
@@ -559,12 +524,7 @@ impl FacetEnvironment {
     Ok(view)
   }
 
-  /// Declare a hard dependency on a keyed service and observe each live
-  /// instance once this facet activates.
-  ///
   /// # Errors
-  ///
-  /// Called after setup.
   pub fn observe<T>(
     &self,
     service: &Service<T>,
@@ -587,13 +547,7 @@ impl FacetEnvironment {
     }))
   }
 
-  /// Declare and install this facet's singleton implementation of a
-  /// service.
-  ///
   /// # Errors
-  ///
-  /// Called after setup, or a typed implementation for a remotely
-  /// exposable service.
   pub fn provide<T: Send + Sync + 'static>(
     &self,
     service: &Service<T>,
@@ -614,12 +568,7 @@ impl FacetEnvironment {
     Ok(())
   }
 
-  /// Declare ownership of a multi-instance service and return its deferred
-  /// spawning capability.
-  ///
   /// # Errors
-  ///
-  /// Called after setup.
   pub fn provide_many<T>(&self, service: &Service<T>) -> Result<ServiceSpawner<T>, ChordError> {
     let runtime = &self.runtime;
     runtime
@@ -639,12 +588,7 @@ impl FacetEnvironment {
     })
   }
 
-  /// Create initialized mutable state by taking immutable ownership of a
-  /// JSON object or array root.
-  ///
   /// # Errors
-  ///
-  /// A disposed facet or a non-container root.
   pub fn replicated_state(&self, initial: JsonValue) -> Result<MutableReplicatedState, ChordError> {
     self
       .runtime
@@ -653,12 +597,7 @@ impl FacetEnvironment {
     replicated_state(initial)
   }
 
-  /// Give the facet ownership of a resource cleanup function, run in
-  /// reverse registration order at disposal.
-  ///
   /// # Errors
-  ///
-  /// A facet that is neither setting up nor active.
   pub fn own<F, R>(&self, disposal: F) -> Result<(), ChordError>
   where
     F: FnOnce() -> R + Send + 'static,
@@ -670,21 +609,12 @@ impl FacetEnvironment {
       .own(Box::new(move || disposal().into()))
   }
 
-  /// Own a disposer (for example a state subscription).
-  ///
   /// # Errors
-  ///
-  /// See [`own`](Self::own).
   pub fn own_disposer(&self, disposer: Disposer) -> Result<(), ChordError> {
     self.own(move || disposer.dispose())
   }
 
-  /// Register asynchronous initialization after dependencies are bound and
-  /// ready.
-  ///
   /// # Errors
-  ///
-  /// Called after setup.
   pub fn on_activate<F, R>(&self, callback: F) -> Result<(), ChordError>
   where
     F: FnOnce() -> R + Send + 'static,
@@ -696,11 +626,7 @@ impl FacetEnvironment {
       .on_activate(Box::new(move || callback().into()))
   }
 
-  /// Register final facet teardown.
-  ///
   /// # Errors
-  ///
-  /// See [`own`](Self::own).
   pub fn on_deactivate<F, R>(&self, callback: F) -> Result<(), ChordError>
   where
     F: FnOnce() -> R + Send + 'static,
@@ -728,45 +654,29 @@ fn record_service_reference(
   });
 }
 
-/// Options for [`create_facet_host`](crate::create_facet_host).
 #[derive(Clone, Default)]
 pub struct FacetOptions {
-  /// One complete set of facets.
   pub facets: Vec<Arc<dyn Facet>>,
-  /// External service sources.
   pub service_sources: Vec<Arc<dyn RemoteServiceSource>>,
-  /// Receives background failures; ignored when `None`.
   pub on_error: Option<ErrorReporter>,
 }
 
-/// What a [`RemoteServiceSource`] receives when the host opens it.
 #[derive(Clone)]
 pub struct RemoteServiceSourceOpenOptions {
-  /// The service IDs this host takes from the source.
   pub services: Vec<String>,
-  /// Guards every handle operation.
   pub assert_access: AccessGuard,
-  /// Receives background failures.
   pub on_error: ErrorReporter,
 }
 
-/// An external provider of remote services for a facet host.
 pub trait RemoteServiceSource: Send + Sync {
-  /// Whether this currently unavailable source may provisionally own
-  /// absent requirements.
   fn accepts_unavailable_services(&self) -> bool;
 
-  /// The services the source offers.
   fn catalogue(
     &self,
     context: &Context,
   ) -> BoxFuture<'static, Result<Vec<ServiceCatalogueEntry>, ChordError>>;
 
-  /// Open the services this host takes from the source.
-  ///
   /// # Errors
-  ///
-  /// A failure aborts the host generation.
   fn open(
     &self,
     options: RemoteServiceSourceOpenOptions,
@@ -801,8 +711,6 @@ struct KernelInner {
   state: Mutex<KernelState>,
 }
 
-/// Private lifecycle and dependency kernel behind the atomic host entry
-/// point.
 #[derive(Clone)]
 pub(crate) struct FacetKernel {
   inner: Arc<KernelInner>,
@@ -825,8 +733,6 @@ fn validate_ids<'a>(ids: impl Iterator<Item = &'a str>, duplicate: &str) -> Resu
   Ok(())
 }
 
-/// The failure for a kernel entry point the generation phase does not allow,
-/// phrased per entry point (`cannot {action} while {phase}`).
 fn phase_error(action: &str, phase: GenerationPhase) -> ChordError {
   ChordError::error(format!(
     "Facet host cannot {action} while {}",
@@ -834,12 +740,10 @@ fn phase_error(action: &str, phase: GenerationPhase) -> ChordError {
   ))
 }
 
-/// A value an assembled host needs, or its missing-value failure.
 fn some_or_error<T>(value: Option<T>, message: &str) -> Result<T, ChordError> {
   value.ok_or_else(|| ChordError::error(message))
 }
 
-/// Collect a failed step's error and continue.
 fn push_failure(errors: &mut Vec<ChordError>, result: Result<(), ChordError>) {
   if let Err(error) = result {
     errors.push(error);
@@ -1016,8 +920,6 @@ impl FacetKernel {
     Ok(())
   }
 
-  /// Dispose rejected candidates while the previous generation stays
-  /// active; a cleanup failure terminates the host instead.
   async fn roll_back(
     &self,
     error: ChordError,
@@ -1036,7 +938,6 @@ impl FacetKernel {
     AggregateError::new(errors, message).into()
   }
 
-  /// Set up each reloaded facet and check it can replace its predecessor.
   fn setup_candidates(
     &self,
     facets: &[Arc<dyn Facet>],
@@ -1058,8 +959,6 @@ impl FacetKernel {
     Ok(())
   }
 
-  /// Route singletons to the candidates, retire the replaced records, then
-  /// connect the candidates' keyed provisions.
   async fn cut_over(
     &self,
     candidate_order: &[Arc<FacetRuntime>],
@@ -1453,7 +1352,6 @@ impl FacetKernel {
   }
 }
 
-/// Roll back or retire in reverse setup or activation order.
 async fn dispose_facet_records(records: &[Arc<FacetRuntime>]) -> Vec<ChordError> {
   let mut errors = Vec::new();
   for record in records.iter().rev() {
@@ -1462,7 +1360,6 @@ async fn dispose_facet_records(records: &[Arc<FacetRuntime>]) -> Vec<ChordError>
   errors
 }
 
-/// The records whose facet IDs `order` lists, in that order.
 fn ordered_by(order: &[String], records: &[Arc<FacetRuntime>]) -> Vec<Arc<FacetRuntime>> {
   order
     .iter()
@@ -1475,7 +1372,6 @@ fn ordered_by(order: &[String], records: &[Arc<FacetRuntime>]) -> Vec<Arc<FacetR
     .collect()
 }
 
-/// Activate each record in order; the first failure aborts the sequence.
 async fn activate_records(records: &[Arc<FacetRuntime>]) -> Result<(), ChordError> {
   for record in records {
     record.lifecycle.activate().await?;
@@ -1556,7 +1452,6 @@ fn validate_facets(
       let Some(provider_id) = provider.facet_id.filter(|id| *id != record.facet_id) else {
         continue;
       };
-      // Multiple services from one provider count as a single edge.
       let consumer = record.facet_id.as_str();
       if dependents[provider_id].insert(consumer, ()).is_none() {
         remaining[consumer] += 1;

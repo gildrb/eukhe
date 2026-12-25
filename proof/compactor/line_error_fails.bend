@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW line_error_fails
-# Over the replies the line asked again on, line.go takes one call each
-# and goes on from the last of them (LA.lp.go); then a provider error or
-# no reply ends the next call failed (lef.end).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

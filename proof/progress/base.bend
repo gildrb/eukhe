@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area progress share
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr
@@ -9,29 +7,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./auto_entry.bend as PAutoEntry
-
-# ---- progress ----
-
-# proof_progress: the progress laws (LAWS.bend section progress) of the model in
-# bend/progress.bend.
-#
-# The ledger only adds an act it does not hold. So reading an act it holds
-# changes nothing, every act read is held, and the ledger never shrinks.
-# Reading acts the session did before keeps the work (`pp.repeat`);
-# reading an act the session never did grows it (`pp.grows`). The
-# autonomous run's check sees no growth in a run of repeats, so the count
-# of continuations with no new work grows by one at each: the run is
-# steered at the cap and stops at twice the cap (`pp.stops` in
-# auto_stops_without_progress). The watch reads the same token at each poll of a looping
-# child, so each poll is a quiet poll of bend/child.bend, and quiet polls
-# end the watch in time (`pc.stalls_in_time`).
-#
-# A recursive proof takes the value it inspects as a parameter (Bend
-# matches only parameters); a split on a computed test goes to a helper
-# that takes the test as a parameter, with the recursive result passed in.
-
-# Logic
-# -----
 
 def pp.or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
   match a:
@@ -54,9 +29,6 @@ def pp.or_ff_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b ==
     case False{}:
       h
 
-# The ledger
-# ----------
-
 def pp.app_ledger(a: List<&2, Nat>, +b: List<&2, Nat>, +s: List<&2, Nat>) -> {Pr.ledger(List.append(&2, Nat, a, b), s) == Pr.ledger(b, Pr.ledger(a, s)) : List<&2, Nat>}:
   match a:
     case Nil{}:
@@ -64,12 +36,10 @@ def pp.app_ledger(a: List<&2, Nat>, +b: List<&2, Nat>, +s: List<&2, Nat>) -> {Pr
     case +h <> +t:
       pp.app_ledger(t, b, Pr.add(s, h))
 
-# adding an act the ledger holds changes nothing
 def pp.add_hit(+s: List<&2, Nat>, +x: Nat, m: {Pr.mem(x, s) == True{} : Bool}) -> {Pr.add(s, x) == s : List<&2, Nat>}:
   %Equal.sym(Bool, Pr.mem(x, s), True{}, m) : {Pr.add.put(_, x, s) == s : List<&2, Nat>}
   {==}
 
-# every act of xs is held by s
 def pp.Held(xs: List<&2, Nat>, +s: List<&2, Nat>) -> Type:
   match xs:
     case Nil{}:
@@ -77,7 +47,6 @@ def pp.Held(xs: List<&2, Nat>, +s: List<&2, Nat>) -> Type:
     case +h <> +t:
       {Pr.mem(h, s) == True{} : Bool} & pp.Held(t, s)
 
-# reading acts the ledger holds changes nothing
 def pp.ledger_held(xs: List<&2, Nat>, +s: List<&2, Nat>, held: pp.Held(xs, s)) -> {Pr.ledger(xs, s) == s : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -95,7 +64,6 @@ def pp.mem_put(b: Bool, +s: List<&2, Nat>, +x: Nat, +y: Nat, m: {Pr.mem(y, s) ==
       %Equal.sym(Bool, Pr.mem(y, s), True{}, m) : {Bool.or(Nat.is_eq(x, y), _) == True{} : Bool}
       pp.or_true_r(Nat.is_eq(x, y))
 
-# an act the ledger holds stays held after reading xs
 def pp.mem_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>, +y: Nat, m: {Pr.mem(y, s) == True{} : Bool}) -> {Pr.mem(y, Pr.ledger(xs, s)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -111,7 +79,6 @@ def pp.mem_self.at(b: Bool, +s: List<&2, Nat>, +x: Nat, e: {Pr.mem(x, s) == b : 
       %Equal.sym(Bool, Nat.is_eq(x, x), True{}, LNat.eq_refl(x)) : {Bool.or(_, Pr.mem(x, s)) == True{} : Bool}
       {==}
 
-# an act read is held
 def pp.in_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs)) -> {Pr.mem(x, Pr.ledger(xs, s)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -124,7 +91,6 @@ def pp.in_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs))
         case Inr{it}:
           pp.in_ledger(t, Pr.add(s, h), x, it)
 
-# the acts of a list within seen are held by the ledger of seen
 def pp.held_of(xs: List<&2, Nat>, +seen: List<&2, Nat>, w: Pr.Within(xs, seen)) -> pp.Held(xs, Pr.ledger(seen, Nil{})):
   match xs:
     case Nil{}:
@@ -133,15 +99,11 @@ def pp.held_of(xs: List<&2, Nat>, +seen: List<&2, Nat>, w: Pr.Within(xs, seen)) 
       (i, rest) = w
       (pp.in_ledger(seen, Nil{}, h, i), pp.held_of(t, seen, rest))
 
-# reading again acts the session did before keeps its work
 def pp.repeat(+seen: List<&2, Nat>, +loop: List<&2, Nat>, w: Pr.Within(loop, seen)) -> {Pr.work(List.append(&2, Nat, seen, loop)) == Pr.work(seen) : Nat}:
   +l = Pr.ledger(seen, Nil{})
   %Equal.sym(List<&2, Nat>, Pr.ledger(List.append(&2, Nat, seen, loop), Nil{}), Pr.ledger(loop, l), pp.app_ledger(seen, loop, Nil{})) : {List.length(&2, Nat, _) == List.length(&2, Nat, l) : Nat}
   %Equal.sym(List<&2, Nat>, Pr.ledger(loop, l), l, pp.ledger_held(loop, l, pp.held_of(loop, seen, w))) : {List.length(&2, Nat, _) == List.length(&2, Nat, l) : Nat}
   {==}
-
-# Growth
-# ------
 
 def pp.len_put(b: Bool, +s: List<&2, Nat>, +x: Nat) -> {Nat.is_le(List.length(&2, Nat, s), List.length(&2, Nat, Pr.add.put(b, x, s))) == True{} : Bool}:
   match b:
@@ -150,7 +112,6 @@ def pp.len_put(b: Bool, +s: List<&2, Nat>, +x: Nat) -> {Nat.is_le(List.length(&2
     case False{}:
       LNat.le_step(List.length(&2, Nat, s), List.length(&2, Nat, s), LNat.le_refl(List.length(&2, Nat, s)))
 
-# the ledger never shrinks
 def pp.len_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>) -> {Nat.is_le(List.length(&2, Nat, s), List.length(&2, Nat, Pr.ledger(xs, s))) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -159,11 +120,9 @@ def pp.len_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>) -> {Nat.is_le(List.lengt
       +a = Pr.add(s, h)
       LNat.le_trans(List.length(&2, Nat, s), List.length(&2, Nat, a), List.length(&2, Nat, Pr.ledger(t, a)), pp.len_put(Pr.mem(h, s), s, h), pp.len_ledger(t, a))
 
-# x is held by s, or reading xs grows the ledger past s
 def pp.Grown(+x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>) -> Type:
   Or({Pr.mem(x, s) == True{} : Bool}, {Nat.is_le(1n+List.length(&2, Nat, s), List.length(&2, Nat, r)) == True{} : Bool})
 
-# x is the act h read now: held before, or new and so the ledger grows
 def pp.grown_now.at(b: Bool, +x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, e: {Pr.mem(x, s) == b : Bool}, le: {Nat.is_le(List.length(&2, Nat, Pr.add.put(b, x, s)), List.length(&2, Nat, r)) == True{} : Bool}) -> pp.Grown(x, s, r):
   match b:
     case True{}:
@@ -171,7 +130,6 @@ def pp.grown_now.at(b: Bool, +x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, e: {
     case False{}:
       Inr{le}
 
-# x was held by the ledger after h; then it was held before, or it is h
 def pp.grown_was.eq(c: Bool, +x: Nat, +h: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, e: {Nat.is_eq(h, x) == c : Bool}, m: {Bool.or(c, Pr.mem(x, s)) == True{} : Bool}, le: {Nat.is_le(List.length(&2, Nat, h <> s), List.length(&2, Nat, r)) == True{} : Bool}) -> pp.Grown(x, s, r):
   match c:
     case True{}:
@@ -186,7 +144,6 @@ def pp.grown_was.at(b: Bool, +x: Nat, +h: Nat, +s: List<&2, Nat>, +r: List<&2, N
     case False{}:
       pp.grown_was.eq(Nat.is_eq(h, x), x, h, s, r, {==}, m, le)
 
-# the ledger after h grew past r, so past s
 def pp.grown_past(+x: Nat, +s: List<&2, Nat>, +a: List<&2, Nat>, +r: List<&2, Nat>, sa: {Nat.is_le(List.length(&2, Nat, s), List.length(&2, Nat, a)) == True{} : Bool}, g: pp.Grown(x, a, r), back: {Pr.mem(x, a) == True{} : Bool} -> pp.Grown(x, s, r)) -> pp.Grown(x, s, r):
   match g:
     case Inl{m}:
@@ -194,7 +151,6 @@ def pp.grown_past(+x: Nat, +s: List<&2, Nat>, +a: List<&2, Nat>, +r: List<&2, Na
     case Inr{le}:
       Inr{LNat.le_trans(1n+List.length(&2, Nat, s), 1n+List.length(&2, Nat, a), List.length(&2, Nat, r), sa, le)}
 
-# an act x of xs is held by s, or reading xs grows the ledger past s
 def pp.grows(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs)) -> pp.Grown(x, s, Pr.ledger(xs, s)):
   match xs:
     case Nil{}:
@@ -207,7 +163,6 @@ def pp.grows(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, i: Pr.In(x, xs)) -> 
         case Inr{it}:
           pp.grown_past(x, s, Pr.add(s, h), Pr.ledger(t, Pr.add(s, h)), pp.len_put(Pr.mem(h, s), s, h), pp.grows(t, Pr.add(s, h), x, it), m => pp.grown_was.at(Pr.mem(h, s), x, h, s, Pr.ledger(t, Pr.add(s, h)), m, pp.len_ledger(t, Pr.add(s, h))))
 
-# a grown ledger past a ledger that does not hold x
 def pp.grown_fresh(+x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, fresh: {Pr.mem(x, s) == False{} : Bool}, g: pp.Grown(x, s, r)) -> {Nat.is_le(1n+List.length(&2, Nat, s), List.length(&2, Nat, r)) == True{} : Bool}:
   match g:
     case Inl{m}:
@@ -215,13 +170,11 @@ def pp.grown_fresh(+x: Nat, +s: List<&2, Nat>, +r: List<&2, Nat>, fresh: {Pr.mem
     case Inr{le}:
       le
 
-# an act of seg that seen does not hold grows the work
 def pp.more(+seen: List<&2, Nat>, +seg: List<&2, Nat>, +x: Nat, fresh: {Pr.mem(x, Pr.ledger(seen, Nil{})) == False{} : Bool}, i: Pr.In(x, seg)) -> {Nat.is_le(1n+Pr.work(seen), Pr.work(List.append(&2, Nat, seen, seg))) == True{} : Bool}:
   +l = Pr.ledger(seen, Nil{})
   %Equal.sym(List<&2, Nat>, Pr.ledger(List.append(&2, Nat, seen, seg), Nil{}), Pr.ledger(seg, l), pp.app_ledger(seen, seg, Nil{})) : {Nat.is_le(1n+List.length(&2, Nat, l), List.length(&2, Nat, _)) == True{} : Bool}
   pp.grown_fresh(x, l, Pr.ledger(seg, l), fresh, pp.grows(seg, l, x, i))
 
-# a fresh act is not held by the ledger
 def pp.nmem_put(b: Bool, +s: List<&2, Nat>, +h: Nat, +x: Nat, ne: {Nat.is_eq(h, x) == False{} : Bool}, m: {Pr.mem(x, s) == False{} : Bool}) -> {Pr.mem(x, Pr.add.put(b, h, s)) == False{} : Bool}:
   match b:
     case True{}:
@@ -237,12 +190,8 @@ def pp.nmem_ledger(xs: List<&2, Nat>, +s: List<&2, Nat>, +x: Nat, +n: {Pr.mem(x,
     case +h <> +t:
       pp.nmem_ledger(t, Pr.add(s, h), x, pp.or_ff_r(Nat.is_eq(h, x), Pr.mem(x, t), n), pp.nmem_put(Pr.mem(h, s), s, h, x, pp.or_ff_l(Nat.is_eq(h, x), Pr.mem(x, t), n), m))
 
-# an act of seg the session never did grows the work
 def pp.new_work(+seen: List<&2, Nat>, +seg: List<&2, Nat>, +x: Nat, fresh: {Pr.mem(x, seen) == False{} : Bool}, i: Pr.In(x, seg)) -> {Nat.is_le(1n+Pr.work(seen), Pr.work(List.append(&2, Nat, seen, seg))) == True{} : Bool}:
   pp.more(seen, seg, x, pp.nmem_ledger(seen, Nil{}, x, fresh, {==}), i)
-
-# Appending
-# ---------
 
 def pp.in_app(+x: Nat, xs: List<&2, Nat>, +more: List<&2, Nat>, i: Pr.In(x, xs)) -> Pr.In(x, List.append(&2, Nat, xs, more)):
   match xs:
@@ -263,9 +212,6 @@ def pp.within_app(xs: List<&2, Nat>, +hist: List<&2, Nat>, +more: List<&2, Nat>,
       (i, rest) = w
       (pp.in_app(h, hist, more, i), pp.within_app(t, hist, more, rest))
 
-# The check the Rust run loop runs (`judge`): below t it is the check on
-# the counts, the counts grow exactly when `grew`, and the count is held.
-
 def pp.le0_eq(t: Nat) -> {True{} == Nat.is_le(0n, t) : Bool}:
   match t:
     case 0n:
@@ -273,7 +219,6 @@ def pp.le0_eq(t: Nat) -> {True{} == Nat.is_le(0n, t) : Bool}:
     case 1n+q:
       {==}
 
-# a < b is 1 + a <= b
 def pp.lt_is_le(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool}:
   match a b:
     case 0n 0n:
@@ -286,12 +231,10 @@ def pp.lt_is_le(a: Nat, b: Nat) -> {Nat.is_lt(a, b) == Nat.is_le(1n+a, b) : Bool
     case 1n+ap 1n+bp:
       pp.lt_is_le(ap, bp)
 
-# 1 + s <= t when s < t
 def pp.lt_le_succ(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat.is_le(1n+s, t) == True{} : Bool}:
   %pp.lt_is_le(s, t) : {_ == True{} : Bool}
   h
 
-# s <= t - 1 when s < t
 def pp.lt_pred(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat.is_le(s, Nat.sub(t, 1n)) == True{} : Bool}:
   match s t:
     case 0n 0n:
@@ -304,7 +247,6 @@ def pp.lt_pred(s: Nat, t: Nat, h: {Nat.is_lt(s, t) == True{} : Bool}) -> {Nat.is
       %LNat.pj.sub_zero(tp) : {Nat.is_le(1n+sp, _) == True{} : Bool}
       pp.lt_le_succ(sp, tp, h)
 
-# s + (1 + k) is never at most s
 def pp.add_succ_not_le(+s: Nat, +k: Nat) -> {Nat.is_le(Nat.add(s, 1n+k), s) == False{} : Bool}:
   match s:
     case 0n:
@@ -312,16 +254,9 @@ def pp.add_succ_not_le(+s: Nat, +k: Nat) -> {Nat.is_le(Nat.add(s, 1n+k), s) == F
     case 1n+p:
       pp.add_succ_not_le(p, k)
 
-# twice 1 + s is never at most 1 + s: a count at the cap is below twice the
-# cap
 def pp.twice_not_le(+s: Nat) -> {Nat.is_le(Nat.add(1n+s, 1n+s), 1n+s) == False{} : Bool}:
   pp.add_succ_not_le(s, s)
 
-# The entry
-# ---------
-
-# the spelled request (WIRE.md) is the request Rust's writer and the
-# entry's own encoder spell
 def pe.spell(+t: Nat, +cap: Nat, p: Maybe<&2, Pr.Prior>, +work: Nat) -> {Progress.gs_spell_req(Progress.gs.Req{t, cap, p, work}) == FPr.put_req(t, cap, p, work) : String}:
   match p:
     case None{}:
@@ -331,7 +266,6 @@ def pe.spell(+t: Nat, +cap: Nat, p: Maybe<&2, Pr.Prior>, +work: Nat) -> {Progres
         case Pr.Prior{s, w}:
           {==}
 
-# a spelled request that fits answers the spelled verdict of judge
 def pe.answer(+t: Nat, +cap: Nat, +p: Maybe<&2, Pr.Prior>, +work: Nat, +h: {Progress.gs_fits(Progress.gs.Req{t, cap, p, work}) == True{} : Bool}) -> {FPr.put_run(Pr.judge(t, cap, p, work), "") == FPr.ffi(Progress.gs_spell_req(Progress.gs.Req{t, cap, p, work})) : String}:
   +r1 = LLogicBool.and_r(LawsBase.wire_fits(t), Bool.and(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work))), h)
   +r2 = LLogicBool.and_r(LawsBase.wire_fits(cap), Bool.and(Progress.wire_prior_fits(p), LawsBase.wire_fits(work)), r1)

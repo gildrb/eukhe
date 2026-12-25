@@ -9,39 +9,17 @@ use crate::supervisor::Supervisor;
 use crate::timeouts;
 use eukhe_types::daemon::{DaemonWorkerDescriptor, StopOutcome};
 
-/// Retries for a child the death close left open: one that refused the
-/// close (a child worker may still be starting: the supervisor registers
-/// a resident before its worker process connects, so the kill route can
-/// arrive before the session exists), or whose stop failed to persist.
 const CHILD_CLOSE_RETRY_ATTEMPTS: u32 = 3;
-/// Space between the close retries: long enough for a starting child to
-/// finish connecting, short enough to bound the orphan window.
 const CHILD_CLOSE_RETRY_DELAY_MS: u64 = 5_000;
 
-/// Where one child's parent-death close stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ChildClose {
-  /// The child closed through its own kill handler, which closed its
-  /// children first.
   Closed,
-  /// The child was stopped by signal (or its stop is carried to the
-  /// next boot): its own resident children are orphaned in turn.
   Signaled,
-  /// The child is still resident: a later retry owns it.
   Open,
 }
 
 impl Supervisor {
-  /// Close the resident RLM children of a worker whose process died
-  /// without a teardown (the SIGKILL class: none of the #246 worker-side
-  /// close paths ran). Runs once per unexpected exit, before the crash
-  /// recovery, so a relaunched parent never resumes beside an orphaned
-  /// child worker; a hung child holds the restart for one stop grace
-  /// plus its escalation. Best-effort, like the TS daemon kill handler's
-  /// swallowed close error: a child still open is handed to a bounded
-  /// retry walk (never a fresh join - the respawned parent keeps the
-  /// dead worker's active session id, so only the residents captured
-  /// here belong to the dead instance).
   pub(crate) async fn close_children_of_dead_parent(
     self: &Arc<Self>,
     parent: &Arc<ResidentWorker>,
@@ -55,12 +33,6 @@ impl Supervisor {
       .await;
   }
 
-  /// Close the resident RLM children of the headless parent session
-  /// `parent_id` whose registration ended
-  /// ([`crate::headless_parent`]): its connection closed, so the client
-  /// process that hosted it exited, normally, on an error or killed.
-  /// The same close as a dead parent worker's: the parent is gone and
-  /// nothing will collect the children.
   pub(crate) async fn close_children_of_headless_parent(self: &Arc<Self>, parent_id: &str) {
     let children = self.resident_children_of(parent_id).await;
     self
@@ -68,11 +40,6 @@ impl Supervisor {
       .await;
   }
 
-  /// Close `children`, whose parent is gone (`why` says how, for the
-  /// log), all at once, so one hung child holds the close for one stop
-  /// grace at most. A child stopped by signal orphans its own children
-  /// in turn: they close in the next round. The ones still open go to
-  /// the bounded retry walk.
   async fn close_orphaned_children(
     self: &Arc<Self>,
     why: &str,
@@ -110,14 +77,6 @@ impl Supervisor {
     }
   }
 
-  /// Bounded retries for children the death close left open: the
-  /// same per-child close, never a fresh registry join (the respawned
-  /// parent shares the dead worker's active session id, so a re-join
-  /// could catch its legitimately spawned children); a child stopped by
-  /// signal adds its own children to the walk. A child whose process is
-  /// gone, or that left the registry, leaves the walk. Gives up loudly
-  /// when a child stays open - its durable parent link keeps it joinable
-  /// for an explicit kill.
   async fn retry_close_children(self: Arc<Self>, children: Vec<Arc<ResidentWorker>>) {
     let mut unclosed = children;
     for _ in 0..CHILD_CLOSE_RETRY_ATTEMPTS {
@@ -155,8 +114,6 @@ impl Supervisor {
     }
   }
 
-  /// Whether a child of the retry walk is gone: another path took it
-  /// out of the registry, or its process exited.
   async fn child_is_gone(&self, child: &Arc<ResidentWorker>) -> bool {
     let resident = self
       .registry
@@ -171,23 +128,6 @@ impl Supervisor {
     !resident || exited
   }
 
-  /// Close one child of a dead parent: the same kill route the #246
-  /// `close_children` drives per child (a plain stop - the child
-  /// worker's kill handler aborts its in-flight turn and closes its own
-  /// children first, so the cascade to grandchildren rides the
-  /// recursion) plus the supervisor-side completion of a kill (the
-  /// steps the client kill route runs after the worker answers): drop
-  /// the worker from the registry and the live roster, then reseed the
-  /// ledger so the closed child's passive row appears. The kill gets the
-  /// stop grace; a child that leaves it unanswered (hung, or never
-  /// connected) is stopped by signal ([`Self::stop_unanswered_child`]).
-  ///
-  /// The close carries the `shutdown` reason marker: the parent died,
-  /// the child did not (TS's in-process child dies with the parent
-  /// worker without a close; the Rust worker must be told). The child
-  /// keeps its resume entry — no job cancel, no `archived` state — so
-  /// its passive row and its scheduled jobs survive the orphaning,
-  /// exactly like TS (the wake model owns reviving it later).
   async fn close_dead_child(self: &Arc<Self>, child: &Arc<ResidentWorker>) -> ChildClose {
     match self
       .route_command_typed(
@@ -232,11 +172,6 @@ impl Supervisor {
     }
   }
 
-  /// Stop a child that left its parent-death close unanswered: SIGTERM,
-  /// then the process group's SIGKILL. Its session stays as after a
-  /// crash (no archive, its run declared interrupted). Its own children
-  /// lost their parent with it ([`ChildClose::Signaled`]): its kill
-  /// handler, which closes them on a cooperative stop, never ran.
   async fn stop_unanswered_child(self: &Arc<Self>, child: &Arc<ResidentWorker>) -> ChildClose {
     match self.stop_unanswering_worker(child).await {
       Ok(outcome) => {
@@ -259,8 +194,6 @@ impl Supervisor {
     }
   }
 
-  /// The resident RLM children of `parent`'s worker (never `parent`
-  /// itself).
   async fn resident_children_of_worker(
     &self,
     parent: &Arc<ResidentWorker>,
@@ -276,13 +209,6 @@ impl Supervisor {
     children
   }
 
-  /// The resident workers whose durable create names `parent_id` as
-  /// their RLM parent. The join is the runtime metadata's
-  /// `parentActiveSessionId` alone (TS
-  /// `getChildActiveSessionStates`): a top-level session carries no
-  /// parent link and never matches, and a resumed or
-  /// forked copy of the parent's session file under another worker
-  /// must never adopt another worker's children.
   async fn resident_children_of(&self, parent_id: &str) -> Vec<Arc<ResidentWorker>> {
     let mut children = Vec::new();
     for resident in self.registry.list().await {
@@ -296,9 +222,6 @@ impl Supervisor {
   }
 }
 
-/// The close outcome once the routed kill succeeded: only a completed
-/// `stop_worker` may report the child closed; a failed stop hands the
-/// child to the bounded retry walk instead of orphaning it as closed.
 fn close_outcome_after_stop(stop_result: &anyhow::Result<StopOutcome>) -> ChildClose {
   match stop_result {
     Ok(_) => ChildClose::Closed,
@@ -306,11 +229,6 @@ fn close_outcome_after_stop(stop_result: &anyhow::Result<StopOutcome>) -> ChildC
   }
 }
 
-/// Whether one resident's durable create names `parent_id` as its RLM
-/// parent: the supervisor-side copy of the TS create `runtimeMetadata`
-/// (`parentActiveSessionId`, the field `getChildActiveSessionStates`
-/// joins on). A top-level session carries no `parentActiveSessionId` and
-/// never matches.
 fn child_names_parent(descriptor: &DaemonWorkerDescriptor, parent_id: &str) -> bool {
   descriptor
     .create_command

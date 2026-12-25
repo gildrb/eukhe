@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_settle_unpassed_runs_nothing
-#
-# PROOF: by cases on verify's label: a passing one contradicts the premise; the
-# others end at once with their label.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

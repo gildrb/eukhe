@@ -44,177 +44,90 @@ use crate::{
   text::lf_text,
 };
 
-/// The `edit` tool description: omp's hashline prompt without the block
-/// (`N*`) ops, which eukhe rejects for lack of a block resolver.
 pub const HASHLINE_DESCRIPTION: &str = include_str!("../../prompts/hashline.md");
 
-/// Separates per-file results in the model-facing text.
 const EDIT_RESULT_SEPARATOR: &str = "\n\n";
 
-/// Knobs and context for one [`apply_hashline`] call.
 #[derive(Debug, Clone, Copy)]
 pub struct HashlineOptions<'a> {
-  /// Directory relative section paths resolve against.
   pub cwd: &'a Path,
-  /// Directory `~` expands to; `None` keeps `~` literal.
   pub home: Option<&'a Path>,
-  /// Reject anchors on lines no read, grep, or edit showed the model
-  /// (omp `edit.enforceSeenLines`); a session's [`crate::Documents`] sets it.
   pub enforce_seen_lines: bool,
 }
 
-/// The filesystem change one write performs.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WriteOp<'a> {
-  /// Replace the file's bytes.
   Update {
-    /// The bytes read before the edit.
     before_raw: &'a str,
-    /// Bytes to write.
     content: &'a str,
   },
-  /// Delete the file.
   Delete {
-    /// The bytes read before the edit.
     before_raw: &'a str,
   },
-  /// Write `content` to `destination`, which must not exist, and delete
-  /// the source.
   Move {
-    /// The source bytes read before the edit.
     before_raw: &'a str,
-    /// Absolute destination path.
     destination: &'a Path,
-    /// Destination path as the model wrote it.
     destination_display: &'a str,
-    /// Bytes to write at `destination`.
     content: &'a str,
   },
 }
 
-/// One write the engine asks the host to perform.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct WriteRequest<'a> {
-  /// Absolute source path.
   pub absolute: &'a Path,
-  /// Path as the model wrote it.
   pub display: &'a str,
-  /// The change to perform.
   pub op: WriteOp<'a>,
 }
 
-/// What the host did with one write of a call.
 #[derive(Debug)]
 pub enum Published {
-  /// The change is on disk.
   Landed {
-    /// The text actually on disk after the write (a host may
-    /// reformat); empty for deletes.
     written: String,
-    /// What `written` was made from.
     basis: Basis,
-    /// What a step after the change landed met (a failed directory
-    /// sync, a moved file's source not removed, the rebase of the
-    /// change onto bytes another program wrote).
     warnings: Vec<String>,
   },
-  /// The change is not on disk.
   Failed(EditError),
 }
 
-/// What the text that landed was made from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Basis {
-  /// The bytes the edit was staged on.
   Staged,
-  /// Bytes another program wrote while the edit was being written: the
-  /// change was rebased onto them.
   Rebased,
 }
 
-/// The host-owned writer every hashline write goes through.
-///
-/// The engine never writes to disk. It calls [`EditWriter::write_all`] once
-/// per call with every changed file, in payload order. An implementation
-/// first checks every request: it refuses the whole call with an error,
-/// writing nothing, when a file's current bytes differ from `before_raw`
-/// (the engine applied the edit to those bytes) or a move destination
-/// exists. Then it performs each change atomically, in order, and stops
-/// after the first change that fails. It returns one [`Published`] per
-/// request it tried: fewer than the requests when a failure stopped it.
-/// When the text that landed differs from `content`, the engine warns and
-/// records the landed text as the new snapshot. A change the host rebased
-/// onto bytes another program wrote after the check lands as
-/// [`Basis::Rebased`]: the lines that program wrote are not seen.
 pub trait EditWriter {
-  /// Check every request, then perform them in order.
-  ///
   /// # Errors
-  ///
-  /// The model-facing reason the call wrote nothing: a file changed, a
-  /// move destination exists, or a lock or a read failed.
   fn write_all(&self, requests: &[WriteRequest<'_>]) -> Result<Vec<Published>, EditError>;
 }
 
-/// What one file's edit did.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum FileChange {
-  /// The file was rewritten in place.
   Updated,
-  /// The file was rewritten at `destination` and the source removed.
-  Moved {
-    /// Absolute destination path.
-    destination: PathBuf,
-  },
-  /// The file was deleted (`REM`).
+  Moved { destination: PathBuf },
   Deleted,
-  /// The edit produced no change; nothing was written.
   Unchanged,
-  /// The edit of this file did not land: its write failed, or an earlier
-  /// write of the call failed first. The file is as it was.
-  NotWritten {
-    /// Why, model-facing.
-    reason: String,
-  },
+  NotWritten { reason: String },
 }
 
-/// One file's result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FileOutcome {
-  /// Path as the model wrote it (after tag path recovery).
   pub display: String,
-  /// Absolute source path.
   pub absolute: PathBuf,
-  /// What happened to the file.
   pub change: FileChange,
-  /// Numbered diff: `+N|new`, `-N|old`, ` N|context` rows.
   pub diff: String,
-  /// First changed line of the new text.
   pub first_changed_line: Option<u32>,
-  /// Warnings rendered in this file's `Warnings:` block.
   pub warnings: Vec<String>,
-  /// Tag of the file's new content; `None` after a delete.
   pub tag: Option<String>,
-  /// This file's model-facing result text.
   pub text: String,
 }
 
-/// The result of one [`apply_hashline`] call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HashlineOutcome {
-  /// Model-facing text: when a file did not land, a line that names the
-  /// files applied and not applied; then the per-file texts joined by a
-  /// blank line.
   pub text: String,
-  /// Per-file results in payload order.
   pub files: Vec<FileOutcome>,
 }
 
-/// The file paths a payload's sections name, as authored, in payload order.
-///
 /// # Errors
-///
-/// The payload's section headers do not parse.
 pub fn section_paths(input: &str) -> Result<Vec<String>, EditError> {
   Ok(
     split_sections(input, Path::new(""))?
@@ -224,21 +137,7 @@ pub fn section_paths(input: &str) -> Result<Vec<String>, EditError> {
   )
 }
 
-/// Apply a hashline payload.
-///
-/// Every section is parsed, resolved, and applied in memory first; any
-/// failure there writes nothing. The changed files then go to `writer` in
-/// one call, which checks them all before it writes any (a conflict writes
-/// nothing) and then writes them in order. The text that landed is recorded
-/// in `store` as each file's new snapshot (its tag heads the file's result
-/// text). When a write fails after earlier files landed, the outcome
-/// reports, per file, what landed and what did not.
-///
 /// # Errors
-///
-/// Returns the model-facing parse, anchor, stale-tag, or seen-line error; a
-/// no-op repeated `NOOP_HARD_LIMIT` times; or the writer's error when no
-/// file landed.
 pub fn apply_hashline(
   input: &str,
   options: &HashlineOptions<'_>,
@@ -323,7 +222,6 @@ pub fn apply_hashline(
   Ok(HashlineOutcome { text, files })
 }
 
-/// The write a staged file needs; `None` for a no-op.
 fn write_request(file: &StagedFile) -> Option<WriteRequest<'_>> {
   let op = match &file.op {
     StagedOp::Noop { .. } => return None,
@@ -367,8 +265,6 @@ fn not_written(file: StagedFile, reason: String) -> FileOutcome {
   }
 }
 
-/// Update the store with what landed of one staged file and render its
-/// result text.
 fn commit(
   mut file: StagedFile,
   fate: Fate,
@@ -418,8 +314,6 @@ fn commit(
       diagnostic.clone(),
     ),
     StagedOp::Update { persisted } => {
-      // The editable text that landed: `after` when the host wrote
-      // exactly what was sent, else the reported bytes normalized.
       let recorded = if written == *persisted {
         std::borrow::Cow::Borrowed(file.after.as_str())
       } else {
@@ -440,10 +334,7 @@ fn commit(
         (file.canonical.clone(), FileChange::Updated)
       };
       match basis {
-        // The write tool may replace exactly these bytes.
         Basis::Staged => store.saw_bytes(&key, written.as_bytes()),
-        // Another program's lines are in them: the model has not
-        // seen these bytes.
         Basis::Rebased => {}
       }
       let tag = store.record(&key, &recorded, seen.as_deref());
@@ -465,8 +356,6 @@ fn commit(
   }
 }
 
-/// Keep seen base lines and the model's additions, never lines another
-/// program added during a rebase. No base history means no seen lines.
 fn seen_after_write(
   file: &StagedFile,
   basis: Basis,
@@ -490,18 +379,12 @@ fn seen_after_write(
   })
 }
 
-/// Who wrote the lines a change added.
 #[derive(Clone, Copy)]
 pub(crate) enum Added {
-  /// The edit: the model saw them.
   Seen,
-  /// Another program: the model has not seen them.
   Unseen,
 }
 
-/// The seen lines of `new` (ascending), changed from `old` whose seen
-/// lines `seen` answers: a kept line keeps its state; an added line is
-/// seen only when the edit wrote it.
 pub(crate) fn carry_seen(
   old: &str,
   new: &str,
@@ -526,7 +409,6 @@ pub(crate) fn carry_seen(
   carried
 }
 
-/// Model-facing text for one written file (omp `format_file_text`).
 fn format_file_text(file: &StagedFile, tag: &str) -> String {
   let header_path = file
     .move_to

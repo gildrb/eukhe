@@ -12,30 +12,19 @@ use super::types::{
   ToolCallContent, ToolCallLocation, ToolCallStart,
 };
 
-/// The model-facing Python REPL tool.
 const PYTHON_TOOL_NAME: &str = "python";
 
-/// Correlates streamed chunks with their owning assistant message (the
-/// daemon stream carries the delta on `assistantMessageEvent`) and bash
-/// output chunks with the run that produced them.
 #[derive(Debug, Default)]
 pub struct WireMappingState {
-  /// The session's cwd: a tool's relative path becomes absolute in it.
   cwd: std::path::PathBuf,
   next_assistant_message_sequence: u64,
   active_assistant_message_id: Option<String>,
-  /// The active assistant message's text and thinking already published
-  /// as chunks, each concatenated across its blocks.
   published: PublishedChunks,
   active_bash_run_id: Option<String>,
-  /// The output each running tool call reported so far: an aborted call
-  /// keeps it in front of its abort note.
   partial_outputs: HashMap<String, String>,
-  /// Whether the session's checks were last published as a non-empty plan.
   plan: PlanShown,
 }
 
-/// What the client holds of the checks' plan.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 enum PlanShown {
   #[default]
@@ -43,7 +32,6 @@ enum PlanShown {
   Entries,
 }
 
-/// What one assistant message has published so far.
 #[derive(Debug, Default)]
 struct PublishedChunks {
   text: String,
@@ -51,7 +39,6 @@ struct PublishedChunks {
 }
 
 impl WireMappingState {
-  /// The mapping of a session that runs in `cwd`.
   pub fn in_cwd(cwd: std::path::PathBuf) -> Self {
     WireMappingState {
       cwd,
@@ -74,13 +61,6 @@ impl WireMappingState {
       .unwrap_or_else(|| self.start_assistant_message())
   }
 
-  /// The chunks for the text and thinking `message` carries beyond what
-  /// its deltas published, in content-block order. The durable Harness
-  /// commits the in-flight partial at most every 100 ms, so a fast
-  /// answer can arrive whole on its `message_start`/`message_end` with no
-  /// delta at all; the client still sees every word exactly once. A
-  /// message whose published run is not a prefix of its content (a
-  /// replaced partial) publishes nothing more.
   fn unpublished_chunks(&mut self, message: &Value) -> Vec<AcpSessionUpdate> {
     let Some(blocks) = message.get("content").and_then(Value::as_array) else {
       return Vec::new();
@@ -137,20 +117,15 @@ impl WireMappingState {
   }
 }
 
-/// Whether `event` carries an assistant message.
 fn is_assistant(event: &Value) -> bool {
   event.get("message").and_then(message_role) == Some(MessageRole::Assistant)
 }
 
-/// An assistant message ending replaces the turn's stop reason, even
-/// when absent. Only non-blank text replaces the turn's answer.
 pub struct AssistantStop {
   pub stop_reason: Option<eukhe_types::ai::StopReason>,
   pub answer: Option<String>,
 }
 
-/// Extract the assistant stop reason from one wire event, when the event
-/// settles an assistant message.
 pub fn assistant_stop(event: &Value) -> Option<AssistantStop> {
   if event["type"] != "message_end" || !is_assistant(event) {
     return None;
@@ -164,7 +139,6 @@ pub fn assistant_stop(event: &Value) -> Option<AssistantStop> {
   })
 }
 
-/// Map one daemon session event to zero or more ACP updates.
 pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessionUpdate> {
   let event_type = event
     .get("type")
@@ -189,8 +163,6 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         .and_then(Value::as_str)
         .unwrap_or_default();
       if delta.is_empty() {
-        // A delta-less update (a block end, a replaced message) may
-        // still carry text no delta published.
         return state.unpublished_chunks(&event["message"]);
       }
       let message_id = state.message_started();
@@ -258,8 +230,6 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         python_rich_output(result),
       )]
     }
-    // User-level bash runs outside the tool-call lifecycle: a synthetic
-    // tool call keyed by run id keeps the streamed chunks addressable.
     "bash_start" => {
       let command = event["command"].as_str().unwrap_or_default();
       let run_id = event["runId"].as_str();
@@ -305,16 +275,12 @@ pub fn wire_updates(event: &Value, state: &mut WireMappingState) -> Vec<AcpSessi
         meta: None,
       }]
     }
-    // The session's budget rides the namespaced meta; a
-    // session without a budget (`budget: null`) has nothing to show.
     "budget_update" => BudgetReport::deserialize(&event["budget"]).map_or_default(|budget| {
       vec![session_info(&EukheSessionMeta {
         budget: Some(budget),
         ..Default::default()
       })]
     }),
-    // The whole status rides the meta; an event without a readable
-    // one has nothing to publish.
     "loop_update" => eukhe_types::loop_mode::LoopStatus::deserialize(&event["loop"])
       .map_or_default(|status| {
         vec![session_info(&EukheSessionMeta {
@@ -407,7 +373,6 @@ fn session_info(payload: &EukheSessionMeta) -> AcpSessionUpdate {
   }
 }
 
-/// One roster row, from the initial snapshot or a live update.
 pub(super) fn child_update(child: &Value) -> AcpSessionUpdate {
   session_info(&EukheSessionMeta {
     subagents: Some(vec![super::meta::EukheSubagentMeta {
@@ -423,7 +388,6 @@ pub(super) fn child_update(child: &Value) -> AcpSessionUpdate {
   })
 }
 
-/// A string field of an event, empty when absent.
 fn string_field(event: &Value, key: &str) -> String {
   event
     .get(key)
@@ -432,9 +396,6 @@ fn string_field(event: &Value, key: &str) -> String {
     .to_string()
 }
 
-/// The `tool_call` of one tool execution: a title for people, the tool's
-/// name, its input (a shell step's `command` beside its `script`), and the
-/// file it names, absolute in `cwd`.
 pub(super) fn tool_call_start(
   tool_call_id: String,
   tool_name: &str,
@@ -461,7 +422,6 @@ pub(super) fn tool_call_start(
   }
 }
 
-/// The call's own intent (`i`), else what it runs or touches.
 fn tool_title(tool_name: &str, args: &Value) -> String {
   let text = |key: &str| {
     args
@@ -481,8 +441,6 @@ fn tool_title(tool_name: &str, args: &Value) -> String {
   }
 }
 
-/// The `rawInput` of a call: a Python cell's code; a shell step's args
-/// with its script also as `command`; any other tool's args.
 fn tool_raw_input(tool_name: &str, args: Value) -> Value {
   if tool_name == PYTHON_TOOL_NAME {
     return if let Some(code) = args.get("code").and_then(Value::as_str) {
@@ -502,8 +460,6 @@ fn tool_raw_input(tool_name: &str, args: Value) -> Value {
   }
 }
 
-/// The same terminal update for a replayed tool result and a live call.
-/// Only live calls have partial output or rich kernel attachments.
 pub(super) fn completed_tool_call(
   tool_call_id: String,
   event: &Value,
@@ -529,7 +485,6 @@ pub(super) fn completed_tool_call(
   }
 }
 
-/// A failed (aborted) call keeps the output it reported before its error.
 fn failed_output(partial: Option<String>, result: Option<String>) -> Option<String> {
   match (partial, result) {
     (Some(partial), Some(result)) if !result.contains(&partial) => {
@@ -540,7 +495,6 @@ fn failed_output(partial: Option<String>, result: Option<String>) -> Option<Stri
   }
 }
 
-/// What one acceptance check asks, for people.
 pub(super) fn check_text(spec: &CheckSpec) -> String {
   match spec {
     CheckSpec::Command { command, .. } => format!("`{command}` passes"),
@@ -550,8 +504,6 @@ pub(super) fn check_text(spec: &CheckSpec) -> String {
   }
 }
 
-/// One check as a plan entry: done once confirmed, in progress while its
-/// last verdict is any other.
 fn plan_entry(check: &AcceptanceCheck) -> PlanEntry {
   PlanEntry {
     content: check_text(&check.spec),
@@ -566,8 +518,6 @@ fn plan_entry(check: &AcceptanceCheck) -> PlanEntry {
   }
 }
 
-/// The `plan` updates for the checks now: their entries, an empty plan
-/// once the checks are gone, nothing while there were and are none.
 fn plan_updates(shown: PlanShown, entries: Vec<PlanEntry>) -> (PlanShown, Vec<AcpSessionUpdate>) {
   match (shown, entries.is_empty()) {
     (PlanShown::Nothing, true) => (PlanShown::Nothing, Vec::new()),
@@ -583,16 +533,11 @@ fn plan_updates(shown: PlanShown, entries: Vec<PlanEntry>) -> (PlanShown, Vec<Ac
   }
 }
 
-/// The text of an assistant message that `message_end` settles: the
-/// turn's latest answer.
 fn assistant_answer(message: &Value) -> Option<String> {
   let text = text_blocks(message["content"].as_array()?).collect::<String>();
   (!text.trim().is_empty()).then_some(text)
 }
 
-/// The synthetic tool-call id of a user-level bash run:
-/// `eukhe-bash-<runId>`; a run without an id keys the bare prefix
-/// (TS `bashToolCallId`).
 fn bash_tool_call_id(run_id: Option<&str>) -> String {
   if let Some(run_id) = run_id {
     format!("eukhe-bash-{run_id}")
@@ -601,10 +546,6 @@ fn bash_tool_call_id(run_id: Option<&str>) -> String {
   }
 }
 
-/// TS `toolResultText`: the text of a tool result, wherever the engine
-/// carries it. Empty text blocks drop out before the join and an empty
-/// text yields `None`, so no update carries empty content (the TS call
-/// site's `text ? { content } : {}`).
 pub(super) fn tool_result_text(result: Option<&Value>) -> Option<String> {
   let result = result?;
   if let Some(text) = result.as_str().or_else(|| result["output"].as_str()) {
@@ -614,7 +555,6 @@ pub(super) fn tool_result_text(result: Option<&Value>) -> Option<String> {
   join_parts(parts, '\n')
 }
 
-/// Decoded byte length of a base64 payload, without materializing it.
 fn base64_byte_length(data: &str) -> u64 {
   let padding = if data.ends_with("==") {
     2
@@ -624,7 +564,6 @@ fn base64_byte_length(data: &str) -> u64 {
   (data.len() as u64 * 3 / 4).saturating_sub(padding)
 }
 
-/// TS `ipythonRichOutput`: media rides the namespaced meta.
 fn python_rich_output(result: Option<&Value>) -> Option<Value> {
   let details = result?.get("details")?;
   let attachments = details

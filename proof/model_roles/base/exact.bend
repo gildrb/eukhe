@@ -1,16 +1,8 @@
-# eukhe: lemmas of area model_roles on the exactness of the request
-# decoders: every decoder layer that answers Got{..} read the prefix of
-# an encoding, down to a choice, whose selector Wr.get_nat reads only in
-# its canonical spelling (Wire.wire_nat_exact).
-
 import Base
 import ../../../bend/model_roles.bend as Mr
 import ../../../bend/ffi_model_roles.bend as FMr
 import ../../../bend/wire.bend as Wr
 import ../../../laws/wire.bend as Wire
-
-# Decoder answers
-# ---------------
 
 def mx.DG(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
   match d:
@@ -43,9 +35,6 @@ def mx.got_v(-A: Data, +a: A, -b: A, -s: String, -r: String, e: {Wr.Got{a, s} ==
 def mx.got_r(-A: Data, -a: A, -b: A, -s: String, -r: String, e: {Wr.Got{a, s} == Wr.Got{b, r} : Wr.Dec<A>}) -> {s == r : String}:
   Equal.cong(Wr.Dec<A>, String, d => mx.rst(A, d), Wr.Got{a, s}, Wr.Got{b, r}, e)
 
-# A choice
-# --------
-
 def mx.choice_n(d: Wr.Dec<Nat>, +s1: String, +c: Mr.Choice, +rest: String, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, +h: {FMr.get_choice.n(d) == Wr.Got{c, rest} : Wr.Dec<Mr.Choice>}) -> {Wr.put_nat(1n, s1) == FMr.put_choice(c, rest) : String}:
   match d:
     case Wr.Got{+n, +s2}:
@@ -56,7 +45,6 @@ def mx.choice_n(d: Wr.Dec<Nat>, +s1: String, +c: Mr.Choice, +rest: String, ed: {
     case Wr.Bad{}:
       mx.bad_got(Mr.Choice, {Wr.put_nat(1n, s1) == FMr.put_choice(c, rest) : String}, c, rest, h)
 
-# a decoded choice is its encoding (the law mrw_choice_exact)
 def mx.choice(d: Wr.Dec<Nat>, +s: String, +c: Mr.Choice, +rest: String, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, +h: {FMr.get_choice.go(d) == Wr.Got{c, rest} : Wr.Dec<Mr.Choice>}) -> {s == FMr.put_choice(c, rest) : String}:
   match d:
     case Wr.Got{+tg, +s1}:
@@ -72,12 +60,9 @@ def mx.choice(d: Wr.Dec<Nat>, +s: String, +c: Mr.Choice, +rest: String, ed: {Wr.
     case Wr.Bad{}:
       mx.bad_got(Mr.Choice, {s == FMr.put_choice(c, rest) : String}, c, rest, h)
 
-# the same, turned around for rewriting
 def mx.cex(+s: String, +c: Mr.Choice, +rest: String, h: {FMr.get_choice(s) == Wr.Got{c, rest} : Wr.Dec<Mr.Choice>}) -> {FMr.put_choice(c, rest) == s : String}:
   Equal.sym(String, s, FMr.put_choice(c, rest), mx.choice(Wr.get_nat(s), s, c, rest, {==}, h))
 
-# The own settings, one layer per role (last role first)
-# -----------------------------------------------------
 def mx.owns_12(d: Wr.Dec<Mr.Choice>, +s: String, +c0: Mr.Choice, +c1: Mr.Choice, +c2: Mr.Choice, +c3: Mr.Choice, +c4: Mr.Choice, +c5: Mr.Choice, +c6: Mr.Choice, +c7: Mr.Choice, +c8: Mr.Choice, +c9: Mr.Choice, +c10: Mr.Choice, +c11: Mr.Choice, +o: Mr.Owns, +rest: String, ed: {FMr.get_choice(s) == d : Wr.Dec<Mr.Choice>}, +h: {FMr.get_owns.dictation(c0, c1, c2, c3, c4, c5, c6, c7, c8, c9, c10, c11, d) == Wr.Got{o, rest} : Wr.Dec<Mr.Owns>}) -> {FMr.put_choice(c0, FMr.put_choice(c1, FMr.put_choice(c2, FMr.put_choice(c3, FMr.put_choice(c4, FMr.put_choice(c5, FMr.put_choice(c6, FMr.put_choice(c7, FMr.put_choice(c8, FMr.put_choice(c9, FMr.put_choice(c10, FMr.put_choice(c11, s)))))))))))) == FMr.put_owns(o, rest) : String}:
   match d:
     case Wr.Got{+c12, +s1}:
@@ -184,12 +169,8 @@ def mx.owns_0(d: Wr.Dec<Mr.Choice>, +s: String, +o: Mr.Owns, +rest: String, ed: 
     case Wr.Bad{}:
       mx.bad_got(Mr.Owns, {s == FMr.put_owns(o, rest) : String}, o, rest, h)
 
-# decoded own settings are their encoding, turned around
 def mx.oex(+s: String, +o: Mr.Owns, +rest: String, h: {FMr.get_owns(s) == Wr.Got{o, rest} : Wr.Dec<Mr.Owns>}) -> {FMr.put_owns(o, rest) == s : String}:
   Equal.sym(String, s, FMr.put_owns(o, rest), mx.owns_0(FMr.get_choice(s), s, o, rest, {==}, h))
-
-# The request
-# -----------
 
 def mx.in_all(d: Wr.Dec<Mr.Choice>, +s1: String, +ow: Mr.Owns, +x: Mr.In, +rest: String, ed: {FMr.get_choice(s1) == d : Wr.Dec<Mr.Choice>}, +h: {FMr.get_in.all(ow, d) == Wr.Got{x, rest} : Wr.Dec<Mr.In>}) -> {FMr.put_owns(ow, s1) == FMr.put_in(x, rest) : String}:
   match d:
@@ -201,7 +182,6 @@ def mx.in_all(d: Wr.Dec<Mr.Choice>, +s1: String, +ow: Mr.Owns, +x: Mr.In, +rest:
     case Wr.Bad{}:
       mx.bad_got(Mr.In, {FMr.put_owns(ow, s1) == FMr.put_in(x, rest) : String}, x, rest, h)
 
-# a decoded request is its encoding (the law mrw_in_exact)
 def mx.in_go(d: Wr.Dec<Mr.Owns>, +s: String, +x: Mr.In, +rest: String, ed: {FMr.get_owns(s) == d : Wr.Dec<Mr.Owns>}, +h: {FMr.get_in.go(d) == Wr.Got{x, rest} : Wr.Dec<Mr.In>}) -> {s == FMr.put_in(x, rest) : String}:
   match d:
     case Wr.Got{+ow, +s1}:

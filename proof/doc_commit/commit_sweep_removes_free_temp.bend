@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_sweep_removes_free_temp
-#
-# PROOF: the prefix starts a name that begins with it (dcq.starts_app), so the free entry is swept (dcf.freet) at its index (dcq.gone_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

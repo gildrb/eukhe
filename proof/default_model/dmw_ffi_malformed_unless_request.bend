@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dmw_ffi_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (dmc.in of dmw_ffi_reads_only_requests); when it reads
-# none the entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../bend/ffi_default_model.bend as FDm

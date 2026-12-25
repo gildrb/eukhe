@@ -13,7 +13,6 @@ fn empty_usage() -> JsonValue {
   })
 }
 
-/// `{ ...getModel("openai", "gpt-4o-mini") minus compat, api: "openai-completions", input: ["text", "image"] }`.
 fn image_model() -> Model {
   let base = get_builtin_model("openai", "gpt-4o-mini").expect("openai/gpt-4o-mini in catalog");
   let mut value = serde_json::to_value(&base).expect("serialize model");
@@ -24,8 +23,6 @@ fn image_model() -> Model {
   model(value)
 }
 
-/// The TS test's fully specified `compat` record, resolved: the record is
-/// attached as the model's explicit compat so every field overrides detection.
 fn test_compat(base: &Model) -> ResolvedCompat {
   let mut value = serde_json::to_value(base).expect("serialize model");
   value["compat"] = json!({
@@ -109,7 +106,6 @@ fn assistant(model: &Model, content: &JsonValue, timestamp: i64) -> JsonValue {
 
 const NOW: i64 = 1_700_000_000_000;
 
-// Regression test for https://github.com/earendil-works/pi/issues/9797
 #[test]
 fn omits_empty_text_parts_from_user_messages_with_images() {
   let model = image_model();

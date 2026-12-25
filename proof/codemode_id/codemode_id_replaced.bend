@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW codemode_id_replaced
-
 import Base
 import ../../bend/codemode_id.bend as Ci
 import ../../bend/ffi_codemode_id.bend as FCi
@@ -9,8 +7,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/logic.bend as LLogicLogic
 import ../../laws/codemode_id.bend as CodemodeId
 import ./base.bend as LACodemodeId
-
-# PROOF of LAW codemode_id_replaced: as codemode_id_kept, the class refusing the char: `_` (ci_start_false, ci_keep_false).
 
 def CodemodeId.codemode_id_replaced(a, x, b, no):
   match a:

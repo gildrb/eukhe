@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_unexpected
-#
-# PROOF: after an on word (not `status`: LA.sab.ne_on) the options are
-# read word by word; the first word's step comes first (LAA.saa.opts), and
-# a word that does not start with `--` is unexpected.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

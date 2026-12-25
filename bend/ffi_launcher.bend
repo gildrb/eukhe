@@ -2,21 +2,6 @@ import Base
 import ./wire.bend as W
 import ./launcher.bend as M
 
-# ffi_launcher: the decisions of a daemon replacement (bend/launcher.bend
-# `admits`, `quiesce`, `quiesce.answer`, `commits`, `adoption`) as an
-# entry of the compiled Bend core. Request: a tag, then
-#   0  a run start: the gate is closed (T|F)
-#   1  a quiesce: the worker holds work (T|F), its gate is closed (T|F)
-#   2  the commit: a count, then per worker whether it quiesced (T|F)
-#   3  an adoption: the worker's build: 0 none | 1 and its number (0 the
-#      supervisor's build, 1 another)
-# Reply: a run start: T it starts; a quiesce: the gate is closed after it
-# (T|F), then the worker quiesced (T|F); the commit: T it commits; an
-# adoption: 0 adopt | 1 replace. Any other input: the error form.
-
-# Decoding
-# --------
-
 def get_prompt(r: W.Dec<Bool>) -> W.Dec<M.Ask>:
   match r:
     case W.Got{c, s}:
@@ -45,7 +30,6 @@ def get_answers.cons(a: Bool, r: W.Dec<List<&2, Bool>>) -> W.Dec<List<&2, Bool>>
     case W.Bad{}:
       W.Bad{}
 
-# n more answers after the one cur answers
 def get_answers.go(n: Nat, cur: W.Dec<Bool>) -> W.Dec<List<&2, Bool>>:
   match n:
     case 0n:
@@ -122,12 +106,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_adoption(a: M.Adoption, rest: String) -> String:
   match a:
@@ -136,10 +116,6 @@ def put_adoption(a: M.Adoption, rest: String) -> String:
     case M.Replace{}:
       W.put_nat(1n, rest)
 
-# The entry
-# ---------
-
-# the answer to a request
 def answer(a: M.Ask) -> String:
   match a:
     case M.AskPrompt{c}:

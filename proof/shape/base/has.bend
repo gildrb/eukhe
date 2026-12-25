@@ -1,13 +1,7 @@
-# eukhe: membership of a place in a list of places (Shape.sp_has), and
-# the readings of a list of places as the readings of each place in turn.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
 import ../base.bend as LA
-
-# Membership
-# ----------
 
 def shh.app_l(-x: S.St, xs: List<&2, S.St>, -ys: List<&2, S.St>, h: Shape.sp_has(x, xs)) -> Shape.sp_has(x, List.append(&2, S.St, xs, ys)):
   match xs:
@@ -45,7 +39,6 @@ def shh.app_split(-x: S.St, xs: List<&2, S.St>, -ys: List<&2, S.St>, h: Shape.sp
         case Inr{k}:
           shh.lift(x, c, t, ys, shh.app_split(x, t, ys, k))
 
-# the one place of a list of one
 def shh.single(-x: S.St, -s: S.St, h: Shape.sp_has(x, [s])) -> {s == x : S.St}:
   match h:
     case Inl{e}:
@@ -55,9 +48,6 @@ def shh.single(-x: S.St, -s: S.St, h: Shape.sp_has(x, [s])) -> {s == x : S.St}:
 
 def shh.one(+s: S.St) -> Shape.sp_has(s, [s]):
   Inl{{==}}
-
-# Readings of a list of places
-# ----------------------------
 
 def shh.reads_nil(f: Nat, ps: List<&2, S.Piece>, +base: Nat) -> {Shape.sp_reads(f, ps, Nil{}, base) == Nil{} : List<&2, S.St>}:
   match f:
@@ -99,7 +89,6 @@ def shh.app_step(-A: List<&2, S.St>, -X: List<&2, S.St>, +Y1: List<&2, S.St>, +Y
   %Equal.sym(List<&2, S.St>, X, List.append(&2, S.St, Y1, Y2), ih) : {List.append(&2, S.St, A2, _) == List.append(&2, S.St, List.append(&2, S.St, A2, Y1), Y2) : List<&2, S.St>}
   Equal.sym(List<&2, S.St>, List.append(&2, S.St, List.append(&2, S.St, A2, Y1), Y2), List.append(&2, S.St, A2, List.append(&2, S.St, Y1, Y2)), LA.shb.app_assoc(A2, Y1, Y2))
 
-# the readings of two lists of places are those of each in turn
 def shh.reads_app(f: Nat, ps: List<&2, S.Piece>, L1: List<&2, S.St>, +L2: List<&2, S.St>, +base: Nat) -> {Shape.sp_reads(f, ps, List.append(&2, S.St, L1, L2), base) == List.append(&2, S.St, Shape.sp_reads(f, ps, L1, base), Shape.sp_reads(f, ps, L2, base)) : List<&2, S.St>}:
   match f:
     case 0n:
@@ -195,7 +184,6 @@ def shh.reads_app(f: Nat, ps: List<&2, S.Piece>, L1: List<&2, S.St>, +L2: List<&
                   +A = {Shape.sp_reads(1n+g, t, Shape.sp_end(s), base) : List<&2, S.St>}
                   shh.app_step(A, Shape.sp_reads(1n+g, S.End{} <> t, List.append(&2, S.St, rest, L2), base), Shape.sp_reads(1n+g, S.End{} <> t, rest, base), Shape.sp_reads(1n+g, S.End{} <> t, L2, base), shh.reads_app(1n+g, S.End{} <> t, rest, L2, base), A, {==})
 
-# a reading of a place of a list is a reading of the list
 def shh.reads_of(+f: Nat, +ps: List<&2, S.Piece>, L: List<&2, S.St>, +z: S.St, -r: S.St, +base: Nat, hz: Shape.sp_has(z, L), hr: Shape.sp_has(r, Shape.sp_reads(f, ps, [z], base))) -> Shape.sp_has(r, Shape.sp_reads(f, ps, L, base)):
   match L:
     case Nil{}:
@@ -210,7 +198,6 @@ def shh.reads_of(+f: Nat, +ps: List<&2, S.Piece>, L: List<&2, S.St>, +z: S.St, -
           %Equal.sym(List<&2, S.St>, Shape.sp_reads(f, ps, c <> t, base), List.append(&2, S.St, Shape.sp_reads(f, ps, [c], base), Shape.sp_reads(f, ps, t, base)), shh.reads_app(f, ps, [c], t, base)) : Shape.sp_has(r, _)
           shh.app_r(r, Shape.sp_reads(f, ps, [c], base), Shape.sp_reads(f, ps, t, base), shh.reads_of(f, ps, t, z, r, base, k, hr))
 
-# no place is in an empty list
 def shh.none(-G: Type, -r: S.St, h: Shape.sp_has(r, Nil{})) -> G:
   match h:
 
@@ -237,7 +224,6 @@ def shh.from.go(-f: Nat, -ps: List<&2, S.Piece>, +c: S.St, -t: List<&2, S.St>, -
     case Inr{ht}:
       shh.from.fin(f, ps, c, t, r, base, ih(ht))
 
-# a reading of a list is a reading of one of its places
 def shh.reads_from(+f: Nat, +ps: List<&2, S.Piece>, L: List<&2, S.St>, -r: S.St, +base: Nat, h: Shape.sp_has(r, Shape.sp_reads(f, ps, L, base))) -> &z: S.St -> (Shape.sp_has(z, L) & Shape.sp_has(r, Shape.sp_reads(f, ps, [z], base))):
   match L:
     case Nil{}:

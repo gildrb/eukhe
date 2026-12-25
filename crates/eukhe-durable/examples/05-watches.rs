@@ -1,5 +1,3 @@
-//! Serialize asynchronous document work with a watch.
-//! Run: `cargo run -p eukhe-durable --example 05-watches`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -41,7 +39,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// `console.log` of an observed value: its JSON, or `null` once retired.
 fn show(value: ObservedDocumentValue) -> String {
   value.map_or_else(
     || "null".to_owned(),
@@ -49,10 +46,7 @@ fn show(value: ObservedDocumentValue) -> String {
   )
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Session and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -79,16 +73,12 @@ pub async fn run(
     )
     .await?;
 
-  // A watch starts from one stable acquisition revision. Slow callbacks never
-  // overlap; exact committed frames buffer, with a full-value reset after 100.
   let Some(notes_watch) = session.watch_doc(&NOTES, chat.id, context).await? else {
     return Err("notes are absent".into());
   };
   writeln!(out, "watch baseline: {}", show(notes_watch.value()))?;
-  // The listener sends each line to `run`, which writes it to `out`.
   let (delivered, mut updates) = mpsc::unbounded_channel();
   notes_watch.start(Arc::new(move |value, _ops, _delivery_context| {
-    // A closed receiver only means `run` stopped listening.
     let _ = delivered.send(format!("watch update: {}", show(value)));
     async { Ok(()) }.boxed()
   }))?;

@@ -12,15 +12,11 @@ use super::daemon::{DaemonAcpState, DaemonLink};
 use super::jsonrpc;
 use super::types::{AcpToolKind, AcpToolStatus};
 
-/// The daemon client capability an ACP attach advertises.
 pub(crate) const CAPABILITY: &str = "editor_permission";
-/// The outbound daemon frame that asks.
 pub(crate) const FRAME: &str = "editor_permission";
-/// The ACP client method (a client baseline method in ACP v1).
 const METHOD: &str = "session/request_permission";
 const ALLOW_OPTION: &str = "allow";
 
-/// The editor's `outcome` in a permission answer.
 #[derive(serde::Deserialize)]
 #[serde(tag = "outcome", rename_all = "lowercase")]
 enum PermissionOutcome<'a> {
@@ -33,7 +29,6 @@ enum PermissionOutcome<'a> {
 }
 const REJECT_OPTION: &str = "reject";
 
-/// One `editor_permission` frame off the daemon link.
 #[derive(Debug, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PermissionFrame {
@@ -41,12 +36,8 @@ pub(crate) struct PermissionFrame {
   pub(crate) request: EditorPermissionRequest,
 }
 
-/// The editor's answer to one request: its `result`, or its `error`.
 type Reply = Result<Value, Value>;
 
-/// The requests this agent sent the editor and has no answer for yet.
-/// `None` once the editor left (stdin closed): nothing more is asked, and
-/// every pending question ends unanswered.
 pub(crate) struct EditorRequests {
   next_id: AtomicU64,
   pending: std::sync::Mutex<Option<HashMap<String, oneshot::Sender<Reply>>>>,
@@ -62,7 +53,6 @@ impl Default for EditorRequests {
 }
 
 impl EditorRequests {
-  /// Reserve the id of one request to the editor; `None` once it left.
   fn open(&self) -> Option<(String, oneshot::Receiver<Reply>)> {
     let id = format!(
       "eukhe-permission-{}",
@@ -84,8 +74,6 @@ impl EditorRequests {
     }
   }
 
-  /// The editor answered request `id`; an id this agent never sent (or
-  /// already settled) is dropped.
   pub(crate) fn settle(&self, id: &Value, reply: Reply) {
     let Some(id) = id.as_str() else {
       return;
@@ -101,15 +89,11 @@ impl EditorRequests {
     }
   }
 
-  /// The editor left: every pending question ends unanswered.
   pub(crate) fn close(&self) {
     self.pending.lock().unwrap().take();
   }
 }
 
-/// The editor's verdict from its answer. Only the allow option allows:
-/// the reject option, a cancelled turn, an unknown outcome, and an error
-/// refuse; method-not-found means the editor cannot be asked.
 fn verdict(reply: &Reply) -> EditorVerdict {
   match reply {
     Ok(result) => match PermissionOutcome::deserialize(&result["outcome"]) {
@@ -127,7 +111,6 @@ fn verdict(reply: &Reply) -> EditorVerdict {
   }
 }
 
-/// The ACP tool kind the editor shows for an effect of `classes`.
 fn kind(classes: &[EffectClass]) -> AcpToolKind {
   let has = |class: EffectClass| classes.contains(&class);
   if has(EffectClass::Exec) {
@@ -141,11 +124,6 @@ fn kind(classes: &[EffectClass]) -> AcpToolKind {
   }
 }
 
-/// The `session/request_permission` params (ACP v1): the tool call the
-/// effect belongs to, pending until the editor answers, titled with the
-/// command, and the allow / reject options. The tool call is the root
-/// session's own (the editor is shown it as a `tool_call`); a subagent's
-/// tool call, or an effect of no tool call, gets an id of its own.
 pub(crate) fn request_params(acp_session_id: &str, request: &EditorPermissionRequest) -> Value {
   let tool_call_id = match request.tool_call_id.as_deref() {
     Some(id) if request.agent.is_none() => id.to_string(),
@@ -171,8 +149,6 @@ pub(crate) fn request_params(acp_session_id: &str, request: &EditorPermissionReq
   })
 }
 
-/// Ask the editor and wait for its verdict; `None` when the editor left
-/// before answering (nothing is answered then).
 async fn ask_editor(
   requests: &EditorRequests,
   sink: &tokio::sync::mpsc::WeakUnboundedSender<Value>,
@@ -191,19 +167,11 @@ async fn ask_editor(
   answer.await.ok().map(|reply| verdict(&reply))
 }
 
-/// Who answers one `editor_permission` frame: the editor of the hosted ACP
-/// session (its id and the request params), or no one.
 pub(crate) struct Asked {
   pub(crate) acp_session_id: String,
   pub(crate) params: Value,
 }
 
-/// Answer one `editor_permission` frame on the daemon link. `asked` is
-/// `None` when there is no editor to ask (no hosted ACP session, or its
-/// editor does not serve the method): the answer is `unsupported` at
-/// once and the effect runs. An editor that answers the method as unknown
-/// is never asked again in that ACP session. An editor that leaves
-/// unanswered gets no answer sent for it.
 pub(crate) async fn answer(
   link: Arc<DaemonLink>,
   state: Arc<Mutex<DaemonAcpState>>,
@@ -227,8 +195,6 @@ pub(crate) async fn answer(
   } else {
     EditorVerdict::Unsupported
   };
-  // A question the daemon already dropped (its step was cancelled)
-  // refuses the answer; nothing waits on it any more.
   let _ = link
     .request(DaemonCommand::AnswerEditorPermission {
       id: None,

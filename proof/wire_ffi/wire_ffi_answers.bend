@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_ffi_answers
-#
-# PROOF: the laws' list spelling is the wire's (wire_nats_spells); then each
-# field reads back by its round trip law, the rest untouched, and the entry
-# writes the same fields again with the wire's encoders.
-
 import Base
 import ../../bend/ffi_wire.bend as FWi
 import ../../bend/wire.bend as Wr

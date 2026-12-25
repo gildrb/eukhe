@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dmw_ffi_unknown_next
-#
-# PROOF: the spelled saved default is the entry's encoding (LS.dms.saved)
-# and reads back (LA.pdw.saved), the three facts read back (LA.pdw.bool);
-# the pick tag reads as itself or Bad (ws_nat_read), and a tag of 2 or
-# more is no pick: Bad, the malformed error form.
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../bend/ffi_default_model.bend as FDm

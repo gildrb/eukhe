@@ -16,20 +16,13 @@ use crate::daemon_client::{
   HELLO_TIMEOUT_MS,
 };
 
-/// TS `DaemonWorkerClient.connect` budget for the worker socket.
 const CONNECT_TIMEOUT_MS: u64 = 1_000;
-/// TS `get_direct_worker_transport` request budget in
-/// `createDaemonSessionTransport` (with `recoverable: false`).
 pub(crate) const TICKET_TIMEOUT_MS: u64 = 5_000;
-/// The supervisor capability that enables the upgrade.
 pub(crate) const DIRECT_PEER_TRANSPORT_CAPABILITY: &str = "direct_peer_transport";
 
-/// One live direct link to a session worker.
 #[derive(Debug)]
 pub(crate) struct DirectLink {
-  /// The session the ticket was granted for.
   pub(crate) active_session_id: String,
-  /// The worker socket this link is pinned to.
   pub(crate) socket_path: String,
   pub(crate) connection: Arc<ConnectionLifetime>,
   writer: mpsc::UnboundedSender<Vec<u8>>,
@@ -41,19 +34,16 @@ impl DirectLink {
     !self.connection.is_closed() && !self.writer.is_closed()
   }
 
-  /// Queue one encoded frame. `false` when the writer pump is gone.
   pub(crate) fn send(&self, frame: Vec<u8>) -> bool {
     self.is_alive() && self.writer.send(frame).is_ok()
   }
 
-  /// Cancel both pumps and fail this link's requests without draining writes.
   pub(crate) fn close(&self) {
     self.alive.store(false, Ordering::SeqCst);
     self.connection.close();
   }
 }
 
-/// The fields of a worker frame header the client routes on.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct FrameHeader<'a> {
@@ -78,11 +68,6 @@ enum OutboundType {
   Other,
 }
 
-/// The client's direct-transport state: the retained event-channel sender
-/// (spawning direct reader pumps needs one; `close` drops it so the UI's
-/// event channel closes with the last reader) and the live link. Held by
-/// [`DaemonClient`](crate::daemon_client::DaemonClient) behind one `Arc` so
-/// the client struct stays small.
 #[derive(Default)]
 pub(crate) struct DirectState {
   event_tx: std::sync::Mutex<Option<mpsc::UnboundedSender<DaemonClientEvent>>>,
@@ -97,7 +82,6 @@ impl DirectState {
     }
   }
 
-  /// The live link, when one is established.
   pub(crate) fn live_link(&self) -> Option<Arc<DirectLink>> {
     self
       .link
@@ -108,8 +92,6 @@ impl DirectState {
       .cloned()
   }
 
-  /// Replace the link, closing the previous transport. A completed upgrade
-  /// is rejected when client close already released the event sender.
   pub(crate) fn set_link(&self, link: Option<DirectLink>) -> bool {
     let event_tx = self.event_tx.lock().unwrap();
     let mut current = self.link.lock().unwrap();
@@ -128,7 +110,6 @@ impl DirectState {
     }
   }
 
-  /// A failed send on an old link cannot dispose a concurrent replacement.
   pub(crate) fn drop_link(&self, link: &Arc<DirectLink>) {
     let mut current = self.link.lock().unwrap();
     if current
@@ -140,19 +121,15 @@ impl DirectState {
     }
   }
 
-  /// The retained event sender, for spawning a direct reader pump.
   pub(crate) fn event_sender(&self) -> Option<mpsc::UnboundedSender<DaemonClientEvent>> {
     self.event_tx.lock().unwrap().clone()
   }
 
-  /// Drop the retained event sender (`close`).
   pub(crate) fn take_event_sender(&self) {
     self.event_tx.lock().unwrap().take();
   }
 }
 
-/// One command for a session worker: the private frame the worker reads,
-/// with its header naming the request and the command type.
 pub(crate) fn command_frame(
   request_id: &str,
   command_type: &str,
@@ -169,8 +146,6 @@ pub(crate) fn command_frame(
   )
 }
 
-/// Port of `readSessionTransportTicket` plus the client-side validation:
-/// shape, target session, freshness, and socket-filesystem identity.
 pub(crate) fn read_session_transport_ticket(
   data: &Value,
   active_session_id: &str,
@@ -207,10 +182,6 @@ pub(crate) fn read_session_transport_ticket(
   Ok(ticket)
 }
 
-/// Connect to the worker socket, complete the hello + `peer_auth` handshake,
-/// and spawn the link's writer and reader pumps. The reader resolves
-/// responses through `shared` and forwards events to `event_tx` (the same
-/// channel the supervisor reader feeds).
 // One handshake in order (connect, hello, peer_auth, pumps); splitting it
 // would scatter the single flow.
 #[allow(clippy::too_many_lines)]
@@ -231,7 +202,6 @@ pub(crate) async fn connect_direct(
   .context("failed to connect to the session worker socket")?;
   let (reader, writer) = stream.split();
 
-  // The worker greets first; then peer_auth must be the first command.
   let mut reader = framing::PrivateFrameReader::new(reader, framing::DEFAULT_PRIVATE_FRAME_LIMITS);
   let mut writer = writer;
   let Some(hello) = timeout(Duration::from_millis(HELLO_TIMEOUT_MS), reader.read_frame())
@@ -304,7 +274,6 @@ pub(crate) async fn connect_direct(
   let alive = Arc::new(AtomicBool::new(true));
   let writer_connection = Arc::clone(&connection);
   let (frame_tx, mut frame_rx) = mpsc::unbounded_channel::<Vec<u8>>();
-  // Writer pump: one frame at a time, exits when the link closes.
   tokio::spawn(async move {
     tokio::select! {
       biased;
@@ -320,7 +289,6 @@ pub(crate) async fn connect_direct(
     writer_connection.close();
     let _ = writer.shutdown().await;
   });
-  // Reader pump: responses to the shared pending map, events to the UI.
   {
     let shared = Arc::clone(&shared);
     let event_tx = event_tx.clone();
@@ -345,11 +313,7 @@ pub(crate) async fn connect_direct(
       }
         } => {}
       }
-      // Writer failure, reader EOF and explicit close all terminate both
-      // halves. The connection owns the namespace so a late old pump
-      // cannot fail a replacement link's pending requests.
       connection.close();
-      // Intentional teardown must not arm the UI's re-attach loop.
       if alive.swap(false, Ordering::SeqCst) {
         let _ = event_tx.send(DaemonClientEvent::DirectLinkLost { active_session_id });
       }
@@ -364,8 +328,6 @@ pub(crate) async fn connect_direct(
   })
 }
 
-/// Read frames until the `peer_auth` response lands; answers the session
-/// it admitted.
 async fn read_peer_auth_response<R: tokio::io::AsyncRead + Unpin>(
   reader: &mut framing::PrivateFrameReader<R>,
   request_id: &str,
@@ -415,9 +377,6 @@ fn unix_now_ms() -> u64 {
     .map_or(0, |duration| duration.as_millis() as u64)
 }
 
-/// ISO-8601 UTC timestamp to epoch milliseconds (the ticket `expiresAt`
-/// check). Accepts the `new Date().toISOString()` shape with optional
-/// fraction.
 fn iso_to_unix_ms(iso: &str) -> Option<u64> {
   if iso.as_bytes().get(10) != Some(&b'T') {
     return None;

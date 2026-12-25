@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_join_fail_fast_aborts
-#
-# PROOF: a set failed flag j makes any true (tlj.at_any), so failFast's
-# marks are abort_others'; by induction on the live list, abort_others
-# sets mark i for a live task i that did not fail (tlj.ao_hit).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

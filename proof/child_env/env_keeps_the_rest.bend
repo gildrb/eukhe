@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW env_keeps_the_rest
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
 import ./base.bend as LA
 
-# a name that is not a credential passes
 def pce.rest(c: Bool, +x: Bool, e: {c == False{} : Bool}) -> {Bool.or(Bool.not(c), x) == True{} : Bool}:
   match c:
     case True{}:

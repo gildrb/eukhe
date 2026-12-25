@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_nothing_to_break_weak
-#
-# PROOF: the mark is on the state now (LS.sv.eq_refl); 0 planned is at most 0
-# ran, and 0 ran is no break, so the model answers weak.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

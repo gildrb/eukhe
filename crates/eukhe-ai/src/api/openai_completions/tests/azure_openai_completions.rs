@@ -32,7 +32,6 @@ fn sys_context() -> TranscriptContext {
   }))
 }
 
-/// The `beforeEach` environment (`AZURE_OPENAI_BASE_URL` set) plus `extra`.
 fn azure_env(extra: &[(&str, &str)]) -> ProviderEnv {
   let mut env = ProviderEnv::new();
   env.insert(
@@ -63,8 +62,6 @@ fn request_options(env: ProviderEnv) -> (ProviderRequestOptions, Requests) {
   (request, requests)
 }
 
-/// `azure.stream(model, context, options).result()`: the last request sent
-/// (if any) and the final message.
 async fn azure_stream(
   provider: &Provider,
   model: &Model,
@@ -85,7 +82,6 @@ async fn azure_stream(
   (recorded(&requests).pop(), message)
 }
 
-/// `azure.streamSimple(model, context, options).result()`.
 async fn azure_stream_simple(
   provider: &Provider,
   model: &Model,
@@ -108,8 +104,6 @@ async fn azure_stream_simple(
 fn params(request: Option<Recorded>) -> JsonValue {
   request.expect("a request was sent").json()
 }
-
-// Regression for #9645: Azure Foundry rejects DeepSeek's thinking field and every prompt cache parameter here.
 
 #[tokio::test]
 async fn turns_thinking_on_with_reasoning_effort_instead_of_deepseeks_thinking_field() {
@@ -144,10 +138,6 @@ async fn clamps_thinking_levels_the_deployment_does_not_accept() {
   );
 }
 
-/// The openai dialect disables reasoning by the lowest offered effort (the
-/// `lowest-effort` disable mode), never by `DeepSeek`'s thinking field. Only
-/// the caller's thinking off is the disable: a request without a level that
-/// does not turn reasoning off sends no effort.
 #[tokio::test]
 async fn sends_the_lowest_offered_effort_when_thinking_is_off() {
   let azure = azure_provider();
@@ -197,8 +187,6 @@ async fn omits_prompt_cache_parameters_when_long_retention_comes_from_pi_cache_r
   assert_eq!(params.get("prompt_cache_retention"), None);
 }
 
-// The deployment discards a `developer` system message once reasoning_effort is set, without
-// billing it, so the system prompt has to go out under the system role.
 #[tokio::test]
 async fn sends_the_system_prompt_under_the_system_role() {
   let azure = azure_provider();
@@ -216,12 +204,10 @@ async fn sends_the_system_prompt_under_the_system_role() {
   .await;
   let params = params(request);
 
-  // `toMatchObject({ role: "system", content: "sys" })`.
   assert_eq!(params["messages"][0]["role"], json!("system"));
   assert_eq!(params["messages"][0]["content"], json!("sys"));
 }
 
-// The deployment honours system messages sent mid-conversation, so pi must not collapse them.
 #[tokio::test]
 async fn keeps_mid_conversation_system_messages_in_place() {
   let azure = azure_provider();
@@ -317,8 +303,6 @@ async fn replays_reasoning_content_on_assistant_turns_so_the_cached_prefix_is_un
   assert_eq!(assistant["reasoning_content"], json!("internal reasoning"));
 }
 
-// azure Chat Completions endpoint resolution
-
 #[tokio::test]
 async fn normalizes_the_azure_endpoint_the_completions_client_is_built_with() {
   let azure = azure_provider();
@@ -337,8 +321,6 @@ async fn normalizes_the_azure_endpoint_the_completions_client_is_built_with() {
   );
 }
 
-/// Requires `AZURE_OPENAI_BASE_URL` and `AZURE_OPENAI_RESOURCE_NAME` unset in
-/// the process environment (TS deletes the former in the test).
 #[tokio::test]
 async fn surfaces_an_unconfigured_endpoint_as_an_error_event_rather_than_throwing_out_of_stream() {
   let azure = azure_provider();
@@ -359,7 +341,6 @@ async fn surfaces_an_unconfigured_endpoint_as_an_error_event_rather_than_throwin
   );
 }
 
-// The id is persisted on the assistant message and read back by name, so it has to stay a catalog id.
 #[tokio::test]
 async fn sends_the_model_id_as_the_request_model() {
   let azure = azure_provider();
@@ -425,12 +406,9 @@ async fn passes_the_deployment_name_through_a_callers_on_payload() {
     *seen_model.lock().unwrap_or_else(PoisonError::into_inner),
     Some(json!("my-deepseek"))
   );
-  // `toMatchObject({ model: "my-deepseek", temperature: 0.1 })`.
   assert_eq!(params.get("model"), Some(&json!("my-deepseek")));
   assert_eq!(params.get("temperature"), Some(&json!(0.1)));
 }
-
-// azure api map
 
 #[tokio::test]
 async fn still_routes_responses_models_to_the_responses_api() {

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW grep_notes_every_cut
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -10,9 +8,6 @@ def documents.ps.eq_refl(+a: Nat) -> {Nat.is_eq(a, a) == True{} : Bool}:
       {==}
     case 1n+p:
       documents.ps.eq_refl(p)
-
-# Grep: a notice for each cut file shown
-# --------------------------------------
 
 def ps.or_r(a: Bool, -y: Bool, h: {y == True{} : Bool}) -> {Bool.or(a, y) == True{} : Bool}:
   match a:
@@ -38,7 +33,6 @@ def ps.cut_keep(+i: Nat, +i2: Nat, c: Sr.Class, t: Bool, +l: List<&2, Nat>, h: {
     case Sr.Skipped{w}:
       h
 
-# the law grep_notes_every_cut
 def ps.notes_every_cut(pre: List<&2, Sr.Out>, +i: Nat, +pa: Bool, +post: List<&2, Sr.Out>) -> {Sr.mem(i, Sr.cuts(List.append(&2, Sr.Out, pre, Sr.Out{i, Sr.Shown{}, True{}, pa} <> post))) == True{} : Bool}:
   match pre:
     case Nil{}:

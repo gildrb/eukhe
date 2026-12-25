@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW work_act_apart
-# Two acts' numbers are equal exactly when their calls and results are
-# (LAWork.wt.res); here one of the two is the same on both sides.
-
 import Base
 import ../../laws/work.bend as Work
 import ../../bend/progress.bend as Pr

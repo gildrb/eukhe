@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW stall_retry_doubles
-# (1 + t) + (1 + t) is 2 + (t + t) (add_succ), and (t + t) + 2 is
-# 2 + (t + t) (rd.plus_two).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ../base/nat.bend as LNat
 
-# x + 2 is 2 + x
 def rd.plus_two(x: Nat) -> {Nat.add(x, 2n) == 2n+x : Nat}:
   match x:
     case 0n:

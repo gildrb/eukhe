@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_refuses
-#
-# PROOF: a step answers either a spelled verdict, which never opens with
-# 'E' (der.reply_ok: case by case), or the malformed error with the socket
-# kept; an error answer is thus the latter.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

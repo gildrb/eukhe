@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW skill_failure_reported
-
 import Base
 import ../../bend/skill_load.bend as Sk
 import ../../laws/skill_load.bend as SkillLoad
 import ../base/bool.bend as LBool
 import ../base/nat.bend as LNat
 
-# the candidate x is loaded or reported
 def ppr.skill_head(+x: Sk.Cand, +rest: List<&2, Sk.Cand>) -> {Bool.or(Sk.listed(Sk.loaded(x <> rest), Sk.Cand.path(x)), Sk.listed(Sk.named(Sk.diags(x <> rest)), Sk.Cand.path(x))) == True{} : Bool}:
   match x:
     case Sk.Cand{+p, o}:
@@ -24,7 +21,6 @@ def ppr.skill_head(+x: Sk.Cand, +rest: List<&2, Sk.Cand>) -> {Bool.or(Sk.listed(
           +b = Sk.listed(Sk.named(Sk.diags(rest)), p)
           LBool.ppr.or_r(Sk.listed(Sk.loaded(rest), p), Bool.or(Nat.is_eq(p, p), b), LBool.ppr.or_l(Nat.is_eq(p, p), b, LNat.eq_refl(p)))
 
-# a path loaded or reported in rest stays so with x before rest
 def ppr.skill_cons(+x: Sk.Cand, +rest: List<&2, Sk.Cand>, +n: Nat, h: {Bool.or(Sk.listed(Sk.loaded(rest), n), Sk.listed(Sk.named(Sk.diags(rest)), n)) == True{} : Bool}) -> {Bool.or(Sk.listed(Sk.loaded(x <> rest), n), Sk.listed(Sk.named(Sk.diags(x <> rest)), n)) == True{} : Bool}:
   match x:
     case Sk.Cand{+p, o}:
@@ -59,8 +55,6 @@ def sfr.none(-G: Type, -c: Sk.Cand, e: {None{} == Some{c} : Maybe<&2, Sk.Cand>})
 def sfr.inj(+x: Sk.Cand, -c: Sk.Cand, e: {Some{x} == Some{c} : Maybe<&2, Sk.Cand>}) -> {x == c : Sk.Cand}:
   Equal.cong(Maybe<&2, Sk.Cand>, Sk.Cand, m => sfr.val(x, m), Some{x}, Some{c}, e)
 
-# LAW skill_failure_reported: the path of the candidate at every index is
-# on the loaded list or named by a diagnostic
 def ppr.skill_failure_reported(cs: List<&2, Sk.Cand>, i: Nat, +c: Sk.Cand, at: {List.get(&2, Sk.Cand, cs, i) == Some{c} : Maybe<&2, Sk.Cand>}) -> {Bool.or(Sk.listed(Sk.loaded(cs), Sk.Cand.path(c)), Sk.listed(Sk.named(Sk.diags(cs)), Sk.Cand.path(c))) == True{} : Bool}:
   match cs i:
     case Nil{} _:

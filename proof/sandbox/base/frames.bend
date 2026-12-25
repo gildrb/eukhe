@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of the frames gate share (laws/sandbox.bend,
-# section frames entry)
-
 import Base
 import ../../../bend/ffi_frames.bend as FFr
 import ../../../bend/sandbox.bend as Sb
@@ -11,10 +8,6 @@ import ../../base/logic/bool.bend as LLogicBool
 import ../../base/wire.bend as LWire
 import ../base.bend as LA
 
-# The gate
-# --------
-
-# b below a: a is not at most b
 def fr.lt_nle(a: Nat, b: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}) -> {False{} == Nat.is_le(a, b) : Bool}:
   match a b:
     case 0n 0n:
@@ -47,9 +40,6 @@ def fr.sa(a: Bool, b: Bool) -> {Sb.Verdict.serve(Sb.admit.size(a, Sb.Named{b})) 
           {==}
     case False{}:
       {==}
-
-# The entry reads every input as the laws' reader does
-# -----------------------------------------------------
 
 def fr.named(r: Wr.Dec<Bool>) -> {Sandbox.fr_read_named(r) == FFr.get_named(r) : Wr.Dec<Sb.Typed>}:
   match r:
@@ -106,9 +96,6 @@ def fr.req_max(r: Wr.Dec<Nat>) -> {Sandbox.fr_read_req.max(r) == FFr.get_req.max
 def fr.req(s: String) -> {Sandbox.fr_read_req(s) == FFr.get_req(s) : Wr.Dec<FFr.Req>}:
   fr.req_max(Wr.get_nat(s))
 
-# The entry answers as the laws spell the model's decision
-# --------------------------------------------------------
-
 def fr.verdict(v: Sb.Verdict) -> {FFr.put_verdict(v, "") == Sandbox.fr_spell_verdict(v) : String}:
   match v:
     case Sb.Serve{}:
@@ -144,9 +131,6 @@ def fr.run(r: Wr.Dec<FFr.Req>) -> {FFr.run(r) == Sandbox.fr_spec.run(r) : String
 def fr.exact(+s: String) -> {FFr.ffi(s) == Sandbox.fr_spec(s) : String}:
   %fr.req(s) : {FFr.run(_) == Sandbox.fr_spec(s) : String}
   fr.run(Sandbox.fr_read_req(s))
-
-# The reader reads back what Rust writes
-# --------------------------------------
 
 def fr.rt_bool(f: Bool, rest: String) -> {Wr.get_bool(Wr.put_bool(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Bool>}:
   match f:

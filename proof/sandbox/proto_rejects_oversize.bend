@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW proto_rejects_oversize
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox
 import ./base.bend as LA
 
-# b below a: a is not at most b
 def px.lt_nle(a: Nat, b: Nat, h: {Nat.is_lt(b, a) == True{} : Bool}) -> {False{} == Nat.is_le(a, b) : Bool}:
   match a b:
     case 0n 0n:

@@ -1,18 +1,9 @@
-# eukhe: lemmas the proofs of area once share: a finished effect took hold
-#
-# The invariant od.inv holds of the first world, every event keeps it
-# for every policy (od.step; a keyed effect's verdict is a launch or an
-# interrupt, LA.ob.dedup_cases), so it holds after every history
-# (od.run); a world it holds of has a finished effect only when it took
-# hold (od.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# a launch in flight that took hold: the effect took hold
 def od.flight(live: Bool, hit: Bool, k: Nat) -> Bool:
   match live:
     case True{}:
@@ -24,8 +15,6 @@ def od.flight(live: Bool, hit: Bool, k: Nat) -> Bool:
     case False{}:
       True{}
 
-# the invariant: a finished effect took hold; so did one whose launch in
-# flight took hold
 def od.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -237,7 +226,6 @@ def od.stepw(w: S.World, e: S.Ev, p: O.Policy) -> {Bool.or(Bool.not(od.inv(w)), 
     case S.Wd{l, live, hit, n, k, d, x}:
       od.step(e, live, hit, l, k, n, d, x, p)
 
-# the invariant holds after every history from a world it holds of
 def od.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy, h: {od.inv(w) == True{} : Bool}) -> {od.inv(Once.wd_run(es, w, p)) == True{} : Bool}:
   match es:
     case Nil{}:

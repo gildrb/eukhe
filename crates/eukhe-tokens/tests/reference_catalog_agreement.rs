@@ -89,7 +89,6 @@ fn number(value: &Value) -> u32 {
   u32::try_from(value.as_u64().expect("integer")).expect("u32")
 }
 
-/// The reference `ImageTokenization` JSON as the Rust rule.
 fn image_rule(rule: &Value) -> ImageTokenization {
   let verified = rule
     .get("verified")

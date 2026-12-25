@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW alias_cycle_closed
-# By induction on the nesting level left (LE.ex.inv): the alias of a name
-# of ns (LE.ex.closed_at) is the laws' body (LE.ex.body_of), whose sets go
-# onto the accumulator and whose run of an alias of ns is a cycle with no
-# level left, else that alias one level down, a cycle named in ns by the
-# hypothesis (LE.ex.walk); a cycle stops the rest (LE.ex.keep_in), and fin
-# keeps it (LE.ex.fin_in).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as CvarEntry

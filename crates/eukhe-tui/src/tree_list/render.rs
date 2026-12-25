@@ -7,7 +7,6 @@ use crate::width::{str_width, truncate_line};
 use crate::{Line, Span};
 
 impl TreeList {
-  /// Render the visible rows plus the counter (TS `TreeList.render`).
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize) -> Vec<Line> {
     let mut lines: Vec<Line> = Vec::new();
@@ -63,7 +62,6 @@ impl TreeList {
       } else {
         display_indent.saturating_sub(1)
       };
-      // Prefix: gutters and connector placed per 3-char level.
       let mut prefix = String::new();
       for i in 0..display_indent * 3 {
         let level = i / 3;
@@ -189,7 +187,6 @@ pub(super) fn toggle(current: FilterMode, requested: FilterMode) -> FilterMode {
 }
 
 fn format_label_timestamp(timestamp: &str) -> String {
-  // The wire timestamps are ISO-8601 UTC (`YYYY-MM-DDTHH:MM:SS.sssZ`).
   let parse = |text: &str| -> Option<(u32, u32, u32, u32, u32)> {
     let bytes = text.as_bytes();
     if bytes.len() < 16 {
@@ -206,8 +203,6 @@ fn format_label_timestamp(timestamp: &str) -> String {
     return String::new();
   };
   let time = format!("{hour:02}:{minute:02}");
-  // "Today" needs the current date; sessions are recent, so a same-day
-  // match compares against the current UTC date.
   let now = std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .unwrap_or_default()

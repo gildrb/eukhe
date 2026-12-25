@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW headless_exit_entry_answers
-#
-# PROOF: the entry's decoder is the laws' reader (hx.req), which reads
-# the spelled request back whole with nothing left (hx.req_rt), so the
-# entry answers the core's exit, spelled as the spec spells it (hx.put).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/ffi_headless_exit.bend as FHx
@@ -63,7 +57,6 @@ def hx.put_cause(c: Hx.Cause, +rest: String) -> {FHx.put_cause(c, rest) == SpW.w
     case Hx.CBudgetUnanswered{}:
       {==}
 
-# the entry spells an exit as the spec does
 def hx.put(v: Hx.Verdict, +rest: String) -> {FHx.put_verdict(v, rest) == SpW.w_verdict(v, rest) : String}:
   match v:
     case Hx.Verdict{+n, +c}:

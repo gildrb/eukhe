@@ -1,29 +1,6 @@
-# ffi_admission: the stepper of the compiled Bend core for one provider's
-# admission (crates/eukhe-core/src/admission.rs): its state is the live
-# controller of bend/admission.bend, kept in the Bend heap; each step is
-# one op (`Live.step`), and the reply is the new state. The codec is the
-# wire format of bend/wire.bend:
-#
-#   open     Lim, q: Nat                    reply: Live (no tickets yet)
-#   step     Op                             reply: Live
-#   Live     Lim, q: Nat, ts: List<Lv>, next: Nat
-#   Lim      0 (unlimited) | 1, p: Nat (1 + p slots)
-#   Lv       k: Nat, Cls, Sts
-#   Cls      0 interactive | 1 background
-#   Sts      0 queued | 1 granted | 2 held | 3 preempted | 4 ended
-#   Op       0, Cls (admit) | 1, k (collect) | 2, k (release) | 3, k
-#            (leave) | 4, Lim, q (limits)
-#
-# A malformed input, or one with input left over, answers the wire's
-# error form; a step keeps the state then, and a malformed open opens the
-# refused state, which answers every step with the error form.
-
 import Base
 import ./wire.bend as W
 import ./admission.bend as M
-
-# Encoders
-# --------
 
 def put_cls(c: M.Cls, rest: String) -> String:
   match c:
@@ -74,9 +51,6 @@ def put_op(o: M.Op, rest: String) -> String:
       W.put_nat(3n, W.put_nat(k, rest))
     case M.Limit{l, q}:
       W.put_nat(4n, put_lim(l, W.put_nat(q, rest)))
-
-# Decoders
-# --------
 
 def get_cls.tag(n: Nat, s: String) -> W.Dec<M.Cls>:
   match n:
@@ -298,14 +272,9 @@ def get_open.go(r: W.Dec<M.Lim>) -> W.Dec<+Sigma<M.Lim, x => Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# the request of open: the limit, then providerMaxQueued
 def get_open(s: String) -> W.Dec<+Sigma<M.Lim, x => Nat>>:
   get_open.go(get_lim(s))
 
-# The stepper
-# -----------
-
-# the controller of one provider, or a refused open
 type St is Data:
   Running{x: M.Live}
   Shut{}
@@ -329,7 +298,6 @@ def open.go(r: W.Dec<+Sigma<M.Lim, x => Nat>>) -> St & String:
     case W.Bad{}:
       (Shut{}, W.err("admission: malformed open"))
 
-# open: a controller with the limits of the input and no ticket
 def open(input: String) -> St & String:
   open.go(get_open(input))
 
@@ -348,7 +316,6 @@ def step.op(x: M.Live, r: W.Dec<M.Op>) -> St & String:
     case W.Bad{}:
       (Running{x}, W.err("admission: malformed op"))
 
-# step: one op of the controller; the reply is its new state
 def step(st: St, input: String) -> St & String:
   match st:
     case Running{x}:

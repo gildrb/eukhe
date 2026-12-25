@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_cut_kept_answers_once
-#
-# PROOF: the model's window test is the spec's, so the window has room (LC.stc.room); the walk lets the stop stand and the run reads it as Plain (LC.stc.kept), which answers the run; an answered run stays so, counts no further answer and sends no request (LS.sts.stays, LS.sts.none, LS.sts.plain).
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/request.bend as RnRequest

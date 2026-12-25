@@ -13,7 +13,6 @@ use openai_responses_support::azure::{
 };
 use serde_json::json;
 
-/// `Date.now()`.
 fn now() -> u64 {
   let elapsed = SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -25,7 +24,6 @@ fn env_set(name: &str) -> bool {
   std::env::var(name).is_ok_and(|value| !value.is_empty())
 }
 
-/// TS `calculateTool` (`Type.Object` with a described `Type.String`).
 fn calculate_tool() -> JsonValue {
   json!({
       "name": "calculate",
@@ -43,29 +41,19 @@ fn calculate_tool() -> JsonValue {
   })
 }
 
-/// The credentials a TS suite's `skipIf` checks.
 #[derive(Clone, Copy)]
 enum Auth {
-  /// `process.env.<NAME>`.
   Env(&'static str),
-  /// TS `hasAzureOpenAICredentials()`; passes `azureDeploymentName` when mapped.
   Azure,
-  /// TS `hasBedrockCredentials()`.
   Bedrock,
-  /// TS `hasCloudflareWorkersAICredentials()`.
   CloudflareWorkersAi,
-  /// TS `hasCloudflareAiGatewayCredentials()`.
   CloudflareAiGateway,
-  /// TS `resolveApiKey(provider)`, passed as `apiKey`.
   OAuthToken(&'static str),
 }
 
-/// How the suite derives its model from the catalog entry.
 #[derive(Clone, Copy)]
 enum ModelShape {
-  /// `getModel(provider, id)`.
   Catalog,
-  /// `{ ...baseModel without compat, api: "openai-completions" }`.
   OpenAiCompletionsWithoutCompat,
 }
 
@@ -74,7 +62,6 @@ struct Target {
   model: &'static str,
   shape: ModelShape,
   auth: Auth,
-  /// Extra stream options (TS `StreamOptionsWithExtras`).
   extra: JsonValue,
 }
 
@@ -112,7 +99,6 @@ impl Target {
     model
   }
 
-  /// Fails with a clear message when the suite's credentials are missing.
   fn options(&self) -> ProviderStreamOptions {
     let mut options = ProviderStreamOptions::default();
     match self.auth {
@@ -168,10 +154,8 @@ fn user_message(text: &str) -> Message {
     .expect("user message")
 }
 
-/// TS `testToolCallWithoutResult`; `Err` describes the failed expectation.
 async fn attempt(target: &Target) -> Result<(), String> {
   let model = target.model();
-  // Step 1: Create context with the calculate tool
   let mut context: Context = serde_json::from_value(json!({
         "systemPrompt": "You are a helpful assistant. Use the calculate tool when asked to perform calculations.",
         "messages": [],
@@ -179,12 +163,10 @@ async fn attempt(target: &Target) -> Result<(), String> {
     }))
     .expect("context");
 
-  // Step 2: Ask the LLM to make a tool call
   context.messages.push(user_message(
     "Please calculate 25 * 18 using the calculate tool.",
   ));
 
-  // Step 3: Get the assistant's response (should contain a tool call)
   let first_response = common::env_models()
     .complete(&model, context.clone(), target.options().into())
     .await;
@@ -201,12 +183,10 @@ async fn attempt(target: &Target) -> Result<(), String> {
     return Err("Expected assistant to make a tool call, but none was found".to_owned());
   }
 
-  // Step 4: Send a user message WITHOUT providing tool result
   context
     .messages
     .push(user_message("Never mind, just tell me what is 2+2?"));
 
-  // Step 5: The fix should filter out the orphaned tool call, and the request should succeed
   let second_response = common::env_models()
     .complete(&model, context, target.options().into())
     .await;
@@ -255,7 +235,6 @@ async fn attempt(target: &Target) -> Result<(), String> {
   Ok(())
 }
 
-/// TS `{ retry: 3 }`: up to three attempts.
 async fn run(target: Target) {
   let mut last = Ok(());
   for _attempt in 0..3 {
@@ -269,7 +248,6 @@ async fn run(target: Target) {
   }
 }
 
-/// One TS `it("should filter out tool calls without corresponding tool results")`.
 macro_rules! tool_call_case {
   ($name:ident, $reason:literal, $target:expr) => {
     #[tokio::test]
@@ -483,7 +461,6 @@ tool_call_case!(
     Auth::OAuthToken("github-copilot")
   )
 );
-// TS labels this case "claude-sonnet-4" while requesting `claude-sonnet-4.6`.
 tool_call_case!(
   github_copilot_claude_sonnet_4_should_filter_out_tool_calls_without_corresponding_tool_results,
   "needs PI_TEST_GITHUB_COPILOT_TOKEN; run with --ignored",

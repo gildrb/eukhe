@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_is_tick
-
 import Base
 import ../../bend/ffi_director.bend as FDr
 import ../../bend/wire.bend as Wr

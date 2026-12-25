@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_rounds_within_witness
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/model.bend as Run

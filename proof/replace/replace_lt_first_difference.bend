@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW replace_lt_first_difference
-#
-# PROOF of LAW replace_lt_first_difference: by induction on the shared
-# prefix (rlf.go): each shared number compares equal to itself and passes
-# the question to the rest (LAReplace.pr.lex_same); at the first
-# difference, x < y answers True (rlf.put).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

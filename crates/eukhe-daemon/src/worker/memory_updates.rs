@@ -6,10 +6,6 @@ use super::summary::emit_worker_event_with;
 use super::{EventPump, SessionCore, Worker};
 
 impl Worker {
-  /// Follow `memory` (the installed session's chat memory; `None` for a
-  /// session without one): the previous forwarder stops, and a new one
-  /// forwards `memory`'s updates until the next follow or
-  /// [`Worker::stop_memory_updates`].
   pub(crate) async fn follow_memory_updates(&self, memory: Option<&eukhe_core::memory::Memory>) {
     let task = memory.map(|memory| {
       tokio::spawn(forward_memory_updates(
@@ -21,15 +17,11 @@ impl Worker {
     super::lifecycle::replace_forwarder(&self.memory_updates, task).await;
   }
 
-  /// Stop forwarding memory updates (the session closed).
   pub(crate) async fn stop_memory_updates(&self) {
     self.follow_memory_updates(None).await;
   }
 }
 
-/// Forward every update `memory` reports as a `memory_update` event. The
-/// subscription follows owner changes by itself; an error means the memory
-/// is unusable, so the forwarder reports it once and stops.
 async fn forward_memory_updates(
   memory: eukhe_core::memory::Memory,
   core: Arc<Mutex<SessionCore>>,

@@ -46,21 +46,15 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// Models, registry, and host services that survive a close/reopen.
 pub(crate) struct Setup {
   pub(crate) faux: FauxProviderHandle,
   models: Models,
   registry: Registry,
   pub(crate) cell: HarnessCell,
   requests: HostRequestRegistry,
-  /// The Director stack's limits each step reads.
   pub(crate) limits: Arc<Mutex<DirectorLimits>>,
-  /// The session's budget: every model request passes it (none until a
-  /// test gives the session a budget).
   pub(crate) budget: Arc<BudgetGate>,
-  /// The agent directory of the budget's ledger.
   _agent_dir: tempfile::TempDir,
-  /// The session's working directory (the checks run there).
   cwd: tempfile::TempDir,
 }
 
@@ -68,16 +62,12 @@ pub(crate) fn setup() -> Setup {
   setup_with(|_| Vec::new())
 }
 
-/// What a test installs after the autonomous extension sees: the
-/// session's Harness cell, budget and the Director stack's limits.
 pub(crate) struct Beside<'a> {
   pub(crate) cell: &'a HarnessCell,
   pub(crate) budget: &'a Arc<BudgetGate>,
   pub(crate) limits: Arc<dyn Fn() -> DirectorLimits + Send + Sync>,
 }
 
-/// [`setup`] with `beside`'s extensions installed after the autonomous
-/// extension (whose `on_yield` runs the Director stack).
 pub(crate) fn setup_with(beside: impl FnOnce(Beside<'_>) -> Vec<Arc<Extension>>) -> Setup {
   let faux = faux_provider(RegisterFauxProviderOptions::default());
   let models = create_models(CreateModelsOptions::default());
@@ -102,7 +92,6 @@ pub(crate) fn setup_with(beside: impl FnOnce(Beside<'_>) -> Vec<Arc<Extension>>)
       cell.clone(),
       Arc::clone(&budget),
       limits_of,
-      // A faux model takes no judge request: no verdict.
       answer_judge(cell.clone(), models.clone()),
       &requests,
       Vec::new(),
@@ -129,8 +118,6 @@ pub(crate) fn setup_with(beside: impl FnOnce(Beside<'_>) -> Vec<Arc<Extension>>)
   }
 }
 
-/// A `finish` tool that answers `finished` (the forced-call tests force
-/// it).
 fn finish_extension() -> Arc<Extension> {
   let schema: TSchema = Type::object(Vec::<(String, TSchema)>::new());
   let tool = define_tool(ToolRegistration::new(
@@ -197,12 +184,10 @@ impl Setup {
     .await
   }
 
-  /// The session budget's report.
   pub(crate) fn report(&self) -> Option<BudgetReport> {
     self.budget.report()
   }
 
-  /// The session's working directory.
   pub(crate) fn cwd(&self) -> &Path {
     self.cwd.path()
   }
@@ -212,7 +197,6 @@ pub(crate) fn answer(text: &str) -> FauxResponseStep {
   faux_assistant_message(text, FauxAssistantMessageOptions::default()).into()
 }
 
-/// A response that never arrives; resolves `reached` once requested.
 fn blocked() -> (FauxResponseStep, watch::Receiver<bool>) {
   let (reached, receiver) = watch::channel(false);
   let step = FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
@@ -234,7 +218,6 @@ pub(crate) async fn submit(root: &Conversation, text: &str) {
   submit_as(root, text, InputOrigin::User).await;
 }
 
-/// Submit `text` with `origin` and wait until it settles.
 async fn submit_as(root: &Conversation, text: &str, origin: InputOrigin) {
   let handle = root
     .submit(
@@ -252,7 +235,6 @@ async fn submit_as(root: &Conversation, text: &str, origin: InputOrigin) {
   handle.wait(cx()).await.expect("the input settles");
 }
 
-/// Entries oldest first.
 pub(crate) async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   let page = conversation
     .entries(ConversationEntryQuery::default(), 1000, None, cx())
@@ -261,7 +243,6 @@ pub(crate) async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   page.items.into_iter().rev().collect()
 }
 
-/// The concatenated text blocks of user content.
 fn user_text(content: &UserContent) -> String {
   match content {
     UserContent::Text(text) => text.clone(),
@@ -294,7 +275,6 @@ pub(crate) fn user_texts(entries: &[EntryRecord]) -> Vec<String> {
     .collect()
 }
 
-/// The display rows of the Director stack's notices.
 fn director_notices(entries: Vec<EntryRecord>) -> Vec<CustomEntryData> {
   entries
     .into_iter()
@@ -324,8 +304,6 @@ pub(crate) async fn open_jsonl(dir: &std::path::Path) -> Arc<dyn Storage> {
   )
 }
 
-/// Turn the autonomous run on as its principal, then clear its checks
-/// (turning it on gives it the intent check): a run without checks.
 pub(crate) async fn autonomous_unchecked(
   setup: &Setup,
   harness: &Harness,
@@ -388,8 +366,6 @@ async fn no_continuation_after_an_abort() {
   harness.close(cx()).await.expect("close");
 }
 
-/// AU1, AU5: turning the run on gives it the intent check, and puts no
-/// limit of its own anywhere: the session's budget stays as it was.
 #[tokio::test]
 async fn turning_an_autonomous_run_on_gives_it_the_intent_check() {
   let setup = setup();
@@ -417,10 +393,6 @@ async fn turning_an_autonomous_run_on_gives_it_the_intent_check() {
   harness.close(cx()).await.expect("close");
 }
 
-/// AU3, AU4: an autonomous run without checks is continued with its
-/// prompt at each final answer while the session's budget admits work,
-/// and the budget stops it: the run counts no turn, token or
-/// continuation limit of its own.
 #[tokio::test]
 async fn an_autonomous_run_without_checks_goes_on_until_its_budget_stops_it() {
   let setup = setup();
@@ -463,7 +435,6 @@ async fn an_autonomous_run_without_checks_goes_on_until_its_budget_stops_it() {
     (true, 2, Some(AutonomousStop::Budget))
   );
   assert_eq!(setup.faux.get_pending_response_count(), 1);
-  // The `/auto` row.
   let rows = entries
     .iter()
     .filter(|entry| entry.kind == CUSTOM_ENTRY.kind())
@@ -472,10 +443,6 @@ async fn an_autonomous_run_without_checks_goes_on_until_its_budget_stops_it() {
   harness.close(cx()).await.expect("close");
 }
 
-/// AU5: the removed `maxTurns` (`--autonomous-max-turns`) is the
-/// model-request limit of the run the principal starts next: the budget
-/// stops the run at it, with the run's final answer from the reserve, and
-/// no count of its own.
 #[tokio::test]
 async fn the_removed_max_turns_is_the_runs_request_limit() {
   let setup = setup();
@@ -490,7 +457,6 @@ async fn the_removed_max_turns_is_the_runs_request_limit() {
     },
   )
   .await;
-  // The session's input path starts the run (none runs in this harness).
   let started = setup
     .budget
     .start_run(RunStart {
@@ -530,15 +496,6 @@ async fn the_removed_max_turns_is_the_runs_request_limit() {
   harness.close(cx()).await.expect("close");
 }
 
-/// Regression (audit H6, then F2, now on the autonomous run): a run whose
-/// model only answered (no tool call with a new result) got a
-/// continuation at every answer, and the goal's stall later paused it
-/// until the user resumed it. Now the progress check counts the
-/// autonomous continuations in a row with no new work: the model reads the
-/// count; at `directors.stallSteps` the harness steers it once (change
-/// approach) and the run goes on; at twice the cap the run ends not done,
-/// with the reason as its last stop and a display row. Nothing waits for
-/// the user.
 #[tokio::test]
 async fn a_stalled_autonomous_run_is_steered_once_then_ends_not_done() {
   let setup = setup();
@@ -628,7 +585,6 @@ async fn an_eukhe_session_installs_the_autonomous_hooks_and_host_requests() {
     .await
     .expect("the session opens");
   let requests = &session.deps().host_requests;
-  // The removed goal's requests are gone.
   for removed in ["goal.get", "goal.create", "goal.complete", "goal.remaining"] {
     assert!(requests.get(removed).is_none(), "{removed} is registered");
   }
@@ -650,7 +606,6 @@ async fn an_eukhe_session_installs_the_autonomous_hooks_and_host_requests() {
       .stack,
     vec![Layer::reminder("Run the tests first.".to_owned())]
   );
-  // An autonomous run of the session continues with the reminder first.
   set_autonomous(
     session.harness(),
     &session.deps().budget,
@@ -692,7 +647,6 @@ async fn an_eukhe_session_installs_the_autonomous_hooks_and_host_requests() {
   session.close(cx()).await.expect("close");
 }
 
-/// The removed goal's own document as old sessions hold it.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct OldGoal {
@@ -714,7 +668,6 @@ static OLD_GOAL_DOC: RewindableConversationDoc<OldGoal> = match RewindableConver
   Err(_) => panic!("eukhe.goal has a valid version"),
 };
 
-/// The Director stack of version 1, which could hold the goal's layer.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 struct OldDirectors {
   stack: Vec<Value>,
@@ -735,12 +688,6 @@ static OLD_DIRECTORS_DOC: RewindableConversationDoc<OldDirectors> =
     Err(_) => panic!("eukhe.directors has a valid version"),
   };
 
-/// An old session that ran the removed goal: an `eukhe.goal` record no
-/// definition reads, a Director stack of version 1 with the goal's layer,
-/// an acceptance document with the goal's claim mark, and `pi.user`
-/// entries with the goal's origin. It opens, its stack reads without the
-/// goal's layer, its entries keep their origin, it forks, and the fork
-/// runs `/auto`.
 #[tokio::test]
 async fn an_old_session_with_goal_records_opens_forks_and_runs_auto() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -835,7 +782,6 @@ async fn an_old_session_with_goal_records_opens_forks_and_runs_auto() {
     DirectorState::default()
   );
 
-  // `/auto` on the fork: one step, then the loop hands back.
   *setup.limits.lock().unwrap_or_else(PoisonError::into_inner) = DirectorLimits {
     max_steps: 1,
     ..DirectorLimits::default()

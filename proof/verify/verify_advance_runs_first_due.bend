@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_advance_runs_first_due
-#
-# PROOF: while the lead is below the number of checks the first due check
-# is the one at the lead (LA.va.due_some, by induction on the slots over
-# every start index); the step computes.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_layers_ffi_answers
-# Per request: each field reads back from what the laws spell (LCl.cl.*_rt,
-# LCl.cl.*_full, LWire.pw6.nat), nothing is left, and the reply writers
-# write what the laws spell (LCl.cl.*_put, LCl.cl.values_items).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar_layers.bend as FCL

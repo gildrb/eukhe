@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW facts_ffi_exact
-# The entry's decoder reads every input as the laws' reader does, stage by
-# stage (fe.*: the entry's seq chains against the laws' readers); its
-# decisions are the laws' decisions (the laws of laws/facts/), and it
-# spells the reply as the laws' speller does.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx
@@ -17,9 +11,6 @@ import ./facts_aux_cap_within.bend as PAuxWithin
 import ./base.bend as LA
 import ./facts_ffi_exact/model.bend as FEM
 import ../base/logic/logic.bend as LLogicLogic
-
-# Reading: the single fields
-# --------------------------
 
 def fe.mnat_some(r: Wr.Dec<Nat>) -> {FFx.get_mnat.some(r) == FactsEntry.fr.mnat.some(r) : Wr.Dec<Maybe<&2, Nat>>}:
   match r:
@@ -87,9 +78,6 @@ def fe.lv_go(r: Wr.Dec<Nat>) -> {FFx.get_lv.go(r) == FactsEntry.fr.lv(r) : Wr.De
       fe.lv_tag(t, s)
     case Wr.Bad{}:
       {==}
-
-# Reading: the records (the entry's seq chains)
-# ---------------------------------------------
 
 def fe.customs4(+mi: Maybe<&2, Nat>, +lo: Maybe<&2, Nat>, +me: Maybe<&2, Nat>, d: Wr.Dec<Maybe<&2, Nat>>) -> {FFx.get_customs.of(FFx.seq.fin(~FFx.P2<FFx.P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, Maybe<&2, Nat>>, ~Maybe<&2, Nat>, FFx.P2{FFx.P2{mi, lo}, me}, d)) == FactsEntry.fr.customs.hi(mi, lo, me, d) : Wr.Dec<Fx.Customs>}:
   match d:
@@ -426,9 +414,6 @@ def fe.req(r: Wr.Dec<Nat>) -> {FFx.get_req.go(r) == FactsEntry.fr.req(r) : Wr.De
     case Wr.Bad{}:
       {==}
 
-# Decisions
-# ---------
-
 def fe.lv(l: Fx.ELv) -> {Fx.Lv.of(l) == FactsEntry.fs.lv(l) : Fx.Lv}:
   match l:
     case Fx.EMinimal{}:
@@ -455,7 +440,6 @@ def fe.budget(c: Fx.Customs, d: Fx.Budgets, l: Fx.Lv) -> {Fx.budget(c, d, l) == 
     case Fx.Customs{cmi, clo, cme, chi} Fx.Budgets{mi, lo, me, hi} Fx.High{}:
       {==}
 
-# the cap Some{y} is the cap Some{z}: y is z
 def fe.some_inj(-y: Nat, -z: Nat, e: {Some{y} == Some{z} : Maybe<&2, Nat>}) -> {y == z : Nat}:
   Equal.cong(Maybe<&2, Nat>, Nat, m => Maybe.default(&2, Nat, m, 0n), Some{y}, Some{z}, e)
 
@@ -543,7 +527,6 @@ def fe.cap_conf(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win, h
     case False{}:
       Facts.facts_cap_keeps_the_want(caller, mm, needs, win, h1, e)
 
-# a cap that is not present is none
 def fe.absent(m: Maybe<&2, Nat>, e: {Facts.cap_present(m) == False{} : Bool}) -> {m == None{} : Maybe<&2, Nat>}:
   match m:
     case Some{x}:
@@ -551,7 +534,6 @@ def fe.absent(m: Maybe<&2, Nat>, e: {Facts.cap_present(m) == False{} : Bool}) ->
     case None{}:
       {==}
 
-# a cap that is left out (e) is none
 def fe.cap_out(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win, e: {Facts.cap_left_out(caller, needs) == True{} : Bool}) -> {Fx.cap(caller, mm, needs, win) == None{} : Maybe<&2, Nat>}:
   match caller needs:
     case Some{+x} True{}:
@@ -572,9 +554,6 @@ def fe.cap_at(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win, u: 
 
 def fe.cap(+caller: Maybe<&2, Nat>, +mm: Nat, +needs: Bool, +win: Fx.Win) -> {Fx.cap(caller, mm, needs, win) == FactsEntry.fs.cap(caller, mm, needs, win) : Maybe<&2, Nat>}:
   fe.cap_at(caller, mm, needs, win, Facts.cap_left_out(caller, needs), {==})
-
-# Spelling
-# --------
 
 def fe.put_mnat(m: Maybe<&2, Nat>, -rest: String) -> {FFx.put_mnat(m, rest) == FactsEntry.fs.put_mnat(m, rest) : String}:
   match m:
@@ -619,9 +598,6 @@ def fe.answer(q: FFx.Req) -> {FFx.answer(q) == FactsEntry.fs.reply(q) : String}:
     case FFx.Cap{+x, +mm, +n, +w}:
       %fe.cap(x, mm, n, w) : {FFx.put_mnat(Fx.cap(x, mm, n, w), "") == FactsEntry.fs.put_mnat(_, "") : String}
       fe.put_mnat(Fx.cap(x, mm, n, w), "")
-
-# The entry
-# ---------
 
 def fe.end(b: Bool, q: FFx.Req) -> {FFx.ffi.done(b, q) == FactsEntry.fs.end(b, q) : String}:
   match b:

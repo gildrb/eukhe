@@ -1,30 +1,8 @@
-# ffi_doc_rows: the entry of the compiled Bend core for what a read of a
-# file shows (bend/doc_rows.bend `gate`, `view`; Rust:
-# crates/eukhe-docs/src/read/mod.rs). Pure: no IO, no @unsafe, no foreign
-# effect.
-#
-# Requests (a tag, then the fields):
-#   0 gate   raw, utf8, utf16, nul: Bool
-#            reply: Gate (tag 0 Go | 1 NotUtf8 | 2 Binary)
-#   1 view   sel: Sel, utf8: Bool, over: Bool, the projection
-#            (bend/ffi_doc_lines.bend: bom: Bool, List<Line>)
-#            reply: total: Nat, raw: Bool, List<Span>, List<Note>, tag: Bool
-# Sel = 0 Whole | 1 Raw | 2 Lines (List<Range>, raw: Bool);
-# Range = start: Nat, end: Maybe<Nat> (0 | 1 then the Nat);
-# Span = start: Nat, end: Nat, gap: Bool;
-# Note = 0 Beyond (line) | 1 Remain (count, next) | 2 RangeBeyond (start,
-# Maybe<Nat> end) | 3 TooBig.
-# A malformed request, or one with input left over, answers the wire
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./doc_lines.bend as Dl
 import ./ffi_doc_lines.bend as Fl
 import ./doc_rows.bend as M
-
-# Maybe<Nat>
-# ----------
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -55,9 +33,6 @@ def get_mnat.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.tag(W.get_nat(s))
-
-# Sel
-# ---
 
 def get_range.end(st: Nat, r: W.Dec<Maybe<&2, Nat>>) -> W.Dec<M.Range>:
   match r:
@@ -108,9 +83,6 @@ def get_sel.tag(r: W.Dec<Nat>) -> W.Dec<M.Sel>:
 def get_sel(s: String) -> W.Dec<M.Sel>:
   get_sel.tag(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_gate(g: M.Gate) -> String:
   match g:
     case M.Go{}:
@@ -140,9 +112,6 @@ def put_view(v: M.View) -> String:
   match v:
     case M.View{t, raw, sp, ns, tag}:
       W.put_nat(t, W.put_bool(raw, W.put_list(~M.Span, ~put_span, sp, W.put_list(~M.Note, ~put_note, ns, W.put_bool(tag, "")))))
-
-# The requests
-# ------------
 
 def gate.done(raw: Bool, u8: Bool, u16: Bool, nul: Bool, done: Bool) -> String:
   match done:
@@ -227,6 +196,5 @@ def run(r: W.Dec<Nat>) -> String:
     case W.Bad{}:
       W.err("doc_rows: malformed request")
 
-# the entry: a read's gate, or what it shows
 def ffi(input: String) -> String:
   run(W.get_nat(input))

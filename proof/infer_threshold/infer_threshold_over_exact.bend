@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_over_exact
-# The limit test is t + r > w and the background test t + r + c > w
-# (LAThreshold.gt.above, gt.above_by: x - a <= t is x <= a + t).
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold

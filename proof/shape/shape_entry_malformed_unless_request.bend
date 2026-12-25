@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shape_entry_malformed_unless_request
-#
-# PROOF: the Bad arm answers exactly the malformed error, which contradicts
-# the premise; a request read is the spelling of a request that fits, then
-# its rest (LE.she.rp_all).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

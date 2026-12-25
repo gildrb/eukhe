@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_class_in_range
-#
-# PROOF: by induction on the ranges before lo..hi: the class test is an or
-# over the ranges, true at lo..hi.
-
 import Base
 import ../../bend/glob/items.bend as GItems
 import ../../bend/glob/match.bend as GMatch

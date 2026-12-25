@@ -1,10 +1,3 @@
-# eukhe: every split of the text from a place reaches one of its readings
-# (laws/shape/match.bend R4, R6), by induction along Shape.sp_split: the part of
-# the first piece reaches a reading z of that piece (the inner parts by
-# induction), and the rest of the parts reach a reading of the rest from z.
-# A Many's later rounds are read with less fuel by the spec; any fuel past
-# the chars after a place reads the same (LU.shu.fi).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/shape.bend as S
@@ -21,12 +14,8 @@ import ./sound.bend as LS
 def shc.lt0(-G: Type, +a: Nat, +ha: Nat, e: {ha == a : Nat}, h: {Nat.is_lt(a, 0n) == True{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, Nat.is_lt(a, 0n), True{}, Equal.sym(Bool, Nat.is_lt(a, 0n), False{}, LU.shu.lt_zero(a)), h))
 
-# a reading z of the piece, then a reading of the rest from z
 def shc.fin(+R1: List<&2, S.St>, +g: Nat, +t: List<&2, S.Piece>, +b1: Nat, +z: S.St, -r: S.St, hz: Shape.sp_has(z, R1), hr: Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], b1))) -> Shape.sp_has(r, List.append(&2, S.St, Shape.sp_reads(1n+g, t, R1, b1), Nil{})):
   LH.shh.app_l(r, Shape.sp_reads(1n+g, t, R1, b1), Nil{}, LH.shh.reads_of(1n+g, t, R1, z, r, b1, hz, hr))
-
-# Leaves
-# ------
 
 def shc.run(s: S.St, +c: S.Cls, +min: Nat, +max: Maybe<&2, Nat>, +u: String, -z: S.St, +e: {Shape.sp_part_run(c, min, max, u, Some{s}) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, Shape.sp_run(c, min, max, s)):
   match s:
@@ -37,9 +26,6 @@ def shc.same(s: S.St, +k: Nat, +u: String, -z: S.St, +e: {Shape.sp_part_same(k, 
   match s:
     case S.St{+pos, +left, +word, +rest, +caps}:
       LN.shn.same_c(Shape.sp_took(k, caps), u, S.St{pos, left, word, rest, caps}, z, e)
-
-# Compound pieces
-# ---------------
 
 def shc.cap_in(-G: Type, +k: Nat, +s: S.St, inn: Maybe<&2, S.St>, -z: S.St, e: {Shape.sp_part_cap(k, Some{s}, inn) == Some{z} : Maybe<&2, S.St>}, q: @x: S.St -> {inn == Some{x} : Maybe<&2, S.St>} -> {Shape.sp_head(Shape.sp_cap([x], k, Shape.sp_pos(s), Shape.sp_text(s))) == Some{z} : Maybe<&2, S.St>} -> G) -> G:
   match inn:
@@ -81,9 +67,6 @@ def shc.ahead(neg: Bool, +g: Nat, +i: List<&2, S.Piece>, +s: S.St, +base: Nat, +
       %Equal.sym(List<&2, S.St>, Shape.sp_reads(1n+g, i, [s], base), Nil{}, Equal.trans(List<&2, S.St>, Shape.sp_reads(1n+g, i, [s], base), xa, Nil{}, e1, en)) : Shape.sp_has(s, Shape.sp_ahead(True{}, _, s))
       Inl{{==}}
 
-# Many
-# ----
-
 def shc.many.z(+g: Nat, +i: List<&2, S.Piece>, +min: Nat, +t: List<&2, S.Piece>, +s: S.St, +base: Nat, -r: S.St, +hf: {Nat.is_lt(Shape.sp_left(s), 1n+g) == True{} : Bool}, +y: S.St, +hyx: Shape.sp_has(y, Shape.sp_reads(1n+g, i, [s], base)), +hl: {Nat.is_lt(Shape.sp_left(y), Shape.sp_left(s)) == True{} : Bool}, sz: &z: S.St -> (Shape.sp_has(z, List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(Shape.sp_dec(min))}], Shape.sp_moved(Shape.sp_left(y), Shape.sp_reads(1n+g, i, [y], base)), base), Shape.sp_zero(Shape.sp_dec(min), y))) & Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], Nat.add(base, Shape.sp_ncaps(i)))))) -> Shape.sp_has(r, List.append(&2, S.St, Shape.sp_reads(1n+g, t, List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)), Nat.add(base, Shape.sp_ncaps(i))), Nil{})):
   (+z, q) = sz
   (hz, hrz) = q
@@ -111,11 +94,9 @@ def shc.many(took: Bool, +g: Nat, +i: List<&2, S.Piece>, +min: Nat, +t: List<&2,
     case False{}:
       LN.shn.bind(Shape.sp_has(r, List.append(&2, S.St, Shape.sp_reads(1n+g, t, List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s)), Nat.add(base, Shape.sp_ncaps(i))), Nil{})), wt, t, Nat.add(base, Shape.sp_ncaps(i)), Shape.sp_part_stop(min, Some{s}), r, h, +z => +ez => hz => shc.many.stop(g, i, min, t, s, base, r, hf, z, ez, fz => ih_t(z, fz, hz)))
 
-# a leaf's reading z, then the rest by induction
 def shc.leaf(+R1: List<&2, S.St>, +g: Nat, +t: List<&2, S.Piece>, +b1: Nat, +z: S.St, -r: S.St, +hz: Shape.sp_has(z, R1), +fr: {LU.shu.fits(1n+g, R1) == True{} : Bool}, ih: {Nat.is_lt(Shape.sp_left(z), 1n+g) == True{} : Bool} -> Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], b1))) -> Shape.sp_has(r, List.append(&2, S.St, Shape.sp_reads(1n+g, t, R1, b1), Nil{})):
   shc.fin(R1, g, t, b1, z, r, hz, ih(LR.shr.has_fits(z, R1, 1n+g, hz, fr)))
 
-# every split from a place, fuel past its chars, reaches a reading
 def shc.complete(ws: List<&2, Shape.Part>, ps: List<&2, S.Piece>, +base: Nat, +s: S.St, -r: S.St, +f: Nat, +hf: {Nat.is_lt(Shape.sp_left(s), f) == True{} : Bool}, +h: {Shape.sp_split(ws, ps, base, Some{s}) == Some{r} : Maybe<&2, S.St>}) -> Shape.sp_has(r, Shape.sp_reads(f, ps, [s], base)):
   match ws:
     case Nil{}:

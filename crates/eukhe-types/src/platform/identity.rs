@@ -2,9 +2,6 @@ use std::path::Path;
 
 use crate::daemon::SocketIdentity;
 
-/// The endpoint's identity: the listening abstract socket named by `path`
-/// (Linux), else the socket file's dev + ino; `None` when neither is
-/// there.
 #[must_use]
 pub fn socket_identity(path: &Path) -> Option<SocketIdentity> {
   use std::os::unix::fs::MetadataExt;

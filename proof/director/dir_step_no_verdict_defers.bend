@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW dir_step_no_verdict_defers
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
 import ./base.bend as LA
 
-# one more Defer after the verdicts changes no decision
 def pn.pad(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +r: Bool, +st: Bool) -> {Dr.decide.go(s, List.append(&2, Dr.Verdict, vs, [Dr.Defer{}]), r, st) == Dr.decide.go(s, vs, r, st) : Dr.Dec}:
   match s:
     case Nil{}:
@@ -31,7 +28,6 @@ def pn.pad(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +r: Bool, +st: Bool)
             case Dr.Lead{}:
               Equal.cong(Dr.Dec, Dr.Dec, d => Dr.lead(st, l, d), Dr.decide.go(rest, List.append(&2, Dr.Verdict, vr, [Dr.Defer{}]), r, st), Dr.decide.go(rest, vr, r, st), pn.pad(rest, vr, r, st))
 
-# a continue reads its verdicts only through the kept stack
 def pn.on_same(n: Nat, +t: List<&2, Dr.Layer>, +s: List<&2, Dr.Layer>, +vs1: List<&2, Dr.Verdict>, +vs2: List<&2, Dr.Verdict>, +cap: Nat, ek: {Dr.kept(s, vs1, cap) == Dr.kept(s, vs2, cap) : List<&2, Dr.Layer>}) -> {Dr.go.on(n, t, s, vs1, cap) == Dr.go.on(n, t, s, vs2, cap) : Dr.Loop}:
   match n:
     case 0n:
@@ -39,7 +35,6 @@ def pn.on_same(n: Nat, +t: List<&2, Dr.Layer>, +s: List<&2, Dr.Layer>, +vs1: Lis
     case 1n+m:
       {==}
 
-# a settle reads its verdicts only through the kept stack
 def pn.settle_same(d: Dr.Dec, +n: Nat, +s: List<&2, Dr.Layer>, +vs1: List<&2, Dr.Verdict>, +vs2: List<&2, Dr.Verdict>, +cap: Nat, ek: {Dr.kept(s, vs1, cap) == Dr.kept(s, vs2, cap) : List<&2, Dr.Layer>}) -> {Dr.settle(d, n, s, vs1, cap) == Dr.settle(d, n, s, vs2, cap) : Dr.Loop}:
   match d:
     case Dr.Dec{o, +t}:

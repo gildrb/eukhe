@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW autoresearch_step_is_model
-
 import Base
 import ../../bend/ffi_autoresearch.bend as FAr
 import ../../bend/autoresearch/state.bend as ArS
@@ -11,8 +9,6 @@ def ae.join(+x: String, +xs: List<&2, String>, +ys: List<&2, String>, -f1: FAr.S
   (i1, i2) = ih
   (Equal.cong(List<&2, String>, List<&2, String>, k => x <> k, xs, ys, i1), i2)
 
-# from any live state, the stepper answers qs as the model does and ends
-# where the model's steps fold to
 def ae.model(qs: List<&2, FAr.Q>, +s: ArS.St, fits: {AutoresearchEntry.ar_all_fit(qs) == True{} : Bool}) -> {AutoresearchEntry.ar_replies(qs, FAr.Live{s}) == AutoresearchEntry.ar_spec(qs, s) : List<&2, String>} & {AutoresearchEntry.ar_feed(qs, FAr.Live{s}) == FAr.Live{AutoresearchEntry.ar_fold(qs, s)} : FAr.St}:
   match qs:
     case Nil{}:

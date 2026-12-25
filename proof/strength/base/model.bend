@@ -1,10 +1,3 @@
-# eukhe: lemmas of the proofs of area strength on the model
-# (bend/strength.bend): the strength of a check is the spec's grade
-# (sg.strength), the folds of certified are the spec's counts (sg.shown,
-# sg.clear, sg.certified), the label, the first due check (sg.due), the
-# step, the record (sg.put_none, sg.put_some, sg.nth_set) and the exit
-# code by cases
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
@@ -13,10 +6,6 @@ import ../../../bend/headless_task.bend as Ht
 import ../../../spec/verified/verify.bend as SV
 import ../../../spec/verified/strength.bend as S
 import ../../../laws/strength.bend as Strength
-
-# Verify's folds and exit code (as proof/verify/base/label.bend proves
-# them; restated here so this area's check needs no verify proof)
-# -----------------------------------------------------------------
 
 def sv.eq_refl(n: Nat) -> {True{} == Nat.is_eq(n, n) : Bool}:
   match n:
@@ -135,11 +124,6 @@ def sv.exit(ok: Bool, base: Nat) -> {V.exit.code(ok, base) == SV.exit.of(ok, bas
             case 1n+q:
               {==}
 
-# Bool and Nat
-# ------------
-
-
-# a number below another is not at least it
 def sg.lt_not_le(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {False{} == Nat.is_le(b, a) : Bool}:
   match a b:
     case 0n 0n:
@@ -166,9 +150,6 @@ def sg.add_succ(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}
     case 1n+p:
       %sg.add_succ(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
       {==}
-
-# The strength of one check (K1)
-# ------------------------------
 
 def sg.caught(e: Bool) -> {St.strength.caught(e) == S.grade(True{}, False{}, e) : St.Strength}:
   match e:
@@ -198,7 +179,6 @@ def sg.on(a: Bool, +pct: Nat, +c: Nat, +r: Nat, +p: Nat) -> {St.strength.on(a, p
     case False{}:
       {==}
 
-# the model's strength of a check is the spec's
 def sg.strength(+now: Nat, g: St.Gauge) -> {St.strength(now, g) == S.strength(now, g) : St.Strength}:
   match g:
     case St.Gauge{b, m}:
@@ -218,8 +198,6 @@ def sg.strength(+now: Nat, g: St.Gauge) -> {St.strength(now, g) == S.strength(no
                 case St.Measured{c, r, p, at}:
                   sg.on(Nat.is_eq(at, now), 1n+q, c, r, p)
 
-# a whole measurement on the state now with breaks run whose catch is short
-# of the share (1 percent or more) is weak
 def sg.weak(-pct: Nat, -c: Nat, -n: Nat, -p: Nat, +now: Nat, whole: {Nat.is_le(p, n) == True{} : Bool}, ran: {Nat.is_eq(n, 0n) == False{} : Bool}, short: {Nat.is_le(Nat.mul(1n+pct, n), Nat.mul(100n, c)) == False{} : Bool}) -> {St.strength(now, St.Gauge{St.Needs{1n+pct}, St.Measured{c, n, p, now}}) == St.Weak{} : St.Strength}:
   %sv.eq_refl(now) : {St.strength.on(_, 1n+pct, c, n, p) == St.Weak{} : St.Strength}
   %Equal.sym(Bool, Nat.is_le(p, n), True{}, whole) : {St.strength.full(_, 1n+pct, c, n) == St.Weak{} : St.Strength}
@@ -227,17 +205,12 @@ def sg.weak(-pct: Nat, -c: Nat, -n: Nat, -p: Nat, +now: Nat, whole: {Nat.is_le(p
   %Equal.sym(Bool, Nat.is_le(Nat.mul(1n+pct, n), Nat.mul(100n, c)), False{}, short) : {St.strength.caught(_) == St.Weak{} : St.Strength}
   {==}
 
-# a whole measurement on the state now with breaks run whose catch meets the
-# share (1 percent or more) is strong
 def sg.strong(-pct: Nat, -c: Nat, -n: Nat, -p: Nat, +now: Nat, whole: {Nat.is_le(p, n) == True{} : Bool}, ran: {Nat.is_eq(n, 0n) == False{} : Bool}, met: {Nat.is_le(Nat.mul(1n+pct, n), Nat.mul(100n, c)) == True{} : Bool}) -> {St.strength(now, St.Gauge{St.Needs{1n+pct}, St.Measured{c, n, p, now}}) == St.Strong{} : St.Strength}:
   %sv.eq_refl(now) : {St.strength.on(_, 1n+pct, c, n, p) == St.Strong{} : St.Strength}
   %Equal.sym(Bool, Nat.is_le(p, n), True{}, whole) : {St.strength.full(_, 1n+pct, c, n) == St.Strong{} : St.Strength}
   %Equal.sym(Bool, Nat.is_eq(n, 0n), False{}, ran) : {St.strength.ran(Bool.not(_), 1n+pct, c, n) == St.Strong{} : St.Strength}
   %Equal.sym(Bool, Nat.is_le(Nat.mul(1n+pct, n), Nat.mul(100n, c)), True{}, met) : {St.strength.caught(_) == St.Strong{} : St.Strength}
   {==}
-
-# Certified (K2)
-# --------------
 
 def sg.is_strong(x: St.Strength) -> {St.is_strong(x) == S.strong(x) : Bool}:
   match x:
@@ -275,7 +248,6 @@ def sg.and_step(b: Bool, -n: Nat) -> {Bool.and(Bool.not(b), Nat.is_eq(n, 0n)) ==
     case False{}:
       {==}
 
-# some check is strong exactly when the spec counts one
 def sg.shown(+now: Nat, gs: List<&2, St.Gauge>) -> {St.shown(now, gs) == Bool.not(Nat.is_eq(S.strongs(now, gs), 0n)) : Bool}:
   match gs:
     case Nil{}:
@@ -287,7 +259,6 @@ def sg.shown(+now: Nat, gs: List<&2, St.Gauge>) -> {St.shown(now, gs) == Bool.no
       %sg.is_strong(St.strength(now, g)) : {St.shown(now, g <> t) == Bool.or(_, St.shown(now, t)) : Bool}
       {==}
 
-# no check blocks exactly when the spec counts none
 def sg.clear(+now: Nat, gs: List<&2, St.Gauge>) -> {St.clear(now, gs) == Nat.is_eq(S.blockers(now, gs), 0n) : Bool}:
   match gs:
     case Nil{}:
@@ -299,13 +270,11 @@ def sg.clear(+now: Nat, gs: List<&2, St.Gauge>) -> {St.clear(now, gs) == Nat.is_
       %sg.blocks(St.strength(now, g)) : {St.clear(now, g <> t) == Bool.and(Bool.not(_), St.clear(now, t)) : Bool}
       {==}
 
-# the model's certified is the spec's
 def sg.certified(+now: Nat, +gs: List<&2, St.Gauge>) -> {St.certified(now, gs) == S.certified(now, gs) : Bool}:
   %sg.shown(now, gs) : {St.certified(now, gs) == Bool.and(_, Nat.is_eq(S.blockers(now, gs), 0n)) : Bool}
   %sg.clear(now, gs) : {St.certified(now, gs) == Bool.and(St.shown(now, gs), _) : Bool}
   {==}
 
-# a blocking check anywhere makes the checks unclear
 def sg.clear_around(+now: Nat, pre: List<&2, St.Gauge>, +g: St.Gauge, -post: List<&2, St.Gauge>, weak: {S.blocking(S.strength(now, g)) == True{} : Bool}) -> {False{} == St.clear(now, Strength.sp_around(pre, g, post)) : Bool}:
   match pre:
     case Nil{}:
@@ -317,9 +286,6 @@ def sg.clear_around(+now: Nat, pre: List<&2, St.Gauge>, +g: St.Gauge, -post: Lis
       %sg.clear_around(now, t, g, post, weak) : {False{} == Bool.and(Bool.not(St.blocks(St.strength(now, h))), _) : Bool}
       sv.and_false(Bool.not(St.blocks(St.strength(now, h))))
 
-# The label (K3)
-# --------------
-
 def sg.label.ok(b: Bool, l: V.Label) -> {St.label.cert(b, l) == S.label.ok(b, St.lift(l)) : St.Label}:
   match b:
     case True{}:
@@ -327,7 +293,6 @@ def sg.label.ok(b: Bool, l: V.Label) -> {St.label.cert(b, l) == S.label.ok(b, St
     case False{}:
       {==}
 
-# the model's label is the spec's
 def sg.label(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>) -> {St.label(l, now, gs) == S.label(l, now, gs) : St.Label}:
   match l:
     case V.Verified{}:
@@ -355,7 +320,6 @@ def sg.done.cert(b: Bool, -l: V.Label, e: {S.is_done(St.label.cert(b, l)) == Tru
     case False{}:
       e
 
-# a label that says done has done certified
 def sg.done(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.is_done(St.label(l, now, gs)) == True{} : Bool}) -> {St.certified(now, gs) == True{} : Bool}:
   match l:
     case V.Verified{}:
@@ -366,9 +330,6 @@ def sg.done(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.is_done(St
       Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Passed{}:
       sg.done.cert(St.certified(now, gs), V.Passed{}, done)
-
-# The verifier's step (K4)
-# ------------------------
 
 def sg.unm(+now: Nat, g: St.Gauge) -> {S.due_here(now, g) == St.unmeasured(now, g) : Bool}:
   match g:
@@ -389,7 +350,6 @@ def sg.unm(+now: Nat, g: St.Gauge) -> {S.due_here(now, g) == St.unmeasured(now, 
                 case St.Measured{c, r, p, at}:
                   {==}
 
-# Some n when b
 def sg.opt(b: Bool, n: Nat) -> Maybe<&2, Nat>:
   match b:
     case True{}:
@@ -405,8 +365,6 @@ def sg.step(h: Bool, -d: Nat, +L: Nat, +i: Nat) -> {St.due.pick(h, i, sg.opt(Boo
       %sg.add_succ(L, i) : {sg.opt(Bool.not(Nat.is_eq(d, 0n)), Nat.add(L, 1n+i)) == sg.opt(Bool.not(Nat.is_eq(d, 0n)), _) : Maybe<&2, Nat>}
       {==}
 
-# the first due check, counted from i, is the spec's lead past i, when the
-# spec counts one due
 def sg.due(+now: Nat, gs: List<&2, St.Gauge>, +i: Nat) -> {St.due(now, gs, i) == sg.opt(Bool.not(Nat.is_eq(S.dues(now, gs), 0n)), Nat.add(S.lead(now, gs), i)) : Maybe<&2, Nat>}:
   match gs:
     case Nil{}:
@@ -425,7 +383,6 @@ def sg.settle.of(b: Bool, +l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>) -> {S
       %sg.label(l, now, gs) : {St.End{St.label(l, now, gs)} == St.End{_} : St.Step}
       {==}
 
-# the model's step is the spec's
 def sg.settle(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>) -> {St.settle(l, now, gs) == S.settle(l, now, gs) : St.Step}:
   match l:
     case V.Verified{}:
@@ -446,7 +403,6 @@ def sg.ends.due(d: Maybe<&2, Nat>, +l: V.Label, +now: Nat, +gs: List<&2, St.Gaug
     case Some{i}:
       Logic.absurd({St.certified(now, gs) == True{} : Bool}, e)
 
-# a step that ends done has done certified
 def sg.ends(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.ends_done(St.settle(l, now, gs)) == True{} : Bool}) -> {St.certified(now, gs) == True{} : Bool}:
   match l:
     case V.Verified{}:
@@ -457,9 +413,6 @@ def sg.ends(+l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, done: {S.ends_done(
       Logic.absurd({St.certified(now, gs) == True{} : Bool}, done)
     case V.Passed{}:
       sg.ends.due(St.due(now, gs, 0n), V.Passed{}, now, gs, done)
-
-# Who records a mark (K5)
-# -----------------------
 
 def sg.MN(m: Maybe<&2, St.Gauge>, G: Type) -> Type:
   match m:
@@ -472,7 +425,6 @@ def sg.some_none(-g: St.Gauge, -G: Type, e: {Some{g} == None{} : Maybe<&2, St.Ga
   %e : sg.MN(_, G)
   Unit{}
 
-# with no check i, put finds none
 def sg.put_none(i: Nat, -m: St.Mark, gs: List<&2, St.Gauge>, none: {S.nth(i, gs) == None{} : Maybe<&2, St.Gauge>}) -> {None{} == St.put(i, m, gs) : Maybe<&2, List<&2, St.Gauge>>}:
   match i:
     case 0n:
@@ -489,7 +441,6 @@ def sg.put_none(i: Nat, -m: St.Mark, gs: List<&2, St.Gauge>, none: {S.nth(i, gs)
           %sg.put_none(p, m, t, none) : {None{} == St.put.cons(h, _) : Maybe<&2, List<&2, St.Gauge>>}
           {==}
 
-# gs with the mark of check i replaced by m
 def sg.set(i: Nat, m: St.Mark, gs: List<&2, St.Gauge>) -> List<&2, St.Gauge>:
   match i:
     case 0n:
@@ -505,7 +456,6 @@ def sg.set(i: Nat, m: St.Mark, gs: List<&2, St.Gauge>) -> List<&2, St.Gauge>:
         case Con{h, t}:
           h <> sg.set(p, m, t)
 
-# with a check i, put writes it
 def sg.put_some(i: Nat, -m: St.Mark, gs: List<&2, St.Gauge>, has: {Nat.is_lt(i, List.length(&2, St.Gauge, gs)) == True{} : Bool}) -> {Some{sg.set(i, m, gs)} == St.put(i, m, gs) : Maybe<&2, List<&2, St.Gauge>>}:
   match i:
     case 0n:
@@ -529,7 +479,6 @@ def sg.remark_none(b: Bool, -m: St.Mark) -> {None{} == S.remark_if(b, m, None{})
     case False{}:
       {==}
 
-# the check at every index j after the write
 def sg.nth_set(j: Nat, i: Nat, +m: St.Mark, gs: List<&2, St.Gauge>) -> {S.nth(j, sg.set(i, m, gs)) == S.remark_if(Nat.is_eq(j, i), m, S.nth(j, gs)) : Maybe<&2, St.Gauge>}:
   match j i:
     case 0n 0n:
@@ -559,9 +508,6 @@ def sg.nth_set(j: Nat, i: Nat, +m: St.Mark, gs: List<&2, St.Gauge>) -> {S.nth(j,
         case Con{h, t}:
           sg.nth_set(q, p, m, t)
 
-# The exit code (K6)
-# ------------------
-
 def sg.some(slots: List<&2, V.Slot>) -> {Bool.not(V.some(slots)) == Nat.is_eq(List.length(&2, V.Slot, slots), 0n) : Bool}:
   match slots:
     case Nil{}:
@@ -589,7 +535,6 @@ def sg.exit.all(h: Bool, +base: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: L
     case False{}:
       sv.exit(False{}, base)
 
-# the model's exit code is the spec's
 def sg.exit(+base: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: List<&2, St.Gauge>) -> {St.exit(base, now, slots, gs) == S.exit(base, now, slots, gs) : Nat}:
   %sv.holds(now, slots) : {St.exit.held(_, base, now, slots, gs) == S.exit(base, now, slots, gs) : Nat}
   sg.exit.all(SV.all_confirmed(now, slots), base, now, slots, gs)
@@ -634,8 +579,6 @@ def sg.keep(h: Bool, -p: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: List<&2,
     case False{}:
       {==}
 
-# a run of code 0 whose checks (one or more) are all confirmed while done
-# is not certified exits the unjudged code
 def sg.three(+now: Nat, +slots: List<&2, V.Slot>, +gs: List<&2, St.Gauge>, all: {SV.all_confirmed(now, slots) == True{} : Bool}, some: {Nat.is_eq(List.length(&2, V.Slot, slots), 0n) == False{} : Bool}, un: {S.certified(now, gs) == False{} : Bool}) -> {St.exit(0n, now, slots, gs) == Ht.unjudged_code() : Nat}:
   %Equal.sym(Nat, St.exit(0n, now, slots, gs), S.exit(0n, now, slots, gs), sg.exit(0n, now, slots, gs)) : {_ == Ht.unjudged_code() : Nat}
   %Equal.sym(Bool, SV.all_confirmed(now, slots), True{}, all) : {S.exit.all(_, 0n, now, slots, gs) == Ht.unjudged_code() : Nat}

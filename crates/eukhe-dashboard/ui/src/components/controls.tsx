@@ -1,8 +1,3 @@
-// The app's controls, each a Radix primitive where one exists: buttons
-// with tooltips, segmented choices (ToggleGroup), list choices (a
-// DropdownMenu radio group, the look of every other menu), checkboxes and
-// text fields. Hit areas are 44px on touch screens.
-
 import * as Checkbox from "@radix-ui/react-checkbox";
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as ToggleGroup from "@radix-ui/react-toggle-group";
@@ -28,15 +23,12 @@ import { ui } from "../ui.ts";
 
 type ButtonProps = Omit<ButtonHTMLAttributes, "label" | "size"> & {
   label: string;
-  /** A keyboard shortcut shown in the tooltip. */
   keys?: string;
   children: ComponentChildren;
   side?: "top" | "bottom" | "left" | "right";
-  /** Extra StyleX styles, merged after the button's own. */
   xstyle?: stylex.StyleXArray<stylex.CompiledStyles | boolean | null | undefined>;
 };
 
-/** A square icon button, named by `label` (its tooltip, where a pointer can hover). */
 export const IconButton = forwardRef<HTMLButtonElement, ButtonProps>(function IconButton(
   { label, keys, children, side = "bottom", xstyle, ...rest },
   ref,
@@ -71,7 +63,6 @@ export const IconButton = forwardRef<HTMLButtonElement, ButtonProps>(function Ic
   );
 });
 
-/** A quiet text action (Copy, Retry, Edit): 14/20, its hit area 44px tall on touch. */
 export function TextButton({
   children,
   strong = false,
@@ -88,7 +79,6 @@ export function TextButton({
   );
 }
 
-/** A labelled button: `primary` is filled with the text color. */
 export function Button({
   children,
   kind = "secondary",
@@ -115,7 +105,6 @@ export function Button({
 
 export type Option = { value: string; label: string };
 
-/** Two to five exclusive choices in one rectangular track (Radix ToggleGroup). */
 export function Segmented({
   label,
   options,
@@ -135,7 +124,6 @@ export function Segmented({
       aria-label={label}
       value={value ?? ""}
       onValueChange={(next) => {
-        // A pressed choice stays chosen: Radix would clear it on a second press.
         if (next) onChange(next);
       }}
       {...stylex.props(styles.track, compact && styles.trackCompact)}
@@ -159,7 +147,6 @@ export function Segmented({
   );
 }
 
-/** A choice from a longer list: a field-like trigger opening a menu of radio items. */
 export function MenuSelect({
   label,
   options,
@@ -211,7 +198,6 @@ export function MenuSelect({
   );
 }
 
-/** A checkbox row: the box, the label, an optional trailing note. */
 export function CheckRow({
   checked,
   onChange,
@@ -246,7 +232,6 @@ export function CheckRow({
   );
 }
 
-/** A single-line text field (16px, so iOS does not zoom). */
 export const TextField = forwardRef<
   HTMLInputElement,
   JSX.IntrinsicElements["input"] & { mono?: boolean }
@@ -254,7 +239,6 @@ export const TextField = forwardRef<
   return <input {...rest} ref={ref} {...stylex.props(styles.field, mono && ui.mono)} />;
 });
 
-/** A labelled control in Settings: the label, the control, a note under it. */
 export function Labelled({
   label,
   note,
@@ -273,7 +257,6 @@ export function Labelled({
   );
 }
 
-/** One line reporting the result of an action; errors in full ink. */
 export function Status({ text, error = false }: { text: string; error?: boolean }) {
   return (
     <p role="status" {...stylex.props(ui.small, error ? styles.statusError : ui.secondary)}>

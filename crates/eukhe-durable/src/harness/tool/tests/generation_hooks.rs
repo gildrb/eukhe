@@ -149,7 +149,6 @@ async fn replaces_request_messages_observes_responses_and_continues_on_yield() {
     kinds(&ran.entries),
     ["pi.user", "pi.assistant", "pi.user", "pi.assistant"]
   );
-  // The injected message was used for the request only.
   assert!(!ran.entries.iter().any(|entry| {
     text_of(entry.model.as_ref().and_then(|model| model.first())).as_deref() == Some("injected")
   }));
@@ -274,12 +273,10 @@ async fn observes_responses_that_arrive_by_polling_a_deferred_request() {
   });
   let ran = run(&setup, vec![answer("late").into()]).await;
   assert_eq!(ran.status, SubmissionStatus::Done);
-  // The still-deferred results are not terminal.
   assert_eq!(*lock(&observed), ["stop:late"]);
   ran.harness.close(context()).await.unwrap();
 }
 
-/// Install one generation hook set in its own extension.
 fn install(setup: &crate::harness::tests::chat_support::ChatSetup, hooks: GenerationHooks) {
   add_hooks(&setup.registry, generation_task(), hooks, None).unwrap();
 }
@@ -344,7 +341,6 @@ async fn lets_the_first_on_yield_continuation_win_and_reports_throws_without_sto
     vec![answer("a").into(), answer("b").into(), answer("c").into()],
   )
   .await;
-  // The first continuation skips the second handler; on the next answer the second handler's continuation wins.
   let users: Vec<Option<String>> = ran
     .entries
     .iter()
@@ -433,10 +429,6 @@ async fn keeps_durable_hook_decisions_in_task_memos() {
   ran.harness.close(context()).await.unwrap();
 }
 
-/// The rows of a session whose `on_truncated` handler writes a
-/// `test.warning` row with the warning, after a reply cut at the output
-/// limit with text, then a whole answer to a second input: each entry's
-/// kind, and the warning a `test.warning` row holds.
 async fn rows_after_a_truncated_reply(setup: &ChatSetup) -> Vec<(String, Option<JsonValue>)> {
   add_hooks(
     &setup.registry,
@@ -478,11 +470,6 @@ async fn rows_after_a_truncated_reply(setup: &ChatSetup) -> Vec<(String, Option<
   rows
 }
 
-/// The warning of a kept truncated answer. The stop walk keeps a reply
-/// that hit the output limit with text and room left in the window
-/// (laws/stop/cut.bend). The harness writes the warning and asks each
-/// `on_truncated` handler for the row that shows it; the row follows the
-/// answer in the transcript. A whole answer asks no handler.
 #[tokio::test]
 async fn appends_the_on_truncated_row_after_a_kept_truncated_answer() {
   let rows =
@@ -502,12 +489,6 @@ async fn appends_the_on_truncated_row_after_a_kept_truncated_answer() {
   );
 }
 
-/// A truncated reply the stop walk drops (text in a window that is
-/// unknown, 0, which counts as run out, with nothing to compact:
-/// laws/stop/cut.bend) gets no warning: such a turn leaves the model's
-/// context with no notice. No `on_truncated` handler is asked; the
-/// `pi.drop` entry that takes the reply out of the model's context follows
-/// it.
 #[tokio::test]
 async fn asks_no_on_truncated_row_for_a_dropped_truncated_reply() {
   let rows = rows_after_a_truncated_reply(&chat_setup(RegisterFauxProviderOptions {

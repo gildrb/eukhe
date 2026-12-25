@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW cvar_persist_roundtrip
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# a set that hits a persisted cvar is written
 def pv.out_hit(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {Cv.flag.at(Cv.find(ds, x), Cv.Persist{}) == True{} : Bool}, +h: {Cv.hit.at([s], ds, Cv.Agent{}, x) == True{} : Bool}) -> {Cv.out.at([s], ds, Cv.Persist{}) == True{} : Bool}:
   +ha = LA.pv.hit_l(s, ds, Cv.Agent{}, x, h)
   +ex = LA.pv.eq_true(Cv.Bind.id(s), x, LA.cvar.pv.and_l(Nat.is_eq(Cv.Bind.id(s), x), Cv.valid(ds, Cv.Agent{}, s), ha))
@@ -14,7 +11,6 @@ def pv.out_hit(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {Cv.flag.at(
   %Equal.sym(Nat, Cv.Bind.id(s), x, ex) : {Bool.and(Cv.flag.at(Cv.find(ds, _), Cv.Persist{}), Cv.valid(ds, Cv.Agent{}, s)) == True{} : Bool}
   LA.pv.and_t(Cv.flag.at(Cv.find(ds, x), Cv.Persist{}), Cv.valid(ds, Cv.Agent{}, s), keeps, hv)
 
-# a set that is not written misses a persisted cvar
 def pv.out_miss(b: Bool, +s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {Cv.flag.at(Cv.find(ds, x), Cv.Persist{}) == True{} : Bool}, eb: {Cv.hit.at([s], ds, Cv.Agent{}, x) == b : Bool}, ho: {Cv.out.at([s], ds, Cv.Persist{}) == False{} : Bool}) -> {Cv.hit.at([s], ds, Cv.Agent{}, x) == False{} : Bool}:
   match b:
     case True{}:
@@ -22,7 +18,6 @@ def pv.out_miss(b: Bool, +s: Cv.Bind, +ds: List<&2, Cv.Decl>, +x: Nat, keeps: {C
     case False{}:
       eb
 
-# the written sets give every persisted cvar the value of all sets
 def pv.persist_go(ss: List<&2, Cv.Bind>, +ds: List<&2, Cv.Decl>, +x: Nat, +keeps: {Cv.flag.at(Cv.find(ds, x), Cv.Persist{}) == True{} : Bool}, +cur: Maybe<&2, Cv.Val>, ho: Bool, eho: {Cv.out.at(ss, ds, Cv.Persist{}) == ho : Bool}) -> {Cv.layer(Cv.written.go(ss, ds, Cv.Persist{}, ho), ds, Cv.Agent{}, x, cur) == Cv.layer(ss, ds, Cv.Agent{}, x, cur) : Maybe<&2, Cv.Val>}:
   match ss:
     case Nil{}:

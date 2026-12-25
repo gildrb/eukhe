@@ -1,7 +1,3 @@
-//! Reload an extension while a call runs, then restart the process. Running work finishes on the code it started
-//! with; stored choices are names, so they survive a restart and bind to whatever code the new process installs.
-//! Run:
-//!   cargo run -p eukhe-durable --example 31-reload-and-restart
 use std::io::Write;
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -34,15 +30,11 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// What a running `version` call reports to and waits on.
 struct Gate {
-  /// Resolved when the next call starts.
   started: Mutex<Option<oneshot::Sender<()>>>,
-  /// Calls finish once this is `true`.
   open: watch::Sender<bool>,
 }
 
-// Stand-in for code loaded from disk: each call builds the extension as the file currently reads.
 fn load_versioned(version: &str, gate: &Arc<Gate>) -> Arc<Extension> {
   let version = version.to_owned();
   let gate = Arc::clone(gate);
@@ -58,13 +50,11 @@ fn load_versioned(version: &str, gate: &Arc<Gate>) -> Arc<Extension> {
           .unwrap_or_else(PoisonError::into_inner)
           .take()
         {
-          // The example may have stopped waiting; the call goes on either way.
           let _ = started.send(());
         }
         let mut open = gate.open.subscribe();
         let version = version.clone();
         async move {
-          // The sender lives in the gate, which this tool keeps.
           let _ = open.wait_for(|open| *open).await;
           Ok(ToolExecutionResult {
             output: Some(vec![UserContentBlock::Text(TextContent::new(version))]),
@@ -140,11 +130,7 @@ async fn tools(root: &Conversation, cx: &Context) -> Result<String, BoxError> {
   Ok(serde_json::to_string(&names)?)
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -165,14 +151,12 @@ pub async fn run(
     .prefix("pi-durable-reload-")
     .tempdir()?;
 
-  // First process.
   let registry = create_registry();
   registry.install(load_versioned("v1", &gate))?;
   let harness = open(directory.path(), &models, &registry, cx).await?;
   let root = harness
     .root(
       RootOptions {
-        // Selected by name. The name is what is stored, never the code.
         agent: Some(AgentChange {
           model: FieldChange::Set(ModelRef {
             provider: "faux".to_owned(),
@@ -189,7 +173,6 @@ pub async fn run(
     )
     .await?;
 
-  // The file changes while a call runs: the running call finishes on v1, the next call uses v2.
   gate.open.send_replace(false);
   let (started, running) = oneshot::channel();
   *gate.started.lock().unwrap_or_else(PoisonError::into_inner) = Some(started);
@@ -213,7 +196,6 @@ pub async fn run(
   writeln!(out, "next call: {}", last_result(&root, cx).await?)?;
   harness.close(cx).await?;
 
-  // Second process: the conversation still selects "versioned", but this process has not installed it yet.
   let registry = create_registry();
   let harness = open(directory.path(), &models, &registry, cx).await?;
   let root = harness.root(RootOptions::default(), cx).await?;

@@ -18,18 +18,13 @@ use crate::protocol::{
   read_line, write_line, Line, Reply, Request, Response, WorkerFailure, MAX_LINE_BYTES,
 };
 
-/// The idle window without `--idle-secs`.
 const DEFAULT_IDLE_SECS: u64 = 900;
 
-/// Overrides the idle window, in milliseconds (tests).
 const IDLE_MS_ENV: &str = "EUKHE_TINY_WORKER_IDLE_MS";
 
 const USAGE: &str = "usage: eukhe tiny-worker <model> --backend onnx --agent-dir DIR [--device D] \
                      [--dtype T] [--runtime-library P] [--idle-secs N]";
 
-/// The tag a worker answers ping with: this build and the settings it
-/// launched with. A client replaces a worker whose tag differs from its
-/// own.
 #[must_use]
 pub fn launch_tag(backend: Backend, options: &EngineOptions) -> String {
   format!(
@@ -41,9 +36,6 @@ pub fn launch_tag(backend: Backend, options: &EngineOptions) -> String {
   )
 }
 
-/// The idle window: `idle_secs`, unless `env` (the value of
-/// `EUKHE_TINY_WORKER_IDLE_MS`) holds milliseconds; an unusable value is
-/// ignored, and said why.
 fn idle_window(
   idle_secs: u64,
   env: Result<String, std::env::VarError>,
@@ -59,7 +51,6 @@ fn idle_window(
   }
 }
 
-/// Why the idle window ignored `EUKHE_TINY_WORKER_IDLE_MS`.
 enum IgnoredEnv {
   Invalid {
     value: String,
@@ -68,7 +59,6 @@ enum IgnoredEnv {
   NotUnicode(std::ffi::OsString),
 }
 
-/// The idle window of this process's environment; an ignored value warns.
 fn read_idle_window(idle_secs: u64) -> Duration {
   let (idle, ignored) = idle_window(idle_secs, std::env::var(IDLE_MS_ENV));
   match ignored {
@@ -86,19 +76,15 @@ fn read_idle_window(idle_secs: u64) -> Duration {
   idle
 }
 
-/// The command line of `eukhe tiny-worker`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct WorkerArgs {
   model: String,
   backend: Backend,
-  /// The launching client's agent dir: the models and the socket are
-  /// under it.
   agent_dir: PathBuf,
   options: EngineOptions,
   idle_secs: u64,
 }
 
-/// Why the `eukhe tiny-worker` command line was refused.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 enum WorkerArgsError {
   #[error("{flag} needs a value")]
@@ -123,7 +109,6 @@ enum WorkerArgsError {
   MissingAgentDir,
 }
 
-/// Why a request line could not be read as a [`Request`].
 #[derive(Debug, thiserror::Error)]
 enum RequestLineError {
   #[error("{source}")]
@@ -195,14 +180,6 @@ impl WorkerArgs {
   }
 }
 
-/// `eukhe tiny-worker <model> --backend onnx --agent-dir DIR [--device D]
-/// [--dtype T] [--runtime-library P] [--idle-secs N]` (`args` are the words
-/// after `tiny-worker`): opens the model with `factory`, then binds its
-/// socket under the agent dir `DIR` and prints `ready`, or prints `adopted`
-/// when a live worker already answers there; serves until a shutdown or the
-/// idle window (`--idle-secs`, default 900; `EUKHE_TINY_WORKER_IDLE_MS`
-/// overrides it). Failures go to stderr (the worker's log); a bad command
-/// line exits 2, any other failure 1.
 pub async fn run_worker(args: &[String], factory: EngineFactory) -> ExitCode {
   let args = match WorkerArgs::parse(args) {
     Ok(args) => args,
@@ -248,7 +225,6 @@ pub async fn run_worker(args: &[String], factory: EngineFactory) -> ExitCode {
   }
 }
 
-/// Prints the start line the launching client waits for.
 fn announce(line: &str) -> ExitCode {
   let mut stdout = io::stdout();
   match writeln!(stdout, "{line}").and_then(|()| stdout.flush()) {
@@ -260,37 +236,23 @@ fn announce(line: &str) -> ExitCode {
   }
 }
 
-/// How a start ended.
 pub(crate) enum Bound {
-  /// The socket is bound: serve it.
   Listening(Listening),
-  /// A live worker answers on the socket: leave it.
   Adopted,
 }
 
-/// A bound worker socket.
 pub(crate) struct Listening {
   listener: UnixListener,
   socket: PathBuf,
 }
 
-/// Why [`serve`] returned.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Exit {
-  /// A client sent [`Request::Shutdown`].
   Shutdown,
-  /// No request came for the idle window.
   Idle,
 }
 
-/// Binds the socket of `model` on `backend` under `home`, unless a live
-/// worker answers on it, as the seat run decides ([`seat`]): the probe and
-/// the bind run under the bind lock (`flock`), held across them only. A
-/// stale socket is removed first. Creates the run dir and makes it 0700.
-///
 /// # Errors
-///
-/// The run dir, the lock, the probe or the bind fails.
 #[tracing::instrument(level = "debug", skip(home, model), fields(model = model.id))]
 pub(crate) async fn bind(
   home: &TinyHome,
@@ -334,7 +296,6 @@ fn remove_socket(socket: &std::path::Path) -> io::Result<()> {
   })
 }
 
-/// When the worker last finished a request, or how many are in flight.
 enum Activity {
   Idle { since: Instant },
   Busy { requests: std::num::NonZeroU32 },
@@ -368,22 +329,17 @@ impl Activity {
   }
 }
 
-/// What a connection tells the serve loop about its requests.
 enum Event {
   Started,
   Finished(Instant),
 }
 
-/// Whether the worker still takes connections and requests: a
-/// [`Request::Shutdown`] makes it `Closing`, and it exits once the requests
-/// in flight are answered.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Serving {
   Open,
   Closing,
 }
 
-/// What every connection of one worker shares.
 struct Shared {
   tag: String,
   socket: PathBuf,
@@ -393,7 +349,6 @@ struct Shared {
 }
 
 impl Shared {
-  /// Runs `infer` on the engine on the blocking pool, one at a time.
   async fn infer(
     self: &Arc<Shared>,
     infer: impl FnOnce(&mut dyn Engine) -> Result<Reply, WorkerFailure> + Send + 'static,
@@ -416,13 +371,10 @@ impl Shared {
   }
 }
 
-/// When the worker goes idle: `idle` after the last request finished, or
-/// `idle` from `now` while requests are in flight.
 fn deadline(activity: &Activity, idle: Duration, now: Instant) -> Instant {
   activity.idle_since().unwrap_or(now) + idle
 }
 
-/// Whether the worker has been idle for `idle` at `now`.
 fn is_idle(activity: &Activity, idle: Duration, now: Instant) -> bool {
   activity
     .idle_since()
@@ -435,17 +387,7 @@ fn connection_finished(result: Result<(), tokio::task::JoinError>) {
   }
 }
 
-/// Serves `listening` with `engine`, answering ping with `tag`, until a
-/// [`Request::Shutdown`] or `idle` without a request. On a shutdown the
-/// socket is unlinked at once (a new worker may bind it), no connection or
-/// request is taken any more, and the requests in flight (of other
-/// clients) get their answers before it returns. The idle exit unlinks the
-/// socket before it returns. The loop owns the [`Activity`]; connections
-/// report theirs as [`Event`]s.
-///
 /// # Errors
-///
-/// Accepting a connection fails (the socket is unlinked first).
 #[tracing::instrument(level = "debug", skip_all, fields(socket = %listening.socket.display()))]
 pub(crate) async fn serve(
   listening: Listening,
@@ -496,21 +438,18 @@ pub(crate) async fn serve(
   Ok(Exit::Shutdown)
 }
 
-/// The request a line holds.
 fn parse_request(line: Result<String, RequestLineError>) -> Result<Request, RequestLineError> {
   line.and_then(|line| {
     serde_json::from_str(&line).map_err(|source| RequestLineError::Json { source })
   })
 }
 
-/// Whether a connection goes on after a response.
 #[derive(Debug, PartialEq, Eq)]
 enum After {
   Continue,
   Close,
 }
 
-/// The response to one request, and whether the connection goes on.
 async fn answer(
   shared: &Arc<Shared>,
   request: Result<Request, RequestLineError>,
@@ -557,8 +496,6 @@ async fn answer(
   (response, After::Continue)
 }
 
-/// Serves one client connection: one response line per request line, in
-/// order.
 #[tracing::instrument(level = "debug", skip_all)]
 async fn connection(shared: Arc<Shared>, stream: UnixStream) {
   let (read, mut write) = stream.into_split();
@@ -575,8 +512,6 @@ async fn connection(shared: Arc<Shared>, stream: UnixStream) {
             Err(error) => { tracing::debug!("client connection failed: {error}"); return; }
         },
     };
-    // The receiver lives as long as the serve loop that spawned this
-    // connection, so a failed send only means the worker is exiting.
     let _ = shared.events.send(Event::Started);
     let (response, after) = answer(&shared, parse_request(line)).await;
     let written = write_line(&mut write, &response).await;

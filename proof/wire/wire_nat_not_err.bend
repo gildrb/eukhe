@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_nat_not_err
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -8,7 +6,6 @@ import ../base/logic/list.bend as LLogicList
 import ../base/logic/string.bend as LLogicString
 import ../base/wire.bend as LWire
 
-# no digit char is 'E'
 def wn_dchar_ne(d: Nat) -> {Char.is_eq(Wr.dchar(d), 'E') == False{} : Bool}:
   match d:
     case 0n:

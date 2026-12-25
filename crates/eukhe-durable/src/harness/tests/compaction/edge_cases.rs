@@ -38,7 +38,6 @@ fn task_id(id: crate::types::TaskId) -> TaskId<CompactionResult> {
   TaskId::from_number(id.get())
 }
 
-/// `message` with a provider failure diagnostic asking to wait `ms`.
 fn retry_after(mut message: AssistantMessage, ms: f64) -> AssistantMessage {
   let mut details = eukhe_types::pi_ai::JsonObject::new();
   details.insert("retryAfterMs".to_owned(), ms.into());
@@ -85,8 +84,6 @@ async fn keeps_the_one_compaction_limit_through_a_retry_backoff() {
   .unwrap();
   chat.faux.agent(failure("overloaded"));
   turn(&chat, &text("u4", 200), "a4").await;
-  // One blocking compaction, declined; the retried preparation, still above
-  // the threshold, started no other.
   assert_eq!(asked.load(Ordering::SeqCst), 1);
   assert_eq!(chat.faux.agent_requests().len(), 5);
   chat.harness.close(context()).await.unwrap();
@@ -143,7 +140,6 @@ async fn does_not_start_a_background_compaction_when_a_manual_one_was_admitted_d
       .collect::<Vec<_>>(),
     [manual.erase()]
   );
-  // A background compaction would have sent its own summarization request.
   assert_eq!(chat.faux.summary_requests().len(), 1);
   chat
     .harness
@@ -180,8 +176,6 @@ async fn fails_the_run_with_model_error_when_its_blocking_compaction_faults() {
     &chat.setup.registry,
     "policy",
     move |_, _| {
-      // Rendering runs after preparation read the policy; the compaction
-      // reads this one.
       if !changed.swap(true, Ordering::SeqCst) {
         super::set_policy(&setup, faulting(BLOCKING));
       }
@@ -240,9 +234,6 @@ async fn fails_an_overflow_run_with_its_text_when_its_compaction_is_aborted_dire
   }
 }
 
-/// A length stop is no overflow: it starts no compaction. With text and
-/// room left in the window it is the run's answer (the `LengthStop`
-/// Director lets it stand): the run sends no further request.
 #[tokio::test]
 async fn treats_a_length_stop_with_room_in_the_window_as_the_answer_not_an_overflow() {
   let chat = open(OpenOptions::default()).await;
@@ -269,12 +260,6 @@ async fn treats_a_length_stop_with_room_in_the_window_as_the_answer_not_an_overf
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A length stop with text that ran into the context window (a
-/// 9000-token window; its prompt and 600 output tokens within 8192 of it,
-/// below the catalog max of 900) is not kept: the window is what ran out,
-/// so the run compacts and sends the request again, with no note (law
-/// `stop_cut_full_compacts`). The cut reply fails with its reason and is
-/// not sent again; the next reply answers.
 #[tokio::test]
 async fn compacts_when_a_length_stop_with_text_ran_into_the_window() {
   let chat = open(OpenOptions {
@@ -341,12 +326,6 @@ async fn compacts_when_a_length_stop_with_text_ran_into_the_window() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A length stop with text in a window that is unknown (0) compacts and
-/// sends the request again, as one that ran into a known window does: an
-/// unknown window counts as exhausted (law
-/// `stop_cut_unknown_window_never_kept`), so the cut reply is never kept as
-/// the answer there. The cut reply fails with its reason; the next reply
-/// answers.
 #[tokio::test]
 async fn compacts_when_a_length_stop_with_text_has_an_unknown_window() {
   let chat = open(OpenOptions {
@@ -397,15 +376,6 @@ async fn compacts_when_a_length_stop_with_text_has_an_unknown_window() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A length stop with text whose window ran out (a 9000-token window, its
-/// prompt and 600 output tokens within 8192 of it, below the catalog max
-/// of 900), or is unknown (0), when no compaction can run (compaction off)
-/// is dropped: the turn leaves the model's context, stays on the branch
-/// and the run ends with no notice (law `stop_cut_dropped_ends_the_run`).
-/// The run ends after its one request with no compaction; the cut reply
-/// stays in the transcript, its stop reason length and no error, followed
-/// by the `pi.drop` entry that omits it from the model's context; the
-/// context and the next turn's request leave it out.
 #[tokio::test]
 async fn drops_a_length_stop_with_text_whose_window_ran_out_when_no_compaction_can_run() {
   for window in [9_000, 0] {
@@ -507,11 +477,6 @@ async fn drops_a_length_stop_with_text_whose_window_ran_out_when_no_compaction_c
   }
 }
 
-/// A length stop with no text that ran into the context window (a
-/// 9000-token window; its prompt and 600 output tokens within 8192 of it,
-/// below the catalog max of 900) compacts and sends the request again,
-/// with no note: the window ran out, not the model's reasoning. The cut
-/// reasoning is no error and is not sent again.
 #[tokio::test]
 async fn compacts_when_a_length_stop_while_reasoning_ran_into_the_window() {
   let chat = open(OpenOptions {
@@ -617,8 +582,6 @@ async fn puts_compaction_start_last_in_the_batch_of_the_preparation_commit() {
       async { Ok(()) }.boxed()
     }))
     .unwrap();
-  // A new section makes the preparation commit append a system entry next
-  // to the compaction's status.
   add_section(
     &chat.setup.registry,
     "extra",
@@ -650,9 +613,6 @@ async fn puts_compaction_start_last_in_the_batch_of_the_preparation_commit() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// The retry backoff holds until the test moves the frozen Harness clock: the
-/// failure asks for a 60 s Retry-After, so the full-jitter draw cannot end
-/// the backoff early, and paused tokio time lets the last timer fire at once.
 #[tokio::test(start_paused = true)]
 async fn keeps_a_background_summary_queued_through_a_retry_backoff_while_a_blocking_compaction_wins(
 ) {
@@ -683,8 +643,6 @@ async fn keeps_a_background_summary_queued_through_a_retry_backoff_while_a_block
   let input = submit(&chat, &text("u4", 100)).await;
   failed.wait().await;
   summary_reached.wait().await;
-  // During the backoff: the background summary queues, and the thresholds
-  // drop so the retry blocks.
   wait_for(
     || async {
       live(&chat)
@@ -708,7 +666,6 @@ async fn keeps_a_background_summary_queued_through_a_retry_backoff_while_a_block
     keep_recent_tokens: 50.0,
     ..BACKGROUND
   });
-  // End the backoff: the retry prepares under the lowered thresholds.
   *clock.lock().unwrap_or_else(PoisonError::into_inner) += 60_001.0;
   assert_eq!(
     input.wait(context()).await.unwrap().state.status(),
@@ -769,7 +726,6 @@ async fn leaves_no_usage_submission_or_summary_when_the_classifying_commit_fails
     "{end:?}"
   );
   chat.harness.close(context()).await.unwrap();
-  // Nothing of the failed commit landed: the task is still live, without usage, entry, or submission.
   storage.reopen();
   assert!(storage
     .submission_by_request(
@@ -799,8 +755,6 @@ async fn leaves_no_usage_submission_or_summary_when_the_classifying_commit_fails
   reopened.harness.close(context()).await.unwrap();
 }
 
-// ─── Pinning, silent overflow, and late policy changes ────────────────────
-
 #[tokio::test]
 async fn keeps_the_pinned_model_through_a_retry_and_advances_the_live_attempt() {
   let setup = chat_setup(RegisterFauxProviderOptions {
@@ -827,7 +781,6 @@ async fn keeps_the_pinned_model_through_a_retry_and_advances_the_live_attempt() 
   chat.faux.summary(step(move |_| {
     let root = root.clone();
     async move {
-      // Switched during the attempt: the retry still uses the pinned model.
       root
         .configure(
           AgentChange {
@@ -919,7 +872,6 @@ async fn treats_silent_overflow_as_an_ordinary_answer(responses: Vec<AssistantMe
   })
   .await;
   history(&chat).await;
-  // Thresholds out of reach, so only overflow classification could compact.
   chat.set_policy(CompactionPolicy {
     enabled: true,
     reserve_tokens: -100_000.0,
@@ -956,12 +908,6 @@ async fn treats_silent_overflow_as_an_ordinary_answer_a_stop_whose_input_exceeds
   treats_silent_overflow_as_an_ordinary_answer(vec![answer("fine")]).await;
 }
 
-/// A length stop with no output and the input filling the window is no
-/// answer, and no overflow either: the window ran out while the model
-/// still reasoned, so the length ladder (laws/stop.bend R7) compacts. In a
-/// 300-token window the compaction cannot make room, so the run fails with
-/// the ladder's text and sends the same full request no more (the
-/// thresholds, out of reach, start nothing).
 #[tokio::test]
 async fn a_length_stop_that_fills_a_window_too_small_to_compact_fails_with_its_reason() {
   let chat = open(OpenOptions {

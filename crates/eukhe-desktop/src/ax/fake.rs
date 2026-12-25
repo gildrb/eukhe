@@ -8,7 +8,6 @@ use super::{
 use crate::error::{Error, Refusal};
 use crate::types::{Focus, Window};
 
-/// An element read whole, identified by its role and title.
 pub(crate) fn props(role: Role, title: &str) -> AxProps {
   let mut hasher = DefaultHasher::new();
   (&role, title).hash(&mut hasher);
@@ -32,7 +31,6 @@ pub(crate) fn props(role: Role, title: &str) -> AxProps {
   }
 }
 
-/// Elements by handle, each with its props and children.
 #[derive(Default)]
 pub(crate) struct FakeTree {
   pub(crate) root: u64,

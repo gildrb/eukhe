@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_open_exact
-#
-# PROOF: the open decoder answers Got{o, rest} only for an input that is
-# the spec's spelling of o before rest, with o within the wire
-# (tx.open); the entry opens a run, not the refused state, only for an
-# open read whole with nothing left: that input is the spelled open.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

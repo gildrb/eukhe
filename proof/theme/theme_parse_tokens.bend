@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_parse_tokens: the palette of a file that
-# reads is its values over the 59 tokens
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/palette.bend as TPalette

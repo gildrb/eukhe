@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW wire_list_reads_items
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 
-# the decoder's cons is the spec's
 def wl_cons(-A: Data, -x: A, d: Wr.Dec<List<&2, A>>) ->
   {Wr.get_list.cons(A, x, d) == LawsBase.wire_items.cons(A, x, d) : Wr.Dec<List<&2, A>>}:
   match d:
@@ -14,8 +11,6 @@ def wl_cons(-A: Data, -x: A, d: Wr.Dec<List<&2, A>>) ->
     case Wr.Bad{}:
       {==}
 
-# the item loop at cur, the answer at the first of m + 1 items, reads the
-# spec's m + 1 items
 def wl_go(~A: Data, ~get: String -> Wr.Dec<A>, m: Nat, cur: Wr.Dec<A>) ->
   {Wr.get_list.go(~A, ~get, m, cur) == LawsBase.wire_items.then(A, cur, r => LawsBase.wire_items(~A, ~get, m, r)) : Wr.Dec<List<&2, A>>}:
   match m cur:

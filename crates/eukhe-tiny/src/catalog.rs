@@ -3,67 +3,50 @@ use std::path::Path;
 use crate::paths::TinyHome;
 use crate::roles::Role;
 
-/// A Hugging Face repository kind (it changes the download URL).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum RepoKind {
   Model,
   Dataset,
 }
 
-/// One pinned file of a model.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct ModelFile {
-  /// `owner/name` on Hugging Face.
   pub repo: &'static str,
   pub repo_kind: RepoKind,
-  /// The full commit hash the file is pinned to.
   pub revision: &'static str,
-  /// The path in the repository; also the path under the install dir.
   pub path: &'static str,
   pub size: u64,
-  /// Lowercase hex.
   pub sha256: &'static str,
 }
 
-/// The text models' prompt format.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ChatTemplate {
-  /// `<|startoftext|>` then `<|im_start|>role\n…<|im_end|>\n` turns (LFM2).
   ChatMl,
 }
 
-/// What a model does, and the engine family that runs it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ModelKind {
-  /// A decoder LLM in ONNX with a KV (and conv) cache.
   Text { template: ChatTemplate },
-  /// Whisper: encoder + decoder ONNX, 16 kHz log-mel input.
   SpeechToText,
-  /// Kokoro-82M: phonemes + voice style to 24 kHz audio.
   TextToSpeech,
 }
 
-/// One catalog entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct CatalogModel {
-  /// The id after `local/` in a role selector (`lfm2.5-230m`).
   pub id: &'static str,
   pub title: &'static str,
   pub kind: ModelKind,
-  /// The roles the model suits, in the order of the built-in priority.
   pub roles: &'static [Role],
   pub files: &'static [ModelFile],
 }
 
 impl CatalogModel {
-  /// The sum of the file sizes.
   #[must_use]
   pub fn size(&self) -> u64 {
     self.files.iter().map(|file| file.size).sum()
   }
 }
 
-/// The catalog, in built-in priority order within each role.
 pub static CATALOG: &[CatalogModel] = &[
   CatalogModel {
     id: "lfm2.5-230m",
@@ -106,7 +89,6 @@ pub static CATALOG: &[CatalogModel] = &[
   },
 ];
 
-/// One pinned repository commit; the files below share it.
 struct Source {
   repo: &'static str,
   repo_kind: RepoKind,
@@ -126,42 +108,36 @@ impl Source {
   }
 }
 
-/// LiquidAI/LFM2.5-230M-ONNX.
 const LFM_230M: Source = Source {
   repo: "LiquidAI/LFM2.5-230M-ONNX",
   repo_kind: RepoKind::Model,
   revision: "c6f46e4e3f885ebcad164d14059a49f90e27eb4d",
 };
 
-/// onnx-community/LFM2.5-350M-ONNX.
 const LFM_350M: Source = Source {
   repo: "onnx-community/LFM2.5-350M-ONNX",
   repo_kind: RepoKind::Model,
   revision: "7dd4999565b0342c381ba90a3d8fc467d6df19c4",
 };
 
-/// onnx-community/whisper-base.
 const WHISPER_BASE: Source = Source {
   repo: "onnx-community/whisper-base",
   repo_kind: RepoKind::Model,
   revision: "1846881b6b3a3024392c1eea3ad983695bc23925",
 };
 
-/// onnx-community/whisper-small.
 const WHISPER_SMALL: Source = Source {
   repo: "onnx-community/whisper-small",
   repo_kind: RepoKind::Model,
   revision: "36050c46d777d46dc4b5f43f6d90574fc38f8732",
 };
 
-/// onnx-community/Kokoro-82M-v1.0-ONNX.
 const KOKORO: Source = Source {
   repo: "onnx-community/Kokoro-82M-v1.0-ONNX",
   repo_kind: RepoKind::Model,
   revision: "1939ad2a8e416c0acfeecc08a694d14ef25f2231",
 };
 
-/// hexgrad/misaki.
 const MISAKI: Source = Source {
   repo: "hexgrad/misaki",
   repo_kind: RepoKind::Dataset,
@@ -388,31 +364,21 @@ static KOKORO_FILES: &[ModelFile] = &[
   ),
 ];
 
-/// What of a model is on disk (`eukhe tiny-models list`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum InstallState {
-  /// Every file is present with its pinned size.
   Installed,
-  /// No install dir.
   Missing,
-  /// An install dir whose files do not all match the pin (an older pin or
-  /// a damaged install); a download replaces it whole.
   Partial {
-    /// Pinned paths that are absent (or not regular files).
     missing: Vec<&'static str>,
-    /// Pinned paths present with another size.
     wrong_size: Vec<&'static str>,
   },
 }
 
-/// The install state of `model` under `home`: sizes only; the full sha256
-/// check happens at download, before the install.
 #[must_use]
 pub fn install_state(home: &TinyHome, model: &CatalogModel) -> InstallState {
   files_state(&home.model_dir(model.id), model.files)
 }
 
-/// The install state of `files` in the install dir `dir`.
 pub(crate) fn files_state(dir: &Path, files: &[ModelFile]) -> InstallState {
   if !dir.is_dir() {
     return InstallState::Missing;
@@ -439,13 +405,11 @@ pub(crate) fn files_state(dir: &Path, files: &[ModelFile]) -> InstallState {
   }
 }
 
-/// Whether every file of `model` is present with its pinned size.
 #[must_use]
 pub fn installed(home: &TinyHome, model: &CatalogModel) -> bool {
   install_state(home, model) == InstallState::Installed
 }
 
-/// The catalog entry of `id`.
 #[must_use]
 pub fn find(id: &str) -> Option<&'static CatalogModel> {
   CATALOG.iter().find(|model| model.id == id)

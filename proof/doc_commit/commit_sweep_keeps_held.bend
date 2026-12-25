@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_sweep_keeps_held
-#
-# PROOF: a held entry is not swept (dcq.and_false), so the indices split around it (dcq.kept_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

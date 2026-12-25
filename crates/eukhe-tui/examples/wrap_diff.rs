@@ -1,11 +1,3 @@
-//! Differential parity harness: prints `word_wrap_line` chunks for a JSON
-//! corpus of [line, maxWidth] pairs, one output array per case, matching the
-//! TS wordWrapLine shape (text + start/end indices) for byte-diffing.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,

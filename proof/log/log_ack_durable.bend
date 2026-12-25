@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW log_ack_durable
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../laws/log.bend as Log
 import ./base.bend as LA
-
-# The acknowledged commits are kept
-# ---------------------------------
 
 def pl.ml2(cs: List<&2, List<&2, Nat>>, +p: Nat, +k: Nat, +de: Bool, +fe: Bool, +l0: List<&2, List<&2, Nat>>, +l: List<&2, List<&2, Nat>>, +a: List<&2, List<&2, Nat>>, h: {l == List.append(&2, List<&2, Nat>, l0, a) : List<&2, List<&2, Nat>>}) -> &r: List<&2, List<&2, Nat>> -> {List.append(&2, List<&2, Nat>, List.append(&2, List<&2, Nat>, l0, Lg.St.acked(Lg.more(cs, p, Lg.St{de, fe, l, None{}, a}))), r) == LA.pl.fin(k, Lg.more(cs, p, Lg.St{de, fe, l, None{}, a})) : List<&2, List<&2, Nat>>}:
   match cs:
@@ -74,7 +69,6 @@ def pl.ack_drop(cs: List<&2, List<&2, Nat>>, +q: Nat, +k: Nat) -> &r: List<&2, L
                   +m = Lg.more(rest, q3, Lg.St{True{}, True{}, [c], None{}, [c]})
                   pl.ad_lift(Nil{}, Lg.St.acked(m), LA.pl.fin(k, m), Lg.Disk.log(Lg.crash(k, True{}, m)), pl.ml2(rest, q3, k, True{}, True{}, Nil{}, [c], [c], {==}), LA.pl.surv(k, True{}, m, LA.pl.mt(True{}, rest, q3, [c], [c])))
 
-# the law log_ack_durable
 def pl.ack(d: Lg.Disk, e: Lg.Epoch) -> &x: List<&2, List<&2, Nat>> -> {Lg.Disk.log(Lg.after(d, e)) == List.append(&2, List<&2, Nat>, List.append(&2, List<&2, Nat>, Lg.Disk.log(d), Lg.acked(d, e)), x) : List<&2, List<&2, Nat>>}:
   match d:
     case Lg.Absent{}:

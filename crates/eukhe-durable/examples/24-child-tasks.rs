@@ -1,7 +1,3 @@
-//! A task that owns child tasks: a checkout charges four payments at once and waits for them.
-//! The task graph view prints the checkout's tree while its payments run.
-//! Run:
-//!   cargo run -p eukhe-durable --example 24-child-tasks
 use std::collections::HashSet;
 use std::io::Write;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -31,8 +27,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Lines printed by the task handlers and the example, in print order. Task
-/// handlers run on the Harness's own tasks, so they cannot borrow `out`.
 #[derive(Clone, Default)]
 struct Console(Arc<Mutex<Vec<String>>>);
 
@@ -45,7 +39,6 @@ impl Console {
       .push(line.into());
   }
 
-  /// Move the printed lines to `out`.
   fn flush(&self, out: &mut (dyn Write + Send)) -> std::io::Result<()> {
     let lines = std::mem::take(&mut *self.0.lock().unwrap_or_else(PoisonError::into_inner));
     for line in lines {
@@ -65,15 +58,8 @@ fn date_now() -> f64 {
     .map_or(0.0, |elapsed| elapsed.as_millis() as f64)
 }
 
-/// How long the bank takes to confirm a charge, on the Harness clock.
 const CONFIRM_MS: f64 = 100.0;
 
-/// The Harness clock, moved by hand. It starts at `Date.now()` and stands
-/// still until the example lets the bank's moment pass. TS confirms a charge
-/// on a 100 ms timer, by when its one event loop has long run the decline and
-/// the cancel; on the wall clock a busy machine could confirm a charge before
-/// either lands. On this clock the bank confirms only once the example moves
-/// it, so every run prints the same outcomes.
 #[derive(Clone)]
 struct BankClock(Arc<AtomicU64>);
 
@@ -86,7 +72,6 @@ impl BankClock {
     f64::from_bits(self.0.load(Ordering::SeqCst))
   }
 
-  /// Let `ms` pass.
   fn advance(&self, ms: f64) {
     self.0.store((self.now() + ms).to_bits(), Ordering::SeqCst);
   }
@@ -97,7 +82,6 @@ impl BankClock {
   }
 }
 
-/// The `status` string of an outcome, as TS prints it.
 fn status_name(status: TaskOutcomeStatus) -> &'static str {
   match status {
     TaskOutcomeStatus::Completed => "completed",
@@ -137,7 +121,6 @@ fn aborted<R>() -> TaskOutcome<R> {
   }
 }
 
-// A fake bank: it declines an expired card at once, and confirms other charges after a moment.
 fn payment_task(
   charged: Arc<Mutex<HashSet<String>>>,
   console: Console,
@@ -153,7 +136,6 @@ fn payment_task(
           at: clock.now() + CONFIRM_MS,
         })
       },
-      // Each payment undoes its own effect when aborted.
       move |task, runtime, cx: Context| {
         let refunded = charged
           .lock()
@@ -224,9 +206,6 @@ enum CheckoutState {
 
 type Checkout = Task<CheckoutInput, CheckoutState, String, ()>;
 
-// The checkout creates its payments as child tasks and waits for all of them.
-// With `FailFast`, the first payment that fails aborts the others; the checkout
-// itself is not aborted and decides its outcome once every payment is done.
 fn checkout_task(payment: &Payment, console: Console) -> Checkout {
   let payment = payment.as_definition_ref();
   let decide_console = console.clone();
@@ -235,7 +214,6 @@ fn checkout_task(payment: &Payment, console: Console) -> Checkout {
       "example.checkout",
       1,
       |_: &CheckoutInput| Ok(CheckoutState::Pay),
-      // Runs only after every payment is done, so the refunds have already happened.
       move |_task, runtime, cx: Context| {
         console.log("  checkout aborted");
         async move {
@@ -336,7 +314,6 @@ async fn open(
   Ok(Harness::open(Arc::new(storage), options, cx).await?)
 }
 
-/// Print `node` and, indented below it, the tasks it owns.
 fn print_node(console: &Console, nodes: &[TaskGraphNode], node: &TaskGraphNode, depth: usize) {
   let status = match &node.state {
     TaskGraphState::Waiting { on, .. } => {
@@ -356,7 +333,6 @@ fn print_node(console: &Console, nodes: &[TaskGraphNode], node: &TaskGraphNode, 
   }
 }
 
-/// Print the live tasks as a tree along their owner edges.
 fn print_graph(console: &Console, graph: &JsonValue) -> Result<(), BoxError> {
   let mut nodes: Vec<TaskGraphNode> = Vec::new();
   if let JsonValue::Object(tasks) = &graph["tasks"] {
@@ -364,7 +340,6 @@ fn print_graph(console: &Console, graph: &JsonValue) -> Result<(), BoxError> {
       nodes.push(eukhe_chord::json::from_json(node)?);
     }
   }
-  // JS objects list integer keys in ascending order.
   nodes.sort_by_key(|node| node.id);
   for node in nodes.iter().filter(|node| node.owner.is_none()) {
     print_node(console, &nodes, node, 0);
@@ -372,7 +347,6 @@ fn print_graph(console: &Console, graph: &JsonValue) -> Result<(), BoxError> {
   Ok(())
 }
 
-/// Whether the graph holds `count` running payments.
 fn payments_running(graph: &JsonValue, count: usize) -> Result<bool, BoxError> {
   let mut running = 0;
   if let JsonValue::Object(tasks) = &graph["tasks"] {
@@ -386,9 +360,6 @@ fn payments_running(graph: &JsonValue, count: usize) -> Result<bool, BoxError> {
   Ok(running == count)
 }
 
-/// Wait until every card is charged and its payment runs, and return the task
-/// graph then. A payment shows as running before its charge phase runs, so
-/// both must hold.
 async fn charging(
   harness: &Harness,
   charged: &Mutex<HashSet<String>>,
@@ -436,11 +407,7 @@ async fn checkout(
   )
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -486,8 +453,6 @@ pub async fn run(
   let cards = ["visa-5", "visa-6", "visa-7", "visa-8"];
   let id = checkout(&root, &checkout_definition, &cards, cx).await?;
   harness.resume()?;
-  // TS waits 20 ms here, by when its one event loop has charged every card;
-  // the bank's clock stands still until then, so no charge confirms first.
   let graph = charging(&harness, &charged, &cards, cx).await?;
   print_graph(&console, &graph)?;
   harness.abort_task(id, cx).await?;
@@ -505,7 +470,6 @@ pub async fn run(
   harness.close(cx).await?;
   harness = open(storage_path, &registry, &clock, cx).await?;
   root = harness.root(RootOptions::default(), cx).await?;
-  // The bank confirms the charges the stopped process had made.
   clock.advance(CONFIRM_MS);
   let settled = harness.wait_for_task(id, cx).await?;
   console.log(format!(

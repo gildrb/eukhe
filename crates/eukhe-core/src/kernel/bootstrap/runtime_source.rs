@@ -4,9 +4,6 @@ use anyhow::anyhow;
 
 use super::toolchain::expand_home;
 
-/// Directory of the installed `rlm` sources. The Rust binary
-/// ships the same sidecar layout the compiled TS executable uses; an explicit
-/// `EUKHE_PACKAGE_DIR` override wins (matching the TS `getPackageDir`).
 fn package_dir() -> PathBuf {
   if let Ok(env_dir) = std::env::var("EUKHE_PACKAGE_DIR") {
     if !env_dir.is_empty() {
@@ -20,12 +17,6 @@ fn package_dir() -> PathBuf {
   exe_dir
 }
 
-/// Every place the runtime source may live, in priority order (present or
-/// not, so a miss can name them all): the packaged exe-adjacent sidecar
-/// (the TS `runtimeCandidateDirs` bun-binary candidates, `EUKHE_PACKAGE_DIR`
-/// included through [`package_dir`]), then the source checkout's
-/// `rlm/` — only for a binary running from inside that checkout
-/// ([`crate::packages::source_checkout_root`]).
 fn runtime_candidate_dirs() -> Vec<PathBuf> {
   let package = package_dir();
   let mut candidates = vec![package.join("rlm"), package.join("dist").join("rlm")];
@@ -33,18 +24,11 @@ fn runtime_candidate_dirs() -> Vec<PathBuf> {
   candidates
 }
 
-/// The directory of the `rlm` sources this build runs.
-///
 /// # Errors
-///
-/// Returns an error naming every place looked at when none holds the
-/// runtime.
 pub fn resolve_runtime_source_dir() -> anyhow::Result<PathBuf> {
   select_runtime_source_dir(&runtime_candidate_dirs())
 }
 
-/// The first candidate holding a runtime `pyproject.toml`, else an
-/// actionable error naming every place looked at.
 fn select_runtime_source_dir(candidates: &[PathBuf]) -> anyhow::Result<PathBuf> {
   if let Some(found) = candidates
     .iter()

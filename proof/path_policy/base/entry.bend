@@ -1,6 +1,3 @@
-# eukhe: lemmas of area path_policy: the entry reads and writes the
-# spec's spelling (laws/path_policy/spec.bend, section the entry, whole)
-
 import Base
 import ../../../bend/ffi_path_policy.bend as FPp
 import ../../../bend/path_policy.bend as Pp
@@ -15,9 +12,6 @@ import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../glob/base/entry.bend as LGlobEntry
 import ../path_class_spec.bend as PPathClassSpec
 import ../path_holds_spec.bend as PPathHoldsSpec
-
-# Maybe and Bool kit
-# ------------------
 
 def pe.get(-A: Data, m: Maybe<&2, A>, d: A) -> A:
   match m:
@@ -36,7 +30,6 @@ def pe.if_some(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case None{}:
       Unit
 
-# no value is a value
 def pe.none_some(-A: Data, -G: Type, -b: A, e: {None{} == Some{b} : Maybe<&2, A>}) -> G:
   %e : pe.if_some(A, _, G)
   Unit{}
@@ -45,10 +38,6 @@ def pe.and_tt(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : B
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
 
-# The spelling
-# ------------
-
-# a path's items before rest are its names, each plus one, then 0
 def pe.one(xs: List<&2, Nat>, +rest: List<&2, Nat>) -> {Fl.one(xs, rest) == List.append(&2, Nat, PathPolicySpec.pp_succ(xs), 0n <> rest) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -56,7 +45,6 @@ def pe.one(xs: List<&2, Nat>, +rest: List<&2, Nat>) -> {Fl.one(xs, rest) == List
     case +x <> +t:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => (1n+x) <> z, Fl.one(t, rest), List.append(&2, Nat, PathPolicySpec.pp_succ(t), 0n <> rest), pe.one(t, rest))
 
-# the flat list is the spec's
 def pe.flat(xss: List<&2, List<&2, Nat>>) -> {Fl.flat(xss) == PathPolicySpec.pp_flat(xss) : List<&2, Nat>}:
   match xss:
     case Nil{}:
@@ -81,21 +69,17 @@ def pe.rules(rs: List<&2, Pp.Rule>) -> {FPp.rules(rs) == PathPolicySpec.pp_rules
       %Equal.sym(List<&2, Nat>, FPp.rule(r), PathPolicySpec.pp_rule(r), pe.rule(r)) : {_ <> FPp.rules(t) == PathPolicySpec.pp_rule(r) <> PathPolicySpec.pp_rules(t) : List<&2, List<&2, Nat>>}
       Equal.cong(List<&2, List<&2, Nat>>, List<&2, List<&2, Nat>>, z => PathPolicySpec.pp_rule(r) <> z, FPp.rules(t), PathPolicySpec.pp_rules(t), pe.rules(t))
 
-# the flat rules are the spec's
 def pe.flat_rules(+rs: List<&2, Pp.Rule>) -> {Fl.flat(FPp.rules(rs)) == PathPolicySpec.pp_flat(PathPolicySpec.pp_rules(rs)) : List<&2, Nat>}:
   Equal.trans(List<&2, Nat>, Fl.flat(FPp.rules(rs)), Fl.flat(PathPolicySpec.pp_rules(rs)), PathPolicySpec.pp_flat(PathPolicySpec.pp_rules(rs)), Equal.cong(List<&2, List<&2, Nat>>, List<&2, Nat>, z => Fl.flat(z), FPp.rules(rs), PathPolicySpec.pp_rules(rs), pe.rules(rs)), pe.flat(PathPolicySpec.pp_rules(rs)))
 
-# a list of Nats the entry writes is the spec's
 def pe.ns(+xs: List<&2, Nat>, +ys: List<&2, Nat>, +r1: String, +r2: String, e1: {xs == ys : List<&2, Nat>}, e2: {r1 == r2 : String}) -> {FPp.put_ns(xs, r1) == LawsBase.wire_spell_nats(ys, r2) : String}:
   %Equal.sym(List<&2, Nat>, xs, ys, e1) : {FPp.put_ns(_, r1) == LawsBase.wire_spell_nats(ys, r2) : String}
   %Equal.sym(String, r1, r2, e2) : {FPp.put_ns(ys, _) == LawsBase.wire_spell_nats(ys, r2) : String}
   Wire.wire_nats_spells(ys, r2)
 
-# the entry's encoding of four lists and a flag
 def pe.enc(ns1: List<&2, Nat>, ns2: List<&2, Nat>, ns3: List<&2, Nat>, at: List<&2, Nat>, l: Bool, rest: String) -> String:
   FPp.put_ns(ns1, FPp.put_ns(ns2, FPp.put_ns(ns3, FPp.put_ns(at, Wr.put_bool(l, rest)))))
 
-# lists equal to the request's flat lists spell the spec's request
 def pe.enc_eq(+ns1: List<&2, Nat>, +ns2: List<&2, Nat>, +ns3: List<&2, Nat>, +ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, +l: Bool, +rest: String, e1: {ns1 == Fl.flat(ro) : List<&2, Nat>}, e2: {ns2 == Fl.flat(FPp.rules(ru)) : List<&2, Nat>}, e3: {ns3 == Fl.flat(se) : List<&2, Nat>}) -> {pe.enc(ns1, ns2, ns3, at, l, rest) == PathPolicySpec.pp_spell_req(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, rest) : String}:
   +b = Wr.put_bool(l, rest)
   +f1 = PathPolicySpec.pp_flat(ro)
@@ -106,12 +90,8 @@ def pe.enc_eq(+ns1: List<&2, Nat>, +ns2: List<&2, Nat>, +ns3: List<&2, Nat>, +ro
   +i2 = pe.ns(ns2, f2, FPp.put_ns(ns3, FPp.put_ns(at, b)), LawsBase.wire_spell_nats(f3, LawsBase.wire_spell_nats(at, b)), Equal.trans(List<&2, Nat>, ns2, Fl.flat(FPp.rules(ru)), f2, e2, pe.flat_rules(ru)), i3)
   pe.ns(ns1, f1, FPp.put_ns(ns2, FPp.put_ns(ns3, FPp.put_ns(at, b))), LawsBase.wire_spell_nats(f2, LawsBase.wire_spell_nats(f3, LawsBase.wire_spell_nats(at, b))), Equal.trans(List<&2, Nat>, ns1, Fl.flat(ro), f1, e1, pe.flat(ro)), i2)
 
-# the entry's encoding of a request is the spec's spelling
 def pe.put(+ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, +l: Bool, +rest: String) -> {FPp.put_req(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, rest) == PathPolicySpec.pp_spell_req(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, rest) : String}:
   pe.enc_eq(Fl.flat(ro), Fl.flat(FPp.rules(ru)), Fl.flat(se), ro, ru, se, at, l, rest, {==}, {==}, {==})
-
-# The fits
-# --------
 
 def pe.F(x1: List<&2, Nat>, x2: List<&2, Nat>, x3: List<&2, Nat>, x4: List<&2, Nat>) -> Bool:
   Bool.and(Bool.and(Bool.and(PathPolicySpec.pp_ns_fit(x1), PathPolicySpec.pp_ns_fit(x2)), PathPolicySpec.pp_ns_fit(x3)), PathPolicySpec.pp_ns_fit(x4))
@@ -122,12 +102,8 @@ def pe.F_eq(+x1: List<&2, Nat>, +y1: List<&2, Nat>, +x2: List<&2, Nat>, +y2: Lis
   %Equal.sym(List<&2, Nat>, x3, y3, e3) : {pe.F(y1, y2, _, x4) == pe.F(y1, y2, y3, x4) : Bool}
   {==}
 
-# the entry's fits of a request is the spec's
 def pe.fits(+ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>) -> {pe.F(Fl.flat(ro), Fl.flat(FPp.rules(ru)), Fl.flat(se), at) == pe.F(PathPolicySpec.pp_flat(ro), PathPolicySpec.pp_flat(PathPolicySpec.pp_rules(ru)), PathPolicySpec.pp_flat(se), at) : Bool}:
   pe.F_eq(Fl.flat(ro), PathPolicySpec.pp_flat(ro), Fl.flat(FPp.rules(ru)), PathPolicySpec.pp_flat(PathPolicySpec.pp_rules(ru)), Fl.flat(se), PathPolicySpec.pp_flat(se), at, pe.flat(ro), pe.flat_rules(ru), pe.flat(se))
-
-# The reply
-# ---------
 
 def pe.code(c: Pp.Cls) -> {FPp.cls(c) == PathPolicySpec.pp_code(c) : Nat}:
   match c:
@@ -140,7 +116,6 @@ def pe.code(c: Pp.Cls) -> {FPp.cls(c) == PathPolicySpec.pp_code(c) : Nat}:
     case Pp.Secret{}:
       {==}
 
-# the entry's reply to a request is the spec's
 def pe.reply(+ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, +l: Bool) -> {FPp.put_judged(Pp.judge(Pp.Pol{ro, ru, se}, Pp.Res{at, l}), "") == PathPolicySpec.pp_spell_reply(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}) : String}:
   +pol = {Pp.Pol{ro, ru, se} : Pp.Pol}
   +res = {Pp.Res{at, l} : Pp.Res}
@@ -149,10 +124,6 @@ def pe.reply(+ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2,
   %Equal.sym(Bool, Pp.holds_at(pol, at), PathPolicySpec.pp_holds(pol, at), PathPolicySpec.path_holds_spec(pol, at)) : {Wr.put_nat(PathPolicySpec.pp_code(PathPolicySpec.pp_class(pol, res)), Wr.put_bool(_, "")) == PathPolicySpec.pp_spell_reply(FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}) : String}
   {==}
 
-# Reading: a decoded request is exactly a spelled one
-# ---------------------------------------------------
-
-# the items a state of the flat decoder stands for
 def pe.st_flat(st: Fl.St) -> List<&2, Nat>:
   match st:
     case Fl.Start{}:
@@ -208,11 +179,9 @@ def pe.unflat.at(m: Maybe<&2, Fl.St>, +ns: List<&2, Nat>, +xss: List<&2, List<&2
       +el = pe.inj(List<&2, List<&2, Nat>>, Fl.St.lists(st), xss, e)
       Equal.trans(List<&2, Nat>, ns, Fl.flat(Fl.St.lists(st)), Fl.flat(xss), Equal.trans(List<&2, Nat>, ns, pe.st_flat(st), Fl.flat(Fl.St.lists(st)), fx, pe.st_lists(st)), Equal.cong(List<&2, List<&2, Nat>>, List<&2, Nat>, z => Fl.flat(z), Fl.St.lists(st), xss, el))
 
-# a list the flat decoder reads is the flat list of what it reads
 def pe.unflat(+ns: List<&2, Nat>, +xss: List<&2, List<&2, Nat>>, e: {Fl.unflat(ns) == Some{xss} : Maybe<&2, List<&2, List<&2, Nat>>>}) -> {ns == Fl.flat(xss) : List<&2, Nat>}:
   pe.unflat.at(Fl.fold(ns), ns, xss, pe.fold(ns), e)
 
-# a path the rule decoder reads is the path of the rule it reads
 def pe.rule_of(xs: List<&2, Nat>, +r: Pp.Rule, e: {FPp.rule.of(xs) == Some{r} : Maybe<&2, Pp.Rule>}) -> {xs == FPp.rule(r) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -259,7 +228,6 @@ def pe.rules_cons(m1: Maybe<&2, Pp.Rule>, +xs: List<&2, Nat>, em1: {FPp.rule.of(
     case None{} None{}:
       pe.none_some(List<&2, Pp.Rule>, {xs <> rest == FPp.rules(ru) : List<&2, List<&2, Nat>>}, ru, e)
 
-# paths the rules decoder reads are the paths of the rules it reads
 def pe.rules_of(xss: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, e: {FPp.rules.of(xss) == Some{ru} : Maybe<&2, List<&2, Pp.Rule>>}) -> {xss == FPp.rules(ru) : List<&2, List<&2, Nat>>}:
   match xss:
     case Nil{}:
@@ -275,8 +243,6 @@ def pe.rules_m(m: Maybe<&2, List<&2, List<&2, Nat>>>, +ns: List<&2, Nat>, em: {F
     case Some{+xss}:
       Equal.trans(List<&2, Nat>, ns, Fl.flat(xss), Fl.flat(FPp.rules(ru)), pe.unflat(ns, xss, em), Equal.cong(List<&2, List<&2, Nat>>, List<&2, Nat>, z => Fl.flat(z), xss, FPp.rules(ru), pe.rules_of(xss, ru, e)))
 
-# what a decoder answer says about its input s: s spells the request,
-# and the request fits
 def pe.RP(s: String, d: Wr.Dec<FPp.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -353,7 +319,5 @@ def pe.roots(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.ge
     case Wr.Bad{}:
       Unit{}
 
-# the decoder reads only spelled requests that fit, the rest after them
-# untouched
 def pe.dec(+s: String) -> pe.RP(s, FPp.get_req(s)):
   pe.roots(s, Wr.get_list(~Nat, ~Wr.get_nat, s), {==})

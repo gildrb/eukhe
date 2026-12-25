@@ -4,18 +4,10 @@ use anyhow::{Context as _, Result};
 
 use crate::config;
 
-/// Set (to `1`) on a supervisor whose stdin is a pipe from the client that
-/// started it, the only holder of its write end: when the pipe reaches
-/// end of file (the client exited, normally, on an error, or killed), the
-/// supervisor raises SIGTERM on itself and drains like any terminated
-/// supervisor: running turns settle, the workers retire, it exits.
 pub(crate) const DAEMON_OWNER_STDIN_ENV: &str = "EUKHE_DAEMON_OWNER_STDIN";
 
-/// Run the daemon supervisor in-process until it shuts down.
 pub fn run_daemon_mode(daemon_socket: Option<&str>) -> Result<i32> {
   if std::env::var_os(DAEMON_OWNER_STDIN_ENV).is_some() {
-    // The marker names this process's own launch: its workers, and
-    // anything they start, never inherit it.
     std::env::remove_var(DAEMON_OWNER_STDIN_ENV);
     std::thread::Builder::new()
       .name("owner-stdin".to_string())

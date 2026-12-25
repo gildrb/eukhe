@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW afw_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (EX.afx.req); when it reads none the entry answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_aux_fallback.bend as FAf
 import ../../bend/wire.bend as Wr

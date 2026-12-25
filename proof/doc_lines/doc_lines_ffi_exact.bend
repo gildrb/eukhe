@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW doc_lines_ffi_exact
-# The entry reads every input as the spec's reader does (each item reader
-# is the spec's, so each list reader is) and answers what the spec
-# decides (the model's plan, carry and write are the spec's on every
-# projection), spelled as the spec spells it.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/ffi_doc_lines.bend as Fdl
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 import ../../laws/doc_lines.bend as DocLines
-
-# The item readers
-# ----------------
 
 def dlx.end_tag(r: Wr.Dec<Nat>) -> {Fdl.get_end.tag(r) == DocLines.lines.sp_end.tag(r) : Wr.Dec<Dl.End>}:
   match r:
@@ -90,9 +81,6 @@ def dlx.line_len(r: Wr.Dec<Nat>) -> {Fdl.get_line.len(r) == DocLines.lines.sp_li
 def dlx.line(s: String) -> {Fdl.get_line(s) == DocLines.lines.sp_line(s) : Wr.Dec<Dl.Line>}:
   dlx.line_len(Wr.get_nat(s))
 
-# The list readers
-# ----------------
-
 def dlx.runs_go(n: Nat, cur: Wr.Dec<Dl.Run>) -> {Wr.get_list.go(~Dl.Run, ~Fdl.get_run, n, cur) == Wr.get_list.go(~Dl.Run, ~DocLines.lines.sp_run, n, cur) : Wr.Dec<List<&2, Dl.Run>>}:
   match n cur:
     case 0n Wr.Got{x, r}:
@@ -160,9 +148,6 @@ def dlx.proj_bom(r: Wr.Dec<Bool>) -> {Fdl.get_proj.bom(r) == DocLines.lines.sp_p
 
 def dlx.proj(s: String) -> {Fdl.get_proj(s) == DocLines.lines.sp_proj(s) : Wr.Dec<Dl.Proj>}:
   dlx.proj_bom(Wr.get_bool(s))
-
-# The decisions
-# -------------
 
 def dlx.sep(o: Maybe<&2, Dl.End>, -c: Dl.End) -> {Dl.sep(o, c) == DocLines.lines.sp_sep(o, c) : Dl.End}:
   match o:
@@ -243,9 +228,6 @@ def dlx.kept(p: Dl.Proj, q: Dl.Proj) -> {Dl.write(p, q) == DocLines.lines.sp_kep
       %Equal.sym(Bool, Dl.warn(DocLines.lines.sp_first(ls), DocLines.lines.sp_first(ms)), DocLines.lines.Warn(DocLines.lines.sp_first(ls), DocLines.lines.sp_first(ms)), dlx.warn(DocLines.lines.sp_first(ls), DocLines.lines.sp_first(ms))) : {Dl.Kept{b, DocLines.lines.OrLf(DocLines.lines.sp_first(ls)), _} == DocLines.lines.sp_kept(Dl.Proj{b, ls}, Dl.Proj{c, ms}) : Dl.Kept}
       {==}
 
-# The spellings
-# -------------
-
 def dlx.put_end(e: Dl.End, -rest: String) -> {Fdl.put_end(e, rest) == LawsBase.proj_spell_end(e, rest) : String}:
   match e:
     case Dl.Lf{}:
@@ -288,9 +270,6 @@ def dlx.put_kept(k: Dl.Kept) -> {Fdl.put_kept(k) == DocLines.lines.spell_kept(k)
           {==}
         case Dl.CrLf{}:
           {==}
-
-# The entry
-# ---------
 
 def dlx.plan_done(+rs: List<&2, Dl.Run>, +c: Dl.End, b: Bool) -> {Fdl.run.done(rs, c, b) == DocLines.lines.sp_plan_done(rs, c, b) : String}:
   match b:

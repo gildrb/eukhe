@@ -7,8 +7,6 @@ fn supervisor_line(ts: &str, msg: &str) -> String {
   )
 }
 
-/// The composed report text for a window over the redirected agent dir
-/// (what `run_incident` prints).
 fn report_text(since: &str, until: &str) -> String {
   let options = IncidentCommandOptions {
     since: Some(since.to_string()),
@@ -21,8 +19,6 @@ fn report_text(since: &str, until: &str) -> String {
     .expect("a report")
 }
 
-/// The env-lock serializes the whole body: one lock covers the env var
-/// swap AND the reads; the previous value is restored afterwards.
 fn with_agent_dir(body: impl FnOnce(&Path)) {
   let _guard = crate::config::env_lock();
   let previous = std::env::var_os(crate::config::ENV_AGENT_DIR);
@@ -60,12 +56,6 @@ fn tolerates_malformed_lines_and_reports_them_as_skipped() {
   });
 }
 
-/// A torn multi-byte write at the live log's tail must not cost the whole
-/// scan (Cursor Bugbot: the CLI's `read_to_string` dropped the file on
-/// invalid UTF-8; TS readFile + toString keeps the tear as replacement
-/// characters -- the agents-view reader's own lossy rule). The complete
-/// lines around the tear still classify; the torn line itself fails the
-/// parse like any non-line.
 #[test]
 fn keeps_structured_lines_around_a_torn_multibyte_tail() {
   with_agent_dir(|agent_dir| {
@@ -73,14 +63,10 @@ fn keeps_structured_lines_around_a_torn_multibyte_tail() {
       "2026-09-10T20:02:39.764Z",
       "Eukhe daemon supervisor e14de15c listening on /tmp/eukhe-501/daemon.sock",
     );
-    // The stderr-forward classifier keys on a 12-hex worker id
-    // (STDERR_FORWARD), so the fixture carries one.
     let crash = supervisor_line(
       "2026-09-10T20:05:00.000Z",
       "Session worker 5b1d3aeb91ee stderr: uncaught exception: Error: write EPIPE",
     );
-    // A third line cut two bytes into its three-byte U+26A0: the
-    // file is invalid UTF-8 from the write tear onward.
     let torn_line: &[u8] = br#"{"ts":"2026-09-10T20:06:00.000Z","msg":"daemon restarting "#;
     let contents: Vec<u8> = [
       format!("{listening}\n{crash}\n").as_bytes(),
@@ -101,8 +87,6 @@ fn keeps_structured_lines_around_a_torn_multibyte_tail() {
   });
 }
 
-/// The decoy is a directory carrying a future mtime via `File::set_times`
-/// on a directory handle.
 #[test]
 fn falls_back_to_the_newest_per_daemon_log_when_agent_jsonl_is_absent() {
   with_agent_dir(|agent_dir| {
@@ -150,8 +134,6 @@ fn falls_back_to_the_newest_per_daemon_log_when_agent_jsonl_is_absent() {
 
 #[test]
 fn falls_back_to_daemon_logs_whose_socket_basename_has_no_sock_suffix() {
-  // A daemon started with `--daemon-socket /tmp/custom-daemon` writes
-  // custom-daemon.<hash>.log, which has no .sock segment to match on.
   with_agent_dir(|agent_dir| {
     std::fs::write(
             agent_dir.join("logs/custom-daemon.a1b2c3d4.log"),
@@ -177,7 +159,6 @@ fn falls_back_when_agent_jsonl_is_empty_or_unreadable() {
       format!("{daemon_log}\n"),
     )
     .expect("write daemon log");
-    // Unreadable agent.jsonl: nothing parses.
     std::fs::write(
       agent_dir.join("logs/agent.jsonl"),
       "this is not json\nalso not json\n",
@@ -190,8 +171,6 @@ fn falls_back_when_agent_jsonl_is_empty_or_unreadable() {
       "{text}"
     );
     assert!(text.contains("worker 5b1d3aeb91ee recovered; 2 uncertain operations not replayed"));
-    // Empty agent.jsonl: zero parsed entries also triggers the
-    // fallback.
     std::fs::write(agent_dir.join("logs/agent.jsonl"), "").expect("truncate log");
     let text = report_text("2026-09-10T20:00", "2026-09-10T20:30");
     assert!(text.contains("daemon.sock.98ed5cb2.log"), "{text}");
@@ -229,16 +208,12 @@ fn does_not_fall_back_when_agent_jsonl_parses_but_has_no_in_window_events() {
 #[test]
 fn reports_missing_logs_clearly() {
   with_agent_dir(|_agent_dir| {
-    // No logs at all: the command prints the missing-logs message
-    // instead of an empty timeline (TS runIncident's early return).
     let options = IncidentCommandOptions {
       since: Some("2026-09-10T20:00".to_string()),
       until: Some("2026-09-10T20:30".to_string()),
       session: None,
     };
     let now_ms = crate::util_time::now_ms() as i64;
-    // No logs at all: the composed text is None, which is what gates
-    // the "No daemon logs found under <dir>." message.
     assert!(incident_report_text(&options, None, now_ms)
       .expect("the window resolves")
       .is_none());

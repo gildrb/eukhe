@@ -1,26 +1,17 @@
 use eukhe_tui::width::str_width;
 
-/// How a cell's width is measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Width {
-  /// Terminal display columns: a wide glyph takes the columns it occupies.
   Columns,
-  /// Characters, one per `char` (TS `String.length` of the ported text).
   Chars,
 }
 
-/// Whether a line keeps the padding after its last column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Ends {
-  /// The trailing padding stays.
   Padded,
-  /// The trailing padding is trimmed.
   Trimmed,
 }
 
-/// The shared CLI table renderer (TS `formatTable`): every column pads to
-/// the widest cell's terminal display width, with two spaces between
-/// columns.
 pub(crate) fn format_table<const N: usize, C: AsRef<str>>(
   headers: &[&str; N],
   rows: &[[C; N]],
@@ -28,9 +19,6 @@ pub(crate) fn format_table<const N: usize, C: AsRef<str>>(
   render_table(headers, rows, Width::Columns, Ends::Padded)
 }
 
-/// The `padEnd` table (TS `formatTable` over `padEnd` cells): every column
-/// pads to the widest cell's character count, two spaces between columns,
-/// and each line's trailing padding is trimmed.
 pub(crate) fn format_pad_end_table<const N: usize, C: AsRef<str>>(
   headers: &[&str; N],
   rows: &[[C; N]],
@@ -38,8 +26,6 @@ pub(crate) fn format_pad_end_table<const N: usize, C: AsRef<str>>(
   render_table(headers, rows, Width::Chars, Ends::Trimmed)
 }
 
-/// The one table renderer behind both shapes: measure each column once,
-/// then pad and join every row.
 fn render_table<const N: usize, C: AsRef<str>>(
   headers: &[&str; N],
   rows: &[[C; N]],
@@ -83,9 +69,6 @@ fn measure(width: Width, cell: &str) -> usize {
   }
 }
 
-/// TS `padCell`: pad only, never truncate -- a cell wider than its column
-/// (an unsanitized ANSI name) renders whole like TS, its escape bytes
-/// skipped by both measures.
 fn pad(width: Width, cell: &str, column_width: usize) -> String {
   match width {
     Width::Columns => {
@@ -98,9 +81,6 @@ fn pad(width: Width, cell: &str, column_width: usize) -> String {
   }
 }
 
-/// TS `padEnd` on the character count: the cell plus the spaces that make
-/// it `width` characters wide. A cell already that wide is returned as it
-/// is (never truncated).
 pub(crate) fn pad_end(value: &str, width: usize) -> String {
   let len = value.chars().count();
   if len >= width {

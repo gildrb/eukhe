@@ -16,16 +16,11 @@ use crate::harness::tests::support::{add_tool, context};
 use crate::harness::tool::{ToolTaskInput, TOOL_TASK};
 use crate::types::{StorageWrite, TaskId, TaskOptions, TaskOwnership, TaskState, TypedEntryDraft};
 
-/// TS `storeVersion1(setup, checkpoint)`: store a live tool task for call
-/// `c1` of an assistant entry, close, and rewrite its record as version 1
-/// stored it: `{ assistant, callId }` input at version 1, with `checkpoint`.
-/// Returns the storage directory, its path, and the task ID.
 async fn store_version1(
   setup: &ChatSetup,
   checkpoint: &str,
 ) -> (tempfile::TempDir, PathBuf, TaskId) {
   let (directory, path) = store_path();
-  // No submission, so the Harness never starts scheduling and the task stays pending.
   let chat = open_jsonl(&path, setup).await;
   let root_id = chat.root.id();
   let tool = TOOL_TASK.as_definition_ref();

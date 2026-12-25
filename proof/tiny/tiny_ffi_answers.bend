@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_ffi_answers
-
 import Base
 import ../../bend/ffi_tiny.bend as FTn
 import ../../bend/tiny.bend as Tn

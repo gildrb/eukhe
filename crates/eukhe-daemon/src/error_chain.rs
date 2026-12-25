@@ -1,6 +1,5 @@
 use std::fmt;
 
-/// Display of `error` followed by every source of it, `": "`-joined.
 pub(crate) struct ErrorChain<'a>(pub(crate) &'a (dyn std::error::Error + 'static));
 
 impl fmt::Display for ErrorChain<'_> {

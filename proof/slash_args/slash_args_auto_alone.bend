@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_alone
-#
-# PROOF: `/auto` reads the words; one word w is judged by its lowercase,
-# keyword by keyword, any other word the task s (LA.sab.alone.at).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

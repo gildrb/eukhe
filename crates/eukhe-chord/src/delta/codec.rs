@@ -5,31 +5,18 @@ use super::ops::{
   WirePath,
 };
 
-/// Interns repeated paths of one ordered state stream.
-///
-/// ```
-/// use eukhe_chord::delta::{decoder, encoder, Op, WireOp, WirePath};
-/// let (mut enc, mut dec) = (encoder(), decoder());
-/// let path = vec!["value".into()];
-/// let wire = enc.encode(&[Op::Set(path.clone(), 1.into()), Op::Set(path.clone(), 2.into())]);
-/// assert_eq!(wire[1], WireOp::Set(WirePath::Previous, 2.into()));
-/// assert_eq!(dec.decode(&wire).unwrap()[1], Op::Set(path, 2.into()));
-/// ```
 #[derive(Debug, Default)]
 pub struct Encoder {
   paths: HashMap<Path, Option<u64>>,
   next_id: u64,
 }
 
-/// A fresh [`Encoder`] (`encoder()`).
 #[must_use]
 pub fn encoder() -> Encoder {
   Encoder::default()
 }
 
 impl Encoder {
-  /// Intern a path on its second use, defining its id before its first id
-  /// reference.
   fn intern(&mut self, path: &[Seg], out: &mut Vec<WireOp>) -> WirePath {
     match self.paths.get_mut(path) {
       Some(Some(id)) => WirePath::Id(*id),
@@ -47,11 +34,7 @@ impl Encoder {
     }
   }
 
-  /// Encode one batch. Interns a path on its second use (`["#", id, path]`
-  /// then the id) and omits the path of an op repeating the previous op's
-  /// path within the batch.
   pub fn encode<'a>(&mut self, ops: &'a [Op]) -> Vec<WireOp> {
-    // Only the dictionary survives a batch boundary.
     let mut previous = None;
     let mut out = Vec::with_capacity(ops.len());
     for op in ops {
@@ -64,8 +47,6 @@ impl Encoder {
       };
       let encoded = match op {
         Op::Replace(value) => {
-          // A base batch is a recovery point: what follows must be
-          // self-contained.
           self.paths.clear();
           self.next_id = 0;
           previous = None;
@@ -86,32 +67,22 @@ impl Encoder {
   }
 }
 
-/// Restores [`Op`]s from the [`WireOp`]s of one stream.
 #[derive(Debug, Default)]
 pub struct Decoder {
   paths: HashMap<u64, Path>,
 }
 
-/// A fresh [`Decoder`] (`decoder()`).
 #[must_use]
 pub fn decoder() -> Decoder {
   Decoder::default()
 }
 
 impl Decoder {
-  /// Validate and decode one batch. After an error, discard the decoder and
-  /// recover from a later `r`.
-  ///
   /// # Errors
-  ///
-  /// An unsafe path, an undefined path id, or a short form without a previous path.
   pub fn decode(&mut self, wire: &[WireOp]) -> Result<Vec<Op>, DeltaError> {
-    // Definitions emit nothing. The last output keeps its resolved path
-    // even if a later definition rebinds the same id.
     let mut out: Vec<Op> = Vec::with_capacity(wire.len());
     for op in wire {
       let resolve = |reference: &WirePath| -> Result<Path, DeltaError> {
-        // Inline safety precedes permutation validation; unresolved IDs follow it.
         if let WirePath::Inline(path) = reference {
           assert_safe_path(path)?;
         }

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW cron_file_recover_refines
-# Job by job (the first job of id x): a cleared claim record names x
-# exactly when that job's claim on record is cleared by its verdict (no
-# two jobs share an id; the records this build cannot read are never
-# cleared), so its answer is the one cron_recover_refines ties to the
-# model's recovery; the claim records naming x are its claim unless
-# cleared. The answers for the claim records this build cannot read keep
-# them all.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -19,9 +10,6 @@ import ../../laws/cron_file/view.bend as CronFileView
 import ../cron/cron_recover_refines.bend as PRecoverRefines
 import ./base/file.bend as LCfd
 import ./base/logic.bend as LCfl
-
-# Bools
-# -----
 
 def crv.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
   match a:
@@ -43,9 +31,6 @@ def crv.or_f(a: Bool) -> {Bool.or(a, False{}) == a : Bool}:
       {==}
     case False{}:
       {==}
-
-# Cleared
-# -------
 
 def crv.mcleared(+p: Nat, +dead: List<&2, Nat>, m: Maybe<&2, Cr.Job>) -> Bool:
   match m:
@@ -128,8 +113,6 @@ def crv.cl_pick(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, N
               %Equal.sym(Bool, Bool.and(cs, False{}), False{}, crv.and_f(cs)) : {Bool.or(_, CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, t))) == crv.mcleared(p, dead, LCfd.cfd.first(x, t)) : Bool}
               ih
 
-# no two jobs share an id: a cleared claim record names x exactly when the
-# first job of id x has its claim cleared
 def crv.cl(+x: Nat, +p: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, rs)) == crv.mcleared(p, dead, LCfd.cfd.first(x, rs)) : Bool}:
   match rs:
     case Nil{}:
@@ -148,9 +131,6 @@ def crv.cx(+x: Nat, +p: Nat, +dead: List<&2, Nat>, +rs: List<&2, Cr.Rec>, +rd: L
   %Equal.sym(Bool, CronFile.cleared_spec(x, CronFileView.unheld(rd)), False{}, crv.cl_unheld(x, rd)) : {Bool.or(CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, rs)), _) == crv.mcleared(p, dead, LCfd.cfd.first(x, rs)) : Bool}
   %Equal.sym(Bool, Bool.or(CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, rs)), False{}), CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, rs)), crv.or_f(CronFile.cleared_spec(x, CronFileView.holds_of(p, dead, rs)))) : {_ == crv.mcleared(p, dead, LCfd.cfd.first(x, rs)) : Bool}
   crv.cl(x, p, dead, rs, d)
-
-# Rows
-# ----
 
 def crv.mrow(+x: Nat, m: Maybe<&2, Cr.Job>, +hs: List<&2, CF.Hold>, +u: Nat) -> Maybe<&2, CronFileView.FRow>:
   match m:
@@ -231,9 +211,6 @@ def crv.raws(rs: List<&2, Cr.Rec>, bs: List<&2, CS.Back>, +u: Nat) -> {CronFileV
           %crv.raws(t, bs, u) : {y <> CronFileView.raw_rows(CronFileView.recover_rows(t, bs, u)) == y <> _ : List<&2, Nat>}
           {==}
 
-# The claim records kept
-# ----------------------
-
 def crv.kept_j(+p: Nat, +dead: List<&2, Nat>, +j: Cr.Job, +u: Nat) -> List<&2, Cr.Claim>:
   LCfd.cfd.mlist(Cron.claim_after(Cron.cleared_of(p, dead, j), Cron.scale_claim(Cr.Job.claim(j), u)))
 
@@ -270,7 +247,6 @@ def crv.marks_none_c(ks: List<&2, Bool>, +i: Nat, +o: Nat, +w: Nat, +x: Nat, +t:
       %Equal.sym(List<&2, Cr.Claim>, CronFileView.marks_at(x, CronFileView.keep.pick(kk, CronFileView.FClaim{i, Cr.Claim{Nat.mul(o, u), w}}, CronFileView.select_marks(CronFileView.marks_of(t, u), rest))), CronFileView.marks_at(x, CronFileView.select_marks(CronFileView.marks_of(t, u), rest)), crv.keep_false(kk, i, Cr.Claim{Nat.mul(o, u), w}, x, CronFileView.select_marks(CronFileView.marks_of(t, u), rest), ne)) : {_ == Nil{} : List<&2, Cr.Claim>}
       ih(rest)
 
-# no job of id x: no kept claim record names x
 def crv.marks_none(+x: Nat, rs: List<&2, Cr.Rec>, ks: List<&2, Bool>, +u: Nat, +h: {CronFileView.has_id(x, rs) == False{} : Bool}) -> {CronFileView.marks_at(x, CronFileView.select_marks(CronFileView.marks_of(rs, u), ks)) == Nil{} : List<&2, Cr.Claim>}:
   match rs:
     case Nil{}:
@@ -314,8 +290,6 @@ def crv.marks_nocl(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2
     case False{}:
       ih
 
-# no two jobs share an id: the claim records naming x a recovery keeps are
-# the first job of id x's claim, unless its verdict cleared it
 def crv.marks(+x: Nat, +p: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>, +xs: List<&2, Bool>, +u: Nat, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFileView.marks_at(x, CronFileView.select_marks(CronFileView.marks_of(rs, u), List.append(&2, Bool, CronFile.keeps_spec(CronFileView.holds_of(p, dead, rs)), xs))) == crv.mkept(p, dead, LCfd.cfd.first(x, rs), u) : List<&2, Cr.Claim>}:
   match rs:
     case Nil{}:
@@ -336,9 +310,6 @@ def crv.marks(+x: Nat, +p: Nat, +dead: List<&2, Nat>, rs: List<&2, Cr.Rec>, +xs:
                       crv.marks_some(Nat.is_eq(i, x), i, s, st, nx, k, o, w, ru, ss, h, p, dead, x, t, List.append(&2, Bool, CronFile.keeps_spec(CronFileView.holds_of(p, dead, t)), xs), u, {==}, LCfd.cfd.distinct_head(jj, t, d), crv.marks(x, p, dead, t, xs, u, LCfd.cfd.distinct_tail(jj, t, d)))
         case Cr.Raw{y}:
           crv.marks(x, p, dead, t, xs, u, d)
-
-# The claim records this build cannot read
-# ----------------------------------------
 
 def crv.after(rs: List<&2, Cr.Rec>, +p: Nat, +dead: List<&2, Nat>, +u: Nat, +xs: List<&2, Bool>) -> {CronFileView.after_marks(CronFileView.marks_of(rs, u), List.append(&2, Bool, CronFile.keeps_spec(CronFileView.holds_of(p, dead, rs)), xs)) == xs : List<&2, Bool>}:
   match rs:
@@ -374,9 +345,6 @@ def crv.raws_keep(rd: List<&2, Nat>) -> {CronFileView.select_raws(rd, CronFile.k
     case +y <> +t:
       %Equal.sym(List<&2, Nat>, CronFileView.select_raws(t, CronFile.keeps_spec(CronFileView.unheld(t))), t, crv.raws_keep(t)) : {y <> _ == y <> t : List<&2, Nat>}
       {==}
-
-# One job, against cron_recover_refines
-# -------------------------------------
 
 def crv.row_back(b: CS.Back, +cl: Bool, j: Cr.Job, +u: Nat) -> {CronFileView.back_row(b, j, u) == LCfd.cfd.prow(CronFileView.id_of(j), Cron.back_view(b, cl, j, u)) : CronFileView.FRow}:
   match b:

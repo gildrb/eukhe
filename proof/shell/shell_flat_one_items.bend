@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW shell_flat_one_items
-# Item by item: the item at place i of xs is at place i of its spelling,
-# offset by one (shfi.at, before any rest).
-
 import Base
 import ../../bend/wire_flat.bend as Fl
 import ../../laws/shell.bend as Shell

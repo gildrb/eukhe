@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW package_source_entry_exact
-#
-# PROOF: each decoder stage's answer is the spelling of what it read (rix.*, from the wire exactness laws); an answer that is no error read a whole request with nothing left (rix.top).
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

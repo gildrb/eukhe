@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW run_step_counts_rounds_down
-#
-# PROOF: case by case on the phase and the input: only a round's end that no control stops takes the rounds left down, by one, to none at least.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep
 import ../../laws/run/model.bend as Run
 
-# preparation, a reply and a compaction's end leave the rounds left
 def sr.prepare(+cfg: RnState.Cfg, reply: RnState.Reply, +r: Nat, c: Nat, +a: Nat, +n: Nat) -> {RnState.St.r(RnStep.prepare(cfg, reply, r, c, a, n)) == r : Nat}:
   match reply:
     case RnState.Overflow{cut}:
@@ -79,7 +74,6 @@ def sr.compact(+cfg: RnState.Cfg, over: Bool, got: RnState.Got, +r: Nat, c: Nat,
     case False{} RnState.Broke{}:
       {==}
 
-# a round's end spends a round unless a control stops it
 def sr.tools(+cfg: RnState.Cfg, fin: RnState.Fin, -reply: RnState.Reply, -got: RnState.Got, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> {RnState.St.r(RnStep.tools(cfg, fin, r, c, a, n, p)) == Run.spend(Run.counted_round(RnState.Tools{}, RnState.Go{reply, fin, got}), r) : Nat}:
   match fin:
     case RnState.Stops{}:

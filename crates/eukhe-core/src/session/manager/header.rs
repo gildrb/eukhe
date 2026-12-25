@@ -1,6 +1,5 @@
 use super::{Path, SessionHeader};
 
-/// Read just the header of a session file (first line).
 #[must_use]
 pub fn read_session_header(file_path: &Path) -> Option<SessionHeader> {
   use std::io::BufRead;

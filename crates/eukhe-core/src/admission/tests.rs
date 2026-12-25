@@ -59,7 +59,6 @@ fn a_released_slot_goes_to_the_oldest_waiter() {
   assert!((&mut second).now_or_never().is_none());
 
   drop(holder);
-  // A new arrival cannot overtake the queue.
   let mut late = queued(controller.admit(Interactive));
   assert!((&mut second).now_or_never().is_none());
   let first_permit = (&mut first)
@@ -80,7 +79,6 @@ fn a_granted_but_uncollected_permit_passes_on_when_dropped() {
   let granted_late = queued(controller.admit(Interactive));
   let mut next = queued(controller.admit(Interactive));
   drop(holder);
-  // The grant landed on `granted_late`, which is dropped before polling.
   drop(granted_late);
   let _permit = (&mut next).now_or_never().expect("the slot moved on");
   assert_eq!(controller.snapshot(), snapshot(1, 0));
@@ -153,7 +151,6 @@ fn an_uncollected_background_grant_goes_back_to_the_queue() {
   let mut older = queued(controller.admit(Background));
   let mut newer = queued(controller.admit(Background));
   drop(holder);
-  // The grant landed on `older`; an interactive request takes it back.
   let interactive = granted(controller.admit(Interactive));
   assert_eq!(controller.snapshot(), classes(1, 0, 0, 2));
   assert!((&mut older).now_or_never().is_none());
@@ -346,8 +343,6 @@ async fn zero_queue_interactive_offer_wins_over_an_already_granted_background_wa
   let mut interactive = Box::pin(controller.acquire(Interactive, QueuedNotice::new(|| {})));
   assert!((&mut interactive).now_or_never().is_none());
   drop(held);
-  // Deliberately poll background first after the pure controller granted it.
-  // It must withdraw that provisional grant, not return a dispatchable permit.
   assert!((&mut background).now_or_never().is_none());
   assert_eq!(controller.snapshot(), classes(0, 0, 0, 0));
   let foreground = interactive.await;

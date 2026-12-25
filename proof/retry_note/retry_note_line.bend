@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW retry_note_line
-# The fixed words are note.rs's; both texts compute to them around the line.
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

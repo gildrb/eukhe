@@ -22,7 +22,6 @@ use eukhe_core::kernel::state_snapshot::{manifest_path_in, snapshot_path_in};
 mod kernel_runtime;
 use kernel_runtime::kernel_python;
 
-/// Test options on this checkout's kernel runtime.
 fn test_options(snapshot_dir: Option<&std::path::Path>) -> KernelManagerOptions {
   let python = kernel_python();
   KernelManagerOptions {
@@ -40,8 +39,6 @@ fn test_options(snapshot_dir: Option<&std::path::Path>) -> KernelManagerOptions 
       max_variable_bytes: None,
       debounce_ms: None,
     }),
-    // The TS provisioner (ipython.ts) always builds and executes the RLM
-    // bootstrap after start; tests match that contract.
     bootstrap_code: Some(build_rlm_bootstrap_code(&[])),
     stderr_log_path: None,
     transport: eukhe_core::kernel::KernelTransport::Local,
@@ -49,8 +46,6 @@ fn test_options(snapshot_dir: Option<&std::path::Path>) -> KernelManagerOptions 
   }
 }
 
-/// Start a manager and run the RLM bootstrap, mirroring the TS provisioner
-/// (ipython.ts: start, then `m.execute(bootstrapCode)` must be `ok`).
 async fn started_manager(options: KernelManagerOptions) -> ReplKernelManager {
   let bootstrap = options
     .bootstrap_code
@@ -90,7 +85,6 @@ async fn kernel_state_persists_across_cells_and_turns() {
   let options = test_options(None);
   let manager = started_manager(options).await;
 
-  // One turn defines; a separate call (a later "turn") uses.
   let first = execute(&manager, "x = 21\ny = 'hello'\nprint('defined')").await;
   assert_eq!(first.status, ExecuteStatus::Ok);
   assert_eq!(first.stdout.trim(), "defined");
@@ -107,11 +101,9 @@ async fn kernel_state_persists_across_cells_and_turns() {
     "trailing expression repr is captured"
   );
 
-  // _ is bound to the last trailing expression value.
   let third = execute(&manager, "_ + 1").await;
   assert_eq!(third.result.as_deref(), Some("43"));
 
-  // await works at top level across turns.
   let fourth = execute(
     &manager,
     "import asyncio\nresult = await asyncio.sleep(0, 'done')\nresult",
@@ -119,7 +111,6 @@ async fn kernel_state_persists_across_cells_and_turns() {
   .await;
   assert_eq!(fourth.result.as_deref(), Some("'done'"));
 
-  // Error cells report ename/evalue/traceback, and state survives them.
   let error = execute(&manager, "1 / 0").await;
   assert_eq!(error.status, ExecuteStatus::Error);
   let kernel_error = error.error.expect("error cell carries the kernel error");
@@ -182,7 +173,6 @@ async fn project_modules_in_cwd_never_shadow_the_runtime_or_stdlib() {
 async fn background_thread_output_is_separated_from_cell_output() {
   let options = test_options(None);
   let manager = started_manager(options).await;
-  // A user thread writing after its cell finished lands in background output.
   let first = execute(
         &manager,
         "import threading, time\ndef _bg():\n    time.sleep(0.3)\n    print('late from thread')\nt = threading.Thread(target=_bg); t.start()\nprint('from cell')",
@@ -237,14 +227,9 @@ async fn rlm_bootstrap_injects_the_kernel_surface() {
     .expect("shutdown");
 }
 
-/// The bootstrap re-creates its bindings on every start, its pre-imported
-/// Python skills included, so a kernel that ran nothing but its bootstrap
-/// snapshots no names: a saved skill module made every resumed session's
-/// restore notice announce the skills as revived state.
 #[tokio::test]
 async fn a_boot_only_kernel_snapshot_saves_no_names() {
   let dir = tempfile::tempdir().expect("tempdir");
-  // A stdlib module stands in for an installed skill package.
   let skill = KernelPythonSkill {
     name: "json-skill".into(),
     import_name: "json".into(),
@@ -298,8 +283,6 @@ async fn host_requests_round_trip_to_registered_handlers() {
   };
   let manager = started_manager(options).await;
 
-  // rlm.find_models runs through the runtime's host_request bridge; the
-  // host reply must reach the awaiting cell.
   let result = execute(
     &manager,
     "result = await rlm.find_models('glm', 2)\nresult[0].selector",
@@ -308,15 +291,12 @@ async fn host_requests_round_trip_to_registered_handlers() {
   assert_eq!(result.status, ExecuteStatus::Ok, "cell: {:?}", result.error);
   assert_eq!(result.result.as_deref(), Some("'pi/glm-5.3'"));
 
-  // An unregistered request type fails the cell with the TS error text.
   let error = execute(
     &manager,
     "import rlm\nawait rlm.host_request('nope.custom', {})",
   )
   .await;
   assert_eq!(error.status, ExecuteStatus::Error);
-  // The runtime raises the host-reply error inside the awaiting cell: it
-  // surfaces as the cell's KernelError (evalue), not as stderr.
   let message = error
     .error
     .as_ref()
@@ -340,16 +320,13 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
   let options = test_options(Some(dir.path()));
   let manager = started_manager(options).await;
 
-  // Serializable variables plus one unserializable object (an open socket)
-  // across separate turns.
   execute(
     &manager,
     "answer = 42\nitems = ['a', 'b']\nimport socket\nconn = socket.socket()",
   )
   .await;
-  execute(&manager, "answer += 0").await; // second turn touches the namespace
+  execute(&manager, "answer += 0").await;
 
-  // Flush a snapshot so the namespace is durable before the kill.
   let snapshot = tokio::time::timeout(Duration::from_secs(15), manager.snapshot_state())
     .await
     .expect("snapshot must settle")
@@ -367,12 +344,10 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
 
   let pid = manager.process_id().expect("kernel pid");
   assert!(pid > 0);
-  // kill -9 the kernel process, like a host OOM/infra kill.
   let _ = eukhe_core::platform::process::kill_pid(
     pid as i32,
     eukhe_core::platform::process::Signal::Kill,
   );
-  // The manager observes the death and goes defunct.
   for _ in 0..100 {
     if manager.is_defunct() {
       break;
@@ -381,7 +356,6 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
   }
   assert!(manager.is_defunct(), "killed kernel must settle defunct");
 
-  // Restart-and-revive: a fresh manager on the same snapshot directory.
   let options = test_options(Some(dir.path()));
   let revived = started_manager(options).await;
   let restore = tokio::time::timeout(Duration::from_secs(15), revived.restore_state())
@@ -395,12 +369,10 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
     restore.restored
   );
 
-  // The revived values match the pre-kill values.
   let check = execute(&revived, "answer").await;
   assert_eq!(check.result.as_deref(), Some("42"));
   let items = execute(&revived, "items").await;
   assert_eq!(items.result.as_deref(), Some("['a', 'b']"));
-  // The unserializable name is gone from the namespace.
   let missing = execute(&revived, "'conn' in dir()").await;
   assert_eq!(
     missing.result.as_deref(),
@@ -417,14 +389,6 @@ async fn kill9_then_restart_revives_snapshot_and_reports_unserializable() {
     .expect("shutdown");
 }
 
-/// Background `bash()` handles hold kernel residency (TS #2053), and a
-/// held autonomous continuation waits for their settlement (TS #2465):
-/// the kernel's bash-activity track is the liveness surface, and the
-/// settlement callback is the wake-up. A live handle registers on the
-/// track; its completion settles the track exactly once (the completion
-/// notice request is admitted before the release event, the runtime's
-/// await-reply-then-release order); a graceful teardown over the already
-/// settled track fires nothing.
 #[tokio::test]
 async fn background_bash_settlement_fires_the_callback_once() {
   let mut options = test_options(None);
@@ -446,8 +410,6 @@ async fn background_bash_settlement_fires_the_callback_once() {
   );
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 0);
 
-  // The handle finishes: the settlement callback is the wake-up, so the
-  // test waits for it directly (the timeout only bounds failure).
   execute(&manager, "live.kill()").await;
   let notified = settled_notify.notified();
   tokio::time::timeout(Duration::from_secs(10), notified)
@@ -459,7 +421,6 @@ async fn background_bash_settlement_fires_the_callback_once() {
   );
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 1);
 
-  // A graceful teardown over the already-settled track fires nothing.
   manager
     .shutdown(KernelShutdownOptions::default())
     .await
@@ -467,11 +428,6 @@ async fn background_bash_settlement_fires_the_callback_once() {
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// Regression (H5): a subagent idle on a background `bash()` job was
-/// stopped as stalled after `subagentStallMs` while the job (a long build)
-/// still ran: its progress token held only session events. The kernel's
-/// job output progress moves while a background handle writes output
-/// and stays still while it is silent, so only a silent child stalls.
 #[tokio::test]
 async fn background_bash_output_moves_the_job_progress() {
   let manager = started_manager(test_options(None)).await;
@@ -503,10 +459,6 @@ async fn background_bash_output_moves_the_job_progress() {
   manager.kill();
 }
 
-/// Teardown with live background handles fires the settlement exactly once
-/// (TS #2465's teardown row, over the #2053 concurrent-handles shape): the
-/// handles die with the kernel, so owed continuations waiting on them must
-/// hear the settlement before it is lost — once, not once per handle.
 #[tokio::test]
 async fn kernel_teardown_with_live_handles_settles_the_callback_once() {
   let mut options = test_options(None);
@@ -528,10 +480,6 @@ async fn kernel_teardown_with_live_handles_settles_the_callback_once() {
   assert_eq!(settled.load(std::sync::atomic::Ordering::SeqCst), 1);
 }
 
-/// Each `bash()` call a cell starts reports its command text and line
-/// count through the bash-command display MIME, aggregated into the cell's
-/// execute result — including calls routed through a helper function,
-/// which a static scan of the cell source cannot see.
 #[tokio::test]
 async fn cell_result_summarizes_the_bash_commands_it_ran() {
   let options = test_options(None);
@@ -566,8 +514,6 @@ async fn graceful_shutdown_flushes_the_final_snapshot() {
   let manager = started_manager(options).await;
   execute(&manager, "persisted = 'value'\n").await;
 
-  // shutdown({snapshot: true}) must flush the namespace without an
-  // explicit snapshot call.
   let performed = tokio::time::timeout(
     Duration::from_secs(15),
     manager.shutdown(KernelShutdownOptions {
@@ -596,10 +542,6 @@ async fn graceful_shutdown_flushes_the_final_snapshot() {
     .expect("shutdown");
 }
 
-/// Run `code` and abort it once it has started (its first complete stdout
-/// line has arrived; stderr chunks neither count nor land in the text),
-/// returning the settled result, its forwarded stdout, and how long the
-/// abort took to settle it.
 async fn execute_then_abort(
   manager: &ReplKernelManager,
   code: &str,
@@ -649,11 +591,6 @@ async fn execute_then_abort(
   (result, stdout, aborted_at.elapsed())
 }
 
-/// An abort stops a running cell whatever it does, and the next cell runs at
-/// once: a cell that honors the interrupt settles aborted on a live kernel; a
-/// cell that ignores it past the grace settles killed with the output so
-/// far, the kernel's process group dies, and a fresh manager revives the
-/// last snapshot. No wait for a busy kernel remains.
 #[tokio::test]
 async fn abort_stops_any_cell_and_the_next_cell_runs_at_once() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -675,8 +612,6 @@ async fn abort_stops_any_cell_and_the_next_cell_runs_at_once() {
     manager.snapshot_state().await.is_some(),
     "the snapshot the next kernel revives"
   );
-  // Ignores the interrupt and starts a subprocess in the kernel's group.
-  // It prints only inside the `try`, so the abort cannot land before it.
   let stubborn = "import subprocess, time\nchild = subprocess.Popen(['sleep', '60'])\nwhile True:\n    try:\n        print(child.pid, flush=True)\n        time.sleep(60)\n    except BaseException:\n        pass";
   let (killed, stdout, took) = execute_then_abort(&manager, stubborn).await;
   assert_eq!(killed.status, ExecuteStatus::Killed);

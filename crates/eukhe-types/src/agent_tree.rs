@@ -3,7 +3,6 @@ use serde::{Deserialize, Serialize};
 #[cfg(test)]
 mod tests;
 
-/// An amount or a deadline: none, or a value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind", content = "value")]
 pub enum Lim {
@@ -11,7 +10,6 @@ pub enum Lim {
   Value(u64),
 }
 
-/// A node's life: running, or settled one of three ways.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Status {
@@ -28,7 +26,6 @@ impl Status {
   }
 }
 
-/// A step from a split to one of its children.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Dir {
@@ -36,13 +33,10 @@ pub enum Dir {
   Right,
 }
 
-/// A mask over the units: `true` = owned.
 pub type Scope = Vec<bool>;
 
-/// Per unit: `Some(v)` = the unit's new version `v`, `None` = untouched.
 pub type Patch = Vec<Option<u64>>;
 
-/// What every node carries.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Info {
@@ -51,11 +45,9 @@ pub struct Info {
   pub limit: Lim,
   pub spent: u64,
   pub deadline: Lim,
-  /// A leaf: its work; a split: its own work and integration fixes.
   pub patch: Patch,
 }
 
-/// A node of the tree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum Node {
@@ -63,14 +55,12 @@ pub enum Node {
   Leaf(Info),
   Split {
     info: Info,
-    /// The part of the scope the split keeps for itself.
     own: Scope,
     left: Box<Node>,
     right: Box<Node>,
   },
 }
 
-// The document nests a leaf's fields under `info`, just like a split's.
 mod leaf {
   use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -94,7 +84,6 @@ mod leaf {
 }
 
 impl Node {
-  /// The root: a running leaf over `scope`, nothing spent.
   #[must_use]
   pub fn root(scope: Scope, limit: Lim, deadline: Lim) -> Node {
     Node::Leaf(Info {
@@ -115,7 +104,6 @@ impl Node {
     }
   }
 
-  /// The node at `path`, if any.
   #[must_use]
   pub fn at(&self, path: &[Dir]) -> Option<&Node> {
     match (path.split_first(), self) {
@@ -127,13 +115,9 @@ impl Node {
   }
 }
 
-/// A read-only help leaf of a node: no write scope; it counts in the node
-/// bound, takes its limit from the node's free and is cancelled with the
-/// node's subtree.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Help {
-  /// The path of the node the leaf helps.
   pub at: Vec<Dir>,
   pub status: Status,
   pub limit: Lim,
@@ -141,7 +125,6 @@ pub struct Help {
   pub deadline: Lim,
 }
 
-/// The tree of writers and every help leaf admitted, in order.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Crown {
@@ -150,7 +133,6 @@ pub struct Crown {
 }
 
 impl Crown {
-  /// The root alone: a running leaf over `scope`, no help leaf.
   #[must_use]
   pub fn root(scope: Scope, limit: Lim, deadline: Lim) -> Crown {
     Crown {

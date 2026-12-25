@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW arg_repair_entry_refuses
-#
-# PROOF: every answer opens with a Nat, never 'E' (ae.answer_ok); so an
-# answer that opens with 'E' is the one error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar

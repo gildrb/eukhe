@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW orphan_ffi_unknown_work
-#
-# PROOF: the window and the absence read back (LA.oe.window, the Nat round
-# trip); the work tag reads as itself or Bad (ws_nat_read), and a tag of 2
-# or more is no work: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_orphan.bend as FO
 import ../../bend/orphan.bend as Or
@@ -22,7 +16,6 @@ def ps.bad_work(b: Bool, +n: Nat, rest: String) -> {Wr.Bad{} == FO.get_work.of(L
     case False{}:
       {==}
 
-# a work tag of 2 or more reads Bad
 def ps.work_bad(+n: Nat, +rest: String) -> {Wr.Bad{} == FO.get_work(Wr.put_nat(2n+n, rest)) : Wr.Dec<Or.Work>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(2n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(2n+n), 2n+n, rest), LAWireSpell.ws_nat_read(2n+n, rest)) : {Wr.Bad{} == FO.get_work.of(_) : Wr.Dec<Or.Work>}
   ps.bad_work(LawsBase.wire_fits(2n+n), n, rest)

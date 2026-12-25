@@ -6,8 +6,6 @@ use serde_json::Value;
 use crate::input_origin::InputOrigin;
 use crate::job::JobId;
 
-/// Lightweight daemon session shape used by list, create, rename, attach, and
-/// state responses (port of `SessionSummary` in daemon-session-list.ts).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 // Each flag is one field of the wire shape.
@@ -35,57 +33,26 @@ pub struct SessionSummary {
   pub thinking_level: Option<String>,
   pub is_streaming: bool,
   pub is_compacting: bool,
-  /// True while the session is parked waiting out a provider-reported
-  /// usage reset (TS `session.isQuotaParked`); the parked banner names
-  /// the wake time.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub is_quota_parked: Option<bool>,
-  /// The park itself while the session is quota-parked: when it resumes
-  /// and which provider's usage limit parked it (the clients' parked
-  /// indicator names both).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub quota_park: Option<QuotaPark>,
-  /// The tool call the session runs right now (the first of a parallel
-  /// round): its name and when it started. The pinned agents block
-  /// names it and counts its elapsed time.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub current_tool: Option<CurrentTool>,
-  /// A failed provider request waiting out its retry: the attempt, the
-  /// limit, when the next attempt goes out, and the error.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub retry: Option<RetryWait>,
-  /// The shown conversation's context use, the shape of
-  /// `get_session_stats`'s `contextUsage` (`{tokens, contextWindow,
-  /// percent}`); absent without a model context window.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub context_usage: Option<Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub is_bash_running: Option<bool>,
-  /// A streaming turn with tool calls in flight (TS `isRunningTools`:
-  /// `isStreaming && pendingToolCalls.size > 0`); drives the agents-view
-  /// activity label's `running tools` state.
   #[serde(default)]
   pub is_running_tools: bool,
-  /// An RLM child of this session (or one of its descendants) is still
-  /// running; the session counts as working even after its own turn
-  /// ended.
   #[serde(default)]
   pub has_running_subagents: bool,
-  /// The work whose end wakes this session (its running jobs, its
-  /// kernel's background `bash()` commands, its unsettled children and
-  /// workflow runs); absent when nothing runs. A session whose turn
-  /// ended while it is set is waiting, not done.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub waiting_on: Option<WaitingOn>,
-  /// What the session's last run found left of its task (`get_state`
-  /// only): the items of its latest reading of work left, or why it
-  /// stopped for want of progress; absent when nothing is left, and once
-  /// the next run starts.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub left: Option<Vec<String>>,
-  /// `queued` while a model request waits for its provider's admission
-  /// slot (`providerMaxInFlight`), `generating` while one holds a slot;
-  /// absent otherwise.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub admission: Option<super::agent_roster::ModelAdmission>,
   pub attached_clients: u32,
@@ -97,31 +64,22 @@ pub struct SessionSummary {
   pub modified: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub first_message: Option<String>,
-  /// The roster note: one line (at most 160 chars) naming what the agent
-  /// is on — its latest report or progress note, else its task.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub note: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub parent_session_path: Option<String>,
-  /// The parent's live active-session id (subagent summaries).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub parent_active_session_id: Option<String>,
-  /// The parent's persisted session id (subagent summaries).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub parent_session_id: Option<String>,
-  /// This subagent's child id under its parent (unique per parent; the
-  /// roster agent id qualifies it with the parent path).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub rlm_child_id: Option<String>,
-  /// A tree node's role, scope and path (its spawn's `treeRole`,
-  /// `treeScope`, `treePath`).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tree_role: Option<super::agent_tree::TreeRole>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tree_scope: Option<Vec<String>>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tree_path: Option<String>,
-  /// A tree node's status: running, or how its last run ended.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tree_status: Option<super::agent_tree::TreeStatus>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -130,171 +88,97 @@ pub struct SessionSummary {
   pub worker_state: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub worker_pid: Option<u32>,
-  /// The worker's roster-delta sequence counter at snapshot time (every
-  /// roster delta this worker stamped before the snapshot carries a
-  /// sequence at or below it): the supervisor's authoritative pulls
-  /// (registration, create, refresh) gate against it in the same
-  /// roster-lock section that writes the summary, so a delta still in
-  /// flight when the pull answered is dropped instead of overwriting
-  /// the pull's fresher state.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub roster_delta_sequence: Option<u64>,
-  /// The worker process instance that took this summary (stamped with
-  /// [`SessionSummary::roster_delta_sequence`], so the pair names the
-  /// generation the counter orders): the supervisor's pull gate keys
-  /// its stale-delta watermark by the generation that answered the
-  /// pull, never by whichever process registered last — a delayed
-  /// pull from a replaced process is stale by construction.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub worker_instance_id: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub model: Option<Value>,
-  /// TS `modelFallbackMessage`: why the session runs on another model
-  /// than it asked for: a revived session's saved model fell back (the
-  /// restore missed after the catalog-readiness window), or its requests
-  /// moved to another model the user configured (one line per move). A
-  /// model fallback is never silent — the summary publishes it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub model_fallback_message: Option<String>,
-  /// The account each provider's requests of this session use: the
-  /// account's identity by provider id; a provider the session has not
-  /// sent to yet is absent.
   #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
   pub accounts: std::collections::BTreeMap<String, String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub runtime_kind: Option<super::agent_roster::RuntimeKind>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub unfinished_action_count: Option<u32>,
-  /// Whether this session has already drawn the Anthropic subscription
-  /// ban-risk warning (Rust-native, operator directive 2026-09-29): the
-  /// once-per-session-lifecycle gate the interactive client reads from
-  /// `get_state` before warning — a reattach or a resume of the same
-  /// session skips, a genuinely new session warns once. Absent when the
-  /// session is still initializing (older workers never emit it).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub anthropic_warning_shown: Option<bool>,
-  /// A main session's workers (`sessionShape` `main-worker`): one row per
-  /// worker child, in creation order; absent when it has none.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub workers: Option<Vec<SessionWorker>>,
-  /// This session's run is paused (a worker of a paused tree): running
-  /// calls finish, nothing new starts until a resume or a message.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub is_paused: bool,
 }
 
-/// One worker of a main session (`SessionSummary::workers`, the reply of
-/// `pause_workers` / `resume_workers`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionWorker {
-  /// The worker's live routing id (attach, prompt, watch).
   pub active_session_id: String,
-  /// The worker's durable session id.
   pub session_id: String,
   pub name: String,
   pub state: WorkerRunState,
 }
 
-/// Where a worker stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum WorkerRunState {
-  /// On a task: its run, its jobs or its report are under way.
   Running,
-  /// Its tree is paused: nothing new starts until a resume or a message.
   Paused,
-  /// No task: accepted from an older daemon; this build reports the
-  /// outcome of the last task instead.
   Idle,
-  /// Its last task answered with nothing left.
   Finished,
-  /// Its last task ended in failure.
   Failed,
-  /// Its last task was cancelled or aborted.
   Cancelled,
-  /// Its last task stopped with items left of its work list.
   Stopped,
 }
 
-/// A session's quota park: no turn runs until the provider's usage resets,
-/// and the session resumes on its own at `resume_at`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct QuotaPark {
-  /// When the session resumes (RFC 3339, UTC).
   pub resume_at: String,
-  /// The provider whose usage limit parked the session.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub provider: Option<String>,
 }
 
-/// The work a session waits on: each one settles into a wake of the
-/// session (its job-settled notice or its report). Built only when
-/// something runs.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingOn {
-  /// Running session jobs (detached `python` cells and `bash` tool
-  /// scripts), oldest first.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub jobs: Vec<WaitingJob>,
-  /// Running background `bash()` commands of the session's kernel.
   #[serde(default)]
   pub kernel_jobs: u32,
-  /// Children whose report is still owed.
   #[serde(default)]
   pub subagents: u32,
-  /// Workflow runs whose report is still owed.
   #[serde(default)]
   pub workflow_runs: u32,
 }
 
-/// One running session job a session waits on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct WaitingJob {
   pub id: JobId,
-  /// What runs: a detached `python` cell or a `bash` tool script
-  /// (unknown from a daemon that predates the field).
   #[serde(default)]
   pub kind: WaitingJobKind,
-  /// What runs (the cell's call intent, or the script, as the job names
-  /// it).
   pub label: String,
-  /// When the job started (Unix milliseconds); absent from a daemon that
-  /// predates the field.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub started_at_ms: Option<u64>,
 }
 
-/// What a [`WaitingJob`] runs.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum WaitingJobKind {
-  /// A detached `python` cell.
   Cell,
-  /// A detached `bash` tool script.
   Shell,
-  /// A kind this build does not know, or none sent.
   #[default]
   #[serde(other)]
   Unknown,
 }
 
 impl WaitingOn {
-  /// The one wording of what a session waits on, for every client:
-  /// `waiting on job <id> · N subagents`, its parts joined by
-  /// `separator` (an ASCII-only surface passes its own). Each part names
-  /// one kind of work; a kind with nothing running is left out.
   #[must_use]
   pub fn label(&self, separator: &str) -> String {
     self.compose_label(separator, None)
   }
 
-  /// [`WaitingOn::label`] with `job_detail` after the job part, in
-  /// parentheses: `waiting on job <id> (<job_detail>)`, then the other
-  /// parts.
   #[must_use]
   pub fn label_with_job_detail(&self, separator: &str, job_detail: &str) -> String {
     self.compose_label(separator, Some(job_detail))
@@ -325,8 +209,6 @@ impl WaitingOn {
     format!("waiting on {}", parts.join(separator))
   }
 
-  /// The job that runs longest: the earliest start, the first (oldest)
-  /// job when no start is known.
   #[must_use]
   pub fn longest_running_job(&self) -> Option<&WaitingJob> {
     self
@@ -336,42 +218,30 @@ impl WaitingOn {
   }
 }
 
-/// [`WaitingOn::label`] with the agreed ` · ` separator.
 impl fmt::Display for WaitingOn {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str(&self.label(" · "))
   }
 }
 
-/// The tool call a session runs right now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CurrentTool {
   pub name: String,
-  /// When the call started (RFC 3339, UTC); absent for a call a
-  /// restarted worker found running (the stored round has no start
-  /// time).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub started_at: Option<String>,
 }
 
-/// A failed provider request waiting out its retry.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RetryWait {
-  /// The retry this wait leads to: 1 for the first.
   pub attempt: u64,
-  /// The retries the session's policy allows, when known.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub max_attempts: Option<u64>,
-  /// When the next attempt goes out (RFC 3339, UTC).
   pub retry_at: String,
-  /// The failure being retried.
   pub error: String,
 }
 
-/// The queue projection (TS `SessionActionSnapshot`): the parked inputs of
-/// each lane, oldest first, and the run being prepared.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionActionSnapshot {
@@ -382,8 +252,6 @@ pub struct SessionActionSnapshot {
   pub active: Option<SessionActionActive>,
 }
 
-/// One parked input: its preview text and who produced it. Clients
-/// classify the item by `origin`, never by the text.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct QueuedItem {
   pub text: String,
@@ -399,8 +267,6 @@ pub struct SessionActionActive {
   pub label: Option<String>,
 }
 
-/// Port of `AgentConnectionState` (modes/agent-connection/types.ts), the
-/// per-session state block inside attach snapshots.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 // Each flag is one field of the wire shape.
@@ -414,8 +280,6 @@ pub struct AgentConnectionState {
   pub thinking_level: String,
   pub service_tier: String,
   pub available_thinking_levels: Vec<String>,
-  /// The service tiers the shown model honors (`["default"]` without
-  /// tiers); the same rule as the CLI's `/tier`.
   #[serde(default)]
   pub available_service_tiers: Vec<String>,
   pub is_streaming: bool,
@@ -437,24 +301,14 @@ pub struct AgentConnectionState {
   pub message_count: u32,
   pub session_actions: SessionActionSnapshot,
   pub compaction_count: u32,
-  /// The ledger of steps a restart could not tell the outcome of and
-  /// treated as not run (the `unknown_effects_update` payload), oldest
-  /// first.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub unknown_effects: Vec<crate::effects::UnknownEffect>,
-  /// The root session's ledger of irreversible effects that ran (the
-  /// `ran_effects_update` payload), by id.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub ran_effects: Vec<crate::effects::RanEffect>,
-  /// The session's `/loop` (off without one).
   #[serde(default)]
   pub r#loop: crate::loop_mode::LoopStatus,
-  /// The session's budget (the `budget_update` payload); `null` for a
-  /// session without one.
   #[serde(default)]
   pub budget: Option<crate::budget::BudgetReport>,
-  /// The conversation's acceptance (`acceptance_update` payload); `Null`
-  /// while it has no checks and no claim.
   #[serde(default)]
   pub acceptance: Value,
   #[serde(default)]
@@ -463,17 +317,8 @@ pub struct AgentConnectionState {
   pub active_tool_names: Vec<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub context_usage: Option<Value>,
-  /// Why the session's Python kernel cannot start, with the fix: the
-  /// session offers no `python` tool. A top-level session carries it
-  /// while that holds; the interactive client shows it as a
-  /// notification once per install state ([`crate::kernel_notice`]).
-  /// Never a session entry.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub kernel_unavailable: Option<String>,
-  /// The failure text of the tool round cap the last run stopped at
-  /// (`The run stopped at its tool round cap: <n> rounds
-  /// (maxToolRounds)`), which no transcript message carries. Attach
-  /// snapshots only.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub run_limit_error: Option<String>,
 }

@@ -2,17 +2,6 @@ import Base
 import ./wire.bend as W
 import ./job.bend as M
 
-# ffi_job_rewind: the kills of a rewind of the job table (bend/job.bend
-# `kills`) as an entry of the compiled Bend core. Request: the commit of
-# the target entry (a Maybe Nat: 0, none | 1, then the commit), then the
-# jobs of the table as a count, then per job T|F (it runs) and the commit
-# of the last entry the table saw when it started (a Maybe Nat). Reply: a
-# count, then per job, in order, T (send the kill) or F. Any other input:
-# the error form, `job_rewind: malformed request`.
-
-# Decoding
-# --------
-
 def get_commit.some(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match r:
     case W.Got{x, s}:
@@ -36,7 +25,6 @@ def get_commit.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# a commit, or none, at the start of s
 def get_commit(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_commit.go(W.get_nat(s))
 
@@ -54,7 +42,6 @@ def get_seen.go(r: W.Dec<Bool>) -> W.Dec<M.Seen>:
     case W.Bad{}:
       W.Bad{}
 
-# a job at the start of s
 def get_seen(s: String) -> W.Dec<M.Seen>:
   get_seen.go(W.get_bool(s))
 
@@ -65,7 +52,6 @@ def get_seens.cons(x: M.Seen, r: W.Dec<List<&2, M.Seen>>) -> W.Dec<List<&2, M.Se
     case W.Bad{}:
       W.Bad{}
 
-# n more jobs after the one cur answers
 def get_seens.go(n: Nat, cur: W.Dec<M.Seen>) -> W.Dec<List<&2, M.Seen>>:
   match n:
     case 0n:
@@ -81,7 +67,6 @@ def get_seens.go(n: Nat, cur: W.Dec<M.Seen>) -> W.Dec<List<&2, M.Seen>>:
         case W.Bad{}:
           W.Bad{}
 
-# the jobs, after their count r
 def get_seens(r: W.Dec<Nat>) -> W.Dec<List<&2, M.Seen>>:
   match r:
     case W.Got{n, s}:
@@ -93,9 +78,6 @@ def get_seens(r: W.Dec<Nat>) -> W.Dec<List<&2, M.Seen>>:
     case W.Bad{}:
       W.Bad{}
 
-# Encoding
-# --------
-
 def put_kills.items(xs: List<&2, Bool>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -105,9 +87,6 @@ def put_kills.items(xs: List<&2, Bool>, rest: String) -> String:
 
 def put_kills(+xs: List<&2, Bool>) -> String:
   W.put_nat(List.length(&2, Bool, xs), put_kills.items(xs, ""))
-
-# The entry
-# ---------
 
 def run.end(whole: Bool, +target: Maybe<&2, Nat>, js: List<&2, M.Seen>) -> String:
   match whole:

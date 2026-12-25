@@ -1,33 +1,5 @@
-# harness (spec): a stored tool call lifted to the current dialect of its
-# family (area call_lift), as its requirement states it ("version everything the
-# model sees": every call is stamped `family@rev`; old calls lift into the
-# current dialect so histories stay coherent across model switches;
-# replay at the same rev is byte-stable), restated without the code of
-# bend/call_lift.bend. spec/harness/lift_wire.bend holds the wire of the
-# entry. The laws of area call_lift (laws/call_lift.bend) state that the
-# code refines it. A spec: the shipped code never calls it.
-#
-# L1: a call's family is the first of the table with its name; a family
-#     the table lacks leaves the call unknown (untouched).
-# L2: a call at its family's current rev is current (untouched).
-# L3: the chain of a rev: the first step leaving it, then the first
-#     leaving the rev that one arrives at, and so on, at most as many
-#     steps as the family has; it arrives at the first step whose target
-#     is the current rev. A rev whose chain never arrives is stranded:
-#     the call is kept as stored.
-# L4: the ops of the chain's steps, in order, change the stored
-#     arguments (each kept at its index, in order): a rename moves the
-#     first argument named `from` to `to` when `to` is free (receipt
-#     renamed), else moves nothing (receipt clashed), and does nothing
-#     without a `from`; a fill adds a missing name after the others
-#     (receipt filled) and leaves a present one.
-# L5: a lifted call takes the current rev of its family.
-
 import Base
 import ../../bend/call_lift.bend as Cl
-
-# The family (L1)
-# ---------------
 
 def pick_rev(hit: Bool, c: String, rest: Maybe<&2, String>) -> Maybe<&2, String>:
   match hit:
@@ -36,7 +8,6 @@ def pick_rev(hit: Bool, c: String, rest: Maybe<&2, String>) -> Maybe<&2, String>
     case False{}:
       rest
 
-# the current rev of the first family named f
 def current(t: List<&2, Cl.Fam>, +f: String) -> Maybe<&2, String>:
   match t:
     case Nil{}:
@@ -64,7 +35,6 @@ def pick_step(hit: Bool, x: Cl.Step, rest: Maybe<&2, Cl.Step>) -> Maybe<&2, Cl.S
     case False{}:
       rest
 
-# the first step leaving rev r
 def next(ss: List<&2, Cl.Step>, +r: String) -> Maybe<&2, Cl.Step>:
   match ss:
     case Nil{}:
@@ -74,8 +44,6 @@ def next(ss: List<&2, Cl.Step>, +r: String) -> Maybe<&2, Cl.Step>:
         case Cl.Step{+a, b, o}:
           pick_step(String.eq(a, r), Cl.Step{a, b, o}, next(rest, r))
 
-# the steps from the one found to the current rev cur, at most n of them;
-# none when the chain never arrives
 def chain(n: Nat, +ss: List<&2, Cl.Step>, +cur: String, found: Maybe<&2, Cl.Step>) -> Maybe<&2, List<&2, Cl.Step>>:
   match n:
     case 0n:
@@ -122,7 +90,6 @@ def move.at(hit: Bool, a: Cl.Arg, rest: List<&2, Cl.Arg>, moved: List<&2, Cl.Arg
     case False{}:
       a <> moved
 
-# the first argument named from, now named to
 def move(args: List<&2, Cl.Arg>, +from: String, +to: String) -> List<&2, Cl.Arg>:
   match args:
     case Nil{}:
@@ -141,7 +108,6 @@ def op_rename(present: Bool, taken_to: Bool, +from: String, +to: String, +args: 
         case False{}:
           Cl.St{move(args, from, to), List.append(&2, Cl.Receipt, rs, [Cl.Renamed{from, to}])}
 
-# some argument is named k
 def taken(args: List<&2, Cl.Arg>, +k: String) -> Bool:
   match args:
     case Nil{}:
@@ -149,7 +115,6 @@ def taken(args: List<&2, Cl.Arg>, +k: String) -> Bool:
     case Con{+a, rest}:
       Bool.or(String.eq(key_of(a), k), taken(rest, k))
 
-# one op on the arguments and receipts
 def op(o: Cl.Op, st: Cl.St) -> Cl.St:
   match o:
     case Cl.Rename{+from, +to}:
@@ -161,7 +126,6 @@ def op(o: Cl.Op, st: Cl.St) -> Cl.St:
         case Cl.St{+args, rs}:
           op_fill(taken(args, key), key, json, args, rs)
 
-# the ops, in order
 def ops(os: List<&2, Cl.Op>, st: Cl.St) -> Cl.St:
   match os:
     case Nil{}:
@@ -169,7 +133,6 @@ def ops(os: List<&2, Cl.Op>, st: Cl.St) -> Cl.St:
     case Con{o, rest}:
       ops(rest, op(o, st))
 
-# the ops of a chain, step by step
 def ops_of(p: List<&2, Cl.Step>) -> List<&2, Cl.Op>:
   match p:
     case Nil{}:
@@ -179,7 +142,6 @@ def ops_of(p: List<&2, Cl.Step>) -> List<&2, Cl.Op>:
         case Cl.Step{a, b, o}:
           List.append(&2, Cl.Op, o, ops_of(rest))
 
-# the stored arguments, each kept at its index, from i
 def stored(ks: List<&2, String>, +i: Nat) -> List<&2, Cl.Arg>:
   match ks:
     case Nil{}:
@@ -215,7 +177,6 @@ def pick_steps(hit: Bool, s: List<&2, Cl.Step>, rest: List<&2, Cl.Step>) -> List
     case False{}:
       rest
 
-# the steps of the first family named f (none without one)
 def steps_of(t: List<&2, Cl.Fam>, +f: String) -> List<&2, Cl.Step>:
   match t:
     case Nil{}:
@@ -225,7 +186,6 @@ def steps_of(t: List<&2, Cl.Fam>, +f: String) -> List<&2, Cl.Step>:
         case Cl.Fam{+n, c, s}:
           pick_steps(String.eq(n, f), s, steps_of(rest, f))
 
-# the lift of call c by table t
 def lift_spec(+t: List<&2, Cl.Fam>, c: Cl.Call) -> Cl.Lift:
   match c:
     case Cl.Call{+f, r, ks}:

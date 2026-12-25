@@ -57,7 +57,6 @@ fn inherits_parent_cancellation_and_isolates_child_cancellation() {
   let parent = with_abort_signal(&parent_controller.signal(), &BACKGROUND_CONTEXT);
   let (child, child_cancel) = with_cancel(&parent);
   let (sibling, _sibling_cancel) = with_cancel(&parent);
-  // The JS abort listener: a token cancelled when the child aborts.
   let child_listener = child
     .abort_signal()
     .expect("child signal")

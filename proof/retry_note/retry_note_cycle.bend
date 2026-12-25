@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_note_cycle
-# A period of 0 or of 2 or more is a cycle (1 is excluded by the premise);
-# both texts compute to the cycle's fixed words around the count and line.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn

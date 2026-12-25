@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_left_over
-#
-# PROOF of LAW command_ffi_left_over: the encoding of a request that fits
-# reads back as the request with rest left (command_ffi_round_trip); rest
-# is not empty, so the entry answers the left-over error.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

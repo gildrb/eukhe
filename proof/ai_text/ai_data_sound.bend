@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW ai_data_sound
-#
-# PROOF: the chunks are one pass over the text they make (aitr.chunks);
-# what the reading accepts from its start is a data URL whose mime has the
-# answered length (aitr.sound: prefix, mime, mark, data states in turn).
-
 import Base
 import ../../bend/ai_text.bend as T
 import ../../laws/ai_text.bend as AiText

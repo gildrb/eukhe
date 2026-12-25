@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (slash_suggest_entry_reads), so the entry answers the code's suggestion
-# (pinned by slash_suggest_first_nearest), spelled.
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/ffi_slash_suggest.bend as FSs

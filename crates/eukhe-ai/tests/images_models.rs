@@ -102,7 +102,6 @@ fn ok_result(model: &ImageModel) -> AssistantImages {
   .expect("images result")
 }
 
-/// One recorded `generateImages` dispatch.
 #[derive(Clone)]
 struct GenerateCall {
   options: ImagesOptions,
@@ -136,7 +135,6 @@ fn ambient() -> ProviderAuth {
   }
 }
 
-/// Input of [`test_provider`].
 #[derive(Default)]
 struct TestProvider {
   id: String,
@@ -146,8 +144,6 @@ struct TestProvider {
   images: Option<Vec<&'static str>>,
 }
 
-/// TS `testProvider()`: chat streams for `test-chat` plus recording image
-/// generation for each listed images api.
 fn test_provider(input: TestProvider) -> Provider {
   let image_apis = input.images.unwrap_or_else(|| vec!["test-images"]);
   let all_models = input
@@ -220,7 +216,6 @@ fn chat_ids(models: &[Model]) -> Vec<String> {
     .collect()
 }
 
-/// The chat model ids of a provider listing.
 fn listed_chat_ids(models: &[AnyModel]) -> Vec<String> {
   chat_models(models)
     .map(|model| model.id.as_ref().to_owned())
@@ -239,8 +234,6 @@ fn with_api_key(api_key: &str) -> ModelsImagesOptions {
   options.options.request.api_key = Some(api_key.to_owned());
   options
 }
-
-// --- model discriminants ---
 
 #[test]
 fn treats_models_without_a_type_as_chat_models() {
@@ -273,14 +266,11 @@ fn treats_models_without_a_type_as_chat_models() {
     ModelType::Image
   ));
 
-  // hasApi never matches an image model, even on an equal api string
   let mut chat_api_image = image;
   chat_api_image.api = "test-chat".into();
   assert!(!has_api(&AnyModel::Image(chat_api_image), "test-chat"));
   assert!(has_api(&AnyModel::Chat(chat), "test-chat"));
 }
-
-// --- Models with image models ---
 
 #[tokio::test]
 async fn lists_models_without_a_type_as_chat_models_at_create_provider_boundaries() {
@@ -602,7 +592,6 @@ async fn returns_error_results_instead_of_rejecting() {
     .unwrap_or_default()
     .contains("Unknown provider: ghost"));
 
-  // Unconfigured auth is an error, matching stream().
   let calls = GenerateCalls::default();
   models.set_provider(test_provider(TestProvider {
     id: "p1".into(),
@@ -636,7 +625,6 @@ async fn returns_error_results_instead_of_rejecting() {
   assert_eq!(cancelled.stop_reason, ImagesStopReason::Aborted);
   assert!(recorded(&calls).is_empty());
 
-  // A provider without any images implementation rejects image models it lists.
   models.set_provider(
     create_provider(CreateProviderOptions {
       id: "chat-only".into(),
@@ -660,7 +648,6 @@ async fn returns_error_results_instead_of_rejecting() {
     .unwrap_or_default()
     .contains("does not support image generation"));
 
-  // An images map without the model's api yields a provider error result.
   models.set_provider(test_provider(TestProvider {
     id: "wrong-api".into(),
     models: Some(vec![AnyModel::Image(image_model("wrong-api", "i"))]),
@@ -681,8 +668,6 @@ async fn returns_error_results_instead_of_rejecting() {
     .contains("no image generation implementation for \"test-images\""));
 }
 
-/// Closest Rust equivalent: `Models::generate_images` narrows with
-/// `assert_image_model`, which rejects chat models.
 #[test]
 fn rejects_chat_models_at_the_image_entry_point_at_runtime() {
   let chat = AnyModel::Chat(chat_model("p1", "chat"));
@@ -690,8 +675,6 @@ fn rejects_chat_models_at_the_image_entry_point_at_runtime() {
   assert!(error.message.contains("is not an image model"));
 }
 
-/// Closest Rust equivalent: the stream entry points narrow with
-/// `assert_chat_model`, which rejects image models.
 #[test]
 fn rejects_image_models_at_the_stream_entry_points_at_runtime() {
   let image = AnyModel::Image(image_model("p1", "model-a"));
@@ -832,7 +815,6 @@ async fn builtin_models_exposes_openrouter_image_models_under_the_openrouter_pro
     .iter()
     .all(|model| model.provider() == "openrouter"));
 
-  // One upstream id can expose separate chat and image operations.
   let chat = models
     .get_model("openrouter", "google/gemini-3-pro-image")
     .expect("chat");
@@ -843,7 +825,6 @@ async fn builtin_models_exposes_openrouter_image_models_under_the_openrouter_pro
     Some("openrouter-images".to_owned())
   );
 
-  // One credential covers both.
   let api_key = |result: Option<AuthResult>| result.and_then(|result| result.auth.api_key);
   assert_eq!(
     api_key(

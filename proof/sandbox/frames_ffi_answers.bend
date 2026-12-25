@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW frames_ffi_answers
-# The entry answers as the laws spell; the reader reads back the request
-# Rust writes.
-
 import Base
 import ../../bend/ffi_frames.bend as FFr
 import ../../bend/wire.bend as Wr

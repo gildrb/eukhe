@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shell_verdict_concat
-#
-# PROOF: a verdict is a refusal exactly when some part writes an own path
-# (svc.refused_of); some part of ps then qs does exactly when some part of
-# ps does or some part of qs does (svc.mine_app, by induction on ps).
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

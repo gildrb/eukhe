@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW autonomous_asks_iff
-
 import Base
 import ../../bend/autonomous.bend as Au
 import ../../spec/autonomous/autonomous.bend as SpA

@@ -5,8 +5,6 @@ use super::{
   AgentView, DaemonCommand, Duration, Map, SessionUi, StatusKind, UI_REQUEST_TIMEOUT_MS,
 };
 
-/// What `/diff` compares with, from the text after it (any ASCII case):
-/// `None` for a word it does not take.
 fn diff_scope(args: &str) -> Option<DiffScope> {
   match args.trim() {
     "" => Some(DiffScope::Turn),
@@ -16,8 +14,6 @@ fn diff_scope(args: &str) -> Option<DiffScope> {
 }
 
 impl SessionUi {
-  /// The end-of-run message of a root run: one notice holding the whole
-  /// text.
   pub(super) fn push_run_report(&mut self, text: &str, view: &mut AgentView) {
     view.push_entry(super::ChatEntry::Status {
       text: text.to_owned(),
@@ -27,8 +23,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/effects`' first part: the session's ledger of irreversible
-  /// effects that ran.
   pub(super) async fn list_ran_effects(&mut self, view: &mut AgentView) {
     let Some(RanEffectsReply { effects }) = self
       .request_json(
@@ -47,9 +41,6 @@ impl SessionUi {
     self.plain_row(&ledger_text(&effects), view);
   }
 
-  /// `/undo`: restore the workspace to the start of the newest prompt not
-  /// undone; the reply names what it restored and the irreversible
-  /// effects of that prompt's run it could not take back.
   pub(super) async fn handle_undo_command(&mut self, args: &str, view: &mut AgentView) {
     if !args.trim().is_empty() {
       self.note_as("Usage: /undo", StatusKind::Warning, view);
@@ -72,8 +63,6 @@ impl SessionUi {
     self.plain_row(undo_text(&reply).trim_end(), view);
   }
 
-  /// `/diff [all]`: what changed since the last prompt started, or since
-  /// the session's first prompt.
   pub(super) async fn handle_diff_command(&mut self, args: &str, view: &mut AgentView) {
     let Some(scope) = diff_scope(args) else {
       self.note_as("Usage: /diff [all]", StatusKind::Warning, view);

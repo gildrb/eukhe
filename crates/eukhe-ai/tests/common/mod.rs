@@ -19,13 +19,11 @@ use eukhe_types::pi_ai::{
 };
 use futures::future::BoxFuture;
 
-/// Every built-in provider, auth from the request and the environment.
 #[must_use]
 pub fn env_models() -> Models {
   builtin_models(CreateModelsOptions::default())
 }
 
-/// `Date.now()`.
 #[must_use]
 pub fn now() -> u64 {
   u64::try_from(
@@ -36,14 +34,12 @@ pub fn now() -> u64 {
   .unwrap_or_default()
 }
 
-/// `Date.now()` as a JS number.
 #[must_use]
 #[allow(clippy::cast_precision_loss)] // Epoch milliseconds stay below 2^53.
 pub fn now_f64() -> f64 {
   now() as f64
 }
 
-/// A thrown `Error(message)`.
 #[must_use]
 pub fn error(message: &str) -> Thrown {
   ErrorObject::new(message).thrown()
@@ -90,7 +86,6 @@ pub fn done_message(model: &Model, text: &str) -> AssistantMessage {
   }
 }
 
-/// A user message with string content.
 #[must_use]
 pub fn user(text: &str) -> Message {
   Message::User(UserMessage {
@@ -99,7 +94,6 @@ pub fn user(text: &str) -> Message {
   })
 }
 
-/// `{ messages: [{ role: "user", content: "hi" }] }`.
 #[must_use]
 pub fn context() -> Context {
   Context {
@@ -109,7 +103,6 @@ pub fn context() -> Context {
   }
 }
 
-/// One recorded provider dispatch.
 #[derive(Debug, Clone)]
 pub struct ProviderCall {
   pub model: Model,
@@ -128,7 +121,6 @@ pub fn recorded(calls: &Calls) -> Vec<ProviderCall> {
   calls.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// A stream that starts and finishes with "ok".
 #[must_use]
 pub fn ok_stream(model: &Model) -> AssistantMessageEventStream {
   let stream = AssistantMessageEventStream::new();
@@ -144,7 +136,6 @@ pub fn ok_stream(model: &Model) -> AssistantMessageEventStream {
   stream
 }
 
-/// Streams that never produce events.
 #[must_use]
 pub fn silent_streams() -> ProviderStreams {
   ProviderStreams {
@@ -169,7 +160,6 @@ type ApiKeyLoginFn = Arc<
     + Sync,
 >;
 
-/// An api-key auth built from closures (the TS object literals).
 #[derive(Clone)]
 pub struct FnApiKeyAuth {
   pub name: String,
@@ -245,13 +235,11 @@ impl ApiKeyAuth for FnApiKeyAuth {
   }
 }
 
-/// Ambient auth for keyless test providers: configured, no auth values.
 #[must_use]
 pub fn ambient_auth() -> Arc<dyn ApiKeyAuth> {
   FnApiKeyAuth::new("Ambient", |_| async { Ok(Some(AuthResult::default())) }).arc()
 }
 
-/// `credential?.key ?? key`, source "stored" / "env".
 #[must_use]
 pub fn env_key_auth(key: Option<&str>) -> FnApiKeyAuth {
   let key = key.map(str::to_owned);
@@ -287,7 +275,6 @@ pub fn env_key_auth(key: Option<&str>) -> FnApiKeyAuth {
 type RefreshFn =
   Arc<dyn Fn(OAuthCredential) -> BoxFuture<'static, Result<OAuthCredential, Thrown>> + Send + Sync>;
 
-/// TS `testOAuth()`: refresh returns the credential; auth uses `access`.
 #[derive(Clone)]
 pub struct TestOAuth {
   pub refresh: RefreshFn,
@@ -359,7 +346,6 @@ impl OAuthAuth for TestOAuth {
   }
 }
 
-/// Input of [`test_provider`].
 #[derive(Default)]
 pub struct TestProvider {
   pub id: String,
@@ -370,7 +356,6 @@ pub struct TestProvider {
   pub calls: Option<Calls>,
 }
 
-/// TS `testProvider()`: a handwritten provider answering "ok".
 #[must_use]
 pub fn test_provider(input: TestProvider) -> Provider {
   let models: Arc<[AnyModel]> = input
@@ -428,7 +413,6 @@ pub fn test_provider(input: TestProvider) -> Provider {
   }
 }
 
-/// Persists `credential` through the single write path.
 pub async fn store(credentials: &dyn CredentialStore, provider_id: &str, credential: Credential) {
   credentials
     .modify(
@@ -440,40 +424,32 @@ pub async fn store(credentials: &dyn CredentialStore, provider_id: &str, credent
     .expect("store credential");
 }
 
-/// `{ type: "oauth", access, refresh, expires }`.
 #[must_use]
 pub fn oauth(access: &str, refresh: &str, expires: f64) -> Credential {
   Credential::OAuth(OAuthCredential::new(refresh, access, expires))
 }
 
-/// `{ type: "api_key", key }`.
 #[must_use]
 pub fn api_key(key: &str) -> Credential {
   Credential::ApiKey(ApiKeyCredential::with_key(key))
 }
 
-/// Zero-cost text-only test model cost.
 #[must_use]
 pub fn zero_cost() -> ModelCost {
   ModelCost::default()
 }
 
-/// `["text"]`.
 #[must_use]
 pub fn text_input() -> Vec<Modality> {
   vec![Modality::Text]
 }
 
-/// How [`json_matches`] compares objects.
 #[derive(Clone, Copy)]
 enum JsonMatch {
-  /// vitest `toEqual`: same keys.
   Exact,
-  /// vitest `toMatchObject`: `expected` keys only.
   Subset,
 }
 
-/// JS-number-aware recursive comparison (`1` equals `1.0`).
 fn json_matches(actual: &serde_json::Value, expected: &serde_json::Value, mode: JsonMatch) -> bool {
   use serde_json::Value;
   match (actual, expected) {
@@ -495,7 +471,6 @@ fn json_matches(actual: &serde_json::Value, expected: &serde_json::Value, mode: 
   }
 }
 
-/// vitest `expect(actual).toEqual(expected)` on serialized values.
 #[track_caller]
 pub fn assert_json_eq<T: serde::Serialize>(actual: &T, expected: &serde_json::Value) {
   let actual = serde_json::to_value(actual).expect("serialize");
@@ -505,7 +480,6 @@ pub fn assert_json_eq<T: serde::Serialize>(actual: &T, expected: &serde_json::Va
   );
 }
 
-/// vitest `expect(actual).toMatchObject(expected)` on serialized values.
 #[track_caller]
 pub fn assert_match_object<T: serde::Serialize>(actual: &T, expected: &serde_json::Value) {
   let actual = serde_json::to_value(actual).expect("serialize");

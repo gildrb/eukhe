@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW task_life_terminal_absorbs
-#
-# PROOF: a terminal state refuses before it reads the transition, and
-# resume keeps it: both compute.
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

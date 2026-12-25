@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW sel_copy_anchor_to_head
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
 import ./base.bend as LS
 import ./sel_release_copies.bend as PSelReleaseCopies
-
-# A first press holds the button at a (Pressed); a drag to a cell h on
-# screen keeps h (the clamp moves nothing) and, h being another cell,
-# selects from a to h; the release copies that range (LAW
-# sel_release_copies).
 
 def scah.clamp(+hr: Nat, +hc: Nat, +lo: Nat, +hi: Nat, l1: {Nat.is_lt(hr, lo) == False{} : Bool}, l2: {Nat.is_lt(hi, hr) == False{} : Bool}) -> {M.clamp(M.Cell{hr, hc}, lo, hi) == M.Cell{hr, hc} : M.Cell}:
   %Equal.sym(Bool, Nat.is_lt(hr, lo), False{}, l1) : {M.Cell{Bool.pick(Nat, _, lo, Bool.pick(Nat, Nat.is_lt(hi, hr), hi, hr)), hc} == M.Cell{hr, hc} : M.Cell}

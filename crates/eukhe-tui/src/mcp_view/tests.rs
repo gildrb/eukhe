@@ -85,8 +85,6 @@ fn renders_the_ts_inline_panel_shape() {
     "status flush right: {selected}"
   );
   assert_eq!(rows.len(), 10, "the fixed frame: {rows:?}");
-  // The user stdio row's detail falls back to its status (no
-  // description); the hint names the accounts step.
   let detail = rows
     .iter()
     .position(|row| row == " Connected")
@@ -101,7 +99,6 @@ fn renders_the_ts_inline_panel_shape() {
     " up/down navigate - Enter manage accounts - Esc close",
     "the hint row"
   );
-  // The notion row carries the record's tool count.
   view.handle_key("down", &kb());
   let rows = frame_text(&mut view);
   let selected = rows
@@ -135,8 +132,6 @@ fn the_frame_height_stays_within_the_viewport_budget() {
   let data = json!({ "connections": [], "services": services });
   let mut view = McpView::from_response(&data, 19);
   let lines = view.render(&theme(), 110, &kb());
-  // search field (3) + window (8) + counter (1) + blank (1) +
-  // detail (1) + hint (1).
   assert_eq!(lines.len(), 15, "the dock stays inside its budget");
   assert!(
     lines.iter().any(|line| {
@@ -148,8 +143,6 @@ fn the_frame_height_stays_within_the_viewport_budget() {
     }),
     "the scroll counter renders"
   );
-  // A short viewport drops the detail line instead of the search
-  // field: the frame only shrinks.
   let mut view = McpView::from_response(&data, 7);
   let rows = frame_text(&mut view);
   assert_eq!(rows[0], "-".repeat(110), "the search field stays");
@@ -169,8 +162,6 @@ fn the_frame_height_stays_within_the_viewport_budget() {
     !rows.iter().any(|row| row.contains("(1/69)")),
     "no scroll indicator in the too-short frame: {rows:?}"
   );
-  // The selected not-connected catalog row's action names the
-  // hint (TS `actionText`): no `Enter select` filler.
   assert_eq!(
     rows.last().map(String::as_str),
     Some(" up/down navigate - Enter connect - Esc close"),
@@ -287,7 +278,6 @@ fn escape_cancels() {
 #[test]
 fn search_ranks_identity_fields_before_descriptions() {
   let mut view = McpView::from_response(&catalog_response(), 19);
-  // "github" matches the identity field first.
   for character in "github".chars() {
     view.handle_key(&character.to_string(), &kb());
   }
@@ -300,7 +290,6 @@ fn search_ranks_identity_fields_before_descriptions() {
     selected.starts_with("> GitHub"),
     "identity ranks first: {selected} (all: {rows:?})"
   );
-  // The alias band: "linear-app" finds Linear.
   let mut view = McpView::from_response(&catalog_response(), 19);
   for character in "linear-app".chars() {
     view.handle_key(&character.to_string(), &kb());
@@ -310,7 +299,6 @@ fn search_ranks_identity_fields_before_descriptions() {
     rows.iter().any(|row| row.contains("Linear")),
     "alias band: {rows:?}"
   );
-  // Every token must match: "linear github" matches nothing.
   let mut view = McpView::from_response(&catalog_response(), 19);
   for character in "linear github".chars() {
     view.handle_key(&character.to_string(), &kb());
@@ -348,16 +336,11 @@ fn search_scores_match_the_ts_bands() {
       .find(|row| row.target() == id)
       .expect("row")
   };
-  // The exact band.
   assert_eq!(row_search_score(row("linear"), "linear"), Some(SCORE_EXACT));
-  // The prefix band: "linear" prefixes both; the remaining-length
-  // tiebreak scores the longer label.
   assert_eq!(
     row_search_score(row("linear-support"), "linear"),
     Some(SCORE_PREFIX + 8.0 * 0.01)
   );
-  // The description band only when no identity field matched: a
-  // word-start match there outranks a substring match.
   let github = json!({
       "serviceId": "github", "label": "GitHub", "aliases": [],
       "description": "timelinearity charts"
@@ -367,8 +350,6 @@ fn search_scores_match_the_ts_bands() {
     row_search_score(&github, "linear"),
     Some(SCORE_DESCRIPTION_SUBSTRING + 4.0 * 0.01)
   );
-  // The subsequence fallback with its run floor: "crdb"-style
-  // abbreviations match, scattered matches do not.
   let cockroach = json!({
       "serviceId": "cockroachdb", "label": "CockroachDB", "aliases": [],
       "description": "the SQL database"
@@ -381,7 +362,6 @@ fn search_scores_match_the_ts_bands() {
     None,
     "the scattered match is rejected"
   );
-  // The sum: a two-token query sums each token's best field score.
   let notion = json!({
       "serviceId": "notion", "label": "Notion", "aliases": [],
       "description": "Notion workflows."
@@ -407,7 +387,6 @@ fn the_empty_roster_renders_the_empty_message() {
     " up/down navigate - Esc close",
     "no action filler in the hint (TS)"
   );
-  // A query with no matches.
   let mut view = McpView::from_response(&catalog_response(), 19);
   for character in "zzz".chars() {
     view.handle_key(&character.to_string(), &kb());
@@ -455,8 +434,6 @@ fn typing_filters_by_label_and_alias() {
 
 #[test]
 fn scoring_measures_utf16_units_like_ts() {
-  // The prefix tiebreak: the rest after the emoji prefix is one
-  // more emoji -- TWO UTF-16 units, not one char (TS `.length`).
   assert_eq!(
     identity_match_score("\u{1f600}\u{1f600}", "\u{1f600}"),
     Some(SCORE_PREFIX + 2.0 * 0.01),
@@ -486,7 +463,6 @@ fn the_empty_state_needs_its_window_budget() {
     !rows.iter().any(|row| row.contains("No external services")),
     "the message stays behind its budget: {rows:?}"
   );
-  // Once the viewport budgets the two rows, the message rides.
   let mut view = McpView::from_response(&data, 6);
   let rows = frame_text(&mut view);
   assert!(
@@ -499,8 +475,6 @@ fn the_empty_state_needs_its_window_budget() {
 #[test]
 fn narrow_rows_shorten_the_trailing_status() {
   let theme = theme();
-  // Width 24: the trailing budget is 17, so the 19-wide status
-  // SHORTENS with the ellipsis instead of dropping off the row.
   let row = crate::menu_panel::menu_row(
     &theme,
     24,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_compacts_when_window_ran_out
-#
-# PROOF: the premises make the window test true (LR.str.bound_true); a cuttable stop whose window ran out compacts.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

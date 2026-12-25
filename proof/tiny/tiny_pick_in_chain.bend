@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_pick_in_chain
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny
@@ -15,9 +13,6 @@ def pn.or_r(x: Bool, +a: Bool, h: {a == True{} : Bool}) -> {Bool.or(x, a) == Tru
       {==}
     case False{}:
       h
-
-# Picks
-# -----
 
 def pn.PD(p: Tn.Pick, u: Type, n: Type) -> Type:
   match p:
@@ -40,7 +35,6 @@ def pn.use_m(p: Tn.Pick) -> Nat:
 def pn.use_inj(-a: Nat, -b: Nat, e: {Tn.Use{a} == Tn.Use{b} : Tn.Pick}) -> {a == b : Nat}:
   Equal.cong(Tn.Pick, Nat, p => pn.use_m(p), Tn.Use{a}, Tn.Use{b}, e)
 
-# a scan that uses m found it in the chain and available
 def pn.go_in(chain: List<&2, Nat>, +up: List<&2, Nat>, +m: Nat, hit: Bool, eh: {Tn.up.at(chain, up) == hit : Bool}, used: {Tn.pick.go(chain, up, hit) == Tn.Use{m} : Tn.Pick}) -> {Bool.and(Tn.elem(chain, m), Tn.elem(up, m)) == True{} : Bool}:
   match chain:
     case Nil{}:
@@ -57,13 +51,8 @@ def pn.go_in(chain: List<&2, Nat>, +up: List<&2, Nat>, +m: Nat, hit: Bool, eh: {
           +hu = LA.tiny.pn.and_r(Tn.elem(rest, m), Tn.elem(up, m), ih)
           tiny.pn.and_t(Bool.or(Nat.is_eq(h, m), Tn.elem(rest, m)), Tn.elem(up, m), pn.or_r(Nat.is_eq(h, m), Tn.elem(rest, m), hr), hu)
 
-# The laws
-# --------
-
 def pn.tiny_pick_in_chain(+chain: List<&2, Nat>, +up: List<&2, Nat>, +m: Nat, used: {Tn.pick(chain, up) == Tn.Use{m} : Tn.Pick}) -> {Bool.and(Tn.elem(chain, m), Tn.elem(up, m)) == True{} : Bool}:
   pn.go_in(chain, up, m, Tn.up.at(chain, up), {==}, used)
-
-# (S9) Local tiny models
 
 def Tiny.tiny_pick_in_chain(chain, up, m, used):
   pn.tiny_pick_in_chain(chain, up, m, used)

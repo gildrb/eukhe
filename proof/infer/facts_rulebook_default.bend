@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_rulebook_default
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/infer.bend as If

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_skip_names_first_failure
-#
-# PROOF: the notes are one report a file (dcq.notes); the untried file's report names the first failure (dcq.rep_at), which is at the count of the files before it (dcq.ff_front).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

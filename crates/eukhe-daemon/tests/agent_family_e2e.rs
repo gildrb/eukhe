@@ -44,10 +44,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The parent worker's real authentication token from its worker descriptor
-/// (`daemon-workers/<instance>/<active-session-id>.json`): the family
-/// roster (`list_agent_peers`) is worker-token gated, so the family view
-/// needs the live token the supervisor issued the parent.
 fn parent_worker_token(agent_dir: &Path, active_session_id: &str) -> String {
   let instances = std::fs::read_dir(agent_dir.join("daemon-workers")).expect("daemon-workers");
   for instance in instances.flatten() {
@@ -84,7 +80,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<30, 60>;
 
 impl Client {
@@ -111,9 +106,6 @@ impl Client {
   }
 }
 
-/// The child's reply turn: a kernel `agent_message.send` addressed to the
-/// parent (no receiver name: the parent is the only Parent member), with
-/// the receipt recorded on disk for the test to read.
 fn child_cell(receipts_dir: &Path) -> String {
   let receipt_path = receipts_dir.join("child-reply.json").display().to_string();
   let error_path = receipts_dir.join("child-reply.error").display().to_string();
@@ -122,8 +114,6 @@ fn child_cell(receipts_dir: &Path) -> String {
     )
 }
 
-/// The child's scripted responses: text for the spawn prompt, then a
-/// parent-directed reply turn for each delivered agent message.
 fn child_responses(receipts_dir: &Path) -> Value {
   let cell = child_cell(receipts_dir);
   let reply = json!([
@@ -143,7 +133,6 @@ fn child_responses(receipts_dir: &Path) -> Value {
   ])
 }
 
-/// One faux-engine script written to disk.
 fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
   let path = dir.join(format!("{name}.json"));
   std::fs::write(
@@ -154,8 +143,6 @@ fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
   path
 }
 
-/// The receipts-dir listing for a timeout message (what the workers
-/// actually recorded so far).
 fn receipt_listing(dir: &Path) -> String {
   let mut names: Vec<String> = std::fs::read_dir(dir).map_or_default(|entries| {
     entries
@@ -167,9 +154,6 @@ fn receipt_listing(dir: &Path) -> String {
   names.join(", ")
 }
 
-/// The supervisor-under-test's stderr tail for a timeout message: the
-/// daemon log sits beside the receipts dir (both e2e layouts root it at
-/// `<tempdir>/daemon.sock`), and worker or spawn failures surface there.
 fn daemon_log_tail(receipts_dir: &Path) -> String {
   let root = receipts_dir.parent().unwrap_or(receipts_dir);
   std::fs::read_to_string(root.join("daemon.sock").with_extension("daemon.log"))
@@ -183,15 +167,10 @@ fn daemon_log_tail(receipts_dir: &Path) -> String {
     .collect()
 }
 
-/// The roster id of the `index`-th spawned child.
 fn child_id(index: u32) -> String {
   format!("sub-0000000{index}")
 }
 
-/// Spawn one child through the durable host, admit its task, and
-/// long-poll it until its spawn turn settles (the parent's
-/// `eukhe.rlm.child` task drives exactly these keyed calls). Bounded: a
-/// child that never settles fails loudly with the daemon log tail.
 async fn spawn_settled_child(
   children: &SupervisorChildSessions,
   index: u32,
@@ -257,15 +236,6 @@ async fn spawn_settled_child(
   }
 }
 
-/// A recorded JSON file, waiting for the turn that writes it. The
-/// recording cell writes the receipt non-atomically (`open(w).write`),
-/// so the file can exist while its content is still empty or partial:
-/// readiness is a successful parse, not file existence — a read that
-/// does not parse yet polls on like a missing one until the deadline.
-/// The deadline panic carries what the next diagnosis needs: the
-/// receipts recorded so far, the cell's error record when one exists (a
-/// failed kernel cell writes its traceback there), and the daemon log
-/// tail.
 fn read_recorded(dir: &Path, name: &str) -> Value {
   let path = dir.join(name);
   let deadline = Instant::now() + Duration::from_secs(30);
@@ -289,7 +259,6 @@ kernel error record: {}; daemon log tail: {}",
   }
 }
 
-/// One `agent_message.send` host request through the real handler map.
 async fn send_agent_message(
   handlers: &HostRequestHandlers,
   receiver_name: &str,
@@ -306,10 +275,6 @@ async fn send_agent_message(
   .await
 }
 
-/// Verifier: the parent session's family view includes its spawned RLM
-/// child; a child-directed `agent_message.send` resolves by name, by RLM
-/// child id, and by persisted session id, delivers into the real child
-/// worker, and the child's own parent-directed reply delivers back.
 #[tokio::test]
 async fn parent_child_agent_message_round_trip_end_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -320,8 +285,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   let receipts_dir = dir.path().join("receipts");
   std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
 
-  // The parent session: a real worker (the child's reply target) whose
-  // script only needs to absorb the reply turns.
   let parent_script = write_faux_script(
     dir.path(),
     "parent",
@@ -334,7 +297,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   );
   let child_script = write_faux_script(dir.path(), "child", &child_responses(&receipts_dir));
 
-  // The supervisor passes the kernel python to the workers it launches.
   let _daemon = spawn_supervisor(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
@@ -397,8 +359,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     Box::pin(async move { Ok(vec![family_child]) })
   }));
 
-  // The parent-side controller: the same wiring the worker's engine
-  // performs (family + delivery over the supervisor link).
   let own_summary = json!({
       "activeSessionId": parent_active_session_id,
       "sessionId": parent_session_id,
@@ -423,8 +383,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   let mut handlers = HostRequestHandlers::default();
   register_agent_message_host_handlers(Arc::clone(&controller) as Arc<_>, &mut handlers);
 
-  // The family view lists the child (by every identifier form) and no
-  // phantom sibling for it.
   let family = family_controller.family().await.expect("family");
   let child_members: Vec<_> = family
     .iter()
@@ -501,11 +459,8 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   );
   assert_eq!(child_receipt["receiverRole"], "parent", "{child_receipt}");
 
-  // The parent rendered every reply prompt from the child's name.
   client.wait_idle("w-parent", &parent_active_session_id);
   let parent_messages = client.messages("gm-parent", &parent_active_session_id);
-  // The reply prompt carries the child relationship label (the TS
-  // `child:<name>` sender prefix for subagent-origin messages).
   assert_eq!(
     parent_messages
       .matches("[agent-message from child:kid]")
@@ -513,8 +468,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
     3,
     "the parent rendered every child reply: {parent_messages}"
   );
-  // Each reply's card carries the body twice (row content plus
-  // details.message), so three replies render the body six times.
   assert_eq!(
     parent_messages.matches("kid reply").count(),
     6,
@@ -522,8 +475,6 @@ async fn parent_child_agent_message_round_trip_end_to_end() {
   );
 }
 
-/// One recorded-JSON helper cell body: run one `host_request` and record
-/// its result (or the failure text) under a name.
 fn record_cell(request: &str, name: &str, receipts_dir: &Path) -> String {
   let receipt_path = receipts_dir
     .join(format!("{name}.json"))
@@ -538,7 +489,6 @@ fn record_cell(request: &str, name: &str, receipts_dir: &Path) -> String {
     )
 }
 
-/// A faux turn running one kernel cell.
 fn cell_turn(code: &str) -> Value {
   json!([
       { "content": [
@@ -548,16 +498,6 @@ fn cell_turn(code: &str) -> Value {
   ])
 }
 
-/// Verifier (the misroute regression, all through the real workers' own
-/// kernels): an agent reaches only its parent and its own children, by
-/// durable parent edges, never by names or runtime kinds. A second
-/// root's child is NOT addressable by name (the probe fails closed), a
-/// broadcast reaches only the caller's own children, the child's
-/// parent-reply targets its true parent with the `child:` label, the
-/// supervisor refuses an agent's message to a sibling root or to another
-/// family's subagent, and the observe roster lists only true edges:
-/// kid-a's own spawned grandchild is kid-a's child and never in the
-/// root's roster, and the other family's rows never enter either roster.
 #[tokio::test]
 async fn family_edges_never_cross_families_end_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -568,8 +508,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   let receipts_dir = dir.path().join("receipts");
   std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
 
-  // Parent-a's one kernel turn records its own observe roster and its
-  // broadcast receipts (its real worker token authorizes the roster).
   let parent_a_cell = format!(
     "{}\n{}",
     record_cell(r#""agent_observe.list""#, "parent-observe", &receipts_dir),
@@ -591,7 +529,6 @@ async fn family_edges_never_cross_families_end_to_end() {
         { "text": "parent-a turn done" },
     ]),
   );
-  // Parent-b only absorbs turns (a sibling root on the receiving side).
   let sibling_root_script = write_faux_script(
     dir.path(),
     "parent-b",
@@ -615,8 +552,6 @@ async fn family_edges_never_cross_families_end_to_end() {
     ),
     record_cell(r#""agent_observe.list""#, "kid-observe", &receipts_dir),
   ];
-  // One scripted turn per cell: the tool-call entry, then the text
-  // entry that closes it (a nested array is not a valid script).
   let mut kid_responses = vec![
     json!({ "text": "kid spawned" }),
     json!({ "text": "kid absorbed the broadcast" }),
@@ -728,8 +663,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   let (kid_a_active, kid_a_session, kid_a_file) = &kids[0];
   let second_kid_active = &kids[1].0;
 
-  // A sibling root is not kin: the supervisor refuses its agent-origin
-  // message to parent-a before any delivery.
   client.send_command(
     "sibling-root-to-parent-a",
     &json!({
@@ -765,8 +698,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   client.wait_idle("w-parent-a-cells", parent_a_active);
   let _parent_broadcast = read_recorded(&receipts_dir, "parent-broadcast.json");
 
-  // Drive kid-a's kernel turns: the cross-family name probe, the
-  // parent reply, and its own broadcast.
   let drive_kid_turn = |client: &mut Client, id: &str, message: &str| {
     client.send_command(
       id,
@@ -814,11 +745,7 @@ async fn family_edges_never_cross_families_end_to_end() {
   assert_eq!(grandkid.session_name, "grandkid");
   let grandkid_active = grandkid.active_session_id;
 
-  // Kid-a's own observe roster: the grandchild nests under its true
-  // parent.
   drive_kid_turn(&mut client, "to-kid-4", "drive the kid observe");
-  // The cross-family name probe fails closed: the kernel raises the
-  // host error (the other family's session is no child of kid-a).
   let Ok(crossed) = std::fs::read_to_string(receipts_dir.join("kid-sibling-cross.error")) else {
     let transcript = client.messages("gm-kid-debug", kid_a_active);
     eprintln!("KEEP-DIR {}", dir.path().display());
@@ -839,7 +766,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   if let Ok(error) = std::fs::read_to_string(receipts_dir.join("kid-parent-reply.error")) {
     panic!("kid kernel cell failed: {error}");
   }
-  // The parent reply reaches the TRUE parent by its durable edge.
   let parent_reply = read_recorded(&receipts_dir, "kid-parent-reply.json");
   assert_eq!(
     parent_reply["target"]["activeSessionId"], *parent_a_active,
@@ -910,13 +836,9 @@ async fn family_edges_never_cross_families_end_to_end() {
     "the other family never enters kid-a's roster: {kid_roster:?}"
   );
 
-  // The parent's kernel cells ran on the gate drive above; read their
-  // receipts.
   if let Ok(error) = std::fs::read_to_string(receipts_dir.join("parent-observe.error")) {
     panic!("parent kernel cell failed: {error}");
   }
-  // The parent's observe roster: itself (isCurrent) and its own child —
-  // never the sibling root or another family's subagent.
   let roster = read_recorded(&receipts_dir, "parent-observe.json");
   let roster = roster
     .get("agents")
@@ -953,7 +875,6 @@ async fn family_edges_never_cross_families_end_to_end() {
       .any(|summary| { summary["activeSessionId"].as_str() == Some(second_kid_active.as_str()) }),
     "another family's subagent is never in the observe roster: {roster:?}"
   );
-  // The grandchild is never in the root's roster: it is kid-a's child.
   assert!(
     !roster
       .iter()
@@ -963,8 +884,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   if let Ok(error) = std::fs::read_to_string(receipts_dir.join("parent-broadcast.error")) {
     panic!("parent kernel cell failed: {error}");
   }
-  // The parent's broadcast reaches only its own child — never its
-  // sibling root or the other family's child.
   let parent_broadcast = read_recorded(&receipts_dir, "parent-broadcast.json");
   let mut parent_targets: Vec<&str> = parent_broadcast["receipts"]
     .as_array()
@@ -1019,12 +938,6 @@ async fn family_edges_never_cross_families_end_to_end() {
   );
 }
 
-/// Verifier (TS #2529): a parent renames one of its direct children
-/// through the durable child host (the call the parent's `rlm.rename`
-/// handler issues). The supervisor's reservation ladder admits the unique
-/// name, the child worker persists it and leaves the ` by parent`
-/// transcript notice, and the child's RLM ledger edge carries the new
-/// name.
 #[tokio::test]
 async fn parent_renames_a_child_end_to_end() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -1033,7 +946,6 @@ async fn parent_renames_a_child_end_to_end() {
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-  // The parent absorbs turns; the child only runs its spawn turn.
   let parent_script = write_faux_script(
     dir.path(),
     "parent",
@@ -1107,7 +1019,6 @@ async fn parent_renames_a_child_end_to_end() {
     .await
     .expect("the rename");
 
-  // The child's transcript carries the parent-directed notice.
   client.wait_idle("w-child-rename", &child_active_session_id);
   let child_messages = client.messages("gm-child-rename", &child_active_session_id);
   assert!(
@@ -1118,8 +1029,6 @@ async fn parent_renames_a_child_end_to_end() {
     "the renamed session sees the notice: {child_messages}"
   );
 
-  // The child's RLM ledger edge carries the new name (the passive roster
-  // keeps it after passivation).
   let ledger = eukhe_daemon::rlm_ledger::RlmSpawnLedger::new(&agent_dir, &sessions_dir, |_| {});
   let edges = ledger.edges(true).expect("ledger edges");
   let edge = edges

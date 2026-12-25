@@ -10,9 +10,6 @@ use super::types::{
 use crate::utils::diagnostics::Thrown;
 
 impl ApiKeyCredential {
-  /// The stored credential as an auth result: a non-empty `key` resolves
-  /// as an api-key auth carrying the credential's env, source
-  /// "stored credential". `None`: no usable key.
   pub(crate) fn stored_auth(&self) -> Option<AuthResult> {
     let key = self.key.as_deref().filter(|key| !key.is_empty())?;
     Some(AuthResult {
@@ -27,13 +24,7 @@ impl ApiKeyCredential {
 }
 
 impl ProviderAuthInteraction {
-  /// Prompts for a secret API key, checking the abort signal before and
-  /// after the prompt; the entered key becomes an api-key credential.
-  ///
   /// # Errors
-  ///
-  /// The abort reason when the signal aborts, or whatever the app's
-  /// prompt fails with (cancel/abort).
   pub(crate) async fn prompt_api_key(&self, message: String) -> Result<ApiKeyCredential, Thrown> {
     self.signal.throw_if_aborted()?;
     let key = self
@@ -100,9 +91,6 @@ impl ApiKeyAuth for EnvApiKeyAuth {
   }
 }
 
-/// Standard api-key auth: a stored credential key wins, otherwise the first
-/// set env var resolves. Includes a `login` that prompts for the key.
-/// Providers with non-standard resolution write their own [`ApiKeyAuth`].
 #[must_use]
 pub fn env_api_key_auth(name: &str, env_vars: &[&str]) -> Arc<dyn ApiKeyAuth> {
   Arc::new(EnvApiKeyAuth {
@@ -111,11 +99,9 @@ pub fn env_api_key_auth(name: &str, env_vars: &[&str]) -> Arc<dyn ApiKeyAuth> {
   })
 }
 
-/// Loads an [`OAuthAuth`] on first use.
 pub type OAuthLoader =
   Arc<dyn Fn() -> BoxFuture<'static, Result<Arc<dyn OAuthAuth>, Thrown>> + Send + Sync>;
 
-/// Input of [`lazy_oauth`].
 pub struct LazyOAuthInput {
   pub name: String,
   pub is_subscription: Option<bool>,
@@ -132,7 +118,6 @@ struct LazyOAuth {
 }
 
 impl LazyOAuth {
-  /// `promise ??= input.load()`: the first load, failed or not, is cached.
   async fn loaded(&self) -> Result<Arc<dyn OAuthAuth>, Thrown> {
     self.loaded.get_or_init(|| (self.load)()).await.clone()
   }
@@ -175,9 +160,6 @@ impl OAuthAuth for LazyOAuth {
   }
 }
 
-/// Wraps a lazily loaded [`OAuthAuth`] so provider definitions can advertise
-/// OAuth without constructing the implementation. The flow loads on first
-/// `login`/`refresh`/`to_auth` call.
 #[must_use]
 pub fn lazy_oauth(input: LazyOAuthInput) -> Arc<dyn OAuthAuth> {
   Arc::new(LazyOAuth {

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW privacy_ipv4_version_context
-#
-# PROOF: the line before, reversed, starts with the suffix reversed
-# (pip.rev_app); the context reads only that start (the word, or the
-# operator) and holds; with a version's context the IPv4 grammar answers
-# none whatever follows (pip.v4_ctx).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/privacy/context.bend as Cx

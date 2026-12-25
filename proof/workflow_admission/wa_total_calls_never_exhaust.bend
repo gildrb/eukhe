@@ -1,5 +1,3 @@
-# eukhe: proof of WA3 for any number of fresh ordinals, not a bound.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../bend/workflow_admission.bend as A

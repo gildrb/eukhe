@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW commit_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (commit_entry_reads), so the entry answers the code's choice, which is
-# the spec's reply by definition (the choices are pinned by
-# laws/doc_commit/choices.bend); each reply encoder is the spec's
-# spelling (dcw.put_*).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../bend/ffi_doc_commit.bend as FCm
@@ -50,7 +42,6 @@ def dcw.put_gate(g: Cm.Gate) -> {Wr.put_nat(FCm.gate.tag(g), "") == DocCommit.sp
     case Cm.Stale{}:
       {==}
 
-# the spec's items of a list of notes, then rest
 def dcw.nitems(xs: List<&2, Cm.Note>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -58,7 +49,6 @@ def dcw.nitems(xs: List<&2, Cm.Note>, rest: String) -> String:
     case Con{x, t}:
       DocCommit.sp_w_note(x, dcw.nitems(t, rest))
 
-# one step of the entry's note encoder is the spec's
 def dcw.nput_step(x: Cm.Note, -n: Nat, -r: String) -> {Wr.put_list.step(~Cm.Note, ~FCm.put_note, x, (n, r)) == (1n+n, DocCommit.sp_w_note(x, r)) : Nat & String}:
   match x:
     case Cm.Untouched{}:
@@ -88,7 +78,6 @@ def dcw.sput_go(xs: List<&2, Cm.Note>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Note, ~DocCommit.sp_w_note, t, rest), (List.length(&2, Cm.Note, t), dcw.nitems(t, rest)), dcw.sput_go(t, rest)) : {Wr.put_list.step(~Cm.Note, ~DocCommit.sp_w_note, x, _) == (1n+List.length(&2, Cm.Note, t), DocCommit.sp_w_note(x, dcw.nitems(t, rest))) : Nat & String}
       {==}
 
-# the entry's note list encoder is the spec's
 def dcw.notes(+xs: List<&2, Cm.Note>, -rest: String) ->
   {Wr.put_list(~Cm.Note, ~FCm.put_note, xs, rest) == Wr.put_list(~Cm.Note, ~DocCommit.sp_w_note, xs, rest) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cm.Note, ~FCm.put_note, xs, rest), (List.length(&2, Cm.Note, xs), dcw.nitems(xs, rest)), dcw.nput_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_list(~Cm.Note, ~DocCommit.sp_w_note, xs, rest) : String}

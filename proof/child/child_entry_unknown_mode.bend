@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_mode
-#
-# PROOF: the settings, clock, elapsed ms and poll read back; a mode tag
-# past 1 reads back and is unknown, so the mode is Bad.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

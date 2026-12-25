@@ -10,7 +10,6 @@ use crate::api::builtin::{cloudflare_workers_ai_system_one_api, openai_completio
 use crate::auth::ProviderAuth;
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `cloudflareWorkersAIProvider()`.
 #[must_use]
 pub fn cloudflare_workers_ai_provider() -> Provider {
   build_provider(CreateProviderOptions {

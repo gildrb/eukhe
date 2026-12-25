@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW replace_daemons_length: by induction on the
-# starts, from any running daemon (rdl.go): each start adds one daemon
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

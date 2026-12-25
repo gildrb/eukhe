@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_int_text
-#
-# PROOF: no text: no reading; a bare text is its own `str::trim`
-# (AC.ac.trim_self); the code reads its sign as the spec's grammar does
-# (by cases) and its digits as the spec's (AC.ac.digits_eq), so a text
-# outside `[+-]?[0-9]+` reads as none.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

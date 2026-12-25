@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of the runners entry share (laws/runners.bend,
-# section runners entry): the entry spells the model's decision as the
-# laws do, and its reader reads back every request Rust writes
-
 import Base
 import ../../../bend/ffi_runners.bend as FRu
 import ../../../bend/runners.bend as Ru
@@ -11,9 +7,6 @@ import ../../../laws/runners.bend as Runners
 import ../../../laws/wire.bend as Wire
 import ../../base/logic/bool.bend as LLogicBool
 import ../../base/wire.bend as LWire
-
-# The entry answers as the laws spell the model's decision
-# --------------------------------------------------------
 
 def rn.reply(q: FRu.Req) -> {FRu.answer(q) == Runners.spell_answer(q) : String}:
   match q:
@@ -25,9 +18,6 @@ def rn.reply(q: FRu.Req) -> {FRu.answer(q) == Runners.spell_answer(q) : String}:
           {==}
         case False{}:
           {==}
-
-# The entry's reader reads back what Rust writes
-# ----------------------------------------------
 
 def rn.rt_main(h: Bool, rest: String) -> {FRu.get_req(Runners.spell_req(FRu.QMain{h}, rest)) == Wr.Got{FRu.QMain{h}, rest} : Wr.Dec<FRu.Req>}:
   match h:

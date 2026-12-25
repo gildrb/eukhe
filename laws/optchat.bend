@@ -1,40 +1,3 @@
-# eukhe: the laws of area optchat
-#
-# The chat memory's planner (Taelin's OptChat gist, §3-§4): the model in
-# bend/optchat/, run as the stepper bend/ffi_optchat.bend. The laws of
-# its queries and moves are in laws/optchat/queries.bend.
-#
-# Requirements (spec/README.md M1, the gist)
-#   R1 the view and the compaction view tile the messages 0..T-1
-#   R2 a merge replaces two sibling lines by their built parent
-#   R3 merges follow Taelin's rollback push: the most due pair of sibling
-#      lines whose parent is built, due = (T - last) / 2^l, the oldest of
-#      equally due pairs
-#   R4 a fit reaches its budget: it merges only while over it, and stops
-#      within it or when no pair may merge
-#   R5 a message's batch: still shrinking or past ceil, the view is fitted
-#      down to floor and the compaction view restarts from it down to
-#      cfloor; else the compaction view keeps its sawtooth (past cceil,
-#      down to cfloor); a merged line is built before it shows
-#   R6 a turn never waits forever on memory
-#   R7 the queue starts a message's line once fewer than jobs lines before
-#      it are unbuilt, a merge once it is ready, never more than jobs calls
-#   R8 a compaction sees the compaction view up to its node
-#   R9 nothing starts that a request may not show yet (the due mark)
-#   A1 the planner runs as the stepper: every spelled event or query that
-#      fits the wire answers as the model; every other input is refused
-#      with the error form and keeps the chat
-#   A2 an open restores the loaded chat (T, sizes, view, shrink, ready
-#      merges, no call), fits its compaction view, and runs a missed
-#      batch once; any other open input is refused
-#   A3 calls: a start makes a node busy once, a free or a build drops it,
-#      a wait stops every call the waiting turn does not need
-#   A4 a build notes the node's size and readies its parent once both
-#      halves are built, keeping the ready merges in level, then index
-#      order, each once
-#   A5 the built sizes are a map from a node to its size
-#   A6 a node index read from the wire is the model's canonical bits
-
 import Base
 import ../bend/compactor.bend as C
 import ../bend/ffi_optchat.bend as FOc
@@ -51,34 +14,22 @@ import ../spec/memory/optchat.bend as S
 import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
 
-# (a) The view
-# ------------
-
-# LAW view_covers: after any history, the view covers messages 0..T-1 exactly once,
-# contiguous, oldest first, every line an aligned tree node (gist §3)
 law view_covers:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
   S.Tiles(0n, S.view.of(cfg, evs), S.total.of(cfg, evs))
 
-# LAW cview_covers: so does the compaction view (gist §4)
 law cview_covers:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
   S.Tiles(0n, S.cview.of(cfg, evs), S.total.of(cfg, evs))
 
-# (c) A merge
-# -----------
-
-# LAW merge_is_one_pair: a merge replaces two sibling lines by their built parent, or
-# changes nothing (gist §3.1)
 law merge_is_one_pair:
   for +info: OInfo.Info
   for +v: List<&2, ONode.Node>
   for +a: ONode.Node
   Or({OFit.merge(info, v, a) == v : List<&2, ONode.Node>}, S.Merged(info, v, OFit.merge(info, v, a)))
 
-# LAW merge_covers: a merge keeps the coverage
 law merge_covers:
   for +info: OInfo.Info
   for +s: Nat
@@ -89,23 +40,10 @@ law merge_covers:
   for merged: S.Merged(info, v, w)
   S.Tiles(s, w, e)
 
-# (d) Taelin's push
-# -----------------
-
-# LAW push_agrees_always: with push's list length as the budget (a line
-# counts 1 byte, every node built), the due order (T - last) / 2^l makes
-# exactly the merges of Taelin's rollback push: at every step t of any
-# number n of pushes, the view and push's list hold the same lines (gist
-# §3.2 checks t = 0..20,000; this is every t)
 law push_agrees_always:
   for n: Nat
   {OPush.agree(OFit.Last{}, n) == True{} : Bool}
 
-# (e) A batch
-# -----------
-
-# LAW fit_reaches_budget: a fit ends at most at its budget, unless no pair can merge (every
-# remaining pair's parent is unbuilt) (gist §3.2)
 law fit_reaches_budget:
   for +m: OFit.Age
   for +t: List<&2, Bool>
@@ -115,7 +53,6 @@ law fit_reaches_budget:
   for +v: List<&2, ONode.Node>
   Or({Nat.is_le(OFit.view_size(ph, info, OFit.fit.view(m, t, budget, ph, info, v)), budget) == True{} : Bool}, {S.can_merge(info, OFit.fit.view(m, t, budget, ph, info, v)) == False{} : Bool})
 
-# LAW fit_merges_built: a fit merges only into built parents
 law fit_merges_built:
   for +m: OFit.Age
   for +t: List<&2, Bool>
@@ -125,58 +62,33 @@ law fit_merges_built:
   for +v: List<&2, ONode.Node>
   S.Built(info, Pair.fst(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit(m, t, budget, ph, info, v)))
 
-# LAW view_summarized: after any history, every merged line of the view is built: only
-# a message's own line may still wait for its summary (gist §3)
 law view_summarized:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
   S.Summarized(OState.St.info(OStep.run(cfg, evs)), S.view.of(cfg, evs))
 
-# LAW cview_summarized: so is every merged line of the compaction view
 law cview_summarized:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
   S.Summarized(OState.St.info(OStep.run(cfg, evs)), S.cview.of(cfg, evs))
 
-# (f) First is not last
-# ---------------------
-# At T = 10, with the view 0+4, 4+4, 8+1, 9+1 and a budget of 3 lines
-# (gist §3.2):
-
-# LAW last_merges_8_9: anchor: due from the pair's last message merges 8-9
 law last_merges_8_9:
   {OFit.fit.view(OFit.Last{}, S.ten(), 3n, 0n, OInfo.All{1n}, S.view10()) == [ONode.Node{2n, []}, ONode.Node{2n, [True{}]}, ONode.Node{1n, [False{}, False{}, True{}]}] : List<&2, ONode.Node>}
 
-# LAW first_merges_0_7: due from its first message merges 0-7 instead
 law first_merges_0_7:
   {OFit.fit.view(OFit.First{}, S.ten(), 3n, 0n, OInfo.All{1n}, S.view10()) == [ONode.Node{3n, []}, ONode.Node{0n, [False{}, False{}, False{}, True{}]}, ONode.Node{0n, [True{}, False{}, False{}, True{}]}] : List<&2, ONode.Node>}
 
-# LAW first_is_not_last: so the two measures are not the same
 law first_is_not_last:
   {OFit.fit.view(OFit.First{}, S.ten(), 3n, 0n, OInfo.All{1n}, S.view10()) != OFit.fit.view(OFit.Last{}, S.ten(), 3n, 0n, OInfo.All{1n}, S.view10()) : List<&2, ONode.Node>}
 
-# LAW first_leaves_push: and from the first message the view leaves push within 11 steps
 law first_leaves_push:
   {OPush.agree(OFit.First{}, 11n) == False{} : Bool}
 
-# (g) A compaction's view
-# -----------------------
-
-# LAW context_is_prefix: it is the start of the compaction view, so compactions share
-# their cache prefix (gist §4)
 law context_is_prefix:
   for +s: OState.St
   for +n: ONode.Node
   S.Prefix(OCtx.ctx(s, n), OState.St.cview(s))
 
-# (R6) A turn never waits forever for the memory
-# ----------------------------------------------
-# The need-first queue of bend/optchat/queue.bend (cands.need), the
-# settle of bend/compactor.bend (C.idle).
-
-# LAW need_progress: the queue never stalls a waiting turn: after any events, while
-# fewer than jobs calls run and a view line is neither built nor busy,
-# the queue starts a node
 law need_progress:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
@@ -184,28 +96,12 @@ law need_progress:
   for idle: {C.idle(OState.St.info(OStep.run(cfg, evs)), OState.St.view(OStep.run(cfg, evs)), OState.St.busy(OStep.run(cfg, evs))) == True{} : Bool}
   {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cands.need(cfg, OStep.run(cfg, evs)))) == True{} : Bool}
 
-# (R9) The due mark
-# -----------------
-# bend/optchat/queue.bend "The due mark": a line is built once a request
-# may show it, never before. Each query of the nodes to start carries the
-# chat's due mark; the queue reads the chat cut to it (OQueue.St.due): the
-# view's leading lines and the ready merges that start before the mark.
-
-# LAW due_starts_before: every node the queue starts under the due mark,
-# with or without a waiting turn, starts before the mark
-# EXCLUDES: a line built while every request still shows it verbatim (no
-# call while everything fits), a merge past the mark started, a mark read
-# as T
 law due_starts_before:
   for +cfg: OState.Cfg
   for +s: OState.St
   for +due: Nat
   {S.starts_before(due, OQueue.cands.due(cfg, s, due)) == True{} : Bool} & {S.starts_before(due, OQueue.cands.need.due(cfg, s, due)) == True{} : Bool}
 
-# LAW need_progress_due: need_progress under the due mark: after any
-# events, while fewer than jobs calls run and a view line before the mark
-# is neither built nor busy, a waiting turn's queue starts a node
-# EXCLUDES: a turn waiting forever on a line before the mark
 law need_progress_due:
   for +cfg: OState.Cfg
   for +evs: List<&2, OState.Ev>
@@ -214,10 +110,6 @@ law need_progress_due:
   for idle: {C.idle(OState.St.info(OStep.run(cfg, evs)), OQueue.lines.before(due, OState.St.view(OStep.run(cfg, evs))), OState.St.busy(OStep.run(cfg, evs))) == True{} : Bool}
   {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cands.need.due(cfg, OStep.run(cfg, evs), due))) == True{} : Bool}
 
-# LAW due_keeps_all: a mark past every view line and every ready merge
-# (a subagent's request, due = T) leaves the whole queue: both queries
-# answer as without a mark
-# EXCLUDES: a mark that cuts a line it should keep
 law due_keeps_all:
   for +cfg: OState.Cfg
   for +s: OState.St
@@ -226,20 +118,6 @@ law due_keeps_all:
   for merges: {S.starts_before(due, OState.St.ready(s)) == True{} : Bool}
   {OQueue.cands.due(cfg, s, due) == OQueue.cands(cfg, s) : List<&2, ONode.Node>} & {OQueue.cands.need.due(cfg, s, due) == OQueue.cands.need(cfg, s) : List<&2, ONode.Node>}
 
-# (S) The planner runs as a stepper of the compiled core
-# ------------------------------------------------------
-# spec/README.md M1. The chat (crates/eukhe-core/src/memory/chat.rs) opens
-# the stepper bend/ffi_optchat.bend from its loaded log, sends each event
-# as it happens (a message, a node built, a call started or freed, a turn
-# that starts to wait) and each query it needs (the nodes to start under
-# its due mark, with or without a waiting turn, a compaction's view, how
-# many calls run), and does what each reply says. It keeps the texts; it
-# decides nothing. Every law holds for every order of events: the events
-# are free.
-
-# Spellers: the bytes the chat sends and reads, from the wire's primitives
-
-# a node on the wire: its level, then its index
 def oc_spell_node(n: ONode.Node, rest: String) -> String:
   match n:
     case ONode.Node{l, i}:
@@ -252,19 +130,12 @@ def oc_spell_nodes.items(ns: List<&2, ONode.Node>, rest: String) -> String:
     case n <> t:
       oc_spell_node(n, oc_spell_nodes.items(t, rest))
 
-# nodes: their count, then each node
 def oc_spell_nodes(+ns: List<&2, ONode.Node>, rest: String) -> String:
   Wr.put_nat(List.length(&2, ONode.Node, ns), oc_spell_nodes.items(ns, rest))
 
-# a level and an index, then rest
 def oc_spell_lk(l: Nat, k: Nat, rest: String) -> String:
   Wr.put_nat(l, Wr.put_nat(k, rest))
 
-# an event or a query as the chat writes it: 0 a message; 1 a node built
-# (l, k, size); 2 its call started (l, k); 3 its call freed (l, k); 4 a
-# turn starts to wait; 5 the nodes to start under the due mark (due); 6
-# the nodes to start while a turn waits, under the due mark (due); 7 a
-# compaction's view of a node (l, k); 8 how many calls run
 def oc_spell(q: FOc.Q) -> String:
   match q:
     case FOc.QMsg{}:
@@ -286,7 +157,6 @@ def oc_spell(q: FOc.Q) -> String:
     case FOc.QBusy{}:
       Wr.put_nat(8n, "")
 
-# every number of q fits the wire
 def oc_fits(q: FOc.Q) -> Bool:
   match q:
     case FOc.QMsg{}:
@@ -322,9 +192,6 @@ def oc_spell_lines.items(vs: List<&2, FOc.Line>, rest: String) -> String:
     case FOc.Line{l, k} <> t:
       oc_spell_lk(l, k, oc_spell_lines.items(t, rest))
 
-# the open as the chat writes it: the sizes (ph, ceil, floor, cceil,
-# cfloor, jobs), T, the built nodes (count, then l, k, size each), the
-# view (count, then l, k each), shrink, missed
 def oc_spell_open(o: FOc.Open) -> String:
   match o:
     case FOc.Open{c, t, +bs, +vs, sh, m}:
@@ -346,7 +213,6 @@ def oc_lines_fit(vs: List<&2, FOc.Line>) -> Bool:
     case FOc.Line{l, k} <> t:
       Bool.and(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), oc_lines_fit(t)))
 
-# every number of the open fits the wire
 def oc_open_fits(o: FOc.Open) -> Bool:
   match o:
     case FOc.Open{c, t, +bs, +vs, sh, m}:
@@ -362,15 +228,9 @@ def oc_reply_of(r: FOc.St & String) -> String:
   (s, x) = r
   x
 
-# What the model asks
-
-# the node a level and an index name: the index k in binary, the model's
-# bits (law optchat_bits_of pins them)
 def oc_node(l: Nat, k: Nat) -> ONode.Node:
   ONode.Node{l, OBits.Bits.of(k)}
 
-# a batch, spelled: 0 none ran; 1 one ran: its merged nodes in merge
-# order, the view after it, and whether it is still over its floor
 def oc_spell_batch(ran: Bool, merged: List<&2, ONode.Node>, +s: OState.St) -> String:
   match ran:
     case False{}:
@@ -378,9 +238,6 @@ def oc_spell_batch(ran: Bool, merged: List<&2, ONode.Node>, +s: OState.St) -> St
     case True{}:
       Wr.put_nat(1n, oc_spell_nodes(merged, oc_spell_nodes(OState.St.view(s), Wr.put_bool(OState.St.shrink(s), ""))))
 
-# the chat after q, as the model moves it: a message, a build, a start, a
-# free are the model's events; a wait stops the calls the turn does not
-# need; a query moves nothing
 def oc_next(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> OState.St:
   match q:
     case FOc.QMsg{}:
@@ -402,21 +259,6 @@ def oc_next(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> OState.St:
     case FOc.QBusy{}:
       s
 
-# the reply to q, as the model answers it: a message answers whether a
-# batch runs (S.batch: still shrinking, or the message's line takes the
-# view past ceil), and then the merges OStep.step made and the view after
-# them; a build, a start, a free answer done (0); a wait answers the
-# calls it stops (OQueue.St.held); the queries answer cands and
-# cands.need under their due mark (OQueue.cands.due, OQueue.cands.need.due),
-# ctx and the busy count. laws/optchat/queries.bend pins the model's
-# moves and answers: a fit (optchat_fit_chain), a message
-# (optchat_message_counts, optchat_message_quiet, optchat_message_batch),
-# a build (optchat_build_notes, optchat_build_ready,
-# optchat_build_ready_sorted), a start and a free (optchat_start_counts,
-# optchat_free_counts), a wait (optchat_wait_keeps_needed), cands
-# (optchat_cands_spec), cands.need (optchat_need_spec), ctx
-# (optchat_ctx_exact) and the built sizes (optchat_info_set_get,
-# optchat_info_empty)
 def oc_reply(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> String:
   match q:
     case FOc.QMsg{}:
@@ -438,10 +280,6 @@ def oc_reply(+cfg: OState.Cfg, +s: OState.St, q: FOc.Q) -> String:
     case FOc.QBusy{}:
       Wr.put_nat(List.length(&2, ONode.Node, OState.St.busy(s)), "")
 
-# What an open loads
-
-# the built nodes' sizes, filed one after another into info by the map's
-# set (a later copy of a node wins)
 def oc_info(bs: List<&2, FOc.Got>, info: OInfo.Info) -> OInfo.Info:
   match bs:
     case Nil{}:
@@ -449,7 +287,6 @@ def oc_info(bs: List<&2, FOc.Got>, info: OInfo.Info) -> OInfo.Info:
     case FOc.Got{l, k, z} <> rest:
       oc_info(rest, OInfo.Info.set(info, oc_node(l, k), z))
 
-# the view lines, each node(l, k)
 def oc_lines(vs: List<&2, FOc.Line>) -> List<&2, ONode.Node>:
   match vs:
     case Nil{}:
@@ -457,19 +294,6 @@ def oc_lines(vs: List<&2, FOc.Line>) -> List<&2, ONode.Node>:
     case FOc.Line{l, k} <> rest:
       oc_node(l, k) <> oc_lines(rest)
 
-# LAW optchat_entry_answers: in every state, every event or query that
-# fits the wire, spelled, answers what the model answers and moves the
-# chat as the model moves it: a message runs OStep.step's batch (the reply
-# says whether one ran, its merges, the view after it and whether it
-# still shrinks); a build, a start and a free are OStep.step's events; a
-# wait stops exactly the busy nodes that are not view lines still unbuilt
-# (OQueue.St.wait); the queries answer OQueue.cands.due and
-# OQueue.cands.need.due under their due mark, OCtx.ctx and the busy
-# count, and move nothing
-# EXCLUDES: a reply or a move other than the model's (a batch lost or
-# invented, a node started twice, a merge offered while a turn waits, a
-# needed call stopped, a compaction shown an unbuilt line), a query that
-# moves the chat
 law optchat_entry_answers:
   for +cfg: OState.Cfg
   for +s: OState.St
@@ -477,7 +301,6 @@ law optchat_entry_answers:
   for fits: {oc_fits(q) == True{} : Bool}
   {FOc.step(FOc.Live{cfg, s}, oc_spell(q)) == (FOc.Live{cfg, oc_next(cfg, s, q)}, oc_reply(cfg, s, q)) : FOc.St & String}
 
-# the replies of the stepper st to the requests qs, spelled, in order
 def oc_replies(qs: List<&2, FOc.Q>, +st: FOc.St) -> List<&2, String>:
   match qs:
     case Nil{}:
@@ -485,7 +308,6 @@ def oc_replies(qs: List<&2, FOc.Q>, +st: FOc.St) -> List<&2, String>:
     case +q <> rest:
       oc_reply_of(FOc.step(st, oc_spell(q))) <> oc_replies(rest, oc_state(FOc.step(st, oc_spell(q))))
 
-# the replies the model asks for qs, in order, from the chat s
 def oc_spec(qs: List<&2, FOc.Q>, +cfg: OState.Cfg, +s: OState.St) -> List<&2, String>:
   match qs:
     case Nil{}:
@@ -500,7 +322,6 @@ def oc_all_fit(qs: List<&2, FOc.Q>) -> Bool:
     case q <> rest:
       Bool.and(oc_fits(q), oc_all_fit(rest))
 
-# the sizes, T, the built nodes and the view lines of an open
 def oc_cfg(o: FOc.Open) -> OState.Cfg:
   match o:
     case FOc.Open{c, t, bs, vs, sh, m}:
@@ -521,7 +342,6 @@ def oc_view(o: FOc.Open) -> List<&2, FOc.Line>:
     case FOc.Open{c, t, bs, vs, sh, m}:
       vs
 
-# the model's chat an open asks (a refused open holds none)
 def oc_chat(st: FOc.St) -> OState.St:
   match st:
     case FOc.Live{c, s}:
@@ -529,12 +349,6 @@ def oc_chat(st: FOc.St) -> OState.St:
     case FOc.Refused{}:
       OState.St.empty()
 
-# LAW optchat_step_is_model: the stepper on any chat, sent any events and
-# queries that fit the wire, in any order, answers each as the model run
-# from that chat answers it (optchat_entry_answers, folded over every
-# order; the open's chat is pinned by optchat_open_loads)
-# EXCLUDES: a stepper whose replies drift from the model's after some
-# order of events
 law optchat_step_is_model:
   for +cfg: OState.Cfg
   for +s: OState.St
@@ -563,7 +377,6 @@ def oc_size.pick(later: Maybe<&2, Nat>, here: Bool, z: Nat) -> Maybe<&2, Nat>:
     case Some{x}:
       Some{x}
 
-# the size the open's built nodes give node(l, k): the last copy's
 def oc_size(bs: List<&2, FOc.Got>, +l: Nat, +k: Nat) -> Maybe<&2, Nat>:
   match bs:
     case Nil{}:
@@ -571,15 +384,9 @@ def oc_size(bs: List<&2, FOc.Got>, +l: Nat, +k: Nat) -> Maybe<&2, Nat>:
     case FOc.Got{l2, k2, z} <> rest:
       oc_size.pick(oc_size(rest, l, k), Bool.and(Nat.is_eq(l2, l), Nat.is_eq(k2, k)), z)
 
-# the chat st an open o loads, apart from its views: live with o's sizes,
-# T as o's (canonical bits), node(l, k) of the size o gives it, no call
 def oc_loaded(+o: FOc.Open, +st: FOc.St, +l: Nat, +k: Nat) -> Type:
   ({st == FOc.Live{oc_cfg(o), oc_chat(st)} : FOc.St} & ({OBits.Bits.val(OState.St.t(oc_chat(st))) == oc_t(o) : Nat} & ({S.Bits.canon(OState.St.t(oc_chat(st))) == True{} : Bool} & ({OInfo.Info.get(OState.St.info(oc_chat(st)), oc_node(l, k)) == oc_size(oc_built(o), l, k) : Maybe<&2, Nat>} & {OState.St.busy(oc_chat(st)) == Nil{} : List<&2, ONode.Node>}))))
 
-# the view s opens with, and the reply: the loaded view and shrink, no
-# batch; or, when a batch was missed, the loaded view fitted down to floor
-# (as a message's batch fits it), still shrinking while over floor, that
-# batch answered
 def oc_opened.view(missed: Bool, +o: FOc.Open, +s: OState.St, +reply: String) -> Type:
   match missed:
     case False{}:
@@ -587,23 +394,9 @@ def oc_opened.view(missed: Bool, +o: FOc.Open, +s: OState.St, +reply: String) ->
     case True{}:
       &ms: List<&2, ONode.Node> -> (S.Chain(OFit.Last{}, OState.St.t(s), OState.St.info(s), OState.Cfg.floor(oc_cfg(o)), OState.Cfg.ph(oc_cfg(o)), oc_lines(oc_view(o)), ms, OState.St.view(s)) & ({OState.St.shrink(s) == Nat.is_gt(S.vsize(OState.Cfg.ph(oc_cfg(o)), OState.St.info(s), OState.St.view(s)), OState.Cfg.floor(oc_cfg(o))) : Bool} & {reply == oc_spell_batch(True{}, ms, s) : String}))
 
-# the views the chat st an open o opens holds, and the open's reply; the
-# compaction view is the view fitted down to cfloor
 def oc_opened(+o: FOc.Open, +st: FOc.St, +reply: String) -> Type:
   oc_opened.view(oc_missed(o), o, oc_chat(st), reply) & S.Fitted(OFit.Last{}, OState.St.t(oc_chat(st)), OState.St.info(oc_chat(st)), OState.Cfg.cfloor(oc_cfg(o)), OState.Cfg.ph(oc_cfg(o)), OState.St.view(oc_chat(st)), OState.St.cview(oc_chat(st)))
 
-# LAW optchat_open_loads: an open that fits the wire, spelled, opens the
-# chat it loads: live with its sizes; T is the open's; every node(l, k)
-# has the size the open's built nodes give it (the last copy wins), the
-# others none; no call runs; with no missed batch, the view and shrink are
-# the open's and the reply is 0; with a missed batch, the view is the
-# open's fitted down to floor (optchat_fit_chain's chain), shrink says
-# whether it is still over floor, and the reply answers that batch; the
-# compaction view is the view fitted down to cfloor (the ready merges:
-# optchat_open_ready)
-# EXCLUDES: a missed batch lost or run twice, a batch at an open that
-# missed none, a compaction view that starts unfitted, a size or T lost
-# or misread, a call left running from before the restart
 law optchat_open_loads:
   for +o: FOc.Open
   for +l: Nat
@@ -611,8 +404,6 @@ law optchat_open_loads:
   for fits: {oc_open_fits(o) == True{} : Bool}
   oc_loaded(o, oc_state(FOc.open(oc_spell_open(o))), l, k) & oc_opened(o, oc_state(FOc.open(oc_spell_open(o))), oc_reply_of(FOc.open(oc_spell_open(o))))
 
-# p is the parent of a built node n of bs whose sibling is built, and is
-# not built itself
 def oc_pair_of(+info: OInfo.Info, bs: List<&2, FOc.Got>, +p: ONode.Node) -> Bool:
   match bs:
     case Nil{}:
@@ -620,18 +411,12 @@ def oc_pair_of(+info: OInfo.Info, bs: List<&2, FOc.Got>, +p: ONode.Node) -> Bool
     case FOc.Got{+l, +k, z} <> rest:
       Bool.or(Bool.and(ONode.Node.eq(ONode.Node.parent(oc_node(l, k)), p), Bool.and(OInfo.Info.built(info, ONode.Node.sibling(oc_node(l, k))), Bool.not(OInfo.Info.built(info, ONode.Node.parent(oc_node(l, k)))))), oc_pair_of(info, rest, p))
 
-# LAW optchat_open_ready: the ready merges of an opened chat are exactly
-# the parents of built pairs that are not built themselves
-# EXCLUDES: a ready merge lost at a restart (its pair built, the merge
-# never started), a merge offered before both halves are built, a built
-# node built again
 law optchat_open_ready:
   for +o: FOc.Open
   for +p: ONode.Node
   for fits: {oc_open_fits(o) == True{} : Bool}
   {ONode.Nodes.has(OState.St.ready(oc_chat(oc_state(FOc.open(oc_spell_open(o))))), p) == oc_pair_of(oc_info(oc_built(o), OInfo.Info.empty()), oc_built(o), p) : Bool}
 
-# the stepper fed the inputs xs, in order
 def oc_feed(xs: List<&2, String>, st: FOc.St) -> FOc.St:
   match xs:
     case Nil{}:
@@ -639,8 +424,6 @@ def oc_feed(xs: List<&2, String>, st: FOc.St) -> FOc.St:
     case x <> rest:
       oc_feed(rest, oc_state(FOc.step(st, x)))
 
-# the view lines vs tile the messages s..e-1: each node(l, k) starts
-# where the one before ends (k·2^l) and covers 2^l messages
 def oc_tiles(vs: List<&2, FOc.Line>, +s: Nat, +e: Nat) -> Bool:
   match vs:
     case Nil{}:
@@ -648,8 +431,6 @@ def oc_tiles(vs: List<&2, FOc.Line>, +s: Nat, +e: Nat) -> Bool:
     case FOc.Line{+l, +k} <> rest:
       Bool.and(Nat.is_eq(OBits.shl(l, k), s), oc_tiles(rest, Nat.add(s, OBits.pow2(l)), e))
 
-# both views of the stepper's chat tile its messages 0..T (a refused open
-# holds no chat)
 def oc_covers(st: FOc.St) -> Type:
   match st:
     case FOc.Live{c, s}:
@@ -657,14 +438,6 @@ def oc_covers(st: FOc.St) -> Type:
     case FOc.Refused{}:
       Unit
 
-# LAW optchat_entry_covers: opened from a view that tiles the chat, the
-# stepper's view and compaction view tile the messages 0..T after any
-# inputs whatsoever, in any order: events, queries, garbage
-# (view_covers and cview_covers, restated over the shipped entry and every
-# input)
-# EXCLUDES: a message lost, doubled or out of order in either view after
-# some order of events (a batch that splits or skips a line, a missed
-# batch that breaks the view, garbage read as an event)
 law optchat_entry_covers:
   for +o: FOc.Open
   for +xs: List<&2, String>
@@ -672,50 +445,26 @@ law optchat_entry_covers:
   for tiles: {oc_tiles(oc_view(o), 0n, oc_t(o)) == True{} : Bool}
   oc_covers(oc_feed(xs, oc_state(FOc.open(oc_spell_open(o)))))
 
-# LAW optchat_bits_of: a node index read from the wire is the index the
-# model holds: its bits' value is the number, with no high zero bit
-# EXCLUDES: a misread index (reversed or dropped bits), a padded one the
-# built nodes' tries file under another key
 law optchat_bits_of:
   for +n: Nat
   {OBits.Bits.val(OBits.Bits.of(n)) == n : Nat} & {S.Bits.canon(OBits.Bits.of(n)) == True{} : Bool}
 
-# The entry reads nothing but the spelled requests
-
-# the input i is the spelling of an event or a query that fits the wire
 def oc_spelled(+i: String) -> Type:
   &q: FOc.Q -> ({oc_spell(q) == i : String} & {oc_fits(q) == True{} : Bool})
 
-# LAW optchat_entry_spelled_or_refused: in every state, every input is
-# the spelling of an event or a query that fits the wire (answered as
-# the model answers it: optchat_entry_answers), or it keeps the chat and
-# answers exactly the error form 'E ' + "optchat: malformed event" (a bad
-# tag, a short or bad Nat, input left over)
-# EXCLUDES: a guessed event (garbage read as a message that runs a batch,
-# as a build, as a wait that stops calls), a chat moved by garbage,
-# another error text, an input read otherwise than the wire's grammar
 law optchat_entry_spelled_or_refused:
   for +cfg: OState.Cfg
   for +s: OState.St
   for +i: String
   oc_spelled(i) | {FOc.step(FOc.Live{cfg, s}, i) == (FOc.Live{cfg, s}, Wr.err("optchat: malformed event")) : FOc.St & String}
 
-# the input i is the spelling of an open that fits the wire
 def oc_open_spelled(+i: String) -> Type:
   &o: FOc.Open -> ({oc_spell_open(o) == i : String} & {oc_open_fits(o) == True{} : Bool})
 
-# LAW optchat_open_spelled_or_refused: every open input is the spelling
-# of an open that fits the wire (opened as optchat_open_loads says), or
-# it opens the refused state and answers exactly the error form
-# 'E ' + "optchat: malformed open"
-# EXCLUDES: a default chat (an empty one, or garbage sizes) opened for
-# garbage, a batch run for garbage, an open read otherwise than the
-# wire's grammar
 law optchat_open_spelled_or_refused:
   for +i: String
   oc_open_spelled(i) | {FOc.open(i) == (FOc.Refused{}, Wr.err("optchat: malformed open")) : FOc.St & String}
 
-# the replies of the stepper st to the inputs xs, in order
 def oc_answers(xs: List<&2, String>, +st: FOc.St) -> List<&2, String>:
   match xs:
     case Nil{}:
@@ -723,30 +472,12 @@ def oc_answers(xs: List<&2, String>, +st: FOc.St) -> List<&2, String>:
     case +x <> rest:
       oc_reply_of(FOc.step(st, x)) <> oc_answers(rest, oc_state(FOc.step(st, x)))
 
-# a small chat: placeholder 1 byte, view 3 down to 2, compaction view 3
-# down to 1, 2 jobs; messages 0 and 1 built, 1 byte each, each its own
-# line; no batch shrinks it, none was missed
 def oc_small() -> String:
   "1,3,2,3,1,2,2,2,0,0,1,0,1,1,2,0,0,0,1,FF"
 
-# LAW optchat_entry_example: anchor: the bytes the chat sends and the
-# replies: opens of the small chat and of garbage, a step of the refused
-# stepper; on the small chat: the nodes to start under due mark 0 (none:
-# the mark gates them) and under due mark T = 2 (the merge 0+2), the
-# nodes a waiting turn may start under T (none), the merge's call
-# started, the busy count, a wait that stops it, the busy count, the
-# merge built, message 2 (no batch: 3 bytes), message 3 (a batch merges
-# 0+2 and stays over its floor: 2+1 is not built), a compaction's view of
-# 3+1 (stops at the unbuilt 2+1), a bad tag, a query without its due
-# mark, input left over
-# EXCLUDES: an entry that answers other bytes than the grammar's, a
-# query that ignores its due mark
 law optchat_entry_example:
   {[oc_reply_of(FOc.open(oc_small())), oc_reply_of(FOc.open("x")), oc_reply_of(FOc.step(oc_state(FOc.open("x")), "0,"))] == ["0,", SCon{'E', SCon{' ', "optchat: malformed open"}}, SCon{'E', SCon{' ', "optchat: the open was refused"}}] : List<&2, String>} & {oc_answers(["5,0,", "5,2,", "6,2,", "2,1,0,", "8,", "4,", "8,", "1,1,0,1,", "0,", "0,", "7,0,3,", "9,", "5,", "0,x"], oc_state(FOc.open(oc_small()))) == ["0,", "1,1,0,", "0,", "0,", "1,", "1,1,0,", "0,", "0,", "0,", "1,1,1,0,3,1,0,0,2,0,3,T", "1,1,0,", SCon{'E', SCon{' ', "optchat: malformed event"}}, SCon{'E', SCon{' ', "optchat: malformed event"}}, SCon{'E', SCon{' ', "optchat: malformed event"}}] : List<&2, String>}
 
-# LAW optchat_entry_shut: a refused open answers every step with exactly
-# the error form 'E ' + "optchat: the open was refused"
-# EXCLUDES: a refused stepper that answers a batch or nodes to start
 law optchat_entry_shut:
   for +i: String
   {FOc.step(FOc.Refused{}, i) == (FOc.Refused{}, SCon{'E', SCon{' ', "optchat: the open was refused"}}) : FOc.St & String}

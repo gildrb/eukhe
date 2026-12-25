@@ -1,12 +1,8 @@
-# eukhe: the proof of LAW tree_core_tree
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
 import ./base/tree/core.bend as LATreeCore
 import ./base/tree/unset.bend as LATreeUnset
-
-# The laws of the compiled core
 
 def Tree.tree_core_tree(hs, rs):
   +M = Tr.KMap.go(rs, hs, Tr.KNil{})

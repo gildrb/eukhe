@@ -37,8 +37,6 @@ use crate::types::{
   AnyTaskRecord, ConversationId, DocumentReaderExt, TaskId, TaskOptions, TaskOwnership,
 };
 
-/// What a running tool reported through its api: output, the last details,
-/// diagnostics, and spend.
 struct Reported {
   output: OutputBuffer,
   diagnostics: Vec<ToolDiagnostic>,
@@ -47,7 +45,6 @@ struct Reported {
 }
 
 impl Reported {
-  /// Everything reported so far, as the call's progress.
   fn progress(&mut self) -> SlotProgress {
     let snapshot = self.output.snapshot();
     SlotProgress {
@@ -61,7 +58,6 @@ impl Reported {
   }
 }
 
-/// Keep unreported spend distinct from a reported zero.
 fn combined_usage(reported: Option<Usage>, own: Option<Usage>) -> Option<Usage> {
   reported.map_or(own, |mut total| {
     if let Some(usage) = own {
@@ -71,28 +67,18 @@ fn combined_usage(reported: Option<Usage>, own: Option<Usage>) -> Option<Usage> 
   })
 }
 
-/// A nested call's admission, shared by its `execute_tool()` and the
-/// cleanup that waits for every admission an invocation started.
 type Admission = Shared<BoxFuture<'static, SessionResult<TaskId>>>;
 
-/// The journal admits and numbers nested calls under the same lock that
-/// ends the invocation. Settlement takes the complete list after the end.
 struct Journal {
   call: CallJournal,
   admissions: Vec<Admission>,
-  /// Default keys: the order of this invocation's calls, so a rerun that
-  /// calls in the same order reattaches.
   sequence: u64,
 }
 
-/// State shared by the api, the progress publications, and the settlement.
 struct Reporting {
   reported: Arc<Mutex<Reported>>,
   progress: Progress,
   truncation: Truncation,
-  /// The call's journal, a stepper of the compiled core: it decides which
-  /// report is stored and when the call settles, for every order the
-  /// reports and the end come in (`laws/tool_call.bend`).
   journal: Mutex<Journal>,
   call_id: String,
 }
@@ -106,9 +92,6 @@ impl Reporting {
     SessionError::error(format!("Tool call {} has settled", self.call_id))
   }
 
-  /// Report to the call: `store` runs when the core takes the report,
-  /// under the call's lock, so the end cannot pass between the two; a
-  /// settled call refuses it.
   fn report<T>(&self, store: impl FnOnce(&mut Journal) -> SessionResult<T>) -> SessionResult<T> {
     let mut journal = self.journal();
     if !journal.call.report() {
@@ -122,10 +105,6 @@ impl Reporting {
   }
 }
 
-/// Throttled publications of what the tool reported to the live observers
-/// of its conversation (`LiveProgress`), never to storage; none when
-/// `enabled` is false. The board reads the reported state itself, so the
-/// settle of an abort carries everything reported, published or not.
 fn publish_progress(runtime: &Runtime, reported: &Arc<Mutex<Reported>>, enabled: bool) -> Progress {
   let live = runtime.backend().live_progress();
   let task_id = runtime.task_id().erase();
@@ -146,24 +125,18 @@ fn publish_progress(runtime: &Runtime, reported: &Arc<Mutex<Reported>>, enabled:
   Progress::new(
     Box::new(move || futures::future::ready(Ok(live.publish(task_id))).boxed()),
     Box::new(move |error| {
-      // After the invocation ended there is nobody left to report to; TS throws into an unobserved promise.
       let _ended = report_runtime.report(error);
     }),
     runtime.settings().progress.output_interval_ms,
   )
 }
 
-/// The api of one execution (TS `ToolExecutionApi` built in `run`).
 struct ToolInvocation {
   runtime: Runtime,
   reporting: Arc<Reporting>,
   output_window: Option<ShellOutputWindow>,
   env: Option<Arc<dyn ExecutionEnv>>,
-  /// A caller that can rerun reattaches to its nested calls and child
-  /// tasks after a restart; any other caller never resumes, so they are
-  /// abandoned (`TaskOptions.abandon_on_restart`).
   resumes: bool,
-  /// The effect the call is ([`effect_of`]): its probe's kill point.
   effect: EffectKind,
 }
 
@@ -271,7 +244,6 @@ impl ToolExecutionApi for ToolInvocation {
     }
     let committed = self.reporting.progress.mark_and_wait();
     let cx = cx.clone();
-    // Cancelling the wait leaves the update in place; the commit's own outcome stays observed.
     async move {
       await_with_context(committed, &cx)
         .await
@@ -307,10 +279,6 @@ impl ToolExecutionApi for ToolInvocation {
     self.runtime.backend().memo_or_store(name, candidate, cx)
   }
 
-  /// The record replaces the probe of the call's intent checkpoint, so
-  /// the recovery of this attempt reads it; a write starts only once it
-  /// is durable (the `write` kill point `started`), any other recorded
-  /// step once it is (the kill point `probed`).
   fn probe(&self, record: JsonValue, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     if let Err(error) = self.reporting.report(|_| Ok(())) {
       return futures::future::ready(Err(error)).boxed();
@@ -349,7 +317,6 @@ impl ToolExecutionApi for ToolInvocation {
     options: InvocationTaskOptions,
     cx: &Context,
   ) -> BoxFuture<'static, SessionResult<TaskId>> {
-    // A child of a tool that is not replay-safe defaults to `abandon_on_restart`.
     let abandon_on_restart = options.abandon_on_restart.or_else(|| {
       (matches!(options.ownership, TaskOwnership::Task { .. }) && !self.resumes).then_some(true)
     });
@@ -401,8 +368,6 @@ impl ToolExecutionApi for ToolInvocation {
     cx: &Context,
     options: ExecuteToolOptions,
   ) -> BoxFuture<'static, SessionResult<NestedToolExecutionResult>> {
-    // A nested call is a report: admitted under the call's lock, so the
-    // settle, which waits for every admission, sees each one.
     let admitted = self.reporting.report(|journal| {
       let key = if let Some(key) = options.key {
         check_key(&key)?;
@@ -448,15 +413,10 @@ impl ToolExecutionApi for ToolInvocation {
   }
 }
 
-/// A call of effect `effect` starts once its probe's record is durable (a
-/// file write); any other starts as it executes.
 fn starts_at_probe(effect: EffectKind) -> bool {
   matches!(effect, EffectKind::Write)
 }
 
-/// The invocation's reporting state for `tool`, with its truncation
-/// resolved, and the output window a shell may skip outside of: the one
-/// place a call's limits are resolved.
 fn reporting_for(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -498,9 +458,6 @@ fn reporting_for(
   (reporting, output_window)
 }
 
-/// Execute with the resolved implementation, then settle its result as the
-/// call's journal (`journal`, opened where the call began) says. The
-/// dialect repairs lead the result's diagnostics.
 #[expect(
   clippy::too_many_arguments,
   reason = "the call, its tool and arguments, and the journal it began"
@@ -521,10 +478,8 @@ pub(super) async fn run(
     .diagnostics
     .extend(repairs.iter().map(Repair::diagnostic));
 
-  // Execution time of this attempt; a rerun after recovery measures only itself.
   let mut duration_ms = None;
   let effect = effect_of(tool);
-  // Built for this call, so a rerun after recovery gets the conversation's environment at that time.
   let executed = match runtime.env(cx).await {
     Ok(env) => {
       let api = Arc::new(ToolInvocation {
@@ -551,8 +506,6 @@ pub(super) async fn run(
   };
   let (ending, result) = match ending {
     Ending::Finished(result) => (ToolEnding::Completed, result),
-    // A throw, from `execute()` or from building the environment, ends the task `failed`, which cancels what
-    // the call owned; it no longer supervises it. The error text is already in the result.
     Ending::Failed(error) => (
       ToolEnding::Failed {
         message: format!("Tool {} threw", call.name),
@@ -564,27 +517,21 @@ pub(super) async fn run(
       },
     ),
     Ending::Cancelled(error) => {
-      // The abort handler settles with what the call reported, read from the live board.
       for waiter in reporting.progress.stop().await {
-        // A waiter whose caller stopped waiting has nobody to tell.
         let _gone = waiter.send(Err(error.clone()));
       }
       return Err(error);
     }
   };
-  // The core refuses every report after the end, so no admission starts now; let those underway commit, so
-  // settlement aborts and lists their calls.
   let admissions = std::mem::take(&mut reporting.journal().admissions);
   futures::future::join_all(admissions).await;
   let ended = reporting.lock().output.end();
   if let Err(error) = ended {
-    // The output passed what the bounder counts (100 TB): the call settles with what it kept, and says so.
     reporting
       .lock()
       .diagnostics
       .push(tool_diagnostic("output_too_large", &error.to_string()));
   }
-  // Details still waiting for a progress publication settle with the terminal commit, the final flush.
   let pending = reporting.progress.stop().await;
   let settled = async {
     let settled = final_result(runtime, input, call, tool, result, &reporting, cx).await?;
@@ -610,8 +557,6 @@ pub(super) async fn run(
   settled
 }
 
-/// Whole milliseconds since `started` (TS `Math.round(performance.now() -
-/// startedAt)`).
 #[expect(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,
@@ -621,13 +566,6 @@ fn elapsed_ms(started: Instant) -> u64 {
   (started.elapsed().as_secs_f64() * 1000.0).round() as u64
 }
 
-/// The settled result: the tool's result with the retained output and last
-/// details as fallbacks, its diagnostics after those reported through the
-/// api, `after_tool` applied, explicit text bounded, and `structured_output`
-/// checked against the tool's schema, with the Harness's diagnostics last. A
-/// nested call whose `structured_output` breaks the contract gets an error
-/// result without it; a model-issued call only loses it, and the break is
-/// reported to the host.
 async fn final_result(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -650,7 +588,6 @@ async fn final_result(
     let mut diagnostics = state.diagnostics.clone();
     diagnostics.extend(result.diagnostics.unwrap_or_default());
     result.diagnostics = Some(diagnostics);
-    // The settle carries all spend: what the call recorded while running and its result's own.
     result.usage = combined_usage(state.usage, result.usage);
     retained
   };
@@ -680,7 +617,6 @@ async fn final_result(
   let mut last = current.into_inner().unwrap_or_else(PoisonError::into_inner);
   let output = last.output.take();
   let content = if let Truncation::On(limits) = reporting.truncation {
-    // The retained output's truncation applies only while afterTool kept that output.
     if let Some((original, lines, bytes)) = retained {
       harness.extend(truncated(
         lines as u64,
@@ -707,11 +643,9 @@ async fn final_result(
       last.is_error = Some(true);
       harness.push(tool_diagnostic("invalid_structured_output", &broken));
     } else {
-      // The model never sees structured output, so its call stands; the host learns of the broken tool.
       runtime.report(SessionError::error(broken))?;
     }
   }
-  // Without a schema, programs get the output itself; the model reads only `output`, so model-issued calls skip it.
   if nested && tool.structured_output_schema.is_none() {
     last.structured_output = Some(output_value(&content)?);
   }
@@ -724,8 +658,6 @@ async fn final_result(
   })
 }
 
-/// Why a result's `structured_output` breaks the tool's contract, or `None`
-/// when it keeps it.
 fn structured_output_error(
   tool: &ToolRegistration,
   result: &ToolExecutionResult,

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area cron_file share: Bools and Nats
-
 import Base
 import ../../base/logic/logic.bend as Logic
 
@@ -80,8 +78,6 @@ def cfl.not_true(a: Bool, e: {Bool.not(a) == True{} : Bool}) -> {a == False{} : 
     case False{}:
       {==}
 
-# a == b and b == c give a == c for Bools at False: is_eq(x, i) is False
-# when is_eq(i, x) is
 def cfl.ne_comm(i: Nat, x: Nat, e: {Nat.is_eq(i, x) == False{} : Bool}) -> {Nat.is_eq(x, i) == False{} : Bool}:
   %cfl.eq_comm(i, x) : {_ == False{} : Bool}
   e

@@ -29,8 +29,6 @@ mod command_client;
 type Client = command_client::Client<20, 30, 5>;
 
 impl Client {
-  /// The first `roster_update` line that satisfies `accept` (live or
-  /// buffered through the read loop, like a subscribed view).
   fn next_roster_update<F>(&mut self, accept: F) -> serde_json::Value
   where
     F: Fn(&serde_json::Value) -> bool,
@@ -59,7 +57,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // Create a scripted session; the worker joins the roster at creation.
   let script_path = dir.path().join("script.json");
   std::fs::write(
     &script_path,
@@ -88,7 +85,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
     .expect("session id")
     .to_string();
 
-  // Subscribe: the snapshot carries the session as an idle roster entry.
   client.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
   let subscribed = client.read_response("r1");
   assert_eq!(
@@ -103,7 +99,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
     .iter()
     .find(|entry| entry["summary"]["activeSessionId"] == session_id.as_str())
     .unwrap_or_else(|| panic!("created session in the roster snapshot: {roster:?}"));
-  // Top-level agents key by session id; the active id is the wire address.
   assert_eq!(entry["agentId"], entry["summary"]["sessionId"]);
   assert_eq!(entry["status"], "idle");
   let agent_id = entry["agentId"].as_str().expect("agent id").to_string();
@@ -146,8 +141,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
   let settled = prompt_response.expect("p1 response observed");
   assert_eq!(settled["success"], true, "prompt failed: {settled}");
 
-  // Unsubscribe: no further roster pushes reach this client. A second
-  // subscriber keeps receiving them, proving the flag gates delivery.
   let (mut client_b, _hello_b) = Client::connect(&socket);
   client_b.send_command("r2", &serde_json::json!({ "type": "roster_subscribe" }));
   assert_eq!(client_b.read_response("r2")["success"], true);
@@ -174,8 +167,6 @@ fn roster_subscribe_snapshot_and_live_update_pushes() {
     passivated_update["removed"].is_null() || passivated_update["removed"] == serde_json::json!([]),
     "the stop settles in place, it never removes the row: {passivated_update}"
   );
-  // The snapshot keeps the passivated row: a fresh subscriber (the
-  // agents view's open) still sees the stopped session.
   client_b.send_command("r3", &serde_json::json!({ "type": "roster_subscribe" }));
   let resubscribed = client_b.read_response("r3");
   assert_eq!(
@@ -217,12 +208,6 @@ fn worker_roster_delta_requires_authentication() {
   assert_eq!(rejected["error"], "Worker authentication failed");
 }
 
-/// Family-depth roster rows: a supervisor-backed RLM child (one supervised
-/// worker per child) joins the roster keyed `parentSessionPath#childId`
-/// (TS `rosterAgentIdForSummary`), carrying the subagent identity fields the
-/// agents view and ACP subagent metas consume; deleting the child pushes the
-/// removal under that same key. The parent identity mirrors the
-/// `rlm_children` e2e harness: a scripted child over the supervisor link.
 #[tokio::test]
 async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
   use eukhe_core::durable::children::{
@@ -238,7 +223,6 @@ async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
   let log = std::fs::File::create(dir.path().join("daemon.log")).expect("log file");
-  // Underscore keeps the kill guard alive for the test's scope.
   let _daemon = Daemon::spawn_bound(
     supervisor_command(&socket, &agent_dir)
       .env("RUST_LOG", "eukhe_daemon=debug")
@@ -310,7 +294,6 @@ async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
     .await
     .expect("prompt child");
 
-  // The roster snapshot keys the child `parentSessionPath#childId`.
   client.send_command("r1", &serde_json::json!({ "type": "roster_subscribe" }));
   let subscribed = client.read_response("r1");
   assert_eq!(
@@ -382,7 +365,6 @@ async fn rlm_children_key_the_roster_by_parent_path_and_child_id() {
     "live status under the family key: {changed_child}"
   );
 
-  // Deleting the child pushes the removal keyed by the same agent id.
   children
     .delete(RlmChildDeleteRequest {
       idempotency_key: "rlm:1:delete".to_string(),

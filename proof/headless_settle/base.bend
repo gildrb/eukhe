@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area headless_settle share: a pending run
-# never stops; the entry's decoder is the laws' reader
-# (spec/durable/headless_wire.bend), stage by stage; a spelled request
-# that fits reads back whole
-
 import Base
 import ../../bend/headless_settle.bend as Hs
 import ../../bend/ffi_headless_settle.bend as FHs
@@ -15,16 +10,12 @@ import ../base/logic/bool.bend as LLogicBool
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../base/wire.bend as LWire
 
-# a run with pending work never stops, at the limit or not
 def hs.stays(l: Bool) -> {HeadlessSettle.finished(Hs.decide(True{}, l)) == False{} : Bool}:
   match l:
     case True{}:
       {==}
     case False{}:
       {==}
-
-# The reader
-# ----------
 
 def hs.limit(b: Bool, j: Nat, k: Nat, c: Nat, w: Nat, x: Nat, u: Bool, d: Wr.Dec<Bool>) -> {FHs.get_facts.limit(b, j, k, c, w, x, u, d) == SpW.r_settle.limit(b, j, k, c, w, x, u, d) : Wr.Dec<Hs.Facts>}:
   match d:
@@ -82,15 +73,9 @@ def hs.busy(d: Wr.Dec<Bool>) -> {FHs.get_facts.busy(d) == SpW.r_settle.busy(d) :
     case Wr.Bad{}:
       {==}
 
-# the entry reads a request as the laws' reader does
 def hs.req(+s: String) -> {FHs.get_facts(s) == SpW.r_settle(s) : Wr.Dec<Hs.Facts>}:
   hs.busy(Wr.get_bool(s))
 
-# Read back
-# ---------
-
-# a spelled request that fits reads back (with the laws' reader), and the
-# rest is untouched
 def hs.req_rt(+f: Hs.Facts, +rest: String, +h: {SpW.fit_settle(f) == True{} : Bool}) -> {SpW.r_settle(SpW.w_settle_req(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Hs.Facts>}:
   match f:
     case Hs.Facts{+b, +j, +k, +c, +w, +x, +u, +l}:

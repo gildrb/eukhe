@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW deferred_run_exact
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
@@ -15,7 +13,6 @@ def rp.step_job(s: R.Step) -> {R.Step.job(s) == Retry.rs.step.job(s) : R.Job}:
     case R.Step{a, j}:
       {==}
 
-# a step is counted as the spec counts it, with the job before it
 def rp.count(t: R.Tally, +a: R.Act, +job: R.Job) -> {R.tally.add(t, a, job) == Retry.rs.job.count(t, a, job) : R.Tally}:
   match t:
     case R.Tally{+s, +l}:

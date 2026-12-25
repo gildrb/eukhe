@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW load_holds_first_end: load holds the first
-# ending of the split, which is the carry the entry decides (LAW
-# lines_carry_is_first), which is the first ending scanned byte by byte
-# (LAW lines_carry_is_first_end)
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

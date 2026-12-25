@@ -73,7 +73,6 @@ impl CreateAgentCronJobInput {
 }
 
 impl AgentCronJob {
-  /// Missing runs sort last. Equal stored times need no parsing.
   pub(super) fn compare_next_run(&self, other: &Self) -> std::cmp::Ordering {
     let (Some(left), Some(right)) = (&self.next_run_at, &other.next_run_at) else {
       return other.next_run_at.cmp(&self.next_run_at);
@@ -94,7 +93,6 @@ impl AgentCronJob {
     self.active_session_id == active_session_id && self.source == JobSource::Heartbeat
   }
 
-  /// Only a cut changes the record; keep the stored text of an unchanged next run.
   pub(super) fn apply_cut(&mut self, cut: Cut) -> Option<&mut Self> {
     let Cut::Cut { status, next } = cut else {
       return None;
@@ -118,12 +116,7 @@ impl AgentCronJobStore {
     jobs
   }
 
-  /// Create a cron job from the input schedule and prompt.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the prompt is empty or the schedule text cannot
-  /// be parsed.
   pub fn create(&self, input: &CreateAgentCronJobInput) -> anyhow::Result<AgentCronJob> {
     let prompt = input.prompt.trim();
     if prompt.is_empty() {
@@ -143,17 +136,7 @@ impl AgentCronJobStore {
     Ok(job)
   }
 
-  /// Bind jobs stored for a session file to a live session id on restore, or
-  /// move a live session's jobs to a new file when it switches. A session
-  /// keeps one `/heartbeat` job: when the move brings the live session a
-  /// second active or paused one (a switch to a session file that kept its
-  /// own heartbeat), the newest stays and the compiled core stops the
-  /// others (`rule::halt` with [`Halt::Stop`]; laws/cron.bend
-  /// `cron_heartbeat_unique`). Returns the jobs it changed, as written.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn rebind_session_jobs(
     &self,
     input: &SessionBinding,
@@ -182,7 +165,6 @@ impl AgentCronJobStore {
         job.session_file.clone_from(&input.session_file);
         job.cwd.clone_from(&input.cwd);
       }
-      // The heartbeat `get_heartbeat` reads: the newest.
       let newest = heartbeat_of(jobs, &input.active_session_id).map(|(index, _)| index);
       for (index, job) in jobs.iter_mut().enumerate() {
         if Some(index) != newest
@@ -202,13 +184,7 @@ impl AgentCronJobStore {
       )
     })
   }
-  /// Stop the jobs of a session (the compiled core decides each:
-  /// `rule::halt` with [`Halt::Stop`]: an active or paused job is
-  /// cancelled, a completed or cancelled one stays).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn cancel_jobs_for_session(
     &self,
     input: &CancelJobsFilter,
@@ -248,8 +224,6 @@ impl AgentCronJobStore {
     })
   }
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn cancel(&self, id: &str, now: u64) -> anyhow::Result<Option<AgentCronJob>> {
     let now_iso = iso_from_millis(now);
     self.mutate_jobs(|jobs| {
@@ -273,14 +247,7 @@ impl AgentCronJobStore {
       .collect()
   }
 
-  /// Atomically claim due jobs: advance their schedule and record
-  /// dispatches owned by this process. Each claimed dispatch runs until
-  /// its [`RunningDispatch`] drops. A claim on record is a fire's intent
-  /// (kill point `fire:intended`).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn claim_due(&self, due_at: u64, claimed_at: u64) -> anyhow::Result<Vec<RunningDispatch>> {
     let dispatches =
       self.mutate_states(|state| claim_due_in_state(state, due_at, claimed_at, &self.owner))?;
@@ -310,21 +277,7 @@ impl AgentCronJobStore {
       .find(|job| job.id == id && job.status == JobStatus::Active)
   }
 
-  /// The finish step of a claimed dispatch, as the compiled core decides
-  /// it over the whole file (`rule::finish_all`): the claim record of the
-  /// dispatch goes, and the first job it names records the result (only
-  /// an active job counts one; a one-shot is completed; a failed run of
-  /// a repeating job counts one more failure in a row, pushes the next
-  /// run out by the backoff, never earlier than the schedule, or, at the
-  /// cap, pauses the job; a good run sets the count back to 0; a skip
-  /// leaves it). With no claim record of the dispatch (cleared by a
-  /// recovery), nothing changes. Returns the updated job, or `None` when
-  /// no job counted the result. A counted result on record ends the fire
-  /// (kill point `fire:finished`).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn record_dispatch_result(
     &self,
     dispatch_id: &str,
@@ -379,15 +332,7 @@ impl AgentCronJobStore {
     Ok(updated)
   }
 
-  /// Clear the claims this process may clear: its own claims with no live
-  /// run (their pass unwound), and the claims of dead processes. The live
-  /// claim of another process is never cleared. Returns the active jobs
-  /// whose run was interrupted (a one-shot among them is due again at its
-  /// cleared claim's occurrence, to fire under its original request id).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn recover_interrupted_dispatches(&self, now: u64) -> anyhow::Result<Vec<AgentCronJob>> {
     let mut recovered = Vec::new();
     self.mutate_states(|state| {

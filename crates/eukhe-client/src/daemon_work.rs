@@ -5,24 +5,16 @@ use serde_json::Value;
 
 use crate::daemon_client::DaemonClient;
 
-/// How many sessions a line names before it counts the rest.
 const NAMED_SESSIONS: usize = 3;
 
-/// The longest session label a line shows, in chars.
 const LABEL_CHARS: usize = 40;
 
-/// The work in flight on the daemon `client` is connected to, one entry
-/// per resident session that holds some (`a turn in "fix tests"`); empty
-/// when every resident session is idle. A list the daemon does not answer
-/// is one entry: unknown never reads idle.
 pub async fn in_flight(client: &DaemonClient) -> Vec<String> {
   listed_work(client)
     .await
     .unwrap_or_else(|error| vec![format!("an answer to its session list ({error:#})")])
 }
 
-/// The resident sessions' summaries (`list` without `all`: the live
-/// residents only, the workers a stop of the daemon reaches).
 async fn listed_work(client: &DaemonClient) -> Result<Vec<String>> {
   let response = client
     .request(DaemonCommand::List {
@@ -49,8 +41,6 @@ async fn listed_work(client: &DaemonClient) -> Result<Vec<String>> {
     .ok_or_else(|| anyhow!("the list carried no sessions"))
 }
 
-/// The work in flight in `sessions` (session summaries), one entry per
-/// session that holds some.
 #[must_use]
 pub fn work_in(sessions: &[Value]) -> Vec<String> {
   sessions
@@ -61,8 +51,6 @@ pub fn work_in(sessions: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// What a line calls a session: its name, else its first message, else its
-/// id; at most [`LABEL_CHARS`] chars.
 fn label_of(session: &Value) -> String {
   let text = |key: &str| {
     session
@@ -82,8 +70,6 @@ fn label_of(session: &Value) -> String {
   )
 }
 
-/// The entries of `work` as one phrase: the first [`NAMED_SESSIONS`], then
-/// how many more.
 #[must_use]
 pub fn describe(work: &[String]) -> String {
   match work {

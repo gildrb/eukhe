@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW rows_gap_marks_every_jump
-#
-# The read is the rule (LAW rows_view_shows). A window shows at most one
-# span, with no marker. Ranges are put in order, each after the span that
-# ended at prev; a range past the end shows nothing and keeps prev; a
-# shown range gets the rule's marker and the next one is put after it.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -27,7 +20,6 @@ def gm.same_refl(b: Bool) -> {DocRows.rows.Same(b, b) == True{} : Bool}:
     case False{}:
       {==}
 
-# the marker the rule puts before a span is the one rows.Marked gives it
 def gm.same(raw: Bool, prev: Maybe<&2, Nat>, st: Nat) -> {DocRows.rows.Same(Bool.and(Maybe.is_some(&2, Nat, prev), Bool.or(raw, Bool.not(Nat.is_eq(Nat.add(Maybe.default(&2, Nat, prev, 0n), 1n), st)))), DocRows.rows.Marked(raw, prev, st)) == True{} : Bool}:
   match prev:
     case None{}:
@@ -35,7 +27,6 @@ def gm.same(raw: Bool, prev: Maybe<&2, Nat>, st: Nat) -> {DocRows.rows.Same(Bool
     case Some{pe}:
       gm.same_refl(Bool.or(raw, Bool.not(Nat.is_eq(Nat.add(pe, 1n), st))))
 
-# a span under a flag, alone: no marker
 def gm.span(raw: Bool, c: Bool, f: Nat, l: Nat) -> {DocRows.rows.Marks(DocRows.rows.If(List<&2, Dr.Span>, c, [Dr.Span{f, l, False{}}], Nil{}), raw, None{}) == True{} : Bool}:
   match c:
     case True{}:
@@ -43,7 +34,6 @@ def gm.span(raw: Bool, c: Bool, f: Nat, l: Nat) -> {DocRows.rows.Marks(DocRows.r
     case False{}:
       {==}
 
-# a window with an end
 def gm.ends(r: Bool, raw: Bool, +sf: Nat, +want: Nat, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Window.ends(raw, sf, want, t)), r, None{}) == True{} : Bool}:
   match raw:
     case True{}:
@@ -51,7 +41,6 @@ def gm.ends(r: Bool, raw: Bool, +sf: Nat, +want: Nat, +t: Nat) -> {DocRows.rows.
     case False{}:
       gm.span(r, Nat.is_le(sf, Nat.min(Nat.add(want, 3n), t)), sf, Nat.min(Nat.add(want, 3n), t))
 
-# a window from line f that starts in the file
 def gm.in(r: Bool, +raw: Bool, +f: Nat, m: Maybe<&2, Nat>, +st: Nat, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Window.in(raw, f, m, st, t)), r, None{}) == True{} : Bool}:
   match m:
     case None{}:
@@ -66,12 +55,9 @@ def gm.pick(c: Bool, r: Bool, +raw: Bool, +f: Nat, +m: Maybe<&2, Nat>, +st: Nat,
     case False{}:
       gm.in(r, raw, f, m, st, t)
 
-# a window shows at most one span, with no marker
 def gm.win(r: Bool, +raw: Bool, +st: Nat, +m: Maybe<&2, Nat>, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Window(raw, st, m, t)), r, None{}) == True{} : Bool}:
   gm.pick(Nat.is_lt(t, Nat.max(st, 1n)), r, raw, Nat.max(st, 1n), m, st, t)
 
-# one range, before the ranges after it (shown after the span that ended
-# at L when it is shown: c false)
 def gm.step_c(c: Bool, +raw: Bool, +prev: Maybe<&2, Nat>, +st: Nat, +m: Maybe<&2, Nat>, +l: Nat, +sp: List<&2, Dr.Span>, +ns: List<&2, Dr.Note>, ih: {DocRows.rows.Marks(sp, raw, Maybe.or(&2, Nat, DocRows.rows.If(Maybe<&2, Nat>, c, None{}, Some{l}), prev)) == True{} : Bool}) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Pick(List<&2, Dr.Span> & List<&2, Dr.Note>, c, (sp, Dr.RangeBeyond{st, m} <> ns), (Dr.Span{st, l, Bool.and(Maybe.is_some(&2, Nat, prev), Bool.or(raw, Bool.not(Nat.is_eq(Nat.add(Maybe.default(&2, Nat, prev, 0n), 1n), st))))} <> sp, ns))), raw, prev) == True{} : Bool}:
   match c:
     case True{}:
@@ -84,7 +70,6 @@ def gm.step(+raw: Bool, +prev: Maybe<&2, Nat>, +st: Nat, +m: Maybe<&2, Nat>, +t:
     case (sp, ns):
       gm.step_c(Nat.is_lt(t, st), raw, prev, st, m, Nat.min(Maybe.default(&2, Nat, m, t), t), sp, ns, ih)
 
-# ranges in order, after the span that ended at prev
 def gm.rng(xs: List<&2, Dr.Range>, +raw: Bool, +prev: Maybe<&2, Nat>, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Ranges(xs, raw, prev, t)), raw, prev) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -99,7 +84,6 @@ def gm.one(+raw: Bool, x: Dr.Range, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRo
     case Dr.Range{st, m}:
       gm.win(raw, raw, st, m, t)
 
-# what any selector shows of a file of t lines
 def gm.shown(s: Dr.Sel, +t: Nat) -> {DocRows.rows.Marks(gm.fst(DocRows.rows.Shown(s, t)), DocRows.rows.Raw(s), None{}) == True{} : Bool}:
   match s:
     case Dr.Whole{}:

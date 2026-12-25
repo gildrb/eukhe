@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW irreversible_record_new
-#
-# PROOF: a ledger that lacks the key finds no entry for it
-# (LA.irb.fresh), so recording answers the next id and appends the entry
-# last (LA.irb.rec_new, LA.irb.keep_new).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible

@@ -49,7 +49,6 @@ impl<K: Clone + Eq + Hash, V> OrderedMap<K, V> {
       .1
   }
 
-  /// `Map.set`: an existing key keeps its position.
   pub(crate) fn insert(&mut self, key: K, value: V) {
     if let Some(&position) = self.positions.get(&key) {
       if let Some((_, slot)) = self.slots[position].as_mut() {
@@ -61,7 +60,6 @@ impl<K: Clone + Eq + Hash, V> OrderedMap<K, V> {
     self.slots.push(Some((key, value)));
   }
 
-  /// `Map.delete`.
   pub(crate) fn remove(&mut self, key: &K) -> Option<V> {
     let position = self.positions.remove(key)?;
     let removed = self.slots[position].take().map(|(_, value)| value);
@@ -92,5 +90,4 @@ impl<K: Clone + Eq + Hash, V> OrderedMap<K, V> {
   }
 }
 
-/// An insertion-ordered set with JS `Set` semantics.
 pub(crate) type OrderedSet<K> = OrderedMap<K, ()>;

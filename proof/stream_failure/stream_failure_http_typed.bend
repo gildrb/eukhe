@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_http_typed
-#
-# PROOF: the provider error type is y (LA.sfh.or2 and the premise), so the code classifies y, and a present type never gives way to the status (LA.sfd.and_false).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

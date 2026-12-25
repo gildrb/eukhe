@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW package_source_git_trims
-#
-# PROOF: the reader trims its text first; White_Space at both ends does
-# not change the trimmed text (LA.psb.trim_pad).
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga

@@ -1,21 +1,9 @@
-# eukhe: lemmas the proofs of area once share: a keyed effect the world is never asked about is sent at most 1 + cap times
-#
-# The invariant oc.inv holds of the first world: a running effect was
-# launched once more than it was sent again, and sent again at most cap
-# times; an ended one was launched at most 1 + cap times. Every event of
-# a history in which the world is never asked keeps it (oc.step: a keyed
-# effect is sent again only while fewer than cap, LA.ob.dedup_within; a
-# running effect that ends is within the bound, oc.bound), so it holds
-# after every such history (oc.run); a world it holds of made at most 1
-# + cap launches (oc.outw).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# the invariant
 def oc.inv(cap: Nat, w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -33,7 +21,6 @@ def oc.inv(cap: Nat, w: S.World) -> Bool:
         case O.Void{}:
           Bool.and(Bool.not(live), Nat.is_le(n, 1n+cap))
 
-# a and b imply b
 def oc.keep(a: Bool, b: Bool) -> {Bool.or(Bool.not(Bool.and(a, b)), b) == True{} : Bool}:
   match a:
     case True{}:
@@ -49,7 +36,6 @@ def oc.keep(a: Bool, b: Bool) -> {Bool.or(Bool.not(Bool.and(a, b)), b) == True{}
         case False{}:
           {==}
 
-# a <= c and m == a imply m <= c
 def oc.le_eq(m: Nat, a: Nat, c: Nat) -> {Bool.or(Bool.not(Bool.and(Nat.is_le(a, c), Nat.is_eq(m, a))), Nat.is_le(m, c)) == True{} : Bool}:
   match m:
     case 0n:
@@ -81,8 +67,6 @@ def oc.le_eq(m: Nat, a: Nat, c: Nat) -> {Bool.or(Bool.not(Bool.and(Nat.is_le(a, 
             case 1n+c2:
               oc.le_eq(m2, a2, c2)
 
-# a running effect sent again a times, a <= c, was launched 1 + a times:
-# at most 1 + c
 def oc.bound(n: Nat, a: Nat, c: Nat) -> {Bool.or(Bool.not(Bool.and(Nat.is_le(a, c), Nat.is_eq(n, 1n+a))), Nat.is_le(n, 1n+c)) == True{} : Bool}:
   match n:
     case 0n:
@@ -90,7 +74,6 @@ def oc.bound(n: Nat, a: Nat, c: Nat) -> {Bool.or(Bool.not(Bool.and(Nat.is_le(a, 
     case 1n+m:
       oc.le_eq(m, a, c)
 
-# one more send within the cap keeps the invariant
 def oc.launch(cap: Nat, +again: Nat, n: Nat, hl: {Nat.is_le(1n+again, cap) == True{} : Bool}) -> {Bool.or(Bool.not(Bool.and(Nat.is_le(again, cap), Nat.is_eq(n, 1n+again))), Bool.and(Nat.is_le(1n+again, cap), Nat.is_eq(n, 1n+again))) == True{} : Bool}:
   %Equal.sym(Bool, Nat.is_le(1n+again, cap), True{}, hl) : {Bool.or(Bool.not(Bool.and(Nat.is_le(again, cap), Nat.is_eq(n, 1n+again))), Bool.and(_, Nat.is_eq(n, 1n+again))) == True{} : Bool}
   oc.keep(Nat.is_le(again, cap), Nat.is_eq(n, 1n+again))
@@ -237,7 +220,6 @@ def oc.stepw(dd: O.Dedup, +cap: Nat, w: S.World, e: S.Ev) -> {Bool.or(Bool.not(o
     case S.Wd{l, live, hit, n, k, d, x}:
       oc.step(e, live, hit, l, n, dd, cap, k, d, x)
 
-# the invariant holds after every history from a world it holds of
 def oc.run(es: List<&2, S.Ev>, +w: S.World, +dd: O.Dedup, +cap: Nat, h: {oc.inv(cap, w) == True{} : Bool}) -> {oc.inv(cap, Once.wd_run(S.dim(es), w, O.Keyed{dd, cap})) == True{} : Bool}:
   match es:
     case Nil{}:
@@ -245,7 +227,6 @@ def oc.run(es: List<&2, S.Ev>, +w: S.World, +dd: O.Dedup, +cap: Nat, h: {oc.inv(
     case +e <> rest:
       oc.run(rest, Once.wd_step(w, S.dim.ev(e), O.Keyed{dd, cap}), dd, cap, LA.ob.mp(oc.inv(cap, w), oc.inv(cap, Once.wd_step(w, S.dim.ev(e), O.Keyed{dd, cap})), h, oc.stepw(dd, cap, w, e)))
 
-# a world the invariant holds of made at most 1 + cap launches
 def oc.outw(+cap: Nat, w: S.World) -> {Bool.or(Bool.not(oc.inv(cap, w)), Nat.is_le(S.launches(w), 1n+cap)) == True{} : Bool}:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:

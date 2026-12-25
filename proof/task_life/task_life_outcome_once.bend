@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW task_life_outcome_once
-#
-# PROOF: case on the transition: a held task refuses all but a
-# finalization, which keeps o held or makes it terminal (case on holds).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

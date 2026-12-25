@@ -8,26 +8,11 @@ use crate::peer_client::PeerDeliveryOutcome;
 use crate::rlm_children::RlmChildIdentity;
 use eukhe_types::daemon::AgentMessageAudience;
 
-/// `agent_message.send` controller for daemon workers. The family roster
-/// and message delivery both go through the supervisor; a send first tries
-/// the direct worker-to-worker peer transport (thin-supervisor stage 3) and
-/// falls back to the supervisor-routed `send_message` (the TS worker's
-/// `sendRemoteAgentSessionMessage` path). Neither path is retried: daemon
-/// commands are not idempotent.
-/// Exposed for the agent-family e2e verifier (`tests/agent_family_e2e.rs)`:
-/// the same controller construction the worker engine wires.
 pub struct LinkAgentMessageController {
   pub(super) link: Arc<SupervisorLink>,
   pub(super) active_session_id: String,
-  /// The worker's supervisor token; `None` for a headless session (no
-  /// worker): it reads the roster unauthenticated and sends only through
-  /// the supervisor route.
   pub(super) worker_token: Option<String>,
-  /// This worker's own session summary, pushed by the worker at create
-  /// (and rename); the sender identity block for direct deliveries.
   pub(super) own_summary: Arc<std::sync::Mutex<Option<Value>>>,
-  /// This session's resident RLM children (the same registry
-  /// `rlm.list_subagents` reads); `None` for standalone workers.
   pub(super) children: Option<Arc<crate::rlm_children::SupervisorChildSessions>>,
 }
 
@@ -48,10 +33,6 @@ impl LinkAgentMessageController {
     }
   }
 
-  /// The controller of a registered headless session `session_id` (no
-  /// worker): the roster comes from the supervisor's session walk and
-  /// every send takes the supervisor route, where the headless parent
-  /// is a known sender.
   pub fn headless(
     link: Arc<SupervisorLink>,
     session_id: String,
@@ -68,12 +49,8 @@ impl LinkAgentMessageController {
   }
 }
 
-/// Budget for the peer-ticket request on the supervisor link (the TS
-/// `get_direct_worker_transport` window).
 const PEER_TICKET_TIMEOUT_MS: u64 = 5_000;
 
-/// Both listed and off-roster children keep the same durable and spawn-time
-/// selectors, in registry order, excluding the current address.
 fn registry_aliases(id: &str, child: &RlmChildIdentity) -> Vec<String> {
   let mut aliases = Vec::new();
   push_alias(&mut aliases, id, &child.rlm_child_id);
@@ -84,24 +61,18 @@ fn registry_aliases(id: &str, child: &RlmChildIdentity) -> Vec<String> {
   aliases
 }
 
-/// Whether the registry child `child` owns roster `row`. The join is
-/// durable-keyed so a child worker replacement (a new live id, the same
-/// rlm child id / persisted session id) still matches its record.
 fn registry_owns(child: &RlmChildIdentity, row: &Value) -> bool {
   row_routing_id(row).is_some_and(|id| id == child.active_session_id)
     || row_str(row, "rlmChildId").is_some_and(|id| id == child.rlm_child_id)
     || row_str(row, "sessionId").is_some_and(|id| child.session_id.as_deref() == Some(id))
 }
 
-/// Push `alias` onto `aliases` unless it is empty, the member id, or
-/// already listed.
 fn push_alias(aliases: &mut Vec<String>, id: &str, alias: &str) {
   if !alias.is_empty() && alias != id && !aliases.iter().any(|known| known == alias) {
     aliases.push(alias.to_string());
   }
 }
 
-/// The member order: the parent, then the children (each by name).
 fn relationship_rank(relationship: AgentFamilyRelationship) -> u8 {
   match relationship {
     AgentFamilyRelationship::Parent => 0,
@@ -222,7 +193,6 @@ impl AgentMessageController for LinkAgentMessageController {
 }
 
 impl LinkAgentMessageController {
-  /// A refused or malformed ticket leaves the supervisor route available.
   async fn peer_ticket(
     &self,
     target: &str,
@@ -262,7 +232,6 @@ impl LinkAgentMessageController {
     .await
   }
 
-  /// The supervisor-routed fallback (TS `sendRemoteAgentSessionMessage`).
   async fn deliver_via_supervisor(
     &self,
     input: AgentMessageSendInput,
@@ -293,10 +262,6 @@ impl LinkAgentMessageController {
       .ok_or_else(|| anyhow::anyhow!("Supervisor returned an invalid agent-message receipt"))
   }
 
-  /// The TS `createAgentSessionMessageSender` shape for agent-origin
-  /// sends: the sending session's endpoint fields plus the `agent`
-  /// client identity (the TS daemon attributes kernel sends this way
-  /// when no client id is in play).
   fn sender_block(&self) -> Value {
     let summary = self
       .own_summary
@@ -327,9 +292,6 @@ impl LinkAgentMessageController {
   }
 }
 
-/// Map a delivery receipt payload (the `worker_deliver_message` response
-/// data, both delivery paths) onto the kernel receipt shape. `None` marks
-/// a payload that does not carry the TS receipt fields.
 fn receipt_from_wire(data: &Value, input: AgentMessageSendInput) -> Option<AgentMessageReceipt> {
   let target = data.get("target")?;
   let id = data.get("id")?.as_str()?.to_string();

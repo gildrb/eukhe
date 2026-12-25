@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_step_skip: the skip reads back whole; the reply is the clear's bit
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

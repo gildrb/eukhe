@@ -17,7 +17,6 @@ use super::{
 };
 use crate::skills::diagnostics::ResourceDiagnostic;
 
-/// Parse the object (filter) form of a `packages` settings entry.
 fn parse_package_filter(entry: &serde_json::Value) -> Result<Option<ResourceLists>, String> {
   let Some(object) = entry.as_object() else {
     return Ok(None);
@@ -50,12 +49,9 @@ struct ConfiguredSource<'a> {
   source: &'a str,
   entry: &'a serde_json::Value,
   scope: UserOrProject,
-  // Surface a parse failure in resolution order, after any earlier probes.
   parsed: Result<ParsedSource, super::super::SourceParseError>,
 }
 
-/// Keep the first position of each identity. Project entries precede user
-/// entries; the last project entry wins, otherwise the first user entry.
 fn dedupe_configured_sources(manager: &PackageManager) -> Vec<ConfiguredSource<'_>> {
   let mut seen = HashMap::new();
   let mut deduped = Vec::new();
@@ -84,9 +80,6 @@ fn dedupe_configured_sources(manager: &PackageManager) -> Vec<ConfiguredSource<'
   deduped
 }
 
-/// Files or directory trees behind a list of paths: files pass through,
-/// directories are collected per resource kind; missing paths are skipped.
-/// Broken ignore rules in the directories go into `diagnostics`.
 pub(crate) fn collect_files_from_paths(
   paths: &[PathBuf],
   resource_type: ResourceType,
@@ -106,7 +99,6 @@ pub(crate) fn collect_files_from_paths(
   files
 }
 
-/// Package files and directory trees, bounded to the canonical package root.
 pub(crate) fn collect_package_files_from_paths(
   paths: &[PathBuf],
   root: &Path,
@@ -155,17 +147,7 @@ fn installed_npm_matches_pinned_version(source: &NpmSource, installed_path: &Pat
 }
 
 impl PackageManager {
-  /// Resolve every session resource path from what is installed.
-  /// Configured npm and git sources that are not installed (or an npm
-  /// source not at its pinned version) are left out and listed in
-  /// [`ResolvedPaths::missing_packages`]. Resolution never installs,
-  /// clones, or fetches: only `eukhe package install` and
-  /// `eukhe package update` do.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a configured package source cannot be parsed
-  /// or its git install path escapes the install root.
   pub fn resolve(&self) -> Result<ResolvedPaths> {
     let global = self.settings().global_settings();
     let project = self.settings().project_settings();
@@ -207,8 +189,6 @@ impl PackageManager {
       let scope = configured.scope;
       let parsed = configured.parsed?;
       let installed_path = self.package_path(&parsed, scope, NpmRoot::AllowEmpty)?;
-      // A missing local directory or bare file contributes
-      // nothing, but is not an installable missing package.
       if matches!(parsed, ParsedSource::Local(_)) {
         if !installed_path.is_dir() {
           continue;
@@ -244,8 +224,6 @@ impl PackageManager {
     Ok(())
   }
 
-  /// Settings top-level array entries: plain paths relative to the
-  /// settings base, pattern entries applied as filters.
   fn resolve_local_entries(
     entries: &[String],
     resource_type: ResourceType,

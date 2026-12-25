@@ -1,65 +1,6 @@
-# eukhe: the laws of area slash_args: the model (bend/slash_args.bend)
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../gateway_answer.bend as GatewayAnswer
-
-# (D1) The arguments of `/auto`, the words of a command
-# -----------------------------------------------------
-# bend/slash_args.bend, run as the compiled core by bend/ffi_slash_args.bend
-# (eukhe-bend rules/slash_args.rs; asked by eukhe-core slash_command_args.rs
-# for `/auto` and `/autonomous`, and the prompt templates for a command's
-# words). Every input is free: any text.
-#
-# R1: whitespace is Unicode White_Space (Rust `char::is_whitespace`:
-#     sa_white). A keyword compares with the text's ASCII letters
-#     lowercased (Rust `to_lowercase`: no other char lowercases to a
-#     letter of a keyword).
-# R2: the words of a text (Rust `parse_command_args`): read char by char;
-#     outside a quote, `"` or `'` opens a quote that only the same char
-#     closes (the quote chars are dropped, the chars between kept), and
-#     whitespace ends a word that has chars or held a quote; a word that
-#     held a quote is kept even when empty; at the end the last such word.
-# R3-R5: removed with `/goal`, whose grammar they were: every `/goal`
-#     request now replies only the pointer to `/auto` (R13,
-#     laws/slash_args/entry.bend).
-# R6: `/auto <args>`, over the words of R2: none, or a first word
-#     `status` alone, is the status (`status` with more:
-#     `Unexpected autonomous argument: <second word>. <usage>`); `on`,
-#     `enable`, `enabled` reads the options of the words after it; `off`,
-#     `disable`, `disabled` alone is off (with more: the unexpected error);
-#     any other first word: the task, its text the args as given (every
-#     char kept).
-# R7: options, read in order: a word that does not start with `--`
-#     answers `Unexpected autonomous argument: <word>. <usage>`. The flag
-#     is the word before its first `=`; its name the flag without
-#     `--autonomous-` when it starts so, else without `--`. A name that is
-#     none of max-continuations, max-turns, max-tokens, timeout-ms, gate,
-#     gate-retries, gate-timeout-ms, subagent-keep-alive-ms answers
-#     `Unknown autonomous budget flag: <flag>. <usage>`. The value: after
-#     the first `=` when the word holds one, else the next word when there
-#     is one that does not start with `--` (it is then consumed); none, or
-#     an empty one, answers `Missing value for <flag>. <usage>`.
-# R8: u64 digits are digits without a leading 0 that a u64 holds (at most
-#     20 digits, 20 only up to 18446744073709551615). A limit (the first
-#     four) is `unlimited` (its ASCII letters lowercased) or, with every
-#     `,` and `_` dropped, u64 digits; else
-#     `--<name> must be a positive integer or "unlimited". <usage>`. Gate
-#     retries and timeout: u64 digits after the same drop, else
-#     `--<name> must be a positive integer. <usage>`. The keep-alive: after
-#     the drop, `0` or positive digits up to 2147483647, else
-#     `--subagent-keep-alive-ms must be 0 or a positive integer up to
-#     2147483647. <usage>`. `--gate` adds its value to the gate commands.
-# R9: the first bad word (in order) answers its error; a value named
-#     again overrides the earlier one; the gate commands keep their order.
-#     The answer: when any of the four limits is named, every limit not
-#     named is unlimited; the gates are named when a command, a retry or a
-#     timeout was (the commands only when there is one).
-#
-# <usage> is the text sa_usage() (Eukhe's own: no Rust constant holds it).
-
-# Terms
-# -----
 
 def sa_in(+x: U32, xs: List<&2, U32>) -> Bool:
   match xs:
@@ -68,15 +9,12 @@ def sa_in(+x: U32, xs: List<&2, U32>) -> Bool:
     case y <> rest:
       Bool.or(U32.is_eq(x, y), sa_in(x, rest))
 
-# R1: Unicode White_Space (Unicode PropList.txt; Rust `char::is_whitespace`),
-# by code point
 def sa_ws() -> List<&2, U32>:
   [9, 10, 11, 12, 13, 32, 133, 160, 5760, 8192, 8193, 8194, 8195, 8196, 8197, 8198, 8199, 8200, 8201, 8202, 8232, 8233, 8239, 8287, 12288]
 
 def sa_white(c: Char) -> Bool:
   sa_in(Char.to_u32(c), sa_ws())
 
-# R2: a quote char
 def sa_qc(+c: Char) -> Bool:
   Bool.or(Char.is_eq(c, '"'), Char.is_eq(c, '\''))
 
@@ -94,9 +32,6 @@ def sa_step.in(b: Bool, x: Char) -> Maybe<&2, Char>:
     case False{}:
       Some{x}
 
-# R2: the quote open after the char c, q the one open before it (none:
-# outside a quote): outside, a quote char opens one; inside, only the
-# same char closes it
 def sa_step(+c: Char, q: Maybe<&2, Char>) -> Maybe<&2, Char>:
   match q:
     case None{}:
@@ -104,7 +39,6 @@ def sa_step(+c: Char, q: Maybe<&2, Char>) -> Maybe<&2, Char>:
     case Some{+x}:
       sa_step.in(Char.is_eq(c, x), x)
 
-# R2: the quote open after the text s, q the one open before it
 def sa_end(s: String, q: Maybe<&2, Char>) -> Maybe<&2, Char>:
   match s:
     case SNil{}:
@@ -119,11 +53,9 @@ def sa_none(m: Maybe<&2, Char>) -> Bool:
     case Some{x}:
       False{}
 
-# R2: no quote is open after s
 def sa_closed(s: String) -> Bool:
   sa_none(sa_end(s, None{}))
 
-# R2: c opens or closes a quote, q the one open before it
 def sa_mark(+c: Char, q: Maybe<&2, Char>) -> Bool:
   match q:
     case None{}:
@@ -138,7 +70,6 @@ def sa_unquote.at(b: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# R2: the chars of s that open or close no quote, q open before s
 def sa_unquote(s: String, +q: Maybe<&2, Char>) -> String:
   match s:
     case SNil{}:
@@ -153,7 +84,6 @@ def sa_tight.at(q: Maybe<&2, Char>, c: Char) -> Bool:
     case Some{x}:
       True{}
 
-# R2: s holds no White_Space outside a quote, q open before s
 def sa_tight(s: String, +q: Maybe<&2, Char>) -> Bool:
   match s:
     case SNil{}:
@@ -161,22 +91,18 @@ def sa_tight(s: String, +q: Maybe<&2, Char>) -> Bool:
     case SCon{+c, t}:
       Bool.and(sa_tight.at(q, c), sa_tight(t, sa_step(c, q)))
 
-# R6: the usage text of `/auto`
 def sa_usage() -> String:
   "Usage: /auto [status|off|<task>] or /auto on [--max-continuations <n|unlimited>] [--max-turns <n|unlimited>] [--max-tokens <n|unlimited>] [--timeout-ms <n|unlimited>] [--gate <command>] [--gate-retries <n>] [--gate-timeout-ms <n>] [--subagent-keep-alive-ms <n>]"
 
-# R6, R7: `<head><w>. <usage>`
 def sa_err(+head: String, w: String) -> String:
   String.concat([head, w, ". ", sa_usage()])
 
-# R6: the first word's kinds (lowercased)
 def sa_on(+l: String) -> Bool:
   Bool.or(String.eq(l, "on"), Bool.or(String.eq(l, "enable"), String.eq(l, "enabled")))
 
 def sa_off(+l: String) -> Bool:
   Bool.or(String.eq(l, "off"), Bool.or(String.eq(l, "disable"), String.eq(l, "disabled")))
 
-# R7: the flag names
 def sa_known(+n: String) -> Bool:
   Bool.or(String.eq(n, "max-continuations"), Bool.or(String.eq(n, "max-turns"), Bool.or(String.eq(n, "max-tokens"), Bool.or(String.eq(n, "timeout-ms"), Bool.or(String.eq(n, "gate"), Bool.or(String.eq(n, "gate-retries"), Bool.or(String.eq(n, "gate-timeout-ms"), String.eq(n, "subagent-keep-alive-ms"))))))))
 
@@ -187,7 +113,6 @@ def sa_raw.at(e: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# R7: a flag word's flag: its text before its first `=`
 def sa_raw(s: String) -> String:
   match s:
     case SNil{}:
@@ -206,12 +131,9 @@ def sa_name.at(a: Bool, d: Bool, +f: String) -> String:
         case False{}:
           f
 
-# R7: a flag's name: without `--autonomous-` when it starts so, else
-# without `--`
 def sa_name(+f: String) -> String:
   sa_name.at(String.starts_with(f, "--autonomous-"), String.starts_with(f, "--"), f)
 
-# R6: the answer to the one word of the text s, lowercased l
 def sa_alone.at(st: Bool, on: Bool, off: Bool, s: String) -> Sa.Auto:
   match st:
     case True{}:
@@ -230,7 +152,6 @@ def sa_alone.at(st: Bool, on: Bool, off: Bool, s: String) -> Sa.Auto:
 def sa_alone(+l: String, s: String) -> Sa.Auto:
   sa_alone.at(String.eq(l, "status"), sa_on(l), sa_off(l), s)
 
-# R7: the text after the first `=` of s (empty without one)
 def sa_after.at(e: Bool, t: String, r: String) -> String:
   match e:
     case True{}:
@@ -263,13 +184,9 @@ def sa_value.at(e: Bool, x: String, t: List<&2, String>) -> Maybe<&2, String>:
         case +v <> u:
           sa_value.next(String.starts_with(v, "--"), v)
 
-# R7: the value of the option word x before the words t: after x's first
-# `=` when x holds one; else the next word, when there is one that does not
-# start with `--`; else none
 def sa_value(+x: String, t: List<&2, String>) -> Maybe<&2, String>:
   sa_value.at(String.contains(x, "="), x, t)
 
-# R7: a value is given: there is one and it is not empty
 def sa_given(m: Maybe<&2, String>) -> Bool:
   match m:
     case None{}:
@@ -277,7 +194,6 @@ def sa_given(m: Maybe<&2, String>) -> Bool:
     case Some{v}:
       Bool.not(String.is_empty(v))
 
-# R7: the flag prefix: `--autonomous-` (True) or `--`
 def sa_prefix(p: Bool) -> String:
   match p:
     case True{}:
@@ -285,7 +201,6 @@ def sa_prefix(p: Bool) -> String:
     case False{}:
       "--"
 
-# R7: the flag names, in R7's order
 def sa_flag_name(k: Nat) -> String:
   match k:
     case 0n:
@@ -312,7 +227,6 @@ def sa_ungroup.at(b: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# R8: s without its `,` and `_` chars
 def sa_ungroup(s: String) -> String:
   match s:
     case SNil{}:
@@ -320,8 +234,6 @@ def sa_ungroup(s: String) -> String:
     case SCon{+c, t}:
       sa_ungroup.at(Bool.or(Char.is_eq(c, ','), Char.is_eq(c, '_')), c, sa_ungroup(t))
 
-# R9: the options with the limit k at l: once a limit is named, the other
-# limits are unlimited; no gate, no keep-alive
 def sa_lim_conf(k: Nat, l: Sa.Lim) -> Sa.Conf:
   match k:
     case 0n:
@@ -358,13 +270,6 @@ def sa_option.keep(ok: Bool, d: String) -> Sa.Auto:
     case False{}:
       Sa.AErr{String.concat(["--subagent-keep-alive-ms must be 0 or a positive integer up to 2147483647. ", sa_usage()])}
 
-# R8, R9: `/autonomous on` with the one option of flag k and the non-empty
-# value v: a limit is `unlimited` (lowercased) or R8's u64 digits after
-# R8's drop (Sa.u64, pinned by slash_args_digits_value and
-# slash_args_digits_refused), else its error; `--gate` names the one
-# command v; gate retries and timeout are such digits, else their error;
-# the keep-alive is 0 or positive digits up to 2147483647 (Sa.keep_ok,
-# pinned by the same laws), else its error
 def sa_option(k: Nat, +v: String) -> Sa.Auto:
   match k:
     case 0n:
@@ -384,7 +289,6 @@ def sa_option(k: Nat, +v: String) -> Sa.Auto:
     case 7n+u:
       sa_option.keep(Sa.keep_ok(sa_ungroup(v)), sa_ungroup(v))
 
-# R7: a value missing answers its error; else R8
 def sa_option_or_missing(k: Nat, +raw: String, v: String) -> Sa.Auto:
   match v:
     case SNil{}:
@@ -392,14 +296,6 @@ def sa_option_or_missing(k: Nat, +raw: String, v: String) -> Sa.Auto:
     case SCon{c, t}:
       sa_option(k, SCon{c, t})
 
-# Laws: the words (R1, R2)
-# ------------------------
-
-# LAW slash_args_words_split (R1, R2): for every text s after which no
-# quote is open, every White_Space char c and every text t, the words of
-# s, c, t are the words of s, then the words of t
-# EXCLUDES: ASCII-only whitespace, a word that runs across the White_Space
-#   char, a word dropped or duplicated at the split, words reordered
 law slash_args_words_split:
   for +s: String
   for cl: {sa_closed(s) == True{} : Bool}
@@ -408,45 +304,23 @@ law slash_args_words_split:
   for +t: String
   {Sa.words(String.append(s, SCon{c, t})) == List.append(&2, String, Sa.words(s), Sa.words(t)) : List<&2, String>}
 
-# LAW slash_args_words_one (R2): for every non-empty text with no
-# White_Space outside a quote, its words are one word: its chars that open
-# or close no quote (a quote opened by `"` or `'` closes only at the same
-# char; one left open runs to the end)
-# EXCLUDES: quote chars kept, a quote closed by the other quote char, an
-#   empty quoted word (`""`) dropped, White_Space inside a quote splitting
-#   the word, a word split at a quote
 law slash_args_words_one:
   for +c: Char
   for +t: String
   for ti: {sa_tight(SCon{c, t}, None{}) == True{} : Bool}
   {Sa.words(SCon{c, t}) == [sa_unquote(SCon{c, t}, None{})] : List<&2, String>}
 
-# Laws: `/auto` (R6, R7)
-# ----------------------
-
-# LAW slash_args_auto_none (R6): a text of no words asks for the status
-# EXCLUDES: blank args read as an error
 law slash_args_auto_none:
   for +s: String
   for ws: {Sa.words(s) == [] : List<&2, String>}
   {Sa.auto(s) == Sa.AStatus{} : Sa.Auto}
 
-# LAW slash_args_auto_alone (R6): a text s of one word w asks, by w
-# lowercased: `status` the status; `on`, `enable`, `enabled` autonomous
-# mode with no option named; `off`, `disable`, `disabled` off; anything
-# else the task s
-# EXCLUDES: a case-sensitive keyword, a keyword of one kind read as
-#   another, a keyword read as a task
 law slash_args_auto_alone:
   for +s: String
   for +w: String
   for ws: {Sa.words(s) == [w] : List<&2, String>}
   {Sa.auto(s) == sa_alone(String.to_lower(w), s) : Sa.Auto}
 
-# LAW slash_args_auto_more (R6): a text whose first word is `status`,
-# `off`, `disable` or `disabled` (lowercased) and has a second word v
-# answers `Unexpected autonomous argument: <v>. <usage>`
-# EXCLUDES: words after `status`/`off` ignored, another word named
 law slash_args_auto_more:
   for +s: String
   for +w: String
@@ -456,11 +330,6 @@ law slash_args_auto_more:
   for k: {Bool.or(String.eq(String.to_lower(w), "status"), sa_off(String.to_lower(w))) == True{} : Bool}
   {Sa.auto(s) == Sa.AErr{sa_err("Unexpected autonomous argument: ", v)} : Sa.Auto}
 
-# LAW slash_args_auto_task (R6): a text s whose first word (lowercased) is
-# no keyword is the task s, every char kept, whatever follows
-# EXCLUDES: an unknown first word read as on, off or the status or
-#   refused, the task cut to its first word, words or quotes dropped,
-#   the text trimmed or re-joined
 law slash_args_auto_task:
   for +s: String
   for +w: String
@@ -469,11 +338,6 @@ law slash_args_auto_task:
   for k: {Bool.or(String.eq(String.to_lower(w), "status"), Bool.or(sa_on(String.to_lower(w)), sa_off(String.to_lower(w)))) == False{} : Bool}
   {Sa.auto(s) == Sa.ATask{s} : Sa.Auto}
 
-# LAW slash_args_auto_unexpected (R7): after `on`, `enable` or `enabled`
-# (lowercased), a first option word x that does not start with `--`
-# answers `Unexpected autonomous argument: <x>. <usage>`, whatever follows
-# EXCLUDES: a stray word ignored or read as a value, a later error
-#   reported before it
 law slash_args_auto_unexpected:
   for +s: String
   for +w: String
@@ -484,13 +348,6 @@ law slash_args_auto_unexpected:
   for d: {String.starts_with(x, "--") == False{} : Bool}
   {Sa.auto(s) == Sa.AErr{sa_err("Unexpected autonomous argument: ", x)} : Sa.Auto}
 
-# LAW slash_args_auto_unknown (R7): after `on`, `enable` or `enabled`
-# (lowercased), a first option word x that starts with `--` and whose
-# flag (before its first `=`) names no budget flag (without
-# `--autonomous-`, else without `--`) answers `Unknown autonomous budget
-# flag: <flag>. <usage>`, whatever follows
-# EXCLUDES: an unknown flag accepted or skipped, the `--autonomous-` prefix
-#   refused, the value named in the error, a later error reported first
 law slash_args_auto_unknown:
   for +s: String
   for +w: String
@@ -502,13 +359,6 @@ law slash_args_auto_unknown:
   for u: {sa_known(sa_name(sa_raw(x))) == False{} : Bool}
   {Sa.auto(s) == Sa.AErr{sa_err("Unknown autonomous budget flag: ", sa_raw(x))} : Sa.Auto}
 
-# LAW slash_args_auto_missing (R7): after `on`, `enable` or `enabled`
-# (lowercased), a first option word x that starts with `--` and names a
-# budget flag, with no value given (none: no `=` in x and no next word, or
-# one that starts with `--`; or an empty one) answers `Missing value for
-# <flag>. <usage>`, whatever follows
-# EXCLUDES: a flag word read as the value, a missing value defaulted, an
-#   empty value accepted
 law slash_args_auto_missing:
   for +s: String
   for +w: String
@@ -521,15 +371,6 @@ law slash_args_auto_missing:
   for g: {sa_given(sa_value(x, t)) == False{} : Bool}
   {Sa.auto(s) == Sa.AErr{sa_err("Missing value for ", sa_raw(x))} : Sa.Auto}
 
-# LAW slash_args_auto_option (R7-R9): after `on`, `enable` or `enabled`
-# (lowercased), one option word `--<name>=v` or
-# `--autonomous-<name>=v`, for each of the eight flags (k past 7: the
-# keep-alive) and every value v,
-# answers R8's reading of v for that flag (sa_option; with a limit named,
-# the other limits are unlimited), or the missing-value error for an empty v
-# EXCLUDES: a flag read as another, the `--autonomous-` prefix refused, a
-#   value's `,`/`_` kept, `unlimited` refused for a limit or accepted for a
-#   gate number, unnamed limits left unset, a wrong error text
 law slash_args_auto_option:
   for +s: String
   for +w: String
@@ -540,12 +381,6 @@ law slash_args_auto_option:
   for on: {sa_on(String.to_lower(w)) == True{} : Bool}
   {Sa.auto(s) == sa_option_or_missing(k, String.append(sa_prefix(p), sa_flag_name(k)), v) : Sa.Auto}
 
-# Terms: options in order (R7-R9)
-# -------------------------------
-
-# R7: an option of `/autonomous on`: the flag k (sa_flag_name(k); past 7,
-# the keep-alive) with the prefix p (sa_prefix), its value v given after
-# `=` (e) or as the next word
 type SaOpt is Data:
   SaOpt{p: Bool, k: Nat, e: Bool, v: String}
 
@@ -556,14 +391,11 @@ def sa_opt_words.at(e: Bool, f: String, v: String) -> List<&2, String>:
     case False{}:
       [f, v]
 
-# R7: the words of the option o: `<prefix><name>=v`, or `<prefix><name>`
-# then v
 def sa_opt_words(o: SaOpt) -> List<&2, String>:
   match o:
     case SaOpt{p, k, e, v}:
       sa_opt_words.at(e, String.append(sa_prefix(p), sa_flag_name(k)), v)
 
-# R7: the words of the options os, in order
 def sa_opts_words(os: List<&2, SaOpt>) -> List<&2, String>:
   match os:
     case Nil{}:
@@ -571,7 +403,6 @@ def sa_opts_words(os: List<&2, SaOpt>) -> List<&2, String>:
     case o <> t:
       List.append(&2, String, sa_opt_words(o), sa_opts_words(t))
 
-# R6-R8: the answer is autonomous mode on
 def sa_is_on(a: Sa.Auto) -> Bool:
   match a:
     case Sa.AOn{c}:
@@ -585,7 +416,6 @@ def sa_is_on(a: Sa.Auto) -> Bool:
     case Sa.ATask{x}:
       False{}
 
-# R6-R8: the answer is an error
 def sa_is_err(a: Sa.Auto) -> Bool:
   match a:
     case Sa.AErr{x}:
@@ -599,25 +429,19 @@ def sa_is_err(a: Sa.Auto) -> Bool:
     case Sa.ATask{x}:
       False{}
 
-# R7: the value of the option o is given: not empty, and as the next word
-# it does not start with `--`
 def sa_opt_given(o: SaOpt) -> Bool:
   match o:
     case SaOpt{p, k, e, +v}:
       Bool.and(Bool.not(String.is_empty(v)), Bool.or(e, Bool.not(String.starts_with(v, "--"))))
 
-# R8: the option o read alone (sa_option)
 def sa_opt_read(o: SaOpt) -> Sa.Auto:
   match o:
     case SaOpt{p, k, e, v}:
       sa_option(k, v)
 
-# R7, R8: the option o is read without an error: its value is given and
-# R8 takes it for its flag
 def sa_opt_ok(+o: SaOpt) -> Bool:
   Bool.and(sa_opt_given(o), sa_is_on(sa_opt_read(o)))
 
-# R7, R8: every option of os is read without an error
 def sa_opts_ok(os: List<&2, SaOpt>) -> Bool:
   match os:
     case Nil{}:
@@ -632,13 +456,11 @@ def sa_named.at(b: Bool, v: String) -> Maybe<&2, String>:
     case False{}:
       None{}
 
-# R9: the value of the option o when it names the flag k
 def sa_named(o: SaOpt, +k: Nat) -> Maybe<&2, String>:
   match o:
     case SaOpt{p, j, e, v}:
       sa_named.at(String.eq(sa_flag_name(j), sa_flag_name(k)), v)
 
-# R9: the value of m when it has one, else n's
 def sa_pick(m: Maybe<&2, String>, n: Maybe<&2, String>) -> Maybe<&2, String>:
   match m:
     case Some{x}:
@@ -646,8 +468,6 @@ def sa_pick(m: Maybe<&2, String>, n: Maybe<&2, String>) -> Maybe<&2, String>:
     case None{}:
       n
 
-# R9: the value named last for the flag k among the options os (none: k
-# is not named)
 def sa_last(os: List<&2, SaOpt>, +k: Nat) -> Maybe<&2, String>:
   match os:
     case Nil{}:
@@ -662,7 +482,6 @@ def sa_cmds.at(m: Maybe<&2, String>, r: List<&2, String>) -> List<&2, String>:
     case None{}:
       r
 
-# R9: the gate commands of the options os, in their order
 def sa_cmds(os: List<&2, SaOpt>) -> List<&2, String>:
   match os:
     case Nil{}:
@@ -677,12 +496,9 @@ def sa_lim.at(u: Bool, v: String) -> Sa.Lim:
     case False{}:
       Sa.LNum{sa_ungroup(v)}
 
-# R8: a limit's value: `unlimited` (its ASCII letters lowercased), else its
-# digits after R8's drop
 def sa_lim(+v: String) -> Sa.Lim:
   sa_lim.at(String.eq(String.to_lower(v), "unlimited"), v)
 
-# R9: a value is named
 def sa_is_some(m: Maybe<&2, String>) -> Bool:
   match m:
     case Some{x}:
@@ -690,8 +506,6 @@ def sa_is_some(m: Maybe<&2, String>) -> Bool:
     case None{}:
       False{}
 
-# R9: a limit, its value named last m: that value; none, when a limit was
-# named (n), unlimited; else not named
 def sa_limit(m: Maybe<&2, String>, n: Bool) -> Maybe<&2, Sa.Lim>:
   match m:
     case Some{v}:
@@ -703,7 +517,6 @@ def sa_limit(m: Maybe<&2, String>, n: Bool) -> Maybe<&2, Sa.Lim>:
         case False{}:
           None{}
 
-# R8: a named value's digits after R8's drop
 def sa_digits_of(m: Maybe<&2, String>) -> Maybe<&2, String>:
   match m:
     case Some{v}:
@@ -718,9 +531,6 @@ def sa_gates.at(b: Bool, r: Maybe<&2, String>, t: Maybe<&2, String>) -> Maybe<&2
     case False{}:
       None{}
 
-# R9: the gates, with the commands cmds, the retries r and the timeout t:
-# named when a command, a retry or a timeout was (the commands only when
-# there is one)
 def sa_gates(cmds: List<&2, String>, +r: Maybe<&2, String>, +t: Maybe<&2, String>) -> Maybe<&2, Sa.Gates>:
   match cmds:
     case Nil{}:
@@ -728,34 +538,13 @@ def sa_gates(cmds: List<&2, String>, +r: Maybe<&2, String>, +t: Maybe<&2, String
     case c <> u:
       Some{Sa.Gates{Some{c <> u}, r, t}}
 
-# R9: the options of `/autonomous on` from the values named last for each
-# flag (m0-m3 the limits, m5 the retries, m6 the timeout, m7 the
-# keep-alive) and the gate commands cmds: when any limit is named, every
-# limit not named is unlimited
 def sa_conf_of(+m0: Maybe<&2, String>, +m1: Maybe<&2, String>, +m2: Maybe<&2, String>, +m3: Maybe<&2, String>, cmds: List<&2, String>, m5: Maybe<&2, String>, m6: Maybe<&2, String>, m7: Maybe<&2, String>) -> Sa.Conf:
   +n = Bool.or(Bool.or(sa_is_some(m0), sa_is_some(m1)), Bool.or(sa_is_some(m2), sa_is_some(m3)))
   Sa.Conf{sa_limit(m0, n), sa_limit(m1, n), sa_limit(m2, n), sa_limit(m3, n), sa_gates(cmds, sa_digits_of(m5), sa_digits_of(m6)), sa_digits_of(m7)}
 
-# R9: the options os read in order
 def sa_read_conf(+os: List<&2, SaOpt>) -> Sa.Conf:
   sa_conf_of(sa_last(os, 0n), sa_last(os, 1n), sa_last(os, 2n), sa_last(os, 3n), sa_cmds(os), sa_last(os, 5n), sa_last(os, 6n), sa_last(os, 7n))
 
-# Laws: options in order (R7-R9)
-# ------------------------------
-
-# LAW slash_args_auto_options (R7-R9): after `on`, `enable` or `enabled`
-# (lowercased), every list of options read without an error, each one
-# word `<prefix><name>=v` or the two words `<prefix><name>` and v, answers
-# autonomous mode on with: for each flag the value named last (a limit
-# `unlimited` or its digits, a gate number or the keep-alive its digits,
-# `,` and `_` dropped); every limit not named unlimited when any limit is
-# named; the gate commands in their order; the gates named when a
-# command, a retry or a timeout was
-# EXCLUDES: the first value of a repeated flag kept, gate commands
-#   reordered or only the last kept, unnamed limits left unset after a
-#   named one or set when none was, gates named with none given, a
-#   next-word value not consumed or read as an option, flags read as
-#   each other
 law slash_args_auto_options:
   for +s: String
   for +w: String
@@ -765,11 +554,6 @@ law slash_args_auto_options:
   for +ok: {sa_opts_ok(os) == True{} : Bool}
   {Sa.auto(s) == Sa.AOn{sa_read_conf(os)} : Sa.Auto}
 
-# LAW slash_args_auto_bad_value (R7-R9): after `on`, `enable` or `enabled`
-# (lowercased), a first option whose value is given but that R8 refuses
-# for its flag answers R8's error for it (sa_option), whatever follows
-# EXCLUDES: a refused value skipped, defaulted or taken, a later word's
-#   error reported first, a next-word value's error lost
 law slash_args_auto_bad_value:
   for +s: String
   for +w: String
@@ -781,13 +565,6 @@ law slash_args_auto_bad_value:
   for b: {sa_is_on(sa_opt_read(o)) == False{} : Bool}
   {Sa.auto(s) == sa_opt_read(o) : Sa.Auto}
 
-# LAW slash_args_auto_first_error (R9): after an on word, options read
-# without an error keep the error of the words r after them: for every
-# text s2 of the same on word then r that answers an error, the text s of
-# the on word, the options, then r answers that error (with the laws on
-# the first option word, the first bad word in order answers)
-# EXCLUDES: an error after good options dropped or replaced, good options
-#   read as an error, the last bad word reported instead of the first
 law slash_args_auto_first_error:
   for +s: String
   for +s2: String
@@ -801,10 +578,6 @@ law slash_args_auto_first_error:
   for er: {sa_is_err(Sa.auto(s2)) == True{} : Bool}
   {Sa.auto(s) == Sa.auto(s2) : Sa.Auto}
 
-# Terms: digits (R8)
-# ------------------
-
-# R8: a text of ASCII digits (the empty text too)
 def sa_digits(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -812,7 +585,6 @@ def sa_digits(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(Char.is_digit(c), sa_digits(t))
 
-# R8: an ASCII digit other than `0`, then ASCII digits
 def sa_lead(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -820,12 +592,9 @@ def sa_lead(s: String) -> Bool:
     case SCon{+c, t}:
       Bool.and(Bool.and(Char.is_digit(c), Bool.not(Char.is_eq(c, '0'))), sa_digits(t))
 
-# R8: the value of an ASCII digit (its code past the code of `0`)
 def sa_dval(c: Char) -> Nat:
   Nat.sub(U32.to_nat(Char.to_u32(c)), 48n)
 
-# R8: the number a decimal numeral writes: each digit's value times ten
-# to the count of the digits after it, summed
 def sa_number(s: String) -> Nat:
   match s:
     case SNil{}:
@@ -833,17 +602,6 @@ def sa_number(s: String) -> Nat:
     case SCon{c, +t}:
       Nat.add(Nat.mul(sa_dval(c), Nat.pow(10n, String.length(t))), sa_number(t))
 
-# Laws: digits (R8)
-# -----------------
-
-# LAW slash_args_digits_value (R8): for every ASCII digit d other than
-# `0` and every text t of ASCII digits, the numeral d then t is R8's u64
-# digits exactly when its value is at most 18446744073709551615 (2^64-1),
-# and R8's keep-alive digits exactly when its value is at most 2147483647
-# (2^31-1). Each bound is the value of its numeral: a Nat literal stops at
-# 2^32-1, and the checker counts in unary.
-# EXCLUDES: a bound off by one (2^64 or 2^31 taken, 2^64-1 or 2^31-1
-#   refused), a bound off by a digit, a number under the bound refused
 law slash_args_digits_value:
   for +d: Char
   for +t: String
@@ -852,29 +610,13 @@ law slash_args_digits_value:
   {Sa.u64(SCon{d, t}) == Nat.is_le(sa_number(SCon{d, t}), sa_number("18446744073709551615")) : Bool} &
   {Sa.keep_ok(SCon{d, t}) == Nat.is_le(sa_number(SCon{d, t}), sa_number("2147483647")) : Bool}
 
-# LAW slash_args_digits_refused (R8): every text that is not an ASCII
-# digit other than `0` then ASCII digits (the empty text, a leading `0`, a
-# char that is no ASCII digit) is not R8's u64 digits, and is R8's
-# keep-alive digits only when it is `0`
-# EXCLUDES: 0 or a leading 0 taken as a budget or a limit, `0` refused as
-#   a keep-alive, a sign, a space or a letter taken, the empty value taken
 law slash_args_digits_refused:
   for +s: String
   for n: {sa_lead(s) == False{} : Bool}
   {Sa.u64(s) == False{} : Bool} & {Sa.keep_ok(s) == String.eq(s, "0") : Bool}
 
-# Anchors
-# -------
-
-
-
-# LAW slash_args_auto_errors_example (R6-R8): anchor: the error texts, with
-# the usage text sa_usage() spelled out
-# EXCLUDES: a spec that drifts from the Rust it replaced
 law slash_args_auto_errors_example:
   {[Sa.auto("status x"), Sa.auto("on x"), Sa.auto("on --no 1"), Sa.auto("on --gate"), Sa.auto("on --max-turns=0"), Sa.auto("on --gate-retries=unlimited")] == [Sa.AErr{String.append("Unexpected autonomous argument: x. ", sa_usage())}, Sa.AErr{String.append("Unexpected autonomous argument: x. ", sa_usage())}, Sa.AErr{String.append("Unknown autonomous budget flag: --no. ", sa_usage())}, Sa.AErr{String.append("Missing value for --gate. ", sa_usage())}, Sa.AErr{String.append("--max-turns must be a positive integer or \"unlimited\". ", sa_usage())}, Sa.AErr{String.append("--gate-retries must be a positive integer. ", sa_usage())}] : List<&2, Sa.Auto>}
 
-# LAW slash_args_words_example (R2): anchor: Rust's vectors
-# EXCLUDES: a spec that drifts from the Rust it replaced
 law slash_args_words_example:
   {[Sa.words("a \"b c\" 'd e' \"\""), Sa.words("  "), Sa.words("a'b'c d")] == [["a", "b c", "d e", ""], [], ["abc", "d"]] : List<&2, List<&2, String>>}

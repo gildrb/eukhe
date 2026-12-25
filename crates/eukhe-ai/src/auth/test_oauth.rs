@@ -8,10 +8,8 @@ use super::errors::date_now;
 use super::types::{Credential, OAuthCredential};
 use crate::providers::all::builtin_providers;
 
-/// The env var that names the credential file of the live tests.
 pub(crate) const AUTH_FILE_ENV: &str = "EUKHE_TEST_OAUTH_AUTH_FILE";
 
-/// Read and parse the credential file as a JSON object.
 fn read_document(auth_file: &Path) -> Result<Map<String, Value>, String> {
   let content = std::fs::read_to_string(auth_file)
     .map_err(|error| format!("Failed to read {}: {error}", auth_file.display()))?;
@@ -19,16 +17,7 @@ fn read_document(auth_file: &Path) -> Result<Map<String, Value>, String> {
     .map_err(|error| format!("Failed to parse {}: {error}", auth_file.display()))
 }
 
-/// Resolve the API key for `provider` from `auth_file`: the key of an
-/// api-key credential, or the OAuth access token. An expired OAuth token is
-/// refreshed and written back. `Ok(None)` when the file has no credential
-/// for `provider`.
-///
 /// # Errors
-///
-/// Returns an error when the file cannot be read or parsed, when the
-/// credential is not valid, when the refresh fails, or when the write back
-/// fails. A failed write changes nothing in the file.
 pub(crate) async fn resolve_api_key(
   auth_file: &Path,
   provider: &str,
@@ -61,8 +50,6 @@ pub(crate) async fn resolve_api_key(
       .map_err(|error| format!("Failed to refresh {provider}: {error}"))?;
     let value = serde_json::to_value(&credential)
       .map_err(|error| format!("Failed to encode the {provider} credential: {error}"))?;
-    // The lock file serializes writers. The write re-reads the file
-    // under the lock and changes only this provider's entry.
     let mut lock_path = auth_file.as_os_str().to_os_string();
     lock_path.push(".lock");
     let lock_path = std::path::PathBuf::from(lock_path);
@@ -85,8 +72,6 @@ pub(crate) async fn resolve_api_key(
       .parent()
       .filter(|dir| !dir.as_os_str().is_empty())
       .unwrap_or_else(|| Path::new("."));
-    // `tempfile` creates the temp file with mode 0600, so the
-    // credentials are never readable by others, not even for a moment.
     let mut temp = tempfile::Builder::new()
       .prefix(".auth.json.")
       .tempfile_in(dir)

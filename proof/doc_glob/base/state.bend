@@ -1,11 +1,3 @@
-# eukhe: one step of the glob stepper from the state of a ranking
-#
-# The stepper's state after the hits sent whole rank as R is St(s, k, R):
-# the page (s, k), c = s + k + 1, and the first c hits of R with their
-# count and oldest time. A time is answered by the spec's Wants; a hit
-# sent whole moves the state to St(Put(x, R)); the page is the spec's page
-# of R (only the first c of R decide it).
-
 import Base
 import ../../../bend/doc_glob.bend as Gb
 import ../../../bend/ffi_doc_glob.bend as FGb
@@ -15,13 +7,9 @@ import ../../../laws/wire.bend as Wire
 import ./rank.bend as GR
 import ./keep.bend as GK
 
-# the state of the ranking R
 def gp.St(+s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>) -> FGb.St:
   +c = {1n+Nat.add(s, k) : Nat}
   FGb.Gl{s, k, c, DocGlob.glob.Len(DocGlob.glob.First(R, c)), DocGlob.glob.Low(DocGlob.glob.First(R, c)), GR.gp.its(DocGlob.glob.First(R, c))}
-
-# Code and spec helpers of one shape
-# ----------------------------------
 
 def gp.when(b: Bool, +v: Nat) -> {Gb.when(b, v) == DocGlob.glob.When(b, v) : Maybe<&2, Nat>}:
   match b:
@@ -59,13 +47,9 @@ def gp.go_map(W: List<&2, DocGlob.glob.Hit>, +rest: String) -> {Wr.put_list.go(~
       %Equal.sym(Nat & String, Wr.put_list.go(~Gb.It, ~FGb.put_it, GR.gp.its(t), rest), Wr.put_list.go(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, t, rest), gp.go_map(t, rest)) : {Wr.put_list.step(~Gb.It, ~FGb.put_it, GR.gp.it(w), _) == Wr.put_list.step(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, w, Wr.put_list.go(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, t, rest)) : Nat & String}
       gp.step_map(w, Wr.put_list.go(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, t, rest))
 
-# the page's paths are spelled as the spec spells its hits
 def gp.list_map(+W: List<&2, DocGlob.glob.Hit>) -> {Wr.put_list(~Gb.It, ~FGb.put_it, GR.gp.its(W), "") == Wr.put_list(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, W, "") : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Gb.It, ~FGb.put_it, GR.gp.its(W), ""), Wr.put_list.go(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, W, ""), gp.go_map(W, "")) : {Wr.put_list.fin(_) == Wr.put_list(~DocGlob.glob.Hit, ~DocGlob.glob.spell_hit, W, "") : String}
   {==}
-
-# Cutting
-# -------
 
 def gp.low_len(+m: Nat, F: List<&2, DocGlob.glob.Hit>) -> {Gb.low(m, DocGlob.glob.Len(F), DocGlob.glob.Low(F)) == DocGlob.glob.Low.go(F, m) : Nat}:
   match F:
@@ -84,7 +68,6 @@ def gp.fin_cons(y: DocGlob.glob.Hit, +t: List<&2, DocGlob.glob.Hit>, +d: Nat, ih
       %Equal.sym(Nat, Gb.low(m, DocGlob.glob.Len(F), DocGlob.glob.Low(F)), DocGlob.glob.Low.go(F, m), gp.low_len(m, F)) : {Gb.Fin{Gb.it(m, p) <> GR.gp.its(F), 1n+DocGlob.glob.Len(F), _} == Gb.Fin{GR.gp.its(DocGlob.glob.Hit{m, p} <> F), DocGlob.glob.Len(DocGlob.glob.Hit{m, p} <> F), DocGlob.glob.Low(DocGlob.glob.Hit{m, p} <> F)} : Gb.Fin}
       {==}
 
-# the code's cut to c is the spec's first c, their count and oldest time
 def gp.fin(L: List<&2, DocGlob.glob.Hit>, c: Nat) -> {Gb.fin(GR.gp.its(L), c) == Gb.Fin{GR.gp.its(DocGlob.glob.First(L, c)), DocGlob.glob.Len(DocGlob.glob.First(L, c)), DocGlob.glob.Low(DocGlob.glob.First(L, c))} : Gb.Fin}:
   match L:
     case Nil{}:
@@ -95,9 +78,6 @@ def gp.fin(L: List<&2, DocGlob.glob.Hit>, c: Nat) -> {Gb.fin(GR.gp.its(L), c) ==
           {==}
         case 1n++d:
           gp.fin_cons(y, t, d, gp.fin(t, d))
-
-# Pages
-# -----
 
 def gp.first_its(L: List<&2, DocGlob.glob.Hit>, k: Nat) -> {Gb.first(GR.gp.its(L), k) == GR.gp.its(DocGlob.glob.First(L, k)) : List<&2, Gb.It>}:
   match L:
@@ -136,7 +116,6 @@ def gp.drop_first(s: Nat, R: List<&2, DocGlob.glob.Hit>, +k: Nat) -> {DocGlob.gl
         case y <> t:
           gp.drop_first(j, t, k)
 
-# the page of the first s + k + 1 hits is the spec's window
 def gp.page(+R: List<&2, DocGlob.glob.Hit>, +s: Nat, +k: Nat) -> {Gb.page(GR.gp.its(DocGlob.glob.First(R, 1n+Nat.add(s, k))), s, k) == GR.gp.its(DocGlob.glob.Window(R, s, k)) : List<&2, Gb.It>}:
   +F = {DocGlob.glob.First(R, 1n+Nat.add(s, k)) : List<&2, DocGlob.glob.Hit>}
   %Equal.sym(List<&2, Gb.It>, Gb.after(GR.gp.its(F), s), GR.gp.its(DocGlob.glob.Drop(F, s)), gp.after_its(F, s)) : {Gb.first(_, k) == GR.gp.its(DocGlob.glob.Window(R, s, k)) : List<&2, Gb.It>}
@@ -159,7 +138,6 @@ def gp.lt_len(a: Nat, R: List<&2, DocGlob.glob.Hit>) -> {Nat.is_lt(a, DocGlob.gl
         case y <> t:
           gp.lt_len(b, t)
 
-# the continuation from the first s + k + 1 hits is the spec's
 def gp.next(+s: Nat, k: Nat, +R: List<&2, DocGlob.glob.Hit>) -> {Gb.next(s, k, DocGlob.glob.Len(DocGlob.glob.First(R, 1n+Nat.add(s, k)))) == DocGlob.glob.More(DocGlob.glob.Len(R), s, k) : Maybe<&2, Nat>}:
   match k:
     case 0n:
@@ -209,6 +187,5 @@ def gp.past_q(q: Bool, +s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>, eq: {Na
       %Equal.sym(Bool, Nat.is_le(DocGlob.glob.Len(R), s), False{}, eq) : {Gb.when(Bool.and(_, Nat.is_lt(0n, DocGlob.glob.Len(DocGlob.glob.First(R, 1n+Nat.add(s, k))))), DocGlob.glob.Len(DocGlob.glob.First(R, 1n+Nat.add(s, k)))) == DocGlob.glob.When(Bool.and(_, Nat.is_lt(0n, DocGlob.glob.Len(R))), DocGlob.glob.Len(R)) : Maybe<&2, Nat>}
       {==}
 
-# the past-the-end count from the first s + k + 1 hits is the spec's
 def gp.past(+s: Nat, +k: Nat, +R: List<&2, DocGlob.glob.Hit>) -> {Gb.past(s, DocGlob.glob.Len(DocGlob.glob.First(R, 1n+Nat.add(s, k)))) == DocGlob.glob.Past(DocGlob.glob.Len(R), s) : Maybe<&2, Nat>}:
   gp.past_q(Nat.is_le(DocGlob.glob.Len(R), s), s, k, R, {==})

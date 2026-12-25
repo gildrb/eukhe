@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW optchat_build_ready
-# A build drops n from the ready merges (ONode.Nodes.del: a node is
-# still there exactly when it was and is not n, br.del) and then, when
-# n's sibling is built and its parent is not, inserts the parent
-# (ONode.Nodes.ins: a node is there exactly when it was or is the parent,
-# br.ins); naming one node by value is symmetric and transitive
-# (LCs.cs.sym, LCs.cs.trans).
-
 import Base
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/info.bend as OInfo
@@ -16,9 +8,6 @@ import ../../laws/optchat/queries.bend as OptchatQueries
 import ./base/queries.bend as LQ
 import ./base/counts.bend as LCs
 import ./base/batch.bend as LB
-
-# Bool
-# ----
 
 def br.or_false(a: Bool) -> {Bool.or(a, False{}) == a : Bool}:
   match a:
@@ -49,9 +38,6 @@ def br.or_assoc(a: Bool, b: Bool, c: Bool) -> {Bool.or(a, Bool.or(b, c)) == Bool
     case False{}:
       {==}
 
-# Removal
-# -------
-
 def br.del_at(b1: Bool, b2: Bool, b3: Bool, +h: ONode.Node, +n: ONode.Node, +p: ONode.Node, -d: List<&2, ONode.Node>, +c: Bool,
   +e1: {S.same(h, n) == b1 : Bool}, +e2: {S.same(h, p) == b2 : Bool}, +e3: {S.same(p, n) == b3 : Bool}, ih: {S.member(d, p) == Bool.and(c, Bool.not(b3)) : Bool})
   -> {S.member(ONode.Nodes.keep(Bool.not(b1), h, d), p) == Bool.and(Bool.or(b2, c), Bool.not(b3)) : Bool}:
@@ -71,7 +57,6 @@ def br.del_at(b1: Bool, b2: Bool, b3: Bool, +h: ONode.Node, +n: ONode.Node, +p: 
     case True{} _ True{}:
       Equal.trans(Bool, S.member(d, p), Bool.and(c, False{}), Bool.and(Bool.or(b2, c), False{}), ih, Equal.trans(Bool, Bool.and(c, False{}), False{}, Bool.and(Bool.or(b2, c), False{}), LCs.cs.and_false(c), Equal.sym(Bool, Bool.and(Bool.or(b2, c), False{}), False{}, LCs.cs.and_false(Bool.or(b2, c)))))
 
-# after removing n, a node is there exactly when it was and is not n
 def br.del(xs: List<&2, ONode.Node>, +n: ONode.Node, +p: ONode.Node) -> {S.member(ONode.Nodes.del(xs, n), p) == Bool.and(S.member(xs, p), Bool.not(S.same(p, n))) : Bool}:
   match xs:
     case Nil{}:
@@ -79,9 +64,6 @@ def br.del(xs: List<&2, ONode.Node>, +n: ONode.Node, +p: ONode.Node) -> {S.membe
     case +h <> +t:
       %Equal.sym(Bool, ONode.Node.eq(h, n), S.same(h, n), LQ.oq.eq(h, n)) : {S.member(ONode.Nodes.keep(Bool.not(_), h, ONode.Nodes.del(t, n)), p) == Bool.and(S.member(h <> t, p), Bool.not(S.same(p, n))) : Bool}
       br.del_at(S.same(h, n), S.same(h, p), S.same(p, n), h, n, p, ONode.Nodes.del(t, n), S.member(t, p), {==}, {==}, {==}, br.del(t, n, p))
-
-# Insertion
-# ---------
 
 def br.absorb(d: Bool, +h: ONode.Node, +x: ONode.Node, +p: ONode.Node, +c: Bool, +ed: {S.same(p, x) == d : Bool}, +sxh: {S.same(x, h) == True{} : Bool})
   -> {Bool.or(S.same(h, p), c) == Bool.or(Bool.or(S.same(h, p), c), d) : Bool}:
@@ -107,7 +89,6 @@ def br.ins_at(here: Bool, sm: Bool, +x: ONode.Node, +h: ONode.Node, +t: List<&2,
       %Equal.sym(Bool, S.member(ONode.Nodes.ins(t, x), p), Bool.or(S.member(t, p), S.same(p, x)), ih) : {Bool.or(S.same(h, p), _) == Bool.or(Bool.or(S.same(h, p), S.member(t, p)), S.same(p, x)) : Bool}
       br.or_assoc(S.same(h, p), S.member(t, p), S.same(p, x))
 
-# after inserting x, a node is there exactly when it was or is x
 def br.ins(xs: List<&2, ONode.Node>, +x: ONode.Node, +p: ONode.Node) -> {S.member(ONode.Nodes.ins(xs, x), p) == Bool.or(S.member(xs, p), S.same(p, x)) : Bool}:
   match xs:
     case Nil{}:
@@ -115,9 +96,6 @@ def br.ins(xs: List<&2, ONode.Node>, +x: ONode.Node, +p: ONode.Node) -> {S.membe
       br.or_false(S.same(p, x))
     case +h <> +t:
       br.ins_at(ONode.Node.lt(x, h), ONode.Node.eq(x, h), x, h, t, p, {==}, br.ins(t, x, p))
-
-# The note
-# --------
 
 def br.note(g: Bool, +pn: ONode.Node, +ready: List<&2, ONode.Node>, +n: ONode.Node, +p: ONode.Node)
   -> {S.member(OStep.ready.if(g, pn, ONode.Nodes.del(ready, n)), p) == Bool.or(Bool.and(S.member(ready, p), Bool.not(S.same(p, n))), Bool.and(S.same(p, pn), g)) : Bool}:

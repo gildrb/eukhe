@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_quiet_poll_spends_time
-#
-# PROOF: the held token is no news (moved_self), so the poll spends the
-# elapsed ms off the clock (LA.pc.spends).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child

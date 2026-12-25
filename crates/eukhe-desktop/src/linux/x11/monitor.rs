@@ -16,17 +16,14 @@ use crate::control::EmergencyStop;
 use crate::error::{Error, Feature, Refusal};
 use crate::types::{Pid, Support};
 
-/// How often a watch checks whether its owner let go.
 const POLL: Duration = Duration::from_millis(15);
 const ESCAPE: Keysym = Keysym(0xff1b);
 
-/// One press of the user's.
 enum Press {
   Key { code: u32 },
   Button,
 }
 
-/// Feeds the user's key presses and clicks into the session until dropped.
 pub(crate) struct UserInputMonitor {
   _stop: mpsc::Sender<()>,
 }
@@ -53,7 +50,6 @@ impl UserInputMonitor {
   }
 }
 
-/// Stops takeover input on the user's physical Escape until dropped.
 pub(crate) struct EscapeMonitor {
   _stop: mpsc::Sender<()>,
 }
@@ -62,7 +58,6 @@ impl EscapeMonitor {
   pub(crate) fn start(stop: EmergencyStop) -> Result<Self, Error> {
     let sender = watch("eukhe-desktop-escape", Feature::EscapeStop, move |_| {
       move |x: &X11, press: Press| {
-        // Read on each press: the layout may change under the watch.
         let escape = x
           .keymap()
           .ok()
@@ -79,8 +74,6 @@ impl EscapeMonitor {
   }
 }
 
-/// The process of the window a press went to: the focused window for a
-/// key, the one under the pointer for a click.
 fn pressed_in(x: &X11, press: &Press) -> Option<Pid> {
   let top = match press {
     Press::Key { .. } => x.frame_of(XWindow(x.focused()?)),
@@ -92,7 +85,6 @@ fn pressed_in(x: &X11, press: &Press) -> Option<Pid> {
   x.pid(x.client_of(top))
 }
 
-/// The ids of the XTEST devices, which the server marks with a property.
 fn xtest_devices(x: &X11) -> Result<HashSet<xinput::DeviceId>, XError> {
   let devices = x
     .conn
@@ -114,9 +106,6 @@ fn xtest_devices(x: &X11) -> Result<HashSet<xinput::DeviceId>, XError> {
   )
 }
 
-/// Starts a thread with its own X connection reading raw presses; `setup`
-/// runs on it once and returns the press handler. The thread ends once the
-/// returned sender is dropped.
 fn watch<S, H>(name: &str, feature: Feature, setup: S) -> Result<mpsc::Sender<()>, Error>
 where
   S: FnOnce(&X11) -> H + Send + 'static,
@@ -151,14 +140,12 @@ where
   Ok(stop)
 }
 
-/// A connection selecting raw key and button presses on the root.
 fn listen(feature: Feature) -> Result<X11, Error> {
   let x = X11::open()?;
   match x.extensions.xinput {
     Support::Supported => {}
     Support::Unsupported => return Err(Error::unsupported(feature)),
   }
-  // The server takes hierarchy events only for all devices.
   let presses = XIEventMask::RAW_KEY_PRESS | XIEventMask::RAW_BUTTON_PRESS;
   x.conn
     .xinput_xi_select_events(
@@ -189,7 +176,6 @@ fn run(x: &X11, stopped: &mpsc::Receiver<()>, mut handle: impl FnMut(&X11, Press
       let event = match x.conn.poll_for_event() {
         Ok(Some(event)) => event,
         Ok(None) => break,
-        // The server went away: nothing more to watch.
         Err(_) => return,
       };
       match event {

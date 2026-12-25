@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's own writing of it
-# (LA.pp.req_spell), which reads back with the char left
-# (path_policy_ffi_request_round_trip); the end check sees it and answers
-# the error form.
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp

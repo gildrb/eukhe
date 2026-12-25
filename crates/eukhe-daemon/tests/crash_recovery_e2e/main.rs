@@ -40,36 +40,26 @@ use isolated_supervisor::Supervisor;
 use mock_llm::{Logged, MockLlm, Reply, Request, RequestKind, Served};
 use wire_client::WireClient;
 
-/// Budget of any one wait on the daemon (generous: parallel e2e load).
 const WAIT: Duration = Duration::from_mins(3);
 
-/// The model the mock serves.
 const MODEL: &str = "mock-1";
 
-/// Prompt tags the script answers.
 const HOLD_STREAM: &str = "[hold-stream]";
 const SLOW_TOOL: &str = "[slow-tool]";
 const PADDING: &str = "[pad]";
 
-/// Gates the test opens after the restart.
 const STREAM_GATE: &str = "stream";
 const SUMMARIZER_GATE: &str = "summarizer";
 const NODE_GATE: &str = "node";
 
-/// What the crash interrupts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
-  /// The model streams the turn's answer.
   Stream,
-  /// A slow tool call runs.
   Tool,
-  /// A blocking threshold compaction's summarizer runs.
   Compaction,
-  /// The chat-memory compactor summarizes the turn's long message.
   MemoryNode,
 }
 
-/// What dies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
   Worker,
@@ -77,15 +67,12 @@ pub enum Target {
   Both,
 }
 
-/// One isolated daemon world: temp agent dir, socket, mock provider.
 struct World {
   dir: tempfile::TempDir,
   agent_dir: PathBuf,
   session_dir: PathBuf,
   socket: PathBuf,
   mock: MockLlm,
-  /// What every supervisor of the world adds to its environment (and its
-  /// workers inherit).
   env: Vec<(String, String)>,
   supervisor: Option<Supervisor>,
 }
@@ -95,24 +82,16 @@ impl World {
     World::with_env(context_window, settings, &[])
   }
 
-  /// A world whose daemon processes run with `env` added to their
-  /// environment (a kill point, `EUKHE_TEST_KILL_AT`).
   fn with_env(context_window: u64, settings: &Value, env: &[(&str, String)]) -> World {
     World::build(context_window, settings, env, |_| {})
   }
 
-  /// A world whose provider declares in models.json that it drops every
-  /// repeat of a request's `Idempotency-Key` (`"requestDedup":
-  /// "lasting"`).
   fn deduplicating(context_window: u64, settings: &Value) -> World {
     World::build(context_window, settings, &[], |models| {
       models["providers"]["mock"]["requestDedup"] = json!("lasting");
     })
   }
 
-  /// A world whose model has a price (models.json `cost`, dollars per
-  /// million tokens), so a budget that limits money holds money for
-  /// each of its requests.
   fn priced(context_window: u64, settings: &Value) -> World {
     World::build(context_window, settings, &[], |models| {
       models["providers"]["mock"]["models"][0]["cost"] =
@@ -165,9 +144,6 @@ impl World {
     ));
   }
 
-  /// The crashed supervisor's guard stays in place: its orphaned workers
-  /// belong to the successor once one serves the socket, and are stopped
-  /// by this guard if none ever does.
   fn kill_supervisor(&mut self) {
     self
       .supervisor
@@ -188,15 +164,10 @@ impl World {
     WireClient::connect(&self.socket)
   }
 
-  /// Create a session (`rlm_depth` 0: a chat-memory root) and attach;
-  /// answers its active id.
   fn create(&self, client: &mut WireClient, rlm_depth: u32) -> String {
     self.open(client, rlm_depth, None)
   }
 
-  /// Resume the one stored session the way a client does after a daemon
-  /// restart (`create` naming its storage; a revived worker is joined),
-  /// and attach; answers its active id.
   fn resume(&self, client: &mut WireClient, rlm_depth: u32) -> String {
     let dirs = durable_store::session_dirs(&self.session_dir);
     assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
@@ -236,7 +207,6 @@ impl World {
     durable_store::read_transcript(&dirs[0])
   }
 
-  /// Every storage with its user texts, and the supervisor log.
   fn diagnostics(&self) -> String {
     let mut report = String::new();
     for dir in durable_store::session_dirs(&self.session_dir) {
@@ -267,9 +237,6 @@ impl World {
     report
   }
 
-  /// The chat of the world's one session (`chat/sessions/<session>`: each
-  /// root session logs to its own chat); `None` while it has none (a
-  /// depth-1 session keeps no chat).
   fn session_chat(&self) -> Option<PathBuf> {
     let sessions = self.agent_dir.join("chat").join("sessions");
     let mut dirs: Vec<PathBuf> = std::fs::read_dir(sessions).map_or_default(|entries| {
@@ -283,14 +250,12 @@ impl World {
     dirs.pop()
   }
 
-  /// Every chat-memory message line of the session's chat, in file order.
   fn chat_messages(&self) -> Vec<Value> {
     self
       .session_chat()
       .map_or_default(|chat| jsonl_lines(&chat.join("main")))
   }
 
-  /// Every chat-memory tree line of the session's chat, in file order.
   fn chat_tree(&self) -> Vec<Value> {
     self
       .session_chat()
@@ -298,7 +263,6 @@ impl World {
   }
 }
 
-/// The `*.log` files under `dir`, recursively.
 fn log_files(dir: &Path) -> Vec<PathBuf> {
   let mut found = Vec::new();
   for entry in std::fs::read_dir(dir).into_iter().flatten().flatten() {
@@ -313,7 +277,6 @@ fn log_files(dir: &Path) -> Vec<PathBuf> {
   found
 }
 
-/// The lines of every `*.jsonl` file under `dir`, files in name order.
 fn jsonl_lines(dir: &Path) -> Vec<Value> {
   let mut files: Vec<PathBuf> = std::fs::read_dir(dir).map_or_default(|entries| {
     entries
@@ -347,12 +310,6 @@ fn attach(client: &mut WireClient, session_id: &str) {
   assert_eq!(attached["success"], true, "attach: {attached}");
 }
 
-/// The mock's script. A turn tagged [`HOLD_STREAM`] streams its answer
-/// held on [`STREAM_GATE`]; one tagged [`SLOW_TOOL`] calls `python` with a
-/// cell that logs its run and waits for the release file, then answers
-/// after the tool; one tagged by `tool_once` makes that module's calls
-/// first. Summarizer calls hold on [`SUMMARIZER_GATE`]; tree-line calls
-/// hold on [`NODE_GATE`].
 fn script(request: &Request, release: &Path) -> Reply {
   match request.kind {
     RequestKind::Summarizer => {
@@ -420,11 +377,7 @@ fn script(request: &Request, release: &Path) -> Reply {
   }
 }
 
-/// The prompt's first word: its name (`t1`, `crash`, ...), which every
-/// answer echoes so the transcript names the turn it answers.
 fn prompt_tag(text: &str) -> String {
-  // A chat-memory root's request carries the view before the prompt:
-  // the prompt is the last line.
   text
     .lines()
     .last()
@@ -439,7 +392,6 @@ fn answer_for(tag: &str) -> String {
   format!("answer to {tag}")
 }
 
-/// A prompt named `tag` with `tags`, padded with `pad` filler words.
 fn prompt(tag: &str, tags: &[&str], pad: usize) -> String {
   let mut text = tag.to_string();
   for extra in tags {
@@ -474,7 +426,6 @@ fn sigkill(pid: u32) {
   assert!(status.success(), "kill -9 {pid}");
 }
 
-/// Wait until `pid` is gone (reaped or a zombie).
 fn wait_dead(pid: u32) {
   let deadline = Instant::now() + WAIT;
   loop {
@@ -492,10 +443,6 @@ fn wait_dead(pid: u32) {
   }
 }
 
-/// Reconnect after a worker crash and attach to `session_id`. The
-/// supervisor relaunches the worker with backoff and the attach fails
-/// until the replacement registered, so the attach repeats until it
-/// succeeds or [`WAIT`] runs out.
 fn reattach(world: &World, session_id: &str) -> WireClient {
   let deadline = Instant::now() + WAIT;
   let mut refusals = Vec::new();
@@ -517,7 +464,6 @@ fn reattach(world: &World, session_id: &str) -> WireClient {
   }
 }
 
-/// Wait until the session is idle with nothing queued.
 fn wait_idle(client: &mut WireClient, session_id: &str) {
   let idle = client.request(
     &json!({ "type": "wait_for_idle", "activeSessionId": session_id }),
@@ -526,7 +472,6 @@ fn wait_idle(client: &mut WireClient, session_id: &str) {
   assert_eq!(idle["success"], true, "wait_for_idle: {idle}");
 }
 
-/// Run one prompt to completion on `client`.
 fn run_turn(client: &mut WireClient, session_id: &str, message: &str) {
   let done = client.request(
     &json!({ "type": "prompt_and_wait", "activeSessionId": session_id, "message": message }),
@@ -535,7 +480,6 @@ fn run_turn(client: &mut WireClient, session_id: &str, message: &str) {
   assert_eq!(done["success"], true, "prompt {message:?}: {done}");
 }
 
-/// The text blocks of a model message.
 fn texts(message: &Value) -> Vec<String> {
   match &message["content"] {
     Value::String(text) => vec![text.clone()],
@@ -547,7 +491,6 @@ fn texts(message: &Value) -> Vec<String> {
   }
 }
 
-/// The transcript's model messages of `role`, with their entry ids.
 fn messages_of(transcript: &durable_store::Transcript, role: &str) -> Vec<(u64, Value)> {
   transcript
     .entries
@@ -565,9 +508,6 @@ fn messages_of(transcript: &durable_store::Transcript, role: &str) -> Vec<(u64, 
     .collect()
 }
 
-/// The transcript's turn-level invariants: ids strictly increase, each
-/// prompt in `prompts` is stored exactly once and in order, each answer is
-/// stored exactly once, and every tool call has exactly one result.
 fn assert_transcript(world: &World, prompts: &[String]) {
   let transcript = world.transcript();
   let ids: Vec<u64> = transcript
@@ -635,8 +575,6 @@ fn assert_transcript(world: &World, prompts: &[String]) {
   );
 }
 
-/// The chat log's invariants: ids are `0..n` in order, no append key
-/// repeats, and every keyed scope counts `0..` without a gap.
 fn assert_chat_log(messages: &[Value]) {
   let ids: Vec<u64> = messages
     .iter()
@@ -665,7 +603,6 @@ fn assert_chat_log(messages: &[Value]) {
   }
 }
 
-/// The tree's invariant: each node `(l, i)` is written at most once.
 fn assert_chat_tree(lines: &[Value]) {
   let mut nodes = BTreeSet::new();
   for line in lines {
@@ -680,7 +617,6 @@ fn assert_chat_tree(lines: &[Value]) {
   }
 }
 
-/// `(kind, text)` of chat messages, the part a crash must not change.
 fn chat_content(messages: &[Value]) -> Vec<(String, String)> {
   messages
     .iter()
@@ -693,7 +629,6 @@ fn chat_content(messages: &[Value]) -> Vec<(String, String)> {
     .collect()
 }
 
-/// Requests of the log matching `probe`.
 fn requests(log: &[Logged], probe: impl Fn(&Logged) -> bool) -> Vec<&Logged> {
   log.iter().filter(|entry| probe(entry)).collect()
 }

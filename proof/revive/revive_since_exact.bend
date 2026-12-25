@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW revive_since_exact
-# r is r mod h (the premise); c more ms from r mod h leave (r + c) mod h
-# (LRv.rvb.since_mod).
-
 import Base
 import ../../bend/revive.bend as Rv
 import ../../laws/revive.bend as Revive

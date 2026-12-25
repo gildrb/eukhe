@@ -24,7 +24,6 @@ fn parses_the_real_payload_with_zero_failures() {
     entry_count(),
     "the full bundled catalog"
   );
-  // No entry ever carries headers from catalog data.
   assert!(parsed.models.iter().all(|model| model.headers.is_none()));
 }
 
@@ -46,7 +45,6 @@ fn every_real_entry_survives_transport_pinning() {
 
 #[test]
 fn passes_the_packer_gates() {
-  // The build lane's gate: >= 20 distinct (provider, api, baseUrl) tuples.
   let parsed = parse_model_catalog(&fixture(), InvalidEntries::Reject).unwrap();
   let tuples: HashSet<(&str, &str, &str)> = parsed
     .models
@@ -54,8 +52,6 @@ fn passes_the_packer_gates() {
     .map(|m| (m.provider.as_str(), m.api.as_str(), m.base_url.as_str()))
     .collect();
   assert!(tuples.len() >= 20, "packer gate: >=20 transport tuples");
-  // Compiled transports (the pi-ai table plus the supplemental
-  // transports) agree entry-by-entry with the fixture's tuples.
   let compiled: HashSet<(&str, &str, &str)> = transports::compiled_transport_tuples()
     .into_iter()
     .collect();
@@ -69,8 +65,6 @@ fn passes_the_packer_gates() {
   );
 }
 
-/// The bundle only fills in: no entry is a model the compiled catalog
-/// has, so a compiled model keeps its compiled entry in the union.
 #[test]
 fn the_bundle_carries_no_compiled_model() {
   let parsed = parse_model_catalog(&fixture(), InvalidEntries::Reject).unwrap();

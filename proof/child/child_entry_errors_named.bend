@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW child_entry_errors_named
-#
-# PROOF: every stage of the entry either hands its decoded field to the next
-# stage or answers a named error; the last stage answers a reply (which
-# opens with a tag's digit, never 'E': the premise is absurd) or the
-# left-over error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

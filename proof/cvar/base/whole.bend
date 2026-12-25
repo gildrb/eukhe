@@ -1,8 +1,3 @@
-# eukhe: lemmas of the proofs of the registry, refusal and toggle laws:
-# the registry is its input with some declarations left out (wh.reg), a
-# declaration list kept whole runs the refusal through it (wh.ref), list
-# and Boolean facts.
-
 import Base
 import ../../../bend/cvar.bend as Cv
 import ../../../laws/cvar/resolution.bend as Cvar
@@ -35,14 +30,10 @@ def wh.app_nil(b: List<&2, Cv.Decl>) -> {b == List.append(&2, Cv.Decl, b, Nil{})
     case +h <> +t:
       Equal.cong(List<&2, Cv.Decl>, List<&2, Cv.Decl>, z => h <> z, t, List.append(&2, Cv.Decl, t, Nil{}), wh.app_nil(t))
 
-# the model's type test of a declaration is the laws'
 def wh.typed(d: Cv.Decl) -> {Cv.Decl.typed(d) == Cvar.spec_good(d) : Bool}:
   match d:
     case Cv.Decl{i, +t, c, p, r, +v}:
       LR.rs.ty_eq(v, t)
-
-# The registry
-# ------------
 
 def wh.reg.step(tk: Bool, g: Bool, +K: List<&2, Cv.Decl>, +d: Cv.Decl, +rest: List<&2, Cv.Decl>, r: &keep: List<&2, Bool> -> {List.append(&2, Cv.Decl, Cv.declare.at(tk, g, K, d), CvarWhole.spec_pick(rest, keep)) == Cv.registry.go(rest, Cv.declare.at(tk, g, K, d)) : List<&2, Cv.Decl>}) -> &keep: List<&2, Bool> -> {List.append(&2, Cv.Decl, K, CvarWhole.spec_pick(d <> rest, keep)) == Cv.registry.go(rest, Cv.declare.at(tk, g, K, d)) : List<&2, Cv.Decl>}:
   match tk:
@@ -58,7 +49,6 @@ def wh.reg.step(tk: Bool, g: Bool, +K: List<&2, Cv.Decl>, +d: Cv.Decl, +rest: Li
           (k, e) = r
           (False{} <> k, e)
 
-# the registry onto K is K, then some declarations of xs in order
 def wh.reg(xs: List<&2, Cv.Decl>, +K: List<&2, Cv.Decl>) -> &keep: List<&2, Bool> -> {List.append(&2, Cv.Decl, K, CvarWhole.spec_pick(xs, keep)) == Cv.registry.go(xs, K) : List<&2, Cv.Decl>}:
   match xs:
     case Nil{}:
@@ -84,7 +74,6 @@ def wh.and_assoc(a: Bool, +b: Bool, +c: Bool) -> {Bool.and(a, Bool.and(b, c)) ==
     case False{}:
       {==}
 
-# no declaration of K ++ [d] has id x: none of K and not d
 def wh.no_id_snoc(K: List<&2, Cv.Decl>, +d: Cv.Decl, +x: Nat) -> {Cvar.spec_no_id(List.append(&2, Cv.Decl, K, [d]), x) == Bool.and(Cvar.spec_no_id(K, x), Bool.not(Nat.is_eq(Cvar.spec_id(d), x))) : Bool}:
   match K:
     case Nil{}:
@@ -92,7 +81,6 @@ def wh.no_id_snoc(K: List<&2, Cv.Decl>, +d: Cv.Decl, +x: Nat) -> {Cvar.spec_no_i
     case +h <> +t:
       %Equal.sym(Bool, Cvar.spec_no_id(List.append(&2, Cv.Decl, t, [d]), x), Bool.and(Cvar.spec_no_id(t, x), Bool.not(Nat.is_eq(Cvar.spec_id(d), x))), wh.no_id_snoc(t, d, x)) : {Bool.and(Bool.not(Nat.is_eq(Cvar.spec_id(h), x)), _) == Bool.and(Bool.and(Bool.not(Nat.is_eq(Cvar.spec_id(h), x)), Cvar.spec_no_id(t, x)), Bool.not(Nat.is_eq(Cvar.spec_id(d), x))) : Bool}
       wh.and_assoc(Bool.not(Nat.is_eq(Cvar.spec_id(h), x)), Cvar.spec_no_id(t, x), Bool.not(Nat.is_eq(Cvar.spec_id(d), x)))
-
 
 def wh.nand_eq(a: Bool, +g: Bool, eg: {g == True{} : Bool}, h: {Bool.not(Bool.and(a, g)) == True{} : Bool}) -> {Bool.not(a) == True{} : Bool}:
   match a:
@@ -113,8 +101,6 @@ def wh.decl_no_id(tk: Bool, g: Bool, +K: List<&2, Cv.Decl>, +d: Cv.Decl, +x: Nat
         case False{}:
           nk
 
-# no declaration the registry keeps onto K has id x, when K has none and
-# xs has no good one
 def wh.reg_no_id(xs: List<&2, Cv.Decl>, +K: List<&2, Cv.Decl>, +x: Nat, +nk: {Cvar.spec_no_id(K, x) == True{} : Bool}, +ng: {CvarWhole.spec_no_good_id(xs, x) == True{} : Bool}) -> {Cvar.spec_no_id(Cv.registry.go(xs, K), x) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -135,7 +121,6 @@ def wh.declare_add(tk: Bool, g: Bool, +K: List<&2, Cv.Decl>, +d: Cv.Decl, et: {t
         case False{}:
           LA.pv.absurdF({K == List.append(&2, Cv.Decl, K, [d]) : List<&2, Cv.Decl>}, eg)
 
-# an id no declaration of K has is free: declare adds a good declaration
 def wh.declare_free(+K: List<&2, Cv.Decl>, +d: Cv.Decl, nk: {Cvar.spec_no_id(K, Cvar.spec_id(d)) == True{} : Bool}, good: {Cvar.spec_good(d) == True{} : Bool}) -> {Cv.declare(K, d) == List.append(&2, Cv.Decl, K, [d]) : List<&2, Cv.Decl>}:
   +x = Cvar.spec_id(d)
   +et = Equal.trans(Bool, Maybe.is_some(&2, Cv.Decl, Cv.find(K, Cv.Decl.id(d))), Maybe.is_some(&2, Cv.Decl, Cv.find(K, x)), False{},
@@ -152,10 +137,6 @@ def wh.kf_fin(+R: List<&2, Cv.Decl>, +d: Cv.Decl, +post: List<&2, Cv.Decl>, +x: 
       Equal.cong(List<&2, Cv.Decl>, Maybe<&2, Cv.Decl>, z => Cv.find(z, x), List.append(&2, Cv.Decl, List.append(&2, Cv.Decl, R, [d]), S), List.append(&2, Cv.Decl, R, d <> S), Equal.sym(List<&2, Cv.Decl>, List.append(&2, Cv.Decl, R, d <> S), List.append(&2, Cv.Decl, List.append(&2, Cv.Decl, R, [d]), S), wh.assoc(R, d, S))),
       LR.rs.find_first(R, x, d, S, ed, nr)))
 
-# The refusal
-# -----------
-
-# no declaration of xs has an id of K
 def wh.fresh(+K: List<&2, Cv.Decl>, xs: List<&2, Cv.Decl>) -> Bool:
   match xs:
     case Nil{}:
@@ -188,8 +169,6 @@ def wh.fresh_snoc(+K: List<&2, Cv.Decl>, +d: Cv.Decl, xs: List<&2, Cv.Decl>, +fr
       %Equal.sym(Bool, Cvar.spec_no_id(List.append(&2, Cv.Decl, K, [d]), ie), Bool.and(Cvar.spec_no_id(K, ie), Bool.not(Nat.is_eq(id, ie))), wh.no_id_snoc(K, d, ie)) : {Bool.and(_, wh.fresh(List.append(&2, Cv.Decl, K, [d]), rest)) == True{} : Bool}
       wh.and_t(Bool.and(Cvar.spec_no_id(K, ie), Bool.not(Nat.is_eq(id, ie))), wh.fresh(List.append(&2, Cv.Decl, K, [d]), rest), wh.and_t(Cvar.spec_no_id(K, ie), Bool.not(Nat.is_eq(id, ie)), f1, wh.not_eq_comm(ie, id, n1)), wh.fresh_snoc(K, d, rest, f2, n2))
 
-# a declaration list kept whole, its ids not in K: the refusal passes it,
-# keeping it after K
 def wh.ref(pre: List<&2, Cv.Decl>, +K: List<&2, Cv.Decl>, +rest: List<&2, Cv.Decl>, +whole: {CvarWhole.spec_whole(pre) == True{} : Bool}, +fr: {wh.fresh(K, pre) == True{} : Bool}) -> {Cv.refusal.go(List.append(&2, Cv.Decl, pre, rest), K, Cv.taken.at(List.append(&2, Cv.Decl, pre, rest), K), Cv.typed.first(List.append(&2, Cv.Decl, pre, rest))) == Cv.refusal.go(rest, List.append(&2, Cv.Decl, K, pre), Cv.taken.at(rest, List.append(&2, Cv.Decl, K, pre)), Cv.typed.first(rest)) : Cv.Refusal}:
   match pre:
     case Nil{}:

@@ -10,7 +10,6 @@ use eukhe::eukhe_command;
 mod durable_store;
 use durable_store::{read_transcript, session_dirs};
 
-/// Run the binary in `home` on `script`; panics unless it exits 0.
 fn run_turn(home: &Path, args: &[&str], script: &Value) {
   let output = eukhe_command()
     .args(args)
@@ -40,7 +39,6 @@ fn call(name: &str, arguments: &Value, id: &str) -> Value {
   })
 }
 
-/// `(isError, text)` of the session's last tool result.
 fn last_tool_result(home: &Path) -> (bool, String) {
   let dirs = session_dirs(&home.join(".eukhe/sessions"));
   assert_eq!(dirs.len(), 1, "one session: {dirs:?}");
@@ -62,7 +60,6 @@ fn last_tool_result(home: &Path) -> (bool, String) {
   )
 }
 
-/// Turn 1: read `notes.txt` and edit its line 2; returns the home.
 fn first_turn() -> tempfile::TempDir {
   let home = tempfile::TempDir::new().unwrap();
   let source = "alpha\nbeta\ngamma\n";
@@ -85,7 +82,6 @@ fn first_turn() -> tempfile::TempDir {
   home
 }
 
-/// Turn 2: edit line 3 of the text `text` under its tag, without a read.
 fn second_turn(home: &Path, text: &str) {
   let tag = eukhe_docs::file_hash(text);
   let script = json!({ "responses": [
@@ -99,8 +95,6 @@ fn second_turn(home: &Path, text: &str) {
   run_turn(home, &["-p", "-c", "now gamma"], &script);
 }
 
-/// Turn 2 edits a line turn 1's edit showed, under that edit's tag: the
-/// edit lands.
 #[test]
 fn a_continued_turn_edits_the_lines_the_last_turn_showed() {
   let home = first_turn();
@@ -116,8 +110,6 @@ fn a_continued_turn_edits_the_lines_the_last_turn_showed() {
   );
 }
 
-/// The file changes on disk between the turns: turn 2's edit under the
-/// new text's tag is refused as unseen, and the file keeps the change.
 #[test]
 fn a_continued_turn_cannot_edit_a_file_changed_since() {
   let home = first_turn();

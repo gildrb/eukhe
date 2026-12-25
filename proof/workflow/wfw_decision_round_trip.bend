@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wfw_decision_round_trip
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr
@@ -9,7 +7,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ./base.bend as LA
 import ./wfw_admit_round_trip.bend as PWfwAdmitRoundTrip
 
-# a admit reads back (turned around for rewriting)
 def pww.admit(+a: W.Admit, +rest: String, h: {Workflow.wfw_admit_fits(a) == True{} : Bool}) -> {Wr.Got{a, rest} == FW.get_admit(FW.put_admit(a, rest)) : Wr.Dec<W.Admit>}:
   Equal.sym(Wr.Dec<W.Admit>, FW.get_admit(FW.put_admit(a, rest)), Wr.Got{a, rest}, Workflow.wfw_admit_round_trip(a, rest, h))
 

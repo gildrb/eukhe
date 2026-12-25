@@ -10,9 +10,6 @@ use super::types::{AuthOperationOptions, Credential, CredentialInfo, CredentialS
 use crate::utils::abort::{operation_signal, race_with_abort_signal};
 use crate::utils::diagnostics::Thrown;
 
-/// Default in-memory credential store. Apps inject persistent stores.
-/// Keyed by `Provider.id`, one credential per provider; see [`CredentialStore`].
-/// Writes are serialized per provider through a FIFO lock (the TS promise chain).
 #[derive(Clone, Default)]
 pub struct InMemoryCredentialStore {
   inner: Arc<Inner>,
@@ -20,7 +17,6 @@ pub struct InMemoryCredentialStore {
 
 #[derive(Default)]
 struct Inner {
-  /// Insertion-ordered like the JS `Map`.
   credentials: Mutex<IndexMap<String, Credential>>,
   chains: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -39,23 +35,16 @@ impl Inner {
   }
 }
 
-/// The abort check every store operation makes: an absent signal never
-/// aborts; an aborted one throws its reason.
 fn check_abort(signal: Option<&AbortSignal>) -> Result<(), Thrown> {
   signal.map_or(Ok(()), AbortSignal::throw_if_aborted)
 }
 
 impl InMemoryCredentialStore {
-  /// An empty store.
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Serialize tasks per provider id without releasing the chain before
-  /// active work settles. A caller whose signal aborts stops waiting at
-  /// once; its queued task still takes its turn and then fails the abort
-  /// check, like the TS chain.
   async fn enqueue<T, Fut>(
     &self,
     provider_id: &str,
@@ -68,8 +57,6 @@ impl InMemoryCredentialStore {
   {
     let signal = operation_signal(options.signal.clone());
     let chain = self.inner.chain(provider_id);
-    // Take the queue position now: tokio's mutex is FIFO, matching the
-    // order in which the TS chain links calls.
     let queued_signal = signal.clone();
     let guard_future = chain.lock_owned();
     let queued = async move {

@@ -8,14 +8,10 @@ use crate::auth::types::AuthCredential;
 
 const PROVIDER: &str = "x-flight";
 
-/// How long a peer's credential stays fresh after the peer writes it, in
-/// ms.
 const LIFETIME: i64 = 1000;
 
-/// How long a fetched credential stays fresh after the fetch, in ms.
 const FETCHED_LIFETIME: i64 = 5000;
 
-/// Credential `n`, expiring at `expires`: its access token is `c<n>`.
 fn credential(n: u64, expires: i64) -> AuthCredential {
   AuthCredential::Oauth {
     access: format!("c{n}"),
@@ -39,7 +35,6 @@ fn access(credential: &AuthCredential) -> &str {
   }
 }
 
-/// The number `n` of credential `c<n>`.
 fn number(credential: &AuthCredential) -> u64 {
   access(credential)
     .trim_start_matches('c')
@@ -56,11 +51,6 @@ fn expiry(credential: &AuthCredential) -> i64 {
   }
 }
 
-/// The scripted document: the stored credential `c<stored>` and its
-/// expiry, the clock, the fetches made, and whether the next fetch
-/// succeeds. The n-th fetch gives credential `c<n>`, fresh for
-/// [`FETCHED_LIFETIME`], or failure `e<n>`. Whether a credential is fresh is the
-/// core's judgment of the clock and the expiry.
 struct Doc {
   stored: u64,
   expires: i64,
@@ -70,7 +60,6 @@ struct Doc {
 }
 
 impl Doc {
-  /// Credential 0, expired: it expires at the clock.
   fn new() -> Self {
     Doc {
       stored: 0,
@@ -103,7 +92,6 @@ impl RefreshIo for Doc {
     if self.fetch_ok {
       Ok(credential(self.fetches, self.now + FETCHED_LIFETIME))
     } else {
-      // The flow's failure displays as its own text: `e<n>`.
       Err(RefreshError::Fetch(Arc::new(OAuthRefreshError::Flow(
         Arc::new(std::io::Error::other(format!("e{}", self.fetches))),
       ))))
@@ -126,15 +114,10 @@ fn show_outcome(outcome: &Outcome) -> String {
   }
 }
 
-/// Where one hand-stepped caller stands.
 enum Hand {
-  /// It waits on its mailbox for the desk's next order.
   Await,
-  /// It holds an order to do.
   Order(Order),
-  /// It did its order and holds what it found, to report.
   Found(Found),
-  /// Its refresh is over.
   Over(Outcome),
 }
 
@@ -160,8 +143,6 @@ fn show_hand(hand: &Hand) -> String {
   }
 }
 
-/// One caller at the desk, stepped by hand: its number, its mailbox and
-/// where it stands.
 struct Hands {
   id: u64,
   mailbox: Receiver<Order>,
@@ -169,8 +150,6 @@ struct Hands {
 }
 
 impl Hands {
-  /// A caller that waits on its mailbox takes the next order in it, if
-  /// the desk sent one.
   fn pull(&mut self) {
     if matches!(self.hand, Hand::Await) {
       if let Ok(order) = self.mailbox.try_recv() {
@@ -179,7 +158,6 @@ impl Hands {
     }
   }
 
-  /// The outcome this caller is served, once the desk sent it.
   fn served(&self) -> Option<&Outcome> {
     match &self.hand {
       Hand::Order(Order::Done(outcome)) | Hand::Over(outcome) => Some(outcome),
@@ -188,14 +166,6 @@ impl Hands {
   }
 }
 
-/// One document's flights stepped by hand: its desk, its scripted
-/// document, its callers in the order they arrived, and the transcript:
-/// after each event the fetches, the stored credential (`+` while the core
-/// judges it fresh) and where every caller stands: its order (`L` load,
-/// `C` check, `F` fetch, `S:<c>` store, `W` wait, `D:<outcome>` done) or
-/// what it found and has not yet reported (`l+:<c>` / `l-` / `l!:<why>`
-/// at the load, `c+:<c>` / `c-` at the check, `f:<c>` / `f!:<why>` at the
-/// fetch, `s:<outcome>` at the store).
 struct Run {
   desk: Desk,
   doc: Doc,
@@ -233,7 +203,6 @@ impl Run {
     );
   }
 
-  /// A caller arrives at the desk and takes its first order.
   fn arrive(&mut self) {
     let (sender, mailbox) = mpsc::channel();
     let id = eukhe_bend::expect_core(
@@ -250,12 +219,6 @@ impl Run {
     self.print();
   }
 
-  /// Caller `caller` takes its next step, with the dispatch of
-  /// [`RefreshFlights::refresh`]: it does the order it holds (a read,
-  /// judged by the core, a fetch or a write on the document; a wait
-  /// leaves it waiting on its mailbox), or reports what it found to the
-  /// desk; then, waiting on its mailbox, it takes the desk's next order
-  /// if one came. A fetch at it succeeds when `fetch` says so.
   fn step(&mut self, caller: usize, fetch: Fetch) {
     self.doc.fetch_ok = matches!(fetch, Fetch::Succeeds);
     let hand = std::mem::replace(&mut self.callers[caller].hand, Hand::Await);
@@ -277,28 +240,23 @@ impl Run {
     self.print();
   }
 
-  /// Callers step in `order`, every fetch succeeding.
   fn steps(&mut self, order: &[usize]) {
     for &caller in order {
       self.step(caller, Fetch::Succeeds);
     }
   }
 
-  /// A peer process stores a newer credential, fresh for [`LIFETIME`].
   fn peer(&mut self) {
     self.doc.stored += 1;
     self.doc.expires = self.doc.now + LIFETIME;
     self.print();
   }
 
-  /// The clock reaches the stored credential's expiry.
   fn expire(&mut self) {
     self.doc.now = self.doc.expires;
     self.print();
   }
 
-  /// The callers that wait for an outcome the desk has not handed them
-  /// or they have not taken yet.
   fn waiting(&self) -> usize {
     self
       .callers
@@ -307,8 +265,6 @@ impl Run {
       .count()
   }
 
-  /// The desk keeps nothing of a flight that landed: the provider has
-  /// no flight in flight and no caller's mailbox is left at the desk.
   fn desk_forgot(&mut self) -> bool {
     let joiners =
       eukhe_bend::expect_core(eukhe_bend::Entry::AuthFlight, self.desk.joiners(PROVIDER));
@@ -316,7 +272,6 @@ impl Run {
   }
 }
 
-/// How a fetch at a step ends.
 #[derive(Clone, Copy)]
 enum Fetch {
   Succeeds,
@@ -477,7 +432,6 @@ fn the_leaders_check_lands_on_a_credential_a_flight_stored_after_its_load() {
   assert_eq!(run.transcript.lines().last(), Some("f=1 s=c1+ c=D:c1,D:c1"));
 }
 
-/// A document that holds `found` for every read.
 struct Fixed(fn() -> Stored);
 
 impl RefreshIo for Fixed {

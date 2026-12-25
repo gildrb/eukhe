@@ -11,7 +11,6 @@ use super::{
 };
 pub use eukhe_types::slash_commands::parse_slash_command;
 
-/// A prompt template loaded from a markdown file.
 #[derive(Debug, Clone, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct PromptTemplate {
@@ -23,8 +22,6 @@ pub struct PromptTemplate {
   pub file_path: String,
 }
 
-/// Substitute `$1`, `$@`, `$ARGUMENTS`, and `${@:N:L}` placeholders.
-/// No recursive substitution of argument values.
 #[must_use]
 pub fn substitute_args(content: &str, args: &[String]) -> String {
   let all_args = args.join(" ");
@@ -37,13 +34,11 @@ pub fn substitute_args(content: &str, args: &[String]) -> String {
       i += 1;
       continue;
     }
-    // $ at end of string.
     if i + 1 >= bytes.len() {
       out.push('$');
       break;
     }
     let next = bytes[i + 1];
-    // ${@:N[:L]}
     if next == '{' {
       if let Some(close) = bytes[i + 2..].iter().position(|c| *c == '}') {
         let inner: String = bytes[i + 2..i + 2 + close].iter().collect();
@@ -69,7 +64,6 @@ pub fn substitute_args(content: &str, args: &[String]) -> String {
       i += 1;
       continue;
     }
-    // ARGUMENTS
     if content[i..].starts_with("$ARGUMENTS") {
       out.push_str(&all_args);
       i += "$ARGUMENTS".len();
@@ -99,12 +93,7 @@ pub fn substitute_args(content: &str, args: &[String]) -> String {
   out
 }
 
-/// Load one template file.
-///
 /// # Errors
-///
-/// The file is not read, or its frontmatter is not valid YAML: the
-/// diagnostic carries the file's path and the error text.
 fn load_template_from_file(
   file_path: &Path,
   source_info: SourceInfo,
@@ -119,8 +108,6 @@ fn load_template_from_file(
     .trim_end_matches(".md")
     .to_string();
 
-  // The frontmatter's description, else the body's first line that is
-  // not blank, trimmed and cut to 60 chars: the compiled core's.
   let description = template_description(
     frontmatter
       .get("description")
@@ -142,8 +129,6 @@ fn load_template_from_file(
   })
 }
 
-/// Load the templates of `dir` into `result`. A missing directory holds
-/// none; every other failure is a diagnostic.
 fn load_templates_from_dir(
   dir: &Path,
   get_source_info: &dyn Fn(&Path) -> SourceInfo,
@@ -177,7 +162,6 @@ fn load_templates_from_dir(
     }
     match std::fs::metadata(&path) {
       Ok(metadata) if metadata.is_file() => result.load_file(&path, get_source_info(&path)),
-      // A directory named `*.md` is no template file.
       Ok(_) => {}
       Err(error) => result
         .diagnostics
@@ -186,8 +170,6 @@ fn load_templates_from_dir(
   }
 }
 
-/// The templates a load found, and a diagnostic for each file or path that
-/// failed (with its path and the error text).
 #[derive(Debug, Default, PartialEq)]
 pub struct LoadPromptTemplatesResult {
   pub templates: Vec<PromptTemplate>,
@@ -211,10 +193,6 @@ pub struct LoadPromptTemplatesOptions {
   pub include_defaults: bool,
 }
 
-/// Load templates from agentDir/prompts/, `cwd/{CONFIG_DIR_NAME}/prompts/`, and
-/// explicit paths (later entries win nothing: templates append in order).
-/// Every template file or explicit path that fails is a diagnostic with its
-/// path and the error text.
 #[must_use]
 pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> LoadPromptTemplatesResult {
   let mut result = LoadPromptTemplatesResult::default();
@@ -277,7 +255,6 @@ pub fn load_prompt_templates(options: &LoadPromptTemplatesOptions) -> LoadPrompt
   result
 }
 
-/// Expand `/name args...` into the matching template, else return the text.
 #[must_use]
 pub fn expand_prompt_template(text: &str, templates: &[PromptTemplate]) -> String {
   let Some((template, arguments)) =
@@ -288,9 +265,6 @@ pub fn expand_prompt_template(text: &str, templates: &[PromptTemplate]) -> Strin
   let args = eukhe_bend::rules::slash_args::words(&arguments);
   substitute_args(&template.content, &args)
 }
-
-// `parseSlashCommand` (name, args for `/name args...`) is shared vocabulary:
-// `eukhe_types::slash_commands::parse_slash_command`, re-exported above.
 
 #[cfg(test)]
 #[path = "prompt_templates_tests.rs"]

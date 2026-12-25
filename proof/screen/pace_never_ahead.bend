@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW pace_never_ahead
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

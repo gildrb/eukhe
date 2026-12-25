@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's own encoding of it (pds.req),
-# which reads back whole with the rest after it (pdf.req_rt); a rest that
-# is not empty is input left over.
-
 import Base
 import ../../bend/ffi_director.bend as FDr
 import ../../bend/wire.bend as Wr

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW attack_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (LE.ae.req), so
-# the entry answers the model's decision, encoded as the spec spells it
-# (LE.ae.answer).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

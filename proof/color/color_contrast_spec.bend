@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW color_contrast_spec: the luminances are the
-# spec's (cc.lum); with terms up to 40 the test takes the direct U32
-# path; whichever luminance is lower, min and max pick the same darker and
-# lighter as the spec (cc.b, a case split on the comparison)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color

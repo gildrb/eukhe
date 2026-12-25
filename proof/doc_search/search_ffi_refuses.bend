@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_ffi_refuses: a list of no call's shape reads as no
-# call; input left over or no list refuses too
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs
@@ -62,7 +59,6 @@ def ffir.scope(t: List<&2, Nat>, e: {DocSearch.ds_len_is(t, 4n) == False{} : Boo
                     case x <> y:
                       {==}
 
-# a list of no call's shape is no call
 def ffir.req(xs: List<&2, Nat>, e: {DocSearch.ds_call_ok(xs) == False{} : Bool}) -> {None{} == FDs.req(xs) : Maybe<&2, FDs.Req>}:
   match xs:
     case Nil{}:

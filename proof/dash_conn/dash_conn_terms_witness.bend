@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW dash_conn_terms_witness
-#
-# PROOF: both sides compute.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

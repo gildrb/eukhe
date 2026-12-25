@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW idle_model_stalls
-# By induction on pre: each gap of pre is at most d (not above it), so the
-# model goes on, the time accumulating as the sum of pre (associativity);
-# the late gap g then stalls it d after the last event of pre.
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

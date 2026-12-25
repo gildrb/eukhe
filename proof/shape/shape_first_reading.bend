@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shape_first_reading
-#
-# PROOF: `at` is the first reading of S.go whose end condition holds
-# (LF.shfe.first_end), and S.go reads the spec's readings (LAll.shall.all).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

@@ -1,5 +1,3 @@
-// The v3 replay boundary: passive tracking keeps original Promise identities
-// and adds no host call before historical completion or a newly live reply.
 declare const __wfUpdates: Promise<undefined>[];
 declare const __wfIgnore: () => undefined;
 declare let __wfWritten: number;
@@ -67,7 +65,6 @@ function pipeline(items: unknown[], ...stages: LegacyStage[]): Promise<unknown[]
 }
 
 async function __wfSettled(): Promise<void> {
-  // Match v3's original update barrier before adding any new host call.
   await Promise.all(__wfUpdates.map((update) => update.then(__wfIgnore, __wfIgnore)));
   if (__wfLegacyStoreCommitted) {
     __codemodeStoreBoundaryV1();

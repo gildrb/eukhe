@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_ffi_menu_exact
-#
-# PROOF of LAW command_ffi_menu_exact: the menu reply reader reads a tag,
-# then for the children a path and a list of places; each stage is a wire
-# value its exactness law inverts (wire_nat_exact, wire_strs_exact,
-# wire_list_exact, spelled by wire_nats_spells), threading the equation of
-# the input so far, and a decoded list fits (wire_strs_decoded_fit,
-# LACommandReply.cr_nats_fit), so an accepted reply is the grammar's
-# spelling of what it read, then the rest, and fits.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr
@@ -21,7 +11,6 @@ import ../wire/wire_list_exact.bend as PWireListExact
 import ../wire/wire_nats_spells.bend as PWireNatsSpells
 import ./base/reply.bend as LACommandReply
 
-# what a menu reply reader answer says about its input s
 def cmx_menu(s: String, d: Wr.Dec<FCmd.MenuW>) -> Type:
   match d:
     case Wr.Got{+x, r}:
@@ -29,7 +18,6 @@ def cmx_menu(s: String, d: Wr.Dec<FCmd.MenuW>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a list of places the reader accepts is its spelling
 def cmx_nats(+s2: String, +xs: List<&2, Nat>, +s3: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s2) == Wr.Got{xs, s3} : Wr.Dec<List<&2, Nat>>}) -> {s2 == LawsBase.wire_spell_nats(xs, s3) : String}:
   Equal.trans(String, s2, Wr.put_list(~Nat, ~Wr.put_nat, xs, s3), LawsBase.wire_spell_nats(xs, s3), Wire.wire_list_exact(s2, xs, s3, ed), Wire.wire_nats_spells(xs, s3))
 
@@ -76,7 +64,6 @@ def cmx_go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# every menu reply the reader accepts is its spelling, and fits
 def cmx_all(+s: String) -> cmx_menu(s, FCmd.get_menu(s)):
   cmx_go(s, Wr.get_nat(s), {==})
 

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_pick_registered: the registered files come
-# first; none before the file offers the name, so the search finds it
-# (LA.pk.found), with the id of its index
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

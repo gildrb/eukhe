@@ -9,44 +9,27 @@ use crate::view::AgentView;
 use crate::width::{pad_line, truncate_line};
 use crate::{Line, Span};
 
-/// The narrowest terminal the pane splits to the right in.
 pub const SPLIT_MIN_WIDTH: usize = 140;
 
-/// The rows the bottom strip takes (header included), at most half the
-/// transcript area.
 pub const STRIP_ROWS: usize = 12;
 
-/// Events kept while the watch attach travels: the snapshot answers
-/// later, and the events past its cursor apply on top of it.
 const ATTACH_BUFFER_MAX: usize = 4096;
 
-/// How the pane shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PaneMode {
-  /// Not on screen (the watch stays attached; Alt+W shows it again).
   Hidden,
-  /// Beside the main chat: a right split or a bottom strip.
   Docked,
-  /// The whole transcript area (Esc returns to docked).
   Full,
 }
 
-/// Where a docked or full pane lands in a frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Placement {
-  /// No pane in this frame.
   None,
-  /// A column of `width` on the right, one separator column before it.
   Right { width: usize },
-  /// A strip of `rows` under the main transcript.
   Bottom { rows: usize },
-  /// The pane takes the whole transcript area.
   Full,
 }
 
-/// Where the pane goes in a `width` x `rows` transcript area. `split`
-/// says whether the screen can split columns (fullscreen; the inline mode
-/// cannot).
 #[must_use]
 pub fn placement(mode: PaneMode, width: usize, rows: usize, split: bool) -> Placement {
   match mode {
@@ -61,41 +44,25 @@ pub fn placement(mode: PaneMode, width: usize, rows: usize, split: bool) -> Plac
   }
 }
 
-/// The watch attach's progress.
 #[derive(Debug)]
 enum Attach {
-  /// The attach travels: events wait here, in arrival order, with
-  /// their sequence.
   Pending(Vec<(u64, TurnUpdate)>),
-  /// The snapshot landed: events past `sequence` apply.
   Live { sequence: u64 },
-  /// The attach failed: the pane says why.
   Failed(String),
 }
 
-/// One worker's live pane.
 pub struct WorkerPane {
-  /// The worker's active session id (the events' `activeSessionId`).
   pub active_session_id: String,
-  /// The worker's display name.
   pub name: String,
-  /// The worker's run state, from main's roster row.
   pub state: WorkerRunState,
   pub mode: PaneMode,
   attach: Attach,
-  /// The worker's rows and their renderers.
   view: Box<AgentView>,
-  /// The assistant entry the next streamed frame updates.
   streaming_index: Option<usize>,
-  /// The snapshot's in-flight reply the attach adopted as
-  /// `streaming_index`: at the next `message_start` it settles where it is
-  /// instead of giving the starting message its place.
   adopted_index: Option<usize>,
 }
 
 impl WorkerPane {
-  /// A pane for the worker `active_session_id`, its watch attach on the
-  /// way.
   #[must_use]
   pub fn new(active_session_id: String, name: String, state: WorkerRunState, theme: Theme) -> Self {
     let mut view = Box::new(AgentView::new(theme));
@@ -112,8 +79,6 @@ impl WorkerPane {
     }
   }
 
-  /// The watch attach answered: the snapshot's rows replace the pane's,
-  /// then the events that arrived past its cursor apply.
   pub fn attached(&mut self, result: Result<serde_json::Value, String>) {
     let snapshot = result.and_then(|data| {
       let data = attach_data_from_response(data).map_err(|error| format!("{error:#}"))?;
@@ -136,8 +101,6 @@ impl WorkerPane {
       Attach::Live { .. } | Attach::Failed(_) => Vec::new(),
     };
     self.view.chat = rebuilt.chat;
-    // The snapshot's in-flight reply stays the open streaming message:
-    // the frames that follow continue it in place, never as a copy.
     self.streaming_index = rebuilt
       .open_message
       .filter(|index| self.view.resume_streaming_entry(*index));
@@ -151,8 +114,6 @@ impl WorkerPane {
     }
   }
 
-  /// One worker event, with its event sequence (`0` when the frame
-  /// carried none).
   pub fn apply(&mut self, sequence: u64, update: TurnUpdate) {
     match &mut self.attach {
       Attach::Pending(buffered) => {
@@ -174,9 +135,6 @@ impl WorkerPane {
     self.fold(update);
   }
 
-  /// Fold one live update into the rows (the main chat's live fold,
-  /// narrowed to what the pane shows: the rows, tool cards and the
-  /// loader; no queue, no speed, no retry countdown).
   fn fold(&mut self, update: TurnUpdate) {
     match update {
       TurnUpdate::RunStarted | TurnUpdate::TurnStarted => {
@@ -190,7 +148,6 @@ impl WorkerPane {
         message,
         streaming,
         stream_event,
-        // The pane shows no token count.
         output_tokens: _,
       } => self.assistant(&message, streaming, stream_event.as_ref()),
       TurnUpdate::ToolExecutionStart {
@@ -247,9 +204,6 @@ impl WorkerPane {
     }
   }
 
-  /// The open message ends without its final frame (the attach's
-  /// snapshot adopted a reply that had already finished): it stops
-  /// streaming, so it settles.
   fn end_open_message(&mut self) {
     self.adopted_index = None;
     if let Some(index) = self.streaming_index.take() {
@@ -257,9 +211,6 @@ impl WorkerPane {
     }
   }
 
-  /// An assistant frame: the open message updates in place, a new one
-  /// opens at `message_start`; its tool calls become cards; a failed
-  /// final frame shows its error row.
   fn assistant(
     &mut self,
     message: &eukhe_types::ai::AssistantMessage,
@@ -329,7 +280,6 @@ impl WorkerPane {
     }
   }
 
-  /// A (partial or final) result lands on the newest card of its call.
   fn tool_result(
     &mut self,
     tool_call_id: &str,
@@ -361,7 +311,6 @@ impl WorkerPane {
     self.view.mark_entry_stale(index);
   }
 
-  /// The pane's loader at `phase`: an up loader keeps its clock.
   fn loader(&mut self, phase: TurnPhase) {
     if let Some(working) = &mut self.view.working {
       working.phase = phase;
@@ -379,15 +328,11 @@ impl WorkerPane {
     }
   }
 
-  /// The worker works now: its loader is up (the frame loop animates
-  /// while it is).
   #[must_use]
   pub fn working(&self) -> bool {
     self.view.working.is_some()
   }
 
-  /// The pane's rows: a header naming the worker and its state, then
-  /// the newest rows of its transcript, exactly `rows` rows of `width`.
   pub(crate) fn render(&mut self, look: &PaneLook<'_>, width: usize, rows: usize) -> Vec<Line> {
     if rows == 0 || width == 0 {
       return Vec::new();
@@ -416,7 +361,6 @@ impl WorkerPane {
       .collect()
   }
 
-  /// ` worker - running  <hint>`.
   fn header(&self, theme: &Theme, hint: &str) -> Line {
     let (state, color) = match self.state {
       WorkerRunState::Running => ("running", ThemeColor::Success),
@@ -442,16 +386,13 @@ impl WorkerPane {
   }
 }
 
-/// What a pane render takes from the main view.
 pub(crate) struct PaneLook<'a> {
   pub(crate) theme: &'a Theme,
   pub(crate) pulse_frame: usize,
   pub(crate) detail: crate::chat::Detail,
-  /// The keys the header names (`Alt+W: hide - Alt+Shift+W: full`).
   pub(crate) hint: &'a str,
 }
 
-/// `view`'s worker pane as `rows` rows of `width` (none without a pane).
 pub(crate) fn pane_rows(view: &mut AgentView, width: usize, rows: usize) -> Vec<Line> {
   let Some(mut pane) = view.worker_pane.take() else {
     return Vec::new();
@@ -476,8 +417,6 @@ pub(crate) fn pane_rows(view: &mut AgentView, width: usize, rows: usize) -> Vec<
   out
 }
 
-/// The main rows (each padded to `main_width`) with the pane's rows to
-/// their right, a dim separator column between them.
 pub(crate) fn beside(
   main: Vec<Line>,
   pane: Vec<Line>,

@@ -3,7 +3,6 @@ use serde::Deserialize;
 
 use crate::settings::types::Consequence;
 
-/// A call's arguments that do not parse.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ArgError {
   #[error("invalid arguments: {0}")]
@@ -12,8 +11,6 @@ pub(super) enum ArgError {
   IdWithFilter,
 }
 
-/// `window`: an id from `computer_windows`, or a filter that must match
-/// exactly one window.
 #[derive(Debug, Deserialize)]
 struct WindowArg {
   #[serde(default)]
@@ -70,23 +67,19 @@ struct ObserveArgs {
   find: Option<FindQuery>,
 }
 
-/// Whether an observation takes a screenshot.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Shot {
   Take,
   Skip,
 }
 
-/// What an observation reads of the window's elements.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum View {
   Tree(TreeOptions),
-  /// Only the matching elements, instead of the tree.
   Find(FindQuery),
   Nothing,
 }
 
-/// One `computer_observe` call.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Observe {
   pub(super) window: WindowSelector,
@@ -94,8 +87,6 @@ pub(super) struct Observe {
   pub(super) view: View,
 }
 
-/// The tree an observation reads by default: every interesting element,
-/// down to `max_depth`.
 pub(super) fn tree(max_depth: Option<u32>) -> TreeOptions {
   TreeOptions {
     max_depth,
@@ -125,7 +116,6 @@ impl Observe {
   }
 }
 
-/// One step of an act, with the consequential action it names, if any.
 #[derive(Debug, Clone, PartialEq, Deserialize)]
 pub(super) struct ActStep {
   #[serde(default)]
@@ -142,14 +132,12 @@ struct ActArgs {
   observe_after: bool,
 }
 
-/// Whether an act observes its window after its steps.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum After {
   Observe,
   Skip,
 }
 
-/// One `computer_act` call.
 #[derive(Debug, Clone, PartialEq)]
 pub(super) struct Act {
   pub(super) window: WindowSelector,

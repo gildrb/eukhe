@@ -9,7 +9,6 @@ use super::support::{
 
 #[tokio::test]
 async fn prices_the_1h_cache_details_at_2x_while_preserving_the_total_cache_write() {
-  // Regression test for https://github.com/earendil-works/pi/issues/9457
   let _env = EnvGuard::new(&[]).await;
   let server = MockBedrock::start(vec![Reply::events(
     &[],

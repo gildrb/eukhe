@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_heartbeat_unique
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -7,15 +5,6 @@ import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
 import ../../laws/cron.bend as Cron
 import ./base/logic.bend as LALogic
-
-# Every store action keeps at most one live heartbeat of session s: a new
-# heartbeat of s stops every other first; a rebind onto s stops all of
-# them but one; every other action only ends heartbeats of s or moves them
-# to another session (a record that is a live heartbeat of s after it was
-# one before).
-
-# Bools
-# -----
 
 def hu.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -66,8 +55,6 @@ def hu.and_false(-G: Type, a: Bool, -x: Bool, ne: {a == False{} : Bool}, h: {Boo
     case False{}:
       Logic.absurd(G, h)
 
-# a live heartbeat after a change of its facts that only ends jobs was one
-# before: the session and the source stay
 def hu.and_mono(e: Bool, h: Bool, -a2: Bool, -a: Bool, imp: {a2 == True{} : Bool} -> {a == True{} : Bool}, H: {Bool.and(e, Bool.and(h, a2)) == True{} : Bool}) -> {Bool.and(e, Bool.and(h, a)) == True{} : Bool}:
   match e:
     case False{}:
@@ -79,8 +66,6 @@ def hu.and_mono(e: Bool, h: Bool, -a2: Bool, -a: Bool, imp: {a2 == True{} : Bool
         case True{}:
           imp(H)
 
-# a record that is a live heartbeat of s after the change was one before;
-# the lists of records stay alike: no live heartbeat, at most one
 def hu.cons_no(by: Bool, bx: Bool, -ny: Bool, -nx: Bool, imp: {by == True{} : Bool} -> {bx == True{} : Bool}, hx: {Bool.and(Bool.not(bx), nx) == True{} : Bool}, ih: {nx == True{} : Bool} -> {ny == True{} : Bool}) -> {Bool.and(Bool.not(by), ny) == True{} : Bool}:
   match by:
     case True{}:
@@ -110,9 +95,6 @@ def hu.cons_one(by: Bool, bx: Bool, +ny: Bool, +nx: Bool, +oy: Bool, +ox: Bool, 
           iho(hu.and_r(nx, ox, hx))
         case False{}:
           iho(hx)
-
-# Statuses
-# --------
 
 def hu.live_stop(b: Bool, f: CS.Fact) -> {Cron.live_fact_spec(CB.stop_if(b, f)) == True{} : Bool} -> {Cron.live_fact_spec(f) == True{} : Bool}:
   match b:
@@ -152,7 +134,6 @@ def hu.dead_h(b: Bool, hb: Bool, f: CS.Fact) -> {Bool.and(b, Bool.and(hb, Cron.l
                 case Cr.Cancelled{}:
                   {==}
 
-# a decision on a finished or cancelled job leaves it ended
 def hu.ended_apply(st: Cr.Status, op: CB.Op, +p: CS.Plan, +nx: Maybe<&2, Nat>, +k: Nat, e: {Cron.live_spec(st) == False{} : Bool}) -> {Cron.live_fact_spec(CB.apply(op, CS.Fact{st, p, nx, k})) == True{} : Bool} -> {False{} == True{} : Bool}:
   match st:
     case Cr.Active{}:
@@ -225,9 +206,6 @@ def hu.live_apply(op: CB.Op, f: CS.Fact) -> {Cron.live_fact_spec(CB.apply(op, f)
         case Cr.Cancelled{}:
           hu.ended_apply(Cr.Cancelled{}, op, p, nx, k, {==})
 
-# Records
-# -------
-
 def hu.stop_mono(+s: Nat, +s1: Nat, r: CB.Row) -> {Cron.beat_spec(s, CB.stop_row(s1, r)) == True{} : Bool} -> {Cron.beat_spec(s, r) == True{} : Bool}:
   match r:
     case CB.Row{+s2, fl, +hb, +f}:
@@ -250,14 +228,10 @@ def hu.relabel_h(b: Bool, +s: Nat, +s1: Nat, +file: Nat, +s2: Nat, +fl: Nat, +hb
     case True{}:
       h => hu.and_false({Cron.beat_spec(s, CB.Row{s2, fl, hb, f}) == True{} : Bool}, Nat.is_eq(s1, s), Bool.and(hb, Cron.live_fact_spec(f)), ne, h)
 
-# a rebind onto another session moves no record into s
 def hu.relabel_mono(+s: Nat, +s1: Nat, +file: Nat, ne: {Nat.is_eq(s1, s) == False{} : Bool}, r: CB.Row) -> {Cron.beat_spec(s, CB.relabel_row(s1, file, r)) == True{} : Bool} -> {Cron.beat_spec(s, r) == True{} : Bool}:
   match r:
     case CB.Row{+s2, +fl, +hb, +f}:
       hu.relabel_h(Bool.or(Nat.is_eq(s2, s1), Nat.is_eq(fl, file)), s, s1, file, s2, fl, hb, f, ne)
-
-# Lists
-# -----
 
 def hu.stop_no(+s: Nat, +s1: Nat, rs: List<&2, CB.Row>, h: {Cron.no_beat_spec(s, rs) == True{} : Bool}) -> {Cron.no_beat_spec(s, CB.stop_beats(s1, rs)) == True{} : Bool}:
   match rs:
@@ -362,7 +336,6 @@ def hu.but_one_mono(+s: Nat, +s1: Nat, k: Nat, rs: List<&2, CB.Row>, h: {Cron.on
         case +r <> +t:
           hu.cons_one(Cron.beat_spec(s, CB.stop_row(s1, r)), Cron.beat_spec(s, r), Cron.no_beat_spec(s, CB.stop_but(s1, j, t)), Cron.no_beat_spec(s, t), Cron.one_beat_spec(s, CB.stop_but(s1, j, t)), Cron.one_beat_spec(s, t), hu.stop_mono(s, s1, r), h, q => hu.but_no_mono(s, s1, j, t, q), q => hu.but_one_mono(s, s1, j, t, q))
 
-# a rebind onto s keeps one heartbeat of s at most
 def hu.but_one(+s: Nat, k: Nat, rs: List<&2, CB.Row>) -> {Cron.one_beat_spec(s, CB.stop_but(s, k, rs)) == True{} : Bool}:
   match k:
     case 0n:
@@ -378,9 +351,6 @@ def hu.but_one(+s: Nat, k: Nat, rs: List<&2, CB.Row>) -> {Cron.one_beat_spec(s, 
           {==}
         case +r <> +t:
           hu.and_intro(Bool.or(Bool.not(Cron.beat_spec(s, CB.stop_row(s, r))), Cron.no_beat_spec(s, CB.stop_but(s, j, t))), Cron.one_beat_spec(s, CB.stop_but(s, j, t)), hu.or_not_l(Cron.beat_spec(s, CB.stop_row(s, r)), Cron.no_beat_spec(s, CB.stop_but(s, j, t)), hu.stop_dead(s, r)), hu.but_one(s, j, t))
-
-# Actions
-# -------
 
 def hu.beat_new(b: Bool, +s: Nat, +s1: Nat, +rs: List<&2, CB.Row>, e: {Nat.is_eq(s1, s) == b : Bool}, h: {Cron.one_beat_spec(s, rs) == True{} : Bool}) -> {Bool.and(Bool.or(Bool.not(Bool.and(b, True{})), Cron.no_beat_spec(s, CB.stop_beats(s1, rs))), Cron.one_beat_spec(s, CB.stop_beats(s1, rs))) == True{} : Bool}:
   match b:
@@ -427,8 +397,6 @@ def hu.go_one(+s: Nat, acts: List<&2, CB.Act>, +rs: List<&2, CB.Row>, h: {Cron.o
       h
     case +a <> t:
       hu.go_one(s, t, CB.step(a, rs), hu.step_one(s, a, rs, h))
-
-# Cron
 
 def Cron.cron_heartbeat_unique(s, acts):
   hu.go_one(s, acts, Nil{}, {==})

@@ -1,61 +1,43 @@
 use crate::wire::Writer;
 use crate::{Entry, Error};
 
-/// The order of a scan (`Sc.Order`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Order {
   Ascending,
   Descending,
 }
 
-/// What a cursor's `after` field is (`Sc.After`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum After {
-  /// The cursor has no `after`.
   Absent,
-  /// `after` is not a safe integer.
   NotSafe,
-  /// `after` is a safe integer (the caller keeps it).
   Safe,
 }
 
-/// What a cursor's `order` field is (`Sc.Mark`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-  /// The cursor has no `order`.
   Absent,
-  /// `"ascending"`.
   Ascending,
-  /// `"descending"`.
   Descending,
-  /// Anything else.
   Other,
 }
 
-/// A cursor, as the caller read it (`Sc.Cursor`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cursor {
   pub after: After,
   pub mark: Mark,
 }
 
-/// Where a scan starts (`Sc.Start`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Start {
-  /// In `order`, after the cursor's id when `after`, else from the start.
   Begin { order: Order, after: bool },
-  /// The request is refused with this text.
   Refused(String),
 }
 
-/// The cursor id of a backend scan (`Sc.Id`).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Id {
-  /// No id: the scan starts from the beginning.
   Absent,
-  /// The cursor's `after` id.
   After,
-  /// The cursor is refused with this text.
   Refused(String),
 }
 
@@ -67,14 +49,7 @@ fn put_order(request: &mut Writer, order: Order) {
   request.tag(order as u32);
 }
 
-/// Where a scan starts (`Sc.start`): without a cursor at the beginning, in
-/// `asked` (else `fallback`); with one, after its id in its own order (in
-/// `fallback` when it names none), unless a field is bad or `asked` is
-/// another order.
-///
 /// # Errors
-///
-/// Only from an inconsistent build (see [`crate::expect_core`]).
 pub fn start(
   asked: Option<Order>,
   cursor: Option<Cursor>,
@@ -106,12 +81,7 @@ pub fn start(
   })
 }
 
-/// The cursor id of a backend scan (`Sc.cursor_id`), from the cursor's
-/// `after` field (`None`: no cursor).
-///
 /// # Errors
-///
-/// As [`start`].
 pub fn cursor_id(after: Option<After>) -> Result<Id, Error> {
   let mut request = Writer::new();
   request.tag(1);

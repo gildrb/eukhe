@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ffi_ask_round_trip
-
 import Base
 import ../../laws/run/entry.bend as Run
 import ./base.bend as LA

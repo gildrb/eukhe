@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW guard_keeps_others
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -19,7 +17,6 @@ def pi.or_r(a: Bool, +b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == Fa
     case False{}:
       h
 
-# a guard on a stream with no periodic window never cuts
 def pi.keep_go(+xs: List<&2, Nat>, +k: Nat, +seen: List<&2, Nat>, +n: Nat, hit: Bool, +eh: {If.fire.at(xs, k, seen) == hit : Bool}, +calm: {If.loops.go(xs, k, seen) == False{} : Bool}) -> {If.guard.go(xs, k, seen, n, hit) == If.Whole{} : If.Cut}:
   match xs:
     case Nil{}:

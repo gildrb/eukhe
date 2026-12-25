@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW env_ffi_left_over
-
 import Base
 import ../../bend/ffi_child_env.bend as FEnv
 import ../../bend/wire.bend as Wr

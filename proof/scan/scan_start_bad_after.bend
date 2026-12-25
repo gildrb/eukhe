@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_start_bad_after
-#
-# PROOF: case on the `after` field: absent and not safe refuse before the order field is read; a safe one contradicts bad.
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc

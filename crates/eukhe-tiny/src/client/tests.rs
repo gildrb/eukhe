@@ -14,32 +14,22 @@ use crate::protocol::{ChatMessage, ChatReply, ChatRequest, ChatRole, Reply, Requ
 use crate::testing::{Echo, CRASH};
 use crate::worker::{launch_tag, run_worker};
 
-/// Set in a worker child: its `tiny-worker` arguments, one a line.
 const HELPER_ARGS: &str = "EUKHE_TINY_TEST_WORKER_ARGS";
 
-/// The full name of [`worker_helper`] in this test binary.
 const HELPER: &str = "client::tests::worker_helper";
 
-/// The idle window of a worker child that is not testing it: long enough
-/// for a test, short enough that a failed test leaves no worker behind
-/// for long.
 const TEST_IDLE_MS: u64 = 120_000;
 
-/// The worker process of the tests: inert in a normal test run.
 #[tokio::test]
 async fn worker_helper() {
   let Ok(args) = std::env::var(HELPER_ARGS) else {
     return;
   };
   let args: Vec<String> = args.lines().map(str::to_owned).collect();
-  // Exits here: libtest would print its result to the stdout pipe the
-  // client closed.
   let code = run_worker(&args, |_model, _dir, _options| Ok(Box::new(Echo))).await;
   std::process::exit(i32::from(code != ExitCode::SUCCESS));
 }
 
-/// Starts this test binary as the worker, with `device` (the tag) and an
-/// idle window; keeps the children so the tests can wait on them.
 struct Helper<'a> {
   device: &'a str,
   idle_ms: u64,
@@ -109,7 +99,6 @@ fn model() -> &'static CatalogModel {
   find("lfm2.5-230m").unwrap()
 }
 
-/// An agent dir with `model` installed (sparse files of the pinned sizes).
 fn installed_home(model: &CatalogModel) -> (tempfile::TempDir, TinyHome) {
   let dir = tempfile::tempdir().unwrap();
   let home = TinyHome::under(dir.path());
@@ -153,9 +142,6 @@ async fn live_tag(socket: &Path) -> Option<String> {
   }
 }
 
-/// One client starts the worker, a second client with the same tag joins
-/// it (starting nothing), a client with another tag replaces it: the old
-/// process exits and the new tag answers.
 #[tokio::test]
 async fn the_election_starts_joins_and_replaces_real_workers() {
   let model = model();
@@ -187,11 +173,6 @@ async fn the_election_starts_joins_and_replaces_real_workers() {
   assert_eq!(live_tag(&socket).await, None);
 }
 
-/// Four clients with the same tag elect at once on a socket with no
-/// worker, each with its own launcher: each is served, exactly one started
-/// the worker (the others joined it, some through a worker they launched
-/// that found the socket taken under the bind lock and left), and that one
-/// worker answers on the socket until it is shut down.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn concurrent_clients_share_one_worker() {
   let model = model();
@@ -242,9 +223,6 @@ async fn concurrent_clients_share_one_worker() {
   );
 }
 
-/// The worker command carries the client's agent dir, so a worker started
-/// without an agent dir variable (a supervisor given `--agent-dir`) and
-/// with another `HOME` binds and serves under the client's agent dir.
 #[tokio::test]
 async fn the_worker_serves_the_clients_agent_dir() {
   let model = model();
@@ -292,8 +270,6 @@ async fn the_worker_serves_the_clients_agent_dir() {
   );
 }
 
-/// A worker with no request for its idle window exits and unlinks its
-/// socket.
 #[tokio::test]
 async fn an_idle_worker_exits_and_unlinks_its_socket() {
   let model = model();
@@ -311,7 +287,6 @@ async fn an_idle_worker_exits_and_unlinks_its_socket() {
   );
 }
 
-/// A worker that dies mid-request is a crash, with the worker's log.
 #[tokio::test]
 async fn a_worker_that_dies_mid_request_is_a_crash() {
   let model = model();
@@ -330,7 +305,6 @@ async fn a_worker_that_dies_mid_request_is_a_crash() {
   }
 }
 
-/// A model with a missing file fails before any worker starts.
 #[tokio::test]
 async fn a_model_not_installed_starts_no_worker() {
   let model = model();

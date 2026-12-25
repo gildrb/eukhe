@@ -13,14 +13,12 @@ use super::error::{SessionError, SessionResult};
 
 const SCAN_PAGE_SIZE: usize = 256;
 
-/// One definition-free document copy to create with a forked conversation.
 #[derive(Clone, Debug)]
 pub(crate) struct ForkDocumentCopy {
   pub(crate) record: DocumentCreate,
   pub(crate) source: DocumentCopySource,
 }
 
-/// Select every persisted conversation document copied by one fork.
 pub(crate) async fn prepare_fork_document_copies(
   storage: &dyn Storage,
   parent_conversation_id: ConversationId,

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_alias
-#
-# PROOF: both requests are answered with their spelled reply
-# (slash_args_entry_answers), and the two spelled replies are the same.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

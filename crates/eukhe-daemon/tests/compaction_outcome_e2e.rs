@@ -28,11 +28,9 @@ use serde_json::{json, Value};
 mod supervisor;
 use supervisor::spawn_supervisor;
 
-// The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// The text of a stored custom row's content (a string or text blocks).
 fn row_text(content: &Value) -> String {
   match content {
     Value::String(text) => text.clone(),
@@ -44,12 +42,6 @@ fn row_text(content: &Value) -> String {
   }
 }
 
-/// An OpenAI-compatible SSE mock with a switchable failure mode for the
-/// compaction summarizer request: while `fail_summarizer` is set, any
-/// request carrying the summarization prompt gets a 500 (the forced
-/// failed compaction); every other request is answered with the fixed
-/// reply. The per-request usage list makes the second turn's usage cross
-/// the compaction threshold (127910 tokens against a 500-token headroom).
 struct CompactionMock {
   requests: Arc<Mutex<Vec<Value>>>,
   fail_summarizer: Arc<AtomicBool>,
@@ -177,9 +169,6 @@ fn serve(
 mod event_client;
 type Client = event_client::Client<30, 60>;
 
-/// A forced-failed auto-compaction at the worker: the durable outcome row,
-/// its broadcast pair before the settled end event, and the model-context
-/// exclusion on the next turn.
 #[test]
 fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -229,8 +218,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
             "sessionDir": session_dir.to_string_lossy(),
             "provider": "local-inference",
             "model": "mock-1",
-            // A chat-memory root starts every turn fresh and never
-            // threshold-compacts; a depth-1 session keeps its context.
             "rlmDepth": 1,
         },
     }),
@@ -251,7 +238,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
   let attached = client.request("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Seed turn (small usage): the compaction threshold stays silent.
   client.wire.send_command(
     "p1",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
@@ -259,8 +245,6 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
   let seeded = client.request("p1");
   assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
-  // The crossing turn reports 127910 tokens (over the 500-token
-  // headroom).
   client.wire.send_command(
     "p2",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
@@ -281,7 +265,7 @@ fn forced_failed_auto_compaction_records_the_durable_outcome_row() {
     compacting["success"], false,
     "the compacting prompt fails: {compacting}"
   );
-  let summarizer_index = 2; // turn 1, turn 2, then turn 3's compaction summarizer
+  let summarizer_index = 2;
   let failed_turn_requests = mock.requests.lock().expect("mock lock").clone();
   assert!(
     failed_turn_requests

@@ -10,7 +10,6 @@ use crate::types::{
 };
 use crate::utils::diagnostics::ErrorObject;
 
-/// `getOpenRouterThinkingLevelMap({ mandatory: true, supported_efforts: ["max", "high", "low"] })`.
 fn mandatory_map() -> JsonValue {
   json!({
       "minimal": null,
@@ -92,7 +91,6 @@ async fn still_sends_an_explicitly_selected_supported_effort() {
   )
   .await;
 
-  // `toMatchObject({ reasoning: { effort: "low" } })`.
   assert_eq!(payload["reasoning"]["effort"], json!("low"));
 }
 
@@ -100,6 +98,5 @@ async fn still_sends_an_explicitly_selected_supported_effort() {
 async fn continues_to_explicitly_disable_reasoning_for_optional_models() {
   let payload = capture_payload(&open_router_model(None), None).await;
 
-  // `toMatchObject({ reasoning: { effort: "none" } })`.
   assert_eq!(payload["reasoning"]["effort"], json!("none"));
 }

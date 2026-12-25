@@ -8,7 +8,6 @@ use super::*;
 use crate::durable::children::budget::named_budget;
 use crate::durable::children::reconcile;
 
-/// A session whose budget gate keeps its ledgers under `agent_dir`.
 fn setup_in(agent_dir: &std::path::Path) -> Setup {
   Setup {
     budget: BudgetGate::open(agent_dir, PARENT_SESSION_ID, None),
@@ -30,19 +29,14 @@ fn cost_limit(cost_micros: u64) -> BudgetLimits {
   }
 }
 
-/// The ledger of `session_id` under `agent_dir`.
 fn ledger(agent_dir: &std::path::Path, session_id: &str) -> Ledger {
   Ledger::of(&agent_dir.join("budgets"), session_id)
 }
 
-/// The budget of `session_id` as its ledger under `agent_dir` shows it to
-/// that agent.
 fn ledger_report(agent_dir: &std::path::Path, session_id: &str) -> Option<BudgetReport> {
   ledger(agent_dir, session_id).report(session_id).unwrap()
 }
 
-/// The parent's report: its account limited to `limits` in cost, as the
-/// principal set it for the parent's interactive run.
 fn parent_report(limit: u64, free: u64, spent: u64, lent: u64) -> BudgetReport {
   BudgetReport {
     session_id: PARENT_SESSION_ID.to_owned(),
@@ -55,8 +49,6 @@ fn parent_report(limit: u64, free: u64, spent: u64, lent: u64) -> BudgetReport {
   }
 }
 
-/// The run of the parent's account: interactive, its cost limit set by
-/// the principal.
 fn parent_run() -> BudgetReport {
   BudgetReport {
     kind: Some(RunKind::Interactive),
@@ -68,7 +60,6 @@ fn parent_run() -> BudgetReport {
   }
 }
 
-/// The parent account's shared members other than the parent.
 fn shared(agent_dir: &std::path::Path) -> Vec<String> {
   ledger(agent_dir, PARENT_SESSION_ID)
     .members()
@@ -85,9 +76,6 @@ fn answered() -> RlmChildRunState {
   }
 }
 
-/// B4: a help leaf that names no budget is carved a tenth of what its
-/// parent may spend: the parent lends it, the child's own account holds
-/// it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_help_leaf_is_carved_a_tenth_of_what_is_free() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -131,9 +119,6 @@ async fn a_help_leaf_is_carved_a_tenth_of_what_is_free() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: a spawn that names a budget carves exactly that allotment for its
-/// child out of the parent's account: the parent lends it, the child's
-/// own account holds it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_named_budget_is_carved_for_its_child() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -177,9 +162,6 @@ async fn a_named_budget_is_carved_for_its_child() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: a split carves each half its share of the room (after the hold the
-/// parent keeps), both in one commit; a split whose hold leaves no room is
-/// refused by the core and carves nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_split_carves_each_half_its_share_or_nothing() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -226,8 +208,6 @@ async fn a_split_carves_each_half_its_share_or_nothing() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: when a carved child's task reaches its report, what the child has
-/// free returns to the parent and the child's spend is the parent's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_carved_child_that_ended_returns_what_it_left_and_its_spend() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -250,7 +230,6 @@ async fn a_carved_child_that_ended_returns_what_it_left_and_its_spend() {
     .next()
     .expect("the child");
   eventually(|| async { !host.prompt_keys().is_empty() }).await;
-  // The child spends 120_000 of the 500_000 it was carved.
   let child = ledger(agent_dir.path(), &row.session_id);
   let Reserved::Granted { reservation, .. } = child
     .reserve(
@@ -285,9 +264,6 @@ async fn a_carved_child_that_ended_returns_what_it_left_and_its_spend() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: a shared child is in the account from its prompt on; when its task
-/// ends it leaves the account (what it spent stays spent), and a child
-/// tasked again joins again before the prompt goes out.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_shared_child_leaves_at_its_end_and_joins_again_when_tasked() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -309,7 +285,6 @@ async fn a_shared_child_leaves_at_its_end_and_joins_again_when_tasked() {
     .expect("the worker");
   eventually(|| async { host.prompt_keys().len() == 1 }).await;
   let prompted = shared(agent_dir.path());
-  // The worker spends 120_000 from the shared account.
   let child = ledger(agent_dir.path(), &worker.session_id);
   let Reserved::Granted { reservation, .. } = child
     .reserve(
@@ -362,10 +337,6 @@ async fn a_shared_child_leaves_at_its_end_and_joins_again_when_tasked() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: a carve whose spawn never committed and a shared member whose end
-/// was never recorded (crashes in between) belong to children no task
-/// serves: the parent's open gives their budget back, and leaves a
-/// running child its own.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_open_gives_back_what_children_no_task_serves_hold() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -417,8 +388,6 @@ async fn an_open_gives_back_what_children_no_task_serves_hold() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// B4: a parent with no budget spawns exactly as before: no ledger file
-/// appears for it or its child, and the child's end reports nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_parent_with_no_budget_spawns_without_a_ledger() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -452,8 +421,6 @@ async fn a_parent_with_no_budget_spawns_without_a_ledger() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A shared member is a member of the parent's account with the parent
-/// above it, working.
 #[test]
 fn a_joined_child_is_a_member_below_its_parent() {
   let agent_dir = tempfile::tempdir().unwrap();
@@ -471,8 +438,6 @@ fn a_joined_child_is_a_member_below_its_parent() {
   );
 }
 
-/// The `budget` argument of a spawn reads dollars, tokens, seconds, tool
-/// calls and requests, and refuses what is no amount.
 #[test]
 fn a_spawn_names_its_childs_budget_in_the_callers_units() {
   let named = |budget: Value| {

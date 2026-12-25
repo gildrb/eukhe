@@ -1,15 +1,3 @@
-//! The `/mcp` view's parity harness (TS `ServiceCatalogPickerComponent`):
-//! renders the fixture frames the TS side (the read-only checkout's own
-//! component, driven through tsx) produces for the same input, so the
-//! two can be diffed line-for-line. Takes the fixture JSON path, the
-//! viewport rows, the render width, and a key sequence (space-separated
-//! key ids, "-" for none); prints one trimmed frame line per stdout
-//! line. Test/evidence tooling — never linked into the product.
-// Pedantic-gate exceptions (every other pedantic warning in this crate is
-// fixed in place; each exception carries its one-line justification):
-// - the casts: terminal-layout arithmetic narrows structurally bounded
-//   values (screen coordinates, byte counts, timestamps); guarded
-//   conversions would add panic paths the bounds guarantee away.
 #![allow(
   clippy::cast_possible_truncation,
   clippy::cast_possible_wrap,

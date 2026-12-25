@@ -41,7 +41,6 @@ use crate::types::{
 
 const SCAN_PAGE_SIZE: usize = 256;
 
-/// Which conversation a creation makes.
 enum CreateTarget {
   Root,
   Independent(ConversationOwnership),
@@ -52,24 +51,18 @@ enum CreateTarget {
   },
 }
 
-/// What the conveniences apply in the creating commit, after the creation hook.
 #[derive(Default)]
 struct CreateOptions {
   agent: Option<AgentChange>,
   init: Option<ConversationInit>,
 }
 
-/// Options of [`Harness::root`].
 #[derive(Default)]
 pub struct RootOptions {
-  /// Applied in the creating commit after the creation hook, before `init`.
   pub agent: Option<AgentChange>,
-  /// Runs inside the creating commit.
   pub init: Option<ConversationInit>,
 }
 
-/// Harness-private services shared by the Harness and its conversation
-/// handles (TS `ConversationHost`).
 pub(crate) struct Core {
   session: Session,
   storage: Arc<dyn Storage>,
@@ -89,29 +82,23 @@ impl Core {
     resolve_settings(current.as_deref())
   }
 
-  /// The conversation view mounts.
   pub(super) fn views(&self) -> &ConversationViews {
     &self.views
   }
 
-  /// The board of running tool calls' progress.
   pub(crate) fn live_progress(&self) -> &LiveProgress {
     &self.live_progress
   }
 
-  /// The task graph mount.
   pub(super) fn task_graph(&self) -> &TaskGraphView {
     &self.task_graph
   }
 
-  /// The task scheduler, for tests that inspect its indexes.
   #[cfg(test)]
   pub(crate) fn tasks(&self) -> &TaskScheduler {
     &self.tasks
   }
 
-  /// Resolve a conversation's committed `pi.agent` against `snapshot`, or
-  /// the current one, and the current settings.
   fn resolve_agent(
     &self,
     id: ConversationId,
@@ -139,8 +126,6 @@ impl Core {
     .boxed()
   }
 
-  /// Build a conversation's environment from its current `cwd`; `None`
-  /// without an `env` option.
   fn build_env(
     &self,
     id: ConversationId,
@@ -232,8 +217,6 @@ impl Core {
   }
 }
 
-/// The Session hooks of a Harness: the built-in creation hook and the task
-/// join before Storage closes.
 struct HarnessHooks {
   conversation_created: Option<crate::harness::types::ConversationCreated>,
   report: Arc<dyn Fn(SessionError) + Send + Sync>,
@@ -241,10 +224,6 @@ struct HarnessHooks {
 }
 
 impl SessionHooks for HarnessHooks {
-  /// The built-in creation hook, in every commit that creates or forks a
-  /// conversation: empty `pi.live`, `pi.inbox`, and `pi.usage`, a fresh
-  /// `pi.provider`, the conversation's `pi.agent` (see `create_agent()`),
-  /// then `HarnessOptions.conversation_created`.
   fn conversation_created(
     &self,
     tx: Tx,
@@ -265,8 +244,6 @@ impl SessionHooks for HarnessHooks {
     .boxed()
   }
 
-  /// Signal and join task invocations after the close listeners and before
-  /// Storage closes; writes no task outcome.
   fn before_close(&self) -> BoxFuture<'static, ()> {
     if let Some(core) = self.core.upgrade() {
       core.tasks.join().boxed()
@@ -275,14 +252,11 @@ impl SessionHooks for HarnessHooks {
     }
   }
 
-  /// `HarnessOptions.on_report`.
   fn report(&self, error: SessionError) {
     (self.report)(error);
   }
 }
 
-/// Durable agent harness over one Session. Dereferences to the [`Session`],
-/// so every Session operation is available. Clones share the Harness.
 #[derive(Clone)]
 pub struct Harness {
   core: Arc<Core>,
@@ -294,7 +268,6 @@ impl std::fmt::Debug for Harness {
   }
 }
 
-/// A Harness reads documents as its Session does (TS `Harness extends Session`).
 impl DocumentSource for Harness {
   type Source = Session;
 
@@ -325,19 +298,11 @@ where
 }
 
 impl Harness {
-  /// Harness-private services, for sibling harness modules.
   pub(crate) fn core(&self) -> &Arc<Core> {
     &self.core
   }
 
-  /// Open a Harness over storage. The registry may keep changing while the
-  /// Harness runs; every registry snapshot holds the built-in tasks.
-  ///
   /// # Errors
-  ///
-  /// The abort reason of `cx`, or the failure of reconciling surviving
-  /// `running` tasks; the Harness is then closed (a failing Storage close
-  /// fails the Session, which reports it).
   pub async fn open(
     storage: Arc<dyn Storage>,
     options: HarnessOptions,
@@ -348,8 +313,6 @@ impl Harness {
     }
     let harness = Self::new(storage, options, cx)?;
     if let Err(error) = harness.core.tasks.open(cx).await {
-      // The caller's context may be what failed open: close without it, and rethrow the open error.
-      // A failing Storage close fails the Session, which reports it.
       let _ = harness.close(&without_abort_signal(cx)).await;
       return Err(error);
     }
@@ -367,16 +330,12 @@ impl Harness {
     } else {
       Arc::new(system_now)
     };
-    // TS `safeReport`/`safeNow` contain a host callback's throw; a Rust
-    // `on_report` or clock cannot throw.
     let core = Arc::new_cyclic(|weak: &Weak<Core>| {
       let hooks = HarnessHooks {
         conversation_created: options.conversation_created.clone(),
         report: Arc::clone(&report),
         core: weak.clone(),
       };
-      // Read at each use, as all settings are, but only this field: it
-      // is read on every commit.
       let retention_settings = options.settings.clone();
       let session = Session::with_hooks(
         storage,
@@ -388,8 +347,6 @@ impl Harness {
             .and_then(|settings| settings.current().document_retention_ms)
         }),
       );
-      // Every component reads and writes through the Session's failure
-      // guard: the raw storage serves only the Session.
       let storage = Arc::clone(session.storage());
       let settings_options = options.clone();
       let settings: Arc<dyn Fn() -> Settings + Send + Sync> =
@@ -450,29 +407,19 @@ impl Harness {
         live_progress,
       }
     });
-    // A fresh Session is neither closed nor failed, so this succeeds.
     core.submissions.subscribe()?;
     core.task_graph.subscribe()?;
     core.views.subscribe()?;
     Ok(Self { core })
   }
 
-  /// Enable task scheduling. Idempotent. Calls that ask for progress enable
-  /// it too: `Conversation::submit`, `compact`, `abort`, `wait_for_idle`,
-  /// `SubmissionHandle::wait`, [`Harness::wait_for_task`], and
-  /// [`Harness::wait_for_idle`]. Read-only viewers never do.
-  ///
   /// # Errors
-  ///
-  /// `Session is closed`, or `SessionFailed`.
   pub fn resume(&self) -> SessionResult<()> {
     self.core.session.assert_usable()?;
     self.core.tasks.resume();
     Ok(())
   }
 
-  /// Return the reserved root conversation, creating it with `agent` and
-  /// `init` in one commit when absent.
   #[must_use]
   pub fn root(
     &self,
@@ -489,7 +436,6 @@ impl Harness {
     )
   }
 
-  /// Handle of an existing conversation, or `None`.
   #[must_use]
   pub fn conversation(
     &self,
@@ -509,8 +455,6 @@ impl Harness {
     async move { Ok(read.await?.map(|record| Conversation::new(record.id, core))) }.boxed()
   }
 
-  /// Create an independent conversation, applying `agent` and running
-  /// `init` in the creating commit.
   #[must_use]
   pub fn create_conversation(
     &self,
@@ -527,7 +471,6 @@ impl Harness {
     )
   }
 
-  /// The committed record of a task, or `None`.
   #[must_use]
   pub fn get_task<R>(
     &self,
@@ -544,15 +487,11 @@ impl Harness {
       .boxed()
   }
 
-  /// The registered task definition named `name` in the current registry
-  /// snapshot.
   #[must_use]
   pub fn task_definition(&self, name: &str) -> Option<AnyTask> {
     self.core.options.registry.snapshot().task(name).cloned()
   }
 
-  /// Live tasks and unsettled submissions. Writes nothing and runs no task
-  /// code.
   #[must_use]
   pub fn inspect(&self, cx: &Context) -> BoxFuture<'static, SessionResult<HarnessInspection>> {
     let core = Arc::clone(&self.core);
@@ -596,7 +535,6 @@ impl Harness {
       .boxed()
   }
 
-  /// Reacquire a submission, for example after reopen.
   #[must_use]
   pub fn submission(
     &self,
@@ -606,8 +544,6 @@ impl Harness {
     self.core.submissions.get(id, cx)
   }
 
-  /// Withdraw a queued submission. `NotFound` for an unknown submission or
-  /// one of another conversation than `conversation_id`.
   #[must_use]
   pub fn abort_submission(
     &self,
@@ -618,9 +554,6 @@ impl Harness {
     self.core.submissions.abort(id, conversation_id, cx)
   }
 
-  /// Commit the abort mark, signal and join an active run invocation, and
-  /// schedule the abort invocation. A task whose definition cannot take it
-  /// settles as `orphaned` instead.
   #[must_use]
   pub fn abort_task(
     &self,
@@ -630,8 +563,6 @@ impl Harness {
     self.core.tasks.abort(id, cx).boxed()
   }
 
-  /// Resolve with the terminal receipt; cancelling `cx` cancels only this
-  /// wait.
   #[must_use]
   pub fn wait_for_task<R>(
     &self,
@@ -642,23 +573,18 @@ impl Harness {
     self.core.tasks.wait_for_task(id.erase(), cx).boxed()
   }
 
-  /// Resolve when the ordinary ownership scope of every ownerless
-  /// conversation has no live non-background task.
   #[must_use]
   pub fn wait_for_idle(&self, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     self.core.tasks.resume();
     self.core.tasks.wait_for_idle(None, cx).boxed()
   }
 
-  /// Sum every conversation's committed `pi.usage`. Each document is read
-  /// at its own point; totals only grow.
   #[must_use]
   pub fn usage(&self, cx: &Context) -> BoxFuture<'static, SessionResult<UsageState>> {
     let core = Arc::clone(&self.core);
     let cx = cx.clone();
     let storage = Arc::clone(&core.storage);
     let scan_cx = cx.clone();
-    // Enqueued at the call, as the TS promise starts eagerly.
     let scanned = core.session.read_on_line(async move {
       let query = ConversationQuery::default();
       let (storage, query, cx) = (&storage, &query, &scan_cx);
@@ -689,22 +615,13 @@ impl Harness {
     .boxed()
   }
 
-  /// Seal admission, join task invocations, settle admitted commits, then
-  /// close Storage. Later Harness operations reject with `Session is
-  /// closed`.
-  ///
   /// # Errors
-  ///
-  /// The Storage close failure, or `cx`'s abort reason when the caller
-  /// stops waiting; closing continues either way.
   #[must_use]
   pub fn close(&self, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     self.core.session.close(cx).boxed()
   }
 }
 
-/// What the submission queue needs of the Harness: its clock, the queue
-/// modes of its current settings, its generation, and scheduling.
 fn submission_services(
   now: &Arc<dyn Fn() -> f64 + Send + Sync>,
   settings: &Arc<dyn Fn() -> Settings + Send + Sync>,

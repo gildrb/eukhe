@@ -1,11 +1,3 @@
-# autoresearch (spec): the kept runs of a segment, what it means for a
-# metric to beat them, and the segment's best as a property: a kept run's
-# metric that no kept run of the segment (not flagged) is better than.
-# The order of metrics is a parameter (`~cmp`): the laws of area
-# autoresearch (laws/autoresearch/) pass the shipped order, which
-# metric_order_exact pins to the arithmetic of ./decimal.bend. A spec: the
-# shipped code never calls it.
-
 import Base
 import ../../bend/autoresearch/dec.bend as D
 import ../../bend/autoresearch/state.bend as S
@@ -27,7 +19,6 @@ def kept.st(here: Bool, st: Maybe<&2, S.Status>, m: Maybe<&2, D.Dec>) -> Maybe<&
         case Some{S.Checks{}}:
           None{}
 
-# the metric of r when it is a kept run of segment seg that is not flagged
 def kept(r: S.Row, +seg: Nat) -> Maybe<&2, D.Dec>:
   match r:
     case S.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
@@ -37,7 +28,6 @@ def kept(r: S.Row, +seg: Nat) -> Maybe<&2, D.Dec>:
         case False{}:
           kept.st(Nat.is_eq(sg, seg), st, m)
 
-# a is better than b in direction dir, by the order cmp
 def is_better(~cmp: D.Dec -> D.Dec -> Cmp, dir: S.Dir, a: D.Dec, b: D.Dec) -> Bool:
   match dir:
     case S.Lower{}:
@@ -52,7 +42,6 @@ def beaten.at(~cmp: D.Dec -> D.Dec -> Cmp, +dir: S.Dir, +m: D.Dec, k: Maybe<&2, 
     case Some{x}:
       is_better(~cmp, dir, m, x)
 
-# m is better than every kept metric of the segment
 def all_beaten(~cmp: D.Dec -> D.Dec -> Cmp, +dir: S.Dir, +m: D.Dec, rs: List<&2, S.Row>, +seg: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -67,7 +56,6 @@ def unbeaten.at(~cmp: D.Dec -> D.Dec -> Cmp, +dir: S.Dir, +b: D.Dec, k: Maybe<&2
     case Some{x}:
       Bool.not(is_better(~cmp, dir, x, b))
 
-# no kept metric of the segment is better than b
 def none_better(~cmp: D.Dec -> D.Dec -> Cmp, +dir: S.Dir, +b: D.Dec, rs: List<&2, S.Row>, +seg: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -86,7 +74,6 @@ def ds_eq(a: List<&2, Nat>, b: List<&2, Nat>) -> Bool:
     case x <> u y <> v:
       Bool.and(Nat.is_eq(x, y), ds_eq(u, v))
 
-# a and b are the same decimal
 def dec_eq(a: D.Dec, b: D.Dec) -> Bool:
   match a b:
     case D.Dec{na, da, sa} D.Dec{nb, db, sb}:
@@ -99,7 +86,6 @@ def has.at(+b: D.Dec, k: Maybe<&2, D.Dec>) -> Bool:
     case Some{x}:
       dec_eq(x, b)
 
-# b is the metric of a kept run of the segment
 def has_kept(+b: D.Dec, rs: List<&2, S.Row>, +seg: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -114,7 +100,6 @@ def none.at(k: Maybe<&2, D.Dec>) -> Bool:
     case Some{x}:
       False{}
 
-# the segment kept no run (that is not flagged)
 def none_kept(rs: List<&2, S.Row>, +seg: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -122,8 +107,6 @@ def none_kept(rs: List<&2, S.Row>, +seg: Nat) -> Bool:
     case r <> t:
       Bool.and(none.at(kept(r, seg)), none_kept(t, seg))
 
-# b is the segment's best: none when it kept no run; else a kept run's
-# metric no kept run is better than
 def Best(~cmp: D.Dec -> D.Dec -> Cmp, +dir: S.Dir, b: Maybe<&2, D.Dec>, +rs: List<&2, S.Row>, +seg: Nat) -> Type:
   match b:
     case None{}:
@@ -142,10 +125,6 @@ def logged_count.at(here: Bool, st: Maybe<&2, S.Status>, rest: Nat) -> Nat:
         case Some{k}:
           1n+rest
 
-# how many runs of segment seg were logged (they have a status: keep,
-# discard, crash or checks_failed; abandoned rows have none), flagged ones
-# included (they still count toward max_iterations). Rows of other
-# segments never count.
 def logged_count(rs: List<&2, S.Row>, +seg: Nat) -> Nat:
   match rs:
     case Nil{}:
@@ -160,9 +139,6 @@ def first_kept.or(k: Maybe<&2, D.Dec>, later: Maybe<&2, D.Dec>) -> Maybe<&2, D.D
     case Some{x}:
       Some{x}
 
-# the segment's baseline: the metric of its first (oldest) kept run that
-# is not flagged, rows read oldest first; none when the segment kept no
-# such run. Rows of other segments never count.
 def first_kept(rs: List<&2, S.Row>, +seg: Nat) -> Maybe<&2, D.Dec>:
   match rs:
     case Nil{}:

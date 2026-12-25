@@ -11,15 +11,12 @@ use super::{
 use crate::utils::diagnostics::ErrorObject;
 use crate::utils::js::{js_key_order, number_to_js_string};
 
-/// `isStaticCredsProfile`.
 fn is_static_creds_profile(data: Option<&IniSection>) -> bool {
   data.is_some_and(|data| {
     data.get("aws_access_key_id").is_some() && data.get("aws_secret_access_key").is_some()
   })
 }
 
-/// `isAssumeRoleWithSourceProfile || isCredentialSourceProfile` behind
-/// `isAssumeRoleProfile`.
 fn is_assume_role_profile(data: Option<&IniSection>) -> bool {
   data.is_some_and(|data| {
     data.get("role_arn").is_some()
@@ -27,14 +24,12 @@ fn is_assume_role_profile(data: Option<&IniSection>) -> bool {
   })
 }
 
-/// `isWebIdentityProfile`.
 fn is_web_identity_profile(data: Option<&IniSection>) -> bool {
   data.is_some_and(|data| {
     data.get("web_identity_token_file").is_some() && data.get("role_arn").is_some()
   })
 }
 
-/// `isSsoProfile`.
 fn is_sso_profile(data: Option<&IniSection>) -> bool {
   data.is_some_and(|data| {
     [
@@ -49,12 +44,10 @@ fn is_sso_profile(data: Option<&IniSection>) -> bool {
   })
 }
 
-/// `isCredentialSourceWithoutRoleArn`.
 fn is_credential_source_without_role_arn(data: Option<&IniSection>) -> bool {
   data.is_some_and(|data| data.get("role_arn").is_none() && data.get("credential_source").is_some())
 }
 
-/// `resolveStaticCredentials(profile)`.
 fn static_credentials(data: &IniSection) -> AwsCredentials {
   AwsCredentials {
     access_key_id: data.get("aws_access_key_id").unwrap_or_default().to_owned(),
@@ -66,7 +59,6 @@ fn static_credentials(data: &IniSection) -> AwsCredentials {
   }
 }
 
-/// `credential_source` providers of `resolveCredentialSource`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum CredentialSource {
   EcsContainer,
@@ -102,7 +94,6 @@ async fn resolve_credential_source(
   }
 }
 
-/// `resolveAssumeRoleCredentials(profileName, profiles, …)`.
 async fn resolve_assume_role_credentials(
   resolution: &Resolution<'_>,
   profile_name: &str,
@@ -184,14 +175,11 @@ async fn resolve_assume_role_credentials(
   assume_role(resolution, &region, &source_credentials, &params).await
 }
 
-/// Where an assume-role profile's source credentials come from.
 enum SourceCredentials {
   Profile(String),
   Provider(CredentialSource),
 }
 
-/// `resolveProfileData(profileName, profiles, …, visitedProfiles,
-/// isAssumeRoleRecursiveCall)`.
 fn resolve_profile_data<'a>(
   resolution: &'a Resolution<'a>,
   profile_name: &'a str,
@@ -238,12 +226,7 @@ fn resolve_profile_data<'a>(
     .boxed()
 }
 
-/// `fromIni(init)()`.
-///
 /// # Errors
-///
-/// The profile's resolution error (`Could not resolve credentials using
-/// profile` lets the chain continue).
 pub(crate) async fn from_ini(resolution: &Resolution<'_>) -> ProviderResult<AwsCredentials> {
   let profiles = parse_known_files(resolution.env).await;
   let profile_name = resolution.profile_name();

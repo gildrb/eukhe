@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW mrw_left_over
-
 import Base
 import ../../bend/ffi_model_roles.bend as FMr
 import ../../bend/wire.bend as Wr

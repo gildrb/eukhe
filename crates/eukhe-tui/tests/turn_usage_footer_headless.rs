@@ -175,7 +175,6 @@ fn stream_turn(writer: &mut UnixStream) {
     writer,
     json!({ "type": "turn_end", "answer": { "message": tool_round(), "toolResults": [] } }),
   );
-  // The answer comes later: the running turn's cache share shows meanwhile.
   std::thread::sleep(Duration::from_millis(1_500));
   send(writer, json!({ "type": "turn_start" }));
   send(

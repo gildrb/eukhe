@@ -1,13 +1,3 @@
-# ffi_tiny: the entry of the compiled Bend core for a tiny task's model
-# (bend/tiny.bend `pick`; crates/eukhe-tiny/src/roles.rs `pick`). The
-# request is the chain and the available models, each interned by Rust
-# (a candidate is the index of its first equal one); the reply is the
-# pick. The wire format is bend/wire.bend; malformed input answers the
-# error form.
-#
-#   request  Req{chain: List<Nat>, up: List<Nat>}   (a record)
-#   reply    Pick: 0 Use{model: Nat} | 1 Unavailable
-
 import Base
 import ./wire.bend as W
 import ./tiny.bend as Tn
@@ -75,7 +65,6 @@ def get_pick.tag(r: W.Dec<Nat>) -> W.Dec<Tn.Pick>:
 def get_pick(s: String) -> W.Dec<Tn.Pick>:
   get_pick.tag(W.get_nat(s))
 
-# the reply to a request read whole (done: nothing is left)
 def reply(done: Bool, q: Req) -> String:
   match done:
     case True{}:

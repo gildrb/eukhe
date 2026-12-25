@@ -1,25 +1,6 @@
-# ffi_default_model: the entry of the compiled Bend core for the model a
-# session opens on with no model requested (bend/default_model.bend
-# `resolve`, the Rust `resolve_default`). The codec is the wire format of
-# bend/wire.bend:
-#
-#   request  saved: 0 (none) | 1, m: Nat; cat: Bool; key: Bool; out:
-#            Bool; next: 0 (none) | 1, n: Nat
-#   reply    0, Pick, Sub (runs) | 1 (no model) | 2, Key (refused)
-#   Pick     0 (the saved default) | 1, n: Nat (another model)
-#   Sub      0 (kept) | 1, Key (swapped)
-#   Key      m: Nat, Reason (0 not in the catalog | 1 no credentials
-#            | 2 not in the scope)
-#
-# A malformed request, or one with input left over, answers the wire's
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./default_model.bend as M
-
-# Encoders
-# --------
 
 def put_saved(x: M.Saved, rest: String) -> String:
   match x:
@@ -76,9 +57,6 @@ def put_res(r: M.Res, rest: String) -> String:
       W.put_nat(1n, rest)
     case M.Refused{k}:
       W.put_nat(2n, put_key(k, rest))
-
-# Decoders
-# --------
 
 def get_saved.m(r: W.Dec<Nat>) -> W.Dec<M.Saved>:
   match r:
@@ -173,8 +151,6 @@ def get_in.go(r: W.Dec<M.Saved>) -> W.Dec<M.In>:
 
 def get_in(s: String) -> W.Dec<M.In>:
   get_in.go(get_saved(s))
-
-# The replies, as the Rust Reader reads them
 
 def get_reason.tag(n: Nat, s: String) -> W.Dec<M.Reason>:
   match n:
@@ -320,9 +296,6 @@ def get_res.go(r: W.Dec<Nat>) -> W.Dec<M.Res>:
 def get_res(s: String) -> W.Dec<M.Res>:
   get_res.go(W.get_nat(s))
 
-# The entry
-# ---------
-
 def ffi.end(done: Bool, x: M.In) -> String:
   match done:
     case True{}:
@@ -337,7 +310,5 @@ def ffi.go(r: W.Dec<M.In>) -> String:
     case W.Bad{}:
       W.err("default_model: malformed request")
 
-# One resolution: the saved default's facts and the chain's pick in, the
-# resolver's answer out.
 def ffi(input: String) -> String:
   ffi.go(get_in(input))

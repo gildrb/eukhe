@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_repeating_line
-#
-# PROOF: by cases on the period: 0 and 1 take the one-line detail after ": " (LA.sfm.detail) and record 1; 2 or more contradicts the premise.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

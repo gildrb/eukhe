@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_open_reads_only_tables
-#
-# PROOF: whatever the entry's decoder reads is a spelled table that fits,
-# then its rest (LR.cvr.table; it never reads a refused state); a reply
-# that is no error comes from a table read whole, nothing left.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

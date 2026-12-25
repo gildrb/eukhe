@@ -7,7 +7,6 @@ use serde_json::json;
 
 use super::{Tokenizer, TokenizerError, BYTE_CHARS};
 
-/// One captured reference result.
 #[derive(Debug, PartialEq, Eq)]
 struct Fixture {
   text: &'static str,
@@ -25,7 +24,6 @@ impl Fixture {
   }
 }
 
-/// Each fixture's text encoded, and its ids decoded, by `tokenizer`.
 fn actual(tokenizer: &Tokenizer, expected: &[Fixture]) -> Vec<Fixture> {
   expected
     .iter()
@@ -37,7 +35,6 @@ fn actual(tokenizer: &Tokenizer, expected: &[Fixture]) -> Vec<Fixture> {
     .collect()
 }
 
-/// The model files' tokenizers (LFM2.5, Whisper), when present.
 static MODEL_TOKENIZERS: LazyLock<Option<(Tokenizer, Tokenizer)>> = LazyLock::new(|| {
   let models = PathBuf::from(std::env::var_os("EUKHE_TINY_TEST_MODELS")?);
   let load = |model: &str| {
@@ -155,7 +152,6 @@ fn token_ids_and_split_characters_equal_the_reference() {
       tokens.map(|token| whisper.token_to_id(token)),
       lfm.encode("🦀").expect("encode"),
       whisper.encode("🦀").expect("encode"),
-      // The first of the crab's three tokens: incomplete UTF-8.
       lfm.decode(&[13421]),
       whisper.decode(&[4222]),
     ),
@@ -253,9 +249,6 @@ fn whisper_tokenizer_equals_the_reference() {
   assert_eq!(actual(whisper, &expected), expected);
 }
 
-/// A `tokenizer.json` with every byte-level character (id = byte), three
-/// merges, and added tokens: `<s>` and `<s>x` special and matched first,
-/// `xy` normalized and matched only in what is left.
 fn byte_level_file() -> serde_json::Value {
   let mut vocab: serde_json::Map<String, serde_json::Value> = BYTE_CHARS
     .iter()
@@ -289,7 +282,6 @@ fn byte_level_file() -> serde_json::Value {
           "continuing_subword_prefix": "", "end_of_word_suffix": "",
           "fuse_unk": false, "byte_fallback": false,
           "vocab": vocab,
-          // Both merge forms; (b, c) outranks (a, b).
           "merges": [["b", "c"], "a b", ["a", "bc"]],
       },
   })
@@ -354,10 +346,6 @@ fn unsupported_settings_fail_to_load() {
   );
 }
 
-/// Text without `<` (every special token of these files starts with it):
-/// arbitrary strings, and strings over an alphabet heavy in what the
-/// pre-tokenizer regexes treat apart (spaces, newlines, digits, accents,
-/// apostrophes, CJK, emoji).
 fn text() -> impl Strategy<Value = String> {
   let alphabet = prop::sample::select(vec![
     ' ', ' ', '\n', '\r', '\t', '\u{a0}', '\u{3000}', 'a', 'z', 'Q', 's', 't', '\'', '0', '7', '9',

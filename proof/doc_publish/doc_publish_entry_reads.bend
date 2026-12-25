@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW doc_publish_entry_reads
-#
-# PROOF: the count reads back by wire_nat_round_trip (it fits by the
-# premise); the one-digit tag of each re-read reads back, and the rest is
-# never looked at.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../bend/ffi_doc_publish.bend as FDp

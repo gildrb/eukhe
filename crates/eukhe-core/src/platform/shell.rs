@@ -1,20 +1,12 @@
 use std::path::Path;
 
-/// Shell program plus the fixed argument list used to run a command string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ShellConfig {
   pub shell: String,
   pub args: Vec<String>,
 }
 
-/// Resolve the shell to run commands with, honoring an explicit custom path.
-///
 /// # Errors
-///
-/// Returns an error when the explicit custom shell path is not absolute (a
-/// relative path would resolve against whatever directory the command
-/// runs in) or does not exist; built-in resolution never fails (a missing
-/// bash falls back to `sh`).
 pub fn get_shell_config(custom_shell_path: Option<&str>) -> anyhow::Result<ShellConfig> {
   if let Some(path) = custom_shell_path {
     if !Path::new(path).is_absolute() {
@@ -64,8 +56,6 @@ fn find_bash_on_path() -> Option<String> {
   (!first.is_empty()).then(|| first.to_string())
 }
 
-/// Absolute default shell for the kernel's `bash()`: explicit path wins,
-/// else `/bin/bash`, else `/bin/sh`.
 pub fn resolve_kernel_bash_shell(custom_shell_path: Option<&str>) -> String {
   if let Some(explicit) = custom_shell_path.map(str::trim).filter(|s| !s.is_empty()) {
     return explicit.to_string();

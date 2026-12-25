@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW color_ffi_left_over
-# The request reads back whole and leaves the input after it
-# (LCo.ce.list_rt); the entry's end check finds that input and refuses.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/ffi_color.bend as FCo

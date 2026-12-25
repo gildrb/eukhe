@@ -8,23 +8,16 @@ use crate::daemon_build::{replacement_verdict, Build, Caller, Relation, Replacem
 use crate::daemon_client::DaemonClient;
 use crate::launcher::{ask_idle_shutdown, socket_released, IdleAnswer, IdleStop};
 
-/// What a build tells a daemon about itself: the build a daemon's hello
-/// reports and the wire it speaks.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Identity {
-  /// The compiled version (the hello `appVersion`).
   pub build_version: String,
-  /// The build id (the hello `runtime.buildId`).
   pub build_id: String,
-  /// The wire protocol version (the hello `protocol.version`).
   pub protocol_version: u64,
-  /// The wire schema (the hello `schemaId`).
   pub schema_id: String,
 }
 
 impl Identity {
-  /// This build's identity.
   #[must_use]
   pub fn this() -> Self {
     let build = Build::THIS;
@@ -43,7 +36,6 @@ impl Identity {
     }
   }
 
-  /// The wire this identity speaks.
   fn wire(&self) -> crate::daemon_build::Wire<'_> {
     crate::daemon_build::Wire {
       protocol_version: self.protocol_version,
@@ -52,69 +44,37 @@ impl Identity {
   }
 }
 
-/// The build a restart starts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Target {
-  /// The executable the restart runs.
   pub exe: PathBuf,
-  /// The product version it reports.
   pub version: String,
-  /// Its identity; `None` for a build that reports none (a release
-  /// before `/restart`).
   pub identity: Option<Identity>,
 }
 
-/// The composition root's side of `/restart`, for every client surface
-/// with slash commands.
-///
-/// An implementation owns the install: it knows the update a launch check
-/// staged and applies it. `staged` never blocks; `prepare` may run the
-/// target build once to read its identity.
 pub trait Restarter: Send + Sync {
-  /// The version of the update staged for `/restart`, once there is one.
   fn staged(&self) -> tokio::sync::watch::Receiver<Option<String>>;
 
-  /// The staged update's notice, the first time it is asked for; `None`
-  /// before an update is staged and after the notice was taken once.
   fn take_notice(&self) -> Option<String>;
 
-  /// Applies the staged update, if any, and names the build a restart
-  /// starts.
-  ///
   /// # Errors
-  ///
-  /// Why this client cannot restart, said to the user as it is.
   fn prepare(&self) -> Result<Target, String>;
 
-  /// How long a daemon that agreed to stop may take to release its socket.
   fn release_wait(&self) -> Duration;
 }
 
-/// A shared [`Restarter`].
 pub type SharedRestarter = Arc<dyn Restarter>;
 
-/// The notice a client shows once an update is staged.
 pub const STAGED_NOTICE: &str = "/restart to apply the downloaded update";
 
-/// What a restart does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Plan {
-  /// Start the target now: the daemon is its build, one it attaches to,
-  /// or it stopped.
   Start,
-  /// Start the target now; the daemon has work and keeps running its
-  /// build until an interactive start finds it idle.
   StartBesideBusyDaemon { daemon_version: String },
-  /// Stay: the daemon has work and the target cannot attach to it.
   WaitForIdle { daemon_version: String },
-  /// Stay: the daemon is a build the target never replaces and cannot
-  /// attach to.
   Blocked { daemon_version: String },
 }
 
 impl Plan {
-  /// What a client says when the plan keeps it running on `target`'s
-  /// restart; `None` when it starts the target.
   #[must_use]
   pub fn stay_message(&self, target: &Target) -> Option<String> {
     match self {
@@ -131,9 +91,6 @@ impl Plan {
   }
 }
 
-/// What a restart onto `target` does with the daemon `client` is attached
-/// to. A daemon the target would replace is asked to stop if idle (the
-/// client's connection ends when it agrees); every other daemon is kept.
 pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration) -> Plan {
   let daemon = client.daemon_build();
   let daemon_version = || daemon.version.to_string();
@@ -165,35 +122,22 @@ pub async fn plan(client: &DaemonClient, target: &Target, release_wait: Duration
   }
 }
 
-/// Ask the daemon to stop only when idle; the supervisor decides it
-/// atomically with the stop. A daemon without the idle shutdown would stop
-/// unconditionally: it is not asked and counts as busy. A daemon that
-/// refuses while its session list shows no work in flight (a 0.10.78
-/// supervisor refuses whenever one worker does not answer its quiesce, a
-/// hung child worker whose parent is gone) is stopped by a drain; its
-/// sessions persist. A stop waits up to `release_wait` for the socket to
-/// free.
 async fn stop_if_idle(client: &DaemonClient, release_wait: Duration) -> IdleStop {
   let socket_path = client.socket_path();
   match ask_idle_shutdown(client).await {
     IdleAnswer::NotOffered => IdleStop::Busy,
     IdleAnswer::Agreed => {
-      // A socket still held after the wait is the next start's to
-      // free (its takeover).
       socket_released(socket_path, release_wait).await;
       IdleStop::Stopped
     }
     IdleAnswer::Refused => {
       if crate::daemon_work::in_flight(client).await.is_empty() {
-        // The daemon may stop before it answers: the socket decides.
         let _ = client.request_shutdown(/*if_idle*/ None).await;
         IdleStop::after_wait(socket_path, release_wait).await
       } else {
         IdleStop::Busy
       }
     }
-    // No answer: the daemon may stop before it answers, so the socket
-    // decides.
     IdleAnswer::Unanswered => IdleStop::after_wait(socket_path, release_wait).await,
   }
 }

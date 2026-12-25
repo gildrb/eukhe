@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW job_wait_final_is_final
-# The open with a spelled budget is the poll at rest (JWB.jwb.open). By
-# induction on the events from a wait with 1+p ticks left: a run that
-# still waits after all of es contradicts the premise; once a tick
-# detaches or the end settles, the wait is final, and a final wait
-# answers its turn to every event (JWB.jwb.final), so the events after it
-# change nothing.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw
@@ -14,7 +6,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/job_wait.bend as JobWait
 import ./base.bend as JWB
 
-# a final wait answers the same before and after more events
 def jwf.both(+es: List<&2, Maybe<&2, M.End>>, more: List<&2, Maybe<&2, M.End>>, +t: M.Turn) -> {JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, more), (FJw.Open{FJw.Final{t}}, FJw.put_turn(t))) == JobWait.jw_last(es, (FJw.Open{FJw.Final{t}}, FJw.put_turn(t))) : String}:
   Equal.trans(String, JobWait.jw_last(List.append(&2, Maybe<&2, M.End>, es, more), (FJw.Open{FJw.Final{t}}, FJw.put_turn(t))), FJw.put_turn(t), JobWait.jw_last(es, (FJw.Open{FJw.Final{t}}, FJw.put_turn(t))), JWB.jwb.final(List.append(&2, Maybe<&2, M.End>, es, more), t), Equal.sym(String, JobWait.jw_last(es, (FJw.Open{FJw.Final{t}}, FJw.put_turn(t))), FJw.put_turn(t), JWB.jwb.final(es, t)))
 

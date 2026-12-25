@@ -12,8 +12,6 @@ use super::*;
 use crate::durable::discovery::tests::{cx, entries, fixture, snapshot_files, texts, Fixture};
 use crate::durable::read_session_cwd;
 
-/// Open the forked storage `id` and return its main conversation's id and
-/// texts, plus its agent cwd.
 async fn opened_fork(
   fixture: &Fixture,
   id: &str,
@@ -84,7 +82,6 @@ async fn forks_a_durable_session_at_an_entry_leaving_the_source() {
   assert_eq!(texts, ["first", "answer 1"]);
   assert_eq!(cwd, Some(cwd_string(&alpha)));
 
-  // The source still opens with its root as main and every entry.
   let session = fixture.open("source", &alpha).await;
   assert_eq!(session.main().id(), session.root().id());
   assert_eq!(
@@ -153,8 +150,6 @@ async fn forks_a_conversation_other_than_the_main_one() {
     .find(|entry| entry.kind == "pi.assistant")
     .expect("first answer")
     .id;
-  // The source's main moves onto a fork at the first answer; the root
-  // keeps the abandoned second turn.
   let session = fixture.open("source", &alpha).await;
   let root = session.root().id();
   fork_main_conversation(
@@ -277,15 +272,10 @@ async fn rejects_invalid_sources_and_existing_targets() {
   );
 }
 
-/// One storage write from its JSON form.
 fn storage_write(value: serde_json::Value) -> StorageWrite {
   from_json(&JsonValue::from(value)).expect("storage write")
 }
 
-/// A commit published after a copy took the sidecars but before it took
-/// `main.jsonl` tears the copy: its marker needs a sidecar record the copy
-/// lacks. The attempt reports itself torn, and a retaken copy holds the
-/// source's state.
 #[tokio::test]
 async fn judges_a_copy_torn_by_a_commit_published_mid_copy() {
   let dir = tempfile::tempdir().expect("tempdir");

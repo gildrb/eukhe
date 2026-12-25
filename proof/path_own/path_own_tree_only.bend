@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_own_tree_only
-#
-# PROOF: Own means the rule names the path (LA.po.hit): its path is at or
-# above it, so a suffix of it (PPathInsideNeedsRoot.pin.usplit).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_own.bend as PathOwn

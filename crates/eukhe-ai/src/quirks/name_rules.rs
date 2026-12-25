@@ -1,7 +1,6 @@
 use eukhe_bend::rules::model_name::NameRule;
 use serde::Deserialize;
 
-/// One rule as the rulebook writes it.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub(super) enum NameRuleEntry {
@@ -13,7 +12,6 @@ pub(super) enum NameRuleEntry {
   SegmentStarts(Vec<String>),
 }
 
-/// The `number` rule as the rulebook writes it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct NumberEntry {
@@ -23,8 +21,6 @@ pub(super) struct NumberEntry {
   whole: bool,
 }
 
-/// The rules of `entries`; `Err` says why one is not a rule (a `number`
-/// whose `at_least` is not a digit from 1 to 9).
 pub(super) fn rules(entries: Vec<NameRuleEntry>) -> Result<Vec<NameRule>, String> {
   entries
     .into_iter()

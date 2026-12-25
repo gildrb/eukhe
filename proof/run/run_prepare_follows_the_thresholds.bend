@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_prepare_follows_the_thresholds
-#
-# PROOF: by computation on the generation and the threshold.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../laws/run/model.bend as Run

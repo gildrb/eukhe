@@ -5,32 +5,21 @@ use eukhe_types::acceptance::{AcceptanceState, AttackOutcome, CheckSpec};
 
 use super::verifier::{describe, judges_only, strength_text};
 
-/// What `/accept` asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum AcceptCommand {
-  /// Show the acceptance.
   Status,
-  /// Add this check to the current ones.
   Add(CheckSpec),
-  /// Add the check of a Bend project: `bend <entry>`, its law files
-  /// protected (resolved in the workspace by [`bend_check`]).
   Bend {
     entry: String,
     strength: Option<u32>,
   },
-  /// Set the most returns in a row.
   Returns(u64),
-  /// Add (`true`) or drop the intent check.
   Intent(bool),
-  /// Drop every check.
   Clear,
 }
 
-/// The usage text of `/accept`.
 pub(crate) const ACCEPT_USAGE: &str = "Usage: /accept [status|clear] | /accept cmd [--expect <code>] [--timeout <seconds>] [--protect <path>]... [--strength <percent>] <command> | /accept judge [--model <provider/id>] <condition> | /accept until [--timeout <seconds>] [--strength <percent>] <command> | /accept bend [--strength <percent>] [<entry>] | /accept intent [on|off] | /accept returns <n>";
 
-/// `text` split at its first run of whitespace: the first word and the
-/// rest, trimmed.
 fn word(text: &str) -> (&str, &str) {
   let text = text.trim_start();
   text
@@ -38,14 +27,12 @@ fn word(text: &str) -> (&str, &str) {
     .map_or((text, ""), |end| (&text[..end], text[end..].trim_start()))
 }
 
-/// One leading `--flag value` pair and the remaining command or condition.
 fn option(text: &str) -> Option<(&str, &str, &str)> {
   let (flag, rest) = word(text);
   let (value, rest) = word(rest);
   (!value.is_empty()).then_some((flag, value, rest))
 }
 
-/// `judge` and `bend` accept one flag; only its last value counts.
 fn last_option<'a>(mut text: &'a str, name: &str) -> Option<(Option<&'a str>, &'a str)> {
   let mut last = None;
   while text.starts_with("--") {
@@ -59,27 +46,17 @@ fn last_option<'a>(mut text: &'a str, name: &str) -> Option<(Option<&'a str>, &'
   Some((last, text.trim()))
 }
 
-/// The time limit a `--timeout <seconds>` asks, in milliseconds.
 fn timeout_ms(seconds: &str) -> Option<u64> {
   seconds.parse::<u64>().ok()?.checked_mul(1000)
 }
 
-/// The share a `--strength <percent>` asks: 0 to 100.
 fn strength(percent: &str) -> Option<u32> {
   percent.parse::<u32>().ok().filter(|pct| *pct <= 100)
 }
 
-/// The default entry of `/accept bend`.
 const BEND_ENTRY: &str = "PROOF.bend";
 
-/// The check of the Bend project at `cwd` whose proofs `entry` checks:
-/// `bend <entry>`, with the law index (`LAWS.bend`), the lock
-/// (`LAWS.lock`) and every `.bend` file that holds a `law` block
-/// protected, so the worker can neither weaken a law nor its lock.
-///
 /// # Errors
-///
-/// The entry does not exist, or no `.bend` file holds a law.
 pub(crate) fn bend_check(
   cwd: &Path,
   entry: &str,
@@ -115,8 +92,6 @@ pub(crate) fn bend_check(
   })
 }
 
-/// The `.bend` files under `dir` (relative to `root`) that hold a `law`
-/// block; build output, dependency stores and hidden directories skipped.
 fn law_files(root: &Path, dir: &Path) -> Vec<String> {
   let Ok(entries) = std::fs::read_dir(dir) else {
     return Vec::new();
@@ -147,7 +122,6 @@ fn law_files(root: &Path, dir: &Path) -> Vec<String> {
   found
 }
 
-/// Parse the arguments of `/accept`; `None` asks for the usage.
 pub(crate) fn parse_accept_command(args: &str) -> Option<AcceptCommand> {
   let (verb, rest) = word(args);
   match verb {
@@ -239,14 +213,7 @@ pub(crate) fn parse_accept_command(args: &str) -> Option<AcceptCommand> {
   }
 }
 
-/// The acceptance as text: the label, then each check with its last
-/// verdict and, for a check with code to break, its strength, then each
-/// blind attack on the checks. The returns are those the last claim made
-/// before it ended while that end stands, else those of the claim now.
-///
 /// # Errors
-///
-/// A compiled-core failure.
 pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String> {
   if state.checks.is_empty() {
     return Ok("Acceptance: unverified (no acceptance checks).".to_owned());
@@ -304,11 +271,6 @@ pub fn format_acceptance_status(state: &AcceptanceState) -> SessionResult<String
   Ok(lines.join("\n"))
 }
 
-/// The end line of a headless run whose checks all passed while done is
-/// not certified (exit 3): the work is done, and why it is not certified
-/// (`done; not certified: only the intent check ran`). A blind attack on
-/// the final state whose witness the code under test fails is the reason
-/// before any other, then one that survived.
 #[must_use]
 pub fn uncertified_line(state: &AcceptanceState) -> String {
   let on_state = |outcome: AttackOutcome| {

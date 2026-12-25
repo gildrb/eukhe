@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rmw_set_every_entry
-# A set of a key the document has gives each entry of the key the value;
-# a set of a new key puts the one entry of the key last.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
@@ -16,7 +12,6 @@ def pse.rep.step(b: Bool, +v: Nat, w: Nat, r: List<&2, Nat>, ih: {Config.cf_all_
     case False{}:
       ih
 
-# a replace of key k gives every entry of k the value v
 def pse.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Config.cf_all_v(Config.cf_vals(Cf.replace(d, k, v), k), v) == True{} : Bool}:
   match d:
     case Nil{}:
@@ -40,7 +35,6 @@ def pse.or_r(a: Bool, -b: Bool, h: {Bool.or(a, b) == False{} : Bool}) -> {b == F
     case False{}:
       h
 
-# a document without key k, its entry put last: the one entry of k holds v
 def pse.app(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat, +h: {Cf.has_key(d, k) == False{} : Bool}) -> {Config.cf_all_v(Config.cf_vals(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}]), k), v) == True{} : Bool}:
   match d:
     case Nil{}:

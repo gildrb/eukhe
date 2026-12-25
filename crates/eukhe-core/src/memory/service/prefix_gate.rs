@@ -5,11 +5,8 @@ use std::hash::{Hash, Hasher};
 use crate::memory::compactor::NodeRequest;
 use crate::memory::view::{pieces, Part};
 
-/// How many recently written prefixes count as warm.
 const WARM: usize = 64;
 
-/// The cache prefix of a compaction: the marked piece of its view, if the
-/// view has one (the compactor's system prompt is the same in every call).
 pub(super) fn prefix_key(request: &NodeRequest) -> u64 {
   let pieces = pieces(&request.context);
   let marked = if pieces.len() > 1 {
@@ -22,13 +19,10 @@ pub(super) fn prefix_key(request: &NodeRequest) -> u64 {
   hasher.finish()
 }
 
-/// The compactions writing a prefix, and those waiting on them.
 #[derive(Debug, Default)]
 pub(super) struct PrefixGate {
   warm: VecDeque<u64>,
-  /// The writer of each prefix being written, with its waiters.
   writing: HashMap<u64, Writing>,
-  /// The prefix each writer writes.
   writers: HashMap<Part, u64>,
 }
 
@@ -38,9 +32,6 @@ struct Writing {
 }
 
 impl PrefixGate {
-  /// A compaction on prefix `key` asks to start: `Some` when it may go
-  /// now (the prefix is warm, or it becomes the prefix's writer), `None`
-  /// when it waits for the writer.
   pub(super) fn admit(
     &mut self,
     key: u64,
@@ -64,10 +55,6 @@ impl PrefixGate {
     Some(request)
   }
 
-  /// Compaction `part` wrote its prefix (its response started; `wrote`)
-  /// or ended without writing it. Returns the compactions that may go
-  /// now: every waiter once the prefix is warm, else the first waiter,
-  /// which writes it instead. A writer already reported is no writer.
   pub(super) fn finished(&mut self, part: Part, wrote: bool) -> Vec<(Part, NodeRequest)> {
     let Some(key) = self.writers.remove(&part) else {
       return Vec::new();
@@ -91,10 +78,6 @@ impl PrefixGate {
     vec![next]
   }
 
-  /// The compactions of the nodes `gone` names stopped (a waiting turn
-  /// holds them back): their waits end, and a prefix one of them was
-  /// writing goes to its first remaining waiter. Returns the compactions
-  /// that may go now.
   pub(super) fn cancel(&mut self, gone: impl Fn(Part) -> bool) -> Vec<(Part, NodeRequest)> {
     for writing in self.writing.values_mut() {
       writing.waiting.retain(|(part, _)| !gone(*part));

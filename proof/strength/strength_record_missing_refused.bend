@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_record_missing_refused
-#
-# PROOF: with no check at the index, the model's put finds none (LS.sg.put_none:
-# induction on the index and the checks), so the record is refused with
-# the checks kept.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW refine_plan_id_create
-#
-# PROOF: the code's kind name with its memory default is R2's (rpd.name);
-# the code's slug is the R1 spec's (refine_plan_slug_words' rps.slug).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan

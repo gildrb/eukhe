@@ -26,8 +26,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(&mut command, socket, Duration::from_secs(15))
 }
 
-/// A saved-session fixture: a version-3 header, a display name, and one
-/// exchange, so the agents view's catalog carries its row.
 fn write_fixture(dir: &Path, id: &str, name: &str) -> PathBuf {
   let path = dir.join(format!("{id}.jsonl"));
   let content = format!(
@@ -67,9 +65,6 @@ fn frame_text(frames: &[String]) -> String {
   frames.join("\n")
 }
 
-/// The refused open surfaces in the view as the notice panel with both
-/// ways out visible: the continue path and the take-over kill, wrapped
-/// and readable, dismissed by any key.
 #[tokio::test]
 async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -92,8 +87,6 @@ async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
 
   let daemon = spawn_daemon(&dir.path().join("daemon.sock"), &agent_dir);
 
-  // The refused open: the interactive run on the held file answers with
-  // the refusal and hands back to the agents view.
   let options = eukhe_tui::interactive::InteractiveOptions {
     budget: None,
     models: None,
@@ -159,8 +152,6 @@ async fn the_refused_open_renders_both_ways_out_as_the_notice_panel() {
     "the take-over way out: {notice}"
   );
 
-  // The panel: the full notice visible in the frame, both ways out
-  // included, then dismissed by one key.
   let open_plan = AgentsHeadlessPlan {
     steps: vec![
       AgentsStep::WaitSettle { timeout_ms: 2_000 },

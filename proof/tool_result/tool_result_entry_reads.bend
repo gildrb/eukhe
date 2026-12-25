@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tool_result_entry_reads
-#
-# PROOF: the flag reads back (wire_bool_round_trip), then the blocks by
-# the round trip of a list of Bools (LLog.pe.rt, after LA.trb.put_list
-# turns the spec's spelling into the list encoder's; its count fits by the
-# premise), so each stage of the decoder hands the next one exactly the
-# rest after its field.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../bend/ffi_tool_result.bend as FTr

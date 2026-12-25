@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW kernel_setup_ends_started
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

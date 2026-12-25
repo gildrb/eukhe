@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW text_pat_class_lit
-#
-# PROOF: the literal test compares the two codes, and equal codes are equal
-# (LQ.shq.eq_sound), so the chars are.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../laws/base.bend as LawsBase

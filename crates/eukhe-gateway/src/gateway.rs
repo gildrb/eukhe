@@ -33,35 +33,23 @@ use eukhe_client::saved_sessions::{strip_signal_reply_rules, DaemonLauncher, SIG
 
 mod effects;
 
-/// Signal shows a typing indicator for about 15 s; refresh it sooner.
 const TYPING_REFRESH: Duration = Duration::from_secs(10);
 
-/// How long the typing indicator stays without a running turn (a prompt
-/// that starts no turn, such as a session slash command).
 const TYPING_WITHOUT_TURN: Duration = Duration::from_secs(30);
 
-/// How many sent prompt texts the floor check remembers.
 const SENT_PROMPTS_KEPT: usize = 16;
 
-/// How long the shutdown cleanup (typing stop, detach) may take.
 const SHUTDOWN_BUDGET: Duration = Duration::from_secs(5);
 
-/// The instruction of the root session's heartbeat (`gateway.rootHeartbeat`).
-/// The phone hears what the heartbeat's run answers, as the run's report.
 const ROOT_HEARTBEAT_PROMPT: &str = "Heartbeat: check on your children and the work you wait on, and act on what is due. Decide and act; never ask the user. Answer only with work that finished or a failure that ended it; with neither, answer nothing.";
 
-/// What a command that needs a session answers when none is bound.
 const NO_SESSION: &str = "Session: none open. The next message opens one.";
 
-/// The typing indicator the gateway shows.
 struct TypingShown {
   peer: Peer,
   since: Instant,
 }
 
-/// What `/model N` switches: the session and the gateway's model
-/// (`gateway.signal.model`), or every LLM role (`/model all N`: the daemon
-/// saves `modelRoles.all` and clears each role's own global model).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ModelSwitch {
   Session,
@@ -74,15 +62,9 @@ struct Retry {
   delay: Duration,
 }
 
-/// The daemon connection's state.
 enum DaemonState {
   Up,
-  /// The daemon announced its shutdown (`eukhe shutdown`, a signal, or a
-  /// launcher replacing it): when its connection ends, wait for the
-  /// daemon another client starts instead of starting one.
   Closing,
-  /// The daemon stopped on request: retry a plain connect at the scheduled time.
-  /// The next Signal message starts a daemon.
   Waiting(Retry),
 }
 
@@ -95,24 +77,18 @@ impl Retry {
   }
 }
 
-/// What a recovery outcome leaves the serve loop: stopping for another
-/// build exits with [`GatewayExit::Stopped`]; a connection resumes serving.
 fn recovery_exit(outcome: Reconnect) -> Option<GatewayExit> {
   matches!(outcome, Reconnect::OtherBuild).then_some(GatewayExit::Stopped)
 }
 
-/// What one phone message leaves for the phone.
 enum Done {
   Reply(String),
-  /// Nothing to say (a prompt: the agent answers).
   Quiet,
-  /// `/restart` starts the target.
   Restart(Target),
 }
 
 pub(crate) struct Gateway<L> {
   config: GatewayConfig,
-  /// The settings the `/model` reply reads (the all-roles model).
   settings: Arc<dyn ClientSettings>,
   signal: SignalCli,
   inbound: mpsc::Receiver<Inbound>,
@@ -121,43 +97,20 @@ pub(crate) struct Gateway<L> {
   daemon: DaemonState,
   route: Route,
   binding: Option<Binding>,
-  /// The Signal peer that gets each run's report; `None` while the CLI
-  /// holds the floor.
   floor: Option<Peer>,
-  /// The last answer of the run the floor waits on: the report it hears
-  /// when the run ends ([`report::step`]).
   held: Option<Answer>,
-  /// Whether the bound session runs a turn.
   running: bool,
   typing: Option<TypingShown>,
-  /// The peer that sent `/stop` while a turn ran: it hears `Stopped.`
-  /// when the turn ends (an abort before any reply writes no aborted
-  /// message).
   stop_pending: Option<Peer>,
-  /// Prompt texts the gateway sent: their user rows do not hand the
-  /// floor to the CLI.
   sent_prompts: VecDeque<String>,
-  /// Each peer's last `/sessions` list, which `/use N` indexes.
   listings: HashMap<Peer, Vec<SavedSession>>,
-  /// Set when recovery found a daemon of another build while handling a
-  /// message; the serve loop exits with [`GatewayExit::Stopped`].
   stop_requested: bool,
-  /// `/restart` and the staged-update notice.
   restart: RestartSupport,
-  /// The staged update's version, while the seam can still stage one.
   staged: Option<watch::Receiver<Option<String>>>,
 }
 
 impl<L: DaemonLauncher> Gateway<L> {
-  /// Install the signal handlers, connect to the daemon, and start
-  /// `signal-cli`. With `gateway.rootHeartbeat` set, open the root
-  /// session (made when missing) and create or replace its heartbeat.
-  ///
   /// # Errors
-  ///
-  /// A handler cannot install, the first daemon connection fails,
-  /// `signal-cli` cannot start, or the root session or its heartbeat
-  /// cannot be set up (a schedule the daemon refuses).
   #[tracing::instrument(skip_all)]
   pub(crate) async fn start(
     config: GatewayConfig,
@@ -220,13 +173,10 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(gateway)
   }
 
-  /// Where the phone's messages go when nothing is pinned: the root
-  /// session with `gateway.rootHeartbeat` set, else the newest session.
   fn home_route(config: &GatewayConfig) -> Route {
     home_route(config.root_heartbeat.as_deref())
   }
 
-  /// Where `/latest` sends messages.
   fn home_session(route: &Route) -> &'static str {
     match route {
       Route::Root => "the root session",
@@ -234,7 +184,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// The line that says how to leave a pinned session for the home one.
   fn latest_hint(&self) -> String {
     format!(
       "Send /latest to use {}.",
@@ -242,13 +191,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     )
   }
 
-  /// Serve until shutdown or `/restart`: inbound messages strictly in
-  /// arrival order, daemon events as they come, reconnects when the
-  /// daemon goes away.
-  ///
   /// # Errors
-  ///
-  /// The `signal-cli` supervisor stops delivering messages.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn serve(mut self) -> anyhow::Result<GatewayExit> {
     let mut typing_tick = tokio::time::interval(TYPING_REFRESH);
@@ -275,7 +218,6 @@ impl<L: DaemonLauncher> Gateway<L> {
           self.stop_typing().await;
           if self.running {
             self.running = false;
-            // The failure that ends the run is its report.
             self.held = None;
             if let Some(peer) = &self.floor {
               self
@@ -287,7 +229,6 @@ impl<L: DaemonLauncher> Gateway<L> {
         }
       };
       tokio::select! {
-          // The only shutdown update is a stop; a closed watch stops us too.
           _ = self.shutdown.changed() => break Ok(GatewayExit::Stopped),
           inbound = self.inbound.recv() => {
               let Some(inbound) = inbound else {
@@ -307,7 +248,6 @@ impl<L: DaemonLauncher> Gateway<L> {
                   }
               }
           }
-          // The loop top handles a dead connection.
           _ = self.link.reader_dead.changed(), if retry.is_none() => {}
           () = tokio::time::sleep_until(retry.map_or_else(tokio::time::Instant::now, |retry| retry.at)), if retry.is_some() => {
               match self.link.try_reconnect().await {
@@ -345,8 +285,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     outcome
   }
 
-  /// Stop the typing indicator and detach the bound session. A daemon
-  /// that stopped for `/restart` has no session to detach.
   #[tracing::instrument(skip_all)]
   async fn clean_up(&mut self) {
     self.stop_typing().await;
@@ -357,10 +295,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Start the daemon again after it went away, reconnect, and attach
-  /// the bound session again. Messages that arrive meanwhile wait in the
-  /// inbound channel. A newer or otherwise different daemon build stops
-  /// the gateway so its service restarts it on that build.
   #[tracing::instrument(skip_all)]
   async fn recover(&mut self) -> Reconnect {
     let outcome = self.link.reconnect().await;
@@ -370,7 +304,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     outcome
   }
 
-  /// Attach the bound session on a new connection.
   #[tracing::instrument(skip_all)]
   async fn connected(&mut self) {
     self.daemon = DaemonState::Up;
@@ -384,7 +317,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Both reconnects and replacement workers need a fresh attachment.
   #[tracing::instrument(skip_all)]
   async fn reattach(&mut self) -> anyhow::Result<()> {
     if let Some(binding) = self.binding.take() {
@@ -416,8 +348,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     {
       tracing::warn!(error = %format!("{error:#}"), "read receipt failed");
     }
-    // Apply the daemon events that came first, so the floor and the
-    // run state are current.
     while let Ok(event) = self.link.events.try_recv() {
       self.handle_event(event).await;
     }
@@ -441,7 +371,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     None
   }
 
-  /// Only text without images can be a command. An image needs no caption.
   async fn dispatch(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
     if inbound.images.is_empty() {
       match crate::commands::parse(&inbound.text) {
@@ -452,8 +381,6 @@ impl<L: DaemonLauncher> Gateway<L> {
           return Ok(Done::Quiet);
         }
         Parsed::Prompt if inbound.text.split_whitespace().next() == Some("/rules") => {
-          // A session command has no turn. Its ack is the result, not an
-          // admission: never resubmit a failed command as a prompt.
           let active_session_id = self.prompt_session().await?;
           let command = prompt_command(
             active_session_id,
@@ -478,7 +405,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     self.prompt(inbound).await
   }
 
-  /// Run one phone command; the answer is what the phone hears.
   #[tracing::instrument(skip_all)]
   async fn run_command(&mut self, peer: &Peer, command: PhoneCommand) -> anyhow::Result<Done> {
     let reply = match command {
@@ -573,8 +499,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     reply.map(Done::Reply)
   }
 
-  /// `/restart`: the build to start, or what the phone hears instead. A
-  /// busy daemon is never stopped (`plan`).
   #[tracing::instrument(skip_all)]
   async fn restart(&self) -> Done {
     match prepared(&self.restart).await {
@@ -592,7 +516,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Log the staged-update notice, once per process.
   fn log_update_notice(&self) {
     if let Some(notice) = self
       .restart
@@ -603,12 +526,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// List the newest root sessions and keep them as `peer`'s listing,
-  /// which `/use N` indexes.
-  ///
   /// # Errors
-  ///
-  /// The daemon cannot list the sessions.
   #[tracing::instrument(skip_all)]
   async fn refresh_listing(&mut self, peer: &Peer) -> anyhow::Result<&[SavedSession]> {
     let mut sessions = self.root_sessions().await?;
@@ -629,14 +547,7 @@ impl<L: DaemonLauncher> Gateway<L> {
       .await
   }
 
-  /// The `/status` reply: the bound session's name, folder, and run
-  /// state (what it waits on when its turn ended while work runs), and
-  /// the routing mode.
-  ///
   /// # Errors
-  ///
-  /// The daemon cannot report the session state, or the state lacks a
-  /// field.
   #[tracing::instrument(skip_all)]
   async fn status(&self) -> anyhow::Result<String> {
     let mode = match &self.route {
@@ -687,12 +598,7 @@ impl<L: DaemonLauncher> Gateway<L> {
         ))
   }
 
-  /// The `/memory` reply: the routed session's own chat memory, its size
-  /// and compactor state; opens the routed session when none is bound.
-  ///
   /// # Errors
-  ///
-  /// No session can open, or the daemon cannot report the memory.
   #[tracing::instrument(skip_all)]
   async fn memory(&mut self) -> anyhow::Result<String> {
     let (client, binding) = self.routed_binding().await?;
@@ -728,8 +634,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(lines.join("\n"))
   }
 
-  /// The bound session and its connection state; `None` when none is
-  /// bound (a command that needs a session answers [`NO_SESSION`]).
   async fn bound_state(&self) -> anyhow::Result<Option<(&Binding, Value)>> {
     let Some(binding) = &self.binding else {
       return Ok(None);
@@ -738,13 +642,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(Some((binding, state)))
   }
 
-  /// The routed session's connection state: the same JSON the model
-  /// pickers read (`model`, `thinkingLevel`,
-  /// `availableThinkingLevels`).
-  ///
   /// # Errors
-  ///
-  /// The daemon cannot report the session state.
   async fn connection_state(&self, active_session_id: &str) -> anyhow::Result<Value> {
     self
       .link
@@ -758,13 +656,7 @@ impl<L: DaemonLauncher> Gateway<L> {
       .context("read the session state")
   }
 
-  /// The `/model` reply: the current model, the all-roles model when one
-  /// is set, and the discovered models; `/model N` switches to the Nth
-  /// one, `/model all N` also makes it the all-roles model.
-  ///
   /// # Errors
-  ///
-  /// No session state, no model discovery, or the switch failed.
   #[tracing::instrument(skip_all)]
   async fn model(&self, number: Option<String>, switch: ModelSwitch) -> anyhow::Result<String> {
     let Some((binding, state)) = self.bound_state().await? else {
@@ -833,8 +725,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       )
     };
     match switch {
-      // The phone's model is the gateway role's: the next message
-      // (and the next session) runs on it too.
       ModelSwitch::Session => {
         set("save", Value::from("gateway")).await?;
         Ok(format!("Model set to {selector}."))
@@ -849,12 +739,7 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// The `/reasoning` reply: the current thinking level and the levels
-  /// the model offers; `/reasoning <level>` sets it.
-  ///
   /// # Errors
-  ///
-  /// No session state, or the switch failed.
   #[tracing::instrument(skip_all)]
   async fn reasoning(&self, level: Option<String>) -> anyhow::Result<String> {
     let Some((binding, state)) = self.bound_state().await? else {
@@ -917,7 +802,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     })
   }
 
-  /// Routing and model selection precede every submission, including a retry.
   async fn prompt_session(&mut self) -> anyhow::Result<String> {
     let (_, binding) = self.routed_binding().await?;
     let active_session_id = binding.active_session_id.clone();
@@ -925,7 +809,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(active_session_id)
   }
 
-  /// Only a model prompt takes the floor.
   #[tracing::instrument(skip_all)]
   async fn prompt(&mut self, inbound: &Inbound) -> anyhow::Result<Done> {
     let active_session_id = self.prompt_session().await?;
@@ -948,8 +831,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
     self.sent_prompts.push_back(message.clone());
     if let Some(refusal) = self.submit(command(active_session_id.clone())).await? {
-      // A refusal admitted nothing: open the session again and retry
-      // once (a replaced worker answers under a new id).
       tracing::warn!(%refusal, "prompt refused; reopening the session");
       self.binding = None;
       if let Err(error) = self.link.detach(&active_session_id).await {
@@ -990,16 +871,7 @@ impl<L: DaemonLauncher> Gateway<L> {
       .await
   }
 
-  /// Switch the session to the Signal model ([`crate::signal_model`],
-  /// read now) when it runs another model; the switch saves nothing (the
-  /// setting already names the model). Without the setting the session
-  /// keeps its model.
-  ///
   /// # Errors
-  ///
-  /// The setting is not `provider/model-id`, the daemon cannot report
-  /// the session state, or it refuses the switch (an unknown model, a
-  /// provider without credentials).
   #[tracing::instrument(skip(self))]
   async fn select_model(&self, active_session_id: &str) -> anyhow::Result<()> {
     let Some(model) = crate::signal_model(self.settings.as_ref())? else {
@@ -1023,10 +895,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(())
   }
 
-  /// The binding the route selects now, opened when it changed: the
-  /// pinned session, the newest root session (the bound one when none
-  /// is saved yet; a new one when nothing exists), or the session named
-  /// [`ROOT_SESSION_NAME`] (made and named when missing).
   #[tracing::instrument(skip_all)]
   async fn routed_binding(&mut self) -> anyhow::Result<(&DaemonClient, &Binding)> {
     if self.link.is_dead() {
@@ -1083,8 +951,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok((&self.link.client, binding))
   }
 
-  /// Open and attach a session (`session_path`, else a new one in the
-  /// new-session folder) and make it the binding.
   #[tracing::instrument(skip(self))]
   async fn open(
     &mut self,
@@ -1100,7 +966,6 @@ impl<L: DaemonLauncher> Gateway<L> {
         tracing::warn!(missing = cwd, cwd = %new_cwd, "the session folder is missing; using the new-session folder");
         create_config["cwd"] = json!(new_cwd);
       }
-      // The session keeps its stored folder.
       (Some(_), _) => {}
     }
     let Opened { binding, streaming } = self.link.open(session_path, create_config).await?;
@@ -1112,7 +977,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       if let Err(error) = self.link.detach(&previous.active_session_id).await {
         tracing::warn!(error = %format!("{error:#}"), "detach from the previous session failed");
       }
-      // The new session's runs report to nobody on Signal yet.
       self.leave_floor();
       self.stop_pending = None;
       self.stop_typing().await;
@@ -1164,8 +1028,6 @@ impl<L: DaemonLauncher> Gateway<L> {
         previous_active_session_id,
         active_session_id,
       } => {
-        // A replaced worker serves the bound session under a new id:
-        // open it again to attach there.
         if bound != Some(&previous_active_session_id) {
           return;
         }
@@ -1184,9 +1046,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Apply one session event of the bound session: run state, the floor,
-  /// and the one report Signal gets when a run it holds the floor of
-  /// ends.
   #[tracing::instrument(skip_all)]
   async fn relay(&mut self, active_session_id: &str, event: SessionEvent) {
     if let SessionEvent::AgentStart = event {
@@ -1213,7 +1072,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       self.running = false;
       self.stop_typing().await;
       if let Some(peer) = self.stop_pending.take() {
-        // A stopped run answers `Stopped.` only.
         self.held = None;
         self.reply(&peer, "Stopped.".to_string()).await;
         return;
@@ -1223,8 +1081,6 @@ impl<L: DaemonLauncher> Gateway<L> {
       return;
     };
     if let SessionEvent::RunReport { ran, unknown } = event {
-      // A root run ended: the peer holding the floor hears the end-of-run
-      // message (none when nothing ran and nothing was left unknown).
       if let Some(text) = run_report_text(&RunReport { ran, unknown }) {
         self.reply(peer, text).await;
       }
@@ -1254,17 +1110,11 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// The floor passes from Signal: the peer that held it; the report it
-  /// waited on goes with it.
   fn leave_floor(&mut self) -> Option<Peer> {
     self.held = None;
     self.floor.take()
   }
 
-  /// The end of a run of the bound session, as its state tells it: whether
-  /// work the run started still runs, and what the run last found left of
-  /// its task. A state that cannot be read ends the run with nothing
-  /// running and nothing left, so the report still goes.
   #[tracing::instrument(skip_all)]
   async fn run_end(&self, active_session_id: &str) -> End {
     (self
@@ -1280,7 +1130,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     })
   }
 
-  /// Send a report or diff as styled chunks, stopping on the first failure.
   async fn send_markdown(&self, peer: &Peer, text: &str) -> anyhow::Result<()> {
     for chunk in style::render(text) {
       self.signal.send(peer, &chunk).await?;
@@ -1288,13 +1137,10 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(())
   }
 
-  /// Tell `peer` that something failed: the one error line the phone
-  /// hears.
   async fn fail(&self, peer: &Peer, error: impl std::fmt::Display) {
     self.reply(peer, format!("Error: {error}")).await;
   }
 
-  /// Send plain text (no styles) to `peer`.
   #[tracing::instrument(skip_all, fields(peer = ?peer))]
   async fn reply(&self, peer: &Peer, text: String) {
     let styled = StyledText {
@@ -1338,8 +1184,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Keep the typing indicator alive while a turn runs; drop it when a
-  /// prompt started no turn.
   #[tracing::instrument(skip_all)]
   async fn refresh_typing(&mut self) {
     let Some(shown) = &self.typing else {
@@ -1360,7 +1204,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     }
   }
 
-  /// Only a refusal is safe to retry. A transport error may have admitted the prompt.
   async fn submit(&self, command: DaemonCommand) -> anyhow::Result<Option<String>> {
     let response = self
       .link
@@ -1437,9 +1280,6 @@ impl RestartSupport {
   }
 }
 
-/// The build `/restart` starts and how long a daemon that agreed to stop
-/// may take to free its socket; `Err` is the reply that says why there is
-/// none.
 async fn prepared(restart: &RestartSupport) -> Result<(Target, Duration), String> {
   let Some(restarter) = restart.restarter().cloned() else {
     return Err(::core::convert::Into::into(
@@ -1460,7 +1300,6 @@ async fn prepared(restart: &RestartSupport) -> Result<(Target, Duration), String
     })
 }
 
-/// The next change of the staged update; never without the seam.
 async fn staged_change(
   staged: Option<&mut watch::Receiver<Option<String>>>,
 ) -> Result<(), watch::error::RecvError> {
@@ -1471,10 +1310,6 @@ async fn staged_change(
   }
 }
 
-/// The `heartbeat_set` that creates or replaces the root session's
-/// heartbeat: `schedule` (`gateway.rootHeartbeat`) with the root
-/// instruction, the daemon's default delivery (a fire waits while the
-/// session is busy).
 fn root_heartbeat(active_session_id: &str, schedule: &str) -> DaemonCommand {
   DaemonCommand::HeartbeatSet {
     id: None,
@@ -1487,12 +1322,7 @@ fn root_heartbeat(active_session_id: &str, schedule: &str) -> DaemonCommand {
   }
 }
 
-/// What the session state (`get_state`) says the session waits on: its
-/// `waitingOn`, absent when nothing runs.
-///
 /// # Errors
-///
-/// The state carries a malformed `waitingOn`.
 fn waiting_on(state: &Value) -> anyhow::Result<Option<WaitingOn>> {
   state
     .get("waitingOn")
@@ -1501,16 +1331,7 @@ fn waiting_on(state: &Value) -> anyhow::Result<Option<WaitingOn>> {
     .context("the session state has a malformed waitingOn")
 }
 
-/// The run end the session state (`get_state`) tells: work still runs
-/// while it has a `waitingOn`; what is left is its `left`, what the run
-/// last found left of its task (the items of its latest reading of work
-/// left, or why it stopped for want of progress), `; ` between items. A
-/// state without `left` (nothing left, or a daemon that predates it) leaves
-/// nothing.
-///
 /// # Errors
-///
-/// The state carries a malformed `waitingOn` or `left`.
 fn run_end(state: &Value) -> anyhow::Result<End> {
   let work = waiting_on(state)?.map_or(Work::Settled, |_| Work::Running);
   let left = state

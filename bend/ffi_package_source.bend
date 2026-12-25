@@ -1,35 +1,7 @@
-# ffi_package_source: the entry of the compiled Bend core for the package
-# sources (bend/package_source.bend; Rust: eukhe-bend
-# rules/package_source.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   part     0 git host | 1 git path | 2 git ref | 3 git clone URL | 4 npm
-#            spec | 5 npm package name
-#   defect   0 empty | 1 empty segment | 2 dot segment | 3 drive prefix |
-#            4 backslash | 5 control char | 6 leading dash | 7 slash
-#   flaw     the part, the defect
-#   git      the clone URL, the host, the path, the ref (Maybe<String>),
-#            pinned (Bool)
-#   source   0 npm: the spec, the name, pinned (Bool) | 1 git: the git | 2
-#            local: the path
-#   request  a question, its tag then its fields:
-#            0 source: the text     reply: 0 the source | 1 the flaw
-#            1 git: the text        reply: 0 none | 1 the git | 2 the flaw
-#            2 local: the text      reply: Bool
-#            3 npm spec: the text   reply: the name, the version
-#                                   (Maybe<String>)
-#            4 part: the part       reply: the text (String)
-#            5 defect: the defect   reply: the text (String)
-#            6 error: the source, the flaw   reply: the text (String)
-#
-# Malformed input, or input left after the request, answers
-# `E package_source: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./package_source.bend as Ps
 
-# A request of the entry
 type Req is Data:
   QSource{text: String}
   QGit{text: String}
@@ -38,9 +10,6 @@ type Req is Data:
   QPart{part: Ps.Part}
   QDefect{defect: Ps.Defect}
   QError{text: String, flaw: Ps.Flaw}
-
-# Requests
-# --------
 
 def get_part.tag(t: Nat, s: String) -> W.Dec<Ps.Part>:
   match t:
@@ -66,7 +35,6 @@ def get_part.start(r: W.Dec<Nat>) -> W.Dec<Ps.Part>:
     case W.Bad{}:
       W.Bad{}
 
-# a part at the start of s
 def get_part(s: String) -> W.Dec<Ps.Part>:
   get_part.start(W.get_nat(s))
 
@@ -98,7 +66,6 @@ def get_defect.start(r: W.Dec<Nat>) -> W.Dec<Ps.Defect>:
     case W.Bad{}:
       W.Bad{}
 
-# a defect at the start of s
 def get_defect(s: String) -> W.Dec<Ps.Defect>:
   get_defect.start(W.get_nat(s))
 
@@ -116,7 +83,6 @@ def get_flaw.part(r: W.Dec<Ps.Part>) -> W.Dec<Ps.Flaw>:
     case W.Bad{}:
       W.Bad{}
 
-# a flaw at the start of s
 def get_flaw(s: String) -> W.Dec<Ps.Flaw>:
   get_flaw.part(get_part(s))
 
@@ -202,12 +168,8 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_ms(m: Maybe<&2, String>, rest: String) -> String:
   match m:
@@ -292,7 +254,6 @@ def put_spec(n: Ps.NpmSpec) -> String:
     case Ps.NpmSpec{name, v}:
       W.put_str(name, put_ms(v, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QSource{x}:
@@ -324,6 +285,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("package_source: malformed request")
 
-# the entry: decode the request, answer the model's text
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

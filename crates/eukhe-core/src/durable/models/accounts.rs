@@ -15,34 +15,21 @@ use crate::auth::{
   edit_storage_data, parse_storage_data, AuthStorageBackend, FileAuthStorageBackend,
 };
 
-/// What a request does after its account failed.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AccountStep {
-  /// It goes on now with this account.
   Use(Account),
-  /// It waits until `until_ms`, then goes on with this account.
   Hold { account: Account, until_ms: u64 },
-  /// Every account is limited past the wait; the earliest resets at
-  /// `until_ms`: the model fallback's usage limit.
   Quota { until_ms: u64 },
-  /// No account can sign in: the model fallback's login failure.
   Login,
 }
 
-/// Why an account failed.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AccountFailure {
-  /// Its usage or rate limit holds until `until_ms` (epoch ms).
   Limit { until_ms: u64 },
-  /// Its login cannot refresh.
   Login,
 }
 
 impl AccountFailure {
-  /// Why the failed `message` stops the request's account: a login whose
-  /// refresh failed, or a usage or rate limit until the provider's reset
-  /// (else for the run's wait limit, `wait_cap_ms`); `None` for any other
-  /// failure.
   pub(super) fn of(message: &AssistantMessage, wait_cap_ms: u64) -> Option<Self> {
     let login = message
       .diagnostics
@@ -62,13 +49,9 @@ impl AccountFailure {
   }
 }
 
-/// The accounts of one session's providers: the `auth.json` document, the
-/// account each provider sticks to, and the logins this session found dead.
 pub struct AccountBook {
   backend: Arc<FileAuthStorageBackend>,
-  /// The identity of the account each provider's requests use.
   pins: Mutex<HashMap<String, String>>,
-  /// The accounts (provider, identity) whose login could not refresh.
   dead: Mutex<HashSet<(String, String)>>,
 }
 
@@ -86,8 +69,6 @@ impl AccountBook {
     &self.backend
   }
 
-  /// The provider's accounts as stored now, in order; none when the
-  /// document does not read.
   #[must_use]
   pub fn accounts(&self, provider: &str) -> Vec<Account> {
     if !keeps_accounts(provider) {
@@ -107,8 +88,6 @@ impl AccountBook {
       .unwrap_or_default()
   }
 
-  /// The identity of the account the provider's requests use, if the
-  /// session chose one.
   #[must_use]
   pub fn pinned(&self, provider: &str) -> Option<String> {
     self
@@ -119,7 +98,6 @@ impl AccountBook {
       .cloned()
   }
 
-  /// The provider's requests use the account `identity` from now on.
   pub fn pin(&self, provider: &str, identity: &str) {
     self
       .pins
@@ -128,7 +106,6 @@ impl AccountBook {
       .insert(provider.to_owned(), identity.to_owned());
   }
 
-  /// Every provider's pinned account identity, by provider.
   #[must_use]
   pub fn pins(&self) -> std::collections::BTreeMap<String, String> {
     self
@@ -140,7 +117,6 @@ impl AccountBook {
       .collect()
   }
 
-  /// The pinned account of `accounts`, else the first.
   #[must_use]
   pub fn current(&self, provider: &str, accounts: &[Account]) -> Option<Account> {
     let pinned = self.pinned(provider);
@@ -151,17 +127,12 @@ impl AccountBook {
       .cloned()
   }
 
-  /// The identity of the account of `accounts` (the provider's) its
-  /// requests use now: the one its credential store serves
-  /// ([`read_credential`]); empty for a provider with no stored account.
   pub(super) fn current_identity(&self, provider: &str, accounts: &[Account]) -> String {
     self
       .current(provider, accounts)
       .map_or_default(|account| account.identity)
   }
 
-  /// Whether this session found the login of the provider's account
-  /// `identity` dead.
   pub(super) fn is_dead(&self, provider: &str, identity: &str) -> bool {
     self
       .dead
@@ -170,8 +141,6 @@ impl AccountBook {
       .contains(&(provider.to_owned(), identity.to_owned()))
   }
 
-  /// A new login of the provider's account `identity`: its login is
-  /// usable again.
   pub(super) fn revive(&self, provider: &str, identity: &str) {
     self
       .dead
@@ -180,10 +149,6 @@ impl AccountBook {
       .remove(&(provider.to_owned(), identity.to_owned()));
   }
 
-  /// The first send of the session to a provider with several accounts:
-  /// it sticks to the account the core picks (the first usable one, else
-  /// the earliest to reset). One account, or a session that already
-  /// chose, keeps its account.
   pub fn stick(&self, provider: &str, accounts: &[Account], now_ms: u64) {
     if accounts.len() < 2 || self.pinned(provider).is_some() {
       return;
@@ -198,12 +163,6 @@ impl AccountBook {
     }
   }
 
-  /// The account the provider's request goes on with after its account
-  /// failed (`laws/account.bend`): the failure is marked on the account
-  /// (a limit stored in `auth.json`, a dead login for this session), then
-  /// the core chooses with the run's wait limit `cap_ms` and the `waits`
-  /// the request has left. `None` for a provider with fewer than two
-  /// accounts: nothing to switch to.
   pub fn step(
     &self,
     provider: &str,
@@ -238,7 +197,6 @@ impl AccountBook {
         until_ms,
       },
       Choice::Quota { at, until_ms } => {
-        // The session sticks to the account that resets first.
         self.pin(provider, &place(&accounts, at)?.identity);
         AccountStep::Quota { until_ms }
       }
@@ -247,7 +205,6 @@ impl AccountBook {
     Some(step)
   }
 
-  /// The core's choice over the accounts' marks.
   fn choose(
     &self,
     provider: &str,
@@ -273,8 +230,6 @@ impl AccountBook {
     expect_core(Entry::Account, rules::choose(now_ms, cap_ms, waits, &marks))
   }
 
-  /// Store the limit on the account (a failed write leaves it to this
-  /// session's choice: the marks the core saw already hold it).
   fn store_limit(&self, provider: &str, identity: &str, until_ms: u64) {
     let written = self.backend.with_lock(&mut |current| {
       let data = edit_storage_data(current.as_deref(), |document| {
@@ -293,7 +248,6 @@ impl AccountBook {
   }
 }
 
-/// The account at the core's place.
 fn place(accounts: &[Account], at: u64) -> Option<Account> {
   usize::try_from(at)
     .ok()
@@ -301,10 +255,6 @@ fn place(accounts: &[Account], at: u64) -> Option<Account> {
     .cloned()
 }
 
-/// The credential object of the account a session's request reads: the
-/// account the session sticks to (picked at its first read,
-/// [`AccountBook::stick`]), else the entry's first; an MCP entry is its
-/// own credential.
 pub(super) fn read_credential(
   book: &AccountBook,
   provider: &str,

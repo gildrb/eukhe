@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_open_unknown_lim
-#
-# PROOF: the limit tag reads as itself or Bad (ws_nat_read), and a tag of
-# 2 or more is no limit: Bad, the malformed error form and the refused
-# state.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

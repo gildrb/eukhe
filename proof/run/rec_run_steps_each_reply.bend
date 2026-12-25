@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW rec_run_steps_each_reply
-#
-# PROOF: Rec.run of no reply is the start; one more reply at the end is
-# one more step, by induction on the replies before it (rrun.go).
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as RunRecover

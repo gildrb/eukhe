@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: nat
-
 import Base
 import ../../bend/retry.bend as R
 import ../../bend/run/state.bend as RnState
@@ -31,14 +29,8 @@ def cb_path_refl(a: List<&2, List<&2, Nat>>) -> {Command.cmd_path_eq(a, a) == Tr
     case Con{+x, +xs}:
       LBool.cb_and_intro(Command.cmd_eq(x, x), Command.cmd_path_eq(xs, xs), cb_eq_refl(x), cb_path_refl(xs))
 
-# Node equality is reflexive
-# --------------------------
-
 def eq_refl_rev(+n: Nat) -> {True{} == Nat.is_eq(n, n) : Bool}:
   Equal.sym(Bool, Nat.is_eq(n, n), True{}, eq_refl(n))
-
-# Numbers
-# -------
 
 def pc.eq_succ(+a: Nat) -> {Nat.is_eq(1n+a, a) == False{} : Bool}:
   match a:
@@ -62,7 +54,6 @@ def pt.ne_comm(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat
   %pt.eq_comm(a, b) : {_ == False{} : Bool}
   h
 
-# a key below another is not it
 def pt.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(a, b) == False{} : Bool}:
   match a b:
     case _ 0n:
@@ -74,9 +65,6 @@ def pt.lt_ne(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_e
 
 def lt_ne_r(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_eq(b, a) == False{} : Bool}:
   pt.ne_comm(a, b, pt.lt_ne(a, b, h))
-
-# Numbers
-# -------
 
 def le_step(a: Nat, b: Nat, e: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(a, 1n+b) == True{} : Bool}:
   match a b:
@@ -93,9 +81,6 @@ def wn_le_add(+k: Nat, +a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) 
       h
     case 1n+j:
       le_step(a, Nat.add(j, b), wn_le_add(j, a, b, h))
-
-# Numbers
-# -------
 
 def zero_le(n: Nat) -> {Nat.is_le(0n, n) == True{} : Bool}:
   match n:
@@ -133,7 +118,6 @@ def le_trans(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc:
     case 1n+p 1n+q 1n+r:
       le_trans(p, q, r, ab, bc)
 
-# m <= n + m
 def le_add_left(n: Nat, +m: Nat) -> {Nat.is_le(m, Nat.add(n, m)) == True{} : Bool}:
   match n:
     case 0n:
@@ -151,9 +135,6 @@ def sub_le(+a: Nat, +d: Nat) -> {Nat.is_le(Nat.sub(a, d), a) == True{} : Bool}:
     case 1n+p 1n+e:
       le_step(Nat.sub(p, e), p, sub_le(p, e))
 
-# Arithmetic
-# ----------
-
 def pj.min_le_r(n: Nat, m: Nat) -> {Nat.is_le(Nat.min(n, m), m) == True{} : Bool}:
   match n m:
     case 0n _:
@@ -166,10 +147,6 @@ def pj.min_le_r(n: Nat, m: Nat) -> {Nat.is_le(Nat.min(n, m), m) == True{} : Bool
 def le_succ(+n: Nat) -> {Nat.is_le(n, 1n+n) == True{} : Bool}:
   le_step(n, n, le_refl(n))
 
-# Numbers
-# -------
-
-# adding g on the left keeps the order
 def ps.le_mono(g: Nat, -a: Nat, -x: Nat, h: {Nat.is_le(a, x) == True{} : Bool}) -> {Nat.is_le(Nat.add(g, a), Nat.add(g, x)) == True{} : Bool}:
   match g:
     case 0n:
@@ -177,10 +154,6 @@ def ps.le_mono(g: Nat, -a: Nat, -x: Nat, h: {Nat.is_le(a, x) == True{} : Bool}) 
     case 1n+p:
       ps.le_mono(p, a, x, h)
 
-# Numbers
-# -------
-
-# a <= a + c
 def le_add_right(+a: Nat, +c: Nat) -> {Nat.is_le(a, Nat.add(a, c)) == True{} : Bool}:
   match a:
     case 0n:
@@ -188,7 +161,6 @@ def le_add_right(+a: Nat, +c: Nat) -> {Nat.is_le(a, Nat.add(a, c)) == True{} : B
     case 1n+p:
       le_add_right(p, c)
 
-# z <= x - n when n + z <= x
 def pu.le_sub(+n: Nat, +z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == True{} : Bool}) -> {Nat.is_le(z, Nat.sub(x, n)) == True{} : Bool}:
   match n x:
     case 0n 0n:
@@ -203,7 +175,6 @@ def pu.le_sub(+n: Nat, +z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == Tru
 def pu.le_add_left(+n: Nat, +z: Nat, +x: Nat, +e: {Nat.is_le(Nat.add(n, z), x) == True{} : Bool}) -> {Nat.is_le(n, x) == True{} : Bool}:
   le_trans(n, Nat.add(n, z), x, le_add_right(n, z), e)
 
-# x - n <= f when x <= 1 + f and n >= 1
 def pu.sub_fuel(+x: Nat, +f: Nat, +n: Nat, +ex: {Nat.is_le(x, 1n+f) == True{} : Bool}, +en: {Nat.is_le(1n, n) == True{} : Bool}) -> {Nat.is_le(Nat.sub(x, n), f) == True{} : Bool}:
   match x n:
     case p 0n:
@@ -221,9 +192,6 @@ def rp.min_le(+a: Nat, +b: Nat) -> {Nat.is_le(Nat.min(a, b), a) == True{} : Bool
       {==}
     case 1n+p 1n+q:
       rp.min_le(p, q)
-
-# (H2) The settle
-# ---------------
 
 def pc.lt_to_le(a: Nat, b: Nat, e: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
@@ -251,8 +219,6 @@ def pt.lt_irrefl(k: Nat) -> {Nat.is_lt(k, k) == False{} : Bool}:
       {==}
     case 1n+p:
       pt.lt_irrefl(p)
-
-# Numbers
 
 def tc.lt_le(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_lt(a, b) == True{} : Bool}, +cb: {Nat.is_lt(c, b) == False{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   match a b c:
@@ -291,55 +257,11 @@ def tc.lt_head(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: Nat, +h: {LLogicBool.tc.lt(
 def tc.ge_head(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: Nat, +h: {LLogicBool.tc.ge(e <> r, b) == True{} : Bool}) -> {Nat.is_lt(Tr.Ent.k(e), b) == False{} : Bool}:
   LLogicBool.not_true_implies_false(Nat.is_lt(Tr.Ent.k(e), b), LLogicBool.and_l(Bool.not(Nat.is_lt(Tr.Ent.k(e), b)), LLogicBool.tc.ge(r, b), h))
 
-# a key at or above b is no key of a list below b
 def tc.lt_miss(+e: Tr.Ent, +b: Nat, +x: Nat, +lk: {Nat.is_lt(Tr.Ent.k(e), b) == True{} : Bool}, +xb: {Nat.is_lt(x, b) == False{} : Bool}) -> {Nat.is_eq(Tr.Ent.k(e), x) == False{} : Bool}:
   pt.lt_ne(Tr.Ent.k(e), x, tc.lt_le(Tr.Ent.k(e), b, x, lk, xb))
 
-# a key below b is no key of a list at or above b
 def tc.ge_miss(+e: Tr.Ent, +b: Nat, +x: Nat, +ge: {Nat.is_lt(Tr.Ent.k(e), b) == False{} : Bool}, +xb: {Nat.is_lt(x, b) == True{} : Bool}) -> {Nat.is_eq(Tr.Ent.k(e), x) == False{} : Bool}:
   lt_ne_r(x, Tr.Ent.k(e), tc.lt_le(x, b, Tr.Ent.k(e), xb, ge))
-
-# ---- director ----
-
-# proof_director: the Director stack laws (S5), about bend/director.bend.
-#
-# The bound: a decision under `above` layers keeps above + len(stack) at
-# most cap (`pd.go_bounded`), with room telling whether above + len(s)
-# is below cap (the whole stack's length, fixed for the decision). A
-# layer that keeps its place keeps the length; a deferring layer, or one
-# that leads and stays, goes back on the stack of the layers below
-# (`pd.under_ok`), which is bounded under one more layer; an Unstack, or a
-# Lead that leaves, drops it (`pd.le_pred`); a Stack adds a layer only
-# with room (`pd.push_ok`). Each loop step is one decision, and its kept
-# stack (leads staying) is a decision too (`pd.tick_bounded`).
-#
-# The loop: `pd.ok(l, k)` says the loop has ended, or has fewer than k
-# global steps left. A tick takes one step off (`pd.tick_ok`), so after k
-# steps the loop has ended (`pd.ends_go`). An ended loop never changes.
-#
-# The step, verdict by verdict: layers above that each say Defer or Unstack
-# pass the decision down, those that defer staying on top of it
-# (`pd.go_split`, proof/director/base.bend); each dir_step_* law then
-# settles the deciding layer's decision (`pd.step_at`, `pd.kept_at`).
-#
-# Leads: a decision where leads leave equals the decision on the verdicts
-# with each Lead read as an Unstack (`pd.leave_as`), one where they stay the
-# decision with each read as a Defer (`pd.defer_as`), and both have the
-# same outcome (`pd.out_stay`). A step that goes on does not read the kept
-# stack (`pd.settle_on`); one that ends reads only the outcome and the
-# kept stack (`pd.settle_end`).
-#
-# The tree: layer i of a stack (0 = bottom) is the nodes 2i + 1 and
-# 2i + 2, appended after the nodes of the layers below. So every key of
-# encode(s) is at most 2 len(s) (`pd.enc_lt`), the nodes stay sorted
-# (`pd.enc_sorted`), and each kind node hangs under the root or the kind
-# node of the layer below (`pd.parent_ok`), each budget node under its
-# kind node (`pd.enc_rooted`). decode reads the pairs back in order
-# (`pd.dec_go`), and a rewind reaches the encoded tree (proof_tree's
-# `rewind_reaches`), so it restores the stack.
-
-# Numbers
-# -------
 
 def lt_succ(n: Nat) -> {Nat.is_lt(n, 1n+n) == True{} : Bool}:
   match n:
@@ -416,9 +338,6 @@ def rp.ge_move(-a: Nat, -b: Nat, +c: Nat, e: {a == b : Nat}, h: {Nat.is_ge(a, c)
   %e : {Nat.is_ge(_, c) == True{} : Bool}
   h
 
-# Numbers
-# -------
-
 def add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
     case 0n:
@@ -452,7 +371,6 @@ def add_comm(a: Nat, +b: Nat) -> {Nat.add(a, b) == Nat.add(b, a) : Nat}:
       %add_comm(p, b) : {1n+Nat.add(p, b) == 1n+_ : Nat}
       {==}
 
-# a + (b + c) = b + (a + c)
 def add_lcomm(+a: Nat, +b: Nat, -c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, Nat.add(a, c)) : Nat}:
   %add_assoc(a, b, c) : {_ == Nat.add(b, Nat.add(a, c)) : Nat}
   %Equal.sym(Nat, Nat.add(a, b), Nat.add(b, a), add_comm(a, b)) : {Nat.add(_, c) == Nat.add(b, Nat.add(a, c)) : Nat}
@@ -463,8 +381,6 @@ def add_succ_r(a: Nat, -b: Nat) -> {1n+Nat.add(a, b) == Nat.add(a, 1n+b) : Nat}:
 
 def add_assoc_r(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(Nat.add(a, b), c) : Nat}:
   Equal.sym(Nat, Nat.add(Nat.add(a, b), c), Nat.add(a, Nat.add(b, c)), add_assoc(a, b, c))
-
-# Multiplication and subtraction
 
 def wn_mul_succ_r(+a: Nat, +w: Nat) -> {Nat.mul(a, 1n+w) == Nat.add(a, Nat.mul(a, w)) : Nat}:
   match a:
@@ -486,24 +402,20 @@ def wn_le_k(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.add(a
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, k => 1n+k, Nat.add(p, LLogicNat.wn_sub(q, p)), q, wn_le_k(p, q, h))
 
-# a fall within the generation is a fall of M
 def lift(k: Nat, -gs: Nat, -gt: Nat, -X: Nat, e: {gs == Nat.add(k, 1n+gt) : Nat}) -> {Nat.add(gs, 1n+X) == Nat.add(k, 1n+Nat.add(gt, 1n+X)) : Nat}:
   %Equal.sym(Nat, gs, Nat.add(k, 1n+gt), e) : {Nat.add(_, 1n+X) == Nat.add(k, 1n+Nat.add(gt, 1n+X)) : Nat}
   add_assoc(k, 1n+gt, 1n+X)
 
-# a run that ends takes no more inputs
 def to_end(+gs: Nat, +X: Nat) -> {Nat.add(gs, 1n+X) == Nat.add(Nat.add(gs, X), 1n+0n) : Nat}:
   %add_succ_r(Nat.add(gs, X), 0n) : {Nat.add(gs, 1n+X) == _ : Nat}
   %Equal.sym(Nat, Nat.add(Nat.add(gs, X), 0n), Nat.add(gs, X), add_zero(Nat.add(gs, X))) : {Nat.add(gs, 1n+X) == 1n+_ : Nat}
   add_succ(gs, X)
 
-# call -> tools: the generation's round starts
 def call_tools(+X: Nat) -> {1n+X == Nat.add(X, 1n+0n) : Nat}:
   %add_succ_r(X, 0n) : {1n+X == _ : Nat}
   %add_zero(X) : {1n+_ == 1n+Nat.add(X, 0n) : Nat}
   {==}
 
-# tools -> prepare: the next generation
 def next_gen(+gp: Nat, +X: Nat) -> {Nat.add(0n, 1n+Nat.add(1n+gp, X)) == Nat.add(0n, 1n+Nat.add(gp, 1n+X)) : Nat}:
   %add_succ(gp, X) : {1n+_ == 1n+Nat.add(gp, 1n+X) : Nat}
   {==}
@@ -515,7 +427,6 @@ def succ_m(+j: Nat, +g: Nat, +X: Nat) -> {Nat.add(j, Nat.add(g, 1n+X)) == 1n+Nat
   %add_succ_r(g, X) : {Nat.add(j, _) == 1n+Nat.add(j, Nat.add(g, X)) : Nat}
   add_succ(j, Nat.add(g, X))
 
-# a live run may still take an input
 def pos(-T: Type, +j: Nat, +g: Nat, +X: Nat, h: {0n == Nat.add(j, Nat.add(g, 1n+X)) : Nat}) -> T:
   LLogicLogic.zero_succ(T, Nat.add(j, Nat.add(g, X)), Equal.trans(Nat, 0n, Nat.add(j, Nat.add(g, 1n+X)), 1n+Nat.add(j, Nat.add(g, X)), h, succ_m(j, g, X)))
 
@@ -525,7 +436,6 @@ def next_len1(-n: Nat, +j: Nat, +k: Nat, -ms: Nat, -mt: Nat, h: {1n+n == Nat.add
   %eq : {1n+n == Nat.add(j, _) : Nat}
   h
 
-# b + (a + c) == a + (b + c)
 def rk.add_swap(a: Nat, +b: Nat, -c: Nat) -> {Nat.add(b, Nat.add(a, c)) == Nat.add(a, Nat.add(b, c)) : Nat}:
   match a:
     case 0n:
@@ -534,7 +444,6 @@ def rk.add_swap(a: Nat, +b: Nat, -c: Nat) -> {Nat.add(b, Nat.add(a, c)) == Nat.a
       %rk.add_swap(p, b, c) : {Nat.add(b, 1n+Nat.add(p, c)) == 1n+_ : Nat}
       add_succ(b, Nat.add(p, c))
 
-# n + (x - n) = x when n <= x
 def pu.sub_add(+n: Nat, +x: Nat, +e: {Nat.is_le(n, x) == True{} : Bool}) -> {Nat.add(n, Nat.sub(x, n)) == x : Nat}:
   match n x:
     case 0n 0n:

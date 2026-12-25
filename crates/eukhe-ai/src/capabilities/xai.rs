@@ -8,7 +8,6 @@ use crate::utils::diagnostics::Thrown;
 
 const LABEL: &str = "xAI";
 
-/// The token ids of `text` in `model`'s vocabulary.
 pub(crate) async fn tokenize(
   model: &Model,
   text: &str,

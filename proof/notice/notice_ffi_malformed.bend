@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_ffi_malformed
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo
@@ -10,11 +8,6 @@ import ../../laws/base.bend as LawsBase
 import ../wire/wire_bool_not_err.bend as PWireBoolNotErr
 import ./base.bend as LA
 
-# A step answers the error form only when its ask is malformed or has
-# input left over: an answer of the rule is a Bool (wire_bool_not_err) or
-# nothing, neither the error form. Both refusals keep the record.
-
-# the reply to an ask the entry read whole is not the error form
 def nm.ans_ok(+rs: List<&2, No.Seen>, q: No.Ask) -> {LawsBase.wire_opens_err(Notice.nt_out(FNo.step.ans(No.answer(rs, q)))) == False{} : Bool}:
   match q:
     case No.Shows{sid, m}:

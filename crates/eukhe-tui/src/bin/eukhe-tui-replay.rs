@@ -31,8 +31,6 @@ struct Args {
   detail: String,
   #[arg(long, default_value_t = false)]
   panic_exit: bool,
-  /// Dump the fullscreen frame in the studio layout (`eukhe --studio`;
-  /// only with --frame).
   #[arg(long, default_value_t = false)]
   studio: bool,
 }
@@ -73,8 +71,6 @@ fn main() -> Result<()> {
   };
   let stream = JsonlSessionStream::from_path(&path)?;
   let detail = eukhe_tui::chat::Detail::from_wire_name(&args.detail);
-  // A builtin theme: an unknown name is a usage error here, not a
-  // fallback (the verifier must render what it was asked to).
   let builtin_theme = |mode: ColorMode| -> Result<Theme> {
     let resolved = resolve_theme(&eukhe_theme::ThemeSources::default(), &args.theme, mode);
     if resolved.warnings.is_empty() {
@@ -130,8 +126,6 @@ fn main() -> Result<()> {
     Box::new(stream),
     &options,
     Box::new(|text| {
-      // In replay mode submissions print to the transcript as new user
-      // turns would be queued; nothing is sent to a model.
       let _ = text;
     }),
   )

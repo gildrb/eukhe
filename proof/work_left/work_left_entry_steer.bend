@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW work_left_entry_steer
-#
-# PROOF: the entry's decoder reads the four Bools back (Wire
-# wire_bool_round_trip), then the progress tag 2 (Wire.wire_nat_round_trip:
-# 2 fits the wire); get_stall refuses that tag, so the entry answers the
-# error form.
-
 import Base
 import ../../bend/progress.bend as Pg
 import ../../bend/work_left.bend as Wl

@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW rec_stuck_gets_help
-
 import Base
 import ../../bend/stop.bend as Stop
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as Run
-
-# A stuck reply always gets help
-# ------------------------------
 
 def help_leak(u: Bool, -n: Nat, -same: Nat, -last: Nat, -r: RnRecovery.Rec) -> {RnRecovery.Act.helps(RnRecovery.Dec.act(RnRecovery.rec.leak(u, n, same, last, r))) == True{} : Bool}:
   match u:

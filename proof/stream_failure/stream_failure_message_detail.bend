@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_message_detail
-#
-# PROOF: the message is its parts in order; the detail part is ": " and the detail, and the request id part is empty (LA.sfm.detail).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

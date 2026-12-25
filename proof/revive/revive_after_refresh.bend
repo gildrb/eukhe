@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW revive_after_refresh
-
 import Base
 import ../../bend/revive.bend as Rv
 import ../../laws/revive.bend as Revive
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 
-# adding b on the right keeps the order
 def ps.le_mono_r(a: Nat, h: Nat, +b: Nat, ah: {Nat.is_le(a, h) == True{} : Bool}) -> {Nat.is_le(Nat.add(a, b), Nat.add(h, b)) == True{} : Bool}:
   match a h:
     case 0n _:
@@ -25,7 +22,6 @@ def ps.lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_l
     case 1n+p 1n+q:
       ps.lt_le(p, q, h)
 
-# r below h and r + 1 not h make r + 1 below h
 def ps.lt_succ_ne(r: Nat, h: Nat, lt: {Nat.is_lt(r, h) == True{} : Bool}, ne: {Nat.is_eq(1n+r, h) == False{} : Bool}) -> {Nat.is_lt(1n+r, h) == True{} : Bool}:
   match r h:
     case 0n 0n:
@@ -41,9 +37,6 @@ def ps.lt_succ_ne(r: Nat, h: Nat, lt: {Nat.is_lt(r, h) == True{} : Bool}, ne: {N
     case 1n+p 1n+q:
       ps.lt_succ_ne(p, q, lt, ne)
 
-# (D1) revive_after_refresh
-# -------------------------
-
 def ps.tick_at(b: Bool, +h: Nat, +r: Nat, e: {Nat.is_eq(1n+r, h) == b : Bool}, pos: {Nat.is_lt(0n, h) == True{} : Bool}, lt: {Nat.is_lt(r, h) == True{} : Bool}) -> {Nat.is_lt(Rv.tick.put(b, r), h) == True{} : Bool}:
   match b:
     case True{}:
@@ -51,11 +44,9 @@ def ps.tick_at(b: Bool, +h: Nat, +r: Nat, e: {Nat.is_eq(1n+r, h) == b : Bool}, p
     case False{}:
       ps.lt_succ_ne(r, h, lt, e)
 
-# a tick keeps the time since the last record below h
 def ps.tick_lt(+h: Nat, +r: Nat, pos: {Nat.is_lt(0n, h) == True{} : Bool}, lt: {Nat.is_lt(r, h) == True{} : Bool}) -> {Nat.is_lt(Rv.tick(h, r), h) == True{} : Bool}:
   ps.tick_at(Nat.is_eq(1n+r, h), h, r, {==}, pos, lt)
 
-# so does a run of any length
 def ps.since_lt(c: Nat, +h: Nat, +r: Nat, +pos: {Nat.is_lt(0n, h) == True{} : Bool}, lt: {Nat.is_lt(r, h) == True{} : Bool}) -> {Nat.is_lt(Rv.since(c, h, r), h) == True{} : Bool}:
   match c:
     case 0n:

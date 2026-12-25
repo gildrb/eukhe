@@ -2,7 +2,6 @@ use std::collections::HashMap;
 
 use eukhe_types::session::FileEntry;
 
-/// Label assignment from `label` entries, keyed by target entry id.
 #[derive(Debug, Clone, PartialEq, serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionTreeFlatNode {
@@ -11,16 +10,11 @@ pub struct SessionTreeFlatNode {
   pub label_timestamp: Option<String>,
 }
 
-/// The session as a tree: children by parent id, roots are parentless.
 #[derive(Debug, Default)]
 pub struct SessionTree {
-  /// Children indices by parent id (position in the file).
   pub children: HashMap<Option<String>, Vec<usize>>,
-  /// The header position, if present.
   pub header: Option<usize>,
-  /// Label state: latest `label` entry per target id.
   pub labels: HashMap<String, Option<String>>,
-  /// Label timestamps keyed by target id.
   pub label_timestamps: HashMap<String, String>,
 }
 
@@ -36,7 +30,6 @@ impl SessionTree {
         continue;
       };
       if let FileEntry::Label { payload, .. } = entry {
-        // Last label wins; an undefined label clears the name.
         tree
           .labels
           .insert(payload.target_id.clone(), payload.label.clone());
@@ -54,7 +47,6 @@ impl SessionTree {
     tree
   }
 
-  /// The ancestor path (file order) from the root down to `leaf_id`.
   #[must_use]
   pub fn path_to(&self, entries: &[FileEntry], leaf_id: &str) -> Vec<usize> {
     let by_id: HashMap<&str, usize> = entries
@@ -74,7 +66,6 @@ impl SessionTree {
     path
   }
 
-  /// The most recent leaf on the root path (the file's default leaf).
   #[must_use]
   pub fn default_leaf(&self, entries: &[FileEntry]) -> Option<String> {
     entries
@@ -83,7 +74,6 @@ impl SessionTree {
   }
 }
 
-/// The latest label for a target entry id (None = no label entry).
 #[must_use]
 pub fn get_label(tree: &SessionTree, target_id: &str) -> Option<Option<String>> {
   tree.labels.get(target_id).cloned()

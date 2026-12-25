@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_args_digits_refused
-#
-# PROOF: the code's positive test is the law's leading digit test
-# (LA.sab.positive_lead), False here; the u64 test needs it, the
-# keep-alive test needs it or the text `0`.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../laws/slash_args/model.bend as SlashArgs

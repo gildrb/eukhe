@@ -32,7 +32,6 @@ pub struct WireClient {
 }
 
 impl WireClient {
-  /// Connect and read the hello.
   pub fn connect(socket: &Path) -> WireClient {
     let stream =
       eukhe_types::platform::transport::connect_std(socket).expect("connect the supervisor");
@@ -72,7 +71,6 @@ impl WireClient {
     client
   }
 
-  /// Send `command`; answers its id.
   pub fn send(&mut self, command: &Value) -> String {
     self.next_id += 1;
     let id = format!("c{}", self.next_id);
@@ -91,7 +89,6 @@ impl WireClient {
     id
   }
 
-  /// Send `command` and wait for its response.
   pub fn request(&mut self, command: &Value, budget: Duration) -> Value {
     let id = self.send(command);
     self.response(&id, budget)
@@ -103,7 +100,6 @@ impl WireClient {
     })
   }
 
-  /// The response to `id` if it already arrived.
   pub fn try_response(&self, id: &str) -> Option<Value> {
     self
       .shared
@@ -114,13 +110,10 @@ impl WireClient {
       .cloned()
   }
 
-  /// Wait for the first line matching `probe`.
   pub fn wait_line(&self, budget: Duration, what: &str, probe: impl Fn(&Value) -> bool) -> Value {
     self.wait_line_from(0, budget, what, probe).1
   }
 
-  /// Wait for the first line at or after `from` matching `probe`;
-  /// answers its index and the line.
   pub fn wait_line_from(
     &self,
     from: usize,
@@ -146,7 +139,6 @@ impl WireClient {
     }
   }
 
-  /// Wait for a session event matching `probe` at or after line `from`.
   pub fn wait_event_from(
     &self,
     from: usize,
@@ -160,12 +152,10 @@ impl WireClient {
     (index, line["event"].clone())
   }
 
-  /// Lines received so far.
   pub fn len(&self) -> usize {
     self.shared.lock().lines.len()
   }
 
-  /// The session events received so far, from line `from`.
   pub fn events_from(&self, from: usize) -> Vec<Value> {
     self
       .shared
@@ -178,8 +168,6 @@ impl WireClient {
       .collect()
   }
 
-  /// Wait until the client holds more than `seen` lines (or the
-  /// connection closed), at most `timeout`; answers whether it does.
   pub fn wait_beyond(&self, seen: usize, timeout: Duration) -> bool {
     let lines = self.shared.lock();
     let (lines, _) = self

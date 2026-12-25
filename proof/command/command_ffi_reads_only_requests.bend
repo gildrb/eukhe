@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW command_ffi_reads_only_requests
-#
-# PROOF of LAW command_ffi_reads_only_requests: an answer that is not the error form
-# comes from a request the decoder read whole (a malformed request or
-# input left over answers the error form). The decoder accepts only
-# spellings: each stage (count, entry fields, tags, line, row, key) is a
-# wire value its exactness law inverts (wire_nat_exact, wire_str_exact,
-# wire_bool_exact, wire_strs_exact), threading the equation of the input
-# so far; a decoded value fits (wire_*_decoded_fit(s)). That request is
-# the witness, and the entry answers it with the spelled reply (ce_run).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../bend/ffi_command.bend as FCmd
@@ -28,10 +17,6 @@ import ../wire/wire_strs_exact.bend as PWireStrsExact
 import ../wire/wire_strs_decoded_fit.bend as PWireStrsDecodedFit
 import ../wire/wire_str_decoded_fits.bend as PWireStrDecodedFits
 
-
-# ---- what a decoder answer says about its input ----
-
-# an entry answer: the input s0 spells it, and it fits
 def ci_ent(s0: String, d: Wr.Dec<FCmd.EntW>) -> Type:
   match d:
     case Wr.Got{+e, r}:
@@ -39,7 +24,6 @@ def ci_ent(s0: String, d: Wr.Dec<FCmd.EntW>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the entry's string-list fit is the wire kit's
 def ci_strs_all(xs: List<&2, String>) -> {LawsBase.wire_strs_all(xs) == Command.cmd_strs_all(xs) : Bool}:
   match xs:
     case Nil{}:
@@ -50,8 +34,6 @@ def ci_strs_all(xs: List<&2, String>) -> {LawsBase.wire_strs_all(xs) == Command.
 def ci_strs_fit(+xs: List<&2, String>, h: {LawsBase.wire_strs_fit(xs) == True{} : Bool}) -> {Command.cmd_strs_fit(xs) == True{} : Bool}:
   %ci_strs_all(xs) : {Bool.and(LawsBase.wire_fits(List.length(&2, String, xs)), _) == True{} : Bool}
   h
-
-# ---- an entry: path, aliases, run, free, arg ----
 
 def ci_arg(-s0: String, +p: List<&2, String>, +a: List<&2, String>, +r0: Bool, +f: Bool, +s4: String,
   pre: {s0 == LawsBase.wire_spell_strs(p, LawsBase.wire_spell_strs(a, Wr.put_bool(r0, Wr.put_bool(f, s4)))) : String},
@@ -113,7 +95,6 @@ def ci_path(+s0: String, d: Wr.Dec<List<&2, String>>, ed: {Wr.get_list(~String, 
     case Wr.Bad{}:
       Unit{}
 
-# every entry the decoder reads is spelled, and fits
 def ci_ent_all(+s0: String) -> ci_ent(s0, FCmd.get_ent(s0)):
   ci_path(s0, Wr.get_list(~String, ~Wr.get_str, s0), {==})
 
@@ -121,9 +102,6 @@ def ci_ent_at(+s: String, -d: Wr.Dec<FCmd.EntW>, er: {FCmd.get_ent(s) == d : Wr.
   %er : ci_ent(s, _)
   ci_ent_all(s)
 
-# ---- the table ----
-
-# what the entry loop's answer says about its input s (m + 1 entries)
 def ci_tl(s: String, m: Nat, d: Wr.Dec<List<&2, FCmd.EntW>>) -> Type:
   match d:
     case Wr.Got{+t, r}:
@@ -153,7 +131,6 @@ def ci_tl_one(-s: String, +x: FCmd.EntW, -s3: String, ex: ci_ent(s, Wr.Got{x, s3
   (ea, eb) = ex
   (ea, ({==}, LAWireSpell.ws_and_tt(Command.cmd_ent_fits(x), True{}, eb, {==})))
 
-# the entry loop accepts only spelled entries that fit
 def ci_tl_spec(m: Nat, cur: Wr.Dec<FCmd.EntW>, +s: String, er: {FCmd.get_ent(s) == cur : Wr.Dec<FCmd.EntW>}) ->
   ci_tl(s, m, Wr.get_list.go(~FCmd.EntW, ~FCmd.get_ent, m, cur)):
   match m cur:
@@ -167,7 +144,6 @@ def ci_tl_spec(m: Nat, cur: Wr.Dec<FCmd.EntW>, +s: String, er: {FCmd.get_ent(s) 
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a table decoder answer says about its input s
 def ci_table(s: String, d: Wr.Dec<List<&2, FCmd.EntW>>) -> Type:
   match d:
     case Wr.Got{+t, r}:
@@ -214,13 +190,9 @@ def ci_table_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# every table the decoder reads is spelled, and fits
 def ci_table_all(+s: String) -> ci_table(s, FCmd.get_table(s)):
   ci_table_top(s, Wr.get_nat(s), {==})
 
-# ---- the question ----
-
-# what a question decoder answer says about its input s
 def ci_query(s: String, d: Wr.Dec<FCmd.Query>) -> Type:
   match d:
     case Wr.Got{+q, r}:
@@ -347,11 +319,8 @@ def ci_query_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# every question the decoder reads is spelled, and fits
 def ci_query_all(+s: String) -> ci_query(s, FCmd.get_query(s)):
   ci_query_top(s, Wr.get_nat(s), {==})
-
-# ---- the request ----
 
 def ci_req(s: String, d: Wr.Dec<FCmd.Req>) -> Type:
   match d:
@@ -380,13 +349,9 @@ def ci_req_t(+s0: String, d: Wr.Dec<List<&2, FCmd.EntW>>, ct: ci_table(s0, d)) -
     case Wr.Bad{}:
       Unit{}
 
-# every request the decoder reads is spelled, and fits
 def ci_req_all(+s: String) -> ci_req(s, FCmd.get_req(s)):
   ci_req_t(s, FCmd.get_table(s), ci_table_all(s))
 
-# ---- the entry ----
-
-# the claim: s spells a request that fits, and the entry answers it
 def ci_goal(+s: String) -> Type:
   &r: FCmd.Req -> {(s, (Command.cmd_req_fits(r), FCmd.ffi(s))) == (Command.cmd_spell_req(r, ""), (True{}, Command.cmd_spell_reply(r))) : String & (Bool & String)}
 

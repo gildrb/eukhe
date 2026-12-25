@@ -11,7 +11,6 @@ use supervisor::spawn_local as spawn_supervisor;
 mod command_client;
 type Client = command_client::Client<120, 240>;
 
-/// Send one command and answer its successful response data.
 fn request(client: &mut Client, id: &str, command: &Value) -> Value {
   client.send_command(id, command);
   let response = client.read_response(id);
@@ -19,7 +18,6 @@ fn request(client: &mut Client, id: &str, command: &Value) -> Value {
   response["data"].clone()
 }
 
-/// Create one scripted session through the supervisor; answers its live id.
 fn create_session(
   client: &mut Client,
   dir: &Path,
@@ -53,7 +51,6 @@ fn create_session(
     .to_string()
 }
 
-/// The session's wire messages.
 fn messages(client: &mut Client, id: &str, session: &str) -> Vec<Value> {
   request(
     client,
@@ -65,8 +62,6 @@ fn messages(client: &mut Client, id: &str, session: &str) -> Vec<Value> {
     .expect("messages array")
 }
 
-/// The text of every assistant message that stopped (one per answered
-/// turn), in order.
 fn answers(messages: &[Value]) -> Vec<String> {
   messages
     .iter()
@@ -82,7 +77,6 @@ fn answers(messages: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// Wait for the session to go idle.
 fn wait_idle(client: &mut Client, id: &str, session: &str) {
   request(
     client,
@@ -91,9 +85,6 @@ fn wait_idle(client: &mut Client, id: &str, session: &str) {
   );
 }
 
-/// A user's `@alpha` message from `root` (the prompt's `replyTo`): alpha's
-/// final answer returns to `root` as one `agent_reply` row, `root` runs no
-/// turn for it, and a redelivery of the same reply is a no-op.
 #[test]
 fn a_user_message_reply_returns_once_to_the_users_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -103,7 +94,6 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   let _daemon = spawn_supervisor(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
-  // The user's session would answer a turn it must never run.
   let root = create_session(
     &mut client,
     dir.path(),
@@ -156,8 +146,6 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   })];
   assert_eq!(rows, expected, "one reply row and no root turn");
 
-  // A redelivery (a restarted agent re-sending its latest reply) lands
-  // nowhere: the row is keyed by the reply id.
   request(
     &mut client,
     "redeliver",
@@ -171,8 +159,6 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   );
   wait_idle(&mut client, "root-idle", &root);
   assert_eq!(messages(&mut client, "root-again", &root), expected);
-  // Alpha's own transcript: its owed-reply bookkeeping row (hidden)
-  // stands before the user's question; the answer follows.
   let alpha_rows = messages(&mut client, "alpha-messages", &alpha);
   assert_eq!(
     alpha_rows
@@ -191,7 +177,6 @@ fn a_user_message_reply_returns_once_to_the_users_session() {
   );
 }
 
-/// The kernel cell a child runs to report to its parent.
 fn report_cell(receipt: &Path) -> String {
   format!(
         "from rlm import host_request\nimport json, traceback\ntry:\n    receipt = await host_request(\"agent_message.send\", {{\"message\": \"I found 42\", \"receiver_role\": \"parent\"}})\n    open({receipt:?}, \"w\").write(json.dumps(receipt))\nexcept Exception:\n    open({receipt:?}, \"w\").write(traceback.format_exc())\n    raise",
@@ -199,18 +184,10 @@ fn report_cell(receipt: &Path) -> String {
     )
 }
 
-/// The kernel cell of the parent's spawn turn. The kid runs code (its
-/// report cell), which a read-only help leaf cannot: a split whose `kid`
-/// writes in its own copy, the other half deleted at once (every child
-/// runs the one child script), so `kid` is the one child that reports.
-/// Deleting the running `spare` tells the parent it was cancelled.
 fn spawn_cell() -> &'static str {
   "handle, spare = await rlm.split({\"scope\": [\"kid\"], \"task\": \"find the number\", \"name\": \"kid\"}, {\"scope\": [\"spare\"], \"task\": \"stand by\", \"name\": \"spare\"})\nawait rlm.delete_subagent(spare)\nprint(handle.rlm_child_id)"
 }
 
-/// A child that reported to its parent (an agent message) exits passively:
-/// the parent answers the report once and never runs the no-reply notice
-/// turn its settle would otherwise queue.
 #[test]
 fn a_child_that_reported_exits_without_waking_its_parent() {
   let dir = tempfile::TempDir::new().expect("temp dir");

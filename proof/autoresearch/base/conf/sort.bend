@@ -1,7 +1,3 @@
-# eukhe: the insertion sorts of bend/autoresearch/stats.bend (sort, on
-# digit lists) and spec/autoresearch/stats.bend (zsort, nsort) for the
-# proof of LAW confidence_exact: each sorts the values as nsort does
-
 import Base
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/stats.bend as ArT
@@ -10,9 +6,6 @@ import ../../../../spec/autoresearch/stats.bend as SS
 import ./nat.bend as CN
 import ./big.bend as CB
 import ./zint.bend as CZ
-
-# Digit lists
-# -----------
 
 def ac.vals(xs: List<&2, List<&2, Nat>>) -> List<&2, Nat>:
   match xs:
@@ -34,7 +27,6 @@ def ac.adok_hd(+x: List<&2, Nat>, -t: List<&2, List<&2, Nat>>, +h: {ac.adok(x <>
 def ac.adok_tl(+x: List<&2, Nat>, -t: List<&2, List<&2, Nat>>, +h: {ac.adok(x <> t) == True{} : Bool}) -> {ac.adok(t) == True{} : Bool}:
   CN.ac.and_r(SD.digits_ok(x), ac.adok(t), h)
 
-# big.cmp's at-most is the values' at-most
 def ac.big_le(+x: List<&2, Nat>, +y: List<&2, Nat>, +hx: {SD.digits_ok(x) == True{} : Bool}, +hy: {SD.digits_ok(y) == True{} : Bool}) -> {Cmp.is_le(ArT.big.cmp(x, y, EQ{})) == Nat.is_le(ArT.big.val(x), ArT.big.val(y)) : Bool}:
   +c = Nat.cmp(ArT.big.val(x), ArT.big.val(y))
   %Equal.sym(Cmp, ArT.big.cmp(x, y, EQ{}), ArD.then(c, EQ{}), CB.ac.cmp_val(x, y, EQ{}, hx, hy)) : {Cmp.is_le(_) == Nat.is_le(ArT.big.val(x), ArT.big.val(y)) : Bool}
@@ -49,7 +41,6 @@ def ac.ins_val.at(le: Bool, +x: List<&2, Nat>, +y: List<&2, Nat>, +t: List<&2, L
       %ih : {ArT.big.val(y) <> ac.vals(r) == ArT.big.val(y) <> _ : List<&2, Nat>}
       {==}
 
-# inserting by big.cmp inserts the values
 def ac.ins_val(+x: List<&2, Nat>, xs: List<&2, List<&2, Nat>>, +hx: {SD.digits_ok(x) == True{} : Bool}, +hs: {ac.adok(xs) == True{} : Bool}) -> {ac.vals(ArT.ins(x, xs)) == SS.nins(ArT.big.val(x), ac.vals(xs)) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -81,7 +72,6 @@ def ac.sort_dok(xs: List<&2, List<&2, Nat>>, +hs: {ac.adok(xs) == True{} : Bool}
     case +x <> +t:
       ac.ins_dok(x, ArT.sort(t), ac.adok_hd(x, t, hs), ac.sort_dok(t, ac.adok_tl(x, t, hs)))
 
-# the code's sort sorts the values
 def ac.sort_val(xs: List<&2, List<&2, Nat>>, +hs: {ac.adok(xs) == True{} : Bool}) -> {ac.vals(ArT.sort(xs)) == SS.nsort(ac.vals(xs)) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -90,9 +80,6 @@ def ac.sort_val(xs: List<&2, List<&2, Nat>>, +hs: {ac.adok(xs) == True{} : Bool}
       +ht = ac.adok_tl(x, t, hs)
       %ac.sort_val(t, ht) : {ac.vals(ArT.ins(x, ArT.sort(t))) == SS.nins(ArT.big.val(x), _) : List<&2, Nat>}
       ac.ins_val(x, ArT.sort(t), ac.adok_hd(x, t, hs), ac.sort_dok(t, ht))
-
-# Shifted integers
-# ----------------
 
 def ac.offs(+K: Nat, zs: List<&2, SS.Z>) -> List<&2, Nat>:
   match zs:
@@ -151,7 +138,6 @@ def ac.zsort_rng(+K: Nat, zs: List<&2, SS.Z>, +rs: {ac.arng(K, zs) == True{} : B
     case +z <> +t:
       ac.zins_rng(K, z, SS.zsort(t), CN.ac.and_l(CZ.ac.rng(K, z), ac.arng(K, t), rs), ac.zsort_rng(K, t, CN.ac.and_r(CZ.ac.rng(K, z), ac.arng(K, t), rs)))
 
-# zsort sorts the shifted integers
 def ac.zsort_off(+K: Nat, zs: List<&2, SS.Z>, +rs: {ac.arng(K, zs) == True{} : Bool}) -> {ac.offs(K, SS.zsort(zs)) == SS.nsort(ac.offs(K, zs)) : List<&2, Nat>}:
   match zs:
     case Nil{}:
@@ -160,9 +146,6 @@ def ac.zsort_off(+K: Nat, zs: List<&2, SS.Z>, +rs: {ac.arng(K, zs) == True{} : B
       +rt = CN.ac.and_r(CZ.ac.rng(K, z), ac.arng(K, t), rs)
       %ac.zsort_off(K, t, rt) : {ac.offs(K, SS.zins(z, SS.zsort(t))) == SS.nins(CZ.ac.off(K, z), _) : List<&2, Nat>}
       ac.zins_off(K, z, SS.zsort(t), CN.ac.and_l(CZ.ac.rng(K, z), ac.arng(K, t), rs), ac.zsort_rng(K, t, rt))
-
-# Lengths
-# -------
 
 def ac.zlen(zs: List<&2, SS.Z>) -> Nat:
   match zs:
@@ -208,9 +191,6 @@ def ac.offs_len(+K: Nat, zs: List<&2, SS.Z>) -> {ac.nlen(ac.offs(K, zs)) == ac.z
     case z <> +t:
       %ac.offs_len(K, t) : {1n+ac.nlen(ac.offs(K, t)) == 1n+_ : Nat}
       {==}
-
-# Adding a constant
-# -----------------
 
 def ac.addc(+c: Nat, ns: List<&2, Nat>) -> List<&2, Nat>:
   match ns:

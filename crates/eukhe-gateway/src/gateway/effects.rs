@@ -8,8 +8,6 @@ use super::{typed_reply, Done, Gateway};
 use crate::signal::Peer;
 
 impl<L: DaemonLauncher> Gateway<L> {
-  /// `/effects`: the session's ledger of irreversible effects that ran,
-  /// then each step a crash left unknown.
   pub(super) async fn effects(&mut self) -> anyhow::Result<String> {
     let (client, binding) = self.routed_binding().await?;
     let ran: RanEffectsReply = typed_reply(
@@ -42,8 +40,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     )
   }
 
-  /// `/undo`: what it restored, and the irreversible effects of the
-  /// undone prompt's run it could not take back.
   pub(super) async fn undo(&mut self) -> anyhow::Result<String> {
     let (client, binding) = self.routed_binding().await?;
     let reply: UndoReply = typed_reply(
@@ -60,8 +56,6 @@ impl<L: DaemonLauncher> Gateway<L> {
     Ok(undo_text(&reply).trim_end().to_owned())
   }
 
-  /// `/diff [all]`: the diff as a code block, in as many messages as it
-  /// takes (sent here: nothing more to reply).
   pub(super) async fn diff(&mut self, peer: &Peer, scope: DiffScope) -> anyhow::Result<Done> {
     let (client, binding) = self.routed_binding().await?;
     let reply: TurnDiffReply = typed_reply(

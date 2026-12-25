@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW command_ffi_reply_example
-#
-# PROOF of LAW command_ffi_reply_example: by evaluation.
-
 import Base
 import ../../laws/command/entry.bend as Command
 

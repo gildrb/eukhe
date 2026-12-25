@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW sel_line_empty_row
-#
-# The third press counts 3 (LS.ls.clicks: next(2)); an empty row ends at
-# column 0, so the press picks nothing and stays pressed.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection

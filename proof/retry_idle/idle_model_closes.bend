@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW idle_model_closes
-# By induction on the gaps: a gap at most d is not above d, so the model
-# goes on; the accumulated time is last plus the gaps so far (associativity).
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -10,7 +7,6 @@ import ../../laws/retry_idle.bend as RetryIdle
 import ../../laws/base.bend as LawsBase
 import ./base.bend as LA
 
-# g at most d is not above d
 def mc.le_ngt(g: Nat, d: Nat, e: {Nat.is_le(g, d) == True{} : Bool}) -> {Nat.is_gt(g, d) == False{} : Bool}:
   match g:
     case 0n:
@@ -22,8 +18,6 @@ def mc.le_ngt(g: Nat, d: Nat, e: {Nat.is_le(g, d) == True{} : Bool}) -> {Nat.is_
         case 1n+q:
           mc.le_ngt(p, q, e)
 
-# gaps all within d, after an event at last: the model closes at last plus
-# their sum
 def mc.go(gs: List<&2, Nat>, +d: Nat, +last: Nat, +within: {RetryIdle.gaps_within(gs, d) == True{} : Bool}) -> {R.idle.go(gs, d, last) == R.IdleClose{Nat.add(last, RetryIdle.gaps_sum(gs))} : R.Idle}:
   match gs:
     case Nil{}:

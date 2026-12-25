@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_outcome_lands_iff_in_place
-#
-# PROOF: every publish fact computes.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

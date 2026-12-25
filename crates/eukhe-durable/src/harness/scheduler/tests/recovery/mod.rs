@@ -17,8 +17,6 @@ use crate::storage::test_support::{jsonl, store_path};
 use crate::tasks::{define_task, AnyTask, Migrated, TaskDefinition};
 use crate::types::{TaskId, TaskOptions, TaskOwnership};
 
-/// TS `createIn(harness, task)`: create `task` with `null` input in the root
-/// conversation.
 async fn create_in(harness: &Harness, task: &AnyTask) -> TaskId {
   let root = harness
     .root(RootOptions::default(), context())
@@ -46,13 +44,10 @@ async fn create_in(harness: &Harness, task: &AnyTask) -> TaskId {
     .expect("create the task")
 }
 
-/// Flush pending work until `check` holds (TS `eventually` over a
-/// synchronous condition).
 async fn until(mut check: impl FnMut() -> bool) {
   eventually(|| std::future::ready(check())).await;
 }
 
-/// TS `string[]` log shared with task handlers.
 #[derive(Clone, Default)]
 struct Log(Arc<Mutex<Vec<String>>>);
 
@@ -87,19 +82,15 @@ impl Log {
   }
 }
 
-/// TS `{ phase: "run" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 enum Step {
   Run,
 }
 
-/// TS `versioned` migrate callback.
 type VersionedMigrate =
   Box<dyn Fn(&JsonValue, &JsonValue, u64) -> SessionResult<Migrated<(), Step>> + Send + Sync>;
 
-/// A versioned one-phase task that completes with `result`, optionally
-/// migrating older records.
 fn versioned(version: u64, result: &str, migrate: Option<VersionedMigrate>) -> AnyTask {
   let run_result = result.to_owned();
   let abort_result = result.to_owned();

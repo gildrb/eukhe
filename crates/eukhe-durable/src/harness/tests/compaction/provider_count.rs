@@ -19,44 +19,31 @@ use crate::harness::types::{
 };
 use crate::storage::MemoryStorage;
 
-/// The window of the test model: a request blocks past 2000 tokens; the
-/// last turn of [`history`] stays under the thresholds of [`BLOCKING`].
 const WINDOW: u64 = 2000;
 
-/// The count the mock `llama-server` reports: past the window.
 const PROVIDER_COUNT: usize = 2100;
 
-/// The prompt the mock renders from any chat template request.
 const RENDERED: &str = "<|user|>rendered";
 
-/// The header the header-checking mock requires, and its value.
 const KEY_HEADER: &str = "x-count-key";
 const KEY: &str = "secret";
 
-/// One request the mock server received.
 #[derive(Debug, Clone, PartialEq)]
 struct Received {
   path: String,
-  /// The value of [`KEY_HEADER`], when the request sent it.
   key: Option<String>,
   body: Value,
 }
 
 type Log = Arc<Mutex<Vec<Received>>>;
 
-/// How the mock `llama-server` answers.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Serve {
-  /// Every request.
   Open,
-  /// Only requests with [`KEY_HEADER`] set to [`KEY`]; others get 401.
   Keyed,
-  /// Never: the connection stays open without a reply.
   Stall,
 }
 
-/// Reads one request (head and `content-length` body); `None` at the end of
-/// the connection.
 async fn read_request(socket: &mut TcpStream) -> Option<Received> {
   let mut head = Vec::new();
   let mut byte = [0_u8; 1];
@@ -92,8 +79,6 @@ async fn read_request(socket: &mut TcpStream) -> Option<Received> {
   })
 }
 
-/// A local `llama-server` with `/apply-template` and `/tokenize` that
-/// answers as `serve` says; logs every request. Returns its root URL.
 async fn llama_server(log: Log, serve: Serve) -> String {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let root = format!("http://{}", listener.local_addr().expect("address"));
@@ -141,7 +126,6 @@ async fn llama_server(log: Log, serve: Serve) -> String {
   root
 }
 
-/// Stream settings without request limits beyond the test's own.
 fn plain_stream() -> ConversationStreamOptions {
   ConversationStreamOptions {
     cache_retention: Some(CacheRetention::None),
@@ -149,9 +133,6 @@ fn plain_stream() -> ConversationStreamOptions {
   }
 }
 
-/// The chat model as a `llama-cpp` provider model served at `root`, so the
-/// rulebook gives it the llama.cpp token counter; its answers stay scripted.
-/// `stream` is the session's stream settings.
 async fn llama_chat(root: &str, stream: ConversationStreamOptions) -> Chat {
   let setup = chat_setup(RegisterFauxProviderOptions {
     provider: Some("llama-cpp".to_owned()),
@@ -234,8 +215,6 @@ async fn blocks_on_the_provider_count_when_the_local_count_is_within_the_window(
   });
   chat.faux.summary(summary("SUMMARY"));
   turn(&chat, &text("u4", 20), "a4").await;
-  // One count, for the first preparation; the one after the compaction
-  // checks no threshold.
   let received = requests(&log);
   assert_eq!(
     received
@@ -279,9 +258,6 @@ async fn sends_no_count_request_when_the_setting_is_off() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// The count request sends the headers of the stream settings: the mock
-/// answers only with them, so its count (past the window) blocks. Without
-/// them it answers 401 and the local count (within) does not.
 #[tokio::test]
 async fn the_count_request_sends_the_stream_headers() {
   let log = Log::default();
@@ -313,10 +289,6 @@ async fn the_count_request_sends_the_stream_headers() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A count endpoint that never answers fails at the stream settings'
-/// `timeoutMs`: the turn goes on with the local count (within the window,
-/// so no compaction) instead of waiting forever. The outer timeout only
-/// turns a hang into a failure.
 #[tokio::test]
 async fn a_stalled_count_request_times_out_at_the_stream_timeout() {
   let log = Log::default();
@@ -348,8 +320,6 @@ async fn a_stalled_count_request_times_out_at_the_stream_timeout() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// The faux provider has no token counter: the check logs it and counts
-/// locally, which is past the window here.
 #[tokio::test]
 async fn counts_locally_when_the_provider_has_no_counter() {
   let chat = open(OpenOptions {

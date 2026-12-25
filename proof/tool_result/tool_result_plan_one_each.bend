@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_result_plan_one_each
-#
-# PROOF: induction on the blocks: one answer per block.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../laws/tool_result.bend as ToolResult

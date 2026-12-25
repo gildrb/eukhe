@@ -9,18 +9,11 @@ use crate::width::{str_width, truncate_to_width};
 use crate::{Line, Span};
 use eukhe_types::slash_commands::SlashCommandRegistry;
 
-/// The composed editor rows and the cursor's cell.
 pub(crate) struct EditorBox {
-  /// The rows, the header (when set) first.
   pub(crate) rows: Vec<Line>,
-  /// The cursor's row within `rows` and its column (`None` while the
-  /// editor's window shows no cursor).
   pub(crate) cursor: Option<(usize, usize)>,
 }
 
-/// Compose the editor rows. `header` carries the caller's header line
-/// (the chat's queue-browse header, an action composer's own header).
-/// `placeholder` fills the empty editor only when there is no prediction.
 pub(crate) fn render(
   editor: &mut Editor,
   theme: &Theme,
@@ -53,8 +46,6 @@ pub(crate) fn render(
     )]);
   }
   let content_offset = rows.len();
-  // TS `CustomEditor.render`: a bare `--` separator highlights only
-  // while the first line opens with an argument-taking slash command.
   let selection = editor.selection_range();
   let editor_lines = editor.get_lines();
   let registry = SlashCommandRegistry::builtin_cached();
@@ -139,8 +130,6 @@ pub(crate) fn render(
   EditorBox { rows, cursor }
 }
 
-/// The first grapheme takes the place of the blank cursor cell. If it
-/// cannot fit, keep the ordinary cursor rather than skip a letter.
 fn visible_hint(hint: &str, room: usize) -> Option<(&str, String)> {
   use unicode_segmentation::UnicodeSegmentation;
 
@@ -154,14 +143,6 @@ fn visible_hint(hint: &str, room: usize) -> Option<(&str, String)> {
   Some((first, rest))
 }
 
-/// The autocomplete dropdown, mounted just above the prompt (TS anchors
-/// the overlay immediately above the cursor row; the editor's first
-/// content row carries the cursor in the common single-line case). The
-/// panel opens with the one full-width muted rule every inline menu panel
-/// opens with (the operator's 2026-09-26 top-border directive), its rows
-/// start under the input column and float on the popup background, and
-/// the selected row's wash spans the panel's full width like the
-/// `/model` picker's selected row.
 pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line> {
   let Some(state) = editor.autocomplete_state() else {
     return Vec::new();
@@ -198,7 +179,6 @@ pub(crate) fn overlay(editor: &Editor, theme: &Theme, width: usize) -> Vec<Line>
   rows
 }
 
-/// Split `text` after its first `at` chars (the whole text when shorter).
 fn split_at_chars(text: &str, at: usize) -> (&str, &str) {
   if let Some((index, _)) = text.char_indices().nth(at) {
     (&text[..index], &text[index..])

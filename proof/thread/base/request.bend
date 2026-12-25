@@ -1,11 +1,3 @@
-# eukhe: a lemma of the proofs of area thread: the model's request
-# (bend/thread.bend) restated as the leading view lines that start before
-# end, each over its own span, then the turns of the chat from end on
-# (trq.request), with the proof that the model computes it
-# (trq.is_request). A proof step of thread_request_prefix_kept, not a law:
-# the laws state the request by thread_request_lines and
-# thread_newest_verbatim.
-
 import Base
 import ../../../bend/thread.bend as Th
 import ../../../spec/memory/thread.bend as S
@@ -19,7 +11,6 @@ def trq.keep.span(b: Bool, sp: Th.Span, rest: List<&2, Th.Span>) -> List<&2, Th.
     case False{}:
       Nil{}
 
-# the leading lines of a view that start before e: the lines kept
 def trq.kept(+e: Nat, view: List<&2, Th.Span>) -> List<&2, Th.Span>:
   match view:
     case Nil{}:
@@ -73,10 +64,6 @@ def trs.kept(view: List<&2, Th.Span>, +e: Nat) -> {List.take(&2, Th.Span, view, 
         case Th.Span{+st, +c}:
           trs.step(Nat.is_lt(st, e), Th.Span{st, c}, t, Th.history_lines.go(Th.starts(t), e), trq.kept(e, t), trs.kept(t, e))
 
-# the model computes trq.request: its log is the spec's chat
-# (thb.log_chat), its turns the spec's (tnv.turns); taking the count of
-# leading starts below end keeps the leading lines below end (trs.kept),
-# each built from its own start (trs.lines)
 def trq.is_request(+s: Nat, +evs: List<&2, Th.Msg>, +view: List<&2, Th.Span>, +w: Nat) -> {Th.request(s, evs, view, w) == trq.request(s, evs, view, w) : List<&2, Th.Item>}:
   +ch = S.chat(s, evs)
   +e = Nat.sub(List.length(&2, Th.Msg, ch), w)

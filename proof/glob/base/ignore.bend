@@ -1,9 +1,3 @@
-# eukhe: lemmas of the proofs of the ignore laws: the code's rule of a text
-# and a code decides as sp_ig_rule (ig.rule), an entry spelled by
-# sp_entry splits back to its path and kind (ig.split), the rule list
-# grows last first (ig.irs_snoc) and pairs only the first texts and codes
-# (ig.irs_take).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/glob/parse.bend as GParse
@@ -15,13 +9,9 @@ import ./logic.bend as GL
 import ./seq.bend as GS
 import ./query.bend as GQ
 
-# Rules
-# -----
-
 def ig.o() -> GItems.Opts:
   GItems.Opts{True{}, False{}}
 
-# the text after some `/` of path: the search over those texts
 def ig.after_k(+p: String, b: Bool, +t: String, -y: Bool, ih: {Glob.sp_texts_hit(ig.o(), [p], GQuery.after_slashes(t)) == y : Bool}) -> {Glob.sp_texts_hit(ig.o(), [p], GQuery.after_slashes.k(b, t, GQuery.after_slashes(t))) == Bool.or(Bool.and(b, Glob.sp_ig_hit(p, t)), y) : Bool}:
   match b:
     case True{}:
@@ -40,7 +30,6 @@ def ig.after(+p: String, s: String) -> {Glob.sp_texts_hit(ig.o(), [p], GQuery.af
         case Chr{+x}:
           ig.after_k(p, U32.is_eq(x, 47), t, Glob.sp_ig_after(p, t), ig.after(p, t))
 
-# a glob rule's match: the whole path, or (not anchored) a text after `/`
 def ig.hit(a: Bool, +p: String, +path: String) -> {GQuery.glob_hit(a, path, GQuery.compile(ig.o(), [p])) == Bool.or(Glob.sp_ig_hit(p, path), Bool.and(Bool.not(a), Glob.sp_ig_after(p, path))) : Bool}:
   match a:
     case True{}:
@@ -62,7 +51,6 @@ def ig.dh(x: Bool, n: Bool, +r: Bool) -> {GQuery.decide.hit(x, n, u => r) == Glo
     case False{}:
       {==}
 
-# a glob rule of anchored bit a, negated bit n, directory-only bit d
 def ig.glob(+p: String, +path: String, d: Bool, dir: Bool, +r: Bool, +a: Bool, +n: Bool) -> {GQuery.decide.glob(Bool.and(d, Bool.not(dir)), GQuery.compile(ig.o(), [p]), a, n, path, u => r) == Glob.sp_ig_pick(Glob.sp_ig_some(Bool.and(Bool.not(Bool.and(d, Bool.not(dir))), Bool.or(Glob.sp_ig_hit(p, path), Bool.and(Bool.not(a), Glob.sp_ig_after(p, path)))), Bool.not(n)), r) : Bool}:
   match d dir:
     case False{} dir:
@@ -85,7 +73,6 @@ def ig.all(x: Bool, +r: Bool) -> {GQuery.decide.all(x, u => r) == Glob.sp_ig_pic
     case False{}:
       {==}
 
-# the code's rule of (p, c) decides as sp_ig_rule
 def ig.rule(+p: String, c: Nat, +path: String, +dir: Bool, +r: Bool) -> {GQuery.decide.r(GQuery.ir(p, c), path, dir, u => r) == Glob.sp_ig_pick(Glob.sp_ig_rule(p, c, path, dir), r) : Bool}:
   match c:
     case 0n:
@@ -109,16 +96,12 @@ def ig.rule(+p: String, c: Nat, +path: String, +dir: Bool, +r: Bool) -> {GQuery.
     case 9n+k:
       {==}
 
-# Entries
-# -------
-
 def ig.last(c: Char, e: {U32.is_eq(Char.to_u32(c), 47) == False{} : Bool}) -> {GQuery.split_dir(SCon{c, SNil{}}) == (SCon{c, SNil{}}, False{}) : String & Bool}:
   match c:
     case Chr{x}:
       %Equal.sym(Bool, U32.is_eq(x, 47), False{}, e) : {GQuery.split_dir.last(Chr{x}, _) == (SCon{Chr{x}, SNil{}}, False{}) : String & Bool}
       {==}
 
-# a file's path (not ending with `/`) splits back whole
 def ig.file(s: String, h: {Glob.sp_ends_slash(s) == False{} : Bool}) -> {GQuery.split_dir(s) == (s, False{}) : String & Bool}:
   match s:
     case SNil{}:
@@ -131,7 +114,6 @@ def ig.file(s: String, h: {Glob.sp_ends_slash(s) == False{} : Bool}) -> {GQuery.
           %Equal.sym(String & Bool, GQuery.split_dir(SCon{d, u}), (SCon{d, u}, False{}), ig.file(SCon{d, u}, h)) : {GQuery.split_dir.cons(c, _) == (SCon{c, SCon{d, u}}, False{}) : String & Bool}
           {==}
 
-# a directory's path then `/` splits back to the path
 def ig.dir(s: String) -> {GQuery.split_dir(String.append(s, "/")) == (s, True{}) : String & Bool}:
   match s:
     case SNil{}:
@@ -157,9 +139,6 @@ def ig.split(+path: String, dir: Bool, h: {Bool.or(dir, Bool.not(Glob.sp_ends_sl
       ig.dir(path)
     case False{}:
       ig.file(path, ig.not_t(Glob.sp_ends_slash(path), h))
-
-# Rule lists
-# ----------
 
 def ig.irs_take(ps: List<&2, String>, cs: List<&2, Nat>, acc: List<&2, GQuery.IR>) -> {GQuery.irs(ps, cs, acc) == GQuery.irs(List.take(&2, String, ps, List.length(&2, Nat, cs)), List.take(&2, Nat, cs, List.length(&2, String, ps)), acc) : List<&2, GQuery.IR>}:
   match ps cs:

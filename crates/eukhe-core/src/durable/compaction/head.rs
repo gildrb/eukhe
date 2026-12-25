@@ -8,8 +8,6 @@ use eukhe_types::session::AgentMessage;
 use super::utils::format_file_operations;
 use crate::durable::messages::{COMPACTION_SUMMARY_PREFIX, COMPACTION_SUMMARY_SUFFIX};
 
-/// The summary as transcripts show it: the summarizer's text, then the
-/// file-list blocks.
 #[must_use]
 pub fn summary_body(summary: &CompactionSummary) -> String {
   format!(
@@ -19,8 +17,6 @@ pub fn summary_body(summary: &CompactionSummary) -> String {
   )
 }
 
-/// The model text of a summary: the `[compaction-summary]`-wrapped
-/// [`summary_body`].
 #[must_use]
 pub fn rendered_summary(summary: &CompactionSummary) -> String {
   format!(
@@ -29,13 +25,7 @@ pub fn rendered_summary(summary: &CompactionSummary) -> String {
   )
 }
 
-/// The summary text of a `pi.compaction` entry as transcripts show it: the
-/// typed summary's [`summary_body`], or the model text of a summary the
-/// built-in summarizer wrote.
-///
 /// # Errors
-///
-/// The entry's data does not decode.
 pub fn compaction_summary_text(entry: &EntryRecord) -> Result<String, JsonError> {
   let Some(compaction) = COMPACTION_ENTRY.narrow(entry.clone())? else {
     return Ok(String::new());
@@ -49,8 +39,6 @@ pub fn compaction_summary_text(entry: &EntryRecord) -> Result<String, JsonError>
   })
 }
 
-/// What update mode continues from: the previous summary text (`None` when
-/// nothing summarizable remains) and the file lists it carried.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub(crate) struct PreviousSummary {
   pub(crate) summary: Option<String>,
@@ -58,12 +46,7 @@ pub(crate) struct PreviousSummary {
   pub(crate) modified_files: Vec<String>,
 }
 
-/// The [`PreviousSummary`] of a compaction head: its typed summary, or the
-/// model text of a summary the built-in summarizer wrote (no file lists).
-///
 /// # Errors
-///
-/// The entry's data does not decode.
 pub(crate) fn previous_summary(head: &EntryRecord) -> Result<PreviousSummary, JsonError> {
   let Some(compaction) = COMPACTION_ENTRY.narrow(head.clone())? else {
     return Ok(PreviousSummary::default());
@@ -83,16 +66,8 @@ pub(crate) fn previous_summary(head: &EntryRecord) -> Result<PreviousSummary, Js
   })
 }
 
-/// Maximum characters kept from the retained tail for the recency anchor
-/// (TS #2385 `RECENT_STATE_ANCHOR_MAX_CHARS`); the end holds the newest
-/// state.
 const RECENT_STATE_ANCHOR_MAX_CHARS: usize = 2_000;
 
-/// The newest retained assistant text — the recency anchor (TS #2385
-/// `extractRecentStateAnchor`) — over the kept tail's model messages,
-/// oldest-first: scanning newest-first, the first assistant message whose
-/// text blocks join to non-empty trimmed text wins; a longer text keeps
-/// its tail. Assistants without text (tool-call or thinking-only) skip.
 #[must_use]
 pub fn recent_state_anchor<'a>(
   messages: impl DoubleEndedIterator<Item = &'a Message>,
@@ -116,8 +91,6 @@ pub fn recent_state_anchor<'a>(
   None
 }
 
-/// The first user text of a model context (the summary a compaction head
-/// entry carries).
 #[must_use]
 pub fn user_text(messages: &[Message]) -> Option<&str> {
   let [Message::User(user), ..] = messages else {
@@ -129,16 +102,12 @@ pub fn user_text(messages: &[Message]) -> Option<&str> {
   }
 }
 
-/// The messages of `entries` in order, flattened (each entry's model
-/// context in entry order).
 pub fn flattened_models<'a>(
   entries: impl DoubleEndedIterator<Item = &'a EntryRecord>,
 ) -> impl DoubleEndedIterator<Item = &'a Message> {
   entries.filter_map(|entry| entry.model.as_deref()).flatten()
 }
 
-/// The session wire shape of `messages` (the summarizer's serializer
-/// input): the same JSON round-trip the refinement planner uses.
 pub fn agent_messages<'a>(
   messages: impl Iterator<Item = &'a Message>,
 ) -> anyhow::Result<Vec<AgentMessage>> {

@@ -1,21 +1,7 @@
-# ffi_cache_marks: the entry of the compiled Bend core for the cache-mark
-# budget of one provider request (bend/cache_marks.bend; Rust: eukhe-bend
-# rules/cache_marks.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  0, marked (Nat)                       the excess question
-#            1, placed (Nat), wants (List<Bool>)   the budget question
-#   reply    excess: 0 none | 1, the error text (String)
-#            budget: one Bool per wanted mark (List<Bool>)
-#
-# Malformed input, or input left after the request, answers
-# `E cache_marks: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./cache_marks.bend as Cm
 
-# A request of the entry
 type Req is Data:
   QExcess{marked: Nat}
   QGrant{placed: Nat, wants: List<&2, Bool>}
@@ -54,12 +40,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# The entry
-# ---------
 
 def put_excess(m: Maybe<&2, String>) -> String:
   match m:
@@ -68,7 +50,6 @@ def put_excess(m: Maybe<&2, String>) -> String:
     case Some{e}:
       W.put_nat(1n, W.put_str(e, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QExcess{n}:
@@ -90,6 +71,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("cache_marks: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_note_leak
-# Both texts compute to note.rs's fixed words around the markup, the reason,
-# the row and the cap.
-
 import Base
 import ../../bend/retry_note.bend as Rn
 import ../../laws/retry_note.bend as RetryNote

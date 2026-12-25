@@ -9,15 +9,10 @@ use serde::{Deserialize, Serialize};
 use super::files::{self, Listing};
 use super::{ChildWorkspace, MAX_WORKSPACE_FILES};
 
-/// The paths a [`WorkspaceDrift`] names; the others are only counted.
 const NAMED_PATHS: usize = 8;
 
-/// eukhe's own state directory in a project: its writes are no change of
-/// the tree a check judges.
 const EUKHE_DIR: &str = ".eukhe";
 
-/// One path's stat: a write, a replacement and a mode change each change
-/// it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Stat {
   inode: u64,
@@ -39,17 +34,13 @@ impl Stat {
   }
 }
 
-/// What a workspace held at one moment.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum TreeStamp {
-  /// Each listed path's stat; `None`: listed (a tracked file) but gone.
   Taken(BTreeMap<PathBuf, Option<Stat>>),
-  /// No stamp, and why.
   Missing(String),
 }
 
 impl TreeStamp {
-  /// Stamp the workspace at `dir`.
   #[tracing::instrument(level = "debug")]
   pub(crate) async fn take(dir: &Path) -> Self {
     let git = if ChildWorkspace::copy_at(dir).is_some() {
@@ -75,7 +66,6 @@ impl TreeStamp {
       .unwrap_or_else(|error| Self::Missing(format!("the stat task failed: {error}")))
   }
 
-  /// The drift from `self` to the later stamp `after`.
   #[must_use]
   pub(crate) fn drift(&self, after: &Self) -> WorkspaceDrift {
     match (self, after) {
@@ -109,8 +99,6 @@ impl TreeStamp {
   }
 }
 
-/// The not ignored paths under `dir`, or why there are none: past
-/// [`MAX_WORKSPACE_FILES`] the walk stops.
 fn bounded_walk(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {
   let paths = files::walked(dir, Listing::NotIgnored, Vec::new())
     .take(MAX_WORKSPACE_FILES + 1)
@@ -125,7 +113,6 @@ fn bounded_walk(dir: &Path) -> Result<BTreeSet<PathBuf>, String> {
   Ok(paths)
 }
 
-/// The stamp of `paths` under `dir`, `.eukhe` left out.
 fn stats(dir: &Path, paths: BTreeSet<PathBuf>) -> TreeStamp {
   let mut stamp = BTreeMap::new();
   for path in paths {
@@ -143,21 +130,15 @@ fn stats(dir: &Path, paths: BTreeSet<PathBuf>) -> TreeStamp {
   TreeStamp::Taken(stamp)
 }
 
-/// Whether a workspace's files changed while a check or a job ran.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub enum WorkspaceDrift {
-  /// No listed path changed: the result judged the tree as it stands.
   Held,
-  /// `count` paths changed (by the run itself or by another writer);
-  /// `paths` names the first of them.
   Changed { count: u64, paths: Vec<String> },
-  /// No stamp at the start or the end.
   Unknown { reason: String },
 }
 
 impl WorkspaceDrift {
-  /// The drift of a record written before drifts were stamped.
   #[must_use]
   pub fn unrecorded() -> Self {
     Self::Unknown {
@@ -165,8 +146,6 @@ impl WorkspaceDrift {
     }
   }
 
-  /// The drift of a run named `what` ("the check", "the job") as the
-  /// model reads it; `None` when the workspace held.
   #[must_use]
   pub fn text(&self, what: &str) -> Option<String> {
     let Self::Changed { count, paths } = self else {

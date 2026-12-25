@@ -9,8 +9,6 @@ use tokio::task::JoinHandle;
 
 use super::{lock, Memory, NoModel};
 
-/// A memory owner at the real socket boundary. Its first keyed append remains
-/// admitted but unanswered until released; cancellation frames are a test failure.
 pub(super) struct MemoryPeer {
   pub(super) memory: Memory,
   entered: oneshot::Receiver<()>,

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW lines_entry_left_over_spelled
-#
-# PROOF: per request: the spec's runs are the entry's put_run (lea_runs),
-# they and the carry read back with the rest untouched (fln_runs,
-# fdlrt_end); a projection reads back likewise (fdlrt_proj); the end check
-# then sees the char left and answers the error form.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/ffi_doc_lines.bend as Fdl
@@ -16,7 +9,6 @@ import ../base/ffi_doc_lines/round_trip.bend as LFdlRoundTrip
 import ./lines_entry_refines.bend as PLinesEntryRefines
 import ./lines_entry_answers.bend as PLinesEntryAnswers
 
-# a plan with input after it
 def llo_plan(+rs: List<&2, Dl.Run>, +c: Dl.End, +h: {DocLines.lines.WireFits(rs) == True{} : Bool}, +left: String) ->
   {Fdl.ffi(DocLines.lines.spell_req_on(DocLines.lines.Plan{rs, c}, left)) == Fdl.run.done(rs, c, Wr.end(left)) : String}:
   +tail = LawsBase.proj_spell_end(c, left)
@@ -26,13 +18,11 @@ def llo_plan(+rs: List<&2, Dl.Run>, +c: Dl.End, +h: {DocLines.lines.WireFits(rs)
   %Equal.sym(Wr.Dec<Dl.End>, Fdl.get_end(tail), Wr.Got{c, left}, LFdlRoundTrip.fdlrt_end(c, left)) : {Fdl.run.carry(rs, _) == ans : String}
   {==}
 
-# a load with input after it
 def llo_load(+p: Dl.Proj, h: {LawsBase.proj_fits(p) == True{} : Bool}, +left: String) ->
   {Fdl.ffi(DocLines.lines.spell_req_on(DocLines.lines.Load{p}, left)) == Fdl.load.done(p, Wr.end(left)) : String}:
   %Equal.sym(Wr.Dec<Dl.Proj>, Fdl.get_proj(LawsBase.proj_spell(p, left)), Wr.Got{p, left}, LFdlRoundTrip.fdlrt_proj(p, left, h)) : {Fdl.load.run(_) == Fdl.load.done(p, Wr.end(left)) : String}
   {==}
 
-# a write with input after it
 def llo_write(+p: Dl.Proj, +q: Dl.Proj, +h: {Bool.and(LawsBase.proj_fits(p), LawsBase.proj_fits(q)) == True{} : Bool}, +left: String) ->
   {Fdl.ffi(DocLines.lines.spell_req_on(DocLines.lines.Write{p, q}, left)) == Fdl.write.done(p, q, Wr.end(left)) : String}:
   +tail = LawsBase.proj_spell(q, left)

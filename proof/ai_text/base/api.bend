@@ -1,9 +1,3 @@
-# eukhe: lemmas of the R2 proofs (api_version): the walk over the text
-# reaches a part with the start flag the spec computes (aita.walk); a part
-# "v" ++ D ++ B is a version (aita.ver_ok); a version is that shape
-# (aita.ver_sound); a hit of the walk is such a part after a place that
-# ends with `/` or the text's start (aita.go_sound).
-
 import Base
 import ../../../bend/phrase.bend as P
 import ../../../bend/model_name.bend as M
@@ -14,7 +8,6 @@ import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../model_name/base.bend as LA
 import ./dig.bend as LD
 
-# the code's end of a part is the spec's
 def aita.at_end_eq(b: String) -> {T.at_end(b) == AiText.sp_part_end(b) : Bool}:
   match b:
     case SNil{}:
@@ -24,7 +17,6 @@ def aita.at_end_eq(b: String) -> {T.at_end(b) == AiText.sp_part_end(b) : Bool}:
         case Chr{xc}:
           {==}
 
-# a lazy `or` whose left side is True is True
 def aita.or_lt(y: Bool, -z: Bool, ey: {y == True{} : Bool}) -> {P.pm.or(y, u => z) == True{} : Bool}:
   match y:
     case True{}:
@@ -32,7 +24,6 @@ def aita.or_lt(y: Bool, -z: Bool, ey: {y == True{} : Bool}) -> {P.pm.or(y, u => 
     case False{}:
       LA.mnb.absurd_f({P.pm.or(False{}, u => z) == True{} : Bool}, ey)
 
-# one or more digits are not none
 def aita.digs_ne(d: String, h: {AiText.sp_digs(d) == True{} : Bool}) -> {Bool.not(String.is_empty(d)) == True{} : Bool}:
   match d:
     case SNil{}:
@@ -48,10 +39,6 @@ def aita.drop(-d: String, -r: String, p: {T.dig.take(String.append(d, r)) == d :
   (a, b) = p
   b
 
-# Complete
-# --------
-
-# the walk over a reaches what follows with the start flag of the spec
 def aita.walk(a: String, +u: String, st: Bool, h: {T.api.go(u, AiText.sp_last_slash(a, st)) == True{} : Bool}) -> {T.api.go(String.append(a, u), st) == True{} : Bool}:
   match a:
     case SNil{}:
@@ -61,7 +48,6 @@ def aita.walk(a: String, +u: String, st: Bool, h: {T.api.go(u, AiText.sp_last_sl
         case Chr{+xc}:
           LA.mnb.or_rl(P.pm.and(st, w => T.ver(SCon{Chr{xc}, String.append(t, u)})), T.api.go(String.append(t, u), U32.is_eq(xc, 47)), aita.walk(t, u, U32.is_eq(xc, 47), h))
 
-# the text after B begins with no digit
 def aita.nodig_tail(m: Maybe<&2, String>, +b: String, hb: {AiText.sp_part_end(b) == True{} : Bool}) -> {AiText.sp_no_dig(String.append(AiText.sp_beta(m), b)) == True{} : Bool}:
   match m:
     case None{}:
@@ -79,7 +65,6 @@ def aita.nodig_tail(m: Maybe<&2, String>, +b: String, hb: {AiText.sp_part_end(b)
 def aita.at_end_t(+b: String, hb: {AiText.sp_part_end(b) == True{} : Bool}) -> {T.at_end(b) == True{} : Bool}:
   Equal.trans(Bool, T.at_end(b), AiText.sp_part_end(b), True{}, aita.at_end_eq(b), hb)
 
-# after the digits, B and the end of the part pass
 def aita.tail_ok(m: Maybe<&2, String>, +b: String, hm: {AiText.sp_beta_ok(m) == True{} : Bool}, hb: {AiText.sp_part_end(b) == True{} : Bool}) -> {T.ver.tail(String.append(AiText.sp_beta(m), b)) == True{} : Bool}:
   match m:
     case None{}:
@@ -89,7 +74,6 @@ def aita.tail_ok(m: Maybe<&2, String>, +b: String, hm: {AiText.sp_beta_ok(m) == 
       %Equal.sym(String, T.dig.drop(String.append(e, b)), b, aita.drop(e, b, LD.aitd.app(e, b, hm, aita.nodig_tail(None{}, b, h2)))) : {T.at_end(_) == True{} : Bool}
       aita.at_end_t(b, h2)
 
-# "v" ++ D ++ B, the part ending there, is a version
 def aita.ver_ok(+d: String, +m: Maybe<&2, String>, +b: String, hd: {AiText.sp_digs(d) == True{} : Bool}, hm: {AiText.sp_beta_ok(m) == True{} : Bool}, hb: {AiText.sp_part_end(b) == True{} : Bool}) -> {T.ver(String.append("v", String.append(d, String.append(AiText.sp_beta(m), b)))) == True{} : Bool}:
   +y = String.append(AiText.sp_beta(m), b)
   +w = String.append(d, y)
@@ -99,16 +83,12 @@ def aita.ver_ok(+d: String, +m: Maybe<&2, String>, +b: String, hd: {AiText.sp_di
   %Equal.sym(String, T.dig.drop(w), y, aita.drop(d, y, LD.aitd.app(d, y, LD.aitd.digs_digits(d, h2), aita.nodig_tail(m, b, hb2)))) : {P.pm.and(Bool.not(String.is_empty(d)), u => T.ver.tail(_)) == True{} : Bool}
   LA.mnb.and_lt(Bool.not(String.is_empty(d)), T.ver.tail(y), aita.digs_ne(d, h2), aita.tail_ok(m, b, hm, hb2))
 
-# a version at the text's start, or after a `/`, is a hit
 def aita.go_here(+u: String, h: {T.ver(u) == True{} : Bool}) -> {T.api.go(u, True{}) == True{} : Bool}:
   match u:
     case SNil{}:
       LA.mnb.absurd_f({T.api.go(SNil{}, True{}) == True{} : Bool}, h)
     case SCon{+x, +t}:
       aita.or_lt(T.ver(SCon{x, t}), T.api.go(t, Char.is_eq(x, '/')), h)
-
-# Sound
-# -----
 
 def aita.TP(y: String) -> Type:
   Sigma<&1, &1, Maybe<&2, String>, m => Sigma<&1, &1, String, b => {y == String.append(AiText.sp_beta(m), b) : String} & ({AiText.sp_beta_ok(m) == True{} : Bool} & {AiText.sp_part_end(b) == True{} : Bool})>>
@@ -150,7 +130,6 @@ def aita.ver_at(-s: String, m0: Maybe<&2, String>, v: LA.mnb.SP("v", s, m0), h: 
       +e = Equal.trans(Bool, Bool.and(a, b), P.pm.and(a, u => b), True{}, Equal.sym(Bool, P.pm.and(a, u => b), Bool.and(a, b), LA.mnb.and_lazy(a, b)), h)
       aita.ver_fin(s, w, v, LA.mnb.and_l(a, b, e), aita.tail_sound(T.dig.drop(w), T.at_end(T.dig.drop(w)), {==}, LA.mnb.and_r(a, b, e)))
 
-# a version is "v" ++ D ++ B, the part ending there
 def aita.ver_sound(+s: String, h: {T.ver(s) == True{} : Bool}) -> aita.VP(s):
   aita.ver_at(s, M.strip("v", s), LA.mnb.sp("v", s), h)
 
@@ -179,8 +158,6 @@ def aita.go_or(+xc: U32, +t: String, +st: Bool, c: Bool, ec: {P.pm.and(st, w => 
     case False{}:
       aita.next(xc, t, st, ih(h))
 
-# a hit of the walk is a version part after a place that ends with `/`
-# (or the start, with the start flag)
 def aita.go_sound(s: String, +st: Bool, h: {T.api.go(s, st) == True{} : Bool}) -> aita.GS(s, st):
   match s:
     case SNil{}:

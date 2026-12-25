@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_delete_only_below
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -16,14 +14,6 @@ import ./base/tree/above.bend as LATreeAbove
 import ./base/tree/has.bend as LATreeHas
 import ./base/tree/sorted.bend as LATreeSorted
 
-# Delete: only below
-# ------------------
-# While prune walks the tree, every key in gone is x or below the rest
-# of the walk, is not 0 (x is not the root; a node's key is above its
-# parent's), and is not a key of the kept nodes; and every kept key is
-# below the rest of the walk.
-
-# f holds for every key of gone
 def pt.All(gone: List<&2, Nat>, -f: Nat -> Bool) -> Data:
   match gone:
     case Nil{}:
@@ -72,7 +62,6 @@ def pt.ng_snoc(gone: List<&2, Nat>, +B: List<&2, Tr.Ent>, +e: Tr.Ent, a: pt.All(
       +nc = LATreeHas.pt.has_miss(e, Nil{}, g, LNat.pt.ne_comm(g, Tr.Ent.k(e), ng))
       (pt.not_has_app(B, [e], g, LLogicBool.not_true_implies_false(Tr.has(B, g), hd), nc), pt.ng_snoc(gs, B, e, tl, LALogic.pt.or_r(Nat.is_eq(g, Tr.Ent.k(e)), Tr.elem(gs, Tr.Ent.k(e)), ne)))
 
-# every kept node is below the rest of the walk
 def pt.blw(B: List<&2, Tr.Ent>, +s: List<&2, Tr.Ent>) -> Bool:
   match B:
     case Nil{}:
@@ -105,7 +94,6 @@ def pt.blw_has(B: List<&2, Tr.Ent>, +e: Tr.Ent, +r: List<&2, Tr.Ent>, +bw: {pt.b
       +ne = LNat.pt.lt_ne(Tr.Ent.k(b), Tr.Ent.k(e), LLogicBool.and_l(i, pt.blw(bs, e <> r), bw))
       Equal.trans(Bool, Tr.has(b <> bs, Tr.Ent.k(e)), Tr.has(bs, Tr.Ent.k(e)), False{}, LATreeHas.pt.has_miss(b, bs, Tr.Ent.k(e), ne), pt.blw_has(bs, e, r, LLogicBool.and_r(i, pt.blw(bs, e <> r), bw)))
 
-# a key above a parent is not the root
 def pt.lt_nz(+p: Nat, k: Nat, lt: {Nat.is_lt(p, k) == True{} : Bool}) -> {Bool.not(Nat.is_eq(k, 0n)) == True{} : Bool}:
   match k:
     case 0n:
@@ -170,14 +158,12 @@ def pt.ob_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.
           +tl = Equal.trans(Bool, Tr.only_below(r, x, R), Tr.only_below(r, x, List.append(&2, Tr.Ent, B2, P)), True{}, Equal.cong(List<&2, Tr.Ent>, Bool, l => Tr.only_below(r, x, l), R, List.append(&2, Tr.Ent, B2, P), Equal.sym(List<&2, Tr.Ent>, List.append(&2, Tr.Ent, B2, P), R, LAList.pt.app_snoc(B, e, P))), ih)
           LBool.tree.pt.and_t(Bool.or(Tr.has(R, k), Bool.or(Nat.is_eq(k, x), Bool.and(Bool.not(Nat.is_eq(p, 0n)), Bool.not(Tr.has(R, p))))), Tr.only_below(r, x, R), hd, tl)
 
-# a prune of a node (not the root) removes only its subtree
 def pt.only_below_nz(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, +x: Nat, nz: {Nat.is_eq(x, 0n) == False{} : Bool}) -> {Tr.only_below(t, x, Tr.prune(t, x)) == True{} : Bool}:
   +i1 = {(LABool.pt.or_tl(Nat.is_eq(x, x), Tr.above(x, t), Equal.sym(Bool, True{}, Nat.is_eq(x, x), LANat.pt.eq_refl(x))), Unit{}) : pt.All([x], z => Bool.or(Nat.is_eq(z, x), Tr.above(z, t)))}
   +i2 = {(LBool.pt.not_t(Nat.is_eq(x, 0n), nz), Unit{}) : pt.All([x], z => Bool.not(Nat.is_eq(z, 0n)))}
   +i3 = {({==}, Unit{}) : pt.All([x], z => Bool.not(Tr.has(Nil{}, z)))}
   pt.ob_go(t, [x], Tr.gone.at(t, [x]), {==}, x, t, Nil{}, i1, i2, i3, {==}, LLogicBool.and_l(Tr.sorted(t), Tr.rooted(t), good), LLogicBool.and_r(Tr.sorted(t), Tr.rooted(t), good))
 
-# a tree that keeps every node drops none
 def pt.ob_all(s: List<&2, Tr.Ent>, +x: Nat, +r: List<&2, Tr.Ent>, +ah: {LALogic.pt.allhas(s, r) == True{} : Bool}) -> {Tr.only_below(s, x, r) == True{} : Bool}:
   match s:
     case Nil{}:
@@ -187,7 +173,6 @@ def pt.ob_all(s: List<&2, Tr.Ent>, +x: Nat, +r: List<&2, Tr.Ent>, +ah: {LALogic.
       +o = Bool.or(Nat.is_eq(Tr.Ent.k(e), x), Bool.and(Bool.not(Nat.is_eq(Tr.Ent.p(e), 0n)), Bool.not(Tr.has(r, Tr.Ent.p(e)))))
       LBool.tree.pt.and_t(Bool.or(i, o), Tr.only_below(rest, x, r), LABool.pt.or_tl(i, o, LLogicBool.and_l(i, LALogic.pt.allhas(rest, r), ah)), pt.ob_all(rest, x, r, LLogicBool.and_r(i, LALogic.pt.allhas(rest, r), ah)))
 
-# a delete of the root changes nothing; of a node, removes its subtree
 def delete_only_below(+t: List<&2, Tr.Ent>, +good: {Tr.sound(t) == True{} : Bool}, +x: Nat) -> {Tr.only_below(t, x, Tr.apply(t, Tr.Do{Tr.Del{x}})) == True{} : Bool}:
   match x:
     case 0n:

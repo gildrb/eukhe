@@ -8,7 +8,6 @@ use std::sync::{Arc, Mutex, PoisonError};
 
 use serde_json::{json, Value};
 
-/// The wire API of one request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum Dialect {
   AnthropicMessages,
@@ -23,23 +22,18 @@ pub struct Logged {
 
 pub struct ProviderMock {
   log: Arc<Mutex<Vec<Logged>>>,
-  /// The HTTP failures each dialect's logged requests get (a dead
-  /// provider a session is pointed at).
   failures: Arc<Mutex<HashMap<Dialect, (u16, String)>>>,
   port: u16,
 }
 
-/// The answer's text of request `index` (one-based).
 pub fn answer(index: usize) -> String {
   format!("Answer {index}.")
 }
 
-/// The thinking signature of request `index`.
 pub fn signature(index: usize) -> String {
   format!("SIG-{index}")
 }
 
-/// The encrypted reasoning of request `index`.
 pub fn encrypted(index: usize) -> String {
   format!("ENC-{index}")
 }
@@ -67,8 +61,6 @@ impl ProviderMock {
     }
   }
 
-  /// Fail every logged request of `dialect` with `status` and `body`
-  /// (the provider's error JSON) for the rest of the mock's life.
   pub fn fail_dialect(&self, dialect: Dialect, status: u16, body: &str) {
     self
       .failures
@@ -77,7 +69,6 @@ impl ProviderMock {
       .insert(dialect, (status, body.to_owned()));
   }
 
-  /// A copy of the request log.
   pub fn log(&self) -> Vec<Logged> {
     self
       .log
@@ -86,8 +77,6 @@ impl ProviderMock {
       .clone()
   }
 
-  /// A `models.json` with one thinking model per dialect:
-  /// `mock-anthropic/claude-mock` and `mock-openai/gpt-mock`.
   pub fn models_json(&self) -> Value {
     let model = |id: &str| {
       json!({
@@ -118,13 +107,10 @@ impl ProviderMock {
   }
 }
 
-/// The request line's path and the JSON body; `None` for anything that is
-/// no POST with a body.
 fn read_request(stream: &TcpStream) -> Option<(String, Value)> {
   let mut reader = BufReader::new(stream.try_clone().ok()?);
   let mut request_line = String::new();
   reader.read_line(&mut request_line).ok()?;
-  // The path without its query (`/v1/messages?beta=true`).
   let path = request_line
     .strip_prefix("POST ")?
     .split_whitespace()
@@ -169,8 +155,6 @@ fn serve(
     let _ = stream.write_all(b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\n\r\n");
     return;
   };
-  // A request without tools is a side request (the conversation's title):
-  // answered with text, kept out of the log and the request count.
   let side = body["tools"].as_array().is_none_or(Vec::is_empty);
   let index = if side {
     0
@@ -194,8 +178,6 @@ fn serve(
         .and_then(|input| input.last())
         .is_some_and(|last| last["type"] == "function_call_output"),
     };
-  // A scripted failure ends every logged request of the dialect (a side
-  // request like the title still gets its text answer).
   if let Some((status, body)) = (!side)
     .then(|| {
       failures
@@ -239,13 +221,11 @@ fn sse(events: &[Value]) -> String {
   })
 }
 
-/// The HTTP reason phrase of the statuses the mock answers with.
 fn reason_phrase(status: u16) -> &'static str {
   match status {
     401 => "Unauthorized",
     403 => "Forbidden",
     404 => "Not Found",
-    // The dead-end statuses the suites script: 429 and the rest.
     429 => "Too Many Requests",
     _ => "Internal Server Error",
   }
@@ -326,7 +306,6 @@ fn responses_events(index: usize, after_tool: bool) -> String {
   ])
 }
 
-/// `^[a-zA-Z0-9_-]{1,max}$`.
 fn is_plain_id(id: &str, max: usize) -> bool {
   !id.is_empty()
     && id.len() <= max
@@ -335,9 +314,6 @@ fn is_plain_id(id: &str, max: usize) -> bool {
       .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-')
 }
 
-/// What a request replays of the conversation, for whole-object checks:
-/// the tool call ids in order, the reasoning it replays natively (thinking
-/// signatures, encrypted reasoning), and its thinking settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Replay {
   pub dialect: Dialect,
@@ -355,11 +331,6 @@ fn replayed(dialect: Dialect, tool_ids: &[&str], reasoning: &[String], thinking:
   }
 }
 
-/// The six requests of a session at thinking level `low` that runs one
-/// prompt on `mock-anthropic/claude-mock`, one on `mock-openai/gpt-mock`,
-/// and one back on `mock-anthropic/claude-mock`, each prompt one tool call
-/// and its result: each request replays every tool call under an id its
-/// API takes, only its own model's reasoning natively, at `low`.
 pub fn switched_session_replays() -> Vec<Replay> {
   let anthropic_low = json!({
       "thinking": { "type": "enabled", "budget_tokens": 2048, "display": "summarized" },
@@ -397,11 +368,6 @@ pub fn switched_session_replays() -> Vec<Replay> {
   ]
 }
 
-/// Check `logged` against its dialect's rules and return its [`Replay`].
-/// Anthropic Messages: every `tool_result` answers a `tool_use` of the
-/// assistant message before it; ids match `^[a-zA-Z0-9_-]{1,64}$`.
-/// Responses: every `function_call_output` answers an earlier
-/// `function_call`; call ids plain, item ids `fc_…`, both at most 64.
 pub fn replay(logged: &Logged) -> Replay {
   match logged.dialect {
     Dialect::AnthropicMessages => anthropic_replay(&logged.body),

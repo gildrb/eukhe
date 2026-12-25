@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW sweep_never_young_real
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging

@@ -37,7 +37,6 @@ fn url(model: &ClassifierModel) -> Result<url::Url, Thrown> {
   )
 }
 
-/// `{ model: model.id, input: request }`.
 fn payload(model: &ClassifierModel, request: JsonObject) -> JsonValue {
   let mut body = JsonObject::new();
   body.insert("model".to_owned(), JsonValue::from(model.id.as_ref()));
@@ -79,8 +78,6 @@ static TRANSPORT: SystemOneTransport = SystemOneTransport {
   output,
 };
 
-/// Cloudflare Workers AI System One classification with public `bool`
-/// values mapped to wire-level `noul`.
 #[must_use]
 pub fn classifier() -> ProviderClassifier {
   ProviderClassifier {

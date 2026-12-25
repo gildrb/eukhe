@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_save_keeps_others
-# Both sides read y through settings.json, the global store and the
-# project's in a row (LS.sv.app); the write leaves the global store's
-# layer of y (LS.sv.save_keeps).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

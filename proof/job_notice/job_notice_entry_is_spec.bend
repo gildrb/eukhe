@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_notice_entry_is_spec
-#
-# PROOF: the eight inputs; the entry computes on each spelled request.
-
 import Base
 import ../../bend/job_notice.bend as JN
 import ../../laws/job_notice.bend as JobNotice

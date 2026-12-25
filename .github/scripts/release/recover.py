@@ -25,8 +25,6 @@ def digest(file: Path) -> str:
 
 
 def check_provenance(run: int, files: dict[str, str], records: list[dict]) -> None:
-  # Compare against GitHub's independent attestation records, not another
-  # checksum file inside the downloaded artifact. Prepare may be an earlier attempt.
   for record in records:
     payload = record["bundle"]["dsseEnvelope"]["payload"]
     statement = json.loads(base64.b64decode(payload, validate=True))
@@ -201,7 +199,6 @@ def recover(run: int, root: Path, publish: bool) -> None:
       ],
       check=True,
     )
-  # The original publish job verifies remote digests before writing the Nix pin.
   subprocess.run(["gh", "run", "rerun", str(run), "-R", REPO, "--failed"], check=True)
 
 

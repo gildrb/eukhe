@@ -24,7 +24,7 @@ fn graceful_shutdown(socket: &Path) {
   let mut reader = BufReader::new(stream);
   let mut writer = write_half;
   let mut hello = String::new();
-  let _ = reader.read_line(&mut hello); // daemon_hello
+  let _ = reader.read_line(&mut hello);
   let command = serde_json::json!({
       "type": "command",
       "id": "test-shutdown",

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_none
-#
-# PROOF: `/autonomous` reads the words; none: the status.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

@@ -114,8 +114,6 @@ class DecoderManifest(unittest.TestCase):
         *dist.glob("*.debug.gz"),
       ):
         shutil.copy2(path, incoming / path.name)
-      # The publish job receives one target per artifact. Test that each
-      # merged row is independently valid after a shared-out-dir build.
       for target, _ in TARGETS:
         single = root / f"single-{target}" / f"artifacts-{target}"
         single.mkdir(parents=True)

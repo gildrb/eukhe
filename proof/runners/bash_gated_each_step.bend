@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW bash_gated_each_step
-#
-# PROOF: closed: the lookup computes.
-
 import Base
 import ../../bend/runners.bend as Ru
 import ../../bend/ffi_runners.bend as FRu

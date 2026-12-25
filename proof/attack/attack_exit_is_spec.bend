@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_exit_is_spec
-#
-# PROOF: by cases on whether every check holds (LS.sv.holds), certified as the
-# spec's (LA.am.exit).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

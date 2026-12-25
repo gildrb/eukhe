@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW launcher_ffi_reads_only_requests
-#
-# Each decoder layer that answers Got gives the prefix of its input as the
-# laws spell it (the wire's exactness laws wire_nat_exact,
-# wire_bool_exact) and every Nat it read fits the wire
-# (wire_nat_decoded_fits); a predicate per layer (lr.NatOk .. lr.AskOk)
-# carries that, and each layer is proven from the one below it. The
-# answers of a commit: induction on the count. At the end, input left
-# over, a Bad layer or an unknown tag answers the error form, which the
-# premise refutes.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/launcher.bend as La
@@ -20,9 +9,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LLa
-
-# The wire's primitives
-# ---------------------
 
 def lr.NatOk(s: String, r: Wr.Dec<Nat>) -> Type:
   match r:
@@ -59,10 +45,6 @@ def lr.bool_go(+s: String, r: Wr.Dec<Bool>, er: {Wr.get_bool(s) == r : Wr.Dec<Bo
 def lr.bool(+s: String) -> lr.BoolOk(s, Wr.get_bool(s)):
   lr.bool_go(s, Wr.get_bool(s), {==})
 
-# The request
-# -----------
-
-# the request a with rest after it
 def lr.sp(a: La.Ask, rest: String) -> String:
   match a:
     case La.AskPrompt{c}:
@@ -100,8 +82,6 @@ def lr.AskOk(s: String, r: Wr.Dec<La.Ask>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# A run start, a quiesce
-
 def lr.prompt(-s: String, -s1: String, e0: {s == Wr.put_nat(0n, s1) : String}, r: Wr.Dec<Bool>, h: lr.BoolOk(s1, r)) -> lr.AskOk(s, FLa.get_prompt(r)):
   match r:
     case Wr.Got{c, s2}:
@@ -122,8 +102,6 @@ def lr.quiesce(-s: String, -s1: String, e0: {s == Wr.put_nat(1n, s1) : String}, 
       lr.quiesce_closed(s, s1, b, s2, e0, h, Wr.get_bool(s2), lr.bool(s2))
     case Wr.Bad{}:
       Unit{}
-
-# The commit: the answers, by count
 
 def lr.AnsOk(s: String, m: Nat, r: Wr.Dec<List<&2, Bool>>) -> Type:
   match r:
@@ -176,8 +154,6 @@ def lr.commit(-s: String, -s0: String, e0: {s == Wr.put_nat(2n, s0) : String}, r
     case Wr.Bad{}:
       Unit{}
 
-# An adoption: the worker's build
-
 def lr.adopt_some(-s: String, -s1: String, -s2: String, e0: {s == Wr.put_nat(3n, s1) : String}, e1: {s1 == Wr.put_nat(1n, s2) : String}, r: Wr.Dec<Nat>, h: lr.NatOk(s2, r)) -> lr.AskOk(s, FLa.get_adopt.some(r)):
   match r:
     case Wr.Got{n, s3}:
@@ -200,9 +176,6 @@ def lr.adopt(-s: String, -s1: String, e0: {s == Wr.put_nat(3n, s1) : String}, r:
           Unit{}
     case Wr.Bad{}:
       Unit{}
-
-# The request, whole
-# ------------------
 
 def lr.ask(-s: String, r: Wr.Dec<Nat>, h: lr.NatOk(s, r)) -> lr.AskOk(s, FLa.get_ask.go(r)):
   match r:
@@ -228,8 +201,6 @@ def lr.ask(-s: String, r: Wr.Dec<Nat>, h: lr.NatOk(s, r)) -> lr.AskOk(s, FLa.get
 def lr.G(s: String) -> Type:
   &a: La.Ask -> ({s == Launcher.spell_ask(a) : String} & {Launcher.ask_fits(a) == True{} : Bool})
 
-# nothing left after the request: s is its spelling; anything else is the
-# error form, which ok refutes
 def lr.fin(-s: String, r: Wr.Dec<La.Ask>, h: lr.AskOk(s, r), ok: {LawsBase.wire_opens_err(FLa.run(r)) == False{} : Bool}) -> lr.G(s):
   match r:
     case Wr.Got{+a, rest}:

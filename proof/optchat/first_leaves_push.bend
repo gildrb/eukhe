@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW first_leaves_push
-
 import Base
 import ../../bend/optchat/fit.bend as OFit
 import ../../bend/optchat/push.bend as OPush

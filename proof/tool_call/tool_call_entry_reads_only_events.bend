@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tool_call_entry_reads_only_events
-# What the entry's event decoder reads is the spelling of an event, then
-# its rest (tre.go: the tag by wire_nat_exact, each Bool by
-# wire_bool_exact, a tag of 2 or more reads nothing); the reply is the
-# error form unless nothing is left, and then the input is the event's
-# spelling.
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc
@@ -16,7 +9,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./base.bend as LA
 
-# an event as the Harness writes it, then rest
 def tre.sp(e: Tc.Ev, rest: String) -> String:
   match e:
     case Tc.Report{}:
@@ -31,7 +23,6 @@ def tre.sp_nil(e: Tc.Ev) -> {tre.sp(e, "") == ToolCall.tc_spell(e) : String}:
     case Tc.End{t, a}:
       {==}
 
-# what the decoder reads is its spelling, then its rest
 def tre.Inv(i: String, d: Wr.Dec<Tc.Ev>) -> Type:
   match d:
     case Wr.Got{e, r}:
@@ -72,8 +63,6 @@ def tre.go(+i: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(i) == r : Wr.Dec<Nat>}) -
 def tre.G(i: String) -> Type:
   Sigma<&1, &1, Tc.Ev, e => {i == ToolCall.tc_spell(e) : String}>
 
-# the end check: nothing left, the input is the event's spelling; anything
-# left is the error form
 def tre.fin(+i: String, +c: Tc.C, +e: Tc.Ev, r: String, pre: {i == tre.sp(e, r) : String}, ok: {String.eq(ToolCall.tc_reply(FTc.step.end(Wr.end(r), c, e)), ToolCall.tc_bad_event()) == False{} : Bool}) -> tre.G(i):
   match r:
     case SNil{}:

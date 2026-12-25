@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW cron_take_refines
-# A job that is not active, or has no next run, stays on both sides. An
-# active job with a next run n: the spec compares n * u with c * u, which
-# is n compared with c (LSc.crsc.le_mul); a due job rolls its next run to
-# the clock plus its interval, added in units by the spec and scaled whole
-# by the model (LSc.crsc.dist), and is claimed by p at its next run when no
-# claim is on record.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

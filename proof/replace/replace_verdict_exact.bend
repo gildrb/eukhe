@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW replace_verdict_exact
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

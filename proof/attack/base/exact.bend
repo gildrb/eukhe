@@ -1,11 +1,3 @@
-# eukhe: lemmas of the entry proofs of area attack (bend/ffi_attack.bend):
-# the request decoder answers Got{q, rest} only for an input that is the
-# spelling of q before rest, every number and count within the wire
-# (axe.req). Per decoder, a predicate on its answer (what it says about its
-# input), carried stage by stage; verify's label, the gauges and the slots
-# by the strength entry's lemmas (SX), the outcomes item by item. No answer
-# of the entry to a request opens with 'E' (axe.answer_ok).
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/strength.bend as St
@@ -26,10 +18,6 @@ import ../../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../../strength/base/exact.bend as SX
 import ./entry.bend as LE
 
-# Tags: the judge's verdict, an outcome
-# -------------------------------------
-
-# what the verdict reader's answer says about its input s
 def axe.AgP(s: String, d: Wr.Dec<Maybe<&2, Bool>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -61,11 +49,9 @@ def axe.agrees_tag(-s: String, d: Wr.Dec<Nat>, np: SX.sx.NP(s, d)) -> axe.AgP(s,
     case Wr.Bad{}:
       Unit{}
 
-# the verdict reader accepts only 0, or 1 then T or F
 def axe.agrees(+s: String) -> axe.AgP(s, FA.get_agrees(Wr.get_nat(s))):
   axe.agrees_tag(s, Wr.get_nat(s), SX.sx.nat(s))
 
-# what the outcome reader's answer says about its input s
 def axe.OP(s: String, d: Wr.Dec<At.Outcome>) -> Type:
   match d:
     case Wr.Got{o, r}:
@@ -92,14 +78,9 @@ def axe.outcome_tag(-s: String, d: Wr.Dec<Nat>, np: SX.sx.NP(s, d)) -> axe.OP(s,
     case Wr.Bad{}:
       Unit{}
 
-# the outcome reader accepts only the tags 0, 1, 2
 def axe.outcome(+s: String) -> axe.OP(s, FA.get_outcome(s)):
   axe.outcome_tag(s, Wr.get_nat(s), SX.sx.nat(s))
 
-# Lists: outcomes
-# ----------------
-
-# what the item reader's answer says about its input s (k items)
 def axe.OIP(s: String, k: Nat, d: Wr.Dec<List<&2, At.Outcome>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -111,7 +92,6 @@ def axe.out_at(+s: String, -d: Wr.Dec<At.Outcome>, ed: {FA.get_outcome(s) == d :
   %ed : axe.OP(s, _)
   axe.outcome(s)
 
-# an item before items read
 def axe.out_cons(-s: String, +c: At.Outcome, +r1: String, -k: Nat, d: Wr.Dec<List<&2, At.Outcome>>, ih: axe.OIP(r1, k, d), cp: axe.OP(s, Wr.Got{c, r1})) -> axe.OIP(s, 1n+k, LawsBase.wire_items.cons(At.Outcome, c, d)):
   match d:
     case Wr.Got{+xs, +r}:
@@ -120,7 +100,6 @@ def axe.out_cons(-s: String, +c: At.Outcome, +r1: String, -k: Nat, d: Wr.Dec<Lis
     case Wr.Bad{}:
       Unit{}
 
-# mm + 1 items, the first read from s as cur
 def axe.out_items(mm: Nat, cur: Wr.Dec<At.Outcome>, +s: String, er: {FA.get_outcome(s) == cur : Wr.Dec<At.Outcome>}) -> axe.OIP(s, 1n+mm, LawsBase.wire_items.then(At.Outcome, cur, r => LawsBase.wire_items(~At.Outcome, ~FA.get_outcome, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -139,7 +118,6 @@ def axe.out_items_of(k: Nat, +s: String) -> axe.OIP(s, k, LawsBase.wire_items(~A
     case 1n+mm:
       axe.out_items(mm, FA.get_outcome(s), s, {==})
 
-# what the list reader's answer says about its input s
 def axe.OLP(s: String, d: Wr.Dec<List<&2, At.Outcome>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -170,15 +148,10 @@ def axe.out_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only a spelled list that fits
 def axe.outcomes(+s: String) -> axe.OLP(s, Wr.get_list(~At.Outcome, ~FA.get_outcome, s)):
   %Equal.sym(Wr.Dec<List<&2, At.Outcome>>, Wr.get_list(~At.Outcome, ~FA.get_outcome, s), LawsBase.wire_read_list(~At.Outcome, ~FA.get_outcome, s), Wire.wire_list_reads_items(~At.Outcome, ~FA.get_outcome, s)) : axe.OLP(s, _)
   axe.out_count(s, Wr.get_nat(s), {==})
 
-# Requests
-# --------
-
-# what the request reader's answer says about its input s
 def axe.QP(s: String, d: Wr.Dec<FA.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -186,7 +159,6 @@ def axe.QP(s: String, d: Wr.Dec<FA.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# 0: an attack's run
 def axe.out_agrees(-s: String, +ran: Bool, +passes: Bool, +differs: Bool, +s4: String, pre: {s == Wr.put_nat(0n, Wr.put_bool(ran, Wr.put_bool(passes, Wr.put_bool(differs, s4)))) : String}, d: Wr.Dec<Maybe<&2, Bool>>, ap: axe.AgP(s4, d)) -> axe.QP(s, FA.get_req.outcome_agrees(ran, passes, differs, d)):
   match d:
     case Wr.Got{+ag, +r}:
@@ -215,7 +187,6 @@ def axe.out_ran(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String}
     case Wr.Bad{}:
       Unit{}
 
-# 1: the label
 def axe.lab_os(-s: String, +l: V.Label, +now: Nat, +gs: List<&2, St.Gauge>, +s4: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(SSW.w_vlabel(l), Wr.put_nat(now, SSW.w_gauges(gs, s4)))) : String}, fnow: {LawsBase.wire_fits(now) == True{} : Bool}, fgs: {SSW.fit_gauges(gs) == True{} : Bool}, d: Wr.Dec<List<&2, At.Outcome>>, op: axe.OLP(s4, d)) -> axe.QP(s, FA.get_req.label_os(l, now, gs, d)):
   match d:
     case Wr.Got{+os, +r}:
@@ -247,7 +218,6 @@ def axe.lab_l(-s: String, +s1: String, pre: {s == Wr.put_nat(1n, s1) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# 2: the exit code
 def axe.ex_os(-s: String, +base: Nat, +now: Nat, +slots: List<&2, V.Slot>, +gs: List<&2, St.Gauge>, +s5: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(base, Wr.put_nat(now, SVW.w_slots(slots, SSW.w_gauges(gs, s5))))) : String}, fb: {LawsBase.wire_fits(base) == True{} : Bool}, fnow: {LawsBase.wire_fits(now) == True{} : Bool}, fsl: {SVW.fit_slots(slots) == True{} : Bool}, fgs: {SSW.fit_gauges(gs) == True{} : Bool}, d: Wr.Dec<List<&2, At.Outcome>>, op: axe.OLP(s5, d)) -> axe.QP(s, FA.get_req.exit_os(base, now, slots, gs, d)):
   match d:
     case Wr.Got{+os, +r}:
@@ -310,13 +280,8 @@ def axe.req_tag(-s: String, d: Wr.Dec<Nat>, np: SX.sx.NP(s, d)) -> axe.QP(s, FA.
     case Wr.Bad{}:
       Unit{}
 
-# the request reader accepts only a spelled request that fits, before the
-# rest of the input
 def axe.req(+s: String) -> axe.QP(s, FA.get_req(Wr.get_nat(s))):
   axe.req_tag(s, Wr.get_nat(s), SX.sx.nat(s))
-
-# The answer
-# ----------
 
 def axe.reply_ok(q: FA.Req) -> {LawsBase.wire_opens_err(SAW.w_reply(q)) == False{} : Bool}:
   match q:
@@ -327,7 +292,6 @@ def axe.reply_ok(q: FA.Req) -> {LawsBase.wire_opens_err(SAW.w_reply(q)) == False
     case FA.QExit{base, now, slots, gs, os}:
       Wire.wire_nat_not_err(At.exit(base, now, slots, gs, os), "")
 
-# the entry's answer to a request never opens with 'E'
 def axe.answer_ok(+q: FA.Req) -> {LawsBase.wire_opens_err(FA.answer(q)) == False{} : Bool}:
   %Equal.sym(String, FA.answer(q), SAW.w_reply(q), LE.ae.answer(q)) : {LawsBase.wire_opens_err(_) == False{} : Bool}
   axe.reply_ok(q)

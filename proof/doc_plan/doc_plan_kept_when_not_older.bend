@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_kept_when_not_older
-
 import Base
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
@@ -15,8 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_kept_when_not_older: the stored version is not below the definition's (dp.not_lt_up), so with no operations nothing is written.
 
 def DocPlan.doc_plan_kept_when_not_older(version, d):
   %LADocPlan.dp.not_lt_up(version, d) : {Dp.content.pick(_, False{}) == Dp.Kept{} : Dp.Content}

@@ -6,13 +6,9 @@ use super::discovery::{load_skill_from_file, load_skills_from_dir};
 use super::{markdown_file, resource_path, resource_roots, Skill};
 
 pub struct LoadSkillsOptions {
-  /// Working directory for project-local skills.
   pub cwd: PathBuf,
-  /// Agent config directory for global skills.
   pub agent_dir: PathBuf,
-  /// Explicit skill paths (files or directories).
   pub skill_paths: Vec<String>,
-  /// Include default skills directories.
   pub include_defaults: bool,
 }
 
@@ -21,10 +17,8 @@ pub struct LoadSkillsResult {
   pub diagnostics: Vec<ResourceDiagnostic>,
 }
 
-/// Agent-side config dir name (TS `CONFIG_DIR_NAME`).
 pub const CONFIG_DIR_NAME: &str = ".eukhe";
 
-/// canonicalizePath: realpath on success, the input path otherwise.
 #[must_use]
 pub fn canonicalize_path(path: &Path) -> PathBuf {
   std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
@@ -36,7 +30,6 @@ fn is_under_path(target: &Path, root: &Path) -> bool {
   target.starts_with(root)
 }
 
-/// Load skills from all configured locations.
 #[must_use]
 pub fn load_skills(options: &LoadSkillsOptions) -> LoadSkillsResult {
   let mut skills: Vec<Skill> = Vec::new();
@@ -113,7 +106,6 @@ pub fn load_skills(options: &LoadSkillsOptions) -> LoadSkillsResult {
     }
   }
 
-  // Only winners can share an import. These warnings follow all name collisions.
   diagnostics.extend(collisions);
   let mut imports = HashMap::new();
   for skill in &skills {

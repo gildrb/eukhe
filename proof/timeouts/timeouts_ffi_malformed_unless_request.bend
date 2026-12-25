@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW timeouts_ffi_malformed_unless_request
-#
-# PROOF: each of the 19 base values the entry's decoder reads is exactly
-# its spelling, then its rest (wire_nat_exact), and fits the wire
-# (wire_nat_decoded_fits); the stages carry the input spelled up to their
-# value (`pre`). So the base values the decoder reads are the input's
-# spelled prefix; the entry answers anything but the malformed error only
-# when nothing follows them (an empty rest), i.e. when the input is exactly
-# their spelling.
-
 import Base
 import ../../bend/ffi_timeouts.bend as FT
 import ../../bend/supervise.bend as Su
@@ -19,11 +9,9 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a value a is s spelled up to its spelling b
 def tmu.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# the base values t spelled as Rust writes them, then rest
 def tmu.spell_then(t: Su.Tm, rest: String) -> String:
   match t:
     case Su.Tm{snap, host, kstep, kterm, kverify, harness, wterm, wverify, margin, refresh, boot, relaunch, startup, check, slack, k, bmax, loop, qanswer}:
@@ -34,8 +22,6 @@ def tmu.spell_nil(t: Su.Tm) -> {tmu.spell_then(t, "") == Timeouts.tw_spell(t) : 
     case Su.Tm{snap, host, kstep, kterm, kverify, harness, wterm, wverify, margin, refresh, boot, relaunch, startup, check, slack, k, bmax, loop, qanswer}:
       {==}
 
-# base values the decoder reads: the input is their spelling, then the
-# rest, and they fit
 def tmu.Rd(s: String, d: Wr.Dec<Su.Tm>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -222,8 +208,6 @@ def tmu.eq(+s: String, +t: Su.Tm, e1: {s == Timeouts.tw_spell(t) : String}, e2: 
   %Equal.sym(Bool, Timeouts.tw_fits(t), True{}, e2) : {(Timeouts.tw_spell(t), _) == (Timeouts.tw_spell(t), True{}) : String & Bool}
   {==}
 
-# nothing after the base values: the input is their spelling; anything
-# after them answers the malformed error, which the premise excludes
 def tmu.fin(+s: String, +t: Su.Tm, r: String, pre: {s == tmu.spell_then(t, r) : String}, f: {Timeouts.tw_fits(t) == True{} : Bool}, other: {String.eq(FT.ffi.fin(Wr.end(r), t), Wr.err("timeouts: malformed request")) == False{} : Bool}) -> tmu.goal(s):
   match r:
     case SNil{}:

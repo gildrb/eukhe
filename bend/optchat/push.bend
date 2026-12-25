@@ -1,15 +1,8 @@
-# optchat: Taelin's rollback push and its agreement with fit
-
 import Base
 import ./bits.bend as OBits
 import ./node.bend as ONode
 import ./info.bend as OInfo
 import ./fit.bend as OFit
-
-# Taelin's rollback push
-# ----------------------
-# rollback_state_list.js (2022), verbatim; the list is newest first, and a
-# state is a message id, in binary.
 
 type Entry is Data:
   Entry{keep: Nat, life: Nat, state: List<&2, Bool>}
@@ -58,13 +51,9 @@ def states(es: List<&2, Entry>) -> List<&2, List<&2, Bool>>:
         case Entry{k, l, s}:
           s <> states(t)
 
-# the view is push's list, oldest first: each state starts a line
 def same_lines(+v: List<&2, ONode.Node>, +es: List<&2, Entry>) -> Bool:
   Bitss.same(starts(v), List.reverse(&2, List<&2, Bool>, states(es)))
 
-# Push t = 0..n-1, one message each; the view appends each message and
-# fits push's list length (every line 1 byte, every node built). True when
-# the two agree after every push.
 def agree.go(n: Nat, +m: OFit.Age, +tb: List<&2, Bool>, +es: List<&2, Entry>, +v: List<&2, ONode.Node>) -> Bool:
   match n:
     case 0n:

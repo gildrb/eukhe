@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_nat_exact
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -11,8 +9,6 @@ import ../base/logic/string.bend as LLogicString
 import ../base/logic/wire.bend as LLogicWire
 import ../base/wire.bend as LWire
 import ./base.bend as LA
-
-# ---- U32.is_eq is sound (copied, renamed, from the skill's examples/sort/proof/u32_order.bend: eq_sound, Word.cmp_eq) ----
 
 def wn_lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
   LLogicLogic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
@@ -71,9 +67,6 @@ def wn_sound_fin(+a: U32, +b: U32, t: Cmp, et: {U32.cmp(a, b) == t : Cmp},
 def wn_eq_sound(+a: U32, +b: U32, e: {U32.is_eq(a, b) == True{} : Bool}) -> {a == b : U32}:
   wn_sound_fin(a, b, U32.cmp(a, b), {==}, e)
 
-# ---- chars and tokens ----
-
-# the digit of a token (0 for the others)
 def wn_tok_d(t: Wr.Tok) -> Nat:
   match t:
     case Wr.Dig{d}:
@@ -101,7 +94,6 @@ def wn_tok_iscomma(t: Wr.Tok) -> Bool:
     case Wr.Other{}:
       False{}
 
-# tok.is answered Dig{d}: the test passed, and d is the digit it tested
 def wn_tokis_dig(ok: Bool, d2: Nat, comma: Bool, -d: Nat, e: {Wr.tok.is(ok, d2, comma) == Wr.Dig{d} : Wr.Tok})
   -> {ok == True{} : Bool} & {d2 == d : Nat}:
   match ok:
@@ -114,7 +106,6 @@ def wn_tokis_dig(ok: Bool, d2: Nat, comma: Bool, -d: Nat, e: {Wr.tok.is(ok, d2, 
         case False{}:
           LLogicLogic.absurd({False{} == True{} : Bool} & {d2 == d : Nat}, Equal.cong(Wr.Tok, Bool, wn_tok_isdig, Wr.Other{}, Wr.Dig{d}, e))
 
-# tok.is answered Comma{}: the char was ','
 def wn_tokis_comma(ok: Bool, d2: Nat, comma: Bool, e: {Wr.tok.is(ok, d2, comma) == Wr.Comma{} : Wr.Tok})
   -> {comma == True{} : Bool}:
   match ok:
@@ -127,7 +118,6 @@ def wn_tokis_comma(ok: Bool, d2: Nat, comma: Bool, e: {Wr.tok.is(ok, d2, comma) 
         case False{}:
           LLogicLogic.absurd({False{} == True{} : Bool}, Equal.cong(Wr.Tok, Bool, wn_tok_iscomma, Wr.Other{}, Wr.Comma{}, e))
 
-# a d below 10 is a digit, and the code 48 + d is the code of its char
 def wn_code(d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool})
   -> {Chr{U32.from_nat(Nat.add(48n, d))} == Wr.dchar(d) : Char} & {LLogicBool.wn_lt10(d) == True{} : Bool}:
   match d:
@@ -158,7 +148,6 @@ def wn_code(d: Nat, h: {Nat.is_lt(d, 10n) == True{} : Bool})
         case 1n+q:
           LLogicLogic.absurd({Chr{U32.from_nat(Nat.add(48n, 11n+q))} == Wr.dchar(11n+q) : Char} & {LLogicBool.wn_lt10(11n+q) == True{} : Bool}, h)
 
-# tok.code(x, d2) == Dig{d}: the char of code x is the digit d, below 10
 def wn_tdi(+x: U32, +d2: Nat, -d: Nat, +e: {Wr.tok.code(x, d2) == Wr.Dig{d} : Wr.Tok})
   -> {Chr{x} == Wr.dchar(d) : Char} & {LLogicBool.wn_lt10(d) == True{} : Bool}:
   +ok = Pair.fst({Bool.and(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2)))) == True{} : Bool}, {d2 == d : Nat},
@@ -176,15 +165,12 @@ def wn_tok_dig_inv(c: Char, -d: Nat, e: {Wr.tok(c) == Wr.Dig{d} : Wr.Tok}) -> {c
     case Chr{+x}:
       wn_tdi(x, Nat.sub(U32.to_nat(x), 48n), d, e)
 
-# tok(c) == Dig{d}: c is the char of d
 def wn_tdi_c(+c: Char, -d: Nat, e: {Wr.tok(c) == Wr.Dig{d} : Wr.Tok}) -> {c == Wr.dchar(d) : Char}:
   Pair.fst({c == Wr.dchar(d) : Char}, {LLogicBool.wn_lt10(d) == True{} : Bool}, wn_tok_dig_inv(c, d, e))
 
-# tok(c) == Dig{d}: d is below 10
 def wn_tdi_lt(+c: Char, -d: Nat, e: {Wr.tok(c) == Wr.Dig{d} : Wr.Tok}) -> {LLogicBool.wn_lt10(d) == True{} : Bool}:
   Pair.snd({c == Wr.dchar(d) : Char}, {LLogicBool.wn_lt10(d) == True{} : Bool}, wn_tok_dig_inv(c, d, e))
 
-# tok(c) == Comma{}: c is ','
 def wn_tok_comma_inv(c: Char, e: {Wr.tok(c) == Wr.Comma{} : Wr.Tok}) -> {c == ',' : Char}:
   match c:
     case Chr{+x}:
@@ -192,13 +178,11 @@ def wn_tok_comma_inv(c: Char, e: {Wr.tok(c) == Wr.Comma{} : Wr.Tok}) -> {c == ',
       Equal.cong(U32, Char, y => Chr{y}, x, 44, wn_eq_sound(x, 44,
         wn_tokis_comma(Bool.and(Nat.is_lt(d2, 10n), U32.is_eq(x, U32.from_nat(Nat.add(48n, d2)))), d2, U32.is_eq(x, 44), e)))
 
-# put_nat of the value of a canonical list writes that list
 def wn_E(+t: List<&2, Nat>, +d: Nat, y: String, c: {LLogicBool.wn_okc(t, d) == True{} : Bool})
   -> {Wr.put_nat(LLogicNat.wo_value(d <> t), y) == LLogicString.wn_emit(d <> t, SCon{',', y}) : String}:
   %LA.wn_lv(t, d, c) : {Wr.put_nat(LLogicNat.wo_value(d <> t), y) == LLogicString.wn_emit(_, SCon{',', y}) : String}
   LWire.wn_put_emit(LLogicNat.wo_value(d <> t), y)
 
-# the encoding a decoder answer stands for
 def wn_put_dec(r: Wr.Dec<Nat>) -> String:
   match r:
     case Wr.Got{v, s}:
@@ -244,8 +228,6 @@ def wn_invh(tk: Wr.Tok, +k: Nat, +ds: List<&2, Nat>, +c: Char, +t: String, -n: N
         Equal.trans(Wr.Dec<Nat>, Wr.Bad{}, LLogicWire.wo_go(k, (Wr.Other{}, t), ds), Wr.Got{n, rest},
           Equal.sym(Wr.Dec<Nat>, LLogicWire.wo_go(k, (Wr.Other{}, t), ds), Wr.Bad{}, LWire.wn_gother(k, ds, t)), h))
 
-# what the decoder accepted after the digits ds (canonical, read last first)
-# is exactly the encoding of its value
 def wn_inv(x: String, -n: Nat, -rest: String) -> @k: Nat -> @ds: List<&2, Nat> -> {LLogicBool.wn_canon(ds) == True{} : Bool}
   -> {LLogicWire.wo_go(k, LLogicWire.wo_peek(x), ds) == Wr.Got{n, rest} : Wr.Dec<Nat>} -> {LLogicString.wn_emit(ds, x) == Wr.put_nat(n, rest) : String}:
   match x:

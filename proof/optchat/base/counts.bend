@@ -1,12 +1,3 @@
-# eukhe: lemmas the proofs of area optchat share: counting nodes
-#
-# Naming one node by value (S.same: level and index value) is symmetric
-# and transitive (cs.sym, cs.trans), and so is naming it exactly
-# (S.key_same: level and index bits; cs.key_eq: then the nodes are
-# equal). A removal of node n (ONode.Nodes.del) leaves no copy of n and
-# every other node's count (cs.del); an addition (ONode.Nodes.add) gives
-# n one copy when it had none (cs.add).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/optchat/bits.bend as OBits
@@ -15,9 +6,6 @@ import ../../../spec/memory/optchat.bend as S
 import ../../base/nat.bend as LNat
 import ./step.bend as LA
 import ./queries.bend as LQ
-
-# Logic
-# -----
 
 def cs.ne(-G: Type, -x: Bool, e1: {x == True{} : Bool}, e2: {x == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, e2), e1))
@@ -42,9 +30,6 @@ def cs.and_false(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
       {==}
     case False{}:
       {==}
-
-# One node by value
-# -----------------
 
 def cs.sym(a: ONode.Node, b: ONode.Node) -> {S.same(a, b) == S.same(b, a) : Bool}:
   match a b:
@@ -74,9 +59,6 @@ def cs.trans(a: ONode.Node, b: ONode.Node, c: ONode.Node, +e1: {S.same(a, b) == 
       %Equal.sym(Bool, Nat.is_eq(lb, lb), True{}, LNat.eq_refl(lb)) : {Bool.and(_, Nat.is_eq(vb, vb)) == True{} : Bool}
       LNat.eq_refl(vb)
 
-# One node exactly
-# ----------------
-
 def cs.bit_eq(x: Bool, y: Bool, e: {S.bit_same(x, y) == True{} : Bool}) -> {x == y : Bool}:
   match x y:
     case True{} True{}:
@@ -103,7 +85,6 @@ def cs.bits_eq(a: List<&2, Bool>, b: List<&2, Bool>, +e: {S.bits_same(a, b) == T
       %hxs : {x <> xs == x <> _ : List<&2, Bool>}
       {==}
 
-# one key names one node
 def cs.key_eq(n: ONode.Node, m: ONode.Node, +e: {S.key_same(n, m) == True{} : Bool}) -> {n == m : ONode.Node}:
   match n m:
     case ONode.Node{+l, +i} ONode.Node{+k, +j}:
@@ -112,9 +93,6 @@ def cs.key_eq(n: ONode.Node, m: ONode.Node, +e: {S.key_same(n, m) == True{} : Bo
       %hl : {ONode.Node{l, i} == ONode.Node{_, j} : ONode.Node}
       %hi : {ONode.Node{l, i} == ONode.Node{l, _} : ONode.Node}
       {==}
-
-# Counts
-# ------
 
 def cs.del_at(b1: Bool, b2: Bool, b3: Bool, +h: ONode.Node, +n: ONode.Node, +m: ONode.Node, -d: List<&2, ONode.Node>, -c: Nat,
   e1: {S.same(h, n) == b1 : Bool}, e2: {S.same(h, m) == b2 : Bool}, e3: {S.same(m, n) == b3 : Bool}, ih: {S.count(d, m) == S.zero_if(b3, c) : Nat})
@@ -140,7 +118,6 @@ def cs.del_at(b1: Bool, b2: Bool, b3: Bool, +h: ONode.Node, +n: ONode.Node, +m: 
     case True{} True{} True{}:
       ih
 
-# removing n leaves no copy of n, and every other node's count
 def cs.del(xs: List<&2, ONode.Node>, +n: ONode.Node, +m: ONode.Node) -> {S.count(ONode.Nodes.del(xs, n), m) == S.zero_if(S.same(m, n), S.count(xs, m)) : Nat}:
   match xs:
     case Nil{}:
@@ -160,7 +137,6 @@ def cs.add_at(b: Bool, +xs: List<&2, ONode.Node>, +n: ONode.Node, +m: ONode.Node
       %cs.sym(m, n) : {S.one_if(_, S.count(xs, m)) == S.one_if(S.same(m, n), S.count(xs, m)) : Nat}
       {==}
 
-# adding n gives it one copy when it had none, and keeps every other count
 def cs.add(+xs: List<&2, ONode.Node>, +n: ONode.Node, +m: ONode.Node) -> {S.count(ONode.Nodes.add(xs, n), m) == S.one_if(Bool.and(S.same(m, n), Bool.not(S.member(xs, n))), S.count(xs, m)) : Nat}:
   %Equal.sym(Bool, ONode.Nodes.has(xs, n), S.member(xs, n), LQ.oq.has(xs, n)) : {S.count(ONode.Nodes.keep(Bool.not(_), n, xs), m) == S.one_if(Bool.and(S.same(m, n), Bool.not(S.member(xs, n))), S.count(xs, m)) : Nat}
   cs.add_at(S.member(xs, n), xs, n, m, {==})

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dmw_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's encoding (LS.dms.req), which
-# answers the encoded resolution (dmw_answers), the spelled resolution
-# (LS.dms.res).
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../bend/ffi_default_model.bend as FDm

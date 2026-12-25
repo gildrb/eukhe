@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW aws_text_entry_reads_only_requests
-#
-# PROOF: whatever the decoder reads is the spelling of a request that fits,
-# then its rest (awe.rp_all); an answer that is not the error form comes
-# from a request read with nothing left, answered with the spelled model
-# answer (awe.answer); the other arms answer the error form, which
-# contradicts the premise (ws_absurd).
-
 import Base
 import ../../bend/ffi_aws_text.bend as FA
 import ../../bend/wire.bend as Wr

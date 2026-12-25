@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_parse_spec
-#
-# PROOF: the model's functions are the spec helpers, function by function, by induction on the text each reads (rib.parse).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

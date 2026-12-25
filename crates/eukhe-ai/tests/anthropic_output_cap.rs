@@ -9,7 +9,6 @@ use eukhe_ai::utils::context_tokens::{model_tokenizer, output_cap_prompt_tokens}
 use eukhe_types::pi_ai::{JsonValue, Model, ThinkingBudgets, ThinkingLevel, TranscriptContext};
 use serde_json::json;
 
-/// A Claude model on the Claude API.
 fn claude(id: &str, context_window: u64, max_tokens: u64) -> Model {
   serde_json::from_value(json!({
       "id": id,
@@ -30,7 +29,6 @@ fn user(text: &str) -> TranscriptContext {
   context(&json!({ "messages": [{ "role": "user", "content": text, "timestamp": 0 }] }))
 }
 
-/// The `onPayload` params of one `streamSimple` call.
 async fn payload(
   model: &Model,
   context: &TranscriptContext,
@@ -55,9 +53,6 @@ async fn payload(
   payload.expect("payload captured")
 }
 
-/// Regression: budget-mode thinking took its budget out of the cap and
-/// kept only 1024 tokens for the answer. The request now carries the
-/// catalog max, and a budget past the cap minus 4000 is cut to it.
 #[tokio::test]
 async fn a_budget_mode_request_sends_the_catalog_max_and_leaves_the_answer_4000_tokens() {
   let options = SimpleStreamOptions {
@@ -83,15 +78,9 @@ async fn a_budget_mode_request_sends_the_catalog_max_and_leaves_the_answer_4000_
   );
 }
 
-/// A prompt near the window shrinks the cap of a model the API rejects
-/// past the window (Claude Opus 4.1), and leaves whole the cap of one the
-/// Claude API stops at the window (Claude Sonnet 4.5: the rulebook's
-/// `stops_output_at_window`).
 #[tokio::test]
 async fn a_model_the_claude_api_stops_at_the_window_is_not_shrunk() {
   let context = user(&"word ".repeat(2_000));
-  // The request's prompt size as Eukhe sizes it (the padded local count),
-  // then 64 tokens of headway.
   let prompt = output_cap_prompt_tokens(
     &model_tokenizer(&claude("claude-opus-4-1", 0, 32_000)),
     context.messages(),

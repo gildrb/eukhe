@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW forward_cursor_monotone
-#
-# PROOF of LAW forward_cursor_monotone: the old cursor is at most the new
-# one, the first fact of wb_top_bound (the new cursor is Base's Nat.max of
-# the old cursor and the seqs handed on).
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker/forward.bend as WorkerForward

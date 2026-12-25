@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cvar_ffi_open
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv
@@ -16,7 +14,6 @@ def pvf.bind_rt(+a: Cv.KeyBind, +rest: String, +h: {Cvar.cvar_bind_fits(a) == Tr
     case Cv.KeyBind{+n, +b}:
       Equal.trans(Wr.Dec<Cv.KeyBind>, FCv.get_bind.key(Wr.get_nat(Wr.put_nat(n, FCv.put_cmds(b, rest)))), FCv.get_bind.key(Wr.Got{n, FCv.put_cmds(b, rest)}), Wr.Got{Cv.KeyBind{n, b}, rest}, Equal.cong(Wr.Dec<Nat>, Wr.Dec<Cv.KeyBind>, d => FCv.get_bind.key(d), Wr.get_nat(Wr.put_nat(n, FCv.put_cmds(b, rest))), Wr.Got{n, FCv.put_cmds(b, rest)}, Wire.wire_nat_round_trip(n, FCv.put_cmds(b, rest), LLogicBool.and_l(LawsBase.wire_fits(n), Cvar.cvar_cmds_fit(b), h))), Equal.cong(Wr.Dec<List<&2, Cv.Cmd>>, Wr.Dec<Cv.KeyBind>, d => FCv.get_bind.cmds(n, d), Wr.get_list(~Cv.Cmd, ~FCv.get_cmd, Wr.put_list(~Cv.Cmd, ~FCv.put_cmd, b, rest)), Wr.Got{b, rest}, LA.pvf.cs.rt(b, rest, LLogicBool.and_r(LawsBase.wire_fits(n), Cvar.cvar_cmds_fit(b), h))))
 
-# the items of a list of Cv.KeyBind, then rest
 def pvf.bs.items(xs: List<&2, Cv.KeyBind>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -32,12 +29,10 @@ def pvf.bs.put_go(xs: List<&2, Cv.KeyBind>, -rest: String) -> {Wr.put_list.go(~C
       %Equal.sym(Nat & String, Wr.put_list.go(~Cv.KeyBind, ~FCv.put_bind, t, rest), (List.length(&2, Cv.KeyBind, t), pvf.bs.items(t, rest)), pvf.bs.put_go(t, rest)) : {Wr.put_list.step(~Cv.KeyBind, ~FCv.put_bind, x, _) == (1n+List.length(&2, Cv.KeyBind, t), FCv.put_bind(x, pvf.bs.items(t, rest))) : Nat & String}
       {==}
 
-# a list of Cv.KeyBind is its count, then its items
 def pvf.bs.put(+xs: List<&2, Cv.KeyBind>, -rest: String) -> {Wr.put_list(~Cv.KeyBind, ~FCv.put_bind, xs, rest) == Wr.put_nat(List.length(&2, Cv.KeyBind, xs), pvf.bs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Cv.KeyBind, ~FCv.put_bind, xs, rest), (List.length(&2, Cv.KeyBind, xs), pvf.bs.items(xs, rest)), pvf.bs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Cv.KeyBind, xs), pvf.bs.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pvf.bs.go_rt(+t: List<&2, Cv.KeyBind>, +x: Cv.KeyBind, +rest: String, +hf: {Cvar.cvar_binds_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Cv.KeyBind, ~FCv.get_bind, List.length(&2, Cv.KeyBind, t), FCv.get_bind(FCv.put_bind(x, pvf.bs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Cv.KeyBind>>}:
   match t:
     case Nil{}:
@@ -48,7 +43,6 @@ def pvf.bs.go_rt(+t: List<&2, Cv.KeyBind>, +x: Cv.KeyBind, +rest: String, +hf: {
       %Equal.sym(Wr.Dec<List<&2, Cv.KeyBind>>, Wr.get_list.go(~Cv.KeyBind, ~FCv.get_bind, List.length(&2, Cv.KeyBind, u), FCv.get_bind(FCv.put_bind(y, pvf.bs.items(u, rest)))), Wr.Got{y <> u, rest}, pvf.bs.go_rt(u, y, rest, LLogicBool.and_r(Cvar.cvar_bind_fits(x), Cvar.cvar_binds_all(y <> u), hf))) : {Wr.get_list.cons(Cv.KeyBind, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Cv.KeyBind>>}
       {==}
 
-# a list of Cv.KeyBind that fits reads back
 def pvf.bs.rt(+xs: List<&2, Cv.KeyBind>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Cv.KeyBind, xs)), Cvar.cvar_binds_all(xs)) == True{} : Bool}) -> {Wr.get_list(~Cv.KeyBind, ~FCv.get_bind, Wr.put_list(~Cv.KeyBind, ~FCv.put_bind, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Cv.KeyBind>>}:
   match xs:
     case Nil{}:

@@ -1,14 +1,6 @@
-# theme: the bundled themes' painted colors and their legibility and distinct-status checks
-
 import Base
 import ../color.bend as Co
 import ./palette.bend as TPalette
-
-# Shipped themes
-# --------------
-# The color every token of each bundled theme paints (Palette::rgb); a
-# Rust test (crates/eukhe-core/src/theme_rules.rs) checks that
-# crates/eukhe-theme/themes/*.json paint these.
 
 type Shipped is Data:
   Forge{}
@@ -41,15 +33,9 @@ def table(s: Shipped) -> List<&2, Co.Rgb>:
     case Light{}:
       TPalette.table.light()
 
-# a foreground token on a background token, and the contrast it needs:
-# 9/2 for text, 3/1 for a non-text part (a border, a rule, a level mark)
 type Duo is Data:
   Duo{fg: Nat, bg: Nat, num: U32, den: U32}
 
-# every ink token: the text ones on the background (57) at 9/2, the user
-# and custom message text (11, 12) on their own surfaces (49, 50) at 9/2,
-# the non-text ones (the effort ramp ends among them) on the background
-# at 3/1. The lift ends paint no ink: a selection band moves toward them.
 def pairs() -> List<&2, Duo>:
   [Duo{9n, 57n, 9, 2}, Duo{58n, 57n, 9, 2}, Duo{18n, 57n, 9, 2}, Duo{7n, 57n, 9, 2},
   Duo{8n, 57n, 9, 2}, Duo{10n, 57n, 9, 2}, Duo{16n, 57n, 9, 2}, Duo{17n, 57n, 9, 2},
@@ -79,7 +65,6 @@ def legible.go(+xs: List<&2, Co.Rgb>, ps: List<&2, Duo>) -> Bool:
 def legible(+xs: List<&2, Co.Rgb>) -> Bool:
   legible.go(xs, pairs())
 
-# the status colors: accent, success, warning, error
 def status(+xs: List<&2, Co.Rgb>) -> List<&2, Co.Rgb>:
   [TPalette.at(xs, 0n), TPalette.at(xs, 4n), TPalette.at(xs, 6n), TPalette.at(xs, 5n)]
 
@@ -104,7 +89,5 @@ def distinct(xs: List<&2, U32>) -> Bool:
     case Con{+x, +rest}:
       Bool.and(notin(x, rest), distinct(rest))
 
-# the status colors are pairwise distinct as a 256-color terminal paints
-# them (so also as written)
 def status_distinct(+xs: List<&2, Co.Rgb>) -> Bool:
   distinct(to256s(status(xs)))

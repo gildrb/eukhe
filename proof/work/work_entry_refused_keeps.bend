@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW work_entry_refused_keeps
-#
-# PROOF: a step answers either the ledger's answer, which opens with its
-# tag (a Nat: never 'E', wire_nat_not_err), or its error form with the
-# ledger kept.
-
 import Base
 import ../../bend/ffi_work.bend as FW
 import ../../bend/progress.bend as Pr
@@ -13,7 +7,6 @@ import ../../laws/wire.bend as Wire
 import ../../laws/work.bend as Work
 import ../base/logic/logic.bend as LLogicLogic
 
-# an answer of the ledger opens with its tag
 def wrk.out(o: Pr.Out) -> {LawsBase.wire_opens_err(FW.put_out(o)) == False{} : Bool}:
   match o:
     case Pr.Read{w, r, z}:
@@ -21,7 +14,6 @@ def wrk.out(o: Pr.Out) -> {LawsBase.wire_opens_err(FW.put_out(o)) == False{} : B
     case Pr.Again{}:
       Wire.wire_nat_not_err(1n, "")
 
-# a step that answers the ledger's answer opens with its tag
 def wrk.step(-l: Pr.Led, p: Pr.Led & Pr.Out, err: {LawsBase.wire_opens_err(Work.wk_reply(FW.step.out(p))) == True{} : Bool}) -> {FW.step.out(p) == (FW.Live{l}, Wr.err("work: malformed event")) : FW.St & String}:
   match p:
     case (l2, +o):

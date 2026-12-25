@@ -31,7 +31,6 @@ struct SessionEventRouting<'a> {
   event: Option<SessionEventHead<'a>>,
 }
 
-/// The event fields the abort supervision reads.
 #[derive(serde::Deserialize)]
 struct SessionEventHead<'a> {
   #[serde(rename = "type", default)]
@@ -40,7 +39,6 @@ struct SessionEventHead<'a> {
   reason: Option<&'a serde_json::value::RawValue>,
 }
 
-/// The session event types the abort supervision acts on.
 #[derive(serde::Deserialize, Clone, Copy)]
 #[serde(rename_all = "snake_case")]
 enum SessionEventKind {
@@ -51,8 +49,6 @@ enum SessionEventKind {
   Other,
 }
 
-/// The session address of a worker `side_question_event`,
-/// `editor_permission` or `state_tree_update` frame.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SessionAddress<'a> {
@@ -60,7 +56,6 @@ struct SessionAddress<'a> {
   active_session_id: Option<Cow<'a, str>>,
 }
 
-/// The active session an event frame addresses, when it names one.
 fn session_address(payload: &[u8]) -> Option<String> {
   serde_json::from_slice::<SessionAddress<'_>>(payload)
     .ok()
@@ -68,12 +63,10 @@ fn session_address(payload: &[u8]) -> Option<String> {
     .map(Cow::into_owned)
 }
 
-/// Stop a process holding a worker endpoint; `false` means it survived.
 async fn stop_worker_process(pid: u32, start_id: Option<String>) -> bool {
   crate::boot_reap::stop_process(pid, start_id).await != crate::boot_reap::ReapOutcome::Survived
 }
 
-/// A failed/cancelled authentication must close both pump-owned socket halves.
 struct PreAuthPumps {
   writer: tokio::task::JoinHandle<()>,
   reader: tokio::task::JoinHandle<()>,
@@ -99,14 +92,9 @@ impl Drop for PreAuthPumps {
     }
   }
 }
-/// The adopted-worker liveness poll used only where the kernel exit watch
-/// cannot register (no pidfd, descriptor exhaustion).
 const ADOPTED_EXIT_FALLBACK_POLL: Duration = Duration::from_secs(30);
 
 impl Supervisor {
-  /// Watch a worker process: on unexpected exit, restart with backoff.
-  /// Each crash and each failed relaunch counts against the worker's
-  /// restart budget; past the budget, the worker is given up.
   pub(crate) fn spawn_monitor(
     self: &Arc<Self>,
     resident: Arc<ResidentWorker>,
@@ -125,12 +113,8 @@ impl Supervisor {
     mut child: Option<Child>,
     adopted_pid: u64,
   ) {
-    // Only the initial watch can be an adoption. Once that process
-    // exits every attempt either returns a child or leaves no watch.
     if child.is_none() && adopted_pid != 0 {
       if let Err(error) = eukhe_core::platform::process::wait_for_exit(adopted_pid as u32).await {
-        // The slow fallback, only where the kernel exit watch
-        // cannot register.
         self.log_line(&format!(
           "session worker {}: kernel exit watch unavailable ({error}); polling liveness every {}s",
           resident.worker_id,
@@ -150,8 +134,6 @@ impl Supervisor {
           tokio::time::sleep(ADOPTED_EXIT_FALLBACK_POLL).await;
         }
       }
-      // A relaunch elsewhere (update abandon, retry) took over the
-      // resident with a new process, which owns the group journal.
       if resident.descriptor.lock().await.pid != adopted_pid {
         return;
       }
@@ -164,8 +146,6 @@ impl Supervisor {
       if let Some(mut child) = child.take() {
         let pid = child.id().map(u64::from);
         let status = child.wait().await;
-        // Every exit, a stop's too: the commands the worker still
-        // ran die with it.
         if pid == Some(resident.descriptor.lock().await.pid) {
           self.reap_worker_groups(&resident).await;
         }
@@ -178,8 +158,6 @@ impl Supervisor {
         }
       }
       self.close_children_of_dead_parent(&resident).await;
-      // A worker that gave its session up recorded why: the typed
-      // failure is what clients and parents read while it revives.
       let failure = {
         let journal_path = resident
           .descriptor
@@ -249,9 +227,6 @@ impl Supervisor {
     }
   }
 
-  /// Never relaunch beside an earlier process that survived its stop:
-  /// stop it first. A survivor and a failed launch both leave no process
-  /// to watch and count as the next failure (user decision Q10).
   async fn relaunch_after_backoff(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -267,8 +242,6 @@ impl Supervisor {
       }
       *resident.survivor.lock().await = None;
     }
-    // No budget change on a successful relaunch: a spawn that dies
-    // fast counts as one more failure in the restart window.
     self
       .relaunch_worker(resident)
       .await
@@ -285,10 +258,6 @@ impl Supervisor {
     resident.intentional_stop.load(Ordering::SeqCst) || self.shutting_down.load(Ordering::SeqCst)
   }
 
-  /// Give a crash-looping worker up for good (its run was declared
-  /// interrupted: the next open of the session stops it and continues
-  /// the turn by the same rule); the clients following the session see
-  /// its turn end with the notice.
   async fn retire_given_up_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -334,8 +303,6 @@ impl Supervisor {
         resident.worker_id
       ));
     }
-    // The give-up is final: routes waiting out this worker's
-    // replacement must fail fast instead of parking.
     resident.note_retired();
     self.registry.remove(&resident.worker_id).await;
     self.registry.forget(&resident.worker_id).await;
@@ -351,17 +318,9 @@ impl Supervisor {
     ));
   }
 
-  /// Kill the process groups the resident's exited worker still ran
-  /// commands in (its group journal, `eukhe_types::platform::group_journal`),
-  /// so no `bash` command outlives its worker: the run that resumes in
-  /// the next worker reads the call as interrupted, and the command must
-  /// not run on beside a retry. Runs on every exit before the session
-  /// relaunches, and before every relaunch (a boot's revival of a worker
-  /// that died with its supervisor).
   pub(super) async fn reap_worker_groups(&self, resident: &ResidentWorker) {
     let recovery = PathBuf::from(&resident.descriptor.lock().await.recovery_journal_path);
     let journal = crate::journal::group_journal_path(&recovery);
-    // The identity reads may spawn `ps` (macOS): off the runtime.
     let reaped =
       tokio::task::spawn_blocking(move || eukhe_types::platform::group_journal::reap(&journal))
         .await;
@@ -380,14 +339,10 @@ impl Supervisor {
         }
   }
 
-  /// Whether the supervisor is tearing down (long-lived daemon tasks
-  /// poll this instead of holding their own shutdown wiring).
   pub(crate) fn is_shutting_down(&self) -> bool {
     self.shutting_down.load(Ordering::SeqCst)
   }
 
-  /// Apply `update` to a copy of the resident's descriptor and persist it;
-  /// the in-memory descriptor changes only when the write succeeds.
   pub(super) async fn update_worker_descriptor<T>(
     resident: &Arc<ResidentWorker>,
     sync: TempSync,
@@ -401,7 +356,6 @@ impl Supervisor {
     Ok(output)
   }
 
-  /// Spawn a fresh worker process, connect, and replay the durable create.
   pub(crate) async fn relaunch_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -411,8 +365,6 @@ impl Supervisor {
       return Err(anyhow!("supervisor is shutting down"));
     }
     resident.note_session_replaying();
-    // The old worker is gone: what its commands left running dies
-    // before the replacement resumes the run.
     self.reap_worker_groups(resident).await;
     self
       .declare_compaction_terminal(resident, || resident.compaction.observe_worker_gone())
@@ -450,8 +402,6 @@ impl Supervisor {
         (payload, None)
       }
     };
-    // A run the supervisor ended itself (this worker hung, or its crash
-    // loop was given up) stops with the replay instead of resuming.
     let session_file = resident.descriptor.lock().await.session_file.clone();
     let interrupted_run = session_file.and_then(|session_file| {
       let run = self.interrupted_runs.payload_for(&session_file)?;
@@ -460,8 +410,6 @@ impl Supervisor {
     });
     let (mut child, response) = self.send_worker_create(resident, child, payload).await?;
     if self.is_stopping(resident) {
-      // A shutdown raced the relaunch: stop the freshly spawned worker
-      // instead of leaving it running with nobody supervising it.
       let _ = self
         .route_command_typed(
           resident,
@@ -527,8 +475,6 @@ impl Supervisor {
     }
     if let Err(error) = Self::update_worker_descriptor(resident, TempSync::Synced, |descriptor| {
       descriptor.lifecycle = DaemonWorkerLifecycle::Ready;
-      // The persisted failure count stays: the give-up cap and any
-      // adoption decision read the real history, not a relaunch-blanked one.
     })
     .await
     {
@@ -538,8 +484,6 @@ impl Supervisor {
         resident.worker_id
       ));
     }
-    // The replayed create restored the session: routed client commands
-    // may run against this worker again.
     resident.note_session_ready();
     {
       let descriptor = resident.descriptor.lock().await;
@@ -552,8 +496,6 @@ impl Supervisor {
     Ok(child)
   }
 
-  /// Every launch shares one deadline across the probe and connect.
-  /// Never leave a spawned-but-unwired worker process behind.
   pub(super) async fn spawn_connected_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -578,8 +520,6 @@ impl Supervisor {
   ) -> Result<Child> {
     let (worker_socket, cwd, launch_env) = {
       let descriptor = resident.descriptor.lock().await;
-      // The worker runs in the session's own cwd: a cwd that is gone
-      // refuses the spawn (never `/`, never this supervisor's cwd).
       let cwd = crate::session_cwd::session_cwd(
         descriptor
           .create_command
@@ -663,8 +603,6 @@ impl Supervisor {
       descriptor.pid = u64::from(child_pid);
       descriptor.process_start_id = crate::protocol::process_start_id(child_pid);
       descriptor.lifecycle = DaemonWorkerLifecycle::Starting;
-      // The worker runs this supervisor's own image (the resolved
-      // running executable), so it runs this build.
       descriptor.set_build_id(eukhe_build_info::DAEMON_BUILD_ID);
     })
     .await
@@ -688,8 +626,6 @@ impl Supervisor {
     Ok(child)
   }
 
-  /// Connect to the worker socket, authenticate, and wire the request pump.
-  /// The auth handshake must complete inside the remaining connect budget.
   pub(super) async fn connect_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -739,8 +675,6 @@ impl Supervisor {
       mpsc::channel::<WorkerRequest>(crate::backpressure::WORKER_INFLIGHT_CAPACITY);
     resident.pending.lock().await.clear();
     let events = self.events.clone();
-    // The connection epoch ties both pumps to this connection: only they
-    // may retire it, and a superseded connection ending late cannot.
     let connection_epoch = resident.note_connection_live();
 
     let writer_resident = Arc::downgrade(resident);
@@ -775,8 +709,6 @@ impl Supervisor {
           break;
         }
       }
-      // Requests still queued when the pump ends were never written:
-      // provably unsent, so they carry the same retryable failure.
       cmd_rx.close();
       if let Some(resident) = writer_resident.upgrade() {
         while let Ok(request) = cmd_rx.try_recv() {
@@ -785,7 +717,6 @@ impl Supervisor {
         resident.note_connection_lost(connection_epoch);
       }
     });
-    // Reader: route responses to pending requests, forward session events.
     let reader_pump = {
       let reader_resident = Arc::clone(resident);
       let reader_supervisor = Arc::clone(self);
@@ -906,8 +837,6 @@ impl Supervisor {
               }
             }
             Some(OutboundType::StateTreeUpdate) => {
-              // Only the connections that subscribed to the
-              // session's state tree get the worker's bytes.
               if let Some(active_session_id) = session_address(&frame.payload) {
                 let outcome = reader_supervisor.state_tree_subscribers.publish(
                   &active_session_id,
@@ -991,8 +920,6 @@ impl Supervisor {
       )
       .await
       .map_err(|error| {
-        // A handshake that never finishes is a launch failure, not a
-        // route timeout: report it with the worker's stderr tail.
         let message = match error.to_string().as_str() {
           "Session worker timed out" => {
             format!(
@@ -1023,8 +950,6 @@ impl Supervisor {
     if auth_floor {
       self.spawn_responsiveness_probe(resident, connection_epoch);
     }
-    // Peer-transport capability rides on the worker instance id (the TS
-    // worker only advertises `direct_peer_transport` with one).
     let peer_transport_capable = response
       .data
       .as_ref()

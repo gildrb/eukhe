@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW tree_replay_spec
-#
-# PROOF: on a valid tree each record of the model is the spec's: a put
-# checks the spec's hang (LB.ts.ok) and sets as the spec puts (LS.ts.set);
-# a delete of the root keeps the tree, any other is the spec's delete
-# (LP.tp.prune); a rewind patches as the spec does (LS.ts.patch) and keeps
-# the result by the spec's validity (LB.ts.sound). Every record keeps the
-# model's tree valid (apply_sound), so the journal folds the same from the
-# empty tree.
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -32,7 +22,6 @@ def tr.keep_at(b: Bool, t: List<&2, Tr.Ent>, n: List<&2, Tr.Ent>) -> {Tr.keep.at
     case False{}:
       {==}
 
-# on a valid tree a record of the model is the spec's
 def tr.apply(+t: List<&2, Tr.Ent>, r: Tr.Rec, +good: {Tr.sound(t) == True{} : Bool}) -> {Tr.apply(t, r) == TS.apply(t, r) : List<&2, Tr.Ent>}:
   match r:
     case Tr.Do{o}:

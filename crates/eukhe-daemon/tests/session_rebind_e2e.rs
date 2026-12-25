@@ -51,8 +51,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
       "script": script_path.to_string_lossy(),
   });
 
-  // The session's first worker: create, attach, learn the durable
-  // identity.
   let mut attached_client = Client::connect_checked(&socket);
   attached_client.send_command(
     "c1",
@@ -71,8 +69,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
   );
   let attached = attached_client.read_response("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
-  // The id a pane actually holds: the attach result's active id (a
-  // create-id selector resolves to the worker's current id).
   let old_id = attached["data"]["activeSessionId"]
     .as_str()
     .expect("active id in attach result")
@@ -118,8 +114,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
     .expect("current active id in binding event")
     .to_string();
   assert_ne!(new_active, old_id);
-  // One session, maybe two spellings: the re-open names the file by its
-  // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
   assert_eq!(
     binding["sessionFile"]
       .as_str()
@@ -148,8 +142,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
   );
   assert_eq!(second, "second scripted");
 
-  // The pane-restart path: a fresh client attaching by the superseded id
-  // lands attached to the session's current worker.
   let mut restarted_pane = Client::connect_checked(&socket);
   restarted_pane.send_command(
     "a2",
@@ -162,8 +154,6 @@ fn stale_active_id_rebinds_after_worker_replacement() {
   );
   assert_eq!(reattached["data"]["activeSessionId"], new_active.as_str());
 
-  // A selector that never matched anything keeps the raw TS error - the
-  // rebind only applies to superseded ids with a live successor.
   driver.send_command(
     "p3",
     &serde_json::json!({

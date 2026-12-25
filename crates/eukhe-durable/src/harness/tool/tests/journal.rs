@@ -11,20 +11,13 @@ use crate::harness::tests::chat_support::chat_setup;
 use crate::harness::tests::support::{add_tool, context};
 use crate::harness::types::{ToolExecutionResult, ToolOutputChunk};
 
-/// Threads that report while the call ends.
 const THREADS: usize = 4;
-/// Reports the call takes before its execute returns.
 const BEFORE_END: usize = 200;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Each thread reports one byte at a time until the call refuses it; the
-/// execute returns once the call took [`BEFORE_END`] reports, while the
-/// threads go on. The settle carries exactly the bytes the call took, and
-/// every thread ends on the refusal of a settled call
-/// (`stream_settle_carries_all`, `tool_call_reply_by_history`).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn reports_racing_the_end_from_threads_settle_exactly_what_the_call_took() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -39,7 +32,6 @@ async fn reports_racing_the_end_from_threads_settle_exactly_what_the_call_took()
         let (taken, threads) = (Arc::clone(&counted), Arc::clone(&spawned));
         async move {
           let enough = Arc::new(Notify::new());
-          // The progress publications a report schedules run on the runtime.
           let runtime = tokio::runtime::Handle::current();
           for _ in 0..THREADS {
             let (api, taken, enough, runtime) = (

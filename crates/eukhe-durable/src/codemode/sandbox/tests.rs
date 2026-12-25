@@ -47,7 +47,6 @@ fn start(code: &str, options: CodemodeRunOptions) -> CodemodeRun {
   sandbox().start(code, options).expect("the run starts")
 }
 
-/// Every event until `Finished`, answering nothing.
 async fn events(run: &mut CodemodeRun) -> Vec<CodemodeRunEvent> {
   let mut events = Vec::new();
   while let Some(event) = run.next_event().await {
@@ -60,8 +59,6 @@ async fn events(run: &mut CodemodeRun) -> Vec<CodemodeRunEvent> {
   events
 }
 
-/// Run `code`, answering each call with `answer(call)` at clock `now`, and
-/// return the calls made and the result.
 async fn run_answering(
   code: &str,
   options: CodemodeRunOptions,
@@ -193,14 +190,12 @@ return { a, b, order };",
       CodemodeRunEvent::Idle { seq, issued } => {
         idles.push((seq, issued));
         match seq {
-          // Result 2 (call 2) arrives before result 1 (call 1).
           0 => {
             handle
               .deliver(2, STARTED_AT, 2, &ok(r#""second""#))
               .unwrap();
             handle.deliver(1, STARTED_AT, 1, &ok(r#""first""#)).unwrap();
           }
-          // Call 4 answered first, as result 3.
           2 => {
             handle.deliver(3, STARTED_AT, 4, &ok("null")).unwrap();
             handle.deliver(4, STARTED_AT, 3, &ok("null")).unwrap();
@@ -256,7 +251,6 @@ async fn refuses_deliveries_for_calls_not_waiting_and_reused_seqs() {
   assert!(result.is_ok());
 }
 
-/// Everything a script can observe of time and randomness.
 const OBSERVE: &str = r#"
 const first = [Date.now(), new Date().toISOString(), Math.random(), Math.random()];
 await tools.echo({});
@@ -309,7 +303,6 @@ async fn time_timezone_and_randomness_are_virtual_utc_and_seeded() {
   assert_ne!(value["first"][2], reseeded["first"][2]);
   assert_eq!(value["first"][0], json("1700000000000"));
   assert_eq!(value["first"][1], json(r#""2023-11-14T22:13:20.000Z""#));
-  // The clock reads the result's `now`, and never goes backwards.
   assert_eq!(value["second"][0], json("1700000005000"));
   assert_eq!(value["third"], json("1700000005000"));
   assert_eq!(

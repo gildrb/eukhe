@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_ffi_refuses
-#
-# PROOF: the entry answers either the request written again, which opens
-# with a Nat (never 'E': wire_nat_not_err), or the one error form; so an
-# answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/ffi_wire.bend as FWi
 import ../../bend/wire.bend as Wr

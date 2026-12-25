@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW edit_only_seen_lines
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_seen.bend as Ds
@@ -23,9 +21,6 @@ def pv.AD(xs: List<&2, Ds.At>, A: Type) -> Type:
       A
     case x <> rest:
       Unit
-
-# An applied edit: its anchors are seen
-# -------------------------------------
 
 def pv.applied_nil(+seen: List<&2, Ds.Iv>, u: List<&2, Nat>, w: Bool, h: {Ds.Step.applied(Ds.edit.fin(seen, u, w)) == True{} : Bool}) -> {u == Nil{} : List<&2, Nat>}:
   match u:
@@ -69,8 +64,6 @@ def pv.nil_subset(+seen: List<&2, Ds.Iv>, ats: List<&2, Ds.At>, +h: {Ds.unseen(s
 def pv.edit_only_seen_lines(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, ok: {Ds.Step.applied(Ds.edit(seen, ats)) == True{} : Bool}) -> {DocSeen.seen.Sub(Ds.lines(ats), seen) == True{} : Bool}:
   +u = Ds.unseen(seen, ats)
   pv.nil_subset(seen, ats, pv.lines_nil(u, pv.applied_nil(seen, Ds.lines(u), Ds.Check.whole(Ds.check.go(u)), ok)))
-
-# (F11) Seen lines
 
 def DocSeen.edit_only_seen_lines(seen, ats, ok):
   pv.edit_only_seen_lines(seen, ats, ok)

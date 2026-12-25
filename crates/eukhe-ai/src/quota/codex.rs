@@ -12,19 +12,15 @@ use crate::utils::wire_type::wire_type;
 
 pub(super) const PROVIDER: &str = "openai-codex";
 const USAGE_URL: &str = "https://chatgpt.com/backend-api/wham/usage";
-/// Slot label in frames and headers, and the corresponding usage endpoint key.
 const SLOTS: [(&str, &str); 2] = [
   ("primary", "primary_window"),
   ("secondary", "secondary_window"),
 ];
 
-/// Record the rate-limit headers of a response to `provider`'s request.
 pub(crate) fn record_headers(provider: &str, token: &str, headers: &HeaderMap) {
   super::record_headers(provider, token, headers, parse_headers);
 }
 
-/// Record a stream event of `provider`'s response when it is a
-/// `codex.rate_limits` frame.
 pub(crate) fn record_frame(provider: &str, credential: &CredentialId, event: &Value) {
   super::record_reading(
     credential,
@@ -32,7 +28,6 @@ pub(crate) fn record_frame(provider: &str, credential: &CredentialId, event: &Va
   );
 }
 
-/// The rate-limit headers as a reading; `None` without any.
 pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) -> Option<PlanQuota> {
   let windows: Vec<QuotaWindow> = SLOTS
     .into_iter()
@@ -48,7 +43,6 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
   reading(provider, None, windows, now_ms, QuotaSource::Headers)
 }
 
-/// A `codex.rate_limits` frame as a reading; `None` for any other event.
 pub(super) fn parse_frame(provider: &str, event: &Value, now_ms: u64) -> Option<PlanQuota> {
   (wire_type(event) == Some(EventType::CodexRateLimits))
     .then(|| event.get("rate_limits"))
@@ -73,7 +67,6 @@ pub(super) fn parse_frame(provider: &str, event: &Value, now_ms: u64) -> Option<
     })
 }
 
-/// The account-specific usage endpoint.
 pub(super) fn endpoint(credential: &PlanCredential<'_>) -> Result<UsageEndpoint, QuotaError> {
   let Some(account_id) = credential
     .account_id
@@ -94,7 +87,6 @@ pub(super) fn endpoint(credential: &PlanCredential<'_>) -> Result<UsageEndpoint,
   })
 }
 
-/// The usage endpoint's body as a reading; `None` when it meters no window.
 pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
   let mut windows: Vec<_> = endpoint_windows(body, now_ms).collect();
   for extra in body
@@ -125,7 +117,6 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
   )
 }
 
-/// The `primary_window` / `secondary_window` of one `rate_limit` object.
 fn endpoint_windows(body: &Value, now_ms: u64) -> impl Iterator<Item = QuotaWindow> + '_ {
   body
     .get("rate_limit")
@@ -141,8 +132,6 @@ fn endpoint_windows(body: &Value, now_ms: u64) -> impl Iterator<Item = QuotaWind
     })
 }
 
-/// One window object: `used_percent` plus `reset_at` (epoch seconds) or
-/// `reset_after_seconds`.
 #[allow(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,

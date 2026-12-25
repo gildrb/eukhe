@@ -81,7 +81,6 @@ async fn four_sessions_see_and_respect_each_others_writes() {
   for path in &paths {
     assert_eq!(std::fs::read_to_string(path).unwrap(), "original");
   }
-  // Idle sessions remain open but no longer reserve their paths.
   crate::durable::claims::Claims::new(&shared.agent_dir, "next")
     .claim(&paths)
     .unwrap();

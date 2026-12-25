@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW kernel_lock_sweep_keeps_live
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

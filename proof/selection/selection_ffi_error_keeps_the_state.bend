@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_error_keeps_the_state
-#
-# A step that reads an event whole answers the model's reply, which opens
-# with a Nat (the selection's tag), never the error form
-# (wire_nat_not_err); every other step answers the state it was given.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F
@@ -13,7 +7,6 @@ import ../../laws/wire.bend as Wire
 import ../../laws/selection.bend as Selection
 import ../base/logic/logic.bend as LLogicLogic
 
-# the model's reply is no error form
 def ke.out_ok(o: M.Out) -> {LawsBase.wire_opens_err(F.put_out(o, "")) == False{} : Bool}:
   match o:
     case M.Out{sel, c, p, e}:

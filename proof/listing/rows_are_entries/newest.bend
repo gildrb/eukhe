@@ -1,10 +1,3 @@
-# eukhe: lemmas of LAW rows_are_entries: the newest time
-#
-# Ls.newest folds the times keeping the later of two (Ls.later); what it
-# answers is one of the times (lra.in) and no time is later than it
-# (lra.nlc): the order of times is lo.lcmp on their keys, LT transitive
-# and EQ only on equal keys (lo.lrel, proof/listing/base/order.bend).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/staging.bend as Sg
@@ -13,9 +6,6 @@ import ../../../laws/listing.bend as Listing
 import ../base/order.bend as LO
 import ../base/scan.bend as LA
 import ../base/rows.bend as LR
-
-# One of the times
-# ----------------
 
 def lra.ts_refl(t: Sg.Time) -> {Listing.sp_time_same(t, t) == True{} : Bool}:
   match t:
@@ -39,7 +29,6 @@ def lra.in.step(b: Bool, +r: Sg.Time, +t: Sg.Time, +u: Sg.Time, -rest: List<&2, 
     case False{}:
       lra.or3(Listing.sp_time_same(r, t), Listing.sp_time_same(r, u), Listing.sp_time_in(r, rest), h)
 
-# the newest is one of the times
 def lra.in(ts: List<&2, Sg.Time>, +t: Sg.Time) -> {Listing.sp_time_in(Ls.newest(ts, t), t <> ts) == True{} : Bool}:
   match ts:
     case Nil{}:
@@ -48,13 +37,9 @@ def lra.in(ts: List<&2, Sg.Time>, +t: Sg.Time) -> {Listing.sp_time_in(Ls.newest(
     case +u <> +rest:
       lra.in.step(Ls.lex(Ls.tkey(t), Ls.tkey(u)), Ls.newest(rest, Ls.later(t, u)), t, u, rest, lra.in(rest, Ls.later(t, u)))
 
-# None later
-# ----------
-
 def lra.K(t: Sg.Time) -> List<&2, Nat>:
   Ls.tkey(t)
 
-# no time of ts has a key above r's, by lo.lcmp
 def lra.nl(+r: Sg.Time, ts: List<&2, Sg.Time>) -> Bool:
   match ts:
     case Nil{}:
@@ -90,7 +75,6 @@ def lra.selK(b: Bool, +r: Sg.Time, +t: Sg.Time, +u: Sg.Time) -> {LO.lo.lcmp(Ls.t
     case False{}:
       {==}
 
-# what the compares say: the newest so far is no earlier than t nor u
 def lra.pick(b: Bool, c1: Cmp, c2: Cmp, c3: Cmp, -N: Bool, eb: {Cmp.is_lt(c2) == b : Bool}, rel: LO.lo.Rel(c1, c2, c3), h: {Bool.and(Bool.not(Cmp.is_lt(lra.sel(b, c1, c3))), N) == True{} : Bool}) -> {Bool.and(Bool.not(Cmp.is_lt(c1)), Bool.and(Bool.not(Cmp.is_lt(c3)), N)) == True{} : Bool}:
   match b:
     case True{}:
@@ -254,7 +238,6 @@ def lra.pick(b: Bool, c1: Cmp, c2: Cmp, c3: Cmp, -N: Bool, eb: {Cmp.is_lt(c2) ==
                 case GT{}:
                   h
 
-# no time is later than the newest
 def lra.nlc(ts: List<&2, Sg.Time>, +t: Sg.Time) -> {lra.nl(Ls.newest(ts, t), t <> ts) == True{} : Bool}:
   match ts:
     case Nil{}:
@@ -274,7 +257,6 @@ def lra.nlc(ts: List<&2, Sg.Time>, +t: Sg.Time) -> {lra.nl(Ls.newest(ts, t), t <
         Equal.sym(Bool, Bool.and(Bool.not(Cmp.is_lt(LO.lo.lcmp(Ls.tkey(r), Ls.tkey(Ls.later(t, u))))), N), Bool.and(Bool.not(Cmp.is_lt(lra.sel(b, c1, c3))), N), e3), lra.nlc(rest, Ls.later(t, u)))
       lra.pick(b, c1, LO.lo.lcmp(Ls.tkey(t), Ls.tkey(u)), c3, N, {==}, LO.lo.lrel(Ls.tkey(r), Ls.tkey(t), Ls.tkey(u)), h)
 
-# the newest of the times is one of them, and none is later
 def lra.newest_ok(+ts: List<&2, Sg.Time>, +t: Sg.Time) -> {Listing.sp_newest_ok(Ls.newest(ts, t), t <> ts) == True{} : Bool}:
   +r = Ls.newest(ts, t)
   %Equal.sym(Bool, Listing.sp_none_later(r, t <> ts), lra.nl(r, t <> ts), lra.nl_eq(r, t <> ts)) : {Bool.and(Listing.sp_time_in(r, t <> ts), _) == True{} : Bool}

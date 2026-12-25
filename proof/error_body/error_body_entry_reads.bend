@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW error_body_entry_reads
-#
-# PROOF: the question's tag reads back, then each field by its round trip
-# (ebr.probe, ebr.mstr; the wire laws for texts, Bools and Nats; every
-# number and length fits by the premise), so each stage of the decoder
-# hands the next one exactly the rest after its field.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../bend/ffi_error_body.bend as FEb

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW semver_ffi_release_behind
-
 import Base
 import ../../bend/ffi_semver.bend as FSv
 import ../../bend/semver.bend as Sv
@@ -8,15 +6,6 @@ import ../../laws/semver.bend as Semver
 import ../base/nat.bend as LNat
 import ./base.bend as LASemver
 
-# PROOF of LAW semver_ffi_release_behind: the request reads back whole and
-# passes the 7-digit guard (svr.reply); with no release from X.Y.0 the
-# entry answers 2, the next release n written, and FSv.newer(n, ts). The
-# mask is each tag's answer to "names n or a newer version" (bh.mask); the
-# tags it keeps are FSv.newer(n, ts) (bh.pick: newer drops a tag exactly
-# when it names no version or one older than n, Rel.older), each of which
-# names n or a newer version (bh.all), as many as there are (bh.len).
-
-# the mask: for each tag, whether it names n or a newer version
 def bh.mask(+n: Sv.Ver, ts: List<&2, String>) -> List<&2, Bool>:
   match ts:
     case Nil{}:
@@ -38,7 +27,6 @@ def bh.pick_at(m: Maybe<&2, Sv.Ver>, +n: Sv.Ver, -t: String, -rest: List<&2, Str
     case Some{+v}:
       bh.pick_k(Sv.Ver.le(n, v), t, rest)
 
-# the tags the mask keeps are the newer tags of the entry
 def bh.pick(+n: Sv.Ver, ts: List<&2, String>) -> {Semver.pick_spec(ts, bh.mask(n, ts)) == FSv.newer(n, ts) : List<&2, String>}:
   match ts:
     case Nil{}:
@@ -63,7 +51,6 @@ def bh.all_at(m: Maybe<&2, Sv.Ver>, +n: Sv.Ver, +t: String, +rest: List<&2, Stri
     case Some{+v}:
       bh.all_k(Sv.Ver.le(n, v), n, v, t, rest, {==}, em, ih)
 
-# every newer tag names n or a newer version
 def bh.all(+n: Sv.Ver, ts: List<&2, String>) -> {Semver.behind_all(n, FSv.newer(n, ts)) == True{} : Bool}:
   match ts:
     case Nil{}:
@@ -85,7 +72,6 @@ def bh.len_at(m: Maybe<&2, Sv.Ver>, +n: Sv.Ver, -t: String, +rest: List<&2, Stri
     case Some{+v}:
       bh.len_k(Sv.Ver.le(n, v), t, rest, K, ih)
 
-# as many newer tags as tags that name n or a newer version
 def bh.len(+n: Sv.Ver, ts: List<&2, String>) -> {List.length(&2, String, FSv.newer(n, ts)) == Semver.behind_count(n, ts) : Nat}:
   match ts:
     case Nil{}:
@@ -93,7 +79,6 @@ def bh.len(+n: Sv.Ver, ts: List<&2, String>) -> {List.length(&2, String, FSv.new
     case +t <> +r:
       bh.len_at(Sv.Tag.ver(t), n, t, FSv.newer(n, r), Semver.behind_count(n, r), bh.len(n, r))
 
-# the reply: 2, n written, the tags the mask keeps
 def bh.put(+c: String, +ts: List<&2, String>, +a: Nat, +b: Nat, +parsed: {Sv.Ver.parse(c) == Some{Sv.Ver{a, b, 0n}} : Maybe<&2, Sv.Ver>}, none: {Sv.Rel.release(c, ts) == None{} : Maybe<&2, Sv.Ver>}) -> {FSv.release.put(Sv.Rel.release(c, ts), c, ts) == Wr.put_nat(2n, Wr.put_str(Sv.Ver.show(Sv.Rel.next(Sv.Ver{a, b, 0n}, ts)), Semver.spell_tags(Semver.pick_spec(ts, bh.mask(Sv.Rel.next(Sv.Ver{a, b, 0n}, ts), ts)), ""))) : String}:
   +n = Sv.Rel.next(Sv.Ver{a, b, 0n}, ts)
   %Equal.sym(Maybe<&2, Sv.Ver>, Sv.Rel.release(c, ts), None{}, none) : {FSv.release.put(_, c, ts) == Wr.put_nat(2n, Wr.put_str(Sv.Ver.show(n), Semver.spell_tags(Semver.pick_spec(ts, bh.mask(n, ts)), ""))) : String}
@@ -101,7 +86,6 @@ def bh.put(+c: String, +ts: List<&2, String>, +a: Nat, +b: Nat, +parsed: {Sv.Ver
   %Equal.sym(List<&2, String>, Semver.pick_spec(ts, bh.mask(n, ts)), FSv.newer(n, ts), bh.pick(n, ts)) : {FSv.release.patch(a, b, 0n, ts) == Wr.put_nat(2n, Wr.put_str(Sv.Ver.show(n), Semver.spell_tags(_, ""))) : String}
   {==}
 
-# the kept tags each name n or a newer version, as many as the tags that do
 def bh.count(+n: Sv.Ver, +ts: List<&2, String>) -> {Bool.and(Semver.behind_all(n, Semver.pick_spec(ts, bh.mask(n, ts))), Nat.is_eq(List.length(&2, String, Semver.pick_spec(ts, bh.mask(n, ts))), Semver.behind_count(n, ts))) == True{} : Bool}:
   %Equal.sym(List<&2, String>, Semver.pick_spec(ts, bh.mask(n, ts)), FSv.newer(n, ts), bh.pick(n, ts)) : {Bool.and(Semver.behind_all(n, _), Nat.is_eq(List.length(&2, String, _), Semver.behind_count(n, ts))) == True{} : Bool}
   %Equal.sym(Bool, Semver.behind_all(n, FSv.newer(n, ts)), True{}, bh.all(n, ts)) : {Bool.and(_, Nat.is_eq(List.length(&2, String, FSv.newer(n, ts)), Semver.behind_count(n, ts))) == True{} : Bool}

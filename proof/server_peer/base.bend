@@ -1,7 +1,3 @@
-# eukhe: lemmas the proofs of area server_peer share: verdicts that
-# differ, Nat.is_eq as equality, the parts of a conjunction, and a decoded
-# Nat that is spelled and fits
-
 import Base
 import ../../bend/server_peer.bend as Sp
 import ../../bend/wire.bend as Wr
@@ -10,9 +6,6 @@ import ../../laws/wire.bend as Wire
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/staging.bend as LStg
-
-# Verdicts
-# --------
 
 def spb.SD(v: Sp.Served, A: Type) -> Type:
   match v:
@@ -37,9 +30,6 @@ def spb.pid_served(-A: Type, e: {Sp.OtherPid{} == Sp.Served{} : Sp.Served}) -> A
   %e : spb.SD(_, A)
   Unit{}
 
-# Numbers
-# -------
-
 def spb.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
     case 0n 0n:
@@ -57,9 +47,6 @@ def spb.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
       {==}
     case 1n+p:
       spb.eq_refl(p)
-
-# Conjunctions
-# ------------
 
 def spb.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -82,10 +69,6 @@ def spb.and_i(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
     case False{}:
       LStg.stg.absurdF({Bool.and(False{}, b) == True{} : Bool}, ea)
 
-# Decoded Nats
-# ------------
-
-# what a decode of s tells: a Nat n spelled before r, n within the wire
 def spb.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -100,6 +83,5 @@ def spb.nat.at(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a Nat decoded is spelled and fits
 def spb.nat(+s: String) -> spb.NP(s, Wr.get_nat(s)):
   spb.nat.at(s, Wr.get_nat(s), {==})

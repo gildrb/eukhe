@@ -5,7 +5,6 @@ use eukhe_core::resources::ThemePathOptions;
 
 use crate::args::Args;
 
-/// Why the export did not run; the main entry prints it as `Error: ...`.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SessionExportError {
   #[error("starting the export runtime: {0}")]
@@ -14,9 +13,6 @@ pub(crate) enum SessionExportError {
   Export(#[source] anyhow::Error),
 }
 
-/// Run the export and print the TS output: the written path on success
-/// (`Exported to: ...`), the error message on failure (the main entry's
-/// `Error: ...` prefix + exit 1). Theme warnings print before it.
 pub(crate) fn run(parsed: &Args, cwd: &Path, agent_dir: &Path) -> Result<i32, SessionExportError> {
   let Some(input) = parsed.export.as_deref() else {
     return Ok(crate::public_command::usage_failure_line(

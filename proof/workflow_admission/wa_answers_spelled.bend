@@ -1,5 +1,3 @@
-# eukhe: proof of the compiled entry's whole-request reply bytes.
-
 import Base
 import ../../bend/ffi_workflow_admission.bend as F
 import ../../laws/workflow_admission.bend as Laws

@@ -8,11 +8,8 @@ use eukhe_bend::wire::{Reader, WireError, Writer, STR_MAX};
 use eukhe_bend::{decide, expect_core, Entry, Error, Stepper};
 use subtle::ConstantTimeEq;
 
-/// The bytes of a token.
 const TOKEN_BYTES: usize = 32;
 
-/// A pairing token. Its `Debug` hides the value; only
-/// [`PairingToken::secret_hex`] shows it.
 #[derive(Clone, PartialEq, Eq)]
 pub struct PairingToken([u8; TOKEN_BYTES]);
 
@@ -23,7 +20,6 @@ impl fmt::Debug for PairingToken {
 }
 
 impl PairingToken {
-  /// A new random token.
   fn fresh() -> anyhow::Result<Self> {
     let mut bytes = [0; TOKEN_BYTES];
     getrandom::fill(&mut bytes)
@@ -31,8 +27,6 @@ impl PairingToken {
     Ok(Self(bytes))
   }
 
-  /// The token as 64 lowercase hex digits: the text of the file and of
-  /// the URL fragment. Never log it.
   #[must_use]
   pub fn secret_hex(&self) -> String {
     const DIGITS: &[u8; 16] = b"0123456789abcdef";
@@ -44,31 +38,18 @@ impl PairingToken {
     hex
   }
 
-  /// Whether `other` is this token, in constant time.
   fn same(&self, other: &Self) -> bool {
     bool::from(self.0.ct_eq(&other.0))
   }
 }
 
-/// Whether `eukhe dashboard` keeps the stored token or replaces it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Rotation {
-  /// Use the stored token; make one when there is none.
   Keep,
-  /// Replace the stored token with a new one: every earlier token stops
-  /// working.
   Rotate,
 }
 
-/// The pairing token stored at `path`: the stored one, or a new one when
-/// there is none or `rotation` asks for one. A new token replaces the
-/// file atomically (mode 0600); a kept file with a wider mode is set to
-/// 0600.
-///
 /// # Errors
-///
-/// The file cannot be read or written, or it holds no token (rotate to
-/// replace it).
 pub fn pairing_token(path: &Path, rotation: Rotation) -> anyhow::Result<PairingToken> {
   let disk = Disk::of(path, std::fs::read_to_string(path));
   let mode = match &disk {
@@ -109,20 +90,13 @@ pub fn pairing_token(path: &Path, rotation: Rotation) -> anyhow::Result<PairingT
   }
 }
 
-/// Make a new token and store it at `path`.
 fn store_fresh(path: &Path) -> anyhow::Result<PairingToken> {
   let token = PairingToken::fresh()?;
   write_private(path, format!("{}\n", token.secret_hex()).as_bytes())?;
   Ok(token)
 }
 
-/// Write `contents` to `path` with mode 0600: a new file in the same
-/// folder, synced, then renamed over `path`, so a reader sees the old
-/// file or the new one, never a part.
-///
 /// # Errors
-///
-/// The folder cannot be made, or the file cannot be written or renamed.
 pub(crate) fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> {
   let folder = path
     .parent()
@@ -154,14 +128,7 @@ pub(crate) fn write_private(path: &Path, contents: &[u8]) -> anyhow::Result<()> 
   Ok(())
 }
 
-/// Write the page that opens `url` (which holds the token) in the
-/// browser to `path`, mode 0600: the browser gets the page's path, so the
-/// token never goes into a process's arguments, which other users of the
-/// machine can read.
-///
 /// # Errors
-///
-/// The page cannot be written.
 pub fn opener_page(path: &Path, url: &str) -> anyhow::Result<()> {
   let url = url
     .replace('&', "&amp;")
@@ -173,18 +140,13 @@ pub fn opener_page(path: &Path, url: &str) -> anyhow::Result<()> {
   write_private(path, page.as_bytes())
 }
 
-/// What reading the token file met (`Disk` in `bend/dash.bend`).
 pub(crate) enum Disk {
-  /// The file does not exist.
   Missing,
-  /// It could not be read (or is not UTF-8).
   Unreadable(std::io::Error),
-  /// Its text.
   Text(String),
 }
 
 impl Disk {
-  /// What a read of the file at `path` met.
   fn of(path: &Path, read: std::io::Result<String>) -> Disk {
     match read {
       Ok(text) => Disk::Text(text),
@@ -196,12 +158,10 @@ impl Disk {
     }
   }
 
-  /// The token file at `path`, read now.
   pub(crate) async fn read(path: &Path) -> Disk {
     Disk::of(path, tokio::fs::read_to_string(path).await)
   }
 
-  /// The file on the wire: a text longer than the wire carries is `huge`.
   fn spell(&self, writer: &mut Writer) {
     match self {
       Disk::Missing => writer.tag(0),
@@ -212,8 +172,6 @@ impl Disk {
   }
 }
 
-/// A presented text on the wire (`Said`): one longer than the wire
-/// carries is `overlong`.
 fn said(writer: &mut Writer, text: &str) {
   if text.chars().count() <= STR_MAX {
     writer.tag(0).str(text);
@@ -222,18 +180,12 @@ fn said(writer: &mut Writer, text: &str) {
   }
 }
 
-/// The first frame of a socket (`First` in `bend/dash.bend`).
 pub(crate) enum First {
-  /// A binary frame, none in time, or the tab left.
   NoText,
-  /// A text frame that is not a pairing.
   NotPairing,
-  /// A pairing that presents this text.
   Pair(String),
 }
 
-/// A reply of the compiled core that its laws rule out: only an
-/// inconsistent build answers it.
 fn inconsistent<T>(expected: &'static str) -> T {
   expect_core(
     Entry::Dash,
@@ -241,7 +193,6 @@ fn inconsistent<T>(expected: &'static str) -> T {
   )
 }
 
-/// A token in a reply: tag 0 and its bytes, or another of `tags` tags.
 fn read_token(reader: &mut Reader<'_>, tags: u32) -> Result<Option<PairingToken>, WireError> {
   let bad = WireError::Malformed {
     at: 0,
@@ -262,7 +213,6 @@ fn read_token(reader: &mut Reader<'_>, tags: u32) -> Result<Option<PairingToken>
   }
 }
 
-/// The token a presented text spells, if any.
 fn presented(text: &str) -> Option<PairingToken> {
   decide(
     Entry::Dash,
@@ -274,7 +224,6 @@ fn presented(text: &str) -> Option<PairingToken> {
   )
 }
 
-/// The token the file holds, if any.
 fn stored(disk: &Disk) -> Option<PairingToken> {
   decide(
     Entry::Dash,
@@ -286,31 +235,20 @@ fn stored(disk: &Disk) -> Option<PairingToken> {
   )
 }
 
-/// Both tokens exist and are equal (in constant time).
 fn equal(presented: Option<&PairingToken>, stored: Option<&PairingToken>) -> bool {
   presented
     .zip(stored)
     .is_some_and(|(presented, stored)| presented.same(stored))
 }
 
-/// What the host does with a frame of a socket (`Verdict` in
-/// `bend/dash.bend`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Verdict {
-  /// The socket opens: greet the tab.
   Paired,
-  /// The frame runs.
   Run,
-  /// Tell the tab this text (an `unpaired` frame) and close the socket.
   Refuse(String),
-  /// The socket is closed: nothing runs.
   Closed,
 }
 
-/// One socket's pairing gate: its stepper in the compiled core
-/// (`bend/dash.bend` section 2), which decides what each frame means, and
-/// the token the socket's first frame presented, which only the
-/// constant-time comparison reads.
 #[derive(Debug)]
 pub(crate) struct Gate {
   stepper: Stepper,
@@ -318,7 +256,6 @@ pub(crate) struct Gate {
 }
 
 impl Gate {
-  /// The gate of a new socket: it waits for its pairing.
   pub(crate) fn open() -> Gate {
     let opened = Stepper::open_with(Entry::Dash, |_| {}, |_| Ok(()));
     let (stepper, ()) = expect_core(Entry::Dash, opened);
@@ -328,19 +265,14 @@ impl Gate {
     }
   }
 
-  /// The socket's first frame, with the token file as `disk`.
   pub(crate) fn first(&mut self, first: &First, disk: &Disk) -> Verdict {
     self.seal(disk, Some(first))
   }
 
-  /// A later text frame of the socket, with the token file as `disk`.
   pub(crate) fn frame(&mut self, disk: &Disk) -> Verdict {
     self.seal(disk, /*first*/ None)
   }
 
-  /// The end every event carries: the token file as spelled now, then
-  /// whether the socket's token still equals it, then the stepper's
-  /// verdict.
   fn seal(&mut self, disk: &Disk, first: Option<&First>) -> Verdict {
     self.stepper.decide(
       |event| {

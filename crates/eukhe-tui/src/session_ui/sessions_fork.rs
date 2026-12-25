@@ -6,9 +6,6 @@ use super::{
 use eukhe_types::daemon::DaemonSessionLifecycle;
 
 impl SessionUi {
-  /// Open the `/tree` selector over the session tree (TS
-  /// `showTreeSelector`); `initial_selected` re-opens with the previous
-  /// selection after a cancelled branch summary.
   pub(super) async fn open_tree_selector(
     &mut self,
     view: &mut AgentView,
@@ -50,7 +47,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// One key press while the tree selector is open.
   pub(super) async fn apply_tree_selector_action(
     &mut self,
     action: TreeSelectorAction,
@@ -83,7 +79,6 @@ impl SessionUi {
         summarize,
         custom_instructions,
       } => {
-        // Selecting the current leaf is a no-op (TS).
         let leaf = view
           .tree_selector
           .as_ref()
@@ -103,8 +98,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// The `navigate_tree` request and its rendering (TS
-  /// `_navigateTreeUnderPause` + `renderTreeNavigation`).
   async fn navigate_tree(
     &mut self,
     target_id: &str,
@@ -133,8 +126,6 @@ impl SessionUi {
       return Ok(());
     };
     if data.get("aborted").and_then(Value::as_bool) == Some(true) {
-      // The branch summary was cancelled: re-open the tree selector
-      // with the same selection (TS).
       self.note("Branch summarization cancelled", view);
       return self.open_tree_selector(view, Some(target_id)).await;
     }
@@ -143,8 +134,6 @@ impl SessionUi {
       return Ok(());
     }
     self.rebuild_transcript(view).await;
-    // A user-message target re-enters its text in the editor when it is
-    // empty (TS `renderTreeNavigation`).
     if let Some(editor_text) = data.get("editorText").and_then(Value::as_str) {
       if view.editor.get_text().trim().is_empty() {
         view.editor.set_text(editor_text);
@@ -155,8 +144,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// Open the `/fork` selector over the session's user messages (TS
-  /// `showUserMessageSelector`).
   pub(super) async fn open_fork_selector(&mut self, view: &mut AgentView) -> Result<()> {
     let data = self
       .bounded_request(
@@ -191,7 +178,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// One key press while the fork selector is open.
   pub(super) async fn apply_fork_selector_action(
     &mut self,
     action: UserMessageSelectorAction,
@@ -210,8 +196,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// The `fork` request (TS `AgentSessionRuntime.fork`): the worker
-  /// copies the path into a new session and switches to it.
   async fn fork(
     &mut self,
     entry_id: &str,
@@ -249,7 +233,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/clone` (TS `handleCloneCommand`): fork at the current leaf.
   pub(super) async fn handle_clone_command(&mut self, view: &mut AgentView) -> Result<()> {
     let data = self
       .bounded_request(
@@ -277,9 +260,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// `/resume <selector>`: a session file path, an `<id>.jsonl` under the
-  /// sessions dir, or a live daemon session id (attach). Mirrors the CLI
-  /// selector resolution in `interactive_mode.rs`.
   pub(super) fn resolve_resume_selector(&self, selector: &str) -> Option<SessionSelection> {
     let selector = selector.trim();
     if selector.is_empty() {
@@ -298,8 +278,6 @@ impl SessionUi {
     Some(SessionSelection::Attach(selector.to_string()))
   }
 
-  /// Options for `/new`: same socket, cwd, persistence, and script seam as
-  /// the original run.
   pub(super) fn create_options(&self) -> InteractiveOptions {
     InteractiveOptions {
       socket_path: self.client.socket_path().to_path_buf(),
@@ -319,8 +297,6 @@ impl SessionUi {
       theme: String::new(),
       code_block_indent: self.code_block_indent.clone(),
       show_images: self.show_images,
-      // Only the create config reads these options; it carries no
-      // screen mode.
       screen_mode: crate::screen_mode::ScreenMode::default(),
       layout: crate::studio::Layout::default(),
       tree_filter_mode: self.tree_filter_mode.wire_name().to_string(),
@@ -330,7 +306,6 @@ impl SessionUi {
       provider_auth: self.provider_auth.clone(),
       keybindings: self.keybindings.clone(),
       prompt_stash: self.prompt_stash.clone(),
-      // `/new` starts a fresh root session: no depth label.
       session_rlm_depth: None,
       session_has_children: false,
       restore_dock_focus: false,
@@ -394,8 +369,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// `/switch`: resolve the argument against the cached `/list` rows (1-based
-  /// index or session id), then reattach.
   pub(super) async fn switch_to(&mut self, target: &str, view: &mut AgentView) {
     let id = if let Ok(index) = target.parse::<usize>() {
       self
@@ -413,8 +386,6 @@ impl SessionUi {
     self.stash_draft_for_switch(view);
     match self.attach_session(&id, DockFold::FirstFrame).await {
       Ok(()) => {
-        // The switched-to session's context usage rode the attach
-        // snapshot.
         self.rebuild_view(view, &RebuildKind::Rebind);
         self.note(&format!("switched to session {id}"), view);
         self.restore_prompt_stash_if_editor_empty(view, true);
@@ -426,11 +397,6 @@ impl SessionUi {
   }
 }
 
-/// Deterministic list order: most recently active first (missing activity
-/// timestamps last), so `/switch <n>` targets are stable between `/list`
-/// renders.
-/// The terminal's current column count (TS `this.ui.terminal.columns`);
-/// 80 when the size is unavailable.
 pub(super) fn terminal_columns() -> usize {
   crossterm::terminal::size().map_or(80, |(columns, _)| columns as usize)
 }
@@ -461,9 +427,6 @@ fn sorted_session_rows(mut sessions: Vec<Value>) -> Vec<Value> {
   sessions
 }
 
-/// Send a `create` command and return the new session's active id. A
-/// non-empty selection picks the reopen form: `continueRecent` or an
-/// explicit saved-session path.
 pub(super) async fn create_session(
   client: &DaemonClient,
   options: &InteractiveOptions,
@@ -476,8 +439,6 @@ pub(super) async fn create_session(
     )
     | None => None,
   };
-  // The create consumes the path; a refusal needs it again for the
-  // descriptive error.
   let refused_path = session_path.clone();
   let client_env = {
     let env = eukhe_types::daemon::herdr_env::collect_client_env(|key| std::env::var(key).ok());
@@ -492,12 +453,9 @@ pub(super) async fn create_session(
       name: None,
       config: Some(options.create_config()),
       runtime_metadata: None,
-      // TS `clientOwned: parsed.noSession`: only a noSession
-      // create is client-owned.
       lifecycle: options
         .no_session
         .then_some(DaemonSessionLifecycle::ClientOwned),
-      // The client's Herdr pane identity travels on the create.
       env: client_env,
       launch_env: None,
       rest: Map::default(),
@@ -517,10 +475,6 @@ pub(super) async fn create_session(
     .ok_or_else(|| anyhow!("the daemon did not report a session id for the new session"))
 }
 
-/// A create refusal for a session file another holder already owns
-/// names the holder and the next steps (the operator-directed
-/// descriptive session-open error) instead of stopping at the bare
-/// lease id. Any other failure propagates unchanged.
 async fn describe_session_open_failure(
   client: &DaemonClient,
   error: anyhow::Error,
@@ -559,8 +513,6 @@ async fn describe_session_open_failure(
       .and_then(|sessions| sessions.as_array().cloned())
   })
   .unwrap_or_default();
-  // The path-keyed lookup first; the refusal's own holder id is the
-  // fallback (a relative resume path can miss the canonical row).
   let holder = crate::session_open_error::holder_from_roster(&rows, &path)
     .or_else(|| crate::session_open_error::holder_by_id(&rows, &owner));
   let message = crate::session_open_error::decorate_interactive_refusal(&rejected, holder, &owner);

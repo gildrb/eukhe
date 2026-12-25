@@ -1,41 +1,6 @@
-# ffi_tool_call: the stepper of the compiled Bend core for one tool call's
-# journal (crates/eukhe-durable/src/harness/tool/invocation.rs): its state
-# is the call of bend/tool_call.bend, kept in the Bend heap. The Harness
-# opens it where it journals the call's start, sends each report and the
-# end of the tool's execute as they come, and does what each reply says.
-# The same entry's call `ffi` is the effect gate of bend/tool_call.bend
-# (crates/eukhe-durable/src/harness/tool.rs asks it at each handler of a
-# tool task). The codec is the wire format of bend/wire.bend
-# (crates/eukhe-bend/WIRE.md):
-#
-#   open    first: Bool (a first attempt, not a rerun)   reply: Rec
-#   step    Ev                                           reply: Act
-#   Rec     0 began (the slot goes running), 1 cleared (a rerun clears it)
-#   Ev      0 a report | 1 threw: Bool, aborted: Bool (the execute's end)
-#   Act     0 keep | 1 refuse | 2 how (settle) | 3 late
-#   How     0 finished, 1 failed, 2 cancelled
-#
-#   ffi     Gate                                         reply: Go
-#   Gate    0 enter: found: Bool, tool: Now
-#           | 1 recover: found: Bool, stored: Replay, tool: Now
-#           | 2 stop: found: Bool, restart: Bool, intent: Bool
-#   Now     0 gone | 1 offered: Replay
-#   Replay  0 safe, 1 unsafe
-#   Go      0 run, 1 missing, 2 unavailable, 3 rerun, 4 interrupted,
-#           5 aborted, 6 abandoned
-#
-# A malformed event, or one with input left over, answers the error form
-# and keeps the call; a malformed open opens the refused state, which
-# answers every step with the error form; a call input that is not exactly
-# one Gate answers `E tool_call: malformed gate`. laws/tool_call.bend pins
-# the entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./tool_call.bend as T
-
-# Decoders
-# --------
 
 def get_ev.aborted(t: Bool, r: W.Dec<Bool>) -> W.Dec<T.Ev>:
   match r:
@@ -67,12 +32,8 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<T.Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# the event at the start of s
 def get_ev(s: String) -> W.Dec<T.Ev>:
   get_ev.go(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_rec(r: T.Rec) -> String:
   match r:
@@ -101,10 +62,6 @@ def put_act(a: T.Act) -> String:
     case T.Late{}:
       W.put_nat(3n, "")
 
-# The stepper
-# -----------
-
-# the call, or a refused open
 type St is Data:
   Call{c: T.C}
   Refused{}
@@ -127,7 +84,6 @@ def open.first(d: W.Dec<Bool>) -> St & String:
     case W.Bad{}:
       (Refused{}, W.err("tool_call: malformed open"))
 
-# open: the call, a first attempt or a rerun as the input spells
 def open(input: String) -> St & String:
   open.first(W.get_bool(input))
 
@@ -152,16 +108,12 @@ def step.ev(c: T.C, d: W.Dec<T.Ev>) -> St & String:
     case W.Bad{}:
       (Call{c}, fail())
 
-# step: one event; the reply says what the Harness does
 def step(st: St, input: String) -> St & String:
   match st:
     case Call{c}:
       step.ev(c, get_ev(input))
     case Refused{}:
       (Refused{}, W.err("tool_call: the open was refused"))
-
-# The effect gate (a call)
-# ------------------------
 
 def get_replay.tag(n: Nat, s: String) -> W.Dec<T.Replay>:
   match n:
@@ -179,7 +131,6 @@ def get_replay.go(r: W.Dec<Nat>) -> W.Dec<T.Replay>:
     case W.Bad{}:
       W.Bad{}
 
-# the replay policy at the start of s
 def get_replay(s: String) -> W.Dec<T.Replay>:
   get_replay.go(W.get_nat(s))
 
@@ -206,7 +157,6 @@ def get_now.go(r: W.Dec<Nat>) -> W.Dec<T.Now>:
     case W.Bad{}:
       W.Bad{}
 
-# the tool as resolved now, at the start of s
 def get_now(s: String) -> W.Dec<T.Now>:
   get_now.go(W.get_nat(s))
 
@@ -278,7 +228,6 @@ def get_gate.go(r: W.Dec<Nat>) -> W.Dec<T.Gate>:
     case W.Bad{}:
       W.Bad{}
 
-# the gate question at the start of s
 def get_gate(s: String) -> W.Dec<T.Gate>:
   get_gate.go(W.get_nat(s))
 
@@ -313,6 +262,5 @@ def ffi.gate(d: W.Dec<T.Gate>) -> String:
     case W.Bad{}:
       W.err("tool_call: malformed gate")
 
-# ffi: the gate's answer to one question
 def ffi(input: String) -> String:
   ffi.gate(get_gate(input))

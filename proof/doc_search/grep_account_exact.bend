@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW grep_account_exact: one entry adds one to the counter of its
-# class (and to the partial count when searched in part), as the spec's
-# counts do; by induction on the result
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

@@ -14,7 +14,6 @@ use super::{
 };
 use crate::error::EditError;
 
-/// Envelope and abort sentinels recognized when nested inside a header row.
 const ENVELOPE_MARKERS: [&str; 3] = [BEGIN_PATCH_MARKER, END_PATCH_MARKER, ABORT_MARKER];
 
 static APPLY_PATCH_PATH_NOISE_RE: LazyLock<Regex> = LazyLock::new(|| {
@@ -28,7 +27,6 @@ static RECOVERY_TAG_RE: LazyLock<Regex> =
 pub(super) static UNIFIED_HUNK_RE: LazyLock<Regex> =
   LazyLock::new(|| Regex::new(r"^@@\s+[-+]?\d+,\d+\s+[-+]?\d+,\d+\s+@@").expect("valid regex"));
 
-/// Parsed edits, optional file operation, and parser warnings for one section.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Parsed {
   pub(crate) edits: Vec<Edit>,
@@ -36,19 +34,15 @@ pub(crate) struct Parsed {
   pub(crate) warnings: Vec<String>,
 }
 
-/// One target file section: authored path, optional tag, and body.
 #[derive(Debug, Clone)]
 pub(crate) struct PatchSection {
   pub(crate) path: String,
   pub(crate) file_hash: Option<String>,
   pub(crate) diff: String,
-  /// Same-path sections were merged across another file's section.
   interleaved: bool,
 }
 
 impl PatchSection {
-  /// Parse this section's body. Interleaved same-path sections may not use
-  /// the clipboard; a `MV` destination loses apply-patch path noise.
   pub(crate) fn parse(&self) -> Result<Parsed, EditError> {
     let mut parsed = parse_patch(&self.diff)?;
     if self.interleaved && has_clipboard_edit(&parsed.edits) {
@@ -61,15 +55,10 @@ impl PatchSection {
   }
 }
 
-/// Split and coalesce the authored file sections of a payload. Absolute
-/// header paths under `cwd` become cwd-relative.
 pub(crate) fn split_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection>, EditError> {
   merge_same_path_sections(split_raw_sections(input, cwd)?)
 }
 
-/// Literal additions per file in a possibly unfinished edit, in payload order.
-/// A partial header ends the previous file's scope. Inspecting a stream must
-/// neither read files nor expand the edit's deletion ranges.
 #[must_use]
 pub fn section_digests(input: &str) -> Vec<(String, String)> {
   let mut files = Vec::<(String, String)>::new();
@@ -110,7 +99,6 @@ pub fn section_digests(input: &str) -> Vec<(String, String)> {
 }
 
 fn normalize_hashline_path(raw: &str, cwd: Option<&Path>) -> String {
-  // Unlike an MV operand, an unmatched opening quote here is literal.
   let raw = raw.trim();
   let cleaned = APPLY_PATCH_PATH_NOISE_RE
     .replace(unquote_path(raw).unwrap_or(raw), "")
@@ -188,16 +176,6 @@ fn recover_header(line: &str, cwd: &Path) -> Option<PatchSection> {
   })
 }
 
-/// Unwrap leading bracketed `apply_patch` envelope markers from a row.
-///
-/// Models that mix `apply_patch` framing into hashline nest the sentinel in the
-/// section header (`[*** Begin Patch] [src/a.ts#1A2B]`, or unclosed as
-/// `[*** Begin Patch [src/a.ts#1A2B]`) or put it alone on a bracketed row
-/// (`[*** End Patch]`). Bare sentinel rows are already consumed by the
-/// tokenizer, so unwrapping the bracketed shape routes it down the same path;
-/// otherwise the whole row parses as one header and the edit targets a file
-/// called `Begin Patch] [src/a.ts`. A row carrying no such group comes back
-/// unchanged; a row that is nothing but one comes back as the bare marker.
 fn unbracket_envelope_markers(line: &str) -> &str {
   let mut rest = line;
   loop {
@@ -232,8 +210,6 @@ fn section_lines(input: &str) -> impl Iterator<Item = &str> {
 }
 
 fn split_raw_sections(input: &str, cwd: &Path) -> Result<Vec<PatchSection>, EditError> {
-  // omp validates every header row up to the first well-formed one before
-  // splitting, so a malformed header anywhere above it is reported as such.
   for line in input.strip_prefix('\u{feff}').unwrap_or(input).lines() {
     if parse_header_line(line, cwd)?.is_some() {
       break;

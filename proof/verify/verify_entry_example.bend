@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW verify_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

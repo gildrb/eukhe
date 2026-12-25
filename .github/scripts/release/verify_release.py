@@ -25,11 +25,8 @@ import tarfile
 import tempfile
 from pathlib import Path, PurePosixPath
 
-# The bundled-catalog gate (same release-scripts directory).
 from bundle_catalog import validate_bundled_catalog_dir
 
-# The payload layout, target aliases, and shipped-content policy live with
-# the assembler (same release-scripts directory).
 from assemble_artifacts import (
   BINARY_NAME,
   TARGET_ALIASES,
@@ -39,9 +36,6 @@ from assemble_artifacts import (
 )
 from runtime_lock import LockError, read_runtime_lock
 
-# The designed tarball-root payload (STAGED_ENTRIES in assemble_artifacts.py).
-# The bundled catalog assets among them must also pass the same validation
-# gates the packer enforced at assembly time.
 EXPECTED_TOP_LEVEL = set(STAGED_ENTRIES)
 
 
@@ -89,8 +83,6 @@ def verify_payload(archive: Path, scratch: Path) -> dict:
           f"tarball entry {member.name!r} is not deterministic "
           f"(uid={member.uid} gid={member.gid} mtime={member.mtime})"
         )
-      # Only create plain files and directories under the empty scratch
-      # root. Never follow links or restore ownership from the archive.
       target = scratch / member.name
       if member.isdir():
         target.mkdir(parents=True, exist_ok=True)
@@ -154,7 +146,6 @@ def main() -> int:
     if entries[archive_name]["sha256"] != archive_sha:
       fail(f"manifest.json sha256 mismatch for {archive_name}")
 
-    # Only the builder runs the staged binary, with EUKHE_PACKAGE_DIR unset.
     binary = scratch / BINARY_NAME
     if entries[archive_name]["executableSha256"] != sha256_file(binary):
       fail("executableSha256 in manifest.json does not match the staged binary")

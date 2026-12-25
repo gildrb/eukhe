@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_ffi_exact
-#
-# The entry reads the length and the last newline as the spec's reader
-# does (lfe.last_tag), then answers the open's decision, which is the
-# spec's on any facts (log_tail_exact), spelled as the spec does
-# (lfe.spell); every other path is the same error form on both sides.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

@@ -15,8 +15,6 @@ use crate::utils::diagnostics::ErrorObject;
 use crate::utils::js::number_to_js_string;
 use crate::utils::text::join_with;
 
-/// The body of a raw `<Tag>…</Tag>` element (first occurrence), entities
-/// decoded; `<Tag/>` reads as empty.
 pub(crate) fn xml_tag_text(xml: &str, tag: &str) -> Option<String> {
   let open = format!("<{tag}>");
   let self_closing = format!("<{tag}/>");
@@ -34,7 +32,6 @@ pub(crate) fn xml_tag_text(xml: &str, tag: &str) -> Option<String> {
   }
 }
 
-/// The text of the first `<Tag>` element inside the first `<Scope>` element.
 fn scoped_tag_text(xml: &str, scope: &str, tag: &str) -> Option<String> {
   let open = format!("<{scope}>");
   let start = xml.find(&open)? + open.len();
@@ -45,7 +42,6 @@ fn scoped_tag_text(xml: &str, scope: &str, tag: &str) -> Option<String> {
   xml_tag_text(&xml[start..end], tag)
 }
 
-/// XML entity decoding (`&amp;`, `&lt;`, `&gt;`, `&quot;`, `&apos;`, `&#N;`, `&#xN;`).
 fn decode_xml_entities(text: &str) -> String {
   let mut decoded = String::with_capacity(text.len());
   let mut rest = text;
@@ -70,8 +66,6 @@ fn decode_xml_entities(text: &str) -> String {
         .or_else(|| entity.strip_prefix('#').and_then(|dec| dec.parse().ok()))
         .and_then(char::from_u32),
     };
-    // A known entity (or numeric reference) is replaced and its `;`
-    // consumed; an unknown one keeps the literal `&` and rescans after it.
     let (replacement_char, consumed) = replacement.map_or(('&', 1), |c| (c, semicolon + 1));
     decoded.push(replacement_char);
     rest = &after[consumed..];
@@ -80,21 +74,17 @@ fn decode_xml_entities(text: &str) -> String {
   decoded
 }
 
-/// The SDK's error for a body its XML parser rejects.
 fn xml_parse_error() -> ErrorObject {
   ErrorObject::new(
         "@aws-sdk XML parse error: unexpected content.\n  Deserialization error: to see the raw response, inspect the hidden field {error}.$response on this object.",
     )
 }
 
-/// Whether the XML parser rejects `body` (text that is not markup).
 fn is_unparsable_xml(body: &str) -> bool {
   let trimmed = body.trim();
   !trimmed.is_empty() && !trimmed.starts_with('<')
 }
 
-/// STS modeled errors: `awsQueryError` code → exception name, and whether the
-/// shape carries the `retryable` trait.
 fn modeled_error(code: &str) -> Option<(&'static str, bool)> {
   const MODELED: [(&str, &str, bool); 7] = [
     ("ExpiredTokenException", "ExpiredTokenException", false),
@@ -126,7 +116,6 @@ fn modeled_error(code: &str) -> Option<(&'static str, bool)> {
     .find_map(|(key, name, retryable)| (key == code).then_some((name, retryable)))
 }
 
-/// The `awsQuery` error of a non-2xx STS response.
 fn query_error(reply: &HttpReply) -> AttemptError {
   if is_unparsable_xml(&reply.body) {
     return AttemptError {
@@ -156,8 +145,6 @@ fn query_error(reply: &HttpReply) -> AttemptError {
   }
 }
 
-/// The `Credentials` of a successful `AssumeRole*` response; `Ok(None)` when
-/// the keys are missing.
 fn parse_credentials(reply: &HttpReply) -> Result<Option<AwsCredentials>, AttemptError> {
   if is_unparsable_xml(&reply.body) {
     return Err(AttemptError {
@@ -183,7 +170,6 @@ fn parse_credentials(reply: &HttpReply) -> Result<Option<AwsCredentials>, Attemp
   )
 }
 
-/// `x-www-form-urlencoded` body with the SDK's query serializer escaping.
 fn query_body(pairs: &[(&str, String)]) -> Vec<u8> {
   join_with(
     "&",
@@ -194,7 +180,6 @@ fn query_body(pairs: &[(&str, String)]) -> Vec<u8> {
   .into_bytes()
 }
 
-/// Send one STS operation and read its credentials.
 async fn send_sts(
   resolution: &Resolution<'_>,
   region: &str,
@@ -235,7 +220,6 @@ async fn send_sts(
   assumed.ok_or_else(|| ProviderFailure::error(ErrorObject::new(invalid_message)))
 }
 
-/// `AssumeRole` request parameters.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct AssumeRoleParams {
   pub(crate) role_arn: String,
@@ -244,12 +228,7 @@ pub(crate) struct AssumeRoleParams {
   pub(crate) duration_seconds: f64,
 }
 
-/// `roleAssumer(sourceCreds, params)`: SigV4-signed `AssumeRole`.
-///
 /// # Errors
-///
-/// The STS service error, `Invalid response from STS.assumeRole call with
-/// role …`, or a client configuration error.
 pub(crate) async fn assume_role(
   resolution: &Resolution<'_>,
   region: &str,
@@ -282,7 +261,6 @@ pub(crate) async fn assume_role(
   .await
 }
 
-/// `fromTokenFile` init fields (`undefined` falls back to the env vars).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct TokenFileInit {
   pub(crate) web_identity_token_file: Option<String>,
@@ -290,20 +268,13 @@ pub(crate) struct TokenFileInit {
   pub(crate) role_session_name: Option<String>,
 }
 
-/// Node `readFileSync(path, { encoding: "ascii" })`.
 fn read_ascii_file(path: &str) -> ProviderResult<String> {
   let bytes = std::fs::read(path)
     .map_err(|error| ProviderFailure::thrown(node_fs_error(&error, "open", path)))?;
   Ok(bytes.iter().map(|byte| char::from(byte & 0x7f)).collect())
 }
 
-/// `fromTokenFile(init)()`: an unsigned `AssumeRoleWithWebIdentity` in the
-/// caller's region.
-///
 /// # Errors
-///
-/// `Web identity configuration not specified` (lets the chain continue), the
-/// token file read error, or the STS error.
 pub(crate) async fn from_token_file(
   resolution: &Resolution<'_>,
   init: TokenFileInit,

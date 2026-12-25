@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW aws_partition_found
-#
-# PROOF: what partition.go answers from 0 is the row j of a prefix, at a
-# place n, whose shape the region has (awf.go_found); each such (j, n) of
-# the code's table is an entry k of the AWS table with the same prefix and
-# partition j (closed, case by case); no other (j, n) holds a prefix.
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

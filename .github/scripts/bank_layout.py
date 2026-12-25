@@ -65,10 +65,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# the headers of these sources describe an old layout: dropped
 OBSOLETE_HEADERS = {"PROOF.bend", "LAWS.bend"}
 
-# the names Base (Bend 2.0.40, `bend base`) declares: no area alias
 BASE_NAMES = set(
   """
 ALeaf ANode App Array Audio Bool Chan Char Chr Close Cmp Con Done EQ Either
@@ -128,9 +126,6 @@ def camel(name):
   return "".join(p[:1].upper() + p[1:] for p in name.split("_") if p)
 
 
-# ---------------------------------------------------------------- files
-
-
 class Src:
   """a parsed .bend file: header comment, imports, blocks"""
 
@@ -148,7 +143,7 @@ class Src:
     while head and head[-1].strip() == "":
       head.pop()
     self.header = head
-    self.aliases = {}  # alias -> absolute path
+    self.aliases = {}
     for i in imps:
       m = IMPORT.match(lines[i])
       if m and m.group(2):
@@ -165,7 +160,6 @@ class Src:
         j -= 1
       tail = body[j:]
       if k + 1 == len(starts):
-        # comments after the last block stay with it
         while tail and tail[-1].strip() == "":
           tail.pop()
         j += len(tail)
@@ -180,7 +174,7 @@ class Src:
 class Block:
   def __init__(self, src, kind, name, lines, start):
     self.src = src
-    self.start = start  # the index of the def line
+    self.start = start
     self.kind = kind
     self.name = name
     self.lines = lines
@@ -189,10 +183,8 @@ class Block:
       self.ctors = [
         m.group(1) for line in lines[start + 1 :] if (m := CTOR.match(line))
       ]
-    self.occ = []  # (line index, start, end, symbol)
+    self.occ = []
 
-
-# ---------------------------------------------------------------- binders
 
 PARAM = re.compile(r"(?:^|[(,]|\bfor|\bexs|@)\s*[+\-~]?([A-Za-z_]\w*)\s*:(?![:=])")
 CASE = re.compile(r"^\s*case (.*):\s*$")
@@ -228,24 +220,21 @@ def binders(code_lines):
   return out
 
 
-# ---------------------------------------------------------------- laws
-
-
 class Laws:
   """the law modules: LAWS.bend and the laws/ files it imports"""
 
   def __init__(self):
     self.index = (ROOT / "LAWS.bend").resolve()
-    self.law_mod = {}  # law -> module path
-    self.helper_mod = {}  # helper -> module path
-    self.order = {}  # law -> position
-    self.area = {}  # law -> area
-    self.modules = {}  # path -> Src
-    self.multi = {}  # law -> modules its claim calls (several)
-    self.witness = {}  # law -> law it takes its area from
+    self.law_mod = {}
+    self.helper_mod = {}
+    self.order = {}
+    self.area = {}
+    self.modules = {}
+    self.multi = {}
+    self.witness = {}
     idx = Src(self.index)
     self.modules[self.index] = idx
-    self.alias = {self.index: "Laws"}  # module path -> its alias
+    self.alias = {self.index: "Laws"}
     for a, p in idx.aliases.items():
       if p.parent == (ROOT / "laws").resolve():
         self.modules[p] = Src(p)
@@ -343,9 +332,6 @@ class Laws:
       self.witness[law] = best
 
 
-# ---------------------------------------------------------------- laws out
-
-
 def trim(lines):
   lines = list(lines)
   while lines and lines[0].strip() == "":
@@ -432,7 +418,7 @@ def layout_laws(laws):
     ]
     for b in blocks
   }
-  users = defaultdict(set)  # helper -> areas whose laws reach it
+  users = defaultdict(set)
   for b in blocks:
     if b.kind != "law":
       continue
@@ -454,7 +440,6 @@ def layout_laws(laws):
     else:
       if not users[id(b)]:
         unreached.append(b)
-      # a helper no law uses stays where it is
       keep = b.src.path.parent == lawdir and not users[id(b)]
       home[id(b)] = b.src.path.stem if keep else "base"
   changed = True
@@ -466,7 +451,6 @@ def layout_laws(laws):
           home[id(d)] = "base"
           changed = True
 
-  # aliases: the area in CamelCase; Laws appended on a clash
   taken = (
     set(mod_alias)
     | proof_aliases()
@@ -487,7 +471,6 @@ def layout_laws(laws):
       raise SystemExit(f"alias {name} of area {a} is taken")
     alias[a] = name
 
-  # section comments: each covers the blocks up to the next one
   run_of, runs = {}, []
   for s in srcs:
     cur = None
@@ -535,7 +518,6 @@ def layout_laws(laws):
           text = f"LawsBase.{sym[1]}"
         lines[i] = lines[i][:st] + text + lines[i][en:]
       out += [""] + b.own + lines[b.start :]
-      # paragraphs that ended this block in its source
       nxt = b.src.blocks.index(b) + 1
       if nxt < len(b.src.blocks) and b.src.blocks[nxt].orphan:
         out += [""] + b.src.blocks[nxt].orphan
@@ -576,8 +558,6 @@ def layout_laws(laws):
     rep.append(f"helper no law uses: {b.name} (in laws/{home[id(b)]}.bend)")
   return outputs, rep
 
-
-# ---------------------------------------------------------------- places
 
 GLOBAL = ("base",)
 
@@ -622,13 +602,8 @@ def place_path(place):
   return ROOT / "proof" / place[1] / f"{place[2]}.bend"
 
 
-# ---------------------------------------------------------------- folders
+SITTING = 1000
 
-SITTING = 1000  # lines one reads in a sitting; a longer file becomes a folder
-
-# Base types, the most basic first: a lemma goes to the topic of its claim,
-# or to a later topic one of its lemmas is in, so a topic file imports only
-# earlier ones (no cycle)
 BASE_TOPICS = [
   "logic",
   "bool",
@@ -767,11 +742,8 @@ def split_file(fk, mine, level, dep, fkey, sub, laws):
       refs = claim_refs(b)
       raw[id(b)] = laws.area[b.fill] if b.fill else refs[0][0] if refs else "logic"
     elif tp[-1] == "logic":
-      # logic splits by the type its claim names
       raw[id(b)] = named_type(b)
     else:
-      # the function of the topic the claim calls first, else its
-      # first call; a claim that calls nothing is logic
       refs = claim_refs(b)
       names = [n for t, n in refs if t == tp[-1] and n] + [n for t, n in refs if n]
       raw[id(b)] = names[0] if names else "logic"
@@ -780,7 +752,6 @@ def split_file(fk, mine, level, dep, fkey, sub, laws):
   else:
 
     def rank(t):
-      # logic first, then by name: any fixed order keeps the files acyclic
       return (t != "logic", t)
 
   for b in mine:
@@ -797,9 +768,6 @@ def split_file(fk, mine, level, dep, fkey, sub, laws):
         if rank(sub[id(d)][level]) > rank(t):
           t = sub[id(d)][level]
     sub[id(b)] = tp + (t,)
-
-
-# ---------------------------------------------------------------- main
 
 
 def sources(laws):
@@ -824,7 +792,7 @@ def sources(laws):
 def resolve(srcs, laws):
   """symbols of every reference; returns name -> block, the module
   alias -> path map, and the errors"""
-  owner = {}  # proof symbol -> block
+  owner = {}
   for s in srcs:
     for b in s.blocks:
       if b.kind == "law":
@@ -860,7 +828,6 @@ def resolve(srcs, laws):
           if rest and head in s.aliases:
             p = s.aliases[head]
             if p in lawmods:
-              # by name: a law or helper may have moved
               if rest in laws.law_mod:
                 sym = ("law", rest)
               elif rest in laws.helper_mod:
@@ -929,7 +896,6 @@ def main():
     return out
 
   dep = {id(b): deps(b) for b in blocks}
-  # the laws that reach each lemma, through no other fill
   users = defaultdict(set)
   for law, f in fills.items():
     stack, seen = [f], {id(f)}
@@ -982,7 +948,7 @@ def main():
           stack.append(y)
     return False
 
-  moved = []  # (law, from, to, reason)
+  moved = []
   changed = True
   while changed:
     changed = False
@@ -995,8 +961,6 @@ def main():
         if q in chain(pl):
           continue
         if d.fill:
-          # a base file may import a fill's file when that file
-          # does not import it back
           if q[0] == "law" and not reaches(q, pl):
             continue
           new = meet(pl, q)
@@ -1005,7 +969,6 @@ def main():
           new = meet(pl, q)
         place[id(d)] = new
         changed = True
-  # a law file must not reach itself through law files
   order_places = []
   for b in blocks:
     if place[id(b)] not in order_places:
@@ -1015,7 +978,6 @@ def main():
       if reaches(q, pl):
         raise SystemExit(f"import cycle: {place_path(pl)} and {place_path(q)}")
 
-  # ------------------------------------------------------------ write
   module_order = sorted(mod_alias, key=lambda a: (mod_alias[a].as_posix(), a))
   law_alias = {}
   taken = set(mod_alias) | set(laws.alias.values()) | {"L", "LA", "LL", "Base"}
@@ -1026,7 +988,6 @@ def main():
     taken.add(a)
     law_alias[law] = a
 
-  # a file is a place and a topic path (empty: the place's own file)
   sub = {id(b): () for b in blocks}
 
   def fkey(b):
@@ -1136,7 +1097,6 @@ def main():
       for lines in body:
         out.append("")
         out.extend(lines)
-      # leading blank lines of a block were kept: no double blank
       outputs[path] = re.sub(r"\n{3,}", "\n\n", "\n".join(out)) + "\n"
     index = PROOF_HEADER + ["", "import Base", "import ./LAWS.bend as Laws"]
     for fk in sorted(files, key=lambda q: (index_key(q[0], laws), q[1])):
@@ -1146,9 +1106,6 @@ def main():
     outputs[(ROOT / "PROOF.bend").resolve()] = "\n".join(index) + "\n"
     return outputs
 
-  # a file past one sitting becomes a folder of the same name, split by
-  # the topic of its lemmas, then by the topic's first def they claim
-  # about (`topic_of`); a law's fill stays in its file
   outputs = render()
   folders = []
   for level in (0, 1):

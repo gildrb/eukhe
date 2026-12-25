@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_google_unordered_refused
-#
-# PROOF: a level below the one before it makes that pair of the order
-# check false, so the rule is not ordered and gbudget refuses it.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

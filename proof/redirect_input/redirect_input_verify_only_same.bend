@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW redirect_input_verify_only_same
-#
-# PROOF: a check that passes compared equal states (ad.str_sound) and
-# answered the paste's code and state; a mismatch is no paste.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

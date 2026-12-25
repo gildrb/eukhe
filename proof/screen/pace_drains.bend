@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW pace_drains
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
@@ -25,7 +23,6 @@ def ps.sub_sub(c: Nat, k: Nat, +n: Nat) -> {Nat.sub(Nat.sub(c, k), n) == Nat.sub
     case 1n+cp 1n+kp:
       ps.sub_sub(cp, kp, n)
 
-# a maximum with a positive side is positive
 def ps.max_ge(min: Nat, x: Nat, one: {Nat.is_le(1n, min) == True{} : Bool}) -> {Nat.is_le(1n, Nat.max(min, x)) == True{} : Bool}:
   match min x:
     case 0n _:
@@ -47,8 +44,6 @@ def ps.eq_of(s: Nat, r: Nat, h1: {Nat.is_le(s, r) == True{} : Bool}, h2: {Nat.is
       %ps.eq_of(sp, rp, h1, h2) : {1n+sp == 1n+_ : Nat}
       {==}
 
-# a frame with a positive step takes at least one character off a
-# backlog of at most 1 + m
 def ps.drop(+b: Nat, +m: Nat, +x: Nat, hb: {Nat.is_le(b, 1n+m) == True{} : Bool}, hx: {Nat.is_le(1n, x) == True{} : Bool}) -> {Nat.is_le(Nat.sub(b, Nat.min(b, x)), m) == True{} : Bool}:
   match b x:
     case 0n _:

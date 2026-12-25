@@ -6,16 +6,12 @@ use eukhe_core::durable::acceptance::{Judge, JudgeReply, JudgeRequest};
 use futures::future::BoxFuture;
 use futures::FutureExt;
 
-/// The replies a faux script gives the judge.
 pub(super) enum ScriptedJudge {
-  /// The script has no `judge` key: every answer passes.
   Passing,
-  /// The script's `judge` replies not served yet.
   Scripted(Mutex<VecDeque<String>>),
 }
 
 impl ScriptedJudge {
-  /// The judge of the faux script `script` (its JSON text).
   pub(super) fn from_script(script: &str) -> Self {
     let replies = serde_json::from_str::<serde_json::Value>(script)
       .ok()

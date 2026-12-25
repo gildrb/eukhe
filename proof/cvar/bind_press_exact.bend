@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW bind_press_exact
-# The bind lookup is the spec's (pxb.bound); a press expands it, which is
-# the spec's expansion (alias_expand_exact).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as Cvar

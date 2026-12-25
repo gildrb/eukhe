@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW budget_share_refuses_alike
-#
-# PROOF: when no offer fits, the start is 0 (bsm.nf0): both reservations
-# are the same, and neither grants (bsr.holds_none). When one fits, the
-# start's offer fits (bsm.start_fits): from it the phase and the id decide
-# alike (refused as stopped, as held, else granted on both sides:
-# bsr.alike2), and a grant is of it, at place 0, as it fits (bsr.holds_c0).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

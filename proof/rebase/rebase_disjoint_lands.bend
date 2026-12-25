@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW rebase_disjoint_lands
-#
-# PROOF: the rule is the spec's (rr.refines). The edit is valid
-# (dl.valid) and the head differs, so the replacement tries context 0
-# first (dl.first), whose window is its own lines, unanchored (dl.win0);
-# the base and the head each hold one copy, so it lands at the head's
-# copy, as long as it was (dl.win); a nonempty copy ends within the head
-# (dl.bnd, from rb.cp.one and rb.st.bound), so the landed edit passes the
-# crossing check (dl.fits).
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec
@@ -15,7 +5,6 @@ import ../../laws/rebase.bend as Rebase
 import ./base.bend as LR
 import ./base/refines.bend as LRR
 
-# at context 0 the window of a replacement within b is its own lines
 def dl.win0(+b: List<&2, Nat>, +s: Nat, +t: Nat, +inside: {Nat.is_le(t, List.length(&2, Nat, b)) == True{} : Bool}) -> {RbSpec.window(b, s, t, 0n) == R.Win{False{}, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)), False{}, 0n, Nat.sub(t, s)} : R.Win}:
   %Equal.sym(Nat, Nat.sub(s, 0n), s, LR.rb.sub_zero(s)) : {R.Win{Nat.is_lt(s, 0n), List.append(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, _), Nat.sub(s, _)), List.append(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)), List.take(&2, Nat, List.drop(&2, Nat, b, t), 0n))), Nat.is_lt(List.length(&2, Nat, b), Nat.add(t, 0n)), List.length(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, _), Nat.sub(s, _))), List.length(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)))} == R.Win{False{}, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)), False{}, 0n, Nat.sub(t, s)} : R.Win}
   %Equal.sym(Nat, Nat.sub(s, s), 0n, LR.rb.sub_self(s)) : {R.Win{Nat.is_lt(s, 0n), List.append(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), _), List.append(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)), List.take(&2, Nat, List.drop(&2, Nat, b, t), 0n))), Nat.is_lt(List.length(&2, Nat, b), Nat.add(t, 0n)), List.length(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), _)), List.length(&2, Nat, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)))} == R.Win{False{}, List.take(&2, Nat, List.drop(&2, Nat, b, s), Nat.sub(t, s)), False{}, 0n, Nat.sub(t, s)} : R.Win}
@@ -32,19 +21,16 @@ def dl.first(+s: Nat, +t: Nat, apart: {Nat.is_lt(s, t) == True{} : Bool}) -> {Rb
   %Equal.sym(Bool, Nat.is_eq(s, t), False{}, LR.rb.lt_ne(s, t, apart)) : {RbSpec.first.of(_) == 0n : Nat}
   {==}
 
-# the edit is sorted and apart within b
 def dl.valid(+b: List<&2, Nat>, +s: Nat, +t: Nat, +p: List<&2, Nat>, apart: {Nat.is_lt(s, t) == True{} : Bool}, inside: {Nat.is_le(t, List.length(&2, Nat, b)) == True{} : Bool}) -> {RbSpec.bad([R.Edit{s, t, p}], List.length(&2, Nat, b)) == None{} : Maybe<&2, Nat>}:
   %Equal.sym(Bool, Nat.is_le(s, t), True{}, LR.rb.lt_le(s, t, apart)) : {RbSpec.bad.of(Bool.and(Bool.and(_, Nat.is_le(t, List.length(&2, Nat, b))), True{}), 0n, None{}) == None{} : Maybe<&2, Nat>}
   %Equal.sym(Bool, Nat.is_le(t, List.length(&2, Nat, b)), True{}, inside) : {RbSpec.bad.of(Bool.and(Bool.and(True{}, _), True{}), 0n, None{}) == None{} : Maybe<&2, Nat>}
   {==}
 
-# the landed edit is sorted and apart within h
 def dl.fits(+h: List<&2, Nat>, +j: Nat, +d: Nat, +p: List<&2, Nat>, bnd: {Nat.is_le(Nat.add(j, d), List.length(&2, Nat, h)) == True{} : Bool}) -> {RbSpec.bad([R.Edit{j, Nat.add(j, d), p}], List.length(&2, Nat, h)) == None{} : Maybe<&2, Nat>}:
   %Equal.sym(Bool, Nat.is_le(j, Nat.add(j, d)), True{}, LR.rb.le_add(j, d)) : {RbSpec.bad.of(Bool.and(Bool.and(_, Nat.is_le(Nat.add(j, d), List.length(&2, Nat, h))), True{}), 0n, None{}) == None{} : Maybe<&2, Nat>}
   %Equal.sym(Bool, Nat.is_le(Nat.add(j, d), List.length(&2, Nat, h)), True{}, bnd) : {RbSpec.bad.of(Bool.and(Bool.and(True{}, _), True{}), 0n, None{}) == None{} : Maybe<&2, Nat>}
   {==}
 
-# the one copy in each lands the edit at the head's
 def dl.win(w: R.Win, +b: List<&2, Nat>, +h: List<&2, Nat>, +p: List<&2, Nat>, +j: Nat, +s: Nat, +d: Nat, +rg: List<&2, Nat>, -next: Unit -> R.Land,
   ew: {w == R.Win{False{}, rg, False{}, 0n, d} : R.Win},
   oh: {RbSpec.copies(h, rg) == [j] : List<&2, Nat>},
@@ -70,7 +56,6 @@ def dl.bnd(rg: List<&2, Nat>, +j: Nat, +h: List<&2, Nat>, -q: Nat, e: {RbSpec.st
     case Con{+x, +wt}:
       LR.rb.st.bound(j, h, x, wt, e)
 
-# the landed edit ends within the head
 def dl.within(+b: List<&2, Nat>, +h: List<&2, Nat>, +s: Nat, +t: Nat, +p: List<&2, Nat>, +j: Nat, apart: {Nat.is_lt(s, t) == True{} : Bool}, inside: {Nat.is_le(t, List.length(&2, Nat, b)) == True{} : Bool},
   oh: {RbSpec.copies(h, RbSpec.region(b, R.Edit{s, t, p})) == [j] : List<&2, Nat>})
   -> {Nat.is_le(Nat.add(j, Nat.sub(t, s)), List.length(&2, Nat, h)) == True{} : Bool}:

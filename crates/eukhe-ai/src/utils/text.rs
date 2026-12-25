@@ -2,9 +2,7 @@ use std::borrow::Cow;
 
 use eukhe_types::pi_ai::{ContentBlockText, SystemContent, SystemMessage, UserContent};
 
-/// Content `contentText` accepts: a string or a list of content blocks.
 pub trait MessageContent {
-  /// The text blocks joined with `separator` (a string is returned as is).
   fn content_text(&self, separator: &str) -> Cow<'_, str>;
 }
 
@@ -61,7 +59,6 @@ impl MessageContent for SystemContent {
   }
 }
 
-/// `parts.join(separator)`, written into one buffer.
 pub(crate) fn join_with<S: AsRef<str>>(
   separator: &str,
   parts: impl IntoIterator<Item = S>,
@@ -76,10 +73,8 @@ pub(crate) fn join_with<S: AsRef<str>>(
   out
 }
 
-/// The TS default `contentText` separator.
 pub const DEFAULT_CONTENT_SEPARATOR: &str = "\n";
 
-/// Extract and join text from message content (TS `contentText(content, separator = "\n")`).
 #[must_use]
 pub fn content_text<'a, C: MessageContent + ?Sized>(
   content: &'a C,
@@ -88,18 +83,12 @@ pub fn content_text<'a, C: MessageContent + ?Sized>(
   content.content_text(separator)
 }
 
-/// Render a system message as a complete prompt: its content followed by its sections.
 #[must_use]
 pub fn get_system_message_text(message: &SystemMessage) -> String {
   let content = message.content.content_text(DEFAULT_CONTENT_SEPARATOR);
   join_prompt_parts(std::iter::once(content.as_ref()).chain(section_texts(message, ..)))
 }
 
-/// eukhe addition: [`get_system_message_text`] cut after the section named
-/// `breakpoint`: the prefix (the content and the sections up to and
-/// including it) and the tail (the sections after it; `""` when none). The
-/// two joined with `"\n\n"`, an empty one left out, are the whole prompt.
-/// `None` when no section is named `breakpoint`.
 #[must_use]
 pub fn split_system_message_text(
   message: &SystemMessage,
@@ -113,9 +102,6 @@ pub fn split_system_message_text(
   ))
 }
 
-/// eukhe addition: the leading system prompt as its shared prefix and the
-/// session's tail: [`split_system_message_text`] at `breakpoint`, else the
-/// whole prompt and `""`. No message: two empty texts.
 #[must_use]
 pub fn split_system_prompt(
   message: Option<&SystemMessage>,
@@ -129,8 +115,6 @@ pub fn split_system_prompt(
     .unwrap_or_else(|| (get_system_message_text(message), String::new()))
 }
 
-/// The texts of the sections of `message` in `range` (by position); removed
-/// sections have none.
 fn section_texts(
   message: &SystemMessage,
   range: impl std::ops::RangeBounds<usize>,
@@ -144,7 +128,6 @@ fn section_texts(
     .filter_map(Option::as_deref)
 }
 
-/// The non-empty parts joined with `"\n\n"`.
 fn join_prompt_parts<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
   let mut parts = parts.into_iter().filter(|part| !part.is_empty());
   let Some(first) = parts.next() else {
@@ -158,9 +141,6 @@ fn join_prompt_parts<'a>(parts: impl IntoIterator<Item = &'a str>) -> String {
   text
 }
 
-/// Render a later system message for APIs that accept system messages
-/// mid-conversation. Section changes are framed by name so the model can
-/// relate them to the leading prompt. This framing is request-time only.
 #[must_use]
 pub fn render_system_message_update(message: &SystemMessage) -> String {
   let mut out = message

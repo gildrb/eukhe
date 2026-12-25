@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_settle_keeps_others
-#
-# PROOF: an id not held: nothing changes. A held id: the holds left are the
-# holds of every other id, in order; a hold dropped is under the settled id,
-# which is not j, so what j holds is unchanged (induction on the holds).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

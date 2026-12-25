@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_unknown_busy_token
-#
-# PROOF: the request tag, settings, clock, elapsed ms and poll tag 0
-# read back; the token tag reads back and is unknown (LA.unknown_token_tag), so the
-# poll is Bad and the verdict answers the poll error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

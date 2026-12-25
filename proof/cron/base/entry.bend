@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area cron share: the entry's reader
-# (bend/ffi_cron.bend) answers what the laws' reader answers on every
-# input, one lemma per stage, each a case split on the stage's input; and
-# the entry reads back what the laws' spellers write.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
@@ -12,9 +7,6 @@ import ../../../bend/wire.bend as Wr
 import ../../../laws/base.bend as LawsBase
 import ../../../laws/cron.bend as Cron
 import ../../base/wire.bend as LWire
-
-# Logic
-# -----
 
 def cre.and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -37,13 +29,9 @@ def cre.if_none(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       Unit
 
-# a claim that Some is None proves anything
 def cre.some_none(-A: Data, -x: A, -G: Type, e: {Some{x} == None{} : Maybe<&2, A>}) -> G:
   %e : cre.if_none(A, _, G)
   Unit{}
-
-# The reader, stage by stage
-# --------------------------
 
 def cre.status_tag(t: Nat, s: String) -> {Cron.read_status.tag(t, s) == FC.get_status.tag(t, s) : Wr.Dec<Cr.Status>}:
   match t:
@@ -362,16 +350,12 @@ def cre.ask_tag(t: Nat, +s: String) -> {Cron.read_ask.tag(t, s) == FC.get_ask.ta
     case 10n+p:
       {==}
 
-# the entry reads every input as the laws' reader does
 def cre.ask(r: Wr.Dec<Nat>) -> {Cron.read_ask.go(r) == FC.get_ask.go(r) : Wr.Dec<CS.Ask>}:
   match r:
     case Wr.Got{t, s}:
       cre.ask_tag(t, s)
     case Wr.Bad{}:
       {==}
-
-# Round trips
-# -----------
 
 def crr.bool(b: Bool, rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   match b:
@@ -409,7 +393,6 @@ def crr.mnat(m: Maybe<&2, Nat>, +rest: String, fits: {LawsBase.core_mfits(m) == 
       %LWire.pw6.nat(n, rest, fits) : {Wr.Got{Some{n}, rest} == FC.get_mnat.some(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# a fact the laws spell reads back, whatever follows it
 def crr.fact(f: CS.Fact, +rest: String, +fits: {Cron.fact_fits(f) == True{} : Bool}) -> {Wr.Got{f, rest} == FC.get_fact(Cron.spell_fact(f, rest)) : Wr.Dec<CS.Fact>}:
   match f:
     case CS.Fact{+st, +p, +nx, +k}:

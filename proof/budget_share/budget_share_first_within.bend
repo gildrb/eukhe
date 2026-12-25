@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_share_first_within
-#
-# PROOF: the first scan finds the first offer that fits and is within the
-# share (bsm.first_ok); some is, so the scan finds one and the start is its
-# place (bsm.fw).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

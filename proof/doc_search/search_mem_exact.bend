@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW search_mem_exact
-#
-# PROOF: by induction on xs. The empty list holds nothing. In y <> t, x is
-# found either at y (is_eq(y, x), so y is x: pre is empty, post is t) or
-# in t (the rest's pre and post, y put before pre).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
@@ -21,16 +15,13 @@ def mex.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == 
       %mex.eq_true(p, q, h) : {1n+p == 1n+_ : Nat}
       {==}
 
-# x is in xs where it says
 def mex.Ex(x: Nat, xs: List<&2, Nat>) -> Type:
   &pre: List<&2, Nat> -> &post: List<&2, Nat> -> {xs == List.append(&2, Nat, pre, x <> post) : List<&2, Nat>}
 
-# found at the head
 def mex.hit(-y: Nat, -x: Nat, -t: List<&2, Nat>, e: {y == x : Nat}) -> {y <> t == List.append(&2, Nat, Nil{}, x <> t) : List<&2, Nat>}:
   %e : {y <> t == List.append(&2, Nat, Nil{}, _ <> t) : List<&2, Nat>}
   {==}
 
-# found in the rest: y goes before pre
 def mex.cons(+y: Nat, -x: Nat, -t: List<&2, Nat>, r: mex.Ex(x, t)) -> mex.Ex(x, y <> t):
   (pre, r1) = r
   (post, pf) = r1

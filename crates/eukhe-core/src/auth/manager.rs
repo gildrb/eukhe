@@ -17,7 +17,6 @@ mod tests;
 
 mod lookup;
 
-/// SHA-256 fingerprint of an auth-source material, `source:hex` form.
 fn fingerprint(source: AuthSource, material: &str) -> String {
   use sha2::{Digest, Sha256};
   let mut hasher = Sha256::new();
@@ -34,14 +33,12 @@ fn hex(bytes: &[u8]) -> String {
   })
 }
 
-/// Wall-clock milliseconds since the epoch (auth expiry comparison).
 fn now_epoch_ms() -> i64 {
   std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(i64::MAX, |d| d.as_millis() as i64)
 }
 
-/// One candidate credential source.
 #[derive(Clone)]
 struct AuthSourceCandidate {
   source: AuthSource,
@@ -49,7 +46,6 @@ struct AuthSourceCandidate {
   label: Option<String>,
   identity_fingerprint: String,
   value_fingerprint: Option<String>,
-  /// Deferred value material (commands that must run at read time).
   resolve_value_fingerprint: Option<ValueFingerprintResolver>,
 }
 
@@ -62,26 +58,15 @@ impl AuthSourceCandidate {
   }
 }
 
-/// The result of an API-key lookup.
 #[derive(Debug, Default, Clone)]
 pub struct AuthApiKeyResult {
   pub api_key: Option<String>,
   pub source_token: Option<AuthSourceToken>,
   pub credential_type: Option<&'static str>,
-  /// Why an expired OAuth credential resolved no key: the failed
-  /// refresh's reason. The credential stays stored for a later
-  /// `/login` retry.
   pub refresh_error: Option<RefreshFailed>,
 }
 
-/// OAuth integration seam: the eukhe-ai oauth provider registry implements this
-/// (login flow + token refresh). Kept as a trait so auth storage stays
-/// testable without network flows.
 pub trait OAuthIntegration: Send + Sync {
-  /// The resolved API key for stored OAuth credentials (bearer/token form).
-  ///
-  /// An OAuth credential's access token is its key; stored API keys and
-  /// static MCP tokens resolve to none.
   fn api_key_for(&self, _provider_id: &str, credential: &AuthCredential) -> Option<String> {
     if let AuthCredential::Oauth { access, .. } = credential {
       Some(access.clone())
@@ -89,12 +74,7 @@ pub trait OAuthIntegration: Send + Sync {
       None
     }
   }
-  /// Refresh an expired credential.
-  ///
   /// # Errors
-  ///
-  /// Returns why no fresh credential came back: the token endpoint's
-  /// answer, a transport failure, or no refresh flow for the provider.
   fn refresh(
     &self,
     provider_id: &str,
@@ -102,8 +82,6 @@ pub trait OAuthIntegration: Send + Sync {
   ) -> Result<AuthCredential, OAuthRefreshError>;
 }
 
-/// No OAuth provider registry available (embedded hosts); stored OAuth
-/// credentials still serve their access token until expiry.
 #[derive(Default)]
 pub struct NoOAuth;
 
@@ -119,30 +97,14 @@ impl OAuthIntegration for NoOAuth {
   }
 }
 
-/// Environment credential source: the seam through which auth resolution
-/// reads ambient credentials (provider API-key variables and
-/// multi-variable ambient identity material such as AWS
-/// profiles). The production implementation reads the real process
-/// environment via the shared env-var table in `eukhe-ai`; tests inject a fixed
-/// mapping so resolution order is deterministic and hermetic against
-/// ambient variables and parallel-test env mutation.
 pub(crate) trait EnvCredentialSource: Send + Sync {
-  /// Env var names (priority order) currently set to non-empty values that
-  /// would supply the provider's API key, if any.
   fn key_names(&self, provider: &str) -> Option<Vec<String>>;
-  /// The provider's API key from the environment, if any.
   fn api_key(&self, provider: &str) -> Option<String>;
-  /// Identity material for ambient multi-variable credential sources
-  /// (AWS profiles, container credentials, Google ADC projects).
   fn ambient_identity_material(&self, provider: &str) -> String;
 }
 
-/// Process-environment credential source (production).
 struct ProcessEnvCredentials;
 
-/// No-op environment credential source: no ambient variable can supply a
-/// provider key. The hermetic seam behind
-/// [`AuthStorage::in_memory_without_env`].
 struct NoEnvCredentials;
 
 impl EnvCredentialSource for NoEnvCredentials {
@@ -159,27 +121,21 @@ impl EnvCredentialSource for NoEnvCredentials {
   }
 }
 
-/// The environment's value for `name`; the empty string when unset.
 fn env_str(name: &str) -> String {
   std::env::var(name).unwrap_or_default()
 }
 
-/// The environment's value for `name` when set to a non-empty value.
 fn env_value(name: &str) -> Option<String> {
   let value = env_str(name);
   (!value.is_empty()).then_some(value)
 }
 
-/// `amazon-bedrock`'s container credential variables, in read order.
 const BEDROCK_CONTAINER_CREDENTIALS: [(&str, &str); 3] = [
   ("AWS_CONTAINER_CREDENTIALS_RELATIVE_URI", "ecs-relative"),
   ("AWS_CONTAINER_CREDENTIALS_FULL_URI", "ecs-full"),
   ("AWS_WEB_IDENTITY_TOKEN_FILE", "web-identity"),
 ];
 
-/// `amazon-bedrock`'s ambient identity material: the first set credential
-/// variable of the provider's read order, in its `source:kind:value` form;
-/// the provider name when none is set.
 fn bedrock_identity() -> String {
   [
     env_value("AWS_PROFILE").map(|profile| format!("amazon-bedrock:profile:{profile}")),
@@ -227,45 +183,32 @@ impl EnvCredentialSource for ProcessEnvCredentials {
   }
 }
 
-/// Fallback key resolver (custom provider configs).
 pub type FallbackResolver = Arc<dyn Fn(&str) -> Option<String> + Send + Sync>;
 
-/// Deferred value-fingerprint resolver (command keys).
 type ValueFingerprintResolver = Arc<dyn Fn() -> Option<String> + Send + Sync>;
 
-/// Why the auth document did not load (its whole cause chain renders).
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{0:#}")]
 pub struct AuthLoadError(#[source] Arc<anyhow::Error>);
 
-/// An auth document write that did not happen. Nothing was written.
 #[derive(Debug, thiserror::Error)]
 #[error("Failed to write {location}: {cause}")]
 pub struct AuthWriteError {
-  /// The auth document: its file path, or a label for a backend without a file.
   pub location: String,
-  /// Why the write did not happen.
   #[source]
   pub cause: AuthWriteCause,
 }
 
-/// Why an auth document write did not happen.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthWriteCause {
-  /// The credential did not serialize.
   #[error("{0}")]
   Serialize(#[source] serde_json::Error),
-  /// The document failed to load, and the core refuses the edit over a
-  /// broken read.
   #[error("the document failed to load: {0}")]
   Unloaded(#[source] AuthLoadError),
-  /// The locked read-modify-write failed (its whole cause chain renders).
   #[error("{0:#}")]
   Write(#[source] anyhow::Error),
 }
 
-/// A failure the storage reports on its errors channel
-/// ([`AuthStorage::drain_errors`]): a failed load.
 #[derive(Debug, thiserror::Error)]
 pub enum AuthStorageError {
   #[error(transparent)]
@@ -282,12 +225,6 @@ pub struct AuthStorage {
   fallback_resolver: Option<FallbackResolver>,
   load_error: Option<AuthLoadError>,
   errors: Vec<AuthStorageError>,
-  /// Memoized auth-source candidates (TS #2479's `authCandidateMemos`),
-  /// keyed by `source:provider`, superseded exactly when the candidate's
-  /// hashed material changes. Reuse skips only the SHA-256 work: the
-  /// material itself (env reads, stored-value resolution, the fallback
-  /// resolver) is recomputed on every call, and stale checks run against
-  /// the memoized candidate — candidates are immutable.
   candidate_memos: std::sync::Mutex<HashMap<String, (String, AuthSourceCandidate)>>,
 }
 
@@ -312,7 +249,6 @@ impl AuthStorage {
     auth
   }
 
-  /// File-backed storage at `agentDir/auth.json`.
   pub fn create(agent_dir: impl AsRef<std::path::Path>) -> Self {
     Self::create_with_oauth(
       agent_dir,
@@ -320,8 +256,6 @@ impl AuthStorage {
     )
   }
 
-  /// File-backed storage with an explicit OAuth integration (the MCP
-  /// manager uses this so stored `mcp:*` tokens refresh on expiry).
   pub fn create_with_oauth(
     agent_dir: impl AsRef<std::path::Path>,
     oauth: Arc<dyn OAuthIntegration>,
@@ -337,17 +271,10 @@ impl AuthStorage {
     Self::in_memory_with_env_source(data, oauth, Arc::new(ProcessEnvCredentials))
   }
 
-  /// In-memory storage with no ambient environment source: hermetic
-  /// resolution for embedded hosts and test harnesses that must pin the
-  /// model catalog scope (an ambient provider credential variable cannot
-  /// make models available through this storage). Otherwise behaves
-  /// like [`AuthStorage::in_memory`].
   pub fn in_memory_without_env(data: &AuthStorageData, oauth: Arc<dyn OAuthIntegration>) -> Self {
     Self::in_memory_with_env_source(data, oauth, Arc::new(NoEnvCredentials))
   }
 
-  /// In-memory storage with an injected environment source: hermetic
-  /// resolution for tests and embedded hosts (no ambient env reads).
   #[cfg(test)]
   pub(crate) fn in_memory_with_env(
     data: &AuthStorageData,
@@ -395,12 +322,7 @@ impl AuthStorage {
     std::mem::take(&mut self.errors)
   }
 
-  /// Reload credentials from storage. A document with entries written
-  /// before accounts is rewritten with each as a one-account list, in
-  /// one locked write ([`migrated_entries`]).
   pub fn reload(&mut self) {
-    // The pure-read arm: a locked protocol read on any cache miss, the
-    // process-cached copy on a hit (see `AuthStorageBackend::read`).
     let result = self.storage.read();
     match result.and_then(|content| parse_storage_data(content.as_deref())) {
       Ok(data) => {
@@ -419,10 +341,6 @@ impl AuthStorage {
     }
   }
 
-  /// Rewrite every entry written before accounts as a one-account list
-  /// (under the document lock, so a peer's write in between stands) and
-  /// answer the document written; `None` when the write fails (the
-  /// entries still read as one account each).
   fn migrate(&self) -> Option<AuthStorageData> {
     let mut written = None;
     self
@@ -446,7 +364,6 @@ impl AuthStorage {
     written
   }
 
-  /// Runtime API-key override (CLI `--api-key`); not persisted.
   pub fn set_runtime_api_key(&mut self, provider: &str, api_key: String) {
     self.clear_stale_auth_source(provider, AuthSource::Runtime);
     self.runtime_overrides.insert(provider.to_string(), api_key);
@@ -457,12 +374,9 @@ impl AuthStorage {
     self.runtime_overrides.remove(provider);
   }
 
-  /// Fallback resolver for keys from custom provider configs (models.json).
   pub fn set_fallback_resolver(&mut self, resolver: FallbackResolver) {
     self.fallback_resolver = Some(resolver);
   }
-
-  // -- candidates ----------------------------------------------------------
 
   fn stored_value_material(&self, credential: &AuthCredential) -> Option<String> {
     match credential {
@@ -496,14 +410,8 @@ impl AuthStorage {
     }
   }
 
-  /// Memo marker for candidates whose value material could not be
-  /// resolved into a key (TS #2479's `AUTH_SOURCE_LAZY_VALUE_KEY`): the
-  /// entry is keyed by everything else the candidate hashes.
   const AUTH_SOURCE_LAZY_VALUE_KEY: &'static str = "value-lazy";
 
-  /// The memo reuse arm (TS #2479's `reuseAuthSourceCandidate`): the key
-  /// is the hashed material itself, so the memo is superseded exactly
-  /// when the material is.
   fn reuse_auth_source_candidate(
     &self,
     source: AuthSource,
@@ -619,7 +527,6 @@ impl AuthStorage {
     )
   }
 
-  /// Candidate priority: runtime, stored, environment, fallback last.
   fn auth_source_candidates(&self, provider: &str) -> Vec<AuthSourceCandidate> {
     [
       self.runtime_candidate(provider),
@@ -679,8 +586,6 @@ impl AuthStorage {
     })
   }
 
-  // -- public surface ------------------------------------------------------
-
   pub fn list(&self) -> Vec<String> {
     self.data.keys()
   }
@@ -689,12 +594,10 @@ impl AuthStorage {
     self.data.get(provider).is_some()
   }
 
-  /// Any form of auth configured (never refreshes tokens).
   pub fn has_auth(&self, provider: &str) -> bool {
     self.available_candidate(provider).is_some()
   }
 
-  /// Status without credential values.
   pub fn get_auth_status(&self, provider: &str) -> AuthStatus {
     let candidates = self.auth_source_candidates(provider);
     let mut has_stale = false;
@@ -724,7 +627,6 @@ impl AuthStorage {
     self.data.clone()
   }
 
-  /// Mark the current credential stale (e.g. the server rejected it).
   pub fn mark_auth_stale(&mut self, provider: &str) -> bool {
     let Some(candidate) = self.available_candidate(provider) else {
       return false;
@@ -749,7 +651,6 @@ impl AuthStorage {
     true
   }
 
-  /// Forget every stale marking for a provider.
   pub fn clear_auth_stale(&mut self, provider: &str) {
     self.stale_auth_sources.remove(provider);
   }
@@ -763,14 +664,7 @@ impl AuthStorage {
     }
   }
 
-  /// Store a credential as the provider's only account (an MCP server's
-  /// one credential).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the credential does not serialize, the auth
-  /// document failed to load, cannot be read or parsed now, or cannot be
-  /// written. Then nothing is written.
   pub fn set(&mut self, provider: &str, credential: AuthCredential) -> Result<(), AuthWriteError> {
     let object = self.credential_object(credential)?;
     let entry = if keeps_accounts(provider) {
@@ -781,14 +675,7 @@ impl AuthStorage {
     self.persist_entry(provider, |_| Some(entry.clone()))
   }
 
-  /// Add a login of `provider` as an account named `identity` (empty:
-  /// the credential's own identity, [`super::accounts::identity_of`]):
-  /// it replaces the account of the same identity, else it comes last
-  /// and the others stay. Answers the account's label.
-  ///
   /// # Errors
-  ///
-  /// Returns the same errors as [`Self::set`].
   pub fn add_account(
     &mut self,
     provider: &str,
@@ -814,13 +701,7 @@ impl AuthStorage {
     Ok(account.label(place))
   }
 
-  /// Remove one account of `provider`; the provider's entry goes with its
-  /// last account. Answers the removed account's label, `None` when no
-  /// account matches (nothing is written).
-  ///
   /// # Errors
-  ///
-  /// Returns the same errors as [`Self::set`].
   pub fn remove_account(
     &mut self,
     provider: &str,
@@ -842,25 +723,16 @@ impl AuthStorage {
     Ok(Some(removed.label(at + 1)))
   }
 
-  /// Remove a provider's stored credentials (every account).
-  ///
   /// # Errors
-  ///
-  /// Returns the same errors as [`Self::set`].
   pub fn remove(&mut self, provider: &str) -> Result<(), AuthWriteError> {
     self.persist_entry(provider, |_| None)
   }
 
-  /// Remove a provider's stored credentials (every account).
-  ///
   /// # Errors
-  ///
-  /// Returns the same errors as [`Self::set`].
   pub fn logout(&mut self, provider: &str) -> Result<(), AuthWriteError> {
     self.remove(provider)
   }
 
-  /// The stored object of `credential`.
   fn credential_object(
     &self,
     credential: AuthCredential,
@@ -880,11 +752,6 @@ impl AuthStorage {
     }
   }
 
-  /// Write one provider's entry into the document as it is on disk now:
-  /// `next` computes it from that document (`None`: the entry goes); the
-  /// compiled core decides the write ([`edit_storage_data`]). The other
-  /// entries keep their values. A document that failed to load reads as
-  /// broken.
   fn persist_entry(
     &mut self,
     provider: &str,
@@ -922,7 +789,6 @@ impl AuthStorage {
         location: self.storage.location(),
         cause: AuthWriteCause::Write(error),
       })?;
-    // Reload from what we wrote.
     self.reload();
     Ok(())
   }

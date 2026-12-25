@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW pause_never_cancels
-#
-# PROOF of LAW pause_never_cancels: by the state and the event: a pause, a
-# resume and a message (in either mode, waking or not) compute to a state
-# with the same count; the other events contradict the premise.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

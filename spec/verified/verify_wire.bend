@@ -1,20 +1,9 @@
-# verified (spec): the wire of the verified-completion entry
-# (bend/ffi_verify.bend) as the laws of area verify (laws/verify.bend,
-# section entry) read it: the requests and replies spelled with the wire
-# primitives only (bend/wire.bend; their round trips: laws/wire.bend),
-# what fits the wire, and the reader of a request. A spec: the shipped
-# code never calls it.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 
-# Spellers: a request as Rust writes it
-# -------------------------------------
-
-# the tag of a verdict: 0 confirmed, 1 refuted, 2 broken, 3 unjudged
 def w_verdict(v: V.Verdict) -> Nat:
   match v:
     case V.Confirmed{}:
@@ -26,7 +15,6 @@ def w_verdict(v: V.Verdict) -> Nat:
     case V.Unjudged{}:
       3n
 
-# a slot: 0 open; 1 judged, the verdict, the state it judged
 def w_slot(x: V.Slot, rest: String) -> String:
   match x:
     case V.Open{}:
@@ -37,13 +25,11 @@ def w_slot(x: V.Slot, rest: String) -> String:
 def w_slots(xs: List<&2, V.Slot>, rest: String) -> String:
   Wr.put_list(~V.Slot, ~w_slot, xs, rest)
 
-# an acceptance: the revision, the slots, claimed, the tries
 def w_acc(a: V.Acc, rest: String) -> String:
   match a:
     case V.Acc{rev, slots, claimed, tries}:
       Wr.put_nat(rev, w_slots(slots, Wr.put_bool(claimed, Wr.put_nat(tries, rest))))
 
-# the tag of an actor: 0 the owner, 1 the worker, 2 the verifier
 def w_actor(who: V.Actor) -> Nat:
   match who:
     case V.Owner{}:
@@ -53,8 +39,6 @@ def w_actor(who: V.Actor) -> Nat:
     case V.Verifier{}:
       2n
 
-# an act: 0 assign and the number of checks; 1 claim; 2 record, the
-# revision, the index, the verdict, the state it judged
 def w_op(op: V.Op, rest: String) -> String:
   match op:
     case V.Assign{n}:
@@ -64,8 +48,6 @@ def w_op(op: V.Op, rest: String) -> String:
     case V.Record{of, i, v, at}:
       Wr.put_nat(2n, Wr.put_nat(of, Wr.put_nat(i, Wr.put_nat(w_verdict(v), Wr.put_nat(at, rest)))))
 
-# evidence: 0 exited and the code; 1 no status; 2 timed out; 3 could not
-# start; 4 cancelled
 def w_evidence(ev: V.Evidence, rest: String) -> String:
   match ev:
     case V.Exited{code}:
@@ -79,8 +61,6 @@ def w_evidence(ev: V.Evidence, rest: String) -> String:
     case V.Cancelled{}:
       Wr.put_nat(4n, rest)
 
-# the tag of an answer: 0 yes, 1 no, 2 unreadable, 3 unavailable, 4
-# stopped
 def w_answer(ans: V.Answer) -> Nat:
   match ans:
     case V.Yes{}:
@@ -94,7 +74,6 @@ def w_answer(ans: V.Answer) -> Nat:
     case V.Stopped{}:
       4n
 
-# a request, then rest
 def w_req(q: FV.Req, rest: String) -> String:
   match q:
     case FV.QAct{who, op, a}:
@@ -114,11 +93,6 @@ def w_req(q: FV.Req, rest: String) -> String:
     case FV.QClaims{held, checked, claimed, ended}:
       Wr.put_nat(7n, Wr.put_bool(held, Wr.put_bool(checked, Wr.put_bool(claimed, Wr.put_bool(ended, rest)))))
 
-# Spellers: the reply, as Rust reads it
-# -------------------------------------
-
-# the tag of a label: 0 verified, 1 failed, 2 unverified, 3 passed (checks
-# passed, unconfined)
 def w_label(l: V.Label) -> Nat:
   match l:
     case V.Verified{}:
@@ -130,7 +104,6 @@ def w_label(l: V.Label) -> Nat:
     case V.Passed{}:
       3n
 
-# an action: 0 rest; 1 run and the index; 2 return; 3 end and the label
 def w_action(x: V.Action, rest: String) -> String:
   match x:
     case V.Rest{}:
@@ -150,12 +123,6 @@ def w_advanced(r: V.Action & V.Acc) -> String:
   (x, a) = r
   w_action(x, w_acc(a, ""))
 
-# the reply to a request: the model's decision, spelled as Rust reads it.
-# The decisions are the model's (bend/verify.bend), each pinned by the
-# laws of laws/verify.bend: act by the laws of R3, advance by the laws of
-# R4, label by verify_label_is_spec, exit by verify_exit_is_spec, the
-# verdicts by the laws of R1, claims by the laws of R7. The label and the
-# advance are for programs run unconfined (S6: no confinement exists).
 def w_reply(q: FV.Req) -> String:
   match q:
     case FV.QAct{who, op, a}:
@@ -175,9 +142,6 @@ def w_reply(q: FV.Req) -> String:
     case FV.QClaims{held, checked, claimed, ended}:
       Wr.put_bool(V.claims(held, checked, claimed, ended), "")
 
-# Bounds: every number of a request fits the wire
-# -----------------------------------------------
-
 def fit_slot(x: V.Slot) -> Bool:
   match x:
     case V.Open{}:
@@ -192,7 +156,6 @@ def fit_slots.items(xs: List<&2, V.Slot>) -> Bool:
     case Con{x, t}:
       Bool.and(fit_slot(x), fit_slots.items(t))
 
-# the count of the slots and every slot fit the wire
 def fit_slots(+xs: List<&2, V.Slot>) -> Bool:
   Bool.and(LawsBase.wire_fits(List.length(&2, V.Slot, xs)), fit_slots.items(xs))
 
@@ -241,9 +204,6 @@ def fit_req(q: FV.Req) -> Bool:
       True{}
     case FV.QClaims{held, checked, claimed, ended}:
       True{}
-
-# The reader: the request an input spells, read with the wire's decoders
-# ----------------------------------------------------------------------
 
 def r_verdict(r: Wr.Dec<Nat>) -> Wr.Dec<V.Verdict>:
   match r:
@@ -615,6 +575,5 @@ def r_whole(r: Wr.Dec<FV.Req>) -> Maybe<&2, FV.Req>:
     case Wr.Bad{}:
       None{}
 
-# the request s spells whole, with nothing after it
 def read(s: String) -> Maybe<&2, FV.Req>:
   r_whole(r_req(Wr.get_nat(s)))

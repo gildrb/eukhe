@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_step_refuses: a list of no event's shape reads as no
-# event; a list with input left over or no list is no event either
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs
@@ -51,7 +48,6 @@ def stepr.skipped(t: List<&2, Nat>, e: {Bool.and(DocSearch.ds_len_is(t, 1n), Doc
         case x <> b:
           {==}
 
-# a list of no event's shape is no event
 def stepr.ev(xs: List<&2, Nat>, e: {DocSearch.ds_event_ok(xs) == False{} : Bool}) -> {None{} == FDs.ev(xs) : Maybe<&2, FDs.Ev>}:
   match xs:
     case Nil{}:

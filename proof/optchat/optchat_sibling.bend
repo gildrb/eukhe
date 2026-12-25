@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_sibling
-# Bits.flip keeps the level and turns the lowest bit: an even index k
-# (low bit 0, or no bit) becomes k + 1, an odd one k - 1 (sb.idx); the
-# parity S.other reads (k mod 2 == 1) is the lowest bit's (LAB.ob.mod2).
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode
@@ -11,7 +6,6 @@ import ../../laws/optchat/queries.bend as OptchatQueries
 import ./base/bits.bend as LAB
 import ./base/queries.bend as LQ
 
-# twice a number is even, one more odd
 def sb.pr_even(v: Nat) -> {LAB.ob.pr(Nat.double(v)) == False{} : Bool}:
   match v:
     case 0n:
@@ -26,7 +20,6 @@ def sb.pr_odd(v: Nat) -> {LAB.ob.pr(1n+Nat.double(v)) == True{} : Bool}:
     case 1n+p:
       sb.pr_odd(p)
 
-# the other half of an index, by its bits
 def sb.idx(i: List<&2, Bool>) -> {OBits.Bits.val(ONode.Bits.flip(i)) == S.other(OBits.Bits.val(i)) : Nat}:
   match i:
     case Nil{}:

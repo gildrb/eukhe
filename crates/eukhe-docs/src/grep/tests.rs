@@ -640,8 +640,6 @@ fn display_paths_outside_the_working_directory_stay_absolute() {
   assert_eq!(Path::new(&output.files[0].path), external.as_path());
 }
 
-/// The tag names the text the rows were cut from, even when the file
-/// changes between the search and the record.
 #[test]
 fn tag_names_the_searched_text_when_the_file_changes_before_the_record() {
   let searched = "\u{FEFF}one\r\nneedle\r\n";
@@ -675,8 +673,6 @@ fn tag_names_the_searched_text_when_the_file_changes_before_the_record() {
   );
 }
 
-/// Rows strip only the line terminator: a trailing NBSP stays, `\r\n`
-/// goes, and a BOM is not part of row 1.
 #[test]
 fn rows_keep_trailing_characters_other_than_the_terminator() {
   let directory = fixture(&[("f.txt", "\u{FEFF}needle\u{A0}\r\nneedle \nneedle\r")]);
@@ -689,8 +685,6 @@ fn rows_keep_trailing_characters_other_than_the_terminator() {
   assert_eq!(lines, ["needle\u{A0}", "needle ", "needle\r"]);
 }
 
-/// When the total match cap stops the search, the files after it are not
-/// searched, a notice says so, and the file count is a lower bound.
 #[test]
 fn total_cap_marks_the_file_count_as_a_lower_bound() {
   let files: Vec<(String, &str)> = (1..=22)
@@ -741,8 +735,6 @@ fn total_cap_marks_the_file_count_as_a_lower_bound() {
   );
 }
 
-/// Excluded directories, symlinks, and eukhe temporary files: the first
-/// two get notices and are counted; temporary files are hidden.
 #[test]
 fn walk_skips_are_counted_and_temporary_files_are_hidden() {
   let directory = fixture(&[
@@ -789,14 +781,10 @@ fn walk_skips_are_counted_and_temporary_files_are_hidden() {
   );
 }
 
-/// Whether this process can read a file that has no permissions (root
-/// can, so the permission tests have nothing to check).
 fn reads_without_permission(path: &Path) -> bool {
   fs::read_dir(path).is_ok() || fs::read(path).is_ok()
 }
 
-/// An unreadable file and an unreadable directory are counted with a
-/// notice each, and the search goes on.
 #[test]
 fn unreadable_files_and_walk_errors_get_notices() {
   use std::os::unix::fs::PermissionsExt as _;
@@ -848,7 +836,6 @@ fn unreadable_files_and_walk_errors_get_notices() {
   );
 }
 
-/// A shown file that is not UTF-8 has no tag, and a notice says why.
 #[test]
 fn shown_non_utf8_file_says_it_is_not_editable() {
   let directory = tempfile::tempdir().expect("temp directory");
@@ -866,7 +853,6 @@ fn shown_non_utf8_file_says_it_is_not_editable() {
     );
 }
 
-/// Every walked entry lands in exactly one class of the account.
 #[test]
 fn account_partitions_the_walked_files() {
   let mut files: Vec<(String, String)> = (1..=23)

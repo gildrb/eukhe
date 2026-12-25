@@ -1,14 +1,6 @@
-# run: the steps of the machine: prepare, call, retry/note, compaction, round and tools, one input (step) and a whole run
-
 import Base
 import ./state.bend as RnState
 
-# Steps
-# -----
-
-# prepare (before_request): a blocking threshold compaction when the
-# context is over it, a cut exists and the generation has not compacted;
-# else the request goes out
 def prepare.cut(+cfg: RnState.Cfg, cut: Bool, r: Nat, c: Nat, a: Nat, n: Nat) -> RnState.St:
   match cut c:
     case True{} 1n+d:
@@ -31,8 +23,6 @@ def prepare(+cfg: RnState.Cfg, reply: RnState.Reply, r: Nat, c: Nat, a: Nat, n: 
     case RnState.Error{retryable, noted}:
       RnState.St{RnState.Call{}, r, c, a, n, RnState.Cfg.polls(cfg)}
 
-# an error that is not noted (after_reply) retries when it is retryable
-# and retries are left; it spends a retry, never a note
 def retry(+cfg: RnState.Cfg, retryable: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match retryable a:
     case True{} 1n+b:
@@ -42,8 +32,6 @@ def retry(+cfg: RnState.Cfg, retryable: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p:
     case False{} a:
       RnState.St{RnState.Failed{RnState.Model{}}, r, c, a, n, p}
 
-# a noted reply (after_reply, retry_note) retries with a note while notes
-# are left, retryable or not; it spends a note, never a retry
 def note(+cfg: RnState.Cfg, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match n:
     case 1n+m:
@@ -58,7 +46,6 @@ def error(+cfg: RnState.Cfg, retryable: Bool, noted: Bool, r: Nat, c: Nat, a: Na
     case False{}:
       retry(cfg, retryable, r, c, a, n, p)
 
-# an overflow (after_reply) compacts once a generation, when a cut exists
 def overflow(cut: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match cut c:
     case True{} 1n+d:
@@ -68,7 +55,6 @@ def overflow(cut: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
     case False{} c:
       RnState.St{RnState.Failed{RnState.Model{}}, r, c, a, n, p}
 
-# a reply to a request or a poll (after_reply)
 def call(+cfg: RnState.Cfg, reply: RnState.Reply, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match reply:
     case RnState.Plain{}:
@@ -86,10 +72,6 @@ def call(+cfg: RnState.Cfg, reply: RnState.Reply, r: Nat, c: Nat, a: Nat, n: Nat
     case RnState.Overflow{cut}:
       overflow(cut, r, c, a, n, p)
 
-# a compaction ends (after_compaction): the request is prepared again, or
-# the run fails. An overflow's compaction must append its entry, else the
-# request still overflows; a threshold one that found nothing leaves a
-# request that may still fit, one that failed a context it judged too large
 def compact(+cfg: RnState.Cfg, over: Bool, got: RnState.Got, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match over got:
     case over RnState.Built{}:
@@ -101,9 +83,6 @@ def compact(+cfg: RnState.Cfg, over: Bool, got: RnState.Got, r: Nat, c: Nat, a: 
     case over RnState.Broke{}:
       RnState.St{RnState.Failed{RnState.Model{}}, r, c, a, n, p}
 
-# a counted round (decide.round; Rust's `round_end`): the cap fails
-# it, else a queued reset ends the run, else the next generation prepares
-# with fresh limits
 def round(+cfg: RnState.Cfg, reset: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match reset r:
     case reset 0n:
@@ -113,8 +92,6 @@ def round(+cfg: RnState.Cfg, reset: Bool, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat
     case False{} 1n+s:
       RnState.St{RnState.Prepare{}, s, 1n, RnState.Cfg.retries(cfg), RnState.Cfg.notes(cfg), RnState.Cfg.polls(cfg)}
 
-# a round ends (RoundEnd::Stop): a control stops the run uncounted, else the
-# round counts
 def tools(+cfg: RnState.Cfg, fin: RnState.Fin, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match fin:
     case RnState.Stops{}:
@@ -124,7 +101,6 @@ def tools(+cfg: RnState.Cfg, fin: RnState.Fin, r: Nat, c: Nat, a: Nat, n: Nat, p
     case RnState.Resets{}:
       round(cfg, True{}, r, c, a, n, p)
 
-# one input; an abort ends a live run, an ended run stays as it is
 def step.ph(+cfg: RnState.Cfg, ph: RnState.Ph, e: RnState.Ev, r: Nat, c: Nat, a: Nat, n: Nat, p: Nat) -> RnState.St:
   match ph e:
     case RnState.Answered{} e:
@@ -162,6 +138,5 @@ def run.go(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, s: RnState.St) -> RnSta
     case e <> rest:
       run.go(rest, cfg, step(cfg, s, e))
 
-# the run after evs
 def run(+cfg: RnState.Cfg, evs: List<&2, RnState.Ev>) -> RnState.St:
   run.go(evs, cfg, RnState.init(cfg))

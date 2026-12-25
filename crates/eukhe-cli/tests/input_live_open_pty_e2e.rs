@@ -23,35 +23,19 @@ use eukhe_tui::interactive::{
   run_interactive_with, DaemonLink, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
 };
 
-/// The child-mode socket: set (with the socket path) only when this very
-/// binary is re-executed as the product-under-test.
 const CHILD_SOCKET_ENV: &str = "EUKHE_INPUT_LIVE_CHILD_SOCKET";
 
-/// The child's daemon start: unset, the daemon is up; `gated:<fifo>`, it
-/// starts once the parent writes the FIFO; `failing`, it never starts.
 const CHILD_START_ENV: &str = "EUKHE_INPUT_LIVE_CHILD_START";
 
-/// The error of the child's start that never succeeds.
 const FAILED_START: &str = "the probe daemon did not start";
 
-/// How long the mock supervisor holds the `attach` response: far past the
-/// echo deadline below, so the open is provably still in flight while the
-/// keystrokes are expected to echo.
 const OPEN_STALL_MS: u64 = 2_500;
 
-/// The echo deadline: the keystroke echo must land while the attach is
-/// still stalled, well inside the stall window.
 const ECHO_DEADLINE_MS: u64 = 1_500;
 
-/// The pty window the child renders into (a 0x0 pty renders nothing; the
-/// grid the echo oracle reads matches the window the child lays out).
 const PTY_ROWS: usize = 24;
 const PTY_COLS: usize = 80;
 
-/// The child half of the e2e: runs the real interactive loop in terminal
-/// mode against the parent's mock supervisor. A plain `cargo test` run
-/// (no `CHILD_SOCKET_ENV`) passes trivially — only the parent test drives
-/// the real path. A failing start must end the run with its own error.
 #[test]
 fn input_live_open_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -89,13 +73,8 @@ fn input_live_open_child_mode() {
   }
 }
 
-/// The pty harnesses serialize: each drives a raw pty; concurrent
-/// byte-level waits flake on the shared sandbox CPUs.
 static HARNESS_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// A keystroke echoes into the rendered surface while the session open is
-/// still in flight (the attach is stalled for `OPEN_STALL_MS`), and the
-/// typed-ahead text plus the queued Enter submit once the open lands.
 #[test]
 fn typing_echoes_while_the_session_open_is_stalled() {
   let Some(_lock) = harness_session() else {
@@ -104,20 +83,13 @@ fn typing_echoes_while_the_session_open_is_stalled() {
   let commands = Arc::new(Mutex::new(Vec::new()));
   let mut harness = InputLiveHarness::start(Arc::clone(&commands), ChildStart::Up);
 
-  // The startup chrome (the new chat's brand splash) paints first: the
-  // surface is mounted and in raw mode by then.
   harness.wait_from_start("eukhe", "the startup chrome painted");
 
-  // Type while the open is still stalled. The echo must land inside the
-  // echo deadline — far inside the attach's stall window.
   harness.type_text("zzq");
   let echo_at = harness.wait_from_start("zzq", "the keystroke echoed while the open was stalled");
 
-  // The queued submit: the typed-ahead text plus Enter ride the opening
-  // phase's queue and dispatch once the session lands.
   harness.type_text("\r");
 
-  // Let the stalled attach land and the fold run.
   let content_at = harness.wait_from_start(
     "openprobe settled answer",
     "the attach's content frame painted",
@@ -128,17 +100,9 @@ fn typing_echoes_while_the_session_open_is_stalled() {
         "the keystroke echo (byte {echo_at}) painted only after the          attach's content frame (byte {content_at}): the input path was          open-gated"
     );
 
-  // The typed-ahead submit was delivered: the mock supervisor saw the
-  // prompt carrying the typed text.
   wait_for_prompt(&commands, "zzq");
-
-  // The harness drops here: the child dies with the test on every path.
 }
 
-/// A daemon still starting: the startup chrome paints and a keystroke
-/// echoes before the run connects at all (the mock has accepted nothing
-/// while the start is gated), and the typed-ahead submit reaches the
-/// daemon once it starts and the open lands.
 #[test]
 fn the_frame_paints_and_echoes_before_the_daemon_starts() {
   let Some(_lock) = harness_session() else {
@@ -164,9 +128,6 @@ fn the_frame_paints_and_echoes_before_the_daemon_starts() {
   wait_for_prompt(&commands, "zzq");
 }
 
-/// A daemon that never starts: its error shows in the painted frame with
-/// the exit hint, the run never connects, and the next key ends the run
-/// with that error (the child asserts the error it returned).
 #[test]
 fn a_daemon_that_never_starts_shows_its_error_in_the_frame() {
   let Some(_lock) = harness_session() else {
@@ -189,8 +150,6 @@ fn a_daemon_that_never_starts_shows_its_error_in_the_frame() {
   );
 }
 
-/// The pty harness's session: a fresh session on a runner with a
-/// controlling terminal, holding the harness lock; `None` skips the test.
 fn harness_session() -> Option<std::sync::MutexGuard<'static, ()>> {
   if !session_runner() {
     return None;
@@ -205,7 +164,6 @@ fn harness_session() -> Option<std::sync::MutexGuard<'static, ()>> {
   })
 }
 
-/// Wait until the mock supervisor saw a prompt carrying `text`.
 fn wait_for_prompt(commands: &Arc<Mutex<Vec<String>>>, text: &str) {
   let deadline = Instant::now() + Duration::from_secs(10);
   while find_prompt_with(commands, text).is_none() {
@@ -217,8 +175,6 @@ fn wait_for_prompt(commands: &Arc<Mutex<Vec<String>>>, text: &str) {
   }
 }
 
-/// Whether this runner is attached to a controlling-terminal session (the
-/// child re-exec needs a session it can leave and re-enter safely).
 fn session_runner() -> bool {
   if nix::unistd::tcgetpgrp(std::io::stdin()).is_err() {
     eprintln!(
@@ -231,26 +187,17 @@ fn session_runner() -> bool {
   true
 }
 
-/// How the child's daemon comes up.
 #[derive(Clone, Copy)]
 enum ChildStart {
-  /// Listening before the run starts.
   Up,
-  /// Starting until the parent opens the gate.
   Gated,
-  /// Never starting: the start fails with [`FAILED_START`].
   Failing,
 }
 
-/// One pty-backed product child plus the mock supervisor it opens against.
 struct InputLiveHarness {
   child: Child,
   server: Option<std::thread::JoinHandle<()>>,
-  /// Whether the mock's `accept` landed: `Drop` joins the serve thread
-  /// only then, so a child that dies before connecting cannot hang the
-  /// teardown on the still-accepting listener.
   connected: Arc<std::sync::atomic::AtomicBool>,
-  /// The FIFO a gated start reads: writing it starts the daemon.
   gate: Option<PathBuf>,
   master: PtyReader,
 }
@@ -299,31 +246,24 @@ impl InputLiveHarness {
   }
 
   fn type_text(&mut self, text: &str) {
-    // The typed bytes must land on the child's stdin (the pty slave):
-    // write to the master.
     self.master.write_typed(text);
   }
 
-  /// Wait for a needle in the rendered grid; returns the raw byte
-  /// offset at which it first became visible (the ordering oracle).
   fn wait_from_start(&mut self, needle: &str, what: &str) -> usize {
     self
       .master
       .wait_for(needle, what, ECHO_DEADLINE_MS * 3 + OPEN_STALL_MS * 2)
   }
 
-  /// Whether the child has connected to the mock supervisor.
   fn connected(&self) -> bool {
     self.connected.load(std::sync::atomic::Ordering::SeqCst)
   }
 
-  /// Start the gated daemon: the child's start reads the FIFO to its end.
   fn open_gate(&self) {
     let gate = self.gate.as_ref().expect("a gated start");
     std::fs::write(gate, b"start").expect("open the start gate");
   }
 
-  /// Wait for the child to exit, draining its output meanwhile.
   fn wait_exit(&mut self) -> std::process::ExitStatus {
     let deadline = Instant::now() + Duration::from_millis(ECHO_DEADLINE_MS * 3);
     loop {
@@ -353,14 +293,8 @@ impl Drop for InputLiveHarness {
   }
 }
 
-/// The rendered screen (a minimal ANSI grid renderer, the probe doc's
-/// detection method): the TUI draws char-by-char with cursor moves, so a
-/// needle must be matched against the RENDERED grid — a raw byte search
-/// false-negatives whenever the wordmark, a name, or an editor echo is
-/// painted glyph-by-glyph with cursor hops between them.
 struct PtyReader {
   file: std::fs::File,
-  /// The raw byte stream (kept for the panic dump).
   output: Vec<u8>,
   rows: usize,
   cols: usize,
@@ -395,9 +329,6 @@ impl PtyReader {
     self.col = (self.col + 1).min(self.cols - 1);
   }
 
-  /// Feed the raw bytes through the grid: text lands at the cursor, CSI
-  /// cursor/erase sequences move or clear it, and every other escape
-  /// (SGR, private modes, OSC) is consumed.
   fn feed(&mut self, data: &[u8]) {
     let bytes = data;
     let mut i = 0;
@@ -406,7 +337,6 @@ impl PtyReader {
       if byte == 0x1b {
         match bytes.get(i + 1) {
           Some(b'[') => {
-            // CSI: consume the parameter bytes, then the final.
             let mut j = i + 2;
             let start = j;
             while j < bytes.len() && !(0x40..=0x7e).contains(&bytes[j]) {
@@ -419,8 +349,6 @@ impl PtyReader {
             i = j + 1;
           }
           Some(b']') => {
-            // OSC: consumed through its BEL or ST terminator
-            // (a fresh ESC starts a new sequence instead).
             let mut j = i + 2;
             let mut consumed = false;
             while j < bytes.len() {
@@ -441,8 +369,6 @@ impl PtyReader {
               i = j;
             }
           }
-          // A two-byte escape the grid does not model (ESC (, ESC =,
-          // ...): skip the pair.
           Some(_) => i += 2,
           None => break,
         }
@@ -463,7 +389,6 @@ impl PtyReader {
           i += 1;
         }
         _ => {
-          // Multi-byte UTF-8: decode the full code point.
           let len = if byte < 0xe0 {
             2
           } else if byte < 0xf0 {
@@ -512,7 +437,6 @@ impl PtyReader {
     }
   }
 
-  /// The rendered grid as text (trailing blanks trimmed per row).
   fn rendered(&self) -> String {
     self
       .grid
@@ -522,7 +446,6 @@ impl PtyReader {
       .join("\n")
   }
 
-  /// Read what the master holds now (non-blocking) into the grid.
   fn drain(&mut self) {
     let mut buffer = [0u8; 8192];
     match self.file.read(&mut buffer) {
@@ -534,9 +457,6 @@ impl PtyReader {
     }
   }
 
-  /// Drain the master until the needle appears in the RENDERED grid,
-  /// bounded by the given window; returns the raw byte offset at which
-  /// the needle first became visible (the ordering oracle's evidence).
   fn wait_for(&mut self, needle: &str, what: &str, window_ms: u64) -> usize {
     let deadline = Instant::now() + Duration::from_millis(window_ms);
     let mut seen_at = None;
@@ -558,7 +478,6 @@ impl PtyReader {
   }
 }
 
-/// The mock's recorded commands: one line per received command envelope.
 fn find_prompt_with(commands: &Arc<Mutex<Vec<String>>>, text: &str) -> Option<String> {
   commands
     .lock()
@@ -568,9 +487,6 @@ fn find_prompt_with(commands: &Arc<Mutex<Vec<String>>>, text: &str) -> Option<St
     .cloned()
 }
 
-/// A child process group of this very binary, re-executed in child mode
-/// with the pty slave as its terminal and no tmux; `start` is its
-/// [`CHILD_START_ENV`] (none: the daemon is up).
 fn spawn_child(socket: &std::path::Path, start: Option<&str>, slave: &OwnedFd) -> Child {
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
@@ -607,8 +523,6 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
     model_recent_models: Vec::new(),
     default_thinking_level: None,
     no_session: false,
-    // The fresh-launch flow: a NEW session, so the startup chrome
-    // mounts before the open (the exact surface the report measured).
     session: SessionSelection::New,
     initial_message: None,
     show_images: true,
@@ -633,10 +547,6 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The supervisor stand-in: the `create` answers immediately, the
-/// `attach` stalls past the echo deadline, everything else answers
-/// generically. Every received command is recorded for the typed-ahead
-/// submit assertion.
 struct MockSupervisor {
   listener: std::os::unix::net::UnixListener,
   socket_path: std::path::PathBuf,
@@ -701,8 +611,6 @@ impl MockSupervisor {
           );
         }
         "attach" => {
-          // The stall: the open is provably in flight while the
-          // keystrokes are expected to echo.
           std::thread::sleep(Duration::from_millis(OPEN_STALL_MS));
           write_json(&mut writer, &attach_data(id));
         }
@@ -730,8 +638,6 @@ fn write_json(writer: &mut std::os::unix::net::UnixStream, value: &Value) {
   writer.flush().expect("flush mock frame");
 }
 
-/// The attach result: one live session whose transcript carries a marker
-/// row — the content frame the fold paints once the stall ends.
 fn attach_data(id: &str) -> Value {
   json!({
       "type": "response",

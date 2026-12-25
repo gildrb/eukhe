@@ -5,9 +5,6 @@ use anyhow::{anyhow, Context, Result};
 use crate::session_archive::restore_session;
 use crate::session_store::{list_sessions, SessionInfo};
 
-/// One selector match against saved sessions (TS
-/// `resolveCatalogSessionMatch`): the session id is addressable by prefix,
-/// the name only exactly. More than one match is ambiguous.
 fn catalog_session_match<'a>(
   sessions: impl IntoIterator<Item = &'a SessionInfo>,
   selector: &str,
@@ -35,16 +32,6 @@ fn catalog_session_in_scope<'a>(
   catalog_session_match(sessions.iter(), selector)
 }
 
-/// Resolve one selector to a saved session (TS catalog `resolve`):
-/// cwd-scoped sessions first, the whole catalog second. The returned info
-/// carries the session's own cwd for the wake create. Misses are `None`,
-/// so the caller answers with its unknown-target error, not a catalog one.
-///
-/// A miss in the live catalog falls back to the archive (session-archiving
-/// parity with the TS archived lifecycle: an archived session stays
-/// reachable via its resume selector). The archived match RESTORES first —
-/// it moves back into the sessions dir — so the wake spawns over the live
-/// path and the session is fully addressable again.
 pub(crate) fn resolve_saved_session(
   sessions_dir: &Path,
   archive_dir: &Path,

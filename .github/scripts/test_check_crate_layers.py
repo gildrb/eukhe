@@ -17,7 +17,6 @@ from check_crate_layers import graph_of, violations  # noqa: E402  (the tool und
 
 ROOT = Path(__file__).resolve().parents[2]
 
-# The layering of AGENTS.md, reduced.
 LAYERED = {
   "eukhe-types": set(),
   "eukhe-durable": {("eukhe-types", "normal")},

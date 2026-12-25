@@ -32,8 +32,6 @@ pub use rows::{
   auto_refine_instructions, AutoRefineGates, RefinementSource, AUTO_REFINE_COMPACT_REASON,
 };
 
-/// A user-requested refinement (`/refine [--global] [instructions]`,
-/// `/refine rollback <id>`).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct RefineRequest {
   pub instructions: Option<String>,
@@ -41,13 +39,7 @@ pub struct RefineRequest {
   pub rollback_id: Option<String>,
 }
 
-/// `/refine`: run a user-requested refinement of `conversation` now and
-/// commit its audit, outcome, and (when an edit applied) notice rows.
-///
 /// # Errors
-///
-/// The refinement fails (no session directory for a local refinement, no
-/// model, planner or store failures), or the rows fail to commit.
 pub async fn refine_now(
   deps: &HostDeps,
   conversation: &Conversation,
@@ -66,10 +58,8 @@ pub async fn refine_now(
   Ok(result)
 }
 
-/// Entries read per page when collecting the in-session refinement history.
 const HISTORY_PAGE: usize = 256;
 
-/// The `after_tools` hook that runs a pending refinement.
 pub(super) fn refine_hook(runtime: &Arc<RlmRuntime>) -> HookRegistration {
   let weak: Weak<RlmRuntime> = Arc::downgrade(runtime);
   hook(
@@ -94,8 +84,6 @@ pub(super) fn refine_hook(runtime: &Arc<RlmRuntime>) -> HookRegistration {
   )
 }
 
-/// Run the pending refinement and record its outcome; the request is
-/// cleared either way. A failure is returned for the hook runner to report.
 async fn run_pending(
   runtime: &RlmRuntime,
   conversation_id: ConversationId,
@@ -115,7 +103,6 @@ async fn run_pending(
   };
   let refined = refine(&runtime.deps, &conversation, request, cx).await;
   if cx.aborted() {
-    // The run is being aborted: the request stays for the next boundary.
     return super::aborted(cx).map_or(Ok(()), Err);
   }
   let drafts = if let Ok(result) = &refined {
@@ -139,8 +126,6 @@ async fn run_pending(
     .map_err(|error| SessionError::error(format!("requested refinement failed: {error:#}")))
 }
 
-/// The audit row, the outcome row, and (when an edit applied) the
-/// model-facing notice row of `source`, in the old write order.
 pub(crate) fn outcome_drafts(
   result: &RefinementResult,
   source: RefinementSource,
@@ -164,8 +149,6 @@ pub(crate) fn outcome_drafts(
   Ok(drafts)
 }
 
-/// Plan, re-read, apply, and persist one refinement of the session's
-/// harness state (`execute_refinement_with_rows` without the session rows).
 pub(crate) async fn refine(
   deps: &HostDeps,
   conversation: &Conversation,
@@ -259,8 +242,6 @@ pub(crate) async fn refine(
 
   let target_scope = plan.rollback_scope.unwrap_or(requested_scope);
   let target_dir = scope_dir(target_scope)?;
-  // The factory opt-in resolves immediately before the apply, after the
-  // planning request: a setting changed during the request decides.
   let agent_dir = deps.agent_dir.clone();
   let factory_enabled =
     tokio::task::spawn_blocking(move || crate::refinement::factory_enabled(&agent_dir)).await?;
@@ -277,12 +258,9 @@ pub(crate) async fn refine(
   Ok(result)
 }
 
-/// The local-refinement failure without a session directory.
 const LOCAL_REFINEMENT_NEEDS_DIR: &str =
   "Local harness refinement requires a session directory; use global refinement instead.";
 
-/// The refinements recorded in this conversation (its audit rows), oldest
-/// first.
 pub(crate) async fn session_refinement_history(
   conversation: &Conversation,
   cx: &Context,
@@ -303,13 +281,10 @@ pub(crate) async fn session_refinement_history(
       }
     }
   }
-  // Pages are newest first.
   history.reverse();
   Ok(history)
 }
 
-/// The conversation's model context in the session message shape the
-/// refinement planner serializes (system markers carry no content).
 pub(crate) fn transcript(
   messages: &[Arc<Message>],
 ) -> anyhow::Result<Vec<eukhe_types::session::AgentMessage>> {
@@ -323,8 +298,6 @@ pub(crate) fn transcript(
     .collect()
 }
 
-/// The planner's model description: it reads the context window and output
-/// budget; the request itself goes through the session's [`Models`].
 pub(crate) fn legacy_model(model: &eukhe_types::pi_ai::Model) -> eukhe_types::ai::Model {
   eukhe_types::ai::Model {
     input: model.input.clone(),
@@ -332,8 +305,6 @@ pub(crate) fn legacy_model(model: &eukhe_types::pi_ai::Model) -> eukhe_types::ai
   }
 }
 
-/// The planner's model call over the session's models: the request model
-/// with the planner's output budget, one user prompt, and the reply's text.
 pub(crate) fn refiner(
   deps: &HostDeps,
   model: eukhe_types::pi_ai::Model,
@@ -392,8 +363,6 @@ pub(crate) fn refiner(
   })
 }
 
-/// A refinement model call's reply once it completed: a failed, aborted,
-/// or unfinished request is the call's error.
 pub(crate) fn completed(
   reply: eukhe_types::pi_ai::AssistantMessage,
 ) -> anyhow::Result<eukhe_types::pi_ai::AssistantMessage> {
@@ -405,7 +374,6 @@ pub(crate) fn completed(
   .map_err(anyhow::Error::msg)
 }
 
-/// Strip display-only `local:`/`global:` prefixes from proposal edit ids.
 fn strip_display_prefixes(mut plan: RefinementPlan) -> RefinementPlan {
   for edit in &mut plan.proposal.edits {
     let Some(id) = &edit.id else {

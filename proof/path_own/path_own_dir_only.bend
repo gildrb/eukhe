@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_own_dir_only
-#
-# PROOF: Own means the rule names the path (LA.po.hit): it is the
-# directory or the directory is its parent, so it is k ++ p with at most
-# one name k (PPathProtectedHasCause.phc.dir).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl

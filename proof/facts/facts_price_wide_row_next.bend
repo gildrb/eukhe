@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_price_wide_row_next
-#
-# PROOF: the model's lookup finds nothing (LA.fp.none_m), so the price is
-# the every-model lookup, which finds the row (LA.fp.first_a).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

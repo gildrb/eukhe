@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW failover_return_backoff
-# A switch to a provider the request tried is no fresh pick (whose
-# provider was not tried), so it is the return pick (LW.fw.split): its wait
-# is the longer of the model's backoff and the provider's server's wait
-# (LW.fw.back_of), which is R3's return wait (LW.fw.return_wait).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

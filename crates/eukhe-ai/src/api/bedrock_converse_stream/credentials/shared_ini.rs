@@ -4,17 +4,14 @@ use super::js_compat::node_path_join;
 use super::CredentialEnv;
 use crate::utils::js::{is_js_whitespace, js_key_order, js_trim};
 
-/// `IniSectionType` values.
 const SECTION_TYPES: [&str; 3] = ["profile", "sso-session", "services"];
 
-/// One section: a JS object of strings in insertion order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IniSection {
   entries: Vec<(String, String)>,
 }
 
 impl IniSection {
-  /// `section[key]`.
   pub(crate) fn get(&self, key: &str) -> Option<&str> {
     self
       .entries
@@ -23,7 +20,6 @@ impl IniSection {
       .map(|(_, value)| value.as_str())
   }
 
-  /// `section[key] = value` (an existing key keeps its position).
   pub(crate) fn set(&mut self, key: &str, value: String) {
     if let Some(entry) = self.entries.iter_mut().find(|(name, _)| name == key) {
       entry.1 = value;
@@ -32,15 +28,12 @@ impl IniSection {
     }
   }
 
-  /// `Object.assign(section, other)`.
   fn assign(&mut self, other: &IniSection) {
     for (key, value) in &other.entries {
       self.set(key, value.clone());
     }
   }
 
-  /// `Object.keys(section)`: array-index keys ascending, then the rest in
-  /// insertion order.
   pub(crate) fn keys(&self) -> Vec<&str> {
     js_key_order(self.entries.iter().map(|(key, _)| key.as_str()))
   }
@@ -55,14 +48,12 @@ impl IniSection {
   }
 }
 
-/// A parsed file: sections by name, a JS object in insertion order.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct IniFile {
   sections: Vec<(String, IniSection)>,
 }
 
 impl IniFile {
-  /// `file[name]`.
   pub(crate) fn get(&self, name: &str) -> Option<&IniSection> {
     self
       .sections
@@ -79,20 +70,16 @@ impl IniFile {
       .map(|(_, section)| section)
   }
 
-  /// `file[name] = section` (an existing name keeps its position).
   fn set(&mut self, name: &str, section: IniSection) {
     let index = self.section_index(name);
     self.sections[index].1 = section;
   }
 
-  /// `file[name][key] = value`, creating the section when absent.
   fn set_in(&mut self, name: &str, key: &str, value: &str) {
     let index = self.section_index(name);
     self.sections[index].1.set(key, value.to_owned());
   }
 
-  /// The index of the section `name`, pushing an empty section when
-  /// absent; an existing name keeps its position.
   fn section_index(&mut self, name: &str) -> usize {
     let found = self.sections.iter().position(|(key, _)| key == name);
     found.unwrap_or_else(|| {
@@ -101,7 +88,6 @@ impl IniFile {
     })
   }
 
-  /// `Object.entries(file)`.
   fn entries(&self) -> Vec<(&str, &IniSection)> {
     js_key_order(self.sections.iter().map(|(name, _)| name.as_str()))
       .into_iter()
@@ -119,8 +105,6 @@ impl IniFile {
   }
 }
 
-/// The text before the first `;`/`#` that starts the line or follows
-/// whitespace (`iniLine.split(/(^|\s)[;#]/)[0]`).
 fn strip_comment(line: &str) -> &str {
   let mut previous: Option<char> = None;
   for (index, c) in line.char_indices() {
@@ -141,8 +125,6 @@ fn is_name_char(c: char) -> bool {
   c.is_ascii_alphanumeric() || matches!(c, '_' | '-' | '@' | '+' | '.' | '%' | ':' | '/')
 }
 
-/// `prefixKeyRegex.exec(sectionName)`:
-/// `/^([\w-]+)\s(["'])?([\w-@+.%:/]+)\2$/` → `(prefix, name)`.
 fn match_prefixed_section(section_name: &str) -> Option<(&str, &str)> {
   let prefix_end = section_name
     .char_indices()
@@ -162,16 +144,10 @@ fn match_prefixed_section(section_name: &str) -> Option<(&str, &str)> {
   (!name.is_empty() && name.chars().all(is_name_char)).then(|| (&section_name[..prefix_end], name))
 }
 
-/// The error of a blocked section name (`Found invalid profile name "…"`);
-/// the loader swallows it, so the file reads as empty.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InvalidProfileName(pub(crate) String);
 
-/// `parseIni(iniData)`.
-///
 /// # Errors
-///
-/// [`InvalidProfileName`] for a `[__proto__]` / `[profile __proto__]` section.
 pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
   let mut map = IniFile::default();
   let mut current_section: Option<String> = None;
@@ -217,7 +193,6 @@ pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
       || name.to_owned(),
       |sub_section| format!("{sub_section}.{name}"),
     );
-    // Assigning `__proto__` sets the prototype, never a key.
     if key == "__proto__" {
       continue;
     }
@@ -226,8 +201,6 @@ pub(crate) fn parse_ini(data: &str) -> Result<IniFile, InvalidProfileName> {
   Ok(map)
 }
 
-/// `getConfigData(data)`: `[default]` plus the `profile`, `sso-session`, and
-/// `services` sections, profiles keyed by bare name.
 pub(crate) fn get_config_data(data: &IniFile) -> IniFile {
   let mut result = IniFile::default();
   if let Some(default) = data.get("default") {
@@ -251,22 +224,18 @@ pub(crate) fn get_config_data(data: &IniFile) -> IniFile {
   result
 }
 
-/// `getConfigFilepath()`.
 pub(crate) fn config_file_path(env: &CredentialEnv<'_>) -> String {
   env
     .truthy_var("AWS_CONFIG_FILE")
     .unwrap_or_else(|| env.home_path(&[".aws", "config"]))
 }
 
-/// `getCredentialsFilepath()`.
 pub(crate) fn credentials_file_path(env: &CredentialEnv<'_>) -> String {
   env
     .truthy_var("AWS_SHARED_CREDENTIALS_FILE")
     .unwrap_or_else(|| env.home_path(&[".aws", "credentials"]))
 }
 
-/// The cached `readFile(path)` of the loader: each path is read once per
-/// process; `None` when the read failed.
 async fn read_cached_file(env: &CredentialEnv<'_>, path: &str) -> Option<String> {
   let cached = env
     .state
@@ -292,7 +261,6 @@ async fn read_cached_file(env: &CredentialEnv<'_>, path: &str) -> Option<String>
     .clone()
 }
 
-/// `~/`-relative paths resolve against the home directory.
 fn resolve_home_relative(env: &CredentialEnv<'_>, path: String) -> String {
   let Some(rest) = path.strip_prefix("~/") else {
     return path;
@@ -300,14 +268,12 @@ fn resolve_home_relative(env: &CredentialEnv<'_>, path: String) -> String {
   node_path_join(&[&env.home_dir(), rest])
 }
 
-/// Both parsed files of `loadSharedConfigFiles()`.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct SharedConfigFiles {
   pub(crate) config_file: IniFile,
   pub(crate) credentials_file: IniFile,
 }
 
-/// `loadSharedConfigFiles()`: unreadable or invalid files read as empty.
 pub(crate) async fn load_shared_config_files(env: &CredentialEnv<'_>) -> SharedConfigFiles {
   let credentials_path = resolve_home_relative(env, credentials_file_path(env));
   let config_path = resolve_home_relative(env, config_file_path(env));
@@ -325,7 +291,6 @@ pub(crate) async fn load_shared_config_files(env: &CredentialEnv<'_>) -> SharedC
   }
 }
 
-/// `mergeConfigFiles(configFile, credentialsFile)`: credentials values win.
 pub(crate) fn merge_config_files(files: &SharedConfigFiles) -> IniFile {
   let mut merged = files.config_file.clone();
   for (name, section) in files.credentials_file.entries() {
@@ -338,13 +303,10 @@ pub(crate) fn merge_config_files(files: &SharedConfigFiles) -> IniFile {
   merged
 }
 
-/// `parseKnownFiles()`.
 pub(crate) async fn parse_known_files(env: &CredentialEnv<'_>) -> IniFile {
   merge_config_files(&load_shared_config_files(env).await)
 }
 
-/// `loadSsoSessionData()`: the `[sso-session name]` sections of the config
-/// file, by name. The path is not `~/`-expanded (as in the SDK).
 pub(crate) async fn load_sso_session_data(env: &CredentialEnv<'_>) -> IniFile {
   let Some(parsed) = read_cached_file(env, &config_file_path(env))
     .await
@@ -363,7 +325,6 @@ pub(crate) async fn load_sso_session_data(env: &CredentialEnv<'_>) -> IniFile {
   sessions
 }
 
-/// `getProfileName({ profile })`: the profile, `AWS_PROFILE`, else `default`.
 pub(crate) fn get_profile_name(env: &CredentialEnv<'_>, profile: Option<&str>) -> String {
   profile
     .filter(|profile| !profile.is_empty())
@@ -372,17 +333,12 @@ pub(crate) fn get_profile_name(env: &CredentialEnv<'_>, profile: Option<&str>) -
     .unwrap_or_else(|| "default".to_owned())
 }
 
-/// `preferredFile` of `fromSharedConfigFiles`: which file's profile values win.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum PreferredFile {
   Config,
   Credentials,
 }
 
-/// The `fromEnv` → `fromSharedConfigFiles` links of `loadConfig`: the env
-/// selector's value, else the file selector's value over the merged profile
-/// (selector failures fall through like `undefined`). `None` leaves the
-/// caller's default.
 pub(crate) async fn load_config<T>(
   env: &CredentialEnv<'_>,
   profile: Option<&str>,
@@ -408,7 +364,6 @@ pub(crate) async fn load_config<T>(
   file_selector(&merged, preferred_file)
 }
 
-/// `booleanSelector`: `"true"` / `"false"`; anything else fails (falls through).
 pub(crate) fn boolean_value(value: Option<&str>) -> Option<bool> {
   match value? {
     "true" => Some(true),

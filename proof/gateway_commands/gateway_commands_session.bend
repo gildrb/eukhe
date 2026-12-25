@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_session
-#
-# PROOF: the text routes to the code's session test on the lowercased name (gcb.route); the code's test is the laws' (gcb.member), true by ses.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

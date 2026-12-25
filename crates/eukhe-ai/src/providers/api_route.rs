@@ -3,11 +3,8 @@ use std::sync::Arc;
 use crate::api::ProviderStreams;
 use crate::types::Model;
 
-/// A route: the model the target API streams, or `None` when the request
-/// stays on the API the catalog names.
 pub type Route = fn(&Model) -> Option<Model>;
 
-/// `default` with the models `route` matches moved to `target`.
 #[must_use]
 pub fn routed_streams(
   default: ProviderStreams,
@@ -38,8 +35,6 @@ pub fn routed_streams(
   }
 }
 
-/// `target` for every model of a catalog API, each request's model
-/// rewritten by `rewrite` first.
 #[must_use]
 pub fn moved_streams(target: ProviderStreams, rewrite: fn(&Model) -> Model) -> ProviderStreams {
   let target_stream = target.stream;

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW model_name_dash_example
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

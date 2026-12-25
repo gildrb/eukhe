@@ -3,7 +3,6 @@ use super::{word_wrap_line, Editor, LayoutLine};
 use crate::width::str_width;
 
 impl Editor {
-  /// Build layout lines for a given content width (port of layoutText).
   #[must_use]
   pub fn layout_text(&self, content_width: usize) -> Vec<LayoutLine> {
     let mut layout_lines = Vec::new();
@@ -21,8 +20,6 @@ impl Editor {
       let is_current = i == self.cursor_line;
       let hidden = self.line_start_col(i);
       let display = char_suffix(line, hidden);
-      // Cursor positions are display-relative (TS
-      // `cursorPos - hiddenPrefixLength` floors at 0).
       let cursor_pos = self.cursor_col.saturating_sub(hidden);
       if str_width(&display) <= content_width {
         layout_lines.push(LayoutLine {
@@ -63,8 +60,6 @@ impl Editor {
     layout_lines
   }
 
-  /// Compute the scroll window and the visible layout lines. Returns
-  /// (visible lines, scroll offset, lines hidden above, lines hidden below).
   pub fn visible_window(
     &mut self,
     width: usize,

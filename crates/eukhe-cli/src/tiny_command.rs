@@ -15,11 +15,8 @@ use eukhe_types::pi_ai::Model;
 
 use crate::config::{get_agent_dir, APP_NAME};
 
-/// The audio players `say` tries, in order.
 const PLAYERS: [&str; 3] = ["pw-play", "paplay", "aplay"];
 
-/// `eukhe tiny-worker <model> --backend onnx ...`: the shared worker of one
-/// model (spawned by the tiny client, never by hand).
 pub fn run_tiny_worker(args: &[String]) -> i32 {
   let runtime = match crate::public_command::multi_thread_runtime() {
     Ok(runtime) => runtime,
@@ -29,7 +26,6 @@ pub fn run_tiny_worker(args: &[String]) -> i32 {
   i32::from(code != ExitCode::SUCCESS)
 }
 
-/// What every role command reads: the settings, the tiny home, the client.
 struct RoleContext {
   agent_dir: PathBuf,
   settings: SettingsManager,
@@ -43,7 +39,6 @@ impl RoleContext {
     Self::in_dirs(&cwd, get_agent_dir())
   }
 
-  /// The settings of `cwd` and the tiny home and client of `agent_dir`.
   fn in_dirs(cwd: &Path, agent_dir: PathBuf) -> Result<Self, TinyCommandError> {
     let settings = SettingsManager::create(cwd, &agent_dir);
     let worker_exe = eukhe_core::tiny::worker_exe().map_err(TinyCommandError::WorkerExe)?;
@@ -60,7 +55,6 @@ impl RoleContext {
     eukhe_core::tiny::role_settings(self.settings.cvars(), role)
   }
 
-  /// Resolve only installed models, without a session provider.
   fn local_model(&self, role: Role) -> Result<&'static CatalogModel, TinyCommandError> {
     let settings = self.role_settings(role);
     match eukhe_core::tiny::resolve(role, &settings, &self.home, "") {
@@ -72,7 +66,6 @@ impl RoleContext {
   }
 }
 
-/// The usage line a malformed role command prints.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 enum TinyUsage {
   #[error("Usage: {} translate <lang> <text...>", APP_NAME)]
@@ -83,8 +76,6 @@ enum TinyUsage {
   Transcribe,
 }
 
-/// Why a role command (`translate`, `say`, `transcribe`, the TUI's
-/// dictation transcriber) failed; [`exit`] prints it.
 #[derive(Debug, thiserror::Error)]
 enum TinyCommandError {
   #[error(transparent)]
@@ -93,7 +84,6 @@ enum TinyCommandError {
   Cwd(#[source] std::io::Error),
   #[error("Cannot find the {app} executable: {0}", app = APP_NAME)]
   WorkerExe(#[source] std::io::Error),
-  /// The command's tokio runtime did not start.
   #[error("{0}")]
   Runtime(#[source] std::io::Error),
   #[error("the {} role takes local models only", .0.id())]
@@ -135,8 +125,6 @@ fn block_on<T>(future: impl Future<Output = T>) -> Result<T, TinyCommandError> {
   Ok(runtime.block_on(future))
 }
 
-/// Prints `result`'s error and maps it to an exit code: a usage error
-/// exits 2, everything else 1.
 fn exit(result: Result<(), TinyCommandError>) -> i32 {
   match result {
     Ok(()) => 0,
@@ -151,7 +139,6 @@ fn exit(result: Result<(), TinyCommandError>) -> i32 {
   }
 }
 
-/// `eukhe translate <lang> <text...>`.
 pub fn run_translate_command(args: &[String]) -> i32 {
   exit(translate(args))
 }
@@ -167,8 +154,6 @@ fn translate(args: &[String]) -> Result<(), TinyCommandError> {
   let context = RoleContext::open()?;
   let settings = context.role_settings(Role::Translate);
   block_on(async {
-    // Local models first; the default provider model only when the
-    // chain gets that far.
     let (candidate, models, session) =
       match eukhe_core::tiny::resolve(Role::Translate, &settings, &context.home, "") {
         Pick::Use(candidate) => (candidate, None, None),
@@ -208,9 +193,6 @@ fn translate(args: &[String]) -> Result<(), TinyCommandError> {
   })?
 }
 
-/// The model collection and the default provider model (the one a fresh
-/// session would use), when one has credentials. The models.json errors
-/// and a saved chat model that did not run go to stderr.
 #[tracing::instrument(skip_all)]
 async fn default_model(
   context: &RoleContext,
@@ -223,7 +205,6 @@ async fn default_model(
     );
   }
   let models = loaded.models;
-  // No task: its requests pass the daemon's budget account.
   eukhe_core::durable::budget::wrap_models_with_budget(
     &models,
     &eukhe_core::durable::budget::BudgetGate::daemon(&context.agent_dir),
@@ -248,7 +229,6 @@ async fn default_model(
   Ok((models, model))
 }
 
-/// `say` arguments.
 #[derive(Debug, PartialEq)]
 struct SayArgs {
   text: String,
@@ -275,7 +255,6 @@ fn parse_say(args: &[String]) -> Result<SayArgs, TinyUsage> {
   Ok(SayArgs { text, out, voice })
 }
 
-/// `eukhe say <text...> [--out file.wav] [--voice id]`.
 pub fn run_say_command(args: &[String]) -> i32 {
   exit(say(args))
 }
@@ -299,7 +278,6 @@ fn say(args: &[String]) -> Result<(), TinyCommandError> {
   }
 }
 
-/// The first of [`PLAYERS`] on `PATH`.
 fn find_player(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
   let dirs: Vec<PathBuf> = std::env::split_paths(path?).collect();
   PLAYERS.iter().find_map(|player| {
@@ -310,7 +288,6 @@ fn find_player(path: Option<&std::ffi::OsStr>) -> Option<PathBuf> {
   })
 }
 
-/// Plays `audio` through a temp WAV with the first player found.
 fn play(audio: &eukhe_tiny::Audio) -> Result<(), TinyCommandError> {
   let Some(player) = find_player(std::env::var_os("PATH").as_deref()) else {
     return Err(TinyCommandError::NoPlayer);
@@ -326,7 +303,6 @@ fn play(audio: &eukhe_tiny::Audio) -> Result<(), TinyCommandError> {
   }
 }
 
-/// `transcribe` arguments.
 #[derive(Debug, PartialEq)]
 struct TranscribeArgs {
   file: PathBuf,
@@ -350,7 +326,6 @@ fn parse_transcribe(args: &[String]) -> Result<TranscribeArgs, TinyUsage> {
   })
 }
 
-/// `eukhe transcribe <file.wav> [--language xx]`.
 pub fn run_transcribe_command(args: &[String]) -> i32 {
   exit(transcribe(args))
 }
@@ -368,9 +343,6 @@ fn transcribe(args: &[String]) -> Result<(), TinyCommandError> {
   Ok(())
 }
 
-/// The trimmed text of the WAV file `wav`, read by the `dictation` role's
-/// local model (settings of `cwd` and `agent_dir`); `language` empty
-/// detects the language.
 #[tracing::instrument]
 async fn transcribe_file(
   cwd: PathBuf,
@@ -388,8 +360,6 @@ async fn transcribe_file(
   Ok(transcript.text.trim().to_owned())
 }
 
-/// The TUI's dictation transcriber: [`transcribe_file`] in the session's
-/// cwd and agent dir, with the language detected.
 pub(crate) struct RoleTranscriber {
   pub(crate) cwd: PathBuf,
   pub(crate) agent_dir: PathBuf,
@@ -406,9 +376,6 @@ impl eukhe_tui::dictation::Transcriber for RoleTranscriber {
   }
 }
 
-/// Read settings and resolve `Role::Tiny` off the UI thread: local tiny model
-/// first, falling back to the configured remote role or session default model
-/// when no local model is installed.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn predict_follow_up(
   cwd: PathBuf,

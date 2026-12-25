@@ -10,7 +10,6 @@ pub(super) mod daemon;
 pub(super) mod process;
 use process::Daemon;
 
-/// Bound orphan lifetime if teardown kills the supervisor before its workers.
 fn command(socket: &Path, agent_dir: &Path) -> Command {
   let mut command = daemon::supervisor_command(socket, agent_dir);
   command.env(
@@ -37,7 +36,6 @@ pub(super) fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Restart can leave a stale socket path. Wait for accepts, not existence.
 pub(super) fn spawn_listening(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_listening(
     &mut command(socket, agent_dir),

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_plus_space
-#
-# PROOF: the query is the one piece code=c+d (LQ.qa.kv1d), whose value decodes with the `+` read as a space (LP.rp.dec_plus).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

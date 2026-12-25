@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area arg_repair: a decoded request
-# is spelled (rd.*: a predicate per decoder answer, carried stage by stage
-# with the wire exactness lemmas dcw.nat, dcw.str and wire_bool_exact),
-# and every length it holds fits the wire
-
 import Base
 import ../../../bend/arg_repair.bend as Ar
 import ../../../bend/ffi_arg_repair.bend as FAr
@@ -15,9 +10,6 @@ import ../../base/staging.bend as LStg
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ./step.bend as SV
-
-# Maybe<String>
-# -------------
 
 def rd.MS(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
@@ -47,12 +39,8 @@ def rd.ms_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rd.MS(s, FAr.ge
     case Wr.Bad{}:
       Unit{}
 
-# a Maybe<String> decoded is spelled, and fits
 def rd.ms(+s: String) -> rd.MS(s, FAr.get_ms(s)):
   rd.ms_at(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# Declared arguments
-# ------------------
 
 def rd.PP(s: String, d: Wr.Dec<Ar.Prop>) -> Type:
   match d:
@@ -85,12 +73,8 @@ def rd.prop_name(-s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> rd.PP(s,
     case Wr.Bad{}:
       Unit{}
 
-# a declared argument decoded is spelled, and fits
 def rd.prop(+s: String) -> rd.PP(s, FAr.get_prop(s)):
   rd.prop_name(s, Wr.get_str(s), LE.dcw.str(s))
-
-# Aliases and refused keys
-# ------------------------
 
 def rd.KP(s: String, d: Wr.Dec<Ar.KV>) -> Type:
   match d:
@@ -115,12 +99,8 @@ def rd.kv_key(-s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> rd.KP(s, FA
     case Wr.Bad{}:
       Unit{}
 
-# an alias or a refused key decoded is spelled, and fits
 def rd.kv(+s: String) -> rd.KP(s, FAr.get_kv(s)):
   rd.kv_key(s, Wr.get_str(s), LE.dcw.str(s))
-
-# Values
-# ------
 
 def rd.SH(s: String, d: Wr.Dec<Ar.Shape>) -> Type:
   match d:
@@ -158,7 +138,6 @@ def rd.shape_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rd.SH(s, FAr
     case Wr.Bad{}:
       Unit{}
 
-# a shape decoded is spelled
 def rd.shape(+s: String) -> rd.SH(s, FAr.get_shape(Wr.get_nat(s))):
   rd.shape_at(s, Wr.get_nat(s), LE.dcw.nat(s))
 
@@ -228,12 +207,8 @@ def rd.val_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rd.VP(s, FAr.g
     case Wr.Bad{}:
       Unit{}
 
-# a value decoded is spelled, and fits
 def rd.val(+s: String) -> rd.VP(s, FAr.get_val(Wr.get_nat(s))):
   rd.val_at(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# Sent arguments
-# --------------
 
 def rd.AP(s: String, d: Wr.Dec<Ar.Arg>) -> Type:
   match d:
@@ -266,14 +241,9 @@ def rd.arg_key(-s: String, d: Wr.Dec<String>, sp: LE.dcw.SP(s, d)) -> rd.AP(s, F
     case Wr.Bad{}:
       Unit{}
 
-# a sent argument decoded is spelled, and fits
 def rd.arg(+s: String) -> rd.AP(s, FAr.get_arg(s)):
   rd.arg_key(s, Wr.get_str(s), LE.dcw.str(s))
 
-# Lists
-# -----
-
-# what the props loop's answer says about its input s (m + 1 items)
 def rd.props.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Ar.Prop>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -303,7 +273,6 @@ def rd.props.loop(m: Nat, cur: Wr.Dec<Ar.Prop>, +s: String, pc: rd.PP(s, cur)) -
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a props list decoder's answer says about its input s
 def rd.props.LS(s: String, d: Wr.Dec<List<&2, Ar.Prop>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -344,11 +313,9 @@ def rd.props.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a props list decoded is spelled, and what it holds fits the wire
 def rd.props.list(+s: String) -> rd.props.LS(s, Wr.get_list(~Ar.Prop, ~FAr.get_prop, s)):
   rd.props.top(s, Wr.get_nat(s), {==})
 
-# what the kvs loop's answer says about its input s (m + 1 items)
 def rd.kvs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Ar.KV>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -378,7 +345,6 @@ def rd.kvs.loop(m: Nat, cur: Wr.Dec<Ar.KV>, +s: String, pc: rd.KP(s, cur)) -> rd
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a kvs list decoder's answer says about its input s
 def rd.kvs.LS(s: String, d: Wr.Dec<List<&2, Ar.KV>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -419,11 +385,9 @@ def rd.kvs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a kvs list decoded is spelled, and what it holds fits the wire
 def rd.kvs.list(+s: String) -> rd.kvs.LS(s, Wr.get_list(~Ar.KV, ~FAr.get_kv, s)):
   rd.kvs.top(s, Wr.get_nat(s), {==})
 
-# what the args loop's answer says about its input s (m + 1 items)
 def rd.args.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Ar.Arg>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -453,7 +417,6 @@ def rd.args.loop(m: Nat, cur: Wr.Dec<Ar.Arg>, +s: String, pc: rd.AP(s, cur)) -> 
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a args list decoder's answer says about its input s
 def rd.args.LS(s: String, d: Wr.Dec<List<&2, Ar.Arg>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -494,12 +457,8 @@ def rd.args.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a args list decoded is spelled, and what it holds fits the wire
 def rd.args.list(+s: String) -> rd.args.LS(s, Wr.get_list(~Ar.Arg, ~FAr.get_arg, s)):
   rd.args.top(s, Wr.get_nat(s), {==})
-
-# The request
-# -----------
 
 def rd.RP(s: String, d: Wr.Dec<FAr.Req>) -> Type:
   match d:
@@ -551,14 +510,12 @@ def rd.req_props(+s: String, d: Wr.Dec<List<&2, Ar.Prop>>, lp: rd.props.LS(s, d)
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and fits
 def rd.req(+s: String) -> rd.RP(s, FAr.get_req(s)):
   rd.req_props(s, Wr.get_list(~Ar.Prop, ~FAr.get_prop, s), rd.props.list(s))
 
 def rd.T(s: String) -> Type:
   Sigma<&1, &1, FAr.Req, q => {s == ArgRepair.ar_w_req(q, "") : String} & {ArgRepair.ar_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def rd.top(-s: String, d: Wr.Dec<FAr.Req>, rp: rd.RP(s, d), ok: {LawsBase.wire_opens_err(FAr.ffi.got(d)) == False{} : Bool}) -> rd.T(s):
   match d:
     case Wr.Got{+q, rest}:

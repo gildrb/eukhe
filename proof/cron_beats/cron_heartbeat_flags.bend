@@ -1,22 +1,12 @@
-# eukhe: the proof of LAW cron_heartbeat_flags
-
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_beats.bend as CB
 import ../../laws/cron_beats.bend as CronBeats
 
-# Every change of a record (a stop, a move to another session, a per-job
-# decision) keeps its flag; so the flags of a list of records stay, record
-# by record.
-
-# two lists alike head by head and tail by tail are alike
 def fl.cons(-x: Bool, -y: Bool, -xs: List<&2, Bool>, -ys: List<&2, Bool>, ex: {x == y : Bool}, et: {xs == ys : List<&2, Bool>}) -> {x <> xs == y <> ys : List<&2, Bool>}:
   %ex : {x <> xs == _ <> ys : List<&2, Bool>}
   %et : {x <> xs == x <> _ : List<&2, Bool>}
   {==}
-
-# Records
-# -------
 
 def fl.stop_row(+s: Nat, r: CB.Row) -> {CronBeats.flag_spec(CB.stop_row(s, r)) == CronBeats.flag_spec(r) : Bool}:
   match r:
@@ -39,9 +29,6 @@ def fl.on_row(-op: CB.Op, r: CB.Row) -> {CronBeats.flag_spec(CB.on_row(op, r)) =
   match r:
     case CB.Row{s2, fl, hb, f}:
       {==}
-
-# Lists
-# -----
 
 def fl.stop(+s: Nat, rs: List<&2, CB.Row>) -> {CronBeats.flags_spec(CB.stop_beats(s, rs)) == CronBeats.flags_spec(rs) : List<&2, Bool>}:
   match rs:
@@ -86,8 +73,6 @@ def fl.on(i: Nat, +op: CB.Op, rs: List<&2, CB.Row>) -> {CronBeats.flags_spec(CB.
           {==}
         case r <> t:
           fl.cons(CronBeats.flag_spec(r), CronBeats.flag_spec(r), CronBeats.flags_spec(CB.on(q, op, t)), CronBeats.flags_spec(t), {==}, fl.on(q, op, t))
-
-# CronBeats
 
 def CronBeats.cron_heartbeat_flags(a, rs):
   match a:

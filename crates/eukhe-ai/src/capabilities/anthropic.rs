@@ -15,7 +15,6 @@ use crate::utils::wire_type::wire_type;
 
 const LABEL: &str = "Anthropic";
 
-/// The request fields `count_tokens` accepts out of a messages request.
 const COUNT_FIELDS: [&str; 6] = [
   "model",
   "messages",
@@ -25,14 +24,10 @@ const COUNT_FIELDS: [&str; 6] = [
   "thinking",
 ];
 
-/// The output cap of a web search answer.
 const WEB_SEARCH_MAX_TOKENS: u64 = 4096;
 
-/// The page size of the model catalog (the API maximum).
 const MODELS_PAGE_LIMIT: u32 = 1000;
 
-/// The version and auth headers: OAuth tokens go as a bearer with the
-/// OAuth beta, API keys as `x-api-key`.
 fn auth_headers(key: &str) -> ProviderHeaders {
   let version = ("anthropic-version", "2023-06-01".to_owned());
   if is_oauth_token(key) {
@@ -46,7 +41,6 @@ fn auth_headers(key: &str) -> ProviderHeaders {
   }
 }
 
-/// The input tokens `context` costs on `model`.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn count_tokens(
   model: &Model,
@@ -89,7 +83,6 @@ pub(crate) async fn count_tokens(
   token_count(LABEL, body.get("input_tokens"))
 }
 
-/// Every model the key can use, across all catalog pages.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn list_models(
   model: &Model,
@@ -145,8 +138,6 @@ pub(crate) async fn list_models(
   }
 }
 
-/// The answer to `request.query`, researched with Anthropic's server-side
-/// web search tool.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn web_search(
   model: &Model,

@@ -1,7 +1,3 @@
-# eukhe: lemmas of LAW run_conservation (prefix ah.): the ids and the
-# count of the runs over appended rows, a flag and the next start; the
-# logged and abandoned rows add up to all rows.
-
 import Base
 import ../../../bend/autoresearch/state.bend as ArS
 import ../../../bend/autoresearch/step.bend as ArP
@@ -10,11 +6,9 @@ import ../../../laws/autoresearch/history.bend as AutoresearchHistory
 import ../base/history.bend as AH
 import ../best_is_best/order.bend as AO
 
-# how many runs started
 def ah.K(s: ArS.St) -> Nat:
   ArS.St.started(s)
 
-# the id of the pending run, if any
 def ah.tl(p: Maybe<&2, ArS.Pend>) -> List<&2, Nat>:
   match p:
     case None{}:
@@ -32,9 +26,6 @@ def ah.ids_tl(-cfg: Maybe<&2, ArS.Cfg>, -seg: Nat, -mode: ArS.Mode, -runs: List<
       match q:
         case ArS.Pend{id, kvs, fin}:
           {==}
-
-# Appended rows
-# -------------
 
 def ah.rlen_snoc(rs: List<&2, ArS.Row>, -ys: List<&2, ArS.Row>) -> {ArS.rlen(ArS.snoc(rs, ys)) == Nat.add(ArS.rlen(rs), ArS.rlen(ys)) : Nat}:
   match rs:
@@ -92,9 +83,6 @@ def ah.ids_ab0(-m: String, -sg: Nat, p: Maybe<&2, ArS.Pend>) -> {AutoresearchHis
 def ah.add_one(+n: Nat) -> {Nat.add(n, 1n) == 1n+n : Nat}:
   Equal.trans(Nat, Nat.add(n, 1n), 1n+Nat.add(n, 0n), 1n+n, AH.ah.add_succ(n, 0n), Equal.cong(Nat, Nat, x => 1n+x, Nat.add(n, 0n), n, AH.ah.add_zero(n)))
 
-# A flag
-# ------
-
 def ah.fr_at(b: Bool, -r: ArS.Row, -t: List<&2, ArS.Row>, q: List<&2, ArS.Row> & Bool, hq: {ArS.rlen(AO.ah.fst(q)) == ArS.rlen(t) : Nat}) -> {ArS.rlen(AO.ah.fst(ArP.flag.at(b, r, t, q))) == ArS.rlen(r <> t) : Nat}:
   match b:
     case True{}:
@@ -103,7 +91,6 @@ def ah.fr_at(b: Bool, -r: ArS.Row, -t: List<&2, ArS.Row>, q: List<&2, ArS.Row> &
       (a, f) = q
       Equal.cong(Nat, Nat, x => 1n+x, ArS.rlen(a), ArS.rlen(t), hq)
 
-# a flag keeps the number of rows
 def ah.flag_rlen(rs: List<&2, ArS.Row>, +n: Nat) -> {ArS.rlen(AO.ah.fst(ArP.flag.rows(rs, n))) == ArS.rlen(rs) : Nat}:
   match rs:
     case Nil{}:
@@ -123,7 +110,6 @@ def ah.fi_at(b: Bool, r: ArS.Row, -t: List<&2, ArS.Row>, q: List<&2, ArS.Row> & 
           (a, f) = q
           Equal.cong(List<&2, Nat>, List<&2, Nat>, x => i <> x, AutoresearchHistory.ar_ids.rows(a, tl), AutoresearchHistory.ar_ids.rows(t, tl), hq)
 
-# a flag keeps the ids of the rows
 def ah.flag_ids(rs: List<&2, ArS.Row>, +n: Nat, +tl: List<&2, Nat>) -> {AutoresearchHistory.ar_ids.rows(AO.ah.fst(ArP.flag.rows(rs, n)), tl) == AutoresearchHistory.ar_ids.rows(rs, tl) : List<&2, Nat>}:
   match rs:
     case Nil{}:
@@ -131,10 +117,6 @@ def ah.flag_ids(rs: List<&2, ArS.Row>, +n: Nat, +tl: List<&2, Nat>) -> {Autorese
     case +r <> +t:
       ah.fi_at(ArP.flag.hit(r, n), r, t, ArP.flag.rows(t, n), tl, ah.flag_ids(t, n, tl))
 
-# The count
-# ---------
-
-# the logged and the abandoned rows are all rows
 def ah.cnt(rs: List<&2, ArS.Row>, +x: Nat) -> {Nat.add(AutoresearchHistory.ar_status_n(rs, True{}), Nat.add(AutoresearchHistory.ar_status_n(rs, False{}), x)) == Nat.add(ArS.rlen(rs), x) : Nat}:
   match rs:
     case Nil{}:

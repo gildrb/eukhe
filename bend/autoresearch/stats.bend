@@ -1,28 +1,8 @@
-# autoresearch/stats: the confidence a snapshot shows (port of oh-my-pi
-# autoresearch state.ts `computeConfidence`): how far the segment's best
-# kept metric is from its baseline, in units of the median absolute
-# deviation (MAD) of the segment's logged metrics that are not flagged:
-#
-#   confidence = |best - baseline| / MAD,  MAD = median |v - median(vs)|
-#
-# answered in tenths, rounded down, at most 999999999; none with fewer
-# than 3 metrics, a MAD of 0, no baseline, or best equal to baseline.
-# Exact: the metrics are brought to one scale and shifted by the
-# smallest (the deviations do not change), then everything is a natural
-# number of decimal digits (least significant first), doubled where a
-# median would halve: med2 = 2·median, dev2 = |2·v - med2|, mad4 = 4·MAD,
-# so tenths = floor(40·|best - baseline| / mad4). Pure: no IO, no
-# @unsafe.
-
 import Base
 import ./dec.bend as D
 import ./line.bend as L
 import ./state.bend as S
 
-# Naturals as digits, least significant first
-# --------------------------------------------
-
-# the order of a and b, given the order acc of their lower digits
 def big.cmp(a: List<&2, Nat>, b: List<&2, Nat>, acc: Cmp) -> Cmp:
   match a b:
     case Nil{} Nil{}:
@@ -44,7 +24,6 @@ def big.add.last(c: Nat) -> List<&2, Nat>:
 def big.add.at(+s: Nat, r: List<&2, Nat>) -> List<&2, Nat>:
   Nat.mod(s, 10n) <> r
 
-# a + b + carry
 def big.add(a: List<&2, Nat>, b: List<&2, Nat>, +carry: Nat) -> List<&2, Nat>:
   match a b:
     case Nil{} Nil{}:
@@ -66,7 +45,6 @@ def big.sub.at(low: Bool, +x: Nat, +k: Nat, r: List<&2, Nat>) -> List<&2, Nat>:
     case False{}:
       Nat.sub(x, k) <> r
 
-# a - b - borrow, for a >= b + borrow
 def big.sub(a: List<&2, Nat>, b: List<&2, Nat>, +borrow: Nat) -> List<&2, Nat>:
   match a b:
     case Nil{} Nil{}:
@@ -90,7 +68,6 @@ def big.diff.at(c: Cmp, a: List<&2, Nat>, b: List<&2, Nat>) -> List<&2, Nat>:
     case GT{}:
       big.sub(a, b, 0n)
 
-# |a - b|
 def big.diff(+a: List<&2, Nat>, +b: List<&2, Nat>) -> List<&2, Nat>:
   big.diff.at(big.cmp(a, b, EQ{}), a, b)
 
@@ -100,7 +77,6 @@ def big.double(+a: List<&2, Nat>) -> List<&2, Nat>:
 def big.zero(a: List<&2, Nat>) -> Bool:
   Bool.not(D.nz(a))
 
-# the decimal digits of n, least significant first (fuel f >= n)
 def big.of.go(f: Nat, n: Nat) -> List<&2, Nat>:
   match f:
     case 0n:
@@ -113,12 +89,8 @@ def big.of.go(f: Nat, n: Nat) -> List<&2, Nat>:
           +m = {1n+p : Nat}
           Nat.mod(m, 10n) <> big.of.go(g, Nat.div(m, 10n))
 
-# the digits of a small n (a count)
 def big.of(+n: Nat) -> List<&2, Nat>:
   big.of.go(n, n)
-
-# Division
-# --------
 
 def div.digit.at(less: Bool, +r: List<&2, Nat>, +q: Nat, more: Nat & List<&2, Nat>) -> Nat & List<&2, Nat>:
   match less:
@@ -127,8 +99,6 @@ def div.digit.at(less: Bool, +r: List<&2, Nat>, +q: Nat, more: Nat & List<&2, Na
     case False{}:
       more
 
-# r = rem; take b off it while it lasts, at most f times: the count and
-# what is left
 def div.digit(f: Nat, +r: List<&2, Nat>, +b: List<&2, Nat>, +q: Nat) -> Nat & List<&2, Nat>:
   match f:
     case 0n:
@@ -136,9 +106,6 @@ def div.digit(f: Nat, +r: List<&2, Nat>, +b: List<&2, Nat>, +q: Nat) -> Nat & Li
     case 1n+g:
       div.digit.at(Cmp.is_lt(big.cmp(r, b, EQ{})), r, q, div.digit(g, big.sub(r, b, 0n), b, 1n+q))
 
-# long division: the digits ds of the dividend still to take, most
-# significant first; the last quotient digit and the remainder; the
-# quotient's digits before it, last first
 def div.go(ds: List<&2, Nat>, qr: Nat & List<&2, Nat>, +b: List<&2, Nat>, qs: List<&2, Nat>) -> List<&2, Nat>:
   match ds:
     case Nil{}:
@@ -155,7 +122,6 @@ def rev(xs: List<&2, Nat>, acc: List<&2, Nat>) -> List<&2, Nat>:
     case x <> t:
       rev(t, x <> acc)
 
-# the value of digits, least significant first
 def big.val(xs: List<&2, Nat>) -> Nat:
   match xs:
     case Nil{}:
@@ -173,13 +139,9 @@ def div.fit(fit: Bool, +q: List<&2, Nat>) -> Nat:
     case False{}:
       cap()
 
-# floor(a / b), at most cap(), for b > 0
 def div(a: List<&2, Nat>, +b: List<&2, Nat>) -> Nat:
   +q = L.strip(div.go(rev(a, Nil{}), (0n, Nil{}), b, Nil{}))
   div.fit(Nat.is_le(D.len(q), 9n), q)
-
-# The metrics
-# -----------
 
 def vals.at(ok: Bool, m: Maybe<&2, D.Dec>, r: List<&2, D.Dec>) -> List<&2, D.Dec>:
   match ok:
@@ -192,7 +154,6 @@ def vals.at(ok: Bool, m: Maybe<&2, D.Dec>, r: List<&2, D.Dec>) -> List<&2, D.Dec
         case Some{x}:
           x <> r
 
-# the metrics of the segment's logged runs that are not flagged
 def vals(rs: List<&2, S.Row>, +seg: Nat) -> List<&2, D.Dec>:
   match rs:
     case Nil{}:
@@ -205,7 +166,6 @@ def scale(d: D.Dec) -> Nat:
     case D.Dec{neg, ds, sc}:
       sc
 
-# the largest scale of vs
 def top_scale(vs: List<&2, D.Dec>) -> Nat:
   match vs:
     case Nil{}:
@@ -220,7 +180,6 @@ def low.at(less: Bool, +v: D.Dec, +m: D.Dec) -> D.Dec:
     case False{}:
       m
 
-# the smallest of v and vs
 def low(+v: D.Dec, vs: List<&2, D.Dec>) -> D.Dec:
   match vs:
     case Nil{}:
@@ -229,7 +188,6 @@ def low(+v: D.Dec, vs: List<&2, D.Dec>) -> D.Dec:
       +m = low(v, t)
       low.at(Cmp.is_lt(D.Dec.cmp(w, m)), w, m)
 
-# the magnitude of d at scale sc, least significant digit first
 def mag(d: D.Dec, +sc: Nat) -> List<&2, Nat>:
   match d:
     case D.Dec{neg, ds, s}:
@@ -247,12 +205,8 @@ def diff.signs(same: Bool, +a: List<&2, Nat>, +b: List<&2, Nat>) -> List<&2, Nat
     case False{}:
       big.add(a, b, 0n)
 
-# |a - b| at scale sc
 def diff(+a: D.Dec, +b: D.Dec, +sc: Nat) -> List<&2, Nat>:
   diff.signs(Bool.not(Bool.xor(neg(a), neg(b))), mag(a, sc), mag(b, sc))
-
-# Median
-# ------
 
 def ins.at(le: Bool, +x: List<&2, Nat>, +y: List<&2, Nat>, t: List<&2, List<&2, Nat>>, r: List<&2, List<&2, Nat>>) -> List<&2, List<&2, Nat>>:
   match le:
@@ -261,7 +215,6 @@ def ins.at(le: Bool, +x: List<&2, Nat>, +y: List<&2, Nat>, t: List<&2, List<&2, 
     case False{}:
       y <> r
 
-# x into the ascending xs
 def ins(+x: List<&2, Nat>, xs: List<&2, List<&2, Nat>>) -> List<&2, List<&2, Nat>>:
   match xs:
     case Nil{}:
@@ -269,7 +222,6 @@ def ins(+x: List<&2, Nat>, xs: List<&2, List<&2, Nat>>) -> List<&2, List<&2, Nat
     case +y <> +t:
       ins.at(Cmp.is_le(big.cmp(x, y, EQ{})), x, y, t, ins(x, t))
 
-# xs, ascending
 def sort(xs: List<&2, List<&2, Nat>>) -> List<&2, List<&2, Nat>>:
   match xs:
     case Nil{}:
@@ -295,7 +247,6 @@ def med2.at(odd: Bool, +xs: List<&2, List<&2, Nat>>, +h: Nat) -> List<&2, Nat>:
     case False{}:
       big.add(at(xs, Nat.sub(h, 1n)), at(xs, h), 0n)
 
-# twice the median of the ascending xs (n of them)
 def med2(+xs: List<&2, List<&2, Nat>>, +n: Nat) -> List<&2, Nat>:
   med2.at(Nat.is_eq(Nat.mod(n, 2n), 1n), xs, Nat.div(n, 2n))
 
@@ -312,9 +263,6 @@ def shifted(vs: List<&2, D.Dec>, +lo: D.Dec, +sc: Nat) -> List<&2, List<&2, Nat>
       Nil{}
     case v <> t:
       diff(v, lo, sc) <> shifted(t, lo, sc)
-
-# Confidence
-# ----------
 
 def conf.mad(zero: Bool, +d: List<&2, Nat>, +mad4: List<&2, Nat>) -> Maybe<&2, Nat>:
   match zero:
@@ -362,7 +310,6 @@ def dlen(vs: List<&2, D.Dec>) -> Nat:
     case v <> t:
       1n+dlen(t)
 
-# the segment's confidence, in tenths
 def St.confidence(s: S.St) -> Maybe<&2, Nat>:
   match s:
     case S.St{c, +seg, mode, +runs, pend}:

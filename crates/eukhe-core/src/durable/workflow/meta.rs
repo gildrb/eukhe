@@ -1,61 +1,46 @@
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Number, Value};
 
-/// What a script's `meta` declares.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct WorkflowMeta {
   pub(crate) name: String,
   pub(crate) description: String,
-  /// Phase titles, in order.
   pub(crate) phases: Vec<String>,
 }
 
-/// A script split into its meta and the body the VM runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ParsedScript {
   pub(crate) meta: WorkflowMeta,
-  /// The script with `export const meta = <literal>;` replaced by
-  /// `const meta = <JSON>;`.
   pub(crate) body: String,
 }
 
 const META_PREFIX: &str = "export const meta";
 
-/// Why a script's `meta` cannot be read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum WorkflowMetaError {
-  /// The script does not start with `export const meta`.
   #[error("a workflow script starts with `export const meta = {{ name, description, phases }}`")]
   MissingMeta,
-  /// `export const meta` is not followed by `=`.
   #[error("`export const meta` must be assigned a literal")]
   NotAssigned,
-  /// The literal is not pure; `shown` is the text where reading stopped.
   #[error("meta must be a pure literal: {problem} at `{shown}`")]
   NotPure {
     #[source]
     problem: LiteralProblem,
     shown: String,
   },
-  /// The literal is not an object.
   #[error("meta must be an object")]
   NotObject,
-  /// `name` or `description` is missing, blank, or not a string.
   #[error("meta.{key} must be a non-empty string")]
   NotNonEmptyString { key: &'static str },
-  /// `phases` is missing or not an array.
   #[error("meta.phases must be an array")]
   PhasesNotArray,
-  /// A `phases` object lacks a string `title`.
   #[error("each meta.phases item needs a string title")]
   PhaseWithoutTitle,
-  /// A `phases` item is neither an object nor a string.
   #[error("each meta.phases item is {{ title }} or a string")]
   PhaseNotTitleOrString,
 }
 
-/// What makes a `meta` literal impure.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(crate) enum LiteralProblem {
   #[error("an identifier or call is not a literal")]
@@ -74,31 +59,19 @@ pub(crate) enum LiteralProblem {
   UnterminatedString,
   #[error("a template substitution is not a literal")]
   TemplateSubstitution,
-  /// Fewer than four characters follow `\u`.
   #[error("bad \\u")]
   ShortUnicodeEscape,
-  /// The four characters after `\u` are not hex.
   #[error("bad \\u escape")]
   UnicodeEscapeHex(#[source] std::num::ParseIntError),
-  /// The `\u` code is not a Unicode scalar value.
   #[error("bad \\u escape")]
   UnicodeEscapeScalar { code: u32 },
-  /// The number does not parse.
   #[error("bad number")]
   Number(#[source] std::num::ParseFloatError),
-  /// The number is not finite.
   #[error("bad number")]
   NonFiniteNumber,
 }
 
-/// Split `script` into its meta and body.
-///
 /// # Errors
-///
-/// The script does not start with `export const meta = { ... }` (comments
-/// and blank lines may come first), the literal is not pure, or it lacks a
-/// string `name`, a string `description`, or a `phases` array of
-/// `{ title }` objects or strings.
 pub(crate) fn parse_script(script: &str) -> Result<ParsedScript, WorkflowMetaError> {
   let start = skip_trivia(script, 0);
   if !script[start..].starts_with(META_PREFIX) {
@@ -156,7 +129,6 @@ fn meta_of(value: &Value) -> Result<WorkflowMeta, WorkflowMetaError> {
   })
 }
 
-/// The index after the whitespace and comments from `at`.
 fn skip_trivia(text: &str, at: usize) -> usize {
   let mut parser = Parser { text, at };
   parser.trivia();
@@ -275,7 +247,6 @@ impl Parser<'_> {
     Ok(Value::Array(items))
   }
 
-  /// Comma-separated members with an optional trailing comma.
   fn sequence(
     &mut self,
     close: char,

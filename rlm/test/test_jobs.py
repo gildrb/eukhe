@@ -45,7 +45,6 @@ def _child(child_id: str) -> Any:
 
 class JobsApiTest(unittest.TestCase):
   def setUp(self) -> None:
-    # This kernel's bash() handles of other tests are no work of these.
     handles = patch.dict(bash_module._activity_handles, clear=True)
     handles.start()
     self.addCleanup(handles.stop)
@@ -80,8 +79,6 @@ class JobsApiTest(unittest.TestCase):
     self.assertIsNone(listed[1].output)
 
   def test_lists_a_cancelled_subagent_as_an_aborted_job(self) -> None:
-    # The roster row of a child whose run was cancelled (Esc on the cell
-    # that waited on it) reads `cancelled`.
     child = {
       "rlm_child_id": "child-1",
       "session_name": "worker",
@@ -100,8 +97,6 @@ class JobsApiTest(unittest.TestCase):
     self.assertTrue(listed[0].settled)
 
   def test_cancel_of_a_running_subagent_returns_it_aborted(self) -> None:
-    # jobs.cancel deletes the child; the deleted row of a child that
-    # was running reads `cancelled`.
     deleted = {
       "rlm_child_id": "child-1",
       "session_name": "worker",
@@ -198,8 +193,6 @@ class JobsApiTest(unittest.TestCase):
     )
 
   def test_a_wait_on_subagents_returns_the_child_whose_result_arrived(self) -> None:
-    # child-1 settled and was read before this wait; child-2's result
-    # arrived in it.
     read = {
       "rlm_child_id": "child-1",
       "status": "done",
@@ -267,7 +260,6 @@ class JobsApiTest(unittest.TestCase):
         pending: dict[str, asyncio.Future[Any]] = {}
 
         class Settling:
-          # A running snapshot can become ready before watchers are installed.
           first_snapshot = True
 
           def is_set(self) -> bool:
@@ -338,7 +330,6 @@ class JobsApiTest(unittest.TestCase):
         patch.object(repl_module, "_send", frames.append),
       ):
         waiting = asyncio.create_task(jobs_module._wait([], ["cell-1"], 60))
-        # Cancel before its host task has had its first poll.
         loop.call_soon(waiting.cancel)
         with self.assertRaises(asyncio.CancelledError):
           await asyncio.wait_for(waiting, 1)

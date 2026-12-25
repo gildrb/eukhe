@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW launcher_prompt_starts_at_open_gate
-#
-# The step puts `prompt` at worker i (LLa.la.at_here); `prompt` of that
-# worker computes.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

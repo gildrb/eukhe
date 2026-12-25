@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_open_malformed_unless_table
-#
-# PROOF: whatever the entry's decoder reads is a spelled table that fits,
-# then its rest (LR.cvr.table); when it reads none the open is the refused
-# state with the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

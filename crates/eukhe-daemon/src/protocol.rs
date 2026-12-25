@@ -9,19 +9,9 @@ pub use eukhe_types::daemon::{
 };
 use serde_json::Value;
 
-/// Minimum protocol version accepted in command envelopes (TS parity).
 pub const DAEMON_COMMAND_ENVELOPE_MIN_PROTOCOL_VERSION: u64 = DAEMON_PROTOCOL_VERSION;
-/// App version reported in `daemon_hello` for stale-daemon detection.
-/// The product version the daemon reports in every `daemon_hello`
-/// (`appVersion`): the TS daemon reports its own `VERSION` constant, and the
-/// CLI's `doctor`/`status` "current" classification compares against the same
-/// value, so this must stay the bare product version (the build identity
-/// marker lives in `runtime.buildId`).
 pub const DAEMON_APP_VERSION: &str = eukhe_build_info::VERSION;
 
-/// Command types the daemon recognizes (TS `DAEMON_COMMAND_TYPES`, the 106
-/// client command types in TS declared order, followed by the Rust-native
-/// supervisor/worker frames the Rust daemon additionally accepts).
 pub const KNOWN_COMMAND_TYPES: &[&str] = &[
   "ack_result",
   "list",
@@ -171,7 +161,6 @@ pub const KNOWN_COMMAND_TYPES: &[&str] = &[
   "refresh_models",
 ];
 
-/// Parsed client command envelope.
 #[derive(Debug, Clone)]
 pub struct DaemonCommandEnvelope {
   pub id: String,
@@ -180,13 +169,10 @@ pub struct DaemonCommandEnvelope {
   pub command: DaemonCommand,
 }
 
-/// Envelope parse failure with TS-parity error strings.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum EnvelopeParseError {
   #[error("Daemon commands require protocol {0} or newer")]
   ProtocolTooOld(u64),
-  /// The client speaks a newer protocol than this daemon: the client
-  /// is newer than the daemon, not older.
   #[error("Daemon command protocol {client} is newer than this daemon's protocol {daemon}: the client is newer than the daemon")]
   ProtocolTooNew { client: u64, daemon: u64 },
   #[error("Unknown daemon command: {0}")]
@@ -202,7 +188,6 @@ impl EnvelopeParseError {
   }
 }
 
-/// Current protocol identity for this build.
 #[must_use]
 pub fn current_protocol_info() -> DaemonProtocolInfo {
   DaemonProtocolInfo {
@@ -211,7 +196,6 @@ pub fn current_protocol_info() -> DaemonProtocolInfo {
   }
 }
 
-/// TS `normalizeClientCapabilities`: filter against the supported set.
 #[must_use]
 pub fn normalize_client_capabilities(capabilities: &[String]) -> Vec<String> {
   capabilities
@@ -235,8 +219,6 @@ pub fn supported_client_capabilities() -> &'static [DaemonServerCapability] {
     DaemonServerCapability::ChunkedSnapshot,
     DaemonServerCapability::ClientOwnedSessions,
     DaemonServerCapability::ElideSnapshotImages,
-    // An editor attached through ACP: asked before each irreversible
-    // effect (`editor_permission` frames).
     DaemonServerCapability::EditorPermission,
   ]
 }
@@ -277,19 +259,7 @@ pub fn default_server_capabilities() -> Vec<DaemonServerCapability> {
     .collect()
 }
 
-/// Parse a client command line the way the TS supervisor does: only
-/// `type: "command"` envelopes are accepted; bare commands fail with the
-/// protocol error, because the supervisor has no pre-envelope clients.
-/// Unknown command types are preserved as an error so callers can reply
-/// with the exact TS wire error.
-///
 /// # Errors
-///
-/// Returns an error when the line is not valid JSON, is not a
-/// `type: "command"` envelope (bare commands fail as protocol-too-old),
-/// the envelope is malformed (missing id, a non-string clientId, a bad
-/// command payload), the protocol is too old or newer than this daemon's,
-/// or the command type is unknown (`EnvelopeParseError`).
 pub fn parse_supervisor_command_line(
   line: &str,
 ) -> Result<DaemonCommandEnvelope, EnvelopeParseError> {
@@ -368,14 +338,11 @@ pub fn parse_supervisor_command_line(
   })
 }
 
-/// `proc:<start_time>` identity of a process (shared platform contract).
-/// `None` when the platform has no procfs identity.
 #[must_use]
 pub fn process_start_id(pid: u32) -> Option<String> {
   eukhe_types::platform::process::process_start_id(pid)
 }
 
-/// Port of `createDaemonEventMeta`.
 pub fn create_daemon_event_meta(
   active_session_id: &str,
   sequence: DaemonEventSequence,
@@ -396,7 +363,6 @@ pub fn create_daemon_event_meta(
   }
 }
 
-/// Port of `createDaemonReplayInfo`.
 #[must_use]
 pub fn create_daemon_replay_info(
   resume_cursor: Option<&DaemonResumeCursor>,
@@ -457,9 +423,6 @@ pub fn create_daemon_replay_info(
   unavailable("event_replay_not_available")
 }
 
-/// Response constructors with the TS shape (`type: "response"` included on
-/// serialize by the `DaemonOutbound::Response` variant; standalone responses
-/// add the tag here).
 pub fn response_success(id: Option<&str>, command: &str, data: Option<Value>) -> DaemonResponse {
   DaemonResponse {
     id: id.map(str::to_string),
@@ -471,11 +434,6 @@ pub fn response_success(id: Option<&str>, command: &str, data: Option<Value>) ->
   }
 }
 
-/// A create rejection the worker typed on the wire (`errorInfo`): the
-/// create relay answers the worker's message verbatim, never under the
-/// untyped `session worker create failed:` wrap - the typed text is the
-/// user-facing refusal (the session-hold rejection), and the client
-/// renders or acts on the wire info itself.
 #[derive(Debug)]
 pub(crate) struct TypedCreateRejection {
   pub message: String,
@@ -490,8 +448,6 @@ impl std::fmt::Display for TypedCreateRejection {
 
 impl std::error::Error for TypedCreateRejection {}
 
-/// Refusals travel with their wire metadata. Dispatch supplies the
-/// command and request id.
 #[derive(Debug)]
 pub(crate) struct CommandFailure {
   pub message: String,
@@ -544,7 +500,6 @@ pub fn response_failure(
   .response(id, command)
 }
 
-/// Render a command result once, preserving any structured refusal.
 pub(crate) fn result_response(
   id: Option<&str>,
   command: &str,
@@ -556,20 +511,11 @@ pub(crate) fn result_response(
   )
 }
 
-/// A supervisor arm's local answer: one response line, and the client
-/// connection stays open (the dispatch tuple's `false`).
 #[must_use]
 pub(crate) fn local_reply(response: &DaemonResponse) -> (Vec<Value>, bool) {
   (vec![response_line(response)], false)
 }
 
-/// Serialize a standalone response line (`type: "response"`).
-///
-/// The key order matches the TS wire bytes (`daemon-protocol.ts` `success`/
-/// `failure`): `id`, `type`, `command`, `success`, then `data` or
-/// `error`/`errorInfo`. `type` is inserted at its TS position, not appended:
-/// the JSON map preserves insertion order (the workspace's `serde_json`
-/// runs with `preserve_order`), so a trailing insert would emit the tag last.
 #[must_use]
 pub fn response_line(response: &DaemonResponse) -> Value {
   let mut obj = serde_json::Map::new();
@@ -600,17 +546,6 @@ pub fn response_line(response: &DaemonResponse) -> Value {
   Value::Object(obj)
 }
 
-/// Serialize a standalone response line (`type: "response"`) straight to
-/// bytes.
-///
-/// Byte-identical to `serde_json::to_vec(&response_line(response))` — the
-/// same keys in the same TS wire order — but the data tree is borrowed, not
-/// cloned: [`response_line`] inserts `data.clone()` into a fresh map, which
-/// the caller immediately serializes, so every response line paid a
-/// full-payload deep clone on the way to the wire. The worker writes one
-/// response line per command; at MB-class payloads (attach snapshots,
-/// `get_messages` histories) the clone dominated the response path's
-/// transient allocations.
 #[must_use]
 pub fn response_line_bytes(response: &DaemonResponse) -> Vec<u8> {
   let mut buf = Vec::with_capacity(256);
@@ -620,9 +555,6 @@ pub fn response_line_bytes(response: &DaemonResponse) -> Vec<u8> {
   buf
 }
 
-/// The line of a successful answer whose `data` serializes as it is
-/// written: the bytes [`response_line_bytes`] writes for the response
-/// holding `data` as a tree, without building that tree.
 pub(crate) fn success_line_bytes(
   command: &str,
   data: &impl serde::Serialize,
@@ -635,9 +567,6 @@ pub(crate) fn success_line_bytes(
   Ok(buf)
 }
 
-/// Write the response line's wire bytes into `buf`: the TS key order from
-/// [`response_line`], each value serialized in place instead of being
-/// cloned into an intermediate tree first.
 fn write_response_line(buf: &mut Vec<u8>, response: &DaemonResponse) -> serde_json::Result<()> {
   write_response_head(
     buf,
@@ -665,7 +594,6 @@ fn write_response_line(buf: &mut Vec<u8>, response: &DaemonResponse) -> serde_js
   Ok(())
 }
 
-/// The opening of a response line, through its `success`.
 fn write_response_head(
   buf: &mut Vec<u8>,
   id: Option<&str>,

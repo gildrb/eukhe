@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_diff
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); no word is since the last prompt, the word `all` since the first prompt (case by case).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

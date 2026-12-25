@@ -8,7 +8,6 @@ use super::string_enum::string_enum;
 use super::usage::Usage;
 use super::{ClassifierApi, ImageContent, JsonObject, ProviderId};
 
-/// Criteria of a boolean question.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ClassifierBoolCriteria {
   #[serde(rename = "true")]
@@ -17,23 +16,19 @@ pub struct ClassifierBoolCriteria {
   pub when_false: String,
 }
 
-/// TS `ClassifierQuestion`, tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ClassifierQuestion {
-  /// Pick one of the named choices.
   #[serde(rename = "choice")]
   Choice {
     instructions: String,
     criteria: IndexMap<String, String>,
   },
-  /// Score along the ordered criteria.
   #[serde(rename = "score")]
   Score {
     instructions: String,
     criteria: Vec<String>,
   },
-  /// Answer true or false.
   #[serde(rename = "bool")]
   Bool {
     instructions: String,
@@ -41,18 +36,14 @@ pub enum ClassifierQuestion {
   },
 }
 
-/// Input of a classifier request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ClassifierContext {
   pub state: JsonObject,
-  /// Images judged together with `state`. Only models whose `input`
-  /// includes `"image"` accept them; other models return an error result.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub images: Option<Vec<ImageContent>>,
   pub questions: IndexMap<String, ClassifierQuestion>,
 }
 
-/// Serialize a probability map with JS number formatting.
 fn serialize_probabilities<S: Serializer>(
   probabilities: &IndexMap<String, f64>,
   serializer: S,
@@ -70,7 +61,6 @@ fn serialize_probabilities<S: Serializer>(
   map.end()
 }
 
-/// TS `ClassifierAnswer`, tagged by `type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ClassifierAnswer {
@@ -97,7 +87,6 @@ pub enum ClassifierAnswer {
 }
 
 string_enum! {
-    /// Why a classifier request stopped.
     pub enum ClassifierStopReason {
         Stop => "stop",
         Error => "error",
@@ -105,7 +94,6 @@ string_enum! {
     }
 }
 
-/// Result of a classifier request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ClassifierResult {
@@ -113,12 +101,10 @@ pub struct ClassifierResult {
   pub provider: ProviderId,
   pub model: Arc<str>,
   pub answers: IndexMap<String, ClassifierAnswer>,
-  /// Token usage and its cost at the model's catalog price, when the service reports token counts.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub usage: Option<Usage>,
   pub stop_reason: ClassifierStopReason,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error_message: Option<String>,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
 }

@@ -1,9 +1,5 @@
-/// The longest body excerpt an error carries (characters).
 const MAX_SNIPPET_CHARS: usize = 300;
 
-/// The response body as one bounded line: whitespace runs collapse to a
-/// single space, the text is cut at [`MAX_SNIPPET_CHARS`] with a `...`
-/// marker, and an empty body reads `(empty body)`.
 #[must_use]
 pub fn response_snippet(body: &str) -> String {
   let mut words = body.split_whitespace();

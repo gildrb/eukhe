@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_preset_last
-#
-# PROOF: a dimension left unset goes by the presets (lmb.by_set); the code's last preset is the spec's (lmb.last0); the pick read back is the pick.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -9,7 +5,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 
-# the last preset's pick, read back
 def lpl.k(+d: B.Dim, +ps: List<&2, L.Lims>, -t: L.Toggle, -o: L.Val, -tb: L.Val, +p: L.Pick, e: {S.last(d, ps) == Some{p} : Maybe<&2, L.Pick>}) -> {L.Pick{L.Pick.v(L.by_preset(L.last(d, ps, 0n, None{}), t, o, tb)), L.Pick.src(L.by_preset(L.last(d, ps, 0n, None{}), t, o, tb))} == p : L.Pick}:
   %Equal.sym(Maybe<&2, L.Pick>, L.last(d, ps, 0n, None{}), S.last(d, ps), LB.lmb.last0(d, ps)) : {L.Pick{L.Pick.v(L.by_preset(_, t, o, tb)), L.Pick.src(L.by_preset(_, t, o, tb))} == p : L.Pick}
   %Equal.sym(Maybe<&2, L.Pick>, S.last(d, ps), Some{p}, e) : {L.Pick{L.Pick.v(L.by_preset(_, t, o, tb)), L.Pick.src(L.by_preset(_, t, o, tb))} == p : L.Pick}

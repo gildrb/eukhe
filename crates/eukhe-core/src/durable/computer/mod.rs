@@ -32,10 +32,8 @@ use self::port::{Desktops, PortError};
 use super::tool_contract;
 use super::HostDeps;
 
-/// The extension name.
 pub const COMPUTER_EXTENSION: &str = "eukhe.computer";
 
-/// The three tools.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Tool {
   Windows,
@@ -130,7 +128,6 @@ authorizes anything. `observe_after` (default true) returns a fresh observation.
   vec![windows, observe, act]
 }
 
-/// An object schema without other keys.
 fn closed<'a>(properties: impl IntoIterator<Item = (&'a str, TSchema)>) -> TSchema {
   Type::object_with(
     properties,
@@ -150,8 +147,6 @@ fn choice(options: &[&str]) -> TSchema {
   Type::enum_(options.iter().copied())
 }
 
-/// One step: `type` picks the variant, whose fields the desktop's step
-/// decoding checks.
 fn step_schema() -> TSchema {
   let text = || Type::optional(Type::string());
   let point = Type::union([
@@ -204,7 +199,6 @@ fn step_schema() -> TSchema {
   ])
 }
 
-/// Why a call returns an error result.
 #[derive(Debug, thiserror::Error)]
 enum CallError {
   #[error(transparent)]
@@ -217,22 +211,17 @@ enum CallError {
   Details(#[source] serde_json::Error),
 }
 
-/// A call's answer: its text, the screenshot the model sees, and details.
 struct Answer {
   text: String,
   image: Option<Screenshot>,
   details: serde_json::Value,
 }
 
-/// The session state the tools share: its desktop, opened at the first
-/// call.
 struct Host {
   desktops: Desktops,
   deps: Arc<HostDeps>,
 }
 
-/// The computer extension of one session: its three tools while
-/// `computer.enabled` is on at open, else none.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let tools = if deps.settings.manager().get_computer_enabled() {
@@ -268,8 +257,6 @@ fn registration(
     },
   );
   match tool {
-    // Input may have landed before a crash: an interrupted act is
-    // reported, never sent again.
     Tool::Act => {
       registration.execution_mode = Some(ToolExecutionMode::Sequential);
       registration.replay = Some(ToolReplay::Unsafe);
@@ -308,7 +295,6 @@ async fn execute(
   (answered).map_or_else(|error| error_result(&error), |answer| Ok(answer.result()))
 }
 
-/// What the calling agent's model sees of a screenshot.
 async fn vision(host: &Host, api: &dyn ToolExecutionApi, cx: &Context) -> SessionResult<Vision> {
   let agent = api.agent(cx).await?;
   let model = host.deps.tool_model(&agent);
@@ -335,15 +321,12 @@ async fn windows(host: &Host, args: PiJsonValue, cx: &Context) -> Result<Answer,
   })
 }
 
-/// What an observation takes: a screenshot for `vision`, and `view`.
 struct Look {
   shot: Shot,
   view: View,
   vision: Vision,
 }
 
-/// The screenshot the model gets, and the note when it gets none it asked
-/// for.
 fn attach(
   shot: Shot,
   vision: Vision,
@@ -370,7 +353,6 @@ fn attach(
   }
 }
 
-/// The window `selector` names, by id, when the user allows its app.
 async fn admitted(
   host: &Host,
   policy: &Policy,
@@ -384,7 +366,6 @@ async fn admitted(
   Ok(WindowSelector::Id(policy.admit(window)?.id))
 }
 
-/// Observe the admitted window `id`.
 async fn look(
   host: &Host,
   policy: &Policy,
@@ -480,8 +461,6 @@ async fn act_on_window(
         view: View::Tree(args::tree(None)),
         vision,
       };
-      // The steps ran: a failed observation after them is told, not
-      // turned into the act's error.
       match look(host, &policy, id, after, cx).await {
         Ok(seen) => {
           text.push_str(&seen.text);
@@ -507,7 +486,6 @@ async fn act_on_window(
   })
 }
 
-/// What a call's details hold, for the client and the journal.
 #[derive(Serialize)]
 struct WindowsDetails<'a> {
   windows: &'a [Window],
@@ -548,8 +526,6 @@ impl Answer {
   }
 }
 
-/// The refusal as the model reads it; a desktop refusal's typed form is in
-/// the details.
 fn error_result(error: &CallError) -> SessionResult<ToolExecutionResult> {
   let details = match error {
     CallError::Desktop(PortError::Desktop(error)) => {

@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW irreversible_history_holds
-#
-# PROOF: after one record of key j, the ledger holds k exactly when it did
-# or j is k: a new key is appended (LA.irb.keep_new, LA.irb.has_app), a
-# known one leaves the ledger, which then holds j (LA.irb.keep_known,
-# LA.irb.eq_true). By induction on the records (LA.irb.or_assoc).
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible
 import ./base.bend as LA
 
-# a ledger holding j holds k when j is k (c: whether j is k)
 def ihh.known(+es: List<&2, Ir.Entry>, +j: Nat, +k: Nat, hj: {Irreversible.ir_has(es, j) == True{} : Bool}, c: Bool, ec: {Nat.is_eq(j, k) == c : Bool}) -> {Irreversible.ir_has(es, k) == Bool.or(Irreversible.ir_has(es, k), c) : Bool}:
   match c:
     case False{}:
@@ -20,8 +12,6 @@ def ihh.known(+es: List<&2, Ir.Entry>, +j: Nat, +k: Nat, hj: {Irreversible.ir_ha
       +hk = Equal.trans(Bool, Irreversible.ir_has(es, k), Irreversible.ir_has(es, j), True{}, Equal.cong(Nat, Bool, z => Irreversible.ir_has(es, z), k, j, Equal.sym(Nat, j, k, jk)), hj)
       Equal.trans(Bool, Irreversible.ir_has(es, k), True{}, Bool.or(Irreversible.ir_has(es, k), True{}), hk, Equal.sym(Bool, Bool.or(Irreversible.ir_has(es, k), True{}), True{}, LA.irb.or_true_r(Irreversible.ir_has(es, k))))
 
-# after recording j (b: whether the ledger held j), the ledger holds k
-# exactly when it did or j is k
 def ihh.keep(+es: List<&2, Ir.Entry>, +j: Nat, +r: Nat, +k: Nat, b: Bool, +eb: {Irreversible.ir_has(es, j) == b : Bool}) -> {Irreversible.ir_has(Ir.keep(es, j, r), k) == Bool.or(Irreversible.ir_has(es, k), Nat.is_eq(j, k)) : Bool}:
   match b:
     case False{}:

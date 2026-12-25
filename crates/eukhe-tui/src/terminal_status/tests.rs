@@ -188,12 +188,10 @@ fn text_is_one_clean_line_within_its_cap() {
   );
   assert_eq!(Text::line(" \n\t\u{7}", MSG_MAX), None);
   assert_eq!(Text::line("", MSG_MAX), None);
-  // Clean text borrows.
   assert!(matches!(
     Text::line("Turn finished", MSG_MAX),
     Some(Text(Cow::Borrowed("Turn finished")))
   ));
-  // A cut lands on a character boundary and ends in the ellipsis.
   let accents = "\u{e9}".repeat(200);
   let cut = Text::line(&accents, MSG_MAX).expect("a line");
   assert!(cut.0.len() <= MSG_MAX);
@@ -355,7 +353,6 @@ fn children_clear_when_they_stop_and_reappear_under_a_cleared_parent() {
 #[test]
 fn a_process_exit_leaves_the_latest_run_end() {
   let answered = RunEnd::Answered(text("All tests pass."));
-  // Read and back at the prompt: the exit leaves the end again.
   let (idle, _) = Reporter::default().step(State::Idle, Family::Unchanged, TerminalProgress::Off);
   assert_eq!(
     idle.leave(Leave::Process {
@@ -363,7 +360,6 @@ fn a_process_exit_leaves_the_latest_run_end() {
     }),
     "\x1b]7501;state=done:app=eukhe:msg=QWxsIHRlc3RzIHBhc3Mu\x1b\\"
   );
-  // Still unread: nothing more to say.
   let (done, _) =
     Reporter::default().step(answered.state(), Family::Unchanged, TerminalProgress::Off);
   assert_eq!(
@@ -372,8 +368,6 @@ fn a_process_exit_leaves_the_latest_run_end() {
     }),
     ""
   );
-  // A run still going when the client leaves: the terminal drops the
-  // working record; progress goes.
   let (busy, _) = Reporter::default().step(
     State::Working { msg: None },
     Family::Unchanged,
@@ -385,7 +379,6 @@ fn a_process_exit_leaves_the_latest_run_end() {
     }),
     PROGRESS_CLEAR
   );
-  // No run, or one the user stopped: nothing.
   let (idle, _) = Reporter::default().step(State::Idle, Family::Unchanged, TerminalProgress::Off);
   assert_eq!(idle.leave(Leave::Process { last_run: None }), "");
   let (idle, _) = Reporter::default().step(State::Idle, Family::Unchanged, TerminalProgress::Off);
@@ -456,6 +449,5 @@ fn a_run_end_reads_the_rows_after_the_prompt() {
     run_end(&[user(), reply(Vec::new(), Some("Operation aborted"), true)]),
     RunEnd::Interrupted
   );
-  // A reply before this run's prompt is not its answer.
   assert_eq!(run_end(&[answer, user()]), RunEnd::Answered(TURN_FINISHED));
 }

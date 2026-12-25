@@ -21,8 +21,6 @@ use process::Daemon;
 
 struct Supervisor(Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -42,7 +40,7 @@ fn graceful_shutdown(socket: &Path) {
   let mut reader = BufReader::new(stream);
   let mut writer = write_half;
   let mut hello = String::new();
-  let _ = reader.read_line(&mut hello); // daemon_hello
+  let _ = reader.read_line(&mut hello);
   let command = serde_json::json!({
       "type": "command",
       "id": "test-shutdown",
@@ -83,8 +81,6 @@ use eukhe_tui::provider_auth::{
   ProviderAccountsFuture, ProviderAuthCommands, ProviderAuthFuture, ProviderAuthOutcome,
   ProviderRow, ProviderRowsFuture, ProviderWarningFuture,
 };
-/// The login/logout flows the scripted hook serves: one API-key provider
-/// whose key the hook stores, like the composition root's auth store.
 struct ScriptedProviderAuth {
   stored_keys: Mutex<std::collections::HashMap<String, String>>,
   calls: Mutex<Vec<String>>,
@@ -198,11 +194,9 @@ impl ProviderAuthCommands for ScriptedProviderAuth {
   }
 
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-    // The clipboard e2e drives no Anthropic subscription auth.
     Box::pin(async move { None })
   }
 
-  /// The panel-driven flows: no scripted row runs one.
   fn login_on_panel(
     &self,
     _provider: &ProviderRow,
@@ -212,8 +206,6 @@ impl ProviderAuthCommands for ScriptedProviderAuth {
   }
 }
 
-/// The interactive options over one attached scripted session, with the
-/// command hooks injected.
 fn command_options(
   socket: &Path,
   dir: &Path,
@@ -259,8 +251,6 @@ fn command_options(
   }
 }
 
-/// One scripted session created directly against the supervisor (the same
-/// create flow the interactive run uses).
 async fn create_session_via_daemon(
   socket: &Path,
   script_path: &Path,
@@ -301,7 +291,6 @@ async fn create_session_via_daemon(
     .to_string()
 }
 
-/// The joined rendered frames of one headless run.
 fn rendered_frames(outcome: &eukhe_tui::interactive::InteractiveOutcome) -> String {
   outcome.frames.join("\n")
 }
@@ -313,14 +302,9 @@ fn enter() -> eukhe_tui::interactive::HeadlessStep {
   ))
 }
 
-/// `/copy` before any assistant message answers the TS error row; after a
-/// turn it copies the last assistant text through the OSC 52 channel (the
-/// headless capture holds the exact TS sequence).
 #[tokio::test]
 async fn tui_copy_emits_the_ts_osc52_sequence() {
   use base64::Engine;
-  // No platform clipboard tools in the verifier: the copy chain falls to
-  // OSC 52 (the TS fallback when no tool copied).
   for var in [
     "DISPLAY",
     "WAYLAND_DISPLAY",
@@ -358,16 +342,11 @@ async fn tui_copy_emits_the_ts_osc52_sequence() {
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // Before any assistant message: the TS error row.
       eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
       eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
-      // Let the turn start before the idle barrier samples the
-      // session state (the barrier passes while no turn is active).
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // After the turn: the status row plus the OSC 52 emission.
       eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-      // An argument is the TS usage error.
       eukhe_tui::interactive::HeadlessStep::Submit("/copy extra".to_string()),
     ],
     width: 120,
@@ -392,7 +371,6 @@ async fn tui_copy_emits_the_ts_osc52_sequence() {
     rendered.contains("Usage: /copy"),
     "the usage error renders:\n{rendered}"
   );
-  // The exact TS OSC 52 sequence for the scripted assistant text.
   let encoded = base64::engine::general_purpose::STANDARD.encode("hello from scripted");
   assert_eq!(
     outcome.clipboard_emissions,
@@ -401,17 +379,9 @@ async fn tui_copy_emits_the_ts_osc52_sequence() {
   );
 }
 
-/// Three consecutive `/copy` commands COALESCE into one toast (the count
-/// bump `(x3)`): every copy still registers (three OSC 52 emissions), but
-/// the frames never stack duplicate toast rows and no frame shows the
-/// label more than once — the toast is the compact ephemeral overlay, and
-/// once its TTL passes the acknowledgment is gone from the settled frame
-/// (never a durable transcript row).
 #[tokio::test]
 async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
   use base64::Engine;
-  // No platform clipboard tools in the verifier: the copy chain falls to
-  // OSC 52 (the TS fallback when no tool copied).
   for var in [
     "DISPLAY",
     "WAYLAND_DISPLAY",
@@ -452,19 +422,14 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
       eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // Three consecutive copies inside the toast's TTL.
       eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
       eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
       eukhe_tui::interactive::HeadlessStep::Submit("/copy".to_string()),
-      // The coalesced count-bump toast renders (observed, not
-      // slept-for): the third copy's ack is the (x3) label.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Clipboard request sent; paste in the local terminal to verify delivery (x3)"
           .to_string(),
         timeout_ms: 10_000,
       },
-      // Past the toast's TTL: the overlay dismisses (the newest
-      // frame stops carrying the ack).
       eukhe_tui::interactive::HeadlessStep::WaitGone {
         needle: "Clipboard request sent; paste in the local terminal to verify delivery"
           .to_string(),
@@ -481,8 +446,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
   .await
   .expect("interactive run");
 
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dir) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -515,8 +478,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
       "frame {index} shows the copy toast at most once, got {rows}"
     );
   }
-  // The toast is ephemeral: past its TTL the settled frame no longer
-  // carries the acknowledgment (a durable status row would persist).
   let last = outcome.frames.last().expect("the settled frame");
   assert!(
     !last.contains(label),
@@ -524,10 +485,6 @@ async fn tui_copy_toast_coalesces_consecutive_copies_and_auto_dismisses() {
   );
 }
 
-/// `/import` on a missing file answers the TS error; on the exported
-/// fixture it replaces the session after the confirm; on a fixture whose
-/// stored cwd is gone it asks the TS missing-cwd confirm and retries with
-/// the fallback cwd.
 #[tokio::test]
 async fn tui_import_replaces_the_session_from_a_fixture() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -556,22 +513,17 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     &session_id,
     None,
   );
-  // The fixture: the live session's exported JSONL branch, plus a copy
-  // whose header cwd points at a gone directory (the missing-cwd path).
   let fixture = dir.path().join("fixture.jsonl");
   let gone_fixture = dir.path().join("gone-cwd-fixture.jsonl");
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // The missing-file error (confirm first, then the TS error).
       eukhe_tui::interactive::HeadlessStep::Submit(
         "/import /definitely/not/there.jsonl".to_string(),
       ),
       enter(),
-      // A turn to make the fixture worth importing.
       eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // Export the live branch to the fixture file.
       eukhe_tui::interactive::HeadlessStep::Submit(format!("/export {}", fixture.display())),
     ],
     width: 120,
@@ -601,8 +553,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     "the export status renders:\n{rendered}"
   );
   assert!(fixture.is_file(), "the export wrote the fixture");
-  // The gone-cwd fixture: the exported branch with a header cwd that no
-  // longer exists (the TS `MissingSessionCwdError` path).
   let gone_cwd = dir.path().join("gone-dir");
   let lines: Vec<String> = std::fs::read_to_string(&fixture)
     .expect("read fixture")
@@ -616,7 +566,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   gone_lines.extend(lines.into_iter().skip(1));
   std::fs::write(&gone_fixture, gone_lines.join("\n")).expect("write gone-cwd fixture");
 
-  // A fresh session for the import itself.
   let fresh_id = create_session_via_daemon(
     &supervisor.0.socket,
     &script_path,
@@ -635,13 +584,9 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // The import: confirm, then the status row plus the imported
-      // branch's messages.
       eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", fixture.display())),
       enter(),
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-      // The gone-cwd fixture: the TS missing-cwd confirm, Yes
-      // retries with the fallback cwd.
       eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", gone_fixture.display())),
       enter(),
       enter(),
@@ -672,7 +617,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     rendered.contains("cwd from session file does not exist"),
     "the missing-cwd message renders:\n{rendered}"
   );
-  // The imported branch answers on the fresh session's daemon state.
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(&supervisor.0.socket)
     .await
     .expect("connect supervisor");
@@ -690,7 +634,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
     "the imported branch's assistant text answers on the fresh session"
   );
   client.close();
-  // The usage error for a missing argument.
   let options = command_options(
     &supervisor.0.socket,
     dir.path(),
@@ -718,9 +661,6 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   );
 }
 
-/// `/login` opens the provider selector, prompts for the key in the panel,
-/// and stores it through the hook; `/logout` lists the stored credential
-/// and removes it.
 #[tokio::test]
 async fn tui_login_and_logout_run_the_provider_flows() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -755,14 +695,10 @@ async fn tui_login_and_logout_run_the_provider_flows() {
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // The selector opens; Enter selects the api-key row; the
-      // panel prompt takes the key; Enter stores it.
       eukhe_tui::interactive::HeadlessStep::Submit("/login".to_string()),
       enter(),
       eukhe_tui::interactive::HeadlessStep::Type("sk-test-key".to_string()),
       enter(),
-      // The logout selector lists the stored credential; Enter
-      // removes it.
       eukhe_tui::interactive::HeadlessStep::Submit("/logout".to_string()),
       enter(),
     ],
@@ -846,8 +782,6 @@ async fn tui_login_and_logout_run_the_provider_flows() {
   );
 }
 
-/// `/logout` with an empty store answers the TS status directly, with no
-/// selector.
 #[tokio::test]
 async fn tui_logout_with_no_stored_credentials_reports_the_ts_status() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -890,8 +824,6 @@ async fn tui_logout_with_no_stored_credentials_reports_the_ts_status() {
   .await
   .expect("interactive run");
   let rendered = rendered_frames(&outcome);
-  // The long status wraps at the frame width; assert its two line
-  // segments.
   assert!(
         rendered.contains("No stored credentials to remove. /logout only removes credentials saved by /login; environment variables and"),
         "the empty-store status head renders:\n{rendered}"

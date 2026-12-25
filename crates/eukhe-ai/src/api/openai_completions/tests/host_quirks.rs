@@ -20,8 +20,6 @@ fn chat_model(provider: &str, id: &str, base_url: &str) -> Model {
   }))
 }
 
-/// The payload of a request with a system prompt, one tool, and one user
-/// message.
 async fn payload(model: &Model) -> JsonValue {
   let ctx = context(json!({
       "systemPrompt": "System prompt",
@@ -39,9 +37,6 @@ async fn payload(model: &Model) -> JsonValue {
   capture_payload(model, &ctx, OpenAICompletionsOptions::default()).await
 }
 
-/// Anthropic-format `cache_control` marks go to `anthropic/` models of the
-/// `openrouter` provider only: a custom provider at `openrouter.ai` gets
-/// the `OpenRouter` settings of its URL but sends no marks.
 #[tokio::test]
 async fn a_custom_provider_at_openrouter_ai_sends_no_cache_marks() {
   let model = chat_model(
@@ -76,11 +71,6 @@ async fn a_custom_provider_at_openrouter_ai_sends_no_cache_marks() {
   );
 }
 
-/// The `openrouter` provider behind a loopback base URL (a local proxy)
-/// keeps the `OpenRouter` host's settings (`store`; the `developer` role
-/// for an `openai/` reasoning model; the `OpenRouter` `reasoning` format):
-/// the loopback host's settings (no `store`, no `developer` role) do not
-/// combine with them.
 #[tokio::test]
 async fn the_openrouter_provider_at_a_loopback_url_keeps_the_openrouter_settings() {
   let mut model = chat_model("openrouter", "openai/gpt-5", "http://localhost:8080/api/v1");
@@ -113,9 +103,6 @@ async fn the_openrouter_provider_at_a_loopback_url_keeps_the_openrouter_settings
   );
 }
 
-/// The capability hosts (scope `capabilities`) change no wire: provider
-/// `openai` behind a loopback URL sends what any provider there sends (the
-/// loopback host: no `store`, no `developer` role).
 #[tokio::test]
 async fn the_openai_provider_at_a_loopback_url_keeps_the_loopback_settings() {
   let mut openai = chat_model("openai", "gpt-5", "http://localhost:8080/v1");
@@ -133,10 +120,6 @@ async fn the_openai_provider_at_a_loopback_url_keeps_the_loopback_settings() {
   assert_eq!(sent, payload(&custom).await);
 }
 
-/// A llama.cpp provider on a LAN address names no wire host, as before
-/// the capability rules: it sends what a provider without a host sends
-/// (`store`, the system prompt as `system`), plus `return_progress` from
-/// its capability host.
 #[tokio::test]
 async fn a_llama_cpp_provider_on_a_lan_address_sends_the_hostless_wire() {
   let mut llama = chat_model("llama-cpp", "gemma-3-4b", "http://192.168.1.20:8080/v1");

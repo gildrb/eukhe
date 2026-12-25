@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW theme_chase_chain
-# The chase is the walk over the variable list (CT.pt.chase_walk). Along
-# the chain p the walk takes one step per variable of p: each value names
-# the next variable, met for the first time (p repeats none), so the walk
-# goes on to its value (cc.next); at the end the walk stops where the
-# laws' th.last decides, with that decision (cc.last). There is fuel for
-# the whole chain: p is no longer than the variables (CB.cb.chain_fits:
-# its variables exist and are distinct, so they are at most the count).
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/chase.bend as TChase
@@ -32,10 +23,6 @@ def cc.unjson(m: Maybe<&2, TFile.Json>) -> TFile.Json:
 
 def cc.stop(-x: TChase.Got, -g: TChase.Got, h: {Some{x} == Some{g} : Maybe<&2, TChase.Got>}) -> {TChase.Stop{x} == TChase.Stop{g} : TChase.Step}:
   Equal.cong(Maybe<&2, TChase.Got>, TChase.Step, m => TChase.Stop{cc.ungot(m)}, Some{x}, Some{g}, h)
-
-# The end of the chain
-# --------------------
-# Where th.last decides, the walk's step stops with that decision.
 
 def cc.at(looped: Bool, m: Maybe<&2, TFile.Json>, +seen: List<&2, Nat>, +s: String, +i: Nat, -g: TChase.Got, h: {Theme.th.last.at(looped, m, s) == Some{g} : Maybe<&2, TChase.Got>}) -> {CT.cr.ref(looped, m, seen, s, i) == TChase.Stop{g} : TChase.Step}:
   match looped:
@@ -77,11 +64,6 @@ def cc.last(+vars: List<&2, TFile.Var>, +seen: List<&2, Nat>, j: TFile.Json, -g:
       cc.stop(Theme.th.num(Co.num(t), t), g, h)
     case TFile.JOther{t}:
       cc.stop(TChase.Miss{TFile.BadValue{t}}, g, h)
-
-# A step along the chain
-# ----------------------
-# A value that names variable i, met for the first time, goes on to i's
-# value.
 
 def cc.eq(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -140,9 +122,6 @@ def cc.next(+vars: List<&2, TFile.Var>, +seen: List<&2, Nat>, j: TFile.Json, +i:
     case TFile.JOther{t}:
       LA.pt.none_some(TFile.Json, v, {CT.cr.next(vars, seen, TFile.JOther{t}) == TChase.Go{i <> seen, v} : TChase.Step}, hn)
 
-# The walk along the chain
-# ------------------------
-
 def cc.follow_stop(f: Nat, +vars: List<&2, TFile.Var>, g: TChase.Got) -> {CT.cr.follow(f, vars, TChase.Stop{g}) == g : TChase.Got}:
   match f:
     case 0n:
@@ -171,8 +150,6 @@ def cc.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}:
       {==}
 
-# a chain that decides at its end, with no variable met twice and fuel
-# for each of its variables, is the walk's answer
 def cc.walk(p: List<&2, Nat>, f: Nat, +vars: List<&2, TFile.Var>, +seen: List<&2, Nat>, +j: TFile.Json, +g: TChase.Got, +hd: {Theme.th.fresh(p, seen) == True{} : Bool}, hn: {Nat.is_le(List.length(&2, Nat, p), f) == True{} : Bool}, +he: {Theme.th.chain(p, vars, seen, j) == Some{g} : Maybe<&2, TChase.Got>})
   -> {CT.cr.follow(1n+f, vars, TChase.Go{seen, j}) == g : TChase.Got}:
   match p:

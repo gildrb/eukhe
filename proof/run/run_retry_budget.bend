@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_retry_budget
-#
-# PROOF: the reply's step is the rule over the grown counts (LA.rk.reply_rule); the retries spent, (1 + j + i - 1) - j, are i.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

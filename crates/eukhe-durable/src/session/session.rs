@@ -33,56 +33,28 @@ use super::transaction::{
   erase, join, Definition, LoadedDocument, TransactionHost, TransactionScope, Tx,
 };
 
-/// Synchronous post-adoption listener. It must not block or call Session
-/// operations.
 pub type CommitListener = Arc<dyn Fn(&CommitPublication, &Context) + Send + Sync>;
 
-/// Listener called synchronously when close begins. It must not block or call
-/// Session operations.
 pub type CloseListener = Arc<dyn Fn() + Send + Sync>;
 
-/// A Session component's own commit listener (see
-/// [`Session::observe_commits`]): its state follows each commit, so a failure
-/// fails the Session.
 pub type InternalCommitListener =
   Arc<dyn Fn(&CommitPublication, &Context) -> SessionResult<()> + Send + Sync>;
 
-/// The Session's wall clock for task lifecycle times, in milliseconds (TS
-/// `() => number`).
 pub type SessionClock = Arc<dyn Fn() -> f64 + Send + Sync>;
 
-/// How long, in milliseconds, a loaded document no observer attaches to stays
-/// cached after its last read or write; read at each use (TS
-/// `() => number | undefined`). `None`, or a value that is not `0` or more,
-/// keeps the default of ten minutes.
 pub type DocumentRetentionSource = Arc<dyn Fn() -> Option<f64> + Send + Sync>;
 
-/// Longest delay `setTimeout` supports; a longer retention waits in several
-/// steps.
 const MAX_TIMER_DELAY: f64 = 2_147_483_647.0;
 
-/// Why a Session ended: `close()`, or a failed Storage call, whose error it
-/// carries.
 #[derive(Clone, Debug)]
 pub enum SessionEnd {
-  /// `close()` closed it.
   Closed,
-  /// The first error that failed it.
-  Failed {
-    /// What failed the Session, usually a storage error.
-    error: Arc<SessionError>,
-  },
+  Failed { error: Arc<SessionError> },
 }
 
-/// Options of [`create_session`].
 #[derive(Clone, Default)]
 pub struct SessionOptions {
-  /// The wall clock for task times; default `Date.now`.
   pub now: Option<SessionClock>,
-  /// How long, in milliseconds, a loaded document that no watch or
-  /// document state observes stays cached after its last read or write;
-  /// default ten minutes, `0` drops it right after use. The next access
-  /// loads it from Storage again.
   pub document_retention_ms: Option<f64>,
 }
 
@@ -96,35 +68,20 @@ impl std::fmt::Debug for SessionOptions {
   }
 }
 
-/// Disposable, read-only Chord state bound to one committed document
-/// incarnation; its value is the object, or `null` once retired.
 pub type DocumentState = AttachedReplicatedState;
 
-/// Protected hooks a Harness installs on its Session (TS protected methods
-/// `conversationCreated` and `beforeClose`).
-///
-/// A plain Session uses [`NoSessionHooks`].
 pub trait SessionHooks: Send + Sync {
-  /// Runs inside every transaction that creates or forks a conversation,
-  /// after the conversation record is staged. A plain Session stages
-  /// nothing; a Harness stages its built-in documents. An error fails the
-  /// creating operation.
   fn conversation_created(
     &self,
     tx: Tx,
     record: ConversationRecord,
   ) -> BoxFuture<'static, SessionResult<()>>;
 
-  /// Runs after close seals admission and before the line closes Storage;
-  /// must not fail.
   fn before_close(&self) -> BoxFuture<'static, ()>;
 
-  /// The Session's failure, and errors of listeners, which never fail what
-  /// ran them (TS `report()`). A plain Session drops them.
   fn report(&self, _error: SessionError) {}
 }
 
-/// Hooks of a plain Session: stage nothing, do nothing before close.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct NoSessionHooks;
 
@@ -142,21 +99,18 @@ impl SessionHooks for NoSessionHooks {
   }
 }
 
-/// Handle returned by a subscription; calling it removes the listener.
 #[must_use = "dropping the handle keeps the listener registered"]
 pub struct Unsubscribe {
   remove: Box<dyn Fn() -> bool + Send + Sync>,
 }
 
 impl Unsubscribe {
-  /// A handle whose call runs `remove`.
   pub(crate) fn new(remove: impl Fn() -> bool + Send + Sync + 'static) -> Self {
     Self {
       remove: Box::new(remove),
     }
   }
 
-  /// Remove the listener; `true` when it was still registered.
   #[expect(
     clippy::must_use_candidate,
     reason = "the TS function returns `Set.delete`'s result, usually ignored"
@@ -180,8 +134,6 @@ type Closing = Shared<BoxFuture<'static, SessionResult<()>>>;
 struct SessionState {
   cache: DocumentCache,
   commit_listeners: Vec<(u64, CommitListener)>,
-  /// The Session's own listeners, such as its scheduler's: they keep memory
-  /// in step with storage, so a failure fails it.
   internal_listeners: Vec<(u64, InternalCommitListener)>,
   close_listeners: Vec<(u64, CloseListener)>,
   next_listener: u64,
@@ -191,22 +143,16 @@ struct SessionState {
 }
 
 struct SessionInner {
-  /// The Storage behind the failure guard; every component reads and
-  /// writes through it.
   storage: Arc<dyn Storage>,
   hooks: Arc<dyn SessionHooks>,
   now: SessionClock,
   document_retention_ms: DocumentRetentionSource,
   state: Mutex<SessionState>,
-  /// Set the moment the Session fails, before work underway has ended.
   failed: watch::Sender<Option<Arc<SessionError>>>,
-  /// Set once the Session has closed, Storage included.
   closed: watch::Sender<Option<SessionEnd>>,
   this: Weak<SessionInner>,
 }
 
-/// Owner of one mutation line, its records, and its tracked documents (TS
-/// `SessionImpl`). Clones share the Session.
 #[derive(Clone)]
 pub struct Session {
   inner: Arc<SessionInner>,
@@ -218,9 +164,6 @@ impl std::fmt::Debug for Session {
   }
 }
 
-/// Open a Session kernel over one storage backend. `options.now` is the wall
-/// clock for task times; default `Date.now`. The first error a Storage method
-/// returns fails the Session (`SessionFailed`); see [`Session`].
 #[must_use]
 pub fn create_session(storage: Arc<dyn Storage>, options: SessionOptions) -> Session {
   let retention = options.document_retention_ms;
@@ -232,7 +175,6 @@ pub fn create_session(storage: Arc<dyn Storage>, options: SessionOptions) -> Ses
   )
 }
 
-/// `Date.now()`: wall-clock milliseconds since the Unix epoch.
 #[must_use]
 pub fn system_now() -> f64 {
   let elapsed = std::time::SystemTime::now()
@@ -255,8 +197,6 @@ fn lock_poison<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 }
 
 impl Session {
-  /// A plain Session over `storage` with the system clock and the default
-  /// document retention.
   #[must_use]
   pub fn new(storage: Arc<dyn Storage>) -> Self {
     Self::with_hooks(
@@ -267,9 +207,6 @@ impl Session {
     )
   }
 
-  /// A Session whose protected hooks are `hooks`; `now` is the wall clock
-  /// for task lifecycle times and document retention, read at each use
-  /// like `document_retention_ms`.
   #[must_use]
   pub fn with_hooks(
     storage: Arc<dyn Storage>,
@@ -294,74 +231,49 @@ impl Session {
     }
   }
 
-  /// The Storage behind the Session's failure guard; every component reads
-  /// and writes through it.
   #[must_use]
   pub fn storage(&self) -> &Arc<dyn Storage> {
     &self.inner.storage
   }
 
-  /// Settles once the Session has closed, Storage included: after
-  /// `close()`, or after the first failed Storage call, which closes the
-  /// Session itself. A failed Session is reopened from Storage; nothing else
-  /// is left to clean up.
   pub fn closed(&self) -> impl Future<Output = SessionEnd> + Send + 'static {
     let mut closed = self.inner.closed.subscribe();
     async move {
       match closed.wait_for(Option::is_some).await {
         Ok(end) => end.clone().unwrap_or(SessionEnd::Closed),
-        // The sender lives as long as the Session.
         Err(_) => SessionEnd::Closed,
       }
     }
   }
 
-  /// Internal: the error that failed the Session, if one did.
   #[must_use]
   pub fn failure(&self) -> Option<Arc<SessionError>> {
     self.inner.lock().failure.clone()
   }
 
-  /// Internal: resolves with `SessionFailed` the moment the Session fails,
-  /// before work underway has ended; never resolves otherwise.
   pub fn failed(&self) -> impl Future<Output = SessionError> + Send + 'static {
     let failure = terminal_value(self.inner.failed.subscribe());
     async move { SessionError::session_failed(failure.await) }
   }
 
-  /// Internal: fail the Session with `error`, the first wins, and report it
-  /// once. Admission ends, and close listeners run now; they read the error
-  /// from [`Session::failure`]. The Storage guard calls this; the Harness
-  /// also calls it for a failure in its scheduler's own commits.
   pub fn fail(&self, error: SessionError) {
     self.inner.fail(error);
   }
 
-  /// Internal: the Session's failure, and errors of listeners, which never
-  /// fail what ran them.
   pub fn report(&self, error: SessionError) {
     self.inner.hooks.report(error);
   }
 
-  /// Internal: [`Session::report`] as a value, for observers that outlive
-  /// the call.
   #[must_use]
   pub fn reporter(&self) -> Arc<dyn Fn(SessionError) + Send + Sync> {
     self.inner.reporter()
   }
 
-  /// Internal: `SessionFailed` when failed, else `Session is closed` when
-  /// closing.
-  ///
   /// # Errors
-  ///
-  /// As described.
   pub fn assert_usable(&self) -> SessionResult<()> {
     self.inner.usable_state().map(drop)
   }
 
-  /// Run one atomic transaction on the Session mutation line. The commit is
-  /// enqueued now; the returned future only awaits it.
   pub fn commit<T, F, Fut>(
     &self,
     change: F,
@@ -375,7 +287,6 @@ impl Session {
     self.commit_with(change, cx, TransactionScope::default())
   }
 
-  /// Run `build` unless the Session is closed or failed.
   fn usable<T: Send + 'static>(
     &self,
     build: impl FnOnce() -> BoxFuture<'static, SessionResult<T>>,
@@ -386,8 +297,6 @@ impl Session {
     build()
   }
 
-  /// Internal commit binding `scope`: the default `tx.create_task()`
-  /// conversation and the task attributed to appended entries.
   pub fn commit_with<T, F, Fut>(
     &self,
     change: F,
@@ -408,8 +317,6 @@ impl Session {
     })
   }
 
-  /// Internal: run a read-only job on the mutation line so multi-read
-  /// derivations observe one committed state.
   pub fn read_on_line<T, Fut>(
     &self,
     job: Fut,
@@ -422,7 +329,6 @@ impl Session {
       self
         .inner
         .enqueue_healthy(move |inner| async move {
-          // Keep the Session alive even if the caller drops its last handle.
           let _session = inner;
           job.await
         })
@@ -430,13 +336,7 @@ impl Session {
     })
   }
 
-  /// Internal: a conversation document's current incarnation and value, for
-  /// a job already running on the line (see [`Session::read_on_line`]).
-  /// Absent documents are `None`.
-  ///
   /// # Errors
-  ///
-  /// Storage failures and definition mismatches.
   pub async fn conversation_document_on_line<D: DocToken>(
     &self,
     token: &D,
@@ -465,8 +365,6 @@ impl Session {
     }))
   }
 
-  /// Committed immutable value of a document; `None` when absent. A cached
-  /// tracker answers without the line; a cold load runs on the line.
   pub fn snapshot<D: DocToken>(
     &self,
     token: &D,
@@ -477,8 +375,6 @@ impl Session {
     self.snapshot_at(&erase(token), resolved, cx)
   }
 
-  /// Disposable, read-only Chord state bound to the document's current
-  /// committed incarnation; `None` when absent. Never creates a document.
   pub fn document_state<D: DocToken>(
     &self,
     token: &D,
@@ -489,9 +385,6 @@ impl Session {
     self.document_state_at(&erase(token), resolved, cx)
   }
 
-  /// Serialized exact-frame watch of the document's current committed
-  /// incarnation; `None` when absent. Never creates a document. Cancelling
-  /// `cx` cancels the watch.
   pub fn watch_doc<D: DocToken>(
     &self,
     token: &D,
@@ -502,8 +395,6 @@ impl Session {
     self.watch_doc_at(&erase(token), resolved, cx)
   }
 
-  /// Value of a rewindable conversation document as of the visible entry
-  /// `at`; `None` when it did not exist then.
   pub fn snapshot_as_of<D: RewindableDocToken>(
     &self,
     token: &D,
@@ -515,7 +406,6 @@ impl Session {
     self.snapshot_as_of_at(&erase(token), resolved, at, cx)
   }
 
-  /// Committed value of the document at `resolved`; `None` when absent.
   pub(crate) fn snapshot_at(
     &self,
     definition: &Definition,
@@ -556,8 +446,6 @@ impl Session {
     })
   }
 
-  /// Attached read-only replicated state of the document at `resolved`,
-  /// hydrated in O(1) from the cached tracker; `None` when absent.
   pub(crate) fn document_state_at(
     &self,
     definition: &Definition,
@@ -592,8 +480,6 @@ impl Session {
     })
   }
 
-  /// Serialized exact-frame watch of the document at `resolved`; `None` when
-  /// absent. Cancelling `cx` cancels the watch.
   pub(crate) fn watch_doc_at(
     &self,
     definition: &Definition,
@@ -623,7 +509,6 @@ impl Session {
     })
   }
 
-  /// Value of a rewindable conversation document as of the visible entry `at`.
   pub(crate) fn snapshot_as_of_at(
     &self,
     definition: &Definition,
@@ -669,58 +554,32 @@ impl Session {
     })
   }
 
-  /// Seal admission, settle admitted commits, then close storage.
-  ///
   /// # Errors
-  ///
-  /// The Storage close failure, or `cx`'s abort reason when the caller stops
-  /// waiting; closing continues either way.
   pub fn close(&self, cx: &Context) -> impl Future<Output = SessionResult<()>> + Send + 'static {
     self.inner.close(cx)
   }
 
-  /// Register a synchronous post-adoption listener. It must not block or
-  /// call Session operations. A Rust listener cannot throw; TS reports a
-  /// throwing one.
-  ///
   /// # Errors
-  ///
-  /// The Session is closed or failed.
   pub fn subscribe_commits(&self, listener: CommitListener) -> SessionResult<Unsubscribe> {
     self
       .inner
       .subscribe(|state| &mut state.commit_listeners, listener)
   }
 
-  /// Internal: [`Session::subscribe_commits`] for the Session's own
-  /// components, whose state follows each commit. A failure leaves that
-  /// state behind storage, so it fails the Session instead of being
-  /// reported. They run before host listeners.
-  ///
   /// # Errors
-  ///
-  /// The Session is closed or failed.
   pub fn observe_commits(&self, listener: InternalCommitListener) -> SessionResult<Unsubscribe> {
     self
       .inner
       .subscribe(|state| &mut state.internal_listeners, listener)
   }
 
-  /// Register a listener called synchronously when close begins, also when
-  /// a failure closes the Session ([`Session::failure`] is then set). It
-  /// must not block or call Session operations.
-  ///
   /// # Errors
-  ///
-  /// The Session is closed or failed.
   pub fn subscribe_close(&self, listener: CloseListener) -> SessionResult<Unsubscribe> {
     self
       .inner
       .subscribe(|state| &mut state.close_listeners, listener)
   }
 
-  /// Drop every loaded tracker on the mutation line; later access cold-loads
-  /// from Storage.
   pub fn unload_documents(&self) -> impl Future<Output = SessionResult<()>> + Send + 'static {
     let inner = Arc::clone(&self.inner);
     self.inner.enqueue(async move {
@@ -729,15 +588,12 @@ impl Session {
     })
   }
 
-  /// Internal, for tests: how many documents the cache holds, how many are
-  /// idle, and how many incarnations are pinned.
   #[must_use]
   pub fn document_cache_sizes(&self) -> DocumentCacheSizes {
     self.inner.lock().cache.sizes()
   }
 }
 
-/// A conversation document's current incarnation and value, read on the line.
 #[derive(Clone, Debug)]
 pub struct OnLineDocument {
   pub record: DocumentRecord,
@@ -753,8 +609,6 @@ fn check_cancelled(signal: Option<&AbortSignal>) -> SessionResult<()> {
   }
 }
 
-/// An observer attached to one committed incarnation.
-/// Both callbacks run synchronously in Session listeners and must not block.
 trait Observer: Clone + Send + Sync + 'static {
   fn advance_document(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context);
   fn end_session(&self, failure: Option<Arc<SessionError>>);
@@ -762,8 +616,6 @@ trait Observer: Clone + Send + Sync + 'static {
 
 impl Observer for CommittedStateSource {
   fn advance_document(&self, value: ObservedDocumentValue, ops: Ops, cx: &Context) {
-    // A document state's frames carry no caller cancellation; a watch
-    // observes its own cancellation.
     self.advance(&value, ops, without_abort_signal(cx));
   }
 
@@ -787,7 +639,6 @@ impl SessionInner {
     lock_poison(&self.state)
   }
 
-  /// `report()` as a value, for observers that outlive the call.
   fn reporter(&self) -> Arc<dyn Fn(SessionError) + Send + Sync> {
     let this = self.this.clone();
     Arc::new(move |error| {
@@ -804,8 +655,6 @@ impl SessionInner {
       .expect("a live Session reference exists while its methods run")
   }
 
-  /// Enqueue `job` on the mutation line now. It runs after every earlier
-  /// job settles, even if the returned future is dropped.
   fn enqueue<T: Send + 'static>(
     &self,
     job: impl Future<Output = SessionResult<T>> + Send + 'static,
@@ -813,8 +662,6 @@ impl SessionInner {
     join(tokio::spawn(self.line_turn(job)))
   }
 
-  /// Admitted reads and commits may finish during close, but never start
-  /// their work after a failure earlier on the line.
   fn enqueue_healthy<T, Fut>(
     self: &Arc<Self>,
     job: impl FnOnce(Arc<Self>) -> Fut + Send + 'static,
@@ -830,10 +677,6 @@ impl SessionInner {
     })
   }
 
-  /// Take the next turn on the mutation line now; the returned future waits
-  /// for every earlier job, runs `job`, then frees the line. Dropping it
-  /// frees the line, also mid-job, so only a task that runs to completion
-  /// awaits it directly.
   fn line_turn<T: Send + 'static>(
     &self,
     job: impl Future<Output = SessionResult<T>> + Send + 'static,
@@ -842,7 +685,6 @@ impl SessionInner {
     let previous = self.lock().tail.replace(next);
     async move {
       if let Some(previous) = previous {
-        // Completion or a dropped sender (a panicked job) both release the line.
         let _ = previous.await;
       }
       let result = job.await;
@@ -851,7 +693,6 @@ impl SessionInner {
     }
   }
 
-  /// `SessionFailed` when failed, else `Session is closed` when closing.
   fn usable_state(&self) -> SessionResult<MutexGuard<'_, SessionState>> {
     let state = self.lock();
     Self::healthy(&state)?;
@@ -873,7 +714,6 @@ impl SessionInner {
     }
   }
 
-  /// Latch the first cause before notifying waiters, listeners or reports.
   fn record_failure(&self, cause: impl FnOnce() -> Arc<SessionError>) -> bool {
     let mut state = self.lock();
     if state.failure.is_some() {
@@ -883,9 +723,6 @@ impl SessionInner {
     true
   }
 
-  /// Fail the Session with `error`; the first wins. Admission ends, close
-  /// listeners run now, the Session then closes itself in the background,
-  /// and the error is reported once.
   fn fail(&self, error: SessionError) {
     let error = Arc::new(error);
     if !self.record_failure(|| Arc::clone(&error)) {
@@ -899,7 +736,6 @@ impl SessionInner {
     self.hooks.report((*error).clone());
   }
 
-  /// Seal admission, settle admitted commits, then close storage.
   fn close(
     self: &Arc<Self>,
     cx: &Context,
@@ -911,8 +747,6 @@ impl SessionInner {
       } else {
         let cleanup = without_abort_signal(cx);
         let inner = Arc::clone(self);
-        // Seal admission before anything else runs, then stop
-        // observers; admitted work settles before Storage closes.
         let handle = tokio::spawn(async move {
           inner.hooks.before_close().await;
           let line = Arc::clone(&inner);
@@ -926,8 +760,6 @@ impl SessionInner {
               }
               line.storage.close(&cleanup).await.map_err(|error| {
                 let error = SessionError::from(error);
-                // A Storage that cannot close is a failed
-                // one; an earlier failure stays the cause.
                 if line.record_failure(|| Arc::new(error.clone())) {
                   line.failed.send_replace(Some(Arc::new(error.clone())));
                   line.hooks.report(error.clone());
@@ -966,7 +798,6 @@ impl SessionInner {
     listeners: fn(&mut SessionState) -> &mut Vec<(u64, L)>,
     listener: L,
   ) -> SessionResult<Unsubscribe> {
-    // Close drains its listeners under this same guard.
     let mut state = self.usable_state()?;
     Ok(self.register(&mut state, listeners, listener))
   }
@@ -1006,8 +837,6 @@ impl SessionInner {
     check_cancelled(cx.abort_signal().as_ref())?;
     let host: Arc<dyn TransactionHost> = Arc::clone(&self) as Arc<dyn TransactionHost>;
     let tx = Tx::new(host, cx.clone(), scope);
-    // A callback that caught a failed read must not commit, nor succeed
-    // as if it had.
     let result = match change(tx.clone())
       .await
       .and_then(|result| self.assert_healthy().map(|()| result))
@@ -1020,24 +849,19 @@ impl SessionInner {
       }
     };
     let writes = tx.settle_success().await.inspect_err(|_| {
-      // Settlement aborted every change already.
       self.sweep_documents();
     })?;
     if writes.is_empty() {
       tx.discard();
     } else {
-      // Once admitted, caller cancellation does not interrupt Storage settlement.
       let seq = self
         .storage
         .commit(&writes, &without_abort_signal(&cx))
         .await
         .inspect_err(|_| {
-          // The guard has failed the Session.
           tx.discard();
         })?;
       let documents = tx.adopt(seq).inspect_err(|error| {
-        // Storage already committed; a failed adoption leaves memory
-        // behind durable state.
         self.fail(error.clone());
       })?;
       self.publish(seq, writes, documents, &cx);
@@ -1086,8 +910,6 @@ impl SessionInner {
       .collect();
     changes.extend(documents.into_iter().map(CommitChange::Document));
     let publication = CommitPublication { seq, changes };
-    // The commit is durable: a failing listener neither fails the commit
-    // nor skips the others.
     for listener in internal {
       if let Err(error) = listener(&publication, cx) {
         self.fail(error);
@@ -1098,8 +920,6 @@ impl SessionInner {
     }
   }
 
-  /// Load, validate, and attach in one turn. A watch checks cancellation
-  /// on both sides of the load, even if the document turns out to be absent.
   fn observe_document<T: Send + 'static>(
     self: &Arc<Self>,
     definition: &Definition,
@@ -1123,11 +943,6 @@ impl SessionInner {
     })
   }
 
-  /// Attach an observer to one validated incarnation, then forward this
-  /// incarnation's committed changes and close. The
-  /// returned detach removes both subscriptions. Attached, the incarnation
-  /// stays cached; once its last observer detaches, or it retires, it is
-  /// idle again.
   fn attach_document<O: Observer>(
     &self,
     loaded: &LoadedDocument,
@@ -1169,13 +984,9 @@ impl SessionInner {
             continue;
           }
           let ops = observed_operations(&observed_version, *version, value, ops);
-          // A migration-only base changes nothing for an observer of
-          // the new version.
           if ops.is_empty() {
             continue;
           }
-          // A retired incarnation never changes again: its
-          // observers keep their last value but pin nothing.
           if value.is_none() {
             unpin();
           }
@@ -1194,7 +1005,6 @@ impl SessionInner {
         observer.end_session(failure);
       })
     };
-    // Make the pair detachable before close can publish either callback.
     let mut state = self.usable_state().inspect_err(|_| unpin())?;
     let commit = self.register(&mut state, |s| &mut s.internal_listeners, commit);
     let close = self.register(&mut state, |s| &mut s.close_listeners, close);
@@ -1212,8 +1022,6 @@ impl SessionInner {
     let cached = {
       let mut state = self.lock();
       match state.cache.get(&address_id) {
-        // A tracker serves only tokens of the version its value was
-        // materialized for; others reload from Storage.
         Some(cached) if cached.value_version == definition.version() => Some(Arc::clone(cached)),
         Some(_) => {
           state.cache.drop_document(&address_id);
@@ -1260,14 +1068,10 @@ impl SessionInner {
     Ok(Some(loaded))
   }
 
-  /// The document retention in effect now, in milliseconds.
   fn document_retention_ms(&self) -> f64 {
     document_retention((self.document_retention_ms)())
   }
 
-  /// Note a use of a cached document: an unattached one becomes the newest
-  /// idle one, and an eviction is scheduled. Settings and the clock are
-  /// read only for a cached, unattached document.
   fn touch_document(&self, address_id: &str) {
     if !self.lock().cache.idle_candidate(address_id) {
       return;
@@ -1279,12 +1083,6 @@ impl SessionInner {
     }
   }
 
-  /// Schedule the eviction of the oldest idle document: on the line at once
-  /// when it already expired, otherwise when it expires, by a timer that
-  /// never keeps the Session alive. Outside a tokio runtime no timer can
-  /// run (TS: where timers cannot be unreferenced); the end of each commit
-  /// then evicts what expired. `now` and `retention` are the caller's
-  /// current readings.
   fn schedule_document_sweep(&self, now: f64, retention: f64) {
     let mut state = self.lock();
     if state.closing.is_some() {
@@ -1317,8 +1115,6 @@ impl SessionInner {
     }
   }
 
-  /// Enqueue the sweep `id` on the line. It stays pending until the job
-  /// runs, so touches while the line is busy queue no more.
   fn run_document_sweep(&self, id: u64) {
     let inner = self.arc();
     let job = self.enqueue(async move {
@@ -1332,12 +1128,9 @@ impl SessionInner {
       }
       Ok(())
     });
-    // The job is spawned; nothing awaits its result, which is always `Ok`.
     drop(job);
   }
 
-  /// On the line: evict the idle documents whose retention passed, oldest
-  /// first, then schedule the next eviction.
   fn sweep_documents(&self) {
     let retention = self.document_retention_ms();
     let now = (self.now)();
@@ -1345,8 +1138,6 @@ impl SessionInner {
     self.schedule_document_sweep(now, retention);
   }
 
-  /// Pin a cached incarnation for one observer; the returned release
-  /// unpins it once, idle again after the last.
   fn pin_document(&self, address_id: &str, record_id: DocumentId) -> Arc<dyn Fn() + Send + Sync> {
     self.lock().cache.pin(address_id, record_id);
     let session = self.this.clone();
@@ -1440,10 +1231,6 @@ impl TransactionHost for SessionInner {
   }
 }
 
-/// Operations an observer applies for one committed change. An observer
-/// hydrated under another definition version holds a differently shaped
-/// value, so it receives the new value as a root replacement instead of
-/// operations for that shape.
 fn observed_operations(
   observed: &Mutex<u64>,
   version: Option<u64>,

@@ -1,13 +1,3 @@
-# eukhe: lemmas of area privacy, section session: the map a session's
-# texts leave (laws/privacy/session.bend) is the spec's map of all their
-# pieces scrubbed as one text from the empty map (psn.sess), and what each
-# class of a class that maps back holds there is the class's distinct
-# values among those pieces, in the order they first appear (psn.tk): a
-# value the pieces hold sits at its number, one they do not is absent, and
-# the class holds as many values as the pieces have kinds of it. The
-# pieces are read last first (psn.rv): one more piece is one more scrub
-# step (psn.hstep).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/token.bend as Tk
@@ -17,9 +7,6 @@ import ../../../laws/privacy/session.bend as Ses
 import ./map.bend as LMp
 import ./stext.bend as LSt
 
-# Logic
-# -----
-
 def psn.IfSome(m: Maybe<&2, String>, G: Type) -> Type:
   match m:
     case None{}:
@@ -27,7 +14,6 @@ def psn.IfSome(m: Maybe<&2, String>, G: Type) -> Type:
     case Some{x}:
       G
 
-# a premise None == Some proves anything
 def psn.none_some(-b: String, -G: Type, e: {None{} == Some{b} : Maybe<&2, String>}) -> G:
   %e : psn.IfSome(_, G)
   Unit{}
@@ -76,9 +62,6 @@ def psn.or_keep(p: Bool, -x: Bool, -y: Bool, h: {Bool.or(p, x) == True{} : Bool}
       {==}
     case False{}:
       ih(h)
-
-# Equal to itself
-# ---------------
 
 def psn.scr(c: Tk.Class) -> {Sm.same_class(c, c) == True{} : Bool}:
   match c:
@@ -149,12 +132,8 @@ def psn.ecf(b: Bool, +u: String, +w: String, eb: {String.eq(w, u) == b : Bool}, 
     case True{}:
       Equal.trans(Bool, True{}, String.eq(u, u), False{}, Equal.sym(Bool, String.eq(u, u), True{}, psn.str_refl(u)), Equal.trans(Bool, String.eq(u, u), String.eq(u, w), False{}, Equal.cong(String, Bool, z => String.eq(u, z), u, w, Equal.sym(String, w, u, LMp.pmp.str_eq(w, u, eb))), e))
 
-# u is not w, so w is not u
 def psn.eq_comm_f(+u: String, +w: String, e: {String.eq(u, w) == False{} : Bool}) -> {String.eq(w, u) == False{} : Bool}:
   psn.ecf(String.eq(w, u), u, w, {==}, e)
-
-# Lists
-# -----
 
 def psn.app_nil(xs: List<&2, Tk.Piece>) -> {List.append(&2, Tk.Piece, xs, Nil{}) == xs : List<&2, Tk.Piece>}:
   match xs:
@@ -172,7 +151,6 @@ def psn.app_assoc(a: List<&2, Tk.Piece>, +b: List<&2, Tk.Piece>, +c: List<&2, Tk
       %psn.app_assoc(rest, b, c) : {x <> List.append(&2, Tk.Piece, List.append(&2, Tk.Piece, rest, b), c) == x <> _ : List<&2, Tk.Piece>}
       {==}
 
-# the pieces xs, last first
 def psn.rv(xs: List<&2, Tk.Piece>) -> List<&2, Tk.Piece>:
   match xs:
     case Nil{}:
@@ -197,18 +175,12 @@ def psn.rv_rv(xs: List<&2, Tk.Piece>) -> {psn.rv(psn.rv(xs)) == xs : List<&2, Tk
       %psn.rv_rv(r) : {x <> psn.rv(psn.rv(r)) == x <> _ : List<&2, Tk.Piece>}
       {==}
 
-# The map of a history
-# --------------------
-
-# the spec's map after the pieces K scrubbed as one text from the empty map
 def psn.B(K: List<&2, Tk.Piece>) -> Tk.Book:
   Sm.toks_book(Sm.scrub_vals(Sm.vals(K), Tk.Book.empty()))
 
-# the values class c holds in that map, oldest first
 def psn.hb(K: List<&2, Tk.Piece>, c: Tk.Class) -> List<&2, String>:
   Sm.held(Tk.Book.es(psn.B(K)), c)
 
-# the values class c holds after one more piece x, from those before
 def psn.step(+acc: List<&2, String>, x: Tk.Piece, +c: Tk.Class) -> List<&2, String>:
   match x:
     case Tk.Plain{s}:
@@ -233,7 +205,6 @@ def psn.tb(-t: Tk.Tok, r: Tk.Toks) -> {Sm.toks_book(r) == Sm.toks_book(Sm.push(t
     case Tk.Toks{m, ts}:
       {==}
 
-# values scrubbed one list after another: the map after both
 def psn.book_app(vs: List<&2, Tk.Val>, +ws: List<&2, Tk.Val>, +b: Tk.Book) -> {Sm.toks_book(Sm.scrub_vals(List.append(&2, Tk.Val, vs, ws), b)) == Sm.toks_book(Sm.scrub_vals(ws, Sm.toks_book(Sm.scrub_vals(vs, b)))) : Tk.Book}:
   match vs:
     case Nil{}:
@@ -245,7 +216,6 @@ def psn.book_app(vs: List<&2, Tk.Val>, +ws: List<&2, Tk.Val>, +b: Tk.Book) -> {S
           %psn.tb(Sm.step_tok(Sm.scrub1(b, c, v)), Sm.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v)))) : {Sm.toks_book(Sm.scrub_vals(List.append(&2, Tk.Val, rest, ws), Sm.step_book(Sm.scrub1(b, c, v)))) == Sm.toks_book(Sm.scrub_vals(ws, _)) : Tk.Book}
           psn.book_app(rest, ws, Sm.step_book(Sm.scrub1(b, c, v)))
 
-# one more piece: one more scrub step from the map before it
 def psn.bsnoc(+K: List<&2, Tk.Piece>, +x: Tk.Piece) -> {psn.B(List.append(&2, Tk.Piece, K, [x])) == Sm.toks_book(Sm.scrub_vals(Sm.vals([x]), psn.B(K))) : Tk.Book}:
   %psn.vals_app(K, [x]) : {Sm.toks_book(Sm.scrub_vals(_, Tk.Book.empty())) == Sm.toks_book(Sm.scrub_vals(Sm.vals([x]), psn.B(K))) : Tk.Book}
   psn.book_app(Sm.vals(K), Sm.vals([x]), Tk.Book.empty())
@@ -288,13 +258,11 @@ def psn.l1_of(r: Bool, +es: List<&2, Tk.Ent>, +c: Tk.Class, +d: Tk.Class, +w: St
     case False{}:
       psn.add_f(Sm.same_class(c, d), Sm.held(es, c), w)
 
-# what a class holds after the spec scrubs one value
 def psn.l1(b: Tk.Book, +c: Tk.Class, +d: Tk.Class, +w: String) -> {Sm.held(Tk.Book.es(Sm.step_book(Sm.scrub1(b, d, w))), c) == psn.step(Sm.held(Tk.Book.es(b), c), Tk.Value{d, w}, c) : List<&2, String>}:
   match b:
     case Tk.Book{es}:
       psn.l1_of(S.reversible(d), es, c, d, w)
 
-# what a class holds after one more piece of history
 def psn.hstep(+K: List<&2, Tk.Piece>, x: Tk.Piece, +c: Tk.Class) -> {psn.hb(List.append(&2, Tk.Piece, K, [x]), c) == psn.step(psn.hb(K, c), x, c) : List<&2, String>}:
   match x:
     case Tk.Plain{+s}:
@@ -303,9 +271,6 @@ def psn.hstep(+K: List<&2, Tk.Piece>, x: Tk.Piece, +c: Tk.Class) -> {psn.hb(List
     case Tk.Value{+d, +w}:
       %Equal.sym(Tk.Book, psn.B(List.append(&2, Tk.Piece, K, [Tk.Value{d, w}])), Sm.toks_book(Sm.scrub_vals(Sm.vals([Tk.Value{d, w}]), psn.B(K))), psn.bsnoc(K, Tk.Value{d, w})) : {Sm.held(Tk.Book.es(_), c) == psn.step(psn.hb(K, c), Tk.Value{d, w}, c) : List<&2, String>}
       psn.l1(psn.B(K), c, d, w)
-
-# A session is that map
-# ---------------------
 
 def psn.out_m(-xs: List<&2, Tk.Piece>, r: Tk.Toks) -> {Sm.toks_book(r) == Tk.Out.m(Sm.text(xs, r)) : Tk.Book}:
   match r:
@@ -323,12 +288,8 @@ def psn.sess_go(xss: List<&2, List<&2, Tk.Piece>>, +m: Tk.Book, +ok: {Sm.book_di
       %Equal.sym(Tk.Book, Sm.toks_book(Sm.scrub_vals(List.append(&2, Tk.Val, Sm.vals(xs), Sm.vals(List.concat(&2, Tk.Piece, rest))), m)), Sm.toks_book(Sm.scrub_vals(Sm.vals(List.concat(&2, Tk.Piece, rest)), Sm.toks_book(Sm.scrub_vals(Sm.vals(xs), m)))), psn.book_app(Sm.vals(xs), Sm.vals(List.concat(&2, Tk.Piece, rest)), m)) : {Ses.session.go(rest, Sm.toks_book(Sm.scrub_vals(Sm.vals(xs), m))) == _ : Tk.Book}
       psn.sess_go(rest, Sm.toks_book(Sm.scrub_vals(Sm.vals(xs), m)), LMp.pmp.dk(Sm.vals(xs), m, ok))
 
-# a session's map is the spec's map of its history
 def psn.sess(+xss: List<&2, List<&2, Tk.Piece>>) -> {Ses.session(xss) == psn.B(Ses.history(xss)) : Tk.Book}:
   psn.sess_go(xss, Tk.Book.empty(), {==})
-
-# The history
-# -----------
 
 def psn.hy0(+c: Tk.Class, +d: Tk.Class, +v: String, +w: String, e: {Sm.same_class(c, d) == False{} : Bool}) -> {Ses.has([Tk.Value{d, w}], c, v) == False{} : Bool}:
   Equal.cong(Bool, Bool, s => Bool.or(Bool.and(s, String.eq(v, w)), False{}), Sm.same_class(c, d), False{}, e)
@@ -338,7 +299,6 @@ def psn.hy1(+c: Tk.Class, +d: Tk.Class, +v: String, +w: String, e: {String.eq(v,
   %Equal.sym(Bool, Bool.and(Sm.same_class(c, d), False{}), False{}, psn.and_f(Sm.same_class(c, d))) : {Bool.or(_, False{}) == False{} : Bool}
   {==}
 
-# pieces that hold no v of class c change nothing about it
 def psn.has_app_f(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, hy: {Ses.has(Y, c, v) == False{} : Bool}) -> {Ses.has(K, c, v) == Ses.has(List.append(&2, Tk.Piece, K, Y), c, v) : Bool}:
   match K:
     case Nil{}:
@@ -383,7 +343,6 @@ def psn.bt_at(hit: Bool, d: Tk.Class, w: String, -rest: List<&2, Tk.Piece>, -Y: 
     case False{}:
       Equal.cong(List<&2, Tk.Piece>, List<&2, Tk.Piece>, z => Tk.Value{d, w} <> z, Ses.before(rest, c, v), Ses.before(List.append(&2, Tk.Piece, rest, Y), c, v), ih(h))
 
-# pieces after the first v change nothing before it
 def psn.bs_t(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String) -> {Ses.has(K, c, v) == True{} : Bool} -> {Ses.before(K, c, v) == Ses.before(List.append(&2, Tk.Piece, K, Y), c, v) : List<&2, Tk.Piece>}:
   match K:
     case Nil{}:
@@ -395,7 +354,6 @@ def psn.bs_t(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: St
         case Tk.Value{+d, +w}:
           h => psn.bt_at(Bool.and(Sm.same_class(c, d), String.eq(v, w)), d, w, rest, Y, c, v, h, psn.bs_t(rest, Y, c, v))
 
-# pieces with no v: all of them come before the first v after them
 def psn.bs_f(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +h: {Ses.has(K, c, v) == False{} : Bool}) -> {List.append(&2, Tk.Piece, K, Ses.before(Y, c, v)) == Ses.before(List.append(&2, Tk.Piece, K, Y), c, v) : List<&2, Tk.Piece>}:
   match K:
     case Nil{}:
@@ -408,20 +366,15 @@ def psn.bs_f(K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: St
           %Equal.sym(Bool, Bool.and(Sm.same_class(c, d), String.eq(v, w)), False{}, psn.or_fl(Bool.and(Sm.same_class(c, d), String.eq(v, w)), Ses.has(rest, c, v), h)) : {Tk.Value{d, w} <> List.append(&2, Tk.Piece, rest, Ses.before(Y, c, v)) == Ses.before.at(_, d, w, Ses.before(List.append(&2, Tk.Piece, rest, Y), c, v)) : List<&2, Tk.Piece>}
           Equal.cong(List<&2, Tk.Piece>, List<&2, Tk.Piece>, z => Tk.Value{d, w} <> z, List.append(&2, Tk.Piece, rest, Ses.before(Y, c, v)), Ses.before(List.append(&2, Tk.Piece, rest, Y), c, v), psn.bs_f(rest, Y, c, v, psn.or_fr(Bool.and(Sm.same_class(c, d), String.eq(v, w)), Ses.has(rest, c, v), h)))
 
-# a value the history holds keeps its number after more pieces
 def psn.number_old(+K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, h: {Ses.has(K, c, v) == True{} : Bool}) -> {Ses.number(K, c, v) == Ses.number(List.append(&2, Tk.Piece, K, Y), c, v) : Nat}:
   Equal.cong(List<&2, Tk.Piece>, Nat, z => 1n+Ses.kinds(z, c), Ses.before(K, c, v), Ses.before(List.append(&2, Tk.Piece, K, Y), c, v), psn.bs_t(K, Y, c, v)(h))
 
-# a value new to the history, next: one more than its kinds
 def psn.number_new(+K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +h: {Ses.has(K, c, v) == False{} : Bool}) -> {1n+Ses.kinds(K, c) == Ses.number(List.append(&2, Tk.Piece, K, Tk.Value{c, v} <> Y), c, v) : Nat}:
   %psn.bs_f(K, Tk.Value{c, v} <> Y, c, v, h) : {1n+Ses.kinds(K, c) == 1n+Ses.kinds(_, c) : Nat}
   %Equal.sym(Bool, Sm.same_class(c, c), True{}, psn.scr(c)) : {1n+Ses.kinds(K, c) == 1n+Ses.kinds(List.append(&2, Tk.Piece, K, Ses.before.at(Bool.and(_, String.eq(v, v)), c, v, Ses.before(Y, c, v))), c) : Nat}
   %Equal.sym(Bool, String.eq(v, v), True{}, psn.str_refl(v)) : {1n+Ses.kinds(K, c) == 1n+Ses.kinds(List.append(&2, Tk.Piece, K, Ses.before.at(_, c, v, Ses.before(Y, c, v))), c) : Nat}
   %Equal.sym(List<&2, Tk.Piece>, List.append(&2, Tk.Piece, K, Nil{}), K, psn.app_nil(K)) : {1n+Ses.kinds(K, c) == 1n+Ses.kinds(_, c) : Nat}
   {==}
-
-# Kinds
-# -----
 
 def psn.kat_add(b: Bool, -n: Nat) -> {Ses.kinds.at(b, n) == Nat.add(Tk.bit(b), n) : Nat}:
   match b:
@@ -487,7 +440,6 @@ def psn.ks1_v(a: Bool, +rest: List<&2, Tk.Piece>, +c: Tk.Class, +u: String, +w: 
     case False{}:
       {==}
 
-# a value of class c next: one more kind when the history lacks it
 def psn.ks1(K: List<&2, Tk.Piece>, +c: Tk.Class, +w: String) -> {Nat.add(Tk.bit(Bool.not(Ses.has(K, c, w))), Ses.kinds(K, c)) == Ses.kinds(List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c) : Nat}:
   match K:
     case Nil{}:
@@ -501,10 +453,6 @@ def psn.ks1(K: List<&2, Tk.Piece>, +c: Tk.Class, +w: String) -> {Nat.add(Tk.bit(
           %psn.ks1(rest, c, w) : {Nat.add(Tk.bit(Bool.not(Bool.or(Bool.and(Sm.same_class(c, e), String.eq(w, u)), Ses.has(rest, c, w)))), Ses.kinds.at(Bool.and(Sm.same_class(c, e), Bool.not(Ses.has(rest, c, u))), Ses.kinds(rest, c))) == Ses.kinds.at(Bool.and(Sm.same_class(c, e), Bool.not(Ses.has(List.append(&2, Tk.Piece, rest, [Tk.Value{c, w}]), c, u))), _) : Nat}
           psn.ks1_v(Sm.same_class(c, e), rest, c, u, w)
 
-# What a class holds
-# ------------------
-
-# the place a history gives v of class c: its number when it holds v
 def psn.want(hit: Bool, K: List<&2, Tk.Piece>, c: Tk.Class, v: String) -> Maybe<&2, Nat>:
   match hit:
     case True{}:
@@ -519,19 +467,15 @@ def psn.want_at(h: Bool, +K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.
     case False{}:
       {==}
 
-# pieces with no v of class c leave its place
 def psn.want_keep(+K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, hy: {Ses.has(Y, c, v) == False{} : Bool}) -> {psn.want(Ses.has(K, c, v), K, c, v) == psn.want(Ses.has(List.append(&2, Tk.Piece, K, Y), c, v), List.append(&2, Tk.Piece, K, Y), c, v) : Maybe<&2, Nat>}:
   %psn.has_app_f(K, Y, c, v, hy) : {psn.want(Ses.has(K, c, v), K, c, v) == psn.want(_, List.append(&2, Tk.Piece, K, Y), c, v) : Maybe<&2, Nat>}
   psn.want_at(Ses.has(K, c, v), K, Y, c, v, {==})
 
-# a value the history holds keeps its place
 def psn.want_grow(+K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +h: {Ses.has(K, c, v) == True{} : Bool}) -> {psn.want(Ses.has(K, c, v), K, c, v) == psn.want(Ses.has(List.append(&2, Tk.Piece, K, Y), c, v), List.append(&2, Tk.Piece, K, Y), c, v) : Maybe<&2, Nat>}:
   %Equal.sym(Bool, Ses.has(List.append(&2, Tk.Piece, K, Y), c, v), True{}, psn.has_app_t(K, Y, c, v)(h)) : {psn.want(Ses.has(K, c, v), K, c, v) == psn.want(_, List.append(&2, Tk.Piece, K, Y), c, v) : Maybe<&2, Nat>}
   %Equal.sym(Bool, Ses.has(K, c, v), True{}, h) : {psn.want(_, K, c, v) == psn.want(True{}, List.append(&2, Tk.Piece, K, Y), c, v) : Maybe<&2, Nat>}
   psn.want_at(True{}, K, Y, c, v, h)
 
-# A holds the values of class c of the history K: v at its place, and as
-# many as K's kinds
 def psn.TT(A: List<&2, String>, K: List<&2, Tk.Piece>, c: Tk.Class, v: String) -> Type:
   {psn.want(Ses.has(K, c, v), K, c, v) == Sm.place(A, v) : Maybe<&2, Nat>} & {List.length(&2, String, A) == Ses.kinds(K, c) : Nat}
 
@@ -550,7 +494,6 @@ def psn.len_new(+A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Class, +w: 
   %Equal.sym(Nat, List.length(&2, String, List.append(&2, String, A, [w])), 1n+List.length(&2, String, A), LMp.pmp.len_snoc(A, w)) : {_ == 1n+Ses.kinds(K, c) : Nat}
   Equal.cong(Nat, Nat, n => 1n+n, List.length(&2, String, A), Ses.kinds(K, c), l)
 
-# v after a held value w of class c next: its place stays
 def psn.c1_old(q: Bool, -A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +w: String, +eq: {String.eq(v, w) == q : Bool}, ehw: {Ses.has(K, c, w) == True{} : Bool}, v1: {psn.want(Ses.has(K, c, v), K, c, v) == Sm.place(A, v) : Maybe<&2, Nat>}) -> {psn.want(Ses.has(List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v), List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v) == Sm.place(A, v) : Maybe<&2, Nat>}:
   match q:
     case True{}:
@@ -560,7 +503,6 @@ def psn.c1_old(q: Bool, -A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Cla
       %psn.want_keep(K, [Tk.Value{c, w}], c, v, psn.hy1(c, c, v, w, eq)) : {_ == Sm.place(A, v) : Maybe<&2, Nat>}
       v1
 
-# v after a new value w of class c next: w takes the next place
 def psn.c1_new(q: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +w: String, +eq: {String.eq(v, w) == q : Bool}, +ehw: {Ses.has(K, c, w) == False{} : Bool}, v1: {psn.want(Ses.has(K, c, v), K, c, v) == Sm.place(A, v) : Maybe<&2, Nat>}, l: {List.length(&2, String, A) == Ses.kinds(K, c) : Nat}) -> {psn.want(Ses.has(List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v), List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v) == Sm.place(List.append(&2, String, A, [w]), v) : Maybe<&2, Nat>}:
   match q:
     case True{}:
@@ -581,7 +523,6 @@ def psn.c1_new(q: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Cla
       %psn.want_keep(K, [Tk.Value{c, w}], c, v, psn.hy1(c, c, v, w, eq)) : {_ == Sm.place(A, v) : Maybe<&2, Nat>}
       v1
 
-# a value w of class c next
 def psn.t_same(hw: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +w: String, +ehw: {Ses.has(K, c, w) == hw : Bool}, ihv: psn.TT(A, K, c, v), ihw: psn.TT(A, K, c, w)) -> psn.TT(Sm.held.add(Sm.fresh(Sm.place(A, w)), A, w), List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v):
   match hw:
     case True{}:
@@ -598,7 +539,6 @@ def psn.t_same(hw: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Cl
       %Equal.sym(Bool, Ses.has(K, c, w), False{}, ehw) : psn.TT(Sm.held.add(Sm.fresh(psn.want(_, K, c, w)), A, w), List.append(&2, Tk.Piece, K, [Tk.Value{c, w}]), c, v)
       (psn.c1_new(String.eq(v, w), A, K, c, v, w, {==}, ehw, v1, l), psn.len_new(A, K, c, w, ehw, l))
 
-# a value of class d next
 def psn.t_val(sc: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +d: Tk.Class, +w: String, +rc: {S.reversible(c) == True{} : Bool}, +es: {Sm.same_class(c, d) == sc : Bool}, ihv: psn.TT(A, K, c, v), ihw: psn.TT(A, K, c, w)) -> psn.TT(psn.step(A, Tk.Value{d, w}, c), List.append(&2, Tk.Piece, K, [Tk.Value{d, w}]), c, v):
   match sc:
     case True{}:
@@ -612,13 +552,11 @@ def psn.t_val(sc: Bool, +A: List<&2, String>, +K: List<&2, Tk.Piece>, +c: Tk.Cla
       %psn.ks0(K, d, w, c, es) : {psn.want(Ses.has(K, c, v), K, c, v) == Sm.place(A, v) : Maybe<&2, Nat>} & {List.length(&2, String, A) == _ : Nat}
       ihv
 
-# a plain piece next
 def psn.t_plain(A: List<&2, String>, +K: List<&2, Tk.Piece>, +s: String, +c: Tk.Class, +v: String, ih: psn.TT(A, K, c, v)) -> psn.TT(A, List.append(&2, Tk.Piece, K, [Tk.Plain{s}]), c, v):
   %psn.want_keep(K, [Tk.Plain{s}], c, v, {==}) : {_ == Sm.place(A, v) : Maybe<&2, Nat>} & {List.length(&2, String, A) == Ses.kinds(List.append(&2, Tk.Piece, K, [Tk.Plain{s}]), c) : Nat}
   %psn.ks_plain(K, s, c) : {psn.want(Ses.has(K, c, v), K, c, v) == Sm.place(A, v) : Maybe<&2, Nat>} & {List.length(&2, String, A) == _ : Nat}
   ih
 
-# induction on the history read last first: each piece one scrub step
 def psn.tr(rk: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +rc: {S.reversible(c) == True{} : Bool}) -> psn.TT(psn.hb(psn.rv(rk), c), psn.rv(rk), c, v):
   match rk:
     case Nil{}:
@@ -632,15 +570,9 @@ def psn.tr(rk: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +rc: {S.reversible(
           %Equal.sym(List<&2, String>, psn.hb(List.append(&2, Tk.Piece, psn.rv(r), [Tk.Value{d, w}]), c), psn.step(psn.hb(psn.rv(r), c), Tk.Value{d, w}, c), psn.hstep(psn.rv(r), Tk.Value{d, w}, c)) : psn.TT(_, List.append(&2, Tk.Piece, psn.rv(r), [Tk.Value{d, w}]), c, v)
           psn.t_val(Sm.same_class(c, d), psn.hb(psn.rv(r), c), psn.rv(r), c, v, d, w, rc, {==}, psn.tr(r, c, v, rc), psn.tr(r, c, w, rc))
 
-# for every history K and class c that maps back, what c holds in the map
-# of K: each value at its number when K holds it, else absent, and as many
-# as K's kinds of c
 def psn.tk(+K: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, +rc: {S.reversible(c) == True{} : Bool}) -> psn.TT(psn.hb(K, c), K, c, v):
   %psn.rv_rv(K) : psn.TT(psn.hb(_, c), _, c, v)
   psn.tr(psn.rv(K), c, v, rc)
-
-# Restores
-# --------
 
 def psn.fa(q: Bool, m: Maybe<&2, Nat>, h: {Sm.fresh(m) == False{} : Bool}) -> {Sm.fresh(Sm.place.at(q, m)) == False{} : Bool}:
   match q:
@@ -653,7 +585,6 @@ def psn.fa(q: Bool, m: Maybe<&2, Nat>, h: {Sm.fresh(m) == False{} : Bool}) -> {S
         case Some{i}:
           {==}
 
-# a value at some place of xs has a place there
 def psn.at_held(xs: List<&2, String>, i: Nat, +v: String, h: {Sm.at(xs, i) == Some{v} : Maybe<&2, String>}) -> {Sm.fresh(Sm.place(xs, v)) == False{} : Bool}:
   match xs:
     case Nil{}:
@@ -680,8 +611,6 @@ def psn.r1_of(r: Bool, b: Tk.Book, +c: Tk.Class, +i: Nat, +v: String, ef: {Sm.re
     case False{}:
       psn.none_some(v, {False{} == True{} : Bool} & {Sm.fresh(Sm.place(Sm.held(Tk.Book.es(b), c), v)) == False{} : Bool}, ef)
 
-# a token the map restores is of a class that maps back, and its value has
-# a place in its class
 def psn.r1(b: Tk.Book, +c: Tk.Class, +i: Nat, +v: String, ef: {Sm.restore1(b, c, i) == Some{v} : Maybe<&2, String>}) -> {S.reversible(c) == True{} : Bool} & {Sm.fresh(Sm.place(Sm.held(Tk.Book.es(b), c), v)) == False{} : Bool}:
   psn.r1_of(S.reversible(c), b, c, i, v, ef)
 
@@ -698,7 +627,6 @@ def psn.has_of_at(h: Bool, +H: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, eh:
     case False{}:
       Equal.trans(Bool, False{}, Sm.fresh(Sm.place(psn.hb(H, c), v)), True{}, Equal.sym(Bool, Sm.fresh(Sm.place(psn.hb(H, c), v)), False{}, hf), psn.fresh_hb(H, c, v, eh, psn.tk(H, c, v, rc)))
 
-# a value of a class that maps back with a place in the map of H: H holds it
 def psn.has_of(+H: List<&2, Tk.Piece>, +c: Tk.Class, +v: String, rc: {S.reversible(c) == True{} : Bool}, hf: {Sm.fresh(Sm.place(psn.hb(H, c), v)) == False{} : Bool}) -> {Ses.has(H, c, v) == True{} : Bool}:
   psn.has_of_at(Ses.has(H, c, v), H, c, v, {==}, rc, hf)
 
@@ -718,8 +646,6 @@ def psn.ptok(f: Maybe<&2, String>, +H: List<&2, Tk.Piece>, +c: Tk.Class, +i: Nat
     case Some{+v}:
       psn.ptok_s(H, c, v, psn.r1(psn.B(H), c, i, v, ef))
 
-# a piece of an answer restored against the map of H: kept, or a token
-# brought into clear as a value of its class H holds
 def psn.piece(+H: List<&2, Tk.Piece>, y: Tk.Seg) -> {Bool.or(Ses.same_seg(y, Sm.restore_seg(psn.B(H), y)), Ses.brought(H, y, Sm.restore_seg(psn.B(H), y))) == True{} : Bool}:
   match y:
     case Tk.Txt{+s}:
@@ -736,8 +662,6 @@ def psn.piece(+H: List<&2, Tk.Piece>, y: Tk.Seg) -> {Bool.or(Ses.same_seg(y, Sm.
       %Equal.sym(Bool, String.eq(v, v), True{}, psn.str_refl(v)) : {Bool.or(_, False{}) == True{} : Bool}
       {==}
 
-# an answer restored against the map of H: every piece kept or brought
-# into clear as a value H holds
 def psn.came(+H: List<&2, Tk.Piece>, ys: List<&2, Tk.Seg>) -> {Ses.all_came(H, ys, Sm.restore_text(ys, psn.B(H))) == True{} : Bool}:
   match ys:
     case Nil{}:
@@ -745,9 +669,6 @@ def psn.came(+H: List<&2, Tk.Piece>, ys: List<&2, Tk.Seg>) -> {Ses.all_came(H, y
     case +y <> rest:
       %Equal.sym(Bool, Bool.or(Ses.same_seg(y, Sm.restore_seg(psn.B(H), y)), Ses.brought(H, y, Sm.restore_seg(psn.B(H), y))), True{}, psn.piece(H, y)) : {Bool.and(_, Ses.all_came(H, rest, Sm.restore_text(rest, psn.B(H)))) == True{} : Bool}
       psn.came(H, rest)
-
-# Numbers
-# -------
 
 def psn.ts_push(-t: Tk.Tok, r: Tk.Toks) -> {t <> Tk.Toks.ts(r) == Tk.Toks.ts(Sm.push(t, r)) : List<&2, Tk.Tok>}:
   match r:
@@ -783,11 +704,9 @@ def psn.head_of(r: Bool, +K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.
     case False{}:
       {==}
 
-# a value next after the history K: the token its number in K and the text
 def psn.head(+K: List<&2, Tk.Piece>, +Y: List<&2, Tk.Piece>, +c: Tk.Class, +v: String) -> {Sm.seg(c, v, Sm.step_tok(Sm.scrub1(psn.B(K), c, v))) == Ses.numbered.of(S.reversible(c), List.append(&2, Tk.Piece, K, Tk.Value{c, v} <> Y), c, v) : Tk.Seg}:
   psn.head_of(S.reversible(c), K, Y, c, v, {==})
 
-# the text xs scrubbed from the map of the history K: numbered in K and xs
 def psn.num(xs: List<&2, Tk.Piece>, +K: List<&2, Tk.Piece>) -> {Sm.fill(xs, Tk.Toks.ts(Sm.scrub_vals(Sm.vals(xs), psn.B(K)))) == Ses.numbered(List.append(&2, Tk.Piece, K, xs), xs) : List<&2, Tk.Seg>}:
   match xs:
     case Nil{}:

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_unknown_is_said
-#
-# PROOF: of every world (so of every world a history reaches): only a
-# started effect with no end and nothing in flight was cut, and the
-# restart's verdict for it, the world not asked and its policy `never`,
-# is an interrupt in both modes: unknown is journaled, nothing launches.
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

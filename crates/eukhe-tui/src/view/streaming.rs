@@ -3,15 +3,12 @@ use crate::chat::{render_assistant, AssistantMessage, ChatEntry, Detail, Message
 use crate::markdown::MarkdownBlockCache;
 use crate::Line;
 
-/// One streaming entry's caches: the per-block cache (settled blocks
-/// replay while the final block grows) and the last full render.
 #[derive(Default)]
 pub(super) struct StreamingRender {
   blocks: MarkdownBlockCache,
   last: Option<LastRender>,
 }
 
-/// A full render and every input it was rendered from.
 struct LastRender {
   message: AssistantMessage,
   detail: Detail,
@@ -21,9 +18,6 @@ struct LastRender {
   rows: Vec<Line>,
 }
 
-/// The characters of `message` that pace: its text. A thinking block is
-/// one summary row, so it shows whole the frame it arrives and never
-/// holds the answer back.
 fn paced_chars(message: &AssistantMessage) -> usize {
   message
     .blocks
@@ -36,12 +30,6 @@ fn paced_chars(message: &AssistantMessage) -> usize {
 }
 
 impl AgentView {
-  /// One frame of every pace (model `pace.step`): each assistant entry
-  /// not in scrollback that streams (or did and still has a backlog)
-  /// takes the characters that arrived since the last frame, then
-  /// reveals one paced step. The loader row a reveal held up after the
-  /// turn ended goes down with the frame that shows the last of the
-  /// text.
   pub(super) fn advance_paces(&mut self) {
     for index in self.ledger.committed()..self.chat.len() {
       let ChatEntry::Assistant(message) = &self.chat[index] else {
@@ -68,12 +56,6 @@ impl AgentView {
     }
   }
 
-  /// Continue the assistant entry at `index` as the open streaming
-  /// message: a transcript rebuilt mid-message (an attach while the
-  /// reply streams) holds the in-flight partial, and the frames that
-  /// follow update it in place. It stays live for them, and the text it
-  /// already holds shows whole: only what arrives later paces. `false`
-  /// when no assistant entry sits at `index`.
   pub fn resume_streaming_entry(&mut self, index: usize) -> bool {
     let Some(ChatEntry::Assistant(message)) = self.chat.get_mut(index) else {
       return false;
@@ -87,9 +69,6 @@ impl AgentView {
     true
   }
 
-  /// The open message at `index` ends without its final frame (the next
-  /// message starts, or the turn or run ends): it stops streaming, so
-  /// it settles once its pace shows all of it.
   pub fn end_streaming_entry(&mut self, index: usize) {
     if let Some(ChatEntry::Assistant(message)) = self.chat.get_mut(index) {
       if message.streaming {
@@ -99,16 +78,10 @@ impl AgentView {
     }
   }
 
-  /// Whether the pace of the entry at `index` has all its text on
-  /// screen (an entry never paced has).
   pub(super) fn pace_drained(&self, index: usize) -> bool {
     self.paces.get(&index).is_none_or(|pace| pace.drained())
   }
 
-  /// The part of `message` (the entry at `index`) its pace shows:
-  /// `None` when it shows all of it. The cut keeps the blocks in order,
-  /// shows every thinking block whole, and holds the error row back
-  /// until the text is all on screen.
   pub(super) fn paced_message(
     &self,
     index: usize,
@@ -138,9 +111,6 @@ impl AgentView {
     })
   }
 
-  /// Hand the rows of the streaming assistant `message` at `index` to
-  /// `read`, re-rendering only when an input changed since the last
-  /// frame.
   pub(super) fn with_streaming_rows<R>(
     &self,
     index: usize,

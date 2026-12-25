@@ -1,6 +1,3 @@
-# eukhe: the first reading whose end condition holds is the spec's
-# (shfe.first_end): `at` and the matcher's answers are read off it.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape

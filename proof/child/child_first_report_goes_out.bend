@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_first_report_goes_out
-# By the first poll's verdict (pfr.go): one that owes a report computes
-# (the task owes it under 1, submits it, the parent places it); one that
-# watches on or ends quietly is no report, against the premise.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

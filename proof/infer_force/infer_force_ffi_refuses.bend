@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW infer_force_ffi_refuses
-#
-# PROOF: a request read whole answers its flag (a Bool, never 'E',
-# Wire.wire_bool_not_err) or its step (a tag 0, 1 or 2); every other path
-# of the entry is the one error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/infer_force.bend as M
@@ -22,7 +16,6 @@ def rf.next(n: M.Next) -> {LawsBase.wire_opens_err(FF.put_next(n)) == False{} : 
     case M.Fails{}:
       {==}
 
-# the answer to a request never opens with 'E'
 def rf.ans(q: FF.Req) -> {LawsBase.wire_opens_err(FF.answer(q)) == False{} : Bool}:
   match q:
     case FF.QFlag{i, sup, free}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shape_first_single_index
-#
-# PROOF: a list of one shape answers none (no Some to match the premise) or
-# that shape's fit at index 0 (the premise's index, read off by
-# LE.sfe.found_i).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

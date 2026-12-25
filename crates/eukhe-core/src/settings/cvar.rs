@@ -12,29 +12,17 @@ pub mod table;
 #[cfg(test)]
 mod tests;
 
-/// The words a [`CvarType::NatOrOff`] value turns its rule off with.
 pub(crate) const OFF_WORDS: &[&str] = &["off", "none"];
 
-/// The type of a cvar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CvarType {
   Bool,
-  /// A whole number `>= 0`.
   Nat,
-  /// A whole number `>= 0`, or `off` (also written `none`): a rule that
-  /// may be turned off (`idleEvictionMinutes`, the session archive
-  /// rules).
   NatOrOff,
-  /// Any string (the empty string reads as unset where the setting is
-  /// optional).
   Text,
-  /// One of the listed strings.
   Choice(&'static [&'static str]),
-  /// A list of strings.
   List,
-  /// A list of strings, each one of the listed options.
   ChoiceList(&'static [&'static str]),
-  /// Any JSON value (structured settings such as `mcpServers`).
   Json,
 }
 
@@ -259,24 +247,17 @@ impl CvarType {
     (self.row().admits)(value, self.options())
   }
 
-  /// The value a command writes as `text` (`set <id> <text>`).
-  ///
-  /// Bool: `true`/`on`/`yes`/`1` or `false`/`off`/`no`/`0`. A list (and a
-  /// list of choices): a JSON array of strings or comma-separated items
-  /// (each one of the options for a list of choices). Json: JSON.
   #[must_use]
   pub fn parse(self, text: &str) -> Option<Value> {
     (self.row().parse)(text, self.options())
   }
 
-  /// The name of the type in messages.
   #[must_use]
   pub fn name(self) -> String {
     (self.row().name)(self.options())
   }
 }
 
-/// `value` as a command writes it: [`CvarType::parse`] reads it back.
 #[must_use]
 pub fn value_text(value: &Value) -> String {
   if let Value::String(text) = value {
@@ -286,27 +267,19 @@ pub fn value_text(value: &Value) -> String {
   }
 }
 
-/// Whether a cvar has one value for the whole family.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CvarScope {
-  /// One value for every agent: only the global config sets it (no
-  /// project file, no profile, no agent set).
   Global,
-  /// Each agent may have its own value.
   Local,
 }
 
-/// A declared default.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Init {
   Bool(bool),
   Nat(u64),
   Text(&'static str),
-  /// The empty list.
   EmptyList,
-  /// A list of strings.
   List(&'static [&'static str]),
-  /// JSON `null` (a Json cvar that is unset).
   Null,
 }
 
@@ -329,21 +302,16 @@ impl Init {
   }
 }
 
-/// The declaration of one cvar.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Decl {
-  /// The dotted path of the key in `settings.json` (`retry.enabled`).
   pub id: &'static str,
   pub ty: CvarType,
   pub scope: CvarScope,
-  /// An agent may write its sets of this cvar to its cfg.
   pub persist: bool,
-  /// Clients see the value of this cvar.
   pub replicate: bool,
   pub init: Init,
 }
 
-/// Which flag a [`Sets::written`] selects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Flag {
   Persist,
@@ -361,7 +329,6 @@ impl Flag {
 }
 
 impl Decl {
-  /// An absent or null key contributes no value to a document layer.
   pub(super) fn in_document<'a>(&self, document: &'a Value) -> Option<&'a Value> {
     self
       .id
@@ -370,8 +337,6 @@ impl Decl {
       .filter(|value| !value.is_null())
   }
 
-  /// This declaration as the core sees it: cvar `number`, its default
-  /// the reference `default`.
   fn model(&self, number: u64, default: u64) -> cl::Decl {
     cl::Decl {
       id: number,
@@ -383,10 +348,6 @@ impl Decl {
     }
   }
 
-  /// `value`, the reference `reference`, as the core sees it: of this
-  /// cvar's type when it has it ([`CvarType::admits`]), of the other type
-  /// when not. A Bool crosses as itself. A parse failure (`None`) is
-  /// invalid even for a Json cvar, which admits a literal `null`.
   fn model_val(&self, value: Option<&Value>, reference: u64) -> cl::Val {
     match (self.ty, value) {
       (CvarType::Bool, Some(Value::Bool(b))) => cl::Val::Bool(*b),
@@ -397,12 +358,7 @@ impl Decl {
   }
 }
 
-/// The place `n` the core answered in a list of `len` items.
-///
 /// # Panics
-///
-/// When `n` is past the list: the core answered a number Rust never sent
-/// (an inconsistent build).
 fn place(n: u64, len: usize) -> usize {
   usize::try_from(n)
     .ok()
@@ -426,24 +382,15 @@ pub enum RegistryError {
 pub struct Registry {
   decls: &'static [Decl],
   index: HashMap<&'static str, usize>,
-  /// The declarations as the core sees them: cvar `i` is `decls[i]`,
-  /// its default the reference `i` ([`Refs`]).
   model: Vec<cl::Decl>,
 }
 
 impl Registry {
-  /// The registry of `decls`: the compiled core decides which
-  /// declaration it refuses first (`bend/cvar.bend` `refusal`).
-  ///
   /// # Errors
-  ///
-  /// The first duplicate id or default of the wrong type.
   pub fn new(decls: &'static [Decl]) -> Result<Self, RegistryError> {
     let mut index: HashMap<&'static str, usize> = HashMap::with_capacity(decls.len());
     let mut model = Vec::with_capacity(decls.len());
     for (at, decl) in decls.iter().enumerate() {
-      // Repeated ids share the first declaration's index, so a
-      // refusal names the offending cvar directly in `decls`.
       let number = *index.entry(decl.id).or_insert(at);
       model.push(decl.model(number as u64, at as u64));
     }
@@ -459,19 +406,16 @@ impl Registry {
     }
   }
 
-  /// An undeclared id crosses as the number past the table.
   fn number(&self, id: &str) -> usize {
     self.index.get(id).copied().unwrap_or(self.decls.len())
   }
 
-  /// The declaration of `id`.
   #[must_use]
   pub fn find(&self, id: &str) -> Option<&'static Decl> {
     let decls: &'static [Decl] = self.decls;
     self.index.get(id).map(|at| &decls[*at])
   }
 
-  /// The declarations, in table order.
   #[must_use]
   pub fn decls(&self) -> &'static [Decl] {
     self.decls
@@ -482,18 +426,12 @@ static REGISTRY: LazyLock<Registry> = LazyLock::new(|| {
   Registry::new(table::DECLS).unwrap_or_else(|error| panic!("the cvar table is broken: {error}"))
 });
 
-/// The registry of [`table::DECLS`]. The composition root builds it at
-/// startup, so a broken table stops eukhe before any session runs.
-///
 /// # Panics
-///
-/// When the table declares an id twice or has a default of the wrong type.
 #[must_use]
 pub fn registry() -> &'static Registry {
   &REGISTRY
 }
 
-/// One set: cvar `id` takes `value`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Set {
   pub id: String,
@@ -507,22 +445,17 @@ impl Set {
       id: self.id.clone(),
       value: value_text(&self.value),
     };
-    // Writing to a String cannot fail.
     let _ = writeln!(out, "{command}");
   }
 }
 
-/// A layer's sets, in order: the last valid set of a cvar wins.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Sets(pub Vec<Set>);
 
-/// Which layer a set comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum LayerKind {
-  /// settings.json and config.cfg: Global and Local cvars.
   Config,
-  /// A profile or an agent's own sets: Local cvars only.
   Agent,
 }
 
@@ -536,10 +469,6 @@ impl LayerKind {
   }
 }
 
-/// The values one request to the core refers to: reference `i` below the
-/// registry's length is the default of cvar `i`, the ones after it the
-/// values given, in order. An undeclared id crosses as the number past the
-/// table.
 struct Refs<'a> {
   registry: &'a Registry,
   values: Vec<&'a Value>,
@@ -553,7 +482,6 @@ impl<'a> Refs<'a> {
     }
   }
 
-  /// `value`, a value of cvar number `at`.
   fn value_of(&mut self, at: usize, value: &'a Value) -> cl::Val {
     let reference = (self.registry.decls.len() + self.values.len()) as u64;
     self.values.push(value);
@@ -574,7 +502,6 @@ impl<'a> Refs<'a> {
     sets.0.iter().map(|set| self.bind(set)).collect()
   }
 
-  /// The value the core answered.
   fn value(&self, val: cl::Val) -> Value {
     match val {
       cl::Val::Bool(b) => Value::Bool(b),
@@ -590,7 +517,6 @@ impl<'a> Refs<'a> {
     }
   }
 
-  /// The set the core answered.
   fn set(&self, bind: cl::Bind) -> Set {
     Set {
       id: self.registry.decls[place(bind.id, self.registry.decls.len())]
@@ -602,9 +528,6 @@ impl<'a> Refs<'a> {
 }
 
 impl Sets {
-  /// The sets an agent writes to its cfg ([`Flag::Persist`]) or
-  /// replicates ([`Flag::Replicate`]), in order, as the compiled core
-  /// decides (`bend/cvar.bend` `written`).
   #[must_use]
   pub fn written(&self, registry: &Registry, flag: Flag) -> Sets {
     let mut refs = Refs::new(registry);
@@ -617,7 +540,6 @@ impl Sets {
     )
   }
 
-  /// The sets as cfg lines (`set <id> <value>`), one a line.
   #[must_use]
   pub fn render(&self) -> String {
     let mut out = String::new();
@@ -628,21 +550,16 @@ impl Sets {
   }
 }
 
-/// One agent of a family: its profile and its own sets.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AgentLayer {
   pub profile: Sets,
   pub sets: Sets,
 }
 
-/// Where [`Cvars::execute`] writes its sets.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
-  /// The config layer (loading config.cfg).
   Config,
-  /// The last agent's profile (loading subagent.cfg, agents/<name>.cfg).
   Profile,
-  /// The last agent's own sets (a session's `/set`).
   Sets,
 }
 
@@ -700,9 +617,6 @@ pub struct Cvars {
   registry: &'static Registry,
   config: Sets,
   family: Vec<AgentLayer>,
-  /// The value of each declared cvar and whether a layer sets it, in
-  /// table order, as the compiled core resolved them: one call after a
-  /// change, on the first read.
   resolved: OnceLock<Vec<(Value, bool)>>,
 }
 
@@ -712,7 +626,6 @@ impl PartialEq for Cvars {
   }
 }
 
-/// The layers of a [`Cvars`] as the core sees them.
 struct Model<'a> {
   refs: Refs<'a>,
   config: Vec<cl::Bind>,
@@ -745,7 +658,6 @@ impl<'a> Model<'a> {
 }
 
 impl Cvars {
-  /// A root agent with no profile and no sets over `config`.
   #[must_use]
   pub fn new(registry: &'static Registry, config: Sets) -> Self {
     Self {
@@ -761,7 +673,6 @@ impl Cvars {
     self.registry
   }
 
-  /// The config layer.
   #[must_use]
   pub fn config(&self) -> &Sets {
     &self.config
@@ -771,14 +682,11 @@ impl Cvars {
     self.config
   }
 
-  /// The family, root first.
   #[must_use]
   pub fn family(&self) -> &[AgentLayer] {
     &self.family
   }
 
-  /// Replace the family (root first; an empty family is one root agent
-  /// with no profile and no sets).
   pub fn set_family(&mut self, family: Vec<AgentLayer>) {
     self.family = family;
     if self.family.is_empty() {
@@ -787,14 +695,11 @@ impl Cvars {
     self.resolved.take();
   }
 
-  /// The agent itself: the last of the family.
   #[must_use]
   pub fn agent(&self) -> &AgentLayer {
-    // Construction and set_family always supply at least the root.
     &self.family[self.family.len() - 1]
   }
 
-  /// The layer `target` names, to change.
   fn layer_mut(&mut self, target: Target) -> &mut Sets {
     self.resolved.take();
     let last = self.family.len() - 1;
@@ -805,8 +710,6 @@ impl Cvars {
     }
   }
 
-  /// A subagent of this agent: the same config, this family plus a new
-  /// agent with no profile and no sets.
   #[must_use]
   pub fn child(&self) -> Self {
     let mut family = self.family.clone();
@@ -819,8 +722,6 @@ impl Cvars {
     }
   }
 
-  /// Every declared cvar's value and whether a layer sets it, in table
-  /// order (`bend/cvar.bend` `value`, `layered`).
   fn resolved(&self) -> &[(Value, bool)] {
     self.resolved.get_or_init(|| {
       let model = Model::of(self);
@@ -837,11 +738,7 @@ impl Cvars {
     })
   }
 
-  /// The resolved value of `decl`.
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not declared in this registry.
   fn resolved_of(&self, decl: &Decl) -> &(Value, bool) {
     if let Some(&at) = self.registry.index.get(decl.id) {
       &self.resolved()[at]
@@ -850,42 +747,26 @@ impl Cvars {
     }
   }
 
-  /// The value of `decl` (`bend/cvar.bend` `value`).
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not declared in this registry.
   #[must_use]
   pub fn value(&self, decl: &Decl) -> Value {
     self.resolved_of(decl).0.clone()
   }
 
-  /// The value a layer (config or an agent of the family) sets for
-  /// `decl`; `None` when only the default applies (a reader whose unset
-  /// means "the downstream default", such as the stream transport;
-  /// `bend/cvar.bend` `layered`).
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not declared in this registry.
   #[must_use]
   pub fn layered(&self, decl: &Decl) -> Option<Value> {
     let (value, set) = self.resolved_of(decl);
     set.then(|| value.clone())
   }
 
-  /// The value of cvar `id`; `None` when it is not declared.
   #[must_use]
   pub fn value_of(&self, id: &str) -> Option<Value> {
     let at = *self.registry.index.get(id)?;
     Some(self.resolved()[at].0.clone())
   }
 
-  /// The value of a Bool cvar.
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not a Bool cvar (a getter reading the wrong type).
   #[must_use]
   pub fn bool(&self, decl: &Decl) -> bool {
     let resolved = self.resolved_of(decl);
@@ -895,11 +776,7 @@ impl Cvars {
     *value
   }
 
-  /// The value of a Nat cvar.
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not a Nat cvar.
   #[must_use]
   pub fn nat(&self, decl: &Decl) -> u64 {
     if let Some(value) = self.as_u64(decl) {
@@ -913,11 +790,7 @@ impl Cvars {
     self.resolved_of(decl).0.as_u64()
   }
 
-  /// The value of a Text or Choice cvar.
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not a Text or Choice cvar.
   #[must_use]
   pub fn text(&self, decl: &Decl) -> String {
     self.text_ref(decl).to_string()
@@ -931,19 +804,13 @@ impl Cvars {
     value
   }
 
-  /// The value of a Text cvar, `None` when empty (an optional setting
-  /// that is unset) or only whitespace; trimmed.
   #[must_use]
   pub fn optional_text(&self, decl: &Decl) -> Option<String> {
     let trimmed = self.text_ref(decl).trim();
     (!trimmed.is_empty()).then(|| trimmed.to_string())
   }
 
-  /// The value of a List cvar.
-  ///
   /// # Panics
-  ///
-  /// When `decl` is not a List cvar.
   #[must_use]
   pub fn list(&self, decl: &Decl) -> Vec<String> {
     let resolved = self.resolved_of(decl);
@@ -957,7 +824,6 @@ impl Cvars {
       .collect()
   }
 
-  /// The values of the cvars clients see, in table order.
   #[must_use]
   pub fn replicated(&self) -> Vec<Set> {
     self
@@ -972,19 +838,8 @@ impl Cvars {
       .collect()
   }
 
-  /// The set of `id` to `text` for a layer of `kind`: Rust reads `text`
-  /// as a value of the cvar's type ([`CvarType::parse`]); the compiled
-  /// core gives the verdict (`bend/cvar.bend` `check`).
-  ///
   /// # Errors
-  ///
-  /// A setting kept as a document (`settings.json` only), an undeclared
-  /// cvar, a Global cvar in an agent layer, or a value of the wrong type.
-  ///
   /// # Panics
-  ///
-  /// When the core calls a set valid or of the wrong type that it was
-  /// sent as undeclared or unparsed (an inconsistent build).
   pub fn check(&self, kind: LayerKind, id: &str, text: &str) -> Result<Set, CvarError> {
     document_key(id)?;
     let at = self.registry.number(id);
@@ -1014,12 +869,6 @@ impl Cvars {
     }
   }
 
-  /// Run `commands` into `target`: a `set` adds a set, a `toggle` adds
-  /// the set that flips the cvar's current value, an `alias` defines an
-  /// alias, a `bind` adds a bind, and a run of an alias runs its
-  /// commands (expanded first, so a cycle or an unknown alias runs
-  /// nothing of the list). A command that fails is reported and skipped;
-  /// the others still apply.
   pub fn execute(
     &mut self,
     target: Target,
@@ -1059,9 +908,6 @@ impl Cvars {
     errors
   }
 
-  /// The set that flips Bool cvar `id`, as the compiled core decides
-  /// (`bend/cvar.bend` `tog`): it flips the value the agent has, its
-  /// inherited values included.
   fn toggled(&self, kind: LayerKind, id: &str) -> Result<Set, CvarError> {
     document_key(id)?;
     let number = self.registry.number(id);
@@ -1091,9 +937,6 @@ impl Cvars {
   }
 }
 
-/// A command never sets a setting eukhe edits as a document
-/// ([`table::DOCUMENTS`]): `settings.json` is its one store, which every
-/// reader reads.
 fn document_key(id: &str) -> Result<(), CvarError> {
   if table::DOCUMENTS.iter().any(|decl| decl.id == id) {
     return Err(CvarError::Document { id: id.to_string() });
@@ -1101,11 +944,6 @@ fn document_key(id: &str) -> Result<(), CvarError> {
   Ok(())
 }
 
-/// The config layer of a settings document (the merged `settings.json`):
-/// Rust finds each declared cvar's key (a `null` is no value); the
-/// compiled core keeps, in table order, the value of a Local cvar from
-/// `merged` and of a Global cvar from `global_only` alone (never from a
-/// project), when it has the cvar's type (`bend/cvar.bend` `document`).
 #[must_use]
 pub fn document_sets(registry: &Registry, merged: &Value, global_only: &Value) -> Sets {
   let mut refs = Refs::new(registry);

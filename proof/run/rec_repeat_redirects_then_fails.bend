@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_repeat_redirects_then_fails
-#
-# PROOF: rounds in a row of repeat or more are no fresh calls (LRR.rr.rep_off); then as for a length stop (LRR.rr.rep_first, LRR.rr.rep_go, LRR.rr.rep_past), with the redirect cap.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

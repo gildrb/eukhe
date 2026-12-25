@@ -1,9 +1,6 @@
 use super::*;
 use crate::durable::acceptance::format_acceptance_status;
 
-/// V7, V10: a refuted claim takes its evidence back to the worker while
-/// returns remain, then ends failed; the run never ends as success. A
-/// check that judged the state is not run again while the state stands.
 #[tokio::test]
 async fn a_refuted_claim_returns_its_evidence_then_ends_failed() {
   let setup = setup();
@@ -63,7 +60,6 @@ async fn a_refuted_claim_returns_its_evidence_then_ends_failed() {
       Some(AcceptanceLabel::Failed)
     )
   );
-  // The state never moved: the check ran once.
   assert_eq!(setup.runner.commands(), vec!["cargo test".to_owned()]);
   assert_eq!(
     acceptance_exit_code(&harness, root.id(), 0, cx())
@@ -71,8 +67,6 @@ async fn a_refuted_claim_returns_its_evidence_then_ends_failed() {
       .expect("exit"),
     1
   );
-  // A new message of the user moves the state: the next final answer is
-  // a new claim, judged again on that state.
   setup.runner.script(vec![exited(1, "2 tests failed")]);
   setup.faux.set_responses(vec![
     answer("you are welcome"),
@@ -90,9 +84,6 @@ async fn a_refuted_claim_returns_its_evidence_then_ends_failed() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The closing line counts the returns the ended claim made: a claim that
-/// went back 3 times, then ended failed, says 3 of 3, though the end
-/// clears the count the state carries.
 #[tokio::test]
 async fn the_closing_line_counts_the_returns_a_failed_claim_made() {
   let setup = setup();

@@ -1,15 +1,8 @@
-# eukhe: lemmas of the refine_plan fit proofs: Nat facts, the code's
-# budget test is R8's (rpf.fits), its middle is R8's (rpf.mid), its max
-# tokens are R8's (rpf.room, rpf.no_room)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/refine_plan.bend as Rp
 import ../../../laws/refine_plan/walk.bend as RefinePlanWalk
 import ./chars.bend as LCh
-
-# Nat
-# ---
 
 def rpf.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -111,7 +104,6 @@ def rpf.min_zero(a: Nat) -> {Nat.min(a, 0n) == 0n : Nat}:
     case 1n++p:
       {==}
 
-# x + b within c: x within c
 def rpf.mono(x: Nat, -b: Nat, c: Nat, h: {Nat.is_le(Nat.add(x, b), c) == True{} : Bool}) -> {Nat.is_le(x, c) == True{} : Bool}:
   match x c:
     case 0n c:
@@ -125,7 +117,6 @@ def rpf.mono(x: Nat, -b: Nat, c: Nat, h: {Nat.is_le(Nat.add(x, b), c) == True{} 
     case 1n++p 1n++r:
       rpf.mono(p, b, r, h)
 
-# x + m within c: m within c less x
 def rpf.sub_le(x: Nat, c: Nat, +m: Nat, h: {Nat.is_le(Nat.add(x, m), c) == True{} : Bool}) -> {Nat.is_le(m, Nat.sub(c, x)) == True{} : Bool}:
   match x c:
     case 0n c:
@@ -150,7 +141,6 @@ def rpf.sub_add(x: Nat, +m: Nat) -> {Nat.sub(Nat.add(x, m), x) == m : Nat}:
     case 1n++p:
       rpf.sub_add(p, m)
 
-# a within b: a less b is 0
 def rpf.sub_zero(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.sub(a, b) == 0n : Nat}:
   match a b:
     case 0n b:
@@ -181,7 +171,6 @@ def rpf.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       LCh.absurdF({b == True{} : Bool}, e)
 
-# x within c less L (L within c): x + L within c
 def rpf.le_sub(L: Nat, c: Nat, +x: Nat, h: {Nat.is_le(L, c) == True{} : Bool}) -> {Nat.is_le(x, Nat.sub(c, L)) == Nat.is_le(Nat.add(x, L), c) : Bool}:
   match L c:
     case 0n c:
@@ -205,14 +194,12 @@ def rpf.or_zero_l.f(w: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == 
     case True{}:
       Logic.absurd_true({False{} == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(x, c), False{}, Equal.sym(Bool, Nat.is_le(x, c), True{}, rpf.mono(x, b, c, ew)), ev))
 
-# x + 0 within c, or x + b within c: x + 0 within c
 def rpf.or_zero_l(v: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == v : Bool}) -> {v == Bool.or(v, Nat.is_le(Nat.add(x, b), c)) : Bool}:
   match v:
     case True{}:
       {==}
     case False{}:
       rpf.or_zero_l.f(Nat.is_le(Nat.add(x, b), c), x, b, c, ev, {==})
-
 
 def rpf.or_zero_r.t(w: Bool) -> {True{} == Bool.or(w, True{}) : Bool}:
   match w:
@@ -221,7 +208,6 @@ def rpf.or_zero_r.t(w: Bool) -> {True{} == Bool.or(w, True{}) : Bool}:
     case False{}:
       {==}
 
-# x + b within c, or x within c: x within c
 def rpf.or_zero_r(v: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == v : Bool}) -> {v == Bool.or(Nat.is_le(Nat.add(x, b), c), v) : Bool}:
   match v:
     case True{}:
@@ -230,7 +216,6 @@ def rpf.or_zero_r(v: Bool, +x: Nat, +b: Nat, +c: Nat, ev: {Nat.is_le(x, c) == v 
       %Equal.sym(Bool, Nat.is_le(Nat.add(x, b), c), False{}, Equal.sym(Bool, False{}, Nat.is_le(Nat.add(x, b), c), rpf.or_zero_l.f(Nat.is_le(Nat.add(x, b), c), x, b, c, ev, {==}))) : {False{} == Bool.or(_, False{}) : Bool}
       {==}
 
-# x plus the least of a and b within c: x + a or x + b within c
 def rpf.min_add(a: Nat, b: Nat, +x: Nat, +c: Nat) -> {Nat.is_le(Nat.add(x, Nat.min(a, b)), c) == Bool.or(Nat.is_le(Nat.add(x, a), c), Nat.is_le(Nat.add(x, b), c)) : Bool}:
   match a b:
     case 0n b:
@@ -244,9 +229,6 @@ def rpf.min_add(a: Nat, b: Nat, +x: Nat, +c: Nat) -> {Nat.is_le(Nat.add(x, Nat.m
       %Equal.sym(Nat, Nat.add(x, 1n+p), 1n+Nat.add(x, p), rpf.add_succ(x, p)) : {Nat.is_le(1n+Nat.add(x, Nat.min(p, q)), c) == Bool.or(Nat.is_le(_, c), Nat.is_le(Nat.add(x, 1n+q), c)) : Bool}
       %Equal.sym(Nat, Nat.add(x, 1n+q), 1n+Nat.add(x, q), rpf.add_succ(x, q)) : {Nat.is_le(1n+Nat.add(x, Nat.min(p, q)), c) == Bool.or(Nat.is_le(1n+Nat.add(x, p), c), Nat.is_le(_, c)) : Bool}
       rpf.min_add(p, q, 1n+x, c)
-
-# Halves
-# ------
 
 def rpf.dbl(m: Nat) -> Nat:
   match m:
@@ -292,19 +274,12 @@ def rpf.half_go(c: Nat, +d: Nat) -> {Nat.is_le(Pair.fst(Nat, Nat, Nat.divmod.go(
           +h = Equal.trans(Bool, Nat.is_le(F, 1n+Nat.add(q, d)), Nat.is_le(F, Nat.add(q, 1n+d)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(F, z), 1n+Nat.add(q, d), Nat.add(q, 1n+d), Equal.sym(Nat, Nat.add(q, 1n+d), 1n+Nat.add(q, d), rpf.add_succ(q, d))), rpf.half_go(q, 1n+d))
           rpf.le_trans(F, 1n+Nat.add(q, d), 2n+Nat.add(q, d), h, rpf.le_succ(1n+Nat.add(q, d)))
 
-# R8
-# --
-
 def rpf.half(+c: Nat) -> {Nat.is_le(Nat.div(c, 2n), c) == True{} : Bool}:
   Equal.trans(Bool, Nat.is_le(Nat.div(c, 2n), c), Nat.is_le(Nat.div(c, 2n), Nat.add(c, 0n)), True{}, Equal.cong(Nat, Bool, z => Nat.is_le(Nat.div(c, 2n), z), c, Nat.add(c, 0n), Equal.sym(Nat, Nat.add(c, 0n), c, rpf.add_zero(c))), rpf.half_go(c, 0n))
 
-# the least of the max tokens, the output reserve and half the window is
-# within the window
 def rpf.least_le(+cw: Nat, +mx: Nat, +res: Nat) -> {Nat.is_le(Nat.min(Nat.min(mx, res), Nat.div(cw, 2n)), cw) == True{} : Bool}:
   rpf.le_trans(Nat.min(Nat.min(mx, res), Nat.div(cw, 2n)), Nat.div(cw, 2n), cw, rpf.min_le_r(Nat.min(mx, res), Nat.div(cw, 2n)), rpf.half(cw))
 
-# the code's budget test is R8's: within the window with any one of the
-# three
 def rpf.fits(+cw: Nat, +mx: Nat, +res: Nat, +sys: Nat, +plen: Nat) -> {Nat.is_le(Nat.add(Nat.add(sys, 1024n), plen), Nat.sub(cw, Nat.min(Nat.min(mx, res), Nat.div(cw, 2n)))) == RefinePlanWalk.rs_fits(Rp.Win{cw, mx, res, sys}, plen) : Bool}:
   Equal.trans(Bool, Nat.is_le(Nat.add(Nat.add(sys, 1024n), plen), Nat.sub(cw, Nat.min(Nat.min(mx, res), Nat.div(cw, 2n)))), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.min(Nat.min(mx, res), Nat.div(cw, 2n))), cw), RefinePlanWalk.rs_fits(Rp.Win{cw, mx, res, sys}, plen), rpf.le_sub(Nat.min(Nat.min(mx, res), Nat.div(cw, 2n)), cw, Nat.add(Nat.add(sys, 1024n), plen), rpf.least_le(cw, mx, res)), Equal.trans(Bool, Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.min(Nat.min(mx, res), Nat.div(cw, 2n))), cw), Bool.or(Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.min(mx, res)), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.div(cw, 2n)), cw)), RefinePlanWalk.rs_fits(Rp.Win{cw, mx, res, sys}, plen), rpf.min_add(Nat.min(mx, res), Nat.div(cw, 2n), Nat.add(Nat.add(sys, 1024n), plen), cw), Equal.trans(Bool, Bool.or(Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.min(mx, res)), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.div(cw, 2n)), cw)), Bool.or(Bool.or(Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), mx), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), res), cw)), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.div(cw, 2n)), cw)), RefinePlanWalk.rs_fits(Rp.Win{cw, mx, res, sys}, plen), Equal.cong(Bool, Bool, z => Bool.or(z, Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.div(cw, 2n)), cw)), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.min(mx, res)), cw), Bool.or(Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), mx), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), res), cw)), rpf.min_add(mx, res, Nat.add(Nat.add(sys, 1024n), plen), cw)), rpf.or_assoc(Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), mx), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), res), cw), Nat.is_le(Nat.add(Nat.add(Nat.add(sys, 1024n), plen), Nat.div(cw, 2n)), cw)))))
 
@@ -329,7 +304,6 @@ def rpf.mid.at(a: Bool, +lo: Nat, +hi: Nat, +m: Nat, ea: {Nat.is_eq(Nat.add(m, m
     case False{}:
       rpf.mid.f(lo, hi, m, rpf.eq(Nat.add(m, m), 1n+Nat.add(lo, hi), h))
 
-# the code's middle is R8's
 def rpf.mid(+lo: Nat, +hi: Nat, +m: Nat, h: {RefinePlanWalk.rs_mid(lo, hi, m) == True{} : Bool}) -> {Nat.div(Nat.add(Nat.add(lo, hi), 1n), 2n) == m : Nat}:
   rpf.mid.at(Nat.is_eq(Nat.add(m, m), Nat.add(lo, hi)), lo, hi, m, {==}, h)
 
@@ -350,7 +324,6 @@ def rpf.pos(m: Nat, h: {Nat.is_lt(0n, m) == True{} : Bool}) -> {Rp.fit.room(m) =
     case 1n+p:
       {==}
 
-# a final prompt with room: the code's max tokens are R8's
 def rpf.room(+cw: Nat, +mx: Nat, +res: Nat, +sys: Nat, conv: Nat, +plen: Nat, +m: Nat, +ok: {RefinePlanWalk.rs_room(Rp.Win{cw, mx, res, sys}, plen, m) == True{} : Bool}) -> {Rp.fit(Rp.Win{cw, mx, res, sys}, conv, Rp.SFinal{}, plen) == Rp.TOk{m} : Rp.Step}:
   +x = Nat.add(Nat.add(sys, 1024n), plen)
   +A = Nat.is_lt(0n, m)
@@ -371,12 +344,10 @@ def rpf.no_room.at(a: Bool, +cw: Nat, +mx: Nat, +x: Nat, ea: {Nat.is_eq(mx, 0n) 
       %Equal.sym(Nat, Nat.sub(cw, x), 0n, rpf.sub_zero(cw, x, h)) : {Nat.min(mx, _) == 0n : Nat}
       rpf.min_zero(mx)
 
-# a final prompt without room: the code refuses
 def rpf.no_room(+cw: Nat, +mx: Nat, +res: Nat, +sys: Nat, conv: Nat, +plen: Nat, no: {RefinePlanWalk.rs_no_room(Rp.Win{cw, mx, res, sys}, plen) == True{} : Bool}) -> {Rp.fit(Rp.Win{cw, mx, res, sys}, conv, Rp.SFinal{}, plen) == Rp.TNo{"Refinement prompt leaves no room for output in the model's context window; retry with a smaller request."} : Rp.Step}:
   %Equal.sym(Nat, Nat.min(mx, Nat.sub(cw, Nat.add(Nat.add(sys, 1024n), plen))), 0n, rpf.no_room.at(Nat.is_eq(mx, 0n), cw, mx, Nat.add(Nat.add(sys, 1024n), plen), {==}, no)) : {Rp.fit.room(_) == Rp.TNo{"Refinement prompt leaves no room for output in the model's context window; retry with a smaller request."} : Rp.Step}
   {==}
 
-# a conversation that is not empty: its length is above 0
 def rpf.some(conv: Nat, h: {Nat.is_eq(conv, 0n) == False{} : Bool}) -> {Nat.is_lt(0n, conv) == True{} : Bool}:
   match conv:
     case 0n:

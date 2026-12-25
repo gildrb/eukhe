@@ -8,17 +8,14 @@ use eukhe_types::pi_ai::Model;
 use futures::StreamExt;
 use serde_json::json;
 
-/// One captured request.
 #[derive(Debug, Clone)]
 pub struct CapturedRequest {
   pub url: String,
   pub headers: reqwest::header::HeaderMap,
-  /// The parsed JSON body (`Null` when the body is not JSON).
   pub body: JsonValue,
 }
 
 impl CapturedRequest {
-  /// A header value by case-insensitive name.
   #[must_use]
   pub fn header(&self, name: &str) -> Option<String> {
     self
@@ -28,14 +25,12 @@ impl CapturedRequest {
       .map(str::to_owned)
   }
 
-  /// The URL path (no query).
   #[must_use]
   pub fn path(&self) -> String {
     reqwest::Url::parse(&self.url).map_or_default(|url| url.path().to_owned())
   }
 }
 
-/// A canned response.
 #[derive(Debug, Clone)]
 pub struct MockResponse {
   pub status: u16,
@@ -44,7 +39,6 @@ pub struct MockResponse {
 }
 
 impl MockResponse {
-  /// A 200 `text/event-stream` response.
   #[must_use]
   pub fn sse(body: impl Into<String>) -> Self {
     Self {
@@ -54,7 +48,6 @@ impl MockResponse {
     }
   }
 
-  /// A JSON response with `status`.
   #[must_use]
   pub fn json(status: u16, body: impl Into<String>) -> Self {
     Self {
@@ -64,7 +57,6 @@ impl MockResponse {
     }
   }
 
-  /// Add a response header.
   #[must_use]
   pub fn with_header(mut self, name: &str, value: &str) -> Self {
     self.headers.push((name.into(), value.into()));
@@ -72,7 +64,6 @@ impl MockResponse {
   }
 }
 
-/// TS `createSseResponse(events)`: `event: <name>\ndata: <data>\n` joined by `\n`.
 #[must_use]
 pub fn sse_body(events: &[(&str, JsonValue)]) -> String {
   events
@@ -88,7 +79,6 @@ pub fn sse_body(events: &[(&str, JsonValue)]) -> String {
     .join("\n")
 }
 
-/// SSE body of typed events: each event name is the payload's `type`.
 #[must_use]
 pub fn sse_of(events: &[JsonValue]) -> String {
   let named: Vec<(&str, JsonValue)> = events
@@ -103,7 +93,6 @@ pub fn sse_of(events: &[JsonValue]) -> String {
   sse_body(&named)
 }
 
-/// A minimal successful text response (`message_start` .. `message_stop`).
 #[must_use]
 pub fn text_response_events(text: &str) -> Vec<JsonValue> {
   vec![
@@ -116,10 +105,8 @@ pub fn text_response_events(text: &str) -> Vec<JsonValue> {
   ]
 }
 
-/// The shared recorder of captured requests.
 pub type Captured = Arc<Mutex<Vec<CapturedRequest>>>;
 
-/// All captured requests so far.
 #[must_use]
 pub fn requests(captured: &Captured) -> Vec<CapturedRequest> {
   captured
@@ -128,7 +115,6 @@ pub fn requests(captured: &Captured) -> Vec<CapturedRequest> {
     .clone()
 }
 
-/// A fetch mock that answers through `respond` and records every request.
 pub fn mock_fetch_with(
   respond: impl Fn(&CapturedRequest) -> MockResponse + Send + Sync + 'static,
 ) -> (FetchFunction, Captured) {
@@ -164,19 +150,16 @@ pub fn mock_fetch_with(
   (fetch, captured)
 }
 
-/// A fetch mock answering every request with `response`.
 #[must_use]
 pub fn mock_fetch(response: MockResponse) -> (FetchFunction, Captured) {
   mock_fetch_with(move |_| response.clone())
 }
 
-/// A fetch mock answering with the minimal successful text response.
 #[must_use]
 pub fn ok_fetch() -> (FetchFunction, Captured) {
   mock_fetch(MockResponse::sse(sse_of(&text_response_events("Hello"))))
 }
 
-/// All events of a stream and its final message.
 pub async fn collect(
   stream: AssistantMessageEventStream,
 ) -> (Vec<AssistantMessageEvent>, AssistantMessage) {
@@ -185,8 +168,6 @@ pub async fn collect(
   (events, result)
 }
 
-/// An `anthropic-messages` model from JSON overrides over a base model
-/// (TS `{ ...base, ...overrides }`).
 #[must_use]
 pub fn model(overrides: &JsonValue) -> Model {
   let mut base = json!({
@@ -209,8 +190,6 @@ pub fn model(overrides: &JsonValue) -> Model {
   serde_json::from_value(base).expect("model")
 }
 
-/// A transcript context from JSON (`Context` shape: `systemPrompt`,
-/// `messages`, `tools`), normalized like TS `normalizeContext`.
 #[must_use]
 pub fn context(value: &JsonValue) -> eukhe_types::pi_ai::TranscriptContext {
   let context: eukhe_types::pi_ai::Context =
@@ -218,8 +197,6 @@ pub fn context(value: &JsonValue) -> eukhe_types::pi_ai::TranscriptContext {
   eukhe_ai::utils::transcript::normalize_context(context)
 }
 
-/// The TS fake SDK's `createSseResponse()`: `message_start`, `message_delta`
-/// (`end_turn`), `message_stop`.
 #[must_use]
 pub fn minimal_sse() -> MockResponse {
   MockResponse::sse(sse_of(&[
@@ -229,10 +206,6 @@ pub fn minimal_sse() -> MockResponse {
   ]))
 }
 
-/// TS `createFetch` of the federation tests: `/v1/oauth/token` answers
-/// `{ access_token: "federated-token", expires_in: 3600 }`, everything else
-/// [`minimal_sse`]. Each call is a distinct fetch identity (the module's
-/// process-wide federation token cache is keyed by it).
 #[must_use]
 pub fn federation_fetch() -> (FetchFunction, Captured) {
   mock_fetch_with(|request| {
@@ -247,7 +220,6 @@ pub fn federation_fetch() -> (FetchFunction, Captured) {
   })
 }
 
-/// A built-in catalog model with JSON overrides (TS `{ ...getModel(p, id), ...overrides }`).
 #[must_use]
 pub fn builtin_model(provider: &str, id: &str, overrides: &JsonValue) -> Model {
   let model = eukhe_ai::providers::all::get_builtin_model(provider, id)
@@ -261,10 +233,8 @@ pub fn builtin_model(provider: &str, id: &str, overrides: &JsonValue) -> Model {
   serde_json::from_value(value).expect("model")
 }
 
-/// The payload recorded by [`capturing_on_payload`].
 pub type CapturedPayload = Arc<Mutex<Option<JsonValue>>>;
 
-/// TS `onPayload: (payload) => { capturedPayload = payload; throw new PayloadCaptured(); }`.
 #[must_use]
 pub fn capturing_on_payload() -> (eukhe_ai::types::OnPayload<Model>, CapturedPayload) {
   let captured: CapturedPayload = Arc::default();
@@ -281,7 +251,6 @@ pub fn capturing_on_payload() -> (eukhe_ai::types::OnPayload<Model>, CapturedPay
   (on_payload, captured)
 }
 
-/// The captured payload; panics like TS "Expected payload to be captured before request failure".
 #[must_use]
 pub fn take_payload(captured: &CapturedPayload) -> JsonValue {
   captured
@@ -291,9 +260,6 @@ pub fn take_payload(captured: &CapturedPayload) -> JsonValue {
     .expect("Expected payload to be captured before request failure")
 }
 
-/// TS `capturePayload(model, options)` of the thinking/temperature tests:
-/// `streamSimple` with `baseUrl: "http://127.0.0.1:9"`, `apiKey: "fake-key"`,
-/// and an `onPayload` that records the payload and throws.
 pub async fn capture_simple_payload(
   model: &Model,
   options: eukhe_ai::types::SimpleStreamOptions,
@@ -315,8 +281,6 @@ pub async fn capture_simple_payload(
   take_payload(&captured)
 }
 
-/// Vitest `toMatchObject`: objects match as subsets, arrays element-wise
-/// with equal length, other values by equality.
 pub fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   assert!(
     matches_object(actual, expected),
@@ -344,9 +308,6 @@ fn matches_object(actual: &JsonValue, expected: &JsonValue) -> bool {
   }
 }
 
-/// TS `resolveApiKey(provider)` from `test/oauth.ts` reads
-/// `~/.pi/agent/auth.json`; the Rust e2e tests take the resolved key from
-/// `PI_TEST_<PROVIDER>_TOKEN` (e.g. `PI_TEST_GITHUB_COPILOT_TOKEN`).
 #[must_use]
 pub fn resolve_test_api_key(provider: &str) -> Option<String> {
   let name = format!(

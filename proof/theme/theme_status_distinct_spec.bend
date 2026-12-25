@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_status_distinct_spec: the four status
-# colors are the spec's lookups (PLeg.lg.at), quantized alike (sd.idxs),
-# then tested alike for distinctness (sd.distinct)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/palette.bend as TPalette

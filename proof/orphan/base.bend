@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area orphan share
-
 import Base
 import ../../bend/ffi_orphan.bend as FO
 import ../../bend/orphan.bend as Or
@@ -18,10 +16,6 @@ def ps.ffi_work(k: Or.Work, +r: String) -> {Wr.Got{k, r} == FO.get_work(FO.put_w
     case Or.Ongoing{}:
       {==}
 
-# The entry, by the grammar's spelling
-# ------------------------------------
-
-# a spelled window that fits reads back
 def oe.window(m: Maybe<&2, Nat>, +r: String, fm: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, r} == FO.get_window(Orphan.orphan_spell_mwindow(m, r)) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
     case None{}:
@@ -32,7 +26,6 @@ def oe.window(m: Maybe<&2, Nat>, +r: String, fm: {LawsBase.wire_mfits(m) == True
       %LWire.ps.ffi_nat(n, r, fm) : {Wr.Got{Some{n}, r} == FO.get_window.some(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# a spelled work reads back
 def oe.work(k: Or.Work, +r: String) -> {Wr.Got{k, r} == FO.get_work(Orphan.orphan_spell_work(k, r)) : Wr.Dec<Or.Work>}:
   match k:
     case Or.Idle{}:
@@ -40,7 +33,6 @@ def oe.work(k: Or.Work, +r: String) -> {Wr.Got{k, r} == FO.get_work(Orphan.orpha
     case Or.Ongoing{}:
       {==}
 
-# a spelled request that fits reads back
 def oe.req(q: FO.Req, +rest: String, fits: {Orphan.orphan_req_fits(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FO.get_req(Orphan.orphan_spell_req(q, rest)) : Wr.Dec<FO.Req>}:
   match q:
     case FO.Req{+m, +a, +k}:
@@ -50,7 +42,6 @@ def oe.req(q: FO.Req, +rest: String, fits: {Orphan.orphan_req_fits(q) == True{} 
       %oe.work(k, rest) : {Wr.Got{FO.Req{m, a, k}, rest} == FO.get_req.work(m, a, _) : Wr.Dec<FO.Req>}
       {==}
 
-# a spelled request that fits, then rest, runs to the entry's last stage
 def oe.run(+q: FO.Req, +rest: String, fits: {Orphan.orphan_req_fits(q) == True{} : Bool}) -> {FO.ffi(Orphan.orphan_spell_req(q, rest)) == FO.ffi.fin(Wr.end(rest), q) : String}:
   %oe.req(q, rest, fits) : {FO.ffi.go(_) == FO.ffi.fin(Wr.end(rest), q) : String}
   {==}
@@ -70,24 +61,14 @@ def oe.answer.at(m: Maybe<&2, Nat>, +a: Nat, k: Or.Work) -> {FO.put_reply(FO.dec
         case Or.Ongoing{}:
           Equal.cong(Bool, String, x => Wr.put_bool(x, Wr.put_nat(1n, "")), Or.exit_due.at(Some{w}, a, Or.Ongoing{}), Nat.is_le(Nat.add(w, w), a), Orphan.orphan_work_exit_due(w, a))
 
-# the entry's reply on the model's decision is the spelled spec decision
 def oe.answer(q: FO.Req) -> {FO.put_reply(FO.decide(q), "") == Orphan.orphan_spell_answer(q) : String}:
   match q:
     case FO.Req{m, +a, k}:
       oe.answer.at(m, a, k)
 
-# The event machine by its history
-# --------------------------------
-
-# a history and one more event
 def oh.snoc(xs: List<&2, Or.Ev>, e: Or.Ev) -> List<&2, Or.Ev>:
   List.append(&2, Or.Ev, xs, [e])
 
-# The machine's state, field by field: one left fold per field over the
-# history, each step the machine's step on that field (oh.agree equates
-# them with the declared state of laws/orphan.bend)
-
-# a run: a run start opens it, a run end closes it, any other event keeps it
 def oh.run_ev(open: Bool, e: Or.Ev) -> Bool:
   match e:
     case Or.RunStart{}:
@@ -114,12 +95,9 @@ def oh.run_fold(evs: List<&2, Or.Ev>, open: Bool) -> Bool:
     case e <> rest:
       oh.run_fold(rest, oh.run_ev(open, e))
 
-# whether a run is open after the history evs, from `open` (a left fold)
 def oh.run_open(open: Bool, evs: List<&2, Or.Ev>) -> Bool:
   oh.run_fold(evs, open)
 
-# a compaction: a compaction start opens it, a compaction end closes it,
-# any other event keeps it
 def oh.compact_ev(open: Bool, e: Or.Ev) -> Bool:
   match e:
     case Or.RunStart{}:
@@ -146,12 +124,9 @@ def oh.compact_fold(evs: List<&2, Or.Ev>, open: Bool) -> Bool:
     case e <> rest:
       oh.compact_fold(rest, oh.compact_ev(open, e))
 
-# whether a compaction is open after the history evs, from `open`
 def oh.compact_open(open: Bool, evs: List<&2, Or.Ev>) -> Bool:
   oh.compact_fold(evs, open)
 
-# the queued inputs: a queue adds one, a drain takes one (none stay none),
-# any other event keeps them
 def oh.queued_ev(q: Nat, e: Or.Ev) -> Nat:
   match e:
     case Or.RunStart{}:
@@ -178,12 +153,9 @@ def oh.queued_fold(evs: List<&2, Or.Ev>, q: Nat) -> Nat:
     case e <> rest:
       oh.queued_fold(rest, oh.queued_ev(q, e))
 
-# the inputs queued after the history evs, from q
 def oh.queued(q: Nat, evs: List<&2, Or.Ev>) -> Nat:
   oh.queued_fold(evs, q)
 
-# the ms absent: the supervisor's g more ms add g, its answer resets them
-# to 0, any other event keeps them
 def oh.absent_ev(a: Nat, e: Or.Ev) -> Nat:
   match e:
     case Or.RunStart{}:
@@ -210,18 +182,12 @@ def oh.absent_fold(evs: List<&2, Or.Ev>, a: Nat) -> Nat:
     case e <> rest:
       oh.absent_fold(rest, oh.absent_ev(a, e))
 
-# the ms absent after the history evs, from a
 def oh.absent(a: Nat, evs: List<&2, Or.Ev>) -> Nat:
   oh.absent_fold(evs, a)
 
-# whether the worker holds work after the history: a run open, a
-# compaction open, or an input queued
 def oh.folds_busy(+evs: List<&2, Or.Ev>) -> Bool:
   Bool.or(oh.run_open(False{}, evs), Bool.or(oh.compact_open(False{}, evs), Nat.is_lt(0n, oh.queued(0n, evs))))
 
-# whether the exit check after the history's last event is due, by the Nat
-# arithmetic above on every non-empty history (no event, no exit check yet:
-# the empty history is False)
 def oh.due_at(+window: Nat, evs: List<&2, Or.Ev>) -> Bool:
   match evs:
     case Nil{}:
@@ -229,12 +195,9 @@ def oh.due_at(+window: Nat, evs: List<&2, Or.Ev>) -> Bool:
     case +e <> +rest:
       Orphan.orphan_due_by(window, oh.folds_busy(e <> rest), oh.absent(0n, e <> rest))
 
-# the state the machine's per-field folds give a history, from a fresh
-# worker
 def oh.state(+evs: List<&2, Or.Ev>) -> Or.W:
   Or.W{oh.run_open(False{}, evs), oh.queued(0n, evs), oh.compact_open(False{}, evs), oh.absent(0n, evs)}
 
-# due: the exit with the work held; not due: the worker lives on in w
 def oh.after_by(due: Bool, +busy: Bool, w: Or.W) -> Or.St:
   match due:
     case True{}:
@@ -242,11 +205,9 @@ def oh.after_by(due: Bool, +busy: Bool, w: Or.W) -> Or.St:
     case False{}:
       Or.Live{w}
 
-# the worker after the history evs, when it was live before its last event
 def oh.after(+window: Nat, +evs: List<&2, Or.Ev>) -> Or.St:
   oh.after_by(oh.due_at(window, evs), oh.folds_busy(evs), oh.state(evs))
 
-# the machine over a history and one more event: one more step
 def oh.go_snoc(+window: Nat, xs: List<&2, Or.Ev>, +e: Or.Ev, s: Or.St) -> {Or.go(window, oh.snoc(xs, e), s) == Or.step(window, Or.go(window, xs, s), e) : Or.St}:
   match xs:
     case Nil{}:
@@ -254,7 +215,6 @@ def oh.go_snoc(+window: Nat, xs: List<&2, Or.Ev>, +e: Or.Ev, s: Or.St) -> {Or.go
     case h <> t:
       oh.go_snoc(window, t, e, Or.step(window, s, h))
 
-# each fold over a history and one more event: its step on the fold
 def oh.run_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev, o: Bool) -> {oh.run_fold(oh.snoc(xs, e), o) == oh.run_ev(oh.run_fold(xs, o), e) : Bool}:
   match xs:
     case Nil{}:
@@ -297,7 +257,6 @@ def oh.sub_zero(p: Nat) -> {Nat.sub(p, 0n) == p : Nat}:
     case 1n+pp:
       {==}
 
-# a drain of the spec is the machine's
 def oh.drain(q: Nat) -> {Nat.sub(q, 1n) == Or.dec(q) : Nat}:
   match q:
     case 0n:
@@ -305,7 +264,6 @@ def oh.drain(q: Nat) -> {Nat.sub(q, 1n) == Or.dec(q) : Nat}:
     case 1n+p:
       oh.sub_zero(p)
 
-# the spec's steps on each field are the machine's step on the state
 def oh.apply_ev(e: Or.Ev, +r: Bool, +q: Nat, +c: Bool, +a: Nat) -> {Or.W{oh.run_ev(r, e), oh.queued_ev(q, e), oh.compact_ev(c, e), oh.absent_ev(a, e)} == Or.apply(Or.W{r, q, c, a}, e) : Or.W}:
   match e:
     case Or.RunStart{}:
@@ -325,8 +283,6 @@ def oh.apply_ev(e: Or.Ev, +r: Bool, +q: Nat, +c: Bool, +a: Nat) -> {Or.W{oh.run_
     case Or.Back{}:
       {==}
 
-# the state of a history and one more event: the machine's step on the
-# history's state
 def oh.state_snoc(+xs: List<&2, Or.Ev>, +e: Or.Ev) -> {oh.state(oh.snoc(xs, e)) == Or.apply(oh.state(xs), e) : Or.W}:
   Equal.trans(Or.W, oh.state(oh.snoc(xs, e)),
     Or.W{oh.run_ev(oh.run_fold(xs, False{}), e), oh.queued_ev(oh.queued_fold(xs, 0n), e), oh.compact_ev(oh.compact_fold(xs, False{}), e), oh.absent_ev(oh.absent_fold(xs, 0n), e)},
@@ -338,11 +294,9 @@ def oh.state_snoc(+xs: List<&2, Or.Ev>, +e: Or.Ev) -> {oh.state(oh.snoc(xs, e)) 
       oh.run_snoc(xs, e, False{}), oh.queued_snoc(xs, e, 0n), oh.compact_snoc(xs, e, False{}), oh.absent_snoc(xs, e, 0n)),
     oh.apply_ev(e, oh.run_fold(xs, False{}), oh.queued_fold(xs, 0n), oh.compact_fold(xs, False{}), oh.absent_fold(xs, 0n)))
 
-# the work the machine sees in a state, as the spec's busy flag
 def oh.busy(r: Bool, c: Bool, q: Nat) -> Bool:
   Bool.or(r, Bool.or(c, Nat.is_lt(0n, q)))
 
-# the machine's exit test is the spec's
 def oh.due(+window: Nat, r: Bool, c: Bool, +q: Nat, +a: Nat) -> {Or.exit_due(window, a, Or.W.work(Or.W{r, q, c, a})) == Orphan.orphan_due_by(window, oh.busy(r, c, q), a) : Bool}:
   match r:
     case True{}:
@@ -358,7 +312,6 @@ def oh.due(+window: Nat, r: Bool, c: Bool, +q: Nat, +a: Nat) -> {Or.exit_due(win
             case 1n+p:
               Orphan.orphan_work_exit_due(window, a)
 
-# the machine's exit or stay is the spec's
 def oh.put(d: Bool, r: Bool, c: Bool, +q: Nat, +a: Nat) -> {Or.check.put(d, Or.W{r, q, c, a}) == oh.after_by(d, oh.busy(r, c, q), Or.W{r, q, c, a}) : Or.St}:
   match d:
     case False{}:
@@ -382,7 +335,6 @@ def oh.check(+window: Nat, +r: Bool, +c: Bool, +q: Nat, +a: Nat) -> {Or.check(wi
   %Equal.sym(Bool, Or.exit_due(window, a, Or.W.work(Or.W{r, q, c, a})), Orphan.orphan_due_by(window, oh.busy(r, c, q), a), oh.due(window, r, c, q, a)) : {Or.check.put(_, Or.W{r, q, c, a}) == oh.after_by(Orphan.orphan_due_by(window, oh.busy(r, c, q), a), oh.busy(r, c, q), Or.W{r, q, c, a}) : Or.St}
   oh.put(Orphan.orphan_due_by(window, oh.busy(r, c, q), a), r, c, q, a)
 
-# a history and one more event is never empty: its exit check is the test
 def oh.due_snoc(+window: Nat, xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_due_by(window, oh.folds_busy(oh.snoc(xs, e)), oh.absent(0n, oh.snoc(xs, e))) == oh.due_at(window, oh.snoc(xs, e)) : Bool}:
   match xs:
     case Nil{}:
@@ -390,13 +342,11 @@ def oh.due_snoc(+window: Nat, xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_
     case h <> t:
       {==}
 
-# the machine's step after a history's state is the spec's after
 def oh.next(+window: Nat, +xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Or.check(window, Or.apply(oh.state(xs), e)) == oh.after(window, oh.snoc(xs, e)) : Or.St}:
   %oh.state_snoc(xs, e) : {Or.check(window, _) == oh.after(window, oh.snoc(xs, e)) : Or.St}
   %oh.due_snoc(window, xs, e) : {Or.check(window, oh.state(oh.snoc(xs, e))) == oh.after_by(_, oh.folds_busy(oh.snoc(xs, e)), oh.state(oh.snoc(xs, e))) : Or.St}
   oh.check(window, oh.run_fold(oh.snoc(xs, e), False{}), oh.compact_fold(oh.snoc(xs, e), False{}), oh.queued_fold(oh.snoc(xs, e), 0n), oh.absent_fold(oh.snoc(xs, e), 0n))
 
-# a live state is the history's state, and its last exit check was not due
 def oh.Inv(+window: Nat, +evs: List<&2, Or.Ev>, s: Or.St) -> Type:
   match s:
     case Or.Live{w}:
@@ -444,7 +394,6 @@ def oh.go_inv(+window: Nat, rest: List<&2, Or.Ev>, +pre: List<&2, Or.Ev>, +s: Or
       %oh.app_snoc(pre, h, t) : oh.Inv(window, _, Or.go(window, t, Or.step(window, s, h)))
       oh.go_inv(window, t, oh.snoc(pre, h), Or.step(window, s, h), oh.step_inv(window, pre, h, s, ok))
 
-# a live run: its state is its history's, its last exit check not due
 def oh.live(+window: Nat, +evs: List<&2, Or.Ev>, -w: Or.W, h: {Or.run(window, evs) == Or.Live{w} : Or.St}) -> oh.Inv(window, evs, Or.Live{w}):
   %h : oh.Inv(window, evs, _)
   oh.go_inv(window, evs, Nil{}, Or.Live{Or.W.empty()}, ({==}, {==}))
@@ -457,16 +406,11 @@ def oh.inv_due(+window: Nat, +evs: List<&2, Or.Ev>, -w: Or.W, p: oh.Inv(window, 
   (ew, nd) = p
   nd
 
-# one more event after a live history: the machine's step on the
-# history's state
 def oh.next_live(+window: Nat, +evs: List<&2, Or.Ev>, +e: Or.Ev, -w: Or.W, +live: {Or.run(window, evs) == Or.Live{w} : Or.St}) -> {Or.run(window, oh.snoc(evs, e)) == oh.after(window, oh.snoc(evs, e)) : Or.St}:
   %Equal.sym(Or.St, Or.go(window, oh.snoc(evs, e), Or.Live{Or.W.empty()}), Or.step(window, Or.run(window, evs), e), oh.go_snoc(window, evs, e, Or.Live{Or.W.empty()})) : {_ == oh.after(window, oh.snoc(evs, e)) : Or.St}
   %Equal.sym(Or.St, Or.run(window, evs), Or.Live{w}, live) : {Or.step(window, _, e) == oh.after(window, oh.snoc(evs, e)) : Or.St}
   %Equal.sym(Or.W, w, oh.state(evs), oh.inv_state(window, evs, w, oh.live(window, evs, w, live))) : {Or.check(window, Or.apply(_, e)) == oh.after(window, oh.snoc(evs, e)) : Or.St}
   oh.next(window, evs, e)
-
-# The history's declared state is the machine's
-# ---------------------------------------------
 
 def oh.and_true_r(a: Bool) -> {Bool.and(a, True{}) == a : Bool}:
   match a:
@@ -489,7 +433,6 @@ def oh.or_true_r(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
     case True{}:
       {==}
 
-# an end after every start: nothing stays open
 def oh.b_closed(a: Bool, n: Bool) -> {Bool.or(Bool.and(a, Bool.and(n, False{})), False{}) == False{} : Bool}:
   match a:
     case False{}:
@@ -501,7 +444,6 @@ def oh.b_closed(a: Bool, n: Bool) -> {Bool.or(Bool.and(a, Bool.and(n, False{})),
         case True{}:
           {==}
 
-# an event that neither starts nor ends keeps what is open
 def oh.b_kept(a: Bool, n: Bool, u: Bool) -> {Bool.or(Bool.and(a, Bool.and(n, True{})), u) == Bool.or(Bool.and(a, n), u) : Bool}:
   match a:
     case False{}:
@@ -513,7 +455,6 @@ def oh.b_kept(a: Bool, n: Bool, u: Bool) -> {Bool.or(Bool.and(a, Bool.and(n, Tru
         case True{}:
           {==}
 
-# a run end after a history and one more event
 def oh.no_run_end_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_no_run_end(oh.snoc(xs, e)) == Bool.and(Orphan.orphan_no_run_end(xs), Bool.not(Orphan.orphan_ends_run(e))) : Bool}:
   match xs:
     case Nil{}:
@@ -538,7 +479,6 @@ def oh.no_answer_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_no_answe
       %Equal.sym(Bool, Orphan.orphan_no_answer(oh.snoc(t, e)), Bool.and(Orphan.orphan_no_answer(t), Bool.not(Orphan.orphan_answers(e))), oh.no_answer_snoc(t, e)) : {Bool.and(Bool.not(Orphan.orphan_answers(h)), _) == Bool.and(Orphan.orphan_no_answer(h <> t), Bool.not(Orphan.orphan_answers(e))) : Bool}
       oh.and_assoc(Bool.not(Orphan.orphan_answers(h)), Orphan.orphan_no_answer(t), Bool.not(Orphan.orphan_answers(e)))
 
-# a run open after one event from a fresh worker
 def oh.run_unended_one(e: Or.Ev) -> {Orphan.orphan_run_unended([e]) == oh.run_ev(False{}, e) : Bool}:
   match e:
     case Or.RunStart{}:
@@ -577,7 +517,6 @@ def oh.run_unended_step(e: Or.Ev, a: Bool, n: Bool, u: Bool) -> {Bool.or(Bool.an
     case Or.Back{}:
       oh.b_kept(a, n, u)
 
-# a run open after a history and one more event: the machine's run step
 def oh.run_unended_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_run_unended(oh.snoc(xs, e)) == oh.run_ev(Orphan.orphan_run_unended(xs), e) : Bool}:
   match xs:
     case Nil{}:
@@ -625,8 +564,6 @@ def oh.compaction_unended_step(e: Or.Ev, a: Bool, n: Bool, u: Bool) -> {Bool.or(
     case Or.Back{}:
       oh.b_kept(a, n, u)
 
-# a compaction open after a history and one more event: the machine's
-# compaction step
 def oh.compaction_unended_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_compaction_unended(oh.snoc(xs, e)) == oh.compact_ev(Orphan.orphan_compaction_unended(xs), e) : Bool}:
   match xs:
     case Nil{}:
@@ -636,7 +573,6 @@ def oh.compaction_unended_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan
       %Equal.sym(Bool, Orphan.orphan_compaction_unended(oh.snoc(t, e)), oh.compact_ev(Orphan.orphan_compaction_unended(t), e), oh.compaction_unended_snoc(t, e)) : {Bool.or(Bool.and(Orphan.orphan_starts_compaction(h), Bool.and(Orphan.orphan_no_compaction_end(t), Bool.not(Orphan.orphan_ends_compaction(e)))), _) == oh.compact_ev(Orphan.orphan_compaction_unended(h <> t), e) : Bool}
       oh.compaction_unended_step(e, Orphan.orphan_starts_compaction(h), Orphan.orphan_no_compaction_end(t), Orphan.orphan_compaction_unended(t))
 
-# the queues and drains of a history and one more event
 def oh.queues_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_queues(oh.snoc(xs, e)) == Nat.add(Orphan.orphan_one_queue(e), Orphan.orphan_queues(xs)) : Nat}:
   match xs:
     case Nil{}:
@@ -653,8 +589,6 @@ def oh.drains_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_drains(oh.s
       %Equal.sym(Nat, Orphan.orphan_drains(oh.snoc(t, e)), Nat.add(Orphan.orphan_one_drain(e), Orphan.orphan_drains(t)), oh.drains_snoc(t, e)) : {Nat.add(Orphan.orphan_one_drain(h), _) == Nat.add(Orphan.orphan_one_drain(e), Orphan.orphan_drains(h <> t)) : Nat}
       LNat.add_lcomm(Orphan.orphan_one_drain(h), Orphan.orphan_one_drain(e), Orphan.orphan_drains(t))
 
-# one more queue: every stretch's excess rises by one, and the empty
-# stretch's 0 stays below the rest
 def oh.most_queue(d: Nat, q: Nat, +p: Nat) -> {Nat.max(Nat.sub(1n+q, d), 1n+p) == 1n+Nat.max(Nat.sub(q, d), p) : Nat}:
   match d:
     case 0n:
@@ -698,7 +632,6 @@ def oh.max_pred(x: Nat, +p: Nat) -> {Nat.max(Nat.sub(x, 1n), Nat.sub(p, 1n)) == 
           %Equal.sym(Nat, Nat.sub(pp, 0n), pp, oh.sub_zero(pp)) : {Nat.max(xp, _) == Nat.sub(Nat.max(xp, pp), 0n) : Nat}
           Equal.sym(Nat, Nat.sub(Nat.max(xp, pp), 0n), Nat.max(xp, pp), oh.sub_zero(Nat.max(xp, pp)))
 
-# one more drain: every stretch's excess falls by one (none stays none)
 def oh.most_drain(+q: Nat, +d: Nat, +p: Nat) -> {Nat.max(Nat.sub(q, 1n+d), Nat.sub(p, 1n)) == Nat.sub(Nat.max(Nat.sub(q, d), p), 1n) : Nat}:
   %Equal.sym(Nat, Nat.sub(q, 1n+d), Nat.sub(Nat.sub(q, d), 1n), oh.sub_succ(q, d)) : {Nat.max(_, Nat.sub(p, 1n)) == Nat.sub(Nat.max(Nat.sub(q, d), p), 1n) : Nat}
   oh.max_pred(Nat.sub(q, d), p)
@@ -741,8 +674,6 @@ def oh.most_step(e: Or.Ev, +q: Nat, +d: Nat, +p: Nat) -> {Nat.max(Nat.sub(Nat.ad
     case Or.Back{}:
       {==}
 
-# the inputs queued after a history and one more event: the machine's
-# queue step
 def oh.most_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_queued_most(oh.snoc(xs, e)) == oh.queued_ev(Orphan.orphan_queued_most(xs), e) : Nat}:
   match xs:
     case Nil{}:
@@ -772,7 +703,6 @@ def oh.unanswered_one(e: Or.Ev) -> {Orphan.orphan_unanswered_ms([e]) == oh.absen
     case Or.Back{}:
       {==}
 
-# an answer after every absence: none counts
 def oh.ms_answered(nb: Bool, m: Nat) -> {Nat.add(Bool.pick(Nat, Bool.and(nb, False{}), m, 0n), 0n) == 0n : Nat}:
   match nb:
     case False{}:
@@ -780,7 +710,6 @@ def oh.ms_answered(nb: Bool, m: Nat) -> {Nat.add(Bool.pick(Nat, Bool.and(nb, Fal
     case True{}:
       {==}
 
-# one more absence of g ms adds g
 def oh.ms_gone(nb: Bool, +m: Nat, +g: Nat, +a: Nat) -> {Nat.add(Bool.pick(Nat, Bool.and(nb, True{}), m, 0n), Nat.add(g, a)) == Nat.add(g, Nat.add(Bool.pick(Nat, nb, m, 0n), a)) : Nat}:
   match nb:
     case False{}:
@@ -788,7 +717,6 @@ def oh.ms_gone(nb: Bool, +m: Nat, +g: Nat, +a: Nat) -> {Nat.add(Bool.pick(Nat, B
     case True{}:
       LNat.add_lcomm(m, g, a)
 
-# any other event keeps the absences counted
 def oh.ms_kept(nb: Bool, m: Nat, a: Nat) -> {Nat.add(Bool.pick(Nat, Bool.and(nb, True{}), m, 0n), a) == Nat.add(Bool.pick(Nat, nb, m, 0n), a) : Nat}:
   match nb:
     case False{}:
@@ -815,8 +743,6 @@ def oh.unanswered_step(e: Or.Ev, nb: Bool, +m: Nat, +a: Nat) -> {Nat.add(Bool.pi
     case Or.Back{}:
       oh.ms_answered(nb, m)
 
-# the ms absent after a history and one more event: the machine's absence
-# step
 def oh.unanswered_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_unanswered_ms(oh.snoc(xs, e)) == oh.absent_ev(Orphan.orphan_unanswered_ms(xs), e) : Nat}:
   match xs:
     case Nil{}:
@@ -826,8 +752,6 @@ def oh.unanswered_snoc(xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_unanswe
       %Equal.sym(Nat, Orphan.orphan_unanswered_ms(oh.snoc(t, e)), oh.absent_ev(Orphan.orphan_unanswered_ms(t), e), oh.unanswered_snoc(t, e)) : {Nat.add(Bool.pick(Nat, Bool.and(Orphan.orphan_no_answer(t), Bool.not(Orphan.orphan_answers(e))), Orphan.orphan_gone_ms(h), 0n), _) == oh.absent_ev(Orphan.orphan_unanswered_ms(h <> t), e) : Nat}
       oh.unanswered_step(e, Orphan.orphan_no_answer(t), Orphan.orphan_gone_ms(h), Orphan.orphan_unanswered_ms(t))
 
-# the declared state of a history and one more event: the machine's step
-# on the history's declared state
 def oh.declared_snoc(+xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_declared(oh.snoc(xs, e)) == Or.apply(Orphan.orphan_declared(xs), e) : Or.W}:
   Equal.trans(Or.W, Orphan.orphan_declared(oh.snoc(xs, e)),
     Or.W{oh.run_ev(Orphan.orphan_run_unended(xs), e), oh.queued_ev(Orphan.orphan_queued_most(xs), e), oh.compact_ev(Orphan.orphan_compaction_unended(xs), e), oh.absent_ev(Orphan.orphan_unanswered_ms(xs), e)},
@@ -839,7 +763,6 @@ def oh.declared_snoc(+xs: List<&2, Or.Ev>, +e: Or.Ev) -> {Orphan.orphan_declared
       oh.run_unended_snoc(xs, e), oh.most_snoc(xs, e), oh.compaction_unended_snoc(xs, e), oh.unanswered_snoc(xs, e)),
     oh.apply_ev(e, Orphan.orphan_run_unended(xs), Orphan.orphan_queued_most(xs), Orphan.orphan_compaction_unended(xs), Orphan.orphan_unanswered_ms(xs)))
 
-# the machine's per-field folds agree with the declared state
 def oh.Agree(+xs: List<&2, Or.Ev>) -> Type:
   {oh.state(xs) == Orphan.orphan_declared(xs) : Or.W}
 
@@ -857,7 +780,6 @@ def oh.agree_go(rest: List<&2, Or.Ev>, +pre: List<&2, Or.Ev>, ok: oh.Agree(pre))
       %oh.app_snoc(pre, h, t) : oh.Agree(_)
       oh.agree_go(t, oh.snoc(pre, h), oh.agree_step(pre, h, ok))
 
-# every history: its folds' state is its declared state
 def oh.agree(+xs: List<&2, Or.Ev>) -> {oh.state(xs) == Orphan.orphan_declared(xs) : Or.W}:
   oh.agree_go(xs, Nil{}, {==})
 
@@ -871,16 +793,11 @@ def oh.w_absent(w: Or.W) -> Nat:
     case Or.W{r, q, c, a}:
       a
 
-# the folds' work is the declared work
 def oh.busy_eq(+ys: List<&2, Or.Ev>) -> {oh.folds_busy(ys) == Orphan.orphan_declared_busy(ys) : Bool}:
   Equal.cong(Or.W, Bool, w => oh.w_busy(w), oh.state(ys), Orphan.orphan_declared(ys), oh.agree(ys))
 
-# the folds' absence is the declared absence
 def oh.absent_eq(+ys: List<&2, Or.Ev>) -> {oh.absent(0n, ys) == Orphan.orphan_unanswered_ms(ys) : Nat}:
   Equal.cong(Or.W, Nat, w => oh.w_absent(w), oh.state(ys), Orphan.orphan_declared(ys), oh.agree(ys))
-
-# The exit after one more event
-# -----------------------------
 
 def oh.exited_after(d: Bool, +b: Bool, s: Or.W) -> {Orphan.orphan_exited(oh.after_by(d, b, s)) == d : Bool}:
   match d:
@@ -889,7 +806,6 @@ def oh.exited_after(d: Bool, +b: Bool, s: Or.W) -> {Orphan.orphan_exited(oh.afte
     case False{}:
       {==}
 
-# the exit with the work held b
 def oh.held(+b: Bool) -> Or.Out:
   Or.Out{Orphan.orphan_exit_spec(Orphan.orphan_work_of(b)), Orphan.orphan_work_of(b), b, False{}}
 
@@ -947,8 +863,6 @@ def ps.ow_apply(w: Or.W, e: Or.Ev) -> {Orphan.ow_apply(w, e) == Or.apply(w, e) :
         case Or.Back{}:
           {==}
 
-# the spec's decision is the model's: with work, the window passed twice
-# (orphan_work_exit_due)
 def ps.ow_due(+window: Nat, +a: Nat, k: Or.Work) -> {Orphan.or_due(Some{window}, a, k) == Or.exit_due(window, a, k) : Bool}:
   match k:
     case Or.Idle{}:

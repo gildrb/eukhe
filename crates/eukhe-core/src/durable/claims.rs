@@ -61,7 +61,6 @@ impl Claims {
     self.state().release_pending = false;
   }
 
-  /// A detached job can outlive the run that started it.
   pub(crate) fn hold(self: &Arc<Self>) -> impl Send + Sync + 'static {
     self.state().jobs += 1;
     Job(Arc::clone(self))
@@ -76,8 +75,6 @@ impl Claims {
     }
   }
 
-  /// Check the entire batch before publishing anything. A failed write
-  /// leaves the previous lease held and its replacement unlocked.
   pub(crate) fn claim(&self, paths: &[PathBuf]) -> Result<()> {
     let mut state = self.state();
     let mine = state.lease.as_ref();
@@ -130,8 +127,6 @@ impl Claims {
     Ok(())
   }
 
-  /// Return the still-held directory lock so a claim publishes under
-  /// the same lock as its conflict check. Never wait for a live writer.
   fn scan(
     &self,
     mine: Option<&Lease>,
@@ -168,7 +163,6 @@ impl Claims {
         }
       }
     }
-    // Never mutate a directory while walking it.
     for path in stale {
       fs::remove_file(path)?;
     }

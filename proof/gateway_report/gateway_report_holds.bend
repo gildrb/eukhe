@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW gateway_report_holds
-#
-# PROOF: by the answer: a text or a failure is held; nothing and a stop
-# contradict k.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/gateway_report.bend as Gr

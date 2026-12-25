@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area cron share: list
-
 import Base
 import ../../../bend/cron.bend as Cr
 import ./logic.bend as LALogic

@@ -52,7 +52,6 @@ async fn stops_without_outcomes_and_starts_no_fresh_phase_or_abort_invocation_wh
         async move {
           advance(&runtime, Two::Two, &cx).await?;
           reached.resolve(());
-          // Ignores signals and returns normally once released; the closing rule wins over the next phase.
           proceed.await;
           Ok(())
         }
@@ -106,9 +105,6 @@ static CLOSE_NOTES: SessionDoc<Text> = match SessionDoc::define(DocDefinition {
   Err(_) => panic!("test.close-notes has a valid version"),
 };
 
-/// The listener runs as a task spawned when the signal aborts (Rust signals
-/// have no synchronous listeners); its commit is still issued after close
-/// sealed admission.
 #[tokio::test]
 async fn seals_admission_before_signalling_handlers_and_stops_watches_before_joining_them() {
   let reached = deferred::<()>();
@@ -130,7 +126,6 @@ async fn seals_admission_before_signalling_handlers_and_stops_watches_before_joi
         watch_end.clone(),
       );
       async move {
-        // Uses a context close does not cancel, then waits for the watch to close.
         let watch = runtime
           .watch_doc(&CLOSE_NOTES, (), context())
           .await?
@@ -174,7 +169,6 @@ async fn seals_admission_before_signalling_handlers_and_stops_watches_before_joi
   assert_eq!(lock(&watch_end).take(), Some(WatchEnd::SessionClosed));
 }
 
-/// Install a run handler that holds commits and queues a blocker commit.
 fn hold_and_block(
   storage: &Arc<ControlledStorage>,
   held: &Shared<Option<Gate>>,
@@ -259,7 +253,6 @@ async fn starts_no_abort_handler_whose_reservation_settles_while_closing() {
   assert_eq!(writes[0].state.status(), TaskStatus::Running);
 }
 
-/// Task records of the last commit.
 fn last_task_writes(storage: &ControlledStorage) -> Vec<crate::types::AnyTaskRecord> {
   storage
     .last_commit()
@@ -289,7 +282,6 @@ async fn rejects_a_runtime_commit_that_was_queued_on_the_line_when_close_sealed_
     move |_task, runtime: StepRuntime, _cx: Context| {
       hold_and_block(&storage, &held, &harness_ref, &runtime);
       *lock(&queued) = Some(tokio::spawn(complete(&runtime, (), context())));
-      // Ignores the close signal, so the invocation is still alive when the queued commit reaches the line.
       let proceed = proceed.wait();
       async move {
         proceed.await;
@@ -317,8 +309,6 @@ async fn rejects_a_runtime_commit_that_was_queued_on_the_line_when_close_sealed_
   assert_eq!(task_writes(&storage.commits(), id.erase()).len(), 2);
 }
 
-/// Registry reader that closes the Harness from inside the step's snapshot
-/// refresh, once armed.
 struct ClosingReader {
   registry: Registry,
   harness: Shared<Option<Harness>>,
@@ -347,7 +337,6 @@ async fn starts_no_next_phase_when_close_seals_during_a_step_that_decided_to_con
   let harness_slot: Shared<Option<Harness>> = shared(None);
   let closing: Shared<Option<JoinHandle<SessionResult<()>>>> = shared(None);
   let close_on_snapshot = Arc::new(AtomicBool::new(false));
-  // The step refreshes the snapshot after progress, inside its line callback and after its closing check.
   let reader = ClosingReader {
     registry: registry.clone(),
     harness: harness_slot.clone(),

@@ -32,18 +32,12 @@ use crate::utils::stream_idle::StreamIdle;
 use crate::utils::stream_repeat::StreamRepeat;
 use crate::utils::transcript::normalize_context;
 
-/// Transforms fully assembled model/auth/request headers before provider
-/// dispatch: TS `ModelsRequestTransforms.transformHeaders`.
 pub type TransformHeadersFn =
   Arc<dyn Fn(ProviderHeaders) -> BoxFuture<'static, Result<ProviderHeaders, Thrown>> + Send + Sync>;
 
-/// Provider request options plus the Models-only request transforms: TS
-/// `ProviderRequestOptions & ModelsRequestTransforms`.
 #[derive(Clone, Default)]
 pub struct ModelsRequestOptions<O> {
   pub options: O,
-  /// Runs once, after auth and explicit headers merged; never reaches the
-  /// provider.
   pub transform_headers: Option<TransformHeadersFn>,
 }
 
@@ -66,21 +60,13 @@ impl<O> From<O> for ModelsRequestOptions<O> {
   }
 }
 
-/// TS `ModelsApiStreamOptions<TApi>`.
 pub type ModelsApiStreamOptions = ModelsRequestOptions<ProviderStreamOptions>;
-/// TS `ModelsSimpleStreamOptions`.
 pub type ModelsSimpleStreamOptions = ModelsRequestOptions<SimpleStreamOptions>;
-/// TS `ModelsDeferredFetchOptions`.
 pub type ModelsDeferredFetchOptions = ModelsRequestOptions<DeferredFetchOptions>;
-/// TS `ModelsDeferredCancelOptions`.
 pub type ModelsDeferredCancelOptions = ModelsRequestOptions<DeferredCancelOptions>;
-/// TS `ModelsImagesOptions`.
 pub type ModelsImagesOptions = ModelsRequestOptions<ImagesOptions>;
-/// TS `ModelsClassifierOptions`.
 pub type ModelsClassifierOptions = ModelsRequestOptions<ClassifierOptions>;
 
-/// Access to the shared [`ProviderRequestOptions`] inside each request
-/// options type.
 pub(crate) trait RequestOptions<M>: Send + 'static {
   fn request(&self) -> &ProviderRequestOptions<M>;
   fn request_mut(&mut self) -> &mut ProviderRequestOptions<M>;
@@ -154,8 +140,6 @@ impl Models {
     })
   }
 
-  /// Resolves auth for `model` and merges it into the request: explicit
-  /// request options win per field; the Models-only transform runs last.
   pub(super) async fn apply_auth<M: CatalogModel, O: RequestOptions<M>>(
     &self,
     model: &M,
@@ -194,8 +178,6 @@ impl Models {
       headers = Some(transform(headers.unwrap_or_default()).await?);
     }
     let request_env = request.env.take();
-    // The request env wins per key: extend keeps the resolved map's
-    // order and overwrites its values; neither side set means no env.
     let env: Option<ProviderEnv> =
       resolution
         .env
@@ -215,13 +197,6 @@ impl Models {
     Ok((request_model, provider_options))
   }
 
-  /// Issue a chat request with resolved auth. When the request rode the
-  /// stored OAuth credential and the provider rejects it as
-  /// unauthenticated before any content, that credential is refreshed
-  /// once and the request re-issued: a provider can retire a token its
-  /// local expiry still calls valid (revocation, a peer client's
-  /// rotation, clock skew), and only that expiry ever triggers a refresh
-  /// otherwise, so every later request would fail the same way.
   async fn issue_with_reauth<O: RequestOptions<Model> + Clone>(
     &self,
     request: &Model,
@@ -252,8 +227,6 @@ impl Models {
     let (Some(oauth), Some(used)) = (oauth, used) else {
       return Ok(first);
     };
-    // Hold the first events until the attempt shows content or ends:
-    // only an error before any content is retried.
     let mut events = first.events();
     let mut held = Vec::new();
     let rejected = loop {
@@ -321,11 +294,6 @@ impl Models {
     Ok(relay)
   }
 
-  /// Streams a chat request with full (API-specific) options. Setup
-  /// failures (unknown provider, missing auth) end the stream with an
-  /// error event. The stream runs under the stream-idle deadline
-  /// (`stream_idle_timeout_ms`, [`StreamIdle`]) and the repetition guard
-  /// (`stream_repeat_limit`, [`StreamRepeat`]).
   #[must_use]
   pub fn stream(
     &self,
@@ -358,7 +326,6 @@ impl Models {
     })
   }
 
-  /// [`Models::stream`] resolved to the final message.
   pub async fn complete(
     &self,
     model: &Model,
@@ -368,8 +335,6 @@ impl Models {
     self.stream(model, context, options).into_result().await
   }
 
-  /// Streams a chat request with provider-neutral options, under the
-  /// stream-idle deadline and the repetition guard like [`Models::stream`].
   #[must_use]
   pub fn stream_simple(
     &self,
@@ -402,7 +367,6 @@ impl Models {
     })
   }
 
-  /// [`Models::stream_simple`] resolved to the final message.
   pub async fn complete_simple(
     &self,
     model: &Model,
@@ -415,8 +379,6 @@ impl Models {
       .await
   }
 
-  /// Streams the continuation of a deferred response, under the
-  /// stream-idle deadline like [`Models::stream`].
   #[must_use]
   pub fn stream_deferred(
     &self,
@@ -452,7 +414,6 @@ impl Models {
     })
   }
 
-  /// [`Models::stream_deferred`] resolved to the final message.
   pub async fn fetch_deferred(
     &self,
     model: &Model,
@@ -465,13 +426,7 @@ impl Models {
       .await
   }
 
-  /// Best-effort cancellation of a deferred response.
-  ///
   /// # Errors
-  ///
-  /// `ModelsError` "provider" for an unknown provider or a provider
-  /// without deferred cancellation; "auth" when the provider is
-  /// unconfigured; the provider's cancellation failure.
   pub async fn cancel_deferred(
     &self,
     model: &Model,
@@ -516,9 +471,6 @@ impl Models {
     Ok(generate_images(&request_model, context, request_options).await)
   }
 
-  /// Generates images through the owning provider with auth resolved like
-  /// [`Models::stream`]. Never fails: unknown providers, unconfigured auth,
-  /// and providers without image generation return an error result.
   pub async fn generate_images(
     &self,
     model: &ImageModel,
@@ -555,7 +507,6 @@ impl Models {
     Ok(classify(&request_model, context, request_options).await)
   }
 
-  /// Classifies structured state through the owning provider. Never fails.
   pub async fn classify(
     &self,
     model: &ClassifierModel,

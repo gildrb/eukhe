@@ -2,27 +2,8 @@ import Base
 import ./wire.bend as W
 import ./infer_threshold.bend as M
 
-# ffi_infer_threshold: which compaction threshold a request's context is
-# over and where a compaction cuts (bend/infer_threshold.bend `plan`;
-# bend/infer.bend section 5) as an entry of the compiled Bend core. Rust
-# (crates/eukhe-durable compaction/range.rs `plan`) counts the tokens,
-# sizes the entries and rounds the policy's reserve and margin up to whole
-# tokens; the model decides.
-# Request (a record): compaction on (Bool), the request's tokens, the
-# tokens the last turn reached (0: no turn since the last compaction), the
-# model's window (0: unknown), the reserve, the margin, keepRecentTokens,
-# full, the entries' sizes newest first (a list), the cuts (a list); a
-# reserve or a margin is 0 then n (n tokens) | 1 then n (-(1+n) tokens).
-# Reply: the threshold 0 none | 1 the background threshold | 2 the
-# blocking threshold, then the cut 0 none | 1 then how many entries it
-# keeps. Any other input: the error form.
-
-# A request of the entry
 type Req is Data:
   Req{on: Bool, t: Nat, last: Nat, w: Nat, r: M.Z, m: M.Z, keep: Nat, full: Nat, xs: List<&2, Nat>, cuts: List<&2, Nat>}
-
-# Decoding
-# --------
 
 def get_z.up(d: W.Dec<Nat>) -> W.Dec<M.Z>:
   match d:
@@ -124,12 +105,8 @@ def get_req.go(d: W.Dec<Bool>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_bool(s))
-
-# Encoding
-# --------
 
 def put_over(o: M.Over, rest: String) -> String:
   match o:
@@ -152,7 +129,6 @@ def put_plan(p: M.Plan) -> String:
     case M.Plan{o, c}:
       put_over(o, put_cut(c))
 
-# the answer to a request
 def answer(q: Req) -> String:
   match q:
     case Req{on, t, last, w, r, m, keep, full, xs, cuts}:

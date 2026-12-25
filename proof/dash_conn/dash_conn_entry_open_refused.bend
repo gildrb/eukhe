@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dash_conn_entry_open_refused
-#
-# PROOF: by cases on the input: it is not empty, so the open is refused
-# (computes); the empty input contradicts the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_dash.bend as FDa

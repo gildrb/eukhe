@@ -29,15 +29,10 @@ const READY_STATE_OPEN: u16 = 1;
 const READY_STATE_CLOSING: u16 = 2;
 const READY_STATE_CLOSED: u16 = 3;
 
-/// Close code the runtime reports for a close frame without a status.
 const CLOSE_CODE_NO_STATUS: u16 = 1005;
-/// Close code the runtime reports for a socket death without a close frame.
 const CLOSE_CODE_ABNORMAL: u16 = 1006;
-/// Close code the runtime reports for frames it cannot parse.
 const CLOSE_CODE_PROTOCOL: u16 = 1002;
-/// Close code for a message the runtime refuses as too big.
 const CLOSE_CODE_TOO_BIG: u16 = 1009;
-/// The runtime's close reason for an abrupt socket death.
 const CONNECTION_ENDED_REASON: &str = "Connection ended";
 
 enum Command {
@@ -61,15 +56,12 @@ impl Shared {
   }
 }
 
-/// A tokio-tungstenite socket driven by a worker task.
 pub(crate) struct TungsteniteWebSocket {
   shared: Arc<Shared>,
   commands: mpsc::UnboundedSender<Command>,
 }
 
 impl TungsteniteWebSocket {
-  /// `new WebSocket(url, { headers })`: starts connecting in the
-  /// background; `open` (or `error` + `close`) follows.
   pub(crate) fn connect(
     url: &str,
     headers: IndexMap<String, String>,
@@ -141,7 +133,6 @@ impl WebSocketLike for TungsteniteWebSocket {
       .shared
       .ready_state
       .store(READY_STATE_CLOSING, Ordering::SeqCst);
-    // The worker is gone once the socket closed on its own.
     let _ = self.commands.send(Command::Close(code, reason.to_owned()));
   }
 
@@ -156,7 +147,6 @@ impl WebSocketLike for TungsteniteWebSocket {
 
 type Socket = WebSocketStream<tokio_tungstenite::MaybeTlsStream<TcpStream>>;
 
-/// HTTP `CONNECT` tunnel through `proxy` to the request's host.
 async fn tunnel(proxy: &Url, host: &str, port: u16) -> std::io::Result<TcpStream> {
   let proxy_host = proxy.host_str().unwrap_or_default();
   let proxy_port = proxy.port_or_known_default().unwrap_or(80);
@@ -210,7 +200,6 @@ async fn open(request: Request, proxy: Option<&Url>) -> Result<Socket, WsError> 
   Ok(socket)
 }
 
-/// The Bun connect-failure text.
 fn connect_failure_message(url: &str, error: &WsError) -> String {
   let cause = match error {
     WsError::Io(io) => {
@@ -238,7 +227,6 @@ fn connect_failure_message(url: &str, error: &WsError) -> String {
   format!("WebSocket connection to '{url}' failed: {cause}")
 }
 
-/// The Bun close event for a socket or frame failure.
 fn read_failure_close(error: &WsError) -> (u16, String) {
   match error {
     WsError::Capacity(CapacityError::MessageTooLong { .. }) => (CLOSE_CODE_TOO_BIG, String::new()),
@@ -272,7 +260,6 @@ async fn run(
 ) {
   let socket = tokio::select! {
       command = commands.recv() => {
-          // `close()` (or dropping the socket) while connecting.
           if command.is_some() {
               shared.closed(CLOSE_CODE_ABNORMAL, "", false);
           }
@@ -303,7 +290,6 @@ async fn run(
     )
     .is_err()
   {
-    // Closed between the handshake and here.
     let (mut sink, _) = socket.split();
     let _ = sink.close().await;
     shared.closed(CLOSE_CODE_ABNORMAL, "", false);
@@ -334,7 +320,6 @@ async fn run(
                 }
             }
             None => {
-                // Every handle is gone: nobody can observe the socket.
                 commands_open = false;
                 let _ = sink.close().await;
             }

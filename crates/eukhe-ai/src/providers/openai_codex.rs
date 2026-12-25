@@ -7,7 +7,6 @@ use crate::auth::oauth::load_openai_codex_oauth;
 use crate::auth::{lazy_oauth, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `openaiCodexProvider()`.
 #[must_use]
 pub fn openai_codex_provider() -> Provider {
   build_provider(CreateProviderOptions {

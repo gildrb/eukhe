@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW line_steps
-# Induction on the tries, generalized over the calls made so far: driving
-# the steps from a line with `made` calls behind it is `line.go` with
-# `made` more calls. Each reply ends the line the way line.go ends it, or
-# asks with one more call made and one try less (the induction hypothesis,
-# shifted by one call).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 import ../base/nat.bend as LNat
 
-# a line with k more calls
 def lsx.plus(k: Nat, o: C.Line) -> C.Line:
   match o:
     case C.Line{c, l}:
@@ -28,7 +20,6 @@ def lsx.shift(-k: Nat, o: C.Line) -> {lsx.plus(1n+k, o) == lsx.plus(k, C.Line.mo
       %LNat.add_succ(c, k) : {C.Line{Nat.add(c, 1n+k), l} == C.Line{_, l} : C.Line}
       {==}
 
-# a line that ended stays ended, whatever replies are left
 def lsx.ends(rs: List<&2, C.Reply>, -c: Nat, -e: C.Fin, -node: Nat) -> {C.line.drive(rs, C.Ends{c, e}, node) == C.Line{c, C.Fin.line(node, e)} : C.Line}:
   match rs:
     case Nil{}:
@@ -36,8 +27,6 @@ def lsx.ends(rs: List<&2, C.Reply>, -c: Nat, -e: C.Fin, -node: Nat) -> {C.line.d
     case x <> y:
       {==}
 
-# a reply of a text to a line with 1+p tries left: the step and line.go
-# take the same end; an ask is the induction hypothesis ih
 def lsx.says(fit: Bool, less: Bool, p: Nat, +made: Nat, +node: Nat, +best: Maybe<&2, List<&2, C.W>>, +input: List<&2, C.W>, +ws: List<&2, C.W>, +len: Nat, +rest: List<&2, C.Reply>,
   ih: {C.line.drive(rest, C.line.again(p, C.Lst{p, 1n+made, node, Some{ws}, len, input}), node) == lsx.plus(1n+made, C.line.go(p, node, Some{ws}, len, rest, input)) : C.Line})
   -> {C.line.drive(rest, C.line.says(fit, less, p, made, node, best, input, ws, len), node) == lsx.plus(made, C.line.next(fit, less, ws, node, best, input, C.line.go(p, node, Some{ws}, len, rest, input))) : C.Line}:
@@ -60,7 +49,6 @@ def lsx.says(fit: Bool, less: Bool, p: Nat, +made: Nat, +node: Nat, +best: Maybe
           Equal.trans(C.Line, C.line.drive(rest, C.Asks{C.Lst{1n+q, 1n+made, node, Some{ws}, len, input}}, node), lsx.plus(1n+made, C.line.go(1n+q, node, Some{ws}, len, rest, input)), lsx.plus(made, C.Line.more(C.line.go(1n+q, node, Some{ws}, len, rest, input))),
             ih, lsx.shift(made, C.line.go(1n+q, node, Some{ws}, len, rest, input)))
 
-# an empty reply ends the line with the best reply, else the input, cut
 def lsx.empty(p: Nat, +made: Nat, +node: Nat, best: Maybe<&2, List<&2, C.W>>, +bl: Nat, rest: List<&2, C.Reply>, +input: List<&2, C.W>) -> {C.line.drive(C.Says{Nil{}} <> rest, C.line.again(1n+p, C.Lst{1n+p, made, node, best, bl, input}), node) == lsx.plus(made, C.line.go(1n+p, node, best, bl, C.Says{Nil{}} <> rest, input)) : C.Line}:
   match best:
     case None{}:

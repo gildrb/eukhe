@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW parked_names_held
-#
-# PROOF of LAW parked_names_held: by the state and the event: each
-# computes to the parked boundary the table names.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

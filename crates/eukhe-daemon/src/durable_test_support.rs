@@ -20,13 +20,10 @@ pub(crate) fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// One faux text answer.
 pub(crate) fn answer(text: &str) -> FauxResponseStep {
   faux_assistant_message(text, FauxAssistantMessageOptions::default()).into()
 }
 
-/// A temp agent dir, project cwd, and a faux provider shared by every
-/// session the fixture opens.
 pub(crate) struct Fixture {
   pub(crate) dir: tempfile::TempDir,
   pub(crate) agent_dir: PathBuf,
@@ -57,7 +54,6 @@ impl Fixture {
     }
   }
 
-  /// Write the agent's global `settings.json`.
   pub(crate) fn settings(&self, settings: &serde_json::Value) {
     std::fs::write(
       self.agent_dir.join("settings.json"),
@@ -94,7 +90,6 @@ impl Fixture {
     config
   }
 
-  /// Open (or reopen) the session `session_id`.
   pub(crate) async fn open(&self, session_id: &str) -> EukheSession {
     open_session(self.config(session_id), cx())
       .await
@@ -102,7 +97,6 @@ impl Fixture {
   }
 }
 
-/// Open `SESSION_ID` the way the worker hosts it (lease, open, resume).
 pub(crate) async fn hosted(fixture: &Fixture) -> std::sync::Arc<crate::worker::HostedSession> {
   let request = crate::worker::durable_host::HostRequest {
     config: fixture.config(SESSION_ID),
@@ -115,7 +109,6 @@ pub(crate) async fn hosted(fixture: &Fixture) -> std::sync::Arc<crate::worker::H
   )
 }
 
-/// Run one turn on `conversation` answered by `reply`.
 pub(crate) async fn ask(fixture: &Fixture, conversation: &Conversation, text: &str, reply: &str) {
   fixture.faux.append_responses(vec![answer(reply)]);
   conversation
@@ -127,7 +120,6 @@ pub(crate) async fn ask(fixture: &Fixture, conversation: &Conversation, text: &s
     .expect("answered");
 }
 
-/// The conversation's entries, oldest first.
 pub(crate) async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   let page = conversation
     .entries(ConversationEntryQuery::default(), 10_000, None, cx())
@@ -136,8 +128,6 @@ pub(crate) async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   page.items.into_iter().rev().collect()
 }
 
-/// The user inputs of `conversation`, oldest first: each text with the
-/// loop iteration that sent it (`None`: not the loop's).
 pub(crate) async fn loop_sends(conversation: &Conversation) -> Vec<(String, Option<u64>)> {
   use eukhe_durable::entries::{UserData, USER_ENTRY};
   use eukhe_durable::types::EntryData;
@@ -175,7 +165,6 @@ pub(crate) async fn loop_sends(conversation: &Conversation) -> Vec<(String, Opti
     .collect()
 }
 
-/// The entry kinds of the conversation, oldest first.
 pub(crate) async fn kinds(conversation: &Conversation) -> Vec<String> {
   entries(conversation)
     .await
@@ -184,10 +173,6 @@ pub(crate) async fn kinds(conversation: &Conversation) -> Vec<String> {
     .collect()
 }
 
-/// A worker `create`d on a fresh durable session (temp agent dir, `work/`
-/// cwd) whose faux script answers `responses` (the script's `responses`
-/// array) in order. The temp dir lives
-/// as long as the returned guard.
 pub(crate) async fn created_worker(
   active_session_id: &str,
   responses: serde_json::Value,
@@ -195,7 +180,6 @@ pub(crate) async fn created_worker(
   created_worker_with(active_session_id, responses, serde_json::json!({})).await
 }
 
-/// [`created_worker`] with extra `create` payload fields (`noSession`, ...).
 pub(crate) async fn created_worker_with(
   active_session_id: &str,
   responses: serde_json::Value,
@@ -224,14 +208,11 @@ pub(crate) async fn created_worker_with(
   (dir, worker)
 }
 
-/// The hosted session's main-conversation entries, oldest first.
 pub(crate) async fn worker_entries(worker: &crate::worker::Worker) -> Vec<EntryRecord> {
   let hosted = worker.session.get().expect("a hosted session");
   entries(&hosted.main().expect("main conversation")).await
 }
 
-/// The wire messages (`entry_wire_message`) of the main-conversation
-/// entries of `kind`, oldest first.
 pub(crate) async fn worker_rows(
   worker: &crate::worker::Worker,
   kind: &str,
@@ -244,8 +225,6 @@ pub(crate) async fn worker_rows(
     .collect()
 }
 
-/// Poll until the worker's shown conversation reads `busy` (a run started or
-/// ended on the event bridge).
 pub(crate) async fn wait_busy(worker: &crate::worker::Worker, busy: bool) {
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
   loop {
@@ -261,8 +240,6 @@ pub(crate) async fn wait_busy(worker: &crate::worker::Worker, busy: bool) {
   }
 }
 
-/// The main conversation's queued inbox items as `(mode, preview)` pairs
-/// (`write` rows preview empty), in inbox order.
 pub(crate) async fn worker_inbox(worker: &crate::worker::Worker) -> Vec<(String, String)> {
   use eukhe_durable::harness::{InboxItem, InboxState, INBOX_DOC};
   let hosted = worker.session.get().expect("a hosted session");

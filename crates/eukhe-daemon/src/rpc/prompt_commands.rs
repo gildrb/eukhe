@@ -18,19 +18,7 @@ use super::error::RpcCommandError;
 use super::protocol::{self, ResponseData};
 use super::reads::{is_busy, rpc_context};
 
-/// `prompt` (TS `connection.prompt(message, {images, streamingBehavior,
-/// source: "rpc"})`): admission-level success — the response fires once
-/// the input is durably admitted (TS `preflightResult` over
-/// `returnAfterAccepted: true`; the run's events follow on the ordered
-/// stream, buffered behind the response). A busy conversation queues the
-/// input per `streamingBehavior` and refuses it without one. Session
-/// commands (`/compact`, `/refine`, `/auto`, `/autonomous`) execute
-/// through the shared durable executor, which commits their rows.
-///
 /// # Errors
-///
-/// A missing message, the busy refusal, the admission failure, and the
-/// admitted session command's own error.
 pub(crate) async fn prompt(
   state: &Arc<RpcState>,
   payload: &Value,
@@ -51,8 +39,6 @@ pub(crate) async fn prompt(
     run_session_command(state, session, &main, &command, &cx).await?;
     return Ok(ResponseData::Absent);
   }
-  // A prompt without a `streamingBehavior` that reaches a busy
-  // conversation is refused below: its prefix asks nothing of the run.
   let message = if behavior.is_none() && is_busy(session.harness(), main.id(), &cx).await? {
     message.to_owned()
   } else {
@@ -75,7 +61,6 @@ pub(crate) async fn prompt(
   Ok(ResponseData::Absent)
 }
 
-/// Whether a submission failed because the conversation was busy.
 fn is_busy_refusal(error: &SessionError) -> bool {
   if let SessionError::Other(inner) = error {
     inner.downcast_ref::<ConversationBusy>().is_some()
@@ -84,10 +69,6 @@ fn is_busy_refusal(error: &SessionError) -> bool {
   }
 }
 
-/// Execute one session command the prompt admitted. A `/compact` waits
-/// for its compaction task, so the response reports the compaction's
-/// failure and the compaction frames (buffered behind the response) are
-/// all published once the response is.
 async fn run_session_command(
   state: &RpcState,
   session: &EukheSession,
@@ -122,14 +103,7 @@ async fn run_session_command(
   Ok(())
 }
 
-/// `steer` / `follow_up` (TS `connection.steer/followUp(message,
-/// images)`): admit the input with `whenBusy` steer/followUp — a busy
-/// conversation queues it for its boundary, an idle one starts a run with
-/// it.
-///
 /// # Errors
-///
-/// The missing-message error, or the admission failure.
 pub(crate) async fn steer_or_follow_up(
   state: &Arc<RpcState>,
   payload: &Value,
@@ -163,10 +137,6 @@ pub(crate) async fn steer_or_follow_up(
   Ok(ResponseData::Absent)
 }
 
-/// Begin the principal's message `text` on `session`'s budget
-/// (`BudgetGate::begin_message`): sent while `main` runs nothing it starts
-/// a run of the session's kind, else the running run takes what its `/b`
-/// prefix asks. Returns what follows the prefix.
 async fn begin_message(
   session: &EukheSession,
   main: &Conversation,

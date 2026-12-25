@@ -27,25 +27,13 @@ pub use prune::prune_snapshots;
 
 use store::{Blob, Change, Loaded, Store};
 
-/// The directory under the work root holding the sessions' snapshots.
 const SNAPSHOTS_DIR: &str = "snapshots";
 
-/// A unified diff longer than this is cut.
 const DIFF_CAP_BYTES: usize = 1024 * 1024;
 
-/// The longest reason kept for a turn whose snapshot failed.
 const REASON_CHARS: usize = 200;
 
-/// `/undo` on `session`: restore its workspace to the start of the newest
-/// turn not undone, naming the irreversible effects of that prompt's run.
-/// Refused while a run is going on its main conversation (the tools of the
-/// run would race the restore).
-///
 /// # Errors
-///
-/// [`UndoError::RunInProgress`] while a run is going,
-/// [`UndoError::NoSnapshots`] for a session that keeps none, the ledger
-/// does not read, and every error of [`TurnSnapshots::undo`].
 pub async fn undo_turn(session: &EukheSession, cx: &Context) -> Result<UndoReply, UndoError> {
   let Some(snapshots) = session.turn_snapshots() else {
     return Err(::core::convert::Into::into(UndoError::NoSnapshots));
@@ -66,15 +54,7 @@ pub async fn undo_turn(session: &EukheSession, cx: &Context) -> Result<UndoReply
   snapshots.undo(&ledger).await
 }
 
-/// `/diff` on `session`: what changed in its workspace since the start of
-/// the newest turn not undone ([`DiffScope::Turn`]) or of its first turn
-/// ([`DiffScope::All`]). Allowed while a run is going: it first waits for
-/// the snapshot of the turn that is starting, if one is being taken.
-///
 /// # Errors
-///
-/// [`UndoError::NoSnapshots`] for a session that keeps none, and every
-/// error of [`TurnSnapshots::diff`].
 pub async fn turn_diff(
   session: &EukheSession,
   scope: DiffScope,
@@ -86,7 +66,6 @@ pub async fn turn_diff(
   snapshots.diff(scope).await
 }
 
-/// The snapshot of `turn` is kept: refused when its turn has none.
 fn kept(loaded: &Loaded, turn: u64) -> Result<(), UndoError> {
   loaded.lost.get(&turn).map_or(Ok(()), |reason| {
     Err(UndoError::NoTurnSnapshot {
@@ -96,8 +75,6 @@ fn kept(loaded: &Loaded, turn: u64) -> Result<(), UndoError> {
   })
 }
 
-/// The irreversible effects of `run` in `ledger`, in ledger order (the
-/// end list of that run): none for a turn with no recorded run.
 fn not_undone(ledger: &EffectsState, run: Option<u64>) -> Result<Vec<RanEffect>, UndoError> {
   let Some(run) = run else {
     return Ok(Vec::new());
@@ -105,48 +82,32 @@ fn not_undone(ledger: &EffectsState, run: Option<u64>) -> Result<Vec<RanEffect>,
   Ok(run_report(ledger, run)?.ran)
 }
 
-/// Missing snapshot records and workspace paths are absent; all other IO
-/// errors still stop the operation.
 fn existing<T>(result: std::io::Result<T>) -> std::io::Result<Option<T>> {
   crate::platform::fs::missing(result)
 }
 
-/// Why `/undo`, `/diff` or a turn's snapshot failed.
 #[derive(Debug, thiserror::Error)]
 pub enum UndoError {
-  /// No snapshot is left to restore.
   #[error("Nothing to undo")]
   NothingToUndo,
-  /// No turn has started: nothing to compare with.
   #[error("No prompt to compare with yet")]
   NothingToDiff,
-  /// A run is going on the session: `/undo` would race its tools.
   #[error("A run is going: /undo is refused until it ends")]
   RunInProgress,
   #[error("Cannot reserve the workspace for /undo: {0}")]
   Workspace(String),
-  /// The session keeps no snapshots (a subagent, a session without
-  /// storage).
   #[error("This session keeps no workspace snapshots")]
   NoSnapshots,
-  /// The snapshot `/undo` restores or `/diff` compares with failed when
-  /// its turn started; nothing changed.
   #[error("Prompt {turn} has no workspace snapshot (taking it failed: {reason}), so /undo and /diff cannot go back past its start; nothing changed")]
   NoTurnSnapshot { turn: u64, reason: String },
-  /// A turn start could not even read the snapshots: which turns they
-  /// hold is unknown from then on.
   #[error("This session's workspace snapshots cannot be used since a prompt started without reading them ({reason}); nothing changed")]
   Unread { reason: String },
-  /// The workspace holds more files than a snapshot takes.
   #[error("The workspace has {files} files, more than a snapshot takes")]
   TooLarge { files: usize },
-  /// The compiled core answered outside its laws.
   #[error("The compiled core answered {0} to {1}")]
   Answer(String, &'static str),
-  /// A git command failed.
   #[error("{detail}")]
   Git { detail: String, status: Option<i32> },
-  /// The session's run state did not read.
   #[error(transparent)]
   Session(#[from] eukhe_durable::session::SessionError),
   #[error(transparent)]
@@ -164,24 +125,17 @@ impl UndoError {
   }
 }
 
-/// The directory of every session's snapshots of the install at
-/// `agent_dir`: `<work root>/snapshots`.
 #[must_use]
 pub fn snapshots_dir(agent_dir: &Path) -> Option<PathBuf> {
   Some(eukhe_types::platform::dirs::work_root_of(agent_dir)?.join(SNAPSHOTS_DIR))
 }
 
-/// What one turn's snapshot is taken for: a run of the main conversation,
-/// named by its first input (its later rounds hand the run over to new
-/// generation tasks, which stay in the turn); a generation of a run with
-/// no input is a turn of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum TurnKey {
   Run(SubmissionId),
   Task(TaskId),
 }
 
-/// The snapshot of the turn that is starting, while it is taken.
 enum Pending {
   Idle,
   Taking {
@@ -190,11 +144,9 @@ enum Pending {
   },
 }
 
-/// The workspace snapshots of one top-level session.
 pub struct TurnSnapshots {
   store: Store,
   agent_dir: PathBuf,
-  /// One git operation on the store at a time.
   gate: tokio::sync::Mutex<()>,
   pending: Mutex<Pending>,
 }
@@ -208,7 +160,6 @@ impl std::fmt::Debug for TurnSnapshots {
   }
 }
 
-/// One path compared between a snapshot and the workspace.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Entry {
   path: String,
@@ -217,7 +168,6 @@ struct Entry {
   reach: Reach,
 }
 
-/// Both commands use the same path order and the same two trees.
 struct Comparison {
   before: String,
   now: String,
@@ -225,8 +175,6 @@ struct Comparison {
 }
 
 impl TurnSnapshots {
-  /// The snapshots of session `session_id` in `workspace`, kept under the
-  /// work root of `agent_dir`; `None` when it has no work root.
   #[must_use]
   pub fn open(agent_dir: &Path, session_id: &str, workspace: &Path) -> Option<Self> {
     let work_root = eukhe_types::platform::dirs::work_root_of(agent_dir)?;
@@ -242,8 +190,6 @@ impl TurnSnapshots {
     })
   }
 
-  /// Start the snapshot of `turn`, the start of the root session's run
-  /// `run`, unless it is started already.
   pub(crate) fn begin(self: &Arc<Self>, turn: TurnKey, run: u64) {
     let mut pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
     match &*pending {
@@ -262,7 +208,6 @@ impl TurnSnapshots {
     *pending = Pending::Taking { turn, done };
   }
 
-  /// Wait for the snapshot of the current turn, if one is being taken.
   pub(crate) async fn ready(&self) {
     let done = {
       let pending = self.pending.lock().unwrap_or_else(PoisonError::into_inner);
@@ -274,14 +219,7 @@ impl TurnSnapshots {
     done.await;
   }
 
-  /// Snapshot the workspace as the start of a new turn, the start of the
-  /// root session's run `run`; its number. A turn whose snapshot fails
-  /// still counts: it is recorded as lost (why, in the store), so `/undo`
-  /// stops at its start and never takes back two turns at once.
-  ///
   /// # Errors
-  ///
-  /// Git or file IO failed, or the workspace is too large.
   pub async fn take_turn(&self, run: u64) -> Result<u64, UndoError> {
     let _gate = self.gate.lock().await;
     let old = match self.store.load().await {
@@ -306,8 +244,6 @@ impl TurnSnapshots {
     Ok(turn)
   }
 
-  /// The snapshots' answer to the start of `turn`, and its snapshot and
-  /// run kept.
   async fn start_turn(&self, turn: u64, run: u64, old: &Snapshots) -> Result<(), UndoError> {
     let (new, act) = rules::step(old, Event::TurnStart { turn })?;
     match act {
@@ -325,8 +261,6 @@ impl TurnSnapshots {
     self.store.forget(old, &new).await
   }
 
-  /// Record that the snapshot of `turn` (`None`: of a turn whose number
-  /// the unread store hides) failed with `error`.
   fn lose(&self, turn: Option<u64>, error: &UndoError) {
     let reason = error.to_string();
     let reason = reason.lines().next().unwrap_or_default().trim();
@@ -336,16 +270,7 @@ impl TurnSnapshots {
     }
   }
 
-  /// Restore the workspace to its snapshot at the start of the newest
-  /// turn not undone; the reply names the irreversible effects of that
-  /// turn's run in `ledger` (the root session's), which it does not take
-  /// back.
-  ///
   /// # Errors
-  ///
-  /// [`UndoError::NothingToUndo`] when no snapshot is left,
-  /// [`UndoError::NoTurnSnapshot`] when that turn has none (nothing
-  /// changes); git or file IO failed.
   pub async fn undo(&self, ledger: &EffectsState) -> Result<UndoReply, UndoError> {
     let _gate = self.gate.lock().await;
     let old = self.store.load().await?;
@@ -359,8 +284,6 @@ impl TurnSnapshots {
     };
     kept(&old, turn)?;
     let not_undone = not_undone(ledger, self.store.run_of(turn)?)?;
-    // A restore can remove any file added since the snapshot. Reserve
-    // the tree before comparing, not just the paths already changed.
     let agent_dir = self.agent_dir.clone();
     let workspace = self.store.workspace().to_owned();
     let _lease = tokio::task::spawn_blocking(move || {
@@ -375,8 +298,6 @@ impl TurnSnapshots {
     let fixes = rules::fixes(&rows_of(&entries))?;
     let restored = restore::apply(&self.store, entries, &fixes).await?;
     self.store.forget(&old.state, &new).await?;
-    // The turns a later /undo restores: up to the first one without a
-    // snapshot, where it stops.
     let left = new
       .live
       .iter()
@@ -390,14 +311,7 @@ impl TurnSnapshots {
     })
   }
 
-  /// What changed in the workspace since the start of the newest turn
-  /// not undone (`Turn`) or of the session's first turn (`Run`).
-  ///
   /// # Errors
-  ///
-  /// [`UndoError::NothingToDiff`] before the first turn,
-  /// [`UndoError::NoTurnSnapshot`] when that turn has none; git IO
-  /// failed.
   pub async fn diff(&self, scope: DiffScope) -> Result<TurnDiffReply, UndoError> {
     let _gate = self.gate.lock().await;
     let old = self.store.load().await?;
@@ -433,8 +347,6 @@ impl TurnSnapshots {
     })
   }
 
-  /// The paths that differ between the snapshot of `turn` and the
-  /// workspace now, and the held ones.
   async fn compare(&self, turn: u64) -> Result<Comparison, UndoError> {
     let mut snapshot = self.store.snapshot(turn).await?;
     let mut now = self.store.take().await?;
@@ -454,8 +366,6 @@ impl TurnSnapshots {
   }
 }
 
-/// Is `path` held back by `held` (a path, or a nested repository `dir/`
-/// above it)?
 fn is_held(path: &str, held: &BTreeSet<String>) -> bool {
   held.contains(path)
     || held
@@ -463,9 +373,6 @@ fn is_held(path: &str, held: &BTreeSet<String>) -> bool {
       .any(|dir| dir.ends_with('/') && path.starts_with(dir.as_str()))
 }
 
-/// The compared paths: each change, held when a snapshot held it back or
-/// the workspace ignores it now, then each held path no change names,
-/// sorted by path.
 fn entries_of(
   changes: Vec<Change>,
   mut held: BTreeSet<String>,
@@ -496,7 +403,6 @@ fn entries_of(
   entries
 }
 
-/// Number distinct blobs by first use in the compiled core's row order.
 fn rows_of<'a>(entries: &'a [Entry]) -> Vec<Row> {
   let mut numbers = BTreeMap::new();
   let mut number = |blob: &'a Blob| {
@@ -513,7 +419,6 @@ fn rows_of<'a>(entries: &'a [Entry]) -> Vec<Row> {
     .collect()
 }
 
-/// `diff`, cut after [`DIFF_CAP_BYTES`] with a line that says so.
 fn cut(diff: String) -> String {
   if diff.len() <= DIFF_CAP_BYTES {
     return diff;

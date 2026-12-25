@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW line_takes_fit
-# Over the replies the line asked again on, line.go takes one call each
-# and goes on from the last of them (LA.lp.go); then a reply of 1 to node
-# bytes (its Text.len is its bytes, LA.lp.len) is the line, whole.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

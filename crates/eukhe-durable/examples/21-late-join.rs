@@ -1,7 +1,3 @@
-//! Late join: a client attaches while a run is already underway. It gets the current state first, the conversation
-//! view or the snapshot event, and then only what changes after that.
-//! Run:
-//!   cargo run -p eukhe-durable --example 21-late-join
 use std::future::Future;
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -40,22 +36,16 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// Harness failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
   _openai_api_key: Option<&str>,
 ) -> Result<(), BoxError> {
-  // Listeners print through a channel; this task writes its lines to `out` in order.
   let (print, mut lines) = unbounded_channel::<String>();
   drain(out, &mut lines, late_join(print)).await
 }
 
-/// Writes every printed line to `out` while `work` runs, then the rest.
 async fn drain(
   out: &mut (dyn Write + Send),
   lines: &mut UnboundedReceiver<String>,
@@ -76,11 +66,9 @@ async fn drain(
 }
 
 fn send(print: &UnboundedSender<String>, line: String) {
-  // The receiver lives until `run` returns.
   let _ = print.send(line);
 }
 
-/// TS `JSON.stringify(value)` of an optional value: `undefined` when absent.
 fn stringify(value: &DurableJson) -> String {
   if value.is_null() {
     "undefined".to_owned()
@@ -89,7 +77,6 @@ fn stringify(value: &DurableJson) -> String {
   }
 }
 
-/// TS `text.slice(start)`, in UTF-16 code units.
 fn slice_utf16(text: &str, start: usize) -> &str {
   let mut units = 0;
   for (index, character) in text.char_indices() {
@@ -112,7 +99,6 @@ async fn pause(ms: u64) {
 async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
 
-  // A tool that prints a line every 100 ms, then a slowly streamed answer.
   let registry = create_registry();
   registry.install(define_extension(Extension {
     tools: vec![define_tool(ToolRegistration::new(
@@ -192,11 +178,8 @@ async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
       context,
     )
     .await?;
-  // Join while the tool is halfway through.
   pause(500).await;
 
-  // Structural client: the view holds the committed transcript and documents. A running tool's output is not
-  // committed (only the call's start and settle are), so the slot shows no output; the event client below gets it.
   let view = root.view_state(context).await?;
   let value = view.value();
   let live = &value["docs"]["pi.live"];
@@ -229,8 +212,6 @@ async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
       );
     }
   });
-  // Event client: the snapshot event carries the same state plus each running call's last progress; later events
-  // apply on top of it.
   let stream = watch_events(&harness, root.id(), context).await?;
   let snapshot = stream.snapshot();
   let tools: Vec<String> = snapshot
@@ -257,7 +238,6 @@ async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
       .unwrap_or_default(),
   ));
   let sink = print.clone();
-  // (run ended, its usage printed): the run's last commit reached the listener.
   let finished = Arc::new(watch::Sender::new((false, false)));
   let seen = Arc::clone(&finished);
   stream.start(Arc::new(move |events: AgentEventBatch, _| {
@@ -302,7 +282,6 @@ async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
         }
         other => send(&sink, format!("event: {}", other.kind())),
       }
-      // Signalled after the line is sent, so `run` writes it before returning.
       seen.send_modify(|(ended, booked)| {
         *ended |= event.kind() == "run_end";
         *booked |= *ended && event.kind() == "usage_changed";
@@ -313,8 +292,6 @@ async fn late_join(print: UnboundedSender<String>) -> Result<(), BoxError> {
 
   submission.wait(context).await?;
   harness.wait_for_idle(context).await?;
-  // TS `setTimeout(0)` lets the last batch reach the listener; this waits until it printed it.
-  // The sender lives in `finished`, which this function holds.
   let _ = finished.subscribe().wait_for(|(_, booked)| *booked).await;
   stream.stop().await;
   view.dispose()?;

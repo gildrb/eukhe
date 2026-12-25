@@ -28,20 +28,14 @@ use wire_client::WireClient;
 
 const MODEL: &str = "mock-1";
 
-/// Turns the soak runs (prompts; steers and follow-ups come on top).
 const TURNS: usize = 300;
 
-/// Room over the fixed request overhead (system prompt and tools): the
-/// conversation itself gets this many tokens of the window.
 const ROOM: u64 = 6_000;
 const RESERVE: u64 = 1_500;
 const KEEP_RECENT: u64 = 400;
 
-/// Filler words per turn (` wN`: about one token each).
 const PAD: usize = 400;
 
-/// No progress at all (no daemon line, no provider activity) for this long
-/// is a stalled turn.
 const STALL: Duration = Duration::from_secs(60);
 
 const TOOL: &str = "[tool]";
@@ -60,13 +54,6 @@ fn answer_for(prompt: &str) -> String {
   format!("answer to {}", tag(prompt))
 }
 
-/// The script: a summary for the summarizer; for a turn, a quick `python`
-/// call first when tagged [`TOOL`], an answer held on the turn's own gate
-/// when tagged [`BUSY`], one overflow error for the first request of a
-/// turn tagged [`OVERFLOW`] that still carries an earlier answer, else the
-/// answer. The call after a tool
-/// answers the prompt its call id names: a compaction between the call
-/// and that request may have folded the prompt into the summary.
 fn script(request: &mock_llm::Request, overflowed: &AtomicBool) -> Reply {
   match request.kind {
         RequestKind::Summarizer => Reply::text(
@@ -98,10 +85,6 @@ fn script(request: &mock_llm::Request, overflowed: &AtomicBool) -> Reply {
     }
 }
 
-/// Whether a turn request still carries an answer from an earlier turn: an
-/// overflow compaction can then cut it. Right after a threshold compaction a
-/// request holds only the summary and the new prompt, which nothing can
-/// shrink, so an overflow injected there could never recover.
 fn carries_an_earlier_answer(body: &Value) -> bool {
   body["messages"].as_array().is_some_and(|messages| {
     messages.iter().any(|message| {
@@ -122,14 +105,10 @@ fn padded(tag: &str, marks: &[&str]) -> String {
   text
 }
 
-/// Wait for the response to `id` while anything moves ([`settle_until`]).
 fn settle(client: &WireClient, mock: &MockLlm, id: &str, what: &str) -> Value {
   settle_until(client, mock, what, || client.try_response(id))
 }
 
-/// Wait until `done` answers while anything moves: every daemon line and
-/// every provider request or stream change counts as progress, and
-/// [`STALL`] without any is a stalled turn.
 fn settle_until<T>(
   client: &WireClient,
   mock: &MockLlm,
@@ -156,7 +135,6 @@ fn settle_until<T>(
         .take(10)
         .collect::<Vec<_>>()
     );
-    // The wait itself: woken by the next daemon line or within 50 ms.
     client.wait_beyond(seen.0, Duration::from_millis(50));
   }
 }
@@ -237,8 +215,6 @@ fn compaction_soak_300_turns() {
   for turn in 1..=TURNS {
     let name = format!("s{turn}");
     if turn % 23 == 0 {
-      // Busy: the answer holds on its gate; a steer and a follow-up
-      // arrive while the run streams, then the gate opens.
       let message = padded(&name, &[BUSY]);
       let id = client.send(&json!({
           "type": "prompt", "activeSessionId": session_id, "message": message,
@@ -273,8 +249,6 @@ fn compaction_soak_300_turns() {
       prompts.extend([message, steer, follow]);
       continue;
     }
-    // From the middle on, turns carry the overflow tag until one
-    // request takes the injected overflow.
     let marks: &[&str] = if turn >= TURNS / 2 && !overflowed.load(Ordering::SeqCst) {
       &[OVERFLOW]
     } else if turn % 7 == 0 {
@@ -299,8 +273,6 @@ fn compaction_soak_300_turns() {
     (count("compaction_start") == count("compaction_end")).then_some(())
   });
 
-  // The provider's verdict: one overflow (the injected one), nothing
-  // else over the window, no dropped stream.
   let log = mock.log();
   let soak = &log[calibration_requests..];
   let overflows: Vec<usize> = soak
@@ -320,7 +292,6 @@ fn compaction_soak_300_turns() {
     "every request served whole"
   );
 
-  // The session's verdict, from its events.
   let events = client.events_from(events_from);
   let ends: Vec<&Value> = events
     .iter()
@@ -350,7 +321,6 @@ fn compaction_soak_300_turns() {
       .or_default() += 1;
   }
 
-  // The durable verdict.
   let dirs = durable_store::session_dirs(&session_dir);
   assert_eq!(dirs.len(), 1, "one soak session: {dirs:?}");
   let transcript = durable_store::read_transcript(&dirs[0]);
@@ -437,8 +407,6 @@ fn compaction_soak_300_turns() {
     );
 }
 
-/// `actual` and `expected` hold the same items, each as often; the failure
-/// names what is missing and what is extra.
 fn assert_same_items(actual: &[String], expected: &[String], what: &str) {
   let mut counts: BTreeMap<&str, i64> = BTreeMap::new();
   for item in actual {

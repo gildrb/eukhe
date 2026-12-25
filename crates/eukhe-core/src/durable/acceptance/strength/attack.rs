@@ -16,16 +16,11 @@ use crate::durable::acceptance::evidence::{cut, judge_reply, read_text_answer, R
 use crate::durable::acceptance::{Judge, JudgeQuestion, JudgeReply, JudgeRequest};
 use crate::durable::budget::BudgetGate;
 
-/// The most attacks the verifier makes on one state.
 pub(crate) const MAX_ATTACKS: usize = 2;
-/// The most characters of the changed code an attacker reads.
 const MAX_CODE_CHARS: usize = 40_000;
-/// The most characters of a witness's output a mark keeps.
 const MAX_GOT_CHARS: usize = 400;
-/// The time limit of a witness's run.
 const WITNESS_TIMEOUT_MS: u64 = 60_000;
 
-/// One gauged check an attack must pass.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Gauged {
   pub(crate) command: String,
@@ -33,32 +28,19 @@ pub(crate) struct Gauged {
   pub(crate) timeout_ms: u64,
 }
 
-/// One attack's question: the task, the checks, and the workspace whose
-/// changed code it attacks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AttackProbe {
   pub(crate) conversation_id: ConversationId,
-  /// The user's messages, oldest first: the task, in its owner's words.
   pub(crate) messages: Vec<String>,
-  /// The checks as the owner set them, one line each.
   pub(crate) checks: Vec<String>,
-  /// The gauged checks the wrong code must pass.
   pub(crate) gauged: Vec<Gauged>,
-  /// Every check's own files: never replaced.
   pub(crate) protected: Vec<String>,
   pub(crate) workspace: PathBuf,
   pub(crate) baseline: Option<String>,
-  /// The state the attack is made on.
   pub(crate) at: u64,
-  /// The attack's number on this state, from 1.
   pub(crate) number: usize,
 }
 
-/// Attacks the checks of a task with wrong code. The product
-/// implementation ([`ModelAttacker`]) asks the session's model and works in
-/// scratch copies; tests script one. `attack` resolves with the mark (an
-/// attack that could not run says why in its note), and with `Err` only
-/// when `cx` was cancelled: nothing is recorded then.
 pub(crate) trait Attacker: Send + Sync {
   fn attack<'a>(
     &'a self,
@@ -67,8 +49,6 @@ pub(crate) trait Attacker: Send + Sync {
   ) -> BoxFuture<'a, SessionResult<AttackMark>>;
 }
 
-/// The product [`Attacker`]: the judge's model as the attacker and as the
-/// witness's judge, each run behind the session's budget.
 pub(crate) struct ModelAttacker {
   pub(crate) budget: Arc<BudgetGate>,
   pub(crate) judge: Arc<dyn Judge>,
@@ -84,7 +64,6 @@ impl Attacker for ModelAttacker {
   }
 }
 
-/// What an attacker answered.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Attack {
   pub(crate) path: String,
@@ -93,12 +72,7 @@ pub(crate) struct Attack {
   pub(crate) required: String,
 }
 
-/// The attack in an attacker's reply: its first JSON object with the
-/// string fields `path`, `content`, `witness` and `required`.
-///
 /// # Errors
-///
-/// The reply holds no such object, in words.
 pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
   let start = reply.find('{');
   let end = reply.rfind('}');
@@ -122,8 +96,6 @@ pub(crate) fn read_attack(reply: &str) -> Result<Attack, String> {
   })
 }
 
-/// The attacker's evidence: the checks, then each changed file of the
-/// code under test, whole.
 fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
   let mut parts = vec![format!("<checks>\n{}\n</checks>", probe.checks.join("\n"))];
   for (path, text) in files {
@@ -132,7 +104,6 @@ fn attack_evidence(probe: &AttackProbe, files: &[(String, String)]) -> String {
   cut(&parts.join("\n\n"), MAX_CODE_CHARS)
 }
 
-/// The changed code an attack can replace; or why there is none.
 fn attack_files(probe: &AttackProbe) -> Result<Vec<(String, String)>, String> {
   let files: Vec<_> = super::changed_code(
     &probe.workspace,
@@ -147,7 +118,6 @@ fn attack_files(probe: &AttackProbe) -> Result<Vec<(String, String)>, String> {
   Ok(files)
 }
 
-/// A mark for `probe` that ended as `outcome` for `note`.
 fn mark(
   probe: &AttackProbe,
   outcome: AttackOutcome,
@@ -183,11 +153,7 @@ fn outcome_of(outcome: attack::Outcome) -> AttackOutcome {
   OUTCOMES[outcome as usize]
 }
 
-/// The judge's reply text, or why there is none.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn ask(
   judge: &dyn Judge,
   request: JudgeRequest,
@@ -203,13 +169,7 @@ async fn ask(
   })
 }
 
-/// Make one attack on `probe`'s checks: ask the attacker, run its wrong
-/// code against the gauged checks and its witness in a scratch copy, ask
-/// the judge about the required output, and let the compiled core decide.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn attack(
   budget: &Arc<BudgetGate>,
   judge: &dyn Judge,
@@ -262,8 +222,6 @@ async fn attack(
     Ok(copy) => copy,
     Err(note) => return Ok(unrun(&probe, Some(&found), note)),
   };
-  // The wrong code against every gauged check: the first that fails
-  // catches it.
   for gauged in &probe.gauged {
     let ran = match run_check(budget, &gauged.command, copy.root(), gauged.timeout_ms, cx).await? {
       Ok(ran) => ran,
@@ -330,8 +288,6 @@ async fn attack(
     differs,
     agrees,
   };
-  // What survives the checks is the code under test itself when the
-  // witness shows that wrong.
   let outcome = match outcome_of(attack::outcome(run).map_err(SessionError::other)?) {
     AttackOutcome::Survived if real_fails => AttackOutcome::Fails,
     outcome => outcome,
@@ -362,8 +318,6 @@ async fn attack(
   Ok(mark(&probe, outcome, Some(&found), got, note))
 }
 
-/// A scratch copy of `workspace`, with the attack's file written over it
-/// when `replacement` is one; or why there is none.
 async fn copy_with(workspace: &Path, replacement: Option<&Attack>) -> Result<Scratch, String> {
   let copy = copy_of(workspace).await?;
   if let Some(found) = replacement {
@@ -379,14 +333,7 @@ async fn copy_with(workspace: &Path, replacement: Option<&Attack>) -> Result<Scr
   Ok(copy)
 }
 
-/// `witness` run in a fresh copy of the workspace, the attack's file
-/// written over it when `replacement` is one: the attacker's code and the
-/// code under test are run the same way. What it did, or why it did not
-/// run.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn witness_run(
   budget: &Arc<BudgetGate>,
   probe: &AttackProbe,
@@ -401,9 +348,6 @@ async fn witness_run(
   run_check(budget, witness, copy.root(), WITNESS_TIMEOUT_MS, cx).await
 }
 
-/// The witness judge's evidence: what `witness` printed on the attacker's
-/// code and on the code under test, each version's stdout (compared) and
-/// stderr (not compared) apart.
 fn witness_evidence(witness: &str, wrong: &Ran, real: &Ran) -> String {
   format!(
     "`{witness}` printed:\n\n{}\n\n{}",
@@ -412,8 +356,6 @@ fn witness_evidence(witness: &str, wrong: &Ran, real: &Ran) -> String {
   )
 }
 
-/// What one version printed, for the witness judge: its stdout, then its
-/// stderr when there is any.
 fn printed(version: &str, ran: &Ran) -> String {
   let stdout = cut(ran.stdout.trim(), MAX_GOT_CHARS);
   let stderr = ran.stderr.trim();
@@ -427,7 +369,6 @@ fn printed(version: &str, ran: &Ran) -> String {
   }
 }
 
-/// `text` on one line, cut short.
 fn one_line(text: &str) -> String {
   let joined = text.split_whitespace().collect::<Vec<_>>().join(" ");
   format!("`{}`", cut(&joined, 80))

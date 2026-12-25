@@ -13,7 +13,6 @@ use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 use crate::utils::json_parse::{parse_streaming_json_object, parse_tool_call_arguments};
 use crate::utils::wire_type::parse_tag;
 
-/// A content chunk's `type`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum ChunkType {
@@ -21,23 +20,18 @@ enum ChunkType {
   Text,
 }
 
-/// The open text or thinking block (always the last content block).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum CurrentBlock {
   Text,
   Thinking,
 }
 
-/// TS `toolBlocksByKey` key: `toolCall.index ?? callId`.
 #[derive(Clone, PartialEq, Eq, Hash)]
 enum ToolKey {
-  /// A numeric index, by its JS string form.
   Index(String),
   Id(String),
 }
 
-/// A streamed tool call block and its argument scratch buffer (TS
-/// `partialArgs`, never persisted).
 struct ToolBlock {
   content_index: usize,
   partial_args: String,
@@ -50,7 +44,6 @@ struct ChatStreamState<'a> {
   tool_blocks: IndexMap<ToolKey, ToolBlock>,
 }
 
-/// `value || 0` for a JS number field.
 fn number_or_zero(value: Option<&JsonValue>) -> f64 {
   value
     .and_then(JsonValue::as_f64)
@@ -58,13 +51,11 @@ fn number_or_zero(value: Option<&JsonValue>) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// A token count as stored in [`eukhe_types::pi_ai::Usage`].
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // Non-negative token counts far below 2^53.
 fn tokens(value: f64) -> u64 {
   value.max(0.0) as u64
 }
 
-/// TS `getMistralCachedPromptTokens`.
 fn get_mistral_cached_prompt_tokens(usage: &JsonObject, prompt_tokens: f64) -> f64 {
   let nested = |outer: &str, inner: &str| {
     usage
@@ -91,7 +82,6 @@ fn get_mistral_cached_prompt_tokens(usage: &JsonObject, prompt_tokens: f64) -> f
   prompt_tokens.min(cached_tokens.max(0.0))
 }
 
-/// TS `mapChatStopReason`.
 fn map_chat_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   const REASONS: [(&str, StopReason); 4] = [
     ("stop", StopReason::Stop),
@@ -105,7 +95,6 @@ fn map_chat_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   if reason == "error" {
     return (
       StopReason::Error,
-      // Mistral reports transient server failures this way; "server error" makes the message retryable.
       Some("Provider stopped with: error (server error)".to_owned()),
     );
   }
@@ -115,7 +104,6 @@ fn map_chat_stop_reason(reason: &str) -> (StopReason, Option<String>) {
   )
 }
 
-/// A JS string's text, or the `?? ""` default for a missing/null value.
 fn text_or_empty(value: Option<&JsonValue>) -> String {
   let Some(value) = value.filter(|value| !value.is_null()) else {
     return String::new();
@@ -127,7 +115,6 @@ fn text_or_empty(value: Option<&JsonValue>) -> String {
 }
 
 impl ChatStreamState<'_> {
-  /// Push the non-terminal event built around the live partial.
   fn emit(&self, event: impl FnOnce(Partial) -> AssistantMessageEvent) {
     self.stream.push_partial(self.output, event);
   }
@@ -136,7 +123,6 @@ impl ChatStreamState<'_> {
     self.output.content.len() - 1
   }
 
-  /// TS `finishCurrentBlock`.
   fn finish_current_block(&mut self) {
     let Some(current) = self.current.take() else {
       return;
@@ -163,7 +149,6 @@ impl ChatStreamState<'_> {
     }
   }
 
-  /// Empty deltas around tool calls must not split a thinking block.
   fn append_text(&mut self, delta: String) {
     if delta.is_empty() {
       return;
@@ -356,8 +341,6 @@ impl ChatStreamState<'_> {
   }
 
   fn apply_chunk(&mut self, model: &Model, chunk: &JsonValue) -> Result<(), Thrown> {
-    // Mistral's streamed CompletionChunk carries an id field. Keep the
-    // first non-empty one (`output.responseId ||= chunk.id`).
     if self.output.response_id.as_deref().is_none_or(str::is_empty) {
       self.output.response_id = chunk
         .get("id")
@@ -421,7 +404,6 @@ impl ChatStreamState<'_> {
     Ok(())
   }
 
-  /// The end of the TS `consumeChatStream`.
   fn finish(&mut self) {
     self.finish_current_block();
     let blocks: Vec<(usize, String)> = self
@@ -444,7 +426,6 @@ impl ChatStreamState<'_> {
   }
 }
 
-/// TS `consumeChatStream`.
 pub(super) async fn consume_chat_stream(
   model: &Model,
   output: &mut AssistantMessage,

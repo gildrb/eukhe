@@ -16,38 +16,24 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_line, wrap_line};
 use crate::{Line, Span};
 
-/// One family transcript row.
 #[derive(Debug, Clone, PartialEq)]
 pub enum SwarmRow {
-  /// The user's `@name message`, delivered to `to` instead of the main
-  /// model.
   Sent { to: String, text: String },
-  /// An agent's answer to the user's `@name` message.
   Reply { from: String, text: String },
-  /// The `/agents` answer: the family, in tree order.
   Roster(Vec<RosterLine>),
 }
 
-/// One `/agents` row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RosterLine {
-  /// The tree connectors before the name (`|- `, `` `- ``, ...).
   pub tree: String,
   pub name: String,
-  /// `running`, `idle`, `inactive`, `queued`, `done`, `failed`, or the
-  /// supervisor's exceptional label.
   pub status: String,
-  /// The model request's admission while one is out.
   pub admission: Option<ModelAdmission>,
-  /// Depth below the session (1 = a direct child).
   pub depth: usize,
   pub model: String,
-  /// What the agent has worked on (one line).
   pub note: Option<String>,
 }
 
-/// One family member: its roster entry, its depth below the session, and
-/// its parent among the members (`None` for a direct child).
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct FamilyMember<'a> {
   pub(crate) entry: &'a Value,
@@ -55,15 +41,10 @@ pub(crate) struct FamilyMember<'a> {
   pub(crate) parent: Option<usize>,
 }
 
-/// What an `@token` names in the family.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum AgentLookup<'a> {
-  /// The one agent the token names.
   Found(&'a Value),
-  /// Several agents share the name: the `parent/child` paths that tell
-  /// them apart.
   Ambiguous(Vec<String>),
-  /// No agent of the family.
   Unknown,
 }
 
@@ -74,13 +55,10 @@ fn field<'a>(value: &'a Value, name: &str) -> Option<&'a str> {
     .filter(|text| !text.is_empty())
 }
 
-/// The entry's session name (an agent's addressable name).
 fn session_name(entry: &Value) -> Option<&str> {
   field(&entry["summary"], "sessionName")
 }
 
-/// The display name the family rows use (the session name, else the
-/// active session id, else the roster agent id).
 #[must_use]
 pub(crate) fn agent_name(entry: &Value) -> String {
   session_name(entry)
@@ -90,10 +68,6 @@ pub(crate) fn agent_name(entry: &Value) -> String {
     .to_string()
 }
 
-/// The family of `root`: every roster entry below it, each with its
-/// parent among the members, in tree order (a parent before its
-/// children; siblings by their place in the agent tree, left before
-/// right, then help leaves and the rest in roster order).
 #[must_use]
 pub(crate) fn family_members<'a>(
   roster: &'a [Value],
@@ -174,9 +148,6 @@ pub(crate) fn family_members<'a>(
     .collect()
 }
 
-/// Where a member sorts among its siblings: a split's node by its tree
-/// path (the root, then left before right), then a help leaf, then a
-/// member outside the tree.
 fn sibling_rank(entry: &Value) -> (u8, &str) {
   let summary = &entry["summary"];
   let role = summary
@@ -191,9 +162,6 @@ fn sibling_rank(entry: &Value) -> (u8, &str) {
   }
 }
 
-/// Resolve root reachability once per member. A visiting parent closes a
-/// cycle; everything on that walk is rootless until the ordered traversal
-/// below chooses its attachment point.
 fn rooted_members(parents: &[Option<usize>]) -> Vec<bool> {
   let mut rooted = vec![None; parents.len()];
   let mut visiting = vec![false; parents.len()];
@@ -226,14 +194,10 @@ fn rooted_members(parents: &[Option<usize>]) -> Vec<bool> {
     .collect()
 }
 
-/// The trees of `members` (a member without a parent and everything
-/// below it) that hold a member `live` selects, whole and in the same
-/// order: a settled node stays while any node of its tree runs.
 pub(crate) fn live_trees<'a>(
   members: &[FamilyMember<'a>],
   live: impl Fn(&FamilyMember<'a>) -> bool,
 ) -> Vec<FamilyMember<'a>> {
-  // Tree order puts every parent before its children.
   let mut top = Vec::with_capacity(members.len());
   let mut kept_top = vec![false; members.len()];
   for (index, member) in members.iter().enumerate() {
@@ -259,8 +223,6 @@ pub(crate) fn live_trees<'a>(
   out
 }
 
-/// The `parent/child` path of a member: its parent's display name (the
-/// session's own name for a direct child) and its own.
 fn member_path(members: &[FamilyMember<'_>], member: &FamilyMember<'_>, root_name: &str) -> String {
   let parent = member.parent.map_or_else(
     || root_name.to_string(),
@@ -269,7 +231,6 @@ fn member_path(members: &[FamilyMember<'_>], member: &FamilyMember<'_>, root_nam
   format!("{parent}/{}", agent_name(member.entry))
 }
 
-/// Resolve `token` (the text after `@`) to one family agent.
 #[must_use]
 pub(crate) fn resolve_agent<'a>(
   members: &[FamilyMember<'a>],
@@ -312,8 +273,6 @@ pub(crate) fn resolve_agent<'a>(
   }
 }
 
-/// The status column: the supervisor's exceptional label, a queued child,
-/// a finished task (`done`/`failed`), else the roster classification.
 #[must_use]
 pub(crate) fn status_label(entry: &Value) -> String {
   if let Some(label) = field(entry, "statusLabel") {
@@ -339,14 +298,12 @@ fn admission_word(admission: ModelAdmission) -> &'static str {
   }
 }
 
-/// The agent's one-line note (what it has worked on), if it has one.
 fn note(entry: &Value) -> Option<String> {
   let text = field(&entry["summary"], "note")?;
   let line = text.split_whitespace().collect::<Vec<_>>().join(" ");
   (!line.is_empty()).then_some(line)
 }
 
-/// The `/agents` rows: the family in tree order with tree connectors.
 #[must_use]
 pub(crate) fn roster_lines(members: &[FamilyMember<'_>]) -> Vec<RosterLine> {
   let mut last = vec![false; members.len()];
@@ -359,8 +316,6 @@ pub(crate) fn roster_lines(members: &[FamilyMember<'_>]) -> Vec<RosterLine> {
     .iter()
     .enumerate()
     .map(|(index, member)| {
-      // The connectors: one cell per ancestor (a pipe while that
-      // ancestor has a later sibling), then this member's own.
       let mut cells = vec![if last[index] { TREE_LAST } else { TREE_MID }];
       let mut ancestor = member.parent;
       while let Some(at) = ancestor {
@@ -381,9 +336,6 @@ pub(crate) fn roster_lines(members: &[FamilyMember<'_>]) -> Vec<RosterLine> {
     .collect()
 }
 
-/// The `@` completions at prompt start: one per family agent, its handle
-/// the name the resolver accepts (the `parent/child` path for a shared
-/// name), its status as the description.
 #[must_use]
 pub(crate) fn mention_items(members: &[FamilyMember<'_>], root_name: &str) -> Vec<CompletionItem> {
   let names: Vec<_> = members
@@ -421,8 +373,6 @@ pub(crate) fn mention_items(members: &[FamilyMember<'_>], root_name: &str) -> Ve
     .collect()
 }
 
-/// `spans` wrapped to `width` under a one-column indent, continuation
-/// rows three columns deep.
 fn wrapped(spans: &Line, width: usize) -> Vec<Line> {
   let content = width.saturating_sub(1).max(1);
   wrap_line(spans, content)
@@ -550,7 +500,6 @@ fn roster_rows(lines: &[RosterLine], theme: &Theme, width: usize) -> Vec<Line> {
   out
 }
 
-/// One family row: an optional leading blank, then the row's lines.
 pub(crate) fn render_swarm_row(
   row: &SwarmRow,
   detail: Detail,

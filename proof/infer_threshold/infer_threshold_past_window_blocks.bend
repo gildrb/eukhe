@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_past_window_blocks
-# The plan is the spec's (LAW infer_threshold_plan_exact). A request past
-# the hard window is due at the blocking threshold whatever its last turn
-# reached, and the gate keeps it with the plan's cut.
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold
@@ -16,12 +11,10 @@ def pwb.over(-o: M.Over, -c: Maybe<&2, Nat>, -k: Nat, -xs: List<&2, Nat>, -base:
   %Equal.sym(M.Over, o, M.Blocks{}, eo) : {InferThreshold.gate_spec(_, c, xs, base, tgt) == M.Blocks{} : M.Over}
   pwb.gate(c, k, xs, base, tgt, ec)
 
-# past the window, the request blocks
 def pwb.due(-t: Nat, -last: Nat, -v: Nat, -r: M.Z, -m: M.Z, past: {InferThreshold.past_spec(t, r, 1n+v) == True{} : Bool}) -> {InferThreshold.due_spec(True{}, t, last, 1n+v, r, m) == M.Blocks{} : M.Over}:
   %Equal.sym(Bool, InferThreshold.past_spec(t, r, 1n+v), True{}, past) : {InferThreshold.due_spec.at(_, last, r, m, 1n+v) == M.Blocks{} : M.Over}
   {==}
 
-# the plan's cut is the spec's
 def pwb.cut(-t: Nat, -last: Nat, -v: Nat, -r: M.Z, -m: M.Z, -keep: Nat, -full: Nat, -xs: List<&2, Nat>, -cuts: List<&2, Nat>, -k: Nat,
   pe: {M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts) == InferThreshold.plan_spec(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts) : M.Plan},
   cut: {M.Plan.cut(M.plan(True{}, t, last, 1n+v, r, m, keep, full, xs, cuts)) == Some{k} : Maybe<&2, Nat>})

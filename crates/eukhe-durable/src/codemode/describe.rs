@@ -11,8 +11,6 @@ use super::identifier::to_codemode_identifier;
 use super::models::{ClassifierDefault, CLASSIFIER_DEFAULT_DESCRIPTION, MODELS_DESCRIPTION};
 use crate::harness::types::ToolRegistration;
 
-/// Default token budget of the tool declarations in the `codemode`
-/// section, as in the coding agent.
 pub const DEFAULT_CODEMODE_INLINE_BUDGET: usize = 3000;
 
 const DESCRIPTION_INTRO: &str = "Run JavaScript that calls other tools. `code` is raw JavaScript (not JSON, no fence), an async function body in a QuickJS sandbox: top-level `await`/`return` work; no Node, file system, network or timers.
@@ -27,31 +25,20 @@ const GLOBALS: [&str; 4] = [
     "- `ALL_TOOLS`, `await searchTools(query, { limit?, namespace? })`, `await describeTool(name)`, `await describeNamespace(name)`: tools the `codemode` section omits.",
 ];
 
-/// Whether scripts get the `models.*` globals.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CodemodeModels {
-  /// Scripts can call `models.*`; the description documents them.
   Included,
-  /// No `models.*` globals.
   Excluded,
 }
 
-/// A group of tools that share a name prefix (pi-durable
-/// `CodemodeNamespace`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodemodeNamespace {
-  /// The namespace's name, its `##` heading.
   pub name: String,
-  /// Shown under the heading.
   pub description: Option<String>,
-  /// What `describeNamespace()` adds.
   pub instructions: Option<String>,
-  /// Tools whose names start with it belong to the namespace.
   pub prefix: String,
 }
 
-/// The code mode tool's description: the script environment and its
-/// globals, the same for every conversation.
 #[must_use]
 pub fn codemode_description(models: CodemodeModels, classifier: &ClassifierDefault) -> String {
   let globals = GLOBALS.join("\n");
@@ -72,8 +59,6 @@ pub fn codemode_description(models: CodemodeModels, classifier: &ClassifierDefau
   sections.join("\n\n")
 }
 
-/// What a script sees of a tool: its declaration. Tools without an output
-/// schema resolve to their text output.
 #[must_use]
 pub fn declaration_of(tool: &ToolRegistration) -> CodemodeToolDeclaration {
   CodemodeToolDeclaration {
@@ -89,14 +74,11 @@ pub fn declaration_of(tool: &ToolRegistration) -> CodemodeToolDeclaration {
   }
 }
 
-/// `toolSample` of a tool: its description and TypeScript declaration.
 #[must_use]
 pub fn sample_of(tool: &ToolRegistration) -> String {
   render_tool_sample(&declaration_of(tool))
 }
 
-/// The namespace of a tool: the one with the longest prefix its name
-/// starts with; of equally long prefixes, the first.
 #[must_use]
 pub fn namespace_of<'a>(
   name: &str,
@@ -117,8 +99,6 @@ fn utf16_len(text: &str) -> usize {
   text.encode_utf16().count()
 }
 
-/// A `### id (raw name)` heading (identifiers in backticks) followed by the
-/// tool's description and declaration.
 fn render_tool_section(tool: &ToolRegistration) -> String {
   let id = to_codemode_identifier(&tool.name);
   let heading = if id == tool.name {
@@ -129,10 +109,6 @@ fn render_tool_section(tool: &ToolRegistration) -> String {
   format!("{heading}\n{}", sample_of(tool).trim())
 }
 
-/// JS `a.localeCompare(b)`, approximated: case-insensitive first, then
-/// lowercase before uppercase as ICU's tertiary strength orders them. ICU
-/// also weighs accents and punctuation differently; namespace names are
-/// expected to be plain words.
 fn locale_compare(left: &str, right: &str) -> Ordering {
   left
     .to_lowercase()
@@ -151,11 +127,6 @@ struct Group<'a> {
   entries: Vec<Entry>,
 }
 
-/// Pick the tool sections that fit the budget: in each round every group
-/// (tools without a namespace first, then namespaces by name) places its
-/// cheapest remaining tool; a group whose next tool does not fit drops out
-/// while the others continue. Every namespace is represented before any
-/// namespace is complete.
 fn select_catalog<'g>(groups: &'g [Group<'_>], budget: usize) -> HashSet<&'g str> {
   let mut queues: Vec<VecDeque<&Entry>> = groups
     .iter()
@@ -185,10 +156,6 @@ fn select_catalog<'g>(groups: &'g [Group<'_>], budget: usize) -> HashSet<&'g str
   shown
 }
 
-/// The `codemode` section: `tools` (the callable tools the model does not
-/// have as its own), grouped by namespace, with their declarations as far
-/// as the budget (tokens of the request model's `tokenizer`) allows.
-/// `None` without such tools.
 #[must_use]
 pub fn codemode_section(
   tools: &[Arc<ToolRegistration>],

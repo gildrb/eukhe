@@ -22,83 +22,33 @@ pub use prompts::{
 pub use service::{KeyedAppend, Memory, MemoryStatus, MemoryUpdates, RenderedView, Zoomed};
 pub use summarizer::{configured_memory_model, SettingsSummarizer};
 
-/// Target size of one summary line, in UTF-8 bytes.
 pub const NODE: usize = 512;
-/// Hard ceiling on the rendered history in UTF-8 bytes, including labels
-/// and frame. The planner also uses it to trigger a batch down to
-/// [`VIEW_FLOOR`] by line text (§3.2).
 pub const VIEW_CEILING: usize = 128_000;
-/// The size a batch merges the view down to.
 pub const VIEW_FLOOR: usize = 64_000;
-/// The compaction view's ceiling: past it, it merges down to
-/// [`COMPACTION_FLOOR`] (§4).
 pub const COMPACTION_CEILING: usize = 32_000;
-/// The size the compaction view merges down to.
 pub const COMPACTION_FLOOR: usize = 16_000;
-/// View lines per cache block: one cache mark sits on the last whole block
-/// (§3.3).
 pub const BLOCK: usize = 4;
-/// Compactor calls running at once; also how many unbuilt lines may sit
-/// before a message whose node starts.
 pub const JOBS: usize = 8;
-/// Model calls per node: one. A reply within [`NODE`] bytes is the line; a
-/// longer one is cut to [`NODE`] bytes (H1: the last try ends cut). A
-/// follow-up asking for a shorter line would be a second round trip.
 pub const TRIES: usize = 1;
-/// Failed compactor calls of one node before the node is built from its
-/// input, cut to [`NODE`] bytes (laws/compactor.bend R10,
-/// `fail_cap_builds`): no node stays unbuilt.
 pub const FAILURES: u32 = 3;
-/// Longest one model call of the compactor may take, its waits for a
-/// provider slot and its preemptions by session requests included; a call
-/// past it fails (the deadline is this crate's; the failure it makes
-/// counts as laws/compactor.bend R2 and R10 say).
 pub const CALL_DEADLINE: Duration = Duration::from_secs(600);
-/// Wait before a failed node is tried again while a turn waits for the
-/// view. A new message or a turn's wait tries every failed node again at
-/// once; an idle chat makes no call for a failed node (§4).
 pub const RETRY: Duration = Duration::from_secs(10);
-/// How long a turn waits for the view to settle by default
-/// (`memory.settleTimeoutMs`): then it takes a bounded view with excerpts
-/// for lines not built yet (H2.3).
 pub const SETTLE_TIMEOUT: Duration = Duration::from_secs(20);
-/// How long a closing session waits for the compactor calls already
-/// running: their lines are kept, where stopping them would leave the
-/// next process to send the same calls again. No call starts meanwhile.
 pub const CLOSE_TIMEOUT: Duration = Duration::from_secs(15);
-/// Largest logged tool result, in characters; head and tail are kept. Any
-/// other text longer than this is logged as several messages in a row.
 pub const CAP: usize = 30_000;
-/// The text of a view line whose message is not summarized yet. A line is
-/// summarized only once a request shows it (the due mark,
-/// `laws/optchat.bend` R9): in a root session, once a compaction scrolls
-/// its message out of the transcript, or a subagent starts from the whole
-/// view. Until then the transcript holds the message whole, no compactor
-/// call runs, and `/memory`, `chat.view()` and the status's
-/// `unsummarized` count show the line as not summarized yet.
 pub const PLACEHOLDER: &str = "(not summarized yet: zoom it)";
 
-/// Which side of the chat a session is: the root logs to its own chat and
-/// carries the view of the history that scrolled out of its transcript; a
-/// subagent starts from the view at its spawn and logs nothing to the chat
-/// (§6: its own steps stay in its own log).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MemoryRole {
   Root,
   Subagent,
 }
 
-/// The shared chat directory under an agent directory: the chat of
-/// earlier versions and of `chat import`. Sessions use
-/// [`session_chat_dir`].
 #[must_use]
 pub fn chat_dir(agent_dir: &std::path::Path) -> std::path::PathBuf {
   agent_dir.join("chat")
 }
 
-/// The chat of one session (its own thread): every message it logs and
-/// every view it reads stay in it. A character outside `[A-Za-z0-9._-]`
-/// in the id becomes `_`, so the id names one directory.
 #[must_use]
 pub fn session_chat_dir(agent_dir: &std::path::Path, session_id: &str) -> std::path::PathBuf {
   let name: String = session_id
@@ -119,8 +69,6 @@ pub fn session_chat_dir(agent_dir: &std::path::Path, session_id: &str) -> std::p
   chat_dir(agent_dir).join("sessions").join(name)
 }
 
-/// Whether `path` is the owner socket of a chat (shared or a session's):
-/// a chat's `lock`, never a daemon.
 #[must_use]
 pub fn is_chat_lock(agent_dir: &std::path::Path, path: &std::path::Path) -> bool {
   let chat = chat_dir(agent_dir);
@@ -132,39 +80,25 @@ pub fn is_chat_lock(agent_dir: &std::path::Path, path: &std::path::Path) -> bool
         .is_some_and(|sessions| sessions == chat.join("sessions")))
 }
 
-/// The idempotency key of a keyed append ([`Memory::append_keyed`]): the
-/// appender's scope (one logger, e.g. one conversation of one session) and
-/// the message's position in that scope, counted from 0 in log order.
-/// Stored on the logged line, so the owner knows every scope's newest key
-/// after a restart.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct AppendKey {
   pub scope: String,
   pub seq: u64,
 }
 
-/// What a logged message is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Kind {
-  /// The user's words.
   User,
-  /// The agent's replies (the gist's `unii`, renamed to the agent).
-  /// Logs written before the rename call them `talk`.
   #[serde(alias = "talk")]
   Eukhe,
-  /// The agent's tool calls, as text: name and JSON input.
   Tool,
-  /// Tool results.
   Echo,
-  /// A subagent's or background task's report, starting `[Name]`.
   Work,
-  /// A memory imported from before the chat (§1).
   Note,
 }
 
 impl Kind {
-  /// The wire and display name.
   #[must_use]
   pub fn as_str(self) -> &'static str {
     match self {
@@ -184,21 +118,15 @@ impl std::fmt::Display for Kind {
   }
 }
 
-/// `kind + ": " + text`: a message as the tree and `zoom` show it.
 #[must_use]
 pub fn labeled(kind: Kind, text: &str) -> String {
   format!("{kind}: {text}")
 }
 
-/// The longest start of `text` within [`NODE`] bytes, never inside a
-/// UTF-8 character.
 pub(crate) fn cut(text: &str) -> &str {
   &text[..text.floor_char_boundary(NODE)]
 }
 
-/// Cap a text at [`CAP`] characters in all (§1), keeping its head and tail
-/// and naming what was cut; the marker counts against the cap. Texts
-/// within the cap pass through unchanged.
 #[must_use]
 pub fn cap_text(text: &str) -> String {
   let total = text.chars().count();
@@ -206,7 +134,6 @@ pub fn cap_text(text: &str) -> String {
     return text.to_string();
   }
   let marker = |cut: usize| format!("\n[... {cut} characters cut ...]\n");
-  // The marker's length depends on the count it names: settle both.
   let mut cut = total - CAP;
   let keep = loop {
     let keep = CAP - marker(cut).chars().count();
@@ -232,11 +159,6 @@ pub fn cap_text(text: &str) -> String {
   )
 }
 
-/// Split a text longer than [`CAP`] characters into pieces of at most
-/// [`CAP`] characters, each ending at its last line break when one falls in
-/// its second half; the pieces concatenate back to `text` (§1: a long text
-/// is never cut, it is logged as several messages in a row). A text within
-/// the cap is one piece.
 #[must_use]
 pub fn split_text(text: &str) -> Vec<String> {
   text_pieces(text).map(str::to_owned).collect()

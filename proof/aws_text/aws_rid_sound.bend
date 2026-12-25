@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_rid_sound
-#
-# PROOF: what `x-` strips off leaves (mnb.sp) is M then a tail, M one or
-# more word chars or `-` (awb.rid_sp).
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../bend/aws_text.bend as A

@@ -82,7 +82,6 @@ async fn a_toggle_take_records_until_the_next_press_then_transcribes() {
     signals_rx,
     updates,
   ));
-  // A push-to-talk repeat does not end a toggle take; the toggle does.
   signals.send(Signal::Held).expect("signal");
   signals.send(Signal::Stop).expect("signal");
   assert_eq!(
@@ -106,8 +105,6 @@ async fn a_hold_take_ends_when_the_key_repeats_stop() {
     updates,
   ));
   signals.send(Signal::Held).expect("signal");
-  // No more repeats: the release window ends the recording. The sender
-  // stays alive, so only the window can end it.
   let updates = updates_of(task, updates_rx).await;
   drop(signals);
   assert_eq!(
@@ -216,7 +213,6 @@ fn wav_bytes_frame_the_samples_as_16_khz_mono_pcm() {
   expected.extend_from_slice(b"data");
   expected.extend_from_slice(&4u32.to_le_bytes());
   expected.extend_from_slice(&[1, 0, 2, 0]);
-  // The odd last byte is half a sample: it is dropped.
   assert_eq!(wav_bytes(&[1, 0, 2, 0, 9]), expected);
 }
 

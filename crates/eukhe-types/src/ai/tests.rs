@@ -99,11 +99,9 @@ fn tool_result_message_roundtrip() {
 
 #[test]
 fn model_with_compat_roundtrip() {
-  // Anthropic-flavored compat is recognized by its distinctive key.
   assert_roundtrip::<Model>(
     r#"{"id":"m","name":"M","api":"anthropic-messages","provider":"anthropic","baseUrl":"https://x","reasoning":true,"input":["text","image"],"cost":{"input":3,"output":15,"cacheRead":0.3,"cacheWrite":3.75},"contextWindow":200000,"maxTokens":8192,"thinkingLevelMap":{"minimal":null,"low":"low"},"compat":{"supportsEagerToolInputStreaming":false},"headers":{"x":"y"},"featured":true}"#,
   );
-  // OpenAI-completions-flavored compat.
   assert_roundtrip::<Model>(
     r#"{"id":"m2","name":"M2","api":"openai-completions","provider":"p","baseUrl":"https://y","reasoning":false,"input":["text"],"cost":{"input":1,"output":1,"cacheRead":0,"cacheWrite":0},"contextWindow":1000,"maxTokens":100,"compat":{"thinkingFormat":"openrouter","openRouterRouting":{"only":["a"],"sort":{"by":"price","partition":"model"},"max_price":{"prompt":"0.5","completion":2}}}}"#,
   );
@@ -145,8 +143,6 @@ fn user_content_untagged_text_block_roundtrips_losslessly() {
 
 #[test]
 fn user_content_unknown_block_kind_is_preserved() {
-  // A block kind this version does not model (written by a newer
-  // build) must never fail the load; it round-trips verbatim.
   assert_roundtrip::<UserMessage>(
     r#"{"content":[{"type":"video","url":"x","meta":{"a":1}}],"timestamp":4}"#,
   );
@@ -158,13 +154,10 @@ fn bare_block_payload_views() {
         r#"[{"text":"hi"},{"type":"image","data":"QQ==","mimeType":"image/png"},{"type":"file","id":"f"}]"#,
     )
     .unwrap();
-  // Tag-strict display text ignores un-modeled blocks, matching the TS
-  // text extraction (`block.type === "text"`).
   assert_eq!(content.text(), "");
   let UserContent::Blocks(blocks) = content else {
     panic!("expected blocks");
   };
-  // Provider payload views recover the bare text/image structurally.
   assert_eq!(blocks[0].text(), Some("hi"));
   assert_eq!(blocks[1].image(), Some(("QQ==", "image/png")));
   assert_eq!(blocks[2].text(), None);
@@ -180,8 +173,6 @@ fn user_content_text_helper() {
   assert_eq!(content.text(), "a b c");
 }
 
-/// Token sums saturate at `u64::MAX` (JS `Infinity`): an overflowing
-/// record must never panic the whole-file readers that fold totals.
 #[test]
 fn add_usage_saturates_token_totals() {
   let mut total = Usage {

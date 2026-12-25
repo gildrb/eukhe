@@ -13,10 +13,8 @@ pub(super) mod tap;
 
 use std::ffi::{c_void, CStr};
 
-/// `RTLD_DEFAULT` on Darwin.
 const RTLD_DEFAULT: *mut c_void = -2isize as *mut c_void;
 
-/// A symbol's address in the loaded images, `None` when absent.
 fn symbol(name: &CStr) -> Option<*mut c_void> {
   // SAFETY: `name` is NUL-terminated; RTLD_DEFAULT searches every loaded
   // image and the call keeps no pointer.

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_unruled_ends
-#
-# PROOF: the check is the loop's own (lj.judged_own), so the step is
-# Lp.judged.mine of an idle session; with a stated condition it is
-# Lp.judged.verdict of Lp.said on Unruled, which is Broken: the step
-# computes to the ended state and its report.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../laws/loop/model.bend as Loop

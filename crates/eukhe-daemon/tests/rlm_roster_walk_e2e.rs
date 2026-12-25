@@ -26,8 +26,6 @@ use serde_json::{json, Value};
 mod supervisor;
 use supervisor::spawn_daemon;
 
-/// How long `list --all` over 1,000 ledger children may take: the TS daemon
-/// answers the same shape in 0.78s; the bound stays generous for CI noise.
 const LIST_ALL_BOUND: Duration = Duration::from_secs(10);
 
 struct Client {
@@ -78,8 +76,6 @@ impl Client {
     }
   }
 
-  /// Send one raw supervisor line (commands whose response interleaves
-  /// with event pushes; `send_command` would drop the pushes).
   fn send(&mut self, value: &Value) {
     let mut line = serde_json::to_string(value).expect("serialize line");
     line.push('\n');
@@ -87,9 +83,6 @@ impl Client {
     self.writer.flush().expect("flush");
   }
 
-  /// Read one supervisor line before the deadline: the roster pushes a
-  /// kill produces interleave with its response, so the reader must be
-  /// bounded instead of blocking.
   fn read_line_bounded(&mut self, timeout: Duration) -> Value {
     let deadline = Instant::now() + timeout;
     self
@@ -104,7 +97,6 @@ impl Client {
         Ok(0) => panic!("supervisor closed the connection"),
         Ok(_) if line.trim().is_empty() => line.clear(),
         Ok(_) => return serde_json::from_str(line.trim()).expect("parse line"),
-        // Would-block (EAGAIN): keep polling until the deadline.
         Err(_) if Instant::now() < deadline => {}
         Err(error) => panic!("no supervisor line arrived: {error}"),
       }
@@ -112,9 +104,6 @@ impl Client {
   }
 }
 
-/// One persisted child session file: a header plus two messages, laid out
-/// the way a spawned child persists (per-child dir under the parent's
-/// session-artifacts tree).
 fn write_child_session(path: &Path, id: &str, name: &str, prompt: &str) {
   std::fs::create_dir_all(path.parent().expect("child dir")).expect("child dir");
   let content = format!(
@@ -126,11 +115,6 @@ fn write_child_session(path: &Path, id: &str, name: &str, prompt: &str) {
   std::fs::write(path, content).expect("write child session");
 }
 
-/// Build one synthetic family: a root session in the sessions dir plus
-/// `children` ledger spawn records pointing at persisted (non-resident)
-/// child files, and write the ledger file at its canonical path. The
-/// records name canonical paths, like the product's ledger writer (a macOS
-/// temp dir sits behind the `/var` -> `/private/var` symlink).
 fn write_synthetic_family(agent_dir: &Path, children: usize) -> (PathBuf, usize) {
   let agent_dir = &agent_dir.canonicalize().expect("canonical agent dir");
   let sessions_dir = agent_dir.join("sessions");
@@ -215,7 +199,6 @@ fn list_all_returns_the_full_synthetic_thousand_child_roster() {
     "list --all over {CHILDREN} ledger children answered in {elapsed:?}"
   );
 
-  // The root row and one child row carry the passive-roster identity.
   let root_row = sessions
     .iter()
     .find(|row| row["sessionId"].as_str() == Some("root-session-1"))
@@ -243,12 +226,6 @@ fn list_all_returns_the_full_synthetic_thousand_child_roster() {
   );
 }
 
-/// TS `seedRosterLedger` parity at the subscribe surface: a child spawned
-/// under a real resident parent seeds into the live roster, so a subscriber
-/// that subscribes after the spawn sees the full family in the snapshot;
-/// after the child worker shuts down (a plain stop, no tombstone), the
-/// child survives as a seeded passive row - both in the push the existing
-/// subscriber receives and in a fresh subscriber's snapshot.
 #[tokio::test]
 async fn subscribe_after_spawn_then_shutdown_seeds_the_passive_child() {
   use eukhe_core::durable::children::{
@@ -265,8 +242,6 @@ async fn subscribe_after_spawn_then_shutdown_seeds_the_passive_child() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // The parent is a real resident session: its session file is the seed
-  // root the child's ledger edge must descend from.
   let script = dir.path().join("script.json");
   std::fs::write(
     &script,
@@ -298,7 +273,6 @@ async fn subscribe_after_spawn_then_shutdown_seeds_the_passive_child() {
     .expect("parent session id")
     .to_string();
 
-  // Spawn the child under the parent's real session file.
   let children = SupervisorChildSessions::new(
     std::sync::Arc::new(eukhe_daemon::supervisor_link::SupervisorLink::new(
       socket.clone(),
@@ -365,8 +339,6 @@ async fn subscribe_after_spawn_then_shutdown_seeds_the_passive_child() {
     }) {
       last_child = child;
     }
-    // The kickoff turn: the parent's `[task from parent]` input entry
-    // and the child's answer.
     if last_child["isStreaming"] == false && last_child["messageCount"] == 2 {
       if let Some(active_id) = last_child["activeSessionId"].as_str() {
         break active_id.to_string();
@@ -452,15 +424,11 @@ async fn subscribe_after_spawn_then_shutdown_seeds_the_passive_child() {
   assert_eq!(seeded_summary["rlmChildId"], CHILD_ID);
   assert_eq!(seeded_summary["sessionName"], "worker-a");
   assert_eq!(seeded_summary["parentSessionPath"], parent_file);
-  // The passivated row preserves the durable summary the resident row
-  // carried (only the live-runtime fields strip).
   assert_eq!(
     seeded_summary["messageCount"],
     child_entry["summary"]["messageCount"]
   );
 
-  // A fresh subscriber sees the full family immediately: the seeded
-  // child plus the still-resident parent.
   let (mut client_b, _hello_b) = Client::connect(&socket);
   let resubscribed = client_b.send_command("r2", &json!({ "type": "roster_subscribe" }));
   assert_eq!(

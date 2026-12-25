@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW seen_entry_answers_spelled
-#
-# PROOF: the spec's request is the entry's put_req and the spec's verdict
-# its put_check (./seen_entry_answers_spelled/spell.bend), so the law is
-# seen_entry_refines.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../bend/ffi_doc_seen.bend as Fds

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW privacy_class_tags
-#
-# PROOF: case on the class: each code computes.
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../laws/privacy/entry.bend as PrivacyEntry

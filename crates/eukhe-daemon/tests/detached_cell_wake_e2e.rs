@@ -19,10 +19,7 @@ use daemon::kernel_runtime::kernel_python;
 use daemon::supervisor_args;
 use process::Daemon;
 
-/// The runtime's blocking budget in this test.
 const BUDGET_MS: u64 = 2_000;
-/// The cell sleeps the budget plus five seconds. Its done marker is built
-/// at run time, so only its output (never its source) carries it.
 const CELL: &str =
   "import time\nprint('cell started', flush=True)\ntime.sleep(7)\nprint('CELL' + '_DONE')";
 
@@ -35,7 +32,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, kernel_python: &Path) -> Daemon
     )
     .env("EUKHE_CODING_AGENT_DIR", agent_dir)
     .env("EUKHE_KERNEL_PYTHON", kernel_python)
-    // A supervisor killed at teardown must not leak its session worker.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "20000",
@@ -45,9 +41,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, kernel_python: &Path) -> Daemon
   )
 }
 
-/// The sequential mock provider: the cell's tool call, the reply that
-/// ends the turn, then the woken turn's reply for every later request.
-/// The chat memory's requests (no tools) get a line of their own.
 fn spawn_mock(next: &'static AtomicUsize) -> String {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
   let url = format!(
@@ -307,8 +300,6 @@ fn a_cell_past_the_blocking_budget_ends_the_turn_and_its_end_wakes_the_session()
     }),
   );
   assert_eq!(turn["success"], true, "the turn failed: {turn}");
-  // THE REGRESSION: the turn ended while the cell still ran. A cell that
-  // holds its turn ends it only after printing CELL_DONE.
   let after_turn = client.messages(&active_id);
   assert!(
     after_turn.contains("the cell runs on as a job"),
@@ -319,8 +310,6 @@ fn a_cell_past_the_blocking_budget_ends_the_turn_and_its_end_wakes_the_session()
     "the cell held the turn to its end: {after_turn}"
   );
 
-  // The cell's end settles its job, and the job-settled report wakes the
-  // idle session into a turn that runs to its reply.
   let woken = wait_until(Duration::from_mins(1), || {
     let messages = client.messages(&active_id);
     messages

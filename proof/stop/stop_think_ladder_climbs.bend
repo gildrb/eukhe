@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_ladder_climbs
-#
-# PROOF: a note that is no length note starts the ladder as no note does (LR.str.think_first); from j notes with m under the cap, the ladder is m notes, then its end (LR.str.climb_go, by induction on m).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

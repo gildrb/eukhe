@@ -6,27 +6,23 @@ use eukhe_jj as jj;
 use crate::command_registry::{child_names, find_command_suggestion};
 use crate::public_command::{block_on, fail, run_parsed};
 
-/// The parsed `eukhe workspace` invocation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum WorkspaceCommand {
-  /// Create a checkout `name` at `destination` (default: beside the repo).
   Add {
     name: String,
     destination: Option<PathBuf>,
   },
-  /// List the repository's workspaces.
   List,
-  /// Snapshot the current workspace and list what changed.
   Status,
-  /// Merge workspace `source` into the current workspace.
-  Merge { source: String },
-  /// Undo the repository's last operation.
+  Merge {
+    source: String,
+  },
   Undo,
-  /// Forget workspace `name` and delete its directory.
-  Remove { name: String },
+  Remove {
+    name: String,
+  },
 }
 
-/// Why the `workspace` arguments do not parse.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum WorkspaceUsageError {
   #[error("Missing workspace command.")]
@@ -53,27 +49,29 @@ fn parse_add(args: &[String]) -> std::result::Result<WorkspaceCommand, Workspace
   let mut destination = None;
   let mut rest = args.iter();
   while let Some(arg) = rest.next() {
-    match arg.as_str() {
-      "--path" => {
-        let Some(value) = rest.next() else {
-          return Err(::core::convert::Into::into(
-            WorkspaceUsageError::MissingPath,
-          ));
-        };
-        destination = Some(PathBuf::from(value));
+    let path_value = match arg.as_str() {
+      "--path" => Some(
+        rest
+          .next()
+          .ok_or(WorkspaceUsageError::MissingPath)?
+          .as_str(),
+      ),
+      option => option.strip_prefix("--path="),
+    };
+    if let Some(value) = path_value {
+      if value.is_empty() {
+        return Err(WorkspaceUsageError::MissingPath);
       }
-      option if option.starts_with('-') => {
-        return Err(WorkspaceUsageError::UnknownOption(option.to_owned()));
-      }
-      operand if name.is_none() => name = Some(operand.to_owned()),
-      extra => return Err(WorkspaceUsageError::Extra(extra.to_owned())),
+      destination = Some(PathBuf::from(value));
+    } else if arg.starts_with('-') {
+      return Err(WorkspaceUsageError::UnknownOption(arg.clone()));
+    } else if name.is_none() {
+      name = Some(arg.clone());
+    } else {
+      return Err(WorkspaceUsageError::Extra(arg.clone()));
     }
   }
-  let Some(name) = name else {
-    return Err(::core::convert::Into::into(
-      WorkspaceUsageError::MissingName { command: "add" },
-    ));
-  };
+  let name = name.ok_or(WorkspaceUsageError::MissingName { command: "add" })?;
   Ok(WorkspaceCommand::Add { name, destination })
 }
 
@@ -107,9 +105,7 @@ fn single_name(
 }
 
 fn parse(args: &[String]) -> std::result::Result<WorkspaceCommand, WorkspaceUsageError> {
-  let Some((verb, rest)) = args.split_first() else {
-    return Err(::core::convert::Into::into(WorkspaceUsageError::Missing));
-  };
+  let (verb, rest) = args.split_first().ok_or(WorkspaceUsageError::Missing)?;
   match verb.as_str() {
     "add" => parse_add(rest),
     "list" => no_arguments(rest, WorkspaceCommand::List, "list"),
@@ -124,7 +120,6 @@ fn parse(args: &[String]) -> std::result::Result<WorkspaceCommand, WorkspaceUsag
   }
 }
 
-/// Run `eukhe workspace ...`; the process exit code.
 pub(crate) fn run_workspace_command(args: &[String]) -> i32 {
   run_parsed("workspace", parse(args), run)
 }
@@ -134,10 +129,11 @@ fn run(command: WorkspaceCommand) -> i32 {
     Ok(cwd) => cwd,
     Err(error) => return fail(format!("reading the working directory: {error}")),
   };
-  block_on(execute(cwd, command)).map_or_else(
-    |error| fail(format!("cannot start the async runtime: {error}")),
-    |result| result.map_or_else(fail, |()| 0),
-  )
+  match block_on(execute(cwd, command)) {
+    Ok(Ok(())) => 0,
+    Ok(Err(error)) => fail(error),
+    Err(error) => fail(format!("cannot start the async runtime: {error}")),
+  }
 }
 
 async fn execute(cwd: PathBuf, command: WorkspaceCommand) -> Result<()> {
@@ -180,24 +176,108 @@ async fn execute(cwd: PathBuf, command: WorkspaceCommand) -> Result<()> {
     }
     WorkspaceCommand::Undo => {
       let undone = jj::undo(&cwd).await?;
-      println!(
+      let mut message = format!(
         "undid {} (restored {}); updated {}",
         undone.undone,
         undone.restored,
         undone.workspaces.join(", ")
       );
-    }
-    WorkspaceCommand::Remove { name } => {
-      if let Some(path) = jj::remove(&cwd, &name).await?.path {
-        println!("removed {name} at {}", path.display());
-      } else {
-        println!("forgot {name} (no directory)");
+      if !undone.kept.is_empty() {
+        message.push_str("; kept local edits in ");
+        message.push_str(&undone.kept.join(", "));
       }
+      if !undone.removed.is_empty() {
+        message.push_str("; removed ");
+        message.push_str(&undone.removed.join(", "));
+      }
+      println!("{message}");
     }
+    WorkspaceCommand::Remove { name } => match jj::remove(&cwd, &name).await?.path {
+      Some(path) => println!("removed {name} at {}", path.display()),
+      None => println!("forgot {name} (no directory)"),
+    },
   }
   Ok(())
 }
 
 #[cfg(test)]
-#[path = "workspace_command_tests.rs"]
-mod tests;
+mod tests {
+  use super::{parse, WorkspaceCommand, WorkspaceUsageError};
+
+  fn args(words: &[&str]) -> Vec<String> {
+    words.iter().map(|word| (*word).to_owned()).collect()
+  }
+
+  #[test]
+  fn parses_every_workspace_verb() {
+    assert_eq!(
+      parse(&args(&["add", "agent"])),
+      Ok(WorkspaceCommand::Add {
+        name: "agent".to_owned(),
+        destination: None,
+      })
+    );
+    assert_eq!(
+      parse(&args(&["add", "agent", "--path", "../agent-dir"])),
+      Ok(WorkspaceCommand::Add {
+        name: "agent".to_owned(),
+        destination: Some("../agent-dir".into()),
+      })
+    );
+    assert_eq!(
+      parse(&args(&["add", "agent", "--path=../agent-dir"])),
+      Ok(WorkspaceCommand::Add {
+        name: "agent".to_owned(),
+        destination: Some("../agent-dir".into()),
+      })
+    );
+    assert_eq!(parse(&args(&["list"])), Ok(WorkspaceCommand::List));
+    assert_eq!(parse(&args(&["status"])), Ok(WorkspaceCommand::Status));
+    assert_eq!(
+      parse(&args(&["merge", "agent"])),
+      Ok(WorkspaceCommand::Merge {
+        source: "agent".to_owned(),
+      })
+    );
+    assert_eq!(parse(&args(&["undo"])), Ok(WorkspaceCommand::Undo));
+    assert_eq!(
+      parse(&args(&["remove", "agent"])),
+      Ok(WorkspaceCommand::Remove {
+        name: "agent".to_owned(),
+      })
+    );
+  }
+
+  #[test]
+  fn refuses_missing_unknown_and_extra_arguments() {
+    assert_eq!(parse(&[]), Err(WorkspaceUsageError::Missing));
+    assert!(matches!(
+      parse(&args(&["lst"])),
+      Err(WorkspaceUsageError::Unknown { ref suggestion, .. }) if suggestion == &Some("list")
+    ));
+    assert!(matches!(
+      parse(&args(&["add"])),
+      Err(WorkspaceUsageError::MissingName { command: "add" })
+    ));
+    assert!(matches!(
+      parse(&args(&["add", "agent", "--path"])),
+      Err(WorkspaceUsageError::MissingPath)
+    ));
+    assert!(matches!(
+      parse(&args(&["add", "agent", "--verbose"])),
+      Err(WorkspaceUsageError::UnknownOption(_))
+    ));
+    assert!(matches!(
+      parse(&args(&["add", "agent", "other"])),
+      Err(WorkspaceUsageError::Extra(_))
+    ));
+    assert!(matches!(
+      parse(&args(&["status", "--json"])),
+      Err(WorkspaceUsageError::TakesNoArguments { command: "status" })
+    ));
+    assert!(matches!(
+      parse(&args(&["remove"])),
+      Err(WorkspaceUsageError::MissingName { command: "remove" })
+    ));
+  }
+}

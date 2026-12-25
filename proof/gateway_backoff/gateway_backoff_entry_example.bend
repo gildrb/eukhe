@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

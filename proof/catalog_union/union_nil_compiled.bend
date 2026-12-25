@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW union_nil_compiled
-#
-# PROOF: with no compiled entry no bundled entry has a twin, so each
-# bundled entry stays as it is, and the compiled-only part is empty.
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion

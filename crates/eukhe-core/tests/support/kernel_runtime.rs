@@ -4,8 +4,6 @@ use std::sync::OnceLock;
 
 use sha2::{Digest, Sha256};
 
-/// The kernel python every real-kernel test hands to its kernels. Builds
-/// the venv on first use; panics with the cause when it cannot.
 pub fn kernel_python() -> PathBuf {
   static PYTHON: OnceLock<PathBuf> = OnceLock::new();
   PYTHON.get_or_init(provision).clone()

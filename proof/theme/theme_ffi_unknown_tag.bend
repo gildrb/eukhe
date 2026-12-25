@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_ffi_unknown_tag
-# The tag reads back (wire_nat_round_trip); the entry knows the tags 0, 1
-# and 2 only, and refuses any other whatever follows it.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_theme.bend as FTh

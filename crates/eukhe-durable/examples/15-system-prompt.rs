@@ -1,6 +1,3 @@
-//! System prompt sections and per-conversation instructions.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 15-system-prompt
 use std::io::Write;
 use std::sync::Arc;
 
@@ -33,7 +30,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// The `pi.system` messages of a conversation, oldest first, JSON-encoded.
 async fn system_entries(conversation: &Conversation) -> Result<String, BoxError> {
   let page = conversation
     .entries(
@@ -60,11 +56,7 @@ fn faux_model() -> ModelRef {
   }
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 #[expect(
   clippy::too_many_lines,
   reason = "the TS example's steps, in order, in one function"
@@ -85,21 +77,13 @@ pub async fn run(
       .collect(),
   );
 
-  // Pico stores no prompt state. Before each model request, the sections of
-  // the conversation's selected extensions render the desired prompt, and
-  // only the difference to what the model already saw is appended to the
-  // transcript as a `pi.system` entry.
   let coding = define_extension(Extension {
     sections: vec![
-      // `Some(false)` sends the text as is; by default it is wrapped in
-      // <key>...</key>.
       section(
         "preamble",
         |_, _| ready(Ok(Some("You are a coding agent.".to_owned()))).boxed(),
         Some(false),
       ),
-      // Sections see the environment built for this request, here its
-      // working directory.
       section(
         "cwd",
         |input, _| ready(Ok(input.env.as_ref().map(|env| env.cwd().to_owned()))).boxed(),
@@ -116,7 +100,6 @@ pub async fn run(
     )],
     ..Extension::named("agents-md")
   });
-  // Another extension decorates a section by key without replacing it.
   let terse = define_extension(Extension {
     wraps: vec![wrap_section("preamble", |preamble| {
       let inner = Arc::clone(&preamble.render);
@@ -124,7 +107,6 @@ pub async fn run(
         render: Arc::new(move |input, render_context| {
           let rendered = inner(input, render_context);
           async move {
-            // TS template literal: `undefined` renders as text.
             let text = rendered.await?;
             Ok(Some(format!(
               "{} Be terse.",
@@ -143,7 +125,6 @@ pub async fn run(
   registry.install(Arc::clone(&coding))?;
   registry.install(Arc::clone(&agents_md))?;
   registry.install(Arc::clone(&terse))?;
-  // The environment follows each conversation's agent `cwd`.
   let env: EnvFactory = Arc::new(|target, _| {
     let env: Arc<dyn ExecutionEnv> = Arc::new(NativeExecutionEnv::new(NativeExecutionEnvOptions {
       cwd: target.cwd.unwrap_or_else(|| "/".to_owned()),
@@ -168,8 +149,6 @@ pub async fn run(
     )
     .await?;
 
-  // A subagent deselects AGENTS.md and gets its own instructions, rendered
-  // last as the `instructions` section.
   let subagent = harness
     .create_conversation(
       ConversationCreateOptions {
@@ -206,8 +185,6 @@ pub async fn run(
     system_entries(&subagent).await?
   )?;
 
-  // When a section's output changes, the next request appends only the
-  // change.
   root
     .configure(
       AgentChange {

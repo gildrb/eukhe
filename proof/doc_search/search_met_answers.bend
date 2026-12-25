@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_met_answers: the event reads back whole and as the
-# file's form; the reply's Nats are the spec's
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

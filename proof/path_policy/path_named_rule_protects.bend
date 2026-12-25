@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW path_named_rule_protects
-#
-# PROOF: the names a Named rule reads are the names of the path below its
-# deepest root (pc.below_root); n is among xs ++ n::ys (pcn.elem); so the
-# Named rule covers the path, the rules cover it (pcc.covers_app), the
-# policy protects it and, not Secret, it is Protected
-# (pcc.protects_class).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -14,7 +6,6 @@ import ./base.bend as LA
 import ./base/root.bend as LAR
 import ./base/class.bend as LAC
 
-# n is among xs ++ n::ys
 def pcn.elem(xs: List<&2, Nat>, +n: Nat, +ys: List<&2, Nat>) -> {Tl.elem(List.append(&2, Nat, xs, n <> ys), n) == True{} : Bool}:
   match xs:
     case Nil{}:

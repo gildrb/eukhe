@@ -80,46 +80,30 @@ use crate::types::{
 pub use self::force::ForcedToolError;
 pub use self::resend::IDEMPOTENCY_KEY_HEADER;
 
-/// Input of `pi.generation` (TS `Record<string, never>`): `{}` for a run's
-/// first generation; the next ones carry the run's finished rounds.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenerationInput {
   #[serde(default, skip_serializing_if = "Rounds::is_first")]
   pub(crate) rounds: Rounds,
-  /// The corrective entry that prompted this generation. Only a
-  /// continuation from a monitor carries it, never a new user turn.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   feedback: Option<EntryId>,
 }
 
-/// Checkpoint of `pi.generation`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum GenerationCheckpoint {
   #[serde(rename_all = "camelCase")]
   Prepare {
     attempt: u64,
-    /// The blocking compaction this generation waited for; it starts no
-    /// other compaction (spec §8.3).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compacted: Option<TaskId<CompactionResult>>,
-    /// Error text of the overflow that started `compacted`; checked once
-    /// when `prepare` resumes.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     overflow: Option<String>,
-    /// Set when `compacted` is a blocking threshold compaction; checked
-    /// once when `prepare` resumes.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     threshold: bool,
-    /// Requests of the forced tool call before this one that went
-    /// without the call ([`ConversationStreamOptions::force_tool`]).
     #[serde(default, skip_serializing_if = "is_zero")]
     forced: u32,
-    /// The note the request ends with (H4.7), after a noted reply.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<RetryNote>,
-    /// The stream retries the generation spent so far
-    /// (`model.streamRetries`).
     #[serde(default, skip_serializing_if = "is_zero")]
     streams: u32,
   },
@@ -130,28 +114,16 @@ pub enum GenerationCheckpoint {
     compacted: Option<TaskId<CompactionResult>>,
     model: ModelRef,
     thinking_level: ModelThinkingLevel,
-    /// The settings' request options when preparation committed; a
-    /// resend after recovery uses them unchanged.
     stream_options: ConversationStreamOptions,
-    /// Newest entry included in the request.
     cutoff: EntryId,
     #[serde(default, skip_serializing_if = "is_zero")]
     forced: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<RetryNote>,
-    /// The stream retries the generation spent so far
-    /// (`model.streamRetries`).
     #[serde(default, skip_serializing_if = "is_zero")]
     streams: u32,
-    /// The times the request went out before (the starts on record of
-    /// its effect, spec O1): each time a restart found it sent and
-    /// unanswered.
     #[serde(default, skip_serializing_if = "is_zero")]
     sends: u32,
-    /// The idempotency key every send of the request carries (spec
-    /// O7): derived from its intent (the provider session, the
-    /// generation and its attempt) and committed with its first send,
-    /// so every resend after a restart reads the same key back.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     key: Option<String>,
   },
@@ -163,11 +135,8 @@ pub enum GenerationCheckpoint {
     until: f64,
     #[serde(default, skip_serializing_if = "is_zero")]
     forced: u32,
-    /// The note the retry's request ends with ([`decide::retry_note`]).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<RetryNote>,
-    /// The stream retries the generation spent so far, this one
-    /// included when it spent one (`model.streamRetries`).
     #[serde(default, skip_serializing_if = "is_zero")]
     streams: u32,
   },
@@ -180,49 +149,29 @@ pub enum GenerationCheckpoint {
     cutoff: EntryId,
     handle: DeferredHandle,
     poll_at: f64,
-    /// When the request this polls for went out (the harness clock,
-    /// ms).
     sent_at: f64,
-    /// When the request's deferred job's time ends (H4.4): its
-    /// provider's expiry, else the end of its window.
     deadline: f64,
-    /// The fetches of the job that failed in a row (H4.4); a reply
-    /// that is still deferred sets it to 0.
     #[serde(default, skip_serializing_if = "is_zero")]
     failures: u32,
     #[serde(default, skip_serializing_if = "is_zero")]
     forced: u32,
-    /// The forced tool call of the request this polls for and its
-    /// escalation, pinned with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     force: Option<Forcing>,
-    /// The note of the request this polls for, pinned with it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     note: Option<RetryNote>,
-    /// The stream retries the generation spent so far
-    /// (`model.streamRetries`).
     #[serde(default, skip_serializing_if = "is_zero")]
     streams: u32,
   },
-  /// Waiting on the round's tool tasks, which the generation owns (spec
-  /// §8.5).
   #[serde(rename_all = "camelCase")]
   Tools {
-    /// The tool-calling answer.
     assistant: EntryId,
-    /// Tool tasks created so far, in call order; grows by one per started
-    /// call of a sequential round.
     tools: Vec<TaskId>,
-    /// Calls of a sequential round not started yet, in call order.
     pending: Vec<String>,
-    /// Delivered after the last result, never between a call and its result.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     warning: Option<Box<EntryDraft>>,
   },
 }
 
-/// Serde `skip_serializing_if` of the `forced` counters: a generation that
-/// forces no tool keeps its records unchanged.
 #[expect(
   clippy::trivially_copy_pass_by_ref,
   reason = "serde `skip_serializing_if` passes the field by reference"
@@ -231,14 +180,12 @@ fn is_zero(count: &u32) -> bool {
   *count == 0
 }
 
-/// Result of `pi.generation`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct GenerationResult {
   pub entry_id: EntryId,
 }
 
-/// The typed `pi.generation` task.
 pub type GenerationTask =
   Task<GenerationInput, GenerationCheckpoint, GenerationResult, GenerationHooks>;
 
@@ -247,8 +194,6 @@ pub(crate) type Runtime =
 type Current = RunningTask<GenerationInput, GenerationCheckpoint, GenerationResult>;
 pub(crate) type Next = NextTaskState<GenerationCheckpoint, GenerationResult>;
 
-/// One immutable cutoff shared by monitors, the provider request and
-/// classification. Deferred polls that need no history never read it.
 struct RequestHistory {
   runtime: Runtime,
   cutoff: EntryId,
@@ -293,12 +238,7 @@ impl RequestHistory {
 static MONITOR_HISTORY: LazyLock<ContextKey<Arc<RequestHistory>>> =
   LazyLock::new(|| create_context_key("pi.generation.monitorHistory"));
 
-/// The committed context of the request being monitored, before request
-/// hooks and transient notes. Absent outside a response monitor.
-///
 /// # Errors
-///
-/// Returns the session error if the committed context cannot be read.
 pub async fn monitor_context(cx: &Context) -> SessionResult<Option<Arc<ContextView>>> {
   let Some(history) = cx.value(&MONITOR_HISTORY) else {
     return Ok(None);
@@ -306,44 +246,26 @@ pub async fn monitor_context(cx: &Context) -> SessionResult<Option<Arc<ContextVi
   Ok(Some(Arc::clone(history.view(cx).await?)))
 }
 
-/// What classification needs from the request that produced a message.
 pub(crate) struct Request {
   attempt: u64,
   compacted: Option<TaskId<CompactionResult>>,
   model: ModelRef,
   history: Arc<RequestHistory>,
-  /// When the request went out (the harness clock, ms).
   sent_at: f64,
-  /// When the request's deferred job's time ends (H4.4): the end of the
-  /// requested window, until the job's handle gives the provider's
-  /// expiry.
   deadline: f64,
-  /// The poll that gave the message; none for the request itself.
   poll: Option<Polled>,
-  /// Earlier requests of the forced call that went without it.
   forced: u32,
-  /// The request's forced tool call, when it forces one.
   force: Option<Forcing>,
-  /// The note the request ended with.
   note: Option<RetryNote>,
-  /// The stream retries the generation spent so far
-  /// (`model.streamRetries`).
   streams: u32,
 }
 
-/// The poll of a deferred job that gave a message.
 struct Polled {
-  /// When it was due, so a job that is still deferred polls strictly
-  /// later.
   at: f64,
-  /// The job's handle.
   handle: DeferredHandle,
-  /// The fetches of the job that failed in a row before this one.
   failures: u32,
 }
 
-/// Whether a message with this stop reason ends the model's turn: the stop
-/// reasons whose reply classification reads (stop, length, tool use).
 fn turns_model(stop_reason: StopReason) -> bool {
   matches!(
     stop_reason,
@@ -351,9 +273,6 @@ fn turns_model(stop_reason: StopReason) -> bool {
   )
 }
 
-/// Built-in generation task: prepares the positional system prompt and tool
-/// loadout, requests or polls the model, retries, and classifies the
-/// response. The run's inputs live in `pi.live.run`.
 pub static GENERATION_TASK: LazyLock<GenerationTask> = LazyLock::new(|| {
   define_task(
     TaskDefinition::new(
@@ -380,8 +299,6 @@ pub static GENERATION_TASK: LazyLock<GenerationTask> = LazyLock::new(|| {
   )
 });
 
-/// The checkpoint a phase handler was dispatched for; the scheduler
-/// dispatches by `phase`, so another variant is a corrupt record.
 fn phase_mismatch(expected: &str) -> SessionError {
   SessionError::type_error(format!(
     "pi.generation checkpoint is not in phase {expected}"
@@ -397,21 +314,17 @@ fn live_generation(attempt: u64) -> LiveGeneration {
   }
 }
 
-/// The model a [`ModelRef`] names, if the registry resolves it.
 fn resolve_model(runtime: &Runtime, reference: &ModelRef) -> Option<Model> {
   runtime
     .models()
     .get_model(&reference.provider, &reference.model_id)
 }
 
-/// Whether a phase continues after its required hooks ran.
 enum HookFlow {
   Continue,
   Ended,
 }
 
-/// A failed required hook aborts the phase with its own error when the run is
-/// already aborting; otherwise the hook failure ends the run as a model error.
 async fn finish_hooks(
   runtime: &Runtime,
   hooked: SessionResult<()>,
@@ -428,11 +341,6 @@ async fn finish_hooks(
   Ok(HookFlow::Ended)
 }
 
-/// Render the system prompt and tool loadout and append the positional
-/// `pi.system` entries they need, then move to `request`. The agent and
-/// settings resolved here are fixed for this request. Only the Harness
-/// writes to a busy conversation, so the transcript read here is still the
-/// tail at the commit.
 #[expect(
   clippy::too_many_lines,
   reason = "one TS phase, kept whole to read against it"
@@ -489,7 +397,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             return Ok(None);
           }
           let outcome = apply_boundary(&tx, &mut boundary, BoundaryAt::PostTools, now).await?;
-          // The placed inputs are the run's: its answer settles them.
           let live = tx.doc(&LIVE_DOC, conversation_id).await?;
           if !outcome.users.is_empty() && run_task_id(&live)? == Some(task_id) {
             let users = outcome
@@ -514,8 +421,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let (Some(model), Some(resolved)) = (reference.clone(), resolved) else {
     return fail_no_model(&runtime, reference.as_ref(), &cx).await;
   };
-  // The length ladder's last rung lowers the level of this one request
-  // (its note's); every other request thinks at the agent's level.
   let thinking_level = note
     .as_ref()
     .and_then(RetryNote::lowered)
@@ -570,8 +475,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     compacted: compacted.is_some(),
   };
   let policy = &settings.compaction;
-  // A compacted generation skips measurement, including the provider
-  // request (law `run_prepare_compacted_reads_no_threshold`).
   let threshold = if at.compacted || !policy.enabled || resolved.context_window == 0 {
     Over::Under
   } else {
@@ -605,8 +508,6 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   let compaction = runtime.registry().builtins().compaction.clone();
   let task_id = runtime.task_id().erase();
   let Prepared::Request { background } = prepared else {
-    // Compact first and prepare again; the transcript is unchanged until
-    // the compaction appends.
     return runtime
       .commit(
         move |tx, _current| async move {
@@ -803,8 +704,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     force_tool: stream_options.force_tool.clone(),
   });
   let api = runtime.hook_api();
-  // A failed hook ends the run: the request it would have shaped never
-  // goes out in another form.
   let hooked = runtime
     .hooks()
     .each_required(
@@ -846,10 +745,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   }
   options.stream.session_id = Some(provider_session);
   options.reasoning = thinking_level.reasoning();
-  // Thinking off is the caller turning reasoning off.
   options.disable_reasoning = matches!(thinking_level, ModelThinkingLevel::Off);
-  // eukhe addition: the leading prompt's shared prefix ends a cache mark
-  // of its own, the same in every session.
   options.stream.system_cache_breakpoint =
     system_cache_breakpoint(&runtime.agent(&cx).await?.sections, &messages);
   let force = force_tool.map(|option| Forcing::of(option, &model, options.reasoning));
@@ -864,8 +760,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
       timestamp: timestamp(runtime.now()?)?,
     }));
   }
-  // The native flag of this request: the compiled core decides
-  // (`infer_force::flag`, law `infer_force_steps`).
   if let Some(force) = force.as_ref().filter(|force| {
     infer_force::flag(
       forced,
@@ -877,8 +771,6 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   }) {
     options.tool_choice = Some(ToolChoice::Tool(force.forced.tool.clone()));
   }
-  // The retry after a stall (M3) has twice the idle deadline it stalled
-  // under: the same deadline would stall the same request again.
   if let Some(RetryNote {
     cause: NoteCause::Stalled { idle_ms },
     ..
@@ -1026,8 +918,6 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
   classify(&runtime, request, message, monitors, &cx).await
 }
 
-/// Cancel the deferred job of `handle` at its provider. A failed
-/// cancellation is reported, not raised: the run ends either way.
 async fn cancel_job(
   runtime: &Runtime,
   reference: &ModelRef,
@@ -1064,7 +954,6 @@ async fn tools(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
   let Some(next) = pending.next() else {
     return finish_tool_round(&runtime, assistant, tools, task.input.rounds, warning, &cx).await;
   };
-  // Sequential round: start the next call and wait for it.
   start_next_call(
     &runtime,
     assistant,
@@ -1147,8 +1036,6 @@ async fn abort(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()
     .await
 }
 
-/// How the compaction a preparation waited for ended, with the failure
-/// text of one that did not complete.
 fn compaction_end(outcome: Option<&TaskOutcome<CompactionResult>>) -> (Compacted, Option<String>) {
   match outcome {
     Some(TaskOutcome::Completed { result }) if result.entry_id.is_some() => {
@@ -1169,20 +1056,12 @@ fn compaction_end(outcome: Option<&TaskOutcome<CompactionResult>>) -> (Compacted
   }
 }
 
-/// The model messages of the system entries preparation plans to append.
 fn planned_messages(planned: &[SystemDraft]) -> impl Iterator<Item = &Message> {
   planned
     .iter()
     .flat_map(|entry| entry.model.iter().flatten())
 }
 
-/// The input tokens of the request being prepared, by the provider's own
-/// counter ([`ThresholdTokens::Provider`]): the transcript and the planned
-/// system entries, in the context the request sends. The count request
-/// takes the request options of the stream (`stream`: timeout, retries,
-/// headers), so it obeys the same limits and sends the same headers. When
-/// the provider has no counter or the count fails, this logs a warning and
-/// leaves the count to the local tokenizer. A reported zero is a count.
 #[tracing::instrument(skip_all, fields(provider = %model.provider, model = %model.id))]
 async fn provider_tokens(
   runtime: &Runtime,
@@ -1230,7 +1109,6 @@ async fn provider_tokens(
     )
 }
 
-/// `{ reason }` failure detail.
 #[derive(Serialize)]
 struct FailureDetail<'a> {
   reason: &'a str,
@@ -1248,9 +1126,6 @@ fn failed(message: String, reason: &str) -> SessionResult<Next> {
   })
 }
 
-/// Settle the run's inputs `unanswered` with `reason` and fail with
-/// `message`. `detail` builds the settlement's detail from the message
-/// inside the commit, after the boundary and live reads.
 async fn fail_run(
   runtime: &Runtime,
   message: String,
@@ -1278,8 +1153,6 @@ async fn fail_run(
     .await
 }
 
-/// Settle the run's inputs `unanswered` with `model_error` and fail with
-/// `text`.
 async fn fail_model_error(runtime: &Runtime, text: String, cx: &Context) -> SessionResult<()> {
   fail_run(
     runtime,
@@ -1291,7 +1164,6 @@ async fn fail_model_error(runtime: &Runtime, text: String, cx: &Context) -> Sess
   .await
 }
 
-/// Settle the run's inputs `unanswered` with `no_model` and fail.
 async fn fail_no_model(
   runtime: &Runtime,
   reference: Option<&ModelRef>,
@@ -1309,14 +1181,6 @@ async fn fail_no_model(
   fail_run(runtime, message, "no_model", |_| Ok(None), cx).await
 }
 
-/// End the failed run of the runtime's task as a final answer ends one:
-/// settle its inputs with `settlement`, then the final boundary places the
-/// queued items and the user items it selects start the next run (the
-/// run-limit end does the same). A steer or follow-up queued behind a run
-/// that fails is delivered, not stranded until the next submission (TS
-/// `AgentSession.#drainStrandedQueuedMessages` drains the queues whenever
-/// the session settles, an error end included). `boundary` was prepared at
-/// the start of the commit, before its first table write.
 async fn end_failed_run(
   tx: &Tx,
   runtime: &Runtime,
@@ -1346,8 +1210,6 @@ async fn end_failed_run(
   Ok(())
 }
 
-/// The limits of the run's decisions, read when they are decided:
-/// `max_wait` is the ms the request's deferred job may run.
 fn limits(settings: &Settings, max_wait: u64) -> Limits {
   Limits {
     max_rounds: settings.max_tool_rounds,
@@ -1358,7 +1220,6 @@ fn limits(settings: &Settings, max_wait: u64) -> Limits {
   }
 }
 
-/// A span of the harness clock as whole ms; a negative span is 0.
 #[expect(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,
@@ -1368,7 +1229,6 @@ fn ms_u64(span: f64) -> u64 {
   span as u64
 }
 
-/// Whole ms as a time or span of the harness clock.
 #[expect(
   clippy::cast_precision_loss,
   reason = "a time or deadline in ms, far below 2^53, where the cast is exact"

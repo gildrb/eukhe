@@ -15,8 +15,6 @@ use process::Daemon;
 use wire_client::WireClient;
 
 const ROUTE: Duration = Duration::from_secs(60);
-/// The responsiveness probe's window (60 s) plus its confirming ping, the
-/// kill, and the relaunch.
 const DEADLINE: Duration = Duration::from_secs(150);
 const NOTICE: &str = "eukhe.worker_restart";
 
@@ -28,7 +26,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
       agent_dir,
     )
     .env_remove("EUKHE_CODING_AGENT_DIR")
-    // A supervisor killed at teardown must not leak its workers.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -65,7 +62,6 @@ fn process_alive(pid: u64) -> bool {
     .is_ok_and(|status| status.success())
 }
 
-/// The text of a wire message (string content or text parts).
 fn text(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -77,8 +73,6 @@ fn text(message: &Value) -> String {
   }
 }
 
-/// One session over a faux script whose generation holds its run open for
-/// ten minutes.
 struct Session {
   _dir: tempfile::TempDir,
   socket: std::path::PathBuf,
@@ -86,7 +80,6 @@ struct Session {
   script: std::path::PathBuf,
   _supervisor: Daemon,
   client: WireClient,
-  /// The selector commands address: the active session id.
   id: String,
 }
 
@@ -155,7 +148,6 @@ impl Session {
     state["data"]["workerPid"].as_u64().expect("worker pid")
   }
 
-  /// Prompt and wait until the faux generation holds the run open.
   fn start_hung_turn(&mut self) {
     let prompted = self.request(json!({ "type": "prompt", "message": "go" }));
     assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
@@ -165,8 +157,6 @@ impl Session {
     });
   }
 
-  /// From now on every generation answers at once: a run a reopen
-  /// resumed would answer before the next prompt does.
   fn answer_at_once(&self) {
     std::fs::write(
       &self.script,
@@ -183,8 +173,6 @@ impl Session {
     .is_ok_and(|log| log.contains(needle))
   }
 
-  /// The reopen wrote one notice row and continued the turn by itself:
-  /// the continuation is answered after the row, with no prompt.
   fn assert_continued(&mut self, notice: &str) {
     wait_until("the continued turn's answer", || {
       let messages = self.messages();
@@ -256,8 +244,6 @@ fn a_worker_paused_inside_the_window_keeps_its_run() {
 fn a_crash_loop_past_the_restart_budget_continues_its_turn() {
   let mut session = Session::open("crash-loop");
   session.start_hung_turn();
-  // Each relaunch replays the create and resumes the run: kill every
-  // worker the supervisor brings up until the restart budget runs out.
   for kill in 0..6 {
     if kill == 5 {
       session.answer_at_once();
@@ -266,8 +252,6 @@ fn a_crash_loop_past_the_restart_budget_continues_its_turn() {
     signal(pid, "KILL");
     wait_until("the killed worker's exit", || !process_alive(pid));
   }
-  // Nobody reopens the session: the supervisor relaunches the worker by
-  // itself, and its reopen continues the turn.
   wait_until("the relaunch past the budget", || {
     session
       .log_contains("failed 6 times in the restart window; relaunching it to continue its turn")

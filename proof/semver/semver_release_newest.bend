@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW semver_release_newest
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
@@ -12,13 +10,9 @@ def semver.ps.MD(m: Maybe<&2, Sv.Ver>, t: Type, f: Type) -> Type:
     case Some{v}:
       f
 
-# None is no Some
 def semver.ps.none_some(-A: Type, -r: Sv.Ver, e: {None{} == Some{r} : Maybe<&2, Sv.Ver>}) -> A:
   %e : semver.ps.MD(_, Unit, A)
   Unit{}
-
-# A release
-# ---------
 
 def ps.guard_ok(ok: Bool, -n: Sv.Ver, -r: Sv.Ver, h: {Sv.Rel.guard(ok, n) == Some{r} : Maybe<&2, Sv.Ver>}) -> {ok == True{} : Bool}:
   match ok:
@@ -41,7 +35,6 @@ def ps.newest_mid(+n: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, S
     case +x <> +r:
       ps.newest_mid(n, r, t, ys, LLogicBool.and_r(Sv.Rel.older(n, Sv.Tag.ver(x)), Sv.Rel.newest(n, List.append(&2, String, r, t <> ys)), h))
 
-# a release is newer than every version tag
 def ps.release_newest(m: Maybe<&2, Sv.Ver>, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, -r: Sv.Ver, +rel: {Sv.Rel.release.of(m, List.append(&2, String, xs, t <> ys)) == Some{r} : Maybe<&2, Sv.Ver>}, +v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}) -> {Sv.Ver.lt(v, r) == True{} : Bool}:
   match m:
     case None{}:

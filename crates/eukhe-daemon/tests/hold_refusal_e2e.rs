@@ -37,7 +37,6 @@ fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
   script_path
 }
 
-/// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
   client.send_command(
     request_id,
@@ -51,8 +50,6 @@ fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
     .to_string()
 }
 
-/// The active id a create response answered (the summary's `id`, the same
-/// field a pane attaches by).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (String, Value) {
   client.send_command(request_id, &json!({ "type": "create", "config": config }));
   let created = client.read_response(request_id);
@@ -65,14 +62,6 @@ fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (Str
   (id, created)
 }
 
-/// A create over a file a live FOREIGN process holds — this test process
-/// stands in for another daemon's worker, exactly the role another Eukhe
-/// instance's holder plays on the shared session store — answers
-/// with the session-hold refusal (the descriptive text, never the bare
-/// `Session is already active` dump, never the untyped
-/// `session worker create failed` wrap), carries the typed
-/// `session_already_active` wire info, and leaves the detected conflict
-/// in the daemon's rotating log.
 #[test]
 fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -89,7 +78,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
       "script": script_path.to_string_lossy(),
   });
 
-  // One session exists so the refusal targets a real file.
   let mut client = Client::connect_checked(&socket);
   let (worker_id, _created) = create_session(&mut client, "c1", &create_config);
   let session_file = session_file_of(&mut client, &worker_id, "s1");
@@ -113,8 +101,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
   .expect("lease acquire probe")
   .expect("the lease must be held");
 
-  // The create over the held file rejects with the refusal, not the bare
-  // dump and not the supervisor's untyped wrap.
   client.send_command(
     "c2",
     &json!({
@@ -162,8 +148,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     "the typed rejection relays verbatim, never under the untyped wrap: {error}"
   );
 
-  // The typed wire info carries the raw fields (the TS
-  // `serializeDaemonError` shape) for clients that render or act on it.
   assert_eq!(
     rejected["errorInfo"]["code"], "session_already_active",
     "{rejected}"
@@ -182,8 +166,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     "the wire info carries the canonical session path: {rejected}"
   );
 
-  // The daemon logs the detected conflict itself — not just the raw
-  // session-worker failure — in the rotating log beside its socket.
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let log = std::fs::read_to_string(&log_path).unwrap_or_default();
   assert!(
@@ -199,8 +181,6 @@ fn a_foreign_lease_holder_rejects_the_create_with_the_hold_refusal() {
     "the daemon log carries the refusal: {log}"
   );
 
-  // An untyped create failure keeps the supervisor's wrap (the control):
-  // a corrupt session file fails inside the worker's open.
   let corrupt = dir.path().join("corrupt-session.jsonl");
   std::fs::write(&corrupt, "this is not session jsonl\n").expect("write corrupt file");
   client.send_command(

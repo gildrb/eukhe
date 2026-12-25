@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_open_refused_shut
-#
-# PROOF: every open but a whole request read with nothing left answers
-# the refused state; a whole request answers a controller, which never
-# opens with 'E' (asp.live_not_err), against the premise.
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

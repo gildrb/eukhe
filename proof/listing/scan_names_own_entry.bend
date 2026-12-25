@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_names_own_entry
-#
-# PROOF: the code's scan is the spec's verdicts entry by entry (ls.scan_go); each verdict is about its own entry (lsv.owns).
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../bend/listing.bend as Ls

@@ -36,21 +36,10 @@ use super::plans::{
   apply_submission_change, plan_document, publishes, DocumentPlan, PlanRecord, SubmissionChange,
 };
 
-/// Erased executable task definition `tx.create_task()` needs: the persisted
-/// kind and version and the first checkpoint.
-///
-/// The harness implements this for its typed task definitions. `initial` runs
-/// once per created task, before an ID is minted; an error fails the call.
 pub trait TaskDefinitionRef: Send + Sync {
-  /// Registered task kind persisted in `AnyTaskRecord.kind`.
   fn name(&self) -> &str;
-  /// Definition version persisted with live input and checkpoints.
   fn version(&self) -> u64;
-  /// First durable checkpoint for a newly created task.
-  ///
   /// # Errors
-  ///
-  /// The definition's own failure, propagated to `tx.create_task()`.
   fn initial(&self, input: &JsonValue) -> SessionResult<JsonValue>;
 }
 
@@ -60,15 +49,11 @@ fn empty_operations() -> Ops {
   Arc::from(Vec::<Op>::new())
 }
 
-/// One committed document incarnation owned by the Session tracker cache.
 pub(crate) struct LoadedDocument {
   pub(crate) address_id: String,
   pub(crate) record: DocumentRecord,
-  /// Persisted definition version; older while the tracked value is migrated only in memory.
   stored_version: AtomicU64,
-  /// Definition version whose shape the tracked value has; access with another version reloads from Storage.
   pub(crate) value_version: u64,
-  /// Stored deltas after the newest base; advanced by adoption so the next predicate call needs no read.
   deltas_since_base: AtomicU64,
   pub(crate) tracker: Tracker,
 }
@@ -92,8 +77,6 @@ impl LoadedDocument {
     }
   }
 
-  // Mutated only on the Session mutation line; the atomics only make the
-  // shared cache entry `Sync`.
   pub(crate) fn stored_version(&self) -> u64 {
     self.stored_version.load(Ordering::Relaxed)
   }
@@ -108,14 +91,11 @@ impl LoadedDocument {
     Ok(())
   }
 
-  /// Current tracked value.
   pub(crate) fn value(&self) -> Arc<JsonObject> {
     object_value(&self.tracker.value())
   }
 }
 
-/// The root object of a tracked document value. Document trackers are only
-/// created from definition objects, so the root is always an object.
 pub(crate) fn object_value(value: &JsonValue) -> Arc<JsonObject> {
   let JsonValue::Object(object) = value else {
     unreachable!("document trackers are created from JSON objects");
@@ -123,17 +103,12 @@ pub(crate) fn object_value(value: &JsonValue) -> Arc<JsonObject> {
   Arc::clone(object)
 }
 
-/// Erased document definition shared by a transaction and the cache.
 pub(crate) type Definition = Arc<dyn AnyDocDefinition>;
 
-/// Session services used by a transaction while it holds the mutation line.
 pub(crate) trait TransactionHost: Send + Sync {
   fn storage(&self) -> &Arc<dyn Storage>;
-  /// Wall clock for task lifecycle times.
   fn now(&self) -> f64;
-  /// The cached current incarnation without loading; a hit counts as a use.
   fn cached(&self, address_id: &str) -> Option<Arc<LoadedDocument>>;
-  /// The cached current incarnation, cold-loading and migrating it when necessary.
   fn load(
     &self,
     definition: Definition,
@@ -141,14 +116,9 @@ pub(crate) trait TransactionHost: Send + Sync {
     address: DocumentAddress,
     cx: Context,
   ) -> BoxFuture<'static, SessionResult<Option<Arc<LoadedDocument>>>>;
-  /// Install a newly committed incarnation.
   fn install(&self, document: LoadedDocument);
-  /// Note a write of the cached incarnation at an address as a use.
   fn touch(&self, address_id: &str);
-  /// Remove a retired incarnation if it is still the cached occupant of its address.
   fn evict(&self, address_id: &str, record_id: DocumentId);
-  /// Stage writes that belong to every newly created or forked conversation,
-  /// in its creating transaction.
   fn conversation_created(
     &self,
     tx: Tx,
@@ -164,7 +134,6 @@ enum TaskWriteKind {
   Replace,
 }
 
-/// Committed and candidate state for one task touched by this transaction.
 #[derive(Default)]
 struct TransactionTask {
   committed_read: Option<TaskRead>,
@@ -172,16 +141,12 @@ struct TransactionTask {
   publication_conversation_id: Option<ConversationId>,
 }
 
-/// Defaults a commit binds to: `tx.create_task()` conversation and the task
-/// attributed to appended entries.
 #[derive(Clone, Copy, Debug, Default)]
 pub struct TransactionScope {
   pub conversation_id: Option<ConversationId>,
-  /// Task whose runtime commit this is; stamped as `byTaskId` on appended entries.
   pub task_id: Option<TaskId>,
 }
 
-/// Storage/cache provenance of one staged document incarnation.
 #[derive(Clone)]
 pub(super) enum DocumentTarget {
   Loaded(Arc<LoadedDocument>),
@@ -199,16 +164,11 @@ pub(super) enum DocumentTarget {
 
 type DraftFuture = Shared<BoxFuture<'static, SessionResult<Draft>>>;
 
-/// One document incarnation acquired, created, or retired by this transaction.
 pub(super) struct DocumentEntry {
   pub(super) address_id: String,
   pub(super) address: DocumentAddress,
-  /// Absent for definition-free fork copies and retirement entries
-  /// discovered by a terminal-task scan.
   pub(super) definition: Option<Definition>,
-  /// Memoized public acquisition; absent for metadata-only retirement.
   pub(super) draft: Option<DraftFuture>,
-  /// Set after acquisition or retirement lookup finds the affected incarnation.
   pub(super) target: Option<DocumentTarget>,
   pub(super) change: Option<Change>,
   pub(super) prepared: Option<Prepared>,
@@ -239,24 +199,15 @@ impl DocumentEntry {
 struct TxState {
   sealed: bool,
   has_table_write: bool,
-  /// Atomic batch; conversation and entry writes stage eagerly, while task
-  /// and document writes assemble later.
   writes: Vec<StorageWrite>,
   created_conversation_ids: HashSet<ConversationId>,
   fork_source_conversation_ids: HashSet<ConversationId>,
   fork_source_document_ids: HashSet<DocumentId>,
-  /// One entry per task touched by a public read, candidate write, or
-  /// document-owner lookup, in first-touch order.
   tasks: IndexMap<TaskId, TransactionTask>,
-  /// Submissions created by this transaction, in creation order.
   submissions: Vec<(SubmissionId, SubmissionRecord)>,
-  /// Submission settlements and placements in staging order.
   submission_changes: Vec<(SubmissionId, SubmissionChange)>,
-  /// Write and publication plans of every staged incarnation, built during assembly.
   plans: Vec<DocumentPlan>,
-  /// Every document acquisition or retirement marker in staging order.
   documents: Vec<DocumentEntry>,
-  /// Latest transaction-local incarnation or retirement marker at each logical address.
   latest_document_by_address: HashMap<String, usize>,
 }
 
@@ -295,16 +246,9 @@ struct TxInner {
   context: Context,
   scope: TransactionScope,
   state: Mutex<TxState>,
-  /// Number of tracked operations still running.
   pending: watch::Sender<usize>,
 }
 
-/// Transaction surface of one Session commit callback: an owned, cloneable
-/// handle sealed when the callback settles. Later use fails with
-/// `Transaction has settled`.
-///
-/// Table reads and creation results are trusted immutable values and may be
-/// shared with internal commit state.
 #[derive(Clone)]
 pub struct Tx {
   inner: Arc<TxInner>,
@@ -316,7 +260,6 @@ impl std::fmt::Debug for Tx {
   }
 }
 
-/// A result future of one transaction operation.
 pub type TxFuture<T> = BoxFuture<'static, SessionResult<T>>;
 
 fn rejected<T: Send + 'static>(error: SessionError) -> TxFuture<T> {
@@ -357,15 +300,12 @@ impl Tx {
     &self.inner.context
   }
 
-  /// Lock the transaction state for a mutation; a settled transaction
-  /// rejects.
   fn lock_open(&self) -> SessionResult<MutexGuard<'_, TxState>> {
     let state = self.lock();
     state.assert_open()?;
     Ok(state)
   }
 
-  /// Mint a fresh `I`; a transaction that settled while minting rejects.
   async fn mint_open<I: DurableId>(&self) -> SessionResult<I> {
     let number = self.storage().mint_id().await?;
     self.assert_open()?;
@@ -376,8 +316,6 @@ impl Tx {
     self.lock().assert_open()
   }
 
-  /// Register an operation so callback settlement can reject and drain it.
-  /// The operation starts now, like a JS promise.
   fn track<T: Send + 'static>(
     &self,
     operation: impl Future<Output = SessionResult<T>> + Send + 'static,
@@ -394,7 +332,6 @@ impl Tx {
 
   async fn drain_pending(&self) {
     let mut receiver = self.inner.pending.subscribe();
-    // The sender lives in `self.inner`, so the channel stays open.
     let _ = receiver.wait_for(|count| *count == 0).await;
   }
 
@@ -446,8 +383,6 @@ impl Tx {
     self.track(write)
   }
 
-  // ─── Table reads ────────────────────────────────────────────────────────
-
   pub fn conversation(&self, id: ConversationId) -> TxFuture<Option<ConversationRecord>> {
     self.storage_read("conversation", move |storage, cx| async move {
       storage.conversation(id, &cx).await
@@ -463,7 +398,6 @@ impl Tx {
     })
   }
 
-  /// `None` when the entry is absent or has another kind than `token`'s.
   #[must_use]
   pub fn typed_entry<D>(&self, token: &Entry<D>, id: EntryId) -> TxFuture<Option<TypedEntry<D>>>
   where
@@ -510,7 +444,6 @@ impl Tx {
     })
   }
 
-  /// Newest visible entry of the conversation that carries a `head`.
   #[must_use]
   pub fn latest_head_marker(
     &self,
@@ -536,7 +469,6 @@ impl Tx {
     })
   }
 
-  /// Internal: committed submission record.
   #[must_use]
   pub fn submission(&self, id: SubmissionId) -> TxFuture<Option<SubmissionRecord>> {
     self.storage_read("submission", move |storage, cx| async move {
@@ -544,7 +476,6 @@ impl Tx {
     })
   }
 
-  /// Committed submission with a conversation-scoped request ID.
   #[must_use]
   pub fn submission_by_request(
     &self,
@@ -558,9 +489,6 @@ impl Tx {
     })
   }
 
-  // ─── Table writes ───────────────────────────────────────────────────────
-
-  /// Create a conversation with explicitly selected ownership.
   #[must_use]
   pub fn create_conversation(
     &self,
@@ -570,7 +498,6 @@ impl Tx {
     self.write(async move { tx.stage_conversation(None, ownership, None).await })
   }
 
-  /// Internal final-form bootstrap path for the reserved root identity.
   #[must_use]
   pub fn create_root_conversation(&self) -> TxFuture<ConversationRecord> {
     let tx = self.clone();
@@ -584,8 +511,6 @@ impl Tx {
     })
   }
 
-  /// Create a history fork at one concrete visible entry with explicitly
-  /// selected ownership.
   #[must_use]
   pub fn fork_conversation(
     &self,
@@ -687,8 +612,6 @@ impl Tx {
     Ok(record)
   }
 
-  /// Append one entry. Returned records are Session-owned immutable values
-  /// and may be shared with commit listeners.
   #[must_use]
   pub fn append_entry(
     &self,
@@ -729,7 +652,6 @@ impl Tx {
     })
   }
 
-  /// Append an entry of `token`'s kind; the token supplies `kind` and types `data`.
   #[must_use]
   pub fn append_typed_entry<D>(
     &self,
@@ -748,7 +670,6 @@ impl Tx {
     })
   }
 
-  /// Create a durable task of `task` with `input`.
   #[must_use]
   pub fn create_task(
     &self,
@@ -760,7 +681,6 @@ impl Tx {
     self.write(async move {
       let mut owner: Option<AnyTaskRecord> = None;
       if let TaskOwnership::Task { task_id } = options.ownership {
-        // Validated again against the owner's final candidate during assembly.
         owner = tx.current_task(task_id).await?;
         tx.assert_open()?;
         let Some(owner) = &owner else {
@@ -817,8 +737,6 @@ impl Tx {
     })
   }
 
-  /// Create a raw submission record with a fresh ID. No admission rules
-  /// apply: no busy check, no inbox queueing, no placement.
   #[must_use]
   pub fn create_submission(&self, create: SubmissionCreate) -> TxFuture<SubmissionRecord> {
     let tx = self.clone();
@@ -831,14 +749,7 @@ impl Tx {
     })
   }
 
-  /// Settle a queued or placed submission; only a placed input can be
-  /// answered, and a settled submission stays unchanged. Resolved during
-  /// assembly against this transaction's latest record of the submission,
-  /// falling back to committed state, so it works after table writes.
-  ///
   /// # Errors
-  ///
-  /// `Transaction has settled` after the callback settled.
   pub fn settle_submission(
     &self,
     id: SubmissionId,
@@ -847,17 +758,11 @@ impl Tx {
     self.stage_submission_change(id, SubmissionChange::Settle(settlement))
   }
 
-  /// Place a queued submission at `entry`: an input becomes `placed`, a write
-  /// `done`. Resolved during assembly like [`Tx::settle_submission`].
-  ///
   /// # Errors
-  ///
-  /// `Transaction has settled` after the callback settled.
   pub fn place_submission(&self, id: SubmissionId, entry: EntryId) -> SessionResult<()> {
     self.stage_submission_change(id, SubmissionChange::Placed(entry))
   }
 
-  /// Stage one submission settlement or placement for assembly.
   fn stage_submission_change(
     &self,
     id: SubmissionId,
@@ -867,13 +772,7 @@ impl Tx {
     Ok(())
   }
 
-  /// Internal: replace one task record completely. Tasks change their own
-  /// state through their runtime.
-  ///
   /// # Errors
-  ///
-  /// The transaction settled, the task already has a terminal candidate, or
-  /// the record moves the task to another conversation.
   pub fn set_task(&self, value: AnyTaskRecord) -> SessionResult<()> {
     let mut state = self.table_write()?;
     let task = state.task_entry(value.id);
@@ -898,8 +797,6 @@ impl Tx {
     Ok(())
   }
 
-  /// Internal: candidate records of the tasks this transaction created or
-  /// replaced so far.
   #[must_use]
   pub fn staged_tasks(&self) -> Vec<AnyTaskRecord> {
     self
@@ -910,7 +807,6 @@ impl Tx {
       .collect()
   }
 
-  /// Internal: conversations this transaction created or forked so far.
   #[must_use]
   pub fn staged_conversations(&self) -> Vec<ConversationRecord> {
     self
@@ -927,19 +823,12 @@ impl Tx {
       .collect()
   }
 
-  // ─── Documents ──────────────────────────────────────────────────────────
-
-  /// Acquire the draft of a singleton document, creating it from its
-  /// definition when absent. Repeated acquisition returns the same draft.
   #[must_use]
   pub fn doc<D: SingletonDocToken>(&self, token: &D, locator: D::Locator<'_>) -> TxFuture<Draft> {
     let resolved = resolve_token_address(token, locator);
     self.doc_at(&erase(token), resolved, None)
   }
 
-  /// Acquire the draft of a family member, creating it from `seed` when
-  /// absent; the first seed of a transaction wins and existing members
-  /// ignore it.
   #[must_use]
   pub fn doc_member<D: FamilyDocToken>(
     &self,
@@ -954,17 +843,12 @@ impl Tx {
       .map_or_else(rejected, |seed| self.doc_at(&erase(token), resolved, seed))
   }
 
-  /// Retire the current incarnation at `token`'s address in this commit. A
-  /// later acquisition in the same commit creates a new incarnation.
   #[must_use]
   pub fn retire_doc<D: DocToken>(&self, token: &D, locator: D::Locator<'_>) -> TxFuture<()> {
     let resolved = resolve_token_address(token, locator);
     self.retire_doc_at(&erase(token), resolved)
   }
 
-  /// Acquire the draft of the document at `resolved`, creating it from its
-  /// definition (and family `seed`) when absent. Repeated acquisition of the
-  /// same address returns the memoized draft.
   pub(crate) fn doc_at(
     &self,
     definition: &Definition,
@@ -1007,8 +891,6 @@ impl Tx {
     }
     let seed = definition.is_family().then_some(seed).flatten();
     let index = state.stage_document(DocumentEntry::pending(resolved, definition));
-    // Capture retirement before awaiting so a pending old acquisition and
-    // its replacement stay distinct.
     let tx = self.clone();
     let draft = self
       .track(async move { tx.acquire(index, seed, skip_load).await })
@@ -1017,7 +899,6 @@ impl Tx {
     draft.boxed()
   }
 
-  /// Retire the document at `resolved` in this commit.
   pub(crate) fn retire_doc_at(
     &self,
     definition: &Definition,
@@ -1040,8 +921,6 @@ impl Tx {
         return futures::future::ready(Ok(())).boxed();
       }
       if let Some(draft) = entry.draft.clone() {
-        // Retirement of an acquired draft persists its final content
-        // before retirement.
         entry.retire_on_commit = true;
         drop(state);
         return self.track(async move { draft.await.map(|_| ()) });
@@ -1185,10 +1064,6 @@ impl Tx {
     Ok(())
   }
 
-  // ─── Settlement ─────────────────────────────────────────────────────────
-
-  /// Seal after callback failure: abort every change and observe every
-  /// pending operation.
   pub(crate) async fn settle_failure(&self) {
     {
       let mut state = self.lock();
@@ -1198,9 +1073,6 @@ impl Tx {
     self.drain_pending().await;
   }
 
-  /// Seal after callback success, prepare every open change, and assemble
-  /// the atomic batch. Any failure aborts every change before Storage
-  /// admission.
   pub(crate) async fn settle_success(&self) -> SessionResult<Vec<StorageWrite>> {
     let pending = {
       let mut state = self.lock();
@@ -1222,7 +1094,6 @@ impl Tx {
 
   async fn prepare_and_assemble(&self) -> SessionResult<Vec<StorageWrite>> {
     {
-      // Prepare every open change; this revokes every draft.
       let mut state = self.lock();
       for document in &mut state.documents {
         let Some(change) = &document.change else {
@@ -1234,14 +1105,10 @@ impl Tx {
     self.assemble().await
   }
 
-  /// Abort every prepared change after Storage failure or when no write is
-  /// required.
   pub(crate) fn discard(&self) {
     self.lock().abort_changes();
   }
 
-  /// Adopt every prepared change by pointer swap after Storage success and
-  /// describe the publication.
   pub(crate) fn adopt(&self, seq: Seq) -> SessionResult<Vec<DocumentCommitChange>> {
     let state = self.lock();
     let mut publications = Vec::new();
@@ -1254,8 +1121,6 @@ impl Tx {
         record.retired_at = Some(seq);
       }
       if let Some(change) = &plan.change {
-        // A new incarnation is adopted unless it retires in the same
-        // commit; a loaded one only when it changed.
         let adopt = change
           .loaded
           .as_ref()
@@ -1386,7 +1251,6 @@ impl Tx {
       })
     }));
     for plan in &mut plans {
-      // Checkpoint predicates run last, after every validation.
       if let (
         Some(StorageWrite::DocumentChange {
           id,
@@ -1425,10 +1289,6 @@ impl Tx {
     Ok(writes)
   }
 
-  // ─── Helpers ────────────────────────────────────────────────────────────
-
-  /// Terminal settlement retires every task document, including ones
-  /// created by this transaction.
   async fn retire_terminal_task_documents(
     &self,
     plans: &mut Vec<DocumentPlan>,
@@ -1499,8 +1359,6 @@ impl Tx {
     Ok(())
   }
 
-  /// Resolve publication ownership before Storage admission so adoption
-  /// remains synchronous.
   async fn resolve_publication_conversations(
     &self,
     plans: &mut [DocumentPlan],
@@ -1531,8 +1389,6 @@ impl Tx {
     Ok(())
   }
 
-  /// Apply staged submission settlements and placements to the latest
-  /// candidate records, falling back to committed state.
   async fn resolve_submission_changes(
     &self,
   ) -> SessionResult<Vec<(SubmissionId, SubmissionRecord)>> {
@@ -1573,9 +1429,6 @@ impl Tx {
     Ok(submissions)
   }
 
-  /// New owned work needs a live owner, judged on the owner's final
-  /// candidate: not `completing`, terminal, or abort-marked. A task
-  /// therefore cannot create owned work in the commit that finishes it.
   async fn validate_owners(&self) -> SessionResult<()> {
     let owners: Vec<(&'static str, TaskId)> = {
       let state = self.lock();
@@ -1672,8 +1525,6 @@ impl Tx {
       .and_then(|()| self.assert_open())
   }
 
-  /// Latest candidate task record, falling back to committed state; not a
-  /// caller table read.
   async fn current_task(&self, id: TaskId) -> SessionResult<Option<AnyTaskRecord>> {
     let candidate = self
       .lock()
@@ -1703,12 +1554,10 @@ impl Tx {
   }
 }
 
-/// The erased definition of a typed token.
 pub(crate) fn erase<D: DocToken>(token: &D) -> Definition {
   Arc::new(*token)
 }
 
-/// Await a spawned operation, resuming its panic.
 pub(crate) async fn join<T>(handle: tokio::task::JoinHandle<SessionResult<T>>) -> SessionResult<T> {
   handle.await.unwrap_or_else(|error| {
     error.try_into_panic().map_or_else(
@@ -1722,9 +1571,6 @@ pub(crate) async fn join<T>(handle: tokio::task::JoinHandle<SessionResult<T>>) -
   })
 }
 
-/// Lifecycle times: `started_at` on the first change to `running`, `ended_at`
-/// on the change to `terminal`. Once set, they carry over from the replaced
-/// record; records written before they existed lack them.
 fn stamp_times(
   mut value: AnyTaskRecord,
   candidate: Option<&AnyTaskRecord>,

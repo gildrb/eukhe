@@ -15,20 +15,10 @@ use eukhe_tui::interactive::{
 };
 use serde_json::{json, Value};
 
-/// The detection arm's warning text (the fake auth's
-/// `anthropic_subscription_warning`): distinguishable from the
-/// login-completed arm's product warning below, so each arm's row is
-/// provably its own.
 const DETECTION_WARNING: &str = "TEST anthropic subscription ban-risk warning";
 
-/// The login-completed arm's row rides the product constant's text (the
-/// `ANTHROPIC_SUBSCRIPTION_AUTH_WARNING` body); the arm renders it with the
-/// same `\u{26a0}` prefix.
 const LOGIN_WARNING_NEEDLE: &str = "Anthropic subscription auth is active";
 
-/// The session gate the scripted daemon serves: `None` answers `get_state`
-/// WITHOUT the field (an older daemon — the client must fail open), the
-/// booleans answer the hydrated gate.
 struct MockSession {
   active: &'static str,
   wire: &'static str,
@@ -50,7 +40,6 @@ impl MockSession {
 struct MockSupervisor {
   listener: UnixListener,
   session: MockSession,
-  /// The commands the client sent, in arrival order (the mark assertion).
   commands: Arc<Mutex<Vec<String>>>,
 }
 
@@ -63,10 +52,6 @@ impl MockSupervisor {
     }
   }
 
-  /// Serve one connection: attach the session, answer the loop's requests.
-  /// `get_state` serves the model's provider plus the lifecycle gate;
-  /// `mark_anthropic_warning_shown` answers success and lands in the
-  /// command log.
   fn serve(self) {
     let (stream, _) = self.listener.accept().expect("accept");
     let write_stream = stream.try_clone().expect("clone mock socket");
@@ -149,7 +134,6 @@ impl MockSupervisor {
   }
 }
 
-/// The slim attach result: one empty session.
 fn attach_data(id: &str, session: &MockSession) -> Value {
   empty_session::attach_data(
     id,
@@ -161,9 +145,6 @@ fn attach_data(id: &str, session: &MockSession) -> Value {
   )
 }
 
-/// A minimal settings seam for the harness: every getter returns its TS
-/// default except `warnings.anthropicExtraUsage`, which the store models
-/// (the toggle test flips it).
 #[derive(Default)]
 struct StubSettings {
   anthropic_extra_usage: bool,
@@ -309,8 +290,6 @@ impl eukhe_tui::client_settings::ClientSettings for StubSettings {
   }
 }
 
-/// The fake auth surface: one Anthropic subscription row (the panel
-/// login), and a subscription warning the detection arm resolves.
 struct SubscriptionAuth;
 
 impl eukhe_tui::provider_auth::ProviderAuthCommands for SubscriptionAuth {
@@ -380,8 +359,6 @@ fn options(
   }
 }
 
-/// One headless run against the scripted daemon: the rendered frames plus
-/// every command the client sent.
 fn run_plan(
   settings: Arc<StubSettings>,
   session: MockSession,
@@ -434,9 +411,6 @@ fn warning_settings() -> Arc<StubSettings> {
   })
 }
 
-/// The genuinely-new session (the daemon reports the gate closed): the
-/// startup detection arm draws the warning once and marks the gate with
-/// the daemon — exactly one mark leaves the client.
 #[test]
 fn a_new_session_warns_once_and_marks_the_gate() {
   let (frames, commands) = run_plan(
@@ -459,9 +433,6 @@ fn a_new_session_warns_once_and_marks_the_gate() {
   );
 }
 
-/// The reattach/resume read (a fresh TUI instance over a session whose
-/// gate the daemon reports OPEN): no warning renders, and the client never
-/// re-marks. This is the every-open re-warn the directive fixes.
 #[test]
 fn a_marked_session_reattach_never_rewarns() {
   let (frames, commands) = run_plan(
@@ -482,9 +453,6 @@ fn a_marked_session_reattach_never_rewarns() {
   );
 }
 
-/// The settings toggle stays FIRST: with `warnings.anthropicExtraUsage`
-/// off, a genuinely new session on a subscription credential never warns
-/// and never marks (the daemon-side gate is never asked).
 #[test]
 fn the_settings_toggle_off_never_warns() {
   let settings = Arc::new(StubSettings {
@@ -508,19 +476,12 @@ fn the_settings_toggle_off_never_warns() {
   );
 }
 
-/// The fresh auth landing re-warns: on a session whose gate is OPEN (its
-/// open drew no warning), a COMPLETED Anthropic subscription login still
-/// draws the product warning — the login-completed arm is not gated by
-/// the lifecycle marker, each landing is its own event — and it marks the
-/// gate too.
 #[test]
 fn a_fresh_login_rewarns_on_a_marked_session() {
   let (frames, commands) = run_plan(
     warning_settings(),
     MockSession::new("s1", Some(true)),
     vec![
-      // The detection arm is awaited at open: the first dock frame
-      // proves it read the open gate and drew nothing.
       wait_render("subagents"),
       HeadlessStep::Submit("/login".to_string()),
       wait_render("Anthropic"),
@@ -549,10 +510,6 @@ fn a_fresh_login_rewarns_on_a_marked_session() {
   );
 }
 
-/// The degrade: a daemon whose `get_state` carries no
-/// `anthropicWarningShown` field (the pre-fix build) keeps the warning
-/// working — the gate fails OPEN, so an unreadable lifecycle state shows
-/// the warning rather than suppressing it.
 #[test]
 fn a_daemon_without_the_gate_field_fails_open_and_warns() {
   let (frames, commands) = run_plan(

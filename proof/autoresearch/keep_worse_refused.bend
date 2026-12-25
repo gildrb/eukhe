@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW keep_worse_refused: the code's beats is the
-# spec's all_beaten (AgLog.ag.beats_eq); the code's texts of the best and
-# the direction are the law's (AE.ev.best_text, AE.ev.dir_word)
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS

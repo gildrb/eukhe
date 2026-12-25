@@ -10,8 +10,6 @@ fn options_with_tier(service_tier: ServiceTier) -> OpenAICompletionsOptions {
   options
 }
 
-/// The rulebook lists no service tier for `openai` over this wire API
-/// (only over `openai-responses`), so the request sends none.
 #[tokio::test]
 async fn does_not_forward_service_tier_the_rulebook_does_not_list() {
   let payload = capture_payload(
@@ -59,8 +57,6 @@ fn priced_model(provider: &str, base_url: &str) -> Model {
   }))
 }
 
-/// The stream's final cost when the server reports `service_tier` (if any)
-/// on its chunks.
 async fn response_cost(model: &Model, service_tier: Option<&str>) -> UsageCost {
   let mut chunks = vec![
     json!({ "id": "chatcmpl-tier", "choices": [{ "index": 0, "delta": { "content": "hi" } }] }),

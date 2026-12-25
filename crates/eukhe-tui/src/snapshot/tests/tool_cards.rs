@@ -1,12 +1,5 @@
 use super::*;
 
-/// The live wire shape that broke the python card: a provider announces
-/// the tool call before the function name streams in (the openai-style
-/// toolcall-start frame carries the block unnamed), so the first
-/// `message_update` frame has an empty `name`. The card must not freeze
-/// on that frame -- the named frame routes it to the python renderer and
-/// the collapsed line shows the code preview, not the raw arguments
-/// JSON.
 #[test]
 fn unnamed_streamed_tool_call_renders_code_once_named() {
   let mut view = test_view();
@@ -39,10 +32,6 @@ fn unnamed_streamed_tool_call_renders_code_once_named() {
   );
 }
 
-/// TS `message_end`'s failed-frame sweep: every still-pending card
-/// settles with the failure text as an error result, the pending set
-/// drains, and the card flags the abort so the tool's late result
-/// frames land on nothing.
 #[test]
 fn failed_frame_sweep_settles_pending_tool_cards() {
   let mut view = test_view();
@@ -62,8 +51,6 @@ fn failed_frame_sweep_settles_pending_tool_cards() {
     "Operation aborted - 3s",
   );
   assert!(pending.is_empty(), "the sweep drains the pending set");
-  // Every drained id records as aborted - late frames for a call
-  // that never created a card land on nothing the same way.
   assert_eq!(
     aborted,
     std::collections::HashSet::from(["call-1".to_string()]),
@@ -78,9 +65,6 @@ fn failed_frame_sweep_settles_pending_tool_cards() {
   assert!(card.ended_at.is_some(), "the settle stamps the card ended");
 }
 
-/// A reused id after a failed run re-arms as a fresh card (TS's cleared
-/// pending map forces a new component for the new invocation); the old
-/// settled card keeps its sweep-written abort result in the transcript.
 #[test]
 fn reused_id_after_abort_re_arms_as_a_fresh_card() {
   let mut view = test_view();
@@ -100,8 +84,6 @@ fn reused_id_after_abort_re_arms_as_a_fresh_card() {
     "Operation aborted - 3s",
   );
   let settled = cards_of(&view);
-  // The re-armed invocation's streamed frame: a fresh card, not a
-  // refresh of the settled one.
   apply_streamed_tool_card(
     &mut view,
     "call-1",
@@ -122,18 +104,12 @@ fn reused_id_after_abort_re_arms_as_a_fresh_card() {
   assert!(!cards[1].aborted, "the new card starts fresh");
   assert_eq!(cards[1].result, None, "the new card has no result");
   assert_eq!(cards[1].args.get("command"), Some(&json!("echo ready")));
-  // The execution start marks the new invocation's card; the old
-  // settled card stays untouched.
   apply_tool_execution_start(&mut view, "call-1", "bash", Value::Null);
   let cards = cards_of(&view);
   assert_eq!(cards[0], settled[0], "the settled card is untouched");
   assert!(cards[1].started, "the fresh card runs");
 }
 
-/// A second failed run settles the re-armed invocation's own card -- the
-/// newest card carrying the id -- so the older card keeps the first
-/// sweep's result (TS's pending map only ever holds the current
-/// component).
 #[test]
 fn sweep_settles_the_re_armed_card_not_the_settled_one() {
   let mut view = test_view();
@@ -187,9 +163,6 @@ fn sweep_settles_the_re_armed_card_not_the_settled_one() {
   );
 }
 
-/// The latest streamed frame wins on an existing card (TS builds the
-/// pending component against the latest streaming call), so a card that
-/// somehow kept an empty name picks the name up from the next frame.
 #[test]
 fn existing_card_refreshes_name_and_args_from_latest_frame() {
   let mut view = test_view();
@@ -205,9 +178,6 @@ fn existing_card_refreshes_name_and_args_from_latest_frame() {
   assert_eq!(card.args.get("code"), Some(&json!("x = 1")));
 }
 
-/// `tool_execution_start` reports the actual tool name ("python" on
-/// the wire today); it backfills a card still unnamed and creates the
-/// card when the message frames have not arrived yet.
 #[test]
 fn tool_execution_start_reports_the_tool_name() {
   let mut view = test_view();
@@ -512,8 +482,6 @@ fn a_leftover_settle_keeps_its_own_orphan_card() {
       .and_then(Value::as_str),
     Some("the leftover")
   );
-  // The second invocation's card stays pending (its result arrives
-  // later or never).
   let second_call = chat.iter().rev().find_map(|entry| match entry {
     ChatEntry::Tool(card) if card.result.is_none() => Some(card.as_ref()),
     _ => None,

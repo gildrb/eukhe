@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW semver_tag_ver_exact
-#
-# PROOF of LAW semver_tag_ver_exact: Tag.ver reads the text after the
-# stripped `eukhe-v` (semver_tag_strip_exact: the text is the prefix then
-# it) as a version, and a text reads as a version only when it is that
-# version written (semver_parse_exact).
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
 import ./semver_parse_exact.bend as PSemverParseExact
 import ./semver_tag_strip_exact.bend as PSemverTagStripExact
 
-# G for a version, nothing for none
 def ptv.if_some(m: Maybe<&2, Sv.Ver>, G: Type) -> Type:
   match m:
     case Some{x}:

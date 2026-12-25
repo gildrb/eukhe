@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW persist_weaves_carry
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 
-# emit writes the pieces woven with the carry rule
 def pln.emit(rest: List<&2, Dl.Piece>, +c: Dl.End, p: Dl.Piece) -> {Dl.emit(rest, c, p) == DocLines.lines.Weave.go(rest, p, DocLines.lines.Carry(DocLines.lines.Owns.go(rest, p), c)) : List<&2, Dl.B>}:
   match rest:
     case Nil{}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW reload_drops_stale
-#
-# PROOF: the record's version is not the live one, so it is dropped.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

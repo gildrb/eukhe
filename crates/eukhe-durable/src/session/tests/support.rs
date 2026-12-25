@@ -19,12 +19,10 @@ use crate::types::{
 
 pub(crate) static CONTEXT: LazyLock<Context> = LazyLock::new(|| BACKGROUND_CONTEXT.clone());
 
-/// The shared background context of every test.
 pub(crate) fn context() -> &'static Context {
   &CONTEXT
 }
 
-/// A one-shot signal (TS deferred promise).
 #[derive(Clone)]
 pub(crate) struct Deferred {
   sender: Arc<watch::Sender<bool>>,
@@ -44,7 +42,6 @@ impl Deferred {
   pub(crate) fn wait(&self) -> impl std::future::Future<Output = ()> + Send + 'static {
     let mut receiver = self.sender.subscribe();
     async move {
-      // The sender lives in `self`, which clones share.
       let _ = receiver.wait_for(|resolved| *resolved).await;
     }
   }
@@ -55,8 +52,6 @@ struct Held {
   entered: Deferred,
 }
 
-/// A gate that holds calls until released and reports when the first held
-/// call arrives.
 pub(crate) struct Gate {
   storage: Arc<ControlledStorage>,
   held: Arc<Held>,
@@ -100,8 +95,6 @@ struct Control {
   commit_failure: Option<StorageError>,
 }
 
-/// Memory storage with observable commits, held calls, and injected commit
-/// failures.
 pub(crate) struct ControlledStorage {
   inner: MemoryStorage,
   control: Mutex<Control>,
@@ -123,12 +116,10 @@ impl ControlledStorage {
     self.control.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Batches admitted by Session (TS keeps the borrowed arrays; Rust keeps copies).
   pub(crate) fn admitted_commits(&self) -> Vec<Vec<StorageWrite>> {
     self.control().admitted_commits.clone()
   }
 
-  /// Detached batches for value assertions.
   pub(crate) fn commits(&self) -> Vec<Vec<StorageWrite>> {
     self.control().commits.clone()
   }
@@ -180,8 +171,6 @@ impl ControlledStorage {
     }
   }
 
-  /// Simulate a crash during the held commit: it never reaches storage, and
-  /// later commits proceed.
   pub(crate) fn crash(&self) {
     self.control().commit_gate = None;
   }
@@ -190,8 +179,6 @@ impl ControlledStorage {
     self.control().commit_failure = Some(error);
   }
 
-  /// Reopen after `close()`, as a fresh process would reopen the same
-  /// database, keeping every committed record.
   pub(crate) fn reopen(&self) -> &Self {
     self.inner.reopen();
     self
@@ -260,7 +247,6 @@ impl crate::storage::intercept::Intercept for ControlledStorage {
   }
 }
 
-/// Every committed publication a test Session delivered.
 #[derive(Clone, Default)]
 pub(crate) struct Publications(Arc<Mutex<Vec<CommitPublication>>>);
 
@@ -280,7 +266,6 @@ impl Publications {
   }
 }
 
-/// Session kernel plus its controlled storage and every committed publication.
 pub(crate) struct TestSession {
   pub(crate) storage: Arc<ControlledStorage>,
   pub(crate) session: Session,
@@ -292,7 +277,6 @@ pub(crate) fn open_test_session() -> TestSession {
   let session = Session::new(Arc::clone(&storage) as Arc<dyn Storage>);
   let publications = Publications::default();
   let sink = publications.clone();
-  // The listener stays registered for the Session's lifetime.
   drop(
     session
       .subscribe_commits(Arc::new(move |publication, _cx| {
@@ -311,7 +295,6 @@ pub(crate) fn open_test_session() -> TestSession {
   }
 }
 
-/// One `type: "document"` publication change.
 #[derive(Clone, Debug)]
 pub(crate) struct DocumentChange {
   pub(crate) record: DocumentRecord,
@@ -321,7 +304,6 @@ pub(crate) struct DocumentChange {
   pub(crate) ops: crate::session::Ops,
 }
 
-/// One `type: "document.copy"` publication change.
 #[derive(Clone, Debug)]
 pub(crate) struct DocumentCopyChange {
   pub(crate) record: DocumentRecord,
@@ -371,7 +353,6 @@ pub(crate) fn document_copy_changes(publication: &CommitPublication) -> Vec<Docu
     .collect()
 }
 
-/// Create one conversation and return its ID.
 pub(crate) async fn create_conversation(session: &Session) -> ConversationId {
   session
     .commit(
@@ -388,21 +369,16 @@ pub(crate) async fn create_conversation(session: &Session) -> ConversationId {
     .expect("conversation creation commits")
 }
 
-/// Resolve after pending tasks have run (TS: pending microtasks and one
-/// macrotask turn). Tests run on the current-thread runtime, so yielding
-/// repeatedly drains every runnable task deterministically.
 pub(crate) async fn flush() {
   for _ in 0..64 {
     tokio::task::yield_now().await;
   }
 }
 
-/// Parse a JSON literal.
 pub(crate) fn json(text: &str) -> JsonValue {
   JsonValue::parse(text).expect("valid JSON literal")
 }
 
-/// Parse a JSON object literal.
 pub(crate) fn object(text: &str) -> Arc<JsonObject> {
   match json(text) {
     JsonValue::Object(object) => object,
@@ -410,22 +386,18 @@ pub(crate) fn object(text: &str) -> Arc<JsonObject> {
   }
 }
 
-/// The `"r"`/`"s"`… JSON form of committed ops.
 pub(crate) fn ops_json(ops: &[eukhe_chord::delta::Op]) -> JsonValue {
   ops.iter().map(eukhe_chord::delta::Op::to_json).collect()
 }
 
-/// A test error raised by a commit callback.
 pub(crate) fn fail<T>(message: &str) -> SessionResult<T> {
   Err(SessionError::error(message.to_owned()))
 }
 
-/// `draft[key]` as a child draft.
 pub(crate) fn child(draft: &Draft, key: &str) -> Draft {
   draft.child(key).expect("container child")
 }
 
-/// The `test.work` task definition of the TS tests.
 pub(crate) struct WorkTask;
 
 impl TaskDefinitionRef for WorkTask {
@@ -446,7 +418,6 @@ pub(crate) fn work_task() -> Arc<dyn TaskDefinitionRef> {
   Arc::new(WorkTask)
 }
 
-/// Assert that `result` failed with a message containing `expected`.
 #[track_caller]
 pub(crate) fn assert_error<T: std::fmt::Debug>(result: SessionResult<T>, expected: &str) {
   match result {

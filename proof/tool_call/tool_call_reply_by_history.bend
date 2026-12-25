@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_call_reply_by_history
-# The stepper opens taking reports (LA.tp.opened); after the events pre it
-# holds a call ended exactly when an end is among them (LA.tp.fed_taking);
-# the next event is then answered as S2 asks (LA.tp.answer).
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc

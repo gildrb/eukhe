@@ -15,15 +15,12 @@ use eukhe_durable::types::{InputSubmission, ScanOrder, SubmissionQuery, Submissi
 use eukhe_types::daemon::{DaemonClientKind, DaemonWorkerCommand};
 use serde::Deserialize as _;
 
-/// Result of one connection's authentication command.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum AuthOutcome {
   Authenticated,
   Failed,
 }
 
-/// The commands the connection loop answers or gates itself, parsed once
-/// from the frame's `commandType`; every other name reaches `dispatch`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LoopCommand {
   WorkerAuth,
@@ -33,7 +30,6 @@ enum LoopCommand {
   Shutdown,
   Handover,
   CancelRequest,
-  /// A wait the supervisor parks (`cancel_request` aborts it).
   Watch,
   Attach,
   Detach,
@@ -58,13 +54,8 @@ impl LoopCommand {
   }
 }
 
-/// A command's answer as the worker writes it to its connection.
 pub(crate) enum WorkerAnswer {
-  /// A response serialized at the write.
   Typed(DaemonResponse),
-  /// A successful attach, serialized while its transcript was read (no
-  /// tree of the whole transcript is built): the response line's bytes
-  /// and the active session the frame header names.
   Attached {
     active_session_id: String,
     line: Vec<u8>,
@@ -86,7 +77,6 @@ impl From<DaemonResponse> for WorkerAnswer {
   }
 }
 
-/// The client id an attach or detach payload names (older clients send none).
 fn payload_client_id(payload: &Value) -> String {
   payload
     .get("clientId")
@@ -95,8 +85,6 @@ fn payload_client_id(payload: &Value) -> String {
     .to_string()
 }
 
-/// The strings a payload's array field holds; `None` when the field is
-/// absent or not an array.
 fn payload_strings(payload: &Value, key: &str) -> Option<Vec<String>> {
   payload.get(key).and_then(Value::as_array).map(|array| {
     array
@@ -107,11 +95,9 @@ fn payload_strings(payload: &Value, key: &str) -> Option<Vec<String>> {
   })
 }
 
-/// Whether the attach transcript keeps its image payloads.
 #[derive(Debug, Clone, Copy)]
 enum ImagePayloads {
   Kept,
-  /// The client asked for `elide_snapshot_images`.
   Elided,
 }
 
@@ -127,9 +113,6 @@ impl ImagePayloads {
   }
 }
 
-/// The attach transcript (`messages`), serialized one row at a time: the
-/// active context off the mirror, then the streaming partial. It holds the
-/// mirror's shared records, so it serializes after the core lock is gone.
 struct AttachTranscript {
   entries: Vec<Arc<eukhe_durable::types::EntryRecord>>,
   partial: Option<eukhe_types::pi_ai::AssistantMessage>,
@@ -151,9 +134,6 @@ impl serde::Serialize for AttachTranscript {
   }
 }
 
-/// The attach result in TS `createAttachResult` key order (the wire byte
-/// order): protocol, activeSessionId, state? and messages? (non-slim),
-/// snapshot, replay, lastEventSequence, lastEventCursor, client.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AttachResult<'a> {
@@ -170,7 +150,6 @@ struct AttachResult<'a> {
   client: Value,
 }
 
-/// The attach `snapshot`.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
 struct AttachSnapshot<'a> {
@@ -180,19 +159,12 @@ struct AttachSnapshot<'a> {
   messages: &'a AttachTranscript,
   last_event_sequence: u64,
   last_event_cursor: &'a Value,
-  /// RLM child roster; empty for top-level daemon sessions.
   children: &'a [Value],
 }
 
-/// One outbound frame: the serialized JSON payload plus its private-frame
-/// `outboundType` (`session_event`, `side_question_event`, ...), mirroring the
-/// TS worker frame header. The supervisor fans frames out per its own
-/// routing (clients attached to the session).
 pub(crate) struct OutboundFrame {
   pub(crate) payload: Vec<u8>,
   pub(crate) outbound_type: OutboundType,
-  /// The pump-assigned broadcast sequence. Connection sinks use it as a
-  /// flush position so response frames cannot overtake event frames.
   pub(crate) seq: u64,
 }
 
@@ -213,22 +185,14 @@ impl OutboundFrame {
     Self::new(payload, OutboundType::SideQuestionEvent)
   }
 
-  /// `editor_permission`: one question to the session's editors, for
-  /// the supervisor to route to the client connections that attached
-  /// with the `editor_permission` capability.
   pub(crate) fn editor_permission(payload: Vec<u8>) -> Self {
     Self::new(payload, OutboundType::EditorPermission)
   }
 
-  /// `state_tree_update`: new state tree records, for the supervisor to
-  /// route to the subscribed client connections.
   pub(crate) fn state_tree_update(payload: Vec<u8>) -> Self {
     Self::new(payload, OutboundType::StateTreeUpdate)
   }
 
-  /// `heartbeats_changed` (TS daemon-mode `broadcastGlobal`): the store's
-  /// heartbeat-catalog-change notification, re-broadcast daemon-wide by
-  /// the supervisor.
   pub(crate) fn heartbeats_changed() -> Self {
     Self::new(
       br#"{"type":"heartbeats_changed"}"#.to_vec(),
@@ -236,9 +200,6 @@ impl OutboundFrame {
     )
   }
 
-  /// `cron_changed`: the worker's job catalog changed (any job or claim
-  /// record written), so the supervisor's cached `cron_list` slice of
-  /// this worker is stale. Supervisor-only; never re-broadcast.
   pub(crate) fn cron_changed() -> Self {
     Self::new(
       br#"{"type":"cron_changed"}"#.to_vec(),
@@ -247,7 +208,6 @@ impl OutboundFrame {
   }
 }
 
-/// A private frame's `outboundType` header.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum OutboundType {
   Response,
@@ -278,7 +238,6 @@ impl OutboundType {
       .expect("every outbound type is named")
   }
 
-  /// The type a header names; `None` for any other name.
   pub(crate) fn parse(outbound_type: &str) -> Option<Self> {
     Self::NAMED
       .iter()
@@ -286,17 +245,10 @@ impl OutboundType {
   }
 }
 
-/// The worker's outbound event pump: one sequence-stamped broadcast stream
-/// shared by every frame-emitting path (turns, compaction, side questions,
-/// status lines). Sequences are assigned under a send guard so channel
-/// delivery order matches sequence order, which keeps per-connection flush
-/// positions monotonic.
 pub(crate) struct EventPump {
   events: broadcast::Sender<Arc<OutboundFrame>>,
   next_seq: AtomicU64,
   send_guard: std::sync::Mutex<()>,
-  /// Every connection's outbound sink, for [`EventPump::delivered`]; an
-  /// ended connection's entry is dropped at the next registration.
   sinks: std::sync::Mutex<Vec<std::sync::Weak<ConnectionSink>>>,
 }
 
@@ -315,8 +267,6 @@ impl EventPump {
     self.events.subscribe()
   }
 
-  /// Count `sink` in [`EventPump::delivered`] for as long as its
-  /// connection lives.
   pub(crate) fn register(&self, sink: &Arc<ConnectionSink>) {
     let mut sinks = self
       .sinks
@@ -326,10 +276,6 @@ impl EventPump {
     sinks.push(Arc::downgrade(sink));
   }
 
-  /// Resolves once every live connection's fan-out flushed the frames up
-  /// to `gate` (or ended): a frame broadcast before the call is on every
-  /// connection's socket, not only on the one a response goes out on
-  /// ([`ConnectionSink`]'s ordering covers that one alone).
   pub(crate) async fn delivered(&self, gate: u64) {
     let sinks: Vec<Arc<ConnectionSink>> = self
       .sinks
@@ -343,49 +289,27 @@ impl EventPump {
     }
   }
 
-  /// Stamp the frame with the next sequence and broadcast it.
   pub(crate) fn send(&self, mut frame: OutboundFrame) {
     let _guard = self.send_guard.lock().unwrap();
     frame.seq = self.next_seq.fetch_add(1, Ordering::SeqCst) + 1;
     let _ = self.events.send(Arc::new(frame));
   }
 
-  /// The current broadcast sequence: a response written now must wait for
-  /// every frame with a sequence up to this value to be flushed.
   pub(crate) fn current_seq(&self) -> u64 {
     self.next_seq.load(Ordering::SeqCst)
   }
 }
 
-/// One connection's outbound state: the framed writer plus the fan-out's
-/// flush position. The TS worker writes session events synchronously while
-/// a command runs, so its command response always follows them; the Rust
-/// fan-out is a separate task, so response writes wait for the fan-out to
-/// catch up to the sequence they observed (`wait_flushed`), restoring the
-/// same ordering contract: events emitted during a command are written
-/// before the command's response, never after it.
 pub(crate) struct ConnectionSink {
   pub(crate) writer:
     Arc<tokio::sync::Mutex<Box<dyn eukhe_types::platform::transport::AsyncWriteHalf>>>,
-  /// The fan-out's flush position; `FLUSH_CLOSED` once the fan-out ended.
-  /// Watch semantics: a send with zero live receivers is dropped, so
-  /// the sink keeps a permanent receiver and every position update is
-  /// stored even while no response is waiting.
   flushed: tokio::sync::watch::Sender<u64>,
   _flushed_anchor: tokio::sync::watch::Receiver<u64>,
-  /// The first broadcast sequence this connection's fan-out can receive:
-  /// frames older than this were broadcast before the connection
-  /// subscribed and are never delivered to it, so a gate below `entry_seq`
-  /// is already satisfied.
   entry_seq: u64,
-  /// A send with zero live receivers is dropped; keep a receiver for the
-  /// connection-close signal so response writes always observe it.
   closed: tokio::sync::watch::Sender<bool>,
   _closed_anchor: tokio::sync::watch::Receiver<bool>,
 }
 
-/// The fan-out either wrote every frame or the connection ended; a waiting
-/// response proceeds on both paths.
 const FLUSH_CLOSED: u64 = u64::MAX;
 
 impl ConnectionSink {
@@ -405,8 +329,6 @@ impl ConnectionSink {
     }
   }
 
-  /// Record the fan-out's position after one processed frame (written or
-  /// skipped for role reasons: a skipped frame cannot arrive later).
   pub(crate) fn mark_flushed(&self, seq: u64) {
     let _ = self.flushed.send(seq);
   }
@@ -416,7 +338,6 @@ impl ConnectionSink {
     let _ = self.closed.send(true);
   }
 
-  /// Stop waiting for a response after this connection has closed.
   pub(crate) async fn closed(&self) {
     let mut closed = self.closed.subscribe();
     if *closed.borrow_and_update() {
@@ -429,10 +350,7 @@ impl ConnectionSink {
     }
   }
 
-  /// Block until the fan-out flushed `gate` (or ended).
   pub(crate) async fn wait_flushed(&self, gate: u64) {
-    // Frames older than `entry_seq` are never delivered to this
-    // connection, so a gate below them needs no wait.
     if gate < self.entry_seq {
       return;
     }
@@ -448,9 +366,6 @@ impl ConnectionSink {
   }
 }
 
-/// Connection-scoped cleanup for the sink, event fan-out, and parked watches.
-/// The fan-out holds only a weak sink so it cannot keep the connection's
-/// writer alive after this guard has run.
 struct ConnectionCleanup {
   sink: Arc<ConnectionSink>,
   fan_out: Option<tokio::task::AbortHandle>,
@@ -475,23 +390,11 @@ impl Drop for ConnectionCleanup {
   }
 }
 
-/// Releases a connection's supervisor claim when the connection ends:
-/// the supervisor-role connection on the worker's socket is the supervisor's
-/// presence proof for the orphan-exit monitor, so its end must decrement
-/// the claim count on every return path. Inspects the role at drop time —
-/// only a connection that authenticated as the supervisor ever claimed.
 struct SupervisorClaimRelease {
   role: Arc<std::sync::Mutex<crate::peer::ConnectionRole>>,
   claims: Arc<std::sync::atomic::AtomicUsize>,
 }
 
-/// The connection-scoped session-attach guard: its Drop releases the
-/// connection's registry entry (every retained id, the anonymous
-/// fallback included) and wakes the runner — on EVERY return path of
-/// `handle_connection` (the clean EOF arm, the read errors, the
-/// malformed/oversized frames, the failed auth), closing the fresh
-/// bots' release gaps. A shared client id stays held while any other
-/// live connection retains it (the reconnect shape).
 struct SessionAttachGuard {
   worker: Arc<Worker>,
   token: String,
@@ -518,18 +421,8 @@ impl Drop for SupervisorClaimRelease {
 }
 
 impl Worker {
-  /// Serve worker connections until the process is asked to shut down.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the recovery journal cannot be opened, the
-  /// socket path cannot be prepared, the worker socket cannot be
-  /// bound, or an accept fails.
-  ///
   /// # Panics
-  ///
-  /// Panics when the recovery mutex is poisoned (a holder panicked
-  /// while holding it).
   pub async fn serve(self: Arc<Self>) -> Result<()> {
     *self.recovery.lock().unwrap() = Some(WorkerRecoveryJournal::open(
       &self.config.recovery_journal_path,
@@ -542,8 +435,6 @@ impl Worker {
       self.listener_closed.notify_one();
       return Err(error);
     }
-    // A path too long to name an endpoint binds at a short one it
-    // links to; the socket file (macOS) is private from the bind on.
     let listener =
       match eukhe_core::platform::endpoint::bind_endpoint(&self.config.socket_path).await {
         Ok(listener) => listener,
@@ -593,10 +484,6 @@ impl Worker {
     let subscription = self.events.subscribe();
     let entry_seq = self.events.current_seq() + 1;
     let sink = Arc::new(ConnectionSink::new(Arc::clone(&writer), entry_seq));
-    // The supervisor's parked watches on this connection, by frame
-    // request id: a `cancel_request` (the watch's requester went
-    // away) aborts the wait instead of leaving it parked until the
-    // session next goes idle.
     let parked_watches: Arc<std::sync::Mutex<HashMap<String, tokio::task::AbortHandle>>> =
       Arc::default();
     let mut connection_cleanup = ConnectionCleanup {
@@ -607,7 +494,6 @@ impl Worker {
     self.events.register(&sink);
     let agent_dir = self.config.agent_dir.clone();
     let factory_capabilities = tokio::task::spawn_blocking(move || {
-      // The factory lane advertises only while its opt-in gate reads enabled.
       crate::factory_activity::advertised_server_capabilities(&agent_dir)
     })
     .await
@@ -629,8 +515,6 @@ impl Worker {
       rest: Map::default(),
     };
     let hello_bytes = serde_json::to_vec(&hello)?;
-    // A supervisor liveness probe may connect and drop immediately; that
-    // is not an error worth reporting (the peer simply went away first).
     if let Err(error) = self
       .write_frame(
         &writer,
@@ -648,8 +532,6 @@ impl Worker {
       return Ok(());
     }
 
-    // The connection's authenticated role, shared with the event
-    // fan-out task (streaming is gated on it).
     let role = Arc::new(std::sync::Mutex::new(ConnectionRole::Unauthenticated));
 
     let _claim_release = SupervisorClaimRelease {
@@ -687,10 +569,6 @@ impl Worker {
                                   role.lock().unwrap().streams(frame.outbound_type),
                               )
                           };
-                          // A frame this role does not stream still
-                          // advances the flush position: it cannot be
-                          // delivered later, so a gated response must not
-                          // wait for it.
                           if streams {
                               let active_session_id = active_session_id_of(&frame.payload);
                               let header = json!({
@@ -737,7 +615,6 @@ impl Worker {
     loop {
       let frame: Option<crate::framing::PrivateFrame> = reader.read_frame().await?;
       let Some(frame) = frame else {
-        // Peer closed: wake the fan-out so it drops the write half.
         let _ = closed_tx.send(true);
         break;
       };
@@ -763,14 +640,10 @@ impl Worker {
       let current_role = role.lock().unwrap().clone();
       match current_role {
         ConnectionRole::Unauthenticated => {
-          // The first command authenticates the connection; a
-          // failed authentication ends it (TS worker branch).
           let outcome = self
             .authenticate_connection(command, &payload, &request_id, &role, &sink)
             .await;
           if outcome == AuthOutcome::Failed {
-            // Failed auth ends the connection: wake the fan-out
-            // so it releases the write half (and the fd).
             let _ = closed_tx.send(true);
             break;
           }
@@ -857,23 +730,17 @@ impl Worker {
               object.insert("connectionToken".to_string(), json!(connection_token));
             }
           }
-          // A direct peer may only run session-plane commands for
-          // the grant's session (TS `peerClaims` gate).
           if !peer_command_allowed(&command_type, &payload, &session.grant) {
             self
               .refuse_peer_command(&sink, &request_id, &command_type)
               .await;
             continue;
           }
-          // Session-plane commands run concurrently for the same
-          // reason as the supervisor arm above.
           let worker = Arc::clone(&self);
           let sink = Arc::downgrade(&sink);
           let session = Arc::clone(session);
           tokio::spawn(async move {
             let response = worker.answer(&command_type, &payload).await;
-            // The attach/detach bookkeeping reads the outcome
-            // before the write consumes the response.
             let success = response.success();
             if success {
               match command {
@@ -902,7 +769,6 @@ impl Worker {
               .await;
             continue;
           }
-          // Delivery runs concurrently, like the other planes.
           let worker = Arc::clone(&self);
           let sink = Arc::downgrade(&sink);
           tokio::spawn(async move {
@@ -917,9 +783,6 @@ impl Worker {
     Ok(())
   }
 
-  /// Authenticate one connection's first command: `worker_auth` promotes
-  /// the connection to the supervisor role, `peer_auth` to a session
-  /// client role holding a burned single-use grant. Writes the response.
   async fn authenticate_connection(
     self: &Arc<Self>,
     command: LoopCommand,
@@ -949,8 +812,6 @@ impl Worker {
       .and_then(Value::as_str)
       .unwrap_or_default()
       .to_string();
-    // The roster capability is always granted; the peer transport
-    // capability rides on the worker instance id, like the TS worker.
     let mut capabilities = vec!["agent_roster".to_string()];
     if !self.config.worker_instance_id.is_empty() {
       capabilities.push("direct_peer_transport".to_string());
@@ -973,8 +834,6 @@ impl Worker {
       .get("token")
       .and_then(Value::as_str)
       .unwrap_or_default();
-    // TS `worker_auth` validation: token, generation, pid, socket path are
-    // mandatory; instance and process-start ids only checked when present.
     if token.is_empty() || token != self.config.token {
       return false;
     }
@@ -1023,9 +882,6 @@ impl Worker {
       .context("write private frame")
   }
 
-  /// Write a frame whose payload skips the whole-frame re-buffer (see
-  /// `write_frame_segments`); the response path serializes its payload
-  /// once and hands it straight to the socket.
   pub(crate) async fn write_frame_segments(
     &self,
     writer: &Arc<tokio::sync::Mutex<Box<dyn eukhe_types::platform::transport::AsyncWriteHalf>>>,
@@ -1048,11 +904,6 @@ impl Worker {
     self.write_response_frame(sink, request_id, failure).await;
   }
 
-  /// Write one command response. The response is CONSUMED: its trees and
-  /// the serialized payload drop before the trim, so every transient the
-  /// response path allocated returns to the OS in the phase that peaked
-  /// (before, the response outlived the trim and its freed heap stayed
-  /// in the arenas until the next large phase).
   pub(crate) async fn write_response_frame(
     &self,
     sink: &ConnectionSink,
@@ -1089,8 +940,6 @@ impl Worker {
         line
       }
     };
-    // Write the frame without re-buffering the payload. Closing the
-    // connection cancels this response, never its command execution.
     tokio::select! {
       biased;
       () = sink.closed() => {}
@@ -1102,8 +951,6 @@ impl Worker {
     }
   }
 
-  /// Write only while the connection still owns the response socket.
-  /// Command execution may outlive EOF; its obsolete response must not.
   async fn write_response_frame_weak(
     &self,
     sink: &std::sync::Weak<ConnectionSink>,
@@ -1117,9 +964,6 @@ impl Worker {
 }
 
 impl Worker {
-  /// The failure text of the tool round cap the main conversation's last
-  /// run stopped at (its newest placed input settled `run_limit`): no
-  /// transcript message carries it, so the attach snapshot does.
   pub(crate) async fn run_limit_error(&self) -> Option<String> {
     let hosted = self.ready_session().ok()?;
     let main = hosted.main().ok()?.id();
@@ -1166,8 +1010,6 @@ impl Worker {
     detail.as_str().map(str::to_owned)
   }
 
-  /// One command's answer: an attach serialized while its transcript is
-  /// read, every other command typed.
   pub(crate) async fn answer(&self, command_type: &str, payload: &Value) -> WorkerAnswer {
     if let "attach" = command_type {
       self.attach_answer(payload, self.run_limit_error().await)
@@ -1176,8 +1018,6 @@ impl Worker {
     }
   }
 
-  /// The attach as a typed response (the in-process `dispatch` form): the
-  /// line [`Self::attach_answer`] writes, read back.
   pub(crate) fn handle_attach(
     &self,
     payload: &Value,
@@ -1196,7 +1036,6 @@ impl Worker {
     }
     self.poke_context_tree_refresh();
     let client_id = payload_client_id(payload);
-    // An attach without a kind (older clients) is interactive.
     let client_kind = payload
       .get("clientKind")
       .and_then(|kind| DaemonClientKind::deserialize(kind).ok())
@@ -1222,10 +1061,7 @@ impl Worker {
       true
     };
     if retained {
-      // A client is back: the session is no longer left.
       core.left_at_ms = None;
-      // An editor (an ACP attach) is asked about each irreversible
-      // effect of the session.
       let watch = client_kind == DaemonClientKind::Watch;
       let editor = !watch
         && client_capabilities
@@ -1236,20 +1072,12 @@ impl Worker {
         core.editor_client_ids.push(client_id.clone());
       }
       if watch {
-        // A watch shows the session only: it is not an attached
-        // client for the kernel release.
         core.attached_client_ids.retain(|id| id != &client_id);
       } else if !core.attached_client_ids.iter().any(|id| id == &client_id) {
         core.attached_client_ids.push(client_id.clone());
       }
     }
     let summary = self.summary_snapshot_locked(&core);
-    // The image-payload elision (the image-heavy session-open fix): a
-    // client that advertised `elide_snapshot_images` reads the
-    // transcript without the base64 payloads (their fallback-only
-    // metadata rows travel in the marker); the client's own set is
-    // the worker-facing `capabilities` here unless the supervisor's
-    // routed attach carried the client's set in `clientCapabilities`.
     let images = if crate::snapshot_stream::wants_image_elision(&client_capabilities) {
       ImagePayloads::Elided
     } else {
@@ -1263,12 +1091,6 @@ impl Worker {
     let replay =
       create_daemon_replay_info(resume_cursor.as_ref(), last_event_sequence, &generation);
     let cursor = json!({ "generation": generation, "sequence": last_event_sequence });
-    // The shown conversation's active context (TS `session.state.messages`:
-    // the compaction summary first, then the kept entries), from the same
-    // mirror the event sequence advances with: its shared records are
-    // taken under the lock and serialized after it. A streaming assistant
-    // message is part of the attach state: the client shows the in-flight
-    // partial, later `message_update`s continue it.
     let mirror = core.view.as_ref().map(|view| view.translator.mirror());
     let transcript = AttachTranscript {
       entries: mirror.map_or_default(|mirror| mirror.entries.clone()),
@@ -1279,9 +1101,6 @@ impl Worker {
     let summary = summary.finish_connection(&mut state);
     let summary_value = serde_json::to_value(&summary).unwrap_or(Value::Null);
     let state_value = serde_json::to_value(&state).unwrap_or(Value::Null);
-    // Slim clients read summary/messages from the snapshot; duplicating
-    // them at the top level would serialize the history twice per attach
-    // (port of `createAttachResult`).
     let line = crate::protocol::success_line_bytes(
       "attach",
       &AttachResult {
@@ -1342,19 +1161,6 @@ impl Worker {
     )
   }
 
-  /// Register one connection's retained attach (the per-connection
-  /// registry's insert arm; the connection token keys it - a shared
-  /// client id across two connections is held by BOTH entries and the
-  /// core keeps it until the last one releases). A token the guard
-  /// already released is REJECTED (the round-8 bots' finding: the
-  /// attach dispatch is detached, so the connection's close can beat
-  /// the handler's registration - a late registration would recreate
-  /// an unowned attachment that leaks the hold forever). The verdict
-  /// rides back to the caller: the attach's CORE retain is taken only
-  /// on an accepted registration (the interleave harness's residual
-  /// finding - the round-8 belt closed the registry entry, but the
-  /// ungated core push still leaked the id in `attached_client_ids`
-  /// with no registry entry left to release it).
   pub(crate) fn register_session_attach(&self, token: &str, client_id: &str) -> bool {
     let mut attachments = self.session_attachments.lock().unwrap();
     if self.released_attach_tokens.lock().unwrap().contains(token) {
@@ -1367,8 +1173,6 @@ impl Worker {
     true
   }
 
-  /// Whether any live connection still retains `client_id` in the
-  /// session-attachment registry.
   fn held_elsewhere(&self, client_id: &str) -> bool {
     self
       .session_attachments
@@ -1378,10 +1182,6 @@ impl Worker {
       .any(|other| other.iter().any(|entry| entry.as_str() == client_id))
   }
 
-  /// Drop `ids` from the core's attached/editor sets unless another live
-  /// connection still holds them, then notify the editor permissions. When
-  /// the last attached client leaves, the session is marked left so its
-  /// idle window shrinks to the leave grace.
   fn release_attached_clients(&self, core: &mut super::SessionCore, ids: &[String]) {
     let had_attached = !core.attached_client_ids.is_empty();
     for id in ids {
@@ -1397,10 +1197,6 @@ impl Worker {
     self.editor_permissions.detached(core);
   }
 
-  /// Release one connection's retained attaches (the registry's
-  /// release arm, run from the connection guard's Drop on every return
-  /// path AND the explicit detach command): a shared id leaves the
-  /// core only when no other live connection holds it.
   pub(crate) fn release_session_attachments(&self, token: &str, final_release: bool) {
     if final_release {
       let mut released = self.released_attach_tokens.lock().unwrap();
@@ -1411,8 +1207,6 @@ impl Worker {
     }
     let mut core = self.core.lock().unwrap();
     let ids = {
-      // The attachments' lock nests INSIDE the core lock (the
-      // same order the attach path uses).
       let mut attachments = self.session_attachments.lock().unwrap();
       attachments.remove(token).unwrap_or_default()
     };
@@ -1425,8 +1219,6 @@ impl Worker {
   pub(crate) fn handle_detach(&self, payload: &Value) -> DaemonResponse {
     let client_id = payload_client_id(payload);
     self.side_questions.abort_for_client(&client_id);
-    // The detaching client's input-pause leases go with the detach
-    // (TS worker `detach` arm releases the client's pauses).
     self.release_input_pauses_for_detach(&client_id);
     if let Some(token) = payload.get("connectionToken").and_then(Value::as_str) {
       self.release_session_attachments(token, false);

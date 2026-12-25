@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW infer_threshold_blocks_steps
-# Induction on the run, generalized over the index of its first request:
-# a request is over the blocking threshold exactly when it reaches the
-# limit (LAThreshold.gt.blocks), the test first_at makes.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../bend/infer_threshold.bend as M

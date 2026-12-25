@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_words_exact
-#
-# PROOF of LAW command_words_exact: induction on the line. A space starts a
-# new (empty) word in front of the words of the rest, which render after
-# it with a space; any other char joins the first word of the rest (never
-# none: sp_words_ne), and is no space.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -29,7 +22,6 @@ def pwe.render.at(b: Bool, +c: Nat, eb: {Nat.is_eq(c, 32n) == b : Bool}, W: List
         case Con{+w1, +rest}:
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => c <> z, Command.cmd_render(w1 <> rest), r, ih)
 
-# the words of a line render to it
 def pwe.render(line: List<&2, Nat>) -> {Command.cmd_render(Cmd.words(line)) == line : List<&2, Nat>}:
   match line:
     case Nil{}:
@@ -49,7 +41,6 @@ def pwe.spaceless.at(b: Bool, +c: Nat, eb: {Nat.is_eq(c, 32n) == b : Bool}, W: L
           %Equal.sym(Bool, Nat.is_eq(c, 32n), False{}, eb) : {Bool.and(Bool.and(Bool.not(_), Command.cmd_spaceless(w1)), Command.cmd_all_spaceless(rest)) == True{} : Bool}
           ih
 
-# the words of a line have no space
 def pwe.spaceless(line: List<&2, Nat>) -> {Command.cmd_all_spaceless(Cmd.words(line)) == True{} : Bool}:
   match line:
     case Nil{}:

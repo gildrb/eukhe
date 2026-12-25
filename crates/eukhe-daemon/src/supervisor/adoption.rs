@@ -8,8 +8,6 @@ use super::{
 };
 use crate::timeouts;
 
-/// An unobservable start identity does not prove that a live pid was recycled.
-/// Only an observed mismatch proves the descriptor's process is gone.
 fn recorded_process_alive(
   alive: Option<bool>,
   expected: Option<&str>,
@@ -18,23 +16,12 @@ fn recorded_process_alive(
   alive != Some(false) && (expected.is_none() || observed.is_none() || expected == observed)
 }
 
-/// Whether a supervisor keeps a live worker it finds (the compiled core's
-/// `adoption` of bend/launcher.bend; laws `adopt_same_build` and
-/// `launcher_ffi_answers` in `laws/launcher.bend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Adoption {
-  /// The worker runs this supervisor's build: it is adopted.
   Adopt,
-  /// The worker runs another build, or does not say which: it is not
-  /// adopted. It stops the way a lost worker stops (its work stays
-  /// resumable) and its session relaunches on this build.
   Replace,
 }
 
-/// The adoption verdict for a worker that reports `worker_build` (`None`:
-/// a worker that reports no build) to a supervisor of `supervisor_build`.
-/// The core reads builds only for equality, so the request names the
-/// worker's build by whether it is the supervisor's.
 pub(crate) fn adoption_verdict(supervisor_build: &str, worker_build: Option<&str>) -> Adoption {
   if crate::work_gate::adopts(worker_build.map(|build| build == supervisor_build)) {
     Adoption::Adopt
@@ -44,11 +31,6 @@ pub(crate) fn adoption_verdict(supervisor_build: &str, worker_build: Option<&str
 }
 
 impl Supervisor {
-  /// Adopt or relaunch persisted workers, concurrently: one dead worker's
-  /// relaunch (create replay) must not delay adopting live sessions. The
-  /// fan-out is capped ([`crate::recovery_pacing::ADOPTION_CONCURRENCY`]):
-  /// a large sessions dir must not turn the pass into a relaunch storm
-  /// that starves the control plane for its whole duration.
   pub(super) async fn adopt_persisted_workers(self: &Arc<Self>) {
     let descriptors = load_descriptors(&self.descriptor_dir, &self.options.socket_path);
     let jobs: Vec<_> = descriptors
@@ -61,30 +43,21 @@ impl Supervisor {
       })
       .collect();
     crate::recovery_pacing::run_bounded(jobs, crate::recovery_pacing::ADOPTION_CONCURRENCY).await;
-    // TS arms the owner cleanup for every adopted worker: an owner that
-    // does not reconnect within the grace loses its worker.
     for resident in self.registry.list().await {
       self.schedule_owned_worker_cleanup(&resident).await;
     }
     self.spawn_roster_boot_seed();
   }
 
-  /// Adopt one persisted worker descriptor. Serialized against worker
-  /// self-registration by the per-worker adoption gate: whichever path
-  /// arrives first (descriptor scan or live re-registration) builds the
-  /// roster entry; the other one finds it present.
   async fn adopt_persisted_worker(
     self: &Arc<Self>,
     path: PathBuf,
     descriptor: crate::descriptor::WorkerDescriptor,
   ) {
     let worker_id = descriptor.worker_id.clone();
-    // An adoption brings a live worker into the roster: it waits while
-    // an idle shutdown decides, like a launch.
     let _launch = self.replacement_gate.enter_launch().await;
     let guard = self.registry.adoption_guard(&worker_id).await;
     if self.registry.get(&worker_id).await.is_some() {
-      // The worker re-registered before the descriptor scan reached it.
       self.log_line(&format!(
         "session worker {worker_id} already registered; skipping descriptor adoption"
       ));
@@ -125,8 +98,6 @@ impl Supervisor {
         .build_id()
         .map(str::to_string);
       match adoption_verdict(eukhe_build_info::DAEMON_BUILD_ID, worker_build.as_deref()) {
-        // A live worker of another build (or of no recorded build)
-        // is not adopted: its session moves to this build.
         Adoption::Replace => self.replace_worker_build(&resident).await.map(Some),
         Adoption::Adopt => {
           let adopted = self
@@ -181,7 +152,6 @@ impl Supervisor {
       Ok(revived_child) => {
         self.registry.insert(Arc::clone(&resident)).await;
         self.spawn_monitor(Arc::clone(&resident), revived_child, pid);
-        // The adopted worker joins the roster from its live state.
         self.refresh_roster_entry(&resident).await;
         self.log_line(&format!(
           "adopted session worker {worker_id} (was alive: {alive})"
@@ -197,10 +167,6 @@ impl Supervisor {
     drop(guard);
   }
 
-  /// `worker_register`: a session worker presenting its identity (boot
-  /// registration or re-registration after this supervisor restarted).
-  /// The token was issued when the supervisor spawned or adopted the
-  /// worker, so an unknown worker id or a token mismatch is rejected.
   pub(super) async fn handle_worker_register(
     self: &Arc<Self>,
     command_id: &str,
@@ -237,7 +203,6 @@ impl Supervisor {
       worker_instance_id: worker_instance_id.clone(),
       pid: *pid,
     };
-    // Serialize against descriptor adoption for the same worker.
     let guard = self.registry.adoption_guard(active_session_id).await;
     let resident = if let Some(resident) = self.registry.get(active_session_id).await {
       resident
@@ -262,8 +227,6 @@ impl Supervisor {
         }
       }
     };
-    // Refresh the durable identity from the live worker (the token was
-    // issued by this supervisor; a mismatch is a rogue registration).
     {
       let mut descriptor = resident.descriptor.lock().await;
       if token.as_str() != descriptor.authentication_token {
@@ -280,8 +243,6 @@ impl Supervisor {
         descriptor.process_start_id = Some(start_id);
       }
       descriptor.socket_path.clone_from(socket_path);
-      // The registrant's own build word (in memory; the next persist
-      // carries it to the descriptor the next boot's adoption reads).
       if let Some(build_id) = build_id {
         descriptor.set_build_id(build_id);
       }
@@ -309,8 +270,6 @@ impl Supervisor {
       record.epoch
     ));
     drop(guard);
-    // Registration rebuilt the resident: refresh its roster entry from
-    // the live worker so the roster reflects the re-registered state.
     self.refresh_roster_entry(&resident).await;
     let family_root = {
       let descriptor = resident.descriptor.lock().await;
@@ -335,17 +294,12 @@ impl Supervisor {
     )
   }
 
-  /// A registration for a worker with no roster entry: adopt it from its
-  /// persisted descriptor (the durable fallback record). The registration
-  /// proves the worker process is alive; adoption connects it for routing.
   async fn adopt_registered_worker(
     self: &Arc<Self>,
     registration: &WorkerRegistration,
     token: &str,
     adoption: Adoption,
   ) -> Result<Arc<ResidentWorker>> {
-    // An adoption brings a live worker into the roster: it waits while
-    // an idle shutdown decides, like a launch.
     let _launch = self.replacement_gate.enter_launch().await;
     let descriptor_path = self
       .descriptor_dir
@@ -424,8 +378,6 @@ impl Supervisor {
     Ok(resident)
   }
 
-  /// A boot scan and a self-registration both start with a persisted
-  /// identity. Only a connected worker can be reconciled or marked ready.
   async fn connect_adopted_worker(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -442,16 +394,10 @@ impl Supervisor {
                 "session worker {worker_id}: the {source} reconciliation pull failed; the resident is quarantined from routing until the live state lands"
             ));
     }
-    // The adopted worker's session already exists: routed
-    // client commands may reach it immediately.
     resident.note_session_ready();
     Ok(())
   }
 
-  /// Move a registrant of another build to this build in the background
-  /// (the registrant's connection ends with its exit, and that must not
-  /// cancel the move). Under the adoption guard: a descriptor adoption
-  /// that moved the session first leaves a resident, and this one stops.
   fn spawn_build_replacement(self: &Arc<Self>, resident: Arc<ResidentWorker>) {
     let supervisor = Arc::clone(self);
     tokio::spawn(async move {
@@ -477,29 +423,14 @@ impl Supervisor {
     });
   }
 
-  /// A launch the supervisor could not finish (a failed revival, a failed
-  /// move to this build, an unreachable live worker it stopped): the
-  /// session stays resident and its monitor relaunches it with backoff.
-  /// The monitor's first turn counts this failure against the restart
-  /// budget, so a launch that keeps failing ends in the give-up.
   async fn retry_failed_launch(self: &Arc<Self>, resident: &Arc<ResidentWorker>) {
     if self.is_stopping(resident) {
       return;
     }
     self.registry.insert(Arc::clone(resident)).await;
-    // Pid 0: no process to watch; the monitor goes straight to the
-    // failure count, the backoff, and the relaunch.
     self.spawn_monitor(Arc::clone(resident), None, 0);
   }
 
-  /// Give a live worker of another build to this build: the worker hands
-  /// its session over (its work stays resumable: busy recorded, no
-  /// abort, no close) and exits; then the session relaunches here (the
-  /// create replay). A worker that does not know the handover, or does
-  /// not exit within the stop grace, gets the identity-gated SIGTERM ->
-  /// SIGKILL escalation, which also leaves its storage resumable (a
-  /// worker has no signal handler: the signal ends it like a crash).
-  /// Returns the relaunched worker process.
   async fn replace_worker_build(self: &Arc<Self>, resident: &Arc<ResidentWorker>) -> Result<Child> {
     let (pid, start_id) = {
       let descriptor = resident.descriptor.lock().await;
@@ -535,7 +466,6 @@ impl Supervisor {
     if !exited {
       match crate::boot_reap::stop_process(pid, start_id.clone()).await {
         crate::boot_reap::ReapOutcome::Survived => {
-          // Each retry stops it again before its relaunch.
           *resident.survivor.lock().await = Some((pid, start_id));
           bail!("the worker of another build survived its stop")
         }
@@ -551,9 +481,6 @@ impl Supervisor {
     self.relaunch_worker(resident).await
   }
 
-  /// Record one RLM child admission: the spawn edge in the daemon-owned
-  /// ledger (durable topology) and the child's display file (hydration
-  /// metadata). No-op for top-level sessions.
   pub(super) async fn record_rlm_child_admission(
     self: &Arc<Self>,
     command: &DaemonCommand,

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW alias_expand_exact
-# The model gathers commands last first into an accumulator; an expansion
-# onto any accumulator is that accumulator's commands, then the expansion
-# onto none (PIO.pv.in_order). So, level by level and command by command,
-# the model's expansion onto none is the spec's (pxx.go); the body lookup
-# is the spec's (pxx.body).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/entry.bend as Cvar

@@ -6,8 +6,6 @@ pub struct ParsedIpythonBashCell {
   pub body: String,
 }
 
-/// Detect an `%%bash` cell magic (after blank lines) and return the cell
-/// body that follows its line.
 #[must_use]
 pub fn parse_ipython_bash_cell(code: &str) -> Option<ParsedIpythonBashCell> {
   let magic = PreviewShape::BashMagic.find(code)?;

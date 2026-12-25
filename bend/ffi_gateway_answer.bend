@@ -1,29 +1,6 @@
-# ffi_gateway_answer: the entry of the compiled Bend core for what a
-# settled session event tells the Signal peer (bend/gateway_answer.bend;
-# Rust: crates/eukhe-gateway answer.rs). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   request  an event (Ev):
-#            0 agent end: whether an assistant message ran (Bool)
-#            1 assistant message: its stop (0 stop | 1 length | 2 error
-#              | 3 aborted | 4 tool use), its text blocks (List<String>),
-#              its error (Maybe<String>)
-#            2 turn end: whether it carries an assistant message (Bool),
-#              its error (Maybe<String>)
-#            3 any other event
-#   reply    0 nothing | 1 the text (String) | 2 the reason (String)
-#            | 3 stopped
-#
-# Malformed input, or input left after the request, answers
-# `E gateway_answer: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./gateway_answer.bend as Ga
-
-# Requests
-# --------
 
 def get_strs(s: String) -> W.Dec<List<&2, String>>:
   W.get_list(~String, ~W.get_str, s)
@@ -44,7 +21,6 @@ def get_maybe.tag(t: Nat, s: String) -> W.Dec<Maybe<&2, String>>:
     case 2n+u:
       W.Bad{}
 
-# a Maybe<String> at the start of s
 def get_maybe(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
   match r:
     case W.Got{t, s}:
@@ -136,14 +112,9 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Ga.Ev>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Ga.Ev>:
   get_req.start(W.get_nat(s))
 
-# The entry
-# ---------
-
-# an answer, encoded
 def put_answer(a: Ga.Answer) -> String:
   match a:
     case Ga.ANone{}:
@@ -169,6 +140,5 @@ def ffi.got(r: W.Dec<Ga.Ev>) -> String:
     case W.Bad{}:
       W.err("gateway_answer: malformed request")
 
-# the entry: decode the event, answer the model's answer
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

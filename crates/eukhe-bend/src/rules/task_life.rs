@@ -1,142 +1,89 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// How a waiting task treats the tasks it waits on (`Tl.Policy`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Policy {
-  /// Abort the other awaited tasks once one fails.
   FailFast,
-  /// Wait for every awaited task.
   AllSettled,
 }
 
-/// How an outcome ended a task (`Tl.Res`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Status {
-  /// The task produced its result.
   Completed,
-  /// The task committed a failure.
   Failed,
-  /// The task was aborted.
   Aborted,
-  /// No definition can resume the task.
   Orphaned,
-  /// The runtime detected a contract failure.
   Faulted,
 }
 
-/// An outcome: how it ended, and the handle of its payload (`Tl.Outcome`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Outcome {
-  /// How the outcome ended the task.
   pub status: Status,
-  /// The caller's handle of the outcome's payload.
   pub payload: u64,
 }
 
-/// A task state; `checkpoint` is the caller's handle of a checkpoint
-/// (`Tl.St`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum State {
-  /// Eligible for scheduling.
   Pending { checkpoint: u64 },
-  /// Reserved by one invocation.
   Running { checkpoint: u64 },
-  /// Parked until the tasks it waits on allow it to run.
   Waiting { checkpoint: u64, policy: Policy },
-  /// Outcome decided, held while ordinary owned work below is live.
   Completing { outcome: Outcome },
-  /// Settled for good.
   Terminal { outcome: Outcome },
 }
 
-/// The state a running task commits (`Tl.Next`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Next {
-  /// Go on from a new checkpoint.
   Running { checkpoint: u64 },
-  /// Wait, then resume from a checkpoint.
   Waiting { checkpoint: u64, policy: Policy },
-  /// End with an outcome.
   Ended { outcome: Outcome },
 }
 
-/// A transition the scheduler writes (`Tl.Ev`). `owned_live`: ordinary
-/// owned work below the task is live, so a decided outcome is held.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
-  /// Reserve the task for an invocation.
   Reserve,
-  /// A running task's commit.
   Commit { next: Next, owned_live: bool },
-  /// Hand a running task back to pending (a replacement definition).
   Requeue,
-  /// An outcome the scheduler decides (a fault, an orphan).
   Settle { outcome: Outcome, owned_live: bool },
-  /// Finalize a held outcome.
   Finalize { owned_live: bool },
 }
 
-/// Why a transition does not apply (`Tl.Why`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Refusal {
-  /// The task is terminal.
   Ended,
-  /// The task holds its outcome (completing) and runs no code.
   Held,
-  /// The transition needs a running task.
   NotRunning,
-  /// Finalization needs a task that holds an outcome.
   NotHeld,
 }
 
-/// A stored state after a restart, and whether its failFast wait is
-/// checked again.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Resumed {
-  /// The state the new Harness schedules.
   pub state: State,
-  /// A failFast wait: check its awaited tasks again.
   pub check_fail_fast: bool,
 }
 
-/// One task a waiting task waits on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Member {
-  /// The task is not terminal.
   pub live: bool,
-  /// The task holds or ended with an outcome other than completed.
   pub failed: bool,
 }
 
-/// The join of a waiting task over its awaited tasks.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Join {
-  /// No awaited task is live: the waiting task may run.
   pub ready: bool,
-  /// Per awaited task, in order: abort it.
   pub abort: Vec<bool>,
 }
 
-/// An abort mark (`Tl.Mark`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Mark {
-  /// No mark.
   Clear,
-  /// The `restart` mark of a task abandoned after a restart.
   Restart,
-  /// An abort request.
   Request,
 }
 
-/// One task a cascade's walk reached below its owner (`Tl.Row`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Row {
-  /// The task is not terminal.
   pub live: bool,
-  /// The task is a background task.
   pub background: bool,
-  /// The task's mark.
   pub mark: Mark,
 }
 
@@ -260,17 +207,7 @@ fn get_mark(reply: &mut Reader<'_>) -> Result<Mark, WireError> {
   reply.choice("a mark", &[Mark::Clear, Mark::Restart, Mark::Request])
 }
 
-/// The state after `event`, or why it does not apply (`Tl.step`): a
-/// terminal task refuses everything; a reservation runs a pending,
-/// running or waiting task at its checkpoint; only a running task commits
-/// or is handed back to pending; a decided outcome holds as completing
-/// while owned work is live, else it is terminal; a held outcome is
-/// finalized to terminal, the same outcome, once no owned work is live.
-///
 /// # Errors
-///
-/// [`Error::Wire`] when a handle is past [`crate::wire::NAT_MAX`]; else
-/// only from an inconsistent build (see [`crate::expect_core`]).
 pub fn step(state: State, event: Event) -> Result<Result<State, Refusal>, Error> {
   let mut request = Writer::new();
   request.tag(0);
@@ -293,13 +230,7 @@ pub fn step(state: State, event: Event) -> Result<Result<State, Refusal>, Error>
   })
 }
 
-/// A stored state when a new Harness opens (`Tl.resume`): a running task
-/// is pending at its checkpoint; a failFast wait is checked again;
-/// nothing else changes.
-///
 /// # Errors
-///
-/// As [`step`].
 pub fn resume(state: State) -> Result<Resumed, Error> {
   let mut request = Writer::new();
   request.tag(1);
@@ -312,14 +243,7 @@ pub fn resume(state: State) -> Result<Resumed, Error> {
   })
 }
 
-/// A waiting task over its awaited tasks (`Tl.join`): it may run once
-/// none is live; a failFast wait with a failed member aborts each live
-/// member that did not fail; an allSettled wait aborts nothing.
-///
 /// # Errors
-///
-/// [`Error::Wire`] for more members than the wire counts; else only from
-/// an inconsistent build (see [`crate::expect_core`]).
 pub fn join(policy: Policy, members: &[Member]) -> Result<Join, Error> {
   let mut request = Writer::new();
   request.tag(2);
@@ -338,12 +262,7 @@ pub fn join(policy: Policy, members: &[Member]) -> Result<Join, Error> {
   })
 }
 
-/// The stronger of two marks (`Tl.merge`): a request over a `restart`
-/// mark over none.
-///
 /// # Errors
-///
-/// Only from an inconsistent build (see [`crate::expect_core`]).
 pub fn merge(mark: Mark, by: Mark) -> Result<Mark, Error> {
   let mut request = Writer::new();
   request.tag(3);
@@ -352,16 +271,7 @@ pub fn merge(mark: Mark, by: Mark) -> Result<Mark, Error> {
   Entry::TaskLife.query(&mut request, get_mark)
 }
 
-/// The mark of each task a cascade's walk reached below an owner in
-/// `state` with `mark` (`Tl.cascade`): below a live owner with intent (a
-/// mark, or a held outcome other than completed), a live foreground task
-/// takes the owner's reason (`restart` from an abandoned owner that did not
-/// fail, else a request) merged into its mark; every other task keeps its
-/// mark.
-///
 /// # Errors
-///
-/// As [`step`], and [`Error::Wire`] for more rows than the wire counts.
 pub fn cascade(state: State, mark: Mark, rows: &[Row]) -> Result<Vec<Mark>, Error> {
   let mut request = Writer::new();
   request.tag(4);

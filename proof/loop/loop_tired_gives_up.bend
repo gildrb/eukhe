@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_tired_gives_up
-#
-# PROOF: both steps are rewritten to Lp.advance (lb.go: the evidence that
-# shows "not yet" is Refuted; lb.errored: the failed turn of a loop with no
-# condition counts one more); with 3 + k failed turns Lp.tired computes to
-# True and the advance to the turns-failed report and end.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

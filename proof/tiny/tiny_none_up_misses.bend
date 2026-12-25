@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_none_up_misses
-#
-# PROOF: by induction on the models before x: `none_up` of a list is the
-# `and` of "not available" over its models, so each conjunct holds; at x
-# it says x is not available.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

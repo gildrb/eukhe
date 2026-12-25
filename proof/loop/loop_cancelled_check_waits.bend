@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_cancelled_check_waits
-#
-# PROOF: the check is the loop's own (lj.judged_own), so the step is
-# Lp.judged.mine; the premise is rewritten into the goal and lj.cancelled
-# splits the condition: with one, the verdict of Cancelled is Unjudged and
-# the state is kept.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

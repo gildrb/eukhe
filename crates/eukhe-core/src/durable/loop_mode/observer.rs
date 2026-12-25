@@ -14,16 +14,12 @@ use crate::durable::autonomous::read_doc;
 use crate::durable::deps::SessionClosing;
 use crate::durable::{HostDeps, OpenedSession, ServiceStop};
 
-/// One run that ended without an answer.
 struct EndedRun {
   conversation_id: ConversationId,
   aborted: bool,
-  /// The request ids of the inputs it settled unanswered.
   request_ids: Vec<String>,
 }
 
-/// Whether an unanswered submission's reason is an abort (aborted, reset,
-/// stale: the turn did not run to its end) and not a failed run.
 fn aborted(reason: &str) -> bool {
   const FAILED_REASONS: &[&str] = &[
     "model_error",
@@ -36,8 +32,6 @@ fn aborted(reason: &str) -> bool {
   !FAILED_REASONS.contains(&reason)
 }
 
-/// The run a commit ended without an answer: its inputs settle unanswered
-/// in the commit that removes the live run.
 fn ended_run(publication: &CommitPublication) -> Option<EndedRun> {
   let mut unanswered = publication.changes.iter().filter_map(|change| {
     let CommitChange::Submission(record) = change else {
@@ -58,7 +52,6 @@ fn ended_run(publication: &CommitPublication) -> Option<EndedRun> {
   })
 }
 
-/// Start the observer when the session opens.
 pub(super) fn install(deps: &Arc<HostDeps>, host: &LoopHost) {
   let host = host.clone();
   let closing = deps.closing.clone();
@@ -97,8 +90,6 @@ fn start(
   .boxed()
 }
 
-/// The loop of `conversation_id` when it has pending work and nothing
-/// runs.
 async fn stranded(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -113,10 +104,6 @@ async fn stranded(
   Ok((!running).then_some(doc))
 }
 
-/// Whether `run` was a send of `doc`'s current turn that a compaction cut:
-/// the compaction sent the turn again under a later request id, so a run
-/// with an earlier one ended before it (its end may reach the observer
-/// after the compaction released the loop, the new send still queued).
 fn cut_turn(doc: &LoopDoc, run: &EndedRun) -> bool {
   (0..doc.resends).any(|resends| {
     let cut = turn_request_id(doc, doc.state.iteration, resends);
@@ -124,21 +111,15 @@ fn cut_turn(doc: &LoopDoc, run: &EndedRun) -> bool {
   })
 }
 
-/// Tell the loop that a run ended without an answer: a failed turn, unless
-/// a compaction cut it or the session closes. A failure is logged (the
-/// loop stays as it is, visible in its status).
 async fn run_ended(host: &LoopHost, closing: &SessionClosing, harness: &Harness, run: EndedRun) {
   let cx = BACKGROUND_CONTEXT.clone();
   let handled = async {
-    // The close aborted the run: the reopened session takes it up.
     if closing.begun().await {
       return Ok(());
     }
-    // A withdrawn queued input ends no run: the loop's turn still runs.
     let Some(doc) = stranded(harness, run.conversation_id, &cx).await? else {
       return Ok(());
     };
-    // The compaction that cut the turn sends it again.
     if run.aborted && (doc.held || cut_turn(&doc, &run)) {
       return Ok(());
     }
@@ -155,10 +136,6 @@ async fn run_ended(host: &LoopHost, closing: &SessionClosing, harness: &Harness,
   }
 }
 
-/// At open: a loop with pending work that nothing carries takes it up (the
-/// core's `Restart`): a check runs again; a turn whose prompt never was
-/// sent is sent; a turn that is over settles as its record says (ran or
-/// failed), and the loop goes on.
 async fn take_up(host: &LoopHost, harness: &Harness, conversation_id: ConversationId) {
   let cx = BACKGROUND_CONTEXT.clone();
   let handled = async {

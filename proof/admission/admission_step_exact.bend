@@ -1,17 +1,8 @@
-# eukhe: the proof of LAW admission_step_exact
-# Each op of the model is the spec's: the admits read the same counts and
-# tests (base/admission/count.bend), the per-ticket ops set the same
-# ticket, and every grant is the spec's two passes
-# (base/admission/grant.bend, pag.grant).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission
 import ./base/admission/count.bend as PC
 import ./base/admission/grant.bend as PG
-
-# Per-ticket ops
-# --------------
 
 def pac.set(ts: List<&2, Ad.Tk>, k: Nat, +x: Ad.Sts) -> {Ad.put(ts, k, x) == Admission.ads_set(ts, k, x) : List<&2, Ad.Tk>}:
   match ts:

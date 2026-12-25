@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_idle_open_reads_spelled
-# What the open decoder reads is spelled, and so is the input after it,
-# its numbers fit the wire (LA.ri.po); a reply that is no error form has
-# nothing after the open, so the input is the spelled open.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -11,7 +7,6 @@ import ../../laws/retry_idle.bend as RetryIdle
 import ../../laws/base.bend as LawsBase
 import ./base.bend as LA
 
-# an open read with nothing after it is the spelled open
 def ors.fin(-i: String, o: Fi.Open, po: LA.ri.PO(i, Wr.Got{o, SNil{}})) -> Sigma<&1, &1, Fi.Open, o => {i == RetryIdle.spell_open_of(o) : String} & {RetryIdle.open_fits(o) == True{} : Bool}>:
   match o:
     case Fi.Open{nan, neg, whole, frac, dd}:

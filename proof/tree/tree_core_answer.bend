@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_core_answer
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -16,12 +14,9 @@ import ./base/tree/sorted.bend as LATreeSorted
 import ./base/tree/sound.bend as LATreeSound
 import ./base/tree/unset.bend as LATreeUnset
 
-# the keys a delete cuts are the keys it removes
-
 def tc.lost_at_cong(c: Bool, +k: Nat, +X: List<&2, Nat>, +Y: List<&2, Nat>, +e: {X == Y : List<&2, Nat>}) -> {Tree.tree.lost.at(c, k, X) == Tree.tree.lost.at(c, k, Y) : List<&2, Nat>}:
   Equal.cong(List<&2, Nat>, List<&2, Nat>, ys => Tree.tree.lost.at(c, k, ys), X, Y, e)
 
-# a node below every key of r does not change what r loses
 def tc.lost_skip(r: List<&2, Tr.Ent>, +e: Tr.Ent, +P: List<&2, Tr.Ent>, +ar: {Tr.above(Tr.Ent.k(e), r) == True{} : Bool}, +sr: {Tr.sorted(r) == True{} : Bool}) -> {Tree.tree.lost(r, e <> P) == Tree.tree.lost(r, P) : List<&2, Nat>}:
   match r:
     case Nil{}:

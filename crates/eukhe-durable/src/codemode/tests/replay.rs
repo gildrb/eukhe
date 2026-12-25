@@ -24,9 +24,6 @@ use crate::harness::Harness;
 use crate::session::tests::support::ControlledStorage;
 use crate::types::{Storage, SubmissionId, SubmissionStatus, TaskId};
 
-/// A script whose first call finishes and whose second blocks the first time
-/// it runs. `Math.random()` and `Date.now()` reach the blocking call's
-/// arguments, so a replay that saw other values would make another call.
 const SCRIPT: &str = r#"const r = Math.random();
 const t = Date.now();
 const a = await tools.echo({ text: "one" });
@@ -34,8 +31,6 @@ const b = await tools.block({ r, t, n: new Date(t).getUTCHours() });
 console.log("got", a);
 return { a, b };"#;
 
-/// Install `block`: replay-safe; its first run resolves `started` and runs
-/// until its call is aborted; later runs return `unblocked`.
 fn add_block(chat: &ChatSetup, runs: &Runs) -> Deferred {
   let started = deferred::<()>();
   let calls = counter();
@@ -60,13 +55,11 @@ fn add_block(chat: &ChatSetup, runs: &Runs) -> Deferred {
   started
 }
 
-/// The test setup with `block` installed.
 fn blocking(setup: Setup) -> (Setup, Deferred) {
   let started = add_block(&setup.chat, &setup.runs);
   (setup, started)
 }
 
-/// The code mode call's task: the only tool task the model made.
 async fn codemode_task(harness: &Harness) -> TaskId {
   tool_tasks(harness)
     .await
@@ -76,8 +69,6 @@ async fn codemode_task(harness: &Harness) -> TaskId {
     .id
 }
 
-/// Change the code mode call's documents while the Harness does not run
-/// tasks.
 async fn tamper(
   harness: &Harness,
   change: impl FnOnce(&mut CodemodeRunState, &mut CodemodeJournal) + Send + 'static,
@@ -101,7 +92,6 @@ async fn tamper(
     .unwrap();
 }
 
-/// Run [`SCRIPT`] until `block` runs, then close the Harness.
 async fn interrupted(setup: &Setup, started: &Deferred, path: &Path) -> SubmissionId {
   queue_script(&setup.chat, SCRIPT);
   let opened = open_jsonl(path, &setup.chat).await;
@@ -111,7 +101,6 @@ async fn interrupted(setup: &Setup, started: &Deferred, path: &Path) -> Submissi
   id
 }
 
-/// Reopen, let the call finish, and return its result.
 async fn resumed(
   setup: &Setup,
   path: &Path,
@@ -124,8 +113,6 @@ async fn resumed(
   (opened, result)
 }
 
-/// The two runs of `block` had the same arguments: the replay saw the same
-/// clock and randomness.
 fn assert_blocked_twice_alike(runs: &[String]) {
   let blocks: Vec<&String> = runs
     .iter()
@@ -135,7 +122,6 @@ fn assert_blocked_twice_alike(runs: &[String]) {
   assert_eq!(blocks[0], blocks[1]);
 }
 
-/// What the script returns when nothing interrupts it.
 async fn uninterrupted() -> String {
   let setup = setup();
   let runs = setup.runs.clone();
@@ -159,8 +145,6 @@ async fn a_script_killed_mid_call_replays_to_the_same_result_without_rerunning_f
     .unwrap();
   let id = submit_go(&crashed.root).await;
   started.wait().await;
-  // The worker dies: its Harness is abandoned without close, its script
-  // and blocked call frozen. A new Harness opens the same storage.
   let recovered = open_chat(Arc::clone(&storage) as Arc<dyn Storage>, &setup.chat, None)
     .await
     .unwrap();
@@ -176,7 +160,6 @@ async fn a_script_killed_mid_call_replays_to_the_same_result_without_rerunning_f
     "{runs:?}"
   );
   assert_blocked_twice_alike(&runs);
-  // No nested call was made again: `c1` and `c2` only.
   assert_eq!(nested_tasks(&recovered.harness).await.len(), 2);
   recovered.harness.close(context()).await.unwrap();
   drop(crashed);
@@ -196,7 +179,6 @@ async fn a_script_interrupted_by_close_resumes_after_reopen() {
     1
   );
   assert_blocked_twice_alike(&runs);
-  // The call's documents retired with its task.
   let task = codemode_task(&opened.harness).await;
   let run = opened
     .harness
@@ -212,8 +194,6 @@ async fn a_script_interrupted_by_close_resumes_after_reopen() {
   opened.harness.close(context()).await.unwrap();
 }
 
-/// Interrupt [`SCRIPT`], change its documents with `change`, and return the
-/// rerun's result text.
 async fn tampered(
   setup: &Setup,
   started: &Deferred,

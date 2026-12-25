@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW idle_wake_held_restarts
-# Both sides compute to a sleep of 1 + u: 1 + u is above 0.
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

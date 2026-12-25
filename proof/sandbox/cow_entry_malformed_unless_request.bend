@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW cow_entry_malformed_unless_request
-#
-# Each content the entry reads is one the laws spell, and it fits: its tag
-# and its id are wire Nats that wire_nat_exact inverts, and a decoded id
-# fits (wire_nat_decoded_fits); a tag past 1 is Bad (cmu.all). Threading
-# the equation of the input so far through the three contents: when one
-# does not read, the entry answers its field's error, which a premise
-# excludes; else the three contents and the rest are the witness.
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/wire.bend as Wr
@@ -14,8 +5,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/sandbox.bend as Sandbox
 import ../wire/base/spell.bend as LAWireSpell
 import ./base/cow.bend as LAC
-
-# ---- the entry ----
 
 def cmu.goal(+s: String) -> Type:
   &p: Maybe<&2, Nat> -> &b: Maybe<&2, Nat> -> &c: Maybe<&2, Nat> -> &rest: String -> {(s, Bool.and(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c)))) == (Sandbox.cow_spell_req(p, b, c, rest), True{}) : String & Bool}
@@ -27,7 +16,6 @@ def cmu.eq(+s: String, +p: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, +c: Maybe<&2, Nat
   %Equal.sym(Bool, Bool.and(LawsBase.wire_mfits(p), Bool.and(LawsBase.wire_mfits(b), LawsBase.wire_mfits(c))), True{}, f) : {(Sandbox.cow_spell_req(p, b, c, rest), _) == (Sandbox.cow_spell_req(p, b, c, rest), True{}) : String & Bool}
   {==}
 
-# the child's content: read, it ends the witness; else its error
 def cmu.c(+s: String, +p: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, -s2: String,
   e: {s == Sandbox.cow_spell_doc(p, Sandbox.cow_spell_doc(b, s2)) : String},
   fp: {LawsBase.wire_mfits(p) == True{} : Bool}, fb: {LawsBase.wire_mfits(b) == True{} : Bool},
@@ -44,7 +32,6 @@ def cmu.c(+s: String, +p: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, -s2: String,
     case Wr.Bad{}:
       LAWireSpell.ws_absurd(cmu.goal(s), nc)
 
-# the base's content: read, the child's follows; else its error
 def cmu.b(+s: String, +p: Maybe<&2, Nat>, -s1: String,
   e: {s == Sandbox.cow_spell_doc(p, s1) : String},
   fp: {LawsBase.wire_mfits(p) == True{} : Bool},
@@ -61,7 +48,6 @@ def cmu.b(+s: String, +p: Maybe<&2, Nat>, -s1: String,
     case Wr.Bad{}:
       LAWireSpell.ws_absurd(cmu.goal(s), nb)
 
-# the parent's content: read, the base's follows; else its error
 def cmu.p(+s: String, d: Wr.Dec<Maybe<&2, Nat>>, inv: LAC.cmu(s, d),
   np: {String.eq(FSb.run.p(d), Wr.err("sandbox: bad parent content")) == False{} : Bool},
   nb: {String.eq(FSb.run.p(d), Wr.err("sandbox: bad base content")) == False{} : Bool},

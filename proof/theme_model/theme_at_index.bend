@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW theme_at_index: induction on the colors before
-
 import Base
 import ../../laws/theme_model.bend as ThemeModel
 

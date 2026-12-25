@@ -1,40 +1,28 @@
 use crate::wire::{WireError, Writer};
 use crate::Entry;
 
-/// What the supervisor knows of a session's last relaunch.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Prior {
-  /// No relaunch of it is unsettled, and none ended its turn at the cap.
   Clear,
-  /// Its last relaunch never opened the session.
   Unsettled,
-  /// Its last reopen ended the turn at the cap.
   Ended,
 }
 
-/// What follows a reopen of a session whose run the supervisor ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Reopened {
-  /// Submit the continuation: the `n`-th automatic continue of the turn.
   Continue { n: u64 },
-  /// End the run with its report: `n` automatic continues were made.
   End { n: u64 },
 }
 
-/// What follows a give-up of a crash-looping worker.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum GaveUp {
-  /// Relaunch the worker: its reopen decides the turn.
   Relaunch,
-  /// Give the worker up.
   Retire,
 }
 
-/// The reopen of a session with `made` automatic continues made this turn.
 #[must_use]
 pub fn reopened(made: u64) -> Reopened {
   Entry::RestartTurn.evaluate(Writer::new().nat(0).nat(made), |reader| {
-    // A reopen answers Continue (0) or End (1).
     let tag = reader.tag_of(2, "what follows a reopen")?;
     let n = reader.nat()?;
     Ok(if tag == 0 {
@@ -45,12 +33,10 @@ pub fn reopened(made: u64) -> Reopened {
   })
 }
 
-/// The give-up of a session's worker after a `prior` last relaunch.
 #[must_use]
 pub fn gave_up(prior: Prior) -> GaveUp {
   let tag = prior as u64 + 1;
   Entry::RestartTurn.evaluate(Writer::new().nat(tag), |reader| {
-    // A give-up answers Relaunch (2) or Retire (3).
     match reader.tag_of(4, "what follows a give-up")? {
       2 => Ok(GaveUp::Relaunch),
       3 => Ok(GaveUp::Retire),

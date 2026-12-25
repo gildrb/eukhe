@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_never_takes_hold_twice
-#
-# PROOF: the invariant LW.oa.inv holds of the first world and after every
-# event (LW.oa.run); a world it holds of took hold at most once
-# (LW.oa.outw).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

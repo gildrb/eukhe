@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW launcher_op_leaves_others
-#
-# `at` changes worker k alone (induction on k and the workers; at the
-# same position, Nat.is_eq(k, k) would be True); the operation's worker is
-# i (Some is injective); a commit is on no worker.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher
@@ -28,7 +22,6 @@ def loo.at(~f: La.Wk -> La.Wk, k: Nat, ws: List<&2, La.Wk>, j: Nat, ne: {Nat.is_
         case 1n+q:
           loo.at(~f, p, t, q, ne)
 
-# the operation's worker is i: k == i
 def loo.on(-k: Nat, -i: Nat, +j: Nat, e: {Some{k} == Some{i} : Maybe<&2, Nat>}, other: {Nat.is_eq(i, j) == False{} : Bool}) -> {Nat.is_eq(k, j) == False{} : Bool}:
   %Equal.sym(Nat, k, i, LLa.la.some_inj(Nat, k, i, e)) : {Nat.is_eq(_, j) == False{} : Bool}
   other

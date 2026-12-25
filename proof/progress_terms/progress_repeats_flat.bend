@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW progress_repeats_flat
-#
-# PROOF: by induction on the segments (polls), splitting and joining the
-# runs of acts (pgt.repeats_flat, pgt.flat_repeats, pgt.loops_flat,
-# pgt.flat_loops).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

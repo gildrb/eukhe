@@ -26,7 +26,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// The failure text of `outcome`.
 fn failed(outcome: &SessionCommandOutcome) -> Option<String> {
   outcome.error.as_ref().map(ToString::to_string)
 }
@@ -37,12 +36,10 @@ struct Fixture {
   provider: FauxScriptProvider,
 }
 
-/// An in-memory session on a faux script answering `responses` in order.
 async fn open(responses: &[Value]) -> Fixture {
   open_with_settings(responses, &json!({})).await
 }
 
-/// [`open`] with the agent's `settings.json`.
 async fn open_with_settings(responses: &[Value], settings: &Value) -> Fixture {
   let dir = tempfile::tempdir().expect("tempdir");
   let agent_dir = dir.path().join("agent");
@@ -79,7 +76,6 @@ impl Fixture {
     execute_session_command(&self.session, &conversation, &command, cx()).await
   }
 
-  /// Submit `text` to the main conversation and wait for its run.
   async fn ask(&self, text: &str) {
     self
       .session
@@ -111,7 +107,6 @@ impl Fixture {
     page.items.into_iter().rev().collect()
   }
 
-  /// The custom rows of `types`, oldest first.
   async fn rows(&self, types: &[&str]) -> Vec<CustomEntryData> {
     self
       .entries()
@@ -123,7 +118,6 @@ impl Fixture {
       .collect()
   }
 
-  /// The echo and result rows, oldest first.
   async fn command_rows(&self) -> Vec<CustomEntryData> {
     self
       .rows(&[
@@ -264,12 +258,8 @@ fn classify_recognizes_only_session_commands() {
   }
 }
 
-/// The removed `/goal`'s one answer.
 const GOAL_POINTER: &str = "/goal is removed: use /auto";
 
-/// `/goal`, whatever it is given (alone, a task, a budget, its old
-/// `pause`/`resume`, a malformed budget), answers only its pointer to
-/// `/auto`: no run starts, no message is sent, nothing fails.
 #[tokio::test]
 async fn goal_answers_only_its_pointer() {
   let fixture = open(&[]).await;
@@ -310,11 +300,8 @@ async fn goal_answers_only_its_pointer() {
   fixture.close().await;
 }
 
-/// `/auto <task>` turns autonomous mode on, then sends the task as the
-/// user's message.
 #[tokio::test]
 async fn auto_task_turns_autonomous_on_and_sends_the_task() {
-  // The run fails at the provider: no continuation follows it.
   let fixture = open(&[error_response("provider exploded")]).await;
   let outcome = fixture.run("/auto ship it").await;
   assert_eq!(failed(&outcome), None);
@@ -327,9 +314,6 @@ async fn auto_task_turns_autonomous_on_and_sends_the_task() {
   fixture.close().await;
 }
 
-/// On main (`main-worker`) `/auto` (as typed in any of its names) is the
-/// worker's: main starts no run of its own; with no worker yet the command
-/// says so.
 #[tokio::test]
 async fn main_directors_go_to_the_worker_and_without_one_are_refused() {
   let fixture = open_with_settings(&[], &json!({ "sessionShape": "main-worker" })).await;
@@ -398,7 +382,6 @@ async fn autonomous_status_on_and_off_append_status_rows() {
     input: false,
     origin: None,
   };
-  // Status rows reach the model: their text rides in `model`.
   assert_eq!(
     rows,
     vec![
@@ -528,7 +511,6 @@ async fn refine_rollback_without_an_id_fails_with_the_usage() {
   let outcome = fixture.run("/refine rollback").await;
   let error = "Usage: /refine rollback <refinement-id>";
   assert_eq!(failed(&outcome).as_deref(), Some(error));
-  // A usage error never ran a refinement.
   assert!(outcome.refinement_failed().is_none());
   assert_eq!(
     fixture.command_rows().await,
@@ -695,7 +677,6 @@ async fn remind_and_force_put_their_layers_on_the_director_stack() {
   fixture.close().await;
 }
 
-/// Answer `message`, recording the last user text of each request.
 fn recorded(seen: &Arc<std::sync::Mutex<Vec<String>>>, text: &str) -> FauxResponseStep {
   let seen = Arc::clone(seen);
   let message = faux_assistant_message(text, FauxAssistantMessageOptions::default());
@@ -722,7 +703,6 @@ async fn a_forced_call_never_made_fails_once_and_the_next_ask_is_not_forced() {
   fixture.provider.set_responses(vec![
     recorded(&seen, "no call"),
     recorded(&seen, "plain"),
-    // Taken only by a forced second ask.
     recorded(&seen, "unused"),
   ]);
   assert_eq!(failed(&fixture.run("/force lookup --tries 0").await), None);
@@ -754,8 +734,6 @@ async fn a_forced_call_never_made_fails_once_and_the_next_ask_is_not_forced() {
         }]
     );
   let main = fixture.session.main();
-  // The forced call left the stack and the loop; the work-left
-  // Director's record of the final answer stays beside them.
   let state = director_state(fixture.session.harness(), main.id(), cx())
     .await
     .expect("read");
@@ -763,9 +741,6 @@ async fn a_forced_call_never_made_fails_once_and_the_next_ask_is_not_forced() {
   fixture.close().await;
 }
 
-/// `/accept`: the owner sets, shows and clears the conversation's
-/// acceptance checks; each change is a new revision, and arguments that
-/// name no check answer the usage and change nothing.
 #[tokio::test]
 async fn accept_sets_shows_and_clears_the_checks() {
   let fixture = open(&[]).await;
@@ -814,7 +789,6 @@ async fn accept_sets_shows_and_clears_the_checks() {
       .map(|state| (state.revision, state.label, state.checks)),
     Some((4, AcceptanceLabel::Unverified, Vec::new()))
   );
-  // A command check shows its strength; the judges have none.
   let unmeasured = "; strength: not measured on this state (needs 80 % of the breaks caught)";
   let judged = format!("Acceptance: unverified (revision 3, returns 0 of 1).\n1. command `cargo test` (expect exit 0): not judged{unmeasured}\n2. judge: the README names the flag: not judged\n3. intent: what the user's messages ask for now holds on the final state: not judged");
   assert_eq!(

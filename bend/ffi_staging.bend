@@ -1,36 +1,7 @@
-# ffi_staging: the entry of the compiled Bend core for the staging rule
-# (the real rule of bend/staging.bend and bend/listing.bend;
-# crates/eukhe-core/src/durable/staging.rs, discovery.rs). The Rust gathers the facts and performs the
-# removals, renames and reads; this entry decides. The wire format is
-# bend/wire.bend; malformed input, or input left over, answers the error
-# form. A request is a tag and its body:
-#
-#   0 publish  Bool taken                    -> verdict: 0 moved, 1 taken
-#   1 meet     List<Seen>                    -> List<met>: 0 keep, 1 descend,
-#                                               2 leftover, 3 orphan lock
-#   2 judge    cand lock Time Time List<Time> -> plan: 0 keep, 1 remove dir,
-#                                               2 remove dir and lock,
-#                                               3 remove lock file
-#   3 scan     List<Seen>                    -> List<Pick>
-#   4 rows     List<Obs>                     -> List<Row>
-#
-#   Seen  name kind          name: 0 String (UTF-8) | 1 (not UTF-8)
-#                            kind: 0 Bool main (a directory) | 1 (a file)
-#                                  | 2 (a symlink or anything else)
-#   Time  Nat secs, Nat nanos (after the epoch)
-#   cand  0 a staging directory or a tombstone | 1 an orphan lock file
-#   lock  0 held | 1 free (the sweep holds it) | 2 no lock file
-#   Obs   Seen, cwd (0 none | 1 String), List<Time> (the files' times)
-#   Pick  0 skip | 1 String (a storage's id) | 2 String (a legacy file's id)
-#   Row   Nat at (the entry's place), Pick, Time (the newest)
-
 import Base
 import ./wire.bend as W
 import ./staging.bend as Sg
 import ./listing.bend as Ls
-
-# Requests
-# --------
 
 type Req is Data:
   Publish{taken: Bool}
@@ -39,7 +10,6 @@ type Req is Data:
   Scan{es: List<&2, Sg.Seen>}
   Rows{os: List<&2, Ls.Obs>}
 
-# a name
 def get_name.utf(r: W.Dec<String>) -> W.Dec<Sg.Name>:
   match r:
     case W.Got{x, s}:
@@ -68,7 +38,6 @@ def get_name.go(r: W.Dec<Nat>) -> W.Dec<Sg.Name>:
 def get_name(s: String) -> W.Dec<Sg.Name>:
   get_name.go(W.get_nat(s))
 
-# an entry's type
 def get_form.dir(r: W.Dec<Bool>) -> W.Dec<Sg.Form>:
   match r:
     case W.Got{m, s}:
@@ -101,7 +70,6 @@ def get_form.go(r: W.Dec<Nat>) -> W.Dec<Sg.Form>:
 def get_form(s: String) -> W.Dec<Sg.Form>:
   get_form.go(W.get_nat(s))
 
-# an entry of a listing
 def get_seen.form(n: Sg.Name, r: W.Dec<Sg.Form>) -> W.Dec<Sg.Seen>:
   match r:
     case W.Got{k, s}:
@@ -119,7 +87,6 @@ def get_seen.go(r: W.Dec<Sg.Name>) -> W.Dec<Sg.Seen>:
 def get_seen(s: String) -> W.Dec<Sg.Seen>:
   get_seen.go(get_name(s))
 
-# a time
 def get_time.nanos(secs: Nat, r: W.Dec<Nat>) -> W.Dec<Sg.Time>:
   match r:
     case W.Got{n, s}:
@@ -137,7 +104,6 @@ def get_time.go(r: W.Dec<Nat>) -> W.Dec<Sg.Time>:
 def get_time(s: String) -> W.Dec<Sg.Time>:
   get_time.go(W.get_nat(s))
 
-# a cwd: none, or its text
 def get_cwd.some(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
     case W.Got{x, s}:
@@ -166,7 +132,6 @@ def get_cwd.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
 def get_cwd(s: String) -> W.Dec<Maybe<&2, String>>:
   get_cwd.go(W.get_nat(s))
 
-# an entry of the sessions directory with what the Rust read of it
 def get_obs.times(e: Sg.Seen, c: Maybe<&2, String>, r: W.Dec<List<&2, Sg.Time>>) -> W.Dec<Ls.Obs>:
   match r:
     case W.Got{ts, s}:
@@ -191,7 +156,6 @@ def get_obs.go(r: W.Dec<Sg.Seen>) -> W.Dec<Ls.Obs>:
 def get_obs(s: String) -> W.Dec<Ls.Obs>:
   get_obs.go(get_seen(s))
 
-# what is judged, and its lock probe
 def get_cand.tag(t: Nat, s: String) -> W.Dec<Sg.Cand>:
   match t:
     case 0n:
@@ -232,7 +196,6 @@ def get_lock.go(r: W.Dec<Nat>) -> W.Dec<Sg.Lock>:
     case W.Bad{}:
       W.Bad{}
 
-# the bodies of the requests
 def get_publish(r: W.Dec<Bool>) -> W.Dec<Req>:
   match r:
     case W.Got{b, s}:
@@ -329,9 +292,6 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_verdict(v: Sg.Verdict, rest: String) -> String:
   match v:
     case Sg.Moved{}:
@@ -380,7 +340,6 @@ def put_row(r: Ls.Row, rest: String) -> String:
     case Ls.Row{i, p, t}:
       W.put_nat(i, put_pick(p, put_time(t, rest)))
 
-# the reply to a request: the rule's decision
 def reply(r: Req) -> String:
   match r:
     case Publish{t}:
@@ -394,7 +353,6 @@ def reply(r: Req) -> String:
     case Rows{os}:
       W.put_list(~Ls.Row, ~put_row, Ls.rows(os), "")
 
-# the reply to a request read whole (done: nothing is left)
 def answer.end(done: Bool, r: Req) -> String:
   match done:
     case True{}:

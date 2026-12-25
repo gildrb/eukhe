@@ -18,12 +18,8 @@ use crate::utils::diagnostics::{ErrorObject, Thrown};
 
 const VERTEX_ADC_PATH: &str = "~/.config/gcloud/application_default_credentials.json";
 
-/// Vertex accepts an explicit API key or Application Default Credentials
-/// (`gcloud auth application-default login`). ADC additionally requires
-/// project and location env vars, which the implementation reads itself.
 struct VertexAuth;
 
-/// A login method of the select prompt.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum AuthMethod {
   ApiKey,
@@ -64,9 +60,6 @@ fn text_prompt(message: &str) -> AuthPrompt {
   })
 }
 
-/// The stored value, or the ambient environment `name` when the credential
-/// does not carry it. Reading the environment checks the signal before and
-/// after, like every ambient read of the resolvers.
 async fn stored_or_ambient(
   stored: Option<String>,
   ctx: &Arc<dyn AuthContext>,
@@ -181,7 +174,6 @@ impl ApiKeyAuth for VertexAuth {
       let stored_key = credential
         .as_ref()
         .and_then(|credential| credential.key.clone());
-      // TS `credential?.key ?? env(...)`, then a truthiness check.
       let key =
         stored_or_ambient(stored_key.clone(), &ctx, &signal, "GOOGLE_CLOUD_API_KEY").await?;
       if let Some(key) = key.filter(|key| !key.is_empty()) {
@@ -251,7 +243,6 @@ impl ApiKeyAuth for VertexAuth {
   }
 }
 
-/// TS `googleVertexProvider()`.
 #[must_use]
 pub fn google_vertex_provider() -> Provider {
   build_provider(CreateProviderOptions {

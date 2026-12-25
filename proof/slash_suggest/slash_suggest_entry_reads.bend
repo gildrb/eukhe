@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_entry_reads
-#
-# PROOF: the typed name reads back by wire_str_round_trip and the candidates
-# by the list round trip of the shared wire lemmas (dcw.strs.rt; their
-# lengths fit by the premise), so each stage of the decoder hands the next
-# one exactly the rest after its field.
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/ffi_slash_suggest.bend as FSs

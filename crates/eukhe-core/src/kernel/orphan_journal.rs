@@ -1,22 +1,15 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// Environment variable naming the journal file.
 pub const ORPHAN_PROCESS_JOURNAL_ENV: &str = "EUKHE_INTERNAL_ORPHAN_PROCESS_JOURNAL";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActiveOrphanProcess {
   pub pid: i32,
   pub kernel_pid: Option<i32>,
-  /// Missing on identity-free records: old journals or host writes whose
-  /// start-id query failed. Identity-free records cannot prove the pid still
-  /// names the journaled process; on POSIX the group-scoped kill stays
-  /// best-effort safe, so they may still be reaped.
   pub process_start_id: Option<String>,
 }
 
-/// Pid-reuse identity (`proc:<starttime>`), shared with eukhe-daemon through
-/// `eukhe_types::platform::process`.
 #[must_use]
 pub fn get_process_start_id(pid: i32) -> Option<String> {
   if pid <= 0 {
@@ -25,18 +18,8 @@ pub fn get_process_start_id(pid: i32) -> Option<String> {
   eukhe_types::platform::process::process_start_id(pid as u32)
 }
 
-/// Read the still-active orphan processes recorded by this host process.
-///
 /// # Errors
-///
-/// Returns an error when the journal file cannot be read (a missing file is
-/// an empty record; malformed or partial lines are skipped).
-///
 /// # Panics
-///
-/// The `pid` field of a record is unwrapped, but only after the validity
-/// filter guarantees it is a positive integer, so the unwraps are
-/// unreachable.
 pub fn read_active_orphan_processes(path: &Path) -> anyhow::Result<Vec<ActiveOrphanProcess>> {
   let owner_pid = i64::from(std::process::id());
   let contents = crate::platform::fs::missing(std::fs::read_to_string(path))?.unwrap_or_default();
@@ -46,7 +29,6 @@ pub fn read_active_orphan_processes(path: &Path) -> anyhow::Result<Vec<ActiveOrp
       continue;
     }
     let Ok(record) = serde_json::from_str::<serde_json::Value>(line) else {
-      // A crash can truncate only the final append.
       continue;
     };
     let valid = record["version"] == 1
@@ -71,8 +53,6 @@ pub fn read_active_orphan_processes(path: &Path) -> anyhow::Result<Vec<ActiveOrp
   Ok(out)
 }
 
-/// True when the record's pid identity still matches the live process, so
-/// killing it cannot hit a reused pid.
 #[must_use]
 pub fn is_orphan_process_identity_current(orphan: &ActiveOrphanProcess) -> bool {
   if let Some(recorded) = &orphan.process_start_id {
@@ -84,27 +64,17 @@ pub fn is_orphan_process_identity_current(orphan: &ActiveOrphanProcess) -> bool 
 
 fn should_reap(orphan: &ActiveOrphanProcess) -> bool {
   match orphan.process_start_id {
-    // Identity-free records: POSIX keeps the best-effort kill.
     None => true,
     Some(_) => is_orphan_process_identity_current(orphan),
   }
 }
 
-/// Kill a journaled orphan: its process group first (`bash()` children are
-/// group-contained), then the bare pid.
 #[must_use]
 pub fn kill_orphan_process(pid: i32) -> bool {
   crate::platform::process::kill_process_group_or_pid(pid)
 }
 
-/// Kill the still-active `bash()` children `journal` holds for the given
-/// kernel pid, then delete the journal: its kernel is gone, so nothing
-/// appends to it again. A journal that was never created (the kernel ran
-/// no `bash()`) is an empty record.
-///
 /// # Errors
-///
-/// Returns an error when the journal exists but cannot be read or removed.
 pub fn reap_kernel_orphan_processes(journal: &Path, kernel_pid: i32) -> anyhow::Result<()> {
   for orphan in read_active_orphan_processes(journal)? {
     if orphan.kernel_pid != Some(kernel_pid) || orphan.pid == kernel_pid {
@@ -113,7 +83,6 @@ pub fn reap_kernel_orphan_processes(journal: &Path, kernel_pid: i32) -> anyhow::
     if !should_reap(&orphan) {
       continue;
     }
-    // `false` means the group is already gone: nothing left to reap.
     let _ = kill_orphan_process(orphan.pid);
   }
   if let Err(error) = std::fs::remove_file(journal) {

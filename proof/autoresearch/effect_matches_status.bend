@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW effect_matches_status
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../laws/autoresearch/model.bend as Autoresearch

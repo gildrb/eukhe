@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW env_merge_named_from_overlay
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/child_env.bend as Env

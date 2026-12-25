@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_any_entry_answers
-#
-# PROOF: the spelled request reads back whole through the entry's
-# decoder with nothing left (wa.req_rt), so the entry answers the model's
-# decision, spelled as the grammar spells it (wae.put_pick, wae.put_out).
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec
@@ -39,7 +33,6 @@ def wae.put_out(o: Wa.Out) -> {FWa.put_step(o) == SpW.w_out(o) : String}:
             case Wa.Sent{}:
               {==}
 
-# the entry's answer to a request is the model's decision, spelled
 def wae.answer(q: FWa.Req) -> {FWa.answer(q) == SpW.w_reply(q) : String}:
   match q:
     case FWa.QPoll{+n, +c, +l, +ts}:

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW budget_grant_within
-#
-# PROOF: the answer of a reservation says what it granted (br.res_is): the
-# granted ask fits what was free with the reserves, so in each dimension d
-# it is within free, and what the grant left (free less the amount) and
-# the amount add up to free (br.left).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tree_delete_within
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree

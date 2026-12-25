@@ -3,10 +3,8 @@ use std::io::Write;
 use eukhe_tui::auth_panel::{AuthPanelRequest, PastePromptTone};
 use tokio::sync::{mpsc, oneshot};
 
-/// The line under the sign-in URL when the flow gives no instructions.
 const OPEN_URL_INSTRUCTIONS: &str = "Open the URL above in a browser to sign in.";
 
-/// A prompt waiting for its answer.
 #[derive(Debug)]
 struct Prompt {
   text: String,
@@ -15,9 +13,6 @@ struct Prompt {
   reply: oneshot::Sender<Option<String>>,
 }
 
-/// stdin's lines, read on their own thread; the channel closes at the end
-/// of input. The thread stays blocked on a stdin nobody writes to until
-/// the process exits.
 pub(super) fn stdin_lines() -> mpsc::UnboundedReceiver<String> {
   let (lines_tx, lines) = mpsc::unbounded_channel();
   std::thread::spawn(move || {
@@ -31,8 +26,6 @@ pub(super) fn stdin_lines() -> mpsc::UnboundedReceiver<String> {
   lines
 }
 
-/// Serve one login's panel requests until the login drops its panel
-/// handles; returns the writer.
 pub(super) async fn serve<W: Write>(
   mut requests: mpsc::UnboundedReceiver<AuthPanelRequest>,
   mut lines: mpsc::UnboundedReceiver<String>,
@@ -61,8 +54,6 @@ pub(super) async fn serve<W: Write>(
   }
 }
 
-/// Print one request; a prompt becomes the pending one (a new prompt
-/// replaces a prompt the login stopped waiting for).
 fn shown(
   request: AuthPanelRequest,
   pending: Option<Prompt>,
@@ -84,8 +75,6 @@ fn shown(
       );
       pending
     }
-    // A masked prompt reads like any other: stdin is a pipe or a
-    // terminal in line mode.
     AuthPanelRequest::PastePrompt {
       prompt,
       tone,
@@ -106,34 +95,24 @@ fn shown(
         at_end_of_input(prompt)
       }
     }
-    // The session's settle notes: the subscription logins never send
-    // them.
     AuthPanelRequest::ProviderSettled { .. } | AuthPanelRequest::McpSettled { .. } => pending,
   }
 }
 
-/// A line typed for `prompt`: the trimmed answer, or the prompt again for
-/// a blank line it does not take.
 fn answered(prompt: Prompt, line: &str, out: &mut impl Write) -> Option<Prompt> {
   let answer = line.trim();
   if answer.is_empty() && !prompt.allow_empty {
     print_line(out, &prompt.text);
     return Some(prompt);
   }
-  // A closed reply: the login stopped waiting (the browser callback
-  // arrived first), and the line answers nothing.
   let _ = prompt.reply.send(Some(answer.to_owned()));
   None
 }
 
-/// `prompt` once stdin has ended: the manual paste (the muted prompt that
-/// races the browser callback) stays pending, a prompt that takes a blank
-/// answer gets it, any other prompt is cancelled.
 fn at_end_of_input(prompt: Prompt) -> Option<Prompt> {
   match prompt.tone {
     PastePromptTone::Muted => Some(prompt),
     PastePromptTone::Text => {
-      // A closed reply: the login no longer waits for this prompt.
       let _ = prompt
         .reply
         .send(prompt.allow_empty.then_some(String::new()));
@@ -142,14 +121,10 @@ fn at_end_of_input(prompt: Prompt) -> Option<Prompt> {
   }
 }
 
-/// One line of the login's output. A failed write (stderr closed) leaves
-/// the login running: its outcome is the exit code.
 fn print_line(out: &mut impl Write, text: &str) {
   let _ = writeln!(out, "{text}");
 }
 
-/// One line typed on the terminal without echo (the API-key prompt);
-/// `None` on Esc, Ctrl-C or Ctrl-D.
 pub(super) fn hidden_line(prompt: &str) -> std::io::Result<Option<String>> {
   eprint!("{prompt}");
   crossterm::terminal::enable_raw_mode()?;
@@ -160,7 +135,6 @@ pub(super) fn hidden_line(prompt: &str) -> std::io::Result<Option<String>> {
   typed
 }
 
-/// The keys typed up to Enter, in raw mode.
 fn typed_line() -> std::io::Result<Option<String>> {
   use crossterm::event::{read, Event, KeyCode, KeyEventKind, KeyModifiers};
   let mut line = String::new();

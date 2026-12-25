@@ -26,7 +26,6 @@ fn worker(dir: &Path, journal: &str, script: Value) -> Arc<Worker> {
     script: Some(script),
   };
   let worker = Worker::new(config, None);
-  // `serve` opens the journal; the in-process worker opens it here.
   *worker.recovery.lock().unwrap() =
     Some(WorkerRecoveryJournal::open(&dir.join(journal)).expect("journal"));
   Arc::new(worker)
@@ -37,7 +36,6 @@ async fn create(worker: &Worker, payload: Value) {
   assert!(created.success, "create failed: {created:?}");
 }
 
-/// A created worker on an in-memory session.
 async fn created(dir: &Path, script: Value) -> Arc<Worker> {
   let worker = worker(dir, "recovery.jsonl", script);
   let cwd = dir.join("work");
@@ -45,7 +43,6 @@ async fn created(dir: &Path, script: Value) -> Arc<Worker> {
   worker
 }
 
-/// The session event of one outbound frame.
 fn session_event(frame: &OutboundFrame) -> Option<Value> {
   if frame.outbound_type != crate::worker::OutboundType::SessionEvent {
     return None;
@@ -54,14 +51,12 @@ fn session_event(frame: &OutboundFrame) -> Option<Value> {
   Some(payload.get_mut("event")?.take())
 }
 
-/// Every session event already on `events`.
 pub(super) fn drain(events: &mut broadcast::Receiver<Arc<OutboundFrame>>) -> Vec<Value> {
   (0..events.len())
     .filter_map(|_| session_event(&events.try_recv().expect("queued worker frame")))
     .collect()
 }
 
-/// Receive session events until one matches `stop` (returned last).
 async fn until(
   events: &mut broadcast::Receiver<Arc<OutboundFrame>>,
   stop: impl Fn(&Value) -> bool,
@@ -90,7 +85,6 @@ fn role(event: &Value) -> &str {
   event["message"]["role"].as_str().unwrap_or_default()
 }
 
-/// The text of a wire message (string content or text parts).
 fn text(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -119,7 +113,6 @@ fn texts_of(messages: &[Value], wanted: &str) -> Vec<String> {
     .collect()
 }
 
-/// Poll the transcript until it satisfies `done`.
 async fn wait_messages(worker: &Worker, done: impl Fn(&[Value]) -> bool) -> Vec<Value> {
   let deadline = Instant::now() + DEADLINE;
 
@@ -136,9 +129,6 @@ async fn wait_messages(worker: &Worker, done: impl Fn(&[Value]) -> bool) -> Vec<
   }
 }
 
-/// `replace_acp_mcp_servers`: the reply rides the dispatch surface's
-/// plain-reply shape (success carries no data; the guards fail in order —
-/// the missing owner first, then the store's own refusal).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn replace_acp_mcp_servers_answers_through_the_plain_reply_shape() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -168,8 +158,6 @@ async fn replace_acp_mcp_servers_answers_through_the_plain_reply_shape() {
   );
 }
 
-/// Poll until the worker's script served `count` model requests: the
-/// provider takes the script's next response the moment a request starts.
 async fn wait_requests(worker: &Worker, count: u64) {
   let deadline = Instant::now() + DEADLINE;
   loop {
@@ -195,8 +183,6 @@ fn latest_record(dir: &Path, journal: &str) -> WorkerRecoveryRecord {
   records.remove(0)
 }
 
-/// Poll the journal until its latest record is `operation`: the event
-/// bridge journals a run's start and end on its own task.
 async fn wait_record(dir: &Path, journal: &str, operation: &str) -> WorkerRecoveryRecord {
   let deadline = Instant::now() + DEADLINE;
   loop {
@@ -212,14 +198,10 @@ async fn wait_record(dir: &Path, journal: &str, operation: &str) -> WorkerRecove
   }
 }
 
-/// A prompt streams the TS frame order: the run opens before its user
-/// message, the assistant streams, and `agent_end` carries the run's
-/// messages.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_prompt_streams_session_events_and_answers() {
   const ANSWER: &str = "the answer arrives in several streamed pieces";
   let dir = tempfile::tempdir().expect("tempdir");
-  // Streamed: an instant answer commits before any partial publishes.
   let worker = created(
     dir.path(),
     json!({ "tokensPerSecond": 20, "responses": [ANSWER] }),
@@ -230,7 +212,6 @@ async fn a_prompt_streams_session_events_and_answers() {
     .dispatch("prompt_and_wait", &json!({ "message": "hello" }))
     .await;
   assert!(response.success, "prompt: {response:?}");
-  // `prompt_and_wait` answers once the run settled and its frames are out.
   let events = drain(&mut events);
   let position = |name: &str, pred: &dyn Fn(&Value) -> bool| {
     events.iter().position(pred).unwrap_or_else(|| {
@@ -287,7 +268,6 @@ async fn a_prompt_streams_session_events_and_answers() {
   assert_eq!(texts_of(&transcript, "assistant"), [ANSWER]);
 }
 
-/// An attach while the assistant streams shows the in-flight partial.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attach_mid_stream_shows_the_partial() {
   let full = "alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon";
@@ -322,9 +302,6 @@ async fn attach_mid_stream_shows_the_partial() {
   wait_busy(&worker, false).await;
 }
 
-/// A run the engine stops at its tool round cap ends on a tool round, and
-/// no transcript message says why: the attach snapshot's state names the
-/// cap, until a later run answers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attach_names_the_tool_round_cap_the_last_run_stopped_at() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -367,9 +344,6 @@ async fn attach_names_the_tool_round_cap_the_last_run_stopped_at() {
   }
 }
 
-/// The attach result serializes in TS `createAttachResult` key order; a
-/// non-slim client reads the transcript twice (top level and snapshot), a
-/// slim client once, both equal to `get_messages`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn attach_results_carry_the_transcript_in_ts_key_order() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -433,8 +407,6 @@ async fn attach_results_carry_the_transcript_in_ts_key_order() {
   assert_eq!(slim["snapshot"]["messages"], transcript);
 }
 
-/// Steering joins the run at the post-tools boundary, ahead of an earlier
-/// follow-up, which waits for the final boundary.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn steer_lands_before_an_earlier_follow_up() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -487,8 +459,6 @@ async fn steer_lands_before_an_earlier_follow_up() {
   );
 }
 
-/// `abort` ends the run and suspends the queued input; `resume_queue`
-/// sends it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn abort_suspends_the_queue_and_resume_sends_it() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -528,10 +498,6 @@ async fn abort_suspends_the_queue_and_resume_sends_it() {
   assert_eq!(worker.core.lock().unwrap().suspended.len(), 0);
 }
 
-/// `abort`'s suspended inputs are durable (`eukhe.daemon.suspended`): a
-/// fresh worker over the same storage still shows them in its queue
-/// strip, and `resume_queue` there sends them (the document persists
-/// the queue).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn suspended_inputs_survive_a_worker_restart() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -571,8 +537,6 @@ async fn suspended_inputs_survive_a_worker_restart() {
     json!({ "cwd": dir.path().join("work"), "sessionPath": storage }),
   )
   .await;
-  // The restarted worker's queue strip shows the suspended input: the
-  // durable document seeded the cache.
   let snapshot = {
     let core = lock_core(&second.core);
     super::summary::session_snapshot(&core)
@@ -599,9 +563,6 @@ async fn suspended_inputs_survive_a_worker_restart() {
   assert_eq!(texts_of(&transcript, "user"), ["go", "later"]);
 }
 
-/// An input-pause lease holds admissions: a prompt while paused never
-/// reaches the model, `prompt_and_wait` answers the pause error, and the
-/// release delivers the held input (the admission gate).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_input_pause_lease_holds_admissions_until_released() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -618,7 +579,6 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     .await;
   assert!(acquired.success, "{acquired:?}");
 
-  // A waiting prompt answers the pause error; the input stays held.
   let waiting = worker
     .dispatch("prompt_and_wait", &json!({ "message": "held" }))
     .await;
@@ -641,7 +601,6 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
     "nothing reached the model"
   );
 
-  // The release delivers the held input.
   let pause_id = acquired.data.expect("pauseId data")["pauseId"]
     .as_str()
     .expect("a pause id")
@@ -672,10 +631,6 @@ async fn an_input_pause_lease_holds_admissions_until_released() {
   );
 }
 
-/// A worker that dies mid-run (after a tool round, while the follow-up
-/// generation is in flight) is replaced by a fresh worker whose `create`
-/// reopens the storage: the run resumes to completion, and the journal's
-/// busy verdict goes `create` (busy) -> `run_ended` (idle).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_crashed_run_resumes_on_the_next_create() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -729,18 +684,10 @@ async fn a_crashed_run_resumes_on_the_next_create() {
   .await;
   assert_eq!(texts_of(&transcript, "user"), ["go"]);
   wait_busy(&second, false).await;
-  // Busy reads the durable Harness, which settles first; the bridge
-  // journals the run's end when its event stream delivers `agent_end`.
   let ended = wait_record(dir.path(), "second.recovery.jsonl", "run_ended").await;
   assert!(!ended.busy, "the run settled: {ended:?}");
 }
 
-/// A Storage failure mid-run (the session's files turn unwritable, so the
-/// next commit fails and the Harness fails its Session) does not leave the
-/// session busy: busy derives from the durable Harness, not from the event
-/// mirror (which never hears a run end). The worker retires with a typed
-/// failure in its journal, and a revived worker reopens the storage,
-/// resumes the run, and drains the steer queued before the failure.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_failed_harness_retires_the_worker_and_the_revival_drains_the_steer() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -772,7 +719,6 @@ async fn a_failed_harness_retires_the_worker_and_the_revival_drains_the_steer() 
   assert!(queued.success, "steer: {queued:?}");
   assert!(first.core.lock().unwrap().is_busy());
 
-  // The disk refuses writes: the next commit fails the Harness.
   set_writable(&storage, false);
   let refused = first
     .dispatch("follow_up", &json!({ "message": "refused" }))
@@ -806,7 +752,6 @@ async fn a_failed_harness_retires_the_worker_and_the_revival_drains_the_steer() 
     json!({ "responses": ["done"], "repeatLastResponse": true }),
   );
   create(&second, json!({ "cwd": cwd, "sessionPath": storage })).await;
-  // The steer joins the resumed run at its next boundary and is answered.
   let transcript = wait_messages(&second, |messages| {
     messages
       .iter()
@@ -822,7 +767,6 @@ async fn a_failed_harness_retires_the_worker_and_the_revival_drains_the_steer() 
   wait_busy(&second, false).await;
 }
 
-/// Make `dir`'s tree unwritable (or writable again).
 fn set_writable(dir: &Path, writable: bool) {
   use std::os::unix::fs::PermissionsExt;
   let (dir_mode, file_mode) = if writable {
@@ -842,14 +786,11 @@ fn set_writable(dir: &Path, writable: bool) {
   std::fs::set_permissions(dir, std::fs::Permissions::from_mode(dir_mode)).expect("dir mode");
 }
 
-/// The test-only crash: the hosted session goes away with its run in
-/// flight (no abort, no settle), leaving the storage to the next open.
 async fn crash(worker: &Worker) {
   let hosted = worker.session.take().expect("a hosted session");
   hosted.close(&BACKGROUND_CONTEXT).await.expect("close");
 }
 
-/// The journal record an orphan exit leaves for `worker`'s session.
 fn orphan_exit_record(
   worker: &Worker,
   busy: bool,
@@ -868,9 +809,6 @@ fn orphan_exit_record(
   }
 }
 
-/// An orphan exit with a run in flight hands the run over: the journal
-/// keeps busy revival evidence, the run is not aborted, and the session
-/// is not closed (the next supervisor resumes it from storage).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_orphan_exit_with_ongoing_work_hands_the_run_over() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -882,8 +820,6 @@ async fn an_orphan_exit_with_ongoing_work_hands_the_run_over() {
   let response = worker.dispatch("prompt", &json!({ "message": "go" })).await;
   assert!(response.success, "prompt: {response:?}");
   wait_busy(&worker, true).await;
-  // No `serve` runs here: the stored permit stands in for the accept
-  // loop's listener-closed confirmation.
   worker.listener_closed.notify_one();
 
   let exit = crate::supervisor_lost::try_leave_orphaned(&worker)
@@ -901,7 +837,6 @@ async fn an_orphan_exit_with_ongoing_work_hands_the_run_over() {
   assert!(worker.session.get().is_some(), "the session was not closed");
 }
 
-/// An orphan exit without work closes the session and records it idle.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_idle_orphan_exit_closes_the_session() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -919,11 +854,6 @@ async fn an_idle_orphan_exit_closes_the_session() {
   assert!(worker.session.get().is_none(), "the session closed");
 }
 
-/// Regression (`laws/worker_lifecycle.bend` F1): the orphan exit read only
-/// the core's work (a run, a compaction, a view inbox input), so a worker
-/// whose only work was background work (here a user bash; a kernel job,
-/// an unsettled child or workflow run likewise) closed its session and
-/// recorded it idle, and no boot resumed it. It now hands the work over.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn an_orphan_exit_with_background_work_hands_it_over() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -942,12 +872,6 @@ async fn an_orphan_exit_with_background_work_hands_it_over() {
   assert!(worker.session.get().is_some(), "the session was not closed");
 }
 
-/// Regression (`laws/worker_lifecycle.bend` F2, user decision Q3): the busy
-/// refresh only re-stamped a record that was already busy, so work that
-/// started after the run's end record (an auto-compaction, a queued input,
-/// a background job) was never recorded busy and a double crash lost it.
-/// A refresh tick now records the session busy whatever its latest record
-/// said.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refresh_tick_records_an_idle_session_with_work_busy() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -964,18 +888,11 @@ async fn a_refresh_tick_records_an_idle_session_with_work_busy() {
   assert_eq!(record, expected);
 }
 
-/// A kill answers only once its `session_closed` announcement is on every
-/// connection's socket: the supervisor stops the worker process on the
-/// answer, so a client connection whose fan-out was still behind the frame
-/// lost it (the TUI saw its dropped link, never the stop). A registered
-/// connection that has not flushed the frame holds the answer.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_kill_answers_once_its_closed_notice_reached_every_connection() {
   let dir = tempfile::tempdir().expect("tempdir");
   let worker = created(dir.path(), json!({ "responses": [] })).await;
   let mut events = worker.events.subscribe();
-  // An attached client whose fan-out has not caught up: its sink flushes
-  // only when this test says so.
   let writer: Box<dyn eukhe_types::platform::transport::AsyncWriteHalf> =
     Box::new(tokio::io::sink());
   let client = Arc::new(ConnectionSink::new(
@@ -987,8 +904,6 @@ async fn a_kill_answers_once_its_closed_notice_reached_every_connection() {
   let payload = json!({});
   let kill = worker.dispatch("kill", &payload);
   tokio::pin!(kill);
-  // The kill runs until it broadcasts the announcement; answering in the
-  // same step (before the client flushed it) fails.
   let closed = loop {
     tokio::select! {
         biased;
@@ -1013,15 +928,10 @@ async fn a_kill_answers_once_its_closed_notice_reached_every_connection() {
   assert!(answer.success, "kill: {answer:?}");
 }
 
-/// A client that stopped reading (a suspended TUI whose socket buffer is
-/// full) never flushes the kill's `session_closed`: the kill still answers
-/// within its notice budget, with its recovery record written, instead of
-/// stalling every kill behind that one client.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_kill_answers_past_a_client_that_stopped_reading() {
   let dir = tempfile::tempdir().expect("tempdir");
   let worker = created(dir.path(), json!({ "responses": [] })).await;
-  // Its fan-out is stuck in a write: the flush mark never advances.
   let writer: Box<dyn eukhe_types::platform::transport::AsyncWriteHalf> =
     Box::new(tokio::io::sink());
   let stalled = Arc::new(ConnectionSink::new(
@@ -1043,8 +953,6 @@ async fn a_kill_answers_past_a_client_that_stopped_reading() {
   drop(stalled);
 }
 
-/// An uncorrected entry of the main conversation's ledger, as the note
-/// stamps it (no run began in a fresh session: run 0).
 fn unknown_effect(id: &str) -> eukhe_types::effects::UnknownEffect {
   eukhe_types::effects::UnknownEffect {
     id: id.to_owned(),
@@ -1057,7 +965,6 @@ fn unknown_effect(id: &str) -> eukhe_types::effects::UnknownEffect {
   }
 }
 
-/// Note `effect` on the main conversation's ledger, as a restart does.
 async fn note(worker: &Worker, effect: &eukhe_types::effects::UnknownEffect) {
   let hosted = worker.ready_session().expect("a hosted session");
   let conversation_id = hosted.main().expect("main").id();
@@ -1074,7 +981,6 @@ async fn note(worker: &Worker, effect: &eukhe_types::effects::UnknownEffect) {
     .expect("the effect is noted");
 }
 
-/// The `get_unknown_effects` ledger.
 async fn listed(worker: &Worker) -> Vec<eukhe_types::effects::UnknownEffect> {
   let response = worker.dispatch("get_unknown_effects", &json!({})).await;
   assert!(response.success, "get_unknown_effects: {response:?}");
@@ -1083,7 +989,6 @@ async fn listed(worker: &Worker) -> Vec<eukhe_types::effects::UnknownEffect> {
   reply.effects
 }
 
-/// A session nothing was ever interrupted in lists an empty ledger.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_fresh_session_lists_no_unknown_effects() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1091,8 +996,6 @@ async fn a_fresh_session_lists_no_unknown_effects() {
   assert_eq!(listed(&worker).await, Vec::new());
 }
 
-/// A noted effect lists, and the attached clients hear the whole ledger
-/// as `unknown_effects_update`.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_noted_unknown_effect_lists_and_is_announced() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1108,8 +1011,6 @@ async fn a_noted_unknown_effect_lists_and_is_announced() {
   assert_eq!(listed(&worker).await, [effect]);
 }
 
-/// Resolving an open effect answers it resolved, the ledger keeps it
-/// resolved, and a second resolve finds no open effect of that id.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resolving_an_open_effect_settles_it_once() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1141,8 +1042,6 @@ async fn resolving_an_open_effect_settles_it_once() {
   assert_eq!(listed(&worker).await, [resolved]);
 }
 
-/// An id the ledger never held, or a resolution that is neither `ran` nor
-/// `notRun`, fails with a clear error and changes nothing.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resolving_an_unknown_id_fails_clearly() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1174,7 +1073,6 @@ async fn resolving_an_unknown_id_fails_clearly() {
   assert_eq!(listed(&worker).await, [effect]);
 }
 
-/// The shown conversation's loop status and the loop's sends.
 async fn loop_of(
   worker: &Worker,
 ) -> (
@@ -1190,9 +1088,6 @@ async fn loop_of(
   (status, loop_sends(&main).await)
 }
 
-/// A `compact` that cuts a loop's turn holds the loop across the
-/// compaction: the loop is not paused, and the cut turn is sent again as
-/// the same iteration. The user's `abort` of that turn pauses it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn compact_sends_a_cut_loop_turn_again_and_abort_pauses_the_loop() {
   use eukhe_types::loop_mode::LoopPhase;
@@ -1211,8 +1106,6 @@ async fn compact_sends_a_cut_loop_turn_again_and_abort_pauses_the_loop() {
   assert!(looped.success, "/loop: {looped:?}");
   wait_requests(&worker, 1).await;
   wait_busy(&worker, true).await;
-  // Nothing before the cut turn to summarize: the compaction skips, and
-  // the held loop takes its turn up again all the same.
   let compacted = worker.dispatch("compact", &json!({})).await;
   assert_eq!(
     compacted.error.as_deref(),
@@ -1246,20 +1139,12 @@ async fn compact_sends_a_cut_loop_turn_again_and_abort_pauses_the_loop() {
   assert_eq!(sends, resent);
 }
 
-/// A worker without a script serves the agent dir's own collection, whose
-/// provider runtime wraps every request with image routing: an image
-/// prompt on a text-only session model whose `modelRoles.all` names the
-/// same text-only model fails the run at dispatch, and `prompt_and_wait`
-/// answers the refusal inside its budget -- never silence (the ACP
-/// client hung forever on the silent drop).
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_routing_refused_image_prompt_answers_prompt_and_wait() {
   let dir = tempfile::tempdir().expect("tempdir");
   let agent = dir.path().join("agent");
   std::fs::create_dir_all(&agent).expect("agent dir");
   std::fs::create_dir_all(dir.path().join("work")).expect("cwd");
-  // A real-api provider on a dead loopback address: the refusal fires
-  // at image routing, before any request leaves for the provider.
   std::fs::write(
     agent.join("models.json"),
     json!({

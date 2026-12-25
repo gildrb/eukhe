@@ -23,8 +23,6 @@ use crate::session::{SessionError, SessionResult, Tx};
 use crate::types::{TaskId, TaskOptions, TaskOutcome, TaskOwnership};
 use eukhe_types::pi_ai::UserContentBlock;
 
-/// The caller's index of its nested calls by key, so a rerun of the call
-/// finds the nested calls it already made (TS `NestedCallsDoc`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(super) struct NestedCalls {
   pub(super) calls: IndexMap<String, TaskId>,
@@ -44,9 +42,6 @@ pub(super) static NESTED_CALLS_DOC: TaskDoc<NestedCalls> = if let Ok(token) =
   panic!("invalid pi.tool.nested definition")
 };
 
-/// The task of nested call `key` of the tool task `caller`, from the
-/// caller's committed index (TS `api.snapshot(NestedCallDoc, taskId, key)`);
-/// `None` before the call was admitted.
 pub(crate) async fn nested_call_task(
   read: &dyn crate::types::DocumentReader,
   caller: TaskId,
@@ -61,16 +56,11 @@ pub(crate) async fn nested_call_task(
   Ok(index.calls.get(key).copied())
 }
 
-/// One nested call's result, exactly as `execute_tool()` returns it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct NestedResultState {
   pub result: NestedToolExecutionResult,
 }
 
-/// `pi.tool.nested-result` (TS `NestedResultDoc`): the result of one nested
-/// call, a member of its caller's family keyed by the nested task ID. Written
-/// in the nested call's terminal commit; one document per result, so no
-/// write rewrites other results. Retires with the caller.
 pub static NESTED_RESULT_DOC: TaskDocFamily<NestedResultState, NestedResultState> =
   if let Ok(token) = TaskDocFamily::define(DocFamilyDefinition {
     kind: "pi.tool.nested-result",
@@ -84,7 +74,6 @@ pub static NESTED_RESULT_DOC: TaskDocFamily<NestedResultState, NestedResultState
     panic!("invalid pi.tool.nested-result definition")
   };
 
-/// What a nested call is made with.
 pub(super) struct NestedCallRequest {
   pub(super) parent_call_id: String,
   pub(super) name: String,
@@ -94,8 +83,6 @@ pub(super) struct NestedCallRequest {
   pub(super) abandon_on_restart: bool,
 }
 
-/// Creating a child and admitting a nested call both return a task ID only
-/// after its transaction commits. A failed commit wins over any captured ID.
 pub(super) fn commit_task<Fut>(
   runtime: &Runtime,
   cx: &Context,
@@ -126,10 +113,6 @@ where
   .boxed()
 }
 
-/// Create nested call `key` of the call `parent_call_id` in one commit,
-/// enqueued now: its tool task, owned by the calling task, its slot, and its
-/// index entry. A key already in the index returns that call's task when it
-/// names the same tool and arguments.
 pub(super) fn start_nested_call(
   runtime: &Runtime,
   request: NestedCallRequest,
@@ -212,9 +195,6 @@ pub(super) fn start_nested_call(
   )
 }
 
-/// Reattaching to `existing` under the same key requires the same tool and
-/// arguments, made by the same caller. A stored input that is no tool task
-/// input fails with its decoding error.
 async fn check_reattach(
   tx: &Tx,
   existing: TaskId,
@@ -242,9 +222,6 @@ async fn check_reattach(
   )))
 }
 
-/// A nested call's result, as stored and returned: without `output`, which
-/// only the model reads, and without `control`, which only model-issued
-/// calls apply.
 pub(super) fn nested_result(
   task_id: TaskId,
   result: &ToolExecutionResult,
@@ -261,9 +238,6 @@ pub(super) fn nested_result(
   }
 }
 
-/// What programs get of a tool's output when it declares no schema: one text
-/// item as its string, one image as itself, nothing as `""`, and anything
-/// else as the content list.
 pub(super) fn output_value(output: &[UserContentBlock]) -> SessionResult<JsonValue> {
   if output.is_empty() {
     return Ok(JsonValue::from(""));
@@ -277,8 +251,6 @@ pub(super) fn output_value(output: &[UserContentBlock]) -> SessionResult<JsonVal
   Ok(to_json(&output)?)
 }
 
-/// What the caller gets for a nested call without a stored result: one the
-/// scheduler faulted or orphaned.
 pub(super) fn fallback_result(
   task_id: TaskId,
   name: &str,
@@ -309,12 +281,8 @@ fn ended_without_result(name: &str) -> String {
   format!("Tool {name} ended without a result")
 }
 
-/// Error text a nested call's summary keeps, in UTF-16 code units (JS
-/// `String.prototype.slice`).
 const MAX_SUMMARY_ERROR_CHARS: usize = 500;
 
-/// How a nested call ended, for its slot: error text, from its diagnostics
-/// or else its `output`, bounded.
 pub(super) fn summary_of(
   result: &NestedToolExecutionResult,
   output: &[UserContentBlock],
@@ -342,7 +310,6 @@ pub(super) fn summary_of(
   }
 }
 
-/// Bound the join itself: the output may be much larger than its summary.
 fn summary_error<'a>(mut parts: impl Iterator<Item = &'a str>) -> Option<String> {
   let first = parts.next()?;
   let rest = parts.flat_map(|part| std::iter::once('\n').chain(part.chars()));
@@ -358,10 +325,6 @@ fn summary_error<'a>(mut parts: impl Iterator<Item = &'a str>) -> Option<String>
   (!summary.is_empty()).then_some(summary)
 }
 
-/// Explicit nested call keys are path segments of the call ID, so IDs of
-/// different nested calls never collide, and are never plain positive
-/// integers, which default keys use. `__proto__` would not land in the TS
-/// index as an own key.
 pub(super) fn check_key(key: &str) -> SessionResult<()> {
   let positive_integer = key
     .as_bytes()
@@ -377,8 +340,6 @@ pub(super) fn check_key(key: &str) -> SessionResult<()> {
   Ok(())
 }
 
-/// Structural JSON equality; object key order does not matter, and numbers
-/// compare by value, as JS `===` does.
 pub(super) fn json_equal(a: &PiJsonValue, b: &PiJsonValue) -> bool {
   if let (PiJsonValue::Number(a), PiJsonValue::Number(b)) = (a, b) {
     return a.as_f64() == b.as_f64();

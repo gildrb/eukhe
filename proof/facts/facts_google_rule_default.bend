@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_google_rule_default
-#
-# PROOF: with no user's budget the clamp holds the rule's budget of the
-# level, which a rule that never falls keeps inside minimal..high.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

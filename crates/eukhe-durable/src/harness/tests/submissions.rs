@@ -69,7 +69,6 @@ fn ownerless() -> ConversationCreateOptions {
   ConversationCreateOptions::new(ConversationOwnership::Ownerless)
 }
 
-/// Faux step that answers `message` once `release` resolves.
 fn held(release: &Deferred, message: AssistantMessage) -> FauxResponseStep {
   let release = release.clone();
   FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
@@ -232,7 +231,6 @@ async fn deduplicates_request_ids_per_conversation_before_any_write() {
     .unwrap();
   busy.reached().await;
   let commits = storage.commit_count();
-  // Deduplication runs before the busy check.
   let again = root
     .submit(input_with_request("different", "r1"), context())
     .await
@@ -354,8 +352,6 @@ async fn cancels_only_a_wait_and_rejects_pending_waits_on_close() {
   assert!(error.to_string().contains("Harness is closed"), "{error}");
 }
 
-/// Controlled storage whose submission reads block while `hold` is set
-/// (TS `class HeldReads extends ControlledStorage`).
 struct HeldReads {
   inner: Arc<ControlledStorage>,
   hold: AtomicBool,
@@ -413,7 +409,6 @@ async fn rejects_a_wait_whose_submission_read_spans_the_start_of_close() {
 async fn reacquires_a_submission_after_reopen_and_settles_it_durably() {
   let (_directory, path) = store_path();
   let setup = chat_setup(RegisterFauxProviderOptions::default());
-  // The first process never answers; the reopened one does.
   let busy = unanswered();
   setup
     .faux
@@ -473,7 +468,6 @@ async fn enables_scheduling_when_a_caller_submits_or_waits() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   setup.faux.set_responses(vec![answer("answer").into()]);
   let OpenChat { harness, root } = open_chat(controlled(), &setup, None).await.unwrap();
-  // No resume(): submitting asks for progress.
   let settled = root
     .submit(input("hi"), context())
     .await
@@ -512,7 +506,6 @@ async fn enables_scheduling_when_a_caller_submits_or_waits() {
     )
     .await
     .unwrap();
-  // A committed task alone does not start scheduling; waiting for it does.
   assert_eq!(
     passive
       .harness
@@ -522,7 +515,6 @@ async fn enables_scheduling_when_a_caller_submits_or_waits() {
       .map(|task| task.state.status()),
     Some(TaskStatus::Pending)
   );
-  // A `SettledTask` exists only for a terminal task (TS `state.status === "terminal"`).
   passive
     .harness
     .wait_for_task(task_id, context())
@@ -543,7 +535,6 @@ async fn settles_submissions_by_their_current_record_in_the_transaction() {
     )
     .await
     .unwrap();
-  // TS `session.commitWith(...)` on the unscoped Session.
   let create = |state: SubmissionState| {
     harness.commit(
       move |tx| async move {
@@ -594,7 +585,6 @@ async fn settles_submissions_by_their_current_record_in_the_transaction() {
   .unwrap_err();
   assert!(error.to_string().contains("does not exist"), "{error}");
 
-  // A submission created earlier in the same commit settles; a second settlement leaves the first.
   let placed = harness
     .commit(
       move |tx| async move {

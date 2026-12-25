@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW budget_recover_charges_in_full
-#
-# PROOF: a held id settled at w, what it holds: spent grows by w; free
-# becomes (free + w) - w = free; the overrun grows by w - (free + w) = 0.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

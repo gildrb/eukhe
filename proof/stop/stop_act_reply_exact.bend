@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_act_reply_exact
-#
-# PROOF: act by act, both sides compute, whatever the reply as it was.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

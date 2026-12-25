@@ -54,9 +54,6 @@ async fn creates_a_child_in_its_owners_conversation_with_its_owner_recorded() {
   harness.close(context()).await.unwrap();
 }
 
-/// TS `create({} as TaskOptions)` rejects because `ownership` is missing.
-/// Rust's `TaskOptions` cannot omit it; the closest observable is that
-/// options without `ownership` do not decode.
 #[tokio::test]
 async fn rejects_no_ownership_a_missing_owner_a_child_in_another_conversation_and_a_background_child(
 ) {
@@ -103,7 +100,6 @@ async fn rejects_no_ownership_a_missing_owner_a_child_in_another_conversation_an
       .await,
     "cannot be background",
   );
-  // The owner's conversation is the default, even from a commit bound to another conversation.
   let spawner = Arc::clone(&script);
   let child = other
     .commit(
@@ -202,7 +198,6 @@ async fn cannot_create_a_child_in_its_finishing_commit_but_work_it_starts_in_an_
   );
   let eager = script.start(&root, "eager").await;
   assert_faulted(&settle(&harness, eager).await, "is completing");
-  // The rejected commit wrote nothing.
   let nodes = harness
     .commit(
       |tx| async move {

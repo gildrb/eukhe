@@ -5,9 +5,6 @@ use super::{
   Cell, Element, Inline, IpythonError, ThemeColor, OUTPUT_INDENT,
 };
 
-/// Count raw output, not the normalized text painted in the expanded
-/// card. A sent-message receipt contributes no lines, but a traceback
-/// still takes precedence over receipt suppression.
 pub(super) struct CellOutput {
   text: String,
   pub(super) visible_lines: usize,
@@ -36,7 +33,6 @@ impl CellOutput {
     }
   }
 
-  /// The expanded output rows (TS `renderOutput`).
   pub(super) fn render(&self, cell: &Cell<'_>, rows: &mut Vec<Element>, show_images: bool) {
     let card = cell.card;
     let details = &cell.details;
@@ -53,7 +49,6 @@ impl CellOutput {
       None
     };
 
-    // The first actual row owns both the code gap and the output marker.
     let start = rows.len();
     let mut section = |text: &str, role: ThemeColor| {
       for line in text.split('\n') {
@@ -68,13 +63,10 @@ impl CellOutput {
         } else {
           vec![Inline::plain(OUTPUT_INDENT)]
         };
-        // Blank rows render one styled space (TS `theme.fg(color, line || " ")`).
         rows.push(wrapped(gutter, vec![body_text(line, role)]));
       }
     };
 
-    // A traceback supplies both sections and supersedes the structured
-    // error. Without it only the wire error flag mutes ordinary output.
     let summary;
     let (output, error) = if let Some((before, trace)) = traceback {
       let output = (!before.is_empty()).then_some((before, ThemeColor::ToolOutput));
@@ -111,8 +103,6 @@ impl CellOutput {
   }
 }
 
-/// `splitTraceback`: the lines before the traceback opener are ordinary
-/// output; the rest is the traceback proper.
 fn split_traceback<'a>(text: &'a str, error_name: Option<&str>) -> Option<(&'a str, &'a str)> {
   let mut offset = 0;
   let mut fallback = None;
@@ -132,8 +122,6 @@ fn split_traceback<'a>(text: &'a str, error_name: Option<&str>) -> Option<(&'a s
   fallback
 }
 
-/// The error summary line for a cell that failed without a traceback (TS
-/// `formatIpythonErrorSummary`).
 fn format_ipython_error_summary(error: &IpythonError) -> String {
   let normalized_value = normalize_error_details(&error.evalue);
   let value = summarize_error_details(&normalized_value);

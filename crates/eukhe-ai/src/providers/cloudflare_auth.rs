@@ -21,9 +21,6 @@ enum CloudflareAuthKind {
   AiGateway,
 }
 
-/// Per-field merge: prefer the credential value, fall back to ambient env. A
-/// credential carrying only the API key must still pick up the account /
-/// gateway id from the environment.
 async fn resolve_value(
   name: &str,
   from_credential: impl FnOnce(&ApiKeyCredential) -> Option<String>,
@@ -214,7 +211,6 @@ impl ApiKeyAuth for CloudflareAuth {
   }
 }
 
-/// TS `cloudflareWorkersAIAuth()`.
 #[must_use]
 pub fn cloudflare_workers_ai_auth() -> Arc<dyn ApiKeyAuth> {
   Arc::new(CloudflareAuth {
@@ -222,7 +218,6 @@ pub fn cloudflare_workers_ai_auth() -> Arc<dyn ApiKeyAuth> {
   })
 }
 
-/// TS `cloudflareAIGatewayAuth()`.
 #[must_use]
 pub fn cloudflare_ai_gateway_auth() -> Arc<dyn ApiKeyAuth> {
   Arc::new(CloudflareAuth {

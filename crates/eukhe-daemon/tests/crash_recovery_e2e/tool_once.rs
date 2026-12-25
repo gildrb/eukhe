@@ -1,23 +1,14 @@
 use super::*;
 
-/// The prompt tags the script answers: a docs `edit` that appends a line
-/// (after a `read` of the file), a docs `read` of the file, a `bash`
-/// command that appends a line.
 pub(crate) const WRITE_TAG: &str = "[docs-append]";
 pub(crate) const READ_TAG: &str = "[docs-read]";
 pub(crate) const BASH_TAG: &str = "[bash-append]";
 
-/// The file the docs edit appends to and the docs read reads, in the
-/// session's cwd, and its text before the edit.
 const NOTES: &str = "notes.txt";
 const NOTES_TEXT: &str = "one\ntwo\n";
 
-/// The file the bash command appends a line to, once per run.
 const APPENDS: &str = "bash-appends";
 
-/// The script's reply to a turn tagged here (`prompt` its name) until its
-/// call has a result; `None` then (the shared script answers the turn), and
-/// for any other turn.
 pub(crate) fn reply(request: &Request, prompt: &str, release: &Path) -> Option<Reply> {
   let answered = |id: &str| request.tool_results.iter().any(|result| result == id);
   let call = format!("call-{prompt}");
@@ -29,7 +20,6 @@ pub(crate) fn reply(request: &Request, prompt: &str, release: &Path) -> Option<R
     if !answered(&read) {
       return Some(Reply::tool_call(read, "read", json!({ "path": NOTES })));
     }
-    // After the read: its rows are seen, its tag is the text's.
     let input = format!(
       "[{NOTES}#{}]\nPUT >2:\n+three",
       eukhe_docs::file_hash(NOTES_TEXT)
@@ -47,18 +37,12 @@ pub(crate) fn reply(request: &Request, prompt: &str, release: &Path) -> Option<R
   None
 }
 
-/// What the transcript says of the call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Said {
   Done,
   Interrupted,
 }
 
-/// Prompt one turn tagged `tag` in a world whose worker dies at
-/// `kind:point`, wait until it died there, reattach to its replacement and
-/// let the turn finish: the turn is answered once and every call has one
-/// result. Answers the world, what the transcript says of the turn's call
-/// `call-t1` of `tool`, and that call's result text.
 fn cut_at(kind: &str, point: &str, tag: &str, tool: &str) -> (World, Said, String) {
   let marks = tempfile::tempdir().expect("marker dir");
   let marker = marks.path().join("killed");
@@ -76,7 +60,6 @@ fn cut_at(kind: &str, point: &str, tag: &str, tool: &str) -> (World, Said, Strin
   let worker = worker_pid(&mut client, &session_id);
   let message = prompt("t1", &[tag], 0);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": message }));
-  // The process that reaches the point makes the marker, then dies.
   let deadline = Instant::now() + WAIT;
   while !marker.exists() {
     assert!(
@@ -145,24 +128,18 @@ fn cut_at(kind: &str, point: &str, tag: &str, tool: &str) -> (World, Said, Strin
   (world, said, result.clone())
 }
 
-/// `(what the transcript says, the notes file)` after a docs append cut at
-/// `point`.
 fn docs_append_cut_at(point: &str) -> (Said, String) {
   let (world, said, _) = cut_at("write", point, WRITE_TAG, "edit");
   let notes = std::fs::read_to_string(world.dir.path().join(NOTES)).expect("the notes file");
   (said, notes)
 }
 
-/// `(what the transcript says, the appends file)` after a bash append cut
-/// at `point`.
 fn bash_append_cut_at(point: &str) -> (Said, Option<String>) {
   let (world, said, _) = cut_at("tool", point, BASH_TAG, "bash");
   let appends = std::fs::read_to_string(world.dir.path().join(APPENDS)).ok();
   (said, appends)
 }
 
-/// `(what the transcript says, the call's result shows the file's text,
-/// the file)` after a docs read cut at `point`.
 fn docs_read_cut_at(point: &str) -> (Said, bool, String) {
   let (world, said, result) = cut_at("tool", point, READ_TAG, "read");
   let notes = std::fs::read_to_string(world.dir.path().join(NOTES)).expect("the notes file");

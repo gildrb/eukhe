@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_abort_ends_now
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep

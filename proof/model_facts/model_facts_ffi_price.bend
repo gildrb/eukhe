@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_price
-# The count, every row (LAMF.mfb.go), the model and the tier read back;
-# the reply encodes the model's price as the spec does (LAMF.mfb.mnat).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

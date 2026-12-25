@@ -7,7 +7,6 @@ use crate::chat::Detail;
 use crate::element::{Element, Inline, Status};
 use crate::theme::{Theme, ThemeColor};
 
-/// A diff replaces text and stays open at every detail level.
 pub(super) enum NativeBody<'a> {
   Text(&'a str),
   Diff(EditDiff<'a>),
@@ -74,7 +73,6 @@ pub(super) fn output_role(failed: bool) -> ThemeColor {
   }
 }
 
-/// The image metadata rows below a card (see [`image_rows`]).
 pub(super) fn images(
   result: Option<&ToolResultView>,
   show_images: bool,
@@ -85,10 +83,6 @@ pub(super) fn images(
     .map(Element::line)
 }
 
-/// A result's images under the one-row summary (the default detail,
-/// where the output stays folded): images are content, not noise, so a
-/// shown image keeps its metadata row and a hidden one its `[Image:
-/// mime]` placeholder row (the text the expanded output carries).
 fn collapsed_images(
   result: Option<&ToolResultView>,
   show_images: bool,

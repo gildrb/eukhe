@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW optchat_need_spec
-#
-# PROOF: the view's lines that start are the spec's within the room (oq.view).
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode

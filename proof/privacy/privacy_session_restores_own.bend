@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW privacy_session_restores_own
-#
-# PROOF: the session's map is the spec's map of its history as one text
-# (psn.sess), the code restores as the spec piece by piece (pst.restore),
-# and a token the map restores is of a class that maps back with a value
-# that has a place in its class, which the history then holds (psn.r1,
-# psn.has_of over psn.tk): psn.came (proof/privacy/base/session.bend).
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ../../spec/harness/privacy_map.bend as Sm

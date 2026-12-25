@@ -15,8 +15,6 @@ use context_tree::truncate_plain;
 
 pub use context_tree::{context_tree_rows, ContextTreeScope};
 
-/// One styled segment of a client info row: text plus its theme color
-/// (`None` keeps the default foreground).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ClientSpan {
   pub text: String,
@@ -39,8 +37,6 @@ impl ClientSpan {
   }
 }
 
-/// One source line of a client info block; the view wraps each line
-/// separately (the TS `Text` component wraps each newline-delimited line).
 pub type ClientLine = Vec<ClientSpan>;
 
 fn raw_span(text: impl Into<String>) -> ClientSpan {
@@ -51,7 +47,6 @@ fn dim(text: impl Into<String>) -> ClientSpan {
   ClientSpan::colored(text, ThemeColor::Dim)
 }
 
-/// Digits grouped with commas (`toLocaleString` for the en-US locale).
 pub(crate) fn grouped(value: u64) -> String {
   let digits = value.to_string();
   let mut out = String::new();
@@ -64,15 +59,6 @@ pub(crate) fn grouped(value: u64) -> String {
   out
 }
 
-/// JS `Number.prototype.toFixed(digits)` over a non-negative value: the
-/// EXACT decimal expansion of the binary double, rounded half away from
-/// zero at the digit. Neither Rust's `{:.n}` (ties half-to-even on the
-/// exact expansion) nor a float multiply-then-round (the multiply rounds
-/// too: `2.675 * 100` is `267.50000000000003`, so `.round()` gives 268
-/// where JS prints `2.67`) matches, so the rounding runs on the double's
-/// exact rational value: `value = mantissa / 2^exponent` and
-/// `value * 10^digits = mantissa * 5^digits / 2^(exponent - digits)`
-/// reduce to one integer divide with a half-away tie on the remainder.
 #[must_use]
 pub fn js_to_fixed(value: f64, digits: usize) -> String {
   let bits = value.to_bits();
@@ -85,8 +71,6 @@ pub fn js_to_fixed(value: f64, digits: usize) -> String {
   let numerator = u128::from(mantissa) * 5u128.pow(digits as u32);
   let shift = exponent + digits as i64;
   let mut scaled = if shift >= 0 {
-    // Spend values stay far inside u128; saturating guards the
-    // denormal edge without panicking.
     numerator
       .checked_shl(shift as u32)
       .filter(|_| shift <= 100)
@@ -99,7 +83,6 @@ pub fn js_to_fixed(value: f64, digits: usize) -> String {
       let denom = 1u128 << shift;
       let quotient = numerator / denom;
       let remainder = numerator % denom;
-      // Ties round away from zero (JS rounds half toward the larger n).
       quotient + u128::from(2 * remainder >= denom)
     }
   };
@@ -115,9 +98,6 @@ pub fn js_to_fixed(value: f64, digits: usize) -> String {
   format!("{integer}.{fraction:0digits$}")
 }
 
-/// The `/session` info rows (TS `handleSessionCommand` over the
-/// `get_session_stats` shape). A missing `sessionFile` renders as
-/// `In-memory`; an unset session name omits the `Name:` row.
 pub fn session_info_rows(stats: &Value, session_name: Option<&str>) -> Vec<ClientLine> {
   let count = |field: &str| stats.get(field).and_then(Value::as_u64).unwrap_or_default();
   let session_id = stats
@@ -153,8 +133,6 @@ pub fn session_info_rows(stats: &Value, session_name: Option<&str>) -> Vec<Clien
   rows
 }
 
-/// The `/logs` info rows (TS `handleLogsCommand`): the logs directory, its
-/// files sorted by name with `(N KB)` sizes, and the trailing note.
 #[must_use]
 pub fn logs_rows(logs_dir: &Path) -> Vec<ClientLine> {
   let mut rows = vec![
@@ -166,8 +144,6 @@ pub fn logs_rows(logs_dir: &Path) -> Vec<ClientLine> {
     ],
     vec![],
   ];
-  // A readdir failure falls through to the empty-state row (the TS catch
-  // keeps rendering); dot-prefixed files stay hidden.
   let mut files: Vec<String> = std::fs::read_dir(logs_dir).map_or_default(|entries| {
     entries
       .filter_map(Result::ok)
@@ -181,8 +157,6 @@ pub fn logs_rows(logs_dir: &Path) -> Vec<ClientLine> {
   } else {
     for name in files {
       let mut row = vec![dim(crate::glyphs::BULLET), raw_span(format!(" {name}"))];
-      // A file vanishing between readdir and stat loses only its
-      // size (the TS catch skips the size, keeps the row).
       if let Ok(metadata) = std::fs::metadata(logs_dir.join(&name)) {
         row.push(raw_span(" "));
         row.push(dim(format!(
@@ -200,8 +174,6 @@ pub fn logs_rows(logs_dir: &Path) -> Vec<ClientLine> {
   rows
 }
 
-/// The `/system-prompt` header rows (TS `handleSystemPromptCommand`); the
-/// char count is the JS string length (UTF-16 code units).
 #[must_use]
 pub fn system_prompt_header_rows(prompt: &str) -> Vec<ClientLine> {
   let chars = prompt.encode_utf16().count();
@@ -211,8 +183,6 @@ pub fn system_prompt_header_rows(prompt: &str) -> Vec<ClientLine> {
   ]]
 }
 
-/// The `/system-prompt` body rows: the prompt split into source lines for
-/// per-line wrapping (the TS `Text` wraps each newline-delimited line).
 #[must_use]
 pub fn system_prompt_body_rows(prompt: &str) -> Vec<ClientLine> {
   prompt
@@ -221,9 +191,6 @@ pub fn system_prompt_body_rows(prompt: &str) -> Vec<ClientLine> {
     .collect()
 }
 
-/// The `/changelog` markdown (TS `handleChangelogCommand` over
-/// `parseChangelog`): the CHANGELOG.md entries newest-first joined with
-/// a blank line, or the empty-state text.
 #[must_use]
 pub fn changelog_markdown(changelog_path: &Path) -> String {
   let content = std::fs::read_to_string(changelog_path).unwrap_or_default();
@@ -234,13 +201,7 @@ pub fn changelog_markdown(changelog_path: &Path) -> String {
   entries.join("\n\n")
 }
 
-/// Parse the shipped CHANGELOG.md (TS `parseChangelog`): sections under
-/// `## ` headers, each entry the trimmed section text including its header
-/// line. A `## ` header without a parsable `x.y.z` version resets collection;
-/// lines before the first version header stay dropped.
 fn parse_changelog(content: &str) -> Vec<&str> {
-  // Visit section boundaries newest first. Even a non-version heading
-  // ends the previous entry; only the heading line can supply a version.
   let starts = content.rmatch_indices("\n## ").map(|(index, _)| index + 1);
   let mut end = content.len();
   let mut entries = Vec::new();
@@ -259,9 +220,6 @@ fn parse_changelog(content: &str) -> Vec<&str> {
   entries
 }
 
-/// Whether a `## ` header rest carries an `x.y.z` version (TS
-/// `/##\s+\[?(\d+)\.(\d+)\.(\d+)\]?/`): optional whitespace, an optional
-/// `[`, then major.minor.patch.
 fn is_version_header(rest: &str) -> bool {
   let mut rest = rest.trim_start();
   rest = rest.strip_prefix('[').unwrap_or(rest);
@@ -278,7 +236,6 @@ fn is_version_header(rest: &str) -> bool {
   true
 }
 
-/// Resolve one info row to styled spans (the TS `theme.fg` tokens).
 fn styled_spans(row: &[ClientSpan], theme: &Theme) -> Line {
   row
     .iter()
@@ -292,11 +249,6 @@ fn styled_spans(row: &[ClientSpan], theme: &Theme) -> Line {
     .collect()
 }
 
-/// TS `Spacer(1)` + `Text(info, 1, 0)`: one blank row, then each source
-/// line wrapped at `width - 2` with a one-column margin on each side and
-/// rows padded to the full width (continuation rows pad inside the open
-/// style, the last wrapped row after the segment's reset -- TS ANSI
-/// behavior).
 #[must_use]
 pub fn render_client_text(rows: &[ClientLine], theme: &Theme, width: usize) -> Vec<Line> {
   let content_width = width.saturating_sub(2).max(1);

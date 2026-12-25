@@ -11,19 +11,11 @@ use crate::types::ClassifierOptions;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::js::{js_object_entries, js_order};
 
-/// Differences between services that serve System One models.
 pub(crate) struct SystemOneTransport {
-  /// Classifier API implemented by this transport.
   pub(crate) api: &'static str,
-  /// Service name used in error messages.
   pub(crate) label: &'static str,
-  /// Absolute request URL.
   pub(crate) url: fn(&ClassifierModel) -> Result<url::Url, Thrown>,
-  /// Wraps the System One request (`{ state, questions }`) in the service's
-  /// request envelope.
   pub(crate) payload: fn(&ClassifierModel, JsonObject) -> JsonValue,
-  /// Extracts the System One output (`{ answers, usage }`) from the
-  /// service's response envelope.
   pub(crate) output: fn(JsonValue) -> Result<JsonObject, Thrown>,
 }
 
@@ -66,8 +58,6 @@ fn parse_answers(
   )
 }
 
-/// Maps public `bool` questions to `TypeSafe`'s wire-level `noul` type:
-/// `{ state, questions }`.
 fn wire_request(context: &ClassifierContext) -> JsonObject {
   let mut questions = JsonObject::new();
   for (id, question) in js_order(&context.questions) {
@@ -85,7 +75,6 @@ fn wire_request(context: &ClassifierContext) -> JsonObject {
   request
 }
 
-/// Runs one System One classification over the given transport.
 pub(crate) async fn classify_system_one(
   transport: &SystemOneTransport,
   model: ClassifierModel,
@@ -135,7 +124,6 @@ async fn run(
   )
   .await?;
   let result = (transport.output)(body)?;
-  // Set before parsing answers: a request with malformed answers was still billed.
   if let Some(usage) = parse_classifier_usage(result.get("usage"), model) {
     output.usage = Some(usage);
   }

@@ -1,8 +1,6 @@
 use super::{char_width, is_whitespace_char, str_width};
 use crate::{Line, Span};
 
-// Borrow token slices directly from each input span. Span boundaries remain
-// token boundaries, matching the original styled-line wrapping behavior.
 pub(super) fn render(line: &Line, width: usize) -> Vec<Line> {
   if width == 0 || super::line_width(line) <= width {
     return vec![line.clone()];

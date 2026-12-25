@@ -1,16 +1,7 @@
-# eukhe: lemmas the cron proofs share: each per-job decision of the code
-# that runs (bend/cron_store.bend) is its spec (laws/cron_store.bend), by
-# a case split on the facts it reads. The laws that state the decisions
-# through the entry (cron_entry_answers, cron_file_entry_answers), on every
-# clock unit (cron_file_finish_exact) and record by record
-# (cron_beats_step_exact) are proven with them.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
 import ../../laws/cron_store.bend as CronStore
-
-# A claim pass
 
 def cx.take_due(b: Bool, c: Bool, p: CS.Plan, +n: Nat) -> {CS.take.due(b, c, p, n) == CronStore.take_spec.due(b, c, p, n) : CS.Took}:
   match b c p:
@@ -46,8 +37,6 @@ def cx.take(f: CS.Fact, c: Bool, +d: Nat, +n: Nat) -> {CS.take(f, c, d, n) == Cr
         case Cr.Cancelled{}:
           {==}
 
-# A claim's verdict
-
 def cx.clear(w: CS.Who) -> {CS.clear(w) == CronStore.clear_spec(w) : Bool}:
   match w:
     case CS.Mine{r}:
@@ -58,8 +47,6 @@ def cx.clear(w: CS.Who) -> {CS.clear(w) == CronStore.clear_spec(w) : Bool}:
           {==}
     case CS.Theirs{d}:
       {==}
-
-# A recovery
 
 def cx.recover(f: CS.Fact, c: Bool) -> {CS.recover(f, c) == CronStore.recover_spec(f, c) : CS.Back}:
   match f:
@@ -101,8 +88,6 @@ def cx.recover(f: CS.Fact, c: Bool) -> {CS.recover(f, c) == CronStore.recover_sp
               {==}
             case False{}:
               {==}
-
-# The finish step: a failure under the cap waits the model's pause (Cr.delay, the spec's table) after the later of the next run and the pause's end (Cr.later, the spec's)
 
 def cx.delay(k: Nat) -> {Cr.delay(k) == CronStore.pause_min_spec(k) : Nat}:
   match k:
@@ -186,8 +171,6 @@ def cx.finish(+u: Nat, f: CS.Fact, ran: Bool, failed: Bool, +now: Nat) -> {CS.fi
         case Cr.Cancelled{}:
           {==}
 
-# A cancel
-
 def cx.cancel(f: CS.Fact) -> {CS.cancel(f) == CronStore.cancel_spec(f) : CS.Cut}:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -200,8 +183,6 @@ def cx.cancel(f: CS.Fact) -> {CS.cancel(f) == CronStore.cancel_spec(f) : CS.Cut}
           {==}
         case Cr.Cancelled{}:
           {==}
-
-# A resume
 
 def cx.resume_plan(p: CS.Plan, +now: Nat) -> {CS.resume.plan(p, now) == CronStore.resume_spec.plan(p, now) : CS.Again}:
   match p:
@@ -224,8 +205,6 @@ def cx.resume(f: CS.Fact, +now: Nat) -> {CS.resume(f, now) == CronStore.resume_s
           {==}
         case Cr.Cancelled{}:
           {==}
-
-# A pause, a stop, a delete
 
 def cx.halt_st(h: CS.Halt, st: Cr.Status, p: CS.Plan, nx: Maybe<&2, Nat>, k: Nat) -> {CS.halt(CS.Fact{st, p, nx, k}, h) == CronStore.halt_spec(CS.Fact{st, p, nx, k}, h) : CS.Cut}:
   match h:
@@ -257,8 +236,6 @@ def cx.halt(f: CS.Fact, h: CS.Halt) -> {CS.halt(f, h) == CronStore.halt_spec(f, 
     case CS.Fact{st, p, nx, k}:
       cx.halt_st(h, st, p, nx, k)
 
-# An edit
-
 def cx.edit(f: CS.Fact, at: Maybe<&2, Nat>) -> {CS.edit(f, at) == CronStore.edit_spec(f, at) : CS.Edit}:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -279,8 +256,6 @@ def cx.edit(f: CS.Fact, at: Maybe<&2, Nat>) -> {CS.edit(f, at) == CronStore.edit
           {==}
         case Cr.Cancelled{}:
           {==}
-
-# A new job
 
 def cx.make(at: Nat) -> {CS.make(at) == CronStore.make_spec(at) : CS.Made}:
   {==}

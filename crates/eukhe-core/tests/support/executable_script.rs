@@ -1,7 +1,6 @@
 use std::path::Path;
 use std::process::Command;
 
-/// Write `script` to `path` with the permission bits `mode` (e.g. `0o700`).
 pub fn write_executable_script(path: &Path, script: &str, mode: u32) {
   let status = Command::new("/bin/sh")
     .args([

@@ -38,7 +38,7 @@ impl Client {
       reader: BufReader::new(stream),
       writer: write_stream,
     };
-    let _ = client.read_line(); // daemon_hello
+    let _ = client.read_line();
     client
   }
 
@@ -81,8 +81,6 @@ impl Client {
   }
 }
 
-/// One valid saved-session fixture: a version-3 header, a display name,
-/// one user/assistant exchange, and a stamped mtime (the scan order key).
 fn write_fixture(
   dir: &Path,
   id: &str,
@@ -125,13 +123,6 @@ fn write_fixture(
   path
 }
 
-/// The streamed catalog lands DURING the scan, not as one post-scan burst:
-/// with a directory of small newest files and one grown oldest file, the
-/// FIRST `session_list_item` frame must arrive well before the final
-/// response (the grown file's fold is the scan's tail). The batched form
-/// writes every frame after the scan, where the first item and the
-/// response arrive together - the ratio catches it without a wall-clock
-/// budget (self-calibrating against the machine's speed).
 #[test]
 fn the_saved_catalog_streams_per_file_during_the_scan() {
   const SMALL_FILES: usize = 30;
@@ -140,8 +131,6 @@ fn the_saved_catalog_streams_per_file_during_the_scan() {
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
 
-  // The scan's tail: one grown file (its fold is the dominant cost),
-  // stamped the OLDEST so the mtime order scans it LAST.
   let base = SystemTime::now() - Duration::from_hours(24);
   write_fixture(&sessions_dir, "grown-store", "grown store", 60_000, base);
   for index in 0..SMALL_FILES {
@@ -153,8 +142,6 @@ fn the_saved_catalog_streams_per_file_during_the_scan() {
       base + Duration::from_secs(60 + index as u64),
     );
   }
-  // An invalid .jsonl (a parseable non-session first record): the scan
-  // skips it without a fold, so no row streams for it.
   std::fs::write(
     sessions_dir.join("foreign.jsonl"),
     "{\"type\":\"message\",\"id\":\"x\"}\n",

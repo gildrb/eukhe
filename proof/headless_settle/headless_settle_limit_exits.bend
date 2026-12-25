@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW headless_settle_limit_exits
-#
-# PROOF: at the limit the model stops or gives up, pending or not
-# (hs.no_wait), whatever the facts make pending.
-
 import Base
 import ../../bend/headless_settle.bend as Hs
 import ../../laws/headless_settle.bend as HeadlessSettle

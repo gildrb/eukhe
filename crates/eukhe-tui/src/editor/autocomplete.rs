@@ -5,16 +5,10 @@ use super::{AutocompleteSearch, Editor, EditorEvent, PendingAutocomplete};
 use crate::command_paths::PathKey;
 
 impl Editor {
-  // ---- autocomplete ------------------------------------------------------
-
   pub(crate) fn current_slash_command_context(&self) -> Option<crate::autocomplete::SlashContext> {
     crate::autocomplete::get_slash_command_context(&self.lines, self.cursor_line, self.cursor_col)
   }
 
-  /// The `/command <partial>` argument context at the prompt start, when
-  /// the cursor sits in the argument text of a recognized command token:
-  /// the command name plus the typed partial. Tab interception uses this
-  /// to open a picker-command's menu filtered to the partial.
   #[must_use]
   pub fn picker_argument_context(&self) -> Option<(String, String)> {
     let context = self.current_slash_command_context()?;
@@ -65,18 +59,10 @@ impl Editor {
     }
   }
 
-  /// The slash command alone on the prompt with the cursor at its end:
-  /// the text up to and with its `/`, and the line the command paths
-  /// read.
   pub(crate) fn slash_path(&self) -> Option<(String, String)> {
     crate::autocomplete::slash_path_at(&self.lines, self.cursor_line, self.cursor_col)
   }
 
-  /// Tab or Enter at the end of a slash command, with the table place of
-  /// the selected menu row (none without a row): the command paths' key
-  /// rule rewrites the line, opens the menu at it, or submits it. False
-  /// when the prompt holds no slash command ending at the cursor (the
-  /// caller keeps its own handling).
   pub(crate) fn apply_path_key(&mut self, key: PathKey, place: Option<usize>) -> bool {
     let Some((head, line)) = self.slash_path() else {
       return false;
@@ -85,8 +71,6 @@ impl Editor {
       return false;
     };
     let out = table.key(&line, place, key);
-    // The usage of the path a completion lands on, for the ghost hint
-    // while its text stays.
     let landed = format!("{head}{}", out.line);
     let hint = table
       .place(
@@ -117,8 +101,6 @@ impl Editor {
       return true;
     }
     if out.open {
-      // Tab with no row completes files past the command's own
-      // rows (`/export pa` + Tab), as before the command paths.
       let files = key == PathKey::Tab
         && place.is_none()
         && self
@@ -126,14 +108,11 @@ impl Editor {
           .is_some_and(|c| c.kind == crate::autocomplete::SlashKind::Argument);
       self.request_autocomplete(files, files);
     } else if out.line.ends_with(' ') {
-      // A completed path that expects text: its argument rows
-      // (`/budget ` lists set, add, audit) open at once.
       self.request_autocomplete(false, false);
     }
     true
   }
 
-  /// What follows the cursor: command guidance takes precedence over prose.
   #[must_use]
   pub fn ghost_hint(&self) -> Option<String> {
     self
@@ -141,9 +120,6 @@ impl Editor {
       .or_else(|| self.prediction_hint().map(str::to_owned))
   }
 
-  /// The ghost hint after the cursor at the end of a slash command: the
-  /// rest of the selected row's name and its usage while the slash menu
-  /// is open, else the usage of the path a Tab or Enter completed.
   fn command_hint(&self) -> Option<String> {
     self.slash_path()?;
     if let Some(state) = self.autocomplete.as_ref() {
@@ -181,8 +157,6 @@ impl Editor {
     {
       return;
     }
-    // Tab at the end of a slash command: the command paths' key rule
-    // (no row: the menu of the line opens).
     if self.apply_path_key(PathKey::Tab, None) {
       return;
     }
@@ -243,11 +217,6 @@ impl Editor {
     });
   }
 
-  /// Materialize the parked suggestion request (TS
-  /// `runAutocompleteRequest` after the promise resolves). The host loop
-  /// calls this once the input queue drains, so a burst of keystrokes
-  /// never sees a dropdown open mid-batch; a background `@` search is
-  /// polled here too.
   pub fn materialize_autocomplete(&mut self) {
     if let Some(pending) = self.pending_autocomplete.take() {
       self.run_autocomplete_request(pending);
@@ -262,8 +231,6 @@ impl Editor {
     {
       return;
     }
-    // An empty channel keeps the search running for the next tick; a
-    // closed one (a panicked walk thread) reads as no suggestions.
     let result = match active.search.results.try_recv() {
       Ok(result) => result,
       Err(TryRecvError::Empty) => {
@@ -304,10 +271,6 @@ impl Editor {
     }
   }
 
-  /// Apply a resolved lookup (TS `runAutocompleteRequest` once the
-  /// promise settles): no items cancels the open menu, a forced Tab
-  /// with a single item applies it inline, and otherwise the dropdown
-  /// opens with the best match selected.
   fn apply_suggestions(
     &mut self,
     suggestions: Option<crate::autocomplete::Suggestions>,
@@ -326,7 +289,6 @@ impl Editor {
       self.set_cursor_col(result.cursor_col);
       self.emit(EditorEvent::Changed(self.get_text()));
       if suggestions.kind == Some(crate::autocomplete::SuggestionKind::Argument) {
-        // The next place's rows (`/budget set ` lists the keys).
         self.request_autocomplete(false, false);
       }
       return;
@@ -337,16 +299,6 @@ impl Editor {
     }
   }
 
-  /// The provider's command table was rebuilt (the session's skill
-  /// catalog landed, an argument list changed) while a menu may be
-  /// open. Swapping the provider alone would leave the open list as
-  /// it was until the next keystroke. A slash row here carries its place
-  /// in the table (`path_row`), and a rebuild moves the places, so the
-  /// open slash menu reads its rows again from the new table: it stays
-  /// open, the selected row stays selected while the new rows still
-  /// hold it (else the best match), and it closes only when the new
-  /// table has no row for the typed text. A file menu has no table rows
-  /// and is left as it is. A parked request is not touched.
   pub(crate) fn refresh_open_slash_menu(&mut self) {
     let Some(open) = self.autocomplete.as_ref() else {
       return;
@@ -412,12 +364,8 @@ impl Editor {
       self.emit(EditorEvent::AutocompleteToggled(false));
     }
   }
-
-  // ---- layout / rendering ------------------------------------------------
 }
 
-/// The dropdown of a resolved lookup, with the best match for the typed
-/// prefix selected.
 fn menu_with_best_match(
   suggestions: crate::autocomplete::Suggestions,
   max_visible: usize,

@@ -160,7 +160,6 @@ pub(super) struct ReplyRequest {
   pub(super) text: String,
   pub(super) behavior: Option<StreamingBehavior>,
   pub(super) resume_config: Value,
-  /// Filesystem-dependent resume preparation runs on the dispatch worker.
   pub(super) fallback_cwd: std::path::PathBuf,
 }
 
@@ -220,11 +219,6 @@ impl AgentsViewMode {
     self.arm_reply(target, headline, time);
   }
 
-  /// TS `setReplyTarget(target)`: the composer owns a fresh editor
-  /// (the search field's query stays untouched -- the filter keeps it,
-  /// exactly as TS filters on its saved query); a live target arms the
-  /// headline fetch, a saved one starts from its recap; the header's
-  /// time is the summary's relative age at arm.
   fn arm_reply(&mut self, target: ReplyTarget, headline: Option<String>, time: String) {
     let mut editor = Editor::new();
     editor.set_keybindings(self.keybindings.clone());
@@ -239,7 +233,6 @@ impl AgentsViewMode {
       .filter(|id| !id.is_empty())
       .map(str::to_string);
     let headline = if let Some(active) = active {
-      // The keyed fetch runs off the key loop and drops on retarget.
       self.pending_headline = Some((target.key.clone(), active));
       Headline::Loading
     } else {
@@ -254,8 +247,6 @@ impl AgentsViewMode {
     }));
   }
 
-  /// Only the composer changes; the catalog, query and expansion state
-  /// do not, so cancel must not reconcile unchanged rows.
   pub(super) fn disarm_reply(&mut self) {
     self.composer = Composer::Search;
   }
@@ -273,12 +264,6 @@ impl AgentsViewMode {
     }
   }
 
-  /// The target's CURRENT summary at send time (TS
-  /// `resolveCurrentReplyTargetSummary`, :826-842): the unified
-  /// records by identity/alias, then the live roster by active id,
-  /// then the captured summary -- with its stale runtime id dropped
-  /// when a persisted target left the live catalog but still has its
-  /// file.
   pub(super) fn current_reply_summary<'a>(&'a self, target: &'a ReplyTarget) -> Cow<'a, Value> {
     if let Some(summary) = self.action_targets.summary(&target.identity) {
       return Cow::Borrowed(summary);
@@ -296,8 +281,6 @@ impl AgentsViewMode {
       return Cow::Borrowed(&target.summary);
     }
     let mut summary = target.summary.clone();
-    // A persisted target missing from the live catalog can still resume
-    // from its captured file, but must never reuse the stale runtime.
     if let Some(object) = summary.as_object_mut() {
       object.remove("activeSessionId");
     }
@@ -313,16 +296,12 @@ impl AgentsViewMode {
     key: &str,
   ) {
     let matches = self.keybindings.matcher(key);
-    // TS `app.clear` (ctrl+c) disarms -- the composer's hints
-    // advertise it as cancel, so it never starts the exit flow.
     if matches("app.clear") {
       self.disarm_reply();
       return;
     }
     let empty = reply.editor.get_text().is_empty();
     if empty {
-      // TS :1153: the rename gate disarms first (:1880), then
-      // enters the rename composer.
       if matches("app.agents.rename") {
         self.enter_rename_mode();
         return;
@@ -332,21 +311,17 @@ impl AgentsViewMode {
         self.composer = Composer::Reply(reply);
         return;
       }
-      // TS :1164: the reply key toggles -- the same target disarms.
       if matches("app.agents.reply") {
         self.composer = Composer::Reply(reply);
         self.toggle_reply();
         return;
       }
-      // TS :1176: the program toggle -- the reply stays armed.
       if matches("app.agents.program") {
         self.cycle_program_for_selected();
         self.composer = Composer::Reply(reply);
         return;
       }
     }
-    // TS :1168: alt+enter queues the reply as a follow-up (the blank
-    // draft is a no-op, `handleReplyFollowUp`).
     if matches("app.message.followUp") {
       let text = reply.editor.get_expanded_text();
       self.submit_reply(reply, text, Some(StreamingBehavior::FollowUp));
@@ -356,8 +331,6 @@ impl AgentsViewMode {
       self.disarm_reply();
       return;
     }
-    // TS :1171 (the editor's `onCtrlD`): exit on an empty draft;
-    // a draft in flight keeps the editor's delete-char reading.
     if empty && matches("app.exit") {
       self.running = false;
       return;
@@ -395,8 +368,6 @@ impl AgentsViewMode {
         self.composer = Composer::Reply(reply);
         return;
       }
-      // Builtins outside this view and the session are never sent
-      // as plain prompt text. Keep the original spelling in the draft.
       if !is_session_slash_command_name(name) && registry.is_builtin(&typed) {
         self.set_status_tone(
           &format!("/{typed} is not available here; open the session to run it"),
@@ -469,10 +440,6 @@ impl AgentsViewMode {
     });
   }
 
-  /// One landed headline (TS `toggleReplyTarget`'s fetch arms): the
-  /// header renders the first line of the fetched text -- a
-  /// re-targeted or disarmed composer drops the result (the key
-  /// comparison, TS's `replyTarget?.key === key` guard).
   pub(super) fn headline_result(
     &mut self,
     key: &str,
@@ -631,16 +598,11 @@ async fn send_reply(
     delivery,
     cwd_notice,
   } = prepare_reply(request).await?;
-  let resumed = crate::agent_delivery::deliver_agent_message(
-    &client,
-    delivery,
-    // TS's mid-send status (after the resume, before the prompt).
-    || {
-      let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyProgress(
-        "Sending reply...".to_string(),
-      )));
-    },
-  )
+  let resumed = crate::agent_delivery::deliver_agent_message(&client, delivery, || {
+    let _ = ui_tx.send(UiInput::Action(ActionUpdate::ReplyProgress(
+      "Sending reply...".to_string(),
+    )));
+  })
   .await?;
   Ok(ReplySent {
     cwd_notice: resumed.as_ref().and(cwd_notice),

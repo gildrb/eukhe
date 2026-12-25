@@ -3,13 +3,11 @@ use eukhe_client::restart::plan;
 use super::{AgentView, SessionUi};
 
 impl SessionUi {
-  /// `/restart`.
   pub(super) async fn restart(&mut self, view: &mut AgentView) {
     let Some(restarter) = self.restarter.clone() else {
       self.error_row("/restart is not available in this client", view);
       return;
     };
-    // `return_to_agents_view` is false only for `--no-session` runs.
     if !self.return_to_agents_view {
       self.error_row(
         "/restart reopens this session from its file, and a --no-session session has none",
@@ -17,8 +15,6 @@ impl SessionUi {
       );
       return;
     }
-    // Applying the update and reading the target's identity run
-    // processes: off the UI loop.
     let prepared = {
       let restarter = std::sync::Arc::clone(&restarter);
       tokio::task::spawn_blocking(move || restarter.prepare()).await
@@ -45,7 +41,6 @@ impl SessionUi {
     }
   }
 
-  /// The staged-update notice, once per process.
   pub(crate) fn show_update_notice(&mut self, view: &mut AgentView) {
     if let Some(notice) = self
       .restarter

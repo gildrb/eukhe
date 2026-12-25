@@ -1,16 +1,5 @@
-# eukhe: the order of 32-bit words, for the laws of area color that compare
-# two U32 (light, near, dist): the order one way is the flip of the order
-# the other way (cw.anti), the order of a against c follows from a against
-# b and b against c wherever those two decide it (cw.trans), no word is
-# above the word of all ones (cw.top). Then the facts on U32.is_le,
-# U32.is_lt, U32.is_gt and U32.is_ge the proofs read. Every lemma walks
-# the bits; none reads a word as a natural.
-
 import Base
 import ../../base/logic/logic.bend as Logic
-
-# The flip
-# --------
 
 def cw.flip(c: Cmp) -> Cmp:
   match c:
@@ -38,7 +27,6 @@ def cw.fin_flip(c: Cmp, a: Bool, b: Bool) -> {Word.cmp.fin(a, b, cw.flip(c)) == 
     case GT{}:
       {==}
 
-# a word's order is the flip of the order the other way
 def cw.wanti(n: Nat, a: Word(n), b: Word(n)) -> {Word.cmp(n, a, b) == cw.flip(Word.cmp(n, b, a)) : Cmp}:
   match n:
     case 0n:
@@ -54,12 +42,6 @@ def cw.anti(a: U32, b: U32) -> {U32.cmp(a, b) == cw.flip(U32.cmp(b, a)) : Cmp}:
     case U32{x} U32{y}:
       cw.wanti(32n, x, y)
 
-# Three words
-# -----------
-
-# what a against b (x) and b against c (y) say of a against c (z): below
-# then below or equal is below, above then above or equal is above, equal
-# then anything is that; below then above, above then below say nothing
 def cw.Tr(x: Cmp, y: Cmp, z: Cmp) -> Type:
   match x:
     case LT{}:
@@ -144,7 +126,6 @@ def cw.step.bits(a: Bool, b: Bool, c: Bool) -> cw.Tr(Bool.cmp(a, b), Bool.cmp(b,
     case True{} True{} True{}:
       {==}
 
-# one more bit below the bits compared so far
 def cw.step(a: Bool, b: Bool, c: Bool, x: Cmp, y: Cmp, z: Cmp, ih: cw.Tr(x, y, z)) -> cw.Tr(Word.cmp.fin(a, b, x), Word.cmp.fin(b, c, y), Word.cmp.fin(a, c, z)):
   match x:
     case LT{}:
@@ -188,19 +169,14 @@ def cw.wtrans(n: Nat, a: Word(n), b: Word(n), c: Word(n)) -> cw.Tr(Word.cmp(n, a
         case WCon{a0, +at} WCon{+b0, +bt} WCon{c0, +ct}:
           cw.step(a0, b0, c0, Word.cmp(p, at, bt), Word.cmp(p, bt, ct), Word.cmp(p, at, ct), cw.wtrans(p, at, bt, ct))
 
-# the order of a against c, from a against b and b against c
 def cw.trans(a: U32, b: U32, c: U32) -> cw.Tr(U32.cmp(a, b), U32.cmp(b, c), U32.cmp(a, c)):
   match a b c:
     case U32{+x} U32{+y} U32{+z}:
       cw.wtrans(32n, x, y, z)
 
-# the same, with the first order given as p
 def cw.cast(-u: Cmp, -p: Cmp, -q: Cmp, -r: Cmp, e: {u == p : Cmp}, t: cw.Tr(u, q, r)) -> cw.Tr(p, q, r):
   %e : cw.Tr(_, q, r)
   t
-
-# The top word
-# ------------
 
 def cw.ones(n: Nat) -> Word(n):
   match n:
@@ -231,14 +207,10 @@ def cw.wtop(n: Nat, w: Word(n)) -> {Cmp.is_le(Word.cmp(n, w, cw.ones(n))) == Tru
         case WCon{b0, +t}:
           cw.top.fin(Word.cmp(p, t, cw.ones(p)), b0, cw.wtop(p, t))
 
-# every U32 is at most 4294967295
 def cw.top(a: U32) -> {U32.is_le(a, 4294967295) == True{} : Bool}:
   match a:
     case U32{w}:
       cw.wtop(32n, w)
-
-# The facts the proofs read
-# -------------------------
 
 def cw.le_gt.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(cw.flip(p), q, r), h1: {Cmp.is_le(q) == True{} : Bool}, h2: {Cmp.is_gt(p) == True{} : Bool}) -> {Cmp.is_gt(cw.flip(r)) == True{} : Bool}:
   match p:
@@ -257,7 +229,6 @@ def cw.le_gt.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(cw.flip(p), q, r), h1: {Cmp.is_
         case GT{}:
           Logic.absurd({Cmp.is_gt(cw.flip(r)) == True{} : Bool}, h1)
 
-# x <= y and x > k give y > k
 def cw.le_gt(+x: U32, +y: U32, +k: U32, h1: {U32.is_le(x, y) == True{} : Bool}, h2: {U32.is_gt(x, k) == True{} : Bool}) -> {U32.is_gt(y, k) == True{} : Bool}:
   %Equal.sym(Cmp, U32.cmp(y, k), cw.flip(U32.cmp(k, y)), cw.anti(y, k)) : {Cmp.is_gt(_) == True{} : Bool}
   cw.le_gt.go(U32.cmp(x, k), U32.cmp(x, y), U32.cmp(k, y), cw.cast(U32.cmp(k, x), cw.flip(U32.cmp(x, k)), U32.cmp(x, y), U32.cmp(k, y), cw.anti(k, x), cw.trans(k, x, y)), h1, h2)
@@ -271,7 +242,6 @@ def cw.le_nlt.go(c: Cmp, h: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_lt(cw.fl
     case GT{}:
       Logic.absurd({Cmp.is_lt(cw.flip(GT{})) == False{} : Bool}, h)
 
-# a <= b gives not b < a
 def cw.le_nlt(+a: U32, +b: U32, h: {U32.is_le(a, b) == True{} : Bool}) -> {U32.is_lt(b, a) == False{} : Bool}:
   %Equal.sym(Cmp, U32.cmp(b, a), cw.flip(U32.cmp(a, b)), cw.anti(b, a)) : {Cmp.is_lt(_) == False{} : Bool}
   cw.le_nlt.go(U32.cmp(a, b), h)
@@ -293,7 +263,6 @@ def cw.lt_top.go(p: Cmp, q: Cmp, r: Cmp, t: cw.Tr(p, q, r), h: {Cmp.is_lt(p) == 
     case GT{}:
       Logic.absurd({Cmp.is_lt(r) == True{} : Bool}, h)
 
-# a < b gives a < 4294967295
 def cw.lt_top(+a: U32, +b: U32, h: {U32.is_lt(a, b) == True{} : Bool}) -> {U32.is_lt(a, 4294967295) == True{} : Bool}:
   cw.lt_top.go(U32.cmp(a, b), U32.cmp(b, 4294967295), U32.cmp(a, 4294967295), cw.trans(a, b, 4294967295), h, cw.top(b))
 
@@ -314,12 +283,8 @@ def cw.le_ntop.go(q: Cmp, p: Cmp, r: Cmp, t: cw.Tr(p, q, r), h1: {Cmp.is_le(p) =
     case GT{}:
       {==}
 
-# a <= b and not a < 4294967295 give not b < 4294967295
 def cw.le_ntop(+a: U32, +b: U32, h1: {U32.is_le(a, b) == True{} : Bool}, h2: {U32.is_lt(a, 4294967295) == False{} : Bool}) -> {U32.is_lt(b, 4294967295) == False{} : Bool}:
   cw.le_ntop.go(U32.cmp(b, 4294967295), U32.cmp(a, b), U32.cmp(a, 4294967295), cw.trans(a, b, 4294967295), h1, h2)
-
-# A word against itself
-# ---------------------
 
 def cw.brefl(b: Bool) -> {Bool.cmp(b, b) == EQ{} : Cmp}:
   match b:
@@ -338,15 +303,11 @@ def cw.wrefl(n: Nat, w: Word(n)) -> {Word.cmp(n, w, w) == EQ{} : Cmp}:
           %Equal.sym(Cmp, Word.cmp(p, t, t), EQ{}, cw.wrefl(p, t)) : {Word.cmp.fin(b, b, _) == EQ{} : Cmp}
           cw.brefl(b)
 
-# every U32 equals itself
 def cw.refl(a: U32) -> {U32.is_eq(a, a) == True{} : Bool}:
   match a:
     case U32{+w}:
       %Equal.sym(Cmp, Word.cmp(32n, w, w), EQ{}, cw.wrefl(32n, w)) : {Cmp.is_eq(_) == True{} : Bool}
       {==}
-
-# Logic
-# -----
 
 def cw.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -362,7 +323,6 @@ def cw.and_r(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
 
-# a Bool is not both True and False
 def cw.clash(-G: Type, b: Bool, h1: {b == True{} : Bool}, h2: {b == False{} : Bool}) -> G:
   match b:
     case True{}:

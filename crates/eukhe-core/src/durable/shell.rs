@@ -34,27 +34,16 @@ use super::HostDeps;
 use crate::child_workspace::{ChildWorkspace, TreeStamp};
 use crate::kernel::manager::local_env;
 
-/// Whether `script` names the `git` program: a word `git` or a path
-/// ending in `/git`.
 fn names_git(script: &str) -> bool {
   script
     .split(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '.' | '_' | '-' | '/')))
     .any(|word| word.rsplit('/').next() == Some("git"))
 }
 
-/// What one script does around each step (spec I4, I12): the editor's
-/// say before an irreversible step (each question's id is the script's
-/// name and the step), and the ledger record of each irreversible step at
-/// its own end, before the next step starts (a crash later in the script
-/// keeps it recorded). A `bash` call and an autoresearch benchmark run
-/// both run their steps through it.
 pub(crate) struct CallSteps {
   deps: Arc<HostDeps>,
   conversation: ConversationId,
-  /// Unique within the session: each step's question id and ledger key
-  /// is `<call>:<step>`.
   call: String,
-  /// The tool call that runs the script, named to the editor.
   tool_call: Option<String>,
   recorded: Mutex<Vec<RanEffect>>,
 }
@@ -75,8 +64,6 @@ impl CallSteps {
     }
   }
 
-  /// The effects recorded so far, in step order (what the call's notes
-  /// list).
   fn recorded(&self) -> Vec<RanEffect> {
     self
       .recorded
@@ -137,14 +124,10 @@ impl Steps for CallSteps {
   }
 }
 
-/// The extension's name.
 pub const SHELL_EXTENSION: &str = "eukhe.shell";
 
-/// The tool's name; the intent judge reads only this tool's results.
 pub(crate) const NAME: &str = "bash";
 
-/// The tool's durable identity, in each result's details; the intent
-/// judge reads the runs whose details carry it.
 pub(crate) const VERSION: &str = "bash@1";
 
 const DESCRIPTION: &str = "Run a bash script in the cwd. Steps: simple commands joined by `;`, \
@@ -160,25 +143,15 @@ print. No API keys or tokens in the environment. The result lists each step's ex
 output is bounded. A script outliving the blocking budget continues as a job; its end arrives as \
 a `[job-settled]` message.";
 
-/// The bounded output of one script and its decoders, one per step's
-/// stream (a chunk may end inside a character).
 struct Shown {
   written: u64,
   decoders: HashMap<(u64, Stream), Utf8Decoder>,
 }
 
-/// The script's model-facing output as it runs: `$ command` when a step
-/// begins, its stdout and stderr as they arrive, `[step N exited S]`
-/// when it ends with a status other than 0. Until the call detaches, each
-/// part is also the call's progress (its live observers see the script
-/// run); once it detached, the bytes count on the job instead, which
-/// starts with the bytes written before ([`JobSpec::written`]).
 struct Transcript {
   bounded: BoundedOutput,
   shown: Mutex<Shown>,
   job: OnceLock<Job>,
-  /// The call whose progress the output is; `None` for a transcript
-  /// only read whole.
   call: Option<Arc<dyn ToolExecutionApi>>,
 }
 
@@ -199,7 +172,6 @@ impl Transcript {
     self.shown.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Append `text`; a part starts on its own line.
   async fn push(&self, text: &str, part: bool) {
     if text.is_empty() {
       return;
@@ -225,7 +197,6 @@ impl Transcript {
     }
   }
 
-  /// The output so far and its `output_bounded` diagnostic.
   async fn projection(&self) -> (String, Option<ToolDiagnostic>) {
     self.bounded.projection().await
   }
@@ -264,8 +235,6 @@ impl Sink for Transcript {
   }
 }
 
-/// Aborts the script's task when the call stops waiting for it before it
-/// detached (the Harness drops an aborted call).
 struct AbortUnlessDetached(Option<tokio::task::AbortHandle>);
 
 impl Drop for AbortUnlessDetached {
@@ -276,7 +245,6 @@ impl Drop for AbortUnlessDetached {
   }
 }
 
-/// The shell extension of one session.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let deps = Arc::clone(deps);
@@ -290,8 +258,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
       async move { execute(&deps, args, api, &cx).await }
     },
   );
-  // A step may have written before a crash: never replay. A git push or
-  // commit is adopted when the ref it moves shows it landed.
   registration.execution_mode = Some(ToolExecutionMode::Sequential);
   registration.replay = Some(ToolReplay::Unsafe);
   registration.probe = Some(git_evidence::probe());
@@ -322,8 +288,6 @@ async fn execute(
     deps.tool_output(api.as_ref()),
     Some(Arc::clone(&api)),
   ));
-  // An isolated child's copy becomes a repository when a script first
-  // names git.
   if names_git(script) {
     if let Some(workspace) = ChildWorkspace::of_tree(&cwd) {
       if let Err(error) = workspace.git_view().await {
@@ -333,8 +297,6 @@ async fn execute(
       }
     }
   }
-  // Durable before the script starts: a restart that cuts the call looks
-  // at the ref its git step moves.
   if let Some(record) = git_evidence::record(script, &cwd).await? {
     api.probe(record, cx).await?;
   }
@@ -346,7 +308,6 @@ async fn execute(
     api.call_id().to_owned(),
     Some(api.call_id().to_owned()),
   ));
-  // A detached script can still be writing after the turn goes idle.
   let hold = deps.claims.hold();
   let mut running = {
     let env = local_env(&session_env(deps));
@@ -406,8 +367,6 @@ async fn execute(
       let settled_id = id.clone();
       tokio::spawn(async move {
         let _hold = hold;
-        // Own the run and its job while the caller flushes its partial
-        // snapshot. A cancelled caller still releases this gate.
         let _ = snapshot_ready.await;
         let (status, event) = match running.await {
           Ok(ran) => {
@@ -432,7 +391,6 @@ async fn execute(
             (CellStatus::Error, JobEvent::Exited(1))
           }
         };
-        // Each irreversible step was recorded at its own end.
         transcript
           .push(
             &super::ran_effects::tool_notes(&call_steps.recorded()),
@@ -448,8 +406,6 @@ async fn execute(
         let (text, bounded) = transcript.projection().await;
         let output = with_diagnostics(text, bounded.as_slice());
         tracing::debug!(job = %settled_id, status = status.label(), "detached script settled");
-        // The result goes to a watching wait or the notice before
-        // the job reads ended.
         job.settle(JobResult { status, output }, sink.as_ref());
         job.record(event);
       });
@@ -458,7 +414,6 @@ async fn execute(
       return Ok(detached_result(&id, budget, partial, bounded));
     }
   };
-  // The script ran; its result is not durable yet.
   kill_point(EffectKind::Tool.name(), "ran");
   let refused = settle(&ran, &transcript).await.is_none();
   transcript
@@ -519,8 +474,6 @@ async fn execute(
   })
 }
 
-/// Record a refusal in the transcript. Only a step that ran has an exit
-/// code; a nonzero exit is not a tool refusal.
 async fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
   let message = match &ran.end {
         End::Finished { status } | End::Exited { status } => return Some(*status),
@@ -549,8 +502,6 @@ async fn settle(ran: &Ran, transcript: &Transcript) -> Option<i32> {
   None
 }
 
-/// The call of a script that outlived the blocking budget: the output so
-/// far, and the job it became.
 fn detached_result(
   job: &JobId,
   budget: Duration,

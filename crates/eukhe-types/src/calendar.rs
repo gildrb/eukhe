@@ -1,7 +1,6 @@
 const ERA_DAYS: i64 = 146_097;
 const EPOCH_OFFSET: i64 = 719_468;
 
-/// Length of a calendar month (1–12).
 #[must_use]
 pub fn days_in_month(year: i64, month: i64) -> i64 {
   match month {
@@ -12,14 +11,11 @@ pub fn days_in_month(year: i64, month: i64) -> i64 {
   }
 }
 
-/// Whether the civil date exists, without rolling overflowing fields forward.
 #[must_use]
 pub fn valid_date(year: i64, month: u32, day: u32) -> bool {
   (1..=12).contains(&month) && (1..=days_in_month(year, i64::from(month))).contains(&i64::from(day))
 }
 
-/// Fixed-width fields before date and clock validation. Legacy rows allow
-/// signed components; the daemon and gateway read unsigned ones.
 pub struct UtcPrefix<'a, T> {
   pub year: i64,
   pub month: T,
@@ -29,7 +25,6 @@ pub struct UtcPrefix<'a, T> {
 }
 
 impl<'a, T: std::str::FromStr> UtcPrefix<'a, T> {
-  /// Read the first 19 bytes, with `T` or space between date and clock.
   #[must_use]
   pub fn parse(text: &'a str) -> Option<Self> {
     let (stamp, suffix) = text.split_at_checked(19)?;
@@ -42,7 +37,6 @@ impl<'a, T: std::str::FromStr> UtcPrefix<'a, T> {
     {
       return None;
     }
-    // The ASCII separators and the checked split bound every field on both sides.
     Some(Self {
       year: stamp[..4].parse().ok()?,
       month: stamp[5..7].parse().ok()?,
@@ -57,8 +51,6 @@ impl<'a, T: std::str::FromStr> UtcPrefix<'a, T> {
   }
 }
 
-/// Signed milliseconds for the fixed-width UTC prefix of a daemon timestamp.
-/// Accepts `T` or space; stops at the third fractional digit or the first non-digit.
 #[must_use]
 pub fn utc_prefix_ms(text: &str) -> Option<i64> {
   let stamp = UtcPrefix::<u32>::parse(text)?;
@@ -84,8 +76,6 @@ pub fn utc_prefix_ms(text: &str) -> Option<i64> {
   Some((days * 86_400 + i64::from(seconds)) * 1000 + millis)
 }
 
-/// Signed UTC days since 1970-01-01. The caller owns date validation:
-/// a day past the end of a month rolls into the next month.
 #[must_use]
 pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
   let (year, march_month) = if month <= 2 {
@@ -100,8 +90,6 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
   era * ERA_DAYS + day_of_era - EPOCH_OFFSET
 }
 
-/// UTC milliseconds for untrusted civil fields. Like `days_from_civil`, days
-/// and clock components may roll over. Only the final timestamp must fit.
 #[must_use]
 pub fn checked_epoch_ms(
   year: i64,
@@ -109,7 +97,6 @@ pub fn checked_epoch_ms(
   day: i64,
   [hour, minute, second]: [i64; 3],
 ) -> Option<i64> {
-  // Reduce to one Gregorian era before applying unbounded fields in i128.
   let first = days_from_civil(year.rem_euclid(400), i64::from(month), 1);
   let days =
     i128::from(year.div_euclid(400)) * i128::from(ERA_DAYS) + i128::from(first) + i128::from(day)
@@ -119,11 +106,8 @@ pub fn checked_epoch_ms(
   i64::try_from(seconds * 1000).ok()
 }
 
-/// `(year, month, day)` for a signed count of UTC days since the epoch.
 #[must_use]
 pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
-  // Shift only the remainder to the March origin, so even the extreme
-  // signed day counts fit. Each era contains exactly 400 years.
   let shifted = days.rem_euclid(ERA_DAYS) + EPOCH_OFFSET;
   let era = days.div_euclid(ERA_DAYS) + shifted / ERA_DAYS;
   #[allow(
@@ -145,8 +129,6 @@ pub fn civil_from_days(days: i64) -> (i64, u32, u32) {
   }
 }
 
-/// Civil days for legacy `year-month-day` records. Days through 31 roll
-/// into the following month. An i32 year covers every u64 millisecond date.
 #[must_use]
 pub fn parse_date_days(date: &str) -> Option<i64> {
   let (year, rest) = date.split_once('-')?;
@@ -160,8 +142,6 @@ pub fn parse_date_days(date: &str) -> Option<i64> {
   Some(days_from_civil(i64::from(year), month, day))
 }
 
-/// Clock and explicit milliseconds east of UTC. Absent zone and `Z` are
-/// distinct: schedules default to UTC, session listings require a zone.
 #[must_use]
 pub fn split_offset_ms(time: &str) -> Option<(&str, Option<i64>)> {
   if let Some(clock) = time.strip_suffix('Z') {
@@ -182,7 +162,6 @@ pub fn split_offset_ms(time: &str) -> Option<(&str, Option<i64>)> {
   Some((clock, Some(sign * millis)))
 }
 
-/// Milliseconds from the first three digits of a nonempty fractional field.
 #[must_use]
 pub fn fraction_ms(fraction: &str) -> Option<u32> {
   let width = fraction.len().min(3);

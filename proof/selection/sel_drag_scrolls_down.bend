@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW sel_drag_scrolls_down
-#
-# While a selection is being made the scroll step is M.pan of the drag's
-# cell (LD.sdg.held); a row below hi with lo <= hi is not above lo
-# (LD.sdg.le_lt, LD.sdg.lt_asym), so it asks for a step down.
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection

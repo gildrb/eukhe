@@ -1,11 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/terms
-#
-# The predicates the proofs reason with, stated over the model's own
-# counts (Ad.cnt, Ad.hit, Ad.bit). The laws state their predicates over
-# their own counts (laws/admission.bend, Terms); each fill rewrites the
-# law's predicate into the one here (the bridges of ./bridge.bend), then
-# proves it.
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../../../../laws/admission.bend as Admission
@@ -13,7 +5,6 @@ import ../../../../laws/admission.bend as Admission
 def St.new(l: Ad.Lim, q: Nat) -> Ad.St:
   Ad.St{l, q, Nil{}}
 
-# n slots held are within the limit
 def within(l: Ad.Lim, n: Nat) -> Bool:
   match l:
     case Ad.Unl{}:
@@ -21,20 +12,17 @@ def within(l: Ad.Lim, n: Nat) -> Bool:
     case Ad.Cap{p}:
       Ad.le(n, 1n+p)
 
-# no lost wake-up: some waiter may take a free slot
 def grantable(+s: Ad.St) -> Bool:
   match s:
     case Ad.St{+l, q, +ts}:
       Maybe.is_some(&2, Ad.Cls, Ad.pick(l, ts))
 
-# a background slot is held only while no interactive request waits
 def calm.n(wi: Nat, hb: Nat) -> Bool:
   Bool.or(Ad.isz(hb), Ad.isz(wi))
 
 def calm(+ts: List<&2, Ad.Tk>) -> Bool:
   calm.n(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts), Ad.cnt(Ad.Holding{}, Ad.Bg{}, ts))
 
-# the slots an op frees itself, before any grant
 def freed.at(m: Maybe<&2, Ad.Tk>, rel: Bool) -> Nat:
   match m rel:
     case Some{Ad.Tk{c, Ad.Held{}}} True{}:
@@ -66,8 +54,6 @@ def freed(+s: Ad.St, o: Ad.Op) -> Nat:
     case Ad.Limit{l, q}:
       0n
 
-# fifo(c, ts, seen): no ticket of class c holds a slot after one of its
-# class that waits (seen: one waited before ts)
 def fifo(+c: Ad.Cls, ts: List<&2, Ad.Tk>, +seen: Bool) -> Bool:
   match ts:
     case Nil{}:
@@ -78,8 +64,6 @@ def fifo(+c: Ad.Cls, ts: List<&2, Ad.Tk>, +seen: Bool) -> Bool:
 def fifo.both(+ts: List<&2, Ad.Tk>) -> Bool:
   Bool.and(fifo(Ad.Ia{}, ts, False{}), fifo(Ad.Bg{}, ts, False{}))
 
-# what interactive ticket w waits for: the interactive slots held and the
-# interactive waiters ahead of it
 def pot(ts: List<&2, Ad.Tk>, w: Nat) -> Nat:
   match ts:
     case Nil{}:

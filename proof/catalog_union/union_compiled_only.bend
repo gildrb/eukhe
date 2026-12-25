@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW union_compiled_only
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion

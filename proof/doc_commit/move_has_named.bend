@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW move_has_named
-#
-# PROOF: induction on the files before it (dcl.has_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit

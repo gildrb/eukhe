@@ -4,8 +4,6 @@ use crate::command_paths::PathKey;
 
 type Command = fn(&mut Editor);
 
-// A press may carry several actions. The editor's order, not the order
-// in the user's bind, determines the first action that takes the key.
 fn first_command<T: Copy>(bound: impl Fn(&str) -> bool, commands: &[(&str, T)]) -> Option<T> {
   commands
     .iter()
@@ -115,10 +113,6 @@ const ORDINARY: &[(&str, Action)] = &[
 ];
 
 impl Editor {
-  // ---- input dispatch ----------------------------------------------------
-
-  /// Handle one key event (already decoded to a TS-style key id, e.g.
-  /// "ctrl+k", or a literal character for printable input).
   pub fn handle_input(&mut self, input: &str) {
     let bound = self.keybindings.matcher(input);
     if let Some(direction) = self.jump_mode.take() {
@@ -161,8 +155,6 @@ impl Editor {
       }
     }
 
-    // A completion can fall through to the ordinary key (notably
-    // Enter on a fully typed command). Resolve it before editing.
     let complete = tab || bound("tui.select.confirm");
     let command = Self::ordinary_command(input, bound);
     let key = if tab { PathKey::Tab } else { PathKey::Enter };
@@ -225,8 +217,6 @@ impl Editor {
     let is_typed_exact = self.is_slash_name_completion_at_prompt_start();
     self.push_undo_snapshot();
     self.last_action = None;
-    // A completion rewrites the buffer at the cursor: the
-    // selection collapses with it.
     self.selection_anchor = None;
     let prefix = self.autocomplete.as_ref().map_or("", |s| s.prefix.as_str());
     let result = self.apply_completion(&item, prefix);
@@ -241,13 +231,10 @@ impl Editor {
     if !completed_noop {
       self.emit(EditorEvent::Changed(self.get_text()));
       if argument {
-        // The next place's rows (`/budget set ` lists
-        // the keys).
         self.request_autocomplete(false, false);
       }
       return true;
     }
-    // Exact slash command typed: fall through so Enter submits.
     false
   }
 
@@ -265,8 +252,6 @@ impl Editor {
   }
 
   fn delete(&mut self, command: Command) {
-    // A selection backspaces the selection, like every standard
-    // editor (the whole selection is one undo step).
     if self.delete_selection().is_err() {
       self.history_index = -1;
       command(self);
@@ -294,8 +279,6 @@ impl Editor {
       self.add_new_line();
       return;
     }
-    // Enter at the end of a slash command: the command paths
-    // submit it, or open the menu of a bare path with no default.
     if !self.apply_path_key(PathKey::Enter, None) {
       self.submit_value();
     }

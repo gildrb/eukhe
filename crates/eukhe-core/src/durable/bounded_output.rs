@@ -65,10 +65,6 @@ impl Artifact {
     std::thread::Builder::new()
       .name("output-artifact".to_owned())
       .spawn(move || {
-        // Move the existing retained prefix, rather than copying or queueing
-        // an arbitrarily large retention window. It is at most the configured
-        // byte bound plus one 64 KiB append. Further queued data is <= 1 MiB,
-        // plus one in-flight chunk and the 64 KiB file buffer.
         let mut writer = open(&path)
           .and_then(|mut file| file.write_all(initial.as_bytes()).map(|()| file))
           .map_err(|source| {
@@ -93,7 +89,6 @@ impl Artifact {
                   writer = Err(Arc::new(SpillError::Write(source)));
                 }
               }
-              // Cancelling a projection does not cancel accepted writes.
               let _ = reply.send(writer.as_ref().map(|_| path.clone()).map_err(Arc::clone));
             }
           }
@@ -134,9 +129,6 @@ struct OutputState {
   artifact_opener: Option<ArtifactOpener>,
 }
 
-/// One run's output. The async order gate owns append/flush ordering; the
-/// metadata mutex protects only bounded memory work, never IO or capacity waits.
-/// Saturation pauses the producer, not an executor thread or metadata reader.
 pub struct BoundedOutput {
   state: Mutex<OutputState>,
   order: tokio::sync::Mutex<()>,
@@ -188,7 +180,6 @@ impl OutputState {
       .ok_or_else(|| Arc::new(SpillError::NoStorageDir))
       .and_then(|path| {
         let initial = std::mem::take(&mut self.window);
-        // Preserve the tail's preceding byte, which identifies its first line.
         let mut start = initial.len().saturating_sub(bound.max_bytes / 2 + 1);
         while !initial.is_char_boundary(start) {
           start -= 1;
@@ -209,7 +200,6 @@ impl OutputState {
 }
 
 impl BoundedOutput {
-  /// The artifact, if needed, is `<storage_dir>/tool-output/<name>.txt`.
   #[must_use]
   pub fn in_session(storage_dir: Option<&Path>, name: &str, truncation: Truncation) -> Self {
     Self {
@@ -236,7 +226,6 @@ impl BoundedOutput {
       .artifact_opener = Some(open);
   }
 
-  /// Accepted output bytes, including bytes no longer retained in memory.
   #[must_use]
   pub fn bytes(&self) -> u64 {
     self
@@ -246,8 +235,6 @@ impl BoundedOutput {
       .bytes
   }
 
-  /// Requires the async order gate. Reserve before changing metadata, so
-  /// cancelling a capacity wait neither admits nor loses a chunk.
   async fn append(&self, mut text: &str) {
     loop {
       let mut end = text.len().min(ARTIFACT_CHUNK_BYTES);
@@ -297,13 +284,11 @@ impl BoundedOutput {
     }
   }
 
-  /// Append in arrival order, applying async backpressure at queue saturation.
   pub async fn push(&self, text: &str) {
     let _order = self.order.lock().await;
     self.append(text).await;
   }
 
-  /// Append a part on its own line and report its line span.
   pub async fn push_part(&self, text: &str) -> LineSpan {
     let _order = self.order.lock().await;
     let separated = {
@@ -327,13 +312,10 @@ impl BoundedOutput {
     }
   }
 
-  /// Finish after the ordered artifact flush barrier, if spilled.
   pub async fn finish(self) -> (String, Option<ToolDiagnostic>) {
     self.projection().await
   }
 
-  /// Snapshot the output and flush exactly after all preceding appends.
-  /// Neither capacity admission nor the flush reply holds the metadata mutex.
   pub async fn projection(&self) -> (String, Option<ToolDiagnostic>) {
     let order = self.order.lock().await;
     let snapshot = {

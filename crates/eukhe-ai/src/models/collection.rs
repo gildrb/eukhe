@@ -32,7 +32,6 @@ pub(super) fn models_error_with_cause(
   Arc::new(ModelsError::with_cause(code, message, cause))
 }
 
-/// Options of [`create_models`]: TS `CreateModelsOptions`.
 #[derive(Clone, Default)]
 pub struct CreateModelsOptions {
   pub credentials: Option<Arc<dyn CredentialStore>>,
@@ -40,15 +39,12 @@ pub struct CreateModelsOptions {
   pub auth_context: Option<Arc<dyn AuthContext>>,
 }
 
-/// Per-provider refresh bookkeeping.
 #[derive(Default)]
 pub(super) struct RefreshState {
   pub(super) generations: HashMap<String, u64>,
   pub(super) controllers: IndexMap<String, AbortController>,
 }
 
-/// Wraps a provider row as a collection registers it
-/// ([`Models::layer_new_providers`]).
 pub type ProviderLayer = Arc<dyn Fn(Provider) -> Provider + Send + Sync>;
 
 pub(super) struct ModelsInner {
@@ -57,27 +53,15 @@ pub(super) struct ModelsInner {
   pub(super) models_store: Arc<dyn ModelsStore>,
   pub(super) auth_context: Arc<dyn AuthContext>,
   pub(super) refresh: Mutex<RefreshState>,
-  /// Per-provider publication serialization: the TS publication chains.
   pub(super) publication_locks: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
-  /// The layer every newly registered provider id goes through.
   pub(super) new_provider_layer: Mutex<Option<ProviderLayer>>,
 }
 
-/// Runtime collection of providers plus auth application and request
-/// convenience. Providers own request behavior; `Models` resolves auth and
-/// delegates each request to the provider that owns the model. TS `Models`
-/// and `MutableModels` in one handle; clones share the collection.
-///
-/// Read accessors come in three flavors: the unqualified ones (`get_models`,
-/// `get_model`, `get_available`) return chat models, the `*_of_type`
-/// accessors return one model type, and `get_all_models` /
-/// `get_all_available` return every type.
 #[derive(Clone)]
 pub struct Models {
   pub(super) inner: Arc<ModelsInner>,
 }
 
-/// Creates an empty collection.
 #[must_use]
 pub fn create_models(options: CreateModelsOptions) -> Models {
   Models {
@@ -103,7 +87,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// One provider with its stored credential and configured auth.
 struct AuthenticatedProvider {
   provider: Arc<Provider>,
   credential: Option<Credential>,
@@ -124,10 +107,6 @@ impl Models {
     lock(&self.inner.publication_locks)
   }
 
-  /// Upsert/replace by `provider.id`. Provider ids are unique. A provider
-  /// under an id the collection does not hold yet first goes through the
-  /// layer of [`Models::layer_new_providers`]; replacing a held id (a
-  /// wrapper re-wrapping its own rows) does not.
   pub fn set_provider(&self, provider: Provider) {
     self.supersede_provider_refresh(&provider.id);
     let layer = lock(&self.inner.new_provider_layer).clone();
@@ -140,10 +119,6 @@ impl Models {
     providers.insert(provider.id.clone(), Arc::new(provider));
   }
 
-  /// Wrap every provider registered from now on under a new id with
-  /// `layer` (the rows already held are the caller's to wrap): a
-  /// collection whose rows all pass a gate keeps that true for providers
-  /// that join it later. A second layer replaces the first.
   pub fn layer_new_providers(&self, layer: ProviderLayer) {
     *lock(&self.inner.new_provider_layer) = Some(layer);
   }
@@ -179,9 +154,6 @@ impl Models {
     self.providers_lock().get(id).cloned()
   }
 
-  /// Sync read of last-known chat models from one provider or all
-  /// providers. Best-effort: a provider whose `get_models` fails yields no
-  /// models.
   #[must_use]
   pub fn get_models(&self, provider: Option<&str>) -> Vec<Model> {
     self
@@ -191,7 +163,6 @@ impl Models {
       .collect()
   }
 
-  /// The providers a call covers: the named one, or all of them.
   fn selected_providers(&self, provider: Option<&str>) -> Vec<Arc<Provider>> {
     if let Some(provider) = provider {
       self.get_provider(provider).into_iter().collect()
@@ -200,7 +171,6 @@ impl Models {
     }
   }
 
-  /// The model lists of one provider or all providers (best-effort).
   fn provider_models(&self, provider: Option<&str>) -> Vec<Arc<[AnyModel]>> {
     self
       .selected_providers(provider)
@@ -209,8 +179,6 @@ impl Models {
       .collect()
   }
 
-  /// Sync read of last-known models of every type from one provider or all
-  /// providers. Best-effort like [`Models::get_models`].
   #[must_use]
   pub fn get_all_models(&self, provider: Option<&str>) -> Vec<AnyModel> {
     self
@@ -220,7 +188,6 @@ impl Models {
       .collect()
   }
 
-  /// Sync read of last-known models of one type.
   #[must_use]
   pub fn get_models_of_type(&self, model_type: ModelType, provider: Option<&str>) -> Vec<AnyModel> {
     self
@@ -232,7 +199,6 @@ impl Models {
       .collect()
   }
 
-  /// Sync runtime chat model lookup against last-known lists.
   #[must_use]
   pub fn get_model(&self, provider: &str, id: &str) -> Option<Model> {
     let models = (self.get_provider(provider)?.get_models)().ok()?;
@@ -240,7 +206,6 @@ impl Models {
     chat.find(|model| model.id.as_ref() == id).cloned()
   }
 
-  /// Sync runtime lookup of a model of one type against last-known lists.
   #[must_use]
   pub fn get_model_of_type(
     &self,
@@ -390,13 +355,7 @@ impl Models {
     }))
   }
 
-  /// Check whether a provider has complete auth configuration without
-  /// refreshing OAuth. `None` for unknown or unconfigured providers.
-  ///
   /// # Errors
-  ///
-  /// `ModelsError` "auth" on credential-store or check failure; the abort
-  /// reason when the signal aborts.
   pub async fn check_auth(
     &self,
     provider_id: &str,
@@ -474,13 +433,7 @@ impl Models {
     .await
   }
 
-  /// Chat models whose providers have complete auth configuration, after
-  /// each provider's credential-specific filter.
-  ///
   /// # Errors
-  ///
-  /// Auth-check failures, a provider's `get_models` failure, or the abort
-  /// reason when the signal aborts.
   pub async fn get_available(
     &self,
     provider_id: Option<&str>,
@@ -502,11 +455,7 @@ impl Models {
       .await
   }
 
-  /// Models of one type whose providers have complete auth configuration.
-  ///
   /// # Errors
-  ///
-  /// Like [`Models::get_all_available`].
   pub async fn get_available_of_type(
     &self,
     model_type: ModelType,
@@ -523,13 +472,7 @@ impl Models {
     )
   }
 
-  /// Models of every type whose providers have complete auth
-  /// configuration.
-  ///
   /// # Errors
-  ///
-  /// Auth-check failures, a provider's model-listing failure, or the abort
-  /// reason when the signal aborts.
   pub async fn get_all_available(
     &self,
     provider_id: Option<&str>,
@@ -564,14 +507,7 @@ impl Models {
       .await
   }
 
-  /// Resolve provider-scoped auth by provider id, with a source label for
-  /// status UI. `None` when the provider is unknown or unconfigured.
-  ///
   /// # Errors
-  ///
-  /// `ModelsError` "oauth" when a token refresh fails (the stored credential
-  /// is preserved for retry), "auth" when api-key resolution or the
-  /// credential store fails; the abort reason when the signal aborts.
   pub async fn get_auth(
     &self,
     provider_id: &str,
@@ -594,12 +530,7 @@ impl Models {
     .await
   }
 
-  /// Provider auth for `model`'s provider plus the model's static headers
-  /// (model headers override auth headers case-insensitively).
-  ///
   /// # Errors
-  ///
-  /// Like [`Models::get_auth`].
   pub async fn get_auth_for_model<M: CatalogModel>(
     &self,
     model: &M,
@@ -615,14 +546,7 @@ impl Models {
     Ok(result)
   }
 
-  /// Run a provider-owned login flow and persist its returned credential.
-  ///
   /// # Errors
-  ///
-  /// `ModelsError` "provider" for an unknown provider, "auth" when the
-  /// provider has no login for `auth_type` or the credential store fails;
-  /// the login flow's failure; the abort reason when the signal aborts
-  /// before the credential write starts.
   pub async fn login(
     &self,
     provider_id: &str,
@@ -689,7 +613,6 @@ impl Models {
           &mutation_provider_id,
           Box::new(move |_current| {
             Box::pin(async move {
-              // Receiver gone means the login stopped waiting.
               let _ = started_tx.send(());
               Ok(Some(stored))
             })
@@ -708,8 +631,6 @@ impl Models {
         )
       })
     };
-    // Only a queued write can lose to cancellation. Once started (or the
-    // callback dropped), the store task owns the result.
     let result = tokio::select! {
         biased;
         _ = started_rx => mutation.await,
@@ -722,12 +643,7 @@ impl Models {
     )
   }
 
-  /// Remove the stored credential for a provider.
-  ///
   /// # Errors
-  ///
-  /// `ModelsError` "auth" when the store fails; the abort reason when the
-  /// signal aborts.
   pub async fn logout(
     &self,
     provider_id: &str,

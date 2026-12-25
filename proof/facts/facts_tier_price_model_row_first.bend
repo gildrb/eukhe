@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_tier_price_model_row_first
-#
-# PROOF: the model's lookup finds the row (LA.fp.first_m), and a hit of
-# the model's lookup is the price.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

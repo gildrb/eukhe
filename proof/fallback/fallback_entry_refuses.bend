@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fallback_entry_refuses
-#
-# PROOF: the entry answers either a choice, which opens with its tag (never
-# 'E': Wire.wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../bend/ffi_fallback.bend as FFb

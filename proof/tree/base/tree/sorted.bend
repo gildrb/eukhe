@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/sorted
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -122,8 +120,6 @@ def tc.sorted_app(A: List<&2, Tr.Ent>, +B: List<&2, Tr.Ent>, +b: Nat, +sa: {Tr.s
       +R = List.append(&2, Tr.Ent, r, B)
       LBool.tree.pt.and_t(Tr.above(Tr.Ent.k(e), R), Tr.sorted(R), LATreeAbove.tc.above_app(Tr.Ent.k(e), r, B, b, ar, LNat.tc.lt_head(e, r, b, la), gb), tc.sorted_app(r, B, b, sr, sb, LLogicBool.tc.lt_tail(e, r, b, la), gb))
 
-# The key map: order, lookup, put, unset
-
 def tc.sorted_read(m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Tr.sorted(Tr.KMap.read(m)) == True{} : Bool}:
   match m:
     case Tr.KNil{}:
@@ -133,7 +129,6 @@ def tc.sorted_read(m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> 
     case Tr.KFork{+mid, +mp, +l, +r}:
       tc.sorted_app(Tr.KMap.read(l), Tr.KMap.read(r), mid, tc.sorted_read(l, LLogicBool.tc.bst_l(mid, mp, l, r, bt)), tc.sorted_read(r, LBool.tc.bst_r(mid, mp, l, r, bt)), LTree.tc.bst_lt(mid, mp, l, r, bt), LTree.tc.bst_ge(mid, mp, l, r, bt))
 
-# the test of a rewind on the map is sound on the list
 def tc.good_rewind(+ops: List<&2, Tr.Op>, +hs: List<&2, Nat>, +m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Tr.KMap.hangs(Tr.KMap.onto(Tr.KMap.patch(ops, hs, m), Nil{}), Tr.KMap.patch(ops, hs, m)) == Tr.sound(Tr.patch(ops, Tr.KMap.read(m))) : Bool}:
   +n = Tr.KMap.patch(ops, hs, m)
   +bn = LTree.tc.patch_bst(ops, hs, m, bt)
@@ -144,7 +139,6 @@ def tc.good_rewind(+ops: List<&2, Tr.Op>, +hs: List<&2, Nat>, +m: Tr.KMap, +bt: 
   %Equal.sym(Bool, Tr.sorted(N), True{}, tc.sorted_read(n, bn)) : {Tr.rooted.go(N, N) == Bool.and(_, Tr.rooted(N)) : Bool}
   {==}
 
-# the keys a delete of x cuts on the map are the keys the walk drops
 def tc.del_keys(+m: Tr.KMap, +x: Nat, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}, +mk: {LALogic.tc.mpok(m) == True{} : Bool}, +sd: {Tr.sound(Tr.KMap.read(m)) == True{} : Bool}) -> {LALogic.tc.dgo(Tr.KMap.ups(m, x, Nil{}, Tr.KMap.gl(m, x), Tr.KMap.gr(m, x)), [x], Tr.gone.at(Tr.KMap.ups(m, x, Nil{}, Tr.KMap.gl(m, x), Tr.KMap.gr(m, x)), [x])) == LALogic.tc.dgo(Tr.KMap.read(m), [x], Tr.gone.at(Tr.KMap.read(m), [x])) : List<&2, Nat>}:
   +t = Tr.KMap.read(m)
   +U = Tr.KMap.ups(m, x, Nil{}, Tr.KMap.gl(m, x), Tr.KMap.gr(m, x))
@@ -155,7 +149,6 @@ def tc.del_keys(+m: Tr.KMap, +x: Nat, +bt: {LLogicBool.tc.bst(m) == True{} : Boo
   %Equal.sym(List<&2, Tr.Ent>, U, LALogic.tc.fx(t, x), rf) : {LALogic.tc.dgo(_, [x], Tr.gone.at(_, [x])) == LALogic.tc.dgo(t, [x], Tr.gone.at(t, [x])) : List<&2, Nat>}
   Equal.sym(List<&2, Nat>, LALogic.tc.dgo(t, [x], Tr.gone.at(t, [x])), LALogic.tc.dgo(LALogic.tc.fx(t, x), [x], Tr.gone.at(LALogic.tc.fx(t, x), [x])), LATreeGone.tc.drops_fx(t, [x], Tr.gone.at(t, [x]), {==}, x, ng, g, tc.sorted_read(m, bt), dk))
 
-# a sorted list, then sorted nodes above all its keys, is sorted
 def pd.sorted_snoc(A: List<&2, Tr.Ent>, +x: Tr.Ent, +C: List<&2, Tr.Ent>, +sa: {Tr.sorted(A) == True{} : Bool}, sc: {Tr.sorted(x <> C) == True{} : Bool}, +la: {LALogic.pd.lt_all(A, Tr.Ent.k(x)) == True{} : Bool}) -> {Tr.sorted(List.append(&2, Tr.Ent, A, x <> C)) == True{} : Bool}:
   match A:
     case Nil{}:

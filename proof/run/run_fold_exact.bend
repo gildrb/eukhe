@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW run_fold_exact
-#
-# PROOF: induction on the inputs, from any state; each step is
-# run_step_exact (rmx.step). Both runs start from the same state.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep

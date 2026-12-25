@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_own_entry_answers
-#
-# PROOF: the entry's decoder reads back the request Rust writes
-# (LA.po.rt), and its reply encoder is the laws' spelling (LA.po.reply).
-
 import Base
 import ../../bend/ffi_path_own.bend as FPo
 import ../../bend/wire.bend as Wr

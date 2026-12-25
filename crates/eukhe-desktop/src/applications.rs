@@ -6,10 +6,8 @@ use crate::error::Error;
 use crate::platform;
 use crate::types::{Pid, Support, Window};
 
-/// One installed application and whether it runs now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Application {
-  /// The bundle id on macOS, the desktop entry id on Linux.
   pub id: String,
   pub name: String,
   pub path: PathBuf,
@@ -23,7 +21,6 @@ pub enum AppState {
   NotRunning,
 }
 
-/// Which applications a listing keeps.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum AppScope {
@@ -32,7 +29,6 @@ pub enum AppScope {
   Running,
 }
 
-/// A listing's filter: `text` matches name, id or path, ignoring case.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AppQuery {
   #[serde(default)]
@@ -41,19 +37,15 @@ pub struct AppQuery {
   pub scope: AppScope,
 }
 
-/// Whether an inventory entry is an app a user opens or a helper (an agent,
-/// a background-only app, an extension) that shares its name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum AppKind {
   Regular,
   Helper,
 }
 
-/// Whether opening brings the application forward.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Activation {
-  /// Launch or reopen behind the user's app.
   #[default]
   Background,
   Activate,
@@ -65,21 +57,17 @@ impl Activation {
   }
 }
 
-/// How a file, folder or URL target opens.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "with", rename_all = "snake_case")]
 pub enum DocumentRoute {
-  /// In its default application.
   #[default]
   Default,
-  /// In the application an id, name or path names.
-  App { app: String },
-  /// Selected in the file manager.
+  App {
+    app: String,
+  },
   Reveal,
 }
 
-/// What `open_application` opens: an application id, name or path, or a
-/// file, folder or URL.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct OpenRequest {
   pub target: String,
@@ -89,15 +77,12 @@ pub struct OpenRequest {
   pub document: DocumentRoute,
 }
 
-/// An opened application and, where the backend waits for one, its front
-/// window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Opened {
   pub application: Application,
   pub window: Option<Window>,
 }
 
-/// How a document opens, resolved.
 #[allow(
   dead_code,
   reason = "only the macOS backend opens documents and reads the application"
@@ -108,7 +93,6 @@ pub(crate) enum Document<'a> {
   Reveal,
 }
 
-/// Why an application target names nothing to open.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum AppError {
@@ -124,7 +108,6 @@ pub enum AppError {
   NotFound { input: String },
 }
 
-/// `apps` matching `query`, sorted by name, id, path.
 pub(crate) fn filter(mut apps: Vec<Application>, query: &AppQuery) -> Vec<Application> {
   let text = query.text.as_deref().map(str::to_lowercase);
   apps.retain(|app| {
@@ -148,8 +131,6 @@ pub(crate) fn filter(mut apps: Vec<Application>, query: &AppQuery) -> Vec<Applic
   apps
 }
 
-/// The app `input` names: an exact id or path first, then a display name.
-/// A name one regular app shares only with helpers names the regular app.
 fn resolve<'a>(
   apps: &'a [Application],
   input: &str,
@@ -196,7 +177,6 @@ fn unique<'a>(
   }
 }
 
-/// The scheme of a URL such as `https://…`; never a drive letter.
 fn url_scheme(input: &str) -> Option<&str> {
   let (scheme, _) = input.split_once(':')?;
   (scheme.len() > 1
@@ -213,16 +193,12 @@ fn is_app_bundle(path: &Path) -> bool {
     .is_some_and(|extension| extension.as_encoded_bytes().eq_ignore_ascii_case(b"app"))
 }
 
-/// What a target opens as.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Route {
   Application,
   Document,
 }
 
-/// An explicit document route asks for a document. Otherwise an exact id or
-/// path is an application; then a URL, or an existing non-bundle path where
-/// the backend opens documents, is a document.
 fn route(apps: &[Application], request: &OpenRequest, documents: Support) -> Route {
   match request.document {
     DocumentRoute::App { .. } | DocumentRoute::Reveal => return Route::Document,
@@ -248,8 +224,6 @@ fn route(apps: &[Application], request: &OpenRequest, documents: Support) -> Rou
   }
 }
 
-/// The installed application `input` names among `apps`: an id or path,
-/// then a display name.
 fn application(apps: &[Application], input: &str) -> Result<Application, Error> {
   let path = Path::new(input);
   let listed = apps
@@ -257,7 +231,6 @@ fn application(apps: &[Application], input: &str) -> Result<Application, Error> 
     .any(|app| app.id == input || app.path.as_os_str() == input);
   if !listed && (input.contains(std::path::MAIN_SEPARATOR) || path.exists()) {
     let app = platform::application_at(path)?;
-    // A bundle read alone says it is not running: take the listed state.
     return Ok(
       apps
         .iter()
@@ -275,7 +248,6 @@ fn application(apps: &[Application], input: &str) -> Result<Application, Error> 
     })
 }
 
-/// Opens what `request` names.
 pub(crate) fn open(request: &OpenRequest) -> Result<Opened, Error> {
   if request.target.is_empty() || request.target.contains('\0') {
     return Err(AppError::Invalid.into());

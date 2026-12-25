@@ -118,16 +118,12 @@ fn test_model() -> Model {
   .expect("model")
 }
 
-/// Regression: final arguments that are not an append of the streamed
-/// ones have no delta event, and the live partial kept the streamed ones.
 #[tokio::test]
 async fn rewritten_final_arguments_reach_the_live_partial() {
   let model = test_model();
   let mut output = create_output(&model);
   let stream = AssistantMessageEventStream::new();
   let events = create_function_call_events(r#"{"path":"OTHER.md"}"#);
-  // Up to `function_call_arguments.done`: `output_item.done` would copy
-  // the whole message anyway.
   let processed = process_responses_stream(
     futures::stream::iter(events.into_iter().take(4).map(Ok)),
     &mut output,

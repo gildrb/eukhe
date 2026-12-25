@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_file_take_spares_held
-# By induction on the jobs: a held job's claim pass computes to Keep
-# (CS.take matches the job's status first); an active job's answer is
-# anything (the spec asks nothing of it).
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

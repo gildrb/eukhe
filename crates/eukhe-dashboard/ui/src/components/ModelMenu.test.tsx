@@ -1,6 +1,3 @@
-// The reasoning and model menus show the daemon's level and tier names
-// verbatim, and a tier choice only when the model honors more than one.
-
 import { render, type ComponentChild } from "preact";
 import { act } from "preact/test-utils";
 import { afterEach, describe, expect, test } from "vite-plus/test";
@@ -23,12 +20,10 @@ function bind(state: AgentState) {
 
 const hosts: HTMLElement[] = [];
 
-/** Render `node` (its menu open); the texts of the open `menu`'s radio items. */
 function openItems(node: ComponentChild, menu: string): string[] {
   const host = document.createElement("div");
   document.body.append(host);
   hosts.push(host);
-  // A synchronous callback: act flushes the render before it returns.
   void act(() => render(node, host));
   const content = document.querySelector(`[role=menu][aria-label="${menu}"]`);
   if (!content) throw new Error(`the ${menu} menu did not open`);
@@ -37,7 +32,6 @@ function openItems(node: ComponentChild, menu: string): string[] {
   );
 }
 
-/** The open model menu's text. */
 function modelMenuText(): string {
   return document.querySelector('[role=menu][aria-label="Model"]')?.textContent ?? "";
 }

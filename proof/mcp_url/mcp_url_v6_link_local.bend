@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_v6_link_local
-#
-# PROOF: each first word of fe80::/10, one arm per word (computed), is refused by the model whatever the other seven words are, so the host is refused whatever follows its first `:` (LV.m6.go).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl

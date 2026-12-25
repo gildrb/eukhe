@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_open_left_over
-#
-# PROOF: halves that fit read back with the rest untouched
-# (wire_list_round_trip); a rest with a char is not the end, so the open
-# is refused with the left-over error.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/wire.bend as Wr

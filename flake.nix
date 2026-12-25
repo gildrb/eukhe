@@ -3,8 +3,6 @@
 
   inputs = {
     nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
-    # Only the checks use it (the Home Manager module's evaluation and
-    # build); a flake that takes eukhe as an input never fetches it.
     home-manager = {
       url = "github:nix-community/home-manager";
       inputs.nixpkgs.follows = "nixpkgs";
@@ -19,16 +17,12 @@
     }:
     let
       inherit (nixpkgs) lib;
-      # The release targets this nixpkgs still evaluates.
       systems = builtins.filter (system: nixpkgs.legacyPackages ? ${system}) [
         "x86_64-linux"
         "aarch64-linux"
         "aarch64-darwin"
       ];
       forAllSystems = f: lib.genAttrs systems (system: f nixpkgs.legacyPackages.${system});
-      # Written by .github/workflows/eukhe-release.yml: the newest release's
-      # archive URL and SRI hash per system. Empty `assets` (no release in
-      # the current layout yet) builds every system from source.
       release = lib.importJSON ./nix/release.json;
       checks = import ./nix/checks.nix {
         inherit
@@ -53,11 +47,8 @@
         in
         {
           inherit eukhe-from-source;
-          # The prebuilt release when one exists for this system: nothing
-          # to compile. Otherwise the same layout built from source.
           default = if release.assets ? ${system} then eukhe-prebuilt else eukhe-from-source;
           eukhe = self.packages.${system}.default;
-          # The gates' pinned Bend (.github/scripts/toolchain.env), for the dev shell.
           bend = pkgs.callPackage ./nix/bend.nix { };
         }
         // lib.optionalAttrs (release.assets ? ${system}) { inherit eukhe-prebuilt; }
@@ -71,12 +62,6 @@
         };
       });
 
-      # The build inputs of the source package plus the tools the gates
-      # (.github/scripts/ci_local.py) and the tiny-model worker need at run time.
-      # Rust is nixpkgs' rustc, which checks.eval holds to at most one minor
-      # behind the version rust-toolchain.toml pins (nixpkgs trails rustup's
-      # stable). Lean (bend --verdict) is not here:
-      # .github/scripts/toolchain.env pins a Lean release nixpkgs does not carry.
       devShells = forAllSystems (pkgs: {
         default = pkgs.mkShell {
           inputsFrom = [ self.packages.${pkgs.stdenv.hostPlatform.system}.eukhe-from-source ];
@@ -98,8 +83,6 @@
             pkgs.nixfmt
             pkgs.onnxruntime
           ]
-          # Bend compiles its C with clang, and so does the compiled core's
-          # build script when the C compiler cannot.
           ++ lib.optionals pkgs.stdenv.hostPlatform.isLinux [ pkgs.clang ];
           env.ORT_DYLIB_PATH = "${lib.getLib pkgs.onnxruntime}/lib/libonnxruntime${pkgs.stdenv.hostPlatform.extensions.sharedLibrary}";
         };

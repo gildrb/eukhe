@@ -24,22 +24,17 @@ fn item(value: &str) -> CompletionItem {
 
 #[test]
 fn slash_context_matches_ts_positions() {
-  // Name at the prompt start.
   let ctx = get_slash_command_context(&["/he".to_string()], 0, 3).unwrap();
   assert_eq!(ctx.kind, SlashKind::Name);
   assert_eq!(ctx.prefix, "/he");
   assert!(ctx.at_prompt_start);
-  // Argument position carries the command name.
   let ctx = get_slash_command_context(&["/auto ship".to_string()], 0, 10).unwrap();
   assert_eq!(ctx.kind, SlashKind::Argument);
   assert_eq!(ctx.command_name.as_deref(), Some("auto"));
   assert_eq!(ctx.prefix, "ship");
-  // Leading whitespace still counts as the command position.
   let ctx = get_slash_command_context(&["  /he".to_string()], 0, 5).unwrap();
   assert_eq!(ctx.prefix, "/he");
-  // A second `/` inside the token kills the context.
   assert!(get_slash_command_context(&["/a/b".to_string()], 0, 4).is_none());
-  // A mid-line `/token` completes without prompt-start status.
   let ctx = get_slash_command_context(&["run /he".to_string()], 0, 7).unwrap();
   assert_eq!(ctx.kind, SlashKind::Name);
   assert_eq!(ctx.prefix, "/he");
@@ -54,10 +49,8 @@ fn slash_suggestions_filter_fuzzily() {
   assert_eq!(suggestions.kind, Some(SuggestionKind::SlashCommand));
   assert_eq!(suggestions.prefix, "/se");
   assert!(suggestions.items.iter().any(|i| i.value == "settings"));
-  // Aliases join the search text: /think matches the effort command.
   let suggestions = ready(provider.get_suggestions(&["/think".to_string()], 0, 6, false));
   assert_eq!(suggestions.items[0].value, "effort");
-  // The bare '/' shows the whole registry.
   let suggestions = ready(provider.get_suggestions(&["/".to_string()], 0, 1, false));
   assert_eq!(
     suggestions.items.len(),
@@ -104,7 +97,6 @@ fn tier_argument_completions_list_filter_and_mark_current() {
       .collect::<Vec<_>>()
   };
   provider.set_argument_completions("tier", tier_items("flex"));
-  // No term: every tier lists, the current one marked.
   let suggestions = provider.get_suggestions(&["/tier ".to_string()], 0, 6, false);
   let items = ready(suggestions).items;
   assert_eq!(
@@ -117,7 +109,6 @@ fn tier_argument_completions_list_filter_and_mark_current() {
   assert!(items
     .iter()
     .any(|item| item.description.as_deref() == Some("tier (current)")));
-  // A term filters by prefix.
   let suggestions = provider.get_suggestions(&["/tier pr".to_string()], 0, 8, false);
   let items = ready(suggestions).items;
   assert_eq!(
@@ -127,8 +118,6 @@ fn tier_argument_completions_list_filter_and_mark_current() {
       .collect::<Vec<_>>(),
     ["priority"]
   );
-  // A term with no match answers nothing (TS `getSuggestions` null
-  // at argument positions).
   assert!(provider
     .get_suggestions(&["/tier zz".to_string()], 0, 8, false)
     .is_none());
@@ -137,11 +126,9 @@ fn tier_argument_completions_list_filter_and_mark_current() {
 #[test]
 fn slash_completion_applies_separator_by_argument() {
   let provider = provider("/tmp");
-  // Argument-taking command: completes into the parameter position.
   let result = provider.apply_completion(&["/aut".to_string()], 0, 4, &item("auto"), "/aut");
   assert_eq!(result.lines[0], "/auto ");
   assert_eq!(result.cursor_col, 6);
-  // Bare command: no trailing separator.
   let result = provider.apply_completion(&["/refi".to_string()], 0, 5, &item("refine"), "/refi");
   assert_eq!(result.lines[0], "/refine");
   assert_eq!(result.cursor_col, 7);
@@ -159,7 +146,6 @@ fn path_completion_lists_directories_first() {
   assert_eq!(suggestions.kind, Some(SuggestionKind::File));
   assert_eq!(suggestions.items.len(), 1);
   assert_eq!(suggestions.items[0].value, "./main.rs");
-  // Directories first, both with trailing slashes.
   let suggestions = ready(provider.get_suggestions(&["./".to_string()], 0, 3, false));
   let values: Vec<&str> = suggestions.items.iter().map(|i| i.value.as_str()).collect();
   assert!(values.contains(&"./docs/"));
@@ -169,11 +155,9 @@ fn path_completion_lists_directories_first() {
     values.iter().position(|v| *v == "./main.rs").unwrap()
       > values.iter().position(|v| *v == "./src/").unwrap()
   );
-  // Non-path tokens do not trigger on natural typing.
   assert!(provider
     .get_suggestions(&["hello wor".to_string()], 0, 9, false)
     .is_none());
-  // ...but an explicit request (Tab) completes any token.
   assert!(provider
     .get_suggestions(&["hello ma".to_string()], 0, 8, true)
     .is_some());
@@ -198,22 +182,17 @@ fn dotfiles_list_only_for_a_dot_prefix_anchor() {
       .map(|item| item.value)
       .collect()
   };
-  // The root browse: non-hidden entries only.
   assert_eq!(
     values("./"),
     ["./src/", "./main.rs"],
     "the cwd browse hides the dot entries"
   );
-  // The explicit `src/` browse and the empty-prefix forced pass are
-  // the same class of listing.
   assert_eq!(values("src/"), ["src/module.rs"]);
   assert_eq!(values(""), ["src/", "main.rs"]);
   assert_eq!(values("."), [".claude/", ".hidden"]);
   assert!(provider
     .get_suggestions(&["..".to_string()], 0, 2, true)
     .is_none());
-  // A typed dot prefix is the explicit hidden-path browse: dot
-  // entries list again.
   assert_eq!(values("./.cl"), ["./.claude/"]);
   assert_eq!(values(".h"), [".hidden"]);
   assert_eq!(values("src/."), ["src/.local"]);
@@ -246,8 +225,6 @@ fn at_prefix_lists_nested_fuzzy_matches() {
       other => panic!("expected a searching lookup, got {other:?}"),
     }
   };
-  // The exact `.hidden/partial` name (score 100) sorts ahead of
-  // the `partial_match.rs` prefix match (80); `.git` never lists.
   assert_eq!(
     values("see @partial"),
     ["@.hidden/partial", "@src/deep/partial_match.rs"]
@@ -360,16 +337,10 @@ fn render_uses_the_menu_panel_grammar() {
   let lines = state.render(&theme(), 60);
   let text = |line: &Line| -> String { line.iter().map(|s| s.content.as_str()).collect() };
   let rendered: Vec<String> = lines.iter().map(text).collect();
-  // The selected row carries the menu marker and the selection band
-  // spans the row (padded to the full width).
   assert!(rendered[0].starts_with("> cmd0"));
   assert_eq!(rendered[0].chars().count(), 60);
-  // The argument hint rides the row's right-aligned trailing cluster.
   assert!(rendered.iter().any(|l| l.ends_with("[arg]")));
-  // The shared scroll status row (the menu panel's `(n/m)`), not the
-  // old directional `up N more` form.
   assert!(rendered.iter().any(|l| l.trim() == "(1/7)"));
-  // The selected item's description block under the list.
   assert!(rendered.iter().any(|l| l.contains("description 0")));
 }
 
@@ -456,8 +427,6 @@ fn provider_with_skill(base: &str) -> CombinedAutocompleteProvider {
 
 #[test]
 fn skill_commands_list_after_the_builtins() {
-  // TS `createBaseAutocompleteProvider`: the skill commands follow
-  // the builtin commands in the provider's list.
   let provider = provider_with_skill("/tmp");
   let items = provider.slash_suggestions("/");
   assert!(items.len() > SlashCommandRegistry::builtin().all().len());
@@ -474,8 +443,6 @@ fn skill_commands_list_after_the_builtins() {
 
 #[test]
 fn skill_commands_suggest_for_the_typed_prefix_and_inline_references() {
-  // TS autocomplete.test.ts: a `/skill:brain` prefix suggests the
-  // skill command, and a mid-line reference suggests it too.
   let provider = provider_with_skill("/tmp");
   let items = provider.slash_suggestions("/skill:brain");
   let values: Vec<&str> = items.iter().map(|item| item.value.as_str()).collect();
@@ -514,7 +481,6 @@ fn provider_skill_names_resolve_the_mid_text_expansion() {
     "{expanded}"
   );
   assert!(expanded.ends_with("please this for me"), "{expanded}");
-  // Unknown skills and builtin commands mid-text never expand.
   assert_eq!(expand("please /skill:gone this"), None);
   assert_eq!(expand("run /model then /compact"), None);
 }
@@ -541,8 +507,6 @@ fn skill_completions_apply_through_the_slash_path() {
 
 #[test]
 fn command_catalog_parse_keeps_skills_and_source_labels() {
-  // TS `connectionCommands.filter(source === "skill")` + the
-  // `getAutocompleteSourceLabel` ladder.
   let response = serde_json::json!({
       "commands": [
           {
@@ -579,12 +543,8 @@ fn command_catalog_parse_keeps_skills_and_source_labels() {
     Some("#project:npm:@example/skill-pack")
   );
   assert_eq!(entries[2].source_tag.as_deref(), Some("#temporary"));
-  // Prompt-template entries are a different surface: they stay out.
-  // A malformed or empty response yields no entries.
   assert!(skill_command_entries(&serde_json::json!({})).is_empty());
   assert!(skill_command_entries(&serde_json::json!({"commands": []})).is_empty());
-  // Every skill entry advertises its argument (the hint plus the
-  // argument position), never a bare command.
   for entry in &entries {
     assert!(
       entry.takes_argument,
@@ -623,14 +583,11 @@ fn source_tag_ladder_matches_ts() {
     autocomplete_source_label(&source_info("npm:@scope/pack", Some("user"))).as_deref(),
     Some("#user:npm:@scope/pack")
   );
-  // No sourceInfo at all: no tag.
   assert!(autocomplete_source_label(&serde_json::Value::Null).is_none());
 }
 
 #[test]
 fn render_shows_the_source_tag_as_a_trailing_segment() {
-  // TS select-list renders the sourceTag after the argument hint;
-  // the menu grammar renders both as muted trailing segments.
   let mut described = item("skill:web-search");
   described.description = Some("Search Google".to_string());
   described.source_tag = Some("#user".to_string());

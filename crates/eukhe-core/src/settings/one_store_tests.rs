@@ -10,7 +10,6 @@ use eukhe_types::model_roles::ModelRole;
 const USER_SETTINGS: &str = include_str!("../../tests/fixtures/user_home/settings.json");
 const USER_CONFIG: &str = include_str!("../../tests/fixtures/user_home/config.cfg");
 
-/// A home with the user's `~/.eukhe` files and a project directory.
 struct Home {
   _dir: tempfile::TempDir,
   root: PathBuf,
@@ -33,7 +32,6 @@ impl Home {
     }
   }
 
-  /// The settings of a session in `cwd`.
   fn settings(&self, cwd: &Path) -> SettingsManager {
     SettingsManager::create(cwd, &self.agent)
   }
@@ -47,11 +45,6 @@ impl Home {
   }
 }
 
-/// Regression (v0.10.61: "Thinking level: max", then "the default thinking
-/// level is not saved as the default: defaultThinkingLevel is saved, but
-/// ~/.eukhe/config.cfg also sets it"): the UI's write of the thinking
-/// level, with the user's files, applies, reads back, and replaces the
-/// config.cfg line in place; settings.json is untouched.
 #[test]
 fn a_thinking_level_set_in_the_ui_reads_back() {
   let home = Home::new();
@@ -82,8 +75,6 @@ fn a_thinking_level_set_in_the_ui_reads_back() {
   );
 }
 
-/// The model switch's save, with the user's files: the default model
-/// goes to config.cfg and applies; the recent list stays in settings.json.
 #[test]
 fn a_model_switch_saves_where_reads_look() {
   let home = Home::new();
@@ -112,10 +103,6 @@ fn a_model_switch_saves_where_reads_look() {
   );
 }
 
-/// Regression (sessions run from `~`: "the default model is not saved as
-/// the default", "memory.model is a Global cvar"): with the home directory
-/// as the session's directory, `~/.eukhe` is the global scope once: no
-/// settings error, every write applies, and the role sources are global.
 #[test]
 fn a_session_in_the_home_directory_reads_the_agent_dir_once() {
   let home = Home::new();
@@ -143,12 +130,6 @@ fn a_session_in_the_home_directory_reads_the_agent_dir_once() {
   );
 }
 
-/// `/model --all anthropic/claude-fable-5` with the user's files (the
-/// switch saves the chat default, then the all-roles model clears every
-/// role's own global setting): the whole role table runs on the model, but
-/// speech and dictation (local audio, never on the all-roles model); no
-/// project setting keeps a role elsewhere. Only the role settings leave
-/// the files.
 #[test]
 fn model_all_runs_every_llm_role_on_the_model() {
   let home = Home::new();
@@ -213,9 +194,6 @@ fn model_all_runs_every_llm_role_on_the_model() {
   );
 }
 
-/// After `/model --all`, a project's own setting of a role still wins
-/// there; the overrides name the role, its model, the setting and the
-/// project file. A later choice of one role sets that role alone.
 #[test]
 fn model_all_names_what_a_project_keeps_and_a_role_can_differ_again() {
   let home = Home::new();
@@ -260,8 +238,6 @@ fn model_all_names_what_a_project_keeps_and_a_role_can_differ_again() {
   );
 }
 
-/// A setting eukhe keeps as a document (here `packages`) is never set by
-/// a cfg file: its readers read settings.json alone.
 #[test]
 fn a_cfg_file_never_sets_a_document_setting() {
   let home = Home::new();

@@ -2,39 +2,14 @@ import Base
 import ./wire.bend as W
 import ./compactor.bend as C
 
-# ffi_compactor: the compactor's decisions (bend/compactor.bend `line.open`,
-# `line.step`, `Pend.after`; spec/README.md M2) as an entry of the
-# compiled Bend core. Rust keeps the texts (the replies, the best one, the
-# node's input) and sends their lengths in UTF-8 bytes; the model decides.
-# Request: a tag, then
-#   0  a line opens: the tries it has
-#   1  a reply of a line: the tries left, the calls made, the node's size
-#      in bytes, the length of the shortest reply so far (Maybe: none
-#      before the first), then the reply: 0 a provider error | 1 a text
-#      (thinking dropped, trimmed) of that many bytes
-#   2  a call of a pending line ended: the line (0 built | 1 owed, then
-#      the failures it has left), then how: 0 its line was saved, 1 the
-#      call failed, 2 the disk failed, 3 a waiting turn stopped it
-# Reply to 0 and 1: 0 the line ends, then the calls made and how (0 the
-# reply whole, 1 the reply cut to the node, 2 the shortest reply before it
-# cut so, 3 the input cut so, 4 the call failed) | 1 the next call goes,
-# then the tries left, the calls made and the shortest reply's length
-# (Maybe). Reply to 2: the line (0 built | 1 owed, then the failures
-# left). Any other input: the error form.
-
-# A request of the entry
 type Req is Data:
   QOpen{tries: Nat}
   QStep{left: Nat, made: Nat, node: Nat, bl: Maybe<&2, Nat>, r: Rep}
   QAfter{p: C.Pend, o: C.Outcome}
 
-# a reply of the model, by its length
 type Rep is Data:
   RErr{}
   RSays{len: Nat}
-
-# Decoding
-# --------
 
 def get_mnat.some(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match r:
@@ -178,12 +153,8 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_fin(e: C.Fin, rest: String) -> String:
   match e:
@@ -221,11 +192,6 @@ def put_pend(p: C.Pend) -> String:
     case C.Owed{n}:
       W.put_nat(1n, W.put_nat(n, ""))
 
-# The decisions
-# -------------
-
-# the shortest reply so far as the model holds it: the texts stay in Rust,
-# so the model sees an empty one of the length Rust sent
 def best.of(m: Maybe<&2, Nat>) -> Maybe<&2, List<&2, C.W>>:
   match m:
     case None{}:
@@ -240,7 +206,6 @@ def best.len(m: Maybe<&2, Nat>) -> Nat:
     case Some{n}:
       n
 
-# a reply of len bytes to a line with 1+p tries left (line.step)
 def reply.says(len: Nat, p: Nat, made: Nat, +node: Nat, +bl: Maybe<&2, Nat>) -> C.Next:
   match len:
     case 0n:
@@ -261,7 +226,6 @@ def reply(left: Nat, made: Nat, +node: Nat, +bl: Maybe<&2, Nat>, r: Rep) -> C.Ne
         case RSays{len}:
           reply.says(len, p, made, node, bl)
 
-# the answer to a request
 def answer(q: Req) -> String:
   match q:
     case QOpen{t}:

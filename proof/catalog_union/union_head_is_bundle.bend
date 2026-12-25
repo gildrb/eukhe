@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW union_head_is_bundle
-#
-# PROOF: the union cut at the bundle's length is the bundled part
-# (pcu.take_bundled); an entry with its twin keeps the bundled key, api and
-# data (puh.kad_with), entry by entry (puh.kad_bundled).
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion

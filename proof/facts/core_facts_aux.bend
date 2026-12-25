@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW core_facts_aux
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

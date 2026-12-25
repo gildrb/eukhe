@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_stale_check_ignored
-#
-# PROOF: the premise is rewritten into the goal (lb.Unless); the phase is
-# split: when not judging the step computes to the same state with Rest;
-# judging, the Bool `Nat.is_eq(k, i)` is split: True leaves no goal (the
-# premise is False), False computes to the same state with Rest.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

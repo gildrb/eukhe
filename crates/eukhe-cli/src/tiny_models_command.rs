@@ -7,7 +7,6 @@ use eukhe_tiny::{
 
 use crate::config::{get_agent_dir, APP_NAME};
 
-/// Run the `tiny-models` command; returns the process exit code.
 pub fn run_tiny_models_command(args: &[String]) -> i32 {
   let home = TinyHome::under(&get_agent_dir());
   let args: Vec<&str> = args.iter().map(String::as_str).collect();
@@ -70,8 +69,6 @@ fn print_list(home: &TinyHome) {
     "{}",
     crate::table::format_pad_end_table(&["ID", "KIND", "ROLES", "SIZE", "STATE"], &rows)
   );
-  // The models dir belongs to the listing, so it goes to stdout with the
-  // list.
   println!("Models dir: {}", home.models.display());
 }
 
@@ -82,7 +79,6 @@ fn megabytes(bytes: u64) -> String {
   format!("{megabytes:.1} MB")
 }
 
-/// Downloads `models` in order; stops at the first failure.
 fn download_models(home: &TinyHome, models: Vec<&'static CatalogModel>) -> i32 {
   let Some(runtime) = crate::public_command::async_runtime() else {
     return 1;
@@ -126,8 +122,6 @@ fn download_models(home: &TinyHome, models: Vec<&'static CatalogModel>) -> i32 {
   0
 }
 
-/// Prints a per-file `received/total bytes` line (redrawn in place on a
-/// terminal, at each whole percent) and the sha256 verification.
 fn progress_printer(terminal: bool) -> impl FnMut(Progress) + Send {
   let mut last_percent: Option<u64> = None;
   move |event| match event {

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW frames_admit_within
-# Within the limit, the type decides (LAFr.fr.kind).
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

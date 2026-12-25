@@ -35,7 +35,6 @@ const DEFAULT_BASE_URL: &str = "http://localhost:0";
 const DEFAULT_MIN_TOKEN_SIZE: u64 = 3;
 const DEFAULT_MAX_TOKEN_SIZE: u64 = 5;
 
-/// One faux model: TS `FauxModelDefinition`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FauxModelDefinition {
   pub id: Arc<str>,
@@ -43,14 +42,12 @@ pub struct FauxModelDefinition {
   pub reasoning: Option<bool>,
   pub input: Option<Vec<Modality>>,
   pub input_limits: Option<ModelInputLimits>,
-  /// `{ input, output, cacheRead, cacheWrite }`; tiers are ignored.
   pub cost: Option<ModelCost>,
   pub context_window: Option<u64>,
   pub max_tokens: Option<u64>,
 }
 
 impl FauxModelDefinition {
-  /// A definition with only an id.
   #[must_use]
   pub fn new(id: impl Into<Arc<str>>) -> Self {
     Self {
@@ -60,17 +57,14 @@ impl FauxModelDefinition {
   }
 }
 
-/// TS `FauxContentBlock = TextContent | ThinkingContent | ToolCall`.
 pub type FauxContentBlock = AssistantContentBlock;
 
-/// TS `fauxText()`.
 #[must_use]
 pub fn faux_text(text: impl Into<String>) -> FauxContentBlock {
   let text: String = text.into();
   AssistantContentBlock::Text(TextContent::new(text))
 }
 
-/// TS `fauxThinking()`.
 #[must_use]
 pub fn faux_thinking(thinking: impl Into<String>) -> FauxContentBlock {
   let thinking: String = thinking.into();
@@ -81,7 +75,6 @@ pub fn faux_thinking(thinking: impl Into<String>) -> FauxContentBlock {
   })
 }
 
-/// TS `fauxToolCall()`: a random id unless `id` is given.
 #[must_use]
 pub fn faux_tool_call(
   name: impl Into<String>,
@@ -97,8 +90,6 @@ pub fn faux_tool_call(
   })
 }
 
-/// Content accepted by [`faux_assistant_message`]: a string, one block, or
-/// several blocks.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FauxContent {
   Text(String),
@@ -138,19 +129,15 @@ fn normalize_faux_assistant_content(content: FauxContent) -> Vec<FauxContentBloc
   }
 }
 
-/// Options of [`faux_assistant_message`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FauxAssistantMessageOptions {
-  /// Default: `stop`.
   pub stop_reason: Option<StopReason>,
   pub deferred: Option<DeferredHandle>,
   pub error_message: Option<String>,
   pub response_id: Option<String>,
-  /// Default: now.
   pub timestamp: Option<u64>,
 }
 
-/// TS `fauxAssistantMessage()`.
 #[must_use]
 pub fn faux_assistant_message(
   content: impl Into<FauxContent>,
@@ -178,7 +165,6 @@ pub fn faux_assistant_message(
   }
 }
 
-/// Call counters of a faux provider: TS `FauxProviderState`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FauxProviderState {
   pub call_count: u64,
@@ -186,8 +172,6 @@ pub struct FauxProviderState {
   pub cancelled_deferred: Vec<DeferredHandle>,
 }
 
-/// Builds a response from the request: TS `FauxResponseFactory`. Receives a
-/// snapshot of the provider state.
 pub type FauxResponseFactory = Arc<
   dyn Fn(
       &TranscriptContext,
@@ -199,7 +183,6 @@ pub type FauxResponseFactory = Arc<
     + Sync,
 >;
 
-/// One queued response: TS `FauxResponseStep`.
 #[derive(Clone)]
 pub enum FauxResponseStep {
   Message(Box<AssistantMessage>),
@@ -207,7 +190,6 @@ pub enum FauxResponseStep {
 }
 
 impl FauxResponseStep {
-  /// A synchronous factory step.
   pub fn factory<F>(factory: F) -> Self
   where
     F: Fn(
@@ -242,24 +224,18 @@ impl fmt::Debug for FauxResponseStep {
   }
 }
 
-/// Deferred-response behavior of [`RegisterFauxProviderOptions`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct FauxDeferredOptions {
-  /// Number of fetches that return the original handle before the scripted
-  /// response becomes ready.
   pub pending_fetches: Option<f64>,
   pub poll_after_ms: Option<f64>,
 }
 
-/// Chunk sizes of streamed deltas (TS `tokenSize`): a pacing knob, each
-/// unit 4 UTF-16 code units of text, not a token count.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct FauxTokenSize {
   pub min: Option<u64>,
   pub max: Option<u64>,
 }
 
-/// Options of [`faux_provider`]: TS `RegisterFauxProviderOptions`.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RegisterFauxProviderOptions {
   pub api: Option<String>,
@@ -270,7 +246,6 @@ pub struct RegisterFauxProviderOptions {
   pub token_size: Option<FauxTokenSize>,
 }
 
-/// `Math.random().toString(36).slice(2)`-style random base-36 digits.
 pub(crate) fn random_base36() -> String {
   let mut value: u64 = rand::random();
   let mut digits = Vec::new();
@@ -286,13 +261,10 @@ fn random_id(prefix: &str) -> String {
   format!("{prefix}:{}:{}", now_ms(), random_base36())
 }
 
-/// `Math.random()`: a uniform double in `[0, 1)`.
 fn random_unit() -> f64 {
   rand::random()
 }
 
-/// The faux server's tokenizer: the answering model's (`o200k_base` for
-/// a model the catalog does not know).
 fn message_tokenizer(message: &AssistantMessage) -> Arc<Tokenizer> {
   Tokenizer::for_model(ModelRef {
     id: &message.model,
@@ -301,7 +273,6 @@ fn message_tokenizer(message: &AssistantMessage) -> Arc<Tokenizer> {
   })
 }
 
-/// JS `JSON.stringify` of a serializable value.
 fn json_stringify<T: serde::Serialize>(value: &T) -> String {
   serde_json::to_value(value).map_or_default(|value| crate::utils::js::json_stringify(&value))
 }
@@ -317,7 +288,6 @@ fn user_block_to_text(block: &UserContentBlock) -> Cow<'_, str> {
   }
 }
 
-/// `parts.join("\n")` ([`join_with`]).
 fn join_lines<S: AsRef<str>>(parts: impl IntoIterator<Item = S>) -> String {
   join_with("\n", parts)
 }
@@ -368,8 +338,6 @@ fn message_to_text(message: &Message) -> String {
   }
 }
 
-/// The bytes `previous` and `current` share at their start, ending on a
-/// character boundary of `current`.
 fn common_prefix_len(previous: &str, current: &str) -> usize {
   previous
     .chars()
@@ -379,10 +347,6 @@ fn common_prefix_len(previous: &str, current: &str) -> usize {
     .sum()
 }
 
-/// `message` with the usage the faux server reports: the prompt (one text
-/// per message, joined with blank lines) and the answer counted with the
-/// model's tokenizer; within a session the prompt's common prefix with the
-/// previous one is the cache read, the rest the cache write.
 fn with_usage(
   mut message: AssistantMessage,
   context: &TranscriptContext,
@@ -432,10 +396,6 @@ fn with_usage(
   message
 }
 
-/// Splits `text` into stream chunks of `chunk_size * 4` UTF-16 code units
-/// (`chunk_size` drawn from `min_chunk_size..=max_chunk_size`), never inside
-/// a character. The size is a pacing knob ([`FauxTokenSize`]: how much text
-/// one delta carries), not a token count.
 fn split_string_by_token_size(text: &str, min_chunk_size: u64, max_chunk_size: u64) -> Vec<String> {
   let mut chunks = Vec::new();
   let mut rest = text;
@@ -528,8 +488,6 @@ fn create_aborted_message(partial: &AssistantMessage) -> AssistantMessage {
   }
 }
 
-/// Wait out one chunk: its tokens (under `tokenizer`) at
-/// `tokens_per_second`, or one yield without a rate.
 async fn schedule_chunk(chunk: &str, tokenizer: &Tokenizer, tokens_per_second: Option<f64>) {
   if let Some(rate) = tokens_per_second.filter(|rate| *rate > 0.0) {
     {
@@ -542,7 +500,6 @@ async fn schedule_chunk(chunk: &str, tokenizer: &Tokenizer, tokens_per_second: O
   }
 }
 
-/// Chunked streaming parameters.
 #[derive(Clone, Copy)]
 struct Pacing {
   min_token_size: u64,
@@ -562,7 +519,6 @@ fn end_aborted(stream: &AssistantMessageEventStream, partial: &AssistantMessage)
   });
 }
 
-/// The faux "pending stop reason" failure.
 #[derive(Debug, Clone, Copy, thiserror::Error)]
 #[error("Faux response ended without a stop reason")]
 struct MissingStopReason;
@@ -744,7 +700,6 @@ struct FauxCoreInner {
   models: Vec<Model>,
   pending_responses: Mutex<Vec<FauxResponseStep>>,
   state: Mutex<FauxProviderState>,
-  /// Each session's previous prompt text (the simulated prompt cache).
   prompt_cache: Mutex<HashMap<String, String>>,
   deferred_responses: Mutex<HashMap<String, DeferredEntry>>,
 }
@@ -771,7 +726,6 @@ async fn notify_response(
   }
 }
 
-/// TS truthiness of `options.deferred`.
 fn wants_deferred(options: Option<&SimpleStreamOptions>) -> bool {
   matches!(
     options.and_then(|options| options.deferred),
@@ -779,14 +733,12 @@ fn wants_deferred(options: Option<&SimpleStreamOptions>) -> bool {
   )
 }
 
-/// The scripted core behind [`faux_provider`]: TS `createFauxCore()`.
 #[derive(Clone)]
 pub struct FauxCore {
   inner: Arc<FauxCoreInner>,
 }
 
 impl FauxCore {
-  /// TS `createFauxCore()`.
   #[must_use]
   pub fn new(options: RegisterFauxProviderOptions) -> Self {
     let api = options.api.unwrap_or_else(|| random_id(DEFAULT_API));
@@ -862,32 +814,26 @@ impl FauxCore {
     }
   }
 
-  /// The api id of the faux models.
   #[must_use]
   pub fn api(&self) -> &str {
     &self.inner.api
   }
 
-  /// The provider id of the faux models.
   #[must_use]
   pub fn provider(&self) -> &str {
     &self.inner.provider
   }
 
-  /// Every faux model (at least one).
   #[must_use]
   pub fn models(&self) -> &[Model] {
     &self.inner.models
   }
 
-  /// The first model: TS `getModel()`.
   #[must_use]
   pub fn get_model(&self) -> Model {
     self.inner.models[0].clone()
   }
 
-  /// The model with `model_id` (the first for an empty id): TS
-  /// `getModel(modelId)`.
   #[must_use]
   pub fn get_model_by_id(&self, model_id: &str) -> Option<Model> {
     if model_id.is_empty() {
@@ -901,23 +847,19 @@ impl FauxCore {
       .cloned()
   }
 
-  /// A snapshot of the call counters.
   #[must_use]
   pub fn state(&self) -> FauxProviderState {
     lock(&self.inner.state).clone()
   }
 
-  /// Replaces the queued responses.
   pub fn set_responses(&self, responses: Vec<FauxResponseStep>) {
     *lock(&self.inner.pending_responses) = responses;
   }
 
-  /// Appends queued responses.
   pub fn append_responses(&self, responses: Vec<FauxResponseStep>) {
     lock(&self.inner.pending_responses).extend(responses);
   }
 
-  /// Number of queued responses.
   #[must_use]
   pub fn get_pending_response_count(&self) -> usize {
     lock(&self.inner.pending_responses).len()
@@ -993,7 +935,6 @@ impl FauxCore {
         data: None,
       };
       #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-      // Floored, non-negative.
       let pending_fetches = deferred_options
         .pending_fetches
         .unwrap_or(0.0)
@@ -1027,7 +968,6 @@ impl FauxCore {
     stream_with_deltas(outer, message, self.inner.pacing, signal.as_ref()).await
   }
 
-  /// Streams the next queued response: TS `stream` / `streamSimple`.
   #[must_use]
   pub fn stream(
     &self,
@@ -1104,7 +1044,6 @@ impl FauxCore {
       } else {
         None
       };
-      // `{ deferred, signal, onResponse, ...submissionOptions }`.
       let submission_options = entry.options.clone().map(|mut options| {
         options.deferred = None;
         options.stream.request.signal = None;
@@ -1148,7 +1087,6 @@ impl FauxCore {
     stream_with_deltas(outer, final_message, self.inner.pacing, signal.as_ref()).await
   }
 
-  /// Resolves a deferred response: TS `fetchDeferred`.
   #[must_use]
   pub fn fetch_deferred(
     &self,
@@ -1181,11 +1119,7 @@ impl FauxCore {
     outer
   }
 
-  /// Records a cancellation: TS `cancelDeferred`.
-  ///
   /// # Errors
-  ///
-  /// The `on_response` callback's failure.
   pub async fn cancel_deferred(
     &self,
     request_model: &Model,
@@ -1205,7 +1139,6 @@ impl FauxCore {
     }
   }
 
-  /// The core as [`ProviderStreams`].
   #[must_use]
   pub fn streams(&self) -> ProviderStreams {
     let stream_core = self.clone();
@@ -1232,8 +1165,6 @@ impl FauxCore {
   }
 }
 
-/// Full stream options as the faux simple options: the `deferred` key of
-/// the API-specific options keeps its TS truthiness.
 fn simple_from_provider_options(options: ProviderStreamOptions) -> SimpleStreamOptions {
   let deferred = options.extra.get("deferred").and_then(|value| {
     if let JsonValue::Object(object) = value {
@@ -1280,8 +1211,6 @@ impl ApiKeyAuth for FauxAuth {
   }
 }
 
-/// A faux provider for tests built on explicit `Models` collections: TS
-/// `FauxProviderHandle`.
 #[derive(Clone)]
 pub struct FauxProviderHandle {
   pub provider: Provider,
@@ -1328,14 +1257,6 @@ impl FauxProviderHandle {
   }
 }
 
-/// Faux provider for tests built on explicit `Models` collections:
-///
-/// ```ignore
-/// let faux = faux_provider(RegisterFauxProviderOptions::default());
-/// let models = create_models(CreateModelsOptions::default());
-/// models.set_provider(faux.provider.clone());
-/// faux.set_responses(vec![faux_assistant_message("hi", Default::default()).into()]);
-/// ```
 #[must_use]
 pub fn faux_provider(options: RegisterFauxProviderOptions) -> FauxProviderHandle {
   let core = FauxCore::new(options);

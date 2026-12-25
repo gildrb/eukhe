@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_stepper_left_over
-#
-# The sidecar entries read back with the rest untouched (pe.rt); the end
-# check sees the char left and answers the left-over error.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg

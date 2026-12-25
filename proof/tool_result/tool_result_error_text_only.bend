@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_result_error_text_only
-#
-# PROOF: the blocks sent are the spec's (tool_result_spec); the spec sends
-# each block of an error result as a text block (tet.go, by induction).
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../spec/harness/tool_result.bend as S

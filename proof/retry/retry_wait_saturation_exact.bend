@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW retry_wait_saturation_exact
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ./base.bend as LA
 
-# under a positive cap the wait is the server pick of s > cap
 def rx.capped(+jitter: Nat, +s: Nat, +cap: Nat, capped: {Nat.is_gt(cap, 0n) == True{} : Bool}) -> {R.wait.server(Nat.is_gt(s, cap), jitter, s, cap) == R.wait(jitter, Some{s}, cap) : R.Delay}:
   %Equal.sym(Bool, Nat.is_gt(cap, 0n), True{}, capped) : {R.wait.server(Nat.is_gt(s, cap), jitter, s, cap) == R.wait.server(Bool.and(_, Nat.is_gt(s, cap)), jitter, s, cap) : R.Delay}
   {==}

@@ -2,15 +2,10 @@ import type { PlanEntry, SessionUpdate, StopReason, ToolCallContent, ToolKind } 
 
 import type { RunReport } from "./extensions.ts";
 
-/** One event of a prompt turn; switch on `$`. The last event of a turn is `TurnEnd`. */
 export type EukheEvent =
-  /** A piece of the assistant's answer. */
   | { $: "Text"; text: string }
-  /** A piece of the model's reasoning. */
   | { $: "Thinking"; text: string }
-  /** A tool call began. `input` is the tool's raw arguments. */
   | { $: "ToolCallStart"; id: string; title: string; kind: ToolKind | null; input: unknown }
-  /** A running tool call changed; `null` fields are unchanged. */
   | {
       $: "ToolCallUpdate";
       id: string;
@@ -18,7 +13,6 @@ export type EukheEvent =
       content: readonly ToolCallContent[] | null;
       output: unknown;
     }
-  /** A tool call finished. */
   | {
       $: "ToolCallEnd";
       id: string;
@@ -26,14 +20,10 @@ export type EukheEvent =
       content: readonly ToolCallContent[] | null;
       output: unknown;
     }
-  /** The agent's whole current plan (replaces the previous one). */
   | { $: "Plan"; entries: readonly PlanEntry[] }
-  /** The end-of-turn report: answer, checks, irreversible effects that ran, what is left. */
   | { $: "RunReport"; report: RunReport }
-  /** The turn ended; `stopReason` is `cancelled` after {@link Session.cancel}. */
   | { $: "TurnEnd"; stopReason: StopReason };
 
-/** The SDK events of one ACP `session/update` (none for updates the SDK does not surface). */
 export function eventsOfUpdate(update: SessionUpdate): readonly EukheEvent[] {
   switch (update.sessionUpdate) {
     case "agent_message_chunk":

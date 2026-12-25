@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW overflow_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (overflow_entry_reads), so the entry answers the code's decision, spelled
-# as the laws spell it.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

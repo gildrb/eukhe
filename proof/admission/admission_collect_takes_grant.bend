@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW admission_collect_takes_grant
-#
-# PROOF: the model reads ticket k as the ticket after pre (pat.got) and
-# collects it in place (pat.put).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

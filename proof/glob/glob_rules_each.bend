@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_rules_each
-#
-# PROOF: by induction on the sizes and j: the first answer searches the
-# texts with the first k patterns; the (j + 1)-th is the j-th of the
-# patterns after the first k (drop of a drop is one drop); a search over
-# texts is the or of the patterns' matches (GQ.gq.texts).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/glob/items.bend as GItems

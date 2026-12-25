@@ -2,10 +2,7 @@ use std::collections::{BTreeSet, HashSet};
 
 use crate::{store::MAX_SNAPSHOT_FILE_BYTES, text::format_bytes};
 
-/// Number of hexadecimal characters in a snapshot tag.
 pub(crate) const HL_FILE_HASH_LENGTH: usize = 4;
-/// What a section header is, for the parse errors: the file's header line
-/// from a read, with a made-up example that never reads as a real file's tag.
 pub(crate) const HL_HEADER_RULE: &str = "the file's header line, copied verbatim from the latest \
                                          `read`/`grep` output (e.g. `[src/a.rs#3F9A]`)";
 const HL_FILE_PREFIX: &str = "[";
@@ -22,8 +19,6 @@ fn format_numbered_line(line_number: u32, line: &str) -> String {
   format!("{line_number}{HL_LINE_BODY_SEP}{line}")
 }
 
-/// Tiny JS-compatible `JSON.stringify(str)` that escapes `"`, `\`, and control
-/// characters, emitting other UTF-8 characters as-is.
 pub(crate) fn json_quote(s: &str) -> String {
   const ESCAPES: [(char, &str); 7] = [
     ('"', "\\\""),
@@ -55,11 +50,8 @@ pub(crate) fn json_quote(s: &str) -> String {
   out
 }
 
-/// Lines of context shown either side of a hash mismatch.
 const MISMATCH_CONTEXT: u32 = 2;
 
-/// The 1-based line numbers [`format_anchored_context`] prints for
-/// `anchor_lines` in a file of `line_count` lines.
 pub(crate) fn anchored_context_lines(anchor_lines: &[u32], line_count: usize) -> BTreeSet<u32> {
   let mut display_lines = BTreeSet::new();
   for &line in anchor_lines {
@@ -73,9 +65,6 @@ pub(crate) fn anchored_context_lines(anchor_lines: &[u32], line_count: usize) ->
   display_lines
 }
 
-/// Numbered `LINE:TEXT` rows around `anchor_lines` (±[`MISMATCH_CONTEXT`]),
-/// `*`-marking anchors, `...` between non-adjacent runs. Out-of-range anchors
-/// contribute no rows.
 pub(crate) fn format_anchored_context<S: AsRef<str>>(
   anchor_lines: &[u32],
   file_lines: &[S],
@@ -102,7 +91,6 @@ pub(crate) fn format_anchored_context<S: AsRef<str>>(
   rows
 }
 
-/// An absolute range operation, including its spelling in a parse error.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum AbsoluteRangeOp {
   Replace,
@@ -134,10 +122,6 @@ fn range_op(
   }
 }
 
-/// Explain absolute range endpoints and provide safe, non-applying retry forms.
-///
-/// omp also names the syntactic block starting at `start` when tree-sitter
-/// finds one; without grammars that sentence never applies.
 pub(crate) fn invalid_absolute_range_message(
   patch_line: u32,
   start: u32,
@@ -164,41 +148,28 @@ pub(crate) fn invalid_absolute_range_message(
   }
 }
 
-/// Optional patch envelope start marker; silently consumed.
 pub(crate) const BEGIN_PATCH_MARKER: &str = "*** Begin Patch";
 
-/// Optional patch envelope end marker; terminates parsing.
 pub(crate) const END_PATCH_MARKER: &str = "*** End Patch";
 
-/// Truncation sentinel emitted by an agent loop mid-call. Ends parsing like
-/// [`END_PATCH_MARKER`], without a warning.
 pub(crate) const ABORT_MARKER: &str = "*** Abort";
 
-/// Exact-range duplicate hunks were normalized to the final hunk.
 pub(crate) const REPLACE_PAIR_COALESCED_WARNING: &str =
   "Multiple hunks targeted the same exact range; \
                                                   kept only the last. Issue one `PUT` or `CUT` \
                                                   hunk per range.";
 
-/// Replacement body indentation was aligned from unchanged structural rows.
 pub(crate) const REPLACEMENT_INDENT_AUTO_SHIFT_WARNING: &str =
   "Auto-indented a replacement body to match unchanged structural rows in its source range.";
 
-/// Bare body rows auto-converted to literal `+` rows.
 pub(crate) const BARE_BODY_AUTO_PIPED_WARNING: &str =
   "Auto-prefixed bare body row(s) with `+`. Body rows must be `+TEXT` literal lines.";
 
-/// Top-level read-output rows recovered as single-line replacements.
 pub(crate) const SNAPSHOT_ROWS_AUTO_PUT_WARNING: &str =
   "Recovered top-level `N:TEXT` snapshot row(s) as \
                                                   single-line `PUT N.=N:` replacements. Use \
                                                   explicit `PUT` headers for reliable edits.";
 
-/// Two or more top-level `N:TEXT` read-output rows named the same source line.
-///
-/// Each recovered row lowers to a single-line `PUT N.=N:`, so the coalescer
-/// would keep only the last and silently drop the others — reject and teach the
-/// format instead.
 pub(crate) fn repeated_snapshot_row_message(line: u32) -> String {
   format!(
         "two or more pasted `{line}:TEXT` read-output rows name line {line}. Such rows are \
@@ -209,11 +180,6 @@ pub(crate) fn repeated_snapshot_row_message(line: u32) -> String {
     )
 }
 
-/// A `+` body row whose text is itself a valid hunk header.
-///
-/// The op was written with the payload prefix, so it is inserted into the file
-/// as literal text instead of executing. Warned rather than rejected: a literal
-/// `CUT …` line is legitimate content in documentation and test fixtures.
 pub(crate) fn literal_op_row_warning(line: u32, text: &str) -> String {
   format!(
     "line {line}: body row `{HL_PAYLOAD_REPLACE}{text}` is itself a valid hunk header, so it \
@@ -223,49 +189,36 @@ pub(crate) fn literal_op_row_warning(line: u32, text: &str) -> String {
   )
 }
 
-/// Bare range header recovered as an implicit replacement hunk.
 pub(crate) const BARE_RANGE_AUTO_PUT_WARNING: &str =
   "Recovered a bare `N.=M:` header as `PUT N.=M:`. Prefix replacement ranges with `PUT`.";
 
-/// Copied read-output elision rows were ignored rather than written as source.
 pub(crate) const READ_METADATA_IGNORED_WARNING: &str =
   "Ignored copied read-output elision row(s). Re-read elided ranges before editing them.";
 
-/// Empty span/block PUT recovered as a delete-only edit.
 pub(crate) const EMPTY_PUT_AUTO_CUT_WARNING: &str =
   "Interpreted an empty `PUT` body as deletion. Use `CUT N.=M` or `CUT N*` for bodyless deletes.";
 
-/// A bodyless CUT carried a harmless trailing colon.
 pub(crate) const CUT_COLON_IGNORED_WARNING: &str =
   "Ignored a trailing `:` on bodyless `CUT`. Prefer `CUT N.=M` / `CUT N*` without a colon.";
 
-/// Bare `-` body rows accepted as literal Markdown bullets.
-///
-/// Only emitted when the hunk is unambiguously a bullet list: every `-` row is
-/// bullet-shaped (`- item`) and the body has no unified-diff `+new` counterpart
-/// rows.
 pub(crate) const MINUS_BULLET_AUTO_PIPED_WARNING: &str =
   "Auto-prefixed bare `- ` bullet row(s) as literal content. `-` rows never remove lines — the \
      range does that; always prefix literal body rows with `+`: `+- item`.";
 
-/// Unified-diff old rows were discarded; explicit `+` rows are final content.
 pub(crate) const DIFF_OLD_ROWS_IGNORED_WARNING: &str =
   "Ignored unified-diff `-old` row(s); the range \
                                                  already removes old content, so only `+new` rows \
                                                  were kept.";
 
-/// Unified-diff-style `-` row in a hunk body.
 pub(crate) const MINUS_ROW_REJECTED: &str =
   "`-` rows are not valid; the range already names the lines \
                                       being changed. For Markdown bullets or other literal `-` \
                                       lines, prefix the literal row with `+`: `+- item`.";
 
-/// Block-anchored edit reached a path with no `BlockResolver` wired in.
 pub(crate) const BLOCK_RESOLVER_UNAVAILABLE: &str =
   "Block locators (`N*` in `PUT N*:`, `PUT >N*`, `CUT N*`) are not available here (no block \
      resolver configured). Use a concrete line range.";
 
-/// Which boundary side an ambiguous echo appeared on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub(crate) enum BoundarySide {
   Leading,
@@ -281,11 +234,6 @@ impl std::fmt::Display for BoundarySide {
   }
 }
 
-/// A one-sided exact boundary echo cannot cover the selected range.
-///
-/// After the duplicated body rows are removed, applying or dropping it would
-/// lose distinct range content, so the edit is rejected unless a
-/// parse-restoring boundary combination proves another reading.
 pub(crate) fn ambiguous_boundary_echo_message(
   start_line: u32,
   end_line: u32,
@@ -307,8 +255,6 @@ pub(crate) fn ambiguous_boundary_echo_message(
     )
 }
 
-/// Exact-text boundary rows were removed because the remaining payload covers
-/// the selected range and the same rows already survive immediately outside it.
 pub(crate) fn textual_boundary_echo_warning(
   start_line: u32,
   leading: u32,
@@ -329,64 +275,50 @@ pub(crate) fn textual_boundary_echo_warning(
   )
 }
 
-/// Internal invariant: `applyEdits` received an unresolved block edit;
-/// `resolveBlockEdits` must run first.
 pub(crate) const UNRESOLVED_BLOCK_INTERNAL: &str =
   "internal error: unresolved block edit reached the applier (resolveBlockEdits was not run).";
 
-/// `REM` deletes the whole file and takes no body rows or line ops. Issue it
-/// alone under the header.
 pub(crate) const REM_TAKES_NO_BODY: &str =
   "`REM` deletes the whole file and takes no body rows or line \
                                      ops. Issue it alone under the header.";
 
-/// `MV DEST` does not take body rows. Put line edits above the `MV` row; the
-/// destination path follows `MV` on the same line.
 pub(crate) const MOVE_TAKES_NO_BODY: &str =
   "`MV DEST` does not take body rows. Put line edits above the \
                                       `MV` row; the destination path follows `MV` on the same \
                                       line.";
 
-/// `CUT` hunk received a body row.
 pub(crate) const CUT_TAKES_NO_BODY: &str =
   "`CUT` deletes (and captures) the named lines and takes no \
                                      body rows. To write new content, use `PUT N.=M:` with \
                                      `+TEXT` rows.";
 
-/// Register `PUT` header carried a `:`.
 pub(crate) const COLON_ON_REGISTER_PUT: &str =
   "`PUT … @name` pastes the register and never takes `:` — \
                                          the colon promises body rows. Drop the colon (`PUT >40 \
                                          @name`), or drop `@name` and write `+TEXT` body rows.";
 
-/// Register `PUT` hunk received a body row.
 pub(crate) const REGISTER_PUT_TAKES_NO_BODY: &str =
   "A register `PUT` pastes captured lines and takes no \
                                               `+` body rows. To write literal text, drop the \
                                               `@name` and use `PUT …:` with body rows.";
 
-/// Colonless `PUT` hunk received a body row.
 pub(crate) const COLONLESS_PUT_TAKES_NO_BODY: &str =
   "`PUT` without `:` is clipboard-backed and takes no \
                                                body rows. Add `:` after the locator to write \
                                                literal content (`PUT >40:` then `+TEXT` rows).";
 
-/// Colonless anonymous `PUT` on a span target.
 pub(crate) const COLONLESS_SPAN_PUT: &str =
   "Colonless `PUT` is clipboard-backed, and span targets need \
                                       a named register (`PUT 5.=9 @name`); the anonymous register \
                                       pastes only at gaps (`PUT >40`). To write literal content, \
                                       add `:` and `+TEXT` body rows.";
 
-/// Anonymous paste ran with an empty anonymous register.
 pub(crate) const EMPTY_PASTE: &str =
   "Nothing to paste: no unlabeled `CUT` precedes this `PUT` in this \
                                call, and the anonymous register never carries across calls. Put \
                                `CUT N.=M` / `CUT N*` above it, or use named registers (`CUT … \
                                @name` → `PUT … @name`) for cross-call moves.";
 
-/// Named paste read a register that holds nothing; a gap paste applies as
-/// empty.
 pub(crate) fn empty_register_paste_warning(name: &str, known: &[&str]) -> String {
   let base = format!(
     "`@{name}` was empty — no `CUT … @{name}` precedes this op in this call and no persisted \
@@ -395,11 +327,6 @@ pub(crate) fn empty_register_paste_warning(name: &str, known: &[&str]) -> String
   with_registers(base, known)
 }
 
-/// Named paste over a *span* read a register that holds nothing.
-///
-/// Pasting empty would delete the span, which the author never asked for —
-/// almost always a mistyped or never-captured register name — so the edit is
-/// rejected instead.
 pub(crate) fn empty_register_span_paste_message(name: &str, known: &[&str]) -> String {
   let base = format!(
     "`@{name}` is empty — no `CUT … @{name}` precedes this op in this call and no persisted \
@@ -423,7 +350,6 @@ fn with_registers(mut base: String, known: &[&str]) -> String {
   base
 }
 
-/// Unlabeled paste with two or more unlabeled cuts pending.
 pub(crate) fn ambiguous_anonymous_paste_message(pending: &[&str]) -> String {
   let count = pending.len();
   let joined = pending.join(", ");
@@ -434,24 +360,16 @@ pub(crate) fn ambiguous_anonymous_paste_message(pending: &[&str]) -> String {
   )
 }
 
-/// Clipboard ops in a same-path section merged across another file's section.
-///
-/// Same-path sections coalesce into their first occurrence, so an interleaved
-/// layout would silently reorder the register sequence.
 pub(crate) const CLIPBOARD_INTERLEAVED_SECTIONS: &str =
   "`CUT`/register-`PUT` ops cannot be used in a file whose sections are interleaved with another \
      file's: same-path sections merge into the first occurrence, which would reorder the register \
      sequence. Keep each file's ops under ONE `[path#TAG]` header.";
 
-/// Gap `PUT` with `:` but no body.
 pub(crate) const EMPTY_INSERT: &str =
   "`PUT <N:` / `PUT >N:` promises body rows and got none. Write \
                                 `+TEXT` rows, or drop the `:` to paste a register (`PUT >N` = \
                                 anonymous, `PUT >N @name` = named).";
 
-/// `insert after` body indented shallower than the anchor: the landing slid
-/// forward past trailing closer lines — the common "anchored on the last line
-/// I read instead of after the block" mistake.
 pub(crate) fn after_insert_landing_shift_warning(
   anchor_line: u32,
   landing_line: u32,
@@ -465,47 +383,30 @@ pub(crate) fn after_insert_landing_shift_warning(
     )
 }
 
-/// `Recovery`: an external write matched a cached snapshot.
 pub(crate) const RECOVERY_EXTERNAL_WARNING: &str =
   "Recovered from a stale file hash using a previous \
                                              read snapshot (file changed externally between read \
                                              and edit).";
 
-/// `Recovery`: a prior in-session edit advanced the hash.
 pub(crate) const RECOVERY_SESSION_CHAIN_WARNING: &str =
   "Recovered from a stale file hash using an \
                                                   earlier in-session snapshot (a prior edit in \
                                                   this session advanced the hash).";
 
-/// `Recovery`: stale anchors were relocated to unchanged live lines after
-/// drift.
 pub(crate) const RECOVERY_LINE_REMAP_WARNING: &str =
   "Recovered by remapping stale line anchors to \
                                                unchanged current lines (file changed since the \
                                                tagged read). Verify the diff matches your intent.";
 
-/// `Recovery`: anchor remap failed, but the edit only touched regions the
-/// other writer left unchanged (eukhe; omp rebases in its document server).
 pub(crate) const RECOVERY_REBASE_WARNING: &str =
   "Recovered by rebasing your edit onto the current file (it changed since the tagged read; \
      your edit touched only regions that are unchanged since then). Verify the diff matches your \
      intent.";
 
-/// `insert head:`/`insert tail:` applied despite a stale snapshot tag.
-/// Head/tail position is content-independent, so drift is non-fatal: apply
-/// onto live content and warn instead of hard-failing.
 pub(crate) const HEADTAIL_DRIFT_WARNING: &str =
   "Applied the `PUT <1:`/`PUT >$:` edit despite a stale snapshot tag (file changed since your \
      read) — head/tail position is content-independent. Re-read if the drift was unexpected.";
 
-/// Disk content after write differs from what was sent (e.g. IDE format on
-/// save).
-///
-/// See `WriteResult.text` — most commonly an ACP-connected editor reformatting
-/// the buffer on save (e.g. `format_on_save` with tab/space settings that don't
-/// match the file). The recorded snapshot is re-keyed on the real, post-write
-/// content so the next edit's tag validation matches reality instead of
-/// silently drifting.
 pub(crate) fn write_drift_warning(path: &str) -> String {
   format!(
     "{path}: the file on disk after this write differs from what was sent — the client \
@@ -515,11 +416,6 @@ pub(crate) fn write_drift_warning(path: &str) -> String {
   )
 }
 
-/// Section omitted the mandatory snapshot tag. Shared by the apply
-/// (`Patcher.prepare`) and preview/diff paths so both stay in lockstep.
-/// `size` is the file's byte count when known: a file over
-/// [`MAX_SNAPSHOT_FILE_BYTES`] never gets a tag, so the message gives the
-/// other ways to change it.
 pub(crate) fn missing_snapshot_tag_message(section_path: &str, size: Option<u64>) -> String {
   match size {
     Some(size) if size > MAX_SNAPSHOT_FILE_BYTES => format!(
@@ -536,8 +432,6 @@ pub(crate) fn missing_snapshot_tag_message(section_path: &str, size: Option<u64>
   }
 }
 
-/// Where the tag of `path` comes from; ends every rejection of a missing,
-/// unknown or stale tag.
 pub(crate) fn tag_source_hint(path: &str) -> String {
   format!(
     "`read` or `grep` {path} and copy the header line it prints verbatim \
@@ -546,12 +440,6 @@ pub(crate) fn tag_source_hint(path: &str) -> String {
   )
 }
 
-/// A `REM` or `MV` (`op`, as authored) whose tag does not name the live
-/// text of `path` as this session read it. These ops anchor no line, so
-/// the tag is all that says the model means this file as it is now.
-/// `known`: the tag names an older read of `path` (the file changed since);
-/// otherwise it was never read from `path` (another file's tag, or an
-/// invented one).
 pub(crate) fn file_op_tag_message(path: &str, tag: &str, op: &str, known: bool) -> String {
   let why = if known {
     format!(
@@ -570,8 +458,6 @@ pub(crate) fn file_op_tag_message(path: &str, tag: &str, op: &str, known: bool) 
   )
 }
 
-/// A retry of a section that already changed the file: the live text is
-/// what the section makes of its tagged snapshot, so nothing is written.
 pub(crate) fn already_landed_message(path: &str) -> String {
   format!(
     "Edits to {path} are already in the file: applying them to the snapshot of your tag gives \
@@ -580,13 +466,6 @@ pub(crate) fn already_landed_message(path: &str) -> String {
   )
 }
 
-/// Section named a nonexistent path matching an earlier snapshot's name and
-/// tag.
-///
-/// The model gave the bare filename (or wrong directory) for a file it just
-/// read. The edit was rebound to that file's full path. Surfaced as a warning
-/// so the model (and user) learn the corrected path and stop reusing the wrong
-/// one.
 pub(crate) fn path_recovered_from_tag_message(
   authored_path: &str,
   resolved_path: &str,
@@ -599,7 +478,6 @@ pub(crate) fn path_recovered_from_tag_message(
   )
 }
 
-/// Compress a line list into a sorted `1-4, 7, 10-12` range string.
 fn format_line_ranges(lines: &[u32]) -> String {
   crate::seen_log::runs(lines)
     .into_iter()
@@ -614,35 +492,18 @@ fn format_line_ranges(lines: &[u32]) -> String {
     .join(", ")
 }
 
-/// One anchored line whose actual content is being surfaced in an error
-/// message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct RevealedLine {
   pub(crate) line: u32,
   pub(crate) text: String,
 }
 
-/// Content preview handed to [`unseen_lines_message`].
-///
-/// `lines` are the unseen anchor lines whose actual file content we surface
-/// inline (from the tagged snapshot the caller matched). `truncated` = true
-/// means the anchor range exceeded the inline reveal cap; the caller only
-/// revealed a prefix and the remaining unseen lines still require a range
-/// re-read.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct UnseenLinesReveal {
   pub(crate) lines: Vec<RevealedLine>,
   pub(crate) truncated: bool,
 }
 
-/// Edit referenced lines never displayed by the cited tag's read.
-///
-/// Editing lines not read (partial range or collapsed summary) mangles files.
-/// When `reveal.lines` is non-empty, the caller has already inlined the actual
-/// file content at those lines and merged them into the snapshot's seen-line
-/// set, so the message points the model at a straight retry with the same
-/// `[path#tag]` header; when the reveal is empty or truncated, the message
-/// falls back to instructing a range re-read.
 pub(crate) fn unseen_lines_message(
   section_path: &str,
   unseen_lines: &[u32],

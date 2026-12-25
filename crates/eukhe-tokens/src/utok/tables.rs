@@ -27,8 +27,6 @@ static CL100K_BASE: LazyLock<BpeEncoding> = LazyLock::new(|| BpeEncoding {
   ignore_merges: false,
 });
 
-/// Reference regex, kept as the scanner's dev/test differential oracle
-/// (see `scan::qwen` tests).
 #[cfg(test)]
 pub(crate) const QWEN3_PATTERN: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?[\p{L}\p{M}]+|\p{N}| ?[^\s\p{L}\p{M}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
@@ -39,8 +37,6 @@ static QWEN3: LazyLock<BpeEncoding> = LazyLock::new(|| BpeEncoding {
   ignore_merges: false,
 });
 
-// Stage patterns kept as the dev/test differential reference for the
-// scanner (`scan::deepseek`).
 #[cfg(test)]
 pub(crate) const DEEPSEEK_STAGE_DIGITS: &str = r"\p{N}{1,3}";
 #[cfg(test)]
@@ -81,8 +77,6 @@ static KIMI_K2: LazyLock<BpeEncoding> = LazyLock::new(|| BpeEncoding {
   ignore_merges: false,
 });
 
-/// Reference regex, kept as the dev/test differential oracle for the
-/// cl100k-scanner alias.
 #[cfg(test)]
 pub(crate) const GLM5_PATTERN: &str = r"(?i:'s|'t|'re|'ve|'m|'ll|'d)|[^\r\n\p{L}\p{N}]?\p{L}+|\p{N}{1,3}| ?[^\s\p{L}\p{N}]+[\r\n]*|\s*[\r\n]+|\s+(?!\S)|\s+";
 
@@ -93,7 +87,6 @@ static GLM5: LazyLock<BpeEncoding> = LazyLock::new(|| BpeEncoding {
   ignore_merges: true,
 });
 
-/// Resolve the tokenizer engine for an encoding.
 pub(super) fn engine_for(enc: Encoding) -> Engine {
   match enc {
     Encoding::O200kBase => Engine::Bpe(&O200K_BASE),

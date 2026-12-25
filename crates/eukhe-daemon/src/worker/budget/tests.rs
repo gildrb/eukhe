@@ -26,7 +26,6 @@ fn worker(dir: &Path) -> Arc<Worker> {
   ))
 }
 
-/// A created in-memory session on `dir`, without a budget.
 async fn created(dir: &Path) -> Arc<Worker> {
   let worker = worker(dir);
   let created = worker
@@ -40,14 +39,12 @@ fn session_id(worker: &Worker) -> String {
   lock_core(&worker.core).session_id.clone()
 }
 
-/// The response data of a command that must succeed.
 async fn data(worker: &Worker, command: &str, payload: &Value) -> Value {
   let response = worker.dispatch(command, payload).await;
   assert!(response.success, "{command} failed: {response:?}");
   response.data.expect("response data")
 }
 
-/// The answer of a command that must be refused: no data, and its error.
 async fn refusal(worker: &Worker, command: &str, payload: &Value) -> (bool, Option<Value>, String) {
   let response = worker.dispatch(command, payload).await;
   (
@@ -61,9 +58,6 @@ fn amounts(cost_micros: u64, tokens: u64, tool_calls: u64) -> Value {
   json!({ "costMicros": cost_micros, "tokens": tokens, "timeMs": 0, "toolCalls": tool_calls, "requests": 0 })
 }
 
-/// The wire report of an interactive run whose `limits` the principal set
-/// (the other dimensions until finished) and that nothing was spent from,
-/// as its owner sees it: `free` is all of it.
 fn untouched(session_id: &str, limits: &Value, free: &Value) -> Value {
   let zero = amounts(0, 0, 0);
   let source = |key: &str| {
@@ -94,7 +88,6 @@ fn untouched(session_id: &str, limits: &Value, free: &Value) -> Value {
   })
 }
 
-/// The next `budget_update` session event on `events`.
 async fn next_budget_update(events: &mut broadcast::Receiver<Arc<OutboundFrame>>) -> Value {
   loop {
     let frame = tokio::time::timeout(DEADLINE, events.recv())
@@ -111,9 +104,6 @@ async fn next_budget_update(events: &mut broadcast::Receiver<Arc<OutboundFrame>>
   }
 }
 
-/// The report of a session that has not run yet: the account its limits
-/// for the next run opened, without limits, showing only what that run
-/// starts with (`next`).
 fn next_only(session_id: &str, next: &Value) -> Value {
   let zero = amounts(0, 0, 0);
   json!({
@@ -130,9 +120,6 @@ fn next_only(session_id: &str, next: &Value) -> Value {
   })
 }
 
-/// B15: a session has no budget until one is set; limits set while it
-/// runs nothing are its next run's: they read back as such, the next task
-/// runs capped by them, and they are then used up.
 #[tokio::test]
 async fn a_budget_set_while_idle_caps_the_next_task() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -173,8 +160,6 @@ async fn a_budget_set_while_idle_caps_the_next_task() {
   );
 }
 
-/// A second `set_budget` while idle goes over the first for the next run;
-/// a `set_budget` without limits is refused before the ledger is asked.
 #[tokio::test]
 async fn a_second_set_budget_while_idle_goes_over_the_first() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -204,7 +189,6 @@ async fn a_second_set_budget_while_idle_goes_over_the_first() {
   );
 }
 
-/// `add_budget` while idle adds up for the next run.
 #[tokio::test]
 async fn add_budget_while_idle_adds_up_for_the_next_run() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -233,8 +217,6 @@ async fn add_budget_while_idle_adds_up_for_the_next_run() {
   );
 }
 
-/// `set_budget` sends one `budget_update` with the report it answers, and
-/// the attach snapshot's state carries the same report from then on (B8).
 #[tokio::test]
 async fn a_set_budget_sends_a_budget_update_and_fills_the_attach_state() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -260,8 +242,6 @@ async fn a_set_budget_sends_a_budget_update_and_fills_the_attach_state() {
   );
 }
 
-/// A session without a budget has no ledger to audit; the ledger of a run
-/// replays exactly (B9).
 #[tokio::test]
 async fn an_audit_replays_the_ledger_of_a_session_that_has_a_budget() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -298,10 +278,6 @@ async fn an_audit_replays_the_ledger_of_a_session_that_has_a_budget() {
   );
 }
 
-/// The create config's `budget` is the new session's budget before its
-/// first turn; a later create of the same session that names another
-/// budget sets that one, as the principal's limits for its runs (B15,
-/// B19).
 #[tokio::test]
 async fn a_later_create_sets_the_budget_it_names() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -346,8 +322,6 @@ async fn a_later_create_sets_the_budget_it_names() {
   );
 }
 
-/// An idempotent re-create of a created session that names a budget gives
-/// a session without one that budget (B1).
 #[tokio::test]
 async fn a_re_create_sets_the_budget_it_names() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -368,10 +342,6 @@ async fn a_re_create_sets_the_budget_it_names() {
   );
 }
 
-/// A fork of a persisted session that has a budget replaces it with a
-/// session that draws from the same account: the budget reads the same,
-/// spent included, as the fork's agent sees it (no budget is lost to the
-/// replacement, B7).
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fork_draws_from_the_budget_of_the_session_it_forks() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -425,11 +395,6 @@ async fn a_fork_draws_from_the_budget_of_the_session_it_forks() {
   );
 }
 
-/// A message sent while the session is idle starts a fresh interactive
-/// run: its `/b` prefix fills that run only, and the next message's run
-/// goes until finished again with limits off (B15, B20). A prefix that
-/// does not read is refused by its word, marked a prefix refusal, and
-/// nothing is sent.
 #[tokio::test]
 async fn each_idle_message_starts_its_own_run() {
   let dir = tempfile::tempdir().expect("tempdir");

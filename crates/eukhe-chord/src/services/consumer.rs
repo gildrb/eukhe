@@ -51,8 +51,6 @@ struct SlotKinds {
   expected: Option<ServiceMemberKind>,
 }
 
-/// One member of a facade: callable as a method, readable and subscribable
-/// as a state, until descriptions or use fix its kind.
 pub(crate) struct MemberSlot {
   service_id: Arc<str>,
   member: Arc<str>,
@@ -141,7 +139,6 @@ impl MemberSlot {
     Ok(())
   }
 
-  /// The failure for a call whose instance is no longer served.
   fn stale_instance(&self) -> RemoteServiceError {
     RemoteServiceError::new(
       RemoteServiceErrorCode::ServiceStaleInstance,
@@ -149,9 +146,6 @@ impl MemberSlot {
     )
   }
 
-  /// A described kind conflicting with the kind this member is known as:
-  /// the same `RemoteServiceErrorCode::ServiceMemberMismatch` failure both
-  /// the description and the use paths raise.
   fn kind_mismatch(&self, described: ServiceMemberKind, used: ServiceMemberKind) -> ChordError {
     RemoteServiceError::new(
       RemoteServiceErrorCode::ServiceMemberMismatch,
@@ -178,7 +172,6 @@ enum PendingMember<'a> {
   },
 }
 
-/// A stable consumer facade for one singleton or keyed instance.
 #[derive(Clone)]
 pub(crate) struct ServiceFacade {
   inner: Arc<FacadeInner>,
@@ -230,7 +223,6 @@ impl ServiceFacade {
     Arc::ptr_eq(&self.inner, &other.inner)
   }
 
-  /// The member slot for `member`, created on first access.
   pub(crate) fn member(&self, member: &str) -> Arc<MemberSlot> {
     let mut slots = lock(&self.inner.slots);
     self.slot_locked(&mut slots, member)
@@ -389,7 +381,6 @@ struct SingletonState {
 }
 
 impl SingletonState {
-  /// Whether this start's revision is active and current.
   fn is_current(&self, revision: u64) -> bool {
     self.active && self.revision == revision
   }
@@ -421,15 +412,12 @@ impl InstanceDirectoryEntry for KeyedInstance {
   }
 }
 
-/// Observes each live keyed instance through a guarded handle; the context
-/// is cancelled when the instance retires or the observation stops.
 #[derive(Clone)]
 pub struct ServiceObserver {
   handler: Arc<dyn Fn(ServiceHandle, Context) -> Outcome + Send + Sync>,
 }
 
 impl ServiceObserver {
-  /// Wrap a handler.
   pub fn new<F, R>(handler: F) -> Self
   where
     F: Fn(ServiceHandle, Context) -> R + Send + Sync + 'static,
@@ -445,8 +433,6 @@ impl ServiceObserver {
   }
 }
 
-/// One observation can retain several handles. Stop revokes every handle
-/// before unsubscribing; instance retirement cancels only its own context.
 #[derive(Default)]
 pub(crate) struct Observation {
   stopped: Arc<Mutex<bool>>,
@@ -494,8 +480,6 @@ struct KeyedBinding {
   transport: Arc<dyn RemoteServiceTransport>,
   report: ErrorReporter,
   assert_access: AccessGuard,
-  /// The binding that lists this keyed binding, released when the last
-  /// observer leaves.
   owner: Weak<BindingInner>,
   instances: InstanceDirectory<KeyedInstance>,
   state: Mutex<KeyedState>,
@@ -510,7 +494,6 @@ struct KeyedState {
 }
 
 impl KeyedState {
-  /// Whether this binding is open, at `revision`, and bound as `bound`.
   fn is_current(&self, revision: u64, bound: bool) -> bool {
     !self.closed && self.revision == revision && self.bound == bound
   }
@@ -575,8 +558,6 @@ impl KeyedBinding {
     }))
   }
 
-  /// Remove this binding from its owner, when it is still the listed one,
-  /// and close it in the background.
   fn release(self: Arc<Self>) {
     let Some(inner) = self.owner.upgrade() else {
       return;
@@ -655,7 +636,6 @@ impl KeyedBinding {
     };
     let starting = async move {
       if let (WaitForStarting::Yes, Some(starting)) = (wait, starting) {
-        // TS `starting?.catch(() => {})`: its failure was reported.
         drop(starting.await);
       }
       Ok::<(), ChordError>(())
@@ -824,23 +804,16 @@ enum WaitForStarting {
   No,
 }
 
-/// Options for [`create_remote_service_binding`].
 #[derive(Clone)]
 pub struct RemoteServiceBindingOptions {
-  /// The allowlisted service IDs.
   pub services: Vec<String>,
-  /// The wire boundary.
   pub transport: Arc<dyn RemoteServiceTransport>,
-  /// Whether subscriptions start right away (TS default `true`).
   pub bound: bool,
-  /// Receives background failures; ignored when `None`.
   pub on_error: Option<ErrorReporter>,
-  /// Guards every handle operation.
   pub assert_access: Option<AccessGuard>,
 }
 
 impl RemoteServiceBindingOptions {
-  /// Bound options without an error reporter or access guard.
   #[must_use]
   pub fn new(services: Vec<String>, transport: Arc<dyn RemoteServiceTransport>) -> Self {
     Self {
@@ -853,37 +826,22 @@ impl RemoteServiceBindingOptions {
   }
 }
 
-/// Acquired remote services: singleton handles, keyed observations,
-/// readiness, and disposal. Object-safe so service sources can return any
-/// implementation.
 pub trait RemoteServices: Send + Sync {
-  /// Acquire one singleton service's stable handle.
-  ///
   /// # Errors
-  ///
-  /// A disposed binding, a local or unlisted service, or a mode conflict.
   fn use_service(&self, service: &ServiceToken) -> Result<ServiceHandle, ChordError>;
 
-  /// Observe each live instance of a keyed service.
-  ///
   /// # Errors
-  ///
-  /// A disposed binding, a local or unlisted service, or a mode conflict.
   fn observe(
     &self,
     service: &ServiceToken,
     handler: ServiceObserver,
   ) -> Result<Disposer, ChordError>;
 
-  /// Wait until every currently acquired service has installed its
-  /// initial snapshot.
   fn ready(&self, context: &Context) -> BoxFuture<'static, Result<(), ChordError>>;
 
-  /// Release every acquired service.
   fn dispose(&self, context: &Context) -> BoxFuture<'static, Result<(), ChordError>>;
 }
 
-/// A remote service binding over one transport. Clones share one binding.
 #[derive(Clone)]
 pub struct RemoteServiceBinding {
   inner: Arc<BindingInner>,
@@ -908,7 +866,6 @@ struct BindingState {
 }
 
 impl BindingState {
-  /// The failure every entry point raises once this binding is disposed.
   fn assert_live(&self) -> Result<(), ChordError> {
     if self.disposed {
       return Err(ChordError::error("Remote service binding is disposed"));
@@ -916,17 +873,12 @@ impl BindingState {
     Ok(())
   }
 
-  /// Whether the owner is live and currently bound.
   fn is_serving(&self) -> bool {
     !self.disposed && self.bound
   }
 }
 
-/// Create a binding (TS `createRemoteServiceBinding`).
-///
 /// # Errors
-///
-/// Duplicate service IDs.
 pub fn create_remote_service_binding(
   options: RemoteServiceBindingOptions,
 ) -> Result<RemoteServiceBinding, ChordError> {
@@ -958,8 +910,6 @@ pub fn create_remote_service_binding(
 }
 
 impl BindingInner {
-  /// The guard every facade gets: the binding stays alive and undisposed,
-  /// then the configured access guard decides.
   fn handle_access(self: &Arc<Self>) -> AccessGuard {
     let binding = Arc::downgrade(self);
     Arc::new(move || {
@@ -1008,11 +958,7 @@ impl BindingInner {
 }
 
 impl RemoteServiceBinding {
-  /// Acquire one singleton service's stable facade.
-  ///
   /// # Errors
-  ///
-  /// See [`RemoteServices::use_service`].
   pub fn use_service(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -1094,11 +1040,7 @@ impl RemoteServiceBinding {
     Ok(ServiceHandle::facade(binding.facade.clone()))
   }
 
-  /// Observe each live instance of a keyed service.
-  ///
   /// # Errors
-  ///
-  /// See [`RemoteServices::observe`].
   pub fn observe(
     &self,
     service: &impl AsRef<ServiceToken>,
@@ -1138,12 +1080,7 @@ impl RemoteServiceBinding {
     binding.observe(handler)
   }
 
-  /// Wait until every currently acquired service has installed its
-  /// initial snapshot.
-  ///
   /// # Errors
-  ///
-  /// A disposed binding, a cancelled context, or a startup failure.
   pub fn ready(
     &self,
     context: &Context,
@@ -1178,11 +1115,7 @@ impl RemoteServiceBinding {
     }
   }
 
-  /// Restart every subscription bound or unbound.
-  ///
   /// # Errors
-  ///
-  /// A disposed binding, or an aggregate of transition failures.
   pub fn rebind(
     &self,
     bound: bool,
@@ -1242,11 +1175,7 @@ impl RemoteServiceBinding {
     async move { transition?.await }
   }
 
-  /// Release every acquired service. Idempotent.
-  ///
   /// # Errors
-  ///
-  /// An aggregate of close failures.
   pub fn dispose(
     &self,
     context: &Context,
@@ -1355,8 +1284,6 @@ async fn start_singleton(
       .await?,
   );
   microtask().await;
-  // The binding is still serving, this start's revision is current, and
-  // the owner is live and bound.
   let stale = {
     let state = lock(&binding.state);
     !state.is_current(revision)

@@ -9,18 +9,12 @@ use crate::harness::live::SlotProgress;
 use crate::harness::types::ToolDiagnostic;
 use crate::types::{ConversationId, TaskId};
 
-/// How far back a new output window is searched for the text it shares
-/// with the last one, in UTF-16 code units (as Chord's string diff).
 const OVERLAP_SCAN: usize = 65_536;
 
-/// One change of a running call's progress, as its observers get it: each
-/// field is absent when it did not change.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ProgressChange {
   pub(crate) output: Option<ToolOutputUpdate>,
-  /// The new details; `null` when they were removed.
   pub(crate) details: Option<JsonValue>,
-  /// Every diagnostic so far.
   pub(crate) diagnostics: Option<Vec<ToolDiagnostic>>,
 }
 
@@ -30,12 +24,8 @@ impl ProgressChange {
   }
 }
 
-/// Receives each change of a call of its conversation: the call's task,
-/// its whole progress after the change, and the change. Runs while the
-/// board is locked, so it must not block or publish.
 pub(crate) type Deliver = Arc<dyn Fn(TaskId, &SlotProgress, &ProgressChange) + Send + Sync>;
 
-/// Reads everything a running call reported so far.
 pub(crate) type Source = Box<dyn Fn() -> SlotProgress + Send + Sync>;
 
 struct Watcher {
@@ -44,11 +34,9 @@ struct Watcher {
   deliver: Deliver,
 }
 
-/// One running call on the board.
 struct Call {
   conversation_id: ConversationId,
   source: Source,
-  /// What the watchers got last.
   published: SlotProgress,
 }
 
@@ -59,21 +47,17 @@ struct Board {
   next_watcher: u64,
 }
 
-/// The Harness's board of running tool calls' progress: in memory only.
-/// Clones share it.
 #[derive(Clone, Default)]
 pub struct LiveProgress {
   board: Arc<Mutex<Board>>,
 }
 
-/// Stops one watch of the board; idempotent.
 pub(crate) type StopWatch = Box<dyn FnOnce() + Send>;
 
 fn lock(board: &Mutex<Board>) -> MutexGuard<'_, Board> {
   board.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// UTF-8 byte offset of `units` UTF-16 code units into `text`.
 fn utf16_to_byte(text: &str, units: usize) -> usize {
   let mut count = 0;
   for (index, c) in text.char_indices() {
@@ -85,9 +69,6 @@ fn utf16_to_byte(text: &str, units: usize) -> usize {
   text.len()
 }
 
-/// The output change from `before` to `after`, as Chord diffs a string: an
-/// append, a trim of the front plus an append of what follows the shared
-/// part, or the whole window when the bounded overlap search finds nothing.
 fn output_change(before: Option<&str>, after: Option<&str>) -> Option<ToolOutputUpdate> {
   let set = |text: &str| ToolOutputUpdate::Set {
     set: text.to_owned(),
@@ -118,7 +99,6 @@ fn output_change(before: Option<&str>, after: Option<&str>) -> Option<ToolOutput
   })
 }
 
-/// The size of `change`: what a progress publication paces itself by.
 fn change_bytes(change: &ProgressChange) -> usize {
   let output = if let Some(ToolOutputUpdate::Set { set }) = &change.output {
     set.len()
@@ -138,9 +118,6 @@ fn change_bytes(change: &ProgressChange) -> usize {
 }
 
 impl LiveProgress {
-  /// Put the running call `task_id` of `conversation_id` on the board;
-  /// `source` reads what it reported. A call that is not on the board
-  /// publishes nothing.
   pub(crate) fn start(&self, conversation_id: ConversationId, task_id: TaskId, source: Source) {
     lock(&self.board).calls.insert(
       task_id,
@@ -152,9 +129,6 @@ impl LiveProgress {
     );
   }
 
-  /// Publish the progress of the running call `task_id`: read what it
-  /// reported and hand what changed since its last publication to the
-  /// watchers of its conversation. Returns the size of the change.
   pub(crate) fn publish(&self, task_id: TaskId) -> usize {
     let mut board = lock(&self.board);
     let Board {
@@ -184,11 +158,6 @@ impl LiveProgress {
     bytes
   }
 
-  /// Everything the call `task_id` reported, read now: it settles with
-  /// this. The call stays on the board until [`Self::remove`], so a settle
-  /// whose commit did not land, and the settle that follows it, still
-  /// read it. `None` for a call that is not on the board, as every call
-  /// after a crash.
   pub(crate) fn read(&self, task_id: TaskId) -> Option<SlotProgress> {
     lock(&self.board)
       .calls
@@ -196,14 +165,10 @@ impl LiveProgress {
       .map(|call| (call.source)())
   }
 
-  /// Take the call `task_id` off the board once its settle committed.
   pub(crate) fn remove(&self, task_id: TaskId) {
     lock(&self.board).calls.remove(&task_id);
   }
 
-  /// Watch the calls of `conversation_id`: what each of its running calls
-  /// published last, and `deliver` for every later change, from the same
-  /// instant. The returned function stops the watch.
   pub(crate) fn watch(
     &self,
     conversation_id: ConversationId,

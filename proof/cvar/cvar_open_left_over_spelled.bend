@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_open_left_over_spelled
-#
-# PROOF: the spelled table is the entry's own encoding (cvs.table), which
-# reads back with the rest untouched (pvf.table_rt of cvar_ffi_open); the
-# rest is not empty, so the open is refused with the left-over error.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

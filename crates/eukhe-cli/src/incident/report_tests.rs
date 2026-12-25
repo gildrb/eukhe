@@ -2,8 +2,8 @@ use super::*;
 use eukhe_types::incident::parse_incident_log_line;
 use serde_json::json;
 
-const SINCE_MS: i64 = 1_789_070_400_000; // 2026-09-10T20:00:00Z
-const UNTIL_MS: i64 = 1_789_072_200_000; // 2026-09-10T20:30:00Z
+const SINCE_MS: i64 = 1_789_070_400_000;
+const UNTIL_MS: i64 = 1_789_072_200_000;
 
 fn entries(lines: &[String]) -> Vec<IncidentLogEntry> {
   lines
@@ -12,7 +12,6 @@ fn entries(lines: &[String]) -> Vec<IncidentLogEntry> {
     .collect()
 }
 
-/// A supervisor-side log line (the daemon-supervisor component).
 fn supervisor_line(ts: &str, msg: &str, extra: &serde_json::Value) -> String {
   let mut record = json!({
       "ts": ts,
@@ -30,7 +29,6 @@ fn supervisor_line(ts: &str, msg: &str, extra: &serde_json::Value) -> String {
   record.to_string()
 }
 
-/// A worker daemon log line for the fixture pid.
 fn daemon_line(ts: &str, socket_path: &str, msg: &str) -> String {
   json!({
       "ts": ts,
@@ -43,7 +41,6 @@ fn daemon_line(ts: &str, socket_path: &str, msg: &str) -> String {
   .to_string()
 }
 
-/// A worker daemon startup line, the pid sighting that anchors attribution.
 fn worker_start_line(ts: &str, socket_path: &str, pid: i64) -> String {
   json!({
       "ts": ts,
@@ -72,8 +69,6 @@ fn default_options() -> IncidentReportOptions {
   }
 }
 
-/// The 2026-09-10 crash + recovery fixture: attach timeouts 20:02-20:21,
-/// the EPIPE crash, and the recovery holding backlogged operations.
 fn incident_fixture_lines() -> Vec<String> {
   let supervisor = |ts: &str, msg: &str| {
     json!({
@@ -87,14 +82,11 @@ fn incident_fixture_lines() -> Vec<String> {
   };
   let crashed_worker = "/tmp/eukhe-501/worker-98ed5cb228d2-5b1d3aeb91ee.sock";
   let mut lines = Vec::new();
-  // Worker starts before the window; provider failures are attributed to
-  // it by pid.
   lines.push(worker_start_line(
     "2026-09-10T19:42:09.064Z",
     crashed_worker,
     53615,
   ));
-  // Attach timeouts 20:02-20:21.
   for (ts, command) in [
     ("2026-09-10T20:02:39.764Z", "attach"),
     ("2026-09-10T20:08:37.410Z", "attach"),
@@ -108,7 +100,6 @@ fn incident_fixture_lines() -> Vec<String> {
             ),
         ));
   }
-  // Per-session catch-up timeouts for 2339fb7da605 and one other session.
   lines.push(supervisor(
         "2026-09-10T20:02:33.708Z",
         "Failed to catch up client daemon-client:ac0fbf2a for dcdced964c0d: Error: Timed out waiting for daemon worker response to attach",
@@ -131,7 +122,6 @@ fn incident_fixture_lines() -> Vec<String> {
         "2026-09-10T20:02:30.000Z",
         "Supervisor command list_agent_peers failed: Error: Worker authentication failed\n    at handleCommand (chunk.js:1:1)",
     ));
-  // Provider stream failures from the overloaded worker.
   for index in 0..30 {
     lines.push(
       json!({
@@ -146,8 +136,6 @@ fn incident_fixture_lines() -> Vec<String> {
       .to_string(),
     );
   }
-  // EPIPE crash: logged once by the worker and once via the stderr
-  // forward.
   lines.push(json!({
         "ts": "2026-09-10T20:23:24.945Z",
         "component": "coding-agent.daemon",
@@ -164,7 +152,6 @@ fn incident_fixture_lines() -> Vec<String> {
         "2026-09-10T20:23:24.946Z",
         "Session worker 5b1d3aeb91ee stderr:     at afterWriteDispatched (node:internal/stream_base_commons:159:15)",
     ));
-  // Recovery: worker replaced, backlogged uncertain operations held.
   let operations = [
     std::iter::repeat_n("tool_execution_start", 408),
     std::iter::repeat_n("auto_retry_end", 62),
@@ -232,7 +219,6 @@ fn a_clean_run_shows_no_anomalies() {
 #[test]
 fn reconstructs_the_incident_narrative_in_one_report() {
   let text = report_for(&incident_fixture_lines());
-  // Timeouts aggregated with count and span.
   assert!(
     text.contains(
       "command attach failed: timed out waiting for worker response (x4, until 09-10 20:21:53)"
@@ -246,13 +232,11 @@ fn reconstructs_the_incident_narrative_in_one_report() {
         "{text}"
     );
   assert!(text.contains("command list_agent_peers failed: worker authentication failed"));
-  // The crash appears once, critical, with the EPIPE cause.
   assert_eq!(text.matches("crashed").count(), 1);
   assert!(
         text.contains("09-10 20:23:24  critical  worker 5b1d3aeb91ee crashed: uncaught exception: Error: write EPIPE"),
         "{text}"
     );
-  // Recovery with the held backlog and its operation breakdown.
   assert!(
         text.contains(
             "worker 5b1d3aeb91ee recovered; 533 uncertain operations not replayed (tool_execution_start x408, auto_retry_end x62, agent_end x47, message_start x16)"
@@ -261,8 +245,6 @@ fn reconstructs_the_incident_narrative_in_one_report() {
     );
   assert!(text
     .contains("could not adopt worker 5b1d3aeb91ee: Session worker process is no longer running"));
-  // Anomalies: a timeout stall, an auth failure, and provider failures
-  // attributed to the crashed worker.
   assert!(text.contains("/tmp/eukhe-501/daemon.sock: 5 command timeouts over 19m18s"));
   assert!(text.contains("session 2339fb7da605: 3 command timeouts over 10m7s"));
   assert!(text.contains("provider stream failure (rate_limit 429) for worker 5b1d3aeb91ee (x24"));
@@ -272,8 +254,8 @@ fn reconstructs_the_incident_narrative_in_one_report() {
 #[test]
 fn excludes_events_outside_the_window() {
   let options = IncidentReportOptions {
-    since_ms: 1_789_070_700_000, // 2026-09-10T20:05:00Z
-    until_ms: 1_789_071_000_000, // 2026-09-10T20:10:00Z
+    since_ms: 1_789_070_700_000,
+    until_ms: 1_789_071_000_000,
     ..Default::default()
   };
   let text = report_for_with(&incident_fixture_lines(), &options);
@@ -325,8 +307,6 @@ fn matches_session_names_quoted_in_log_messages() {
 
 #[test]
 fn a_passivation_event_with_an_empty_name_matches_no_filter() {
-  // daemon-mode logs `name=""` when the session has no name; that empty
-  // token must not prefix-match every --session value.
   let options = IncidentReportOptions {
     session: Some("aabbccddeeff".to_string()),
     ..default_options()
@@ -414,8 +394,6 @@ fn keeps_a_same_component_worker_restart_within_two_seconds() {
 
 #[test]
 fn the_report_layout_matches_the_ts_shape() {
-  // One supervisor-start event in a 30-minute window: the exact TS
-  // frame, from the header through the trimmed tail.
   let options = default_options();
   let lines = vec![supervisor_line(
     "2026-09-10T20:00:05.000Z",

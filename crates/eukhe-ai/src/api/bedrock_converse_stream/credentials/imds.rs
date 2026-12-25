@@ -13,30 +13,22 @@ use crate::utils::diagnostics::ErrorObject;
 use crate::utils::js::js_trim;
 use crate::utils::json_parse::js_json_parse;
 
-/// `DEFAULT_TIMEOUT` (and the region lookup's `TIMEOUT_MS`).
 pub(crate) const METADATA_TIMEOUT: Duration = Duration::from_secs(1);
 
 const IMDS_TOKEN_PATH: &str = "/latest/api/token";
 const IMDS_CREDENTIALS_PATH: &str = "/latest/meta-data/iam/security-credentials/";
 const IMDS_REGION_PATH: &str = "/latest/meta-data/placement/region";
 
-/// A failed metadata `httpRequest`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum MetadataError {
-  /// `Unable to connect to instance metadata service`.
   Connect,
-  /// `TimeoutError from instance metadata service`.
   Timeout,
-  /// `Error response received from instance metadata service` with `statusCode`.
   Status(u16),
-  /// Node `http.request` rejects a non-`http:` protocol.
   Protocol(String),
-  /// The HTTP client could not be built.
   Client(String),
 }
 
 impl MetadataError {
-  /// The rejection as the SDK throws it.
   pub(crate) fn into_failure(self) -> ProviderFailure {
     match self {
       Self::Connect => ProviderFailure::provider("Unable to connect to instance metadata service"),
@@ -60,8 +52,6 @@ impl MetadataError {
   }
 }
 
-/// A failed metadata request or body read: a timeout, else a connection
-/// failure.
 fn request_error(error: &reqwest::Error) -> MetadataError {
   if error.is_timeout() {
     MetadataError::Timeout
@@ -70,17 +60,14 @@ fn request_error(error: &reqwest::Error) -> MetadataError {
   }
 }
 
-/// `parseUrl(endpoint)` fields a metadata request uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct MetadataEndpoint {
   pub(crate) protocol: String,
-  /// Without IPv6 brackets.
   pub(crate) hostname: String,
   pub(crate) port: Option<u16>,
 }
 
 impl MetadataEndpoint {
-  /// The endpoint of a parsed URL.
   pub(crate) fn from_url(url: &Url) -> Self {
     let host = url.host_str().unwrap_or_default();
     let hostname = host
@@ -109,13 +96,7 @@ impl MetadataEndpoint {
   }
 }
 
-/// `httpRequest(options)`: one plain-HTTP request with a socket timeout; the
-/// body of a 2xx response.
-///
 /// # Errors
-///
-/// [`MetadataError`] for connection failures, timeouts, non-2xx statuses, and
-/// non-`http:` endpoints.
 pub(crate) async fn metadata_request(
   endpoint: &MetadataEndpoint,
   method: Method,
@@ -154,12 +135,7 @@ pub(crate) async fn metadata_request(
   Ok(String::from_utf8_lossy(&body).into_owned())
 }
 
-/// `isImdsCredentials` + `fromImdsCredentials` of a metadata response body.
-///
 /// # Errors
-///
-/// The `SyntaxError` of a malformed body (stops the chain), or `Invalid
-/// response received from instance metadata service.` (continues it).
 pub(crate) fn imds_credentials(body: &str) -> ProviderResult<AwsCredentials> {
   let parsed = js_json_parse(body)
     .map_err(|error| ProviderFailure::error(ErrorObject::named("SyntaxError", error.message)))?;
@@ -186,8 +162,6 @@ pub(crate) fn imds_credentials(body: &str) -> ProviderResult<AwsCredentials> {
   })
 }
 
-/// `getInstanceMetadataEndpoint()`: `AWS_EC2_METADATA_SERVICE_ENDPOINT` /
-/// `ec2_metadata_service_endpoint`, else the endpoint mode's address.
 async fn instance_metadata_endpoint(env: &CredentialEnv<'_>) -> ProviderResult<MetadataEndpoint> {
   let configured = load_config(
     env,
@@ -239,8 +213,6 @@ async fn instance_metadata_endpoint(env: &CredentialEnv<'_>) -> ProviderResult<M
   Ok(MetadataEndpoint::from_url(&url))
 }
 
-/// The `IMDSv1` fallback guard: `AWS_EC2_METADATA_V1_DISABLED` /
-/// `ec2_metadata_v1_disabled` block it.
 async fn check_v1_fallback(resolution: &Resolution<'_>) -> ProviderResult<()> {
   let env = resolution.env;
   let env_value = env.var("AWS_EC2_METADATA_V1_DISABLED");
@@ -285,7 +257,6 @@ async fn check_v1_fallback(resolution: &Resolution<'_>) -> ProviderResult<()> {
     })
 }
 
-/// `getCredentials(maxRetries = 0, options)`: the role name, then its credentials.
 async fn instance_credentials(
   resolution: &Resolution<'_>,
   endpoint: &MetadataEndpoint,
@@ -320,13 +291,7 @@ async fn instance_credentials(
   imds_credentials(&body)
 }
 
-/// `fromInstanceMetadata(init)()`.
-///
 /// # Errors
-///
-/// `ProviderError`s for unreachable or failing metadata (chain continues),
-/// configuration errors and malformed JSON (chain stops), or the signal's
-/// reason.
 pub(crate) async fn from_instance_metadata(
   resolution: &Resolution<'_>,
 ) -> ProviderResult<AwsCredentials> {
@@ -356,8 +321,6 @@ pub(crate) async fn from_instance_metadata(
   instance_credentials(resolution, &endpoint, None).await
 }
 
-/// `getInstanceMetadataRegion()`: the IMDS placement region, with the SDK's
-/// 60-second negative cache. `None` when disabled or unavailable.
 pub(crate) async fn instance_metadata_region(env: &CredentialEnv<'_>) -> Option<String> {
   if env.truthy_var("AWS_EC2_METADATA_DISABLED").is_some() {
     return None;
@@ -381,13 +344,11 @@ pub(crate) async fn instance_metadata_region(env: &CredentialEnv<'_>) -> Option<
   region
 }
 
-/// The token + region requests of `getInstanceMetadataRegion`.
 async fn lookup_region(env: &CredentialEnv<'_>) -> Option<String> {
   let endpoint = match env.truthy_var("AWS_EC2_METADATA_SERVICE_ENDPOINT") {
     Some(configured) => {
       let url = Url::parse(&configured).ok()?;
       let mut endpoint = MetadataEndpoint::from_url(&url);
-      // `imdsRequest` always uses `node:http`.
       "http:".clone_into(&mut endpoint.protocol);
       endpoint
     }

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_share_never_exceeds
-#
-# PROOF: the reservation from the start's offer on is a reservation: what
-# every grant says (budget_grant_within, budget_grant_on_time: br.within,
-# br.in_time from br.res_is) holds of it.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

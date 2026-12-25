@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW baseline_is_kept: row by row, the code's kept
-# metric of a row is the spec's (AB.ah.kk); the first one found is a kept
-# metric, and none found means none kept
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../bend/autoresearch/state.bend as ArS

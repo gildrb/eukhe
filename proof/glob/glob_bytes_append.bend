@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_bytes_append
-#
-# PROOF: by induction on a: a char's UTF-8 form goes before the rest
-# untouched (GU.u8r.rest), and appending is associative.
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems

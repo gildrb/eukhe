@@ -1,18 +1,9 @@
-# eukhe: lemmas the proofs of area once share: an effect reported not started never took hold
-#
-# The invariant ov.inv holds of the first world, every event keeps it
-# for every policy (ov.step), so it holds after every history (ov.run);
-# a world it holds of has an effect reported not started only when it
-# never took hold (ov.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# the invariant: an effect never launched, and one reported not started,
-# never took hold and has no launch in flight
 def ov.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -179,7 +170,6 @@ def ov.stepw(w: S.World, e: S.Ev, p: O.Policy) -> {Bool.or(Bool.not(ov.inv(w)), 
     case S.Wd{l, live, hit, n, k, d, x}:
       ov.step(e, live, hit, l, k, n, d, x, p)
 
-# the invariant holds after every history from a world it holds of
 def ov.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy, h: {ov.inv(w) == True{} : Bool}) -> {ov.inv(Once.wd_run(es, w, p)) == True{} : Bool}:
   match es:
     case Nil{}:

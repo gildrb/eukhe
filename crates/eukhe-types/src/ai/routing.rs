@@ -1,6 +1,5 @@
 use super::{Deserialize, JsNumber, Serialize};
 
-/// `OpenRouter` provider routing preferences (`provider` request field).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRouterRouting {
@@ -39,7 +38,6 @@ pub enum DataCollection {
   Allow,
 }
 
-/// `OpenRouter` sort strategy: a string metric or a partitioned object.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OpenRouterSort {
@@ -52,7 +50,6 @@ pub enum OpenRouterSort {
   },
 }
 
-/// `OpenRouter` price cap, with string-or-number fields as in the upstream API.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenRouterMaxPrice {
@@ -75,7 +72,6 @@ pub enum NumOrString {
   Str(String),
 }
 
-/// `OpenRouter` percentile threshold: a scalar or a percentile map.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum OpenRouterThreshold {
@@ -92,7 +88,6 @@ pub enum OpenRouterThreshold {
   },
 }
 
-/// Vercel AI Gateway routing preferences.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct VercelGatewayRouting {

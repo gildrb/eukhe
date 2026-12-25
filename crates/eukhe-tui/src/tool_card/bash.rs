@@ -47,20 +47,12 @@ pub(super) fn script_rows(rows: &mut Vec<Element>, script: Option<&str>, output:
   }
 }
 
-/// The script argument: eukhe's `bash@1` sends `script`; sessions
-/// recorded by the pi-era tool carry `command`. `None` when neither is a
-/// string (the streamed call has not filled it yet, or the arg is invalid).
 fn script(card: &ToolCallCard) -> Option<&str> {
   string_arg(&card.args, "script").or_else(|| string_arg(&card.args, "command"))
 }
 
-/// The result details this card reads: the exit status (`status`, `end`)
-/// and the truncation warning's (`truncation`, `fullOutputPath`).
 pub(super) const DETAIL_KEYS: &[&str] = &["status", "end", "truncation", "fullOutputPath"];
 
-/// The script's exit status from the result details (`end.status`), the
-/// refusal word when a step was refused, and `detached` when the script
-/// outlived the blocking budget and went on as a job.
 enum Outcome<'a> {
   NonzeroExit(i64),
   Refused(&'a str),
@@ -89,7 +81,6 @@ fn outcome(result: &ToolResultView) -> Outcome<'_> {
   }
 }
 
-/// The settled card's `x`: an error result, a nonzero exit, or a refusal.
 pub(super) fn failed(card: &ToolCallCard) -> bool {
   card.result.as_ref().is_some_and(|result| {
     result.is_error
@@ -100,7 +91,6 @@ pub(super) fn failed(card: &ToolCallCard) -> bool {
   })
 }
 
-/// The one-row summary (the whole card at the default detail).
 fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -> SummaryRow<'a> {
   let argument = match script {
     Some(script) => first_line(script).to_string(),
@@ -142,8 +132,6 @@ fn summary_row<'a>(card: &'a ToolCallCard, script: Option<&str>, output: &str) -
   }
 }
 
-/// The truncation notice (`[Full output: ... . Truncated: ...]`, warning
-/// color) when the engine cut the output or spilled it to a file.
 pub(super) fn truncation_warning(result: &ToolResultView) -> Option<String> {
   let details = &result.details;
   let path = details["fullOutputPath"].as_str().filter(|p| !p.is_empty());

@@ -25,14 +25,12 @@ fn bg() -> Context {
   BACKGROUND_CONTEXT.clone()
 }
 
-/// Typed `HostValues` (`use` is a Rust keyword).
 #[derive(Clone)]
 struct HostValues {
   name: String,
   use_: String,
 }
 
-/// Typed `LocalKeyedValue`.
 #[derive(Clone)]
 struct LocalKeyedValue {
   metadata: HashMap<String, String>,
@@ -45,7 +43,6 @@ impl LocalKeyedValue {
   }
 }
 
-/// The `metadata["value"]` of a resolved local keyed value.
 fn metadata_value(value: &LocalKeyedValue) -> Option<&str> {
   value.metadata.get("value").map(String::as_str)
 }
@@ -137,8 +134,6 @@ async fn facet_host_with_sources(
   .await
 }
 
-/// A facet observing `service` and recording each observation's
-/// `(handle, context)` pair.
 fn observer_facet<T: 'static>(
   id: &str,
   service: Service<T>,
@@ -672,7 +667,6 @@ async fn provides_arbitrary_host_services_through_the_facet_graph() -> Step {
   Ok(())
 }
 
-/// A binding whose `ready` binds it first (TS `Object.assign(namespace, { ready })`).
 struct RebindingServices {
   binding: RemoteServiceBinding,
   disposed: Option<Arc<AtomicUsize>>,
@@ -709,7 +703,6 @@ impl RemoteServices for RebindingServices {
   }
 }
 
-/// A source over one pre-built binding (`open` returns it).
 struct NamespaceSource {
   binding: RemoteServiceBinding,
   provider: RemoteServiceProvider,
@@ -852,7 +845,6 @@ async fn rejects_a_service_offered_by_multiple_sources() {
   assert_contains(&error.to_string(), &expected);
 }
 
-/// A source opening a fresh binding over the current provider.
 struct ReopeningSource {
   current: Arc<Mutex<RemoteServiceProvider>>,
   opened: Arc<AtomicUsize>,

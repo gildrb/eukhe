@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_answers
-#
-# PROOF: each request's text reads back whole with nothing left
-# (wire_str_round_trip), so the entry answers the pointer for `/goal`
-# (both sides compute) and else the model's answer, spelled by encoders
-# that are the spec spellers (sae.auto; words: wire_strs_spells).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

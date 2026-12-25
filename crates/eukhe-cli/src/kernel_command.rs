@@ -6,7 +6,6 @@ use eukhe_core::kernel::{
 use crate::config::APP_NAME;
 use crate::public_command::{async_runtime, finish, usage_failure};
 
-/// Run the `kernel` command; returns the process exit code.
 pub fn run_kernel_command(args: &[String]) -> i32 {
   match args {
     [command] if command == "install" => install(),
@@ -27,7 +26,6 @@ pub fn run_kernel_command(args: &[String]) -> i32 {
   }
 }
 
-/// Each stage of a fetch, as a line on stdout.
 fn progress() -> EnsureKernelPythonOptions {
   EnsureKernelPythonOptions {
     python_skills: Vec::new(),
@@ -35,10 +33,6 @@ fn progress() -> EnsureKernelPythonOptions {
   }
 }
 
-/// Prints `ready: <python> (Python <version>)` and exits 0 when a kernel
-/// starts at once; `not fetched: ...` and exits 1 when the first kernel
-/// start (or `eukhe kernel install`) has to fetch the Python first. No
-/// network request.
 fn check() -> i32 {
   let cwd = std::env::current_dir().ok();
   match kernel_state(cwd.as_deref()) {
@@ -57,9 +51,6 @@ fn check() -> i32 {
   }
 }
 
-/// Fetches what is absent of the pinned toolchain; one that is all there
-/// is kept as it is. Each stage is a line on stdout; the last line is
-/// `ready: <python> (Python <version>)`.
 fn install() -> i32 {
   let Some(runtime) = async_runtime() else {
     return 1;
@@ -80,8 +71,6 @@ fn install() -> i32 {
   )
 }
 
-/// Adds the requirements to the lock of the project in the current
-/// directory.
 fn lock(requirements: &[String]) -> i32 {
   let Some(runtime) = async_runtime() else {
     return 1;

@@ -11,29 +11,21 @@ use crate::utils::stream_failure::{ProviderError, ProviderHttpError, ProviderWsT
 
 use super::{clock_ms, DEFAULT_MAX_RETRY_DELAY_MS};
 
-/// TS `CodexApiError.name`.
 pub(crate) const CODEX_API_ERROR: &str = "CodexApiError";
-/// TS `CodexProtocolError.name`.
 pub(crate) const CODEX_PROTOCOL_ERROR: &str = "CodexProtocolError";
-/// TS `ProviderStreamEventCallbackError.name`.
 pub(crate) const PROVIDER_STREAM_EVENT_CALLBACK_ERROR: &str = "ProviderStreamEventCallbackError";
-/// TS `WebSocketCloseError.name`.
 pub(crate) const WEBSOCKET_CLOSE_ERROR: &str = "WebSocketCloseError";
 
 const WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE: &str = "websocket_connection_limit_reached";
 const PREVIOUS_RESPONSE_NOT_FOUND_CODE: &str = "previous_response_not_found";
 const WEBSOCKET_MESSAGE_TOO_BIG_CLOSE_CODE: u16 = 1009;
 
-/// The message of every abort the Codex stream raises.
 pub(crate) const REQUEST_ABORTED: &str = "Request was aborted";
 
-/// `new Error("Request was aborted")`.
 pub(crate) fn aborted_error() -> Thrown {
   ErrorObject::new(REQUEST_ABORTED).thrown()
 }
 
-/// TS `new CodexApiError(message, { code, payload })`. The payload is kept
-/// by TS for debugging only and never read, so it is not carried.
 pub(crate) fn codex_api_error(message: String, code: Option<String>) -> Thrown {
   let error = ErrorObject::named(CODEX_API_ERROR, message);
   if let Some(code) = code {
@@ -44,12 +36,10 @@ pub(crate) fn codex_api_error(message: String, code: Option<String>) -> Thrown {
   .thrown()
 }
 
-/// TS `new CodexProtocolError(message, { cause, payload })`.
 pub(crate) fn codex_protocol_error(message: String) -> Thrown {
   ErrorObject::named(CODEX_PROTOCOL_ERROR, message).thrown()
 }
 
-/// TS `new ProviderStreamEventCallbackError(cause)`.
 pub(crate) fn provider_stream_event_callback_error(cause: &Thrown) -> Thrown {
   ErrorObject::named(
     PROVIDER_STREAM_EVENT_CALLBACK_ERROR,
@@ -58,8 +48,6 @@ pub(crate) fn provider_stream_event_callback_error(cause: &Thrown) -> Thrown {
   .thrown()
 }
 
-/// TS `new WebSocketCloseError(message, { code, reason, wasClean })`; the
-/// numeric close code is the error's `code`.
 pub(crate) fn websocket_close_error(message: String, code: Option<u16>) -> Thrown {
   let error = ErrorObject::named(WEBSOCKET_CLOSE_ERROR, message);
   if let Some(code) = code {
@@ -70,7 +58,6 @@ pub(crate) fn websocket_close_error(message: String, code: Option<u16>) -> Throw
   .thrown()
 }
 
-/// The error's `code` as a string, when it is one.
 fn string_code(code: Option<&DiagnosticCode>) -> Option<&str> {
   if let Some(DiagnosticCode::String(code)) = code {
     Some(code)
@@ -93,7 +80,6 @@ fn has_error_name(error: &Thrown, name: &str) -> bool {
     .is_some_and(|object| object.name == name)
 }
 
-/// TS `isCodexNonTransportError`.
 pub(crate) fn is_codex_non_transport_error(error: &Thrown) -> bool {
   [
     CODEX_API_ERROR,
@@ -104,17 +90,14 @@ pub(crate) fn is_codex_non_transport_error(error: &Thrown) -> bool {
   .any(|name| has_error_name(error, name))
 }
 
-/// TS `isWebSocketConnectionLimitReachedError`.
 pub(crate) fn is_websocket_connection_limit_reached_error(error: &Thrown) -> bool {
   codex_error_code(error, CODEX_API_ERROR) == Some(WEBSOCKET_CONNECTION_LIMIT_REACHED_CODE)
 }
 
-/// TS `isPreviousResponseNotFoundError`.
 pub(crate) fn is_previous_response_not_found_error(error: &Thrown) -> bool {
   codex_error_code(error, CODEX_API_ERROR) == Some(PREVIOUS_RESPONSE_NOT_FOUND_CODE)
 }
 
-/// TS `extractWebSocketError`: the event's (or its nested error's) message.
 pub(crate) fn extract_websocket_error(message: Option<&str>) -> Thrown {
   let message = message
     .filter(|message| !message.is_empty())
@@ -122,7 +105,6 @@ pub(crate) fn extract_websocket_error(message: Option<&str>) -> Thrown {
   ErrorObject::new(message).thrown()
 }
 
-/// TS `extractWebSocketCloseError` for a close event.
 pub(crate) fn extract_websocket_close_error(code: Option<u16>, reason: Option<&str>) -> Thrown {
   let code_text = code.map_or_else(String::new, |code| format!(" {code}"));
   let reason = reason.filter(|reason| !reason.is_empty());
@@ -137,13 +119,10 @@ pub(crate) fn extract_websocket_close_error(code: Option<u16>, reason: Option<&s
   websocket_close_error(js_trim(&message).to_owned(), code)
 }
 
-/// TS `isTerminalRateLimitError` (the compiled core's
-/// [`Rule::CodexTerminal`]).
 fn is_terminal_rate_limit_error(error_text: &str) -> bool {
   err_text::holds(Rule::CodexTerminal, &[error_text])
 }
 
-/// TS `isRetryableError`.
 pub(crate) fn is_retryable_error(status: u16, error_text: &str) -> bool {
   if status == 429 && is_terminal_rate_limit_error(error_text) {
     return false;
@@ -152,9 +131,6 @@ pub(crate) fn is_retryable_error(status: u16, error_text: &str) -> bool {
     || err_text::holds(Rule::CodexRetryable, &[error_text])
 }
 
-/// JS `Number(string)`: whitespace-trimmed decimal, `Infinity`, or
-/// `0x`/`0o`/`0b` integer literal; the empty string is `0`; anything else
-/// is `NaN`.
 pub(crate) fn js_number(text: &str) -> f64 {
   number_with_radix(text, |digits, radix| {
     digits
@@ -172,7 +148,6 @@ fn header<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> {
   headers.get(name).and_then(|value| value.to_str().ok())
 }
 
-/// TS `getRetryAfterDelayMs`.
 pub(crate) fn get_retry_after_delay_ms(headers: &HeaderMap) -> Option<f64> {
   header(headers, "retry-after-ms")
     .map(js_number)
@@ -186,20 +161,16 @@ pub(crate) fn get_retry_after_delay_ms(headers: &HeaderMap) -> Option<f64> {
           if seconds.is_finite() {
             Some((seconds * 1000.0).max(0.0))
           } else {
-            // `Date.parse(retryAfter) - Date.now()`.
             parse_http_date(retry_after).map(|date| (date - clock_ms()).max(0.0))
           }
         })
     })
 }
 
-/// TS `RetryDelayExceededError`: a plain `Error` subclass (its `name` stays
-/// `Error`) that stops the retry loop.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct RetryDelayExceededError(pub String);
 
-/// TS `validateRetryDelayMs`.
 pub(crate) fn validate_retry_delay_ms(
   delay_ms: f64,
   max_retry_delay_ms: Option<f64>,
@@ -217,8 +188,6 @@ pub(crate) fn validate_retry_delay_ms(
   Ok(delay_ms)
 }
 
-/// Whether `error` is an abort: TS `error.name === "AbortError" ||
-/// error.message === "Request was aborted"`.
 pub(crate) fn is_abort_error(error: &Thrown) -> bool {
   if error.is::<ThrownValue>() {
     return false;
@@ -226,17 +195,13 @@ pub(crate) fn is_abort_error(error: &Thrown) -> bool {
   error_name(error.as_ref()) == "AbortError" || error.to_string() == REQUEST_ABORTED
 }
 
-/// TS `parseErrorResponse` result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ErrorResponseInfo {
   pub message: String,
   pub friendly_message: Option<String>,
-  /// eukhe addition: the error's `code || type` for the stream-failure
-  /// diagnostic.
   pub code: Option<String>,
 }
 
-/// `a || b` over optional JSON values (missing = `undefined`).
 fn or_value<'a>(
   left: Option<&'a JsonValue>,
   right: Option<&'a JsonValue>,
@@ -244,13 +209,10 @@ fn or_value<'a>(
   left.filter(|value| js_truthy(value)).or(right)
 }
 
-/// `Math.round`.
 fn js_round(value: f64) -> f64 {
   (value + 0.5).floor()
 }
 
-/// TS `parseErrorResponse` over the already-read body text. `status_text`
-/// is the response's `statusText`.
 pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) -> ErrorResponseInfo {
   let mut message = [raw, status_text]
     .into_iter()
@@ -304,9 +266,6 @@ pub(crate) fn parse_error_response(raw: &str, status: u16, status_text: &str) ->
   }
 }
 
-/// eukhe addition: the final SSE HTTP failure. TS throws a plain `Error`
-/// with the friendly (or parsed) message; the status, wire code, and retry
-/// delay ride along for the stream-failure diagnostic.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct CodexHttpError {
@@ -316,10 +275,6 @@ pub(crate) struct CodexHttpError {
   pub retry_after_ms: Option<f64>,
 }
 
-/// eukhe addition: classify a terminal Codex error for
-/// [`crate::utils::stream_failure::record_stream_failure`], like the old
-/// eukhe port (`CodexApiError`/`CodexProtocolError` as HTTP errors with
-/// their class name, WebSocket close errors as transport failures).
 pub(crate) fn to_provider_error(error: &Thrown) -> ProviderError {
   if let Some(provider_error) = error.downcast_ref::<ProviderError>() {
     return provider_error.clone();

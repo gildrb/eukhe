@@ -3,14 +3,10 @@ use std::net::TcpListener;
 
 use super::*;
 
-/// The prompt tag the script answers with the `bash` call that sends a POST.
 pub(crate) const TAG: &str = "[net-post]";
 
-/// The file holding the port of the test's host, beside the release file.
 pub(crate) const PORT_FILE: &str = "net-port";
 
-/// The call's script: one POST to the test's host, then a wait the kill
-/// cuts.
 pub(crate) fn script(release: &Path) -> String {
   let port = std::fs::read_to_string(release.with_file_name(PORT_FILE)).expect("the host port");
   format!(
@@ -19,8 +15,6 @@ pub(crate) fn script(release: &Path) -> String {
   )
 }
 
-/// Accept the host's connections on a thread, answering each `200 OK`,
-/// and count the POSTs in `posts`.
 pub(crate) fn serve(listener: TcpListener, posts: std::sync::Arc<std::sync::atomic::AtomicUsize>) {
   std::thread::spawn(move || {
     for stream in listener.incoming() {
@@ -49,8 +43,6 @@ fn a_post_cut_by_a_crash_is_treated_as_not_run_and_never_sent_again() {
   let worker = worker_pid(&mut client, &session_id);
   let message = prompt("net", &[TAG], 0);
   client.send(&json!({ "type": "prompt", "activeSessionId": session_id, "message": message }));
-  // The POST step is recorded at its own end; the kill comes after it,
-  // while the script waits on.
   client.wait_event_from(0, WAIT, "the POST recorded", |event| {
     event["type"] == "ran_effects_update"
       && event["effects"]
@@ -62,7 +54,6 @@ fn a_post_cut_by_a_crash_is_treated_as_not_run_and_never_sent_again() {
   drop(client);
 
   let mut client = reattach(&world, &session_id);
-  // The run's answer waits for this attach: its end report reaches it.
   let attached = client.len();
   world.mock.open_gate(super::ran_effects::REPORT_GATE);
   wait_idle(&mut client, &session_id);
@@ -72,7 +63,6 @@ fn a_post_cut_by_a_crash_is_treated_as_not_run_and_never_sent_again() {
   let (_, report) = client.wait_event_from(end, WAIT, "the run's report", |event| {
     event["type"] == "run_report"
   });
-  // The run went on to its answer: nothing waited on a person.
   assert_transcript(&world, std::slice::from_ref(&message));
   let results: Vec<String> = messages_of(&world.transcript(), "toolResult")
     .iter()

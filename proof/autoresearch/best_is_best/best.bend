@@ -1,9 +1,3 @@
-# eukhe: lemmas of LAW best_is_best (prefix ah.): rows in order (each kept
-# metric better than every earlier one) have their last kept metric as the
-# segment's best of the spec (SG.Best): it is kept (dec_eq is reflexive),
-# and no kept metric is better: not an earlier one (metric_order_reverse),
-# not itself (metric_order_self).
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -14,9 +8,6 @@ import ../base/history.bend as AH
 import ./order.bend as AO
 import ../metric_order_reverse.bend as PMetricOrderReverse
 import ../metric_order_self.bend as PMetricOrderSelf
-
-# The spec's kept metric is the code's
-# ------------------------------------
 
 def ah.kst(b: Bool, st: Maybe<&2, ArS.Status>, -m: Maybe<&2, ArD.Dec>) -> {SG.kept.st(b, st, m) == ArS.kept.of(Bool.and(b, Bool.and(ArS.kept.st(st), True{})), m) : Maybe<&2, ArD.Dec>}:
   match b:
@@ -45,9 +36,6 @@ def ah.kk(r: ArS.Row, +seg: Nat) -> {SG.kept(r, seg) == ArS.kept(r, seg) : Maybe
           Equal.sym(Maybe<&2, ArD.Dec>, ArS.kept.of(Bool.and(Nat.is_eq(sg, seg), Bool.and(ArS.kept.st(st), False{})), m), None{}, AO.ah.kof2(Nat.is_eq(sg, seg), ArS.kept.st(st), m))
         case False{}:
           ah.kst(Nat.is_eq(sg, seg), st, m)
-
-# Decimal facts
-# -------------
 
 def ah.ds_refl(ds: List<&2, Nat>) -> {SG.ds_eq(ds, ds) == True{} : Bool}:
   match ds:
@@ -84,7 +72,6 @@ def ah.gt_flip(c: Cmp, h: {Cmp.is_gt(c) == True{} : Bool}) -> {Bool.not(Cmp.is_g
     case GT{}:
       {==}
 
-# a metric better than y: y is not better than it
 def ah.anti(d: ArS.Dir, +x: ArD.Dec, +y: ArD.Dec, h: {ArS.better(d, x, y) == True{} : Bool}) -> {Bool.not(SG.is_better(~ArD.Dec.cmp, d, y, x)) == True{} : Bool}:
   match d:
     case ArS.Lower{}:
@@ -94,7 +81,6 @@ def ah.anti(d: ArS.Dir, +x: ArD.Dec, +y: ArD.Dec, h: {ArS.better(d, x, y) == Tru
       %Equal.sym(Cmp, ArD.Dec.cmp(y, x), Autoresearch.ar_flip(ArD.Dec.cmp(x, y)), Autoresearch.metric_order_reverse(x, y)) : {Bool.not(Cmp.is_gt(_)) == True{} : Bool}
       ah.gt_flip(ArD.Dec.cmp(x, y), h)
 
-# no metric is better than itself
 def ah.self(d: ArS.Dir, +y: ArD.Dec) -> {Bool.not(SG.is_better(~ArD.Dec.cmp, d, y, y)) == True{} : Bool}:
   match d:
     case ArS.Lower{}:
@@ -111,9 +97,6 @@ def ah.or_true(a: Bool) -> {Bool.or(a, True{}) == True{} : Bool}:
     case False{}:
       {==}
 
-# The last kept metric
-# --------------------
-
 def ah.bt_at(+d: ArS.Dir, +y: ArD.Dec, -k1: Maybe<&2, ArD.Dec>, k2: Maybe<&2, ArD.Dec>, h1: {AO.ah.bt(d, y, k1) == True{} : Bool}, h2: {AO.ah.bt(d, y, k2) == True{} : Bool}) -> {AO.ah.bt(d, y, ArS.last.at(k1, k2)) == True{} : Bool}:
   match k2:
     case None{}:
@@ -121,7 +104,6 @@ def ah.bt_at(+d: ArS.Dir, +y: ArD.Dec, -k1: Maybe<&2, ArD.Dec>, k2: Maybe<&2, Ar
     case Some{z}:
       h2
 
-# every kept metric better than y: so the last
 def ah.allb_last(+d: ArS.Dir, +y: ArD.Dec, rs: List<&2, ArS.Row>, +seg: Nat, +h: {AO.ah.allb(d, y, rs, seg) == True{} : Bool}) -> {AO.ah.bt(d, y, ArS.last(rs, seg)) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -133,7 +115,6 @@ def ah.u1(+d: ArS.Dir, +x: ArD.Dec, +y: ArD.Dec, +t: List<&2, ArS.Row>, +seg: Na
   %hl : {AO.ah.bt(d, y, _) == True{} : Bool}
   ah.allb_last(d, y, t, seg, ha)
 
-# an earlier kept metric is not better than the last one
 def ah.u(+d: ArS.Dir, +x: ArD.Dec, k: Maybe<&2, ArD.Dec>, +t: List<&2, ArS.Row>, +seg: Nat, ha: {AO.ah.above(d, k, t, seg) == True{} : Bool}, hl: {ArS.last(t, seg) == Some{x} : Maybe<&2, ArD.Dec>}) -> {SG.unbeaten.at(~ArD.Dec.cmp, d, x, k) == True{} : Bool}:
   match k:
     case None{}:
@@ -152,16 +133,12 @@ def ah.nb_at(+d: ArS.Dir, +y: ArD.Dec, k: Maybe<&2, ArD.Dec>, h: {SG.none.at(k) 
     case Some{z}:
       Logic.absurd({SG.unbeaten.at(~ArD.Dec.cmp, d, y, Some{z}) == True{} : Bool}, h)
 
-# nothing kept: nothing better
 def ah.nb_nk(+d: ArS.Dir, +y: ArD.Dec, rs: List<&2, ArS.Row>, +seg: Nat, +h: {SG.none_kept(rs, seg) == True{} : Bool}) -> {SG.none_better(~ArD.Dec.cmp, d, y, rs, seg) == True{} : Bool}:
   match rs:
     case Nil{}:
       {==}
     case +r <> +t:
       AH.ah.and_i(SG.unbeaten.at(~ArD.Dec.cmp, d, y, SG.kept(r, seg)), SG.none_better(~ArD.Dec.cmp, d, y, t, seg), ah.nb_at(d, y, SG.kept(r, seg), AH.ah.and_l(SG.none.at(SG.kept(r, seg)), SG.none_kept(t, seg), h)), ah.nb_nk(d, y, t, seg, AH.ah.and_r(SG.none.at(SG.kept(r, seg)), SG.none_kept(t, seg), h)))
-
-# The best
-# --------
 
 def ah.best_cons(+d: ArS.Dir, +r: ArS.Row, +t: List<&2, ArS.Row>, +seg: Nat, k2: Maybe<&2, ArD.Dec>, k1: Maybe<&2, ArD.Dec>, +eq2: {ArS.last(t, seg) == k2 : Maybe<&2, ArD.Dec>}, +eq1: {ArS.kept(r, seg) == k1 : Maybe<&2, ArD.Dec>}, ih: SG.Best(~ArD.Dec.cmp, d, k2, t, seg), ha: {AO.ah.above(d, k1, t, seg) == True{} : Bool}) -> SG.Best(~ArD.Dec.cmp, d, ArS.last.at(k1, k2), r <> t, seg):
   match k2:
@@ -177,7 +154,6 @@ def ah.best_cons(+d: ArS.Dir, +r: ArS.Row, +t: List<&2, ArS.Row>, +seg: Nat, k2:
           %Equal.sym(Maybe<&2, ArD.Dec>, SG.kept(r, seg), Some{y}, Equal.trans(Maybe<&2, ArD.Dec>, SG.kept(r, seg), ArS.kept(r, seg), Some{y}, ah.kk(r, seg), eq1)) : ({Bool.or(SG.has.at(y, _), SG.has_kept(y, t, seg)) == True{} : Bool} & {Bool.and(SG.unbeaten.at(~ArD.Dec.cmp, d, y, _), SG.none_better(~ArD.Dec.cmp, d, y, t, seg)) == True{} : Bool})
           (Equal.cong(Bool, Bool, v => Bool.or(v, SG.has_kept(y, t, seg)), SG.dec_eq(y, y), True{}, ah.dec_refl(y)), AH.ah.and_i(Bool.not(SG.is_better(~ArD.Dec.cmp, d, y, y)), SG.none_better(~ArD.Dec.cmp, d, y, t, seg), ah.self(d, y), ah.nb_nk(d, y, t, seg, ih)))
 
-# rows in order: their last kept metric is the best
 def ah.best(+d: ArS.Dir, rs: List<&2, ArS.Row>, +seg: Nat, +h: {AO.ah.ord(d, rs, seg) == True{} : Bool}) -> SG.Best(~ArD.Dec.cmp, d, ArS.last(rs, seg), rs, seg):
   match rs:
     case Nil{}:

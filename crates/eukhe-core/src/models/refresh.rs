@@ -16,20 +16,14 @@ use crate::auth::AuthStorage;
 use crate::models::ModelRegistry;
 use crate::settings::storage::{atomic_write_with, AtomicWriteOptions};
 
-/// The overlay's file name in the agent dir.
 pub const OVERLAY_FILE_NAME: &str = "models-refresh.json";
 
-/// Which providers a refresh asks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderSelection {
-  /// Every provider with credentials.
   SignedIn,
-  /// These providers, in this order.
   Named(Vec<String>),
 }
 
-/// A finished refresh: its report and every model of the overlay the
-/// built-in catalog lacks (what a running session joins).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Refreshed {
   pub report: ModelsRefreshReport,
@@ -40,9 +34,6 @@ fn overlay_path(agent_dir: &Path) -> PathBuf {
   agent_dir.join(OVERLAY_FILE_NAME)
 }
 
-/// The overlay of `agent_dir`; empty when the file is missing. A file that
-/// does not read is logged and counts as empty (the next refresh rewrites
-/// it).
 #[must_use]
 pub fn load_overlay(agent_dir: &Path) -> RefreshOverlay {
   let path = overlay_path(agent_dir);
@@ -62,14 +53,11 @@ pub fn load_overlay(agent_dir: &Path) -> RefreshOverlay {
   })
 }
 
-/// The overlay models of `agent_dir` that `pinned` (the built-in catalog)
-/// lacks.
 #[must_use]
 pub fn overlay_catalog_models(agent_dir: &Path, pinned: &[Model]) -> Vec<Model> {
   overlay_models(pinned, &load_overlay(agent_dir))
 }
 
-/// Write `overlay` atomically (temp file and rename, synced).
 fn save_overlay(agent_dir: &Path, overlay: &RefreshOverlay) -> anyhow::Result<()> {
   let mut text = serde_json::to_string_pretty(overlay)?;
   text.push('\n');
@@ -80,14 +68,10 @@ fn save_overlay(agent_dir: &Path, overlay: &RefreshOverlay) -> anyhow::Result<()
   )
 }
 
-/// The providers of `models`, each once, in id order.
 fn providers<'a>(models: impl Iterator<Item = &'a Model>) -> BTreeSet<&'a str> {
   models.map(|model| model.provider.as_str()).collect()
 }
 
-/// The providers a refresh considers, with whether each has credentials:
-/// every provider with credentials, sorted, or the named ones in order
-/// (each once).
 fn selected_providers(
   registry: &ModelRegistry,
   selection: &ProviderSelection,
@@ -119,15 +103,12 @@ fn selected_providers(
   }
 }
 
-/// What asking one provider came to, before it is reported.
 enum Asked {
   Listing(Option<ProviderListing>),
   Skipped(SkipReason),
   Failed(String),
 }
 
-/// Ask `provider`'s listing endpoint through its first chat model that has
-/// one.
 async fn ask_provider(
   models: &Models,
   pinned: &[Model],
@@ -162,8 +143,6 @@ async fn ask_provider(
     )
 }
 
-/// The report and overlay both use the same successful listing. A provider
-/// without a template still answered, replacing its old listing with none.
 fn listing_outcome(listing: Option<&ProviderListing>) -> RefreshOutcome {
   RefreshOutcome::Refreshed {
     added: listing
@@ -178,7 +157,6 @@ fn listing_outcome(listing: Option<&ProviderListing>) -> RefreshOutcome {
   }
 }
 
-/// The UTC ISO 8601 form of `instant`.
 fn iso(instant: SystemTime) -> String {
   let millis = instant.duration_since(UNIX_EPOCH).map_or(0, |duration| {
     i64::try_from(duration.as_millis()).unwrap_or(i64::MAX)
@@ -186,15 +164,7 @@ fn iso(instant: SystemTime) -> String {
   crate::session::manager::format_iso(millis)
 }
 
-/// Refresh the selected providers' model lists into `agent_dir`'s
-/// overlay, asking through `models` (credentials resolve like a chat
-/// request); `now` dates the refresh. Providers are asked at once; one
-/// failing never stops the others. A provider whose listing answered
-/// replaces its overlay models; the others keep theirs.
-///
 /// # Errors
-///
-/// The overlay does not write.
 pub async fn refresh_models(
   agent_dir: &Path,
   models: &Models,
@@ -242,8 +212,6 @@ pub async fn refresh_models(
   })
 }
 
-/// The `HH:MM` local time of the UTC ISO instant `iso`; the instant as
-/// given when it does not read.
 #[must_use]
 pub fn local_clock(iso: &str) -> String {
   crate::platform::local_time::parse_utc_iso(iso)
@@ -254,8 +222,6 @@ pub fn local_clock(iso: &str) -> String {
     )
 }
 
-/// The report as text lines: the time (`clock`), then per provider its
-/// outcome and each added model.
 #[must_use]
 pub fn report_lines(report: &ModelsRefreshReport, clock: &str) -> Vec<String> {
   if report.providers.is_empty() {

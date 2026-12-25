@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW loop_enter_starts_fresh
-#
-# PROOF: the state is opened; lb.enter_fresh splits the phase under the
-# premise (lb.Unless): off or ended, `/loop` is Lp.start, which builds its
-# state from the limit, the condition and the prompt alone: iteration 1
-# with an inline prompt and 0 without, 0 failed turns, NoCheck; in every
-# other phase the premise is False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

@@ -10,7 +10,6 @@ use tokio::task::JoinHandle;
 use super::paths::basename;
 use super::{HandleId, Listener, Notice, Sink};
 
-/// The mask libuv's `uv_fs_event_start` watches with.
 fn watch_mask() -> AddWatchFlags {
   AddWatchFlags::IN_ATTRIB
     | AddWatchFlags::IN_CREATE
@@ -22,7 +21,6 @@ fn watch_mask() -> AddWatchFlags {
     | AddWatchFlags::IN_MOVED_TO
 }
 
-/// The inotify descriptor, registrable with the tokio reactor.
 struct InotifyFd(Inotify);
 
 impl AsRawFd for InotifyFd {
@@ -31,8 +29,6 @@ impl AsRawFd for InotifyFd {
   }
 }
 
-/// libuv's `watcher_list`: the path the descriptor was first added for and
-/// every handle sharing it.
 struct WatchList {
   path: String,
   handles: Vec<(HandleId, Listener)>,
@@ -56,8 +52,6 @@ impl Instance {
   }
 }
 
-/// The native watches of one watcher. The inotify instance and its reader
-/// task start with the first watch, like libuv's per-loop instance.
 pub(super) struct Backend {
   sink: Sink,
   instance: Option<Arc<Instance>>,
@@ -94,8 +88,6 @@ impl Backend {
     Ok(instance)
   }
 
-  /// Watch `path` (following symbolic links), reporting to `listener`;
-  /// fails with the OS error `fs.watch` throws.
   pub(super) fn add(&mut self, path: &str, listener: Listener) -> io::Result<HandleId> {
     let instance = self.instance()?;
     let descriptor = instance.fd.get_ref().0.add_watch(path, watch_mask())?;
@@ -115,8 +107,6 @@ impl Backend {
     Ok(handle)
   }
 
-  /// Stop one handle; the descriptor goes when its last handle does. No
-  /// event is read for the handle afterwards.
   pub(super) fn remove(&self, handle: HandleId) {
     let Some(instance) = &self.instance else {
       return;
@@ -131,13 +121,10 @@ impl Backend {
     list.handles.retain(|(id, _)| *id != handle);
     if list.handles.is_empty() {
       registry.lists.remove(&descriptor);
-      // Like libuv, the result is ignored: the kernel already dropped the watch of a
-      // deleted inode (EINVAL), which leaves nothing to remove.
       instance.fd.get_ref().0.rm_watch(descriptor).ok();
     }
   }
 
-  /// Stop every handle and close the inotify descriptor.
   pub(super) fn close(&mut self) {
     if let Some(reader) = self.reader.take() {
       reader.abort();
@@ -152,7 +139,6 @@ impl Drop for Backend {
   }
 }
 
-/// Read events as they arrive and pass them to the sink with libuv's names.
 async fn read_events(instance: Arc<Instance>, sink: Sink) {
   loop {
     let Ok(mut ready) = instance.fd.readable().await else {
@@ -161,7 +147,6 @@ async fn read_events(instance: Arc<Instance>, sink: Sink) {
     };
     let events = match ready.try_io(|fd| fd.get_ref().0.read_events().map_err(io::Error::from)) {
       Ok(Ok(events)) => events,
-      // Drained (EAGAIN): readiness was cleared; wait for more.
       Err(_would_block) => continue,
       Ok(Err(_error)) => {
         sink(vec![Notice::Broken]);
@@ -176,7 +161,6 @@ async fn read_events(instance: Arc<Instance>, sink: Sink) {
           notices.push(Notice::Overflow);
           continue;
         }
-        // A stale event: no handles left on the descriptor.
         let Some(list) = registry.lists.get(&event.wd) else {
           continue;
         };

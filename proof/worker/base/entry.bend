@@ -1,9 +1,3 @@
-# eukhe: lemmas the entry proofs of area worker share: the entry's own
-# encoders write what the spec spellers of laws/worker.bend spell (we_*),
-# its readers read every spelled value back (wr_*: the decoder of a
-# request; and the laws' reply readers wk_read_verdict, wk_read_pick), and
-# its answer to a request is the spelled reply of the model (we_run).
-
 import Base
 import ../../../bend/worker.bend as Wk
 import ../../../bend/ffi_worker.bend as FWk
@@ -14,8 +8,6 @@ import ../../../laws/worker.bend as Worker
 import ../../base/wire.bend as LWire
 import ../../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../base.bend as LAWorker
-
-# ---- the encoders spell the spec ----
 
 def we_mp(m: Wk.Mode, p: Maybe<&2, Nat>, -y: String) -> {FWk.put_mode(m, FWk.put_parked(p, y)) == Worker.wk_spell_mode(m, Worker.wk_spell_parked(p, y)) : String}:
   match m p:
@@ -28,7 +20,6 @@ def we_mp(m: Wk.Mode, p: Maybe<&2, Nat>, -y: String) -> {FWk.put_mode(m, FWk.put
     case Wk.Paused{} Some{x}:
       {==}
 
-# a state: mode, parked, kept, in flight
 def we_st(x: Wk.St, +rest: String) -> {FWk.put_st(x, rest) == Worker.wk_spell_st(x, rest) : String}:
   match x:
     case Wk.St{+m, +p, +k, +n}:
@@ -36,7 +27,6 @@ def we_st(x: Wk.St, +rest: String) -> {FWk.put_st(x, rest) == Worker.wk_spell_st
       %Wire.wire_nats_spells(k, y) : {FWk.put_mode(m, FWk.put_parked(p, FWk.put_nats(k, y))) == Worker.wk_spell_mode(m, Worker.wk_spell_parked(p, _)) : String}
       we_mp(m, p, Wr.put_list(~Nat, ~Wr.put_nat, k, y))
 
-# a verdict
 def we_verdict(v: Wk.Verdict, +rest: String) -> {FWk.put_verdict(v, rest) == Worker.wk_spell_verdict(v, rest) : String}:
   match v:
     case Wk.Go{}:
@@ -52,20 +42,17 @@ def we_verdict(v: Wk.Verdict, +rest: String) -> {FWk.put_verdict(v, rest) == Wor
     case Wk.Ack{}:
       {==}
 
-# a pick: cursor, seqs, text
 def we_pick(x: Wk.Pick, +rest: String) -> {FWk.put_pick(x, rest) == Worker.wk_spell_pick(x, rest) : String}:
   match x:
     case Wk.Pick{+c, +ps, +b}:
       Equal.cong(String, String, z => Wr.put_nat(c, z), FWk.put_nats(ps, Wr.put_str(b, rest)), LawsBase.wire_spell_nats(ps, Wr.put_str(b, rest)), Wire.wire_nats_spells(ps, Wr.put_str(b, rest)))
 
-# a step's reply: the state, then the verdict
 def we_stepped(r: Wk.St & Wk.Verdict) -> {FWk.ffi.stepped(r) == Worker.wk_spell_stepped(r) : String}:
   (+x, +v) = r
   Equal.trans(String, FWk.put_st(x, FWk.put_verdict(v, "")), FWk.put_st(x, Worker.wk_spell_verdict(v, "")), Worker.wk_spell_st(x, Worker.wk_spell_verdict(v, "")),
     Equal.cong(String, String, z => FWk.put_st(x, z), FWk.put_verdict(v, ""), Worker.wk_spell_verdict(v, ""), we_verdict(v, "")),
     we_st(x, Worker.wk_spell_verdict(v, "")))
 
-# the entry's answer to a request is the spelled reply of the model
 def we_run(r: FWk.Req) -> {FWk.ffi.run(r) == Worker.wk_spell_reply(r) : String}:
   match r:
     case FWk.Step{x, e}:
@@ -73,15 +60,12 @@ def we_run(r: FWk.Req) -> {FWk.ffi.run(r) == Worker.wk_spell_reply(r) : String}:
     case FWk.Forward{c, ms, n}:
       we_pick(Wk.pick(c, ms, n), "")
 
-# ---- the readers read the spelling ----
-
 def wr_nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
 def wr_str(+t: String, +rest: String, h: {LawsBase.wire_fits(String.length(t)) == True{} : Bool}) -> {Wr.Got{t, rest} == Wr.get_str(Wr.put_str(t, rest)) : Wr.Dec<String>}:
   Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(t, rest)), Wr.Got{t, rest}, Wire.wire_str_round_trip(t, rest, h))
 
-# a list of Nats that fits
 def wr_nats(+k: List<&2, Nat>, +rest: String, h: {Worker.wk_nats_fit(k) == True{} : Bool}) -> {FWk.get_nats(LawsBase.wire_spell_nats(k, rest)) == Wr.Got{k, rest} : Wr.Dec<List<&2, Nat>>}:
   %Wire.wire_nats_spells(k, rest) : {FWk.get_nats(_) == Wr.Got{k, rest} : Wr.Dec<List<&2, Nat>>}
   Wire.wire_list_round_trip(k, rest, h)
@@ -101,7 +85,6 @@ def wr_parked(p: Maybe<&2, Nat>, +rest: String, h: {LawsBase.wire_mfits(p) == Tr
       %wr_nat(x, rest, h) : {FWk.get_parked.some(_) == Wr.Got{Some{x}, rest} : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# a state that fits
 def wr_st(x: Wk.St, +rest: String, h: {Worker.wk_st_fits(x) == True{} : Bool}) -> {FWk.get_st(Worker.wk_spell_st(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Wk.St>}:
   match x:
     case Wk.St{+m, +p, +k, +n}:
@@ -116,7 +99,6 @@ def wr_st(x: Wk.St, +rest: String, h: {Worker.wk_st_fits(x) == True{} : Bool}) -
       %wr_nat(n, rest, LAWorker.wb_and_r(Worker.wk_nats_fit(k), LawsBase.wire_fits(n), h2)) : {FWk.get_st.n(m, p, k, _) == Wr.Got{Wk.St{m, p, k, n}, rest} : Wr.Dec<Wk.St>}
       {==}
 
-# an event that fits
 def wr_ev(e: Wk.Ev, +rest: String, h: {Worker.wk_ev_fits(e) == True{} : Bool}) -> {FWk.get_ev(Worker.wk_spell_ev(e, rest)) == Wr.Got{e, rest} : Wr.Dec<Wk.Ev>}:
   match e:
     case Wk.Pause{}:
@@ -141,7 +123,6 @@ def wr_ev(e: Wk.Ev, +rest: String, h: {Worker.wk_ev_fits(e) == True{} : Bool}) -
     case Wk.End{}:
       {==}
 
-# a message that fits
 def wr_umsg(m: Wk.UMsg, +rest: String, h: {Worker.wk_umsg_fits(m) == True{} : Bool}) -> {FWk.get_umsg(Worker.wk_spell_umsg(m, rest)) == Wr.Got{m, rest} : Wr.Dec<Wk.UMsg>}:
   match m:
     case Wk.UMsg{+q, +t}:
@@ -150,7 +131,6 @@ def wr_umsg(m: Wk.UMsg, +rest: String, h: {Worker.wk_umsg_fits(m) == True{} : Bo
       %wr_str(t, rest, LAWorker.wb_and_r(LawsBase.wire_fits(q), LawsBase.wire_fits(String.length(t)), hh)) : {FWk.get_umsg.text(q, _) == Wr.Got{Wk.UMsg{q, t}, rest} : Wr.Dec<Wk.UMsg>}
       {==}
 
-# the item loop reads back x then t
 def wr_umsgs_go(+t: List<&2, Wk.UMsg>, +x: Wk.UMsg, +rest: String, +hf: {Worker.wk_umsgs_all(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Wk.UMsg, ~FWk.get_umsg, List.length(&2, Wk.UMsg, t), FWk.get_umsg(Worker.wk_spell_umsg(x, Worker.wk_spell_umsgs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Wk.UMsg>>}:
   match t:
@@ -163,7 +143,6 @@ def wr_umsgs_go(+t: List<&2, Wk.UMsg>, +x: Wk.UMsg, +rest: String, +hf: {Worker.
       %Equal.sym(Wr.Dec<List<&2, Wk.UMsg>>, Wr.get_list.go(~Wk.UMsg, ~FWk.get_umsg, List.length(&2, Wk.UMsg, u), FWk.get_umsg(s1)), Wr.Got{y <> u, rest}, wr_umsgs_go(u, y, rest, LAWorker.wb_and_r(Worker.wk_umsg_fits(x), Worker.wk_umsgs_all(y <> u), hf))) : {Wr.get_list.cons(Wk.UMsg, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Wk.UMsg>>}
       {==}
 
-# messages that fit
 def wr_umsgs(ms: List<&2, Wk.UMsg>, +rest: String, h: {Worker.wk_umsgs_fit(ms) == True{} : Bool}) -> {FWk.get_umsgs(Worker.wk_spell_umsgs(ms, rest)) == Wr.Got{ms, rest} : Wr.Dec<List<&2, Wk.UMsg>>}:
   match ms:
     case Nil{}:
@@ -183,7 +162,6 @@ def wr_note(n: Maybe<&2, String>, +rest: String, h: {Worker.wk_note_fits(n) == T
       %wr_str(t, rest, h) : {FWk.get_note.some(_) == Wr.Got{Some{t}, rest} : Wr.Dec<Maybe<&2, String>>}
       {==}
 
-# a request that fits
 def wr_req(r: FWk.Req, +rest: String, h: {Worker.wk_req_fits(r) == True{} : Bool}) -> {FWk.get_req(Worker.wk_spell_req(r, rest)) == Wr.Got{r, rest} : Wr.Dec<FWk.Req>}:
   match r:
     case FWk.Step{+x, +e}:
@@ -202,7 +180,6 @@ def wr_req(r: FWk.Req, +rest: String, h: {Worker.wk_req_fits(r) == True{} : Bool
       %Equal.sym(Wr.Dec<Maybe<&2, String>>, FWk.get_note(s2), Wr.Got{n, rest}, wr_note(n, rest, LAWorker.wb_and_r(Worker.wk_umsgs_fit(ms), Worker.wk_note_fits(n), h2))) : {FWk.get_req.note(c, ms, _) == Wr.Got{FWk.Forward{c, ms, n}, rest} : Wr.Dec<FWk.Req>}
       {==}
 
-# a verdict that fits: the laws' reply reader reads it back
 def wr_verdict(v: Wk.Verdict, +rest: String, h: {Worker.wk_verdict_fits(v) == True{} : Bool}) -> {Worker.wk_read_verdict(Worker.wk_spell_verdict(v, rest)) == Wr.Got{v, rest} : Wr.Dec<Wk.Verdict>}:
   match v:
     case Wk.Go{}:
@@ -219,7 +196,6 @@ def wr_verdict(v: Wk.Verdict, +rest: String, h: {Worker.wk_verdict_fits(v) == Tr
     case Wk.Ack{}:
       {==}
 
-# a pick that fits: the laws' reply reader reads it back
 def wr_pick(x: Wk.Pick, +rest: String, h: {Worker.wk_pick_fits(x) == True{} : Bool}) -> {Worker.wk_read_pick(Worker.wk_spell_pick(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Wk.Pick>}:
   match x:
     case Wk.Pick{+c, +ps, +b}:
@@ -232,7 +208,5 @@ def wr_pick(x: Wk.Pick, +rest: String, h: {Worker.wk_pick_fits(x) == True{} : Bo
       %wr_str(b, rest, LAWorker.wb_and_r(Worker.wk_nats_fit(ps), LawsBase.wire_fits(String.length(b)), h2)) : {Worker.wk_read_pick.body(c, ps, _) == Wr.Got{Wk.Pick{c, ps, b}, rest} : Wr.Dec<Wk.Pick>}
       {==}
 
-# the entry on a spelled request that fits, then rest: the request is read
-# whole, then the rest decides
 def we_spelled(+r: FWk.Req, +rest: String, h: {Worker.wk_req_fits(r) == True{} : Bool}) -> {FWk.ffi(Worker.wk_spell_req(r, rest)) == FWk.ffi.whole(r, Wr.end(rest)) : String}:
   Equal.cong(Wr.Dec<FWk.Req>, String, d => FWk.ffi.go(d), FWk.get_req(Worker.wk_spell_req(r, rest)), Wr.Got{r, rest}, wr_req(r, rest, h))

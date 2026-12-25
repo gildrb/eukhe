@@ -1,29 +1,3 @@
-# autoresearch/step: one event on autoresearch's state (port of oh-my-pi
-# autoresearch tools init-experiment.ts, run-experiment.ts,
-# log-experiment.ts): the state after it, the effect the host runs and
-# whether the segment reached its cap; or a refusal that tells the model
-# what to do instead (a refusal answers no state: the host keeps the old
-# one). The rules:
-#
-# - init: a first init, or one with a new segment, needs the harness; the
-#   metric's name must be a METRIC line's name; a cap is at least 1; on
-#   the same segment the metric and its direction stay. Every init
-#   abandons the pending run and sets the mode On.
-# - a run starts with the next id (1, 2, ...), abandoning the pending one.
-# - its output's METRIC lines set its metrics (the last value per name);
-#   other lines change nothing; it finishes once, passed when it exits 0
-#   and did not time out.
-# - a log needs a finished pending run. keep: it passed, printed the
-#   primary metric, and the metric is better than every kept run of the
-#   segment that is not flagged (the first keep is the baseline); a keep
-#   that left the scope needs a justification. crash: it did not pass.
-#   checks_failed: it passed. discard: always. The logged metric is the
-#   parsed one. Keep commits, the others reset. Once the segment logged
-#   its cap of runs the step stops: the mode is Off.
-# - a flag needs a logged run and a reason; flags stay.
-#
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./dec.bend as D
 import ./line.bend as L
@@ -31,9 +5,6 @@ import ./state.bend as S
 
 def took(s: S.St) -> S.Res:
   S.Took{s, S.Nothing{}, False{}}
-
-# Texts
-# -----
 
 def t_no_cfg() -> String:
   "autoresearch: no experiment yet; call autoresearch.init() first"
@@ -100,9 +71,6 @@ def t_reason() -> String:
 def t_not_logged(n: Nat) -> String:
   String.append("autoresearch.flag: there is no logged run ", Nat.show(n))
 
-# Init
-# ----
-
 def name_ok.go(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -110,7 +78,6 @@ def name_ok.go(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(L.name_char(L.code(c)), name_ok.go(t))
 
-# a METRIC line's name: at least one name char
 def name_ok(+s: String) -> Bool:
   Bool.and(L.some(s), name_ok.go(s))
 
@@ -135,7 +102,6 @@ def init.err.name(ok: Bool, m: Maybe<&2, Nat>) -> Maybe<&2, String>:
     case True{}:
       init.err.max(cap_ok(m))
 
-# what is wrong with a configuration, if anything
 def init.err(+c: S.Cfg) -> Maybe<&2, String>:
   init.err.name(name_ok(S.Cfg.metric(c)), S.Cfg.max(c))
 
@@ -150,12 +116,9 @@ def dir_eq(a: S.Dir, b: S.Dir) -> Bool:
     case S.Higher{} S.Higher{}:
       True{}
 
-# the new configuration keeps the old one's metric and direction
 def same(+o: S.Cfg, +c: S.Cfg) -> Bool:
   Bool.and(String.eq(S.Cfg.metric(o), S.Cfg.metric(c)), dir_eq(S.Cfg.dir(o), S.Cfg.dir(c)))
 
-# the state an accepted init leaves: the configuration, segment seg2,
-# mode On, the pending run abandoned (under the old metric and segment)
 def init.set(c: S.Cfg, seg2: Nat, +m: String, +seg: Nat, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   took(S.St{Some{c}, seg2, S.On{}, S.snoc(runs, S.abandon(m, seg, pend)), None{}})
 
@@ -196,9 +159,6 @@ def init(s: S.St, +c: S.Cfg, fresh: Bool, harness: Bool) -> S.Res:
     case S.St{old, seg, mode, runs, pend}:
       init.check(init.err(c), old, c, fresh, harness, seg, runs, pend)
 
-# A run starts
-# ------------
-
 def begin.at(ok: Bool, +n: Nat, +c: S.Cfg, +seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, pend: Maybe<&2, S.Pend>) -> S.Res:
   match ok:
     case True{}:
@@ -215,9 +175,6 @@ def begin(s: S.St, +run: Nat) -> S.Res:
         case Some{+c}:
           +n = {1n+Nat.add(S.rlen(runs), S.pcount(pend)) : Nat}
           begin.at(Nat.is_eq(run, n), n, c, seg, mode, runs, pend)
-
-# Its output
-# ----------
 
 def line.got(m: Maybe<&2, L.Kv>, cfg: Maybe<&2, S.Cfg>, seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, id: Nat, kvs: List<&2, L.Kv>) -> S.Res:
   match m:
@@ -239,8 +196,6 @@ def line(s: S.St, text: String) -> S.Res:
             case None{}:
               line.got(L.metric(text), cfg, seg, mode, runs, id, kvs)
 
-# a run that exits with code `code` (negative when neg), timed out or not,
-# passed when it exits 0 in time
 def ok_exit(neg: Bool, code: Nat, timeout: Bool) -> Bool:
   Bool.and(Bool.not(neg), Bool.and(Nat.is_eq(code, 0n), Bool.not(timeout)))
 
@@ -257,9 +212,6 @@ def finish(s: S.St, neg: Bool, code: Nat, timeout: Bool) -> S.Res:
             case None{}:
               took(S.St{cfg, seg, mode, runs, Some{S.Pend{id, kvs, Some{ok_exit(neg, code, timeout)}}}})
 
-# A log
-# -----
-
 def capped.max(m: Maybe<&2, Nat>, n: Nat) -> Bool:
   match m:
     case None{}:
@@ -267,7 +219,6 @@ def capped.max(m: Maybe<&2, Nat>, n: Nat) -> Bool:
     case Some{k}:
       Nat.is_le(k, n)
 
-# the segment reached its cap after n logged runs
 def capped(c: Maybe<&2, S.Cfg>, n: Nat) -> Bool:
   match c:
     case None{}:
@@ -285,8 +236,6 @@ def log.mode(stop: Bool, mode: S.Mode) -> S.Mode:
 def log.end(+stop: Bool, cfg: Maybe<&2, S.Cfg>, seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, eff: S.Eff) -> S.Res:
   S.Took{S.St{cfg, seg, log.mode(stop, mode), runs, None{}}, eff, stop}
 
-# the run logged with status st: its row appended, no pending run, the
-# effect, and the stop once the segment logged its cap
 def log.done(+cfg: Maybe<&2, S.Cfg>, +seg: Nat, mode: S.Mode, runs: List<&2, S.Row>, p: S.Pend, st: S.Status, desc: String, eff: S.Eff) -> S.Res:
   +runs2 = S.snoc(runs, [S.row(S.primary(cfg), seg, p, Some{st}, desc)])
   log.end(capped(cfg, S.logged(runs2, seg)), cfg, seg, mode, runs2, eff)
@@ -367,15 +316,11 @@ def log(s: S.St, st: S.Status, desc: String, why: Maybe<&2, String>, devs: Nat) 
         case Some{+p}:
           log.fin(S.Pend.fin(p), st, desc, why, devs, cfg, seg, mode, runs, p)
 
-# A flag
-# ------
-
 def flag.set(r: S.Row) -> S.Row:
   match r:
     case S.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
       S.Row{id, sg, st, m, ms, ps, fn, True{}, desc}
 
-# r is the logged run n
 def flag.hit(r: S.Row, +n: Nat) -> Bool:
   match r:
     case S.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
@@ -389,7 +334,6 @@ def flag.at(hit: Bool, r: S.Row, t: List<&2, S.Row>, rest: List<&2, S.Row> & Boo
       (rs, found) = rest
       (r <> rs, found)
 
-# the rows with the first logged run n flagged, and whether there is one
 def flag.rows(rs: List<&2, S.Row>, +n: Nat) -> List<&2, S.Row> & Bool:
   match rs:
     case Nil{}:
@@ -420,15 +364,11 @@ def flag.reason(ok: Bool, s: S.St, +n: Nat) -> S.Res:
 def flag(s: S.St, +n: Nat, reason: String) -> S.Res:
   flag.reason(L.some(reason), s, n)
 
-# The step
-# --------
-
 def set_mode(s: S.St, m: S.Mode) -> S.Res:
   match s:
     case S.St{cfg, seg, mode, runs, pend}:
       took(S.St{cfg, seg, m, runs, pend})
 
-# one event on state s
 def step(s: S.St, e: S.Ev) -> S.Res:
   match e:
     case S.Init{c, fresh, harness}:

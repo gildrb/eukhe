@@ -1,17 +1,9 @@
-# eukhe: lemmas the proofs of area once share: an ended effect is never launched
-#
-# The invariant ot.inv holds of the first world, every event keeps it
-# for every policy (ot.step), so it holds after every history (ot.run);
-# a world it holds of made no launch of an ended effect (ot.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# the invariant: no launch was made of an ended effect, and an ended
-# effect has no launch in flight
 def ot.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -29,7 +21,6 @@ def ot.inv(w: S.World) -> Bool:
         case O.Void{}:
           Bool.and(Bool.not(live), Nat.is_eq(x, 0n))
 
-# For a running effect every verdict preserves the counter invariant.
 def ot.answer(v: O.Verdict, again: Nat, n: Nat, k: Nat, d: Nat, x: Nat) -> {Bool.or(Bool.not(Nat.is_eq(x, 0n)), ot.inv(Once.wd_answer(v, O.Running{again}, n, k, d, x))) == True{} : Bool}:
   match v:
     case O.Skip{}:
@@ -154,7 +145,6 @@ def ot.stepw(w: S.World, e: S.Ev, p: O.Policy) -> {Bool.or(Bool.not(ot.inv(w)), 
     case S.Wd{l, live, hit, n, k, d, x}:
       ot.step(e, live, hit, l, x, k, n, d, p)
 
-# the invariant holds after every history from a world it holds of
 def ot.run(es: List<&2, S.Ev>, +w: S.World, +p: O.Policy, h: {ot.inv(w) == True{} : Bool}) -> {ot.inv(Once.wd_run(es, w, p)) == True{} : Bool}:
   match es:
     case Nil{}:

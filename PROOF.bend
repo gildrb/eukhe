@@ -1,7 +1,3 @@
-# eukhe: the proofs. Each law of laws/<area>.bend is proven in
-# proof/<area>/<law>.bend from the lemmas of its area (proof/<area>/base.bend)
-# and of every area (the files under proof/base/). `bend PROOF.bend --verdict` checks them all.
-
 import Base
 import ./LAWS.bend as Laws
 import ./proof/base/bool.bend as LBool

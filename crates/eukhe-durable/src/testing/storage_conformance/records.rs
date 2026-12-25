@@ -112,9 +112,6 @@ fn add_commit_cases(cases: &mut Cases) {
     );
 }
 
-/// Rust adaptation: callers own their values, so "mutating the caller's
-/// object after commit" becomes copy-on-write mutation of the shared
-/// [`JsonValue`]s the writes were built from, and of values read back.
 fn add_detach_cases(cases: &mut Cases) {
   cases.case(
     "detaches retained writes and every returned record",
@@ -196,7 +193,6 @@ fn add_detach_cases(cases: &mut Cases) {
             set(at(&mut data, &["__proto__"]), "polluted", v(true));
             set(at(&mut data, &["constructor"]), "label", v("mutated"));
             let mut first_read = j(&ok(s.entry(id(entry_id), cx()).await))["entry"]["data"].clone();
-            // Rust has no prototypes: the keys must stay ordinary own keys.
             assert!(first_read
                 .as_object()
                 .is_some_and(|object| object.contains_key("__proto__")));
@@ -234,13 +230,11 @@ async fn assert_detached(
   );
 }
 
-/// `array.push(item)` on a copy-on-write JSON array.
 #[track_caller]
 fn push(array: &mut JsonValue, item: JsonValue) {
   array.as_array_mut().expect("an array").push(item);
 }
 
-/// `object[key] = value` on a copy-on-write JSON object.
 #[track_caller]
 fn set(object: &mut JsonValue, key: &str, value: JsonValue) {
   object
@@ -480,7 +474,6 @@ fn add_fork_history_case(cases: &mut Cases) {
             assert_eq!(ids(&third.items), v(json!([root_first])));
             assert!(third.next.is_none());
 
-            // Oldest first: the root's segment, then each fork's, each capped at the next fork point.
             let ascending = q(json!({ "conversationId": grandchild_id, "order": "ascending" }));
             let first_up = ok(s.scan_entries(&ascending, 2, None, cx()).await);
             assert_eq!(ids(&first_up.items), v(json!([root_first, root_fork_point])));

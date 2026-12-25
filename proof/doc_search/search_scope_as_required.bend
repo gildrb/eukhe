@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW search_scope_as_required
-#
-# PROOF: the scope is scope.of(multi, skip, scope.k(lim)); per multi, its
-# multi is that multi and its cap and skip are those of that scope; the
-# page size is lim + 1, or 20 without a limit, per lim.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

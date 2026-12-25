@@ -23,7 +23,6 @@ use crate::session::{SessionError, SessionResult};
 use crate::tasks::{define_task, AnyTask, TaskDefinition};
 use crate::types::{ConversationId, DocumentReader, EntryId, JsonObject};
 
-/// The app tool's extra field.
 struct Snippet(&'static str);
 
 fn tool(name: &str) -> Arc<ToolRegistration> {
@@ -75,7 +74,6 @@ fn extension(name: &str, edit: impl FnOnce(&mut Extension)) -> Arc<Extension> {
   define_extension(extension)
 }
 
-/// Resolve `state` against `snapshot` and `settings`, collecting reports.
 fn resolve(
   state: Option<&AgentState>,
   snapshot: &RegistrySnapshot,
@@ -101,7 +99,6 @@ fn resolve_quiet(state: Option<&AgentState>, snapshot: &RegistrySnapshot) -> Age
   )
 }
 
-/// TS `{ snapshot: async () => undefined, snapshotAsOf: async () => undefined }`.
 struct NoDocuments;
 
 impl DocumentReader for NoDocuments {
@@ -147,8 +144,6 @@ fn messages(reports: &RefCell<Vec<SessionError>>) -> Vec<String> {
   reports.borrow().iter().map(ToString::to_string).collect()
 }
 
-// ─── registry ───────────────────────────────────────────────────────────
-
 #[test]
 fn installs_replaces_in_place_and_uninstalls_extensions_by_name() {
   let registry = create_registry();
@@ -171,7 +166,6 @@ fn installs_replaces_in_place_and_uninstalls_extensions_by_name() {
   registry.install(Arc::clone(&a)).unwrap();
   registry.install(Arc::clone(&b)).unwrap();
   let before = registry.snapshot();
-  // A new object with an installed name replaces it at its position.
   let a2 = extension("a", |a2| a2.tools = vec![tool("grep")]);
   registry.install(Arc::clone(&a2)).unwrap();
   assert_eq!(names(registry.snapshot().installed()), ["a", "b"]);
@@ -188,7 +182,6 @@ fn installs_replaces_in_place_and_uninstalls_extensions_by_name() {
       .collect::<Vec<_>>(),
     ["grep@a", "read@b", "bash@b"]
   );
-  // Old snapshots stay as they were.
   assert!(Arc::ptr_eq(before.extension("a").unwrap(), &a));
   assert_eq!(
     before.tools()[0]
@@ -197,7 +190,6 @@ fn installs_replaces_in_place_and_uninstalls_extensions_by_name() {
       .map(|snippet| snippet.0),
     Some("Read files")
   );
-  // Uninstall matches the name, whichever object; a later install appends.
   registry.uninstall(&a).unwrap();
   registry.uninstall(&a).unwrap();
   assert_eq!(names(registry.snapshot().installed()), ["b"]);
@@ -261,8 +253,6 @@ fn validates_the_registry_as_it_would_be_after_an_install_and_publishes_nothing_
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
     .is_empty());
-  // Replacing the extension that holds a task name is valid: the check runs
-  // on the state after replacement.
   registry
     .install(extension("tasks", |tasks| {
       tasks.tasks = vec![task("app.index", 2)];
@@ -338,7 +328,6 @@ fn a_fixed_roster_rejects_every_change_of_the_tools_the_model_sees() {
       }),
     ]
   );
-  // A tool only other tools call, and the same tools again, keep it.
   let nested = tool_with("nested", |mut tool| {
     tool.callers = Some(vec![ToolCaller::Tools]);
     tool
@@ -357,8 +346,6 @@ fn a_fixed_roster_rejects_every_change_of_the_tools_the_model_sees() {
   );
 }
 
-// ─── settings ───────────────────────────────────────────────────────────
-
 #[test]
 fn keeps_the_default_of_a_progress_interval_given_as_undefined() {
   let settings = HarnessSettings {
@@ -376,8 +363,6 @@ fn keeps_the_default_of_a_progress_interval_given_as_undefined() {
     }
   );
 }
-
-// ─── agent resolution ───────────────────────────────────────────────────
 
 struct Fixture {
   read: Arc<ToolRegistration>,
@@ -466,8 +451,6 @@ fn selects_the_default_an_array_or_the_default_edited_by_add_and_remove() {
     ),
     ["reviewer", "coding"]
   );
-  // Add appends, remove drops, duplicates keep their first position,
-  // uninstalled names are skipped.
   let edited = AgentState {
     extensions: Some(ExtensionSelection::Edit {
       add: Some(strings(&["reviewer", "coding", "gone"])),
@@ -479,7 +462,6 @@ fn selects_the_default_an_array_or_the_default_edited_by_add_and_remove() {
     names(&resolve(Some(&edited), &snapshot, &settings, &reports).extensions),
     ["coding", "reviewer"]
   );
-  // An old object stands for its name: the installed extension is selected.
   let stale = HarnessSettings {
     extensions: Some(vec![
       define_extension(Extension::named("skills")),
@@ -532,8 +514,6 @@ fn replaces_same_name_tools_in_place_wraps_the_winner_then_applies_the_filter() 
     timing.wraps = vec![
       wrap_tool(&bash, redescribe(" (timed)")),
       wrap_tool(&bash, redescribe(" [2]")),
-      // No `grep` is selected: the wrapper does nothing and reports
-      // nothing.
       wrap_tool(&tool("grep"), move |_| {
         grep_calls
           .lock()
@@ -571,8 +551,6 @@ fn replaces_same_name_tools_in_place_wraps_the_winner_then_applies_the_filter() 
     .unwrap_or_else(PoisonError::into_inner)
     .is_empty());
 
-  // An array keeps exactly these names in its order, a repeated name at its
-  // first position.
   let filtered = resolve_quiet(
     Some(&AgentState {
       tools: Some(ToolFilter::Exactly(strings(&[
@@ -657,7 +635,6 @@ async fn orders_sections_by_extension_replaces_same_keys_in_place_and_renders_in
           render: Arc::new(move |input, cx| {
             let rendered = (wrapped.render)(input, cx);
             async move {
-              // TS template literal of the awaited value.
               let text = rendered.await?.unwrap_or_else(|| "undefined".to_owned());
               Ok(Some(format!("{text}!")))
             }
@@ -666,7 +643,6 @@ async fn orders_sections_by_extension_replaces_same_keys_in_place_and_renders_in
           ..(**inner).clone()
         }))
       }),
-      // Instructions are not wrapped.
       wrap_section("instructions", |_| Err(SessionError::error("never"))),
     ];
   });

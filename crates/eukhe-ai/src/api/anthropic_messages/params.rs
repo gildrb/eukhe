@@ -37,10 +37,8 @@ const SERVER_SIDE_FALLBACK_BETA: &str = "server-side-fallback-2026-07-01";
 const MID_CONVERSATION_OUTPUT_CONFIG_BETA: &str = "mid-conversation-output-config-2026-07-01";
 const THINKING_BINDING_CONTROLS_BETA: &str = "thinking-binding-controls-2026-08-01";
 const INLINE_TOOLS_BETA: &str = "inline-tools-2026-09-15";
-/// The header a caller sets beta features with, on the model and on the request.
 const ANTHROPIC_BETA_HEADER: &str = "anthropic-beta";
 
-/// Claude Code 2.x tool names (canonical casing).
 const CLAUDE_CODE_TOOLS: [&str; 17] = [
   "Read",
   "Write",
@@ -61,7 +59,6 @@ const CLAUDE_CODE_TOOLS: [&str; 17] = [
   "WebSearch",
 ];
 
-/// The first candidate whose lowercase form equals `name`'s.
 fn find_case_insensitive<'a>(
   name: &str,
   candidates: impl IntoIterator<Item = &'a str>,
@@ -72,23 +69,18 @@ fn find_case_insensitive<'a>(
     .find(|candidate| candidate.to_lowercase() == lower)
 }
 
-/// TS `toClaudeCodeName`: CC canonical casing when the name matches
-/// case-insensitively.
 pub(crate) fn to_claude_code_name(name: &str) -> String {
   find_case_insensitive(name, CLAUDE_CODE_TOOLS.iter().copied())
     .unwrap_or(name)
     .to_owned()
 }
 
-/// TS `fromClaudeCodeName`.
 pub(crate) fn from_claude_code_name(name: &str, tools: &[Tool]) -> String {
   find_case_insensitive(name, tools.iter().map(|tool| tool.name.as_str()))
     .unwrap_or(name)
     .to_owned()
 }
 
-/// The tool name a request sends: [CC]'s canonical casing for an OAuth
-/// token, the name as written otherwise.
 fn wire_tool_name(name: &str, is_oauth_token: bool) -> String {
   if is_oauth_token {
     to_claude_code_name(name)
@@ -97,7 +89,6 @@ fn wire_tool_name(name: &str, is_oauth_token: bool) -> String {
   }
 }
 
-/// The effort a request may send: an empty effort sends none.
 fn requested_effort(options: &AnthropicOptions) -> Option<&str> {
   options
     .effort
@@ -105,7 +96,6 @@ fn requested_effort(options: &AnthropicOptions) -> Option<&str> {
     .filter(|effort| !effort.is_empty())
 }
 
-/// TS `getCacheControl(...).cacheControl`.
 fn get_cache_control(
   model: &Model,
   cache_retention: Option<CacheRetention>,
@@ -123,7 +113,6 @@ fn get_cache_control(
   }
 }
 
-/// TS `normalizeToolCallId`: Anthropic's id pattern and 64-char limit.
 pub(crate) fn normalize_tool_call_id(id: &str) -> String {
   crate::api::transform_messages::normalize_tool_call_id(id)
 }
@@ -135,22 +124,17 @@ fn image_block(data: &str, mime_type: &str) -> JsonValue {
   })
 }
 
-/// Attaches the request's `cache_control` mark to `block` when the request
-/// marks it: a block carries the mark exactly when `marked`.
 fn mark_cache_control(block: &mut JsonValue, cache_control: Option<&JsonValue>, marked: bool) {
   if let Some(cache_control) = cache_control.filter(|_| marked) {
     block["cache_control"] = cache_control.clone();
   }
 }
 
-/// TS `convertContentBlocks`.
 fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonValue {
   let has_images = content
     .iter()
     .any(|block| matches!(block.borrow(), UserContentBlock::Image(_)));
   if !has_images {
-    // No image block is there, so every block is text and the texts join
-    // into one string.
     return JsonValue::String(crate::utils::text::join_with(
       "\n",
       content
@@ -175,11 +159,6 @@ fn convert_content_blocks<B: Borrow<UserContentBlock>>(content: &[B]) -> JsonVal
   JsonValue::Array(blocks)
 }
 
-/// TS `convertToolResult`. eukhe addition: the blocks sent are the
-/// compiled core's ([`sent_blocks`]): an error result's images go as text
-/// lines, as Anthropic takes only text in a `tool_result` marked
-/// `is_error` (a 400 otherwise, and the result stays in the transcript for
-/// every later request).
 fn convert_tool_result(message: &ToolResultMessage) -> JsonValue {
   json!({
       "type": "tool_result",
@@ -189,7 +168,6 @@ fn convert_tool_result(message: &ToolResultMessage) -> JsonValue {
   })
 }
 
-/// TS `isAnthropicEffort`.
 pub(crate) fn is_anthropic_effort(value: &str) -> bool {
   matches!(
     ThinkingLevel::parse(value),
@@ -203,28 +181,20 @@ pub(crate) fn is_anthropic_effort(value: &str) -> bool {
   )
 }
 
-/// What a reply of a per-message-effort model records in
-/// `providerThinkingLevel` when its request left no effort in force;
-/// otherwise it records the effort.
 pub(crate) const NO_EFFORT: &str = "none";
 
-/// A reply of the managed provider whose request recorded its effort
-/// controls: its wire index and the effort it left in force (`None`: none).
 type EffortRecord = (usize, Option<String>);
 
-/// TS `ConvertedAnthropicMessages`.
 struct ConvertedMessages {
   messages: Vec<JsonValue>,
   assistant_levels: Vec<EffortRecord>,
 }
 
-/// Settings of [`convert_messages`].
 struct ConvertSettings<'a> {
   is_oauth_token: bool,
   cache_control: Option<&'a JsonValue>,
   allow_empty_signature: bool,
   managed_provider: Option<&'a str>,
-  /// Native tool changes: converts `tool_addition` definitions.
   native_tools: Option<NativeTools<'a>>,
 }
 
@@ -239,8 +209,6 @@ fn is_blank(text: &str) -> bool {
 }
 
 #[allow(clippy::too_many_lines)] // 1:1 port of the TS `convertMessages` body.
-/// TS `convertMessages`. eukhe addition: user and assistant text blocks with
-/// a `cache_breakpoint` carry the request's `cache_control` mark.
 fn convert_messages(
   transformed: &[Message],
   settings: &ConvertSettings<'_>,
@@ -300,7 +268,6 @@ fn convert_messages(
           }
         }
         UserContent::Blocks(items) => {
-          // A blank text block is no block at all.
           let blocks: Vec<JsonValue> = items
             .iter()
             .filter(|item| !matches!(item, UserContentBlock::Text(text) if is_blank(&text.text)))
@@ -342,8 +309,6 @@ fn convert_messages(
             }
             AssistantContentBlock::Thinking(thinking) => {
               if thinking.redacted == Some(true) {
-                // TS `data: block.thinkingSignature!`; an
-                // absent signature serializes as no key.
                 let mut redacted = json!({ "type": "redacted_thinking" });
                 if let Some(signature) = &thinking.thinking_signature {
                   redacted["data"] = JsonValue::String(signature.clone());
@@ -386,8 +351,6 @@ fn convert_messages(
         }
         let message_index = params.len();
         params.push(json!({ "role": "assistant", "content": blocks }));
-        // What this reply records: the managed provider's request
-        // effort, or [`NO_EFFORT`] when the request left none.
         let managed_level = message
           .provider_thinking_level
           .as_deref()
@@ -446,21 +409,12 @@ fn convert_messages(
   })
 }
 
-/// The effort plan: the request's effort controls.
 struct EffortPlan<'a> {
-  /// Top-level `output_config.effort`: byte-stable across a conversation,
-  /// the first recorded request's effort, or this request's when none is
-  /// recorded.
   top_level: Option<&'a str>,
-  /// Per-message effort controls: the wire index each goes before, and
-  /// its effort.
   inserts: Vec<(usize, String)>,
-  /// The effort in force after this request: what its reply records.
   tail: Option<&'a str>,
 }
 
-/// Records one change of the effort in force: an effort other than the one in
-/// force inserts its control before `index` and becomes the effort in force.
 fn record_effort<'a>(
   tail: &mut Option<&'a str>,
   index: usize,
@@ -478,10 +432,6 @@ fn record_effort<'a>(
   *tail = Some(effort);
 }
 
-/// Plans the effort controls: top-level effort stays the first
-/// recorded request's, every recorded change replays as a per-message
-/// control before the reply of the request that made it, and this request's
-/// own change (`current`) goes last.
 fn plan_effort_controls<'a>(
   messages: &[JsonValue],
   records: &'a [EffortRecord],
@@ -519,11 +469,6 @@ fn plan_effort_controls<'a>(
   }
 }
 
-/// The slot of an effort control for the
-/// reply that lands at `end`: before the turn's user message, where
-/// Anthropic applies it to that reply, or at `end` when the request
-/// continues a tool loop, so it never lands between a `tool_use` and its
-/// `tool_result`.
 fn effort_insert_index(messages: &[JsonValue], end: usize) -> usize {
   (0..end)
     .rev()
@@ -538,8 +483,6 @@ fn effort_insert_index(messages: &[JsonValue], end: usize) -> usize {
     .unwrap_or(end)
 }
 
-/// Whether a wire `user` message carries tool results only (the wire form
-/// of `toolResult` messages).
 fn is_tool_results(message: &JsonValue) -> bool {
   let Some(blocks) = message.get("content").and_then(JsonValue::as_array) else {
     return false;
@@ -550,8 +493,6 @@ fn is_tool_results(message: &JsonValue) -> bool {
       .all(|block| wire_type(block) == Some(BlockType::ToolResult))
 }
 
-/// Whether an effort exceeds `high` (`xhigh` or `max`): the levels that
-/// refuse `disabled` thinking and turn `between_tools` into a 400.
 fn effort_above_high(effort: Option<&str>) -> bool {
   matches!(
     effort.and_then(ThinkingLevel::parse),
@@ -559,9 +500,6 @@ fn effort_above_high(effort: Option<&str>) -> bool {
   )
 }
 
-/// Whether the history forbids `disabled` thinking: Anthropic rejects a
-/// per-message effort control with thinking off, and `disabled` above
-/// `high` effort; both outlive a thinking toggle.
 fn effort_controls_block_disabled_thinking(
   messages: &[JsonValue],
   records: &[EffortRecord],
@@ -570,7 +508,6 @@ fn effort_controls_block_disabled_thinking(
   !plan.inserts.is_empty() || effort_above_high(plan.top_level)
 }
 
-/// The wire messages with the planned effort controls spliced in.
 fn insert_effort_controls(
   messages: Vec<JsonValue>,
   mut inserts: Vec<(usize, String)>,
@@ -592,8 +529,6 @@ fn insert_effort_controls(
   wire
 }
 
-/// For a per-message-effort model: the request's own
-/// `thinking` (before the prefix binding) and the effort it asks for.
 fn per_message_effort_thinking(
   options: &AnthropicOptions,
   disabled_thinking: Option<AnthropicDisabledThinking>,
@@ -615,13 +550,10 @@ fn per_message_effort_thinking(
     {
       (Some(json!({ "type": "disabled" })), None)
     }
-    // Adaptive-only models cannot turn thinking off: an omitted
-    // `thinking` is adaptive, so off pins the lowest effort.
     (Some(false), _) => (None, Some("low".to_owned())),
   }
 }
 
-/// Keywords Anthropic strict tool use rejects for the whole request.
 const ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS: [&str; 11] = [
   "minimum",
   "maximum",
@@ -648,8 +580,6 @@ const ANTHROPIC_STRICT_STRING_FORMATS: [&str; 10] = [
   "uuid",
 ];
 
-/// The models Anthropic accepts in `fallbacks`; `None` when the model
-/// declares none.
 fn allowed_fallbacks(
   model: &Model,
 ) -> Option<&[eukhe_types::pi_ai::AnthropicAllowedFallbackModel]> {
@@ -659,7 +589,6 @@ fn allowed_fallbacks(
     .filter(|models| !models.is_empty())
 }
 
-/// TS `isAnthropicStrictUnsupportedKeyword`.
 fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool {
   if ANTHROPIC_STRICT_UNSUPPORTED_KEYWORDS.contains(&key) {
     return true;
@@ -678,7 +607,6 @@ fn is_anthropic_strict_unsupported_keyword(key: &str, value: &JsonValue) -> bool
   false
 }
 
-/// A tool's schema field: absent or `null` reads as `empty`.
 fn schema_field<'a>(parameters: &'a JsonValue, key: &str, empty: &'a JsonValue) -> &'a JsonValue {
   parameters
     .get(key)
@@ -686,7 +614,6 @@ fn schema_field<'a>(parameters: &'a JsonValue, key: &str, empty: &'a JsonValue) 
     .unwrap_or(empty)
 }
 
-/// TS `convertTools`.
 pub(crate) fn convert_tools(
   tools: &[Tool],
   is_oauth_token: bool,
@@ -712,8 +639,6 @@ pub(crate) fn convert_tools(
       }
       let input_schema = if let Some(mut schema) = strict_schema {
         converted.insert("strict".into(), true.into());
-        // Strict conversion sets type and required, but an empty
-        // object can still lack the properties field.
         if !schema.contains_key("properties") {
           schema.insert("properties".into(), json!({}));
         }
@@ -737,7 +662,6 @@ pub(crate) fn convert_tools(
     .collect()
 }
 
-/// TS `DEFERRED_TOOL_PLACEHOLDER`.
 fn deferred_tool_placeholder() -> JsonValue {
   json!({
       "name": "__pi_deferred_placeholder__",
@@ -747,7 +671,6 @@ fn deferred_tool_placeholder() -> JsonValue {
   })
 }
 
-/// TS `getBetaFeatures`.
 fn get_beta_features(
   model: &Model,
   messages: &[Message],
@@ -756,8 +679,6 @@ fn get_beta_features(
   thinking_binding: bool,
   options: &AnthropicOptions,
 ) -> Vec<String> {
-  // The configured beta header of the model and of the request; the
-  // request's wins.
   let is_beta_header = |name: &str| name.to_lowercase() == ANTHROPIC_BETA_HEADER;
   let configured = model
     .headers
@@ -817,7 +738,6 @@ fn get_beta_features(
   if supports_mid_convo_effort(model) {
     features.push(MID_CONVERSATION_OUTPUT_CONFIG_BETA.into());
   }
-  // The binding beta follows the body's `thinking.block_binding`.
   if thinking_binding {
     features.push(THINKING_BINDING_CONTROLS_BETA.into());
   }
@@ -827,17 +747,6 @@ fn get_beta_features(
   dedupe(features)
 }
 
-/// TS `buildParams`; also returns what the reply of a per-message-effort
-/// model records in `providerThinkingLevel` (the effort the request left in
-/// force, or [`NO_EFFORT`]); `None` for other models. An OAuth token's
-/// billing header carries `client_version`.
-///
-/// eukhe addition: marked user blocks spend cache-mark slots first; the
-/// optional marks take the slots left, in this order
-/// (`eukhe_bend::rules::cache_marks::grant`): the system prompt's shared
-/// prefix (the whole prompt without a
-/// [`StreamOptions::system_cache_breakpoint`](crate::types::StreamOptions)),
-/// the last tool, and the end of the session's tail of the prompt.
 #[allow(clippy::too_many_lines)] // 1:1 port of the TS `buildParams` body.
 pub(crate) fn build_params(
   model: &Model,
@@ -911,8 +820,6 @@ pub(crate) fn build_params(
     },
   )?;
   let display = options.thinking_display.as_deref().unwrap_or("summarized");
-  // A per-message-effort model: the request's own
-  // thinking and effort, the prefix binding, then the effort plan.
   let mut effort_thinking: Option<JsonValue> = None;
   let current_effort: Option<String>;
   let mut effort_plan: Option<EffortPlan> = None;
@@ -1048,8 +955,6 @@ pub(crate) fn build_params(
     let quirks = Quirks::of(model);
     if options.thinking_enabled == Some(true) {
       let adaptive = adaptive_thinking(model);
-      // `display` only where the model takes it (Claude 4.7 and later;
-      // 4.6 rejects it with a 400).
       let thinking = if adaptive {
         let mut thinking = json!({ "type": "adaptive" });
         if quirks.thinking_display() == Some(true) {
@@ -1057,8 +962,6 @@ pub(crate) fn build_params(
         }
         thinking
       } else {
-        // No budget from the caller: the default budget of the
-        // smallest level.
         let budget = options
           .thinking_budget_tokens
           .filter(|&b| b != 0)
@@ -1081,8 +984,6 @@ pub(crate) fn build_params(
       );
     } else if options.thinking_enabled == Some(false) {
       if quirks.between_tools_thinking() == Some(true) {
-        // Sonnet 5.5 rejects `disabled`; `between_tools` is
-        // its lowest setting and pins no effort.
         params.insert("thinking".into(), json!({ "type": "between_tools" }));
       } else if adaptive_only_thinking(model) && quirks.disabled_thinking() != Some(true) {
         params.insert("output_config".into(), json!({ "effort": "low" }));

@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW union_at_bundled_alone
-#
-# PROOF: the union's entry at the bundled entry's place is that entry with
-# its twin (pcu.get_bundled); the compiled catalog has no entry with its
-# key (pua.find_none), so it has no twin.
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
 
-# no entry has key k: the lookup finds none
 def pua.find_none(cs: List<&2, CU.Ent>, +k: Nat, +h: {CatalogUnion.cu_in(CatalogUnion.cu_keys(cs), k) == False{} : Bool}) -> {CU.find(cs, k) == None{} : Maybe<&2, CU.Ent>}:
   match cs:
     case Nil{}:

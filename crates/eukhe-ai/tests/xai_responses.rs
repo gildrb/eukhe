@@ -110,7 +110,6 @@ async fn capture_completions_user_agent(user_agent: Option<&str>) -> Option<Stri
     .and_then(|request| request.header("user-agent"))
 }
 
-/// Options of the TS `OpenAIResponsesOptions` literals.
 struct ResponsesOptions {
   session_id: Option<&'static str>,
   cache_retention: Option<CacheRetention>,
@@ -158,8 +157,6 @@ async fn capture_request(
   requests.last().cloned().expect("captured request")
 }
 
-/// Vitest `toMatchObject`: objects match recursively by subset, arrays
-/// element-wise with equal length, other values by equality.
 fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   assert!(
     matches_object(actual, expected),
@@ -367,8 +364,6 @@ async fn uses_responses_for_grok_4_3() {
   );
 }
 
-/// `api.x.ai` rejects `reasoning.summary`: an effort goes out alone (the
-/// xAI host turns `supportsReasoningSummary` off).
 #[tokio::test]
 async fn sends_no_reasoning_summary_to_xai() {
   for (id, effort) in [

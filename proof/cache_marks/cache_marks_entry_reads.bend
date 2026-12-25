@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW cache_marks_entry_reads
-#
-# PROOF: the question's tag reads back, then its counts by
-# wire_nat_round_trip (they fit by the premise), then the wanted marks by
-# the round trip of a list of Bools (LLog.pe.rt, after LA.cmb.put_list
-# turns the spec's spelling into the list encoder's), so each stage of the
-# decoder hands the next one exactly the rest after its field.
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

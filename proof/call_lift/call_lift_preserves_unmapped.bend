@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW call_lift_preserves_unmapped
-#
-# PROOF: the lift is the spec's (clm.refines, ./base/refines.bend); an unknown, current or stranded lift keeps every index and adds nothing; a lifted call starts from the stored arguments (kept indices upto(ks, 0n), nothing added, no receipt) and every op keeps the invariant (clm.pu.inv): a move renames in place (kept indices and added count unchanged), a clash and a rename add a receipt that is no fill, a fill appends one added argument (no kept index) and one filled receipt.
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../spec/harness/lift.bend as Sp
 import ../../laws/call_lift.bend as CallLift
 import ./base/refines.bend as LCallLiftRefines
-
-# Appending
-# ---------
 
 def clm.pu.ki_add(args: List<&2, Cl.Arg>, -k: String, -j: String) -> {CallLift.kept_indices(args) == CallLift.kept_indices(List.append(&2, Cl.Arg, args, [Cl.Added{k, j}])) : List<&2, Nat>}:
   match args:
@@ -77,9 +70,6 @@ def clm.pu.fc_cla(rs: List<&2, Cl.Receipt>, -a: String, -b: String) -> {CallLift
           %clm.pu.fc_cla(rest, a, b) : {1n+CallLift.filled_count(rest) == 1n+_ : Nat}
           {==}
 
-# Moving
-# ------
-
 def clm.pu.ki_move_at(hit: Bool, a: Cl.Arg, -rest: List<&2, Cl.Arg>, -mv: List<&2, Cl.Arg>, -to: String, ih: {CallLift.kept_indices(rest) == CallLift.kept_indices(mv) : List<&2, Nat>}) -> {CallLift.kept_indices(Con{a, rest}) == CallLift.kept_indices(Sp.move.at(hit, a, rest, mv, to)) : List<&2, Nat>}:
   match hit:
     case True{}:
@@ -126,10 +116,6 @@ def clm.pu.ac_move(args: List<&2, Cl.Arg>, +from: String, +to: String) -> {CallL
     case Con{+a, +rest}:
       clm.pu.ac_move_at(String.eq(Sp.key_of(a), from), a, rest, Sp.move(rest, from, to), to, clm.pu.ac_move(rest, from, to))
 
-# The invariant
-# -------------
-
-# the kept indices are those stored, and every added argument is filled
 def clm.pu.inv(ks: List<&2, String>, st: Cl.St) -> Type:
   match st:
     case Cl.St{+a, rs}:
@@ -197,9 +183,6 @@ def clm.pu.ac_stored(ks: List<&2, String>, +i: Nat) -> {CallLift.added_count(Sp.
       {==}
     case Con{k, rest}:
       clm.pu.ac_stored(rest, 1n+i)
-
-# The lift
-# --------
 
 def clm.pu.pres(+ks: List<&2, String>, +l: Cl.Lift) -> Type:
   {CallLift.kept_of(ks, l) == CallLift.upto(ks, 0n) : List<&2, Nat>} & {CallLift.added_of(l) == CallLift.filled_of(l) : Nat}

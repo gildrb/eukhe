@@ -30,8 +30,6 @@ impl AuthContext for DefaultProviderAuthContext {
   }
 }
 
-/// Default auth context: env vars from the process environment, file
-/// existence via the filesystem.
 #[must_use]
 pub fn default_provider_auth_context() -> Arc<dyn AuthContext> {
   Arc::new(DefaultProviderAuthContext)

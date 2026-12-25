@@ -1,13 +1,8 @@
-# eukhe: lemmas the proofs of area quirks share
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If
 import ../../bend/wire.bend as Wr
 import ../../laws/quirks.bend as Quirks
-
-# Logic
-# -----
 
 def qp.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -16,7 +11,6 @@ def qp.MD(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# Some is never None
 def qp.some_none(-A: Data, -a: A, -G: Type, e: {Some{a} == None{} : Maybe<&2, A>}) -> G:
   %Equal.sym(Maybe<&2, A>, Some{a}, None{}, e) : qp.MD(A, _, G)
   Unit{}
@@ -28,12 +22,10 @@ def qp.BD(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# True is never False
 def qp.true_false(-G: Type, e: {True{} == False{} : Bool}) -> G:
   %Equal.sym(Bool, True{}, False{}, e) : qp.BD(_, G)
   Unit{}
 
-# a three-way and of known, no clash and the rest, as the model folds it
 def qp.and4(a: Bool, b: Bool, c: Bool, d: Bool) -> {Bool.and(Bool.and(a, Bool.not(c)), Bool.and(b, Bool.not(d))) == Bool.and(Bool.and(a, b), Bool.not(Bool.or(c, d))) : Bool}:
   match a b c d:
     case True{} True{} True{} True{}:
@@ -69,10 +61,6 @@ def qp.and4(a: Bool, b: Bool, c: Bool, d: Bool) -> {Bool.and(Bool.and(a, Bool.no
     case False{} False{} False{} False{}:
       {==}
 
-# Rules
-# -----
-
-# the model's layer test is the spec's
 def qp.lay_eq(a: If.Lay, b: If.Lay) -> {If.Lay.eq(a, b) == Quirks.qs_lay_same(a, b) : Bool}:
   match a b:
     case If.Fam{} If.Fam{}:
@@ -94,14 +82,12 @@ def qp.lay_eq(a: If.Lay, b: If.Lay) -> {If.Lay.eq(a, b) == Quirks.qs_lay_same(a,
     case If.Host{} If.Host{}:
       {==}
 
-# the model's clash is the spec's
 def qp.clash_eq(a: If.Rule, b: If.Rule) -> {If.clash(a, b) == Quirks.qs_clash(a, b) : Bool}:
   match a b:
     case If.Rule{+la, ta, da, va} If.Rule{+lb, tb, db, vb}:
       %qp.lay_eq(la, lb) : {If.clash(If.Rule{la, ta, da, va}, If.Rule{lb, tb, db, vb}) == Bool.and(_, Bool.and(Nat.is_eq(ta, tb), Bool.and(Nat.is_eq(da, db), Bool.not(Nat.is_eq(va, vb))))) : Bool}
       {==}
 
-# a step of the model's scan, for any test b of its first rule
 def qp.partner_pick(b: Bool, s: If.Rule, rest: List<&2, If.Rule>, +r: If.Rule, +i: Nat) -> {If.clash.go(s <> rest, r, i, b) == Quirks.qs_pick(b, i, If.clash.go(rest, r, 1n+i, If.clash.head(r, rest))) : Maybe<&2, Nat>}:
   match b:
     case True{}:
@@ -109,7 +95,6 @@ def qp.partner_pick(b: Bool, s: If.Rule, rest: List<&2, If.Rule>, +r: If.Rule, +
     case False{}:
       {==}
 
-# the model's first clash is the spec's
 def qp.partner(rs: List<&2, If.Rule>, +r: If.Rule, +i: Nat) -> {If.clash.go(rs, r, i, If.clash.head(r, rs)) == Quirks.qs_partner(rs, r, i) : Maybe<&2, Nat>}:
   match rs:
     case Nil{}:
@@ -119,7 +104,6 @@ def qp.partner(rs: List<&2, If.Rule>, +r: If.Rule, +i: Nat) -> {If.clash.go(rs, 
       %qp.clash_eq(r, s) : {If.clash.go(s <> rest, r, i, If.clash(r, s)) == Quirks.qs_pick(_, i, If.clash.go(rest, r, 1n+i, If.clash.head(r, rest))) : Maybe<&2, Nat>}
       qp.partner_pick(If.clash(r, s), s, rest, r, i)
 
-# no first clash exactly when r clashes with no rule of rs, from any index
 def qp.none_pick(b: Bool, +i: Nat, +m: Maybe<&2, Nat>, +c: Bool, ih: {Maybe.is_none(&2, Nat, m) == Bool.not(c) : Bool}) -> {Maybe.is_none(&2, Nat, Quirks.qs_pick(b, i, m)) == Bool.not(Bool.or(b, c)) : Bool}:
   match b:
     case True{}:
@@ -135,7 +119,6 @@ def qp.partner_none(rs: List<&2, If.Rule>, +r: If.Rule, +i: Nat) -> {Maybe.is_no
       %qp.clash_eq(r, s) : {Maybe.is_none(&2, Nat, Quirks.qs_pick(_, i, Quirks.qs_partner(rest, r, 1n+i))) == Bool.not(Bool.or(If.clash(r, s), If.clashes(r, rest))) : Bool}
       qp.none_pick(If.clash(r, s), i, Quirks.qs_partner(rest, r, 1n+i), If.clashes(r, rest), qp.partner_none(rest, r, 1n+i))
 
-# the model's membership is the spec's
 def qp.mem(ds: List<&2, Nat>, +d: Nat) -> {If.elem(ds, d) == Quirks.qs_mem(ds, d) : Bool}:
   match ds:
     case Nil{}:
@@ -149,8 +132,6 @@ def qp.dir(r: If.Rule) -> {If.Rule.dir(r) == Quirks.qs_dir(r) : Nat}:
     case If.Rule{l, t, d, v}:
       {==}
 
-# every verdict fine, as the spec's scan folds it: every directive known,
-# no rule clashes with a later one
 def qp.all_fine_spec(rs: List<&2, If.Rule>, +known: List<&2, Nat>) -> Bool:
   match rs:
     case Nil{}:
@@ -158,7 +139,6 @@ def qp.all_fine_spec(rs: List<&2, If.Rule>, +known: List<&2, Nat>) -> Bool:
     case +r <> +rest:
       Bool.and(Bool.and(Quirks.qs_mem(known, Quirks.qs_dir(r)), Maybe.is_none(&2, Nat, Quirks.qs_partner(rest, r, 0n))), qp.all_fine_spec(rest, known))
 
-# the spec's scan compiles exactly when the model compiles
 def qp.all_fine(rs: List<&2, If.Rule>, +known: List<&2, Nat>) -> {qp.all_fine_spec(rs, known) == If.compiles(known, rs) : Bool}:
   match rs:
     case Nil{}:
@@ -169,9 +149,6 @@ def qp.all_fine(rs: List<&2, If.Rule>, +known: List<&2, Nat>) -> {qp.all_fine_sp
       %qp.dir(r) : {Bool.and(Bool.and(Quirks.qs_mem(known, _), Bool.not(If.clashes(r, rest))), If.compiles(known, rest)) == If.compiles(known, r <> rest) : Bool}
       %qp.mem(known, If.Rule.dir(r)) : {Bool.and(Bool.and(_, Bool.not(If.clashes(r, rest))), If.compiles(known, rest)) == If.compiles(known, r <> rest) : Bool}
       qp.and4(If.elem(known, If.Rule.dir(r)), If.known_all(rest, known), If.clashes(r, rest), If.ambiguous(rest))
-
-# The entry
-# ---------
 
 def qp.verdict_fine(k: Bool, c: Maybe<&2, Nat>) -> {If.Verdict.fine(If.verdict(k, c)) == Bool.and(k, Maybe.is_none(&2, Nat, c)) : Bool}:
   match k:
@@ -184,7 +161,6 @@ def qp.verdict_fine(k: Bool, c: Maybe<&2, Nat>) -> {If.Verdict.fine(If.verdict(k
         case Some{j}:
           {==}
 
-# the entry's verdicts are all fine exactly when the spec's scan is
 def qp.fine_all(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {If.fine_all(If.verdicts.go(rs, known, i)) == qp.all_fine_spec(rs, known) : Bool}:
   match rs:
     case Nil{}:
@@ -199,7 +175,6 @@ def qp.fine_all(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {If.fi
       %qp.verdict_fine(If.elem(known, If.Rule.dir(r)), If.clash.go(rest, r, 1n+i, If.clash.head(r, rest))) : {If.fine_all(If.verdicts.go(r <> rest, known, i)) == Bool.and(_, If.fine_all(If.verdicts.go(rest, known, 1n+i))) : Bool}
       {==}
 
-# the entry spells a verdict as the spec does
 def qp.put_verdict(k: Bool, c: Maybe<&2, Nat>, rest: String) -> {FQ.put_verdict(If.verdict(k, c), rest) == Quirks.spell_verdict(k, c, rest) : String}:
   match k:
     case False{}:
@@ -211,7 +186,6 @@ def qp.put_verdict(k: Bool, c: Maybe<&2, Nat>, rest: String) -> {FQ.put_verdict(
         case Some{j}:
           {==}
 
-# the items of a list of verdicts, then rest
 def qp.items(vs: List<&2, If.Verdict>, rest: String) -> String:
   match vs:
     case Nil{}:
@@ -228,13 +202,11 @@ def qp.put_go(vs: List<&2, If.Verdict>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~If.Verdict, ~FQ.put_verdict, t, rest), (List.length(&2, If.Verdict, t), qp.items(t, rest)), qp.put_go(t, rest)) : {Wr.put_list.step(~If.Verdict, ~FQ.put_verdict, v, _) == (1n+List.length(&2, If.Verdict, t), FQ.put_verdict(v, qp.items(t, rest))) : Nat & String}
       {==}
 
-# a list of verdicts is its count, then its items
 def qp.put(+vs: List<&2, If.Verdict>, -rest: String) ->
   {Wr.put_list(~If.Verdict, ~FQ.put_verdict, vs, rest) == Wr.put_nat(List.length(&2, If.Verdict, vs), qp.items(vs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~If.Verdict, ~FQ.put_verdict, vs, rest), (List.length(&2, If.Verdict, vs), qp.items(vs, rest)), qp.put_go(vs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, If.Verdict, vs), qp.items(vs, rest)) : String}
   {==}
 
-# one verdict per rule
 def qp.len(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {List.length(&2, If.Verdict, If.verdicts.go(rs, known, i)) == List.length(&2, If.Rule, rs) : Nat}:
   match rs:
     case Nil{}:
@@ -243,7 +215,6 @@ def qp.len(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {List.lengt
       %qp.len(rest, known, 1n+i) : {List.length(&2, If.Verdict, If.verdicts.go(r <> rest, known, i)) == 1n+_ : Nat}
       {==}
 
-# the entry's verdict items are the spec's
 def qp.items_eq(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {qp.items(If.verdicts.go(rs, known, i), "") == Quirks.spell_verdicts.items(rs, known, i) : String}:
   match rs:
     case Nil{}:
@@ -256,7 +227,6 @@ def qp.items_eq(rs: List<&2, If.Rule>, +known: List<&2, Nat>, +i: Nat) -> {qp.it
       %qp.put_verdict(If.elem(known, If.Rule.dir(r)), If.clash.go(rest, r, 1n+i, If.clash.head(r, rest)), qp.items(If.verdicts.go(rest, known, 1n+i), "")) : {qp.items(If.verdicts.go(r <> rest, known, i), "") == _ : String}
       {==}
 
-# the entry spells the verdicts as the spec does
 def qp.verdicts(+known: List<&2, Nat>, +rs: List<&2, If.Rule>) -> {Wr.put_list(~If.Verdict, ~FQ.put_verdict, If.verdicts(known, rs), "") == Quirks.spell_verdicts(known, rs) : String}:
   %Equal.sym(String, Wr.put_list(~If.Verdict, ~FQ.put_verdict, If.verdicts(known, rs), ""), Wr.put_nat(List.length(&2, If.Verdict, If.verdicts(known, rs)), qp.items(If.verdicts(known, rs), "")), qp.put(If.verdicts(known, rs), "")) : {_ == Quirks.spell_verdicts(known, rs) : String}
   %qp.items_eq(rs, known, 0n) : {Wr.put_nat(List.length(&2, If.Verdict, If.verdicts(known, rs)), qp.items(If.verdicts(known, rs), "")) == Wr.put_nat(List.length(&2, If.Rule, rs), _) : String}
@@ -272,7 +242,6 @@ def qp.lay_flat(l: If.Lay) -> {FQ.lay(Quirks.qs_lay(l)) == Some{l} : Maybe<&2, I
     case If.Host{}:
       {==}
 
-# the rules read back from their flat list
 def qp.rules(rs: List<&2, If.Rule>) -> {FQ.rules(Quirks.qs_flat(rs)) == Some{rs} : Maybe<&2, List<&2, If.Rule>>}:
   match rs:
     case Nil{}:
@@ -284,8 +253,6 @@ def qp.rules(rs: List<&2, If.Rule>) -> {FQ.rules(Quirks.qs_flat(rs)) == Some{rs}
           %Equal.sym(Maybe<&2, If.Lay>, FQ.lay(Quirks.qs_lay(l)), Some{l}, qp.lay_flat(l)) : {FQ.rules.cons(_, t, d, v, Some{rest}) == Some{If.Rule{l, t, d, v} <> rest} : Maybe<&2, List<&2, If.Rule>>}
           {==}
 
-
-# a lookup's answer, spelled
 def qp.ans(a: If.Ans) -> {FQ.put_ans(a, "") == Quirks.spell_ans(a) : String}:
   match a:
     case If.Unknown{}:
@@ -293,7 +260,6 @@ def qp.ans(a: If.Ans) -> {FQ.put_ans(a, "") == Quirks.spell_ans(a) : String}:
     case If.Known{v}:
       {==}
 
-# an open's reply, for either verdict of the compiler
 def qp.reply(b: Bool, rs: List<&2, If.Rule>, vs: List<&2, If.Verdict>) -> {FQ.open.reply(b, rs, vs) == (Quirks.qs_kept(b, rs), Wr.put_bool(b, Wr.put_list(~If.Verdict, ~FQ.put_verdict, vs, ""))) : FQ.St & String}:
   match b:
     case True{}:

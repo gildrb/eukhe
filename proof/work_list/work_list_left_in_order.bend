@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW work_list_left_in_order
-#
-# PROOF: a hand-back names left exactly its open positions (LA.wlb.left).
-# By induction on the items: the rest counted from 1 are the rest counted
-# from 0, one up (LA.wlb.shift), and one up rises from 0, or from 1 after
-# position 0, exactly when the rest rises from 0 (LA.wlb.rising_zero,
-# LA.wlb.rising_up).
-
 import Base
 import ../../bend/work_list.bend as Wl
 import ../../spec/agents/work_list.bend as S

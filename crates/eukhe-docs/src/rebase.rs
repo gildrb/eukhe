@@ -4,21 +4,13 @@ use eukhe_bend::rules::rebase::{self, LineEdit, Outcome, Refusal};
 
 use crate::diff::{line_tokens, myers_diff, Kind};
 
-/// Why a stale edit could not be carried onto the current file; nothing
-/// was applied.
 #[derive(Clone, Copy, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("text proposal conflicts with the current file: {refusal:?}")]
 pub(crate) struct RebaseConflict {
   refusal: Refusal,
 }
 
-/// `head` with the session's change from `base` to `proposed` carried onto
-/// it.
-///
 /// # Errors
-/// [`RebaseConflict`] with the core's refusal: the edits are not apart, the
-/// head changed what an edit touches, an edit's place is ambiguous, two
-/// edits cross in the head, or the input passes the core's work bound.
 pub(crate) fn rebase_content(
   base: &str,
   head: &str,
@@ -36,8 +28,6 @@ pub(crate) fn rebase_content(
     Outcome::Rebased(landed) => landed,
     Outcome::Conflict(refusal) => return Err(RebaseConflict { refusal }),
   };
-  // The core answers one edit per hunk, sorted and within the head
-  // (checked when its reply is read), so every range below is in bounds.
   let mut out = String::with_capacity(head.len() + proposed.len());
   let mut cursor = 0;
   for (range, edit) in ranges.into_iter().zip(&landed) {
@@ -49,7 +39,6 @@ pub(crate) fn rebase_content(
   Ok(out)
 }
 
-/// The id of each line: equal lines, equal ids.
 fn intern<'a>(ids: &mut HashMap<&'a str, u64>, lines: &[&'a str]) -> Vec<u64> {
   lines
     .iter()
@@ -60,8 +49,6 @@ fn intern<'a>(ids: &mut HashMap<&'a str, u64>, lines: &[&'a str]) -> Vec<u64> {
     .collect()
 }
 
-/// The session's change as line edits against the base: each maximal run
-/// of removed and added lines of the line diff is one edit.
 fn hunks(base: &[u64], proposed: &[u64]) -> (Vec<LineEdit>, Vec<std::ops::Range<usize>>) {
   myers_diff(base, proposed)
     .split(|run| run.kind == Kind::Context)

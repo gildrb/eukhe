@@ -8,15 +8,10 @@ use super::{
 };
 use crate::glyphs::WARN;
 
-/// The warning row of a model request a restart cut and did not send
-/// again: what was cut and what stays counted (its `what`, a sentence of
-/// its own; its provider's usage report settles it).
 fn request_row(effect: &UnknownEffect) -> String {
   format!("{WARN} {}", effect.what)
 }
 
-/// The uncorrected model requests of the ledger `next` that were not in
-/// the ledger `known`, oldest first.
 fn newly_cut_requests<'a>(
   known: &'a [UnknownEffect],
   next: &'a [UnknownEffect],
@@ -29,8 +24,6 @@ fn newly_cut_requests<'a>(
 }
 
 impl SessionUi {
-  /// One `unknown_effects_update`: a warning row for each model request
-  /// cut since the last ledger, then the ledger replaces it.
   pub(super) fn apply_unknown_effects(
     &mut self,
     effects: Vec<UnknownEffect>,
@@ -48,8 +41,6 @@ impl SessionUi {
     self.sync_effect_completions(view);
   }
 
-  /// The uncorrected entries' ids become the values `/effects ran` and
-  /// `/effects not-run` complete.
   pub(super) fn sync_effect_completions(&self, view: &mut AgentView) {
     let rows = self
       .unknown_effects
@@ -69,9 +60,6 @@ impl SessionUi {
       .set_autocomplete_live_values(LiveValues::OpenEffects, rows);
   }
 
-  /// `/effects` lists the ledger; `/effects ran <id>` and `/effects
-  /// not-run <id>` correct one entry. `sub` is the subcommand path,
-  /// `args` the text after it.
   pub(super) async fn handle_effects_command(
     &mut self,
     sub: &[String],

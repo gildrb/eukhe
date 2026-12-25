@@ -4,29 +4,18 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use crate::notice::{Notice, NoticeKind, Omitted, Unit};
 
-/// Maximum directory depth rendered below the root.
 const MAX_DEPTH: usize = 2;
-/// Maximum retained children for each non-root directory.
 const CHILD_LIMIT: usize = 12;
-/// Directory names the walk never enters or lists (omp `skip_git`,
-/// `skip_node_modules`).
 const SKIPPED_NAMES: [&str; 2] = [".git", "node_modules"];
 
-/// One entry under a listed directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct DirEntry {
-  /// Slash-separated path relative to the listed directory; one segment at
-  /// depth 1, two at depth 2.
   pub relative_path: String,
   pub is_dir: bool,
-  /// File size in bytes; `None` for directories.
   pub size: Option<u64>,
-  /// Modification time in milliseconds since the Unix epoch, when known.
   pub modified_ms: Option<u64>,
 }
 
-/// Walk `directory` to [`MAX_DEPTH`] in path order: hidden entries
-/// included, ignore files not consulted, symlinks not followed.
 pub(super) fn list(directory: &Path) -> std::io::Result<Vec<DirEntry>> {
   let mut entries = Vec::new();
   walk(directory, "", 1, &mut entries)?;
@@ -75,7 +64,6 @@ fn walk(
   Ok(())
 }
 
-/// Milliseconds since the Unix epoch now.
 pub(super) fn now_ms() -> u64 {
   SystemTime::now()
     .duration_since(UNIX_EPOCH)
@@ -84,7 +72,6 @@ pub(super) fn now_ms() -> u64 {
     .unwrap_or(0)
 }
 
-/// A rendered listing and its notices.
 pub(super) struct Rendered {
   pub(super) text: String,
   pub(super) diags: Vec<Notice>,
@@ -105,8 +92,6 @@ struct Row {
 
 type Children<'a> = HashMap<&'a str, Vec<EntryRef<'a>>>;
 
-/// Render `entries` as omp's tree. `now_ms` dates the age column; `offset`
-/// (one-based) and `limit` slice the rendered rows.
 pub(super) fn render(
   entries: &[DirEntry],
   now_ms: u64,
@@ -223,8 +208,6 @@ fn render_entry(
   render_children(child_path, node.depth, by_parent, now_ms, rows, diags);
 }
 
-/// Align the size and age columns after the widest label. omp measures
-/// display width; eukhe counts chars.
 fn format_rows(rows: &[Row]) -> String {
   let width = |label: &str| label.chars().count();
   let max_label = rows.iter().map(|row| width(&row.label)).max().unwrap_or(0);

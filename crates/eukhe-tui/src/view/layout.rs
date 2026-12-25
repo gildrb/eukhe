@@ -5,16 +5,6 @@ use crate::chrome::render_splash;
 use crate::Line;
 
 impl AgentView {
-  /// Whether the entry at `index` can no longer change, so its rows can
-  /// move into scrollback. Never true for content still streaming or
-  /// running. Two tail rows stay live while they are the last entry,
-  /// because they change in place then: a status row (TS `showStatus`
-  /// rewrites it when nothing followed it) and a failed reply's error
-  /// row -- a retry pops an error-only attempt, and a retry episode's
-  /// outcome row retires the error of a reply that streamed text before
-  /// it failed (`apply.rs` `RetryOutcomeRow`). A frame between the
-  /// failure and that row must not commit the error row the row then
-  /// replaces: committed rows are never written again.
   pub(super) fn entry_settled(&self, index: usize) -> bool {
     let last = index + 1 == self.chat.len();
     match &self.chat[index] {
@@ -36,8 +26,6 @@ impl AgentView {
           && self.pace_drained(index)
           && (!last || message.error.is_none() || message.aborted)
       }
-      // A cell whose final result carries a still-running background
-      // shell is settled: its result never changes again.
       ChatEntry::Tool(card) => !matches!(
         crate::tool_card::panel_status(card),
         crate::element::Status::Queued | crate::element::Status::Running
@@ -46,23 +34,14 @@ impl AgentView {
     }
   }
 
-  /// One entry's rows at its transcript position (the spacing rules
-  /// read the entries before it).
   pub(super) fn render_entry_at(&self, index: usize, width: usize) -> Vec<Line> {
     self.render_entry(index, width, None)
   }
 
-  /// The last `rows` rows of the entry at `index` (the live area's
-  /// clip): a streaming or paced message copies only those from its
-  /// last render, any other entry renders whole and drops the rows
-  /// above.
   pub(super) fn render_entry_tail(&self, index: usize, width: usize, rows: usize) -> Vec<Line> {
     self.render_entry(index, width, Some(rows))
   }
 
-  /// The whole transcript as rows: splash, every entry, the tail (the
-  /// test and replay-dump form; the surface composes through
-  /// `compose`).
   pub fn render_transcript(&mut self, width: usize) -> Vec<Line> {
     self.refresh_loader();
     let mut rows = self.render_history(width);
@@ -70,9 +49,6 @@ impl AgentView {
     rows
   }
 
-  /// The newest `rows` rows of the transcript (the entries, then the
-  /// tail), rendering only the entries those rows reach: the worker
-  /// pane shows another session's tail this way (`crate::worker_pane`).
   pub(crate) fn render_last_rows(&mut self, width: usize, rows: usize) -> Vec<Line> {
     self.refresh_loader();
     let tail = self.render_transcript_tail(width);
@@ -91,9 +67,6 @@ impl AgentView {
     out
   }
 
-  /// The brand splash rows: none under `quietStartup`, while the chat
-  /// opened straight into content, or in the studio layout (its title
-  /// bar names the session).
   pub(super) fn splash_rows(&self, width: usize) -> Vec<Line> {
     if self.layout == crate::studio::Layout::Studio || self.splash_suppressed || self.quiet_startup
     {
@@ -102,8 +75,6 @@ impl AgentView {
     render_splash(&self.chrome, &self.theme, width)
   }
 
-  /// The splash and every entry: the rows inline mode leaves in
-  /// scrollback, which a fullscreen exit prints to the normal screen.
   pub(crate) fn render_history(&self, width: usize) -> Vec<Line> {
     let mut rows = self.splash_rows(width);
     for index in 0..self.chat.len() {
@@ -115,8 +86,6 @@ impl AgentView {
   pub(super) fn render_transcript_tail(&self, width: usize) -> Vec<Line> {
     let mut tail: Vec<Line> = Vec::new();
     if !self.pending_bash.is_empty() {
-      // TS `keyText("tui.select.cancel")`: every key of the
-      // binding joins the hint ("Esc/Ctrl+C").
       let cancel_hint = self.editor.keybindings().key_text("tui.select.cancel");
       for card in &self.pending_bash {
         tail.push(Vec::new());
@@ -183,8 +152,6 @@ impl AgentView {
           width,
         ));
       }
-      // A turn that ended while work it started still runs: the row
-      // names that work, so the session never reads as done.
       AgentActivity::Waiting(waiting) => {
         tail.push(Vec::new());
         tail.extend(crate::chat::render_text_rows(
@@ -212,9 +179,6 @@ impl AgentView {
     tail
   }
 
-  /// The row under a running turn's loader: the job its `python` call
-  /// waits on, else the session's running jobs (its `waitingOn`); `None`
-  /// when no job runs.
   fn turn_jobs_label(&self, now_ms: u64) -> Option<String> {
     let waited = self.chat.iter().rev().find_map(|entry| {
       if let crate::chat::ChatEntry::Tool(card) = entry {
@@ -230,12 +194,6 @@ impl AgentView {
     }
   }
 
-  /// This session at a glance, the input of the [`crate::activity`]
-  /// mapping: a turn runs while its loader, a retry, or a compaction is
-  /// up (a retry or a compaction overlays the loader's phase; the loader
-  /// stays up while its answer's text still shows at its pace); between
-  /// turns a quota park, then the work the session waits on, then the
-  /// dock's running background work, else idle.
   #[must_use]
   pub fn activity(&self) -> AgentActivity {
     let phase = match (&self.retry, &self.compaction, self.loader_row()) {

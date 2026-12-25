@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW theme_resolve_missing
-
 import Base
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick
 import ../theme/base.bend as LA
 
-# Resolution
-# ----------
-
-# a scan of candidates none of which resolves n ends at the default theme,
-# with a warning
 def pt.find_miss(+src: List<&2, TName.Cand>, +n: String, +miss: {TName.hit(src, n) == False{} : Bool}) -> {TName.find(src, n) == TName.Res{TName.dflt(), True{}} : TName.Res}:
   match src:
     case Nil{}:

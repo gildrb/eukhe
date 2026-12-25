@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_stored_spec
-#
-# PROOF: the code's trim is the spec's strip of both ends (tm.trim), and
-# the code's token is the spec's (hx.token); the other files hold none on
-# both sides.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash.bend as Dash

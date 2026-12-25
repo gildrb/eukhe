@@ -6,54 +6,37 @@ use crate::palette::{
 };
 use crate::rules::{Cause, Choice, Outcome, Picked, RawSource, RawTheme, ThemeRules};
 
-/// Where theme names resolve. The composition root fills it from the
-/// resource system; the default resolves the builtins only.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemeSources {
-  /// Registered theme files and directories in precedence order: the
-  /// first file advertising a name wins.
   pub registered: Vec<PathBuf>,
-  /// `<agent-dir>/themes`: its `*.json` files resolve after the builtins.
   pub custom_dir: Option<PathBuf>,
-  /// Failures resolving the registered paths, reported with the theme
-  /// warnings.
   pub diagnostics: Vec<String>,
 }
 
-/// A resolved theme and the problems met on the way.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResolvedPalette {
   pub palette: Palette,
-  /// One line per problem, the requested theme's failure first.
   pub warnings: Vec<String>,
 }
 
-/// Where a theme file came from: the registered paths or the custom
-/// directory.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Origin {
   Registered,
   Custom,
 }
 
-/// A theme file the sources reach, read and decoded.
 struct Load {
   path: PathBuf,
   origin: Origin,
-  /// Its theme object, or why it is none (naming the file).
   theme: Result<RawTheme, ThemeFileError>,
 }
 
-/// Every theme file the sources reach, in load order (the registered
-/// files, then the custom directory's), and the unusable paths.
 struct Catalog {
   loads: Vec<Load>,
-  /// Unusable paths and directories.
   warnings: Vec<String>,
 }
 
 impl Catalog {
-  /// What `name` resolves to over the files, by `rules`.
   fn pick(&self, name: &str, rules: ThemeRules) -> Picked {
     let sources: Vec<RawSource<'_>> = self
       .loads
@@ -67,7 +50,6 @@ impl Catalog {
     (rules.resolve)(name, &sources)
   }
 
-  /// Why the file at `at` did not load, naming it: a warning's text.
   fn failure(&self, at: usize, outcomes: &[Outcome]) -> String {
     let load = &self.loads[at];
     match (&load.theme, outcomes.get(at)) {
@@ -90,14 +72,7 @@ impl Catalog {
 }
 
 impl ThemeSources {
-  /// Resolve `name` (empty: the default theme) by `rules`. Every file is
-  /// read again, so edited files and settings apply.
-  ///
   /// # Panics
-  ///
-  /// Never: the rules name a builtin by its index, a cause or a broken
-  /// file among the files that failed, and a clash among the files that
-  /// loaded.
   #[must_use]
   pub fn resolve(&self, name: &str, rules: ThemeRules) -> ResolvedPalette {
     let mut catalog = self.catalog();
@@ -137,8 +112,6 @@ impl ThemeSources {
     ResolvedPalette { palette, warnings }
   }
 
-  /// Every name that resolves to its own theme: the builtins and the
-  /// valid files' names, sorted.
   #[must_use]
   pub fn available_names(&self, rules: ThemeRules) -> Vec<String> {
     let catalog = self.catalog();
@@ -191,21 +164,14 @@ impl ThemeSources {
   }
 }
 
-/// The most theme files one load reads (registered first, then custom).
-/// The theme rules number a file 3 + its index as a U32 and decode the
-/// files one stack frame each, so a load stays far below both limits.
 const MAX_THEME_FILES: usize = 4096;
 
-/// What one source path gave: its theme files, each with its canonical key,
-/// or a warning.
 #[derive(Debug)]
 enum Entry {
   Files(Vec<(PathBuf, PathBuf, Origin)>),
   Warning(String),
 }
 
-/// Canonical paths are computed beside filesystem reads; an unresolved path
-/// identifies itself so its read error can still be reported.
 fn keyed_files(files: Vec<PathBuf>, origin: Origin) -> Entry {
   Entry::Files(
     files
@@ -218,7 +184,6 @@ fn keyed_files(files: Vec<PathBuf>, origin: Origin) -> Entry {
   )
 }
 
-/// Separate IO results from paths and warnings without sharing mutable state.
 fn entries_into_parts(entries: Vec<Entry>) -> (Vec<(PathBuf, PathBuf, Origin)>, Vec<String>) {
   entries.into_iter().fold(
     (Vec::new(), Vec::new()),
@@ -232,7 +197,6 @@ fn entries_into_parts(entries: Vec<Entry>) -> (Vec<(PathBuf, PathBuf, Origin)>, 
   )
 }
 
-/// Keep first paths in order, comparing their precomputed canonical keys.
 fn dedupe(files: impl IntoIterator<Item = (PathBuf, PathBuf, Origin)>) -> Vec<(PathBuf, Origin)> {
   let mut seen = HashSet::new();
   files
@@ -241,7 +205,6 @@ fn dedupe(files: impl IntoIterator<Item = (PathBuf, PathBuf, Origin)>) -> Vec<(P
     .collect()
 }
 
-/// Limit a source list after counting it, retaining its first paths.
 fn truncate_files(mut files: Vec<(PathBuf, Origin)>) -> (Vec<(PathBuf, Origin)>, Option<usize>) {
   let count = files.len();
   let truncated = (count > MAX_THEME_FILES).then_some(count);
@@ -249,7 +212,6 @@ fn truncate_files(mut files: Vec<(PathBuf, Origin)>) -> (Vec<(PathBuf, Origin)>,
   (files, truncated)
 }
 
-/// Read registered paths and expand directories in registration order.
 fn registered_entries(registered: &[PathBuf]) -> Vec<Entry> {
   registered
     .iter()
@@ -276,7 +238,6 @@ fn registered_entries(registered: &[PathBuf]) -> Vec<Entry> {
     .collect()
 }
 
-/// Read the custom directory after registered paths.
 fn custom_entries(dir: &Path) -> Vec<Entry> {
   theme_files_in(dir).map_or_else(
     |error| {
@@ -299,7 +260,6 @@ fn is_json_file_name(path: &Path) -> bool {
     .is_some_and(|extension| extension == "json")
 }
 
-/// A directory's `*.json` entries (symlinks followed), sorted by path.
 fn theme_files_in(dir: &Path) -> std::io::Result<Vec<PathBuf>> {
   let mut files: Vec<PathBuf> = std::fs::read_dir(dir)?
     .map(|entry| entry.map(|entry| entry.path()))

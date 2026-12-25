@@ -1,29 +1,7 @@
-# ffi_gateway_commands: the entry of the compiled Bend core for what one
-# phone text message means to the Signal gateway
-# (bend/gateway_commands.bend; Rust: crates/eukhe-gateway commands.rs).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  the message text (String), the session command names
-#            (List<String>)
-#   reply    0 a command: its tag (0 help | 1 sessions | 2 use, then its
-#              argument (String) | 3 latest | 4 new | 5 stop | 6 status
-#              | 7 memory | 8 model, then its argument (Maybe<String>)
-#              | 9 reasoning, then its argument (Maybe<String>)
-#              | 10 model all, then its argument (Maybe<String>)
-#              | 11 restart | 12 effects | 13 undo
-#              | 14 diff, then its scope (0 since the last prompt | 1 all))
-#            | 1 an answer: its text (String)
-#            | 2 a prompt
-#
-# Malformed input, or input left after the request, answers
-# `E gateway_commands: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./gateway_commands.bend as Gc
 
-# A request of the entry
 type Req is Data:
   QParse{text: String, sessions: List<&2, String>}
 
@@ -41,14 +19,9 @@ def get_req.text(r: W.Dec<String>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.text(W.get_str(s))
 
-# The entry
-# ---------
-
-# an optional argument, encoded
 def put_arg(m: Maybe<&2, String>) -> String:
   match m:
     case None{}:
@@ -56,7 +29,6 @@ def put_arg(m: Maybe<&2, String>) -> String:
     case Some{a}:
       W.put_nat(1n, W.put_str(a, ""))
 
-# the scope of `/diff`, encoded: 0 since the last prompt, 1 all
 def put_scope(all: Bool) -> String:
   match all:
     case False{}:
@@ -64,7 +36,6 @@ def put_scope(all: Bool) -> String:
     case True{}:
       W.put_nat(1n, "")
 
-# a command, encoded
 def put_cmd(c: Gc.Cmd) -> String:
   match c:
     case Gc.CHelp{}:
@@ -98,7 +69,6 @@ def put_cmd(c: Gc.Cmd) -> String:
     case Gc.CDiff{all}:
       W.put_nat(14n, put_scope(all))
 
-# what the message means, encoded
 def put_out(o: Gc.Out) -> String:
   match o:
     case Gc.OCommand{c}:
@@ -108,7 +78,6 @@ def put_out(o: Gc.Out) -> String:
     case Gc.OPrompt{}:
       W.put_nat(2n, "")
 
-# the reply of a request: the model's parse, encoded
 def answer(q: Req) -> String:
   match q:
     case QParse{t, ns}:
@@ -128,6 +97,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("gateway_commands: malformed request")
 
-# the entry: decode the request, answer the model's parse
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

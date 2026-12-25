@@ -1,51 +1,15 @@
-# ffi_glob: the entry of the compiled Bend core for glob patterns
-# (bend/glob/; Rust: eukhe-bend rules/glob.rs). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   request  0, pattern (String)                  whether globset refuses it
-#            1, sep (Bool), fold (Bool), patterns (List<String>),
-#               texts (List<String>), group sizes (List<Nat>)
-#                                                  per group of texts, whether
-#                                                  a pattern matches one of them
-#            2, selector (String), patterns (List<String>)
-#                                                  whether the model allowlist
-#                                                  allows the selector
-#            3, sep (Bool), fold (Bool), patterns (List<String>),
-#               texts (List<String>), rule sizes (List<Nat>)
-#                                                  per rule (its patterns in
-#                                                  order), whether one of its
-#                                                  patterns matches a text
-#            4, rule texts (List<String>), rule codes (List<Nat>),
-#               entries (List<String>)            per entry (a directory's
-#                                                  path ends in `/`), whether
-#                                                  the ignore rules ignore it
-#   reply    to 0: 0 accepted | 1, then the error: 0 unclosed class |
-#               1, lo, hi (char codes) invalid range | 2 unopened group |
-#               3 unclosed group | 4 dangling escape
-#            to 1: the groups' answers (List<Bool>)
-#            to 2: the answer (Bool)
-#            to 3: the rules' answers, to 4: the entries' (List<Bool>)
-#
-# Malformed input, or input left after the request, answers
-# `E glob: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./glob/parse.bend as GParse
 import ./glob/items.bend as GItems
 import ./glob/queries.bend as GQuery
 
-# A request of the entry
 type Req is Data:
   QCheck{p: String}
   QMatch{sep: Bool, fold: Bool, ps: List<&2, String>, ss: List<&2, String>, ks: List<&2, Nat>}
   QAllow{sel: String, ps: List<&2, String>}
   QRules{sep: Bool, fold: Bool, ps: List<&2, String>, ss: List<&2, String>, ks: List<&2, Nat>}
   QIgnore{ps: List<&2, String>, cs: List<&2, Nat>, es: List<&2, String>}
-
-# Decoding
-# --------
 
 def get_check(r: W.Dec<String>) -> W.Dec<Req>:
   match r:
@@ -54,8 +18,6 @@ def get_check(r: W.Dec<String>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the group query (rules False) or the rules query (rules True): both
-# spell the same fields
 def mkq(rules: Bool, sep: Bool, fold: Bool, ps: List<&2, String>, ss: List<&2, String>, ks: List<&2, Nat>) -> Req:
   match rules:
     case True{}:
@@ -152,12 +114,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# The entry
-# ---------
 
 def put_err(e: GParse.Err, rest: String) -> String:
   match e:
@@ -179,7 +137,6 @@ def put_check(m: Maybe<&2, GParse.Err>) -> String:
     case Some{e}:
       W.put_nat(1n, put_err(e, ""))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QCheck{p}:
@@ -207,6 +164,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("glob: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

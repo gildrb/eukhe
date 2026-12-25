@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW dyn_drops_quit
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 
-# a drop leaves no copy of t; hit is the head test
 def pl.drop_go(xs: List<&2, Nat>, +t: Nat, hit: Bool, e: {Tl.is.at(xs, t) == hit : Bool}) -> {Tl.elem(Tl.drop.go(xs, t, hit), t) == False{} : Bool}:
   match xs:
     case Nil{}:

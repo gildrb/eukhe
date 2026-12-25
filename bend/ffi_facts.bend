@@ -1,38 +1,10 @@
-# ffi_facts: the entry of the compiled Bend core for the thinking budgets
-# and the output cap of bend/facts.bend section 2 (crates/eukhe-ai
-# `api/simple_options.rs`, `api/google_shared/options.rs`; crates/eukhe-core
-# `memory/summarizer.rs`). One request, one reply, in the wire format of
-# bend/wire.bend:
-#
-#   request (a constructor)                          reply
-#   0 Level{l: ELv, c: Customs, d: Budgets}          Nat   budget(c, d, Lv.of(l))
-#   1 Room{b: Nat, m: Nat, a: Nat}                   Nat   room(b, m, a)
-#   2 Adjust{base: Maybe<Nat>, mm: Nat, l: ELv,      Fit   adjust(base, mm, l, c, d, a, win)
-#       c: Customs, d: Budgets, a: Nat, win: Win}          (max, then budget)
-#   3 Google{rule: Maybe<Budgets>, c: Customs,       GB    gbudget(rule, c, l)
-#       l: Lv}                                             (0 Dynamic, 1 Tokens{n}, 2 Unordered)
-#   4 Aux{c: Customs, d: Budgets, a: Nat, top: Nat}  Nat   aux(c, d, a, top)
-#   5 Cap{caller: Maybe<Nat>, mm: Nat, needs: Bool,  Maybe<Nat>  cap(caller, mm, needs, win)
-#       win: Win}                                          (0 None, 1 then the cap)
-#
-# A level is its tag in declaration order (ELv: minimal 0 .. max 5; Lv:
-# minimal 0 .. high 3), Customs are 4 Maybe<Nat>, Budgets 4 Nat, both in
-# level order. A Win is the window, the prompt, the safety, the floor (4
-# Nat) and stops (a Bool). A malformed request, or one with input left
-# over, answers the error form. Pure: no IO, no @unsafe, no foreign effect.
-
 import Base
 import ./wire.bend as W
 import ./facts.bend as Fx
 
-# Decoding
-# --------
-
-# two decoded values, in order
 type P2<-A: Data, -B: Data> is Data:
   P2{fst: A, snd: B}
 
-# the value of d paired with the next value, read by get from d's rest
 def seq.fin(~A: Data, ~B: Data, a: A, d: W.Dec<B>) -> W.Dec<P2<A, B>>:
   match d:
     case W.Got{b, r}:
@@ -47,7 +19,6 @@ def seq(~A: Data, ~B: Data, ~get: String -> W.Dec<B>, d: W.Dec<A>) -> W.Dec<P2<A
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<Nat>: 0 None, 1 then the Nat
 def get_mnat.some(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match d:
     case W.Got{n, r}:
@@ -76,7 +47,6 @@ def get_mnat.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.go(W.get_nat(s))
 
-# a request's level (ELv), by tag
 def get_elv.tag(t: Nat, s: String) -> W.Dec<Fx.ELv>:
   match t:
     case 0n:
@@ -114,7 +84,6 @@ def get_elv.go(d: W.Dec<Nat>) -> W.Dec<Fx.ELv>:
 def get_elv(s: String) -> W.Dec<Fx.ELv>:
   get_elv.go(W.get_nat(s))
 
-# a budget level (Lv), by tag
 def get_lv.tag(t: Nat, s: String) -> W.Dec<Fx.Lv>:
   match t:
     case 0n:
@@ -144,7 +113,6 @@ def get_lv.go(d: W.Dec<Nat>) -> W.Dec<Fx.Lv>:
 def get_lv(s: String) -> W.Dec<Fx.Lv>:
   get_lv.go(W.get_nat(s))
 
-# the user's budgets: 4 Maybe<Nat>, minimal to high
 def get_customs.of(d: W.Dec<P2<P2<P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, Maybe<&2, Nat>>, Maybe<&2, Nat>>>) -> W.Dec<Fx.Customs>:
   match d:
     case W.Got{q, r}:
@@ -158,7 +126,6 @@ def get_customs.of(d: W.Dec<P2<P2<P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, Maybe<&2, 
 def get_customs(s: String) -> W.Dec<Fx.Customs>:
   get_customs.of(seq(~P2<P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, Maybe<&2, Nat>>, ~Maybe<&2, Nat>, ~get_mnat, seq(~P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, ~Maybe<&2, Nat>, ~get_mnat, seq(~Maybe<&2, Nat>, ~Maybe<&2, Nat>, ~get_mnat, get_mnat(s)))))
 
-# a budget table: 4 Nat, minimal to high
 def get_budgets.of(d: W.Dec<P2<P2<P2<Nat, Nat>, Nat>, Nat>>) -> W.Dec<Fx.Budgets>:
   match d:
     case W.Got{q, r}:
@@ -172,7 +139,6 @@ def get_budgets.of(d: W.Dec<P2<P2<P2<Nat, Nat>, Nat>, Nat>>) -> W.Dec<Fx.Budgets
 def get_budgets(s: String) -> W.Dec<Fx.Budgets>:
   get_budgets.of(seq(~P2<P2<Nat, Nat>, Nat>, ~Nat, ~W.get_nat, seq(~P2<Nat, Nat>, ~Nat, ~W.get_nat, seq(~Nat, ~Nat, ~W.get_nat, W.get_nat(s)))))
 
-# a Maybe<Budgets>: 0 None, 1 then the table
 def get_mbudgets.some(d: W.Dec<Fx.Budgets>) -> W.Dec<Maybe<&2, Fx.Budgets>>:
   match d:
     case W.Got{b, r}:
@@ -201,8 +167,6 @@ def get_mbudgets.go(d: W.Dec<Nat>) -> W.Dec<Maybe<&2, Fx.Budgets>>:
 def get_mbudgets(s: String) -> W.Dec<Maybe<&2, Fx.Budgets>>:
   get_mbudgets.go(W.get_nat(s))
 
-# the window facts: the window, the prompt, the safety, the floor (4 Nat),
-# then stops (a Bool)
 def get_win.of(d: W.Dec<P2<P2<P2<P2<Nat, Nat>, Nat>, Nat>, Bool>>) -> W.Dec<Fx.Win>:
   match d:
     case W.Got{q, r}:
@@ -216,9 +180,6 @@ def get_win.of(d: W.Dec<P2<P2<P2<P2<Nat, Nat>, Nat>, Nat>, Bool>>) -> W.Dec<Fx.W
 
 def get_win(s: String) -> W.Dec<Fx.Win>:
   get_win.of(seq(~P2<P2<P2<Nat, Nat>, Nat>, Nat>, ~Bool, ~W.get_bool, seq(~P2<P2<Nat, Nat>, Nat>, ~Nat, ~W.get_nat, seq(~P2<Nat, Nat>, ~Nat, ~W.get_nat, seq(~Nat, ~Nat, ~W.get_nat, W.get_nat(s))))))
-
-# Requests
-# --------
 
 type Req is Data:
   Level{l: Fx.ELv, c: Fx.Customs, d: Fx.Budgets}
@@ -322,14 +283,8 @@ def get_req.go(d: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# a request
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
-
-# Encoding
-# --------
-# The request as Rust's `Writer` spells it (`api/simple_options.rs`): the
-# inverse of get_req, used by the laws (laws/base.bend `core entries`).
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -401,9 +356,6 @@ def put_req(q: Req, rest: String) -> String:
     case Cap{x, mm, n, w}:
       W.put_nat(5n, put_mnat(x, W.put_nat(mm, W.put_bool(n, put_win(w, rest)))))
 
-# Replies
-# -------
-
 def put_gb(g: Fx.GB, rest: String) -> String:
   match g:
     case Fx.Dynamic{}:
@@ -418,7 +370,6 @@ def put_fit(f: Fx.Fit, rest: String) -> String:
     case Fx.Fit{m, b}:
       W.put_nat(m, W.put_nat(b, rest))
 
-# the reply to a request
 def answer(q: Req) -> String:
   match q:
     case Level{l, c, d}:
@@ -434,7 +385,6 @@ def answer(q: Req) -> String:
     case Cap{x, mm, n, w}:
       put_mnat(Fx.cap(x, mm, n, w), "")
 
-# whole is W.end(rest): nothing is left after the request
 def ffi.done(whole: Bool, q: Req) -> String:
   match whole:
     case True{}:
@@ -449,6 +399,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("budget request: malformed")
 
-# the entry: decode the request, answer it
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

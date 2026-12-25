@@ -1,33 +1,4 @@
-# screen: the model of the interface.
-#
-# 1. The transcript. A block of the transcript is active (it still
-#    grows), final (its text is fixed), or committed (it is in the
-#    terminal's native scrollback). A flush commits final blocks in order,
-#    up to the first active block. Committed text is never written again:
-#    a resize keeps the scrollback as it is (policy "preserve") and draws
-#    only the live region again. Committed blocks are inert (law
-#    tx_committed_inert), so the compiled core runs the events of a frame
-#    on the blocks after the committed prefix alone.
-# 2. Pacing. Streamed text arrives in chunks of any size. Each frame
-#    shows more of it: at least `min` characters (when there is backlog)
-#    and a share 1/(1+k) of the backlog when that is more. The screen
-#    never shows text that did not arrive, and it never shows less than
-#    before. The share forms 1 + k only when k is below the backlog, so a
-#    lag saturated at the core's cap (2^48 - 1) never overflows.
-# 3. Off-screen verification. A frame is drawn off screen first and
-#    checked. A frame that fails the check is drawn again in full and
-#    checked again. Only a checked frame reaches the terminal; a frame
-#    that fails both checks is reported, not shown.
-# 4. Layout. A vertical stack places its children one under the other,
-#    from the top of the viewport, clipped to its height.
-#
-# A recursive scan takes the test of its first item as a parameter (Bend
-# matches only parameters).
-
 import Base
-
-# 1. The transcript
-# -----------------
 
 type St is Data:
   Active{}
@@ -38,14 +9,12 @@ type Blk is Data:
   Blk{id: Nat, st: St, len: Nat}
 
 type Ev is Data:
-  Open{}                # a new block starts, active
-  Grow{id: Nat, n: Nat} # block id gets n more characters
-  Fin{id: Nat}          # block id is final
-  Flush{}               # commit the final blocks, in order
-  Resize{w: Nat}        # the terminal has a new width
+  Open{}
+  Grow{id: Nat, n: Nat}
+  Fin{id: Nat}
+  Flush{}
+  Resize{w: Nat}
 
-# The transcript: the blocks in the order they opened, the next id, the
-# width
 type Tx is Data:
   Tx{blocks: List<&2, Blk>, next: Nat, width: Nat}
 
@@ -59,7 +28,6 @@ def Blk.id(b: Blk) -> Nat:
     case Blk{i, s, l}:
       i
 
-# the first block of bs has id x
 def bid.at(+bs: List<&2, Blk>, +x: Nat) -> Bool:
   match bs:
     case Nil{}:
@@ -67,11 +35,6 @@ def bid.at(+bs: List<&2, Blk>, +x: Nat) -> Bool:
     case b <> rest:
       Nat.is_eq(Blk.id(b), x)
 
-# block b grows by n when it is active, up to 2^32 - 1 characters (no
-# block holds 4 GiB of text; a length already past it stays). So a
-# frame's growths never add up past the compiled core's 2^48 - 1: each sum
-# is of a length read from the wire or at most 2^32 - 1, and one growth
-# read from the wire.
 def grow1(b: Blk, +n: Nat) -> Blk:
   match b:
     case Blk{i, s, +l}:
@@ -83,7 +46,6 @@ def grow1(b: Blk, +n: Nat) -> Blk:
         case Comm{}:
           Blk{i, Comm{}, l}
 
-# block b is final when it was active
 def fin1(b: Blk) -> Blk:
   match b:
     case Blk{i, s, l}:
@@ -102,8 +64,6 @@ def edit.one(b: Blk, g: Maybe<&2, Nat>) -> Blk:
     case Some{n}:
       grow1(b, n)
 
-# change block x of bs with grow (Some{n}) or fin (None); hit is
-# bid.at(bs, x)
 def edit.go(bs: List<&2, Blk>, +x: Nat, +g: Maybe<&2, Nat>, hit: Bool) -> List<&2, Blk>:
   match bs:
     case Nil{}:
@@ -118,7 +78,6 @@ def edit.go(bs: List<&2, Blk>, +x: Nat, +g: Maybe<&2, Nat>, hit: Bool) -> List<&
 def edit(+bs: List<&2, Blk>, +x: Nat, +g: Maybe<&2, Nat>) -> List<&2, Blk>:
   edit.go(bs, x, g, bid.at(bs, x))
 
-# commit final blocks from the start, up to the first active block
 def flush(bs: List<&2, Blk>) -> List<&2, Blk>:
   match bs:
     case Nil{}:
@@ -156,12 +115,9 @@ def run(es: List<&2, Ev>, t: Tx) -> Tx:
     case e <> rest:
       run(rest, step(t, e))
 
-# a line of the scrollback: a committed block's id and length
 type Line is Data:
   Line{id: Nat, len: Nat}
 
-# the scrollback: the committed blocks (id and length), in order, up to
-# the first block that is not committed
 def scroll(bs: List<&2, Blk>) -> List<&2, Line>:
   match bs:
     case Nil{}:
@@ -177,8 +133,6 @@ def scroll(bs: List<&2, Blk>) -> List<&2, Line>:
             case Active{}:
               Nil{}
 
-# the committed blocks of bs come first: no committed block after one
-# that is not committed
 def gapless.go(bs: List<&2, Blk>, +seen: Bool) -> Bool:
   match bs:
     case Nil{}:
@@ -197,8 +151,6 @@ def gapless.go(bs: List<&2, Blk>, +seen: Bool) -> Bool:
 def gapless(bs: List<&2, Blk>) -> Bool:
   gapless.go(bs, False{})
 
-# the first block of bs that is not committed is active (or there is
-# none): nothing final waits behind a flush
 def flushed(bs: List<&2, Blk>) -> Bool:
   match bs:
     case Nil{}:
@@ -214,7 +166,6 @@ def flushed(bs: List<&2, Blk>) -> Bool:
             case Active{}:
               True{}
 
-# xs is a prefix of ys
 def pre(xs: List<&2, Line>, ys: List<&2, Line>) -> Bool:
   match xs:
     case Nil{}:
@@ -226,14 +177,10 @@ def pre(xs: List<&2, Line>, ys: List<&2, Line>) -> Bool:
         case Line{c, d} <> yr:
           Bool.and(Bool.and(Nat.is_eq(a, c), Nat.is_eq(b, d)), pre(xr, yr))
 
-# 2. Pacing
-# ---------
-
 type PEv is Data:
-  Chunk{n: Nat}  # n characters arrive
-  Frame{}        # the renderer draws a frame
+  Chunk{n: Nat}
+  Frame{}
 
-# what arrived and what the screen shows
 type Pace is Data:
   Pace{recv: Nat, shown: Nat}
 
@@ -247,9 +194,6 @@ def Pace.shown(p: Pace) -> Nat:
     case Pace{r, s}:
       s
 
-# the share 1/(1+k) of a backlog b. When k >= b the share is 0 (b/(1+k)
-# is 0) and 1 + k is not formed, so a lag at the cap of the compiled
-# core's numbers (2^48 - 1) never overflows
 def share.at(below: Bool, +k: Nat, +b: Nat) -> Nat:
   match below:
     case True{}:
@@ -260,7 +204,6 @@ def share.at(below: Bool, +k: Nat, +b: Nat) -> Nat:
 def share(+k: Nat, +b: Nat) -> Nat:
   share.at(Nat.is_lt(k, b), k, b)
 
-# the characters one frame adds, with backlog b
 def reveal(+min: Nat, +k: Nat, +b: Nat) -> Nat:
   Nat.min(b, Nat.max(min, share(k, b)))
 
@@ -287,14 +230,10 @@ def frames(n: Nat) -> List<&2, PEv>:
     case 1n+m:
       Frame{} <> frames(m)
 
-# 3. Off-screen verification
-# --------------------------
-
 type Shown is Data:
-  Drawn{frame: Nat, full: Bool}  # the terminal got frame (full: redrawn in full)
-  Error{frame: Nat}              # both checks failed; nothing was drawn
+  Drawn{frame: Nat, full: Bool}
+  Error{frame: Nat}
 
-# a frame f (its full redraw g) with the two checks' results
 def present(f: Nat, g: Nat, ok1: Bool, ok2: Bool) -> Shown:
   match ok1:
     case True{}:
@@ -306,7 +245,6 @@ def present(f: Nat, g: Nat, ok1: Bool, ok2: Bool) -> Shown:
         case False{}:
           Error{f}
 
-# a frame reached the terminal only after a check passed
 def checked(s: Shown, ok1: Bool, ok2: Bool) -> Bool:
   match s:
     case Drawn{f, full}:
@@ -318,16 +256,11 @@ def checked(s: Shown, ok1: Bool, ok2: Bool) -> Bool:
     case Error{f}:
       Bool.not(Bool.or(ok1, ok2))
 
-# what reaches the terminal after present
 type Paint is Data:
-  Put{frame: Nat, full: Bool}  # present drew frame (full: redrawn in full)
-  Fresh{frame: Nat}            # both checks failed; frame, the fresh redraw on
-                               # a blank screen, passed the third check
-  Kept{frame: Nat}             # all three failed: nothing drawn; the surface
-                               # goes on
+  Put{frame: Nat, full: Bool}
+  Fresh{frame: Nat}
+  Kept{frame: Nat}
 
-# present's decision s, then the fresh redraw h with the third check's
-# result ok3
 def resync(s: Shown, h: Nat, ok3: Bool) -> Paint:
   match s:
     case Drawn{f, full}:
@@ -339,14 +272,9 @@ def resync(s: Shown, h: Nat, ok3: Bool) -> Paint:
         case False{}:
           Kept{f}
 
-# 4. Layout
-# ---------
-
-# A placed child: its top row and its visible height
 type Rect is Data:
   Rect{y: Nat, h: Nat}
 
-# place children of heights hs from row y in a viewport of `rows` rows
 def vstack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> List<&2, Rect>:
   match hs:
     case Nil{}:
@@ -354,7 +282,6 @@ def vstack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> List<&2, Rect>:
     case +h <> rest:
       Rect{y, Nat.min(h, Nat.sub(rows, y))} <> vstack(rest, Nat.add(y, h), rows)
 
-# every rect ends inside the viewport
 def inside(rs: List<&2, Rect>, +rows: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -364,7 +291,6 @@ def inside(rs: List<&2, Rect>, +rows: Nat) -> Bool:
         case Rect{y, +h}:
           Bool.and(Bool.or(Nat.is_eq(h, 0n), Nat.is_le(Nat.add(y, h), rows)), inside(rest, rows))
 
-# each rect starts at or below the end of the one before it (from y)
 def apart(rs: List<&2, Rect>, +y: Nat) -> Bool:
   match rs:
     case Nil{}:
@@ -374,7 +300,6 @@ def apart(rs: List<&2, Rect>, +y: Nat) -> Bool:
         case Rect{+ry, rh}:
           Bool.and(Nat.is_le(y, ry), apart(rest, Nat.add(ry, rh)))
 
-# the visible heights of rs
 def heights(rs: List<&2, Rect>) -> List<&2, Nat>:
   match rs:
     case Nil{}:

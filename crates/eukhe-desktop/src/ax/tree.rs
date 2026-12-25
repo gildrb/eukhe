@@ -13,7 +13,6 @@ use crate::error::{Error, Refusal};
 use crate::geometry::ElementBounds;
 use crate::types::{Focus, Window};
 
-/// How far a walk reads.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) struct SnapshotLimits {
   pub(crate) max_nodes: u32,
@@ -21,13 +20,11 @@ pub(crate) struct SnapshotLimits {
 }
 
 impl SnapshotLimits {
-  /// What `find` reads: deep enough for the levels Electron nests in.
   pub(crate) const FIND: Self = Self {
     max_nodes: 5_000,
     max_depth: 64,
   };
 
-  /// At least as far as `find` reads.
   pub(crate) fn at_least_find(self) -> Self {
     Self {
       max_nodes: self.max_nodes.max(Self::FIND.max_nodes),
@@ -36,24 +33,18 @@ impl SnapshotLimits {
   }
 }
 
-/// Which elements a tree prints.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum TreeScope {
-  /// Named or actionable elements and the containers that group them.
   #[default]
   Interesting,
-  /// Every element read.
   All,
 }
 
-/// How an observation reads its window's tree.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct TreeOptions {
-  /// Levels below the window; 24 when absent.
   #[serde(default)]
   pub max_depth: Option<u32>,
-  /// Elements read; 800 when absent.
   #[serde(default)]
   pub max_nodes: Option<u32>,
   #[serde(default)]
@@ -69,7 +60,6 @@ impl TreeOptions {
   }
 }
 
-/// Whether a walk read every element within its limits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Truncation {
@@ -77,17 +67,13 @@ pub enum Truncation {
   Truncated,
 }
 
-/// A window's tree as text: one element per line, `[ref=eN]` on each.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Tree {
   pub text: String,
-  /// Lines printed.
   pub nodes: u32,
   pub truncation: Truncation,
 }
 
-/// What `find` looks for: every field a case-insensitive substring; absent
-/// fields match anything.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct FindQuery {
   #[serde(default)]
@@ -96,12 +82,10 @@ pub struct FindQuery {
   pub title: Option<String>,
   #[serde(default)]
   pub value: Option<String>,
-  /// Most results; 100 when absent, at most 5,000.
   #[serde(default)]
   pub limit: Option<u32>,
 }
 
-/// One element `find` returns.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct FoundNode {
   pub reference: ElementRef,
@@ -137,13 +121,10 @@ impl FoundNode {
   }
 }
 
-/// What a line says about writing an element's value.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Writable {
   Unmarked,
-  /// A date the backend can write.
   Settable,
-  /// A web page's text field the page declares read-only.
   ReadOnly,
 }
 
@@ -161,7 +142,6 @@ enum Web {
   Inside,
 }
 
-/// Whether a walk reads the states only `ax` lines print.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Marks {
   Read,
@@ -176,7 +156,6 @@ pub(super) struct WalkNode<H> {
   pub(super) children: Vec<Self>,
 }
 
-/// A walk's limits and what it has met so far, threaded through the walk.
 pub(super) struct Walk<'t> {
   token: &'t Token,
   limits: SnapshotLimits,
@@ -184,7 +163,6 @@ pub(super) struct Walk<'t> {
   marks: Marks,
   visited: u32,
   skipped: u32,
-  /// Skipped elements the app destroyed before the walk read them.
   vanished: u32,
   fields: Completeness,
   truncation: Truncation,
@@ -212,8 +190,6 @@ impl<'t> Walk<'t> {
     }
   }
 
-  /// The walk of `root`, when it read every element of the window still
-  /// there, so it can vouch that an identity is unique there.
   pub(super) fn whole<H: Clone>(&self, root: &H) -> Option<WholeWalk<H>> {
     matches!(
       (self.truncation, self.fields, self.skipped == self.vanished),
@@ -226,14 +202,11 @@ impl<'t> Walk<'t> {
   }
 }
 
-/// A walk's tree, when its root was read, and the walk's state after it.
 type Walked<'t, H> = (Option<WalkNode<H>>, Walk<'t>);
 
-/// How a failed read of a child element ends the walk.
 enum Failure {
   Vanished,
   Unreadable,
-  /// Every read after it fails the same way: a cancel, a timeout.
   Fatal,
 }
 
@@ -266,7 +239,6 @@ fn failure(error: &Error) -> Failure {
   }
 }
 
-/// Reads the tree under `root` within the walk's limits.
 pub(super) fn walk<'t, A: AxRead>(
   ax: &mut A,
   root: A::Handle,
@@ -288,7 +260,6 @@ fn walk_at<'t, A: AxRead>(
   }
   state.token.check_sent(Sent::Nothing)?;
   state.visited += 1;
-  // Children past the depth limit are never visited, so none is read.
   let max_children = if depth < state.limits.max_depth {
     state.limits.max_nodes - state.visited
   } else {
@@ -346,9 +317,6 @@ fn walk_at<'t, A: AxRead>(
   ))
 }
 
-/// `(settable)` marks a date outside web content; `(readonly)` an enabled
-/// web text field the page declares read-only. Elsewhere the answer proves
-/// nothing (a terminal's text area takes keys yet reports itself unsettable).
 fn writable<A: AxRead>(ax: &mut A, handle: &A::Handle, props: &AxProps, web: Web) -> Writable {
   let date = matches!(
     (web, &props.role),
@@ -378,9 +346,6 @@ fn writable<A: AxRead>(ax: &mut A, handle: &A::Handle, props: &AxProps, web: Web
   Writable::Unmarked
 }
 
-/// Drops unnamed, inactionable elements that carry nothing, keeping every
-/// survivor below them: a container with no survivors disappears, one around
-/// a single survivor (outside [`Role::structural`]) gives way to it.
 fn filter_node<H>(mut node: WalkNode<H>, scope: TreeScope) -> Option<WalkNode<H>> {
   node.children = node
     .children
@@ -403,7 +368,6 @@ fn filter_node<H>(mut node: WalkNode<H>, scope: TreeScope) -> Option<WalkNode<H>
   Some(node)
 }
 
-/// What one walk says about whether each identity is unique in its window.
 pub(super) struct ReadIdentities<H> {
   shared: HashSet<Identity>,
   whole: Option<WholeWalk<H>>,
@@ -437,8 +401,6 @@ impl<H: Clone + Eq + std::hash::Hash> ReadIdentities<H> {
     }
   }
 
-  /// A twin anywhere in the walk rules naming out; only a whole walk rules
-  /// it in.
   fn of(&self, props: &AxProps) -> Uniqueness<'_, H> {
     let Some(identity) = props.identity else {
       return Uniqueness::Unknown;
@@ -452,8 +414,6 @@ impl<H: Clone + Eq + std::hash::Hash> ReadIdentities<H> {
       .map_or(Uniqueness::Unknown, Uniqueness::Proven)
   }
 
-  /// Registers the element, then records its row when the walk read the
-  /// whole window; a partial walk leaves an earlier decision standing.
   pub(super) fn register<A: AxRead<Handle = H>>(
     &self,
     ax: &mut A,
@@ -479,17 +439,12 @@ impl<H: Clone + Eq + std::hash::Hash> ReadIdentities<H> {
   }
 }
 
-/// The application's focused element for one request, read once, and only
-/// once an element reports itself focused.
 enum AppFocus<H> {
   Unread,
   Read(Option<H>),
 }
 
 impl<H: Clone + Eq> AppFocus<H> {
-  /// Whether the element holds focus: it reports itself focused and, where
-  /// the backend reads the application's focused element, it is that one.
-  /// A focused table reports every cell focused.
   fn holds<A: AxRead<Handle = H>>(&mut self, ax: &mut A, handle: &H, props: &AxProps) -> Focus {
     if props.focus == Focus::Unfocused {
       return Focus::Unfocused;
@@ -506,10 +461,8 @@ impl<H: Clone + Eq> AppFocus<H> {
   }
 }
 
-/// Characters of a label or value a line shows before cutting it.
 const SHOWN_CHARS: usize = 200;
 
-/// Characters a quoted line escapes.
 const ESCAPES: &[(char, &str)] = &[
   ('"', "\\\""),
   ('\\', "\\\\"),
@@ -518,8 +471,6 @@ const ESCAPES: &[(char, &str)] = &[
   ('\t', "\\t"),
 ];
 
-/// Writes `text` quoted and escaped, at most `shown` characters, so an app
-/// cannot add lines to the output.
 fn write_quoted_chars(out: &mut impl fmt::Write, text: &str, shown: usize) -> fmt::Result {
   out.write_char('"')?;
   for character in text.chars().take(shown) {
@@ -538,7 +489,6 @@ fn write_quoted_chars(out: &mut impl fmt::Write, text: &str, shown: usize) -> fm
   out.write_char('"')
 }
 
-/// An app-controlled label, quoted and cut at [`SHOWN_CHARS`].
 pub(crate) fn write_quoted_label(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
   write_quoted_chars(out, text, SHOWN_CHARS)?;
   text
@@ -547,7 +497,6 @@ pub(crate) fn write_quoted_label(out: &mut impl fmt::Write, text: &str) -> fmt::
     .map_or(Ok(()), |_| out.write_char('…'))
 }
 
-/// A label or value on a line, with how much was cut.
 fn write_quoted(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
   write_quoted_chars(out, text, SHOWN_CHARS)?;
   let hidden = text.chars().count().saturating_sub(SHOWN_CHARS);
@@ -558,7 +507,6 @@ fn write_quoted(out: &mut impl fmt::Write, text: &str) -> fmt::Result {
   }
 }
 
-/// `14230` as `14,230`.
 struct Grouped(usize);
 
 impl fmt::Display for Grouped {
@@ -574,21 +522,14 @@ impl fmt::Display for Grouped {
   }
 }
 
-/// Longest action name a line lists, past its `AX` prefix.
 const MAX_SHOWN_ACTION: usize = 32;
-/// Most actions a line lists.
 const MAX_SHOWN_ACTIONS: usize = 16;
 
-/// When a role already implies an action, so a line leaves it out.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Implied {
   Never,
-  /// A control's own press.
   ByPress,
-  /// A text input's confirm and cancel.
   ByTextInput,
-  /// Actions nearly every element has: scroll into view, context menu,
-  /// raise, page scrolls, hover variants.
   Always,
 }
 
@@ -608,8 +549,6 @@ const IMPLIED: &[(&str, Implied)] = &[
   ("scrollrightbypage", Implied::Always),
 ];
 
-/// A macOS action by the name it is performed by: lowercased past its `AX`
-/// prefix.
 #[derive(Clone, Debug, PartialEq, Eq)]
 struct ActionName {
   name: String,
@@ -617,8 +556,6 @@ struct ActionName {
 }
 
 impl ActionName {
-  /// `None` for custom actions and for anything but one short ASCII word,
-  /// which an app could otherwise use to write its own lines.
   fn parse(action: &str) -> Option<Self> {
     let name = action
       .get(..2)
@@ -646,8 +583,6 @@ impl ActionName {
   }
 }
 
-/// The actions an element offers beyond what its role implies, each once.
-/// A control without its own press lists them all.
 fn shown_actions(props: &AxProps, names: ActionNames) -> Vec<ActionName> {
   if names == ActionNames::Hidden {
     return Vec::new();
@@ -673,11 +608,9 @@ fn shown_actions(props: &AxProps, names: ActionNames) -> Vec<ActionName> {
   shown
 }
 
-/// One element's line, without its indent.
 struct Line<'a> {
   props: &'a AxProps,
   reference: ElementRef,
-  /// The window's app, on the root line only.
   app: Option<&'a str>,
   focus: Focus,
   writable: Writable,
@@ -733,7 +666,6 @@ impl fmt::Display for Line<'_> {
   }
 }
 
-/// What every line of one printed tree shares.
 struct Printer<'a, H> {
   window: &'a Window,
   generation: Generation,
@@ -741,8 +673,6 @@ struct Printer<'a, H> {
   identities: &'a ReadIdentities<H>,
 }
 
-/// Prints `node` and its children at `depth`, registering each; returns
-/// how many lines it printed.
 fn print_node<A: AxRead>(
   node: WalkNode<A::Handle>,
   depth: usize,
@@ -758,8 +688,6 @@ fn print_node<A: AxRead>(
     writable,
     children,
   } = node;
-  // The root's own focus flag reflects only app-local focus; the window
-  // list's flag says whether the window holds the user's focus.
   let (app, focused) = if depth == 0 {
     (Some(printer.window.app.as_str()), printer.window.focus)
   } else {
@@ -795,14 +723,12 @@ fn print_node<A: AxRead>(
   })
 }
 
-/// Unreachable for `String`; kept as a typed failure, not a panic.
 fn format_failed(_: fmt::Error) -> Error {
   Error::Refused(Refusal::Platform {
     detail: "the tree text could not be formatted".into(),
   })
 }
 
-/// Reads `window`'s tree and prints it, registering a ref for each line.
 pub(crate) fn snapshot<A: AxRead>(
   ax: &mut A,
   registry: &mut Registry<A::Handle>,
@@ -874,11 +800,8 @@ fn write_notes(text: &mut String, state: &Walk<'_>) -> fmt::Result {
   Ok(())
 }
 
-/// Query aliases extend the vocabulary without changing printed roles.
 const ROLE_ALIASES: &[(&str, Role)] = &[("radiobutton", Role::Radio)];
 
-/// Accepts printed substrings, compact printed substrings, exact compact
-/// native roles and aliases.
 fn matches_role(props: &AxProps, query: &str, compact: &str) -> bool {
   let printed = props.role.name();
   if printed.contains(query) {
@@ -904,7 +827,6 @@ fn contains_folded(actual: Option<&str>, needle: Option<&str>) -> bool {
   needle.is_none_or(|needle| actual.is_some_and(|text| text.to_lowercase().contains(needle)))
 }
 
-/// Every element of `window` matching `query`, each registered.
 pub(crate) fn query<A: AxRead>(
   ax: &mut A,
   registry: &mut Registry<A::Handle>,

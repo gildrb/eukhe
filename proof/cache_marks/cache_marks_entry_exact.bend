@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW cache_marks_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_cache_marks.bend answers Got{x,
-# rest} only for an input that is the spec's spelling of x before rest,
-# with every number of x within the wire (cmx.*: a predicate per decoder
-# answer, carried stage by stage with wire_nat_exact, wire_nat_decoded_fits
-# and the exactness of a list of Bools, LLog.pe.bools_exact; a count past
-# the wire makes the list decoder refuse). The entry answers a value only
-# for a request read whole with nothing left: that input is the spelled
-# request (cmx.top).
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm
@@ -36,7 +25,6 @@ def cmx.marked(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String},
     case Wr.Bad{}:
       Unit{}
 
-# a list decoded from a count past the wire is refused
 def cmx.count_fits(b: Bool, +n: Nat, +x: String, -ws: List<&2, Bool>, -r: String, eb: {LawsBase.wire_fits(n) == b : Bool}, ed: {Wr.get_list(~Bool, ~Wr.get_bool, Wr.put_nat(n, x)) == Wr.Got{ws, r} : Wr.Dec<List<&2, Bool>>}) -> {LawsBase.wire_fits(n) == True{} : Bool}:
   match b:
     case True{}:
@@ -77,7 +65,6 @@ def cmx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def cmx.top(-s: String, d: Wr.Dec<FCm.Req>, rp: cmx.RP(s, d), ok: {LawsBase.wire_opens_err(FCm.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FCm.Req, r => {s == CacheMarks.sp_w_req(r, "") : String} & {CacheMarks.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

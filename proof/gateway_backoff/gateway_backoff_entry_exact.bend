@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_entry_exact
-#
-# PROOF: the decoder answers Got{m, rest} only for an input that is the
-# spelling of m before rest, with the last wait within the wire
-# (wire_nat_exact, wire_nat_decoded_fits); the entry answers a wait only
-# for a request read whole with nothing left (gbx.top).
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

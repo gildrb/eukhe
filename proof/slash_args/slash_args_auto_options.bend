@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_options
-#
-# PROOF: after the on word the options of the words are read
-# (LAA.saa.on); the words of the options read in turn (LAO.sao.words)
-# name each flag's last value and the gate commands in order
-# (LAO.sao.fold_ok), which `/autonomous on` takes as R9 says
-# (LAO.sao.conf).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../laws/slash_args/model.bend as SlashArgs

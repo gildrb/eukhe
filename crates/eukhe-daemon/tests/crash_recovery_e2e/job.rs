@@ -1,13 +1,8 @@
 use super::*;
 
-/// The markers of a stale job's notice in the text the model reads.
 const INTERRUPTED: &str = " status:interrupted]";
 const RAN: &str = " status:ok]";
 
-/// What a restart after a kill at `job:<point>` left: the interrupted-job
-/// and the ran-job rows of the transcript, the model requests that carried
-/// one, the runs of the command, and the ledger's entries (`(id, cause)`,
-/// the job's id written `<job>`).
 #[derive(Debug, PartialEq, Eq)]
 struct Outcome {
   interrupted: usize,
@@ -31,7 +26,6 @@ fn job_killed_at(point: &str) -> Outcome {
   let mut client = world.connect();
   let session_id = world.create(&mut client, 1);
   let pid = worker_pid(&mut client, &session_id);
-  // The file the command appends a line to, once per run.
   let runs = world.dir.path().join("job-runs");
   client.send(&json!({
       "type": "execute_bash",
@@ -56,7 +50,6 @@ fn job_killed_at(point: &str) -> Outcome {
     _ => Some(INTERRUPTED),
   };
   if let Some(marker) = marker {
-    // The notice wakes a turn; the model reads it there.
     world.mock.wait_for(WAIT, "the stale-job notice", |log| {
       log
         .iter()
@@ -65,7 +58,6 @@ fn job_killed_at(point: &str) -> Outcome {
     });
   }
   wait_idle(&mut client, &session_id);
-  // One more turn: whatever the reopen admits is in the transcript first.
   run_turn(&mut client, &session_id, &prompt("after", &[], 0));
   let transcript = world.transcript();
   let rows = transcript.custom_rows("job_settled");
@@ -121,8 +113,6 @@ fn job_killed_at(point: &str) -> Outcome {
   }
 }
 
-/// A job treated as not run: one interrupted notice, one ledger entry,
-/// never run.
 fn treated_as_not_run() -> Outcome {
   Outcome {
     interrupted: 1,

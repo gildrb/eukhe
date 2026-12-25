@@ -15,18 +15,12 @@ fn read_verdict(reader: &mut Reader<'_>) -> Result<Verdict, WireError> {
   )
 }
 
-/// What the harness saw of a check's command (`V.Evidence`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Evidence {
-  /// The command exited with this code.
   Exited(u64),
-  /// The command ended with no exit status (a signal).
   NoStatus,
-  /// The command ran past its time limit.
   TimedOut,
-  /// The command could not start.
   SpawnFailed,
-  /// The command was cancelled.
   Cancelled,
 }
 
@@ -42,23 +36,15 @@ impl Evidence {
   }
 }
 
-/// What the judge answered (`V.Answer`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Answer {
-  /// An explicit yes.
   Yes,
-  /// An explicit no.
   No,
-  /// A reply with neither.
   Unreadable,
-  /// No reply: the request failed or was refused.
   Unavailable,
-  /// The request was cancelled.
   Stopped,
 }
 
-/// The slot of one check (`V.Slot`): never judged, or its last verdict and
-/// the state it judged.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Slot {
   Open,
@@ -76,7 +62,6 @@ impl Slot {
   fn read(reader: &mut Reader<'_>) -> Result<Self, WireError> {
     Ok(match reader.tag_of(2, "a slot")? {
       0 => Slot::Open,
-      // `tag_of` answers a tag below 2: this is 1.
       _ => Slot::Judged {
         verdict: read_verdict(reader)?,
         at: reader.nat()?,
@@ -85,42 +70,31 @@ impl Slot {
   }
 }
 
-/// The slots as the verify entry spells them; the strength entry reads
-/// them the same way.
 pub(crate) fn write_slots(request: &mut Writer, slots: &[Slot]) {
   request.list(slots, |w, slot| {
     slot.write(w);
   });
 }
 
-/// Who acts (`V.Actor`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Actor {
-  /// The task's owner: the user, an SDK client, the CLI, the parent that
-  /// assigned the task.
   Owner,
-  /// The worker that does the task.
   Worker,
-  /// The harness's verifier.
   Verifier,
 }
 
 impl Actor {
-  /// The tag of the actor on the wire.
   pub(crate) fn tag(self) -> u32 {
     self as u32
   }
 }
 
-/// An act on an acceptance (`V.Op`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Op {
-  /// Set the task's checks: `checks` of them.
-  Assign { checks: u64 },
-  /// Claim the task done.
+  Assign {
+    checks: u64,
+  },
   Claim,
-  /// Record the verdict of check `index` of revision `revision` on the
-  /// state `at`.
   Record {
     revision: u64,
     index: u64,
@@ -129,16 +103,11 @@ pub enum Op {
   },
 }
 
-/// The acceptance of one task (`V.Acc`).
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Acceptance {
-  /// The revision of the checks: it grows with every Assign.
   pub revision: u64,
-  /// One slot per check.
   pub slots: Vec<Slot>,
-  /// A claim waits for its verdict.
   pub claimed: bool,
-  /// How many times in a row a refuted claim went back to the worker.
   pub tries: u64,
 }
 
@@ -161,20 +130,11 @@ impl Acceptance {
   }
 }
 
-/// The label of a result (`V.Label`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Label {
-  /// There is a check, every check is confirmed on the final state and
-  /// programs run confined. The entry answers it for no request: no
-  /// confinement exists (`V.confined`).
   Verified,
-  /// A check is refuted on the final state.
   Failed,
-  /// Neither: no checks, or a check that did not judge the final state,
-  /// is broken or unjudged.
   Unverified,
-  /// There is a check and every check is confirmed on the final state;
-  /// programs run unconfined: checks passed, unconfined.
   Passed,
 }
 
@@ -191,26 +151,15 @@ impl Label {
   }
 }
 
-/// What the verifier does next (`V.Action`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Action {
-  /// No claim waits.
   Rest,
-  /// Run the check at `index` and record its verdict.
   Run { index: u64 },
-  /// Give the evidence back to the worker.
   Return,
-  /// End the claim with this label.
   End(Label),
 }
 
-/// The verdict of a command check: `expect` is the exit code its owner
-/// expects, `intact` whether every file the check protects is as the
-/// owner left it.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn grade_command(expect: u64, intact: bool, evidence: Evidence) -> Result<Verdict, Error> {
   let mut request = Writer::new();
   request.tag(4).nat(expect.min(NAT_MAX)).bool(intact);
@@ -218,11 +167,7 @@ pub fn grade_command(expect: u64, intact: bool, evidence: Evidence) -> Result<Ve
   Entry::Verify.query(&mut request, read_verdict)
 }
 
-/// The verdict of a loop's until-condition.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn grade_until(evidence: Evidence) -> Result<Verdict, Error> {
   let mut request = Writer::new();
   request.tag(5);
@@ -230,11 +175,7 @@ pub fn grade_until(evidence: Evidence) -> Result<Verdict, Error> {
   Entry::Verify.query(&mut request, read_verdict)
 }
 
-/// The verdict of a judge's answer.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn grade_judge(answer: Answer) -> Result<Verdict, Error> {
   let tag = answer as u32;
   let mut request = Writer::new();
@@ -242,12 +183,7 @@ pub fn grade_judge(answer: Answer) -> Result<Verdict, Error> {
   Entry::Verify.query(&mut request, read_verdict)
 }
 
-/// One act of `who` on `acceptance`: whether it is admitted, and the
-/// acceptance after it (`acceptance` itself when refused).
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn act(who: Actor, op: Op, acceptance: &Acceptance) -> Result<(bool, Acceptance), Error> {
   let mut request = Writer::new();
   request.tag(0).tag(who.tag());
@@ -272,13 +208,7 @@ pub fn act(who: Actor, op: Op, acceptance: &Acceptance) -> Result<(bool, Accepta
   })
 }
 
-/// One step of the verifier on the state `now`, with at most `cap`
-/// returns to the worker in a row: what it does, and the acceptance after
-/// the step.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn advance(now: u64, cap: u64, acceptance: &Acceptance) -> Result<(Action, Acceptance), Error> {
   let mut request = Writer::new();
   request.tag(1).nat(now.min(NAT_MAX)).nat(cap.min(NAT_MAX));
@@ -290,33 +220,23 @@ pub fn advance(now: u64, cap: u64, acceptance: &Acceptance) -> Result<(Action, A
         index: reader.nat()?,
       },
       2 => Action::Return,
-      // `tag_of` answers a tag below 4: this is 3.
       _ => Action::End(Label::read(reader)?),
     };
     Ok((action, Acceptance::read(reader)?))
   })
 }
 
-/// The facts of one final answer, for [`claims`].
 // Each flag is an independent fact the rule reads.
 #[allow(clippy::struct_excessive_bools)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct AnswerFacts {
-  /// Queued input or running work owns the next boundary.
   pub held: bool,
-  /// The task has a check.
   pub checked: bool,
-  /// A claim already waits for its verdict.
   pub claimed: bool,
-  /// The last claim ended on the state now.
   pub ended: bool,
 }
 
-/// Whether the verifier judges a claim at a final answer.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn claims(facts: AnswerFacts) -> Result<bool, Error> {
   let mut request = Writer::new();
   request
@@ -328,11 +248,7 @@ pub fn claims(facts: AnswerFacts) -> Result<bool, Error> {
   Entry::Verify.query(&mut request, crate::wire::read_bool)
 }
 
-/// The label of the result on the state `now`.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn label(now: u64, slots: &[Slot]) -> Result<Label, Error> {
   let mut request = Writer::new();
   request.tag(2).nat(now.min(NAT_MAX));
@@ -340,13 +256,7 @@ pub fn label(now: u64, slots: &[Slot]) -> Result<Label, Error> {
   Entry::Verify.query(&mut request, Label::read)
 }
 
-/// The exit code of a headless run whose own code is `base`: `base` when
-/// every check is confirmed on the state `now` (also with no checks), else
-/// nonzero.
-///
 /// # Errors
-///
-/// A compiled-core failure or a malformed reply (an inconsistent build).
 pub fn exit(base: u64, now: u64, slots: &[Slot]) -> Result<u64, Error> {
   let mut request = Writer::new();
   request.tag(3).nat(base.min(NAT_MAX)).nat(now.min(NAT_MAX));

@@ -13,12 +13,7 @@ use eukhe_tiny::{CatalogModel, Engine, EngineOptions, ModelKind, WorkerFailure};
 pub use audio::{read_wav, write_wav, AudioFileError};
 use runtime::LazyModel;
 
-/// Opens the engine of an installed model (an [`eukhe_tiny::EngineFactory`]).
-/// Loads nothing yet: the first request (or `load`) does.
-///
 /// # Errors
-///
-/// [`WorkerFailure::Load`] when the options are invalid.
 pub fn open(
   model: &'static CatalogModel,
   dir: PathBuf,

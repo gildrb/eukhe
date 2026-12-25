@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW optchat_wait_keeps_needed
-# A wait splits the busy calls by one test per call (needed: a view line,
-# unbuilt): the kept ones (busy.need) and the answered ones (busy.held).
-# Per node m, a call of m is m itself (LCs.cs.key_eq), so the test on it
-# is m's (wk.link): m's calls stay when m is needed, else none
-# (wk.need); each call lands in exactly one of the two lists (wk.sum).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/node.bend as ONode
@@ -18,7 +11,6 @@ import ./base/queries.bend as LQ
 import ./base/counts.bend as LCs
 import ./base/bits.bend as LAB
 
-# a kept line's count of m, from the rest's
 def wk.kc(k: Bool, ks: Bool, c: Nat) -> Nat:
   match k:
     case True{}:
@@ -40,7 +32,6 @@ def wk.notnot(x: Bool) -> {Bool.not(Bool.not(x)) == x : Bool}:
     case False{}:
       {==}
 
-# the kept count: m's when needed (the test kb on a call of m is not z)
 def wk.step(kb: Bool, ks: Bool, z: Bool, -cr: Nat, -c: Nat, ih: {cr == S.zero_if(z, c) : Nat}, link: {ks == True{} : Bool} -> {kb == Bool.not(z) : Bool}) -> {wk.kc(kb, ks, cr) == S.zero_if(z, S.one_if(ks, c)) : Nat}:
   match kb ks z:
     case True{} True{} True{}:
@@ -56,7 +47,6 @@ def wk.step(kb: Bool, ks: Bool, z: Bool, -cr: Nat, -c: Nat, ih: {cr == S.zero_if
     case False{} False{} _:
       ih
 
-# the calls of m kept plus the calls of m answered
 def wk.sumv(kb: Bool, ks: Bool, +h: Nat, +n: Nat, -c: Nat, ih: {Nat.add(h, n) == c : Nat}) -> {Nat.add(wk.kc(Bool.not(kb), ks, h), wk.kc(kb, ks, n)) == S.one_if(ks, c) : Nat}:
   match kb ks:
     case True{} True{}:
@@ -69,7 +59,6 @@ def wk.sumv(kb: Bool, ks: Bool, +h: Nat, +n: Nat, -c: Nat, ih: {Nat.add(h, n) ==
     case False{} False{}:
       ih
 
-# a call of m tests as m
 def wk.link(+info: OInfo.Info, +v: List<&2, ONode.Node>, +b: ONode.Node, +m: ONode.Node, e: {S.key_same(b, m) == True{} : Bool}) -> {Bool.and(ONode.Nodes.has(v, b), Bool.not(OInfo.Info.built(info, b))) == Bool.not(Bool.not(Bool.and(S.member(v, m), Bool.not(OInfo.Info.built(info, m))))) : Bool}:
   %LCs.cs.key_eq(b, m, e) : {Bool.and(ONode.Nodes.has(v, b), Bool.not(OInfo.Info.built(info, b))) == Bool.not(Bool.not(Bool.and(S.member(v, _), Bool.not(OInfo.Info.built(info, _))))) : Bool}
   %Equal.sym(Bool, ONode.Nodes.has(v, b), S.member(v, b), LQ.oq.has(v, b)) : {Bool.and(_, Bool.not(OInfo.Info.built(info, b))) == Bool.not(Bool.not(Bool.and(S.member(v, b), Bool.not(OInfo.Info.built(info, b))))) : Bool}

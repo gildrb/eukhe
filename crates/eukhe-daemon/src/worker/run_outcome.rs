@@ -16,12 +16,9 @@ use super::session_core::SessionCore;
 use super::summary::{last_assistant, queued_inputs};
 use super::{lock_core, CommandResult, Worker};
 
-/// The diagnostic a terminal provider stream failure records; its
-/// `details.kind` is the [`StreamFailureKind`].
 const PROVIDER_STREAM_FAILURE: &str = "provider_stream_failure";
 
 impl Worker {
-  /// `get_run_outcome`: the main conversation's [`RlmChildOutcome`].
   pub(crate) async fn handle_get_run_outcome(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let main = hosted.main()?;
@@ -68,9 +65,6 @@ impl Worker {
   }
 }
 
-/// The session's own work ([`eukhe_core::durable::children::WorkLedger`]):
-/// the ledger reads the entries of the shown conversation it did not read
-/// yet and the latest accepted progress note.
 fn work_progress(core: &mut SessionCore) -> u64 {
   if let Some(view) = &core.view {
     core
@@ -83,9 +77,6 @@ fn work_progress(core: &mut SessionCore) -> u64 {
   core.work_ledger.count()
 }
 
-/// The text blocks of `message` joined by blank lines, capped at
-/// [`RLM_CHILD_ANSWER_MAX_BYTES`] on a char boundary; `None` when it has
-/// no text.
 fn full_answer(message: &AssistantMessage) -> Option<String> {
   let text = message.content.content_text("\n\n").into_owned();
   if text.trim().is_empty() {
@@ -101,8 +92,6 @@ fn full_answer(message: &AssistantMessage) -> Option<String> {
   Some(text[..end].to_owned())
 }
 
-/// The run outcome of a session `busy` or not, owning `pending_jobs`
-/// background jobs, whose last assistant entry is `last`.
 fn run_outcome(busy: bool, pending_jobs: u32, last: Option<&AssistantMessage>) -> RlmChildRunState {
   if busy {
     return RlmChildRunState::Running;

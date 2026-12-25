@@ -10,12 +10,8 @@ use crate::error::{Error, Permission, Refusal, Unverified};
 use crate::geometry::ElementBounds;
 use crate::types::{Focus, Window};
 
-/// How long an app may take to answer one request.
 pub(super) const AX_TIMEOUT_SECONDS: f32 = 2.0;
 
-/// The attributes one element read asks for, in one round trip. Ordered so
-/// each read is a contiguous range: a walk without bounds drops the last
-/// two, `props` drops `AXChildren`, whose count it reads without the array.
 const NODE_ATTRIBUTES: [&str; 18] = [
   "AXChildren",
   "AXRole",
@@ -55,7 +51,6 @@ const TITLE_ELEMENT: usize = 15;
 const POSITION: usize = 16;
 const SIZE: usize = 17;
 
-/// The attributes that, with the role, tell an element apart in its window.
 const IDENTIFYING: [usize; 11] = [
   SUBROLE,
   ROLE_DESCRIPTION,
@@ -70,7 +65,6 @@ const IDENTIFYING: [usize; 11] = [
   TITLE_ELEMENT,
 ];
 
-/// Which slice of [`NODE_ATTRIBUTES`] one read requests.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(usize)]
 pub(super) enum NodeRead {
@@ -80,8 +74,6 @@ pub(super) enum NodeRead {
 }
 
 impl NodeRead {
-  /// Every read, in discriminant order, so a [`Requests`] array indexes
-  /// directly by `read as usize`.
   const ALL: [Self; 3] = [Self::Walk, Self::WalkWithBounds, Self::Props];
 
   const fn attributes(self) -> Range<usize> {
@@ -100,7 +92,6 @@ impl NodeRead {
   }
 }
 
-/// Each [`NodeRead`]'s names as the array it sends, built once per backend.
 pub(super) struct Requests {
   names: [Names; NodeRead::ALL.len()],
 }
@@ -117,10 +108,8 @@ impl Requests {
   }
 }
 
-/// One element's values from a batched read.
 pub(super) struct NodeValues {
   values: Vec<Read>,
-  /// [`NODE_ATTRIBUTES`] index of the first value.
   first: usize,
 }
 
@@ -162,7 +151,6 @@ impl NodeValues {
     default
   }
 
-  /// The children a walk read, and whether the app answered for them.
   pub(super) fn take_children(&mut self) -> (Vec<AxHandle>, Answer) {
     let Some(offset) = self.offset(CHILDREN) else {
       return (Vec::new(), Answer::Unanswered);
@@ -176,8 +164,6 @@ impl NodeValues {
   }
 }
 
-/// Whether a read got the element's answer: a value, or its saying it has
-/// none.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Answer {
   Answered,
@@ -191,7 +177,6 @@ fn answered(read: &Read) -> Answer {
   }
 }
 
-/// An AX failure before anything was sent.
 pub(super) fn refused(code: AxCode, what: &str) -> Error {
   match code {
     AxCode::InvalidElement => Error::Refused(Refusal::Vanished),
@@ -213,8 +198,6 @@ pub(super) fn refused(code: AxCode, what: &str) -> Error {
   }
 }
 
-/// An AX failure of a write or action: one the app did not answer in time
-/// may still apply.
 pub(super) fn after_send(code: AxCode, what: &str) -> Error {
   if code == AxCode::CannotComplete {
     Error::Unverified(Unverified::AxUnconfirmed {
@@ -228,8 +211,6 @@ pub(super) fn after_send(code: AxCode, what: &str) -> Error {
   }
 }
 
-/// Builds one element's props from its batched values; `linked` reads the
-/// label of an `AXTitleUIElement`.
 pub(super) fn props(
   values: &NodeValues,
   child_count: u32,
@@ -309,7 +290,6 @@ pub(super) fn props(
   })
 }
 
-/// Reads a role out of an element's role attribute.
 fn role_from(read: &Read) -> Result<String, Error> {
   match read {
     Ok(Some(Value::Text(role))) => Ok(role.clone()),
@@ -328,12 +308,10 @@ fn nonempty_owned(text: Option<String>) -> Option<String> {
   text.filter(|text| !text.is_empty())
 }
 
-/// Whether the role is a button.
 fn is_button(native_role: &str) -> bool {
   native_role == "AXButton"
 }
 
-/// Whether the role and every field the label is chosen from answered.
 fn label_complete(
   values: &NodeValues,
   native_role: &str,
@@ -353,8 +331,6 @@ fn label_complete(
   }
 }
 
-/// An absent string is an answer; an error or a value of another type is
-/// not.
 fn label_answered(read: &Read) -> bool {
   matches!(
     read,
@@ -362,7 +338,6 @@ fn label_answered(read: &Read) -> bool {
   )
 }
 
-/// The name a window's own unlabelled button takes from its subrole.
 fn window_control_name(
   native_role: &str,
   labelled: bool,
@@ -384,8 +359,6 @@ fn window_control_name(
   })
 }
 
-/// Rows, cells, buttons and file icons report selection; Finder's icon
-/// list reports a section, not its icons, as selected.
 fn selection(values: &NodeValues, native_role: &str) -> Selection {
   let selectable = matches!(native_role, "AXRow" | "AXCell" | "AXButton" | "AXImage");
   if selectable && values.flag(SELECTED, false) {
@@ -395,9 +368,6 @@ fn selection(values: &NodeValues, native_role: &str) -> Selection {
   }
 }
 
-/// The element's identity, hashed from its role and identifying
-/// attributes; `None` when the app did not answer one of them. A read that
-/// fails outright counts as its own value: `AppKit` fails some on every read.
 fn identity(
   values: &NodeValues,
   native_role: &str,
@@ -432,7 +402,6 @@ fn identity(
   Some(hasher.finish())
 }
 
-/// The non-empty text of a read, ignoring errors and other types.
 fn read_text(read: &Read) -> Option<&str> {
   let Ok(Some(Value::Text(text))) = read else {
     return None;
@@ -440,8 +409,6 @@ fn read_text(read: &Read) -> Option<&str> {
   (!text.is_empty()).then_some(text.as_str())
 }
 
-/// A value as stable text: numbers as numbers, an element (a radio
-/// group's selected button) as its title; `None` for structured values.
 pub(super) fn stringify(value: &Value) -> Option<String> {
   match value {
     Value::Text(text) | Value::Url(text) => Some(text.clone()),
@@ -478,8 +445,6 @@ fn element_bounds(position: &Read, size: &Read) -> Option<ElementBounds> {
   })
 }
 
-/// The label of a linked title element: its value, as static text holds
-/// it, else its title.
 pub(super) fn linked_label(label: &AxHandle) -> Result<Option<String>, AxCode> {
   for attribute in ["AXValue", "AXTitle"] {
     match label.read(attribute) {
@@ -491,7 +456,6 @@ pub(super) fn linked_label(label: &AxHandle) -> Result<Option<String>, AxCode> {
   Ok(None)
 }
 
-/// The application element of `pid`, with the session's request timeout.
 pub(super) fn application(pid: i32) -> AxHandle {
   let app = AxHandle::application(pid);
   app.set_timeout(AX_TIMEOUT_SECONDS);
@@ -505,8 +469,6 @@ pub(super) fn element(read: Read) -> Option<AxHandle> {
   Some(element)
 }
 
-/// The window element of `window` in its app: the one with its window
-/// server id, else the one with its frame and title.
 pub(super) fn window_element(spi: &Spi, pid: i32, window: &Window) -> Result<AxHandle, Error> {
   let app = application(pid);
   let windows = match app.read("AXWindows") {
@@ -555,34 +517,27 @@ fn frames_match(element: &AxHandle, window: &Window) -> bool {
   }) && (window.title.is_empty() || title == window.title)
 }
 
-/// The window server id of the window `read` names, once the window id
-/// function is available.
 fn window_id_of(spi: &Spi, read: impl FnOnce() -> Read) -> Option<u32> {
   let get = spi.window_id_fn()?;
   element(read())?.window_id(get)
 }
 
-/// The window server id of the window `pid` reports focused.
 pub(super) fn focused_window_id(spi: &Spi, pid: i32) -> Option<u32> {
   window_id_of(spi, || application(pid).read("AXFocusedWindow"))
 }
 
-/// The element holding keyboard focus in `pid`.
 pub(super) fn focused_element(pid: i32) -> Option<AxHandle> {
   element(application(pid).read("AXFocusedUIElement"))
 }
 
-/// The window server id of the window `element` sits in.
 pub(super) fn element_window_id(spi: &Spi, element: &AxHandle) -> Option<u32> {
   window_id_of(spi, || element.read("AXWindow"))
 }
 
-/// The element's role as its app names it.
 pub(super) fn native_role(element: &AxHandle) -> Result<String, Error> {
   role_from(&element.read("AXRole"))
 }
 
-/// Whether the app reports itself active.
 pub(super) fn reports_active(pid: i32) -> Option<bool> {
   let Ok(Some(Value::Bool(active))) = application(pid).read("AXFrontmost") else {
     return None;

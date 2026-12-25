@@ -1,16 +1,3 @@
-# eukhe: the proof of LAW edit_puts_new_lines
-#
-# PROOF: the edit persists as the bytes up to the s-th `\n`, the new pieces
-# with the carry after the first s pieces, then the bytes after the
-# (s+k)-th `\n` (pdl.edit_eq of proof/doc_lines/edit_keeps_untouched_bytes
-# .bend). A new piece owns no ending, so each takes that carry
-# (epn.fresh). After no piece the carry is the file's first ending, the
-# first ending scanned byte by byte (LAWS lines_carry_is_first and
-# lines_carry_is_first_end); after s = 1+m pieces it is the own ending of
-# piece m (epn.carry_take), the first ending of the lines after the m-th
-# `\n`, which are the lines of the bytes after it (epn.split_from), whose
-# first ending is again scanned byte by byte.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
@@ -20,7 +7,6 @@ import ./edit_keeps_untouched_bytes.bend as PEK
 import ./lines_carry_is_first.bend as PLinesCarryIsFirst
 import ./lines_carry_is_first_end.bend as PLinesCarryIsFirstEnd
 
-# new pieces persist as their texts, each followed by the carry
 def epn.fresh(xs: List<&2, List<&2, Dl.B>>, c: Dl.End) -> {PEK.pdl.pre(Dl.fresh(xs), c, Nil{}) == DocLines.lines.Each(xs, DocLines.lines.EndBytes(c)) : List<&2, Dl.B>}:
   match xs:
     case Nil{}:
@@ -34,7 +20,6 @@ def epn.fresh(xs: List<&2, List<&2, Dl.B>>, c: Dl.End) -> {PEK.pdl.pre(Dl.fresh(
           %epn.fresh(rest, Dl.CrLf{}) : {List.append(&2, Dl.B, x, Dl.R{} <> (Dl.N{} <> PEK.pdl.pre(Dl.fresh(rest), Dl.CrLf{}, Nil{}))) == List.append(&2, Dl.B, x, Dl.R{} <> (Dl.N{} <> _)) : List<&2, Dl.B>}
           {==}
 
-# no piece is taken from lines
 def epn.take0(ls: Dl.Lines) -> {Nil{} == List.take(&2, Dl.Piece, Dl.pieces(ls), 0n) : List<&2, Dl.Piece>}:
   match ls:
     case Dl.More{t, e, r}:
@@ -42,8 +27,6 @@ def epn.take0(ls: Dl.Lines) -> {Nil{} == List.take(&2, Dl.Piece, Dl.pieces(ls), 
     case Dl.Last{t}:
       {==}
 
-# the carry after the first 1+m pieces of lines is the own ending of piece
-# m, the first ending of the lines after the first m
 def epn.carry_take(ls: Dl.Lines, m: Nat, +c: Dl.End, h: {Nat.is_le(1n+m, PEK.pdl.count(ls)) == True{} : Bool}) -> {PEK.pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(ls), 1n+m), c) == Dl.first(PEK.pdl.drop(ls, m)) : Dl.End}:
   match ls:
     case Dl.More{t, +e, +r}:
@@ -56,8 +39,6 @@ def epn.carry_take(ls: Dl.Lines, m: Nat, +c: Dl.End, h: {Nat.is_le(1n+m, PEK.pdl
     case Dl.Last{t}:
       Logic.absurd_true({PEK.pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(Dl.Last{t}), 1n+m), c) == Dl.first(PEK.pdl.drop(Dl.Last{t}, m)) : Dl.End}, Equal.sym(Bool, False{}, True{}, h))
 
-# the lines of the bytes after the j-th `\n` are the lines after the
-# first j
 def epn.split_from(bs: List<&2, Dl.B>, +j: Nat) -> {Dl.split(Dl.from(bs, j)) == PEK.pdl.drop(Dl.split(bs), j) : Dl.Lines}:
   match bs:
     case Nil{}:
@@ -89,13 +70,9 @@ def epn.split_from(bs: List<&2, Dl.B>, +j: Nat) -> {Dl.split(Dl.from(bs, j)) == 
             case 1n+m:
               epn.split_from(rest, m)
 
-# the first ending of the lines of a body is its first ending scanned
-# byte by byte (LAWS lines_carry_is_first, lines_carry_is_first_end)
 def epn.first(+bs: List<&2, Dl.B>) -> {Dl.first(Dl.split(bs)) == DocLines.lines.OrLf(DocLines.lines.FirstEnd(bs, False{})) : Dl.End}:
   Equal.trans(Dl.End, Dl.first(Dl.split(bs)), Dl.carry(Dl.proj(Dl.Doc{False{}, bs})), DocLines.lines.OrLf(DocLines.lines.FirstEnd(bs, False{})), Equal.sym(Dl.End, Dl.carry(Dl.proj(Dl.Doc{False{}, bs})), Dl.first(Dl.split(bs)), DocLines.lines_carry_is_first(False{}, bs)), DocLines.lines_carry_is_first_end(False{}, bs))
 
-# the carry after the first s pieces of a file is the ending written
-# right before line s
 def epn.before(+bs: List<&2, Dl.B>, s: Nat, h: {Nat.is_le(s, PEK.pdl.count(Dl.split(bs))) == True{} : Bool}) -> {PEK.pdl.carry(List.take(&2, Dl.Piece, Dl.pieces(Dl.split(bs)), s), Dl.first(Dl.split(bs))) == DocLines.lines.Before(bs, s) : Dl.End}:
   match s:
     case 0n:

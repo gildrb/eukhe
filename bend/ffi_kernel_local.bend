@@ -2,26 +2,6 @@ import Base
 import ./wire.bend as W
 import ./kernel_local.bend as M
 
-# ffi_kernel_local: the kernel setup's plan, the bootstrap lock sweep's
-# verdict on each leftover and the lock attempt's verdict
-# (bend/kernel_local.bend `plan`, `keeps`, `attempt` of `lock.of`) as an
-# entry of the compiled Bend core. Request: a tag, then
-#   0  the plan: is the pinned uv there (T|F), is the pinned CPython
-#      there (T|F), is the kernel env there (T|F)
-#   1  the sweep: a count, then per file its kind (0 an attempt's
-#      candidate, 1 a stale lock renamed aside, 2 another file) and
-#      whether its owner lives (T|F)
-#   2  the attempt: what it saw (0 linked, 1 vanished, 2 an owner, then
-#      T|F alive, 3 no owner, then its age: 0 none | 1 and the ms)
-# Reply: the plan as a count, then per action its tag (0 the uv fetch,
-# then T|F hashed, 1 the CPython fetch, then T|F hashed, 2 the env's
-# making, 3 the start); the sweep as a count, then T (the file stays) or
-# F per file; the attempt as its end's tag (0 got, 1 busy, 2 freed,
-# 3 crash). Any other input: the error form.
-
-# Decoding
-# --------
-
 def get_plan.env(uv: Bool, python: Bool, r: W.Dec<Bool>) -> W.Dec<M.Ask>:
   match r:
     case W.Got{e, s}:
@@ -92,7 +72,6 @@ def get_lefts.cons(l: M.Left, r: W.Dec<List<&2, M.Left>>) -> W.Dec<List<&2, M.Le
     case W.Bad{}:
       W.Bad{}
 
-# n more files after the one cur answers
 def get_lefts.go(n: Nat, cur: W.Dec<M.Left>) -> W.Dec<List<&2, M.Left>>:
   match n:
     case 0n:
@@ -201,12 +180,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_act(a: M.Act, rest: String) -> String:
   match a:
@@ -250,10 +225,6 @@ def put_end(e: M.End, rest: String) -> String:
     case M.Crash{}:
       W.put_nat(3n, rest)
 
-# The entry
-# ---------
-
-# the answer to a request
 def answer(a: M.Ask) -> String:
   match a:
     case M.AskPlan{uv, python, env}:

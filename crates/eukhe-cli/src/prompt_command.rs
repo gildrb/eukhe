@@ -4,7 +4,6 @@ use eukhe_core::settings::SettingsManager;
 use crate::config::get_agent_dir;
 use crate::public_command::ArgumentError;
 
-/// The command's parsed arguments.
 #[derive(Debug, Default, PartialEq, Eq)]
 struct PromptCommandArgs {
   model: Option<String>,
@@ -12,10 +11,8 @@ struct PromptCommandArgs {
   json: bool,
 }
 
-/// What the `prompt` arguments ask for.
 #[derive(Debug, PartialEq, Eq)]
 enum PromptRequest {
-  /// `--help` / `-h`: the usage (the help surface prints it).
   Help,
   Run(PromptCommandArgs),
 }
@@ -49,7 +46,6 @@ fn parse_args(args: &[String]) -> Result<PromptRequest, ArgumentError> {
   Ok(PromptRequest::Run(parsed))
 }
 
-/// Run the `prompt` command; returns the process exit code.
 pub fn run_prompt_command(args: &[String]) -> i32 {
   let parsed = match parse_args(args) {
     Ok(PromptRequest::Run(parsed)) => parsed,
@@ -90,8 +86,6 @@ fn assemble_breakdown(
   let agent_dir = get_agent_dir();
   let model_prompts = eukhe_core::prompts::model_prompts::load_model_prompts(model, &agent_dir);
   let settings = SettingsManager::create(cwd, &agent_dir);
-  // MCP gating: auth-gated built-in integrations drop their skills;
-  // enabled persistent generic servers add the prompt MCP guidance.
   let (user_servers, mcp_diagnostics) =
     eukhe_core::mcp::parse_user_servers(&settings.get_mcp_servers());
   let (skill_overrides, generic_servers, _manager) =
@@ -118,9 +112,7 @@ fn assemble_breakdown(
       allow_recursion: Some(true),
       generic_mcp_servers: generic_servers,
       rlm_depth: Some(0),
-      // A fresh root session is the agent tree's root.
       tree: Some(&root),
-      // A fresh root session reads the chat memory's view.
       memory: Some(eukhe_core::memory::MemoryRole::Root),
       ..Default::default()
     },
@@ -134,7 +126,6 @@ fn print_text(breakdown: &eukhe_core::prompts::SystemPromptBreakdown) {
   println!("# eukhe system prompt breakdown");
   println!();
   println!("cached prefix (static layers, byte-stable across sessions):");
-  // The cached prefix holds the static segments; the dynamic tail follows.
   let (cached, tail): (Vec<_>, Vec<_>) = breakdown
     .segments
     .iter()
@@ -165,8 +156,6 @@ fn print_segment(segment: &eukhe_core::prompts::PromptSegment) {
   );
 }
 
-/// Print the document through the JSON contract; `1` when it cannot
-/// serialize (a contract bug, reported on stderr).
 fn print_json(breakdown: &eukhe_core::prompts::SystemPromptBreakdown) -> i32 {
   let segments = breakdown
         .segments

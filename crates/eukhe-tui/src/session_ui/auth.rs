@@ -3,9 +3,6 @@ use super::{
   Map, ModelSelectionApplied, SessionUi, UI_REQUEST_TIMEOUT_MS,
 };
 
-/// The outcome of one daemon `set_model` attempt: the switch landed, the
-/// provider is not signed in (the typed refusal -- the sign-in flow owns
-/// the retry), or the switch failed (the error row already rendered).
 #[derive(Debug)]
 pub(super) enum SetModelOutcome {
   Switched,
@@ -13,35 +10,21 @@ pub(super) enum SetModelOutcome {
   Failed,
 }
 
-/// What a `set_model` switch covers: the session's model alone, or also
-/// the all-roles model (`allRoles`: the daemon saves it as
-/// `modelRoles.all`, the model of every role without its own).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum SwitchScope {
   Session,
   AllRoles,
 }
 
-/// A model selection parked on the provider's sign-in (TS
-/// `ensureModelProviderConfigured` -> `completeModelSelection`): the
-/// picker applied a model whose provider is not signed in, the sign-in
-/// flow runs, and a successful login retries the switch -- including the
-/// user-edited effort, exactly like a direct selection.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct PendingModelSignIn {
-  /// The provider the sign-in serves (the login outcome must match it).
   provider: String,
   model_id: String,
-  /// The picked model's user-edited effort, applied after the retry.
   effort: Option<String>,
-  /// What the retried switch covers.
   scope: SwitchScope,
 }
 
 impl SessionUi {
-  /// `/login` / `/logout` (TS `showConfigurationMenu("providers")` /
-  /// `showLogoutSelector`): fetch the hook's rows and mount the selector.
-  /// An empty logout store answers the TS status directly.
   pub(crate) async fn open_provider_auth(&mut self, kind: AuthSelectorKind, view: &mut AgentView) {
     let Some(auth) = self.provider_auth.clone() else {
       let command = if kind == AuthSelectorKind::Login {
@@ -71,9 +54,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/login <provider>`: the provider's login started as Enter on its
-  /// row would (the API-key prompt opens, a panel flow runs); a provider
-  /// without a login row is one error row naming the known ids.
   pub(crate) async fn login_provider(&mut self, provider_id: &str, view: &mut AgentView) {
     let Some(auth) = self.provider_auth.clone() else {
       self.note("/login is not available in this client yet", view);
@@ -100,8 +80,6 @@ impl SessionUi {
     self.apply_provider_auth_action(action, view).await;
   }
 
-  /// `/logout <provider> [n|identity]`: remove that one account (the
-  /// provider's only one when none is named).
   pub(crate) async fn logout_account(&mut self, args: &str, view: &mut AgentView) {
     let Some(auth) = self.provider_auth.clone() else {
       self.note("/logout is not available in this client yet", view);
@@ -118,8 +96,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/accounts`: each provider's stored accounts, the one this session
-  /// uses marked, in the read-only info panel.
   pub(crate) async fn show_accounts(&mut self, view: &mut AgentView) {
     let Some(auth) = self.provider_auth.clone() else {
       self.note("/accounts is not available in this client yet", view);
@@ -147,9 +123,6 @@ impl SessionUi {
     );
   }
 
-  /// Run one selector action: close the selector for a flow, store a
-  /// prompted key, start a panel login, or remove a logout row's
-  /// account.
   pub(super) async fn apply_provider_auth_action(
     &mut self,
     action: AuthSelectorAction,
@@ -163,8 +136,6 @@ impl SessionUi {
       }
       AuthSelectorAction::LoginError { message } => {
         view.provider_auth = None;
-        // A failed key submission abandons the parked model
-        // selection too (an empty key never counts as a login).
         self.pending_model_sign_in = None;
         self.error_row(&message, view);
       }
@@ -202,15 +173,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Enter on a panel-driven login row (the MCP OAuth logins, the
-  /// Codex Subscription login): mount the inline
-  /// auth panel (TS `showAuthPanel` mounts the login dialog as the
-  /// flow starts) and spawn the flow against it. The flow's requests
-  /// fold into the panel through the run loop's channel arm; the
-  /// settled outcome lands the same way (the flow never touches the
-  /// terminal). Flows that check the cooperative cancel (#2770: the
-  /// codex subscription login) arm its shared flag so Esc/ctrl+c on
-  /// the mounted panel ends the flow without writing credentials.
   fn start_provider_panel_login(
     &mut self,
     provider: &crate::provider_auth::ProviderRow,
@@ -247,12 +209,6 @@ impl SessionUi {
     view.auth_panel = None;
   }
 
-  /// One flow outcome (TS `completeProviderAuthentication`'s status vs
-  /// the flow's error row). The parked model sign-in is consumed by the
-  /// outcome: a successful login of its provider retries the switch;
-  /// a failed or cancelled flow -- or a settled login for a different
-  /// provider, which abandons the route the user left -- drops the park
-  /// (the outcome's own rows render as usual).
   pub(crate) async fn apply_auth_outcome(
     &mut self,
     outcome: crate::provider_auth::ProviderAuthOutcome,
@@ -271,21 +227,13 @@ impl SessionUi {
         }
         self.spawn_model_catalog_refresh();
       }
-      // The failed and cancelled flows drop the park above (the
-      // `take`); their own rows render as usual.
       crate::provider_auth::ProviderAuthOutcome::Error(message) => {
         self.error_row(&message, view);
       }
-      // A cancelled flow stays silent (the TS cancelled state shows
-      // no row either).
       crate::provider_auth::ProviderAuthOutcome::Cancelled => {}
     }
   }
 
-  /// One paste payload while the inline auth panel owns the frame: the
-  /// payload lands in the panel's mounted paste field -- never in the
-  /// hidden editor behind the panel, where a later Enter could submit
-  /// the secret as a prompt.
   pub(crate) fn paste_to_auth_panel(&mut self, text: &str, view: &mut AgentView) {
     if let Some(panel) = view.auth_panel.as_mut() {
       panel.handle_paste(text);
@@ -293,13 +241,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One request from a login flow driving the inline auth panel (the
-  /// run loop's channel arm folds it in): the render requests mount
-  /// into the panel (a request with no mounted panel cancels its flow
-  /// -- the dropped oneshot reply, the same contract a closed terminal
-  /// input had); the settled requests unmount the panel and apply the
-  /// outcome (a flow that never needed input -- the credential-reuse
-  /// paths -- still settles).
   pub(crate) async fn apply_auth_panel_request(
     &mut self,
     request: crate::auth_panel::AuthPanelRequest,
@@ -358,9 +299,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// `/mcp` (menu-only: the bare command opens the inline connections
-  /// view; a submitted argument is the usage error; the view resolves
-  /// its own auth through the internal seam).
   pub(crate) async fn handle_mcp_command(
     &mut self,
     resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
@@ -376,11 +314,6 @@ impl SessionUi {
     self.open_mcp_view("/mcp", view, "").await;
   }
 
-  /// Run one internal MCP auth request (the `/mcp` view's resolution):
-  /// mount the inline auth panel (TS the login dialog / token paste
-  /// panel mounts as the flow starts) and spawn the command against
-  /// it; the settled line folds in through the panel channel. An
-  /// unavailable auth client reports the TS note.
   pub(crate) fn run_mcp_auth(&mut self, view: &mut AgentView) {
     let Some(intent) = self.pending_mcp_auth.take() else {
       return;
@@ -401,14 +334,6 @@ impl SessionUi {
     });
   }
 
-  /// Open the inline `/mcp` connections view over the daemon's
-  /// `get_mcp_connections` roster, its filter prefilled with `search`
-  /// (the Tab-intercepted partial). The daemon answers from local state
-  /// (the roster and the resolved catalog views, no kernel round-trip),
-  /// so the open is as instant as the TS picker's and the ordinary
-  /// request deadline applies.
-  /// `command` names the entry the user ran (`/mcp` or `/plugins`), so a
-  /// failed roster load reports the command that failed.
   pub(crate) async fn open_mcp_view(&mut self, command: &str, view: &mut AgentView, search: &str) {
     let Some(data) = self
       .request_or_note(
@@ -434,11 +359,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One key press while the `/mcp` connections view is open: Esc or
-  /// Ctrl+C close it; Enter (or the paste flow) resolves the selected
-  /// connection by parking `pending_mcp_auth`, which the input loop
-  /// mounts the inline auth panel for once the key handler returns;
-  /// everything else navigates or edits the search field.
   pub(super) fn apply_mcp_view_action(
     &mut self,
     action: crate::mcp_view::McpViewAction,
@@ -460,8 +380,6 @@ impl SessionUi {
     };
     view.mcp_view = None;
     self.dirty = true;
-    // Tab leaves the typed partial behind. Only resolution consumes it;
-    // cancellation and a restored queue draft both keep the editor.
     let restored = self.picker_restored_draft;
     self.picker_restored_draft = false;
     if let Some(intent) = intent {
@@ -472,13 +390,6 @@ impl SessionUi {
     }
   }
 
-  /// Route a picked model whose provider is not signed in to the
-  /// provider sign-in flow (TS `ensureModelProviderConfigured`): park
-  /// the selection (with the `scope` of its switch), then mount the
-  /// `/login` provider menu preselected on the provider's row -- a
-  /// successful login retries the switch automatically, a cancelled or
-  /// failed login leaves it parked off. A provider without a login row
-  /// keeps the TS external-config error.
   pub(crate) async fn begin_model_sign_in(
     &mut self,
     applied: &ModelSelectionApplied,
@@ -519,11 +430,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// The parked sign-in's retry (TS `completeModelSelection` after a
-  /// successful `loginProvider`): refresh the catalog (the picker's
-  /// "require sign in" marks clear), retry the switch exactly once --
-  /// a still-unavailable provider keeps TS's post-login refusal -- and
-  /// apply the parked effort only after the switch lands.
   async fn finish_model_sign_in(&mut self, pending: PendingModelSignIn, view: &mut AgentView) {
     let PendingModelSignIn {
       provider,
@@ -549,10 +455,6 @@ impl SessionUi {
   }
 }
 
-/// The `/mcp` view's parked auth request: the auth-args form (e.g.
-/// `login <server>`) and the title the inline auth panel mounts (TS
-/// `Login to {label}` for the login dialog, `Connect {label}` for the
-/// token paste panel).
 pub(crate) struct McpAuthIntent {
   pub(crate) args: String,
   pub(crate) title: String,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW start_wrong_id_refused: the starts the history
-# accepted are the code's count of started runs (ST.st.k), and a start of
-# another id than one past it is refused
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

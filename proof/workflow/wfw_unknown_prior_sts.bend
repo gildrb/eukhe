@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wfw_unknown_prior_sts
-#
-# PROOF: the kind 0 and the prior tag 1 read back (the Nat round trip);
-# the status tag reads as itself or Bad (ws_nat_read), and a tag of 6 or
-# more is no status: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr

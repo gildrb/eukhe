@@ -8,38 +8,27 @@ use serde::Deserialize;
 use super::{add, step, sub, Ledger, LedgerError, State};
 use crate::record::{Op, Outcome, Record};
 
-/// How many bytes of the file's end one read takes while it looks for the
-/// last complete line.
 const CHUNK_BYTES: usize = 4096;
 
-/// Whether opening a ledger may create its file.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum OpenMode {
   Existing,
   Create,
 }
 
-/// The part of the last record an operation reads: its place and the
-/// state (serde skips its op and outcome).
 #[derive(Debug, Deserialize)]
 pub(super) struct LastRecord {
   seq: u64,
   state: State,
 }
 
-/// What follows the last complete line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum After {
-  /// Nothing: the next record goes at the end.
   Nothing,
-  /// A line cut short by a crash: it is cut before the next record.
   Torn,
 }
 
 impl After {
-  /// What follows the last complete line ending at `end` in a file of
-  /// `len` bytes: nothing when the file ends there, a line a crash cut
-  /// short when bytes follow it.
   fn at(end: u64, len: u64) -> After {
     if end == len {
       After::Nothing
@@ -49,21 +38,13 @@ impl After {
   }
 }
 
-/// Where a backward search for the last complete line stands after one
-/// chunk.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Search {
-  /// The line spans `[start, end)` of the file, its newline last.
   Line { start: u64, end: u64 },
-  /// The chunk began at the file's start or holds no line start yet:
-  /// read the chunk before it, `end` the end of the line found so far.
   Before { end: Option<u64> },
-  /// The file holds no complete line.
   Empty,
 }
 
-/// The search after the chunk `bytes` read at `from`, given the end of the
-/// last complete line found in the chunks after it, if any.
 fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
   let mut newlines = bytes
     .iter()
@@ -82,7 +63,6 @@ fn search(bytes: &[u8], from: u64, end: Option<u64>) -> Search {
   }
 }
 
-/// The file's last complete line as read from its end, and where it ends.
 #[derive(Debug)]
 struct Tail {
   last: Option<LastRecord>,
@@ -91,9 +71,6 @@ struct Tail {
   line_len: usize,
 }
 
-/// The tail of `file` (`len` bytes): chunks read backwards until the last
-/// complete line is found, then that line parsed from the chunk, or read
-/// whole when it began in an earlier chunk.
 fn read_tail(path: &Path, mut file: &File, len: u64) -> Result<Tail, LedgerError> {
   let io = |source| LedgerError::Io {
     path: path.to_path_buf(),
@@ -161,19 +138,13 @@ fn parse(path: &Path, line: &[u8]) -> Result<LastRecord, LedgerError> {
   })
 }
 
-/// A ledger file held under its exclusive lock: the lock lasts as long as
-/// the value.
 pub(super) struct Locked {
   path: PathBuf,
   file: File,
-  /// State before the next operation, initially the empty account.
   pub(super) current: State,
-  /// Only a complete record establishes a budget.
   seq: Option<u64>,
-  /// Where the last complete line ends.
   end: u64,
   after: After,
-  /// The length of the last line: the next one is about as long.
   line_len: usize,
 }
 
@@ -185,9 +156,6 @@ impl Locked {
     }
   }
 
-  /// Opens (creating it in [`OpenMode::Create`]) and locks the file,
-  /// then reads its last complete line. `None`: the file does not
-  /// exist.
   pub(super) fn open(path: &Path, mode: OpenMode) -> Result<Option<Locked>, LedgerError> {
     let io = |source| LedgerError::Io {
       path: path.to_path_buf(),
@@ -201,8 +169,6 @@ impl Locked {
       .append(true)
       .create(mode == OpenMode::Create)
       .open(path);
-    // A file that is not there is no account, unless opening was to
-    // create it.
     if mode == OpenMode::Existing
       && opened
         .as_ref()
@@ -229,12 +195,10 @@ impl Locked {
     }))
   }
 
-  /// The account's state: the last record's, `None` before the first.
   pub(super) fn state(&self) -> Option<&State> {
     self.seq.map(|_| &self.current)
   }
 
-  /// The budget as `agent` sees it at `now`, in the account of `owner`.
   pub(super) fn report(&self, owner: &str, agent: &str, now: u64) -> BudgetReport {
     let state = &self.current;
     let member = state.members.get(agent);
@@ -273,8 +237,6 @@ impl Locked {
     }
   }
 
-  /// Applies `op` to the state, appends the record (written at `at_ms`)
-  /// and syncs it: the file after it, and the core's answer.
   pub(super) fn apply(mut self, op: Op, at_ms: u64) -> Result<(Locked, Outcome), LedgerError> {
     let (state, outcome) = step(std::mem::take(&mut self.current), &op)?;
     let record = Record {
@@ -292,15 +254,12 @@ impl Locked {
     })?;
     let line_len = line.len();
     line.push(b'\n');
-    // A line cut short by a crash is dropped before the next record.
     match self.after {
       After::Torn => self.file.set_len(self.end).map_err(|e| self.io(e))?,
       After::Nothing => {}
     }
     (&self.file).write_all(&line).map_err(|e| self.io(e))?;
     self.file.sync_data().map_err(|e| self.io(e))?;
-    // The file's first record: its directory entry is made durable
-    // too, or a crash could lose the file with what it acknowledged.
     if let (0, Some(dir)) = (self.end, self.path.parent()) {
       File::open(dir)
         .and_then(|dir| dir.sync_all())
@@ -319,8 +278,6 @@ impl Locked {
     ))
   }
 
-  /// Applies each of `ops` in order, all at `at_ms`; their answers are
-  /// in the states.
   pub(super) fn apply_all(
     self,
     ops: impl IntoIterator<Item = Op>,
@@ -332,8 +289,6 @@ impl Locked {
   }
 }
 
-/// Removes the link file of `session_id` under `dir`: it draws from no
-/// shared account any more. A link that is not there is fine.
 pub(super) fn remove_link(dir: &Path, session_id: &str) -> Result<(), LedgerError> {
   let link = Ledger::of(dir, session_id).link_path();
   std::fs::remove_file(&link).or_else(|source| {

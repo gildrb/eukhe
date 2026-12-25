@@ -9,7 +9,6 @@ use crate::utils::diagnostics::Thrown;
 type PromptFn = Box<dyn Fn(AuthPrompt) -> BoxFuture<'static, Result<String, Thrown>> + Send + Sync>;
 type NotifyFn = Box<dyn Fn(AuthEvent) + Send + Sync>;
 
-/// An interaction built from closures.
 pub(crate) struct TestInteraction {
   signal: AbortSignal,
   prompt: PromptFn,
@@ -45,12 +44,10 @@ impl AuthInteraction for TestInteraction {
   }
 }
 
-/// `new AbortController().signal`.
 pub(crate) fn never_aborted_signal() -> AbortSignal {
   AbortController::new().signal()
 }
 
-/// Collects notified events.
 #[derive(Clone, Default)]
 pub(crate) struct Events(Arc<Mutex<Vec<AuthEvent>>>);
 
@@ -71,7 +68,6 @@ impl Events {
       .clone()
   }
 
-  /// The last `auth_url` event's url, or "".
   pub(crate) fn auth_url(&self) -> String {
     self
       .all()
@@ -85,7 +81,6 @@ impl Events {
   }
 }
 
-/// `new URL(url).searchParams.get(name)`.
 pub(crate) fn url_param(url: &str, name: &str) -> Option<String> {
   url::Url::parse(url)
     .ok()?
@@ -94,7 +89,6 @@ pub(crate) fn url_param(url: &str, name: &str) -> Option<String> {
     .map(|(_, value)| value.into_owned())
 }
 
-/// The parts of a response the tests inspect.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Page {
   pub(crate) status: u16,
@@ -102,7 +96,6 @@ pub(crate) struct Page {
   pub(crate) body: String,
 }
 
-/// A real HTTP request (`nativeFetch`).
 pub(crate) async fn native_request(method: &str, url: &str) -> Page {
   let client = reqwest::Client::new();
   let method = reqwest::Method::from_bytes(method.as_bytes()).expect("method");
@@ -125,7 +118,6 @@ pub(crate) async fn native_request(method: &str, url: &str) -> Page {
   }
 }
 
-/// `nativeFetch(url)`.
 pub(crate) async fn native_get(url: &str) -> Page {
   native_request("GET", url).await
 }

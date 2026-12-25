@@ -42,62 +42,40 @@ use eukhe_types::workflow::WorkflowSize;
 #[cfg(test)]
 mod tests;
 
-/// Why a session command failed. `Display` is the raw failure: the `<e>`
-/// of its `Command failed: <e>` row.
 #[derive(Debug, thiserror::Error)]
 pub enum SessionCommandError {
-  /// `/refine rollback` without a refinement id.
   #[error("Usage: /refine rollback <refinement-id>")]
   RefineUsage,
-  /// `/remind` without text.
   #[error("Usage: /remind <text>")]
   RemindUsage,
-  /// `/force` without a tool, or a `--tries` that is no count.
   #[error("Usage: /force <tool> [--tries <n>]")]
   ForceUsage,
-  /// `/accept` arguments that name no check.
   #[error("{ACCEPT_USAGE}")]
   AcceptUsage,
-  /// `/accept` named a check the workspace cannot carry (`/accept bend`
-  /// with no entry or no law).
   #[error("{0}")]
   Accept(String),
-  /// The compiled core refused `/auto` arguments.
   #[error(transparent)]
   SlashArgs(#[from] SlashArgsRefusal),
-  /// `/dynamic-workflow` arguments did not parse.
   #[error(transparent)]
   DynamicWorkflowArgs(#[from] DynamicWorkflowArgsError),
-  /// The `/refine` run failed (TS `refine_failed`).
   #[error("{0:#}")]
   Refine(#[source] anyhow::Error),
-  /// `/rules` could not generate, validate or save the rule.
   #[error("{0:#}")]
   Rules(#[source] anyhow::Error),
-  /// `/loop` arguments did not parse, or the loop's step failed.
   #[error(transparent)]
   Loop(#[from] super::loop_mode::LoopCommandError),
-  /// `/autoresearch` failed.
   #[error(transparent)]
   Autoresearch(#[from] AutoresearchCommandError),
-  /// `/auto` or `/accept` on main before main created its worker.
   #[error("No worker yet: /{name} applies to the worker, which main creates with the first work you give it")]
   NoWorker { name: String },
-  /// Main could not hand the command to its worker.
   #[error("{0:#}")]
   Worker(#[source] anyhow::Error),
-  /// A command row is not strict JSON.
   #[error(transparent)]
   Row(#[from] JsonError),
-  /// The autonomous status did not serialize.
   #[error(transparent)]
   Status(#[from] serde_json::Error),
-  /// The session failed to read or commit.
   #[error(transparent)]
   Session(#[from] SessionError),
-  /// The command failed with `failure`, and its `Command failed` row
-  /// then failed to commit with `commit`; the reported text is the
-  /// commit's.
   #[error("{commit}")]
   Unrecorded {
     failure: Box<SessionCommandError>,
@@ -106,7 +84,6 @@ pub enum SessionCommandError {
   },
 }
 
-/// Parsed `/refine` options.
 #[derive(Debug, Default, PartialEq)]
 pub(crate) struct RefineCommandOptions {
   pub(crate) instructions: Option<String>,
@@ -114,12 +91,7 @@ pub(crate) struct RefineCommandOptions {
   pub(crate) global: bool,
 }
 
-/// Parse `/refine [--global] [instructions]` and `/refine rollback <id>`.
-///
 /// # Errors
-///
-/// [`SessionCommandError::RefineUsage`] when `rollback` is given without a
-/// refinement id.
 pub(crate) fn parse_refine_command_options(
   args: &str,
 ) -> Result<RefineCommandOptions, SessionCommandError> {
@@ -160,15 +132,12 @@ pub(crate) fn parse_refine_command_options(
   })
 }
 
-/// The session-executed commands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionCommandName {
   Compact,
   Refine,
   Rules,
-  /// `/auto`, and the name it was typed as.
   Auto(AutoName),
-  /// The removed `/goal`: it answers only its pointer to `/auto`.
   Goal,
   Accept,
   Remind,
@@ -179,8 +148,6 @@ pub enum SessionCommandName {
 }
 
 impl SessionCommandName {
-  /// The command's name (`compact`, `refine`, `rules`, `auto`, `goal`, `accept`,
-  /// `remind`, `force`, `dynamic-workflow`, `autoresearch`, `loop`).
   #[must_use]
   pub fn as_str(self) -> &'static str {
     match self {
@@ -198,8 +165,6 @@ impl SessionCommandName {
     }
   }
 
-  /// The session command typed as `name` (`/auto`'s alias `autonomous`
-  /// and the removed `goal` included); `None` for any other name.
   #[must_use]
   pub fn from_name(name: &str) -> Option<Self> {
     Some(match name {
@@ -220,36 +185,24 @@ impl SessionCommandName {
   }
 }
 
-/// A parsed session slash command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SessionCommand {
   pub name: SessionCommandName,
-  /// The arguments after the command name.
   pub args: String,
-  /// The input as typed.
   pub text: String,
 }
 
-/// What one execution produced.
 #[derive(Debug, Default)]
 pub struct SessionCommandOutcome {
-  /// `/rules`: the saved rule or the unsaved candidate and validation result.
   pub rule_result: Option<String>,
-  /// The raw failure (the `Command failed: ...` row is already committed).
   pub error: Option<SessionCommandError>,
-  /// `/compact`: the admitted compaction task (it emits its own events).
   pub compaction: Option<TaskId<CompactionResult>>,
-  /// `/accept`: the resulting acceptance.
   pub acceptance: Option<AcceptanceState>,
-  /// `/auto`: the resulting status.
   pub autonomous: Option<AgentAutonomousStatus>,
-  /// `/dynamic-workflow`: the size of the workflow it asked for.
   pub dynamic_workflow: Option<WorkflowSize>,
 }
 
 impl SessionCommandOutcome {
-  /// `/refine`: the refinement run's own failure (TS `refine_failed`);
-  /// a usage error never ran a refinement and answers `None`.
   #[must_use]
   pub fn refinement_failed(&self) -> Option<&SessionCommandError> {
     let failure = match self.error.as_ref()? {
@@ -260,10 +213,6 @@ impl SessionCommandOutcome {
   }
 }
 
-/// Classify `text` as a session command through the builtin slash-command
-/// table (aliases resolve to their command; `/auto` keeps the name it was
-/// typed as); `None` for any other input. Prompt templates are the
-/// caller's: classify the expanded text.
 #[must_use]
 pub fn classify_session_command(text: &str) -> Option<SessionCommand> {
   let resolved = SlashCommandRegistry::builtin_cached().parse(text)?;
@@ -276,10 +225,6 @@ pub fn classify_session_command(text: &str) -> Option<SessionCommand> {
   })
 }
 
-/// Execute `command` on `conversation` of `session`: commit the echo row,
-/// run the command, and commit its rows. Failures land in `error` with the
-/// `Command failed: <e>` result row committed; a failed echo commit runs
-/// nothing.
 pub async fn execute_session_command(
   session: &EukheSession,
   conversation: &Conversation,
@@ -292,7 +237,6 @@ pub async fn execute_session_command(
     return outcome;
   }
   let result = match command.name {
-    // Main's directors drive the work, and the work runs on its worker.
     SessionCommandName::Auto(_) | SessionCommandName::Accept
       if session.deps().shape == SessionShape::Main =>
     {
@@ -370,14 +314,7 @@ pub async fn execute_session_command(
   outcome
 }
 
-/// Commit only the `session_slash_command` echo row of `command`: the
-/// host that runs the command itself (the daemon worker's `/compact`,
-/// which drives the manual compaction and its event pair) records the
-/// attempt first, as [`execute_session_command`] does.
-///
 /// # Errors
-///
-/// The commit failure.
 pub async fn commit_session_command_echo(
   conversation: &Conversation,
   command: &SessionCommand,
@@ -386,12 +323,7 @@ pub async fn commit_session_command_echo(
   append_row(conversation, echo_row(command), cx).await
 }
 
-/// Commit the `Command failed: <error>` result row of `command` (the
-/// failure arm of a host-run command, see [`commit_session_command_echo`]).
-///
 /// # Errors
-///
-/// The commit failure.
 pub async fn commit_session_command_failure(
   conversation: &Conversation,
   command: &SessionCommand,
@@ -401,7 +333,6 @@ pub async fn commit_session_command_failure(
   append_row(conversation, failure_row(command, error), cx).await
 }
 
-/// A custom row before its timestamp and draft.
 struct Row {
   custom_type: &'static str,
   text: String,
@@ -409,7 +340,6 @@ struct Row {
   details: Value,
 }
 
-/// The command description carried by echo and result rows.
 fn command_details(command: &SessionCommand) -> Value {
   json!({
       "command": {
@@ -420,7 +350,6 @@ fn command_details(command: &SessionCommand) -> Value {
   })
 }
 
-/// The `session_slash_command` echo row.
 fn echo_row(command: &SessionCommand) -> Row {
   Row {
     custom_type: SESSION_SLASH_COMMAND_CUSTOM_TYPE,
@@ -430,14 +359,12 @@ fn echo_row(command: &SessionCommand) -> Row {
   }
 }
 
-/// How a result row reads.
 #[derive(Clone, Copy)]
 enum Visibility {
   Shown,
   Hidden,
 }
 
-/// The `session_slash_command_result` row of a success.
 fn result_row(command: &SessionCommand, text: String, visibility: Visibility) -> Row {
   let mut details = command_details(command);
   details["success"] = json!(true);
@@ -450,7 +377,6 @@ fn result_row(command: &SessionCommand, text: String, visibility: Visibility) ->
   }
 }
 
-/// The `session_slash_command_result` row of a failure.
 fn failure_row(command: &SessionCommand, error: &str) -> Row {
   let mut details = command_details(command);
   details["success"] = json!(false);
@@ -464,8 +390,6 @@ fn failure_row(command: &SessionCommand, error: &str) -> Row {
   }
 }
 
-/// Append the shown `session_slash_command_result` row that answers
-/// `text`: what every command that produces an answer reports.
 async fn show_result(
   conversation: &Conversation,
   command: &SessionCommand,
@@ -480,8 +404,6 @@ async fn show_result(
   .await
 }
 
-/// Run a command whose answer is text, and show it in a result row; the
-/// failure is reported as it is.
 async fn show_text_result<E>(
   conversation: &Conversation,
   command: &SessionCommand,
@@ -497,7 +419,6 @@ where
   }
 }
 
-/// Commit `row` on `conversation`, in one commit.
 async fn append_row(
   conversation: &Conversation,
   row: Row,
@@ -523,10 +444,6 @@ async fn append_row(
   Ok(())
 }
 
-/// `/auto` and `/accept` on main (`sessionShape` `main-worker`): the
-/// command runs on main's worker as if typed there (a stopped worker
-/// wakes for it); main records where it went. Main without a worker yet
-/// refuses: its first hand-over creates the worker.
 async fn execute_on_worker(
   session: &EukheSession,
   conversation: &Conversation,
@@ -558,8 +475,6 @@ async fn execute_on_worker(
   }
 }
 
-/// `/compact [instructions]`: admit a manual compaction (no result row: the
-/// compaction is the outcome).
 async fn execute_compact(
   conversation: &Conversation,
   command: &SessionCommand,
@@ -572,9 +487,6 @@ async fn execute_compact(
   Ok(())
 }
 
-/// `/refine`: run the refinement (it commits its audit, outcome, and notice
-/// rows) and record the applied-edit count in a hidden result row (the
-/// outcome row renders the details).
 async fn execute_refine(
   session: &EukheSession,
   conversation: &Conversation,
@@ -611,16 +523,10 @@ fn is_intent(spec: &CheckSpec) -> bool {
   matches!(spec, CheckSpec::Intent { .. })
 }
 
-/// `checks` without the intent judge: the judge is never stored among the
-/// owner's checks, [`owner_checks`] puts it last when it is on.
 fn without_intent(checks: Vec<CheckSpec>) -> Vec<CheckSpec> {
   checks.into_iter().filter(|spec| !is_intent(spec)).collect()
 }
 
-/// `/accept`: the acceptance checks of the conversation, as its owner:
-/// status, a check added to the current ones, the intent judge on or off,
-/// the cap of returns, clear.
-/// Any change starts a new revision: every check has to pass again.
 async fn execute_accept(
   session: &EukheSession,
   conversation: &Conversation,
@@ -683,8 +589,6 @@ async fn execute_accept(
   show_result(conversation, command, text, cx).await
 }
 
-/// The checks `all` with `check` added: the first check brings the intent
-/// judge; later ones keep whether it is there, and it stays last.
 fn with_check(all: Vec<CheckSpec>, check: CheckSpec) -> Vec<CheckSpec> {
   let intent = all.is_empty() || all.iter().any(is_intent);
   let mut checks = without_intent(all);
@@ -692,10 +596,6 @@ fn with_check(all: Vec<CheckSpec>, check: CheckSpec) -> Vec<CheckSpec> {
   owner_checks(checks, intent)
 }
 
-/// `/auto`: status, on (the run's checks and the limits its removed
-/// options ask, which go on the session's budget), off, or a task: on,
-/// then the task submitted as the user's message. Each appends the
-/// `autonomous_status` row.
 async fn execute_auto(
   session: &EukheSession,
   conversation: &Conversation,
@@ -756,13 +656,7 @@ async fn execute_auto(
   }
 }
 
-/// Parse `/force <tool> [--tries <n>]`: the tool and its retries per
-/// forced run (default 1).
-///
 /// # Errors
-///
-/// [`SessionCommandError::ForceUsage`] when the tool is missing or
-/// `--tries` has no non-negative integer.
 fn parse_force_command(args: &str) -> Result<(String, u32), SessionCommandError> {
   let mut words = args.split_whitespace();
   let Some(tool) = words.next().filter(|tool| !tool.starts_with("--")) else {
@@ -778,9 +672,6 @@ fn parse_force_command(args: &str) -> Result<(String, u32), SessionCommandError>
   Ok((tool.to_owned(), tries))
 }
 
-/// `/dynamic-workflow [--size <size>] <request>`: submit the request as a
-/// user turn that asks for one `workflow` tool call of the chosen size
-/// (the `workflow.size` setting when no `--size` is given).
 async fn execute_dynamic_workflow(
   session: &EukheSession,
   conversation: &Conversation,
@@ -815,8 +706,6 @@ async fn execute_dynamic_workflow(
   Ok(())
 }
 
-/// `/remind` and `/force`: put `layer` on the Director stack of the
-/// conversation, and report `text` in a shown result row.
 #[tracing::instrument(skip_all)]
 async fn push_layer(
   session: &EukheSession,

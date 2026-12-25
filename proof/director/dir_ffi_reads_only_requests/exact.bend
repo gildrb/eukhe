@@ -1,13 +1,3 @@
-# eukhe: lemmas of LAW dir_ffi_reads_only_requests (and
-# dir_ffi_malformed_unless_request): whatever the entry's decoder reads is
-# the laws' spelling of what it read, then its rest, and fits the wire
-#
-# Each decoder of bend/ffi_director.bend answers Got{x, rest} only for the
-# laws' spelling of x before rest, x within the wire (a predicate per
-# decoder answer, carried stage by stage with wire_nat_exact and
-# wire_nat_decoded_fits; an unknown tag is Bad). A list: its count, then
-# as many spelled items (pdx.ls.loop, pdx.vs.loop, as dcw.strs.loop).
-
 import Base
 import ../../../bend/director.bend as Dr
 import ../../../bend/ffi_director.bend as FDr
@@ -19,12 +9,8 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def pdx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# A layer
-# -------
 
 def pdx.LP(s: String, d: Wr.Dec<Dr.Layer>) -> Type:
   match d:
@@ -49,12 +35,8 @@ def pdx.layer.k(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a layer decoded is spelled, and fits
 def pdx.layer(+s: String) -> pdx.LP(s, FDr.get_layer(s)):
   pdx.layer.k(s, Wr.get_nat(s), {==})
-
-# A stack
-# -------
 
 def pdx.ls.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Dr.Layer>>) -> Type:
   match d:
@@ -119,12 +101,8 @@ def pdx.ls.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a stack decoded is spelled, and its count and every layer fit
 def pdx.ls.list(+s: String) -> pdx.ls.LS(s, Wr.get_list(~Dr.Layer, ~FDr.get_layer, s)):
   pdx.ls.top(s, Wr.get_nat(s), {==})
-
-# A verdict
-# ---------
 
 def pdx.VP(s: String, d: Wr.Dec<Dr.Verdict>) -> Type:
   match d:
@@ -167,12 +145,8 @@ def pdx.verdict.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<
     case Wr.Bad{}:
       Unit{}
 
-# a verdict decoded is spelled, and fits
 def pdx.verdict(+s: String) -> pdx.VP(s, FDr.get_verdict(s)):
   pdx.verdict.go(s, Wr.get_nat(s), {==})
-
-# The verdicts
-# ------------
 
 def pdx.vs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Dr.Verdict>>) -> Type:
   match d:
@@ -237,13 +211,8 @@ def pdx.vs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a list of verdicts decoded is spelled, and its count and every verdict
-# fit
 def pdx.vs.list(+s: String) -> pdx.vs.LS(s, Wr.get_list(~Dr.Verdict, ~FDr.get_verdict, s)):
   pdx.vs.top(s, Wr.get_nat(s), {==})
-
-# The end of a loop
-# -----------------
 
 def pdx.EP(s: String, d: Wr.Dec<Maybe<&2, Dr.Out>>) -> Type:
   match d:
@@ -286,12 +255,8 @@ def pdx.end.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# an end decoded is spelled
 def pdx.end(+s: String) -> pdx.EP(s, FDr.get_end(s)):
   pdx.end.go(s, Wr.get_nat(s), {==})
-
-# The loop
-# --------
 
 def pdx.LoopP(s: String, d: Wr.Dec<Dr.Loop>) -> Type:
   match d:
@@ -324,12 +289,8 @@ def pdx.loop.left(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# a loop decoded is spelled, and fits
 def pdx.loop(+s: String) -> pdx.LoopP(s, FDr.get_loop(s)):
   pdx.loop.left(s, Wr.get_nat(s), {==})
-
-# The request
-# -----------
 
 def pdx.RP(s: String, d: Wr.Dec<FDr.Req>) -> Type:
   match d:
@@ -363,7 +324,5 @@ def pdx.req.cap(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def pdx.req(+s: String) -> pdx.RP(s, FDr.get_req(s)):
   pdx.req.cap(s, Wr.get_nat(s), {==})

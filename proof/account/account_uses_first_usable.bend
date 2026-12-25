@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW account_uses_first_usable
-#
-# PROOF: the run goes on with the first usable account when there is one
-# (Ac.choose.of); no account of p is usable and m is (the model's
-# usability is the spec's: LA.acb.usable, LA.acb.unusable), so the first
-# usable one is m, at the length of p (LA.acb.first_at, by induction on
-# p).
-
 import Base
 import ../../bend/account.bend as Ac
 import ../../laws/account.bend as Account

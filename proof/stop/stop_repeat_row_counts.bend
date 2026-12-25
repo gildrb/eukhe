@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_repeat_row_counts
-#
-# PROOF: the first round starts a row of 1 (LR.str.rep_start); each further kept round below the cap grows it by one (LR.str.rep_go, by induction).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

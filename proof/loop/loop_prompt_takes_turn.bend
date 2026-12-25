@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_prompt_takes_turn
-#
-# PROOF: the premise is rewritten into the goal (lb.When); the phase is
-# split: off and ended leave no goal (the premise is False), every phase
-# of a loop that is on computes to the adopted turn.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

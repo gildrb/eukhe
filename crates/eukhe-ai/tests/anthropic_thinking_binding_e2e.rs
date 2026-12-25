@@ -18,7 +18,6 @@ fn user(content: &str, timestamp: u64) -> JsonValue {
   json!({ "role": "user", "content": content, "timestamp": timestamp })
 }
 
-/// TS `strictBinding`: turn `drop_block` into `error`.
 fn strict_binding() -> OnPayload<Model> {
   Arc::new(|payload, _model| {
     let mut params = payload;

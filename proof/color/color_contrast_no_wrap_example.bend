@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW color_contrast_no_wrap_example: each test past
-# terms of 40 is its decision on bits (LCd.cd.wide, from LAW
-# color_contrast_exact_wide), which the checker computes; the checker
-# counts a Nat one successor at a time, so the products cannot be
-# computed as naturals
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color

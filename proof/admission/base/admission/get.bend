@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/get
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../logic.bend as LALogic

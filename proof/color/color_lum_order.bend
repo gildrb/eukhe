@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW color_lum_order: blue alone at most red alone at
-# most green alone, at every leaf of lin's table (a closed check per part,
-# cl.table), so at lin(c) for every c (cl.lin, a walk of the table)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color
@@ -55,7 +51,6 @@ def lumo.t14() -> {LCl.cl.all(LCl.ClOrder{}, Co.lin.t14()) == True{} : Bool}:
 def lumo.t15() -> {LCl.cl.all(LCl.ClOrder{}, Co.lin.t15()) == True{} : Bool}:
   {==}
 
-# every leaf of lin's table, part by part
 def lumo.all() -> {LCl.cl.all(LCl.ClOrder{}, Co.lin.table()) == True{} : Bool}:
   LCl.cl.table(LCl.ClOrder{}, lumo.t0(), lumo.t1(), lumo.t2(), lumo.t3(), lumo.t4(), lumo.t5(), lumo.t6(), lumo.t7(), lumo.t8(), lumo.t9(), lumo.t10(), lumo.t11(), lumo.t12(), lumo.t13(), lumo.t14(), lumo.t15())
 

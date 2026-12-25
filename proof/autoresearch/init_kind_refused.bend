@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW init_kind_refused: the configuration has no
-# error (AE.ev.err_none); on the same segment the code's same kind is the
-# law's (AE.ev.same), which fails
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

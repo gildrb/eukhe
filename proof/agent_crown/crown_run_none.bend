@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW crown_run_none
-#
-# PROOF: crun of no event is its crown.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/agent_crown.bend as A

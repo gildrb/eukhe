@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW child_read_never_wakes
-# Under K a read submission stands newest only (every older one is
-# withdrawn), so a read report is the newest submission, read (pc.Rd).
-# Every step keeps it: the report rule ends the task on it, the parent's
-# acts leave it read, its read reads it again; the older submissions stay
-# withdrawn, so none is queued or placed.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child
@@ -22,7 +15,6 @@ def pc.rd(f: Ch.Fate) -> Bool:
     case Ch.Read{}:
       True{}
 
-# the newest submission is read
 def pc.Rd(inbox: List<&2, Ch.Sub>) -> Bool:
   match inbox:
     case Nil{}:
@@ -32,7 +24,6 @@ def pc.Rd(inbox: List<&2, Ch.Sub>) -> Bool:
         case Ch.Sub{i, f}:
           pc.rd(f)
 
-# a submission is not read and withdrawn at once
 def pc.rd_w(-A: Type, f: Ch.Fate, r: {pc.rd(f) == True{} : Bool}, w: {LA.pc.isW(f) == True{} : Bool}) -> A:
   match f:
     case Ch.Queued{}:
@@ -51,7 +42,6 @@ def pc.zero_one(-A: Type, x: Nat, z: {0n == x : Nat}, e: {x == 1n : Nat}) -> A:
     case 1n+p:
       LLogicLogic.zero_succ(A, p, z)
 
-# a report the parent read once is the newest submission, read
 def pc.rd_of(inbox: List<&2, Ch.Sub>, +kin: {LA.pc.Kin(inbox) == True{} : Bool}, e: {Ch.reads(inbox) == 1n : Nat}) -> {pc.Rd(inbox) == True{} : Bool}:
   match inbox:
     case Nil{}:
@@ -69,8 +59,6 @@ def pc.rd_of(inbox: List<&2, Ch.Sub>, +kin: {LA.pc.Kin(inbox) == True{} : Bool},
             case Ch.Read{}:
               {==}
 
-# the report rule leaves the inbox as it is (it submits only when no
-# submission n exists: never on a read one)
 def pc.rd_owe.at(same: Bool, kr: Ch.Report, +n: Nat, +m: Nat, +f: Ch.Fate, +rest: List<&2, Ch.Sub>, open: Bool, kph: {LA.pc.Kowe.at(same, n, m, f) == True{} : Bool}, r: {pc.rd(f) == True{} : Bool}) -> {pc.Rd(Ch.St.inbox(Ch.owe(Maybe.or(&2, Ch.Fate, Ch.fate.here(same, f), Ch.fate(rest, n)), kr, n, open, Ch.Sub{m, f} <> rest))) == True{} : Bool}:
   match same:
     case True{}:
@@ -108,7 +96,6 @@ def pc.rd_poll(cut: Maybe<&2, Bool>, ph: Ch.Ph, +inbox: List<&2, Ch.Sub>, +open:
     case Some{del}:
       r
 
-# the parent's acts settle only queued submissions: a read one stays read
 def pc.rd_fact(f: Ch.Fate, +a: Ch.Act, +i: Nat, r: {pc.rd(f) == True{} : Bool}) -> {pc.rd(Ch.Fate.act(a, i, f)) == True{} : Bool}:
   match f:
     case Ch.Queued{}:
@@ -129,8 +116,6 @@ def pc.rd_act(inbox: List<&2, Ch.Sub>, +a: Ch.Act, r: {pc.Rd(inbox) == True{} : 
         case Ch.Sub{+i, f}:
           pc.rd_fact(f, a, i, r)
 
-# the parent's read reads the newest submission again, or stands a read
-# one newest
 def pc.rd_read.at(same: Bool, +n: Nat, +i: Nat, f: Ch.Fate, rest: List<&2, Ch.Sub>, r: {pc.rd(f) == True{} : Bool}) -> {pc.Rd(Ch.read.at(same, n, Ch.Sub{i, f}, rest)) == True{} : Bool}:
   match same:
     case True{}:
@@ -164,7 +149,6 @@ def pc.rd_read(ph: Ch.Ph, +inbox: List<&2, Ch.Sub>, r: {pc.Rd(inbox) == True{} :
     case Ch.Ended{}:
       r
 
-# every event keeps a read report read
 def pc.rd_step(+cfg: Ch.Cfg, s: Ch.St, e: Ch.Ev, k: {LA.pc.K(s) == True{} : Bool}, r: {pc.Rd(Ch.St.inbox(s)) == True{} : Bool}) -> {pc.Rd(Ch.St.inbox(Ch.step(cfg, s, e))) == True{} : Bool}:
   match s:
     case Ch.St{+ph, +cut, +open, +inbox}:
@@ -193,7 +177,6 @@ def pc.rd_run(evs: List<&2, Ch.Ev>, +cfg: Ch.Cfg, +s: Ch.St, +k: {LA.pc.K(s) == 
     case +e <> t:
       pc.rd_run(t, cfg, Ch.step(cfg, s, e), LA.pc.K_step(cfg, s, e, k), pc.rd_step(cfg, s, e, k, r))
 
-# a read report leaves no submission queued or placed
 def pc.quiet(inbox: List<&2, Ch.Sub>, +kin: {LA.pc.Kin(inbox) == True{} : Bool}, r: {pc.Rd(inbox) == True{} : Bool}) -> {Nat.add(Ch.queued(inbox), Ch.placed(inbox)) == 0n : Nat}:
   match inbox:
     case Nil{}:

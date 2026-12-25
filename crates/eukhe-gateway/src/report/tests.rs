@@ -25,11 +25,6 @@ fn event(value: Value) -> SessionEvent {
   serde_json::from_value(value).expect("a wire session event")
 }
 
-/// A run that starts a job, ends while the job runs, and finishes after
-/// the job's wake (a failed request retried on the way) sends the phone
-/// one message: the last text, with what the run last found left. The events
-/// go from their wire JSON through both entries of the compiled core
-/// (`laws/gateway_answer.bend`, `laws/gateway_report.bend`).
 #[test]
 fn a_run_sends_one_report_at_its_end() {
   let started = assistant("stop", "Started the build.", None);

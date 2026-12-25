@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW optchat_open_loads
-# A spelled open that fits the wire opens the model's open (LAO.oo.opened).
-# Its T is the open's in canonical bits (LAB.ob.val_of, LAB.ob.canon_of);
-# its sizes are filed one built node after another into the map, so a
-# node reads the last copy's size (ol.info: a set reads back at its key,
-# LQ.oq.lv, and two wire indices name one key exactly when they are equal,
-# ol.bs_of); no call runs. With no missed batch the view and shrink are
-# the open's; with one, the view is the open's fitted down to floor
-# (LAC.ch.fit) and shrink is the size test; the compaction view is the
-# view fitted down to cfloor (LAC.ch.fitted).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/wire.bend as Wr
@@ -28,9 +17,6 @@ import ./base/queries.bend as LQ
 import ./base/counts.bend as LCs
 import ./base/chain.bend as LAC
 import ./base/open.bend as LAO
-
-# The sizes
-# ---------
 
 def ol.or(m: Maybe<&2, Nat>, d: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match m:
@@ -80,7 +66,6 @@ def ol.bs_at(q: Bool, +a: Nat, +b: Nat, eq: {Nat.is_eq(a, b) == q : Bool}) -> {S
     case False{}:
       ol.bs_ne(S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)), a, b, {==}, eq)
 
-# two wire indices name one key exactly when they are equal
 def ol.bs_of(+a: Nat, +b: Nat) -> {S.bits_same(OBits.Bits.of(a), OBits.Bits.of(b)) == Nat.is_eq(a, b) : Bool}:
   ol.bs_at(Nat.is_eq(a, b), a, b, {==})
 
@@ -111,14 +96,10 @@ def ol.info_go(bs: List<&2, FOc.Got>, +ts: List<&2, OInfo.Trie>, +l: Nat, +k: Na
             Equal.cong(Bool, Maybe<&2, Nat>, q => ol.or(later, S.info_pick(Bool.and(Nat.is_eq(l2, l), q), z, g)), S.bits_same(OBits.Bits.of(k2), OBits.Bits.of(k)), Nat.is_eq(k2, k), ol.bs_of(k2, k)),
             ol.combine(later, Bool.and(Nat.is_eq(l2, l), Nat.is_eq(k2, k)), z, g))))
 
-# a node of an opened chat has the size the last copy of it gives
 def ol.info(+bs: List<&2, FOc.Got>, +l: Nat, +k: Nat) -> {OInfo.Info.get(Optchat.oc_info(bs, OInfo.Info.empty()), Optchat.oc_node(l, k)) == Optchat.oc_size(bs, l, k) : Maybe<&2, Nat>}:
   +m = Optchat.oc_size(bs, l, k)
   Equal.trans(Maybe<&2, Nat>, OInfo.Info.get(Optchat.oc_info(bs, OInfo.Info.empty()), Optchat.oc_node(l, k)), ol.or(m, OInfo.Lvls.get(l, Nil{}, OBits.Bits.of(k))), m, ol.info_go(bs, Nil{}, l, k),
     Equal.trans(Maybe<&2, Nat>, ol.or(m, OInfo.Lvls.get(l, Nil{}, OBits.Bits.of(k))), ol.or(m, None{}), m, Equal.cong(Maybe<&2, Nat>, Maybe<&2, Nat>, q => ol.or(m, q), OInfo.Lvls.get(l, Nil{}, OBits.Bits.of(k)), None{}, LQ.oq.lg_nil(l, OBits.Bits.of(k))), ol.or_none(m)))
-
-# The open
-# --------
 
 def ol.Q(+o: FOc.Open, -res: FOc.St & String, +l: Nat, +k: Nat) -> Type:
   Optchat.oc_loaded(o, Optchat.oc_state(res), l, k) & Optchat.oc_opened(o, Optchat.oc_state(res), Optchat.oc_reply_of(res))

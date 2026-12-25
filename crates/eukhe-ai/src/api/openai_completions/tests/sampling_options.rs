@@ -10,7 +10,6 @@ use crate::types::{
 };
 use crate::utils::diagnostics::ErrorObject;
 
-/// TS `makeModel("openai-completions", samplingParams, overrides)`.
 fn make_model(sampling_params: Option<JsonValue>, overrides: &JsonValue) -> Model {
   let mut value = json!({
       "id": "custom-model",
@@ -38,8 +37,6 @@ fn params(value: &JsonValue) -> JsonObject {
   value.as_object().expect("sampling params object").clone()
 }
 
-/// TS `capturingOptions`: `apiKey: "fake-key"` and an `onPayload` that
-/// records the payload and throws `PayloadCaptured`.
 fn capturing_request() -> (ProviderRequestOptions, Arc<Mutex<Option<JsonValue>>>) {
   let captured: Arc<Mutex<Option<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&captured);
@@ -63,7 +60,6 @@ fn take_captured(captured: &Mutex<Option<JsonValue>>) -> JsonValue {
     .expect("Expected payload to be captured before request failure")
 }
 
-/// TS `capturePayload`: `stream` with `StreamOptions & { reasoningEffort }`.
 async fn capture_payload(
   model: &Model,
   stream_options: StreamOptions,
@@ -89,7 +85,6 @@ async fn capture_payload(
   take_captured(&captured)
 }
 
-/// TS `captureSimplePayload`.
 async fn capture_simple_payload(model: &Model, options: SimpleStreamOptions) -> JsonValue {
   let (request, captured) = capturing_request();
   collect(stream_simple(
@@ -137,7 +132,6 @@ async fn omits_sampling_params_when_neither_options_nor_model_set_them() {
   assert_eq!(payload.get("top_p"), None);
 }
 
-// Model defaults must apply to direct stream()/complete() calls, not only streamSimple() (#9506).
 #[tokio::test]
 async fn applies_model_level_sampling_params_with_request_keys_taking_precedence_for_openai_completions(
 ) {

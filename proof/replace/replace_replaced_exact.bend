@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW replace_replaced_exact
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
 import ./base.bend as LA
-
-# (D1) replace_replaced_exact: by induction on the starts, from any daemon:
-# each start counts as rp_replaces counts it, and leaves rp_after's daemon
-# (LA.st.after_exact)
 
 def st.bump_put(r: Rp.Rel, k: Rp.Caller) -> {Rp.replaces.put(Rp.verdict.put(r, k)) == Replace.rp_bump(Replace.verdict_spec(r, k)) : Nat}:
   match r k:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW thread_log_one
-#
-# PROOF: a session's log of one message keeps it exactly when its writer
-# is the session: Nat.is_eq(s, s) is True (thb.eq_refl), Nat.is_eq(o, s)
-# False (the premise).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_reqs_step_exact
-#
-# PROOF: run_reqs_exact's lemma rqx.step (case by case).
-
 import Base
 import ../../bend/run/request.bend as RnRequest
 import ../../bend/run/state.bend as RnState

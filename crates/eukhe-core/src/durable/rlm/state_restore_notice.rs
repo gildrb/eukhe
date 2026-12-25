@@ -1,10 +1,7 @@
 use crate::kernel::state_snapshot::RestoreResult;
 
-/// The notice's `customType` (TS `IPYTHON_STATE_RESTORED_CUSTOM_TYPE`).
 pub const IPYTHON_STATE_RESTORED_CUSTOM_TYPE: &str = "ipython_state_restored";
 
-/// The notice text for `result`, or `None` when nothing was lost (every
-/// snapshot name revived).
 #[must_use]
 pub fn notice_content(result: &RestoreResult) -> Option<String> {
   let lost = result

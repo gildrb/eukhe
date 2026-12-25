@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shell_ffi_refuses
-#
-# PROOF: every reply opens with a list of Nats, never 'E' (shr.reply_ok);
-# so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/ffi_shell.bend as FSh
 import ../../bend/wire.bend as Wr

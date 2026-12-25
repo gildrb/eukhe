@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_repeat_runs_below_cap
-#
-# PROOF: calls that make before + 1 < repeat rounds in a row are fresh (LRR.rr.rep_on), and fresh calls run whatever the note.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

@@ -14,7 +14,6 @@ use objc2_screen_capture_kit::{
   SCContentFilter, SCScreenshotManager, SCShareableContent, SCStreamConfiguration,
 };
 
-/// A captured window: premultiplied RGBA rows, top to bottom.
 pub(crate) struct Image {
   pub(crate) width: u32,
   pub(crate) height: u32,
@@ -23,22 +22,16 @@ pub(crate) struct Image {
 
 #[derive(Debug)]
 pub(crate) enum CaptureFailure {
-  /// `ScreenCaptureKit` does not list the window.
   NotListed,
-  /// The image could not be drawn into memory.
   Convert,
-  /// `ScreenCaptureKit`'s own error.
   Failed(String),
   Timeout,
 }
 
-/// How long one capture may take.
 const CAPTURE_TIMEOUT: Duration = Duration::from_secs(5);
 
 type Reply = Result<Image, CaptureFailure>;
 
-/// Captures window `id` alone, at its backing resolution, without shadow
-/// or cursor.
 pub(crate) fn window(id: u32) -> Reply {
   let (sender, answer) = mpsc::sync_channel::<Reply>(1);
   let on_content = RcBlock::new(
@@ -133,7 +126,6 @@ fn failure(error: Option<&NSError>) -> CaptureFailure {
   ))
 }
 
-/// `image` drawn into premultiplied RGBA bytes.
 fn rgba(image: &CGImage) -> Option<Image> {
   let width = CGImage::width(Some(image));
   let height = CGImage::height(Some(image));

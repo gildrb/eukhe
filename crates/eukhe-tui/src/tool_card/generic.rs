@@ -9,7 +9,6 @@ use crate::element::{self, Tick};
 use crate::theme::{Theme, ThemeColor};
 use crate::Line;
 
-/// The result details an edit card reads: the per-file diffs.
 pub(super) const EDIT_DETAIL_KEYS: &[&str] = &["files"];
 
 #[must_use]
@@ -41,8 +40,6 @@ pub fn render(
   element::render(&column, theme, width, Tick(frame))
 }
 
-/// The one-row summary (the whole card at the default detail). An edit
-/// with a diff counts its rows; one without counts its patch's.
 fn summary_row<'a>(
   card: &'a ToolCallCard,
   output: &str,
@@ -77,11 +74,6 @@ fn summary_row<'a>(
   }
 }
 
-/// The argument summary and the argument-derived result parts of one call:
-/// `read` its path (selector included); `edit` the patched path(s) and the
-/// `+N -M` row counts; `write` its path and the content's size; `grep` the
-/// pattern and the path; `glob` the path; any other tool its first string
-/// argument, else its `i` intent.
 fn call_summary(
   name: &str,
   args: &Value,
@@ -130,9 +122,6 @@ fn call_summary(
   }
 }
 
-/// A hashline patch's summary: the distinct `[PATH#TAG]` headers' paths
-/// (` ; `-joined), and `+N` added rows (the `+` body lines) with `-M`
-/// removed rows (the `CUT N.=M` / `PUT N.=M:` ranges; `-M` only when any).
 fn edit_summary(input: &str, diff: Option<&EditDiff<'_>>) -> (String, Vec<(String, ThemeColor)>) {
   let mut paths: Vec<&str> = Vec::new();
   let mut added = 0usize;
@@ -155,7 +144,6 @@ fn edit_summary(input: &str, diff: Option<&EditDiff<'_>>) -> (String, Vec<(Strin
   )
 }
 
-/// `+N -M` (`-M` only when any).
 fn row_counts(added: usize, removed: usize) -> String {
   if removed > 0 {
     format!("+{added} -{removed}")
@@ -164,14 +152,12 @@ fn row_counts(added: usize, removed: usize) -> String {
   }
 }
 
-/// The path of a `[PATH#TAG]` patch header line.
 fn patch_header_path(line: &str) -> Option<&str> {
   let inner = line.strip_prefix('[')?.strip_suffix(']')?;
   let (path, _tag) = inner.rsplit_once('#')?;
   (!path.is_empty()).then_some(path)
 }
 
-/// The rows a `CUT N.=M` / `CUT N` / `PUT N.=M:` op removes.
 fn replaced_range_rows(line: &str) -> Option<usize> {
   let rest = line
     .strip_prefix("CUT ")

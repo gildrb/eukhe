@@ -15,7 +15,6 @@ use crate::auth::types::{
 };
 use crate::utils::diagnostics::Thrown;
 
-/// Muse Code CLI client id.
 const CLIENT_ID: &str = "1031625952748946";
 const DEVICE_AUTHORIZATION_URL: &str = "https://auth.meta.com/oidc/device/authorization/";
 const DEVICE_TOKEN_URL: &str = "https://auth.meta.com/oidc/device/token/";
@@ -148,7 +147,6 @@ async fn poll_for_identity_token(
   .await
 }
 
-/// Exchange an identity token for a Model API key. Keys are valid for about a day.
 async fn mint_api_key(
   identity_token: &str,
   signal: &AbortSignal,
@@ -165,7 +163,6 @@ async fn mint_api_key(
   .await?;
   let json = response.json_container();
   if matches!(response.status, 401 | 403) {
-    // Identity token is not renewable (see module docs); only a fresh device flow helps.
     return Err(js_error(format!(
       "Meta session expired (status {}). Run `/login meta` to sign in again.{}",
       response.status,
@@ -207,7 +204,6 @@ async fn login_meta(interaction: &ProviderAuthInteraction) -> Result<OAuthCreden
     mint_api_key(&identity_token, &interaction.signal).await
   }
   .await;
-  // An in-flight fetch fails with the abort reason; the login UI matches on this message.
   result.map_err(|error| error_or_cancelled(error, &interaction.signal))
 }
 
@@ -243,7 +239,6 @@ impl OAuthAuth for MetaOAuth {
   }
 }
 
-/// The Meta (Muse subscription) OAuth flow (`metaOAuth`).
 #[must_use]
 pub fn meta_oauth() -> Arc<dyn OAuthAuth> {
   shared(MetaOAuth)

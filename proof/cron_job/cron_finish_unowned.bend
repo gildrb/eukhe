@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_finish_unowned
-# The premise `run` takes the model's finish step to the claim on record
-# (Cr.finish.run, then Cr.finish.claim with p out of the runs). No claim:
-# the job is built again with those runs, as Cr.unrun builds it. A claim
-# of w: the premise `unowned` says w is not p (cfu.own), and the claim
-# stays with the job.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -13,7 +6,6 @@ import ../../laws/cron_terms.bend as CronTerms
 import ../../laws/cron_job.bend as CronJob
 import ../cron/base/logic.bend as LALogic
 
-# a claim that is not p's stays, and the job with it
 def cfu.own(b: Bool, +x: Cr.Claim, +c: Nat, +o: Cr.Out, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, no: {b == False{} : Bool}) -> {Cr.finish.own(b, x, c, o, i, s, st, nx, k, rs, ss, h) == Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h} : Cr.Job}:
   match b:
     case False{}:

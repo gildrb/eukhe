@@ -21,19 +21,13 @@ use crate::harness::types::{ToolProbe, ToolRegistration, ToolReplay};
 use crate::harness::Harness;
 use crate::types::{ConversationId, SubmissionStatus};
 
-/// A probed `pwrite` tool and what it saw.
 struct Probed {
   registration: Arc<ToolRegistration>,
-  /// Resolves once the first run recorded its probe.
   started: Deferred,
   runs: Arc<AtomicUsize>,
-  /// The records its probe was asked about.
   asked: Arc<Mutex<Vec<JsonValue>>>,
 }
 
-/// `pwrite` of replay `replay`: each run records `record` (none: nothing)
-/// as its probe; the first then hangs until its invocation is cancelled, a
-/// later one returns `written`. Its probe answers `seen`.
 fn probed(record: Option<JsonValue>, seen: Seen, replay: ToolReplay) -> Probed {
   let started = deferred();
   let runs = Arc::new(AtomicUsize::new(0));
@@ -80,14 +74,12 @@ fn setup() -> ChatSetup {
   chat_setup(RegisterFauxProviderOptions::default())
 }
 
-/// Open the chat at `path` and start scheduling.
 async fn open(path: &Path, setup: &ChatSetup) -> OpenChat {
   let opened = open_jsonl(path, setup).await;
   opened.harness.resume().unwrap();
   opened
 }
 
-/// The open unknown effects of `conversation`.
 async fn ledger(harness: &Harness, conversation: ConversationId) -> Vec<UnknownEffect> {
   harness
     .snapshot(&EFFECTS_DOC, conversation, context())
@@ -100,9 +92,6 @@ async fn ledger(harness: &Harness, conversation: ConversationId) -> Vec<UnknownE
     })
 }
 
-/// What became of one `pwrite` call cut by a restart: its runs, its
-/// result's error flag and text, the effects ledger, and the records its
-/// probe was asked about.
 struct Cut {
   runs: usize,
   is_error: bool,
@@ -111,9 +100,6 @@ struct Cut {
   asked: Vec<JsonValue>,
 }
 
-/// Run one `pwrite` call (`record` its probe, `seen` its probe's answer,
-/// `replay` its tool's), close the Harness while it hangs, reopen, and let
-/// the run settle.
 async fn cut(record: Option<JsonValue>, seen: Seen, replay: ToolReplay) -> Cut {
   let (_directory, path) = store_path();
   let setup = setup();
@@ -150,8 +136,6 @@ fn record() -> JsonValue {
   json(r#"{"file":"a.txt"}"#)
 }
 
-/// The evidence decides before the policy: a landed change is adopted
-/// even when the tool is safe to repeat.
 #[tokio::test]
 async fn adopts_a_call_whose_change_landed_without_running_it_again() {
   for replay in [ToolReplay::Unsafe, ToolReplay::Safe] {
@@ -191,10 +175,6 @@ async fn runs_a_call_whose_change_never_landed_once_more() {
   );
 }
 
-/// A probe that cannot tell, and a call that recorded no probe before the
-/// restart (its probe is never asked, whatever it would say), of a tool
-/// whose repeat is not safe: treated as not run, never run again, and the
-/// ledger notes the write under the run in flight.
 #[tokio::test]
 async fn treats_as_not_run_a_call_nobody_can_tell_of() {
   for (record, seen, asked) in [
@@ -225,9 +205,6 @@ async fn treats_as_not_run_a_call_nobody_can_tell_of() {
   }
 }
 
-/// A write of a known content that nobody can tell of runs again: its
-/// repeat leaves the file as one run does (spec O13 step 2), and nothing
-/// enters the ledger.
 #[tokio::test]
 async fn runs_again_a_repeat_safe_call_nobody_can_tell_of() {
   for (record, seen, asked) in [
@@ -248,9 +225,6 @@ async fn runs_again_a_repeat_safe_call_nobody_can_tell_of() {
   }
 }
 
-/// A replay-unsafe caller's nested `pwrite` is abandoned by the restart (a
-/// stopped run): its change certainly never landed, so it reports not
-/// started, and only the caller, interrupted, enters the ledger.
 #[tokio::test]
 async fn a_stopped_call_whose_change_never_landed_did_not_run() {
   let (_directory, path) = store_path();

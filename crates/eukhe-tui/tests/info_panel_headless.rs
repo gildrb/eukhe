@@ -162,38 +162,29 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
     key(KeyCode::Down),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/session`: the Session Info rows, same open/close cycle.
     submit("/session"),
     wait_render("Session Info"),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/system-prompt`: the unbounded document, paged by the panel's
-    // page keys.
     submit("/system-prompt"),
     wait_render("chars)"),
     key(KeyCode::PageDown),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/logs`: the client-side directory listing.
     submit("/logs"),
     wait_render("Directory:"),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/changelog`: the What's New title rides the panel.
     submit("/changelog"),
     wait_render("What's New"),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/hotkeys`: the guide's first rows ride the panel, End jumps
-    // the scrollable window to the guide's bottom, Esc closes.
     submit("/hotkeys"),
     wait_render("Move cursor / browse history"),
     key(KeyCode::End),
     wait_render("Scroll to bottom and follow output"),
     key(KeyCode::Esc),
     wait_gone(PANEL_HINT),
-    // `/list`: the live-sessions listing (the mock daemon answers an
-    // empty roster).
     submit("/list"),
     wait_render("live sessions:"),
     key(KeyCode::Esc),
@@ -205,13 +196,10 @@ fn info_commands_open_inline_panels_that_esc_closes_without_transcript_rows() {
   assert!(!frames.is_empty(), "frames were captured");
   let rendered = frames.join("\n");
 
-  // The panel grammar rendered: the scroll keys and the close key.
   assert!(
     rendered.contains("up/down scroll - Esc close"),
     "the panel hint rendered:\n{rendered}"
   );
-  // The scrollable window scrolled: End put the guide's last rows on
-  // the screen (the first window never shows them).
   assert!(
     rendered.contains("Scroll to bottom and follow output"),
     "the End key jumped the panel to the guide's bottom:\n{rendered}"

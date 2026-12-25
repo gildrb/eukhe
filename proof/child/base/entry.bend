@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of the child entry share (laws/child/exact.bend:
-# the watch's verdict and the child entry pinned to an independent spec)
-
 import Base
 import ../../../bend/child.bend as Ch
 import ../../../bend/ffi_child.bend as FCh
@@ -12,9 +9,6 @@ import ../../../laws/child/entry.bend as ChildEntry
 import ../../base/logic/bool.bend as LLogicBool
 import ../../base/wire.bend as LWire
 import ../base.bend as LA
-
-# The watch's verdict (K1)
-# ------------------------
 
 def cl.moved(tok: Maybe<&2, Nat>, t: Maybe<&2, Nat>) -> {Ch.moved(tok, t) == Child.ch_news(tok, t) : Bool}:
   match tok:
@@ -80,9 +74,6 @@ def cl.look(+cfg: Ch.Cfg, w: Ch.W, +e: Nat, o: Ch.Obs) -> {Ch.look(cfg, w, e, o)
           {==}
         case Ch.Gone{}:
           {==}
-
-# The laws' reader is the entry's decoder
-# ---------------------------------------
 
 def cr.mnat_some(r: Wr.Dec<Nat>) -> {Child.ch_read_mnat.some(r) == FCh.get_maybe_nat.some(r) : Wr.Dec<Maybe<&2, Nat>>}:
   match r:
@@ -322,9 +313,6 @@ def cr.ph(r: Wr.Dec<Nat>) -> {Child.ch_read_ph(r) == FCh.get_ph.go(r) : Wr.Dec<C
     case Wr.Bad{}:
       {==}
 
-# The entry's replies are the laws' spellings
-# -------------------------------------------
-
 def cc.mnat(t: Maybe<&2, Nat>, rest: String) -> {FCh.put_maybe_nat(t, rest) == Child.ch_spell_mnat(t, rest) : String}:
   match t:
     case None{}:
@@ -394,9 +382,6 @@ def cc.ph(p: Ch.Ph, d: Bool) -> {FCh.put_ph(Ch.cut.ph(p, d), "") == Child.ch_spe
       {==}
     case Ch.Ended{}:
       {==}
-
-# The entry answers as the laws' reply, part by part
-# --------------------------------------------------
 
 def cv.fin(whole: Bool, +c: Ch.Cfg, +w: Ch.W, +e: Nat, +o: Ch.Obs, +m: Ch.Mode) -> {FCh.verdict.fin(whole, c, w, e, o, m) == Child.ch_spec.verdict.fin(whole, c, w, e, o, m) : String}:
   match whole:
@@ -514,9 +499,6 @@ def ct.go(r: Wr.Dec<Nat>) -> {FCh.run(r) == Child.ch_spec.go(r) : String}:
 def ct.exact(+s: String) -> {FCh.ffi(s) == Child.ch_spec(s) : String}:
   ct.go(Wr.get_nat(s))
 
-# The laws' reader reads back what the laws spell
-# -----------------------------------------------
-
 def rt.mnat(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == Child.ch_read_mnat(Wr.get_nat(Child.ch_spell_mnat(m, rest))) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
     case None{}:
@@ -629,7 +611,6 @@ def rt.ph(p: Ch.Ph, +rest: String, +h: {ChildEntry.wire_ph_fits(p) == True{} : B
       %LWire.pw6.nat(2n, rest, {==}) : {Wr.Got{Ch.Ended{}, rest} == Child.ch_read_ph(_) : Wr.Dec<Ch.Ph>}
       {==}
 
-# a request the laws spell is answered as the laws decide
 def rt.answers(q: FCh.Req, +fits: {Child.ch_req_fits(q) == True{} : Bool}) -> {Child.ch_spec(Child.ch_spell_req(q, "")) == Child.ch_answer(q) : String}:
   match q:
     case FCh.AskVerdict{+c, +w, +e, +o, +m}:

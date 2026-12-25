@@ -4,27 +4,16 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{str_width, truncate_to_width};
 use crate::{Line, Span};
 
-/// Where one kind of transcript row sits in the gutter.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Gutter {
-  /// The user header: the `>` mark at column 1, the text at column 3.
   User,
-  /// A row inside a turn: its mark (`+`/`-` thinking, `ok`/`x ` tool,
-  /// `[label]` injected, `--` footer) at column 3, the body one space
-  /// after the mark; wrapped rows hang at column 5.
   Step,
-  /// Agent text and markdown: no mark, the body at column 5.
   Text,
-  /// The expanded thinking body: a dim `| ` bar at column 3, the text
-  /// at column 5.
   StepQuote,
-  /// Quoted tool output: a dim `| ` bar at column 6, the text at
-  /// column 8.
   ToolQuote,
 }
 
 impl Gutter {
-  /// Mark and body columns for each gutter shape.
   const fn columns(self) -> (usize, usize) {
     match self {
       Gutter::User => (1, 3),
@@ -34,20 +23,16 @@ impl Gutter {
     }
   }
 
-  /// The column of the row's mark (of the bar, for the quote kinds).
   #[must_use]
   pub const fn mark_col(self) -> usize {
     self.columns().0
   }
 
-  /// The column a continuation row's body starts at.
   #[must_use]
   pub const fn body_col(self) -> usize {
     self.columns().1
   }
 
-  /// The width a body wraps at: the row minus the body column and one
-  /// right margin column.
   #[must_use]
   pub fn body_width(self, width: usize) -> usize {
     width.saturating_sub(self.body_col() + 1).max(1)
@@ -57,9 +42,6 @@ impl Gutter {
     matches!(self, Gutter::StepQuote | Gutter::ToolQuote)
   }
 
-  /// The first row's prefix: `mark` (in its own style) at the mark
-  /// column, then one space. The quote kinds draw their bar, and a row
-  /// without a mark hangs like a continuation row.
   #[must_use]
   pub fn lead(self, mark: Option<Span>, theme: &Theme) -> Line {
     match mark {
@@ -70,8 +52,6 @@ impl Gutter {
     }
   }
 
-  /// A continuation row's prefix: blank up to the body column, or the
-  /// dim bar for the quote kinds.
   #[must_use]
   pub fn hang(self, theme: &Theme) -> Line {
     if self.has_bar() {
@@ -84,9 +64,6 @@ impl Gutter {
     }
   }
 
-  /// `body` rows placed in the gutter: the first behind `lead(mark)`,
-  /// the rest behind `hang`, each padded to `width` with unstyled
-  /// spaces.
   #[must_use]
   pub fn place(
     self,
@@ -106,8 +83,6 @@ impl Gutter {
       .collect()
   }
 
-  /// The plain-text first-row prefix (print mode): [`Gutter::lead`]
-  /// without style.
   #[must_use]
   pub fn plain_lead(self, mark: &str) -> String {
     if self.has_bar() || mark.is_empty() {
@@ -116,7 +91,6 @@ impl Gutter {
     format!("{}{mark} ", " ".repeat(self.mark_col()))
   }
 
-  /// The plain-text continuation prefix (print mode).
   #[must_use]
   pub fn plain_hang(self) -> String {
     if self.has_bar() {
@@ -127,19 +101,10 @@ impl Gutter {
   }
 }
 
-/// The word after the thinking mark.
 pub const THINKING_LABEL: &str = "thinking";
 
-/// The most columns a thinking summary keeps before its ellipsis: the row
-/// stays one short line on any terminal, however wide.
 pub const THINKING_SUMMARY_MAX: usize = 96;
 
-/// The thinking row as plain text, gutter included:
-/// `   + thinking: <first sentence>`, cut with `...` past
-/// [`THINKING_SUMMARY_MAX`] columns or the row's own width.
-///
-/// Every thinking block renders as this one row, live and settled, at
-/// every detail level: the block is never a wall of text.
 #[must_use]
 pub fn thinking_summary(thinking: &str, width: usize) -> String {
   let lead = format!(
@@ -159,8 +124,6 @@ pub fn thinking_summary(thinking: &str, width: usize) -> String {
   )
 }
 
-/// The first sentence of the thinking's first paragraph, its markdown
-/// emphasis and code ticks stripped and its whitespace collapsed.
 fn first_sentence(thinking: &str) -> String {
   let mut text = String::new();
   for line in thinking
@@ -188,8 +151,6 @@ fn first_sentence(thinking: &str) -> String {
   text
 }
 
-/// Whether `word` closes a sentence: a full stop, bang or question mark,
-/// past the closing quotes and brackets a sentence may carry.
 fn ends_sentence(word: &str) -> bool {
   matches!(
     word

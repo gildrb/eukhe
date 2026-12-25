@@ -9,7 +9,6 @@ use eukhe_durable::types::{
 };
 use serde::{Deserialize, Serialize};
 
-/// The `eukhe.session` document value: `{main?}`; absent `main` is the root.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SessionState {
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -30,11 +29,7 @@ pub static SESSION_DOC: SessionDoc<SessionState> = if let Ok(token) =
   panic!("eukhe.session has a valid version")
 };
 
-/// Make `conversation_id` the session's main conversation, inside `tx`.
-///
 /// # Errors
-///
-/// The document cannot be acquired or written.
 pub async fn set_main_conversation(tx: &Tx, conversation_id: ConversationId) -> SessionResult<()> {
   let draft = tx.doc(&SESSION_DOC, ()).await?;
   let value = eukhe_chord::json::to_json(&conversation_id).map_err(SessionError::other)?;
@@ -42,12 +37,7 @@ pub async fn set_main_conversation(tx: &Tx, conversation_id: ConversationId) -> 
   Ok(())
 }
 
-/// The id of the session's main conversation (the root when unset), read
-/// through `reader` (the harness, a hook's view).
-///
 /// # Errors
-///
-/// The document cannot be read or decoded.
 pub async fn main_conversation_id(
   reader: &(impl DocumentReader + ?Sized),
   cx: &Context,
@@ -59,12 +49,7 @@ pub async fn main_conversation_id(
   Ok(state.main.unwrap_or(ROOT_CONVERSATION_ID))
 }
 
-/// The session's main conversation.
-///
 /// # Errors
-///
-/// The document cannot be read, or names a conversation that does not
-/// exist.
 pub async fn main_conversation(harness: &Harness, cx: &Context) -> SessionResult<Conversation> {
   let id = main_conversation_id(harness, cx).await?;
   harness

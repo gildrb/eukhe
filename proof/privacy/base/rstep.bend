@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: every
-# answer the IPv6 reader gives is an address the spec writes, followed by
-# the rest of the text (pri.rd, by induction on the text left, one step of
-# the reader per char: LCl.pcl.of says what each char is)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
@@ -14,9 +9,6 @@ import ./quad.bend as LQd
 import ./cls.bend as LCl
 import ./qinv.bend as LQi
 import ./rinv.bend as LRi
-
-# Steps of the reader
-# -------------------
 
 def pri.grp0_hex(+c: Char, e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}, {Ip.Sym.of(c) == Ip.Hx{c} : Ip.Sym}>, +ys: List<&2, Ip.Sym>, +s: List<&2, Ip.Sym>, +acc: Ip.Acc) -> {Ip.read(Ip.Sym.of(c) <> ys, Ip.Grp{s, 0n}, acc) == Ip.read(ys, Ip.Long{s}, acc) : Ip.Read}:
   match e:
@@ -55,7 +47,6 @@ def pri.long_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -s: List<&2, Ip.Sym>, -acc: 
     case Ip.Oth{}:
       {==}
 
-# a `:` inside a run of more than four hex digits
 def pri.long_col(ys: List<&2, Ip.Sym>, -s: List<&2, Ip.Sym>, -acc: Ip.Acc) -> {Ip.read(Ip.Col{} <> ys, Ip.Long{s}, acc) == Ip.Bad{} : Ip.Read}:
   match ys:
     case Nil{}:
@@ -79,7 +70,6 @@ def pri.long_col(ys: List<&2, Ip.Sym>, -s: List<&2, Ip.Sym>, -acc: Ip.Acc) -> {I
         case Ip.Oth{}:
           {==}
 
-# a `:` after a `::`: the reading ends before it
 def pri.open_col(ys: List<&2, Ip.Sym>, -acc: Ip.Acc) -> {Ip.read(Ip.Col{} <> ys, Ip.Open{}, acc) == Ip.finish(acc, None{}, Ip.Col{} <> ys) : Ip.Read}:
   match ys:
     case Nil{}:
@@ -103,7 +93,6 @@ def pri.open_col(ys: List<&2, Ip.Sym>, -acc: Ip.Acc) -> {Ip.read(Ip.Col{} <> ys,
         case Ip.Oth{}:
           {==}
 
-# a `:` that a char that does not go on with an address follows
 def pri.col_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -m: Ip.Mode, -acc: Ip.Acc, +h: {S.k_stop6(LIp.pip.kind(y)) == True{} : Bool}) -> {Ip.read(Ip.Col{} <> (y <> ys), m, acc) == Ip.read.colon(m, acc, Ip.Col{} <> (y <> ys)) : Ip.Read}:
   match y:
     case Ip.Dig{c}:
@@ -125,9 +114,6 @@ def pri.col_stop(y: Ip.Sym, -ys: List<&2, Ip.Sym>, -m: Ip.Mode, -acc: Ip.Acc, +h
 
 def pri.chars2(+c: Char, +c2: Char, +u2: String, +ec: {c == ':' : Char}, +ec2: {c2 == ':' : Char}) -> {SCon{c, SCon{c2, u2}} == SCon{':', SCon{':', u2}} : String}:
   Equal.trans(String, SCon{c, SCon{c2, u2}}, SCon{':', SCon{c2, u2}}, SCon{':', SCon{':', u2}}, Equal.cong(Char, String, z => SCon{z, SCon{c2, u2}}, c, ':', ec), Equal.cong(Char, String, z => SCon{':', SCon{z, u2}}, c2, ':', ec2))
-
-# A hex digit
-# -----------
 
 def pri.hexstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, u}, m, acc), e: Either<&1, &1, {Ip.Sym.of(c) == Ip.Dig{c} : Ip.Sym}, {Ip.Sym.of(c) == Ip.Hx{c} : Ip.Sym}>, +hc: {S.hex(c) == True{} : Bool}, ih: LRi.pri.IH(u)) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(u), m, acc)):
   match m:
@@ -171,9 +157,6 @@ def pri.hexstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv:
       %Equal.sym(Ip.Read, Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(u), Ip.Open{}, AO), Ip.read(Ip.Sym.list(u), Ip.Grp{Ip.Sym.of(c) <> Ip.Sym.list(u), 3n}, AO), LRd.prd.open_hex(c, e, Ip.Sym.list(u), AO)) : LRi.pri.RP(F, _)
       ih(Ip.Grp{Ip.Sym.of(c) <> Ip.Sym.list(u), 3n}, AO, F, (SCon{c, SNil{}}, ({==}, (LQd.pqd.and_i(S.hex(c), True{}, hc, {==}), ({==}, ({==}, (ef, (hg, ({==}, Unit{})))))))))
 
-# A `.`
-# -----
-
 def pri.dotstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, u}, m, acc), +ey: {Ip.Sym.of(c) == Ip.Dot{} : Ip.Sym}) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(u), m, acc)):
   match m:
     case Ip.Begin{}:
@@ -207,9 +190,6 @@ def pri.dotstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv:
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Dot{}, ey) : LRi.pri.RP(F, Ip.read(_ <> Ip.Sym.list(u), Ip.Open{}, AO))
       LRi.pri.fin_open(l, SCon{c, u}, Ip.Dot{} <> Ip.Sym.list(u), Equal.cong(Ip.Sym, List<&2, Ip.Sym>, y => y <> Ip.Sym.list(u), Ip.Dot{}, Ip.Sym.of(c), Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Dot{}, ey)), F, ef, hg)
 
-# A char that does not go on with an address
-# ------------------------------------------
-
 def pri.stopstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, u}, m, acc), +hs: {S.k_stop6(LIp.pip.kind(Ip.Sym.of(c))) == True{} : Bool}) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(u), m, acc)):
   match m:
     case Ip.Begin{}:
@@ -239,10 +219,6 @@ def pri.stopstep(+c: Char, +u: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv
       %Equal.sym(Ip.Read, Ip.read(Ip.Sym.of(c) <> Ip.Sym.list(u), Ip.Open{}, AO), Ip.finish(AO, None{}, Ip.Sym.of(c) <> Ip.Sym.list(u)), LRd.prd.open_stop(Ip.Sym.of(c), Ip.Sym.list(u), AO, hs)) : LRi.pri.RP(F, _)
       LRi.pri.fin_open(l, SCon{c, u}, Ip.Sym.of(c) <> Ip.Sym.list(u), {==}, F, ef, hg)
 
-# A `:`
-# -----
-
-# a `:` last
 def pri.col_nil(+c: Char, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, SNil{}}, m, acc), +ey: {Ip.Sym.of(c) == Ip.Col{} : Ip.Sym}) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> Nil{}, m, acc)):
   match m:
     case Ip.Begin{}:
@@ -263,7 +239,6 @@ def pri.col_nil(+c: Char, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv
       %Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Col{}, ey) : LRi.pri.RP(F, Ip.read(_ <> Nil{}, Ip.Open{}, AO))
       LRi.pri.fin_open(l, SCon{c, SNil{}}, Ip.Col{} <> Nil{}, Equal.cong(Ip.Sym, List<&2, Ip.Sym>, y => y <> Nil{}, Ip.Col{}, Ip.Sym.of(c), Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Col{}, ey)), F, ef, hg)
 
-# `::` at the start of the text
 def pri.bcol(+c: Char, +c2: Char, +u2: String, k2: LCl.pcl.C(c2, Ip.Sym.of(c2)), ih2: LRi.pri.IH(u2), +F: String, +ef: {F == SCon{c, SCon{c2, u2}} : String}, +ec: {c == ':' : Char}) -> LRi.pri.RP(F, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Begin{}, Ip.Acc{False{}, Nil{}, Nil{}})):
   match k2:
     case Inl{p}:
@@ -292,7 +267,6 @@ def pri.bcol(+c: Char, +c2: Char, +u2: String, k2: LCl.pcl.C(c2, Ip.Sym.of(c2)),
                   %Equal.sym(Ip.Read, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Begin{}, Ip.Acc{False{}, Nil{}, Nil{}}), Ip.read.colon(Ip.Begin{}, Ip.Acc{False{}, Nil{}, Nil{}}, Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2))), pri.col_stop(Ip.Sym.of(c2), Ip.Sym.list(u2), Ip.Begin{}, Ip.Acc{False{}, Nil{}, Nil{}}, hs2)) : LRi.pri.RP(F, _)
                   Unit{}
 
-# `::` after a group G: the `::` of the address
 def pri.gcol_gap(acc: Ip.Acc, +c: Char, +c2: Char, +u2: String, ih2: LRi.pri.IH(u2), +start: List<&2, Ip.Sym>, +room: Nat, +G: String, +F: String, +ef: {F == LRi.pri.pre(acc, String.append(G, SCon{c, SCon{c2, u2}})) : String}, ok: LRi.pri.AccOK(acc), +hG: {S.group(G) == True{} : Bool}, +gst: {Ip.group(start) == G : String}, +ec: {c == ':' : Char}, +ec2: {c2 == ':' : Char}) -> LRi.pri.RP(F, Ip.read(Ip.Col{} <> (Ip.Col{} <> Ip.Sym.list(u2)), Ip.Grp{start, room}, acc)):
   match acc:
     case Ip.Acc{gap, +l, +r}:
@@ -308,7 +282,6 @@ def pri.gcol_gap(acc: Ip.Acc, +c: Char, +c2: Char, +u2: String, ih2: LRi.pri.IH(
         case True{}:
           Unit{}
 
-# a group G, `:`, then a hex digit c2: the next group
 def pri.gcol_hex(+c: Char, +c2: Char, +u2: String, e2a: Either<&1, &1, {Ip.Sym.of(c2) == Ip.Dig{c2} : Ip.Sym}, {Ip.Sym.of(c2) == Ip.Hx{c2} : Ip.Sym}>, e2b: Either<&1, &1, {Ip.Sym.of(c2) == Ip.Dig{c2} : Ip.Sym}, {Ip.Sym.of(c2) == Ip.Hx{c2} : Ip.Sym}>, +hc2: {S.hex(c2) == True{} : Bool}, ih2: LRi.pri.IH(u2), +start: List<&2, Ip.Sym>, +room: Nat, +G: String, +acc: Ip.Acc, +F: String, +ef: {F == LRi.pri.pre(acc, String.append(G, SCon{c, SCon{c2, u2}})) : String}, ok: LRi.pri.AccOK(acc), +hG: {S.group(G) == True{} : Bool}, +gst: {Ip.group(start) == G : String}, +ec: {c == ':' : Char}) -> LRi.pri.RP(F, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Grp{start, room}, acc)):
   +L2 = Ip.Sym.list(u2)
   +AP = Ip.Acc.push(acc, Ip.group(start))
@@ -319,7 +292,6 @@ def pri.gcol_hex(+c: Char, +c2: Char, +u2: String, e2a: Either<&1, &1, {Ip.Sym.o
   %Equal.sym(String, Ip.group(start), G, gst) : LRi.pri.RP(F, Ip.read(L2, Ip.Grp{Ip.Sym.of(c2) <> L2, 3n}, Ip.Acc.push(acc, _)))
   ih2(Ip.Grp{Ip.Sym.of(c2) <> L2, 3n}, Ip.Acc.push(acc, G), F, (SCon{c2, SNil{}}, ({==}, (LQd.pqd.and_i(S.hex(c2), True{}, hc2, {==}), ({==}, ({==}, (E, LRi.pri.ok_push(acc, G, ok, hG))))))))
 
-# a group G, then `:`
 def pri.gcol(+c: Char, +c2: Char, +u2: String, k2: LCl.pcl.C(c2, Ip.Sym.of(c2)), ih2: LRi.pri.IH(u2), +start: List<&2, Ip.Sym>, +room: Nat, +G: String, +acc: Ip.Acc, +F: String, +ef: {F == LRi.pri.pre(acc, String.append(G, SCon{c, SCon{c2, u2}})) : String}, ok: LRi.pri.AccOK(acc), +hG: {S.group(G) == True{} : Bool}, +gst: {Ip.group(start) == G : String}, +ec: {c == ':' : Char}) -> LRi.pri.RP(F, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Grp{start, room}, acc)):
   match k2:
     case Inl{p}:
@@ -346,7 +318,6 @@ def pri.gcol(+c: Char, +c2: Char, +u2: String, k2: LCl.pcl.C(c2, Ip.Sym.of(c2)),
                   %Equal.sym(Ip.Read, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Grp{start, room}, acc), Ip.read.colon(Ip.Grp{start, room}, acc, Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2))), pri.col_stop(Ip.Sym.of(c2), Ip.Sym.list(u2), Ip.Grp{start, room}, acc, hs2)) : LRi.pri.RP(F, _)
                   Unit{}
 
-# a `:`, then c2
 def pri.col2(+c: Char, +c2: Char, +u2: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, SCon{c2, u2}}, m, acc), +ey: {Ip.Sym.of(c) == Ip.Col{} : Ip.Sym}, +ec: {c == ':' : Char}, k2: LCl.pcl.C(c2, Ip.Sym.of(c2)), ih2: LRi.pri.IH(u2)) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), m, acc)):
   match m:
     case Ip.Begin{}:
@@ -379,9 +350,6 @@ def pri.col2(+c: Char, +c2: Char, +u2: String, m: Ip.Mode, +acc: Ip.Acc, +F: Str
       %Equal.sym(Ip.Read, Ip.read(Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Open{}, AO), Ip.finish(AO, None{}, Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2))), pri.open_col((Ip.Sym.of(c2) <> Ip.Sym.list(u2)), AO)) : LRi.pri.RP(F, _)
       LRi.pri.fin_open(l, SCon{c, SCon{c2, u2}}, Ip.Col{} <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Equal.cong(Ip.Sym, List<&2, Ip.Sym>, y => y <> (Ip.Sym.of(c2) <> Ip.Sym.list(u2)), Ip.Col{}, Ip.Sym.of(c), Equal.sym(Ip.Sym, Ip.Sym.of(c), Ip.Col{}, ey)), F, ef, hg)
 
-# The text ends
-# -------------
-
 def pri.nil(m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SNil{}, m, acc)) -> LRi.pri.RP(F, Ip.read(Nil{}, m, acc)):
   match m:
     case Ip.Begin{}:
@@ -405,9 +373,6 @@ def pri.nil(m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SNil{}, m,
       (ef, hg) = p1
       %Equal.sym(Ip.Acc, acc, Ip.Acc{True{}, l, Nil{}}, ea) : LRi.pri.RP(F, Ip.read(Nil{}, Ip.Open{}, _))
       LRi.pri.fin_open(l, SNil{}, Nil{}, {==}, F, ef, hg)
-
-# The reading
-# -----------
 
 def pri.cons1(+c: Char, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, SCon{c, SNil{}}, m, acc), k: LCl.pcl.C(c, Ip.Sym.of(c)), ih: LRi.pri.IH(SNil{})) -> LRi.pri.RP(F, Ip.read(Ip.Sym.of(c) <> Nil{}, m, acc)):
   match k:
@@ -455,8 +420,6 @@ def pri.cons2(+c: Char, +c2: Char, +u2: String, m: Ip.Mode, +acc: Ip.Acc, +F: St
                 case Inr{hs}:
                   pri.stopstep(c, SCon{c2, u2}, m, acc, F, inv, hs)
 
-# every answer of the reader, from every place it can be, is an address
-# the spec writes, then the rest of the text
 def pri.rd(s: String, m: Ip.Mode, +acc: Ip.Acc, +F: String, inv: LRi.pri.Inv(F, s, m, acc)) -> LRi.pri.RP(F, Ip.read(Ip.Sym.list(s), m, acc)):
   match s:
     case SNil{}:

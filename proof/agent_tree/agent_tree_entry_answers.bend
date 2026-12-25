@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW agent_tree_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (ate.reads), so the entry answers the model's decision spelled
-# (ate.reply).
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/ffi_agent_tree.bend as FAt

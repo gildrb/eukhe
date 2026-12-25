@@ -24,43 +24,34 @@ use crate::types::Storage;
 
 static CONTEXT: LazyLock<Context> = LazyLock::new(|| BACKGROUND_CONTEXT.clone());
 
-/// The shared background context of every test (TS `session-support.ts`
-/// `context`).
 pub(crate) fn context() -> &'static Context {
   &CONTEXT
 }
 
-/// `GenerationTask` of the tests.
 pub(crate) fn generation_task() -> &'static crate::harness::generation::GenerationTask {
   &crate::harness::generation::GENERATION_TASK
 }
 
-/// `ToolTask` of the tests.
 pub(crate) fn tool_task() -> &'static crate::harness::tool::ToolTask {
   &crate::harness::tool::TOOL_TASK
 }
 
-/// `CompactionTask` of the tests.
 pub(crate) fn compaction_task() -> &'static crate::harness::compaction::CompactionTask {
   &crate::harness::compaction::COMPACTION_TASK
 }
 
-/// The built-in tasks every test registry holds.
 pub(crate) fn builtins() -> BuiltinTasks {
   BuiltinTasks::new()
 }
 
-/// TS `createModels()` without options.
 pub(crate) fn create_models() -> Models {
   create_pi_models(CreateModelsOptions::default())
 }
 
-/// TS `Type.Object({})`.
 pub(crate) fn empty_object_schema() -> TSchema {
   Type::object(Vec::<(String, TSchema)>::new())
 }
 
-/// TS `tool(name, description = `${name} tool`)`.
 pub(crate) fn tool_described(name: &str, description: &str) -> Arc<ToolRegistration> {
   define_tool(ToolRegistration::new(
     name,
@@ -75,19 +66,16 @@ pub(crate) fn tool_described(name: &str, description: &str) -> Arc<ToolRegistrat
   ))
 }
 
-/// TS `tool(name)`.
 pub(crate) fn tool(name: &str) -> Arc<ToolRegistration> {
   tool_described(name, &format!("{name} tool"))
 }
 
-/// Options of [`open_harness`].
 #[derive(Default)]
 pub(crate) struct OpenHarnessOptions {
   pub(crate) registry: Option<Registry>,
   pub(crate) on_report: Option<ReportFn>,
 }
 
-/// Open a Harness with a fresh registry holding the named tools.
 pub(crate) async fn open_harness(
   storage: Arc<dyn Storage>,
   tool_names: &[&str],
@@ -113,7 +101,6 @@ pub(crate) fn user(text: &str) -> UserMessage {
   }
 }
 
-/// Options of [`assistant`].
 #[derive(Clone, Copy, Default)]
 pub(crate) struct AssistantOptions<'a> {
   pub(crate) calls: &'a [&'a str],
@@ -192,12 +179,10 @@ fn first_text(blocks: &[UserContentBlock]) -> &str {
     .unwrap_or("")
 }
 
-/// Compact message rendering for assertions.
 pub(crate) fn describe_message(message: &Message) -> String {
   match message {
     Message::User(message) => match &message.content {
       UserContent::Text(text) => format!("user:{text}"),
-      // TS `message.content as string` of an array: its `String()`.
       UserContent::Blocks(_) => "user:[object Object]".to_owned(),
     },
     Message::Assistant(message) => {
@@ -231,7 +216,6 @@ pub(crate) fn describe_message(message: &Message) -> String {
   }
 }
 
-/// Uninstalls what one of the helpers below installed.
 pub(crate) struct Installed {
   registry: Registry,
   extension: Arc<Extension>,
@@ -251,7 +235,6 @@ fn install_one(registry: &Registry, extension: Arc<Extension>) -> SessionResult<
   })
 }
 
-/// Install a one-tool extension named after the tool.
 pub(crate) fn add_tool(
   registry: &Registry,
   tool: Arc<ToolRegistration>,
@@ -267,7 +250,6 @@ pub(crate) fn add_tool(
   )
 }
 
-/// Install a one-task extension named after the task.
 pub(crate) fn add_task(
   registry: &Registry,
   task: AnyTask,
@@ -285,7 +267,6 @@ pub(crate) fn add_task(
 
 static HOOK_EXTENSIONS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 
-/// Install an extension with one hook registration for `task`.
 pub(crate) fn add_hooks<I, S, R, H>(
   registry: &Registry,
   task: &Task<I, S, R, H>,
@@ -314,7 +295,6 @@ where
   )
 }
 
-/// Install a one-section extension named after the section.
 pub(crate) fn add_section<F>(
   registry: &Registry,
   key: &str,

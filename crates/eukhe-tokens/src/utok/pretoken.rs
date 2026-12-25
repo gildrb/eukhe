@@ -1,25 +1,16 @@
 use crate::utok::{scan, utf::Unit};
 
-/// A family's piece splitter.
 pub(crate) enum Splitter {
-  /// Compiled regex chain (test-only differential oracle; UTF-8 input).
   #[cfg(test)]
   Regex(Vec<fancy_regex::Regex>),
-  /// tiktoken `o200k_base` scanner.
   O200k,
-  /// tiktoken `cl100k_base` scanner.
   Cl100k,
-  /// `DeepSeek` V3..V4 three-stage chain scanner.
   DeepSeek,
-  /// Kimi K2/K3 scanner.
   Kimi,
-  /// Qwen3 scanner.
   Qwen,
 }
 
 impl Splitter {
-  /// Compile a regex chain oracle. Panics on invalid patterns
-  /// (compile-time constants).
   #[cfg(test)]
   pub(crate) fn new(patterns: &[&str]) -> Self {
     Self::Regex(
@@ -30,15 +21,11 @@ impl Splitter {
     )
   }
 
-  /// Whether this splitter needs `&str` input (the engine transcodes
-  /// non-UTF-8 flavors before calling in).
   #[cfg(test)]
   pub(crate) const fn is_regex(&self) -> bool {
     matches!(self, Self::Regex(_))
   }
 
-  /// Feed every piece of `units` to `f`, in order, covering the input
-  /// exactly. `Regex` requires `U = u8` holding valid UTF-8.
   pub(crate) fn for_each_piece<U: Unit>(&self, units: &[U], mut f: impl FnMut(&[U])) {
     match self {
       Self::O200k => scan_loop(units, &mut f, scan::o200k::next_piece),
@@ -60,8 +47,6 @@ impl Splitter {
     }
   }
 
-  /// Split `text` into pieces (any variant; `&str` view). Test-only:
-  /// scanner differentials compare piece lists against the regex oracle.
   #[cfg(test)]
   pub(crate) fn split<'t>(&self, text: &'t str) -> Vec<&'t str> {
     match self {
@@ -92,8 +77,6 @@ impl Splitter {
       }
       _ => {
         let mut pieces = Vec::new();
-        // Scanner boundaries are codepoint boundaries, so byte
-        // ranges are valid `str` slices.
         self.for_each_piece(text.as_bytes(), |p| {
           let range = text
             .as_bytes()
@@ -107,7 +90,6 @@ impl Splitter {
   }
 }
 
-/// Drive a single-stage scanner over `units`.
 pub(crate) fn scan_loop<U: Unit>(
   units: &[U],
   f: &mut impl FnMut(&[U]),
@@ -125,10 +107,6 @@ pub(crate) fn scan_loop<U: Unit>(
   }
 }
 
-/// NFC-normalize (Qwen3 input contract). Borrows when no work is needed:
-/// ASCII short-circuit (std `is_ascii` is word-vectorized; cf. xutf's SIMD
-/// ASCII kernels) then the NFC quick-check, so only text that actually
-/// needs recomposition allocates.
 pub(crate) fn nfc(text: &str) -> std::borrow::Cow<'_, str> {
   use crate::utok::ucd::{ToUnicodeNormalized, is_nfc};
   if text.is_ascii() || is_nfc(text) {

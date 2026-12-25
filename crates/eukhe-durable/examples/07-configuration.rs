@@ -1,5 +1,3 @@
-//! Per-conversation agent choices and Harness-wide settings.
-//! Run: `cargo run -p eukhe-durable --example 07-configuration`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -24,9 +22,6 @@ use futures::FutureExt;
 
 type BoxError = Box<dyn std::error::Error + Send + Sync>;
 
-/// Apps may attach their own metadata to tools, such as a prompt snippet
-/// (TS `AppTool = ToolRegistration & { snippet?: string }`); Rust carries it
-/// as the registration's `extra`.
 struct Snippet(String);
 
 fn example_tool(name: &str, description: &str) -> Arc<ToolRegistration> {
@@ -63,7 +58,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// `console.log` of a document snapshot: its JSON, or `undefined` when absent.
 fn show(value: Option<Arc<JsonObject>>) -> String {
   value.map_or_else(
     || "undefined".to_owned(),
@@ -71,7 +65,6 @@ fn show(value: Option<Arc<JsonObject>>) -> String {
   )
 }
 
-/// The names of the tools a request offers now, as a JSON array.
 async fn tools(root: &Conversation, context: &Context) -> SessionResult<JsonValue> {
   let agent = root.agent(context).await?;
   Ok(JsonValue::from(
@@ -90,7 +83,6 @@ fn stream(timeout_ms: f64) -> ConversationStreamOptions {
   }
 }
 
-/// Sections see the offered tools, so one can render their snippets.
 fn snippets_extension() -> Arc<Extension> {
   define_extension(Extension {
     sections: vec![section(
@@ -115,10 +107,7 @@ fn snippets_extension() -> Arc<Extension> {
   })
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Harness and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -144,9 +133,6 @@ pub async fn run(
   registry.install(Arc::clone(&search))?;
   registry.install(snippets)?;
 
-  // Settings are Harness-wide run policy, read at every use and never stored.
-  // A live source makes a value changeable, such as one backed by the app's
-  // settings file.
   let settings = Arc::new(LiveSettings::new(HarnessSettings {
     stream: Some(stream(60_000.0)),
     retry: Some(PartialRetryPolicy {
@@ -164,13 +150,8 @@ pub async fn run(
   let harness = Harness::open(Arc::new(MemoryStorage::new()), options, context).await?;
   let root = harness.root(RootOptions::default(), context).await?;
 
-  // A new conversation stores no choices and follows the host: every installed
-  // extension, all of their tools.
   writeln!(out, "default tools: {}", tools(&root, context).await?)?;
 
-  // configure() stores choices in the conversation's pi.agent document, one
-  // commit per call. Extensions and tools are passed as objects and stored by
-  // name, so a typo cannot slip in.
   root
     .configure(
       AgentChange {
@@ -197,7 +178,6 @@ pub async fn run(
     tools(&root, context).await?
   )?;
 
-  // Deselect an extension; `Clear` clears a stored field back to the host default.
   root
     .configure(
       AgentChange {
@@ -213,9 +193,6 @@ pub async fn run(
     .await?;
   writeln!(out, "without search: {}", tools(&root, context).await?)?;
 
-  // Stored names outlive the code. The conversation selects exactly these two
-  // extensions; uninstalling "files" leaves it selected, and requests just stop
-  // offering its tools until it is back.
   root
     .configure(
       AgentChange {
@@ -230,7 +207,6 @@ pub async fn run(
   registry.install(files)?;
   writeln!(out, "files reinstalled: {}", tools(&root, context).await?)?;
 
-  // Settings changes need no commit; the next request uses the new timeout.
   settings.update(|settings| settings.stream = Some(stream(120_000.0)));
 
   harness.close(context).await?;

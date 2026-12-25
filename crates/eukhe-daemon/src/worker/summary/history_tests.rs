@@ -65,8 +65,6 @@ fn model() -> Model {
   model
 }
 
-// The unchanged live-field construction is shared; every historical field
-// below independently follows the previous wire-materializing implementation.
 fn reference_summary(core: &SessionCore, model: Option<&Model>) -> SessionSummary {
   let mut summary = summary_snapshot(core, model, false, None).summary;
   let view = core.view.as_ref();
@@ -425,8 +423,6 @@ fn count_only_reads_do_not_materialize_narrative_or_context_payloads() {
   );
 }
 
-/// Opt-in ~1s source-mechanism probe. Times are observations, never pass gates.
-/// JSON bytes are wire payload materialization, not allocator-event counts.
 #[test]
 #[ignore = "manual scoped counting/materialization/core-lock probe"]
 fn summary_count_materialization_probe() {

@@ -5,12 +5,6 @@ use crate::theme::ThemeColor;
 use crate::Line;
 
 impl AgentView {
-  /// The blank row before a tool row (tool card, agent message, shell
-  /// completion) at `index`: a step's tool rows follow its assistant
-  /// message and each other directly, and a tool row that opens a step
-  /// (after a non-turn row, at the top, or after an assistant message
-  /// that renders nothing) leads with one. An assistant message always
-  /// leads with its own (`render_assistant`).
   pub(super) fn conversation_leading(&self, index: usize) -> bool {
     match index.checked_sub(1).map(|above| &self.chat[above]) {
       Some(ChatEntry::Assistant(message)) => !message.renders_rows(),
@@ -19,8 +13,6 @@ impl AgentView {
     }
   }
 
-  /// Lay out one chat entry's transcript rows (the only producer of
-  /// entry rows).
   pub(super) fn render_entry(&self, index: usize, width: usize, tail: Option<usize>) -> Vec<Line> {
     let detail = self.detail;
     let first = index == 0;
@@ -36,8 +28,6 @@ impl AgentView {
         let mut rows = Vec::new();
         rows.push(Vec::new());
         let body = render_text_rows(text, style, width);
-        // A long informational row (a settled job's notice) folds
-        // to its head; a warning or an error never folds.
         rows.extend(crate::chat::fold_rows(
           body,
           foldable,
@@ -62,8 +52,6 @@ impl AgentView {
         rows
       }
       ChatEntry::SlashCommand { text } => {
-        // The echo row leads with a spacer when the chat is not
-        // empty (TS adds `Spacer(1)` before the component).
         let mut rows = Vec::new();
         if !first {
           rows.push(Vec::new());
@@ -141,8 +129,6 @@ impl AgentView {
         if !card.suppress_leading_space {
           rows.push(Vec::new());
         }
-        // TS `keyText("tui.select.cancel")`: every key of the
-        // binding joins the hint ("Esc/Ctrl+C").
         let cancel_hint = self.editor.keybindings().key_text("tui.select.cancel");
         rows.extend(crate::bash_card::render_bash_execution(
           card,
@@ -170,8 +156,6 @@ impl AgentView {
           !first,
         )
       }
-      // Injected rows above one turn group: only the first leads
-      // with a blank row.
       ChatEntry::InjectedPrompt(row) => {
         crate::custom_message::injected_prompt::render_injected_prompt(
           row,
@@ -208,7 +192,6 @@ impl AgentView {
       ChatEntry::Swarm(row) => {
         crate::swarm_block::render_swarm_row(row, detail, &self.theme, width, !first)
       }
-      // The footer stands one blank row below the turn it closes.
       ChatEntry::TurnFooter(usage) => {
         let mut rows = vec![Vec::new()];
         rows.extend(crate::turn_usage::render_turn_footer(

@@ -18,13 +18,10 @@ pub(crate) use codex::{
   record_frame as record_codex_frame, record_headers as record_codex_headers,
 };
 
-/// A credential's identity on the board: a digest of its token. The token
-/// itself is never kept.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct CredentialId(String);
 
 impl CredentialId {
-  /// The identity of the credential whose bearer token is `token`.
   #[must_use]
   pub fn of(token: &str) -> Self {
     let digest = Sha256::digest(token.as_bytes());
@@ -32,28 +29,21 @@ impl CredentialId {
   }
 }
 
-/// How a credential authenticates: a plan login or a metered API key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CredentialKind {
   OAuth,
   ApiKey,
 }
 
-/// The credential a plan usage read authenticates with.
 #[derive(Debug, Clone, Copy)]
 pub struct PlanCredential<'a> {
   pub kind: CredentialKind,
-  /// The access token (or API key) the provider's model requests send.
   pub access: &'a str,
-  /// The refresh token: the GitHub token of a Copilot login.
   pub refresh: Option<&'a str>,
-  /// The `ChatGPT` account of a Codex login.
   pub account_id: Option<&'a str>,
-  /// The GitHub Enterprise domain of a Copilot login.
   pub enterprise_url: Option<&'a str>,
 }
 
-/// Why a plan usage read failed (the caller knows the provider it asked).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum QuotaError {
   #[error("usage endpoint answered HTTP {status}")]
@@ -74,11 +64,9 @@ static BOARD: LazyLock<Board> = LazyLock::new(|| Board {
   updates: broadcast::channel(64).0,
 });
 
-/// The process-wide newest plan quota reading per provider and credential.
 pub struct QuotaBoard;
 
 impl QuotaBoard {
-  /// The newest reading of `provider` across its credentials.
   #[must_use]
   pub fn latest(provider: &str) -> Option<PlanQuota> {
     Self::readings()
@@ -89,7 +77,6 @@ impl QuotaBoard {
       .cloned()
   }
 
-  /// The newest reading of `provider` for one credential.
   #[must_use]
   pub fn latest_for(provider: &str, credential: &CredentialId) -> Option<PlanQuota> {
     Self::readings()
@@ -97,8 +84,6 @@ impl QuotaBoard {
       .cloned()
   }
 
-  /// Keep `reading` as the newest of its provider and `credential`; an
-  /// older reading than the one kept is dropped.
   pub fn record(credential: &CredentialId, reading: PlanQuota) {
     let key = (reading.provider.clone(), credential.clone());
     {
@@ -111,11 +96,9 @@ impl QuotaBoard {
       }
       readings.insert(key, reading.clone());
     }
-    // No subscriber is no error: the reading stays on the board.
     let _ = BOARD.updates.send(reading);
   }
 
-  /// Every reading recorded from now on.
   #[must_use]
   pub fn subscribe() -> broadcast::Receiver<PlanQuota> {
     BOARD.updates.subscribe()
@@ -129,16 +112,12 @@ impl QuotaBoard {
   }
 }
 
-/// Keep `reading` on the board for `credential`; a parse that found no
-/// metered window keeps nothing.
 pub(super) fn record_reading(credential: &CredentialId, reading: Option<PlanQuota>) {
   if let Some(reading) = reading {
     QuotaBoard::record(credential, reading);
   }
 }
 
-/// Keep the reading `parse` makes of a response's rate-limit headers on the
-/// board for the credential whose token is `token`.
 pub(super) fn record_headers(
   provider: &str,
   token: &str,
@@ -151,20 +130,12 @@ pub(super) fn record_headers(
   );
 }
 
-/// The request and response dialect of one plan usage endpoint.
 struct UsageEndpoint {
   request: FetchRequest,
   parse: fn(&serde_json::Value, u64) -> Option<PlanQuota>,
 }
 
-/// Read `provider`'s plan quota from its plan usage endpoint and record it
-/// on the [`QuotaBoard`]. `None`: the provider or credential has no
-/// readable plan quota (an API key, a provider without a usage endpoint).
-///
 /// # Errors
-///
-/// The endpoint was unreachable, refused the credential, or answered
-/// without a quota.
 pub async fn fetch_plan_quota(
   provider: &str,
   credential: &PlanCredential<'_>,

@@ -1,23 +1,7 @@
-# ffi_overflow: the entry of the compiled Bend core for whether a model
-# reply is a context overflow (bend/overflow.bend; Rust: eukhe-bend
-# rules/overflow.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   stop     0 stop | 1 length | 2 other (tool use, abort) | 3 error
-#   request  0, stop, message (String), provider (String), window, input,
-#               cache reads, output (Nats)        the overflow question
-#            1, stop, desired output, output (Nats)  the recoverable-length
-#                                                    question
-#   reply    the answer (Bool)
-#
-# Malformed input, or input left after the request, answers
-# `E overflow: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./overflow.bend as O
 
-# A request of the entry
 type Req is Data:
   QOverflow{stop: O.Stop, msg: String, provider: String, window: Nat, input: Nat, cache_read: Nat, output: Nat}
   QRecoverable{stop: O.Stop, desired: Nat, output: Nat}
@@ -39,7 +23,6 @@ def get_stop.tag(r: W.Dec<Nat>) -> W.Dec<O.Stop>:
     case W.Bad{}:
       W.Bad{}
 
-# how the reply stopped, at the start of s
 def get_stop(s: String) -> W.Dec<O.Stop>:
   get_stop.tag(W.get_nat(s))
 
@@ -126,14 +109,9 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
 
-# The entry
-# ---------
-
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QOverflow{st, m, p, w, i, c, o}:
@@ -155,6 +133,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("overflow: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

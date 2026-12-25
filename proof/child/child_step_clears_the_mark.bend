@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_step_clears_the_mark
-# State by state: the abort, the watch and an ended task compute; the
-# report rule leaves no mark and the parent's openness on every fate
-# (pm.owe).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

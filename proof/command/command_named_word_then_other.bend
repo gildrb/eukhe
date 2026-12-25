@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_named_word_then_other
-#
-# PROOF of LAW command_named_word_then_other: the walk lands after the
-# named word on its entry before x (nm_walk_then); x names no child, so
-# the entry's own flag starts argument text or an unknown word
-# (nm_step_other), which takes the rest (nm_finish_miss: the text joins
-# back as typed, nm_join_tail).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

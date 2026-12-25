@@ -3,33 +3,19 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use crate::effects::EffectClass;
 use crate::path_policy::PathClass;
 
-/// One effect a step may have. A command the classification table does
-/// not know is [`ShellEffect::Exec`]. Every step runs unasked whatever its
-/// effects; read, write and exec inside the workspace are reversible, the
-/// others irreversible (`eukhe_bend::rules::irreversible`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum ShellEffect {
-  /// Reads files or shell state.
   Read,
-  /// Changes files.
   Write,
-  /// Runs a program the table does not know, or one a repository or a
-  /// file can choose.
   Exec,
-  /// Talks to the network.
   Net,
-  /// Writes outside the workspace.
   Outside,
-  /// Writes eukhe's own configuration or credentials, or a place that
-  /// makes a later step run a program (bend/tools.bend: never auto).
   Protected,
-  /// Reads or writes a secret (ssh keys, credential stores).
   Secret,
 }
 
 impl ShellEffect {
-  /// Every effect, in code order (bend/tools.bend `Eff.code`: 0 to 6).
   pub const ALL: [Self; 7] = [
     Self::Read,
     Self::Write,
@@ -40,29 +26,23 @@ impl ShellEffect {
     Self::Secret,
   ];
 
-  /// The effect's wire name.
   #[must_use]
   pub fn as_str(self) -> &'static str {
     EffectClass::of_shell_effect(self).as_str()
   }
 
-  /// The effect's code (bend/tools.bend `Eff.code`).
   #[must_use]
   pub fn code(self) -> u8 {
     EffectClass::of_shell_effect(self).code()
   }
 }
 
-/// A set of [`ShellEffect`]s: every effect of one step. On the wire, the
-/// list of the effects' names in code order.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash)]
 pub struct ShellEffects(u8);
 
 impl ShellEffects {
-  /// The empty set.
   pub const NONE: Self = Self(0);
 
-  /// The set of `effects`.
   #[must_use]
   pub fn of(effects: &[ShellEffect]) -> Self {
     effects
@@ -70,18 +50,15 @@ impl ShellEffects {
       .fold(Self::NONE, |set, &effect| set.with(effect))
   }
 
-  /// This set with `effect` added.
   #[must_use]
   pub fn with(self, effect: ShellEffect) -> Self {
     Self(self.0 | 1 << effect.code())
   }
 
-  /// Add `effect`.
   pub fn insert(&mut self, effect: ShellEffect) {
     *self = self.with(effect);
   }
 
-  /// The effects of both sets.
   #[must_use]
   pub fn union(self, other: Self) -> Self {
     Self(self.0 | other.0)
@@ -92,14 +69,12 @@ impl ShellEffects {
     self.0 & 1 << effect.code() != 0
   }
 
-  /// The effects, in code order.
   pub fn iter(self) -> impl Iterator<Item = ShellEffect> {
     ShellEffect::ALL
       .into_iter()
       .filter(move |&effect| self.contains(effect))
   }
 
-  /// The effects' names joined by `+`, in code order (`net+write`).
   #[must_use]
   pub fn names(self) -> String {
     self
@@ -109,7 +84,6 @@ impl ShellEffects {
       .join("+")
   }
 
-  /// The effects of a write to a path of class `class`.
   #[must_use]
   pub fn write_to(class: PathClass) -> Self {
     match class {
@@ -120,7 +94,6 @@ impl ShellEffects {
     }
   }
 
-  /// The effects of a read of a path of class `class`.
   #[must_use]
   pub fn read_of(class: PathClass) -> Self {
     match class {

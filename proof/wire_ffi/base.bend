@@ -1,10 +1,3 @@
-# eukhe: lemmas of area wire_ffi
-#
-# The halves of a fit, the step of a spelled prefix, the spelling of a
-# list as the laws spell it, and that a decoded list of Nats fits the wire
-# (the chain of proof/shape/base/entry.bend, kept here so this area does
-# not load the shape tables).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -12,9 +5,6 @@ import ../../laws/wire.bend as Wire
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../wire/base/spell.bend as LAWireSpell
-
-# Logic
-# -----
 
 def wrb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -30,19 +20,11 @@ def wrb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       LAWireSpell.ws_absurd({b == True{} : Bool}, Equal.sym(Bool, False{}, True{}, h))
 
-# s spelled up to a field a is s spelled up to its spelling b
 def wrb.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# The spelling
-# ------------
-
-# the entry's reply spelling of n, x, b, a, xs, then rest, is the laws'
 def wrb.spell(n: Nat, x: U32, b: Bool, a: String, +xs: List<&2, Nat>, +rest: String) -> {Wr.put_nat(n, Wr.put_u32(x, Wr.put_bool(b, Wr.put_str(a, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest))))) == Wr.put_nat(n, Wr.put_u32(x, Wr.put_bool(b, Wr.put_str(a, LawsBase.wire_spell_nats(xs, rest))))) : String}:
   Equal.cong(String, String, z => Wr.put_nat(n, Wr.put_u32(x, Wr.put_bool(b, Wr.put_str(a, z)))), Wr.put_list(~Nat, ~Wr.put_nat, xs, rest), LawsBase.wire_spell_nats(xs, rest), Wire.wire_nats_spells(xs, rest))
-
-# A decoded list of Nats fits
-# ---------------------------
 
 def wrb.GoP(m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
@@ -104,7 +86,6 @@ def wrb.nf.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of Nats fits the wire: its count and every item
 def wrb.nats_fit(+s: String, +xs: List<&2, Nat>, +r: String, ed: {Wr.get_list(~Nat, ~Wr.get_nat, s) == Wr.Got{xs, r} : Wr.Dec<List<&2, Nat>>}) -> {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}:
   %ed : wrb.NF(_)
   wrb.nf.start(s, Wr.get_nat(s), {==})

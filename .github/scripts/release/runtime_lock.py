@@ -97,7 +97,7 @@ def read_runtime_lock(runtime_dir: Path) -> dict[tuple[str, str], frozenset[str]
 def check_against_uv_lock(runtime_dir: Path) -> None:
   """Every exported pin names a locked version and carries exactly the
   lock's artifact hashes for it."""
-  import tomllib  # Python >= 3.11; only the source-tree gate needs it.
+  import tomllib
 
   pins = read_runtime_lock(runtime_dir)
   lock = tomllib.loads((runtime_dir / "uv.lock").read_text(encoding="utf-8"))

@@ -1,17 +1,8 @@
-# eukhe: the proof of LAW kept_once_in_order
-#
-# PROOF of LAW kept_once_in_order: by induction on the events, for every
-# state: each event computes; what it releases, then the ids kept after it,
-# are the ids kept before it, then the id it keeps or releases when it is a
-# message to a paused tree (List.append is associative, kok_snoc); the rest
-# follows by the induction hypothesis on the state after it.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker
 import ./base.bend as LAWorker
 
-# k, then id, then xs
 def kok_snoc(k: List<&2, Nat>, -id: Nat, -xs: List<&2, Nat>) -> {List.append(&2, Nat, Wk.snoc(k, id), xs) == List.append(&2, Nat, k, id <> xs) : List<&2, Nat>}:
   LAWorker.wb_app_assoc(Nat, k, [id], xs)
 

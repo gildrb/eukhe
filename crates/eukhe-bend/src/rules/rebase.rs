@@ -1,46 +1,28 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::Entry;
 
-/// An edit: the lines `[start, end)` (0-based) become `lines`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LineEdit {
-  /// The first replaced line.
   pub start: usize,
-  /// One past the last replaced line.
   pub end: usize,
-  /// The ids of the lines put there.
   pub lines: Vec<u64>,
 }
 
-/// Why the core refused a rebase (`edit`: the index of the edit, from 0).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Refusal {
-  /// The edits are not sorted and apart within the base.
   Invalid { edit: usize },
-  /// The head no longer holds the edit's lines with the context they
-  /// were found by: the head changed what the edit touches.
   Moved { edit: usize },
-  /// The edit's lines match more than once in the base or the head with
-  /// every context up to the bound: refused, never guessed.
   Ambiguous { edit: usize },
-  /// The edit lands before or over the one before it in the head.
   Crossed { edit: usize },
-  /// The edits times the lines pass the core's work bound.
   TooLarge,
 }
 
-/// The core's answer to a rebase.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Outcome {
-  /// The edits against the head, in order: each keeps its lines, sorted
-  /// and apart within the head.
   Rebased(Vec<LineEdit>),
-  /// The rebase is refused whole: no edit lands.
   Conflict(Refusal),
 }
 
-/// The edits `edits` against `base`, carried onto `head` by the compiled
-/// core.
 #[must_use]
 pub fn rebase(base: &[u64], head: &[u64], edits: &[LineEdit]) -> Outcome {
   let mut writer = Writer::new();
@@ -73,8 +55,6 @@ fn put_ids(writer: &mut Writer, ids: &[u64]) {
   }
 }
 
-/// The flat edits of a `Rebased` reply. Checked to be one per edit sent,
-/// sorted and within the head: the caller splices with them.
 fn landed(reader: &mut Reader<'_>, head: usize, edits: usize) -> Result<Vec<LineEdit>, WireError> {
   let malformed = WireError::malformed("one edit per edit sent, sorted and within the head");
   let mut left = reader.count()?;
@@ -114,7 +94,6 @@ fn refusal(reader: &mut Reader<'_>) -> Result<Refusal, WireError> {
     3 => Refusal::Crossed {
       edit: reader.count()?,
     },
-    // `tag_of` answers a tag below 5: this is 4.
     _ => Refusal::TooLarge,
   })
 }

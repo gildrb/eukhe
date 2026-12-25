@@ -24,16 +24,12 @@ use futures::future::BoxFuture;
 use super::RoleUnavailable;
 use crate::settings::SettingsManager;
 
-/// The provider id of the local models (`local/<id>`).
 pub const LOCAL_PROVIDER: &str = "local";
 
-/// The classifier API of the local models.
 pub const LOCAL_CLASSIFIER_API: &str = "eukhe-tiny";
 
-/// The context window of the catalog's text models (LFM2.5: 32k).
 const LOCAL_CONTEXT_WINDOW: u64 = 32_768;
 
-/// The local provider needs no credential.
 struct LocalAuth;
 
 impl ApiKeyAuth for LocalAuth {
@@ -51,7 +47,6 @@ impl ApiKeyAuth for LocalAuth {
   }
 }
 
-/// The classifier model of a text catalog model.
 #[must_use]
 pub fn classifier_model(model: &CatalogModel) -> ClassifierModel {
   ClassifierModel {
@@ -68,7 +63,6 @@ pub fn classifier_model(model: &CatalogModel) -> ClassifierModel {
   }
 }
 
-/// The catalog's text models as classifier models.
 fn classifier_models() -> Arc<[AnyModel]> {
   CATALOG
     .iter()
@@ -77,12 +71,7 @@ fn classifier_models() -> Arc<[AnyModel]> {
     .collect()
 }
 
-/// The `local` provider of the agent dir's tiny models: every text catalog
-/// model is listed; only the installed ones are available.
-///
 /// # Panics
-///
-/// Never: the provider has a classifier implementation.
 #[must_use]
 pub fn local_provider(agent_dir: &Path) -> Provider {
   let installed_home = TinyHome::under(agent_dir);
@@ -118,21 +107,16 @@ pub fn local_provider(agent_dir: &Path) -> Provider {
     .unwrap_or_else(|error| panic!("the local provider has a classifier: {error}"))
 }
 
-/// Adds the `local` provider to `models` unless a provider of that id (a
-/// user's `models.json` one) is already there.
 pub fn add_local_provider(models: &Models, agent_dir: &Path) {
   if models.get_provider(LOCAL_PROVIDER).is_none() {
     models.set_provider(local_provider(agent_dir));
   }
 }
 
-/// Why the `judge` role gave no classifier model.
 #[derive(Debug, Clone, thiserror::Error)]
 pub enum JudgeClassifierError {
-  /// No candidate of the role's chain is an available classifier model.
   #[error(transparent)]
   Unavailable(RoleUnavailable),
-  /// Checking a provider candidate (its auth, its model list) failed.
   #[error("checking the classifier models of provider {provider}: {source}")]
   Provider {
     provider: String,
@@ -141,21 +125,7 @@ pub enum JudgeClassifierError {
   },
 }
 
-/// The classifier model of the `judge` role for a
-/// classification that names no model: the first candidate of the role's
-/// chain that is an available classifier model of `models` (`pick` in
-/// bend/tiny.bend; later candidates are not checked). A local candidate is
-/// available when `installed` holds for its catalog entry and `models`
-/// serves it (the `local` provider); a provider selector (`provider/id`)
-/// when its provider has configured auth and lists `id` as a classifier
-/// model. `session_model` is the conversation's chat model (`provider/id`;
-/// empty: none), the chain's last candidate with an unset fallback.
-///
 /// # Errors
-///
-/// [`JudgeClassifierError::Unavailable`], with the role and its chain, when
-/// no candidate is available; [`JudgeClassifierError::Provider`] when a
-/// provider candidate cannot be checked.
 pub async fn judge_classifier(
   models: &Models,
   settings: &RoleSettings,
@@ -209,9 +179,6 @@ fn now_ms() -> u64 {
     })
 }
 
-/// The answer a judgment `reply` gives to `question`, whose answer labels
-/// stand for `keys`: the label's key with probability 1. `None` when the
-/// reply is no label.
 #[must_use]
 pub fn answer_from_reply(
   question: &ClassifierQuestion,
@@ -226,36 +193,25 @@ pub fn answer_from_reply(
   Some(answer_from_probabilities(question, keys, &probabilities))
 }
 
-/// Why a local judgment gave no answers.
 #[derive(Debug, thiserror::Error)]
 pub enum JudgeError {
-  /// A question cannot be rendered as a labeled prompt.
   #[error(transparent)]
   Render(Thrown),
-  /// The tiny worker failed the request.
   #[error(transparent)]
   Worker(#[from] TinyError),
-  /// The reply is none of the question's labels.
   #[error("local/{model} answered {reply:?}, not one of the labels {}", .labels.join(", "))]
   NotALabel {
     model: &'static str,
     reply: String,
     labels: Vec<String>,
   },
-  /// The worker executable (the current one) cannot be resolved.
   #[error("the eukhe executable is unknown: {0}")]
   UnknownExecutable(#[source] std::io::Error),
-  /// The classifier model names no catalog model.
   #[error("`local/{model}` is not a catalog model")]
   NotInCatalog { model: String },
 }
 
-/// Every question of `context` on the local `model` through `client`.
-///
 /// # Errors
-///
-/// The first question that fails: a render error, the worker's failure,
-/// or a reply that is no label.
 #[tracing::instrument(skip_all, fields(model = model.id))]
 pub async fn judge_all(
   client: &TinyClient,
@@ -280,8 +236,6 @@ pub async fn judge_all(
   Ok(answers)
 }
 
-/// The classifier entry of the `local` provider. Never fails: a failure
-/// is an error result.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 async fn classify(
   agent_dir: &Path,

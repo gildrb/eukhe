@@ -11,32 +11,15 @@ use crate::models::resolver::{
 use crate::refinement::{HarnessState, RefinementKind};
 use eukhe_types::ai::Model as AiModel;
 
-/// The session facts the factory bridge resolves against, captured in
-/// `create_session` (the #3184 `SystemRouterHostConfig` capture shape).
 #[derive(Clone)]
 pub struct FactoryHostConfig {
-  /// The agent directory: the model registry and auth cache resolve
-  /// against it (the `run` preflight's model resolution).
   pub agent_dir: PathBuf,
-  /// The global harness state directory (factory spec lookup).
   pub global_harness_dir: PathBuf,
-  /// The session's local harness state directory, when it has one
-  /// (depth-0 daemon sessions; `None` for engines without artifacts).
   pub local_harness_dir: Option<PathBuf>,
-  /// The session model: the declared-selector preflight's stale-provider
-  /// gate and the equality fallback for a selector the catalog does not
-  /// carry (the spawn path owns the full resolution). The preflight
-  /// crosses it to the ai side field by field for the auth check (the
-  /// #3184 field mapping).
   pub session_model: Option<eukhe_types::pi_ai::Model>,
-  /// The daemon `allowedModels` pin, enforced on every resolved model the
-  /// preflight accepts (the per-spawn enforcement stays on the
-  /// `rlm.spawn` host path).
   pub allowed_models: Option<Vec<String>>,
 }
 
-/// The factory host bridge built from [`FactoryHostConfig`]; built per
-/// request by the durable factory activity.
 #[derive(Clone)]
 pub struct FactoryHost {
   config: FactoryHostConfig,
@@ -48,7 +31,6 @@ impl FactoryHost {
     Self { config }
   }
 
-  /// The global harness state (factory spec lookup's fallback tier).
   fn global_harness_state(&self) -> HarnessState {
     crate::refinement::load_harness_state(
       &self.config.global_harness_dir,
@@ -56,8 +38,6 @@ impl FactoryHost {
     )
   }
 
-  /// The local harness state, when the session has one (the lookup's
-  /// first tier, exactly like the kernel harness's unprefixed `get`).
   fn local_harness_state(&self) -> Option<HarnessState> {
     self
       .config
@@ -66,18 +46,6 @@ impl FactoryHost {
       .map(|dir| crate::refinement::load_harness_state(dir, crate::refinement::HarnessScope::Local))
   }
 
-  /// Every model selector a stored factory spec declares: an inline
-  /// subagent object's `model`, or a referenced harness subagent entry's
-  /// `metadata.model`. `None` when the spec is not readable here (the
-  /// kernel's `run()` remains the authority and reports unknown specs).
-  /// Ids carry the harness's scope prefixes (`local:`/`global:`) verbatim
-  /// — the kernel's harness `get` routes them to one store, so the
-  /// preflight resolves the exact entry the run will execute. An
-  /// unprefixed id resolves local state first, then global — broader
-  /// than the kernel's own unprefixed lookup, which reads one store
-  /// (a spec stored only globally is an unknown spec to the kernel),
-  /// so a global fall-through judges a run the kernel would refuse;
-  /// harmless, and the kernel's `run()` remains the authority.
   fn spec_model_selectors(&self, spec_id: &str) -> Option<Vec<String>> {
     let (spec_scope, spec_id) = split_harness_scope(spec_id);
     let global = self.global_harness_state();
@@ -136,20 +104,7 @@ impl FactoryHost {
     Some(selectors)
   }
 
-  /// Preflight one `factory run` from the daemon/TUI lane: every model
-  /// selector the spec declares must resolve through the credential-backed
-  /// catalog, sit inside the daemon allowlist pin, and carry request auth
-  /// — a doomed run fails before any child spawns (the #3184 auth
-  /// preflight's factory analogue). States without a declared model ride
-  /// the existing spawn-path default chain (resolved per spawn); a spec
-  /// this host cannot read passes through to the kernel's own `run()`
-  /// validation.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a declared selector is unavailable,
-  /// unauthenticated, or expired, sits outside the allowlist pin, or its
-  /// provider credentials are stale.
   pub fn preflight_run(&self, spec_id: &str) -> anyhow::Result<()> {
     let Some(selectors) = self.spec_model_selectors(spec_id) else {
       return Ok(());
@@ -158,8 +113,6 @@ impl FactoryHost {
       crate::auth::AuthStorage::create(&self.config.agent_dir),
       self.config.agent_dir.join("models.json"),
     );
-    // Request auth can refresh the registry. Freeze only selected rows;
-    // check fallback credentials in request order after each refresh.
     let searchable = registry.get_rlm_searchable_models();
     let matches: Vec<Option<AiModel>> = selectors
       .iter()
@@ -188,10 +141,6 @@ impl FactoryHost {
     Ok(())
   }
 
-  /// A declared selector naming the session's own model the catalog does
-  /// not carry (a scripted or in-memory model): the spawn path resolves
-  /// it, so the preflight gates only the stale/expired provider — the
-  /// #3184 session-model fallback gate.
   fn session_model_fallback(&self, registry: &ModelRegistry, selector: &str) -> Option<AiModel> {
     let session_model = self.config.session_model.as_ref()?;
     let provider = session_model.provider.as_str();
@@ -209,11 +158,6 @@ impl FactoryHost {
   }
 }
 
-/// The ai-side view of the session's pi-ai model, for the preflight's
-/// allowlist and auth checks only. The view is lossy by design (no input
-/// modalities, thinking-level map, featured flag, request headers, or compat
-/// overrides), so full resolution stays with the catalog and the spawn path
-/// (the #3184 `provider_adapter::agent_model_to_ai_model` field mapping).
 pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> AiModel {
   AiModel {
     id: model.id.clone(),
@@ -232,8 +176,6 @@ pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> Ai
     },
     context_window: model.context_window,
     max_tokens: model.max_tokens,
-    // pi-ai models carry no explicit flag; this view never sizes a
-    // request.
     max_tokens_explicit: false,
     featured: None,
     headers: None,
@@ -243,9 +185,6 @@ pub(super) fn session_model_to_ai_model(model: &eukhe_types::pi_ai::Model) -> Ai
   }
 }
 
-/// The exact catalog match over the searchable set, then the TS short form
-/// (`_resolveRlmSubagentModel`'s unique-suffix rule): a bare id resolves
-/// only while it names exactly one model.
 fn resolve_declared_model<'a>(searchable: &[&'a AiModel], selector: &str) -> Option<&'a AiModel> {
   let models = searchable.iter().copied();
   find_exact_model_reference_match(selector, models.clone()).or_else(|| {
@@ -255,16 +194,12 @@ fn resolve_declared_model<'a>(searchable: &[&'a AiModel], selector: &str) -> Opt
   })
 }
 
-/// The unavailable-model refusal (the TS `formatRlmModelUnavailableError`
-/// base wording).
 fn unavailable_error(reference: &str) -> anyhow::Error {
   anyhow!(
         "Requested factory model \"{reference}\" is unavailable, unauthenticated, or expired; selectors use the form \"provider/model-id\" (e.g. \"anthropic/claude-sonnet-4-5\")"
     )
 }
 
-/// One harness store a scoped id routes to (`local:`/`global:` prefixes;
-/// unprefixed ids resolve either, local first).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Scope {
   Any,
@@ -273,7 +208,6 @@ enum Scope {
 }
 
 impl Scope {
-  /// Both factory ids and subagent references search the selected stores in order.
   fn stores<'a>(
     self,
     local: Option<&'a HarnessState>,
@@ -288,10 +222,6 @@ impl Scope {
   }
 }
 
-/// Split the harness's scope prefix off an id, mirroring the kernel
-/// harness's `_strip_scope_prefix`: `local:x`/`global:x` route to one
-/// store (`x` must be non-empty, or the prefix stays part of the id),
-/// anything else is unprefixed.
 fn split_harness_scope(id: &str) -> (Scope, &str) {
   for (prefix, scope) in [("local:", Scope::Local), ("global:", Scope::Global)] {
     if let Some(rest) = id.strip_prefix(prefix).filter(|rest| !rest.is_empty()) {
@@ -301,7 +231,6 @@ fn split_harness_scope(id: &str) -> (Scope, &str) {
   (Scope::Any, id)
 }
 
-/// One `factory_activity` action (the kernel's `ACTIVITY_ACTIONS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FactoryActivityAction {
   Graph,
@@ -315,7 +244,6 @@ pub enum FactoryActivityAction {
 const ACTION_NAMES: [&str; 6] = ["graph", "status", "watch", "run", "stop", "resume"];
 
 impl FactoryActivityAction {
-  /// The action's wire name.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     ACTION_NAMES[self as usize]
@@ -335,9 +263,6 @@ impl FactoryActivityAction {
   }
 }
 
-/// The out-of-band request the bridge sends into the kernel, validated
-/// host-side before the frame: one action with its target and the watch
-/// bound.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FactoryActivityRequest {
   pub action: FactoryActivityAction,
@@ -347,14 +272,7 @@ pub struct FactoryActivityRequest {
 }
 
 impl FactoryActivityRequest {
-  /// Parse and validate one daemon command payload. Mirrors the kernel
-  /// frame's own validation (the kernel re-validates): a known action,
-  /// string targets when present, and a bounded watch timeout.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the action is unknown, a required target is
-  /// missing, or the timeout is outside its bounds.
   pub fn parse(
     action: &str,
     run_id: Option<&str>,
@@ -397,6 +315,5 @@ impl FactoryActivityRequest {
   }
 }
 
-// The unit battery lives in the child module (factory_host::tests).
 #[cfg(test)]
 mod tests;

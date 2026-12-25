@@ -1,6 +1,5 @@
 use std::mem;
 
-/// When process `pid` started, in microseconds since the epoch.
 pub(crate) fn started(pid: i32) -> Option<u64> {
   let mut info: libc::proc_bsdinfo = unsafe_zeroed();
   let size = i32::try_from(mem::size_of::<libc::proc_bsdinfo>()).ok()?;
@@ -25,8 +24,6 @@ pub(crate) fn started(pid: i32) -> Option<u64> {
     .flatten()
 }
 
-/// Nanoseconds of `CLOCK_UPTIME_RAW`, the clock Quartz event timestamps
-/// and `WindowServer`'s front-process requests use.
 pub(crate) fn uptime_ns() -> u64 {
   let mut time = libc::timespec {
     tv_sec: 0,

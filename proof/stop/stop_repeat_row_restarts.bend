@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_repeat_row_restarts
-#
-# PROOF: another hash makes a row of 1 whatever row came before; a row of 1 under a cap past 1 runs and keeps the row at 1 (LR.str.ran_one).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

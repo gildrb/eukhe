@@ -13,34 +13,22 @@ use eukhe_types::pi_ai::Model;
 use crate::models::resolver::{canonical_match, model_key};
 use crate::models::roles::{role_model, RoleSource};
 
-/// The custom type of the row that tells why a summarizer pass did not use
-/// the auxiliary role's model (`auxiliaryModel`, or `modelRoles.all`;
-/// display-only: the user sees it, the model does not).
 pub const AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE: &str = "eukhe.auxiliary_model";
 
-/// The routing context: the working directory and agent directory the
-/// settings (`auxiliaryModel`, `modelRoles.all`, `allowedModels`) and the
-/// model registry (`models.json`, auth storage) resolve against.
 #[derive(Debug, Clone)]
 pub struct AuxiliaryModelContext {
   pub cwd: PathBuf,
   pub agent_dir: PathBuf,
 }
 
-/// What the auxiliary role's model names, next to the session model.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuxiliarySelector {
-  /// Unset, blank, or malformed (TS `getAuxiliaryModel`).
   Unset,
-  /// The session model itself.
   SessionModel,
-  /// Another model: `provider/model-id`, in lower case.
   Other(String),
 }
 
 impl AuxiliarySelector {
-  /// The selector of the `setting` value for a session on
-  /// `session_provider`/`session_model_id`.
   #[must_use]
   pub fn of(setting: Option<&str>, session_provider: &str, session_model_id: &str) -> Self {
     let Some(selector) = setting
@@ -57,56 +45,36 @@ impl AuxiliarySelector {
   }
 }
 
-/// Why a set, different selector was not used.
-/// Discriminants are the fallback reason numbers in `bend/aux_fallback.bend`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum FallbackReason {
-  /// `allowedModels` does not admit it (the daemon's guardrail).
   NotAllowed = 0,
-  /// The list of available models could not be read.
   ModelListFailed = 1,
-  /// No authenticated catalog model has this selector.
   NotFound = 2,
-  /// The model's API key or headers did not resolve.
   NoKey = 3,
-  /// The session's model collection does not serve it.
   NotInSession = 4,
-  /// Its known context window is smaller than the request.
   WindowTooSmall = 5,
 }
 
-/// A model the selector found, with its context window (`0`: unknown).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Found<T> {
   pub model: T,
   pub context_window: u64,
 }
 
-/// Where a summarizer pass runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AuxiliaryRoute<T> {
-  /// The selector is unset or names the session model: the session
-  /// model, with nothing to say.
   Session,
-  /// The selector's model.
   Routed(T),
-  /// The session model in place of the set selector, and why.
   Fallback {
     selector: String,
     reason: FallbackReason,
   },
 }
 
-/// What the decision knows before the resolver's lookups
-/// (`bend/aux_fallback.bend` `Gate`): the route, or that the lookups of
-/// the named selector must run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gate<'a> {
-  /// The session model runs, with nothing to say.
   Session,
-  /// The session model runs in place of the named selector.
   Fallback(&'a str, FallbackReason),
-  /// The lookups of the named selector decide.
   Lookup(&'a str),
 }
 
@@ -154,13 +122,7 @@ fn read_reason(reader: &mut Reader<'_>) -> Result<FallbackReason, WireError> {
   Ok(reason)
 }
 
-/// Check `allowedModels` only for another model, while encoding the
-/// selector for the compiled core's `bend/aux_fallback.bend` `gate`.
-///
 /// # Panics
-///
-/// When the compiled core fails or answers out of shape: an inconsistent
-/// build ([`eukhe_bend::expect_core`]).
 fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Gate<'a> {
   let mut request = Writer::new();
   request.tag(0).nat(0);
@@ -201,17 +163,7 @@ fn gate<'a>(selector: &'a AuxiliarySelector, allowlist: Option<&[String]>) -> Ga
   })
 }
 
-/// The route of an admitted selector once its lookups ran: `found` is the
-/// found model (its context window `0`: unknown) or why nothing usable was
-/// found; `required_context_tokens` is the request's size (`None`:
-/// unknown). `Ok` routes the pass to the found model, `Err` is the reason
-/// it falls back: `bend/aux_fallback.bend` `settle`, run by the compiled
-/// core. Sizes past the wire's largest Nat saturate.
-///
 /// # Panics
-///
-/// When the compiled core fails or answers out of shape: an inconsistent
-/// build ([`eukhe_bend::expect_core`]).
 pub(crate) fn settle<T>(
   found: Result<Found<T>, FallbackReason>,
   required_context_tokens: Option<u64>,
@@ -239,15 +191,6 @@ pub(crate) fn settle<T>(
   })
 }
 
-/// Decide where a summarizer pass runs, with the checks in their order:
-/// the selector (unset or the session model keeps the session), then
-/// `allowedModels`, then `find` (the resolver's own lookups: catalog, key,
-/// collection), then the context window against the request's size,
-/// `required_context_tokens` of the found model (its tokenizer counts the
-/// request; `None`: unknown) (a known window smaller than the request
-/// falls back; an unknown window or an unknown request keeps the route).
-/// `find` runs only when the gate asks for the lookups, and the request
-/// is counted only for a found model.
 pub fn decide_auxiliary_route<T>(
   selector: &AuxiliarySelector,
   allowlist: Option<&[String]>,
@@ -275,25 +218,12 @@ pub fn decide_auxiliary_route<T>(
   }
 }
 
-/// The fallbacks one session has shown. Each distinct purpose, selector
-/// and reason shows once per session: a selector that cannot be used would
-/// otherwise add the same row at every compaction, and one row tells the
-/// cause. A new selector, purpose or reason is new information, so it
-/// shows. The set lives in memory: a reopened session shows a fallback
-/// again once.
 #[derive(Debug, Default)]
 pub struct AuxiliaryNotices {
   shown: Mutex<HashSet<(String, String, FallbackReason)>>,
 }
 
 impl AuxiliaryNotices {
-  /// The notice text of `route` for `purpose` (e.g. "compaction summary")
-  /// when it is a fallback this session has not shown yet; `None`
-  /// otherwise. `session_model` is the `provider/model-id` that ran the
-  /// pass; `source` is where the auxiliary role's selector came from
-  /// (`auxiliaryModel`, or `modelRoles.all`), which the text names. The
-  /// text names the selector and the reason, never auth details: those
-  /// can hold credential material (TS `CodeQL` `js/clear-text-logging`).
   pub fn take<T>(
     &self,
     purpose: &str,
@@ -326,18 +256,10 @@ impl AuxiliaryNotices {
   }
 }
 
-/// Show the notice `text` as a display-only row of `conversation`. It is a
-/// write submission: placed at once when the conversation is idle,
-/// otherwise at its next boundary (nothing else may append to a busy
-/// conversation). A row that cannot be submitted is logged: it has no
-/// other place to go.
 pub async fn show_auxiliary_notice(conversation: &Conversation, text: String, cx: &Context) {
   show_notice_row(conversation, AUXILIARY_MODEL_NOTICE_CUSTOM_TYPE, text, cx).await;
 }
 
-/// Show the notice `text` as a display-only row of `custom_type` (one of
-/// [`crate::durable::entries::is_display_only_custom_type`]) on
-/// `conversation`, as [`show_auxiliary_notice`] does.
 #[tracing::instrument(skip_all, fields(custom_type = %custom_type))]
 pub(crate) async fn show_notice_row(
   conversation: &Conversation,
@@ -351,10 +273,6 @@ pub(crate) async fn show_notice_row(
   }
 }
 
-/// Where a compaction summary runs: the model, the key it sends (the
-/// session model's own auth rides the session's [`Models`] when `None`),
-/// its merged request headers (TS `_resolveAuxiliaryModel`'s `{ model,
-/// apiKey, headers }`), and the notice text to show, if any.
 #[derive(Debug, Clone)]
 pub struct AuxiliaryResolution {
   pub model: Model,
@@ -363,18 +281,6 @@ pub struct AuxiliaryResolution {
   pub notice: Option<String>,
 }
 
-/// Resolve a compaction summary's model through the auxiliary role's model
-/// (TS #2411's `_resolveAuxiliaryModel`), with the lookups in
-/// order: the authenticated catalog (TS `_authenticatedRlmModels`, the
-/// registry's searchable set), the model's key, and the session's model
-/// collection `models` (which owns provider overrides).
-/// `required_context_tokens` is the size of the request the pass will
-/// issue, counted with the tokenizer of the model it is asked about
-/// (`None` when unknown).
-///
-/// The session fallback resolves its merged headers through the same
-/// registry the session's own requests use, so it ships the configured
-/// headers exactly like them.
 #[must_use]
 pub fn resolve_auxiliary_model(
   context: &AuxiliaryModelContext,

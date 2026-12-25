@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW scan_ffi_left_over
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc

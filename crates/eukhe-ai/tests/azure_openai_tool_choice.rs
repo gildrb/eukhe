@@ -42,7 +42,6 @@ fn context() -> TranscriptContext {
   normalize_context(context)
 }
 
-/// An `onPayload` that records the payload and throws "payload captured".
 fn capture_payload() -> (OnPayload<Model>, Arc<Mutex<Option<JsonValue>>>) {
   let payload: Arc<Mutex<Option<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&payload);

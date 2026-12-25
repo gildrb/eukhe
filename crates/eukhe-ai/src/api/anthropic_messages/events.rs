@@ -38,7 +38,6 @@ fn header_map_to_hash(headers: &HeaderMap) -> HashMap<String, String> {
     .collect()
 }
 
-/// The eukhe stream-failure classification of a request failure.
 fn request_diagnostic(failure: &RequestFailure) -> ProviderError {
   if let Some((status, body, headers)) = &failure.http {
     return ProviderError::from_http_status_body(*status, body, header_map_to_hash(headers));
@@ -57,7 +56,6 @@ fn request_diagnostic(failure: &RequestFailure) -> ProviderError {
   ProviderError::Message(failure.thrown.to_string())
 }
 
-/// TS `retryProviderRequest(() => client.beta.messages.create(...).asResponse(), ...)`.
 pub(crate) async fn send_with_retries(
   client: &SdkClient,
   params: JsonObject,
@@ -104,14 +102,12 @@ pub(crate) async fn send_with_retries(
   })
 }
 
-/// A stop reason [`map_stop_reason`] does not know.
 #[derive(Debug, thiserror::Error)]
 #[error("Unhandled stop reason: {reason}")]
 struct UnhandledStopReason {
   reason: String,
 }
 
-/// TS `mapStopReason`.
 fn map_stop_reason(
   reason: &str,
   stop_details: Option<&JsonValue>,
@@ -145,7 +141,6 @@ fn map_stop_reason(
   })
 }
 
-/// JS `===` between two (possibly undefined) JSON values.
 fn js_strict_equal(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool {
   match (left, right) {
     (None, None) | (Some(JsonValue::Null), Some(JsonValue::Null)) => true,
@@ -156,7 +151,6 @@ fn js_strict_equal(left: Option<&JsonValue>, right: Option<&JsonValue>) -> bool 
   }
 }
 
-/// JS `x || 0` / `x != null` on a token count.
 fn token_count(value: Option<&JsonValue>) -> Option<u64> {
   let number = value?.as_f64()?;
   // Token counts are non-negative integers on the wire.
@@ -174,8 +168,6 @@ fn type_error(property: &str) -> StreamFailure {
   )
 }
 
-/// Streaming scratch kept beside `output.content`: the wire `index` (TS
-/// deletes it at `content_block_stop`) and the tool-call `partialJson`.
 #[derive(Default)]
 struct BlockScratch {
   index: Vec<Option<JsonValue>>,
@@ -197,7 +189,6 @@ fn update_total_and_cost(output: &mut AssistantMessage, usage_model: &Model) {
   calculate_cost(usage_model, usage);
 }
 
-/// The token counts one wire `usage` object reports (`None`: absent).
 struct WireUsage {
   input: Option<u64>,
   output: Option<u64>,
@@ -227,8 +218,6 @@ impl WireUsage {
     }
   }
 
-  /// `message_start`: every count is replaced, an absent one by 0; the
-  /// reasoning split keeps its value.
   fn replace(self, usage: &mut Usage) {
     usage.input = self.input.unwrap_or(0);
     usage.output = self.output.unwrap_or(0);
@@ -237,7 +226,6 @@ impl WireUsage {
     usage.cache_write_1h = Some(self.cache_write_1h.unwrap_or(0));
   }
 
-  /// `message_delta`: only the reported counts overwrite.
   fn overwrite(self, usage: &mut Usage) {
     usage.input = self.input.unwrap_or(usage.input);
     usage.output = self.output.unwrap_or(usage.output);
@@ -248,7 +236,6 @@ impl WireUsage {
   }
 }
 
-/// Whether the request opts into a server-side fallback.
 fn fallback_requested(model: &Model) -> bool {
   model_compat(model).is_some_and(|compat| {
     compat.default_server_side_fallback == Some(true)
@@ -259,9 +246,6 @@ fn fallback_requested(model: &Model) -> bool {
   })
 }
 
-/// The model that bills the response and whether its price is unknown because
-/// Anthropic selected an unlisted fallback. The numeric cost remains an
-/// explicitly marked requested-model estimate in that case.
 fn billed_model<'a>(
   model: &'a Model,
   response_model: Option<&str>,
@@ -295,7 +279,6 @@ fn billed_model<'a>(
   }
 }
 
-/// The diagnostic for a server-selected fallback with no configured price.
 fn unknown_fallback_diagnostic(model: &Model, response_model: &str) -> AssistantMessageDiagnostic {
   let mut details = JsonObject::new();
   details.insert(
@@ -321,23 +304,18 @@ fn unknown_fallback_diagnostic(model: &Model, response_model: &str) -> Assistant
     details: Some(details),
   }
 }
-/// Any `message_stop` satisfies the stream, even before a repeated start.
 enum MessagePhase {
   BeforeStart,
   Started,
   Stopped,
 }
 
-/// The assistant message being folded from the stream, and the state kept
-/// beside it between events.
 struct EventFold<'a> {
   model: &'a Model,
   is_oauth: bool,
   current_tools: &'a [Tool],
   output: &'a mut AssistantMessage,
-  /// The model whose prices bill the usage ([`billed_model`]).
   usage_model: Cow<'a, Model>,
-  /// A server-selected fallback whose price is not configured locally.
   unknown_fallback_model: Option<String>,
   input_transformations: Option<Vec<JsonValue>>,
   scratch: BlockScratch,
@@ -353,7 +331,6 @@ impl<'a> EventFold<'a> {
     self.stream.push_partial(self.output, event);
   }
 
-  /// Fold the wire event and publish its block transition, if any.
   fn apply(&mut self, event: &JsonValue) -> Result<(), StreamFailure> {
     let handlers: [(EventType, EventHandler<'a>); 6] = [
       (EventType::MessageStart, EventFold::message_start),
@@ -375,7 +352,6 @@ impl<'a> EventFold<'a> {
     handler(self, event)
   }
 
-  /// Keep the `input_transformations` array `holder` carries, if any.
   fn note_input_transformations(&mut self, holder: &JsonValue) {
     let previous = self.input_transformations.take();
     self.input_transformations = holder
@@ -645,8 +621,6 @@ impl<'a> EventFold<'a> {
   }
 }
 
-/// The diagnostic recording the server's input transformations: the
-/// `type`, `path` and `reason` of each.
 fn input_transformations_diagnostic(transformations: &[JsonValue]) -> AssistantMessageDiagnostic {
   let details: Vec<JsonValue> = transformations
     .iter()
@@ -672,7 +646,6 @@ fn input_transformations_diagnostic(transformations: &[JsonValue]) -> AssistantM
   }
 }
 
-/// The event loop of TS `stream`, from the first event to the final checks.
 pub(crate) async fn consume(
   model: &Model,
   response: reqwest::Response,

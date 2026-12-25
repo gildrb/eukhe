@@ -1,22 +1,8 @@
-# eukhe: the proof of LAW sel_release_copies
-#
-# A release in a selection being made shows its range and copies M.copy
-# of it; the other modes answer quietly. M.copy walks the release rows:
-# the first row from the range's start column, the last to its end
-# column, every row in between whole; the spec takes each row up to the
-# range's last row. Row by row (src.* in ./sel_release_copies/row.bend)
-# the model's piece spells the spec's tokens of that row; the newline
-# before a row, the trailing-blank rule and the rows after the last row
-# agree (rc.*).
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
 import ./base.bend as LS
 import ./sel_release_copies/row.bend as LR
-
-# Row facts
-# ---------
 
 def rc.le(k: Nat, +R: Nat, -r2: Nat, e: {Nat.add(k, R) == r2 : Nat}) -> {Nat.is_le(R, r2) == True{} : Bool}:
   %e : {Nat.is_le(R, _) == True{} : Bool}
@@ -72,9 +58,6 @@ def rc.sub_add(+r1: Nat, +r2: Nat, h: {Nat.is_le(r1, r2) == True{} : Bool}) -> {
       %rc.sub_add(p, q, h) : {1n+Nat.add(Nat.sub(q, p), p) == 1n+_ : Nat}
       {==}
 
-# Rows
-# ----
-
 def rc.nl(w: M.Wrap, +i: Nat) -> {Selection.sl_nltok(Bool.and(Bool.not(False{}), M.not_cont(w))) == Selection.sl_nl(1n+i, w) : List<&2, Selection.SlTok>}:
   match w:
     case M.Single{}:
@@ -84,13 +67,11 @@ def rc.nl(w: M.Wrap, +i: Nat) -> {Selection.sl_nltok(Bool.and(Bool.not(False{}),
     case M.Cont{}:
       {==}
 
-# the model's piece of a row spells the spec's tokens of the row
 def rc.pe(gs: List<&2, Nat>, +I: Nat, +R: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +qb1: Bool, +qb2: Bool, +qa1: Bool, +qa2: Bool, eb1: {Nat.is_lt(R, r2) == qb1 : Bool}, eb2: {Nat.is_eq(R, r2) == qb2 : Bool}, ea1: {Nat.is_lt(r1, R) == qa1 : Bool}, ea2: {Nat.is_eq(r1, R) == qa2 : Bool}, hb: {Bool.or(qb1, qb2) == True{} : Bool}, ha: {Bool.or(qa1, qa2) == True{} : Bool}, +t: Bool) -> {LR.src.sp(M.row_lo(gs, 0n, 0n, LR.src.fromf(qa1, qa2, c1)), M.row_nb(gs, 0n, 0n, LR.src.tof(qb1, qb2, c2), t), I) == Selection.sl_toks(Selection.sl_keep(Selection.sl_pick(gs, 0n, 0n, R, M.Cell{r1, c1}, M.Cell{r2, c2}), t), I) : List<&2, Selection.SlTok>}:
   +gg = gs
   %Equal.sym(List<&2, Selection.SlGl>, Selection.sl_pick(gg, 0n, 0n, R, M.Cell{r1, c1}, M.Cell{r2, c2}), LR.src.colf(gg, 0n, 0n, LR.src.fromf(qa1, qa2, c1), LR.src.tof(qb1, qb2, c2)), LR.src.pick(gg, 0n, 0n, R, r1, c1, r2, c2, qb1, qb2, qa1, qa2, eb1, eb2, ea1, ea2, hb, ha)) : {LR.src.sp(M.row_lo(gg, 0n, 0n, LR.src.fromf(qa1, qa2, c1)), M.row_nb(gg, 0n, 0n, LR.src.tof(qb1, qb2, c2), t), I) == Selection.sl_toks(Selection.sl_keep(_, t), I) : List<&2, Selection.SlTok>}
   Equal.sym(List<&2, Selection.SlTok>, Selection.sl_toks(Selection.sl_keep(LR.src.colf(gg, 0n, 0n, LR.src.fromf(qa1, qa2, c1), LR.src.tof(qb1, qb2, c2)), t), I), LR.src.sp(M.row_lo(gg, 0n, 0n, LR.src.fromf(qa1, qa2, c1)), M.row_nb(gg, 0n, 0n, LR.src.tof(qb1, qb2, c2), t), I), LR.src.range(gg, 0n, 0n, LR.src.fromf(qa1, qa2, c1), LR.src.tof(qb1, qb2, c2), t, I))
 
-# a model span from column 0 is empty exactly when its glyphs are none
 def rc.blank_eq(N: Nat, xs: List<&2, Selection.SlGl>, +I: Nat, h: {LR.src.sp(0n, N, I) == Selection.sl_toks(xs, I) : List<&2, Selection.SlTok>}) -> {Nat.is_eq(N, 0n) == Selection.sl_blank(xs) : Bool}:
   match N xs:
     case 0n Nil{}:
@@ -104,7 +85,6 @@ def rc.blank_eq(N: Nat, xs: List<&2, Selection.SlGl>, +I: Nat, h: {LR.src.sp(0n,
     case 1n+p Con{x, more}:
       {==}
 
-# a row of the range past its first: the model's blank test is the spec's
 def rc.rowblank(gs: List<&2, Nat>, +R: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +qb1: Bool, +qb2: Bool, eb1: {Nat.is_lt(R, r2) == qb1 : Bool}, eb2: {Nat.is_eq(R, r2) == qb2 : Bool}, ea1: {Nat.is_lt(r1, R) == True{} : Bool}, hb: {Bool.or(qb1, qb2) == True{} : Bool}) -> {M.blank_to(gs, LR.src.tof(qb1, qb2, c2)) == Selection.sl_blank(Selection.sl_keep(Selection.sl_pick(gs, 0n, 0n, R, M.Cell{r1, c1}, M.Cell{r2, c2}), True{})) : Bool}:
   +gg = gs
   +NB = M.row_nb(gg, 0n, 0n, LR.src.tof(qb1, qb2, c2), True{})
@@ -148,7 +128,6 @@ def rc.lt_asym(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       rc.lt_asym(p, q, h)
 
-# rows past the range's last row leave the line's look at True
 def rc.tail_past(rows: List<&2, M.Row>, +i: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +e: {Nat.add(1n+i, r1) == r2 : Nat}) -> {Selection.sl_tail_blank(rows, 2n+i, M.Cell{r1, c1}, M.Cell{r2, c2}) == True{} : Bool}:
   match rows:
     case Nil{}:
@@ -160,8 +139,6 @@ def rc.tail_past(rows: List<&2, M.Row>, +i: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +
           %Equal.sym(Bool, Nat.is_lt(r2, 1n+R), True{}, rc.lt_eq(R, r2, e)) : {Bool.or(Bool.or(_, Selection.sl_brk(w)), Bool.and(Selection.sl_blank(Selection.sl_keep(Selection.sl_pick(gs, 0n, 0n, 1n+R, M.Cell{r1, c1}, M.Cell{r2, c2}), True{})), Selection.sl_tail_blank(rest, 3n+i, M.Cell{r1, c1}, M.Cell{r2, c2}))) == True{} : Bool}
           {==}
 
-# the model's look past a row at the rest of its line is the spec's (rows
-# from index 1 + i on, k rows before the last)
 def rc.tail(rows: List<&2, M.Row>, +i: Nat, k: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +e: {Nat.add(k, Nat.add(1n+i, r1)) == r2 : Nat}) -> {M.rest_blank(rows, k, c2) == Selection.sl_tail_blank(rows, 1n+i, M.Cell{r1, c1}, M.Cell{r2, c2}) : Bool}:
   match rows:
     case Nil{}:
@@ -198,7 +175,6 @@ def rc.tail(rows: List<&2, M.Row>, +i: Nat, k: Nat, +r1: Nat, +c1: Nat, +r2: Nat
               %rb : {Bool.or(M.not_cont(w), Bool.and(M.blank_to(gs, None{}), M.rest_blank(more, m, c2))) == Bool.or(M.not_cont(w), Bool.and(_, M.rest_blank(more, m, c2))) : Bool}
               {==}
 
-# the rows after the range's last row add nothing
 def rc.tail_out(rows: List<&2, M.Row>, +i: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +e: {Nat.add(i, r1) == r2 : Nat}) -> {Selection.sl_rows(rows, 1n+i, M.Cell{r1, c1}, M.Cell{r2, c2}) == Nil{} : List<&2, Selection.SlTok>}:
   match rows:
     case Nil{}:
@@ -207,7 +183,6 @@ def rc.tail_out(rows: List<&2, M.Row>, +i: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c
       %Equal.sym(Bool, Nat.is_le(1n+Nat.add(i, r1), r2), False{}, rc.next_le(Nat.add(i, r1), r2, e)) : {Selection.sl_rows.k(_, Selection.sl_row(row, 1n+i, Nat.add(1n+i, r1), M.Cell{r1, c1}, M.Cell{r2, c2}, Bool.or(Nat.is_eq(Nat.add(1n+i, r1), r2), Selection.sl_tail_blank(rest, 2n+i, M.Cell{r1, c1}, M.Cell{r2, c2}))), Selection.sl_rows(rest, 2n+i, M.Cell{r1, c1}, M.Cell{r2, c2})) == Nil{} : List<&2, Selection.SlTok>}
       {==}
 
-# rows from index 1 + i on, k rows before the last
 def rc.w1(rows: List<&2, M.Row>, +i: Nat, k: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +e: {Nat.add(k, Nat.add(1n+i, r1)) == r2 : Nat}) -> {Selection.sl_expand(M.copy.go(rows, 1n+i, k, None{}, c2, False{})) == Selection.sl_rows(rows, 1n+i, M.Cell{r1, c1}, M.Cell{r2, c2}) : List<&2, Selection.SlTok>}:
   match rows:
     case Nil{}:
@@ -251,7 +226,6 @@ def rc.w1(rows: List<&2, M.Row>, +i: Nat, k: Nat, +r1: Nat, +c1: Nat, +r2: Nat, 
               %rc.w1(rest, 1n+i, j, r1, c1, r2, c2, Equal.trans(Nat, Nat.add(j, Nat.add(2n+i, r1)), 1n+Nat.add(j, Nat.add(1n+i, r1)), r2, LS.ls.add_succ(j, Nat.add(1n+i, r1)), e)) : {LHS == List.append(&2, Selection.SlTok, NL, List.append(&2, Selection.SlTok, SP, _)) : List<&2, Selection.SlTok>}
               {==}
 
-# the first row of the range, k rows before the last
 def rc.w0(rows: List<&2, M.Row>, k: Nat, +r1: Nat, +c1: Nat, +r2: Nat, +c2: Nat, +e: {Nat.add(k, r1) == r2 : Nat}) -> {Selection.sl_expand(M.copy.go(rows, 0n, k, Some{c1}, c2, True{})) == Selection.sl_rows(rows, 0n, M.Cell{r1, c1}, M.Cell{r2, c2}) : List<&2, Selection.SlTok>}:
   match rows:
     case Nil{}:
@@ -299,7 +273,6 @@ def rc.copy.k(bl: Bool, rows: List<&2, M.Row>, +r1: Nat, +c1: Nat, +r2: Nat, +c2
     case False{}:
       rc.w0(rows, Nat.sub(r2, r1), r1, c1, r2, c2, rc.sub_add(r1, r2, rc.nlt_le(r2, r1, eb)))
 
-# the pieces of a range spell the spec's copy of it
 def rc.copy(r: M.Rng, rows: List<&2, M.Row>) -> {Selection.sl_expand(M.copy(r, rows)) == Selection.sl_copy(r, rows) : List<&2, Selection.SlTok>}:
   match r:
     case M.Rng{a, b}:

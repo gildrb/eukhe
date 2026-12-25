@@ -85,8 +85,6 @@ pub(super) fn score_model_search(
       score: 0.0,
     });
   }
-  // TS `getBestFuzzyScore`: every token must fuzzy-match some field;
-  // the score is the sum of each token's best field.
   let mut score = 0.0;
   for token in &query.tokens {
     score += fields

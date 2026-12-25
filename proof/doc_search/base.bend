@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area doc_search share
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs
@@ -20,9 +18,6 @@ def documents.ps.none_some(-A: Type, -c: Nat, e: {None{} == Some{c} : Maybe<&2, 
 
 def ps.some_inj(-a: Nat, -b: Nat, e: {Some{a} == Some{b} : Maybe<&2, Nat>}) -> {a == b : Nat}:
   Equal.cong(Maybe<&2, Nat>, Nat, m => Maybe.default(&2, Nat, m, 0n), Some{a}, Some{b}, e)
-
-# Pages
-# -----
 
 def ps.take_drop(xs: List<&2, Nat>, k: Nat) -> {List.append(&2, Nat, List.take(&2, Nat, xs, k), List.drop(&2, Nat, xs, k)) == xs : List<&2, Nat>}:
   match xs k:
@@ -54,7 +49,6 @@ def ps.put_c(after: List<&2, Nat>, -c0: Nat, -c: Nat, h: {Sr.next.put(after, c0)
     case x <> t:
       ps.some_inj(c0, c, h)
 
-# the continuation is S + K
 def ps.next_c(+ps: List<&2, Nat>, +s: Nat, +k: Nat, +c: Nat, h: {Sr.next(ps, s, k) == Some{c} : Maybe<&2, Nat>}) -> {Nat.add(s, k) == c : Nat}:
   match k:
     case 0n:
@@ -62,15 +56,11 @@ def ps.next_c(+ps: List<&2, Nat>, +s: Nat, +k: Nat, +c: Nat, h: {Sr.next(ps, s, 
     case 1n+j:
       ps.put_c(List.drop(&2, Nat, ps, Nat.add(s, 1n+j)), Nat.add(s, 1n+j), c, h)
 
-# the page at S + K and what follows it are the list after S
 def ps.contig(+ps: List<&2, Nat>, +s: Nat, +k: Nat) -> {List.append(&2, Nat, Sr.page(ps, s, k), List.append(&2, Nat, Sr.page(ps, Nat.add(s, k), k), List.drop(&2, Nat, List.drop(&2, Nat, ps, Nat.add(s, k)), k))) == List.drop(&2, Nat, ps, s) : List<&2, Nat>}:
   +d = List.drop(&2, Nat, ps, Nat.add(s, k))
   %Equal.sym(List<&2, Nat>, List.append(&2, Nat, List.take(&2, Nat, d, k), List.drop(&2, Nat, d, k)), d, ps.take_drop(d, k)) : {List.append(&2, Nat, Sr.page(ps, s, k), _) == List.drop(&2, Nat, ps, s) : List<&2, Nat>}
   %ps.drop_drop(ps, s, k) : {List.append(&2, Nat, Sr.page(ps, s, k), _) == List.drop(&2, Nat, ps, s) : List<&2, Nat>}
   ps.take_drop(List.drop(&2, Nat, ps, s), k)
-
-# Nat order and Bool
-# ------------------
 
 def ds.BF(b: Bool, A: Type) -> Type:
   match b:
@@ -79,7 +69,6 @@ def ds.BF(b: Bool, A: Type) -> Type:
     case False{}:
       Unit
 
-# False is not True: anything follows
 def ds.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
   %e : ds.BF(_, A)
   Unit{}
@@ -145,7 +134,6 @@ def ds.min_le_r(a: Nat, b: Nat) -> {Nat.is_le(Nat.min(a, b), b) == True{} : Bool
     case 1n+p 1n+q:
       ds.min_le_r(p, q)
 
-# x below both is below their min
 def ds.le_min(x: Nat, a: Nat, b: Nat, ha: {Nat.is_le(x, a) == True{} : Bool}, hb: {Nat.is_le(x, b) == True{} : Bool}) -> {Nat.is_le(x, Nat.min(a, b)) == True{} : Bool}:
   match x a b:
     case 0n 0n b:
@@ -161,7 +149,6 @@ def ds.le_min(x: Nat, a: Nat, b: Nat, ha: {Nat.is_le(x, a) == True{} : Bool}, hb
     case 1n+y 1n+p 1n+q:
       ds.le_min(y, p, q, ha, hb)
 
-# a <= b: a + (b - a) is b
 def ds.add_sub(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.add(a, Nat.sub(b, a)) == b : Nat}:
   match a b:
     case 0n 0n:
@@ -222,7 +209,6 @@ def ds.or_false_r(u: Bool) -> {Bool.or(u, False{}) == u : Bool}:
     case False{}:
       {==}
 
-# a <= b: a < 1 + b
 def ds.le_lt_succ(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_lt(a, 1n+b) == True{} : Bool}:
   match a b:
     case 0n b:
@@ -250,7 +236,6 @@ def ds.le_max_r(a: Nat, b: Nat) -> {Nat.is_le(b, Nat.max(a, b)) == True{} : Bool
     case 1n+p 1n+q:
       ds.le_max_r(p, q)
 
-# both below x: their max is below x
 def ds.max_le(a: Nat, b: Nat, x: Nat, ha: {Nat.is_le(a, x) == True{} : Bool}, hb: {Nat.is_le(b, x) == True{} : Bool}) -> {Nat.is_le(Nat.max(a, b), x) == True{} : Bool}:
   match a b x:
     case 0n b x:
@@ -262,7 +247,6 @@ def ds.max_le(a: Nat, b: Nat, x: Nat, ha: {Nat.is_le(a, x) == True{} : Bool}, hb
     case 1n+p 1n+q 1n+y:
       ds.max_le(p, q, y, ha, hb)
 
-# min(t, c) <= x: t <= x or c <= x
 def ds.min_le_or(t: Nat, c: Nat, x: Nat, h: {Nat.is_le(Nat.min(t, c), x) == True{} : Bool}) -> {Bool.or(Nat.is_le(t, x), Nat.is_le(c, x)) == True{} : Bool}:
   match t c x:
     case 0n c 0n:
@@ -278,7 +262,6 @@ def ds.min_le_or(t: Nat, c: Nat, x: Nat, h: {Nat.is_le(Nat.min(t, c), x) == True
     case 1n+p 1n+q 1n+y:
       ds.min_le_or(p, q, y, h)
 
-# a + (b + c) is b + (a + c)
 def ds.add_swap(a: Nat, +b: Nat, -c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.add(b, Nat.add(a, c)) : Nat}:
   match a:
     case 0n:
@@ -286,7 +269,6 @@ def ds.add_swap(a: Nat, +b: Nat, -c: Nat) -> {Nat.add(a, Nat.add(b, c)) == Nat.a
     case 1n+p:
       Equal.trans(Nat, 1n+Nat.add(p, Nat.add(b, c)), 1n+Nat.add(b, Nat.add(p, c)), Nat.add(b, 1n+Nat.add(p, c)), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(p, Nat.add(b, c)), Nat.add(b, Nat.add(p, c)), ds.add_swap(p, b, c)), Equal.sym(Nat, Nat.add(b, 1n+Nat.add(p, c)), 1n+Nat.add(b, Nat.add(p, c)), ds.add_succ(b, Nat.add(p, c))))
 
-# (a - b) - c is a - (b + c)
 def ds.sub_sub(a: Nat, b: Nat, +c: Nat) -> {Nat.sub(Nat.sub(a, b), c) == Nat.sub(a, Nat.add(b, c)) : Nat}:
   match a b:
     case 0n b:
@@ -300,10 +282,6 @@ def ds.sub_sub(a: Nat, b: Nat, +c: Nat) -> {Nat.sub(Nat.sub(a, b), c) == Nat.sub
     case 1n+p 1n+q:
       ds.sub_sub(p, q, c)
 
-# The rules exactly
-# -----------------
-
-# the code's sum is the spec's
 def ds.sum(xs: List<&2, Nat>) -> {Sr.sum(xs) == DocSearch.ds_sum(xs) : Nat}:
   match xs:
     case Nil{}:
@@ -312,9 +290,6 @@ def ds.sum(xs: List<&2, Nat>) -> {Sr.sum(xs) == DocSearch.ds_sum(xs) : Nat}:
       %ds.sum(t) : {Nat.add(x, Sr.sum(t)) == Nat.add(x, _) : Nat}
       {==}
 
-# Fetch
-# -----
-
 def ds.or_l(a: Bool, -b: Bool, e: {a == True{} : Bool}) -> {Bool.or(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -322,7 +297,6 @@ def ds.or_l(a: Bool, -b: Bool, e: {a == True{} : Bool}) -> {Bool.or(a, b) == Tru
     case False{}:
       ds.ft({Bool.or(False{}, b) == True{} : Bool}, e)
 
-# y <= z, and z <= x or b: y <= x or b
 def ds.or_le(+y: Nat, +z: Nat, +x: Nat, b: Bool, yz: {Nat.is_le(y, z) == True{} : Bool}, h: {Bool.or(Nat.is_le(z, x), b) == True{} : Bool}) -> {Bool.or(Nat.is_le(y, x), b) == True{} : Bool}:
   match b:
     case True{}:
@@ -331,7 +305,6 @@ def ds.or_le(+y: Nat, +z: Nat, +x: Nat, b: Bool, yz: {Nat.is_le(y, z) == True{} 
       +hz = Equal.trans(Bool, Nat.is_le(z, x), Bool.or(Nat.is_le(z, x), False{}), True{}, Equal.sym(Bool, Bool.or(Nat.is_le(z, x), False{}), Nat.is_le(z, x), ds.or_false_r(Nat.is_le(z, x))), h)
       Equal.trans(Bool, Bool.or(Nat.is_le(y, x), False{}), Nat.is_le(y, x), True{}, ds.or_false_r(Nat.is_le(y, x)), ds.le_trans(y, z, x, yz, hz))
 
-# a <= x or c, and b <= x or c: max(a, b) <= x or c
 def ds.or_max(+a: Nat, +b: Nat, +x: Nat, c: Bool, ha: {Bool.or(Nat.is_le(a, x), c) == True{} : Bool}, hb: {Bool.or(Nat.is_le(b, x), c) == True{} : Bool}) -> {Bool.or(Nat.is_le(Nat.max(a, b), x), c) == True{} : Bool}:
   match c:
     case True{}:
@@ -341,7 +314,6 @@ def ds.or_max(+a: Nat, +b: Nat, +x: Nat, c: Bool, ha: {Bool.or(Nat.is_le(a, x), 
       +eb = Equal.trans(Bool, Nat.is_le(b, x), Bool.or(Nat.is_le(b, x), False{}), True{}, Equal.sym(Bool, Bool.or(Nat.is_le(b, x), False{}), Nat.is_le(b, x), ds.or_false_r(Nat.is_le(b, x))), hb)
       Equal.trans(Bool, Bool.or(Nat.is_le(Nat.max(a, b), x), False{}), Nat.is_le(Nat.max(a, b), x), True{}, ds.or_false_r(Nat.is_le(Nat.max(a, b), x)), ds.max_le(a, b, x, ea, eb))
 
-# t <= x or c <= x: min(t, c) <= x
 def ds.or_min_le(t: Nat, c: Nat, x: Nat, h: {Bool.or(Nat.is_le(t, x), Nat.is_le(c, x)) == True{} : Bool}) -> {Nat.is_le(Nat.min(t, c), x) == True{} : Bool}:
   match t c x:
     case 0n c x:
@@ -353,7 +325,6 @@ def ds.or_min_le(t: Nat, c: Nat, x: Nat, h: {Bool.or(Nat.is_le(t, x), Nat.is_le(
     case 1n+p 1n+q 1n+y:
       ds.or_min_le(p, q, y, h)
 
-# the spec's needed line of a range is the code's reach
 def ds.need_reach(r: Sr.Range, +base: Nat, +x: Nat, b: Bool, h: {Bool.or(Nat.is_le(DocSearch.ds_need(r, base), x), b) == True{} : Bool}) -> {Bool.or(Nat.is_le(Sr.reach(r, base), x), b) == True{} : Bool}:
   match r:
     case Sr.Range{a, z}:
@@ -372,8 +343,6 @@ def ds.reach_need(r: Sr.Range, +base: Nat, +x: Nat, b: Bool, h: {Bool.or(Nat.is_
         case Some{e}:
           h
 
-# a fetch of x past the last line the ranges need, or past maxb, covers
-# every range
 def ds.covers_or(rs: List<&2, Sr.Range>, +x: Nat, +base: Nat, +maxb: Nat, +h: {Bool.or(Nat.is_le(Sr.reach.top(rs, base), x), Nat.is_le(1n+maxb, x)) == True{} : Bool}) -> {DocSearch.ds_covers(rs, x, base, maxb) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -383,8 +352,6 @@ def ds.covers_or(rs: List<&2, Sr.Range>, +x: Nat, +base: Nat, +maxb: Nat, +h: {B
       +h2 = ds.or_le(Sr.reach.top(t, base), Nat.max(Sr.reach(r, base), Sr.reach.top(t, base)), x, Nat.is_le(1n+maxb, x), ds.le_max_r(Sr.reach(r, base), Sr.reach.top(t, base)), h)
       ds.and_t(Bool.or(Nat.is_le(DocSearch.ds_need(r, base), x), Nat.is_le(1n+maxb, x)), DocSearch.ds_covers(t, x, base, maxb), ds.reach_need(r, base, x, Nat.is_le(1n+maxb, x), h1), ds.covers_or(t, x, base, maxb, h2))
 
-# a fetch of x that covers every range is past the last line they need,
-# or past maxb
 def ds.top_or(rs: List<&2, Sr.Range>, +x: Nat, +base: Nat, +maxb: Nat, +h: {DocSearch.ds_covers(rs, x, base, maxb) == True{} : Bool}) -> {Bool.or(Nat.is_le(Sr.reach.top(rs, base), x), Nat.is_le(1n+maxb, x)) == True{} : Bool}:
   match rs:
     case Nil{}:
@@ -394,9 +361,6 @@ def ds.top_or(rs: List<&2, Sr.Range>, +x: Nat, +base: Nat, +maxb: Nat, +h: {DocS
       +hb = ds.and_r(Bool.or(Nat.is_le(DocSearch.ds_need(r, base), x), Nat.is_le(1n+maxb, x)), DocSearch.ds_covers(t, x, base, maxb), h)
       ds.or_max(Sr.reach(r, base), Sr.reach.top(t, base), x, Nat.is_le(1n+maxb, x), ds.need_reach(r, base, x, Nat.is_le(1n+maxb, x), ha), ds.top_or(t, x, base, maxb, hb))
 
-# The entry
-# ---------
-
 def dsb.BD(b: Bool, A: Type, B: Type) -> Type:
   match b:
     case True{}:
@@ -404,13 +368,10 @@ def dsb.BD(b: Bool, A: Type, B: Type) -> Type:
     case False{}:
       B
 
-# True is not False: anything follows
 def dsb.tf(-A: Type, e: {True{} == False{} : Bool}) -> A:
   %e : dsb.BD(_, Unit, A)
   Unit{}
 
-# a list that fits reads back whole (laws/wire.bend wire_list_round_trip,
-# turned around to rewrite a decoded spelling into its list)
 def dsb.read(+xs: List<&2, Nat>, h: {DocSearch.ds_fits(xs) == True{} : Bool}) -> {Wr.Got{xs, ""} == Wr.get_list(~Nat, ~Wr.get_nat, DocSearch.ds_spell(xs)) : Wr.Dec<List<&2, Nat>>}:
   Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, "")), Wr.Got{xs, ""}, Wire.wire_list_round_trip(xs, "", h))
 
@@ -462,7 +423,6 @@ def dsb.cls(c: Sr.Class) -> {FDs.cls.n(c) == DocSearch.ds_class(c) : Nat}:
       %dsb.why(w) : {4n+FDs.why.n(w) == 4n+_ : Nat}
       {==}
 
-# the reply to what a file held is the spec's
 def dsb.said(o: Sr.Out, +k: Nat) -> {FDs.step.met.nats(o, k) == DocSearch.ds_said(o, k) : List<&2, Nat>}:
   match o:
     case Sr.Out{i, +c, +cut, +pa}:
@@ -471,7 +431,6 @@ def dsb.said(o: Sr.Out, +k: Nat) -> {FDs.step.met.nats(o, k) == DocSearch.ds_sai
       %dsb.bitn(pa) : {[FDs.cls.n(c), FDs.bitn(cut), FDs.bitn(pa), k] == [FDs.cls.n(c), FDs.bitn(cut), _, k] : List<&2, Nat>}
       {==}
 
-# the event a spelled file reads as
 def dsb.met(f: Sr.Form) -> {Some{FDs.Met{f}} == FDs.ev(DocSearch.ds_met(f)) : Maybe<&2, FDs.Ev>}:
   match f:
     case Sr.Opened{h, big}:
@@ -493,7 +452,6 @@ def dsb.met(f: Sr.Form) -> {Some{FDs.Met{f}} == FDs.ev(DocSearch.ds_met(f)) : Ma
         case Sr.Broken{}:
           {==}
 
-# the ranges a spelled ask reads as
 def dsb.ranges(rs: List<&2, Sr.Range>) -> {Some{rs} == FDs.ranges(DocSearch.ds_bounds(rs)) : Maybe<&2, List<&2, Sr.Range>>}:
   match rs:
     case Nil{}:
@@ -509,10 +467,6 @@ def dsb.ranges(rs: List<&2, Sr.Range>) -> {Some{rs} == FDs.ranges(DocSearch.ds_b
               %dsb.ranges(t) : {Some{Sr.Range{a, Some{e}} <> t} == FDs.ranges.cons(Sr.Range{a, Some{e}}, _) : Maybe<&2, List<&2, Sr.Range>>}
               {==}
 
-# Refusals
-# --------
-
-# a or False is False only when a is
 def dsb.or_f(a: Bool, e: {Bool.or(a, False{}) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
@@ -520,7 +474,6 @@ def dsb.or_f(a: Bool, e: {Bool.or(a, False{}) == False{} : Bool}) -> {a == False
     case False{}:
       {==}
 
-# a Nat over 1 is no Bool
 def dsb.bit_none(n: Nat, e: {Nat.is_le(n, 1n) == False{} : Bool}) -> {None{} == FDs.bit(n) : Maybe<&2, Bool>}:
   match n:
     case 0n:
@@ -530,7 +483,6 @@ def dsb.bit_none(n: Nat, e: {Nat.is_le(n, 1n) == False{} : Bool}) -> {None{} == 
     case 2n+x:
       {==}
 
-# pairs of an odd count read as no ranges
 def dsb.ranges_none(xs: List<&2, Nat>, e: {DocSearch.ds_pairs_ok(xs) == False{} : Bool}) -> {None{} == FDs.ranges(xs) : Maybe<&2, List<&2, Sr.Range>>}:
   match xs:
     case Nil{}:

@@ -10,7 +10,6 @@ use crate::types::{
   SpanStatus, StreamOptions, TelemetryContext, TelemetrySpan,
 };
 
-/// TS `NOOP_TELEMETRY_CONTEXT`: runs span callbacks without recording.
 struct NoopTelemetry;
 
 impl TelemetryContext for NoopTelemetry {

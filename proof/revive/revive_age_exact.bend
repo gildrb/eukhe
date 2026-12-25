@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW revive_age_exact
-# The age adds d to the time since the last record from the run's start,
-# which is c mod h (LRv.rvb.mod_since).
-
 import Base
 import ../../bend/revive.bend as Rv
 import ../../laws/revive.bend as Revive

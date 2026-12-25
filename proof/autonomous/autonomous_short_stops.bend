@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW autonomous_short_stops
-#
-# PROOF: by cases on the checks: without a claim that ended, a short budget stops the run; an ended claim contradicts the premise.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au

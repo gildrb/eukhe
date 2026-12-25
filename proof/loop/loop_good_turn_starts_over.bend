@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_good_turn_starts_over
-#
-# PROOF: both events are the loop's own (lb.turn_mine: Nat.is_eq(i, i) is
-# True), so each step is Lp.settled.mine of the turn that ran, which is
-# the gate with 0 failed turns whatever the count before it.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

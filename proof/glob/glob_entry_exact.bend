@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_entry_exact
-#
-# PROOF: each decoder stage answers Got only for the spelling of what it read so far, every count and length within the wire (ge.x.*, from wire_nat_exact, wire_bool_exact, wire_str_exact, wire_strs_exact and wire_list_exact with their fits; a list of Nats by ge.nats_fit); a value is answered only for a request read whole with nothing left.
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

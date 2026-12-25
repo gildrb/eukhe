@@ -31,50 +31,35 @@ use crate::utils::event_stream::AssistantMessageEventStream;
 use crate::utils::pi_user_agent::get_pi_user_agent;
 use crate::utils::transcript::{get_current_tools, resolve_transcript};
 
-/// The Claude Code identity system block required with OAuth tokens.
 const CLAUDE_CODE_SYSTEM_PROMPT: &str = "You are Claude Code, Anthropic's official CLI for Claude.";
 
-/// TS `AnthropicEffort` (`"low" | "medium" | "high" | "xhigh" | "max"`).
-/// Kept as the wire string: TS casts `thinkingLevelMap` values to it unchecked.
 pub type AnthropicEffort = String;
 
-/// TS `AnthropicThinkingDisplay` (`"summarized" | "omitted"`), as the wire string.
 pub type AnthropicThinkingDisplay = String;
 
-/// TS `AnthropicOptions.toolChoice`: `"auto" | "any" | "none" | { type: "tool", name }`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AnthropicToolChoice {
   Auto,
   Any,
   None,
-  /// `{ type: "tool", name }`: force a specific tool.
-  Tool {
-    name: String,
-  },
+  Tool { name: String },
 }
 
-/// Construction options of an [`AnthropicClient`] (the SDK constructor
-/// options pi passes).
 #[derive(Clone, Default)]
 pub struct AnthropicClientOptions {
   pub base_url: String,
-  /// Sent as `X-Api-Key`.
   pub api_key: Option<String>,
-  /// Sent as `Authorization: Bearer`.
   pub auth_token: Option<String>,
   pub default_headers: ProviderHeaders,
   pub fetch: Option<FetchFunction>,
 }
 
-/// A pre-built client (TS `AnthropicOptions.client`): skips internal client
-/// construction, e.g. to target another host sharing the Messages API.
 #[derive(Clone)]
 pub struct AnthropicClient {
   inner: SdkClient,
 }
 
 impl AnthropicClient {
-  /// TS `new Anthropic(options)`.
   #[must_use]
   pub fn new(options: AnthropicClientOptions) -> Self {
     Self {
@@ -100,31 +85,19 @@ impl std::fmt::Debug for AnthropicClient {
   }
 }
 
-/// TS `AnthropicOptions`: the shared stream options plus the API-specific
-/// keys (`extra` keys `thinkingEnabled`, `thinkingBudgetTokens`, `effort`,
-/// `thinkingDisplay`, `interleavedThinking`, `toolChoice`).
 #[derive(Debug, Clone, Default)]
 pub struct AnthropicOptions {
   pub stream: StreamOptions,
-  /// Enable extended thinking (adaptive or budget-based by model).
   pub thinking_enabled: Option<bool>,
-  /// Token budget for budget-based thinking. Default 1024.
   pub thinking_budget_tokens: Option<u64>,
-  /// Effort level for adaptive thinking models.
   pub effort: Option<AnthropicEffort>,
-  /// How thinking content is returned. Default `"summarized"`.
   pub thinking_display: Option<AnthropicThinkingDisplay>,
-  /// Request the interleaved thinking beta on non-adaptive models. Default true.
   pub interleaved_thinking: Option<bool>,
   pub tool_choice: Option<AnthropicToolChoice>,
-  /// Pre-built client; skips internal client construction.
   pub client: Option<AnthropicClient>,
-  /// The client version subscription (OAuth) requests send; the requests
-  /// of one provider share it ([`streams_sharing`]).
   pub client_version: ClientVersion,
 }
 
-/// The `extra` keys of [`ProviderStreamOptions`] this API reads.
 #[derive(Deserialize, Default)]
 #[serde(rename_all = "camelCase")]
 struct ExtraOptions {
@@ -136,7 +109,6 @@ struct ExtraOptions {
   tool_choice: Option<JsonValue>,
 }
 
-/// Invalid API-specific options.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("Invalid anthropic-messages options: {0}")]
 pub struct InvalidAnthropicOptions(String);
@@ -167,11 +139,7 @@ fn parse_tool_choice(value: &JsonValue) -> Result<AnthropicToolChoice, InvalidAn
 }
 
 impl AnthropicOptions {
-  /// Read the API-specific keys from [`ProviderStreamOptions::extra`].
-  ///
   /// # Errors
-  ///
-  /// A known key holding a value of the wrong type.
   pub fn from_provider_options(
     options: ProviderStreamOptions,
   ) -> Result<Self, InvalidAnthropicOptions> {
@@ -196,7 +164,6 @@ impl AnthropicOptions {
   }
 }
 
-/// The model's Anthropic compat block, when it has one.
 pub(crate) fn model_compat(model: &Model) -> Option<&AnthropicMessagesCompat> {
   if let Some(ModelCompat::AnthropicMessages(compat)) = &model.compat {
     Some(compat)
@@ -205,17 +172,14 @@ pub(crate) fn model_compat(model: &Model) -> Option<&AnthropicMessagesCompat> {
   }
 }
 
-/// Whether this model opts into Anthropic's default server-side fallback.
 pub(crate) fn supports_default_fallback(model: &Model) -> bool {
   model_compat(model).and_then(|compat| compat.default_server_side_fallback) == Some(true)
 }
 
-/// Whether native forced tool choice is rejected by this model.
 pub(crate) fn rejects_forced_tool_choice(model: &Model) -> bool {
   crate::quirks::Quirks::of(model).tool_choice_native() == Some(false)
 }
 
-/// TS `getAnthropicCompat`: compat flags with their defaults.
 #[allow(clippy::struct_excessive_bools)] // Mirrors the TS compat object.
 pub(crate) struct ResolvedCompat {
   pub(crate) supports_eager_tool_input_streaming: bool,
@@ -226,16 +190,11 @@ pub(crate) struct ResolvedCompat {
   pub(crate) supports_temperature: bool,
   pub(crate) allow_empty_signature: bool,
   pub(crate) supports_strict_tools: bool,
-  /// The quirks rulebook's `strict_cap`: at most this many strict tools
-  /// per request (Anthropic: 20).
   pub(crate) strict_cap: Option<u32>,
   pub(crate) supports_mid_convo_system_messages: bool,
   pub(crate) supports_mid_convo_tool_changes: bool,
 }
 
-/// Whether a `streamSimple` request of `model` with `reasoning` uses manual
-/// extended thinking (`thinking: {type: "enabled"}`), under which Anthropic
-/// rejects a forced tool choice; adaptive thinking does not.
 pub(crate) fn manual_thinking(model: &Model, reasoning: Option<ThinkingLevel>) -> bool {
   model.reasoning
     && reasoning.is_some()
@@ -278,19 +237,12 @@ pub(crate) fn get_anthropic_compat(model: &Model) -> ResolvedCompat {
   }
 }
 
-/// Whether the model takes per-message effort controls
-/// (`supportsMidConvoEffort`).
 pub(crate) fn supports_mid_convo_effort(model: &Model) -> bool {
   model_compat(model).and_then(|compat| compat.supports_mid_convo_effort) == Some(true)
 }
 
-/// The ladder value of a model whose `thinking.type: adaptive` tag is the
-/// whole thinking control (MiniMax): no `output_config.effort` rides with
-/// it (the ladder value `"adaptive"`).
 pub(crate) const ADAPTIVE_TAG_EFFORT: &str = "adaptive";
 
-/// Whether `model` takes the adaptive tag alone: an adaptive model whose
-/// ladder maps every level it names to [`ADAPTIVE_TAG_EFFORT`].
 fn adaptive_tag_only(model: &Model) -> bool {
   thinking_level_map(model).is_some_and(|map| {
     let mut values = map.values().flatten().peekable();
@@ -298,16 +250,10 @@ fn adaptive_tag_only(model: &Model) -> bool {
   })
 }
 
-/// Whether `model` is adaptive-only (Claude
-/// Opus/Sonnet 4.6 and later, Fable/Mythos 5): adaptive thinking that an
-/// omitted `thinking` field turns on, so thinking off omits it and pins
-/// the lowest effort. A model of the adaptive tag alone is not.
 pub(crate) fn adaptive_only_thinking(model: &Model) -> bool {
   adaptive_thinking(model) && !adaptive_tag_only(model)
 }
 
-/// TS `mergeHeaders` (`Object.assign`: case-sensitive keys, a repeated key
-/// keeps its first position) after `{ "User-Agent": getPiUserAgent() }`.
 fn merge_client_headers(sources: &[Option<&ProviderHeaders>]) -> ProviderHeaders {
   let mut merged = ProviderHeaders::new();
   merged.insert("User-Agent".into(), Some(get_pi_user_agent().to_owned()));
@@ -336,24 +282,20 @@ fn browser_headers() -> ProviderHeaders {
   headers
 }
 
-/// TS `isOAuthToken`.
 pub(crate) fn is_oauth_token(api_key: &str) -> bool {
   api_key.contains("sk-ant-oat")
 }
 
-/// Inputs of [`create_client`] (TS `createClient` parameters).
 struct ClientInputs<'a> {
   api_key: Option<&'a str>,
   options_headers: Option<&'a ProviderHeaders>,
   fetch: Option<&'a FetchFunction>,
   dynamic_headers: Option<&'a ProviderHeaders>,
   session_id: Option<&'a str>,
-  /// The client version a subscription (OAuth) request sends.
   client_version: &'a str,
   federation: Option<&'a AnthropicFederationConfig>,
 }
 
-/// TS `createClient`: the client and whether the key is an OAuth token.
 fn create_client(model: &Model, inputs: &ClientInputs<'_>) -> (SdkClient, bool) {
   let model_headers = model.headers.as_ref().map(to_provider_headers);
   let fetch = inputs.fetch.cloned();
@@ -450,8 +392,6 @@ fn create_client(model: &Model, inputs: &ClientInputs<'_>) -> (SdkClient, bool) 
   (client, false)
 }
 
-/// The failure of a stream: the TS thrown error, plus the provider error
-/// the eukhe stream-failure diagnostic classifies.
 pub(crate) struct StreamFailure {
   pub(crate) thrown: Thrown,
   pub(crate) diagnostic: Box<crate::utils::stream_failure::ProviderError>,
@@ -470,7 +410,6 @@ impl StreamFailure {
   }
 }
 
-/// A stream that fails before the request starts.
 fn error_stream(model: &Model, message: String) -> AssistantMessageEventStream {
   let mut output = crate::api::pending_message(model, model.api.clone());
   output.stop_reason = StopReason::Error;
@@ -483,8 +422,6 @@ fn error_stream(model: &Model, message: String) -> AssistantMessageEventStream {
   stream
 }
 
-/// TS `stream` with [`ProviderStreamOptions`]: API-specific keys come from
-/// `extra`.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -494,7 +431,6 @@ pub fn stream(
   stream_sharing(model, context, options, &ClientVersion::default())
 }
 
-/// [`stream`] sending `client_version` with a subscription token.
 fn stream_sharing(
   model: &Model,
   context: &TranscriptContext,
@@ -516,8 +452,6 @@ fn stream_sharing(
   )
 }
 
-/// TS `stream` with typed [`AnthropicOptions`]. Must be called inside a
-/// tokio runtime.
 #[must_use]
 pub fn stream_anthropic(
   model: &Model,
@@ -555,10 +489,6 @@ pub fn stream_anthropic(
   stream
 }
 
-/// The request and stream loop of TS `stream`. A subscription request the
-/// provider refuses for its client version sends again with the version the
-/// refusal names, once per newer version ([`client_version::refusal`]), and
-/// the provider's [`ClientVersion`] keeps it for its later requests.
 async fn run(
   model: &Model,
   context: &TranscriptContext,
@@ -625,8 +555,6 @@ async fn run(
   .await
 }
 
-/// The SDK client of one send, and whether it sends a subscription (OAuth)
-/// token (with `version` as its client version).
 fn request_client(
   model: &Model,
   context: &TranscriptContext,
@@ -678,9 +606,6 @@ fn request_client(
   ))
 }
 
-/// The body of one send (after the caller's `on_payload`). Records in
-/// `output` the effort controls it leaves in force before `on_payload`
-/// runs, so a request `on_payload` stops still carries them.
 async fn request_params(
   model: &Model,
   context: &TranscriptContext,
@@ -692,7 +617,6 @@ async fn request_params(
   let (mut params, recorded_effort) =
     params::build_params(model, context.messages(), is_oauth, version, options)
       .map_err(StreamFailure::plain)?;
-  // The effort controls this request leaves in force, replayed by the next.
   output.provider_thinking_level = recorded_effort;
   if let Some(on_payload) = &options.stream.request.on_payload {
     let next = on_payload(JsonValue::Object(params.clone()), model)
@@ -711,7 +635,6 @@ async fn request_params(
   Ok(params)
 }
 
-/// TS `mapThinkingLevelToEffort`.
 fn map_thinking_level_to_effort(model: &Model, level: ThinkingLevel) -> AnthropicEffort {
   if let Some(Some(mapped)) =
     thinking_level_map(model).and_then(|map| map.get(&ModelThinkingLevel::from(level)))
@@ -726,8 +649,6 @@ fn map_thinking_level_to_effort(model: &Model, level: ThinkingLevel) -> Anthropi
   .to_owned()
 }
 
-/// TS `streamSimple`. TS throws the missing-key error synchronously; here
-/// it terminates the returned stream.
 #[must_use]
 pub fn stream_simple(
   model: &Model,
@@ -737,7 +658,6 @@ pub fn stream_simple(
   stream_simple_sharing(model, context, options, &ClientVersion::default())
 }
 
-/// [`stream_simple`] sending `client_version` with a subscription token.
 fn stream_simple_sharing(
   model: &Model,
   context: &TranscriptContext,
@@ -823,8 +743,6 @@ fn stream_simple_sharing(
       },
       thinking_enabled: Some(adjusted.thinking_budget > 0),
       thinking_budget_tokens: Some(adjusted.thinking_budget),
-      // Sent beside the budget only by a budget-effort model (the
-      // rulebook's `budget_effort`).
       effort: Some(map_thinking_level_to_effort(model, reasoning)),
       tool_choice,
       client_version: client_version.clone(),
@@ -833,16 +751,11 @@ fn stream_simple_sharing(
   )
 }
 
-/// The `anthropic-messages` module (no deferred responses), its requests
-/// sharing a fresh [`ClientVersion`].
 #[must_use]
 pub fn streams() -> ProviderStreams {
   streams_sharing(ClientVersion::default())
 }
 
-/// The `anthropic-messages` module whose subscription requests share
-/// `client_version`: a version one refused request learns, the later ones
-/// send.
 #[must_use]
 pub fn streams_sharing(client_version: ClientVersion) -> ProviderStreams {
   let simple_version = client_version.clone();

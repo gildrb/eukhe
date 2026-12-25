@@ -7,7 +7,6 @@ use serde::{Deserialize, Serialize};
 use crate::error::WindowError;
 use crate::geometry::GlobalRect;
 
-/// A backend's window id, valid while the window lives. Opaque: never parsed.
 #[derive(Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct WindowId(Arc<str>);
@@ -30,12 +29,10 @@ impl fmt::Display for WindowId {
   }
 }
 
-/// An operating-system process id.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct Pid(pub u32);
 
-/// Whether a window or element holds keyboard focus.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Focus {
@@ -43,22 +40,16 @@ pub enum Focus {
   Unfocused,
 }
 
-/// One top-level window in global logical desktop coordinates.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Window {
   pub id: WindowId,
-  /// Empty for untitled windows, and on macOS for other apps' windows
-  /// without Screen Recording.
   pub title: String,
-  /// The owning application's name.
   pub app: String,
   pub pid: Option<Pid>,
   pub bounds: GlobalRect,
   pub focus: Focus,
 }
 
-/// What a window list keeps: windows whose app and title contain these
-/// texts, ignoring case. An absent field matches every window.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowFilter {
   #[serde(default)]
@@ -79,7 +70,6 @@ fn contains_folded(text: &str, needle: Option<&str>) -> bool {
   needle.is_none_or(|needle| text.to_lowercase().contains(&needle.to_lowercase()))
 }
 
-/// The one window an operation acts on.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WindowSelector {
@@ -87,11 +77,9 @@ pub enum WindowSelector {
   Filter(WindowFilter),
 }
 
-/// How many candidates an ambiguous selector names.
 const LISTED_CANDIDATES: usize = 20;
 
 impl WindowSelector {
-  /// The one window of `windows` this selector names.
   pub(crate) fn resolve(&self, windows: Vec<Window>) -> Result<Window, WindowError> {
     match self {
       Self::Id(id) => windows
@@ -117,7 +105,6 @@ impl WindowSelector {
   }
 }
 
-/// A window as an ambiguity error names it.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WindowSummary {
   pub id: WindowId,
@@ -132,17 +119,14 @@ impl From<Window> for WindowSummary {
   }
 }
 
-/// Whether the app running eukhe holds an OS permission.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Access {
   Granted,
   Denied,
-  /// The backend cannot tell without prompting.
   Unknown,
 }
 
-/// Whether the backend offers a feature on this desktop.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Support {
@@ -150,7 +134,6 @@ pub enum Support {
   Unsupported,
 }
 
-/// Which backend serves the session.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BackendKind {
@@ -158,7 +141,6 @@ pub enum BackendKind {
   X11,
 }
 
-/// Whether the user session is locked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Lock {
@@ -166,7 +148,6 @@ pub enum Lock {
   Locked,
 }
 
-/// Whether the display is awake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayPower {
@@ -174,16 +155,12 @@ pub enum DisplayPower {
   Asleep,
 }
 
-/// Lock and display-sleep state, read live per call. Backends that cannot
-/// tell report unlocked and awake.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ScreenState {
   pub lock: Lock,
   pub display: DisplayPower,
 }
 
-/// macOS Secure Event Input: while on, the user's keys are hidden from every
-/// event monitor, so the Escape stop and intervention watch see nothing.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum SecureInput {
@@ -191,50 +168,34 @@ pub enum SecureInput {
   On { app: Option<String> },
 }
 
-/// What the backend can do on this desktop now.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Capabilities {
   pub backend: BackendKind,
   pub capture: Access,
   pub input: Access,
   pub accessibility: Access,
-  /// Window input without activating the target or moving the pointer.
   pub background_input: Support,
-  /// A foreground rerun of a refused background step.
   pub takeover: Support,
   pub menus: Support,
   pub applications: Support,
-  /// A physical Escape stops takeover input.
   pub escape_stop: Support,
   pub secure_input: SecureInput,
   pub screen: ScreenState,
 }
 
-/// Whether a step the background route refuses may rerun in the foreground,
-/// set by the caller's policy; the model never chooses it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Takeover {
-  /// A refused background step stays refused.
   Refuse,
-  /// A refused background step reruns once in the foreground, then focus
-  /// goes back to the user's app.
   Fallback,
 }
 
-/// How one attempt of a step reaches its window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum DeliveryMode {
-  /// No activation, no pointer movement; a route that cannot do that
-  /// refuses with `BackgroundUnavailable`.
   Background,
-  /// The policy's rerun: activates the target, sends real input, hands
-  /// focus back to the user's app.
   Takeover,
 }
 
-/// Whether a background press that would open a control's menu is refused
-/// first: an open menu takes the user's keyboard.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum MenuPress {
   Allow,
@@ -250,8 +211,6 @@ impl From<Takeover> for MenuPress {
   }
 }
 
-/// The largest screenshot the caller's transport takes; larger captures
-/// are scaled down to fit, keeping their aspect ratio.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImageCaps {
   pub max_width: NonZeroU32,

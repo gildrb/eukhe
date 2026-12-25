@@ -31,9 +31,6 @@ static CLIENT_ID: LazyLock<String> =
   LazyLock::new(|| decode("OWQxYzI1MGEtZTYxYi00NGQ5LTg4ZWQtNTk0NGQxOTYyZjVl"));
 const AUTHORIZE_URL: &str = "https://claude.ai/oauth/authorize";
 const TOKEN_URL: &str = "https://platform.claude.com/v1/oauth/token";
-/// eukhe addition: `EUKHE_ANTHROPIC_TOKEN_URL` points the code exchange and
-/// the refresh at a local stub (end-to-end tests); unset or empty means
-/// [`TOKEN_URL`].
 const TOKEN_URL_ENV: &str = "EUKHE_ANTHROPIC_TOKEN_URL";
 
 fn token_url() -> String {
@@ -41,8 +38,6 @@ fn token_url() -> String {
     .filter(|url| !url.is_empty())
     .unwrap_or_else(|| TOKEN_URL.to_owned())
 }
-// Preferred so the port can be forwarded into containers or over SSH. Anthropic accepts any loopback port,
-// so login falls back to a free port when this one cannot be bound (#10571).
 const CALLBACK_PORT: u16 = 53692;
 const CALLBACK_PATH: &str = "/callback";
 const REDIRECT_URI: &str = "http://localhost:53692/callback";
@@ -51,8 +46,6 @@ const ANTHROPIC_BROWSER_LOGIN_METHOD: &str = "browser";
 const ANTHROPIC_COPY_CODE_LOGIN_METHOD: &str = "copy_code";
 const SCOPES: &str = "org:create_api_key user:profile user:inference user:sessions:claude_code user:mcp_servers user:file_upload";
 
-/// `name: message; cause=…` for a thrown value. JS stacks have no Rust
-/// equivalent and are omitted.
 fn format_error_details(error: &(dyn std::error::Error + 'static), name: &str) -> String {
   let mut details = vec![format!("{name}: {error}")];
   if let Some(errno) = error
@@ -100,10 +93,8 @@ struct TokenData {
   access_token: String,
   refresh_token: String,
   expires_in: f64,
-  /// The account the token signs in as (its email).
   #[serde(default)]
   account: Option<TokenAccount>,
-  /// The organization the token acts for.
   #[serde(default)]
   organization: Option<TokenOrganization>,
 }
@@ -120,9 +111,6 @@ struct TokenOrganization {
   uuid: Option<String>,
 }
 
-/// The credential of a token answer, with the account's email and
-/// organization when the answer names them (the login's identity:
-/// [`super::oauth_identity`]).
 fn credential_from(data: &TokenData) -> OAuthCredential {
   let credential = OAuthCredential::new(
     data.refresh_token.clone(),
@@ -182,9 +170,6 @@ async fn exchange_authorization_code(
   Ok(credential_from(&token_data))
 }
 
-/// The `state` of one login: 32 random bytes, base64url (Claude Code's
-/// `state`). Never the PKCE verifier: the authorize URL travels through
-/// the browser and its history, and the verifier must stay on this machine.
 fn generate_state() -> Result<String, Thrown> {
   Ok(base64url_encode(&random_bytes::<32>()?))
 }
@@ -326,7 +311,6 @@ async fn login_anthropic_copy_code(
   .await
 }
 
-/// Refresh Anthropic OAuth token.
 async fn refresh_anthropic_token(
   refresh_token: &str,
   signal: &AbortSignal,
@@ -405,7 +389,6 @@ impl OAuthAuth for AnthropicOAuth {
   }
 }
 
-/// The Anthropic (Claude Pro/Max) OAuth flow (`anthropicOAuth`).
 #[must_use]
 pub fn anthropic_oauth() -> Arc<dyn OAuthAuth> {
   shared(AnthropicOAuth)

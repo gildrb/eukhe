@@ -9,48 +9,10 @@ import ./theme/choice.bend as TChoice
 import ./theme/name.bend as TName
 import ./theme/resolve.bend as TResolve
 
-# ffi_theme: the theme rules (bend/theme/: a theme file read and
-# completed, the theme a name picks over the files the sources reach, the
-# shipped themes' colors) as an entry of the compiled Bend core
-# (crates/eukhe-bend/src/rules/theme.rs). Rust reads the files and decodes
-# their JSON; this entry decides. Request: a tag, then
-#   0  load: a theme file (TPalette.parse)
-#   1  resolve: the name, then a count and per file the sources reach:
-#      T|F from the custom directory, its stem (Maybe String), its theme
-#      file (Maybe file: None when it could not be read or is no theme
-#      object) (TResolve.resolve)
-#   2  shipped: 0 eukhe, 1 dark, 2 light (TBundled.table)
-# A theme file: its name, a count and per variable its name and value, a
-# count and per color its key, its token (Maybe U32) and value, then the
-# export page, card and info backgrounds (each a Maybe value). A value:
-# 0 a string, then the index of the variable it names (Maybe Nat); 1 a
-# number as JSON writes it; 2 any other JSON value as written.
-# Reply: load: the parse (0 rejected, then why; 1 painted: a count and per
-# token its value (0 the terminal default, 1 an index U32, 2 a color), a
-# count and per token the color it paints, T|F light, then the file's own
-# #rrggbb background, the export page, card and info backgrounds, each a
-# Maybe color). Resolve: the theme picked (a U32: 0-2 the builtins, 3 + i
-# the file at index i), T|F it warns, the cause (Maybe: 0 the file at
-# index i, 1 not found), a count and per clash that warns the file and
-# the earlier file it loses to, a count and the other files that did not
-# load, a count and per file how it read (0 loaded, 1 invalid, then why,
-# 2 no theme object), then the picked file's parse (Maybe). Shipped: a
-# count and per token the color it paints. A color: its r g b channels.
-# Why a file is invalid: 0 an unknown color key, 1 a color's key and why
-# its value is no color, 2 the required tokens it does not write (a count,
-# then each U32), 3 an export background (0 page, 1 card, 2 info) and why
-# its value is no color; why a value is no color: 0 a circular variable,
-# 1 a variable not found, 2 a malformed hex color, 3 any other value, each
-# with its text. Any other input (an unknown tag, a short list, a number
-# past the wire, input left over): the error form.
-
 type Req is Data:
   Load{f: TFile.RFile}
   Resolve{name: String, files: List<&2, TResolve.Src>}
   Shipped{s: TBundled.Shipped}
-
-# Decoding
-# --------
 
 def get_mnat.some(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match r:
@@ -114,7 +76,6 @@ def get_json.tag(t: Nat, s: String) -> W.Dec<TFile.Json>:
     case 3n+p:
       W.Bad{}
 
-# a JSON value
 def get_json.go(r: W.Dec<Nat>) -> W.Dec<TFile.Json>:
   match r:
     case W.Got{t, s}:
@@ -136,7 +97,6 @@ def get_var.go(r: W.Dec<String>) -> W.Dec<TFile.Var>:
     case W.Bad{}:
       W.Bad{}
 
-# a variable: its name and value
 def get_var(s: String) -> W.Dec<TFile.Var>:
   get_var.go(W.get_str(s))
 
@@ -147,7 +107,6 @@ def get_vars.cons(v: TFile.Var, r: W.Dec<List<&2, TFile.Var>>) -> W.Dec<List<&2,
     case W.Bad{}:
       W.Bad{}
 
-# the first variable cur, then n more
 def get_vars.go(n: Nat, cur: W.Dec<TFile.Var>) -> W.Dec<List<&2, TFile.Var>>:
   match n:
     case 0n:
@@ -218,7 +177,6 @@ def get_col.go(r: W.Dec<String>) -> W.Dec<TFile.REnt>:
     case W.Bad{}:
       W.Bad{}
 
-# a color entry: its key, its token and its value
 def get_col(s: String) -> W.Dec<TFile.REnt>:
   get_col.go(W.get_str(s))
 
@@ -313,7 +271,6 @@ def get_file.vars(nm: String, r: W.Dec<List<&2, TFile.Var>>) -> W.Dec<TFile.RFil
     case W.Bad{}:
       W.Bad{}
 
-# a theme file: its name, variables, colors and export backgrounds
 def get_file(r: W.Dec<String>) -> W.Dec<TFile.RFile>:
   match r:
     case W.Got{nm, s}:
@@ -388,7 +345,6 @@ def get_src.go(r: W.Dec<Bool>) -> W.Dec<TResolve.Src>:
     case W.Bad{}:
       W.Bad{}
 
-# a file the sources reach
 def get_src(s: String) -> W.Dec<TResolve.Src>:
   get_src.go(W.get_bool(s))
 
@@ -482,9 +438,6 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# Replies
-# -------
-
 def put_rgb(c: Co.Rgb, rest: String) -> String:
   match c:
     case Co.Rgb{r, g, b}:
@@ -565,7 +518,6 @@ def somes(vs: List<&2, TFile.Val>) -> List<&2, Maybe<&2, TFile.Val>>:
     case v <> t:
       Some{v} <> somes(t)
 
-# the color each of the tokens ts paints in the palette p
 def paints(+p: List<&2, Maybe<&2, TFile.Val>>, ts: List<&2, U32>) -> List<&2, Co.Rgb>:
   match ts:
     case Nil{}:
@@ -647,9 +599,6 @@ def reply(r: Req) -> String:
     case Shipped{s}:
       +cs = TBundled.table(s)
       W.put_nat(List.length(&2, Co.Rgb, cs), put_rgbs.items(cs, ""))
-
-# Running
-# -------
 
 def refuse() -> String:
   W.err("theme: malformed request")

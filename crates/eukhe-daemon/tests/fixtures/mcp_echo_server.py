@@ -67,7 +67,6 @@ def main():
       continue
     request_id = message.get("id")
     if request_id is None:
-      # Notifications (e.g. `notifications/initialized`) need no reply.
       continue
     method = message.get("method")
     params = message.get("params") or {}

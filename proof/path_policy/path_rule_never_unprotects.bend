@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW path_rule_never_unprotects
-#
-# PROOF: a Protected class is a class with no secret over the path and a
-# protected test that holds (pnu.sp); a rule added at any position keeps
-# every cover of the others (pnu.cov_ins) and every entry of theirs
-# (pnu.anc_ins, by the kinds of the rules before it), so the protected test
-# still holds and the class stays Protected.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
 import ../../laws/path_policy/policy.bend as PathPolicy
 import ./base.bend as LA
 
-# A at Protected, Unit elsewhere: refutes {c == Protected} for c not Protected
 def pnu.PM(c: Pp.Cls, A: Type) -> Type:
   match c:
     case Pp.Inside{}:
@@ -24,7 +15,6 @@ def pnu.PM(c: Pp.Cls, A: Type) -> Type:
     case Pp.Secret{}:
       Unit
 
-# Protected: no secret, and protected
 def pnu.sp(s: Bool, p: Bool, i: Bool, l: Bool, h: {Pp.demote(Pp.cls.pick(s, p, i), l) == Pp.Protected{} : Pp.Cls}) -> {Bool.and(Bool.not(s), p) == True{} : Bool}:
   match s:
     case True{}:
@@ -48,7 +38,6 @@ def pnu.sp(s: Bool, p: Bool, i: Bool, l: Bool, h: {Pp.demote(Pp.cls.pick(s, p, i
               %h : pnu.PM(_, {False{} == True{} : Bool})
               Unit{}
 
-# no secret and protected: Protected
 def pnu.back(s: Bool, p: Bool, -i: Bool, -l: Bool, h: {Bool.and(Bool.not(s), p) == True{} : Bool}) -> {Pp.demote(Pp.cls.pick(s, p, i), l) == Pp.Protected{} : Pp.Cls}:
   match s:
     case True{}:
@@ -60,7 +49,6 @@ def pnu.back(s: Bool, p: Bool, -i: Bool, -l: Bool, h: {Bool.and(Bool.not(s), p) 
         case False{}:
           LA.pp.absurdF({Pp.demote(Pp.cls.pick(False{}, False{}, i), l) == Pp.Protected{} : Pp.Cls}, h)
 
-# an entry list with the added rule's entry in front keeps the ancestor test
 def pnu.anc(x: Pp.Rule, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, h: {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(ru), se), at) == True{} : Bool}) -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(x <> ru), se), at) == True{} : Bool}:
   match x:
     case Pp.Tree{+p}:
@@ -70,7 +58,6 @@ def pnu.anc(x: Pp.Rule, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +a
     case Pp.Named{n}:
       h
 
-# a or b holds, and b gives c: a or c holds
 def pnu.or_step(a: Bool, -b: Bool, -c: Bool, h: {Bool.or(a, b) == True{} : Bool}, f: {b == True{} : Bool} -> {c == True{} : Bool}) -> {Bool.or(a, c) == True{} : Bool}:
   match a:
     case True{}:
@@ -78,7 +65,6 @@ def pnu.or_step(a: Bool, -b: Bool, -c: Bool, h: {Bool.or(a, b) == True{} : Bool}
     case False{}:
       f(h)
 
-# a rule x added after ru1 keeps every cover of ru1 ++ ru2
 def pnu.cov_ins(ru1: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&2, Pp.Rule>, +at: List<&2, Nat>, +low: List<&2, Nat>) -> {Pp.any_covers(List.append(&2, Pp.Rule, ru1, ru2), at, low) == True{} : Bool} -> {Pp.any_covers(List.append(&2, Pp.Rule, ru1, x <> ru2), at, low) == True{} : Bool}:
   match ru1:
     case Nil{}:
@@ -86,8 +72,6 @@ def pnu.cov_ins(ru1: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&2, Pp.Rule>, +a
     case +r <> +rest:
       h => pnu.or_step(Pp.covers(r, at, low), Pp.any_covers(List.append(&2, Pp.Rule, rest, ru2), at, low), Pp.any_covers(List.append(&2, Pp.Rule, rest, x <> ru2), at, low), h, pnu.cov_ins(rest, x, ru2, at, low))
 
-# one rule r before the insertion point keeps the ancestor test, given the
-# rules after it do (ih)
 def pnu.anc_rule(r: Pp.Rule, +rest: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, h: {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(r <> List.append(&2, Pp.Rule, rest, ru2)), se), at) == True{} : Bool}, ih: {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, rest, ru2)), se), at) == True{} : Bool} -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, rest, x <> ru2)), se), at) == True{} : Bool}) -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(r <> List.append(&2, Pp.Rule, rest, x <> ru2)), se), at) == True{} : Bool}:
   match r:
     case Pp.Tree{+p}:
@@ -97,7 +81,6 @@ def pnu.anc_rule(r: Pp.Rule, +rest: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&
     case Pp.Named{n}:
       ih(h)
 
-# a rule x added after ru1 keeps every entry ancestor of ru1 ++ ru2
 def pnu.anc_ins(ru1: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>) -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, ru1, ru2)), se), at) == True{} : Bool} -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, ru1, x <> ru2)), se), at) == True{} : Bool}:
   match ru1:
     case Nil{}:
@@ -105,7 +88,6 @@ def pnu.anc_ins(ru1: List<&2, Pp.Rule>, +x: Pp.Rule, +ru2: List<&2, Pp.Rule>, +s
     case +r <> +rest:
       h => pnu.anc_rule(r, rest, x, ru2, se, at, h, pnu.anc_ins(rest, x, ru2, se, at))
 
-# the protected test with a rule added after ru1, by the old cover test a
 def pnu.p2(a: Bool, +x: Pp.Rule, +ro: List<&2, List<&2, Nat>>, +ru1: List<&2, Pp.Rule>, +ru2: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, ea: {Pp.any_covers(List.append(&2, Pp.Rule, ru1, ru2), at, Pp.below(ro, at)) == a : Bool}, h: {Bool.or(a, Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, ru1, ru2)), se), at)) == True{} : Bool}) -> {Pp.protects(Pp.Pol{ro, List.append(&2, Pp.Rule, ru1, x <> ru2), se}, at) == True{} : Bool}:
   match a:
     case True{}:
@@ -115,7 +97,6 @@ def pnu.p2(a: Bool, +x: Pp.Rule, +ro: List<&2, List<&2, Nat>>, +ru1: List<&2, Pp
     case False{}:
       LA.pp.or_tr(Pp.any_covers(List.append(&2, Pp.Rule, ru1, x <> ru2), at, Pp.below(ro, at)), Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(List.append(&2, Pp.Rule, ru1, x <> ru2)), se), at), pnu.anc_ins(ru1, x, ru2, se, at)(h))
 
-# no secret: not s and True holds
 def pnu.not_t(s: Bool, -p: Bool, h: {Bool.and(Bool.not(s), p) == True{} : Bool}) -> {Bool.and(Bool.not(s), True{}) == True{} : Bool}:
   match s:
     case True{}:

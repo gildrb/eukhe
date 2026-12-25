@@ -75,11 +75,9 @@ fn lock<T>(value: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   value.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Record the operations of every `pi.live` commit that has some.
 fn record_commits(harness: &Harness) -> Commits {
   let commits: Commits = Arc::default();
   let sink = Arc::clone(&commits);
-  // The listener stays registered for the Harness's lifetime.
   drop(
     harness
       .subscribe_commits(Arc::new(move |publication, _| {
@@ -94,7 +92,6 @@ fn record_commits(harness: &Harness) -> Commits {
   commits
 }
 
-/// vitest `expect.arrayContaining`.
 fn contains_all(actual: &[serde_json::Value], expected: &[serde_json::Value]) -> bool {
   expected.iter().all(|item| actual.contains(item))
 }
@@ -117,9 +114,6 @@ async fn live(harness: &Harness, conversation: ConversationId) -> serde_json::Va
   }
 }
 
-/// One tool call driven step by step, capturing the exact Chord operations
-/// of every `pi.live` commit and every change its progress publications
-/// delivered to the live observers.
 struct Drive {
   harness: Harness,
   conversation: ConversationId,
@@ -136,7 +130,6 @@ impl Drive {
     self.wake.notify_one();
   }
 
-  /// Run one action inside the tool, without waiting for what it does.
   fn act<F>(&self, action: F)
   where
     F: FnOnce(Arc<dyn ToolExecutionApi>) -> BoxFuture<'static, ()> + Send + 'static,
@@ -150,8 +143,6 @@ impl Drive {
     }));
   }
 
-  /// Run one action inside the tool and return the change its
-  /// publication delivered; no commit carries it.
   async fn step<F>(&self, action: F) -> ProgressChange
   where
     F: FnOnce(Arc<dyn ToolExecutionApi>) -> BoxFuture<'static, ()> + Send + 'static,
@@ -174,8 +165,6 @@ impl Drive {
     lock(&self.changes).last().cloned().unwrap()
   }
 
-  /// What the call published last, as an observer that attaches now
-  /// finds it.
   fn published(&self) -> Option<SlotProgress> {
     let (current, stop) = self
       .harness
@@ -186,7 +175,6 @@ impl Drive {
     current.into_values().next()
   }
 
-  /// Let the tool return and the run finish; returns the commits made meanwhile.
   async fn finish(&self) -> Vec<Vec<serde_json::Value>> {
     let before = lock(&self.commits).len();
     self.push(Box::new(|_| async { false }.boxed()));
@@ -241,7 +229,6 @@ async fn drive(truncation: Truncation) -> Drive {
   let commits = record_commits(&harness);
   let changes: Changes = Arc::default();
   let sink = Arc::clone(&changes);
-  // The watch stays registered for the Harness's lifetime.
   let (_, _watch) = harness.core().live_progress().watch(
     root.id(),
     Arc::new(move |_, _, change| lock(&sink).push(change.clone())),
@@ -400,16 +387,13 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
     .get();
   let commits = lock(&commits).clone();
   assert_eq!(commits.len(), 8, "{commits:?}");
-  // submission
   assert_eq!(
     commits[0],
     [
       serde_json::json!(["s", ["run"], { "taskId": first_generation, "inputs": [submission.id().get()] }])
     ]
   );
-  // request
   assert_eq!(commits[1], [json(r#"["s",["generation"],{"attempt":1}]"#)]);
-  // the generation starts its tool round and keeps the run
   assert_contains_all(
     &commits[2],
     &[
@@ -417,12 +401,10 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
       serde_json::json!(["s", ["tools"], [{ "callId": "c1", "name": "noop", "taskId": tool, "status": "pending" }]]),
     ],
   );
-  // intent
   assert_eq!(
     commits[3],
     [json(r#"["s",["tools",0,"status"],"running"]"#)]
   );
-  // result
   assert_contains_all(
     &commits[4],
     &[
@@ -430,7 +412,6 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
       serde_json::json!(["s", ["tools", 0, "entry"], result]),
     ],
   );
-  // the generation's tools phase hands the run to the next generation
   assert_contains_all(
     &commits[5],
     &[
@@ -439,7 +420,6 @@ async fn hands_a_generation_over_to_its_tool_round_and_starts_a_tool_with_one_fi
     ],
   );
   assert_eq!(commits[6], [json(r#"["s",["generation"],{"attempt":1}]"#)]);
-  // the answer ends the run
   assert_contains_all(
     &commits[7],
     &[json(r#"["d",["run"]]"#), json(r#"["d",["generation"]]"#)],
@@ -456,8 +436,6 @@ async fn publishes_head_output_and_then_only_the_dropped_counts_once_the_window_
   let started = run.commits().len();
   assert_eq!(run.step(print("one\n")).await, set("one\n"));
   assert_eq!(run.step(print("two\n")).await, window(None, "two\n"));
-  // The window is full: the retained text stays, so no change reaches the
-  // observers; only the counts a late observer finds grow.
   run.act(print("three\n"));
   run.act(print("four\n"));
   let full = SlotProgress {
@@ -493,7 +471,6 @@ async fn slides_a_tail_window_as_a_front_trim_plus_an_append() {
     run.step(print("line 4\n")).await,
     window(Some(7), "line 4\n")
   );
-  // The buffer keeps only the window, and later slides stay minimal and exact.
   assert_eq!(
     run.step(print("line 5\nline 6\n")).await,
     window(Some(14), "line 5\nline 6\n")
@@ -513,7 +490,6 @@ async fn slides_a_tail_window_as_a_front_trim_plus_an_append() {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn sends_the_whole_window_when_the_overlap_search_cannot_find_the_shared_part() {
-  // A retained window beyond the 64 KiB overlap scan.
   let wide = drive(Truncation::On(OutputLimits {
     max_bytes: 100 * 1024,
     max_lines: 1_000_000,
@@ -531,8 +507,6 @@ async fn sends_the_whole_window_when_the_overlap_search_cannot_find_the_shared_p
   wide.finish().await;
   wide.harness.close(context()).await.unwrap();
 
-  // Repetitive output still finds an overlap here; the bounded candidate search can give up on other inputs and
-  // then sends one window.
   let repetitive = drive(limits(50, OutputRetain::Tail)).await;
   repetitive.step(print_owned("y\n".repeat(50))).await;
   assert_eq!(repetitive.step(print("z\n")).await, window(Some(2), "z\n"));
@@ -585,7 +559,6 @@ async fn publishes_details_and_diagnostics_and_settles_them_with_one_commit() {
       diagnostics: Some(vec![first, next]),
     }
   );
-  // The slot never held them, so the settle commit only marks it done.
   let settled = run.finish().await;
   assert_eq!(
     settled[0]
@@ -601,9 +574,6 @@ async fn publishes_details_and_diagnostics_and_settles_them_with_one_commit() {
   run.harness.close(context()).await.unwrap();
 }
 
-/// The journal of a long streaming call: its start (the `running` slot,
-/// before the steps) and its settle; none of its many publications
-/// reaches storage.
 #[tokio::test(flavor = "multi_thread")]
 async fn a_long_streaming_call_commits_nothing_between_its_start_and_its_settle() {
   let run = drive(Truncation::default()).await;
@@ -611,7 +581,6 @@ async fn a_long_streaming_call_commits_nothing_between_its_start_and_its_settle(
     run.step(print_owned(format!("line {index}\n"))).await;
   }
   let settled = run.finish().await;
-  // Ops inside the call's slot; the round's own cleanup replaces `tools` whole.
   let touches_slot = |ops: &Vec<serde_json::Value>| {
     ops.iter().any(|op| {
       op[1]
@@ -674,7 +643,6 @@ async fn streams_partial_text_as_appends() {
   harness.close(context()).await.unwrap();
 }
 
-/// Memory storage that remembers whether each commit wrote `pi.live` as a base or a delta.
 struct RecordingStorage {
   inner: MemoryStorage,
   live_id: Arc<Mutex<Option<DocumentId>>>,
@@ -781,7 +749,6 @@ async fn stores_a_complete_base_exactly_in_the_commits_where_nothing_runs() {
     .wait(context())
     .await
     .unwrap();
-  // Publications follow their commits; wait until every recorded commit's value arrived.
   wait_for(
     || {
       let published = {
@@ -807,7 +774,6 @@ async fn stores_a_complete_base_exactly_in_the_commits_where_nothing_runs() {
       *kind
     })
     .collect();
-  // Bases at the handover, after each sequential tool, after the round, and when the run ends.
   assert!(
     kinds.iter().filter(|kind| **kind == "base").count() >= 5,
     "{kinds:?}"
@@ -879,7 +845,6 @@ async fn starts_calls_the_request_did_not_offer_as_done_and_marks_a_faulted_tool
         ],
     ])
   );
-  // The fault cleanup writes only the status.
   assert!(
     commits.contains(&vec![json(r#"["s",["tools",1,"status"],"done"]"#)]),
     "{commits:?}"
@@ -975,8 +940,6 @@ async fn settles_an_aborted_tools_slot_with_its_status_and_entry_only() {
     .find(|ops| is_abort_commit(ops))
     .cloned()
     .unwrap();
-  // The slot never held the progress: the abort marks it done and names
-  // its entry, which carries the output and the details.
   assert_eq!(abort_commit.len(), 2, "{abort_commit:?}");
   assert_contains_all(
     &abort_commit,

@@ -21,8 +21,6 @@ pub(crate) fn cli_mcp_manager(cwd: &std::path::Path, agent_dir: &std::path::Path
     get_user_servers: Box::new(move || {
       let settings = eukhe_core::settings::SettingsManager::create(&user_cwd, &user_agent_dir);
       let (servers, diagnostics) = eukhe_core::mcp::parse_user_servers(&settings.get_mcp_servers());
-      // The session's settings error row shows these to the user; this
-      // manager has no row of its own, so it logs them.
       for diagnostic in diagnostics {
         tracing::warn!(%diagnostic, "MCP server entry not used");
       }
@@ -38,7 +36,6 @@ pub(crate) fn cli_mcp_manager(cwd: &std::path::Path, agent_dir: &std::path::Path
   })
 }
 
-/// `/mcp login` / `/mcp logout` against one daemon's shared directories.
 #[derive(Clone)]
 pub struct TerminalMcpAuth {
   cwd: PathBuf,
@@ -53,30 +50,23 @@ impl TerminalMcpAuth {
     }
   }
 
-  /// The manager that resolves integrations like the session engine's gating: settings and builtin catalog.
   fn manager(&self) -> McpManager {
     cli_mcp_manager(&self.cwd, &self.agent_dir)
   }
 
-  /// Run one login against an injectable UI/transport (the product uses the inline panel).
   async fn login_with(
     &self,
     server: &str,
     ui: &dyn McpLoginUi,
     http: &dyn OAuthHttp,
   ) -> Result<String> {
-    // Unknown and non-OAuth servers fail with the TS wording
-    // (`runMcpLogin`'s provider lookup).
     let context = self.manager().login_context(server)?;
     context.run(ui, http).await?;
-    // TS: `Connected <name>.` after the post-login reload; the skill
-    // gating here resolves when the next session builds.
     Ok(format!(
       "Connected {server}. Its skill activates in new sessions (/new)."
     ))
   }
 
-  /// The login against the inline auth panel: progress, URL, paste fallbacks; never touches the terminal.
   async fn login_inner(
     &self,
     server: &str,
@@ -86,7 +76,6 @@ impl TerminalMcpAuth {
     self.login_with(server, &ui, &ReqwestOAuthHttp::new()).await
   }
 
-  /// The inline paste panel's flow: the one credential, bound to the endpoint, verified.
   async fn paste_inner(
     &self,
     server: &str,
@@ -137,8 +126,6 @@ impl TerminalMcpAuth {
     if let Some(error) = auth.load_error() {
       return Err(anyhow!("{error}")).context("could not load the stored credentials");
     }
-    // TS: `isAuthed` reads the store; a missing credential is a no-op
-    // notice, not an error.
     if auth.get_all().get(&provider).is_none() {
       return Ok(format!("{server} is not connected."));
     }
@@ -174,8 +161,6 @@ struct PanelMcpLoginUi {
 
 impl McpLoginUi for PanelMcpLoginUi {
   fn on_progress(&self, message: &str) {
-    // TS `showLoginDialog`'s `onProgress` arm: a `dialog.showProgress`
-    // line.
     self.panel.progress(message);
   }
 
@@ -216,7 +201,6 @@ impl McpLoginUi for PanelMcpLoginUi {
   }
 
   fn on_input_rejected(&self, reason: &str) {
-    // The warning row under the (re-)mounted paste field.
     self.panel.notice(reason);
   }
 }

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_endpoint_complete
-#
-# PROOF: the fixed parts strip off as they are spelled; the region is the
-# whole run of region chars before `.amazonaws.com` (awr.region_ep).
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

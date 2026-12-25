@@ -6,46 +6,31 @@ use super::catalog_schema::{AuthStrategy, ClientRegistration, McpServiceEntry, S
 use super::connection_store::McpConnectionRecord;
 use super::local_catalog::load_local_service_catalog;
 
-/// One merged-catalog entry projected onto the host descriptor shape
-/// (TS `McpServiceDescriptor`).
 #[derive(Debug, Clone, PartialEq)]
 // The mirrored TS API shape is deliberate (the booleans are the
 // product's own surface, not a refactor target).
 #[allow(clippy::struct_excessive_bools)]
 pub struct McpServiceDescriptor {
-  /// Stable service id; kernel dispatch id and `mcp:<serviceId>` key.
   pub service_id: String,
   pub label: String,
   pub aliases: Vec<String>,
   pub description: Option<String>,
   pub category: Option<String>,
   pub publisher: Option<String>,
-  /// Brand grouping id from the merged catalog (search groups by it).
   pub brand: Option<String>,
   pub docs_url: Option<String>,
   pub homepage: Option<String>,
   pub transport: DescriptorTransport,
   pub auth_strategy: AuthStrategy,
   pub client_registration: Option<ClientRegistration>,
-  /// Reviewed upstream scope hints; joined into the engine's requested
-  /// scopes when present and nothing is configured.
   pub reviewed_scopes: Vec<String>,
   pub setup: DescriptorSetup,
-  /// True only for entries whose provider OAuth metadata was reviewed
-  /// (`verification.status`); never a runtime/interop claim.
   pub metadata_reviewed: bool,
-  /// True for pre-catalog legacy built-ins; their ids stay reserved.
   pub legacy_builtin: bool,
-  /// True when the entry came from a user-declared local source.
   pub local_source: bool,
-  /// True when the service's source vanished; the descriptor is pinned to
-  /// the installed record's endpoint (manageable, never one-click
-  /// connectable).
   pub pinned_from_record: bool,
 }
 
-/// The transport the host can act on (TS descriptor mapping): a concrete
-/// http endpoint, or discovery-only shapes.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DescriptorTransport {
   Http { url: String },
@@ -56,7 +41,6 @@ pub enum DescriptorTransport {
 }
 
 impl DescriptorTransport {
-  /// The concrete endpoint when this transport carries one.
   pub fn endpoint(&self) -> Option<&str> {
     if let DescriptorTransport::Http { url } | DescriptorTransport::Sse { url } = self {
       Some(url)
@@ -66,20 +50,14 @@ impl DescriptorTransport {
   }
 }
 
-/// The paste-relevant setup projection (TS `McpServiceDescriptor["setup"]`).
 #[derive(Debug, Clone, PartialEq)]
 pub struct DescriptorSetup {
   pub status: SetupStatus,
   pub reason: Option<String>,
-  /// Setup fields the entry collects; credential kinds drive the paste flow.
   pub fields: Vec<super::catalog_schema::McpSetupField>,
 }
 
 impl McpServiceDescriptor {
-  /// Map one merged-catalog entry onto the descriptor shape
-  /// (TS `mapCatalogEntry`). `local_source` marks user-declared entries
-  /// (trusted by construction); `metadata_reviewed` mirrors the entry's
-  /// own review state and is never inferred for local files.
   pub fn from_entry(entry: &McpServiceEntry, local_source: bool) -> Self {
     let transport = match &entry.transport {
       super::catalog_schema::McpServiceTransport::Http { url } => {
@@ -123,10 +101,6 @@ impl McpServiceDescriptor {
     }
   }
 
-  /// The durable pin for an installed connection whose source vanished:
-  /// pinned to the endpoint the credential was verified against, keeps the
-  /// connection manageable (verify/disconnect) by its own id, and is never
-  /// one-click connectable (`pinned_from_record` is its own trust state).
   pub fn pinned_from_record(record: &McpConnectionRecord) -> Self {
     McpServiceDescriptor {
       service_id: record.service_id.clone(),
@@ -157,31 +131,20 @@ impl McpServiceDescriptor {
   }
 }
 
-/// Result of merging the compiled built-ins with the local sources: the
-/// descriptors plus visible wiring diagnostics.
 #[derive(Debug, Clone, Default)]
 pub struct McpCatalogResolution {
   pub descriptors: Vec<McpServiceDescriptor>,
   pub diagnostics: Vec<String>,
 }
 
-/// One local source: a file path plus whether the user DECLARED it (a
-/// declared-but-missing file is a visible diagnostic; the default
-/// `mcp-services.json` simply not existing is normal).
 #[derive(Debug, Clone)]
 pub struct LocalCatalogSource {
   pub path: PathBuf,
   pub declared: bool,
 }
 
-/// The bound on the merged catalog (TS `MAX_TOTAL_CATALOG_ENTRIES`): keeps
-/// discovery bounded while never trimming manageability.
 pub const MAX_TOTAL_CATALOG_ENTRIES: usize = 500;
 
-/// Resolve the merged service catalog: compiled built-ins, every declared
-/// local source, then the durable pins from existing connection records.
-/// First source wins per id; problems surface as visible diagnostics, never
-/// as failures.
 pub fn resolve_mcp_service_catalog(
   local_sources: &[LocalCatalogSource],
   records: &[McpConnectionRecord],
@@ -214,8 +177,6 @@ pub fn resolve_mcp_service_catalog(
     reserved.insert(entry.server.clone(), entry.label.clone());
     add_entry(entry, false, &mut by_id, &mut order, &mut diagnostics);
   }
-  // 2. Local sources: first source wins per id; one unreadable/invalid
-  //    source never blocks the rest.
   for source in local_sources {
     match load_local_service_catalog(&source.path, &reserved) {
       Ok(loaded) => {
@@ -233,7 +194,6 @@ pub fn resolve_mcp_service_catalog(
         }
       }
       Err(error) => {
-        // Bounded, visible, never a startup failure.
         let reason: String = error.to_string().chars().take(200).collect();
         diagnostics.push(format!(
           "MCP catalog source failed to load: {}: {reason}",
@@ -242,7 +202,6 @@ pub fn resolve_mcp_service_catalog(
       }
     }
   }
-  // 3. Durable pins: records of services the catalog no longer defines.
   for record in records {
     if by_id.contains_key(&record.service_id) {
       continue;
@@ -293,8 +252,6 @@ pub fn resolve_mcp_service_catalog(
   }
 }
 
-/// The default local source path beside the user's settings:
-/// `<agent-dir>/mcp-services.json`.
 pub fn default_local_catalog_source(agent_dir: &std::path::Path) -> LocalCatalogSource {
   LocalCatalogSource {
     path: agent_dir.join("mcp-services.json"),

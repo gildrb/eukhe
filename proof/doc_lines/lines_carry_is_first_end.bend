@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW lines_carry_is_first_end: the carry is the write's kept ending
-# of the same file, the first ending scanned byte by byte (the lemmas of
-# proof/doc_lines/lines_write_keeps.bend)
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines

@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW command_answers_declared_path
-#
-# PROOF of LAW command_answers_declared_path: an invariant of the walk:
-# every walk state names a declared path, or none (dp_st). The root and a
-# stray word name none; a word that names a child steps onto the entry the
-# search finds, whose path the table declares (the search is cmd_named:
-# LANamed.nm_search, LANamed.nm_named_decl); a word that names none stays
-# at the path walked (argument text, an unknown word), and so do empty
-# words and every word after (dp_step, dp_walk). The answer of a walk
-# names the path of its last state (dp_fin).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -17,8 +6,6 @@ import ../../laws/command/whole.bend as CommandWhole
 import ./base.bend as LA
 import ./base/named.bend as LANamed
 
-# the path a walk state names is declared (the root and a stray word name
-# none)
 def dp_st(+t: List<&2, Cmd.Ent>, s: Cmd.St) -> Bool:
   match s:
     case Cmd.Top{}:
@@ -32,7 +19,6 @@ def dp_st(+t: List<&2, Cmd.Ent>, s: Cmd.St) -> Bool:
     case Cmd.Stray{}:
       True{}
 
-# m is none, or an entry whose path t declares
 def dp_m(+t: List<&2, Cmd.Ent>, m: Maybe<&2, Cmd.Ent>) -> Bool:
   match m:
     case None{}:
@@ -48,7 +34,6 @@ def dp_named_at(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +q: List<&2, List<
       %Equal.sym(List<&2, List<&2, Nat>>, Cmd.Ent.path(e), Command.cmd_ent_path(e), LA.cb_ent_path(e)) : {Command.cmd_declared(t, _) == True{} : Bool}
       LANamed.nm_named_decl(t, q, w, e, hm)
 
-# the entry the search finds is declared
 def dp_search(+t: List<&2, Cmd.Ent>, +q: List<&2, List<&2, Nat>>, +w: List<&2, Nat>) -> {dp_m(t, Cmd.search(t, q, Cmd.lows(w))) == True{} : Bool}:
   %Equal.sym(Maybe<&2, Cmd.Ent>, Cmd.search(t, q, Cmd.lows(w)), CommandNamed.cmd_named(t, q, w), LANamed.nm_search(t, q, w)) : {dp_m(t, _) == True{} : Bool}
   dp_named_at(CommandNamed.cmd_named(t, q, w), t, q, w, {==})
@@ -71,7 +56,6 @@ def dp_walk_step(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, -q: List<&2, List
     case Some{e}:
       hm
 
-# a step keeps the invariant
 def dp_step(s: Cmd.St, +t: List<&2, Cmd.Ent>, w: List<&2, Nat>, h: {dp_st(t, s) == True{} : Bool}) -> {dp_st(t, Cmd.step(s, t, w)) == True{} : Bool}:
   match s:
     case Cmd.Top{}:
@@ -105,7 +89,6 @@ def dp_step(s: Cmd.St, +t: List<&2, Cmd.Ent>, w: List<&2, Nat>, h: {dp_st(t, s) 
         case Con{c, r}:
           {==}
 
-# ... and so does a walk
 def dp_walk(ws: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, +s: Cmd.St, h: {dp_st(t, s) == True{} : Bool}) -> {dp_st(t, Cmd.walk(ws, t, s)) == True{} : Bool}:
   match ws:
     case Nil{}:
@@ -120,7 +103,6 @@ def dp_fin_at(d: Bool, +t: List<&2, Cmd.Ent>, -q: List<&2, List<&2, Nat>>, h: {C
     case False{}:
       h
 
-# the answer of a walk names the path of its last state
 def dp_fin(s: Cmd.St, +t: List<&2, Cmd.Ent>, h: {dp_st(t, s) == True{} : Bool}) -> {CommandWhole.cmd_answer_declared(t, Cmd.finish(s, t)) == True{} : Bool}:
   match s:
     case Cmd.Top{}:

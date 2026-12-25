@@ -39,8 +39,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// A condition command that fails (exit 1) until its `n`th run, counting
-/// its runs in the file `runs` of the session cwd.
 fn nth_run(n: u32) -> String {
   format!("r=$(cat runs 2>/dev/null || echo 0); r=$((r+1)); echo $r > runs; test $r -ge {n}")
 }
@@ -49,7 +47,6 @@ fn answer(text: &str) -> FauxResponseStep {
   faux_assistant_message(text, FauxAssistantMessageOptions::default()).into()
 }
 
-/// A response whose request fails at the provider.
 fn failure() -> FauxResponseStep {
   faux_assistant_message(
     "",
@@ -62,8 +59,6 @@ fn failure() -> FauxResponseStep {
   .into()
 }
 
-/// A response that arrives once `release` is sent (or never, when the
-/// request is cancelled first); `reached` resolves once it is requested.
 fn gated(text: &str) -> (FauxResponseStep, watch::Receiver<bool>, watch::Sender<bool>) {
   let (reached, reached_rx) = watch::channel(false);
   let (release, released) = watch::channel(false);
@@ -75,7 +70,6 @@ fn gated(text: &str) -> (FauxResponseStep, watch::Receiver<bool>, watch::Sender<
     let text = text.clone();
     let pending: BoxFuture<'static, _> = async move {
       let open = async {
-        // A dropped sender never releases: wait for the cancel.
         if released.wait_for(|open| *open).await.is_err() {
           futures::future::pending::<()>().await;
         }
@@ -121,8 +115,6 @@ fn lab_config(
   let cwd = project(dir);
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
   std::fs::create_dir_all(&cwd).expect("cwd");
-  // A failed request ends its run at once: the loop counts failed turns,
-  // the provider retries are not under test.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "retry": { "enabled": false } }).to_string(),
@@ -145,8 +137,6 @@ fn lab_config(
   (config, provider)
 }
 
-/// Open (or reopen) the session of `dir` on a fresh faux model answering
-/// `responses` in order.
 async fn open_in(
   dir: &Path,
   storage: SessionStorage,
@@ -168,7 +158,6 @@ async fn open(responses: Vec<FauxResponseStep>) -> Lab {
 }
 
 impl Lab {
-  /// Run the session command `text`; its result row's text.
   async fn run(&self, text: &str) -> String {
     let command = classify_session_command(text).expect("a session command");
     let outcome =
@@ -198,7 +187,6 @@ impl Lab {
       .expect("the loop status")
   }
 
-  /// Wait until the loop's status meets `ready`.
   async fn until(&self, ready: impl Fn(&LoopStatus) -> bool) -> LoopStatus {
     let mut updates = watch_loop_updates(self.session.harness(), self.session.main().id(), cx())
       .expect("the loop watch");
@@ -210,10 +198,6 @@ impl Lab {
     }
   }
 
-  /// The user entries, oldest first: each text with the loop iteration
-  /// that sent it (`None`: the user's own). An iteration's text minus
-  /// its loop frame ([`bare`]): the protocol tests assert the prompt
-  /// they armed the loop with.
   async fn sent(&self) -> Vec<(String, Option<u64>)> {
     self
       .sent_raw()
@@ -223,7 +207,6 @@ impl Lab {
       .collect()
   }
 
-  /// The user entries as their transcript carries them, frames included.
   async fn sent_raw(&self) -> Vec<(String, Option<u64>)> {
     let page = self
       .session
@@ -256,7 +239,6 @@ impl Lab {
       .collect()
   }
 
-  /// The texts of the custom rows of `custom_type`, oldest first.
   async fn rows(&self, custom_type: &str) -> Vec<String> {
     let page = self
       .session
@@ -282,8 +264,6 @@ impl Lab {
     self.rows(LOOP_NOTICE_CUSTOM_TYPE).await
   }
 
-  /// The user's interrupt, as the abort command sends it: the loop
-  /// pauses, then the run is aborted.
   async fn interrupt(&self) {
     let main = self.session.main();
     interrupt_loop(self.session.harness(), &main, cx())
@@ -295,7 +275,6 @@ impl Lab {
       .expect("abort");
   }
 
-  /// Write `doc` as the loop of the main conversation.
   async fn write_loop(&self, doc: LoopDoc) {
     let main = self.session.main();
     let conversation_id = main.id();
@@ -324,8 +303,6 @@ fn sends(text: &str, iterations: &[u64]) -> Vec<(String, Option<u64>)> {
     .collect()
 }
 
-/// An iteration's text minus its loop frame (`drive::LOOP_FRAME_END`
-/// closes it). The user's own entries carry no frame and pass through.
 fn bare(text: &str) -> &str {
   match text.split_once("\n[/loop]\n") {
     Some((_, prompt)) => prompt,
@@ -333,8 +310,6 @@ fn bare(text: &str) -> &str {
   }
 }
 
-/// Loop `t` in the turn of iteration `iteration`, prompt `go`, with
-/// `remaining` automatic iterations left and no condition.
 fn loop_in_turn(iteration: u64, remaining: Option<u64>) -> LoopDoc {
   LoopDoc {
     state: LoopState {
@@ -358,14 +333,8 @@ fn until(command: &str) -> Option<LoopCondition> {
   })
 }
 
-/// The owner's message that once ran the word `you` as a command.
 const OWNERS_CONDITION: &str = "you should definitely be iterating on that skill until it works reliably. you should and could test this out on the https://github.com/gildrb/dotfiles repository.";
 
-/// L1, L3: a condition in words is no command: `/loop --until <words>`
-/// sends the words as the prompt, and after every turn a model judge
-/// (one request with the condition, the final answer and the workspace's
-/// changes) decides it; its ruling ends the loop, reported as a model's
-/// judgment. The owner's exact message.
 #[tokio::test]
 async fn a_condition_in_words_is_decided_by_a_model_judge() {
   let lab = open(vec![
@@ -416,8 +385,6 @@ async fn a_condition_in_words_is_decided_by_a_model_judge() {
   lab.close().await;
 }
 
-/// L3: a judge that answers neither PASS nor FAIL is a broken check: the
-/// loop ends at once and says the judge could not decide.
 #[tokio::test]
 async fn a_judge_that_cannot_decide_ends_the_loop() {
   let lab = open(vec![answer("one"), answer("Maybe."), answer("no")]).await;
@@ -449,9 +416,6 @@ async fn a_judge_that_cannot_decide_ends_the_loop() {
   lab.close().await;
 }
 
-/// L1-L3: `/loop --until` sends its prompt again after every turn until
-/// the command succeeds: three turns for a condition met at its third
-/// check, the same text each time, one end row, the evidence kept.
 #[tokio::test]
 async fn a_loop_repeats_until_its_condition_command_succeeds() {
   let lab = open(vec![
@@ -505,7 +469,6 @@ async fn a_loop_repeats_until_its_condition_command_succeeds() {
       Some(LoopLimit::Iterations { iterations: 10 }),
     )
   );
-  // The condition command ran once per turn, and not before the first.
   assert_eq!(
     std::fs::read_to_string(project(lab.dir.path()).join("runs"))
       .expect("runs")
@@ -516,8 +479,6 @@ async fn a_loop_repeats_until_its_condition_command_succeeds() {
   lab.close().await;
 }
 
-/// L4: a count bounds the automatic iterations: `/loop 2` sends the prompt
-/// twice more after the first turn, then ends as out of turns.
 #[tokio::test]
 async fn a_count_bounds_the_automatic_iterations() {
   let lab = open(vec![answer("1"), answer("2"), answer("3"), answer("no")]).await;
@@ -542,12 +503,6 @@ async fn a_count_bounds_the_automatic_iterations() {
   lab.close().await;
 }
 
-/// L4: the session's budget decides whether it funds the next iteration:
-/// with three model requests set for every run of the session (as a flag
-/// sets them; the whole `/loop` is one run, B15), `/loop 10 go` runs two
-/// turns (one request each); the request left is the final answer's, so
-/// long before its count the loop ends as out of budget: no further
-/// request reaches the provider.
 #[tokio::test]
 async fn a_loop_stops_when_the_budget_funds_no_further_turn() {
   let lab = open(vec![
@@ -580,15 +535,10 @@ async fn a_loop_stops_when_the_budget_funds_no_further_turn() {
       end: LoopEnd::OutOfBudget
     }
   );
-  // No third request reached the provider.
   assert_eq!(lab.provider.get_pending_response_count(), 3);
   lab.close().await;
 }
 
-/// L4: a budget whose tool calls are spent funds no further turn: with one
-/// tool call set for every run of the session, `/loop 10 go` ends as out
-/// of budget after the turn that spent it, though model requests are left,
-/// instead of sending the prompt again to a model that can run no tool.
 #[tokio::test]
 async fn a_loop_stops_when_the_budget_has_no_tool_call_left() {
   let lab = open(vec![
@@ -649,8 +599,6 @@ async fn a_loop_stops_when_the_budget_has_no_tool_call_left() {
   lab.close().await;
 }
 
-/// L1, L2: `/loop` with no prompt waits; the next prompt the user sends
-/// becomes the loop's prompt and is the first iteration.
 #[tokio::test]
 async fn an_armed_loop_repeats_the_next_prompt_of_the_user() {
   let lab = open(vec![answer("1"), answer("2"), answer("no")]).await;
@@ -686,9 +634,6 @@ async fn an_armed_loop_repeats_the_next_prompt_of_the_user() {
   lab.close().await;
 }
 
-/// L1, L2: an earlier run and its queued input are not the next prompt,
-/// even if they finish after arming. All input timestamps are identical
-/// and behind the loop clock.
 #[tokio::test]
 async fn an_armed_loop_uses_admission_order_not_the_clock() {
   let (first, mut reached, release) = gated("one");
@@ -742,9 +687,6 @@ async fn an_armed_loop_uses_admission_order_not_the_clock() {
   lab.close().await;
 }
 
-/// L3: a condition command the shell cannot run (exit 127: not found)
-/// ends the loop as a broken check, with the broken-check line; it is
-/// never read as "not yet".
 #[tokio::test]
 async fn a_broken_condition_ends_the_loop() {
   let lab = open(vec![answer("1"), answer("no")]).await;
@@ -771,13 +713,9 @@ async fn a_broken_condition_ends_the_loop() {
   lab.close().await;
 }
 
-/// L3: a failing command (any nonzero exit but 126 and 127, here exit 3)
-/// shows an `--until` condition does not hold yet: the loop goes on until
-/// the command exits 0.
 #[tokio::test]
 async fn a_failing_condition_is_not_yet() {
   let lab = open(vec![answer("1"), answer("2"), answer("no")]).await;
-  // Exits 3 at its first run, 0 from the second.
   let check =
     "r=$(cat runs 2>/dev/null || echo 0); r=$((r+1)); echo $r > runs; test $r -ge 2 || exit 3";
   lab.run(&format!("/loop --until '{check}' go")).await;
@@ -791,12 +729,9 @@ async fn a_failing_condition_is_not_yet() {
   lab.close().await;
 }
 
-/// L3: `--while` goes on while the command succeeds and stops once it
-/// fails, with the while-condition end line.
 #[tokio::test]
 async fn a_while_loop_stops_once_its_command_fails() {
   let lab = open(vec![answer("1"), answer("2"), answer("no")]).await;
-  // Succeeds at its first run, fails (exit 1) from the second.
   let check = "r=$(cat runs 2>/dev/null || echo 0); r=$((r+1)); echo $r > runs; test $r -lt 2";
   lab.run(&format!("/loop --while '{check}' go")).await;
   lab.idle().await;
@@ -809,9 +744,6 @@ async fn a_while_loop_stops_once_its_command_fails() {
   lab.close().await;
 }
 
-/// L1, L6: `/loop` while a loop is on ends it, once; the turn in flight
-/// runs to its end and nothing follows it; `/loop --stop` then finds no
-/// loop and starts none.
 #[tokio::test]
 async fn loop_again_ends_the_loop_once() {
   let (first, mut reached, release) = gated("1");
@@ -832,15 +764,11 @@ async fn loop_again_ends_the_loop_once() {
     }
   );
   assert_eq!(lab.run("/loop --stop").await, "Loop mode is not enabled.");
-  // The command reports its own end: no second end row.
   assert_eq!(lab.notices().await, Vec::<String>::new());
   assert_eq!(lab.provider.get_pending_response_count(), 1);
   lab.close().await;
 }
 
-/// L5: the user's interrupt while a turn of the loop runs pauses the
-/// loop: nothing starts by itself; the next prompt the user sends becomes
-/// the loop's prompt and the loop goes on inside its count.
 #[tokio::test]
 async fn the_users_interrupt_in_a_turn_pauses_the_loop_until_the_user_prompts() {
   let (stuck, mut reached, _release) = gated("never");
@@ -882,8 +810,6 @@ async fn the_users_interrupt_in_a_turn_pauses_the_loop_until_the_user_prompts() 
   lab.close().await;
 }
 
-/// L5: the user's interrupt while the condition command runs pauses the
-/// loop too: the command's late answer starts nothing.
 #[tokio::test]
 async fn the_users_interrupt_in_the_check_pauses_the_loop() {
   let lab = open(vec![answer("1"), answer("no")]).await;
@@ -901,10 +827,6 @@ async fn the_users_interrupt_in_the_check_pauses_the_loop() {
   lab.close().await;
 }
 
-/// L5: an abort of the run that is not the user's interrupt (a session
-/// replaced, a tree move, a host that stopped a hung run) is a failed
-/// turn: the loop counts it and goes on with the next iteration; it never
-/// waits for a user who is not there.
 #[tokio::test]
 async fn an_abort_that_is_not_the_users_is_a_failed_turn() {
   let (stuck, mut reached, _release) = gated("never");
@@ -940,9 +862,6 @@ async fn an_abort_that_is_not_the_users_is_a_failed_turn() {
   lab.close().await;
 }
 
-/// L5, L7: a worker that closes its session aborts the run first; the
-/// reopened session takes the cut turn up as a failed turn and the loop
-/// goes on, without the user.
 #[tokio::test]
 async fn a_turn_a_close_cut_is_taken_up_as_a_failed_turn() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -962,8 +881,6 @@ async fn a_turn_a_close_cut_is_taken_up_as_a_failed_turn() {
     .wait_for(|reached| *reached)
     .await
     .expect("the turn runs");
-  // The worker's close: the close begins, the run is aborted, the
-  // session closes.
   lab.session.deps().begin_close().await;
   lab
     .session
@@ -999,9 +916,6 @@ async fn a_turn_a_close_cut_is_taken_up_as_a_failed_turn() {
   lab.close().await;
 }
 
-/// L7: a turn that settled while no worker carried the loop (its answer
-/// is on record, the loop was never told) is taken up at open as a turn
-/// that ran: the loop goes on to its next iterations.
 #[tokio::test]
 async fn a_restart_takes_up_a_turn_that_ran_and_goes_on() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1015,7 +929,6 @@ async fn a_restart_takes_up_a_turn_that_ran_and_goes_on() {
     session,
     provider,
   };
-  // Iteration 1 of loop `t` ran to its answer before the loop knew.
   lab
     .session
     .main()
@@ -1069,13 +982,9 @@ async fn a_restart_takes_up_a_turn_that_ran_and_goes_on() {
   lab.close().await;
 }
 
-/// L4, L5: a submission the session refuses (its request id names a
-/// write) is a failed turn, at a take-up and at the next iteration alike:
-/// the loop counts each and goes on; the first one it can send runs.
 #[tokio::test]
 async fn a_refused_submission_is_a_failed_turn() {
   let lab = open(vec![answer("three"), answer("no")]).await;
-  // The resends of iterations 1 and 2 of loop `t` are refused.
   for request_id in ["loop:t:1:1", "loop:t:2:1"] {
     let entry = custom_entry_draft(
       "taken",
@@ -1098,7 +1007,6 @@ async fn a_refused_submission_is_a_failed_turn() {
       .await
       .expect("the write");
   }
-  // A compaction cut iteration 1: its release sends it again.
   lab
     .write_loop(LoopDoc {
       held: true,
@@ -1132,9 +1040,6 @@ async fn a_refused_submission_is_a_failed_turn() {
   lab.close().await;
 }
 
-/// L4: a failed turn does not end the loop, three in a row do: the loop
-/// sends its prompt again after the first and the second failure and
-/// gives up at the third.
 #[tokio::test]
 async fn three_failed_turns_in_a_row_end_the_loop() {
   let lab = open(vec![failure(), failure(), failure(), answer("no")]).await;
@@ -1166,11 +1071,6 @@ async fn three_failed_turns_in_a_row_end_the_loop() {
   lab.close().await;
 }
 
-/// L4, L10: a duration whose end lies past the wire's largest number
-/// (`/loop 27777777h`: the clock plus the span has 15 digits) sets no
-/// deadline, and the loop goes on. It once stored the clock plus the
-/// span, which the core then refused to read back: the loop never sent
-/// its second iteration.
 #[tokio::test]
 async fn a_duration_past_the_wire_keeps_the_loop_going() {
   let lab = open(vec![
@@ -1205,11 +1105,6 @@ async fn a_duration_past_the_wire_keeps_the_loop_going() {
   lab.close().await;
 }
 
-/// An iteration's submitted text carries the loop's frame: which
-/// iteration, the condition that ends the loop, the last check's
-/// outcome, and the never-a-new-message instruction. A bare repetition
-/// reads as a fresh message from the user, and the model answers the
-/// repetition instead of the condition.
 #[tokio::test]
 async fn an_iterations_prompt_carries_the_loop_frame() {
   let lab = open(vec![
@@ -1260,9 +1155,6 @@ async fn an_iterations_prompt_carries_the_loop_frame() {
   lab.close().await;
 }
 
-/// L8: a message the user queues while a turn of the loop runs is not
-/// lost and not overtaken: it runs before the next iteration, and the
-/// loop keeps its own prompt.
 #[tokio::test]
 async fn a_queued_user_message_runs_before_the_next_iteration() {
   let (first, mut reached, release) = gated("1");
@@ -1314,10 +1206,6 @@ async fn a_queued_user_message_runs_before_the_next_iteration() {
   lab.close().await;
 }
 
-/// L7: a session that closes with iteration 2 in flight (a worker crash)
-/// reopens with the same loop at the same iteration: the turn in flight
-/// resumes, its prompt is not sent again, and the loop runs on to its
-/// confirmed end.
 #[tokio::test]
 async fn a_loop_resumes_at_the_same_iteration_after_a_crash() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1344,7 +1232,6 @@ async fn a_loop_resumes_at_the_same_iteration_after_a_crash() {
     (LoopPhase::Turn, 2, Some(LoopVerdict::Refuted))
   );
   assert_eq!(lab.sent().await, sends("fix it", &[1, 2]));
-  // The crash: the session closes with the run in flight.
   lab.session.close(cx()).await.expect("close");
 
   let (session, provider) = open_in(
@@ -1383,11 +1270,6 @@ async fn a_loop_resumes_at_the_same_iteration_after_a_crash() {
   lab.close().await;
 }
 
-/// L7: a session that closes while the condition command runs reopens
-/// judging the same iteration: the check runs again and no iteration is
-/// repeated. The check runs at the final answer, before the Harness
-/// commits that answer, so the resumed generation asks the model for it
-/// once more (the one request this crash costs; no tool runs again).
 #[tokio::test]
 async fn a_crash_in_the_check_runs_the_check_again() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -1395,7 +1277,6 @@ async fn a_crash_in_the_check_runs_the_check_again() {
     dir: dir.path().join("session"),
     fsync: true,
   };
-  // Waits for the file `go`, then succeeds.
   let check = "while [ ! -f go ]; do sleep 0.05; done";
   let (session, provider) = open_in(dir.path(), storage(), vec![answer("one")]).await;
   let lab = Lab {
@@ -1440,9 +1321,6 @@ async fn a_crash_in_the_check_runs_the_check_again() {
   lab.close().await;
 }
 
-/// L9: while the loop runs, its status says why: the iteration in
-/// flight, what is left, the condition, and the last evidence read with
-/// its verdict; `/loop --status` spells it.
 #[tokio::test]
 async fn the_status_says_why_the_loop_still_runs() {
   let (stuck, mut reached, release) = gated("2");
@@ -1486,9 +1364,6 @@ async fn the_status_says_why_the_loop_still_runs() {
   lab.close().await;
 }
 
-/// A manual compaction cuts the turn in flight: held, the loop does not
-/// count the abort as a failed turn, and sends the cut turn again as the
-/// same iteration.
 #[tokio::test]
 async fn a_compaction_sends_the_cut_turn_again() {
   let (stuck, mut reached, _release) = gated("never");
@@ -1525,8 +1400,6 @@ async fn a_compaction_sends_the_cut_turn_again() {
   lab.close().await;
 }
 
-/// Malformed arguments fail with the malformed-arguments message and start
-/// nothing.
 #[tokio::test]
 async fn malformed_arguments_start_no_loop() {
   let lab = open(vec![answer("no")]).await;

@@ -4,15 +4,8 @@ use crate::theme::ThemeColor;
 use crate::{Line, Span};
 
 impl AgentView {
-  /// Render the dock: the pinned agents block (while anything runs), the
-  /// queued-input strip, the autocomplete overlay (when showing), the
-  /// composer, and the status line under it.
   pub fn render_dock(&mut self, width: usize) -> Vec<Line> {
-    // The pinned agents block heads the dock (omp's subagent HUD above
-    // the editor), in fullscreen and inline alike.
     let mut lines = self.render_agents_panel(width);
-    // The queued-input strip sits directly above the prompt (TS
-    // `queuedMessagesContainer` above the editor).
     let browse_key = {
       let kb = self.editor.keybindings();
       kb.key_text("app.message.navigateOlder")
@@ -58,13 +51,10 @@ impl AgentView {
         lines.extend(rows);
       }
     }
-    // The `/speed` footer (TS `footerSlot`, the main container's last
-    // child): a dim row only while the display is on with a sample.
     lines.extend(self.speed_footer(width));
     lines
   }
 
-  /// The `/speed` footer row, when the display is on with a sample.
   pub(super) fn speed_footer(&self, width: usize) -> Option<Line> {
     self
       .chrome
@@ -73,14 +63,11 @@ impl AgentView {
       .map(|speed| crate::chrome::render_speed_footer(speed, &self.theme, width))
   }
 
-  /// Whether the pinned agents block shows (something runs and the
-  /// setting leaves it on): the block's durations tick while it does.
   #[must_use]
   pub fn agents_panel_shown(&self) -> bool {
     self.agents_panel.shown(self.pinned_agents)
   }
 
-  /// The pinned agents block's rows at this frame's clock.
   fn render_agents_panel(&self, width: usize) -> Vec<Line> {
     if !self.agents_panel_shown() {
       return Vec::new();
@@ -116,12 +103,7 @@ impl AgentView {
     )
   }
 
-  /// The composer (omp `composer.shape: borderless`): the `> ` prompt
-  /// row and its wrapped rows, the queue-browse header above them while
-  /// a parked message is selected.
   fn render_editor_surface(&mut self, width: usize) -> (Vec<Line>, Option<(usize, usize)>) {
-    // TS `getQueueSelectionHeader` (the editor's header line while a
-    // parked message is selected): the dim browse text.
     let header = self.queue_selected.as_ref().map(|selected| {
       let keys = {
         let kb = self.editor.keybindings();
@@ -154,9 +136,6 @@ impl AgentView {
     (surface.rows, surface.cursor)
   }
 
-  /// The `/reload` box (TS `handleReloadCommand`): `DynamicBorder`, blank,
-  /// the muted message, blank, `DynamicBorder` -- the editor container's
-  /// replacement while the reload runs.
   pub(super) fn render_reload_box(&self, message: &str, width: usize) -> Vec<Line> {
     let border = self.theme.fg_style(ThemeColor::Border);
     let muted = self.theme.fg_style(ThemeColor::Muted);

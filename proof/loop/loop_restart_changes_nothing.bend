@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW loop_restart_changes_nothing
-#
-# PROOF: the state is opened and its phase split: Lp.restart rebuilds the
-# same state in each phase.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

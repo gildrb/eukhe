@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW tool_result_spec
-#
-# PROOF: induction on the blocks: the plan answers a text block Keep and
-# an image block the line when the result is an error, else Keep (trs.pic),
-# so each block applied is the spec's block; the rest by induction.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../spec/harness/tool_result.bend as S
 import ../../laws/tool_result.bend as ToolResult
 
-# an image applied with its answer is the spec's block
 def trs.pic(err: Bool, +i: Nat) -> {Tr.apply.one(Tr.Pic{i}, Tr.plan.one(True{}, err)) == S.block(err, Tr.Pic{i}) : Tr.Blk}:
   match err:
     case True{}:

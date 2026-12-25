@@ -19,7 +19,6 @@ const rise = stylex.keyframes({
   to: { opacity: 1, transform: "translate(-50%, -50%) scale(1)" },
 });
 
-/** The look of every dialog: a scrim, and a raised card centred over it. */
 export const dialog = stylex.create({
   overlay: {
     position: "fixed",

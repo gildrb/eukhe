@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_error_reply
-#
-# PROOF: an error reply is no stop and no length stop, so its usage test is false whatever the window (LA.ovb.and_false), and the reply is its message test (LA.ovb.or_false).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

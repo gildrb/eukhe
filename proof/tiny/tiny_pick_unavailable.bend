@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW tiny_pick_unavailable
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny
 import ./base.bend as LA
 
-# a scan with no model of the chain available ends in Unavailable
 def pn.go_un(chain: List<&2, Nat>, +up: List<&2, Nat>, hit: Bool, eh: {Tn.up.at(chain, up) == hit : Bool}, none: {Tn.none_up(chain, up) == True{} : Bool}) -> {Tn.pick.go(chain, up, hit) == Tn.Unavailable{} : Tn.Pick}:
   match chain:
     case Nil{}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_cut_full_compacts
-#
-# PROOF: the model's window test is the spec's, so the stop is full (LC.stc.full): the window is spent and a compaction can run (LA.stb.and_l, LA.stb.and_r), so the walk's LengthStop continues it, and the ladder, reading the same window, compacts (LC.stc.compacts); the reply is the cut overflow, whose step computes.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/recovery.bend as RnRecovery

@@ -101,7 +101,6 @@ fn validates_persisted_version_semantics() {
   })
   .unwrap_err();
   assert!(error.to_string().contains("positive integer"));
-  // `version: 1.5` is not a `u64`; the TS runtime check has no Rust counterpart.
   assert_eq!(
     SessionDoc::define(singleton("")).unwrap().definition().kind,
     ""
@@ -254,7 +253,6 @@ fn erases_definitions_for_the_session() {
 
 #[test]
 fn identifies_addresses_like_json_stringify() {
-  // Expected strings are `JSON.stringify([kind, scope.kind, owner, key ?? null])` from node.
   let resolved = resolve_token_address(&SESSION_DOC, ());
   assert_eq!(resolved.id, r#"["t.session","session",null,null]"#);
   let address = DocumentAddress {
@@ -299,7 +297,6 @@ fn resolves_erased_arguments() {
     resolved,
     resolve_token_address(&CONVERSATION_FAMILY, (ConversationId::from_number(2), "k"))
   );
-  // Singletons ignore the key; Session documents take no owner.
   assert_eq!(
     resolve_address(&LATEST_DOC, Some(2), Some("k"))
       .unwrap()
@@ -402,7 +399,6 @@ fn checks_versions_and_materializes_with_migrate() {
       .to_string(),
     "Document 9 (t.session) requires migration from version 1"
   );
-  // The current version is returned as the same shared value.
   let same = materialize_document_value(&SESSION_DOC, &stored_record, 1, &value).unwrap();
   assert!(Arc::ptr_eq(&same, &value));
 

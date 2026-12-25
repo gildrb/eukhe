@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_note_in_place
-#
-# PROOF: the notes are one report a file (dcq.notes); the report in a file's place is the report of its fate (dcq.rep_at), its own note (dcq.own).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

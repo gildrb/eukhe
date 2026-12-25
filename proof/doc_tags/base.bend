@@ -1,11 +1,3 @@
-# eukhe: shared lemmas of the doc_tags proofs (F3, tags and grep's tags)
-#
-# The scan codec of bend/ffi_doc_tags.bend against the spec's spelling
-# (laws/doc_tags.bend sp_w_scan, sp_w_req), both directions: a spelled
-# scan or request reads back (ptg.scan_rt, ptg.go_rt), and a decoder
-# answers Got only for a spelled input (ptg.scan, ptg.req). The reply's
-# encoder equals the spec's (ptg.reply).
-
 import Base
 import ../../bend/doc_tags.bend as Dt
 import ../../bend/ffi_doc_tags.bend as FDt
@@ -20,13 +12,6 @@ import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/wire.bend as LWire
 
-# Logic
-# -----
-
-# Reply
-# -----
-
-# the spec's items of a list of fates, then rest
 def ptg.fitems(xs: List<&2, Dt.Fate>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -34,7 +19,6 @@ def ptg.fitems(xs: List<&2, Dt.Fate>, rest: String) -> String:
     case Con{x, t}:
       DocTags.sp_w_fate(x, ptg.fitems(t, rest))
 
-# one step of the entry's reply encoder is the spec's
 def ptg.fput_step(x: Dt.Fate, -n: Nat, -r: String) -> {Wr.put_list.step(~Dt.Fate, ~FDt.put_fate, x, (n, r)) == (1n+n, DocTags.sp_w_fate(x, r)) : Nat & String}:
   match x:
     case Dt.Tagged{}:
@@ -62,22 +46,16 @@ def ptg.sput_go(xs: List<&2, Dt.Fate>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Fate, ~DocTags.sp_w_fate, t, rest), (List.length(&2, Dt.Fate, t), ptg.fitems(t, rest)), ptg.sput_go(t, rest)) : {Wr.put_list.step(~Dt.Fate, ~DocTags.sp_w_fate, x, _) == (1n+List.length(&2, Dt.Fate, t), DocTags.sp_w_fate(x, ptg.fitems(t, rest))) : Nat & String}
       {==}
 
-# the entry's reply encoder is the spec's
 def ptg.reply(+xs: List<&2, Dt.Fate>, -rest: String) ->
   {Wr.put_list(~Dt.Fate, ~FDt.put_fate, xs, rest) == Wr.put_list(~Dt.Fate, ~DocTags.sp_w_fate, xs, rest) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Fate, ~FDt.put_fate, xs, rest), (List.length(&2, Dt.Fate, xs), ptg.fitems(xs, rest)), ptg.fput_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_list(~Dt.Fate, ~DocTags.sp_w_fate, xs, rest) : String}
   %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Fate, ~DocTags.sp_w_fate, xs, rest), (List.length(&2, Dt.Fate, xs), ptg.fitems(xs, rest)), ptg.sput_go(xs, rest)) : {Wr.put_list.fin((List.length(&2, Dt.Fate, xs), ptg.fitems(xs, rest))) == Wr.put_list.fin(_) : String}
   {==}
 
-# the entry's reply is a count, then the items: never the error form
 def ptg.reply_not_err(+xs: List<&2, Dt.Fate>, +rest: String) -> {LawsBase.wire_opens_err(Wr.put_list(~Dt.Fate, ~FDt.put_fate, xs, rest)) == False{} : Bool}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Fate, ~FDt.put_fate, xs, rest), (List.length(&2, Dt.Fate, xs), ptg.fitems(xs, rest)), ptg.fput_go(xs, rest)) : {LawsBase.wire_opens_err(Wr.put_list.fin(_)) == False{} : Bool}
   Wire.wire_nat_not_err(List.length(&2, Dt.Fate, xs), ptg.fitems(xs, rest))
 
-# Request: spelled requests read back
-# -----------------------------------
-
-# the spec's items of a list of scans, then rest
 def ptg.items(xs: List<&2, Dt.Scan>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -94,13 +72,11 @@ def ptg.put_go(xs: List<&2, Dt.Scan>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Scan, ~DocTags.sp_w_scan, t, rest), (List.length(&2, Dt.Scan, t), ptg.items(t, rest)), ptg.put_go(t, rest)) : {Wr.put_list.step(~Dt.Scan, ~DocTags.sp_w_scan, x, _) == (1n+List.length(&2, Dt.Scan, t), DocTags.sp_w_scan(x, ptg.items(t, rest))) : Nat & String}
       {==}
 
-# a request is its count, then its items
 def ptg.put(+xs: List<&2, Dt.Scan>, -rest: String) ->
   {DocTags.sp_w_req(xs, rest) == Wr.put_nat(List.length(&2, Dt.Scan, xs), ptg.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dt.Scan, ~DocTags.sp_w_scan, xs, rest), (List.length(&2, Dt.Scan, xs), ptg.items(xs, rest)), ptg.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Dt.Scan, xs), ptg.items(xs, rest)) : String}
   {==}
 
-# a spelled scan reads back
 def ptg.scan_rt(x: Dt.Scan, +rest: String) -> {FDt.get_scan(DocTags.sp_w_scan(x, rest)) == Wr.Got{x, rest} : Wr.Dec<Dt.Scan>}:
   match x:
     case Dt.Part{}:
@@ -111,7 +87,6 @@ def ptg.scan_rt(x: Dt.Scan, +rest: String) -> {FDt.get_scan(DocTags.sp_w_scan(x,
       %Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(u, rest)), Wr.Got{u, rest}, Wire.wire_bool_round_trip(u, rest)) : {FDt.get_scan.whole(_) == Wr.Got{Dt.Whole{u}, rest} : Wr.Dec<Dt.Scan>}
       {==}
 
-# the item loop reads back x then t
 def ptg.go_rt(+t: List<&2, Dt.Scan>, +x: Dt.Scan, +rest: String) ->
   {Wr.get_list.go(~Dt.Scan, ~FDt.get_scan, List.length(&2, Dt.Scan, t), FDt.get_scan(DocTags.sp_w_scan(x, ptg.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Dt.Scan>>}:
   match t:
@@ -124,10 +99,6 @@ def ptg.go_rt(+t: List<&2, Dt.Scan>, +x: Dt.Scan, +rest: String) ->
       %Equal.sym(Wr.Dec<List<&2, Dt.Scan>>, Wr.get_list.go(~Dt.Scan, ~FDt.get_scan, List.length(&2, Dt.Scan, u), FDt.get_scan(r2)), Wr.Got{y <> u, rest}, ptg.go_rt(u, y, rest)) : {Wr.get_list.cons(Dt.Scan, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Dt.Scan>>}
       {==}
 
-# Request: only spelled requests decode
-# -------------------------------------
-
-# what a scan decoder answer says about its input s
 def ptg.SP(s: String, d: Wr.Dec<Dt.Scan>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -161,11 +132,9 @@ def ptg.start(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# a scan decoded is spelled
 def ptg.scan(+s: String) -> ptg.SP(s, FDt.get_scan(s)):
   ptg.start(s, Wr.get_nat(s), {==})
 
-# what the item loop's answer says about its input s (m + 1 items)
 def ptg.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Dt.Scan>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -184,7 +153,6 @@ def ptg.step(-s: String, +x: Dt.Scan, +s3: String, -k: Nat, ex: {s == DocTags.sp
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled items
 def ptg.loop(m: Nat, cur: Wr.Dec<Dt.Scan>, +s: String, pc: ptg.SP(s, cur)) ->
   ptg.PL(s, m, Wr.get_list.go(~Dt.Scan, ~FDt.get_scan, m, cur)):
   match m cur:
@@ -198,7 +166,6 @@ def ptg.loop(m: Nat, cur: Wr.Dec<Dt.Scan>, +s: String, pc: ptg.SP(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a request decoder answer says about its input s
 def ptg.LS(s: String, d: Wr.Dec<List<&2, Dt.Scan>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -248,6 +215,5 @@ def ptg.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and its count fits
 def ptg.req(+s: String) -> ptg.LS(s, FDt.get_req(s)):
   ptg.top(s, Wr.get_nat(s), {==})

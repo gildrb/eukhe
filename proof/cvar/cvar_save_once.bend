@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cvar_save_once
-# The sets of x in the dropped store, then in the write (LS.sv.sets_app):
-# none left (LS.sv.sets_drop), then the write itself.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

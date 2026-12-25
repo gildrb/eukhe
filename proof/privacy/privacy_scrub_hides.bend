@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW privacy_scrub_hides
-#
-# PROOF: each value's token is mapped exactly when its class maps back
-# (psc.tok_ok): ptx.shape.
-
 import Base
 import ../../bend/privacy/token.bend as Tk
 import ./base/text.bend as LPx

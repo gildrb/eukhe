@@ -4,17 +4,10 @@ use super::{
   Line, Span, Theme, ThemeColor,
 };
 
-/// The table's column width caps: the schedule expression and the label
-/// shrink to their content, the next-run column is the fixed natural
-/// language cell, and the status word keeps its own width.
 const INTERVAL_CAP: usize = 18;
 const LABEL_CAP: usize = 32;
-/// The next-run column's fixed cell: wide enough for its header and every
-/// countdown the schedule can produce (the next run is bounded within a
-/// year, so at most "in 365d").
 const NEXT_RUN_CELL: usize = 8;
 
-/// The delivery word (TS: `follow_up` renders `follow-up`).
 fn delivery_label(entry: &HeartbeatEntry) -> &'static str {
   match entry.job.delivery_mode {
     Some(DeliveryMode::FollowUp) => "follow-up",
@@ -22,9 +15,6 @@ fn delivery_label(entry: &HeartbeatEntry) -> &'static str {
   }
 }
 
-/// The detail drill-in's labeled pairs (the `/model` picker's
-/// detail-block idiom): who created the heartbeat and the structured
-/// schedule facts.
 pub(super) fn detail_pairs(
   entry: &HeartbeatEntry,
   schedule: String,
@@ -50,9 +40,6 @@ pub(super) fn detail_pairs(
   pairs
 }
 
-/// The schedule fact for the drill-in's pairs: the human-readable form,
-/// with the raw cron riding beside it whenever the interpretation covers
-/// it (the storage format stays reachable, "every 2 minutes (*/2 * * * *)").
 fn human_schedule_pair(entry: &HeartbeatEntry, human: String) -> String {
   let expression = entry.job.schedule_expression.trim();
   if human == expression {
@@ -62,8 +49,6 @@ fn human_schedule_pair(entry: &HeartbeatEntry, human: String) -> String {
   }
 }
 
-/// Render a `(label, value)` detail block: the dim label column padded
-/// against muted values, one row per pair.
 pub(super) fn detail_block_lines(
   theme: &Theme,
   width: usize,
@@ -91,8 +76,6 @@ pub(super) fn detail_block_lines(
     .collect()
 }
 
-/// The row's primary text (TS `primary`): the label, else the prompt, else
-/// the default name.
 fn row_primary(entry: &HeartbeatEntry) -> String {
   entry
     .job
@@ -105,10 +88,6 @@ fn row_primary(entry: &HeartbeatEntry) -> String {
     .unwrap_or_else(|| default_heartbeat_name(entry).to_string())
 }
 
-/// The table's column geometry: the interval, label, next-run, and status
-/// cells sized over the rows and their header labels (the operator's
-/// columned-table directive), with the label column taking whatever width
-/// remains.
 pub(super) struct Columns {
   interval: usize,
   label: usize,
@@ -123,8 +102,6 @@ impl Columns {
       .max()
       .unwrap_or(0)
       .min(INTERVAL_CAP);
-    // The status cell carries the operator's status dot beside the
-    // word (menu_panel::status_dot).
     let status = entries
       .iter()
       .map(|entry| str_width(entry.job.status.as_str()) + 2)
@@ -137,8 +114,6 @@ impl Columns {
       .chain([str_width("Label")])
       .max()
       .unwrap_or(0);
-    // The fixed cells: the indent, the three two-column gaps, the
-    // next-run column, and the status column.
     let fixed = 2 + 2 + 2 + 2 + 2 + NEXT_RUN_CELL + status;
     let label = label_content
       .min(LABEL_CAP)
@@ -149,7 +124,6 @@ impl Columns {
     }
   }
 
-  /// The dim column header row.
   pub(super) fn header_row(&self, theme: &Theme, width: usize) -> Line {
     let mut row = vec![Span::raw("  ")];
     row.push(theme.fg_span(ThemeColor::Dim, plain_cell("Interval", self.interval)));
@@ -162,11 +136,6 @@ impl Columns {
     truncate_line(&row, width, "")
   }
 
-  /// One columned row: the schedule expression (in its human-readable
-  /// form), the label, the next run, and the status word in its status
-  /// color. The selected row's wash spans the full frame width (the
-  /// operator's "table fills the width" ruling) while the columns keep
-  /// their content-hug geometry.
   pub(super) fn entry_row(
     &self,
     theme: &Theme,

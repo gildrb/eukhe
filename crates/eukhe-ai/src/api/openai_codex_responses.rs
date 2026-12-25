@@ -57,12 +57,9 @@ use session_cache::{
 };
 use sse::{process_sse, SseRequest};
 
-/// The API id.
 const API: &str = "openai-codex-responses";
 const DEFAULT_MAX_RETRY_DELAY_MS: f64 = 60_000.0;
 
-/// `Date.now()` as a JS number (with the test clock offset, TS
-/// `vi.setSystemTime`).
 fn clock_ms() -> f64 {
   // Millisecond timestamps are far below 2^53.
   #[allow(clippy::cast_precision_loss)]
@@ -81,14 +78,10 @@ mod test_clock {
   }
 }
 
-/// TS `OpenAICodexResponsesOptions`: the shared options plus the Codex keys
-/// read from [`ProviderStreamOptions::extra`]. A missing key is TS
-/// `undefined`; values are kept as JSON like the TS passes them through.
 #[derive(Debug, Clone, Default)]
 pub(crate) struct CodexOptions {
   pub stream: StreamOptions,
   pub reasoning_effort: Option<JsonValue>,
-  /// `disableReasoning`: the caller turned reasoning off.
   pub disable_reasoning: bool,
   pub reasoning_summary: Option<JsonValue>,
   pub service_tier: Option<JsonValue>,
@@ -102,7 +95,6 @@ impl CodexOptions {
     let ProviderStreamOptions { stream, extra } = options;
     let take = |name: &str| extra.get(name).cloned();
     let service_tier = take("serviceTier").or_else(|| {
-      // eukhe addition: the shared `service_tier` option.
       stream
         .service_tier
         .map(|tier| JsonValue::String(tier.as_str().to_owned()))
@@ -122,7 +114,6 @@ impl CodexOptions {
     }
   }
 
-  /// The request service tier as the Responses processor reads it.
   fn service_tier_text(&self) -> Option<String> {
     self
       .service_tier
@@ -141,7 +132,6 @@ impl CodexOptions {
   }
 }
 
-/// The model's Responses compat block.
 fn responses_compat(model: &Model) -> Option<&OpenAIResponsesCompat> {
   model
     .compat
@@ -149,8 +139,6 @@ fn responses_compat(model: &Model) -> Option<&OpenAIResponsesCompat> {
     .and_then(|compat| compat.as_openai_responses())
 }
 
-/// The processor options both transports pass (TS `{ serviceTier,
-/// grammarToolInputProperties, resolveServiceTier }`).
 fn responses_stream_options(
   options: &CodexOptions,
   grammar_tool_input_properties: &IndexMap<String, String>,
@@ -163,7 +151,6 @@ fn responses_stream_options(
   }
 }
 
-/// TS `normalizeTimeoutMs`.
 fn normalize_timeout_ms(value: Option<f64>) -> Result<Option<f64>, Thrown> {
   let Some(value) = value else {
     return Ok(None);
@@ -180,14 +167,12 @@ fn normalize_timeout_ms(value: Option<f64>) -> Result<Option<f64>, Thrown> {
   Ok(Some(value.floor()))
 }
 
-/// The module's capability value.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   register_session_cleanup();
   ProviderStreams::immediate(stream, stream_simple)
 }
 
-/// TS `stream`.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -232,7 +217,6 @@ pub fn stream(
   event_stream
 }
 
-/// The `try` block of TS `stream`: returns the `done` reason.
 #[allow(clippy::too_many_lines)] // One TS function body; split only where TS splits.
 async fn run(
   model: &Model,
@@ -416,7 +400,6 @@ async fn run(
   )
 }
 
-/// TS `streamSimple`.
 #[must_use]
 #[allow(clippy::needless_pass_by_value)] // The `StreamSimpleFn` signature takes the options by value.
 pub fn stream_simple(
@@ -431,8 +414,6 @@ pub fn stream_simple(
     .clone()
     .filter(|key| !key.is_empty());
   let Some(api_key) = api_key else {
-    // TS throws synchronously; through the lazy API wrapper that becomes
-    // the setup error event.
     let error = super::no_api_key_error(&model.provider);
     return lazy_stream(model, async move { Err(error) });
   };

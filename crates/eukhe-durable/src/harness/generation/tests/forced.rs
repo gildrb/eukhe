@@ -20,11 +20,8 @@ use crate::harness::types::{
 use crate::storage::MemoryStorage;
 use crate::types::{SubmissionRecord, SubmissionStatus};
 
-/// What each request asked: its tool choice and its last two messages.
 type Seen = Arc<Mutex<Vec<(Option<ToolChoice>, Vec<String>)>>>;
 
-/// A faux setup over an API that maps a native forced choice, with the
-/// `lookup` tool and every generation forced to call it.
 fn forced_setup(retries: u32) -> ChatSetup {
   let setup = chat_setup(RegisterFauxProviderOptions {
     api: Some("openai-completions".to_owned()),
@@ -54,7 +51,6 @@ fn forced_setup(retries: u32) -> ChatSetup {
   setup
 }
 
-/// Answer `message` and record what the request asked; `then` runs first.
 fn answer(
   seen: &Seen,
   message: AssistantMessage,
@@ -80,7 +76,6 @@ fn text(text: &str) -> AssistantMessage {
   faux_assistant_message(text, FauxAssistantMessageOptions::default())
 }
 
-/// Run one input to its end.
 async fn settle(setup: &ChatSetup) -> SubmissionRecord {
   let OpenChat { harness, root } = open_chat(Arc::new(MemoryStorage::new()), setup, None)
     .await
@@ -113,8 +108,6 @@ async fn a_missed_forced_call_retries_with_the_native_choice_until_called() {
       ..FauxAssistantMessageOptions::default()
     },
   );
-  // The call lands: the next generation is no longer forced, as a
-  // Director lifts its forced call once it is made.
   let settings = Arc::clone(&setup.settings);
   setup.faux.set_responses(vec![
     answer(&seen, text("no tool"), || {}),

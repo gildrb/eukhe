@@ -1,11 +1,8 @@
-/// JS `text.length`: the number of UTF-16 code units.
 #[must_use]
 pub fn utf16_len(text: &str) -> usize {
   text.chars().map(char::len_utf16).sum()
 }
 
-/// Byte offset of the first character boundary at or after `units` code units
-/// (`text.len()` when `units` reaches the end).
 #[must_use]
 pub fn utf16_ceil_byte_offset(text: &str, units: usize) -> usize {
   let mut counted = 0;
@@ -18,8 +15,6 @@ pub fn utf16_ceil_byte_offset(text: &str, units: usize) -> usize {
   text.len()
 }
 
-/// Byte offset of the last character boundary at or before `units` code
-/// units (`text.len()` when `units` reaches the end).
 #[must_use]
 pub fn utf16_floor_byte_offset(text: &str, units: usize) -> usize {
   let mut counted = 0;
@@ -33,22 +28,16 @@ pub fn utf16_floor_byte_offset(text: &str, units: usize) -> usize {
   text.len()
 }
 
-/// JS `text.slice(0, units)` without splitting a character: the longest
-/// prefix of at most `units` code units.
 #[must_use]
 pub fn utf16_prefix(text: &str, units: usize) -> &str {
   &text[..utf16_floor_byte_offset(text, units)]
 }
 
-/// JS `text.slice(units)` without splitting a character: the text after the
-/// first `units` code units, starting at the next character boundary.
 #[must_use]
 pub fn utf16_skip(text: &str, units: usize) -> &str {
   &text[utf16_ceil_byte_offset(text, units)..]
 }
 
-/// JS `text.slice(text.length - units)` without splitting a character: the
-/// longest suffix of at most `units` code units.
 #[must_use]
 pub fn utf16_suffix(text: &str, units: usize) -> &str {
   let mut remaining = units;
@@ -64,9 +53,6 @@ pub fn utf16_suffix(text: &str, units: usize) -> &str {
   text
 }
 
-/// JS `text.slice(start, end)` for `start <= end` without splitting a
-/// character: `start` rounds up and `end` rounds down to character
-/// boundaries. Empty when the rounded range is empty.
 #[must_use]
 pub fn utf16_slice(text: &str, start: usize, end: usize) -> &str {
   let from = utf16_ceil_byte_offset(text, start);
@@ -78,7 +64,6 @@ pub fn utf16_slice(text: &str, start: usize, end: usize) -> &str {
   }
 }
 
-/// The UTF-16 code units of `text`, for code-unit-exact comparisons.
 pub(crate) fn utf16_units(text: &str) -> Vec<u16> {
   text.encode_utf16().collect()
 }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_fit_budget_cut_only_for_answer
-#
-# PROOF: the fitted budget is min(b, ceiling - a): LA.fr.cut at the ceiling.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

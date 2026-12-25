@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_off_until_finished
-#
-# PROOF: a dimension neither set nor given by a preset goes by the toggle (lmb.by_set, lmb.none_case); off is until finished.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L

@@ -1,14 +1,6 @@
-# eukhe: lemmas of the match limit's jumps (bend/doc_search.bend rr.fast):
-# d full rounds from round r are the spec's d rounds (DocSearch.ds_rounds)
-# when the budget pays for them and every file holds at most r matches or
-# at least r + d (rr.clear)
-
 import Base
 import ../../../bend/doc_search.bend as Sr
 import ../../../laws/doc_search.bend as DocSearch
-
-# Logic and Nats
-# --------------
 
 def rj.BD(b: Bool, A: Type, B: Type) -> Type:
   match b:
@@ -17,7 +9,6 @@ def rj.BD(b: Bool, A: Type, B: Type) -> Type:
     case False{}:
       B
 
-# False is not True: anything follows
 def rj.ft(-A: Type, e: {False{} == True{} : Bool}) -> A:
   %e : rj.BD(_, A, Unit)
   Unit{}
@@ -83,7 +74,6 @@ def rj.min0(x: Nat) -> {0n == Nat.min(x, 0n) : Nat}:
     case 1n+p:
       {==}
 
-# z <= x - n when n + z <= x
 def rj.le_sub(n: Nat, -z: Nat, x: Nat, e: {Nat.is_le(Nat.add(n, z), x) == True{} : Bool}) -> {Nat.is_le(z, Nat.sub(x, n)) == True{} : Bool}:
   match n x:
     case 0n 0n:
@@ -95,7 +85,6 @@ def rj.le_sub(n: Nat, -z: Nat, x: Nat, e: {Nat.is_le(Nat.add(n, z), x) == True{}
     case 1n+p 1n+q:
       rj.le_sub(p, z, q, e)
 
-# n <= x when n + z <= x
 def rj.le_add(n: Nat, -z: Nat, x: Nat, e: {Nat.is_le(Nat.add(n, z), x) == True{} : Bool}) -> {Nat.is_le(n, x) == True{} : Bool}:
   match n x:
     case 0n 0n:
@@ -107,10 +96,6 @@ def rj.le_add(n: Nat, -z: Nat, x: Nat, e: {Nat.is_le(Nat.add(n, z), x) == True{}
     case 1n+p 1n+q:
       rj.le_add(p, z, q, e)
 
-# Lists of counts
-# ---------------
-
-# a full round from round r: one for each file with more than r matches
 def rj.ind(cs: List<&2, Nat>, +r: Nat) -> List<&2, Nat>:
   match cs:
     case Nil{}:
@@ -131,7 +116,6 @@ def rj.plus_assoc(xs: List<&2, Nat>, ys: List<&2, Nat>, zs: List<&2, Nat>) -> {D
       %rj.plus_assoc(t, u, v) : {Nat.add(Nat.add(x, y), z) <> DocSearch.ds_plus(DocSearch.ds_plus(t, u), v) == Nat.add(Nat.add(x, y), z) <> _ : List<&2, Nat>}
       {==}
 
-# no matches kept, then a round: the round
 def rj.zero_round(cs: List<&2, Nat>, +r: Nat, +b: Nat) -> {DocSearch.ds_plus(Sr.rr.zeros(cs), DocSearch.ds_round(cs, r, b)) == DocSearch.ds_round(cs, r, b) : List<&2, Nat>}:
   match cs:
     case Nil{}:
@@ -162,7 +146,6 @@ def rj.block0(cs: List<&2, Nat>, +r: Nat) -> {Sr.rr.zeros(cs) == Sr.rr.block(cs,
       %rj.block0(t, r) : {0n <> Sr.rr.zeros(t) == 0n <> _ : List<&2, Nat>}
       {==}
 
-# one file: d + 1 rounds from r give one in round r, then d from r + 1
 def rj.block_el(c: Nat, r: Nat, +d: Nat) -> {Nat.min(Nat.sub(c, r), 1n+d) == Nat.add(Sr.rr.one(Nat.is_lt(r, c)), Nat.min(Nat.sub(c, 1n+r), d)) : Nat}:
   match c r:
     case 0n 0n:
@@ -192,9 +175,6 @@ def rj.sum_ind(cs: List<&2, Nat>, +r: Nat) -> {Sr.rr.act(cs, r) == DocSearch.ds_
       %rj.sum_ind(t, r) : {Nat.add(Sr.rr.one(Nat.is_lt(r, c)), Sr.rr.act(t, r)) == Nat.add(Sr.rr.one(Nat.is_lt(r, c)), _) : Nat}
       {==}
 
-# Full rounds
-# -----------
-
 def rj.full.k(x: Bool, b: Nat, +t: List<&2, Nat>, +r: Nat, ih: @b2:Nat -> {Nat.is_le(Sr.rr.act(t, r), b2) == True{} : Bool} -> {rj.ind(t, r) == DocSearch.ds_round(t, r, b2) : List<&2, Nat>}, h: {Nat.is_le(Nat.add(Sr.rr.one(x), Sr.rr.act(t, r)), b) == True{} : Bool}) -> {Sr.rr.one(x) <> rj.ind(t, r) == DocSearch.ds_bit(Bool.and(Nat.is_lt(0n, b), x)) <> DocSearch.ds_round(t, r, Nat.sub(b, DocSearch.ds_bit(Bool.and(Nat.is_lt(0n, b), x)))) : List<&2, Nat>}:
   match x b:
     case True{} 0n:
@@ -207,17 +187,12 @@ def rj.full.k(x: Bool, b: Nat, +t: List<&2, Nat>, +r: Nat, ih: @b2:Nat -> {Nat.i
     case False{} 1n++q:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, xs => 0n <> xs, rj.ind(t, r), DocSearch.ds_round(t, r, 1n+q), ih(1n+q, h))
 
-# a budget that pays a round: the round gives each file with more than r
-# matches one
 def rj.full(cs: List<&2, Nat>, +r: Nat, b: Nat, h: {Nat.is_le(Sr.rr.act(cs, r), b) == True{} : Bool}) -> {rj.ind(cs, r) == DocSearch.ds_round(cs, r, b) : List<&2, Nat>}:
   match cs:
     case Nil{}:
       {==}
     case +c <> +t:
       rj.full.k(Nat.is_lt(r, c), b, t, r, b2 => h2 => rj.full(t, r, b2, h2), h)
-
-# Clear rounds
-# ------------
 
 def rj.act_el(c: Nat, r: Nat, -e: Nat, h: {Bool.or(Nat.is_le(c, r), Nat.is_le(Nat.add(r, 2n+e), c)) == True{} : Bool}) -> {Nat.is_lt(1n+r, c) == Nat.is_lt(r, c) : Bool}:
   match c r:
@@ -265,10 +240,6 @@ def rj.clear(cs: List<&2, Nat>, +r: Nat, +e: Nat, +h: {Sr.rr.clear(cs, r, 2n+e) 
       %Equal.sym(Bool, y, True{}, hx) : {Bool.and(_, Sr.rr.clear(t, 1n+r, 1n+e)) == True{} : Bool}
       ht
 
-# The jump
-# --------
-
-# no rounds jumped
 def rj.none(+f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat) -> {DocSearch.ds_rounds(f, cs, r, b) == DocSearch.ds_plus(Sr.rr.block(cs, r, 0n), DocSearch.ds_rounds(Nat.sub(f, 0n), cs, Nat.add(r, 0n), Nat.sub(b, 0n))) : List<&2, Nat>}:
   %rj.sub0(f) : {DocSearch.ds_rounds(f, cs, r, b) == DocSearch.ds_plus(Sr.rr.block(cs, r, 0n), DocSearch.ds_rounds(_, cs, Nat.add(r, 0n), Nat.sub(b, 0n))) : List<&2, Nat>}
   %rj.add0(r) : {DocSearch.ds_rounds(f, cs, r, b) == DocSearch.ds_plus(Sr.rr.block(cs, r, 0n), DocSearch.ds_rounds(f, cs, _, Nat.sub(b, 0n))) : List<&2, Nat>}
@@ -276,7 +247,6 @@ def rj.none(+f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat) -> {DocSearch.ds_roun
   %rj.block0(cs, r) : {DocSearch.ds_rounds(f, cs, r, b) == DocSearch.ds_plus(_, DocSearch.ds_rounds(f, cs, r, b)) : List<&2, Nat>}
   Equal.sym(List<&2, Nat>, DocSearch.ds_plus(Sr.rr.zeros(cs), DocSearch.ds_rounds(f, cs, r, b)), DocSearch.ds_rounds(f, cs, r, b), rj.zero_rounds(f, cs, r, b))
 
-# one full round, then d more as e says
 def rj.step(+d: Nat, +f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat, ha: {Nat.is_le(Sr.rr.act(cs, r), b) == True{} : Bool}, e: {DocSearch.ds_rounds(f, cs, 1n+r, Nat.sub(b, Sr.rr.act(cs, r))) == DocSearch.ds_plus(Sr.rr.block(cs, 1n+r, d), DocSearch.ds_rounds(Nat.sub(f, d), cs, Nat.add(1n+r, d), Nat.sub(Nat.sub(b, Sr.rr.act(cs, r)), Nat.mul(d, Sr.rr.act(cs, r))))) : List<&2, Nat>}) -> {DocSearch.ds_rounds(1n+f, cs, r, b) == DocSearch.ds_plus(Sr.rr.block(cs, r, 1n+d), DocSearch.ds_rounds(Nat.sub(1n+f, 1n+d), cs, Nat.add(r, 1n+d), Nat.sub(b, Nat.mul(1n+d, Sr.rr.act(cs, r))))) : List<&2, Nat>}:
   +a = Sr.rr.act(cs, r)
   +i = rj.ind(cs, r)
@@ -292,7 +262,6 @@ def rj.step(+d: Nat, +f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat, ha: {Nat.is_
   %rj.subsub(b, a, Nat.mul(d, a)) : {DocSearch.ds_plus(DocSearch.ds_plus(i, b1), x) == DocSearch.ds_plus(DocSearch.ds_plus(i, b1), DocSearch.ds_rounds(Nat.sub(f, d), cs, 1n+Nat.add(r, d), _)) : List<&2, Nat>}
   {==}
 
-# a count that equals another moves through a hypothesis
 def rj.le_tr(-n: Nat, -m: Nat, -x: Nat, -y: Nat, eq: {y == x : Nat}, h: {Nat.is_le(Nat.mul(n, y), m) == True{} : Bool}) -> {Nat.is_le(Nat.mul(n, x), m) == True{} : Bool}:
   %eq : {Nat.is_le(Nat.mul(n, _), m) == True{} : Bool}
   h
@@ -301,8 +270,6 @@ def rj.e_tr(-g: Nat, -cs: List<&2, Nat>, -r: Nat, -b: Nat, -a: Nat, -d: Nat, -x:
   %eq : {DocSearch.ds_rounds(g, cs, 1n+r, Nat.sub(b, a)) == DocSearch.ds_plus(Sr.rr.block(cs, 1n+r, d), DocSearch.ds_rounds(Nat.sub(g, d), cs, Nat.add(1n+r, d), Nat.sub(Nat.sub(b, a), Nat.mul(d, _)))) : List<&2, Nat>}
   h
 
-# d full rounds at once: the d rounds are left to run (d <= f), the budget
-# pays for them (d * act <= b), and no file's count ends inside them
 def rj.jump(d: Nat, f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat, hd: {Nat.is_le(d, f) == True{} : Bool}, +hm: {Nat.is_le(Nat.mul(d, Sr.rr.act(cs, r)), b) == True{} : Bool}, +hc: {Sr.rr.clear(cs, r, d) == True{} : Bool}) -> {DocSearch.ds_rounds(f, cs, r, b) == DocSearch.ds_plus(Sr.rr.block(cs, r, d), DocSearch.ds_rounds(Nat.sub(f, d), cs, Nat.add(r, d), Nat.sub(b, Nat.mul(d, Sr.rr.act(cs, r))))) : List<&2, Nat>}:
   match d f:
     case 0n f:

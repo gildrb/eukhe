@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW kernel_sweep_removes_dead_leftovers
-#
-# Induction on the files and the index together: past the head, the
-# index steps down on both lists; at the head, the file is the dead
-# owner's (Some is injective) and its kind an attempt's, so its verdict
-# computes to remove; no file: the premise is None == Some.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW replace_relation_exact
-
 import Base
 import ../../laws/replace.bend as Replace
 import ./base.bend as LA

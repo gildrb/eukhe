@@ -5,7 +5,6 @@ use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::env_api_keys::GEMINI_API_KEY_ENV;
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `googleProvider()`.
 #[must_use]
 pub fn google_provider() -> Provider {
   build_provider(CreateProviderOptions {

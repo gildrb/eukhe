@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW env_overlay_in_merge
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
-
-# The overlay over the base
-# -------------------------
 
 def pce.app_in_l(xs: List<&2, Env.Var>, +ys: List<&2, Env.Var>, +v: Env.Var, i: Env.In(v, xs)) -> Env.In(v, List.append(&2, Env.Var, xs, ys)):
   match xs:

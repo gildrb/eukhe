@@ -1,20 +1,8 @@
-# eukhe: the proof of LAW continuation_disjoint
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
 import ./base.bend as LA
-
-# ==== search ====
-# proof_doc_search: the grep and continuation laws of LAWS.bend section documents
-# (F6, F7): grep puts every walked entry in exactly one class, has a
-# notice of each class it left out exactly when that class is not empty,
-# and a notice for each shown file it cut; a continuation gives a page
-# that is not empty, follows on from the page before it with nothing left
-# out and nothing twice, and has no item in common with it.
-# Logic and numbers
-# -----------------
 
 def documents.ps.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Nat}:
   match a b:
@@ -134,7 +122,6 @@ def ps.disj_at(+ps: List<&2, Nat>, +s: Nat, +k: Nat, +x: Nat, nd: {Sr.nodup(ps) 
   +whole = Equal.trans(Bool, Sr.nodup(all), Sr.nodup(List.drop(&2, Nat, ps, s)), True{}, Equal.cong(List<&2, Nat>, Bool, l => Sr.nodup(l), all, List.drop(&2, Nat, ps, s), LA.ps.contig(ps, s, k)), ps.nodup_drop(ps, s, nd))
   ps.and_imp(Sr.mem(x, p1), Sr.mem(x, p2), Sr.mem(x, List.append(&2, Nat, p2, r)), ps.nd_app(p1, List.append(&2, Nat, p2, r), x, whole), hh => ps.mem_app_l(x, p2, r, hh))
 
-# the law continuation_disjoint
 def ps.disjoint(+ps: List<&2, Nat>, +s: Nat, +k: Nat, +c: Nat, +x: Nat, h: {Sr.next(ps, s, k) == Some{c} : Maybe<&2, Nat>}, nd: {Sr.nodup(ps) == True{} : Bool}) -> {Bool.and(Sr.mem(x, Sr.page(ps, s, k)), Sr.mem(x, Sr.page(ps, c, k))) == False{} : Bool}:
   %LA.ps.next_c(ps, s, k, c, h) : {Bool.and(Sr.mem(x, Sr.page(ps, s, k)), Sr.mem(x, Sr.page(ps, _, k))) == False{} : Bool}
   ps.disj_at(ps, s, k, x, nd)

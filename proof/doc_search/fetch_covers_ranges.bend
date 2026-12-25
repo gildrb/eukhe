@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW fetch_covers_ranges
-#
-# PROOF: the fetch is max(p + 1, min(top, maxb + 1)), top the last line
-# any range needs: at least p + 1; and at least min(top, maxb + 1), so top
-# or maxb + 1 is at most the fetch (ds.min_le_or), which covers every
-# range (ds.covers_or).
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

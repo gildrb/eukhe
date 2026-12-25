@@ -1,6 +1,5 @@
 use std::path::{Component, Path, PathBuf};
 
-/// Resolve an authored path: `~` expands to `home`, relative paths join `cwd`.
 #[must_use]
 pub fn resolve(cwd: &Path, home: Option<&Path>, authored: &str) -> PathBuf {
   let expanded = if let (Some(rest), Some(home)) = (authored.strip_prefix('~'), home) {
@@ -21,12 +20,6 @@ pub fn resolve(cwd: &Path, home: Option<&Path>, authored: &str) -> PathBuf {
   }
 }
 
-/// Drop `.` components and resolve `..` against the preceding component,
-/// without touching the filesystem. This is filesystem semantics, not
-/// confinement: `..` at `/` stays at `/` (POSIX `/..` is `/`), and a
-/// relative path's leading `..` is dropped (callers join onto a root first,
-/// as node `path.resolve` does). Internal URLs never come here: their paths
-/// go through [`crate::Url::names`], which rejects a `..` above the root.
 #[must_use]
 pub fn lexical_normalize(path: &Path) -> PathBuf {
   let mut normalized = PathBuf::new();

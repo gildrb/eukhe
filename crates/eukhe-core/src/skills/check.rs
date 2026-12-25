@@ -1,24 +1,14 @@
 use eukhe_bend::wire::Writer;
 use eukhe_bend::{Entry, Error};
 
-/// What the loader makes of a skill file.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct SkillCheck {
-  /// It loads: its description is not blank.
   pub(super) loaded: bool,
-  /// Its name: the frontmatter's unless missing or empty, else its dir's.
   pub(super) name: String,
-  /// Every message, the description's first.
   pub(super) messages: Vec<String>,
 }
 
-/// The check of a skill file whose frontmatter has `name` and
-/// `description` (each when it is a string), in a dir named `parent`.
-///
 /// # Errors
-///
-/// [`Error`] when a string does not fit the wire (more than
-/// [`eukhe_bend::wire::STR_MAX`] chars), or from an inconsistent build.
 pub(super) fn check_skill(
   name: Option<&str>,
   parent: &str,
@@ -45,12 +35,7 @@ pub(super) fn check_skill(
   })
 }
 
-/// The description of a template whose frontmatter has `description`
-/// (when it is a string), with this `body`.
-///
 /// # Errors
-///
-/// As [`check_skill`].
 pub(super) fn template_description(description: Option<&str>, body: &str) -> Result<String, Error> {
   let mut request = Writer::new();
   request.tag(1);

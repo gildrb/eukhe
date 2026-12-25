@@ -6,13 +6,11 @@ use crate::types::{message_role, MessageRole};
 use eukhe_durable::harness::usage::{add_usage as add_ledger_usage, UsageState};
 use eukhe_types::pi_ai::Usage;
 
-/// The worker's model registry (auth storage + `models.json`).
 pub(crate) fn worker_model_registry(agent_dir: &std::path::Path) -> ModelRegistry {
   let auth = eukhe_core::auth::AuthStorage::create(agent_dir);
   ModelRegistry::create(auth, agent_dir.join("models.json"))
 }
 
-/// The TS `Usage` wire shape (the TS `emptyUsage`).
 pub(crate) fn empty_usage() -> Value {
   json!({
       "input": 0,
@@ -30,18 +28,10 @@ pub(crate) fn empty_usage() -> Value {
   })
 }
 
-/// The wire form of a durable `Usage` (the TS `Usage` shape: token
-/// counters, `totalTokens`, and the `cost` block).
 fn wire_usage(usage: &Usage) -> Value {
   serde_json::to_value(usage).unwrap_or_else(|_| empty_usage())
 }
 
-/// A conversation's own spend from its `pi.usage` ledger: every bucket
-/// summed (`ownUsage`), and the per-model breakdown (`ownUsageByModel`,
-/// first-seen order, keyed `provider/modelId`) when every spend names its
-/// model. Tool-result spend carries no model identity, so a ledger with
-/// tool usage omits the breakdown: buckets that cannot add up to the
-/// node's total are worse than none.
 pub(crate) fn ledger_usage(state: &UsageState) -> (Value, Option<Vec<Value>>) {
   let mut own = Usage::default();
   for usage in state.models.values().chain(state.tools.values()) {
@@ -63,8 +53,6 @@ pub(crate) fn ledger_usage(state: &UsageState) -> (Value, Option<Vec<Value>>) {
 const TOKENS: [&str; 5] = ["input", "output", "cacheRead", "cacheWrite", "totalTokens"];
 const COSTS: [&str; 5] = ["input", "output", "cacheRead", "cacheWrite", "total"];
 
-/// The legacy wire starts with integer zero costs. After any charge or
-/// attribution it emits float costs, even when every amount is zero.
 #[derive(Clone, Copy, Default)]
 struct Charges {
   tokens: [u64; 5],
@@ -80,7 +68,6 @@ impl Charges {
     }
   }
 
-  // A non-finite intermediate cost was null on the wire and reads as zero.
   fn amounts(&self) -> [f64; 5] {
     self
       .costs
@@ -114,7 +101,6 @@ impl Charges {
   }
 }
 
-/// Add children to the root's core counters, preserving optional ledger fields.
 pub(super) fn tree_total(own: &Value, children: &[Value]) -> Value {
   let mut totals = children
     .iter()
@@ -144,8 +130,6 @@ fn billing_model<'a>(row: &'a Value, field: &str) -> Option<ModelKey<'a>> {
   (!provider.is_empty() && !model.is_empty()).then_some((provider, model))
 }
 
-/// The branch pays for assistant and summary rows. Each row's serving model
-/// outranks the model-change timeline, seeded at the retained window boundary.
 pub(crate) fn branch_usage(
   branch: &[&SessionEntry],
   all_entries: &[SessionEntry],
@@ -168,7 +152,6 @@ pub(crate) fn branch_usage(
         if message_role(message) != Some(MessageRole::Assistant) {
           continue;
         }
-        // Even an unbilled assistant can be an attribution target.
         let target = targets.entry(entry.id.as_str()).or_insert(None);
         (message, "model", Some(target))
       }
@@ -203,7 +186,6 @@ pub(crate) fn branch_usage(
   }
 
   let mut own = total;
-  // A target without a billed row reduces only the combined pool.
   for entry in all_entries {
     if entry.type_ != EntryType::ChildUsageAttributed {
       continue;
@@ -233,8 +215,6 @@ pub(crate) fn branch_usage(
   }
 }
 
-/// Per-model subtraction clamps locally, unlike the branch-wide subtraction.
-/// Omit a breakdown that overstates spend; allow rounding in cost sums.
 fn reconciled(buckets: IndexMap<ModelKey<'_>, Charges>, own: &Charges) -> Option<Vec<Value>> {
   let mut summed = Charges::default();
   for bucket in buckets.values() {

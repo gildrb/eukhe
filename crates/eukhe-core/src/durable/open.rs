@@ -47,7 +47,6 @@ use crate::resources::{load_resources, LoadedResources, ResourceLoaderOptions};
 use crate::settings::{SettingsError, SettingsManager, SettingsScope};
 use eukhe_types::model_roles::ModelRole;
 
-/// Why a session could not open.
 #[derive(Debug, thiserror::Error)]
 pub enum OpenError {
   #[error("failed to import legacy session {}: {source}", path.display())]
@@ -70,10 +69,6 @@ pub enum OpenError {
   Harness(#[from] SessionError),
 }
 
-/// An open eukhe session: the durable Harness with eukhe's extensions
-/// installed, its root conversation, and its main conversation. Dropping it
-/// without [`EukheSession::close`] leaves the storage to the next open (a
-/// crash).
 pub struct EukheSession {
   harness: Harness,
   root: Conversation,
@@ -82,7 +77,6 @@ pub struct EukheSession {
   deps: Arc<HostDeps>,
   stops: Mutex<Vec<ServiceStop>>,
   state_tree: Arc<LiveStateTree>,
-  /// Serializes the agent-state changes (`cvar` lines, main moves).
   cvar_gate: tokio::sync::Mutex<()>,
 }
 
@@ -92,15 +86,11 @@ impl EukheSession {
     &self.harness
   }
 
-  /// The session's root conversation (where the session started).
   #[must_use]
   pub fn root(&self) -> &Conversation {
     &self.root
   }
 
-  /// The session's main conversation (`eukhe.session.main`, else the
-  /// root), as of open or the last [`EukheSession::set_main`] /
-  /// [`EukheSession::reload_main`].
   #[must_use]
   pub fn main(&self) -> Conversation {
     self
@@ -110,11 +100,7 @@ impl EukheSession {
       .clone()
   }
 
-  /// Make `conversation` the main conversation (one commit).
-  ///
   /// # Errors
-  ///
-  /// The commit fails.
   pub async fn set_main(&self, conversation: &Conversation, cx: &Context) -> SessionResult<()> {
     let id = conversation.id();
     self
@@ -128,13 +114,7 @@ impl EukheSession {
     load_agent_state(self, cx).await
   }
 
-  /// Re-read the main conversation after a commit that called
-  /// [`set_main_conversation`] (a fork or tree navigation), and its agent
-  /// state ([`super::cvar_agent`]).
-  ///
   /// # Errors
-  ///
-  /// The document cannot be read or names a missing conversation.
   pub async fn reload_main(&self, cx: &Context) -> SessionResult<Conversation> {
     let main = main_conversation(&self.harness, cx).await?;
     *self.main.lock().unwrap_or_else(PoisonError::into_inner) = main.clone();
@@ -142,7 +122,6 @@ impl EukheSession {
     Ok(main)
   }
 
-  /// The gate of the agent-state changes.
   pub(crate) fn cvar_gate(&self) -> &tokio::sync::Mutex<()> {
     &self.cvar_gate
   }
@@ -157,22 +136,16 @@ impl EukheSession {
     &self.deps
   }
 
-  /// The live state tree of the session.
   #[must_use]
   pub fn state_tree(&self) -> &LiveStateTree {
     &self.state_tree
   }
 
-  /// The session's budget gate: its report, its changes, and setting or
-  /// adding budget (blocking file IO: call its methods on a blocking
-  /// thread).
   #[must_use]
   pub fn budget(&self) -> Arc<BudgetGate> {
     Arc::clone(&self.deps.budget)
   }
 
-  /// The session's check feed: each report of a child's hand-back
-  /// check (its start, each interval while it runs, its end).
   #[must_use]
   pub fn checks(
     &self,
@@ -180,21 +153,12 @@ impl EukheSession {
     self.deps.checks.subscribe()
   }
 
-  /// The session's workspace snapshots (`/undo`, `/diff`); `None` for a
-  /// session that keeps none (a subagent, a session without storage).
   #[must_use]
   pub fn turn_snapshots(&self) -> Option<Arc<crate::undo::TurnSnapshots>> {
     self.deps.turn_snapshots.clone()
   }
 
-  /// Begin closing ([`HostDeps::begin_close`]), stop the session's
-  /// services (reverse start order), then close the Harness after its
-  /// running tasks settle. Idempotent: a later call stops nothing and
-  /// awaits the same Harness close.
-  ///
   /// # Errors
-  ///
-  /// The Harness close failure.
   pub async fn close(&self, cx: &Context) -> SessionResult<()> {
     self.deps.begin_close().await;
     let stops = std::mem::take(&mut *self.stops.lock().unwrap_or_else(PoisonError::into_inner));
@@ -208,20 +172,11 @@ impl EukheSession {
 
 impl Drop for EukheSession {
   fn drop(&mut self) {
-    // Extensions hold the deps; the cell must not keep the Harness alive.
     self.deps.harness.clear();
   }
 }
 
-/// Open (or create) an eukhe session and resume its scheduled work.
-///
-/// A JSONL session whose storage directory is missing but whose legacy
-/// `<sessions_dir>/<session_id>.jsonl` exists is imported first.
-///
 /// # Errors
-///
-/// The legacy import, storage, resource loading, model resolution, or
-/// Harness open fails.
 pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSession, OpenError> {
   let stored_work = config.stored_work;
   let (storage, storage_dir, jsonl) = open_storage(&config, cx).await?;
@@ -238,15 +193,12 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
       (session_local_models(models), None)
     } else {
       let loaded = create_models(&config.agent_dir);
-      // Each bad models.json entry shows on the settings-error row.
       settings.report(loaded.diagnostics.into_iter().map(|message| SettingsError {
         scope: SettingsScope::Global,
         message,
       }));
       (loaded.models, Some(loaded.accounts))
     };
-    // Each `mcpServers` entry that does not parse goes on the session's
-    // settings error row.
     settings.report(mcp_errors);
     let chat = role_model(manager.cvars(), ModelRole::Chat);
     let primary = chat
@@ -332,8 +284,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
     ),
   );
   if let Some(accounts) = accounts {
-    // The runtime registers itself on the deps; the handle it returns
-    // is for callers that need it before the deps are reachable.
     let _ = ProviderRuntime::install(&models, &deps, accounts);
   }
   wrap_models_with_semantic_edges(&models, &semantic_edges);
@@ -348,13 +298,9 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   options.env = Some(env_factory(&config.cwd));
   options.now.clone_from(&config.now);
   options.on_report = Some(on_report);
-  // A model request a crash cut stays counted at what its reservation
-  // held; the notice of one that is not sent again says how much.
   let budget = Arc::clone(&deps.budget);
   options.lost_request_cost = Some(Arc::new(move |key: &str| budget.lost_request_cost(key)));
   let harness = Harness::open(storage, options, cx).await?;
-  // Follow the commits before the first one after open; the storage
-  // keeps its history until the state tree takes it.
   let state_tree = match LiveStateTree::start(&harness, || {
     jsonl.as_deref().map_or_default(JsonlStorage::take_history)
   }) {
@@ -384,8 +330,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   if let Err(error) = super::children::reconcile(&deps.budget, &harness, cx).await {
     tracing::warn!(%error, "giving back the budgets of ended children");
   }
-  // A worker queue written before a crash or restart starts what a free
-  // worker can take now; the resume below schedules the created tasks.
   if let Err(error) = super::children::dispatch_queued(&harness, main.id(), cx).await {
     tracing::warn!(%error, "dispatching queued worker assignments");
   }
@@ -464,10 +408,6 @@ pub async fn open_session(config: SessionConfig, cx: &Context) -> Result<EukheSe
   Ok(session)
 }
 
-/// Wrap every provider's stream functions with the session's
-/// semantic-edge recorder (TS `wrapStreamFnWithSemanticEdges`, outermost
-/// over the provider runtime's wrappers): each provider row is re-wrapped
-/// in place.
 fn wrap_models_with_semantic_edges(models: &Models, recorder: &Arc<SemanticEdgeRecorder>) {
   for provider in models.get_providers() {
     let mut provider = (*provider).clone();
@@ -477,10 +417,6 @@ fn wrap_models_with_semantic_edges(models: &Models, recorder: &Arc<SemanticEdgeR
   }
 }
 
-/// A session-local collection over a caller-supplied collection's provider
-/// rows. The caller-supplied collections are the in-memory faux seams
-/// (built over [`CreateModelsOptions::default`]), so the local collection
-/// takes the same default credential and catalog stores.
 fn session_local_models(shared: &Models) -> Models {
   let models = create_pi_models(CreateModelsOptions::default());
   for provider in shared.get_providers() {
@@ -489,8 +425,6 @@ fn session_local_models(shared: &Models) -> Models {
   models
 }
 
-/// The storage of the session, its directory, and the JSONL storage that
-/// keeps the history for the state tree.
 async fn open_storage(
   config: &SessionConfig,
   cx: &Context,
@@ -512,7 +446,6 @@ async fn open_storage(
             "imported legacy session"
         );
       }
-      // The storage is eukhe's own state: owner-only files and dirs.
       let fs = Arc::new(NativeExecutionEnv::new(NativeExecutionEnvOptions {
         cwd: config.cwd.to_string_lossy().into_owned(),
         creation: CreationModes::Private,
@@ -532,8 +465,6 @@ async fn open_storage(
         dir: dir.clone(),
         source,
       })?;
-      // A session dir an older eukhe made with the umask is made
-      // private here; a failure fails the open.
       crate::platform::perms::restrict_dir(dir).map_err(|error| OpenError::Storage {
         dir: dir.clone(),
         source: StorageError::failed(error),
@@ -548,7 +479,6 @@ async fn open_storage(
   }
 }
 
-/// The legacy `<sessions_dir>/<id>.jsonl` to import into the missing `dir`.
 fn legacy_session_file(dir: &Path, session_id: &str) -> Option<PathBuf> {
   if dir.exists() {
     return None;
@@ -564,11 +494,6 @@ struct SessionResources {
   python_skills: Vec<crate::kernel::KernelPythonSkill>,
 }
 
-/// Skills, context files, `SYSTEM.md`, and MCP gating, loaded as the old
-/// engine's `create_session` loads them, on a blocking thread that starts
-/// here; the caller awaits it with [`loaded_resources`]. The settings errors
-/// of the `mcpServers` entries that do not parse come back for the caller
-/// to report in its order.
 fn load_session_resources(
   config: &SessionConfig,
   manager: &SettingsManager,
@@ -636,7 +561,6 @@ fn load_session_resources(
           path: None,
         });
     }
-    // A shared manager comes from its embedder; else the session's own.
     let mcp = shared_mcp.unwrap_or_else(|| Arc::new(Mutex::new(built_mcp)));
     Ok(SessionResources {
       resources,
@@ -648,7 +572,6 @@ fn load_session_resources(
   (mcp_errors, loading)
 }
 
-/// The resources [`load_session_resources`] loads.
 async fn loaded_resources(
   loading: tokio::task::JoinHandle<Result<SessionResources, OpenError>>,
 ) -> Result<SessionResources, OpenError> {
@@ -657,14 +580,6 @@ async fn loaded_resources(
   })?
 }
 
-/// The root conversation; a new one starts with the requested (or settings
-/// default) model and thinking level at the session's cwd. An existing root
-/// keeps its agent, except that a root without a model (a legacy session
-/// imported without a `model_change`) takes the startup model, like the TS
-/// `createAgentSession` falls back to `findInitialModel` when the session
-/// restores none; its thinking level (the imported one, else the default)
-/// is kept, clamped to that model. Also the startup model notice text
-/// ([`super::models::OpenModel::notice`]).
 async fn open_root(
   harness: &Harness,
   config: &SessionConfig,
@@ -729,25 +644,7 @@ async fn open_root(
   Ok((root, notice))
 }
 
-/// Settle the main conversation's model and thinking level at open, so the
-/// level the session shows is the level its requests send
-/// A main conversation without a model (a legacy
-/// file that never recorded one) takes the session model a new root would
-/// start with (TS resume: a session without a saved model falls back to
-/// the startup model); a model that does not resolve stays unset
-/// (logged): its run reports `no_model`, as before the fallback. A
-/// conversation without a stored level (a legacy import, a session that
-/// started without a model) takes the settings default level. The level
-/// is clamped to the model's ladder, also when the model's thinking-level
-/// map changed since the level was stored; without a catalog model it
-/// stays as it is.
-///
-/// Returns the notice text of a saved default model that did not run
-/// ([`super::models::OpenModel::notice`]).
-///
 /// # Errors
-///
-/// Reading or configuring the conversation's agent fails.
 async fn settle_main_agent(
   harness: &Harness,
   main: &Conversation,
@@ -814,10 +711,6 @@ async fn close_after_failure(harness: &Harness, cx: &Context) {
   }
 }
 
-/// Session artifact directory implied by a conversation-log path
-/// (`dirname(dirname(file))/session-artifacts/<id>`, TS
-/// `getSessionArtifactPathForFile`); used when the caller owns persistence
-/// outside the session manager (the daemon worker's in-memory session).
 #[must_use]
 pub fn session_artifact_dir_for_log(log: &std::path::Path) -> Option<std::path::PathBuf> {
   let id = log.file_stem()?.to_string_lossy().to_string();

@@ -22,25 +22,18 @@ use super::tool_contract::{self, failure, result};
 use super::HostDeps;
 use crate::kernel::ReplKernelManager;
 
-/// The extension name.
 pub const DYN_EXTENSION: &str = "eukhe.dyn";
 
-/// The roster tool that reaches the dynamic tools.
 pub const DYN_TOOL_NAME: &str = "dyn";
 
-/// The durable identity of `dyn`'s contract.
 const DYN_VERSION: &str = "dyn@1";
 
-/// The dynamic tool an agent reports a tool problem with.
 pub const REPORT_ISSUE: &str = "report_issue";
 
-/// The custom type of a reported tool issue's row (display-only).
 pub const TOOL_ISSUE_CUSTOM_TYPE: &str = "eukhe.tool_issue";
 
-/// The name prefix of an MCP server's tool: `mcp/<server>/<tool>`.
 const MCP_PREFIX: &str = "mcp/";
 
-/// How long one server may take to list or run a tool.
 const MCP_TIMEOUT_MS: u64 = 30_000;
 
 const DYN_DESCRIPTION: &str = "Call tools not in your tool list: MCP tools \
@@ -53,28 +46,19 @@ const REPORT_ISSUE_DESCRIPTION: &str = "Report a problem with a tool: it failed,
 or it did not do what its description says. Arguments: `tool` (the tool's name), \
 `description` (what went wrong). The user sees the report.";
 
-/// The session's dynamic tools: the host tools that joined after the roster
-/// was fixed, reached only through `dyn`; none ever joins the roster. Which
-/// tools `dyn` reaches is the compiled core's decision (bend/tools.bend
-/// `step`, `dyn_call`); this keeps the registrations, in first-join order.
 #[derive(Clone, Default)]
 pub struct ToolSurface {
   inner: Arc<Mutex<Surface>>,
 }
 
-/// The registrations and the dynamic tools as the model keeps them.
 #[derive(Default)]
 struct Surface {
-  /// Each name's number on the model's side.
   ids: HashMap<String, u64>,
-  /// The latest registration of each joined tool, by number.
   tools: IndexMap<u64, Arc<ToolRegistration>>,
-  /// The model's dynamic tools (`Sess.dyn`).
   dynamic: Vec<u64>,
 }
 
 impl Surface {
-  /// The number of the tool named `name`.
   fn id(&mut self, name: &str) -> u64 {
     let next = self.ids.len() as u64;
     *self.ids.entry(name.to_owned()).or_insert(next)
@@ -86,8 +70,6 @@ impl ToolSurface {
     self.inner.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// `tool` joins: `dyn` reaches it; a joined tool with its name is
-  /// replaced.
   pub fn join(&self, tool: Arc<ToolRegistration>) {
     let mut surface = self.surface();
     let id = surface.id(&tool.name);
@@ -95,7 +77,6 @@ impl ToolSurface {
     surface.tools.insert(id, tool);
   }
 
-  /// The tool named `name` quits: `dyn` no longer reaches it.
   pub fn quit(&self, name: &str) {
     let mut surface = self.surface();
     let id = surface.id(name);
@@ -105,7 +86,6 @@ impl ToolSurface {
     }
   }
 
-  /// The joined tool named `name`, when `dyn` reaches it.
   #[must_use]
   pub fn tool(&self, name: &str) -> Option<Arc<ToolRegistration>> {
     let surface = self.surface();
@@ -117,7 +97,6 @@ impl ToolSurface {
     }
   }
 
-  /// The tools `dyn` reaches, in first-join order.
   #[must_use]
   pub fn joined(&self) -> Vec<Arc<ToolRegistration>> {
     let surface = self.surface();
@@ -130,27 +109,18 @@ impl ToolSurface {
   }
 }
 
-/// Why the calling conversation's kernel manager is unavailable
-/// ([`kernel_manager`]).
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum KernelAccessError {
-  /// The session's kernel pool is gone.
   #[error("the session has no kernel")]
   NoKernel,
-  /// The calling conversation's agent did not resolve.
   #[error(transparent)]
   Agent(SessionError),
-  /// The pool has no kernel for the conversation (the session closed,
-  /// or its snapshot directory cannot be created).
   #[error("{0:#}")]
   Kernel(#[source] anyhow::Error),
-  /// The kernel did not boot.
   #[error("{0:#}")]
   Boot(#[source] anyhow::Error),
 }
 
-/// The booted kernel manager of the calling conversation (booting it): the
-/// session's MCP client runs in the kernel.
 #[tracing::instrument(name = "dyn.kernel", skip_all)]
 pub(crate) async fn kernel_manager(
   deps: &HostDeps,
@@ -177,7 +147,6 @@ pub(crate) async fn kernel_manager(
     .map_err(KernelAccessError::Boot)
 }
 
-/// One `dyn` call: list the dynamic tools, or run the one named.
 #[tracing::instrument(name = "dyn.call", skip_all)]
 async fn call(
   deps: Arc<HostDeps>,
@@ -292,8 +261,6 @@ async fn call(
     };
     let failed =
       |error: &dyn std::fmt::Display, details| failure(format!("{name} failed: {error}"), details);
-    // An MCP tool's effect is unknown, so irreversible: the editor
-    // attached through ACP has its say first (spec I12).
     let allowed = super::editor_permission::allows(
       deps.editor_permission.clone(),
       format!("{}:mcp", api.call_id()),
@@ -350,7 +317,6 @@ async fn call(
   }
 }
 
-/// The `eukhe.dyn` extension: the `dyn` tool.
 pub(crate) fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let deps = Arc::downgrade(deps);
   let tool = ToolRegistration::new(

@@ -20,7 +20,6 @@ fn create_long_system_prompt() -> String {
   )
 }
 
-/// The TS `onPayload`: mark the last user text with `cache_control`.
 fn mark_last_user_text(payload: &mut JsonValue) {
   let Some(messages) = payload
     .get_mut("messages")
@@ -96,6 +95,5 @@ async fn regression_preserves_cache_write_tokens_on_openai_completions_stream_pa
     second.error_message
   );
 
-  // With the cache_control marker, at least one of the calls creates cache.
   assert!(first.usage.cache_write > 0 || second.usage.cache_write > 0);
 }

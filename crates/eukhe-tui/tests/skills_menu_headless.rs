@@ -78,8 +78,6 @@ impl MockSupervisor {
           write_json(&mut writer, &commands_data(id));
         }
         "cycle_thinking_level" => {
-          // No other level (the `null` answer); the held
-          // catalog follows it on the wire.
           write_json(
             &mut writer,
             &json!({
@@ -407,8 +405,6 @@ fn run_plan_with_prompts(steps: Vec<HeadlessStep>) -> (Vec<String>, Vec<Value>) 
 #[test]
 fn skill_commands_surface_in_the_slash_menu() {
   let steps = vec![
-    // The command-catalog fetch lands in the background (the attach
-    // spawns it); give the fold a beat before typing.
     HeadlessStep::WaitMs(300),
     HeadlessStep::Type("/skill:web".to_string()),
     HeadlessStep::SettleIdle,
@@ -518,7 +514,6 @@ fn a_catalog_landing_under_an_open_menu_keeps_it_open() {
     .expect("tokio runtime");
   let plan = HeadlessPlan {
     steps: vec![
-      // `/sea` matches one builtin (`autoresearch`) and the skill.
       HeadlessStep::Type("/sea".to_string()),
       HeadlessStep::SettleIdle,
       HeadlessStep::WaitRender {
@@ -572,8 +567,6 @@ fn a_bare_skill_submit_shows_the_notice_and_never_sends() {
     HeadlessStep::WaitMs(300),
     HeadlessStep::Type("/skill:web".to_string()),
     HeadlessStep::SettleIdle,
-    // Enter applies the completion (into the argument position), the
-    // second Enter submits the bare command — the incident flow.
     HeadlessStep::Key(enter()),
     HeadlessStep::Key(enter()),
     HeadlessStep::WaitMs(200),
@@ -607,8 +600,6 @@ fn the_bare_skill_guard_restores_into_the_argument_position() {
     HeadlessStep::Key(enter()),
     HeadlessStep::Key(enter()),
     HeadlessStep::WaitMs(150),
-    // The notice showed; the user types the request straight into the
-    // restored draft and submits.
     HeadlessStep::Type("find rust tuis".to_string()),
     HeadlessStep::Key(enter()),
     HeadlessStep::WaitMs(300),

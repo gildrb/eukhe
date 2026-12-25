@@ -1,26 +1,5 @@
-# agent_tree: the decisions of a binary agent tree. A node works alone (a
-# leaf) or splits into exactly two children; each node owns a scope (a
-# mask over the repository's units: true = owned); the parent integrates
-# its children's patches and reports up.
-#
-# Units are positions: a scope is a list of Bool, a patch a list of
-# Maybe<Nat> (Some = the unit's new bytes, None = untouched), the files a
-# list of Nat (the bytes of each unit). A list shorter than another reads
-# False / None past its end.
-#
-# Budget and deadline are Lim: Unlimited (the default run: until finished)
-# or a Value. A settled child charges its parent what its subtree spent;
-# a running child its whole limit, so a child's unspent limit returns to
-# its parent's free when it settles.
-#
-# Pure: no IO, no @unsafe.
-
 import Base
 
-# Numbers
-# -------
-
-# an amount or a deadline: none, or a value
 type Lim is Data:
   Unlimited{}
   Value{n: Nat}
@@ -32,11 +11,9 @@ def pred(n: Nat) -> Nat:
     case 1n+p:
       p
 
-# n halved, rounded down
 def half(n: Nat) -> Nat:
   Nat.div(n, 2n)
 
-# n fits within l
 def lim_fits(n: Nat, l: Lim) -> Bool:
   match l:
     case Unlimited{}:
@@ -44,7 +21,6 @@ def lim_fits(n: Nat, l: Lim) -> Bool:
     case Value{m}:
       Nat.is_le(n, m)
 
-# l less n (floor 0)
 def lim_less(l: Lim, n: Nat) -> Lim:
   match l:
     case Unlimited{}:
@@ -52,7 +28,6 @@ def lim_less(l: Lim, n: Nat) -> Lim:
     case Value{m}:
       Value{Nat.sub(m, n)}
 
-# a less b (floor 0; Unlimited less a value stays Unlimited)
 def lim_drop(a: Lim, b: Lim) -> Lim:
   match a b:
     case Unlimited{} Unlimited{}:
@@ -64,7 +39,6 @@ def lim_drop(a: Lim, b: Lim) -> Lim:
     case Value{x} Value{y}:
       Value{Nat.sub(x, y)}
 
-# the larger half of l
 def half_hi(l: Lim) -> Lim:
   match l:
     case Unlimited{}:
@@ -72,16 +46,12 @@ def half_hi(l: Lim) -> Lim:
     case Value{+c}:
       Value{Nat.sub(c, half(c))}
 
-# the smaller half of l
 def half_lo(l: Lim) -> Lim:
   match l:
     case Unlimited{}:
       Unlimited{}
     case Value{c}:
       Value{half(c)}
-
-# Nodes
-# -----
 
 type Status is Data:
   Running{}
@@ -93,8 +63,6 @@ type Dir is Data:
   GoL{}
   GoR{}
 
-# status, scope, limit, spent, deadline, and the node's patch (a leaf: its
-# work; a split: its own work and integration, applied after its children)
 type Info is Data:
   Info{st: Status, scope: List<&2, Bool>, limit: Lim, spent: Nat, deadline: Lim, patch: List<&2, Maybe<&2, Nat>>}
 
@@ -102,8 +70,6 @@ type Node is Data:
   Leaf{i: Info}
   Split{i: Info, own: List<&2, Bool>, l: Node, r: Node}
 
-# the configured bounds: depth, node count, and the integration margin a
-# child's deadline keeps before its parent's
 type Bounds is Data:
   Bounds{max_depth: Nat, max_nodes: Nat, margin: Nat}
 
@@ -155,7 +121,6 @@ def running(st: Status) -> Bool:
     case Cancelled{}:
       False{}
 
-# the node count
 def size(t: Node) -> Nat:
   match t:
     case Leaf{i}:
@@ -163,7 +128,6 @@ def size(t: Node) -> Nat:
     case Split{i, own, l, r}:
       1n+Nat.add(size(l), size(r))
 
-# what the subtree spent
 def total(t: Node) -> Nat:
   match t:
     case Leaf{i}:
@@ -171,8 +135,6 @@ def total(t: Node) -> Nat:
     case Split{i, own, l, r}:
       Nat.add(spent_of(i), Nat.add(total(l), total(r)))
 
-# what a child holds of its parent: its limit while it runs, what its
-# subtree spent once settled
 def charge_st(st: Status, lim: Lim, sp: Nat) -> Lim:
   match st:
     case Running{}:
@@ -187,7 +149,6 @@ def charge_st(st: Status, lim: Lim, sp: Nat) -> Lim:
 def charge(+t: Node) -> Lim:
   charge_st(st_of(info(t)), limit_of(info(t)), total(t))
 
-# what a node may still spend or give
 def free(t: Node) -> Lim:
   match t:
     case Leaf{+i}:
@@ -211,7 +172,6 @@ def cancel_info(i: Info) -> Info:
     case Info{st, s, lim, sp, dl, p}:
       Info{cancel_st(st), s, lim, sp, dl, p}
 
-# every running node of t cancelled
 def cancel_all(t: Node) -> Node:
   match t:
     case Leaf{i}:
@@ -219,12 +179,8 @@ def cancel_all(t: Node) -> Node:
     case Split{i, own, l, r}:
       Split{cancel_info(i), own, cancel_all(l), cancel_all(r)}
 
-# the root: a running leaf over the whole scope, nothing spent
 def init(s: List<&2, Bool>, lim: Lim, dl: Lim) -> Node:
   Leaf{Info{Running{}, s, lim, 0n, dl, []}}
-
-# Events
-# ------
 
 type Ev is Data:
   EvSplit{at: List<&2, Dir>, own: List<&2, Bool>, ls: List<&2, Bool>, rs: List<&2, Bool>, hold: Nat}
@@ -250,8 +206,6 @@ type Step is Data:
   Took{t: Node}
   Refused{why: Refusal}
 
-# what an event does at the node it names (room: the tree has room for
-# two more nodes; margin: Bounds.margin)
 type Op is Data:
   OpSplit{own: List<&2, Bool>, ls: List<&2, Bool>, rs: List<&2, Bool>, hold: Nat, room: Bool, margin: Nat}
   OpSpend{amount: Nat}
@@ -260,11 +214,6 @@ type Op is Data:
   OpCancel{}
   OpRedo{side: Dir, extra: Nat}
 
-# Split
-# -----
-
-# one unit of a split: outside the scope nobody owns it; inside exactly
-# one of own, left, right does
 def cell(s: Bool, o: Bool, +l: Bool, +r: Bool) -> Bool:
   match s:
     case True{}:
@@ -276,7 +225,6 @@ def cell(s: Bool, o: Bool, +l: Bool, +r: Bool) -> Bool:
     case False{}:
       Bool.not(Bool.or(o, Bool.or(l, r)))
 
-# own, ls and rs split the scope s unit by unit (all four of one length)
 def tiles(s: List<&2, Bool>, o: List<&2, Bool>, l: List<&2, Bool>, r: List<&2, Bool>) -> Bool:
   match s o l r:
     case Nil{} Nil{} Nil{} Nil{}:
@@ -312,7 +260,6 @@ def tiles(s: List<&2, Bool>, o: List<&2, Bool>, l: List<&2, Bool>, r: List<&2, B
     case Con{x, xt} Con{a, at} Con{b, bt} Con{c, ct}:
       Bool.and(cell(x, a, b, c), tiles(xt, at, bt, ct))
 
-# some unit is owned
 def any(xs: List<&2, Bool>) -> Bool:
   match xs:
     case Nil{}:
@@ -320,7 +267,6 @@ def any(xs: List<&2, Bool>) -> Bool:
     case Con{x, t}:
       Bool.or(x, any(t))
 
-# a new running child
 def child(s: List<&2, Bool>, lim: Lim, dl: Lim) -> Node:
   Leaf{Info{Running{}, s, lim, 0n, dl, []}}
 
@@ -372,9 +318,6 @@ def split_st(st: Status, t: Node, own: List<&2, Bool>, ls: List<&2, Bool>, rs: L
     case Cancelled{}:
       Refused{NotRunning{}}
 
-# Spend
-# -----
-
 def add_spent_info(i: Info, n: Nat) -> Info:
   match i:
     case Info{st, s, lim, sp, dl, p}:
@@ -404,9 +347,6 @@ def spend_st(st: Status, +t: Node, +n: Nat) -> Step:
       Refused{NotRunning{}}
     case Cancelled{}:
       Refused{NotRunning{}}
-
-# Finish, fail
-# ------------
 
 def settle_info(i: Info, st: Status, p: List<&2, Maybe<&2, Nat>>) -> Info:
   match i:
@@ -438,7 +378,6 @@ def finish_st(st: Status, t: Node, p: List<&2, Maybe<&2, Nat>>) -> Step:
     case Cancelled{}:
       Refused{NotRunning{}}
 
-# a failed node keeps its partial patch; its descendants are cancelled
 def fail_node(t: Node, p: List<&2, Maybe<&2, Nat>>) -> Node:
   match t:
     case Leaf{i}:
@@ -457,11 +396,6 @@ def fail_st(st: Status, t: Node, p: List<&2, Maybe<&2, Nat>>) -> Step:
     case Cancelled{}:
       Refused{NotRunning{}}
 
-# Redo
-# ----
-
-# the new limit of a redone child: Unlimited under a parent with Unlimited
-# free; else what it spent plus the extra
 def regrant(f: Lim, sp: Nat, extra: Nat) -> Lim:
   match f:
     case Unlimited{}:
@@ -485,7 +419,6 @@ def failed_or_cancelled(st: Status) -> Bool:
     case Cancelled{}:
       True{}
 
-# the child c may be redone: a failed or cancelled leaf
 def redoable(c: Node) -> Bool:
   match c:
     case Leaf{i}:
@@ -493,7 +426,6 @@ def redoable(c: Node) -> Bool:
     case Split{i, own, l, r}:
       False{}
 
-# the redone child
 def redone(f: Lim, extra: Nat, c: Node) -> Node:
   match c:
     case Leaf{+i}:
@@ -547,10 +479,6 @@ def redo_st(st: Status, t: Node, side: Dir, extra: Nat) -> Step:
     case Cancelled{}:
       Refused{NotRunning{}}
 
-# The node at a path
-# ------------------
-
-# what op does at the node t, k levels of depth left below the limit
 def local(op: Op, +t: Node, k: Nat) -> Step:
   match op:
     case OpSplit{own, ls, rs, hold, room, margin}:
@@ -580,7 +508,6 @@ def wrap_r(i: Info, own: List<&2, Bool>, l: Node, s: Step) -> Step:
     case Refused{why}:
       Refused{why}
 
-# op at the node the path p names, k levels of depth left
 def edit(p: List<&2, Dir>, t: Node, op: Op, k: Nat) -> Step:
   match p:
     case Nil{}:
@@ -607,7 +534,6 @@ def lim_up(dl: Lim, now: Nat) -> Bool:
     case Value{d}:
       Nat.is_le(d, now)
 
-# a running node whose deadline is up at now
 def expired(i: Info, now: Nat) -> Bool:
   match i:
     case Info{st, s, lim, sp, dl, p}:
@@ -620,8 +546,6 @@ def tick_info(up: Bool, i: Info) -> Info:
     case False{}:
       i
 
-# every running node whose deadline is up at now is cancelled with its
-# subtree (cut: an ancestor's deadline was up)
 def tick(t: Node, +now: Nat, cut: Bool) -> Node:
   match t:
     case Leaf{+i}:
@@ -629,9 +553,6 @@ def tick(t: Node, +now: Nat, cut: Bool) -> Node:
     case Split{+i, own, l, r}:
       +up = Bool.or(cut, expired(i, now))
       Split{tick_info(up, i), own, tick(l, now, up), tick(r, now, up)}
-
-# The step
-# --------
 
 def bound_depth(b: Bounds) -> Nat:
   match b:
@@ -648,7 +569,6 @@ def bound_margin(b: Bounds) -> Nat:
     case Bounds{d, n, m}:
       m
 
-# the decision on an event: the new tree, or the refusal (the tree stays)
 def step(+b: Bounds, +t: Node, ev: Ev) -> Step:
   match ev:
     case EvSplit{at, own, ls, rs, hold}:
@@ -673,7 +593,6 @@ def after(s: Step, t: Node) -> Node:
     case Refused{why}:
       t
 
-# the tree after the events evs, in order, from t
 def run(evs: List<&2, Ev>, +b: Bounds, +t: Node) -> Node:
   match evs:
     case Nil{}:
@@ -681,10 +600,6 @@ def run(evs: List<&2, Ev>, +b: Bounds, +t: Node) -> Node:
     case Con{e, es}:
       run(es, b, after(step(b, t, e), t))
 
-# Integration
-# -----------
-
-# one unit: the child's write when the unit is in its scope, else cur's
 def pick(s: Bool, a: Maybe<&2, Nat>, c: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match s:
     case True{}:
@@ -696,9 +611,6 @@ def pick(s: Bool, a: Maybe<&2, Nat>, c: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       c
 
-# the parent's patch cur with the child's patch a integrated: the child's
-# writes inside its scope s replace cur's; its writes outside are dropped
-# (reported by conflicts)
 def overlay(cur: List<&2, Maybe<&2, Nat>>, a: List<&2, Maybe<&2, Nat>>, s: List<&2, Bool>) -> List<&2, Maybe<&2, Nat>>:
   match cur a s:
     case Nil{} Nil{} Nil{}:
@@ -725,7 +637,6 @@ def written(a: Maybe<&2, Nat>) -> Bool:
     case Some{x}:
       True{}
 
-# the units the child wrote outside its scope
 def conflicts(a: List<&2, Maybe<&2, Nat>>, s: List<&2, Bool>) -> List<&2, Bool>:
   match a s:
     case Nil{} Nil{}:
@@ -737,7 +648,6 @@ def conflicts(a: List<&2, Maybe<&2, Nat>>, s: List<&2, Bool>) -> List<&2, Bool>:
     case Con{x, xt} Con{b, bt}:
       Bool.and(written(x), Bool.not(b)) <> conflicts(xt, bt)
 
-# q's writes over p
 def seq(p: List<&2, Maybe<&2, Nat>>, q: List<&2, Maybe<&2, Nat>>) -> List<&2, Maybe<&2, Nat>>:
   match p q:
     case Nil{} Nil{}:
@@ -749,8 +659,6 @@ def seq(p: List<&2, Maybe<&2, Nat>>, q: List<&2, Maybe<&2, Nat>>) -> List<&2, Ma
     case Con{x, xt} Con{y, yt}:
       pick(True{}, y, x) <> seq(xt, yt)
 
-# the subtree's patch: the two children integrated (each computed alone,
-# from the same base: a parallel call), then the node's own patch
 def result(t: Node) -> List<&2, Maybe<&2, Nat>>:
   match t:
     case Leaf{i}:
@@ -759,7 +667,6 @@ def result(t: Node) -> List<&2, Maybe<&2, Nat>>:
       a b = result(l) result(r)
       seq(overlay(overlay([], a, scope_of(info(l))), b, scope_of(info(r))), patch_of(i))
 
-# one unit's bytes after a write
 def land(w: Maybe<&2, Nat>, x: Nat) -> Nat:
   match w:
     case None{}:
@@ -767,7 +674,6 @@ def land(w: Maybe<&2, Nat>, x: Nat) -> Nat:
     case Some{y}:
       y
 
-# the files with a patch applied
 def apply(f: List<&2, Nat>, p: List<&2, Maybe<&2, Nat>>) -> List<&2, Nat>:
   match f p:
     case Nil{} Nil{}:
@@ -779,11 +685,6 @@ def apply(f: List<&2, Nat>, p: List<&2, Maybe<&2, Nat>>) -> List<&2, Nat>:
     case Con{x, xt} Con{y, yt}:
       land(y, x) <> apply(xt, yt)
 
-# Scheduling
-# ----------
-
-# what a node can do now: a user message waits, children's results
-# arrived and not integrated, own-scope work left
 type View is Data:
   View{message: Bool, arrived: Nat, own_work: Bool}
 
@@ -807,8 +708,6 @@ def next_arrived(n: Nat, w: Bool) -> Action:
     case 1n+p:
       Integrate{}
 
-# the node's next action: the user's message first, then integration,
-# then its own work; it waits only with nothing to do
 def next(v: View) -> Action:
   match v:
     case View{m, n, w}:

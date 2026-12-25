@@ -12,34 +12,18 @@ use crate::json::JsonValue;
 
 use super::state_internals::ReplicatedStateRef;
 
-/// The pending result of one remote method call; `None` is `undefined`.
 pub type MethodFuture = BoxFuture<'static, Result<Option<JsonValue>, ChordError>>;
 
-/// One own member of a service implementation.
 #[derive(Clone, Debug)]
 pub enum ServiceMember {
-  /// A remote method, called through [`RemoteServiceObject::invoke`].
   Method,
-  /// A replicated state published to subscribers.
   State(ReplicatedStateRef),
-  /// Any other data property. Process-local services may carry it;
-  /// remote services reject it as not remotely exposable.
   Value(JsonValue),
 }
 
-/// A remote service implementation: the explicit replacement for JS
-/// dynamic property access and method calls.
-///
-/// Implementations return the same member names and kinds on every call to
-/// [`members`](Self::members) and dispatch every [`ServiceMember::Method`]
-/// name in [`invoke`](Self::invoke).
 pub trait RemoteServiceObject: Send + Sync + 'static {
-  /// The own members, by unique name, in any order.
   fn members(&self) -> Vec<(String, ServiceMember)>;
 
-  /// Call method `member` with the business arguments and the trailing
-  /// context. Chord only invokes names that [`members`](Self::members)
-  /// reports as methods.
   fn invoke(&self, member: &str, args: Vec<JsonValue>, context: &Context) -> MethodFuture;
 }
 
@@ -52,22 +36,17 @@ enum ObjectMember {
   Value(JsonValue),
 }
 
-/// A [`RemoteServiceObject`] assembled from closures, states, and values,
-/// like a TS object literal. A later member replaces an earlier one with
-/// the same name.
 #[derive(Clone, Default)]
 pub struct ServiceObject {
   members: BTreeMap<String, ObjectMember>,
 }
 
 impl ServiceObject {
-  /// An object without members.
   #[must_use]
   pub fn new() -> Self {
     Self::default()
   }
 
-  /// Add an async method `(args, context) -> result`.
   #[must_use]
   pub fn method<F, Fut, E>(mut self, name: &str, method: F) -> Self
   where
@@ -86,7 +65,6 @@ impl ServiceObject {
     self
   }
 
-  /// Add a replicated state member.
   #[must_use]
   pub fn state(mut self, name: &str, state: impl Into<ReplicatedStateRef>) -> Self {
     self
@@ -95,7 +73,6 @@ impl ServiceObject {
     self
   }
 
-  /// Add a plain data member (not remotely exposable).
   #[must_use]
   pub fn value(mut self, name: &str, value: JsonValue) -> Self {
     self
@@ -104,7 +81,6 @@ impl ServiceObject {
     self
   }
 
-  /// Share as a trait object.
   #[must_use]
   pub fn into_object(self) -> Arc<dyn RemoteServiceObject> {
     Arc::new(self)

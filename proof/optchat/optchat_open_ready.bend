@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW optchat_open_ready
-# A spelled open opens the open's model (LAO.oo.opened), which holds the
-# ready merges its built nodes note (LAO.oo.holds). A node is in a list a
-# node was inserted into when it is that node or was there before
-# (ro.has_ins: an insert that finds an equal node keeps the list, and
-# equal nodes are equal to the same nodes, ro.eq_same); so each built node
-# adds its parent exactly when it is the parent of a built pair that is
-# not built itself (ro.note, ro.ready).
-
 import Base
 import ../../bend/ffi_optchat.bend as FOc
 import ../../bend/optchat/bits.bend as OBits
@@ -18,9 +9,6 @@ import ../../laws/optchat.bend as Optchat
 import ./base/ffi_optchat.bend as LAF
 import ./base/open.bend as LAO
 import ./base/step.bend as LAS
-
-# Logic
-# -----
 
 def ro.and_true(a: Bool) -> {Bool.and(a, True{}) == a : Bool}:
   match a:
@@ -72,10 +60,6 @@ def ro.or_twice(a: Bool, -b: Bool) -> {Bool.or(a, b) == Bool.or(a, Bool.or(a, b)
     case False{}:
       {==}
 
-# Equal nodes
-# -----------
-
-# bit lists the same have equal values
 def ro.same_is(+xs: List<&2, Bool>, +ys: List<&2, Bool>, e: {OBits.Bits.same(xs, ys) == True{} : Bool}) -> {Nat.is_eq(OBits.Bits.val(xs), OBits.Bits.val(ys)) == True{} : Bool}:
   %LAS.pa.cmp_val(xs, ys) : {Cmp.is_eq(_) == True{} : Bool}
   e
@@ -83,7 +67,6 @@ def ro.same_is(+xs: List<&2, Bool>, +ys: List<&2, Bool>, e: {OBits.Bits.same(xs,
 def ro.same_val(+xs: List<&2, Bool>, +ys: List<&2, Bool>, e: {OBits.Bits.same(xs, ys) == True{} : Bool}) -> {OBits.Bits.val(xs) == OBits.Bits.val(ys) : Nat}:
   LAS.cover.eq_of_is_eq(OBits.Bits.val(xs), OBits.Bits.val(ys), ro.same_is(xs, ys, e))
 
-# a node equal to h is equal to the nodes h is equal to
 def ro.eq_same(x: ONode.Node, h: ONode.Node, p: ONode.Node, +e: {ONode.Node.eq(x, h) == True{} : Bool}) -> {ONode.Node.eq(x, p) == ONode.Node.eq(h, p) : Bool}:
   match x h p:
     case ONode.Node{+lx, +ix} ONode.Node{+lh, +ih} ONode.Node{+lp, +ip}:
@@ -94,9 +77,6 @@ def ro.eq_same(x: ONode.Node, h: ONode.Node, p: ONode.Node, +e: {ONode.Node.eq(x
       %Equal.sym(Cmp, OBits.Bits.cmp(ih, ip), Nat.cmp(OBits.Bits.val(ih), OBits.Bits.val(ip)), LAS.pa.cmp_val(ih, ip)) : {Bool.and(Nat.is_eq(lh, lp), Cmp.is_eq(Nat.cmp(OBits.Bits.val(ix), OBits.Bits.val(ip)))) == Bool.and(Nat.is_eq(lh, lp), Cmp.is_eq(_)) : Bool}
       %Equal.sym(Nat, OBits.Bits.val(ix), OBits.Bits.val(ih), ev) : {Bool.and(Nat.is_eq(lh, lp), Cmp.is_eq(Nat.cmp(_, OBits.Bits.val(ip)))) == Bool.and(Nat.is_eq(lh, lp), Cmp.is_eq(Nat.cmp(OBits.Bits.val(ih), OBits.Bits.val(ip)))) : Bool}
       {==}
-
-# Insert
-# ------
 
 def ro.ins_at(here: Bool, same: Bool, +x: ONode.Node, +h: ONode.Node, +t: List<&2, ONode.Node>, -rec: List<&2, ONode.Node>, +p: ONode.Node, se: {same == ONode.Node.eq(x, h) : Bool}, ih: {ONode.Nodes.has(rec, p) == Bool.or(ONode.Node.eq(x, p), ONode.Nodes.has(t, p)) : Bool}) -> {ONode.Nodes.has(ONode.Nodes.ins.at(here, same, x, h, t, rec), p) == Bool.or(ONode.Node.eq(x, p), Bool.or(ONode.Node.eq(h, p), ONode.Nodes.has(t, p))) : Bool}:
   match here same:
@@ -109,7 +89,6 @@ def ro.ins_at(here: Bool, same: Bool, +x: ONode.Node, +h: ONode.Node, +t: List<&
       %Equal.sym(Bool, ONode.Nodes.has(rec, p), Bool.or(ONode.Node.eq(x, p), ONode.Nodes.has(t, p)), ih) : {Bool.or(ONode.Node.eq(h, p), _) == Bool.or(ONode.Node.eq(x, p), Bool.or(ONode.Node.eq(h, p), ONode.Nodes.has(t, p))) : Bool}
       ro.or_swap(ONode.Node.eq(h, p), ONode.Node.eq(x, p), ONode.Nodes.has(t, p))
 
-# a node is in a list x was inserted into when it is x or was there
 def ro.has_ins(xs: List<&2, ONode.Node>, +x: ONode.Node, +p: ONode.Node) -> {ONode.Nodes.has(ONode.Nodes.ins(xs, x), p) == Bool.or(ONode.Node.eq(x, p), ONode.Nodes.has(xs, p)) : Bool}:
   match xs:
     case Nil{}:
@@ -117,11 +96,6 @@ def ro.has_ins(xs: List<&2, ONode.Node>, +x: ONode.Node, +p: ONode.Node) -> {ONo
     case +h <> +t:
       ro.ins_at(ONode.Node.lt(x, h), ONode.Node.eq(x, h), x, h, t, ONode.Nodes.ins(t, x), p, {==}, ro.has_ins(t, x, p))
 
-# The ready merges
-# ----------------
-
-# a built node noted: its parent is in the ready merges when it was, or
-# when it is the parent and the note's condition holds
 def ro.note(c: Bool, +par: ONode.Node, +rs: List<&2, ONode.Node>, +p: ONode.Node, +r: Bool) -> {Bool.or(ONode.Nodes.has(OStep.ready.if(c, par, rs), p), r) == Bool.or(ONode.Nodes.has(rs, p), Bool.or(Bool.and(ONode.Node.eq(par, p), c), r)) : Bool}:
   match c:
     case False{}:
@@ -132,8 +106,6 @@ def ro.note(c: Bool, +par: ONode.Node, +rs: List<&2, ONode.Node>, +p: ONode.Node
       %Equal.sym(Bool, Bool.and(ONode.Node.eq(par, p), True{}), ONode.Node.eq(par, p), ro.and_true(ONode.Node.eq(par, p))) : {Bool.or(Bool.or(ONode.Node.eq(par, p), ONode.Nodes.has(rs, p)), r) == Bool.or(ONode.Nodes.has(rs, p), Bool.or(_, r)) : Bool}
       ro.or3(ONode.Node.eq(par, p), ONode.Nodes.has(rs, p), r)
 
-# the ready merges after the built nodes bs: those before, and the
-# parents of built pairs of bs that are not built
 def ro.ready(bs: List<&2, FOc.Got>, +info: OInfo.Info, +rs: List<&2, ONode.Node>, +p: ONode.Node) -> {ONode.Nodes.has(LAO.oo.m.ready(bs, info, rs), p) == Bool.or(ONode.Nodes.has(rs, p), Optchat.oc_pair_of(info, bs, p)) : Bool}:
   match bs:
     case Nil{}:

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW default_miss_named_once
-#
-# PROOF: case analysis over the facts, the chain's pick and the reason.
-# Where r is the first check that fails, the session's one notice is
-# K{m, r}; every other reason makes the premise False == True
-# (LA.pdm.absurdF).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/default_model.bend as Dm

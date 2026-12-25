@@ -1,7 +1,3 @@
-# eukhe: signed integers (spec/autoresearch/stats.bend Z) as naturals
-# shifted by a bound K for the proof of LAW confidence_exact: a value
-# z >= -K is worth off(K, z) = K + z; order, distance and sums carry over
-
 import Base
 import ../../../base/logic/logic.bend as Logic
 import ../../../../bend/autoresearch/dec.bend as ArD
@@ -11,7 +7,6 @@ import ../../../../spec/autoresearch/stats.bend as SS
 import ./nat.bend as CN
 import ./big.bend as CB
 
-# K + z
 def ac.off(+K: Nat, z: SS.Z) -> Nat:
   match z:
     case SS.Z{n, m}:
@@ -21,7 +16,6 @@ def ac.off(+K: Nat, z: SS.Z) -> Nat:
         case True{}:
           Nat.sub(K, m)
 
-# z >= -K
 def ac.rng(+K: Nat, z: SS.Z) -> Bool:
   match z:
     case SS.Z{n, m}:
@@ -31,7 +25,6 @@ def ac.rng(+K: Nat, z: SS.Z) -> Bool:
         case True{}:
           Nat.is_le(m, K)
 
-# K - x against K - y, for x, y <= K
 def ac.cmp_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.cmp(Nat.sub(K, x), Nat.sub(K, y)) == Nat.cmp(y, x) : Cmp}:
   match K x y:
     case 0n 0n 0n:
@@ -52,7 +45,6 @@ def ac.cmp_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy
 def ac.le_ss(+K: Nat, +x: Nat, +y: Nat, +hx: {Nat.is_le(x, K) == True{} : Bool}, +hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.is_le(Nat.sub(K, x), Nat.sub(K, y)) == Nat.is_le(y, x) : Bool}:
   Equal.cong(Cmp, Bool, c => Cmp.is_le(c), Nat.cmp(Nat.sub(K, x), Nat.sub(K, y)), Nat.cmp(y, x), ac.cmp_ss(K, x, y, hx, hy))
 
-# (K - x) - (K - y) = y - x, for x, y <= K
 def ac.sub_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.sub(Nat.sub(K, x), Nat.sub(K, y)) == Nat.sub(y, x) : Nat}:
   match K x y:
     case 0n 0n 0n:
@@ -70,7 +62,6 @@ def ac.sub_ss(K: Nat, x: Nat, y: Nat, hx: {Nat.is_le(x, K) == True{} : Bool}, hy
     case 1n++k 1n++p 1n++q:
       ac.sub_ss(k, p, q, hx, hy)
 
-# K <= K - y is y = 0, for y <= K
 def ac.le_K_sub(K: Nat, y: Nat, hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.is_le(K, Nat.sub(K, y)) == Nat.is_eq(y, 0n) : Bool}:
   match K y:
     case 0n 0n:
@@ -82,7 +73,6 @@ def ac.le_K_sub(K: Nat, y: Nat, hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Nat.
     case 1n++k 1n++q:
       CN.ac.lt_not_le(Nat.sub(k, q), 1n+k, CN.ac.le_lt_trans(Nat.sub(k, q), k, 1n+k, CN.ac.sub_le_self(k, q), CN.ac.lt_succ(k)))
 
-# (K + y) - (K - x) = x + y, for x <= K
 def ac.sub_K(+K: Nat, +x: Nat, +y: Nat, +hx: {Nat.is_le(x, K) == True{} : Bool}) -> {Nat.sub(Nat.add(K, y), Nat.sub(K, x)) == Nat.add(x, y) : Nat}:
   +r = Nat.sub(K, x)
   +e = {%CN.ac.add_sub(x, K, hx) : {Nat.add(Nat.add(x, y), r) == Nat.add(_, y) : Nat}; CN.ac.add_rcomm(x, y, r) : {Nat.add(Nat.add(x, y), r) == Nat.add(K, y) : Nat}}
@@ -93,9 +83,6 @@ def ac.lt_K(+K: Nat, +p: Nat) -> {Nat.is_lt(K, Nat.add(K, 1n+p)) == True{} : Boo
   %CN.ac.le_lt_succ(K, Nat.add(K, p)) : {_ == True{} : Bool}
   CN.ac.le_add(K, p)
 
-# Order
-# -----
-
 def ac.z_le_ft(x: Nat, +y: Nat, +K: Nat, +hy: {Nat.is_le(y, K) == True{} : Bool}) -> {Bool.and(Nat.is_eq(x, 0n), Nat.is_eq(y, 0n)) == Nat.is_le(Nat.add(K, x), Nat.sub(K, y)) : Bool}:
   match x:
     case 0n:
@@ -104,7 +91,6 @@ def ac.z_le_ft(x: Nat, +y: Nat, +K: Nat, +hy: {Nat.is_le(y, K) == True{} : Bool}
     case 1n++p:
       Equal.sym(Bool, Nat.is_le(Nat.add(K, 1n+p), Nat.sub(K, y)), False{}, CN.ac.lt_not_le(Nat.sub(K, y), Nat.add(K, 1n+p), CN.ac.le_lt_trans(Nat.sub(K, y), K, Nat.add(K, 1n+p), CN.ac.sub_le_self(K, y), ac.lt_K(K, p))))
 
-# z_le is the order of the shifted values
 def ac.z_le_off(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool}, +rb: {ac.rng(K, b) == True{} : Bool}) -> {SS.z_le(a, b) == Nat.is_le(ac.off(K, a), ac.off(K, b)) : Bool}:
   match a b:
     case SS.Z{False{}, +x} SS.Z{False{}, +y}:
@@ -116,10 +102,6 @@ def ac.z_le_off(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool},
     case SS.Z{False{}, +x} SS.Z{True{}, +y}:
       ac.z_le_ft(x, y, K, rb)
 
-# Distance
-# --------
-
-# z_dist is the distance of the shifted values
 def ac.z_dist_off(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool}, +rb: {ac.rng(K, b) == True{} : Bool}) -> {SS.z_dist(a, b) == CB.ac.dist(ac.off(K, a), ac.off(K, b)) : Nat}:
   match a b:
     case SS.Z{False{}, +x} SS.Z{False{}, +y}:
@@ -141,14 +123,9 @@ def ac.z_dist_off(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool
       %Equal.sym(Nat, Nat.add(Nat.add(y, x), 0n), Nat.add(y, x), CN.ac.add_zero(Nat.add(y, x))) : {Nat.add(x, y) == _ : Nat}
       CN.ac.add_comm(x, y)
 
-# Sums
-# ----
-
-# x + rx = K
 def ac.ksum(+K: Nat, +x: Nat, +hx: {Nat.is_le(x, K) == True{} : Bool}) -> {Nat.add(Nat.sub(K, x), x) == K : Nat}:
   Equal.trans(Nat, Nat.add(Nat.sub(K, x), x), Nat.add(x, Nat.sub(K, x)), K, CN.ac.add_comm(Nat.sub(K, x), x), CN.ac.add_sub(x, K, hx))
 
-# a positive x and a negative y, x < y or not (lt)
 def ac.z_add_ft(lt: Bool, +K: Nat, +x: Nat, +y: Nat, +hlt: {Nat.is_lt(x, y) == lt : Bool}, +hy: {Nat.is_le(y, K) == True{} : Bool}) -> {ac.off(Nat.add(K, K), SS.Z{lt, Nat.add(Nat.sub(x, y), Nat.sub(y, x))}) == Nat.add(Nat.add(K, x), Nat.sub(K, y)) : Nat}:
   match lt:
     case True{}:
@@ -174,7 +151,6 @@ def ac.z_add_ft(lt: Bool, +K: Nat, +x: Nat, +y: Nat, +hlt: {Nat.is_lt(x, y) == l
       %CN.ac.add_rcomm(y, ry, e) : {Nat.add(K, Nat.add(Nat.add(y, ry), e)) == Nat.add(K, _) : Nat}
       {==}
 
-# a sum, shifted by 2K, is the sum of the shifted values
 def ac.z_add_off(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool}, +rb: {ac.rng(K, b) == True{} : Bool}) -> {ac.off(Nat.add(K, K), SS.z_add(a, b)) == Nat.add(ac.off(K, a), ac.off(K, b)) : Nat}:
   match a b:
     case SS.Z{False{}, +x} SS.Z{False{}, +y}:
@@ -199,7 +175,6 @@ def ac.rng_ft(lt: Bool, +K: Nat, +x: Nat, +y: Nat, +hlt: {Nat.is_lt(x, y) == lt 
     case False{}:
       {==}
 
-# a sum of values >= -K is >= -2K
 def ac.z_add_rng(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool}, +rb: {ac.rng(K, b) == True{} : Bool}) -> {ac.rng(Nat.add(K, K), SS.z_add(a, b)) == True{} : Bool}:
   match a b:
     case SS.Z{False{}, +x} SS.Z{False{}, +y}:
@@ -211,9 +186,6 @@ def ac.z_add_rng(+K: Nat, a: SS.Z, b: SS.Z, +ra: {ac.rng(K, a) == True{} : Bool}
     case SS.Z{True{}, +x} SS.Z{False{}, +y}:
       %CN.ac.add_comm(Nat.sub(y, x), Nat.sub(x, y)) : {ac.rng(Nat.add(K, K), SS.Z{Nat.is_lt(y, x), _}) == True{} : Bool}
       ac.rng_ft(Nat.is_lt(y, x), K, y, x, {==}, ra)
-
-# Decimals at one scale
-# ---------------------
 
 def ac.shift0(k: Nat) -> {SD.shift(k, 0n) == 0n : Nat}:
   match k:
@@ -261,7 +233,6 @@ def ac.shift_pos(k: Nat, +a: Nat) -> {Nat.is_lt(0n, SD.shift(k, 1n+a)) == True{}
     case 1n++j:
       ac.shift_pos(j, Nat.add(9n, Nat.mul(a, 10n)))
 
-# a/10^sa against b/10^sb is A 10^(sc-sa) against B 10^(sc-sb)
 def ac.scale_cmp(+sa: Nat, +sb: Nat, +sc: Nat, +A: Nat, +B: Nat, +la: {Nat.is_le(sa, sc) == True{} : Bool}, +lb: {Nat.is_le(sb, sc) == True{} : Bool}) -> {Nat.cmp(SD.shift(sb, A), SD.shift(sa, B)) == Nat.cmp(SD.shift(Nat.sub(sc, sa), A), SD.shift(Nat.sub(sc, sb), B)) : Cmp}:
   +p = Nat.sub(sc, sa)
   +q = Nat.sub(sc, sb)
@@ -278,9 +249,6 @@ def ac.scale_cmp(+sa: Nat, +sb: Nat, +sc: Nat, +A: Nat, +B: Nat, +la: {Nat.is_le
   %Equal.sym(Nat, Nat.add(m, p), Nat.add(sc, sb), eA) : {Nat.cmp(SD.shift(Nat.add(sc, sb), A), SD.shift(Nat.add(sc, sa), B)) == Nat.cmp(SD.shift(_, A), SD.shift(Nat.add(m, q), B)) : Cmp}
   %Equal.sym(Nat, Nat.add(m, q), Nat.add(sc, sa), eB) : {Nat.cmp(SD.shift(Nat.add(sc, sb), A), SD.shift(Nat.add(sc, sa), B)) == Nat.cmp(SD.shift(Nat.add(sc, sb), A), SD.shift(_, B)) : Cmp}
   {==}
-
-# The decimal difference
-# ----------------------
 
 def ac.signs_val(c: Bool, +ma: List<&2, Nat>, +mb: List<&2, Nat>, +ha: {SD.digits_ok(ma) == True{} : Bool}, +hb: {SD.digits_ok(mb) == True{} : Bool}) -> {ArT.big.val(ArT.diff.signs(c, ma, mb)) == SS.z_dist.of(Bool.not(c), ArT.big.val(ma), ArT.big.val(mb)) : Nat}:
   match c:
@@ -323,7 +291,6 @@ def ac.of_sign_nn(na: Bool, nb: Bool, +X: Nat, +Y: Nat) -> {SS.z_dist.of(Bool.xo
     case False{} False{}:
       {==}
 
-# a zero magnitude makes its sign not matter
 def ac.of_sign(+na: Bool, +nb: Bool, A: Nat, B: Nat, +k1: Nat, +k2: Nat) -> {SS.z_dist.of(Bool.xor(na, nb), SD.shift(k1, A), SD.shift(k2, B)) == SS.z_dist.of(Bool.xor(Bool.and(na, Nat.is_ne(A, 0n)), Bool.and(nb, Nat.is_ne(B, 0n))), SD.shift(k1, A), SD.shift(k2, B)) : Nat}:
   match A B:
     case 0n +bb:
@@ -344,7 +311,6 @@ def ac.not_not(b: Bool) -> {Bool.not(Bool.not(b)) == b : Bool}:
     case False{}:
       {==}
 
-# the code's |a - b| at scale sc is the spec's
 def ac.diff_z(a: ArD.Dec, b: ArD.Dec, +sc: Nat, +wa: {SD.Wf(a) == True{} : Bool}, +wb: {SD.Wf(b) == True{} : Bool}) -> {ArT.big.val(ArT.diff(a, b, sc)) == SS.z_dist(SS.z(a, sc), SS.z(b, sc)) : Nat}:
   match a b:
     case ArD.Dec{+na, +da, +sa} ArD.Dec{+nb, +db, +sb}:

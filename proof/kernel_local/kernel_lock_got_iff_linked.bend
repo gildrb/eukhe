@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW kernel_lock_got_iff_linked
-#
-# A case split on what the attempt saw; an aged lock that names no owner
-# is busy or freed, never got, whatever the age test answers.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

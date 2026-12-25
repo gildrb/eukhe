@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_every_need_served
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

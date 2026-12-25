@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW wait_end_is_final
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../laws/wait.bend as WaitLaws
 import ./base.bend as LA
-
-# No later than the deadline or the cancel
-# ----------------------------------------
 
 def pw.bound(pre: List<&2, Wt.Sig>, +post: List<&2, Wt.Sig>, +l: Maybe<&2, Nat>, stop: {WaitLaws.ww_stops(LA.pw.up(l), pre) == True{} : Bool}) -> {Wt.go(List.append(&2, Wt.Sig, pre, post), Wt.Open{l}) == Wt.go(pre, Wt.Open{l}) : List<&2, Wt.End>}:
   match pre:

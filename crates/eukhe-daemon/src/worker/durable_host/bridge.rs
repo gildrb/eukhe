@@ -33,14 +33,10 @@ use super::suspended::resubmit_request;
 use super::translator::{CoalesceMode, EventTranslator, RetryPolicySource};
 use crate::worker::{EventPump, SessionCore};
 
-/// How often a parked `message_update` flushes.
 pub(crate) const UPDATE_FLUSH_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Bridges are numbered so a stopped bridge's late callbacks never touch
-/// its successor's view.
 static NEXT_EPOCH: AtomicU64 = AtomicU64::new(1);
 
-/// How a queued input waits in the inbox.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum QueuedMode {
@@ -49,7 +45,6 @@ pub(crate) enum QueuedMode {
 }
 
 impl QueuedMode {
-  /// Both lanes retain inbox, suspended, then held order.
   pub(crate) fn split<T>(inputs: impl Iterator<Item = (Self, T)>) -> (Vec<T>, Vec<T>) {
     let mut steering = Vec::new();
     let mut follow_ups = Vec::new();
@@ -81,126 +76,73 @@ impl From<QueuedMode> for WhenBusy {
   }
 }
 
-/// One queued input with its preview text.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct QueuedInput {
   pub(crate) id: SubmissionId,
   pub(crate) mode: QueuedMode,
-  /// The queue-strip preview.
   pub(crate) text: String,
   pub(crate) content: UserContent,
-  /// The entry the input is placed as when not `pi.user` (an injected
-  /// custom turn's `eukhe.custom` row).
   pub(crate) entry: Option<InputEntry>,
   pub(crate) origin: InputOrigin,
-  /// The request id a resubmission of the input carries
-  /// (`suspended::WithdrawnInput::request`): a queued submission's is
-  /// `resubmit:<id>`; none for a withdrawn input stored without one.
   pub(crate) request: Option<String>,
 }
 
-/// The shown conversation's state on the session core.
 pub(crate) struct ShownView {
   pub(crate) epoch: u64,
   pub(crate) translator: EventTranslator,
-  /// Queued inputs (steer/follow-up) in inbox order; writes are not shown.
   pub(crate) inbox: Vec<QueuedInput>,
-  /// The queue projection's active action (TS `getSessionActionSnapshot`
-  /// reads the store's first active action): the labeled row of a
-  /// queue-visible delivery the run is working through, at its phase
-  /// (`preparing` at pickup, `committing` once the turn's first row
-  /// landed, `running` at its first assistant frame), cleared when the
-  /// run ends.
   pub(crate) active: Option<SessionActionActive>,
-  /// The ledger of effects whose outcome a restart could not tell
-  /// (`unknown_effects_update` payload), oldest first.
   pub(crate) unknown_effects: Vec<UnknownEffect>,
-  /// The ledger of irreversible effects that ran (`ran_effects_update`
-  /// payload), by id.
   pub(crate) ran_effects: Vec<RanEffect>,
-  /// The served loop (`loop_update` payload); `None` until the loop
-  /// watch read it.
   pub(crate) loop_status: Option<LoopStatus>,
-  /// The served acceptance (`acceptance_update` payload); `Null` while
-  /// the conversation has no checks and no claim.
   pub(crate) acceptance: Value,
-  /// Main's workers (summary `workers`), in creation order.
   pub(crate) workers: Vec<SessionWorker>,
-  /// This session's run is paused (summary `isPaused`).
   pub(crate) paused: bool,
 }
 
-/// The shown conversation's committed state as the Harness holds it: the
-/// lifecycle truth busy derives from (ADR 0004), never the wire mirror. A
-/// mirror only hears a run end that reaches its event stream, so a
-/// Harness that fails mid-run would leave it busy forever.
 pub(crate) struct DurableView {
   harness: Harness,
   state: AttachedReplicatedState,
 }
 
 impl DurableView {
-  /// A run is live: the committed `pi.live.run`, on a Harness that is
-  /// still usable (a closed or failed Harness runs nothing; a failed one
-  /// resumes its run only when reopened from Storage).
   pub(crate) fn run_live(&self) -> bool {
     self.harness.assert_usable().is_ok()
       && self.state.value()["docs"][LIVE_DOC.definition().kind]["run"].is_object()
   }
 }
 
-/// Run activity flips the bridge reports to the worker (journal busy
-/// verdict, roster push, idle waiters).
 pub(crate) type RunHook = Arc<dyn Fn(RunChange) + Send + Sync>;
 
-/// A run started, retried, or ended on the shown conversation.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum RunChange {
   Started,
-  /// An automatic provider retry began (the run stays busy).
   RetryStarted,
-  /// The run ended; `error_hold` is the provider error of a run whose
-  /// last assistant message failed (the pane's error hold).
-  Ended {
-    error_hold: Option<String>,
-  },
+  Ended { error_hold: Option<String> },
 }
 
-/// Where the bridge emits.
 #[derive(Clone)]
 pub(crate) struct BridgeSink {
   pub(crate) core: Arc<Mutex<SessionCore>>,
   pub(crate) events: Arc<EventPump>,
   pub(crate) on_run: RunHook,
-  /// Main's workers or this session's pause changed (roster push, park
-  /// re-check).
   pub(crate) on_shape: ShapeHook,
 }
 
-/// Told after main's workers or the session's run pause changed on the
-/// core.
 pub(crate) type ShapeHook = Arc<dyn Fn() + Send + Sync>;
 
-/// What the shape watch reads: the session's run pause, and whether it is
-/// main (only main has workers).
 pub(crate) struct ShapeWatch {
   pub(crate) pause: Arc<RunPause>,
   pub(crate) shape: SessionShape,
 }
 
-/// How an event bridge stops.
 pub(crate) enum BridgeStop {
-  /// A conversation switch keeps the existing last-view contract.
   Replace,
-  /// Final session close releases the durable Harness.
   Close,
 }
 
-/// A running bridge. Dropping it without [`EventBridge::stop`] cancels its
-/// tasks too.
 pub(crate) struct EventBridge {
   stream: AgentEventStream,
-  /// The [`DurableView`]'s attachment, released with the bridge.
   durable: AttachedReplicatedState,
   cancel: CancelContext,
   tasks: Vec<JoinHandle<()>>,
@@ -214,7 +156,6 @@ impl Drop for EventBridge {
     for task in &self.tasks {
       task.abort();
     }
-    // The core keeps reading the durable view's last value.
     if let Err(error) = self.durable.dispose() {
       eprintln!(
         "eukhe-daemon worker: releasing the shown conversation's durable view failed: {error}"
@@ -224,19 +165,11 @@ impl Drop for EventBridge {
 }
 
 impl EventBridge {
-  /// Resolves once every batch queued so far went through the listener.
   pub(crate) fn delivered(&self) -> impl Future<Output = ()> + Send + 'static {
     self.stream.delivered()
   }
 
-  /// Attach to `conversation`'s events and durable view, install both on
-  /// the core, and start the listener, the flush timer, the loop watch,
-  /// the workers and pause watch, and the provider
-  /// failover relay.
-  ///
   /// # Errors
-  ///
-  /// The event stream, the durable view, or the inbox cannot be read.
   pub(crate) async fn start(
     harness: &Harness,
     conversation: &Conversation,
@@ -251,8 +184,6 @@ impl EventBridge {
     let stream = watch_events(harness, conversation_id, &cx).await?;
     let inbox = inbox_previews(harness, conversation_id, &cx).await?;
     let durable = conversation.view_state(&cx).await?;
-    // The run-activity hook follows the event stream, so the stream's
-    // own snapshot says whether its run start already went by.
     let run_started = stream.snapshot().run.is_some();
     let mut bridge = Self {
       stream,
@@ -332,8 +263,6 @@ impl EventBridge {
     Ok(bridge)
   }
 
-  /// Stop delivering events. Closing also releases the durable Harness;
-  /// replacing keeps the existing last-view contract.
   pub(crate) async fn stop(mut self, mode: BridgeStop) {
     self.cancel.cancel(None);
     for task in self.tasks.drain(..) {
@@ -398,12 +327,6 @@ fn listener(
   })
 }
 
-/// Translate one batch into wire events under the core lock. The queue
-/// projection rides the frames it describes (TS #2063): a live pickup's
-/// projection (its rows gone from the lanes, the action `preparing`) goes
-/// out right before the delivered run's first frame, every later phase
-/// change right after the frame that moved it, and whatever else changed
-/// projects after the batch.
 fn apply_batch(
   sink: &BridgeSink,
   epoch: u64,
@@ -416,8 +339,6 @@ fn apply_batch(
       return;
     };
     let frames = view.translator.translate_batch(batch);
-    // The stream, not the durable state which can be ahead of this batch,
-    // tells whether disappearing rows were picked up or withdrawn.
     let run_live = view.translator.mirror().is_streaming();
     let armed = inbox
       .as_ref()
@@ -431,8 +352,6 @@ fn apply_batch(
   }
 }
 
-/// Apply the inbox exactly once, before the pickup frame or after the last
-/// frame. Only phase changes can affect the projection after that point.
 fn emit_batch(
   core: &mut SessionCore,
   events: &EventPump,
@@ -474,10 +393,6 @@ fn emit_frames(
   }
 }
 
-/// The active action a batch's pickup arms (the strip's Starting row):
-/// `preparing`, labeled with the compact text of the first row that left
-/// the inbox (`before` -> `after`) while a run is live. Rows that
-/// disappear with no run live were withdrawn (an abort), not picked up.
 fn armed_pickup(
   before: &[QueuedInput],
   after: &[QueuedInput],
@@ -496,10 +411,6 @@ fn armed_pickup(
   })
 }
 
-/// Where a live pickup projects: before the delivered run's `agent_start`
-/// (a run's end starts the next run on its picked-up inputs in one
-/// commit), else, for inputs placed into the running run at a tool
-/// boundary, before their first user row.
 fn pickup_frame(frames: &[SessionEvent]) -> usize {
   frames
     .iter()
@@ -512,10 +423,6 @@ fn pickup_frame(frames: &[SessionEvent]) -> usize {
     .unwrap_or(frames.len())
 }
 
-/// Move the active action by one wire frame: a run end clears it, the
-/// delivered turn's first user row moves it to `committing`, its first
-/// assistant frame to `running`; phases only advance. Answers whether it
-/// moved.
 fn step_active(active: &mut Option<SessionActionActive>, frame: &SessionEvent) -> bool {
   if matches!(frame, SessionEvent::AgentEnd { .. }) {
     return active.take().is_some();
@@ -542,9 +449,6 @@ fn step_active(active: &mut Option<SessionActionActive>, frame: &SessionEvent) -
   true
 }
 
-/// The run boundaries one batch's wire frames carry, in order: a run's
-/// start, an automatic retry, and its end with the pane's error hold (a
-/// follow-up run may end one run and start the next in one batch).
 fn run_changes(frames: &[SessionEvent]) -> Vec<RunChange> {
   frames
     .iter()
@@ -604,7 +508,6 @@ async fn flush_loop(epoch: u64, sink: BridgeSink) {
   }
 }
 
-/// A watch stream, or `None` after logging why it is unavailable.
 fn watch_or_log<T>(label: &str, result: SessionResult<T>) -> Option<T> {
   (result).map_or_else(
     |error| {
@@ -615,10 +518,6 @@ fn watch_or_log<T>(label: &str, result: SessionResult<T>) -> Option<T> {
   )
 }
 
-/// The ledger of `conversation_id` onto the view, each change of its
-/// unknown effects announced as `unknown_effects_update` and of its
-/// irreversible effects that ran as `ran_effects_update` (an empty list at
-/// the start announces nothing).
 async fn effects_loop(
   harness: Harness,
   epoch: u64,
@@ -664,14 +563,11 @@ async fn effects_loop(
   }
 }
 
-/// One list of the ledger, as its watch sent it.
 enum Ledger {
   Unknown(Vec<UnknownEffect>),
   Ran(Vec<RanEffect>),
 }
 
-/// The loop of the shown conversation on the core (state `loop`): each
-/// changed status lands on the view and goes out as `loop_update`.
 async fn loop_loop(
   harness: Harness,
   epoch: u64,
@@ -702,9 +598,6 @@ async fn loop_loop(
   }
 }
 
-/// The conversation's acceptance on the core (state `acceptance`): each
-/// change lands on the view and goes out as `acceptance_update`. A
-/// conversation with no checks and no claim shows `Null` and says nothing.
 async fn acceptance_loop(
   harness: Harness,
   epoch: u64,
@@ -740,11 +633,6 @@ async fn acceptance_loop(
   }
 }
 
-/// Main's workers and this session's run pause on the core (summary
-/// `workers`, `isPaused`): each change lands on the view, then the shape
-/// hook pushes the roster update (a worker's running, paused, idle or
-/// stopped; this session paused or running) and re-checks the park (a
-/// held paused run releases its kernel).
 async fn shape_loop(
   harness: Harness,
   epoch: u64,
@@ -793,11 +681,6 @@ async fn shape_loop(
   }
 }
 
-/// The session's provider runtime wire events (the backup-switch frames and
-/// the serving server's prompt progress): translated under the core lock so
-/// the parked update flush keeps stream order; a start also reports the
-/// retry to the run hook. A stopped bridge's late events drop on the epoch
-/// check.
 async fn provider_loop(
   epoch: u64,
   mut events: tokio::sync::broadcast::Receiver<ProviderWireEvent>,
@@ -828,12 +711,7 @@ async fn provider_loop(
   }
 }
 
-/// The queued inputs of `conversation_id` with their preview texts, in
-/// inbox order (writes excluded).
-///
 /// # Errors
-///
-/// The `pi.inbox` document cannot be read or decoded.
 pub async fn inbox_previews(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -877,15 +755,7 @@ pub async fn inbox_previews(
   )
 }
 
-/// Abort the running turn of `conversation` and resolve once it is idle,
-/// for a caller that then reads or moves the transcript (a manual
-/// compaction, a tree move). The abort waits only for the work it stopped;
-/// the idle wait also waits out a run the abort started (a withdrawn child
-/// report submitted again).
-///
 /// # Errors
-///
-/// The abort or the idle wait fails (the Harness is closed).
 pub(crate) async fn stop_turn(conversation: &Conversation, cx: &Context) -> SessionResult<()> {
   conversation
     .abort(ConversationAbortOptions::default(), cx)
@@ -893,12 +763,7 @@ pub(crate) async fn stop_turn(conversation: &Conversation, cx: &Context) -> Sess
   conversation.wait_for_idle(cx).await
 }
 
-/// Submit `inputs` (queued inputs an abort withdrew) on `conversation`
-/// again, in order, in their lanes.
-///
 /// # Errors
-///
-/// The first failed admission.
 pub(crate) async fn resubmit_queued(
   conversation: &Conversation,
   inputs: Vec<QueuedInput>,
@@ -921,9 +786,6 @@ pub(crate) async fn resubmit_queued(
   Ok(())
 }
 
-/// The queue-strip text of one input: its non-empty text blocks joined; an
-/// image-only input (an empty text block, then the images) previews as
-/// `[image]`.
 pub(crate) fn content_preview(content: &UserContent) -> String {
   match content {
     UserContent::Text(text) => text.clone(),

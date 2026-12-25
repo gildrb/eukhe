@@ -10,14 +10,10 @@ use super::host::serve;
 use super::RlmRuntime;
 use crate::durable::tool_surface::kernel_manager;
 
-/// The name prefix of a `@remote` function's dynamic tool.
 pub(crate) const REMOTE_PREFIX: &str = "remote/";
 
-/// The identity of a `@remote` tool's result details.
 const REMOTE_VERSION: &str = "remote@1";
 
-/// One `remote.register` request: the runtime's announcement of a
-/// function.
 #[derive(Debug, Clone, Deserialize)]
 struct Announcement {
   name: String,
@@ -27,8 +23,6 @@ struct Announcement {
   parameters: Value,
 }
 
-/// Register `remote.register`: each announced function joins the tool
-/// surface (replacing a same-named one).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) {
   runtime.deps.host_requests.register(
     "remote.register",
@@ -47,7 +41,6 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) {
   );
 }
 
-/// The dynamic tool of one announced function.
 fn remote_tool(deps: Weak<HostDeps>, announcement: Announcement) -> ToolRegistration {
   let Announcement {
     name,

@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW run_polls_need_defers
-
 import Base
 import ../../bend/run/measure.bend as RnMeasure
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/step.bend as RnStep
 import ../../laws/run/model.bend as Run
 import ../base/nat.bend as LNat
-
-# The polls
-# ---------
-# After any inputs, with k = the deferred replies in a row: in a call,
-# k + p = polls (the polls left and the deferred replies so far make the
-# cap); a run the poll cap failed had k = polls + 1.
 
 def PInv.why(+P: Nat, why: RnState.Why, +k: Nat) -> Type:
   match why:
@@ -96,7 +88,6 @@ def pinv_overflow(+cap: Nat, +P: Nat, +A: Nat, +N: Nat, cut: Bool, +r: Nat, c: N
     case False{} c:
       Unit{}
 
-# the last poll's deferred reply makes polls + 1 in a row
 def polls_full(+k: Nat, -P: Nat, i: {Nat.add(k, 0n) == P : Nat}) -> {1n+k == 1n+P : Nat}:
   %i : {1n+k == 1n+_ : Nat}
   %Equal.sym(Nat, Nat.add(k, 0n), k, LNat.add_zero(k)) : {1n+k == 1n+_ : Nat}
@@ -149,7 +140,6 @@ def pinv_tools(+cap: Nat, +P: Nat, +A: Nat, +N: Nat, fin: RnState.Fin, +r: Nat, 
     case RnState.Resets{}:
       pinv_round(cap, P, A, N, True{}, r, c, a, n, p)
 
-# one input keeps the poll invariant
 def pinv_step(+cfg: RnState.Cfg, +s: RnState.St, +e: RnState.Ev, +k: Nat, i: PInv(cfg, s, k)) -> PInv(cfg, RnStep.step(cfg, s, e), RnMeasure.defers.at(RnState.St.ph(s), e, k)):
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:
@@ -186,7 +176,6 @@ def pinv_run(evs: List<&2, RnState.Ev>, +cfg: RnState.Cfg, +s: RnState.St, +k: N
     case +e <> rest:
       pinv_run(rest, cfg, RnStep.step(cfg, s, e), RnMeasure.defers.at(RnState.St.ph(s), e, k), pinv_step(cfg, s, e, k, i))
 
-# a run the poll cap failed had polls + 1 deferred replies in a row
 def polls_of(+cfg: RnState.Cfg, +s: RnState.St, +k: Nat, i: PInv(cfg, s, k)) -> Or({RnState.polled(s) == False{} : Bool}, {k == 1n+RnState.Cfg.polls(cfg) : Nat}):
   match cfg:
     case RnState.Cfg{cap, pp, aa, nn}:

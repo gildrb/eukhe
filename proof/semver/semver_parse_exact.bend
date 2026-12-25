@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW semver_parse_exact
-#
-# PROOF of LAW semver_parse_exact: a char reads as a digit or a dot only
-# when it is that char (pe.sym_char: each compare of Sym.of is real
-# equality). Reading the fields keeps an invariant: the fields read and
-# the field being read, written before the rest of the text, are the
-# text (pe.text; Wf writes the fields as Num.str does, so each step is
-# definitional). Three fields that read as numbers are the digits
-# Num.dec writes for them (pe.read_inv), so the text is Ver.show(v).
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
@@ -15,16 +5,11 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/semver.bend as LSemver
 import ../wire/wire_nat_exact.bend as PWireNatExact
 
-# Chars
-# -----
-
-# Char.is_eq is real equality
 def pe.char_sound(c: Char, k: Char, e: {Char.is_eq(c, k) == True{} : Bool}) -> {c == k : Char}:
   match c k:
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, z => Chr{z}, x, y, PWireNatExact.wn_eq_sound(x, y, e))
 
-# what a symbol says about the char it was read from
 def pe.SymChar(c: Char, y: Sv.Sym) -> Type:
   match y:
     case Sv.Digit{d}:
@@ -41,7 +26,6 @@ def pe.when(+c: Char, b: Bool, +k: Char, eb: {Char.is_eq(c, k) == b : Bool}, -y:
     case False{}:
       pm
 
-# a char reads as a digit or a dot only when it is that char
 def pe.sym_char(+c: Char) -> pe.SymChar(c, Sv.Sym.of(c)):
   pe.when(c, Char.is_eq(c, '0'), '0', {==}, Sv.Digit{Sv.D0{}}, Sv.Sym.when(Char.is_eq(c, '1'), Sv.Digit{Sv.D1{}}, Sv.Sym.when(Char.is_eq(c, '2'), Sv.Digit{Sv.D2{}}, Sv.Sym.when(Char.is_eq(c, '3'), Sv.Digit{Sv.D3{}}, Sv.Sym.when(Char.is_eq(c, '4'), Sv.Digit{Sv.D4{}}, Sv.Sym.when(Char.is_eq(c, '5'), Sv.Digit{Sv.D5{}}, Sv.Sym.when(Char.is_eq(c, '6'), Sv.Digit{Sv.D6{}}, Sv.Sym.when(Char.is_eq(c, '7'), Sv.Digit{Sv.D7{}}, Sv.Sym.when(Char.is_eq(c, '8'), Sv.Digit{Sv.D8{}}, Sv.Sym.when(Char.is_eq(c, '9'), Sv.Digit{Sv.D9{}}, Sv.Sym.when(Char.is_eq(c, '.'), Sv.Dot{}, Sv.Other{})))))))))), (e => e),
     pe.when(c, Char.is_eq(c, '1'), '1', {==}, Sv.Digit{Sv.D1{}}, Sv.Sym.when(Char.is_eq(c, '2'), Sv.Digit{Sv.D2{}}, Sv.Sym.when(Char.is_eq(c, '3'), Sv.Digit{Sv.D3{}}, Sv.Sym.when(Char.is_eq(c, '4'), Sv.Digit{Sv.D4{}}, Sv.Sym.when(Char.is_eq(c, '5'), Sv.Digit{Sv.D5{}}, Sv.Sym.when(Char.is_eq(c, '6'), Sv.Digit{Sv.D6{}}, Sv.Sym.when(Char.is_eq(c, '7'), Sv.Digit{Sv.D7{}}, Sv.Sym.when(Char.is_eq(c, '8'), Sv.Digit{Sv.D8{}}, Sv.Sym.when(Char.is_eq(c, '9'), Sv.Digit{Sv.D9{}}, Sv.Sym.when(Char.is_eq(c, '.'), Sv.Dot{}, Sv.Other{}))))))))), (e => e),
@@ -56,10 +40,6 @@ def pe.sym_char(+c: Char) -> pe.SymChar(c, Sv.Sym.of(c)):
     pe.when(c, Char.is_eq(c, '.'), '.', {==}, Sv.Dot{}, Sv.Other{}, (e => e),
     Unit{})))))))))))
 
-# Fields
-# ------
-
-# the fields fs (last first) written before x, as Num.str writes them
 def pe.Wf(fs: List<&2, List<&2, Sv.Dig>>, x: String) -> String:
   match fs:
     case Nil{}:
@@ -67,7 +47,6 @@ def pe.Wf(fs: List<&2, List<&2, Sv.Dig>>, x: String) -> String:
     case f <> rest:
       pe.Wf(rest, Sv.Num.str(f, SCon{'.', x}))
 
-# the text of the fields read (last first)
 def pe.Wo(m: Maybe<&2, List<&2, List<&2, Sv.Dig>>>) -> String:
   match m:
     case None{}:
@@ -93,8 +72,6 @@ def pe.text_sym(-c: Char, -t: String, y: Sv.Sym, k: pe.SymChar(c, y), +cur: List
     case Sv.Other{}:
       LLogicLogic.themes.pt.none_some({pe.Wf(fs, Sv.Num.str(cur, SCon{c, t})) == pe.Wo(Some{out}) : String}, List<&2, List<&2, Sv.Dig>>, out, h)
 
-# the fields read and the field being read, written before the rest of
-# the text, are the text the fields read write
 def pe.text(s: String, +cur: List<&2, Sv.Dig>, +fs: List<&2, List<&2, Sv.Dig>>, +out: List<&2, List<&2, Sv.Dig>>,
   h: {Sv.Ver.fields(Sv.Sym.list(s), cur, fs) == Some{out} : Maybe<&2, List<&2, List<&2, Sv.Dig>>>}) ->
   {pe.Wf(fs, Sv.Num.str(cur, s)) == pe.Wo(Some{out}) : String}:
@@ -104,9 +81,6 @@ def pe.text(s: String, +cur: List<&2, Sv.Dig>, +fs: List<&2, List<&2, Sv.Dig>>, 
     case SCon{+c, +t}:
       pe.text_sym(c, t, Sv.Sym.of(c), pe.sym_char(c), cur, fs, out, h,
         c2 => f2 => h2 => pe.text(t, c2, f2, out, h2))
-
-# Numbers
-# -------
 
 def pe.some_inj(-A: Data, +a: A, -b: A, e: {Some{a} == Some{b} : Maybe<&2, A>}) -> {a == b : A}:
   Equal.cong(Maybe<&2, A>, A, m => Maybe.default(&2, A, m, a), Some{a}, Some{b}, e)
@@ -120,12 +94,8 @@ def pe.read_ok(+ds: List<&2, Sv.Dig>, ok: Bool, -x: Nat, eo: {Sv.Num.digs_eq(Sv.
     case False{}:
       LLogicLogic.themes.pt.none_some({ds == Sv.Num.dec(x) : List<&2, Sv.Dig>}, Nat, x, h)
 
-# a field that reads as x is the digits Num.dec writes for x
 def pe.read_inv(+ds: List<&2, Sv.Dig>, -x: Nat, h: {Sv.Num.read(ds) == Some{x} : Maybe<&2, Nat>}) -> {ds == Sv.Num.dec(x) : List<&2, Sv.Dig>}:
   pe.read_ok(ds, Sv.Num.digs_eq(Sv.Num.dec(Sv.Num.val(ds)), ds), x, {==}, h)
-
-# Versions
-# --------
 
 def pe.of3(+a3: List<&2, Sv.Dig>, +b3: List<&2, Sv.Dig>, +c3: List<&2, Sv.Dig>, ra: Maybe<&2, Nat>, rb: Maybe<&2, Nat>, rc: Maybe<&2, Nat>,
   ea: {Sv.Num.read(a3) == ra : Maybe<&2, Nat>}, eb: {Sv.Num.read(b3) == rb : Maybe<&2, Nat>}, ec: {Sv.Num.read(c3) == rc : Maybe<&2, Nat>},

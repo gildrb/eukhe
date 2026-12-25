@@ -104,7 +104,6 @@ async fn keeps_a_task_stored_by_a_newer_version_pending_until_a_fitting_definiti
       .map(|record| record.state.status()),
     Some(TaskStatus::Pending)
   );
-  // The same extension name replaces the old one in place.
   add_task(&registry, versioned(2, "new", None), None).unwrap();
   assert_eq!(
     harness.wait_for_task(id, context()).await.unwrap().outcome,
@@ -148,7 +147,6 @@ async fn migrates_at_reservation_leaves_the_record_unchanged_when_migration_fail
   .await;
   opened.harness.resume().unwrap();
   until(|| opened.reports.len() == 1).await;
-  // An unrelated registry change wakes the scheduler without retrying the same failed definition.
   add_tool(&registry, tool_described("unrelated", "unrelated"), None).unwrap();
   flush().await;
   assert_eq!(failures.load(Ordering::SeqCst), 1);
@@ -171,7 +169,6 @@ async fn migrates_at_reservation_leaves_the_record_unchanged_when_migration_fail
 
   let migrations = Arc::new(Mutex::new(Vec::new()));
   let recorded = Arc::clone(&migrations);
-  // The same extension name replaces the old one in place.
   add_task(
     &registry,
     versioned(
@@ -263,7 +260,6 @@ async fn settles_an_aborted_blocked_task_as_orphaned_and_retires_its_documents()
     )
     .await
     .unwrap();
-  // Before resume: the marking commit settles the blocked task directly.
   assert_eq!(
     harness.abort_task(id, context()).await.unwrap(),
     TaskAbortResult::Marked
@@ -322,7 +318,6 @@ async fn orphans_a_marked_task_whose_definition_disappeared_while_its_run_was_ac
   harness.resume().unwrap();
   reached.wait().await;
   registration.dispose();
-  // An active run means the mark does not orphan directly; the scheduler orphans once the run has ended.
   assert_eq!(
     harness.abort_task(id, context()).await.unwrap(),
     TaskAbortResult::Marked

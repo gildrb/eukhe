@@ -2,24 +2,20 @@
 
 use std::process::Command;
 
-/// One process of the census.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ProcessRow {
   pub pid: u32,
   pub ppid: u32,
-  /// The command line, arguments joined by spaces.
   pub args: String,
 }
 
 impl ProcessRow {
-  /// Whether the command line holds `words` as consecutive arguments.
   pub fn runs(&self, words: &[&str]) -> bool {
     let args: Vec<&str> = self.args.split_whitespace().collect();
     args.windows(words.len()).any(|window| window == words)
   }
 }
 
-/// Every process the host lists.
 pub fn snapshot() -> Vec<ProcessRow> {
   let output = Command::new("ps")
     .args(["-A", "-ww", "-o", "pid=,ppid=,args="])
@@ -41,7 +37,6 @@ pub fn snapshot() -> Vec<ProcessRow> {
     .collect()
 }
 
-/// Pids whose parent is `ppid`.
 pub fn child_pids_of(ppid: u32) -> Vec<u32> {
   snapshot()
     .into_iter()
@@ -50,8 +45,6 @@ pub fn child_pids_of(ppid: u32) -> Vec<u32> {
     .collect()
 }
 
-/// Whether `pid` runs under `ancestor` in `table` (its parent chain
-/// reaches it).
 pub fn descends_from(table: &[ProcessRow], mut pid: u32, ancestor: u32) -> bool {
   while pid > 1 {
     let Some(row) = table.iter().find(|row| row.pid == pid) else {
@@ -65,8 +58,6 @@ pub fn descends_from(table: &[ProcessRow], mut pid: u32, ancestor: u32) -> bool 
   false
 }
 
-/// Liveness that ignores zombies (a child nobody reaps yet keeps its
-/// process-table entry until its status is collected).
 pub fn process_alive(pid: u32) -> bool {
   eukhe_types::platform::process::is_process_alive(pid).expect("liveness probe")
 }

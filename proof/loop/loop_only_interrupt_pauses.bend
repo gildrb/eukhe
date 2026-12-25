@@ -1,15 +1,3 @@
-# eukhe: the proof of LAW loop_only_interrupt_pauses
-#
-# PROOF: the premise is rewritten into the goal (lj.IfN); the state and the
-# event are split. A paused state has nothing to prove. The interrupt of a
-# loop that is on computes to the pause; every other event computes to a
-# phase that is not paused, or reaches a def that matches on a value the
-# step computes: the start of a new loop (loi.start: armed or in a turn),
-# the loop's own settled turn (loi.settled: deferred, the check, or the
-# advance), its own judged check (loi.judged, loi.cond, loi.verdict: the
-# end, the advance, or the check again), and the advance (loi.adv: the end
-# or the next turn). None of them is the pause.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S
@@ -19,7 +7,6 @@ import ./base/judged.bend as LALoopJudged
 def loi.G(s: Lp.St, e: Lp.Ev) -> Type:
   {S.is_paused(S.phase(S.next(s, e))) == Bool.and(S.is_abort(e), S.is_on(S.phase(s))) : Bool}
 
-# the step r leaves the loop not paused
 def loi.Calm(r: Lp.St & Lp.Act) -> Type:
   {S.is_paused(S.phase(S.state(r))) == False{} : Bool}
 

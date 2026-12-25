@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW core_effort_clamp
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/ffi_effort.bend as FEf

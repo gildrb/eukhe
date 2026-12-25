@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_policy_entry_refuses
-#
-# PROOF: the entry answers either a verdict, which opens with a Nat (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/dash_policy.bend as Dp
 import ../../bend/ffi_dash_policy.bend as FDp

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW flight_step_refused_keeps
-# A failed read or input left over answers the malformed-event error form
-# with the desk kept. A whole event steps F.desk.step: its answer Off (out
-# of turn) keeps the desk on every path (ark.desk); any other answer is
-# spelled as a number first (a count, or the joiner Maybe's tag), which
-# never opens with 'E' (Wire.wire_nat_not_err), against the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
@@ -16,7 +9,6 @@ import ../../laws/auth_flight/entry.bend as AuthFlightEntry
 import ./base/entry.bend as LAE
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 
-# an answer out of turn keeps the desk d
 def ark.Keeps(+d: F.Desk, r: F.DRes) -> Type:
   match r:
     case F.DRes{d2, o}:
@@ -86,7 +78,6 @@ def ark.unwind(r: Maybe<&2, F.Cl>, +k: Nat, +cs: List<&2, F.Cl>, +m: Nat) -> ark
         case F.Cl{j, p, a}:
           ark.lead(F.leads(a), k, p, cs, m)
 
-# every answer of the desk out of turn keeps it
 def ark.desk(d: F.Desk, e: F.DEv) -> ark.Keeps(d, F.desk.step(d, e)):
   match d:
     case F.Desk{+cs, +m}:
@@ -100,7 +91,6 @@ def ark.desk(d: F.Desk, e: F.DEv) -> ark.Keeps(d, F.desk.step(d, e)):
         case F.Joiners{p}:
           Unit{}
 
-# a number first never opens with 'E', against the premise
 def ark.num(-G: Type, +n: Nat, +rest: String, err: {LawsBase.wire_opens_err(Wr.put_nat(n, rest)) == True{} : Bool}) -> G:
   Logic.absurd(G, Equal.trans(Bool, False{}, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), True{}, Equal.sym(Bool, LawsBase.wire_opens_err(Wr.put_nat(n, rest)), False{}, Wire.wire_nat_not_err(n, rest)), err))
 

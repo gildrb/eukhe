@@ -11,7 +11,6 @@ const WIDTHS: [usize; 3] = [40, 80, 120];
 const DETAILS: [Detail; 3] = [Detail::Overview, Detail::Details, Detail::All];
 const FRAMES: [usize; 2] = [0, 7];
 
-/// The run state a fixture card is in.
 enum Phase {
   Queued,
   Running,
@@ -466,9 +465,6 @@ fn generic_cases() -> Vec<(&'static str, ToolCallCard)> {
   ]
 }
 
-/// Every case at every width, detail level, frame and image setting; a
-/// variant that renders exactly like an earlier one of the same case and
-/// width names that variant instead of repeating its rows.
 fn render_matrix() -> String {
   let theme = Theme::builtin("forge", ColorMode::TrueColor);
   let mut out = String::new();

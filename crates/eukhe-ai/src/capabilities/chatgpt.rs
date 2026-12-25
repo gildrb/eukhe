@@ -8,18 +8,14 @@ use crate::utils::diagnostics::Thrown;
 
 const LABEL: &str = "ChatGPT";
 
-/// Discovery and generation negotiate model availability with the same version.
 pub(crate) const CLIENT_VERSION: &str = "0.177.3";
 
-/// The listing URL under `base_url` (`.../backend-api` or
-/// `.../backend-api/codex`).
 fn models_url(base_url: &str) -> String {
   let base = trimmed(base_url);
   let root = base.strip_suffix("/codex").unwrap_or(base);
   format!("{root}/codex/models?client_version={CLIENT_VERSION}")
 }
 
-/// A non-empty trimmed string field.
 fn text(value: Option<&JsonValue>) -> Option<&str> {
   value
     .and_then(JsonValue::as_str)
@@ -27,8 +23,6 @@ fn text(value: Option<&JsonValue>) -> Option<&str> {
     .filter(|text| !text.is_empty())
 }
 
-/// Whether an entry reasons: a default level or a supported effort other
-/// than `none`.
 fn reasons(item: &JsonValue) -> bool {
   let effort = |value: Option<&JsonValue>| {
     text(value).is_some_and(|level| !level.eq_ignore_ascii_case("none"))
@@ -40,8 +34,6 @@ fn reasons(item: &JsonValue) -> bool {
       .is_some_and(|levels| levels.iter().any(|level| effort(level.get("effort"))))
 }
 
-/// The text and image modalities an entry names, in that order; `None`
-/// when it names neither.
 fn modalities(item: &JsonValue) -> Option<Vec<Modality>> {
   let named = item.get("input_modalities")?.as_array()?;
   let has = |wanted: &str| {
@@ -56,7 +48,6 @@ fn modalities(item: &JsonValue) -> Option<Vec<Modality>> {
   (!input.is_empty()).then_some(input)
 }
 
-/// One listed entry; `None` for an entry without a slug or a hidden one.
 fn listed(item: &JsonValue) -> Option<ListedModel> {
   let id = text(item.get("slug")).or_else(|| text(item.get("id")))?;
   if matches!(text(item.get("visibility")), Some("hide" | "hidden")) {
@@ -76,7 +67,6 @@ fn listed(item: &JsonValue) -> Option<ListedModel> {
   })
 }
 
-/// The models the subscription's plan serves now.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn list_models(
   model: &Model,

@@ -14,44 +14,28 @@ use crate::durable::entries::CUSTOM_ENTRY;
 use crate::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
 use crate::durable::shell::{NAME as BASH_NAME, VERSION as BASH_VERSION};
 
-/// How many entries one read of the conversation takes.
 const PAGE: usize = 64;
-/// The most runs the judge reads: the newest.
 const MAX_RUNS: usize = 12;
-/// The most steps of one run the judge reads: its last.
 const MAX_STEPS: usize = 20;
-/// The most characters of one step's command.
 const MAX_COMMAND_CHARS: usize = 300;
-/// The most characters of one run's output: its tail.
 const MAX_OUTPUT_CHARS: usize = 1500;
-/// The most characters of all the runs, filled newest first.
 const MAX_RUNS_CHARS: usize = 16_000;
 
-/// One call of the `bash` tool: its result's `bash@1` details and text.
 struct Run {
   details: Value,
   output: String,
 }
 
-/// How a detached script's job settled: its status and its text.
 struct Settled {
   status: String,
   text: String,
 }
 
-/// The commands `conversation` ran, oldest first, for the judge: the
-/// newest [`MAX_RUNS`] calls of the `bash` tool that fit in
-/// [`MAX_RUNS_CHARS`]. `None` when it ran none.
-///
 /// # Errors
-///
-/// Read failures.
 pub(crate) async fn ran_commands(
   conversation: &Conversation,
   cx: &Context,
 ) -> SessionResult<Option<String>> {
-  // Newest first: a job settles after the call that detached it, so its
-  // end is read before the call.
   let mut runs = Vec::new();
   let mut settled = HashMap::new();
   let mut earlier = false;
@@ -74,7 +58,6 @@ pub(crate) async fn ran_commands(
   Ok(render(&runs, &settled, earlier))
 }
 
-/// The run a tool result of the `bash` tool records.
 fn bash_run(entry: EntryRecord) -> Option<Run> {
   if entry.kind != TOOL_RESULT_ENTRY.kind() {
     return None;
@@ -95,7 +78,6 @@ fn bash_run(entry: EntryRecord) -> Option<Run> {
   })
 }
 
-/// The job and its end a `job_settled` row records.
 fn job_settled(entry: EntryRecord) -> Option<(String, Settled)> {
   let custom = CUSTOM_ENTRY.narrow(entry).ok().flatten()?;
   let data = custom.data();
@@ -113,8 +95,6 @@ fn job_settled(entry: EntryRecord) -> Option<(String, Settled)> {
   Some((job, Settled { status, text }))
 }
 
-/// The runs (`runs` newest first) as the judge reads them, oldest first;
-/// `earlier` when older runs were left out.
 fn render(runs: &[Run], settled: &HashMap<String, Settled>, earlier: bool) -> Option<String> {
   let mut shown = Vec::new();
   let mut size = 0;
@@ -144,8 +124,6 @@ fn render(runs: &[Run], settled: &HashMap<String, Settled>, earlier: bool) -> Op
     ))
 }
 
-/// One run: its steps with their exit statuses, how it ended, the tail of
-/// its output.
 fn describe(run: &Run, settled: &HashMap<String, Settled>) -> String {
   let details = &run.details;
   let mut text = String::from("--- bash run\n");
@@ -226,14 +204,12 @@ fn describe(run: &Run, settled: &HashMap<String, Settled>) -> String {
   text
 }
 
-/// A recorded number; `?` when it is missing.
 fn number(value: Option<&Value>) -> String {
   value
     .and_then(Value::as_i64)
     .map_or_else(|| "?".to_owned(), |number| number.to_string())
 }
 
-/// A recorded command, cut to [`MAX_COMMAND_CHARS`].
 fn command(value: Option<&Value>) -> String {
   let command = value.and_then(Value::as_str).unwrap_or("?");
   if command.chars().count() <= MAX_COMMAND_CHARS {

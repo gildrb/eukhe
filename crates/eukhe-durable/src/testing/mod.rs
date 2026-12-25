@@ -3,8 +3,6 @@ pub mod rng;
 mod storage_conformance;
 mod types;
 
-/// What a joined task panicked with (`"panicked"` when it carried no
-/// message); a cancelled task reports its error.
 fn panic_message(error: tokio::task::JoinError) -> String {
   (error.try_into_panic()).map_or_else(
     |error| error.to_string(),

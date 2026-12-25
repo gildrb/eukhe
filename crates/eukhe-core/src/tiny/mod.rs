@@ -24,8 +24,6 @@ mod smoke_tests;
 mod tests;
 pub mod title;
 
-/// The model role and the `retry.fallbackChains.<role>` cvar of a tiny
-/// role.
 fn role_decls(role: Role) -> (ModelRole, &'static Decl) {
   match role {
     Role::Tiny => (ModelRole::Titles, &table::FALLBACK_CHAIN_TINY),
@@ -36,8 +34,6 @@ fn role_decls(role: Role) -> (ModelRole, &'static Decl) {
   }
 }
 
-/// A `retry.fallbackChains.<role>` value: `null` (or anything that is not
-/// a list) is unset; a list keeps its non-blank string selectors.
 fn fallback_chain(value: &Value) -> FallbackChain {
   value.as_array().map_or(FallbackChain::Unset, |items| {
     FallbackChain::Explicit(
@@ -52,8 +48,6 @@ fn fallback_chain(value: &Value) -> FallbackChain {
   })
 }
 
-/// The settings of `role`: its primary is the role's model (its own
-/// setting, else `modelRoles.all`; empty: unset).
 #[must_use]
 pub fn role_settings(cvars: &Cvars, role: Role) -> RoleSettings {
   let (model_role, fallback) = role_decls(role);
@@ -63,8 +57,6 @@ pub fn role_settings(cvars: &Cvars, role: Role) -> RoleSettings {
   }
 }
 
-/// How the tiny worker runs (`providers.tinyModelDevice`,
-/// `providers.tinyModelDtype`, `providers.tinyRuntimeLibrary`).
 #[must_use]
 pub fn engine_options(cvars: &Cvars) -> EngineOptions {
   EngineOptions {
@@ -81,13 +73,11 @@ pub fn engine_options(cvars: &Cvars) -> EngineOptions {
   }
 }
 
-/// `titles.generate`.
 #[must_use]
 pub fn titles_enabled(cvars: &Cvars) -> bool {
   cvars.bool(&table::TITLES_GENERATE)
 }
 
-/// `tts.localVoice` (blank: `af_heart`).
 #[must_use]
 pub fn local_voice(cvars: &Cvars) -> String {
   cvars
@@ -95,11 +85,6 @@ pub fn local_voice(cvars: &Cvars) -> String {
     .unwrap_or_else(|| "af_heart".to_owned())
 }
 
-/// The model `role` uses: the first of its chain that is available. A
-/// local candidate is available when `installed` holds for its catalog
-/// entry (an id outside the catalog never is); a remote one when it is
-/// `session_model`, the session's usable provider model (`provider/id`;
-/// empty: none).
 #[must_use]
 pub fn resolve_with(
   role: Role,
@@ -122,7 +107,6 @@ pub fn resolve_with(
   }
 }
 
-/// [`resolve_with`] over the models installed under `home`.
 #[must_use]
 pub fn resolve(
   role: Role,
@@ -135,13 +119,11 @@ pub fn resolve(
   })
 }
 
-/// The `provider/id` selector of a provider model.
 #[must_use]
 pub fn model_selector(model: &Model) -> String {
   format!("{}/{}", model.provider, model.id)
 }
 
-/// A role with no available model: its chain, for the message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RoleUnavailable {
   pub role: Role,
@@ -149,7 +131,6 @@ pub struct RoleUnavailable {
 }
 
 impl RoleUnavailable {
-  /// The unavailable outcome of `role` with these settings.
   #[must_use]
   pub fn new(role: Role, settings: &RoleSettings, session_model: &str) -> Self {
     Self {
@@ -203,39 +184,25 @@ impl fmt::Display for RoleUnavailable {
 
 impl std::error::Error for RoleUnavailable {}
 
-/// Why a role's request failed on its picked model.
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub enum RoleRunError {
-  /// The local selector names no catalog model.
   #[error("`local/{0}` is not a catalog model (see `eukhe tiny-models`)")]
   UnknownLocal(String),
-  /// The tiny worker failed.
   #[error(transparent)]
   Local(#[from] TinyError),
-  /// The remote candidate is not the session's model (nothing to call).
   #[error("{0} is not the session's model")]
   NoRemote(String),
-  /// The provider request failed.
   #[error("{0}")]
   Remote(String),
 }
 
-/// The models a text role's request may run on.
 pub struct TextBackends<'a> {
-  /// The tiny worker client.
   pub client: &'a TinyClient,
-  /// The provider model collection and the session's usable model (the
-  /// only remote candidate a pick can give).
   pub models: Option<&'a Models>,
   pub session_model: Option<&'a Model>,
 }
 
-/// Runs `request` on `candidate` and answers the completion text (after
-/// the prefill, before any stop string).
-///
 /// # Errors
-///
-/// The worker or provider failure; see [`RoleRunError`].
 #[tracing::instrument(skip_all, fields(candidate = ?candidate))]
 pub async fn run_text(
   candidate: &Candidate,
@@ -265,8 +232,6 @@ pub async fn run_text(
   }
 }
 
-/// `request` as a one-shot provider request (the prefill rides as text:
-/// a provider cannot prefill).
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 async fn run_remote(
   models: &Models,
@@ -322,24 +287,11 @@ async fn run_remote(
   Ok(eukhe_tiny::remote_reply_text(request, &text))
 }
 
-/// The executable the tiny worker runs as (`<exe> tiny-worker`): this
-/// process's own executable. Both `eukhe` and `eukhe-daemon` serve
-/// `tiny-worker`, so the worker runs the build that spawned it.
-///
-/// When the file this process started from was replaced or removed while
-/// it runs (an in-place upgrade), Linux reports `current_exe()` as
-/// `<path> (deleted)`, which no spawn can find; the running image stays
-/// reachable through `/proc/self/exe` (in the forked child, `self` is still
-/// this image until the exec), the rule session worker launches follow.
-///
 /// # Errors
-///
-/// The current executable cannot be resolved.
 pub fn worker_exe() -> std::io::Result<PathBuf> {
   Ok(running_image(std::env::current_exe()?))
 }
 
-/// A spawnable path of the image a `current_exe()` path names.
 fn running_image(current: PathBuf) -> PathBuf {
   #[cfg(target_os = "linux")]
   if current
@@ -351,7 +303,6 @@ fn running_image(current: PathBuf) -> PathBuf {
   current
 }
 
-/// The tiny client of an agent dir with the settings' engine options.
 #[must_use]
 pub fn client(agent_dir: &Path, cvars: &Cvars, worker_exe: PathBuf) -> TinyClient {
   TinyClient::new(

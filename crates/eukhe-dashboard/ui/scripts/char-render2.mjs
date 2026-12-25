@@ -1,5 +1,3 @@
-// Characterization v2: dump the rendered DOM text of each fixture session (the
-// product the page shows), for old vs new template.js diffing.
 import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Window } from "happy-dom";
@@ -40,7 +38,6 @@ for (const [name, data] of [
   outputs.push(`===== ${name} =====`);
   outputs.push(`errors: ${errors.length}`);
   for (const error of errors) outputs.push(`ERROR ${error}`);
-  // The rendered product: every element's tag, class, id and text, in order.
   const walk = (element, depth) => {
     const pad = "  ".repeat(depth);
     const cls = element.getAttribute("class") ?? "";

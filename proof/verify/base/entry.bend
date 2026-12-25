@@ -1,9 +1,3 @@
-# eukhe: lemmas of the entry proofs of area verify: a spelled request that
-# fits the wire reads back with the rest untouched (ve.nat to ve.req:
-# wire_nat_round_trip for the numbers, a round trip of the slots written
-# here), and the entry's reply encoders are the spec spellers (ve.put_*,
-# ve.acted, ve.advanced, ve.answer)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/verify.bend as V
@@ -13,10 +7,6 @@ import ../../../spec/verified/verify_wire.bend as SW
 import ../../../laws/base.bend as LawsBase
 import ../../../laws/wire.bend as Wire
 import ../../base/wire.bend as LWire
-
-# Bool
-# ----
-
 
 def ve.and_l(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -31,9 +21,6 @@ def ve.and_r(a: Bool, +b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == T
       h
     case False{}:
       Logic.absurd({b == True{} : Bool}, h)
-
-# Round trips: the value, then the rest, reads back from its spelling
-# -------------------------------------------------------------------
 
 def ve.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -111,10 +98,6 @@ def ve.op(op: V.Op, +rest: String, h: {SW.fit_op(op) == True{} : Bool}) -> {Wr.G
       %ve.nat(at, rest, ha) : {Wr.Got{V.Record{rv, i, v, at}, rest} == FV.get_op.at(rv, i, v, _) : Wr.Dec<V.Op>}
       {==}
 
-# Slots
-# -----
-
-# a spelled slot whose state fits reads back
 def ve.slot(x: V.Slot, +rest: String, h: {SW.fit_slot(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FV.get_slot(SW.w_slot(x, rest)) : Wr.Dec<V.Slot>}:
   match x:
     case V.Open{}:
@@ -124,7 +107,6 @@ def ve.slot(x: V.Slot, +rest: String, h: {SW.fit_slot(x) == True{} : Bool}) -> {
       %ve.nat(at, rest, h) : {Wr.Got{V.Judged{v, at}, rest} == FV.get_slot.at(v, _) : Wr.Dec<V.Slot>}
       {==}
 
-# the items of a list of slots, then rest
 def ve.items(xs: List<&2, V.Slot>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -140,12 +122,10 @@ def ve.w_go(xs: List<&2, V.Slot>, -rest: String) -> {Wr.put_list.go(~V.Slot, ~SW
       %Equal.sym(Nat & String, Wr.put_list.go(~V.Slot, ~SW.w_slot, t, rest), (List.length(&2, V.Slot, t), ve.items(t, rest)), ve.w_go(t, rest)) : {Wr.put_list.step(~V.Slot, ~SW.w_slot, x, _) == (1n+List.length(&2, V.Slot, t), SW.w_slot(x, ve.items(t, rest))) : Nat & String}
       {==}
 
-# the spelled slots are their count, then the items
 def ve.w_slots(+xs: List<&2, V.Slot>, -rest: String) -> {SW.w_slots(xs, rest) == Wr.put_nat(List.length(&2, V.Slot, xs), ve.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~V.Slot, ~SW.w_slot, xs, rest), (List.length(&2, V.Slot, xs), ve.items(xs, rest)), ve.w_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, V.Slot, xs), ve.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x, then t
 def ve.go_rt(+t: List<&2, V.Slot>, +x: V.Slot, +rest: String, hx: {SW.fit_slot(x) == True{} : Bool}, ht: {SW.fit_slots.items(t) == True{} : Bool}) -> {Wr.get_list.go(~V.Slot, ~FV.get_slot, List.length(&2, V.Slot, t), FV.get_slot(SW.w_slot(x, ve.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, V.Slot>>}:
   match t:
     case Nil{}:
@@ -160,7 +140,6 @@ def ve.go_rt(+t: List<&2, V.Slot>, +x: V.Slot, +rest: String, hx: {SW.fit_slot(x
       %Equal.sym(Wr.Dec<List<&2, V.Slot>>, Wr.get_list.go(~V.Slot, ~FV.get_slot, List.length(&2, V.Slot, u), FV.get_slot(r2)), Wr.Got{y <> u, rest}, ve.go_rt(u, y, rest, hy, hu)) : {Wr.get_list.cons(V.Slot, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, V.Slot>>}
       {==}
 
-# the slots, their count and every state within the wire, read back
 def ve.slots(xs: List<&2, V.Slot>, +rest: String, h: {SW.fit_slots(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == FV.get_slots(SW.w_slots(xs, rest)) : Wr.Dec<List<&2, V.Slot>>}:
   match xs:
     case Nil{}:
@@ -174,9 +153,6 @@ def ve.slots(xs: List<&2, V.Slot>, +rest: String, h: {SW.fit_slots(xs) == True{}
       %Equal.sym(String, SW.w_slots(x <> t, rest), Wr.put_nat(1n+List.length(&2, V.Slot, t), ve.items(x <> t, rest)), ve.w_slots(x <> t, rest)) : {Wr.Got{x <> t, rest} == Wr.get_list(~V.Slot, ~FV.get_slot, _) : Wr.Dec<List<&2, V.Slot>>}
       %ve.nat(1n+List.length(&2, V.Slot, t), ve.items(x <> t, rest), hn) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~V.Slot, ~FV.get_slot, _) : Wr.Dec<List<&2, V.Slot>>}
       Equal.sym(Wr.Dec<List<&2, V.Slot>>, Wr.get_list.go(~V.Slot, ~FV.get_slot, List.length(&2, V.Slot, t), FV.get_slot(SW.w_slot(x, ve.items(t, rest)))), Wr.Got{x <> t, rest}, ve.go_rt(t, x, rest, hx, ht))
-
-# Acceptances
-# -----------
 
 def ve.acc(a: V.Acc, +rest: String, h: {SW.fit_acc(a) == True{} : Bool}) -> {Wr.Got{a, rest} == FV.get_acc(SW.w_acc(a, rest)) : Wr.Dec<V.Acc>}:
   match a:
@@ -193,10 +169,6 @@ def ve.acc(a: V.Acc, +rest: String, h: {SW.fit_acc(a) == True{} : Bool}) -> {Wr.
       %ve.nat(tries, rest, ht) : {Wr.Got{V.Acc{rev, slots, claimed, tries}, rest} == FV.get_acc.tries(rev, slots, claimed, _) : Wr.Dec<V.Acc>}
       {==}
 
-# Requests
-# --------
-
-# a spelled request that fits reads back, and the rest is untouched
 def ve.req(q: FV.Req, +rest: String, h: {SW.fit_req(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FV.get_req(Wr.get_nat(SW.w_req(q, rest))) : Wr.Dec<FV.Req>}:
   match q:
     case FV.QAct{+who, +op, +a}:
@@ -254,9 +226,6 @@ def ve.req(q: FV.Req, +rest: String, h: {SW.fit_req(q) == True{} : Bool}) -> {Wr
       %ve.bool(claimed, Wr.put_bool(ended, rest)) : {Wr.Got{FV.QClaims{held, checked, claimed, ended}, rest} == FV.get_req.claims_c(held, checked, _) : Wr.Dec<FV.Req>}
       %ve.bool(ended, rest) : {Wr.Got{FV.QClaims{held, checked, claimed, ended}, rest} == FV.get_req.claims_e(held, checked, claimed, _) : Wr.Dec<FV.Req>}
       {==}
-
-# Replies: the encoders are the spec spellers
-# ------------------------------------------
 
 def ve.put_verdict(v: V.Verdict, rest: String) -> {FV.put_verdict(v, rest) == Wr.put_nat(SW.w_verdict(v), rest) : String}:
   match v:
@@ -344,7 +313,6 @@ def ve.advanced(r: V.Action & V.Acc) -> {FV.put_advanced(r) == SW.w_advanced(r) 
   %ve.put_acc(a, "") : {FV.put_action(x, FV.put_acc(a, "")) == SW.w_action(x, _) : String}
   ve.put_action(x, FV.put_acc(a, ""))
 
-# the reply of a request is the spec's spelling of the model's decision
 def ve.answer(q: FV.Req) -> {FV.answer(q) == SW.w_reply(q) : String}:
   match q:
     case FV.QAct{who, op, a}:

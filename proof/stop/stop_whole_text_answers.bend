@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_whole_text_answers
-#
-# PROOF: pending by pending, the walk lets the stop stand and the reply's text reads it as Plain.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/state.bend as RnState

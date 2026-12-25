@@ -5,22 +5,16 @@ use super::catalog_schema::{
   CatalogEntryError, McpServiceEntry, ProvenanceSource, VerificationStatus,
 };
 
-/// Maximum accepted local source file size.
 pub const MAX_LOCAL_CATALOG_BYTES: u64 = 256 * 1024;
-/// Maximum accepted entries per local source file.
 pub const MAX_LOCAL_CATALOG_ENTRIES: usize = 50;
-/// The local read chunk (bounds how far an oversized read can go).
 const READ_CHUNK: usize = 64 * 1024;
 
-/// Validated local entries in file order (ids unique and non-reserved).
 #[derive(Debug, Clone, Default)]
 pub struct LocalCatalogLoadResult {
   pub entries: Vec<McpServiceEntry>,
-  /// The path entries were loaded from; `None` when the file is absent.
   pub path: Option<PathBuf>,
 }
 
-/// Envelope of a local source file: `version` (exactly 1) and `entries`.
 #[derive(Debug, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LocalCatalogFile {
@@ -28,9 +22,6 @@ struct LocalCatalogFile {
   entries: Vec<McpServiceEntry>,
 }
 
-/// Why a local service source was refused. Never echoes raw input values:
-/// a JSON failure keeps only its position, since the parser's text can
-/// quote the input.
 #[derive(Debug, thiserror::Error)]
 pub enum LocalCatalogError {
   #[error(
@@ -62,8 +53,6 @@ pub enum LocalCatalogError {
         path.display()
     )]
   TooManyEntries { path: PathBuf, count: usize },
-  /// Entry `index` of the file breaks a rule; the fault's text follows
-  /// the entry's position directly.
   #[error("Local service source {}, entry {index}{fault}", path.display())]
   Entry {
     path: PathBuf,
@@ -73,7 +62,6 @@ pub enum LocalCatalogError {
   },
 }
 
-/// The rule a local entry breaks. Each text continues `…, entry <index>`.
 #[derive(Debug, thiserror::Error)]
 pub enum LocalEntryFault {
   #[error(": {0}")]
@@ -96,24 +84,13 @@ pub enum LocalEntryFault {
   Reserved { id: String, label: String },
 }
 
-/// Load and validate one local service source file. A missing file is not an
-/// error and yields zero entries; every problem with an existing file is a
-/// returned error naming the path (and entry index where applicable).
-///
-/// `reserved` maps every compiled built-in id to its label; a local entry
-/// colliding with one is refused — local sources cannot shadow or rebind
-/// reserved ids.
 pub fn load_local_service_catalog(
   path: &Path,
   reserved: &HashMap<String, String>,
 ) -> Result<LocalCatalogLoadResult, LocalCatalogError> {
-  // A vanished or unreadable file is absent; the caller re-resolves on the
-  // next refresh.
   let Ok(metadata) = std::fs::metadata(path) else {
     return Ok(LocalCatalogLoadResult::default());
   };
-  // Only regular files (symlinks to regular files included): FIFOs,
-  // sockets and devices are refused so a special file never hangs the read.
   if !metadata.is_file() {
     return Err(LocalCatalogError::NotRegularFile {
       path: path.to_path_buf(),
@@ -158,7 +135,6 @@ pub fn load_local_service_catalog(
     {
       return refuse(LocalEntryFault::ForeignProvenance { id });
     }
-    // Review status and legacy-builtin trust cannot be self-asserted.
     if entry.legacy_builtin {
       return refuse(LocalEntryFault::LegacyBuiltin { id });
     }
@@ -188,9 +164,6 @@ pub fn load_local_service_catalog(
   })
 }
 
-/// Bounded read: chunked until the running total exceeds `max_bytes`, so at
-/// most `max_bytes` + one chunk is ever read before an oversized file is
-/// refused from the read itself.
 fn read_bounded(path: &Path, max_bytes: u64) -> Result<Vec<u8>, LocalCatalogError> {
   use std::io::Read;
   let unreadable = |source| LocalCatalogError::Read {

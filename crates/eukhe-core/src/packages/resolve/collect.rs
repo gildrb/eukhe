@@ -9,8 +9,6 @@ use super::patterns::{apply_patterns, has_glob_pattern, is_override_pattern};
 use super::{PathMetadata, ResourceAccumulator, ResourceLists, ResourceType, RESOURCE_TYPES};
 
 impl PackageManager {
-  /// A broken manifest is reported and contributes nothing. Otherwise the
-  /// manifest controls what is offered and user filters control enablement.
   pub(super) fn collect_package_resources(
     package_root: &Path,
     accumulator: &mut ResourceAccumulator,
@@ -99,8 +97,6 @@ impl PackageManager {
       return files;
     }
     let enabled = apply_patterns(&files, &overrides, root);
-    // Force-includes append to the pattern result. Only a subsequent
-    // user filter consumes that reordered list.
     if user_patterns.is_some() {
       return enabled;
     }

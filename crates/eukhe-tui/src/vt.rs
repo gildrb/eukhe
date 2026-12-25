@@ -2,29 +2,22 @@ use std::sync::Arc;
 
 use unicode_segmentation::UnicodeSegmentation;
 
-/// One cell of the grid.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Cell {
-  /// A one-char glyph. A blank cell is a space.
   Char(char),
-  /// A glyph of several chars (combining marks, emoji sequences).
   Cluster(Box<str>),
-  /// The right half of a wide glyph.
   Spacer,
 }
 
 const BLANK: Cell = Cell::Char(' ');
 
-/// One row of the screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct VtRow {
   cells: Vec<Cell>,
-  /// The row's text continues on the next row (a soft wrap).
   wrapped: bool,
 }
 
 impl VtRow {
-  /// The row's glyphs as text.
   pub(crate) fn text(&self) -> String {
     let mut text = String::with_capacity(self.cells.len());
     for cell in &self.cells {
@@ -37,21 +30,16 @@ impl VtRow {
     text
   }
 
-  /// The cells written in the row (a wide glyph counts two).
   pub(crate) fn cell_count(&self) -> usize {
     self.cells.len()
   }
 
-  /// A write starting on the second half of a glyph erases its first
-  /// half too. This also applies when cutting off the rest of the row.
   fn blank_left_half(&mut self, col: usize) {
     if col > 0 && self.cells.get(col) == Some(&Cell::Spacer) {
       self.cells[col - 1] = BLANK;
     }
   }
 
-  /// Cells touched by a write or erase, clipped to the stored row.
-  /// Neither edge may leave half of the previous glyph behind.
   fn overwrite(&mut self, start: usize, end: usize) -> &mut [Cell] {
     self.blank_left_half(start);
     if self.cells.get(end) == Some(&Cell::Spacer) {
@@ -62,34 +50,26 @@ impl VtRow {
   }
 }
 
-/// A position: `row` counts from the first scrollback row (the grid
-/// follows the scrollback), `col` is a cell.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Pos {
   pub(crate) row: usize,
   pub(crate) col: usize,
 }
 
-/// The terminal state. Rows are shared copy-on-write: a copy of the
-/// screen is cheap, and a row written after the copy is a new row
-/// ([`Vt::shares_row`]).
 #[derive(Debug, Clone)]
 pub(crate) struct Vt {
   width: usize,
   height: usize,
   scrollback: Vec<Arc<VtRow>>,
   grid: Vec<Arc<VtRow>>,
-  /// The cursor's grid row and column.
   row: usize,
   col: usize,
   autowrap: bool,
   pending_wrap: bool,
-  /// The blank row every erased or new row starts as.
   blank: Arc<VtRow>,
 }
 
 impl Vt {
-  /// A blank screen with the cursor at the top left.
   pub(crate) fn new(width: usize, height: usize) -> Self {
     let height = height.max(1);
     let blank = Arc::new(VtRow::default());
@@ -106,7 +86,6 @@ impl Vt {
     }
   }
 
-  /// The cursor position.
   pub(crate) fn cursor(&self) -> Pos {
     Pos {
       row: self.scrollback.len() + self.row,
@@ -114,30 +93,22 @@ impl Vt {
     }
   }
 
-  /// The scrollback rows above the grid.
   pub(crate) fn scrollback_len(&self) -> usize {
     self.scrollback.len()
   }
 
-  /// Drop the scrollback. Positions count from the grid's top again.
   pub(crate) fn forget_scrollback(&mut self) {
     self.scrollback.clear();
   }
 
-  /// The scrollback and grid rows.
   pub(crate) fn rows_len(&self) -> usize {
     self.scrollback.len() + self.grid.len()
   }
 
-  /// The row at `row`, counted from the first scrollback row.
   pub(crate) fn row_at(&self, row: usize) -> Option<&VtRow> {
     self.shared_row(row).map(|shared| &**shared)
   }
 
-  /// Whether row `row` is row `other_row` of `other`, untouched since
-  /// one screen was copied from the other. A blank row never is: every
-  /// erase puts the one blank row object in place, so an erased row
-  /// would read as untouched.
   pub(crate) fn shares_row(&self, row: usize, other: &Vt, other_row: usize) -> bool {
     self
       .shared_row(row)
@@ -152,7 +123,6 @@ impl Vt {
       .or_else(|| self.grid.get(row - self.scrollback.len()))
   }
 
-  /// The cursor's row, for writing.
   fn line(&mut self) -> &mut VtRow {
     Arc::make_mut(&mut self.grid[self.row])
   }
@@ -162,7 +132,6 @@ impl Vt {
     self.scrollback.iter().chain(&self.grid).map(Arc::as_ref)
   }
 
-  /// Apply terminal output.
   pub(crate) fn feed(&mut self, text: &str) {
     let mut rest = text;
     while let Some(c) = rest.chars().next() {
@@ -198,8 +167,6 @@ impl Vt {
     }
   }
 
-  /// Apply the escape sequence at the start of `rest` (which starts
-  /// with ESC) and return its length in bytes.
   fn escape(&mut self, rest: &str) -> usize {
     let bytes = rest.as_bytes();
     let Some(&second) = bytes.get(1) else {
@@ -214,7 +181,6 @@ impl Vt {
               self.csi(&rest[2..at], char::from(byte));
               return at + 1;
             }
-            // A stray byte cancels the sequence.
             _ => return at,
           }
         }
@@ -252,9 +218,7 @@ impl Vt {
         }
         2
       }
-      // ESC followed by a control: the control runs on its own.
       0x00..=0x1f => 1,
-      // Intermediate bytes, then one final byte (charset choice).
       0x20..=0x2f => match bytes[2..].iter().position(|b| !(0x20..=0x2f).contains(b)) {
         Some(at) if bytes[2 + at] < 0x80 => 2 + at + 1,
         Some(at) => 2 + at,
@@ -264,10 +228,7 @@ impl Vt {
     }
   }
 
-  /// Apply one CSI sequence: `body` holds its parameter and
-  /// intermediate bytes, `last` its final byte.
   fn csi(&mut self, body: &str, last: char) {
-    // SGR styles cells; the screen keeps glyphs only.
     if last == 'm' {
       return;
     }
@@ -339,8 +300,6 @@ impl Vt {
     }
   }
 
-  /// EL: 0 erases from the cursor to the row end, 1 from the row start
-  /// to the cursor, 2 the whole row.
   fn erase_line(&mut self, mode: usize) {
     let col = self.col;
     match mode {
@@ -368,9 +327,6 @@ impl Vt {
     }
   }
 
-  /// Print a run of text without controls. ASCII goes one cell per
-  /// byte; grapheme clusters are found only around other chars (an
-  /// ASCII char right before one may start its cluster).
   fn print(&mut self, text: &str) {
     let mut rest = text;
     while !rest.is_empty() {
@@ -406,7 +362,6 @@ impl Vt {
     }
   }
 
-  /// Add a zero-width glyph to the glyph before the cursor.
   fn join_previous(&mut self, glyph: &str) {
     let previous = if self.pending_wrap {
       Some(self.col)
@@ -431,11 +386,8 @@ impl Vt {
     *cell = Cell::Cluster(joined.into_boxed_str());
   }
 
-  /// Write one glyph `width` cells wide at the cursor.
   fn put(&mut self, cell: Cell, width: usize) {
     let width = width.min(self.width);
-    // Changing autowrap clears a pending wrap, so a pending wrap
-    // and a wide glyph crossing the margin use the same line feed.
     if self.pending_wrap || self.col + width > self.width {
       if self.autowrap {
         self.line().wrapped = true;
@@ -458,18 +410,11 @@ impl Vt {
     self.pending_wrap = end == self.width && self.autowrap;
   }
 
-  /// Resize to `width` x `height`; see [`Vt::resize_marked`].
   #[cfg(test)]
   pub(crate) fn resize(&mut self, width: usize, height: usize) {
     self.resize_marked(width, height, &mut []);
   }
 
-  /// Resize to `width` x `height` and move each of `marks` with its
-  /// cell. A new width reflows every row: each logical line (rows
-  /// joined by soft wraps) is wrapped again at the new width. The grid
-  /// then ends at the last written row or the cursor row, whichever is
-  /// lower; rows above it go to scrollback, and scrollback rows come
-  /// back down when there is room.
   pub(crate) fn resize_marked(&mut self, width: usize, height: usize, marks: &mut [Pos]) {
     let width = width.max(1);
     let height = height.max(1);
@@ -501,7 +446,6 @@ impl Vt {
     self.pending_wrap = false;
   }
 
-  /// Every row's text, scrollback first, trailing empty rows dropped.
   #[cfg(test)]
   pub(crate) fn all(&self) -> Vec<String> {
     let mut out: Vec<String> = self.rows().map(VtRow::text).collect();
@@ -509,8 +453,6 @@ impl Vt {
     out
   }
 
-  /// The logical lines: every soft-wrapped row joined with the row
-  /// below it, the way a terminal's selection reads them.
   #[cfg(test)]
   pub(crate) fn logical(&self) -> Vec<String> {
     let mut out: Vec<String> = Vec::new();
@@ -527,7 +469,6 @@ impl Vt {
   }
 }
 
-/// Drop the trailing rows that hold no text.
 #[cfg(test)]
 fn trim_trailing_empty_rows(rows: &mut Vec<String>) {
   while rows.last().is_some_and(String::is_empty) {
@@ -535,20 +476,13 @@ fn trim_trailing_empty_rows(rows: &mut Vec<String>) {
   }
 }
 
-/// Where a point is while [`rewrap`] lays out the lines.
 #[derive(Debug, Clone, Copy)]
 enum Track {
-  /// Its line is not reached yet.
   Waiting,
-  /// At this cell offset in the line being laid out.
   Placing(usize),
-  /// Moved to its new place.
   Done,
 }
 
-/// Wrap every logical line of `rows` again at `width`, moving each of
-/// `points` with its cell. A point past the end of its line keeps its
-/// distance from the end, clamped to the line's last row.
 fn rewrap(rows: Vec<Arc<VtRow>>, width: usize, points: &mut [Pos]) -> Vec<Arc<VtRow>> {
   let mut out: Vec<Arc<VtRow>> = Vec::with_capacity(rows.len());
   let mut tracks = vec![Track::Waiting; points.len()];
@@ -566,7 +500,6 @@ fn rewrap(rows: Vec<Arc<VtRow>>, width: usize, points: &mut [Pos]) -> Vec<Arc<Vt
     if wrapped && rows.peek().is_some() {
       continue;
     }
-    // The line ends: lay its cells out at the new width.
     let mut line = VtRow::default();
     let mut col = 0;
     let mut source = 0;

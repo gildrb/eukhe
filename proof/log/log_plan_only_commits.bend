@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_plan_only_commits
-#
-# The plan's epoch is the model's (log_plan_runs_the_model), after which
-# the log holds a prefix of the commits (log_only_commits).
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../laws/log.bend as Log

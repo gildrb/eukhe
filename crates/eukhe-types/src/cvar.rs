@@ -1,38 +1,28 @@
 use std::fmt;
 
-/// One command of the language.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Command {
-  /// `set <id> <value>`: the value as written; the cvar's type reads it.
   Set { id: String, value: String },
-  /// `toggle <id>`: flip a Bool cvar.
   Toggle { id: String },
-  /// `alias <name> "<cmds>"`: define (or redefine) an alias.
   Alias { name: String, body: Vec<Command> },
-  /// `bind <key> "<cmds>"`: the commands a press of `key` runs.
   Bind { key: String, body: Vec<Command> },
-  /// `action <id>`: a built-in client action (for example a key bind's
-  /// `app.interrupt`).
   Action { id: String },
-  /// `<name>`: run the alias `name`.
   Run { alias: String },
 }
 
-/// What is wrong with a command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParseErrorKind {
-  /// A `"` with no closing `"`.
   UnclosedQuote,
-  /// A command without one of its words (`set` without a value).
   Missing {
     command: &'static str,
     word: &'static str,
   },
-  /// A word after the last word of a command.
-  Extra { command: String, word: String },
+  Extra {
+    command: String,
+    word: String,
+  },
 }
 
-/// A command that does not parse, with its line (from 1).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ParseError {
   pub line: usize,
@@ -56,13 +46,11 @@ impl fmt::Display for ParseError {
 
 impl std::error::Error for ParseError {}
 
-/// One word of a command list, or the `;` that ends a command.
 enum Token {
   Word(String),
   End,
 }
 
-/// The words and command ends of one line.
 fn tokens(line: &str) -> Result<Vec<Token>, ParseErrorKind> {
   let mut out = Vec::new();
   let mut chars = line.chars().peekable();
@@ -106,7 +94,6 @@ fn tokens(line: &str) -> Result<Vec<Token>, ParseErrorKind> {
   Ok(out)
 }
 
-/// The command of one `;`-separated group of words.
 fn command(words: Vec<String>) -> Result<Command, ParseErrorKind> {
   let mut words = words.into_iter();
   let Some(head) = words.next() else {
@@ -153,13 +140,7 @@ fn command(words: Vec<String>) -> Result<Command, ParseErrorKind> {
   }
 }
 
-/// The commands of one command list (one line, or the quoted body of an
-/// `alias` or a `bind`). Empty commands (`;;`) are skipped.
-///
 /// # Errors
-///
-/// An unclosed quote, a command without one of its words, or a word too
-/// many.
 pub fn parse_list(text: &str) -> Result<Vec<Command>, ParseErrorKind> {
   let mut commands = Vec::new();
   let mut words = Vec::new();
@@ -179,8 +160,6 @@ pub fn parse_list(text: &str) -> Result<Vec<Command>, ParseErrorKind> {
   Ok(commands)
 }
 
-/// The commands of a script (a `.cfg` file), in order, and the lines that
-/// do not parse. A bad line is skipped; the other lines still apply.
 #[must_use]
 pub fn parse_script(text: &str) -> (Vec<Command>, Vec<ParseError>) {
   let mut commands = Vec::new();
@@ -198,8 +177,6 @@ pub fn parse_script(text: &str) -> (Vec<Command>, Vec<ParseError>) {
   (commands, errors)
 }
 
-/// A word as the language reads it back: quoted when it holds a space, a
-/// `;`, a quote or a backslash, or is empty.
 fn word(text: &str) -> String {
   if !text.is_empty()
     && !text
@@ -220,7 +197,6 @@ fn word(text: &str) -> String {
   quoted
 }
 
-/// A command list as one line of the language (`;`-separated).
 #[must_use]
 pub fn render_list(commands: &[Command]) -> String {
   use std::fmt::Write;
@@ -251,12 +227,10 @@ impl fmt::Display for Command {
   }
 }
 
-/// The alias table: each name once, in the order first defined.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Aliases(Vec<(String, Vec<Command>)>);
 
 impl Aliases {
-  /// Define `name`; a redefinition replaces the body in place.
   pub fn define(&mut self, name: String, body: Vec<Command>) {
     if let Some((_, old)) = self.0.iter_mut().find(|(known, _)| *known == name) {
       *old = body;
@@ -265,7 +239,6 @@ impl Aliases {
     }
   }
 
-  /// The commands of alias `name`.
   #[must_use]
   pub fn body(&self, name: &str) -> Option<&[Command]> {
     self
@@ -275,7 +248,6 @@ impl Aliases {
       .map(|(_, body)| body.as_slice())
   }
 
-  /// The aliases, in the order first defined.
   pub fn iter(&self) -> impl Iterator<Item = (&str, &[Command])> {
     self
       .0
@@ -294,14 +266,9 @@ impl Aliases {
   }
 }
 
-/// Why an expansion stopped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ExpandError {
-  /// The expansion nested deeper than the table has aliases: an alias
-  /// runs itself, at most through other aliases. `alias` is the run at
-  /// which the depth ran out.
   Cycle { alias: String },
-  /// A run of an alias that does not exist.
   Unknown { alias: String },
 }
 
@@ -316,18 +283,14 @@ impl fmt::Display for ExpandError {
 
 impl std::error::Error for ExpandError {}
 
-/// The key binds, in order: the first bind of a key wins.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Binds(Vec<(String, Vec<Command>)>);
 
 impl Binds {
-  /// Add a bind after the others (a key bound before keeps its first
-  /// bind).
   pub fn push(&mut self, key: String, body: Vec<Command>) {
     self.0.push((key, body));
   }
 
-  /// The binds, in order.
   pub fn iter(&self) -> impl Iterator<Item = (&str, &[Command])> {
     self
       .0

@@ -350,7 +350,6 @@ fn replaces_atomically_and_ignores_deeply_equal_replacements() {
   assert!(state.value()["retained"].strict_equals(&previous["retained"]));
 }
 
-/// The TS `TestSource`.
 #[derive(Clone)]
 struct TestSource {
   inner: Arc<Mutex<TestSourceState>>,

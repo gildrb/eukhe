@@ -14,10 +14,8 @@ use crate::audio::resampled_samples;
 use crate::runtime::{inference, load_tokenizer, read_json, LazyModel, Runtime};
 use crate::tokenizer::Tokenizer;
 
-/// The tokens one window may generate after the prompt.
 const MAX_NEW_TOKENS: usize = 224;
 
-/// The loaded Whisper model.
 pub(crate) struct Whisper {
   encoder: Session,
   decoder: Session,
@@ -26,13 +24,11 @@ pub(crate) struct Whisper {
   filters: Vec<[f32; mel::FREQUENCY_BINS]>,
 }
 
-/// The ids of `generation_config.json` decoding uses.
 #[derive(Deserialize)]
 struct SpecialTokens {
   decoder_start_token_id: i64,
   eos_token_id: i64,
   no_timestamps_token_id: i64,
-  /// `<|en|>` → id.
   lang_to_id: BTreeMap<String, i64>,
   task_to_id: BTreeMap<String, i64>,
   #[serde(default)]
@@ -41,8 +37,6 @@ struct SpecialTokens {
   begin_suppress_tokens: Vec<usize>,
 }
 
-/// The feature extractor settings of `preprocessor_config.json` this
-/// engine's fixed spectrogram must match.
 #[derive(Debug, PartialEq, Eq, Deserialize)]
 struct FeatureSettings {
   feature_size: usize,
@@ -71,7 +65,6 @@ impl Whisper {
   }
 }
 
-/// `features` when `mel` computes for them, else the settings it does.
 fn check_features(features: &FeatureSettings) -> Result<(), FeatureSettings> {
   let expected = FeatureSettings {
     feature_size: mel::MEL_BANDS,
@@ -129,7 +122,6 @@ impl Engine for LazyModel<Whisper> {
 }
 
 impl Whisper {
-  /// The encoder's hidden states of one window (16 kHz, ≤ 30 s).
   fn encode(&mut self, window: &[f32]) -> Result<DynValue, WorkerFailure> {
     let features = mel::log_mel(window, &self.filters);
     let input = TensorRef::from_array_view(([1, mel::MEL_BANDS, mel::FRAMES], features.as_slice()))
@@ -143,8 +135,6 @@ impl Whisper {
       .ok_or_else(|| inference("the encoder has no `last_hidden_state` output"))
   }
 
-  /// The most likely language (code and token) after
-  /// `<|startoftranscript|>`.
   fn detect_language(&mut self, hidden: &DynValue) -> Result<(String, i64), WorkerFailure> {
     let logits = self.next_logits(hidden, &[self.tokens.decoder_start_token_id])?;
     self
@@ -163,8 +153,6 @@ impl Whisper {
       .ok_or_else(|| inference("generation_config.json lists no languages"))
   }
 
-  /// The greedy transcript of one encoded window, special tokens
-  /// skipped, trimmed.
   fn decode(&mut self, hidden: &DynValue, language: i64) -> Result<String, WorkerFailure> {
     let Some(transcribe) = self.tokens.task_to_id.get("transcribe").copied() else {
       return Err(::core::convert::Into::into(inference(
@@ -221,7 +209,6 @@ impl Whisper {
     Ok(text.trim().to_owned())
   }
 
-  /// The decoder's logits for the token after `ids`.
   fn next_logits(&mut self, hidden: &DynValue, ids: &[i64]) -> Result<Vec<f32>, WorkerFailure> {
     let input_ids = TensorRef::from_array_view(([1, ids.len()], ids)).map_err(inference)?;
     let outputs = self

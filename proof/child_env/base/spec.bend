@@ -1,16 +1,8 @@
-# eukhe: lemmas of area child_env: the model's terms and environment of a
-# child are the spec's (laws/child_env.bend, ce_*), the entry's encoders
-# write what the spec's spellers write and its decoders read what the
-# spec's readers read, on every input.
-
 import Base
 import ../../../bend/child_env.bend as Env
 import ../../../bend/ffi_child_env.bend as FEnv
 import ../../../bend/wire.bend as Wr
 import ../../../laws/child_env.bend as ChildEnv
-
-# The model
-# ---------
 
 def pcs.up(s: String) -> {Env.up(s) == ChildEnv.ce_up(s) : String}:
   match s:
@@ -134,9 +126,6 @@ def pcs.in(+x: Env.Var, xs: List<&2, Env.Var>) -> {Env.In(x, xs) == ChildEnv.ce_
       %pcs.in(x, t) : {Or({x == w : Env.Var}, Env.In(x, t)) == Or({x == w : Env.Var}, _) : Type}
       {==}
 
-# Encoders
-# --------
-
 def pcs.put_var(v: Env.Var, rest: String) -> {FEnv.put_var(v, rest) == ChildEnv.ce_spell_var(v, rest) : String}:
   match v:
     case Env.Var{n, x}:
@@ -167,15 +156,11 @@ def pcs.put_req(q: FEnv.Req, +rest: String) -> {FEnv.put_req(q, rest) == ChildEn
       %pcs.put_vars(b, Wr.put_list(~Env.Var, ~FEnv.put_var, o, rest)) : {Wr.put_list(~String, ~Wr.put_str, r, Wr.put_list(~String, ~Wr.put_str, k, Wr.put_list(~Env.Var, ~FEnv.put_var, b, Wr.put_list(~Env.Var, ~FEnv.put_var, o, rest)))) == Wr.put_list(~String, ~Wr.put_str, r, Wr.put_list(~String, ~Wr.put_str, k, _)) : String}
       {==}
 
-# the entry's answer to a request is the spec's reply
 def pcs.run(q: FEnv.Req) -> {FEnv.ffi.run(q) == ChildEnv.ce_reply(q) : String}:
   match q:
     case FEnv.Req{+r, +k, +b, +o}:
       %pcs.child(r, k, b, o) : {Wr.put_list(~Env.Var, ~FEnv.put_var, Env.child(r, k, b, o), "") == Wr.put_list(~Env.Var, ~ChildEnv.ce_spell_var, _, "") : String}
       pcs.put_vars(Env.child(r, k, b, o), "")
-
-# Decoders
-# --------
 
 def pcs.var_value(n: String, d: Wr.Dec<String>) -> {FEnv.get_var.value(n, d) == ChildEnv.ce_read_var.value(n, d) : Wr.Dec<Env.Var>}:
   match d:
@@ -254,9 +239,6 @@ def pcs.reg(d: Wr.Dec<List<&2, String>>) -> {FEnv.get_req.reg(d) == ChildEnv.ce_
 
 def pcs.req(s: String) -> {FEnv.get_req(s) == ChildEnv.ce_read_req(s) : Wr.Dec<FEnv.Req>}:
   pcs.reg(Wr.get_list(~String, ~Wr.get_str, s))
-
-# The entry
-# ---------
 
 def pcs.whole(q: FEnv.Req, b: Bool) -> {FEnv.ffi.whole(q, b) == ChildEnv.ce_entry.end(b, q) : String}:
   match b:

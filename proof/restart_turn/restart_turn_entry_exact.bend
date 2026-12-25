@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW restart_turn_entry_exact
-#
-# PROOF: the decoder answers Got{f, rest} only for an input that is the
-# spelling of f before rest, with the count made within the wire
-# (wire_nat_exact, wire_nat_decoded_fits); the entry answers only for a
-# request read whole with nothing left (rtx.top).
-
 import Base
 import ../../bend/restart_turn.bend as Rt
 import ../../bend/ffi_restart_turn.bend as FRt

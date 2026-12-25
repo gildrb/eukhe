@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_length_reply
-#
-# PROOF: a length reply is no error and no stop, so only its usage test counts: a window, no output, and the reads at least the window minus a hundredth of it rounded down; that bound is the exact one (olr.main): w - d <= u exactly when w - u <= d (olr.swap), and x <= w / 100 exactly when 100 x <= w (olr.div, by induction on x with the window split at 100).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O
@@ -14,7 +10,6 @@ import ../../laws/overflow.bend as Overflow
 import ./base.bend as LA
 import ../base/pair.bend as LPair
 
-# 0 is at most every x
 def olr.le0(x: Nat) -> {Nat.is_le(0n, x) == True{} : Bool}:
   match x:
     case 0n:
@@ -22,7 +17,6 @@ def olr.le0(x: Nat) -> {Nat.is_le(0n, x) == True{} : Bool}:
     case 1n+p:
       {==}
 
-# x - 0 is x
 def olr.sub0(x: Nat) -> {Nat.sub(x, 0n) == x : Nat}:
   match x:
     case 0n:
@@ -30,7 +24,6 @@ def olr.sub0(x: Nat) -> {Nat.sub(x, 0n) == x : Nat}:
     case 1n+p:
       {==}
 
-# a - (1 + b) <= d exactly when a - b <= 1 + d
 def olr.shift(a: Nat, b: Nat, +d: Nat) -> {Nat.is_le(Nat.sub(a, 1n+b), d) == Nat.is_le(Nat.sub(a, b), 1n+d) : Bool}:
   match a:
     case 0n:
@@ -43,7 +36,6 @@ def olr.shift(a: Nat, b: Nat, +d: Nat) -> {Nat.is_le(Nat.sub(a, 1n+b), d) == Nat
         case 1n+bp:
           olr.shift(ap, bp, d)
 
-# w - d <= u exactly when w - u <= d (truncated subtraction, every w, d, u)
 def olr.swap(w: Nat, +d: Nat, +u: Nat) -> {Nat.is_le(Nat.sub(w, d), u) == Nat.is_le(Nat.sub(w, u), d) : Bool}:
   match w:
     case 0n:
@@ -65,9 +57,6 @@ def olr.swap(w: Nat, +d: Nat, +u: Nat) -> {Nat.is_le(Nat.sub(w, d), u) == Nat.is
             case 1n++up:
               Equal.trans(Bool, Nat.is_le(Nat.sub(wp, dp), 1n+up), Nat.is_le(Nat.sub(wp, 1n+up), dp), Nat.is_le(Nat.sub(wp, up), 1n+dp), olr.swap(wp, dp, 1n+up), olr.shift(wp, up, dp))
 
-# x is at most w / 100 (rounded down) exactly when 100 x is at most w: by
-# induction on x, a window below 100 holding no hundred and one of 100 or
-# more holding one more hundred than the window 100 smaller
 def olr.div(x: Nat, +w: Nat) -> {Nat.is_le(x, Nat.div(w, 100n)) == Nat.is_le(Nat.mul(x, 100n), w) : Bool}:
   match x:
     case 0n:
@@ -278,9 +267,6 @@ def olr.div(x: Nat, +w: Nat) -> {Nat.is_le(x, Nat.div(w, 100n)) == Nat.is_le(Nat
           %Equal.sym(Nat, Pair.fst(Nat, Nat, Nat.divmod.go(v, 99n, 1n, 0n)), 1n+Pair.fst(Nat, Nat, Nat.divmod.go(v, 99n, 0n, 0n)), LPair.wn_dm_fst(v, 99n, 0n, 0n)) : {Nat.is_le(1n+xp, _) == Nat.is_le(Nat.mul(1n+xp, 100n), 100n+v) : Bool}
           olr.div(xp, v)
 
-# the code's 99% bound (the window minus a hundredth of it rounded down) is
-# the exact one: the reads fall short of the window by at most a hundredth
-# of it
 def olr.main(+w: Nat, +u: Nat) -> {Nat.is_le(Nat.sub(w, Nat.div(w, 100n)), u) == Nat.is_le(Nat.mul(Nat.sub(w, u), 100n), w) : Bool}:
   Equal.trans(Bool, Nat.is_le(Nat.sub(w, Nat.div(w, 100n)), u), Nat.is_le(Nat.sub(w, u), Nat.div(w, 100n)), Nat.is_le(Nat.mul(Nat.sub(w, u), 100n), w), olr.swap(w, Nat.div(w, 100n), u), olr.div(Nat.sub(w, u), w))
 

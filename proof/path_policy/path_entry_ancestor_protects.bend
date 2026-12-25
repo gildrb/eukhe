@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW path_entry_ancestor_protects
-#
-# PROOF: the entry e = m/k/at is under at (pcc.under_app) and is not at (a
-# path is never the same as a longer one: pce.ne), so at is a strict
-# ancestor of e (pce.head); e is an entry of the rules (pce.ents, by
-# induction on the rules before it), so at is a strict ancestor of an
-# entry (pc.anc_append), the policy protects it and, not Secret, it is
-# Protected (pcc.protects_class).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -22,7 +13,6 @@ def pce.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
     case False{}:
       {==}
 
-# j ++ (b, r) is (j ++ [b]) ++ r
 def pce.snoc(j: List<&2, Nat>, +b: Nat, +r: List<&2, Nat>) -> {List.append(&2, Nat, j, b <> r) == List.append(&2, Nat, List.append(&2, Nat, j, [b]), r) : List<&2, Nat>}:
   match j:
     case Nil{}:
@@ -30,7 +20,6 @@ def pce.snoc(j: List<&2, Nat>, +b: Nat, +r: List<&2, Nat>) -> {List.append(&2, N
     case +d <> +t:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => d <> z, List.append(&2, Nat, t, b <> r), List.append(&2, Nat, List.append(&2, Nat, t, [b]), r), pce.snoc(t, b, r))
 
-# a path is never the same as a path strictly under it
 def pce.ne(r: List<&2, Nat>, +c: Nat, +j: List<&2, Nat>) -> {Tl.ids.eq(r, c <> List.append(&2, Nat, j, r)) == False{} : Bool}:
   match r:
     case Nil{}:
@@ -46,14 +35,12 @@ def pce.ne(r: List<&2, Nat>, +c: Nat, +j: List<&2, Nat>) -> {Tl.ids.eq(r, c <> L
           %Equal.sym(Bool, Tl.ids.eq(t, d <> List.append(&2, Nat, j2, b <> t)), False{}, e2) : {Bool.and(Nat.is_eq(b, c), _) == False{} : Bool}
           pce.and_f(Nat.is_eq(b, c))
 
-# at is a strict ancestor of m/k/at
 def pce.strict(+at: List<&2, Nat>, +m: Nat, +k: List<&2, Nat>) -> {Bool.and(Pp.under(at, m <> List.append(&2, Nat, k, at)), Bool.not(Tl.ids.eq(at, m <> List.append(&2, Nat, k, at)))) == True{} : Bool}:
   +un = LA.pp.or_tr(Tl.ids.eq(at, m <> List.append(&2, Nat, k, at)), Pp.under(at, List.append(&2, Nat, k, at)), LAC.pcc.under_app(at, k))
   %Equal.sym(Bool, Pp.under(at, m <> List.append(&2, Nat, k, at)), True{}, un) : {Bool.and(_, Bool.not(Tl.ids.eq(at, m <> List.append(&2, Nat, k, at)))) == True{} : Bool}
   %Equal.sym(Bool, Tl.ids.eq(at, m <> List.append(&2, Nat, k, at)), False{}, pce.ne(at, m, k)) : {Bool.and(True{}, Bool.not(_)) == True{} : Bool}
   {==}
 
-# at is a strict ancestor of an entry of the rules ru1 ++ R ++ ru2, R on e
 def pce.ents(ru1: List<&2, Pp.Rule>, +tree: Bool, +m: Nat, +k: List<&2, Nat>, +at: List<&2, Nat>, +ru2: List<&2, Pp.Rule>) -> {Pp.any_ancestor(Pp.entries(List.append(&2, Pp.Rule, ru1, PathPolicy.pp_entry_rule(tree, m <> List.append(&2, Nat, k, at)) <> ru2)), at) == True{} : Bool}:
   match ru1:
     case Nil{}:

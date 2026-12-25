@@ -1,11 +1,3 @@
-# eukhe: lemmas the proofs of laws/dash_conn.bend share
-#
-# The stepper's verdict encoder is the laws' speller (dcn.reply); its
-# decoder reads back every event Rust spells (dcn.rt: tags and Bools
-# compute, a text reads back by wire_str_round_trip). A pass of the gate is Admit or
-# Refuse, so what a step answers follows by cases on it (dcr.*); a closed
-# socket answers only `closed` (dcr.closed_run).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -17,10 +9,6 @@ import ../../laws/dash_conn.bend as DashConn
 import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
 
-# Logic
-# -----
-
-# x is False and True
 def dcn.contra(-A: Type, -x: Bool, a: {x == False{} : Bool}, b: {x == True{} : Bool}) -> A:
   Logic.absurd(A, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, a), b))
 
@@ -38,9 +26,6 @@ def dcn.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       Logic.absurd({b == True{} : Bool}, h)
 
-# The encoder is the speller
-# --------------------------
-
 def dcn.verdict(v: Da.Verdict) -> {FDa.put_verdict(v) == DashConn.sp_w_verdict(v) : String}:
   match v:
     case Da.VPaired{}:
@@ -56,9 +41,6 @@ def dcn.reply(r: Da.Conn & Da.Verdict) -> {FDa.step.reply(r) == DashConn.cs_repl
   (c, +v) = r
   %dcn.verdict(v) : {(FDa.Live{c}, FDa.put_verdict(v)) == (FDa.Live{c}, _) : FDa.St & String}
   {==}
-
-# The decoder reads back what Rust writes
-# --------------------------------------
 
 def dcn.str(+a: String, +rest: String, h: {LawsBase.wire_fits(String.length(a)) == True{} : Bool}) -> {Wr.Got{a, rest} == Wr.get_str(Wr.put_str(a, rest)) : Wr.Dec<String>}:
   Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, rest)), Wr.Got{a, rest}, Wire.wire_str_round_trip(a, rest, h))
@@ -107,7 +89,6 @@ def dcn.rt_later(m: Bool, -f: Da.Disk, -rest: String) -> {FDa.get_ev.later(f, Wr
     case False{}:
       {==}
 
-# every event Rust spells reads back whole, the rest untouched
 def dcn.rt(e: Da.CEv, +rest: String, h: {DashConn.sp_fit_ev(e) == True{} : Bool}) -> {FDa.get_ev(DashConn.sp_w_ev(e, rest)) == Wr.Got{e, rest} : Wr.Dec<Da.CEv>}:
   match e:
     case Da.CFirst{+x, +f, +m}:
@@ -121,10 +102,6 @@ def dcn.rt(e: Da.CEv, +rest: String, h: {DashConn.sp_fit_ev(e) == True{} : Bool}
       %dcn.rt_disk(f, Wr.put_bool(m, rest), h) : {FDa.get_ev.frame(_) == Wr.Got{Da.CFrame{f, m}, rest} : Wr.Dec<Da.CEv>}
       dcn.rt_later(m, f, rest)
 
-# What a step answers
-# -------------------
-
-# a first frame never runs; a later frame never pairs
 def dcr.first_not_run(p: Da.Pass) -> {DashConn.cv_is_run(DashConn.cv_verdict(Da.first.pass(p))) == False{} : Bool}:
   match p:
     case Da.Admit{}:
@@ -139,7 +116,6 @@ def dcr.later_not_paired(p: Da.Pass) -> {DashConn.cv_is_paired(DashConn.cv_verdi
     case Da.Refuse{t}:
       {==}
 
-# a refusal closes
 def dcr.first_closes(p: Da.Pass, h: {DashConn.cv_is_refuse(DashConn.cv_verdict(Da.first.pass(p))) == True{} : Bool}) -> {DashConn.cv_is_closed(DashConn.cv_conn(Da.first.pass(p))) == True{} : Bool}:
   match p:
     case Da.Admit{}:
@@ -154,7 +130,6 @@ def dcr.later_closes(p: Da.Pass, h: {DashConn.cv_is_refuse(DashConn.cv_verdict(D
     case Da.Refuse{t}:
       {==}
 
-# a closed socket runs and opens nothing, whatever comes
 def dcr.closed_run(es: List<&2, Da.CEv>) -> {DashConn.cv_any_live(DashConn.cv_run(es, Da.Closed{})) == False{} : Bool}:
   match es:
     case Nil{}:
@@ -171,20 +146,14 @@ def dcr.closed_quiet(c: Da.Conn, es: List<&2, Da.CEv>, h: {DashConn.cv_is_closed
     case Da.Closed{}:
       dcr.closed_run(es)
 
-# A rotation (C5)
-# ---------------
-
 def drt.snd(-A: Type, -B: Type, p: A & B) -> B:
   (x, y) = p
   y
 
-# a file that holds the token b holds a token
 def drt.holds(+m: Maybe<&2, List<&2, Nat>>, +b: List<&2, Nat>, h: {m == Some{b} : Maybe<&2, List<&2, Nat>>}) -> {Dash.sp_has(m) == True{} : Bool}:
   %Equal.sym(Maybe<&2, List<&2, Nat>>, m, Some{b}, h) : {Dash.sp_has(_) == True{} : Bool}
   {==}
 
-# Rust's comparison of the token a with a file that holds another token b
-# fails
 def drt.unmatched(+a: List<&2, Nat>, +g: Da.Disk, +b: List<&2, Nat>, rotated: {Dash.sp_stored(g) == Some{b} : Maybe<&2, List<&2, Nat>>}, other: {DashConn.cv_bytes_same(a, b) == False{} : Bool}) -> {DashConn.cv_rust_match(Some{a}, g) == False{} : Bool}:
   %Equal.sym(Maybe<&2, List<&2, Nat>>, Dash.sp_stored(g), Some{b}, rotated) : {DashConn.cv_rust_match.held(a, _) == False{} : Bool}
   other
@@ -203,7 +172,6 @@ def drt.pass_text(p: Da.Pass) -> String:
     case Da.Refuse{x}:
       x
 
-# a first frame the gate refuses with w closes the socket and answers w
 def drt.first_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) -> {Da.first.pass(p) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}:
   match p:
     case Da.Admit{}:
@@ -211,7 +179,6 @@ def drt.first_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) 
     case Da.Refuse{+x}:
       Equal.cong(String, Da.Conn & Da.Verdict, z => (Da.Closed{}, Da.VRefuse{z}), x, w, Equal.cong(Da.Pass, String, z => drt.pass_text(z), Da.Refuse{x}, Da.Refuse{w}, hp))
 
-# a later frame the check refuses with w closes the socket and answers w
 def drt.frame_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) -> {Da.frame.pass(p) == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}:
   match p:
     case Da.Admit{}:
@@ -219,8 +186,6 @@ def drt.frame_refuse(p: Da.Pass, +w: String, hp: {p == Da.Refuse{w} : Da.Pass}) 
     case Da.Refuse{+x}:
       Equal.cong(String, Da.Conn & Da.Verdict, z => (Da.Closed{}, Da.VRefuse{z}), x, w, Equal.cong(Da.Pass, String, z => drt.pass_text(z), Da.Refuse{x}, Da.Refuse{w}, hp))
 
-# a step that refuses with w: the model's replies are w, then those of a
-# closed socket
 def drt.replies(r: Da.Conn & Da.Verdict, +w: String, +rest: List<&2, Da.CEv>, +hr: {r == (Da.Closed{}, Da.VRefuse{w}) : Da.Conn & Da.Verdict}) -> {DashConn.sp_w_verdict(DashConn.cv_verdict(r)) <> DashConn.cs_replies(rest, DashConn.cv_conn(r)) == DashConn.sp_w_verdict(Da.VRefuse{w}) <> DashConn.cs_replies(rest, Da.Closed{}) : List<&2, String>}:
   +hv = Equal.cong(Da.Conn & Da.Verdict, Da.Verdict, DashConn.cv_verdict, r, (Da.Closed{}, Da.VRefuse{w}), hr)
   +hc = Equal.cong(Da.Conn & Da.Verdict, Da.Conn, DashConn.cv_conn, r, (Da.Closed{}, Da.VRefuse{w}), hr)
@@ -228,7 +193,6 @@ def drt.replies(r: Da.Conn & Da.Verdict, +w: String, +rest: List<&2, Da.CEv>, +h
   +e2 = Equal.cong(Da.Conn, List<&2, String>, c => DashConn.sp_w_verdict(Da.VRefuse{w}) <> DashConn.cs_replies(rest, c), DashConn.cv_conn(r), Da.Closed{}, hc)
   Equal.trans(List<&2, String>, DashConn.sp_w_verdict(DashConn.cv_verdict(r)) <> DashConn.cs_replies(rest, DashConn.cv_conn(r)), DashConn.sp_w_verdict(Da.VRefuse{w}) <> DashConn.cs_replies(rest, DashConn.cv_conn(r)), DashConn.sp_w_verdict(Da.VRefuse{w}) <> DashConn.cs_replies(rest, Da.Closed{}), e1, e2)
 
-# a closed socket answers `closed` to each later frame
 def drt.closed(+p: Maybe<&2, List<&2, Nat>>, fs: List<&2, Da.Disk>) -> {DashConn.cs_replies(DashConn.cv_frames(p, fs), Da.Closed{}) == DashConn.cw_closed(fs) : List<&2, String>}:
   match fs:
     case Nil{}:
@@ -236,7 +200,6 @@ def drt.closed(+p: Maybe<&2, List<&2, Nat>>, fs: List<&2, Da.Disk>) -> {DashConn
     case f <> t:
       Equal.cong(List<&2, String>, List<&2, String>, z => DashConn.sp_w_verdict(Da.VClosed{}) <> z, DashConn.cs_replies(DashConn.cv_frames(p, t), Da.Closed{}), DashConn.cw_closed(t), drt.closed(p, t))
 
-# the frames fit the wire when their files do
 def drt.fit_frames(+p: Maybe<&2, List<&2, Nat>>, fs: List<&2, Da.Disk>) -> {DashConn.sp_fit_evs(DashConn.cv_frames(p, fs)) == DashConn.cv_fit_disks(fs) : Bool}:
   match fs:
     case Nil{}:

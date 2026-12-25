@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_enter_without_row_submits
-#
-# PROOF of LAW command_enter_without_row_submits: with no row, every walk
-# state answers Enter with key.enter on the line's resolution (KB.kb_enter);
-# a resolution that opens no menu (a run, an unknown word, no command)
-# submits the line as it is.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

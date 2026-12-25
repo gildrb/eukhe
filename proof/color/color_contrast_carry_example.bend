@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW color_contrast_carry_example: each test is its
-# decision on bits (LCd.cd.wide, from LAW color_contrast_exact_wide),
-# which the checker computes
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color

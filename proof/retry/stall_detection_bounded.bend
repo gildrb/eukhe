@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW stall_detection_bounded
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ./base.bend as LA
 
-# the bound after one more event, given the bound of the events after it
 def rp.idle_next(over: Bool, +g: Nat, rest: List<&2, Nat>, +d: Nat, +last: Nat, ih: {Nat.is_le(R.Idle.at(R.idle.go(rest, d, Nat.add(last, g))), Nat.add(R.idle.life.go(rest, d, Nat.add(last, g)), d)) == True{} : Bool}) -> {Nat.is_le(R.Idle.at(R.idle.sel(over, R.IdleStall{Nat.add(last, d)}, R.idle.go(rest, d, Nat.add(last, g)))), Nat.add(R.idle.life.sel(over, last, R.idle.life.go(rest, d, Nat.add(last, g))), d)) == True{} : Bool}:
   match over:
     case True{}:

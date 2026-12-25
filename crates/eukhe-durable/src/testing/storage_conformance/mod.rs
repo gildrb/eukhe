@@ -20,19 +20,14 @@ use super::types::{StorageConformanceCase, StorageConformanceOptions, StorageTes
 use crate::errors::StorageError;
 use crate::types::{Storage, StorageWrite};
 
-/// How long a case may go without a completed storage call (Vitest's
-/// default per-test timeout).
 const STALL_TIMEOUT_MS: u64 = 5_000;
 
-/// The reserved root conversation ID (`ROOT_CONVERSATION_ID`) as JSON.
 const ROOT: u64 = 1;
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// `value[a][b]…` for in-place (copy-on-write) mutation; array segments are
-/// decimal indexes.
 #[track_caller]
 fn at<'a>(value: &'a mut JsonValue, path: &[&str]) -> &'a mut JsonValue {
   path.iter().fold(value, |value, segment| {
@@ -48,31 +43,26 @@ fn at<'a>(value: &'a mut JsonValue, path: &[&str]) -> &'a mut JsonValue {
   })
 }
 
-/// A JSON literal as a [`JsonValue`].
 fn v(value: impl Into<serde_json::Value>) -> JsonValue {
   JsonValue::from(value.into())
 }
 
-/// A typed record, query, or ID from its TS JSON literal.
 #[track_caller]
 fn q<T: DeserializeOwned>(value: impl Into<JsonValue>) -> T {
   let value = value.into();
   (from_json(&value)).unwrap_or_else(|error| panic!("invalid conformance literal {value}: {error}"))
 }
 
-/// A typed ID from its number.
 #[track_caller]
 fn id<T: DeserializeOwned>(number: u64) -> T {
   q(json!(number))
 }
 
-/// The JSON a record serializes to.
 #[track_caller]
 fn j<T: Serialize + ?Sized>(value: &T) -> JsonValue {
   (to_json(value)).unwrap_or_else(|error| panic!("unserializable storage result: {error}"))
 }
 
-/// A numeric ID or sequence result as a number.
 #[track_caller]
 fn n<T: Serialize + ?Sized>(value: &T) -> u64 {
   let json = j(value);
@@ -83,13 +73,11 @@ fn n<T: Serialize + ?Sized>(value: &T) -> u64 {
   }
 }
 
-/// An awaited storage call that must succeed.
 #[track_caller]
 fn ok<T>(result: Result<T, StorageError>) -> T {
   (result).unwrap_or_else(|error| panic!("unexpected storage failure: {error}"))
 }
 
-/// `await expect(operation).rejects.toThrow(includes)`; returns the error.
 async fn rejects<T, F>(operation: F, includes: &str) -> StorageError
 where
   F: Future<Output = Result<T, StorageError>>,
@@ -108,8 +96,6 @@ where
   }
 }
 
-/// Jest `toMatchObject`: every expected object property matches recursively;
-/// arrays match element-wise with equal length; other values are equal.
 fn matches_object(actual: &JsonValue, expected: &JsonValue) -> bool {
   match (actual, expected) {
     (JsonValue::Object(actual), JsonValue::Object(expected)) => {
@@ -138,19 +124,15 @@ fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   );
 }
 
-/// `await storage.mintId()` as a number.
 async fn mint(storage: &dyn Storage) -> u64 {
   ok(storage.mint_id().await)
 }
 
-/// `storage.commit(writes)` with the writes as TS literals; resolves to the
-/// commit sequence as a number.
 async fn commit(storage: &dyn Storage, writes: serde_json::Value) -> Result<u64, StorageError> {
   let writes: Vec<StorageWrite> = q(writes);
   storage.commit(&writes, cx()).await.map(|seq| n(&seq))
 }
 
-/// `createRoot`.
 async fn create_root(storage: &dyn Storage) -> u64 {
   ok(
     commit(
@@ -162,7 +144,6 @@ async fn create_root(storage: &dyn Storage) -> u64 {
   ROOT
 }
 
-/// `pendingTask(id, conversationId)`.
 fn pending_task(id: u64, conversation_id: u64) -> serde_json::Value {
   json!({
       "id": id,
@@ -176,7 +157,6 @@ fn pending_task(id: u64, conversation_id: u64) -> serde_json::Value {
   })
 }
 
-/// `entry(id, conversationId, kind, extra)`.
 fn entry(id: u64, conversation_id: u64, kind: &str, extra: serde_json::Value) -> serde_json::Value {
   with(
     json!({ "id": id, "conversationId": conversation_id, "kind": kind }),
@@ -184,7 +164,6 @@ fn entry(id: u64, conversation_id: u64, kind: &str, extra: serde_json::Value) ->
   )
 }
 
-/// `{ ...base, ...extra }`.
 fn with(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Value {
   if let (Some(base), serde_json::Value::Object(extra)) = (base.as_object_mut(), extra) {
     base.extend(extra);
@@ -192,14 +171,10 @@ fn with(mut base: serde_json::Value, extra: serde_json::Value) -> serde_json::Va
   base
 }
 
-/// `items.map(({ id }) => id)`.
 fn ids<T: Serialize>(items: &[T]) -> JsonValue {
   items.iter().map(|item| j(item)["id"].clone()).collect()
 }
 
-/// Builds cases bound to one provider. `completed[i]` counts the storage
-/// calls of case `list[i]` that completed (its [`progress::Progress`]
-/// watchdog signal).
 struct Cases {
   options: StorageConformanceOptions,
   list: Vec<StorageConformanceCase>,
@@ -242,8 +217,6 @@ impl Cases {
   }
 }
 
-/// Creates runner-independent cases. The provider must call and await its
-/// test exactly once per case with a fresh storage.
 #[must_use]
 pub fn create_storage_conformance(
   options: StorageConformanceOptions,
@@ -251,17 +224,7 @@ pub fn create_storage_conformance(
   Cases::all(options).list
 }
 
-/// Run every case against `options.with_storage`, concurrently, the Rust
-/// counterpart of `registerStorageConformance`. A case fails when no
-/// storage call of it completes for 5 s (Vitest's default timeout). A fixed
-/// budget for the whole case measured the disk instead: a case of 50
-/// fsync-and-reopen commits takes 2.5 s on an idle disk and more than 5 s
-/// under a parallel build's IO load.
-///
 /// # Panics
-///
-/// Panics after all cases ran when any failed or stalled, listing them under
-/// `suite`.
 pub async fn run_storage_conformance(suite: &str, options: StorageConformanceOptions) {
   let Cases {
     list, completed, ..
@@ -286,8 +249,6 @@ pub async fn run_storage_conformance(suite: &str, options: StorageConformanceOpt
   );
 }
 
-/// Await one case; fail it (and abort it) once `stall` passes with no
-/// storage call completed.
 async fn watch(
   mut task: tokio::task::JoinHandle<()>,
   completed: Arc<AtomicU64>,

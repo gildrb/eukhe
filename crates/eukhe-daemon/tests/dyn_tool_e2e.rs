@@ -12,14 +12,12 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240>;
 
 fn dyn_call(arguments: &Value) -> Value {
   json!({ "content": [{ "type": "toolCall", "name": "dyn", "arguments": arguments }] })
 }
 
-/// Every line of every file under `dir`.
 fn lines_under(dir: &Path) -> Vec<String> {
   let mut lines = Vec::new();
   for entry in std::fs::read_dir(dir).expect("read dir").flatten() {
@@ -142,7 +140,6 @@ fn the_roster_stays_fixed_while_an_mcp_tool_is_called_through_dyn() {
     .collect();
   println!("dyn results: {results:#?}");
 
-  // The stored transcript: the tool loadout entries, and the issue row.
   let stored = lines_under(&sessions_dir);
   let loadouts: Vec<&String> = stored
     .iter()

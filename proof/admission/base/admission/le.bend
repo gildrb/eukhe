@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/le
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./bit.bend as LAAdmissionBit
@@ -12,7 +10,6 @@ def ad.le_refl(n: Nat) -> {Ad.le(n, n) == True{} : Bool}:
     case 1n+p:
       ad.le_refl(p)
 
-# the waiters bound the grants still to come
 def ad.fuel_ia(+t: List<&2, Ad.Tk>, -f: Nat, +nz: {Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, t)) == False{} : Bool}, fuel: {Ad.le(Ad.waits(t), 1n+f) == True{} : Bool}) -> {Ad.le(Ad.waits(Ad.mark(Ad.Ia{}, t)), f) == True{} : Bool}:
   +t2 = Ad.mark(Ad.Ia{}, t)
   +wi = Ad.cnt(Ad.Waiting{}, Ad.Ia{}, t)
@@ -35,9 +32,6 @@ def ad.fuel_bg(+t: List<&2, Ad.Tk>, -f: Nat, +zi: {Ad.cnt(Ad.Waiting{}, Ad.Ia{},
   %zi : {Ad.le(Nat.add(_, wb), 1n+f) == True{} : Bool}
   fuel
 
-# Slots held stay within the limit
-# --------------------------------
-
 def ad.le_trans(a: Nat, b: Nat, c: Nat, ab: {Ad.le(a, b) == True{} : Bool}, bc: {Ad.le(b, c) == True{} : Bool}) -> {Ad.le(a, c) == True{} : Bool}:
   match a b c:
     case 0n _ _:
@@ -48,19 +42,6 @@ def ad.le_trans(a: Nat, b: Nat, c: Nat, ab: {Ad.le(a, b) == True{} : Bool}, bc: 
       LALogic.ad.absurd({Ad.le(1n+x, 0n) == True{} : Bool}, bc)
     case 1n+x 1n+y 1n+z:
       ad.le_trans(x, y, z, ab, bc)
-
-# ---- admission_wait ----
-
-# proof_admission_wait: the interactive bound of laws/admission.bend (rule
-# H3.4 of its header). An interactive waiter w waits for ahead(s, w): the
-# interactive slots held and the interactive waiters older than w. No op
-# raises it, a release of an interactive slot lowers it by one, and
-# while w waits it is at least one (no lost wake-up). So w is granted
-# after at most ahead(s, w) interactive releases, whatever background
-# requests do.
-
-# Numbers
-# -------
 
 def aw.le_succ(x: Nat, +y: Nat, e: {Ad.le(x, y) == True{} : Bool}) -> {Ad.le(x, 1n+y) == True{} : Bool}:
   match x:
@@ -88,9 +69,6 @@ def aw.bit_or(a: Bool, b: Bool, +y: Nat) -> {Ad.le(Ad.bit(a, y), Ad.bit(Bool.or(
       aw.le_succ(y, y, ad.le_refl(y))
     case False{} False{}:
       ad.le_refl(y)
-
-# One op
-# ------
 
 def aw.ia_new(-r: Bool, u: Bool, +p: Nat) -> {Ad.le(Ad.bit(Bool.and(Ad.Mode.of(Ad.Holding{}, Ad.admit.ia.st(Bool.and(False{}, r), u)), True{}), p), p) == True{} : Bool}:
   match u:

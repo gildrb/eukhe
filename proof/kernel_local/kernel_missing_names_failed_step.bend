@@ -1,14 +1,7 @@
-# eukhe: the proof of LAW kernel_missing_names_failed_step
-# A setup that found all three there contradicts the premise; every other
-# one leaves the kernel Missing when its step failed.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal
-
-# Logic
-# -----
 
 def pk.missing_names_failed_step(uv: Bool, python: Bool, env: Bool, absent: {Bool.and(uv, Bool.and(python, env)) == False{} : Bool}) -> {KL.answer(KL.Python{}, KL.start(uv, python, env, False{})) == KL.NamesFailed{} : KL.Answer}:
   match uv python env:

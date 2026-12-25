@@ -30,8 +30,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// One always-200 SSE answer per request (the mock the woken session turns
-/// against).
 fn spawn_mock(answer: &'static str) -> PathBuf /* url */ {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
   let url = format!(
@@ -121,7 +119,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
 mod command_client;
 type Client = command_client::Client<30, 60, 15>;
 
-/// Poll a sync probe until it yields a value.
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
   let deadline = Instant::now() + deadline;
   loop {
@@ -133,7 +130,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// A saved session fixture: header + name + one user message.
 fn write_fixture(sessions_dir: &Path, name: &str) -> String {
   let id = uuid::Uuid::now_v7().to_string();
   let at = "2026-01-01T00:00:00.000Z";
@@ -153,9 +149,6 @@ fn write_fixture(sessions_dir: &Path, name: &str) -> String {
   id
 }
 
-/// Backdate a session's mtime (the age rule keys on it): a legacy file's
-/// own, or every file of a durable storage directory (its recency is its
-/// newest file).
 fn age_days(path: &Path, days: u64) {
   let seconds = days * 24 * 60 * 60;
   let mtime = filetime::FileTime::from_unix_time(seconds as i64, 0);
@@ -171,14 +164,9 @@ fn age_days(path: &Path, days: u64) {
   }
 }
 
-/// An active scheduled job pinning one session file (the disk analogue of
-/// the TS idle-eviction `hasRegisteredCronJob` guard): the sweep must never
-/// archive its target.
 fn pin_with_scheduled_job(agent_dir: &Path, session_id: &str, session_file: &Path) {
   let partition = agent_dir.join("session-artifacts").join(session_id);
   std::fs::create_dir_all(&partition).expect("artifacts partition");
-  // No `nextRunAt`: the job is never due, so the boot re-arm never wakes
-  // it; its active status alone pins the file.
   let job = json!({
       "id": "job-pin",
       "status": "active",
@@ -198,8 +186,6 @@ fn pin_with_scheduled_job(agent_dir: &Path, session_id: &str, session_file: &Pat
   .expect("write scheduled-jobs.json");
 }
 
-/// The saved-session catalog rows (the `list_saved_sessions` final
-/// response).
 fn saved_rows(client: &mut Client, id: &str, cwd: &Path) -> Vec<Value> {
   client.send_command(
     id,
@@ -215,8 +201,6 @@ fn saved_rows(client: &mut Client, id: &str, cwd: &Path) -> Vec<Value> {
   }
 }
 
-/// Assert the daemon log mentions one of `needles` (the rotating log for
-/// the supervisor socket under `<agent-dir>/logs`).
 fn log_mentions(agent_dir: &Path, needle: &str) -> bool {
   let Ok(entries) = std::fs::read_dir(agent_dir.join("logs")) else {
     return false;
@@ -238,8 +222,6 @@ fn boot_sweep_archives_aged_sessions_and_the_catalog_excludes_them() {
   let aged_two = write_fixture(&sessions, "aged-two");
   let fresh = write_fixture(&sessions, "fresh-one");
   let pinned = write_fixture(&sessions, "pinned-old");
-  // The default policy (30 days) retires both aged fixtures; the fresh
-  // one and the job-pinned one stay.
   age_days(&sessions.join(format!("{aged_one}.jsonl")), 40);
   age_days(&sessions.join(format!("{aged_two}.jsonl")), 40);
   age_days(&sessions.join(format!("{pinned}.jsonl")), 40);
@@ -254,8 +236,6 @@ fn boot_sweep_archives_aged_sessions_and_the_catalog_excludes_them() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // The boot sweep ran: the aged sessions moved into the archive, the
-  // fresh and the pinned ones stay live.
   let archive = agent_dir.join("sessions-archive");
   wait_until(Duration::from_secs(10), || {
     (archive.join(format!("{aged_one}.jsonl")).is_file()
@@ -278,12 +258,10 @@ fn boot_sweep_archives_aged_sessions_and_the_catalog_excludes_them() {
     "only the aged sessions archived"
   );
 
-  // Catalog integration: the archived rows no longer surface.
   let rows = saved_rows(&mut client, "l1", dir.path());
   let names: Vec<&str> = rows.iter().filter_map(|row| row["name"].as_str()).collect();
   assert_eq!(names, vec!["fresh-one", "pinned-old"], "rows: {rows:?}");
 
-  // The daemon logged the sweep.
   wait_until(Duration::from_secs(5), || {
     log_mentions(&agent_dir, "archived 2 session(s)").then_some(())
   });
@@ -320,7 +298,6 @@ fn an_archived_session_resumes_through_the_wake() {
   )
   .expect("write models.json");
 
-  // Phase 1: a live session runs one turn, then stops; its file stays.
   let socket = dir.path().join("daemon.sock");
   let first = spawn_daemon(&socket, &agent_dir);
   let session_id = {
@@ -401,7 +378,6 @@ fn an_archived_session_resumes_through_the_wake() {
     .expect("woken active id")
     .to_string();
 
-  // The restored session is live again and the turn ran.
   wait_until(Duration::from_secs(10), || saved.is_dir().then_some(()));
   wait_until(Duration::from_secs(30), || {
     client.send_command(

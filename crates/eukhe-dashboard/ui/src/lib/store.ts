@@ -1,7 +1,3 @@
-// The tab's one state object. `store.set` merges a patch into the top
-// level; subscribers hear about it once per animation frame. Components
-// read it with `useStore(select)`.
-
 import { useSyncExternalStore } from "react";
 import type { Session } from "./turn.ts";
 import type { SessionRow } from "./types.ts";
@@ -11,7 +7,6 @@ export type Lane = "steer" | "followUp";
 
 export type Prefs = { theme: Theme; enterSendsOnTouch: boolean; notify: boolean; lane: Lane };
 
-/** `unpaired`: no pairing token, or the server refused it; the app asks for the link. */
 export type LinkStatus = "connecting" | "open" | "offline" | "unavailable" | "unpaired";
 
 export type Frame = {
@@ -33,15 +28,11 @@ export type State = {
   };
   sessions: { rows: SessionRow[]; loaded: boolean; loading: boolean; error: string | null };
   session: Session | null;
-  /** While (or after failing) binding a session. */
   opening: { id: string | null; error: string | null } | null;
   prefs: Prefs;
-  /** A ring of the last frames (≤ 2000), mutated in place; `framesSeq` moves on each one. */
   frames: Frame[];
   framesSeq: number;
-  /** Moves at 4 Hz while a turn runs (elapsed counters). */
   tick: number;
-  /** One dismissible line under the conversation: an action that failed out of sight. */
   notice: string | null;
 };
 
@@ -104,7 +95,6 @@ export const store = {
     state = { ...state, ...next };
     if (scheduled) return;
     scheduled = true;
-    // A hidden tab gets no animation frames; status still has to move.
     if (document.hidden) queueMicrotask(flush);
     else requestAnimationFrame(flush);
   },
@@ -114,7 +104,6 @@ export const store = {
   },
 };
 
-/** The part of the state that `select` picks; re-renders when it changes (by identity). */
 export function useStore<T>(select: (current: State) => T): T {
   return useSyncExternalStore(
     (listener) => store.subscribe(listener),

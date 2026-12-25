@@ -22,12 +22,8 @@ use crate::types::{
   DocumentId, EntryRecord, Storage,
 };
 
-/// Kinds of the mounted built-in documents, in mount order.
 const MOUNTED_KINDS: [&str; 5] = ["pi.agent", "pi.live", "pi.inbox", "pi.provider", "pi.usage"];
 
-/// Structural mount of one conversation's active transcript and built-in
-/// documents (spec §9.3). Clones share every part; [`ObservedValue::to_json`]
-/// is the TS object `{ conversation, entries, docs }`, shared between clones.
 #[derive(Clone, Debug)]
 pub struct ConversationView {
   conversation: Arc<ConversationRecord>,
@@ -58,34 +54,26 @@ impl ConversationView {
     }
   }
 
-  /// The conversation's record.
   #[must_use]
   pub fn conversation(&self) -> &ConversationRecord {
     &self.conversation
   }
 
-  /// Raw active entries, as `ContextView.entries`: the head marker, then the
-  /// non-head entries from its head. The records are the published ones,
-  /// shared with every event and reader that holds them.
   #[must_use]
   pub fn entries(&self) -> &Arc<[Arc<EntryRecord>]> {
     &self.entries
   }
 
-  /// Built-in conversation documents keyed by kind; absent documents are absent.
   #[must_use]
   pub fn docs(&self) -> &Arc<JsonObject> {
     &self.docs
   }
 
-  /// One built-in document, or `None` when absent.
   #[must_use]
   pub fn doc(&self, kind: &str) -> Option<&JsonValue> {
     self.docs.get(kind)
   }
 
-  /// The view's JSON, `{ conversation, entries, docs }`; clones of one
-  /// revision share it.
   #[must_use]
   pub fn to_json_value(&self) -> JsonValue {
     self.json.clone()
@@ -96,7 +84,6 @@ impl ConversationView {
   }
 }
 
-/// Deep equality of the view's JSON (TS `toEqual`).
 impl PartialEq for ConversationView {
   fn eq(&self, other: &Self) -> bool {
     self.json == other.json
@@ -113,11 +100,8 @@ impl ObservedValue for ConversationView {
   }
 }
 
-/// Serialized exact-frame watch of one conversation's view.
 pub type ConversationWatch = CommittedWatch<ConversationView>;
 
-/// Mounted incarnation and definition version of one document kind; another
-/// incarnation or version is set whole.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) struct Incarnation {
   id: DocumentId,
@@ -218,7 +202,6 @@ impl Revision for ConversationView {
     let mut doc_ops: Vec<Op> = Vec::new();
     let mut entry_ops: Vec<Op> = Vec::new();
     let mut entries: Option<(Vec<Arc<EntryRecord>>, Vec<JsonValue>)> = None;
-    // Entry writes are published in ID order.
     for change in &publication.changes {
       match change {
         CommitChange::Entry(entry) if entry.conversation_id == id => {
@@ -240,8 +223,6 @@ impl Revision for ConversationView {
             json.push(value);
             continue;
           };
-          // A head marker keeps the non-head entries from its head,
-          // which are always a suffix, and goes in front.
           let kept = list
             .iter()
             .position(|candidate| candidate.head.is_none() && candidate.id >= target)
@@ -295,7 +276,6 @@ impl Revision for ConversationView {
       }
     }
     if doc_ops.is_empty() && entry_ops.is_empty() {
-      // Event observers still receive publications that leave the view unchanged.
       return Some((self.clone(), Ops::from(doc_ops)));
     }
     let docs = if doc_ops.is_empty() {
@@ -321,17 +301,13 @@ impl Revision for ConversationView {
   }
 }
 
-/// The JSON of a committed entry record.
 fn entry_json(entry: &EntryRecord) -> JsonValue {
-  // Committed entry records were validated as JSON when they were written.
   to_json(entry).expect("committed entry records are JSON")
 }
 
-/// Apply document operations under `docs` to the mounted documents.
 fn apply_docs(docs: &Arc<JsonObject>, ops: &[Op]) -> Arc<JsonObject> {
   let mut root = JsonObject::with_capacity(1);
   root.insert("docs", JsonValue::Object(Arc::clone(docs)));
-  // Committed document operations apply to the committed revision the mount holds.
   let next = apply_immutable(&JsonValue::Object(Arc::new(root)), ops)
     .expect("committed document operations apply to the mounted documents");
   match &next["docs"] {
@@ -346,7 +322,6 @@ fn apply_docs(docs: &Arc<JsonObject>, ops: &[Op]) -> Arc<JsonObject> {
   }
 }
 
-/// `op` moved under `prefix`; a root replacement becomes a set of the prefix.
 pub(crate) fn prefixed(op: &Op, prefix: &[Seg]) -> Op {
   let at = |path: &Path| -> Path { prefix.iter().chain(path).cloned().collect() };
   match op {
@@ -363,7 +338,6 @@ pub(crate) fn prefixed(op: &Op, prefix: &[Seg]) -> Op {
 }
 
 impl crate::harness::Conversation {
-  /// A disposable read-only Chord state of this conversation's view.
   #[must_use = "the state is attached only when the future runs"]
   pub fn view_state(
     &self,
@@ -372,8 +346,6 @@ impl crate::harness::Conversation {
     self.core().views().state(self.id(), cx)
   }
 
-  /// A serialized exact-frame watch of this conversation's view; cancelling
-  /// `cx` stops it.
   #[must_use = "the watch is attached only when the future runs"]
   pub fn watch(&self, cx: &Context) -> BoxFuture<'static, SessionResult<ConversationWatch>> {
     self.core().views().watch(self.id(), cx)

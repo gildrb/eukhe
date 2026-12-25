@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW reject_names_unseen
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

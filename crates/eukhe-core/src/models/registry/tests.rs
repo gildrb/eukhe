@@ -44,10 +44,8 @@ fn available_filters_by_configured_auth() {
       "anthropic": { "type": "api_key", "key": "sk-ant" }
   }));
   let registry = ModelRegistry::in_memory(auth);
-  // Stored credential authorizes the provider.
   assert!(registry.has_configured_auth(&model("m", "anthropic")));
   assert!(!registry.has_configured_auth(&model("m", "zz-no-provider")));
-  // Available is a subset of all.
   let available = registry.get_available();
   assert!(available.iter().all(|available_model| {
     registry
@@ -97,7 +95,6 @@ fn models_json_custom_models_and_auth_header() {
     .expect("custom model merged")
     .clone();
   assert_eq!(custom.base_url, "https://custom.example");
-  // models.json apiKey makes the provider available.
   assert!(registry
     .get_available()
     .iter()
@@ -186,8 +183,6 @@ fn header_precedence_model_over_provider() {
   let result = registry.get_api_key_and_headers(&m);
   assert_eq!(result.api_key.as_deref(), Some("sk-ant"));
   let headers = result.headers.unwrap();
-  // The model's own headers win over the provider's; the models.json
-  // model headers ride even when the model does not carry them.
   assert_eq!(headers["X-Model"], "model");
   assert_eq!(headers["X-Provider"], "p");
   assert_eq!(headers["X-Override"], "o");
@@ -195,8 +190,6 @@ fn header_precedence_model_over_provider() {
 
 #[test]
 fn a_stored_copilot_credential_rewrites_its_models_base_url() {
-  // TS `githubCopilotOAuthProvider.modifyModels`: the token's
-  // proxy endpoint wins.
   let auth = auth_without_env(&serde_json::json!({
       "github-copilot": {
           "type": "oauth",
@@ -210,8 +203,6 @@ fn a_stored_copilot_credential_rewrites_its_models_base_url() {
     .find(|model| model.provider == "github-copilot")
     .expect("the copilot models render");
   assert_eq!(grok.base_url, "https://api.enterprise.githubcopilot.com");
-  // An enterprise credential without a proxy endpoint routes onto
-  // the enterprise API.
   let auth = auth_without_env(&serde_json::json!({
       "github-copilot": {
           "type": "oauth",

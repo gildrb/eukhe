@@ -7,7 +7,6 @@ use eukhe_desktop::{
 
 use super::port::Screen;
 
-/// Which call the fake holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Hold {
   Nothing,
@@ -15,7 +14,6 @@ pub(crate) enum Hold {
   FirstAct,
 }
 
-/// How a held call ends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Gate {
   Closed,
@@ -37,7 +35,6 @@ pub struct FakeDesktop {
   turn: Condvar,
 }
 
-/// The tree every fake observation prints.
 pub(crate) const TREE: &str = "- button \"Send\" [ref=e1]";
 
 impl FakeDesktop {
@@ -66,7 +63,6 @@ impl FakeDesktop {
     self.served().acts
   }
 
-  /// Lets a held call return.
   pub(crate) fn release(&self) {
     self.open(Gate::Released);
   }
@@ -79,8 +75,6 @@ impl FakeDesktop {
     self.turn.notify_all();
   }
 
-  /// Wait while the gate is closed when this is the first `call` and the
-  /// fake holds it; a cancelled gate refuses.
   fn pass(&self, served: MutexGuard<'_, Served>, call: Hold) -> Result<(), Error> {
     let first = match call {
       Hold::Nothing => false,

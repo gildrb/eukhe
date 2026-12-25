@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW config_ffi_malformed_exact
-# The entry reads every input as the laws' reader does (LFR.pfc.ask);
-# where that reader finds no whole request, the entry answers its error
-# form.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

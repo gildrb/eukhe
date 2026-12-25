@@ -2,35 +2,21 @@ use std::fmt::Write;
 
 use eukhe_types::output::{bound_notice, OmittedOutput};
 
-/// The bash card's display window: the last 2000 lines within 50KB of
-/// the streamed output (a view limit; the model sees the daemon's one
-/// bound).
 const TAIL_MAX_LINES: usize = 2000;
 pub(crate) const TAIL_MAX_BYTES: usize = 50 * 1024;
 
-/// One `!`/`!!` submission: the command and whether the run is excluded
-/// from the session context.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BashShortcut {
   pub command: String,
   pub excluded: bool,
 }
 
-/// A submission routed through the bash shortcut.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum BashBang {
-  /// A bare `!`/`!!` with nothing after it: bash mode with nothing to
-  /// run (TS returns without sending a prompt).
   Bare,
-  /// A command to run through the user-bash slot.
   Run(BashShortcut),
 }
 
-/// TS `getBashPromptInfo` (custom-editor.ts): the prompt prefix the
-/// editor renders in place of a leading `!`/`!!`, and how many
-/// characters of the typed line stay hidden behind it (the leading
-/// whitespace plus the prefix, one wider when the user typed its
-/// trailing space).
 #[must_use]
 pub fn bash_prompt_info(line: &str) -> Option<(&'static str, usize)> {
   let trimmed = line.trim_start();
@@ -46,8 +32,6 @@ pub fn bash_prompt_info(line: &str) -> Option<(&'static str, usize)> {
   }
 }
 
-/// Parse a submitted text through the bash shortcut (TS `text.startsWith("!")`
-/// ladder). `None` for submissions that do not start with `!`.
 #[must_use]
 pub fn parse_bash_bang(text: &str) -> Option<BashBang> {
   let rest = match text.strip_prefix("!!") {
@@ -66,10 +50,6 @@ pub fn parse_bash_bang(text: &str) -> Option<BashBang> {
   }))
 }
 
-/// Format bash output for the follow-up seed text (TS `bashOutputToText`):
-/// the fenced output (the fence outgrows any backtick run in it so
-/// command output cannot terminate it early), then the cancellation or
-/// exit-code suffix and the daemon's bound notice.
 #[must_use]
 pub fn bash_output_to_text(
   output: &str,
@@ -106,11 +86,6 @@ pub fn bash_output_to_text(
   text
 }
 
-/// The bash card's display window over the streamed output (TS
-/// `truncateTail`): the last `TAIL_MAX_LINES` lines within
-/// `TAIL_MAX_BYTES` win. The result (window and truncation
-/// flag) depends only on the input's last `TAIL_MAX_BYTES + 1` bytes, and
-/// the bash card trims its stream to that.
 #[must_use]
 pub fn truncate_tail(content: &str) -> (String, bool) {
   let total_bytes = content.len();

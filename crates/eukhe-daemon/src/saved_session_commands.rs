@@ -17,8 +17,6 @@ use crate::supervisor::Supervisor;
 use crate::worker::durable_host::meta::{commit_offline_meta, OfflineMetaChange, SESSION_META_DOC};
 use crate::worker::{CommandResult, Worker};
 
-/// Locally answered supervisor commands emit one line and keep the client
-/// connected. A routed command keeps the worker's own outcome instead.
 struct CatalogReply<'a> {
   command_id: &'a str,
   type_name: &'a str,
@@ -38,8 +36,6 @@ impl CatalogReply<'_> {
 
 const ACTIVE_DELETE_ERROR: &str = "Cannot delete the currently active session";
 
-/// The session-name-unavailability refusal (TS
-/// `formatAgentSessionNameUnavailable`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
     "Agent name \"{name}\" is unavailable: an agent of that name already exists at depth {depth} under this parent"
@@ -49,17 +45,14 @@ pub(crate) struct NameUnavailable {
   pub(crate) depth: u32,
 }
 
-/// No live roster row and no saved session at the renamed path.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("Session not found: {path}")]
 pub(crate) struct SessionNotFound {
   pub(crate) path: String,
 }
 
-/// Why a saved session's files were not all removed.
 #[derive(Debug, thiserror::Error)]
 enum SavedSessionRemoveError {
-  /// Neither a storage nor a legacy file is at the path.
   #[error("{}", std::io::ErrorKind::NotFound)]
   Missing,
   #[error("remove {}: {source}", path.display())]
@@ -70,9 +63,6 @@ enum SavedSessionRemoveError {
   },
 }
 
-/// The reservation key (TS `sessionNameReservationKey`): the JSON-encoded
-/// `[depth, parentType, parentValue, name]` tuple - the parent keyed by
-/// its path, its persisted id, or the root scope.
 pub(crate) fn reservation_key(scope: &NameScope) -> String {
   let (parent_type, parent_value) = match (
     scope.depth,
@@ -91,12 +81,7 @@ pub(crate) fn reservation_key(scope: &NameScope) -> String {
   json!([scope.depth, parent_type, parent_value, scope.name]).to_string()
 }
 
-/// The TS name scope a rename target carries into the availability check.
-/// Shared with the create path: a spawn admission reserves its child's name
-/// under the same `[depth, parent, name]` key (TS #2396
-/// `createRlmSubagentRuntime`).
 pub(crate) struct NameScope {
-  /// The renamed session's own id (the availability check ignores it).
   pub(crate) id: String,
   pub(crate) name: String,
   pub(crate) depth: u32,
@@ -104,8 +89,6 @@ pub(crate) struct NameScope {
   pub(crate) parent_session_path: Option<String>,
 }
 
-/// The roster summary's name-reservation fields, the one projection both
-/// rename scopes read (a saved row by file, a live row by active id).
 fn name_scope_from_summary(summary: &Value, name: String) -> NameScope {
   NameScope {
     id: summary
@@ -134,8 +117,6 @@ impl NameScope {
     }
   }
 
-  /// TS `sameAgentSessionNameParent`: depth-0 rows share one scope;
-  /// deeper rows must share the parent path. Ignore the target itself.
   pub(crate) fn conflicts(
     &self,
     id: &str,
@@ -150,25 +131,19 @@ impl NameScope {
   }
 }
 
-/// The catalog facts of one saved session.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SavedSessionInfo {
   pub(crate) id: String,
   pub(crate) name: Option<String>,
-  /// The RLM depth and parent a legacy header recorded; `None` for a
-  /// durable-only session (its role is not stored).
   pub(crate) role: Option<SavedRole>,
 }
 
-/// The RLM role a legacy header recorded.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SavedRole {
   pub(crate) rlm_depth: u32,
   pub(crate) parent_session_path: Option<String>,
 }
 
-/// Only a legacy path that still names a regular file can supply a
-/// header or be imported. A durable directory's twin is for delete only.
 fn legacy_file(location: SessionLocation) -> Option<PathBuf> {
   match location {
     SessionLocation::Legacy(file) if file.is_file() => Some(file),
@@ -176,9 +151,6 @@ fn legacy_file(location: SessionLocation) -> Option<PathBuf> {
   }
 }
 
-/// The saved session at `path` (a storage directory or a legacy file):
-/// the durable name document when a storage exists, the legacy header's
-/// role and name otherwise. `None` when nothing is saved there.
 pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<SavedSessionInfo> {
   let location = SessionLocation::from_path(path.to_path_buf());
   let storage_dir = location.storage_dir();
@@ -223,8 +195,6 @@ pub(crate) async fn read_saved_session(path: &Path, cx: &Context) -> Option<Save
   })
 }
 
-/// Hold the runtime session lease of `storage_dir` (refused while another
-/// process owns the session).
 async fn acquire_offline_lease(
   storage_dir: &Path,
   agent_dir: &Path,
@@ -234,11 +204,6 @@ async fn acquire_offline_lease(
     .await?
 }
 
-/// Whether `path` names a saved session the catalog may rename or delete:
-/// once canonicalized (a missing path through its canonical parent), it
-/// lies strictly inside the canonical sessions dir or the RLM children's
-/// `session-artifacts` tree. The command's `sessionPath` comes off the
-/// socket; nothing outside those roots is ever a saved session.
 fn is_saved_session_path(path: &Path, agent_dir: &Path) -> bool {
   let Some(name) = path.file_name() else {
     return false;
@@ -273,14 +238,7 @@ fn saved_location(path: &Path, agent_dir: &Path) -> anyhow::Result<SessionLocati
   Ok(SessionLocation::from_path(path.to_path_buf()))
 }
 
-/// Record `name` as the saved session's name (TS catalog `rename`), under
-/// the session lease: a legacy file not imported yet is imported first,
-/// then the `eukhe.daemon.session` document takes the name in one commit.
-///
 /// # Errors
-///
-/// Nothing is saved at `path`, another process holds the session, or the
-/// import, the storage open, or the commit fails.
 pub(crate) async fn rename_saved_session_storage(
   path: &Path,
   name: &str,
@@ -302,28 +260,8 @@ pub(crate) async fn rename_saved_session_storage(
   commit_offline_meta(&storage_dir, OfflineMetaChange::Rename(name), cx).await
 }
 
-/// The disposable sidecars a legacy `<id>.jsonl` grows beside it, by the
-/// extension replacing `jsonl`: the daemon's info fold
-/// (`session_store::info_sidecar`) and eukhe-core's window snapshot
-/// (`session::window_cache`).
 const LEGACY_SIDECAR_EXTENSIONS: [&str; 2] = ["info-cache.json", "window-cache.json"];
 
-/// Delete a saved session (TS `deleteSessionFile`) under its session
-/// lease: the legacy file's sidecars, its legacy `<id>.jsonl` file (the
-/// durable storage's import twin too), and its storage directory, the
-/// file and the directory each through the `trash` CLI first with a
-/// removal fallback; then the after-removal hook runs and the session's
-/// artifact partition and its kernel snapshots in the work root go. The
-/// hook runs once the session is gone but BEFORE the artifact partition's
-/// removal (the daemon's
-/// `cancelScheduledJobsForSessionFile`, which needs the partition
-/// registered on the store). Answers the TS `DeleteSessionFileResult`
-/// wire object.
-///
-/// The order keeps a crash midway from resurrecting the session: a
-/// legacy file lists in the roster and re-imports on open whenever its
-/// storage directory is missing, so it goes before the directory; a
-/// crash between the two leaves the storage, the session as it was.
 pub(crate) async fn delete_saved_session_storage(
   path: &Path,
   agent_dir: &Path,
@@ -388,7 +326,6 @@ async fn remove_saved_session(
   Ok(method)
 }
 
-/// A disposable sidecar or directory may already have been swept.
 fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
   match result {
     Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(()),
@@ -396,12 +333,6 @@ fn ignore_missing(result: std::io::Result<()>) -> std::io::Result<()> {
   }
 }
 
-/// Unlink every present sidecar, then remove every target in order (trash
-/// first, then unlink / recursive removal); answers `"trash"` when the
-/// trash took every target, else `"unlink"`. A directory removed without
-/// the trash is first renamed to a hidden tombstone beside it (the roster
-/// and open skip hidden directories), so a crash inside the recursive
-/// removal never leaves a half-removed storage listed.
 fn remove_all(
   sidecars: &[PathBuf],
   targets: &[PathBuf],
@@ -433,8 +364,6 @@ fn remove_all(
       tombstone.push(target.file_name().unwrap_or_default());
       tombstone.push(format!(".deleted-{}", uuid::Uuid::new_v4().simple()));
       let tombstone = target.with_file_name(tombstone);
-      // A staging sweep (eukhe-core `sweep_stale_staging_dirs`) may take
-      // the tombstone first: rename keeps the storage's old mtimes.
       std::fs::rename(target, &tombstone)
         .and_then(|()| ignore_missing(std::fs::remove_dir_all(&tombstone)))
     } else {
@@ -448,8 +377,6 @@ fn remove_all(
   Ok(method)
 }
 
-/// Remove the session's artifact partition (TS `deleteSessionArtifacts`):
-/// `<root>/session-artifacts/<id>`, only once the session file is gone.
 pub(crate) fn remove_session_artifacts(session_path: &Path) {
   let Some(stem) = session_path
     .file_stem()
@@ -464,8 +391,6 @@ pub(crate) fn remove_session_artifacts(session_path: &Path) {
   let _ = std::fs::remove_dir_all(artifacts);
 }
 
-/// The RLM ledger rename for an offline saved-session rename (best effort,
-/// TS logs and continues).
 pub(crate) fn ledger_rename_by_child_path(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -478,29 +403,10 @@ pub(crate) fn ledger_rename_by_child_path(
   }
 }
 
-/// TS `tombstoneSavedSessionDelete`: tombstone every ledger edge at the
-/// deleted path unless the session is positively top-level (a known
-/// top-level summary, or a readable session info with no parent and
-/// depth 0). The tombstone carries the deleted session's captured own
-/// usage: the transcript dies right after this (the trash/unlink), so
-/// the spend must ride the tombstone - without the snapshot the
-/// deleted-descendant bucket reads a removed path and bills zero (the
-/// Rust-side instance of TS #2506's Macroscope race). Returns how many
-/// edges received the usage snapshot.
-/// The pre-delete capture of one saved-session delete (phase 1 — the
-/// reads need the file ALIVE): `TopLevel` never tombstones (a known
-/// top-level summary, or a readable session info with no parent and
-/// depth 0); a child carries its whole-file own usage (absent when no
-/// billable work — the tombstone still lands bare).
 pub(crate) enum SavedDeleteCapture {
   TopLevel,
   Child {
     usage: Option<crate::session_usage::SessionUsageSummary>,
-    /// The canonical session key captured while the file still
-    /// existed (phase 1): a final-component symlink delete unlinks
-    /// the LINK, and re-canonicalizing the caller's path afterwards
-    /// answers the fallback form, missing the edge keyed at the
-    /// target - the tombstone must use the pre-unlink key.
     canonical_path: String,
   },
 }
@@ -511,8 +417,6 @@ pub(crate) fn capture_saved_session_delete(
 ) -> SavedDeleteCapture {
   let path = Path::new(session_path);
   let regular = path.is_file().then_some(path);
-  // The pre-unlink canonical key: captured while the file exists, so a
-  // symlink delete keys the edge at its target.
   let canonical_path = canonical_session_path(path).to_string_lossy().into_owned();
   let deleted_info = regular.and_then(read_session_info);
   let known_child = known_runtime_kind == Some("subagent")
@@ -524,8 +428,6 @@ pub(crate) fn capture_saved_session_delete(
   if positively_top_level {
     return SavedDeleteCapture::TopLevel;
   }
-  // Captured while the file is still alive (the trash/unlink lands
-  // before the tombstone phase).
   let usage = regular.and_then(crate::session_usage::read_own_usage_summary);
   SavedDeleteCapture::Child {
     usage,
@@ -533,10 +435,6 @@ pub(crate) fn capture_saved_session_delete(
   }
 }
 
-/// The post-delete tombstone append (phase 2 — the file is gone; only a
-/// SUCCESSFUL removal tombstones, or a failed delete would bill a live
-/// transcript as deleted spend). Returns how many edges received the
-/// usage snapshot.
 pub(crate) fn tombstone_saved_session_delete_captured(
   agent_dir: &Path,
   sessions_dir: &Path,
@@ -555,8 +453,6 @@ pub(crate) fn tombstone_saved_session_delete_captured(
     crate::rlm_ledger::RlmLedgerDeleteReason::User,
     usage.as_ref(),
   ) {
-    // The returned edges are the pre-append replay state: every
-    // matching edge received the snapshot when one was captured.
     Ok(edges) => {
       if usage.is_some() {
         edges.len()
@@ -572,9 +468,6 @@ pub(crate) fn tombstone_saved_session_delete_captured(
 }
 
 impl Supervisor {
-  /// TS `assertAgentSessionNameAvailable`: check the roster and the
-  /// saved depth-0 sessions. Finish the catalog scan even after a hit:
-  /// metadata reads can update caches and report errors.
   async fn family_name_conflicts(&self, scope: &NameScope) -> bool {
     let sessions_dir = self.sessions_dir_path();
     let mut conflict = {
@@ -601,8 +494,6 @@ impl Supervisor {
         else {
           continue;
         };
-        // A durable-only session counts as depth 0. A parented
-        // file without a recorded depth stays out.
         let root = info
           .role
           .is_none_or(|role| role.rlm_depth == 0 && role.parent_session_path.is_none());
@@ -612,15 +503,10 @@ impl Supervisor {
     conflict
   }
 
-  /// The supervisor's sessions dir (the catalog's scan root).
   fn sessions_dir_path(&self) -> Option<PathBuf> {
     crate::paths::sessions_dir(&self.options.agent_dir).ok()
   }
 
-  /// The name-reservation input (TS `savedSessionNameReservationInput`):
-  /// the live roster row for the path, else the saved session (depth 0
-  /// without a parent when its role is not recorded); a miss answers
-  /// `Session not found`.
   async fn saved_session_name_scope(
     &self,
     session_path: &str,
@@ -659,8 +545,6 @@ impl Supervisor {
     })
   }
 
-  /// `rename_saved_session` (TS supervisor arm): the reservation ladder,
-  /// then the offline catalog rename or the forward to the live worker.
   pub(crate) async fn handle_rename_saved_session(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -714,8 +598,6 @@ impl Supervisor {
           self.invalidate_passive_catalog();
           return reply.success(None);
         }
-        // The live form forwards to the owning worker (TS rewrites
-        // the selector onto the resolved summary's ids).
         self
           .route_client_command(command, client_id, attached, command_id, type_name, None)
           .await
@@ -724,15 +606,6 @@ impl Supervisor {
       .unwrap_or_else(|error| reply.failure(&error.to_string()))
   }
 
-  /// The rename reservation ladder (TS `withSessionNameReservation` +
-  /// `assertSupervisorSessionNameAvailable`, the supervisor's
-  /// daemon-owned name uniqueness): reserve the scope's
-  /// `[depth, parent, name]` key, assert family name availability, run
-  /// `action` under the reservation, and release the key on every exit —
-  /// a same-key concurrent rename fails with the unavailability error,
-  /// and a family conflict fails before the action runs. The live
-  /// `rename`/`set_session_name` forwards and the saved-session arm
-  /// share this one ladder.
   pub(crate) async fn with_session_name_reservation<T>(
     &self,
     scope: &NameScope,
@@ -762,10 +635,6 @@ impl Supervisor {
     output
   }
 
-  /// The name-reservation scope for a LIVE session's rename forward
-  /// (TS `summaryNameReservationInput` over the routed worker's matched
-  /// summary): the target's roster row, the same fields
-  /// [`Self::saved_session_name_scope`] reads for a saved row.
   pub(crate) fn live_session_name_scope(
     &self,
     active_session_id: &str,
@@ -785,8 +654,6 @@ impl Supervisor {
     })
   }
 
-  /// The roster row rewrite of an offline rename (TS `writeRosterEntry`
-  /// with the summary's new sessionName).
   fn rewrite_roster_session_name(&self, session_path: &str, name: &str) {
     let canonical = canonical_session_path(Path::new(session_path))
       .to_string_lossy()
@@ -810,9 +677,6 @@ impl Supervisor {
     self.push_roster_update(vec![changed], Vec::new());
   }
 
-  /// `delete_saved_session` selector-less (TS supervisor arm): refuse the
-  /// active session, let a live connected worker own the delete,
-  /// tombstone the ledger, delete the file, drop the roster row.
   pub(crate) async fn handle_delete_saved_session(
     self: &Arc<Self>,
     command: &DaemonCommand,
@@ -856,8 +720,6 @@ impl Supervisor {
           .forward_with_catalog_timeout(&owner, command, client_id)
           .await;
         response.id = Some(command_id.to_string());
-        // The owning worker deleted the file: its binding dies with
-        // it (no successor worker can ever take the file over).
         if response.data.as_ref().is_some_and(deletion_succeeded) {
           self.session_bindings.forget_file(&canonical);
         }
@@ -901,12 +763,6 @@ impl Supervisor {
     reply.success(Some(result))
   }
 
-  /// `list_agent_peers` (TS supervisor arm): the requester authenticates
-  /// with its worker token; every other live ready connected worker with
-  /// a rostered root row answers as a peer summary. The `roster` scope
-  /// answers every roster row instead (live sessions, seeded passivated
-  /// children, and the requester's own row): the family mesh walks the
-  /// whole tree, idle members included.
   pub(crate) async fn handle_list_agent_peers(
     self: &Arc<Self>,
     worker_token: &str,
@@ -929,8 +785,6 @@ impl Supervisor {
           .unwrap_or_else(std::sync::PoisonError::into_inner);
         roster.entries().iter().map(roster_peer_summary).collect()
       };
-      // The registered headless parents: client-hosted roots their
-      // children's family reaches as the parent.
       peers.extend(self.headless_parents.rows().iter().map(|row| {
         let mut peer = agent_peer_summary(row);
         peer["id"] = row["id"].clone();
@@ -979,15 +833,10 @@ fn has_active_session(summary: &Value) -> bool {
     .is_some_and(|id| !id.is_empty())
 }
 
-/// One roster entry on the peer shape, for the family mesh: the
-/// [`agent_peer_summary`] fields plus the roster's own classification
-/// (`status` from the entry, so a queued child counts as running), the
-/// durable `id` a passivated row is addressed by, and the one-line `note`.
 fn roster_peer_summary(entry: &eukhe_types::daemon::agent_roster::AgentRosterEntry) -> Value {
   let summary = &entry.summary;
   let mut peer = agent_peer_summary(summary);
   if !has_active_session(summary) {
-    // A seeded row has no live id: it is reached by its durable id.
     if let Some(object) = peer.as_object_mut() {
       object.remove("activeSessionId");
     }
@@ -1003,8 +852,6 @@ fn roster_peer_summary(entry: &eukhe_types::daemon::agent_roster::AgentRosterEnt
   peer
 }
 
-/// TS `agentPeerSummary`: the roster row's summary projected onto the
-/// agent-message peer shape.
 fn agent_peer_summary(summary: &Value) -> Value {
   let mut peer = json!({
       "activeSessionId": summary
@@ -1058,8 +905,6 @@ fn agent_peer_summary(summary: &Value) -> Value {
   peer
 }
 
-/// Whether `session_path` names `hosted`'s own storage (its directory, or
-/// the legacy file it was imported from).
 fn is_own_session(hosted: Option<&crate::worker::HostedSession>, session_path: &Path) -> bool {
   let Some(own) = hosted.and_then(crate::worker::HostedSession::storage_dir) else {
     return false;
@@ -1072,9 +917,6 @@ fn is_own_session(hosted: Option<&crate::worker::HostedSession>, session_path: &
 }
 
 impl Worker {
-  /// `rename_saved_session` (TS daemon-mode case): the live session
-  /// renames through its own rename path (answering with no data, the TS
-  /// shape); an offline session gets the catalog rename.
   pub(crate) async fn handle_rename_saved_session(&self, payload: &Value) -> CommandResult {
     self.ready()?;
     let name = payload
@@ -1091,8 +933,6 @@ impl Worker {
       .unwrap_or_default();
     let path = Path::new(session_path);
     if is_own_session(self.session.get().as_deref(), path) {
-      // The live form answers `success(id, "rename_saved_session")`
-      // with no data, unlike the `rename` command's summary.
       let hosted = self.ready_session()?;
       self.rename_session(&hosted, name, "").await?;
       return Ok(None);
@@ -1107,9 +947,6 @@ impl Worker {
     Ok(None)
   }
 
-  /// `delete_saved_session` (TS daemon-mode case): refuse the live
-  /// session, delete the saved session and its artifacts, tombstone the
-  /// ledger, answer the delete result.
   pub(crate) async fn handle_delete_saved_session(&self, payload: &Value) -> CommandResult {
     self.ready()?;
     let session_path = payload

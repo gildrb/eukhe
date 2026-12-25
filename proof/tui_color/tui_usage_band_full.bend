@@ -1,13 +1,9 @@
-# eukhe: the proof of LAW tui_usage_band_full
-
 import Base
 import ../../bend/tui_color.bend as TC
 import ../../laws/tui_color.bend as TuiColor
 import ../base/nat.bend as LNat
 import ./base.bend as LA
 
-# tokens past the window reach a band of num <= den as the full window
-# does: w * num <= w * den <= t * den
 def pu.reach_full(+num: Nat, +den: Nat, +t: Nat, +w: Nat, +hnd: {Nat.is_le(num, den) == True{} : Bool}, +past: {Nat.is_le(w, t) == True{} : Bool}) -> {TC.reached(TC.Frac{num, den}, t, w) == TC.reached(TC.Frac{num, den}, w, w) : Bool}:
   +wn = Nat.mul(w, num)
   +a = LA.pu.mul_le_mono_r(w, num, den, hnd)

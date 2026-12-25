@@ -36,7 +36,6 @@ fn result_text_has_new_tag_and_compact_preview() {
       }],
     }
   );
-  // The written text is the new snapshot: its tag anchors the next edit.
   ws.apply(
     &format!("[a.txt#{new_tag}]\nPUT 3.=3:\n+THREE"),
     &DiskWriter::default(),
@@ -274,8 +273,6 @@ fn every_block_locator_form_is_rejected() {
   }
 }
 
-/// Same drift as `stale_edit_rebases_when_anchor_remap_cannot_prove_one_offset`
-/// (only the three-way rebase can apply it), but line 6 was never displayed.
 #[test]
 fn rebase_runs_the_seen_line_guard_on_the_snapshot() {
   let live = "a\nb\nc\nd\nX\ne\nf\n";
@@ -302,7 +299,6 @@ fn rebase_runs_the_seen_line_guard_on_the_snapshot() {
   assert_eq!(ws.read("a.txt").as_deref(), Some(live));
 }
 
-/// Two texts with the same 16-bit tag (from omp's snapshot contract).
 const COLLIDE_READ: &str = "line one 263\nline two 4471\n";
 const COLLIDE_LIVE: &str = "line one 410\nline two 6970\n";
 
@@ -453,8 +449,6 @@ fn writer_receives_the_read_bytes_for_compare_and_swap() {
   assert_eq!(ws.read("b.txt").as_deref(), Some("\u{feff}ONE\r\n"));
 }
 
-/// Apply `edit` to `rel` written as `bytes`, tagged from its own text, and
-/// return the file after the edit.
 fn edit_bytes(rel: &str, bytes: &str, edit: &str) -> String {
   let ws = Workspace::new();
   ws.write(rel, bytes);

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cache_marks_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (cache_marks_entry_reads), so the entry answers the code's decision,
-# which is the spec's (cache_marks_excess, cache_marks_grant), encoded as
-# the spec spells it (LA.cmb.put_list for the list of Bools).
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

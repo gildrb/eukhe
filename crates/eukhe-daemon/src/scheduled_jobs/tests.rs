@@ -8,8 +8,6 @@ use crate::durable_test_support::{
 
 const SESSION: &str = "cron-session";
 
-/// An active job bound to the worker's live session (`every 10s`, never
-/// run): a heartbeat on `delivery_mode`, or a plain cron job.
 fn job_for(
   worker: &Worker,
   id: &str,
@@ -45,7 +43,6 @@ fn job_for(
   }
 }
 
-/// A worker whose first run holds the model request (later inputs queue).
 async fn busy_worker() -> (tempfile::TempDir, Arc<Worker>) {
   let (dir, worker) = created_worker(
     SESSION,
@@ -63,7 +60,6 @@ async fn busy_worker() -> (tempfile::TempDir, Arc<Worker>) {
   (dir, worker)
 }
 
-/// Fire `job` on a background task (the fire waits for its settle).
 fn fire(
   worker: &Arc<Worker>,
   job: AgentCronJob,
@@ -72,7 +68,6 @@ fn fire(
   tokio::spawn(async move { hooks.run_job(&job).await })
 }
 
-/// Poll until the inbox holds `count` items.
 async fn wait_inbox(worker: &Worker, count: usize) -> Vec<(String, String)> {
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
   loop {
@@ -90,9 +85,6 @@ async fn wait_inbox(worker: &Worker, count: usize) -> Vec<(String, String)> {
 
 const HEARTBEAT_TEXT: &str = "[heartbeat: every 10s run#0]\n\nprint hello world";
 
-/// An idle session's heartbeat fire runs as the turn whose input is placed
-/// as the `heartbeat_prompt` row (TS `promptHeartbeat`), and settles as a
-/// run.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_heartbeat_fire_runs_its_row_and_settles_as_a_run() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -120,10 +112,6 @@ async fn a_heartbeat_fire_runs_its_row_and_settles_as_a_run() {
   assert_eq!(kinds, ["eukhe.custom", "pi.assistant"]);
 }
 
-/// A fire repeated for the same run (a crash before the store recorded
-/// it) dedupes onto the admitted submission: one row, one turn.
-/// A quota wake fires its resume marker with the typed quota-resume
-/// origin; a plain cron job's prompt is the user's.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_quota_wake_fires_with_the_quota_resume_origin() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -168,10 +156,6 @@ async fn a_repeated_fire_of_one_run_never_duplicates() {
   assert_eq!(heartbeat_rows, 1);
 }
 
-/// A busy session queues a steer heartbeat on its lane (placed as its
-/// card); a later fire replaces the queued one (the TS `heartbeat:<id>`
-/// queue key), whose fire settles as a skip. A plain cron job queues as a
-/// follow-up.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_later_heartbeat_fire_replaces_the_queued_one() {
   let (_dir, worker) = busy_worker().await;
@@ -231,11 +215,6 @@ async fn a_later_heartbeat_fire_replaces_the_queued_one() {
   );
 }
 
-/// A follow-up heartbeat due while a turn streams queues behind the turn
-/// (like any follow-up prompt) instead of being skipped: the fire is a run once
-/// queued and never waits out the turn, a later fire while it still waits
-/// coalesces into it (a skip, nothing new queued), and the turn's end
-/// delivers it once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_follow_up_heartbeat_due_mid_turn_is_delivered_once_after_the_turn() {
   let (_dir, worker) = created_worker(
@@ -280,7 +259,6 @@ async fn a_follow_up_heartbeat_due_mid_turn_is_delivered_once_after_the_turn() {
     "one queued fire per job"
   );
 
-  // The turn ends; the queued fire runs as its own turn, once.
   let deadline = std::time::Instant::now() + std::time::Duration::from_secs(20);
   loop {
     let answered = worker_entries(&worker)
@@ -308,8 +286,6 @@ async fn a_follow_up_heartbeat_due_mid_turn_is_delivered_once_after_the_turn() {
   assert_eq!(worker_inbox(&worker).await.len(), 0);
 }
 
-/// The kernel mutation hook withdraws a dropped heartbeat's queued fire
-/// (TS `removeQueuedHeartbeatFollowUp`) and re-arms the scheduler.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_mutation_hook_withdraws_a_dropped_heartbeats_queued_fire() {
   let (_dir, worker) = busy_worker().await;
@@ -338,9 +314,6 @@ async fn the_mutation_hook_withdraws_a_dropped_heartbeats_queued_fire() {
   assert!(aborted.success, "{aborted:?}");
 }
 
-/// The delivery-side verification (TS `isPersistedCronJobRunnable`): a
-/// fire whose target was killed (archived) or deleted cancels the
-/// session's jobs and skips instead of reviving it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_fire_at_a_killed_or_deleted_session_cancels_and_skips() {
   let (dir, worker) = created_worker(SESSION, json!(["ack"])).await;
@@ -396,8 +369,6 @@ async fn a_fire_at_a_killed_or_deleted_session_cancels_and_skips() {
   assert_eq!(worker_rows(&worker, "eukhe.custom").await.len(), 0);
 }
 
-/// The kernel cron wiring binds kernel-created heartbeats to the live
-/// identity: the active session id, the durable id, the storage directory.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_kernel_cron_wiring_binds_the_live_session() {
   let (_dir, worker) = created_worker(SESSION, json!(["ack"])).await;

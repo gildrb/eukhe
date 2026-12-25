@@ -20,7 +20,6 @@ use crate::utils::js::{js_order, json_stringify};
 
 const LABEL: &str = "OpenAI Decisions";
 
-/// The endpoint accepts at most this many image parts per request.
 const MAX_IMAGES: usize = 128;
 
 fn predicate_instructions(instructions: &str, when_true: &str, when_false: &str) -> String {
@@ -135,7 +134,6 @@ fn choice_probabilities(
       entry.get("probability"),
       &format!("probability for {id}.{choice}"),
     )?;
-    // `Object.fromEntries`: a later duplicate value overwrites in place.
     probabilities.insert(choice.to_owned(), probability);
   }
   Ok(probabilities)
@@ -167,10 +165,6 @@ fn parse_answers(
   )
 }
 
-/// Cloudflare in front of api.openai.com answers 504 with an HTML page when
-/// a request runs longer than about five seconds. Large inputs, currently
-/// above roughly 600K tokens, hit this limit, and retrying the same input
-/// runs into it again, so 504 is not retried.
 const NO_RETRY_STATUSES: [u16; 1] = [504];
 
 fn error_message(error: &Thrown) -> String {
@@ -182,7 +176,6 @@ fn error_message(error: &Thrown) -> String {
   provider_error_display(error, Some(&format!("{LABEL} error")))
 }
 
-/// Classification through `OpenAI`'s Decisions API.
 pub async fn classify(
   model: ClassifierModel,
   context: ClassifierContext,
@@ -222,13 +215,11 @@ async fn run(
   let Some(body) = as_record(&body) else {
     return Err(error(format!("{LABEL} returned an unexpected response")));
   };
-  // Set before parsing answers: a request with malformed or refused answers was still billed.
   output.usage = parse_classifier_usage(body.get("usage"), model);
   output.answers = parse_answers(body.get("answers"), context)?;
   Ok(())
 }
 
-/// The Decisions API as a provider classifier.
 #[must_use]
 pub fn classifier() -> ProviderClassifier {
   ProviderClassifier {

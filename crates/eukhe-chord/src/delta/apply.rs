@@ -4,19 +4,7 @@ use std::sync::Arc;
 use super::ops::{validate_op, DeltaError, Op, PathError, Seg, UnsafePathError};
 use crate::json::{canonical_array_index, utf16_skip, JsonValue};
 
-/// Apply decoded ops to a replica the caller owns and return the result
-/// (`apply`). `r` adopts its payload (an O(1) share).
-///
-/// TS `apply(undefined, ops)` maps to `apply(JsonValue::Null, ops)`: every
-/// non-`r` op fails identically on both, and only an empty batch differs
-/// (it returns `null` instead of `undefined`).
-///
-/// On error the partially applied replica is dropped; recover from a later
-/// `r`.
-///
 /// # Errors
-///
-/// An invalid op ([`DeltaError::Type`], [`DeltaError::UnsafePath`]) or a path that does not resolve in the target ([`DeltaError::Path`]).
 pub fn apply(target: JsonValue, ops: &[Op]) -> Result<JsonValue, DeltaError> {
   let mut root = target;
   for op in ops {
@@ -26,31 +14,12 @@ pub fn apply(target: JsonValue, ops: &[Op]) -> Result<JsonValue, DeltaError> {
   Ok(root)
 }
 
-/// Apply one decoded batch without changing `target` (`applyImmutable`). The
-/// result shares containers with `target` and the payloads of `ops`.
-///
-/// ```
-/// use eukhe_chord::delta::{apply_immutable, Op};
-/// use eukhe_chord::json::JsonValue;
-/// let base = JsonValue::parse(r#"{"text":"a","stable":{}}"#).unwrap();
-/// let next = apply_immutable(&base, &[Op::Append(vec!["text".into()], "b".into())]).unwrap();
-/// assert_eq!(next.to_string(), r#"{"text":"ab","stable":{}}"#);
-/// assert!(next["stable"].strict_equals(&base["stable"]));
-/// ```
-///
 /// # Errors
-///
-/// An invalid op ([`DeltaError::Type`], [`DeltaError::UnsafePath`]) or a path that does not resolve in the target ([`DeltaError::Path`]).
 pub fn apply_immutable(target: &JsonValue, ops: &[Op]) -> Result<JsonValue, DeltaError> {
   apply_immutable_batches(target, [ops])
 }
 
-/// Apply decoded batches as one final-result-only replay
-/// (`applyImmutableBatches`).
-///
 /// # Errors
-///
-/// An invalid op ([`DeltaError::Type`], [`DeltaError::UnsafePath`]) or a path that does not resolve in the target ([`DeltaError::Path`]).
 pub fn apply_immutable_batches<I>(target: &JsonValue, batches: I) -> Result<JsonValue, DeltaError>
 where
   I: IntoIterator,
@@ -64,24 +33,15 @@ where
   )
 }
 
-/// A failure of [`try_apply_immutable_batches`]: an invalid op, or the batch
-/// source's own error (the TS generator that throws while iterating).
 #[derive(Debug, thiserror::Error)]
 pub enum BatchError<E> {
-  /// An op failed to validate or apply.
   #[error(transparent)]
   Delta(DeltaError),
-  /// The batch source failed.
   #[error(transparent)]
   Source(E),
 }
 
-/// [`apply_immutable_batches`] over a fallible batch source. Stops at the first
-/// error; nothing partial is exposed.
-///
 /// # Errors
-///
-/// An invalid op ([`DeltaError::Type`], [`DeltaError::UnsafePath`]) or a path that does not resolve in the target ([`DeltaError::Path`]).
 pub fn try_apply_immutable_batches<I, B, E>(
   target: &JsonValue,
   batches: I,
@@ -101,7 +61,6 @@ where
           check_copy_containers(&root, path).map_err(BatchError::Delta)?;
         }
         Op::Set(path, _) | Op::Delete(path) | Op::Append(path, _) | Op::Truncate(path, _) => {
-          // Validation established a non-empty path.
           check_copy_containers(&root, &path[..path.len() - 1]).map_err(BatchError::Delta)?;
         }
       }
@@ -111,16 +70,11 @@ where
   Ok(root)
 }
 
-/// The checks `copyContainers` makes before copying the containers along
-/// `path`, in its order.
 fn check_copy_containers(root: &JsonValue, path: &[Seg]) -> Result<(), DeltaError> {
-  // Reject invalid paths before copying any shared ancestors.
   let mut destination = root;
   for segment in path {
     destination = match (destination, segment) {
       (JsonValue::Array(items), Seg::Key(key)) => {
-        // Arrays own length and present canonical indices, but only
-        // numeric segments are safe for access.
         if &**key == "length"
           || canonical_array_index(key)
             .is_some_and(|index| usize::try_from(index).is_ok_and(|at| at < items.len()))
@@ -143,8 +97,6 @@ fn check_copy_containers(root: &JsonValue, path: &[Seg]) -> Result<(), DeltaErro
   Ok(())
 }
 
-/// `resolveValue` + `resolve`: walk to the container at `path`, copying shared
-/// containers on the way.
 fn resolve_mut<'a>(root: &'a mut JsonValue, path: &[Seg]) -> Result<&'a mut JsonValue, DeltaError> {
   let mut node = root;
   for segment in path {
@@ -168,11 +120,9 @@ fn resolve_mut<'a>(root: &'a mut JsonValue, path: &[Seg]) -> Result<&'a mut Json
   Ok(node)
 }
 
-/// Apply one validated op in place.
 fn apply_op(root: &mut JsonValue, op: &Op) -> Result<(), DeltaError> {
   match op {
     Op::Replace(value) => {
-      // Adopted, not copied.
       *root = value.clone();
       Ok(())
     }
@@ -226,7 +176,6 @@ impl LeafEdit<'_> {
         let Seg::Index(index) = *key else {
           return Err(UnsafePathError::seg(key).into());
         };
-        // Only a set can extend the array, and only by one element.
         if index > items.len() {
           return Err(UnsafePathError::seg(key).into());
         }
@@ -255,7 +204,6 @@ impl LeafEdit<'_> {
     Ok(())
   }
 
-  // Read only for string edits; a failed edit never copies the leaf container.
   fn replacement<'a>(
     self,
     current: impl FnOnce() -> Option<&'a JsonValue>,
@@ -275,9 +223,6 @@ impl LeafEdit<'_> {
   }
 }
 
-/// Apply self-produced trusted ops, copying each touched container once
-/// (`applyImmutableTrusted`). Tracker ops always resolve; a violated
-/// invariant surfaces as the applier's [`DeltaError`].
 pub(crate) fn apply_immutable_trusted(
   target: &JsonValue,
   ops: &[Op],

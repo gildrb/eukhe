@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW autonomous_example
-#
-# PROOF: both sides compute.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au

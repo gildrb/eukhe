@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW write_is_gate
-#
-# PROOF: the model writes over a version exactly when the version is among the seen ones (dcf.wrote_go), which on digests is the shipped membership (dcl.member_dg), on which the shipped gate proceeds (dcf.gate_seen); over no file both go on.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit

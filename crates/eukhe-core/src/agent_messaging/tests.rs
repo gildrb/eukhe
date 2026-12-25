@@ -88,7 +88,6 @@ fn message_prompts() {
   };
   let prompt = agent_session_message_report(&payload).render(&payload.message);
   assert_eq!(prompt, "[agent-message from child:worker-1]\n\nkeep going");
-  // Header values are sanitized.
   let evil = AgentMessagePromptPayload {
     message: "m".to_string(),
     sender_name: "bad name!".to_string(),
@@ -136,16 +135,12 @@ fn the_custom_row_carries_the_ts_agent_message_shape() {
   assert_eq!(row["details"]["from"], from);
   assert_eq!(row["details"]["fromRelationship"], "child");
   assert_eq!(row["details"]["target"], target);
-  // A user's message carries no relationship: the key is omitted (TS
-  // serializes `undefined` away), not a null.
   let plain = create_agent_session_message_row(&AgentSessionMessageRowPayload {
     id: "agentmsg_2",
     prompt,
     message: "finished the research",
     from: &Value::Null,
     from_kin: Kin::User,
-    // An absent target omits the key too (TS `spawnMessage` carries
-    // none), not a null.
     target: None,
     timestamp: 124,
   });
@@ -306,8 +301,6 @@ impl AgentMessageController for RecordingMessageController {
 }
 
 fn send_request(send: &crate::kernel::shared::HostHandlerFn, data: Value) -> anyhow::Result<Value> {
-  // The handler futures here are plain (no tokio IO), so driving
-  // them on the test executor is safe.
   futures::executor::block_on(send(crate::kernel::shared::HostRequestPayload {
     data,
     cell_source_code: None,
@@ -323,7 +316,6 @@ async fn message_host_handler_round_trip() {
   );
   let send = handlers.get("agent_message.send").unwrap().clone();
 
-  // A child send resolves the name among the own children.
   let receipt = send_request(
     &send,
     json!({
@@ -341,11 +333,9 @@ async fn message_host_handler_round_trip() {
   assert_eq!(receipt["receiverRole"], "child");
   assert!(receipt["id"].as_str().unwrap().starts_with("agentmsg_"));
 
-  // A name alone addresses a child too.
   let by_id = send_request(&send, json!({ "message": "hi", "receiver_name": "kid-2" })).unwrap();
   assert_eq!(by_id["target"]["activeSessionId"], "kid-2");
 
-  // Parent sends need no name.
   let parent = send_request(
     &send,
     json!({ "message": "reply to parent", "receiver_role": "parent" }),
@@ -363,7 +353,6 @@ async fn message_host_handler_round_trip() {
     "agent_message.send receiver_name must be omitted for parent messages"
   );
 
-  // Contract errors.
   let positional = send_request(&send, json!({ "target": "worker", "message": "hi" })).unwrap_err();
   assert_eq!(
     positional.to_string(),
@@ -378,7 +367,6 @@ async fn message_host_handler_round_trip() {
     send_request(&send, json!({ "message": "hi", "receiver_role": "child" })).unwrap_err();
   assert_eq!(missing_name.to_string(), no_receiver.to_string());
 
-  // Resolution failures.
   let no_match = send_request(
     &send,
     json!({ "message": "hi", "receiver_role": "child", "receiver_name": "ghost" }),
@@ -389,8 +377,6 @@ async fn message_host_handler_round_trip() {
         "No child of this agent matches \"ghost\"; agents message only their parent and their own children"
     );
 
-  // Aliased children resolve by every alias form (the daemon lists a
-  // child's RLM child id and persisted session id as aliases).
   let by_child_alias = send_request(
     &send,
     json!({ "message": "hi", "receiver_role": "child", "receiver_name": "sub-kid1" }),
@@ -398,7 +384,6 @@ async fn message_host_handler_round_trip() {
   .unwrap();
   assert_eq!(by_child_alias["target"]["activeSessionId"], "kid-1");
 
-  // Broadcast sends to every own child (never the parent), all-settled.
   let broadcast =
     send_request(&send, json!({ "target": "all", "message": "  everyone  " })).unwrap();
   let receipts = broadcast["receipts"].as_array().expect("receipts");
@@ -411,7 +396,6 @@ async fn message_host_handler_round_trip() {
     .iter()
     .all(|receipt| receipt["message"] == "everyone"));
 
-  // The removed roster request answers with the TS migration error.
   let list_agents = handlers.get("agent_message.list_agents").unwrap().clone();
   let removed = send_request(&list_agents, json!({})).unwrap_err();
   assert!(removed.to_string().starts_with(
@@ -519,13 +503,10 @@ async fn broadcast_without_family_is_empty_and_failures_settle() {
   let broadcast = send_request(&send, json!({ "target": "all", "message": "hi" })).unwrap();
   assert_eq!(broadcast["receipts"].as_array().map(Vec::len), Some(0));
 
-  // A parent send without a parent.
   let no_parent =
     send_request(&send, json!({ "message": "hi", "receiver_role": "parent" })).unwrap_err();
   assert_eq!(no_parent.to_string(), "This agent has no parent to message");
 
-  // One-member family with a failing send: the receipt records the
-  // error instead of aborting the broadcast.
   let mut handlers = HostRequestHandlers::default();
   register_agent_message_host_handlers(std::sync::Arc::new(LoneFamilyController), &mut handlers);
   let send = handlers.get("agent_message.send").unwrap().clone();

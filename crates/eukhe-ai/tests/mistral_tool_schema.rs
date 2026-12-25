@@ -7,9 +7,6 @@ use eukhe_types::pi_ai::{Context, StopReason};
 use mistral_support::{capture_payload, payload_of};
 use serde_json::json;
 
-/// TS: "strips `TypeBox` symbol keys before the SDK validates tool schemas".
-/// Rust JSON schemas carry no symbol keys; the port checks the strict tool
-/// payload (strict flag and plain nested parameters) and the request error.
 #[tokio::test]
 async fn strips_typebox_symbol_keys_before_the_sdk_validates_tool_schemas() {
   let mut model = get_builtin_model("mistral", "devstral-medium-latest").expect("model");

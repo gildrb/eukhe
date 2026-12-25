@@ -1,43 +1,14 @@
-# durable (spec): the wire of the headless_settle and headless_exit
-# entries (bend/ffi_headless_settle.bend, bend/ffi_headless_exit.bend,
-# crates/eukhe-bend/WIRE.md) restated without the entries' code: how Rust
-# spells a request, which requests fit the wire, how a decision is spelled
-# as a reply, and the reader of a request. The laws of areas
-# headless_settle and headless_exit state that the entries answer the
-# spelled decision of the core. A spec: the shipped code never calls it.
-#
-# W1: a settle request is busy (Bool), then jobs, kernel jobs, children,
-#     workflow runs and wakes (a Nat each), then unknown and limit hit
-#     (a Bool each); it fits when each count fits the wire.
-# W2: a settle reply is 0 finished, 1 waiting or 2 give up.
-# W3: an exit request is command failed (a Bool), the wait (0 quiet | 1
-#     gave up | 2 budget deadline, in the order of bend/headless_exit.bend
-#     Wait), the run (0 no run | 1 answered | 2 unanswered, then its
-#     reason: 0 model error .. 10 budget refused, in the order of Reason),
-#     the primary entry (0 nothing .. 7 budget refused, in the order of
-#     Primary), then compaction failed and budget answered (a Bool
-#     each).
-# W4: an exit reply is the code (Nat), then the cause (0 answered ..
-#     10 budget unanswered, in the order of Cause; 3 run failed is
-#     followed by its reason).
-# W5: anything else is no request.
-
 import Base
 import ../../bend/headless_settle.bend as Hs
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
 
-# Settle requests and replies (W1-W2)
-# -----------------------------------
-
-# a settle request, then rest
 def w_settle_req(f: Hs.Facts, rest: String) -> String:
   match f:
     case Hs.Facts{b, j, k, c, w, x, u, l}:
       Wr.put_bool(b, Wr.put_nat(j, Wr.put_nat(k, Wr.put_nat(c, Wr.put_nat(w, Wr.put_nat(x, Wr.put_bool(u, Wr.put_bool(l, rest))))))))
 
-# every count of a settle request fits the wire
 def fit_settle(f: Hs.Facts) -> Bool:
   match f:
     case Hs.Facts{b, j, k, c, w, x, u, l}:
@@ -51,9 +22,6 @@ def w_settle(x: Hs.Settle, rest: String) -> String:
       Wr.put_nat(1n, rest)
     case Hs.GiveUp{}:
       Wr.put_nat(2n, rest)
-
-# The settle reader (W5)
-# ----------------------
 
 def r_settle.limit(b: Bool, j: Nat, k: Nat, c: Nat, w: Nat, x: Nat, u: Bool, d: Wr.Dec<Bool>) -> Wr.Dec<Hs.Facts>:
   match d:
@@ -111,7 +79,6 @@ def r_settle.busy(d: Wr.Dec<Bool>) -> Wr.Dec<Hs.Facts>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a settle request at the start of s, read with the wire's decoders
 def r_settle(s: String) -> Wr.Dec<Hs.Facts>:
   r_settle.busy(Wr.get_bool(s))
 
@@ -129,12 +96,8 @@ def r_settle_whole(d: Wr.Dec<Hs.Facts>) -> Maybe<&2, Hs.Facts>:
     case Wr.Bad{}:
       None{}
 
-# the settle request s spells whole, with nothing after it
 def read_settle(s: String) -> Maybe<&2, Hs.Facts>:
   r_settle_whole(r_settle(s))
-
-# Exit requests and replies (W3-W4)
-# ---------------------------------
 
 def w_reason(r: Hx.Reason, rest: String) -> String:
   match r:
@@ -198,7 +161,6 @@ def w_primary(p: Hx.Primary, rest: String) -> String:
     case Hx.PBudgetRefused{}:
       Wr.put_nat(7n, rest)
 
-# an exit request, then rest
 def w_exit_req(f: Hx.Facts, rest: String) -> String:
   match f:
     case Hx.Facts{cf, w, run, p, c, ba}:
@@ -233,9 +195,6 @@ def w_verdict(v: Hx.Verdict, rest: String) -> String:
   match v:
     case Hx.Verdict{n, c}:
       Wr.put_nat(n, w_cause(c, rest))
-
-# The exit reader (W5)
-# --------------------
 
 def r_wait(d: Wr.Dec<Nat>) -> Wr.Dec<Hx.Wait>:
   match d:
@@ -372,6 +331,5 @@ def r_exit.command(d: Wr.Dec<Bool>) -> Wr.Dec<Hx.Facts>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# an exit request at the start of s, read with the wire's decoders
 def r_exit(s: String) -> Wr.Dec<Hx.Facts>:
   r_exit.command(Wr.get_bool(s))

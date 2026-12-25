@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW layout_pad_rows
-#
-# PROOF: the layout's pads have one row per row of the measured table,
-# whatever the widths (lpr.count, by induction on the rows).
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth

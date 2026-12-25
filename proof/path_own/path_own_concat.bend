@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_own_concat
-#
-# PROOF: the first naming rule of xs then ys is the one of xs, else the
-# one of ys counted past xs (LA.po.first_app); counting ys from the number
-# of rules of xs moves each place that far (LA.po.first_shift); the
-# answers then join as the spec joins them (LA.po.then_of).
-
 import Base
 import ../../bend/path_own.bend as Po
 import ../../laws/path_own.bend as PathOwn

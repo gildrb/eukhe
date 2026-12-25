@@ -29,9 +29,6 @@ fn model(api: &str) -> Model {
   .expect("test model")
 }
 
-/// TS `expect(create).toThrow("No API key for provider: test-provider")`:
-/// the stream ends before generation with exactly one error event, and the
-/// result is that error.
 async fn expect_missing_auth_throws(api: &str, stream: AssistantMessageEventStream) {
   let events: Vec<AssistantMessageEvent> = stream.events().collect().await;
   let result = stream.result().await;

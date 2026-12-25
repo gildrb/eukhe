@@ -1,23 +1,8 @@
-# eukhe: lemmas of area loop, topic bounds: the lemmas of the laws of
-# laws/loop/model.bend about the bounds (L1, L4), the interrupt (L5), the
-# end (L6), the restart (L7), queued input (L8) and the evidence kept (L9).
-#
-# Lp.step matches the state, then the event; a settled turn and a judged
-# check then test `Nat.is_eq(k, i)` and their flags. Each lemma below
-# follows one of these defs with the tested Bool as a parameter (m, live,
-# bl) and matches on it, so a fill gives the Bool the code computes.
-# A premise `b == True` of a law is carried as lb.When(b, G): the case
-# analysis answers Unit{} where the premise computes to False.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/loop.bend as Lp
 import ../../../spec/loop/loop.bend as S
 
-# Logic
-# -----
-
-# G under the premise b
 def lb.When(b: Bool, G: Type) -> Type:
   match b:
     case True{}:
@@ -25,7 +10,6 @@ def lb.When(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# G under the premise not b
 def lb.Unless(b: Bool, G: Type) -> Type:
   match b:
     case True{}:
@@ -44,9 +28,6 @@ def lb.unless(-b: Bool, -G: Type, h: {b == False{} : Bool}, x: lb.Unless(b, G)) 
   %h : lb.Unless(_, G)
   x
 
-# Order
-# -----
-
 def lb.refl(i: Nat) -> {True{} == Nat.is_eq(i, i) : Bool}:
   match i:
     case 0n:
@@ -54,7 +35,6 @@ def lb.refl(i: Nat) -> {True{} == Nat.is_eq(i, i) : Bool}:
     case 1n+p:
       lb.refl(p)
 
-# k is i: k is not 1 + i
 def lb.eq_not_succ(k: Nat, i: Nat, h: {True{} == Nat.is_eq(k, i) : Bool}) -> {False{} == Nat.is_eq(k, 1n+i) : Bool}:
   match k i:
     case 0n 0n:
@@ -66,7 +46,6 @@ def lb.eq_not_succ(k: Nat, i: Nat, h: {True{} == Nat.is_eq(k, i) : Bool}) -> {Fa
     case 1n+kp 1n+ip:
       lb.eq_not_succ(kp, ip, h)
 
-# a < b: b is not at or before a
 def lb.lt_not_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(b, a) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -85,7 +64,6 @@ def lb.fresh.no(k: Nat, hf: {Nat.is_lt(3n+k, 3n) == True{} : Bool}) -> {True{} =
     case 1n+q:
       Logic.absurd({True{} == False{} : Bool}, hf)
 
-# fewer than three failed turns in a row: the loop is not tired
 def lb.fresh(f: Nat, hf: {Nat.is_lt(f, 3n) == True{} : Bool}) -> {Lp.tired(f) == False{} : Bool}:
   match f:
     case 0n:
@@ -97,7 +75,6 @@ def lb.fresh(f: Nat, hf: {Nat.is_lt(f, 3n) == True{} : Bool}) -> {Lp.tired(f) ==
     case 3n+k:
       lb.fresh.no(k, hf)
 
-# fewer than two failed turns in a row: one more does not tire the loop
 def lb.fresh_next(f: Nat, hf: {Nat.is_lt(f, 2n) == True{} : Bool}) -> {False{} == Lp.tired(1n+f) : Bool}:
   match f:
     case 0n:
@@ -111,21 +88,13 @@ def lb.fresh_next(f: Nat, hf: {Nat.is_lt(f, 2n) == True{} : Bool}) -> {False{} =
         case 1n+q:
           hf
 
-# The loop's own events
-# ---------------------
-
-# the turn of iteration i settles in a loop in its turn i: the event is its own
 def lb.turn_mine(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -o: Lp.Out, -bl: Bool, -now: Nat, -fu: Bool) -> {Lp.settled.mine(bl, o, i, l, d, c, b, f, x, now, fu) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Settled{i, o, bl, now, fu}) : Lp.St & Lp.Act}:
   %lb.refl(i) : {Lp.settled.mine(bl, o, i, l, d, c, b, f, x, now, fu) == Lp.settled(_, Lp.Turn{}, i, l, d, c, b, f, x, o, bl, now, fu) : Lp.St & Lp.Act}
   {==}
 
-# the check of iteration i is judged in a loop judging i: the event is its own
 def lb.judging_mine(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -ev: Lp.Evid, -bl: Bool, -now: Nat, -fu: Bool) -> {Lp.judged.mine(bl, i, l, d, c, b, f, x, ev, now, fu) == Lp.step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, bl, now, fu}) : Lp.St & Lp.Act}:
   %lb.refl(i) : {Lp.judged.mine(bl, i, l, d, c, b, f, x, ev, now, fu) == Lp.judged(_, Lp.Judging{}, i, l, d, c, b, f, x, ev, bl, now, fu) : Lp.St & Lp.Act}
   {==}
-
-# The decision point
-# ------------------
 
 def lb.exit0(ev: Lp.Evid, h: {S.exited_with(ev, 0n) == True{} : Bool}) -> {Lp.Exited{0n} == ev : Lp.Evid}:
   match ev:
@@ -148,8 +117,6 @@ def lb.exit0(ev: Lp.Evid, h: {S.exited_with(ev, 0n) == True{} : Bool}) -> {Lp.Ex
     case Lp.Unruled{}:
       Logic.absurd({Lp.Exited{0n} == Lp.Unruled{} : Lp.Evid}, h)
 
-# a nonzero exit, neither 126 nor 127 (b, the test of those two, False),
-# refutes an `--until` condition
 def lb.nz_refuted(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {Lp.Refuted{} == Lp.judge.nonzero(b, Lp.Refuted{}) : Lp.Verdict}:
   match b:
     case True{}:
@@ -157,7 +124,6 @@ def lb.nz_refuted(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {Lp.Refuted{} =
     case False{}:
       {==}
 
-# evidence that shows an `--until` condition does not hold yet refutes it
 def lb.until_go(ev: Lp.Evid, h: {S.exited_failing(ev) == True{} : Bool}) -> {Lp.Refuted{} == Lp.judge(True{}, ev) : Lp.Verdict}:
   match ev:
     case Lp.Exited{code}:
@@ -179,7 +145,6 @@ def lb.until_go(ev: Lp.Evid, h: {S.exited_failing(ev) == True{} : Bool}) -> {Lp.
     case Lp.Unruled{}:
       Logic.absurd({Lp.Refuted{} == Lp.Broken{} : Lp.Verdict}, h)
 
-# a ruling the spec reads as `m` is the ruling `m`
 def lb.ruled(ev: Lp.Evid, m: Bool, h: {S.ruled_with(ev, m) == True{} : Bool}) -> {Lp.Ruled{m} == ev : Lp.Evid}:
   match ev:
     case Lp.Exited{code}:
@@ -205,7 +170,6 @@ def lb.ruled(ev: Lp.Evid, m: Bool, h: {S.ruled_with(ev, m) == True{} : Bool}) ->
         case False{} False{}:
           {==}
 
-# a "not yet" ruling of a stated condition advances the loop
 def lb.go_said(u: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> {Lp.advance(i, l, d, Lp.Stated{u, t}, b, f, Lp.Check{i, Lp.Ruled{Bool.not(u)}}, now, fu) == Lp.judged.cond(Lp.Stated{u, t}, i, l, d, b, f, x, Lp.Ruled{Bool.not(u)}, now, fu) : Lp.St & Lp.Act}:
   match u:
     case True{}:
@@ -213,8 +177,6 @@ def lb.go_said(u: Bool, -t: String, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, N
     case False{}:
       {==}
 
-# evidence that shows the stop condition does not hold yet is refuted: the
-# check advances the loop and keeps the evidence
 def lb.go_cond(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool, hg: {S.shows_go(c, ev) == True{} : Bool}) -> {Lp.advance(i, l, d, c, b, f, Lp.Check{i, ev}, now, fu) == Lp.judged.cond(c, i, l, d, b, f, x, ev, now, fu) : Lp.St & Lp.Act}:
   match c:
     case Lp.NoCond{}:
@@ -229,49 +191,35 @@ def lb.go_cond(c: Lp.Cond, ev: Lp.Evid, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&
       %lb.ruled(ev, Bool.not(u), hg) : {Lp.advance(i, l, d, Lp.Stated{u, t}, b, f, Lp.Check{i, _}, now, fu) == Lp.judged.cond(Lp.Stated{u, t}, i, l, d, b, f, x, _, now, fu) : Lp.St & Lp.Act}
       lb.go_said(u, t, i, l, d, b, f, x, now, fu)
 
-# the decision point of a loop with a condition: judging iteration i, it
-# reads fresh evidence that shows "not yet"
 def lb.go(c: Lp.Cond, ev: Lp.Evid, i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool, hg: {S.shows_go(c, ev) == True{} : Bool}) -> {Lp.advance(i, l, d, c, b, f, Lp.Check{i, ev}, now, fu) == Lp.step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, False{}, now, fu}) : Lp.St & Lp.Act}:
   %lb.judging_mine(i, l, d, c, b, f, x, ev, False{}, now, fu) : {Lp.advance(i, l, d, c, b, f, Lp.Check{i, ev}, now, fu) == _ : Lp.St & Lp.Act}
   lb.go_cond(c, ev, i, l, d, b, f, x, now, fu, hg)
 
-# ... with fewer than three failed turns in a row: the budget, the count
-# and the time decide
 def lb.go_fresh(c: Lp.Cond, ev: Lp.Evid, i: Nat, f: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -x: Lp.Last, -now: Nat, -fu: Bool, hg: {S.shows_go(c, ev) == True{} : Bool}, hf: {Nat.is_lt(f, 3n) == True{} : Bool}) -> {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), Lp.late(d, now)), i, l, d, c, b, f, Lp.Check{i, ev}) == Lp.step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, False{}, now, fu}) : Lp.St & Lp.Act}:
   %lb.fresh(f, hf) : {Lp.advance.on(Lp.halt.fails(_, fu, Lp.spent(l), Lp.late(d, now)), i, l, d, c, b, f, Lp.Check{i, ev}) == Lp.step(Lp.St{Lp.Judging{}, i, l, d, c, b, f, x}, Lp.Judged{i, ev, False{}, now, fu}) : Lp.St & Lp.Act}
   lb.go(c, ev, i, l, d, b, f, x, now, fu, hg)
 
-# ... with a deadline dl that the clock has reached or not (late)
 def lb.go_time(-late: Bool, c: Lp.Cond, ev: Lp.Evid, i: Nat, f: Nat, -l: Maybe<&2, Nat>, -dl: Nat, -b: String, -x: Lp.Last, -now: Nat, -fu: Bool, hg: {S.shows_go(c, ev) == True{} : Bool}, hf: {Nat.is_lt(f, 3n) == True{} : Bool}, hl: {Nat.is_le(dl, now) == late : Bool}) -> {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), late), i, l, Some{dl}, c, b, f, Lp.Check{i, ev}) == Lp.step(Lp.St{Lp.Judging{}, i, l, Some{dl}, c, b, f, x}, Lp.Judged{i, ev, False{}, now, fu}) : Lp.St & Lp.Act}:
   %hl : {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), _), i, l, Some{dl}, c, b, f, Lp.Check{i, ev}) == Lp.step(Lp.St{Lp.Judging{}, i, l, Some{dl}, c, b, f, x}, Lp.Judged{i, ev, False{}, now, fu}) : Lp.St & Lp.Act}
   lb.go_fresh(c, ev, i, f, l, Some{dl}, b, x, now, fu, hg, hf)
 
-# the decision point of a loop with no condition: its turn i ran to its end
 def lb.ran(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> {Lp.advance(i, l, d, Lp.NoCond{}, b, 0n, x, now, fu) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Ran{}, False{}, now, fu}) : Lp.St & Lp.Act}:
   lb.turn_mine(i, l, d, Lp.NoCond{}, b, f, x, Lp.Ran{}, False{}, now, fu)
 
-# ... with a deadline dl that the clock has reached or not (late)
 def lb.ran_time(-late: Bool, i: Nat, -l: Maybe<&2, Nat>, -dl: Nat, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool, hl: {Nat.is_le(dl, now) == late : Bool}) -> {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), late), i, l, Some{dl}, Lp.NoCond{}, b, 0n, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, Some{dl}, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Ran{}, False{}, now, fu}) : Lp.St & Lp.Act}:
   %hl : {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), _), i, l, Some{dl}, Lp.NoCond{}, b, 0n, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, Some{dl}, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Ran{}, False{}, now, fu}) : Lp.St & Lp.Act}
   lb.ran(i, l, Some{dl}, b, f, x, now, fu)
 
-# ... or its turn i failed: one more failed turn in a row
 def lb.errored(i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> {Lp.advance(i, l, d, Lp.NoCond{}, b, 1n+f, x, now, fu) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Errored{}, False{}, now, fu}) : Lp.St & Lp.Act}:
   lb.turn_mine(i, l, d, Lp.NoCond{}, b, f, x, Lp.Errored{}, False{}, now, fu)
 
-# ... the first or the second in a row: the budget, the count and the time
-# decide
 def lb.errored_fresh(i: Nat, f: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -b: String, -x: Lp.Last, -now: Nat, -fu: Bool, hf: {Nat.is_lt(f, 2n) == True{} : Bool}) -> {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), Lp.late(d, now)), i, l, d, Lp.NoCond{}, b, 1n+f, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Errored{}, False{}, now, fu}) : Lp.St & Lp.Act}:
   %Equal.sym(Bool, False{}, Lp.tired(1n+f), lb.fresh_next(f, hf)) : {Lp.advance.on(Lp.halt.fails(_, fu, Lp.spent(l), Lp.late(d, now)), i, l, d, Lp.NoCond{}, b, 1n+f, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, d, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Errored{}, False{}, now, fu}) : Lp.St & Lp.Act}
   lb.errored(i, l, d, b, f, x, now, fu)
 
-# ... with a deadline dl that the clock has reached or not (late)
 def lb.errored_time(-late: Bool, i: Nat, f: Nat, -l: Maybe<&2, Nat>, -dl: Nat, -b: String, -x: Lp.Last, -now: Nat, -fu: Bool, hf: {Nat.is_lt(f, 2n) == True{} : Bool}, hl: {Nat.is_le(dl, now) == late : Bool}) -> {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), late), i, l, Some{dl}, Lp.NoCond{}, b, 1n+f, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, Some{dl}, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Errored{}, False{}, now, fu}) : Lp.St & Lp.Act}:
   %hl : {Lp.advance.on(Lp.halt.budget(fu, Lp.spent(l), _), i, l, Some{dl}, Lp.NoCond{}, b, 1n+f, x) == Lp.step(Lp.St{Lp.Turn{}, i, l, Some{dl}, Lp.NoCond{}, b, f, x}, Lp.Settled{i, Lp.Errored{}, False{}, now, fu}) : Lp.St & Lp.Act}
   lb.errored_fresh(i, f, l, Some{dl}, b, x, now, fu, hf)
-
-# What an advance keeps
-# ---------------------
 
 def lb.adv_fails(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last) -> {S.fails(S.state(Lp.advance.on(h, i, l, d, c, b, f, x))) == f : Nat}:
   match h:
@@ -280,7 +228,6 @@ def lb.adv_fails(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2
     case None{}:
       {==}
 
-# the gate after a settled turn keeps the failed turns it was given
 def lb.gate_fails(c: Lp.Cond, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> {S.fails(S.state(Lp.gate(c, i, l, d, b, f, x, now, fu))) == f : Nat}:
   match c:
     case Lp.NoCond{}:
@@ -299,14 +246,9 @@ def lb.adv_last(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2,
     case None{}:
       {==}
 
-# No automatic iteration
-# ----------------------
-
-# the result starts no automatic iteration
 def lb.NoSub(r: Lp.St & Lp.Act) -> Type:
   {S.is_submit(S.act(r)) == False{} : Bool}
 
-# a bound forbids one more automatic iteration
 def lb.halts(h: Maybe<&2, Lp.End>) -> Bool:
   match h:
     case Some{w}:
@@ -332,8 +274,6 @@ def lb.ns_gate(c: Lp.Cond, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: St
     case Lp.Stated{u, t}:
       {==}
 
-# a settled turn starts no automatic iteration when a bound halts the
-# loop after a turn that ran (h0) and after one that failed (h1)
 def lb.ns_settled(m: Bool, bl: Bool, o: Lp.Out, c: Lp.Cond, -p: Lp.Phase, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool, h0: {lb.halts(Lp.halt(0n, fu, l, d, now)) == True{} : Bool}, h1: {lb.halts(Lp.halt(1n+f, fu, l, d, now)) == True{} : Bool}) -> lb.NoSub(Lp.settled(m, p, i, l, d, c, b, f, x, o, bl, now, fu)):
   match m:
     case True{}:
@@ -360,7 +300,6 @@ def lb.ns_verdict(v: Lp.Verdict, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, 
     case Lp.Unjudged{}:
       {==}
 
-# a judged check starts no automatic iteration when a bound halts the loop
 def lb.ns_judged(m: Bool, bl: Bool, c: Lp.Cond, -p: Lp.Phase, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, ev: Lp.Evid, now: Nat, fu: Bool, hs: {lb.halts(Lp.halt(f, fu, l, d, now)) == True{} : Bool}) -> lb.NoSub(Lp.judged(m, p, i, l, d, c, b, f, x, ev, bl, now, fu)):
   match m:
     case True{}:
@@ -416,7 +355,6 @@ def lb.ns_restart(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, 
     case Lp.Ended{w}:
       {==}
 
-# a clock at or past the deadline halts the loop, whatever the other bounds
 def lb.halt_late(t: Bool, fu: Bool, sp: Bool, -late: Bool, hl: {late == True{} : Bool}) -> {lb.halts(Lp.halt.fails(t, fu, sp, late)) == True{} : Bool}:
   match t:
     case True{}:
@@ -436,7 +374,6 @@ def lb.halt_late(t: Bool, fu: Bool, sp: Bool, -late: Bool, hl: {late == True{} :
 def lb.late_halts(f: Nat, fu: Bool, l: Maybe<&2, Nat>, -dl: Nat, -now: Nat, hp: {Nat.is_le(dl, now) == True{} : Bool}) -> {lb.halts(Lp.halt(f, fu, l, Some{dl}, now)) == True{} : Bool}:
   lb.halt_late(Lp.tired(f), fu, Lp.spent(l), Nat.is_le(dl, now), hp)
 
-# a budget that funds no further turn halts the loop
 def lb.halt_unfunded(t: Bool, -sp: Bool, -late: Bool) -> {lb.halts(Lp.halt.fails(t, False{}, sp, late)) == True{} : Bool}:
   match t:
     case True{}:
@@ -444,7 +381,6 @@ def lb.halt_unfunded(t: Bool, -sp: Bool, -late: Bool) -> {lb.halts(Lp.halt.fails
     case False{}:
       {==}
 
-# LAW loop_deadline_bounds, on a state with deadline dl
 def lb.deadline(+e: Lp.Ev, p: Lp.Phase, i: Nat, +l: Maybe<&2, Nat>, +dl: Nat, c: Lp.Cond, -b: String, +f: Nat, -x: Lp.Last, +hp: {S.past(e, dl) == True{} : Bool}) -> lb.NoSub(Lp.step(Lp.St{p, i, l, Some{dl}, c, b, f, x}, e)):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -462,7 +398,6 @@ def lb.deadline(+e: Lp.Ev, p: Lp.Phase, i: Nat, +l: Maybe<&2, Nat>, +dl: Nat, c:
     case Lp.Restart{}:
       lb.ns_restart(p, i, l, Some{dl}, c, b, f, x)
 
-# LAW loop_unfunded_never_starts, on an open state
 def lb.unfunded(+e: Lp.Ev, p: Lp.Phase, i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2, Nat>, c: Lp.Cond, -b: String, +f: Nat, -x: Lp.Last) -> lb.When(S.unfunded(e), lb.NoSub(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, e))):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -488,12 +423,6 @@ def lb.unfunded(+e: Lp.Ev, p: Lp.Phase, i: Nat, +l: Maybe<&2, Nat>, +d: Maybe<&2
     case Lp.Restart{}:
       Unit{}
 
-# What a restart takes up
-# -----------------------
-
-# the act and the state it leaves agree: a restart after a Submit resumes
-# that turn with that text, after a Judge asks for that check again; after
-# a Report the state is ended with the reason reported
 def lb.TiedTo(a: Lp.Act, -s: Lp.St) -> Type:
   match a:
     case Lp.Rest{}:
@@ -624,7 +553,6 @@ def lb.tied_restart(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>
     case Lp.Ended{w}:
       Unit{}
 
-# every step leaves an act and a state that agree
 def lb.tied(s: Lp.St, e: Lp.Ev) -> lb.Tied(Lp.step(s, e)):
   match s:
     case Lp.St{p, i, l, d, c, b, f, x}:
@@ -644,26 +572,18 @@ def lb.tied(s: Lp.St, e: Lp.Ev) -> lb.Tied(Lp.step(s, e)):
         case Lp.Restart{}:
           lb.tied_restart(p, i, l, d, c, b, f, x)
 
-# an act that is Submit{k, t}, tied to its state: a restart resumes k with t
 def lb.tied_submit(-a: Lp.Act, -s: Lp.St, -k: Nat, -t: String, x: lb.TiedTo(a, s), h: {a == Lp.Submit{k, t} : Lp.Act}) -> {S.does(s, Lp.Restart{}) == Lp.Resume{k, t} : Lp.Act}:
   %h : lb.TiedTo(_, s)
   x
 
-# an act that is Judge{k}, tied to its state: a restart judges k again
 def lb.tied_judge(-a: Lp.Act, -s: Lp.St, -k: Nat, x: lb.TiedTo(a, s), h: {a == Lp.Judge{k} : Lp.Act}) -> {S.does(s, Lp.Restart{}) == Lp.Judge{k} : Lp.Act}:
   %h : lb.TiedTo(_, s)
   x
 
-# an act that is Report{w}, tied to its state: the state is ended with w
 def lb.tied_report(-a: Lp.Act, -s: Lp.St, -w: Lp.End, x: lb.TiedTo(a, s), h: {a == Lp.Report{w} : Lp.Act}) -> {S.phase(s) == Lp.Ended{w} : Lp.Phase}:
   %h : lb.TiedTo(_, s)
   x
 
-# The iteration an end keeps
-# --------------------------
-
-# a state left by Report{w} is at iteration i, the iteration of the state
-# the step started from
 def lb.EndAt(a: Lp.Act, -s: Lp.St, -i: Nat) -> Type:
   match a:
     case Lp.Rest{}:
@@ -794,8 +714,6 @@ def lb.ends_restart(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>
     case Lp.Ended{w}:
       Unit{}
 
-# every step that reports an end leaves the state at the iteration it
-# started from
 def lb.ends(s: Lp.St, e: Lp.Ev) -> lb.Ends(Lp.step(s, e), S.iter(s)):
   match s:
     case Lp.St{p, i, l, d, c, b, f, x}:
@@ -815,19 +733,13 @@ def lb.ends(s: Lp.St, e: Lp.Ev) -> lb.Ends(Lp.step(s, e), S.iter(s)):
         case Lp.Restart{}:
           lb.ends_restart(p, i, l, d, c, b, f, x)
 
-# an act that is Report{w}: the state it leaves is at iteration i
 def lb.ends_report(-a: Lp.Act, -s: Lp.St, -i: Nat, -w: Lp.End, x: lb.EndAt(a, s, i), h: {a == Lp.Report{w} : Lp.Act}) -> {S.iter(s) == i : Nat}:
   %h : lb.EndAt(_, s, i)
   x
 
-# The bounds of a new loop
-# ------------------------
-
-# the result has l automatic iterations left and the deadline d
 def lb.Bounds(r: Lp.St & Lp.Act, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>) -> Type:
   {(S.left(S.state(r)), S.deadline(S.state(r))) == (l, d) : Maybe<&2, Nat> & Maybe<&2, Nat>}
 
-# a new loop has the bounds of its limit, with or without an inline prompt
 def lb.start_bounds(pr: Maybe<&2, String>, -lim: Lp.Limit, -c: Lp.Cond, -now: Nat) -> lb.Bounds(Lp.start(lim, c, pr, now), Lp.turns(lim), Lp.until(lim, now)):
   match pr:
     case None{}:
@@ -850,11 +762,9 @@ def lb.enter_bounds.on(p: Lp.Phase, pr: Maybe<&2, String>, -i: Nat, -l: Maybe<&2
     case Lp.Ended{w}:
       lb.start_bounds(pr, lim, c2, now)
 
-# `/loop` with no loop on: the new loop has the bounds of its limit
 def lb.enter_bounds(p: Lp.Phase, pr: Maybe<&2, String>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -lim: Lp.Limit, -c2: Lp.Cond, -now: Nat, off: {S.is_on(p) == False{} : Bool}) -> lb.Bounds(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), Lp.turns(lim), Lp.until(lim, now)):
   lb.unless(S.is_on(p), lb.Bounds(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, pr, now}), Lp.turns(lim), Lp.until(lim, now)), off, lb.enter_bounds.on(p, pr, i, l, d, c, b, f, x, lim, c2, now))
 
-# the result is at iteration k, with no failed turn counted and no evidence
 def lb.Fresh(r: Lp.St & Lp.Act, k: Nat) -> Type:
   {(S.iter(S.state(r)), (S.fails(S.state(r)), S.last(S.state(r)))) == (k, (0n, Lp.NoCheck{})) : Nat & (Nat & Lp.Last)}
 
@@ -873,20 +783,12 @@ def lb.enter_fresh.on(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Na
     case Lp.Ended{w}:
       ({==}, {==})
 
-# `/loop` with no loop on: the new loop keeps nothing of the state before
-# it; with an inline prompt t it is at iteration 1, without one at 0
 def lb.enter_fresh(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -lim: Lp.Limit, -c2: Lp.Cond, -t: String, -now: Nat, off: {S.is_on(p) == False{} : Bool}) -> lb.Fresh(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, Some{t}, now}), 1n) & lb.Fresh(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, None{}, now}), 0n):
   lb.unless(S.is_on(p), lb.Fresh(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, Some{t}, now}), 1n) & lb.Fresh(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, Lp.Enter{lim, c2, None{}, now}), 0n), off, lb.enter_fresh.on(p, i, l, d, c, b, f, x, lim, c2, t, now))
 
-# An event delivered twice
-# ------------------------
-
-# e, applied to the state of the result r, changes nothing and does nothing
 def lb.Noop(r: Lp.St & Lp.Act, e: Lp.Ev) -> Type:
   {Lp.step(S.state(r), e) == (S.state(r), Lp.Rest{}) : Lp.St & Lp.Act}
 
-# after an advance the settled turn k is stale: the loop ended, or is in
-# turn 1 + i and k is i
 def lb.noop_adv_s(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -k: Nat, -o: Lp.Out, -now: Nat, -fu: Bool, hk: {False{} == Nat.is_eq(k, 1n+i) : Bool}) -> lb.Noop(Lp.advance.on(h, i, l, d, c, b, f, x), Lp.Settled{k, o, False{}, now, fu}):
   match h:
     case Some{w}:
@@ -906,8 +808,6 @@ def lb.noop_gate_s(c: Lp.Cond, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b
     case Lp.Stated{u, t}:
       {==}
 
-# a settled turn of an idle session, delivered again to a loop that was in
-# its turn: not its own (m False), or its own and the loop moved on
 def lb.noop_settled(m: Bool, o: Lp.Out, c: Lp.Cond, k: Nat, i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool, hm: {m == Nat.is_eq(k, i) : Bool}) -> lb.Noop(Lp.settled(m, Lp.Turn{}, i, l, d, c, b, f, x, o, False{}, now, fu), Lp.Settled{k, o, False{}, now, fu}):
   match m:
     case True{}:
@@ -920,7 +820,6 @@ def lb.noop_settled(m: Bool, o: Lp.Out, c: Lp.Cond, k: Nat, i: Nat, l: Maybe<&2,
       %hm : {Lp.settled(_, Lp.Turn{}, i, l, d, c, b, f, x, o, False{}, now, fu) == (Lp.St{Lp.Turn{}, i, l, d, c, b, f, x}, Lp.Rest{}) : Lp.St & Lp.Act}
       {==}
 
-# after an advance a judged check is stale: the loop ended or is in a turn
 def lb.noop_adv_j(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last, -k: Nat, -ev: Lp.Evid, -now: Nat, -fu: Bool) -> lb.Noop(Lp.advance.on(h, i, l, d, c, b, f, x), Lp.Judged{k, ev, False{}, now, fu}):
   match h:
     case Some{w}:
@@ -928,8 +827,6 @@ def lb.noop_adv_j(h: Maybe<&2, Lp.End>, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&
     case None{}:
       {==}
 
-# a nonzero exit judged again: a broken check (b: 126 or 127) ended the
-# loop; "not yet" moved it on
 def lb.noop_until(b: Bool, -cmd: String, -q: Nat, -k: Nat, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -bb: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> lb.Noop(Lp.judged.verdict(Lp.judge.nonzero(b, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, bb, f, x, Lp.Exited{1n+q}, now, fu), Lp.Judged{k, Lp.Exited{1n+q}, False{}, now, fu}):
   match b:
     case True{}:
@@ -937,7 +834,6 @@ def lb.noop_until(b: Bool, -cmd: String, -q: Nat, -k: Nat, -i: Nat, l: Maybe<&2,
     case False{}:
       lb.noop_adv_j(Lp.halt(f, fu, l, d, now), i, l, d, Lp.Until{cmd}, bb, f, Lp.Check{i, Lp.Exited{1n+q}}, k, Lp.Exited{1n+q}, now, fu)
 
-# ... of a `--while` condition: it ended the loop either way
 def lb.noop_while(b: Bool, -cmd: String, -q: Nat, -k: Nat, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -bb: String, -f: Nat, -x: Lp.Last, -now: Nat, -fu: Bool) -> lb.Noop(Lp.judged.verdict(Lp.judge.nonzero(b, Lp.Confirmed{}), i, l, d, Lp.While{cmd}, bb, f, x, Lp.Exited{1n+q}, now, fu), Lp.Judged{k, Lp.Exited{1n+q}, False{}, now, fu}):
   match b:
     case True{}:
@@ -945,8 +841,6 @@ def lb.noop_while(b: Bool, -cmd: String, -q: Nat, -k: Nat, -i: Nat, -l: Maybe<&2
     case False{}:
       {==}
 
-# a ruling of a stated condition, delivered again: the loop ended, or it
-# moved on to the next turn
 def lb.noop_said(u: Bool, met: Bool, -t: String, -k: Nat, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> lb.Noop(Lp.judged.verdict(Lp.said(u, Lp.Ruled{met}), i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, now, fu), Lp.Judged{k, Lp.Ruled{met}, False{}, now, fu}):
   match u met:
     case True{} True{}:
@@ -958,9 +852,6 @@ def lb.noop_said(u: Bool, met: Bool, -t: String, -k: Nat, -i: Nat, l: Maybe<&2, 
     case False{} False{}:
       {==}
 
-# a judged check of an idle session, delivered again to a loop that was
-# judging: not its own (m False); its own and the loop ended or moved on;
-# or cancelled, which changed nothing the first time either
 def lb.noop_judged(m: Bool, c: Lp.Cond, ev: Lp.Evid, -k: Nat, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool, hm: {m == Nat.is_eq(k, i) : Bool}) -> lb.Noop(Lp.judged(m, Lp.Judging{}, i, l, d, c, b, f, x, ev, False{}, now, fu), Lp.Judged{k, ev, False{}, now, fu}):
   match m:
     case True{}:
@@ -1090,7 +981,6 @@ def lb.noop_check(p: Lp.Phase, k: Nat, i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, N
     case Lp.Ended{w}:
       {==}
 
-# LAW loop_redelivery_is_noop, on an open state
 def lb.noop(e: Lp.Ev, p: Lp.Phase, i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, c: Lp.Cond, -b: String, f: Nat, -x: Lp.Last) -> lb.When(S.once(e), lb.Noop(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, e), e)):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -1116,10 +1006,6 @@ def lb.noop(e: Lp.Ev, p: Lp.Phase, i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>,
     case Lp.Restart{}:
       Unit{}
 
-# Queued input
-# ------------
-
-# the result keeps the state s and only waits
 def lb.Waits(r: Lp.St & Lp.Act, s: Lp.St) -> Type:
   {(S.state(r), S.waits(S.act(r))) == (s, True{}) : Lp.St & Bool}
 
@@ -1167,7 +1053,6 @@ def lb.blocked_check(p: Lp.Phase, k: Nat, i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<
     case Lp.Ended{w}:
       {==}
 
-# LAW loop_blocked_waits, on an open state
 def lb.blocked(e: Lp.Ev, p: Lp.Phase, i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>, -c: Lp.Cond, -b: String, -f: Nat, -x: Lp.Last) -> lb.When(S.blocked(e), lb.Waits(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, e), Lp.St{p, i, l, d, c, b, f, x})):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -1193,11 +1078,6 @@ def lb.blocked(e: Lp.Ev, p: Lp.Phase, i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, 
     case Lp.Restart{}:
       Unit{}
 
-# The evidence kept
-# -----------------
-
-# the evidence of a nonzero exit is kept: a broken check (b: 126 or 127)
-# keeps it at the end; "not yet" keeps it through the advance
 def lb.records_until(b: Bool, -cmd: String, -q: Nat, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -bb: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> {S.last(S.state(Lp.judged.verdict(Lp.judge.nonzero(b, Lp.Refuted{}), i, l, d, Lp.Until{cmd}, bb, f, x, Lp.Exited{1n+q}, now, fu))) == Lp.Check{i, Lp.Exited{1n+q}} : Lp.Last}:
   match b:
     case True{}:
@@ -1212,7 +1092,6 @@ def lb.records_while(b: Bool, -cmd: String, -q: Nat, -i: Nat, -l: Maybe<&2, Nat>
     case False{}:
       {==}
 
-# a ruling of a stated condition keeps the evidence with the iteration
 def lb.records_said(u: Bool, met: Bool, -t: String, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> {S.last(S.state(Lp.judged.verdict(Lp.said(u, Lp.Ruled{met}), i, l, d, Lp.Stated{u, t}, b, f, x, Lp.Ruled{met}, now, fu))) == Lp.Check{i, Lp.Ruled{met}} : Lp.Last}:
   match u met:
     case True{} True{}:
@@ -1224,8 +1103,6 @@ def lb.records_said(u: Bool, met: Bool, -t: String, -i: Nat, l: Maybe<&2, Nat>, 
     case False{} False{}:
       {==}
 
-# LAW loop_records_evidence, at the check: every verdict but Unjudged
-# keeps the evidence with the iteration
 def lb.records(c: Lp.Cond, ev: Lp.Evid, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, -b: String, f: Nat, -x: Lp.Last, now: Nat, fu: Bool) -> lb.When(S.has_cond(c), lb.When(S.decides(ev), {S.last(S.state(Lp.judged.cond(c, i, l, d, b, f, x, ev, now, fu))) == Lp.Check{i, ev} : Lp.Last})):
   match c:
     case Lp.NoCond{}:
@@ -1287,7 +1164,6 @@ def lb.records(c: Lp.Cond, ev: Lp.Evid, -i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2,
         case Lp.Ruled{met}:
           lb.records_said(u, met, t, i, l, d, b, f, x, now, fu)
 
-# the result keeps the evidence x
 def lb.Kept(r: Lp.St & Lp.Act, x: Lp.Last) -> Type:
   {S.last(S.state(r)) == x : Lp.Last}
 
@@ -1353,7 +1229,6 @@ def lb.kept_restart(p: Lp.Phase, -i: Nat, -l: Maybe<&2, Nat>, -d: Maybe<&2, Nat>
     case Lp.Ended{w}:
       {==}
 
-# LAW loop_evidence_only_from_checks, on an open state
 def lb.kept(e: Lp.Ev, p: Lp.Phase, i: Nat, l: Maybe<&2, Nat>, d: Maybe<&2, Nat>, c: Lp.Cond, -b: String, f: Nat, -x: Lp.Last) -> lb.Unless(Bool.or(S.is_enter(e), S.is_judged(e)), lb.Kept(Lp.step(Lp.St{p, i, l, d, c, b, f, x}, e), x)):
   match e:
     case Lp.Enter{lim, c2, pr, now}:

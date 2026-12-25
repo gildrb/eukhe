@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW trust_global_only_never_applies
-# A global-only key is no item, and no trust applies it.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

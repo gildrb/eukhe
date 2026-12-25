@@ -21,19 +21,7 @@ use crate::tasks::{AnyTask, SettledTask, TaskRuntimeBackend};
 use crate::types::DocumentSource;
 use crate::types::{AnyTaskRecord, ConversationId, TaskId, TaskOptions};
 
-/// Run `source` (code mode source: an optional options line, then an
-/// async function body) as a phase of the task of `runtime`, with
-/// `options`'s sandbox and globals. The script's replay state lives under
-/// the task, so a rerun of the phase (after a restart) must pass the same
-/// source: it replays the journal, then continues live. The script cannot
-/// call tools (`tools.*` calls fail).
-///
 /// # Errors
-///
-/// Invalid source, the task's environment, and the commits of the
-/// script's replay state. An abort of the task (its signal) rejects with
-/// [`SessionError::Aborted`] and commits no outcome, so the phase can run
-/// again.
 pub async fn run_codemode_task(
   options: Arc<CodemodeToolOptions>,
   runtime: Arc<dyn TaskRuntimeBackend>,
@@ -49,11 +37,9 @@ pub async fn run_codemode_task(
   execute(options, api, cx, source).await
 }
 
-/// The [`ToolExecutionApi`] of a script that runs in a task.
 struct TaskApi {
   runtime: Arc<dyn TaskRuntimeBackend>,
   env: Option<Arc<dyn ExecutionEnv>>,
-  /// The task id: what host requests that anchor to a call see.
   call_id: String,
 }
 
@@ -94,7 +80,6 @@ impl ToolExecutionApi for TaskApi {
     self.env.clone()
   }
 
-  /// A task has no tool output: the chunk goes nowhere.
   fn output(
     &self,
     _chunk: ToolOutputChunk<'_>,
@@ -118,17 +103,14 @@ impl ToolExecutionApi for TaskApi {
     })
   }
 
-  /// A task has no tool result to carry the remark.
   fn diagnostic(&self, _diagnostic: ToolDiagnostic) -> SessionResult<()> {
     Ok(())
   }
 
-  /// A task has no tool result to carry the spend.
   fn usage(&self, _usage: Usage) -> SessionResult<()> {
     Ok(())
   }
 
-  /// A task has no tool call slot to show the details.
   fn details(&self, _value: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     futures::future::ready(Ok(())).boxed()
   }
@@ -163,7 +145,6 @@ impl ToolExecutionApi for TaskApi {
     self.runtime.memo_or_store(name, candidate, cx)
   }
 
-  /// A task has no tool call whose recovery could read a probe record.
   fn probe(&self, _record: JsonValue, _cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     let error = SessionError::error(
       "a code mode script that runs in a task has no tool call to record a probe in",
@@ -234,7 +215,6 @@ impl ToolExecutionApi for TaskApi {
     self.runtime.conversation(id, cx)
   }
 
-  /// A task makes no nested tool calls.
   fn execute_tool(
     &self,
     name: &str,

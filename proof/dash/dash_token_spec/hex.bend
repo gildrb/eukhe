@@ -1,21 +1,7 @@
-# eukhe: the hex lemmas of LAW dash_token_spec (and dash_stored_spec)
-#
-# The code's search for a digit (find) is the spec's (sp_at). The code
-# looks a char up among the lowercase digits, then among "ABCDEF" from 10;
-# the spec looks it up among the lowercase digits, then among the
-# uppercase ones from 0: a char that is no lowercase digit is none of
-# "0123456789" either, so both find the same (hx.pre: the shared prefix
-# is skipped in step). The code reads exactly k pairs (bytes); the spec
-# reads every pair, then asks for 32 bytes: both agree once the count is
-# checked at the end (hx.len), and a byte is h*16 + l = 16*h + l.
-
 import Base
 import ../../../bend/dash.bend as Da
 import ../../../laws/dash.bend as Dash
 import ../../base/nat.bend as LNat
-
-# Digits
-# ------
 
 def hx.hit(b: Bool, -n: Nat, -r: Maybe<&2, Nat>) -> {Da.find.hit(b, n, r) == Dash.sp_at.hit(b, n, r) : Maybe<&2, Nat>}:
   match b:
@@ -24,7 +10,6 @@ def hx.hit(b: Bool, -n: Nat, -r: Maybe<&2, Nat>) -> {Da.find.hit(b, n, r) == Das
     case False{}:
       {==}
 
-# the code's search is the spec's
 def hx.find(+c: Char, ds: String, +n: Nat) -> {Da.find(c, ds, n) == Dash.sp_at(c, ds, n) : Maybe<&2, Nat>}:
   match ds:
     case SNil{}:
@@ -47,7 +32,6 @@ def hx.app(p: String, q: String) -> String:
     case SCon{x, t}:
       SCon{x, hx.app(t, q)}
 
-# n moved past p
 def hx.off(p: String, n: Nat) -> Nat:
   match p:
     case SNil{}:
@@ -62,8 +46,6 @@ def hx.pre.hit(b: Bool, -n: Nat, -a: Maybe<&2, Nat>, -u: Maybe<&2, Nat>, -w: May
     case False{}:
       ih
 
-# two digit strings that share the prefix p: a char not found in the
-# first one's prefix is not in the second one's either
 def hx.pre(+c: Char, p: String, +lo: String, +up: String, +n: Nat) -> {Dash.sp_digit.or(Dash.sp_at(c, hx.app(p, lo), n), Dash.sp_at(c, hx.app(p, up), n)) == Dash.sp_digit.or(Dash.sp_at(c, hx.app(p, lo), n), Dash.sp_at(c, up, hx.off(p, n))) : Maybe<&2, Nat>}:
   match p:
     case SNil{}:
@@ -71,7 +53,6 @@ def hx.pre(+c: Char, p: String, +lo: String, +up: String, +n: Nat) -> {Dash.sp_d
     case SCon{+x, +t}:
       hx.pre.hit(Char.is_eq(c, x), n, Dash.sp_at(c, hx.app(t, lo), 1n+n), Dash.sp_at(c, hx.app(t, up), 1n+n), Dash.sp_at(c, up, hx.off(t, 1n+n)), hx.pre(c, t, lo, up, 1n+n))
 
-# the code's value of a hex digit is the spec's
 def hx.digit(+c: Char) -> {Da.digit(c) == Dash.sp_digit(c) : Maybe<&2, Nat>}:
   +lo = Dash.sp_at(c, "0123456789abcdef", 0n)
   Equal.trans(Maybe<&2, Nat>, Da.digit(c), Da.digit.upper(c, lo), Dash.sp_digit(c),
@@ -79,9 +60,6 @@ def hx.digit(+c: Char) -> {Da.digit(c) == Dash.sp_digit(c) : Maybe<&2, Nat>}:
     Equal.trans(Maybe<&2, Nat>, Da.digit.upper(c, lo), Dash.sp_digit.or(lo, Dash.sp_at(c, "ABCDEF", 10n)), Dash.sp_digit(c),
       hx.upper(c, lo),
       Equal.sym(Maybe<&2, Nat>, Dash.sp_digit(c), Dash.sp_digit.or(lo, Dash.sp_at(c, "ABCDEF", 10n)), hx.pre(c, "0123456789", "abcdef", "ABCDEF", 0n))))
-
-# Bytes
-# -----
 
 def hx.mul16(h: Nat) -> {Nat.mul(h, 16n) == Nat.mul(16n, h) : Nat}:
   match h:
@@ -92,7 +70,6 @@ def hx.mul16(h: Nat) -> {Nat.mul(h, 16n) == Nat.mul(16n, h) : Nat}:
         Equal.cong(Nat, Nat, z => Nat.add(16n, z), Nat.mul(p, 16n), Nat.mul(16n, p), hx.mul16(p)),
         Equal.sym(Nat, Nat.mul(16n, 1n+p), Nat.add(16n, Nat.mul(16n, p)), LNat.wn_mul_succ_r(16n, p)))
 
-# the bytes m, when they are k
 def hx.len(+k: Nat, m: Maybe<&2, List<&2, Nat>>) -> Maybe<&2, List<&2, Nat>>:
   match m:
     case None{}:
@@ -108,7 +85,6 @@ def hx.byte.is(b: Bool, +h: Nat, +l: Nat, -bs: List<&2, Nat>) -> {Da.byte(Some{h
     case False{}:
       {==}
 
-# one pair in front of j checked bytes is j+1 checked bytes
 def hx.byte(x: Maybe<&2, Nat>, y: Maybe<&2, Nat>, r: Maybe<&2, List<&2, Nat>>, +j: Nat) -> {Da.byte(x, y, hx.len(j, r)) == hx.len(1n+j, Dash.sp_cons(Dash.sp_pair(x, y), r)) : Maybe<&2, List<&2, Nat>>}:
   match x:
     case None{}:
@@ -124,7 +100,6 @@ def hx.byte(x: Maybe<&2, Nat>, y: Maybe<&2, Nat>, r: Maybe<&2, List<&2, Nat>>, +
             case Some{+bs}:
               hx.byte.is(Nat.is_eq(List.length(&2, Nat, bs), j), h, l, bs)
 
-# a pair or more is no zero bytes
 def hx.len0(m: Maybe<&2, Nat>, r: Maybe<&2, List<&2, Nat>>) -> {None{} == hx.len(0n, Dash.sp_cons(m, r)) : Maybe<&2, List<&2, Nat>>}:
   match m:
     case None{}:
@@ -136,7 +111,6 @@ def hx.len0(m: Maybe<&2, Nat>, r: Maybe<&2, List<&2, Nat>>) -> {None{} == hx.len
         case Some{xs}:
           {==}
 
-# the code's k bytes are the spec's pairs, when they are k
 def hx.bytes(k: Nat, s: String) -> {Da.bytes(k, s) == hx.len(k, Dash.sp_hex(s)) : Maybe<&2, List<&2, Nat>>}:
   match k:
     case 0n:
@@ -170,6 +144,5 @@ def hx.len64(m: Maybe<&2, List<&2, Nat>>) -> {hx.len(32n, m) == Dash.sp_len64(m)
     case Some{bs}:
       {==}
 
-# the code's token is the spec's
 def hx.token(+s: String) -> {Da.parse(s) == Dash.sp_token(s) : Maybe<&2, List<&2, Nat>>}:
   Equal.trans(Maybe<&2, List<&2, Nat>>, Da.bytes(32n, s), hx.len(32n, Dash.sp_hex(s)), Dash.sp_token(s), hx.bytes(32n, s), hx.len64(Dash.sp_hex(s)))

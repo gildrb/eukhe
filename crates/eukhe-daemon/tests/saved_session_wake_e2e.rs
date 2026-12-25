@@ -30,8 +30,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// One always-200 SSE answer per request (the mock the woken session turns
-/// against).
 fn spawn_mock(answer: &'static str) -> PathBuf /* url */ {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
   let url = format!(
@@ -107,8 +105,6 @@ fn serve(mut stream: TcpStream, answer: &str) -> std::io::Result<()> {
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_command(socket, agent_dir)
-      // The woken worker has no create-config model: it falls back to the
-      // process pair, exactly like the TS daemon's default session config.
       .env("EUKHE_MODEL_PROVIDER", "local-inference")
       .env("EUKHE_MODEL", "mock-1")
       .env(
@@ -124,7 +120,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
 mod command_client;
 type Client = command_client::Client<30, 60, 5>;
 
-/// Poll a sync probe until it yields a value.
 fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T {
   let deadline = Instant::now() + deadline;
   loop {
@@ -136,7 +131,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// One live session's transcript through the supervisor route.
 fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   client.send_command(
     id,
@@ -182,8 +176,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // One session that goes inactive: prompt a turn, then stop the worker.
-  // The session file persists under the agent dir.
   client.send_command(
     "c1",
     &json!({
@@ -229,7 +221,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
     &json!({ "type": "kill", "activeSessionId": active_id }),
   );
   assert_eq!(client.read_response("k1")["success"], true, "kill failed");
-  // The session went inactive: no live residents, one saved session.
   client.send_command("l1", &json!({ "type": "list" }));
   let list = client.read_response("l1");
   assert_eq!(
@@ -241,7 +232,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
     "l2",
     &json!({ "type": "list_saved_sessions", "cwd": dir.path().to_string_lossy() }),
   );
-  // The list streams item/progress events before the final response.
   let saved_rows = loop {
     let line = client.read_line();
     let sessions = line["data"]["sessions"].as_array().cloned();
@@ -269,8 +259,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
     .to_string();
   assert_ne!(woken_id, active_id, "a new worker hosts the woken session");
 
-  // The woken worker spawned: the roster lists the session again, with the
-  // saved transcript (same sessionId, the wake resumed the file).
   let listed = wait_until(Duration::from_secs(15), || {
     client.send_command("l3", &json!({ "type": "list" }));
     let list = client.read_response("l3");
@@ -283,21 +271,16 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   });
   assert_eq!(listed["sessionName"], "alpha", "{listed}");
 
-  // The delivered prompt ran as a turn and the mock answered it.
   let woken_messages = wait_until(Duration::from_secs(30), || {
     let text = messages(&mut client, "gm2", &woken_id);
     (text.contains("[agent-message from") && text.contains("wake reply")).then_some(text)
   });
-  // The delivery renders as the agent_message custom row: the body
-  // rides the row content (the rendered prompt) and details.message.
   assert_eq!(
     woken_messages.matches("wake up").count(),
     2,
     "{woken_messages}"
   );
 
-  // The reuse path: a second send finds the resident worker hosting the
-  // file and delivers without a second wake (one new worker only).
   client.send_command(
     "s2",
     &json!({ "type": "send_message", "targetActiveSessionId": "alpha", "message": "again" }),
@@ -310,12 +293,9 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   );
   wait_until(Duration::from_secs(30), || {
     let text = messages(&mut client, "gm3", &woken_id);
-    // The second send's card carries the body in the row content and
-    // in details.message: two occurrences for the one delivery.
     (text.matches("again").count() == 2).then_some(())
   });
 
-  // An unknown selector that matches no saved session keeps the TS error.
   client.send_command(
     "s3",
     &json!({ "type": "send_message", "targetActiveSessionId": "ghost", "message": "no" }),
@@ -324,8 +304,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   assert_eq!(missed["success"], false, "{missed}");
   assert_eq!(missed["error"], "Unknown active session: ghost");
 
-  // The stopped worker's 12-hex active id is not durable: the catalog
-  // keys by session id and name, so it stays unknown (TS parity).
   client.send_command(
     "s4",
     &json!({ "type": "send_message", "targetActiveSessionId": active_id, "message": "no" }),
@@ -337,8 +315,6 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
     format!("Unknown active session: {active_id}")
   );
 
-  // A saved-session id prefix still wakes: the session is resident now,
-  // so the send lands on the reused worker.
   client.send_command(
     "s5",
     &json!({

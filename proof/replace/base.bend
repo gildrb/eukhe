@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area replace share
-
 import Base
 import ../../bend/ffi_replace.bend as FRp
 import ../../bend/replace.bend as Rp
@@ -13,7 +11,6 @@ import ../base/replace.bend as LReplace
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# x cannot be True and False
 def pr.clash(-A: Type, -x: Bool, t: {x == True{} : Bool}, f: {x == False{} : Bool}) -> A:
   LLogicLogic.absurd(A, Equal.trans(Bool, False{}, x, True{}, Equal.sym(Bool, x, False{}, f), t))
 
@@ -42,9 +39,6 @@ def pr.RD(r: Rp.Rel, A: Type) -> Type:
 def pr.not_older(-A: Type, -r: Rp.Rel, e: {r == Rp.Older{} : Rp.Rel}, u: pr.RD(r, A)) -> A:
   %e : pr.RD(_, A)
   u
-
-# The order
-# ---------
 
 def pr.lex_same(x: Nat, -t: Bool) -> {Rp.lex(x, x, t) == t : Bool}:
   match x:
@@ -92,9 +86,6 @@ def pr.lt_trans(xs: List<&2, Nat>, ys: List<&2, Nat>, zs: List<&2, Nat>, h1: {Rp
     case x <> +xr y <> +yr z <> +zr:
       pr.lex_trans(x, y, z, Rp.lt(xr, yr), Rp.lt(yr, zr), Rp.lt(xr, zr), h1, h2, a => b => pr.lt_trans(xr, yr, zr, a, b))
 
-# The verdict
-# -----------
-
 def pr.put_replace(r: Rp.Rel, -k: Rp.Caller, e: {Rp.verdict.put(r, k) == Rp.Replace{} : Rp.Verdict}) -> {r == Rp.Older{} : Rp.Rel}:
   match r:
     case Rp.Same{}:
@@ -121,13 +112,11 @@ def pr.rel_older(same: Bool, older: Bool, newer: Bool, e: {Rp.rel.put(same, olde
             case False{}:
               pr.not_older({False{} == True{} : Bool}, Rp.Other{}, e, Unit{})
 
-# a replacement moves the daemon b to a client c of a higher rank
 def pr.replace_older(c: Rp.Build, b: Rp.Build, -k: Rp.Caller, e: {Rp.verdict(c, b, k) == Rp.Replace{} : Rp.Verdict}) -> {Rp.lt(Rp.Build.rank(b), Rp.Build.rank(c)) == True{} : Bool}:
   match c b:
     case Rp.Build{+rc, +ic} Rp.Build{+rb, +ib}:
       pr.rel_older(String.eq(ic, ib), Rp.lt(rb, rc), Rp.lt(rc, rb), pr.put_replace(Rp.rel.put(String.eq(ic, ib), Rp.lt(rb, rc), Rp.lt(rc, rb)), k, e))
 
-# The order and the verdict, exactly
 def rk.lex_cmp(c: Cmp, -t: Bool) -> {Rp.lex.put(c, t) == Bool.or(Cmp.is_lt(c), Bool.and(Cmp.is_eq(c), t)) : Bool}:
   match c:
     case LT{}:
@@ -167,16 +156,6 @@ def rk.relation_exact(+c: Rp.Build, +d: Rp.Build) -> {Rp.relation(c, d) == Repla
       %rk.lt_spec(rc, rd) : {Rp.rel.put(String.eq(ic, id), Rp.lt(rd, rc), Rp.lt(rc, rd)) == Replace.rel_spec.pick(String.eq(ic, id), Rp.lt(rd, rc), _) : Rp.Rel}
       rk.rel_pick(String.eq(ic, id), Rp.lt(rd, rc), Rp.lt(rc, rd))
 
-# The spelled entry
-# -----------------
-# The entry bend/ffi_replace.bend against the laws' spellers (laws
-# replace_ffi_*_spelled, _left_over, _reads_only_requests): a spelled
-# request that fits reads back with the rest after it untouched
-# (rfe.read), and the entry's answer is the spelled reply of the laws'
-# decision (rfe.answer): the ranks are rank_spec (LReplace.rk.rank), the
-# order rank_below (rk.lt_spec), and each tag the spelled one.
-
-# the entry's Rel tags are the spelled ones
 def rfe.rel(r: Rp.Rel, -rest: String) -> {FRp.put_rel(r, rest) == Replace.rp_spell_rel(r, rest) : String}:
   match r:
     case Rp.Same{}:
@@ -188,7 +167,6 @@ def rfe.rel(r: Rp.Rel, -rest: String) -> {FRp.put_rel(r, rest) == Replace.rp_spe
     case Rp.Other{}:
       {==}
 
-# the entry's encoded verdict of the model is the spelled verdict_spec
 def rfe.verdict(r: Rp.Rel, k: Rp.Caller, -rest: String) -> {FRp.put_verdict(Rp.verdict.put(r, k), rest) == Replace.rp_spell_verdict(Replace.verdict_spec(r, k), rest) : String}:
   match r k:
     case Rp.Same{} Rp.Interactive{}:
@@ -208,7 +186,6 @@ def rfe.verdict(r: Rp.Rel, k: Rp.Caller, -rest: String) -> {FRp.put_verdict(Rp.v
     case Rp.Other{} Rp.Background{}:
       {==}
 
-# the entry's relation of two versions is the laws' rp_rel_of
 def rfe.relation(+c: String, +d: String, +same: Bool) -> {FRp.relation(c, d, same) == Replace.rp_rel_of(c, d, same) : Rp.Rel}:
   %LReplace.rk.rank(c) : {FRp.relation(c, d, same) == Replace.rel_spec.pick(same, Replace.rank_below(Replace.rank_spec(d), _), Replace.rank_below(_, Replace.rank_spec(d))) : Rp.Rel}
   %LReplace.rk.rank(d) : {FRp.relation(c, d, same) == Replace.rel_spec.pick(same, Replace.rank_below(_, Rp.rank(c)), Replace.rank_below(Rp.rank(c), _)) : Rp.Rel}
@@ -216,7 +193,6 @@ def rfe.relation(+c: String, +d: String, +same: Bool) -> {FRp.relation(c, d, sam
   %rk.lt_spec(Rp.rank(c), Rp.rank(d)) : {FRp.relation(c, d, same) == Replace.rel_spec.pick(same, Rp.lt(Rp.rank(d), Rp.rank(c)), _) : Rp.Rel}
   rk.rel_pick(same, Rp.lt(Rp.rank(d), Rp.rank(c)), Rp.lt(Rp.rank(c), Rp.rank(d)))
 
-# the entry answers a request with the spelled reply of the laws' decision
 def rfe.answer(q: FRp.Req) -> {FRp.answer(q) == Replace.rp_spell_answer(q) : String}:
   match q:
     case FRp.ReqRelation{+c, +d, +same}:
@@ -226,7 +202,6 @@ def rfe.answer(q: FRp.Req) -> {FRp.answer(q) == Replace.rp_spell_answer(q) : Str
       %rfe.relation(c, d, same) : {FRp.put_verdict(Rp.verdict.put(FRp.relation(c, d, same), k), "") == Replace.rp_spell_verdict(Replace.verdict_spec(_, k), "") : String}
       rfe.verdict(FRp.relation(c, d, same), k, "")
 
-# a spelled caller reads back
 def rfe.caller_rt(k: Rp.Caller, +rest: String) -> {FRp.get_caller(Replace.rp_spell_caller(k, rest)) == Wr.Got{k, rest} : Wr.Dec<Rp.Caller>}:
   match k:
     case Rp.Interactive{}:
@@ -236,7 +211,6 @@ def rfe.caller_rt(k: Rp.Caller, +rest: String) -> {FRp.get_caller(Replace.rp_spe
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n, rest)), Wr.Got{1n, rest}, Wire.wire_nat_round_trip(1n, rest, {==})) : {FRp.get_caller.of(_) == Wr.Got{Rp.Background{}, rest} : Wr.Dec<Rp.Caller>}
       {==}
 
-# a spelled request that fits reads back, the rest after it untouched
 def rfe.read(q: FRp.Req, +rest: String, +h: {Replace.rp_req_fits(q) == True{} : Bool}) -> {FRp.get_req(Replace.rp_spell_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FRp.Req>}:
   match q:
     case FRp.ReqRelation{+c, +d, +same}:
@@ -253,13 +227,9 @@ def rfe.read(q: FRp.Req, +rest: String, +h: {Replace.rp_req_fits(q) == True{} : 
       %Equal.sym(Wr.Dec<Rp.Caller>, FRp.get_caller(Replace.rp_spell_caller(k, rest)), Wr.Got{k, rest}, rfe.caller_rt(k, rest)) : {FRp.get_verdict.k(c, d, same, _) == Wr.Got{FRp.ReqVerdict{c, d, same, k}, rest} : Wr.Dec<FRp.Req>}
       {==}
 
-# a spelled request that fits, alone, answers the spelled reply
 def rfe.ffi(+q: FRp.Req, h: {Replace.rp_req_fits(q) == True{} : Bool}) -> {FRp.ffi(Replace.rp_spell_req(q, "")) == Replace.rp_spell_answer(q) : String}:
   %Equal.sym(Wr.Dec<FRp.Req>, FRp.get_req(Replace.rp_spell_req(q, "")), Wr.Got{q, ""}, rfe.read(q, "", h)) : {FRp.ffi.of(_) == Replace.rp_spell_answer(q) : String}
   rfe.answer(q)
-
-# Client starts, exactly
-# ----------------------
 
 def st.after_put(r: Rp.Rel, k: Rp.Caller, -c: Rp.Build, -b: Rp.Build) -> {Rp.after.put(Rp.verdict.put(r, k), c, b) == Replace.rp_after.pick(Replace.verdict_spec(r, k), c, b) : Rp.Build}:
   match r k:
@@ -280,7 +250,6 @@ def st.after_put(r: Rp.Rel, k: Rp.Caller, -c: Rp.Build, -b: Rp.Build) -> {Rp.aft
     case Rp.Other{} Rp.Background{}:
       {==}
 
-# the daemon after a start is rp_after's
 def st.after_exact(s: Rp.Start, d: Maybe<&2, Rp.Build>) -> {Rp.after(s, d) == Replace.rp_after(s, d) : Rp.Build}:
   match s:
     case Rp.Start{+c, +k}:
@@ -302,7 +271,6 @@ def st.not_below_go(seen: List<&2, Rp.Build>, +r: List<&2, Nat>, +i: String) -> 
           %st.not_below_go(t, r, i) : {Bool.and(Bool.not(Rp.lt(r, re)), Rp.not_below(t, Rp.Build{r, i})) == Bool.and(Bool.not(Rp.lt(r, re)), _) : Bool}
           {==}
 
-# not_below is rp_not_below
 def st.not_below_exact(b: Rp.Build, +seen: List<&2, Rp.Build>) -> {Rp.not_below(seen, b) == Replace.rp_not_below(seen, b) : Bool}:
   match b:
     case Rp.Build{+r, +i}:

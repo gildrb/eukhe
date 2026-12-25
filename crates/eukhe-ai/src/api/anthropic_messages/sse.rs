@@ -13,8 +13,6 @@ use crate::utils::stream_failure::{
 };
 use crate::utils::wire_type::parse_tag;
 
-/// Iterates the parsed Anthropic message events of a streaming response
-/// (TS `iterateAnthropicEvents`).
 pub(crate) struct AnthropicEvents {
   response: reqwest::Response,
   decoder: Option<Decoder>,
@@ -40,8 +38,6 @@ impl AnthropicEvents {
     primary.or(alternate).and_then(|value| value.to_str().ok())
   }
 
-  /// Keep the raw provider payload as the thrown message. The diagnostic
-  /// uses its error details and falls back to the response's request id.
   fn sse_failure(&self, data: String) -> StreamFailure {
     let parsed = parse_json_with_repair(&data);
     let (error_type, detail, request_id) = if let Ok(value) = &parsed {
@@ -79,7 +75,6 @@ impl AnthropicEvents {
 
   async fn next_sse(&mut self) -> Result<Option<ServerSentEvent>, StreamFailure> {
     while let Some(decoder) = &mut self.decoder {
-      // Buffered events precede cancellation of the next body read.
       if let Some(event) = decoder.next() {
         return Ok(Some(event));
       }
@@ -99,7 +94,6 @@ impl AnthropicEvents {
     Ok(None)
   }
 
-  /// The next parsed message event; `None` at the end of the body.
   pub(crate) async fn next(&mut self) -> Result<Option<JsonValue>, StreamFailure> {
     loop {
       let Some(sse) = self.next_sse().await? else {

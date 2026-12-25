@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW error_body_cut_within
-#
-# PROOF: the code counts a text's chars and its chars past U+FFFF
-# (LA.ebu.units), within the cap, so it keeps the text.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

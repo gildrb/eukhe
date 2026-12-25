@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW thread_newest_verbatim
-#
-# PROOF: the witnesses: hist = the request's view lines, old = the chat's
-# first end messages, new = the rest. The request appends the turns of the
-# rest of its log after its lines; the log is the spec's chat
-# (thb.log_chat) and the model's turns are the spec's (tnv.turns). View
-# lines hold no turn (tnv.no_turns). A take and a drop at one place append
-# back to the list (tnv.take_drop), and end is at most the chat's length,
-# so the take holds exactly end messages (tnv.sub_le, tnv.len_take).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
@@ -58,7 +48,6 @@ def tnv.le_step(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.i
     case 1n+x 1n+y:
       tnv.le_step(x, y, h)
 
-# t - w is at most t
 def tnv.sub_le(t: Nat, w: Nat) -> {Nat.is_le(Nat.sub(t, w), t) == True{} : Bool}:
   match t w:
     case 0n _:
@@ -68,7 +57,6 @@ def tnv.sub_le(t: Nat, w: Nat) -> {Nat.is_le(Nat.sub(t, w), t) == True{} : Bool}
     case 1n++p 1n++q:
       tnv.le_step(Nat.sub(p, q), p, tnv.sub_le(p, q))
 
-# a take of at most the list's length holds that many items
 def tnv.len_take(xs: List<&2, Th.Msg>, n: Nat, h: {Nat.is_le(n, List.length(&2, Th.Msg, xs)) == True{} : Bool}) -> {List.length(&2, Th.Msg, List.take(&2, Th.Msg, xs, n)) == n : Nat}:
   match xs n:
     case Nil{} 0n:
@@ -81,7 +69,6 @@ def tnv.len_take(xs: List<&2, Th.Msg>, n: Nat, h: {Nat.is_le(n, List.length(&2, 
       %tnv.len_take(t, p, h) : {1n+List.length(&2, Th.Msg, List.take(&2, Th.Msg, t, p)) == 1n+_ : Nat}
       {==}
 
-# the request is its lines, then the turns of the chat's rest
 def tnv.req(+s: Nat, +evs: List<&2, Th.Msg>, +view: List<&2, Th.Span>, +w: Nat) -> {Th.request(s, evs, view, w) == List.append(&2, Th.Item, Th.lines(Th.log(s, evs), List.take(&2, Th.Span, view, Th.history_lines(List.length(&2, Th.Msg, Th.log(s, evs)), w, Th.starts(view)))), S.turns(List.drop(&2, Th.Msg, S.chat(s, evs), Nat.sub(List.length(&2, Th.Msg, S.chat(s, evs)), w)))) : List<&2, Th.Item>}:
   +lg = Th.log(s, evs)
   +hist = Th.lines(lg, List.take(&2, Th.Span, view, Th.history_lines(List.length(&2, Th.Msg, lg), w, Th.starts(view))))

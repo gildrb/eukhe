@@ -1,33 +1,12 @@
-# ffi_retry: the retry decisions of the compiled Bend core (bend/retry.bend)
-# behind one entry, `ffi`. A request names its decision and carries its
-# input (crates/eukhe-bend/WIRE.md is the grammar):
-#
-#   tag 0  classify   the facts of a failure        -> Bool (retry it)
-#   tag 1  wait       base, attempt, cap, draw,
-#                     the server's wait (Maybe)     -> a Delay
-#   tag 2  failover   len, the tried attempts,
-#                     the policy                    -> Maybe<Switch>
-#   tag 3  stall      the idle deadline it stalled  -> Nat (the next one)
-#
-# A Cause is its tag in declaration order (Refusal 0 .. Unknown 13); Facts,
-# Tried, Policy and Switch are records; a Delay is After (tag 0, ms) or
-# Refused (tag 1, server, cap). Malformed input answers the wire's error
-# form, never a default. laws/retry.bend states the laws of this
-# codec; PROOF.bend proves them. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./retry.bend as R
 
-# A request of the entry
 type Req is Data:
   QClassify{facts: R.Facts}
   QWait{base: Nat, attempt: Nat, cap: Nat, draw: Nat, server: Maybe<&2, Nat>}
   QFailover{len: Nat, tried: List<&2, R.Tried>, policy: R.Policy}
   QStall{idle: Nat}
-
-# Maybe<Nat>
-# ----------
 
 def put_mnat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
@@ -58,9 +37,6 @@ def get_mnat.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
 
 def get_mnat(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_mnat.tag(W.get_nat(s))
-
-# Cause: its tag
-# --------------
 
 def cause.tag(k: R.Cause) -> Nat:
   match k:
@@ -93,7 +69,6 @@ def cause.tag(k: R.Cause) -> Nat:
     case R.Unknown{}:
       13n
 
-# the cause of a tag, from Refusal (0) on
 def cause.of(t: Nat) -> Maybe<&2, R.Cause>:
   match t:
     case 0n:
@@ -164,9 +139,6 @@ def get_mcause.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, R.Cause>>:
 def get_mcause(s: String) -> W.Dec<Maybe<&2, R.Cause>>:
   get_mcause.tag(W.get_nat(s))
 
-# Facts: parked, limit, status, kind, text
-# ----------------------------------------
-
 def put_facts(f: R.Facts, rest: String) -> String:
   match f:
     case R.Facts{parked, limit, status, kind, text}:
@@ -210,9 +182,6 @@ def get_facts.parked(r: W.Dec<Bool>) -> W.Dec<R.Facts>:
 def get_facts(s: String) -> W.Dec<R.Facts>:
   get_facts.parked(W.get_bool(s))
 
-# Tried: at, wait
-# ---------------
-
 def put_tried(t: R.Tried, rest: String) -> String:
   match t:
     case R.Tried{at, wait}:
@@ -234,9 +203,6 @@ def get_tried.at(r: W.Dec<Nat>) -> W.Dec<R.Tried>:
 
 def get_tried(s: String) -> W.Dec<R.Tried>:
   get_tried.at(W.get_nat(s))
-
-# Policy: switches, base, max
-# ---------------------------
 
 def put_policy(p: R.Policy, rest: String) -> String:
   match p:
@@ -266,9 +232,6 @@ def get_policy.switches(r: W.Dec<Nat>) -> W.Dec<R.Policy>:
 
 def get_policy(s: String) -> W.Dec<R.Policy>:
   get_policy.switches(W.get_nat(s))
-
-# Requests
-# --------
 
 def put_req(q: Req, rest: String) -> String:
   match q:
@@ -374,9 +337,6 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_delay(d: R.Delay, rest: String) -> String:
   match d:
     case R.After{ms}:
@@ -393,7 +353,6 @@ def put_switch(m: Maybe<&2, R.Switch>, rest: String) -> String:
         case R.Switch{to, delay}:
           W.put_nat(1n, W.put_nat(to, W.put_nat(delay, rest)))
 
-# the reply of a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QClassify{f}:
@@ -419,6 +378,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("retry: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

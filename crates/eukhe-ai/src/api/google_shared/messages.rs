@@ -13,8 +13,6 @@ use crate::utils::js::js_trim;
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::transcript::{collapse_system_messages, without_initial_system_message};
 
-/// `id.replace(/[^a-zA-Z0-9_-]/g, "_").slice(0, 64)`: the regex has no `u`
-/// flag, so every UTF-16 code unit of a non-matching char becomes `_`.
 fn sanitize_tool_call_id(id: &str) -> String {
   id.encode_utf16()
     .take(64)
@@ -37,8 +35,6 @@ fn content(role: &str, parts: Vec<JsonValue>) -> JsonValue {
   JsonValue::Object(object)
 }
 
-/// `transform_messages` already downgrades cross-model thoughts to plain
-/// text and removes their signatures. Only validate the remaining bytes.
 fn assistant_part(block: &AssistantContentBlock, model: &Model) -> Option<JsonValue> {
   let mut part = JsonObject::new();
   let (text, signature) = match block {
@@ -63,7 +59,6 @@ fn assistant_part(block: &AssistantContentBlock, model: &Model) -> Option<JsonVa
   };
   let signature = signature.filter(|s| is_valid_thought_signature(s));
   if let Some(text) = text {
-    // A signed empty part must be echoed back to preserve the reasoning chain.
     if signature.is_none() && js_trim(text).is_empty() {
       return None;
     }
@@ -77,11 +72,8 @@ fn assistant_part(block: &AssistantContentBlock, model: &Model) -> Option<JsonVa
   Some(JsonValue::Object(part))
 }
 
-/// Convert internal messages to Gemini `Content[]` format.
 #[must_use]
 pub fn convert_messages(model: &Model, context: &TranscriptContext) -> Vec<JsonValue> {
-  // Gemini has no mid-conversation system messages; the leading prompt is
-  // sent as systemInstruction.
   let collapsed = collapse_system_messages(context.clone());
   convert_collapsed_messages(model, &collapsed)
 }
@@ -142,15 +134,11 @@ fn convert_user(user: &UserMessage) -> Option<JsonValue> {
 
 fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut Vec<JsonValue>) {
   let text_result = result.content.content_text("\n");
-  // Non-vision images have already been replaced by transform_messages.
   let mut image_parts: Vec<_> = images(&result.content)
     .map(|image| inline_data_part(&image.mime_type, &image.data))
     .collect();
-  // Images nest inside functionResponse.parts unless the rulebook says
-  // the model takes them in a separate user image turn (Gemini < 3).
   let multimodal_response = supports_multimodal_function_response(model);
 
-  // "output" key for success, "error" key for errors.
   let response_value = if text_result.is_empty() && !image_parts.is_empty() {
     "(see attached image)".to_owned()
   } else {
@@ -193,7 +181,6 @@ fn convert_tool_result(model: &Model, result: &ToolResultMessage, contents: &mut
     contents.push(content("user", vec![function_response_part]));
   }
 
-  // For Gemini < 3, add images in a separate user message.
   if !image_parts.is_empty() {
     let mut parts = vec![json!({ "text": "Tool result image:" })];
     parts.extend(image_parts);

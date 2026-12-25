@@ -1,48 +1,14 @@
-# redirect_input: the pasted authorization input of the localhost-callback
-# logins (Rust: eukhe-bend rules/redirect_input.rs; asked by eukhe-core
-# auth/redirect_input.rs): the cleaned paste, the code and state it
-# carries, the state check, and the user-facing texts of the paste loop.
-#
-# Clean: whitespace (Rust `char::is_whitespace`, gateway_answer's `space`)
-# and the zero-width chars U+200B, U+200C, U+200D, U+2060, U+FEFF dropped
-# anywhere, then the wrapping chars `"` `'` `` ` `` `<` `>` U+201C U+201D
-# U+2018 U+2019 trimmed at both ends.
-#
-# Parse (the cleaned text): with a `?`, the query after the first `?` up to
-# its first `#` (trailing `/`s dropped), then the fragment after that `#`;
-# else with a `://`, the fragment after the first `#` after it; else the
-# head before the first `#` and the fragment after it: a head that holds a
-# `code=`, `state=` or `error=` pair (key before the pair's first `=`,
-# pairs split at `&`) is the query (trailing `/`s dropped), else such a
-# fragment, else an empty head has no code, else the head is the code and a
-# non-empty fragment the state.
-#
-# The parameters of carriers (in order): Rust's form_urlencoded::parse:
-# pairs split at `&`, empty ones skipped, the name before the first `=`
-# and the value after it (none: empty); both decoded (`+` is a space, `%`
-# and two hex digits a byte, then the bytes read as UTF-8 with each
-# maximal invalid part one U+FFFD). A name's value: the first carrier with
-# a pair of that name and a non-empty value, its first such pair. An
-# `error` wins (with its `error_description`), then a `code` (with its
-# `state`), else no code.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./gateway_answer.bend as Ga
 
-# Why a paste cannot complete the login
 type Fail is Data:
   FMissing{}
   FMismatch{}
   FProvider{error: String, description: Maybe<&2, String>}
 
-# A paste's code and state, or why it fails
 type Answer is Data:
   Pasted{code: String, state: Maybe<&2, String>}
   Failed{fail: Fail}
-
-# Clean
-# -----
 
 def zero_width(c: Char) -> Bool:
   Ga.in(Char.to_u32(c), [8203, 8204, 8205, 8288, 65279])
@@ -57,7 +23,6 @@ def compact.at(drop: Bool, c: Char, r: String) -> String:
     case False{}:
       SCon{c, r}
 
-# s without whitespace and zero-width chars
 def compact(s: String) -> String:
   match s:
     case SNil{}:
@@ -72,7 +37,6 @@ def unwrap.at(b: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# s without its leading wrapping chars
 def unwrap(s: String) -> String:
   match s:
     case SNil{}:
@@ -80,14 +44,9 @@ def unwrap(s: String) -> String:
     case SCon{+c, +t}:
       unwrap.at(wrapper(c), c, t, unwrap(t))
 
-# the paste as typed: compacted, then wrapping chars trimmed at both ends
 def clean(s: String) -> String:
   String.reverse(unwrap(String.reverse(unwrap(compact(s)))))
 
-# Text
-# ----
-
-# Text before a char, and the text after it
 type Cut is Data:
   Cut{head: String, tail: String}
 
@@ -104,7 +63,6 @@ def split.at(b: Bool, c: Char, t: String, r: Maybe<&2, Cut>) -> Maybe<&2, Cut>:
             case Cut{h, u}:
               Some{Cut{SCon{c, h}, u}}
 
-# s split at its first `sep` (none without one)
 def split(s: String, +sep: Char) -> Maybe<&2, Cut>:
   match s:
     case SNil{}:
@@ -119,7 +77,6 @@ def scheme.at(b: Bool, t: String, r: Maybe<&2, String>) -> Maybe<&2, String>:
     case False{}:
       r
 
-# the text after the first `://` (none without one)
 def scheme(s: String) -> Maybe<&2, String>:
   match s:
     case SNil{}:
@@ -141,11 +98,9 @@ def slashes(s: String) -> String:
     case SCon{+c, +t}:
       slashes.at(Char.is_eq(c, '/'), c, t, slashes(t))
 
-# s without its trailing `/`s
 def unslash(s: String) -> String:
   String.reverse(slashes(String.reverse(s)))
 
-# the text after the first `#` (empty without one)
 def fragment(m: Maybe<&2, Cut>) -> String:
   match m:
     case None{}:
@@ -155,10 +110,6 @@ def fragment(m: Maybe<&2, Cut>) -> String:
         case Cut{h, u}:
           u
 
-# Decoding
-# --------
-
-# A unit of a decoded text: a char of the text, or a byte of a `%XX`
 type Piece is Data:
   UChar{c: Char}
   UByte{b: U32}
@@ -181,20 +132,16 @@ def hexv.at(dec: Bool, low: Bool, up: Bool, +x: U32) -> Maybe<&2, U32>:
 def within(+x: U32, +lo: U32, +hi: U32) -> Bool:
   Bool.and(U32.is_ge(x, lo), U32.is_le(x, hi))
 
-# the value of an ASCII hex digit
 def hexv(c: Char) -> Maybe<&2, U32>:
   match c:
     case Chr{+x}:
       hexv.at(within(x, 48, 57), within(x, 97, 102), within(x, 65, 70), x)
 
-# The percent reader's state: plain text, after a `%`, after `%` and a hex
-# digit
 type Pct is Data:
   PPlain{}
   PSign{}
   PDigit{h: Char, v: U32}
 
-# What a char in plain text adds: `%` nothing yet, `+` a space
 def plain.out(pct: Bool, plus: Bool, c: Char) -> List<&2, Piece>:
   match pct:
     case True{}:
@@ -241,8 +188,6 @@ def digit.next(m: Maybe<&2, U32>, +c: Char) -> Pct:
     case Some{w}:
       PPlain{}
 
-# what a char adds in a state: a `%` not followed by two hex digits is a
-# char, the chars after it read again as plain text
 def pout(st: Pct, +c: Char) -> List<&2, Piece>:
   match st:
     case PPlain{}:
@@ -252,7 +197,6 @@ def pout(st: Pct, +c: Char) -> List<&2, Piece>:
     case PDigit{h, v}:
       digit.out(hexv(c), h, v, c)
 
-# the state after a char
 def pnext(st: Pct, +c: Char) -> Pct:
   match st:
     case PPlain{}:
@@ -271,8 +215,6 @@ def pend(st: Pct) -> List<&2, Piece>:
     case PDigit{h, v}:
       [UChar{'%'}, UChar{h}]
 
-# the pieces of a text from a state: `+` a space, `%` and two hex digits a
-# byte, any other `%` a char
 def units(s: String, +st: Pct) -> List<&2, Piece>:
   match s:
     case SNil{}:
@@ -280,13 +222,10 @@ def units(s: String, +st: Pct) -> List<&2, Piece>:
     case SCon{+c, t}:
       List.append(&2, Piece, pout(st, c), units(t, pnext(st, c)))
 
-# The UTF-8 reader's state: between chars, or inside one: the continuation
-# bytes still needed after the next, the value so far, the next byte's range
 type Utf is Data:
   UIdle{}
   UNeed{more: Nat, acc: U32, lo: U32, hi: U32}
 
-# What one unit adds, and the state after it
 type UStep is Data:
   UStep{out: String, next: Utf}
 
@@ -308,7 +247,6 @@ def lead.four.at(f0: Bool, f1: Bool, f4: Bool, b: U32) -> UStep:
             case False{}:
               UStep{SCon{bad(), SNil{}}, UIdle{}}
 
-# a byte that leads no 1-3 byte char: a 4-byte lead, else invalid
 def lead.four(+b: U32) -> UStep:
   lead.four.at(U32.is_eq(b, 240), within(b, 241, 243), U32.is_eq(b, 244), b)
 
@@ -327,7 +265,6 @@ def lead.three.at(e0: Bool, ed: Bool, e1: Bool, +b: U32) -> UStep:
             case False{}:
               lead.four(b)
 
-# a byte that leads no 1-2 byte char: a 3-byte lead, else lead.four
 def lead.three(+b: U32) -> UStep:
   lead.three.at(U32.is_eq(b, 224), U32.is_eq(b, 237), within(b, 225, 239), b)
 
@@ -342,7 +279,6 @@ def lead.at(ascii: Bool, two: Bool, +b: U32) -> UStep:
         case False{}:
           lead.three(b)
 
-# a byte between chars
 def lead(+b: U32) -> UStep:
   lead.at(U32.is_lt(b, 128), within(b, 194, 223), b)
 
@@ -397,7 +333,6 @@ def unext(s: UStep) -> Utf:
     case UStep{o, n}:
       n
 
-# the text of pieces, bytes read as UTF-8: each maximal invalid part U+FFFD
 def utf(us: List<&2, Piece>, +st: Utf) -> String:
   match us:
     case Nil{}:
@@ -405,14 +340,9 @@ def utf(us: List<&2, Piece>, +st: Utf) -> String:
     case +u <> rest:
       String.append(uout(ustep(st, u)), utf(rest, unext(ustep(st, u))))
 
-# a decoded name or value
 def decode(s: String) -> String:
   utf(units(s, PPlain{}), UIdle{})
 
-# Parameters
-# ----------
-
-# A parameter, decoded
 type Param is Data:
   Param{name: String, value: String}
 
@@ -439,7 +369,6 @@ def params.go(ps: List<&2, String>) -> List<&2, Param>:
     case +p <> rest:
       params.at(String.is_empty(p), p, params.go(rest))
 
-# the parameters of a carrier, in order (empty pairs skipped)
 def params(s: String) -> List<&2, Param>:
   params.go(String.split(s, '&'))
 
@@ -450,7 +379,6 @@ def find.at(b: Bool, v: String, r: Maybe<&2, String>) -> Maybe<&2, String>:
     case False{}:
       r
 
-# the first non-empty value of a name
 def find(+name: String, ps: List<&2, Param>) -> Maybe<&2, String>:
   match ps:
     case Nil{}:
@@ -467,7 +395,6 @@ def get.at(m: Maybe<&2, String>, r: Maybe<&2, String>) -> Maybe<&2, String>:
     case Some{v}:
       Some{v}
 
-# a name's value: the first carrier that has one
 def get(+name: String, cs: List<&2, String>) -> Maybe<&2, String>:
   match cs:
     case Nil{}:
@@ -489,12 +416,8 @@ def from_error(m: Maybe<&2, String>, +cs: List<&2, String>) -> Answer:
     case None{}:
       from_code(get("code", cs), cs)
 
-# the answer of carriers: an error wins, then the code and its state
 def from_params(+cs: List<&2, String>) -> Answer:
   from_error(get("error", cs), cs)
-
-# Parse
-# -----
 
 def key(m: Maybe<&2, Cut>) -> Bool:
   match m:
@@ -512,7 +435,6 @@ def carries.go(ps: List<&2, String>) -> Bool:
     case p <> rest:
       Bool.or(key(split(p, '=')), carries.go(rest))
 
-# a text holds a `code=`, `state=` or `error=` pair
 def carries(s: String) -> Bool:
   carries.go(String.split(s, '&'))
 
@@ -538,8 +460,6 @@ def bare.at(in_head: Bool, in_frag: Bool, empty: Bool, h: String, +f: String) ->
             case False{}:
               Pasted{h, bare.state(String.is_empty(f), f)}
 
-# a text without `?` or `://`: its head before the first `#`, and the
-# fragment after it
 def bare(+h: String, +f: String) -> Answer:
   bare.at(carries(h), carries(f), String.is_empty(h), h, f)
 
@@ -577,13 +497,9 @@ def parse.at(m: Maybe<&2, Cut>, +v: String) -> Answer:
     case None{}:
       parse.scheme(scheme(v), v)
 
-# a paste's code and state, or why it has none
 def parse(s: String) -> Answer:
   +v = clean(s)
   parse.at(split(v, '?'), v)
-
-# State check and texts
-# ---------------------
 
 def verify.at(same: Bool, code: String, s: String) -> Answer:
   match same:
@@ -592,7 +508,6 @@ def verify.at(same: Bool, code: String, s: String) -> Answer:
     case False{}:
       Failed{FMismatch{}}
 
-# a paste's state against the login's own: equal, or none (the login's)
 def verify(code: String, m: Maybe<&2, String>, +expected: String) -> Answer:
   match m:
     case None{}:
@@ -607,7 +522,6 @@ def described(m: Maybe<&2, String>) -> String:
     case Some{d}:
       String.concat([" (", d, ")"])
 
-# the user-facing text of a failure
 def text(f: Fail) -> String:
   match f:
     case FMissing{}:
@@ -645,10 +559,8 @@ def dots(s: String) -> String:
     case SCon{+c, +t}:
       dots.at(Char.is_eq(c, '.'), c, t, dots(t))
 
-# the reason of a failed exchange: trimmed, then its trailing `.`s dropped
 def reason(s: String) -> String:
   String.reverse(dots(trim_start(String.reverse(trim_start(s)))))
 
-# the notice of a failed token exchange
 def notice(s: String) -> String:
   String.concat(["Login did not complete: ", reason(s), ". Paste the address again, or open the login link again and sign in."])

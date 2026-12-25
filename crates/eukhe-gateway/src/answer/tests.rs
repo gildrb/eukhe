@@ -6,10 +6,6 @@ fn event(value: serde_json::Value) -> SessionEvent {
   serde_json::from_value(value).expect("a wire session event")
 }
 
-/// A failed request's assistant message answers with its error; the turn
-/// end that follows carries that message, so it adds no second reply. The
-/// events go from their wire JSON through the compiled core
-/// (`laws/gateway_answer.bend` pins every answer).
 #[test]
 fn a_failed_request_answers_once() {
   let message = json!({

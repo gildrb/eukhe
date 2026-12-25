@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_auto_first_error
-#
-# PROOF: after the on word the options of the words are read
-# (LAA.saa.on); the options read in turn come first (LAO.sao.words), each
-# taken without an error, so the error of the words after them stays
-# (LAO.sao.keep_err).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../laws/slash_args/model.bend as SlashArgs

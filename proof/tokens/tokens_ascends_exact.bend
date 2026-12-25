@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tokens_ascends_exact
-# Induction on the steps after the first: ascends.from compares each value
-# with the one before it, as the spec does.
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens

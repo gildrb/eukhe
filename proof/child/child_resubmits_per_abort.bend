@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_resubmits_per_abort
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child
@@ -22,7 +20,6 @@ def pc.add_assoc(+a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat
       %pc.add_assoc(p, b, c) : {1n+Nat.add(Nat.add(p, b), c) == 1n+_ : Nat}
       {==}
 
-# ... and leaves an old list as it is
 def pc.act_eq(rest: List<&2, Ch.Sub>, +m: Nat, +a: Ch.Act, o: {LA.pc.Old(rest, m) == True{} : Bool}) -> {rest == Ch.act(rest, a) : List<&2, Ch.Sub>}:
   match rest:
     case Nil{}:
@@ -41,9 +38,6 @@ def pc.act_eq(rest: List<&2, Ch.Sub>, +m: Nat, +a: Ch.Act, o: {LA.pc.Old(rest, m
             case Ch.Read{}:
               LLogicLogic.absurd({Ch.Sub{j, Ch.Read{}} <> r == Ch.act(Ch.Sub{j, Ch.Read{}} <> r, a) : List<&2, Ch.Sub>}, o)
 
-# resubmits_per_abort: the potential pot = 1 + the withdrawn submissions
-# bounds the inbox (all but the newest are withdrawn) and grows only at a
-# withdrawal (only the newest may be queued)
 def pc.fwd(f: Ch.Fate) -> Nat:
   match f:
     case Ch.Queued{}:
@@ -125,7 +119,6 @@ def pc.slots_queued(a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch
     case Ch.PullAll{}:
       LNat.le_refl(w)
 
-# the newest submission's share of the potential grows by at most the act's
 def pc.slots_head(f: Ch.Fate, +a: Ch.Act, +i: Nat, +w: Nat) -> {Nat.is_le(Nat.add(pc.fwd(Ch.Fate.act(a, i, f)), w), Nat.add(pc.acut(a), Nat.add(pc.fwd(f), w))) == True{} : Bool}:
   match f:
     case Ch.Queued{}:
@@ -166,8 +159,6 @@ def pc.slots_owe(x: Maybe<&2, Ch.Fate>, +kr: Ch.Report, +n: Nat, open: Bool, +in
         case Ch.Read{}:
           LNat.le_refl(pc.slots(inbox))
 
-# the parent's read frees no slot it did not hold: it reads the newest
-# submission, or stands a read one that takes none
 def pc.slots_read.at(same: Bool, +n: Nat, +m: Nat, +f: Ch.Fate, +rest: List<&2, Ch.Sub>) -> {Nat.is_le(pc.slots(Ch.read.at(same, n, Ch.Sub{m, f}, rest)), Nat.add(pc.fwd(f), pc.slots(rest))) == True{} : Bool}:
   match same:
     case True{}:

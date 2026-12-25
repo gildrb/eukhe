@@ -23,8 +23,6 @@ fn requests(requests: u64) -> BudgetLimits {
   }
 }
 
-/// A run of `kind` whose requests the principal set, the rest until
-/// finished.
 fn run(kind: RunKind) -> RunRecord {
   RunRecord {
     kind,
@@ -103,7 +101,6 @@ fn a_run_opens_the_account_and_the_next_run_renews_it() {
         kind: Some(RunKind::Interactive),
         ..base.clone()
       },
-      // Money and tokens have no limit: their spend is counted.
       BudgetReport {
         limits: requests(5),
         free: BudgetAmounts {

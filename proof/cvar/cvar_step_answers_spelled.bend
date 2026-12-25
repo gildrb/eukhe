@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cvar_step_answers_spelled
-#
-# PROOF: the key reads back (wire_nat_round_trip); the reply put_exp is the
-# spelled expansion (cvs.exp).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

@@ -9,16 +9,10 @@ use serde_json::Value;
 
 use crate::daemon_session_list::{format_session_age, format_session_display_id, string_field};
 
-/// Display-width cap for free-text cells (names, recaps, error text) so one
-/// long line never stretches the row; wide glyphs count as their terminal
-/// columns (TS `MAX_CELL_CHARS`).
 const MAX_CELL_CHARS: usize = 60;
 
-/// The sessions table's columns.
 const SESSIONS_HEADERS: [&str; 6] = ["name", "status", "activity", "last heard", "error", "usage"];
 
-/// One-line-per-agent operator table for `eukhe sessions` (TS
-/// `formatSessionsTable`).
 pub(crate) fn format_sessions_table(sessions: &[Value], now_ms: u64) -> String {
   let mut sorted: Vec<_> = sessions.iter().collect();
   sorted.sort_by_key(|summary| sessions_sort_key(summary));
@@ -38,9 +32,6 @@ pub(crate) fn format_sessions_table(sessions: &[Value], now_ms: u64) -> String {
   crate::table::format_table(&SESSIONS_HEADERS, &rows)
 }
 
-/// Failures first, then recovering/running, then idle, then everything else
-/// (TS `sessionsSortKey`); the sort is stable so equal-key rows keep their
-/// roster order.
 fn sessions_sort_key(summary: &Value) -> u8 {
   let label = LedgerMark::of(string_field(summary, "statusLabel"));
   let worker = LedgerMark::of(string_field(summary, "workerState"));
@@ -54,14 +45,11 @@ fn sessions_sort_key(summary: &Value) -> u8 {
   }
 }
 
-/// The exceptional ledger marks a row's `statusLabel` or `workerState`
-/// may carry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum LedgerMark {
   Failed,
   Recovering,
   Queued,
-  /// Any other word, or none.
   Other,
 }
 
@@ -82,8 +70,6 @@ impl LedgerMark {
   }
 }
 
-/// The roster status a row sorts by: the wire's when it carries one (a
-/// word this build does not know is `None`), else the shared formula.
 fn sessions_roster_rank(summary: &Value) -> Option<AgentRosterStatus> {
   summary
     .get("rosterStatus")
@@ -94,8 +80,6 @@ fn sessions_roster_rank(summary: &Value) -> Option<AgentRosterStatus> {
     )
 }
 
-/// The roster status of one row (TS `sessionRosterStatus`): the ledger's
-/// classification when the wire carries it, else the shared formula.
 fn sessions_roster_status(summary: &Value) -> &str {
   string_field(summary, "rosterStatus").unwrap_or_else(|| {
     match classify_summary_value(summary, false) {
@@ -106,17 +90,10 @@ fn sessions_roster_status(summary: &Value) -> &str {
   })
 }
 
-/// The status column (TS `sessionsStatusLabel`): an exceptional ledger mark
-/// overrides the plain roster status.
 fn sessions_status_label(summary: &Value) -> &str {
   string_field(summary, "statusLabel").unwrap_or_else(|| sessions_roster_status(summary))
 }
 
-/// The activity column (TS `sessionActivityCell`): the shared branch
-/// table's detail, with the session recap after a separator when one
-/// exists. The table's knobs: the heartbeat mark is just "heartbeat" (no
-/// countdown; a static table has no live next-run timer) and the idle
-/// fallback is empty (the status column already says idle).
 fn session_activity_cell(summary: &Value) -> String {
   let detail = session_activity_detail(
     summary,
@@ -126,8 +103,6 @@ fn session_activity_cell(summary: &Value) -> String {
     },
   );
   let recap = compact_cell_text(string_field(summary, "summary"));
-  // TS filters the empty parts before joining, so an idle session with a
-  // recap renders the recap alone, no leading separator.
   [(!detail.is_empty()).then_some(detail), recap]
     .into_iter()
     .flatten()
@@ -135,21 +110,13 @@ fn session_activity_cell(summary: &Value) -> String {
     .join(" - ")
 }
 
-/// The name cell (TS `sessionNameCell`): names are user-provided; sanitize
-/// them and fall back to the display id when sanitizing leaves nothing.
-///
 /// # Panics
-///
-/// Panics when the summary carries no `id`: the table only reads rows the
-/// summary guard validated, and the guard requires it.
 fn session_name_cell(summary: &Value) -> String {
   let id = string_field(summary, "id").expect("validated summary carries id");
   compact_cell_text(string_field(summary, "sessionName"))
     .unwrap_or_else(|| format_session_display_id(id))
 }
 
-/// The error column (TS `sessionErrorCell`): the worker failure mark or the
-/// model fallback notice; rows that report neither keep the cell empty.
 fn session_error_cell(summary: &Value) -> Option<String> {
   let failed = LedgerMark::of(string_field(summary, "statusLabel")) == LedgerMark::Failed
     || LedgerMark::of(string_field(summary, "workerState")) == LedgerMark::Failed;
@@ -158,7 +125,6 @@ fn session_error_cell(summary: &Value) -> Option<String> {
     .or_else(|| compact_cell_text(string_field(summary, "modelFallbackMessage")))
 }
 
-/// The usage column (TS `formatUsageCell`): tokens in/out plus spend.
 fn format_usage_cell(usage: Option<&Value>) -> String {
   let Some(usage) = usage else {
     return String::new();
@@ -183,7 +149,6 @@ fn format_usage_cell(usage: Option<&Value>) -> String {
   )
 }
 
-/// Token counts at k/m/b scale with one decimal (TS `formatTokenCount`).
 fn format_token_count(tokens: u64) -> String {
   if tokens < 1_000 {
     return tokens.to_string();
@@ -198,11 +163,6 @@ fn format_token_count(tokens: u64) -> String {
   format!("{}{suffix}", js_to_fixed(tokens as f64 / divisor, 1))
 }
 
-/// All free-text cells (names, recaps, error notices) share one sanitizer
-/// (TS `compactCellText`): strip ANSI escapes and the C0/C1 controls the
-/// strip misses, then compact whitespace, so no cell can clear the screen,
-/// move the cursor, restyle later columns, or add table lines. The result
-/// is `None` when nothing visible remains.
 fn compact_cell_text(value: Option<&str>) -> Option<String> {
   let stripped = strip_ansi(value.unwrap_or_default());
   let mut compacted = String::with_capacity(stripped.len());
@@ -211,12 +171,9 @@ fn compact_cell_text(value: Option<&str>) -> Option<String> {
     if is_stripped_control(c) {
       continue;
     }
-    // Bidi and zero-width format characters spoof or hide text; the
-    // table cell drops them like any other control.
     if crate::sanitize::is_invisible_format(c) {
       continue;
     }
-    // The JS `\s` class also counts the zero-width no-break space.
     if c.is_whitespace() || c == '\u{feff}' {
       pending_space = true;
       continue;
@@ -231,8 +188,6 @@ fn compact_cell_text(value: Option<&str>) -> Option<String> {
   (!text.is_empty()).then(|| text.to_string())
 }
 
-/// The C0/C1 controls that `stripAnsi` misses and whitespace compaction
-/// cannot remove (TS `CONTROL_CHARACTERS`).
 fn is_stripped_control(c: char) -> bool {
   let code = c as u32;
   code <= 0x08 || (0x0e..=0x1f).contains(&code) || (0x7f..=0x9f).contains(&code)

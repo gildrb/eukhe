@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW table_chars_counts_glyphs
-# A cell's count of glyphs is the display width of its glyphs made 1 wide
-# (tcg.cell); so each cell, column width, count of columns, line and the
-# table agree (one lemma per def of the model).
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth

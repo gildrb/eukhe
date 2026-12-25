@@ -5,36 +5,26 @@ use crate::keybindings::KeybindingsManager;
 use crate::theme::Theme;
 use crate::Line;
 
-/// The row description of a size: its limits.
 #[must_use]
 pub fn size_description(size: WorkflowSize) -> String {
   let limits = size.limits();
   format!("{} agents at once", limits.concurrency)
 }
 
-/// One key press while the picker is open.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum WorkflowSizePickerAction {
-  /// Enter or Space on a size: the caller applies it.
   Apply(WorkflowSize),
-  /// Esc or Ctrl+C: close without applying.
   Cancel,
-  /// Navigation or filter editing only.
   None,
 }
 
-/// The outcome of `/workflows size [size]`.
 #[derive(Debug)]
 pub(crate) enum WorkflowSizeCommand {
-  /// No argument: open the picker.
   Open(WorkflowSizePicker),
-  /// A known size: apply it directly.
   Apply(WorkflowSize),
-  /// Not a size: the usage error.
   Unknown(String),
 }
 
-/// Dispatch `/workflows size [size]`; `current` is the setting's value.
 pub(crate) fn workflow_size_command(
   arg: &str,
   current: Option<WorkflowSize>,
@@ -50,14 +40,12 @@ pub(crate) fn workflow_size_command(
   }
 }
 
-/// The picker over the three sizes, the current one checked.
 #[derive(Debug)]
 pub struct WorkflowSizePicker {
   selector: ConfigSelector,
 }
 
 impl WorkflowSizePicker {
-  /// Build the picker with `current` checked.
   #[must_use]
   pub fn new(current: Option<WorkflowSize>) -> Self {
     let rows = WorkflowSize::ALL
@@ -75,18 +63,15 @@ impl WorkflowSizePicker {
     }
   }
 
-  /// One bracketed paste into the search.
   pub fn paste(&mut self, text: &str) {
     self.selector.paste(text);
   }
 
-  /// The checked state of one size's row.
   #[must_use]
   pub fn checked(&self, size: WorkflowSize) -> Option<bool> {
     self.selector.checked(size.as_str())
   }
 
-  /// One key id: cancel keys close; Enter/Space apply the selected size.
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> WorkflowSizePickerAction {
     self.selector.pick(
       key,
@@ -102,7 +87,6 @@ impl WorkflowSizePicker {
     )
   }
 
-  /// The picker's rendered frame.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     self.selector.render(theme, width, kb)

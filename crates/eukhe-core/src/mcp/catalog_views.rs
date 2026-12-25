@@ -6,19 +6,13 @@ use super::service_catalog::{DescriptorTransport, McpServiceDescriptor};
 use super::McpServerConfig;
 use crate::auth::types::AuthCredential;
 
-/// The `mcp:<connectionId>` credential key.
 pub fn mcp_credential_key(connection_id: &str) -> String {
   format!("mcp:{connection_id}")
 }
 
-/// Credential kinds the inline paste flow collects and stores.
 const PASTE_CREDENTIAL_FIELD_KINDS: [SetupFieldKind; 2] =
   [SetupFieldKind::BearerToken, SetupFieldKind::ApiKey];
 
-/// The required credential fields a service collects, in catalog order.
-/// Non-credential fields (env-var kind, url, tenant) are NOT returned: the
-/// flow never prompts for them and never stores values for them; setup
-/// field ids are metadata, never environment variables to read.
 pub fn mcp_credential_fields(service: &McpServiceDescriptor) -> Vec<&McpSetupField> {
   service
     .setup
@@ -33,18 +27,9 @@ pub fn mcp_credential_fields(service: &McpServiceDescriptor) -> Vec<&McpSetupFie
     .collect()
 }
 
-/// The ONE credential a paste flow collects for a service, or `None` when
-/// the service does not collect exactly one. The runtime sends ONE
-/// `Authorization: Bearer` per connection, so multiple fields are
-/// collectable ONLY as alternative names for the same credential (a shared
-/// `credentialSet` id — GitHub's `GITHUB_PAT_TOKEN` and
-/// `GITHUB_PERSONAL_ACCESS_TOKEN`); genuinely distinct credentials stay NOT
-/// pasteable, fail closed.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpPasteCredential {
-  /// The field the prompt labels (the first alternative).
   pub field: McpSetupField,
-  /// Every alternative id naming the same credential, first first.
   pub field_ids: Vec<String>,
 }
 
@@ -67,11 +52,6 @@ pub fn mcp_paste_credential(service: &McpServiceDescriptor) -> Option<McpPasteCr
   })
 }
 
-/// True when selecting this catalog entry opens the inline paste panel: an
-/// HTTP endpoint that requires setup and collects EXACTLY ONE credential
-/// (possibly under several alternative names). Connect-by-OAuth stays the
-/// fresh-login path; entries without a concrete endpoint are not pasteable
-/// (no URL, no handshake to verify against).
 pub fn is_pasteable_token_service(service: &McpServiceDescriptor) -> bool {
   if service.transport.endpoint().is_none() {
     return false;
@@ -82,14 +62,8 @@ pub fn is_pasteable_token_service(service: &McpServiceDescriptor) -> bool {
   mcp_paste_credential(service).is_some()
 }
 
-/// Tokens that stay uppercase in the derived label: real acronyms, not
-/// shouty ids ("DD" is deliberately absent — it is a branding abbreviation
-/// the strip rule removes: "Datadog `DD_API_KEY`" reads as "Datadog API key").
 const FIELD_LABEL_ACRONYMS: [&str; 6] = ["api", "aws", "ci", "sdk", "cli", "id"];
 
-/// Branding prefixes never name the credential: a direct prefix of the
-/// service id ("cld" for "cloudinary") or a short uppercase abbreviation
-/// sharing the id's first letter ("DD" for "datadog").
 fn is_branding_prefix(token: &str, service_id_lower: &str) -> bool {
   let lower = token.to_lowercase();
   service_id_lower.starts_with(lower.as_str())
@@ -104,10 +78,6 @@ fn is_branding_prefix(token: &str, service_id_lower: &str) -> bool {
       ))
 }
 
-/// Human prompt label for one credential field, derived from the field id
-/// and the service identity ("GitHub personal access token"). The
-/// derivation is display copy only — it never influences what is stored or
-/// sent.
 #[must_use]
 pub fn mcp_credential_field_prompt_label(
   service: &McpServiceDescriptor,
@@ -154,9 +124,6 @@ pub fn mcp_credential_field_prompt_label(
   format!("{} {noun}", service.label)
 }
 
-/// A discoverable OAuth candidate is not a certification or a successful
-/// connection: concrete http endpoint, oauth-or-unknown strategy,
-/// setup-ready, and not pinned from a vanished record.
 pub fn fresh_mcp_login_allowed(service: &McpServiceDescriptor) -> bool {
   let Some(url) = service.transport.endpoint() else {
     return false;
@@ -171,9 +138,6 @@ pub fn fresh_mcp_login_allowed(service: &McpServiceDescriptor) -> bool {
     && !service.pinned_from_record
 }
 
-/// A concrete, safe OAuth endpoint: absolute URL, no credentials or
-/// fragment, https (or http on explicit loopback for local development),
-/// and no unresolved template placeholders.
 pub fn concrete_oauth_endpoint(endpoint: &str) -> bool {
   if endpoint.contains(['{', '}']) {
     return false;
@@ -190,7 +154,6 @@ pub fn concrete_oauth_endpoint(endpoint: &str) -> bool {
     && (parsed.scheme() == "https" || (parsed.scheme() == "http" && loopback_host))
 }
 
-/// Why a stored OAuth grant is not usable at an endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OAuthGrantUsabilityReason {
   Missing,
@@ -201,10 +164,6 @@ pub enum OAuthGrantUsabilityReason {
   ExpiredNoRefresh,
 }
 
-/// ONE shared rule for whether a stored credential is a usable OAuth grant
-/// at an endpoint: typed oauth, non-empty access, bound to exactly this
-/// endpoint, and not expired without a refresh token. Dispatch eligibility
-/// and the view states consume this predicate so their answers never drift.
 pub fn oauth_grant_usable(
   credential: Option<&AuthCredential>,
   endpoint: &str,
@@ -240,7 +199,6 @@ pub fn oauth_grant_usable(
   Ok(())
 }
 
-/// Why a stored static token credential is not usable at an endpoint.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum McpStaticTokenUsabilityReason {
   Missing,
@@ -250,10 +208,6 @@ pub enum McpStaticTokenUsabilityReason {
   EmptyBearer,
 }
 
-/// ONE shared rule for whether a stored credential is a usable pasted
-/// static token at an endpoint: typed `mcp_static_token`, bound to exactly
-/// this endpoint, with a non-empty bearer. No expiry: a static token is
-/// usable until the user removes or replaces it.
 pub fn mcp_static_token_usable(
   credential: Option<&AuthCredential>,
   endpoint: &str,
@@ -280,18 +234,13 @@ pub fn mcp_static_token_usable(
   Ok(())
 }
 
-/// Ownership of a reserved (legacy-builtin) id under a user settings
-/// shadow: one canonical owner across UI and dispatch.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ReservedOwnership {
-  /// No reserved service involved, or the settings match the canonical
-  /// entry.
   Canonical,
   Disabled,
   Conflict(String),
 }
 
-/// Reserved definitions keep one canonical owner (TS `reservedMcpOwnership`).
 pub fn reserved_mcp_ownership(
   service: Option<&McpServiceDescriptor>,
   config: Option<&McpServerConfig>,
@@ -334,21 +283,14 @@ pub fn reserved_mcp_ownership(
   }
 }
 
-/// Resolved login eligibility for one connection (TS `mcpLoginEligibility`,
-/// the paths the Rust port wires: ownership, disabled settings, setup
-/// gating, endpoint repair from installed records/credentials — the pin —
-/// and fresh catalog discovery).
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpLoginEligibility {
   pub allowed: bool,
   pub endpoint: Option<String>,
   pub setup_hint: Option<String>,
-  /// True when the resolved endpoint is the INSTALLED record/credential
-  /// endpoint, not the catalog URL (an endpoint repair).
   pub repair: bool,
 }
 
-/// Evaluate whether a fresh login may run for one connection.
 #[allow(clippy::too_many_arguments)]
 pub fn mcp_login_eligibility(
   connection_id: &str,
@@ -366,8 +308,6 @@ pub fn mcp_login_eligibility(
     setup_hint: Some(hint.to_string()),
     repair: false,
   };
-  // Deny with the service's own setup reason when it names one, else the
-  // caller's default: both setup gates answer the same question.
   let deny_setup = |default: &str| {
     service
       .and_then(|service| service.setup.reason.as_deref())
@@ -382,8 +322,6 @@ pub fn mcp_login_eligibility(
   if record.is_some_and(|record| record.attempt_id.is_some()) {
     return deny("Login in progress. Finish it or remove the account to cancel.");
   }
-  // A legacy builtin owns its name; user settings for it are the reserved
-  // path handled above (dead shadows), not a config the login uses.
   let config = if service.is_some_and(|service| service.legacy_builtin) {
     None
   } else {

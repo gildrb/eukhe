@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shape_split_sound
-#
-# PROOF: LS.shs.sound, by induction along the spec's readings, with the
-# fuel one past the chars after the place.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

@@ -1,14 +1,7 @@
-# eukhe: the proof of LAW edit_reply_conflict
-#
-# PROOF: by induction on the files before the changed one, the edit holds
-# a conflict (dc.hit: a changed file before it already does, an unchanged
-# one passes the question on); an edit with a conflict is rejected.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit/exact.bend as DocCommitExact
 
-# an edit with a changed file, anywhere, holds a conflict
 def dc.hit(pre: List<&2, Cm.Doc>, +k: Cm.Op, +x: Cm.Fault, +post: List<&2, Cm.Doc>) -> {Cm.conflict(List.append(&2, Cm.Doc, pre, Cm.Doc{k, True{}, x} <> post)) == True{} : Bool}:
   match pre:
     case Nil{}:

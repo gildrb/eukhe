@@ -13,7 +13,6 @@ use serde_json::json;
 const HAIKU_SIGNATURES: [&str; 2] = ["SIG_HAIKU_ONE", "SIG_HAIKU_TWO"];
 const CODEX_ENCRYPTED: [&str; 2] = ["ENC_CODEX_ONE", "ENC_CODEX_TWO"];
 const HAIKU_CALL: &str = "toolu_01HaikuListFilesAbcdefgh";
-/// A Codex Responses tool call: `call_id|item_id`, the item id 52 chars.
 const CODEX_CALL: &str =
   "call_Gx7Lq2VbN9pRtY4sKmWzA1cD|fc_0123456789abcdef0123456789abcdef0123456789abcdef";
 
@@ -75,9 +74,6 @@ fn codex_reasoning(id: &str, summary: &str, encrypted: &str) -> String {
     .to_string()
 }
 
-/// Haiku lists the files with a tool, Codex lists them again with a tool,
-/// and the user asks once more: the next request goes to whichever model
-/// the session switched to.
 fn switched_transcript() -> JsonValue {
   json!({
       "systemPrompt": "You are concise.",
@@ -135,7 +131,6 @@ fn builtin(provider: &str, id: &str) -> Model {
   loopback(get_builtin_model(provider, id).expect("builtin model"))
 }
 
-/// A Codex sign-in token: the account claim is all the request reads.
 fn codex_token() -> String {
   let claims = json!({ "https://api.openai.com/auth": { "chatgpt_account_id": "account" } });
   format!(
@@ -180,7 +175,6 @@ async fn completions_payload(model: &Model, reasoning: Option<ThinkingLevel>) ->
   take_payload(&captured)
 }
 
-/// `^[a-zA-Z0-9_-]{1,max}$`.
 fn is_plain_id(id: &str, max: usize) -> bool {
   !id.is_empty()
     && id.len() <= max
@@ -196,9 +190,6 @@ fn absent(payload: &JsonValue, needles: &[&str]) {
   }
 }
 
-/// Anthropic Messages: every `tool_result` answers a `tool_use` of the
-/// assistant message just before it; ids match `^[a-zA-Z0-9_-]{1,64}$`.
-/// Returns the call ids in order.
 fn anthropic_tool_ids(payload: &JsonValue) -> Vec<String> {
   let messages = payload["messages"].as_array().expect("messages");
   let mut ids = Vec::new();
@@ -230,7 +221,6 @@ fn anthropic_tool_ids(payload: &JsonValue) -> Vec<String> {
   ids
 }
 
-/// The thinking blocks the request replays.
 fn anthropic_thinking(payload: &JsonValue) -> Vec<JsonValue> {
   payload["messages"]
     .as_array()
@@ -246,9 +236,6 @@ fn anthropic_thinking(payload: &JsonValue) -> Vec<JsonValue> {
     .collect()
 }
 
-/// Responses input: every `function_call_output` answers an earlier
-/// `function_call` of the same `call_id`; call ids and item ids are
-/// plain, at most 64 chars, item ids `fc_…`. Returns the call ids.
 fn responses_tool_ids(payload: &JsonValue) -> Vec<String> {
   let input = payload["input"].as_array().expect("input");
   let mut calls = Vec::new();
@@ -288,8 +275,6 @@ fn responses_reasoning(payload: &JsonValue) -> Vec<JsonValue> {
     .collect()
 }
 
-/// Chat Completions: tool call ids plain and at most 40 chars, every tool
-/// message answers a call of the assistant message before it.
 fn completions_tool_ids(payload: &JsonValue) -> Vec<String> {
   let messages = payload["messages"].as_array().expect("messages");
   let mut ids = Vec::new();

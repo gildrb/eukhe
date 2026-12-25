@@ -1,29 +1,6 @@
-# ffi_retry_idle: the stepper of the compiled Bend core for the
-# stream-idle deadline of one watched stream (bend/retry.bend section 6;
-# crates/eukhe-ai/src/utils/stream_idle.rs `StreamIdle`): its state is the
-# model's IdleSt, kept in the Bend heap. The codec is the wire format of
-# bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    the facts of stream_idle_timeout_ms (NaN: Bool, negative:
-#           Bool, its whole part: Nat, a fraction: Bool), then the
-#           deadline in us: Nat                     reply: Maybe<Wake>
-#           (None: no deadline is armed; Some: the timer's first decision)
-#   step    an event: 0, now (life) | 1 (a hold starts) | 2, now (a hold
-#           ends) | 3, now (the timer fired)        reply: Maybe<Wake>
-#           (None: nothing to do)
-#   Wake    0 (the stream stalled) | 1, us (sleep us more from now)
-#
-# An open that arms nothing, or a malformed one, opens the shut state,
-# which answers every step with the error form; a malformed event, or one
-# with input left over, answers the error form and keeps the state.
-# laws/retry_idle.bend pins the entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./retry.bend as R
-
-# The open
-# --------
 
 type Open is Data:
   Open{nan: Bool, neg: Bool, whole: Nat, frac: Bool, d: Nat}
@@ -63,12 +40,8 @@ def get_open.go(r: W.Dec<Bool>) -> W.Dec<Open>:
     case W.Bad{}:
       W.Bad{}
 
-# the open at the start of s
 def get_open(s: String) -> W.Dec<Open>:
   get_open.go(W.get_bool(s))
-
-# The events
-# ----------
 
 def get_ev.life(r: W.Dec<Nat>) -> W.Dec<R.IdleEv>:
   match r:
@@ -111,12 +84,8 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<R.IdleEv>:
     case W.Bad{}:
       W.Bad{}
 
-# the event at the start of s
 def get_ev(s: String) -> W.Dec<R.IdleEv>:
   get_ev.go(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_wake(w: R.Wake) -> String:
   match w:
@@ -132,10 +101,6 @@ def put_reply(m: Maybe<&2, R.Wake>) -> String:
     case Some{w}:
       W.put_nat(1n, put_wake(w))
 
-# The stepper
-# -----------
-
-# a watched stream's deadline, or none (unarmed or refused)
 type St is Data:
   Live{s: R.IdleSt}
   Shut{}
@@ -167,7 +132,6 @@ def open.go(r: W.Dec<Open>) -> St & String:
     case W.Bad{}:
       (Shut{}, W.err("retry_idle: malformed open"))
 
-# open: the deadline the facts arm, and its timer's first decision
 def open(input: String) -> St & String:
   open.go(get_open(input))
 
@@ -188,7 +152,6 @@ def step.ev(s: R.IdleSt, r: W.Dec<R.IdleEv>) -> St & String:
     case W.Bad{}:
       (Live{s}, fail())
 
-# step: one event of the stream's life; the reply is what the timer does
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{s}:

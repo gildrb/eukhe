@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW shape_first_earliest
-#
-# PROOF: `first` tries the shapes in order from index 0; each shape of pre
-# answers none alone, so its search answers none and the index counts on;
-# sh answers its fit alone, so `first` answers it at the count of pre
-# (LE.sfe.go).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

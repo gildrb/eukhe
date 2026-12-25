@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_wait_step_refuses
-# A tick or the end answers the wait's turn, a Nat (JWB.jwb.wait_ok),
-# against the premise; every other read keeps the wait and answers the
-# malformed-event error form.
-
 import Base
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M

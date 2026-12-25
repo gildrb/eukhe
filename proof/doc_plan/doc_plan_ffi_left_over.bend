@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW doc_plan_ffi_left_over
-
 import Base
 import ../../bend/doc_plan.bend as Dp
 import ../../bend/ffi_doc_plan.bend as FDp
@@ -15,8 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../base/wire.bend as LWire
 import ../../laws/doc_plan.bend as DocPlan
 import ./base.bend as LADocPlan
-
-# PROOF of LAW doc_plan_ffi_left_over: the question reads back with the rest untouched (dp.reads); the rest is not empty, so the entry answers the left-over error form.
 
 def DocPlan.doc_plan_ffi_left_over(q, h, t, fit):
   match q:

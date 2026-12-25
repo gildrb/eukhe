@@ -13,28 +13,15 @@ use crate::durable::messages::{
   SESSION_SLASH_COMMAND_RESULT_CUSTOM_TYPE,
 };
 
-/// A custom message (the old `custom_message` row / `custom` role):
-/// `model` is `[UserMessage]` with the row's content when it reaches the
-/// model, absent for display-only rows (whose content then rides in
-/// `data.content`). Build drafts with [`custom_entry_draft`].
 pub static CUSTOM_ENTRY: Entry<CustomEntryData> = define("eukhe.custom");
 
-/// A user `!` bash run (the old `bashExecution` role): `model` is the
-/// `[UserMessage]` "Ran `cmd`" text, absent when excluded from context.
-/// Build drafts with [`bash_entry_draft`].
 pub static BASH_ENTRY: Entry<BashEntryData> = define("eukhe.bash");
 
-/// A summary of a branch the conversation came back from: `model` is the
-/// wrapped `[UserMessage]`, absent for an empty summary.
 pub static BRANCH_SUMMARY_ENTRY: Entry<BranchSummaryData> = define("eukhe.branch-summary");
 
-/// A `compactionSummary`-role message stored as a plain message row (not a
-/// compaction): `model` is its wrapped `[UserMessage]`.
 pub static COMPACTION_SUMMARY_ENTRY: Entry<eukhe_types::session::CompactionSummaryMessage> =
   define("eukhe.compaction-summary");
 
-/// Opaque application state (the old non-message `custom` row); never model
-/// context.
 pub static CUSTOM_STATE_ENTRY: Entry<CustomStateData> = define("eukhe.custom-state");
 
 const fn define<D>(kind: &'static str) -> Entry<D> {
@@ -45,70 +32,49 @@ const fn define<D>(kind: &'static str) -> Entry<D> {
   }
 }
 
-/// Data of a [`CUSTOM_ENTRY`]: `{customType, content?, display, details?,
-/// input?, origin?}`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomEntryData {
   pub custom_type: String,
-  /// The row's shown content: display-only rows (no `model`) and input
-  /// entries (whose `model` is the input's own user message).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub content: Option<UserContent>,
-  /// Whether the TUI shows the row.
   pub display: bool,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub details: Option<Value>,
-  /// The row is an injected custom turn's input. Current rows are the
-  /// input's own entry (its `model` is the input's user message; build
-  /// them with [`input_entry`]); older rows have no `model` and stand for
-  /// the `pi.user` entry right after them, which transcripts show as the
-  /// row only.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub input: bool,
-  /// Who produced an input entry's input (absent on other rows).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub origin: Option<InputOrigin>,
 }
 
-/// Data of a [`BASH_ENTRY`]: the old `bashExecution` fields without the
-/// timestamp.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BashEntryData {
   pub command: String,
   pub output: String,
-  /// Exit status; absent while the command is still running.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub exit_code: Option<i64>,
   pub cancelled: bool,
-  /// What the output's one bound left out of `output`.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub omitted: Option<eukhe_types::output::OmittedOutput>,
-  /// Where the complete output is stored.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub artifact: Option<String>,
-  /// True keeps the run out of model context (`!!` prefix).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub exclude_from_context: Option<bool>,
 }
 
-/// Data of a [`BRANCH_SUMMARY_ENTRY`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BranchSummaryData {
   pub summary: String,
-  /// The entry the conversation came back from.
   pub from_id: String,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub details: Option<Value>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub from_hook: Option<bool>,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
 }
 
-/// Data of a [`CUSTOM_STATE_ENTRY`].
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CustomStateData {
@@ -117,8 +83,6 @@ pub struct CustomStateData {
   pub data: Option<Value>,
 }
 
-/// Whether custom messages of `custom_type` stay out of model context
-/// (display-only bookkeeping, excluded when converting to LLM messages).
 #[must_use]
 pub fn is_display_only_custom_type(custom_type: &str) -> bool {
   matches!(
@@ -147,13 +111,7 @@ pub fn is_display_only_custom_type(custom_type: &str) -> bool {
   )
 }
 
-/// The [`CUSTOM_ENTRY`] draft of a custom message. A model-visible type gets
-/// `model: [UserMessage]` (text content becomes one text block, as the old
-/// `convert_to_llm` sent it); a display-only type keeps `content` in data.
-///
 /// # Errors
-///
-/// `details` is not strict JSON.
 pub fn custom_entry_draft(
   custom_type: impl Into<String>,
   content: UserContent,
@@ -188,13 +146,7 @@ pub fn custom_entry_draft(
   })
 }
 
-/// The [`CUSTOM_ENTRY`] an injected custom turn's input is placed as (the
-/// input's `entry`): the input's user message is the entry's `model`, the
-/// row's `content` its shown content (see [`CustomEntryData::input`]).
-///
 /// # Errors
-///
-/// `details` is not strict JSON.
 pub fn input_entry(
   custom_type: impl Into<String>,
   content: UserContent,
@@ -216,7 +168,6 @@ pub fn input_entry(
   })
 }
 
-/// Who produced a placed input. Older custom inputs omit the user's origin.
 pub(crate) fn input_origin(entry: &EntryRecord) -> Result<InputOrigin, JsonError> {
   if entry.kind == USER_ENTRY.kind() {
     return Ok(UserData::decode(entry.data.as_ref())?.origin);
@@ -225,8 +176,6 @@ pub(crate) fn input_origin(entry: &EntryRecord) -> Result<InputOrigin, JsonError
   Ok(data.origin.unwrap_or(InputOrigin::User))
 }
 
-/// Whether `entry` is a placed input: a `pi.user` entry, or a
-/// [`CUSTOM_ENTRY`] input entry carrying the input's user message.
 #[must_use]
 pub fn is_input_entry(entry: &EntryRecord) -> bool {
   if entry.kind == USER_ENTRY.kind() {
@@ -242,7 +191,6 @@ pub fn is_input_entry(entry: &EntryRecord) -> bool {
       == Some(true)
 }
 
-/// The user's messages in `entry`, in order.
 pub(super) fn user_contents(entry: &EntryRecord) -> impl Iterator<Item = &UserContent> {
   entry
     .model
@@ -254,11 +202,6 @@ pub(super) fn user_contents(entry: &EntryRecord) -> impl Iterator<Item = &UserCo
     })
 }
 
-/// An engine's own input placed as a `pi.user` entry (its origin has an
-/// [`InputOrigin::hidden_custom_type`]): the autonomous and Director
-/// continuations (and the removed goal's, in old sessions), the quota and
-/// compaction resumes. The entry stays the
-/// model's user input; transcripts show it as a hidden custom message.
 #[derive(Debug, Clone, PartialEq)]
 pub struct HiddenInput<'a> {
   pub custom_type: &'static str,
@@ -267,16 +210,12 @@ pub struct HiddenInput<'a> {
 }
 
 impl HiddenInput<'_> {
-  /// The `details` of its hidden custom message: `{origin}`.
   #[must_use]
   pub fn details(&self) -> Value {
     serde_json::json!({ "origin": self.origin })
   }
 }
 
-/// The [`HiddenInput`] of `entry`; `None` for every other entry (a
-/// person's input among them, and a `pi.user` entry whose data does not
-/// decode).
 #[must_use]
 pub fn hidden_input(entry: &EntryRecord) -> Option<HiddenInput<'_>> {
   if entry.kind != USER_ENTRY.kind() {
@@ -294,8 +233,6 @@ pub fn hidden_input(entry: &EntryRecord) -> Option<HiddenInput<'_>> {
   })
 }
 
-/// The shown content of a custom entry: `data.content`, else its model
-/// message's content.
 #[must_use]
 pub fn custom_entry_content<'a>(
   model: Option<&'a [Message]>,
@@ -310,7 +247,6 @@ pub fn custom_entry_content<'a>(
   }
 }
 
-/// The model text of a bash run (`bash_execution_to_text`).
 #[must_use]
 pub fn bash_entry_text(data: &BashEntryData) -> String {
   bash_execution_to_text(&eukhe_types::session::BashExecutionMessage {
@@ -325,12 +261,7 @@ pub fn bash_entry_text(data: &BashEntryData) -> String {
   })
 }
 
-/// The [`BASH_ENTRY`] draft of a bash run: `model` is one user text message
-/// unless the run is excluded from context.
-///
 /// # Errors
-///
-/// The data is not strict JSON (never for these field types).
 pub fn bash_entry_draft(data: BashEntryData, timestamp: u64) -> Result<EntryDraft, JsonError> {
   let model = (!data.exclude_from_context.unwrap_or(false)).then(|| {
     vec![user_message(

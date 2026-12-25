@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW edit_reports_what_landed
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit
 
-# Edit
-# ----
-
-# with no publish, the reply applies no file
 def pc.none_applied(fs: List<&2, Cm.Doc>, +n: Nat) -> {Cm.applied(Cm.report(fs, Nil{}), n) == Nil{} : List<&2, Nat>}:
   match fs:
     case Nil{}:
@@ -23,7 +17,6 @@ def pc.step(-f: Cm.Doc, +rest: List<&2, Cm.Doc>, +n: Nat, o: Cm.Out, ih: {Cm.app
     case Cm.Failed{}:
       pc.none_applied(rest, 1n+n)
 
-# the reply built from the publishes applies the files that landed
 def pc.reported(fs: List<&2, Cm.Doc>, +n: Nat) -> {Cm.applied(Cm.report(fs, Cm.run(fs)), n) == Cm.landed.go(fs, n) : List<&2, Nat>}:
   match fs:
     case Nil{}:
@@ -52,18 +45,8 @@ def pc.pick(c: Bool, +fs: List<&2, Cm.Doc>) -> {Cm.reported(Cm.reply.pick(c, fs)
     case False{}:
       pc.go(fs)
 
-# the law edit_reports_what_landed
 def pc.reports_what_landed(+fs: List<&2, Cm.Doc>) -> {Cm.reported(Cm.reply(fs)) == Cm.landed(fs) : List<&2, Nat>}:
   pc.pick(Cm.conflict(fs), fs)
-
-# ---- documents_laws ----
-
-# proof_documents_laws: the fills of the laws of LAWS.bend section documents
-# (as Laws.<law>). The lemmas are in PROOF.bend section documents (edits,
-# writes, moves, temporary files, seen lines, grep, continuations, tags)
-# and PROOF.bend section doc_lines (lines and their endings).
-
-# (F1, F9) An edit of many files
 
 def DocCommit.edit_reports_what_landed(fs):
   pc.reports_what_landed(fs)

@@ -12,7 +12,6 @@ use crate::harness::TaskAbortResult;
 use crate::session::SessionError;
 use crate::types::{TaskOutcome, TaskOutcomeStatus, TaskState, TaskStatus};
 
-/// `{ status: "completed", result: "parent" }`.
 fn completed_parent() -> TaskOutcome {
   TaskOutcome::Completed {
     result: json(r#""parent""#),
@@ -127,14 +126,12 @@ async fn keeps_holding_for_ordinary_work_created_during_the_hold() {
   harness.close(context()).await.unwrap();
 }
 
-/// How the parent of [`aborts_the_work_below`] decides its held outcome.
 #[derive(Clone, Copy)]
 enum Held {
   Failure,
   SchedulerFault,
 }
 
-/// TS ``aborts the work below ${label}, then finishes with the held outcome``.
 async fn aborts_the_work_below(held: Held) {
   let script = Script::new();
   let Opened { harness, root, .. } = open_memory_nodes(&script).await;

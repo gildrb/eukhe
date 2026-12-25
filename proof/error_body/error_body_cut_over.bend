@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW error_body_cut_over
-#
-# PROOF: the code's units are JS `length` (LA.ebu.units); the whole text
-# has at least the units of kept then c (LA.ebu.snoc), past the cap, so it
-# is cut; the code's prefix within the cap stops before c (LA.ebu.prefix:
-# kept fits, kept then c does not), and the marker counts the units past
-# the cap.
-
 import Base
 import ../../bend/error_body.bend as Eb
 import ../../laws/error_body.bend as ErrorBody

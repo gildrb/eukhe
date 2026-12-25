@@ -27,8 +27,6 @@ fn frame_text(session: &str, width: u16, height: u16) -> Vec<String> {
   while let eukhe_tui::session::SessionEvent::Item(item) = stream.poll().expect("poll") {
     view.push(item);
   }
-  // Pin the terminal-capability gate: the fixture asserts the legacy link
-  // form regardless of the host terminal the test run happens to use.
   eukhe_tui::hyperlinks::set_hyperlinks_override(Some(false));
   let rows = eukhe_tui::app::render_frame_text(&mut view, width, height);
   eukhe_tui::hyperlinks::set_hyperlinks_override(None);
@@ -58,14 +56,10 @@ fn replayed_table_renders_boxed_aligned_rows() {
       == 4,
     "top, header, row, and bottom borders: {flat}"
   );
-  // Links render the legacy observability form under the gate (tmux
-  // parity): the label, then the bracketed URL in the dim slot.
   assert!(
     flat.contains("docs [https://example.com/docs]"),
     "link row: {flat}"
   );
-  // The second link wraps mid-row at this width, so only its URL tail
-  // stays contiguous.
   assert!(flat.contains("example.com/log]"), "link row 2: {flat}");
 }
 

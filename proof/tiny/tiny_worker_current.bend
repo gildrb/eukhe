@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tiny_worker_current
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny
@@ -16,11 +14,6 @@ def pn.eq_true(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, pn.eq_true(p, q, h))
 
-# Workers
-# -------
-
-# a need leaves a worker with its own tag: a join keeps a worker of
-# the same tag, a replace starts one with the need's tag
 def pn.need_tag(b: Bool, +p: Nat, +tag: Nat, +o: Nat, +t: Nat, eb: {Nat.is_eq(t, tag) == b : Bool}) -> {Tn.W.tag(Tn.need.w(b, p, tag, Tn.Worker{o, t})) == Some{tag} : Maybe<&2, Nat>}:
   match b:
     case True{}:
@@ -28,7 +21,6 @@ def pn.need_tag(b: Bool, +p: Nat, +tag: Nat, +o: Nat, +t: Nat, eb: {Nat.is_eq(t,
     case False{}:
       {==}
 
-# the worker's tag after events is the last tag along them
 def pn.cur(es: List<&2, Tn.Ev>, +w: Tn.W) -> {Tn.W.tag(Tn.run(es, w)) == Tn.last_tag(es, Tn.W.tag(w)) : Maybe<&2, Nat>}:
   match es:
     case Nil{}:

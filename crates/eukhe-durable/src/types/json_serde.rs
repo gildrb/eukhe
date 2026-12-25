@@ -3,7 +3,6 @@ use std::sync::Arc;
 use eukhe_chord::json::{JsonObject, JsonValue};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
-/// `Arc<JsonObject>` as a JSON object, shared without copying.
 pub(crate) mod object {
   use super::{Arc, Deserialize, Deserializer, JsonObject, JsonValue, Serializer};
 
@@ -21,7 +20,6 @@ pub(crate) mod object {
   }
 }
 
-/// `Option<Arc<JsonObject>>`; absent is `None`.
 pub(crate) mod option_object {
   use super::{Arc, Deserialize, Deserializer, JsonObject, JsonValue, Serializer};
 
@@ -47,9 +45,6 @@ pub(crate) mod option_object {
   }
 }
 
-/// An optional field whose present value is kept even when it is `null`
-/// (`Option<JsonValue>` would read `null` as absent). Use with
-/// `#[serde(default)]`.
 pub(crate) fn present<'de, D, T>(deserializer: D) -> Result<Option<T>, D::Error>
 where
   D: Deserializer<'de>,
@@ -58,7 +53,6 @@ where
   T::deserialize(deserializer).map(Some)
 }
 
-/// The object inside `value`, or a deserialization error.
 pub(crate) fn into_object<E: serde::de::Error>(value: JsonValue) -> Result<Arc<JsonObject>, E> {
   match value {
     JsonValue::Object(object) => Ok(object),
@@ -66,7 +60,6 @@ pub(crate) fn into_object<E: serde::de::Error>(value: JsonValue) -> Result<Arc<J
   }
 }
 
-/// Serialize an `Arc<JsonObject>` field value inside a hand-written struct serializer.
 pub(crate) struct ObjectRef<'a>(pub(crate) &'a JsonObject);
 
 impl Serialize for ObjectRef<'_> {
@@ -75,7 +68,6 @@ impl Serialize for ObjectRef<'_> {
   }
 }
 
-/// Reject a field a TS union member declares `?: never`.
 pub(crate) fn forbidden<E: serde::de::Error, T>(
   field: Option<&T>,
   name: &str,
@@ -87,7 +79,6 @@ pub(crate) fn forbidden<E: serde::de::Error, T>(
   Ok(())
 }
 
-/// Require a field a TS union member declares as present.
 pub(crate) fn required<E: serde::de::Error, T>(
   field: Option<T>,
   name: &str,

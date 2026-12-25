@@ -1,14 +1,9 @@
-# eukhe: lemmas shared by the proofs of area dash_policy: the code's
-# char-by-char comparison is the spec's text_same, places compare, and an
-# answer that is Some{k} is k
-
 import Base
 import ../../bend/dash_policy.bend as Dp
 import ../../laws/base.bend as LawsBase
 import ../../laws/dash_policy.bend as DashPolicy
 import ../base/staging.bend as LStg
 
-# the code's comparison is the spec's text_same
 def dpb.same(a: String, b: String) -> {Dp.same(a, b) == LawsBase.text_same(a, b) : Bool}:
   match a b:
     case SNil{} SNil{}:
@@ -21,11 +16,9 @@ def dpb.same(a: String, b: String) -> {Dp.same(a, b) == LawsBase.text_same(a, b)
       %dpb.same(u, v) : {Bool.and(Char.is_eq(x, y), Dp.same(u, v)) == Bool.and(Char.is_eq(x, y), _) : Bool}
       {==}
 
-# the code's comparison is equality
 def dpb.same_eq(+a: String, +b: String, e: {Dp.same(a, b) == True{} : Bool}) -> {a == b : String}:
   LStg.stg.same_eq(a, b, Equal.trans(Bool, LawsBase.text_same(a, b), Dp.same(a, b), True{}, Equal.sym(Bool, Dp.same(a, b), LawsBase.text_same(a, b), dpb.same(a, b)), e))
 
-# two places are the same place
 def dpb.ceq(a: DashPolicy.DpClass, b: DashPolicy.DpClass) -> Bool:
   match a:
     case DashPolicy.DpCatalog{}:
@@ -80,7 +73,6 @@ def dpb.ceq_eq(a: DashPolicy.DpClass, b: DashPolicy.DpClass, e: {dpb.ceq(a, b) =
         case DashPolicy.DpOwned{}:
           {==}
 
-# the value inside an answer, d if none
 def dpb.get(m: Maybe<&2, DashPolicy.DpClass>, d: DashPolicy.DpClass) -> DashPolicy.DpClass:
   match m:
     case None{}:
@@ -98,12 +90,10 @@ def dpb.M.If(m: Maybe<&2, DashPolicy.DpClass>, G: Type) -> Type:
     case Some{x}:
       G
 
-# no answer is not an answer
 def dpb.none_some(-G: Type, -b: DashPolicy.DpClass, e: {None{} == Some{b} : Maybe<&2, DashPolicy.DpClass>}) -> G:
   %e : dpb.M.If(_, G)
   Unit{}
 
-# an answer that is k, as a test
 def dpb.is(m: Maybe<&2, DashPolicy.DpClass>, k: DashPolicy.DpClass) -> Bool:
   match m:
     case None{}:

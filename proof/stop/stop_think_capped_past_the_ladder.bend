@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_capped_past_the_ladder
-#
-# PROOF: a row of long + 1 + x is neither below long nor equal to it (by induction on long), so the ladder has no note left and quits.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery
@@ -9,7 +5,6 @@ import ../../bend/run/decision.bend as RnDecision
 import ./base/recover.bend as LR
 import ../../laws/stop/recover.bend as StopRecover
 
-# a row past j + x is not below j
 def ptl.not_below(+j: Nat, +x: Nat) -> {RnRecovery.below(1n+Nat.add(j, x), j) == False{} : Bool}:
   match j:
     case 0n:
@@ -17,7 +12,6 @@ def ptl.not_below(+j: Nat, +x: Nat) -> {RnRecovery.below(1n+Nat.add(j, x), j) ==
     case 1n++i:
       ptl.not_below(i, x)
 
-# a row past j + x is not j
 def ptl.not_eq(+j: Nat, +x: Nat) -> {Nat.is_eq(1n+Nat.add(j, x), j) == False{} : Bool}:
   match j:
     case 0n:

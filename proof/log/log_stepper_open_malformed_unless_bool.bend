@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_stepper_open_malformed_unless_bool
-#
-# A Bool that reads gives the prefix of the input (wire_bool_exact); no
-# Bool answers the malformed open, which the premise refutes.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg

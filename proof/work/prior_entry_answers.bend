@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW prior_entry_answers
-# The run's flag computes once split; the stalls and the work read back
-# by the wire's round trip.
-
 import Base
 import ../../laws/work.bend as Work
 import ../../bend/ffi_work.bend as FW

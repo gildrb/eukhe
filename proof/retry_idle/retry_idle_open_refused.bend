@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_idle_open_refused
-# An open read whole answers nothing to do (shut) or the model's open, no
-# error form either way (LA.ri.reply_ok); every other input shuts the
-# stepper with the malformed open.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -18,7 +14,6 @@ def orf.armed(b: Bool, +d: Nat) -> {LawsBase.wire_opens_err(RetryIdle.ri_reply(F
     case False{}:
       {==}
 
-# an open read with nothing after it is answered with no error form
 def orf.fin(o: Fi.Open, err: {LawsBase.wire_opens_err(RetryIdle.ri_reply(Fi.open.end(True{}, o))) == True{} : Bool}) -> {Fi.open.end(True{}, o) == (Fi.Shut{}, Wr.err("retry_idle: malformed open")) : Fi.St & String}:
   match o:
     case Fi.Open{+nan, +neg, +whole, +frac, +dd}:

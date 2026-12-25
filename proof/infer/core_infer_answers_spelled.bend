@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_infer_answers_spelled
-#
-# PROOF: the spelled request is the entry's encoding (IS.is.req), which
-# reads back whole (round trip), so with nothing left the entry answers
-# its reply, the spelled reply of the model's plan (IS.is.answer).
-
 import Base
 import ../../bend/ffi_infer.bend as FIn
 import ../../laws/infer.bend as Infer

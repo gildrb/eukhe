@@ -1,7 +1,6 @@
 use super::{cls, contraction_end, newline, punct_end, word_end, ws_end};
 use crate::utok::utf::Unit;
 
-/// End of the piece starting at `pos` (`pos < units.len()`).
 pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   let e = contraction_end(units, pos);
   if e > pos {
@@ -12,7 +11,6 @@ pub(crate) fn next_piece<U: Unit>(units: &[U], pos: usize) -> usize {
   }
   let (c, n) = U::decode(units, pos);
   if cls::is_number(c) {
-    // `\p{N}`: exactly one codepoint.
     return pos + n;
   }
   let punctuation = |c| cls::punctuation(c) && !cls::is_mark(c);

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_clock
-#
-# PROOF: the request tag and the settings read back; the cut clock
-# decodes to Bad (LA.ct.clock), so the verdict answers the clock error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

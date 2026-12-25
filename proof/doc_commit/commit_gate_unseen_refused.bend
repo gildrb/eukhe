@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_gate_unseen_refused
-#
-# PROOF: the gate goes on exactly when the shipped membership finds the digest (dcf.go_m), which finds it only in a place of its own text (dcq.mem_only).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_note_ffi_left_over_exact
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/retry_note.bend as Rn
@@ -13,8 +11,6 @@ import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/wire.bend as LWire
 import ../../laws/retry_note.bend as RetryNote
 import ./base.bend as LARetryNote
-
-# PROOF of LAW retry_note_ffi_left_over_exact: the left-over error comes only from a request the decoder read with input after it; what the decoder reads is spelled, and so is that input (rn.pr), and it fits the wire (rn.fr). A malformed request answers another text, and a whole request a spelled text, never an error form (rn.put_not_err).
 
 def rn.lo(-s: String, d: Wr.Dec<FRn.Req>, pr: LARetryNote.rn.PR(s, d), fr: LARetryNote.rn.FR(d), e: {FRn.ffi.got(d) == Wr.err("retry_note: input left after the request") : String}) -> Sigma<&1, &1, RetryNote.LeftOver, w => {s == RetryNote.spell_left_over(w) : String} & {RetryNote.req_fits(RetryNote.left_req(w)) == True{} : Bool}>:
   match d:

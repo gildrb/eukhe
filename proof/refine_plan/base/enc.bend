@@ -1,6 +1,3 @@
-# eukhe: lemmas of the refine_plan entry proofs: the entry's reply
-# encoders are the spec spellers (rpe.*), and no reply opens with 'E'
-
 import Base
 import ../../../bend/refine_plan.bend as Rp
 import ../../../bend/ffi_refine_plan.bend as FRp
@@ -12,9 +9,6 @@ import ../../base/wire_dec.bend as LE
 import ../../base/staging.bend as LStg
 import ../../base/bool.bend as LBool
 import ../../base/logic/bool.bend as LLogicBool
-
-# Encoders
-# --------
 
 def rpe.verb(x: Rp.Verb, rest: String) -> {FRp.put_verb(x, rest) == E.rp_w_verb(x, rest) : String}:
   match x:
@@ -158,9 +152,6 @@ def rpe.step(x: Rp.Step, +rest: String) -> {FRp.put_step(x, rest) == E.rp_w_step
     case Rp.TNo{+v1}:
       {==}
 
-# Replies never open with 'E'
-# ---------------------------
-
 def rpe.plan_ok(p: Rp.Plan) -> {LawsBase.wire_opens_err(FRp.put_plan(p, "")) == False{} : Bool}:
   match p:
     case Rp.Plan{+rows, cs}:
@@ -185,7 +176,6 @@ def rpe.step_ok(x: Rp.Step) -> {LawsBase.wire_opens_err(FRp.put_step(x, "")) == 
     case Rp.TNo{t}:
       {==}
 
-# every answer opens with a count, a length, a tag or a Bool: never 'E'
 def rpe.reply_ok(q: FRp.Req) -> {LawsBase.wire_opens_err(FRp.answer(q)) == False{} : Bool}:
   match q:
     case FRp.QIds{+eds}:

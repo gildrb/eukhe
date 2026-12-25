@@ -9,17 +9,11 @@ pub use wire::WireError;
 use std::fmt;
 use std::string::FromUtf8Error;
 
-/// Why an entry of the compiled core answered no reply.
 #[derive(Debug)]
 pub enum CallError {
-  /// The core's segments do not have the shapes `c/shim.c` expects:
-  /// `c/core.c` and the shim are out of step (`make bend-core`).
   Abi,
-  /// The stepper's state is gone.
   StaleHandle,
-  /// The shim's state table could not grow.
   OutOfMemory,
-  /// The reply was not UTF-8.
   InvalidUtf8(FromUtf8Error),
 }
 
@@ -45,8 +39,6 @@ impl std::error::Error for CallError {
   }
 }
 
-/// Why a rule of the compiled core answered no decision: the call failed,
-/// or the request or the reply did not fit the wire format.
 #[derive(Debug)]
 pub enum Error {
   Call(CallError),
@@ -83,30 +75,12 @@ impl From<WireError> for Error {
   }
 }
 
-/// The reply of `entry`'s `ffi` to `input`.
-///
 /// # Errors
-///
-/// [`CallError::Abi`] when the core and the shim are out of step, and
-/// [`CallError::InvalidUtf8`] when the reply is not UTF-8.
 pub fn call(entry: Entry, input: &str) -> Result<String, CallError> {
   ffi::call(entry.id(), input)
 }
 
-/// The value of a core call on input eukhe itself encoded: the one place
-/// eukhe panics on a failure of the compiled core.
-///
-/// A caller that encodes its own request (every number in range: it
-/// saturates or validates first) can meet a [`CallError`] or a
-/// [`WireError`] only from an inconsistent build: the Bend decoders are
-/// proven on the wire round trip (`laws/wire.bend`), the Rust
-/// codec is tested through the FFI against them, and `make
-/// bend-core-check` keeps `c/core.c` in step with `bend/`. A caller that
-/// already returns a `Result` propagates the [`Error`] instead.
-///
 /// # Panics
-///
-/// When `result` is an error: the message names `entry` and the error.
 pub fn expect_core<T, E: Into<Error>>(entry: Entry, result: Result<T, E>) -> T {
   match result {
     Ok(value) => value,
@@ -117,18 +91,7 @@ pub fn expect_core<T, E: Into<Error>>(entry: Entry, result: Result<T, E>) -> T {
   }
 }
 
-/// The reply of `entry` to the request `write` writes, read by `read`
-/// (which must read all of it): one [`call`] on a request the caller
-/// encodes itself.
-///
-/// The caller writes its numbers saturated at [`wire::NAT_MAX`] and its
-/// strings below [`wire::STR_MAX`], so a failure can only mean an
-/// inconsistent build: [`expect_core`] reports it.
-///
 /// # Panics
-///
-/// When the request does not fit the wire format, the call fails, or the
-/// reply does not read as `read` expects (an inconsistent build).
 pub fn decide<T>(
   entry: Entry,
   write: impl FnOnce(&mut wire::Writer),
@@ -137,9 +100,6 @@ pub fn decide<T>(
   expect_core(entry, entry.try_decide(write, read))
 }
 
-/// One encoded request sent to the core and its reply decoded whole: the
-/// one pipeline every [`Entry`] and [`Stepper`] call runs. A typed reply is
-/// valid only if its decoder consumed the whole frame.
 fn round_trip<T>(
   request: &mut wire::Writer,
   send: impl FnOnce(&str) -> Result<String, CallError>,
@@ -159,12 +119,7 @@ impl Entry {
     self.query(&mut writer, read)
   }
 
-  /// Send `request` once and decode the entire reply.
-  ///
   /// # Errors
-  ///
-  /// Propagates encoding, [`call`] and decoding errors, including any
-  /// trailing bytes left by `read`.
   pub fn query<T>(
     self,
     request: &mut wire::Writer,
@@ -173,11 +128,7 @@ impl Entry {
     round_trip(request, |input| call(self, input), read)
   }
 
-  /// [`Self::query`] for inputs whose bounds the caller has established.
-  ///
   /// # Panics
-  ///
-  /// As [`expect_core`] on an inconsistent build.
   pub fn evaluate<T>(
     self,
     request: &mut wire::Writer,
@@ -187,10 +138,6 @@ impl Entry {
   }
 }
 
-/// A state of an entry's stepper, kept in the Bend heap. Each input replaces
-/// it with the state the entry's `step` answers; dropping it frees it. The
-/// state belongs to the entry it was opened for, which every call of it
-/// names for the error and the entry's name.
 #[derive(Debug)]
 pub struct Stepper {
   entry: Entry,
@@ -198,35 +145,18 @@ pub struct Stepper {
 }
 
 impl Stepper {
-  /// Opens a state of `entry`'s stepper from `input`; answers it and the
-  /// reply of the entry's `open` (a malformed `input` opens the entry's
-  /// error state, and the reply is the wire error form).
-  ///
   /// # Errors
-  ///
-  /// [`CallError::Abi`] and [`CallError::InvalidUtf8`] as for [`call`];
-  /// [`CallError::OutOfMemory`] when the shim's state table cannot grow.
   pub fn open(entry: Entry, input: &str) -> Result<(Stepper, String), CallError> {
     let (handle, reply) = ffi::open(entry.id(), input)?;
     Ok((Stepper { entry, handle }, reply))
   }
 
-  /// Feeds `input` to the state; answers the reply of the entry's `step`.
-  ///
   /// # Errors
-  ///
-  /// [`CallError::InvalidUtf8`] when the reply is not UTF-8 (the state has
-  /// still moved on); [`CallError::StaleHandle`] if the shim lost the state.
   pub fn step(&mut self, input: &str) -> Result<String, CallError> {
     ffi::step(self.handle, input)
   }
 
-  /// Open a state and decode its entire first reply. A failed decode
-  /// drops the state before it can reach the caller.
-  ///
   /// # Errors
-  ///
-  /// Propagates encoding, [`Self::open`] and reply errors.
   pub fn open_with<T>(
     entry: Entry,
     write: impl FnOnce(&mut wire::Writer),
@@ -238,12 +168,7 @@ impl Stepper {
     Ok((stepper, wire::read_reply(&reply, read)?))
   }
 
-  /// The reply of the state's `step` to the request `write` writes, read
-  /// whole by `read`; the one way a rule feeds its state.
-  ///
   /// # Panics
-  ///
-  /// As [`decide`].
   pub fn decide<T>(
     &mut self,
     write: impl FnOnce(&mut wire::Writer),
@@ -252,12 +177,7 @@ impl Stepper {
     expect_core(self.entry, self.try_decide(write, read))
   }
 
-  /// Advance the state once and decode the entire reply.
-  ///
   /// # Errors
-  ///
-  /// Encoding errors leave the state untouched. A reply error after a
-  /// successful [`Self::step`] leaves the state advanced.
   pub fn try_decide<T>(
     &mut self,
     write: impl FnOnce(&mut wire::Writer),

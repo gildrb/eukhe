@@ -1,12 +1,7 @@
-# eukhe: lemmas the proofs of area admission share: admission/bit
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../logic.bend as LALogic
 import ./terms.bend as AT
-
-# Counting
-# --------
 
 def ad.bit_comm(a: Bool, b: Bool, -x: Nat) -> {Ad.bit(a, Ad.bit(b, x)) == Ad.bit(b, Ad.bit(a, x)) : Nat}:
   match a b:
@@ -19,7 +14,6 @@ def ad.bit_comm(a: Bool, b: Bool, -x: Nat) -> {Ad.bit(a, Ad.bit(b, x)) == Ad.bit
     case False{} False{}:
       {==}
 
-# a ticket's new status counts in its place
 def ad.cnt_put(+m: Ad.Mode, +c: Ad.Cls, t: List<&2, Ad.Tk>, +k: Nat, +x: Ad.Sts) -> {Ad.bit(LALogic.ad.at(m, c, Ad.get(t, k)), Ad.cnt(m, c, Ad.put(t, k, x))) == Ad.bit(LALogic.ad.at(m, c, LALogic.ad.set(Ad.get(t, k), x)), Ad.cnt(m, c, t)) : Nat}:
   match t:
     case Nil{}:
@@ -36,10 +30,6 @@ def ad.cnt_put(+m: Ad.Mode, +c: Ad.Cls, t: List<&2, Ad.Tk>, +k: Nat, +x: Ad.Sts)
           %Equal.sym(Nat, Ad.bit(ha, Ad.cnt(m, c, Ad.put(r, p, x))), Ad.bit(hs, Ad.cnt(m, c, r)), ad.cnt_put(m, c, r, p, x)) : {Ad.bit(hh, _) == Ad.bit(hs, Ad.bit(hh, Ad.cnt(m, c, r))) : Nat}
           ad.bit_comm(hh, hs, Ad.cnt(m, c, r))
 
-# A grant
-# -------
-
-# the grant passes a ticket that is not the oldest waiter of class c
 def ad.mark_skip(+m: Ad.Mode, +d: Ad.Cls, +c: Ad.Cls, +h: Ad.Tk, +r: List<&2, Ad.Tk>, ih: {Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Queued{}}), Ad.cnt(m, d, Ad.mark(c, r))) == Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Granted{}}), Ad.cnt(m, d, r)) : Nat}) -> {Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Queued{}}), Ad.bit(Ad.hit(m, d, h), Ad.cnt(m, d, Ad.mark(c, r)))) == Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Granted{}}), Ad.bit(Ad.hit(m, d, h), Ad.cnt(m, d, r))) : Nat}:
   +hq = Ad.hit(m, d, Ad.Tk{c, Ad.Queued{}})
   +hg = Ad.hit(m, d, Ad.Tk{c, Ad.Granted{}})
@@ -48,7 +38,6 @@ def ad.mark_skip(+m: Ad.Mode, +d: Ad.Cls, +c: Ad.Cls, +h: Ad.Tk, +r: List<&2, Ad
   %Equal.sym(Nat, Ad.bit(hq, Ad.cnt(m, d, Ad.mark(c, r))), Ad.bit(hg, Ad.cnt(m, d, r)), ih) : {Ad.bit(hh, _) == Ad.bit(hg, Ad.bit(hh, Ad.cnt(m, d, r))) : Nat}
   ad.bit_comm(hh, hg, Ad.cnt(m, d, r))
 
-# a grant to class c turns one waiter of c into a slot held
 def ad.cnt_mark(+m: Ad.Mode, +d: Ad.Cls, t: List<&2, Ad.Tk>, +c: Ad.Cls, nz: {Ad.isz(Ad.cnt(Ad.Waiting{}, c, t)) == False{} : Bool}) -> {Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Queued{}}), Ad.cnt(m, d, Ad.mark(c, t))) == Ad.bit(Ad.hit(m, d, Ad.Tk{c, Ad.Granted{}}), Ad.cnt(m, d, t)) : Nat}:
   match t:
     case Nil{}:
@@ -76,9 +65,6 @@ def ad.cnt_mark(+m: Ad.Mode, +d: Ad.Cls, t: List<&2, Ad.Tk>, +c: Ad.Cls, nz: {Ad
         case _ Ad.Ended{}:
           ad.mark_skip(m, d, c, Ad.Tk{hc, Ad.Ended{}}, r, ad.cnt_mark(m, d, r, c, nz))
 
-# Every op keeps the invariant
-# ----------------------------
-
 def ad.bit_off(-b: Bool, -x: Nat, off: {b == False{} : Bool}) -> {Ad.bit(b, x) == x : Nat}:
   %Equal.sym(Bool, b, False{}, off) : {Ad.bit(_, x) == x : Nat}
   {==}
@@ -87,7 +73,6 @@ def ad.put_at(+m: Ad.Mode, +cc: Ad.Cls, +ts: List<&2, Ad.Tk>, +k: Nat, +x: Ad.St
   %e : {Ad.bit(LALogic.ad.at(m, cc, _), Ad.cnt(m, cc, Ad.put(ts, k, x))) == Ad.bit(LALogic.ad.at(m, cc, LALogic.ad.set(_, x)), Ad.cnt(m, cc, ts)) : Nat}
   ad.cnt_put(m, cc, ts, k, x)
 
-# ending ticket k drops it from its count
 def ad.end_cnt(m: Ad.Mode, +cc: Ad.Cls, +ts: List<&2, Ad.Tk>, +k: Nat, +c: Ad.Cls, +s: Ad.Sts, e: {Ad.get(ts, k) == Some{Ad.Tk{c, s}} : Maybe<&2, Ad.Tk>}) -> {Ad.bit(Ad.hit(m, cc, Ad.Tk{c, s}), Ad.cnt(m, cc, Ad.put(ts, k, Ad.Ended{}))) == Ad.cnt(m, cc, ts) : Nat}:
   match m:
     case Ad.Holding{}:

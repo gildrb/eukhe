@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_ffi_res_reads_spelled
-#
-# PROOF of LAW command_ffi_res_reads_spelled: the spelled resolve reply is
-# the entry's own encoding (a list of strings is spelled as the entry
-# writes it: LACommandEntry.ce_strs), so the round trip reads it back
-# (command_ffi_res_round_trip).
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

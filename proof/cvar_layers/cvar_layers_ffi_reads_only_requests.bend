@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cvar_layers_ffi_reads_only_requests
-#
-# PROOF: whatever the entry's decoder reads is a spelled request that fits,
-# then its rest (LR.clr.ask); an answer that is no error comes from a
-# request read whole, nothing left, and is the entry's answer, which the
-# laws' spellers write (LCl.cl.answer).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar_layers.bend as FCL

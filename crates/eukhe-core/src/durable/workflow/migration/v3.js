@@ -53,7 +53,6 @@ function pipeline(items, ...stages) {
 }
 
 async function __wfSettled() {
-  // Match v3's original update barrier before adding any new host call.
   await Promise.all(__wfUpdates.map((update) => update.then(__wfIgnore, __wfIgnore)));
   if (__wfLegacyStoreCommitted) {
     __codemodeStoreBoundaryV1();

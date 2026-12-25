@@ -1,8 +1,3 @@
-# eukhe: every reading of a place is a split (laws/shape/match.bend R4, R6), by
-# induction along Shape.sp_reads: a reading of p then t is a reading z of
-# p (one part, or a Many's parts) then a reading of t from z (its parts by
-# induction).
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
@@ -21,19 +16,14 @@ def shs.lt_self(a: Nat) -> {Nat.is_lt(a, 1n+a) == True{} : Bool}:
     case 1n+p:
       shs.lt_self(p)
 
-# the rest of the parts after one part that reaches z
 def shs.then(-ws: List<&2, Shape.Part>, -t: List<&2, S.Piece>, -b: Nat, -m: Maybe<&2, S.St>, -z: S.St, -r: S.St, em: {m == Some{z} : Maybe<&2, S.St>}, et: {Shape.sp_split(ws, t, b, Some{z}) == Some{r} : Maybe<&2, S.St>}) -> {Shape.sp_split(ws, t, b, m) == Some{r} : Maybe<&2, S.St>}:
   %Equal.sym(Maybe<&2, S.St>, m, Some{z}, em) : {Shape.sp_split(ws, t, b, _) == Some{r} : Maybe<&2, S.St>}
   et
 
-# a reading z of the piece, then the parts of the rest from z
 def shs.go(-G: Type, +R1: List<&2, S.St>, +g: Nat, -t: List<&2, S.Piece>, -B: Nat, -r: S.St, w: &z: S.St -> (Shape.sp_has(z, R1) & Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], B))), +fr: {LU.shu.fits(1n+g, R1) == True{} : Bool}, ih_t: @z: S.St -> {Nat.is_lt(Shape.sp_left(z), 1n+g) == True{} : Bool} -> Shape.sp_has(r, Shape.sp_reads(1n+g, t, [z], B)) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, t, B, Some{z}) == Some{r} : Maybe<&2, S.St>}, k: @z: S.St -> Shape.sp_has(z, R1) -> (&ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, t, B, Some{z}) == Some{r} : Maybe<&2, S.St>}) -> G) -> G:
   (+z, q) = w
   (+hz, hr) = q
   k(z, hz, ih_t(z, LR.shr.has_fits(z, R1, 1n+g, hz, fr), hr))
-
-# Leaves
-# ------
 
 def shs.lit(+v: String, +t: List<&2, S.Piece>, +s: S.St, +base: Nat, -r: S.St, +z: S.St, +hz: Shape.sp_has(z, Shape.sp_eat(v, False{}, s)), wt: &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, t, base, Some{z}) == Some{r} : Maybe<&2, S.St>}) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, S.Lit{v} <> t, base, Some{s}) == Some{r} : Maybe<&2, S.St>}:
   (+ws, et) = wt
@@ -94,9 +84,6 @@ def shs.end(+t: List<&2, S.Piece>, s: S.St, +base: Nat, -r: S.St, +z: S.St, +hz:
   match s:
     case S.St{+pos, +left, +word, +rest, +caps}:
       shs.end.fin(t, S.St{pos, left, word, rest, caps}, base, r, z, LN.shn.one_head(String.is_empty(rest), S.St{pos, left, word, rest, caps}, z, hz), wt)
-
-# Compound pieces
-# ---------------
 
 def shs.cap.b(+i: List<&2, S.Piece>, +t: List<&2, S.Piece>, +s: S.St, +base: Nat, -r: S.St, -x: S.St, +z: S.St, ex: {Shape.sp_head(Shape.sp_cap([x], base, Shape.sp_pos(s), Shape.sp_text(s))) == Some{z} : Maybe<&2, S.St>}, wi: &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, i, 1n+base, Some{s}) == Some{x} : Maybe<&2, S.St>}, wt: &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, t, 1n+Nat.add(base, Shape.sp_ncaps(i)), Some{z}) == Some{r} : Maybe<&2, S.St>}) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, S.Cap{i} <> t, base, Some{s}) == Some{r} : Maybe<&2, S.St>}:
   (+wsi, ei) = wi
@@ -209,7 +196,6 @@ def shs.many.go(+g: Nat, +i: List<&2, S.Piece>, +min: Nat, +t: List<&2, S.Piece>
 def shs.many(+g: Nat, +i: List<&2, S.Piece>, +min: Nat, +t: List<&2, S.Piece>, +s: S.St, +base: Nat, -r: S.St, +hf: {Nat.is_lt(Shape.sp_left(s), 1n+g) == True{} : Bool}, +z: S.St, +hz: Shape.sp_has(z, List.append(&2, S.St, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s))), ih_i: @x: S.St -> Shape.sp_has(x, Shape.sp_reads(1n+g, i, [s], base)) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, i, base, Some{s}) == Some{x} : Maybe<&2, S.St>}, ih_m: @y: S.St -> {Nat.is_lt(Shape.sp_left(y), g) == True{} : Bool} -> Shape.sp_has(z, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], [y], base)) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, [S.Many{i, Shape.sp_dec(min)}], base, Some{y}) == Some{z} : Maybe<&2, S.St>}, wt: &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, t, Nat.add(base, Shape.sp_ncaps(i)), Some{z}) == Some{r} : Maybe<&2, S.St>}) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, S.Many{i, min} <> t, base, Some{s}) == Some{r} : Maybe<&2, S.St>}:
   shs.many.go(g, i, min, t, s, base, r, z, hf, LH.shh.app_split(z, Shape.sp_reads(g, [S.Many{i, Shape.sp_dec(min)}], Shape.sp_moved(Shape.sp_left(s), Shape.sp_reads(1n+g, i, [s], base)), base), Shape.sp_zero(min, s), hz), ih_i, ih_m, wt)
 
-# every reading of a place, fuel past its chars, is a split
 def shs.sound(f: Nat, ps: List<&2, S.Piece>, +s: S.St, +base: Nat, -r: S.St, +hf: {Nat.is_lt(Shape.sp_left(s), f) == True{} : Bool}, h: Shape.sp_has(r, Shape.sp_reads(f, ps, [s], base))) -> &ws: List<&2, Shape.Part> -> {Shape.sp_split(ws, ps, base, Some{s}) == Some{r} : Maybe<&2, S.St>}:
   match f:
     case 0n:

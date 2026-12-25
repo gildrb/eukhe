@@ -6,9 +6,6 @@ use eukhe_bend::rules::fsmode::{made_mode, Made};
 use crate::platform::{prepare_socket_dir, SocketDir};
 use crate::session_cwd::{session_cwd, CwdError};
 
-/// The socket-dir check on real dirs: a missing dir is created 0700 and
-/// used; a 0755 dir is used; a 0720 dir, a link to a 0700 dir, a file and
-/// a dir another uid owns are refused, each error naming what was found.
 #[test]
 fn the_socket_dir_check_reads_the_dir_it_judges() {
   let home = tempfile::tempdir().unwrap();
@@ -43,14 +40,11 @@ fn the_socket_dir_check_reads_the_dir_it_judges() {
   );
   assert!(refusal(&link).contains("is a symbolic link"));
   assert!(refusal(&file).contains("is not a directory"));
-  // `/` is root's: a dir another uid owns (unless the tests run as root).
   if eukhe_types::platform::access::current_uid() != 0 {
     assert!(refusal(Path::new("/")).contains("is owned by uid 0"));
   }
 }
 
-/// The rule is the write bit, not any group bit: a 0750 socket dir (group
-/// may read and search) is used; a 0770 one (group may write) is refused.
 #[test]
 fn a_group_readable_socket_dir_is_used_and_a_group_writable_one_refused() {
   let home = tempfile::tempdir().unwrap();
@@ -63,8 +57,6 @@ fn a_group_readable_socket_dir_is_used_and_a_group_writable_one_refused() {
   let readable = dir("readable", 0o750);
   let writable = dir("writable", 0o770);
   assert!(crate::platform::check_daemon_socket_dir(&readable).is_ok());
-  // A group-writable dir this uid owns is repaired (`chmod go-w`) and
-  // used: the socket ends safe, and the group read/search stays.
   assert!(crate::platform::check_daemon_socket_dir(&writable).is_ok());
   let dir_mode = std::fs::metadata(writable.parent().expect("the dir"))
     .expect("the dir")
@@ -74,8 +66,6 @@ fn a_group_readable_socket_dir_is_used_and_a_group_writable_one_refused() {
   assert_eq!(dir_mode, 0o750, "the repair stripped the group write bit");
 }
 
-/// The cwd check on real paths: none, an empty one, a missing path, a
-/// file and a dir.
 #[test]
 fn the_cwd_check_reads_the_path_it_judges() {
   let home = tempfile::tempdir().unwrap();
@@ -101,7 +91,6 @@ fn the_cwd_check_reads_the_path_it_judges() {
   );
 }
 
-/// Every dir and file under `root` (`root` included), sorted.
 fn walk(root: &Path) -> Vec<PathBuf> {
   let mut found = vec![root.to_path_buf()];
   let mut pending = vec![root.to_path_buf()];
@@ -118,7 +107,6 @@ fn walk(root: &Path) -> Vec<PathBuf> {
   found
 }
 
-/// The entries under `root` whose mode is not the core's for their kind.
 fn off_mode(root: &Path) -> Vec<(PathBuf, u32)> {
   let (dir_mode, file_mode) = (made_mode(Made::Dir), made_mode(Made::File));
   walk(root)
@@ -132,9 +120,6 @@ fn off_mode(root: &Path) -> Vec<(PathBuf, u32)> {
     .collect()
 }
 
-/// The real creation paths (the daemon's start dirs, the socket dir, the
-/// auth store, a worker's session, a legacy import and a fork) give every
-/// dir and file the core's mode: 0700 a dir, 0600 a file.
 #[tokio::test(flavor = "multi_thread")]
 async fn every_creation_path_makes_the_core_modes() {
   let home = tempfile::tempdir().unwrap();

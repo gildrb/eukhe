@@ -12,29 +12,16 @@ use eukhe_daemon::worker::{
 #[path = "../../../eukhe-core/tests/support/kernel_runtime.rs"]
 pub mod kernel_runtime;
 
-/// A command for the cargo-built `eukhe` binary.
 pub fn eukhe_command() -> Command {
   let mut command = Command::new(env!("CARGO_BIN_EXE_eukhe"));
   eukhe_env(&mut command);
   command
 }
 
-/// The environment every test `eukhe` (and the daemon it starts) gets, for
-/// a command that runs a binary passed in as a path. Its sessions boot
-/// kernels on this checkout's runtime: without the interpreter they would
-/// fetch Eukhe's pinned Python into the user's `~/.eukhe/kernel`.
 pub fn eukhe_env(command: &mut Command) -> &mut Command {
   command.env("EUKHE_KERNEL_PYTHON", kernel_runtime::kernel_python())
 }
 
-/// `--mode daemon --daemon-socket <socket>` over `agent_dir`, every stdio
-/// stream null. The launcher strips inherited worker role env vars before
-/// spawning the supervisor (a CLI running inside a daemon worker must not
-/// leak them, and this test process may itself be one), and a supervisor
-/// killed at teardown must not leak its session workers into later test
-/// binaries: the worker's supervisor-lost exit (TS
-/// `exitIfSupervisorOrphanedForTooLong`) runs on a short window instead of
-/// the 5-minute default.
 pub fn daemon_mode_args<'a>(
   command: &'a mut Command,
   socket: &Path,
@@ -62,9 +49,6 @@ pub fn daemon_mode_args<'a>(
   command.env(WORKER_SUPERVISOR_LOST_EXIT_MS_ENV, "15000")
 }
 
-/// Strip every builtin provider's key variables: ambient provider
-/// credentials must not leak into the daemon's catalog (the supervisor's
-/// session workers inherit its environment).
 pub fn scrub_provider_keys(command: &mut Command) -> &mut Command {
   for provider in eukhe_ai::providers::all::builtin_providers() {
     let set = eukhe_ai::env_api_keys::find_env_keys(&provider.id, None);

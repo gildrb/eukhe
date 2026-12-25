@@ -1,19 +1,9 @@
-# eukhe: the proof of LAW theme_pick_broken_once
-# The broken list of a pick is the model's broken over the files from
-# index 0, skipping the cause's index. Over the files from index at it
-# holds at + i exactly when the file at i did not load and is not skipped
-# (bo.mem), holds nothing below at (bo.below), every number of it is above
-# any x below at (bo.above), and it rises (bo.rising).
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick
 import ./base.bend as LA
 import ../theme/base.bend as LT
-
-# Nat facts
-# ---------
 
 def bo.eq_refl(a: Nat) -> {Nat.is_eq(a, a) == True{} : Bool}:
   match a:
@@ -58,18 +48,12 @@ def bo.ne_succ(a: Nat, -p: Nat) -> {Nat.is_eq(a, 1n+Nat.add(a, p)) == False{} : 
     case 1n+q:
       bo.ne_succ(q, p)
 
-# The cause's index is the skipped one
-# ------------------------------------
-
 def bo.cs(m: Maybe<&2, Nat>, +i: Nat) -> {ThemePick.th.cause.at(Some{TChoice.cause.of(m)}, i) == TChoice.skip.is(m, i) : Bool}:
   match m:
     case None{}:
       {==}
     case Some{k}:
       {==}
-
-# Membership
-# ----------
 
 def bo.below_keep(b: Bool, +at: Nat, -r: List<&2, Nat>, +j: Nat, lt: {Nat.is_lt(j, at) == True{} : Bool}, ih: {ThemePick.th.mem(r, j) == False{} : Bool}) -> {ThemePick.th.mem(TChoice.broken.keep(b, at, r), j) == False{} : Bool}:
   match b:
@@ -131,9 +115,6 @@ def bo.mem(ls: List<&2, TChoice.Ld>, +skip: Maybe<&2, Nat>, +at: Nat, i: Nat) ->
       %Equal.sym(Nat, Nat.add(at, 1n+p), 1n+Nat.add(at, p), LA.pk.add_succ(at, p)) : {ThemePick.th.mem(TChoice.broken.of(l, skip, at, TChoice.broken(rest, skip, 1n+at)), _) == Bool.and(ThemePick.th.broke.at(rest, p), Bool.not(TChoice.skip.is(skip, _))) : Bool}
       bo.there(l, skip, at, TChoice.broken(rest, skip, 1n+at), 1n+Nat.add(at, p), Bool.and(ThemePick.th.broke.at(rest, p), Bool.not(TChoice.skip.is(skip, 1n+Nat.add(at, p)))), bo.ne_succ(at, p), bo.mem(rest, skip, 1n+at, p))
 
-# Order
-# -----
-
 def bo.above_keep(b: Bool, +a: Nat, -r: List<&2, Nat>, +x: Nat, lt: {Nat.is_lt(x, a) == True{} : Bool}, ih: {ThemePick.th.above(r, x) == True{} : Bool}) -> {ThemePick.th.above(TChoice.broken.keep(b, a, r), x) == True{} : Bool}:
   match b:
     case True{}:
@@ -169,9 +150,6 @@ def bo.rising(ls: List<&2, TChoice.Ld>, +skip: Maybe<&2, Nat>, +at: Nat) -> {The
           bo.rising(rest, skip, 1n+at)
         case TChoice.Broke{nm, st}:
           bo.rising_keep(Bool.not(TChoice.skip.is(skip, at)), at, TChoice.broken(rest, skip, 1n+at), bo.above(rest, skip, 1n+at, at, bo.lt_self(at)), bo.rising(rest, skip, 1n+at))
-
-# The law
-# -------
 
 def bo.go(r: TName.Res, +ls: List<&2, TChoice.Ld>, +n: String, +i: Nat)
   -> {ThemePick.th.mem(ThemePick.th.broken.of(TChoice.pick.go(r, ls, n)), i) == Bool.and(ThemePick.th.broke.at(ls, i), Bool.not(ThemePick.th.cause.at(ThemePick.th.cause(TChoice.pick.go(r, ls, n)), i))) : Bool} & {ThemePick.th.rising(ThemePick.th.broken.of(TChoice.pick.go(r, ls, n))) == True{} : Bool}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW lookup_first_value
-# An induction on the document: an entry of the key answers, another is
-# skipped.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

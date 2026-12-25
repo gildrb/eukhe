@@ -4,41 +4,27 @@ use serde::{Deserialize, Serialize};
 
 use super::task::ReportMode;
 
-/// Failed polls in a row that report a child unreachable.
 pub(crate) const CHILD_POLL_FAILURES: u32 = 5;
 
-/// The watch's clock on one child, kept in its checkpoint.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Vigil {
-  /// The child's progress token at the last poll that read one.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) progress: Option<u64>,
-  /// How long the child has shown no progress, in ms (whole ms; a
-  /// checkpoint of an older eukhe may hold a fraction).
   #[serde(default)]
   pub(crate) quiet_ms: f64,
-  /// Failed polls in a row.
   #[serde(default)]
   pub(crate) failures: u32,
 }
 
-/// What one poll read (`Obs` in `bend/child.bend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Obs {
-  /// The child is unsettled (running, or idle with background jobs),
-  /// with its progress token when the host read one.
   Busy { progress: Option<u64> },
-  /// The poll got no answer.
   Lost,
-  /// The child's run answered; `replied`: the child already replied to
-  /// its parent through an agent message.
   Answered { replied: bool },
-  /// The child's run failed.
   Broke,
 }
 
-/// What the parent is told (`Report` in `bend/child.bend`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Report {
   Completed,
@@ -48,27 +34,17 @@ pub(crate) enum Report {
   Unreachable,
 }
 
-/// What the task does after one poll (`Call` in `bend/child.bend`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum Call {
-  /// Watch on with this clock.
   Watches(Vigil),
-  /// Report this to the parent.
   Reports(Report),
-  /// End with no report: why (`None`: the child replied to its parent;
-  /// else the report a silent task does not send).
   Settles(Option<Report>),
 }
 
-/// A count in whole ms, as the wire carries it.
 fn whole_ms(ms: f64) -> u64 {
-  // A float-to-int `as` saturates (NaN reads 0): the clock's counts are
-  // never negative.
   (ms.round() as u64).min(NAT_MAX)
 }
 
-/// The call on a poll that read `obs` `elapsed_ms` after the last one, for
-/// a child that may show no progress for `stall_ms`, in `mode`.
 pub(crate) fn verdict(
   vigil: Vigil,
   stall_ms: f64,
@@ -86,7 +62,6 @@ pub(crate) fn verdict(
         .tag(0)
         .nat(stall)
         .nat(fails)
-        // Progress tokens count acts and never approach the wire limit.
         .optional(vigil.progress.map(token), Writer::nat)
         .nat(stall.saturating_sub(whole_ms(vigil.quiet_ms)))
         .nat(fails.saturating_sub(u64::from(vigil.failures)))
@@ -106,12 +81,10 @@ pub(crate) fn verdict(
           Call::Watches(Vigil {
             progress,
             quiet_ms: stall.saturating_sub(left) as f64,
-            // At most CHILD_POLL_FAILURES.
             failures: fails.saturating_sub(tries) as u32,
           })
         }
         1 => Call::Reports(get_report(reply)?),
-        // `tag_of` answers a tag below 3: this is 2.
         _ => Call::Settles(if reply.maybe()? {
           Some(get_report(reply)?)
         } else {
@@ -122,7 +95,6 @@ pub(crate) fn verdict(
   )
 }
 
-/// Both a watch call and a watching phase carry the core's countdown clock.
 pub(super) fn get_clock(reply: &mut Reader<'_>) -> Result<(Option<u64>, u64, u64), WireError> {
   let progress = if reply.maybe()? {
     Some(reply.nat()?)

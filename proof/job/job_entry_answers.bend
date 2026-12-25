@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_entry_answers
-# The laws' spellers write what the entry's own encoders write, so the
-# request is the one job_entry reads; its reply, spelled by the laws, is
-# the entry's reply.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/job.bend as Jb
@@ -56,7 +51,6 @@ def je.req(+t: Nat, +cap: Maybe<&2, Nat>, +j: Jb.J, +e: Jb.JEv) -> {FJb.put_req(
   %je.cap(cap, FJb.put_job(j, FJb.put_ev(e, ""))) : {Wr.put_nat(t, FJb.put_cap(cap, FJb.put_job(j, FJb.put_ev(e, "")))) == Wr.put_nat(t, _) : String}
   {==}
 
-# the entry's list writer writes the count, then the ends as the laws do
 def je.ends_go(es: List<&2, Jb.End>, +rest: String) -> {Wr.put_list.go(~Jb.End, ~FJb.put_end, es, rest) == (List.length(&2, Jb.End, es), Job.job_spell_ends(es, rest)) : Nat & String}:
   match es:
     case Nil{}:

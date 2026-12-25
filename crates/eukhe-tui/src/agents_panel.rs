@@ -23,37 +23,25 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::{char_width, str_width, truncate_line};
 use crate::{Line, Span};
 
-/// `terminal.stuckAfterSecs`'s default.
 pub const DEFAULT_STUCK_AFTER_SECS: u64 = 60;
 
-/// Rows the collapsed block shows before its `... N more` row.
 pub const COLLAPSED_ROWS: usize = 3;
 
-/// A tool call running longer than this shows its elapsed time in the
-/// warning color.
 pub const SLOW_TOOL_SECS: u64 = 5;
 
-/// A context use at or past this percent shows in the warning color.
 const CONTEXT_WARN_PERCENT: f64 = 90.0;
 
-/// Columns a node's scope takes at most.
 pub const SCOPE_COLS: usize = 32;
 
-/// How the block shows (`terminal.pinnedAgents`, omp
-/// `display.pinnedAgents`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum PinnedAgents {
-  /// No block.
   Off,
-  /// The first [`COLLAPSED_ROWS`] rows and a count of the rest.
   #[default]
   Collapsed,
-  /// Every row.
   Full,
 }
 
 impl PinnedAgents {
-  /// The setting's value; anything else reads as the default.
   #[must_use]
   pub fn parse(text: &str) -> Self {
     match text {
@@ -63,8 +51,6 @@ impl PinnedAgents {
     }
   }
 
-  /// The expand key: a collapsed block opens in full, a full one (or
-  /// one the setting turned off) folds to collapsed.
   #[must_use]
   pub fn toggled(self) -> Self {
     match self {
@@ -74,64 +60,42 @@ impl PinnedAgents {
   }
 }
 
-/// A tool call an agent runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ToolRun {
   pub name: String,
-  /// When it started (Unix ms); unknown for a call a restarted worker
-  /// found running.
   pub started_ms: Option<u64>,
 }
 
-/// One node of an agent tree (or a subagent outside a tree).
 #[derive(Debug, Clone, PartialEq)]
 pub struct AgentRow {
-  /// The family row: tree connectors, name, status, admission, depth,
-  /// model with its reasoning level, and note.
   pub line: RosterLine,
-  /// Running, or how the node's last run ended.
   pub status: TreeStatus,
-  /// The node's role in its tree (`summary.treeRole`).
   pub role: Option<TreeRole>,
-  /// The paths the node owns (`summary.treeScope`; `""`: everything).
   pub scope: Vec<String>,
-  /// A settled node's run time: its creation to its last activity.
   pub elapsed_secs: Option<u64>,
-  /// What the agent does; a working agent counts from its creation.
   pub activity: AgentActivity,
   pub tool: Option<ToolRun>,
   pub retry: Option<RetryWait>,
   pub context: Option<ContextUsage>,
-  /// Its own spend (USD).
   pub cost: Option<f64>,
-  /// The last word from the agent (Unix ms): the supervisor's last
-  /// delta, its newest message, its tool's start, or its creation.
   pub heard_ms: Option<u64>,
-  /// The main session's worker's state (`summary.workers` of main's
-  /// row): a worker stays listed while paused or idle, and says so.
   pub worker: Option<WorkerRunState>,
 }
 
-/// One running job.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum JobRow {
-  /// A kernel shell.
   Bash {
     command: String,
     started_ms: Option<u64>,
   },
-  /// A session job of the agent's own work (a detached `python` cell,
-  /// a detached `bash` tool script), from the session's `waitingOn`.
   Session {
     kind: WaitingJobKind,
     id: JobId,
     label: String,
     started_ms: Option<u64>,
   },
-  /// A dynamic workflow run.
   Workflow {
     name: String,
-    /// The active phase's title.
     phase: Option<String>,
     done: u32,
     failed: u32,
@@ -139,42 +103,26 @@ pub enum JobRow {
   },
 }
 
-/// The block's content: the nodes of the shown agent trees in tree
-/// order, then the running jobs.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct AgentsPanel {
   pub agents: Vec<AgentRow>,
   pub jobs: Vec<JobRow>,
 }
 
-/// How the expand key reaches the block from where the keys go now: the
-/// "N more" row names only keys that work.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ExpandReach<'a> {
-  /// The dock holds the focus: the expand key toggles the block.
   Focused,
-  /// The editor holds the keys (a space there is text): this key hands
-  /// the focus to the dock first.
   AfterFocus(&'a str),
-  /// The dock refuses the focus now (the armed exit hint, or the
-  /// streaming follow-up hint over a draft): no key expands the block.
   Blocked,
 }
 
-/// What a render of the block needs besides its content.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PanelView<'a> {
   pub(crate) mode: PinnedAgents,
-  /// `terminal.stuckAfterSecs`; `0` turns the quiet signal off.
   pub(crate) stuck_after_secs: u64,
-  /// The dock's focus rests on the subagents group: the title shows the
-  /// keys.
   pub(crate) focused: bool,
-  /// The key that opens the agents view.
   pub(crate) open_key: &'a str,
-  /// The key that expands or collapses the block.
   pub(crate) expand_key: &'a str,
-  /// How the expand key reaches the block now.
   pub(crate) expand_reach: ExpandReach<'a>,
   pub(crate) frame: usize,
   pub(crate) now: Instant,
@@ -182,13 +130,6 @@ pub(crate) struct PanelView<'a> {
 }
 
 impl AgentsPanel {
-  /// The block of the session `root` from the roster, the session's
-  /// shells, its workflow runs, and its workers (they stay listed while
-  /// paused or idle): every tree of the session's family with a live
-  /// node, whole. `anchor` and `anchor_ms` name one instant on the
-  /// monotonic and the wall clock ([`clock_anchor`]): an agent's
-  /// creation time maps through them onto the monotonic clock its
-  /// indicator counts on.
   #[must_use]
   pub(crate) fn build(
     roster: &[Value],
@@ -286,8 +227,6 @@ impl AgentsPanel {
     }
   }
 
-  /// Whether the block shows: the setting leaves it on and something
-  /// runs.
   #[must_use]
   pub fn shown(&self, mode: PinnedAgents) -> bool {
     match mode {
@@ -299,51 +238,38 @@ impl AgentsPanel {
   }
 }
 
-/// The session's other feeds the block reads besides the roster.
 #[derive(Debug, Clone, Copy)]
 pub(crate) struct PanelSources<'a> {
   pub(crate) bash: &'a [BashActivity],
   pub(crate) workflows: &'a [WorkflowRunSnapshot],
-  /// Main's workers (`summary.workers` of its roster row).
   pub(crate) workers: &'a [SessionWorker],
-  /// The session's running jobs (its summary's `waitingOn`): detached
-  /// cells and `bash` tool scripts, apart from the kernel shells above.
   pub(crate) session_jobs: &'a [WaitingJob],
 }
 
-/// A summary flag read as its wire boolean (`Some(true)` only).
 fn summary_flag(summary: &Value, name: &str) -> bool {
   summary.get(name).and_then(Value::as_bool) == Some(true)
 }
 
-/// A child run admitted but not started.
 fn queued_child(entry: &Value) -> bool {
   entry.get("queuedChild").and_then(Value::as_bool) == Some(true)
 }
 
-/// A running family member, or a child run admitted but not started.
 fn is_live(entry: &Value) -> bool {
   entry_status(entry) == AgentRosterStatus::Running || queued_child(entry)
 }
 
-/// An RFC 3339 time as Unix ms.
 fn wall_ms(iso: &str) -> Option<u64> {
   iso_to_unix_ms(iso).and_then(|ms| u64::try_from(ms).ok())
 }
 
-/// One instant on the monotonic clock and the wall clock, taken once per
-/// process: the anchor every [`AgentsPanel::build`] maps wall times
-/// through.
 static CLOCK_ANCHOR: std::sync::LazyLock<(Instant, u64)> =
   std::sync::LazyLock::new(|| (Instant::now(), crate::agents_view_state::now_ms()));
 
-/// The process's [`CLOCK_ANCHOR`].
 #[must_use]
 pub(crate) fn clock_anchor() -> (Instant, u64) {
   *CLOCK_ANCHOR
 }
 
-/// The monotonic instant of the wall time `at_ms`, through the anchor.
 fn instant_at(anchor: Instant, anchor_ms: u64, at_ms: u64) -> Instant {
   if at_ms <= anchor_ms {
     anchor
@@ -354,18 +280,14 @@ fn instant_at(anchor: Instant, anchor_ms: u64, at_ms: u64) -> Instant {
   }
 }
 
-/// One summary field read as its wire type.
 fn typed<T: serde::de::DeserializeOwned>(summary: &Value, name: &str) -> Option<T> {
   summary
     .get(name)
     .and_then(|value| T::deserialize(value).ok())
 }
 
-/// How a settled node's last run ended (`summary.treeStatus`); a member
-/// outside the tree reads its task state.
 fn settled_status(entry: &Value) -> TreeStatus {
   match typed(&entry["summary"], "treeStatus") {
-    // Its session stopped with the run in flight.
     Some(TreeStatus::Running) => TreeStatus::Cancelled,
     Some(status) => status,
     None if status_label(entry) == "failed" => TreeStatus::Failed,
@@ -458,7 +380,6 @@ fn agent_row(
   }
 }
 
-/// The turn phase a running agent's row reads as.
 fn phase(entry: &Value, retrying: bool, tool_running: bool) -> TurnPhase {
   let summary = &entry["summary"];
   let label = entry.get("statusLabel").and_then(Value::as_str);
@@ -486,9 +407,6 @@ fn phase(entry: &Value, retrying: bool, tool_running: bool) -> TurnPhase {
 }
 
 impl AgentRow {
-  /// Seconds since the last word from a working agent, once that reaches
-  /// `stuck_after_secs` (`0` turns the signal off). A retry wait, a
-  /// park, and background work wait on purpose and never read as quiet.
   #[must_use]
   pub fn quiet_secs(&self, stuck_after_secs: u64, now_ms: u64) -> Option<u64> {
     match &self.activity {
@@ -507,9 +425,6 @@ impl AgentRow {
   }
 }
 
-/// The block's rows: a title, then one row per agent and job (the first
-/// [`COLLAPSED_ROWS`] and a `... N more` row while collapsed). Empty while
-/// [`AgentsPanel::shown`] is false.
 pub(crate) fn render_agents_panel(
   panel: &AgentsPanel,
   view: &PanelView<'_>,
@@ -553,9 +468,6 @@ pub(crate) fn render_agents_panel(
     .collect()
 }
 
-/// `agents 2 (1 settled), jobs 1` (the agents part bold, the focus
-/// anchor), the paused, idle and settled agents, the quiet count in the
-/// warning color, and the keys while focused.
 fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line {
   let quiet = panel
     .agents
@@ -621,7 +533,6 @@ fn title_line(panel: &AgentsPanel, view: &PanelView<'_>, theme: &Theme) -> Line 
   line
 }
 
-/// A role as its row names it.
 fn role_label(role: TreeRole) -> &'static str {
   match role {
     TreeRole::Root => "root",
@@ -632,9 +543,6 @@ fn role_label(role: TreeRole) -> &'static str {
   }
 }
 
-/// `scope` in at most `cols` columns: the first paths that fit and `+N`
-/// for the rest; a first path too wide keeps its tail. The workspace
-/// root (`""`) reads as `.`.
 fn scope_text(scope: &[String], cols: usize) -> String {
   let paths: Vec<&str> = scope
     .iter()
@@ -665,7 +573,6 @@ fn scope_text(scope: &[String], cols: usize) -> String {
   })
 }
 
-/// Elapsed seconds from `start_ms` to `now_ms`.
 fn since_secs(start_ms: u64, now_ms: u64) -> u64 {
   now_ms.saturating_sub(start_ms) / 1_000
 }

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_exit_keeps_code_when_confirmed
-#
-# PROOF: the confirmations all hold (LL.vl.pass_holds, by induction on their
-# number), so the run's code is kept.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

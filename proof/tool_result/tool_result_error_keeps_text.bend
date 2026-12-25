@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tool_result_error_keeps_text
-#
-# PROOF: every blocks sent are the spec's (tool_result_spec); the spec
-# sends a list split in two as the two halves (LA.trb.append), and the
-# half that opens with the block sends Tr.Txt{s} first.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../spec/harness/tool_result.bend as S

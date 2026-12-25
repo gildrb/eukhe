@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_deadline_bounds
-#
-# PROOF: the state is opened and its deadline rewritten to Some{d}; lb.deadline
-# splits the event: a new `/loop` is refuted by the premise; a settled turn or
-# a judged check reaches Lp.advance only under a halt that the late clock
-# makes Some (lb.halt_late); every other act is no Submit by computation.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

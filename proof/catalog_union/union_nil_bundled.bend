@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW union_nil_bundled
-#
-# PROOF: the bundled part of an empty bundle is empty, and an empty
-# bundle has no key, so every compiled entry stays, in order.
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion

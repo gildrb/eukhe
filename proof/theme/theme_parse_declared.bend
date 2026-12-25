@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_parse_declared: the parse reports the
-# file's background entry when it is #rrggbb, and the export backgrounds
-# as read
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

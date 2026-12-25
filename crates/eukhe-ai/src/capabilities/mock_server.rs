@@ -8,7 +8,6 @@ use tokio::task::JoinHandle;
 
 use crate::types::{Model, ProviderRequestOptions};
 
-/// One scripted reply.
 #[derive(Debug, Clone)]
 pub(crate) struct Reply {
   pub(crate) status: u16,
@@ -21,20 +20,14 @@ impl Reply {
   }
 }
 
-/// One request the server received. `headers` has lowercase names and
-/// leaves out `host` (its port changes per run) and `content-length` (the
-/// body pins it).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Recorded {
   pub(crate) method: String,
-  /// Path and query.
   pub(crate) path: String,
   pub(crate) headers: BTreeMap<String, String>,
-  /// The JSON body; `None` without a body.
   pub(crate) body: Option<JsonValue>,
 }
 
-/// Headers of the form `[(name, value)]`.
 pub(crate) fn headers<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<String, String> {
   pairs
     .into_iter()
@@ -42,8 +35,6 @@ pub(crate) fn headers<const N: usize>(pairs: [(&str, &str); N]) -> BTreeMap<Stri
     .collect()
 }
 
-/// Serves `replies` in order on a local port. Returns the server root
-/// (`http://127.0.0.1:<port>`) and the requests, once every reply went out.
 pub(crate) async fn serve(replies: Vec<Reply>) -> (String, JoinHandle<Vec<Recorded>>) {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let address = listener.local_addr().expect("address");
@@ -105,7 +96,6 @@ pub(crate) async fn serve(replies: Vec<Reply>) -> (String, JoinHandle<Vec<Record
   (format!("http://{address}"), handle)
 }
 
-/// A chat model of `provider` on `api` at `base_url`.
 pub(crate) fn model(provider: &str, api: &str, id: &str, base_url: &str) -> Model {
   serde_json::from_value(json!({
       "id": id,
@@ -122,7 +112,6 @@ pub(crate) fn model(provider: &str, api: &str, id: &str, base_url: &str) -> Mode
   .expect("a chat model")
 }
 
-/// Request options with `api_key` and no retries.
 pub(crate) fn options(api_key: &str) -> ProviderRequestOptions {
   ProviderRequestOptions {
     api_key: Some(api_key.to_owned()),

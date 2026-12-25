@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW afw_answers_pass
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../bend/ffi_aux_fallback.bend as FAf

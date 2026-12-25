@@ -1,16 +1,7 @@
-# eukhe: the proof of LAW dash_conn_history
-#
-# PROOF: where the verdicts stand follows where the socket stands (dch.ph:
-# waiting, paired, closed). By cases, every step's verdict may come where
-# the socket stands (dch.good) and moves the verdicts where the step moves
-# the socket (dch.next); by induction on the events the whole run is good
-# from every socket state (dch.go), so from a waiting one.
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash_conn.bend as DashConn
 
-# where the verdicts of a socket in c stand
 def dch.ph(c: Da.Conn) -> DashConn.Ph:
   match c:
     case Da.Waiting{}:
@@ -48,7 +39,6 @@ def dch.next_later(p: Da.Pass) -> {DashConn.cv_next(DashConn.PhPaired{}, DashCon
     case Da.Refuse{t}:
       {==}
 
-# a step's verdict may come where the socket stands
 def dch.good(c: Da.Conn, e: Da.CEv) -> {DashConn.cv_good(dch.ph(c), DashConn.cv_verdict(Da.cstep(c, e))) == True{} : Bool}:
   match c:
     case Da.Waiting{}:
@@ -66,7 +56,6 @@ def dch.good(c: Da.Conn, e: Da.CEv) -> {DashConn.cv_good(dch.ph(c), DashConn.cv_
     case Da.Closed{}:
       {==}
 
-# a step moves the verdicts where it moves the socket
 def dch.next(c: Da.Conn, e: Da.CEv) -> {DashConn.cv_next(dch.ph(c), DashConn.cv_verdict(Da.cstep(c, e))) == dch.ph(DashConn.cv_conn(Da.cstep(c, e))) : DashConn.Ph}:
   match c:
     case Da.Waiting{}:

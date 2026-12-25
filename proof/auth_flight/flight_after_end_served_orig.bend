@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW flight_after_end_served_orig
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
@@ -12,7 +10,6 @@ def pf.model_go(evs: List<&2, F.Ev>, +s: F.St, inv: LA.auth_flight.pf.Inv(s)) ->
     case +e <> rest:
       pf.model_go(rest, F.step(s, e), LA.pf.inv_step(s, e, inv))
 
-# Convert the history invariant's order only at the model boundary.
 def pf.model_le(a: Nat, b: Nat, h: {LA.pf.le(a, b) == True{} : Bool}) -> {F.le(a, b) == True{} : Bool}:
   match a b:
     case 0n _:
@@ -26,7 +23,6 @@ def pf.after_of.load(+c2: Nat, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, +cs: Li
   %Equal.sym(Maybe<&2, F.Leg>, List.get(&2, F.Leg, List.append(&2, F.Leg, cs, [F.Load{}]), List.length(&2, F.Leg, cs)), Some{F.Load{}}, LA.pf.get_snoc(F.Leg, cs, F.Load{})) : {List.get(&2, F.Leg, F.St.cs(F.step.at(_, List.length(&2, F.Leg, cs), ok, F.W{F.Sto{c2, True{}}, fl, ld, n}, List.append(&2, F.Leg, cs, [F.Load{}]))), List.length(&2, F.Leg, cs)) == Some{F.Served{None{}, F.Ok{c2}}} : Maybe<&2, F.Leg>}
   LA.pf.get_put(F.Leg, List.append(&2, F.Leg, cs, [F.Load{}]), List.length(&2, F.Leg, cs), F.Load{}, F.Served{None{}, F.Ok{c2}}, LA.pf.get_snoc(F.Leg, cs, F.Load{}))
 
-# a caller that arrives while the store is fresh is served it
 def pf.after_of(+c: Nat, s: F.St, +ok: Bool, fresh: {F.Sto.fresh(F.W.sto(F.St.w(s))) == True{} : Bool}, kept: {F.le(c, F.Sto.c(F.W.sto(F.St.w(s)))) == True{} : Bool}) -> F.After(c, s, ok):
   match s:
     case F.St{w, +cs}:

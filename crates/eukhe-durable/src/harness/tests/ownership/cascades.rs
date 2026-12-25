@@ -40,7 +40,6 @@ async fn stops_idle_traversal_at_a_background_owner() {
   .await;
   root.wait_for_idle(context()).await.unwrap();
   harness.wait_for_idle(context()).await.unwrap();
-  // The background child is its own scope.
   let child = harness
     .conversation(tree.child, context())
     .await
@@ -75,7 +74,6 @@ async fn cascades_an_abort_mark_to_the_owned_foreground_subtree_and_withdraws_it
     },
   )
   .await;
-  // Busy conversations queue submissions; the inner task stands in for the child's run.
   busy(&nested, tree.inner).await;
   let queued = nested
     .submit(InputSubmissionDraft::new("later"), context())
@@ -89,7 +87,6 @@ async fn cascades_an_abort_mark_to_the_owned_foreground_subtree_and_withdraws_it
   for id in [tree.owner, tree.inner, deeper.owner, deeper.inner] {
     assert_eq!(outcome_of(&harness, id).await, TaskOutcomeStatus::Aborted);
   }
-  // A nested background owner is a boundary.
   assert_ne!(
     status(&harness, shielded.owner).await.status(),
     TaskStatus::Terminal
@@ -219,15 +216,12 @@ async fn aborts_a_conversation_queued_inputs_withdrawn_writes_kept_foreground_wo
   harness.close(context()).await.unwrap();
 }
 
-/// A `note` write that is not display-only (a present `edits`, even empty,
-/// counts), so a busy conversation queues it.
 fn queued_note() -> EntryDraft {
   let mut draft = EntryDraft::new("note");
   draft.edits = Some(Vec::new());
   draft
 }
 
-/// TS `create(name)`: a Hold task in `child`, owned by the conversation.
 async fn create_in(world: &World, child: &Conversation, name: &str) -> TaskId {
   let (hold, input) = (world.hold.clone(), HoldInput::named(name));
   child
@@ -274,7 +268,6 @@ async fn aborts_work_created_below_a_held_failed_owner_but_not_below_a_terminal_
     outcome_of(&harness, tree.owner).await,
     TaskOutcomeStatus::Failed
   );
-  // A terminal owner never cascades: interrogating its conversation runs normally.
   let after = create_in(&world, &child, "after").await;
   world.open("after", Ending::Completed);
   assert_eq!(
@@ -392,18 +385,15 @@ async fn decides_idle_after_reopen_from_owner_edges_it_has_to_load_first() {
   .await;
   world.open("fg", Ending::Completed);
   world.open("fg2", Ending::Completed);
-  // Both owners hold their outcomes while the work below them runs.
   until_status(&opened.harness, foreground.owner, TaskStatus::Completing).await;
   until_status(&opened.harness, deeper.owner, TaskStatus::Completing).await;
   opened.harness.close(context()).await.unwrap();
 
   let opened = open_harness(&world, jsonl(&path).await).await;
-  // Two levels below completed foreground owners, the inner tasks keep the root busy.
   assert!(!settled(&tokio::spawn(opened.root.wait_for_idle(context()))).await);
   assert!(!settled(&tokio::spawn(opened.harness.wait_for_idle(context()))).await);
   world.open("fg.inner", Ending::Completed);
   world.open("fg2.inner", Ending::Completed);
-  // The background subtree does not count.
   opened.root.wait_for_idle(context()).await.unwrap();
   opened.harness.wait_for_idle(context()).await.unwrap();
   assert_eq!(
@@ -422,11 +412,9 @@ async fn decides_idle_after_reopen_from_owner_edges_it_has_to_load_first() {
   opened.harness.close(context()).await.unwrap();
 }
 
-/// TS `derives marks a crash left unapplied below ${label} at open`.
 async fn derives_marks_a_crash_left_unapplied_below(abort_requested: bool, state: TaskState) {
   let world = World::new();
   let (_directory, path) = store_path();
-  // Without a Harness, nothing derives marks: a cancelled owner with a live task below it.
   let session = create_session(
     jsonl(&path).await,
     crate::session::SessionOptions::default(),
@@ -482,7 +470,6 @@ async fn derives_marks_a_crash_left_unapplied_below(abort_requested: bool, state
     outcome_of(&harness, inner).await,
     TaskOutcomeStatus::Aborted
   );
-  // The owner finishes only after the work below it.
   let outcome = outcome_of(&harness, owner).await;
   assert_eq!(
     outcome,
@@ -542,7 +529,6 @@ async fn withdraws_an_input_queued_below_a_held_failed_owner_after_its_cascade()
     .await
     .unwrap()
     .unwrap();
-  // The inner task stands in for the child's run, which stays busy after the cascade.
   busy(&child, tree.inner).await;
   world.open("owner", Ending::Failed);
   until_abort_requested(&harness, tree.inner).await;
@@ -579,7 +565,6 @@ async fn marks_work_admitted_after_reopen_below_a_cancelled_owner_whose_edge_was
     .wait_for_task(tree.inner, context())
     .await
     .unwrap();
-  // The owner stays live and cancelled in its slow abort handler.
   opened
     .harness
     .abort_task(tree.owner, context())
@@ -587,7 +572,6 @@ async fn marks_work_admitted_after_reopen_below_a_cancelled_owner_whose_edge_was
     .unwrap();
   opened.harness.close(context()).await.unwrap();
 
-  // The child is empty at open, so nothing loads its edge until new work arrives.
   let opened = open_harness(&world, jsonl(&path).await).await;
   let child = opened
     .harness
@@ -675,7 +659,6 @@ async fn cancels_only_the_callers_wait_never_the_shared_work() {
     TaskStatus::Terminal
   );
 
-  // Cancelling an abort after its commit leaves the marks in place.
   let slow = owned_child(&world, &root, "slow", TreeOptions::default()).await;
   let slow_owner = slow.owner;
   root
@@ -746,7 +729,6 @@ async fn aborts_a_waiting_child_whose_awaited_task_completes_in_the_commit_that_
   )
   .await;
   until_status(&harness, blocked, TaskStatus::Waiting).await;
-  // One commit completes the dependency and marks the owner.
   root
     .commit(
       move |tx| async move {
@@ -835,7 +817,6 @@ async fn applies_marks_found_through_an_edge_loaded_after_reopen_once_a_failed_c
     SessionEnd::Failed { .. }
   ));
   opened.harness.close(context()).await.unwrap();
-  // Reopening derives the mark again.
   let opened = open_harness(&world, jsonl(&path).await).await;
   assert_eq!(
     outcome_of(&opened.harness, late).await,

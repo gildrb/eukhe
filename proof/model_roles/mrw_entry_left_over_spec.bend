@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW mrw_entry_left_over_spec
-#
-# PROOF: the spec's spelling of a request is the entry's encoding
-# (LMS.mrb.in); a request encoded before more input answers the left-over
-# error (mrw_left_over).
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../bend/ffi_model_roles.bend as FMr

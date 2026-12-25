@@ -10,18 +10,12 @@ use eukhe_types::pi_ai::{
 use crate::utils::js::{js_trim, js_truthy, json_stringify};
 use crate::utils::wire_type::parse_tag;
 
-/// Errors of constrained-sampling resolution. Every variant displays the
-/// TS message verbatim.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ConstrainedSamplingError {
-  /// TS `UnsupportedStrictJsonSchemaError`: the schema is outside the
-  /// strict subset.
   #[error("{0}")]
   UnsupportedStrictJsonSchema(String),
-  /// A plain TS `Error`.
   #[error("{0}")]
   Invalid(String),
-  /// A grammar tool's schema has no single string input property.
   #[error("Tool \"{tool}\" cannot use grammar constrained sampling: {source}.")]
   GrammarInput {
     tool: String,
@@ -30,7 +24,6 @@ pub enum ConstrainedSamplingError {
   },
 }
 
-/// Why a grammar tool's parameter schema names no input property.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum GrammarInputError {
   #[error("grammar constrained sampling requires an object parameter schema")]
@@ -49,7 +42,6 @@ impl From<ConstrainedSamplingError> for crate::utils::diagnostics::Thrown {
   }
 }
 
-/// Returns true when a provider's strict mode rejects this schema keyword with this value.
 pub type UnsupportedStrictSchemaKeywordCheck<'a> = &'a dyn Fn(&str, &JsonValue) -> bool;
 
 const UNSUPPORTED_STRICT_SCHEMA_KEYS: [&str; 16] = [
@@ -75,7 +67,6 @@ fn unsupported(message: impl Into<String>) -> ConstrainedSamplingError {
   ConstrainedSamplingError::UnsupportedStrictJsonSchema(message.into())
 }
 
-/// A JSON Schema `type` name eukhe checks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "snake_case")]
 enum SchemaType {
@@ -85,7 +76,6 @@ enum SchemaType {
   Null,
 }
 
-/// The schema's `type`, a name or a list of names.
 fn has_schema_type(schema: &JsonObject, kind: SchemaType) -> bool {
   let value = schema.get("type");
   let is_kind = |value: &JsonValue| value.as_str().and_then(parse_tag) == Some(kind);
@@ -95,7 +85,6 @@ fn has_schema_type(schema: &JsonObject, kind: SchemaType) -> bool {
   value.is_some_and(is_kind)
 }
 
-/// The schema's `type` is the single name `kind`.
 fn is_schema_type(schema: &JsonObject, kind: SchemaType) -> bool {
   schema
     .get("type")
@@ -197,8 +186,6 @@ fn make_json_schema_object_strict(
     ));
   }
 
-  // Keep an existing required key in place. Validate the properties
-  // shape before decoding the array, and all its strings before lookup.
   let required = object.get_mut("required").map(JsonValue::take);
   // A missing map has no names to visit and stays absent on the wire.
   let properties = if let Some(value) = object.get_mut("properties") {
@@ -231,12 +218,7 @@ fn make_json_schema_object_strict(
   Ok(())
 }
 
-/// Convert a tool schema to the strict subset expected by provider constrained sampling.
-///
 /// # Errors
-///
-/// [`ConstrainedSamplingError::UnsupportedStrictJsonSchema`] when the schema
-/// is outside the strict subset or rejected by `is_unsupported_keyword`.
 pub fn make_strict_json_schema(
   schema: &JsonValue,
   is_unsupported_keyword: Option<UnsupportedStrictSchemaKeywordCheck<'_>>,
@@ -250,21 +232,13 @@ pub fn make_strict_json_schema(
   Ok(object)
 }
 
-/// Whether a JSON-schema tool is sent in strict mode (TS `strict: boolean | undefined`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum StrictToolParameters {
-  /// `strict === true`: send the strict schema.
   Strict,
-  /// Send the declared schema unchanged.
   AsDeclared,
 }
 
-/// The tool parameters to send: the strict schema when `strict` is
-/// [`StrictToolParameters::Strict`], else the declared parameters.
-///
 /// # Errors
-///
-/// As [`make_strict_json_schema`].
 pub fn get_json_schema_tool_parameters(
   tool: &Tool,
   strict: StrictToolParameters,
@@ -276,7 +250,6 @@ pub fn get_json_schema_tool_parameters(
   }
 }
 
-/// Grammar syntax of a resolved grammar tool (TS `"lark" | "regex"`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GrammarSyntax {
   #[serde(rename = "lark")]
@@ -285,7 +258,6 @@ pub enum GrammarSyntax {
   Regex,
 }
 
-/// TS `GrammarConstrainedSampling`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GrammarConstrainedSampling {
   pub format: GrammarSyntax,
@@ -293,8 +265,6 @@ pub struct GrammarConstrainedSampling {
   pub input_property: String,
 }
 
-/// TS `GrammarToolInputJsonBuffer`: streaming state of a grammar tool's
-/// synthesized JSON arguments.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct GrammarToolInputJsonBuffer {
   pub input: String,
@@ -302,11 +272,7 @@ pub struct GrammarToolInputJsonBuffer {
   pub closed: bool,
 }
 
-/// The raw grammar input string of a grammar tool call.
-///
 /// # Errors
-///
-/// When `arguments[input_property]` is not a string.
 pub fn get_grammar_tool_input<'a>(
   tool_name: &str,
   arguments: &'a JsonObject,
@@ -322,19 +288,13 @@ pub fn get_grammar_tool_input<'a>(
     })
 }
 
-/// Whether [`append_grammar_tool_input_json_delta`] closes the JSON object.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum GrammarInputClose {
   Close,
   KeepOpen,
 }
 
-/// Extend the synthesized `{"<property>":"<input>"}` JSON by the growth of
-/// `next_input`; returns the JSON delta, `None` when nothing changed.
-///
 /// # Errors
-///
-/// When the input changed after closing or did not grow monotonically.
 pub fn append_grammar_tool_input_json_delta(
   buffer: &mut GrammarToolInputJsonBuffer,
   input_property: &str,
@@ -461,14 +421,7 @@ fn strict_json_schema(
   }
 }
 
-/// Decide whether a JSON-schema tool is sent in strict mode (`Some(true)`)
-/// or not (`None`). `is_unsupported_keyword` lets a provider reject extra
-/// keywords its strict mode does not accept, so "prefer" tools fall back to
-/// non-strict.
-///
 /// # Errors
-///
-/// When the tool requires strict sampling that cannot be provided.
 pub fn resolve_json_schema_strict_sampling(
   tool: &Tool,
   supports_strict_mode: bool,
@@ -477,33 +430,19 @@ pub fn resolve_json_schema_strict_sampling(
   Ok(strict_json_schema(tool, supports_strict_mode, is_unsupported_keyword)?.map(|_| true))
 }
 
-/// What a request's provider takes: strict schemas at all (`supported`),
-/// and at most `cap` of them per request (the quirks rulebook's
-/// `strict_cap`; `None`: no cap).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrictSupport {
   pub supported: bool,
   pub cap: Option<u32>,
 }
 
-/// A tool that would get a strict schema, as the strict plan sees it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StrictCandidate {
   pub priority: u32,
-  /// Its schema config requires strict sampling: it may not go loose.
   pub required: bool,
 }
 
-/// The strict plan of a request (S6.3; model
-/// `bend/infer.bend` `plan`): of the `candidates` (in request order),
-/// which go loose under the cap: the highest priorities keep their strict
-/// schemas, and among equal priorities the earlier tool. With no cap every
-/// tool keeps its strict schema.
-///
 /// # Errors
-///
-/// The index of a loose candidate that is `required` (the first, highest
-/// priority first), when there is one (`laws/infer.bend` `plan_*`).
 pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<Vec<bool>, usize> {
   let mut writer = Writer::new();
   writer.optional(cap, Writer::u32);
@@ -523,8 +462,6 @@ pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<V
     });
   Entry::Infer.evaluate(&mut writer, |reader| {
     let plan = if reader.tag_of(2, "a strict plan")? == 0 {
-      // An id names a tool of the request: below its count (a request
-      // never holds u32::MAX tools).
       let tools = u32::try_from(candidates.len()).unwrap_or(u32::MAX);
       let mut loose = vec![false; candidates.len()];
       for _ in 0..reader.count()? {
@@ -538,26 +475,14 @@ pub fn strict_plan(candidates: &[StrictCandidate], cap: Option<u32>) -> Result<V
   })
 }
 
-/// The strict schemas of one request under its budget ([`strict_plan`]
-/// by [`Tool::priority`]). [`StrictPlan::new`] sees every tool of the
-/// request (a mid-conversation tool addition counts too); a tool past the
-/// cap goes loose and keeps the client-side validation and repair of its
-/// arguments. No tool is dropped.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct StrictPlan {
   supported: bool,
-  /// The names of the tools past the cap.
   loose: HashSet<String>,
 }
 
 impl StrictPlan {
-  /// The plan for a request with `tools` (a strict tool whose name comes
-  /// again counts once, at its first strict definition).
-  ///
   /// # Errors
-  ///
-  /// As [`resolve_json_schema_strict_sampling`], and when a tool that
-  /// requires strict sampling is past the cap.
   pub fn new<'t>(
     tools: impl IntoIterator<Item = &'t Tool>,
     support: StrictSupport,
@@ -601,12 +526,7 @@ impl StrictPlan {
     })
   }
 
-  /// [`resolve_json_schema_strict_sampling`] for `tool` of the request:
-  /// `None` (loose) when it is past the cap.
-  ///
   /// # Errors
-  ///
-  /// As [`resolve_json_schema_strict_sampling`].
   pub fn resolve(
     &self,
     tool: &Tool,
@@ -619,8 +539,6 @@ impl StrictPlan {
     )
   }
 
-  /// Check the current definition before applying the name cap. Two
-  /// definitions of the same tool need not have the same schema.
   pub(super) fn strict_schema(
     &self,
     tool: &Tool,
@@ -630,7 +548,6 @@ impl StrictPlan {
     Ok(schema.filter(|_| !self.loose.contains(&tool.name)))
   }
 
-  /// The wire flag and the parameters it describes, from one conversion.
   pub(super) fn parameters(
     &self,
     tool: &Tool,
@@ -643,12 +560,7 @@ impl StrictPlan {
   }
 }
 
-/// Resolve a grammar tool's `OpenAI` grammar (Lark preferred over regex).
-///
 /// # Errors
-///
-/// When no usable variant is given or the parameter schema is not a single
-/// required string property.
 pub fn resolve_grammar_constrained_sampling(
   tool: &Tool,
   supports_openai_grammar_tools: bool,
@@ -692,11 +604,7 @@ pub fn resolve_grammar_constrained_sampling(
   }))
 }
 
-/// Map of grammar tool name → input property.
-///
 /// # Errors
-///
-/// As [`resolve_grammar_constrained_sampling`].
 pub fn create_grammar_tool_input_properties(
   tools: Option<&[Tool]>,
   supports_openai_grammar_tools: bool,

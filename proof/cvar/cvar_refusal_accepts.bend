@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cvar_refusal_accepts
-# A list kept whole runs the refusal through to its end (LW.wh.ref).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/whole.bend as CvarWhole

@@ -5,8 +5,6 @@ use super::{
 };
 
 impl Inner {
-  /// A JSON object that was not a valid protocol frame: fail the in-flight
-  /// request and replace the child, since its stream framing is corrupted.
   pub(crate) fn fail_protocol_frame(self: &Arc<Self>, generation: u64, diagnostic: &str) {
     if self.start_stale(generation) {
       return;
@@ -31,15 +29,11 @@ impl Inner {
     }
     let existing = lock(&self.guarded).protocol_repair.clone();
     if let Some(existing) = existing {
-      // A repair's own replacement child corrupted: discard it instead
-      // of respawn-looping.
       self.append_diagnostic("replacement kernel corrupted during protocol repair; giving up");
       existing.owner.superseded.store(true, Ordering::SeqCst);
       let snapshot_suspect = lock(&self.guarded).pending_restore;
       self.kill_child_to_idle();
       if snapshot_suspect {
-        // Same declared-culprit ruling as the repair-restore failure:
-        // the dispose flush should replace the suspect payload.
         let mut g = lock(&self.guarded);
         g.pending_restore = false;
         g.restore_incomplete = false;
@@ -72,8 +66,6 @@ impl Inner {
     });
   }
 
-  /// Replace the corrupted child: fresh spawn, restore the saved namespace,
-  /// re-run the runtime bootstrap. Never lets a failure wedge the kernel.
   async fn repair_protocol_child(self: &Arc<Self>, generation: u64, owner: Arc<RepairOwner>) {
     if self.start_stale(generation) || lock(&self.guarded).state == KernelState::Shutdown {
       return;
@@ -120,7 +112,6 @@ impl Inner {
     }
   }
 
-  /// Recheck after each await: a teardown may have taken the child.
   fn replacement_running(&self, generation: u64, owner: &Arc<RepairOwner>) -> bool {
     if self.start_stale(generation) || lock(&self.guarded).state != KernelState::Running {
       self.finish_failed_protocol_repair(owner, None);
@@ -133,9 +124,7 @@ impl Inner {
     owner.superseded.load(Ordering::SeqCst) || !self.repair_owner_is(owner)
   }
 
-  /// Bounded bootstrap of a repaired kernel; `false` when it failed. Never throws.
   async fn bootstrap_repaired_kernel(self: &Arc<Self>, code: &str) -> bool {
-    // The Inner enqueue bridge boxes the recursive rebootstrap cycle.
     let result = self
       .enqueue_request(
         Request::Execute {
@@ -166,9 +155,6 @@ impl Inner {
     false
   }
 
-  /// A fresh kernel started after a discarded repair has none of the runtime
-  /// bootstrap's live handles (rlm, bash, skills) and an empty namespace:
-  /// reprovision (restore, then bootstrap) before any user request.
   pub(crate) async fn ensure_kernel_rebootstrapped(
     self: &Arc<Self>,
     signal: Option<&AbortSignal>,
@@ -176,8 +162,6 @@ impl Inner {
     let needs_restore = self.options.snapshot.is_some() && lock(&self.guarded).pending_restore;
     let needs_bootstrap =
       self.options.bootstrap_code.is_some() && lock(&self.guarded).pending_rebootstrap;
-    // An in-flight repair owns its kernel's restore/bootstrap sequence,
-    // and a teardown's final snapshot must never trigger reprovisioning.
     if (!needs_restore && !needs_bootstrap)
       || lock(&self.guarded).protocol_repair.is_some()
       || lock(&self.guarded).teardown_in_flight > 0
@@ -201,23 +185,17 @@ impl Inner {
         })
         .clone()
     };
-    // An aborted request never executes, so it may skip the wait; race
-    // the signal instead of riding out the bootstrap bound after an abort.
     task.wait_or_abort(signal).await.unwrap_or(Ok(()))
   }
 
-  /// Restore (one-shot, best-effort) then bootstrap the lazily started fresh kernel.
   async fn reprovision_fresh_kernel(self: &Arc<Self>) -> bool {
     if self.options.snapshot.is_some() && lock(&self.guarded).pending_restore {
-      self.perform_restore(true).await; // clears pendingRestore on success
-                                        // Corrupted during the restore: the spawned repair owns the kernel now.
+      self.perform_restore(true).await;
       if lock(&self.guarded).protocol_repair.is_some()
         || lock(&self.guarded).state != KernelState::Running
       {
         return false;
       }
-      // One attempt per discard: a clean restore failure falls back to an
-      // empty namespace (ordinary startup semantics), never a retry loop.
       lock(&self.guarded).pending_restore = false;
     }
     let Some(code) = &self.options.bootstrap_code else {
@@ -233,10 +211,7 @@ impl Inner {
     ok
   }
 
-  /// Kill the current child and settle at clean idle, so the next start spawns fresh.
   fn kill_child_to_idle(self: &Arc<Self>) {
-    // The discarded kernel carried the runtime bootstrap and (possibly) the
-    // restored namespace; a lazily started replacement must reprovision both.
     {
       let mut g = lock(&self.guarded);
       g.pending_rebootstrap = true;
@@ -271,7 +246,6 @@ impl Inner {
     }
   }
 
-  /// Wait until no protocol repair is pending; resolves early when the signal aborts.
   pub(crate) async fn wait_for_protocol_repair(
     &self,
     signal: Option<&AbortSignal>,

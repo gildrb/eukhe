@@ -18,24 +18,14 @@ use manifest::{
   is_safe_relative_path, symlink_target_stays_inside, BLOBS_DIR, MANIFEST_FILE, MANIFEST_VERSION,
 };
 
-/// The hex length of a SHA-256 git object id (the alternate object
-/// format's length; SHA-1's 40 is the historical default).
 const SHA256_OID_HEX_LEN: usize = 64;
 
-/// Bounds that keep a snapshot small and predictable: a worktree past
-/// these fails loudly instead of staging an unbounded payload.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SnapshotLimits {
-  /// Maximum number of `git status` entries (captured, deleted, and
-  /// excluded paths together).
   pub max_entries: usize,
-  /// Maximum total size of captured file content.
   pub max_total_bytes: u64,
-  /// Maximum size of one captured file.
   pub max_file_bytes: u64,
-  /// Maximum number of HEAD-tree paths staged as the baseline.
   pub max_baseline_entries: usize,
-  /// Timeout for each git child process.
   pub git_timeout_ms: u64,
 }
 
@@ -53,77 +43,42 @@ impl Default for SnapshotLimits {
   }
 }
 
-/// Whether [`create_workspace_snapshot`] ships the baseline alongside the
-/// delta. Explicit and required at every call site. The `HeadTree`
-/// baseline stages HEAD's tree content only - no commits, no reverted
-/// content from prior revisions - and the credential-shaped file-name
-/// filter applies to it exactly as to the delta. None of that is a
-/// secret-safety guarantee: a credential under an innocuous file name
-/// still stages, in either layer.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BaselineMode {
-  /// Stage HEAD's tree content into the snapshot, so a guest
-  /// materializes the base revision offline (unpushed worktrees
-  /// included) without inheriting any git history.
   HeadTree,
-  /// Ship the delta only; the manifest records an `external` baseline
-  /// and the consumer must obtain the head commit itself, refusing to
-  /// materialize when it cannot.
   External,
 }
 
-/// The outcome of a successful snapshot: where it staged and what it holds.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct WorkspaceSnapshot {
-  /// The staging directory the snapshot was written into.
   pub staging_dir: PathBuf,
-  /// The manifest's path (`<staging_dir>/manifest.json`).
   pub manifest_path: PathBuf,
-  /// The staged manifest.
   pub manifest: SnapshotManifest,
 }
 
-/// Failures of [`create_workspace_snapshot`] and
-/// [`verify_workspace_snapshot`].
 #[derive(Debug, thiserror::Error)]
 pub enum SnapshotError {
-  /// The directory is not inside a git worktree.
   #[error("{} is not a git worktree: {detail}", path.display())]
   NotAWorktree { path: PathBuf, detail: String },
-  /// A git child process failed or timed out.
   #[error("git failed: {detail}")]
   Git { detail: String },
-  /// `git status` emitted a record this parser does not accept.
   #[error("malformed git status output: {detail}")]
   MalformedStatus { detail: String },
-  /// The staging directory exists with prior content.
   #[error("staging directory {} exists and is not empty", path.display())]
   StagingDirNotEmpty { path: PathBuf },
-  /// The staging directory lies inside the snapshotted worktree, which
-  /// would capture the snapshot into itself.
   #[error("staging directory {} lies inside the snapshotted worktree", path.display())]
   StagingDirInsideWorktree { path: PathBuf },
-  /// A [`SnapshotLimits`] bound was exceeded; `detail` names the
-  /// offending path or size.
   #[error("snapshot limit exceeded ({limit}): {detail}")]
   Limit { limit: String, detail: String },
-  /// The worktree changed under the capture: a baseline path's staged
-  /// bytes (or its presence, or its mode) no longer reproduce what HEAD
-  /// records, so the snapshot fails loudly instead of shipping a
-  /// baseline that is not the stated commit.
   #[error("worktree changed during capture: {detail}")]
   ConcurrentMutation { detail: String },
-  /// A filesystem error at `path`.
   #[error("io error at {}: {source}", path.display())]
   Io {
     path: PathBuf,
     source: std::io::Error,
   },
-  /// The staged manifest is missing, unreadable, invalid JSON, or an
-  /// unsupported version.
   #[error("manifest at {} is invalid: {detail}", path.display())]
   Manifest { path: PathBuf, detail: String },
-  /// The staged snapshot failed an integrity check.
   #[error("snapshot at {} failed verification: {detail}", staging_dir.display())]
   Verification {
     staging_dir: PathBuf,
@@ -131,33 +86,7 @@ pub enum SnapshotError {
   },
 }
 
-/// Capture the working state of the git worktree containing `root` into
-/// `staging_dir`, under `limits`, shipping the baseline according to
-/// `baseline_mode` (see [`BaselineMode`] for what a baseline does and
-/// does not protect).
-///
-/// The staging directory is created if missing, tightened to owner-only
-/// (0700), must otherwise be empty, and must lie outside the worktree.
-/// The snapshot layout is `manifest.json` plus `blobs/<sha256>`
-/// content-addressed blobs (staged owner-only, 0600) covering both the
-/// delta and - in [`BaselineMode::HeadTree`] - the HEAD-tree baseline;
-/// the manifest is written last, after everything it describes.
-///
-/// The secret skip is a filename-
-/// shaped denylist only: ordinary-named files containing secrets stage
-/// verbatim. The snapshot directory is secret-bearing; every consumer
-/// must treat it as credentials.
-///
-/// Capture reads, hashes, and writes files synchronously inside this
-/// async function (up to the configured entry and byte caps). Callers
-/// must run the entire capture via `tokio::task::spawn_blocking` with
-/// `tokio::runtime::Handle::block_on` rather than block a Tokio worker.
-///
 /// # Errors
-/// Returns [`SnapshotError::NotAWorktree`] when `root` is not inside a git worktree,
-/// staging-guard errors for an unusable staging directory,
-/// [`SnapshotError::Limit`] when a bound is exceeded, and git/io errors
-/// for the enumeration, baseline, and capture steps.
 #[tracing::instrument(
     level = "debug",
     name = "workspace_snapshot_create",
@@ -194,9 +123,6 @@ pub async fn create_workspace_snapshot(
   })
 }
 
-/// Create the staging directory if needed, then reject prior content and
-/// a location inside the worktree (which would capture the snapshot into
-/// itself).
 fn prepare_staging_dir(staging_dir: &Path, worktree_root: &Path) -> Result<(), SnapshotError> {
   crate::platform::perms::create_dir_all_private(staging_dir)
     .map_err(|error| io_error(staging_dir, error))?;
@@ -224,10 +150,6 @@ fn prepare_staging_dir(staging_dir: &Path, worktree_root: &Path) -> Result<(), S
   Ok(())
 }
 
-/// Classify the delta (every `git status` entry) and the HEAD-tree
-/// baseline the caller chose, staging content-addressed blobs and
-/// recording in-root symlinks, tracked deletions, and every deliberate
-/// exclusion with its reason.
 fn build_manifest(
   worktree_root: &Path,
   staging_dir: &Path,
@@ -301,8 +223,6 @@ fn build_manifest(
   })
 }
 
-/// Both child workspaces and the offline verifier hash a file to EOF.
-/// A read failure, even after some content, invalidates the digest.
 pub(crate) fn file_digest(
   path: &Path,
   buffer_size: usize,
@@ -320,11 +240,6 @@ pub(crate) fn file_digest(
   }
 }
 
-/// The git blob object id of `content` (`git hash-object` equivalent):
-/// the object-format hash of `blob <len>\0` followed by the bytes. The
-/// HEAD-tree baseline verifies every staged entry against the object id
-/// `ls-tree` recorded, so the manifest's baseline provably is the stated
-/// commit's content; the format follows the repository (SHA-1 or SHA-256).
 pub(crate) fn git_blob_oid(content: &[u8], sha256: bool) -> String {
   let header = format!("blob {}\0", content.len());
   let digest = if sha256 {
@@ -341,19 +256,16 @@ pub(crate) fn git_blob_oid(content: &[u8], sha256: bool) -> String {
   digest
 }
 
-/// The git record determines what an absent or replaced leaf means.
 #[derive(Clone, Copy)]
 enum Source<'a> {
   Delta(&'a StatusEntry),
   Head(&'a HeadTreeEntry),
 }
 
-/// What a single path's worktree leaf turned out to be.
 #[derive(Debug)]
 enum LeafOutcome {
   Entry(CapturedEntry),
   Excluded(ExcludedEntry),
-  /// An untracked path that vanished before capture.
   Missing,
 }
 
@@ -376,25 +288,14 @@ fn capture_layer<'a>(
   Ok((entries, excluded))
 }
 
-/// What a path's leaf opened as, with every component walked via
-/// `openat` with `O_NOFOLLOW`: no step follows a symlink.
 enum OpenLeaf {
-  File {
-    content: Vec<u8>,
-    executable: bool,
-  },
-  Symlink {
-    target: String,
-  },
-  /// An ancestor directory is a symlink: the leaf - if any - lives
-  /// outside the worktree and is never read.
+  File { content: Vec<u8>, executable: bool },
+  Symlink { target: String },
   AncestorSymlink,
   Missing,
   NotRegularFile,
 }
 
-/// Open one raw fd with `O_NOFOLLOW`, closing it on drop; the guard keeps
-/// the walk's error paths leak-free without unsafe constructors.
 struct FdGuard(nix::libc::c_int);
 
 impl Drop for FdGuard {
@@ -403,11 +304,6 @@ impl Drop for FdGuard {
   }
 }
 
-/// Open `path` beneath `root`, refusing to follow any symlink at any
-/// step: ancestors via `openat(O_DIRECTORY | O_NOFOLLOW)`, the
-/// leaf via `openat(O_NOFOLLOW)` or `readlinkat`. A symlink swapped in
-/// after the walk started still cannot redirect the read, because every
-/// component is pinned by its opened fd, not its path.
 fn open_leaf(
   root: &Path,
   path: &str,
@@ -420,8 +316,6 @@ fn open_leaf(
   let root = openat(None, root, dir_flags, Mode::empty()).map_err(io_from_errno)?;
   let mut dir = FdGuard(root);
   let mut components = path.split('/').filter(|component| !component.is_empty());
-  // `next_back` returning `None` means every piece of the path was empty,
-  // so there is no leaf to open and no ancestor to walk either.
   let Some(leaf) = components.next_back() else {
     return Ok(OpenLeaf::Missing);
   };
@@ -456,13 +350,9 @@ fn open_leaf(
       let metadata = fstat(fd.0).map_err(io_from_errno)?;
       let mode = nix::sys::stat::SFlag::from_bits_truncate(metadata.st_mode);
       if mode.contains(nix::sys::stat::SFlag::S_IFREG) {
-        // A replaced gitlink is classified from the fstat
-        // alone: discarded bytes never reach the read budget.
         let mut content = Vec::new();
         if !classify_only {
           let mut buffer = vec![0u8; 128 * 1024];
-          // Keep the first chunk past the cap for the size
-          // diagnostic, then stop even if the file grows.
           while content.len() <= max_bytes {
             let read = nix::unistd::read(fd.0, &mut buffer).map_err(io_from_errno)?;
             if read == 0 {
@@ -476,12 +366,8 @@ fn open_leaf(
           executable: metadata.st_mode & 0o111 != 0,
         });
       }
-      // A directory, fifo, socket, or device: not portable
-      // content.
       Ok(OpenLeaf::NotRegularFile)
     }
-    // O_NOFOLLOW on a symlink leaf: read the link through the
-    // pinned parent fd instead.
     Err(nix::errno::Errno::ELOOP) => {
       let target = nix::fcntl::readlinkat(Some(dir.0), leaf).map_err(io_from_errno)?;
       let Ok(target) = target.into_string() else {
@@ -492,8 +378,6 @@ fn open_leaf(
       Ok(OpenLeaf::Symlink { target })
     }
     Err(nix::errno::Errno::ENOENT) => Ok(OpenLeaf::Missing),
-    // A unix socket path: present, but nothing regular to read.
-    // linux reports ENXIO, darwin EOPNOTSUPP.
     Err(nix::errno::Errno::ENXIO | nix::errno::Errno::EOPNOTSUPP) => Ok(OpenLeaf::NotRegularFile),
     Err(errno) => Err(io_from_errno(errno)),
   }
@@ -503,11 +387,6 @@ fn io_from_errno(errno: nix::errno::Errno) -> std::io::Error {
   std::io::Error::from_raw_os_error(errno as i32)
 }
 
-/// Classify and stage one path's worktree leaf: a regular file becomes a
-/// content-addressed blob (owner-only mode), an in-root symlink a link
-/// entry, and anything deliberately uncaptured an exclusion reason.
-/// A baseline capture checks both the bytes and mode against HEAD's
-/// `ls-tree` record before it ships.
 fn capture_leaf(
   worktree_root: &Path,
   blobs_dir: &Path,
@@ -533,8 +412,6 @@ fn capture_leaf(
       detail: format!("unsafe path {path:?}"),
     });
   }
-  // HEAD gitlinks are never probed. Delta gitlinks, like every
-  // other changed path, are filtered for secrets before any probe.
   if expected.is_some_and(|entry| entry.gitlink) {
     return exclude(ExcludeReason::Submodule);
   }
@@ -605,8 +482,6 @@ fn capture_leaf(
         ));
       }
       if let Some(expected) = expected {
-        // Restate HEAD's mode even on core.filemode=false mounts.
-        // The object id is checked before the mode.
         executable = expected.mode == "100755";
         let mode = if executable { "100755" } else { "100644" };
         verify_against_head(expected, mode, &content)?;
@@ -628,10 +503,6 @@ fn capture_leaf(
   }
 }
 
-/// Verify one captured baseline leaf against HEAD's `ls-tree` record:
-/// the mode must match and the staged bytes must hash to the recorded
-/// object id. Any mismatch is a concurrent worktree mutation, a loud
-/// error rather than a silently wrong baseline.
 fn verify_against_head(
   expected: &HeadTreeEntry,
   mode: &str,
@@ -655,10 +526,6 @@ fn verify_against_head(
   Ok(())
 }
 
-/// Staged content files (blobs, the manifest) are tightened to
-/// owner-only (0600) regardless of umask, so a file later moved out of
-/// the private staging directory keeps no group/other access. Both
-/// modes route through the platform permission wall.
 fn tighten_private(dir: &Path) -> Result<(), SnapshotError> {
   crate::platform::perms::restrict_dir(dir).map_err(|error| io_error(dir, error))
 }
@@ -681,9 +548,6 @@ fn io_error(path: &Path, error: std::io::Error) -> SnapshotError {
   }
 }
 
-/// Write the manifest deterministically (path-sorted entries, no
-/// timestamps) via a temp file and rename, so a reader that sees it holds
-/// a complete blob set.
 fn write_manifest(
   staging_dir: &Path,
   manifest: &SnapshotManifest,
@@ -710,9 +574,6 @@ fn write_manifest(
   Ok(manifest_path)
 }
 
-/// File names never captured, tracked or not: credential-shaped locals
-/// that must not ride along to a remote staging area. Deliberately small
-/// and exact - broadening the list is a policy decision, not a drive-by.
 pub(crate) fn is_secret_path(path: &str) -> bool {
   const EXACT_NAMES: &[&str] = &[
     ".env",

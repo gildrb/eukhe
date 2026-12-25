@@ -8,7 +8,6 @@ pub use super::source::UserOrProject;
 use super::source::{parse_source, NpmSource, ParsedSource, SourceScope};
 use crate::settings::SettingsManager;
 
-/// Progress actions reported to the callback.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressAction {
   Install,
@@ -17,7 +16,6 @@ pub enum ProgressAction {
   Clone,
 }
 
-/// Progress event kinds (`start`/`complete`/`error` in the TS surface).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ProgressEventKind {
   Start,
@@ -25,7 +23,6 @@ pub enum ProgressEventKind {
   Error,
 }
 
-/// One progress event from an install/remove/update operation.
 #[derive(Debug, Clone)]
 pub struct ProgressEvent {
   pub kind: ProgressEventKind,
@@ -34,70 +31,51 @@ pub struct ProgressEvent {
   pub message: Option<String>,
 }
 
-/// Listing needs a successful npm root probe. Resource resolution and
-/// updates still look for packages when that probe fails.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum NpmRoot {
   Required,
   AllowEmpty,
 }
 
-/// A configured package from user or project settings.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConfiguredPackage {
   pub source: String,
   pub scope: UserOrProject,
-  /// True when the settings entry is the object (filter) form.
   pub filtered: bool,
   pub installed_path: Option<PathBuf>,
 }
 
-/// A package with an available update (startup notices).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PackageUpdate {
   pub source: String,
   pub display_name: String,
-  /// "npm" | "git"
   pub kind: &'static str,
   pub scope: UserOrProject,
 }
 
-/// Progress sink for install/remove/update operations.
 type ProgressCallback = Box<dyn Fn(&ProgressEvent) + Send>;
 
-/// Built-in skills directory selection: the packaged layout, disabled
-/// entirely, or an explicit directory.
 #[derive(Debug, Clone, Default)]
 pub enum BundledSkillsDir {
-  /// Exe-adjacent `skills/` (the packaged layout).
   #[default]
   Packaged,
-  /// Built-in skills disabled (tests, embedded hosts).
   Disabled,
-  /// An explicit directory.
   Directory(PathBuf),
 }
 
-/// Construction options for [`PackageManager`].
 pub struct PackageManagerOptions {
   pub cwd: PathBuf,
   pub agent_dir: PathBuf,
   pub settings: SettingsManager,
-  /// Built-in skills directory (default: the packaged layout).
   pub bundled_skills_dir: BundledSkillsDir,
-  /// Extra force-exclude patterns for built-in skills (e.g. `-<server>/SKILL.md`
-  /// overrides from integrations the user is not logged into).
   pub extra_builtin_skill_overrides: Vec<String>,
 }
 
-/// The package manager. Owns a settings manager; mutates the `packages`
-/// arrays in the user or project scope, and resolves session resources.
 pub struct PackageManager {
   cwd: PathBuf,
   agent_dir: PathBuf,
   settings: SettingsManager,
   progress: Option<ProgressCallback>,
-  /// `None` disables built-in skills entirely.
   bundled_skills_dir: Option<PathBuf>,
   extra_builtin_skill_overrides: Vec<String>,
 }
@@ -139,11 +117,7 @@ impl PackageManager {
     &self.settings
   }
 
-  /// Reload both settings scopes from storage (resolve reads live settings).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the settings storage cannot be reloaded.
   pub fn reload_settings(&mut self) -> Result<()> {
     self.settings.reload()
   }
@@ -160,17 +134,14 @@ impl PackageManager {
     self.settings.get_npm_command()
   }
 
-  /// Built-in skills directory; `None` when disabled.
   pub(super) fn bundled_skills_dir(&self) -> Option<&PathBuf> {
     self.bundled_skills_dir.as_ref()
   }
 
-  /// Settings flag: load built-in skills (default true).
   pub(super) fn enable_builtin_skills(&self) -> bool {
     self.settings.get_enable_builtin_skills()
   }
 
-  /// Extra force-exclude patterns for built-in skills.
   pub(super) fn extra_builtin_skill_overrides(&self) -> &[String] {
     &self.extra_builtin_skill_overrides
   }
@@ -208,24 +179,14 @@ impl PackageManager {
     result
   }
 
-  /// Install a source and add it to settings.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the installation fails; settings are only
-  /// updated when it succeeds.
   pub fn install_and_persist(&mut self, source: &str, scope: UserOrProject) -> Result<()> {
     self.install(source, scope)?;
     self.add_source_to_settings(source, scope)?;
     Ok(())
   }
 
-  /// Install a source into its scope-appropriate location.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the source is invalid, when the npm or git
-  /// install fails, or when a local source path does not exist.
   pub fn install(&mut self, source: &str, scope: UserOrProject) -> Result<()> {
     let parsed = parse_source(source)?;
     self.with_progress(
@@ -234,8 +195,6 @@ impl PackageManager {
       format!("Installing {source}..."),
       || match &parsed {
         ParsedSource::Npm(npm_source) => {
-          // A direct project install probes the configured npm command
-          // before bootstrapping its prefix. Updates already probed it.
           if scope == UserOrProject::Project {
             self.global_npm_root()?;
           }
@@ -259,13 +218,7 @@ impl PackageManager {
     )
   }
 
-  /// Remove a source's installed files.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the source is invalid or when the npm uninstall
-  /// or git removal fails. Local sources have no installed files and
-  /// always succeed.
   pub fn remove(&mut self, source: &str, scope: UserOrProject) -> Result<()> {
     let parsed = parse_source(source)?;
     self.with_progress(
@@ -285,25 +238,13 @@ impl PackageManager {
     )
   }
 
-  /// Remove a source and drop it from settings; false when the source was
-  /// not configured (the CLI reports "No matching package found").
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the removal fails; settings are only updated
-  /// when it succeeds.
   pub fn remove_and_persist(&mut self, source: &str, scope: UserOrProject) -> Result<bool> {
     self.remove(source, scope)?;
     self.remove_source_from_settings(source, scope)
   }
 
-  /// Add a source to settings; false when an equivalent source is already
-  /// configured.
-  ///
   /// # Errors
-  ///
-  /// The settings file cannot be read, parsed or written, or a higher
-  /// layer sets `packages`.
   pub fn add_source_to_settings(&mut self, source: &str, scope: UserOrProject) -> Result<bool> {
     let current = self.document_packages_for_scope(scope);
     let parsed = parse_source(source);
@@ -327,12 +268,7 @@ impl PackageManager {
     Ok(true)
   }
 
-  /// Drop a source from settings; true when a matching entry was removed.
-  ///
   /// # Errors
-  ///
-  /// The settings file cannot be read, parsed or written, or a higher
-  /// layer sets `packages`.
   pub fn remove_source_from_settings(
     &mut self,
     source: &str,
@@ -353,8 +289,6 @@ impl PackageManager {
     Ok(true)
   }
 
-  /// Configured packages across both scopes (user first), as the
-  /// documents list them (an untrusted project's withheld packages too).
   #[must_use]
   pub fn list_configured_packages(&self) -> Vec<ConfiguredPackage> {
     let mut packages = Vec::new();
@@ -373,8 +307,6 @@ impl PackageManager {
     packages
   }
 
-  /// Absolute install location for a configured source, when present
-  /// (invalid sources have none).
   #[must_use]
   pub fn get_installed_path(&self, source: &str, scope: UserOrProject) -> Option<PathBuf> {
     let parsed = parse_source(source).ok()?;
@@ -413,9 +345,6 @@ impl PackageManager {
     }
   }
 
-  // -- scoped settings helpers --------------------------------------------
-
-  /// Effective packages, user first. Untrusted project entries are withheld.
   pub(super) fn effective_packages(&self) -> [(UserOrProject, &[serde_json::Value]); 2] {
     [
       (UserOrProject::User, self.settings.global_settings()),
@@ -424,9 +353,6 @@ impl PackageManager {
     .map(|(scope, settings)| (scope, settings.packages.as_deref().unwrap_or_default()))
   }
 
-  /// The packages a scope's document lists, withheld or not: what the
-  /// configured list shows and the base an add/remove rewrites, so the
-  /// edit never drops entries.
   fn document_packages_for_scope(&self, scope: UserOrProject) -> &[serde_json::Value] {
     let settings = if scope == UserOrProject::User {
       self.settings.global_settings()
@@ -465,10 +391,7 @@ impl PackageManager {
     super::source::lexical_resolve(base, trimmed)
   }
 
-  // -- npm ------------------------------------------------------------------
-
   pub(super) fn global_npm_root(&self) -> Result<PathBuf> {
-    // The configured command can change when settings reload.
     let configured = self.settings.get_npm_command();
     let (program, args) = npm::npm_command(configured.as_deref());
     npm::discover_global_npm_root(program, args)
@@ -486,14 +409,12 @@ impl PackageManager {
     self.run_npm_command(&["uninstall", &source.name, "--prefix", &install_root_str])
   }
 
-  /// `npm view <name> version --json`.
   pub(super) fn latest_npm_version(&self, name: &str) -> Result<String> {
     let configured = self.settings_npm_command();
     let (program, args) = npm::npm_command(configured.as_deref());
     npm::latest_npm_version(program, args, name)
   }
 
-  /// Batched npm install (`install -g specs` / project `--prefix` install).
   pub(super) fn install_npm_batch(&self, specs: &[String], scope: UserOrProject) -> Result<()> {
     let mut args = Vec::with_capacity(specs.len() + 3);
     args.push("install");
@@ -518,8 +439,6 @@ impl PackageManager {
   }
 }
 
-/// A settings `packages` entry: a plain source string or the filter object
-/// form (`{ source, skills?, prompts?, themes? }`).
 pub(super) fn entry_source(entry: &serde_json::Value) -> Option<&str> {
   entry
     .as_str()
@@ -530,8 +449,6 @@ fn entry_identity(entry: &serde_json::Value, base: &Path) -> String {
   source_identity(&parse_source(entry_source(entry).unwrap_or_default()), base)
 }
 
-/// Versions and refs do not distinguish packages. Local paths are relative
-/// to the caller's cwd for input, or to the settings document for entries.
 pub(super) fn source_identity(
   parsed: &Result<ParsedSource, super::SourceParseError>,
   base: &Path,
@@ -547,7 +464,6 @@ pub(super) fn source_identity(
   }
 }
 
-/// Expand `~`/`~/` against the home directory (a tilde path is absolute).
 fn expand_tilde(input: &str) -> Option<PathBuf> {
   let home = eukhe_types::platform::home_dir()?;
   input

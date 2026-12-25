@@ -13,7 +13,6 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 impl Daemon {
-  /// Wait for the supervisor process to exit (the client `shutdown`).
   fn wait_exit(&mut self) {
     let deadline = Instant::now() + Duration::from_secs(10);
     while self.child.try_wait().expect("try wait").is_none() {
@@ -23,8 +22,6 @@ impl Daemon {
   }
 }
 
-/// One always-200 SSE answer per request (a wrongly-booted session would
-/// turn against it; the resumed session's heartbeat turn does).
 fn spawn_mock(answer: &'static str) -> PathBuf /* url */ {
   let listener = TcpListener::bind("127.0.0.1:0").expect("bind mock");
   let url = format!(
@@ -118,7 +115,6 @@ mod command_client;
 type Client = command_client::Client<30, 60, 5>;
 
 impl Client {
-  /// The live roster (`list`): every resident session's active id.
   fn listed_sessions(&mut self, poll_id: &str) -> Vec<String> {
     self.send_command(poll_id, &json!({ "type": "list" }));
     let list = self.read_response(poll_id);
@@ -155,7 +151,6 @@ fn wait_until<T>(deadline: Duration, mut probe: impl FnMut() -> Option<T>) -> T 
   }
 }
 
-/// One session's transcript through the supervisor route.
 fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   client.send_command(
     id,
@@ -166,17 +161,9 @@ fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   serde_json::to_string(&response["data"]).expect("messages json")
 }
 
-/// A TS-ERA session file (the entry shapes the TypeScript product writes:
-/// the session header, `session_info`, the `session_state` row with the
-/// `{status}` object, a user message) — the shared-store file a fresh
-/// Rust install reads. `state` is the durable lifecycle status TS leaves
-/// on the file ("active" for a session that was never archived, the
-/// shape the old ungated re-arm used to wake).
 fn write_ts_era_session(agent_dir: &Path, session_id: &str, name: &str, state: &str) -> PathBuf {
   let sessions = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions).expect("sessions dir");
-  // The project the session ran in: a session reopens only in an
-  // existing working directory.
   let work = agent_dir.with_file_name("work");
   std::fs::create_dir_all(&work).expect("work dir");
   let path = sessions.join(format!("{session_id}.jsonl"));
@@ -213,8 +200,6 @@ fn write_ts_era_session(agent_dir: &Path, session_id: &str, name: &str, state: &
   path
 }
 
-/// The session-artifacts `scheduled-jobs.json` store shape (TS
-/// `AgentCronJobStore::forSessionArtifacts`): `{jobs, dispatches}`.
 fn write_scheduled_jobs(agent_dir: &Path, session_id: &str, jobs: &[Value]) {
   let partition = agent_dir.join("session-artifacts").join(session_id);
   std::fs::create_dir_all(&partition).expect("artifacts partition");
@@ -225,8 +210,6 @@ fn write_scheduled_jobs(agent_dir: &Path, session_id: &str, jobs: &[Value]) {
   .expect("write scheduled-jobs.json");
 }
 
-/// A due-looking scheduled job row: active, `nextRunAt` in the past (a
-/// stale heartbeat whose session has not run under any daemon for days).
 fn due_job(
   job_id: &str,
   source: &str,
@@ -251,7 +234,6 @@ fn due_job(
   })
 }
 
-/// Compose JSONL lines without a trailing-blank entry.
 fn json_lines(entries: Vec<Value>) -> String {
   let mut out = String::new();
   for entry in entries {
@@ -287,13 +269,6 @@ fn write_models_json(agent_dir: &Path, url: &Path) {
   .expect("write models.json");
 }
 
-/// THE STARTUP-SCAN NO-AUTO-RESUME TEST: a due scheduled job (a stale
-/// heartbeat AND a plain cron row) never boots its session at daemon
-/// start. The daemon log carries the dormant report instead, the
-/// heartbeat catalog still surfaces the row (dormant, not fired), and
-/// the session file gains nothing. The positive half: once the USER
-/// resumes the session, its schedule arms and the due heartbeat fires
-/// through the live worker's own scheduler.
 #[test]
 fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -306,7 +281,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
   let session_file = write_ts_era_session(&agent_dir, session_id, "the ts era session", "active");
   let file_before = std::fs::read(&session_file).expect("read before");
 
-  // TWO due rows: a stale heartbeat and a plain cron job.
   write_scheduled_jobs(
     &agent_dir,
     session_id,
@@ -333,8 +307,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // The old re-arm woke the session within a beat of the adoption
-  // settle; hold the window open so a regression boots and fails.
   std::thread::sleep(Duration::from_secs(2));
   let listed = client.listed_sessions("l1");
   assert!(
@@ -342,16 +314,12 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
     "a due scheduled job booted a session at daemon start: {listed:?}"
   );
 
-  // The session file gained NOTHING: no heartbeat prompt row, no cron
-  // prompt row, no state flip.
   let file_after = std::fs::read(&session_file).expect("read after");
   assert_eq!(
     file_before, file_after,
     "the not-running session's file changed at boot"
   );
 
-  // The boot's dormant report: both due jobs named, counted, never
-  // fired.
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
   let log = std::fs::read_to_string(&log_path).unwrap_or_default();
   for needle in [
@@ -398,8 +366,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
     .expect("active id")
     .to_string();
 
-  // The heartbeat prompt row lands in the transcript (the fire
-  // delivers through the live queue) and the mock answers the turn.
   let fired = wait_until(Duration::from_secs(30), || {
     let text = messages(&mut client, "gm1", &active_id);
     (text.contains("the stale heartbeat ping") && text.contains("dormant reply")).then_some(text)
@@ -413,11 +379,6 @@ fn a_due_scheduled_job_never_boots_its_session_at_daemon_start() {
   daemon.wait_exit();
 }
 
-/// THE STALE-HEARTBEAT-DORMANT TEST (the field shape): a TS-era session
-/// file with a due-looking heartbeat — the friend's "random old session"
-/// — stays DOWN across daemon boots and restarts. The active-state
-/// file stays down and surfaced; the archived-state file (a session TS
-/// stopped on purpose) stays down and out of the catalog (TS parity).
 #[test]
 fn a_stale_ts_era_heartbeat_stays_dormant_across_daemon_restarts() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -460,7 +421,6 @@ fn a_stale_ts_era_heartbeat_stays_dormant_across_daemon_restarts() {
   let live_before = std::fs::read(&live_file).expect("read live");
   let stopped_before = std::fs::read(&stopped_file).expect("read stopped");
 
-  // Boot one.
   let socket = dir.path().join("restart.sock");
   let mut daemon = spawn_daemon(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
@@ -470,8 +430,6 @@ fn a_stale_ts_era_heartbeat_stays_dormant_across_daemon_restarts() {
     client.listed_sessions("l1").is_empty(),
     "the stale TS-era heartbeat booted a session on daemon start"
   );
-  // The catalog surfaces the active-state row; the archived session's
-  // row is hidden (the TS parity state gate).
   client.send_command("hb1", &json!({ "type": "heartbeats_list" }));
   let heartbeats = client.read_response("hb1");
   let ids: Vec<&str> = heartbeats["data"]["heartbeats"]
@@ -485,8 +443,6 @@ fn a_stale_ts_era_heartbeat_stays_dormant_across_daemon_restarts() {
   client.shutdown();
   daemon.wait_exit();
 
-  // Boot two: a session that was not running when the daemon stopped
-  // stays DOWN after the daemon restarts.
   let mut daemon2 = spawn_daemon(&socket, &agent_dir);
   let (mut client2, hello2) = Client::connect(&socket);
   assert_eq!(hello2["type"], "daemon_hello");
@@ -496,7 +452,6 @@ fn a_stale_ts_era_heartbeat_stays_dormant_across_daemon_restarts() {
     "the stale TS-era heartbeat booted a session after the daemon restart"
   );
 
-  // Neither file gained a row: nothing fired, nothing woke.
   assert_eq!(
     std::fs::read(&live_file).expect("read live"),
     live_before,

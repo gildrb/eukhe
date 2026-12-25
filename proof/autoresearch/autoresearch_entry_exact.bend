@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW autoresearch_entry_exact
-#
-# Every input the entry reads whole as a request q is exactly the laws'
-# spelling of q, and q fits the wire: each decoder stage, given what its
-# sub-decoder read, turns the input into the spelling of that part (the
-# wire's exactness laws), and the decoded Nats and strings fit (the wire's
-# decoded-fits laws). Any other input keeps the state and answers the
-# malformed error.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_autoresearch.bend as FAr
@@ -22,9 +13,6 @@ import ../wire/wire_nat_decoded_fits.bend as PWNatFits
 import ../wire/wire_str_decoded_fits.bend as PWStrFits
 import ../wire/wire_strs_decoded_fit.bend as PWStrsFits
 import ./base/entry.bend as LAE
-
-# Claims per decoder
-# ------------------
 
 def ae.Cdir(d: Wr.Dec<ArS.Dir>, s: String) -> Type:
   match d:
@@ -68,7 +56,6 @@ def ae.Ccfg(d: Wr.Dec<ArS.Cfg>, s: String) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a request read whole
 def ae.CQ(d: Wr.Dec<FAr.Q>, i: String) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -79,9 +66,6 @@ def ae.CQ(d: Wr.Dec<FAr.Q>, i: String) -> Type:
           Unit
     case Wr.Bad{}:
       Unit
-
-# Tags
-# ----
 
 def ae.mdir(+s: String, r: Wr.Dec<Nat>, hr: {Wr.get_nat(s) == r : Wr.Dec<Nat>}) -> ae.Cdir(FAr.get_dir(r), s):
   match r:
@@ -138,9 +122,6 @@ def ae.x_status(+s: String, +t: ArS.Status, +rest: String, h: {FAr.get_status(Wr
   %h : ae.Cstatus(_, s)
   ae.mstatus(s, Wr.get_nat(s), {==})
 
-# Maybes
-# ------
-
 def ae.mmnat1(+s: String, +s1: String, hs: {s == Wr.put_nat(1n, s1) : String}, r: Wr.Dec<Nat>, +hr: {Wr.get_nat(s1) == r : Wr.Dec<Nat>}) -> ae.Cmnat(FAr.get_maybe.some(Nat, r), s):
   match r:
     case Wr.Got{+x, +s2}:
@@ -191,9 +172,6 @@ def ae.x_mstr(+s: String, +m: Maybe<&2, String>, +rest: String, h: {FAr.get_mstr
   %h : ae.Cmstr(_, s)
   ae.mmstr(s, Wr.get_nat(s), {==})
 
-# The configuration
-# -----------------
-
 def ae.p4(+a: String, +b: String, +m: String, +u: String, x: String) -> String:
   Wr.put_str(a, Wr.put_str(b, Wr.put_str(m, Wr.put_str(u, x))))
 
@@ -212,7 +190,6 @@ def ae.cfg_fits(+a: String, +b: String, +m: String, +u: String, +f: List<&2, Str
       LAE.ae.and(LawsBase.wire_strs_fit(f), Bool.and(LawsBase.wire_strs_fit(g), LawsBase.wire_strs_fit(h)), ff,
         LAE.ae.and(LawsBase.wire_strs_fit(g), LawsBase.wire_strs_fit(h), fg, fh)),
       fmx))
-
 
 def ae.c9.fin(+a: String, +b: String, +m: String, +u: String, +d: ArS.Dir, +f: List<&2, String>, +g: List<&2, String>, +h: List<&2, String>, +mx: Maybe<&2, Nat>, +R: String, +s8: String,
   fa: {AutoresearchEntry.ar_fits_str(a) == True{} : Bool}, fb: {AutoresearchEntry.ar_fits_str(b) == True{} : Bool}, fm: {AutoresearchEntry.ar_fits_str(m) == True{} : Bool}, fu: {AutoresearchEntry.ar_fits_str(u) == True{} : Bool},
@@ -321,9 +298,6 @@ def ae.c1(+s0: String, r: Wr.Dec<String>, +hr: {Wr.get_str(s0) == r : Wr.Dec<Str
 def ae.x_cfg(+s: String, +c: ArS.Cfg, +rest: String, h: {FAr.get_cfg(s) == Wr.Got{c, rest} : Wr.Dec<ArS.Cfg>}) -> {s == AutoresearchEntry.ar_w_cfg(c, rest) : String} & {AutoresearchEntry.ar_fits_cfg(c) == True{} : Bool}:
   %h : ae.Ccfg(_, s)
   ae.c1(s, Wr.get_str(s), {==})
-
-# The requests
-# ------------
 
 def ae.qharn(+c: ArS.Cfg, +f: Bool, fc: {AutoresearchEntry.ar_fits_cfg(c) == True{} : Bool}, +s3: String, r: Wr.Dec<Bool>, hr: {Wr.get_bool(s3) == r : Wr.Dec<Bool>})
   -> ae.CQ(FAr.get_init.harness(c, f, r), Wr.put_nat(0n, AutoresearchEntry.ar_w_cfg(c, Wr.put_bool(f, s3)))):
@@ -529,16 +503,11 @@ def ae.q0(+i: String, r: Wr.Dec<Nat>, +hr: {Wr.get_nat(i) == r : Wr.Dec<Nat>}) -
     case Wr.Bad{}:
       Unit{}
 
-# The law
-# -------
-
-# an input the entry does not read whole keeps the state
 def ae.keep(+s: ArS.St, +i: String, -d: Wr.Dec<FAr.Q>, hd: {FAr.get_q(i) == d : Wr.Dec<FAr.Q>}, k: {FAr.step.q(s, d) == (FAr.Live{s}, FAr.fail()) : FAr.St & String})
   -> {FAr.step(FAr.Live{s}, i) == (FAr.Live{s}, AutoresearchEntry.ar_malformed()) : FAr.St & String}:
   %Equal.sym(Wr.Dec<FAr.Q>, FAr.get_q(i), d, hd) : {FAr.step.q(s, _) == (FAr.Live{s}, AutoresearchEntry.ar_malformed()) : FAr.St & String}
   k
 
-# an input the entry reads whole is the spelling of what it read
 def ae.got(+i: String, +q: FAr.Q, hd: {FAr.get_q(i) == Wr.Got{q, ""} : Wr.Dec<FAr.Q>}) -> {AutoresearchEntry.ar_w_req(q) == i : String} & {AutoresearchEntry.ar_fits(q) == True{} : Bool}:
   %hd : ae.CQ(_, i)
   ae.q0(i, Wr.get_nat(i), {==})

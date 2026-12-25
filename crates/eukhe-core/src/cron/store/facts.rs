@@ -7,8 +7,6 @@ pub(super) fn stored_next(job: &AgentCronJob) -> Option<u64> {
   job.next_run_at.as_deref().and_then(parse_iso_millis)
 }
 
-/// What the core reads of a job: an interval schedule with no valid
-/// interval is a rule, which the store evaluates (and which fails).
 pub(crate) fn fact_of(job: &AgentCronJob) -> Fact {
   let plan = match (job.schedule.kind, job.schedule.interval_ms) {
     (ScheduleKind::Once, _) => Plan::Once,
@@ -23,8 +21,6 @@ pub(crate) fn fact_of(job: &AgentCronJob) -> Fact {
   }
 }
 
-/// A stored next run from a time the core answered: the stored text when
-/// the time is the one the store read (its text kept as it is).
 pub(crate) fn next_text_at(job: &AgentCronJob, next: Option<u64>) -> Option<String> {
   let ms = next?;
   if Some(ms) == stored_next(job) {
@@ -34,13 +30,7 @@ pub(crate) fn next_text_at(job: &AgentCronJob, next: Option<u64>) -> Option<Stri
   }
 }
 
-/// A stored next run from the next run the core answered at `at`; a roll
-/// evaluates the job's schedule rule after `at`.
-///
 /// # Errors
-///
-/// Returns an error when the rule is invalid (an interval schedule with
-/// no interval, a cron expression that does not parse or match).
 pub(crate) fn next_text(job: &AgentCronJob, next: Next, at: u64) -> anyhow::Result<Option<String>> {
   Ok(match next {
     Next::None => None,

@@ -18,8 +18,6 @@ const LABEL: &str = "Google";
 const API_KEY_HEADER: &str = "x-goog-api-key";
 const MODEL_PREFIX: &str = "models/";
 
-/// The input tokens of `context` (messages, system prompt, and tools) on
-/// `model`.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn count_tokens(
   model: &Model,
@@ -71,7 +69,6 @@ pub(crate) async fn count_tokens(
   token_count(LABEL, body.get("totalTokens"))
 }
 
-/// Every model the key can use, across all pages.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn list_models(
   model: &Model,
@@ -135,8 +132,6 @@ pub(crate) async fn list_models(
   }
 }
 
-/// One embedding per input of `request`, in input order. Gemini reports no
-/// token usage for embeddings.
 #[tracing::instrument(skip_all, fields(model = %request.model))]
 pub(crate) async fn embed(
   model: &Model,
@@ -178,9 +173,6 @@ pub(crate) async fn embed(
   })
 }
 
-/// A Google Search grounded answer to `request.query` from `model`.
-/// `request.max_searches` is ignored: the Gemini `google_search` tool has
-/// no search-count field.
 #[tracing::instrument(skip_all, fields(model = %model.id))]
 pub(crate) async fn web_search(
   model: &Model,

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW snapshot_best_is_best: the snapshot's best is
-# the segment's last kept metric, which best_is_best pins
-
 import Base
 import ../../bend/autoresearch/state.bend as ArS
 import ../../laws/autoresearch/model.bend as ArM

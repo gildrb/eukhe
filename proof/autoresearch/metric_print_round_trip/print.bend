@@ -1,6 +1,3 @@
-# eukhe: lemmas of LAW metric_print_round_trip: the printed digits of a
-# canonical decimal, and what the parser's canonical step makes of them
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -8,9 +5,6 @@ import ../../../bend/autoresearch/line.bend as ArL
 import ../../../spec/autoresearch/decimal.bend as SD
 import ../../../spec/autoresearch/metric_line.bend as SL
 import ../base/dec.bend as AdDec
-
-# Arithmetic
-# ----------
 
 def ad.not_true(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
@@ -33,7 +27,6 @@ def ad.sub_add_l(r: Nat, +s: Nat) -> {Nat.sub(Nat.add(r, s), r) == s : Nat}:
     case 1n+q:
       ad.sub_add_l(q, s)
 
-# sc at most n: n - sc, then sc, is n
 def ad.le_split(n: Nat, sc: Nat, h: {Nat.is_le(sc, n) == True{} : Bool}) -> {Nat.add(Nat.sub(n, sc), sc) == n : Nat}:
   match n sc:
     case 0n 0n:
@@ -69,7 +62,6 @@ def ad.lt_succ_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat
     case 1n+p 1n+q:
       ad.lt_succ_le(p, q, h)
 
-# sc below n: n - sc is a successor
 def ad.lt_sub(sc: Nat, n: Nat, h: {Nat.is_lt(sc, n) == True{} : Bool}) -> {Nat.sub(n, sc) == 1n+Nat.sub(n, 1n+sc) : Nat}:
   match sc n:
     case 0n 0n:
@@ -93,10 +85,6 @@ def ad.not_lt_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat
     case 1n+p 1n+q:
       ad.not_lt_le(p, q, h)
 
-# Digit lists
-# -----------
-
-# the first k digits, and the rest
 def ad.take(k: Nat, xs: List<&2, Nat>) -> List<&2, Nat>:
   match k:
     case 0n:
@@ -206,9 +194,6 @@ def ad.put_cat(xs: List<&2, Nat>, -ys: List<&2, Nat>, -r: String) -> {ArD.put_ds
     case +x <> +t:
       Equal.cong(String, String, s => SCon{ArD.dchar(x), s}, ArD.put_ds(ArD.cat(t, ys), r), ArD.put_ds(t, ArD.put_ds(ys, r)), ad.put_cat(t, ys, r))
 
-# The last digit
-# --------------
-
 def ad.last_cons(x: Nat, ws: List<&2, Nat>, h: {ArL.any_d(ws) == True{} : Bool}) -> {SD.last_nz(x <> ws) == SD.last_nz(ws) : Bool}:
   match ws:
     case Nil{}:
@@ -216,7 +201,6 @@ def ad.last_cons(x: Nat, ws: List<&2, Nat>, h: {ArL.any_d(ws) == True{} : Bool})
     case w <> u:
       {==}
 
-# a non-empty end keeps its last digit
 def ad.last_cat(xs: List<&2, Nat>, +ys: List<&2, Nat>, +h: {ArL.any_d(ys) == True{} : Bool}) -> {SD.last_nz(ArD.cat(xs, ys)) == SD.last_nz(ys) : Bool}:
   match xs:
     case Nil{}:
@@ -235,16 +219,12 @@ def ad.strip_keep(t: List<&2, Nat>, +x: Nat, h: {SD.last_nz(x <> t) == True{} : 
       %Equal.sym(List<&2, Nat>, ArL.strip(e <> u), e <> u, ad.strip_keep(u, e, h)) : {ArL.strip.at(x, _) == x <> (e <> u) : List<&2, Nat>}
       {==}
 
-# digits whose last is not 0 strip to themselves
 def ad.strip_id(xs: List<&2, Nat>, h: {SD.last_nz(xs) == True{} : Bool}) -> {ArL.strip(xs) == xs : List<&2, Nat>}:
   match xs:
     case Nil{}:
       Logic.absurd({ArL.strip(Nil{}) == Nil{} : List<&2, Nat>}, h)
     case x <> t:
       ad.strip_keep(t, x, h)
-
-# Leading zeros
-# -------------
 
 def ad.drop_nz(+h: Nat, +t: List<&2, Nat>, hz: {Nat.is_eq(h, 0n) == False{} : Bool}) -> {ArL.drop(h <> t) == h <> t : List<&2, Nat>}:
   %Equal.sym(Bool, Nat.is_eq(h, 0n), False{}, hz) : {ArL.drop.at(_, h, t, ArL.drop(t)) == h <> t : List<&2, Nat>}
@@ -257,10 +237,6 @@ def ad.drop_zeros(k: Nat, -xs: List<&2, Nat>) -> {ArL.drop(ArD.cat(ArD.zeros(k),
     case 1n+j:
       ad.drop_zeros(j, xs)
 
-# Chars
-# -----
-
-# the char of a digit is no '-'
 def ad.dchar_minus(h: Nat, hh: {Nat.is_lt(h, 10n) == True{} : Bool}) -> {ArL.same_char(ArD.dchar(h), '-') == False{} : Bool}:
   match h:
     case 0n:
@@ -307,9 +283,6 @@ def ad.dchar_minus(h: Nat, hh: {Nat.is_lt(h, 10n) == True{} : Bool}) -> {ArL.sam
                                               Logic.absurd({ArL.same_char(ArD.dchar(10n), '-') == False{} : Bool}, hh)
                                             case 1n+h11:
                                               Logic.absurd({ArL.same_char(ArD.dchar(11n+h11), '-') == False{} : Bool}, hh)
-
-# The canonical step
-# ------------------
 
 def ad.canon_go(+name: String, +neg: Bool, -int: List<&2, Nat>, -f: List<&2, Nat>, +h: Nat, +t: List<&2, Nat>, +sc: Nat, ed: {ArL.drop(ArD.cat(int, f)) == h <> t : List<&2, Nat>}, el: {ArD.len(f) == sc : Nat}, fit: {Nat.is_le(ArD.len(h <> t), 15n) == True{} : Bool}) -> {ArL.canon.go(name, neg, int, f) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, sc}}} : Maybe<&2, ArL.Kv>}:
   %Equal.sym(List<&2, Nat>, ArL.drop(ArD.cat(int, f)), h <> t, ed) : {ArL.canon.fit(Nat.is_le(ArD.len(_), 15n), name, neg, _, ArD.len(f)) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, sc}}} : Maybe<&2, ArL.Kv>}

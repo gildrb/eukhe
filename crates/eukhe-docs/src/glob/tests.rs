@@ -105,7 +105,6 @@ fn skip_past_the_end_says_so() {
   );
 }
 
-/// Excluded directories get a notice; eukhe temporary files are hidden.
 #[test]
 fn excluded_directories_are_noticed_and_temporary_files_hidden() {
   let directory = fixture(&[
@@ -130,8 +129,6 @@ fn excluded_directories_are_noticed_and_temporary_files_hidden() {
     );
 }
 
-/// A directory the walk cannot read is skipped with a notice; the walk
-/// goes on.
 #[test]
 fn unreadable_directory_is_skipped_with_a_notice() {
   use std::os::unix::fs::PermissionsExt as _;
@@ -325,8 +322,6 @@ fn external_absolute_directory_keeps_its_absolute_spelling() {
   );
 }
 
-/// The page comes from the compiled core (`bend/ffi_doc_glob.bend`), which
-/// never asks to spell a path that can no longer be on the page.
 #[test]
 fn the_page_comes_from_the_compiled_core() {
   let mut ranking = ranking::Ranking::open(1, NonZeroUsize::new(1));

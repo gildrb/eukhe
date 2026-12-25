@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_certified_is_spec
-#
-# PROOF: the model's folds are the spec's counts (LS.sg.shown, LS.sg.clear),
-# each check graded as the spec grades it (LS.sg.strength).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

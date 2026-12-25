@@ -12,11 +12,8 @@ use crate::tool_card::{marks_failed, render_tool_card, ToolCallCard, ToolResultV
 use crate::turn_usage::{render_turn_footer, TurnUsage};
 use crate::Line;
 
-/// The width a trace takes when the terminal reports none.
 const FALLBACK_WIDTH: usize = 100;
 
-/// One print run's progress: the tool calls still running and the
-/// current turn's usage.
 pub struct PrintTrace {
   theme: Theme,
   width: usize,
@@ -25,7 +22,6 @@ pub struct PrintTrace {
 }
 
 impl PrintTrace {
-  /// A trace whose rows fit the controlling terminal's width.
   #[must_use]
   pub fn for_terminal() -> Self {
     let width = crossterm::terminal::size()
@@ -33,7 +29,6 @@ impl PrintTrace {
     Self::new(width)
   }
 
-  /// A trace whose rows fit `width` columns.
   #[must_use]
   pub fn new(width: usize) -> Self {
     Self {
@@ -44,9 +39,6 @@ impl PrintTrace {
     }
   }
 
-  /// The footer of the turn so far, when it reported usage, then one
-  /// blank row before what follows (the answer, the next turn); the
-  /// next turn sums from zero.
   pub fn finish(&mut self) -> Vec<String> {
     let usage = std::mem::take(&mut self.usage);
     if usage.is_empty() {
@@ -57,11 +49,6 @@ impl PrintTrace {
     lines
   }
 
-  /// The lines one session event settles: a thinking summary per
-  /// thinking block when its message settles, a tool call's summary row
-  /// when it ends, an injected prompt's row when it arrives, the
-  /// turn's footer when its run ends. Streamed updates settle nothing
-  /// and are not decoded.
   pub fn push(&mut self, event: &SessionEvent) -> Vec<String> {
     match event {
       SessionEvent::MessageEnd {
@@ -114,7 +101,6 @@ impl PrintTrace {
         let mut card = self.running.swap_remove(index);
         card.ended_at = Some(Instant::now());
         card.result = Some(ToolResultView::new(card.name.as_str(), result, *is_error));
-        // The footer counts the calls their cards mark failed.
         if marks_failed(&card) {
           self.usage.tool_failed();
         }
@@ -125,7 +111,6 @@ impl PrintTrace {
         message: AgentMessage::Custom(_),
         ..
       } => match event_to_update(event.clone()) {
-        // A trace line has no blank lead row: plain_rows drops it.
         TurnUpdate::CustomRow(ChatEntry::InjectedPrompt(row)) => plain_rows(
           &render_injected_prompt(&row, Detail::Overview, &self.theme, self.width, false),
         ),
@@ -136,7 +121,6 @@ impl PrintTrace {
   }
 }
 
-/// The non-blank rows' text, trailing padding cut.
 fn plain_rows(rows: &[Line]) -> Vec<String> {
   rows
     .iter()

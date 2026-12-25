@@ -1,49 +1,13 @@
-# ffi_task_life: the compiled Bend core's entry for the lifecycle rules of
-# a durable task (bend/task_life.bend). Rust
-# `eukhe_bend::rules::task_life` calls it through `eukhe_bend::call` from
-# the scheduler of crates/eukhe-durable (harness/scheduler/life.rs).
-#
-# Request (crates/eukhe-bend/WIRE.md): a tag, then its fields.
-#   0 step:    a state, then a transition
-#   1 resume:  a state
-#   2 join:    a policy, the awaited tasks that are live (List<Bool>), the
-#              awaited tasks that failed (List<Bool>)
-#   3 merge:   a mark, then the mark to add
-#   4 cascade: the owner's state and mark, then the reached tasks
-#              (List<Row>)
-# A state: tag 0 pending, 1 running (then the checkpoint handle, a Nat), 2
-# waiting (the checkpoint handle, then the policy), 3 completing, 4
-# terminal (then the outcome). A policy: 0 failFast, 1 allSettled. An
-# outcome: how it ended (0 completed, 1 failed, 2 aborted, 3 orphaned, 4
-# faulted), then the payload handle (Nat). A transition: 0 reserve, 1
-# commit (the next state: 0 running and its checkpoint, 1 waiting and its
-# checkpoint and policy, 2 an outcome; then whether owned work holds, a
-# Bool), 2 requeue, 3 settle (an outcome, then holds), 4 finalize (holds).
-# A mark: 0 none, 1 restart, 2 request. A row: live, background (Bools),
-# then its mark.
-# Reply: step: 0 then why (0 ended, 1 held, 2 not running, 3 not held) | 1
-# then the next state; resume: the state, then the failFast check (Bool);
-# join: whether the task may run (Bool), then the marks (List<Bool>);
-# merge: the mark; cascade: the marks (List<Mark>).
-# Any other input (an unknown tag, a malformed field, input left after the
-# request) answers the error form "task_life: malformed request", never a
-# default. laws/task_life.bend (section entry) states this file's laws.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./task_life.bend as Tl
 
-# A request of the entry
 type Req is Data:
   QStep{s: Tl.St, e: Tl.Ev}
   QResume{s: Tl.St}
   QJoin{p: Tl.Policy, live: List<&2, Bool>, failed: List<&2, Bool>}
   QMerge{a: Tl.Mark, b: Tl.Mark}
   QCascade{s: Tl.St, m: Tl.Mark, rows: List<&2, Tl.Row>}
-
-# Decoders
-# --------
 
 def get_policy(r: W.Dec<Nat>) -> W.Dec<Tl.Policy>:
   match r:
@@ -91,7 +55,6 @@ def get_outcome(r: W.Dec<Tl.Res>) -> W.Dec<Tl.Outcome>:
     case W.Bad{}:
       W.Bad{}
 
-# a live state with one checkpoint: k 0 pending, 1 running
 def get_st.one(r: W.Dec<Nat>, k: Nat) -> W.Dec<Tl.St>:
   match r:
     case W.Got{c, s}:
@@ -117,7 +80,6 @@ def get_st.wait(r: W.Dec<Nat>) -> W.Dec<Tl.St>:
     case W.Bad{}:
       W.Bad{}
 
-# a state with an outcome: k 0 completing, 1 terminal
 def get_st.out(r: W.Dec<Tl.Outcome>, k: Nat) -> W.Dec<Tl.St>:
   match r:
     case W.Got{o, s}:
@@ -281,7 +243,6 @@ def get_row.live(r: W.Dec<Bool>) -> W.Dec<Tl.Row>:
     case W.Bad{}:
       W.Bad{}
 
-# a row at the start of s
 def get_row(s: String) -> W.Dec<Tl.Row>:
   get_row.live(W.get_bool(s))
 
@@ -362,7 +323,6 @@ def get_req.cascade(r: W.Dec<Tl.St>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request whose tag r read
 def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
   match r:
     case W.Got{t, s}:
@@ -381,9 +341,6 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
           W.Bad{}
     case W.Bad{}:
       W.Bad{}
-
-# Encoders
-# --------
 
 def put_policy(p: Tl.Policy, rest: String) -> String:
   match p:
@@ -458,7 +415,6 @@ def put_joined(r: Bool & List<&2, Bool>) -> String:
   (ok, ms) = r
   W.put_bool(ok, W.put_list(~Bool, ~W.put_bool, ms, ""))
 
-# the reply of a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QStep{x, e}:
@@ -471,9 +427,6 @@ def answer(q: Req) -> String:
       put_mark(Tl.merge(a, b), "")
     case QCascade{x, m, rs}:
       W.put_list(~Tl.Mark, ~put_mark, Tl.cascade(x, m, rs), "")
-
-# The entry
-# ---------
 
 def ffi.done(q: Req, end: Bool) -> String:
   match end:
@@ -489,6 +442,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("task_life: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(W.get_nat(input)))

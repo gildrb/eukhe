@@ -5,8 +5,6 @@ use super::{AgentCronJobStore, SESSION_SCHEDULED_JOBS_FILENAME};
 use crate::cron::AgentCronJob;
 
 impl AgentCronJobStore {
-  /// Register one session's artifact partition. Idempotent: re-registering
-  /// the same directory is a no-op, so call sites can bind on every read.
   pub fn register_session_artifact(&self, session_id: &str, artifact_dir: &Path) -> bool {
     if self.file_path.is_some() {
       return false;
@@ -23,7 +21,6 @@ impl AgentCronJobStore {
     true
   }
 
-  /// Every registered `(session id, artifact file)` pair.
   pub fn session_artifacts(&self) -> Vec<(String, PathBuf)> {
     let files = self
       .session_artifact_files
@@ -36,11 +33,6 @@ impl AgentCronJobStore {
   }
 }
 
-/// Read one scheduled-jobs artifact file's job rows: an unlocked read-only
-/// scan (the atomic rename means a reader never sees a torn file) shared by
-/// the update-flow roster projection (heartbeat rows are a projection of
-/// these files, never a separate write path) and the supervisor's boot
-/// re-arm. A missing or unparseable file reads as no jobs.
 #[must_use]
 pub fn read_scheduled_jobs_artifact(path: &Path) -> Vec<AgentCronJob> {
   read_jobs_state(path).jobs

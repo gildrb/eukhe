@@ -1,10 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/bridge
-#
-# Each predicate of the laws (laws/admission.bend, Terms), stated over
-# the laws' own counts, is the predicate the proofs reason with
-# (./terms.bend), stated over the model's counts. Every lemma reads
-# {proofs' term == laws' term}, the form a rewrite of a law's goal takes.
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ../../../../laws/admission.bend as Admission
@@ -36,7 +29,6 @@ def br.within(l: Ad.Lim, +n: Nat) -> {AT.within(l, n) == Admission.adm_within(l,
     case Ad.Cap{p}:
       PC.pac.le(n, 1n+p)
 
-# who may take a free slot, as the laws state it
 def br.pick(r: Bool, wi: Nat, hi: Nat, wb: Nat) -> {Maybe.is_some(&2, Ad.Cls, Ad.pick.go(r, wi, hi, wb)) == Bool.and(r, Bool.or(Bool.not(Ad.isz(wi)), Bool.and(Bool.not(Ad.isz(wb)), Ad.isz(hi)))) : Bool}:
   match r wi hi wb:
     case False{} _ _ _:

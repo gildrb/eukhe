@@ -1,8 +1,3 @@
-// The "pairing needed" screen: shown instead of the app while the tab has
-// no pairing token, or the server refused it (a rotation replaced it).
-// The user opens the link `eukhe dashboard` prints, or pastes it here (an
-// app on a phone's home screen has its own storage, so it pairs here).
-
 import * as stylex from "@stylexjs/stylex";
 import { useState } from "react";
 import { pair } from "../lib/link.ts";

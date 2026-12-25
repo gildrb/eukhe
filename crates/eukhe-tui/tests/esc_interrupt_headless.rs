@@ -10,33 +10,20 @@ use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode
 use headless::options;
 use serde_json::{json, Value};
 
-/// The prompt every test submits.
 const PROMPT: &str = "go now";
-/// The streamed partial reply the interrupt stops.
 const PARTIAL: &str = "streaming partial words";
-/// The row a turn that ended with no reply leaves.
 const NO_REPLY: &str = "The turn ended without a reply";
-/// The row of a stopped turn.
 const ABORTED: &str = "Operation aborted";
-/// The tree selector's title row.
 const TREE_PANE: &str = "Session Tree";
 
-/// One step of the mock daemon, in order.
 enum Act {
-  /// Wait for the client's prompt carrying this text and admit it.
   Prompt(&'static str),
-  /// Wait for the client's prompt carrying this text and hold its answer
-  /// until [`Act::AdmitHeld`].
   HoldPrompt(&'static str),
-  /// Admit the held prompt.
   AdmitHeld,
-  /// Wait for the client's request of this command type.
   Await(&'static str),
-  /// One session event.
   Event(Value),
 }
 
-/// One client request the script may wait on: its type, id, and command.
 type Request = (String, String, Value);
 
 fn write(writer: &Mutex<UnixStream>, value: &Value) {
@@ -55,7 +42,6 @@ fn session_event(event: &Value) -> Value {
   json!({ "type": "session_event", "activeSessionId": "s1", "event": event })
 }
 
-/// The queue projection with `steering` parked by the user.
 fn queue_update(steering: &[&str]) -> Value {
   let steering: Vec<Value> = steering
     .iter()
@@ -98,8 +84,6 @@ fn attach_response(id: &str) -> Value {
   )
 }
 
-/// The session tree with two entries, so a tree the client asks for
-/// mounts (an empty answer only notes "No entries in session").
 fn tree_response(id: &str) -> Value {
   response(
     id,
@@ -142,10 +126,6 @@ fn tree_response(id: &str) -> Value {
   )
 }
 
-/// Answer the client's requests until it disconnects and hand each to the
-/// script: the prompt's answer is the script's; a queued-message delete
-/// applies (the queue update follows); the tree request gets the
-/// two-entry tree; everything else is an empty success.
 fn serve_requests(
   stream: UnixStream,
   writer: &Mutex<UnixStream>,
@@ -189,7 +169,6 @@ fn serve_requests(
       ),
       "attach" => write(writer, &attach_response(&id)),
       "get_session_tree" => write(writer, &tree_response(&id)),
-      // The settle barrier's read: the mock numbers no events.
       "get_rlm_children" => write(
         writer,
         &response(&id, &kind, &json!({ "eventSequence": 0 })),
@@ -208,7 +187,6 @@ fn serve_requests(
   }
 }
 
-/// The next request of type `kind` (earlier ones of other types pass).
 fn next_request(requests: &mpsc::Receiver<Request>, kind: &str) -> Request {
   loop {
     let request = requests
@@ -220,7 +198,6 @@ fn next_request(requests: &mpsc::Receiver<Request>, kind: &str) -> Request {
   }
 }
 
-/// Serve one client: greet it, answer its requests, and play `script`.
 fn serve(listener: &UnixListener, script: Vec<Act>) {
   let (stream, _) = listener.accept().expect("the client connects");
   let writer = Arc::new(Mutex::new(stream.try_clone().expect("clone mock socket")));
@@ -267,10 +244,7 @@ fn serve(listener: &UnixListener, script: Vec<Act>) {
   request_loop.join().expect("mock request loop");
 }
 
-/// Submit the prompt, play `script` on the daemon side, run `steps`, and
-/// return every rendered frame.
 fn run(script: Vec<Act>, steps: Vec<HeadlessStep>) -> Vec<String> {
-  // The ambient TMUX variable adds a startup notice to the transcript.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -296,8 +270,6 @@ fn run(script: Vec<Act>, steps: Vec<HeadlessStep>) -> Vec<String> {
   outcome.frames
 }
 
-/// The harness bound of a condition wait: only a wait that never holds
-/// meets it, however loaded the box.
 const BARRIER_TIMEOUT_MS: u64 = 30_000;
 
 fn wait_for(needle: &str) -> HeadlessStep {
@@ -347,7 +319,6 @@ fn ev(kind: &str) -> Act {
   Act::Event(json!({ "type": kind }))
 }
 
-/// A run starts for `prompt`: its turn and its user message.
 fn run_for(prompt: &str) -> Vec<Act> {
   let message = user(prompt);
   vec![
@@ -358,7 +329,6 @@ fn run_for(prompt: &str) -> Vec<Act> {
   ]
 }
 
-/// The assistant message `message` opens (streaming).
 fn message_start(message: &Value) -> Act {
   Act::Event(json!({
       "type": "message_start",
@@ -379,16 +349,11 @@ fn run_end() -> Act {
   Act::Event(json!({ "type": "agent_end", "messages": [] }))
 }
 
-/// The stream stops: the partial reply settles aborted, the turn and the
-/// run end.
 fn stopped_stream() -> Vec<Act> {
   let aborted = assistant(&text(PARTIAL), "aborted", Some("Request was aborted"));
   vec![message_end(&aborted), turn_end(&aborted), run_end()]
 }
 
-/// F2: Escape twice during a stream stops the turn; the second press
-/// never opens the session tree, so the next typed prompt is sent (it
-/// used to land in the tree's search box and never reach the daemon).
 #[test]
 fn a_double_escape_during_a_stream_stops_it_and_the_next_prompt_sends() {
   let mut script = vec![Act::Prompt(PROMPT)];
@@ -427,33 +392,16 @@ fn a_double_escape_during_a_stream_stops_it_and_the_next_prompt_sends() {
   assert!(last.contains("pong answer"), "the next prompt ran:\n{last}");
 }
 
-/// F3: Escape with a steering message parked behind the stream withdraws
-/// it into the editor instead of sending it as a new turn: the script
-/// only goes on once the client deleted the parked message, and no turn
-/// runs for it.
 #[test]
 fn escape_returns_the_parked_steering_message_to_the_editor() {
   assert_the_steering_message_returned(&escape_with_a_parked_steering_message(false));
 }
 
-/// F3 with the steering prompt's ack landing last, after the client applied
-/// the withdrawal and the stopped run's end (the ack travels apart from
-/// the session events and the interrupt note, so a loaded box can apply it
-/// there): the withdrawn message owes no turn, so the late ack must not
-/// put the view back to work -- the run settles instead of waiting
-/// forever. The daemon holds the ack until the plan's settle barrier
-/// (`prompt_and_wait`), which goes out only once the editor shows the
-/// withdrawn message and the run's events precede the ack on the wire, so
-/// the order is fixed.
 #[test]
 fn a_withdrawn_steering_message_acked_after_the_run_ended_leaves_it_idle() {
   assert_the_steering_message_returned(&escape_with_a_parked_steering_message(true));
 }
 
-/// Park a steering message behind a stream, press Escape, and return the
-/// final frame once the run settled. With `late_ack` the daemon admits the
-/// steering prompt only once the client applied the withdrawal and the
-/// stopped run's end.
 fn escape_with_a_parked_steering_message(late_ack: bool) -> String {
   let mut script = vec![Act::Prompt(PROMPT)];
   script.extend(run_for(PROMPT));
@@ -505,9 +453,6 @@ fn assert_the_steering_message_returned(last: &str) {
   );
 }
 
-/// F4: Escape while a tool runs stops the run, which ends with no
-/// answering turn: the chat says the operation was aborted, not that the
-/// turn ended without a reply.
 #[test]
 fn escape_during_a_tool_says_the_operation_was_aborted() {
   let tools = assistant(

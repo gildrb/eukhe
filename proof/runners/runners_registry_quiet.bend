@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW runners_registry_quiet
-#
-# PROOF: every tool of the registry is `python`, `bash` or quiet (rq.all computes); a tool at an index of such a list, not named either, is quiet.
-
 import Base
 import ../../bend/runners.bend as Ru
 import ../../bend/ffi_runners.bend as FRu
@@ -17,7 +13,6 @@ def rq.MD(m: Maybe<&2, Ru.ToolReg>, G: Type) -> Type:
     case Some{x}:
       G
 
-# every tool of xs is `python`, `bash` or runs no code of its own
 def rq.all(xs: List<&2, Ru.ToolReg>) -> Bool:
   match xs:
     case Nil{}:

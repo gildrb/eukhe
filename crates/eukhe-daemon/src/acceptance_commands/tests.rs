@@ -20,7 +20,6 @@ fn worker_config(dir: &Path) -> WorkerConfig {
   }
 }
 
-/// A created in-memory session on `dir` (cwd and agent dir under it).
 async fn created_worker(dir: &Path) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let worker = Arc::new(Worker::new(worker_config(dir), None));
@@ -54,11 +53,6 @@ fn command_check(command: &str) -> CheckSpec {
   }
 }
 
-/// `set_acceptance` sets the checks as the task's owner: the explicit
-/// checks, then the intent check unless `intent` is false; every check
-/// starts unjudged and the revision grows. `get_acceptance` reads the
-/// same state. A check with no command and more checks than a task may
-/// carry answer as the command's error and change nothing.
 #[tokio::test]
 async fn set_acceptance_command_sets_the_checks_as_the_owner() {
   let dir = tempfile::tempdir().expect("tempdir");

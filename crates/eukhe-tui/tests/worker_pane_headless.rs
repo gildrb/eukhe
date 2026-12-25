@@ -257,14 +257,12 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
   let plan = HeadlessPlan {
     steps: vec![
       wait("hello main"),
-      // The pane splits to the right of main's chat (160 columns).
       wait("| worker - running"),
       wait("Context from you"),
       wait("use the v2 api"),
       wait("[note from main] asked mid-run"),
       wait("Folding in the context"),
       wait("read  src/api.rs"),
-      // The full view, and Esc back to the split.
       key(KeyCode::Char('W'), KeyModifiers::SHIFT | KeyModifiers::ALT),
       wait("Esc: back"),
       key(KeyCode::Esc, KeyModifiers::NONE),
@@ -272,12 +270,10 @@ fn the_worker_pane_shows_the_stream_and_esc_esc_pauses_the_worker() {
         needle: "Esc: back".to_string(),
         timeout_ms: 10_000,
       },
-      // Esc Esc while the worker runs: pause.
       key(KeyCode::Esc, KeyModifiers::NONE),
       key(KeyCode::Esc, KeyModifiers::NONE),
       wait("| worker - paused"),
       wait("1 paused"),
-      // Alt+W hides the pane.
       key(KeyCode::Char('w'), KeyModifiers::ALT),
       HeadlessStep::WaitGone {
         needle: "| worker - paused".to_string(),

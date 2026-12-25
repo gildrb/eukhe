@@ -11,12 +11,9 @@ const CANCEL_MESSAGE: &str = "Login cancelled";
 const TIMEOUT_MESSAGE: &str = "Device flow timed out";
 const SLOW_DOWN_TIMEOUT_MESSAGE: &str = "Device flow timed out after one or more slow_down responses. This is often caused by clock drift in WSL or VM environments. Please sync or restart the VM clock and try again.";
 const MINIMUM_INTERVAL_MS: f64 = 1000.0;
-/// RFC 8628 section 3.2: if the authorization server omits `interval`, the client must use 5 seconds.
 const DEFAULT_POLL_INTERVAL_SECONDS: f64 = 5.0;
-/// RFC 8628 section 3.5: `slow_down` means the polling interval must increase by 5 seconds.
 const SLOW_DOWN_INTERVAL_INCREMENT_MS: f64 = 5000.0;
 
-/// One poll's outcome.
 #[derive(Debug, Clone, PartialEq)]
 pub enum OAuthDeviceCodePollResult<T> {
   Pending,
@@ -25,7 +22,6 @@ pub enum OAuthDeviceCodePollResult<T> {
   Complete { value: T },
 }
 
-/// Options of [`poll_oauth_device_code_flow`] other than the poll callback.
 #[derive(Debug, Clone)]
 pub struct OAuthDeviceCodePollOptions {
   pub interval_seconds: Option<f64>,
@@ -34,11 +30,7 @@ pub struct OAuthDeviceCodePollOptions {
   pub signal: AbortSignal,
 }
 
-/// Sleep `ms`, failing with `Error(cancel_message)` when `signal` aborts.
-///
 /// # Errors
-///
-/// `Error(cancel_message)` when `signal` is or becomes aborted.
 pub async fn abortable_sleep(
   ms: f64,
   signal: &AbortSignal,
@@ -68,12 +60,7 @@ fn ms_until(deadline: Option<Instant>) -> f64 {
   })
 }
 
-/// Poll until the flow completes, fails, is cancelled, or expires.
-///
 /// # Errors
-///
-/// `Login cancelled` on abort, the poll's failure message, poll errors, or a
-/// timeout message after `expires_in_seconds`.
 pub async fn poll_oauth_device_code_flow<T, F, Fut>(
   options: OAuthDeviceCodePollOptions,
   mut poll: F,

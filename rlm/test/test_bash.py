@@ -17,8 +17,6 @@ from unittest import mock
 
 from rlm import bash
 
-# The package re-exports the bash() function under the same name, so reach the
-# module through sys.modules for internals.
 bash_module = sys.modules["rlm.bash"]
 
 
@@ -52,8 +50,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertFalse(activity_request("kill", activity_id)["killed"])
 
   async def test_activity_list_output_bytes_grow_while_the_handle_writes(self):
-    # The parent's stall watch reads outputBytes as job progress (H5):
-    # a writing handle's count grows, a silent one's stays.
     from rlm.bash import activity_request
 
     writer = bash("for i in $(seq 1 50); do echo tick; sleep 0.05; done")
@@ -80,8 +76,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       await silent
 
   async def test_activity_tail_frame_stays_under_the_wire_cap(self):
-    # json escaping can expand one byte to six (\uXXXX), so the cap
-    # must hold on the serialized frame, not the decoded slice.
     handle = bash('python3 -c "print(chr(0) * 20000)"')
     await handle
     from rlm.bash import activity_request
@@ -105,8 +99,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         handle.kill()
 
   async def test_activity_tail_keeps_the_newest_output_under_the_cap(self):
-    # Escaped output shrinks from the oldest end: the newest line is
-    # always the surviving one.
     handle = bash(f'{sys.executable} -c "print(chr(0) * 20000); print(chr(65) * 8)"')
     await handle
     from rlm.bash import activity_request
@@ -127,8 +119,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(handle.poll(), awaited)
 
   async def test_status_pipe_survives_high_fds_and_strict_posix_shell(self):
-    # Regression: dash rejects multi-digit fds in redirections at parse
-    # time, so the script must never reference the raw status-pipe fd.
     dummies = [os.open(os.devnull, os.O_RDONLY) for _ in range(30)]
     self.addCleanup(lambda: [os.close(fd) for fd in dummies])
     if os.path.exists("/bin/dash"):
@@ -217,7 +207,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       ):
         handle = bash('echo "$NO_COLOR $TERM"')
         result = await handle
-        # The inactive record lands slightly after finalize, once the group exits.
         records = await _poll_journal(journal, count=2)
       self.assertEqual(result.exit_code, 0)
       lines = result.output.splitlines()
@@ -245,7 +234,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         result = await asyncio.wait_for(handle, timeout=5)
         self.assertEqual(result.exit_code, 0)
         self.assertIn("fg", result.output)
-        # The shell stays alive as group leader, anchoring its background job.
         os.killpg(handle.pid, 0)
         records = await _poll_journal(journal, count=1)
         self.assertTrue(records[-1]["active"])
@@ -257,7 +245,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     handle = bash("sleep 30 & exit 7")
     result = await asyncio.wait_for(handle, timeout=5)
     self.assertEqual(result.exit_code, 7)
-    # The leader died without draining, so the stale group must be killed.
     await _poll_group_dead(handle.pid)
 
   async def test_term_ignoring_child_is_escalated(self):
@@ -277,8 +264,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             break
           await asyncio.sleep(0.05)
         handle.kill(signal.SIGTERM, grace=0.5)
-        # Wait for the inactive record itself: under load the group KILL
-        # and reap can land well after the TERM grace.
         deadline = asyncio.get_running_loop().time() + 20
         records: list[dict] = []
         while asyncio.get_running_loop().time() < deadline:
@@ -304,12 +289,10 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     with mock.patch.object(
       bash_module.BashHandle, "_wait_for_completion", held_completion
     ):
-      # Background job keeps the shell alive in `wait` after status 0 is delivered.
       handle = bash("sleep 30 & true")
       try:
         self.assertTrue(await asyncio.to_thread(entered.wait, 5))
         os.kill(handle.pid, signal.SIGTERM)
-        # _watch must fully finish its finalize decision while _report is held.
         for _ in range(200):
           with bash_module._live_lock:
             if handle not in bash_module._live_handles:
@@ -328,20 +311,16 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     original = bash_module.BashHandle._read_status
 
     def slow_read(handle_self):
-      # Pause after read+parse but before the status is reserved, longer
-      # than the old 1.0s _watch timeout, while the shell dies.
       status = original(handle_self)
       parsed.set()
       release.wait(10)
       return status
 
     with mock.patch.object(bash_module.BashHandle, "_read_status", slow_read):
-      # Background job keeps the shell alive in `wait` after status 0 is written.
       handle = bash("sleep 30 & true")
       try:
         self.assertTrue(await asyncio.to_thread(parsed.wait, 5))
         os.kill(handle.pid, signal.SIGTERM)
-        # Outlast the old timeout so a timed wait would have finalized -15.
         await asyncio.sleep(1.5)
         self.assertIsNone(handle.poll())
       finally:
@@ -350,8 +329,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(result.exit_code, 0)
 
   async def test_status_survives_pipe_fds_above_fd_setsize(self):
-    # select.select() rejects fds >= FD_SETSIZE (1024); the delivered status
-    # must still win when the status/wake pipes land above that boundary.
     limits = resource.getrlimit(resource.RLIMIT_NOFILE)
     if limits[0] < 1100:
       try:
@@ -378,7 +355,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     loop.set_default_executor(executor)
     tasks = [asyncio.ensure_future(bash("sleep 0.5")._wait()) for _ in range(3)]
     await asyncio.sleep(0.1)
-    # Old executor-parked waits would deadlock this 1-thread pool.
     value = await asyncio.wait_for(loop.run_in_executor(None, lambda: 42), timeout=0.3)
     self.assertEqual(value, 42)
     results = await asyncio.gather(*tasks)
@@ -398,7 +374,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     handle = bash("echo fg; sleep 30 &")
     result = await asyncio.wait_for(handle, timeout=5)
     self.assertEqual(result.exit_code, 0)
-    # The foreground result is in, but the group still anchors `sleep 30 &`.
     self.assertIsNotNone(handle.poll())
     self.assertTrue(handle.running)
     handle.kill(signal.SIGKILL)
@@ -409,8 +384,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertFalse(handle.running)
 
   def test_gate_eof_without_journal_prevents_command_execution(self):
-    # A kernel SIGKILL between Popen and journaling closes the parent socket;
-    # the child's gate read must then EOF and exit before running the command.
     with tempfile.TemporaryDirectory() as tmp:
       marker = os.path.join(tmp, "ran")
       script = bash_module._status_script(f"touch {marker}", "a" * 32, "b" * 32)
@@ -423,7 +396,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         start_new_session=True,
       )
       child.close()
-      parent.close()  # simulate parent death before the gate byte
+      parent.close()
       proc.communicate(timeout=10)
       self.assertEqual(proc.returncode, 127)
       self.assertFalse(os.path.exists(marker))
@@ -471,15 +444,12 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
           await task
-      # The cancel path awaits confirmed group death before propagating.
       with self.assertRaises(ProcessLookupError):
         os.killpg(pids[0], 0)
       await asyncio.sleep(1.0)
       self.assertFalse(os.path.exists(marker))
 
   async def test_cancelled_direct_await_escalates_past_term_trap(self):
-    # A TERM-trapping command must be group-KILLed before the cancel
-    # resolves, so its later side effects never land.
     with tempfile.TemporaryDirectory() as tmp:
       marker = os.path.join(tmp, "marker")
       pids: list[int] = []
@@ -510,7 +480,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     async def run_background():
       h = bash("sleep 30")
       handles.append(h)
-      h.pid  # released as a deliberate background handle
+      h.pid
       await asyncio.sleep(10)
 
     task = asyncio.ensure_future(run_background())
@@ -520,14 +490,14 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       await task
     handle = handles[0]
     try:
-      os.killpg(handle._pid, 0)  # still alive
+      os.killpg(handle._pid, 0)
     finally:
       handle.kill(signal.SIGKILL)
     await asyncio.wait_for(handle, timeout=5)
 
   async def test_cancelling_await_on_released_handle_does_not_kill(self):
     handle = bash("sleep 30")
-    self.assertTrue(handle.running)  # release as background handle
+    self.assertTrue(handle.running)
 
     async def wait_for_it():
       await handle
@@ -538,14 +508,13 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     with self.assertRaises(asyncio.CancelledError):
       await task
     try:
-      os.killpg(handle._pid, 0)  # still alive
+      os.killpg(handle._pid, 0)
     finally:
       handle.kill(signal.SIGKILL)
     await asyncio.wait_for(handle, timeout=5)
 
   async def test_second_await_after_cancelled_oneshot_only_waits(self):
     handle = bash("echo done")
-    # First await consumes the one-shot ownership; later awaits only wait.
     result = await handle
     self.assertEqual(result.exit_code, 0)
     self.assertTrue(handle._released)
@@ -553,9 +522,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(again, result)
 
   async def test_second_cancel_during_cleanup_still_confirms_group_death(self):
-    # Python 3.11: an await inside an except-CancelledError block of a
-    # cancelled task is re-cancelled immediately; the shielded confirm task
-    # must survive repeated cancels and the group must be dead on return.
     pids: list[int] = []
     original_init = bash_module.BashHandle.__init__
 
@@ -572,7 +538,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
         await asyncio.sleep(0.2)
         task.cancel()
         await asyncio.sleep(0.05)
-        task.cancel()  # lands inside the cleanup awaits
+        task.cancel()
         await asyncio.sleep(0.05)
         task.cancel()
         with self.assertRaises(asyncio.CancelledError):
@@ -581,7 +547,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       os.killpg(pids[0], 0)
 
   async def test_pump_delayed_past_old_quiescence_bound_captures_all_output(self):
-    # The ordered sentinel must wait through a pump delay beyond the old 500 ms bound.
     original_write = bash_module._BoundedBuffer.write
     delayed_once = threading.Event()
 
@@ -602,7 +567,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
     self.assertEqual(result.output, "exact-pre-fence-output")
 
   async def test_slow_pump_does_not_lose_foreground_output(self):
-    # Finalization waits for the pump to parse the ordered sentinel.
     original_pump = bash_module.BashHandle._pump
 
     def slow_pump(handle_self):
@@ -647,9 +611,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       await _poll_group_dead(handle.pid)
 
   async def test_user_function_cannot_replace_completion_emitter(self):
-    # The backslash in `\command` defeats alias expansion only: a shell
-    # function named `command` would otherwise swallow both fence frames
-    # and wedge the await behind the background job until shell death.
     handle = bash("command() { printf function-expanded; }; sleep 30 &")
     try:
       result = await asyncio.wait_for(handle, timeout=5)
@@ -699,7 +660,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
           self.assertTrue(records[-1]["active"])
           with mock.patch.object(bash_module, "_signal_group", return_value=False):
             bash_module._kill_live_handles()
-          await asyncio.sleep(0.2)  # give any (wrong) inactive write time to land
+          await asyncio.sleep(0.2)
           records = await _poll_journal(journal, count=1)
           self.assertEqual(len(records), 1)
           self.assertTrue(records[-1]["active"])
@@ -708,9 +669,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
           await asyncio.wait_for(handle, timeout=5)
 
   async def test_inactive_record_goes_to_the_journal_the_handle_enrolled_in(self):
-    # A handle's records stay in its own journal: a later change of the
-    # configured journal (another kernel config, another test) must not
-    # receive them.
     with tempfile.TemporaryDirectory() as tmp:
       enrolled = os.path.join(tmp, "enrolled.jsonl")
       later = os.path.join(tmp, "later.jsonl")
@@ -759,7 +717,7 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       with mock.patch.dict(
         os.environ,
         {
-          "EUKHE_INTERNAL_ORPHAN_PROCESS_JOURNAL": tmp,  # a directory: open fails
+          "EUKHE_INTERNAL_ORPHAN_PROCESS_JOURNAL": tmp,
           "EUKHE_KERNEL_OWNER_PID": str(os.getpid()),
         },
       ):
@@ -800,13 +758,11 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
             bash("sleep 30")
 
   async def test_journal_short_write_rejects_when_configured(self):
-    # A partial os.write would leave a truncated JSON line the host
-    # discards; enrollment must treat it as failure.
     with tempfile.TemporaryDirectory() as tmp:
       journal = os.path.join(tmp, "journal.jsonl")
 
       def short_write(fd, data):
-        return 0  # no progress
+        return 0
 
       with mock.patch.dict(
         os.environ,
@@ -829,7 +785,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       real_write = os.write
 
       def partial_write(fd, data):
-        # One byte at a time: the loop must still write the full record.
         return real_write(fd, bytes(data)[:1])
 
       with mock.patch.dict(
@@ -852,7 +807,6 @@ class BashTest(unittest.IsolatedAsyncioTestCase):
       self.assertFalse(record["active"])
 
   async def test_unconfigured_journal_stays_permissive(self):
-    # Permissiveness is about configuration, not start-id availability.
     with mock.patch.object(bash_module, "_process_start_id", return_value=None):
       result = await bash("echo ok")
     self.assertEqual(result.exit_code, 0)
@@ -867,7 +821,7 @@ async def _poll_group_dead(pgid: int, timeout: float = 5.0) -> None:
     except ProcessLookupError:
       return
     except PermissionError:
-      pass  # transient teardown state on macOS
+      pass
     await asyncio.sleep(0.05)
   raise AssertionError(f"process group {pgid} still alive after {timeout}s")
 

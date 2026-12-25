@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cron_terms_exact
-# Each term by induction or by cases.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_terms.bend as CronTerms

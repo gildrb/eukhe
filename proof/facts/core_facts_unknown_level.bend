@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW core_facts_unknown_level
-#
-# PROOF: the request tag 0 reads; the level tag reads as itself or Bad
-# (ws_nat_read), and a tag of 6 or more is no level: Bad, the malformed
-# error form.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx

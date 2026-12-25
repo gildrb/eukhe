@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW edit_marks_whole_reveal
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

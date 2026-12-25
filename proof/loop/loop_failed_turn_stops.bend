@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_failed_turn_stops
-#
-# PROOF: with f < 2 the failed turn is not the third in a row
-# (lb.errored_fresh: the budget, the count and the time decide), and with
-# the deadline reached the time is late (lb.errored_time); the step then
-# computes to each bound's end.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

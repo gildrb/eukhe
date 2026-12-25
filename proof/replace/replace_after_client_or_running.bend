@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW replace_after_client_or_running: with no daemon
-# the client's build starts; on a running b the verdict picks the client's
-# build (Replace) or b (Keep) (rac.pick)
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

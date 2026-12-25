@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_entry_reads
-#
-# PROOF: the text reads back by wire_str_round_trip and the session names
-# by the list round trip of the shared wire lemmas (dcw.strs.rt; their
-# lengths fit by the premise), so each stage of the decoder hands the next
-# one exactly the rest after its field.
-
 import Base
 import ../../bend/ffi_gateway_commands.bend as FGc
 import ../../bend/wire.bend as Wr

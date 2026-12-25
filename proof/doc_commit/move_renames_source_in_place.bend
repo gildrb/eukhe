@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW move_renames_source_in_place
-#
-# PROOF: a free destination takes the rename arm; the rename puts the file named as the source in its place under the destination name (dcl.renamed_at, dcl.put_src).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm

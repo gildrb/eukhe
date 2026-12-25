@@ -1,8 +1,6 @@
 use super::{EntryType, HashMap, SessionEntry, SessionFile, Value};
 use crate::types::{message_role, MessageRole};
 
-/// The latest valid aggregate replaces usage on the last assistant with
-/// that id, even when the target follows the attribution in file order.
 pub(super) fn fold_child_usage_attributions(entries: &mut [SessionEntry]) {
   let mut latest: HashMap<_, _> = entries.iter().filter_map(attribution).collect();
   let count = latest.len();
@@ -48,7 +46,6 @@ impl SessionFile {
     fold_child_usage_attributions(&mut self.entries);
   }
 
-  /// In-memory fixture appends target an already indexed row.
   #[cfg(test)]
   pub(super) fn push_index(&mut self, entry: SessionEntry) {
     if let Some((target, usage)) = attribution(&entry) {

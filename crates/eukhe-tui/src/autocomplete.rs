@@ -17,21 +17,13 @@ pub struct CompletionItem {
   pub label: String,
   pub description: Option<String>,
   pub argument_hint: Option<String>,
-  /// The source label of a dynamic command (`#user`, `#project`, ...; TS
-  /// `sourceTag`, from `getAutocompleteSourceLabel`). Rendered as a
-  /// muted trailing segment of the menu row.
   pub source_tag: Option<String>,
-  /// The place of the row's path in the slash-command table
-  /// ([`CommandTable`]): Tab and Enter on the row go through the
-  /// command paths' key rule. None for every other row.
   pub path_row: Option<usize>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SuggestionKind {
   SlashCommand,
-  /// The words, options and live values of a slash command's argument
-  /// text (`eukhe_types::slash_arguments`).
   Argument,
   File,
 }
@@ -41,23 +33,15 @@ pub struct Suggestions {
   pub prefix: String,
   pub kind: Option<SuggestionKind>,
   pub items: Vec<CompletionItem>,
-  /// What the slash command's argument place at the cursor expects,
-  /// for the ghost hint while the text stays (`<dollars>` after
-  /// `/budget set cost=`); it comes with the place's rows, or alone
-  /// (no items) when the place has none.
   pub hint: Option<String>,
 }
 
-/// A suggestion lookup: computed inline, or a background `@` file
-/// search (TS resolves `getSuggestions` asynchronously; only the fuzzy
-/// file walk is slow enough to need it here).
 #[derive(Debug)]
 pub enum SuggestionLookup {
   Ready(Suggestions),
   Searching(FileSearch),
 }
 
-/// Result of applying a completion to the editor buffer.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompletionResult {
   pub lines: Vec<String>,
@@ -65,30 +49,20 @@ pub struct CompletionResult {
   pub cursor_col: usize,
 }
 
-/// Slash-command context (port of slash-command-context.ts): which part of
-/// a `/command args` line the cursor is in.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SlashKind {
-  /// The cursor is in the `/name` token.
   Name,
-  /// The cursor is in the argument text of a recognized command token.
   Argument,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SlashContext {
   pub kind: SlashKind,
-  /// The text being completed: the command token including `/` (name
-  /// context) or the argument text after the separator (argument context).
   pub prefix: String,
-  /// The command name (argument context only).
   pub command_name: Option<String>,
   pub at_prompt_start: bool,
 }
 
-/// Detect the active slash command context at the cursor. Line 0 with a
-/// slash at the trimmed start is the command position (name or argument);
-/// any other position completes a `/name` token mid-line (name only).
 #[must_use]
 pub fn get_slash_command_context(
   lines: &[String],
@@ -126,7 +100,6 @@ pub fn get_slash_command_context(
       })
     };
   }
-  // Anywhere else: a `/token` at the last whitespace boundary.
   let token_start = before
     .iter()
     .rposition(|c| *c == ' ' || *c == '\t')
@@ -143,10 +116,6 @@ pub fn get_slash_command_context(
   })
 }
 
-/// A slash command alone on the prompt with the cursor at its end: the
-/// text up to and with the `/`, and the line after it (what the command
-/// paths read). None anywhere else (a `/name` mid-text, a cursor inside
-/// the line, a draft of several lines).
 #[must_use]
 pub fn slash_path_at(
   lines: &[String],
@@ -169,23 +138,18 @@ pub fn slash_path_at(
   Some((head.to_string(), text[lead + 1..].to_string()))
 }
 
-/// The text of a slash command at the prompt start after its `/` (the
-/// chars before the cursor, `before`), as the command paths read it; the
-/// whole text when it has no `/`.
 #[must_use]
 pub fn slash_line(before: &[char]) -> String {
   let trimmed: String = before.iter().skip_while(|c| c.is_whitespace()).collect();
   trimmed.strip_prefix('/').unwrap_or(&trimmed).to_string()
 }
 
-/// Delimiters that end a path token (TS `PATH_DELIMITERS`).
 const PATH_DELIMITERS: [char; 5] = [' ', '\t', '"', '\'', '='];
 
 fn is_path_delimiter(c: char) -> bool {
   PATH_DELIMITERS.contains(&c)
 }
 
-/// The start index of the last unclosed `"` in the text.
 fn find_unclosed_quote_start(text: &[char]) -> Option<usize> {
   let mut in_quotes = false;
   let mut quote_start = 0usize;
@@ -200,13 +164,10 @@ fn find_unclosed_quote_start(text: &[char]) -> Option<usize> {
   in_quotes.then_some(quote_start)
 }
 
-/// True when the token at `index` begins at a delimiter boundary.
 fn is_token_start(text: &[char], index: usize) -> bool {
   index == 0 || is_path_delimiter(text[index - 1])
 }
 
-/// The token after the last path delimiter (the whole text when there is
-/// none).
 fn last_token(text: &[char]) -> &[char] {
   text
     .iter()
@@ -214,7 +175,6 @@ fn last_token(text: &[char]) -> &[char] {
     .map_or(text, |index| &text[index + 1..])
 }
 
-/// An unterminated quoted token from its opening quote (`@"...` or `"...`).
 fn extract_quoted_prefix(text: &[char]) -> Option<String> {
   let quote_start = find_unclosed_quote_start(text)?;
   if quote_start > 0 && text[quote_start - 1] == '@' {
@@ -229,8 +189,6 @@ fn extract_quoted_prefix(text: &[char]) -> Option<String> {
   Some(text[quote_start..].iter().collect())
 }
 
-/// Split a path prefix into its raw path and prefix flags (TS
-/// `parsePathPrefix`).
 fn parse_path_prefix(prefix: &str) -> (String, bool, bool) {
   if let Some(raw) = prefix.strip_prefix("@\"") {
     (raw.to_string(), true, true)
@@ -243,7 +201,6 @@ fn parse_path_prefix(prefix: &str) -> (String, bool, bool) {
   }
 }
 
-/// Expand `~` and `~/...` to the home directory.
 fn expand_home_path(path: &str) -> String {
   if let Some(rest) = path.strip_prefix("~/") {
     let home = home_dir();
@@ -260,14 +217,10 @@ fn expand_home_path(path: &str) -> String {
   }
 }
 
-/// The home directory (`HOME`).
 fn home_dir() -> std::path::PathBuf {
   eukhe_types::platform::home_dir().unwrap_or_default()
 }
 
-/// The `@`-attachment token at the cursor, when one is being typed (TS
-/// `extractAtPrefix`): the token feeds the fuzzy file search below the
-/// session cwd (or the typed scope).
 fn extract_at_prefix(text: &[char]) -> Option<String> {
   if let Some(quoted) = extract_quoted_prefix(text) {
     if quoted.starts_with("@\"") {
@@ -281,9 +234,6 @@ fn extract_at_prefix(text: &[char]) -> Option<String> {
   None
 }
 
-/// The path token at the cursor (TS `extractPathPrefix`). Explicit requests
-/// (`force`) take any token; natural triggers only take tokens that look
-/// like paths.
 fn extract_path_prefix(text: &[char], force_extract: bool) -> Option<String> {
   if let Some(quoted) = extract_quoted_prefix(text) {
     return Some(quoted);
@@ -301,8 +251,6 @@ fn extract_path_prefix(text: &[char], force_extract: bool) -> Option<String> {
   None
 }
 
-/// Quote a completion value when the prefix was quoted or the path has
-/// spaces (TS `buildCompletionValue`).
 fn build_completion_value(path: &str, is_at_prefix: bool, is_quoted_prefix: bool) -> String {
   let needs_quotes = is_quoted_prefix || path.contains(' ');
   let prefix = if is_at_prefix { "@" } else { "" };
@@ -312,7 +260,6 @@ fn build_completion_value(path: &str, is_at_prefix: bool, is_quoted_prefix: bool
   format!("{prefix}\"{path}\"")
 }
 
-/// Selection state for the autocomplete dropdown (port of `SelectList`).
 #[derive(Debug, Clone)]
 pub struct AutocompleteState {
   pub items: Vec<CompletionItem>,
@@ -374,7 +321,6 @@ impl AutocompleteState {
     self.items.get(self.selected_index).cloned()
   }
 
-  /// Best match index: exact value match, else first prefix match, else none.
   #[must_use]
   pub fn best_match_index(&self, prefix: &str) -> Option<usize> {
     if prefix.is_empty() {
@@ -392,12 +338,6 @@ impl AutocompleteState {
     first_prefix
   }
 
-  /// Render the dropdown through the inline menu panel: the ONE menu
-  /// component's rows (`>` marker, BOLD primary, soft selection band,
-  /// right-aligned muted trailing), its status rows (the `(n/m)` scroll
-  /// indicator, the no-match row), and the selected slash command's
-  /// description block -- the same grammar the `/model` picker and the
-  /// `/mcp` view render with.
   #[must_use]
   pub fn render(&self, theme: &crate::theme::Theme, width: usize) -> Vec<Line> {
     if self.items.is_empty() {
@@ -460,16 +400,11 @@ impl AutocompleteState {
   }
 }
 
-/// File/path completion against the filesystem (the readdir-based
-/// `getFileSuggestions` half of the TS combined provider).
 pub struct PathCompletionProvider {
   pub base: std::path::PathBuf,
 }
 
 impl PathCompletionProvider {
-  /// Directory entries matching the typed prefix (TS `getFileSuggestions`):
-  /// `~` expansion, root and `dir/` prefixes, case-insensitive matching,
-  /// directories first.
   fn file_suggestions(&self, prefix: &str) -> Vec<CompletionItem> {
     let (raw_prefix, is_at_prefix, is_quoted_prefix) = parse_path_prefix(prefix);
     let expanded_prefix = expand_home_path(&raw_prefix);
@@ -493,8 +428,6 @@ impl PathCompletionProvider {
           Some(_) => std::path::PathBuf::from("/"),
           None => self.base.clone(),
         };
-        // Relative prefixes resolve against the base directory (TS joins
-        // `basePath`); `~` and absolute prefixes stand alone.
         let dir =
           if raw_prefix.starts_with('~') || raw_prefix.starts_with('/') || raw_dir.is_absolute() {
             raw_dir
@@ -553,8 +486,6 @@ impl PathCompletionProvider {
   }
 }
 
-/// Rebuild the completion path from the typed display prefix and the entry
-/// name (TS `getFileSuggestions` relativePath logic).
 fn display_relative_path(display_prefix: &str, name: &str) -> String {
   if display_prefix.ends_with('/') {
     format!("{display_prefix}{name}")
@@ -567,9 +498,6 @@ fn display_relative_path(display_prefix: &str, name: &str) -> String {
   }
 }
 
-/// The editor text before the completed token and after the cursor. A
-/// quoted completion supplies its own closing quote, so a matching quote
-/// right after the cursor is dropped.
 struct CompletionLine {
   before_prefix: String,
   after_cursor: String,
@@ -601,9 +529,6 @@ fn completion_line(
   }
 }
 
-/// Apply a file/path completion: replace the prefix token with the item
-/// value, adjusting for quoted prefixes, directories, and the `@`
-/// branch's trailing space (TS default, argument, and `@` branches).
 fn apply_file_completion(
   lines: &[String],
   cursor_line: usize,
@@ -637,7 +562,6 @@ fn apply_file_completion(
   }
 }
 
-/// One slash command in the completion vocabulary (TS `SlashCommand`).
 #[derive(Debug, Clone)]
 pub struct SlashCommandEntry {
   pub name: String,
@@ -645,19 +569,12 @@ pub struct SlashCommandEntry {
   pub description: Option<String>,
   pub argument_hint: Option<String>,
   pub takes_argument: bool,
-  /// The source label (`#user`, `#project`, ...) for dynamic commands
-  /// (TS `sourceTag`).
   pub source_tag: Option<String>,
-  /// The registry's subcommands (`/memory model`); none for a dynamic
-  /// command.
   pub subcommands: &'static [Subcommand],
-  /// The bare command runs its default instead of waiting for a
-  /// subcommand.
   pub subcommand_optional: bool,
 }
 
 impl SlashCommandEntry {
-  /// The fuzzy search text: the name plus its aliases.
   fn search_text(&self) -> String {
     let mut text = self.name.clone();
     for alias in &self.aliases {
@@ -668,16 +585,7 @@ impl SlashCommandEntry {
   }
 }
 
-/// The source label of a command row (TS `getAutocompleteSourceTag` +
-/// `getAutocompleteSourceLabel`): the scope prefix (`user`/`project`/
-/// `temporary`), with the source string itself for package-registry
-/// (`npm:...`) sources; `builtin` stays `builtin`. The TS ladder's git-URL
-/// branch is not reachable on this port's daemon wire -- the skills
-/// loader only emits `local` sources -- so the scope prefix is the
-/// fallback for any other source, exactly like the TS tail.
 fn autocomplete_source_tag(source_info: &serde_json::Value) -> Option<String> {
-  // TS guards the whole ladder with `if (!sourceInfo) return undefined`:
-  // an absent source info gets no tag (the row renders bare).
   if source_info.is_null() {
     return None;
   }
@@ -699,24 +607,12 @@ fn autocomplete_source_tag(source_info: &serde_json::Value) -> Option<String> {
   Some(scope_prefix.to_string())
 }
 
-/// The `#`-prefixed label the menu row renders (TS `getAutocompleteSourceLabel`).
 fn autocomplete_source_label(source_info: &serde_json::Value) -> Option<String> {
   autocomplete_source_tag(source_info).map(|tag| format!("#{tag}"))
 }
 
-/// The argument hint every skill menu row carries (the trailing muted
-/// metadata): a skill invocation always wants the user's request text,
-/// so the menu advertises the argument instead of a bare command.
 pub const SKILL_ARGUMENT_HINT: &str = "your request";
 
-/// The `skill:` commands of a daemon `get_commands` response (TS
-/// `createBaseAutocompleteProvider`'s skill list over
-/// `connectionCommands.filter(source === "skill")`): the name stays the
-/// wire form (`skill:<name>`), the description and the source label ride
-/// along for the menu row, and the entry always takes an argument -- a
-/// bare `/skill:<name>` submission expands into the skill's protocol with
-/// no task text, so the completion lands in the argument position (the
-/// trailing space) and the hint names what belongs there.
 pub fn skill_command_entries(commands: &serde_json::Value) -> Vec<SlashCommandEntry> {
   let Some(entries) = commands
     .get("commands")
@@ -746,41 +642,18 @@ pub fn skill_command_entries(commands: &serde_json::Value) -> Vec<SlashCommandEn
     .collect()
 }
 
-/// The installed provider: slash-command completion from the builtin
-/// registry (fuzzy-filtered, like the TS `CombinedAutocompleteProvider`)
-/// plus file/path completion.
 pub struct CombinedAutocompleteProvider {
   commands: Vec<SlashCommandEntry>,
-  /// The session's `skill:<name>` commands (TS
-  /// `skillCommandList`): appended after the builtins, replaced whole
-  /// on every command-catalog refresh.
   skill_commands: Vec<SlashCommandEntry>,
-  /// Commands the current model filters out of the listing (TS
-  /// `getAvailableCommands` drops `/fast` when the model is not
-  /// fast-mode-eligible).
   hidden: std::collections::HashSet<String>,
-  /// The argument completions below command paths (TS
-  /// `command.getArgumentCompletions`), keyed by path (`"tier"`,
-  /// `"workflows size"`): each item is a path of its own in the table.
   arguments: std::collections::HashMap<&'static str, Vec<CompletionItem>>,
-  /// The table of every command path: the builtins with their
-  /// subcommands, the skills, the argument completions. Rebuilt when
-  /// any of them changes.
   table: CommandTable,
-  /// The agent family's `@name` completions (one per agent, value
-  /// `@<name>`): offered ahead of the file matches when the `@` token is
-  /// the prompt's first word -- the position an `@name message` routes
-  /// from.
   agent_mentions: Vec<CompletionItem>,
-  /// The live values of the argument texts (`/effects ran <id>`),
-  /// replaced whole by the session.
   live: HashMap<LiveValues, Vec<CompletionItem>>,
   paths: PathCompletionProvider,
 }
 
 impl CombinedAutocompleteProvider {
-  /// The shared builtin registry's completion entries (eukhe-types): every
-  /// command, its aliases, and its argument hints.
   #[must_use]
   pub fn builtin_entries() -> Vec<SlashCommandEntry> {
     SlashCommandRegistry::builtin()
@@ -799,15 +672,11 @@ impl CombinedAutocompleteProvider {
       .collect()
   }
 
-  /// Build the provider from the shared builtin registry (eukhe-types).
   #[must_use]
   pub fn from_registry(base: std::path::PathBuf) -> Self {
     Self::new(Self::builtin_entries(), base)
   }
 
-  /// Build the provider from an explicit command list (TS
-  /// `new CombinedAutocompleteProvider(commands, cwd)`): the reply
-  /// composer's session-owned subset plus its view commands.
   #[must_use]
   pub fn new(commands: Vec<SlashCommandEntry>, base: std::path::PathBuf) -> Self {
     let table = CommandTable::build(&commands, &HashMap::default());
@@ -830,24 +699,15 @@ impl CombinedAutocompleteProvider {
     );
   }
 
-  /// Replace the hidden-command set (the caller recomputes model
-  /// eligibility on every model switch).
   pub fn set_hidden_commands(&mut self, hidden: std::collections::HashSet<String>) {
     self.hidden = hidden;
   }
 
-  /// Replace the session's `skill:` commands (TS
-  /// `createBaseAutocompleteProvider` appends the skill list after the
-  /// builtin commands; the fetch replaces the whole list, never
-  /// merges).
   pub fn set_skill_commands(&mut self, skills: Vec<SlashCommandEntry>) {
     self.skill_commands = skills;
     self.rebuild_table();
   }
 
-  /// Replace the argument completions below one command path (TS
-  /// `command.getArgumentCompletions`, e.g. the `/tier` tier choices).
-  /// Answers whether the list (so the table) changed.
   pub fn set_argument_completions(
     &mut self,
     path: &'static str,
@@ -861,15 +721,11 @@ impl CombinedAutocompleteProvider {
     true
   }
 
-  /// The slash-command table (`command_paths`).
   #[must_use]
   pub fn command_table(&self) -> &CommandTable {
     &self.table
   }
 
-  /// The agent mentions matching an `@` token at prompt start (fuzzy
-  /// over the names; every agent for a bare `@`). Quoted tokens and
-  /// tokens past the first word are file mentions only.
   fn agent_mention_suggestions(
     &self,
     cursor_line: usize,
@@ -884,9 +740,6 @@ impl CombinedAutocompleteProvider {
     fuzzy_filter(&self.agent_mentions, query, |item| item.label.as_str())
   }
 
-  /// The slash-name suggestions for a typed prefix (fuzzy filter over
-  /// `name + aliases`, registry order preserved on ties; the session's
-  /// skill commands follow the builtins, TS list order).
   fn slash_suggestions(&self, prefix: &str) -> Vec<CompletionItem> {
     let query = prefix.strip_prefix('/').unwrap_or(prefix);
     let commands: Vec<&SlashCommandEntry> = self
@@ -909,10 +762,6 @@ impl CombinedAutocompleteProvider {
       .collect()
   }
 
-  /// The rows below the path a typed command line names (`line`: the
-  /// text after the `/` up to the cursor): the children the model lists
-  /// (`command_paths` menu), each a table row; the prefix is the last
-  /// word. None for no rows.
   fn path_suggestions(&self, line: &str) -> Option<Suggestions> {
     let PathMenu::Kids { rows, .. } = self.table.menu(line) else {
       return None;
@@ -943,9 +792,6 @@ impl CombinedAutocompleteProvider {
     })
   }
 
-  /// Apply a slash-command completion: argument-taking commands complete
-  /// into the parameter position; bare commands complete without a
-  /// trailing separator so a following submit runs them as typed.
   fn apply_slash_completion(
     &self,
     lines: &[String],
@@ -985,13 +831,10 @@ impl CombinedAutocompleteProvider {
 }
 
 impl CombinedAutocompleteProvider {
-  /// Replace the agent-family `@name` completions offered at prompt
-  /// start.
   pub fn set_agent_mentions(&mut self, items: Vec<CompletionItem>) {
     self.agent_mentions = items;
   }
 
-  /// The menu suggestions at the cursor (TS `getSuggestions`).
   pub fn get_suggestions(
     &self,
     lines: &[String],
@@ -1038,8 +881,6 @@ impl CombinedAutocompleteProvider {
         }
       }
     }
-    // A forced Tab past the argument rows completes files; the
-    // place's hint rides along, and stands alone without files.
     let files = extract_path_prefix(&before, force)
       .map(|prefix| (self.paths.file_suggestions(&prefix), prefix))
       .filter(|(items, _)| !items.is_empty());
@@ -1054,7 +895,6 @@ impl CombinedAutocompleteProvider {
     }))
   }
 
-  /// The lines and cursor after accepting `item` (TS `applyCompletion`).
   #[must_use]
   pub fn apply_completion(
     &self,
@@ -1064,8 +904,6 @@ impl CombinedAutocompleteProvider {
     item: &CompletionItem,
     prefix: &str,
   ) -> CompletionResult {
-    // A row of the command table at the end of a slash command: Tab's
-    // completion of the command paths' key rule.
     if let (Some(place), Some((head, line))) =
       (item.path_row, slash_path_at(lines, cursor_line, cursor_col))
     {
@@ -1095,8 +933,6 @@ impl CombinedAutocompleteProvider {
   }
 }
 
-/// Whether a forced request may open file completion: never in a slash
-/// command's name.
 pub(crate) fn should_trigger_file_completion(
   lines: &[String],
   cursor_line: usize,

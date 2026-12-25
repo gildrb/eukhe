@@ -1,12 +1,5 @@
 use super::*;
 
-/// The witness supervisor for the launch oracles: a per-test uuid
-/// tempdir whose descriptor dir is the probe's drain root, with the
-/// launch-probe budget pinned to 1 ms. No live worker ever answers —
-/// the launch fails at the probe, after the spawn record served. The dir
-/// is under `/tmp`, not `TMPDIR` (macOS: `/var/folders/…`): the worker
-/// socket in it must fit a socket address (103 bytes on macOS), or the
-/// pre-spawn holder check refuses the spawn before the record.
 fn spawn_record_witness(tag: &str) -> (Arc<Supervisor>, std::path::PathBuf) {
   let dir = std::path::Path::new("/tmp").join(format!("pa-sr-{tag}-{}", uuid::Uuid::new_v4()));
   std::fs::create_dir_all(&dir).unwrap();
@@ -23,10 +16,6 @@ fn spawn_record_witness(tag: &str) -> (Arc<Supervisor>, std::path::PathBuf) {
   (supervisor, dir)
 }
 
-/// A known-resident registration refreshes the resident's descriptor in
-/// memory and writes nothing to disk: the spawn record stays the on-disk
-/// state until the create-completion persist owns the next durable
-/// write.
 #[tokio::test]
 async fn a_known_resident_registration_writes_nothing_to_disk() {
   let dir = std::env::temp_dir().join(format!("pa-regskip-{}", uuid::Uuid::new_v4()));
@@ -57,8 +46,6 @@ async fn a_known_resident_registration_writes_nothing_to_disk() {
       "consecutiveFailures": 0,
   }))
   .expect("descriptor");
-  // The spawn record in the fresh-create shape (the atomic rename,
-  // no fsync), from the same descriptor value the resident owns.
   crate::descriptor::persist_worker_at(
     &descriptor_path,
     &descriptor,
@@ -88,8 +75,6 @@ async fn a_known_resident_registration_writes_nothing_to_disk() {
     "the registration itself succeeds: {response:?}"
   );
 
-  // DISK: byte-identical to the spawn record — the registration writes
-  // nothing; the create-completion persist owns the next durable state.
   let after = std::fs::read(&descriptor_path).expect("the spawn record stays readable");
   assert_eq!(
     after, spawn_record,
@@ -109,13 +94,6 @@ async fn a_known_resident_registration_writes_nothing_to_disk() {
   );
 }
 
-/// A relaunch REPLACES an established, already-durable descriptor, so
-/// its spawn record is the synced persist — a torn unsynced replacement
-/// could lose the descriptor's whole payload (the recovery journal
-/// pointer and the durable create command the next boot's revival
-/// replays). The oracle drives the real relaunch path; it fails at the
-/// worker probe (nothing listens on the per-test socket), after the
-/// spawn record served.
 #[tokio::test]
 async fn a_relaunch_spawn_record_serves_the_durable_persist() {
   let (supervisor, dir) = spawn_record_witness("relaunch");
@@ -132,7 +110,6 @@ async fn a_relaunch_spawn_record_serves_the_durable_persist() {
       "createdAt": "2026-10-01T00:00:00Z",
       "updatedAt": "2026-10-01T00:00:00Z",
       "lifecycle": "ready",
-      // A spawn runs in the session's own cwd, which must exist.
       "createCommand": { "cwd": dir.to_string_lossy() },
       "consecutiveFailures": 0,
   }))
@@ -165,8 +142,6 @@ async fn a_relaunch_spawn_record_serves_the_durable_persist() {
       .all(|(_, sync)| matches!(sync, TempSync::Synced)),
     "the relaunch's spawn record is the synced persist: {spawn_records:?}"
   );
-  // The record's content is the spawn-time `Starting` state either
-  // class writes; the durability class is the probe's business.
   let persisted: DaemonWorkerDescriptor = serde_json::from_str(
     &std::fs::read_to_string(&descriptor_path).expect("the spawn record is readable"),
   )
@@ -175,8 +150,6 @@ async fn a_relaunch_spawn_record_serves_the_durable_persist() {
   assert!(persisted.pid > 0, "the spawned pid rides the record");
 }
 
-/// The descriptor update invariant: a failed persist leaves the in-memory
-/// record unchanged, matching the last durable write.
 #[tokio::test]
 async fn a_failed_spawn_record_persist_leaves_the_in_memory_descriptor_unchanged() {
   let (supervisor, dir) = spawn_record_witness("spawnpersistfail");
@@ -212,13 +185,6 @@ async fn a_failed_spawn_record_persist_leaves_the_in_memory_descriptor_unchanged
   );
 }
 
-/// A fresh create's spawn record keeps the unsynced TS `persistWorker`
-/// shape (TS's `writeFileAtomicSync` fsync is opt-in and the descriptor
-/// family never requests it); the create-completion persist
-/// (`launch_worker`'s post-create write) re-establishes the durable
-/// write as the metadata-survival barrier. The oracle drives the real
-/// launch path; it fails at the worker probe (no live worker), after
-/// the spawn record served.
 #[tokio::test]
 async fn a_fresh_create_spawn_record_keeps_the_unsynced_shape() {
   let (supervisor, dir) = spawn_record_witness("freshcreate");
@@ -228,7 +194,6 @@ async fn a_fresh_create_spawn_record_keeps_the_unsynced_shape() {
     continue_recent: None,
     no_session: None,
     name: Some("faux".to_string()),
-    // A create names its cwd, which must exist.
     config: Some(serde_json::json!({ "cwd": dir.to_string_lossy() })),
     runtime_metadata: None,
     lifecycle: None,

@@ -3,36 +3,22 @@ use std::pin::Pin;
 
 use sha2::{Digest, Sha256};
 
-/// Output cap for gate child processes (both streams combined per stream).
 const MAX_CHILD_PROCESS_OUTPUT_CHARS: usize = 1024 * 1024;
-/// Timeout for the git commands that capture a worktree snapshot.
 const SNAPSHOT_TIMEOUT_MS: u64 = 10_000;
 
-/// Future returned by [`GateCommandRunner`] methods.
 pub type GateRunFuture<'a> =
   Pin<Box<dyn std::future::Future<Output = anyhow::Result<ChildProcessResult>> + Send + 'a>>;
-/// Future returned by [`GateCommandRunner::capture_snapshot`].
 pub type SnapshotFuture<'a> =
   Pin<Box<dyn std::future::Future<Output = Option<GitWorktreeSnapshot>> + Send + 'a>>;
 
-/// Runs check commands and captures workspace evidence for them. The
-/// product implementation shells out in the session cwd; tests and eval
-/// harnesses implement scripted, deterministic runners.
-///
-/// Contract: `run_gate` always resolves (a spawn failure is an `Err`), and
-/// `capture_snapshot` returns `None` when the workspace state is
-/// unavailable.
 pub trait GateCommandRunner: Send + Sync {
-  /// Run one command with its time limit.
   fn run_gate(&self, command: &str, timeout_ms: u64) -> GateRunFuture<'_>;
 
-  /// Capture the workspace snapshot a judge reads as evidence.
   fn capture_snapshot(&self) -> SnapshotFuture<'_> {
     Box::pin(async { None })
   }
 }
 
-/// The product runner: `bash -c <command>` in the session cwd.
 #[derive(Debug, Clone)]
 pub struct ShellGateRunner {
   cwd: PathBuf,
@@ -57,7 +43,6 @@ impl GateCommandRunner for ShellGateRunner {
   }
 }
 
-/// Result of one gate child process.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChildProcessResult {
   pub status: Option<i32>,
@@ -68,8 +53,6 @@ pub struct ChildProcessResult {
   pub output_truncated: bool,
 }
 
-/// The git worktree: porcelain status, the HEAD diff, a hash of the
-/// untracked files.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct GitWorktreeSnapshot {
   pub status: String,
@@ -77,8 +60,6 @@ pub struct GitWorktreeSnapshot {
   pub untracked_hash: String,
 }
 
-/// Pathspec entries excluded from gate snapshots: harness workspaces churn
-/// in these paths between attempts, and none of them is gate-relevant work.
 const SNAPSHOT_EXCLUDES: [&str; 6] = [
   "verification",
   "target",
@@ -88,9 +69,6 @@ const SNAPSHOT_EXCLUDES: [&str; 6] = [
   "runner_args.log",
 ];
 
-/// Snapshot the git worktree state: porcelain status, the HEAD diff, and a
-/// content hash of untracked files. `None` when any capture step fails (the
-/// gate loop then treats the workspace as always-changed).
 pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnapshot> {
   if !cwd.is_dir() {
     return None;
@@ -132,7 +110,6 @@ pub async fn capture_git_worktree_snapshot(cwd: &Path) -> Option<GitWorktreeSnap
   })
 }
 
-/// One git invocation: `None` on any non-zero exit, timeout, or truncation.
 async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<String> {
   let mut args: Vec<String> = eukhe_shell::GIT_UNTRUSTED_REPO_ARGS
     .iter()
@@ -149,8 +126,6 @@ async fn run_git(prefix: &[&str], pathspec: &[String], cwd: &Path) -> Option<Str
   Some(result.stdout)
 }
 
-/// Aggregate content hash over the untracked files named in a porcelain
-/// status stream: path, then file/symlink/other digest, NUL-separated.
 fn hash_untracked_files(cwd: &Path, status: &str) -> String {
   let mut aggregate = Sha256::new();
   for path in untracked_paths_from_status(status) {
@@ -172,9 +147,6 @@ fn untracked_paths_from_status(status: &str) -> Vec<String> {
   paths
 }
 
-/// Digest of one untracked path: symlink target, file content, or metadata
-/// for everything else; capture failures hash their message (a partial
-/// digest is still a stable comparison basis between attempts).
 fn hash_untracked_path(path: &Path) -> String {
   let Ok(metadata) = std::fs::symlink_metadata(path) else {
     return "missing".to_string();
@@ -207,8 +179,6 @@ fn hash_untracked_path(path: &Path) -> String {
   }
 }
 
-/// Run a child process with a timeout, draining both output pipes
-/// concurrently (a chatty command cannot wedge the wait on a full pipe).
 async fn run_child_process(
   program: &str,
   args: &[String],
@@ -260,7 +230,6 @@ async fn run_child_process(
   }
 }
 
-/// Run a shell gate command with the configured timeout and output caps.
 pub async fn run_gate_command(
   command: &str,
   cwd: &Path,
@@ -270,8 +239,6 @@ pub async fn run_gate_command(
   run_child_process("bash", &args, cwd, timeout_ms).await
 }
 
-/// Read one output pipe to EOF, keeping at most `cap` characters; the
-/// remainder is drained so a full pipe never blocks the child.
 async fn read_pipe_capped<R: tokio::io::AsyncRead + Unpin>(mut pipe: Option<R>) -> (String, bool) {
   use tokio::io::AsyncReadExt;
   let cap = MAX_CHILD_PROCESS_OUTPUT_CHARS;

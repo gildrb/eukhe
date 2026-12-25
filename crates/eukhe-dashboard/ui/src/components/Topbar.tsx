@@ -1,8 +1,3 @@
-// The bar over the conversation: the drawer button and New chat on
-// phones and tablets, the chat's title opening the chat menu, and the
-// link state while it is not connected (a fixed slot: the bar never
-// changes height).
-
 import * as AlertDialog from "@radix-ui/react-alert-dialog";
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Menu from "@radix-ui/react-dropdown-menu";
@@ -73,7 +68,6 @@ export function Topbar({ compact, onOpenDrawer }: { compact: boolean; onOpenDraw
 
 type Busy = { text: string; error: boolean } | null;
 
-/** The chat's title as a button, opening Rename, Fork, Export, Compact and Delete. */
 function ChatMenu() {
   const session = useStore((state) => state.session);
   const [open, setOpen] = useState(false);
@@ -82,7 +76,6 @@ function ChatMenu() {
   const [deleting, setDeleting] = useState(false);
   const title = session?.title ?? "eukhe";
 
-  // An item runs its action with the menu still open and reports the result in it.
   const act =
     (action: () => Promise<string>, doing: string, closeAfter = false) =>
     (event: Event) => {

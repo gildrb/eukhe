@@ -1,10 +1,3 @@
-# eukhe: the screen entry's decoders read only spelled values that fit:
-# whatever a decoder of bend/ffi_screen.bend reads is the laws' spelling
-# (laws/screen/interface.bend `screen_spell_*`) of what it read, then its rest, and
-# fits the wire (sx.req for a request), tag by tag with the wire's
-# exactness laws (an unknown tag is Bad), list by list with an item loop
-# that carries the input spelled up to its item (sx.*.loop).
-
 import Base
 import ../../../bend/ffi_screen.bend as FSc
 import ../../../bend/screen.bend as Sc
@@ -17,12 +10,8 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 
-# s spelled up to a field a is s spelled up to its spelling b
 def sx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Nat
-# ---
 
 def sx.Nat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -41,9 +30,6 @@ def sx.nat.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 
 def sx.nat(+s: String) -> sx.Nat(s, Wr.get_nat(s)):
   sx.nat.go(s, Wr.get_nat(s), {==})
-
-# Block states and blocks
-# -----------------------
 
 def sx.St(s: String, d: Wr.Dec<Sc.St>) -> Type:
   match d:
@@ -103,10 +89,6 @@ def sx.blk.id(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def sx.blk(+s: String) -> sx.Blk(s, FSc.get_blk(s)):
   sx.blk.id(s, Wr.get_nat(s), {==})
 
-# Lists of blocks
-# ---------------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def sx.blks.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Sc.Blk>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -123,7 +105,6 @@ def sx.blks.step(-s: String, +x: Sc.Blk, +s3: String, -k: Nat, ex: {s == Screen.
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled blocks that fit
 def sx.blks.loop(m: Nat, cur: Wr.Dec<Sc.Blk>, +s: String, pc: sx.Blk(s, cur)) -> sx.blks.PL(s, m, Wr.get_list.go(~Sc.Blk, ~FSc.get_blk, m, cur)):
   match m cur:
     case 0n Wr.Got{+x, +s3}:
@@ -137,7 +118,6 @@ def sx.blks.loop(m: Nat, cur: Wr.Dec<Sc.Blk>, +s: String, pc: sx.Blk(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def sx.blks.LS(s: String, d: Wr.Dec<List<&2, Sc.Blk>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -181,9 +161,6 @@ def sx.blks.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def sx.blks(+s: String) -> sx.blks.LS(s, Wr.get_list(~Sc.Blk, ~FSc.get_blk, s)):
   sx.blks.top(s, Wr.get_nat(s), {==})
 
-# Transcripts
-# -----------
-
 def sx.Tx(s: String, d: Wr.Dec<Sc.Tx>) -> Type:
   match d:
     case Wr.Got{t, r}:
@@ -219,9 +196,6 @@ def sx.tx.bs(+s: String, d: Wr.Dec<List<&2, Sc.Blk>>, xd: sx.blks.LS(s, d)) -> s
 
 def sx.tx(+s: String) -> sx.Tx(s, FSc.get_tx(s)):
   sx.tx.bs(s, Wr.get_list(~Sc.Blk, ~FSc.get_blk, s), sx.blks(s))
-
-# Events
-# ------
 
 def sx.Ev(s: String, d: Wr.Dec<Sc.Ev>) -> Type:
   match d:
@@ -283,9 +257,6 @@ def sx.ev.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 
 def sx.ev(+s: String) -> sx.Ev(s, FSc.get_ev(s)):
   sx.ev.go(s, Wr.get_nat(s), {==})
-
-# Lists of events
-# ---------------
 
 def sx.evs.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Sc.Ev>>) -> Type:
   match d:
@@ -359,9 +330,6 @@ def sx.evs.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def sx.evs(+s: String) -> sx.evs.LS(s, Wr.get_list(~Sc.Ev, ~FSc.get_ev, s)):
   sx.evs.top(s, Wr.get_nat(s), {==})
 
-# Lists of Nats (heights)
-# -----------------------
-
 def sx.nats.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -433,9 +401,6 @@ def sx.nats.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 
 def sx.nats(+s: String) -> sx.nats.LS(s, Wr.get_list(~Nat, ~Wr.get_nat, s)):
   sx.nats.top(s, Wr.get_nat(s), {==})
-
-# Lists of check results
-# ----------------------
 
 def sx.Bool(s: String, d: Wr.Dec<Bool>) -> Type:
   match d:
@@ -522,10 +487,6 @@ def sx.bools.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
 def sx.bools(+s: String) -> sx.bools.LS(s, Wr.get_list(~Bool, ~Wr.get_bool, s)):
   sx.bools.top(s, Wr.get_nat(s), {==})
 
-# Requests
-# --------
-
-# the request: its spelling, then its rest, and it fits
 def sx.Req(s: String, d: Wr.Dec<FSc.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -640,7 +601,5 @@ def sx.req.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def sx.req(+s: String) -> sx.Req(s, FSc.get_req(s)):
   sx.req.go(s, Wr.get_nat(s), {==})

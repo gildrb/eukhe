@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW flight_board_joins
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
 import ./base.bend as LA
 
-# the flight a caller leads is the flight in flight
 def pf.led_lead(+s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, l: F.Leg, +f: Nat, e: {AuthFlight.af_led(l) == Some{f} : Maybe<&2, Nat>}, g: LA.pf.Good(F.W{s, fl, ld, n}, l)) -> LA.pf.Lead(fl, ld, f):
   match l:
     case F.Load{}:

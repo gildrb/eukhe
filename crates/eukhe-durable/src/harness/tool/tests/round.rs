@@ -97,7 +97,6 @@ async fn runs_input_tool_call_tool_result_and_answer_and_settles_the_input() {
   let Some([Message::System(system)]) = entries[1].model.as_deref() else {
     panic!("system entry without a system message");
   };
-  // TS `parameters: expect.any(Object)`: the stored schema is the plain JSON Schema.
   let added: Vec<(&str, &str, &serde_json::Value)> = system
     .tools_added
     .iter()
@@ -123,7 +122,6 @@ async fn runs_input_tool_call_tool_result_and_answer_and_settles_the_input() {
       nested_calls: None,
       is_error: false,
       timestamp: result.timestamp,
-      // TS `toMatchObject`: the measured execution time is any value.
       duration_ms: result.duration_ms,
     }
   );
@@ -134,7 +132,6 @@ async fn runs_input_tool_call_tool_result_and_answer_and_settles_the_input() {
     Some(JsonValue::parse(r#"{"diagnostics":[]}"#).unwrap())
   );
   assert!(entries[3].by_task_id.is_some());
-  // The second request sees the tool result right after its call.
   assert_eq!(setup.faux.state().call_count, 2);
   let live = ran
     .harness
@@ -267,7 +264,6 @@ async fn answers_a_call_to_a_tool_deactivated_after_preparation_with_tool_unavai
     result_text(&results(&result.entries)[0]),
     harness_error("Tool echo is not available")
   );
-  // The next preparation removes it.
   assert_eq!(
     last_system(&result.entries).tools_removed,
     Some(vec![ToolReference {
@@ -301,7 +297,6 @@ async fn removes_unregistered_active_tools_from_the_offer_and_adds_them_back_aft
     }])
   );
   assert!(results(&entries)[0].is_error);
-  // The stored agent is not rewritten; the tool is only not resolved.
   assert!(first.root.agent(context()).await.unwrap().tools.is_empty());
 
   add_tool(&setup.registry, echo, None).unwrap();
@@ -378,7 +373,6 @@ async fn reads_the_execution_mode_when_a_round_starts_and_keeps_it_for_the_round
         let (events, settings) = (Arc::clone(&events), Arc::clone(&settings));
         async move {
           push(&events, format!("start {name}"));
-          // Changed after the round started: not seen by this round.
           settings.update(|settings| {
             settings.tool_execution = Some(ToolExecutionMode::Parallel);
           });
@@ -391,7 +385,6 @@ async fn reads_the_execution_mode_when_a_round_starts_and_keeps_it_for_the_round
     )
     .unwrap();
   }
-  // Changed while the model request runs: the round that follows uses it.
   let settings = Arc::clone(&setup.settings);
   let request = FauxResponseStep::factory(move |_, _, _, _| {
     settings.update(|settings| settings.tool_execution = Some(ToolExecutionMode::Sequential));
@@ -405,10 +398,6 @@ async fn reads_the_execution_mode_when_a_round_starts_and_keeps_it_for_the_round
   ran.harness.close(context()).await.unwrap();
 }
 
-/// The events of a round calling `a` then `b`. With `meet`, each tool
-/// waits after its start until the other has started too (a parallel
-/// round passes; a sequential one would never let `b` start); without,
-/// each sleeps 20 ms.
 async fn trace(setup: &ChatSetup, meet: bool) -> Vec<String> {
   let events: Events = Arc::default();
   let meeting = meet.then(|| Arc::new(tokio::sync::Barrier::new(2)));
@@ -535,7 +524,6 @@ async fn runs_a_round_in_parallel_by_default_and_sequentially_when_configured_or
     .filter(|task| task.kind == "pi.tool")
     .collect();
   tools.sort_by_key(|task| task.id.get());
-  // The generation owns both tools and creates the second only after the first ended.
   let generation = tasks
     .items
     .iter()

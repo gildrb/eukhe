@@ -28,9 +28,6 @@ mod supervisor;
 use process_table::child_pids_of;
 use supervisor::spawn_listening as spawn_supervisor;
 
-/// Worker ids with a registration log line at or after `since` (the
-/// log line lands after the registry records the worker, so it is the
-/// "routable" signal, not just a spawned process).
 fn workers_registered_since(log_path: &Path, since: &str) -> Vec<String> {
   let Ok(content) = std::fs::read_to_string(log_path) else {
     return Vec::new();
@@ -69,8 +66,6 @@ fn distinct(values: Vec<String>) -> Vec<String> {
   values
 }
 
-/// `kill -9` an arbitrary pid: the harness only holds Child handles for
-/// the supervisors, while the workers are adopted pids on the wire.
 fn kill9(pid: u32) {
   let status = Command::new("kill")
     .arg("-9")
@@ -84,9 +79,6 @@ fn kill9(pid: u32) {
 mod command_client;
 type Client = command_client::Client<20, 20>;
 
-/// One adoption wave relaunches at most `ADOPTION_CONCURRENCY` workers, so
-/// twelve dead descriptors is three capped waves: a recovery that is
-/// observably long enough to race the control plane, not just a blip.
 const SESSIONS: usize = 12;
 
 #[test]
@@ -107,7 +99,6 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
 
-  // A large sessions dir: twelve scripted sessions, one worker each.
   let mut session_ids = Vec::new();
   for index in 0..SESSIONS {
     client.send_command(
@@ -142,15 +133,12 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
     std::thread::sleep(Duration::from_millis(50));
   };
 
-  // The recovery workload: every worker dead, its descriptor persisted.
   daemon.child.kill().expect("kill -9 supervisor");
   let _ = daemon.child.wait();
   for pid in &worker_pids {
     kill9(*pid);
   }
 
-  // Restart: the adoption pass must relaunch all twelve in the
-  // background while serving starts immediately.
   let restart_before = eukhe_daemon::util::now_iso();
   let daemon2 = spawn_supervisor(&socket, &agent_dir);
   let restart_supervisor_pid = daemon2.child.id();
@@ -169,8 +157,6 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
         child_pids_of(restart_supervisor_pid)
     );
 
-  // list answers mid-recovery too: it serves the registered rows instead
-  // of queueing behind the rest of the pass.
   let list_start = Instant::now();
   client.send_command("list-mid-recovery", &json!({ "type": "list" }));
   let list_response = client.read_response("list-mid-recovery");
@@ -198,8 +184,6 @@ fn control_plane_stays_responsive_while_a_large_adoption_pass_recovers() {
     std::thread::sleep(Duration::from_millis(100));
   }
 
-  // A routed command lands through the rebuilt roster: attach to one of
-  // the recovered sessions.
   client.send_command(
     "attach-recovered",
     &json!({ "type": "attach", "activeSessionId": session_ids[0] }),

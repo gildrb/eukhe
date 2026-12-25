@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_errors: a live stepper answers the
-# malformed error form (the decoder failed), the left-over error form
-# (input after the event), or the model's answer, which never opens with
-# 'E' (se.res_ok)
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F

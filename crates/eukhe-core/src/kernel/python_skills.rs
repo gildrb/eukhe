@@ -2,20 +2,12 @@ use crate::kernel::bootstrap::KernelPythonSkill;
 use crate::settings::TrustLevel;
 use crate::skills::{Skill, SkillKind, SourceScope};
 
-/// The session's Python skills split for the kernel: the ones it installs
-/// and pre-imports at bootstrap, and the names of the project skills an
-/// untrusted project kept out (their `SKILL.md` text still reaches the
-/// prompt).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct KernelPythonSkills {
   pub admitted: Vec<KernelPythonSkill>,
   pub withheld: Vec<String>,
 }
 
-/// Kernel-side Python skill modules: a project-scope skill (auto-discovered
-/// from `<cwd>/.eukhe/skills` or an ancestor `.agents/skills`, a project
-/// `skills` entry, or a project package) runs its build backend on install
-/// and its module on import, so it is admitted only for a trusted project.
 #[must_use]
 pub fn kernel_python_skills(skills: &[Skill], trust: TrustLevel) -> KernelPythonSkills {
   let mut kernel = KernelPythonSkills {

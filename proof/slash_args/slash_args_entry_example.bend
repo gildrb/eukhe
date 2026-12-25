@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

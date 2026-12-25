@@ -10,20 +10,12 @@ use eukhe_tui::interactive::{run_interactive, HeadlessPlan, HeadlessStep, UiMode
 use headless::options;
 use serde_json::{json, Value};
 
-/// The prompt every test submits.
 const PROMPT: &str = "say hi";
-/// The answer a turn that answers streams.
 const ANSWER: &str = "hello there";
-/// The row a turn that ended with no reply leaves.
 const NO_REPLY: &str = "The turn ended without a reply";
-/// The report of a failure or a turn with no reply: no other configured
-/// model took the turn.
 const NO_OTHER_MODEL: &str = "No other configured model took the turn.";
-/// The client's own wait for a prompt ack (`UI_REQUEST_TIMEOUT_MS`) and a
-/// margin: a lost ack surfaces after it.
 const LOST_ACK_MS: u64 = 11_000;
 
-/// The working indicator's phase labels (`TurnPhase::label`).
 const LOADER_LABELS: [&str; 10] = [
   "Sending",
   "Queued",
@@ -37,16 +29,11 @@ const LOADER_LABELS: [&str; 10] = [
   "Retrying",
 ];
 
-/// What the stored session looks like at an attach.
 #[derive(Clone)]
 struct Snapshot {
-  /// A run is open (`isStreaming`).
   streaming: bool,
-  /// A compaction runs (`isCompacting`).
   compacting: bool,
-  /// The stored messages.
   messages: Vec<Value>,
-  /// The prompt the session is preparing a turn for, if any.
   preparing: Option<&'static str>,
 }
 
@@ -61,26 +48,16 @@ impl Snapshot {
   }
 }
 
-/// One step of the mock daemon, in order.
 enum Act {
-  /// Wait for the client's prompt request.
   Prompt,
-  /// Answer the prompt: admitted.
   Admit,
-  /// Answer the prompt: refused with this error.
   Refuse(&'static str),
-  /// One session event.
   Event(Value),
-  /// The session closes for this reason.
   Closed(&'static str),
-  /// The worker is replaced: the client re-attaches to the session under
-  /// a new id and rebuilds its chat from this snapshot.
   Rebuild(Snapshot),
-  /// Hold the script.
   Hold(u64),
 }
 
-/// The mock daemon's state the request loop and the script share.
 struct Shared {
   writer: Mutex<UnixStream>,
   current: Mutex<String>,
@@ -140,9 +117,6 @@ fn attach_response(id: &str, active_session_id: &str, snapshot: &Snapshot) -> Va
   )
 }
 
-/// Answer the client's requests until it disconnects: the attach from the
-/// current snapshot, the prompt handed to the script, everything else an
-/// empty success.
 fn serve_requests(
   stream: UnixStream,
   shared: &Shared,
@@ -196,7 +170,6 @@ fn serve_requests(
   }
 }
 
-/// Serve one client: greet it, answer its requests, and play `script`.
 fn serve(listener: &UnixListener, initial: Snapshot, script: Vec<Act>) {
   listener
     .set_nonblocking(true)
@@ -285,10 +258,7 @@ fn serve(listener: &UnixListener, initial: Snapshot, script: Vec<Act>) {
   requests.join().expect("mock request loop");
 }
 
-/// Submit the prompt, play `script` on the daemon side, run `steps`, and
-/// return every rendered frame.
 fn run(initial: Snapshot, script: Vec<Act>, steps: Vec<HeadlessStep>) -> Vec<String> {
-  // The ambient TMUX variable adds a startup notice to the transcript.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -321,8 +291,6 @@ fn wait_for(needle: &str) -> HeadlessStep {
   }
 }
 
-/// The working indicator a frame shows: its phase label and the first
-/// token of its elapsed time ("Waiting - 3s", "Waiting - 2h").
 fn loader(frame: &str) -> Option<String> {
   frame.lines().find_map(|line| {
     LOADER_LABELS.iter().find_map(|label| {
@@ -340,14 +308,10 @@ fn all_frames(frames: &[String]) -> String {
   frames.join("\n=====\n")
 }
 
-/// A frame's text with every run of whitespace one space: a row the
-/// terminal width wrapped reads whole again.
 fn flat(frame: &str) -> String {
   frame.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The final frame: no indicator, and exactly one row saying the turn
-/// ended without an answer (`row`), which names `next`.
 fn assert_ended_with_one_row(frames: &[String], row: &str, next: &str) {
   let last = frames.last().expect("a final frame");
   assert_eq!(
@@ -360,8 +324,6 @@ fn assert_ended_with_one_row(frames: &[String], row: &str, next: &str) {
   assert!(text.contains(next), "the row reports how it ended:\n{last}");
 }
 
-/// Every frame from the Enter's loader until the first frame showing
-/// `until` shows the indicator: the turn never runs without it.
 fn assert_loader_until(frames: &[String], until: &str) {
   let first = frames
     .iter()
@@ -434,7 +396,6 @@ fn run_end() -> Act {
   Act::Event(json!({ "type": "agent_end", "messages": [] }))
 }
 
-/// The user message's `message_start` and `message_end`.
 fn user_message() -> Vec<Act> {
   let message = user(PROMPT, now_ms());
   vec![
@@ -443,7 +404,6 @@ fn user_message() -> Vec<Act> {
   ]
 }
 
-/// An assistant message's `message_start` and `message_end`.
 fn message(message: &Value) -> Vec<Act> {
   vec![
     Act::Event(json!({
@@ -459,7 +419,6 @@ fn turn_end(message: &Value) -> Act {
   Act::Event(json!({ "type": "turn_end", "message": message, "toolResults": [] }))
 }
 
-/// Admitted, then a turn that answers.
 fn answering_turn() -> Vec<Act> {
   let mut acts = vec![run_start(), ev("turn_start")];
   acts.extend(user_message());
@@ -469,8 +428,6 @@ fn answering_turn() -> Vec<Act> {
   acts
 }
 
-/// F1: a rebuild while the prompt travels, and again once it is admitted
-/// but its run has not started, keeps the indicator up.
 #[test]
 fn f1_a_rebuild_while_the_prompt_travels_or_waits_keeps_the_indicator() {
   let mut script = vec![
@@ -500,8 +457,6 @@ fn f1_a_rebuild_while_the_prompt_travels_or_waits_keeps_the_indicator() {
   assert_eq!(loader(frames.last().expect("a frame")), None);
 }
 
-/// F2: the run ends before its first request while the ack travels; the
-/// late ack re-arms nothing, and the turn says it ended without a reply.
 #[test]
 fn f2_a_run_that_ends_before_the_ack_leaves_its_row_and_no_indicator() {
   let frames = run(
@@ -518,7 +473,6 @@ fn f2_a_run_that_ends_before_the_ack_leaves_its_row_and_no_indicator() {
   assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
 }
 
-/// F3: an ack after the session closed re-arms no indicator.
 #[test]
 fn f3_an_ack_after_the_session_closed_raises_no_indicator() {
   let frames = run(
@@ -541,8 +495,6 @@ fn f3_an_ack_after_the_session_closed_raises_no_indicator() {
   );
 }
 
-/// F4: an admitted run that ends before its first request says the turn
-/// ended without a reply.
 #[test]
 fn f4_a_run_that_ends_before_any_request_says_so() {
   let frames = run(
@@ -553,8 +505,6 @@ fn f4_a_run_that_ends_before_any_request_says_so() {
   assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
 }
 
-/// F4: a run that ends after a tool round with no answering turn (an abort
-/// during the tools) says the turn ended without a reply.
 #[test]
 fn f4_a_run_that_ends_after_a_tool_round_says_so() {
   let tools = assistant(
@@ -578,8 +528,6 @@ fn f4_a_run_that_ends_after_a_tool_round_says_so() {
   assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
 }
 
-/// F5: a `turn_end` with neither an answer nor an error says the turn
-/// ended without a reply.
 #[test]
 fn f5_an_unreported_turn_end_says_so() {
   let mut script = vec![Act::Prompt, Act::Admit, run_start(), ev("turn_start")];
@@ -594,7 +542,6 @@ fn f5_an_unreported_turn_end_says_so() {
   assert_ended_with_one_row(&frames, NO_REPLY, NO_OTHER_MODEL);
 }
 
-/// F6: a rebuild after a refused prompt keeps the refusal row.
 #[test]
 fn f6_a_rebuild_keeps_the_refused_prompt_row() {
   let elsewhere = vec![
@@ -622,7 +569,6 @@ fn f6_a_rebuild_keeps_the_refused_prompt_row() {
   );
 }
 
-/// F7: a refused prompt's row names the next step.
 #[test]
 fn f7_a_refused_prompt_names_the_next_step() {
   let frames = run(
@@ -637,7 +583,6 @@ fn f7_a_refused_prompt_names_the_next_step() {
   );
 }
 
-/// F7: a prompt whose ack never comes names the next step.
 #[test]
 fn f7_a_lost_ack_names_the_next_step() {
   let frames = run(
@@ -658,9 +603,6 @@ fn f7_a_lost_ack_names_the_next_step() {
   );
 }
 
-/// F8: the "Primary provider recovered" notice of a failover that
-/// recovered passes as a toast: the stored transcript has no record of
-/// it, so the chat keeps no row a reopened chat would lack.
 #[test]
 fn f8_a_recovered_failover_leaves_no_live_only_row() {
   let failed = assistant(json!([]), "error", Some("429 rate_limit_error"));
@@ -688,7 +630,6 @@ fn f8_a_recovered_failover_leaves_no_live_only_row() {
   let frames = run(
     Snapshot::idle(Vec::new()),
     script,
-    // Past the toast's life (`TOAST_TTL`, 3s).
     vec![wait_for(ANSWER), HeadlessStep::WaitMs(3_500)],
   );
   assert!(
@@ -707,8 +648,6 @@ fn f8_a_recovered_failover_leaves_no_live_only_row() {
   assert_eq!(loader(last), None, "no indicator:\n{last}");
 }
 
-/// F9: a re-attach before the turn's prompt is stored keeps the clock of
-/// the Enter, not the previous turn's prompt two hours ago.
 #[test]
 fn f9_a_rebuild_before_the_prompt_is_stored_keeps_the_clock_of_the_enter() {
   let earlier = vec![
@@ -745,8 +684,6 @@ fn f9_a_rebuild_before_the_prompt_is_stored_keeps_the_clock_of_the_enter() {
   }
 }
 
-/// F10: the lost ack's row retires once the turn shows after all: the
-/// answer is the turn's only ending.
 #[test]
 fn f10_a_lost_ack_row_retires_when_the_turn_shows() {
   let mut script = vec![Act::Prompt, Act::Hold(LOST_ACK_MS)];
@@ -772,8 +709,6 @@ fn f10_a_lost_ack_row_retires_when_the_turn_shows() {
   assert_eq!(loader(last), None, "no indicator:\n{last}");
 }
 
-/// F11: a rebuild between the answer's `turn_end` and the run's
-/// `agent_end` raises no indicator after the answer.
 #[test]
 fn f11_a_rebuild_after_the_answer_raises_no_indicator() {
   let mut script = vec![Act::Prompt, Act::Admit, run_start(), ev("turn_start")];
@@ -806,8 +741,6 @@ fn f11_a_rebuild_after_the_answer_raises_no_indicator() {
   }
 }
 
-/// F12: a rebuild during a compaction outside any turn shows it, and its
-/// `compaction_end` takes the indicator down.
 #[test]
 fn f12_a_rebuilt_compaction_outside_a_turn_ends_with_no_indicator() {
   let frames = run(
@@ -842,8 +775,6 @@ fn f12_a_rebuilt_compaction_outside_a_turn_ends_with_no_indicator() {
   assert_eq!(loader(frames.last().expect("a frame")), None);
 }
 
-/// F13: a `completed` closure mid-turn leaves an error row naming how to
-/// go on, not a passing note.
 #[test]
 fn f13_a_completed_closure_mid_turn_says_so() {
   let mut script = vec![Act::Prompt, Act::Admit, run_start(), ev("turn_start")];
@@ -864,20 +795,12 @@ fn f13_a_completed_closure_mid_turn_says_so() {
   );
 }
 
-/// When the outcome row of a failed reply reaches the client, relative
-/// to the frames that show the reply.
 #[derive(Clone, Copy)]
 enum OutcomeRow {
-  /// Right behind the turn's end, before any frame shows the failed
-  /// reply.
   WithTheTurnEnd,
-  /// After frames showed the failed reply: its text paced out and its
-  /// error row on screen.
   AfterFrames,
 }
 
-/// F15: a reply that streamed text and then failed, with the failure
-/// disclosed by its outcome row, shows the failure once.
 fn f15_failed_reply_with_outcome_row(timing: OutcomeRow) {
   let failed = assistant(text("Here is the pl"), "error", Some("529 overloaded"));
   let outcome = json!({
@@ -924,17 +847,11 @@ fn f15_a_failed_reply_with_its_outcome_row_shows_the_error_once() {
   f15_failed_reply_with_outcome_row(OutcomeRow::WithTheTurnEnd);
 }
 
-/// The outcome row lands after frames showed the failed reply whole: the
-/// reply stays live (its error may still retire) while it is the last
-/// entry, so the scrollback never keeps the error row the outcome row
-/// replaced.
 #[test]
 fn f15_a_failed_reply_shown_before_its_outcome_row_shows_the_error_once() {
   f15_failed_reply_with_outcome_row(OutcomeRow::AfterFrames);
 }
 
-/// F16: a closure during a retry wait keeps the failed attempt's row, as
-/// the stored transcript does.
 #[test]
 fn f16_a_closure_in_a_retry_wait_keeps_the_failed_attempt() {
   let failed = assistant(json!([]), "error", Some("529 overloaded"));
@@ -961,11 +878,6 @@ fn f16_a_closure_in_a_retry_wait_keeps_the_failed_attempt() {
   assert_ended_with_one_row(&frames, "Error: 529 overloaded", NO_OTHER_MODEL);
 }
 
-/// A worker restarted mid-turn (killed while its tool ran): the client
-/// re-attaches, the restarted worker ends the interrupted turn with a bare
-/// `turn_end` and resumes it. The resumed turn's answer ends the turn: no
-/// row says it ended without a reply, and the indicator stays up until the
-/// answer.
 #[test]
 fn a_turn_resumed_after_a_worker_restart_leaves_no_end_row() {
   let tools = assistant(
@@ -1006,15 +918,9 @@ fn a_turn_resumed_after_a_worker_restart_leaves_no_end_row() {
   assert_eq!(loader(frames.last().expect("a frame")), None);
 }
 
-/// The wire of a turn whose first attempt streamed `streamed`, settled as
-/// `settled` and was retried, as the 0.10.67 daemon sent it: the attempt's
-/// `message_start` and update, the `auto_retry_start`, then the settled
-/// attempt again under a second `message_start` -- the streamed one never
-/// gets a `message_end`. The retry answers.
 fn retried_attempt_turn(streamed: &Value, update: &Value, settled: &Value) -> Vec<Act> {
   let mut script = vec![Act::Prompt, Act::Admit, run_start(), ev("turn_start")];
   script.extend(user_message());
-  // The streamed attempt's last partial: the settled content, still open.
   let mut partial = settled.clone();
   partial["stopReason"] = json!("stop");
   if let Some(fields) = partial.as_object_mut() {
@@ -1030,7 +936,6 @@ fn retried_attempt_turn(streamed: &Value, update: &Value, settled: &Value) -> Ve
       "message": partial,
       "assistantMessageEvent": update,
   })));
-  // The frames show the streamed attempt before its retry starts.
   script.push(Act::Hold(200));
   script.push(Act::Event(json!({
       "type": "auto_retry_start",
@@ -1050,13 +955,10 @@ fn retried_attempt_turn(streamed: &Value, update: &Value, settled: &Value) -> Ve
   script
 }
 
-/// How many of `frame`'s rows show `needle`.
 fn rows_showing(frame: &str, needle: &str) -> usize {
   frame.lines().filter(|line| line.contains(needle)).count()
 }
 
-/// A reply that streamed text, failed and was retried shows that text
-/// once: the settled attempt takes the place of the rows it streamed.
 #[test]
 fn a_retried_reply_that_streamed_text_shows_it_once() {
   const CUT: &str = "Here is the pl";
@@ -1087,9 +989,6 @@ fn a_retried_reply_that_streamed_text_shows_it_once() {
   assert_eq!(loader(last), None);
 }
 
-/// A reply cut at the output limit while the model was still reasoning is
-/// retried: its reasoning shows once (the chat is at the `details` level,
-/// which shows thinking), then the retry's answer.
 #[test]
 fn a_retried_reasoning_only_cut_shows_its_thinking_once() {
   const THOUGHT: &str = "I keep planning the report";
@@ -1108,7 +1007,6 @@ fn a_retried_reasoning_only_cut_shows_its_thinking_once() {
       &settled,
     ),
     vec![
-      // Ctrl+O: `overview` (thinking hidden) to `details`.
       HeadlessStep::Key(crossterm::event::KeyEvent::new(
         crossterm::event::KeyCode::Char('o'),
         crossterm::event::KeyModifiers::CONTROL,

@@ -16,7 +16,6 @@ fn new_entry_id(used: &HashMap<String, usize>) -> String {
 }
 
 impl SessionFile {
-  /// A fresh in-memory session with a new v7 id and no path.
   pub fn create(cwd: &str, parent_session: Option<&str>, rlm_depth: u32) -> Self {
     let header = SessionHeader {
       version: Some(CURRENT_SESSION_VERSION),
@@ -83,13 +82,7 @@ impl SessionFile {
     )
   }
 
-  /// Write the fixture file (header + every entry) at `path`, creating
-  /// the parent directory.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the store only holds a window, the path is
-  /// empty, or the directory or file write fails.
   pub fn rewrite(&self) -> Result<()> {
     anyhow::ensure!(
       self.window.is_none(),
@@ -111,7 +104,6 @@ impl SessionFile {
     fs::write(&self.path, body).with_context(|| format!("write {}", self.path.display()))
   }
 
-  /// Point the fixture at a concrete file path, preserving entries.
   pub fn set_path(&mut self, path: PathBuf) {
     self.path = path;
   }

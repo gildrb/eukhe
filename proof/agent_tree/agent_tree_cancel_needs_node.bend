@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW agent_tree_cancel_needs_node
-#
-# PROOF: the cancel is the edit at p (E.at_edit.edit_at), which with no
-# node at p is refused NoNode
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

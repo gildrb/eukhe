@@ -23,7 +23,6 @@ mod ex14_chat;
 #[path = "../../examples/15-system-prompt.rs"]
 mod ex15_system_prompt;
 
-/// The printed lines of an example's output.
 fn lines(out: &[u8]) -> Vec<&str> {
   std::str::from_utf8(out)
     .expect("UTF-8 output")
@@ -136,8 +135,6 @@ async fn chat() {
   );
 }
 
-/// The JSON after `label` with every message's wall-clock `timestamp`
-/// removed, and those timestamps.
 fn system_messages(line: &str, label: &str) -> (serde_json::Value, Vec<u64>) {
   let json = line
     .strip_prefix(label)
@@ -200,7 +197,6 @@ async fn system_prompt() {
         },
     ])
   );
-  // The first entry is the same stored message; the change came later.
   assert_eq!(after_at[0], root_at[0]);
   assert!(after_at[1] >= after_at[0]);
 }

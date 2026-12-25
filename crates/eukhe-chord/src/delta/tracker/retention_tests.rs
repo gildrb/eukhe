@@ -98,7 +98,6 @@ fn settled_lifecycle() {
   drop(tracker);
   assert_eq!(tracker_reference.strong_count(), 0);
   assert!(!future.is_alive());
-  // The retained change and preparation stay usable as settled handles.
   assert!(change.state().is_err());
   assert_eq!(
     retained_prepared.value(),
@@ -130,7 +129,6 @@ fn retained_settled_prepared() {
     .prepare_replace(with("payload", with("rows", rows(1))))
     .unwrap();
   tracker.adopt(&replacement).unwrap();
-  // The TS replacement is a local of its own function.
   drop(replacement);
   assert!(
     base.is_alive(),
@@ -169,7 +167,6 @@ fn retained_settled_change() {
     .prepare_replace(with("payload", with("rows", rows(1))))
     .unwrap();
   tracker.adopt(&replacement).unwrap();
-  // The TS replacement is a local of its own function.
   drop(replacement);
   assert!(!base.is_alive());
   assert!(!value.is_alive());

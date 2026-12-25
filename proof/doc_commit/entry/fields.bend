@@ -1,9 +1,3 @@
-# eukhe: lemmas of the doc_commit entry proofs: the fields of a request
-#
-# A spelled Pub, Base and Disk reads back (dcw.rd_*), and each decoder of
-# bend/ffi_doc_commit.bend answers Got only for the spec's spelling, with
-# what it holds within the wire (dcw.pub, dcw.base, dcw.disk).
-
 import Base
 import ../../../bend/doc_commit.bend as Cm
 import ../../../bend/ffi_doc_commit.bend as FCm
@@ -14,9 +8,6 @@ import ../../../laws/wire.bend as Wire
 import ../base.bend as LA
 import ../../base/wire_dec.bend as LE
 import ../../base/wire_strs.bend as LS
-
-# Read back
-# ---------
 
 def dcw.rd_pub(p: Cm.Pub, +rest: String) -> {FCm.get_pub(Wr.get_nat(DocCommit.sp_w_pub(p, rest))) == Wr.Got{p, rest} : Wr.Dec<Cm.Pub>}:
   match p:
@@ -86,9 +77,6 @@ def dcw.rd_disk(d: Cm.Disk, +rest: String, h: {DocCommit.sp_fit_disk(d) == True{
 def dcw.rd_disk_back(+d: Cm.Disk, +rest: String, h: {DocCommit.sp_fit_disk(d) == True{} : Bool}) -> {Wr.Got{d, rest} == FCm.get_disk(Wr.get_nat(DocCommit.sp_w_disk(d, rest))) : Wr.Dec<Cm.Disk>}:
   Equal.sym(Wr.Dec<Cm.Disk>, FCm.get_disk(Wr.get_nat(DocCommit.sp_w_disk(d, rest))), Wr.Got{d, rest}, dcw.rd_disk(d, rest, h))
 
-# Placed
-# ------
-
 def dcw.PlP(s: String, d: Wr.Dec<Cm.Placed>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -121,9 +109,6 @@ def dcw.placed.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.PlP(s,
 
 def dcw.placed(+s: String) -> dcw.PlP(s, FCm.get_placed(Wr.get_nat(s))):
   dcw.placed.go(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# Pub
-# ---
 
 def dcw.PbP(s: String, d: Wr.Dec<Cm.Pub>) -> Type:
   match d:
@@ -178,12 +163,8 @@ def dcw.pub.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.PbP(s, FC
     case Wr.Bad{}:
       Unit{}
 
-# a Pub decoded is spelled
 def dcw.pub(+s: String) -> dcw.PbP(s, FCm.get_pub(Wr.get_nat(s))):
   dcw.pub.go(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# Base
-# ----
 
 def dcw.BP(s: String, d: Wr.Dec<Cm.Base>) -> Type:
   match d:
@@ -217,12 +198,8 @@ def dcw.base.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.BP(s, FC
     case Wr.Bad{}:
       Unit{}
 
-# a Base decoded is spelled, and fits
 def dcw.base(+s: String) -> dcw.BP(s, FCm.get_base(Wr.get_nat(s))):
   dcw.base.go(s, Wr.get_nat(s), LE.dcw.nat(s))
-
-# Disk
-# ----
 
 def dcw.DP(s: String, d: Wr.Dec<Cm.Disk>) -> Type:
   match d:
@@ -262,6 +239,5 @@ def dcw.disk.go(-s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> dcw.DP(s, FC
     case Wr.Bad{}:
       Unit{}
 
-# a Disk decoded is spelled, and fits
 def dcw.disk(+s: String) -> dcw.DP(s, FCm.get_disk(Wr.get_nat(s))):
   dcw.disk.go(s, Wr.get_nat(s), LE.dcw.nat(s))

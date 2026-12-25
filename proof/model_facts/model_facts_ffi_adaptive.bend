@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_adaptive
-# The compat flag is a closed prefix; the answer reads back (LAMF.mfb.ans).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

@@ -33,7 +33,6 @@ fn model() -> Model {
   model_from(model_json())
 }
 
-/// TS `{ ...model, ...overrides }`.
 fn model_with(overrides: &JsonValue) -> Model {
   let mut value = model_json();
   for (key, field) in overrides.as_object().expect("object") {
@@ -145,14 +144,12 @@ fn get_tool_call(output: &AssistantMessage) -> &ToolCall {
   }
 }
 
-/// TS `toMatchObject` for flat objects.
 fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   for (key, value) in expected.as_object().expect("object") {
     assert_eq!(actual.get(key), Some(value), "property {key} of {actual}");
   }
 }
 
-/// TS `normalizeContext({ messages: [output] })`.
 fn context_of(output: &AssistantMessage) -> eukhe_ai::types::TranscriptContext {
   normalize_context(Context {
     messages: vec![Message::Assistant(output.clone())],
@@ -170,7 +167,6 @@ fn find_type<'a>(items: &'a [JsonValue], item_type: &str) -> Option<&'a JsonValu
   items.iter().find(|item| item["type"] == item_type)
 }
 
-// describe("OpenAI Responses terminal messages")
 #[tokio::test]
 async fn omits_an_absent_error_message() {
   let mut output = create_output();

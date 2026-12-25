@@ -1,8 +1,6 @@
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Dialect {
-  /// A trailing CR ends a line immediately. Keep raw lines for diagnostics.
   Anthropic,
-  /// A trailing CR waits for a possible LF in the next chunk.
   OpenAi,
 }
 
@@ -32,7 +30,6 @@ impl ServerSentEvent {
   }
 
   fn take(&mut self) -> Option<Self> {
-    // An empty event name is falsy. Ignored separators keep earlier raw lines.
     if self.event.as_deref().is_none_or(str::is_empty) && self.data.is_empty() {
       return None;
     }
@@ -44,7 +41,6 @@ impl ServerSentEvent {
 pub(super) struct Decoder {
   dialect: Dialect,
   buffer: Vec<u8>,
-  /// Start of the unfinished line and the first byte not yet classified.
   start: usize,
   searched: usize,
   event: ServerSentEvent,
@@ -61,7 +57,6 @@ impl Decoder {
     }
   }
 
-  /// Compact only when more bytes are needed, not between events.
   pub(super) fn append(&mut self, chunk: &[u8]) {
     self.buffer.drain(..self.start);
     self.searched -= self.start;
@@ -98,7 +93,6 @@ impl Decoder {
     None
   }
 
-  /// The last, possibly unterminated line and its pending event.
   pub(super) fn finish(mut self) -> Option<ServerSentEvent> {
     let tail = &self.buffer[self.start..];
     let line = tail.strip_suffix(b"\r").unwrap_or(tail);

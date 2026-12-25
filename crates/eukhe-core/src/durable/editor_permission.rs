@@ -3,13 +3,8 @@ use eukhe_types::effects::{EditorPermissionRequest, EditorVerdict, EffectClass};
 
 use super::deps::EditorPermissionSink;
 
-/// What the agent reads of an effect the editor refused.
 pub(crate) const EDITOR_REFUSED: &str = "the editor refused it";
 
-/// Whether an effect of `classes` (`command`, for people) may run: true
-/// unless it is irreversible and the editor rejects it. `request_id` is
-/// unique within the session; `tool_call_id` names the tool call that
-/// runs it.
 pub(crate) async fn allows(
   sink: Option<EditorPermissionSink>,
   request_id: String,

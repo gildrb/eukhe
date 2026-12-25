@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW tool_call_gate_is_spec
-# Every question, case by case: the entry spells the spec's answer.
-
 import Base
 import ../../bend/tool_call.bend as Tc
 import ../../bend/ffi_tool_call.bend as FTc

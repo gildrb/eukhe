@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW job_rewind_entry_refuses
-# The entry answers either the kills, which open with the count (a
-# number, never 'E': wire_nat_not_err), or the one error form.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/ffi_job_rewind.bend as FJr

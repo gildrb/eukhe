@@ -7,15 +7,8 @@ use eukhe_bend::{expect_core, Entry, Stepper};
 
 use super::{Applied, Node, NodeId, RewindEffect, SessionTree, TreeOp, TreeRecord};
 
-/// How many halves of the core's key range [0, 2^47) the journal opens the
-/// core with: 2^46, ..., 2, 1. The key map splits each place of the range
-/// at its middle, so a path to a node has at most 47 forks whatever the
-/// order of the puts; 2^47 is the first power of two above the wire's
-/// largest Nat, so every id the wire carries is in the range.
 const HALVES: u32 = 47;
 
-/// The values of a journal, each once: equal values get one index, so the
-/// core compares values by their indexes.
 #[derive(Debug)]
 struct Values<V> {
   list: Vec<V>,
@@ -37,8 +30,6 @@ impl<V: Clone + Eq + Hash> Values<V> {
     usize::try_from(index).ok().and_then(|at| self.list.get(at))
   }
 
-  /// Writes `op` as the core reads it: `0, id, parent, value index` for
-  /// a put, `1, id` for a delete.
   fn write_op(&mut self, ask: &mut Writer, op: &TreeOp<V>) {
     match op {
       TreeOp::Put { id, parent, value } => {
@@ -52,29 +43,17 @@ impl<V: Clone + Eq + Hash> Values<V> {
   }
 }
 
-/// The core's answer to a record.
 enum Taken {
-  /// The tree rejected the record and did not change.
   Kept,
-  /// The tree took a put or a rewind: its own changes apply.
   Took,
-  /// The tree took a delete: these nodes went, in id order.
   Cut(Vec<NodeId>),
 }
 
-/// The records of a session tree and the live tree. The journal keeps
-/// every record, also a rejected one: a replay rejects it again.
 #[derive(Debug)]
 pub struct Journal<V> {
   records: Vec<TreeRecord<V>>,
   tree: SessionTree<V>,
   values: Values<V>,
-  /// A question (a rewind plan, a snapshot) leaves the core as it was
-  /// (`laws/tree.bend` `tree_core_questions_keep`: no question changes a
-  /// later answer), so the journal asks it through `&self`. A poisoned
-  /// lock still holds a core in step with the journal: a question that
-  /// panicked left the core as it was, and a record steps it through
-  /// `&mut self`.
   core: Mutex<Stepper>,
 }
 
@@ -85,10 +64,7 @@ impl<V: Clone + Eq + Hash> Default for Journal<V> {
 }
 
 impl<V: Clone + Eq + Hash> Journal<V> {
-  /// An empty journal with an empty tree.
-  ///
   /// # Panics
-  /// When the compiled core fails to open (an inconsistent build).
   #[must_use]
   pub fn new() -> Self {
     let opened = Stepper::open_with(
@@ -113,13 +89,7 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     }
   }
 
-  /// Apply `record` to the live tree and keep it. The core decides; the
-  /// live tree changes as it answers.
-  ///
   /// # Panics
-  /// When the compiled core fails, or when an id is above
-  /// [`eukhe_bend::wire::NAT_MAX`] (the wire's largest Nat; the ids of a
-  /// [`super::StateTree`] count its keys).
   pub fn push(&mut self, record: TreeRecord<V>) -> Applied {
     let mut ask = Writer::new();
     ask.tag(0);
@@ -163,23 +133,17 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     applied
   }
 
-  /// The live tree.
   #[must_use]
   pub fn tree(&self) -> &SessionTree<V> {
     &self.tree
   }
 
-  /// The records, in order.
   #[must_use]
   pub fn records(&self) -> &[TreeRecord<V>] {
     &self.records
   }
 
-  /// The snapshot after the first `n` records: their replay. All the
-  /// records when `n` is more than their count.
-  ///
   /// # Panics
-  /// When the compiled core fails.
   #[must_use]
   pub fn snapshot_at(&self, n: usize) -> SessionTree<V> {
     let reply = self.ask(2, n);
@@ -189,14 +153,7 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     )
   }
 
-  /// What a rewind from the live tree to the snapshot after the first
-  /// `n` records does to the work of each node, in the order of the
-  /// rewind's ops: a stop for each node the snapshot does not have, then
-  /// a start or a restore for each node of the snapshot the live tree
-  /// does not have the same, in id order.
-  ///
   /// # Panics
-  /// When the compiled core fails.
   #[must_use]
   pub fn rewind_plan(&self, n: usize) -> Vec<RewindEffect> {
     let reply = self.ask(1, n);
@@ -206,19 +163,13 @@ impl<V: Clone + Eq + Hash> Journal<V> {
     )
   }
 
-  /// The core's reply to the question `tag` (1: the rewind plan, 2: the
-  /// snapshot) about the tree after the first `n` records. A count past
-  /// the records asks for all of them, as `n` does.
   fn ask(&self, tag: u32, n: usize) -> String {
     let n = n.min(self.records.len()) as u64;
     let input = expect_core(Entry::Tree, Writer::new().tag(tag).nat(n).finish());
-    // Decoding and cloning snapshot values must not hold the stepper lock.
     let mut core = self.core.lock().unwrap_or_else(PoisonError::into_inner);
     expect_core(Entry::Tree, core.step(&input))
   }
 
-  /// A snapshot's nodes: `4`, then each node as `id, parent, value
-  /// index`, in id order.
   fn read_nodes(&self, reader: &mut Reader<'_>) -> Result<SessionTree<V>, WireError> {
     expect_tag(reader, 4, "a snapshot")?;
     let mut tree = SessionTree::default();
@@ -243,8 +194,6 @@ impl<V: Clone + Eq + Hash> Journal<V> {
   }
 }
 
-/// The answer's tag is `tag`: the core answers a question with the kind of
-/// answer it asks for.
 fn expect_tag(reader: &mut Reader<'_>, tag: u32, expected: &'static str) -> Result<(), WireError> {
   if reader.tag()? == tag {
     Ok(())
@@ -253,8 +202,6 @@ fn expect_tag(reader: &mut Reader<'_>, tag: u32, expected: &'static str) -> Resu
   }
 }
 
-/// The answer to a record: `0` kept, `1` took, `2` and the ids a delete
-/// cut.
 fn read_taken(reader: &mut Reader<'_>, frame_len: usize) -> Result<Taken, WireError> {
   let tag = reader.tag_of(3, "the answer to a record")?;
   let taken = if tag == 0 {
@@ -272,8 +219,6 @@ fn read_taken(reader: &mut Reader<'_>, frame_len: usize) -> Result<Taken, WireEr
   Ok(taken)
 }
 
-/// A rewind plan: `3`, then each effect as its tag (`0` start, `1` stop,
-/// `2` restore) and the node's id.
 fn read_plan(reader: &mut Reader<'_>, frame_len: usize) -> Result<Vec<RewindEffect>, WireError> {
   expect_tag(reader, 3, "a rewind plan")?;
   let count = reader.count()?;
@@ -292,7 +237,6 @@ fn read_plan(reader: &mut Reader<'_>, frame_len: usize) -> Result<Vec<RewindEffe
   Ok(effects)
 }
 
-/// Apply one op of a record the core took, exactly.
 fn take<V: Clone>(tree: &mut SessionTree<V>, op: &TreeOp<V>) {
   match op {
     TreeOp::Put { id, parent, value } => tree.insert(

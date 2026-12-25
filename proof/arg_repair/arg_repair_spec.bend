@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_spec
-#
-# PROOF: each lookup of the model computes the spec's (induction over the
-# list, rs.*); the name a key is read as is the spec's (rs.named); one
-# argument's step is the spec's (rs.step, with arg_repair_coerce_spec for
-# the value); the walk over the arguments is the spec's by induction, the
-# names taken so far generalized (rs.go).
-
 import Base
 import ./base/look.bend as Look
 import ../../bend/arg_repair.bend as Ar
@@ -29,9 +21,6 @@ def rs.first(+c: String, ss: List<&2, Ar.Seen>) -> {Ar.first_of(c, ss) == ArgSpe
         case Ar.Seen{+n, +k}:
           %rs.first(c, t) : {Ar.pick.at(String.eq(c, n), k, Ar.first_of(c, t)) == ArgSpec.taken.at(String.eq(c, n), k, _) : Maybe<&2, String>}
           rs.taken_at(String.eq(c, n), k, Ar.first_of(c, t))
-
-# Names
-# -----
 
 def rs.closed(dec: Bool, cl: Bool, +k: String, +ps: List<&2, Ar.Prop>) -> {Ar.named.closed(dec, cl, k, ps) == ArgSpec.name.own(dec, cl, k, ps) : Ar.Named}:
   match dec:
@@ -96,15 +85,11 @@ def rs.hint(h: Maybe<&2, String>, sc: Ar.Schema, +als: List<&2, Ar.KV>, +rs: Lis
           %Look.rs.found(Ar.prop(k, ps)) : {Ar.named.alias(Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, ps, als, rs) == ArgSpec.name.alias(Ar.lookup(k, als), _, cl, k, ps, als, rs) : Ar.Named}
           rs.alias(Ar.lookup(k, als), Ar.found(Ar.prop(k, ps)), cl, k, ps, als, rs)
 
-# the name a key is read as is the spec's
 def rs.named(+sc: Ar.Schema, d: Ar.Dialect, +k: String) -> {Ar.named(sc, d, k) == ArgSpec.name(sc, d, k) : Ar.Named}:
   match d:
     case Ar.Dialect{+als, +rs}:
       %Look.rs.lookup(k, rs) : {Ar.named.hint(Ar.lookup(k, rs), sc, als, rs, k) == ArgSpec.name.refused(_, sc, als, rs, k) : Ar.Named}
       rs.hint(Ar.lookup(k, rs), sc, als, rs, k)
-
-# Steps
-# -----
 
 def rs.ok(+same: Bool, +c: String, +to: Maybe<&2, Ar.To>, -r0: List<&2, Ar.Record>, +k: String, +v: Ar.Val) -> {Ar.step.ok(same, c, to, r0, k, v) == ArgSpec.take.ok(same, c, to, r0, k, v) : Ar.Step}:
   %Look.rs.rename(same, k, c) : {Ar.step.ok(same, c, to, r0, k, v) == Ar.StepOk{Ar.Out{c, to}, List.append(&2, Ar.Record, r0, List.append(&2, Ar.Record, _, ArgSpec.read_rec(c, v, to))), Ar.Seen{c, k}} : Ar.Step}
@@ -143,15 +128,11 @@ def rs.read(+sc: Ar.Schema, +d: Ar.Dialect, +ss: List<&2, Ar.Seen>, +k: String, 
     case Some{+p}:
       rs.key(sc, d, ss, [Ar.RAlias{k, p}], p, v)
 
-# one argument's step is the spec's
 def rs.step(+sc: Ar.Schema, +d: Ar.Dialect, +ks: List<&2, String>, +ss: List<&2, Ar.Seen>, a: Ar.Arg) -> {Ar.step(sc, d, ks, ss, a) == ArgSpec.take(sc, d, ks, ss, a) : Ar.Step}:
   match a:
     case Ar.Arg{+k, +m, +v}:
       %Look.rs.decoded(ks, k, m) : {Ar.step.read(sc, d, ss, k, Ar.decoded(ks, k, m), v) == ArgSpec.take.decoded(sc, d, ss, k, _, v) : Ar.Step}
       rs.read(sc, d, ss, k, Ar.decoded(ks, k, m), v)
-
-# The walk
-# --------
 
 def rs.next(st: Ar.Step, -ss: List<&2, Ar.Seen>) -> {Ar.seen.next(st, ss) == ArgSpec.walk.next(st, ss) : List<&2, Ar.Seen>}:
   match st:

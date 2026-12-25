@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_stack
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_resume_moves_only_running
-#
-# PROOF: case on the state: every state but a running one resumes to
-# itself, and a running one to pending at its checkpoint (both compute); a
-# running state contradicts the premise idle.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

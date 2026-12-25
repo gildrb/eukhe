@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_u32_overlong
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase

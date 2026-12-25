@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rows_view_shows
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -8,7 +6,6 @@ import ./rows_view_shows/count.bend as Cnt
 import ./rows_view_shows/window.bend as Win
 import ./rows_view_shows/ranges.bend as Rng
 
-# a selector is raw for the code as for the rule
 def rvs.raw(s: Dr.Sel) -> {Dr.Sel.raw(s) == DocRows.rows.Raw(s) : Bool}:
   match s:
     case Dr.Whole{}:
@@ -18,7 +15,6 @@ def rvs.raw(s: Dr.Sel) -> {Dr.Sel.raw(s) == DocRows.rows.Raw(s) : Bool}:
     case Dr.Lines{xs, raw}:
       {==}
 
-# what a selector shows of a file of t lines: the rule's spans and notices
 def rvs.sel(s: Dr.Sel, +t: Nat) -> {Dr.view.sel(s, t) == DocRows.rows.Shown(s, t) : List<&2, Dr.Span> & List<&2, Dr.Note>}:
   match s:
     case Dr.Whole{}:
@@ -39,7 +35,6 @@ def rvs.sel(s: Dr.Sel, +t: Nat) -> {Dr.view.sel(s, t) == DocRows.rows.Shown(s, t
                 case y <> more:
                   Rng.rvs.rng(Dr.Range{st, m} <> y <> more, raw, None{}, t)
 
-# the view of the shown lines: the rule's notices and tag
 def rvs.fin(+t: Nat, +raw: Bool, r: List<&2, Dr.Span> & List<&2, Dr.Note>, +utf8: Bool, over: Bool) -> {Dr.view.fin(t, raw, r, utf8, over) == DocRows.rows.View.fin(t, raw, utf8, over, r) : Dr.View}:
   match r:
     case (sp, ns):
@@ -49,7 +44,6 @@ def rvs.fin(+t: Nat, +raw: Bool, r: List<&2, Dr.Span> & List<&2, Dr.Note>, +utf8
         case False{}:
           {==}
 
-# the view of what a selector shows of a file of t lines
 def rvs.fin_sel(+s: Dr.Sel, +t: Nat, +raw: Bool, +utf8: Bool, +over: Bool) -> {Dr.view.fin(t, raw, Dr.view.sel(s, t), utf8, over) == DocRows.rows.View.fin(t, raw, utf8, over, DocRows.rows.Shown(s, t)) : Dr.View}:
   %Equal.sym(List<&2, Dr.Span> & List<&2, Dr.Note>, Dr.view.sel(s, t), DocRows.rows.Shown(s, t), rvs.sel(s, t)) : {Dr.view.fin(t, raw, _, utf8, over) == DocRows.rows.View.fin(t, raw, utf8, over, DocRows.rows.Shown(s, t)) : Dr.View}
   rvs.fin(t, raw, DocRows.rows.Shown(s, t), utf8, over)

@@ -1,8 +1,3 @@
-# eukhe: lemmas shared by the proofs of area stream_failure: the code's
-# tests are the rules of R1's table (sfd.r_*), so the code's first test that
-# holds is the first rule that holds (sfd.go, sfd.split, sfd.none); the
-# message is built of parts (sfm.*); the HTTP cause's parts (sfh.*)
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf
@@ -16,9 +11,6 @@ import ../../laws/stream_failure.bend as StreamFailure
 import ../text_pat/text_pat_hit.bend as PTextPatHit
 import ../text_pat/text_pat_lower.bend as PTextPatLower
 import ../base/logic/logic.bend as LLogicLogic
-
-# Logic
-# -----
 
 def sfb.or_cong(-a: Bool, -a2: Bool, -b: Bool, -b2: Bool, ea: {a == a2 : Bool}, eb: {b == b2 : Bool}) -> {Bool.or(a, b) == Bool.or(a2, b2) : Bool}:
   Equal.trans(Bool, Bool.or(a, b), Bool.or(a2, b), Bool.or(a2, b2), Equal.cong(Bool, Bool, z => Bool.or(z, b), a, a2, ea), Equal.cong(Bool, Bool, z => Bool.or(a2, z), b, b2, eb))
@@ -58,10 +50,6 @@ def sfd.not_true(f: Bool, e: {Bool.not(f) == True{} : Bool}) -> {f == False{} : 
     case False{}:
       {==}
 
-# The rules (R1)
-# --------------
-
-# the statuses of a rule as the code tests them
 def sfd.st0(st: Maybe<&2, Nat>) -> {StreamFailure.sf_status(st, [], None{}) == False{} : Bool}:
   match st:
     case None{}:
@@ -91,7 +79,6 @@ def sfd.st5(st: Maybe<&2, Nat>) -> {StreamFailure.sf_status(st, [], Some{500n}) 
     case Some{s}:
       {==}
 
-# each rule holds exactly when the code's test of its cause does
 def sfd.r_payment(+t: String, +st: Maybe<&2, Nat>) -> {StreamFailure.sf_fires(StreamFailure.sf_r_payment(), t, st) == Sf.is_status(st, 402n) : Bool}:
   sfd.st1(st, 402n)
 
@@ -130,7 +117,6 @@ def sfd.tcons(-b: Bool, -b2: Bool, k: Sf.Cause, -x: List<&2, Sf.Test>, -y: List<
   %eb : {Sf.Test{b, k} <> x == Sf.Test{_, k} <> x : List<&2, Sf.Test>}
   {==}
 
-# the rules as the code's tests
 def sfd.tests(rs: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat>) -> List<&2, Sf.Test>:
   match rs:
     case Nil{}:
@@ -138,11 +124,9 @@ def sfd.tests(rs: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat
     case +r <> rest:
       Sf.Test{StreamFailure.sf_fires(r, t, st), StreamFailure.sf_cause(r)} <> sfd.tests(rest, t, st)
 
-# the cause of the first rule that holds, else unknown
 def sfd.decide(rs: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat>) -> Sf.Cause:
   Sf.first(sfd.tests(rs, t, st), Sf.KUnknown{})
 
-# the code's cause of a lowered type is the first rule that holds
 def sfd.go(+t: String, +st: Maybe<&2, Nat>) -> {Sf.classify.go(t, st) == sfd.decide(StreamFailure.sf_rules(), t, st) : Sf.Cause}:
   %sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_payment(), t, st), Sf.is_status(st, 402n), Sf.KPayment{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_refusal(), t, st), Sf.KRefusal{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_safety(), t, st), Sf.KSafety{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_overloaded(), t, st), Sf.KOverloaded{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_rate(), t, st), Sf.KRateLimit{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Sf.KAuth{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{String.eq(t, "refusal"), Sf.KRefusal{}}, Sf.Test{Tp.hit(t, Sf.safety_pat()), Sf.KSafety{}}, Sf.Test{Bool.or(Sf.has(t, ["overloaded"]), Sf.is_status(st, 529n)), Sf.KOverloaded{}}, Sf.Test{Bool.or(Sf.has(t, ["rate_limit", "usage_limit", "usage_not_included", "throttl"]), Sf.is_status(st, 429n)), Sf.KRateLimit{}}, Sf.Test{Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}}, Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_payment(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_refusal(), t, st), String.eq(t, "refusal"), Sf.KRefusal{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_safety(), t, st), Sf.KSafety{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_overloaded(), t, st), Sf.KOverloaded{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_rate(), t, st), Sf.KRateLimit{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Sf.KAuth{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Tp.hit(t, Sf.safety_pat()), Sf.KSafety{}}, Sf.Test{Bool.or(Sf.has(t, ["overloaded"]), Sf.is_status(st, 529n)), Sf.KOverloaded{}}, Sf.Test{Bool.or(Sf.has(t, ["rate_limit", "usage_limit", "usage_not_included", "throttl"]), Sf.is_status(st, 429n)), Sf.KRateLimit{}}, Sf.Test{Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}}, Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_refusal(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_safety(), t, st), Tp.hit(t, Sf.safety_pat()), Sf.KSafety{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_overloaded(), t, st), Sf.KOverloaded{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_rate(), t, st), Sf.KRateLimit{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Sf.KAuth{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Sf.has(t, ["overloaded"]), Sf.is_status(st, 529n)), Sf.KOverloaded{}}, Sf.Test{Bool.or(Sf.has(t, ["rate_limit", "usage_limit", "usage_not_included", "throttl"]), Sf.is_status(st, 429n)), Sf.KRateLimit{}}, Sf.Test{Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}}, Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_safety(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_overloaded(), t, st), Bool.or(Sf.has(t, ["overloaded"]), Sf.is_status(st, 529n)), Sf.KOverloaded{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_rate(), t, st), Sf.KRateLimit{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Sf.KAuth{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Sf.has(t, ["rate_limit", "usage_limit", "usage_not_included", "throttl"]), Sf.is_status(st, 429n)), Sf.KRateLimit{}}, Sf.Test{Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}}, Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_overloaded(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_rate(), t, st), Bool.or(Sf.has(t, ["rate_limit", "usage_limit", "usage_not_included", "throttl"]), Sf.is_status(st, 429n)), Sf.KRateLimit{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Sf.KAuth{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}}, Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_rate(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_auth(), t, st), Bool.or(Sf.has(t, ["authentication", "unauthorized"]), Sf.is_status(st, 401n)), Sf.KAuth{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Sf.KPermission{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}}, Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_auth(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_permission(), t, st), Bool.or(Tp.hit(t, Sf.permission_pat()), Sf.is_status(st, 403n)), Sf.KPermission{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Sf.KInvalid{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}}, Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_permission(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_invalid(), t, st), Bool.or(Sf.has(t, ["invalid_request", "not_found_error"]), Bool.or(Sf.is_status(st, 400n), Sf.is_status(st, 404n))), Sf.KInvalid{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.KMalformed{}}, Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Sf.has(t, ["malformed"]), Sf.KMalformed{}}, Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_invalid(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_malformed(), t, st), Sf.has(t, ["malformed"]), Sf.KMalformed{}, [Sf.Test{StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Sf.KServer{}}], [Sf.Test{Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}}], sfd.r_malformed(t, st), sfd.tcons(StreamFailure.sf_fires(StreamFailure.sf_r_server(), t, st), Bool.or(Sf.has(t, ["api_error", "server_error", "unavailable"]), Sf.is_5xx(st)), Sf.KServer{}, [], [], sfd.r_server(t, st), {==})))))))))) : {Sf.first(_, Sf.KUnknown{}) == sfd.decide(StreamFailure.sf_rules(), t, st) : Sf.Cause}
   {==}
@@ -155,7 +139,6 @@ def sfd.classify(t: Maybe<&2, String>, +st: Maybe<&2, Nat>) -> {Sf.classify(t, s
       %Equal.sym(String, Tp.lower(x), TextPat.sp_lower(x), TextPat.text_pat_lower(x)) : {Sf.classify.go(_, st) == sfd.decide(StreamFailure.sf_rules(), TextPat.sp_lower(x), st) : Sf.Cause}
       sfd.go(TextPat.sp_lower(x), st)
 
-# the first rule that holds, after rules none of which holds, decides
 def sfd.split(pre: List<&2, StreamFailure.SfRule>, +x: StreamFailure.SfRule, +post: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat>, +hp: {StreamFailure.sf_none_fire(pre, t, st) == True{} : Bool}, hx: {StreamFailure.sf_fires(x, t, st) == True{} : Bool}) -> {sfd.decide(List.append(&2, StreamFailure.SfRule, pre, x <> post), t, st) == StreamFailure.sf_cause(x) : Sf.Cause}:
   match pre:
     case Nil{}:
@@ -165,7 +148,6 @@ def sfd.split(pre: List<&2, StreamFailure.SfRule>, +x: StreamFailure.SfRule, +po
       %Equal.sym(Bool, StreamFailure.sf_fires(p, t, st), False{}, sfd.not_true(StreamFailure.sf_fires(p, t, st), sfd.fst(Bool.not(StreamFailure.sf_fires(p, t, st)), StreamFailure.sf_none_fire(more, t, st), hp))) : {Sf.first(Sf.Test{_, StreamFailure.sf_cause(p)} <> sfd.tests(List.append(&2, StreamFailure.SfRule, more, x <> post), t, st), Sf.KUnknown{}) == StreamFailure.sf_cause(x) : Sf.Cause}
       sfd.split(more, x, post, t, st, sfd.snd(Bool.not(StreamFailure.sf_fires(p, t, st)), StreamFailure.sf_none_fire(more, t, st), hp), hx)
 
-# when no rule holds the cause is unknown
 def sfd.none(rs: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat>, +hp: {StreamFailure.sf_none_fire(rs, t, st) == True{} : Bool}) -> {sfd.decide(rs, t, st) == Sf.KUnknown{} : Sf.Cause}:
   match rs:
     case Nil{}:
@@ -173,9 +155,6 @@ def sfd.none(rs: List<&2, StreamFailure.SfRule>, +t: String, +st: Maybe<&2, Nat>
     case +p <> more:
       %Equal.sym(Bool, StreamFailure.sf_fires(p, t, st), False{}, sfd.not_true(StreamFailure.sf_fires(p, t, st), sfd.fst(Bool.not(StreamFailure.sf_fires(p, t, st)), StreamFailure.sf_none_fire(more, t, st), hp))) : {Sf.first(Sf.Test{_, StreamFailure.sf_cause(p)} <> sfd.tests(more, t, st), Sf.KUnknown{}) == Sf.KUnknown{} : Sf.Cause}
       sfd.none(more, t, st, sfd.snd(Bool.not(StreamFailure.sf_fires(p, t, st)), StreamFailure.sf_none_fire(more, t, st), hp))
-
-# Messages (R2)
-# -------------
 
 def sfb.app_nil(s: String) -> {String.append(s, SNil{}) == s : String}:
   match s:
@@ -224,7 +203,6 @@ def sfb.text(k: Sf.Cause) -> {Sf.kind_text(k) == StreamFailure.sp_text(k) : Stri
     case Sf.KUnknown{}:
       {==}
 
-
 def sfm.quals1(+k: Sf.Cause, +x: String) -> {Sf.message(k, Some{x}, None{}, None{}, None{}) == String.concat([StreamFailure.sp_text(k), " (", x, ")"]) : String}:
   %Equal.sym(String, String.append(String.append(x, ")"), ""), String.append(x, ")"), sfb.app_nil(String.append(x, ")"))) : {String.append(Sf.kind_text(k), String.append(" (", _)) == String.concat([StreamFailure.sp_text(k), " (", x, ")"]) : String}
   %Equal.sym(String, Sf.kind_text(k), StreamFailure.sp_text(k), sfb.text(k)) : {String.append(_, String.append(" (", String.append(x, ")"))) == String.concat([StreamFailure.sp_text(k), " (", x, ")"]) : String}
@@ -241,23 +219,18 @@ def sfm.quals3(+k: Sf.Cause, +x: String, +s: Nat) -> {Sf.message(k, Some{x}, Som
   %Equal.sym(String, Sf.kind_text(k), StreamFailure.sp_text(k), sfb.text(k)) : {String.append(_, String.append(" (", String.append(x, String.append(String.append(", ", Nat.show(s)), ")")))) == String.concat([StreamFailure.sp_text(k), " (", x, ", ", Nat.show(s), ")"]) : String}
   {==}
 
-# a detail follows the message without it
 def sfm.detail(+k: Sf.Cause, +t: Maybe<&2, String>, +st: Maybe<&2, Nat>, +d: String) -> {Sf.message(k, t, st, Some{d}, None{}) == String.append(Sf.message(k, t, st, None{}, None{}), String.append(": ", d)) : String}:
   %Equal.sym(String, String.append(String.append(": ", d), ""), String.append(": ", d), sfb.app_nil(String.append(": ", d))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), _)) == String.append(String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), "")), String.append(": ", d)) : String}
   %Equal.sym(String, String.append(Sf.message.quals(Sf.quals(t, st)), ""), Sf.message.quals(Sf.quals(t, st)), sfb.app_nil(Sf.message.quals(Sf.quals(t, st)))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(": ", d))) == String.append(String.append(Sf.kind_text(k), _), String.append(": ", d)) : String}
   %Equal.sym(String, String.append(String.append(Sf.kind_text(k), Sf.message.quals(Sf.quals(t, st))), String.append(": ", d)), String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(": ", d))), sfb.app_assoc(Sf.kind_text(k), Sf.message.quals(Sf.quals(t, st)), String.append(": ", d))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(": ", d))) == _ : String}
   {==}
 
-# a request id follows the message without it
 def sfm.rid(+k: Sf.Cause, +t: Maybe<&2, String>, +st: Maybe<&2, Nat>, +d: Maybe<&2, String>, +r: String) -> {Sf.message(k, t, st, d, Some{r}) == String.append(Sf.message(k, t, st, d, None{}), String.concat([" [request_id: ", r, "]"])) : String}:
   %Equal.sym(String, String.append(String.concat([" [request_id: ", r, "]"]), ""), String.concat([" [request_id: ", r, "]"]), sfb.app_nil(String.concat([" [request_id: ", r, "]"]))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), _))) == String.append(String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), ""))), String.concat([" [request_id: ", r, "]"])) : String}
   %Equal.sym(String, String.append(Sf.message.detail(d), ""), Sf.message.detail(d), sfb.app_nil(Sf.message.detail(d))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), String.concat([" [request_id: ", r, "]"])))) == String.append(String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), _)), String.concat([" [request_id: ", r, "]"])) : String}
   %Equal.sym(String, String.append(String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), Sf.message.detail(d))), String.concat([" [request_id: ", r, "]"])), String.append(Sf.kind_text(k), String.append(String.append(Sf.message.quals(Sf.quals(t, st)), Sf.message.detail(d)), String.concat([" [request_id: ", r, "]"]))), sfb.app_assoc(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), Sf.message.detail(d)), String.concat([" [request_id: ", r, "]"]))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), String.concat([" [request_id: ", r, "]"])))) == _ : String}
   %Equal.sym(String, String.append(String.append(Sf.message.quals(Sf.quals(t, st)), Sf.message.detail(d)), String.concat([" [request_id: ", r, "]"])), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), String.concat([" [request_id: ", r, "]"]))), sfb.app_assoc(Sf.message.quals(Sf.quals(t, st)), Sf.message.detail(d), String.concat([" [request_id: ", r, "]"]))) : {String.append(Sf.kind_text(k), String.append(Sf.message.quals(Sf.quals(t, st)), String.append(Sf.message.detail(d), String.concat([" [request_id: ", r, "]"])))) == String.append(Sf.kind_text(k), _) : String}
   {==}
-
-# HTTP errors (R3)
-# ----------------
 
 def sfh.or2(bt: Maybe<&2, String>, code: Maybe<&2, String>, sdk: Maybe<&2, String>) -> {Sf.or_else(bt, Sf.or_else(code, sdk)) == StreamFailure.sp_or(bt, StreamFailure.sp_or(code, sdk)) : Maybe<&2, String>}:
   match bt:
@@ -332,10 +305,6 @@ def sfh.msg(k: Sf.Cause, t: Maybe<&2, String>, st: Maybe<&2, Nat>, d: Maybe<&2, 
     case Sf.KUnknown{}:
       {==}
 
-# Stream ends (R4)
-# ----------------
-
-# the shown line with n chars allowed
 def sfb.pick_n(short: Bool, s: String, n: Nat) -> String:
   match short:
     case True{}:
@@ -369,7 +338,6 @@ def sfb.shown_pick(b: Bool, s: String) -> {sfb.pick_n(b, s, 80n) == StreamFailur
     case False{}:
       {==}
 
-# the code's shown line is the spec's
 def sfb.shown(+s: String) -> {Sf.shown(s) == StreamFailure.sp_shown(s) : String}:
   Equal.trans(String, Sf.shown.go(s, 80n), sfb.pick_n(Nat.is_le(String.length(s), 80n), s, 80n), StreamFailure.sp_shown(s), sfb.shown_go(s, 80n), sfb.shown_pick(Nat.is_le(String.length(s), 80n), s))
 

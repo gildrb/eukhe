@@ -1,17 +1,9 @@
-# eukhe: lemmas of the model_name proofs: each rule kind against its
-# splits. For each kind, *_sp: what the code answers True for is a split of
-# the name (the predicate is indexed by the code's answer); *_app / *_in: a
-# split of the name makes the code answer True.
-
 import Base
 import ../../../bend/text_pat.bend as Tp
 import ../../../bend/phrase.bend as P
 import ../../../bend/model_name.bend as M
 import ../../../laws/model_name.bend as ModelName
 import ../base.bend as LA
-
-# Lists of strings
-# ----------------
 
 def mnr.and_lt(n: Bool, -l: Bool, en: {n == True{} : Bool}, el: {l == True{} : Bool}) -> {P.pm.and(n, v => l) == True{} : Bool}:
   match n:
@@ -20,7 +12,6 @@ def mnr.and_lt(n: Bool, -l: Bool, en: {n == True{} : Bool}, el: {l == True{} : B
     case False{}:
       LA.mnb.absurd_f({P.pm.and(False{}, v => l) == True{} : Bool}, en)
 
-# R3: starts
 def mnr.HeadsP(ps: List<&2, String>, s: String, b: Bool) -> Type:
   match b:
     case True{}:
@@ -43,7 +34,6 @@ def mnr.heads_at(+q: String, +more: List<&2, String>, +s: String, m: Maybe<&2, S
     case Some{+r}:
       (Nil{}, (q, (more, (r, ({==}, v)))))
 
-# a list of heads found: s begins with one of them
 def mnr.heads_sp(ps: List<&2, String>, +s: String) -> mnr.HeadsP(ps, s, M.heads(ps, s)):
   match ps:
     case Nil{}:
@@ -59,7 +49,6 @@ def mnr.heads_in(pre: List<&2, String>, +p: String, +post: List<&2, String>, +s:
     case +q <> more:
       LA.mnb.or_rl(M.got(M.strip(q, s)), M.heads(List.append(&2, String, more, p <> post), s), mnr.heads_in(more, p, post, s, h))
 
-# R2: is
 def mnr.IssP(ps: List<&2, String>, s: String, b: Bool) -> Type:
   match b:
     case True{}:
@@ -93,7 +82,6 @@ def mnr.iss_at(+q: String, +more: List<&2, String>, +s: String, m: Maybe<&2, Str
     case Some{r}:
       mnr.iss_some(q, more, s, r, v, b2, v2)
 
-# a list whose one string is s found: s is one of them
 def mnr.iss_sp(ps: List<&2, String>, +s: String) -> mnr.IssP(ps, s, M.iss(ps, s)):
   match ps:
     case Nil{}:
@@ -101,7 +89,6 @@ def mnr.iss_sp(ps: List<&2, String>, +s: String) -> mnr.IssP(ps, s, M.iss(ps, s)
     case +q <> +more:
       mnr.iss_at(q, more, s, M.strip(q, s), LA.mnb.sp(q, s), M.iss(more, s), mnr.iss_sp(more, s))
 
-# s strips whole off itself
 def mnr.strip_self(+s: String) -> {M.strip(s, s) == Some{SNil{}} : Maybe<&2, String>}:
   %LA.mnb.app_nil(s) : {M.strip(s, _) == Some{SNil{}} : Maybe<&2, String>}
   LA.mnb.strip_app(s, SNil{})
@@ -113,9 +100,6 @@ def mnr.iss_in(pre: List<&2, String>, +s: String, +post: List<&2, String>) -> {M
       {==}
     case +q <> more:
       LA.mnb.or_rl(M.got_all(M.strip(q, s)), M.iss(List.append(&2, String, more, s <> post), s), mnr.iss_in(more, s, post))
-
-# R4: then
-# --------
 
 def mnr.LineP(b: String, s: String, v: Bool) -> Type:
   match v:
@@ -152,7 +136,6 @@ def mnr.line_or(+x: Char, -t: String, -b: String, b1: Bool, v1: mnr.LineP(b, SCo
     case False{}:
       v3
 
-# a line part found: s holds b before its first line feed
 def mnr.line_sp(+b: String, s: String) -> mnr.LineP(b, s, M.line_part(b, s)):
   match s:
     case SNil{}:
@@ -194,7 +177,6 @@ def mnr.then_or(+x: Char, -t: String, -a: String, -b: String, b1: Bool, v1: mnr.
         case False{}:
           Unit{}
 
-# a `then` found: a, then b on the same line
 def mnr.then_sp(+a: String, +b: String, s: String) -> mnr.ThenP(a, b, s, M.then(a, b, s)):
   match s:
     case SNil{}:
@@ -210,7 +192,6 @@ def mnr.line_here(+b: String, s: String, h: {M.got(M.strip(b, s)) == True{} : Bo
       %Equal.sym(Bool, M.got(M.strip(b, SCon{x, t})), True{}, h) : {P.pm.or(_, u => P.pm.and(Bool.not(Char.is_eq(x, '\n')), v => M.line_part(b, t))) == True{} : Bool}
       {==}
 
-# b after a text with no line feed is a line part
 def mnr.line_app(y: String, +b: String, +z: String, h: {ModelName.sp_no_lf(y) == True{} : Bool}) -> {M.line_part(b, String.append(y, String.append(b, z))) == True{} : Bool}:
   match y:
     case SNil{}:
@@ -234,7 +215,6 @@ def mnr.then_strip(+a: String, +b: String, +r: String, h: {M.line_part(b, r) == 
   %Equal.sym(Maybe<&2, String>, M.strip(a, String.append(a, r)), Some{r}, LA.mnb.strip_app(a, r)) : {M.then.at(_, b) == True{} : Bool}
   h
 
-# a, then b on the same line, anywhere: then holds
 def mnr.then_app(x: String, +a: String, +b: String, +y: String, +z: String, h: {ModelName.sp_no_lf(y) == True{} : Bool}) -> {M.then(a, b, String.append(x, String.append(a, String.append(y, String.append(b, z))))) == True{} : Bool}:
   match x:
     case SNil{}:

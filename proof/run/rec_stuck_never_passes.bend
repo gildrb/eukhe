@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW rec_stuck_never_passes
-#
-# PROOF: by cases on the tests each recovery reads: every arm of rec.leak,
-# rec.ran, rec.empty and rec.think is a call run, a retry with a note, a
-# compaction, a lower level or the failed run, none a pass.
-
 import Base
 import ../../bend/stop.bend as Stop
 import ../../bend/run/recovery.bend as RnRecovery

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_ask_fetches: the ask reads back whole, its ranges read
-# back, and a match is left
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

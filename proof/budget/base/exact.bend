@@ -1,10 +1,3 @@
-# eukhe: lemmas of the exactness proofs of the budget entry
-# (bend/ffi_budget.bend), used by area budget and area budget_share: each
-# decoder answers a value only for an input that is its spelling, every
-# number and count within the wire (bx.*: a predicate per decoder answer,
-# carried field by field with wire_nat_exact, wire_nat_decoded_fits and the
-# generic list laws)
-
 import Base
 import ../../../bend/budget.bend as B
 import ../../../bend/ffi_budget.bend as FBg
@@ -19,10 +12,6 @@ import ../../wire/wire_list_spells_items.bend as PWireListSpellsItems
 import ../../wire/base/dec.bend as LAWireDec
 import ../../base/bool.bend as LBool
 
-# Numbers
-# -------
-
-# what a Nat reader's answer says about its input s
 def bx.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -38,14 +27,9 @@ def bx.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# the Nat reader accepts only spelled numbers that fit
 def bx.nat(+s: String) -> bx.NP(s, Wr.get_nat(s)):
   bx.nat.at(s, Wr.get_nat(s), {==})
 
-# Amounts, asks, holds, phases
-# ----------------------------
-
-# what an amount reader's answer says about its input s
 def bx.AP(s: String, d: Wr.Dec<B.Amt>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -85,11 +69,9 @@ def bx.amt_0(-s: String, +sk: String, pre: {s == sk : String}, d: Wr.Dec<Nat>, n
     case Wr.Bad{}:
       Unit{}
 
-# the amount reader accepts only spelled amounts that fit
 def bx.amt(+s: String) -> bx.AP(s, FBg.get_amt(s)):
   bx.amt_0(s, s, {==}, Wr.get_nat(s), bx.nat(s))
 
-# what an ask reader's answer says about its input s
 def bx.KP(s: String, d: Wr.Dec<B.Ask>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -113,17 +95,14 @@ def bx.ask_0(-s: String, +sk: String, pre: {s == sk : String}, d: Wr.Dec<B.Amt>,
     case Wr.Bad{}:
       Unit{}
 
-# the ask reader accepts only spelled asks that fit
 def bx.ask(+s: String) -> bx.KP(s, FBg.get_ask(s)):
   bx.ask_0(s, s, {==}, FBg.get_amt(s), bx.amt(s))
 
-# the numbers of a hold fit the wire
 def bx.HF(h: B.Hold) -> Type:
   match h:
     case B.Hold{i, x}:
       {LawsBase.wire_fits(i) == True{} : Bool} & {Budget.sp_fit_amt(x) == True{} : Bool}
 
-# what a hold reader's answer says about its input s
 def bx.HP(s: String, d: Wr.Dec<B.Hold>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -147,11 +126,9 @@ def bx.hold_0(-s: String, +sk: String, pre: {s == sk : String}, d: Wr.Dec<Nat>, 
     case Wr.Bad{}:
       Unit{}
 
-# the hold reader accepts only spelled holds that fit
 def bx.hold(+s: String) -> bx.HP(s, FBg.get_hold(s)):
   bx.hold_0(s, s, {==}, Wr.get_nat(s), bx.nat(s))
 
-# what a phase reader's answer says about its input s
 def bx.PP(s: String, d: Wr.Dec<B.Phase>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -159,7 +136,6 @@ def bx.PP(s: String, d: Wr.Dec<B.Phase>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the phase of tag n
 def bx.phase_of(n: Nat, -s: String, +s1: String, e: {s == Wr.put_nat(n, s1) : String}) -> bx.PP(s, FBg.get_phase.of(n, s1)):
   match n:
     case 0n:
@@ -183,14 +159,9 @@ def bx.phase_tag(-s: String, d: Wr.Dec<Nat>, np: bx.NP(s, d)) -> bx.PP(s, FBg.ge
     case Wr.Bad{}:
       Unit{}
 
-# the phase reader accepts only spelled phases
 def bx.phase(+s: String) -> bx.PP(s, FBg.get_phase(s)):
   bx.phase_tag(s, Wr.get_nat(s), bx.nat(s))
 
-# Lists: asks and holds
-# ---------------------
-
-# what the item reader's answer says about its input s (k items)
 def bx.AIP(s: String, k: Nat, d: Wr.Dec<List<&2, B.Ask>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -202,7 +173,6 @@ def bx.ask_at(+s: String, -d: Wr.Dec<B.Ask>, ed: {FBg.get_ask(s) == d : Wr.Dec<B
   %ed : bx.KP(s, _)
   bx.ask(s)
 
-# an item before items read
 def bx.ask_cons(-s: String, +c: B.Ask, +r1: String, -k: Nat, d: Wr.Dec<List<&2, B.Ask>>, ih: bx.AIP(r1, k, d), cp: bx.KP(s, Wr.Got{c, r1})) -> bx.AIP(s, 1n+k, LawsBase.wire_items.cons(B.Ask, c, d)):
   match d:
     case Wr.Got{+xs, +r}:
@@ -212,7 +182,6 @@ def bx.ask_cons(-s: String, +c: B.Ask, +r1: String, -k: Nat, d: Wr.Dec<List<&2, 
     case Wr.Bad{}:
       Unit{}
 
-# mm + 1 items, the first read from s as cur
 def bx.ask_items(mm: Nat, cur: Wr.Dec<B.Ask>, +s: String, er: {FBg.get_ask(s) == cur : Wr.Dec<B.Ask>}) -> bx.AIP(s, 1n+mm, LawsBase.wire_items.then(B.Ask, cur, r => LawsBase.wire_items(~B.Ask, ~FBg.get_ask, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -231,7 +200,6 @@ def bx.ask_items_of(k: Nat, +s: String) -> bx.AIP(s, k, LawsBase.wire_items(~B.A
     case 1n+mm:
       bx.ask_items(mm, FBg.get_ask(s), s, {==})
 
-# what the list reader's answer says about its input s
 def bx.LP(s: String, d: Wr.Dec<List<&2, B.Ask>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -262,12 +230,10 @@ def bx.ask_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only spelled lists that fit
 def bx.asks(+s: String) -> bx.LP(s, Wr.get_list(~B.Ask, ~FBg.get_ask, s)):
   %Equal.sym(Wr.Dec<List<&2, B.Ask>>, Wr.get_list(~B.Ask, ~FBg.get_ask, s), LawsBase.wire_read_list(~B.Ask, ~FBg.get_ask, s), Wire.wire_list_reads_items(~B.Ask, ~FBg.get_ask, s)) : bx.LP(s, _)
   bx.ask_count(s, Wr.get_nat(s), {==})
 
-# what the item reader's answer says about its input s (k items)
 def bx.HIP(s: String, k: Nat, d: Wr.Dec<List<&2, B.Hold>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -279,7 +245,6 @@ def bx.hold_at(+s: String, -d: Wr.Dec<B.Hold>, ed: {FBg.get_hold(s) == d : Wr.De
   %ed : bx.HP(s, _)
   bx.hold(s)
 
-# an item before items read
 def bx.hold_cons(-s: String, +c: B.Hold, +r1: String, -k: Nat, d: Wr.Dec<List<&2, B.Hold>>, ih: bx.HIP(r1, k, d), cp: bx.HP(s, Wr.Got{c, r1})) -> bx.HIP(s, 1n+k, LawsBase.wire_items.cons(B.Hold, c, d)):
   match c:
     case B.Hold{+i, +x}:
@@ -291,7 +256,6 @@ def bx.hold_cons(-s: String, +c: B.Hold, +r1: String, -k: Nat, d: Wr.Dec<List<&2
         case Wr.Bad{}:
           Unit{}
 
-# mm + 1 items, the first read from s as cur
 def bx.hold_items(mm: Nat, cur: Wr.Dec<B.Hold>, +s: String, er: {FBg.get_hold(s) == cur : Wr.Dec<B.Hold>}) -> bx.HIP(s, 1n+mm, LawsBase.wire_items.then(B.Hold, cur, r => LawsBase.wire_items(~B.Hold, ~FBg.get_hold, mm, r))):
   match mm cur:
     case 0n Wr.Got{+c, +r1}:
@@ -310,7 +274,6 @@ def bx.hold_items_of(k: Nat, +s: String) -> bx.HIP(s, k, LawsBase.wire_items(~B.
     case 1n+mm:
       bx.hold_items(mm, FBg.get_hold(s), s, {==})
 
-# what the list reader's answer says about its input s
 def bx.HLP(s: String, d: Wr.Dec<List<&2, B.Hold>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -341,15 +304,10 @@ def bx.hold_count(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# the list reader accepts only spelled lists that fit
 def bx.holds(+s: String) -> bx.HLP(s, Wr.get_list(~B.Hold, ~FBg.get_hold, s)):
   %Equal.sym(Wr.Dec<List<&2, B.Hold>>, Wr.get_list(~B.Hold, ~FBg.get_hold, s), LawsBase.wire_read_list(~B.Hold, ~FBg.get_hold, s), Wire.wire_list_reads_items(~B.Hold, ~FBg.get_hold, s)) : bx.HLP(s, _)
   bx.hold_count(s, Wr.get_nat(s), {==})
 
-# The account
-# -----------
-
-# what an account reader's answer says about its input s
 def bx.CP(s: String, d: Wr.Dec<B.Acct>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -405,14 +363,9 @@ def bx.acct_0(-s: String, +sk: String, pre: {s == sk : String}, d: Wr.Dec<B.Amt>
     case Wr.Bad{}:
       Unit{}
 
-# the account reader accepts only spelled accounts that fit
 def bx.acct(+s: String) -> bx.CP(s, FBg.get_acct(s)):
   bx.acct_0(s, s, {==}, FBg.get_amt(s), bx.amt(s))
 
-# The request
-# -----------
-
-# what the request reader's answer says about its input s
 def bx.RP(s: String, d: Wr.Dec<FBg.Req>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -420,8 +373,6 @@ def bx.RP(s: String, d: Wr.Dec<FBg.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a reserve after its use, field by field (the last field first: a stage
-# calls the next)
 def bx.reserve_8(-s: String, +u: B.Use, +p: B.Phase, +id: Nat, +now: Nat, +base: B.Ask, +keep: B.Ask, +step: B.Ask, +want: B.Ask, +less: List<&2, B.Ask>, +sk: String, pre: {s == Wr.put_nat(0n, Wr.put_nat(Budget.sp_use_tag(u), Wr.put_nat(Budget.sp_phase_tag(p), Wr.put_nat(id, Wr.put_nat(now, Budget.sp_w_ask(base, Budget.sp_w_ask(keep, Budget.sp_w_ask(step, Budget.sp_w_ask(want, Wr.put_list(~B.Ask, ~Budget.sp_w_ask, less, sk)))))))))) : String}, f0_id: {LawsBase.wire_fits(id) == True{} : Bool}, f0_now: {LawsBase.wire_fits(now) == True{} : Bool}, f0_base: {Budget.sp_fit_ask(base) == True{} : Bool}, f0_keep: {Budget.sp_fit_ask(keep) == True{} : Bool}, f0_step: {Budget.sp_fit_ask(step) == True{} : Bool}, f0_want: {Budget.sp_fit_ask(want) == True{} : Bool}, f0_less: {LawsBase.wire_fits(List.length(&2, B.Ask, less)) == True{} : Bool}, f1_less: {Budget.sp_fit_asks(less) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: bx.CP(sk, d)) -> bx.RP(s, FBg.get_reserve.acct(u, p, id, now, base, keep, step, want, less, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -493,7 +444,6 @@ def bx.reserve_0(-s: String, +u: B.Use, +sk: String, pre: {s == Wr.put_nat(0n, W
     case Wr.Bad{}:
       Unit{}
 
-# a settle, field by field (the last field first: a stage calls the next)
 def bx.settle_2(-s: String, +id: Nat, +act: B.Amt, +sk: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(id, Budget.sp_w_amt(act, sk))) : String}, f0_id: {LawsBase.wire_fits(id) == True{} : Bool}, f0_act: {Budget.sp_fit_amt(act) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: bx.CP(sk, d)) -> bx.RP(s, FBg.get_settle.acct(id, act, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -518,7 +468,6 @@ def bx.settle_0(-s: String, +sk: String, pre: {s == Wr.put_nat(1n, sk) : String}
     case Wr.Bad{}:
       Unit{}
 
-# a carve, field by field (the last field first: a stage calls the next)
 def bx.carve_4(-s: String, +p: B.Phase, +now: Nat, +want: B.Ask, +base: B.Ask, +sk: String, pre: {s == Wr.put_nat(2n, Wr.put_nat(Budget.sp_phase_tag(p), Wr.put_nat(now, Budget.sp_w_ask(want, Budget.sp_w_ask(base, sk))))) : String}, f0_now: {LawsBase.wire_fits(now) == True{} : Bool}, f0_want: {Budget.sp_fit_ask(want) == True{} : Bool}, f0_base: {Budget.sp_fit_ask(base) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: bx.CP(sk, d)) -> bx.RP(s, FBg.get_carve.acct(p, now, want, base, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -558,7 +507,6 @@ def bx.carve_0(-s: String, +sk: String, pre: {s == Wr.put_nat(2n, sk) : String},
     case Wr.Bad{}:
       Unit{}
 
-# a close, field by field (the last field first: a stage calls the next)
 def bx.close_1(-s: String, +c: B.Acct, +sk: String, pre: {s == Wr.put_nat(3n, Budget.sp_w_acct(c, sk)) : String}, f0_c: {Budget.sp_fit_acct(c) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: bx.CP(sk, d)) -> bx.RP(s, FBg.get_close.parent(c, d)):
   match d:
     case Wr.Got{+p, +sn}:
@@ -575,7 +523,6 @@ def bx.close_0(-s: String, +sk: String, pre: {s == Wr.put_nat(3n, sk) : String},
     case Wr.Bad{}:
       Unit{}
 
-# a fund, field by field (the last field first: a stage calls the next)
 def bx.fund_1(-s: String, +n: B.Ask, +sk: String, pre: {s == Wr.put_nat(4n, Budget.sp_w_ask(n, sk)) : String}, f0_n: {Budget.sp_fit_ask(n) == True{} : Bool}, d: Wr.Dec<B.Acct>, np: bx.CP(sk, d)) -> bx.RP(s, FBg.get_fund.acct(n, d)):
   match d:
     case Wr.Got{+a, +sn}:
@@ -592,7 +539,6 @@ def bx.fund_0(-s: String, +sk: String, pre: {s == Wr.put_nat(4n, sk) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# the use of tag t, then the rest of a reserve
 def bx.use(t: Nat, -s: String, +s2: String, pre: {s == Wr.put_nat(0n, Wr.put_nat(t, s2)) : String}) -> bx.RP(s, FBg.get_reserve.use(t, s2)):
   match t:
     case 0n:
@@ -616,7 +562,6 @@ def bx.reserve(-s: String, +s1: String, pre: {s == Wr.put_nat(0n, s1) : String},
     case Wr.Bad{}:
       Unit{}
 
-# the request of tag n
 def bx.of(n: Nat, -s: String, +s1: String, pre: {s == Wr.put_nat(n, s1) : String}) -> bx.RP(s, FBg.get_req.of(n, s1)):
   match n:
     case 0n:
@@ -648,6 +593,5 @@ def bx.tag(-s: String, d: Wr.Dec<Nat>, np: bx.NP(s, d)) -> bx.RP(s, FBg.get_req.
     case Wr.Bad{}:
       Unit{}
 
-# the request reader accepts only spelled requests that fit
 def bx.req(+s: String) -> bx.RP(s, FBg.get_req(s)):
   bx.tag(s, Wr.get_nat(s), bx.nat(s))

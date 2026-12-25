@@ -2,34 +2,25 @@ use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::{call, expect_core, Entry};
 use serde::{Deserialize, Serialize};
 
-/// What a layer is (the model's `kind`). The removed goal's layer was kind
-/// 0: the numbers of the others stay.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "camelCase")]
 pub enum LayerKind {
-  /// The conversation's autonomous run (`eukhe.autonomous`).
   Autonomous,
-  /// A reminder: its text leads the next continuation, then it leaves.
-  /// While no continuation comes, it stays.
-  Reminder { text: String },
-  /// A forced tool call: the requests force `tool` (with `tries`
-  /// requests after the first, `stream.forceTool`) until the model calls
-  /// it.
+  Reminder {
+    text: String,
+  },
   #[serde(rename_all = "camelCase")]
   ForceTool {
     tool: String,
     tries: u32,
-    /// A response called `tool` after the layer came on the stack.
     #[serde(default)]
     called: bool,
-    /// The forced requests whose responses did not call `tool`.
     #[serde(default)]
     missed: u32,
   },
 }
 
 impl LayerKind {
-  /// The kind's number in the model's tree encoding.
   #[must_use]
   pub fn code(&self) -> u64 {
     match self {
@@ -39,8 +30,6 @@ impl LayerKind {
     }
   }
 
-  /// Whether a push puts the kind on the stack (a reminder, a forced
-  /// call), not the autonomous state.
   #[must_use]
   pub fn is_pushed(&self) -> bool {
     match self {
@@ -50,7 +39,6 @@ impl LayerKind {
   }
 }
 
-/// One Director: its kind and the loop steps it may still ask for.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Layer {
   pub kind: LayerKind,
@@ -58,8 +46,6 @@ pub struct Layer {
 }
 
 impl Layer {
-  /// A reminder of `text`. It never asks for a step, so it has no
-  /// budget.
   #[must_use]
   pub fn reminder(text: String) -> Self {
     Self {
@@ -68,8 +54,6 @@ impl Layer {
     }
   }
 
-  /// A forced call of `tool`, with `tries` retries per forced run and
-  /// one forced continuation when a run ends before a request forced it.
   #[must_use]
   pub fn force_tool(tool: String, tries: u32) -> Self {
     Self {
@@ -84,41 +68,24 @@ impl Layer {
   }
 }
 
-/// What one layer says at one step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Verdict {
-  /// The next layer down decides.
   Defer,
-  /// The loop goes on; it costs the layer one unit of budget (with none
-  /// left, the loop yields).
   Again,
-  /// The loop stops and hands back to the user.
   Yield,
-  /// The layer puts a layer on top of itself and the loop goes on; it
-  /// costs one unit of budget. A stack with no room fails.
   Stack(Layer),
-  /// The layer removes itself; the next layer down decides.
   Leave,
-  /// The loop stops with a failure.
   Abort,
-  /// A reminder that leads the next continuation: it leaves with the
-  /// continuation (the loop goes on), and stays when the loop ends. Either
-  /// way the next layer down decides.
   Lead,
 }
 
-/// How a loop ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum End {
-  /// It handed back to the user.
   Hand,
-  /// It failed.
   Failed,
 }
 
-/// The loop: the global budget of steps left, the stack (bottom first),
-/// and how it ended (`None` while it runs).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Loop {
   pub left: u64,
@@ -127,16 +94,6 @@ pub struct Loop {
 }
 
 impl Loop {
-  /// One step: the stack decides on `verdicts` (top first; a layer with
-  /// no verdict defers), with room for `cap` layers. The step is
-  /// `bend/director.bend` `tick`, run as the compiled core: the layers'
-  /// kinds cross as numbers (each layer of the stack, then each layer a
-  /// verdict pushes, numbered in turn), and `left`, the budgets and `cap`
-  /// are counts saturated at [`NAT_MAX`] (a count that large never runs
-  /// out). A continue with a step left goes on (a layer that leads leaves
-  /// with it); a continue with no step left yields; a hand back or a
-  /// failure ends the loop, and the layers that lead stay. An ended loop
-  /// stays as it ended.
   #[must_use]
   pub fn tick(self, verdicts: &[Verdict], cap: usize) -> Self {
     let count = |n: u64| n.min(NAT_MAX);
@@ -174,7 +131,6 @@ impl Loop {
   }
 }
 
-/// The loop a reply holds, its layers' kinds numbered as in `kinds`.
 fn read_loop(reply: &str, kinds: &[&LayerKind]) -> Result<Loop, WireError> {
   let mut r = Reader::reply(reply)?;
   let left = r.nat()?;
@@ -194,10 +150,8 @@ fn read_loop(reply: &str, kinds: &[&LayerKind]) -> Result<Loop, WireError> {
       budget,
     });
   }
-  // The model's stack is top first.
   stack.reverse();
   let end = if r.maybe()? {
-    // The model ends a loop only by handing back (1) or failing (2).
     let at = reply.len();
     match r.tag_of(3, "an outcome")? {
       1 => Some(End::Hand),

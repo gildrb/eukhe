@@ -1,18 +1,12 @@
 use serde_json::Value;
 
-/// The first-line prefix of the options line.
 pub const CODEMODE_OPTIONS_PREFIX: &str = "// @options:";
 
 const SUPPORTED_FIELDS: [&str; 2] = ["max_output_tokens", "timeout_ms"];
 const SUPPORTED_FIELDS_TEXT: &str = "`max_output_tokens` and `timeout_ms`";
-/// Largest delay `setTimeout` supports, which bounds `timeout_ms`.
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: u64 = (1 << 53) - 1;
 
-/// Lark grammar for providers with grammar-constrained tool input. It only
-/// fixes the shape of the options line; the options JSON and the code are
-/// checked by [`parse_codemode_source`].
 pub const CODEMODE_SOURCE_GRAMMAR: &str = r"
 start: options_source | plain_source
 options_source: OPTIONS_LINE NEWLINE SOURCE
@@ -23,33 +17,22 @@ NEWLINE: /\r?\n/
 SOURCE: /[\s\S]+/
 ";
 
-/// The options of the options line.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct CodemodeSourceOptions {
-  /// `max_output_tokens`.
   pub max_output_tokens: Option<u64>,
-  /// `timeout_ms`, in 1..=2147483647.
   pub timeout_ms: Option<u64>,
 }
 
-/// A parsed source: the code (from the newline after the options line, or
-/// the whole input) and its options.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CodemodeSource {
-  /// The script.
   pub code: String,
-  /// The options line's options.
   pub options: CodemodeSourceOptions,
 }
 
-/// Invalid source: empty input, invalid options, or a misplaced options
-/// line.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub struct CodemodeSourceError(pub String);
 
-/// JS `Number.isSafeInteger(value) && value >= 0`. A JSON `1.0` is the
-/// integer 1 in JS.
 fn safe_integer(value: &Value) -> Option<u64> {
   let Value::Number(number) = value else {
     return None;
@@ -58,7 +41,6 @@ fn safe_integer(value: &Value) -> Option<u64> {
     return (integer <= MAX_SAFE_INTEGER).then_some(integer);
   }
   let float = number.as_f64()?;
-  // `-0` passes `>= 0` in JS.
   #[expect(
     clippy::cast_precision_loss,
     reason = "2^53 - 1 is exactly representable as an `f64`"
@@ -73,8 +55,6 @@ fn safe_integer(value: &Value) -> Option<u64> {
   (float.fract() == 0.0 && (0.0..=max).contains(&float)).then_some(integer)
 }
 
-/// Whether `key` is an array index, which JS `Object.keys` lists first, in
-/// numeric order.
 fn array_index(key: &str) -> Option<u32> {
   if key != "0" && key.starts_with('0') {
     return None;
@@ -85,9 +65,7 @@ fn array_index(key: &str) -> Option<u32> {
   key.parse::<u32>().ok().filter(|index| *index != u32::MAX)
 }
 
-/// The first key of `Object.keys(fields)` that is not supported.
 fn unsupported_key(fields: &serde_json::Map<String, Value>) -> Option<&str> {
-  // Array indices come first in JS order and are never supported.
   let first_index = fields
     .keys()
     .filter_map(|key| array_index(key).map(|index| (index, key.as_str())))
@@ -110,7 +88,6 @@ fn parse_options(directive: &str) -> Result<CodemodeSourceOptions, CodemodeSourc
   if directive.is_empty() {
     return Err(not_an_object());
   }
-  // The detail is serde_json's error text, not V8's `JSON.parse` message.
   let value: Value = serde_json::from_str(directive).map_err(|error| {
     CodemodeSourceError(format!(
       "@options must be valid JSON with supported fields {SUPPORTED_FIELDS_TEXT}: {error}"
@@ -150,13 +127,7 @@ fn parse_options(directive: &str) -> Result<CodemodeSourceOptions, CodemodeSourc
   Ok(options)
 }
 
-/// Split an optional first-line `// @options: {...}` from the script.
-///
 /// # Errors
-///
-/// [`CodemodeSourceError`] for empty input, invalid options, and an options
-/// line that is not the first line, which would otherwise be ignored
-/// without notice.
 pub fn parse_codemode_source(input: &str) -> Result<CodemodeSource, CodemodeSourceError> {
   if input.trim().is_empty() {
     return Err(CodemodeSourceError(

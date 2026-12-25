@@ -18,7 +18,6 @@ use daemon::supervisor_command;
 use process::Daemon;
 
 impl Daemon {
-  /// A graceful stop: the `shutdown` command, then the process exit.
   fn shutdown(mut self, client: &mut Client) {
     client.send_command("shutdown", &json!({ "type": "shutdown" }));
     let deadline = Instant::now() + Duration::from_secs(30);
@@ -33,8 +32,6 @@ impl Daemon {
     }
   }
 
-  /// A crash: `SIGKILL` the supervisor alone (its workers live on; the
-  /// guard stays in scope for the successor to inherit them).
   fn kill9(&mut self) {
     self.kill_supervisor();
   }
@@ -53,8 +50,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
         "EUKHE_PACKAGE_DIR",
         Path::new(env!("CARGO_MANIFEST_DIR")).join("../.."),
       )
-      // Workers orphaned by a supervisor `kill -9` must outlive the
-      // restart window, yet never leak into later test binaries.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "20000",
@@ -64,15 +59,12 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// Wait until the supervisor accepts connections (a restarted supervisor
-/// replaces a stale socket file, so file existence is not readiness).
 fn connect(socket: &Path) -> Client {
   let (client, hello) = Client::connect(socket);
   assert_eq!(hello["type"], "daemon_hello", "{hello}");
   client
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240, 30>;
 
 impl Client {
@@ -83,7 +75,6 @@ impl Client {
     );
   }
 
-  /// Run one prompted turn to idle.
   fn run_turn(&mut self, session: &str, message: &str) {
     self.request_data(
       "prompt",
@@ -102,7 +93,6 @@ impl Client {
       .expect("messages array")
   }
 
-  /// The live supervisor roster (the `list` wire surface).
   fn roster(&mut self) -> Vec<Value> {
     self.request_data("list", &json!({ "type": "list" }))["sessions"]
       .as_array()
@@ -110,7 +100,6 @@ impl Client {
       .expect("sessions array")
   }
 
-  /// The parent's tracked-children wire surface.
   fn rlm_children(&mut self, parent: &str) -> Vec<Value> {
     self.request_data(
       "children",
@@ -122,7 +111,6 @@ impl Client {
   }
 }
 
-/// Poll `probe` until it yields a value; the panic names `what`.
 fn wait_until<T>(budget: Duration, what: &str, mut probe: impl FnMut() -> Option<T>) -> T {
   let deadline = Instant::now() + budget;
   loop {
@@ -134,7 +122,6 @@ fn wait_until<T>(budget: Duration, what: &str, mut probe: impl FnMut() -> Option
   }
 }
 
-/// One test's sandbox: agent dir, socket, receipts, scripts.
 struct Lane {
   dir: tempfile::TempDir,
 }
@@ -182,7 +169,6 @@ impl Lane {
     std::fs::read_to_string(self.socket().with_extension("daemon.log")).unwrap_or_default()
   }
 
-  /// A faux script: the model's responses, one per model call.
   fn script(&self, name: &str, responses: &Value) -> PathBuf {
     let path = self.path().join(format!("{name}.json"));
     std::fs::write(
@@ -193,8 +179,6 @@ impl Lane {
     path
   }
 
-  /// A kernel cell running `body` with `record(value)` writing the
-  /// receipt `name`; a failure writes `<name>.error` and re-raises.
   fn cell(&self, name: &str, body: &str) -> String {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -210,8 +194,6 @@ impl Lane {
         )
   }
 
-  /// The recorded receipt `name`, waiting for the cell that writes it;
-  /// a failed cell's traceback fails the test at once.
   fn receipt(&self, name: &str) -> Value {
     let receipt = self.receipts().join(format!("{name}.json"));
     let error = self.receipts().join(format!("{name}.error"));
@@ -225,7 +207,6 @@ impl Lane {
     })
   }
 
-  /// Create the parent session (`resume` reopens a persisted one).
   fn create_parent(
     &self,
     client: &mut Client,
@@ -265,7 +246,6 @@ struct Parent {
   file: String,
 }
 
-/// A message's text: a string content, or its text blocks joined.
 fn message_text(message: &Value) -> String {
   match &message["content"] {
     Value::String(text) => text.clone(),
@@ -278,8 +258,6 @@ fn message_text(message: &Value) -> String {
   }
 }
 
-/// The parent's child reports about `kid`: the `[child-exited: …]` /
-/// `[child-failed: …]` inputs the child task delivered.
 fn kid_reports(messages: &[Value]) -> Vec<String> {
   messages
     .iter()
@@ -288,8 +266,6 @@ fn kid_reports(messages: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// Wait until the parent rendered a report about `kid` and went idle;
-/// return the reports.
 fn await_report(client: &mut Client, parent: &str) -> Vec<String> {
   wait_until(Duration::from_mins(2), "the child report", || {
     client.wait_idle(parent);
@@ -298,7 +274,6 @@ fn await_report(client: &mut Client, parent: &str) -> Vec<String> {
   })
 }
 
-/// Whether the live supervisor roster still runs the `kid` subagent.
 fn kid_resident(client: &mut Client) -> bool {
   client
     .roster()
@@ -306,24 +281,12 @@ fn kid_resident(client: &mut Client) -> bool {
     .any(|row| row["sessionName"] == "kid" && row["runtimeKind"] == "subagent")
 }
 
-/// The body of the spawn cell: spawn `kid`, record its id.
 const SPAWN: &str = "handle = await rlm.spawn(\"run the lane task\", name=\"kid\")\nrecord({\"id\": handle.rlm_child_id})";
 
-/// The opening of a cell whose `kid` runs code (`bash`), which a read-only
-/// help leaf cannot: split the work, `kid` writing in its own copy, and
-/// delete the other half at once (every child runs the one child script),
-/// leaving `handle` the one running child. Deleting the running spare
-/// queues its `cancelled` notice, which wakes the parent for one model call
-/// once the turn of this cell ends ([`SPARE_GONE`] answers it).
 const SPLIT_KID: &str = "handle, spare = await rlm.split({\"scope\": [\"kid\"], \"task\": \"run the lane task\", \"name\": \"kid\"}, {\"scope\": [\"spare\"], \"task\": \"stand by\", \"name\": \"spare\"})\nawait rlm.delete_subagent(spare)";
 
-/// The parent's answer to the deleted spare's notice.
 const SPARE_GONE: &str = "the spare is gone";
 
-/// The body of the busy-parent cell: spawn `kid`, wait for its run to
-/// settle by reading the roster (which reads no report, unlike
-/// `rlm.collect`: the child's report stays owed), record the roster row,
-/// then hold the turn until the gate opens.
 fn spawn_wait_hold(gate: &Path) -> String {
   format!(
         "handle = await rlm.spawn(\"run the lane task\", name=\"kid\")\nwhile not (results := [s for s in await rlm.list_subagents() if s.rlm_child_id == handle.rlm_child_id and s.status != \"running\"]):\n    await asyncio.sleep(0.05)\nrecord({{\"id\": handle.rlm_child_id, \"results\": [asdict(r) for r in results]}})\nwhile not os.path.exists({gate:?}):\n    await asyncio.sleep(0.05)",
@@ -331,8 +294,6 @@ fn spawn_wait_hold(gate: &Path) -> String {
     )
 }
 
-/// The body of the wait-and-kill cell: wait for `kid` to settle, read the
-/// roster, delete it, read the roster again.
 const WAIT_AND_KILL: &str = "results = await rlm.collect(\"kid\", timeout_ms=60000)\nbefore = [[s.rlm_child_id, s.status] for s in await rlm.list_subagents()]\ndeleted = await rlm.delete_subagent(\"kid\")\nafter = [[s.rlm_child_id, s.status] for s in await rlm.list_subagents()]\nrecord({\"results\": [{\"status\": r.status, \"settled\": r.settled, \"answer\": r.answer_preview, \"error\": r.error} for r in results], \"before\": before, \"deleted\": deleted.rlm_child_id, \"after\": after})";
 
 fn tool_call(code: &str) -> Value {
@@ -341,8 +302,6 @@ fn tool_call(code: &str) -> Value {
     ] })
 }
 
-/// Spawn, wait, message (kernel `agent_message` and a user's `@name`
-/// prompt), and kill, all through the product surfaces.
 #[test]
 fn spawn_message_wait_and_kill_a_subagent() {
   let lane = Lane::new();
@@ -375,8 +334,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
   let mut client = connect(&lane.socket());
   let parent = lane.create_parent(&mut client, &parent_script, &child_script, None);
 
-  // Spawn + wait: `rlm.collect` with a timeout blocks the cell until the
-  // child's run settles, and the settled result carries its answer.
   client.run_turn(&parent.active, "spawn the kid");
   let spawned = lane.receipt("spawn");
   assert_eq!(
@@ -384,8 +341,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
     json!([{ "status": "done", "settled": true, "answer": "kid report one" }]),
     "{spawned}"
   );
-  // The wait read the child's report (the read is durable before
-  // `rlm.collect` answers): no report turn follows.
   assert_eq!(
     kid_reports(&client.messages(&parent.active)),
     Vec::<String>::new()
@@ -398,7 +353,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
   });
   let kid_active = kid["activeSessionId"].as_str().expect("kid id").to_owned();
 
-  // Message by name through the parent's kernel `agent_message`.
   client.run_turn(&parent.active, "ping the kid");
   let receipt = lane.receipt("send");
   assert_eq!(receipt["receiverRole"], "child", "{receipt}");
@@ -422,8 +376,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
     "{child_texts:?}"
   );
 
-  // A user's `@kid` message from the parent's session: the child's
-  // answer comes back to the parent as one `agent_reply` row, no turn.
   client.request_data(
     "at-name",
     &json!({
@@ -447,7 +399,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
     "{replies:?}"
   );
 
-  // Kill: the delete drops the row and the child worker.
   client.run_turn(&parent.active, "kill the kid");
   let killed = lane.receipt("kill");
   let child_id = spawned["id"].clone();
@@ -469,8 +420,6 @@ fn spawn_message_wait_and_kill_a_subagent() {
   );
 }
 
-/// Whether a process runs `sleep {secs}` (each test sleeps its own span,
-/// long enough to outlive it, so it finds only its own child's).
 fn kid_sleeping(secs: u32) -> bool {
   let listing = std::process::Command::new("ps")
     .args(["-eo", "args="])
@@ -482,8 +431,6 @@ fn kid_sleeping(secs: u32) -> bool {
     .any(|args| args.trim() == sleep)
 }
 
-/// The child's script: one `bash` step that touches `marker`, then sleeps
-/// `secs`.
 fn sleeping_kid(lane: &Lane, marker: &Path, secs: u32) -> PathBuf {
   lane.script(
     "child",
@@ -501,7 +448,6 @@ fn sleeping_kid(lane: &Lane, marker: &Path, secs: u32) -> PathBuf {
   )
 }
 
-/// The roster status of `kid`.
 fn kid_status(client: &mut Client, parent: &str) -> Option<Value> {
   client
     .rlm_children(parent)
@@ -510,11 +456,6 @@ fn kid_status(client: &mut Client, parent: &str) -> Option<Value> {
     .map(|kid| kid["status"].clone())
 }
 
-/// Esc on a parent whose cell waits on its child in `rlm.collect` reaches
-/// the child it waits on (an aborted wait cancels the agents it
-/// awaited): the child's run stops with its
-/// `sleep`, the roster reads it cancelled, no report wakes the parent, and
-/// the parent's next prompt runs.
 #[test]
 fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
   const SLEEP_SECS: u32 = 1793;
@@ -544,7 +485,6 @@ fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
     (sleeping.exists() && kid_sleeping(SLEEP_SECS)).then_some(())
   });
 
-  // Esc on the parent while its cell waits on the kid.
   client.request_data(
     "abort",
     &json!({ "type": "abort", "activeSessionId": parent.active }),
@@ -555,8 +495,6 @@ fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
       .then_some(())
   });
 
-  // The parent answers its next prompt, and no report of the cancelled
-  // kid woke it.
   client.run_turn(&parent.active, "what now?");
   let messages = client.messages(&parent.active);
   assert_eq!(
@@ -567,10 +505,6 @@ fn aborting_a_parent_waiting_in_collect_cancels_the_child() {
   assert_eq!(kid_reports(&messages), Vec::<String>::new());
 }
 
-/// A child whose `bash` step outlived its blocking budget keeps it as a
-/// background job after its turn: Esc on the parent waiting on it cancels
-/// the child, and the cancel kills that job's process too (a cancelled
-/// subagent's own jobs end with it).
 #[test]
 fn aborting_a_parent_waiting_in_collect_kills_the_child_s_background_job() {
   const SLEEP_SECS: u32 = 1795;
@@ -599,8 +533,6 @@ fn aborting_a_parent_waiting_in_collect_kills_the_child_s_background_job() {
   wait_until(Duration::from_mins(2), "the kid's sleep", || {
     (sleeping.exists() && kid_sleeping(SLEEP_SECS)).then_some(())
   });
-  // Past the 30-second blocking budget the step is a background job and
-  // the kid's turn ends without it.
   let kid = wait_until(Duration::from_secs(30), "the kid worker", || {
     client
       .roster()
@@ -637,24 +569,8 @@ fn aborting_a_parent_waiting_in_collect_kills_the_child_s_background_job() {
   );
 }
 
-/// The body of the cell after the cancel: every read the parent has of the
-/// cancelled `kid` (the job list, the roster, a collect snapshot, a wait
-/// on it), then `jobs.cancel`, which deletes it, and the roster again.
 const READ_CANCELLED_KID: &str = "listed = [[job.kind, job.state] for job in await jobs.list() if job.kind == \"child\"]\nroster = await rlm.list_subagents()\nsnapshot = await rlm.collect(\"kid\")\nwaited = await jobs.wait(roster[0], timeout_s=5)\ndeleted = await jobs.cancel(roster[0])\nrecord({\"jobs\": listed, \"roster\": [[row.session_name, row.status] for row in roster], \"collect\": [[r.status, r.settled] for r in snapshot], \"waited\": [waited.kind, waited.state], \"deleted\": [deleted.kind, deleted.state], \"after\": [row.session_name for row in await rlm.list_subagents()]})";
 
-/// The child an aborted wait cancelled stays in the parent's roster, its
-/// status `cancelled` (the status a cancelled agent job reports), and the
-/// parent's next cell reads it: `jobs.list()` lists the child `aborted`,
-/// the roster and `rlm.collect` read it cancelled and settled, a wait on
-/// it returns at once (a cancelled agent is settled for every waiter), and
-/// `jobs.cancel` deletes it.
-///
-/// The wait cell's blocking budget is the collect's own half hour: the
-/// cell blocks its turn until the abort however long the kid takes to
-/// start. Under the default 30 s a loaded machine detached the cell before
-/// the Esc: the turn went on without the wait the Esc is meant to abort,
-/// and the detached cell's late `job_settled` wake turn took the script's
-/// read cell.
 #[test]
 fn a_parent_reads_the_child_its_aborted_wait_cancelled() {
   const SLEEP_SECS: u32 = 1796;
@@ -719,9 +635,6 @@ fn a_parent_reads_the_child_its_aborted_wait_cancelled() {
   );
 }
 
-/// `jobs.cancel` on a running child deletes it: the delete aborts the
-/// child's run, so the deleted row the host answers with reads
-/// `cancelled`, and the job comes back `aborted`.
 #[test]
 fn cancelling_a_running_child_as_a_job_returns_it_aborted() {
   const SLEEP_SECS: u32 = 1797;
@@ -756,10 +669,6 @@ fn cancelling_a_running_child_as_a_job_returns_it_aborted() {
   });
 }
 
-/// Esc reaches the whole agent tree below the parent, not only the
-/// children the aborted cell waited on: Esc on a later cell cancels the
-/// child an earlier cell's task still waits on, its `sleep` ends with it,
-/// and the parent's next prompt runs.
 #[test]
 fn aborting_a_later_cell_cancels_a_background_wait_s_child_too() {
   const SLEEP_SECS: u32 = 1794;
@@ -802,7 +711,6 @@ fn aborting_a_later_cell_cancels_a_background_wait_s_child_too() {
   wait_until(Duration::from_mins(2), "the holding cell", || {
     holding.exists().then_some(())
   });
-  // The watcher's one-second waits now start while the holding cell runs.
   std::thread::sleep(Duration::from_secs(3));
 
   client.request_data(
@@ -824,36 +732,23 @@ fn aborting_a_later_cell_cancels_a_background_wait_s_child_too() {
   assert_eq!(kid_reports(&messages), Vec::<String>::new());
 }
 
-/// How the daemon restarts.
 #[derive(Clone, Copy)]
 enum Restart {
-  /// `shutdown`, a new supervisor, and the parent reopened from its
-  /// session file.
   Graceful,
-  /// `kill -9` of the supervisor alone; its workers re-register with the
-  /// new one.
   Kill9,
 }
 
-/// What the child is doing when the daemon restarts.
 #[derive(Clone, Copy)]
 enum ChildAtRestart {
-  /// Mid-run (a held model response).
   Running,
-  /// Settled, its report queued behind the parent's held turn.
   ReportQueued,
 }
 
-/// Restart the daemon under `restart` with the child in `state`, then
-/// assert the child's report reaches the parent exactly once, a wait on
-/// it settles, and the kill works.
 fn restart_lane(restart: Restart, state: ChildAtRestart) {
   let lane = Lane::new();
   let child_script = lane.script(
     "child",
     &json!([match state {
-      // Held past the restart: a graceful stop interrupts it, a
-      // surviving worker finishes it.
       ChildAtRestart::Running => json!({ "text": "kid done", "delayMs": match restart {
                 Restart::Graceful => 60_000,
                 Restart::Kill9 => 4_000,
@@ -916,8 +811,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
     }
     ChildAtRestart::ReportQueued => {
       assert_eq!(spawned["results"][0]["status"], "completed", "{spawned}");
-      // The report is admitted to the parent's inbox (its keyed
-      // submission is durable) while the held turn keeps it queued.
       wait_until(Duration::from_secs(30), "the queued report", || {
         storage_text(Path::new(&parent.file))
           .contains(":report:")
@@ -926,7 +819,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
     }
   }
 
-  // The restarted supervisor lives until the lane ends.
   let (mut client, parent_active, _daemon) = match restart {
     Restart::Graceful => {
       daemon.shutdown(&mut client);
@@ -944,7 +836,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
       daemon.kill9();
       let daemon = lane.supervisor();
       let mut client = connect(&lane.socket());
-      // The surviving parent worker re-registers under its id.
       let active = parent.active.clone();
       wait_until(
         Duration::from_secs(60),
@@ -973,7 +864,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
     };
   assert_eq!(reports, vec![expected.to_owned()], "{}", lane.daemon_log());
 
-  // Wait + kill after the restart.
   client.run_turn(&parent_active, "wait for and kill the kid");
   let killed = lane.receipt("kill");
   let (status, answer, error, row_status) = match (restart, state) {
@@ -999,7 +889,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
   wait_until(Duration::from_secs(30), "the kid worker exit", || {
     (!kid_resident(&mut client)).then_some(())
   });
-  // Still exactly one report once everything settled.
   client.wait_idle(&parent_active);
   assert_eq!(
     kid_reports(&client.messages(&parent_active)),
@@ -1007,8 +896,6 @@ fn restart_lane(restart: Restart, state: ChildAtRestart) {
   );
 }
 
-/// A durable session's stored text: every file of its storage directory
-/// (or the session file itself).
 fn storage_text(dir: &Path) -> String {
   let mut text = std::fs::read_to_string(dir).unwrap_or_default();
   let mut pending = vec![dir.to_path_buf()];

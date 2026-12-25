@@ -4,12 +4,8 @@ use super::{
 };
 use std::collections::HashMap;
 
-/// Compact duration for spans and gaps (TS `formatIncidentDuration`):
-/// seconds, then minutes+seconds, then hours+minutes.
 #[must_use]
 pub fn format_incident_duration(ms: i64) -> String {
-  // `Math.round(ms / 1000)` with at least one second (a zero-span gap
-  // still reads as 1s, never 0s).
   let total_seconds = ((ms + 500) / 1000).max(1);
   let seconds = total_seconds % 60;
   let minutes = (total_seconds / 60) % 60;
@@ -33,7 +29,6 @@ pub fn format_incident_duration(ms: i64) -> String {
   }
 }
 
-/// The highest severity among the events (TS `maxSeverity`).
 fn max_severity(events: &[&IncidentEvent]) -> IncidentSeverity {
   events
     .iter()
@@ -42,11 +37,6 @@ fn max_severity(events: &[&IncidentEvent]) -> IncidentSeverity {
     .unwrap_or(IncidentSeverity::Info)
 }
 
-/// The densest run of time-sorted events within `window_ms` of each other,
-/// returned as the run's start index and length (TS `densestWindowRun`).
-/// Shared by the stall and burst scans: only events close together form
-/// one incident, so isolated events far apart never merge, whatever the
-/// report window is.
 fn densest_window_run(items: &[&IncidentEvent], window_ms: i64) -> (usize, usize) {
   let mut best_start = 0;
   let mut best_count = 0;
@@ -64,12 +54,8 @@ fn densest_window_run(items: &[&IncidentEvent], window_ms: i64) -> (usize, usize
   (best_start, best_count)
 }
 
-/// Compute stall, error-burst, and event-gap anomaly lines from classified
-/// events (TS `computeIncidentAnomalies`).
 #[must_use]
 pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent> {
-  // Grouped in insertion order, like the TS `Map` iteration the
-  // anomalies are pushed under.
   let by_subject = group_by_subject(
     events
       .iter()
@@ -144,8 +130,6 @@ pub fn compute_incident_anomalies(events: &[IncidentEvent]) -> Vec<IncidentEvent
   anomalies
 }
 
-/// `events` grouped by subject, in first-seen order, like the TS `Map`
-/// iteration the callers run under.
 fn group_by_subject<'a>(
   events: impl Iterator<Item = &'a IncidentEvent>,
 ) -> Vec<(&'a str, Vec<&'a IncidentEvent>)> {
@@ -163,8 +147,6 @@ fn group_by_subject<'a>(
   groups
 }
 
-/// One synthesized anomaly line (TS `computeIncidentAnomalies`' local
-/// `push`).
 fn anomaly(
   time_ms: i64,
   severity: IncidentSeverity,
@@ -182,15 +164,8 @@ fn anomaly(
   }
 }
 
-/// Per subject, the latest timeout of the stall cluster
-/// [`compute_incident_anomalies`] reports — the densest run within
-/// `TIMEOUT_STALL_WINDOW_MS` (TS `latestIncidentStallTimeoutBySubject`).
-/// The agents-view notice anchors its dismissal horizon there, so the
-/// notice, its horizon, and the reported cluster always describe the same
-/// incident, even when the window holds several stalls on one subject.
 #[must_use]
 pub fn latest_incident_stall_timeout_by_subject(events: &[IncidentEvent]) -> HashMap<String, i64> {
-  // Grouped in insertion order, like the TS `Map` iteration below.
   let timeouts_by_subject = group_by_subject(
     events
       .iter()

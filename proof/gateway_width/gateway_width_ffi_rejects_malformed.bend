@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW gateway_width_ffi_rejects_malformed
-
 import Base
 import ../../bend/ffi_gateway_width.bend as FGw
 import ../../bend/wire.bend as Wr

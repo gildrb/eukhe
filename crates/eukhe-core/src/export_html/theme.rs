@@ -1,20 +1,13 @@
 use eukhe_theme::{ExportSurface, Palette, Rgb, Token};
 
-/// The CSS variables plus the three background colors the export template
-/// substitutes.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct ExportTheme {
-  /// The `:root` custom-property block (`--token: #rrggbb;` per line).
   pub(crate) theme_vars: String,
   pub(crate) body_bg: Rgb,
   pub(crate) container_bg: Rgb,
   pub(crate) info_bg: Rgb,
 }
 
-/// The page, card and info backgrounds a theme without an `export`
-/// section gets, derived from its user-message surface: a light surface
-/// darkens the page slightly, a dark one darkens page and card more, and
-/// the info row shifts toward a warm tint.
 fn derived_backgrounds(base: Rgb) -> [Rgb; 3] {
   let shifted = |r: u8, g: u8, b: u8| {
     Rgb::new(
@@ -30,8 +23,6 @@ fn derived_backgrounds(base: Rgb) -> [Rgb; 3] {
   }
 }
 
-/// The export theme of `palette`: every token as a `--token` line, and
-/// the export backgrounds (the theme's `export` section, else derived).
 pub(crate) fn export_theme(palette: &Palette) -> ExportTheme {
   let theme_vars = Token::ALL
     .iter()

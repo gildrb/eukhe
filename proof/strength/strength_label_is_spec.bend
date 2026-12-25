@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_label_is_spec
-#
-# PROOF: by cases on verify's label; a passing one through certified, which is
-# the spec's (LS.sg.label).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

@@ -30,33 +30,15 @@ use super::runs::{Checked, SeenModel};
 use super::{Admission, BudgetGate, Held};
 use crate::durable::rlm::now_millis;
 
-/// Chat-template framing charged per locally counted message (as
-/// `output_cap_prompt_tokens` charges it): a tokenizer counts a message's
-/// content, and every template wraps a message in role markers and
-/// separators.
 pub(super) const FRAMING_TOKENS: u64 = 16;
-/// The smallest output cap a work request is offered with.
 const MIN_CAP: u64 = 1024;
-/// Tokens kept for the tool results that follow a response, in the context
-/// of the final answer after it.
 const TOOL_RESERVE: u64 = 4096;
-/// The largest output cap of a final answer.
 const FINAL_CAP: u64 = 2048;
-/// The smallest output cap a final answer is offered with.
 const FINAL_MIN_CAP: u64 = 256;
-/// The longest a final answer may run (B14).
 const FINAL_TIME_MS: u64 = 120_000;
-/// The least time kept for a final answer, before any of the agent's
-/// model requests ended as after (B14), within half the time budget.
 const FINAL_MIN_TIME_MS: u64 = 20_000;
-/// How long a request without a timeout of its own may run.
 pub(super) const DEFAULT_DEADLINE_MS: u64 = 600_000;
 
-/// How long the agent's final answer may run, and so the time its reserve
-/// keeps (B14): [`FINAL_TIME_MS`], a quarter of the time budget
-/// `budget_ms` and twice the agent's longest model request `longest_ms`
-/// (once one ended) at most, but never below [`FINAL_MIN_TIME_MS`]; and
-/// never more than half the time budget.
 fn final_time_ms(budget_ms: Option<u64>, longest_ms: Option<u64>) -> u64 {
   let quarter = budget_ms.map_or(FINAL_TIME_MS, |budget| budget / 4);
   let twice = longest_ms.map_or(FINAL_TIME_MS, |longest| longest.saturating_mul(2));
@@ -64,27 +46,16 @@ fn final_time_ms(budget_ms: Option<u64>, longest_ms: Option<u64>) -> u64 {
   budget_ms.map_or(kept, |budget| kept.min(budget / 2))
 }
 
-/// What bounds the spend of a request to one model: its prices, the
-/// multiplier of the service tier it asks for, how far the provider's
-/// output may pass the cap the request names, and how long the agent's
-/// final answer may run.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct CostFacts<'a> {
   pub cost: &'a ModelCost,
-  /// 1.0: the list price.
   pub price_multiplier: f64,
-  /// Output tokens the provider adds on top of the request's cap (the
-  /// thinking budget of a budget-mode thinking request).
   pub output_extra: u64,
-  /// The model's largest output: no response passes it, whatever the cap.
   pub max_output: u64,
-  /// How long the agent's final answer may run ([`final_time_ms`]).
   pub final_ms: u64,
 }
 
 impl CostFacts<'_> {
-  /// The worst case of one request of `input` tokens under the output
-  /// cap `cap` that may run for `time_ms`.
   pub(super) fn amount(&self, input: u64, cap: u64, time_ms: u64) -> BudgetAmounts {
     let output = cap.saturating_add(self.output_extra).min(self.max_output);
     BudgetAmounts {
@@ -104,9 +75,6 @@ impl CostFacts<'_> {
     }
   }
 
-  /// The worst case of the final answer after a response to `input`
-  /// tokens under the output cap `cap`: its context grew by that
-  /// response and by [`TOOL_RESERVE`] tokens of tool results.
   pub(super) fn final_need(&self, input: u64, cap: u64) -> BudgetAmounts {
     let response = cap.saturating_add(self.output_extra).min(self.max_output);
     self.amount(
@@ -117,12 +85,6 @@ impl CostFacts<'_> {
   }
 }
 
-/// The least a run's first work request and its final-answer reserve ask
-/// under `limits` on any model (B17: the floor limits are refused below
-/// when set): the smallest output cap over an empty context, at no price
-/// (money is the model's, read at the run's first request), the final
-/// answer's time as the time limit and the agent's longest model request
-/// `longest_ms` keep it.
 pub(super) fn least_first(
   limits: &BudgetLimits,
   longest_ms: Option<u64>,
@@ -140,10 +102,6 @@ pub(super) fn least_first(
   )
 }
 
-/// The input tokens of a request over `messages` as the budget bounds
-/// them: the provider's count at the last applicable usage, exact, plus
-/// the real-tokenizer count of the messages after it (of every message
-/// without one), plus [`FRAMING_TOKENS`] per locally counted message.
 pub(super) fn prompt_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> u64 {
   let counted = context_tokens(tokenizer, messages);
   let local = messages.len() - counted.last_usage_index.map_or(0, |index| index + 1);
@@ -152,12 +110,6 @@ pub(super) fn prompt_tokens(tokenizer: &Tokenizer, messages: &[Message]) -> u64 
     .saturating_add(FRAMING_TOKENS.saturating_mul(local as u64))
 }
 
-/// What a work request of `input` tokens offers the ledger: the reserve
-/// `keep` it leaves free (the final answer's worst case after the smallest
-/// cap), and its offers in order with the output cap of each (`caps[i]` is
-/// the cap of `offers[i]`): `want_cap`, then its halves down to
-/// [`MIN_CAP`] (`want_cap` alone when it is smaller), each at
-/// `deadline_ms` (the ledger clips it to what is left).
 pub(super) fn offers(
   facts: &CostFacts<'_>,
   input: u64,
@@ -178,12 +130,6 @@ pub(super) fn offers(
   (keep, caps, amounts)
 }
 
-/// What a request that failed after its provider started answering spent:
-/// the usage the provider reported, its output never below the real-token
-/// count of what streamed (`streamed`), the part past the reported output
-/// at its worst price; `full` (the whole reservation) and its one request
-/// when the provider reported nothing (the ledger holds no request in an
-/// unlimited dimension, whose spend is still counted: B15).
 pub(super) fn failed_spend(
   cost: &ModelCost,
   tokenizer: &Tokenizer,
@@ -213,8 +159,6 @@ pub(super) fn failed_spend(
       cost,
       RequestBound {
         input_tokens: 0,
-        // the hold's tokens (input and output cap) bound the
-        // request's billed input, which picks its price tier
         billed_input_tokens: full.tokens,
         output_cap: missing,
         price_multiplier: 1.0,
@@ -225,13 +169,10 @@ pub(super) fn failed_spend(
   }
 }
 
-/// The key of a deferred response's reservation.
 pub(super) fn deferred_key(handle: &DeferredHandle) -> String {
   format!("{}/{}", handle.provider, handle.id)
 }
 
-/// Whether the request is an agent turn: its transcript declares tools (a
-/// system message with `tools_added`).
 fn declares_tools(context: &TranscriptContext) -> bool {
   context.messages().iter().any(|message| {
     message.as_system().is_some_and(|system| {
@@ -243,22 +184,11 @@ fn declares_tools(context: &TranscriptContext) -> bool {
   })
 }
 
-/// The options of a provider row's request, as the gate reads and changes
-/// them. A row takes one of two option types
-/// ([`SimpleStreamOptions`], [`ProviderStreamOptions`]); an implementation
-/// maps the gate's reads and its two changes (the output cap and the abort
-/// signal through `stream_mut`, no tools through `disable_tools`) onto the
-/// fields its type carries them in.
 pub(super) trait GatedOptions: Clone + Send + 'static {
-  /// The options every chat request shares.
   fn stream(&self) -> &StreamOptions;
-  /// [`Self::stream`], to set the output cap and the abort signal.
   fn stream_mut(&mut self) -> &mut StreamOptions;
-  /// The service tier the request asks for, as the price table names it.
   fn service_tier(&self) -> Option<&str>;
-  /// Output tokens `model`'s provider adds on top of the request's cap.
   fn output_extra(&self, model: &Model) -> u64;
-  /// Make the request call no tool.
   fn disable_tools(&mut self);
 }
 
@@ -275,9 +205,6 @@ impl GatedOptions for SimpleStreamOptions {
     self.stream.service_tier.map(ServiceTier::as_str)
   }
 
-  /// A budget-mode thinking request (Anthropic Messages, Claude on
-  /// Bedrock) thinks on top of the caller's cap; the level's budget
-  /// bounds it for every API.
   fn output_extra(&self, model: &Model) -> u64 {
     self
       .reasoning
@@ -309,13 +236,10 @@ impl GatedOptions for ProviderStreamOptions {
       .or_else(|| self.stream.service_tier.map(ServiceTier::as_str))
   }
 
-  /// The API-specific options name their thinking budget inside the cap.
   fn output_extra(&self, _model: &Model) -> u64 {
     0
   }
 
-  /// Every API reads its tool choice from the `toolChoice` key and takes
-  /// `"none"`.
   fn disable_tools(&mut self) {
     self
       .extra
@@ -323,9 +247,6 @@ impl GatedOptions for ProviderStreamOptions {
   }
 }
 
-/// The idempotency key the harness gave the request (its
-/// [`IDEMPOTENCY_KEY_HEADER`]): the reservation keeps it, so the session
-/// opened after a crash knows what the request it lost left counted.
 fn request_key(options: &impl GatedOptions) -> Option<String> {
   options
     .stream()
@@ -337,7 +258,6 @@ fn request_key(options: &impl GatedOptions) -> Option<String> {
     .and_then(|(_, value)| value.clone())
 }
 
-/// A provider row's stream function over the options type `O`.
 pub(super) type Row<O> =
   Arc<dyn Fn(&Model, &TranscriptContext, O) -> AssistantMessageEventStream + Send + Sync>;
 
@@ -350,20 +270,15 @@ impl From<&Model> for SeenModel {
   }
 }
 
-/// How a sent request's stream ended.
 enum End {
   Done {
     reason: DoneReason,
     message: AssistantMessage,
   },
-  /// An error event, or no terminal event at all.
   Failed(Option<AssistantMessageEvent>),
-  /// The consumer disappeared after dispatch: unknown provider spend stays charged.
   Abandoned,
 }
 
-/// A terminal result supplied without an event still follows the same accounting
-/// and deferred-response rules as its event envelope.
 pub(super) fn terminal_event(message: AssistantMessage) -> AssistantMessageEvent {
   let reason = match message.stop_reason {
     StopReason::Stop => DoneReason::Stop,
@@ -386,7 +301,6 @@ pub(super) fn terminal_event(message: AssistantMessage) -> AssistantMessageEvent
   AssistantMessageEvent::Done { reason, message }
 }
 
-/// One request of an agent that has a budget, on its way through the gate.
 pub(super) struct Request<O> {
   pub(super) gate: Arc<BudgetGate>,
   pub(super) model: Model,
@@ -394,10 +308,6 @@ pub(super) struct Request<O> {
   pub(super) sink: WeakAssistantMessageEventStream,
 }
 
-/// A granted request about to go out: its reservation and what it is for,
-/// the report that granted it, the context it is sent with, and when it
-/// was asked for: its granted time runs from then (the ledger granted it
-/// no earlier), not from when it was sent.
 struct Granted {
   reservation: Reservation,
   use_: Use,
@@ -406,55 +316,32 @@ struct Granted {
   asked: tokio::time::Instant,
 }
 
-/// An agent turn that work no longer fits, on its way to be sent as its
-/// final answer: its input tokens, its `provider/model` label, and the
-/// work it asked for when the deadline cut its granted time.
 struct Finale {
   input: u64,
   target: String,
   again: Option<Again>,
 }
 
-/// The work a turn asked for (its reserve and its offers), asked again
-/// when the turn is stopped at a granted time the deadline cut: what is
-/// left for work is then below a request's floor, so the ledger refuses
-/// it for time and moves the agent to `WrapUp`, as a turn refused for time
-/// (B6).
 struct Again {
   keep: BudgetAmounts,
   offers: Vec<BudgetAmounts>,
 }
 
-/// What a sent request is, for what its stop at its granted time does.
 enum Turn<O> {
-  /// A side request: it ends with the budget's error.
   Side,
-  /// An agent's work turn: stopped, it is sent again as its final answer.
   Work { finale: Finale, options: O },
-  /// An agent's final answer: it ends with the budget's error.
   Final(Opened),
 }
 
-/// What the consumer already holds of the agent's message when its final
-/// answer is sent.
 enum Opened {
-  /// Nothing: the final answer's message is the agent's.
   No,
-  /// The start of a stopped work turn's message, without content: the
-  /// final answer streams into it without a start of its own.
   Yes,
-  /// A stopped work turn's message with the content it streamed: the
-  /// final answer's blocks follow it.
   Streamed(Box<Streamed>),
 }
 
-/// The blocks of a work turn's stream as the consumer saw them start and
-/// end.
 #[derive(Default)]
 struct Seen {
-  /// How many blocks started: the consumer's message holds that many.
   count: usize,
-  /// The blocks started and not ended, in the order they started.
   open: Vec<usize>,
 }
 
@@ -483,28 +370,16 @@ impl Seen {
   }
 }
 
-/// The message of a work turn stopped after it streamed content, which the
-/// consumer holds: the final answer's events are rebased into it, its
-/// block `i` at `offset + i`, on the work turn's own live partial.
 struct Streamed {
-  /// The work turn's live message, shared with the consumer.
   partial: Partial,
-  /// What `partial` holds: the streamed blocks, then the final answer's.
   shown: AssistantMessage,
-  /// How many blocks streamed.
   offset: usize,
 }
 
 impl Streamed {
-  /// The stopped work turn's message `partial` of the `seen` blocks: its
-  /// open text and thinking end as they streamed (pushed to `sink`); an
-  /// open tool call stays unfinished (no event ends a call without
-  /// completing it), and no tool call of it is ever run.
   fn cut(partial: Partial, seen: Seen, sink: &WeakAssistantMessageEventStream) -> Self {
     let mut shown = partial.snapshot();
     if shown.content.len() > seen.count {
-      // Blocks the provider made and never told: the consumer has
-      // none of them.
       shown.content.truncate(seen.count);
       partial.replace(&shown);
     }
@@ -531,9 +406,6 @@ impl Streamed {
     }
   }
 
-  /// The final answer's `event` as an event of the stopped turn's
-  /// message: its block rebased past the streamed ones, on that
-  /// message's partial.
   fn follow(&mut self, mut event: AssistantMessageEvent) -> AssistantMessageEvent {
     let offset = self.offset;
     let shown = &mut self.shown;
@@ -592,7 +464,6 @@ impl Streamed {
         *content_index += offset;
         partial
       }
-      // No block: nothing to rebase.
       AssistantMessageEvent::Start { .. }
       | AssistantMessageEvent::Done { .. }
       | AssistantMessageEvent::Error { .. } => return event,
@@ -602,9 +473,6 @@ impl Streamed {
     event
   }
 
-  /// The final answer's `message` as the agent's whole message: the text
-  /// and thinking that streamed before the stop, then its own content.
-  /// The stopped turn's tool calls are left out: they never run.
   fn finish(&self, mut message: AssistantMessage) -> AssistantMessage {
     let answer = std::mem::take(&mut message.content);
     message.content = self.shown.content[..self.offset]
@@ -620,8 +488,6 @@ impl Streamed {
   }
 }
 
-/// Make `shown`'s fields but its content those of the final answer's
-/// message `answer`.
 fn follow_fields(shown: &mut AssistantMessage, answer: &AssistantMessage) {
   let AssistantMessage {
     content: _,
@@ -664,8 +530,6 @@ fn follow_fields(shown: &mut AssistantMessage, answer: &AssistantMessage) {
   shown.timing.clone_from(timing);
 }
 
-/// Make `shown` follow `answer` after a change to its block `index` only
-/// (a delta): that block grows by what it gained.
 fn follow_block(
   shown: &mut AssistantMessage,
   answer: &AssistantMessage,
@@ -708,20 +572,12 @@ fn follow_block(
   follow_fields(shown, answer);
 }
 
-/// Make `shown` the streamed blocks, then `answer` whole.
 fn follow_all(shown: &mut AssistantMessage, answer: &AssistantMessage, offset: usize) {
   shown.content.truncate(offset);
   shown.content.extend(answer.content.iter().cloned());
   follow_fields(shown, answer);
 }
 
-/// A work turn stopped at its granted time, on its way to be sent again as
-/// the agent's final answer: its context and options, what the consumer
-/// holds of its message, and the budget as it was left. The final answer
-/// is sent with the stopped turn's context, without what streamed: a cut
-/// response is no message a provider takes back (its thinking unsigned,
-/// its tool call without a result), and the final answer's reserve was
-/// counted for that context.
 struct Stopped<O> {
   context: TranscriptContext,
   options: O,
@@ -731,8 +587,6 @@ struct Stopped<O> {
 }
 
 impl<O: GatedOptions> Request<O> {
-  /// End the request without sending it (or after the budget stopped
-  /// it): `text` is its error, with the typed budget refusal.
   fn refuse(&self, text: String) {
     self.fail(
       ErrorReason::Error,
@@ -801,8 +655,6 @@ impl<O: GatedOptions> Request<O> {
     });
   }
 
-  /// Send the request as it came: the session has no budget after all
-  /// (its ledger file holds no record).
   async fn pass(&self, context: &TranscriptContext, mut options: O) {
     if self.cancelled(&options) {
       return;
@@ -825,19 +677,14 @@ impl<O: GatedOptions> Request<O> {
     self.sink.end(inner.result().now_or_never());
   }
 
-  /// The model's output limit: its catalog's, else its window.
   fn max_output(&self) -> u64 {
     if self.model.max_tokens == 0 {
-      // The catalog names no output limit: the window bounds it.
       self.model.context_window.max(MIN_CAP)
     } else {
       self.model.max_tokens
     }
   }
 
-  /// What bounds the spend of this request with `options`; the final
-  /// answer's time from the budget as last read and the agent's longest
-  /// model request (B14).
   fn cost_facts(&self, options: &O) -> CostFacts<'_> {
     let model = &self.model;
     let budget_ms = self
@@ -858,7 +705,6 @@ impl<O: GatedOptions> Request<O> {
     }
   }
 
-  /// Reserve, send what was granted, forward its events and settle.
   pub(super) async fn run(self, context: TranscriptContext, mut options: O) {
     if self.cancelled(&options) {
       return;
@@ -895,7 +741,6 @@ impl<O: GatedOptions> Request<O> {
     let (use_, keep) = if agent_turn {
       self.gate.set_keep(own_keep);
       self.gate.step_started(now_millis());
-      // offers always starts with the requested cap.
       let first = offered[offered.len() - 1];
       *self
         .gate
@@ -949,8 +794,6 @@ impl<O: GatedOptions> Request<O> {
         offers,
       }) => {
         options.stream_mut().max_tokens = Some(caps[reservation.index]);
-        // The agent reads that it runs low in its next request: this
-        // one is built.
         let turn = if agent_turn {
           if reservation.low {
             let keep = self.gate.keep();
@@ -958,12 +801,9 @@ impl<O: GatedOptions> Request<O> {
               notices::low_text(&report, keep)
             });
           }
-          // Ask again only when the deadline cut the granted time.
           if reservation.amount.time_ms < offers[reservation.index].time_ms {
             finale.again = Some(Again { keep, offers });
           }
-          // A stopped turn's final answer needs the options without
-          // this request's stop signal.
           Turn::Work {
             finale,
             options: options.clone(),
@@ -984,7 +824,6 @@ impl<O: GatedOptions> Request<O> {
         if !agent_turn {
           return self.refuse(notices::request_refused(short));
         }
-        // An agent turn: its final answer, from what the reserve kept.
         return self
           .final_answer(context, options, &tokenizer, finale, Opened::No, |cap| {
             notices::wrap_up_text(short, &report, cap)
@@ -1011,11 +850,6 @@ impl<O: GatedOptions> Request<O> {
     }
   }
 
-  /// What the final answer of a work turn stopped at its granted time is
-  /// told: the dimension the agent is short in and the budget. A turn
-  /// whose granted time the deadline cut asks for its work `again`,
-  /// which the ledger refuses for time: the agent is in `WrapUp`, short of
-  /// time, before its final answer.
   async fn stopped_short(
     &self,
     target: &str,
@@ -1039,8 +873,6 @@ impl<O: GatedOptions> Request<O> {
       .await;
     match asked {
       Ok(Admission::Refused { short, report }) => (short, report),
-      // Budget was added since the turn was granted: work fits again,
-      // but the turn is cut. The grant goes back unspent.
       Ok(Admission::Granted {
         reservation,
         report,
@@ -1059,11 +891,6 @@ impl<O: GatedOptions> Request<O> {
     }
   }
 
-  /// Send the agent's turn as its final answer: the same context with
-  /// `notice` (of the answer's output cap) as its last message, no tools,
-  /// at most [`FINAL_CAP`] output tokens, reserved as the final answer
-  /// from what the reserve kept, and told to the user as the wrap-up
-  /// notice.
   async fn final_answer(
     self,
     context: TranscriptContext,
@@ -1076,7 +903,6 @@ impl<O: GatedOptions> Request<O> {
     if self.cancelled(&options) {
       return;
     }
-    // The work it asked for was asked again, if at all, before.
     let Finale {
       input,
       target,
@@ -1090,7 +916,6 @@ impl<O: GatedOptions> Request<O> {
         final_caps.push(cap);
       }
     }
-    // The notice with the largest cap is the longest one.
     let longest = Message::User(UserMessage {
       content: UserContent::Text(notice(final_caps[0])),
       timestamp: now_millis(),
@@ -1144,8 +969,6 @@ impl<O: GatedOptions> Request<O> {
           context,
           asked: asked_at,
         };
-        // A final answer is no work turn: it is never stopped into
-        // another.
         self
           .send(granted, tokenizer, options, Turn::Final(opened))
           .await;
@@ -1153,13 +976,6 @@ impl<O: GatedOptions> Request<O> {
     }
   }
 
-  /// Send a granted request, forward its events, and settle it once:
-  /// a response at its usage, a deferred one when its fetch ends, a
-  /// request its provider never started at one request, one that failed
-  /// after it started at what the provider reported (whole when it
-  /// reported nothing). A work turn stopped at its granted time ends
-  /// nothing: it comes back as [`Stopped`], its streamed text and
-  /// thinking closed.
   async fn send(
     &self,
     granted: Granted,
@@ -1175,8 +991,6 @@ impl<O: GatedOptions> Request<O> {
       asked,
     } = granted;
     let model = &self.model;
-    // A budget with a deadline stops the request at its granted time,
-    // counted from when it was asked for.
     let stop_at = report
       .deadline_ms
       .map(|_| asked + Duration::from_millis(reservation.amount.time_ms));
@@ -1199,10 +1013,7 @@ impl<O: GatedOptions> Request<O> {
     };
     tokio::pin!(stop);
     let mut timed_out = false;
-    // The live message of the response, from the provider's `Start`:
-    // without one the provider never began to answer.
     let mut started: Option<Partial> = None;
-    // Whether a content block reached the consumer, and which.
     let mut content = false;
     let mut seen = Seen::default();
     let end = loop {
@@ -1262,8 +1073,6 @@ impl<O: GatedOptions> Request<O> {
     drop(events);
     drop(response);
 
-    // Settle before the consumer sees the end: its next request finds
-    // what this one did not spend free again.
     let (spend, last) = match end {
       End::Abandoned => {
         let spend = match &started {
@@ -1289,8 +1098,6 @@ impl<O: GatedOptions> Request<O> {
         reason,
         mut message,
       } => {
-        // The response comes later, through its handle: the
-        // reservation stays open until the fetch settles it.
         if let (DoneReason::Deferred, Some(handle)) = (reason, message.deferred.as_ref()) {
           self.gate.park_deferred(deferred_key(handle), held);
           self
@@ -1298,8 +1105,6 @@ impl<O: GatedOptions> Request<O> {
             .push(AssistantMessageEvent::Done { reason, message });
           return None;
         }
-        // Only an agent's own response updates its longest request
-        // (B14) and whether its last reply was a final answer.
         if !matches!(turn, Turn::Side) {
           let ms = sent.elapsed().as_millis();
           self
@@ -1329,8 +1134,6 @@ impl<O: GatedOptions> Request<O> {
           },
           Some(partial) => {
             let streamed = partial.snapshot();
-            // The provider puts what it counted on its error;
-            // without one, the live message carries it.
             let reported = last
               .as_ref()
               .and_then(AssistantMessageEvent::terminal_message)

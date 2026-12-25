@@ -24,12 +24,10 @@ use crate::session::SessionResult;
 use crate::storage::MemoryStorage;
 use crate::types::{EntryRecord, SubmissionStatus};
 
-/// TS `EchoParameters`: `Type.Object({ text: Type.Optional(Type.String()) })`.
 pub(crate) fn echo_parameters() -> TSchema {
   Type::object([("text", Type::optional(Type::string()))])
 }
 
-/// TS `tool(name, execute)`.
 pub(crate) fn tool<F, Fut>(name: &str, execute: F) -> Arc<ToolRegistration>
 where
   F: Fn(PiJsonValue, Arc<dyn ToolExecutionApi>, Context) -> Fut + Send + Sync + 'static,
@@ -38,7 +36,6 @@ where
   tool_with(name, execute, |_| {})
 }
 
-/// TS `tool(name, execute, extra)`: `extra` sets the optional fields.
 pub(crate) fn tool_with<F, Fut>(
   name: &str,
   execute: F,
@@ -54,7 +51,6 @@ where
   define_tool(registration)
 }
 
-/// A result with empty content (TS `{ content: [] }`).
 pub(crate) fn empty_content() -> ToolExecutionResult {
   ToolExecutionResult {
     output: Some(Vec::new()),
@@ -62,7 +58,6 @@ pub(crate) fn empty_content() -> ToolExecutionResult {
   }
 }
 
-/// A tool-calling answer with one call per `(name, args, id)`.
 pub(crate) fn calls(list: &[(&str, serde_json::Value, &str)]) -> AssistantMessage {
   faux_assistant_message(
     list
@@ -81,7 +76,6 @@ pub(crate) fn calls(list: &[(&str, serde_json::Value, &str)]) -> AssistantMessag
   )
 }
 
-/// TS `DONE`.
 pub(crate) fn done() -> AssistantMessage {
   faux_assistant_message(
     vec![faux_text("done")],
@@ -89,7 +83,6 @@ pub(crate) fn done() -> AssistantMessage {
   )
 }
 
-/// What [`run`] returns.
 pub(crate) struct Run {
   pub(crate) harness: Harness,
   pub(crate) root: Conversation,
@@ -97,16 +90,12 @@ pub(crate) struct Run {
   pub(crate) status: SubmissionStatus,
 }
 
-/// Runs after opening, before the input is submitted.
 pub(crate) type Prepare = Box<dyn FnOnce(Harness, Conversation) -> BoxFuture<'static, ()> + Send>;
 
-/// Queue `responses`, open a chat over fresh storage, submit `go`, and wait
-/// for it to settle.
 pub(crate) async fn run(setup: &ChatSetup, responses: Vec<FauxResponseStep>) -> Run {
   run_with(setup, responses, None, None).await
 }
 
-/// [`run`] with a `prepare` step and the chat's environment.
 pub(crate) async fn run_with(
   setup: &ChatSetup,
   responses: Vec<FauxResponseStep>,
@@ -130,7 +119,6 @@ pub(crate) async fn run_with(
   }
 }
 
-/// Submit `content` as input and wait for it to settle.
 pub(crate) async fn submit_and_wait(
   conversation: &Conversation,
   content: &str,
@@ -145,7 +133,6 @@ pub(crate) async fn submit_and_wait(
   settled.state.status()
 }
 
-/// The tool result messages of `entries`, in order.
 pub(crate) fn results(entries: &[EntryRecord]) -> Vec<ToolResultMessage> {
   entries
     .iter()
@@ -157,7 +144,6 @@ pub(crate) fn results(entries: &[EntryRecord]) -> Vec<ToolResultMessage> {
     .collect()
 }
 
-/// Text items as text, other items as `[type]`, joined by `|`.
 pub(crate) fn content_text(content: &[UserContentBlock]) -> String {
   content
     .iter()
@@ -169,7 +155,6 @@ pub(crate) fn content_text(content: &[UserContentBlock]) -> String {
     .join("|")
 }
 
-/// TS `resultText(message)`.
 pub(crate) fn result_text(message: &ToolResultMessage) -> String {
   content_text(&message.content)
 }

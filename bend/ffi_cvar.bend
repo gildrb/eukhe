@@ -1,32 +1,6 @@
-# ffi_cvar: the entries of the command language (bend/cvar.bend: expand,
-# press) in the compiled Bend core. Rust (crates/eukhe-bend/src/rules/
-# cvar.rs) numbers the aliases and keeps every command that is not a run
-# of an alias aside: such a command crosses as `CToggle{i}`, i its place
-# in Rust's list (the model passes every command that is not a run
-# through unchanged: alias_runs_body, alias_expands_in_order), and a run
-# crosses as `CRun{n}`, n the alias's number (its place in the table, or a
-# number past the table for a name the table does not hold).
-#
-# Wire (crates/eukhe-bend/WIRE.md):
-#   Val     = tag 0 VNat (Nat) | 1 VBool (Bool)
-#   Cmd     = tag 0 CSet (Nat, Val) | 1 CToggle (Nat) | 2 CRun (Nat)
-#             | 3 CGone (Nat)
-#   Alias   = a record (name: Nat, body: List<Cmd>)
-#   KeyBind = a record (key: Nat, cmds: List<Cmd>)
-#   Exp     = tag 0 Flat (List<Cmd>) | 1 Cycle (Nat) | 2 Unknown (Nat)
-#
-# call (`expand`): request a record (aliases: List<Alias>, cmds:
-# List<Cmd>); reply the Exp of Cv.expand(cmds, aliases).
-# stepper (`press`): open with a record (binds: List<KeyBind>, aliases:
-# List<Alias>), reply empty; each step is a key (a Nat), its reply the Exp
-# of Cv.press(binds, key, aliases); the table never changes.
-
 import Base
 import ./wire.bend as W
 import ./cvar.bend as Cv
-
-# Values
-# ------
 
 def put_val(v: Cv.Val, rest: String) -> String:
   match v:
@@ -67,9 +41,6 @@ def get_val.go(r: W.Dec<Nat>) -> W.Dec<Cv.Val>:
 
 def get_val(s: String) -> W.Dec<Cv.Val>:
   get_val.go(W.get_nat(s))
-
-# Commands
-# --------
 
 def put_cmd(c: Cv.Cmd, rest: String) -> String:
   match c:
@@ -146,9 +117,6 @@ def put_cmds(cs: List<&2, Cv.Cmd>, rest: String) -> String:
 def get_cmds(s: String) -> W.Dec<List<&2, Cv.Cmd>>:
   W.get_list(~Cv.Cmd, ~get_cmd, s)
 
-# Aliases and binds
-# -----------------
-
 def put_alias(a: Cv.Alias, rest: String) -> String:
   match a:
     case Cv.Alias{n, b}:
@@ -193,9 +161,6 @@ def get_bind.key(r: W.Dec<Nat>) -> W.Dec<Cv.KeyBind>:
 def get_bind(s: String) -> W.Dec<Cv.KeyBind>:
   get_bind.key(W.get_nat(s))
 
-# Expansions
-# ----------
-
 def put_exp(e: Cv.Exp, rest: String) -> String:
   match e:
     case Cv.Flat{cs}:
@@ -204,9 +169,6 @@ def put_exp(e: Cv.Exp, rest: String) -> String:
       W.put_nat(1n, W.put_nat(n, rest))
     case Cv.Unknown{n}:
       W.put_nat(2n, W.put_nat(n, rest))
-
-# The expand request
-# ------------------
 
 type Xreq is Data:
   Xreq{aliases: List<&2, Cv.Alias>, cmds: List<&2, Cv.Cmd>}
@@ -252,14 +214,9 @@ def ffi.go(r: W.Dec<Xreq>) -> String:
     case W.Bad{}:
       W.err("cvar: malformed expand request")
 
-# expand: the alias table and a command list in, the expansion out
 def ffi(input: String) -> String:
   ffi.go(get_xreq(input))
 
-# The press stepper
-# -----------------
-
-# the binds and the aliases of a press table, or a refused open
 type St is Data:
   Table{binds: List<&2, Cv.KeyBind>, aliases: List<&2, Cv.Alias>}
   Refused{}
@@ -298,7 +255,6 @@ def open.go(r: W.Dec<St>) -> St & String:
     case W.Bad{}:
       (Refused{}, W.err("cvar: malformed press table"))
 
-# open: the press table in; the reply is empty
 def open(input: String) -> St & String:
   open.go(get_table(input))
 
@@ -313,7 +269,6 @@ def step.key(+bs: List<&2, Cv.KeyBind>, +as: List<&2, Cv.Alias>, r: W.Dec<Nat>) 
     case W.Bad{}:
       (Table{bs, as}, W.err("cvar: malformed key"))
 
-# step: a key in, the expansion of its press out; the table stays
 def step(st: St, input: String) -> St & String:
   match st:
     case Table{+bs, +as}:

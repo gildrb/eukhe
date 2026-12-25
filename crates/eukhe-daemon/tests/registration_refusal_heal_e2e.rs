@@ -13,8 +13,6 @@ mod process;
 use daemon::{daemon_command, supervisor_command};
 use process::Daemon;
 
-// The timeout panic path cannot wait on the child; the test process exits
-// immediately afterwards, reaping it.
 fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   let daemon = Daemon::spawn_listening(
     supervisor_command(socket, agent_dir).env(
@@ -42,8 +40,6 @@ fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
   script_path
 }
 
-/// Liveness that ignores zombies (a re-parented child nobody reaps keeps
-/// its /proc entry until the status is collected).
 fn process_alive(pid: u32) -> bool {
   let Ok(stat) = std::fs::read_to_string(format!("/proc/{pid}/stat")) else {
     return false;
@@ -55,7 +51,6 @@ fn process_alive(pid: u32) -> bool {
   !state.starts_with('Z') && !state.starts_with('X')
 }
 
-/// Pids whose parent is `ppid` (the supervisor's worker children).
 fn child_pids_of(ppid: u32) -> Vec<u32> {
   let mut pids = Vec::new();
   let entries = std::fs::read_dir("/proc").expect("read /proc");
@@ -81,7 +76,6 @@ fn child_pids_of(ppid: u32) -> Vec<u32> {
   pids
 }
 
-/// Wait until the pid is gone or the deadline passes.
 fn wait_gone(pid: u32, deadline: Instant) -> bool {
   while process_alive(pid) {
     if Instant::now() >= deadline {
@@ -92,13 +86,10 @@ fn wait_gone(pid: u32, deadline: Instant) -> bool {
   true
 }
 
-/// End a possibly-stopped worker by force (SIGKILL reaches a stopped
-/// process; SIGTERM does not deliver while it is stopped).
 fn force_kill(pid: u32) {
   let _ = Command::new("kill").arg("-9").arg(pid.to_string()).status();
 }
 
-/// The one worker child of `daemon_pid`, awaited within a bounded window.
 fn the_one_worker_of(daemon_pid: u32) -> u32 {
   let deadline = Instant::now() + Duration::from_secs(10);
   loop {
@@ -114,8 +105,6 @@ fn the_one_worker_of(daemon_pid: u32) -> u32 {
   }
 }
 
-/// The active id a create response answered (the summary's `id`, the same
-/// field a pane attaches by).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (String, Value) {
   client.send_command(request_id, &json!({ "type": "create", "config": config }));
   let created = client.read_response(request_id);
@@ -128,7 +117,6 @@ fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (Str
   (id, created)
 }
 
-/// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
   client.send_command(
     request_id,
@@ -142,9 +130,6 @@ fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
     .to_string()
 }
 
-/// Run one scripted turn to completion so the worker sits idle holding its
-/// session lease (the create reply alone is enough for the lease, but the
-/// completed turn makes the file a real transcript).
 fn run_one_turn(client: &mut Client, id: &str, request_id: &str) {
   client.send_command(
     request_id,
@@ -158,13 +143,6 @@ fn run_one_turn(client: &mut Client, id: &str, request_id: &str) {
   assert_eq!(done["success"], true, "scripted turn failed: {done}");
 }
 
-/// A refused registration retires the worker: a supervisor that holds no
-/// descriptor for the identity answers `worker_register` with the
-/// unknown-worker error, and the worker — which before the self-heal
-/// retried forever, holding whatever it held with no daemon able to reach
-/// it — runs its graceful close and exits instead. The refusal is also
-/// observable: the daemon logs it (the box incident left it silent) and
-/// emits its `daemon event`.
 #[test]
 fn a_refused_registration_retires_the_worker() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -240,8 +218,6 @@ fn a_refused_registration_retires_the_worker() {
   }
   let _ = worker.wait();
 
-  // The refusal leaves the worker's own socket behind it: a graceful
-  // exit owns its endpoint file.
   assert!(
     !eukhe_types::platform::endpoints::endpoint_exists(&dir.path().join("orphan.sock")),
     "the retired worker cleaned up its own socket"
@@ -249,14 +225,6 @@ fn a_refused_registration_retires_the_worker() {
   let _ = std::fs::remove_file(dir.path().join("orphan.sock"));
 }
 
-/// The box incident, end to end: a supervisor dies over a live worker,
-/// the worker's descriptor is destroyed (the pre-reap stop pass's exact
-/// on-disk state), and the next daemon cycle must not leave the worker
-/// as an invisible lease holder — it dies (the self-heal retires it
-/// wherever the boot reap cannot enumerate processes), the lease
-/// releases, and the session file resumes through a fresh registered
-/// worker: the create over the held file succeeds instead of answering
-/// the "session is currently open in another instance of Eukhe" refusal.
 #[test]
 fn a_descriptorless_leftover_dies_and_its_session_resumes() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -329,16 +297,10 @@ fn a_descriptorless_leftover_dies_and_its_session_resumes() {
     .to_string();
   run_one_turn(&mut client, &resumed_id, "p2");
 
-  // Teardown: the resumed worker dies with the daemon's guard.
   let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
   drop(daemon2);
 }
 
-/// A stop whose worker misses the routed `shutdown` must not strand it:
-/// the per-session stop shares the terminal-stop contract — the
-/// descriptor dies only with a provably-gone process, and a live worker
-/// gets the SIGTERM -> SIGKILL escalation instead of an invisible
-/// lease-holder's life sentence.
 #[test]
 // One linear scenario (create, freeze, stop, resume); splitting it would
 // only scatter the steps the assertions depend on.
@@ -359,8 +321,6 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
       "sessionDir": sessions_dir.to_string_lossy(),
       "script": script_path.to_string_lossy(),
   });
-  // A client-owned session: its owner's stop is the per-session stop
-  // that must escalate past a wedged worker.
   client.send_command(
     "c1",
     &json!({
@@ -437,8 +397,6 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
     panic!("the stopped worker outlived its stop — the per-session stop must escalate (SIGKILL) instead of stranding a live lease holder");
   }
 
-  // The frozen worker's lease released with its death: the session file
-  // opens again instead of answering the hold refusal.
   client.send_command(
     "r1",
     &json!({
@@ -459,7 +417,6 @@ fn an_owned_stop_kills_a_worker_that_missed_the_shutdown() {
     .to_string();
   run_one_turn(&mut client, &resumed_id, "p2");
 
-  // Teardown: the resumed worker dies with the daemon's guard.
   let _ = client.reader.get_ref().shutdown(std::net::Shutdown::Both);
   drop(daemon);
 }

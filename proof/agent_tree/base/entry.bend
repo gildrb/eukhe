@@ -1,12 +1,3 @@
-# eukhe: lemmas of the entry proofs of area agent_tree
-# (bend/ffi_agent_tree.bend): a spelled request that fits reads back
-# (ate.reads: each field by the wire's round trips, a list by
-# wire_list_reads_items, a node by induction on it with fuel: the node
-# reader's fuel, the length of its input, is at least ate.need of the node,
-# ate.len_node), and the entry's answer is the spec's spelling of the
-# model's decision (ate.reply: each encoder is the spec's speller) that
-# never opens with 'E' (ate.answer_ok)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
@@ -22,10 +13,6 @@ import ../../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../../wire/wire_list_reads_items.bend as PWireListReadsItems
 import ../../wire/wire_nat_not_err.bend as PWireNatNotErr
 
-# Bool
-# ----
-
-# True is not False
 def ate.absurdT(-G: Type, e: {True{} == False{} : Bool}) -> G:
   Logic.absurd(G, Equal.sym(Bool, True{}, False{}, e))
 
@@ -46,11 +33,6 @@ def ate.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b ==
 def ate.and_t(-a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ea) : {Bool.and(_, b) == True{} : Bool}
   eb
-
-# Round trip: the fields
-# ----------------------
-# Each lemma is stated as the rewrite it is used for: the answer Got{x,
-# rest} on the left, the decoder on the spelling on the right.
 
 def ate.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
@@ -91,9 +73,6 @@ def ate.status(st: T.Status, rest: String) -> {Wr.Got{st, rest} == FAt.get_statu
       {==}
     case T.Cancelled{}:
       {==}
-
-# Round trip: the lists
-# ---------------------
 
 def ate.bools.items(xs: List<&2, Bool>, +rest: String) -> {Wr.Got{xs, rest} == LawsBase.wire_items(~Bool, ~Wr.get_bool, List.length(&2, Bool, xs), AgentTree.w_bools.items(xs, rest)) : Wr.Dec<List<&2, Bool>>}:
   match xs:
@@ -155,9 +134,6 @@ def ate.path(+ps: List<&2, T.Dir>, +rest: String, fc: {AgentTree.fit_path(ps) ==
   %ate.nat(n, s1, fc) : {Wr.Got{ps, rest} == LawsBase.wire_read_list.count(~T.Dir, ~FAt.get_dir, _) : Wr.Dec<List<&2, T.Dir>>}
   ate.path.items(ps, rest)
 
-# Round trip: info, node
-# ----------------------
-
 def ate.info(i: T.Info, +rest: String, h: {AgentTree.fit_info(i) == True{} : Bool}) -> {Wr.Got{i, rest} == FAt.get_info(AgentTree.w_info(i, rest)) : Wr.Dec<T.Info>}:
   match i:
     case T.Info{+st, +sc, +lim, +sp, +dl, +p}:
@@ -187,8 +163,6 @@ def ate.info(i: T.Info, +rest: String, h: {AgentTree.fit_info(i) == True{} : Boo
       %ate.patch(p, rest, f5) : {v == FAt.get_info.patch(st, sc, lim, sp, dl, _) : Wr.Dec<T.Info>}
       {==}
 
-# the fuel a node needs: one for a leaf; for a split two more than its
-# children's
 def ate.need(t: T.Node) -> Nat:
   match t:
     case T.Leaf{i}:
@@ -196,7 +170,6 @@ def ate.need(t: T.Node) -> Nat:
     case T.Split{i, own, l, r}:
       1n+1n+Nat.add(ate.need(l), ate.need(r))
 
-# a spelled node that fits reads back with any fuel f of at least its need
 def ate.node(t: T.Node, +rest: String, f: Nat, h: {AgentTree.fit_node(t) == True{} : Bool}, le: {Nat.is_le(ate.need(t), f) == True{} : Bool}) -> {FAt.get_node.go(f, FAt.AtHead{FAt.get_head(AgentTree.w_node(t, rest))}) == Wr.Got{t, rest} : Wr.Dec<T.Node>}:
   match t:
     case T.Leaf{+i}:
@@ -238,9 +211,6 @@ def ate.node(t: T.Node, +rest: String, f: Nat, h: {AgentTree.fit_node(t) == True
               %Equal.sym(Wr.Dec<T.Node>, FAt.get_node.go(g2, FAt.AtHead{FAt.get_head(rr)}), Wr.Got{r, rest}, ate.node(r, rest, g2, fr, le_r)) : {FAt.get_node.join(i, own, l, _) == v : Wr.Dec<T.Node>}
               {==}
 
-# Fuel: a spelling only grows its rest
-# ------------------------------------
-
 def ate.grow_go(g: Nat, q: Nat, +acc: String) -> {Nat.is_le(String.length(acc), String.length(Wr.put_nat.go(g, q, acc))) == True{} : Bool}:
   match g:
     case 0n:
@@ -265,7 +235,6 @@ def ate.grow_bool(b: Bool, +rest: String) -> {Nat.is_le(String.length(rest), Str
     case False{}:
       LNat.le_succ(String.length(rest))
 
-# a <= b <= c
 def ate.tr(+a: Nat, +b: Nat, +c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc: {Nat.is_le(b, c) == True{} : Bool}) -> {Nat.is_le(a, c) == True{} : Bool}:
   LNat.le_trans(a, b, c, ab, bc)
 
@@ -281,7 +250,6 @@ def ate.grow_bools(+xs: List<&2, Bool>, +rest: String) -> {Nat.is_le(String.leng
   +s1 = AgentTree.w_bools.items(xs, rest)
   ate.tr(String.length(rest), String.length(s1), String.length(Wr.put_nat(List.length(&2, Bool, xs), s1)), ate.grow_bools.items(xs, rest), ate.grow_nat(List.length(&2, Bool, xs), s1))
 
-# a tag then a Nat
 def ate.grow_two(+k: Nat, +n: Nat, +rest: String) -> {Nat.is_le(String.length(rest), String.length(Wr.put_nat(k, Wr.put_nat(n, rest)))) == True{} : Bool}:
   +s1 = Wr.put_nat(n, rest)
   ate.tr(String.length(rest), String.length(s1), String.length(Wr.put_nat(k, s1)), ate.grow_nat(n, rest), ate.grow_nat(k, s1))
@@ -328,7 +296,6 @@ def ate.grow_info(i: T.Info, +rest: String) -> {Nat.is_le(String.length(rest), S
       +l1 = ate.tr(String.length(rest), String.length(s2), String.length(s1), l2, ate.grow_bools(sc, s2))
       ate.tr(String.length(rest), String.length(s1), String.length(s0), l1, ate.grow_nat(AgentTree.status_tag(st), s1))
 
-# the spelling of t before rest is at least need(t) longer than rest
 def ate.len_node(t: T.Node, +rest: String) -> {Nat.is_le(Nat.add(ate.need(t), String.length(rest)), String.length(AgentTree.w_node(t, rest))) == True{} : Bool}:
   match t:
     case T.Leaf{+i}:
@@ -344,14 +311,10 @@ def ate.len_node(t: T.Node, +rest: String) -> {Nat.is_le(Nat.add(ate.need(t), St
       %LNat.add_assoc_r(nl, nr, lr) : {Nat.is_le(_, ln) == True{} : Bool}
       ate.tr(Nat.add(nl, Nat.add(nr, lr)), Nat.add(nl, String.length(rr)), ln, LNat.ps.le_mono(nl, Nat.add(nr, lr), String.length(rr), ate.len_node(r, rest)), ate.tr(Nat.add(nl, String.length(rr)), String.length(y), ln, ate.len_node(l, rr), gy))
 
-# a spelled node that fits reads back
 def ate.node_top(+t: T.Node, +rest: String, h: {AgentTree.fit_node(t) == True{} : Bool}) -> {FAt.get_node(AgentTree.w_node(t, rest)) == Wr.Got{t, rest} : Wr.Dec<T.Node>}:
   +s = AgentTree.w_node(t, rest)
   +n = ate.need(t)
   ate.node(t, rest, String.length(s), h, ate.tr(n, Nat.add(n, String.length(rest)), String.length(s), LNat.le_add_right(n, String.length(rest)), ate.len_node(t, rest)))
-
-# Round trip: bounds, view, event, request
-# ----------------------------------------
 
 def ate.bounds(b: T.Bounds, +rest: String, h: {AgentTree.fit_bounds(b) == True{} : Bool}) -> {Wr.Got{b, rest} == FAt.get_bounds(AgentTree.w_bounds(b, rest)) : Wr.Dec<T.Bounds>}:
   match b:
@@ -444,9 +407,6 @@ def ate.ev(e: T.Ev, +rest: String, h: {AgentTree.fit_ev(e) == True{} : Bool}) ->
       %ate.nat(now, rest, h) : {Wr.Got{T.EvTick{now}, rest} == FAt.get_ev.tick(_) : Wr.Dec<T.Ev>}
       {==}
 
-# Round trip: help leaves, crown, crown event
-# -------------------------------------------
-
 def ate.help(h: C.Help, +rest: String, f: {AgentTree.fit_help(h) == True{} : Bool}) -> {Wr.Got{h, rest} == FAt.get_help(AgentTree.w_help(h, rest)) : Wr.Dec<C.Help>}:
   match h:
     case C.Help{+at, +st, +lim, +sp, +dl}:
@@ -534,7 +494,6 @@ def ate.cev(e: C.CEv, +rest: String, h: {AgentTree.fit_cev(e) == True{} : Bool})
       %ate.bool(ok, rest) : {g == FAt.get_cev.end_ok(k, _) : Wr.Dec<C.CEv>}
       {==}
 
-# a spelled request that fits reads back, the rest untouched
 def ate.reads(q: FAt.Req, +rest: String, h: {AgentTree.fit_req(q) == True{} : Bool}) -> {FAt.get_req(AgentTree.w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FAt.Req>}:
   match q:
     case FAt.QStep{+b, +c, +e}:
@@ -574,9 +533,6 @@ def ate.reads(q: FAt.Req, +rest: String, h: {AgentTree.fit_req(q) == True{} : Bo
       %ate.crown(c, AgentTree.w_path(p, rest), fc) : {FAt.get_req.free(_) == g : Wr.Dec<FAt.Req>}
       %ate.path(p, rest, fp) : {FAt.get_req.free_path(c, _) == g : Wr.Dec<FAt.Req>}
       {==}
-
-# The reply: each encoder is the spec's speller
-# ---------------------------------------------
 
 def ate.w_mnat(m: Maybe<&2, Nat>, rest: String) -> {FAt.put_mnat(m, rest) == AgentTree.w_mnat(m, rest) : String}:
   match m:
@@ -635,7 +591,6 @@ def ate.w_action(a: T.Action) -> {FAt.action_tag(a) == AgentTree.action_tag(a) :
     case T.Waits{}:
       {==}
 
-# the list writer's loop answers the count and the spec's items
 def ate.bools_go(xs: List<&2, Bool>, -rest: String) -> {Wr.put_list.go(~Bool, ~Wr.put_bool, xs, rest) == (List.length(&2, Bool, xs), AgentTree.w_bools.items(xs, rest)) : Nat & String}:
   match xs:
     case Nil{}:
@@ -769,7 +724,6 @@ def ate.w_mlim(m: Maybe<&2, T.Lim>) -> {FAt.put_mlim(m) == AgentTree.w_mlim(m) :
       %Equal.sym(String, FAt.put_lim(l, ""), AgentTree.w_lim(l, ""), ate.w_lim(l, "")) : {Wr.put_nat(1n, _) == AgentTree.w_mlim(Some{l}) : String}
       {==}
 
-# the entry's answer is the spec's spelling of the model's decision
 def ate.reply(q: FAt.Req) -> {FAt.answer(q) == AgentTree.w_reply(q) : String}:
   match q:
     case FAt.QStep{+b, +c, +e}:
@@ -787,7 +741,6 @@ def ate.reply(q: FAt.Req) -> {FAt.answer(q) == AgentTree.w_reply(q) : String}:
     case FAt.QFree{+c, +p}:
       ate.w_mlim(C.cfree(c, p))
 
-# no spelled decision opens with 'E'
 def ate.cstep_ok(s: C.CStep) -> {LawsBase.wire_opens_err(AgentTree.w_cstep(s)) == False{} : Bool}:
   match s:
     case C.CTook{c}:

@@ -12,15 +12,12 @@ use crate::harness::tests::support::{add_hooks, add_tool, generation_task};
 use crate::harness::types::GenerationHooks;
 use crate::types::SubmissionStatus;
 
-/// Final answers that hand the next step to the user.
 const HAND_OFFS: [&str; 2] = [
   "Done in my local copy; checks pass.\n\nNext: say \"ship it\" and I will commit, push and \
      deploy the change.",
   "Next: check the page in your browser, then tell me if I should commit.",
 ];
 
-/// A session whose `pending_work` hook answers `pending`, and that offers
-/// the tool `tick`.
 fn setup_with_pending(pending: bool) -> ChatSetup {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   add_tool(&setup.registry, tool("tick", |n| format!("tick {n}")), None).unwrap();
@@ -37,13 +34,6 @@ fn setup_with_pending(pending: bool) -> ChatSetup {
   setup
 }
 
-/// The Rust side of laws `stop_stand_answers_once`,
-/// `stop_stand_sends_no_request` (laws/stop.bend): a stop the walk lets
-/// stand (`stop::walk` `Pick::Stands`) with text is read as the answer
-/// (`Reply::Text`, no note, no cause). The run ends after its one request
-/// with exactly one assistant message, that answer, with no error, and
-/// sends no further request once it settled: the scripted second reply
-/// stays unused.
 #[tokio::test]
 async fn an_answer_that_hands_off_to_the_user_ends_the_run_after_one_request() {
   for answer in HAND_OFFS {
@@ -95,21 +85,11 @@ async fn an_answer_while_work_runs_is_a_pause_that_stands() {
   assert_eq!(setup.faux.get_pending_response_count(), 1);
 }
 
-/// Replies the output limit cut in the middle of their text: plain text,
-/// and text with tool-call markup the cut left unreadable.
 const CUT: [&str; 2] = [
   "Here is the whole plan: first",
   "I will look.\n<tool_call>{\"name\": \"tick\", \"argum",
 ];
 
-/// The Rust side of laws `stop_cut_text_stands_with_room` and
-/// `stop_cut_kept_answers_once` (laws/stop/cut.bend: a truncated turn that
-/// delivered text is kept while the window has room). Regression
-/// (v0.10.67): the harness failed such a reply ("did not take the cut text
-/// as the answer") and asked again with a note. The run ends after its one
-/// request: its one assistant message keeps the cut text and the stop
-/// reason length, with no error, whatever else the text holds, and no
-/// request with a note follows (the scripted second reply stays unused).
 #[tokio::test]
 async fn a_reply_cut_at_the_output_limit_with_room_in_the_window_is_kept_as_the_answer() {
   for cut in CUT {
@@ -167,7 +147,6 @@ async fn a_reply_of_only_thinking_is_no_answer_and_the_run_goes_on() {
   );
 }
 
-/// The round note of a run capped at 3 rounds, `left` rounds left.
 fn round_note(left: u32) -> String {
   let rounds = match left {
     0 => {

@@ -10,13 +10,7 @@ pub(super) enum PreparedEvent {
   HostRequest(super::host_requests::PreparedHostRequestTask),
 }
 
-// ---------------------------------------------------------------------------
-// Event dispatch
-// ---------------------------------------------------------------------------
-
 impl Inner {
-  /// Only registration runs early. The owned future remains unpolled until
-  /// this action reaches its original place in the protocol stream.
   pub(super) fn prepare_event(
     self: &Arc<Self>,
     event: Event,
@@ -96,7 +90,6 @@ impl Inner {
           .await;
       }
       Event::Result { id, text } => {
-        // A long value arrives in several frames, in order.
         if let Some(execution) = self.execution_for(Some(&id)) {
           lock(&execution.buffers)
             .result
@@ -119,7 +112,6 @@ impl Inner {
           });
           buffers.status = ExecuteStatus::Error;
         } else if id.is_none() {
-          // A protocol-level error without a cell id is runtime noise.
           self.append_diagnostic(&format!("protocol error: {evalue}"));
         }
       }
@@ -133,8 +125,6 @@ impl Inner {
             let mut buffers = lock(&execution.buffers);
             if !super::reply_succeeded(&fields) && buffers.status == ExecuteStatus::Ok {
               buffers.status = ExecuteStatus::Error;
-              // State requests report failures as a done reason
-              // without an error event.
               buffers.error =
                 fields
                   .get("reason")
@@ -150,7 +140,6 @@ impl Inner {
           self.finish_active_execution(&execution);
           return;
         }
-        // A done outside the active execution settles its waiter.
         let waiter = lock(&self.guarded).pending_done_waiters.remove(&id);
         if let Some(tx) = waiter {
           let _ = tx.send(());
@@ -159,8 +148,6 @@ impl Inner {
     }
   }
 
-  /// stdout/stderr events: attributed to the active execution when the id
-  /// matches, otherwise buffered as background output.
   async fn route_stream(&self, id: Option<&str>, stream: StreamName, text: String) {
     self
       .stream_bytes
@@ -179,9 +166,7 @@ impl Inner {
     }
   }
 
-  /// display events: attachments, sent agent messages, late or live.
   async fn dispatch_display(&self, id: Option<&str>, data: &Value) {
-    // A settled cell keeps receiving late agent messages via its handler.
     let Some(execution) = self.execution_for(id) else {
       self.dispatch_late_sent_agent_message(id, data);
       return;
@@ -250,7 +235,6 @@ impl Guarded {
 }
 
 impl ActiveExecution {
-  /// One stdout/stderr chunk of this request, into its sink.
   async fn emit(&self, stream: StreamName, text: String) {
     match &self.opts.output {
       OutputSink::Retain => {

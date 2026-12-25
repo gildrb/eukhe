@@ -9,10 +9,8 @@
 #![cfg_attr(test, allow(clippy::float_cmp))]
 
 pub mod admission;
-pub mod agent_messaging;
-mod html;
-// RLM kernel subsystem: persistent IPython kernel lifecycle.
 pub mod agent_log;
+pub mod agent_messaging;
 pub mod auth;
 pub mod autonomous;
 pub(crate) mod autoresearch;
@@ -20,6 +18,7 @@ pub mod child_workspace;
 pub mod cron;
 pub mod durable;
 pub mod export_html;
+mod html;
 pub mod image_dimensions;
 pub mod kernel;
 pub mod mcp;

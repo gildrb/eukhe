@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_wait_zero_step
-# A base of 0 doubles to 0, and a cap of 0 caps every step at 0: the step
-# is 0 (rz.step_zero), and the jitter under a step of 0 is 0.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

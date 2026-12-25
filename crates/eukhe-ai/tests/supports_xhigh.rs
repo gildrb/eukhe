@@ -76,7 +76,6 @@ fn does_not_include_xhigh_or_max_for_claude_sonnet_4_5() {
   assert!(!levels.contains(&"max"));
 }
 
-/// TS `it.each`: one case per model id.
 #[test]
 fn includes_xhigh_for_openai_codex_models() {
   for model_id in [
@@ -96,7 +95,6 @@ fn includes_xhigh_for_openai_codex_models() {
   }
 }
 
-/// TS `it.each`: one case per model id.
 #[test]
 fn includes_xhigh_and_max_for_openai_models() {
   for model_id in [
@@ -114,7 +112,6 @@ fn includes_xhigh_and_max_for_openai_models() {
   }
 }
 
-/// `OpenAI` and Codex reject reasoning.effort "none" for GPT-6.1 Sol.
 #[test]
 fn does_not_support_off_for_gpt_6_1_sol() {
   let expected: [(&str, &[&str]); 3] = [
@@ -215,7 +212,6 @@ fn excludes_thinking_off_for_moonshot_kimi_k2_7_code_models() {
   }
 }
 
-/// TS `it.each`: one case per provider.
 #[test]
 fn uses_the_verified_effort_options_for_kimi_k3() {
   for provider in ["moonshotai", "moonshotai-cn"] {

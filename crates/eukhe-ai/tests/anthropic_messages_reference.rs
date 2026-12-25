@@ -75,7 +75,6 @@ async fn capture(
 
 fn expected(reference: &str) -> Value {
   let mut value: Value = serde_json::from_str(reference).expect("reference");
-  // The pi user agent embeds the host OS; compare against this host's.
   if value["headers"]["user-agent"]
     .as_str()
     .is_some_and(|agent| agent.starts_with("pi "))
@@ -94,7 +93,6 @@ async fn api_key_thinking_long_cache_tool_choice() {
         json!({"thinkingEnabled": true, "thinkingBudgetTokens": 500, "cacheRetention": "long", "temperature": 0.5, "toolChoice": "any", "metadata": {"user_id": "u"}}),
     )
     .await;
-  // String comparison: key order is part of the wire format.
   assert_eq!(actual.to_string(), expected(r#"{"url":"https://api.anthropic.com/v1/messages?beta=true","headers":{"accept":"application/json","anthropic-beta":"interleaved-thinking-2025-05-14","anthropic-dangerous-direct-browser-access":"true","anthropic-version":"2023-06-01","content-type":"application/json","user-agent":"pi (linux 6.18.50; x64)","x-api-key":"sk-test"},"body":{"model":"claude-x","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"thinking","thinking":"hm","signature":"sig"},{"type":"text","text":"ok"},{"type":"tool_use","id":"call|1","name":"read","input":{"path":"a"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call|1","content":"data","is_error":false}]},{"role":"user","content":[{"type":"text","text":"next"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAA"},"cache_control":{"type":"ephemeral","ttl":"1h"}}]}],"max_tokens":1000,"stream":true,"system":[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral","ttl":"1h"}}],"tools":[{"name":"read","description":"Read","eager_input_streaming":true,"input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"cache_control":{"type":"ephemeral","ttl":"1h"}}],"thinking":{"type":"enabled","budget_tokens":500,"display":"summarized"},"metadata":{"user_id":"u"},"tool_choice":{"type":"any"}}}"#).to_string());
   assert_eq!(error, r#"400 {"error":{"message":"stop"}}"#);
 }
@@ -134,7 +132,6 @@ async fn openrouter_session_affinity() {
     json!({"cacheRetention": "short"}),
   )
   .await;
-  // String comparison: key order is part of the wire format.
   assert_eq!(actual.to_string(), expected(r#"{"url":"https://api.anthropic.com/v1/messages?beta=true","headers":{"accept":"application/json","anthropic-dangerous-direct-browser-access":"true","anthropic-version":"2023-06-01","content-type":"application/json","user-agent":"pi (linux 6.18.50; x64)","x-api-key":"sk-test","x-session-id":"s1"},"body":{"model":"claude-x","messages":[{"role":"user","content":"hi"},{"role":"assistant","content":[{"type":"text","text":"hm"},{"type":"text","text":"ok"},{"type":"tool_use","id":"call_1","name":"read","input":{"path":"a"}}]},{"role":"user","content":[{"type":"tool_result","tool_use_id":"call_1","content":"data","is_error":false}]},{"role":"user","content":[{"type":"text","text":"next"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AAA"},"cache_control":{"type":"ephemeral"}}]}],"max_tokens":1000,"stream":true,"system":[{"type":"text","text":"Be brief.","cache_control":{"type":"ephemeral"}}],"tools":[{"name":"read","description":"Read","eager_input_streaming":true,"input_schema":{"type":"object","properties":{"path":{"type":"string"}},"required":["path"]},"cache_control":{"type":"ephemeral"}}]}}"#).to_string());
   assert_eq!(error, r#"400 {"error":{"message":"stop"}}"#);
 }

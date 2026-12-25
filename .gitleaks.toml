@@ -1,6 +1,3 @@
-# The secrets scan (.github/scripts/ci_local.py, both hooks): the gitleaks
-# default rules, less the test fixtures below. Each fixture is a fake
-# credential that a test needs; add a path here only for such a fixture.
 [extend]
 useDefault = true
 

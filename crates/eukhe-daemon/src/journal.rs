@@ -8,12 +8,8 @@ use std::path::{Path, PathBuf};
 
 pub(crate) const RECOVERY_JOURNAL_SUFFIX: &str = ".recovery.jsonl";
 
-/// The suffix of a worker's process group journal
-/// (`eukhe_types::platform::group_journal`).
 const GROUP_JOURNAL_SUFFIX: &str = ".groups.jsonl";
 
-/// The worker's process group journal, beside its recovery journal: the
-/// worker writes it, its supervisor reaps it once the worker is gone.
 pub(crate) fn group_journal_path(recovery_journal: &Path) -> PathBuf {
   let name = recovery_journal
     .file_name()
@@ -38,22 +34,9 @@ pub(crate) fn append_record(path: &Path, record: &Value) -> Result<()> {
   Ok(())
 }
 
-/// Whether the temp journal's data rides a full sync before the rename
-/// onto its path: each variant is the sync class its TS counterpart (or
-/// Rust-native owner) carries.
 #[derive(Debug, Clone, Copy)]
 pub(crate) enum Finalize {
-  /// Temp file synced before the rename (TS `writeFileAtomicSync` with
-  /// `fsync: true`; the Rust-native terminal-compaction journal keeps
-  /// the same belt).
   Synced,
-  /// Rename with an UNSYNCED temp (TS
-  /// `worker-recovery-journal.ts` compact: `writeFileSync` + plain
-  /// `renameSync` — no temp fsync): the OS carries the temp
-  /// data to the rename. Durability is owned by the append path — the
-  /// compacted form holds only records the append path already made
-  /// durable, so a lost compact falls back to the append-only history,
-  /// which replays identically.
   Bare,
 }
 
@@ -86,14 +69,10 @@ pub struct WorkerRecoveryRecord {
   pub busy: bool,
   pub operation: String,
   pub recorded_at: String,
-  /// Why the worker gave the session up, when it did.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub failure: Option<WorkerFailure>,
 }
 
-/// Why a worker gave its session up: the typed cause the supervisor reads
-/// from the journal when the worker exits, and reports while it revives
-/// the session.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq, thiserror::Error)]
 #[serde(
   tag = "kind",
@@ -101,9 +80,6 @@ pub struct WorkerRecoveryRecord {
   rename_all_fields = "camelCase"
 )]
 pub enum WorkerFailure {
-  /// The durable Harness failed (a Storage error closed its Session).
-  /// The revival reopens the session from Storage, where its run and
-  /// queued inputs survive.
   #[error("durable session failed: {error}")]
   HarnessFailed { error: String },
 }
@@ -125,20 +101,13 @@ fn parse_worker_records(path: &Path) -> HashMap<String, WorkerRecoveryRecord> {
   latest
 }
 
-/// Port of `WorkerRecoveryJournal`: latest busy/operation per active session
-/// (the durable session resumes its own queue; no queue snapshot rides here).
 pub struct WorkerRecoveryJournal {
   path: std::path::PathBuf,
   latest: HashMap<String, WorkerRecoveryRecord>,
 }
 
 impl WorkerRecoveryJournal {
-  /// Open the worker journal at `path`, creating its parent directory
-  /// when needed.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the parent directory cannot be created.
   pub fn open(path: &Path) -> Result<Self> {
     if let Some(parent) = path.parent() {
       fs::create_dir_all(parent)?;
@@ -149,23 +118,11 @@ impl WorkerRecoveryJournal {
     })
   }
 
-  /// Read the latest worker record per active session straight from a
-  /// journal file.
-  ///
   /// # Errors
-  ///
-  /// Never errors: a missing or unreadable journal reads as an empty
-  /// set (the `Result` wrapper keeps the reading seam uniform).
   pub fn read_latest(path: &Path) -> Result<Vec<WorkerRecoveryRecord>> {
     Ok(parse_worker_records(path).into_values().collect())
   }
 
-  /// Does the journal prove live work at the worker's last exit? A plain
-  /// supervisor startup adopts a dead worker only when this holds (a
-  /// restart must not mass-revive historical sessions): a latest `busy`
-  /// record marks an in-flight turn or an admitted-but-undelivered
-  /// prompt/queue lane. An unreadable journal proves nothing —
-  /// uncertainty must not revive a session.
   #[must_use]
   pub fn read_interrupted(path: &Path) -> bool {
     parse_worker_records(path)
@@ -173,11 +130,6 @@ impl WorkerRecoveryJournal {
       .any(|record| record.busy)
   }
 
-  /// The newest `busy` record's `recorded_at`, when the journal proves
-  /// live work: the timestamp the boot-revival gate ages the evidence
-  /// against (an old busy record is residue of an era that already
-  /// ended, not interrupted work this boot must heal). A journal with
-  /// no busy record answers `None`.
   #[must_use]
   pub fn latest_busy_recorded_at(path: &Path) -> Option<String> {
     parse_worker_records(path)
@@ -196,16 +148,7 @@ impl WorkerRecoveryJournal {
       .collect()
   }
 
-  /// Settle every busy session to idle with `operation` (the give-up
-  /// belt): a supervisor that gave up on a worker records the verdict
-  /// in the same journal a later boot would read as revival evidence —
-  /// stale busy evidence must not outlive the give-up that superseded
-  /// it, or every boot re-storms the slot the cap already condemned.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the journal cannot be opened or a settle
-  /// record cannot be appended.
   pub fn settle_busy_records(path: &Path, operation: &str) -> Result<()> {
     let mut journal = Self::open(path)?;
     for record in journal.busy_records() {
@@ -220,13 +163,7 @@ impl WorkerRecoveryJournal {
     Ok(())
   }
 
-  /// Record the latest busy/operation state for an active session; an
-  /// unchanged record is skipped.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the record cannot be serialized or appended,
-  /// or when the all-idle compaction fails.
   pub fn record(
     &mut self,
     active_session_id: &str,
@@ -246,13 +183,7 @@ impl WorkerRecoveryJournal {
     })
   }
 
-  /// Record that the worker gave the active session up with `failure`.
-  /// The record is busy: the session's work was interrupted, and its
-  /// revival resumes it from Storage.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the record cannot be serialized or appended.
   pub fn record_failure(
     &mut self,
     active_session_id: &str,
@@ -271,15 +202,7 @@ impl WorkerRecoveryJournal {
     })
   }
 
-  /// Record every busy session's latest record again with a new
-  /// `recorded_at`, so the revival age of its busy evidence counts from
-  /// now. A busy worker calls this every
-  /// [`crate::timeouts::BUSY_REFRESH_MS`]. The file stays bounded: the
-  /// next all-idle record compacts it.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a record cannot be serialized or appended.
   pub fn refresh_busy(&mut self) -> Result<()> {
     for previous in self.busy_records() {
       let record = WorkerRecoveryRecord {
@@ -292,15 +215,7 @@ impl WorkerRecoveryJournal {
     Ok(())
   }
 
-  /// The busy refresh tick of a session with work: every busy record
-  /// again with a new `recorded_at` ([`Self::refresh_busy`]), and, when
-  /// this session's latest record is idle or missing (work after a run's
-  /// end record: an auto-compaction, a queued input, a background job), a
-  /// new busy record, so the work is revived after a crash.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a record cannot be serialized or appended.
   pub fn refresh_session_busy(
     &mut self,
     active_session_id: &str,
@@ -324,8 +239,6 @@ impl WorkerRecoveryJournal {
     )
   }
 
-  /// The worker failure a session's latest record carries, if any: why
-  /// the worker that wrote the journal last gave its session up.
   #[must_use]
   pub fn read_failure(path: &Path) -> Option<WorkerFailure> {
     parse_worker_records(path)

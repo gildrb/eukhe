@@ -192,8 +192,6 @@ fn heartbeats_exit_plan(exit: KeyCode) -> Vec<HeadlessStep> {
     wait_render(" 1 heartbeat"),
     alt_a(),
     HeadlessStep::WaitMs(150),
-    // The dock's focus starts on the subagents section (the default
-    // selection): one right steps onto the Heartbeates item.
     key(KeyCode::Right),
     HeadlessStep::WaitMs(150),
     key(KeyCode::Enter),
@@ -207,13 +205,9 @@ fn heartbeats_exit_plan(exit: KeyCode) -> Vec<HeadlessStep> {
 
 fn shells_exit_plan(exit: KeyCode) -> Vec<HeadlessStep> {
   vec![
-    // The barrier pins the panel's content (its row); the
-    // navigation steps the rendered groups, empty ones included.
     wait_render(" 1 shell"),
     alt_a(),
     HeadlessStep::WaitMs(150),
-    // Subagents -> Heartbeates -> the Shells item: one press, one
-    // rendered group.
     key(KeyCode::Right),
     HeadlessStep::WaitMs(150),
     key(KeyCode::Right),

@@ -18,15 +18,9 @@ eukhe-client = { path = "../eukhe-client" }
 eukhe-tui = { path = "../eukhe-tui" }
 eukhe-gateway = { path = "../eukhe-gateway" }
 eukhe-dashboard = { path = "../eukhe-dashboard" }
-# S9 local tiny models: `tiny-models`, `translate`, `say`, `transcribe`,
-# and the hidden `tiny-worker` entry (the ONNX engine, run-time dlopen).
 eukhe-tiny = { path = "../eukhe-tiny" }
 eukhe-tiny-onnx = { path = "../eukhe-tiny-onnx" }
-# `eukhe workspace`: jj-lib workspaces (one checkout per agent), snapshotted on
-# demand, merged without blocking, undone in one operation.
 eukhe-jj = { path = "../eukhe-jj" }
-# The durable agent session the print/json/rpc modes run on (submissions,
-# event streams, faux-script models, chord contexts).
 eukhe-durable = { workspace = true }
 eukhe-ai = { workspace = true }
 eukhe-chord = { workspace = true }
@@ -37,26 +31,15 @@ anyhow = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 thiserror = { workspace = true }
-# The subscription logins' paste validation (the authorization URL's state,
-# the code query the flow receives).
 url = "2"
-# `eukhe login --key`: the hidden API-key prompt on a terminal (raw mode,
-# key events); the TUI already builds it.
 crossterm = "0.28"
-# `eukhe update`: the release download (the client and TLS stack the
-# workspace already builds), its sha256 check, and unpacking its `.tar.xz`
-# (liblzma built from its bundled source: no system library at run time).
 reqwest = { version = "0.12", default-features = false, features = ["rustls-tls"] }
 sha2 = "0.10"
 liblzma = { version = "0.4", default-features = false, features = ["static"] }
 tar = { version = "0.4", default-features = false }
-# The SRI hash (`sha256-<base64>`) of the nix/release.json pin.
 base64 = "0.22"
 tracing = { workspace = true }
-# `eukhe gateway` and `eukhe dashboard` are long-running foreground modes:
-# their log lines (tracing events) go to stderr.
 tracing-subscriber = { version = "0.3", default-features = false, features = ["fmt", "std"] }
-# The binary's global allocator (see the workspace manifest).
 mimalloc.workspace = true
 
 [[bin]]
@@ -65,24 +48,12 @@ path = "src/main.rs"
 
 [dev-dependencies]
 tempfile = "3"
-# The e2e edits name each file version by its tag (`file_hash`).
 eukhe-docs = { path = "../eukhe-docs" }
-# Safe libc types/constants only (the pty harness's termios snapshot, signal
-# numbers); the syscalls go through nix/rustix.
 libc = "0.2"
 futures = { workspace = true }
-# `user`: the unit tests' never-touch guard reads the account's own home
-# (passwd), whatever HOME a test sets. `poll`: the irreversible pty e2e
-# waits until the pty is readable.
 nix = { version = "0.29", features = ["term", "signal", "fs", "socket", "user", "poll"] }
-# The safe calls nix lacks: TIOCSCTTY (the pty child's controlling-terminal
-# claim), PR_SET_PDEATHSIG (the daemon trampoline), and ptsname; and the
-# shared e2e `Daemon` guard's pidfd tree kill and wait.
 rustix = { version = "1", features = ["process", "pty", "event"] }
-# The dashboard e2e opens the bridge's socket as a tab does.
 tokio-tungstenite = { version = "0.28", default-features = false, features = ["connect"] }
-# The irreversible pty e2e includes the TUI's virtual terminal (vt.rs),
-# which splits graphemes.
 unicode-segmentation = "1"
 
 [lints]

@@ -1,6 +1,3 @@
-# eukhe: lemmas of LAW metric_print_round_trip: the parser on a printed
-# metric line
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -11,10 +8,6 @@ import ../base/dec.bend as AdDec
 import ../base/line.bend as AL
 import ./print.bend as AdPrint
 
-# Spans
-# -----
-
-# the printed digits read back, up to a char that is no digit
 def ad.span_put(+ds: List<&2, Nat>, +rest: String, ok: {SD.digits_ok(ds) == True{} : Bool}, stop: {ArL.span_d(rest) == (Nil{}, rest) : List<&2, Nat> & String}) -> {ArL.span_d(ArD.put_ds(ds, rest)) == (ds, rest) : List<&2, Nat> & String}:
   %Equal.sym(String, ArD.put_ds(ds, rest), SL.spell_ds(ds, rest), AL.al.put_spell(ds, rest)) : {ArL.span_d(_) == (ds, rest) : List<&2, Nat> & String}
   AL.al.span_d_app(ds, rest, ok, stop)
@@ -26,7 +19,6 @@ def ad.some_ne(s: String, ne: {SL.nonempty(s) == True{} : Bool}) -> {ArL.some(s)
     case SCon{c, t}:
       {==}
 
-# `METRIC `, a name and `=`: what follows is read as the value
 def ad.head(+name: String, +v: String, +okn: {Bool.and(SL.nonempty(name), SL.all_name(name)) == True{} : Bool}) -> {ArL.parse(String.append("METRIC ", String.append(name, SCon{'=', v}))) == ArL.pl.sign(" ", name, v) : Maybe<&2, ArL.Parts>}:
   +x = String.append(name, SCon{'=', v})
   +ne = AdDec.ad.and_l(SL.nonempty(name), SL.all_name(name), okn)
@@ -36,10 +28,6 @@ def ad.head(+name: String, +v: String, +okn: {Bool.and(SL.nonempty(name), SL.all
   %Equal.sym(Bool, ArL.some(name), True{}, ad.some_ne(name, ne)) : {ArL.pl.name.ok(_, " ", name, SCon{'=', v}) == ArL.pl.sign(" ", name, v) : Maybe<&2, ArL.Parts>}
   {==}
 
-# The value
-# ---------
-
-# after `=`: the sign, then the first digit
 def ad.sign_lem(-sp: String, -name: String, neg: Bool, +h: Nat, -t: List<&2, Nat>, -r: String, hh: {Nat.is_lt(h, 10n) == True{} : Bool}) -> {ArL.pl.sign(sp, name, ArD.show.sign(neg, ArD.put_ds(h <> t, r))) == ArL.pl.int(sp, name, neg, ArL.span_d(ArD.put_ds(h <> t, r))) : Maybe<&2, ArL.Parts>}:
   match neg:
     case True{}:
@@ -48,12 +36,10 @@ def ad.sign_lem(-sp: String, -name: String, neg: Bool, +h: Nat, -t: List<&2, Nat
       %Equal.sym(Bool, ArL.same_char(ArD.dchar(h), '-'), False{}, AdPrint.ad.dchar_minus(h, hh)) : {ArL.pl.sign.at(_, sp, name, ArD.dchar(h), ArD.put_ds(t, r)) == ArL.pl.int(sp, name, False{}, ArL.span_d(ArD.put_ds(h <> t, r))) : Maybe<&2, ArL.Parts>}
       {==}
 
-# integer digits, then the end
 def ad.int_only(-sp: String, -name: String, -neg: Bool, +h: Nat, +t: List<&2, Nat>, ok: {SD.digits_ok(h <> t) == True{} : Bool}) -> {ArL.pl.int(sp, name, neg, ArL.span_d(ArD.put_ds(h <> t, ""))) == Some{ArL.Parts{sp, name, neg, h <> t, None{}, ""}} : Maybe<&2, ArL.Parts>}:
   %Equal.sym(List<&2, Nat> & String, ArL.span_d(ArD.put_ds(h <> t, "")), (h <> t, ""), ad.span_put(h <> t, "", ok, {==})) : {ArL.pl.int(sp, name, neg, _) == Some{ArL.Parts{sp, name, neg, h <> t, None{}, ""}} : Maybe<&2, ArL.Parts>}
   {==}
 
-# integer digits, a point, fraction digits, then the end
 def ad.int_frac(-sp: String, -name: String, -neg: Bool, +i: List<&2, Nat>, +f: List<&2, Nat>, oi: {SD.digits_ok(i) == True{} : Bool}, of: {SD.digits_ok(f) == True{} : Bool}, ai: {ArL.any_d(i) == True{} : Bool}, af: {ArL.any_d(f) == True{} : Bool}) -> {ArL.pl.int(sp, name, neg, ArL.span_d(ArD.put_ds(i, SCon{'.', ArD.put_ds(f, "")}))) == Some{ArL.Parts{sp, name, neg, i, Some{f}, ""}} : Maybe<&2, ArL.Parts>}:
   %Equal.sym(List<&2, Nat> & String, ArL.span_d(ArD.put_ds(i, SCon{'.', ArD.put_ds(f, "")})), (i, SCon{'.', ArD.put_ds(f, "")}), ad.span_put(i, SCon{'.', ArD.put_ds(f, "")}, oi, {==})) : {ArL.pl.int(sp, name, neg, _) == Some{ArL.Parts{sp, name, neg, i, Some{f}, ""}} : Maybe<&2, ArL.Parts>}
   %Equal.sym(Bool, ArL.any_d(i), True{}, ai) : {ArL.pl.int.ok(_, sp, name, neg, i, SCon{'.', ArD.put_ds(f, "")}) == Some{ArL.Parts{sp, name, neg, i, Some{f}, ""}} : Maybe<&2, ArL.Parts>}
@@ -65,7 +51,6 @@ def ad.fit_len(xs: List<&2, Nat>, fit: {Nat.is_le(SL.dlen(xs), 15n) == True{} : 
   %AdPrint.ad.dlen_len(xs) : {Nat.is_le(_, 15n) == True{} : Bool}
   fit
 
-# no point: the digits are the integer
 def ad.v_int(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, hz: {Nat.is_eq(h, 0n) == False{} : Bool}, +dok: {SD.digits_ok(h <> t) == True{} : Bool}, fit: {Nat.is_le(SL.dlen(h <> t), 15n) == True{} : Bool}) -> {ArL.metric.of(ArL.pl.sign(" ", name, ArD.show(ArD.Dec{neg, h <> t, 0n}))) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, 0n}}} : Maybe<&2, ArL.Kv>}:
   %Equal.sym(Maybe<&2, ArL.Parts>, ArL.pl.sign(" ", name, ArD.show.sign(neg, ArD.put_ds(h <> t, ""))), ArL.pl.int(" ", name, neg, ArL.span_d(ArD.put_ds(h <> t, ""))), ad.sign_lem(" ", name, neg, h, t, "", AdDec.ad.and_l(Nat.is_lt(h, 10n), SD.digits_ok(t), dok))) : {ArL.metric.of(_) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, 0n}}} : Maybe<&2, ArL.Kv>}
   %Equal.sym(Maybe<&2, ArL.Parts>, ArL.pl.int(" ", name, neg, ArL.span_d(ArD.put_ds(h <> t, ""))), Some{ArL.Parts{" ", name, neg, h <> t, None{}, ""}}, ad.int_only(" ", name, neg, h, t, dok)) : {ArL.metric.of(_) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, 0n}}} : Maybe<&2, ArL.Kv>}
@@ -76,7 +61,6 @@ def ad.v_int(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, hz: {Nat.is_
     {==},
     ad.fit_len(h <> t, fit))
 
-# more digits than the scale: the point among them
 def ad.v_more(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, +p: Nat, +hm: {Nat.is_lt(p, ArD.len(t)) == True{} : Bool}, hz: {Nat.is_eq(h, 0n) == False{} : Bool}, +dok: {SD.digits_ok(h <> t) == True{} : Bool}, lt: {SD.last_nz(h <> t) == True{} : Bool}, fit: {Nat.is_le(SL.dlen(h <> t), 15n) == True{} : Bool}) -> {ArL.metric.of(ArL.pl.sign(" ", name, ArD.show.sign(neg, ArD.show.mag(True{}, h <> t, 1n+ArD.len(t), 1n+p)))) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, 1n+p}}} : Maybe<&2, ArL.Kv>}:
   +k = Nat.sub(ArD.len(t), 1n+p)
   +i = {h <> AdPrint.ad.take(k, t) : List<&2, Nat>}
@@ -103,7 +87,6 @@ def ad.v_more(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, +p: Nat, +h
     el,
     ad.fit_len(h <> t, fit))
 
-# no more digits than the scale: `0.`, zeros, then the digits
 def ad.v_less(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, +p: Nat, hm: {Nat.is_lt(p, ArD.len(t)) == False{} : Bool}, hz: {Nat.is_eq(h, 0n) == False{} : Bool}, +dok: {SD.digits_ok(h <> t) == True{} : Bool}, lt: {SD.last_nz(h <> t) == True{} : Bool}, fit: {Nat.is_le(SL.dlen(h <> t), 15n) == True{} : Bool}) -> {ArL.metric.of(ArL.pl.sign(" ", name, ArD.show.sign(neg, ArD.show.mag(False{}, h <> t, 1n+ArD.len(t), 1n+p)))) == Some{ArL.Kv{name, ArD.Dec{neg, h <> t, 1n+p}}} : Maybe<&2, ArL.Kv>}:
   +z = Nat.sub(p, ArD.len(t))
   +f = ArD.cat(ArD.zeros(z), h <> t)
@@ -128,7 +111,6 @@ def ad.v_mag(+name: String, +neg: Bool, +h: Nat, +t: List<&2, Nat>, +p: Nat, mor
     case False{}:
       ad.v_less(name, neg, h, t, p, hm, hz, dok, lt, fit)
 
-# a canonical decimal, printed, reads back as itself
 def ad.value(+name: String, ds: List<&2, Nat>, neg: Bool, +scale: Nat, +c: {SD.canon.ds(neg, ds, scale) == True{} : Bool}, fit: {Nat.is_le(SL.dlen(ds), 15n) == True{} : Bool}) -> {ArL.metric.of(ArL.pl.sign(" ", name, ArD.show(ArD.Dec{neg, ds, scale}))) == Some{ArL.Kv{name, ArD.Dec{neg, ds, scale}}} : Maybe<&2, ArL.Kv>}:
   match ds:
     case Nil{}:

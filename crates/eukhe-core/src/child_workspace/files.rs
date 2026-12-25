@@ -8,7 +8,6 @@ use std::path::{Path, PathBuf};
 
 use crate::workspace_snapshot::git::git_command;
 
-/// The suffix of the copy [`replace`] stages beside its target.
 pub(super) const STAGED_SUFFIX: &str = ".eukhe-handback";
 
 fn optional<T>(
@@ -21,28 +20,20 @@ fn optional<T>(
   }
 }
 
-/// An absent entry is fine during cleanup. A non-directory ancestor
-/// still blocks the operation and must surface as an error.
 pub(super) fn if_present<T>(result: io::Result<T>) -> io::Result<Option<T>> {
   crate::platform::fs::missing(result)
 }
 
-/// A listed source may disappear or lose an ancestor directory before
-/// it is copied, compared or stamped.
 pub(super) fn listed<T>(result: io::Result<T>) -> io::Result<Option<T>> {
   optional(result, gone)
 }
 
-/// The content of one path: a file (the digest of its bytes and its
-/// executable bit) or a symlink (its target). A directory is no content.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum Content {
   File { digest: [u8; 32], executable: bool },
   Link(PathBuf),
 }
 
-/// The content of `path`; `None` when there is no file or symlink (also
-/// when one of its directories is a file).
 pub(super) fn content(path: &Path) -> io::Result<Option<Content>> {
   let Some(meta) = listed(fs::symlink_metadata(path))? else {
     return Ok(None);
@@ -59,22 +50,13 @@ pub(super) fn content(path: &Path) -> io::Result<Option<Content>> {
   }))
 }
 
-/// How [`copy_entry`] made a copy.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Copied {
-  /// No data was copied: the file's extents are shared (a reflink), or
-  /// the entry is a symlink.
   Cloned,
-  /// The bytes were copied: the filesystem cannot share extents here.
   Plain,
-  /// Nothing to copy: no file or symlink at the source (also one gone
-  /// while it was copied: removed or renamed by another process).
   Skipped,
 }
 
-/// Copy the file or symlink `from` to the new path `to`, creating its
-/// directories. A file is cloned (FICLONE on Linux, clonefile on macOS)
-/// where the filesystem shares extents, else copied.
 pub(super) fn copy_entry(from: &Path, to: &Path) -> io::Result<Copied> {
   let Some(meta) = listed(fs::symlink_metadata(from))? else {
     return Ok(Copied::Skipped);
@@ -95,13 +77,9 @@ pub(super) fn copy_entry(from: &Path, to: &Path) -> io::Result<Copied> {
   if clone_file(from, to, &meta).is_ok() {
     return Ok(Copied::Cloned);
   }
-  // `fs::copy` opens `from` before it creates `to`: a source gone since
-  // its metadata leaves no file behind.
   Ok(listed(fs::copy(from, to))?.map_or(Copied::Skipped, |_| Copied::Plain))
 }
 
-/// `error` says the path is not there (any more): no entry, or one of its
-/// directories is no directory.
 fn gone(error: &io::Error) -> bool {
   matches!(
     error.kind(),
@@ -109,7 +87,6 @@ fn gone(error: &io::Error) -> bool {
   )
 }
 
-/// Clone `from` into the new file `to` (its data and its mode).
 #[cfg(target_os = "linux")]
 fn clone_file(from: &Path, to: &Path, meta: &fs::Metadata) -> io::Result<()> {
   let source = fs::File::open(from)?;
@@ -136,7 +113,6 @@ fn destination(to: &Path) -> io::Result<(&Path, &OsStr)> {
   })
 }
 
-/// Clone `from` into the new file `to` (its data and its metadata).
 #[cfg(target_os = "macos")]
 fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
   let (dir, name) = destination(to)?;
@@ -146,7 +122,6 @@ fn clone_file(from: &Path, to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
     .map_err(io::Error::from)
 }
 
-/// No extent clone on this platform: every copy is plain.
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]
 fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> {
   Err(io::Error::new(
@@ -155,11 +130,6 @@ fn clone_file(_from: &Path, _to: &Path, _meta: &fs::Metadata) -> io::Result<()> 
   ))
 }
 
-/// Put `from`'s content at `to` in one step: a copy beside `to` renamed
-/// over it. A crash leaves `to` old or new, never half written; the
-/// copy's name is the same in every run, so the run after a crash removes
-/// the copy it left. A source that vanished is an error, never a removal
-/// of `to`.
 pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
   let (dir, name) = destination(to)?;
   let mut staged_name = OsStr::new(".").to_os_string();
@@ -186,8 +156,6 @@ pub(super) fn replace(from: &Path, to: &Path) -> io::Result<()> {
   }
 }
 
-/// Remove `to` when it is a file or symlink; a target left as a
-/// directory is an error.
 pub(super) fn remove(to: &Path) -> io::Result<()> {
   if let Some(meta) = if_present(fs::symlink_metadata(to))? {
     if meta.is_dir() {
@@ -201,27 +169,16 @@ pub(super) fn remove(to: &Path) -> io::Result<()> {
   Ok(())
 }
 
-/// Which paths a walk lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum Listing {
-  /// Every file and symlink.
   All,
-  /// The files and symlinks the `.gitignore` files in the tree do not
-  /// ignore.
   NotIgnored,
 }
 
-/// The files and symlinks under `dir`, relative to it; `.git` and `.jj`
-/// are never listed.
 pub(super) fn walk(dir: &Path, listing: Listing) -> io::Result<BTreeSet<PathBuf>> {
   walked(dir, listing, Vec::new()).collect()
 }
 
-/// The files and symlinks under `dir` as the walk finds them, relative to
-/// it; `.git` and `.jj` are never listed, nor anything under a path of
-/// `left_out` (relative to `dir`). An entry gone while the walk reads it
-/// (removed or renamed by another process) is not listed; `dir` itself
-/// gone is an error.
 pub(super) fn walked(
   dir: &Path,
   listing: Listing,
@@ -254,11 +211,6 @@ pub(super) fn walked(
   })
 }
 
-/// The paths of the parent workspace a child copies: the tracked and the
-/// untracked, not ignored files of its git work tree under `dir`
-/// ([`git_paths`]), else (no git work tree) the files its `.gitignore`
-/// files do not ignore; never one under a path of `left_out` (relative to
-/// `dir`).
 #[tracing::instrument(level = "debug")]
 pub(super) async fn parent_paths(
   dir: &Path,
@@ -277,9 +229,6 @@ pub(super) async fn parent_paths(
   )
 }
 
-/// The tracked and the untracked, not ignored files of the git work tree
-/// under `dir` (`git ls-files`); `None` when git lists none (no work tree,
-/// or git failed).
 pub(super) async fn git_paths(dir: &Path) -> Option<BTreeSet<PathBuf>> {
   let output = git_command(
     &[

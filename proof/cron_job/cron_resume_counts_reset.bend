@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_resume_counts_reset
-# A case split on the schedule and the status: the model counts a reset
-# exactly for an active or paused interval, the jobs the store's resume
-# answers Resumed.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

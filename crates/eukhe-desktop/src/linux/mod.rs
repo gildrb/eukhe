@@ -24,11 +24,9 @@ use crate::types::{
 };
 
 pub(crate) const BACKEND: BackendKind = BackendKind::X11;
-/// AT-SPI action names are provider-defined: lines list none.
 pub(crate) const ACTION_NAMES: ActionNames = ActionNames::Hidden;
 pub(crate) const OPENS_DOCUMENTS: Support = Support::Unsupported;
 
-/// The display server the session can drive.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Server {
   X11,
@@ -36,8 +34,6 @@ enum Server {
   Absent,
 }
 
-/// `DISPLAY` names an X server (`XWayland` included); a session with only
-/// `WAYLAND_DISPLAY` has none.
 fn server(display: Option<&OsStr>, wayland: Option<&OsStr>) -> Server {
   let set = |value: Option<&OsStr>| value.is_some_and(|value| !value.is_empty());
   match (set(display), set(wayland)) {
@@ -47,7 +43,6 @@ fn server(display: Option<&OsStr>, wayland: Option<&OsStr>) -> Server {
   }
 }
 
-/// The X11 connection and AT-SPI bus of one session.
 pub(crate) struct Backend {
   x: x11::X11,
   bus: a11y::Bus,
@@ -71,8 +66,6 @@ impl Backend {
     Ok(Self { x, bus })
   }
 
-  /// The bus, reconnecting once if it was missing: the bus launcher may
-  /// have started since.
   fn a11y(&mut self) -> Result<&a11y::A11y, Error> {
     if let a11y::Bus::Missing(_) = self.bus {
       self.bus = a11y::Bus::connect(self.x.atspi_address().as_deref());
@@ -140,11 +133,6 @@ impl Backend {
     self.a11y()?.set_value(element, value, delivery)
   }
 
-  /// Background text goes in through the element's editable-text
-  /// interface, needing neither focus nor keys. Background keys go only to
-  /// an element that holds its window's keyboard focus, as GTK 3 reports
-  /// it: a focus request makes toolkits present the window. Takeover
-  /// focuses the element and sends keys.
   pub(crate) fn element_input(
     &mut self,
     element: &AxHandle,

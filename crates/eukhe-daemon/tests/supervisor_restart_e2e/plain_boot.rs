@@ -1,12 +1,5 @@
 use super::*;
 
-/// A plain supervisor boot (no update roster) adopts live workers and
-/// revives only dead ones with durable busy evidence. The idle-at-exit
-/// session completed its turn, so its journal's latest record settled to
-/// `busy: false` (`turn_end` — the state a long-lived daemon accumulates
-/// for every idle session); the busy-at-crash session is killed mid-turn,
-/// so its journal still holds the boot `create` `busy: true` record. Only
-/// the mid-turn one relaunches and re-registers.
 #[test]
 fn plain_boot_revives_only_journal_busy_workers() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -18,7 +11,6 @@ fn plain_boot_revives_only_journal_busy_workers() {
   let mut daemon = spawn_supervisor(&socket, &agent_dir);
   let (mut client, _hello) = Client::connect(&socket);
 
-  // Session 0 settles idle: its one turn completes before the kill.
   let script_idle = dir.path().join("journal-idle.json");
   std::fs::write(
     &script_idle,
@@ -129,13 +121,10 @@ fn plain_boot_revives_only_journal_busy_workers() {
     }
   }
 
-  // Plain boot on the same socket (no update-roster environment).
   let restart_before = eukhe_daemon::util::now_iso();
   let mut daemon2 = spawn_supervisor(&socket, &agent_dir);
   let log_path = eukhe_daemon::paths::daemon_log_path(&socket, &agent_dir);
 
-  // The busy-at-crash session (journal busy=true) relaunches and
-  // re-registers; the idle-at-exit session never does.
   let deadline = Instant::now() + Duration::from_secs(15);
   let registered = loop {
     let registered = distinct(workers_registered_since(&log_path, &restart_before));
@@ -151,8 +140,6 @@ fn plain_boot_revives_only_journal_busy_workers() {
   };
   assert_eq!(registered, vec![busy_session.clone()]);
 
-  // The idle-at-exit session is skipped with a log line and stays off
-  // the roster.
   let skip_line = format!("session worker {idle_session} was idle at exit; not revived");
   let deadline = Instant::now() + Duration::from_secs(5);
   while !std::fs::read_to_string(&log_path)

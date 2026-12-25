@@ -1,17 +1,8 @@
-# eukhe: lemmas the proofs of area theme_pick share: the theme a pick
-# resolves to is the resolution over the candidates; a source's candidates
-# skip the files that do not offer the name and find the first that does;
-# the builtins answer by their names; the cause is the first file that
-# blames the name.
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName
 import ../../laws/theme_pick.bend as ThemePick
 import ../theme/base.bend as LA
-
-# Nat and lists
-# -------------
 
 def pk.add0(k: Nat) -> {k == Nat.add(k, 0n) : Nat}:
   match k:
@@ -41,10 +32,6 @@ def pk.not_t(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool
     case False{}:
       {==}
 
-# The pick's theme
-# ----------------
-
-# the pick reports the resolution it is built on
 def pk.res(r: TName.Res, +ls: List<&2, TChoice.Ld>, +n: String) -> {ThemePick.th.res(TChoice.pick.go(r, ls, n)) == r : TName.Res}:
   match r:
     case TName.Res{id, w}:
@@ -57,15 +44,10 @@ def pk.res(r: TName.Res, +ls: List<&2, TChoice.Ld>, +n: String) -> {ThemePick.th
 def pk.res_pick(+ls: List<&2, TChoice.Ld>, +n: String) -> {ThemePick.th.res(TChoice.pick(ls, n)) == TChoice.pick.res(ls, n) : TName.Res}:
   pk.res(TChoice.pick.res(ls, n), ls, n)
 
-# a name that is not empty resolves by the search
 def pk.nonempty(+src: List<&2, TName.Cand>, +n: String, ne: {String.is_empty(n) == False{} : Bool}) -> {TName.resolve.name(src, n) == TName.find(src, n) : TName.Res}:
   %Equal.sym(Bool, String.is_empty(n), False{}, ne) : {TName.resolve.name.pick(_, src, n) == TName.find(src, n) : TName.Res}
   {==}
 
-# A source's files
-# ----------------
-
-# the file l offers n from the source c0 (custom when True)
 def pk.off(l: TChoice.Ld, +n: String, +c0: Bool) -> Bool:
   match l:
     case TChoice.Fine{m, c}:
@@ -120,13 +102,10 @@ def pk.none_custom(ls: List<&2, TChoice.Ld>, +n: String) -> {ThemePick.th.none.c
       %Equal.sym(Bool, ThemePick.th.none.custom(rest, n), pk.none(rest, n, True{}), pk.none_custom(rest, n)) : {Bool.and(Bool.not(pk.off(l, n, True{})), _) == Bool.and(Bool.not(pk.off(l, n, True{})), pk.none(rest, n, True{})) : Bool}
       {==}
 
-# a candidate that does not resolve n is passed over
 def pk.pass(+nm: String, +id: U32, -rest: List<&2, TName.Cand>, +n: String, -x: TName.Res, he: {String.eq(nm, n) == False{} : Bool}, ih: {TName.find(rest, n) == x : TName.Res}) -> {TName.find(TName.Cand{nm, True{}, id} <> rest, n) == x : TName.Res}:
   %Equal.sym(Bool, String.eq(nm, n), False{}, he) : {TName.find.pick(Bool.and(True{}, _), id, TName.find(rest, n)) == x : TName.Res}
   ih
 
-# one file of a source that does not offer n changes nothing the search
-# finds after it
 def pk.step(l: TChoice.Ld, +c0: Bool, +at: Nat, -rc: List<&2, TName.Cand>, -r: List<&2, TName.Cand>, +n: String, -x: TName.Res, ho: {Bool.not(pk.off(l, n, c0)) == True{} : Bool}, ih: {TName.find(List.append(&2, TName.Cand, rc, r), n) == x : TName.Res})
   -> {TName.find(List.append(&2, TName.Cand, TChoice.cands.of(l, c0, at, rc), r), n) == x : TName.Res}:
   match l:
@@ -143,7 +122,6 @@ def pk.step(l: TChoice.Ld, +c0: Bool, +at: Nat, -rc: List<&2, TName.Cand>, -r: L
     case TChoice.Broke{nm, st}:
       ih
 
-# the files of a source none of which offers n are passed over
 def pk.skip(ls: List<&2, TChoice.Ld>, +c0: Bool, +at: Nat, +r: List<&2, TName.Cand>, +n: String, +no: {pk.none(ls, n, c0) == True{} : Bool})
   -> {TName.find(List.append(&2, TName.Cand, TChoice.cands(ls, c0, at), r), n) == TName.find(r, n) : TName.Res}:
   match ls:
@@ -164,7 +142,6 @@ def pk.hit(+nm: String, +c0: Bool, +at: Nat, -rc: List<&2, TName.Cand>, -r: List
       %Equal.sym(Bool, String.eq(nm, n), True{}, same) : {TName.find.pick(Bool.and(True{}, _), TChoice.file.id(at), TName.find(List.append(&2, TName.Cand, rc, r), n)) == TName.Res{TChoice.file.id(at), False{}} : TName.Res}
       {==}
 
-# the first file of a source that offers n is found, by its index
 def pk.found(pre: List<&2, TChoice.Ld>, +nm: String, +post: List<&2, TChoice.Ld>, +c0: Bool, +at: Nat, +r: List<&2, TName.Cand>, +n: String, +no: {pk.none(pre, n, c0) == True{} : Bool}, same: {String.eq(nm, n) == True{} : Bool})
   -> {TName.find(List.append(&2, TName.Cand, TChoice.cands(List.append(&2, TChoice.Ld, pre, TChoice.Fine{nm, c0} <> post), c0, at), r), n) == TName.Res{TChoice.file.id(Nat.add(List.length(&2, TChoice.Ld, pre), at)), False{}} : TName.Res}:
   match pre:
@@ -176,9 +153,6 @@ def pk.found(pre: List<&2, TChoice.Ld>, +nm: String, +post: List<&2, TChoice.Ld>
       %pk.add_succ(List.length(&2, TChoice.Ld, rest), at) : {TName.find(List.append(&2, TName.Cand, TChoice.cands(List.append(&2, TChoice.Ld, l <> rest, TChoice.Fine{nm, c0} <> post), c0, at), r), n) == TName.Res{TChoice.file.id(_), False{}} : TName.Res}
       pk.step(l, c0, at, TChoice.cands(List.append(&2, TChoice.Ld, rest, TChoice.Fine{nm, c0} <> post), c0, 1n+at), r, n, TName.Res{TChoice.file.id(Nat.add(List.length(&2, TChoice.Ld, rest), 1n+at)), False{}}, ho, ih)
 
-# The builtins
-# ------------
-
 def pk.some_eq(-a: Nat, -k: Nat, h: {Some{a} == Some{k} : Maybe<&2, Nat>}) -> {a == k : Nat}:
   Equal.cong(Maybe<&2, Nat>, Nat, m => Maybe.default(&2, Nat, m, 0n), Some{a}, Some{k}, h)
 
@@ -188,8 +162,6 @@ def pk.res_at(+a: Nat, +k: Nat, h: {Some{a} == Some{k} : Maybe<&2, Nat>}) -> {TN
 def pk.some_none(-A: Data, -a: A, -G: Type, h: {Some{a} == None{} : Maybe<&2, A>}) -> G:
   LA.pt.none_some(A, a, G, Equal.sym(Maybe<&2, A>, Some{a}, None{}, h))
 
-# a name of a builtin finds it, by its index (eukhe, the old name, finds
-# forge's)
 def pk.bi(be: Bool, bf: Bool, b2: Bool, b3: Bool, -r: List<&2, TName.Cand>, +n: String, +k: Nat, h: {ThemePick.th.index.if(be, 0n, ThemePick.th.index.if(bf, 0n, ThemePick.th.index.if(b2, 1n, ThemePick.th.index.if(b3, 2n, None{})))) == Some{k} : Maybe<&2, Nat>})
   -> {TName.find.pick(bf, 0, TName.find.pick(be, 0, TName.find.pick(b2, 1, TName.find.pick(b3, 2, TName.find(r, n))))) == TName.Res{U32.from_nat(k), False{}} : TName.Res}:
   match be:
@@ -214,7 +186,6 @@ def pk.bi(be: Bool, bf: Bool, b2: Bool, b3: Bool, -r: List<&2, TName.Cand>, +n: 
                 case False{}:
                   LA.pt.none_some(Nat, k, {TName.find.pick(False{}, 0, TName.find.pick(False{}, 0, TName.find.pick(False{}, 1, TName.find.pick(False{}, 2, TName.find(r, n))))) == TName.Res{U32.from_nat(k), False{}} : TName.Res}, h)
 
-# a name of no builtin passes the builtins over
 def pk.bn(be: Bool, bf: Bool, b2: Bool, b3: Bool, -r: List<&2, TName.Cand>, +n: String, h: {ThemePick.th.index.if(be, 0n, ThemePick.th.index.if(bf, 0n, ThemePick.th.index.if(b2, 1n, ThemePick.th.index.if(b3, 2n, None{})))) == None{} : Maybe<&2, Nat>})
   -> {TName.find.pick(bf, 0, TName.find.pick(be, 0, TName.find.pick(b2, 1, TName.find.pick(b3, 2, TName.find(r, n))))) == TName.find(r, n) : TName.Res}:
   match be:
@@ -234,9 +205,6 @@ def pk.bn(be: Bool, bf: Bool, b2: Bool, b3: Bool, -r: List<&2, TName.Cand>, +n: 
                   pk.some_none(Nat, 2n, {TName.find.pick(False{}, 0, TName.find.pick(False{}, 0, TName.find.pick(False{}, 1, TName.find.pick(True{}, 2, TName.find(r, n))))) == TName.find(r, n) : TName.Res}, h)
                 case False{}:
                   {==}
-
-# The cause
-# ---------
 
 def pk.blames(l: TChoice.Ld, +n: String) -> {TChoice.blames(l, n) == ThemePick.th.blames(l, n) : Bool}:
   match l:

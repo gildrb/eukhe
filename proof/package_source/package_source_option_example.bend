@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW package_source_option_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

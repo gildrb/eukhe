@@ -26,7 +26,6 @@ use crate::utils::stream_failure::{stream_failure_from_stop_reason, ProviderErro
 use crate::utils::text::get_system_message_text;
 use crate::utils::transcript::{collapse_system_messages, get_initial_system_message};
 
-/// Per-API stream metadata. Each adapter owns its tool-call ID sequence.
 #[derive(Debug)]
 pub(crate) struct GoogleApiKind {
   api: KnownApi,
@@ -55,14 +54,7 @@ impl GoogleApiKind {
   }
 }
 
-/// TS `buildParams(model, context, options)`: the `GenerateContentParameters`
-/// handed to `onPayload` and the SDK. The TS `config.abortSignal` is not
-/// part of the JSON; the signal travels to the client separately.
-///
 /// # Errors
-///
-/// Tool constrained-sampling errors, unsupported thinking-level mappings, and
-/// `Request aborted` when the signal has already aborted.
 pub(crate) fn build_params(
   model: &Model,
   context: &TranscriptContext,
@@ -70,8 +62,6 @@ pub(crate) fn build_params(
 ) -> Result<JsonValue, Thrown> {
   let contents = convert_collapsed_messages(model, context);
   let initial_system_message = get_initial_system_message(context.messages());
-  // The stream has already collapsed all tool additions and removals
-  // into the leading system message.
   let current_tools = initial_system_message
     .and_then(|system| system.tools_added.as_deref())
     .unwrap_or_default();
@@ -143,8 +133,6 @@ pub(crate) fn build_params(
   }))
 }
 
-/// A failure of the stream body: a thrown error, or an error finish reason
-/// (kept apart for the eukhe stream-failure diagnostic).
 enum StreamError {
   Thrown(Thrown),
   FinishReason { error: Thrown, raw: Option<String> },
@@ -156,8 +144,6 @@ impl From<Thrown> for StreamError {
   }
 }
 
-/// TS `stream(model, context, options)` of both Google modules.
-/// `create_client` creates the SDK client for a request (TS `createClient...`).
 pub(crate) fn run_google_stream(
   kind: &'static GoogleApiKind,
   model: &Model,
@@ -209,9 +195,6 @@ pub(crate) fn run_google_stream(
   stream
 }
 
-/// eukhe addition: classify a thrown stream error for the stream-failure
-/// diagnostic. `ApiError`s carry the HTTP status and the JSON error body as
-/// their message.
 fn provider_error_for(error: &Thrown) -> ProviderError {
   if let Some(object) = error.downcast_ref::<ErrorObject>() {
     let status = object
@@ -291,8 +274,6 @@ async fn run(
   })
 }
 
-/// The last text or thinking block stays open until a different block
-/// starts or the stream ends. Tool calls emit all three events together.
 fn close_block(output: &AssistantMessage, stream: &AssistantMessageEventStream) {
   if let Some(AssistantContentBlock::Text(text)) = output.content.last() {
     stream.push_partial(output, |partial| AssistantMessageEvent::TextEnd {
@@ -311,7 +292,6 @@ fn close_block(output: &AssistantMessage, stream: &AssistantMessageEventStream) 
   }
 }
 
-/// `value || 0` for a token count.
 fn count(object: &JsonValue, key: &str) -> u64 {
   object.get(key).and_then(JsonValue::as_u64).unwrap_or(0)
 }
@@ -323,7 +303,6 @@ fn handle_chunk(
   output: &mut AssistantMessage,
   stream: &AssistantMessageEventStream,
 ) -> Result<(), Thrown> {
-  // `output.responseId ||= chunk.responseId`.
   if output.response_id.as_deref().is_none_or(str::is_empty) {
     output.response_id = chunk
       .get("responseId")
@@ -449,7 +428,6 @@ fn handle_part(
   }
 }
 
-/// A `functionCall` part: a complete tool call with its three events.
 fn push_tool_call(
   kind: &GoogleApiKind,
   function_call: &JsonValue,
@@ -457,7 +435,6 @@ fn push_tool_call(
   output: &mut AssistantMessage,
   stream: &AssistantMessageEventStream,
 ) {
-  // Generate a unique ID if none is provided or it is a duplicate.
   let name_value = function_call.get("name");
   let tool_call_id = function_call
     .get("id")

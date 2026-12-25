@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW reject_shows_first_40
-#
-# PROOF: the unseen anchors of xs then ys are those of xs (40 of them)
-# then those of ys; the first 40 of that list are those of xs, which are
-# their own first 40.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

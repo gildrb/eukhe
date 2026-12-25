@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW work_entry_open
-
 import Base
 import ../../laws/work.bend as Work
 

@@ -5,16 +5,12 @@ use super::{
   AgentView, DaemonCommand, Duration, Map, SessionUi, StatusKind, Value, UI_REQUEST_TIMEOUT_MS,
 };
 
-/// Where a cvar line applies.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CvarLineTarget {
-  /// The session's own sets and aliases.
   Session,
-  /// The global config.cfg (`set` and `toggle` only).
   Global,
 }
 
-/// Why a cvar line did not apply.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CvarLineFailure {
   #[error(
@@ -22,12 +18,8 @@ pub(crate) enum CvarLineFailure {
         timeout.as_millis()
     )]
   TimedOut { timeout: Duration },
-  /// The request failed (the connection, a closed link).
   #[error("{0:#}")]
   Request(#[source] anyhow::Error),
-  /// The daemon rejected the line: its message, or the typed data of a
-  /// rejected command (a failure line with `data` has no `error`: the
-  /// typed data carries the message).
   #[error(
         "{}",
         error
@@ -43,8 +35,6 @@ pub(crate) enum CvarLineFailure {
   Malformed(#[source] serde_json::Error),
 }
 
-/// A value as a cvar command writes it (a text bare, anything else as
-/// JSON).
 fn value_text(value: &Value) -> String {
   match value {
     Value::String(text) => text.clone(),
@@ -55,9 +45,6 @@ fn value_text(value: &Value) -> String {
 }
 
 impl SessionUi {
-  /// Send the command list `line` to the session's daemon (`cvar`):
-  /// the session's replicated values after it, or why it did not apply
-  /// (then nothing of it applied). Bounded like every key-path request.
   pub(crate) async fn send_cvar_line(
     &self,
     line: &str,
@@ -86,9 +73,6 @@ impl SessionUi {
     serde_json::from_value(response.data.unwrap_or(Value::Null)).map_err(CvarLineFailure::Malformed)
   }
 
-  /// Run `line` and report it: the new value of `shown` (when the reply
-  /// carries it) or the line itself on success, the daemon's message as
-  /// an error row on failure.
   pub(crate) async fn run_cvar_line(
     &mut self,
     line: &str,
@@ -97,7 +81,6 @@ impl SessionUi {
   ) -> Option<CvarReply> {
     match self.send_cvar_line(line, target).await {
       Ok(reply) => {
-        // The status line follows `terminal.showSpeed` at once.
         if let Some(show) = reply
           .values
           .iter()
@@ -107,7 +90,6 @@ impl SessionUi {
           view.show_speed = show;
           self.sync_speed(view);
         }
-        // The pinned agents block follows its two settings at once.
         let value_of = |id: &str| {
           reply
             .values
@@ -121,7 +103,6 @@ impl SessionUi {
         if let Some(secs) = value_of("terminal.stuckAfterSecs").and_then(Value::as_u64) {
           view.stuck_after_secs = secs;
         }
-        // The status line's `limits on` follows `budget.limits`.
         if let Some(mode) = value_of("budget.limits").and_then(Value::as_str) {
           view.chrome.limits_on = mode == "on";
         }
@@ -153,8 +134,6 @@ impl SessionUi {
     }
   }
 
-  /// `/set [--global] <id> <value>`, `/toggle <id>`, `/alias <name>
-  /// "<commands>"`, `/cvar [save]`.
   pub(super) async fn handle_cvar_command(&mut self, name: &str, args: &str, view: &mut AgentView) {
     let (args, target) = match args.strip_prefix("--global") {
       Some(rest) if name == "set" && (rest.is_empty() || rest.starts_with(' ')) => {
@@ -164,7 +143,6 @@ impl SessionUi {
     };
     if name == "cvar" {
       match args {
-        // An empty line changes nothing: the reply is the list.
         "" => match self.send_cvar_line("", CvarLineTarget::Session).await {
           Ok(reply) => {
             let rows: Vec<String> = reply
@@ -203,8 +181,6 @@ impl SessionUi {
       "toggle" => "Usage: /toggle <id>",
       _ => "Usage: /alias <name> \"<commands>\"",
     };
-    // The arguments are one command of the cvar language: `set`,
-    // `toggle` or `alias` with its words.
     let parsed = parse_list(&format!("{name} {args}"));
     let Ok([command @ (Command::Set { .. } | Command::Toggle { .. } | Command::Alias { .. })]) =
       parsed.as_deref()

@@ -5,7 +5,6 @@ use eukhe_ai::api::transform_messages::transform_messages;
 use eukhe_types::pi_ai::{AssistantMessage, JsonValue, Message, Model};
 use serde_json::json;
 
-/// Normalize function matching what anthropic.ts uses.
 fn anthropic_normalize_tool_call_id(
   id: &str,
   _model: &Model,
@@ -104,7 +103,6 @@ fn converts_thinking_blocks_to_plain_text_when_source_model_differs() {
   ]));
   let assistant = find_assistant(&result);
 
-  // Thinking block should be converted to text since models differ
   assert_eq!(blocks_of_type(assistant, "thinking").len(), 0);
   assert!(blocks_of_type(assistant, "text").len() >= 2);
 }

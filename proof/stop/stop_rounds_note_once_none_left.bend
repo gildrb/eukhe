@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_rounds_note_once_none_left
-#
-# PROOF: past the cap no round is left (LA.stb.sub_zero, LA.stb.sub_past): 0 is at most 10.
-
 import Base
 import ../../bend/stop.bend as S
 import ./base.bend as LA

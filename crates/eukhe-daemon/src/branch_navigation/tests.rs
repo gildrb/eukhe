@@ -179,7 +179,6 @@ async fn navigate_tree_moves_the_leaf_and_back() {
   assert_eq!(tree["leafId"], json!(assistant1));
   assert_eq!(message_roles(&worker).await, ["user", "assistant"]);
 
-  // Already there: a no-op.
   let again = command(&worker, "navigate_tree", json!({ "targetId": assistant1 })).await;
   assert_eq!(again, json!({ "cancelled": false }));
 
@@ -224,8 +223,6 @@ async fn navigate_tree_stops_the_jobs_started_after_its_target() {
     JobEnd::Killed
   );
 
-  // A job started before the target survives the move. The killed run
-  // releases the slot once its row is recorded.
   let deadline = std::time::Instant::now() + ten_seconds;
   while command(&worker, "get_connection_state", json!({})).await["isBashRunning"] == json!(true) {
     assert!(
@@ -242,7 +239,6 @@ async fn navigate_tree_stops_the_jobs_started_after_its_target() {
     .into_iter()
     .find(Job::is_running)
     .expect("the second bash");
-  // Its node is in the state tree before the turns that follow it.
   let session = hosted.session().expect("session");
   let mut cursor = session.state_tree().cursor();
   let holds_node = |state: &eukhe_durable::tree::StateTree| {
@@ -318,11 +314,9 @@ async fn fork_continues_on_a_fork() {
   assert_eq!(at, json!({ "cancelled": false }));
   let tree = command(&worker, "get_session_tree", json!({})).await;
   assert_eq!(tree["leafId"], json!(assistant1));
-  // A new storage, a new session id.
   let state_after = command(&worker, "get_state", json!({})).await;
   assert_ne!(state_after["sessionId"], state_before["sessionId"]);
 
-  // A turn on the fork, then a fork before its user message.
   prompt(&worker, "third").await;
   let tree = command(&worker, "get_session_tree", json!({})).await;
   let user3 = shape(&tree)

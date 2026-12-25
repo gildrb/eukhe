@@ -8,11 +8,6 @@ use serde::{Deserialize, Deserializer};
 use super::name_rules::{self, NameRuleEntry};
 use super::{ModelKey, Rulebook};
 
-/// One row of `service_tier_prices`: a response of `provider` over the
-/// wire API `api` whose service tier (the `service_tier` of the response,
-/// else of the request) is one of `tiers` costs `multiplier` times the base
-/// price. A row that names `model` (an exact model id) applies only to that
-/// model, and it wins over the row without a model.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct TierPriceRow {
@@ -23,9 +18,6 @@ struct TierPriceRow {
   multiplier: f64,
 }
 
-/// The `service_tier_prices` table. At most one row prices a tier for one
-/// provider, API and model (or no model); each multiplier is finite and not
-/// negative.
 #[derive(Debug, Default)]
 pub(super) struct TierPrices(Vec<TierPriceRow>);
 
@@ -53,11 +45,6 @@ impl<'de> Deserialize<'de> for TierPrices {
   }
 }
 
-/// The multiplier of the shipped `service_tier_prices` row that prices
-/// `tier` for `model` ([`TierPriceRow`]): the row of the model's provider,
-/// API and id, else the row of its provider and API without a model (the
-/// compiled core picks the row: `eukhe_bend::rules::model_facts::tier_row`).
-/// `None` when no row prices the tier: the cost stays the base price.
 #[must_use]
 pub fn service_tier_multiplier(model: ModelKey<'_>, tier: &str) -> Option<f64> {
   let rows: Vec<&TierPriceRow> = Rulebook::shipped()
@@ -77,7 +64,6 @@ pub fn service_tier_multiplier(model: ModelKey<'_>, tier: &str) -> Option<f64> {
   tier_row(&facts).map(|index| rows[index].multiplier)
 }
 
-/// One row of `cache_write_1h_prices` as the rulebook writes it.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct LongWriteEntry {
@@ -86,19 +72,12 @@ struct LongWriteEntry {
   input_multiplier: f64,
 }
 
-/// One row of `cache_write_1h_prices`: a 1h cache write of a model for
-/// whose lowercased id one of `rules` holds costs `input_multiplier` times
-/// the model's input rate.
 #[derive(Debug)]
 struct LongWriteRow {
   rules: Vec<NameRule>,
   input_multiplier: f64,
 }
 
-/// The `cache_write_1h_prices` table, in rulebook order: the first row
-/// whose rules hold for a model prices its 1h cache writes. Each `match`
-/// is a list of name rules ([`name_rules`]); each multiplier is finite and
-/// not negative.
 #[derive(Debug, Default)]
 pub(super) struct LongWritePrices(Vec<LongWriteRow>);
 
@@ -126,11 +105,6 @@ impl<'de> Deserialize<'de> for LongWritePrices {
   }
 }
 
-/// The multiplier of the input rate that a 1h cache write of the model
-/// with id `model_id` costs: the first shipped `cache_write_1h_prices` row
-/// whose rules hold for the lowercased id ([`LongWriteRow`], the compiled
-/// core's [`model_name::holds`]). `None` when no row does: a 1h cache
-/// write costs the model's own cache write rate.
 #[must_use]
 pub fn cache_write_1h_multiplier(model_id: &str) -> Option<f64> {
   let rows = &Rulebook::shipped().cache_write_1h_prices.0;

@@ -7,14 +7,8 @@ use super::{
   DAEMON_APP_VERSION, DAEMON_SCHEMA_ID, DAEMON_SCHEMA_REVISION, ROUTE_TIMEOUT_MS,
 };
 
-/// TS `OWNED_WORKER_DISCONNECT_GRACE_MS`: how long a client-owned worker
-/// keeps running after its owner's last connection closes.
 const OWNED_WORKER_DISCONNECT_GRACE: Duration = Duration::from_secs(30);
 
-/// The fields an unparsable line still carries for the failure echo: the
-/// request id (TS `salvageDaemonCommandId`) and the command type (bare
-/// commands carry the type at the top level; envelopes nest it). One parse
-/// answers both.
 fn salvage_failure_fields(line: &str) -> (Option<String>, Option<String>) {
   let Ok(value) = serde_json::from_str::<Value>(line) else {
     return (None, None);
@@ -35,8 +29,6 @@ async fn write_line<W: AsyncWriteExt + Unpin>(writer: &mut W, value: &Value) -> 
   write_raw_line(writer, line.as_bytes()).await
 }
 
-/// Write one pre-serialized client line (the byte relay's raw form already
-/// carries its trailing newline).
 async fn write_raw_line<W: AsyncWriteExt + Unpin>(writer: &mut W, line: &[u8]) -> Result<()> {
   writer.write_all(line).await?;
   writer.flush().await?;
@@ -58,7 +50,6 @@ pub(crate) fn client_command_payload(
       capabilities.as_deref()
     ));
   }
-  // Create carries its fields under `config`; the worker reads them flat.
   if let Some(config) = payload
     .as_object_mut()
     .and_then(|object| object.remove("config"))
@@ -72,7 +63,6 @@ pub(crate) fn client_command_payload(
   Ok((type_name, payload))
 }
 
-/// Preserve the borrowed frame unless at least one row actually needs removal.
 fn retain_roster_rows(
   payload: &mut std::borrow::Cow<'_, Value>,
   field: &str,
@@ -84,8 +74,6 @@ fn retain_roster_rows(
   let Some(first_stale) = rows.iter().position(|row| !keep(row)) else {
     return;
   };
-  // The clone preserves the array just inspected; rows before first_stale
-  // already passed the predicate while the roster lock was held.
   if let Some(rows) = payload
     .to_mut()
     .get_mut(field)
@@ -101,9 +89,6 @@ fn retain_roster_rows(
 }
 
 impl Supervisor {
-  /// Dispatch may wait for membership, but only the connection's ordered
-  /// writer chooses the snapshot. Changes during that wait are included;
-  /// later pushes cannot overtake the response on this socket.
   fn prepare_roster_response(&self, value: &mut Value, subscribed: &mut bool) {
     if value.get("type").and_then(Value::as_str) != Some("response")
       || value.get("success").and_then(Value::as_bool) != Some(true)
@@ -120,9 +105,6 @@ impl Supervisor {
     }
   }
 
-  /// The event ring can contain pushes older than the snapshot just written.
-  /// Replay only identities the store still holds, and only removals still
-  /// absent there. No per-connection backlog or tombstone cache is needed.
   fn current_roster_push<'a>(&self, payload: &'a Value) -> Option<std::borrow::Cow<'a, Value>> {
     let mut payload = std::borrow::Cow::Borrowed(payload);
     let roster = self.roster.lock().unwrap();
@@ -149,10 +131,6 @@ impl Supervisor {
     Some(payload)
   }
 
-  /// Start the stop pass when this connection owns an accepted shutdown.
-  /// A failed event write or a disconnect in the response window must not
-  /// strand the stop pass; a non-owner connection must not preempt the
-  /// acknowledgement. An already-completed stop needs no further start.
   async fn ensure_shutdown_if_owner(self: &Arc<Self>, connection_id: &str) {
     let is_shutdown_owner = self.shutdown_owner.lock().unwrap().as_deref() == Some(connection_id);
     if is_shutdown_owner {
@@ -160,8 +138,6 @@ impl Supervisor {
     }
   }
 
-  /// Register the connection, serve it, then deregister and arm the
-  /// owner-disconnect cleanup (TS socket `cleanup`) on every exit path.
   pub(crate) async fn handle_client(
     self: Arc<Self>,
     stream: Box<dyn TransportStream>,
@@ -186,7 +162,6 @@ impl Supervisor {
       .unwrap()
       .remove(&connection_id);
     self.provider_admission.close_connection(&connection_id);
-    // The headless parents this connection registered left with it.
     self.headless_connection_closed(&connection_id).await;
     let owner = effective_client_id.lock().unwrap().clone();
     self.schedule_owned_worker_cleanup_for_client(&owner).await;
@@ -239,11 +214,7 @@ impl Supervisor {
     let tree_subscriptions =
       subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx.clone());
     let attached = subscribers::ClientSubscriptions::new(connection_id.clone(), targeted_tx);
-    // Only the writer loop owns subscription state: membership becomes active
-    // at its snapshot response, never while a dispatch is still preparing it.
     let mut roster_subscribed = false;
-    // Per-connection pause-lease state (wave b8): the connection id
-    // lease keys embed, the detach epoch, and the detaching sessions.
     let connection = Arc::new(crate::input_pause_lease::ClientConnectionState::new());
     let (dispatch_tx, mut dispatch_rx) = tokio::sync::mpsc::channel::<(Vec<Outbound>, bool)>(
       crate::backpressure::CLIENT_OUTBOUND_CAPACITY,
@@ -314,8 +285,6 @@ impl Supervisor {
                       Outbound::Raw(line) => write_raw_line(&mut writer, line).await,
                   };
                   if let Err(error) = written {
-                      // A failed response write must not strand the
-                      // shutdown: the stop pass still has to run.
                       if stop {
                           self.ensure_shutdown_started().await;
                       }
@@ -386,8 +355,6 @@ impl Supervisor {
     Ok(())
   }
 
-  /// Whether any live connection still speaks for `client_id` (one
-  /// process may hold several connections).
   fn client_connected(&self, client_id: &str) -> bool {
     self
       .client_connections
@@ -397,7 +364,6 @@ impl Supervisor {
       .any(|effective| *effective.lock().unwrap() == client_id)
   }
 
-  /// TS `scheduleOwnedWorkerCleanupForClient`.
   async fn schedule_owned_worker_cleanup_for_client(self: &Arc<Self>, client_id: &str) {
     for resident in self.registry.list().await {
       let owner = resident.descriptor.lock().await.owner_client_id.clone();
@@ -407,10 +373,6 @@ impl Supervisor {
     }
   }
 
-  /// Stop a client-owned worker [`OWNED_WORKER_DISCONNECT_GRACE`] after
-  /// its owner's last connection closed (TS `scheduleOwnedWorkerCleanup`).
-  /// A later arm replaces a pending timer; an owner connected at expiry
-  /// keeps the worker.
   pub(super) async fn schedule_owned_worker_cleanup(
     self: &Arc<Self>,
     resident: &Arc<ResidentWorker>,
@@ -448,15 +410,12 @@ impl Supervisor {
       {
         return;
       }
-      // Skip if the worker was stopped or replaced since the arm.
       let Some(current) = supervisor.registry.get(&timer_resident.worker_id).await else {
         return;
       };
       if !Arc::ptr_eq(&current, &timer_resident) {
         return;
       }
-      // Descriptor and registry reads can yield while the owner
-      // reconnects. Recheck immediately before claiming the stop.
       if supervisor.client_connected(&owner) {
         return;
       }
@@ -485,8 +444,6 @@ impl Supervisor {
     }
   }
 
-  /// Handle one client command line: returns outbound lines in order and
-  /// whether this client connection should stop.
   #[allow(clippy::too_many_arguments)]
   async fn dispatch_client(
     self: &Arc<Self>,
@@ -595,7 +552,6 @@ impl Supervisor {
       outcome.1,
     )
   }
-  /// The parsed-command match of [`Self::dispatch_client`].
   #[allow(clippy::too_many_arguments)]
   async fn execute_parsed_command(
     self: &Arc<Self>,
@@ -633,8 +589,6 @@ impl Supervisor {
       DaemonCommand::RelayRanEffect {
         active_session_id, ..
       } if self.headless_parents.target(active_session_id).is_some() => {
-        // A child of a headless session: its root's ledger lives
-        // in the client process, reached over its connection.
         let response = self
           .relay_ran_effect_to_headless_parent(command, &command_id, &type_name)
           .await;
@@ -669,7 +623,6 @@ impl Supervisor {
         ));
         let response = response_success(Some(&command_id), &type_name, None);
         let mut lines = vec![response_line(&response)];
-        // daemon_closing goes to every client before the exit.
         let closing = daemon_closing_shutdown_event();
         let _ = self.events.send((
           ClientRouting::BroadcastExcept {
@@ -860,8 +813,6 @@ impl Supervisor {
       DaemonCommand::GetWorkerLiveness {
         active_session_id, ..
       } => {
-        // The process-level verdict: answered here from the
-        // worker's pid, never routed to (or queued behind) it.
         let response = self
           .handle_get_worker_liveness(&command_id, &type_name, active_session_id)
           .await;
@@ -892,8 +843,6 @@ impl Supervisor {
         local_reply(&response)
       }
       DaemonCommand::WorkerRegister { .. } => {
-        // Worker self-registration: rebuilds the roster entry from
-        // the worker's own identity instead of routing to a session.
         let response = self
           .handle_worker_register(&command_id, &type_name, command)
           .await;
@@ -919,8 +868,6 @@ impl Supervisor {
       DaemonCommand::CompleteOwnedSession {
         active_session_id, ..
       } => {
-        // Wave b9: the owner stops its session worker (TS
-        // supervisor arm).
         let client_id = effective_client_id.lock().unwrap().clone();
         let result = self
           .handle_complete_owned_session(active_session_id, &client_id)
@@ -930,8 +877,6 @@ impl Supervisor {
       DaemonCommand::PromoteOwnedSession {
         active_session_id, ..
       } => {
-        // Wave b9: the owner clears the ownership (TS
-        // `promoteOwnedWorker`).
         let client_id = effective_client_id.lock().unwrap().clone();
         let result = self
           .handle_promote_owned_session(active_session_id, &client_id)
@@ -941,8 +886,6 @@ impl Supervisor {
       DaemonCommand::RetryWorker {
         active_session_id, ..
       } => {
-        // Wave b9 (the audit's retry_worker fix): the recovery is
-        // a supervisor arm - the worker never sees the command.
         let client_id = effective_client_id.lock().unwrap().clone();
         let result = self
           .handle_retry_worker(active_session_id, &client_id)
@@ -956,8 +899,6 @@ impl Supervisor {
           .await
       }
       DaemonCommand::AcquireSessionInputPause { .. } => {
-        // The supervisor-owned lease path (wave b8, TS supervisor
-        // arm): resolve, rewrite the lease key, forward, record.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_acquire_session_input_pause(
@@ -970,8 +911,6 @@ impl Supervisor {
           .await
       }
       DaemonCommand::ReleaseSessionInputPause { .. } => {
-        // The supervisor-owned release (wave b8): the TS outcome
-        // ladder over the lease table.
         self
           .handle_release_session_input_pause(connection, command, &command_id, &type_name)
           .await
@@ -1059,15 +998,11 @@ impl Supervisor {
         scope,
         ..
       } => {
-        // `list_agent_peers` (wave b11, TS supervisor arm): the
-        // worker-token-authenticated peer roster.
         self
           .handle_list_agent_peers(worker_token, *scope, &command_id, &type_name)
           .await
       }
       DaemonCommand::RenameSavedSession { .. } => {
-        // `rename_saved_session` (wave b11): the reservation ladder
-        // plus the offline catalog rename or the worker forward.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_rename_saved_session(command, &client_id, attached, &command_id, &type_name)
@@ -1084,8 +1019,6 @@ impl Supervisor {
       DaemonCommand::CronList {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less `cron_list` (wave b10, TS supervisor arm):
-        // merge the live workers' jobs with the passive ones.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_cron_list_catalog(command, &client_id, &command_id, &type_name)
@@ -1094,8 +1027,6 @@ impl Supervisor {
       DaemonCommand::HeartbeatsList {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less `heartbeats_list` (wave b10): the merged
-        // heartbeat catalog.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_heartbeats_list_catalog(command, &client_id, &command_id, &type_name)
@@ -1104,8 +1035,6 @@ impl Supervisor {
       DaemonCommand::CronCancel {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less `cron_cancel` (wave b10): the owner-worker
-        // search, then the passive store, then the TS error.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_cron_cancel_catalog(command, &client_id, &command_id, &type_name)
@@ -1118,16 +1047,12 @@ impl Supervisor {
           .await
       }
       DaemonCommand::CronAdd { .. } => {
-        // `cron_add` (wave b10): the routed add plus the
-        // ownership promotion the command may ask for.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_cron_add_catalog(command, &client_id, attached, &command_id, &type_name)
           .await
       }
       DaemonCommand::HeartbeatSet { .. } => {
-        // `heartbeat_set` (wave b10): the same
-        // forward-and-promote path as `cron_add`.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_heartbeat_set_catalog(command, &client_id, attached, &command_id, &type_name)
@@ -1139,8 +1064,6 @@ impl Supervisor {
       | DaemonCommand::AgentMessagesResume {
         active_session_id, ..
       } if active_session_id.is_none() => {
-        // Selector-less pause/resume (TS supervisor arm): the
-        // broadcast to every live worker.
         let client_id = effective_client_id.lock().unwrap().clone();
         self
           .handle_agent_messages_pause_resume_broadcast(

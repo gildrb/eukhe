@@ -10,7 +10,6 @@ use crate::json::{utf16_len, utf16_skip, write_js_number, JsonObject, JsonValue}
 const MAX_IDENTITY_CANDIDATES: usize = 200_000;
 const MAX_SEMANTIC_CELLS: usize = 65_536;
 
-/// JS `SameValueZero` identity of a value, usable as a map key.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 enum Identity {
   Null,
@@ -24,7 +23,6 @@ fn identity(value: &JsonValue) -> Identity {
   match value {
     JsonValue::Null => Identity::Null,
     JsonValue::Bool(flag) => Identity::Bool(*flag),
-    // -0 and 0 are the same key.
     JsonValue::Number(number) => Identity::Number((number.get() + 0.0).to_bits()),
     JsonValue::String(text) => Identity::String(Arc::clone(text)),
     container => Identity::Container(container.container_address().unwrap_or(0)),
@@ -50,7 +48,6 @@ impl Batch {
 }
 
 fn permutation(before: &[JsonValue], after: &[JsonValue]) -> Option<Vec<usize>> {
-  // Each identity heads a chain in original order, sharing one allocation.
   let mut positions = HashMap::new();
   let mut next = vec![None; before.len()];
   for (index, value) in before.iter().enumerate().rev() {
@@ -66,7 +63,6 @@ fn permutation(before: &[JsonValue], after: &[JsonValue]) -> Option<Vec<usize>> 
   Some(result)
 }
 
-/// Both producers have ruled out equal strings and root replacements.
 pub(super) fn emit_string(before: &str, after: &Arc<str>, path: Path, mut emit: impl FnMut(Op)) {
   if let Some(suffix) = after.strip_prefix(before) {
     emit(Op::Append(path, suffix.to_owned()));
@@ -163,8 +159,6 @@ fn identity_subsequence<'a>(
   Some(matches)
 }
 
-/// Both trimmed ranges are nonempty. Equal lengths use positional equality;
-/// unequal lengths need an identity match for every item on the shorter side.
 fn direct_matches(
   before: &[JsonValue],
   after: &[JsonValue],
@@ -216,7 +210,6 @@ fn greedy_identity_anchors(
   matches
 }
 
-/// A patience-sorting candidate of [`identity_anchors`].
 struct Candidate {
   before: usize,
   after: usize,
@@ -248,7 +241,6 @@ fn identity_anchors(
   if candidate_count == 0 {
     return Vec::new();
   }
-  // Longest increasing subsequence of before-indices over after order.
   let mut candidates: Vec<Candidate> = Vec::new();
   let mut tails: Vec<usize> = Vec::new();
   let mut tail_values: Vec<usize> = Vec::new();
@@ -284,8 +276,6 @@ fn identity_anchors(
   matches
 }
 
-/// One aligned region of `before[before_start..before_end]` against
-/// `after[after_start..after_end]`, whose first entry sits at `output_start`.
 #[derive(Clone, Copy)]
 struct Region {
   before_start: usize,
@@ -613,17 +603,6 @@ fn operation_cost(operation: &Op) -> usize {
   }
 }
 
-/// Compute a compact operation batch from two immutable revisions
-/// (`diffRevisions`). Applying it to `before` yields a value equal to
-/// `after`; oversized batches fold to `[r(after)]`.
-///
-/// ```
-/// use eukhe_chord::delta::{diff_revisions, Op};
-/// use eukhe_chord::json::JsonValue;
-/// let before = JsonValue::parse(r#"{"text":"hello"}"#).unwrap();
-/// let after = JsonValue::parse(r#"{"text":"hello world"}"#).unwrap();
-/// assert_eq!(diff_revisions(&before, &after), [Op::Append(vec!["text".into()], " world".into())]);
-/// ```
 #[must_use]
 pub fn diff_revisions(before: &JsonValue, after: &JsonValue) -> Vec<Op> {
   let mut batch = Batch {

@@ -7,7 +7,6 @@ use crate::auth::oauth::load_kimi_coding_oauth;
 use crate::auth::{env_api_key_auth, lazy_oauth, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `kimiCodingProvider()`.
 #[must_use]
 pub fn kimi_coding_provider() -> Provider {
   build_provider(CreateProviderOptions {

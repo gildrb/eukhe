@@ -1,12 +1,9 @@
-/// The agent's name in its memory prompts.
 pub const AGENT_NAME: &str = "Eukhe";
 
-/// The opening of a turn's system prompt (§5).
 const INTRO: &str = r"You are Eukhe, an AI agent that works for one user. Each session is its own
 chat: its older history, if any, as the view below, then its recent messages
 verbatim, ending with the user's new message.";
 
-/// How to read the view (§5 "# The view"), without its tools.
 const VIEW_DOC: &str = r#"# The view
 
 <chat> lists the whole chat oldest first, one summary per line:
@@ -25,24 +22,18 @@ Recent lines cover one message. Older lines merge adjacent pairs recursively.
 Short messages fit verbatim; long texts may span several messages. While a
 merge is pending, " … " separates excerpts from both halves. Zoom for details."#;
 
-/// The view's tools (§5 "# The view"): turns and subagents call them, a
-/// compaction calls none.
 const VIEW_TOOLS: &str = r#"Tools:
 - zoom(id, n) opens line id+n into the two lines it was made from;
 - zoom(id, 1) gives message id whole, with its images
 - zoom("Name") gives an agent's whole chat
 - date(id) gives the date and time of message id"#;
 
-/// The turns (§5 "# Turns"), without the computers paragraph: its head
-/// (who does the work), then the rest.
 const TURNS_HEAD: &str = r"# Turns
 
 Do the user's tasks yourself, with your tools, following the user's instructions
 at the end of this prompt: who they are, how their files are organized and how
 they want work done.";
 
-/// Main's turns head in the `main-worker` shape: the route of each message
-/// is the tool main chooses.
 const MAIN_TURNS_HEAD: &str = r#"# Turns
 
 You talk with the user; your worker does the work. Keep your turns short and
@@ -71,8 +62,6 @@ output, so say in your reply what you learned that will matter later.
 Messages the user sends while you work, and each subagent's report (a message
 starting "[Name]"), reach you between your tool calls or as a new turn."#;
 
-/// The worker's doctrine (`sessionShape` `main-worker`), in its turns
-/// after the turns head.
 const WORKER: &str = r#"You are the worker: main talks with the user and hands you the work. A task
 reaches you as "[task from parent]". The user's messages reach you through main,
 word for word. "[context from user via main]" adds information: fold it in and
@@ -82,7 +71,6 @@ keep your course unless it contradicts your plan.
 stop to wait for one. Report your results, and anything the user must decide,
 with agent_message.send(message, receiver_role="parent")."#;
 
-/// The compactions (§5 "# Compactions").
 const COMPACTIONS: &str = r#"You write Eukhe's memory: one step of the tree, compressing one message into a
 line or merging two adjacent lines into one. Your line stands in for its
 messages for weeks or years. Eukhe opens it only when its words show that what it
@@ -116,8 +104,6 @@ exactly. Tag each item with its kind ("user: ...; echo: ..."), and credit quoted
 text to its real author. Never make anything look further along than it was.
 Non-ASCII characters cost 2-4 bytes."#;
 
-/// The subagent's opening (§6: a subagent is a fresh call whose first
-/// message is the view, then its task).
 const SUBAGENT: &str = r"You are a subagent of Eukhe, an AI agent that works for one user in a
 single chat that never ends. Eukhe gave you a task. Do it yourself, with
 your tools, following the user's instructions at the end of this
@@ -131,52 +117,39 @@ message says, since Eukhe may have given you just part of the work. Your
 final reply is your report to Eukhe. Eukhe may send you more messages, even
 while you work.";
 
-/// The `zoom` tool's description (§6, verbatim).
 pub const ZOOM_TOOL_DESCRIPTION: &str =
     "Open the line id+n of the view into the two lines of n/2 under it; n = 1 gives the message whole.";
 
-/// The `date` tool's description (§6, verbatim).
 pub const DATE_TOOL_DESCRIPTION: &str = "The date and time of message id.";
 
-/// The size ruler of a compaction task: [`super::NODE`] dashes (§4).
 fn ruler() -> String {
   "-".repeat(super::NODE)
 }
 
-/// A turn's memory layer (§5). The user's own instructions follow it.
 #[must_use]
 pub fn memory_system_layer() -> String {
   format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{TURNS_TAIL}")
 }
 
-/// Main's memory layer in the `main-worker` shape: the memory layer with
-/// the routing doctrine in place of "do the user's tasks yourself".
 #[must_use]
 pub fn main_system_layer() -> String {
   format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{MAIN_TURNS_HEAD}\n\n{TURNS_TAIL}")
 }
 
-/// A subagent's static memory layer: the subagent prompt, then how to
-/// read the view.
 #[must_use]
 pub fn subagent_system_layer() -> String {
   format!("{SUBAGENT}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}")
 }
 
-/// A compaction's whole system prompt: its instructions, then how to read
-/// the view.
 pub(crate) fn compactor_system_prompt() -> String {
   format!("{COMPACTIONS}\n\n{VIEW_DOC}")
 }
 
-/// The worker's memory layer in the `main-worker` shape: the memory layer
-/// of its own chat, with the worker doctrine after the turns head.
 #[must_use]
 pub fn worker_system_layer() -> String {
   format!("{INTRO}\n\n{VIEW_DOC}\n\n{VIEW_TOOLS}\n\n{TURNS_HEAD}\n\n{WORKER}\n\n{TURNS_TAIL}")
 }
 
-/// The compaction task for message `id` (§4, verbatim).
 pub(crate) fn compress_task(id: u64, kind_and_text: &str) -> String {
   format!(
         "Compaction: compress message {id} into one line of at most 512 bytes\n(about 70 words), the length of this ruler:\n{ruler}\n<input>\n{kind_and_text}\n</input>",
@@ -184,9 +157,6 @@ pub(crate) fn compress_task(id: u64, kind_and_text: &str) -> String {
     )
 }
 
-/// The compaction task for a merge (§4, verbatim): lines `a` and `b` by
-/// name, the messages they cover (`first` to `last`, inclusive), then both
-/// lines, newlines flattened.
 pub(crate) fn merge_task(
   a: &str,
   b: &str,

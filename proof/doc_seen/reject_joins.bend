@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW reject_joins
-#
-# PROOF: the unseen anchors of xs then ys are those of xs then those of
-# ys; at most 40 of them, so are those of each part, and the first 40 of
-# each list are the whole list; the lines shown of an append are those of
-# each part, and an append fits whole when both parts do.
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../laws/doc_seen.bend as DocSeen

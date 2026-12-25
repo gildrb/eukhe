@@ -249,7 +249,6 @@ async fn restore_actions_restores_and_validates() {
     "failed restores admit nothing"
   );
 
-  // A repeated restore of the same actions never queues them twice.
   let again = worker
     .dispatch(
       "restore_actions",
@@ -395,7 +394,6 @@ async fn reload_answers_success() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rename_leaves_a_displayed_notice_only_when_a_name_changed() {
-  // Created without a name: the first rename names the session.
   let (_dir, worker) = created_worker_with(SESSION, json!(["ack"]), json!({ "name": null })).await;
   let rename = |extra: Value| {
     let mut payload = json!({ "activeSessionId": SESSION });

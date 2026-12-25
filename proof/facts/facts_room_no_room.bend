@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW facts_room_no_room
-#
-# PROOF: m - a is 0 below a, and the smaller of b and 0 is 0.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

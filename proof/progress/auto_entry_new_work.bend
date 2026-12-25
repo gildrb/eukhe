@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auto_entry_new_work
-# PROOF: the spelled request is the one auto_entry answers; the work's
-# count grew, so the check clears the count.
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr

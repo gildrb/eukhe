@@ -6,44 +6,29 @@ use super::install::{InstallKind, Installer};
 use super::restart::InstallRestarter;
 use super::{detect, is_newer, releases, stage_release, swap, Voice, PLATFORM};
 
-/// Why a launch does not check for an update.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Skip {
-  /// `update.autoDownload` is off.
   TurnedOff,
-  /// A CI run (`CI` set to a true value).
   Ci,
-  /// Offline mode (`--offline`, `EUKHE_OFFLINE`).
   Offline,
-  /// No release ships for this platform.
   NoRelease,
-  /// Another tool owns the install (Nix, mise, an app bundle, a cargo
-  /// build, a binary placed by hand), or this user cannot write it.
   NotOurs,
 }
 
-/// What a launch does about updates.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Check {
   Skip(Skip),
-  /// Check, and stage a newer release into this install.
   Run {
     install: Installer,
     platform: &'static str,
   },
 }
 
-/// What the check is decided on.
 struct Facts {
-  /// The `update.autoDownload` setting.
   auto_download: bool,
-  /// `CI` is set to a true value.
   ci: bool,
-  /// Offline mode is on.
   offline: bool,
-  /// The release platform of this build.
   platform: Option<&'static str>,
-  /// The running install, if the release installer owns it and it is writable.
   install: Option<Installer>,
 }
 
@@ -59,7 +44,6 @@ fn writable_install(kind: InstallKind) -> Option<Installer> {
   }
 }
 
-/// Whether and where a launch checks.
 fn decide(facts: Facts) -> Check {
   let skip = [
     (!facts.auto_download).then_some(Skip::TurnedOff),
@@ -81,8 +65,6 @@ fn decide(facts: Facts) -> Check {
   Check::Run { install, platform }
 }
 
-/// The `/restart` seam of an interactive launch, with the launch's update
-/// check started behind it when the launch checks.
 pub(crate) fn launch_restarter(auto_download: bool) -> SharedRestarter {
   let install = match detect() {
     Ok(install) => writable_install(install),
@@ -108,8 +90,6 @@ pub(crate) fn launch_restarter(auto_download: bool) -> SharedRestarter {
   restarter
 }
 
-/// Run the check on its own thread and runtime; a staged release lands in
-/// `restarter`. A failure (offline, a refused checksum) is logged only.
 fn spawn(install: Installer, platform: &'static str, restarter: Arc<InstallRestarter>) {
   let spawned = std::thread::Builder::new()
     .name("update-check".to_string())
@@ -118,12 +98,9 @@ fn spawn(install: Installer, platform: &'static str, restarter: Arc<InstallResta
         Voice::Log.warn(&warning);
       }
       let running = crate::config::version();
-      // An update an earlier launch staged needs no network.
       if let Some(version) = swap::newest_placed(&install, running) {
         restarter.stage(version);
       }
-      // A runtime that will not start is its own warning, not a
-      // stopped check: the launch's log says which failed.
       let runtime = match crate::public_command::current_thread_runtime() {
         Ok(runtime) => runtime,
         Err(error) => {
@@ -142,9 +119,6 @@ fn spawn(install: Installer, platform: &'static str, restarter: Arc<InstallResta
   }
 }
 
-/// The newest release, staged into `install` when it is newer than the
-/// `running` build (an earlier launch may have staged it already); its
-/// version.
 async fn stage_newest(
   install: &Installer,
   platform: &str,

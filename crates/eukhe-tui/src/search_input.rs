@@ -3,13 +3,9 @@ use unicode_segmentation::UnicodeSegmentation;
 use crate::keybindings::KeybindingsManager;
 use crate::width::{is_punctuation_char, is_whitespace_char};
 
-/// The single-line search input (TS `Input`): value, cursor, undo stack,
-/// and an Emacs-style kill ring. Dispatch happens through the shared
-/// keybinding manager; the model selector owns when keys reach it.
 #[derive(Debug, Clone)]
 pub(crate) struct SearchInput {
   value: String,
-  /// UTF-8 byte boundary, possibly inside a grapheme. The renderer counts characters.
   cursor: usize,
   undo_stack: Vec<(String, usize)>,
   kill_ring: Vec<String>,
@@ -44,20 +40,12 @@ impl SearchInput {
     self.value[..self.cursor].chars().count()
   }
 
-  /// TS `setValue`: the cursor never moves past the new value (the
-  /// caret-clamp behavior is pinned by
-  /// `set_value_keeps_the_cursor_inside_the_value`).
   #[cfg(test)]
   pub(crate) fn set_value(&mut self, value: &str) {
     self.cursor = crate::prompt_highlight::char_slice(value, 0, self.cursor()).len();
     value.clone_into(&mut self.value);
   }
 
-  /// Prefill a fresh filter from a typed partial (`/model <partial>` +
-  /// Tab): the value lands whole and the caret sits at its end, so the
-  /// next keystroke extends the filter and Backspace deletes the tail.
-  /// Unlike `set_value` (TS `setValue`), which only clamps a caret
-  /// already placed inside the value.
   pub(crate) fn prefill(&mut self, value: &str) {
     value.clone_into(&mut self.value);
     self.cursor = value.len();
@@ -86,7 +74,6 @@ impl SearchInput {
     self.last_action = LastAction::Kill;
   }
 
-  /// One key id (TS `Input.handleInput`, printable + edit bindings).
   pub(crate) fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) {
     let matches = kb.matcher(key);
     if matches("tui.editor.undo") {
@@ -98,7 +85,6 @@ impl SearchInput {
       return;
     }
     if matches("tui.editor.deleteCharBackward") {
-      // TS `handleBackspace`: delete one whole grapheme cluster.
       self.last_action = LastAction::None;
       if let Some(start) = self.previous_boundary() {
         self.push_undo();
@@ -108,7 +94,6 @@ impl SearchInput {
       return;
     }
     if matches("tui.editor.deleteCharForward") {
-      // TS `handleForwardDelete`: delete one whole grapheme cluster.
       self.last_action = LastAction::None;
       if let Some(end) = self.next_boundary() {
         self.push_undo();
@@ -147,8 +132,6 @@ impl SearchInput {
         return;
       }
       self.push_undo();
-      // Prefill can replace the value between yanks. Remove only the
-      // previous entry's character count, clamped to the current prefix.
       self.kill_ring.rotate_right(1);
       let previous = &self.kill_ring[0];
       let start = self.value[..self.cursor]
@@ -164,13 +147,11 @@ impl SearchInput {
     }
     if matches("tui.editor.cursorLeft") {
       self.last_action = LastAction::None;
-      // TS `cursorLeft`: move over one whole grapheme cluster.
       self.cursor = self.previous_boundary().unwrap_or(0);
       return;
     }
     if matches("tui.editor.cursorRight") {
       self.last_action = LastAction::None;
-      // TS `cursorRight`: advance over one whole grapheme cluster.
       self.cursor = self.next_boundary().unwrap_or(self.value.len());
       return;
     }
@@ -203,11 +184,6 @@ impl SearchInput {
     }
   }
 
-  /// A whole-word paste (bracketed paste, newlines stripped like TS).
-  /// Control bytes never reach the value -- the editor's `handle_paste`
-  /// filters them -- so an ESC/OSC sequence riding a paste cannot be
-  /// stored in the query and re-emitted to the terminal on the next
-  /// render of the field.
   pub(crate) fn paste(&mut self, text: &str) {
     let mut clean = text.replace(['\r', '\n'], "");
     clean = clean.replace('\t', "    ");
@@ -254,8 +230,6 @@ impl SearchInput {
   }
 }
 
-/// Both directions skip whitespace then consume one punctuation or word run.
-/// Each cluster carries its far byte boundary in the direction of travel.
 fn word_boundary<'a>(clusters: impl Iterator<Item = (usize, &'a str)>, mut edge: usize) -> usize {
   let mut clusters = clusters.peekable();
   while let Some((next, _)) = clusters.next_if(|(_, text)| text.chars().any(is_whitespace_char)) {
@@ -276,14 +250,6 @@ fn word_boundary<'a>(clusters: impl Iterator<Item = (usize, &'a str)>, mut edge:
   edge
 }
 
-/// The word walk TS `moveWordBackwards` runs on a before-cursor slice:
-/// the byte index where the run in front of the trailing whitespace
-/// starts, the last grapheme's class deciding whether the run is
-/// punctuation or word characters. The slice is segmented standalone,
-/// exactly like the TS original, so the run starts at the grapheme that
-/// ends the slice; an all-whitespace slice walks to 0. Shared by the
-/// search input's cursor walk and the plain-string word deletes that
-/// hold the caret at the slice's end.
 pub(crate) fn word_start_byte(text: &str) -> usize {
   word_boundary(text.grapheme_indices(true).rev(), text.len())
 }

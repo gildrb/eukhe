@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area director share
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr
@@ -10,9 +8,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/wire.bend as LWire
-
-# The bound
-# ---------
 
 def pd.add_succ(a: Nat, +b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}:
   match a:
@@ -51,17 +46,14 @@ def pd.lt_le(x: Nat, cap: Nat, h: {Nat.is_lt(x, cap) == True{} : Bool}) -> {Nat.
     case 1n+p 1n+q:
       pd.lt_le(p, q, h)
 
-# one more layer above, one fewer below
 def pd.shift(+above: Nat, +r: Nat, +cap: Nat, h: {Nat.is_le(Nat.add(above, 1n+r), cap) == True{} : Bool}) -> {Nat.is_le(Nat.add(1n+above, r), cap) == True{} : Bool}:
   %pd.add_succ(above, r) : {Nat.is_le(_, cap) == True{} : Bool}
   h
 
-# the same for the room: the whole stack keeps its length
 def pd.shift_lt(+above: Nat, +r: Nat, +cap: Nat, +room: Bool, h: {Nat.is_lt(Nat.add(above, 1n+r), cap) == room : Bool}) -> {Nat.is_lt(Nat.add(1n+above, r), cap) == room : Bool}:
   %pd.add_succ(above, r) : {Nat.is_lt(_, cap) == room : Bool}
   h
 
-# a layer put back on the stack below it
 def pd.under_ok(+l: Dr.Layer, d: Dr.Dec, +above: Nat, +cap: Nat, ih: {Nat.is_le(Nat.add(1n+above, List.length(&2, Dr.Layer, Dr.Dec.stack(d))), cap) == True{} : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.under(l, d)))), cap) == True{} : Bool}:
   match d:
     case Dr.Dec{o, +s}:
@@ -69,7 +61,6 @@ def pd.under_ok(+l: Dr.Layer, d: Dr.Dec, +above: Nat, +cap: Nat, ih: {Nat.is_le(
       %Equal.sym(Nat, Nat.add(above, 1n+r), 1n+Nat.add(above, r), pd.add_succ(above, r)) : {Nat.is_le(_, cap) == True{} : Bool}
       ih
 
-# a Stack with room adds one layer to a stack with room for it
 def pd.push_ok(+cap: Nat, +above: Nat, +rest: List<&2, Dr.Layer>, room: Bool, er: {Nat.is_lt(Nat.add(above, 1n+List.length(&2, Dr.Layer, rest)), cap) == room : Bool}, +l: Dr.Layer, +n: Dr.Layer, h: {Nat.is_le(Nat.add(above, 1n+List.length(&2, Dr.Layer, rest)), cap) == True{} : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.push.at(room, l, n, rest)))), cap) == True{} : Bool}:
   match room:
     case True{}:
@@ -79,7 +70,6 @@ def pd.push_ok(+cap: Nat, +above: Nat, +rest: List<&2, Dr.Layer>, room: Bool, er
     case False{}:
       h
 
-# an Again keeps the length
 def pd.spend_ok(l: Dr.Layer, +rest: List<&2, Dr.Layer>, +above: Nat, +cap: Nat, h: {Nat.is_le(Nat.add(above, 1n+List.length(&2, Dr.Layer, rest)), cap) == True{} : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.spend(l, rest)))), cap) == True{} : Bool}:
   match l:
     case Dr.Layer{k, b}:
@@ -89,7 +79,6 @@ def pd.spend_ok(l: Dr.Layer, +rest: List<&2, Dr.Layer>, +above: Nat, +cap: Nat, 
         case 1n+c:
           h
 
-# a Stack adds a layer only with room
 def pd.pushed_ok(l: Dr.Layer, +n: Dr.Layer, +rest: List<&2, Dr.Layer>, +room: Bool, +above: Nat, +cap: Nat, +h: {Nat.is_le(Nat.add(above, 1n+List.length(&2, Dr.Layer, rest)), cap) == True{} : Bool}, er: {Nat.is_lt(Nat.add(above, 1n+List.length(&2, Dr.Layer, rest)), cap) == room : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.push(l, n, rest, room)))), cap) == True{} : Bool}:
   match l:
     case Dr.Layer{+k, b}:
@@ -99,7 +88,6 @@ def pd.pushed_ok(l: Dr.Layer, +n: Dr.Layer, +rest: List<&2, Dr.Layer>, +room: Bo
         case 1n+c:
           pd.push_ok(cap, above, rest, room, er, Dr.Layer{k, c}, n, h)
 
-# a Lead stays (as a Defer) or leaves (as an Unstack)
 def pd.lead_ok(st: Bool, +l: Dr.Layer, d: Dr.Dec, +above: Nat, +cap: Nat, ih: {Nat.is_le(Nat.add(1n+above, List.length(&2, Dr.Layer, Dr.Dec.stack(d))), cap) == True{} : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.lead(st, l, d)))), cap) == True{} : Bool}:
   match st:
     case True{}:
@@ -107,8 +95,6 @@ def pd.lead_ok(st: Bool, +l: Dr.Layer, d: Dr.Dec, +above: Nat, +cap: Nat, ih: {N
     case False{}:
       pd.le_pred(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(d))), cap, ih)
 
-# a decision under `above` layers keeps above + len(stack) within cap,
-# with room telling whether above + len(s) is below cap
 def pd.go_bounded(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +room: Bool, +st: Bool, +cap: Nat, +above: Nat, +h: {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, s)), cap) == True{} : Bool}, +er: {Nat.is_lt(Nat.add(above, List.length(&2, Dr.Layer, s)), cap) == room : Bool}) -> {Nat.is_le(Nat.add(above, List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.decide.go(s, vs, room, st)))), cap) == True{} : Bool}:
   match s:
     case Nil{}:
@@ -137,10 +123,6 @@ def pd.go_bounded(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +room: Bool, 
 def pd.dir_stack_bounded(+s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +cap: Nat, fits: {Nat.is_le(List.length(&2, Dr.Layer, s), cap) == True{} : Bool}) -> {Nat.is_le(List.length(&2, Dr.Layer, Dr.Dec.stack(Dr.decide(s, vs, cap))), cap) == True{} : Bool}:
   pd.go_bounded(s, vs, Nat.is_lt(List.length(&2, Dr.Layer, s), cap), False{}, cap, 0n, fits, {==})
 
-# The step, verdict by verdict
-# ----------------------------
-
-# the decision d with the layers xs put on top of its stack
 def pd.over(xs: List<&2, Dr.Layer>, d: Dr.Dec) -> Dr.Dec:
   match d:
     case Dr.Dec{o, s}:
@@ -151,18 +133,14 @@ def pd.over_nil(d: Dr.Dec) -> {d == pd.over(Nil{}, d) : Dr.Dec}:
     case Dr.Dec{o, s}:
       {==}
 
-# a layer put back on a decision with xs on top
 def pd.under_over(+l: Dr.Layer, +xs: List<&2, Dr.Layer>, d: Dr.Dec) -> {Dr.under(l, pd.over(xs, d)) == pd.over(l <> xs, d) : Dr.Dec}:
   match d:
     case Dr.Dec{o, s}:
       {==}
 
-# the claim of pd.go_split
 def pd.split_goal(a: List<&2, Dr.Layer>, va: List<&2, Dr.Verdict>, rest: List<&2, Dr.Layer>, vr: List<&2, Dr.Verdict>, r: Bool, st: Bool) -> Type:
   {Dr.decide.go(List.append(&2, Dr.Layer, a, rest), List.append(&2, Dr.Verdict, va, vr), r, st) == pd.over(Director.dir_stayers(a, va), Dr.decide.go(rest, vr, r, st)) : Dr.Dec}
 
-# layers above that each say Defer or Unstack (one verdict each) pass the
-# decision to the layers below them: those that defer stay on top of it
 def pd.go_split(a: List<&2, Dr.Layer>, va: List<&2, Dr.Verdict>, +rest: List<&2, Dr.Layer>, +vr: List<&2, Dr.Verdict>, +r: Bool, +st: Bool, one: {Nat.is_eq(List.length(&2, Dr.Layer, a), List.length(&2, Dr.Verdict, va)) == True{} : Bool}, pass: {Director.dir_all_pass(va) == True{} : Bool}) -> {Dr.decide.go(List.append(&2, Dr.Layer, a, rest), List.append(&2, Dr.Verdict, va, vr), r, st) == pd.over(Director.dir_stayers(a, va), Dr.decide.go(rest, vr, r, st)) : Dr.Dec}:
   match a:
     case Nil{}:
@@ -194,22 +172,18 @@ def pd.go_split(a: List<&2, Dr.Layer>, va: List<&2, Dr.Verdict>, +rest: List<&2,
             case Dr.Lead{}:
               LLogicLogic.absurd(pd.split_goal(l <> t, Dr.Lead{} <> vt, rest, vr, r, st), pass)
 
-# a running loop's step on such a stack: the settle of the deciding
-# layer's decision, the layers that stay on top
 def pd.step_at(+n: Nat, +a: List<&2, Dr.Layer>, +d: Dr.Layer, +b: List<&2, Dr.Layer>, +va: List<&2, Dr.Verdict>, +v: Dr.Verdict, +vr: List<&2, Dr.Verdict>, +cap: Nat, one: {Nat.is_eq(List.length(&2, Dr.Layer, a), List.length(&2, Dr.Verdict, va)) == True{} : Bool}, pass: {Director.dir_all_pass(va) == True{} : Bool}) -> {Dr.tick(cap, Dr.Loop{n, List.append(&2, Dr.Layer, a, d <> b), None{}}, List.append(&2, Dr.Verdict, va, v <> vr)) == Dr.settle(pd.over(Director.dir_stayers(a, va), Dr.decide.go(d <> b, v <> vr, Nat.is_lt(List.length(&2, Dr.Layer, List.append(&2, Dr.Layer, a, d <> b)), cap), False{})), n, List.append(&2, Dr.Layer, a, d <> b), List.append(&2, Dr.Verdict, va, v <> vr), cap) : Dr.Loop}:
   +s = List.append(&2, Dr.Layer, a, d <> b)
   +vs = List.append(&2, Dr.Verdict, va, v <> vr)
   +R = Nat.is_lt(List.length(&2, Dr.Layer, s), cap)
   Equal.cong(Dr.Dec, Dr.Loop, x => Dr.settle(x, n, s, vs, cap), Dr.decide.go(s, vs, R, False{}), pd.over(Director.dir_stayers(a, va), Dr.decide.go(d <> b, v <> vr, R, False{})), pd.go_split(a, va, d <> b, v <> vr, R, False{}, one, pass))
 
-# the stack such a step keeps when it ends the loop
 def pd.kept_at(+a: List<&2, Dr.Layer>, +d: Dr.Layer, +b: List<&2, Dr.Layer>, +va: List<&2, Dr.Verdict>, +v: Dr.Verdict, +vr: List<&2, Dr.Verdict>, +cap: Nat, one: {Nat.is_eq(List.length(&2, Dr.Layer, a), List.length(&2, Dr.Verdict, va)) == True{} : Bool}, pass: {Director.dir_all_pass(va) == True{} : Bool}) -> {Dr.kept(List.append(&2, Dr.Layer, a, d <> b), List.append(&2, Dr.Verdict, va, v <> vr), cap) == Dr.Dec.stack(pd.over(Director.dir_stayers(a, va), Dr.decide.go(d <> b, v <> vr, Nat.is_lt(List.length(&2, Dr.Layer, List.append(&2, Dr.Layer, a, d <> b)), cap), True{}))) : List<&2, Dr.Layer>}:
   +s = List.append(&2, Dr.Layer, a, d <> b)
   +vs = List.append(&2, Dr.Verdict, va, v <> vr)
   +R = Nat.is_lt(List.length(&2, Dr.Layer, s), cap)
   Equal.cong(Dr.Dec, List<&2, Dr.Layer>, x => Dr.Dec.stack(x), Dr.decide.go(s, vs, R, True{}), pd.over(Director.dir_stayers(a, va), Dr.decide.go(d <> b, v <> vr, R, True{})), pd.go_split(a, va, d <> b, v <> vr, R, True{}, one, pass))
 
-# Out is decidable: two different outcomes clash
 def pd.out_eq(a: Dr.Out, b: Dr.Out) -> Bool:
   match a b:
     case Dr.Cont{} Dr.Cont{}:
@@ -247,10 +221,6 @@ def pd.out_eq_of(+a: Dr.Out, -b: Dr.Out, e: {a == b : Dr.Out}) -> {pd.out_eq(a, 
 def pd.out_absurd(-G: Type, +a: Dr.Out, +b: Dr.Out, e: {a == b : Dr.Out}, ne: {pd.out_eq(a, b) == False{} : Bool}) -> G:
   LLogicLogic.absurd(G, Equal.trans(Bool, False{}, pd.out_eq(a, b), True{}, Equal.sym(Bool, pd.out_eq(a, b), False{}, ne), pd.out_eq_of(a, b, e)))
 
-# Leads
-# -----
-
-# a Lead that leaves is an Unstack, whatever the decision does with leads
 def pd.leave_as(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +r: Bool, +x: Bool) -> {Dr.decide.go(s, vs, r, False{}) == Dr.decide.go(s, Director.dir_leads(vs, Dr.Unstack{}), r, x) : Dr.Dec}:
   match s:
     case Nil{}:
@@ -275,13 +245,6 @@ def pd.leave_as(s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +r: Bool, +x: B
               {==}
             case Dr.Lead{}:
               pd.leave_as(rest, vr, r, x)
-
-# ---- director_entry ----
-
-# The entry of the compiled core (bend/ffi_director.bend): each decoder
-# reads back what its encoder wrote, one field at a time (`Equal.cong` of
-# the decoder's next step over the field's round trip, joined by
-# `Equal.trans`), from the wire laws (LAWS.bend section wire).
 
 def pdf.layer_rt(+l: Dr.Layer, +rest: String, +h: {Director.dir_layer_fits(l) == True{} : Bool}) -> {FDr.get_layer(FDr.put_layer(l, rest)) == Wr.Got{l, rest} : Wr.Dec<Dr.Layer>}:
   match l:
@@ -318,7 +281,6 @@ def pdf.end_rt(+e: Maybe<&2, Dr.Out>, +rest: String) -> {FDr.get_end(FDr.put_end
         case Dr.Failed{}:
           Equal.trans(Wr.Dec<Maybe<&2, Dr.Out>>, FDr.get_end.go(Wr.get_nat(Wr.put_nat(1n, Wr.put_nat(2n, rest)))), FDr.get_end.go(Wr.Got{1n, Wr.put_nat(2n, rest)}), Wr.Got{Some{Dr.Failed{}}, rest}, Equal.cong(Wr.Dec<Nat>, Wr.Dec<Maybe<&2, Dr.Out>>, d => FDr.get_end.go(d), Wr.get_nat(Wr.put_nat(1n, Wr.put_nat(2n, rest))), Wr.Got{1n, Wr.put_nat(2n, rest)}, Wire.wire_nat_round_trip(1n, Wr.put_nat(2n, rest), {==})), Equal.cong(Wr.Dec<Nat>, Wr.Dec<Maybe<&2, Dr.Out>>, d => FDr.get_end.some(d), Wr.get_nat(Wr.put_nat(2n, rest)), Wr.Got{2n, rest}, Wire.wire_nat_round_trip(2n, rest, {==})))
 
-# the items of a list of Dr.Layer, then rest
 def pdf.ls.items(xs: List<&2, Dr.Layer>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -334,12 +296,10 @@ def pdf.ls.put_go(xs: List<&2, Dr.Layer>, -rest: String) -> {Wr.put_list.go(~Dr.
       %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Layer, ~FDr.put_layer, t, rest), (List.length(&2, Dr.Layer, t), pdf.ls.items(t, rest)), pdf.ls.put_go(t, rest)) : {Wr.put_list.step(~Dr.Layer, ~FDr.put_layer, x, _) == (1n+List.length(&2, Dr.Layer, t), FDr.put_layer(x, pdf.ls.items(t, rest))) : Nat & String}
       {==}
 
-# a list of Dr.Layer is its count, then its items
 def pdf.ls.put(+xs: List<&2, Dr.Layer>, -rest: String) -> {Wr.put_list(~Dr.Layer, ~FDr.put_layer, xs, rest) == Wr.put_nat(List.length(&2, Dr.Layer, xs), pdf.ls.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Layer, ~FDr.put_layer, xs, rest), (List.length(&2, Dr.Layer, xs), pdf.ls.items(xs, rest)), pdf.ls.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Dr.Layer, xs), pdf.ls.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pdf.ls.go_rt(+t: List<&2, Dr.Layer>, +x: Dr.Layer, +rest: String, +hf: {Director.dir_layers_fit(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Dr.Layer, ~FDr.get_layer, List.length(&2, Dr.Layer, t), FDr.get_layer(FDr.put_layer(x, pdf.ls.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Dr.Layer>>}:
   match t:
     case Nil{}:
@@ -350,7 +310,6 @@ def pdf.ls.go_rt(+t: List<&2, Dr.Layer>, +x: Dr.Layer, +rest: String, +hf: {Dire
       %Equal.sym(Wr.Dec<List<&2, Dr.Layer>>, Wr.get_list.go(~Dr.Layer, ~FDr.get_layer, List.length(&2, Dr.Layer, u), FDr.get_layer(FDr.put_layer(y, pdf.ls.items(u, rest)))), Wr.Got{y <> u, rest}, pdf.ls.go_rt(u, y, rest, LLogicBool.and_r(Director.dir_layer_fits(x), Director.dir_layers_fit(y <> u), hf))) : {Wr.get_list.cons(Dr.Layer, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Dr.Layer>>}
       {==}
 
-# a list of Dr.Layer that fits reads back
 def pdf.ls.rt(+xs: List<&2, Dr.Layer>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Layer, xs)), Director.dir_layers_fit(xs)) == True{} : Bool}) -> {Wr.get_list(~Dr.Layer, ~FDr.get_layer, Wr.put_list(~Dr.Layer, ~FDr.put_layer, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Dr.Layer>>}:
   match xs:
     case Nil{}:
@@ -363,7 +322,6 @@ def pdf.ls.rt(+xs: List<&2, Dr.Layer>, +rest: String, h: {Bool.and(LawsBase.wire
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Dr.Layer, x <> t), pdf.ls.items(x <> t, r))), Wr.Got{List.length(&2, Dr.Layer, x <> t), pdf.ls.items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, Dr.Layer, x <> t), pdf.ls.items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Dr.Layer, x <> t)), Director.dir_layers_fit(x <> t), hh))) : {Wr.get_list.start(~Dr.Layer, ~FDr.get_layer, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Dr.Layer>>}
       pdf.ls.go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Dr.Layer, x <> t)), Director.dir_layers_fit(x <> t), hh))
 
-# the items of a list of Dr.Verdict, then rest
 def pdf.vs.items(xs: List<&2, Dr.Verdict>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -379,12 +337,10 @@ def pdf.vs.put_go(xs: List<&2, Dr.Verdict>, -rest: String) -> {Wr.put_list.go(~D
       %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Verdict, ~FDr.put_verdict, t, rest), (List.length(&2, Dr.Verdict, t), pdf.vs.items(t, rest)), pdf.vs.put_go(t, rest)) : {Wr.put_list.step(~Dr.Verdict, ~FDr.put_verdict, x, _) == (1n+List.length(&2, Dr.Verdict, t), FDr.put_verdict(x, pdf.vs.items(t, rest))) : Nat & String}
       {==}
 
-# a list of Dr.Verdict is its count, then its items
 def pdf.vs.put(+xs: List<&2, Dr.Verdict>, -rest: String) -> {Wr.put_list(~Dr.Verdict, ~FDr.put_verdict, xs, rest) == Wr.put_nat(List.length(&2, Dr.Verdict, xs), pdf.vs.items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Dr.Verdict, ~FDr.put_verdict, xs, rest), (List.length(&2, Dr.Verdict, xs), pdf.vs.items(xs, rest)), pdf.vs.put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Dr.Verdict, xs), pdf.vs.items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def pdf.vs.go_rt(+t: List<&2, Dr.Verdict>, +x: Dr.Verdict, +rest: String, +hf: {Director.dir_verdicts_fit(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, List.length(&2, Dr.Verdict, t), FDr.get_verdict(FDr.put_verdict(x, pdf.vs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Dr.Verdict>>}:
   match t:
     case Nil{}:
@@ -395,7 +351,6 @@ def pdf.vs.go_rt(+t: List<&2, Dr.Verdict>, +x: Dr.Verdict, +rest: String, +hf: {
       %Equal.sym(Wr.Dec<List<&2, Dr.Verdict>>, Wr.get_list.go(~Dr.Verdict, ~FDr.get_verdict, List.length(&2, Dr.Verdict, u), FDr.get_verdict(FDr.put_verdict(y, pdf.vs.items(u, rest)))), Wr.Got{y <> u, rest}, pdf.vs.go_rt(u, y, rest, LLogicBool.and_r(Director.dir_verdict_fits(x), Director.dir_verdicts_fit(y <> u), hf))) : {Wr.get_list.cons(Dr.Verdict, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Dr.Verdict>>}
       {==}
 
-# a list of Dr.Verdict that fits reads back
 def pdf.vs.rt(+xs: List<&2, Dr.Verdict>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Dr.Verdict, xs)), Director.dir_verdicts_fit(xs)) == True{} : Bool}) -> {Wr.get_list(~Dr.Verdict, ~FDr.get_verdict, Wr.put_list(~Dr.Verdict, ~FDr.put_verdict, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Dr.Verdict>>}:
   match xs:
     case Nil{}:

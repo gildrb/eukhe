@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_join_fail_fast_quiet
-#
-# PROOF: no failed flag counted means none is set (tlj.none_any, by
-# induction), so failFast's marks are keep_all's, which count none
-# (tlj.count_keep).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp

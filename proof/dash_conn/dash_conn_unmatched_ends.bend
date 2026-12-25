@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_conn_unmatched_ends
-#
-# PROOF: by cases on the socket. A closed socket answers only `closed`
-# (dcr.closed_run). A waiting or paired socket refuses an event Rust did
-# not match (dum.refused_w, dum.refused_p: whatever the frame and the
-# file, a pass without a match refuses), so that verdict neither runs nor
-# opens (dum.quiet) and nothing after it does
-# (dash_conn_refused_runs_nothing).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -37,7 +28,6 @@ def dum.shown(s: Da.Shown, f: Da.Disk) -> {DashConn.cv_is_refuse(DashConn.cv_ver
     case Da.Junk{}:
       {==}
 
-# a first frame without Rust's match is refused
 def dum.gate(x: Da.First, f: Da.Disk) -> {DashConn.cv_is_refuse(DashConn.cv_verdict(Da.first.pass(Da.gate(x, f, False{})))) == True{} : Bool}:
   match x:
     case Da.NoText{}:
@@ -69,7 +59,6 @@ def dum.refused_p(e: Da.CEv, h: {DashConn.cv_matches(e) == False{} : Bool}) -> {
         case False{}:
           dum.check_later(Da.stored(f))
 
-# a refusal neither runs nor opens
 def dum.quiet(v: Da.Verdict, h: {DashConn.cv_is_refuse(v) == True{} : Bool}) -> {Bool.or(DashConn.cv_is_run(v), DashConn.cv_is_paired(v)) == False{} : Bool}:
   match v:
     case Da.VPaired{}:

@@ -22,10 +22,8 @@ use super::state_internals::{
   ReplicatedStateInternals, ReplicatedStateRef, ReplicatedStateSnapshot, SourceListener,
 };
 
-/// The most deliveries that wait behind a running subscription callback.
 const PENDING_LIMIT: usize = 100;
 
-/// `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_CURSOR: u64 = (1 << 53) - 1;
 
 #[derive(Clone)]
@@ -43,8 +41,6 @@ struct SubscriberQueue {
   closed: bool,
 }
 
-/// One public subscription, independent of producer and other subscriber
-/// progress.
 #[derive(Clone)]
 struct StateSubscriber {
   inner: Arc<SubscriberInner>,
@@ -77,8 +73,6 @@ impl StateSubscriber {
       return;
     }
     if queue.pending.len() == PENDING_LIMIT {
-      // A cold replica can queue updates reentrantly before this
-      // subscriber's first hydration starts.
       let hydration = if queue.started {
         None
       } else {
@@ -165,8 +159,6 @@ struct PublisherState {
   next_source_listener: u64,
 }
 
-/// Maintains local publication order independently of how revisions are
-/// produced.
 struct ReplicatedStatePublisher {
   state: Mutex<PublisherState>,
   report: ErrorReporter,
@@ -245,9 +237,6 @@ impl ReplicatedStatePublisher {
     })
   }
 
-  /// Record an already-prepared immutable revision. Returns whether the
-  /// caller must [`deliver`](Self::deliver) it: false while another caller
-  /// is delivering, which then delivers this publication too.
   fn enqueue(&self, value: JsonValue, ops: Arc<[Op]>, context: Context) -> bool {
     let mut state = lock(&self.state);
     state.value = value.clone();
@@ -266,7 +255,6 @@ impl ReplicatedStatePublisher {
     true
   }
 
-  /// Deliver queued publications and return isolated listener failures.
   fn deliver(&self) -> Vec<ChordError> {
     struct Delivering<'a>(&'a Mutex<PublisherState>);
     impl Drop for Delivering<'_> {
@@ -315,7 +303,6 @@ impl ReplicatedStatePublisher {
     }
   }
 
-  /// Publish one revision and return isolated listener failures.
   fn publish(&self, value: JsonValue, ops: Arc<[Op]>, context: Context) -> Vec<ChordError> {
     if self.enqueue(value, ops, context) {
       self.deliver()
@@ -335,18 +322,11 @@ impl ReplicatedStateInternals for Arc<ReplicatedStatePublisher> {
   }
 }
 
-/// Create authoritative state by taking immutable ownership of a JSON object
-/// or array root.
-///
 /// # Errors
-///
-/// [`TrackerError::RootNotContainer`](crate::delta::TrackerError) when
-/// `initial` is not an object or array (the TS `T extends object`).
 pub fn replicated_state(initial: JsonValue) -> Result<MutableReplicatedState, ChordError> {
   MutableReplicatedState::new(initial)
 }
 
-/// Authoritative replicated state changed through atomic overlay drafts.
 #[derive(Clone)]
 pub struct MutableReplicatedState {
   inner: Arc<MutableInner>,
@@ -355,13 +335,10 @@ pub struct MutableReplicatedState {
 struct MutableInner {
   tracker: Tracker,
   publisher: Arc<ReplicatedStatePublisher>,
-  /// Serializes commits from different threads.
   commit: Mutex<()>,
-  /// The thread running a change callback, to reject reentrant commits.
   changing: Mutex<Option<ThreadId>>,
 }
 
-/// Clears the changing thread when a change callback settles or unwinds.
 struct ChangingGuard<'a>(&'a Mutex<Option<ThreadId>>);
 
 impl Drop for ChangingGuard<'_> {
@@ -413,21 +390,12 @@ impl MutableReplicatedState {
     )
   }
 
-  /// The latest committed immutable value.
   #[must_use]
   pub fn value(&self) -> JsonValue {
     self.inner.tracker.value()
   }
 
-  /// Atomically publish one synchronous overlay mutation. Draft handles are
-  /// unusable after the callback returns. Values placed through the draft
-  /// are copied by value.
-  ///
   /// # Errors
-  ///
-  /// A reentrant change, the callback's own failure, or a draft failure
-  /// rolls the change back and is returned. Listener failures are returned
-  /// after the revision is committed and published.
   pub fn change<F, E>(&self, context: &Context, mutate: F) -> Result<(), ChordError>
   where
     F: FnOnce(Draft) -> Result<(), E>,
@@ -454,13 +422,7 @@ impl MutableReplicatedState {
     })
   }
 
-  /// Atomically take immutable ownership of a replacement root. A deeply
-  /// equal replacement publishes nothing.
-  ///
   /// # Errors
-  ///
-  /// Replacing from a change callback, a non-container root, or listener
-  /// failures (returned after the revision is published).
   pub fn replace(&self, context: &Context, value: JsonValue) -> Result<(), ChordError> {
     if *lock(&self.inner.changing) == Some(thread::current().id()) {
       return Err(ChordError::error(
@@ -476,7 +438,6 @@ impl MutableReplicatedState {
     })
   }
 
-  /// Subscribe with a closure (see [`ReplicatedState::subscribe`]).
   pub fn subscribe<F, R>(&self, listener: F) -> Disposer
   where
     F: Fn(JsonValue, Context, ReplicatedStateDelivery) -> R + Send + Sync + 'static,
@@ -485,7 +446,6 @@ impl MutableReplicatedState {
     self.inner.publisher.subscribe(StateListener::new(listener))
   }
 
-  /// The handle a remote service uses to expose this state as a member.
   #[must_use]
   pub fn state_ref(&self) -> ReplicatedStateRef {
     ReplicatedStateRef {
@@ -494,7 +454,6 @@ impl MutableReplicatedState {
     }
   }
 
-  /// Whether both handles are the same state.
   #[must_use]
   pub fn same(&self, other: &Self) -> bool {
     Arc::ptr_eq(&self.inner, &other.inner)
@@ -517,11 +476,6 @@ impl From<&MutableReplicatedState> for ReplicatedStateRef {
   }
 }
 
-/// A synchronously hydrated publication-only state backed by one source
-/// attachment.
-///
-/// The source holds only a weak reference: dropping every handle stops
-/// publication, but only [`dispose`](Self::dispose) releases the attachment.
 #[derive(Clone)]
 pub struct AttachedReplicatedState {
   inner: Arc<AttachedInner>,
@@ -597,14 +551,7 @@ impl AttachedInner {
   }
 }
 
-/// Attach a publication-only replicated state to one authoritative immutable
-/// source stream (TS `replicatedState(source, options)`).
-///
 /// # Errors
-///
-/// An attach or activation failure, or an unsafe snapshot cursor. The
-/// attachment is disposed first; when that fails too, both failures are
-/// returned as an aggregate.
 pub fn replicated_state_from_source(
   source: &dyn ReplicatedStateSource,
   options: ReplicatedStateSourceOptions,
@@ -665,13 +612,11 @@ fn dispose_failed_attachment(
 }
 
 impl AttachedReplicatedState {
-  /// The last published value.
   #[must_use]
   pub fn value(&self) -> JsonValue {
     self.inner.publisher.value()
   }
 
-  /// Subscribe with a closure (see [`ReplicatedState::subscribe`]).
   pub fn subscribe<F, R>(&self, listener: F) -> Disposer
   where
     F: Fn(JsonValue, Context, ReplicatedStateDelivery) -> R + Send + Sync + 'static,
@@ -680,12 +625,7 @@ impl AttachedReplicatedState {
     self.inner.publisher.subscribe(StateListener::new(listener))
   }
 
-  /// Idempotently release the source attachment. The last published value
-  /// remains readable.
-  ///
   /// # Errors
-  ///
-  /// The attachment's disposal failure.
   pub fn dispose(&self) -> Result<(), ChordError> {
     {
       let mut progress = lock(&self.inner.progress);
@@ -697,7 +637,6 @@ impl AttachedReplicatedState {
     self.inner.attachment.dispose().map_err(ChordError::from)
   }
 
-  /// The handle a remote service uses to expose this state as a member.
   #[must_use]
   pub fn state_ref(&self) -> ReplicatedStateRef {
     ReplicatedStateRef {
@@ -725,8 +664,6 @@ impl From<&AttachedReplicatedState> for ReplicatedStateRef {
 
 static NEXT_REPLICA_LISTENER: AtomicU64 = AtomicU64::new(0);
 
-/// A cold read-only state used by service consumers until a complete
-/// snapshot arrives.
 #[derive(Clone)]
 pub(crate) struct ReplicatedStateReplica {
   inner: Arc<ReplicaInner>,
@@ -866,9 +803,6 @@ impl ReplicatedStateReplica {
     }
   }
 
-  /// Adopt one validated revision and deliver it to every subscriber,
-  /// enqueueing for everyone before user code can publish another revision
-  /// reentrantly.
   fn adopt(&self, value: JsonValue, context: &Context, delivery: ReplicatedStateDelivery) {
     let subscribers: Vec<StateSubscriber> = {
       let mut state = lock(&self.inner.state);
@@ -905,7 +839,6 @@ impl ReplicatedState for ReplicatedStateReplica {
   }
 }
 
-/// Context for synthetic service deliveries without a caller.
 pub(crate) fn service_delivery_context() -> Context {
   BACKGROUND_CONTEXT.clone()
 }
@@ -916,7 +849,6 @@ enum CursorKind {
   Frame,
 }
 
-/// TS `Number.isSafeInteger(cursor)`; Rust cursors are integers already.
 fn assert_cursor(cursor: i64, kind: CursorKind) -> Result<(), ChordError> {
   if cursor.unsigned_abs() <= MAX_SAFE_CURSOR {
     return Ok(());

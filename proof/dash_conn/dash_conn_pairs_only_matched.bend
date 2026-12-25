@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_conn_pairs_only_matched
-#
-# PROOF: by cases on the socket and the event. Only a first frame of a
-# waiting socket can pair (a later frame's pass runs or refuses:
-# dcr.later_not_paired; the rest compute). It pairs only on a pairing
-# (dpo.first) whose text is a token (dpo.shown: what it presents is the
-# spec's, dash_token_spec), with a token stored (the spec's,
-# dash_stored_spec) and Rust's match (dpo.check).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da

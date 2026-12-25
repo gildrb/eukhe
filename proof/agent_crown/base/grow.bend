@@ -1,16 +1,8 @@
-# eukhe: lemmas of area agent_crown for the tree's steps (T14): a taken
-# step adds the nodes its op may add (no invariant needed) and only grows
-# the tree: every node stays where it was, its spend never drops
-
 import Base
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 import ../../agent_tree/base/reach.bend as AR
 
-# Growth
-# ------
-
-# b grew from a: every node of a is in b, its spend no lower
 def ac_grow.gr(a: T.Node, b: T.Node) -> Bool:
   match a b:
     case T.Leaf{i} T.Leaf{j}:
@@ -22,7 +14,6 @@ def ac_grow.gr(a: T.Node, b: T.Node) -> Bool:
     case T.Split{i, o, l, r} T.Split{j, o2, l2, r2}:
       Bool.and(Nat.is_le(T.spent_of(i), T.spent_of(j)), Bool.and(ac_grow.gr(l, l2), ac_grow.gr(r, r2)))
 
-# a taken step from t: the new tree has e more nodes and grew from t
 def ac_grow.G(s: T.Step, +t: T.Node, +e: Nat) -> Data:
   match s:
     case T.Took{n}:
@@ -73,9 +64,6 @@ def ac_grow.gr_tick(+t: T.Node, +now: Nat, +cut: Bool) -> {ac_grow.gr(t, T.tick(
         case T.Info{+st, +s, +lim, +sp, +dl, +p}:
           +u = Bool.or(cut, T.expired(T.Info{st, s, lim, sp, dl, p}, now))
           AR.at_reach.and_t(Nat.is_le(sp, T.spent_of(T.tick_info(u, T.Info{st, s, lim, sp, dl, p}))), Bool.and(ac_grow.gr(l, T.tick(l, now, u)), ac_grow.gr(r, T.tick(r, now, u))), ac_grow.gr_ti(u, st, s, lim, sp, dl, p), AR.at_reach.and_t(ac_grow.gr(l, T.tick(l, now, u)), ac_grow.gr(r, T.tick(r, now, u)), ac_grow.gr_tick(l, now, u), ac_grow.gr_tick(r, now, u)))
-
-# Local ops
-# ---------
 
 def ac_grow.sp_budget(ok: Bool, +i: T.Info, +own: List<&2, Bool>, +ls: List<&2, Bool>, +rs: List<&2, Bool>, +hold: Nat, +margin: Nat) -> ac_grow.G(T.split_budget(ok, i, own, ls, rs, hold, margin), T.Leaf{i}, 2n):
   match ok:
@@ -311,9 +299,6 @@ def ac_grow.local_g(+op: T.Op, +t: T.Node, +k: Nat) -> ac_grow.G(T.local(op, t, 
     case T.OpRedo{side, x}:
       ac_grow.local_redo(side, t, x, k)
 
-# Edit, step
-# ----------
-
 def ac_grow.wrap_l(+s: T.Step, +i: T.Info, +own: List<&2, Bool>, +l: T.Node, +r: T.Node, +e: Nat, +g: ac_grow.G(s, l, e)) -> ac_grow.G(T.wrap_l(i, own, s, r), T.Split{i, own, l, r}, e):
   match s:
     case T.Took{n}:
@@ -349,7 +334,6 @@ def ac_grow.edit_g(+pa: List<&2, T.Dir>, +t: T.Node, +op: T.Op, +k: Nat) -> ac_g
             case T.Split{i, own, l, r}:
               ac_grow.wrap_r(T.edit(rest, r, op, T.pred(k)), i, own, l, r, AR.at_reach.extra(op), ac_grow.edit_g(rest, r, op, T.pred(k)))
 
-# a taken step grew the tree
 def ac_grow.Gr(s: T.Step, +t: T.Node) -> Data:
   match s:
     case T.Took{n}:
@@ -390,7 +374,6 @@ def ac_grow.after_size(+sr: T.Step, +t: T.Node, +e: Nat, +mx: Nat, +h: {Nat.is_l
     case T.Refused{why}:
       h
 
-# every tree event keeps the node count within max_nodes (no invariant)
 def ac_grow.size_step(+b: T.Bounds, +t: T.Node, +ev: T.Ev, +h: {Nat.is_le(T.size(t), T.bound_nodes(b)) == True{} : Bool}) -> {Nat.is_le(T.size(T.after(T.step(b, t, ev), t)), T.bound_nodes(b)) == True{} : Bool}:
   match ev:
     case T.EvSplit{at, own, ls, rs, hold}:

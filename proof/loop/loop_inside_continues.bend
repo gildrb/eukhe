@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW loop_inside_continues
-#
-# PROOF: each step is rewritten to the advance past the failure cap; with a
-# deadline its test is replaced by False, from now < dl (lb.lt_not_le, in
-# lb.go_time and lb.ran_time); with none lb.go_fresh and lb.ran. Funded, not
-# spent and not late, the halt is None and the advance computes to the next
-# turn, one iteration fewer, the same deadline.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

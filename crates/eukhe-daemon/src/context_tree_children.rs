@@ -11,25 +11,16 @@ use crate::session_stats::store_context_usage;
 use crate::session_store::{EntryType, SessionFile};
 use crate::state_getters::ContextMeter;
 
-/// Label cap (TS `compactLabel`'s default).
 const LABEL_MAX_CHARS: usize = 80;
 
-/// User-deleted child ids keyed by the deleted child's parent session
-/// file path (the RLM ledger's durable tombstones, canonicalized): every
-/// level of the walk consults its own session's deletions.
 pub type TombstonedChildren = HashMap<PathBuf, HashSet<String>>;
 
-/// The artifact tree root every session's children live under
-/// (`child_session_dir` writes `<agent-dir>/session-artifacts/<id>/...`).
 pub const RLM_SESSION_ARTIFACTS_DIR: &str = "session-artifacts";
 
-/// The artifact tree root path for one agent dir.
 pub fn session_artifacts_dir(agent_dir: &Path) -> PathBuf {
   agent_dir.join(RLM_SESSION_ARTIFACTS_DIR)
 }
 
-/// A session and its ancestors on this path. A repeated id on a sibling
-/// branch is independent; a repeated ancestor would recurse indefinitely.
 pub(crate) struct ChildTree<'a> {
   root: &'a Path,
   session_id: &'a str,
@@ -72,7 +63,6 @@ impl<'a> ChildTree<'a> {
   }
 
   pub(crate) fn child(&self, dir: &Path) -> Option<Value> {
-    // Sibling JSONL files may not be sessions. Keep the newest readable one.
     let (id, deleted, mut node) = {
       let store = paths_by_time(
         dir,
@@ -106,7 +96,6 @@ impl<'a> ChildTree<'a> {
   }
 }
 
-/// Stable on ties: child directories oldest first, session files newest first.
 fn paths_by_time<K: Ord + Copy>(
   dir: &Path,
   accept: impl Fn(&std::fs::DirEntry) -> bool,
@@ -123,7 +112,6 @@ fn paths_by_time<K: Ord + Copy>(
   paths.into_iter().map(|(_, path)| path)
 }
 
-/// Identity and spend bridge lost parents. Context usage stays on the strict branch.
 fn child_node(store: &SessionFile, id: &str, registry: &ModelRegistry) -> Value {
   let branch = store.branch_bridged();
   let usage =
@@ -169,8 +157,6 @@ fn child_node(store: &SessionFile, id: &str, registry: &ModelRegistry) -> Value 
   node
 }
 
-/// The first user message's compacted text on the branch (TS
-/// `readUserMessageText` + `compactLabel`).
 fn branch_user_label(entry: &crate::session_store::SessionEntry) -> Option<String> {
   let message = &entry.fields["message"];
   if message_role(message) != Some(MessageRole::User) {
@@ -180,8 +166,6 @@ fn branch_user_label(entry: &crate::session_store::SessionEntry) -> Option<Strin
   Some(compact_preview(parts, LABEL_MAX_CHARS))
 }
 
-/// The terminal status a persisted branch implies (TS `statusFromBranch`):
-/// errored and aborted runs must not render as successful.
 fn status_from_branch(branch: &[&crate::session_store::SessionEntry]) -> &'static str {
   let reason = branch
     .iter()

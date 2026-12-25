@@ -1,7 +1,6 @@
 use super::corpus_tests::secrets;
 use super::*;
 
-/// A scrubber of a fresh session (its own, empty map).
 fn scrubber() -> Scrubber {
   Scrubber::new(&["Ada Lovelace".to_owned()], TokenMap::default())
 }
@@ -20,12 +19,10 @@ fn emails_get_a_stable_token() {
   let session = scrubber();
   let email = session.scrub_str("write to dev@example.net about the invoice");
   assert_eq!(email, "write to EMAIL_1 about the invoice");
-  // The same input twice in one session: the same token.
   assert_eq!(
     session.scrub_str("dev@example.net"),
     session.scrub_str("dev@example.net")
   );
-  // A different input: a different token.
   assert_ne!(
     session.scrub_str("dev@example.net"),
     session.scrub_str("ops@example.net")
@@ -36,7 +33,6 @@ fn emails_get_a_stable_token() {
 fn terms_scrub_names_and_only_at_boundaries() {
   let out = scrubber().scrub_str("ask Ada Lovelace, not Adalbert; ADA LOVELACE too");
   assert_eq!(out, "ask PERSON_1, not Adalbert; PERSON_2 too");
-  // A term inside a longer word does not match.
   let inside = Scrubber::new(&["Ada".to_owned()], TokenMap::default()).scrub_str("Adalbert stays");
   assert_eq!(inside, "Adalbert stays");
 }
@@ -70,7 +66,6 @@ fn credentials_become_one_way_tokens() {
       "{secret} came back"
     );
   }
-  // A bearer credential keeps its scheme visible.
   let bearer = scrubber().scrub_str(&secrets[11].0);
   assert!(bearer.starts_with("Authorization: Bearer KEY_"), "{bearer}");
 }
@@ -84,7 +79,6 @@ fn ips_are_scrubbed_paths_and_domains_pass() {
         out,
         "the log at /home/lovelace/Repos/eukhe/target and /var/log/syslog says IP_1 refused https://api.anthropic.com/v1"
     );
-  // Your own domain is a term, not a shape.
   let own = Scrubber::new(&["example.dev".to_owned()], TokenMap::default());
   assert_eq!(
     own.scrub_str("deploy example.dev now"),
@@ -98,13 +92,9 @@ fn phone_numbers_are_scrubbed_but_dates_survive() {
   assert_eq!(out, "call PHONE_1 or PHONE_2 on 2026-10-27");
 }
 
-/// Restoring a scrubbed text gives the text back, byte for byte, for
-/// every reversible class, including a literal that reads as a token:
-/// it gets a token of its own, so no token maps back to two values.
 #[test]
 fn restore_inverts_the_scrub() {
   let scrubber = scrubber();
-  // `IP_1` now names 10.0.0.7.
   assert_eq!(scrubber.scrub_str("10.0.0.7"), "IP_1");
   let text = "Ada Lovelace (dev@example.net, +49 172 4510 5432) set IP_1 = \"10.0.0.7\"; ID_9 and PERSON_1x stay";
   let model_view = scrubber.scrub_str(text);
@@ -115,8 +105,6 @@ fn restore_inverts_the_scrub() {
   assert_eq!(scrubber.tokens().restore(&model_view), text);
 }
 
-/// Restoring random mixes of values, literals that read as tokens and
-/// code gives each mix back.
 #[test]
 fn restore_inverts_the_scrub_on_random_text() {
   const PARTS: &[&str] = &[
@@ -154,7 +142,6 @@ fn restore_inverts_the_scrub_on_random_text() {
   for _ in 0..2000 {
     let mut text = String::new();
     for _ in 0..12 {
-      // A 64-bit LCG (Knuth's MMIX constants): deterministic picks.
       state = state
         .wrapping_mul(6_364_136_223_846_793_005)
         .wrapping_add(1_442_695_040_888_963_407);
@@ -169,8 +156,6 @@ fn restore_inverts_the_scrub_on_random_text() {
   }
 }
 
-/// The model's answer comes back with its tokens restored: text,
-/// thinking and every string of its tool calls' arguments.
 #[test]
 fn the_answer_is_restored_whole() {
   let session = scrubber();
@@ -203,9 +188,6 @@ fn the_answer_is_restored_whole() {
   );
 }
 
-/// Two sessions in one daemon: a value one session scrubbed never comes
-/// back in the other's answer, even when the other's model writes the
-/// first one's token, and each session numbers its own values from 1.
 #[test]
 fn a_session_restores_only_its_own_values() {
   let first = Scrubber::new(&[], TokenMap::default());
@@ -245,12 +227,9 @@ fn messages_of_every_role_are_scrubbed() {
   assert!(scrubbed.contains("KEY_"));
   assert!(scrubbed.contains("EMAIL_1"));
   assert!(scrubbed.contains("IP_1"));
-  // A path in a tool call argument passes as it is.
   assert!(scrubbed.contains("/home/dev/.ssh/id_ed25519"));
 }
 
-/// A corpus of identifying text; scrubbing must leave none of the
-/// originals (for names, in any case).
 #[test]
 fn no_original_survives_anywhere() {
   let secrets = secrets();
@@ -278,14 +257,10 @@ fn no_original_survives_anywhere() {
   }
 }
 
-/// What a scrubbed request still tells a provider: the token classes,
-/// and everything a pattern cannot see.
 #[test]
 fn what_still_leaks_is_visible() {
   let scrubber = Scrubber::new(&[], TokenMap::default());
   let out = scrubber.scrub_str("my sister Mia and my repo porthmeus at C:\\Users\\dev");
-  // Not in the term list, no pattern shape: both travel as-is. This
-  // test documents the boundary, it does not assert a property.
   assert!(out.contains("Mia"));
   assert!(out.contains("porthmeus"));
 }

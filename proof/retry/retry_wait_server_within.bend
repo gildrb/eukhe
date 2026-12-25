@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW retry_wait_server_within
-# The wait of a retry is the wait of its jitter J (retry_wait unfolds to
-# wait); with no server wait it is After{J}, so ms is J (rv.ms). A server
-# wait within the cap, or under a cap of 0, is not over it (rv.within), so
-# the wait is the longer of J and the server's.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ../base/logic/logic.bend as LLogicLogic
 
-# the ms of a wait (0 for a refusal)
 def rv.ms(w: R.Delay) -> Nat:
   match w:
     case R.After{m}:
@@ -26,7 +19,6 @@ def rv.not_gt(c: Cmp, e: {Cmp.is_le(c) == True{} : Bool}) -> {Cmp.is_gt(c) == Fa
     case GT{}:
       LLogicLogic.absurd({True{} == False{} : Bool}, e)
 
-# a server wait within the cap, or under no cap, is not over it
 def rv.within(c: Nat, +s: Nat, within: {Bool.or(Nat.is_eq(c, 0n), Nat.is_le(s, c)) == True{} : Bool}) -> {Bool.and(Nat.is_gt(c, 0n), Nat.is_gt(s, c)) == False{} : Bool}:
   match c:
     case 0n:

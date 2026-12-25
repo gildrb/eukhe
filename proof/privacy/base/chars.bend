@@ -1,16 +1,8 @@
-# eukhe: lemmas shared by the proofs of area privacy, section ip: the
-# kind of a char (the reader's symbol and the spec's kind agree, char by
-# char), the char before a position, and the logic the IP proofs use
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/ip.bend as Ip
 import ../../../bend/privacy/context.bend as Cx
 import ../../../spec/harness/privacy.bend as S
-
-# Logic
-# -----
-
 
 def pip.and_l(a: Bool, -b: Bool, +h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -47,10 +39,6 @@ def pip.or_assoc(a: Bool, -b: Bool, -c: Bool) -> {Bool.or(a, Bool.or(b, c)) == B
     case False{}:
       {==}
 
-# Kinds
-# -----
-
-# the spec's kind of a symbol
 def pip.kind(y: Ip.Sym) -> S.CKind:
   match y:
     case Ip.Dig{c}:
@@ -110,7 +98,6 @@ def pip.kind_of.l1(+x: U32) -> {pip.kind(Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Ch
 def pip.kind_of.l0(+x: U32) -> {pip.kind(Ip.Sym.when(Cx.in(x, 48, 57), Ip.Dig{Chr{x}}, Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))))))) == S.when(S.in(x, 48, 57), S.KDec{}, S.when(S.in(x, 97, 102), S.KHex{}, S.when(S.in(x, 65, 70), S.KHex{}, S.when(U32.is_eq(x, 58), S.KCol{}, S.when(U32.is_eq(x, 46), S.KDot{}, S.when(S.in(x, 103, 122), S.KLet{}, S.when(S.in(x, 71, 90), S.KLet{}, S.when(U32.is_eq(x, 95), S.KUnd{}, S.when(U32.is_eq(x, 170), S.KUnd{}, S.when(U32.is_eq(x, 45), S.KDash{}, S.KOth{})))))))))) : S.CKind}:
   Equal.trans(S.CKind, pip.kind(Ip.Sym.when(Cx.in(x, 48, 57), Ip.Dig{Chr{x}}, Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))))))), S.when(Cx.in(x, 48, 57), pip.kind(Ip.Dig{Chr{x}}), pip.kind(Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{}))))))))))), S.when(S.in(x, 48, 57), S.KDec{}, S.when(S.in(x, 97, 102), S.KHex{}, S.when(S.in(x, 65, 70), S.KHex{}, S.when(U32.is_eq(x, 58), S.KCol{}, S.when(U32.is_eq(x, 46), S.KDot{}, S.when(S.in(x, 103, 122), S.KLet{}, S.when(S.in(x, 71, 90), S.KLet{}, S.when(U32.is_eq(x, 95), S.KUnd{}, S.when(U32.is_eq(x, 170), S.KUnd{}, S.when(U32.is_eq(x, 45), S.KDash{}, S.KOth{})))))))))), pip.kind_when(Cx.in(x, 48, 57), Ip.Dig{Chr{x}}, Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{})))))))))), Equal.cong(S.CKind, S.CKind, z => S.when(Cx.in(x, 48, 57), S.KDec{}, z), pip.kind(Ip.Sym.when(Cx.in(x, 97, 102), Ip.Hx{Chr{x}}, Ip.Sym.when(Cx.in(x, 65, 70), Ip.Hx{Chr{x}}, Ip.Sym.when(U32.is_eq(x, 58), Ip.Col{}, Ip.Sym.when(U32.is_eq(x, 46), Ip.Dot{}, Ip.Sym.when(Cx.in(x, 103, 122), Ip.Let{}, Ip.Sym.when(Cx.in(x, 71, 90), Ip.Let{}, Ip.Sym.when(U32.is_eq(x, 95), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 170), Ip.Und{}, Ip.Sym.when(U32.is_eq(x, 45), Ip.Dash{}, Ip.Oth{})))))))))), S.when(S.in(x, 97, 102), S.KHex{}, S.when(S.in(x, 65, 70), S.KHex{}, S.when(U32.is_eq(x, 58), S.KCol{}, S.when(U32.is_eq(x, 46), S.KDot{}, S.when(S.in(x, 103, 122), S.KLet{}, S.when(S.in(x, 71, 90), S.KLet{}, S.when(U32.is_eq(x, 95), S.KUnd{}, S.when(U32.is_eq(x, 170), S.KUnd{}, S.when(U32.is_eq(x, 45), S.KDash{}, S.KOth{}))))))))), pip.kind_of.l1(x)))
 
-# the reader's symbol of a char has the spec's kind of the char
 def pip.kind_of(c: Char) -> {pip.kind(Ip.Sym.of(c)) == S.kind(c) : S.CKind}:
   match c:
     case Chr{+x}:
@@ -192,7 +179,6 @@ def pip.edge4(y: Ip.Sym) -> {Ip.Sym.edge4(y) == S.k_edge4(pip.kind(y)) : Bool}:
     case Ip.Oth{}:
       {==}
 
-# a char's symbol is free exactly when the spec says
 def pip.free_of(+c: Char) -> {Ip.Sym.free(Ip.Sym.of(c)) == S.k_free(S.kind(c)) : Bool}:
   %pip.kind_of(c) : {Ip.Sym.free(Ip.Sym.of(c)) == S.k_free(_) : Bool}
   pip.free(Ip.Sym.of(c))
@@ -209,10 +195,6 @@ def pip.edge4_of(+c: Char) -> {Ip.Sym.edge4(Ip.Sym.of(c)) == S.k_edge4(S.kind(c)
   %pip.kind_of(c) : {Ip.Sym.edge4(Ip.Sym.of(c)) == S.k_edge4(_) : Bool}
   pip.edge4(Ip.Sym.of(c))
 
-# The chars before a position
-# ---------------------------
-
-# the last char of q's text, then s
 def pip.lastm(s: String, q: Maybe<&2, Char>) -> Maybe<&2, Char>:
   match s:
     case SNil{}:
@@ -220,7 +202,6 @@ def pip.lastm(s: String, q: Maybe<&2, Char>) -> Maybe<&2, Char>:
     case SCon{d, t}:
       pip.lastm(t, Some{d})
 
-# a text that ends with c: the last char is c
 def pip.last2_snoc(s: String, -p: Maybe<&2, Char>, -q: Maybe<&2, Char>, -c: Char) -> {Ip.last2(String.append(s, SCon{c, SNil{}}), p, q) == (pip.lastm(s, q), Some{c}) : Maybe<&2, Char> & Maybe<&2, Char>}:
   match s:
     case SNil{}:
@@ -266,10 +247,6 @@ def pip.word_not_edge4(k: S.CKind, h: {S.k_word(k) == True{} : Bool}) -> {S.k_ed
     case S.KOth{}:
       Logic.absurd({S.k_edge4(S.KOth{}) == False{} : Bool}, h)
 
-# The line before a position
-# --------------------------
-
-# reversing a text that ends with s starts with s reversed
 def pip.rev_app(p: String, -s: String, -acc: String) -> {String.reverse.go(String.append(p, s), acc) == String.reverse.go(s, String.reverse.go(p, acc)) : String}:
   match p:
     case SNil{}:
@@ -277,7 +254,6 @@ def pip.rev_app(p: String, -s: String, -acc: String) -> {String.reverse.go(Strin
     case SCon{h, t}:
       pip.rev_app(t, s, SCon{h, acc})
 
-# a version's context at the end of the text before: no IPv4
 def pip.v4_ctx(+b: String, -s: String, +h: {Cx.vctx(b) == True{} : Bool}) -> {Ip.v4(b, s) == None{} : Maybe<&2, Nat>}:
   %Equal.sym(Bool, Cx.vctx(b), True{}, h) : {Ip.v4.go(Bool.and(Ip.edge4(Ip.last2(b, None{}, None{})), Bool.not(_)), s) == None{} : Maybe<&2, Nat>}
   %Equal.sym(Bool, Bool.and(Ip.edge4(Ip.last2(b, None{}, None{})), False{}), False{}, pip.and_false(Ip.edge4(Ip.last2(b, None{}, None{})))) : {Ip.v4.go(_, s) == None{} : Maybe<&2, Nat>}

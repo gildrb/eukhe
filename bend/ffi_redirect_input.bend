@@ -1,37 +1,13 @@
-# ffi_redirect_input: the entry of the compiled Bend core for the pasted
-# authorization input (bend/redirect_input.bend; Rust: eukhe-bend
-# rules/redirect_input.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   fail     0 no code | 1 state mismatch | 2 provider error: the error,
-#            the description (Maybe<String>)
-#   answer   0 pasted: the code, the state (Maybe<String>) | 1 failed: the
-#            fail
-#   request  a question, its tag then its fields:
-#            0 clean: the text            reply: the text (String)
-#            1 parse: the text            reply: the answer
-#            2 verify: the code, the state (Maybe<String>), the login's
-#              state                      reply: the answer
-#            3 text: the fail             reply: the text (String)
-#            4 notice: the error text     reply: the text (String)
-#
-# Malformed input, or input left after the request, answers
-# `E redirect_input: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./redirect_input.bend as Ri
 
-# A request of the entry
 type Req is Data:
   QClean{text: String}
   QParse{text: String}
   QVerify{code: String, state: Maybe<&2, String>, expected: String}
   QText{fail: Ri.Fail}
   QNotice{text: String}
-
-# Requests
-# --------
 
 def get_ms.some(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
@@ -56,7 +32,6 @@ def get_ms.start(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
     case W.Bad{}:
       W.Bad{}
 
-# a Maybe<String> at the start of s
 def get_ms(s: String) -> W.Dec<Maybe<&2, String>>:
   get_ms.start(W.get_nat(s))
 
@@ -163,12 +138,8 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
-
-# Replies
-# -------
 
 def put_ms(m: Maybe<&2, String>, rest: String) -> String:
   match m:
@@ -193,7 +164,6 @@ def put_answer(a: Ri.Answer) -> String:
     case Ri.Failed{f}:
       W.put_nat(1n, put_fail(f))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QClean{x}:
@@ -221,6 +191,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("redirect_input: malformed request")
 
-# the entry: decode the request, answer the model's text
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

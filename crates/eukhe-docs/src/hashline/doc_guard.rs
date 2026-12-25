@@ -2,37 +2,22 @@ use std::collections::BTreeMap;
 
 use crate::error::EditError;
 
-/// What a line of Rust source is, for the guard.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Class {
-  /// A line of an outer doc comment (`///`, `/** */`).
   Doc,
-  /// A line of an outer attribute (`#[...]`, continuation lines included).
   Attr,
-  /// A blank line, a line comment or a plain block comment line: part of
-  /// no item.
   Gap,
-  /// Anything else: an item, a field, a statement, a line in a string.
   Code,
 }
 
-/// What the scanner is inside at a point of a line.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Mode {
   Code,
-  /// A string literal (`"…"`, `b"…"`).
   Str,
-  /// A raw string closed by `"` and this many `#`.
   Raw(usize),
-  /// Block comments nested `depth` deep; `doc` when the outer one is `/**`.
-  Block {
-    depth: u32,
-    doc: bool,
-  },
+  Block { depth: u32, doc: bool },
 }
 
-/// The scanner's state at the start of a line: its mode, and the bracket
-/// depth of the attribute it is in, if any.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 struct Lex {
   mode: Mode,
@@ -48,13 +33,10 @@ fn is_ident(byte: u8) -> bool {
   byte.is_ascii_alphanumeric() || byte == b'_'
 }
 
-/// Whether `rest` opens a doc block comment (`/**`, not `/***` or `/**/`).
 fn opens_doc_block(rest: &[u8]) -> bool {
   rest.starts_with(b"/**") && !rest.starts_with(b"/***") && !rest.starts_with(b"/**/")
 }
 
-/// The bytes a char literal at the start of `rest` (its opening `'`)
-/// spans, or `None` for a lifetime.
 fn char_literal(rest: &str) -> Option<usize> {
   let rest = &rest[1..];
   let lead = rest.chars().next()?;
@@ -70,8 +52,6 @@ fn char_literal(rest: &str) -> Option<usize> {
   rest[width..].starts_with('\'').then_some(width + 2)
 }
 
-/// The prefix length of a raw string opener at the start of `rest`
-/// (`r"`, `r#"`, `br##"`, …) and its `#` count.
 fn raw_opener(rest: &[u8]) -> Option<(usize, usize)> {
   let after = rest
     .strip_prefix(b"br")
@@ -80,9 +60,6 @@ fn raw_opener(rest: &[u8]) -> Option<(usize, usize)> {
   (after.get(hashes) == Some(&b'"')).then_some((rest.len() - after.len() + hashes + 1, hashes))
 }
 
-/// The state after `line`, from `lex` at its start, and the byte offset
-/// where an attribute open on the line closes (none: it stays open or
-/// there is none).
 fn scan(line: &str, lex: Lex) -> (Lex, Option<usize>) {
   let bytes = line.as_bytes();
   let (mut mode, mut attr) = (lex.mode, lex.attr);
@@ -173,7 +150,6 @@ fn scan(line: &str, lex: Lex) -> (Lex, Option<usize>) {
   (Lex { mode, attr }, closed)
 }
 
-/// Whether the text after an attribute's closing bracket holds code.
 fn code_after(line: &str, closed: Option<usize>) -> bool {
   closed.is_some_and(|at| {
     let rest = line[at..].trim_start();
@@ -181,7 +157,6 @@ fn code_after(line: &str, closed: Option<usize>) -> bool {
   })
 }
 
-/// The class of `line` given the state at its start, and the state after it.
 fn classify_line(line: &str, mut lex: Lex) -> (Class, Lex) {
   let text = line.trim_start();
   if lex.mode == Mode::Code && text.starts_with("#[") {
@@ -228,7 +203,6 @@ fn classify(lines: &[&str]) -> Vec<Class> {
     .collect()
 }
 
-/// For each line, the first code line at or below it.
 fn code_from(classes: &[Class]) -> Vec<Option<usize>> {
   let mut below = None;
   let mut out = vec![None; classes.len()];
@@ -241,14 +215,10 @@ fn code_from(classes: &[Class]) -> Vec<Option<usize>> {
   out
 }
 
-/// The line a head line (doc or attribute) at `index` belongs to: the
-/// first code line below it.
 fn target(code_from: &[Option<usize>], index: usize) -> Option<usize> {
   code_from.get(index + 1).copied().flatten()
 }
 
-/// The doc and attribute lines above the code line `item` (first and last,
-/// 0-based) and whether any is a doc line.
 fn head(classes: &[Class], item: usize) -> Option<(usize, usize, bool)> {
   let mut span: Option<(usize, usize, bool)> = None;
   for index in (0..item).rev() {
@@ -266,7 +236,6 @@ fn head(classes: &[Class], item: usize) -> Option<(usize, usize, bool)> {
   span
 }
 
-/// The doc and attribute lines above the code line `item`, top first.
 fn head_text<'a>(classes: &[Class], lines: &[&'a str], item: usize) -> Vec<&'a str> {
   head(classes, item).map_or_else(Vec::new, |(first, last, _)| {
     (first..=last)
@@ -276,8 +245,6 @@ fn head_text<'a>(classes: &[Class], lines: &[&'a str], item: usize) -> Vec<&'a s
   })
 }
 
-/// What a code line defines: an item's kind and name, or a field's or
-/// variant's name (empty kind).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Key {
   kind: &'static str,
@@ -345,7 +312,6 @@ fn key(line: &str) -> Option<Key> {
   })
 }
 
-/// Kinds one item may change between and stay the same item.
 fn family(kind: &str) -> &str {
   match kind {
     "struct" | "enum" | "union" | "type" | "trait" => "type",
@@ -369,35 +335,22 @@ fn label(line: &str) -> String {
   }
 }
 
-/// How an edit breaks the doc of one item; lines are 1-based in the text
-/// before the edit.
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Breach {
-  /// The item's label (`fn ensure`).
   item: String,
-  /// The item's doc and attribute lines.
   first: usize,
   last: usize,
-  /// "doc" or "attributes": what those lines are.
   head: &'static str,
   fault: Fault,
 }
 
-/// How an edit breaks an item's head; `at` is the first of its lines
-/// that the edit keeps but moves off the item.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum Fault {
-  /// The item stays, but line `at` of its head now sits above `now`
-  /// (none: above nothing).
   Split { at: usize, now: Option<String> },
-  /// The edit removes the item; line `at` of its head stays above `now`.
   Orphaned { at: usize, now: Option<String> },
-  /// The edit removes the item with its doc and writes it again without
-  /// a doc.
   Dropped,
 }
 
-/// `line N` or `lines N-M`.
 fn span(first: usize, last: usize) -> String {
   if first == last {
     format!("line {first}")
@@ -438,7 +391,6 @@ impl Breach {
   }
 }
 
-/// The breaches of an edit from `old` to `new`, one per item, by line.
 fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
   let old_lines: Vec<&str> = old.split('\n').collect();
   let new_lines: Vec<&str> = new.split('\n').collect();
@@ -451,7 +403,6 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
     }
   }
   let kept: Vec<bool> = place.iter().map(Option::is_some).collect();
-  // The new code lines that define the item at old line `line` again.
   let written = |line: usize| {
     let wanted = key(old_lines[line]);
     (0..new_lines.len())
@@ -504,8 +455,6 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
       },
     });
   }
-  // Items only: a field shares its key with each `name: value` of a
-  // struct literal.
   for (item, class) in old_classes.iter().enumerate() {
     if *class != Class::Code || kept[item] || found.contains_key(&item) {
       continue;
@@ -537,8 +486,6 @@ fn breaches(old: &str, new: &str, origins: &[Option<usize>]) -> Vec<Breach> {
   found.into_values().collect()
 }
 
-/// Refuse an edit of the Rust file `display` that moves a doc comment or
-/// attribute off its item or drops the doc of an item it writes again.
 pub(super) fn check(
   display: &str,
   old: &str,

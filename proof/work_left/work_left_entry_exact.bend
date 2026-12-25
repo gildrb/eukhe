@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW work_left_entry_exact
-#
-# PROOF: each stage of the decoder answers a field only for an input that
-# spells it before what follows (Wire.wire_nat_exact, Wire.wire_bool_exact),
-# a count only when it fits the wire (Wire.wire_nat_decoded_fits), and an
-# unknown tag never; so a request the decoder reads is the spec's spelling
-# of the facts it read before the rest (wx.driven). The entry answers a step
-# only for a request read whole with nothing left (wx.top).
-
 import Base
 import ../../bend/progress.bend as Pg
 import ../../bend/work_left.bend as Wl
@@ -22,8 +13,6 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../base/staging.bend as LStg
 import ../base/wire_dec.bend as LE
 
-# the facts a decoder stage answered for the input s: s is their spelling
-# before the rest, and their counts fit the wire
 def wx.P(s: String, d: Wr.Dec<Wl.Facts>) -> Type:
   match d:
     case Wr.Got{f, rest}:
@@ -31,8 +20,6 @@ def wx.P(s: String, d: Wr.Dec<Wl.Facts>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the count of a progress check fits the wire (the decoder never reads a
-# steer)
 def wx.sf(st: Pg.Run) -> Bool:
   match st:
     case Pg.Go{k}:
@@ -42,7 +29,6 @@ def wx.sf(st: Pg.Run) -> Bool:
     case Pg.Steer{k}:
       False{}
 
-# the tag of a progress check that stops, or goes on
 def wx.tag(stop: Bool) -> Nat:
   match stop:
     case True{}:
@@ -66,8 +52,6 @@ def wx.fits(-d: Bool, -q: Bool, -a: Bool, -b: Bool, st: Pg.Run, +n: Nat, -r: Wl.
     case Pg.Steer{+k}:
       LStg.stg.absurdF({WorkLeft.wl_fits(Wl.Facts{d, q, a, b, Pg.Steer{k}, n, r}) == True{} : Bool}, hs)
 
-# s spells the fields before the reading; r7 spells the reading: s is the
-# request
 def wx.join(-s: String, +d: Bool, +q: Bool, +a: Bool, +b: Bool, +st: Pg.Run, +n: Nat, +r7: String, +rd: Wl.Reading, +rest: String, pre: {s == Wr.put_bool(d, Wr.put_bool(q, Wr.put_bool(a, Wr.put_bool(b, SpL.w_stall(st, Wr.put_nat(n, r7)))))) : String}, e: {r7 == SpL.w_reading(rd, rest) : String}) -> {s == SpL.w_req(Wl.Facts{d, q, a, b, st, n, rd}, rest) : String}:
   Equal.trans(String, s, Wr.put_bool(d, Wr.put_bool(q, Wr.put_bool(a, Wr.put_bool(b, SpL.w_stall(st, Wr.put_nat(n, r7)))))), Wr.put_bool(d, Wr.put_bool(q, Wr.put_bool(a, Wr.put_bool(b, SpL.w_stall(st, Wr.put_nat(n, SpL.w_reading(rd, rest))))))), pre, Equal.cong(String, String, z => Wr.put_bool(d, Wr.put_bool(q, Wr.put_bool(a, Wr.put_bool(b, SpL.w_stall(st, Wr.put_nat(n, z)))))), r7, SpL.w_reading(rd, rest), e))
 
@@ -165,7 +149,6 @@ def wx.driven(+s: String, x: Wr.Dec<Bool>, +ex: {Wr.get_bool(s) == x : Wr.Dec<Bo
     case Wr.Bad{}:
       Unit{}
 
-# a step answered: a request read whole, nothing left
 def wx.top(-s: String, d: Wr.Dec<Wl.Facts>, rp: wx.P(s, d), ok: {LawsBase.wire_opens_err(FWl.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, Wl.Facts, f => {s == SpL.w_req(f, "") : String} & {WorkLeft.wl_fits(f) == True{} : Bool}>:
   match d:
     case Wr.Got{+f, rest}:

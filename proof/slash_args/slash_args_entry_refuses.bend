@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW slash_args_entry_refuses
-#
-# PROOF: every answer opens with a Nat, never 'E' (sae.answer_ok); so an answer that opens with 'E' is the one error form.
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/ffi_slash_args.bend as FSa

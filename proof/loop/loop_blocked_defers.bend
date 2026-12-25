@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW loop_blocked_defers
-#
-# PROOF: each event is the loop's own (lb.turn_mine, lb.judging_mine:
-# Nat.is_eq(i, i) is True); with blocked True the step computes to Defer.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

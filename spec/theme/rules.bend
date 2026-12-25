@@ -1,16 +1,8 @@
-# theme_rules (spec): token k of a color table, as the laws of area theme
-# read the shipped tables (laws/theme.bend: theme_legible_sound,
-# th.apart). A spec: the shipped code never calls it.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
 import ../../bend/theme/bundled.bend as TBundled
 
-# Shipped tables
-# --------------
-
-# token k of a table (black past its end)
 def get(xs: List<&2, Co.Rgb>, k: Nat) -> Co.Rgb:
   match xs k:
     case Nil{} _:
@@ -20,7 +12,6 @@ def get(xs: List<&2, Co.Rgb>, k: Nat) -> Co.Rgb:
     case Con{x, t} 1n+p:
       get(t, p)
 
-# the pair p meets its contrast in the table xs
 def meets(+xs: List<&2, Co.Rgb>, p: TBundled.Duo) -> Bool:
   match p:
     case TBundled.Duo{fg, bg, num, den}:
@@ -33,14 +24,6 @@ def all_meet(+xs: List<&2, Co.Rgb>, ps: List<&2, TBundled.Duo>) -> Bool:
     case Con{p, rest}:
       Bool.and(meets(xs, p), all_meet(xs, rest))
 
-# the contrast every ink token needs: the text tokens (text, foreground,
-# mdBody, muted, dim, thinkingText, toolTitle, toolOutput, mdHeading,
-# mdLink, mdLinkUrl, mdCode, mdCodeBlock, mdQuote, mdListBullet, success,
-# error, warning, accent, customMessageLabel, the refinement pair, the
-# diff and syntax tokens, contextHigh) on the background (57) at 9/2; the
-# user and custom message texts (11, 12) on their own surfaces (49, 50) at
-# 9/2; the non-text parts (the borders, mdCodeBlockBorder, mdQuoteBorder,
-# mdHr, the effort ramp ends, bashMode) on the background at 3/1
 def pairs() -> List<&2, TBundled.Duo>:
   [TBundled.Duo{9n, 57n, 9, 2}, TBundled.Duo{58n, 57n, 9, 2}, TBundled.Duo{18n, 57n, 9, 2}, TBundled.Duo{7n, 57n, 9, 2},
   TBundled.Duo{8n, 57n, 9, 2}, TBundled.Duo{10n, 57n, 9, 2}, TBundled.Duo{16n, 57n, 9, 2}, TBundled.Duo{17n, 57n, 9, 2},
@@ -55,7 +38,6 @@ def pairs() -> List<&2, TBundled.Duo>:
   TBundled.Duo{3n, 57n, 3, 1}, TBundled.Duo{24n, 57n, 3, 1}, TBundled.Duo{26n, 57n, 3, 1}, TBundled.Duo{27n, 57n, 3, 1},
   TBundled.Duo{42n, 57n, 3, 1}, TBundled.Duo{43n, 57n, 3, 1}, TBundled.Duo{47n, 57n, 3, 1}]
 
-# every pair meets its contrast in the table xs
 def legible(+xs: List<&2, Co.Rgb>) -> Bool:
   all_meet(xs, pairs())
 
@@ -66,7 +48,6 @@ def notin(+x: U32, ys: List<&2, U32>) -> Bool:
     case Con{y, rest}:
       Bool.and(Bool.not(U32.is_eq(x, y)), notin(x, rest))
 
-# no two values of xs are equal
 def distinct(xs: List<&2, U32>) -> Bool:
   match xs:
     case Nil{}:
@@ -81,7 +62,5 @@ def idxs(xs: List<&2, Co.Rgb>) -> List<&2, U32>:
     case Con{x, rest}:
       Co.to256(x) <> idxs(rest)
 
-# the status colors accent (0), success (4), warning (6) and error (5) of
-# the table xs are pairwise distinct as a 256-color terminal paints them
 def status_distinct(+xs: List<&2, Co.Rgb>) -> Bool:
   distinct(idxs([get(xs, 0n), get(xs, 4n), get(xs, 6n), get(xs, 5n)]))

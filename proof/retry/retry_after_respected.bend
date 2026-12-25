@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW retry_after_respected
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
-
-# (R2) The wait
-# -------------
 
 def rp.after(over: Bool, +jitter: Nat, +s: Nat, +cap: Nat) -> {R.Delay.respects(R.wait.server(over, jitter, s, cap), s) == True{} : Bool}:
   match over:

@@ -27,11 +27,9 @@ use serde_json::{json, Value};
 mod supervisor;
 use supervisor::spawn_supervisor;
 
-// The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// The scripted summary the mock's summarizer streams, chunk by chunk.
 const SUMMARY_CHUNKS: [&str; 4] = [
   "The session covered the fleet work: ",
   "one compaction summary, ",
@@ -40,11 +38,6 @@ const SUMMARY_CHUNKS: [&str; 4] = [
 ];
 const FULL_SUMMARY: &str = "The session covered the fleet work: one compaction summary, streamed live to the attached clients as it generated.";
 
-/// An OpenAI-compatible SSE mock: turn requests answer with the fixed
-/// reply; the compaction summarizer request streams the scripted summary
-/// in multiple content chunks (the live delta source). The per-request
-/// usage list makes the second turn's usage cross the compaction
-/// threshold (`127_910` tokens against a 500-token headroom).
 struct CompactionMock {
   requests: Arc<Mutex<Vec<Value>>>,
   port: u16,
@@ -169,12 +162,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<Vec<Value>>>) -> std::io::R
 mod event_client;
 type Client = event_client::Client<30, 60>;
 
-/// A threshold auto-compaction at the worker streams its summarizer
-/// deltas to the attached clients: the `compaction_summary_delta` frames
-/// arrive in generation order between the owning `compaction_start` and
-/// the settling `compaction_end`, concatenate to the summary the settled
-/// end carries, and never persist to the session file (the streamed block
-/// is ephemeral; the durable row is the end's entry).
 #[test]
 fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -224,8 +211,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
             "sessionDir": session_dir.to_string_lossy(),
             "provider": "local-inference",
             "model": "mock-1",
-            // A chat-memory root starts every turn fresh and never
-            // threshold-compacts; a depth-1 session keeps its context.
             "rlmDepth": 1,
         },
     }),
@@ -246,7 +231,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
   let attached = client.request("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Seed turn (small usage): the compaction threshold stays silent.
   client.wire.send_command(
     "p1",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
@@ -272,7 +256,7 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     compacting["success"], true,
     "compacting prompt failed: {compacting}"
   );
-  let summarizer_index = 2; // turn 1, turn 2, then turn 3's compaction summarizer
+  let summarizer_index = 2;
   assert!(
     mock
       .requests
@@ -314,8 +298,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
         delta_indexes.iter().all(|index| *index > start_index && *index < end_index),
         "every delta lives between the start and the settling end: {delta_indexes:?} in {start_index}..{end_index}"
     );
-  // The deltas arrive in generation order and concatenate to the full
-  // scripted summary (the live block the expanded TUI renders).
   let deltas: Vec<&str> = delta_indexes
     .iter()
     .map(|index| client.events[*index]["delta"].as_str().expect("delta text"))
@@ -331,8 +313,6 @@ fn threshold_compaction_streams_summary_deltas_to_attached_clients() {
     FULL_SUMMARY
   );
 
-  // The delta frames are ephemeral: the durable session carries the
-  // compaction entry but never a delta frame.
   let dirs = durable_store::session_dirs(&session_dir);
   assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
   let stored = durable_store::read_transcript(&dirs[0]);

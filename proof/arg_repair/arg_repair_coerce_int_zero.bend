@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW arg_repair_coerce_int_zero
-#
-# PROOF: the text has no White_Space (AC.ac.trim_clean); its sign is read
-# by cases, the zeros are one or more ASCII digits (AC.ac.digits_ok) whose
-# canonical form is "0" (AC.ac.canon_zero), which fits i64 either way.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../laws/arg_repair/coerce.bend as ArgRepairCoerce

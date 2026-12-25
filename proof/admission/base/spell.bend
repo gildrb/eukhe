@@ -1,12 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: the stepper's bytes
-# spelled (laws/admission.bend, section admission_stepper)
-#
-# asp.<x>: the entry's encoder of x is its laws-side spelling (tag by
-# tag, the ticket list by induction). asx.<x>: whatever the entry's
-# decoder of x reads is the spelling of what it read, then its rest, and
-# it fits the wire (tag by tag with the wire's exactness laws; an unknown
-# tag is Bad). asx.Open / asx.Op carry this for the two requests.
-
 import Base
 import ../../../bend/admission.bend as Ad
 import ../../../bend/ffi_admission.bend as FAd
@@ -18,9 +9,6 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/base/spell.bend as LAWireSpell
 import ../../../laws/admission/wire.bend as AdmissionWire
-
-# Encoders: the entry's is the spelling
-# -------------------------------------
 
 def asp.cls(c: Ad.Cls, -rest: String) -> {FAd.put_cls(c, rest) == AdmissionWire.adw_spell_cls(c, rest) : String}:
   match c:
@@ -71,7 +59,6 @@ def asp.lv(t: Ad.Lv, -rest: String) -> {FAd.put_lv(t, rest) == AdmissionWire.adw
       %asp.cls(c, FAd.put_sts(s, rest)) : {Wr.put_nat(k, FAd.put_cls(c, FAd.put_sts(s, rest))) == Wr.put_nat(k, _) : String}
       {==}
 
-# put_list's loop over the tickets: the count and the spelled tickets
 def asp.lvs_go(ts: List<&2, Ad.Lv>, -rest: String) -> {Wr.put_list.go(~Ad.Lv, ~FAd.put_lv, ts, rest) == (List.length(&2, Ad.Lv, ts), AdmissionWire.adw_spell_lvs.items(ts, rest)) : Nat & String}:
   match ts:
     case Nil{}:
@@ -88,7 +75,6 @@ def asp.live(x: Ad.Live, -rest: String) -> {FAd.put_live(x, rest) == AdmissionWi
       %asp.lim(l, Wr.put_nat(q, AdmissionWire.adw_spell_lvs(ts, Wr.put_nat(n, rest)))) : {FAd.put_lim(l, Wr.put_nat(q, AdmissionWire.adw_spell_lvs(ts, Wr.put_nat(n, rest)))) == _ : String}
       {==}
 
-# a reply that is a controller never opens with 'E'
 def asp.live_not_err(x: Ad.Live, -rest: String) -> {LawsBase.wire_opens_err(FAd.put_live(x, rest)) == False{} : Bool}:
   match x:
     case Ad.Live{l, q, ts, n}:
@@ -98,16 +84,11 @@ def asp.live_not_err(x: Ad.Live, -rest: String) -> {LawsBase.wire_opens_err(FAd.
         case Ad.Cap{p}:
           {==}
 
-# False is not True
 def asp.absurd(-G: Type, e: {False{} == True{} : Bool}) -> G:
   LAWireSpell.ws_absurd(G, Equal.sym(Bool, False{}, True{}, e))
 
-# s spelled up to a field a is s spelled up to its spelling b
 def asx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Decoders: what each read is its spelling, then its rest, and fits
-# -----------------------------------------------------------------
 
 def asx.Cls(s: String, d: Wr.Dec<Ad.Cls>) -> Type:
   match d:
@@ -163,9 +144,6 @@ def asx.lim.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def asx.lim(+s: String) -> asx.Lim(s, FAd.get_lim(s)):
   asx.lim.go(s, Wr.get_nat(s), {==})
 
-# The open request
-# ----------------
-
 def asx.Open.at(s: String, lq: +Sigma<Ad.Lim, x => Nat>, r: String) -> Type:
   match lq:
     case (l, q):
@@ -194,13 +172,8 @@ def asx.open.go(+s: String, d: Wr.Dec<Ad.Lim>, xd: asx.Lim(s, d)) -> asx.Open(s,
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry reads as an open is a spelled open that fits, then
-# the rest
 def asx.open(+s: String) -> asx.Open(s, FAd.get_open(s)):
   asx.open.go(s, FAd.get_lim(s), asx.lim(s))
-
-# The op request
-# --------------
 
 def asx.Op(s: String, d: Wr.Dec<Ad.Op>) -> Type:
   match d:
@@ -275,7 +248,5 @@ def asx.op.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry reads as an op is a spelled op that fits, then the
-# rest
 def asx.op(+s: String) -> asx.Op(s, FAd.get_op(s)):
   asx.op.go(s, Wr.get_nat(s), {==})

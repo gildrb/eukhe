@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW adw_open_reads_only_requests
-#
-# PROOF: whatever the decoder reads is a spelled open that fits, then its
-# rest (asx.open); an answer that is no error comes from an open read
-# whole, nothing left, and is its controller, spelled (asp.live).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd
@@ -23,7 +17,6 @@ def aoo.top(+s: String, +l: Ad.Lim, +q: Nat, -a: FAd.St & String, e: {s == Admis
   %Equal.sym(FAd.St & String, a, (FAd.Running{Ad.Live{l, q, Nil{}, 0n}}, AdmissionWire.adw_spell_live(Ad.Live{l, q, Nil{}, 0n}, "")), ea) : {(AdmissionWire.adw_spell_open(l, q, ""), (True{}, _)) == (AdmissionWire.adw_spell_open(l, q, ""), (True{}, (FAd.Running{Ad.Live{l, q, Nil{}, 0n}}, AdmissionWire.adw_spell_live(Ad.Live{l, q, Nil{}, 0n}, "")))) : String & (Bool & (FAd.St & String))}
   {==}
 
-# a whole open answers its controller, spelled
 def aoo.ans(+l: Ad.Lim, +q: Nat) -> {FAd.open.end(True{}, l, q) == (FAd.Running{Ad.Live{l, q, Nil{}, 0n}}, AdmissionWire.adw_spell_live(Ad.Live{l, q, Nil{}, 0n}, "")) : FAd.St & String}:
   %LASpell.asp.live(Ad.Live{l, q, Nil{}, 0n}, "") : {FAd.open.end(True{}, l, q) == (FAd.Running{Ad.Live{l, q, Nil{}, 0n}}, _) : FAd.St & String}
   {==}

@@ -31,32 +31,21 @@ fn glm5_matches_reference() {
   }
 }
 
-/// Directed `ignore_merges` semantics: ' 参考' exists in vocab (99855) but
-/// HF's greedy merge order never forms it from bytes; normal merge-loop BPE
-/// yields [26767, 224, 98580] (verified with the Python reference with
-/// `ignore_merges=false`). The whole-piece short-circuit must win.
 #[test]
 fn glm5_ignore_merges_whole_piece_wins() {
   assert_eq!(Encoding::Glm5.encode(" 参考").unwrap(), vec![99855]);
   assert_eq!(Encoding::Glm5.count(" 参考"), 1);
   assert_eq!(Encoding::Glm5.encode(" 参考资料").unwrap(), vec![99924]);
-  // Same token mid-text: pretokenizer isolates ' 参考' as its own piece.
   assert_eq!(
     Encoding::Glm5.encode("龘 参考").unwrap(),
     vec![82225, 246, 99855]
   );
-  // Extended so the piece is NOT a whole-vocab hit: the merge loop runs
-  // and must match the reference (rank-order merging, ' 参考龘' is OOV).
   assert_eq!(
     Encoding::Glm5.count(" 参考龘"),
     Encoding::Glm5.encode(" 参考龘").unwrap().len() as u32
   );
 }
 
-/// UTF-16 / UTF-32 parity: every fixture case must produce identical ids
-/// and counts when tokenized natively in u16/u32 code units (no transcode).
-/// The corpus includes emoji (surrogate pairs in UTF-16) — asserted
-/// explicitly below so the coverage is self-documenting.
 #[test]
 fn glm5_utf16_utf32_parity() {
   let raw = include_str!("../../../fixtures/glm5.json");

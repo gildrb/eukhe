@@ -3,21 +3,12 @@ import { execFile } from "node:child_process";
 import type { Env } from "./discover.ts";
 import { MINIMUM_EUKHE_VERSION, NotInstalled, TooOld } from "./errors.ts";
 
-/** How long `<bin> --version` may take (a version manager's shim resolves its tool first). */
 const VERSION_TIMEOUT_MS = 10_000;
 
 type Release = readonly [major: number, minor: number, patch: number];
 
 const MINIMUM = releaseOf(MINIMUM_EUKHE_VERSION);
 
-/**
- * Refuse an eukhe release older than {@link MINIMUM_EUKHE_VERSION} before
- * `acp` reaches it: an eukhe without the `acp` command takes it as a chat
- * prompt and spends a model request. `<bin> --version` runs in `cwd`, where
- * `eukhe acp` will, so a version manager's shim picks the same release.
- * Output that names no release (a source build's `X.Y.Z-dev`, another ACP
- * agent) passes.
- */
 export async function requireMinimumVersion(bin: string, cwd: string, env: Env): Promise<void> {
   const reported = (await versionOutput(bin, cwd, env)).trim();
   const release = releaseOf(reported);
@@ -40,7 +31,6 @@ function versionOutput(bin: string, cwd: string, env: Env): Promise<string> {
   return promise;
 }
 
-/** `X.Y.Z`, the version line of an eukhe release. */
 function releaseOf(text: string): Release | null {
   const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(text);
   if (match === null) return null;

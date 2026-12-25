@@ -162,7 +162,6 @@ fn the_clock_runs_prefill_progress_decode_and_the_exact_summary() {
     "prefill 4096/8192 tokens"
   );
 
-  // A frame without content keeps the prefill.
   clock.streamed(start + Duration::from_millis(100), 0);
   let first_token = start + Duration::from_secs(2);
   clock.streamed(first_token, 3);
@@ -229,22 +228,16 @@ fn without_stream_marks_the_summary_uses_the_client_clock() {
 async fn the_next_prefill_counts_the_uncached_prompt_and_a_failure_shows_nothing() {
   let start = Instant::now();
   let mut clock = SpeedClock::default();
-  // Before the first response nothing shows the added prompt: no count
-  // runs.
   assert!(clock.prompt_added(|| 7).is_none());
   clock.request_started(start);
   clock.settled(
     &message("toolUse", usage(10, 0, 0, 120), Some(timing(100, 200))),
     start,
   );
-  // A tool result of 600 tokens before the next request: 120 output
-  // tokens plus 600.
   let result = clock.prompt_added(|| 600).expect("a count runs");
   clock.request_started(start);
   result.await.expect("the count finishes");
   assert_eq!(clock.phase().unwrap().text(start), "prefill 0.0s (720 tok)");
-  // A prompt added after the request started: while its count runs the
-  // prefill shows no total, then the total with it.
   let (release, gate) = std::sync::mpsc::channel::<()>();
   let pending = clock
     .prompt_added(move || {

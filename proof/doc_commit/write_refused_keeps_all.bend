@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW write_refused_keeps_all
-#
-# PROOF: the write is refused exactly on the unseen arm, which keeps the disk and the seen versions; on the other arm the write wrote.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm

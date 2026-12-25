@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW undo_refusal_keeps_state
-#
-# PROOF: by cases on the live turns: none, the model computes both sides;
-# some, the model answers a restore, so the premise (a refusal) is absurd.
-
 import Base
 import ../../bend/undo.bend as U
 import ../../laws/undo.bend as Undo
 
-# G when the answer is a refusal, Unit for every other answer
 def urk.IfRefused(a: U.Act, G: Type) -> Type:
   match a:
     case U.Took{}:

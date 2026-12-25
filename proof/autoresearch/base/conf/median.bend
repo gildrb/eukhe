@@ -1,7 +1,3 @@
-# eukhe: medians and deviations of bend/autoresearch/stats.bend (med2,
-# devs) and spec/autoresearch/stats.bend (zmed2, nmed2, devs2) for the
-# proof of LAW confidence_exact
-
 import Base
 import ../../../../bend/autoresearch/dec.bend as ArD
 import ../../../../bend/autoresearch/stats.bend as ArT
@@ -11,9 +7,6 @@ import ./nat.bend as CN
 import ./big.bend as CB
 import ./zint.bend as CZ
 import ./sort.bend as CS
-
-# Picking
-# -------
 
 def ac.at_val(xs: List<&2, List<&2, Nat>>, i: Nat) -> {ArT.big.val(ArT.at(xs, i)) == SS.nat_at(CS.ac.vals(xs), i) : Nat}:
   match xs:
@@ -70,10 +63,6 @@ def ac.nat_at_addc(+c: Nat, ns: List<&2, Nat>, i: Nat, +b: {Nat.is_lt(i, CS.ac.n
         case 1n++j:
           ac.nat_at_addc(c, t, j, b)
 
-# Medians
-# -------
-
-# the code's doubled median is worth the spec's on the values
 def ac.med2_val(odd: Bool, +xs: List<&2, List<&2, Nat>>, +h: Nat) -> {ArT.big.val(ArT.med2.at(odd, xs, h)) == SS.nmed2.at(odd, CS.ac.vals(xs), h) : Nat}:
   match odd:
     case True{}:
@@ -105,8 +94,6 @@ def ac.med2_dok(odd: Bool, +xs: List<&2, List<&2, Nat>>, +h: Nat, +hs: {CS.ac.ad
     case False{}:
       CB.ac.dok_add(ArT.at(xs, Nat.sub(h, 1n)), ArT.at(xs, h), 0n, ac.at_dok(xs, Nat.sub(h, 1n), hs), ac.at_dok(xs, h, hs), {==})
 
-# the spec's doubled median, shifted by 2K, is the doubled median of the
-# shifted integers
 def ac.zmed2_off(odd: Bool, +K: Nat, +zs: List<&2, SS.Z>, +h: Nat, +rs: {CS.ac.arng(K, zs) == True{} : Bool}, +b1: {Nat.is_lt(h, CS.ac.zlen(zs)) == True{} : Bool}, +b0: {Nat.is_lt(Nat.sub(h, 1n), CS.ac.zlen(zs)) == True{} : Bool}) -> {CZ.ac.off(Nat.add(K, K), SS.zmed2.at(odd, zs, h)) == SS.nmed2.at(odd, CS.ac.offs(K, zs), h) : Nat}:
   match odd:
     case True{}:
@@ -130,7 +117,6 @@ def ac.zmed2_rng(odd: Bool, +K: Nat, +zs: List<&2, SS.Z>, +h: Nat, +rs: {CS.ac.a
     case False{}:
       CZ.ac.z_add_rng(K, SS.zat(zs, Nat.sub(h, 1n)), SS.zat(zs, h), ac.zat_rng(K, zs, Nat.sub(h, 1n), rs), ac.zat_rng(K, zs, h, rs))
 
-# a doubled median of values shifted by c is shifted by 2c
 def ac.nmed2_addc(odd: Bool, +c: Nat, +ns: List<&2, Nat>, +h: Nat, +b1: {Nat.is_lt(h, CS.ac.nlen(ns)) == True{} : Bool}, +b0: {Nat.is_lt(Nat.sub(h, 1n), CS.ac.nlen(ns)) == True{} : Bool}) -> {SS.nmed2.at(odd, CS.ac.addc(c, ns), h) == Nat.add(Nat.add(c, c), SS.nmed2.at(odd, ns, h)) : Nat}:
   match odd:
     case True{}:
@@ -145,10 +131,6 @@ def ac.nmed2_addc(odd: Bool, +c: Nat, +ns: List<&2, Nat>, +h: Nat, +b1: {Nat.is_
       %Equal.sym(Nat, SS.nat_at(CS.ac.addc(c, ns), h), Nat.add(c, SS.nat_at(ns, h)), ac.nat_at_addc(c, ns, h, b1)) : {Nat.add(Nat.add(c, a), _) == Nat.add(Nat.add(c, c), Nat.add(a, b)) : Nat}
       CN.ac.add_4(c, a, c, b)
 
-# Deviations
-# ----------
-
-# |2x - m| for each x
 def ac.dv(ns: List<&2, Nat>, +m: Nat) -> List<&2, Nat>:
   match ns:
     case Nil{}:
@@ -200,7 +182,6 @@ def ac.dist_cancel(+C: Nat, +X: Nat, +Y: Nat) -> {CB.ac.dist(Nat.add(C, X), Nat.
   %Equal.sym(Nat, Nat.sub(Nat.add(C, Y), Nat.add(C, X)), Nat.sub(Y, X), CN.ac.sub_cancel(C, Y, X)) : {Nat.add(Nat.sub(X, Y), _) == CB.ac.dist(X, Y) : Nat}
   {==}
 
-# deviations of values shifted by c from a median shifted by 2c
 def ac.dv_addc(+c: Nat, us: List<&2, Nat>, +Mv: Nat) -> {ac.dv(CS.ac.addc(c, us), Nat.add(Nat.add(c, c), Mv)) == ac.dv(us, Mv) : List<&2, Nat>}:
   match us:
     case Nil{}:
@@ -211,9 +192,6 @@ def ac.dv_addc(+c: Nat, us: List<&2, Nat>, +Mv: Nat) -> {ac.dv(CS.ac.addc(c, us)
       %Equal.sym(Nat, Nat.add(Nat.add(c, u), Nat.add(c, u)), Nat.add(Nat.add(c, c), Nat.add(u, u)), CN.ac.add_4(c, u, c, u)) : {CB.ac.dist(_, Nat.add(Nat.add(c, c), Mv)) <> rest == CB.ac.dist(Nat.add(u, u), Mv) <> rest : List<&2, Nat>}
       %Equal.sym(Nat, CB.ac.dist(Nat.add(Nat.add(c, c), Nat.add(u, u)), Nat.add(Nat.add(c, c), Mv)), CB.ac.dist(Nat.add(u, u), Mv), ac.dist_cancel(Nat.add(c, c), Nat.add(u, u), Mv)) : {_ <> rest == CB.ac.dist(Nat.add(u, u), Mv) <> rest : List<&2, Nat>}
       {==}
-
-# Halves
-# ------
 
 def ac.le_mul2(h: Nat) -> {Nat.is_le(h, Nat.mul(h, 2n)) == True{} : Bool}:
   match h:
@@ -233,7 +211,6 @@ def ac.half_at(h: Nat, +r: Nat, -n: Nat, e: {Nat.add(Nat.mul(h, 2n), r) == n : N
       %e : {Nat.is_lt(1n+p, _) == True{} : Bool}
       h2
 
-# half of n > 0 is below n
 def ac.half(+n: Nat, +hn: {Nat.is_lt(0n, n) == True{} : Bool}) -> {Nat.is_lt(Nat.div(n, 2n), n) == True{} : Bool}:
   ac.half_at(Nat.div(n, 2n), Nat.mod(n, 2n), n, CN.ac.div_eq(n, 1n), hn)
 

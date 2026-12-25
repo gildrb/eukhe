@@ -11,20 +11,16 @@ pub(super) const PROVIDER: &str = "anthropic";
 const USAGE_URL: &str = "https://api.anthropic.com/api/oauth/usage";
 const OAUTH_BETA: &str = "oauth-2025-04-20";
 
-/// The header windows: header infix, label, length in minutes.
 const HEADER_WINDOWS: [(&str, &str, u64); 3] = [
   ("5h", "5h", 300),
   ("7d", "7d", 10_080),
   ("7d_oi", "7d fable", 10_080),
 ];
 
-/// Record the unified rate-limit headers of a response to a plan login's
-/// request of `provider` on the board.
 pub(crate) fn record_headers(provider: &str, token: &str, headers: &HeaderMap) {
   super::record_headers(provider, token, headers, parse_headers);
 }
 
-/// The unified rate-limit headers as a reading; `None` without any.
 pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) -> Option<PlanQuota> {
   let windows: Vec<QuotaWindow> = HEADER_WINDOWS
     .iter()
@@ -42,7 +38,6 @@ pub(super) fn parse_headers(provider: &str, headers: &HeaderMap, now_ms: u64) ->
   reading(provider, None, windows, now_ms, QuotaSource::Headers)
 }
 
-/// The plan login's usage endpoint.
 pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
   let request = FetchRequest::get(USAGE_URL)
     .header("accept", "application/json")
@@ -55,8 +50,6 @@ pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
   }
 }
 
-/// One `{utilization, resets_at}` bucket (utilization in percent) as a
-/// window.
 fn bucket(label: &str, minutes: u64, entry: &Value, field: &str) -> Option<QuotaWindow> {
   Some(QuotaWindow {
     label: label.to_owned(),
@@ -66,7 +59,6 @@ fn bucket(label: &str, minutes: u64, entry: &Value, field: &str) -> Option<Quota
   })
 }
 
-/// The usage endpoint's body as a reading; `None` when it meters no window.
 pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
   let limits: &[Value] = body
     .get("limits")
@@ -95,8 +87,6 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
   .flatten()
   .collect();
   for entry in limits {
-    // A `weekly_scoped` limit meters the model its scope names; the
-    // label is that name, lowercased.
     let Some(name) = (entry.get("kind").and_then(Value::as_str) == Some("weekly_scoped"))
       .then_some(
         entry
@@ -110,8 +100,6 @@ pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
       continue;
     };
     let label = format!("7d {}", name.to_lowercase());
-    // A label the legacy fields or an earlier scoped entry already
-    // covers adds no window.
     if let Some(window) = (!windows.iter().any(|window| window.label == label))
       .then_some(bucket(&label, 10_080, entry, "percent"))
       .flatten()

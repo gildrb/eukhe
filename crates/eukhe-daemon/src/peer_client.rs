@@ -8,30 +8,14 @@ use crate::framing::{encode_private_frame, PrivateFrameReader, DEFAULT_PRIVATE_F
 use crate::peer::PEER_PURPOSE_WORKER;
 use crate::protocol::DaemonResponse;
 
-/// One delivery round trip: hello, `peer_auth`, `worker_deliver_message`.
 const DELIVERY_TIMEOUT_MS: u64 = 15_000;
 
-/// The outcome of one direct-delivery attempt. The distinction matters
-/// because the grant burns on first use: nothing may be retried once the
-/// delivery command has been sent.
 pub(crate) enum PeerDeliveryOutcome {
-  /// The target answered this response (a failure response is final
-  /// too - the target refused the delivery). Boxed: the response's
-  /// insertion-ordered JSON maps (`preserve_order`, wire parity) would
-  /// dwarf the empty variants (`large_enum_variant`).
   Answered(Box<DaemonResponse>),
-  /// The link could not be established (connect, hello, or the grant
-  /// burn failed at the door): nothing was delivered, a fallback may
-  /// take over.
   NotEstablished,
-  /// The delivery command was sent but no answer arrived; the delivery
-  /// may have landed, so the attempt is final either way.
   Lost,
 }
 
-/// Burn the ticket's grant on the target worker's socket and deliver one
-/// agent message directly, addressed to the session the ticket's grant is
-/// bound to (the supervisor's resolution of the selector).
 pub(crate) fn audience_field(audience: AgentMessageAudience) -> Option<AgentMessageAudience> {
   (audience == AgentMessageAudience::Peer).then_some(audience)
 }
@@ -63,8 +47,6 @@ async fn deliver_once(
   delivery_mode: Option<&str>,
   audience: AgentMessageAudience,
 ) -> PeerDeliveryOutcome {
-  // Link establishment: connect, hello, and the grant burn. Any failure
-  // here means nothing was delivered.
   let Ok(stream) = connect_transport(
     std::path::Path::new(&ticket.socket_path),
     eukhe_bend::rules::server_peer::PEER_RULES,
@@ -75,11 +57,9 @@ async fn deliver_once(
   };
   let (reader, mut writer) = stream.split();
   let mut reader = PrivateFrameReader::new(reader, DEFAULT_PRIVATE_FRAME_LIMITS);
-  // Consume the daemon hello (every connection gets one immediately).
   if read_frame(&mut reader).await.is_err() {
     return PeerDeliveryOutcome::NotEstablished;
   }
-  // Burn the grant: peer_auth with the `worker` purpose.
   let Ok(auth) = request(
     &mut writer,
     &mut reader,
@@ -99,7 +79,6 @@ async fn deliver_once(
   if !auth.success {
     return PeerDeliveryOutcome::NotEstablished;
   }
-  // Delivery: the command is sent, so every outcome from here is final.
   let mut payload = json!({
       "type": "worker_deliver_message",
       "targetActiveSessionId": ticket.active_session_id,
@@ -120,7 +99,6 @@ async fn deliver_once(
   }
 }
 
-/// One command frame with a fresh request id, then the matching response.
 async fn request(
   writer: &mut Box<dyn eukhe_types::platform::transport::AsyncWriteHalf>,
   reader: &mut PrivateFrameReader<Box<dyn eukhe_types::platform::transport::AsyncReadHalf>>,
@@ -163,7 +141,6 @@ async fn request(
   }
 }
 
-/// Read one private frame; a clean EOF between requests is a broken link.
 async fn read_frame(
   reader: &mut PrivateFrameReader<Box<dyn eukhe_types::platform::transport::AsyncReadHalf>>,
 ) -> Result<crate::framing::PrivateFrame> {

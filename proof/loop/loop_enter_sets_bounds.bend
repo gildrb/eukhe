@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW loop_enter_sets_bounds
-#
-# PROOF: the state is opened; lb.enter_bounds splits the phase under the
-# premise (lb.Unless): off or ended, `/loop` is Lp.start, whose state has
-# Lp.turns and Lp.until of the limit with or without an inline prompt
-# (lb.start_bounds); for a count and no limit these compute to the
-# claims; for a span, Lp.until cuts the clock plus the span with
-# Lp.until.cut, which is the law's cut (lf.cut_eq).
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

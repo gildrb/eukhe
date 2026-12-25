@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW answers_by_event
-#
-# PROOF of LAW answers_by_event: by the state and the event: each
-# computes to the class the table names for the mode before and after.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW flight_one_flight
-# Every run keeps the model's invariant (LA.pf.inv_run): the callers that
-# lead number 1 when a flight is in flight, else 0 (pf.leads == pf.holds),
-# and every leader's flight is |landed| (pf.Good's pf.Lead). The laws'
-# counts are those counts (po.leaders, po.bit), leg by leg.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
@@ -12,7 +6,6 @@ import ./base.bend as LA
 def po.cons1(-a: Nat, -b: Nat, e: {a == b : Nat}) -> {1n+a == 1n+b : Nat}:
   Equal.cong(Nat, Nat, x => 1n+x, a, b, e)
 
-# the laws' leader count is the proofs' count
 def po.leaders(cs: List<&2, F.Leg>) -> {AuthFlight.af_leaders(cs) == LA.pf.leads(cs) : Nat}:
   match cs:
     case Nil{}:
@@ -50,12 +43,10 @@ def po.eq_refl(n: Nat) -> {Nat.is_eq(n, n) == True{} : Bool}:
     case 1n+p:
       po.eq_refl(p)
 
-# a leader of flight f, f being |ld|, is on flight |ld|
 def po.on(+ld: List<&2, F.Out>, +f: Nat, ef: {f == List.length(&2, F.Out, ld) : Nat}) -> {Nat.is_eq(f, List.length(&2, F.Out, ld)) == True{} : Bool}:
   %Equal.sym(Nat, f, List.length(&2, F.Out, ld), ef) : {Nat.is_eq(_, List.length(&2, F.Out, ld)) == True{} : Bool}
   po.eq_refl(List.length(&2, F.Out, ld))
 
-# every leader leads flight |ld|
 def po.all_on(+s: F.Sto, +fl: Bool, +ld: List<&2, F.Out>, +n: Nat, cs: List<&2, F.Leg>, all: LA.pf.All(F.W{s, fl, ld, n}, cs)) -> {AuthFlight.af_all_on(List.length(&2, F.Out, ld), cs) == True{} : Bool}:
   match cs:
     case Nil{}:

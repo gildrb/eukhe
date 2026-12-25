@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_notice_example
-#
-# PROOF: each reading computes.
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L

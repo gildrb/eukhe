@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_entry_left_over
-#
-# PROOF: the spelled request reads back with the extra input left (rie.req_rt), which the entry refuses.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

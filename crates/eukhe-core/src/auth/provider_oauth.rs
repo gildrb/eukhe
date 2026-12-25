@@ -8,23 +8,14 @@ use eukhe_chord::context::AbortController;
 use crate::auth::refresh_error::OAuthRefreshError;
 use crate::auth::types::{AuthCredential, AuthStorageData};
 
-/// The Codex Subscription provider id (the wire identifiers the TS
-/// product registers; branding never renames a provider id).
 pub const OPENAI_CODEX_PROVIDER_ID: &str = "openai-codex";
-/// The Anthropic (Claude Pro/Max) subscription provider id.
 pub const ANTHROPIC_PROVIDER_ID: &str = "anthropic";
-/// The GitHub Copilot subscription provider id.
 pub const GITHUB_COPILOT_PROVIDER_ID: &str = "github-copilot";
-/// The xAI (Grok) subscription provider id.
 pub const XAI_PROVIDER_ID: &str = "xai";
 
-/// The credential extra naming the Codex Subscription account.
 const ACCOUNT_ID_EXTRA: &str = "accountId";
-/// The credential extra naming the GitHub Enterprise domain.
 const ENTERPRISE_URL_EXTRA: &str = "enterpriseUrl";
 
-/// The pi-ai flow that logs in to and refreshes one built-in subscription
-/// provider; `None` for every other provider id.
 #[must_use]
 pub fn subscription_oauth_flow(provider_id: &str) -> Option<Arc<dyn OAuthAuth>> {
   match provider_id {
@@ -36,9 +27,6 @@ pub fn subscription_oauth_flow(provider_id: &str) -> Option<Arc<dyn OAuthAuth>> 
   }
 }
 
-/// The stored shape of a flow's credential: the access and refresh
-/// tokens, the expiry (epoch milliseconds), and the `accountId` /
-/// `enterpriseUrl` extras.
 #[must_use]
 pub fn stored_oauth_credential(credential: &OAuthCredential) -> AuthCredential {
   let extra = |key: &str| {
@@ -61,8 +49,6 @@ pub fn stored_oauth_credential(credential: &OAuthCredential) -> AuthCredential {
   }
 }
 
-/// The flow's view of a stored OAuth credential (the inverse of
-/// [`stored_oauth_credential`]); `None` without a refresh token.
 fn flow_credential(credential: &AuthCredential) -> Option<OAuthCredential> {
   let AuthCredential::Oauth {
     access,
@@ -87,7 +73,6 @@ fn flow_credential(credential: &AuthCredential) -> Option<OAuthCredential> {
   Some(flow)
 }
 
-/// A JS epoch-milliseconds number as the stored integer expiry.
 #[allow(
   clippy::cast_possible_truncation,
   reason = "epoch milliseconds stay far inside the i64 range; the JS number's fraction is dropped"
@@ -96,7 +81,6 @@ fn epoch_millis(expires: f64) -> i64 {
   expires as i64
 }
 
-/// The stored integer expiry as a JS epoch-milliseconds number.
 #[allow(
   clippy::cast_precision_loss,
   reason = "epoch milliseconds stay below 2^53, where f64 is exact"
@@ -105,8 +89,6 @@ fn js_millis(expires: i64) -> f64 {
   expires as f64
 }
 
-/// The AI library's oauth registry as the auth storage's default
-/// integration.
 pub struct ProviderOAuth {
   flows: BTreeMap<String, Arc<dyn OAuthAuth>>,
 }
@@ -118,7 +100,6 @@ impl Default for ProviderOAuth {
 }
 
 impl ProviderOAuth {
-  /// The built-in subscription flows.
   #[must_use]
   pub fn new() -> Self {
     Self::with_flows(
@@ -133,18 +114,12 @@ impl ProviderOAuth {
     )
   }
 
-  /// Fixed flows per provider id (tests and embedded hosts); a provider
-  /// without a flow has no token refresh.
   pub fn with_flows(flows: impl IntoIterator<Item = (String, Arc<dyn OAuthAuth>)>) -> Self {
     ProviderOAuth {
       flows: flows.into_iter().collect(),
     }
   }
 
-  /// Refresh one expired credential off the async runtime (the
-  /// `AuthStorage` seam is synchronous by contract). Each
-  /// subscription provider's refresh resolves through its own flow;
-  /// a failure answers the flow's own error.
   fn refresh_blocking(
     flow: Arc<dyn OAuthAuth>,
     provider_id: &str,

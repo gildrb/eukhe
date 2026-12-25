@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_key_malformed_exact
-#
-# PROOF: the entry and the laws' reader read the two strings with the
-# same wire decoder; where that reader finds no whole request, the entry
-# answers its error form.
-
 import Base
 import ../../bend/ffi_once.bend as FO
 import ../../bend/wire.bend as Wr

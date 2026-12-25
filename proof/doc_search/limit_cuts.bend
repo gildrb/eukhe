@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW limit_cuts: l < c + s is l < c, or l - c < s; the
-# code peels the page's counts off l one file at a time (no sum)
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

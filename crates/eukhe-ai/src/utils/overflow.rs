@@ -13,18 +13,6 @@ fn stop(reason: StopReason) -> Stop {
   }
 }
 
-/// Whether an assistant message represents a context overflow error:
-///
-/// 1. error-based overflow: `stop_reason` `error` with a known message;
-/// 2. silent overflow (z.ai): a successful response whose input usage exceeds
-///    `context_window`;
-/// 3. length-stop overflow (Xiaomi `MiMo`): `length` with zero output and the
-///    input filling the context window.
-///
-/// Pass `context_window` to detect cases 2 and 3 (`None`/`Some(0)` skips them).
-/// A request a budget refused is never an overflow
-/// ([`super::retry::is_budget_refusal`], read before the text rules): a
-/// compaction would not let it through.
 #[must_use]
 pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u64>) -> bool {
   if super::retry::is_budget_refusal(message) {
@@ -46,9 +34,6 @@ pub fn is_context_overflow(message: &AssistantMessage, context_window: Option<u6
   })
 }
 
-/// Whether a length stop ended below the intended output limit
-/// (`desired_max_output`, the original limit before context-based clamping):
-/// context pressure or provider truncation, worth one compact-and-retry.
 #[must_use]
 pub fn is_recoverable_length(message: &AssistantMessage, desired_max_output: u64) -> bool {
   rule::is_recoverable_length(

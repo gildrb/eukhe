@@ -1,18 +1,9 @@
-# eukhe: the proof of LAW infer_threshold_cut_within_target
-# The model's cut is the spec's (LAW infer_threshold_plan_exact). A cut
-# the scan down finds holds at most the budget (icw.fs): at most keep and
-# at most target - base, so base + kept is within the target when the base
-# is; any other cut is the newest one.
-
 import Base
 import ../../bend/infer_threshold.bend as M
 import ../../laws/infer_threshold.bend as InferThreshold
 import ../base/nat.bend as LNat
 import ./base/walk.bend as LAWalk
 import ./infer_threshold_plan_exact.bend as PInferThresholdPlanExact
-
-# A cut the scan down finds is within the budget
-# ----------------------------------------------
 
 def icw.ok(c: Maybe<&2, Nat>, xs: List<&2, Nat>, b: Nat) -> Bool:
   match c:
@@ -35,9 +26,6 @@ def icw.fs(i: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +n: Nat, +b: Nat) -
     case 1n++p:
       icw.fs.at(Bool.and(InferThreshold.is_cut(cuts, n, 1n+p), Nat.is_le(InferThreshold.held(1n+p, xs), b)), p, xs, cuts, n, b, {==}, icw.fs(p, xs, cuts, n, b))
 
-# The budget's parts
-# ------------------
-
 def icw.room(le: Bool, +keep: Nat, +room: Nat, +h: Nat, el: {Nat.is_le(keep, room) == le : Bool}, hb: {Nat.is_le(h, InferThreshold.budget_spec.min(le, keep, room)) == True{} : Bool}) -> {Nat.is_le(h, room) == True{} : Bool}:
   match le:
     case True{}:
@@ -52,7 +40,6 @@ def icw.keep(le: Bool, +keep: Nat, +room: Nat, +h: Nat, el: {Nat.is_le(keep, roo
     case False{}:
       LNat.le_trans(h, room, keep, hb, LAWalk.iw.nle(keep, room, el))
 
-# base + h within the target when h is within target - base
 def icw.sum(+base: Nat, +tgt: Nat, +h: Nat, hr: {Nat.is_le(h, Nat.sub(tgt, base)) == True{} : Bool}, bt: {Nat.is_le(base, tgt) == True{} : Bool}) -> {Nat.is_le(Nat.add(base, h), tgt) == True{} : Bool}:
   %LNat.pu.sub_add(base, tgt, bt) : {Nat.is_le(Nat.add(base, h), _) == True{} : Bool}
   LNat.ps.le_mono(base, h, Nat.sub(tgt, base), hr)
@@ -61,7 +48,6 @@ def icw.tomin(+h: Nat, -b: Nat, -mn: Nat, eB: {b == mn : Nat}, hb: {Nat.is_le(h,
   %eB : {Nat.is_le(h, _) == True{} : Bool}
   hb
 
-# a cut within the budget is within the target and keep
 def icw.fits(+j: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +base: Nat, +tgt: Nat, +keep: Nat, +hb: {Nat.is_le(InferThreshold.held(j, xs), InferThreshold.budget_spec.min(Nat.is_le(keep, Nat.sub(tgt, base)), keep, Nat.sub(tgt, base))) == True{} : Bool}, bt: {Nat.is_le(base, tgt) == True{} : Bool}) -> {InferThreshold.within(j, xs, cuts, base, tgt, keep) == True{} : Bool}:
   +h = InferThreshold.held(j, xs)
   +room = Nat.sub(tgt, base)
@@ -71,9 +57,6 @@ def icw.fits(+j: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +base: Nat, +tgt
   %Equal.sym(Bool, Nat.is_le(Nat.add(base, h), tgt), True{}, icw.sum(base, tgt, h, hr, bt)) : {Bool.or(Bool.and(_, Nat.is_le(h, keep)), InferThreshold.is_newest(InferThreshold.newest_spec(xs, cuts), j)) == True{} : Bool}
   %Equal.sym(Bool, Nat.is_le(h, keep), True{}, hk) : {Bool.or(Bool.and(True{}, _), InferThreshold.is_newest(InferThreshold.newest_spec(xs, cuts), j)) == True{} : Bool}
   {==}
-
-# The cut
-# -------
 
 def icw.val(c: Maybe<&2, Nat>) -> Nat:
   match c:
@@ -96,7 +79,6 @@ def icw.left(c: Maybe<&2, Nat>, +full: Nat, -k: Nat, e: {InferThreshold.left_spe
     case Some{+j}:
       icw.left.at(Nat.is_lt(j, full), j, k, e)
 
-# a cut the scan down finds holds at most b
 def icw.got(+j: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, +b: Nat, eF: {InferThreshold.fit_spec(xs, cuts, List.length(&2, Nat, xs), b, List.length(&2, Nat, xs)) == Some{j} : Maybe<&2, Nat>}) -> {Nat.is_le(InferThreshold.held(j, xs), b) == True{} : Bool}:
   %eF : {icw.ok(_, xs, b) == True{} : Bool}
   icw.fs(List.length(&2, Nat, xs), xs, cuts, List.length(&2, Nat, xs), b)
@@ -118,7 +100,6 @@ def icw.or(f: Maybe<&2, Nat>, +k: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>,
       %jk : {InferThreshold.within(_, xs, cuts, base, tgt, keep) == True{} : Bool}
       icw.fits(j, xs, cuts, base, tgt, keep, hb, bt)
 
-# the plan's cut is the spec's
 def icw.cs(-on: Bool, +t: Nat, +last: Nat, +v: Nat, +r: M.Z, +m: M.Z, +keep: Nat, +full: Nat, +xs: List<&2, Nat>, +cuts: List<&2, Nat>, -k: Nat,
   pe: {M.plan(on, t, last, 1n+v, r, m, keep, full, xs, cuts) == InferThreshold.plan_spec(on, t, last, 1n+v, r, m, keep, full, xs, cuts) : M.Plan},
   cut: {M.Plan.cut(M.plan(on, t, last, 1n+v, r, m, keep, full, xs, cuts)) == Some{k} : Maybe<&2, Nat>})

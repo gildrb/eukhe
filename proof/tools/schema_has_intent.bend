@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW schema_has_intent
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools

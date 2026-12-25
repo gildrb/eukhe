@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_settings
-#
-# PROOF: the request tag 0 reads back; the cut settings decode to Bad
-# (bs.cut: the stall read back when spelled, then a number that does not
-# read), so the verdict's first stage answers the settings error.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

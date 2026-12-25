@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_left_over_exact: the left-over
-# error form comes only from an event the decoder read with input after
-# it; what it read is spelled and fits (ro.ev of
-# selection_ffi_reads_only_events). A malformed input answers another
-# text, and a whole event the model's answer, never an error form
-# (se.res_ok).
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F

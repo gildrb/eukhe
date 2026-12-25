@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_far
-#
-# PROOF: the text routes to the code's answer to an unknown name (gcb.unknown); no command starts with it (gcb.starting, pre) and slash_suggest picks none (sug), so the code answers the miss and its help text, the laws' (gcb.help).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

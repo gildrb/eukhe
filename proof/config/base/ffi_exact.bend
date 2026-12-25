@@ -1,10 +1,3 @@
-# eukhe: lemmas the proofs of the config entry share (bend/ffi_config.bend):
-# what the reader of spec/settings/config.bend reads is spelled: an input
-# it reads whole is a request as the laws' speller writes it. Each field
-# read is its wire spelling (Wire.wire_nat_exact, Wire.wire_str_exact,
-# Wire.wire_list_exact); a list of items read is its count, then each
-# item's spelling (pxe.list, by induction on the items).
-
 import Base
 import ../../../bend/config.bend as Cf
 import ../../../bend/ffi_config.bend as FC
@@ -15,11 +8,6 @@ import ../../../laws/wire.bend as Wire
 import ../../base/logic/logic.bend as LLogicLogic
 import ./ffi_spell.bend as LFS
 
-# Lists
-# -----
-
-# what a decoder's answer d at s says: s is the item read, spelled by
-# put, then the rest
 def pxe.I(~A: Data, ~put: A -> String -> String, s: String, d: Wr.Dec<A>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -27,7 +15,6 @@ def pxe.I(~A: Data, ~put: A -> String -> String, s: String, d: Wr.Dec<A>) -> Typ
     case Wr.Bad{}:
       Unit
 
-# what the item loop's answer says about its input s (m + 1 items)
 def pxe.L(~A: Data, ~put: A -> String -> String, s: String, m: Nat, d: Wr.Dec<List<&2, A>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -46,8 +33,6 @@ def pxe.step(~A: Data, ~put: A -> String -> String, -s: String, +x: A, +s3: Stri
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only items that are spellings: h says each item
-# get reads is spelled by put, and ec that cur is what get reads at s
 def pxe.loop(~A: Data, ~get: String -> Wr.Dec<A>, ~put: A -> String -> String,
   ~h: @+s: String -> @+x: A -> @+r: String -> {get(s) == Wr.Got{x, r} : Wr.Dec<A>} -> {s == put(x, r) : String},
   m: Nat, cur: Wr.Dec<A>, +s: String, ec: {get(s) == cur : Wr.Dec<A>}) -> pxe.L(~A, ~put, s, m, Wr.get_list.go(~A, ~get, m, cur)):
@@ -61,7 +46,6 @@ def pxe.loop(~A: Data, ~get: String -> Wr.Dec<A>, ~put: A -> String -> String,
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder's answer says about its input s
 def pxe.LS(~A: Data, ~put: A -> String -> String, s: String, d: Wr.Dec<List<&2, A>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -98,14 +82,10 @@ def pxe.top(~A: Data, ~get: String -> Wr.Dec<A>, ~put: A -> String -> String,
     case Wr.Bad{}:
       Unit{}
 
-# a list read is its count, then the spelling of each item
 def pxe.list(~A: Data, ~get: String -> Wr.Dec<A>, ~put: A -> String -> String,
   ~h: @+s: String -> @+x: A -> @+r: String -> {get(s) == Wr.Got{x, r} : Wr.Dec<A>} -> {s == put(x, r) : String}, +s: String) ->
   pxe.LS(~A, ~put, s, Wr.get_list(~A, ~get, s)):
   pxe.top(~A, ~get, ~put, ~h, s, Wr.get_nat(s), {==})
-
-# Fields
-# ------
 
 def pxe.str.d(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<String>}) -> pxe.I(~String, ~Wr.put_str, s, d):
   match d:
@@ -129,13 +109,11 @@ def pxe.ss_items(xs: List<&2, String>, -r: String) -> {LawsBase.wire_put_items(~
       %pxe.ss_items(t, r) : {Wr.put_str(x, LawsBase.wire_put_items(~String, ~Wr.put_str, t, r)) == Wr.put_str(x, _) : String}
       {==}
 
-# a path read is the list of its names
 def pxe.path(+s1: String, +p: List<&2, String>, +s2: String, h: pxe.LS(~String, ~Wr.put_str, s1, Wr.Got{p, s2})) -> {s1 == Wr.put_list(~String, ~Wr.put_str, p, s2) : String}:
   %LFS.pfs.ss_put(p, s2) : {s1 == _ : String}
   %pxe.ss_items(p, s2) : {s1 == Wr.put_nat(List.length(&2, String, p), _) : String}
   h
 
-# an entry read is its key, then its value
 def pxe.entry.v(+s: String, +k: Nat, +s1: String, ek: {s == Wr.put_nat(k, s1) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}) -> pxe.I(~Cf.Entry, ~CS.cf_w_entry, s, CS.cf_r_entry.v(k, d)):
   match d:
     case Wr.Got{+v, +r}:
@@ -181,11 +159,9 @@ def pxe.ents.of(+s: String, d: Wr.Dec<List<&2, Cf.Entry>>, h: pxe.LS(~Cf.Entry, 
     case Wr.Bad{}:
       Unit{}
 
-# a list of entries read is its count, then each entry
 def pxe.entries(+s: String) -> pxe.Ents(s, CS.cf_r_entries(s)):
   pxe.ents.of(s, CS.cf_r_entries(s), pxe.list(~Cf.Entry, ~CS.cf_r_entry, ~CS.cf_w_entry, ~pxe.entry.got, s))
 
-# a leaf read is its path, then its outcome's tag
 def pxe.leaf.tag(+s: String, +p: Nat, +s1: String, ep: {s == Wr.put_nat(p, s1) : String}, t: Nat, +s2: String, et: {s1 == Wr.put_nat(t, s2) : String}) -> pxe.I(~Cf.Leaf, ~CS.cf_w_leaf, s, CS.cf_r_leaf.tag(p, t, s2)):
   match t:
     case 0n:
@@ -229,7 +205,6 @@ def pxe.leaves_items(ls: List<&2, Cf.Leaf>, -r: String) -> {LawsBase.wire_put_it
       %pxe.leaves_items(t, r) : {CS.cf_w_leaf(l, LawsBase.wire_put_items(~Cf.Leaf, ~CS.cf_w_leaf, t, r)) == CS.cf_w_leaf(l, _) : String}
       {==}
 
-# a slot read is its provider, then its value's tag (and a whole number)
 def pxe.slot.num(+s: String, +p: Nat, +s1: String, ep: {s == Wr.put_nat(p, s1) : String}, +s2: String, et: {s1 == Wr.put_nat(0n, s2) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> pxe.I(~Cf.Slot, ~CS.cf_w_slot, s, CS.cf_r_slot.num(p, d)):
   match d:
     case Wr.Got{+n, +s3}:
@@ -278,7 +253,6 @@ def pxe.slots_items(xs: List<&2, Cf.Slot>, -r: String) -> {LawsBase.wire_put_ite
       %pxe.slots_items(t, r) : {CS.cf_w_slot(x, LawsBase.wire_put_items(~Cf.Slot, ~CS.cf_w_slot, t, r)) == CS.cf_w_slot(x, _) : String}
       {==}
 
-# a key of a project read is its place, its path, then its value
 def pxe.pkey.v(+s: String, +k: Nat, +s1: String, ek: {s == Wr.put_nat(k, s1) : String}, +p: List<&2, String>, +s2: String, epp: {s1 == Wr.put_list(~String, ~Wr.put_str, p, s2) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> pxe.I(~Cf.PKey, ~CS.cf_w_pkey, s, CS.cf_r_pkey.v(k, p, d)):
   match d:
     case Wr.Got{+v, +s3}:
@@ -317,7 +291,6 @@ def pxe.pkeys_items(xs: List<&2, Cf.PKey>, -r: String) -> {LawsBase.wire_put_ite
       %pxe.pkeys_items(t, r) : {CS.cf_w_pkey(x, LawsBase.wire_put_items(~Cf.PKey, ~CS.cf_w_pkey, t, r)) == CS.cf_w_pkey(x, _) : String}
       {==}
 
-# a named entry read is its name, then its entries
 def pxe.named.fs(+s: String, +n: Nat, +s1: String, en: {s == Wr.put_nat(n, s1) : String}, d: Wr.Dec<List<&2, Cf.Entry>>, h: pxe.Ents(s1, d)) -> pxe.I(~Cf.Named, ~CS.cf_w_named, s, CS.cf_r_named.fs(n, d)):
   match d:
     case Wr.Got{+fs, +r}:
@@ -363,11 +336,9 @@ def pxe.nds.of(+s: String, d: Wr.Dec<List<&2, Cf.Named>>, h: pxe.LS(~Cf.Named, ~
     case Wr.Bad{}:
       Unit{}
 
-# a list of named entries read is its count, then each entry
 def pxe.nameds(+s: String) -> pxe.Nds(s, CS.cf_r_nameds(s)):
   pxe.nds.of(s, CS.cf_r_nameds(s), pxe.list(~Cf.Named, ~CS.cf_r_named, ~CS.cf_w_named, ~pxe.named.got, s))
 
-# a read of a document read
 def pxe.Rd(s: String, d: Wr.Dec<Cf.Read>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -401,7 +372,6 @@ def pxe.read(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# an edit, then rest
 def pxe.w_edit(e: Cf.Edit, rest: String) -> String:
   match e:
     case Cf.Set{k, v}:
@@ -456,7 +426,6 @@ def pxe.edit(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
     case Wr.Bad{}:
       Unit{}
 
-# the in-flight limits read
 def pxe.Inf(s: String, d: Wr.Dec<Cf.InFlight>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -491,10 +460,6 @@ def pxe.inf(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# Requests
-# --------
-
-# a request, then rest (CS.cf_w_ask is this with an empty rest)
 def pxe.w_ask(a: FC.Ask, rest: String) -> String:
   match a:
     case FC.AskRmw{r, e}:
@@ -645,10 +610,6 @@ def pxe.ask(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# Whole requests
-# --------------
-
-# what the reader's verdict on s says: a request read whole is s spelled
 def pxe.Whole(s: String, m: Maybe<&2, FC.Ask>) -> Type:
   match m:
     case None{}:
@@ -679,6 +640,5 @@ def pxe.whole(+s: String, d: Wr.Dec<FC.Ask>, h: pxe.Ask(s, d)) -> pxe.Whole(s, C
     case Wr.Bad{}:
       Unit{}
 
-# an input the reader reads whole is a spelled request
 def pxe.read_exact(+s: String) -> pxe.Whole(s, CS.cf_read(s)):
   pxe.whole(s, CS.cf_r_ask(Wr.get_nat(s)), pxe.ask(s, Wr.get_nat(s), {==}))

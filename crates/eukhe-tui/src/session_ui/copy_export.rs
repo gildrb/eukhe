@@ -3,10 +3,6 @@ use super::{
 };
 
 impl SessionUi {
-  /// `/copy` (TS `handleCopyCommand`): fetch the last assistant text
-  /// from the daemon and copy it to the clipboard. No assistant text
-  /// yet is the TS error row; a clipboard failure surfaces the copy
-  /// chain's own message.
   pub(crate) async fn handle_copy_command(&mut self, view: &mut AgentView) -> Result<()> {
     let data = self
       .bounded_request(
@@ -40,9 +36,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// Copy a selection (an editor cut/copy, or the fullscreen
-  /// transcript's text selection) through the shared platform/tmux/OSC
-  /// 52 chain; a headless run's buffer sink records the request.
   pub(crate) fn copy_selection(&mut self, text: &str, view: &mut AgentView) {
     match crate::clipboard::copy_to_clipboard(text, &mut self.osc_sink) {
       Ok(crate::clipboard::CopyOutcome::Confirmed) => {
@@ -55,10 +48,6 @@ impl SessionUi {
     }
   }
 
-  /// `/export [path]` (TS `handleExportCommand`): export the session to
-  /// HTML -- or, for an explicit `.jsonl` path, the current branch as a
-  /// JSONL file -- and report the written path. The daemon owns the
-  /// export; failures surface as the TS error row.
   pub(crate) async fn handle_export_command(
     &mut self,
     resolved: &eukhe_types::slash_commands::ResolvedSlashCommand,
@@ -86,8 +75,6 @@ impl SessionUi {
         id: None,
         active_session_id: self.active_session_id.clone(),
         output_path,
-        // The files this client's theme resolves against, so the
-        // export paints the theme the terminal shows.
         theme_paths: self.client_settings.as_ref().map(|settings| {
           settings
             .theme_sources()

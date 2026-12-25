@@ -1,7 +1,3 @@
-// The shell, in chatgpt.com's structure: the chats in a sidebar (a drawer
-// below 1024px), then the top bar, the conversation and the composer in
-// one 100dvh column; Settings over it as a route.
-
 import * as Dialog from "@radix-ui/react-dialog";
 import * as Tooltip from "@radix-ui/react-tooltip";
 import * as stylex from "@stylexjs/stylex";
@@ -40,7 +36,6 @@ export function App() {
   const panel = useRef<HTMLDivElement>(null);
   const activeId = route.sessionId ?? session?.id ?? null;
 
-  // The drawer owns one history entry on phones and tablets, so Back closes it.
   const openDrawer = () => {
     history.pushState({ eukheDrawer: true }, "");
     pushed.current = true;
@@ -53,7 +48,6 @@ export function App() {
       history.back();
     }
   };
-  // Choosing a chat replaces the drawer's entry: Back then returns to the chat before.
   const choose = (href: string) => {
     if (drawer && pushed.current) {
       pushed.current = false;
@@ -76,7 +70,6 @@ export function App() {
   useEffect(() => {
     if (!compact && drawer) closeDrawer();
   }, [compact]);
-  // gildrb's spring on the drawer itself (transform only).
   useEffect(() => {
     if (drawer && panel.current && matchMedia(mediaQuery(media.motion)).matches) {
       panel.current.animate(
@@ -86,7 +79,6 @@ export function App() {
     }
   }, [drawer]);
 
-  // Keys: ⌘/Ctrl+Shift+O new chat, ⌘/Ctrl+K search, Esc stops a running turn when the composer is empty or not focused.
   useEffect(() => {
     const onKey = (event: KeyboardEvent) => {
       const mod = event.metaKey || event.ctrlKey;
@@ -154,7 +146,6 @@ export function App() {
             <Dialog.Content
               ref={panel}
               aria-describedby={undefined}
-              // Esc in a search with text clears the search (Sidebar) and keeps the drawer open.
               onEscapeKeyDown={(event) => {
                 const search = document.getElementById("chat-search");
                 if (

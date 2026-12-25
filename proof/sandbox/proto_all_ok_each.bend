@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW proto_all_ok_each
-#
-# PROOF: by induction on the frames before f: all_ok is an and of each
-# frame's acceptance, so a true one is true at f (left side) after the
-# frames before it (right sides).
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

@@ -22,15 +22,10 @@ use eukhe_types::pi_ai::{IndexMap, Usage, UsageCost};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-/// The `pi.usage` tools-bucket key child spend is attributed under: the
-/// parent's billable totals include every child's spend; the per-child split
-/// lives in the child's registry row.
 pub(crate) const CHILD_USAGE_KEY: &str = "eukhe.rlm.child";
 
-/// Children of one conversation, in spawn order.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub(crate) struct ChildrenState {
-  /// Rows keyed by the child task id (decimal string).
   pub(crate) children: IndexMap<String, ChildRow>,
 }
 
@@ -39,7 +34,6 @@ impl ChildrenState {
     self.children.values().filter(|row| !row.is_deleted())
   }
 
-  /// An unsettled task can still owe a report even after deletion.
   fn unsettled(&self) -> impl Iterator<Item = &ChildRow> {
     self.children.values().filter(|row| !row.settled)
   }
@@ -49,16 +43,12 @@ impl ChildrenState {
   }
 }
 
-/// Run status of a child.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ChildStatus {
-  /// Admitted; the host has not created the session yet.
   Spawning,
   Running,
   Done,
-  /// The run answered with items of its work list left
-  /// ([`ChildRow::stopped`]).
   Stopped,
   Error,
   Cancelled,
@@ -88,20 +78,15 @@ impl ChildStatus {
     self.facts().1
   }
 
-  /// `rlm.collect` status: `queued` | `running` | `done` | `stopped` |
-  /// `error` | `cancelled`.
   pub(crate) fn collect_status(self) -> &'static str {
     self.facts().2
   }
 
-  /// `rlm.list_subagents` status: `running` | `completed` | `stopped` |
-  /// `error` | `cancelled`.
   pub(crate) fn roster_status(self) -> &'static str {
     self.facts().3
   }
 }
 
-/// One child of the conversation.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 #[allow(
@@ -114,7 +99,6 @@ pub(crate) struct ChildRow {
   pub(crate) session_id: String,
   pub(crate) session_name: String,
   pub(crate) label: String,
-  /// Harness clock at admission (ms).
   pub(crate) started_at: f64,
   pub(crate) status: ChildStatus,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -125,82 +109,44 @@ pub(crate) struct ChildRow {
   pub(crate) model: Option<String>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) answer_preview: Option<String>,
-  /// Terminal error text: the failure, or the cancel/delete reason.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) error: Option<String>,
-  /// Why the child's run failed, when it ended in error.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) failure: Option<ChildFailure>,
   #[serde(default)]
   pub(crate) replied_since_task: bool,
-  /// Where a delete of this child stands; `None` while not deleted.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) deletion: Option<ChildDeletion>,
-  /// The child task owes nothing more: its report, if any, is admitted
-  /// to the parent's inbox (the task lives on until the report reaches
-  /// the transcript, submitting it again if the inbox withdraws it).
   #[serde(default)]
   pub(crate) settled: bool,
-  /// The parent read this settled child's outcome itself (`rlm.collect`
-  /// or `rlm.answer` from a cell of its own tool call): the report reached
-  /// it, so the report phase withdraws a queued notice and submits none
-  /// (`Read` in `bend/child.bend`). A parent that already answered is
-  /// never woken for a turn that restates what it read.
   #[serde(default)]
   pub(crate) read: bool,
-  /// The report's submission to the parent's inbox while it may be
-  /// queued: a read withdraws it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) report_submission: Option<SubmissionId>,
-  /// Child spend already attributed to the parent (cumulative).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) usage: Option<Usage>,
-  /// The child's last progress token the watch read
-  /// ([`super::RlmChildOutcome::progress`]); this session's own token
-  /// adds it, so a parent waiting on a busy child is busy too.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) progress: Option<u64>,
-  /// The task that carries this child's report after the child's own
-  /// task was aborted owing it; the quiescence barrier waits on it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) reporter: Option<u64>,
-  /// How handing an isolated child's workspace back went; `None` for a
-  /// child in the shared workspace or one not yet handed back.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) handback: Option<HandbackOutcome>,
-  /// The workflow phase the child serves, when its spawner named one.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) phase: Option<String>,
-  /// Legacy full answer embedded by older binaries. Row writes migrate it
-  /// to the task-keyed answer document; roster snapshots keep only previews.
   #[serde(default, skip_serializing)]
   pub(crate) answer: Option<String>,
-  /// The task that serves this child now, after a re-task
-  /// ([`super::assign`]): the latest `eukhe.rlm.child` task started on
-  /// the existing child; `None` while the spawn task serves it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) task: Option<u64>,
-  /// A worker of a main session (`sessionShape` `main-worker`): main's
-  /// worker tools reach it, and main's summary lists it.
   #[serde(default, skip_serializing_if = "std::ops::Not::not")]
   pub(crate) worker: bool,
-  /// The child's acceptance, when its parent gave it checks: pending
-  /// from the spawn, then the verdict on its final state that its
-  /// harness read when its run settled. `None`: the child has no checks.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) acceptance: Option<RlmChildVerdict>,
-  /// A writing node that failed or was cancelled: its partial patch over
-  /// its units, measured and not applied (its workspace keeps the work).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) patch: Option<eukhe_bend::rules::agent_tree::Patch>,
-  /// A child that answered with items of its work list left: each one
-  /// and why ([`super::work_list`]).
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) stopped: Option<Stopped>,
 }
 
-/// The persisted result of handing an isolated child's workspace back. A
-/// done hand-back is boxed: it carries the scoped hand-back and its patch.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -221,7 +167,6 @@ impl HandbackOutcome {
     }
   }
 
-  /// The parent-facing sentence(s) about the hand-back.
   pub(crate) fn text(&self) -> String {
     match self {
       Self::Done { handback } => handback.text(),
@@ -231,9 +176,6 @@ impl HandbackOutcome {
     }
   }
 
-  /// The hand-back of a writer integrated before an abort cut its
-  /// checks: the record with each check still to run marked not run;
-  /// `None` when no check was left to run (or the hand-back failed).
   pub(crate) fn cut_checks(&self) -> Option<RlmChildHandback> {
     let handback = self.integrated()?;
     let pending = |check: &CheckRun| matches!(check, CheckRun::Pending);
@@ -254,7 +196,6 @@ impl HandbackOutcome {
   }
 }
 
-/// Why an integrated writer's check did not run.
 const CHECKS_CUT: &str = "an abort stopped the checks after the integration";
 
 impl ChildRow {
@@ -262,8 +203,6 @@ impl ChildRow {
     self.settled && self.status.is_terminal()
   }
 
-  /// Ready to take a new task: its last run ended, its report admission
-  /// committed, and it is not being deleted.
   pub(super) fn available(&self) -> bool {
     self.idle() && self.report_submission.is_none() && self.deletion.is_none()
   }
@@ -277,14 +216,10 @@ impl ChildRow {
     self.error.get_or_insert_with(|| reason.to_owned());
   }
 
-  /// The selector set a child answers to: its child id, routing id,
-  /// session name, or session id.
   pub(crate) fn matches(&self, target: &str) -> bool {
     self.matches_id(target) || self.session_name == target
   }
 
-  /// The id selectors only (the `rlm.rename` target resolution): a child
-  /// handle or full session id, never the name.
   pub(crate) fn matches_id(&self, target: &str) -> bool {
     self.rlm_child_id == target
       || self.active_session_id.as_deref() == Some(target)
@@ -295,43 +230,32 @@ impl ChildRow {
     TaskId::from_number(self.task_id)
   }
 
-  /// The task that serves this child now: an abort, a cancel or a wait
-  /// reaches it (the row stays keyed by the spawn task).
   pub(crate) fn live_task(&self) -> TaskId {
     TaskId::from_number(self.task.unwrap_or(self.task_id))
   }
 
-  /// A delete was requested: the task's abort owes the cancelled notice.
   pub(crate) fn delete_requested(&self) -> bool {
     self.deletion.is_some()
   }
 
-  /// Deleted: a tombstone `rlm.collect` answers with a cancelled envelope.
   pub(crate) fn is_deleted(&self) -> bool {
     self.deletion == Some(ChildDeletion::Deleted)
   }
 }
 
-/// Progress of a child's delete.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) enum ChildDeletion {
-  /// The delete aborts the child task; the host teardown follows.
   Requested,
-  /// The host tore the child down; the row is a tombstone.
   Deleted,
 }
 
 pub(crate) static CHILDREN_DOC: ConversationDoc<ChildrenState> = v1_doc(
   "eukhe.rlm.children",
-  // Children belong to the conversation that spawned them; a fork starts
-  // without any.
   LatestFork::Initial,
   Checkpoint::Default,
 );
 
-/// One full result per serving task, separate from the roster so reading
-/// child status does not deserialize or clone all completed results.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct ChildAnswer {
   text: String,
@@ -353,7 +277,6 @@ static CHILD_ANSWER_DOC: ConversationDocFamily<ChildAnswer, ChildAnswer> = if le
   panic!("eukhe.rlm.child-answer has a valid version")
 };
 
-/// Persist the canonical full answer in the same commit as settlement.
 pub(crate) async fn tx_put_answer(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -369,8 +292,6 @@ pub(crate) async fn tx_put_answer(
   Ok(())
 }
 
-/// Read only this child's current full result. Older records may still
-/// carry that result on their row; a preview is never result data.
 pub(crate) async fn read_answer(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -390,8 +311,6 @@ pub(crate) async fn read_answer(
     )
 }
 
-/// The deterministic identity of the child of task `task_id` in parent
-/// session `parent_session_id`: a rerun of the spawn names the same child.
 pub(crate) fn child_identity(parent_session_id: &str, task_id: TaskId) -> RlmChildIdentity {
   let digest = Sha256::digest(format!("eukhe.rlm.child:{parent_session_id}:{task_id}"));
   let mut bytes = [0_u8; 16];
@@ -404,7 +323,6 @@ pub(crate) fn child_identity(parent_session_id: &str, task_id: TaskId) -> RlmChi
   }
 }
 
-/// The committed children of `conversation_id`.
 pub(crate) async fn read_children(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -417,16 +335,7 @@ pub(crate) async fn read_children(
   )
 }
 
-/// The verdicts of the children of `conversation_id` that carry checks,
-/// one line per child: `child <name>: <label> (<k>/<n> checks confirmed
-/// on its final state)`, then the checks not confirmed, and a note when
-/// the child has not ended. A child's verdict is what its harness read
-/// from its acceptance, never the child's words. One document read; none
-/// with no children.
-///
 /// # Errors
-///
-/// Document read failures.
 pub(crate) async fn children_verdicts(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -453,13 +362,7 @@ pub(crate) async fn children_verdicts(
   )
 }
 
-/// Whether any child of `conversation_id` is unsettled: its
-/// `eukhe.rlm.child` task still owes the run or the admission of its
-/// report. Autonomous continuations defer while this holds.
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn has_unsettled_children(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -470,14 +373,7 @@ pub async fn has_unsettled_children(
   Ok(unsettled.next().is_some())
 }
 
-/// The `eukhe.rlm.child` tasks of `conversation_id` that are unsettled,
-/// in spawn order: the RLM quiescence barrier waits on each (a task's
-/// report phase sets its row's `settled` once the owed report is
-/// admitted; the barrier's parent-idle wait covers the report's turn).
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn unsettled_child_tasks(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -496,24 +392,13 @@ pub async fn unsettled_child_tasks(
   )
 }
 
-/// The unsettled children of one conversation, as its own run outcome
-/// counts them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct UnsettledChildren {
-  /// How many children are unsettled.
   pub count: usize,
-  /// The sum (wrapping) of their last progress tokens: it changes when
-  /// any of them progresses or settles.
   pub progress: u64,
 }
 
-/// The unsettled children of `conversation_id`: how many, and their
-/// progress (rule H5: a session waiting on a child progresses while the
-/// child does).
-///
 /// # Errors
-///
-/// Document read failures.
 pub async fn unsettled_children(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -542,8 +427,6 @@ pub(super) fn missing_row(task_id: TaskId) -> SessionError {
   SessionError::error(format!("RLM child task {task_id} has no registry row"))
 }
 
-/// The row of the spawn `row_id` inside a commit. A re-task has its
-/// own `task_id` for diagnostics, distinct from the spawn.
 pub(crate) async fn tx_row(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -557,7 +440,6 @@ pub(crate) async fn tx_row(
   Ok(from_json(&item.to_value()?)?)
 }
 
-/// Every row of the conversation inside a commit.
 pub(crate) async fn tx_children(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -566,7 +448,6 @@ pub(crate) async fn tx_children(
   Ok(from_json(&value)?)
 }
 
-/// Write `row` inside a commit.
 pub(crate) async fn tx_put_row(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -581,8 +462,6 @@ pub(crate) async fn tx_put_row(
   Ok(())
 }
 
-/// Remove the row of `task_id` inside a commit (a failed admission leaves no
-/// child behind).
 pub(crate) async fn tx_remove_row(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -594,11 +473,7 @@ pub(crate) async fn tx_remove_row(
   Ok(())
 }
 
-/// Change the row of `task_id` inside a commit.
-///
 /// # Errors
-///
-/// `RLM child task {id} has no registry row` when the row is gone.
 pub(crate) async fn tx_update_row(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -611,13 +486,6 @@ pub(crate) async fn tx_update_row(
   Ok(row)
 }
 
-/// Attribute the child's spend observed since the last attribution: the
-/// delta between `cumulative` and the row's attributed total lands in the
-/// parent's `pi.usage` (tools bucket, [`CHILD_USAGE_KEY`]) and one
-/// `eukhe.child-usage-attributed` entry names the spawning assistant row
-/// with the cumulative aggregate, in the same commit that advances the
-/// row, so a rerun never bills twice. Without an assistant row to fold
-/// (a spawn outside a model turn) the delta still bills, with no row.
 pub(crate) async fn tx_attribute_usage(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -652,19 +520,12 @@ pub(crate) async fn tx_attribute_usage(
   Ok(())
 }
 
-/// The parent assistant row a child-usage attribution targets.
 struct AttributionTarget {
   entry_id: EntryId,
-  /// The row's own model-facing context size (`totalTokens`).
   context_tokens: u64,
-  /// The row's own usage — the immutable base every cumulative
-  /// aggregate sums onto.
   own: Usage,
 }
 
-/// Resolve the attribution target of `conversation_id` inside a commit:
-/// the newest assistant entry (TS `_findLastAssistantMessage`) and
-/// its own usage; `None` when the conversation has no assistant row.
 async fn tx_attribution_target(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -699,11 +560,8 @@ async fn tx_attribution_target(
   }
 }
 
-/// Entries per attribution-target scan page.
 const ATTRIBUTION_SCAN_PAGE: usize = 64;
 
-/// What `current` adds over `previous`; a counter the host reports lower
-/// (a restarted host recounting) adds nothing.
 fn usage_delta(current: &Usage, previous: &Usage) -> Usage {
   let optional = |current: Option<u64>, previous: Option<u64>| {
     current.map(|value| value.saturating_sub(previous.unwrap_or(0)))
@@ -728,8 +586,6 @@ fn usage_delta(current: &Usage, previous: &Usage) -> Usage {
   }
 }
 
-/// The selector errors of a roster lookup (TS `No direct RLM {kind}
-/// matches ...` / `... is ambiguous ...`).
 pub(crate) enum Resolved<'a> {
   One(&'a ChildRow),
   None,
@@ -748,7 +604,6 @@ impl<'a> Resolved<'a> {
   }
 }
 
-/// The one row among `rows` that `target` selects.
 pub(crate) fn resolve<'a>(rows: impl Iterator<Item = &'a ChildRow>, target: &str) -> Resolved<'a> {
   let mut found: Option<&ChildRow> = None;
   for row in rows.filter(|row| row.matches(target)) {

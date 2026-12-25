@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW glob_class_in_range_exact
-#
-# PROOF: by induction on the ranges: the class test is an or over them; a
-# true one is found at the head (pre empty) or in the rest (the head put
-# before pre).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/glob/items.bend as GItems
@@ -11,7 +5,6 @@ import ../../bend/glob/match.bend as GMatch
 import ../../laws/glob.bend as Glob
 import ./base/logic.bend as GL
 
-# x is within a range of rs, where it says
 def cie.Ex(rs: List<&2, GItems.BR>, x: U32) -> Type:
   &pre: List<&2, GItems.BR> -> &lo: U32 -> &hi: U32 -> &post: List<&2, GItems.BR> -> ({rs == List.append(&2, GItems.BR, pre, GItems.BR{lo, hi} <> post) : List<&2, GItems.BR>} & {Bool.and(U32.is_le(lo, x), U32.is_le(x, hi)) == True{} : Bool})
 

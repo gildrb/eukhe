@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW path_inside_needs_root
-#
-# PROOF: the class is the model's class of the real path (pcc.cls_eq); it
-# is Inside only when the model found a root (pin.found), that is when
-# some root is at or above the path; that root splits the
-# roots (pin.find) and is a suffix of the path (pin.usplit), both by
-# induction carrying the tail's answer as a function of its premise.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -16,7 +8,6 @@ import ./base/lemmas.bend as LAE
 import ./base/root.bend as LAR
 import ./base/class.bend as LAC
 
-# the class picked is Inside only when a root was found
 def pin.found(s: Bool, p: Bool, i: Bool, -l: Bool, h: {Pp.demote(Pp.cls.pick(s, p, i), l) == Pp.Inside{} : Pp.Cls}) -> {i == True{} : Bool}:
   match s:
     case True{}:
@@ -35,7 +26,6 @@ def pin.found(s: Bool, p: Bool, i: Bool, -l: Bool, h: {Pp.demote(Pp.cls.pick(s, 
               %h : LLogicLogic.pp.CM(_, {False{} == True{} : Bool})
               Unit{}
 
-# p is a suffix of at
 def pin.Suf(p: List<&2, Nat>, at: List<&2, Nat>) -> Type:
   &k: List<&2, Nat> -> {at == List.append(&2, Nat, k, p) : List<&2, Nat>}
 
@@ -51,7 +41,6 @@ def pin.u_at(b: Bool, +p: List<&2, Nat>, +x: Nat, +r: List<&2, Nat>, eb: {Tl.ids
     case False{}:
       pin.suf_cons(x, r, p, ih(h))
 
-# a path at or above at is a suffix of it
 def pin.usplit(+p: List<&2, Nat>, at: List<&2, Nat>) -> {Pp.under(p, at) == True{} : Bool} -> pin.Suf(p, at):
   match at:
     case Nil{}:
@@ -59,7 +48,6 @@ def pin.usplit(+p: List<&2, Nat>, at: List<&2, Nat>) -> {Pp.under(p, at) == True
     case +x <> +r:
       h => pin.u_at(Tl.ids.eq(p, x <> r), p, x, r, {==}, h, pin.usplit(p, r))
 
-# a root of ro is at or above at
 def pin.Goal(ro: List<&2, List<&2, Nat>>, at: List<&2, Nat>) -> Type:
   &ro1: List<&2, List<&2, Nat>> -> &q: List<&2, Nat> -> &ro2: List<&2, List<&2, Nat>> -> &k: List<&2, Nat> -> ({ro == List.append(&2, List<&2, Nat>, ro1, q <> ro2) : List<&2, List<&2, Nat>>} & {at == List.append(&2, Nat, k, q) : List<&2, Nat>})
 
@@ -87,7 +75,6 @@ def pin.f_at(u: Bool, +p: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, +at: Li
     case False{}:
       pin.cons(p, rest, at, ih(h))
 
-# a root at or above at splits the roots
 def pin.find(ro: List<&2, List<&2, Nat>>, +at: List<&2, Nat>) -> {Pp.any_under(ro, at) == True{} : Bool} -> pin.Goal(ro, at):
   match ro:
     case Nil{}:

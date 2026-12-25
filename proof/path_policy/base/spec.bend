@@ -1,12 +1,8 @@
-# eukhe: lemmas of area path_policy: the model's judgment is the spec's
-# (laws/path_policy/spec.bend, section the judgment, whole), helper by helper
-
 import Base
 import ../../../bend/path_policy.bend as Pp
 import ../../../bend/tools.bend as Tl
 import ../../../laws/path_policy/spec.bend as PathPolicySpec
 
-# congruences of the Bool connectives
 def ps.or_eq(-a: Bool, -a2: Bool, -b: Bool, -b2: Bool, ea: {a == a2 : Bool}, eb: {b == b2 : Bool}) -> {Bool.or(a, b) == Bool.or(a2, b2) : Bool}:
   %Equal.sym(Bool, a, a2, ea) : {Bool.or(_, b) == Bool.or(a2, b2) : Bool}
   %Equal.sym(Bool, b, b2, eb) : {Bool.or(a2, _) == Bool.or(a2, b2) : Bool}
@@ -28,7 +24,6 @@ def ps.or_f(b: Bool) -> {b == Bool.or(b, False{}) : Bool}:
     case False{}:
       {==}
 
-# path equality
 def ps.same(a: List<&2, Nat>, b: List<&2, Nat>) -> {Tl.ids.eq(a, b) == PathPolicySpec.pp_same(a, b) : Bool}:
   match a b:
     case Nil{} Nil{}:
@@ -40,7 +35,6 @@ def ps.same(a: List<&2, Nat>, b: List<&2, Nat>) -> {Tl.ids.eq(a, b) == PathPolic
     case +x <> xr +y <> yr:
       Equal.cong(Bool, Bool, z => Bool.and(Nat.is_eq(x, y), z), Tl.ids.eq(xr, yr), PathPolicySpec.pp_same(xr, yr), ps.same(xr, yr))
 
-# p is at or an ancestor: p is in at's lineage
 def ps.under(+p: List<&2, Nat>, at: List<&2, Nat>) -> {Pp.under(p, at) == PathPolicySpec.pp_in(p, PathPolicySpec.pp_lineage(at)) : Bool}:
   match at:
     case Nil{}:
@@ -161,9 +155,6 @@ def ps.class(+ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2,
   +eanc = Equal.trans(Bool, Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(ru), se), at), PathPolicySpec.pp_above_any(List.append(&2, List<&2, Nat>, Pp.entries(ru), se), at), PathPolicySpec.pp_above_any(List.append(&2, List<&2, Nat>, PathPolicySpec.pp_entries(ru), se), at), ps.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(ru), se), at), Equal.cong(List<&2, List<&2, Nat>>, Bool, xs => PathPolicySpec.pp_above_any(List.append(&2, List<&2, Nat>, xs, se), at), Pp.entries(ru), PathPolicySpec.pp_entries(ru), ps.entries(ru)))
   ps.class_eq(Pp.any_under(se, at), PathPolicySpec.pp_under_any(se, at), Pp.any_covers(ru, at, Pp.below(ro, at)), PathPolicySpec.pp_covers_any(ru, at, PathPolicySpec.pp_below(ro, at)), Pp.any_ancestor(List.append(&2, List<&2, Nat>, Pp.entries(ru), se), at), PathPolicySpec.pp_above_any(List.append(&2, List<&2, Nat>, PathPolicySpec.pp_entries(ru), se), at), Pp.any_under(ro, at), PathPolicySpec.pp_under_any(ro, at), l, ps.any_under(se, at), ecov, eanc, ps.any_under(ro, at))
 
-# 1. The real path
-# ----------------
-
 def ps.link_pick(hit: Bool, l: Pp.Link, -r1: Maybe<&2, Pp.Link>, -r2: Maybe<&2, Pp.Link>, e: {r1 == r2 : Maybe<&2, Pp.Link>}) -> {Pp.link.pick(hit, l, r1) == PathPolicySpec.pp_link_pick(hit, l, r2) : Maybe<&2, Pp.Link>}:
   match hit:
     case True{}:
@@ -171,7 +162,6 @@ def ps.link_pick(hit: Bool, l: Pp.Link, -r1: Maybe<&2, Pp.Link>, -r2: Maybe<&2, 
     case False{}:
       e
 
-# the link at a path is the spec's
 def ps.link_at(ls: List<&2, Pp.Link>, +at: List<&2, Nat>) -> {Pp.link.find(ls, at) == PathPolicySpec.pp_link_at(ls, at) : Maybe<&2, Pp.Link>}:
   match ls:
     case Nil{}:
@@ -189,7 +179,6 @@ def ps.up(at: List<&2, Nat>) -> {Pp.up(at) == PathPolicySpec.pp_parent(at) : Lis
     case x <> r:
       {==}
 
-# a resolution is the spec's walk (look is the link the next name meets)
 def ps.go(fuel: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&2, Nat>, +looped: Bool, +look: Maybe<&2, Pp.Link>, +lk: {look == Pp.look.at(ls, segs, at) : Maybe<&2, Pp.Link>}) -> {Pp.go(fuel, segs, ls, at, looped, look) == PathPolicySpec.pp_resolve(fuel, segs, ls, at, looped) : Pp.Res}:
   match fuel:
     case 0n:
@@ -234,10 +223,6 @@ def ps.go(fuel: Nat, segs: List<&2, Tl.Seg>, +ls: List<&2, Pp.Link>, +at: List<&
             case Tl.Here{}:
               ps.go(1n+f, rest, ls, at, looped, Pp.look.at(ls, rest, at), {==})
 
-# 3. The gate
-# -----------
-
-# (the access first: a match follows binder order)
 def ps.effs.of(a: Pp.Acc, c: Pp.Cls) -> {Pp.effs(c, a) == PathPolicySpec.pp_effs(c, a) : List<&2, Nat>}:
   match a:
     case Pp.Rd{}:

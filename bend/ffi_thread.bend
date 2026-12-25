@@ -1,23 +1,7 @@
-# ffi_thread: the entry of the compiled Bend core for the history a
-# session's request keeps (bend/thread.bend; Rust: eukhe-bend
-# rules/thread.rs, asked by eukhe-core memory/view.rs View::kept, with
-# which the chat's owner cuts a turn's history and checks it is settled).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  one list of Nats: through (the messages the chat holds),
-#            verbatim (the ones the transcript still holds), then the
-#            first message of each view line, oldest first
-#   reply    how many leading view lines the request keeps (Nat)
-#
-# Malformed input (a list of fewer than two Nats), or input left after the
-# request, answers `E thread: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./thread.bend as Th
 
-# A request of the entry
 type Req is Data:
   Req{through: Nat, verbatim: Nat, starts: List<&2, Nat>}
 
@@ -39,14 +23,9 @@ def get_req.got(r: W.Dec<List<&2, Nat>>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.got(W.get_list(~Nat, ~W.get_nat, s))
 
-# The entry
-# ---------
-
-# the reply of a request: the model's count, encoded
 def answer(q: Req) -> String:
   match q:
     case Req{t, v, xs}:
@@ -66,6 +45,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("thread: malformed request")
 
-# the entry: decode the request, answer the model's count
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

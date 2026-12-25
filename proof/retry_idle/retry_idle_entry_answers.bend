@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW retry_idle_entry_answers
-# A spelled open is read whole, one field at a time (LA.ri.open_spelled);
-# an armed one is the model's open, its reply spelled (LA.ri.reply_pair).
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

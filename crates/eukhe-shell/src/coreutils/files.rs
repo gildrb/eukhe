@@ -3,8 +3,6 @@ use std::path::Path;
 
 use super::{operands_or, reason, Options, Output};
 
-/// `ls` with `-1`, `-a`, `-A`: one name per line, as when its output is
-/// not a terminal.
 pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
   let Options {
     set, mut operands, ..
@@ -60,7 +58,6 @@ pub(super) fn ls(options: Options<'_>, cwd: &Path) -> Output {
   out
 }
 
-/// Apply a change to every operand, reporting failures in operand order.
 fn change(
   name: &str,
   action: &str,
@@ -151,7 +148,6 @@ pub(super) fn touch(options: Options<'_>, cwd: &Path) -> Output {
   })
 }
 
-/// Copy `from` to `to`, directories whole.
 fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
   if std::fs::metadata(from)?.is_dir() {
     std::fs::create_dir_all(to)?;
@@ -165,8 +161,6 @@ fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
   }
 }
 
-/// The sources and where each goes: into the last operand when it is a
-/// directory, else onto it (one source only).
 fn transfer(
   name: &str,
   mut operands: Vec<&str>,

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_unknown_event
-#
-# PROOF: the Run tag and the spelled transcript read back (SP.scsp.tx, the
-# transcript round trip); the event count and the event tag each read as
-# themselves or Bad (ws_nat_read); a tag of 5 or more is no event, so the
-# event list is Bad whatever its count (sue.go), and the entry answers the
-# malformed error.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc
@@ -24,12 +16,10 @@ def sue.at(b: Bool, +n: Nat, rest: String) -> {Wr.Bad{} == FSc.get_ev.of(LAWireS
     case False{}:
       {==}
 
-# an event of tag 5 or more reads Bad
 def sue.ev(+n: Nat, +rest: String) -> {Wr.Bad{} == FSc.get_ev(Wr.put_nat(5n+n, rest)) : Wr.Dec<Sc.Ev>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(5n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(5n+n), 5n+n, rest), LAWireSpell.ws_nat_read(5n+n, rest)) : {Wr.Bad{} == FSc.get_ev.of(_) : Wr.Dec<Sc.Ev>}
   sue.at(LawsBase.wire_fits(5n+n), n, rest)
 
-# a bad first event makes the list Bad, whatever the count
 def sue.go(m: Nat) -> {Wr.Bad{} == Wr.get_list.go(~Sc.Ev, ~FSc.get_ev, m, Wr.Bad{}) : Wr.Dec<List<&2, Sc.Ev>>}:
   match m:
     case 0n:

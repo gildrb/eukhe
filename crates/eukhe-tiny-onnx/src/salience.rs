@@ -1,19 +1,3 @@
-//! Attention-head line salience aggregation for ONNX Runtime prefill passes.
-//!
-//! A prefill-only forward pass emits per-head attention weights from the query
-//! tokens back onto the document tokens (0 generated tokens). [`aggregate_line_scores`]
-//! reduces a flattened `[heads, query_len, doc_len]` attention tensor and a
-//! token-to-line map into one salience score per line, ready for
-//! [`eukhe_tiny::fold_lines`].
-
-/// Reduce a flattened `[heads, query_len, doc_len]` attention weight tensor
-/// into one score per line using `token_lines` (one 0-based line index per
-/// document token).
-///
-/// Each document token receives the mean attention weight directed at it across
-/// all heads and query tokens; each line receives the maximum score among its
-/// tokens so long lines are not penalized and short diagnostic lines are not
-/// diluted. Non-finite weights are ignored.
 #[must_use]
 pub fn aggregate_line_scores(
   heads: usize,

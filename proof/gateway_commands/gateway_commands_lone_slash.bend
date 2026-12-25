@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_lone_slash
-#
-# PROOF: the text routes to the code's lookup of the empty name (gcb.known), found nowhere: the code answers its help text, the laws' (gcb.help).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

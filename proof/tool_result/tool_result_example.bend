@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_result_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../bend/ffi_tool_result.bend as FTr

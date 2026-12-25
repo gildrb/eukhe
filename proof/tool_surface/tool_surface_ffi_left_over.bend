@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_surface_ffi_left_over
-# The entry's decoder reads the request back with the input after it;
-# that input is not empty, so the request is not the whole input
-# (Wr.end is String.is_empty).
-
 import Base
 import ../../bend/ffi_tool_surface.bend as FTs
 import ../../bend/wire.bend as Wr

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/same
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ./Ent.bend as LATreeEnt

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW once_ended_never_launches
-#
-# PROOF: the invariant LW.ot.inv holds of the first world and after every
-# event, for every policy (LW.ot.run); a world it holds of made no launch
-# of an ended effect (LW.ot.outw), and a number is_eq says is 0 is 0
-# (LA.ob.eq_zero).
-
 import Base
 import ../../bend/once.bend as O
 import ../../laws/once.bend as Once

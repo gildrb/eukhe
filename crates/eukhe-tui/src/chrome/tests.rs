@@ -13,8 +13,6 @@ fn dock_arrows_visit_every_group_even_when_empty() {
       ActivityGroup::Factory,
     ]
   );
-  // Right: the neighbors in order, the empty groups included,
-  // wrapping back to the first.
   assert_eq!(
     dock.step(ActivityGroup::Subagents, ActivityDirection::Next),
     ActivityGroup::Heartbeats
@@ -32,7 +30,6 @@ fn dock_arrows_visit_every_group_even_when_empty() {
     ActivityGroup::Subagents,
     "the cycle wraps past the last group"
   );
-  // Left: the same groups in reverse, wrapping past the first.
   assert_eq!(
     dock.step(ActivityGroup::Subagents, ActivityDirection::Prev),
     ActivityGroup::Factory,
@@ -86,8 +83,6 @@ fn dock_arrows_visit_the_same_groups_with_items() {
       ActivityGroup::Workflow,
     ]
   );
-  // The full cycle right: every group in order, the workflow group
-  // included, back to the start in five presses.
   let mut walked = ActivityGroup::Subagents;
   for expected in [
     ActivityGroup::Heartbeats,
@@ -99,7 +94,6 @@ fn dock_arrows_visit_the_same_groups_with_items() {
     walked = dock.step(walked, ActivityDirection::Next);
     assert_eq!(walked, expected);
   }
-  // The full cycle left mirrors it exactly.
   let mut walked = ActivityGroup::Subagents;
   for expected in [
     ActivityGroup::Workflow,
@@ -143,14 +137,11 @@ fn dock_group_unmounts_with_its_lane() {
 
 #[test]
 fn an_unadvertised_factory_lane_mounts_no_factory_group() {
-  // The default dock is the unadvertised lane (the opt-in default).
   let dock = ActivityDock::default();
   assert!(
     !dock.groups().contains(&ActivityGroup::Factory),
     "the unadvertised lane stays out of the traversal cycle"
   );
-  // The arrows wrap the remaining groups exactly: a stale Factory
-  // selection steps to the row's real ends, never a hidden group.
   assert_eq!(
     dock.step(ActivityGroup::Bash, ActivityDirection::Next),
     ActivityGroup::Subagents,

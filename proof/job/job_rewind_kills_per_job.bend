@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_rewind_kills_per_job
-# Induction on the first table: each job gets its own kill, in place.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job.bend as Job

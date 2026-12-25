@@ -5,29 +5,23 @@ use eukhe_bend::{expect_core, Entry};
 
 use crate::skills::diagnostics::ResourceDiagnostic;
 
-/// globset's builder options of every resource-filter pattern.
 const OPTIONS: GlobOptions = GlobOptions {
   literal_separator: true,
   case_insensitive: false,
 };
 
-/// True when the entry is a pattern rather than a plain path: `!`/`+`/`-`
-/// override prefixes or glob metacharacters.
 pub(crate) fn is_pattern(entry: &str) -> bool {
   is_override_pattern(entry) || has_glob_pattern(entry)
 }
 
-/// True when the entry is one of the `!`/`+`/`-` override forms.
 pub(crate) fn is_override_pattern(entry: &str) -> bool {
   entry.starts_with('!') || entry.starts_with('+') || entry.starts_with('-')
 }
 
-/// True when the entry contains glob metacharacters.
 pub(crate) fn has_glob_pattern(entry: &str) -> bool {
   entry.contains('*') || entry.contains('?')
 }
 
-/// Split entries into plain paths and patterns.
 pub(crate) fn split_patterns(entries: &[String]) -> (Vec<String>, Vec<String>) {
   let mut plain = Vec::new();
   let mut patterns = Vec::new();
@@ -49,15 +43,11 @@ fn path_to_posix(path: &Path) -> String {
   to_posix(&path.to_string_lossy())
 }
 
-/// Per text, whether one of `patterns` matches it whole.
 fn texts_matching(texts: &[String], patterns: &[String]) -> Vec<bool> {
   let groups: Vec<Vec<&str>> = texts.iter().map(|text| vec![text.as_str()]).collect();
   expect_core(Entry::Glob, glob::match_groups(OPTIONS, patterns, &groups))
 }
 
-/// The relative-path, basename, and full-path match candidates for a file,
-/// plus the parent-directory candidates when the file is a `SKILL.md` (the
-/// skill is named by its directory, so patterns may target either).
 struct MatchCandidates {
   rel: String,
   name: String,
@@ -68,7 +58,6 @@ struct MatchCandidates {
 }
 
 impl MatchCandidates {
-  /// Every form a glob pattern is tested against.
   fn glob_forms(&self) -> Vec<&str> {
     [&self.rel, &self.name, &self.full]
       .into_iter()
@@ -111,9 +100,6 @@ fn match_candidates(file_path: &Path, base_dir: &Path) -> MatchCandidates {
   }
 }
 
-/// Per file, whether it matches any glob pattern, tested against its path
-/// relative to the base dir, its basename, and its full path (plus the
-/// parent-directory forms for `SKILL.md` files).
 fn paths_matching(
   file_paths: &[impl AsRef<Path>],
   patterns: &[&str],
@@ -131,12 +117,10 @@ fn paths_matching(
   )
 }
 
-/// True when the file matches any glob pattern ([`paths_matching`]).
 pub(crate) fn matches_any_pattern(file_path: &Path, patterns: &[&str], base_dir: &Path) -> bool {
   paths_matching(&[file_path], patterns, base_dir).contains(&true)
 }
 
-/// Strip a leading `./` and normalize separators (exact-pattern form).
 fn normalize_exact_pattern(pattern: &str) -> String {
   let stripped = pattern
     .strip_prefix("./")
@@ -145,8 +129,6 @@ fn normalize_exact_pattern(pattern: &str) -> String {
   to_posix(stripped)
 }
 
-/// True when the file equals any exact pattern: its path relative to the
-/// base dir or its full path (plus parent-directory forms for `SKILL.md`).
 pub(crate) fn matches_any_exact_pattern(
   file_path: &Path,
   patterns: &[&str],
@@ -165,7 +147,6 @@ pub(crate) fn matches_any_exact_pattern(
   })
 }
 
-/// Classify each entry once for both auto-discovery and explicit lists.
 #[derive(Default)]
 pub(super) struct Patterns<'a> {
   includes: Vec<&'a str>,
@@ -191,8 +172,6 @@ impl<'a> Patterns<'a> {
     groups
   }
 
-  /// Auto-discovery ignores includes. The exact `-` exclusion wins
-  /// over `+`, which in turn overrides the `!` glob exclusion.
   pub(super) fn enabled_by_overrides(&self, file_path: &Path, base_dir: &Path) -> bool {
     let excluded =
       !self.excludes.is_empty() && matches_any_pattern(file_path, &self.excludes, base_dir);
@@ -202,10 +181,6 @@ impl<'a> Patterns<'a> {
   }
 }
 
-/// Apply include/exclude/force-include/force-exclude patterns to a list of
-/// paths and return the enabled ones (input order preserved).
-///
-/// Order of application: includes, excludes, force-includes, force-excludes.
 pub(crate) fn apply_patterns(
   all_paths: &[PathBuf],
   patterns: &[String],
@@ -249,10 +224,6 @@ pub(crate) fn apply_patterns(
   result
 }
 
-/// `globSync`-equivalent discovery: every filesystem path under `root`
-/// (directories included) matching the glob, as absolute paths in
-/// lexicographic order. Dotfiles are only matched when the pattern itself
-/// references a dot-prefixed segment.
 pub(crate) fn glob_paths(
   pattern: &str,
   root: &Path,
@@ -278,7 +249,7 @@ pub(crate) fn glob_paths(
     children.sort();
     for child in children {
       let Ok(meta) = std::fs::metadata(&child) else {
-        continue; // broken symlink or unreadable entry
+        continue;
       };
       let Ok(canonical) = child.canonicalize() else {
         continue;

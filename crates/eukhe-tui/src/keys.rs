@@ -6,7 +6,6 @@ pub type KeyId = String;
 #[must_use]
 pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
   if key.kind == ct::KeyEventKind::Release {
-    // Release events are filtered (TS wantsKeyRelease opt-in); repeats behave as presses.
     return None;
   }
   if key
@@ -20,7 +19,6 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
   let shift = key.modifiers.contains(KeyModifiers::SHIFT);
   let super_key = key.modifiers.contains(KeyModifiers::SUPER);
   let with_alt_precedence = |other: KeyModifiers| {
-    // On Enter and Backspace, Alt alone takes precedence unless Super keeps the chord distinct.
     if alt && !super_key {
       KeyModifiers::ALT
     } else {
@@ -91,13 +89,11 @@ pub fn key_event_to_id(key: &KeyEvent) -> Option<KeyId> {
       return Some(c.to_string());
     }
     KeyCode::Enter => ("enter", with_alt_precedence(KeyModifiers::SHIFT)),
-    // A decoded Ctrl+Backspace is distinct from a raw 0x08 (plain Backspace).
     KeyCode::Backspace => ("backspace", with_alt_precedence(KeyModifiers::CONTROL)),
     KeyCode::Tab => (
       "tab",
       key.modifiers & (KeyModifiers::SHIFT | KeyModifiers::SUPER),
     ),
-    // Unlike Tab, the meta-wrapped ESC ESC [ Z keeps Alt and forces Shift.
     KeyCode::BackTab => (
       "tab",
       (key.modifiers & (KeyModifiers::ALT | KeyModifiers::SUPER)) | KeyModifiers::SHIFT,
@@ -152,24 +148,6 @@ fn modified_name(name: &str, modifiers: KeyModifiers) -> String {
   [shift, control, alt, super_key, name].concat()
 }
 
-/// The ctrl-modified character identities (TS parseKey/formatParsedKey):
-///
-/// - Shift+ctrl/alt+letter: the kitty CSI-u shifted alternate resolves to
-///   the produced uppercase char with SHIFT cleared by crossterm's parser,
-///   and the no-alternate form keeps the SHIFT bit; both report the TS
-///   `shift+ctrl+<letter>` identity (the bound `shift+ctrl+o` tree filter).
-/// - Raw LF: crossterm parses it as Ctrl+J because the app runs raw mode.
-///   TS maps `\n` to shift+enter while the kitty protocol is active
-///   (Ghostty's `shift+enter=text:\n` mapping) and to enter otherwise
-///   (a legacy LF is an Enter). A real Ctrl+J under kitty is the same
-///   crossterm event as Ghostty's mapping, so it inserts the newline
-///   (TS leaves the CSI-u Ctrl+J unbound -- documented divergence).
-/// - The xterm 0x1c-0x1f control-byte complement: crossterm folds it into
-///   `Char('4'..='7') + CTRL`, but TS keeps the literal ids (`\x1c` is
-///   "ctrl+\\", `\x1d` is "ctrl+]", `\x1f` is "ctrl+-"; `ctrl+]` and
-///   `ctrl+-` are bound in the editor). The remap stays legacy-only:
-///   under the kitty protocol the same Char+CTRL events are the real
-///   CSI-u ctrl+digit keys.
 fn ctrl_char_id(c: char, alt: bool, shift: bool, super_key: bool) -> String {
   let lower = c.to_ascii_lowercase();
   let shifted = shift || c.is_ascii_uppercase();

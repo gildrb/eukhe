@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW rec_repeat_redirects
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/model.bend as Run

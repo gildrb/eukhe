@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW server_peer_other_pid
-#
-# PROOF: the uid compares equal to itself (spb.eq_refl), the pid unequal
-# to the record.
-
 import Base
 import ../../bend/server_peer.bend as Sp
 import ../../laws/server_peer.bend as ServerPeer

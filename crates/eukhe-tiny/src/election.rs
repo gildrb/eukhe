@@ -13,37 +13,21 @@ use crate::client::TinyError;
 use crate::paths::{Backend, TinyHome};
 use crate::protocol::{read_line, write_line, Line, Reply, Request, Response, MAX_LINE_BYTES};
 
-/// The backend every worker runs on.
 pub(crate) const BACKEND: Backend = Backend::Onnx;
 
-/// What a need ended in (`Got` in bend/tiny.bend).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Got {
-  /// No worker was live: this process started one.
   Started,
-  /// A worker with this process's tag was live: the process joined it.
   Joined,
-  /// A worker with another tag was live: this process shut it down and
-  /// started one with its tag.
   Replaced,
 }
 
-/// How a started worker came up.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Launched {
-  /// It bound the socket and serves.
   Ready,
-  /// Another worker took the socket first; the started one exited.
   Adopted,
 }
 
-/// Starts the worker of one model (and [`BACKEND`]) for the election.
-///
-/// An implementation returns once the worker is reachable on
-/// [`TinyHome::socket`] ([`Launched::Ready`]), or once the worker it
-/// started found another live worker on the socket and left it in place
-/// ([`Launched::Adopted`]). A worker that fails before either is a
-/// [`TinyError::Spawn`]. It never waits for the worker to exit.
 pub(crate) trait Launcher: Sync {
   fn launch(
     &self,
@@ -52,15 +36,11 @@ pub(crate) trait Launcher: Sync {
   ) -> impl Future<Output = Result<Launched, TinyError>> + Send;
 }
 
-/// One client connection to a worker: [`Request`] lines out, one
-/// [`Response`] line back for each.
 pub(crate) struct Connection {
   reader: BufReader<OwnedReadHalf>,
   writer: OwnedWriteHalf,
 }
 
-/// Classify a bad line at the protocol boundary. EOF and malformed
-/// replies have the same kinds as the corresponding socket errors.
 fn response(line: Line) -> io::Result<Response> {
   match line {
     Line::Text(answer) => serde_json::from_str(&answer)
@@ -77,8 +57,6 @@ fn response(line: Line) -> io::Result<Response> {
 }
 
 impl Connection {
-  /// Sends `request` and reads its response. A malformed, oversized
-  /// or non-UTF-8 response is `InvalidData`.
   #[tracing::instrument(level = "debug", skip_all)]
   pub(crate) async fn call(&mut self, request: &Request) -> io::Result<Response> {
     write_line(&mut self.writer, request).await?;
@@ -86,28 +64,17 @@ impl Connection {
   }
 }
 
-/// What a ping of a worker's socket met (`Probe` in `bend/tiny.bend`): the
-/// fact the compiled core decides on, with what Rust keeps to act on it.
 pub(crate) enum Met {
-  /// No socket, or a refused one.
   Missing,
-  /// The connect failed otherwise.
   Unreachable(io::Error),
-  /// A worker answered the ping with its launch tag.
   Pong { connection: Connection, tag: String },
-  /// Keep even this connection until the run has seen the bad tag.
   TagTooLong(Connection),
-  /// A worker answered the ping with another response.
   Odd(Response),
-  /// The answer was no line of the protocol.
   Garbled(io::Error),
-  /// The connection closed or failed on the ping.
   Hung,
 }
 
 impl Met {
-  /// The probe on the wire (`Probe` of `bend/ffi_tiny_run.bend`): a launch
-  /// tag longer than the wire carries is no line of the protocol.
   fn probe_wire(&self) -> ProbeWire<'_> {
     match self {
       Met::Missing => ProbeWire { tag: 0, text: None },
@@ -122,7 +89,6 @@ impl Met {
     }
   }
 
-  /// The IO error of a probe the run calls failed.
   fn into_error(self) -> io::Error {
     match self {
       Met::Unreachable(error) | Met::Garbled(error) => error,
@@ -142,13 +108,11 @@ impl Met {
   }
 }
 
-/// A probe as the run reads it: its tag, and the pong's launch tag.
 struct ProbeWire<'a> {
   tag: u32,
   text: Option<&'a str>,
 }
 
-/// What a failed connect met: no worker, or an unreachable socket.
 fn connect_failure(error: io::Error) -> Met {
   if let io::ErrorKind::NotFound | io::ErrorKind::ConnectionRefused = error.kind() {
     Met::Missing
@@ -157,7 +121,6 @@ fn connect_failure(error: io::Error) -> Met {
   }
 }
 
-/// What a ping's answer met.
 fn after_ping(connection: Connection, answer: io::Result<Response>) -> Met {
   match answer {
     Ok(Response::Ok {
@@ -175,7 +138,6 @@ fn after_ping(connection: Connection, answer: io::Result<Response>) -> Met {
   }
 }
 
-/// Connects to `socket` and pings it; what it met.
 #[tracing::instrument(level = "debug")]
 pub(crate) async fn probe(socket: &Path) -> Met {
   let stream = match UnixStream::connect(socket).await {
@@ -191,8 +153,6 @@ pub(crate) async fn probe(socket: &Path) -> Met {
   after_ping(connection, answer)
 }
 
-/// A reply of the compiled core that its laws rule out: only an
-/// inconsistent build answers it.
 fn inconsistent<T>(expected: &'static str) -> T {
   expect_core(
     Entry::TinyRun,
@@ -200,7 +160,6 @@ fn inconsistent<T>(expected: &'static str) -> T {
   )
 }
 
-/// Why a run failed (`Why` in bend/tiny.bend).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Why {
   Io,
@@ -210,7 +169,6 @@ enum Why {
   Spawn,
 }
 
-/// What the run tells Rust to do next (`Do` in bend/tiny.bend).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Do {
   Ping,
@@ -225,7 +183,6 @@ enum Do {
   Nothing,
 }
 
-/// An outcome Rust reports to the run (`Seen` in bend/tiny.bend).
 enum Seen<'a> {
   Pinged(&'a Met),
   Heard(&'a io::Result<Response>),
@@ -296,8 +253,6 @@ fn write_seen(writer: &mut Writer, seen: &Seen<'_>) {
   }
 }
 
-/// A shutdown's answer as the run reads it (`ShutHeard`): 0 bye, 1 any
-/// other response, 2 the worker closed, 3 a failure or garbled line.
 fn heard_tag(heard: &io::Result<Response>) -> u32 {
   match heard {
     Ok(Response::Ok { reply: Reply::Bye }) => 0,
@@ -317,8 +272,6 @@ fn heard_tag(heard: &io::Result<Response>) -> u32 {
   }
 }
 
-/// One run in the compiled core: a process's election, or a started
-/// worker's seat.
 struct Run {
   core: Stepper,
 }
@@ -332,29 +285,23 @@ impl Run {
     (Run { core }, next)
   }
 
-  /// The election of a process with launch tag `tag`, and its first step.
   fn need(tag: &str) -> (Run, Do) {
     Self::open(|writer| {
       writer.tag(0).str(tag);
     })
   }
 
-  /// A started worker's seat, and its first step.
   fn seat() -> (Run, Do) {
     Self::open(|writer| {
       writer.tag(1);
     })
   }
 
-  /// Reports `seen`; what to do next.
   fn step(&mut self, seen: &Seen<'_>) -> Do {
     self.core.decide(|writer| write_seen(writer, seen), read_do)
   }
 }
 
-/// The last outcome of an election: each `Fail` and `Use` of the run
-/// (`bend/tiny.bend`) follows the outcome that decided it, so the last one
-/// is the one to act on.
 enum Left {
   Nothing,
   Pinged(Met),
@@ -362,16 +309,7 @@ enum Left {
   NoSpawn(TinyError),
 }
 
-/// A connection to the worker of `model` with launch tag `tag`, and how
-/// the election got it: join a live worker with `tag`, else shut down a
-/// live worker of another tag, else start one with `launcher`.
-///
 /// # Errors
-///
-/// The launcher's [`TinyError::Spawn`]; [`TinyError::Spawn`] too when the
-/// started worker is not reachable with `tag`; [`TinyError::Io`] and
-/// [`TinyError::Protocol`] for a socket that fails or answers out of
-/// protocol.
 #[tracing::instrument(level = "debug", skip(home, model, launcher), fields(model = model.id))]
 pub(crate) async fn ensure(
   home: &TinyHome,
@@ -420,7 +358,6 @@ pub(crate) async fn ensure(
   }
 }
 
-/// The error of a need whose run failed for `why`, from its last outcome.
 fn failure(
   home: &TinyHome,
   model: &'static CatalogModel,
@@ -474,30 +411,16 @@ fn failure(
   }
 }
 
-/// What a started worker does with the socket, as its seat run decides:
-/// take the bind lock (`lock` takes it and answers it held), ping the
-/// socket under it, then leave a live worker in place, take the socket,
-/// or fail.
 pub(crate) enum Seated<L> {
-  /// A live worker answers: leave it in place.
   Adopt,
-  /// No live worker: remove a stale socket and bind it, still holding
-  /// the lock.
   Take(L),
 }
 
-/// The seat of a started worker on `socket`: its run decides; `lock`
-/// takes the bind lock.
-///
 /// # Errors
-///
-/// The lock or the probe fails.
 pub(crate) async fn seat<L, F>(socket: &Path, lock: impl FnOnce() -> F) -> io::Result<Seated<L>>
 where
   F: Future<Output = io::Result<L>>,
 {
-  // The seat run has two fixed steps before its decision. Keep the
-  // lock live across both the probe and the decision (bend/tiny.bend).
   let (mut run, next) = Run::seat();
   if next != Do::Lock {
     return inconsistent("a seat's first step");
@@ -517,17 +440,7 @@ where
   }
 }
 
-/// Serves `request` on the worker of `model` with launch tag `tag`,
-/// electing the worker first ([`ensure`]); returns the reply and how the
-/// election went.
-///
 /// # Errors
-///
-/// [`TinyError::NotInstalled`] before any connection when a file of
-/// `model` is missing; the errors of [`ensure`]; the worker's
-/// [`TinyError::Worker`] failure; [`TinyError::Crashed`] when the worker
-/// closes or fails mid-request; [`TinyError::Protocol`] for an answer out
-/// of protocol.
 #[tracing::instrument(level = "debug", skip(home, model, launcher, request), fields(model = model.id))]
 pub(crate) async fn request(
   home: &TinyHome,

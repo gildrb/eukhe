@@ -9,15 +9,9 @@ use eukhe_types::ai::Model;
 use eukhe_types::ai::ModelThinkingLevel;
 use eukhe_types::model_roles::ModelRole;
 
-/// The report of a spawn that found no model: no reference, no parent
-/// model, and no configured model whose provider has credentials.
 const NO_CHILD_MODEL: &str = "No model for the child: no model was named, the parent has none, and no configured model has a provider with credentials.";
-/// Cap on the answer preview handed to the parent model (TS `compactRlmText`).
 pub const ANSWER_PREVIEW_MAX_CHARS: usize = 160;
 
-/// The model catalog the RLM surface resolves against: the same
-/// credential-backed list `rlm.find_models` searches (the worker-style
-/// registry construction).
 #[must_use]
 pub fn catalog_models(agent_dir: &Path) -> Vec<RlmModelInfo> {
   let registry = crate::state_getters::worker_model_registry(agent_dir);
@@ -36,18 +30,7 @@ pub fn catalog_models(agent_dir: &Path) -> Vec<RlmModelInfo> {
     .collect()
 }
 
-/// Resolve the child model reference, then enforce the daemon
-/// `allowedModels` allowlist on the resolved selector (an inherited parent
-/// model included): a model outside the allowlist fails loudly with the
-/// typed refusal — never a fallback — so `rlm.spawn` refuses instead of
-/// landing a child on a model the daemon may not resolve to.
-///
 /// # Errors
-///
-/// Returns an error when the child model reference cannot be resolved
-/// (no model selected, or the reference matches no catalog model —
-/// the TS unavailable-model error), or when the resolved selector is
-/// outside the allowlist (the typed refusal).
 pub fn resolve_child_model(
   agent_dir: &Path,
   reference: Option<&str>,
@@ -60,29 +43,13 @@ pub fn resolve_child_model(
   Ok(model)
 }
 
-/// What a child spawned without a `model` reference runs on.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UnpinnedChildModel {
-  /// A subagent: the subagent role's model (`subagentDefaultModel`, else
-  /// `modelRoles.all`) when set, else the parent's model.
   SubagentDefault,
-  /// Main's worker (`workerModel` unset): the parent's model.
   Parent,
 }
 
-/// [`resolve_child_model`] with the settings document of `cwd` read once:
-/// the `allowedModels` gate, and for [`UnpinnedChildModel::SubagentDefault`]
-/// the subagent role's reference (`subagentDefaultModel`, else
-/// `modelRoles.all`) a spawn without `model` resolves, else the parent's
-/// model, else, with no parent model, the first configured model
-/// ([`first_configured_model`]). The settings read is a synchronous file
-/// read (callers on an async path run it on the blocking pool).
-///
 /// # Errors
-///
-/// The [`resolve_child_model`] errors, for the reference the setting
-/// supplied too (a configured default outside the catalog fails loudly
-/// rather than silently inheriting the parent's model).
 pub fn resolve_child_model_from_settings(
   cwd: &Path,
   agent_dir: &Path,
@@ -117,11 +84,6 @@ pub fn resolve_child_model_from_settings(
   )
 }
 
-/// The model a child with no reference and no parent model runs on: the
-/// first model the user configured to do the work
-/// ([`fallback::configured_references`]: the `enabledModels` scope, then
-/// the work roles' models) whose provider has credentials and that the
-/// allowlist allows.
 fn first_configured_model(
   agent_dir: &Path,
   settings: &eukhe_core::settings::SettingsManager,
@@ -138,10 +100,6 @@ fn first_configured_model(
     .find(|selector| crate::model_allowlist::assert_allowed(allowlist, selector).is_ok())
 }
 
-/// The TS `_resolveRlmSubagentModel` resolution before the allowlist gate.
-/// `None` inherits the parent model; a reference resolves exactly like
-/// the TS: parent equality first, then an exact catalog selector, then a
-/// unique short-form match, else the TS unavailable-model error.
 fn resolve_child_model_unchecked(
   agent_dir: &Path,
   reference: Option<&str>,
@@ -158,16 +116,7 @@ fn resolve_child_model_unchecked(
   })
 }
 
-/// A requested thinking level must be supported by the resolved model (the
-/// TS spawn-time check). A model outside the local catalog (a scripted
-/// verification model) cannot be checked and passes.
-///
 /// # Errors
-///
-/// Returns an error when the resolved model's supported levels do not
-/// include the requested level (the message lists the supported levels);
-/// the unchecked cases — no level, an unsplit selector, an unknown level
-/// name, an out-of-catalog model — pass.
 pub fn assert_thinking_supported(
   agent_dir: &Path,
   level: Option<&str>,
@@ -204,7 +153,6 @@ pub fn assert_thinking_supported(
     );
 }
 
-/// Collapse whitespace and cap at the roster limit (TS `compactRlmText`).
 #[must_use]
 pub fn compact_rlm_text(text: &str) -> String {
   crate::types::compact_preview([text], ANSWER_PREVIEW_MAX_CHARS)

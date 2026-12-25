@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW skill_ffi_refuses
-#
-# PROOF: the entry answers either a check (it opens with T or F:
-# wire_bool_not_err), a description (it opens with its length:
-# LE.dcw.sfin_ok), or the one error form; so an answer that opens with 'E'
-# is that error form.
-
 import Base
 import ../../bend/ffi_skill_load.bend as FSk
 import ../../bend/skill_load.bend as Sk

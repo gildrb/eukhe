@@ -1,5 +1,3 @@
-# eukhe: the laws of area headless_exit
-
 import Base
 import ../bend/headless_exit.bend as Hx
 import ../bend/ffi_headless_exit.bend as FHx
@@ -8,59 +6,16 @@ import ./base.bend as LawsBase
 import ../spec/durable/headless.bend as Sp
 import ../spec/durable/headless_wire.bend as SpW
 
-# (D5) A headless run exits nonzero unless it answered or is budget-limited
-# ------------------------------------------------------------------------
-# bend/headless_exit.bend, run as the compiled core by
-# bend/ffi_headless_exit.bend (eukhe-bend rules/headless.rs `exit`; asked
-# by eukhe-cli when `eukhe -p` or `--mode json` ends, for the process exit
-# code). spec/durable/headless.bend states the rule in words (E1-E2) and
-# the failure of a run and of a terminal entry as tables (run_cause,
-# primary_cause); spec/durable/headless_wire.bend the wire (W3-W5). Every
-# input is free: any facts, any string.
-#
-# R1: the exit of every facts is the one E1-E2 state: R2-R5 fix its code
-#     and its cause for every facts.
-# R2: the code is 0 exactly when no failure fact holds (the run
-#     answered), or the final answer from the budget's reserve was
-#     delivered and no failure but those a used-up budget leaves holds
-#     (the run is budget-limited), and 1 otherwise.
-# R3: every failure fact makes the code nonzero, whatever the other
-#     facts: a failed command, a give-up, each failing reason of an
-#     unanswered run, a provider error, an aborted, unfinished or failed
-#     slash entry, a failed compaction; and,
-#     without the final answer from the reserve, the wait ended at the
-#     time budget's deadline, a run or a terminal entry the budget
-#     refused. The delivered final answer excuses only those three.
-# R4: the cause is the first failure in the order of E1, and that the run
-#     answered when no failure holds (budget-limited when the final answer
-#     from the reserve was delivered).
-# R5: a run that answered, was reset, went stale or was withdrawn is no
-#     failure by itself: the exit is that of no run.
-# R6: the entry answers each request Rust writes (W3) with the spelling
-#     (W4) of the core's exit (bend/headless_exit.bend `decide`, fixed by
-#     R1-R5), answers no input but exactly one request with anything but
-#     the error form, and answers any input that is not exactly one
-#     request with exactly `E headless_exit: malformed request`.
-# R7: the code of every cause (bend/headless_exit.bend `code`, the code
-#     headless_task's exit stands on, R2 there), those `decide` never
-#     gives included (a run failed by a reset, a stale run, a withdrawn
-#     input or a budget refusal: the task wire carries every cause), is 0
-#     exactly for a run that answered or is budget-limited, and 1 for
-#     every other cause.
-
-# the code of an exit
 def code_of(v: Hx.Verdict) -> Nat:
   match v:
     case Hx.Verdict{n, c}:
       n
 
-# the cause of an exit
 def cause_of(v: Hx.Verdict) -> Hx.Cause:
   match v:
     case Hx.Verdict{n, c}:
       c
 
-# a failure that does not hold
 def holds_not(m: Maybe<&2, Hx.Cause>) -> Bool:
   match m:
     case None{}:
@@ -68,8 +23,6 @@ def holds_not(m: Maybe<&2, Hx.Cause>) -> Bool:
     case Some{x}:
       False{}
 
-# a failure that does not hold, or one the delivered final answer from
-# the budget's reserve excuses (Sp.excused)
 def only_excused(m: Maybe<&2, Hx.Cause>) -> Bool:
   match m:
     case None{}:
@@ -77,26 +30,16 @@ def only_excused(m: Maybe<&2, Hx.Cause>) -> Bool:
     case Some{x}:
       Sp.excused(x)
 
-# E1 read over the facts: no failure holds: no failed command, a quiet
-# wait (Sp.wait_cause), a run that did not fail (no run, answered, reset,
-# stale, withdrawn: Sp.run_cause), a terminal entry that is no failure
-# (nothing, an answer, a slash command that succeeded: Sp.primary_cause),
-# no failed compaction
 def no_failure(f: Hx.Facts) -> Bool:
   match f:
     case Hx.Facts{cf, w, run, p, c, ba}:
       Bool.and(Bool.not(cf), Bool.and(holds_not(Sp.wait_cause(w)), Bool.and(holds_not(Sp.run_cause(run)), Bool.and(holds_not(Sp.primary_cause(p)), Bool.not(c)))))
 
-# E1 read over the facts: budget-limited: the final answer from the
-# budget's reserve was delivered, and no failure holds but those it
-# excuses (only_excused: the wait at the time budget's deadline, a run
-# or a terminal entry the budget refused)
 def budget_limited(f: Hx.Facts) -> Bool:
   match f:
     case Hx.Facts{cf, w, run, p, c, ba}:
       Bool.and(ba, Bool.and(Bool.not(cf), Bool.and(only_excused(Sp.wait_cause(w)), Bool.and(only_excused(Sp.run_cause(run)), Bool.and(only_excused(Sp.primary_cause(p)), Bool.not(c))))))
 
-# R7: a cause of a run that succeeded: it answered, or is budget-limited
 def succeeded(c: Hx.Cause) -> Bool:
   match c:
     case Hx.CAnswered{}:
@@ -122,47 +65,18 @@ def succeeded(c: Hx.Cause) -> Bool:
     case Hx.CBudgetUnanswered{}:
       False{}
 
-# Laws: the exit (R1-R2, R7)
-# --------------------------
-
-# LAW headless_exit_zero_iff_no_failure (R2): the code is 0 exactly when
-# no failure fact holds (no_failure: no failed command, a quiet wait, a
-# run that did not fail by the table Sp.run_cause, a terminal entry that
-# is no failure by the table Sp.primary_cause, no failed compaction) or
-# the run is budget-limited (budget_limited: the final answer from the
-# reserve delivered, no failure but those it excuses)
-# EXCLUDES: a failed run that exits 0 (a script reads it as done), a run
-#   with no failure that exits nonzero, a failure fact the code ignores,
-#   a budget-limited run that exits nonzero, a used-up budget without a
-#   delivered final answer that exits 0
 law headless_exit_zero_iff_no_failure:
   for +f: Hx.Facts
   {Nat.is_eq(code_of(Hx.decide(f)), 0n) == Bool.or(no_failure(f), budget_limited(f)) : Bool}
 
-# LAW headless_exit_code_at_most_one (R2): the code is 0 or 1
-# EXCLUDES: a code past 1 (a signal number, a code a shell reads as
-#   another failure)
 law headless_exit_code_at_most_one:
   for +f: Hx.Facts
   {Nat.is_le(code_of(Hx.decide(f)), 1n) == True{} : Bool}
 
-# LAW headless_exit_code_zero_iff_success (R7): for every cause, those
-# `decide` never gives included, the code is 0 exactly when the run
-# answered or is budget-limited (succeeded), and at most 1
-# EXCLUDES: a cause the task wire carries but `decide` never gives (a run
-#   failed by a reset, a stale run, a withdrawn input, a budget refusal)
-#   mapped to 0, so headless_task lets it exit 0; an answered or
-#   budget-limited cause mapped to 1; a code past 1
 law headless_exit_code_zero_iff_success:
   for +c: Hx.Cause
   {Nat.is_eq(Hx.code(c), 0n) == succeeded(c) : Bool} & {Nat.is_le(Hx.code(c), 1n) == True{} : Bool}
 
-# Laws: every failure fails (R3)
-# ------------------------------
-
-# LAW headless_exit_command_failed_fails (R3): a failed session command
-# exits nonzero
-# EXCLUDES: a `/command` prompt that failed read as an answer
 law headless_exit_command_failed_fails:
   for w: Hx.Wait
   for r: Hx.Run
@@ -171,9 +85,6 @@ law headless_exit_command_failed_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{True{}, w, r, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_gave_up_fails (R3): a wait that gave up at its limit
-# exits nonzero
-# EXCLUDES: a run that stopped with work still pending read as done
 law headless_exit_gave_up_fails:
   for cf: Bool
   for r: Hx.Run
@@ -182,9 +93,6 @@ law headless_exit_gave_up_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, Hx.GaveUp{}, r, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_model_error_fails (R3): a run that settled on a model
-# error exits nonzero
-# EXCLUDES: a provider failure hidden behind an earlier answer
 law headless_exit_model_error_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -193,9 +101,6 @@ law headless_exit_model_error_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.ModelError{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_run_limit_fails (R3): a run stopped by the run limit
-# exits nonzero
-# EXCLUDES: a run cut off by its limit read as done
 law headless_exit_run_limit_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -204,8 +109,6 @@ law headless_exit_run_limit_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.RunLimit{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_no_model_fails (R3): a run with no model exits nonzero
-# EXCLUDES: a run that never asked a model read as done
 law headless_exit_no_model_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -214,9 +117,6 @@ law headless_exit_no_model_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.NoModel{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_forced_tool_fails (R3): a run that ended on a forced
-# tool exits nonzero
-# EXCLUDES: a forced tool call that never got its answer read as done
 law headless_exit_forced_tool_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -225,8 +125,6 @@ law headless_exit_forced_tool_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.ForcedTool{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_faulted_fails (R3): a faulted run exits nonzero
-# EXCLUDES: a crashed run read as done
 law headless_exit_faulted_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -235,8 +133,6 @@ law headless_exit_faulted_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Faulted{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_run_aborted_fails (R3): an aborted run exits nonzero
-# EXCLUDES: an interrupted run read as done
 law headless_exit_run_aborted_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -245,9 +141,6 @@ law headless_exit_run_aborted_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Aborted{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_other_reason_fails (R3): a run unanswered for a reason
-# the rule does not name exits nonzero
-# EXCLUDES: a new failure reason that silently exits 0
 law headless_exit_other_reason_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -256,9 +149,6 @@ law headless_exit_other_reason_fails:
   for ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Other{}}, p, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_provider_error_fails (R3): a provider error as the
-# terminal entry exits nonzero
-# EXCLUDES: an error reply printed and exited 0
 law headless_exit_provider_error_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -267,9 +157,6 @@ law headless_exit_provider_error_fails:
   for +ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, r, Hx.PProviderError{}, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_aborted_fails (R3): an aborted reply as the terminal
-# entry exits nonzero
-# EXCLUDES: a cut-off reply read as an answer
 law headless_exit_aborted_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -278,9 +165,6 @@ law headless_exit_aborted_fails:
   for +ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, r, Hx.PAborted{}, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_unfinished_fails (R3): an unfinished reply (a tool use,
-# a pending or deferred turn) as the terminal entry exits nonzero
-# EXCLUDES: a run that stopped mid-turn read as done
 law headless_exit_unfinished_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -289,9 +173,6 @@ law headless_exit_unfinished_fails:
   for +ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, r, Hx.PUnfinished{}, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_slash_failed_fails (R3): a failed slash command as the
-# terminal entry exits nonzero
-# EXCLUDES: a slash command error read as success
 law headless_exit_slash_failed_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -300,9 +181,6 @@ law headless_exit_slash_failed_fails:
   for +ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, r, Hx.PSlashFailed{}, c, ba})) == 1n : Nat}
 
-# LAW headless_exit_compaction_failed_fails (R3): a failed compaction exits
-# nonzero
-# EXCLUDES: a compaction failure hidden behind an answer
 law headless_exit_compaction_failed_fails:
   for cf: Bool
   for w: Hx.Wait
@@ -311,32 +189,10 @@ law headless_exit_compaction_failed_fails:
   for +ba: Bool
   {code_of(Hx.decide(Hx.Facts{cf, w, r, p, True{}, ba})) == 1n : Nat}
 
-# Laws: precedence (R4)
-# ---------------------
-
-# LAW headless_exit_cause_is_first_failure (R1, R4): for every facts the
-# cause is E1's (Sp.exit_cause): the first failure in E1's order (a
-# failed command, the wait, the last run, the terminal entry, a failed
-# compaction), where the wait at the time
-# budget's deadline and a run or a terminal entry the budget refused
-# fail only without the delivered final answer from the reserve; with
-# none, budget-limited when that answer was delivered, else answered
-# EXCLUDES: a provider error, an aborted, unfinished or failed slash
-#   entry after the final answer reported as budget-unanswered; a later
-#   failure reported over an earlier one; a failure reported as answered
-#   or budget-limited
 law headless_exit_cause_is_first_failure:
   for +f: Hx.Facts
   {cause_of(Hx.decide(f)) == Sp.exit_cause(f) : Hx.Cause}
 
-# Laws: no failure by itself (R5)
-# -------------------------------
-
-# LAW headless_exit_unfailed_run_neutral (R5): a run that answered, was
-# reset, went stale or was withdrawn exits as no run would
-# EXCLUDES: a reset, stale or withdrawn run read as a failure (a
-#   superseded run turning a good answer into exit 1), an answered run
-#   that hides a later failure
 law headless_exit_unfailed_run_neutral:
   for +cf: Bool
   for +w: Hx.Wait
@@ -345,27 +201,11 @@ law headless_exit_unfailed_run_neutral:
   for +ba: Bool
   {[Hx.decide(Hx.Facts{cf, w, Hx.Answered{}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Reset{}}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Stale{}}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.Withdrawn{}}, p, c, ba})] == [Hx.decide(Hx.Facts{cf, w, Hx.NoRun{}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.NoRun{}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.NoRun{}, p, c, ba}), Hx.decide(Hx.Facts{cf, w, Hx.NoRun{}, p, c, ba})] : List<&2, Hx.Verdict>}
 
-# Laws: the budget (R2-R4)
-# ------------------------
-
-# LAW headless_exit_budget_limited_zero (R2, R4): a run whose final answer
-# from the budget's reserve was delivered and in which no failure holds
-# but those it excuses (budget_limited: the wait at the time budget's
-# deadline, a run or a terminal entry the budget refused) exits 0 as
-# budget-limited
-# EXCLUDES: a run that gave its final answer exiting 1 because its wait
-#   ended at the budget's deadline (a tool still running) or a later turn
-#   the budget refused; such a run reported as answered
 law headless_exit_budget_limited_zero:
   for +f: Hx.Facts
   for limited: {budget_limited(f) == True{} : Bool}
   {Hx.decide(f) == Hx.Verdict{0n, Hx.CBudgetLimited{}} : Hx.Verdict}
 
-# LAW headless_exit_budget_unanswered_fails (R3): without the final answer
-# from the budget's reserve, the wait ended at the time budget's deadline,
-# a run the budget refused and a terminal entry the budget refused each
-# exit 1, whatever the other facts
-# EXCLUDES: a run the budget stopped before any answer read as done
 law headless_exit_budget_unanswered_fails:
   for +cf: Bool
   for +w: Hx.Wait
@@ -374,12 +214,6 @@ law headless_exit_budget_unanswered_fails:
   for +c: Bool
   {[code_of(Hx.decide(Hx.Facts{cf, Hx.BudgetDeadline{}, r, p, c, False{}})), code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.BudgetRefused{}}, p, c, False{}})), code_of(Hx.decide(Hx.Facts{cf, w, r, Hx.PBudgetRefused{}, c, False{}}))] == [1n, 1n, 1n] : List<&2, Nat>}
 
-# LAW headless_exit_budget_keeps_other_failures (R3): the delivered final
-# answer from the budget's reserve hides no other failure: a model error,
-# a give-up at the wait limit, a failed command and a failed compaction
-# each still exit 1, whatever the other facts
-# EXCLUDES: a final answer from the reserve turning a model error, a
-#   give-up, a failed command or a failed compaction into exit 0
 law headless_exit_budget_keeps_other_failures:
   for +cf: Bool
   for +w: Hx.Wait
@@ -388,72 +222,32 @@ law headless_exit_budget_keeps_other_failures:
   for +c: Bool
   {[code_of(Hx.decide(Hx.Facts{cf, w, Hx.Unanswered{Hx.ModelError{}}, p, c, True{}})), code_of(Hx.decide(Hx.Facts{cf, Hx.GaveUp{}, r, p, c, True{}})), code_of(Hx.decide(Hx.Facts{True{}, w, r, p, c, True{}})), code_of(Hx.decide(Hx.Facts{cf, w, r, p, True{}, True{}}))] == [1n, 1n, 1n, 1n] : List<&2, Nat>}
 
-# LAW headless_exit_budget_example (R2-R4): anchor: a final answer from
-# the reserve with a job running at the deadline exits 0 budget-limited
-# (it exited 1 as a give-up before the budget rule), and so does one
-# followed by a turn the budget refused; the same wait without that
-# answer, and a budget refusal without it, exit 1 budget-unanswered; a
-# model error after the final answer exits 1 with its cause
-# EXCLUDES: an exit other than E1-E2 give for these facts
 law headless_exit_budget_example:
   {[Hx.decide(Hx.Facts{False{}, Hx.BudgetDeadline{}, Hx.Answered{}, Hx.PAnswer{}, False{}, True{}}), Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.Unanswered{Hx.BudgetRefused{}}, Hx.PBudgetRefused{}, False{}, True{}}), Hx.decide(Hx.Facts{False{}, Hx.BudgetDeadline{}, Hx.Answered{}, Hx.PAnswer{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.Unanswered{Hx.BudgetRefused{}}, Hx.PBudgetRefused{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.BudgetDeadline{}, Hx.Unanswered{Hx.ModelError{}}, Hx.PProviderError{}, False{}, True{}})] == [Hx.Verdict{0n, Hx.CBudgetLimited{}}, Hx.Verdict{0n, Hx.CBudgetLimited{}}, Hx.Verdict{1n, Hx.CBudgetUnanswered{}}, Hx.Verdict{1n, Hx.CBudgetUnanswered{}}, Hx.Verdict{1n, Hx.CRunFailed{Hx.ModelError{}}}] : List<&2, Hx.Verdict>}
 
-# LAW headless_exit_example (R1-R5): anchor: an answered run exits 0; a
-# slash command alone exits 0; a model error, a stale run left with a
-# tool use, a give-up and a failed command exit 1 with their causes
-# EXCLUDES: an exit other than E1-E2 give for these facts
 law headless_exit_example:
   {[Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.Answered{}, Hx.PAnswer{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.NoRun{}, Hx.PSlashOk{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.Unanswered{Hx.ModelError{}}, Hx.PProviderError{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.Quiet{}, Hx.Unanswered{Hx.Stale{}}, Hx.PUnfinished{}, False{}, False{}}), Hx.decide(Hx.Facts{False{}, Hx.GaveUp{}, Hx.Answered{}, Hx.PAnswer{}, False{}, False{}}), Hx.decide(Hx.Facts{True{}, Hx.Quiet{}, Hx.NoRun{}, Hx.PNothing{}, False{}, False{}})] == [Hx.Verdict{0n, Hx.CAnswered{}}, Hx.Verdict{0n, Hx.CAnswered{}}, Hx.Verdict{1n, Hx.CRunFailed{Hx.ModelError{}}}, Hx.Verdict{1n, Hx.CUnfinished{}}, Hx.Verdict{1n, Hx.CGaveUp{}}, Hx.Verdict{1n, Hx.CCommandFailed{}}] : List<&2, Hx.Verdict>}
 
-# Laws: the entry (R6)
-# --------------------
-
-# LAW headless_exit_entry_answers (R6): the entry answers every request
-# Rust spells (W3) with the spelling (W4) of the core's exit for it
-# EXCLUDES: a field misread or swapped (the flags, a wait, a run and a
-#   primary tag), a reason lost on the way back, a cause tag of another
-#   cause, a default
 law headless_exit_entry_answers:
   for +f: Hx.Facts
   {FHx.ffi(SpW.w_exit_req(f, "")) == SpW.w_verdict(Hx.decide(f), "") : String}
 
-# LAW headless_exit_entry_reads_only_requests (R6): every input the entry
-# does not answer with the error form is exactly one spelled request (W3),
-# with nothing before or after it
-# EXCLUDES: an exit answered for input that is no request (an unknown tag
-#   or reason, a short request, input left over, a lenient field reader)
 law headless_exit_entry_reads_only_requests:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FHx.ffi(s)) == False{} : Bool}
   exs f: Hx.Facts
   {s == SpW.w_exit_req(f, "") : String}
 
-# LAW headless_exit_entry_refuses (R6): every error the entry answers is
-# exactly `E headless_exit: malformed request`
-# EXCLUDES: an error text that varies with the input, a second error form
 law headless_exit_entry_refuses:
   for +s: String
   for bad: {LawsBase.wire_opens_err(FHx.ffi(s)) == True{} : Bool}
   {FHx.ffi(s) == Wr.err("headless_exit: malformed request") : String}
 
-# LAW headless_exit_entry_left_over (R6): a spelled request (W3) followed
-# by any more input answers exactly the error form 'E ', then
-# "headless_exit: malformed request"
-# EXCLUDES: the input after the request ignored or read into a field, a
-#   trailing newline or byte answered with an exit or with another error
-#   text
 law headless_exit_entry_left_over:
   for +f: Hx.Facts
   for +ch: Char
   for +t: String
   {FHx.ffi(SpW.w_exit_req(f, SCon{ch, t})) == Wr.err("headless_exit: malformed request") : String}
 
-# LAW headless_exit_entry_example (R6): anchor: the strings Rust sends and
-# the replies it reads: an answer, a model error, a stale run with an
-# aborted entry, a failed compaction, a final answer from the reserve with
-# the wait at the deadline (budget-limited), a budget refusal without it
-# (budget unanswered); an unknown reason, an unknown wait, a short
-# request, input left over
-# EXCLUDES: another spelling of a request or a reply
 law headless_exit_entry_example:
   {[FHx.ffi("F0,1,1,FF"), FHx.ffi("F0,2,0,1,FF"), FHx.ffi("F0,2,7,4,FF"), FHx.ffi("F0,0,0,TF"), FHx.ffi("F2,1,1,FT"), FHx.ffi("F2,2,10,7,FF"), FHx.ffi("F0,2,11,1,FF"), FHx.ffi("F3,1,1,FF"), FHx.ffi("F0,1,1,F"), FHx.ffi("F0,1,1,FFx")] == ["0,0,", "1,3,0,", "1,5,", "1,8,", "0,9,", "1,10,", Wr.err("headless_exit: malformed request"), Wr.err("headless_exit: malformed request"), Wr.err("headless_exit: malformed request"), Wr.err("headless_exit: malformed request")] : List<&2, String>}

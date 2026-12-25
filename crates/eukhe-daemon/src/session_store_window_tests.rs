@@ -1,7 +1,5 @@
 use super::*;
 
-/// A `window`-token model the catalog names no tokenizer for (it counts
-/// in `o200k_base`).
 fn meter(window: u64) -> crate::state_getters::ContextMeter {
   crate::state_getters::ContextMeter {
     window,
@@ -9,16 +7,6 @@ fn meter(window: u64) -> crate::state_getters::ContextMeter {
   }
 }
 
-/// The attribution fold survives the windowed fast open on both sides of
-/// the compaction boundary: an in-window attribution folds into its
-/// retained assistant row, an attribution targeting a discarded-prefix
-/// assistant folds into that raw row too (the fold runs on every read;
-/// the windowed store never loads the row). The windowed store's
-/// `session_stats` equals the full open's — the ACTIVE totals (TS
-/// `buildSessionContext` cuts `state.messages` at the compaction, so
-/// pre-cut spend — own or attributed — stays out; the discarded prefix's
-/// folded aggregate survives only on the whole-file surfaces), never
-/// losing or double-counting the attributed child spend on either path.
 #[test]
 fn windowed_open_folds_attributions_on_both_sides_of_the_boundary() {
   let dir = tempfile::tempdir().unwrap();
@@ -74,8 +62,6 @@ fn windowed_open_folds_attributions_on_both_sides_of_the_boundary() {
 
   let windowed = SessionFile::open_windowed(&path).unwrap();
   assert!(windowed.window.is_some());
-  // The retained target folded on the windowed path too (raw entries carry
-  // the attribution rows; the metadata parse order cannot hide the fold).
   assert_eq!(
     windowed.entry(&kept_assistant).unwrap().fields["message"]["usage"]["input"],
     json!(10)
@@ -205,11 +191,6 @@ fn captured_window_matches_full_transcript_and_stats() {
   }
 }
 
-/// The summary scalars the old full-clone fold computed: the reverse
-/// `find_map` timestamp and the message count. This is the exact
-/// extraction `summaryForActiveSession` ran over `messages()` before
-/// the scan existed — the reference the scan must reproduce for every
-/// window shape.
 fn fold_reference_scalars(store: &SessionFile) -> (Option<u64>, usize) {
   let messages = store.messages();
   let last_timestamp = messages
@@ -245,12 +226,6 @@ fn usage_of(input: u64, output: u64, cache_read: u64, total: f64) -> Value {
   })
 }
 
-/// One shared walk backs both the materialized fold and the scalar scan, so
-/// across every window shape — plain conversations with non-monotonic
-/// timestamps, custom rows, compaction boundaries (kept id on a message
-/// row, a non-bearing row, and a missing id), stacked compactions, the
-/// empty session, and degenerate rows — the scan must reproduce exactly
-/// the scalars the old full-clone fold computed.
 #[test]
 fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
   let dir = tempfile::tempdir().unwrap();
@@ -274,8 +249,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_scan_matches_fold("plain", &store);
   }
 
-  // A later row with a smaller timestamp keeps the fold's reverse
-  // find_map semantics: the scan reports the last positioned value.
   {
     let path = dir.path().join("nonmonotonic.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -303,7 +276,7 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_scan_matches_fold("compaction kept on message row", &store);
     let scalars = store.scan_message_scalars();
     assert_eq!(scalars.last_timestamp_ms, Some(70));
-    assert_eq!(scalars.message_count, 4); // summary + kept + two assistants
+    assert_eq!(scalars.message_count, 4);
   }
 
   {
@@ -319,10 +292,9 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     store.append_message(&assistant(&usage_of(2, 2, 0, 0.25), 20));
     assert_scan_matches_fold("kept id on non-bearing row", &store);
     let scalars = store.scan_message_scalars();
-    assert_eq!(scalars.message_count, 2); // summary + post-compaction assistant
+    assert_eq!(scalars.message_count, 2);
   }
 
-  // A kept id that does not exist keeps nothing before the compaction.
   {
     let path = dir.path().join("kept-missing.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -339,7 +311,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_eq!(scalars.last_timestamp_ms, Some(2));
   }
 
-  // Stacked compactions: only the LAST one windows the read.
   {
     let path = dir.path().join("stacked.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -359,7 +330,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     assert_scan_matches_fold("stacked compactions", &store);
   }
 
-  // Empty session: no messages at all.
   {
     let path = dir.path().join("empty.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -371,8 +341,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
     );
   }
 
-  // Degenerate rows: a `message` entry without its persisted message
-  // contributes nothing on either path.
   {
     let path = dir.path().join("degenerate.jsonl");
     let mut store = SessionFile::create("/tmp", None, 0);
@@ -386,10 +354,6 @@ fn scan_message_scalars_match_the_materialized_fold_across_window_shapes() {
   }
 }
 
-/// The compaction boundary shapes pin the materialized fold itself (the
-/// scan's reference): the exact windowed sequence, including the summary
-/// message's retained count, the skip of non-bearing rows before the kept
-/// id, and the post-compaction tail.
 #[test]
 fn walk_pins_the_compaction_boundary_sequences() {
   let dir = tempfile::tempdir().unwrap();

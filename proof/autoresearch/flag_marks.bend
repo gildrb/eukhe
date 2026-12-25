@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW flag_marks
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
@@ -8,7 +6,6 @@ import ../../spec/autoresearch/metric_line.bend as SL
 import ../../laws/autoresearch/model.bend as Autoresearch
 import ./base/step.bend as AS
 
-# a found flag: the run n was logged and is flagged in the rows q
 def fmk.Mark(q: List<&2, ArS.Row> & Bool, runs: List<&2, ArS.Row>, +n: Nat) -> Type:
   (rs, f) = q
   {f == True{} : Bool} -> {Bool.and(Autoresearch.ar_logged_id(runs, n), Autoresearch.ar_flagged(rs, n)) == True{} : Bool}
@@ -70,7 +67,6 @@ def fmk.rows(runs: List<&2, ArS.Row>, +n: Nat) -> fmk.Mark(ArP.flag.rows(runs, n
     case +r <> +t:
       fmk.at(ArP.flag.hit(r, n), r, t, ArP.flag.rows(t, n), n, fmk.rows(t, n), {==})
 
-# what an accepted flag leaves
 def fmk.P(r: ArS.Res, s: ArS.St, +n: Nat, reason: String) -> Type:
   match r:
     case ArS.Took{s2, eff, stop}:

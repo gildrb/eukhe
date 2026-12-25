@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW optchat_build_ready_sorted
-# The order by level, then index value (S.before) is transitive (bt.trans)
-# and total on nodes not named alike (bt.total). A strictly ordered list
-# stays so when a node is removed (ONode.Nodes.del: a skipped node's
-# successor is still after its predecessor, bt.weaken) and when a node is
-# inserted by ONode.Nodes.ins (in front of the first node it comes before,
-# not at all when named alike, bt.ins); a build removes n and may insert
-# its parent.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/optchat/bits.bend as OBits
@@ -20,9 +11,6 @@ import ../base/nat.bend as LNat
 import ./base/step.bend as LA
 import ./base/queries.bend as LQ
 import ./base/batch.bend as LB
-
-# Bool
-# ----
 
 def bt.or_l(+x: Bool, -y: Bool, h: {x == True{} : Bool}) -> {Bool.or(x, y) == True{} : Bool}:
   %Equal.sym(Bool, x, True{}, h) : {Bool.or(_, y) == True{} : Bool}
@@ -60,7 +48,6 @@ def bt.nor_r(x: Bool, -y: Bool, h: {Bool.or(x, y) == False{} : Bool}) -> {y == F
     case False{}:
       h
 
-# and(True, y) is y
 def bt.and_on(x: Bool, -y: Bool, -z: Bool, hx: {x == True{} : Bool}, h: {Bool.and(x, y) == z : Bool}) -> {y == z : Bool}:
   match x:
     case True{}:
@@ -68,13 +55,9 @@ def bt.and_on(x: Bool, -y: Bool, -z: Bool, hx: {x == True{} : Bool}, h: {Bool.an
     case False{}:
       Logic.absurd({y == z : Bool}, hx)
 
-# Nat
-# ---
-
 def bt.lt_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   LNat.pc.le_lt_trans(a, b, c, LNat.pc.lt_to_le(a, b, h1), h2)
 
-# not a < b and not a == b: b < a
 def bt.tri(a: Nat, b: Nat, h1: {Nat.is_lt(a, b) == False{} : Bool}, h2: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat.is_lt(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -85,9 +68,6 @@ def bt.tri(a: Nat, b: Nat, h1: {Nat.is_lt(a, b) == False{} : Bool}, h2: {Nat.is_
       {==}
     case 1n+p 1n+q:
       bt.tri(p, q, h1, h2)
-
-# The order
-# ---------
 
 def bt.tr1(+l1: Nat, +v1: Nat, +l2: Nat, +v2: Nat, +l3: Nat, +v3: Nat,
   o1: Or({Nat.is_lt(l1, l2) == True{} : Bool}, {Bool.and(Nat.is_eq(l1, l2), Nat.is_lt(v1, v2)) == True{} : Bool}),
@@ -131,8 +111,6 @@ def bt.tot_l(q: Bool, +lx: Nat, +vx: Nat, +lh: Nat, +vh: Nat, +eq: {Nat.is_eq(lx
       %Equal.sym(Nat, lx, lh, e) : {Bool.or(Nat.is_lt(lh, _), Bool.and(Nat.is_eq(lh, _), Nat.is_lt(vh, vx))) == True{} : Bool}
       bt.or_r(Nat.is_lt(lh, lh), Bool.and(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx)), bt.and_t(Nat.is_eq(lh, lh), Nat.is_lt(vh, vx), LNat.eq_refl(lh), bt.tri(vx, vh, vlt, veq)))
 
-# two nodes not named alike, the first not before the second: the second
-# is before the first
 def bt.total(x: ONode.Node, h: ONode.Node, nb: {S.before(x, h) == False{} : Bool}, ns: {S.same(x, h) == False{} : Bool}) -> {S.before(h, x) == True{} : Bool}:
   match x h:
     case ONode.Node{+lx, ix} ONode.Node{+lh, ih}:
@@ -140,9 +118,6 @@ def bt.total(x: ONode.Node, h: ONode.Node, nb: {S.before(x, h) == False{} : Bool
       +vh = OBits.Bits.val(ih)
       +nb2 = nb
       bt.tot_l(Nat.is_eq(lx, lh), lx, vx, lh, vh, {==}, bt.nor_l(Nat.is_lt(lx, lh), Bool.and(Nat.is_eq(lx, lh), Nat.is_lt(vx, vh)), nb2), bt.nor_r(Nat.is_lt(lx, lh), Bool.and(Nat.is_eq(lx, lh), Nat.is_lt(vx, vh)), nb2), ns)
-
-# Sorted lists
-# ------------
 
 def bt.weaken(t: List<&2, ONode.Node>, +p: ONode.Node, +h: ONode.Node, pb: {S.before(p, h) == True{} : Bool}, s: {S.Sorted.go(t, h) == True{} : Bool}) -> {S.Sorted.go(t, p) == True{} : Bool}:
   match t:
@@ -183,7 +158,6 @@ def bt.dk2(k: Bool, +h: ONode.Node, -dt: List<&2, ONode.Node>, a: {S.Sorted.go(d
     case False{}:
       b
 
-# removing a node keeps a list sorted
 def bt.del(xs: List<&2, ONode.Node>, +n: ONode.Node, s: {S.Sorted(xs) == True{} : Bool}) -> {S.Sorted(ONode.Nodes.del(xs, n)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -192,7 +166,6 @@ def bt.del(xs: List<&2, ONode.Node>, +n: ONode.Node, s: {S.Sorted(xs) == True{} 
       +s2 = s
       bt.dk2(Bool.not(ONode.Node.eq(h, n)), h, ONode.Nodes.del(t, n), bt.del_go(t, n, h, s2), bt.del(t, n, bt.tail(t, h, s2)))
 
-# the code's order and naming, as the spec's
 def bt.lt(+x: ONode.Node, +h: ONode.Node, -b: Bool, e: {ONode.Node.lt(x, h) == b : Bool}) -> {S.before(x, h) == b : Bool}:
   %LB.ob.before(x, h) : {_ == b : Bool}
   e
@@ -234,7 +207,6 @@ def bt.ia2(here: Bool, sm: Bool, +x: ONode.Node, +h: ONode.Node, +t: List<&2, ON
     case False{} False{}:
       bt.ins_go(t, x, h, s, bt.total(x, h, bt.lt(x, h, False{}, eh), bt.eq(x, h, False{}, esm)))
 
-# inserting a node keeps a list sorted
 def bt.ins(xs: List<&2, ONode.Node>, +x: ONode.Node, s: {S.Sorted(xs) == True{} : Bool}) -> {S.Sorted(ONode.Nodes.ins(xs, x)) == True{} : Bool}:
   match xs:
     case Nil{}:

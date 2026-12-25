@@ -16,58 +16,33 @@ use super::mirror::{with_state, Queued};
 use super::ownership::{failed_outcome, is_live, Background, Node, Overlay, Scope, TaskNode, Walk};
 use super::{Inner, SchedulerOutcome, TaskScheduler};
 
-/// What `abortTask()` found: the task was marked (or orphaned), or it was
-/// already terminal.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TaskAbortResult {
-  /// `"marked"`.
   Marked,
-  /// `"terminal"`.
   Terminal,
 }
 
 impl TaskAbortResult {
-  /// The TS string: `"marked"` or `"terminal"`.
   #[must_use]
   pub fn as_str(self) -> &'static str {
     ["marked", "terminal"][self as usize]
   }
 }
 
-/// How far `Conversation.abort()` reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConversationAbortReach {
-  /// Ordinary traversal: background tasks are boundaries.
   Ordinary,
-  /// `{ background: true }`: traversal crosses background boundaries.
   Background,
 }
 
-/// Why `Conversation.abort()` marks its scope.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum ConversationAbortCause {
-  /// An abort was asked for: the tasks are marked `request`.
   Requested,
-  /// A restart left the scope's work behind and it must not resume: the
-  /// tasks are marked `restart`, so each abort hook says whether its work
-  /// may have run (a tool call whose intent was recorded settles
-  /// `interrupted`, one that never started `abandoned`; spec O4).
   Restart,
 }
 
 impl TaskScheduler {
-  /// Commit the abort mark, or settle a task that no registered definition
-  /// can take as `orphaned` when nothing it owns is live, then join the run
-  /// invocation seen on the line; the commit listener signalled it. The
-  /// abort invocation starts once the task's ordinary owned work is gone. A
-  /// `completing` task is only marked. A request replaces a `restart` mark,
-  /// so a task abandoned after a restart that waits for its definition is
-  /// orphaned. The commit is enqueued at the call, as the TS promise starts
-  /// eagerly; the returned future only awaits it.
-  ///
   /// # Errors
-  ///
-  /// `Task {id} does not exist`, a cancelled `cx`, or a Session failure.
   pub(crate) fn abort(
     &self,
     id: TaskId,
@@ -76,8 +51,6 @@ impl TaskScheduler {
     self.abort_keeping(id, cx, KeepRestart::No)
   }
 
-  /// [`Self::abort`]; with [`KeepRestart::Yes`], as for an owner's own
-  /// cleanup, a task abandoned after a restart keeps its mark and waits on.
   pub(crate) fn abort_keeping(
     &self,
     id: TaskId,
@@ -94,7 +67,6 @@ impl TaskScheduler {
           return Ok((TaskAbortResult::Terminal, None));
         }
         let invocation = inner.lock().invocations.get(&id).cloned();
-        // A restart-marked task has no run invocation; it only waits for its abort.
         if keep_restart == KeepRestart::Yes
           && current.abort_reason == Some(TaskAbortReason::Restart)
         {
@@ -127,8 +99,6 @@ impl TaskScheduler {
     async move {
       let (result, run) = committed.await?;
       if let Some(run) = run {
-        // `Promise.race([run.done, session.failed])`: the first listed
-        // wins when both have settled.
         let joined = async move {
           tokio::select! {
               biased;
@@ -144,20 +114,7 @@ impl TaskScheduler {
     }
   }
 
-  /// `Conversation.abort()`: in one commit, withdraw the queued inputs and
-  /// mark every live non-background task that ordinary traversal from the
-  /// conversation reaches, as `cause` says; resolves once every live task
-  /// the commit reached is terminal (with its ordinary owned work gone).
-  /// Work started after the commit is not awaited, also when the abort
-  /// started it (an aborted child that hands its withdrawn report on
-  /// starts the parent's next run): a caller that needs the scope idle
-  /// waits for it. With [`ConversationAbortReach::Background`], traversal
-  /// crosses background boundaries. The commit is enqueued at the call,
-  /// as the TS promise starts eagerly.
-  ///
   /// # Errors
-  ///
-  /// A cancelled `cx`, `Harness is closed`, or a Session failure.
   pub(crate) fn abort_conversation(
     &self,
     conversation_id: ConversationId,
@@ -225,13 +182,6 @@ impl Inner {
     tokio::spawn(self.arc().reconcile());
   }
 
-  /// One commit that applies what committed records imply: abort marks below
-  /// live owners with cancellation intent (spec §5.4), `failFast` marks
-  /// (spec §5.5), withdrawn queued inputs below cancelled owners, and the
-  /// final terminal record of every `completing` task whose ordinary owned
-  /// work is gone. The durable records are the intent, so this also repairs
-  /// whatever a crash left unapplied. Resolves idle waiters that the loaded
-  /// edges decide.
   async fn reconcile(self: std::sync::Arc<Self>) {
     let (cascade, checks) = {
       let mut state = self.lock();
@@ -315,8 +265,6 @@ impl Inner {
     self.settle_idle();
   }
 
-  /// Each of `ids` as a join reads it: live or not, and whether it holds or
-  /// ended with an outcome other than `completed`.
   async fn members(&self, ids: &[TaskId]) -> SessionResult<Vec<Member>> {
     let mut members = Vec::with_capacity(ids.len());
     for id in ids {
@@ -334,11 +282,6 @@ impl Inner {
     Ok(members)
   }
 
-  /// Write the terminal record of every `completing` task without live
-  /// ordinary owned work, as the task-life rules decide
-  /// (`life::finalize`). Finalizing one can free its owner, so this
-  /// repeats over the commit's candidates until nothing changes. A held
-  /// scheduler outcome gets its Harness cleanup here.
   async fn finalize(&self, tx: &Tx) -> SessionResult<()> {
     let mut round: Vec<TaskId> = self.lock().finalize_checks.drain(..).collect();
     let mut done: HashSet<TaskId> = HashSet::new();
@@ -352,7 +295,6 @@ impl Inner {
         let held = {
           let state = self.lock();
           let record = state.candidate(id, Some(&overlay));
-          // Only a held outcome finalizes; skip the walk for the rest.
           let holding = record.filter(|record| record.state.status() == TaskStatus::Completing);
           let enter = |below: TaskId| !done.contains(&below);
           let walk = Walk {
@@ -369,8 +311,6 @@ impl Inner {
         let TaskState::Terminal { outcome } = &finalized else {
           continue;
         };
-        // REMINDER: only the scheduler writes `faulted` and `orphaned` (spec §5.4);
-        // their cleanup waits for this commit.
         let settled = scheduler_outcome(outcome);
         let terminal = with_state(&record, finalized);
         tx.set_task(terminal.clone())?;
@@ -393,10 +333,6 @@ impl Inner {
     Ok(())
   }
 
-  /// Write an outcome the scheduler decided, as the task-life rules decide
-  /// (`life::settle`). While the task's ordinary owned work is live it
-  /// holds as `completing` and its Harness cleanup waits for the final
-  /// commit (spec §5.5, rule 4); otherwise it is terminal with its cleanup.
   pub(super) async fn terminate(
     &self,
     tx: &Tx,
@@ -422,14 +358,10 @@ impl Inner {
   }
 }
 
-/// Abort marks staged by one reconcile pass, each task at most once, in
-/// staging order, with the mark it takes: a request wins over a `restart`
-/// mark of the same pass (`life::merge`).
 #[derive(Default)]
 struct Marks(IndexMap<TaskId, (AnyTaskRecord, Mark)>);
 
 impl Marks {
-  /// The mark of `record` so far in this pass.
   fn effective(&self, record: &AnyTaskRecord) -> Mark {
     self
       .0
@@ -437,7 +369,6 @@ impl Marks {
       .map_or_else(|| life::mark_of(record), |(_, mark)| *mark)
   }
 
-  /// Stage `mark` for `record` when it is not the record's own.
   fn set(&mut self, record: &AnyTaskRecord, mark: Mark) {
     if mark != life::mark_of(record) {
       self.0.insert(record.id, (record.clone(), mark));
@@ -452,15 +383,12 @@ impl Marks {
   }
 }
 
-/// Whether an abort keeps a `restart` mark (an owner's own cleanup through
-/// `abort_owned`) instead of replacing it with a request.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum KeepRestart {
   No,
   Yes,
 }
 
-/// The scheduler-written outcome a held outcome is, if any.
 fn scheduler_outcome(outcome: &TaskOutcome) -> Option<SchedulerOutcome> {
   match outcome {
     TaskOutcome::Faulted { error } => Some(SchedulerOutcome::Faulted {

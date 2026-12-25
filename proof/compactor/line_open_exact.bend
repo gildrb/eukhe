@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW line_open_exact
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

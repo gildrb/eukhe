@@ -1,40 +1,6 @@
-# slash_args: the arguments of the session slash command `/auto` (its
-# alias `/autonomous`), the one answer of `/goal` (the removed command:
-# whatever its args, the text pointing to `/auto`), and the quote-aware
-# words of a command's argument text (Rust: eukhe-bend
-# rules/slash_args.rs; asked by eukhe-core slash_command_args.rs for
-# `/auto` and `/goal` and by the prompt templates for `$1`, `$@`).
-# Whitespace is Unicode White_Space (Rust `char::is_whitespace`,
-# gateway_answer's `space`); a keyword compares with the text's ASCII
-# letters lowercased (no other char lowercases to an ASCII letter of a
-# keyword).
-#
-# Words: chars outside quotes split at whitespace; `"` or `'` opens a
-# quote that the same char closes, its chars kept (whitespace too); a
-# quoted word is a word even when empty.
-#
-# `/goal`: `/goal is removed: use /auto`, whatever its args.
-#
-# `/auto`: no words or `status` alone: the status; `on`, `enable`,
-# `enabled` then budget options; `off`, `disable`, `disabled` alone; any
-# other first word: the task, the whole text as given. An
-# option is `--<flag>` or `--autonomous-<flag>`, its value after `=` or
-# the next word (not one opening `--`), never empty. Limits take digits
-# (`,` and `_` dropped) without a leading 0, at most 18446744073709551615,
-# or `unlimited`; gate retries and timeouts the same without `unlimited`;
-# the keep-alive 0 or such digits up to 2147483647; `--gate` adds a
-# command. A later option overrides an earlier one; the first bad word
-# answers its error. Once a limit is named, every limit not named is
-# unlimited.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./gateway_answer.bend as Ga
 
-# Text
-# ----
-
-# s from just after its first `=` (empty without one)
 def after_eq.at(b: Bool, t: String, r: String) -> String:
   match b:
     case True{}:
@@ -56,7 +22,6 @@ def all_digits(s: String) -> Bool:
     case SCon{c, t}:
       Bool.and(Char.is_digit(c), all_digits(t))
 
-# s is digits without a leading 0, one or more (a positive number)
 def positive(s: String) -> Bool:
   match s:
     case SNil{}:
@@ -64,12 +29,10 @@ def positive(s: String) -> Bool:
     case SCon{+c, +t}:
       Bool.and(Bool.not(Char.is_eq(c, '0')), Bool.and(Char.is_digit(c), all_digits(t)))
 
-# positive digits that a Rust u64 holds
 def u64(+s: String) -> Bool:
   +n = String.length(s)
   Bool.and(positive(s), Bool.or(Nat.is_lt(n, 20n), Bool.and(Nat.is_eq(n, 20n), String.is_le(s, "18446744073709551615"))))
 
-# s without its `,` and `_` chars
 def ungroup.at(b: Bool, c: Char, r: String) -> String:
   match b:
     case True{}:
@@ -84,11 +47,6 @@ def ungroup(s: String) -> String:
     case SCon{+c, t}:
       ungroup.at(Bool.or(Char.is_eq(c, ','), Char.is_eq(c, '_')), c, ungroup(t))
 
-# Words
-# -----
-
-# The tokenizer's state: the quote open, the word so far (reversed), a
-# quote seen in it, the words so far (reversed)
 type Tok is Data:
   Tok{quote: Maybe<&2, Char>, cur: String, quoted: Bool, done: List<&2, String>}
 
@@ -121,7 +79,6 @@ def tok.out(opens: Bool, white: Bool, c: Char, cur: String, quoted: Bool, done: 
         case False{}:
           Tok{None{}, SCon{c, cur}, quoted, done}
 
-# one char of the argument text
 def tok.step(+c: Char, st: Tok) -> Tok:
   match st:
     case Tok{q, cur, quoted, done}:
@@ -143,56 +100,38 @@ def tok.go(s: String, st: Tok) -> List<&2, String>:
     case SCon{+c, t}:
       tok.go(t, tok.step(c, st))
 
-# the words of an argument text
 def words(s: String) -> List<&2, String>:
   tok.go(s, Tok{None{}, SNil{}, False{}, Nil{}})
 
-# /goal
-# -----
-
-# the one answer of `/goal <args>`, whatever the args: the pointer to
-# `/auto`
 def goal_pointer() -> String:
   "/goal is removed: use /auto"
 
-# /auto
-# -----
-
-# A limit: unlimited, or its digits
 type Lim is Data:
   LUnl{}
   LNum{digits: String}
 
-# The gate options named: the commands, retries and timeout digits
 type Gates is Data:
   Gates{commands: Maybe<&2, List<&2, String>>, retries: Maybe<&2, String>, timeout: Maybe<&2, String>}
 
-# The options of `/auto on`
 type Conf is Data:
   Conf{cont: Maybe<&2, Lim>, turns: Maybe<&2, Lim>, tokens: Maybe<&2, Lim>, timeout: Maybe<&2, Lim>, gates: Maybe<&2, Gates>, keep: Maybe<&2, String>}
 
-# What `/auto` asks
 type Auto is Data:
   AStatus{}
   AOn{conf: Conf}
   AOff{}
   AErr{text: String}
-  # the task text
   ATask{text: String}
 
 def auto_usage() -> String:
   "Usage: /auto [status|off|<task>] or /auto on [--max-continuations <n|unlimited>] [--max-turns <n|unlimited>] [--max-tokens <n|unlimited>] [--timeout-ms <n|unlimited>] [--gate <command>] [--gate-retries <n>] [--gate-timeout-ms <n>] [--subagent-keep-alive-ms <n>]"
 
-# `<head>: <word>. <usage>`
 def auto_err(+head: String, w: String) -> String:
   String.append(head, String.append(w, String.append(". ", auto_usage())))
 
-# The options read so far: each value named, the gate commands in order,
-# whether a gate retry or timeout was named
 type Opts is Data:
   Opts{cont: Maybe<&2, Lim>, turns: Maybe<&2, Lim>, tokens: Maybe<&2, Lim>, timeout: Maybe<&2, Lim>, cmds: List<&2, String>, gated: Bool, retries: Maybe<&2, String>, gtimeout: Maybe<&2, String>, keep: Maybe<&2, String>}
 
-# Options read, or the first bad word's error
 type Read is Data:
   ROk{opts: Opts}
   RErr{text: String}
@@ -200,7 +139,6 @@ type Read is Data:
 def opts.none() -> Opts:
   Opts{None{}, None{}, None{}, None{}, Nil{}, False{}, None{}, None{}, None{}}
 
-# the later of two values: b when named
 def later(-A: Data, a: Maybe<&2, A>, b: Maybe<&2, A>) -> Maybe<&2, A>:
   match b:
     case None{}:
@@ -208,7 +146,6 @@ def later(-A: Data, a: Maybe<&2, A>, b: Maybe<&2, A>) -> Maybe<&2, A>:
     case Some{x}:
       Some{x}
 
-# the options a, then the options b read after them
 def opts.then(a: Opts, b: Opts) -> Opts:
   match a:
     case Opts{c1, t1, k1, m1, g1, d1, r1, s1, p1}:
@@ -241,7 +178,6 @@ def lim.num(ok: Bool, d: String) -> Maybe<&2, Lim>:
     case False{}:
       None{}
 
-# a limit's value: `unlimited`, or digits
 def lim.of(unl: Bool, +v: String) -> Maybe<&2, Lim>:
   match unl:
     case True{}:
@@ -265,7 +201,6 @@ def opt.lim(+name: String, m: Maybe<&2, Lim>, k: Nat) -> Read:
         case 3n+u:
           ROk{Opts{None{}, None{}, None{}, Some{l}, Nil{}, False{}, None{}, None{}, None{}}}
 
-# a gate number: digits only
 def opt.gate(+name: String, ok: Bool, d: String, retries: Bool) -> Read:
   match ok:
     case True{}:
@@ -287,12 +222,10 @@ def opt.keep(ok: Bool, d: String) -> Read:
     case False{}:
       RErr{keep_err()}
 
-# keep-alive digits: 0, or positive up to 2147483647
 def keep_ok(+d: String) -> Bool:
   +n = String.length(d)
   Bool.or(String.eq(d, "0"), Bool.and(positive(d), Bool.or(Nat.is_lt(n, 10n), Bool.and(Nat.is_eq(n, 10n), String.is_le(d, "2147483647")))))
 
-# The flags, in order
 def flags() -> List<&2, String>:
   ["max-continuations", "max-turns", "max-tokens", "timeout-ms", "gate", "gate-retries", "gate-timeout-ms", "subagent-keep-alive-ms"]
 
@@ -303,7 +236,6 @@ def index.at(b: Bool, i: Nat, r: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       r
 
-# the index of n in xs, counted from i
 def index(+n: String, xs: List<&2, String>, +i: Nat) -> Maybe<&2, Nat>:
   match xs:
     case Nil{}:
@@ -311,7 +243,6 @@ def index(+n: String, xs: List<&2, String>, +i: Nat) -> Maybe<&2, Nat>:
     case x <> t:
       index.at(String.eq(n, x), i, index(n, t, 1n+i))
 
-# the option of flag index k with the value v
 def opt.value(k: Nat, +name: String, +v: String) -> Read:
   match k:
     case 0n:
@@ -334,9 +265,7 @@ def opt.value(k: Nat, +name: String, +v: String) -> Read:
       +d = ungroup(v)
       opt.keep(keep_ok(d), d)
 
-# The value of an option: given with `=`, or the next word
 type Val is Data:
-  # the value, and whether it took the next word
   VAt{value: String, took: Bool}
   VNone{}
 
@@ -361,7 +290,6 @@ def val.of(eq: Bool, +tok: String, ws: List<&2, String>) -> Val:
     case False{}:
       val.next(ws)
 
-# the flag of a word: before its first `=`
 def before_eq.at(b: Bool, c: Char, r: String) -> String:
   match b:
     case True{}:
@@ -376,7 +304,6 @@ def before_eq(s: String) -> String:
     case SCon{+c, t}:
       before_eq.at(Char.is_eq(c, '='), c, before_eq(t))
 
-# the flag's name: without `--autonomous-`, else without `--`
 def name.dashes(b: Bool, raw: String) -> String:
   match b:
     case True{}:
@@ -391,9 +318,6 @@ def name.of(b: Bool, +raw: String) -> String:
     case False{}:
       name.dashes(String.starts_with(raw, "--"), raw)
 
-# One step of the options: the option of the word w (with the next word
-# when it takes it), the reads of the words after w (r1) and after the
-# next word (r2)
 def step.took(empty: Bool, took: Bool, +raw: String, k: Nat, +name: String, x: String, r1: Read, r2: Read) -> Read:
   match empty:
     case True{}:
@@ -436,7 +360,6 @@ def reads.of(+w: String, +t: List<&2, String>, rr: Read & Read) -> Read & Read:
   +x = r1
   (step(String.starts_with(w, "--"), w, t, x, r2), x)
 
-# the reads of ws and of ws without its first word
 def reads(ws: List<&2, String>) -> Read & Read:
   match ws:
     case Nil{}:
@@ -444,7 +367,6 @@ def reads(ws: List<&2, String>) -> Read & Read:
     case +w <> +t:
       reads.of(w, t, reads(t))
 
-# the options of the words ws
 def options.fst(rr: Read & Read) -> Read:
   (r, s) = rr
   r
@@ -484,7 +406,6 @@ def some(-A: Data, m: Maybe<&2, A>) -> Bool:
     case Some{x}:
       True{}
 
-# the options read, as `/auto on` takes them
 def conf(o: Opts) -> Conf:
   match o:
     case Opts{+c, +t, +k, +m, g, d, r, s, p}:
@@ -529,6 +450,5 @@ def auto.words(ws: List<&2, String>, args: String) -> Auto:
     case w <> t:
       auto.first(String.to_lower(w), t, args)
 
-# what `/auto <args>` asks
 def auto(+args: String) -> Auto:
   auto.words(words(args), args)

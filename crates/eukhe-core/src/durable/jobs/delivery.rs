@@ -7,11 +7,6 @@ use eukhe_types::job::{CellStatus, JobSettled};
 use super::{Job, JobKind};
 use crate::durable::JobSettledSink;
 
-/// One job's notice on its way into the conversation: from the moment the
-/// job hands it to the session's wake until the wake drops this, after
-/// the notice is queued (or refused). Meanwhile the job reads delivered
-/// and no input reads queued yet, so a `jobs.wait` counts the notices in
-/// admission as queued inputs; dropping it moves the table's pulse.
 pub struct NoticeAdmission {
   admitting: Arc<AtomicUsize>,
   pulse: Arc<tokio::sync::watch::Sender<u64>>,
@@ -34,14 +29,12 @@ impl Drop for NoticeAdmission {
   }
 }
 
-/// How a detached cell or script ended: its status and whole output.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct JobResult {
   pub status: CellStatus,
   pub output: String,
 }
 
-/// One job's delivery and, once it settled, its result.
 pub(super) struct Slot {
   delivery: Delivery,
   result: Option<JobResult>,
@@ -65,8 +58,6 @@ fn wake(sink: Option<&JobSettledSink>) -> Wake {
 }
 
 impl Job {
-  /// Apply one delivery event under the slot's lock: the result the
-  /// event delivered, if it delivered one.
   fn deliver(&self, event: Event, wake: Wake, result: Option<JobResult>) -> Option<JobResult> {
     let delivered = {
       let mut slot = self
@@ -85,8 +76,6 @@ impl Job {
     delivered
   }
 
-  /// The row the notice admits for `result`; `None` for a user bash,
-  /// which reports through its own notice.
   fn row(&self, result: JobResult) -> Option<JobSettled> {
     let JobResult { status, output } = result;
     match self.kind() {
@@ -112,36 +101,26 @@ impl Job {
     }
   }
 
-  /// The job settled with `result`: it goes to the notice through `sink`
-  /// unless a wait watches it or the session has no wake path, then it is
-  /// kept for a wait. Called before the job's end is recorded.
   pub fn settle(&self, result: JobResult, sink: Option<&JobSettledSink>) {
     let delivered = self.deliver(Event::Settles, wake(sink), Some(result));
     self.notify(delivered, sink);
   }
 
-  /// A wait starts watching the job.
   pub fn watch(&self) {
     let _never_delivers = self.deliver(Event::Watch, Wake::None, None);
   }
 
-  /// A wait stops watching the job: a kept result no wait watches any
-  /// more goes to the notice through `sink`.
   pub fn unwatch(&self, sink: Option<&JobSettledSink>) {
     let delivered = self.deliver(Event::Unwatch, wake(sink), None);
     self.notify(delivered, sink);
   }
 
-  /// A wait takes the job's result: the kept result, now delivered, or
-  /// the one delivered before (a wait that named the job); `None` while
-  /// it runs.
   #[must_use]
   pub fn take(&self) -> Option<JobResult> {
     let delivered = self.deliver(Event::Taken, Wake::None, None);
     delivered.or_else(|| self.result())
   }
 
-  /// The job's result once it settled.
   #[must_use]
   pub fn result(&self) -> Option<JobResult> {
     self
@@ -153,8 +132,6 @@ impl Job {
       .clone()
   }
 
-  /// The job as a target of a wait: running, settled with its result
-  /// kept for a wait, or settled and delivered.
   #[must_use]
   pub fn target(&self) -> Target {
     match self

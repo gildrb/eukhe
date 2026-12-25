@@ -33,7 +33,6 @@ fn run_checkpoint() -> JsonValue {
   json(r#"{"phase":"run"}"#)
 }
 
-/// A one-phase task that completes once `gate` resolves; `migrate` runs when an older stored version migrates.
 fn task(name: &str, version: u64, gate: Option<Deferred>, migrate: Option<Migrate>) -> JsonTask {
   let definition = TaskDefinition::new(
     name,
@@ -65,8 +64,6 @@ fn task(name: &str, version: u64, gate: Option<Deferred>, migrate: Option<Migrat
   define_task(definition)
 }
 
-/// The inspected state of task `id`, rendered for whole-value comparison
-/// (`TaskInspectionState` holds errors and has no `PartialEq`).
 fn state_of(tasks: &[TaskInspection], id: TaskId) -> Option<String> {
   tasks
     .iter()
@@ -117,8 +114,6 @@ struct Ids {
   too_old: TaskId,
   missing: TaskId,
 }
-
-// Harness.inspect()
 
 #[tokio::test(flavor = "multi_thread")]
 #[allow(clippy::too_many_lines, reason = "one TS case, ported whole")]
@@ -221,7 +216,6 @@ async fn derives_every_live_tasks_state_without_running_task_code() {
           dependent: tx
             .create_task(dependent_definition, JsonValue::Null, conversation_owned())
             .await?,
-          // Stored by definitions other than the registered ones.
           migrating: stored("test.migrating", 1).await?,
           no_migration: stored("test.no-migration", 1).await?,
           failing: stored("test.failing", 1).await?,
@@ -253,7 +247,6 @@ async fn derives_every_live_tasks_state_without_running_task_code() {
   assert_eq!(state_of(&paused.tasks, ids.gate), ready(false));
   assert_eq!(state_of(&paused.tasks, ids.dependent), ready(false));
   assert_eq!(state_of(&paused.tasks, ids.migrating), ready(true));
-  // A migration that was never tried is not run to find out.
   assert_eq!(state_of(&paused.tasks, ids.failing), ready(true));
   assert_eq!(
     state_of(&paused.tasks, ids.no_migration).as_deref(),

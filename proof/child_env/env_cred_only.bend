@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW env_cred_only
-#
-# PROOF: the registry test fails, so the pattern test holds (LN.pcn.or_l_false); the model's list (the same list as env_secrets) has a pattern p the upper case of n holds (LN.pcn.matched_sound), so that upper case is a, p, c (LN.pcn.contains_sound), and n is a, p, c in ASCII upper case (LN.pcn.case_of).
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv

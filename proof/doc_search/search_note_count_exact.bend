@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW search_note_count_exact: the account is the
-# count of each class (LAW grep_account_exact); each notice reads its
-# class's counter
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

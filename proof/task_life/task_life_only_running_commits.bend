@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_only_running_commits
-#
-# PROOF: case on the state. Pending and waiting refuse both as not
-# running (they compute); a running state contradicts the premise idle, a
-# held or terminal one the premise live (Some{q} == None).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

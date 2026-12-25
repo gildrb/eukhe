@@ -7,12 +7,10 @@ use crate::width::{pad_line, truncate_line, wrap_line, wrap_text};
 use crate::{Line, Span};
 use eukhe_types::job::BashStopper;
 
-/// One blank row (`Spacer(1)`).
 pub(crate) fn spacer() -> Line {
   Vec::new()
 }
 
-/// Spacing is decided by the conversation before the card paints its rows.
 pub(super) fn card_rows(leading: bool) -> Vec<Line> {
   if leading {
     vec![spacer()]
@@ -21,8 +19,6 @@ pub(super) fn card_rows(leading: bool) -> Vec<Line> {
   }
 }
 
-/// A header with a markdown body at full detail. The generic custom panel
-/// always requests full detail; a header-only prompt has no body.
 pub(super) fn markdown_card(
   header: &Line,
   body: Option<&str>,
@@ -41,9 +37,6 @@ pub(super) fn markdown_card(
   out
 }
 
-/// TS `customMessageLabel`: the bold `[<name>]` label in
-/// `customMessageLabel` -- the shared header label of the skill card and
-/// the generic custom panel.
 pub(crate) fn custom_message_label(name: &str, theme: &Theme) -> Span {
   Span::styled(
     format!("[{name}]"),
@@ -53,8 +46,6 @@ pub(crate) fn custom_message_label(name: &str, theme: &Theme) -> Span {
   )
 }
 
-/// A `Text(spans, 1, 0)` row set: content wrapped at `width - 2`, one margin
-/// column, padded to the full width with the default style.
 pub(crate) fn text_rows(spans: &Line, width: usize) -> Vec<Line> {
   let content_width = width.saturating_sub(2).max(1);
   if spans.iter().all(|span| span.content.trim().is_empty()) {
@@ -70,21 +61,6 @@ pub(crate) fn text_rows(spans: &Line, width: usize) -> Vec<Line> {
     .collect()
 }
 
-/// TS `agentMessageSummaryLine` (`* <label> * <participant>`) with the
-/// operator's sanctioned divergences: the row's icon is the `mail` mail
-/// envelope (Kevin directive 2026-09-24 -- the a2a rows read as agent
-/// mail; the TS side is expected to adopt the same glyph) rendered green
-/// (the operator's 2026-09-24 directive: "mail envelope glyph GREEN not
-/// purple") -- the Success color, the palette's green. The label is the
-/// shared `Agent message` and the participant renders the viewer-relative
-/// arrow plus the counterpart agent's name (the operator's 2026-09-25
-/// arrow directive: "down for received and up for sent/queued ... Display
-/// only `Agent message` + arrow + counterpart agent name"): the arrow
-/// comes from the row's actual direction -- `up` on sent and queued rows
-/// (this chat's outgoing mail), `down` on received ones (incoming) -- never
-/// parsed out of a participant or body string, and the direction word,
-/// the relationship word, and the body preview never render (the TS
-/// header carries no preview either).
 pub(crate) fn agent_message_summary_line(
   direction: AgentMessageDirection,
   counterpart: &str,
@@ -98,7 +74,6 @@ pub(crate) fn agent_message_summary_line(
   )
 }
 
-/// Every mail row frames its label with the same envelope and counterpart.
 fn mail_header<const N: usize>(
   direction: AgentMessageDirection,
   counterpart: &str,
@@ -118,11 +93,6 @@ fn mail_header<const N: usize>(
   row
 }
 
-/// The received agent-message rows (TS `AgentMessageComponent`): a leading
-/// blank (spacing-driven), the summary header (no body preview -- the
-/// collapsed row is the summary alone), and the `BRANCH`-guttered body when
-/// expanded. A forward from main (`row.forward`) names its kind and always
-/// shows its body: the user sees exactly what went to the worker.
 pub(crate) fn render_agent_message(
   row: &AgentMessageRow,
   detail: Detail,
@@ -147,8 +117,6 @@ pub(crate) fn render_agent_message(
   out
 }
 
-/// `mail Context from you - down main`: a forward's header (the kind in
-/// the warning color for a redirect, the accent otherwise).
 pub(crate) fn forward_summary_line(
   forward: &crate::custom_message::forward::Forward,
   counterpart: &str,
@@ -166,9 +134,6 @@ pub(crate) fn forward_summary_line(
   )
 }
 
-/// TS `agentMessageBodyLines`: each source line wraps at `width - 4`, the
-/// first rendered line carries the branch (`BRANCH`) gutter, the rest three spaces, all
-/// in `customMessageText`, truncated to the width.
 pub(crate) fn agent_message_body(message: &str, theme: &Theme, width: usize) -> Vec<Line> {
   let safe_width = width.max(1);
   let text_width = width.saturating_sub(4).max(1);
@@ -179,8 +144,6 @@ pub(crate) fn agent_message_body(message: &str, theme: &Theme, width: usize) -> 
     .into_iter()
     .enumerate()
     .map(|(index, line)| {
-      // TS: the first rendered line carries the dim branch (`BRANCH`) gutter,
-      // continuation lines three unstyled spaces.
       let mut row: Line = vec![Span::raw(" ")];
       if index == 0 {
         row.push(Span::styled(crate::glyphs::BRANCH.to_string(), dim));
@@ -195,8 +158,6 @@ pub(crate) fn agent_message_body(message: &str, theme: &Theme, width: usize) -> 
     .collect()
 }
 
-/// Plain-text truncate (`truncateToWidth` over unstyled text) with an
-/// explicit ellipsis.
 pub(crate) fn truncate_text(text: &str, width: usize, ellipsis: &str) -> String {
   let line: Line = vec![Span::raw(text.to_string())];
   let truncated = truncate_line(&line, width, ellipsis);
@@ -206,11 +167,6 @@ pub(crate) fn truncate_text(text: &str, width: usize, ellipsis: &str) -> String 
     .collect::<String>()
 }
 
-/// One shell-completion row (TS `ShellCompletionComponent`, standalone
-/// form): the header mark, then the raw content under the branch gutter
-/// when expanded (TS #2779 `guttered(width, Text(raw, 0, 0))`). A nonzero
-/// exit is a failure unless a stopper ended the command: then the row
-/// names who stopped it.
 pub(crate) fn render_shell_completion(
   row: &ShellCompletionRow,
   detail: Detail,
@@ -252,7 +208,6 @@ pub(crate) fn render_shell_completion(
   out
 }
 
-/// Who stopped a background command, as the row's prose.
 fn stopper_name(stopper: BashStopper) -> &'static str {
   match stopper {
     BashStopper::Agent => "the agent",
@@ -261,9 +216,6 @@ fn stopper_name(stopper: BashStopper) -> &'static str {
   }
 }
 
-/// A stopped command's exit: the signal name for the stop signals
-/// (`kill()` sends TERM, then KILL past its grace), the exit code
-/// otherwise.
 fn exit_name(code: i64) -> String {
   match code {
     -2 => "SIGINT".to_string(),
@@ -273,10 +225,6 @@ fn exit_name(code: i64) -> String {
   }
 }
 
-/// One generic custom row (TS `CustomMessageComponent`, after #2779's one
-/// shared layout): a leading blank, the bold `[<customType>]` label in
-/// `customMessageLabel`, then the always-shown markdown body in
-/// `customMessageText` under the branch gutter.
 pub(crate) fn render_custom_panel(row: &CustomPanelRow, theme: &Theme, width: usize) -> Vec<Line> {
   markdown_card(
     &vec![custom_message_label(&row.custom_type, theme)],

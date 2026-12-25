@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW undo_entry_req_exact
-#
-# PROOF: the decoder stages of undo_entry_exact (unx.tag) show that
-# whatever get_req decodes is the spelling of a request that fits, then
-# its rest; h names what it decoded.
-
 import Base
 import ../../bend/ffi_undo.bend as FU
 import ../../bend/wire.bend as Wr

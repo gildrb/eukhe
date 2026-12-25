@@ -13,8 +13,6 @@ use eukhe::eukhe_command;
 const PROMISE: &str = "The build is running in the background; I'll report when its job settles.";
 const WOKEN: &str = "WOKEN: the build job settled; marker written.";
 
-/// The drill's scenario on a short budget: start a 3 s script, end the
-/// turn, answer [`WOKEN`] only if woken.
 fn wake_script() -> Value {
   json!({ "responses": [
         { "content": [{ "type": "toolCall", "name": "bash", "id": "call-1",
@@ -25,8 +23,6 @@ fn wake_script() -> Value {
     ] })
 }
 
-/// An isolated home whose agent dir runs `bash` calls on a 500 ms
-/// blocking budget.
 fn home_with_short_budget() -> tempfile::TempDir {
   let home = tempfile::TempDir::new().unwrap();
   let agent = home.path().join("agent");
@@ -55,7 +51,6 @@ fn print_command(home: &Path, args: &[&str], script: &Value) -> std::process::Co
   command
 }
 
-/// The assistant texts of the json stream's `message_end` events, in order.
 fn assistant_texts(events: &[Value]) -> Vec<String> {
   events
     .iter()
@@ -70,9 +65,6 @@ fn assistant_texts(events: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// Print mode: before, the process exited at the promise and killed the
-/// job (no marker, no wake). Now the settled job wakes the session, the
-/// woken turn answers, and only then does the process exit 0.
 #[test]
 fn print_mode_waits_for_the_job_and_runs_the_woken_turn() {
   let home = home_with_short_budget();
@@ -112,8 +104,6 @@ fn print_mode_waits_for_the_job_and_runs_the_woken_turn() {
   );
 }
 
-/// The give-up: a job that outlives `--wait-limit-ms` ends the wait with
-/// exit 1 and a stderr line naming it.
 #[test]
 fn print_mode_gives_up_at_the_wait_limit() {
   let home = home_with_short_budget();
@@ -138,9 +128,6 @@ fn print_mode_gives_up_at_the_wait_limit() {
   );
 }
 
-/// A reply of only thinking, again and again: the run fails as
-/// `model_error`. Before, json mode exited 0 with an empty stderr (it
-/// never derived its exit code).
 #[test]
 fn a_model_error_run_exits_non_zero_in_both_modes() {
   let thinking = json!({
@@ -158,7 +145,6 @@ fn a_model_error_run_exits_non_zero_in_both_modes() {
       .expect("binary present");
     let stderr = String::from_utf8_lossy(&output.stderr);
     assert_eq!(output.status.code(), Some(1), "{args:?} stderr: {stderr}");
-    // The run's failure text reaches stderr once in both modes.
     assert_eq!(
       stderr.matches("The model gave no answer").count(),
       1,
@@ -167,8 +153,6 @@ fn a_model_error_run_exits_non_zero_in_both_modes() {
   }
 }
 
-/// RPC mode: before, the job finished but nothing woke the session. Now
-/// the settled job starts the woken turn on the open connection.
 #[test]
 fn rpc_mode_wakes_on_the_settled_job() {
   let home = home_with_short_budget();

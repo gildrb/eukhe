@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW log_stepper_malformed_unless_commit
-#
-# A decoded list of Bools is exactly its encoding (pe.bools_exact) and its
-# count fits (pk.fits.at of log_stepper_reads_only_fitting_commits); no
-# list answers the malformed commit, which the premise refutes.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

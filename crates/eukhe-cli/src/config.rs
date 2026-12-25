@@ -1,30 +1,15 @@
 use std::path::{Path, PathBuf};
 
-/// The user-facing application name: help, usage, and hints name the
-/// command users type (the `eukhe` launcher).
 pub const APP_NAME: &str = "eukhe";
 
-/// The executable's file name, the process name daemon discovery matches
-/// (`comm` on Linux comes from the executable, never from the launcher).
 pub const PROCESS_NAME: &str = "eukhe";
 
-/// The project-local configuration directory name (`piConfig.configDir` in
-/// package.json); the user's state directory is
-/// [`eukhe_types::platform::dirs::AGENT_DIR_NAME`].
 pub const CONFIG_DIR_NAME: &str = ".eukhe";
 
-/// `EUKHE_CODING_AGENT_DIR`: overrides the agent state directory.
 pub const ENV_AGENT_DIR: &str = "EUKHE_CODING_AGENT_DIR";
 
-/// The version compiled into this build (eukhe-build-info: the release a
-/// release build names, else `<workspace version>-dev`), used when no
-/// packaged manifest overrides it (dev checkouts, cargo target dirs).
 pub const VERSION: &str = eukhe_build_info::VERSION;
 
-/// The product version: the packaged `package.json` manifest next to the
-/// executable wins (TS `VERSION` reads `getPackageJsonPath()` at runtime, so
-/// a repackaged release reports the pinned manifest version), falling back
-/// to the compiled-in version.
 pub fn version() -> &'static str {
   static VERSION: std::sync::OnceLock<String> = std::sync::OnceLock::new();
   VERSION.get_or_init(|| {
@@ -32,8 +17,6 @@ pub fn version() -> &'static str {
   })
 }
 
-/// The models.json problems a reader found, as the one warning line every
-/// model surface prints before its answer: one indented line per problem.
 pub(crate) fn warn_model_diagnostics(diagnostics: &[String]) {
   if diagnostics.is_empty() {
     return;
@@ -44,8 +27,6 @@ pub(crate) fn warn_model_diagnostics(diagnostics: &[String]) {
   );
 }
 
-/// The packaged package-dir (`EUKHE_PACKAGE_DIR` wins, else the directory of
-/// the executable -- the TS `getPackageDir` bun-binary layout).
 fn package_dir() -> PathBuf {
   let packaged = std::env::var("EUKHE_PACKAGE_DIR")
     .ok()
@@ -66,14 +47,10 @@ fn packaged_manifest_version() -> Option<String> {
   (!version.is_empty()).then(|| version.to_string())
 }
 
-/// `EUKHE_OFFLINE`: truthy values enable offline mode.
 pub const ENV_OFFLINE: &str = "EUKHE_OFFLINE";
 
-/// `EUKHE_STARTUP_BENCHMARK`: truthy values enable startup benchmarking.
 pub const ENV_STARTUP_BENCHMARK: &str = "EUKHE_STARTUP_BENCHMARK";
 
-/// Expand a leading `~` or `~/` segment against the home directory
-/// (TS `expandTildePath`).
 pub fn expand_tilde_path(path: &str) -> PathBuf {
   let Some(home) = eukhe_types::platform::home_dir() else {
     return PathBuf::from(path);
@@ -87,7 +64,6 @@ pub fn expand_tilde_path(path: &str) -> PathBuf {
   PathBuf::from(path)
 }
 
-/// The agent state directory, honoring `EUKHE_CODING_AGENT_DIR`.
 pub fn get_agent_dir() -> PathBuf {
   std::env::var(ENV_AGENT_DIR)
     .ok()
@@ -102,8 +78,6 @@ pub fn get_agent_dir() -> PathBuf {
     )
 }
 
-/// Truthy environment flag check, matching `isTruthyEnvFlag` in main.ts:
-/// only `1`, `true`, and `yes` (case-insensitive) count.
 pub fn is_truthy_env_flag(value: Option<&str>) -> bool {
   value.is_some_and(|value| {
     let lower = value.to_ascii_lowercase();
@@ -111,8 +85,6 @@ pub fn is_truthy_env_flag(value: Option<&str>) -> bool {
   })
 }
 
-/// The env-mutating tests serialize on one lock: both HOME mutators in
-/// this crate's test binary take it.
 #[cfg(test)]
 pub(crate) fn env_lock() -> std::sync::MutexGuard<'static, ()> {
   static LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());

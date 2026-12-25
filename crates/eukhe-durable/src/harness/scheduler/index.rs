@@ -5,11 +5,6 @@ use super::reservation::wait_members;
 use super::state::State;
 
 impl State {
-  /// Bring the scheduler's sets in line with a task's committed record;
-  /// returns the record it replaces in the live mirror. A task that ended
-  /// may free the nearest live task above it: one holding its outcome
-  /// finalizes, an abort-marked one runs its abort handler; its waiters may
-  /// run.
   pub(super) fn track(&mut self, record: &AnyTaskRecord) -> Option<AnyTaskRecord> {
     let id = record.id;
     if record.state.status() == TaskStatus::Terminal {
@@ -63,7 +58,6 @@ impl State {
     previous
   }
 
-  /// Drop a replaced waiting record from `waiters`.
   fn unwait(&mut self, previous: &AnyTaskRecord) {
     for member in wait_members(previous) {
       if let Some(waiters) = self.waiters.get_mut(member) {
@@ -75,11 +69,6 @@ impl State {
     }
   }
 
-  /// List `start` under its parent node in `below` while it is a live task
-  /// or has nodes listed below it, and unlist it otherwise; then its parent,
-  /// as far up as that changes. So `below` holds exactly the tree around
-  /// live work; a parent that loses its last listed node is queued for the
-  /// sweep. A loop, as ownership chains can be deeper than the call stack.
   pub(super) fn relist(&mut self, start: Node) {
     let mut node = start;
     loop {
@@ -123,14 +112,10 @@ impl State {
     }
   }
 
-  /// Whether `node` belongs in `below`: a live task, or a node with nodes
-  /// listed below it.
   fn listable(&self, node: Node) -> bool {
     matches!(node, Node::Task(id) if self.live.contains_key(&id)) || self.below.contains_key(&node)
   }
 
-  /// Know a conversation's owner edge; the conversation now hangs from its
-  /// owner, or is a root. With nothing below it, it waits for the sweep.
   pub(super) fn set_edge(&mut self, conversation_id: ConversationId, owner: Option<TaskId>) {
     self.edges.insert(conversation_id, owner);
     let node = Node::Conversation(conversation_id);
@@ -138,20 +123,12 @@ impl State {
     self.drop_if_unneeded(node);
   }
 
-  /// Queue an ended task or a conversation for the sweep when nothing is
-  /// listed below it.
   pub(super) fn drop_if_unneeded(&mut self, node: Node) {
     if !self.listable(node) {
       self.drop_queue.insert(node);
     }
   }
 
-  /// Drop the queued nodes that are still unneeded: not live, nothing
-  /// listed below. Runs once a publication is fully tracked, and as a job
-  /// of its own on the line, never inside an operation: work a commit
-  /// creates below a chain its own callback loaded keeps that chain. A flat
-  /// loop: unlisting already queued every node on the way up that lost its
-  /// last listed node.
   pub(super) fn sweep(&mut self) {
     for node in self.drop_queue.drain() {
       if self.below.contains_key(&node) {

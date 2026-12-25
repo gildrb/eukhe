@@ -8,63 +8,46 @@ use crate::width::{line_width, truncate_line};
 use crate::Line;
 use serde_json::Value;
 
-/// What the caller must run after a key press.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum TreeSelectorAction {
-  /// Nothing emitted; the view re-renders from the component state.
   None,
-  /// Navigate to the entry (the daemon `navigate_tree` call), with the
-  /// summarize choice resolved.
   Navigate {
     target_id: String,
     summarize: bool,
     custom_instructions: Option<String>,
   },
-  /// The selector closed (Escape on the list).
   Cancel,
-  /// A label was saved: persist it (`set_session_entry_label`).
   LabelChange {
     entry_id: String,
     label: Option<String>,
   },
 }
 
-/// The interactive modes inside the selector pane.
 enum Mode {
-  /// The tree list.
   Tree,
-  /// The label input for one entry (TS `LabelInput`): the search
-  /// input holds the draft, so its full edit grammar (Backspace,
-  /// Delete, the word/line kills) owns the non-intercepted keys.
   LabelInput {
     entry_id: String,
     input: SearchInput,
   },
-  /// "Summarize branch?" (the TS three-option selector).
-  Summarize { target_id: String, selected: usize },
-  /// Custom summarization instructions (the TS inline editor).
+  Summarize {
+    target_id: String,
+    selected: usize,
+  },
   CustomPrompt {
     target_id: String,
     input: SearchInput,
   },
 }
 
-/// The summarize options, in order.
 const SUMMARIZE_OPTIONS: [&str; 3] = ["No summary", "Summarize", "Summarize with custom prompt"];
 
-/// The `/tree` selector.
 pub struct TreeSelector {
   list: TreeList,
   mode: Mode,
-  /// The `branchSummary.skipPrompt` setting: selecting a row navigates
-  /// directly with no summary instead of asking.
   skip_summarize_prompt: bool,
 }
 
 impl TreeSelector {
-  /// Build the selector over the `get_session_tree` response data.
-  /// `skip_summarize_prompt` mirrors the `branchSummary.skipPrompt` setting
-  /// (the choice pass is skipped, defaulting to no summary).
   pub fn new(
     data: &Value,
     terminal_rows: u16,
@@ -92,16 +75,11 @@ impl TreeSelector {
     })
   }
 
-  /// The current leaf id (the caller needs it for the "already at this
-  /// point" no-op check).
   #[must_use]
   pub fn current_leaf_id(&self) -> Option<&str> {
     self.list.current_leaf_id()
   }
 
-  /// The question the selector waits on an answer to: the summarize
-  /// choice or its custom instructions; `None` while the user browses
-  /// or edits a label.
   #[must_use]
   pub fn question(&self) -> Option<&'static str> {
     match &self.mode {
@@ -111,22 +89,16 @@ impl TreeSelector {
     }
   }
 
-  /// Re-open helper (TS re-shows the selector with the same selection
-  /// after a cancelled branch summary): move the cursor to `entry_id`.
   pub fn set_initial_selection(&mut self, entry_id: &str) {
     self.list.move_selection_to(Some(entry_id));
   }
 
-  /// Apply a saved label locally (TS `updateNodeLabel`).
   pub fn update_label(&mut self, entry_id: &str, label: Option<&str>) {
     self
       .list
       .update_node_label(entry_id, label.map(str::to_string), "");
   }
 
-  /// One bracketed paste (TS routes the raw data to the open input):
-  /// the label and custom-prompt inputs take it, the tree search
-  /// appends it, and the summarize choice list consumes it.
   pub fn paste(&mut self, text: &str) {
     match &mut self.mode {
       Mode::Tree => self.list.paste(text),
@@ -135,13 +107,11 @@ impl TreeSelector {
     }
   }
 
-  /// Handle one key id; the emitted action carries the caller's work.
   pub fn handle_key(&mut self, kb: &KeybindingsManager, id: &str) -> TreeSelectorAction {
     match &mut self.mode {
       Mode::Tree => match self.list.handle_key(kb, id) {
         TreeListAction::Select(target_id) => {
           if self.skip_summarize_prompt {
-            // The skip-prompt setting: navigate with no summary.
             TreeSelectorAction::Navigate {
               target_id,
               summarize: false,
@@ -179,7 +149,6 @@ impl TreeSelector {
           self.mode = Mode::Tree;
           TreeSelectorAction::None
         } else {
-          // TS `LabelInput.handleInput`: every other key id goes whole to the input.
           input.handle_key(id, kb);
           TreeSelectorAction::None
         }
@@ -208,7 +177,6 @@ impl TreeSelector {
           *selected = wrapped_index(*selected, step, SUMMARIZE_OPTIONS.len());
           TreeSelectorAction::None
         } else if kb.matches(id, "tui.select.cancel") {
-          // Escape re-opens the tree with the same selection.
           self.mode = Mode::Tree;
           TreeSelectorAction::None
         } else {
@@ -226,7 +194,6 @@ impl TreeSelector {
             custom_instructions: (!instructions.is_empty()).then_some(instructions),
           }
         } else if kb.matches(id, "tui.select.cancel") {
-          // A cancelled editor loops back to the choice (TS).
           let target_id = target_id.clone();
           self.mode = Mode::Summarize {
             target_id,
@@ -234,8 +201,6 @@ impl TreeSelector {
           };
           TreeSelectorAction::None
         } else {
-          // TS's custom-prompt editor (`ExtensionEditorComponent`) takes
-          // every other key id whole.
           input.handle_key(id, kb);
           TreeSelectorAction::None
         }
@@ -243,8 +208,6 @@ impl TreeSelector {
     }
   }
 
-  /// The full pane (TS `TreeSelectorComponent.render`): spacers, borders,
-  /// title, hints, search line, the tree, and any active input.
   #[must_use]
   pub fn render(&self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let border =
@@ -252,8 +215,6 @@ impl TreeSelector {
     let mut lines: Vec<Line> = Vec::new();
     lines.push(Vec::new());
     lines.push(border());
-    // TS `new Text("  Session Tree", 1, 0)`: the text plus its margin
-    // indent render as three leading spaces.
     lines.push(vec![crate::Span::raw("   Session Tree")]);
     let first = |id: &str| kb.first_label(id);
     let bound = |ids: &[&str]| {
@@ -286,8 +247,6 @@ impl TreeSelector {
     if let Some(time) = first("app.tree.toggleLabelTimestamp") {
       parts.push(format!("{time}: label time"));
     }
-    // `TruncatedText` cuts the colored string and appends a plain
-    // `...` after the color reset.
     let hints_line = vec![theme.fg_span(ThemeColor::Muted, parts.join(" "))];
     if line_width(&hints_line) > width {
       let mut hints = truncate_line(&hints_line, width.saturating_sub(3), "");
@@ -296,8 +255,6 @@ impl TreeSelector {
     } else {
       lines.push(truncate_line(&hints_line, width, ""));
     }
-    // TS `SearchLine`: the two-space indent sits outside the muted
-    // escape.
     let query = self.list.search_query();
     let search: Line = if query.is_empty() {
       vec![
@@ -363,14 +320,6 @@ fn input_pane(
   ]
 }
 
-/// The key pair every inner pane's bottom hint renders (the TS selector
-/// component's `keyHint` pair): each segment carries
-/// its binding's first effective key -- `tui.select.cancel` defaults to
-/// two keys, and the one-line hint shows the primary, the crate's
-/// `key_hint` grammar -- and a user override that empties a binding
-/// drops its segment, so the hint never advertises a default key the
-/// pane no longer takes. The action words name what the keys do on that
-/// pane.
 fn input_pane_hint(kb: &KeybindingsManager, confirm_action: &str, cancel_action: &str) -> String {
   let segments = [
     crate::menu_panel::key_hint(kb, &["tui.select.confirm"], confirm_action),
@@ -383,8 +332,6 @@ fn input_pane_hint(kb: &KeybindingsManager, confirm_action: &str, cancel_action:
   format!("  {segments}")
 }
 
-/// The input panes' field row (TS `LabelInput.render`): the two-space
-/// indent, then `Input.render` at the remaining width with its caret.
 fn input_row(theme: &Theme, width: usize, input: &SearchInput) -> Line {
   let mut row = vec![crate::Span::raw("  ")];
   row.extend(crate::menu_panel::input_render(
@@ -397,8 +344,6 @@ fn input_row(theme: &Theme, width: usize, input: &SearchInput) -> Line {
   truncate_line(&row, width, "")
 }
 
-/// Render the summarize choice list (the three TS options; row one is
-/// "No summary").
 fn render_choice(
   theme: &Theme,
   width: usize,

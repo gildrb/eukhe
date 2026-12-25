@@ -1,16 +1,7 @@
-# eukhe: the proof of LAW table_aligned
-
 import Base
 import ../../bend/gateway_width.bend as Gw
 import ../../laws/gateway_width.bend as GatewayWidth
 import ./base.bend as LA
-
-# ---- gateway_width ----
-
-# The proofs of LAWS.bend section gateway_width (PROOF.bend delegates each law
-# Laws.<law> to the def of the same name here): the model of
-# bend/gateway_width.bend pads every cell to its column width, and an
-# ASCII table measures the same by display width and by glyph count.
 
 def gw.ND(n: Nat, A: Type) -> Type:
   match n:
@@ -19,14 +10,9 @@ def gw.ND(n: Nat, A: Type) -> Type:
     case 1n+p:
       Unit
 
-# 1 + p is not 0
 def gw.absurd(-A: Type, -p: Nat, e: {1n+p == 0n : Nat}) -> A:
   %e : gw.ND(_, A)
   Unit{}
-
-# Arithmetic
-# ----------
-# `a <= b` is `Nat.sub(a, b) == 0n`, as the padding `w - c` reads it.
 
 def gw.sub_self(a: Nat) -> {Nat.sub(a, a) == 0n : Nat}:
   match a:
@@ -51,7 +37,6 @@ def gw.add_succ(+a: Nat, +b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat
       %gw.add_succ(p, b) : {1n+Nat.add(p, 1n+b) == 1n+_ : Nat}
       {==}
 
-# a <= max(a, b)
 def gw.le_max_l(+a: Nat, +b: Nat) -> {Nat.sub(a, Nat.max(a, b)) == 0n : Nat}:
   match a b:
     case 0n _:
@@ -61,7 +46,6 @@ def gw.le_max_l(+a: Nat, +b: Nat) -> {Nat.sub(a, Nat.max(a, b)) == 0n : Nat}:
     case 1n+ap 1n+bp:
       gw.le_max_l(ap, bp)
 
-# b <= max(a, b)
 def gw.le_max_r(+a: Nat, +b: Nat) -> {Nat.sub(b, Nat.max(a, b)) == 0n : Nat}:
   match a b:
     case 0n _:
@@ -82,7 +66,6 @@ def gw.le_trans(a: Nat, b: Nat, c: Nat, h1: {Nat.sub(a, b) == 0n : Nat}, h2: {Na
     case 1n+ap 1n+bp 1n+cp:
       gw.le_trans(ap, bp, cp, h1, h2)
 
-# a cell no wider than its column pads to the column width
 def gw.pad_fits(c: Nat, w: Nat, h: {Nat.sub(c, w) == 0n : Nat}) -> {Gw.pad(c, w) == w : Nat}:
   match c w:
     case 0n _:
@@ -93,10 +76,6 @@ def gw.pad_fits(c: Nat, w: Nat, h: {Nat.sub(c, w) == 0n : Nat}) -> {Gw.pad(c, w)
       %gw.pad_fits(cp, wp, h) : {1n+Nat.add(cp, Nat.sub(wp, cp)) == 1n+_ : Nat}
       {==}
 
-# The table
-# ---------
-
-# a cell of a row is no wider than its column
 def gw.cell_fits(pre: List<&2, List<&2, List<&2, Nat>>>, +row: List<&2, List<&2, Nat>>, +post: List<&2, List<&2, List<&2, Nat>>>, +m: Gw.Measure, +i: Nat) -> {Nat.sub(Gw.get.w(row, m, i), Gw.col.w(List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post), m, i)) == 0n : Nat}:
   match pre:
     case Nil{}:
@@ -105,7 +84,6 @@ def gw.cell_fits(pre: List<&2, List<&2, List<&2, Nat>>>, +row: List<&2, List<&2,
       +tail = Gw.col.w(List.append(&2, List<&2, List<&2, Nat>>, rest, row <> post), m, i)
       gw.le_trans(Gw.get.w(row, m, i), tail, Nat.max(Gw.get.w(r, m, i), tail), gw.cell_fits(rest, row, post, m, i), gw.le_max_r(Gw.get.w(r, m, i), tail))
 
-# a row from column i: the widths of k columns, then its own cell k + i
 def gw.line_aligned(+k: Nat, +m: Gw.Measure, +pre: List<&2, List<&2, List<&2, Nat>>>, +row: List<&2, List<&2, Nat>>, +post: List<&2, List<&2, List<&2, Nat>>>, +i: Nat) -> {Gw.line(k, m, List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post), row, i) == List.append(&2, Nat, Gw.widths(k, m, List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post), i), [Gw.get.w(row, m, Nat.add(k, i))]) : List<&2, Nat>}:
   match k:
     case 0n:
@@ -123,8 +101,6 @@ def table_aligned(+pre: List<&2, List<&2, List<&2, Nat>>>, +row: List<&2, List<&
   +k = Nat.sub(Gw.cols(List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post)), 1n)
   %gw.add_zero(k) : {Gw.line(k, Gw.Display{}, List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post), row, 0n) == List.append(&2, Nat, Gw.widths(k, Gw.Display{}, List.append(&2, List<&2, List<&2, Nat>>, pre, row <> post), 0n), [Gw.get.w(row, Gw.Display{}, _)]) : List<&2, Nat>}
   gw.line_aligned(k, Gw.Display{}, pre, row, post, 0n)
-
-# (G) The Signal gateway's tables
 
 def GatewayWidth.table_aligned(pre, row, post):
   table_aligned(pre, row, post)

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tx_width_never_matters
-#
-# PROOF: induction on the events, for every blocks, next id and both widths:
-# Open, Grow, Fin and Flush step the blocks alike under either width; a
-# resize changes only the left width, and is left out on the right.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

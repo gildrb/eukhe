@@ -25,7 +25,6 @@ fn cx() -> &'static eukhe_chord::context::Context {
   &BACKGROUND_CONTEXT
 }
 
-/// Directories and the faux model collection of one session.
 struct Fixture {
   dir: TempDir,
   faux: FauxProviderHandle,
@@ -39,8 +38,6 @@ impl Fixture {
     for sub in ["agent", "work"] {
       std::fs::create_dir_all(dir.path().join(sub)).expect("fixture dir");
     }
-    // A tiny keep window so a manual compaction of the short test
-    // conversation still finds a cut.
     std::fs::write(
       dir.path().join("agent").join("settings.json"),
       r#"{"compaction":{"keepRecentTokens":1}}"#,
@@ -85,12 +82,10 @@ impl Fixture {
     open_session(config, cx()).await.expect("session opens")
   }
 
-  /// Queue one assistant reply.
   fn reply(&self, text: &str) {
     self.faux.append_responses(vec![stop_message(text).into()]);
   }
 
-  /// Submit one user prompt without waiting for its run.
   async fn submit(&self, session: &EukheSession, prompt: &str) -> SubmissionHandle {
     session
       .root()
@@ -108,7 +103,6 @@ impl Fixture {
       .unwrap()
   }
 
-  /// One user turn answered by `text`, settled.
   async fn turn(&self, session: &EukheSession, prompt: &str, reply_text: &str) {
     self.reply(reply_text);
     self.submit(session, prompt).await;
@@ -116,7 +110,6 @@ impl Fixture {
   }
 }
 
-/// A `stop` assistant reply carrying `text`.
 fn stop_message(text: &str) -> AssistantMessage {
   faux_assistant_message(
     vec![faux_text(text)],
@@ -127,8 +120,6 @@ fn stop_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// The model text of the newest `pi.compaction` entry, when one exists.
-/// The scan is newest-first, so the first match wins.
 async fn newest_summary_text(session: &EukheSession) -> Option<String> {
   let root = session.root();
   let mut cursor = None;
@@ -158,15 +149,12 @@ async fn the_summary_lands_wrapped_and_streams_its_deltas() {
   fixture
     .turn(&session, "tell me a story", "once upon a time")
     .await;
-  // The summarizer reply.
   fixture.reply("the story of the turn");
   session.root().compact(None, cx()).await.unwrap();
   session.root().wait_for_idle(cx()).await.unwrap();
   let text = newest_summary_text(&session)
     .await
     .expect("compaction entry");
-  // The durable wrapper outside, the eukhe `[compaction-summary]` wrapper
-  // and the summarizer's text inside.
   assert!(text.starts_with(
     "The conversation history before this point was compacted into the following summary:"
   ));
@@ -195,16 +183,11 @@ async fn a_second_compaction_summarizes_in_update_mode_over_the_previous_summary
   fixture.reply("updated summary");
   session.root().compact(None, cx()).await.unwrap();
   session.root().wait_for_idle(cx()).await.unwrap();
-  // The second compaction's summary landed, and it is the update of the
-  // first.
   let text = newest_summary_text(&session).await.expect("second summary");
   assert!(text.contains("updated summary"), "newest summary: {text}");
   session.close(cx()).await.unwrap();
 }
 
-/// A set `auxiliaryModel` that the compaction cannot use falls back to the
-/// session model, and the session shows why in a display row, once for
-/// that cause (before, a stderr line of the worker was all).
 #[tokio::test]
 async fn an_unused_auxiliary_model_shows_a_notice_once() {
   let fixture = Fixture::new();
@@ -242,10 +225,6 @@ async fn an_unused_auxiliary_model_shows_a_notice_once() {
   session.close(cx()).await.unwrap();
 }
 
-/// The observer keeps no per-task dedup state (it once kept every serviced
-/// task id for the life of the session): it relies on the Session
-/// publishing each task's terminal record exactly once. Two compactions
-/// publish one terminal `pi.compaction` record each.
 #[tokio::test]
 async fn each_compaction_publishes_its_terminal_record_once() {
   let fixture = Fixture::new();
@@ -281,8 +260,6 @@ async fn each_compaction_publishes_its_terminal_record_once() {
   fixture.reply("updated summary");
   let second = root.compact(None, cx()).await.unwrap();
   session.harness().wait_for_task(second, cx()).await.unwrap();
-  // A waiter woken by a publication may run before the listeners saw it;
-  // one session line read passes them.
   session
     .harness()
     .conversation(root.id(), cx())
@@ -297,9 +274,6 @@ async fn each_compaction_publishes_its_terminal_record_once() {
   session.close(cx()).await.unwrap();
 }
 
-/// Regression: update mode continues from the head's typed summary, so the
-/// previous summary's file lists carry into the next summary and the
-/// summarizer gets the previous summary text without its rendering.
 #[tokio::test]
 async fn update_mode_carries_the_previous_typed_summary_and_its_file_lists() {
   let fixture = Fixture::new();
@@ -385,10 +359,6 @@ async fn update_mode_carries_the_previous_typed_summary_and_its_file_lists() {
   session.close(cx()).await.unwrap();
 }
 
-/// The eukhe summary runs inside the durable compaction task, outside every
-/// session lock: while the summarizer is still answering, the transcript
-/// reads and a user prompt runs to completion; the summary lands once the
-/// summarizer answers.
 #[tokio::test(flavor = "multi_thread")]
 async fn input_and_reads_proceed_while_the_summary_is_in_flight() {
   let fixture = Fixture::new();
@@ -433,14 +403,11 @@ async fn input_and_reads_proceed_while_the_summary_is_in_flight() {
   session.close(cx()).await.unwrap();
 }
 
-/// One request the faux provider answered: its context and options.
 type Captured = (
   eukhe_types::pi_ai::TranscriptContext,
   eukhe_ai::types::SimpleStreamOptions,
 );
 
-/// A faux step that records its request, notifies `seen`, and answers
-/// `reply`.
 fn recorded(
   requests: &Arc<Mutex<Vec<Captured>>>,
   seen: &Arc<Notify>,
@@ -457,10 +424,6 @@ fn recorded(
   })
 }
 
-/// `body` without its cache marks: the provider's prompt cache keys on
-/// the content, the marks only say where entries are written. A message's
-/// string content is its one text block (the end mark turns the last
-/// message's string into that block).
 fn unmarked(mut body: serde_json::Value) -> serde_json::Value {
   fn strip(value: &mut serde_json::Value) {
     match value {
@@ -483,9 +446,6 @@ fn unmarked(mut body: serde_json::Value) -> serde_json::Value {
   body
 }
 
-/// The Anthropic body of `request` without marks, and its messages. The
-/// request's thinking effort is in the body (`output_config.effort`): no
-/// reply in these histories records an effort, so no message carries one.
 async fn wire(request: &Captured) -> (serde_json::Value, Vec<serde_json::Value>) {
   let mut body =
     unmarked(crate::durable::open::tests::anthropic_body(&request.0, &request.1).await);
@@ -495,17 +455,9 @@ async fn wire(request: &Captured) -> (serde_json::Value, Vec<serde_json::Value>)
   (body, messages)
 }
 
-/// The compact-trigger review continues the session's request: after an
-/// overflow compaction it sends the retried turn's request (system prompt,
-/// tools, thinking, messages) byte for byte, then the answer, marked as
-/// the end of the shared prefix, then the review prompt. The next turn's
-/// request starts with that same prefix, so it reads what the review
-/// wrote. (The review was a request of its own: the review prompt as the
-/// system prompt, the transcript as one user message, no tools.)
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_review_continues_the_sessions_request() {
   let fixture = Fixture::new();
-  // The keep window leaves the seed turn before the cut.
   std::fs::write(
     fixture.dir.path().join("agent").join("settings.json"),
     r#"{"compaction":{"enabled":true,"reserveTokens":1,"keepRecentTokens":10}}"#,
@@ -541,7 +493,6 @@ async fn the_review_continues_the_sessions_request() {
   session.root().wait_for_idle(cx()).await.unwrap();
   fixture.submit(&session, &probe).await;
   session.root().wait_for_idle(cx()).await.unwrap();
-  // The review starts once the conversation is idle.
   let count = || {
     requests
       .lock()
@@ -562,7 +513,6 @@ async fn the_review_continues_the_sessions_request() {
   let [_, _, _, retried, review, next] = &requests[..] else {
     panic!("six requests: {}", requests.len());
   };
-  // The review's last message is the review prompt, after the answer.
   let review_messages = review.0.messages();
   let Some(Message::User(prompt)) = review_messages.last() else {
     panic!("the review prompt ends the review");
@@ -601,25 +551,15 @@ async fn the_review_continues_the_sessions_request() {
   assert_eq!(next_wire[..shared], review_wire[..shared]);
 }
 
-/// The provider's window in the oversized-prompt test, counted as one
-/// token per character of the request: a provider whose tokenizer counts
-/// the text at four times the session model's local count.
 const PROVIDER_WINDOW: usize = 128_000;
 
-/// One request the counting provider answered.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 struct Counted {
-  /// A summarizer request.
   summary: bool,
-  /// Past [`PROVIDER_WINDOW`]: answered with a context overflow.
   overflow: bool,
-  /// Its conversation was clamped to the summarizer's budget.
   clamped: bool,
 }
 
-/// A faux step that answers like a provider whose tokenizer counts every
-/// request character as a token: past [`PROVIDER_WINDOW`] a context
-/// overflow, else the summary for a summarizer request, else `reply`.
 fn counting_provider(log: &Arc<Mutex<Vec<Counted>>>, reply: &str) -> FauxResponseStep {
   let (log, reply) = (Arc::clone(log), reply.to_owned());
   FauxResponseStep::factory(move |context, _, _, _| {
@@ -661,7 +601,6 @@ fn counting_provider(log: &Arc<Mutex<Vec<Counted>>>, reply: &str) -> FauxRespons
   })
 }
 
-/// The custom rows of `kind`, oldest first.
 async fn custom_rows(
   session: &EukheSession,
   kind: &str,
@@ -695,7 +634,6 @@ async fn custom_rows(
   rows
 }
 
-/// The text of every `compaction_outcome` row of `session`, oldest first.
 async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
   custom_rows(
     session,
@@ -710,18 +648,6 @@ async fn compaction_outcome_rows(session: &EukheSession) -> Vec<String> {
   .collect()
 }
 
-/// An oversized prompt the provider counts past its window while the local
-/// count does not (41,000 times " the": 41,000 tokens of `o200k_base` in
-/// 164,000 characters, each a token to the provider; more than the
-/// 40,000-token keep window, so a compaction can cut before it, and its
-/// failed turn's usage stays under the background threshold) ends its run
-/// on the overflow with a skip row that names the oversized turn and the
-/// way out (the compaction dead-end warning). The next prompt's overflow
-/// compaction summarizes the oversized message: the whole of it fits the
-/// summarizer's input budget by the local count and overflows the
-/// summarizer too, so what was sent halves and the message is clamped to
-/// it, and the retried request is answered. The session stays usable
-/// without a new one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_oversized_prompt_leaves_the_session_usable() {
   let fixture = Fixture::new();

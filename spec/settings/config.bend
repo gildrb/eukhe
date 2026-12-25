@@ -1,15 +1,8 @@
-# config (spec): the spec helpers of the laws of area config
-# (laws/config.bend): the spellers of a request and of its reply, written
-# from the grammar in the header of bend/ffi_config.bend with the wire
-# primitives, and what fits the wire. A spec: the shipped code never
-# calls it.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../bend/ffi_config.bend as FC
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
-# Spellers: a request as Rust writes it
 
 def cf_w_entry(e: Cf.Entry, rest: String) -> String:
   match e:
@@ -119,7 +112,6 @@ def cf_w_trust(t: Cf.Trust) -> Nat:
 def cf_w_qs(qs: List<&2, Nat>) -> String:
   Wr.put_list(~Nat, ~Wr.put_nat, qs, "")
 
-# a request, as Rust writes it
 def cf_w_ask(a: FC.Ask) -> String:
   match a:
     case FC.AskRmw{r, e}:
@@ -132,8 +124,6 @@ def cf_w_ask(a: FC.Ask) -> String:
       Wr.put_nat(3n, Wr.put_nat(cf_w_trust(t), Wr.put_nat(List.length(&2, Cf.PKey, ks), cf_w_pkeys(ks, ""))))
     case FC.AskMerge{+g, +p, qs}:
       Wr.put_nat(4n, Wr.put_nat(List.length(&2, Cf.Named, g), cf_w_nameds(g, Wr.put_nat(List.length(&2, Cf.Named, p), cf_w_nameds(p, cf_w_qs(qs))))))
-
-# Spellers: the reply, as Rust reads it
 
 def cf_w_write(w: Cf.Write) -> String:
   match w:
@@ -170,7 +160,6 @@ def cf_w_limits(+ls: List<&2, Cf.Lim>) -> String:
 def cf_w_merged(+ms: List<&2, Maybe<&2, List<&2, Cf.Entry>>>) -> String:
   Wr.put_nat(List.length(&2, Maybe<&2, List<&2, Cf.Entry>>, ms), cf_w_founds(ms, ""))
 
-# the reply to a request: the model's decision, spelled as Rust reads it
 def cf_w_reply(a: FC.Ask) -> String:
   match a:
     case FC.AskRmw{r, e}:
@@ -184,7 +173,6 @@ def cf_w_reply(a: FC.Ask) -> String:
     case FC.AskMerge{g, p, qs}:
       cf_w_merged(Cf.finds(Cf.merge(g, p), qs))
 
-# what fits the wire: every Nat, length and count of a request
 def cf_fit_entries.all(d: List<&2, Cf.Entry>) -> Bool:
   match d:
     case Nil{}:
@@ -287,12 +275,6 @@ def cf_fit_ask(a: FC.Ask) -> Bool:
       Bool.and(LawsBase.wire_fits(List.length(&2, Cf.PKey, ks)), cf_fit_pkeys(ks))
     case FC.AskMerge{+g, +p, qs}:
       Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, g)), Bool.and(cf_fit_nameds(g), Bool.and(LawsBase.wire_fits(List.length(&2, Cf.Named, p)), Bool.and(cf_fit_nameds(p), cf_fit_qs(qs)))))
-
-# Reader: the requests the entry accepts, read with the wire primitives.
-# No law states it: the proofs read the entry through it
-# (proof/config/base/ffi_read.bend) and show that what it reads is what
-# the spellers above write (config_ffi_answers,
-# config_ffi_reads_only_requests).
 
 def cf_r_entry.v(k: Nat, r: Wr.Dec<Nat>) -> Wr.Dec<Cf.Entry>:
   match r:
@@ -621,6 +603,5 @@ def cf_r_whole(r: Wr.Dec<FC.Ask>) -> Maybe<&2, FC.Ask>:
     case Wr.Bad{}:
       None{}
 
-# the request s is, when s is exactly one request
 def cf_read(s: String) -> Maybe<&2, FC.Ask>:
   cf_r_whole(cf_r_ask(Wr.get_nat(s)))

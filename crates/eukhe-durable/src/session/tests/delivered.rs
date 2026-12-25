@@ -35,7 +35,6 @@ fn number(value: &ObservedDocumentValue) -> f64 {
     .unwrap_or(-1.0)
 }
 
-/// Records every delivered value; the first delivery waits for `gate` when given.
 fn recording(
   values: &Values,
   gate: Option<(Deferred, Deferred)>,
@@ -107,7 +106,6 @@ async fn resolves_after_every_frame_committed_before_the_call_reached_the_listen
     values_of(&values),
     (1..=20).map(f64::from).collect::<Vec<_>>()
   );
-  // Nothing is queued: resolves at once.
   watch.delivered().await;
   watch.stop().await;
 }

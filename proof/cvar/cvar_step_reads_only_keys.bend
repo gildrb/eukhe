@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cvar_step_reads_only_keys
-#
-# PROOF: a key read is spelled and fits (wire_nat_exact,
-# wire_nat_decoded_fits); a reply that is no error comes from a key read
-# whole, nothing left, and is put_exp of the press, the spelled expansion
-# (cvs.exp).
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

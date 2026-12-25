@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_ladder_default_decides
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/infer.bend as If

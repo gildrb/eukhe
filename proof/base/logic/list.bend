@@ -1,10 +1,7 @@
-# eukhe: lemmas the proofs of two or more areas share: logic/list
-
 import Base
 import ../../../bend/semver.bend as Sv
 import ../../../bend/tree.bend as Tr
 
-# the digits of q, lowest first, under the fuel g (put_nat.go's recursion)
 def wn_L(g: Nat, q: Nat) -> List<&2, Nat>:
   match g:
     case 0n:
@@ -17,7 +14,6 @@ def wn_L(g: Nat, q: Nat) -> List<&2, Nat>:
           +m = {1n+p : Nat}
           Nat.mod(m, 10n) <> wn_L(f, Nat.div(m, 10n))
 
-# all the digits of n, lowest first
 def wn_full(n: Nat) -> List<&2, Nat>:
   +m = n
   Nat.mod(m, 10n) <> wn_L(m, Nat.div(m, 10n))
@@ -29,9 +25,6 @@ def wn_Lzero(g: Nat) -> {wn_L(g, 0n) == Nil{} : List<&2, Nat>}:
     case 1n+f:
       {==}
 
-# Two nodes
-
-# a and b in the order of the test lt
 def tc.pair(lt: Bool, +a: Tr.Ent, +b: Tr.Ent) -> List<&2, Tr.Ent>:
   match lt:
     case True{}:

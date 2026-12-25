@@ -33,12 +33,6 @@ const THINKING_FORMATS: &[&str] = &[
   "qwen-chat-template",
 ];
 
-/// Whether a catalog entry's `compat` object is valid for its `api`.
-///
-/// `None` (no compat) is always valid. APIs without a declared compat shape
-/// reject every compat object: catalog data can only select among transports
-/// the client knows, and unknown compat surfaces are exactly that.
-///
 #[must_use]
 pub fn is_model_compat(api: &str, compat: Option<&serde_json::Map<String, Value>>) -> bool {
   const FLAG_APIS: [(&str, &[&str]); 4] = [

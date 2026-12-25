@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW cvar_step_malformed_unless_key
-#
-# PROOF: a key read is spelled and fits (wire_nat_exact,
-# wire_nat_decoded_fits); when none is read the press answers the
-# malformed error, which the premise excludes.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../bend/ffi_cvar.bend as FCv

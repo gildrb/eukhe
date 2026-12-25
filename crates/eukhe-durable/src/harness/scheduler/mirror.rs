@@ -24,15 +24,12 @@ const LIVE_STATUSES: [TaskStatus; 4] = [
   TaskStatus::Completing,
 ];
 
-/// Whether loading scopes also loads the chains of conversations with queued
-/// submissions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Queued {
   Skip,
   Load,
 }
 
-/// Replace a live record's state; memos disappear once an outcome is decided.
 pub(super) fn with_state(record: &AnyTaskRecord, state: TaskState) -> AnyTaskRecord {
   let memos = state.checkpoint().and(record.memos.as_ref()).cloned();
   AnyTaskRecord {
@@ -53,7 +50,6 @@ pub(super) fn with_state(record: &AnyTaskRecord, state: TaskState) -> AnyTaskRec
   }
 }
 
-/// The record's checkpoint; `null` for a record that holds an outcome.
 pub(super) fn checkpoint_of(record: &AnyTaskRecord) -> eukhe_chord::json::JsonValue {
   record.state.checkpoint().cloned().unwrap_or_default()
 }
@@ -93,7 +89,6 @@ impl Inner {
       .session
       .commit_with(
         move |tx| async move {
-          // Every table read before the first write.
           let mut scans = Vec::new();
           for status in LIVE_STATUSES {
             let query = TaskQuery {
@@ -110,8 +105,6 @@ impl Inner {
               if record.abandon_on_restart {
                 state.abandoned.insert(record.id);
               }
-              // A new Harness resumes each stored state as the
-              // task-life rules decide (`life::resume`).
               let resumed = life::resume(&record)?;
               if resumed.check_fail_fast {
                 state.fail_fast_checks.insert(record.id);
@@ -128,15 +121,11 @@ impl Inner {
         TransactionScope::default(),
       )
       .await?;
-    // Derive abort marks a crash left unapplied below cancelled owners, and
-    // finalize held outcomes.
     self.lock().cascade_pending = true;
     self.schedule_reconcile();
     Ok(())
   }
 
-  /// The commit listener: mirror every task change, then wake whatever the
-  /// changes affect.
   pub(super) fn observe(&self, publication: &CommitPublication) {
     let observed = self.lock().observe(publication);
     if observed.reconcile {
@@ -158,8 +147,6 @@ impl Inner {
     }
   }
 
-  /// Close listener: runs synchronously once admission is sealed, before
-  /// `join()`, or when the Session fails.
   pub(super) fn seal(&self) {
     let error = closed_error(&self.session);
     let unsubscribe = {
@@ -179,14 +166,9 @@ impl Inner {
     }
   }
 
-  /// Load the owner chains of the tasks in `unloaded` and, with
-  /// `Queued::Load`, of every conversation with queued inputs, on the
-  /// Session line; returns the latter. Reads committed Storage directly, so
-  /// it may run inside a commit callback.
   pub(super) async fn load_scopes(&self, queued: Queued) -> SessionResult<Vec<ConversationId>> {
     let unloaded: Vec<TaskId> = self.lock().unloaded.iter().copied().collect();
     for id in unloaded {
-      // An earlier load in this loop may have passed it.
       if self.lock().unloaded.contains(&id) {
         self.load_chain(Node::Task(id), None).await?;
       }
@@ -221,11 +203,6 @@ impl Inner {
     Ok(conversations.into_iter().collect())
   }
 
-  /// Load the owner edges and task nodes from `start` up to its ownerless
-  /// root. A known task outside `unloaded` ends the walk, as its chain is
-  /// loaded; the `unloaded` tasks passed have a loaded chain afterwards.
-  /// Loading a node can reveal a cancelled owner, so it makes the next
-  /// reconcile derive cascade marks.
   pub(super) async fn load_chain(
     &self,
     start: Node,
@@ -243,8 +220,6 @@ impl Inner {
           let node = match known {
             Some(_) if !unloaded => break,
             Some(node) => node,
-            // Created in this commit: the load from its own record
-            // covers what is above it.
             None if overlay.is_some_and(|overlay| overlay.tasks.contains_key(&id)) => {
               break;
             }
@@ -254,16 +229,12 @@ impl Inner {
               };
               let node = TaskNode::of(&record);
               if record.state.status() == TaskStatus::Terminal {
-                // Known, so walks pass through it; its own
-                // chain is not loaded yet.
                 let mut state = self.lock();
                 state.settled.insert(id, node);
                 state.unloaded.insert(id);
                 state.relist(Node::Task(id));
                 state.drop_if_unneeded(Node::Task(id));
               }
-              // A loaded node can reveal a cancelling owner: the
-              // next reconcile derives marks again.
               self.schedule_reconcile();
               node
             }
@@ -279,8 +250,6 @@ impl Inner {
               let record = self.storage.conversation(id, &self.context).await?;
               let owner = record.and_then(|record| owner_task(record.owner.as_ref()));
               self.lock().set_edge(id, owner);
-              // A loaded node can reveal a cancelling owner: the
-              // next reconcile derives marks again.
               self.schedule_reconcile();
               owner
             }
@@ -300,8 +269,6 @@ impl Inner {
       state.sweep_scheduled = true;
     }
     let inner = self.arc();
-    // Enqueued now; rejected only once the Session is closing or failed,
-    // when nothing is kept anyway.
     drop(self.session.read_on_line(async move {
       let mut state = inner.lock();
       state.sweep_scheduled = false;
@@ -312,26 +279,17 @@ impl Inner {
   }
 }
 
-/// What one publication changed in the mirror, and what its task changes
-/// owe.
 #[derive(Default)]
 struct Observed<'a> {
-  /// A task record changed.
   changed: bool,
   reconcile: bool,
-  /// Tasks that now hold or ended with an outcome other than `completed`.
   failed: Vec<TaskId>,
-  /// Records that became live.
   updated: Vec<&'a AnyTaskRecord>,
 }
 
 impl State {
-  /// Mirror every task change of a publication, then note what the changes
-  /// owe. Sweeps once all is tracked.
   fn observe<'a>(&mut self, publication: &'a CommitPublication) -> Observed<'a> {
     let mut observed = Observed::default();
-    // Edges first, so the tasks a commit creates in a new conversation
-    // hang from it.
     for change in &publication.changes {
       if let CommitChange::Conversation(conversation) = change {
         if !self.edges.contains_key(&conversation.id) {
@@ -349,7 +307,6 @@ impl State {
     observed
   }
 
-  /// Mirror one committed task record.
   fn mirror_task<'a>(&mut self, record: &'a AnyTaskRecord, observed: &mut Observed<'a>) {
     observed.changed = true;
     let previous = self.track(record);
@@ -362,7 +319,6 @@ impl State {
       if let Some(settled) = SettledTask::from_record(record.clone()) {
         self.task_waiters.resolve(&record.id, &settled);
       }
-      // Its owner may finalize now.
       observed.reconcile = true;
       return;
     }
@@ -372,14 +328,12 @@ impl State {
         .is_some_and(|previous| previous.abort_requested)
     {
       self.cascade_pending = true;
-      // Signal a run invocation of the newly marked task; its next step ends it.
       if let Some(invocation) = self.invocations.get(&record.id) {
         if invocation.mode == InvocationMode::Run {
           invocation.controller.abort(None);
         }
       }
     }
-    // A request replacing a `restart` mark upgrades the marks of the work below.
     if previous
       .as_ref()
       .is_some_and(|previous| previous.abort_reason.is_some())
@@ -405,16 +359,11 @@ impl State {
       }
       TaskState::Pending { .. } | TaskState::Running { .. } | TaskState::Terminal { .. } => {}
     }
-    // Its owners and place never change: what is above it is checked
-    // once, when it becomes live.
     if previous.is_none() {
       observed.updated.push(record);
     }
   }
 
-  /// After the task changes: `failFast` checks of the waiters of failed
-  /// tasks, and cascades owed to queued inputs and new work below
-  /// cancelled owners.
   fn observe_scopes(&mut self, publication: &CommitPublication, observed: &mut Observed<'_>) {
     for id in &observed.failed {
       let Some(waiters) = self.waiters.get(id) else {
@@ -437,7 +386,6 @@ impl State {
       }
     }
     for change in &publication.changes {
-      // A queued input below a cancelled owner is withdrawn, even after its cascade.
       let CommitChange::Submission(submission) = change else {
         continue;
       };
@@ -446,8 +394,6 @@ impl State {
       {
         continue;
       }
-      // Only an owner with cancellation intent withdraws it; a later
-      // intent's mark runs the cascade then.
       if self.intent.is_empty() {
         continue;
       }
@@ -457,7 +403,6 @@ impl State {
       }
     }
     for record in &observed.updated {
-      // Work created below a cancelled owner, even after its cascade, is aborted too.
       if self.unloaded.contains(&record.id) {
         observed.reconcile = true;
       } else if !record.background
@@ -467,8 +412,6 @@ impl State {
         self.cascade_pending = true;
       }
     }
-    // A cascade that a reservation or step found pending runs with the
-    // next commit of any kind.
     if self.cascade_pending {
       observed.reconcile = true;
     }

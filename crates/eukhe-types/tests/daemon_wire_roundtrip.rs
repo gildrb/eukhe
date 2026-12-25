@@ -37,10 +37,6 @@ fn committed_fixture_roundtrips() {
   assert!(count > 0, "no worker descriptor fixtures found");
 }
 
-/// Live descriptors are opt-in: they are real daemon state whose presence
-/// varies per machine, so a default test run must not depend on them. Set
-/// `EUKHE_TYPES_LIVE_WORKERS=1` (optionally with `EUKHE_TYPES_WORKERS_DIR`
-/// pointing at a daemon-workers tree) to sweep them.
 #[test]
 fn live_worker_descriptors_roundtrip_losslessly() {
   if std::env::var_os("EUKHE_TYPES_LIVE_WORKERS").as_deref() != Some(std::ffi::OsStr::new("1")) {

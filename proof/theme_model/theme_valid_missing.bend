@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW theme_valid_missing. When the file writes text
-# (token 9), each token's test is "not a required token left unwritten"
-# (tvm.role, one case per role: mdBody's fallback to text holds), and the
-# fold over the tokens is the emptiness of the missing list (tvm.go). When
-# it does not, token 9 fails both: valid is False (tvm.vf) and the missing
-# list holds 9 (tvm.mf), splitting the tokens at 9.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile
@@ -75,7 +68,6 @@ def tvm.go(+cols: List<&2, TFile.Ent>, ts: List<&2, U32>, +h9: {TToken.has(cols,
       %tvm.role(TToken.kind(t), cols, t, h9) : {Bool.and(TToken.ok(cols, t), TToken.valid.go(cols, rest)) == Bool.and(_, TToken.valid.go(cols, rest)) : Bool}
       {==}
 
-# the tokens before 9 and after it
 def tvm.lo() -> List<&2, U32>:
   [0, 1, 2, 3, 4, 5, 6, 7, 8]
 
@@ -112,7 +104,6 @@ def tvm.empty_cons(m: List<&2, U32>, -t: U32, -r: List<&2, U32>) -> {List.is_emp
     case Con{x, rest}:
       {==}
 
-# without text, the fold fails at token 9
 def tvm.vf(+cols: List<&2, TFile.Ent>, e: {TToken.has(cols, 9) == False{} : Bool}) -> {TToken.valid.go(cols, TToken.toks()) == False{} : Bool}:
   +lo = tvm.lo()
   +hi = tvm.hi()
@@ -120,7 +111,6 @@ def tvm.vf(+cols: List<&2, TFile.Ent>, e: {TToken.has(cols, 9) == False{} : Bool
   %Equal.sym(Bool, TToken.has(cols, 9), False{}, e) : {Bool.and(TToken.valid.go(cols, lo), Bool.and(_, TToken.valid.go(cols, hi))) == False{} : Bool}
   tvm.and_false(TToken.valid.go(cols, lo))
 
-# without text, token 9 is missing
 def tvm.mf(+cols: List<&2, TFile.Ent>, e: {TToken.has(cols, 9) == False{} : Bool}) -> {List.is_empty(&2, U32, TReader.missing.go(cols, TToken.toks())) == False{} : Bool}:
   +lo = tvm.lo()
   +hi = tvm.hi()

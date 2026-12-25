@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_notice_entry_reads
-#
-# PROOF: the eight inputs; the decoder reads the one-digit tag and the
-# Bool, and the rest is never looked at.
-
 import Base
 import ../../bend/job_notice.bend as JN
 import ../../laws/job_notice.bend as JobNotice

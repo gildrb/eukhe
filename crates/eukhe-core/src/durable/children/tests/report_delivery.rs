@@ -4,9 +4,6 @@ use super::super::notice::ChildReport;
 use super::super::task::{report_step, ChildCheckpoint, Fate, ReportStep};
 use super::*;
 
-/// The `spawn_collect_hold` tool's shared state: what its waits returned,
-/// the cue for its call to read the child, and the gate that ends its
-/// call.
 #[derive(Default)]
 pub(super) struct HeldSpawn {
   collected: Mutex<Option<Value>>,
@@ -16,12 +13,6 @@ pub(super) struct HeldSpawn {
   gate: tokio::sync::Notify,
 }
 
-/// A tool whose single call spawns a child, waits for it to settle
-/// (`rlm.collect` with a timeout, as a detached job of its cell does: that
-/// wait reads for nobody, so the child's report stays owed), records the
-/// result, then holds the parent's turn until the gate opens or the call
-/// is aborted. On the read cue the call itself collects the child (the
-/// parent reads its outcome).
 pub(super) fn spawn_collect_hold_tool(
   requests: HostRequestRegistry,
   held: Arc<HeldSpawn>,
@@ -94,7 +85,6 @@ pub(super) fn spawn_collect_hold_tool(
   })
 }
 
-/// Submit `text` as a user input to the root conversation.
 async fn submit_input(opened: &Opened, text: &str) {
   opened
     .root
@@ -122,7 +112,6 @@ fn call_spawn_collect_hold() -> FauxResponseStep {
   )))
 }
 
-/// Wait until the held call's `rlm.collect` returned; the child's row.
 async fn spawned_and_collected(opened: &Opened, host: &FakeHost) -> ChildRow {
   eventually(|| async { !host.prompt_keys().is_empty() }).await;
   let row = read_children(&opened.harness, ROOT_CONVERSATION_ID, cx())
@@ -147,8 +136,6 @@ async fn spawned_and_collected(opened: &Opened, host: &FakeHost) -> ChildRow {
   row
 }
 
-/// One kernel call that spawns a child and then waits for it sees the
-/// child run and settle, and the report reaches the parent once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_call_that_spawns_then_waits_sees_the_child_settle() {
   let setup = setup();
@@ -175,10 +162,6 @@ async fn a_call_that_spawns_then_waits_sees_the_child_settle() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// T10: a user message queued while the parent waits on a running child
-/// (`rlm.collect`, which `jobs.wait(child)` runs) ends the wait with
-/// `end: "message"`. The child keeps running, unread, and its report
-/// reaches the parent once it settles.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_user_message_ends_the_wait_and_the_child_reports_later() {
   let setup = setup();
@@ -244,9 +227,6 @@ async fn a_user_message_ends_the_wait_and_the_child_reports_later() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// `ignore_messages: true` keeps `rlm.collect` waiting on the child even
-/// when a parent input is queued; the message stays queued while the
-/// child runs to its verdict.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ignore_messages_waits_for_the_child_to_settle() {
   let setup = setup();
@@ -313,9 +293,6 @@ async fn ignore_messages_waits_for_the_child_to_settle() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A report queued behind a busy parent turn that an abort withdraws (the
-/// user's) is submitted again under the next request id and reaches the
-/// parent once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_withdrawn_report_is_delivered_again_once() {
   let setup = setup();
@@ -346,7 +323,6 @@ async fn a_withdrawn_report_is_delivered_again_once() {
   };
   eventually(|| async { submission(1).await.is_some() }).await;
 
-  // The abort withdraws the queued report.
   setup.faux.append_responses(vec![answer("noted")]);
   opened
     .root
@@ -378,13 +354,6 @@ async fn a_withdrawn_report_is_delivered_again_once() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// Regression (bench `fanout`, eukhe run 4): a parent that read its
-/// settled child's outcome in its own turn (`rlm.collect` in a cell of
-/// its tool call) still had the no-reply notice queued behind that turn.
-/// The notice woke it after it had answered, and that extra turn's answer
-/// ("the results were already in my last reply") replaced the real one.
-/// The read withdraws the queued notice: the turn's answer stays the last
-/// and no notice turn runs.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_report_the_parent_read_never_wakes_it() {
   let setup = setup();
@@ -411,7 +380,6 @@ async fn a_report_the_parent_read_never_wakes_it() {
         .unwrap()
     }
   };
-  // The notice waits behind the busy turn.
   eventually(|| async {
     notice()
       .await
@@ -455,8 +423,6 @@ async fn a_report_the_parent_read_never_wakes_it() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// The compiled core's report rule ends a report the parent read, under
-/// any id (`ChildMove`, law `child_ffi_answers`).
 #[test]
 fn a_read_report_ends_the_report_phase() {
   assert_eq!(
@@ -465,14 +431,6 @@ fn a_read_report_ends_the_report_phase() {
   );
 }
 
-/// Regression (H5, found by `bend/child.bend`): a stop of the parent with
-/// its background work withdraws the queued report and aborts the task
-/// that owes it, before its report phase sees the withdrawal. The abort
-/// hands the report on, and the one report rule submits it again under
-/// the next request id, after every such stop: the parent's next run
-/// places it once. The old abort found the withdrawn id known and ended
-/// with no report delivered; a stop that withdrew a resubmitted report
-/// lost it too.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_report_withdrawn_as_its_task_aborts_is_delivered_once() {
   let setup = setup();
@@ -542,20 +500,10 @@ async fn a_report_withdrawn_as_its_task_aborts_is_delivered_once() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A report the close's abort withdraws (the worker's close for a daemon
-/// shutdown or a session switch begins closing, then aborts the parent)
-/// is not submitted again on the closing session, where its run would
-/// outlive the abort, and the reopened session delivers it once. The
-/// regression: the closing session ran a turn for it, so the reopened one
-/// never answered it.
-///
-/// Paused clock: the sleep before the close ends only once every runnable
-/// task parked, so the closing session had every chance to resubmit.
 #[tokio::test(start_paused = true)]
 async fn a_report_the_close_withdraws_is_delivered_by_the_reopened_session() {
   let setup = setup();
   let host = FakeHost::new();
-  // Its close leaves the records to the reopened Harness.
   let storage = Arc::new(GatedStorage {
     inner: Arc::new(MemoryStorage::new()),
     refuse_terminal: AtomicBool::new(false),
@@ -586,7 +534,6 @@ async fn a_report_the_close_withdraws_is_delivered_by_the_reopened_session() {
   };
   eventually(|| async { submission(1).await.is_some() }).await;
 
-  // The close: closing begins, then the abort withdraws the queued report.
   setup.faux.append_responses(vec![answer("noted")]);
   opened.closing.begin().await;
   opened
@@ -634,9 +581,6 @@ async fn a_report_the_close_withdraws_is_delivered_by_the_reopened_session() {
   reopened.harness.close(cx()).await.unwrap();
 }
 
-/// Checkpoints stored before these changes still decode: a `prompt`
-/// checkpoint's dropped `waited` flag is ignored, and a `report` one
-/// without `withdrawn` has had none withdrawn.
 #[test]
 fn checkpoints_stored_before_report_redelivery_decode() {
   let prompt: ChildCheckpoint =

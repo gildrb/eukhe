@@ -8,12 +8,7 @@ use super::chat::Chat;
 use super::store::Store;
 use super::view::{NodeTexts, Part};
 
-/// The tree level `node` opens (`None`: the view's lines).
-///
 /// # Errors
-///
-/// Returns an error when a message under a one-message line cannot be
-/// read back.
 pub(crate) fn level(
   chat: &Chat,
   store: &Store,
@@ -48,12 +43,9 @@ pub(crate) fn level(
   })
 }
 
-/// One line of the tree: its span's dates, its kinds (most frequent
-/// first, ties by name) and its summary when built.
 fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
   let (first_date, last_date) = chat.dates(part);
   let mut kinds: BTreeMap<&'static str, u64> = BTreeMap::new();
-  // Both the folded view and Part::at contain only complete nodes.
   for meta in &chat.messages()[part.start() as usize..part.end() as usize] {
     *kinds.entry(meta.kind.as_str()).or_default() += 1;
   }
@@ -64,7 +56,6 @@ fn tree_node(chat: &Chat, part: Part) -> MemoryTreeNode {
       count,
     })
     .collect();
-  // Stable: equal counts keep the name order.
   kinds.sort_by_key(|kind| std::cmp::Reverse(kind.count));
   MemoryTreeNode {
     id: part.start(),

@@ -8,14 +8,10 @@ use serde_json::{json, Map, Value};
 
 use crate::agent_log::{AgentLog, AgentLogLevel};
 
-/// TS `REQUEST_TIMING_ENV`: the env override (inherited by daemon workers).
 const REQUEST_TIMING_ENV: &str = "EUKHE_REQUEST_TIMING";
 
-/// TS log component: `getLogger("coding-agent.request-timing")`.
 const LOG_COMPONENT: &str = "coding-agent.request-timing";
 
-/// Truthy follows the `EUKHE_OFFLINE`/`EUKHE_TIMING` convention: 1/true/yes
-/// (TS `truthyEnvFlag`).
 fn truthy_env_flag(value: Option<&str>) -> bool {
   let Some(value) = value else {
     return false;
@@ -24,16 +20,12 @@ fn truthy_env_flag(value: Option<&str>) -> bool {
   normalized == "1" || normalized == "true" || normalized == "yes"
 }
 
-/// Per-agent-dir timing state: the shared JSONL log the entries go to and
-/// the request-sequence counter (minus the loop correlation slots this
-/// seam cannot observe).
 pub(crate) struct RequestTimingWiring {
   log: AgentLog,
   request_seq: AtomicU64,
 }
 
 impl RequestTimingWiring {
-  /// New wiring: entries go to `<agentDir>/logs/agent.jsonl`.
   #[must_use]
   pub(crate) fn new(agent_dir: &Path) -> Self {
     Self {
@@ -42,29 +34,20 @@ impl RequestTimingWiring {
     }
   }
 
-  /// Request timing is on when either the settings flag
-  /// (`"requestTiming": true`) or the env override is set (TS
-  /// `isRequestTimingEnabled`). The env half is read live so the flag
-  /// can change without a restart.
   #[must_use]
   pub(crate) fn enabled(settings_flag: bool) -> bool {
     settings_flag || truthy_env_flag(std::env::var(REQUEST_TIMING_ENV).ok().as_deref())
   }
 
-  /// TS `nextRequestSeq`: 1-based, one number per request, shared by
-  /// every entry of one request.
   fn next_request_seq(&self) -> u64 {
     self.request_seq.fetch_add(1, Ordering::Relaxed) + 1
   }
 
-  /// Info-level entry (TS `Logger.info`).
   fn info(&self, msg: &str, fields: Map<String, Value>) {
     self.log.log(AgentLogLevel::Info, msg, fields);
   }
 }
 
-/// The summary outcome (TS `emitSummary(outcome: "done" | "aborted" |
-/// "failed")`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Outcome {
   Done,
@@ -78,16 +61,8 @@ impl Outcome {
   }
 }
 
-/// Mutable phase clock for one provider request (TS `RequestTiming`,
-/// created at its streamFn seam). Phase transitions are
-/// logged as they happen so a hung request shows the last completed phase
-/// in the live log. Create only on the enabled path; one per request.
 pub(crate) struct RequestTiming {
   wiring: Arc<RequestTimingWiring>,
-  /// The request's model identity (`RequestInfo.model`; the provider,
-  /// api, and session fields TS reads off its stream options
-  /// are not observable at this seam and stay omitted, exactly like
-  /// TS omits empty ones).
   model: String,
   request_seq: u64,
   started_at: Instant,
@@ -97,7 +72,6 @@ pub(crate) struct RequestTiming {
   summary_emitted: bool,
 }
 
-/// Create one request's clock and take its sequence number.
 #[must_use]
 pub(crate) fn start(wiring: Arc<RequestTimingWiring>, model: &str) -> RequestTiming {
   let request_seq = wiring.next_request_seq();
@@ -114,9 +88,6 @@ pub(crate) fn start(wiring: Arc<RequestTimingWiring>, model: &str) -> RequestTim
 }
 
 impl RequestTiming {
-  /// request-sent: the request is dispatched to the provider (the old
-  /// engine's payload-hook mark). Measured from the clock's creation,
-  /// since the prompt-built timestamp lives above this seam.
   pub(crate) fn request_sent(&mut self) {
     if self.request_sent_at.is_some() {
       return;
@@ -130,13 +101,6 @@ impl RequestTiming {
     self.emit("request timing", fields);
   }
 
-  /// Observe one streamed event: first-byte on the start event (the old
-  /// engine marked it on the HTTP response hook, with the start event as
-  /// its fallback — this seam sees only the stream, so the start event
-  /// is the mark), first-token on the first thinking/text/toolcall start
-  /// or delta (TS `FIRST_TOKEN_EVENT_TYPES`). Every other event carries
-  /// no phase of its own; terminal events are the caller's `done` /
-  /// `failed` calls.
   pub(crate) fn event(&mut self, event: &AssistantMessageEvent) {
     if is_request_timing_first_token_event(event) {
       self.mark_first_token();
@@ -146,7 +110,6 @@ impl RequestTiming {
     }
   }
 
-  /// first-byte: the provider's stream opened (provider TTFB complete).
   fn mark_first_byte(&mut self) {
     if self.first_byte_at.is_some() {
       return;
@@ -164,8 +127,6 @@ impl RequestTiming {
     self.emit("request timing", fields);
   }
 
-  /// first-content-token: first streamed content block (thinking/text/
-  /// toolcall), which clears the TUI Waiting state.
   fn mark_first_token(&mut self) {
     if self.first_token_at.is_some() {
       return;
@@ -183,17 +144,10 @@ impl RequestTiming {
     self.emit("request timing", fields);
   }
 
-  /// Terminal success (the stream's done event): emit the stream-done
-  /// summary with the final message's usage, stop reason, and error
-  /// message. Safe to call once; later calls are ignored.
   pub(crate) fn done(&mut self, message: &AssistantMessage) {
     self.emit_summary(Outcome::Done, message);
   }
 
-  /// Terminal failure before or without a done (the stream's error
-  /// event, or a request the provider rejected): emit the failed
-  /// summary. An aborted stop reason reports as aborted, exactly like
-  /// the TS error-event arm.
   pub(crate) fn failed(&mut self, error: &AssistantMessage) {
     let outcome = if error.stop_reason == StopReason::Aborted {
       Outcome::Aborted
@@ -203,7 +157,6 @@ impl RequestTiming {
     self.emit_summary(outcome, error);
   }
 
-  /// Emit the summary with every known phase delta (TS `emitSummary`).
   fn emit_summary(&mut self, outcome: Outcome, message: &AssistantMessage) {
     if self.summary_emitted {
       return;
@@ -266,7 +219,6 @@ impl RequestTiming {
     self.wiring.info("request timing summary", fields);
   }
 
-  /// TS `emit`: phase entry with the request sequence and model identity.
   fn emit(&self, msg: &str, mut fields: Map<String, Value>) {
     fields.insert("requestSeq".to_string(), json!(self.request_seq));
     fields.insert("model".to_string(), json!(self.model));
@@ -274,8 +226,6 @@ impl RequestTiming {
   }
 }
 
-/// First streamed content events (TS `FIRST_TOKEN_EVENT_TYPES`):
-/// thinking/text/toolcall starts and deltas.
 fn is_request_timing_first_token_event(event: &AssistantMessageEvent) -> bool {
   matches!(
     event,
@@ -288,12 +238,10 @@ fn is_request_timing_first_token_event(event: &AssistantMessageEvent) -> bool {
   )
 }
 
-/// `performance.now()` delta in milliseconds.
 fn elapsed_ms(from: Instant, to: Instant) -> f64 {
   (to - from).as_secs_f64() * 1000.0
 }
 
-/// TS `roundMs`: one decimal of precision.
 fn round_ms(delta_ms: f64) -> f64 {
   (delta_ms * 10.0).round() / 10.0
 }

@@ -1,14 +1,5 @@
 use super::*;
 
-/// One captured-shape revival fixture: a durable session file, a dead
-/// worker's descriptor, and the worker's recovery journal — the on-disk
-/// state a supervisor boots into on the rust-agent box after a failure
-/// era (the 17:07 storm slots and the stopped fleet sessions). The
-/// shapes mirror the captured artifacts: descriptor
-/// `daemon-workers/<socket-key>/<workerId>.json`, journal
-/// `<workerId>.recovery.jsonl` (the busy-record shape of
-/// `93320d14c7d3`, busy written at 12:02 and read at 17:07), and a
-/// session file with an explicit `session_state` row.
 struct RevivalFixture {
   worker_id: String,
   session_file: PathBuf,
@@ -87,7 +78,6 @@ fn write_revival_fixture(
         "createdAt": now,
         "updatedAt": now,
         "lifecycle": lifecycle,
-        // The persisted shape: `rest` is flattened into `createCommand`.
         "createCommand": {
             "sessionPath": session_file.to_string_lossy(),
             "cwd": dir.to_string_lossy(),
@@ -106,9 +96,6 @@ fn write_revival_fixture(
   }
 }
 
-/// Boot one fixture supervisor, wait out the adoption pass, and answer the
-/// (park log line, registered worker ids, listed session ids) the boot
-/// produced — the shared assert core of the park regressions.
 fn boot_and_observe(agent_dir: &Path, socket: &Path) -> (Daemon, PathBuf, String) {
   let daemon = spawn_supervisor(socket, agent_dir);
   let log_path = eukhe_daemon::paths::daemon_log_path(socket, agent_dir);
@@ -124,10 +111,6 @@ fn boot_and_observe(agent_dir: &Path, socket: &Path) -> (Daemon, PathBuf, String
   (daemon, log_path, boot_before)
 }
 
-/// The 17:07 storm, as a regression: a plain boot must not relaunch a
-/// dead descriptor whose journal busy record is hours old — the captured
-/// 93320d14c7d3 shape (busy written at 12:02, read at the 17:07 boot)
-/// resurrects on the unpatched base as a registered worker.
 #[test]
 fn plain_boot_parks_stale_busy_evidence() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -168,7 +151,6 @@ fn plain_boot_parks_stale_busy_evidence() {
     listed.is_empty(),
     "the parked session must not come back as a worker"
   );
-  // Preserve the session file: the park never touches it.
   assert_eq!(
     std::fs::read(&fixture.session_file).expect("session bytes"),
     fixture.session_bytes,
@@ -176,10 +158,6 @@ fn plain_boot_parks_stale_busy_evidence() {
   );
 }
 
-/// The stopped-session resurrection, as a regression: even FRESH busy
-/// evidence must not revive a session whose durable state is the stop
-/// lifecycle's `archived` belt (#2592) — the captured zombie shape (a
-/// fleet lane stopped at 15:57, journal still busy from its last turn).
 #[test]
 fn plain_boot_never_revives_a_stopped_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -217,7 +195,6 @@ fn plain_boot_never_revives_a_stopped_session() {
     workers_registered_since(&log_path, &boot_before).is_empty(),
     "the stopped session resurrected as a worker"
   );
-  // The archived belt survives the boot untouched.
   assert_eq!(
     std::fs::read(&fixture.session_file).expect("session bytes"),
     fixture.session_bytes,
@@ -225,9 +202,6 @@ fn plain_boot_never_revives_a_stopped_session() {
   );
 }
 
-/// The storm-cycle breaker, as a regression: a descriptor the supervisor
-/// already gave up on (`lifecycle: failed`) never relaunches at a later
-/// boot — the give-up verdict is durable (the 12:00 → 17:07 recurrence).
 #[test]
 fn plain_boot_never_revives_a_given_up_worker() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -267,11 +241,6 @@ fn plain_boot_never_revives_a_given_up_worker() {
   );
 }
 
-/// The gate keeps the genuine case: a worker whose journal proves live
-/// work that just crashed — fresh busy evidence, an active session, no
-/// give-up, no lease holder — still relaunches at a plain boot (the
-/// no-false-negative half of #2584's contract, driven through the same
-/// captured fixture shape the park regressions use).
 #[test]
 fn plain_boot_still_revives_fresh_busy_evidence() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -318,11 +287,6 @@ fn plain_boot_still_revives_fresh_busy_evidence() {
   }
 }
 
-/// Regression (`laws/worker_lifecycle.bend` F4, user decision Q4): a boot
-/// revival whose relaunch failed was logged and dropped, so the session's
-/// interrupted work never resumed. Here the first relaunch fails (the
-/// session's working directory does not exist yet); once it exists, the
-/// retry under the restart budget revives the worker.
 #[test]
 fn a_failed_boot_revival_retries_under_the_restart_budget() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -372,14 +336,6 @@ fn a_failed_boot_revival_retries_under_the_restart_budget() {
   }
 }
 
-/// Regression (`laws/worker_lifecycle.bend` F4, user decisions Q4 and
-/// Q10): a live worker the boot could not reach (here a process that holds
-/// the worker socket but never answers the worker auth) was logged and
-/// dropped, so its session never came back while the process kept it.
-/// The boot now stops that process (identity-gated) before it relaunches
-/// the session under the restart budget.
-// Linux-only: the stop is a pidfd-pinned signal; without pidfds (macOS) the
-// daemon never signals the unverifiable holder, so no relaunch beside it.
 #[cfg(target_os = "linux")]
 #[test]
 fn an_unreachable_live_worker_is_stopped_then_relaunched() {
@@ -388,8 +344,6 @@ fn an_unreachable_live_worker_is_stopped_then_relaunched() {
   let agent_dir = dir.path().join("agent");
   let busy_at = eukhe_daemon::util::now_iso();
   let fixture = write_revival_fixture(dir.path(), &agent_dir, &socket, "active", "ready", &busy_at);
-  // The unreachable holder: a live process recorded as the worker, and a
-  // listener on the worker socket that drops every connection.
   let holder = std::process::Command::new("sleep")
     .arg("600")
     .spawn()
@@ -397,7 +351,6 @@ fn an_unreachable_live_worker_is_stopped_then_relaunched() {
   let holder_pid = holder.id();
   let start_id =
     eukhe_daemon::lease::get_process_start_id(holder_pid).expect("the holder's start id");
-  // Reap the holder as soon as it dies (a zombie would read alive).
   let holder_exit = std::thread::spawn(move || {
     let mut holder = holder;
     holder.wait().expect("wait for the holder")
@@ -439,7 +392,6 @@ fn an_unreachable_live_worker_is_stopped_then_relaunched() {
     );
     std::thread::sleep(Duration::from_millis(50));
   }
-  // The relaunched worker binds the path only once no listener answers.
   std::fs::remove_file(&worker_socket).expect("unlink the holder's socket");
 
   let deadline = Instant::now() + Duration::from_secs(30);

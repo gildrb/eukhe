@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW lines_entry_malformed_unless_load
-#
-# PROOF: `L` is no plan (its runs do not read), so the entry reads a
-# projection, and the projection's decoder reads only a spelled projection
-# that fits (fdx_proj); when it reads none the entry answers the
-# projection's error, which the premise excludes.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/ffi_doc_lines.bend as Fdl

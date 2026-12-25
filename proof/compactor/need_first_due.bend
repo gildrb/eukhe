@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW need_first_due
-# Under the mark a waiting turn's queue reads the view's leading lines
-# before it, so every node it starts is such a line, unbuilt
-# (LA.pc.cand_ok); each of them is a line of the whole view (nfd.has).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/info.bend as OInfo
@@ -28,7 +23,6 @@ def nfd.has.keep(go: Bool, +due: Nat, +h: ONode.Node, +rest: List<&2, ONode.Node
     case True{}:
       nfd.or(ONode.Node.eq(h, n), ONode.Nodes.has(OQueue.lines.before(due, rest), n), ONode.Nodes.has(rest, n), e, ih)
 
-# a leading line before the mark is a line of the view
 def nfd.has(v: List<&2, ONode.Node>, +due: Nat, +n: ONode.Node, e: {ONode.Nodes.has(OQueue.lines.before(due, v), n) == True{} : Bool}) -> {ONode.Nodes.has(v, n) == True{} : Bool}:
   match v:
     case Nil{}:
@@ -36,7 +30,6 @@ def nfd.has(v: List<&2, ONode.Node>, +due: Nat, +n: ONode.Node, e: {ONode.Nodes.
     case +h <> +rest:
       nfd.has.keep(Nat.is_lt(ONode.Node.start(h), due), due, h, rest, n, e, hr => nfd.has(rest, due, n, hr))
 
-# nodes that are unbuilt lines before the mark are unbuilt lines of the view
 def nfd.needed(+info: OInfo.Info, +v: List<&2, ONode.Node>, +due: Nat, ns: List<&2, ONode.Node>, e: {C.needed(info, OQueue.lines.before(due, v), ns) == True{} : Bool}) -> {C.needed(info, v, ns) == True{} : Bool}:
   match ns:
     case Nil{}:

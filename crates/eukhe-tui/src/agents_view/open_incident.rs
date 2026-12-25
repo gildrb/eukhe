@@ -56,8 +56,6 @@ impl OpenedRow {
 }
 
 impl AgentsViewMode {
-  /// Feed publication derives only the two return targets, not a second
-  /// copy of the roster/catalog. Selection state is applied at key time.
   pub(super) fn rebuild_return_targets(&mut self, records: &[UnifiedRecord]) {
     self.return_chat = self
       .options
@@ -98,15 +96,11 @@ impl AgentsViewMode {
       RowKind::SubagentSummary => return self.toggle_subagent_list(self.selected),
       RowKind::Agent => (row, Vec::new()),
       RowKind::Subagent => {
-        // Drill-in carries the child's ancestor chain so the tree
-        // re-expands to its row on return.
         let parent = row.parent_identity.as_deref();
         let ancestors = ancestor_session_ids(&self.rows, parent);
         let target = if row.has_session_field() {
           row
         } else {
-          // A child without its own runtime opens the top-level
-          // ancestor, keeping the child selected on return.
           let Some(root) =
             ancestor_rows(&self.rows, parent).find(|parent| parent.kind == RowKind::Agent)
           else {
@@ -119,8 +113,6 @@ impl AgentsViewMode {
         };
         (target, ancestors)
       }
-      // A program row is read-only context: the open action never
-      // fires on it.
       RowKind::Code => return,
     };
     let Some(session) = SessionTarget::from_summary(&target.summary) else {
@@ -147,8 +139,6 @@ impl AgentsViewMode {
     let target = match row.kind {
       RowKind::Agent => row.identity.as_str(),
       RowKind::SubagentSummary | RowKind::Subagent => row.parent_identity.as_deref()?,
-      // Unreachable (code rows are not selectable), exhaustive by
-      // the match rule.
       RowKind::Code => return None,
     };
     self
@@ -159,8 +149,6 @@ impl AgentsViewMode {
   }
 
   pub(super) fn cycle_program_for_selected(&mut self) {
-    // TS :1701-1708: no target, or a target whose children carry no
-    // code, is the same report.
     let Some(target) = self.program_target().map(str::to_string) else {
       self.set_status("No program recorded for these subagents");
       return;
@@ -169,8 +157,6 @@ impl AgentsViewMode {
     if !self.program_shown_parents.remove(&target) {
       self.program_shown_parents.insert(target);
     }
-    // `rebuild_rows` ends with TS `syncSelectedRowState`, so the
-    // selection re-resolves onto its row through the rebuild.
     self.rebuild_rows();
   }
 
@@ -192,8 +178,6 @@ impl AgentsViewMode {
     }
     self.scope_popped = pop;
     let Some(opened) = self.scope_return.clone() else {
-      // No runtime to return to: the flow reopens the view (TS
-      // scope_back without a return chat continues the loop).
       self.running = false;
       return;
     };
@@ -221,8 +205,6 @@ impl AgentsViewMode {
     true
   }
 
-  /// Open an attach of a live session, carrying its roster depth,
-  /// children, and cwd when the roster knows it.
   fn open_attached(&mut self, mut opened: OpenedRow) {
     opened.selected_row_identity = self.selected_identity.clone().unwrap_or_default();
     opened.selected_key = self.selected_key.clone().unwrap_or_default();
@@ -230,9 +212,6 @@ impl AgentsViewMode {
     self.running = false;
   }
 
-  /// Apply a background poll without resurrecting a notice dismissed while
-  /// it ran. A changed dismissal horizon re-derives on the worker, using
-  /// the newly read window rather than rereading consumed bytes.
   pub(super) fn apply_incident_refresh(
     &mut self,
     result: Result<Box<crate::incident_notices::IncidentNoticeState>, String>,
@@ -247,8 +226,6 @@ impl AgentsViewMode {
           state.notice.clone_from(&self.incident_notice_state.notice);
         }
         let previous = std::mem::replace(&mut self.incident_notice_state, *state);
-        // The last owner of a retired log window may free thousands of
-        // parsed JSON records. Retire that allocation off the UI thread.
         tokio::task::spawn_blocking(move || drop(previous));
         rederive
       }
@@ -284,8 +261,6 @@ impl AgentsViewMode {
         ),
       ));
     }
-    // Wrap instead of truncating, so the pointer to the incident CLI
-    // stays readable; `Math.max(1, width - 1)`.
     let wrap_width = width.saturating_sub(1).max(1);
     messages
       .into_iter()
@@ -298,9 +273,6 @@ impl AgentsViewMode {
   }
 }
 
-/// The UI only snapshots shared entries and small display metadata. File
-/// reads, parsing, sorting and incident classification run on the blocking
-/// pool; this run's sender cannot publish into a later view.
 pub(super) fn spawn_incident_refresh(
   mode: &mut AgentsViewMode,
   tx: tokio::sync::mpsc::UnboundedSender<super::UiInput>,
@@ -317,8 +289,6 @@ pub(super) fn spawn_incident_refresh(
           .map_or(0, |duration| duration.as_millis() as i64);
         crate::incident_notices::refresh_incident_notice_state(&mut state, &log_path, now_ms);
       }
-      // If the view left, the failed send also frees this snapshot on
-      // the blocking pool rather than on a shared async worker.
       let _ = tx.send(super::UiInput::IncidentsLoaded(Ok(Box::new(state))));
     })
     .await;

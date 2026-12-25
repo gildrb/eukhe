@@ -1,33 +1,10 @@
-# ffi_workflow: the entry of the compiled Bend core for a dynamic
-# workflow run (crates/eukhe-core/src/durable/workflow): the admission of
-# one `agent()` call (bend/workflow.bend `admit`) and a run's limits
-# (`effective`). The codec is the wire format of bend/wire.bend:
-#
-#   request  0, Admit | 1, Limits
-#   Admit    prior: Maybe<Sts>, k: Nat, rows: List<Row>, pool: Pool
-#   Row      key: Nat, Sts
-#   Sts      0 queued | 1 running | 2 done | 3 failed | 4 cancelled
-#            | 5 cached
-#   Pool     taken: Nat, left: Nat
-#   Limits   concurrency: Nat, max agents: Nat, cap: Nat (0: no cap)
-#   reply    to Admit: the decision (0 ended | 1 reattach | 2 i: reuse
-#            row i | 3 spawn | 4 refused), then the pool; to Limits:
-#            concurrency, max agents
-#
-# A malformed request, or one with input left over, answers the wire's
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./workflow.bend as M
 
-# A request: an agent call's admission, or a run's limits.
 type Req is Data:
   AdmitReq{prior: Maybe<&2, M.Sts>, k: Nat, rows: List<&2, M.Row>, pool: M.Pool}
   LimitsReq{conc: Nat, max: Nat, cap: Nat}
-
-# Encoders
-# --------
 
 def put_sts(s: M.Sts, rest: String) -> String:
   match s:
@@ -89,9 +66,6 @@ def put_limits(l: M.Limits, rest: String) -> String:
   match l:
     case M.Limits{c, m}:
       W.put_nat(c, W.put_nat(m, rest))
-
-# Decoders
-# --------
 
 def get_sts.tag(n: Nat, s: String) -> W.Dec<M.Sts>:
   match n:
@@ -262,8 +236,6 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
 
-# The replies, as the Rust Reader reads them
-
 def get_admit.reuse(r: W.Dec<Nat>) -> W.Dec<M.Admit>:
   match r:
     case W.Got{i, s}:
@@ -338,10 +310,6 @@ def get_limits.go(r: W.Dec<Nat>) -> W.Dec<M.Limits>:
 def get_limits(s: String) -> W.Dec<M.Limits>:
   get_limits.go(W.get_nat(s))
 
-# The entry
-# ---------
-
-# The model's answer to a request, encoded.
 def answer(r: Req) -> String:
   match r:
     case AdmitReq{prior, k, rows, p}:
@@ -349,7 +317,6 @@ def answer(r: Req) -> String:
     case LimitsReq{c, m, cap}:
       put_limits(M.effective(M.Limits{c, m}, cap), "")
 
-# the answer, when nothing is left of the input
 def ffi.end(done: Bool, r: Req) -> String:
   match done:
     case True{}:
@@ -364,6 +331,5 @@ def ffi.go(d: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("workflow: malformed request")
 
-# One request: an agent call's admission, or a run's limits.
 def ffi(input: String) -> String:
   ffi.go(get_req(input))

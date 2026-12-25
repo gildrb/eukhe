@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW command_key_follows_menu
-#
-# PROOF of LAW command_key_follows_menu: the line's words are pre's words
-# and p (nm_words_last), so the menu and the key both act at the walk of
-# pre's words (nm_menu_pre, nm_key_pre); a children menu of q comes only
-# from a walk at q (nm_key_kids), whose key is the row of the selection
-# at q, which is cmd_key_at (nm_key_row).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/named.bend as CommandNamed

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_fit_full_trims
-#
-# PROOF: the code's budget test is R8's (LFit.rpf.fits); over it with a conversation the search starts at R8's middle (LFit.rpf.mid).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/walk.bend as RefinePlanWalk

@@ -29,14 +29,8 @@ mod definitions;
 
 pub use definitions::{APP_KEYBINDINGS, TUI_KEYBINDINGS};
 
-/// A legacy `keybindings.json`: the keys per action id (an empty list
-/// disables the action).
 pub type KeybindingsConfig = BTreeMap<String, Vec<String>>;
 
-/// A parsed key id (TS `parseKeyId`): the modifier set plus the base key,
-/// lowercase, so matching is case- and order-insensitive exactly like
-/// `matchesKey` (a config value `Ctrl+O` matches the `ctrl+o` a key event
-/// decodes to; `ctrl+shift+down` matches the event id `shift+ctrl+down`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct ParsedKeyId {
   key: String,
@@ -46,9 +40,6 @@ struct ParsedKeyId {
   super_key: bool,
 }
 
-/// TS `parseKeyId`: split on `+`, the last part is the key, the rest are
-/// modifiers; `esc` and `escape` name the same key. An empty key id or
-/// trailing `+` parses to `None` (never matches).
 fn parse_key_id(id: &str) -> Option<ParsedKeyId> {
   let parts: Vec<&str> = id.split('+').collect();
   let raw_key = parts.last()?.trim().to_lowercase();
@@ -78,8 +69,6 @@ fn parse_key_id(id: &str) -> Option<ParsedKeyId> {
   Some(parsed)
 }
 
-/// The legacy pre-namespaced keybinding ids and their current names (TS
-/// `KEYBINDING_NAME_MIGRATIONS` in `coding-agent/src/core/keybindings.ts`).
 pub const KEYBINDING_NAME_MIGRATIONS: &[(&str, &str)] = &[
   ("app.message.dequeue", "app.message.navigateOlder"),
   ("cursorUp", "tui.editor.cursorUp"),
@@ -150,15 +139,8 @@ fn legacy_migration(id: &str) -> Option<&'static str> {
     .map(|(_, current)| *current)
 }
 
-/// The config object as an ordered entry list (`serde_json` maps sort keys,
-/// so the TS object order -- definition ids first, extras sorted after -- is
-/// carried by this vector).
 pub type OrderedConfig = Vec<(String, serde_json::Value)>;
 
-/// TS `migrateKeybindingsConfig`: rename legacy ids (a legacy entry is
-/// dropped when its current name also exists) and order the object with
-/// known ids first in definition order, extras sorted after. Values are
-/// carried over unchanged (filtering happens in [`to_keybindings_config`]).
 fn migrate_keybindings_config(raw: &serde_json::Map<String, serde_json::Value>) -> OrderedConfig {
   let mut config: OrderedConfig = Vec::new();
   for (key, value) in raw {
@@ -167,7 +149,6 @@ fn migrate_keybindings_config(raw: &serde_json::Map<String, serde_json::Value>) 
       continue;
     };
     if raw.contains_key(next_key) {
-      // The current name is authoritative; the legacy entry drops.
       continue;
     }
     config.push((next_key.to_string(), value.clone()));
@@ -175,8 +156,6 @@ fn migrate_keybindings_config(raw: &serde_json::Map<String, serde_json::Value>) 
   order_keybindings_config(config)
 }
 
-/// TS `orderKeybindingsConfig`: known ids first in definition order, the
-/// rest sorted.
 fn order_keybindings_config(mut config: OrderedConfig) -> OrderedConfig {
   let mut ordered: OrderedConfig = Vec::new();
   for (id, _) in definitions() {
@@ -190,9 +169,6 @@ fn order_keybindings_config(mut config: OrderedConfig) -> OrderedConfig {
   ordered
 }
 
-/// TS `toKeybindingsConfig`: a value is a key list only when it is a string
-/// or an array whose every entry is a string (an empty array disables the
-/// binding); anything else drops.
 fn to_keybindings_config(value: &serde_json::Value) -> Option<Vec<String>> {
   match value {
     serde_json::Value::String(key) => Some(vec![key.clone()]),
@@ -207,9 +183,6 @@ fn to_keybindings_config(value: &serde_json::Value) -> Option<Vec<String>> {
   }
 }
 
-/// The legacy `keybindings.json` at `path` (TS `loadFromFile`): legacy
-/// names migrated, then filtered to the well-formed key lists. A missing
-/// file, malformed JSON, or a non-object document read as empty.
 fn load_legacy_config(path: &Path) -> KeybindingsConfig {
   let Some(raw) = std::fs::read(path)
     .ok()
@@ -227,18 +200,11 @@ fn load_legacy_config(path: &Path) -> KeybindingsConfig {
   bindings
 }
 
-/// The definitions in table order (TUI first, then app).
 fn definitions() -> impl Iterator<Item = &'static (&'static str, KeybindingDefinition)> {
   TUI_KEYBINDINGS.iter().chain(APP_KEYBINDINGS.iter())
 }
 
-/// The keys of each definition (in table order) that a legacy
-/// `keybindings.json` gave it (TS `KeybindingsManager.rebuild()`): a user
-/// entry replaces the definition's keys outright; within one default
-/// scope, a key a user entry adds (outside its own defaults) is freed
-/// from the other defaults of that scope. Unknown ids claim nothing.
 fn legacy_resolution(user_bindings: &KeybindingsConfig) -> Vec<(&'static str, Vec<&str>)> {
-  // The scopes of the user entries that add each key.
   let mut added_claims: BTreeMap<&str, Vec<&'static str>> = BTreeMap::new();
   for (id, keys) in user_bindings {
     let Some((_, definition)) = definitions().find(|(known, _)| known == id) else {
@@ -276,19 +242,8 @@ fn legacy_resolution(user_bindings: &KeybindingsConfig) -> Vec<(&'static str, Ve
     .collect()
 }
 
-/// The `bind` commands that reproduce a legacy `keybindings.json` over the
-/// default binds: one for every key whose actions differ from its default
-/// actions, of exactly the actions the legacy file gave it (`""` when
-/// none) -- a rebound action's new key, the default key it left (or that
-/// a `[]` entry emptied), the same-scope default an added key freed. The
-/// file's keys come first, in its order, then the default keys. A key the
-/// file left alone gets no bind, so a key several actions share by
-/// default (Enter, the arrows, Ctrl+O) keeps every action the file did
-/// not take off it.
 #[must_use]
 pub fn legacy_binds(user_bindings: &KeybindingsConfig) -> Vec<Command> {
-  // Per definition: its id, its legacy keys, its default keys (normal
-  // forms).
   let table: Vec<(&str, BTreeSet<String>, BTreeSet<String>)> = legacy_resolution(user_bindings)
     .into_iter()
     .zip(definitions())
@@ -342,21 +297,10 @@ pub fn legacy_binds(user_bindings: &KeybindingsConfig) -> Vec<Command> {
   binds
 }
 
-/// The user binds file in the agent dir.
 const BINDS_FILE: &str = "binds.cfg";
 
-/// The legacy keybindings file `binds.cfg` replaces.
 const LEGACY_FILE: &str = "keybindings.json";
 
-/// The text of `<agentDir>/binds.cfg`, and what went wrong reading it.
-/// When it does not exist and a legacy `keybindings.json` does, the legacy
-/// bindings are imported once: their [`legacy_binds`] are written as a new
-/// `binds.cfg` (never over a file that appeared meanwhile) and
-/// `keybindings.json` stays in place. Once `binds.cfg` exists it is the
-/// only source. A `binds.cfg` that exists but cannot be read binds nothing
-/// (a warning says so); a failed import write still binds the imported
-/// text for this run (a warning says so, and the next start imports
-/// again).
 fn read_binds_file(agent_dir: &Path) -> (String, Option<String>) {
   let path = agent_dir.join(BINDS_FILE);
   match std::fs::read_to_string(&path) {
@@ -395,10 +339,6 @@ fn read_binds_file(agent_dir: &Path) -> (String, Option<String>) {
   (text, warning)
 }
 
-/// A key id in its normal form (the [`parse_key_id`] semantics): the
-/// modifiers in a fixed order, then the key, lowercase; two ids that
-/// match each other have the same normal form. `None` for an id that
-/// never matches.
 fn canonical_key(id: &str) -> Option<String> {
   let parsed = parse_key_id(id)?;
   let mut key = String::new();
@@ -416,54 +356,26 @@ fn canonical_key(id: &str) -> Option<String> {
   Some(key)
 }
 
-/// The key binds: the user binds (`<agentDir>/binds.cfg`, in order), then
-/// the default binds (each definition's default keys run `action <id>`;
-/// the definitions sharing a default key share its bind, and the context
-/// a key is pressed in picks among them). The first bind of a key wins,
-/// so a user bind of a key shadows its default actions, and an empty
-/// bind leaves the key running nothing. Keys are bound and looked up in
-/// their [`canonical_key`] form. The aliases of `binds.cfg` expand a
-/// press.
 #[derive(Debug, Clone)]
 pub struct KeybindingsManager {
-  /// Each user-bound key in bind order: its canonical form and the
-  /// spelling its first bind uses (hint labels; a default key is
-  /// labeled as its definition spells it).
   user_keys: Vec<(String, String)>,
-  /// The presses of `binds` with the `binds.cfg` aliases, as the
-  /// compiled core runs them (`bend/cvar.bend` `press`).
   presses: Presses,
-  /// The actions a press of each bound key runs (none when its
-  /// expansion fails).
   actions: BTreeMap<String, Vec<String>>,
-  /// The agent dir whose `binds.cfg` [`reload`](Self::reload) re-reads.
   agent_dir: Option<PathBuf>,
-  /// What went wrong reading `binds.cfg` ([`Self::warnings`]).
   warnings: Vec<String>,
 }
 
 impl KeybindingsManager {
-  /// The default binds only.
   #[must_use]
   pub fn new() -> Self {
     Self::with_binds(&[], None)
   }
 
-  /// The default binds under the binds a legacy `keybindings.json` with
-  /// `user_bindings` imports to ([`legacy_binds`]).
   #[must_use]
   pub fn with_user_bindings(user_bindings: &KeybindingsConfig) -> Self {
     Self::with_binds(&legacy_binds(user_bindings), None)
   }
 
-  /// The binds of `<agentDir>/binds.cfg` (imported once from a legacy
-  /// `keybindings.json`), remembered for [`reload`](Self::reload). A
-  /// problem reading or importing the file is in
-  /// [`warnings`](Self::warnings). Each line that does not parse is in
-  /// the warnings too. A `bind` whose key does not parse is in the
-  /// warnings. An `action` of a bind or alias body that is not a known
-  /// action is in the warnings. A `set`, `toggle`, `action` or alias
-  /// run at the top level of the file is in the warnings as ignored.
   #[must_use]
   pub fn create(agent_dir: &Path) -> Self {
     let (text, read_warning) = read_binds_file(agent_dir);
@@ -522,22 +434,17 @@ impl KeybindingsManager {
     manager
   }
 
-  /// Re-read `binds.cfg` (a no-op for a manager without an agent dir).
   pub fn reload(&mut self) {
     if let Some(agent_dir) = self.agent_dir.take() {
       *self = Self::create(&agent_dir);
     }
   }
 
-  /// What went wrong reading `binds.cfg` at the last
-  /// [`create`](Self::create) or [`reload`](Self::reload), for the user.
   #[must_use]
   pub fn warnings(&self) -> &[String] {
     &self.warnings
   }
 
-  /// The `bind` and `alias` commands of `script` over the default binds
-  /// (a `binds.cfg` line of any other command binds nothing).
   fn with_binds(script: &[Command], agent_dir: Option<PathBuf>) -> Self {
     let mut binds = Binds::default();
     let mut aliases = Aliases::default();
@@ -606,13 +513,7 @@ impl KeybindingsManager {
     }
   }
 
-  /// The commands a press of `data` runs (`eukhe_bend::rules::cvar`,
-  /// `bend/cvar.bend` `press`): its winning bind expanded with the
-  /// `binds.cfg` aliases; none for an unbound or malformed key.
-  ///
   /// # Errors
-  ///
-  /// The bind runs an alias that cycles or does not exist.
   pub fn press(&self, data: &str) -> Result<Vec<Command>, ExpandError> {
     if let Some(key) = canonical_key(data) {
       self.presses.press(&key)
@@ -621,22 +522,16 @@ impl KeybindingsManager {
     }
   }
 
-  /// TS `matches` (via `matchesKey`): a press of `data` runs the action
-  /// `keybinding`; matching is case- and modifier-order-insensitive.
   #[must_use]
   pub fn matches(&self, data: &str, keybinding: &str) -> bool {
     self.matcher(data)(keybinding)
   }
 
-  /// Resolve a press once when several actions compete for the same key.
   pub(crate) fn matcher(&self, data: &str) -> impl Fn(&str) -> bool + Copy + '_ {
     let actions = canonical_key(data).and_then(|key| self.actions.get(&key));
     move |binding| actions.is_some_and(|ids| ids.iter().any(|id| id == binding))
   }
 
-  /// Keys that run `keybinding`: the definition's default keys in its
-  /// order (as it spells them), then the user bind keys in bind order
-  /// (as the user spells them). Spelled out for [`get_keys`].
   fn bound_keys<'a>(
     &'a self,
     keybinding: &'a str,
@@ -659,9 +554,6 @@ impl KeybindingsManager {
     })
   }
 
-  /// The keys whose press runs the action `keybinding`: the definition's
-  /// default keys in its order (as it spells them), then the user binds'
-  /// keys in bind order (as the user spells them).
   #[must_use]
   pub fn get_keys(&self, keybinding: &str) -> Vec<String> {
     let mut seen = BTreeSet::new();
@@ -671,11 +563,6 @@ impl KeybindingsManager {
       .collect()
   }
 
-  /// Whether `data` is the macOS option-composed form of one of the id's
-  /// bound keys (TS `matches(keyData, id, { optionComposed: true })`:
-  /// Option+S types U+00DF (sharp s) on layouts without option-as-meta, and the
-  /// composed character must toggle like Alt+S; only an alt-only
-  /// binding composes).
   #[must_use]
   pub fn matches_option_composed(&self, data: &str, keybinding: &str) -> bool {
     self.bound_keys(keybinding).any(|(_, key)| {
@@ -687,7 +574,6 @@ impl KeybindingsManager {
     })
   }
 
-  /// The first key of the binding, as it is written.
   #[must_use]
   pub fn first_key(&self, keybinding: &str) -> Option<String> {
     self
@@ -696,27 +582,21 @@ impl KeybindingsManager {
       .map(|(_, label)| label.to_owned())
   }
 
-  /// The first key of the binding, formatted for display.
   pub(crate) fn first_label(&self, keybinding: &str) -> Option<String> {
     self.first_key(keybinding).map(|key| format_key_text(&key))
   }
 
-  /// The first key of the binding, formatted, or the fallback.
   pub(crate) fn key_label_or(&self, keybinding: &str, fallback: &str) -> String {
     self
       .first_label(keybinding)
       .unwrap_or_else(|| fallback.to_owned())
   }
 
-  /// TS `keyText(keybinding)`: every key of the binding formatted and
-  /// joined with "/" ("Esc/Ctrl+C"); an unbound id renders empty.
   #[must_use]
   pub fn key_text(&self, keybinding: &str) -> String {
     format_key_text(&self.get_keys(keybinding).join("/"))
   }
 
-  /// TS `getEffectiveConfig` / `getResolvedBindings`: the effective key
-  /// list per definition id.
   #[must_use]
   pub fn get_effective_config(&self) -> BTreeMap<String, Vec<String>> {
     definitions()
@@ -731,20 +611,13 @@ impl Default for KeybindingsManager {
   }
 }
 
-/// The platform flavor used to label modifier keys in hints (TS
-/// `formatKeyPart`'s `platform` parameter, `process.platform` at the call
-/// sites): macOS terminals send the literal Control key, so `alt` is
-/// labeled `Option` and control is never relabeled as Cmd.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum LabelPlatform {
-  /// `process.platform === "darwin"`: `alt` renders as `Option`.
   Macos,
-  /// Every other platform: `alt` renders as `Alt`.
   Other,
 }
 
 impl LabelPlatform {
-  /// The platform the binary is running on.
   fn host() -> Self {
     if std::env::consts::OS == "macos" {
       Self::Macos
@@ -758,8 +631,6 @@ impl LabelPlatform {
   }
 }
 
-/// The `alt` label hints render on this host, spelled independently of
-/// [`LabelPlatform`] so a test states its expected hint text per host.
 #[cfg(test)]
 pub(crate) const HOST_ALT_LABEL: &str = if cfg!(target_os = "macos") {
   "Option"
@@ -767,15 +638,11 @@ pub(crate) const HOST_ALT_LABEL: &str = if cfg!(target_os = "macos") {
   "Alt"
 };
 
-/// Format a key id for display in hints ("ctrl+o" -> "Ctrl+O", arrows to
-/// glyphs; `alt` renders as `Option` on macOS, `Alt` elsewhere).
 #[must_use]
 pub fn format_key_text(key: &str) -> String {
   format_key_text_on(key, LabelPlatform::host())
 }
 
-/// The platform-explicit form of [`format_key_text`] (TS `formatKeyText(key,
-/// platform)`), so the label choice is testable on every host.
 fn format_key_text_on(key: &str, platform: LabelPlatform) -> String {
   key
     .split('/')
@@ -790,11 +657,7 @@ fn format_key_text_on(key: &str, platform: LabelPlatform) -> String {
           "right" => crate::glyphs::KEY_RIGHT.to_string(),
           "pageUp" => "PageUp".to_string(),
           "pageDown" => "PageDown".to_string(),
-          // macOS labels the modifier after the keyboard row
-          // (Option), like TS formatKeyPart's darwin branch.
           "alt" if platform.is_macos() => "Option".to_string(),
-          // The macOS Cmd key -- a prompt-editor-keybinds label
-          // addition (TS never renders a super binding).
           "super" if platform.is_macos() => "Cmd".to_string(),
           other => {
             let mut c = other.chars();

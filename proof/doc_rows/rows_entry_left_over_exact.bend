@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW rows_entry_left_over_exact: follow the entry's
-# decoders on s, each stage spelled and fitting (as in rows_entry_exact);
-# the left-over error comes only from the last stage with input after the
-# request; a failed stage answers the malformed form, and a whole request
-# an answer that never opens with 'E' (rows_entry_errors' lemmas)
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -17,19 +11,14 @@ import ../base/ffi_doc_lines/exact.bend as Fdx
 import ./rows_entry_exact.bend as RE
 import ./rows_entry_errors.bend as RER
 
-# the law's claim on s
 def rlx.Ex(s: String) -> Type:
   Sigma<&1, &1, DocRows.rows.LeftOver, w => {s == DocRows.rows.spell_left_over(w) : String} & {DocRows.rows.ReqFits(DocRows.rows.left_req(w)) == True{} : Bool}>
 
-# the malformed text is not the left-over text
 def rlx.bad(-s: String, e: {Wr.err("doc_rows: malformed request") == Wr.err("doc_rows: input left over") : String}) -> rlx.Ex(s):
   Fdx.fdx_absurd(rlx.Ex(s), Equal.sym(Bool, False{}, True{}, Equal.cong(String, Bool, z => LawsBase.text_same(z, Wr.err("doc_rows: input left over")), Wr.err("doc_rows: malformed request"), Wr.err("doc_rows: input left over"), e)))
 
-# an answer is not the left-over text
 def rlx.ans(-s: String, -x: String, ok: {LawsBase.wire_opens_err(x) == False{} : Bool}, e: {x == Wr.err("doc_rows: input left over") : String}) -> rlx.Ex(s):
   RER.rer.no(rlx.Ex(s), x, ok, Equal.cong(String, Bool, z => LawsBase.wire_opens_err(z), x, Wr.err("doc_rows: input left over"), e))
-
-# ==== a gate request ====
 
 def rlx.gate_done(+s6: String, -s: String, +raw: Bool, +u8: Bool, +u16: Bool, +nul: Bool,
   e: {s == Wr.put_nat(0n, Wr.put_bool(raw, Wr.put_bool(u8, Wr.put_bool(u16, Wr.put_bool(nul, s6))))) : String},
@@ -88,8 +77,6 @@ def rlx.gate_raw(-s: String, -s2: String, en: {s == Wr.put_nat(0n, s2) : String}
         Wr.get_bool(s3), PWireBoolExact.wr_bool_spec(s3), h)
     case Wr.Bad{}:
       rlx.bad(s, h)
-
-# ==== a view request ====
 
 def rlx.view_done(+s6: String, -s: String, +sel: Dr.Sel, +u8: Bool, +over: Bool, +p: Dl.Proj,
   e: {s == Wr.put_nat(1n, DocRows.rows.spell_sel(sel, Wr.put_bool(u8, Wr.put_bool(over, LawsBase.proj_spell(p, s6))))) : String},
@@ -153,8 +140,6 @@ def rlx.view_sel(-s: String, -s2: String, en: {s == Wr.put_nat(1n, s2) : String}
         fs, Wr.get_bool(s3), PWireBoolExact.wr_bool_spec(s3), h)
     case Wr.Bad{}:
       rlx.bad(s, h)
-
-# ==== the entry ====
 
 def rlx.entry(-s: String, d: Wr.Dec<Nat>, pn: Fdx.fdx_pn(s, d),
   h: {Fdr.run(d) == Wr.err("doc_rows: input left over") : String}) -> rlx.Ex(s):

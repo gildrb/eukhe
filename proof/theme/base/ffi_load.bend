@@ -1,9 +1,3 @@
-# eukhe: lemmas of the theme entry's proofs: one load of the model
-# (bend/theme/resolve.bend) is the load the laws state
-# (spec/theme/wire.bend): the files as the pick sees them, how each file
-# read, the file at an index, the same-palette test, the clashes that warn
-# and the picked file; and the entry spells that load as the laws do
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/color.bend as Co
@@ -15,9 +9,6 @@ import ../../../bend/theme/resolve.bend as TResolve
 import ../../../bend/ffi_theme.bend as FTh
 import ../../../spec/theme/wire.bend as Tw
 import ./ffi_write.bend as LTWrite
-
-# The files as the pick sees them
-# -------------------------------
 
 def tv.ldp(c: Bool, st: Maybe<&2, String>, nm: String, p: TPalette.Parsed) -> {TResolve.ld.body(c, st, nm, p) == Tw.ld.parsed(c, st, nm, p) : TChoice.Ld}:
   match p:
@@ -45,9 +36,6 @@ def tv.lds(ss: List<&2, TResolve.Src>) -> {TResolve.lds(TResolve.seens(ss)) == T
           %tv.lds(t) : {TResolve.ld.of(c, st, TResolve.read.of(b)) <> TResolve.lds(TResolve.seens(t)) == Tw.ld(TResolve.Src{c, st, b}) <> _ : List<&2, TChoice.Ld>}
           %tv.ld(c, st, b) : {TResolve.ld.of(c, st, TResolve.read.of(b)) <> TResolve.lds(TResolve.seens(t)) == _ <> TResolve.lds(TResolve.seens(t)) : List<&2, TChoice.Ld>}
           {==}
-
-# How each file read
-# ------------------
 
 def tv.outp(p: TPalette.Parsed, +rest: String) -> {FTh.put_out(TResolve.out.parsed(p), rest) == Tw.out.of(Some{p}, rest) : String}:
   match p:
@@ -84,9 +72,6 @@ def tv.outs_len(ss: List<&2, TResolve.Src>) -> {List.length(&2, TResolve.Out, TR
           %tv.outs_len(t) : {1n+List.length(&2, TResolve.Out, TResolve.outs(TResolve.seens(t))) == 1n+_ : Nat}
           {==}
 
-# The file at an index
-# --------------------
-
 def tv.at0(s: TResolve.Src, t: List<&2, TResolve.Src>) -> {TResolve.parsed.at(TResolve.seens(s <> t), 0n) == Tw.load.at(s <> t, 0n) : Maybe<&2, TPalette.Parsed>}:
   match s:
     case TResolve.Src{c, st, b}:
@@ -104,9 +89,6 @@ def tv.at(ss: List<&2, TResolve.Src>, k: Nat) -> {TResolve.parsed.at(TResolve.se
       tv.at0(s, t)
     case s <> t 1n+p:
       tv.at(t, p)
-
-# The same palette
-# ----------------
 
 def tv.rgb(a: Co.Rgb, b: Co.Rgb) -> {Co.eq(a, b) == Tw.eq.rgb(a, b) : Bool}:
   match a b:
@@ -199,9 +181,6 @@ def tv.same(a: Maybe<&2, TPalette.Parsed>, b: Maybe<&2, TPalette.Parsed>) -> {TR
     case Some{x} Some{y}:
       tv.painted(x, y)
 
-# The clashes that warn
-# ---------------------
-
 def tv.keep(b: Bool, at: Nat, w: Nat, rest: List<&2, TChoice.Clash>) -> {TResolve.warns.keep(b, TChoice.Clash{at, w}, rest) == Tw.warns.if(b, at, w, rest) : List<&2, TChoice.Clash>}:
   match b:
     case True{}:
@@ -224,9 +203,6 @@ def tv.warns(+ss: List<&2, TResolve.Src>, cs: List<&2, TChoice.Clash>) -> {TReso
           %tv.same(TResolve.parsed.at(xs, at), TResolve.parsed.at(xs, w)) : {lhs == Tw.warns.if(_, at, w, TResolve.warns(xs, t)) : List<&2, TChoice.Clash>}
           tv.keep(TResolve.same.at(TResolve.parsed.at(xs, at), TResolve.parsed.at(xs, w)), at, w, TResolve.warns(xs, t))
 
-# The picked file
-# ---------------
-
 def tv.picked_if(b: Bool, +ss: List<&2, TResolve.Src>, +id: U32) -> {TResolve.picked.at(TResolve.seens(ss), b, id) == Tw.picked.if(b, ss, id) : Maybe<&2, TPalette.Parsed>}:
   match b:
     case True{}:
@@ -236,9 +212,6 @@ def tv.picked_if(b: Bool, +ss: List<&2, TResolve.Src>, +id: U32) -> {TResolve.pi
 
 def tv.picked(+ss: List<&2, TResolve.Src>, +id: U32) -> {TResolve.picked(TResolve.seens(ss), id) == Tw.picked(ss, id) : Maybe<&2, TPalette.Parsed>}:
   tv.picked_if(U32.is_lt(id, 3), ss, id)
-
-# One load, spelled
-# -----------------
 
 def tv.pick(+ss: List<&2, TResolve.Src>, p: TChoice.Pick) -> {FTh.put_resolved(TResolve.resolve.pick(TResolve.seens(ss), p)) == Tw.answer.pick(ss, p) : String}:
   match p:
@@ -262,7 +235,6 @@ def tv.pick(+ss: List<&2, TResolve.Src>, p: TChoice.Pick) -> {FTh.put_resolved(T
           %LTWrite.tw.mcause(c, Wr.put_nat(List.length(&2, TChoice.Clash, ws), FTh.put_clashes.items(ws, tail2))) : {lhs == Wr.put_u32(id, Wr.put_bool(w, _)) : String}
           {==}
 
-# a load: the model's, spelled by the entry, is the laws'
 def tv.resolve(+n: String, +ss: List<&2, TResolve.Src>) -> {FTh.put_resolved(TResolve.resolve(n, ss)) == Tw.answer.pick(ss, TChoice.pick(Tw.lds(ss), n)) : String}:
   %tv.lds(ss) : {FTh.put_resolved(TResolve.resolve(n, ss)) == Tw.answer.pick(ss, TChoice.pick(_, n)) : String}
   tv.pick(ss, TChoice.pick(TResolve.lds(TResolve.seens(ss)), n))

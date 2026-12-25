@@ -17,7 +17,6 @@ use crate::utils::sanitize_unicode::sanitize_surrogates;
 use crate::utils::text::{get_system_message_text, render_system_message_update, MessageContent};
 use crate::utils::transcript::get_current_tools;
 
-/// TS `buildChatPayload`: the SDK-style payload, keys in TS insertion order.
 pub(super) fn build_chat_payload(
   model: &Model,
   context_messages: &[Message],
@@ -50,8 +49,6 @@ pub(super) fn build_chat_payload(
       None,
     )
     .map_err(thrown)?;
-    // TS `toFunctionTools`: parameters are plain JSON. Mistral sends
-    // the strict field even when the provider takes only loose tools.
     let tools = current_tools
       .iter()
       .map(|tool| function_tool(tool, &strict_plan, /*include_strict*/ true))
@@ -112,7 +109,6 @@ fn image_url(mime_type: &str, data: &str) -> String {
   format!("data:{mime_type};base64,{data}")
 }
 
-/// TS `toChatMessages`.
 pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> Vec<JsonValue> {
   messages
     .iter()
@@ -154,7 +150,6 @@ pub(super) fn to_chat_messages(messages: &[Message], supports_images: bool) -> V
     .collect()
 }
 
-/// The assistant branch of TS `toChatMessages`; `None` when nothing replays.
 fn assistant_message(assistant: &AssistantMessage) -> Option<JsonValue> {
   let mut content_parts = Vec::new();
   let mut tool_calls = Vec::new();
@@ -225,7 +220,6 @@ fn tool_result_message(message: &ToolResultMessage, supports_images: bool) -> Js
   })
 }
 
-/// TS `buildToolResultText`.
 fn build_tool_result_text(
   text: &str,
   has_images: bool,
@@ -250,7 +244,6 @@ fn build_tool_result_text(
   format!("{error_prefix}{suffix}")
 }
 
-/// TS `mapToolChoice` for a truthy choice.
 fn map_tool_choice(choice: &JsonValue) -> Result<Option<JsonValue>, Thrown> {
   if let JsonValue::String(name) = choice {
     if matches!(name.as_str(), "auto" | "none" | "any" | "required") {
@@ -286,17 +279,12 @@ fn map_tool_choice(choice: &JsonValue) -> Result<Option<JsonValue>, Thrown> {
   Ok(Some(json!({ "type": "function", "function": function })))
 }
 
-/// TS `remapMistralProperty`: move `source` to `target` (appended unless
-/// `target` exists), keeping the order of the other keys.
 fn remap_property(record: &mut JsonObject, source: &str, target: &str) {
   if let Some(value) = record.shift_remove(source) {
-    // JS assigns `target` before deleting `source`: a new key lands after
-    // the existing ones, an existing key keeps its position.
     record.insert(target.to_owned(), value);
   }
 }
 
-/// TS `{ ...value }` of a non-null, non-undefined JSON value.
 fn spread(value: &JsonValue) -> JsonObject {
   match value {
     JsonValue::Object(object) => object.clone(),
@@ -327,7 +315,6 @@ fn property_read_error(value: &JsonValue, property: &str) -> Option<Thrown> {
   })
 }
 
-/// TS `toMistralWirePayload`.
 pub(super) fn to_mistral_wire_payload(payload: &JsonValue) -> Result<JsonObject, Thrown> {
   if let Some(error) = property_read_error(payload, "messages") {
     return Err(error);
@@ -383,7 +370,6 @@ pub(super) fn to_mistral_wire_payload(payload: &JsonValue) -> Result<JsonObject,
   Ok(wire_payload)
 }
 
-/// TS `toMistralWireMessage`.
 fn to_mistral_wire_message(message: &JsonValue) -> Result<JsonValue, Thrown> {
   if let Some(error) = property_read_error(message, "content") {
     return Err(error);
@@ -398,7 +384,6 @@ fn to_mistral_wire_message(message: &JsonValue) -> Result<JsonValue, Thrown> {
   Ok(JsonValue::Object(wire_message))
 }
 
-/// TS `toMistralWireContentChunk`.
 fn to_mistral_wire_content_chunk(chunk: &JsonValue) -> JsonValue {
   let mut wire_chunk = spread(chunk);
   for (source, target) in [

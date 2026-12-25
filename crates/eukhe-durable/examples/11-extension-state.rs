@@ -1,6 +1,3 @@
-//! An extension that keeps its own per-conversation document.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 11-extension-state
 use std::io::Write;
 use std::sync::Arc;
 
@@ -40,8 +37,6 @@ struct TodoList {
   items: Vec<String>,
 }
 
-// A todo list per conversation. Rewindable with `AsOf`, so a fork starts with
-// the todos its parent had at the fork entry.
 static TODOS: RewindableConversationDoc<TodoList> = match RewindableConversationDoc::define(
   DocDefinition {
     kind: "example.todos",
@@ -56,9 +51,6 @@ static TODOS: RewindableConversationDoc<TodoList> = match RewindableConversation
   Err(_) => panic!("example.todos has a valid version"),
 };
 
-// The tool writes the document; the section shows it to the model before
-// every request. Nothing needs to create it up front: tx.doc() creates it on
-// first write, and the section treats a missing document as an empty list.
 fn todo_extension() -> Arc<Extension> {
   define_extension(Extension {
     tools: vec![define_tool(ToolRegistration::new(
@@ -114,11 +106,7 @@ fn todo_extension() -> Arc<Extension> {
   })
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -184,8 +172,6 @@ pub async fn run(
     )
   )?;
 
-  // The next request's system prompt carries the list. The first system
-  // message only announced the todo tool; no section had text yet.
   root
     .submit(InputSubmissionDraft::new("What is next?"), context)
     .await?
@@ -203,7 +189,6 @@ pub async fn run(
     let Message::System(message) = message.as_ref() else {
       continue;
     };
-    // `undefined` fields are left out, as JSON drops them.
     let mut shown = serde_json::Map::new();
     if let Some(sections) = &message.sections {
       shown.insert("sections".to_owned(), serde_json::to_value(sections)?);

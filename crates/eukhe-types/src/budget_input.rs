@@ -1,45 +1,31 @@
 use crate::budget::{BudgetDimension, BudgetLimits, LimitValue, RunLimits, BUDGET_AMOUNT_MAX};
 
-/// The keys of `/budget set` and `/budget add`, as their errors list them.
 const KEYS: &str = "cost=<dollars>, tokens=<n>, time=<duration>, calls=<n>, requests=<n>";
 
-/// Why typed text is not a budget amount. `name` is what the user typed
-/// the value for: a flag (`--budget-cost`) or a key (`cost`).
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum BudgetTextError {
-  /// The value does not read as an amount of its dimension.
   #[error("{name} \"{value}\": expected {expected}")]
   Malformed {
     name: String,
     value: String,
     expected: &'static str,
   },
-  /// The value reads as zero.
   #[error("{name} \"{value}\": a budget amount is more than zero")]
   Zero { name: String, value: String },
-  /// The value is past what a budget holds.
   #[error("{name} \"{value}\": a budget holds at most {max}")]
   TooLarge {
     name: String,
     value: String,
     max: String,
   },
-  /// A word of `/budget set` or `/budget add` that is not `key=value`
-  /// with a known key.
   #[error("\"{word}\": expected one of {KEYS}")]
   UnknownWord { word: String },
-  /// A key given more than once.
   #[error("{name} is given twice")]
   Repeated { name: String },
-  /// No `key=value` word at all.
   #[error("name at least one of {KEYS}")]
   NoAmount,
 }
 
-/// `number` (`digits` or `digits.digits`) times `scale`, rounded up and
-/// saturating; `None` when it is not such a number. A number starts with
-/// a digit: `.50` is what an unquoted `$1.50` leaves of itself in a
-/// shell, and must not read as half a dollar.
 fn scaled(number: &str, scale: u64) -> Option<u128> {
   let (whole, fraction) = match number.split_once('.') {
     Some((whole, fraction)) if !fraction.is_empty() => (whole, fraction),
@@ -57,8 +43,6 @@ fn scaled(number: &str, scale: u64) -> Option<u128> {
         .saturating_add(u128::from(byte - b'0'))
     })
   };
-  // Twelve fraction digits are past every scale's precision: the rest
-  // only decides the rounding.
   let (kept, rest) = fraction.split_at(fraction.len().min(12));
   let numerator = value(kept) * u128::from(scale);
   let denominator = 10_u128.pow(u32::try_from(kept.len()).unwrap_or(0));
@@ -71,8 +55,6 @@ fn scaled(number: &str, scale: u64) -> Option<u128> {
   )
 }
 
-/// `text` without its last character when that is `suffix` in either
-/// case.
 fn strip_unit(text: &str, suffix: char) -> Option<&str> {
   let last = text.chars().next_back()?;
   last
@@ -80,7 +62,6 @@ fn strip_unit(text: &str, suffix: char) -> Option<&str> {
     .then(|| &text[..text.len() - last.len_utf8()])
 }
 
-/// A whole number (no fraction, no unit).
 fn whole(text: &str) -> Option<u128> {
   if text.contains('.') {
     None
@@ -89,13 +70,7 @@ fn whole(text: &str) -> Option<u128> {
   }
 }
 
-/// The amount of `dimension` that `text` names, in the dimension's stored
-/// unit; `name` is what the user typed it for.
-///
 /// # Errors
-///
-/// Text that is not an amount of the dimension, zero, or an amount past
-/// [`BUDGET_AMOUNT_MAX`]: the error names `name` and the text.
 pub fn parse_amount(
   dimension: BudgetDimension,
   name: &str,
@@ -167,12 +142,7 @@ pub fn parse_amount(
   }
 }
 
-/// A limit the principal sets for `dimension`: an amount
-/// ([`parse_amount`]) or `unlimited`.
-///
 /// # Errors
-///
-/// What [`parse_amount`] refuses, `unlimited` aside.
 pub fn parse_limit(
   dimension: BudgetDimension,
   name: &str,
@@ -184,9 +154,6 @@ pub fn parse_limit(
   parse_amount(dimension, name, text).map(LimitValue::At)
 }
 
-/// The `key=value` words of `/budget set`, `/budget add` and `/b`:
-/// `cost`, `tokens`, `time`, `calls` and `requests`, any subset, each at
-/// most once; `unlimited` only where `unlimited` is a limit (`set`).
 fn assignments(
   text: &str,
   read: impl Fn(BudgetDimension, &str, &str) -> Result<LimitValue, BudgetTextError>,
@@ -211,7 +178,6 @@ fn assignments(
   Ok(limits)
 }
 
-/// The dimension a `key=value` key names.
 #[must_use]
 pub fn key_dimension(key: &str) -> Option<BudgetDimension> {
   const DIMENSIONS: [(&str, BudgetDimension); 5] = [
@@ -226,12 +192,7 @@ pub fn key_dimension(key: &str) -> Option<BudgetDimension> {
     .find_map(|&(name, dimension)| (key == name).then_some(dimension))
 }
 
-/// The `key=value` words of `/budget add`: amounts only.
-///
 /// # Errors
-///
-/// A word that is not `key=value` with one of the five keys, a key given
-/// twice, no word at all, or a value [`parse_amount`] refuses.
 pub fn parse_assignments(text: &str) -> Result<BudgetLimits, BudgetTextError> {
   assignments(text, |dimension, key, value| {
     parse_amount(dimension, key, value).map(LimitValue::At)
@@ -239,12 +200,7 @@ pub fn parse_assignments(text: &str) -> Result<BudgetLimits, BudgetTextError> {
   .map(|limits| limits.counted())
 }
 
-/// The `key=value` words of `/budget set`: each an amount or
-/// `unlimited`.
-///
 /// # Errors
-///
-/// As [`parse_assignments`]; `unlimited` is a value here.
 pub fn parse_limits(text: &str) -> Result<RunLimits, BudgetTextError> {
   assignments(text, parse_limit)
 }

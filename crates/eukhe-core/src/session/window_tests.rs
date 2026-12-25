@@ -13,7 +13,6 @@ fn fixture() -> String {
     parent = id;
   }
   rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-  // A sibling compaction must not replace the one on the active path.
   rows.push(json!({"type":"compaction","id":"sibling","parentId":"u0","summary":"wrong","firstKeptEntryId":"u0","tokensBefore":999}));
   rows.push(json!({"type":"message","id":"leaf","parentId":"compact","message":{"role":"user","content":"latest","timestamp":0}}));
   rows.into_iter().map(|row| row.to_string() + "\n").collect()
@@ -53,8 +52,6 @@ fn older_path_stats_fold_child_usage_attributions() {
     .collect();
   std::fs::write(&path, &body).unwrap();
   let store = WindowedSessionStore::open(&path).unwrap().unwrap();
-  // The discarded assistant reports the aggregate (150/15/5, $0.165),
-  // never the raw row (100/10/5, $0.11) and never raw-plus-child.
   let stats = store.older_path_stats();
   assert_eq!(stats.assistant_messages, 1);
   assert_eq!(stats.user_messages, 210);
@@ -103,8 +100,6 @@ fn older_path_stats_keep_a_targets_last_aggregate() {
   std::fs::write(&path, &body).unwrap();
   let store = WindowedSessionStore::open(&path).unwrap().unwrap();
   let stats = store.older_path_stats();
-  // The LAST aggregate (the walk keeps the newest-first first-seen)
-  // folds the row.
   assert!((stats.cost - 0.198).abs() < 1e-9);
 }
 
@@ -135,8 +130,6 @@ fn older_path_stats_skip_malformed_aggregates() {
   std::fs::write(&path, &body).unwrap();
   let store = WindowedSessionStore::open(&path).unwrap().unwrap();
   let stats = store.older_path_stats();
-  // The malformed aggregate never folds (the raw row's $0.125 stays
-  // the counted bill).
   assert!((stats.cost - 0.125).abs() < 1e-9);
 }
 
@@ -155,8 +148,6 @@ fn boundary_model_is_the_prefixs_newest_model_change_not_the_leafs() {
     parent = id;
   }
   rows.push(json!({"type":"compaction","id":"compact","parentId":parent,"summary":"summary","firstKeptEntryId":"u210","tokensBefore":999}));
-  // A switch AFTER the boundary: the retained window runs on gpt-b, the
-  // boundary itself still billed on gpt-a.
   rows.push(json!({"type":"model_change","id":"m-b","parentId":"compact","provider":"anthropic","modelId":"gpt-b"}));
   rows.push(json!({"type":"message","id":"leaf","parentId":"m-b","message":{"role":"user","content":"latest","timestamp":0}}));
   let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
@@ -167,8 +158,6 @@ fn boundary_model_is_the_prefixs_newest_model_change_not_the_leafs() {
     Some(&("openai".to_string(), "gpt-a".to_string())),
     "the seed is the prefix's newest model_change, not the leaf's"
   );
-  // The leaf model stays what it is (the context's own semantics are
-  // unchanged): the latest model identity on the active path.
   assert_eq!(
     store.context().model,
     Some(("anthropic".to_string(), "gpt-b".to_string()))
@@ -270,8 +259,6 @@ fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
     );
   let body: String = rows.into_iter().map(|row| row.to_string() + "\n").collect();
   std::fs::write(&path, body).unwrap();
-  // Twice: the cold walk, then the warm sidecar reload — both must
-  // serve the hydrated gate.
   for _ in 0..2 {
     let store = WindowedSessionStore::open(&path).unwrap().unwrap();
     assert!(
@@ -280,7 +267,6 @@ fn anthropic_warning_marker_hydrates_from_before_the_boundary() {
     );
     assert_eq!(store.compaction_count(), 2);
   }
-  // The plain fixture never hydrates the gate.
   let plain = dir.path().join("plain.jsonl");
   std::fs::write(&plain, fixture()).unwrap();
   let store = WindowedSessionStore::open(&plain).unwrap().unwrap();
@@ -329,8 +315,6 @@ fn stale_corrupt_and_replaced_cache_rebuild() {
   assert!(!stale.read_stats().cache_hit);
   assert_eq!(stale.context().thinking_level, "low ");
   std::fs::write(path.with_extension("window-cache.json"), "broken").unwrap();
-  // The live snapshot is still valid for the unchanged file; drop it so
-  // this open really exercises the corrupt on-disk sidecar.
   super::super::window_cache::evict_live_snapshot(&path);
   assert!(
     !WindowedSessionStore::open(&path)
@@ -583,11 +567,8 @@ fn detached_window_serves_lookups_but_not_its_own_context() {
   assert!(window.has_non_bootstrap_entries());
   assert!(window.has_thinking_level());
   assert_eq!(window.settings().thinking_level, "high");
-  // The fixture's on-path compaction AND its off-path sibling both
-  // count (compaction_count is a file-level tally of the walk).
   assert_eq!(window.compaction_count(), 2);
   assert_eq!(window.leaf_id(), "leaf");
-  // The compile-checked no-op: the detached context is the manager's.
   let _ = window.context();
 }
 
@@ -626,8 +607,6 @@ async fn adopted_manager_live_attribution_reaches_the_served_context() {
       rest: eukhe_types::JsonMap::default(),
     },
   ));
-  // A live attribution whose target sits INSIDE the retained window:
-  // the manager folds its own copy (the detached window has none).
   manager
     .append_child_usage_attribution(
       "a1",
@@ -651,8 +630,6 @@ async fn adopted_manager_live_attribution_reaches_the_served_context() {
     )
     .unwrap();
   let live = manager.active_context();
-  // The folded aggregate is visible in the served context (assignment,
-  // not merge).
   assert!(
     live.messages.iter().any(|m| matches!(m,
             eukhe_types::session::AgentMessage::Assistant(a)
@@ -671,8 +648,6 @@ fn full_history_fixture() -> String {
     rows.push(json!({"type":"message","id":id,"parentId":parent,"message":{"role":"user","content":format!("hello {i}"),"timestamp":0}}));
     parent = Some(id);
   }
-  // One refinement audit row: the in-session history class the refine
-  // transcript's audit scan reads through this snapshot.
   rows.push(json!({"type":"custom","id":"audit","parentId":parent,"customType":"eukhe.refinement","data":{"id":"refine_0","summary":"seed","rationale":"r","expectedOutcome":"o","appliedEdits":[]}}));
   rows.into_iter().map(|row| row.to_string() + "\n").collect()
 }
@@ -689,7 +664,6 @@ async fn full_history_snapshot_serves_retained_rows_without_the_file() {
     "no compaction boundary: the walk covered the file"
   );
   drop(store);
-  // The flag survives the sidecar round-trip (the cache-warm open).
   let warm = WindowedSessionStore::open(&path).unwrap().unwrap();
   assert!(
     warm.read_stats().cache_hit,
@@ -705,8 +679,6 @@ async fn full_history_snapshot_serves_retained_rows_without_the_file() {
     .await
     .unwrap();
   manager.set_append_ownership(AppendOwnership::SessionLeaseHeld);
-  // The served-path assertion: a hidden fallback to the historical
-  // read would fail on the missing file.
   std::fs::remove_file(&path).unwrap();
   let snapshot = manager.history_snapshot().await.unwrap();
   assert_eq!(
@@ -725,7 +697,6 @@ async fn full_history_snapshot_without_lease_keeps_the_historical_read() {
   let manager = super::super::manager::SessionManager::open_windowed(dir.path(), &path)
     .await
     .unwrap();
-  // An out-of-band append (the unleased world's other writer).
   let mut file = std::fs::OpenOptions::new()
     .append(true)
     .open(&path)

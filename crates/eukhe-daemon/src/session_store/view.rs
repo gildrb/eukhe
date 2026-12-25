@@ -2,11 +2,6 @@ use crate::types::{message_role, MessageRole};
 
 use super::{json, EntryType, MessageWindowScalars, SessionEntry, SessionFile, Value};
 
-/// Whether `entry` is the session's Anthropic subscription warning shown
-/// marker: a `custom` row carrying
-/// [`eukhe_core::session::ANTHROPIC_WARNING_SHOWN_CUSTOM_TYPE`] with
-/// `data.shown == true` (the once-per-session-lifecycle gate's persisted
-/// state).
 pub(crate) fn is_warning_shown_row(entry: &SessionEntry) -> bool {
   entry.type_ == EntryType::Custom
     && entry.fields.get("customType").and_then(Value::as_str)
@@ -20,10 +15,6 @@ pub(crate) fn is_warning_shown_row(entry: &SessionEntry) -> bool {
 }
 
 impl SessionFile {
-  /// Whether this session has already drawn the Anthropic subscription
-  /// ban-risk warning (the once-per-session-lifecycle gate): hydrated from
-  /// the persisted marker row at open; `get_state` serves it as
-  /// `SessionSummary::anthropic_warning_shown`.
   #[must_use]
   pub fn anthropic_warning_shown(&self) -> bool {
     self.anthropic_warning_shown
@@ -49,9 +40,6 @@ impl SessionFile {
     &self.header.id
   }
 
-  /// The header's RLM depth (TS `sessionManager.getHeader()?.rlmDepth`):
-  /// a resumed session inherits its persisted depth when the create
-  /// payload does not carry one (TS `config.rlmDepth ?? header.rlmDepth`).
   #[must_use]
   pub fn rlm_depth(&self) -> Option<u32> {
     self
@@ -60,9 +48,6 @@ impl SessionFile {
       .and_then(|depth| u32::try_from(depth).ok())
   }
 
-  /// Walk the leaf-to-root entry path (the active branch). A corrupt
-  /// file can hold a parent cycle; the walk must terminate anyway (the
-  /// same guard `build_session_context` has).
   #[must_use]
   pub fn branch(&self) -> Vec<&SessionEntry> {
     let mut path = self.active_rows().collect::<Vec<_>>();
@@ -70,7 +55,6 @@ impl SessionFile {
     path
   }
 
-  /// Walk the strict leaf-to-root chain, restricted to the loaded window.
   pub(super) fn active_rows(&self) -> impl Iterator<Item = &SessionEntry> {
     self
       .ancestor_positions(|_| None)
@@ -83,21 +67,6 @@ impl SessionFile {
       .map(|position| &self.entries[position])
   }
 
-  /// The leaf-to-root walk with parent gaps bridged: a session file can
-  /// carry a parent id that was minted but never persisted (one lost
-  /// append). At a gap the walk continues from the gap entry's file
-  /// predecessor — the last entry that reached the file, and the gap
-  /// entry's true parent whenever the writer persisted anything after a
-  /// branch move (a `branch_summary` marker chains from the moved-to
-  /// entry, so the abandoned fork stays out). A gap directly after an
-  /// unmarked `branch_to` is indistinguishable from a plain chain gap —
-  /// the minted parent id is simply absent from the file — so the walk
-  /// keeps the persisted chain rather than dropping spend the session
-  /// really logged. The strict [`Self::branch`] stays the model-facing
-  /// truth (a gap really truncates the rebuilt context); this walk
-  /// serves the cumulative usage accounting (`get_session_stats`, the
-  /// /context totals). Forks resolve by parent id; only a missing
-  /// parent bridges.
   #[must_use]
   pub fn branch_bridged(&self) -> Vec<&SessionEntry> {
     self.bridged(|position| &self.entries[position])
@@ -112,15 +81,10 @@ impl SessionFile {
     branch
   }
 
-  /// [`Self::branch_bridged`] as file positions — the accounting walks
-  /// (the compaction-kept region of `get_session_stats`) restrict the
-  /// chain by file position.
   pub(crate) fn branch_bridged_positions(&self) -> Vec<usize> {
     self.bridged(std::convert::identity)
   }
 
-  /// Parents resolve by id. Only an explicit but missing parent can
-  /// invoke the accounting bridge; a root always ends the walk.
   fn ancestor_positions<'a>(
     &'a self,
     missing_parent: impl Fn(usize) -> Option<usize> + 'a,
@@ -138,15 +102,9 @@ impl SessionFile {
     .take_while(move |&position| seen.insert(position))
   }
 
-  /// The model in effect at the retained-window boundary (the newest
-  /// `model_change` in the discarded prefix; `None` on a full-history
-  /// load): the per-model cost fold seeds its timeline with it, so
-  /// retained rows before the branch's first in-window `model_change`
-  /// bill on the boundary's model instead of the leaf's.
   pub(crate) fn window_boundary_model(&self) -> Option<&(String, String)> {
     self.window.as_ref()?.boundary_model.as_ref()
   }
-  /// Session name from the latest `session_info` entry.
   pub fn session_name(&self) -> Option<&str> {
     self
       .entries()
@@ -159,7 +117,6 @@ impl SessionFile {
       .filter(|name| !name.is_empty())
   }
 
-  /// Lifecycle state from the latest `session_state` entry.
   pub fn state(&self) -> Option<String> {
     self
       .entries()
@@ -172,12 +129,6 @@ impl SessionFile {
       .map(normalize_state_status)
   }
 
-  /// The branch's conversation, compacted view first (port of the TS
-  /// `buildSessionContext` fold): when the branch holds a compaction, the
-  /// read starts at a `compactionSummary` message, followed by the
-  /// retained messages from `firstKeptEntryId`, then everything appended
-  /// after the compaction. Without a compaction this is the plain
-  /// message list.
   #[must_use]
   pub fn messages(&self) -> Vec<Value> {
     let mut messages = Vec::new();
@@ -185,13 +136,6 @@ impl SessionFile {
     messages
   }
 
-  /// The summary scalars the TS `summaryForActiveSession` fold derives
-  /// from the windowed message sequence — the newest message timestamp
-  /// (the last message in fold order that carries one, matching the
-  /// fold's reverse scan) and the window's message count — without
-  /// materializing the transcript. One borrowed walk of the same
-  /// sequence [`Self::messages`] folds, so the scan can never disagree
-  /// with the materialized fold.
   #[must_use]
   pub fn scan_message_scalars(&self) -> MessageWindowScalars {
     let mut scalars = MessageWindowScalars::default();
@@ -204,15 +148,6 @@ impl SessionFile {
     scalars
   }
 
-  /// The windowed message sequence behind [`Self::messages`]: `message`
-  /// rows borrow their persisted message; `custom_message` rows rejoin as
-  /// their wire message form (`role: "custom"`), the shape TS sessions
-  /// keep in `agent.state.messages`; a compaction window prepends its
-  /// summary message and keeps `firstKeptEntryId` onward (the id is only
-  /// recognized on a message-bearing row, matching the fold), then
-  /// everything appended after the compaction. Every consumer — the
-  /// materialized fold and the scalar scan — derives from this one walk,
-  /// so the two can never disagree on the sequence.
   fn walk_message_values<'a>(&'a self, mut visit: impl FnMut(std::borrow::Cow<'a, Value>)) {
     let branch = self.branch();
     let mut visible = branch.as_slice();
@@ -226,8 +161,6 @@ impl SessionFile {
         .get("firstKeptEntryId")
         .and_then(Value::as_str)
         .unwrap_or_default();
-      // Only a message-bearing row can start the retained prefix.
-      // Count its messages without materializing custom payloads.
       let start = branch[..position]
         .iter()
         .position(|entry| entry.id == first_kept && branch_message(entry).is_some())
@@ -240,8 +173,6 @@ impl SessionFile {
         compaction,
         retained_count,
       )));
-      // Compaction itself bears no message, so the retained prefix
-      // and the appended tail are one continuous walk.
       visible = &branch[start..];
     }
     for message in visible.iter().filter_map(|entry| branch_message(entry)) {
@@ -275,9 +206,6 @@ impl SessionFile {
       .filter(|t| !t.is_empty())
   }
 
-  /// True when the session holds user-meaningful persisted content (port of
-  /// `hasUserContent`): the default model/thinking/service-tier creation
-  /// prefix is skipped.
   #[must_use]
   pub fn has_user_content(&self) -> bool {
     let mut content = self
@@ -297,8 +225,6 @@ impl SessionFile {
   }
 }
 
-/// Both counting and visiting use the same borrowed message projection.
-/// Only a visit constructs the wire form of a custom message.
 enum BranchMessage<'a> {
   Stored(&'a Value),
   Custom(&'a SessionEntry),
@@ -342,8 +268,6 @@ fn branch_message(entry: &SessionEntry) -> Option<BranchMessage<'_>> {
   }
 }
 
-/// The `compactionSummary` message a compaction fold starts with (TS
-/// `createCompactionSummaryMessage`).
 fn compaction_summary_message(entry: &SessionEntry, retained_count: usize) -> Value {
   let timestamp = crate::util::iso_to_unix_ms(&entry.timestamp).unwrap_or(0);
   let mut message = json!({

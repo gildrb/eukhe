@@ -1,15 +1,3 @@
-# eukhe: lemmas the proofs of area optchat share: the open of a loaded
-# chat (FOc.open, OOpen.open)
-#
-# The entry's open runs the open's model oo.m.open (oo.run: the built
-# nodes' sizes, the ready merges and the view converted as the laws
-# convert them, a missed batch answered as the laws spell it). The entry
-# reads every spelled open that fits the wire back whole (oo.spelled), so
-# a spelled open opens the model's open (oo.opened). The model's open
-# holds the ready merges its built
-# nodes note (oo.holds), and, from a view that tiles the chat, both its
-# views tile it (oo.covers).
-
 import Base
 import ../../../bend/wire.bend as Wr
 import ../../../bend/ffi_optchat.bend as FOc
@@ -30,13 +18,6 @@ import ./step.bend as LAS
 import ./bits.bend as LAB
 import ./ffi_optchat.bend as LAF
 import ./over.bend as LOv
-
-# The open, as a model
-# ---------------------
-# The chat and the reply the entry's open makes from an open's fields,
-# with the open's conversions (oc_info, oc_lines) as the laws make them:
-# a device of these proofs (optchat_open_loads, optchat_open_ready,
-# optchat_entry_covers state what it must be).
 
 def oo.m.ready(bs: List<&2, FOc.Got>, +info: OInfo.Info, rs: List<&2, ONode.Node>) -> List<&2, ONode.Node>:
   match bs:
@@ -66,9 +47,6 @@ def oo.m.open(o: FOc.Open) -> FOc.St & String:
     case FOc.Open{+cfg, t, +bs, vs, sh, m}:
       +info = Optchat.oc_info(bs, OInfo.Info.empty())
       oo.m.go(m, cfg, OBits.Bits.of(t), info, Optchat.oc_lines(vs), sh, oo.m.ready(bs, info, Nil{}))
-
-# The open runs the model
-# -----------------------
 
 def oo.lines(vs: List<&2, FOc.Line>) -> {Optchat.oc_lines(vs) == FOc.lines(vs) : List<&2, ONode.Node>}:
   match vs:
@@ -106,7 +84,6 @@ def oo.go(missed: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info,
     case True{}:
       oo.batch(OFit.fit(OFit.Last{}, t, OState.Cfg.floor(cfg), OState.Cfg.ph(cfg), info, view), cfg, t, info, ready)
 
-# the entry's open runs the laws' open
 def oo.run(o: FOc.Open) -> {FOc.open.run(o) == oo.m.open(o) : FOc.St & String}:
   match o:
     case FOc.Open{+cfg, +t, +bs, +vs, sh, m}:
@@ -114,9 +91,6 @@ def oo.run(o: FOc.Open) -> {FOc.open.run(o) == oo.m.open(o) : FOc.St & String}:
       %oo.lines(vs) : {FOc.open.reply(cfg, OOpen.open.go(m, cfg, OBits.Bits.of(t), Optchat.oc_info(bs, OInfo.Info.empty()), _, sh, OOpen.ready.of(FOc.gots(bs), Optchat.oc_info(bs, OInfo.Info.empty()), Nil{}))) == oo.m.open(FOc.Open{cfg, t, bs, vs, sh, m}) : FOc.St & String}
       %oo.ready(bs, Optchat.oc_info(bs, OInfo.Info.empty()), Nil{}) : {FOc.open.reply(cfg, OOpen.open.go(m, cfg, OBits.Bits.of(t), Optchat.oc_info(bs, OInfo.Info.empty()), Optchat.oc_lines(vs), sh, _)) == oo.m.open(FOc.Open{cfg, t, bs, vs, sh, m}) : FOc.St & String}
       oo.go(m, cfg, OBits.Bits.of(t), Optchat.oc_info(bs, OInfo.Info.empty()), Optchat.oc_lines(vs), sh, oo.m.ready(bs, Optchat.oc_info(bs, OInfo.Info.empty()), Nil{}))
-
-# Spelled opens read back
-# -----------------------
 
 def oo.and3(a: Bool, b: Bool, c: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}, ec: {c == True{} : Bool}) -> {Bool.and(a, Bool.and(b, c)) == True{} : Bool}:
   match a:
@@ -136,13 +110,11 @@ def oo.and2(a: Bool, b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}
     case True{}:
       eb
 
-# the fits of a built node
 def oo.got_head(+l: Nat, +k: Nat, +z: Nat, -t: List<&2, FOc.Got>, +f: {Optchat.oc_gots_fit(FOc.Got{l, k, z} <> t) == True{} : Bool}) -> {Bool.and(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), LawsBase.wire_fits(z))) == True{} : Bool}:
   +fr = LAF.oe.and_r(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t))), f)
   +fzr = LAF.oe.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t)), fr)
   oo.and3(LawsBase.wire_fits(l), LawsBase.wire_fits(k), LawsBase.wire_fits(z), LAF.oe.and_l(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t))), f), LAF.oe.and_l(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t)), fr), LAF.oe.and_l(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t), fzr))
 
-# the fits of the nodes after it
 def oo.got_tail(+l: Nat, +k: Nat, +z: Nat, -t: List<&2, FOc.Got>, f: {Optchat.oc_gots_fit(FOc.Got{l, k, z} <> t) == True{} : Bool}) -> {Optchat.oc_gots_fit(t) == True{} : Bool}:
   +fr = LAF.oe.and_r(LawsBase.wire_fits(l), Bool.and(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t))), f)
   +fzr = LAF.oe.and_r(LawsBase.wire_fits(k), Bool.and(LawsBase.wire_fits(z), Optchat.oc_gots_fit(t)), fr)
@@ -158,7 +130,6 @@ def oo.gots_go(t: List<&2, FOc.Got>, x: FOc.Got, +rest: String, +f: {Optchat.oc_
       %Equal.sym(Wr.Dec<List<&2, FOc.Got>>, Wr.get_list.go(~FOc.Got, ~FOc.get_got, List.length(&2, FOc.Got, u), FOc.get_got(Optchat.oc_spell_gots.items(y <> u, rest))), Wr.Got{y <> u, rest}, oo.gots_go(u, y, rest, oo.got_tail(l, k, z, y <> u, f))) : {Wr.get_list.cons(FOc.Got, FOc.Got{l, k, z}, _) == Wr.Got{FOc.Got{l, k, z} <> y <> u, rest} : Wr.Dec<List<&2, FOc.Got>>}
       {==}
 
-# a list of built nodes that fits reads back
 def oo.gots_rt(bs: List<&2, FOc.Got>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, FOc.Got, bs)) == True{} : Bool}, f: {Optchat.oc_gots_fit(bs) == True{} : Bool}) -> {Wr.Got{bs, rest} == Wr.get_list(~FOc.Got, ~FOc.get_got, Wr.put_nat(List.length(&2, FOc.Got, bs), Optchat.oc_spell_gots.items(bs, rest))) : Wr.Dec<List<&2, FOc.Got>>}:
   match bs:
     case Nil{}:
@@ -186,7 +157,6 @@ def oo.lines_go(t: List<&2, FOc.Line>, x: FOc.Line, +rest: String, +f: {Optchat.
       %Equal.sym(Wr.Dec<List<&2, FOc.Line>>, Wr.get_list.go(~FOc.Line, ~FOc.get_line, List.length(&2, FOc.Line, u), FOc.get_line(Optchat.oc_spell_lines.items(y <> u, rest))), Wr.Got{y <> u, rest}, oo.lines_go(u, y, rest, oo.line_tail(l, k, y <> u, f))) : {Wr.get_list.cons(FOc.Line, FOc.Line{l, k}, _) == Wr.Got{FOc.Line{l, k} <> y <> u, rest} : Wr.Dec<List<&2, FOc.Line>>}
       {==}
 
-# a list of view lines that fits reads back
 def oo.lines_rt(vs: List<&2, FOc.Line>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, FOc.Line, vs)) == True{} : Bool}, f: {Optchat.oc_lines_fit(vs) == True{} : Bool}) -> {Wr.Got{vs, rest} == Wr.get_list(~FOc.Line, ~FOc.get_line, Wr.put_nat(List.length(&2, FOc.Line, vs), Optchat.oc_spell_lines.items(vs, rest))) : Wr.Dec<List<&2, FOc.Line>>}:
   match vs:
     case Nil{}:
@@ -196,15 +166,12 @@ def oo.lines_rt(vs: List<&2, FOc.Line>, +rest: String, fc: {LawsBase.wire_fits(L
       %LWire.pc.nat(1n+List.length(&2, FOc.Line, t), Optchat.oc_spell_lines.items(x <> t, rest), fc) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~FOc.Line, ~FOc.get_line, _) : Wr.Dec<List<&2, FOc.Line>>}
       Equal.sym(Wr.Dec<List<&2, FOc.Line>>, Wr.get_list.go(~FOc.Line, ~FOc.get_line, List.length(&2, FOc.Line, t), FOc.get_line(Optchat.oc_spell_lines.items(x <> t, rest))), Wr.Got{x <> t, rest}, oo.lines_go(t, x, rest, f))
 
-# the head of a list of Nats that fit fits
 def oo.nf_head(+x: Nat, -t: List<&2, Nat>, f: {LawsBase.wire_nats_fit(x <> t) == True{} : Bool}) -> {LawsBase.wire_fits(x) == True{} : Bool}:
   LAF.oe.and_l(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(t), f)
 
-# and so does its tail
 def oo.nf_tail(+x: Nat, -t: List<&2, Nat>, f: {LawsBase.wire_nats_fit(x <> t) == True{} : Bool}) -> {LawsBase.wire_nats_fit(t) == True{} : Bool}:
   LAF.oe.and_r(LawsBase.wire_fits(x), LawsBase.wire_nats_fit(t), f)
 
-# every open that fits the wire, spelled, reads back whole
 def oo.spelled(o: FOc.Open, +fits: {Optchat.oc_open_fits(o) == True{} : Bool}) -> {FOc.get_open(Optchat.oc_spell_open(o)) == Wr.Got{o, ""} : Wr.Dec<FOc.Open>}:
   match o:
     case FOc.Open{c, +t, +bs, +vs, +sh, +m}:
@@ -256,13 +223,9 @@ def oo.spelled(o: FOc.Open, +fits: {Optchat.oc_open_fits(o) == True{} : Bool}) -
           %LWireDec.dcw.bool_back(m, "") : {FOc.get_open.missed(cfg, t, bs, vs, sh, _) == Wr.Got{o1, ""} : Wr.Dec<FOc.Open>}
           {==}
 
-# an open that fits the wire, spelled, opens the model's open
 def oo.opened(+o: FOc.Open, fits: {Optchat.oc_open_fits(o) == True{} : Bool}) -> {FOc.open(Optchat.oc_spell_open(o)) == oo.m.open(o) : FOc.St & String}:
   %Equal.sym(Wr.Dec<FOc.Open>, FOc.get_open(Optchat.oc_spell_open(o)), Wr.Got{o, ""}, oo.spelled(o, fits)) : {FOc.open.go(_) == oo.m.open(o) : FOc.St & String}
   oo.run(o)
-
-# The opened chat
-# ---------------
 
 def oo.holds_missed(r: List<&2, ONode.Node> & List<&2, ONode.Node>, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo.Info, +ready: List<&2, ONode.Node>) -> {OState.St.ready(Optchat.oc_chat(Optchat.oc_state(oo.m.missed(r, cfg, t, info, ready)))) == ready : List<&2, ONode.Node>}:
   (merged, view0) = r
@@ -275,13 +238,11 @@ def oo.holds_go(missed: Bool, +cfg: OState.Cfg, +t: List<&2, Bool>, +info: OInfo
     case True{}:
       oo.holds_missed(OFit.fit(OFit.Last{}, t, OState.Cfg.floor(cfg), OState.Cfg.ph(cfg), info, view), cfg, t, info, ready)
 
-# the laws' open holds the ready merges its built nodes note
 def oo.holds(o: FOc.Open) -> {OState.St.ready(Optchat.oc_chat(Optchat.oc_state(oo.m.open(o)))) == oo.m.ready(Optchat.oc_built(o), Optchat.oc_info(Optchat.oc_built(o), OInfo.Info.empty()), Nil{}) : List<&2, ONode.Node>}:
   match o:
     case FOc.Open{+cfg, t, +bs, vs, sh, m}:
       oo.holds_go(m, cfg, OBits.Bits.of(t), Optchat.oc_info(bs, OInfo.Info.empty()), Optchat.oc_lines(vs), sh, oo.m.ready(bs, Optchat.oc_info(bs, OInfo.Info.empty()), Nil{}))
 
-# lines that the laws' tiling check passes tile, as nodes
 def oo.tiles(vs: List<&2, FOc.Line>, +s: Nat, +e: Nat, +h: {Optchat.oc_tiles(vs, s, e) == True{} : Bool}) -> S.Tiles(s, Optchat.oc_lines(vs), e):
   match vs:
     case Nil{}:
@@ -315,7 +276,6 @@ def oo.tiles_t(vs: List<&2, FOc.Line>, +t: Nat, h: {Optchat.oc_tiles(vs, 0n, t) 
   %Equal.sym(Nat, OBits.Bits.val(OBits.Bits.of(t)), t, LAB.ob.val_of(t)) : S.Tiles(0n, Optchat.oc_lines(vs), _)
   oo.tiles(vs, 0n, t, h)
 
-# from a view that tiles the chat, both views of the laws' open tile it
 def oo.covers(o: FOc.Open, tiles: {Optchat.oc_tiles(Optchat.oc_view(o), 0n, Optchat.oc_t(o)) == True{} : Bool}) -> Optchat.oc_covers(Optchat.oc_state(oo.m.open(o))):
   match o:
     case FOc.Open{+cfg, +t, +bs, +vs, sh, m}:

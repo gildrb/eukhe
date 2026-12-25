@@ -2,22 +2,6 @@ import Base
 import ./wire.bend as W
 import ./child.bend as M
 
-# ffi_child: the child task's three decisions (bend/child.bend) as one
-# entry of the compiled Bend core. The request is a constructor:
-#   0 verdict: Cfg (stall, fails), W (tok: Maybe<Nat>, left, tries), e,
-#     Obs (Busy 0 (Maybe<Nat>) | PollFailed 1 | Answered 2 (Bool) | Broke 3 |
-#     Gone 4), Mode (Inbox 0 | Silent 1); reply: the Call (Watches 0 (W) |
-#     Reports 1 (Report) | Settles 2 (Maybe<Report>))
-#   1 move: the fate (Maybe of Queued 0 | Withdrawn 1 | Placed 2 | Read
-#     3), the id n; reply: the Move (Submit 0 (n) | Await 1 | Resubmit 2
-#     (n) | Delivered 3)
-#   2 abort: the Ph (Watching 0 (W) | Owing 1 (Report, n) | Ended 2), the
-#     delete flag; reply: the Ph
-# Report: Completed 0 | Failed 1 | Cancelled 2 | Stalled 3 | Unreachable 4.
-
-# Encoders
-# --------
-
 def put_maybe_nat(m: Maybe<&2, Nat>, rest: String) -> String:
   match m:
     case None{}:
@@ -119,7 +103,6 @@ def put_ph(p: M.Ph, rest: String) -> String:
     case M.Ended{}:
       W.put_nat(2n, rest)
 
-# The requests, as Rust writes them
 type Req is Data:
   AskVerdict{cfg: M.Cfg, w: M.W, e: Nat, o: M.Obs, m: M.Mode}
   AskMove{f: Maybe<&2, M.Fate>, n: Nat}
@@ -133,10 +116,6 @@ def put_req(r: Req) -> String:
       W.put_nat(1n, put_mfate(f, W.put_nat(n, "")))
     case AskAbort{p, d}:
       W.put_nat(2n, put_ph(p, W.put_bool(d, "")))
-
-# Decoders
-# --------
-# A small tag (below 5) from a Nat's decoder.
 
 type Tag is Data:
   T0{}
@@ -434,9 +413,6 @@ def get_ph.go(r: W.Dec<Nat>) -> W.Dec<M.Ph>:
 def get_ph(s: String) -> W.Dec<M.Ph>:
   get_ph.go(W.get_nat(s))
 
-# A request: each decoder answers the request's next field, then calls the
-# next; the last checks that nothing is left.
-
 def verdict.fin(left: Bool, +c: M.Cfg, +w: M.W, +e: Nat, o: M.Obs, m: M.Mode) -> String:
   match left:
     case True{}:
@@ -543,6 +519,5 @@ def run(r: W.Dec<Nat>) -> String:
     case W.Bad{}:
       W.err("child: bad request")
 
-# the entry
 def ffi(input: String) -> String:
   run(W.get_nat(input))

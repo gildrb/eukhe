@@ -1,24 +1,15 @@
 use crate::fuzzy::fuzzy_match;
 
-/// The strict fuzzy ceiling above which a token counts as unmatched (TS
-/// `STRICT_FUZZY_MAX_TOKEN_SCORE`).
 const STRICT_FUZZY_MAX_TOKEN_SCORE: f64 = 25.0;
 
-/// One record's match targets, in rank order (lower tier ranks first).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SessionSearchText {
-  /// The SESSION column's title: the `session_title` ladder over the
-  /// merged summary (`sessionName`, then the first message, then the
-  /// cwd basename, then the id), clipped to the column's width cap.
   pub name: String,
-  /// The durable session id (daemon `sessionId`, saved `id`).
   pub id: String,
-  /// The session working directory.
   pub cwd: String,
 }
 
 impl SessionSearchText {
-  /// The regex-mode corpus: the same restricted fields, joined.
   fn corpus(&self) -> String {
     [self.name.as_str(), self.id.as_str(), self.cwd.as_str()]
       .into_iter()
@@ -28,12 +19,9 @@ impl SessionSearchText {
   }
 }
 
-/// One parsed search query (TS `ParsedSearchQuery`): `re:` enters regex
-/// mode; otherwise whitespace tokens with `"quoted phrase"` support.
 pub struct ParsedSearchQuery {
   regex: Option<fancy_regex::Regex>,
   tokens: Vec<SearchToken>,
-  /// A query that cannot match anything (an invalid `re:` pattern).
   matches_never: bool,
 }
 
@@ -42,15 +30,8 @@ enum SearchToken {
   Phrase(String),
 }
 
-/// The `re:` backtrack budget. `fancy-regex` keeps JS-shaped features
-/// (lookarounds, backreferences) by backtracking, which has no
-/// worst-case time bound; the search runs synchronously on the TUI
-/// thread for every record on every keystroke, so one `find` is bounded
-/// to this many backtracking attempts. A pattern that needs more fails
-/// the find, and `score_search` treats the record as unmatched.
 const REGEX_BACKTRACK_LIMIT: usize = 10_000;
 
-/// Parse a query; invalid `re:` patterns parse to no matches.
 #[must_use]
 pub fn parse_search_query(query: &str) -> ParsedSearchQuery {
   let trimmed = query.trim();
@@ -110,13 +91,11 @@ fn tokenize(trimmed: &str) -> Vec<SearchToken> {
     buffer.push(ch);
   }
   if in_quote {
-    // Unbalanced quotes fall back to plain whitespace tokenization.
     return trimmed
       .split_whitespace()
       .map(|token| SearchToken::Fuzzy(token.to_string()))
       .collect();
   }
-  // Whatever is left in the buffer belongs to the last quote state.
   let kind = if in_quote {
     SearchToken::Phrase
   } else {
@@ -134,23 +113,11 @@ fn push_token(tokens: &mut Vec<SearchToken>, buffer: &mut String, kind: fn(Strin
   }
 }
 
-/// One token's match: the tier it reached (lower ranks first -- the
-/// documented tier ladder) and its within-tier quality (lower ranks
-/// better). `score_search` bounds the quality aggregate inside one tier
-/// stride, so quality can never reorder records across tiers.
 struct TokenMatch {
   tier: f64,
   quality: f64,
 }
 
-/// Score one record's targets against the query: `Some(score)` when the
-/// query matches (lower is better -- the `fuzzy_match` convention), `None`
-/// otherwise. Every token must match at least one target (VS Code
-/// `doScoreItemFuzzyMultiple`: "we require all queries to match"), and a
-/// record's rank follows its WORST token's tier: the quality sums are
-/// clamped inside one tier stride before the tier offset is added, so no
-/// within-tier difference -- however long the name or however sprawling
-/// the fuzzy match -- can cross a tier boundary.
 #[must_use]
 pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> Option<f64> {
   if query.matches_never {
@@ -161,8 +128,6 @@ pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> O
     if corpus.is_empty() {
       return None;
     }
-    // A find that blows its backtrack budget fails here (see
-    // `REGEX_BACKTRACK_LIMIT`): the record just does not match.
     return regex
       .find(&corpus)
       .ok()
@@ -186,13 +151,8 @@ pub fn score_search(targets: &SessionSearchText, query: &ParsedSearchQuery) -> O
   Some(worst_tier * TIER_STRIDE + quality)
 }
 
-/// The tier stride: the worst token's tier decides a record's rank before
-/// any quality does, and `score_search` clamps the summed quality inside
-/// one stride so it can never cross a tier boundary.
 const TIER_STRIDE: f64 = 100_000.0;
 
-/// One fuzzy token: the best tier it reaches across the targets (TS kept
-/// the contiguous-first-then-fuzzy order; this generalizes it per field).
 fn token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
   contiguous_token_score(token, targets).or_else(|| {
     let score = fuzzy_match(token, &targets.name)?;
@@ -203,12 +163,6 @@ fn token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
   })
 }
 
-/// One contiguous token (or the contiguous phase of a fuzzy token). The
-/// tiers mirror VS Code quick-open scoring: the identity match is highest
-/// (`PATH_IDENTITY_SCORE` -- a pasted full id is unambiguous), then the
-/// name ranks exact > prefix > substring, then the id prefix and
-/// substring (paste-a-fragment targeting), then the CWD basename and
-/// full path.
 fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<TokenMatch> {
   let needle = normalize(token);
   if needle.is_empty() {
@@ -226,8 +180,6 @@ fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<To
   if let Some(name) = label_score(&needle, &targets.name) {
     return Some(name);
   }
-  // Targets normalize like the needle (TS lowercased the whole corpus):
-  // ids and paths match case-insensitively.
   if let Some(found) = normalize(&targets.id).find(&needle) {
     let tier = if found == 0 { 5.0 } else { 6.0 };
     return Some(TokenMatch {
@@ -249,8 +201,6 @@ fn contiguous_token_score(token: &str, targets: &SessionSearchText) -> Option<To
     })
 }
 
-/// The name tiers: exact, prefix (shorter labels win, VS Code
-/// `prefixLengthBoost`), then substring (earlier wins).
 fn label_score(needle: &str, name: &str) -> Option<TokenMatch> {
   let name = normalize(name);
   if name.is_empty() {
@@ -274,7 +224,6 @@ fn label_score(needle: &str, name: &str) -> Option<TokenMatch> {
   })
 }
 
-/// Lowercase and collapse whitespace (TS `normalizeWhitespaceLower`).
 fn normalize(text: &str) -> String {
   text
     .to_lowercase()
@@ -283,7 +232,6 @@ fn normalize(text: &str) -> String {
     .join(" ")
 }
 
-/// The CWD's last path segment (`Path::file_name`), the directory label.
 fn cwd_basename(cwd: &str) -> String {
   std::path::Path::new(cwd)
     .file_name()

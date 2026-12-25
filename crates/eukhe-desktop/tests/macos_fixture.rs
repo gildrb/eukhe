@@ -14,11 +14,9 @@ use eukhe_desktop::{
 };
 use serde_json::json;
 
-/// The fixture's process name, which the window list shows as its app.
 const APP: &str = "eukhe-desktop-fixture";
 const WAIT: Duration = Duration::from_secs(5);
 
-/// The launched fixture; killed when dropped.
 struct Fixture {
   child: Child,
   window: WindowId,
@@ -65,7 +63,6 @@ fn launch(dir: &Path) -> Fixture {
   fixture
 }
 
-/// Polls `read` until it gives a value, at most [`WAIT`].
 fn wait_for<T>(mut read: impl FnMut() -> Option<T>) -> Option<T> {
   let deadline = Instant::now() + WAIT;
   loop {
@@ -142,12 +139,10 @@ fn the_backend_drives_the_fixture_window_in_the_background() {
     .find(|window| window.focus == Focus::Focused)
     .map(|window| window.id);
 
-  // Listed, under its process name.
   let window = wait_for(|| read.window(selector()).ok())
     .unwrap_or_else(|| panic!("the fixture window {} is not listed", fixture.window));
   assert_eq!(window.app, APP);
 
-  // Observed: the tree carries refs; the screenshot is a PNG.
   let observation = read
     .observe(
       selector(),
@@ -191,7 +186,6 @@ fn the_backend_drives_the_fixture_window_in_the_background() {
     report
   };
 
-  // Pressed and written in the background, then read back.
   let report = act(json!([
       {"type": "press", "target": button},
       {"type": "set_value", "target": field, "value": "hello"},
@@ -203,11 +197,9 @@ fn the_backend_drives_the_fixture_window_in_the_background() {
     "the field does not read the written value"
   );
 
-  // Typed into the field: AX insertion at its selection.
   let report = act(json!([{"type": "type", "text": " world", "into": field}]));
   assert!(confirmed(&report), "{report:?}");
 
-  // The menu bar, read and pressed with the window made key in its app.
   let items = read
     .menu_items(selector(), vec!["Fixture".to_owned()])
     .unwrap_or_else(|error| panic!("{error}"));
@@ -216,12 +208,10 @@ fn the_backend_drives_the_fixture_window_in_the_background() {
   assert!(confirmed(&report), "{report:?}");
   assert!(status("Marked"), "the menu command did not run");
 
-  // A background click on the button's center, through SkyLight.
   let report = act(json!([{"type": "click", "at": button}]));
   assert!(confirmed(&report), "{report:?}");
   assert!(status("Pressed 2"), "the click did not land");
 
-  // The user's focus never moved, and the fixture never took the front.
   let fixture_window = read
     .window(selector())
     .unwrap_or_else(|error| panic!("{error}"));

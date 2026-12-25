@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW thread_entry_exact
-#
-# PROOF: the entry's decoder answers Got{q, rest} only after the list
-# decoder answered Got{ns, rest}: then the input is the list encoder's
-# spelling of ns before rest (wire_list_exact), the spec's spelling
-# (wire_nats_spells), and ns fits the wire (ge.nats_fit); a list of fewer
-# than two Nats is refused, and a longer one is through, verbatim and the
-# starts (tex.of). The entry answers a value only for a request read
-# whole with nothing left: that input is the spelled request (tex.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_thread.bend as FTh
@@ -46,7 +36,6 @@ def tex.got(+s: String, d: Wr.Dec<List<&2, Nat>>, ed: {Wr.get_list(~Nat, ~Wr.get
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def tex.top(-s: String, d: Wr.Dec<FTh.Req>, rp: tex.RP(s, d), ok: {LawsBase.wire_opens_err(FTh.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FTh.Req, r => {s == Thread.sp_w_req(r, "") : String} & {Thread.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

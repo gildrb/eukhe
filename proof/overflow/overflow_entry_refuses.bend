@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW overflow_entry_refuses
-#
-# PROOF: the entry answers either a Bool (T or F, never 'E') or the one
-# error form; so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

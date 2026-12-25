@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_rewind_entry_exact
-# The entry answers a value only after it read a target, a count and as
-# many jobs, with nothing left; each part read is spelled and fits
-# (base/entry.bend), so the input is the spelled request.
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/ffi_job_rewind.bend as FJr

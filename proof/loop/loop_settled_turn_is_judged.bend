@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_settled_turn_is_judged
-#
-# PROOF: the turn is the loop's own (lj.settled_own), so the step is
-# Lp.settled.mine; the premise is rewritten into the goal and
-# lj.settled_judged splits the condition and the outcome: each case
-# computes to Judge{i} and Judging, or its premise is False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

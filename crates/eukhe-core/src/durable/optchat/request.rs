@@ -17,7 +17,6 @@ use super::{pinned_call, OptChat};
 use crate::durable::autonomous::read_doc;
 use crate::memory::MemoryRole;
 
-/// The `before_request` transform of one request.
 pub(super) async fn transform(
   chat: Arc<OptChat>,
   request: RequestMessages,
@@ -38,47 +37,28 @@ pub(super) async fn transform(
   }))
 }
 
-/// The run key a side request pins a root's view under while no run is
-/// live: the next run takes the view over, as a run takes over the view of
-/// the run before it.
 const IDLE_KEY: &str = "idle";
 
-/// Which request the messages are shaped for.
 #[derive(Clone, Copy)]
 enum Caller {
-  /// A generation's request: a root conversation's only while its run
-  /// is live.
   Turn,
-  /// A side request that continues the conversation's next turn
-  /// ([`OptChat::side_request`]).
   Side,
 }
 
 impl OptChat {
-  /// The messages of a side request that continues the next turn of
-  /// `conversation` (`messages`: its committed context): the shape that
-  /// turn's request gets. An idle root conversation pins its view under
-  /// its current head as a run would; the next run takes it over, so the
-  /// side request and the turn lead with the same view.
-  ///
   /// # Errors
-  ///
-  /// Session reads and commits; the chat memory's render.
   pub(crate) async fn side_request(
     &self,
     conversation: ConversationId,
     messages: Vec<Message>,
     cx: &Context,
   ) -> SessionResult<Vec<Message>> {
-    // Each message has one owner here: wrapping and unwrapping moves it.
     let messages = messages.into_iter().map(Arc::new).collect();
     let shaped = shape(self, conversation, messages, Caller::Side, cx).await?;
     Ok(shaped.into_iter().map(Arc::unwrap_or_clone).collect())
   }
 }
 
-/// The request messages of `conversation` for `caller`: `messages` as they
-/// are, or led by the pinned view.
 async fn shape(
   chat: &OptChat,
   conversation: ConversationId,
@@ -105,7 +85,6 @@ async fn shape(
     return Ok(messages);
   };
   let captured = handle.capture_context(cx).await?;
-  // Older builds could pin an oversized view while summaries lagged.
   let pinned = pinned_call(&harness, conversation, cx)
     .await?
     .filter(|call| {
@@ -146,9 +125,6 @@ async fn shape(
       }
     }
     Some(_) | None => {
-      // Everything the log may hold is in it before the view
-      // renders; the view keeps only what the transcript no longer
-      // holds verbatim.
       let view = captured.view(cx).await?;
       chat.flush(cx).await?;
       let logged = read_doc(&harness, &LOGGED_DOC, conversation, cx)
@@ -168,10 +144,6 @@ async fn shape(
   Ok(root_request(&call, messages))
 }
 
-/// The chat log lines the transcript still holds verbatim: those of its
-/// context entries the log holds (through the logger's cursor `logged`;
-/// before a run pins, the logger holds the run's own entries back). The
-/// view keeps only the lines before these.
 fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> SessionResult<u64> {
   let Some(through) = logged else {
     return Ok(0);
@@ -183,8 +155,6 @@ fn verbatim_lines(entries: &[Arc<EntryRecord>], logged: Option<EntryId>) -> Sess
     .sum()
 }
 
-/// Whether `conversation` is a root conversation of the session (no task
-/// owns it): only those start from the view and are logged.
 pub(crate) async fn is_root_conversation(
   harness: &Harness,
   conversation: ConversationId,
@@ -198,7 +168,6 @@ pub(crate) async fn is_root_conversation(
   Ok(record.is_some_and(|record| record.owner.is_none()))
 }
 
-/// The conversation's live run, when busy.
 pub(super) async fn live_run(
   harness: &Harness,
   conversation: ConversationId,
@@ -211,8 +180,6 @@ pub(super) async fn live_run(
   )
 }
 
-/// A run's key: its first input (`pi.live.run.inputs[0]`), or its task for
-/// a run without input.
 pub(super) fn run_key(run: &LiveRun) -> String {
   if let Some(input) = run.inputs.first() {
     format!("input:{input}")
@@ -221,7 +188,6 @@ pub(super) fn run_key(run: &LiveRun) -> String {
   }
 }
 
-/// The entry that starts a run: the placed entry of its first input.
 pub(super) async fn run_start(
   harness: &Harness,
   run: &LiveRun,
@@ -238,13 +204,8 @@ pub(super) async fn run_start(
   Ok(record.and_then(|record| record.state.entry()))
 }
 
-/// Whom a pinned view is for.
 enum Pinned {
-  /// A subagent: the whole view, once for its conversation.
   Subagent,
-  /// A root run: only the lines of the history that scrolled out of its
-  /// transcript (headed by `head`), the lines before the last `verbatim`
-  /// messages of the log.
   Root {
     run_key: String,
     head: Option<EntryId>,
@@ -252,11 +213,6 @@ enum Pinned {
   },
 }
 
-/// Render the settled view of what the call shows (§6) and pin it as the
-/// call of `conversation`: a subagent's is the whole view; a root's only
-/// the history that scrolled out of its transcript. The chat summarizes
-/// those lines now if it has not yet (the due mark): nothing is summarized
-/// before a call shows it.
 async fn pin(
   chat: &OptChat,
   harness: &Harness,
@@ -294,7 +250,6 @@ async fn pin(
   Ok(call)
 }
 
-/// Commit `call` as the call of `conversation`.
 async fn commit_call(
   harness: &Harness,
   conversation: ConversationId,
@@ -329,12 +284,6 @@ fn history_blocks(call: &CallState, mark: impl Fn(usize) -> bool) -> Vec<UserCon
     .collect()
 }
 
-/// A root call's request: the session's own transcript as the harness
-/// built it (every turn verbatim, its images too, after the session's
-/// compaction when one ran), with the pinned view of the older history
-/// leading its first user message, marked at its end. Without such
-/// history the transcript goes unchanged. Only the first user message is
-/// copied, to change it.
 pub(crate) fn root_request(call: &CallState, mut messages: Vec<Arc<Message>>) -> Vec<Arc<Message>> {
   if call.pieces.is_empty() {
     return messages;
@@ -368,14 +317,6 @@ pub(crate) fn root_request(call: &CallState, mut messages: Vec<Arc<Message>>) ->
   messages
 }
 
-/// A subagent's request (§6): the system messages before its leading user
-/// rows replayed into ONE system message; then ONE user message holding the
-/// view pieces (the first marked at the view's last whole block) and ONE
-/// text block with its leading user texts (its task, reports) joined by a
-/// blank line, their images after it, its last text block marked as the
-/// request's end; then any harness state among those leading rows; then
-/// the rest of the conversation. Messages before `start` are dropped. The
-/// leading user rows are read, not copied; the others are shared.
 pub(crate) fn request_messages(
   call: &CallState,
   mut messages: Vec<Arc<Message>>,

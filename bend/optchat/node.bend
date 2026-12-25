@@ -1,13 +1,6 @@
-# optchat: node(l, i) geometry: start/count/end, leaf, parent, sibling, order, and sorted node sets
-
 import Base
 import ./bits.bend as OBits
 
-# Nodes
-# -----
-
-# node(l, i): the 2^l messages from i·2^l on, named id+n with id = i·2^l
-# and n = 2^l (gist §2)
 type Node is Data:
   Node{l: Nat, i: List<&2, Bool>}
 
@@ -16,29 +9,24 @@ def Node.lvl(n: Node) -> Nat:
     case Node{l, i}:
       l
 
-# id: the first message
 def Node.start(n: Node) -> Nat:
   match n:
     case Node{l, i}:
       OBits.shl(l, OBits.Bits.val(i))
 
-# n: how many messages
 def Node.count(n: Node) -> Nat:
   match n:
     case Node{l, i}:
       OBits.pow2(l)
 
-# the node of message t
 def Node.leaf(t: List<&2, Bool>) -> Node:
   Node{0n, t}
 
-# node(l+1, i/2)
 def Node.parent(n: Node) -> Node:
   match n:
     case Node{l, i}:
       Node{1n+l, OBits.Bits.up(i)}
 
-# a and b are the two halves of one parent, a first
 def Node.sib(a: Node, b: Node) -> Bool:
   match a b:
     case Node{la, ia} Node{lb, ib}:
@@ -51,7 +39,6 @@ def Node.eq(a: Node, b: Node) -> Bool:
     case Node{la, ia} Node{lb, ib}:
       Bool.and(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib))
 
-# a before b: by level, then index
 def Node.lt(a: Node, b: Node) -> Bool:
   match a b:
     case Node{+la, ia} Node{+lb, ib}:
@@ -87,7 +74,6 @@ def Nodes.ins.at(here: Bool, same: Bool, +x: Node, +h: Node, t: List<&2, Node>, 
     case False{} False{}:
       h <> rec
 
-# x into the sorted xs, once
 def Nodes.ins(xs: List<&2, Node>, +x: Node) -> List<&2, Node>:
   match xs:
     case Nil{}:
@@ -99,7 +85,6 @@ def Nodes.add(xs: List<&2, Node>, +x: Node) -> List<&2, Node>:
   +ys = xs
   Nodes.keep(Bool.not(Nodes.has(ys, x)), x, ys)
 
-# the other half of n's parent
 def Bits.flip(bs: List<&2, Bool>) -> List<&2, Bool>:
   match bs:
     case Nil{}:

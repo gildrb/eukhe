@@ -1,9 +1,5 @@
 use std::path::PathBuf;
 
-/// Lines of one version of a file that became seen: the canonical path,
-/// the version's four-hex tag and the digest of its text (xxh64 of the
-/// LF-normalized text, 16 hex digits: the tag alone can collide), and the
-/// lines as runs `(lo, hi)`, both ends included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SeenRecord {
   pub path: PathBuf,
@@ -12,21 +8,11 @@ pub struct SeenRecord {
   pub runs: Vec<(u32, u32)>,
 }
 
-/// Where a session keeps its [`SeenRecord`]s, so a later process of the
-/// session (a headless `-c` turn, a worker restart, a resume) knows which
-/// lines the model saw. The store appends each record as it happens and
-/// loads them all once, at the first restore of the process.
-/// Implementations keep the records in order, need not sync them (a lost
-/// record costs a re-read, never a wrong edit), and report their own
-/// failures: `load` answers the records it could read.
 pub trait SeenJournal: Send + Sync {
-  /// Every record appended so far, in order.
   fn load(&self) -> Vec<SeenRecord>;
-  /// Append one record.
   fn append(&self, record: &SeenRecord);
 }
 
-/// The lines as maximal runs of consecutive lines, in order.
 pub(crate) fn runs(lines: &[u32]) -> Vec<(u32, u32)> {
   let mut sorted = lines.to_vec();
   sorted.sort_unstable();
@@ -34,7 +20,6 @@ pub(crate) fn runs(lines: &[u32]) -> Vec<(u32, u32)> {
   consecutive_runs(sorted).collect()
 }
 
-/// An iterator over maximal runs of consecutive ascending line numbers.
 pub(crate) struct ConsecutiveRuns<I> {
   lines: I,
   pending: Option<u32>,
@@ -68,9 +53,6 @@ where
   }
 }
 
-/// The records of one file a reload keeps when the file holds the text
-/// tagged `tag` with digest `digest`: exactly those of that version, in
-/// order (model `reload`).
 pub(crate) fn reload(records: Vec<SeenRecord>, tag: &str, digest: &str) -> Vec<SeenRecord> {
   records
     .into_iter()

@@ -13,53 +13,33 @@ use super::types::AuthCredential;
 #[cfg(test)]
 mod tests;
 
-/// What a refresh gives its caller: the credential to serve, or why there
-/// is none.
 pub(crate) type Outcome = Result<AuthCredential, RefreshError>;
 
-/// What a read of the auth document found under the provider.
 #[allow(
   clippy::large_enum_variant,
   reason = "a read lives for one step; boxing the credential would allocate on every read"
 )]
 pub(crate) enum Stored {
-  /// The document could not be read or parsed: why.
   Unreadable(AuthFileError),
-  /// No credential under the provider.
   Missing,
-  /// The provider's credential.
   Credential(AuthCredential),
 }
 
-/// One read of the auth document: what it found, and the clock (ms since
-/// the epoch) when it read it.
 pub(crate) struct Read {
   pub(crate) found: Stored,
   pub(crate) at: i64,
 }
 
-/// The reads, the fetch and the write of a refresh. The auth manager
-/// implements it over the auth document and the OAuth integration; the
-/// tests over a scripted document. The core judges what each read found.
 pub(crate) trait RefreshIo {
-  /// Read the provider's stored credential before the refresh boards.
   fn load(&mut self) -> Read;
 
-  /// Read the provider's stored credential again, as the leader of a
-  /// flight, before it fetches.
   fn check(&mut self) -> Read;
 
-  /// A new credential from the token endpoint, or why none came back.
   fn fetch(&mut self) -> Outcome;
 
-  /// Under the document's lock, read the provider's stored credential
-  /// and ask `stands` whether it stands (a peer process refreshed
-  /// meanwhile): if it does, write nothing and give it back; else write
-  /// `credential` and give it back. `Err` when the write failed.
   fn store(&mut self, credential: AuthCredential, stands: &dyn Fn(&Read) -> bool) -> Outcome;
 }
 
-/// What a read is for (the core's `Ask`), tagged as the wire carries it.
 #[derive(Clone, Copy)]
 #[repr(u32)]
 enum Ask {
@@ -68,22 +48,15 @@ enum Ask {
   Store = 2,
 }
 
-/// The core's judgment of a read (its `Verdict`).
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Verdict {
-  /// The read credential is fresh: serve it, or land the flight on it.
   Serve,
-  /// The read credential is not fresh: board, or fetch.
   Refresh,
-  /// No refresh can start.
   Refuse,
-  /// A peer's credential stands: the store writes nothing.
   KeepPeer,
-  /// The store writes the fetched credential.
   Write,
 }
 
-/// What a read found, as the core reads it.
 #[derive(Clone, Copy)]
 enum Seen<'a> {
   Unreadable,
@@ -101,15 +74,10 @@ impl Read {
   }
 }
 
-/// A clock or an expiry as the wire carries it: an instant before the
-/// epoch as 0, one past the wire's largest Nat (the year 5138) as that
-/// Nat. For every clock below it, `clock < expiry` reads the same.
 fn wire_ms(ms: i64) -> u64 {
   u64::try_from(ms).unwrap_or(0).min(NAT_MAX)
 }
 
-/// The core's judgment, for `ask`, of what a read at `at` (ms since the
-/// epoch) found.
 fn judge(ask: Ask, at: i64, found: Seen<'_>) -> Result<Verdict, eukhe_bend::Error> {
   let mut request = Writer::new();
   request.tag(ask as u32).nat(wire_ms(at));
@@ -129,15 +97,12 @@ fn judge(ask: Ask, at: i64, found: Seen<'_>) -> Result<Verdict, eukhe_bend::Erro
       1 => Verdict::Refresh,
       2 => Verdict::Refuse,
       3 => Verdict::KeepPeer,
-      // `tag_of` answers a tag below 5: this is 4.
       _ => Verdict::Write,
     };
     Ok(verdict)
   })
 }
 
-/// The core's yes/no judgment of a read: `yes` and `no` are its two answers,
-/// and any other verdict is inconsistent with `expected`.
 fn judged_bool(
   ask: Ask,
   at: i64,
@@ -158,8 +123,6 @@ fn judged_bool(
   eukhe_bend::expect_core(Entry::AuthRead, judged)
 }
 
-/// Whether the stored credential `read` found stands against the fetched
-/// one at the store: the core's judgment.
 fn peer_stands(read: &Read) -> bool {
   judged_bool(
     Ask::Store,
@@ -171,8 +134,6 @@ fn peer_stands(read: &Read) -> bool {
   )
 }
 
-/// Whether `credential` is fresh at `now` (ms since the epoch): the core's
-/// judgment of a stored credential the auth lookup read.
 pub(crate) fn fresh(credential: &AuthCredential, now: i64) -> bool {
   judged_bool(
     Ask::Check,
@@ -184,8 +145,6 @@ pub(crate) fn fresh(credential: &AuthCredential, now: i64) -> bool {
   )
 }
 
-/// What a caller's read, fetch or write found (the desk's `Fd`), with the
-/// payload the desk's acts may mean.
 enum Found {
   LoadFresh(AuthCredential),
   LoadExpired,
@@ -198,7 +157,6 @@ enum Found {
 }
 
 impl Found {
-  /// Its code on the wire, and its payload.
   fn split(self) -> (u64, Option<Outcome>) {
     match self {
       Found::LoadFresh(credential) => (0, Some(Ok(credential))),
@@ -212,8 +170,6 @@ impl Found {
     }
   }
 
-  /// What the load of a caller of `provider` found: the core's verdict
-  /// on the read.
   fn load(provider: &str, read: Read) -> Found {
     let verdict = judge(Ask::Load, read.at, read.seen());
     let found = verdict.and_then(|verdict| match (verdict, read.found) {
@@ -234,7 +190,6 @@ impl Found {
     eukhe_bend::expect_core(Entry::AuthRead, found)
   }
 
-  /// What the leader's check found: the core's verdict on the read.
   fn check(read: Read) -> Found {
     let verdict = judge(Ask::Check, read.at, read.seen());
     let found = verdict.and_then(|verdict| match (verdict, read.found) {
@@ -257,8 +212,6 @@ enum Order {
   Store(AuthCredential),
   Wait,
   Done(Outcome),
-  /// The flight this caller waited on ended without an outcome (its
-  /// leader unwound): the core's text of the failure.
   Unlanded(String),
 }
 
@@ -286,13 +239,10 @@ enum Next {
   Over(Outcome),
 }
 
-/// A reply of the core that the request cannot give: an inconsistent build.
 fn inconsistent(expected: &'static str) -> eukhe_bend::Error {
   WireError::Malformed { at: 0, expected }.into()
 }
 
-/// The failure of a flight of `provider` whose leader unwound before it
-/// landed: the core's `text` (`gone` in `bend/auth_flight.bend`), typed.
 fn unlanded(provider: &str, text: &str) -> RefreshError {
   let cause = RefreshError::Unlanded {
     provider: provider.to_string(),
@@ -316,7 +266,6 @@ struct Desk {
 }
 
 impl Desk {
-  /// An empty desk (the stepper's open answers nothing).
   fn open() -> Result<Self, eukhe_bend::Error> {
     let (core, ()) = Stepper::open_with(Entry::AuthFlight, |_| {}, |_| Ok(()))?;
     Ok(Desk {
@@ -382,8 +331,6 @@ impl Desk {
     Ok(())
   }
 
-  /// A caller of `provider` arrives with its mailbox: its number at the
-  /// desk, the caller of the reply's one pair.
   fn arrive(&mut self, provider: &str, mailbox: Sender<Order>) -> Result<u64, eukhe_bend::Error> {
     let pairs = self.pairs(
       |event| {
@@ -401,7 +348,6 @@ impl Desk {
     Ok(caller)
   }
 
-  /// Caller `caller` found `found`.
   fn found(&mut self, caller: u64, found: Found) -> Result<(), eukhe_bend::Error> {
     let (code, payload) = found.split();
     let pairs = self.pairs(
@@ -413,7 +359,6 @@ impl Desk {
     self.deliver(pairs)
   }
 
-  /// Caller `caller` left with no outcome.
   fn unwind(&mut self, caller: u64) -> Result<(), eukhe_bend::Error> {
     let pairs = self.pairs(
       |event| {
@@ -425,7 +370,6 @@ impl Desk {
     self.deliver(pairs)
   }
 
-  /// How many wait on `provider`'s flight; `None` when it has none.
   #[cfg(test)]
   fn joiners(&mut self, provider: &str) -> Result<Option<u64>, eukhe_bend::Error> {
     self.core.try_decide(
@@ -437,9 +381,6 @@ impl Desk {
   }
 }
 
-/// The refresh flights of one auth document, shared by every thread that
-/// refreshes through it: the [`Desk`] under a mutex (and, for the tests, a
-/// condvar told after every event).
 pub struct RefreshFlights {
   desk: Mutex<Desk>,
   #[cfg(test)]
@@ -457,13 +398,10 @@ impl Default for RefreshFlights {
 }
 
 impl RefreshFlights {
-  /// The desk, recovered from a poisoned mutex: every event leaves the
-  /// stepper whole, so a panic elsewhere cannot leave it half changed.
   fn desk(&self) -> MutexGuard<'_, Desk> {
     self.desk.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Send the desk one event under its mutex.
   fn event<T>(&self, send: impl FnOnce(&mut Desk) -> Result<T, eukhe_bend::Error>) -> T {
     let answer = eukhe_bend::expect_core(Entry::AuthFlight, send(&mut self.desk()));
     #[cfg(test)]
@@ -471,9 +409,6 @@ impl RefreshFlights {
     answer
   }
 
-  /// Run one caller's refresh of `provider` to its outcome: arrive, then
-  /// do each act the desk sends to this caller's mailbox, and report what
-  /// each read (as the core judges it), fetch or write found.
   pub(crate) fn refresh(&self, provider: &str, io: &mut impl RefreshIo) -> Outcome {
     let (sender, mailbox) = mpsc::channel();
     let mut caller = Caller {
@@ -502,7 +437,6 @@ impl RefreshFlights {
 
 #[cfg(test)]
 impl RefreshFlights {
-  /// Block until `provider`'s flight in flight has `joiners` joiners.
   pub(crate) fn wait_for_joiners(&self, provider: &str, joiners: u64) {
     let mut desk = self.desk();
     while eukhe_bend::expect_core(Entry::AuthFlight, desk.joiners(provider)) != Some(joiners) {
@@ -514,9 +448,6 @@ impl RefreshFlights {
   }
 }
 
-/// One caller at the desk. Dropped before its refresh is done (a panic in
-/// the OAuth integration), it tells the desk it unwound; the desk lands a
-/// flight it led for the callers waiting on it.
 struct Caller<'a> {
   flights: &'a RefreshFlights,
   id: u64,

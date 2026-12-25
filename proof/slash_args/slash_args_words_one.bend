@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_words_one
-#
-# PROOF: with no White_Space outside a quote, the tokenizer only collects
-# the chars that open or close no quote (LA.sab.one); the one word is
-# pushed at the end: it has a char, or its first char opened a quote
-# (LA.sab.one_ok, LA.sab.push_rev).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

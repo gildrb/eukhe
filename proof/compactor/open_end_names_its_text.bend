@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW open_end_names_its_text
-# With no tries the line ends with its input cut; with some it asks.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor

@@ -22,18 +22,12 @@ use crate::memory::store::{
 use crate::memory::view::{render_with, write_line, Part};
 use crate::memory::{cut, labeled, AppendKey, Kind, FAILURES, NODE, RETRY, VIEW_CEILING};
 
-/// How many recent messages a re-sent append checks for its own copy.
 const DEDUPE_WINDOW: usize = 64;
 
-/// Whether the compactor's quiet stretch is already announced to the
-/// subscribers: a quiet stretch is announced once, and the next update
-/// starts another.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 enum Quiescence {
-  /// Work happened, or nothing has been announced yet.
   #[default]
   Working,
-  /// The quiet stretch is announced.
   Announced,
 }
 
@@ -44,81 +38,46 @@ pub(super) struct Actor {
   summarizer: Arc<dyn Summarizer>,
   runtime: tokio::runtime::Handle,
   commands: mpsc::Sender<Command>,
-  /// Turns waiting for the view to settle (§6), by deadline (H2.3), then
-  /// arrival.
   view_waiters: BTreeMap<(Instant, u64), Waiter>,
-  /// The due mark: the largest end a turn's wait asked for. The
-  /// compactor starts only lines and merges that start before it
-  /// (`laws/optchat.bend` H4): nothing is summarized before a request
-  /// may show it.
   due: u64,
-  /// The arrival number of the next waiter.
   next_waiter: u64,
-  /// The newest keyed message of each append scope (keyed appends).
   scopes: HashMap<String, ScopeMark>,
   failures: HashMap<Part, Failure>,
-  /// Nodes that failed and wait for their retry (a subset of the chat's
-  /// busy set).
   waiting: HashSet<Part>,
-  /// The running compactor calls, by node: the call's number (a result
-  /// of a call cancelled since is ignored) and its task, which the owner
-  /// aborts when it stops or a waiting turn holds the node back.
   builds: HashMap<Part, (u64, tokio::task::AbortHandle)>,
-  /// The number of the next compactor call.
   next_build: u64,
-  /// Where updates go (display only: never logged, never sent to a
-  /// model).
   subscribers: Vec<tokio::sync::mpsc::UnboundedSender<MemoryUpdate>>,
-  /// Nodes built in the current step, published when it ends.
   built_lines: Vec<MemoryLine>,
-  /// Whether the quiet stretch is already announced.
   quiescence: Quiescence,
-  /// Why the last save of `view.json` failed; cleared by the next
-  /// successful one (every change saves the whole view again).
   save_error: Option<String>,
-  /// One writer per new cache prefix (§3.3).
   gate: PrefixGate,
   persisting: bool,
   persist_again: bool,
   persist_reported: bool,
-  /// Whether compactor calls may start.
   calls: Calls,
-  /// The closes waiting for the running calls to end, with their
-  /// deadline.
   closers: Vec<(Instant, oneshot::Sender<Outcome>)>,
 }
 
-/// Whether compactor calls may start.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Calls {
   Start,
-  /// The session closes: no call starts until a turn waits for the view
-  /// again; the running ones finish.
   Closing,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Failure {
-  /// The failed calls the node has left before the cap
-  /// (laws/compactor.bend R10).
   pend: Pend,
   error: String,
   generation: u64,
 }
 
-/// A turn waiting for the lines that start before message `end`.
 struct Waiter {
   end: u64,
   reply: oneshot::Sender<Outcome>,
 }
 
-/// Why a call of a node ended without its line.
 enum Lost {
-  /// The model call failed: the node's input, kept from the call, for
-  /// the cap.
   Call { input: String },
-  /// The disk failed: the node's input could not be read, or its line
-  /// not saved.
   Disk,
 }
 
@@ -149,7 +108,6 @@ impl Actor {
         store.append_merge(record, &day)?;
       }
     }
-    // `view.json` is a cache of the fold.
     if saved_view.as_deref() != Some(chat.view().parts()) {
       saved::save_view(dir, chat.view().parts())?;
     }
@@ -187,9 +145,6 @@ impl Actor {
     Ok(actor)
   }
 
-  /// Handle commands in order; between them, answer the turns and the
-  /// closes whose deadline passed. The deadlines run on this thread's
-  /// clock.
   pub(super) fn run(mut self, receiver: &mpsc::Receiver<Command>) {
     loop {
       let turn = self
@@ -210,7 +165,6 @@ impl Actor {
         Ok(Command::Subscribe { sender }) => self.subscribers.push(sender),
         Ok(Command::Started { part, build }) => {
           if self.current(part, build) {
-            // The prefix is written: its waiters read it now.
             self.wake_prefix_waiters(part, true);
           }
         }
@@ -229,8 +183,6 @@ impl Actor {
             .failures
             .get(&part)
             .is_some_and(|failure| failure.generation == generation);
-          // The delayed retry serves a waiting turn: with none
-          // waiting, the node waits for the next message.
           if current && self.turn_waits() && self.waiting.remove(&part) {
             self.chat.release(part);
             self.pump();
@@ -318,13 +270,10 @@ impl Actor {
           .map(|part| (part.l, part.i))
           .collect(),
       }),
-      // A connection streams its subscription itself; a request
-      // channel has nowhere to stream it to.
       Request::Subscribe => Err(anyhow::anyhow!(
         "a subscription needs a connection of its own"
       )),
     };
-    // The requester may have stopped waiting; the work is done either way.
     let _ = reply.send(outcome.into());
   }
 
@@ -359,8 +308,6 @@ impl Actor {
     Ok(id)
   }
 
-  /// Log one message: its images first (§5: `zoom(id, 1)` gives them
-  /// back), then its line.
   fn write_message(
     &mut self,
     kind: Kind,
@@ -384,8 +331,6 @@ impl Actor {
     note_scope(&mut self.scopes, record.key, i);
     let (id, batch) = self.chat.push_message(meta);
     if let Some(batch) = batch {
-      // Logged even when it merged nothing: a restart reads whether
-      // the view is still shrinking from it.
       self.store.append_merge(&batch.record(), &day)?;
       if !batch.merged.is_empty() {
         self.publish_batch(&batch);
@@ -410,8 +355,6 @@ impl Actor {
     self.pump();
   }
 
-  /// Save the view after a change (§3.2). A failure is reported in the
-  /// status and the log, and the next change saves the whole view again.
   fn save_view(&mut self) {
     if let Err(error) = saved::save_view(&self.dir, self.chat.view().parts()) {
       let error = format!("cannot save {}: {error}", saved::VIEW_FILE);
@@ -424,19 +367,15 @@ impl Actor {
     }
   }
 
-  /// A new message tries every failed node again at once (§4: "A failed
-  /// call is tried again at the next message").
   fn retry_failed(&mut self) {
     self.waiting.drain().for_each(|part| {
       if let Some(failure) = self.failures.get_mut(&part) {
-        // Invalidate the pending delayed retry.
         failure.generation += 1;
       }
       self.chat.release(part);
     });
   }
 
-  /// `zoom(id, n)`; a message zoomed whole comes with its images (§5).
   fn zoom(&self, id: u64, count: u64) -> anyhow::Result<Zoomed> {
     let Some(part) = Part::at(id, count, self.chat.total()) else {
       return Ok(Zoomed {
@@ -488,7 +427,6 @@ impl Actor {
     }
   }
 
-  /// Send `update` to every subscriber still listening.
   fn publish(&mut self, update: &MemoryUpdate) {
     // Any update but the quiet one starts a new stretch to announce.
     self.quiescence = if matches!(update, MemoryUpdate::Quiesced) {
@@ -501,7 +439,6 @@ impl Actor {
       .retain(|subscriber| subscriber.send(update.clone()).is_ok());
   }
 
-  /// The nodes built in this step, as one update.
   fn publish_built(&mut self) {
     if self.built_lines.is_empty() {
       return;
@@ -514,7 +451,6 @@ impl Actor {
   }
 
   fn publish_batch(&mut self, batch: &Batch) {
-    // Lines built before the batch come first.
     self.publish_built();
     self.publish(&MemoryUpdate::Merged {
       pairs: batch.merged.len() as u64,
@@ -523,10 +459,6 @@ impl Actor {
     });
   }
 
-  /// Start every node the pump allows: while a turn waits, only the
-  /// view's unbuilt lines (H2.1). Free nodes (a short message, two short
-  /// children) are built at once; the others go to the model. Waking the
-  /// waiting turns ends their demand: the merges they held back start.
   fn pump(&mut self) {
     loop {
       let demand = if self.turn_waits() {
@@ -558,16 +490,11 @@ impl Actor {
         break;
       }
     }
-    // Nothing in flight and nothing left to do: announce the quiet
-    // stretch once, so a client can clear its working marker.
     if self.quiescence == Quiescence::Working && self.chat.busy_count() == 0 {
       self.publish(&MemoryUpdate::Quiesced);
     }
   }
 
-  /// Ask the model for node `part`'s line off the actor thread. Its
-  /// response's start frees the calls waiting for its prefix (§3.3),
-  /// before the line is done.
   fn spawn_build(&mut self, part: Part, request: NodeRequest) {
     let summarizer = Arc::clone(&self.summarizer);
     let commands = self.commands.clone();
@@ -582,13 +509,11 @@ impl Actor {
             biased;
             result = &mut line => result,
             Ok(()) = response => {
-                // Sent before `Built`: the actor sees them in order.
                 let _ = commands.send(Command::Started { part, build });
                 line.await
             }
         }
       };
-      // A stopped owner no longer needs the line.
       let _ = commands.send(Command::Built {
         part,
         build,
@@ -599,8 +524,6 @@ impl Actor {
     self.builds.insert(part, (build, task.abort_handle()));
   }
 
-  /// Whether `build` is node `part`'s running call (not one cancelled
-  /// since).
   fn current(&self, part: Part, build: u64) -> bool {
     self
       .builds
@@ -608,8 +531,6 @@ impl Actor {
       .is_some_and(|(running, _)| *running == build)
   }
 
-  /// Start the builds that waited for `part`'s prefix once it settled
-  /// (`succeeded`: its summary is built).
   fn wake_prefix_waiters(&mut self, part: Part, succeeded: bool) {
     for (waiter, request) in self.gate.finished(part, succeeded) {
       self.spawn_build(waiter, request);
@@ -689,15 +610,6 @@ impl Actor {
     self.pump();
   }
 
-  /// A call of node `part` ended without its line; [`Pend::after`] counts
-  /// it (laws/compactor.bend R10). A failed model call counts down, and
-  /// the one with no failures left saves the node's input, kept from the
-  /// call, cut to [`NODE`] bytes: only that save can fail, and then the
-  /// disk did. A failed read of the input or save of a line is the
-  /// disk's and counts nothing. Unbuilt, the node stays busy: tried
-  /// again at the next
-  /// message or turn, and after [`RETRY`] while a turn waits; an idle
-  /// chat makes no call for it.
   fn failed(&mut self, part: Part, error: &anyhow::Error, lost: Lost) {
     let failure = self.failures.entry(part).or_insert(Failure {
       pend: Pend::Owed(FAILURES - 1),
@@ -751,15 +663,8 @@ impl Actor {
     }
   }
 
-  /// A turn waits for the lines that start before `end = T - verbatim`:
-  /// they become due (the compactor may build them now), and they are
-  /// rendered at once when each is a summary, else by
-  /// [`Actor::wake_view_waiters`] in the step that builds the last one
-  /// (§6), or as they are once `within` passes (H2.3). Like a new
-  /// message, the wait tries every failed node again now.
   fn add_view_waiter(&mut self, reply: oneshot::Sender<Outcome>, within: Duration, verbatim: u64) {
     let end = self.chat.total().saturating_sub(verbatim);
-    // A turn waits: the chat is in use again.
     self.calls = Calls::Start;
     self.due = self.due.max(end);
     if self.chat.settled(end) {
@@ -775,11 +680,6 @@ impl Actor {
     self.pump();
   }
 
-  /// A turn starts to wait (H2.1): every call of a node that is not a
-  /// view line still unbuilt stops now, so the lines the turn needs take
-  /// its slot (on a provider that serves one request at a time, a merge
-  /// would hold it for a whole call). A stopped call is no failure: its
-  /// node goes back to the queue and starts once no turn waits.
   fn hold_for_turn(&mut self) {
     let held: HashSet<Part> = self.chat.hold_for_turn().into_iter().collect();
     if held.is_empty() {
@@ -795,8 +695,6 @@ impl Actor {
     }
   }
 
-  /// Whether a turn waits for the view; a turn that stopped waiting is
-  /// dropped.
   fn turn_waits(&mut self) -> bool {
     self
       .view_waiters
@@ -804,21 +702,16 @@ impl Actor {
     !self.view_waiters.is_empty()
   }
 
-  /// The session closes (`within` from now at most): no call starts from
-  /// now on, and the close is answered once the running calls end.
   fn close(&mut self, reply: oneshot::Sender<Outcome>, within: Duration) {
     self.calls = Calls::Closing;
     self.closers.push((deadline(within), reply));
     self.answer_closers();
   }
 
-  /// Answer every close once no call runs, and each one whose deadline
-  /// passed.
   fn answer_closers(&mut self) {
     let (idle, now) = (self.builds.is_empty(), Instant::now());
     for (deadline, reply) in std::mem::take(&mut self.closers) {
       if idle || deadline <= now {
-        // The closing session may have stopped waiting.
         let _ = reply.send(Outcome::Ok(Reply::Closed));
       } else {
         self.closers.push((deadline, reply));
@@ -826,17 +719,12 @@ impl Actor {
     }
   }
 
-  /// Answer each waiting turn with the history it waited for.
   fn answer_waiters(&self, waiters: impl IntoIterator<Item = Waiter>) {
     for waiter in waiters {
       let _ = waiter.reply.send(self.history(waiter.end));
     }
   }
 
-  /// Answer the waiting turns whose lines are all summaries: the check
-  /// and the render are one step, so the view they get is the one that
-  /// was checked (an append can only come after). Returns whether it
-  /// answered any.
   fn wake_view_waiters(&mut self) -> bool {
     if !self.turn_waits() {
       return false;
@@ -852,8 +740,6 @@ impl Actor {
     answered
   }
 
-  /// Answer the turns whose deadline passed with their lines as they are
-  /// (H2.3); the merges they held back may start then.
   fn expire_waiters(&mut self) {
     let later = self.view_waiters.split_off(&(Instant::now(), u64::MAX));
     let expired = std::mem::replace(&mut self.view_waiters, later);
@@ -864,8 +750,6 @@ impl Actor {
     self.pump();
   }
 
-  /// Settled and deadline replies share one projection. The log is read
-  /// only for selected cues that have no built summary (H2.3).
   fn history(&self, end: u64) -> Outcome {
     let text = if end == 0 {
       Ok(String::new())
@@ -885,8 +769,6 @@ impl Actor {
       .into()
   }
 
-  /// Commit the chat with git off the actor thread; a request that comes
-  /// while a commit runs commits again after it.
   fn persist(&mut self) {
     if self.persisting {
       self.persist_again = true;
@@ -920,15 +802,12 @@ impl Actor {
 
 impl Drop for Actor {
   fn drop(&mut self) {
-    // A stopped owner's compactor calls stop with it: their lines would
-    // have nowhere to go, and dropping a call cancels its request.
     for (_, task) in self.builds.values() {
       task.abort();
     }
   }
 }
 
-/// A deadline past any clock waits as long as the clock can count.
 fn deadline(within: Duration) -> Instant {
   let now = Instant::now();
   now
@@ -936,10 +815,6 @@ fn deadline(within: Duration) -> Instant {
     .unwrap_or_else(|| now + Duration::from_secs(u64::from(u32::MAX)))
 }
 
-/// The chat directory's runtime files, never committed: the lock socket,
-/// the takeover lock, the turn file, the temporary files of atomic saves,
-/// the compaction prompt older versions saved, and the view cache (a fold
-/// of the logs).
 const IGNORED: [&str; 5] = [
   "lock",
   "lock.lock/",
@@ -948,12 +823,10 @@ const IGNORED: [&str; 5] = [
   saved::VIEW_FILE,
 ];
 
-/// Why the chat directory was not committed.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum MemoryCommitError {
   #[error("cannot run git: {0}")]
   Spawn(#[source] std::io::Error),
-  /// A git step exited unsuccessfully: its trimmed stderr.
   #[error("git {what} failed: {stderr}")]
   Git { what: &'static str, stderr: String },
   #[error("cannot read .gitignore: {0}")]
@@ -962,10 +835,6 @@ pub(super) enum MemoryCommitError {
   WriteIgnore(#[source] std::io::Error),
 }
 
-/// `git add` + `git commit` of the chat directory, initializing the repo on
-/// first use. The runtime files are ignored (an ignore file from before a
-/// runtime file existed gets its line); hooks and signing are off so a
-/// global configuration cannot block or prompt in the background.
 pub(super) fn commit(dir: &Path, git_dir: &Path) -> Result<(), MemoryCommitError> {
   let git =
     |what: &'static str, args: &[&str]| -> Result<std::process::Output, MemoryCommitError> {
@@ -1013,7 +882,6 @@ pub(super) fn commit(dir: &Path, git_dir: &Path) -> Result<(), MemoryCommitError
     }
     std::fs::write(&ignore, ignored).map_err(MemoryCommitError::WriteIgnore)?;
   }
-  // A chat committed before the view was a cache tracks it: untrack it.
   git(
     "rm",
     &["-q", "--cached", "--ignore-unmatch", "--", saved::VIEW_FILE],
@@ -1026,9 +894,6 @@ pub(super) fn commit(dir: &Path, git_dir: &Path) -> Result<(), MemoryCommitError
   git("commit", &["-q", "-m", "chat"]).map(|_| ())
 }
 
-/// A stored ISO date as the local date and time `date(id)` answers:
-/// `2026-10-05T09:32:11.123+02:00` reads `2026-10-05 09:32:11 +02:00`; a
-/// bare date passes through.
 pub(super) fn display_date(date: &str) -> String {
   let Some((day, time)) = date.split_once('T') else {
     return date.to_string();
@@ -1044,7 +909,6 @@ pub(super) fn display_date(date: &str) -> String {
   }
 }
 
-/// Today's local date, as the log's records name it.
 fn local_date() -> anyhow::Result<String> {
   Ok(crate::platform::local_time(SystemTime::now())?.date())
 }

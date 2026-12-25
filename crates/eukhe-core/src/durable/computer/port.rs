@@ -10,18 +10,14 @@ use tokio::sync::OnceCell;
 #[cfg(test)]
 use super::fake::FakeDesktop;
 
-/// The desktop a session's computer tools reach.
 #[derive(Clone, Default)]
 pub enum DesktopPort {
-  /// This machine's desktop.
   #[default]
   System,
   #[cfg(test)]
   Fake(Arc<FakeDesktop>),
 }
 
-/// An open desktop. Calls block; `cancel` must interrupt a running call
-/// from another thread.
 pub(super) trait Screen: Send + Sync {
   fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error>;
   fn window(&self, selector: WindowSelector) -> Result<Window, Error>;
@@ -40,7 +36,6 @@ pub(super) trait Screen: Send + Sync {
   fn cancel(&self);
 }
 
-/// Why a desktop call has no answer.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum PortError {
   #[error(transparent)]
@@ -49,11 +44,8 @@ pub(super) enum PortError {
   Worker(#[from] tokio::task::JoinError),
 }
 
-/// A session's desktop, opened once at its first call; an open that
-/// fails is tried again at the next call.
 pub(super) struct Desktops {
   port: DesktopPort,
-  /// The name other sessions see while this one holds input.
   holder: String,
   opened: OnceCell<Arc<dyn Screen>>,
 }
@@ -90,9 +82,6 @@ impl Desktops {
       .await
   }
 
-  /// Run `work` on the session's desktop on a blocking thread; when `cx`
-  /// is cancelled first, the desktop's call is cancelled and its answer
-  /// awaited.
   pub(super) async fn run<T, F>(&self, cx: &Context, work: F) -> Result<T, PortError>
   where
     T: Send + 'static,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_entry_left_over
-#
-# PROOF: the spelled host reads back with the rest untouched (wire_str_round_trip); the rest is not empty, so the entry answers the error form.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

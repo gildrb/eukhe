@@ -3,12 +3,8 @@ use std::collections::BTreeSet;
 use eukhe_models::transports;
 use serde_json::Value;
 
-/// The shipped models asset (see `parity.rs`).
 const FIXTURE: &str = include_str!("fixtures/catalog.v1.json");
 
-/// Each provider default names a model of its provider in the built-in
-/// catalog (the compiled catalog and the bundled asset that fills in the
-/// models it lacks).
 #[test]
 fn default_is_in_catalog() {
   let fixture: Value = serde_json::from_str(FIXTURE).expect("fixture parses");

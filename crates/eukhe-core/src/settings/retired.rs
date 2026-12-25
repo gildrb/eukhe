@@ -2,38 +2,28 @@ use serde::{Deserialize, Serialize};
 
 use super::storage::{SettingsScope, SettingsStorage, CONFIG_DIR_NAME};
 
-/// The record, in the global scope's directory.
 const RECORD: &str = "retired-settings.json";
 
-/// A retired setting a settings file held.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct RetiredSetting {
   pub scope: SettingsScope,
-  /// Its dotted id.
   pub id: &'static str,
 }
 
-/// Where a retired setting stands with the user.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 enum Naming {
-  /// Its file was saved without it; no session named it yet.
   Pending,
-  /// A session named it.
   Named,
 }
 
-/// One entry of the record.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 struct Entry {
-  /// The settings file (its path; the scope's name for a storage with
-  /// no files).
   file: String,
   id: String,
   naming: Naming,
 }
 
-/// The settings file of `scope` as the record names it.
 fn file(storage: &dyn SettingsStorage, scope: SettingsScope) -> String {
   let path = if scope == SettingsScope::Global {
     storage.global_location().map(std::path::Path::to_path_buf)
@@ -49,15 +39,12 @@ fn file(storage: &dyn SettingsStorage, scope: SettingsScope) -> String {
   }
 }
 
-/// The entries of the record `text`; a missing or broken record is empty
-/// (each retired setting is named again, once).
 fn entries(text: Option<&str>) -> Vec<Entry> {
   text
     .and_then(|text| serde_json::from_str(text).ok())
     .unwrap_or_default()
 }
 
-/// The entry of `setting`, if the record has one.
 fn entry_of<'a>(
   entries: &'a [Entry],
   storage: &dyn SettingsStorage,
@@ -69,9 +56,6 @@ fn entry_of<'a>(
     .find(|entry| entry.file == file && entry.id == setting.id)
 }
 
-/// The retired settings to name: those `found` in the files that no
-/// session named, and those pending in the record for a file of
-/// `storage`.
 pub(crate) fn unnamed(
   storage: &dyn SettingsStorage,
   found: &[RetiredSetting],
@@ -103,8 +87,6 @@ pub(crate) fn unnamed(
   settings
 }
 
-/// `entries` with each of `settings` at `naming`: a named entry stays
-/// named.
 fn noted(
   mut entries: Vec<Entry>,
   files: &[(RetiredSetting, String)],
@@ -130,7 +112,6 @@ fn noted(
   entries
 }
 
-/// Record `settings` at `naming`.
 fn note(storage: &dyn SettingsStorage, settings: &[RetiredSetting], naming: Naming) {
   if settings.is_empty() {
     return;
@@ -147,13 +128,10 @@ fn note(storage: &dyn SettingsStorage, settings: &[RetiredSetting], naming: Nami
   }
 }
 
-/// Record `settings` as saved out of their files before a session named
-/// them.
 pub(crate) fn note_pending(storage: &dyn SettingsStorage, settings: &[RetiredSetting]) {
   note(storage, settings, Naming::Pending);
 }
 
-/// Record `settings` as named.
 pub(crate) fn note_named(storage: &dyn SettingsStorage, settings: &[RetiredSetting]) {
   note(storage, settings, Naming::Named);
 }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW once_tool_gate_agrees
-#
-# PROOF: both rules compute on each stored and current policy.
-
 import Base
 import ../../bend/once.bend as O
 import ../../bend/tool_call.bend as Tc

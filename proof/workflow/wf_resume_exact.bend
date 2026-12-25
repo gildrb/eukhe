@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wf_resume_exact
-
 import Base
 import ../../laws/workflow/model.bend as Workflow
 import ./base.bend as LA

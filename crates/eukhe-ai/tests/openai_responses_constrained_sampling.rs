@@ -59,7 +59,6 @@ fn make_output() -> AssistantMessage {
   .expect("output")
 }
 
-/// `makeTool(overrides)`: the default tool with `overrides` merged over it.
 fn make_tool(overrides: &JsonValue) -> Tool {
   let mut tool = json!({
       "name": "sample_tool",
@@ -94,8 +93,6 @@ fn tools_options(
   }
 }
 
-/// Vitest `toMatchObject`: objects match recursively by subset, arrays
-/// element-wise with equal length, other values by equality.
 fn assert_match_object(actual: &JsonValue, expected: &JsonValue) {
   assert!(
     matches_object(actual, expected),
@@ -190,9 +187,6 @@ fn converts_supported_constraints_and_falls_back_when_unsupported() {
   );
 }
 
-/// Only the `convertResponsesTools` assertions of the TS case; the
-/// `makeStrictJsonSchema` / `resolveJsonSchemaStrictSampling` ones belong to
-/// the constrained-sampling port.
 #[test]
 fn falls_back_or_rejects_schemas_that_cannot_be_safely_converted() {
   let cases = [
@@ -325,7 +319,6 @@ fn replays_grammar_calls_as_custom_responses_items() {
   })));
 }
 
-// earendil-works/radius#115: a gateway forwards another model's history as a foreign provider.
 #[test]
 fn drops_foreign_item_ids_when_replaying_grammar_calls_as_custom_responses_items() {
   let context = normalize_context(replay_context(

@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW idle_step_refines
-# The host's loop over the stepper is the loop of `drive` step for step:
-# the stepper answers a fire k after the last life at last with the wake
-# decision of `drive` ((last + k) - last is k), and a life at last + g
-# moves its latest life to last + g (the later of the two). So `sd.run` is
-# `drive.run`, which ends every stream as R.idle (idle_wake_refines).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry_idle.bend as RetryIdle
 import ./base.bend as LARetryIdle
 import ./idle_wake_refines.bend as PIdleWakeRefines
 
-# (last + k) - last is k
 def sr.add_sub(last: Nat, +k: Nat) -> {k == Nat.sub(Nat.add(last, k), last) : Nat}:
   match last:
     case 0n:
@@ -19,7 +11,6 @@ def sr.add_sub(last: Nat, +k: Nat) -> {k == Nat.sub(Nat.add(last, k), last) : Na
     case 1n+l:
       sr.add_sub(l, k)
 
-# the later of last and last + g is last + g
 def sr.max_add(last: Nat, +g: Nat) -> {Nat.add(last, g) == Nat.max(last, Nat.add(last, g)) : Nat}:
   match last:
     case 0n:
@@ -34,12 +25,10 @@ def sr.wake.of(+d: Nat, +last: Nat, w: R.Wake) -> {w == RetryIdle.sd.wake.of(Ret
     case R.WakeSleep{us}:
       {==}
 
-# the stepper answers a fire k after the last life with drive's decision
 def sr.wake(+d: Nat, +last: Nat, +k: Nat) -> {R.idle.wake(False{}, k, d) == RetryIdle.sd.wake(d, last, k) : R.Wake}:
   %sr.add_sub(last, k) : {R.idle.wake(False{}, k, d) == RetryIdle.sd.wake.of(RetryIdle.ri_mans(R.idle.fired(d, last, 0n, R.idle.wake(False{}, _, d)))) : R.Wake}
   sr.wake.of(d, last, R.idle.wake(False{}, k, d))
 
-# a life at last + g moves the stepper's latest life there
 def sr.life(+d: Nat, +last: Nat, +g: Nat) -> {Nat.add(last, g) == RetryIdle.sd.life(d, last, g) : Nat}:
   sr.max_add(last, g)
 

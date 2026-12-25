@@ -1,11 +1,6 @@
-# eukhe: lemmas the proofs of area admission share: list
-
 import Base
 import ../../../bend/admission.bend as Ad
 import ../../../laws/admission.bend as Admission
-
-# Lengths
-# -------
 
 def al.len_put(ts: List<&2, Ad.Tk>, i: Nat, +x: Ad.Sts) -> {List.length(&2, Ad.Tk, Ad.put(ts, i, x)) == List.length(&2, Ad.Tk, ts) : Nat}:
   match ts:
@@ -78,7 +73,6 @@ def al.keep_app(s: Ad.Sts, +k: Nat, +c: Ad.Cls, a: List<&2, Ad.Lv>, b: List<&2, 
     case Ad.Ended{}:
       {==}
 
-# Lengths of an admit
 def al.len_admit_ia(+l: Ad.Lim, +q: Nat, +ts: List<&2, Ad.Tk>) -> {List.length(&2, Ad.Tk, Ad.admit.ia(l, q, ts)) == 1n+List.length(&2, Ad.Tk, ts) : Nat}:
   +x = {Ad.Tk{Ad.Ia{}, Ad.admit.ia.st(Bool.and(Ad.isz(Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)), Ad.room(l, Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts))), Ad.le(q, Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)))} : Ad.Tk}
   Equal.trans(Nat, List.length(&2, Ad.Tk, List.append(&2, Ad.Tk, Ad.preempt.on(l, ts), [x])), 1n+List.length(&2, Ad.Tk, Ad.preempt.on(l, ts)), 1n+List.length(&2, Ad.Tk, ts), al.len_app1(Ad.preempt.on(l, ts), x), Equal.cong(Nat, Nat, n => 1n+n, List.length(&2, Ad.Tk, Ad.preempt.on(l, ts)), List.length(&2, Ad.Tk, ts), al.len_pre_on(l, ts)))

@@ -76,8 +76,6 @@ impl MockSupervisor {
     loop {
       match self.listener.accept() {
         Ok((stream, _)) => {
-          // macOS accept(2) hands the connection the listener's
-          // O_NONBLOCK (Linux does not); the serve reads blocking.
           stream
             .set_nonblocking(false)
             .expect("blocking mock connection");
@@ -174,8 +172,6 @@ impl SharedAnswers {
                 "success": true,
             }),
           );
-          // One model turn held open: the client streams the
-          // message until the delayed `turn_end` settles it.
           let question = command
             .get("message")
             .and_then(Value::as_str)
@@ -290,8 +286,6 @@ fn run_plan(
   selection: SessionSelection,
   configure: impl FnOnce(&mut MockSupervisor),
 ) -> anyhow::Result<RunOutcome> {
-  // The ambient TMUX variable adds a startup notice to the transcript;
-  // scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -344,8 +338,6 @@ fn empty_follow_up_is_a_silent_noop_and_the_client_stays_alive() {
     !all.contains("Error: "),
     "the silent no-op renders no error row:\n{all}"
   );
-  // The no-op consumed nothing: the next submit is dispatch 0 and its
-  // turn streams normally (the client provably kept running).
   assert_eq!(run.prompt_requests.len(), 1, "one prompt dispatched");
   assert_eq!(
     run.prompt_requests[0]
@@ -383,12 +375,10 @@ fn rejected_mid_turn_submission_renders_the_error_row_and_keeps_running() {
     )),
     "the refusal renders as the error row:\n{all}"
   );
-  // The refused draft returns to the editor (TS restores the input).
   assert!(
     all.contains("steer me"),
     "the refused draft returned to the editor:\n{all}"
   );
-  // The open turn kept streaming while the refusal surfaced.
   assert!(
     all.contains("the streamed answer"),
     "the held turn still rendered:\n{all}"
@@ -410,18 +400,14 @@ fn dead_connection_on_prompt_keeps_the_run_mounted_and_arms_the_reconnect() {
     "
 ",
   );
-  // The TS `showError` row with the transport failure.
   assert!(
     all.contains("Error: the daemon connection closed"),
     "the dead connection surfaces as the error row:\n{all}"
   );
-  // The reconnect driver owns the recovery (the reader-death watch
-  // armed it); the note rides the chat.
   assert!(
     all.contains("the daemon connection closed") && all.contains("reconnecting"),
     "the reconnect driver is armed for the loss:\n{all}"
   );
-  // The draft returns to the editor (TS restores the input).
   assert!(
     all.contains("hello"),
     "the dead-connection draft returned to the editor:\n{all}"
@@ -449,8 +435,6 @@ fn slash_fallthrough_follow_up_keeps_the_follow_up_lane() {
       .and_then(Value::as_str)
       .map(str::to_string)
   };
-  // Enter stays the steer lane; the alt+enter slash fallthrough rides
-  // the follow-up lane to the daemon.
   assert_eq!(lane(0).as_deref(), Some("steer"));
   assert_eq!(
     lane(1).as_deref(),

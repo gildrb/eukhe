@@ -1,34 +1,3 @@
-# ffi_optchat: the stepper of the compiled Bend core for the chat's
-# planner (crates/eukhe-core/src/memory/chat.rs): its state is the chat of
-# bend/optchat/ (the sizes Cfg and the state St), kept in the Bend heap.
-# The chat opens it from the loaded log, sends each event as it comes (a
-# message, a node built, a call started or freed, a turn that starts to
-# wait) and each query it needs (the nodes to start under the due mark, a
-# compaction's view, how many calls run), and does what each reply says.
-# The codec is the wire format of bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    Cfg (ph ceil floor cceil cfloor jobs), T, the built nodes
-#           (List of l, k, size), the view (List of l, k), shrink: Bool,
-#           missed: Bool                                 reply: Batch
-#   step    Ev                                           reply: per event
-#   Ev      0 a message                                  Batch
-#           1 l, k, size: node built                     0,
-#           2 l, k: its call started                     0,
-#           3 l, k: its call is freed                    0,
-#           4 a turn starts to wait                      the held nodes
-#           5 due: the nodes to start                    nodes
-#           6 due: the nodes to start while a turn waits nodes
-#           7 l, k: a compaction's view of the node      nodes
-#           8 how many calls run                         Nat
-#   Batch   0 none | 1 merged nodes, the view after, shrink: Bool
-#   a node  l, k: node(l, k), k its index (bits of bend/optchat/ in
-#           the model, a Nat on the wire)
-#
-# A malformed event, or one with input left over, answers the error form
-# and keeps the chat; a malformed open opens the refused state, which
-# answers every step with the error form. laws/optchat.bend pins the
-# entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./optchat/bits.bend as OBits
@@ -39,10 +8,6 @@ import ./optchat/queue.bend as OQueue
 import ./optchat/ctx.bend as OCtx
 import ./optchat/open.bend as OOpen
 
-# The requests
-# ------------
-
-# an event or a query; a node is its level and its index
 type Q is Data:
   QMsg{}
   QBuilt{l: Nat, k: Nat, size: Nat}
@@ -54,24 +19,17 @@ type Q is Data:
   QCtx{l: Nat, k: Nat}
   QBusy{}
 
-# a built node of the open
 type Got is Data:
   Got{l: Nat, k: Nat, size: Nat}
 
-# a view line of the open
 type Line is Data:
   Line{l: Nat, k: Nat}
 
-# the open: the sizes, T, the built nodes, the view, shrink, missed
 type Open is Data:
   Open{cfg: OState.Cfg, t: Nat, built: List<&2, Got>, view: List<&2, Line>, shrink: Bool, missed: Bool}
 
-# the node a level and an index name
 def node(l: Nat, k: Nat) -> ONode.Node:
   ONode.Node{l, OBits.Bits.of(k)}
-
-# Decoders
-# --------
 
 def get_line.k(l: Nat, r: W.Dec<Nat>) -> W.Dec<Line>:
   match r:
@@ -87,7 +45,6 @@ def get_line.l(r: W.Dec<Nat>) -> W.Dec<Line>:
     case W.Bad{}:
       W.Bad{}
 
-# a node: l, k
 def get_line(s: String) -> W.Dec<Line>:
   get_line.l(W.get_nat(s))
 
@@ -105,7 +62,6 @@ def get_got.node(r: W.Dec<Line>) -> W.Dec<Got>:
     case W.Bad{}:
       W.Bad{}
 
-# a built node: l, k, size
 def get_got(s: String) -> W.Dec<Got>:
   get_got.node(get_line(s))
 
@@ -136,7 +92,6 @@ def get_ev.free(r: W.Dec<Line>) -> W.Dec<Q>:
     case W.Bad{}:
       W.Bad{}
 
-# the query of tag 5 (cands) or 6 (a waiting turn's) with its due mark
 def get_ev.due.of(cands: Bool, d: Nat, s: String) -> W.Dec<Q>:
   match cands:
     case True{}:
@@ -190,7 +145,6 @@ def get_ev.go(r: W.Dec<Nat>) -> W.Dec<Q>:
     case W.Bad{}:
       W.Bad{}
 
-# the event or query at the start of s
 def get_ev(s: String) -> W.Dec<Q>:
   get_ev.go(W.get_nat(s))
 
@@ -271,7 +225,6 @@ def get_cfg.ph(r: W.Dec<Nat>) -> W.Dec<OState.Cfg>:
     case W.Bad{}:
       W.Bad{}
 
-# the sizes: ph, ceil, floor, cceil, cfloor, jobs
 def get_cfg(s: String) -> W.Dec<OState.Cfg>:
   get_cfg.ph(W.get_nat(s))
 
@@ -282,14 +235,9 @@ def get_open.cfg(r: W.Dec<OState.Cfg>) -> W.Dec<Open>:
     case W.Bad{}:
       W.Bad{}
 
-# the open at the start of s
 def get_open(s: String) -> W.Dec<Open>:
   get_open.cfg(get_cfg(s))
 
-# Encoders
-# --------
-
-# a node: its level, then its index
 def put_node(n: ONode.Node, rest: String) -> String:
   match n:
     case ONode.Node{l, i}:
@@ -298,18 +246,12 @@ def put_node(n: ONode.Node, rest: String) -> String:
 def put_nodes(ns: List<&2, ONode.Node>, rest: String) -> String:
   W.put_list(~ONode.Node, ~put_node, ns, rest)
 
-# a batch that ran: the merged nodes, the view after it, and whether it
-# is still over its floor
 def put_batch(merged: List<&2, ONode.Node>, +s: OState.St) -> String:
   W.put_nat(1n, put_nodes(merged, put_nodes(OState.St.view(s), W.put_bool(OState.St.shrink(s), ""))))
 
 def put_none() -> String:
   W.put_nat(0n, "")
 
-# The stepper
-# -----------
-
-# the chat with its sizes, or a refused open
 type St is Data:
   Live{cfg: OState.Cfg, s: OState.St}
   Refused{}
@@ -359,15 +301,12 @@ def open.go(d: W.Dec<Open>) -> St & String:
     case W.Bad{}:
       (Refused{}, W.err("optchat: malformed open"))
 
-# open: the chat as loaded, and the missed batch, if one runs now
 def open(input: String) -> St & String:
   open.go(get_open(input))
 
 def fail() -> String:
   W.err("optchat: malformed event")
 
-# a message: the batch it ran, if one ran (OStep.msg, its batch decided
-# once)
 def msg.answer(grow: Bool, merged: List<&2, ONode.Node>, +s: OState.St) -> String:
   match grow:
     case False{}:
@@ -387,7 +326,6 @@ def done(+cfg: OState.Cfg, r: OState.St & List<&2, ONode.Node>) -> St & String:
   (s, b) = r
   (Live{cfg, s}, put_none())
 
-# one event or query, whole: the chat after it and the reply
 def serve(+cfg: OState.Cfg, +s: OState.St, q: Q) -> St & String:
   match q:
     case QMsg{}:
@@ -423,7 +361,6 @@ def step.ev(+cfg: OState.Cfg, +s: OState.St, d: W.Dec<Q>) -> St & String:
     case W.Bad{}:
       (Live{cfg, s}, fail())
 
-# step: one event or query; the reply says what the chat does
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{cfg, s}:

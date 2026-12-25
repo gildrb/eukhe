@@ -10,18 +10,13 @@ use objc2_app_kit::{
 };
 use objc2_foundation::{NSArray, NSBundle, NSError, NSNumber, NSString, NSURL};
 
-/// How an app shows itself, by its activation policy.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Policy {
-  /// A Dock app with windows and a menu bar.
   Regular,
-  /// No Dock icon; may show windows (menu-bar extras, agents).
   Accessory,
-  /// Background only.
   Prohibited,
 }
 
-/// One running application.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct RunningApp {
   pub(crate) pid: i32,
@@ -31,12 +26,10 @@ pub(crate) struct RunningApp {
   pub(crate) policy: Policy,
 }
 
-/// What an app bundle's Info.plist says about it.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct BundleInfo {
   pub(crate) id: Option<String>,
   pub(crate) name: Option<String>,
-  /// `LSUIElement` or `LSBackgroundOnly`: an agent or helper.
   pub(crate) agent: bool,
 }
 
@@ -65,7 +58,6 @@ fn running(app: &NSRunningApplication) -> RunningApp {
   }
 }
 
-/// The running app `pid`, if any.
 pub(crate) fn app(pid: i32) -> Option<RunningApp> {
   NSRunningApplication::runningApplicationWithProcessIdentifier(pid).map(|app| running(&app))
 }
@@ -76,7 +68,6 @@ pub(crate) fn frontmost_pid() -> Option<i32> {
     .map(|app| app.processIdentifier())
 }
 
-/// The Info.plist of the bundle at `path`.
 pub(crate) fn bundle(path: &Path) -> Option<BundleInfo> {
   let bundle = NSBundle::bundleWithPath(&NSString::from_str(path.to_str()?))?;
   let info = bundle.infoDictionary();
@@ -109,13 +100,10 @@ fn truthy(value: &AnyObject) -> bool {
     .is_some_and(NSString::boolValue)
 }
 
-/// Why a launch or open failed.
 pub(crate) type OpenFailure = String;
 
-/// How long a launch may take before the open counts as failed.
 const OPEN_TIMEOUT: Duration = Duration::from_secs(15);
 
-/// Launches or reopens the app at `path`; its pid once it runs.
 pub(crate) fn open_app(path: &Path, activate: bool) -> Result<i32, OpenFailure> {
   let url = file_url(path)?;
   let configuration = configuration(activate);
@@ -128,8 +116,6 @@ pub(crate) fn open_app(path: &Path, activate: bool) -> Result<i32, OpenFailure> 
   })
 }
 
-/// Opens `target` (a path or URL) in its default app, or in the app at
-/// `app`; the pid of the app that opened it.
 pub(crate) fn open_document(
   target: &str,
   app: Option<&Path>,
@@ -161,7 +147,6 @@ pub(crate) fn open_document(
   }
 }
 
-/// Selects `path` in Finder, which comes in front.
 pub(crate) fn reveal(path: &Path) -> Result<(), OpenFailure> {
   let url = file_url(path)?;
   NSWorkspace::sharedWorkspace()
@@ -179,7 +164,6 @@ fn configuration(activate: bool) -> Retained<NSWorkspaceOpenConfiguration> {
 
 type Handler = block2::DynBlock<dyn Fn(*mut NSRunningApplication, *mut NSError)>;
 
-/// Runs `open` with a completion handler and waits for its answer.
 fn wait_opened(open: impl FnOnce(&Handler)) -> Result<i32, OpenFailure> {
   let (sender, answer) = mpsc::sync_channel(1);
   let handler = RcBlock::new(move |app: *mut NSRunningApplication, error: *mut NSError| {
@@ -209,7 +193,6 @@ fn file_url(path: &Path) -> Result<Retained<NSURL>, OpenFailure> {
   Ok(NSURL::fileURLWithPath(&NSString::from_str(text)))
 }
 
-/// An existing path as a file URL, else a URL with a scheme.
 fn document_url(target: &str) -> Result<Retained<NSURL>, OpenFailure> {
   let path = Path::new(target);
   if path.exists() {

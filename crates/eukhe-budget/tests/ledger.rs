@@ -11,8 +11,6 @@ use eukhe_types::budget::{
   BudgetAmounts, BudgetDimension, BudgetLimits, BudgetPhase, BudgetReport,
 };
 
-/// The time every ledger of these tests reads, unless a test moves its
-/// own clock.
 const T0: u64 = 1_800_000_000_000;
 
 fn fixed() -> u64 {
@@ -48,7 +46,6 @@ fn cost_only(cost_micros: u64) -> BudgetLimits {
   }
 }
 
-/// The report of a budget nothing was spent from, as `agent` sees it.
 fn fresh(owner: &str, agent: &str, limits: BudgetLimits, free: BudgetAmounts) -> BudgetReport {
   BudgetReport {
     session_id: owner.to_owned(),
@@ -73,7 +70,6 @@ fn refused(reserved: Reserved) -> (Refusal, BudgetReport) {
   }
 }
 
-/// A final answer of `amount` (no time asked for) by `agent`.
 fn try_final(ledger: &Ledger, agent: &str, amount: BudgetAmounts) -> Result<Reserved, LedgerError> {
   ledger.reserve(
     agent,
@@ -90,8 +86,6 @@ fn final_answer(ledger: &Ledger, agent: &str, amount: BudgetAmounts) -> Reserved
   try_final(ledger, agent, amount).unwrap()
 }
 
-/// free + held + spent + lent == limit + over in every limited spent
-/// dimension (time is a deadline).
 fn assert_balanced(report: &BudgetReport) {
   for dimension in BudgetDimension::ALL {
     let Some(limit) = report.limits.get(dimension) else {
@@ -111,7 +105,6 @@ fn assert_balanced(report: &BudgetReport) {
   }
 }
 
-/// The file replays to its states and its settled spends are its total.
 fn assert_exact(ledger: &Ledger, records: u64, settled: BudgetAmounts) {
   assert_eq!(
     ledger.audit().unwrap(),
@@ -185,7 +178,6 @@ fn a_request_is_reserved_before_it_spends_and_settles_at_its_actual_cost() {
   };
   assert_eq!(ledger.settle(0, amounts(120, 80, 0, 1)).unwrap(), settled);
   assert_balanced(&settled);
-  // a settlement settles once
   assert_eq!(ledger.settle(0, amounts(120, 80, 0, 1)).unwrap(), settled);
   assert_exact(&ledger, 4, amounts(120, 80, 0, 1));
 }
@@ -195,7 +187,6 @@ fn a_request_past_the_remainder_goes_out_with_a_reduced_cap_or_not_at_all() {
   let dir = tempfile::tempdir().unwrap();
   let ledger = at(dir.path(), "root");
   ledger.open_root(cost_only(1_000)).unwrap();
-  // the wanted cap costs too much; the reduced one fits with the reserve
   let reservation = granted(
     ledger
       .reserve(
@@ -219,7 +210,6 @@ fn a_request_past_the_remainder_goes_out_with_a_reduced_cap_or_not_at_all() {
     }
   );
   ledger.settle(0, cost(800)).unwrap();
-  // 200 left, all of it the final-answer reserve: no work fits
   assert_eq!(
     ledger
       .reserve(
@@ -244,8 +234,6 @@ fn a_request_past_the_remainder_goes_out_with_a_reduced_cap_or_not_at_all() {
   );
 }
 
-/// `admits` answers as `reserve` would, and writes nothing: no hold, no
-/// record, no phase moved by work that would not fit.
 #[test]
 fn admits_answers_as_a_reservation_would_and_writes_nothing() {
   let dir = tempfile::tempdir().unwrap();
@@ -271,9 +259,6 @@ fn admits_answers_as_a_reservation_would_and_writes_nothing() {
   assert_exact(&ledger, 1, BudgetAmounts::default());
 }
 
-/// A grant says the budget runs low when two steps of what the agent actually spent per
-/// step, with its final-answer reserve, no longer fit what was free; the
-/// size of the hold (the largest offer that fits) plays no part.
 #[test]
 fn a_grant_is_low_by_the_agents_steps_not_by_its_hold() {
   let dir = tempfile::tempdir().unwrap();
@@ -294,11 +279,8 @@ fn a_grant_is_low_by_the_agents_steps_not_by_its_hold() {
         .unwrap(),
     )
   };
-  // the hold takes all but the reserve; two steps of 400 and the reserve
-  // fit the 1000 that were free
   let first = work(cost(400), cost(800));
   ledger.settle(first.id, cost(300)).unwrap();
-  // 700 free: two steps of 300 and the reserve do not fit
   let second = work(cost(300), cost(100));
   assert_eq!((first.low, second.low), (false, true));
 }
@@ -326,12 +308,9 @@ fn at_exhaustion_only_the_final_answer_is_admitted_and_added_budget_resumes_work
     refused(work(cost(150))).0,
     Refusal::Short(BudgetDimension::Cost)
   );
-  // told to wrap up: work is refused whatever its size
   assert_eq!(refused(work(cost(1))).0, Refusal::Stopped);
-  // the reserve pays the final answer
   let id = granted(final_answer(&ledger, "root", cost(200))).id;
   ledger.settle(id, cost(180)).unwrap();
-  // a final answer that fits nowhere exhausts the agent
   assert_eq!(
     refused(final_answer(&ledger, "root", cost(200))),
     (
@@ -348,7 +327,6 @@ fn at_exhaustion_only_the_final_answer_is_admitted_and_added_budget_resumes_work
     refused(final_answer(&ledger, "root", cost(1))).0,
     Refusal::Stopped
   );
-  // adding budget resumes
   assert_eq!(
     ledger.fund(cost(1_000)).unwrap(),
     BudgetReport {
@@ -386,7 +364,6 @@ fn a_dimension_without_a_limit_is_never_short_and_never_counted() {
     .settle(reservation.id, amounts(5, 999, 999, 999))
     .unwrap();
   assert_eq!(settled.spent, cost(5));
-  // a new dimension can be limited by added budget
   assert_eq!(
     ledger.fund(amounts(0, 0, 2, 0)).unwrap(),
     BudgetReport {
@@ -410,7 +387,6 @@ fn a_limit_is_added_to_an_unlimited_dimension_and_model_requests_are_counted() {
   let dir = tempfile::tempdir().unwrap();
   let ledger = at(dir.path(), "root");
   ledger.open_root(cost_only(100)).unwrap();
-  // the cost already has a limit: it keeps it
   let limits = BudgetLimits {
     cost_micros: Some(100),
     time_ms: Some(60_000),
@@ -448,7 +424,6 @@ fn a_limit_is_added_to_an_unlimited_dimension_and_model_requests_are_counted() {
       }
     )
   );
-  // limiting dimensions that have a limit writes nothing
   ledger.limit(limits).unwrap();
   assert_exact(&ledger, 7, amounts(2, 0, 0, 2));
 }
@@ -461,7 +436,6 @@ fn a_crash_charges_what_was_in_flight_in_full_once_and_loses_nothing_settled() {
   let first = granted(final_answer(&ledger, "root", cost(300))).id;
   ledger.settle(first, cost(100)).unwrap();
   let in_flight = granted(final_answer(&ledger, "root", cost(250))).id;
-  // the process dies here: a record cut short is left at the file's end
   let mut file = std::fs::OpenOptions::new()
     .append(true)
     .open(ledger.path())
@@ -471,7 +445,6 @@ fn a_crash_charges_what_was_in_flight_in_full_once_and_loses_nothing_settled() {
     .unwrap();
   drop(file);
 
-  // a new process: a new handle on the same file
   let restarted = at(dir.path(), "root");
   assert_eq!(
     restarted.report("root").unwrap(),
@@ -487,7 +460,6 @@ fn a_crash_charges_what_was_in_flight_in_full_once_and_loses_nothing_settled() {
   };
   assert_eq!(restarted.recover("root").unwrap(), recovered);
   assert_balanced(&recovered);
-  // recovering again, or the lost request's late settlement, changes nothing
   assert_eq!(restarted.recover("root").unwrap(), recovered);
   assert_eq!(restarted.settle(in_flight, cost(10)).unwrap(), recovered);
   assert_exact(&restarted, 6, cost(350));
@@ -505,7 +477,6 @@ fn a_recovery_charges_only_the_crashed_agents_holds_in_full() {
   );
   let root_request = granted(final_answer(&root, "root", cost(300))).id;
   granted(final_answer(&kid, "kid", cost(200)));
-  // the child's process dies with its request in flight and starts again
   let restarted = at(dir.path(), "kid");
   assert_eq!(
     restarted.recover("kid").unwrap(),
@@ -515,7 +486,6 @@ fn a_recovery_charges_only_the_crashed_agents_holds_in_full() {
       ..fresh("root", "kid", cost_only(1_000), cost(500))
     }
   );
-  // the parent's request, live in another process, settles as it spent
   assert_eq!(
     root.settle(root_request, cost(120)).unwrap(),
     BudgetReport {
@@ -526,9 +496,6 @@ fn a_recovery_charges_only_the_crashed_agents_holds_in_full() {
   assert_exact(&root, 6, cost(320));
 }
 
-/// A model request's hold keeps its idempotency key: a restarted process
-/// reads what each request it lost left held, by key, before the recovery
-/// settles it; another agent's holds and an unkeyed hold are told apart.
 #[test]
 fn a_restart_reads_each_lost_requests_hold_by_its_key() {
   let dir = tempfile::tempdir().unwrap();
@@ -607,7 +574,6 @@ fn a_released_child_is_charged_what_it_left_in_flight_and_draws_no_more() {
       ..fresh("root", "root", cost_only(1_000), cost(900))
     })
   );
-  // its own child now draws below the root
   assert_eq!(
     root.members().unwrap(),
     BTreeMap::from([
@@ -630,7 +596,6 @@ fn a_released_child_is_charged_what_it_left_in_flight_and_draws_no_more() {
       try_final(&root, "kid", cost(1)),
       Err(LedgerError::NotMember(session)) if session == "kid"
   ));
-  // released again: nothing more happens; joined again: it draws again
   root.release("kid").unwrap();
   kid.join("root").unwrap();
   granted(final_answer(&kid, "kid", cost(10)));
@@ -642,7 +607,6 @@ fn a_shared_childs_work_never_takes_its_parents_final_answer_reserve() {
   let dir = tempfile::tempdir().unwrap();
   let root = at(dir.path(), "root");
   root.open_root(cost_only(1_000)).unwrap();
-  // the parent works, keeping 300 for its final answer
   let id = granted(
     root
       .reserve(
@@ -660,7 +624,6 @@ fn a_shared_childs_work_never_takes_its_parents_final_answer_reserve() {
   root.settle(id, cost(100)).unwrap();
   let kid = at(dir.path(), "kid");
   kid.join("root").unwrap();
-  // 900 free: 560 + the parent's 300 + its own 50 do not fit, 550 does
   let reservation = granted(
     kid
       .reserve(
@@ -684,7 +647,6 @@ fn a_shared_childs_work_never_takes_its_parents_final_answer_reserve() {
     }
   );
   kid.settle(reservation.id, cost(550)).unwrap();
-  // the child's own final answer must leave the parent's reserve too
   assert_eq!(
     refused(final_answer(&kid, "kid", cost(100))),
     (
@@ -697,16 +659,11 @@ fn a_shared_childs_work_never_takes_its_parents_final_answer_reserve() {
       }
     )
   );
-  // the parent's final answer still fits
   let last = granted(final_answer(&root, "root", cost(300)));
   root.settle(last.id, cost(300)).unwrap();
   assert_exact(&root, 9, cost(950));
 }
 
-/// B6: a side request asked by a gate that never sent a turn (a
-/// compaction's: it knows no reserve, keep 0) still leaves the reserve the
-/// agent's work recorded. Before, it took 700 of 900, and the final answer
-/// of 300 found 200.
 #[test]
 fn a_side_request_without_a_reserve_of_its_own_leaves_the_agents() {
   let dir = tempfile::tempdir().unwrap();
@@ -752,16 +709,11 @@ fn a_side_request_without_a_reserve_of_its_own_leaves_the_agents() {
   granted(final_answer(&root, "root", cost(300)));
 }
 
-/// B13: children that share their parent's account share what is free.
-/// Before, the first child held the largest offer that fit and the last
-/// one's first request was refused (400, 400, 50, refused).
 #[test]
 fn children_sharing_an_account_each_start_within_their_share() {
   let dir = tempfile::tempdir().unwrap();
   let root = at(dir.path(), "root");
   root.open_root(cost_only(1_000)).unwrap();
-  // the parent keeps 100 for its final answer and waits in a tool call
-  // (a hold) while its children work
   granted(
     root
       .reserve(
@@ -799,8 +751,6 @@ fn children_sharing_an_account_each_start_within_their_share() {
       .amount
     })
     .collect();
-  // 880 past the reserves among four, then 680 among three, 480 among
-  // two, 280 alone: 200 each time
   assert_eq!(held, vec![cost(200); 4]);
 }
 
@@ -822,7 +772,6 @@ fn each_agent_has_its_own_phase() {
       }
     )
   );
-  // the parent still works; the child stays stopped
   assert_eq!(
     root.report("root").unwrap(),
     Some(fresh("root", "root", cost_only(100), cost(100)))
@@ -846,8 +795,6 @@ fn each_agent_has_its_own_phase() {
   );
 }
 
-/// A side request of `amount` by `agent` (a title, a classifier, a
-/// compaction): it leaves the agent's final-answer reserve `keep`.
 fn side(ledger: &Ledger, agent: &str, keep: BudgetAmounts, amount: BudgetAmounts) -> Reserved {
   ledger
     .reserve(
@@ -868,8 +815,6 @@ fn a_side_request_that_does_not_fit_changes_nothing_and_the_work_goes_on() {
   let ledger = at(dir.path(), "root");
   ledger.open_root(cost_only(300)).unwrap();
   let keep = cost(200);
-  // 150 and the reserve of 200 are past 300: not sent, and the agent
-  // still works
   assert_eq!(
     refused(side(&ledger, "root", keep, cost(150))),
     (
@@ -908,7 +853,6 @@ fn side_requests_go_on_while_the_agent_wraps_up_leave_its_final_answer_and_stop_
   let ledger = at(dir.path(), "root");
   ledger.open_root(cost_only(300)).unwrap();
   let keep = cost(200);
-  // work that does not fit wraps the agent up
   assert_eq!(
     refused(
       ledger
@@ -931,8 +875,6 @@ fn side_requests_go_on_while_the_agent_wraps_up_leave_its_final_answer_and_stop_
     short: Some(BudgetDimension::Cost),
     ..fresh("root", "root", cost_only(300), cost(300))
   };
-  // a side request that fits with the reserve is granted in WrapUp, and
-  // the phase stays
   let Reserved::Granted {
     reservation,
     report,
@@ -949,8 +891,6 @@ fn side_requests_go_on_while_the_agent_wraps_up_leave_its_final_answer_and_stop_
     }
   );
   ledger.settle(reservation.id, cost(50)).unwrap();
-  // one that does not fit is not sent and changes nothing: still WrapUp,
-  // for the work's reason
   assert_eq!(
     refused(side(&ledger, "root", keep, cost(100))),
     (
@@ -962,11 +902,8 @@ fn side_requests_go_on_while_the_agent_wraps_up_leave_its_final_answer_and_stop_
       }
     )
   );
-  // the side request left the reserve: the final answer is granted
   let id = granted(final_answer(&ledger, "root", cost(200))).id;
   ledger.settle(id, cost(200)).unwrap();
-  // a final answer that fits nowhere exhausts the agent, and an
-  // exhausted agent is refused side requests too
   assert_eq!(
     refused(final_answer(&ledger, "root", cost(100))).0,
     Refusal::Short(BudgetDimension::Cost)
@@ -983,7 +920,6 @@ fn side_requests_go_on_while_the_agent_wraps_up_leave_its_final_answer_and_stop_
       }
     )
   );
-  // the file records the side requests and replays exactly
   assert!(std::fs::read_to_string(ledger.path())
     .unwrap()
     .contains("\"use\":\"side\""));
@@ -1001,7 +937,6 @@ fn a_side_request_is_clipped_to_leave_the_final_answers_time() {
       ..BudgetLimits::default()
     })
     .unwrap();
-  // 100 s left, 20 s of them the final answer's: it may run 80 s
   assert_eq!(
     granted(side(
       &ledger,
@@ -1053,7 +988,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
       )
       .unwrap()
   };
-  // 100 s left, 20 s of them the final answer's: the request may run 80 s
   assert_eq!(
     granted(work(&ledger)),
     Reservation {
@@ -1064,7 +998,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
     }
   );
   ledger.settle(0, cost(40)).unwrap();
-  // 60 s later 20 s are left for work, less than a request's floor
   DEADLINE_CLOCK.store(T0 + 60_000, Ordering::SeqCst);
   assert_eq!(
     refused(work(&ledger)),
@@ -1079,7 +1012,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
       }
     )
   );
-  // the final answer takes what is left
   assert_eq!(
     granted(
       ledger
@@ -1101,7 +1033,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
       low: false,
     }
   );
-  // the process dies and starts again: the deadline is where it was
   let restarted = Ledger::of(dir.path(), "root").with_clock(deadline_clock);
   assert_eq!(
     restarted.recover("root").unwrap(),
@@ -1113,7 +1044,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
       ..open.clone()
     }
   );
-  // past the deadline nothing is admitted, however short
   DEADLINE_CLOCK.store(T0 + 100_001, Ordering::SeqCst);
   assert_eq!(
     refused(
@@ -1140,7 +1070,6 @@ fn the_deadline_clips_or_refuses_what_would_run_past_it_and_survives_a_restart()
       }
     )
   );
-  // added time extends the deadline and resumes work
   assert_eq!(
     restarted.fund(timed(cost(0), 50_000)).unwrap(),
     BudgetReport {
@@ -1251,7 +1180,6 @@ fn an_account_with_shared_members_audits_exactly_and_every_reserve_above_is_kept
     .id;
     ledger.settle(id, cost(10)).unwrap();
   }
-  // 980 free: the grandchild leaves the reserves of both agents above it
   assert_eq!(
     granted(
       grandkid
@@ -1273,7 +1201,6 @@ fn an_account_with_shared_members_audits_exactly_and_every_reserve_above_is_kept
       low: false,
     }
   );
-  // the grandchild ends with its request in flight
   kid.release("kid.1").unwrap();
   assert_eq!(
     kid.members().unwrap(),
@@ -1295,7 +1222,6 @@ fn an_account_with_shared_members_audits_exactly_and_every_reserve_above_is_kept
       ),
     ])
   );
-  // every member's view audits the one account
   assert_exact(&kid, 9, cost(800));
   assert_exact(&root, 9, cost(800));
 }
@@ -1364,7 +1290,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
     requests: Some(10),
   };
   root.open_root(limits).unwrap();
-  // the parent's final-answer reserve: 100, 100 tokens, 10 s
   let id = granted(
     root
       .reserve(
@@ -1397,7 +1322,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
       timed(amounts(1_000, 1_000, 10, 9), 100_000),
     )
   };
-  // a child cannot be given what the parent does not have past its reserve
   assert_eq!(
     root
       .carve("root", "child", allotment(950, 10, None))
@@ -1407,7 +1331,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
       report: root_open.clone(),
     }
   );
-  // nor a time that runs past the parent's deadline less its reserve
   assert_eq!(
     root
       .carve("root", "child", allotment(400, 300, Some(95_000)))
@@ -1418,7 +1341,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
     }
   );
   assert!(!at(dir.path(), "child").exists());
-  // nor without an allotment in a dimension the parent limits
   assert!(matches!(
     root.carve("root", "child", cost_only(10)),
     Err(LedgerError::NeedsAllotment(BudgetDimension::Tokens))
@@ -1452,12 +1374,8 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
       )
     })
   );
-  // the child cannot spend past its allotment, whatever the parent has
   refused(final_answer(&child, "child", amounts(401, 1, 0, 0)));
-  // nor add budget to itself
   assert!(matches!(child.fund(cost(1)), Err(LedgerError::NotRoot(_))));
-  // the parent's carve again funds the child, resumes it, and moves its
-  // deadline to what the parent has left past its reserve
   assert!(matches!(
     root
       .carve(
@@ -1500,7 +1418,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
       )
       .unwrap(),
   );
-  // a child with a request in flight is not closed
   assert_eq!(root.reclaim("child", false).unwrap(), ReclaimOutcome::Busy);
   child
     .settle(reservation.id, amounts(430, 60, 1, 1))
@@ -1520,12 +1437,10 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
     }
   );
   assert_balanced(&back);
-  // reclaiming again returns nothing twice
   assert_eq!(
     root.reclaim("child", false).unwrap(),
     ReclaimOutcome::NotLent
   );
-  // the closed child can spend nothing
   let closed = BudgetLimits {
     cost_micros: Some(0),
     tokens: Some(0),
@@ -1544,7 +1459,6 @@ fn a_childs_own_budget_is_carved_with_its_deadline_and_what_it_leaves_returns() 
       }
     )
   );
-  // lent again, the child starts a fresh budget of exactly the new carve
   assert!(matches!(
     root
       .carve("root", "child", allotment(50, 10, Some(20_000)))
@@ -1587,14 +1501,12 @@ fn a_tree_never_spends_past_its_roots_budget() {
       CarveOutcome::Carved { .. }
     ));
   }
-  // the third child does not fit
   assert!(matches!(
     root.carve("root", "c", cost_only(400)).unwrap(),
     CarveOutcome::Refused { .. }
   ));
   let a = at(dir.path(), "a");
   let b = at(dir.path(), "b");
-  // a grandchild is carved from its parent's allotment, another shares it
   assert!(matches!(
     a.carve("a", "a1", cost_only(300)).unwrap(),
     CarveOutcome::Carved { .. }
@@ -1602,7 +1514,6 @@ fn a_tree_never_spends_past_its_roots_budget() {
   let a1 = at(dir.path(), "a1");
   let s = at(dir.path(), "s");
   s.join("b").unwrap();
-  // every agent spends everything it can, retrying until refused
   let mut total = 0;
   for (ledger, agent) in [
     (&root, "root"),
@@ -1617,15 +1528,12 @@ fn a_tree_never_spends_past_its_roots_budget() {
     }
   }
   assert_eq!(total, 840);
-  // the root reclaims the whole tree: the grandchild through its parent
   for child in ["a", "b"] {
     assert!(matches!(
       root.reclaim(child, true).unwrap(),
       ReclaimOutcome::Reclaimed { .. }
     ));
   }
-  // the root's last final answer did not fit: what came back does not
-  // resume it (only added budget does)
   let report = root.report("root").unwrap().unwrap();
   assert_eq!(
     report,
@@ -1650,7 +1558,6 @@ fn a_child_that_crashed_mid_request_is_closed_with_the_request_charged_in_full()
   root.carve("root", "child", cost_only(500)).unwrap();
   let child = at(dir.path(), "child");
   granted(final_answer(&child, "child", cost(200)));
-  // the child's process is gone; the parent forces the close
   let ReclaimOutcome::Reclaimed {
     returned, spent, ..
   } = root.reclaim("child", true).unwrap()
@@ -1667,19 +1574,16 @@ fn a_child_is_not_closed_while_its_grandchild_given_nothing_has_a_request_in_fli
   root.open_root(cost_only(1_000)).unwrap();
   root.carve("root", "child", cost_only(500)).unwrap();
   let child = at(dir.path(), "child");
-  // the grandchild is given a budget of nothing: the child lends nothing
   assert!(matches!(
     child.carve("child", "grandchild", cost_only(0)).unwrap(),
     CarveOutcome::Carved { .. }
   ));
   let grandchild = at(dir.path(), "grandchild");
   granted(final_answer(&grandchild, "grandchild", cost(0)));
-  // still the child is not closed under its live grandchild
   assert!(matches!(
     root.reclaim("child", false).unwrap(),
     ReclaimOutcome::Busy
   ));
-  // a forced close takes the grandchild first, then the child
   assert!(matches!(
     root.reclaim("child", true).unwrap(),
     ReclaimOutcome::Reclaimed { .. }
@@ -1700,17 +1604,14 @@ fn a_carve_cut_between_its_two_records_is_neither_lost_nor_doubled() {
   let root = at(dir.path(), "root");
   root.open_root(cost_only(1_000)).unwrap();
   root.carve("root", "child", cost_only(500)).unwrap();
-  // as if the parent died after its record and before the child's
   let child = at(dir.path(), "child");
   std::fs::remove_file(child.path()).unwrap();
-  // the child's start finds what it was lent
   let opened = BudgetReport {
     parent_session_id: Some("root".to_owned()),
     ..fresh("child", "child", cost_only(500), cost(500))
   };
   assert_eq!(child.ensure_child("root").unwrap(), Some(opened.clone()));
   assert_eq!(child.ensure_child("root").unwrap(), Some(opened));
-  // and a child that never started returns everything
   std::fs::remove_file(child.path()).unwrap();
   let ReclaimOutcome::Reclaimed {
     returned, report, ..
@@ -1720,7 +1621,6 @@ fn a_carve_cut_between_its_two_records_is_neither_lost_nor_doubled() {
   };
   assert_eq!(returned, cost(500));
   assert_eq!(report, fresh("root", "root", cost_only(1_000), cost(1_000)));
-  // a session nothing was lent to has no budget to find
   assert_eq!(
     at(dir.path(), "stranger").ensure_child("root").unwrap(),
     None
@@ -1735,8 +1635,6 @@ fn a_shared_child_given_a_budget_and_a_reclaimed_child_that_joins_switch_account
   let kid = at(dir.path(), "kid");
   kid.join("root").unwrap();
   granted(final_answer(&kid, "kid", cost(100)));
-  // a shared child given its own budget: released (its request charged),
-  // then carved
   assert!(matches!(
     root.carve("root", "kid", cost_only(200)).unwrap(),
     CarveOutcome::Carved { .. }
@@ -1754,9 +1652,7 @@ fn a_shared_child_given_a_budget_and_a_reclaimed_child_that_joins_switch_account
       ..fresh("root", "root", cost_only(1_000), cost(700))
     })
   );
-  // a live budget of its own does not join
   assert!(matches!(kid.join("root"), Err(LedgerError::AlreadyOpen(_))));
-  // reclaimed, it joins the parent's account again
   root.reclaim("kid", true).unwrap();
   assert_eq!(
     kid.join("root").unwrap(),
@@ -1795,7 +1691,6 @@ fn a_provider_that_breaks_its_cap_is_charged_in_full_and_shown_as_an_overrun() {
     }
   );
   assert_balanced(&settled);
-  // the parent pays the child's overrun from what it has free
   let ReclaimOutcome::Reclaimed { report, .. } = root.reclaim("child", false).unwrap() else {
     panic!("an idle child is reclaimed");
   };
@@ -1818,7 +1713,6 @@ fn a_changed_record_fails_the_audit() {
   let id = granted(final_answer(&ledger, "root", cost(300))).id;
   ledger.settle(id, cost(100)).unwrap();
   let text = std::fs::read_to_string(ledger.path()).unwrap();
-  // the settlement rewritten to a smaller spend, its state left as it was
   let forged = text.replacen(
     r#""actual":{"costMicros":100"#,
     r#""actual":{"costMicros":1"#,
@@ -1831,9 +1725,6 @@ fn a_changed_record_fails_the_audit() {
   assert_eq!(audit.first_mismatch, Some(2));
 }
 
-/// The account `session_id`'s ledger as eukhe v0.10.70 wrote it (before
-/// a reservation carried the agent's step and a grant said `low`; its
-/// grants say `tight`), copied into `dir`.
 fn v0_10_70(dir: &Path, session_id: &str) -> Ledger {
   let fixture = Path::new(env!("CARGO_MANIFEST_DIR"))
     .join("tests/fixtures/v0.10.70")
@@ -1842,8 +1733,6 @@ fn v0_10_70(dir: &Path, session_id: &str) -> Ledger {
   at(dir, session_id)
 }
 
-/// A time budget (grants clipped to the deadline, every one tight) and a
-/// cost budget shared with children that joined and were released.
 #[test]
 fn a_ledger_written_before_low_replays_exactly() {
   let dir = tempfile::tempdir().unwrap();
@@ -1858,8 +1747,6 @@ fn a_changed_record_written_before_low_fails_the_audit() {
   let dir = tempfile::tempdir().unwrap();
   let ledger = v0_10_70(dir.path(), "01a1d17f-68cc-701a-9257-75b597733ec6");
   let text = std::fs::read_to_string(ledger.path()).unwrap();
-  // the tool call's grant (record 3) rewritten to a shorter duration,
-  // its state left as it was
   let forged = text.replacen(
     r#""amount":{"costMicros":0,"tokens":0,"timeMs":30000"#,
     r#""amount":{"costMicros":0,"tokens":0,"timeMs":29000"#,

@@ -29,7 +29,6 @@ fn parse_deployment_name_map(value: Option<&str>) -> HashMap<String, String> {
   map
 }
 
-/// TS `hasAzureOpenAICredentials`.
 pub fn has_azure_openai_credentials() -> bool {
   let has_key = env_value("AZURE_OPENAI_API_KEY").is_some();
   let has_base_url = env_value("AZURE_OPENAI_BASE_URL").is_some()
@@ -37,7 +36,6 @@ pub fn has_azure_openai_credentials() -> bool {
   has_key && has_base_url
 }
 
-/// TS `resolveAzureDeploymentName`.
 pub fn resolve_azure_deployment_name(model_id: &str) -> Option<String> {
   let map_value = env_value("AZURE_OPENAI_DEPLOYMENT_NAME_MAP")?;
   parse_deployment_name_map(Some(&map_value)).remove(model_id)

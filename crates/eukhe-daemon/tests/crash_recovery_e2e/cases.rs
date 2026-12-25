@@ -1,18 +1,10 @@
 use super::*;
 
-/// The threshold-compaction world: a window with room for a dozen padded
-/// turns over the fixed request overhead (system prompt and tools, about
-/// 17k tokens), so the padded turns cross the early compaction threshold
-/// (a tenth of the window below `window - reserve`) after the pre-crash
-/// history, and the compacted context falls back below it.
 const COMPACTION_WINDOW: u64 = 40_000;
 const COMPACTION_RESERVE: u64 = 4_000;
 
-/// Filler words of a padded turn (about two tokens each).
 const TURN_PAD: usize = 600;
 
-/// A message long enough (over one 512-byte tree line) that the chat
-/// compactor summarizes it, once a request shows its line.
 const NODE_PAD: usize = 120;
 
 fn run_case(phase: Phase, target: Target) {
@@ -26,8 +18,6 @@ fn run_case(phase: Phase, target: Target) {
           "keepRecentTokens": 10,
       }}),
     ),
-    // The memory phase compacts its long message out of the transcript
-    // by hand: a cut keeping almost nothing scrolls it out.
     Phase::MemoryNode => (
       0,
       128_000,
@@ -40,14 +30,12 @@ fn run_case(phase: Phase, target: Target) {
   let session_id = world.create(&mut client, rlm_depth);
   let mut prompts: Vec<String> = Vec::new();
 
-  // Pre-crash history.
   for tag in ["t1", "t2"] {
     let message = prompt(tag, &[], 0);
     run_turn(&mut client, &session_id, &message);
     prompts.push(message);
   }
 
-  // Drive the crash turn into its phase.
   let pid = worker_pid(&mut client, &session_id);
   let crash_prompt = match phase {
     Phase::Stream => {
@@ -128,8 +116,6 @@ fn run_case(phase: Phase, target: Target) {
         }
         let done = client.response(&id, WAIT);
         assert_eq!(done["success"], true, "padded turn: {done}");
-        // The turn's events reach the wire before its response: a
-        // compaction it started has shown its start.
         if client
           .events_from(events_from)
           .iter()
@@ -151,7 +137,6 @@ fn run_case(phase: Phase, target: Target) {
   let chat_before = world.chat_messages();
   let log_before = world.mock.log().len();
 
-  // The crash.
   match target {
     Target::Worker => {
       sigkill(pid);
@@ -182,15 +167,12 @@ fn run_case(phase: Phase, target: Target) {
     Phase::MemoryNode => world.mock.open_gate(NODE_GATE),
   }
   if phase == Phase::Compaction {
-    // A background compaction is outside the idle wait below, and the
-    // checks below need its recovered summarizer call and its entry.
     client.wait_event_from(recovered_from, WAIT, "the compaction's end", |event| {
       event["type"] == "compaction_end"
     });
   }
   wait_idle(&mut client, &session_id);
 
-  // The session keeps working after the recovery.
   let next = prompt("next", &[], 0);
   run_turn(&mut client, &session_id, &next);
   prompts.push(next.clone());
@@ -202,10 +184,8 @@ fn run_case(phase: Phase, target: Target) {
     mock_llm::summary(&log)
   );
 
-  // Each turn finished exactly once; nothing lost or duplicated.
   assert_transcript(&world, &prompts);
 
-  // The crash phase's own provider traffic.
   let crashed = &log[..log_before];
   let after = &log[log_before..];
   match phase {
@@ -214,8 +194,6 @@ fn run_case(phase: Phase, target: Target) {
         entry.request.kind == RequestKind::Turn && entry.request.prompt.contains(HOLD_STREAM)
       });
       match target {
-        // The killed worker's stream dropped; its replacement asked
-        // again once and got the answer.
         Target::Worker | Target::Both => assert_eq!(
           served(
             &held
@@ -226,7 +204,6 @@ fn run_case(phase: Phase, target: Target) {
           vec![Served::Dropped, Served::Complete],
           "{context}"
         ),
-        // The worker outlived its supervisor: the one stream ran on.
         Target::Supervisor => assert_eq!(
           served(
             &held
@@ -275,10 +252,7 @@ fn run_case(phase: Phase, target: Target) {
       let (crashed_calls, after_calls) = (summarizers(crashed), summarizers(after));
       let served =
         |calls: &[(String, Served)]| calls.iter().map(|(_, served)| *served).collect::<Vec<_>>();
-      // The crash lands on the first window's held call.
       let run = match target {
-        // The killed worker dropped it; the relaunched worker runs
-        // the summary again from that first window.
         Target::Worker | Target::Both => {
           assert_eq!(served(&crashed_calls), vec![Served::Dropped], "{context}");
           let window = |calls: &[(String, Served)]| {
@@ -296,8 +270,6 @@ fn run_case(phase: Phase, target: Target) {
           );
           after_calls
         }
-        // The worker outlives the supervisor: its summary goes on
-        // past the held window and never restarts.
         Target::Supervisor => {
           assert_eq!(served(&crashed_calls), vec![Served::Complete], "{context}");
           [crashed_calls, after_calls].concat()
@@ -311,8 +283,6 @@ fn run_case(phase: Phase, target: Target) {
         "one summary run, each window answered once: {:?}; {context}",
         served(&run)
       );
-      // Exactly one compaction, committed (never a second run, never
-      // a failure row for the run that finished).
       let transcript = world.transcript();
       assert_eq!(
         (
@@ -336,8 +306,6 @@ fn run_case(phase: Phase, target: Target) {
     }
   }
 
-  // The chat memory: the pre-crash content, then the finished turns,
-  // each message once.
   let chat_after = world.chat_messages();
   assert_chat_log(&chat_after);
   assert_chat_tree(&world.chat_tree());
@@ -345,7 +313,6 @@ fn run_case(phase: Phase, target: Target) {
   let after_content = chat_content(&chat_after);
   match phase {
     Phase::Compaction => {
-      // A depth-1 session reads the chat and logs nothing.
       assert_eq!(after_content, before, "{context}");
     }
     Phase::Stream | Phase::Tool | Phase::MemoryNode => {
@@ -387,8 +354,6 @@ fn run_case(phase: Phase, target: Target) {
     }
   }
   if phase == Phase::MemoryNode {
-    // The long message's tree line was built exactly once, from the
-    // one call that finished.
     let crash_id = chat_after
       .iter()
       .find(|message| message["text"].as_str() == prompts.get(2).map(String::as_str))

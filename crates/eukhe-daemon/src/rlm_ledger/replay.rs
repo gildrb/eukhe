@@ -5,7 +5,6 @@ use super::{
   RlmLedgerEdge, Value,
 };
 
-/// One replayed ledger record (`meta` records carry no edge and are skipped).
 #[derive(Debug, Clone, PartialEq)]
 pub(super) enum LedgerRecord {
   Spawn {
@@ -32,9 +31,6 @@ fn str_field(record: &Value, key: &str) -> Option<String> {
   record.get(key).and_then(Value::as_str).map(str::to_string)
 }
 
-/// Parse one delete record's usage snapshot (TS `SessionUsageSummary`
-/// wire shape). A present-but-malformed snapshot is a corrupt record: the
-/// record is rejected rather than billing a partial number.
 fn parse_deleted_usage(
   usage: &Value,
   line_no: usize,
@@ -66,10 +62,6 @@ fn parse_deleted_usage(
   })
 }
 
-/// Parse one ledger line: `v:1` records with a known op, `None` for a known
-/// version with an unknown op (forward compatibility), an error for anything
-/// else - which replay logs and skips: one bad line costs one record, never
-/// the ledger.
 pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<LedgerRecord>> {
   let line_no = index + 1;
   let record: Value = serde_json::from_str(line.trim())
@@ -145,7 +137,6 @@ pub(super) fn parse_ledger_line(line: &str, index: usize) -> Result<Option<Ledge
   }
 }
 
-/// The replayed edge set: replay order plus a key index for record joins.
 #[derive(Debug, Default, Clone)]
 pub(super) struct ReplayState {
   pub(super) edges: Vec<RlmLedgerEdge>,
@@ -153,8 +144,6 @@ pub(super) struct ReplayState {
 }
 
 impl ReplayState {
-  /// Rename and delete use the canonical join first. After a symlink
-  /// retarget, only a child id unique across all edges is unambiguous.
   pub(super) fn amendment_target(
     &mut self,
     child_id: &str,
@@ -179,13 +168,6 @@ pub(super) fn edge_key(child_id: &str, child: &str) -> String {
   )
 }
 
-/// One `live_edges` liveness pass: a recorded path that stats as a session
-/// ([`is_session`]) resolves as itself; a legacy `<id>.jsonl` path whose
-/// session now lives in the sibling durable storage dir `<id>/` resolves
-/// to that dir; a recorded path whose session moved resolves through its
-/// durable session id (the file-name stem) against the sessions dir and
-/// the session-artifacts tree the port writes. The per-pass cache keeps
-/// the artifact walk to at most one pass per ledger read.
 pub(super) struct LivePathResolver {
   agent_dir: PathBuf,
   sessions_dir: PathBuf,
@@ -203,8 +185,6 @@ impl LivePathResolver {
     }
   }
 
-  /// The live session file for one recorded edge path, `None` when the
-  /// session is gone everywhere (the edge endpoint is dead).
   pub(super) fn resolve(&mut self, recorded: &str) -> Option<PathBuf> {
     if let Some(hit) = self.resolved.get(recorded) {
       return hit.clone();
@@ -223,7 +203,6 @@ impl LivePathResolver {
     if id.is_empty() {
       return None;
     }
-    // A legacy file path imported into its sibling storage dir.
     if let Some(storage) = recorded_path.parent().map(|parent| parent.join(&id)) {
       if is_session(&storage) {
         return Some(storage);
@@ -244,13 +223,6 @@ impl LivePathResolver {
   }
 }
 
-/// The sessions under the artifacts tree, keyed by their durable session
-/// id: `<agent-dir>/session-artifacts/<parent-session-id>/sub-<id>/`
-/// holds each child as a legacy `<child>.jsonl` file (keyed by its stem)
-/// or a durable storage dir `<child>/` (keyed by its name), one level per
-/// session id. Non-session `.jsonl` sidecars (semantic edges, harness
-/// state) key by their own stems and never collide with session-id
-/// lookups.
 fn artifact_session_index(agent_dir: &Path) -> HashMap<String, PathBuf> {
   let mut index = HashMap::new();
   let root = agent_dir.join(crate::context_tree_children::RLM_SESSION_ARTIFACTS_DIR);
@@ -296,7 +268,6 @@ pub(super) struct FileIdentity {
   ino: u64,
 }
 
-/// Resolve a path lexically (`.`/`..` folded) against the current dir.
 fn resolve_path(dir: &Path) -> PathBuf {
   let joined = if dir.is_absolute() {
     dir.to_path_buf()
@@ -308,7 +279,6 @@ fn resolve_path(dir: &Path) -> PathBuf {
   eukhe_docs::lexical_normalize(&joined)
 }
 
-/// Canonicalize a directory: realpath when it exists, plain resolve otherwise.
 pub(super) fn canonicalize_dir(dir: &Path) -> PathBuf {
   let resolved = resolve_path(dir);
   resolved.canonicalize().unwrap_or(resolved)
@@ -327,14 +297,10 @@ pub(super) fn is_file(path: &Path) -> bool {
   fs::metadata(path).is_ok_and(|m| m.is_file())
 }
 
-/// A durable session's storage dir: a directory holding the store's
-/// `main.jsonl` commit log.
 fn is_storage_dir(path: &Path) -> bool {
   is_file(&path.join("main.jsonl"))
 }
 
-/// Whether `path` names a live session: a legacy session file, or a
-/// durable storage dir (the `sessionFile` a durable worker reports).
 pub(super) fn is_session(path: &Path) -> bool {
   is_file(path) || is_storage_dir(path)
 }

@@ -21,24 +21,16 @@ fn extract_frontmatter(content: &str) -> (Option<String>, String) {
   (None, normalized)
 }
 
-/// The frontmatter block is not valid YAML (TS `yaml.parse` throws, and
-/// the skill loader reports it).
 #[derive(Debug, thiserror::Error)]
 #[error("invalid frontmatter: {0}")]
 pub struct FrontmatterError(#[source] serde_saphyr::Error);
 
-/// Parse `---` YAML frontmatter into a JSON object plus the body.
-///
 /// # Errors
-///
-/// [`FrontmatterError`]: the frontmatter block is not valid YAML.
 pub fn parse_frontmatter(content: &str) -> Result<(Value, String), FrontmatterError> {
   let (yaml_string, body) = extract_frontmatter(content);
   let Some(yaml_string) = yaml_string else {
     return Ok((serde_json::Map::new().into(), body));
   };
-  // YAML 1.2 booleans only, as the TS `yaml` package: `off`/`yes` stay
-  // strings.
   let options = serde_saphyr::options! { strict_booleans: true };
   let converted: Value =
     serde_saphyr::from_str_with_options(&yaml_string, options).map_err(FrontmatterError)?;
@@ -50,7 +42,6 @@ pub fn parse_frontmatter(content: &str) -> Result<(Value, String), FrontmatterEr
   Ok((frontmatter, body))
 }
 
-/// Both loaders report YAML errors verbatim, but label read errors differently.
 pub(super) fn read_markdown(
   path: &std::path::Path,
   read_error: impl FnOnce(std::io::Error) -> String,
@@ -59,7 +50,6 @@ pub(super) fn read_markdown(
   parse_frontmatter(&content).map_err(|error| error.to_string())
 }
 
-/// The body with frontmatter stripped (the YAML block is not parsed).
 #[must_use]
 pub fn strip_frontmatter(content: &str) -> String {
   extract_frontmatter(content).1

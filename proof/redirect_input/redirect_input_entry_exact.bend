@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_entry_exact
-#
-# PROOF: each decoder stage's answer is the spelling of what it read (rix.*, from the wire exactness laws); an answer that is no error read a whole request with nothing left (rix.top).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

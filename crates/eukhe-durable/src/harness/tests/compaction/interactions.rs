@@ -87,14 +87,10 @@ async fn ignores_usage_measured_before_a_summary_placed_mid_run(fixed_clock: boo
   turn(&chat, &text("u1", 220), &text("a1", 220)).await;
   turn(&chat, &text("u2", 220), &text("a2", 220)).await;
   turn(&chat, &text("u3", 220), &text("a3", 220)).await;
-  // Background at 900, blocking at 1500: the tool call's usage plus its
-  // result would cross 1500.
   chat.set_policy(CompactionPolicy {
     background: BackgroundMargin::Tokens(600.0),
     ..BACKGROUND
   });
-  // The request starts a background compaction; its tool call's usage
-  // measures the whole context.
   chat.faux.agent(with_stop(
     vec![faux_tool_call("slow", PiJsonObject::new(), None)],
     StopReason::ToolUse,
@@ -112,7 +108,6 @@ async fn ignores_usage_measured_before_a_summary_placed_mid_run(fixed_clock: boo
   summary_reached.wait().await;
   let background = compaction_tasks(&chat).await.remove(0);
   summary_gate.resolve(());
-  // Queued: the run is busy in its tool round.
   let queued = result(&chat, task_id(background.id)).await;
   let id = submission_id(&queued);
   assert_eq!(
@@ -130,8 +125,6 @@ async fn ignores_usage_measured_before_a_summary_placed_mid_run(fixed_clock: boo
     input.wait(context()).await.unwrap().state.status(),
     SubmissionStatus::Done
   );
-  // The summary landed at postTools; the successor saw a small context and
-  // did not compact again.
   assert_eq!(chat.faux.summary_requests().len(), 1);
   assert_eq!(compaction_tasks(&chat).await.len(), 0);
   assert!(first_user_text(&chat.faux.last_agent_messages()).contains("SUMMARY"));
@@ -187,8 +180,6 @@ async fn rebaselines_the_system_prompt_over_kept_system_deltas() {
   });
   chat.faux.summary(summary("SUMMARY"));
   result(&chat, compact(&chat, None).await).await;
-  // The kept range holds the delta for the terse mood; the next request has
-  // one complete baseline.
   assert!(chat
     .root
     .context(context(), crate::harness::types::ContextOptions::default())
@@ -316,12 +307,10 @@ async fn compacts_a_fork_whose_cut_falls_on_a_parent_entry() {
       .collect::<Vec<_>>(),
     [text("u3", 100), text("a3", 100)]
   );
-  // The parent is untouched.
   assert!(!kinds(&chat.root)
     .await
     .iter()
     .any(|kind| kind == "pi.compaction"));
-  // The fork's view keeps the parent entries the summary kept.
   let state = fork.view_state(context()).await.unwrap();
   assert_eq!(state.value()["entries"], to_json(&view.entries).unwrap());
   state.dispose().unwrap();
@@ -371,9 +360,6 @@ async fn settles_stale_in_a_fork_reset_while_it_summarizes() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// An aborted run leaves the conversation idle with the older summary still
-/// queued (a failed run would place it); the current one queues behind it
-/// and idle admission's final boundary places both.
 #[tokio::test]
 async fn places_an_older_queued_summary_and_the_current_one_together_when_idle_admission_drains_the_inbox(
 ) {
@@ -391,8 +377,6 @@ async fn places_an_older_queued_summary_and_the_current_one_together_when_idle_a
   let run = live(&chat).await.run.unwrap().task_id;
   chat.harness.abort_task(run, context()).await.unwrap();
   aborted.wait(context()).await.unwrap();
-  // Idle now, with the older summary still queued; the current one queues
-  // behind it and a final boundary runs.
   chat.faux.summary(summary("CURRENT"));
   let current = result(&chat, compact(&chat, None).await).await;
   let mut statuses = Vec::new();
@@ -523,7 +507,6 @@ async fn places_a_hooks_summary_and_holds_while_work_the_hook_created_runs() {
     5000,
   )
   .await;
-  // The summary and the status removal landed at the hold.
   assert_eq!(kinds(&chat.root).await.last().unwrap(), "pi.compaction");
   assert_eq!(live(&chat).await.compactions, None);
   child_gate.resolve(());
@@ -534,8 +517,6 @@ async fn places_a_hooks_summary_and_holds_while_work_the_hook_created_runs() {
   chat.harness.close(context()).await.unwrap();
 }
 
-/// A policy whose negative `reserveTokens` pins a negative `maxTokens`, which
-/// the summarize phase rejects (see `request_max_tokens`) before any request.
 pub(super) fn faulting(policy: CompactionPolicy) -> CompactionPolicy {
   CompactionPolicy {
     reserve_tokens: -1000.0,
@@ -556,8 +537,6 @@ async fn removes_the_status_of_a_faulted_compaction() {
   assert_eq!(live(&chat).await.compactions, None);
   chat.harness.close(context()).await.unwrap();
 }
-
-// ─── Events and live status ───────────────────────────────────────────────
 
 #[tokio::test]
 async fn reports_start_and_end_and_the_retry_backoff_in_a_late_joiners_snapshot() {

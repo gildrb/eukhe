@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_elem_finds
-#
-# PROOF: by induction on the models before x: at x the test of the head
-# is Nat.is_eq(x, x), which is True; past another head the rest finds x,
-# and an `or` with True is True.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/pick.bend as Tiny

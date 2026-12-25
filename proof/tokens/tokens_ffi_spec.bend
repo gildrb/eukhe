@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tokens_ffi_spec
-# The entry and the spec read the same tag and end (one case per stage);
-# on the one request both answer the tables (tokens_ffi_blocks: the
-# entry's answer to "0," is spell_blocks), on any other input the error.
-
 import Base
 import ../../bend/ffi_tokens.bend as FT
 import ../../bend/wire.bend as Wr

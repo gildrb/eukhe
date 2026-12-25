@@ -1,8 +1,3 @@
-# eukhe: lemmas for the logs of area autoresearch: a refusal is no
-# accepted step, the row an accepted log appends, the code's segment
-# order (kept, beats) against the spec's, and the rows without the
-# flagged ones
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -14,10 +9,6 @@ import ../../../spec/autoresearch/segment.bend as SG
 import ../../../spec/autoresearch/metric_line.bend as SL
 import ../../../laws/autoresearch/model.bend as Autoresearch
 
-# Refusals
-# --------
-
-# G at an accepted step, trivial at a refusal
 def ag.If(r: ArS.Res, G: Type) -> Type:
   match r:
     case ArS.Took{s, e, b}:
@@ -25,12 +16,10 @@ def ag.If(r: ArS.Res, G: Type) -> Type:
     case ArS.Refuse{t}:
       Unit
 
-# a refusal is no accepted step: anything follows
 def ag.refused(-G: Type, -t: String, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, e: {ArS.Refuse{t} == ArS.Took{s2, eff, stop} : ArS.Res}) -> G:
   %e : ag.If(_, G)
   Unit{}
 
-# G at None, trivial at Some
 def ag.MIf(m: Maybe<&2, Bool>, G: Type) -> Type:
   match m:
     case None{}:
@@ -38,21 +27,16 @@ def ag.MIf(m: Maybe<&2, Bool>, G: Type) -> Type:
     case Some{x}:
       Unit
 
-# Some is not None: anything follows
 def ag.some_none(-G: Type, -x: Bool, e: {Some{x} == None{} : Maybe<&2, Bool>}) -> G:
   %e : ag.MIf(_, G)
   Unit{}
 
-# the state of an accepted step
 def ag.res_st(r: ArS.Res) -> ArS.St:
   match r:
     case ArS.Took{s, e, b}:
       s
     case ArS.Refuse{t}:
       ArS.St.empty()
-
-# The logged row
-# --------------
 
 def ag.some_eq(t: String) -> {ArL.some(t) == SL.nonempty(t) : Bool}:
   match t:
@@ -61,7 +45,6 @@ def ag.some_eq(t: String) -> {ArL.some(t) == SL.nonempty(t) : Bool}:
     case SCon{h, r}:
       {==}
 
-# the code's row of a pending run is the law's
 def ag.row_eq(c: Maybe<&2, ArS.Cfg>, seg: Nat, p: ArS.Pend, st: Maybe<&2, ArS.Status>, desc: String) -> {ArS.row(ArS.primary(c), seg, p, st, desc) == Autoresearch.ar_row(c, seg, p, st, desc) : ArS.Row}:
   match c:
     case None{}:
@@ -87,7 +70,6 @@ def ag.row_snoc(+runs: List<&2, ArS.Row>, +c: Maybe<&2, ArS.Cfg>, +seg: Nat, +p:
   %ag.row_eq(c, seg, p, st, desc) : {ArS.snoc(runs, [ArS.row(ArS.primary(c), seg, p, st, desc)]) == ArS.snoc(runs, [_]) : List<&2, ArS.Row>}
   {==}
 
-# a log the code records is the law's record
 def ag.done(+c: Maybe<&2, ArS.Cfg>, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +st: ArS.Status, +desc: String, e: ArS.Eff, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.log.done(c, seg, mode, runs, p, st, desc, e) == ArS.Took{s2, eff, stop} : ArS.Res}) -> Autoresearch.ar_logged(ArS.St{c, seg, mode, runs, Some{p}}, st, desc, s2):
   %ok : Autoresearch.ar_logged(ArS.St{c, seg, mode, runs, Some{p}}, st, desc, ag.res_st(_))
   (ag.row_snoc(runs, c, seg, p, Some{st}, desc), {==}, {==}, {==})
@@ -134,10 +116,6 @@ def ag.keep_done(passed: Bool, +c: Maybe<&2, ArS.Cfg>, +why: Maybe<&2, String>, 
     case False{}:
       ag.refused(Autoresearch.ar_logged(ArS.St{c, seg, mode, runs, Some{p}}, ArS.Keep{}, desc, s2), ArP.t_failed_keep(), s2, eff, stop, ok)
 
-# Accepted keeps
-# --------------
-
-# an accepted keep passed: its configuration check is accepted
 def ag.keep_cfg(passed: Bool, +c: Maybe<&2, ArS.Cfg>, +why: Maybe<&2, String>, +devs: Nat, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.keep(passed, c, why, devs, seg, mode, runs, p, desc) == ArS.Took{s2, eff, stop} : ArS.Res}) -> {ArP.keep.cfg(c, why, devs, seg, mode, runs, p, desc) == ArS.Took{s2, eff, stop} : ArS.Res}:
   match passed:
     case True{}:
@@ -173,7 +151,6 @@ def ag.metric_why(m: Maybe<&2, ArD.Dec>, +k: ArS.Cfg, +why: Maybe<&2, String>, +
     case Some{+x}:
       ag.beats_why(ArS.beats(ArS.Cfg.dir(k), x, runs, seg), x, ArS.Cfg.dir(k), why, devs, Some{k}, seg, mode, runs, p, desc, s2, eff, stop, ok)
 
-# an accepted keep left the scope only with a justification
 def ag.cfg_why(c: Maybe<&2, ArS.Cfg>, +why: Maybe<&2, String>, +devs: Nat, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.keep.cfg(c, why, devs, seg, mode, runs, p, desc) == ArS.Took{s2, eff, stop} : ArS.Res}) -> {Bool.or(Nat.is_eq(devs, 0n), ArP.justified(why)) == True{} : Bool}:
   match c:
     case None{}:
@@ -188,10 +165,6 @@ def ag.just_eq(w: Maybe<&2, String>) -> {ArP.justified(w) == Autoresearch.ar_jus
     case Some{t}:
       ag.some_eq(t)
 
-# The kept runs: code and spec
-# ----------------------------
-
-# a flagged row keeps no metric
 def ag.kept_flag(h: Bool, st: Maybe<&2, ArS.Status>, m: Maybe<&2, ArD.Dec>) -> {None{} == ArS.kept.of(Bool.and(h, Bool.and(ArS.kept.st(st), Bool.not(True{}))), m) : Maybe<&2, ArD.Dec>}:
   match h:
     case False{}:
@@ -230,7 +203,6 @@ def ag.kept_open(h: Bool, st: Maybe<&2, ArS.Status>, m: Maybe<&2, ArD.Dec>) -> {
             case ArS.Checks{}:
               {==}
 
-# the code's kept metric of a row is the spec's
 def ag.kept_eq(r: ArS.Row, +seg: Nat) -> {ArS.kept(r, seg) == SG.kept(r, seg) : Maybe<&2, ArD.Dec>}:
   match r:
     case ArS.Row{i, sg, st, m, ms, ps, fn, fl, desc}:
@@ -255,7 +227,6 @@ def ag.at_eq(+dir: ArS.Dir, +m: ArD.Dec, k: Maybe<&2, ArD.Dec>) -> {ArS.beats.at
     case Some{x}:
       ag.better_eq(dir, m, x)
 
-# the code's beats is the spec's all_beaten under the shipped order
 def ag.beats_eq(+dir: ArS.Dir, +m: ArD.Dec, rs: List<&2, ArS.Row>, +seg: Nat) -> {ArS.beats(dir, m, rs, seg) == SG.all_beaten(~ArD.Dec.cmp, dir, m, rs, seg) : Bool}:
   match rs:
     case Nil{}:
@@ -266,7 +237,6 @@ def ag.beats_eq(+dir: ArS.Dir, +m: ArD.Dec, rs: List<&2, ArS.Row>, +seg: Nat) ->
       %ag.at_eq(dir, m, ArS.kept(r, seg)) : {Bool.and(ArS.beats.at(dir, m, ArS.kept(r, seg)), ArS.beats(dir, m, t, seg)) == Bool.and(_, ArS.beats(dir, m, t, seg)) : Bool}
       {==}
 
-# an accepted keep beats the segment's kept runs, as the spec says
 def ag.metric_better(m: Maybe<&2, ArD.Dec>, +k: ArS.Cfg, +why: Maybe<&2, String>, +devs: Nat, +seg: Nat, mode: ArS.Mode, +runs: List<&2, ArS.Row>, +p: ArS.Pend, +desc: String, -s2: ArS.St, -eff: ArS.Eff, -stop: Bool, ok: {ArP.keep.metric(m, k, why, devs, seg, mode, runs, p, desc) == ArS.Took{s2, eff, stop} : ArS.Res}) -> Autoresearch.ar_keep_beats.m(m, ArS.Cfg.dir(k), runs, seg):
   match m:
     case None{}:
@@ -281,9 +251,6 @@ def ag.cfg_better(c: Maybe<&2, ArS.Cfg>, +why: Maybe<&2, String>, +devs: Nat, +s
       ag.refused(Empty, ArP.t_no_cfg(), s2, eff, stop, ok)
     case Some{+k}:
       ag.metric_better(ArS.lookup(kvs, ArS.Cfg.metric(k)), k, why, devs, seg, mode, runs, ArS.Pend{id, kvs, fin}, desc, s2, eff, stop, ok)
-
-# Rows without the flagged ones
-# -----------------------------
 
 def ag.first_unflag(rs: List<&2, ArS.Row>, +seg: Nat) -> {ArS.first(rs, seg) == ArS.first(Autoresearch.ar_unflag.rows(rs), seg) : Maybe<&2, ArD.Dec>}:
   match rs:
@@ -349,13 +316,8 @@ def ag.vals_unflag(rs: List<&2, ArS.Row>, +seg: Nat) -> {ArT.vals(rs, seg) == Ar
               %ag.vals_unflag(t, seg) : {ArT.vals.at(Bool.and(Nat.is_eq(sg, seg), Bool.and(ArS.has(st), Bool.not(False{}))), m, ArT.vals(t, seg)) == ArT.vals.at(Bool.and(Nat.is_eq(sg, seg), Bool.and(ArS.has(st), Bool.not(False{}))), m, _) : List<&2, ArD.Dec>}
               {==}
 
-# the view of a state a snapshot shows: baseline, best, confidence, from
-# the first and last kept metric and the segment's metrics
 def ag.view(+f: Maybe<&2, ArD.Dec>, +l: Maybe<&2, ArD.Dec>, +vs: List<&2, ArD.Dec>) -> Maybe<&2, ArD.Dec> & Maybe<&2, ArD.Dec> & Maybe<&2, Nat>:
   (f, (l, ArT.conf.count(Nat.is_le(3n, ArT.dlen(vs)), f, l, vs, ArT.dlen(vs))))
-
-# Counted metrics
-# ---------------
 
 def ag.cnt_at(a: Bool, b: Bool, f: Bool, m: Maybe<&2, ArD.Dec>, -r: List<&2, ArD.Dec>, -k: Nat, ih: {ArT.dlen(r) == k : Nat}) -> {ArT.dlen(ArT.vals.at(Bool.and(a, Bool.and(b, Bool.not(f))), m, r)) == Nat.add(Autoresearch.ar_one(Bool.and(a, Bool.and(b, Bool.and(Bool.not(f), Maybe.is_some(&2, ArD.Dec, m))))), k) : Nat}:
   match a:
@@ -377,7 +339,6 @@ def ag.cnt_at(a: Bool, b: Bool, f: Bool, m: Maybe<&2, ArD.Dec>, -r: List<&2, ArD
                   %ih : {ArT.dlen(x <> r) == Nat.add(1n, _) : Nat}
                   {==}
 
-# the segment's metrics are as many as the law counts
 def ag.cnt(rs: List<&2, ArS.Row>, +seg: Nat) -> {ArT.dlen(ArT.vals(rs, seg)) == Autoresearch.ar_counted(rs, seg) : Nat}:
   match rs:
     case Nil{}:
@@ -391,7 +352,6 @@ def ag.few(-a: Nat, -b: Nat, e: {a == b : Nat}, h: {Nat.is_lt(b, 3n) == True{} :
   %Equal.sym(Nat, a, b, e) : {Nat.is_lt(_, 3n) == True{} : Bool}
   h
 
-# fewer than 3 metrics: no confidence
 def ag.none_lt(n: Nat, -b: Maybe<&2, ArD.Dec>, -x: Maybe<&2, ArD.Dec>, -vs: List<&2, ArD.Dec>, h: {Nat.is_lt(n, 3n) == True{} : Bool}) -> {ArT.conf.count(Nat.is_le(3n, n), b, x, vs, n) == None{} : Maybe<&2, Nat>}:
   match n:
     case 0n:

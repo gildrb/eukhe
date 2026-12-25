@@ -38,7 +38,6 @@ const COPILOT_HEADERS: [(&str, &str); 4] = [
 const COPILOT_API_VERSION: &str = "2026-06-01";
 const INDIVIDUAL_BASE_URL: &str = "https://api.individual.githubcopilot.com";
 
-/// The error a non-OK Copilot response carries: its status line and body.
 fn http_error(response: &FetchResponse) -> Thrown {
   js_error(format!(
     "{} {}: {}",
@@ -89,9 +88,6 @@ fn get_urls(domain: &str) -> Urls {
   }
 }
 
-/// Parse the proxy-ep from a Copilot token and convert to API base URL.
-/// Token format: `tid=...;exp=...;proxy-ep=proxy.individual.githubcopilot.com;...`
-/// Returns an API URL like `https://api.individual.githubcopilot.com`.
 fn get_base_url_from_token(token: &str) -> Option<String> {
   let start = token.find("proxy-ep=")? + "proxy-ep=".len();
   let proxy_host = token[start..]
@@ -104,12 +100,8 @@ fn get_base_url_from_token(token: &str) -> Option<String> {
   Some(format!("https://{api_host}"))
 }
 
-/// The Copilot API base URL for a token (its `proxy-ep` endpoint), else
-/// the enterprise domain's endpoint, else the individual endpoint.
 #[must_use]
 pub fn get_github_copilot_base_url(token: Option<&str>, enterprise_domain: Option<&str>) -> String {
-  // A token's proxy-ep endpoint wins; then the enterprise domain (also
-  // when token parsing fails); else the individual endpoint.
   token
     .filter(|token| !token.is_empty())
     .and_then(get_base_url_from_token)
@@ -195,19 +187,14 @@ fn parse_github_copilot_model_catalog(
   })
 }
 
-/// JS `Number.parseFloat`: the longest numeric prefix after leading
-/// whitespace, else NaN.
 fn js_parse_float(value: &str) -> f64 {
   crate::utils::js::decimal_prefix(value.trim_start())
 }
 
-/// JS `Date.parse` for the HTTP-date (IMF-fixdate) form of `Retry-After`,
-/// e.g. `Sun, 06 Nov 1994 08:49:37 GMT`; NaN for anything else.
 fn parse_http_date_ms(value: &str) -> f64 {
   let Some(date) = HttpDate::gmt(value) else {
     return f64::NAN;
   };
-  // This provider counts numeric fields, skipping malformed ones.
   let mut clock = date.time.split(':').filter_map(|part| part.parse().ok());
   let (Some(hour), Some(minute), Some(second), None) =
     (clock.next(), clock.next(), clock.next(), clock.next())
@@ -355,8 +342,6 @@ async fn start_device_flow(
     })
     .transpose()?;
 
-  // The verification URI is opened in the user's browser and to prevent `open` from
-  // opening an executable or similar, we force it to be a URL.
   let untrusted = || js_error("Untrusted verification_uri in device code response");
   let Ok(parsed_uri) = url::Url::parse(verification_uri) else {
     return Err(::core::convert::Into::into(untrusted()));
@@ -490,7 +475,6 @@ fn with_available_model_ids(mut credential: OAuthCredential, ids: Vec<String>) -
   credential
 }
 
-/// Refresh `GitHub` Copilot token.
 async fn refresh_github_copilot_token(
   refresh_token: &str,
   enterprise_domain: Option<&str>,
@@ -514,8 +498,6 @@ async fn refresh_github_copilot_token(
   ))
 }
 
-/// Enable a model for the user's `GitHub` Copilot account. This is required
-/// for some models (like Claude, Grok) before they can be used.
 async fn enable_github_copilot_model(
   token: &str,
   model_id: &str,
@@ -556,8 +538,6 @@ async fn enable_github_copilot_model(
   Ok(response.ok())
 }
 
-/// Enable the requested `GitHub` Copilot models and return the successful IDs.
-/// Policy updates are best effort; exhausted rate limiting stops the batch.
 async fn enable_github_copilot_models(
   token: &str,
   model_ids: &[String],
@@ -690,7 +670,6 @@ impl OAuthAuth for GitHubCopilotOAuth {
     })
   }
 
-  /// Derive the credential-specific proxy endpoint for each request.
   fn to_auth<'a>(
     &'a self,
     credential: &'a OAuthCredential,
@@ -709,7 +688,6 @@ impl OAuthAuth for GitHubCopilotOAuth {
   }
 }
 
-/// The `GitHub` Copilot OAuth flow (`githubCopilotOAuth`).
 #[must_use]
 pub fn github_copilot_oauth() -> Arc<dyn OAuthAuth> {
   shared(GitHubCopilotOAuth)

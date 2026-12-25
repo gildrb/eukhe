@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW rmw_keeps_place
-# A set of a key the document has replaces values in place (the keys do
-# not move); a set of a new key appends it; a delete drops its entries.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
 
-# the keys of d hold k when d has an entry of k
 def pkp.has(d: List<&2, Cf.Entry>, +k: Nat) -> {Cf.has_key(d, k) == Config.cf_mem(Config.cf_keys(d), k) : Bool}:
   match d:
     case Nil{}:
@@ -17,7 +12,6 @@ def pkp.has(d: List<&2, Cf.Entry>, +k: Nat) -> {Cf.has_key(d, k) == Config.cf_me
           %pkp.has(rest, k) : {Bool.or(Nat.is_eq(j, k), Cf.has_key(rest, k)) == Bool.or(Nat.is_eq(j, k), _) : Bool}
           {==}
 
-# a replace keeps every key in its place
 def pkp.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Config.cf_keys(Cf.replace(d, k, v)) == Config.cf_keys(d) : List<&2, Nat>}:
   match d:
     case Nil{}:
@@ -28,7 +22,6 @@ def pkp.rep(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Config.cf_keys(Cf.repla
           %pkp.rep(rest, k, v) : {j <> Config.cf_keys(Cf.replace(rest, k, v)) == j <> _ : List<&2, Nat>}
           {==}
 
-# an entry put last puts its key last
 def pkp.app(d: List<&2, Cf.Entry>, +k: Nat, +v: Nat) -> {Config.cf_keys(List.append(&2, Cf.Entry, d, [Cf.Entry{k, v}])) == List.append(&2, Nat, Config.cf_keys(d), [k]) : List<&2, Nat>}:
   match d:
     case Nil{}:
@@ -47,7 +40,6 @@ def pkp.del.step(b: Bool, j: Nat, v: Nat, r: List<&2, Cf.Entry>, dr: List<&2, Na
       %ih : {j <> Config.cf_keys(r) == j <> _ : List<&2, Nat>}
       {==}
 
-# a delete drops only its key
 def pkp.del(d: List<&2, Cf.Entry>, +k: Nat) -> {Config.cf_keys(Cf.del(d, k)) == Config.cf_drop(Config.cf_keys(d), k) : List<&2, Nat>}:
   match d:
     case Nil{}:

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_distance
-#
-# PROOF: the code's row of distances is the spec's distance to each suffix of
-# the second name (LA.ssb.row, by induction on the first name, then on
-# the second); its head is the distance to the whole name.
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/ffi_slash_suggest.bend as FSs

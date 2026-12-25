@@ -1,13 +1,8 @@
-# eukhe: lemmas shared by the proofs of area package_source
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga
 import ../../laws/package_source/model.bend as PackageSource
 import ../base/staging.bend as LStg
-
-# Bool
-# ----
 
 def psb.not_t(b: Bool, e: {Bool.not(b) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
@@ -35,10 +30,6 @@ def psb.and_tt(a: Bool, b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bo
   %Equal.sym(Bool, b, True{}, eb) : {Bool.and(True{}, _) == True{} : Bool}
   {==}
 
-# Whitespace and trimming
-# -----------------------
-
-# the code's whitespace test is the laws' White_Space table
 def psb.white(+c: Char) -> {Ga.space(c) == PackageSource.ps_white(c) : Bool}:
   {==}
 
@@ -48,7 +39,6 @@ def psb.sp_t(+c: Char, e: {PackageSource.ps_white(c) == True{} : Bool}) -> {Ga.s
 def psb.sp_f(+c: Char, e: {PackageSource.ps_white(c) == False{} : Bool}) -> {Ga.space(c) == False{} : Bool}:
   Equal.trans(Bool, Ga.space(c), PackageSource.ps_white(c), False{}, psb.white(c), e)
 
-# leading White_Space is dropped
 def psb.lsp_blank(w: String, -y: String, +b: {PackageSource.ps_blank(w) == True{} : Bool}) -> {Ps.lspace(String.append(w, y)) == Ps.lspace(y) : String}:
   match w:
     case SNil{}:
@@ -57,7 +47,6 @@ def psb.lsp_blank(w: String, -y: String, +b: {PackageSource.ps_blank(w) == True{
       %Equal.sym(Bool, Ga.space(c), True{}, psb.sp_t(c, LStg.stg.and_l(PackageSource.ps_white(c), PackageSource.ps_blank(t), b))) : {Ps.lspace.at(_, c, String.append(t, y), Ps.lspace(String.append(t, y))) == Ps.lspace(y) : String}
       psb.lsp_blank(t, y, LStg.stg.and_r(PackageSource.ps_white(c), PackageSource.ps_blank(t), b))
 
-# a White_Space text drops to nothing
 def psb.lsp_nil(w: String, +b: {PackageSource.ps_blank(w) == True{} : Bool}) -> {Ps.lspace(w) == SNil{} : String}:
   match w:
     case SNil{}:
@@ -73,7 +62,6 @@ def psb.lsp_app.at(b: Bool, c: Char, t: String, -acc: String, ih: {Ps.lspace(Str
     case False{}:
       {==}
 
-# the drop stops before a char that is not White_Space
 def psb.lsp_app(a: String, +d: Char, +r: String, e: {Ga.space(d) == False{} : Bool}) -> {Ps.lspace(String.append(a, SCon{d, r})) == String.append(Ps.lspace(a), SCon{d, r}) : String}:
   match a:
     case SNil{}:
@@ -81,9 +69,6 @@ def psb.lsp_app(a: String, +d: Char, +r: String, e: {Ga.space(d) == False{} : Bo
       {==}
     case SCon{+c, +t}:
       psb.lsp_app.at(Ga.space(c), c, t, SCon{d, r}, psb.lsp_app(t, d, r, e))
-
-# Reversal
-# --------
 
 def psb.app_assoc(a: String, -b: String, -c: String) -> {String.append(String.append(a, b), c) == String.append(a, String.append(b, c)) : String}:
   match a:
@@ -117,7 +102,6 @@ def psb.rr(a: String, -acc: String) -> {String.reverse.go(String.reverse.go(a, a
 def psb.blank_cons(+c: Char, acc: String, ec: {PackageSource.ps_white(c) == True{} : Bool}, ea: {PackageSource.ps_blank(acc) == True{} : Bool}) -> {PackageSource.ps_blank(SCon{c, acc}) == True{} : Bool}:
   psb.and_tt(PackageSource.ps_white(c), PackageSource.ps_blank(acc), ec, ea)
 
-# a White_Space text turned around onto one is White_Space
 def psb.blank_rev(w: String, +acc: String, +bw: {PackageSource.ps_blank(w) == True{} : Bool}, ba: {PackageSource.ps_blank(acc) == True{} : Bool}) -> {PackageSource.ps_blank(String.reverse.go(w, acc)) == True{} : Bool}:
   match w:
     case SNil{}:
@@ -125,11 +109,6 @@ def psb.blank_rev(w: String, +acc: String, +bw: {PackageSource.ps_blank(w) == Tr
     case SCon{+c, +t}:
       psb.blank_rev(t, SCon{c, acc}, LStg.stg.and_r(PackageSource.ps_white(c), PackageSource.ps_blank(t), bw), psb.blank_cons(c, acc, LStg.stg.and_l(PackageSource.ps_white(c), PackageSource.ps_blank(t), bw), ba))
 
-# Trim
-# ----
-
-# w, then P, then x, trimmed: P then x's text without its trailing
-# White_Space, when w is White_Space and P neither starts nor ends with it
 def psb.trim_pre(+w: String, b: {PackageSource.ps_blank(w) == True{} : Bool}, +p: String, +x: String, ep: {Ps.lspace(String.append(p, x)) == String.append(p, x) : String}, +d: Char, +r: String, +er: {String.reverse(p) == SCon{d, r} : String}, ed: {Ga.space(d) == False{} : Bool}) -> {Ps.trim(String.append(w, String.append(p, x))) == String.append(p, String.reverse(Ps.lspace(String.reverse(x)))) : String}:
   +rx = String.reverse.go(x, SNil{})
   +lrx = Ps.lspace(rx)
@@ -157,7 +136,6 @@ def psb.lt.at(b: Bool, +c: Char, +t: String, +w2: String, b2: {PackageSource.ps_
       %Equal.sym(String, String.reverse.go(w2, x), String.append(rw, x), psb.rev_acc(w2, x)) : {Ps.lspace(_) == Ps.lspace(x) : String}
       psb.lsp_blank(rw, x, psb.blank_rev(w2, SNil{}, b2, {==}))
 
-# trailing White_Space does not change the text kept after trimming
 def psb.lt(s: String, +w2: String, +b2: {PackageSource.ps_blank(w2) == True{} : Bool}) -> {Ps.lspace(String.reverse(Ps.lspace(String.append(s, w2)))) == Ps.lspace(String.reverse(Ps.lspace(s))) : String}:
   match s:
     case SNil{}:
@@ -166,20 +144,15 @@ def psb.lt(s: String, +w2: String, +b2: {PackageSource.ps_blank(w2) == True{} : 
     case SCon{+c, +t}:
       psb.lt.at(Ga.space(c), c, t, w2, b2, psb.lt(t, w2, b2))
 
-# White_Space at both ends does not change a trimmed text
 def psb.trim_pad(+w1: String, b1: {PackageSource.ps_blank(w1) == True{} : Bool}, +s: String, +w2: String, b2: {PackageSource.ps_blank(w2) == True{} : Bool}) -> {Ps.trim(String.append(w1, String.append(s, w2))) == Ps.trim(s) : String}:
   %Equal.sym(String, Ps.lspace(String.append(w1, String.append(s, w2))), Ps.lspace(String.append(s, w2)), psb.lsp_blank(w1, String.append(s, w2), b1)) : {String.reverse(Ps.lspace(String.reverse(_))) == Ps.trim(s) : String}
   Equal.cong(String, String, z => String.reverse(z), Ps.lspace(String.reverse(Ps.lspace(String.append(s, w2)))), Ps.lspace(String.reverse(Ps.lspace(s))), psb.lt(s, w2, b2))
 
-# the local test of a trimmed value t
 def psb.lbody(+t: String) -> Bool:
   Bool.not(Bool.or(String.starts_with(t, "npm:"), Bool.or(String.starts_with(t, "git:"), Bool.or(String.starts_with(t, "github:"), Bool.or(String.starts_with(t, "http:"), Bool.or(String.starts_with(t, "https:"), String.starts_with(t, "ssh:")))))))
 
 def psb.local(+s: String) -> {Ps.local(s) == psb.lbody(Ps.trim(s)) : Bool}:
   {==}
-
-# Checks
-# ------
 
 def psb.none_d(m: Maybe<&2, Ps.Defect>) -> Bool:
   match m:
@@ -245,7 +218,6 @@ def psb.alg(a: Bool, b: Bool, d: Bool, e: Bool) -> {Bool.and(Bool.not(Bool.or(a,
     case False{} False{} False{} False{}:
       {==}
 
-# no control char and no backslash: the code's two scans
 def psb.clean(s: String) -> {PackageSource.ps_clean(s) == Bool.and(Bool.not(Ps.any_control(s)), Bool.not(Ps.has(s, Chr{92}))) : Bool}:
   match s:
     case SNil{}:
@@ -269,7 +241,6 @@ def psb.arg.at(a: Bool, b: Bool, d: Bool) -> {psb.none_d(Ps.arg.at(a, b, d)) == 
     case False{} False{} False{}:
       {==}
 
-# R2: the code finds no argument defect exactly when the laws' ps_arg_ok holds
 def psb.arg(s: String) -> {psb.none_d(Ps.arg(s)) == PackageSource.ps_arg_ok(s) : Bool}:
   match s:
     case SNil{}:
@@ -323,8 +294,6 @@ def psb.segs(xs: List<&2, String>) -> {psb.none_d(Ps.segs(xs)) == PackageSource.
 def psb.segs.r(xs: List<&2, String>) -> {PackageSource.ps_segs_ok(xs) == psb.none_d(Ps.segs(xs)) : Bool}:
   Equal.sym(Bool, psb.none_d(Ps.segs(xs)), PackageSource.ps_segs_ok(xs), psb.segs(xs))
 
-# R2: the code finds no relative-path defect exactly when the laws'
-# ps_rel_ok holds
 def psb.rel(+s: String) -> {psb.none_d(Ps.rel(s)) == PackageSource.ps_rel_ok(s) : Bool}:
   %psb.first.r(Ps.arg(s), Ps.segs(String.split(s, '/'))) : {_ == PackageSource.ps_rel_ok(s) : Bool}
   %psb.arg.r(s) : {Bool.and(_, psb.none_d(Ps.segs(String.split(s, '/')))) == PackageSource.ps_rel_ok(s) : Bool}
@@ -361,8 +330,6 @@ def psb.auth.at(b: Bool, c: Char, +t: String, r: Maybe<&2, Ps.Cut>, -k: Bool, ih
       %psb.dash.f.r(c, t, r) : {psb.none_f(_) == k : Bool}
       ih
 
-# R5: the code finds no dash after the clone URL's `://` exactly when the
-# laws' ps_auth_ok holds
 def psb.auth(s: String) -> {psb.none_f(Ps.dash.at(Ps.proto(s))) == PackageSource.ps_auth_ok(s) : Bool}:
   match s:
     case SNil{}:
@@ -421,8 +388,6 @@ def psb.git_ok_assoc(a: Bool, b: Bool, c: Bool) -> {Bool.and(Bool.and(a, b), c) 
     case False{}:
       {==}
 
-# R2, R5: the code finds no flaw in a git source exactly when the laws'
-# ps_git_ok holds
 def psb.flaws(g: Ps.GitSrc) -> {psb.none_f(Ps.flaws(g)) == PackageSource.ps_git_ok(g) : Bool}:
   match g:
     case Ps.GitSrc{+repo, +h, +p, +r, n}:
@@ -446,10 +411,6 @@ def psb.flaws(g: Ps.GitSrc) -> {psb.none_f(Ps.flaws(g)) == PackageSource.ps_git_
       %psb.auth.r(repo) : {Bool.and(Bool.and(Bool.not(PackageSource.ps_has(h, '/')), PackageSource.ps_rel_ok(h)), Bool.and(PackageSource.ps_rel_ok(p), Bool.and(PackageSource.ps_ref_ok(r), Bool.and(PackageSource.ps_arg_ok(repo), _)))) == PackageSource.ps_git_ok(Ps.GitSrc{repo, h, p, r, n}) : Bool}
       psb.git_ok_assoc(Bool.not(PackageSource.ps_has(h, '/')), PackageSource.ps_rel_ok(h), Bool.and(PackageSource.ps_rel_ok(p), Bool.and(PackageSource.ps_ref_ok(r), Bool.and(PackageSource.ps_arg_ok(repo), PackageSource.ps_auth_ok(repo)))))
 
-# Answers
-# -------
-
-# a git answer is safe: an accepted git source passes ps_git_ok
 def psb.ans_ok(a: Ps.GitAns) -> Bool:
   match a:
     case Ps.NoGit{}:
@@ -487,7 +448,6 @@ def psb.git.at(b: Bool, +t: String) -> {psb.ans_ok(Ps.git.at(b, t)) == True{} : 
     case False{}:
       psb.gate(Ps.proto_url(t), t)
 
-# R2, R5: every git answer is safe
 def psb.git(s: String) -> {psb.ans_ok(Ps.git(s)) == True{} : Bool}:
   +t = Ps.trim(s)
   psb.git.at(String.starts_with(t, "git:"), t)

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW fallback_switches_first_untried
-#
-# PROOF: past a keep the run takes the first untried model of the
-# candidates, then the defaults (LA.fbb.past_keep); joined, they are p,
-# then c, then the rest and the defaults (LA.fbb.app_cons); every model of
-# p is tried and c is not, so that model is c (LA.fbb.first_after, by
-# induction on p).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../laws/fallback.bend as Fallback

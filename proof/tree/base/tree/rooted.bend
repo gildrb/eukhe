@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/rooted
-
 import Base
 import ../../../../bend/director.bend as Dr
 import ../../../../bend/tree.bend as Tr
@@ -38,7 +36,6 @@ def pt.rooted_set_go(s: List<&2, Tr.Ent>, +all: List<&2, Tr.Ent>, +e: Tr.Ent, c:
           +rr = LLogicBool.and_r(Tr.ok(all, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(r, all), rs)
           LBool.tree.pt.and_t(Tr.ok(na, Tr.Ent.k(h), Tr.Ent.p(h)), Tr.rooted.go(Tr.set.go(r, e, Tr.first(Tr.Ent.k(e), r)), na), LATreeOk.pt.ok_set(all, e, Tr.Ent.k(h), Tr.Ent.p(h), oh), pt.rooted_set_go(r, all, e, Tr.first(Tr.Ent.k(e), r), rr, oe))
 
-# the nodes prune keeps hang under the root or under kept nodes
 def pt.rooted_prune_go(s: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, eh: {Tr.gone.at(s, gone) == hit : Bool}, +pre: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +cv: {LALogic.pt.cov(pre, b, gone) == True{} : Bool}, +up: {LALogic.pt.upl(s, pre) == True{} : Bool}) -> {Tr.rooted.go(Tr.prune.go(s, gone, hit), List.append(&2, Tr.Ent, b, Tr.prune.go(s, gone, hit))) == True{} : Bool}:
   match s:
     case Nil{}:

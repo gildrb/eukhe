@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW gateway_answer_entry_reads
-#
-# PROOF: tags, Bools and stops compute; a text reads back by
-# wire_str_round_trip and the text blocks by the list round trip of the
-# doc_commit entry (dcw.strs.rt; their lengths fit by the premise), so each
-# stage of the decoder hands the next one exactly the rest after its
-# field.
-
 import Base
 import ../../bend/gateway_answer.bend as Ga
 import ../../bend/ffi_gateway_answer.bend as FGa

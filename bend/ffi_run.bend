@@ -1,21 +1,9 @@
-# ffi_run: the run's decisions (bend/run/decision.bend, "The decisions Rust
-# calls") as one entry of the compiled core. Rust
-# (crates/eukhe-durable/src/harness/generation/decide.rs, deferred.rs)
-# encodes a request with eukhe_bend::wire::Writer: the tag of the
-# decision, then its inputs; ffi answers the decision's value, or the
-# wire's error form for a malformed request (never a default). The codec
-# composes the primitives of bend/wire.bend; laws/run/entry.bend proves
-# that every request and every answer decodes to itself, and pins the
-# bytes of every answer on every input.
-
 import Base
 import ./wire.bend as W
 import ./run/state.bend as MState
 import ./run/recovery.bend as MRecovery
 import ./run/decision.bend as MDecision
 
-# A request: the decision Rust asks for and its inputs (the tag is the
-# index of the constructor)
 type Ask is Data:
   AskReply{l: MDecision.Lim, t: MDecision.At, reply: MState.Reply, stream: Bool}
   AskEnded{m: MState.Ended}
@@ -24,9 +12,6 @@ type Ask is Data:
   AskRound{l: MDecision.Lim, count: Nat, stops: Bool, reset: Bool}
   AskRecover{rc: MRecovery.RCfg, s: MDecision.Stuck, k: MRecovery.Rk, row: Nat}
   AskPoll{retryable: Bool, failures: Nat, retries: Nat}
-
-# Codecs
-# ------
 
 def put_lim(x: MDecision.Lim, rest: String) -> String:
   match x:
@@ -816,7 +801,6 @@ def get_help.tag(d: W.Dec<Nat>) -> W.Dec<MDecision.Help>:
 def get_help(s: String) -> W.Dec<MDecision.Help>:
   get_help.tag(W.get_nat(s))
 
-# The answer to a request: the value of its decision
 def answer(a: Ask) -> String:
   match a:
     case AskReply{l, t, reply, stream}:
@@ -848,6 +832,5 @@ def ffi.go(d: W.Dec<Ask>) -> String:
     case W.Bad{}:
       W.err("run: malformed request")
 
-# The entry: the request is the whole input
 def ffi(input: String) -> String:
   ffi.go(get_ask(input))

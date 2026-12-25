@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW orphan_never_aborts_resumable
-
 import Base
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan
-
-# (D1) orphan_never_aborts_resumable
-# ----------------------------------
 
 def ps.exit_sound(work: Or.Work) -> Or.Sound(Or.Exited{Or.exit.done(Or.orphan_exit(work), work)}):
   match work:

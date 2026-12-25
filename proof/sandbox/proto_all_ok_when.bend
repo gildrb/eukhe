@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW proto_all_ok_when
-#
-# PROOF: by induction on the frames, deciding the first frame's acceptance
-# (pao.at): a refused first frame is the witness; an accepted one leaves
-# the rest not all accepted (pao.and_r), whose witness gets the first frame
-# in front. No frames are all accepted.
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox
@@ -13,7 +6,6 @@ import ./base.bend as LA
 def pao.G(fs: List<&2, Sb.Frame>, +max: Nat, +allowed: List<&2, Nat>) -> Type:
   &pre: List<&2, Sb.Frame> -> &f: Sb.Frame -> &post: List<&2, Sb.Frame> -> {fs == List.append(&2, Sb.Frame, pre, f <> post) : List<&2, Sb.Frame>} & {Sb.accepts(max, allowed, f) == False{} : Bool}
 
-# the acceptance of the first frame of fs (True for none)
 def pao.at(fs: List<&2, Sb.Frame>, +max: Nat, +allowed: List<&2, Nat>) -> Bool:
   match fs:
     case Nil{}:
@@ -21,7 +13,6 @@ def pao.at(fs: List<&2, Sb.Frame>, +max: Nat, +allowed: List<&2, Nat>) -> Bool:
     case g <> rest:
       Sb.accepts(max, allowed, g)
 
-# an and that fails with a true left side fails by its right side
 def pao.and_r(a: Bool, -b: Bool, ea: {a == True{} : Bool}, h: {Bool.and(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case True{}:

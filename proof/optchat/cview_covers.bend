@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cview_covers
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/state.bend as OState

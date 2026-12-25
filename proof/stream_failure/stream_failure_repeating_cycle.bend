@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_repeating_cycle
-#
-# PROOF: by cases on the period: 0 and 1 contradict the premise; 2 or more takes the cycle detail after ": " (LA.sfm.detail) and records the period.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

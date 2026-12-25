@@ -2,7 +2,6 @@ use std::path::PathBuf;
 
 use crate::public_command::{finish, parse_subcommand, run_parsed, ArgumentError, CommandOptions};
 
-/// The parsed `chat` invocation.
 #[derive(Debug, PartialEq, Eq)]
 enum ChatCommand {
   View,
@@ -11,7 +10,6 @@ enum ChatCommand {
   ImportSessions { paths: Vec<String> },
 }
 
-/// Parse the subcommand and its flags.
 fn parse_chat_command(args: &[String]) -> Result<ChatCommand, ArgumentError> {
   let (
     spec,
@@ -33,7 +31,6 @@ fn parse_chat_command(args: &[String]) -> Result<ChatCommand, ArgumentError> {
   }
 }
 
-/// Run the `chat` command; returns the process exit code.
 pub fn run_chat_command(args: &[String]) -> i32 {
   run_parsed("chat", parse_chat_command(args), |command| {
     let Ok(runtime) = crate::public_command::multi_thread_runtime() else {

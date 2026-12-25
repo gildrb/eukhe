@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_gate_not_token
-#
-# PROOF: what the pairing presents is R1's (dash_token_spec): no token and
-# not empty, so junk (gnt.junk), which is refused as a wrong link; a text
-# too long for the wire is junk at once.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da

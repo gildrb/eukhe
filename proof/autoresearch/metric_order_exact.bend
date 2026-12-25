@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW metric_order_exact
-
 import Base
 import ../../bend/autoresearch/dec.bend as ArD
 import ../../laws/autoresearch/model.bend as Autoresearch

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_entry_bad_id
-#
-# PROOF: the request tag and the spelled fate presence read back, so the
-# move's id stage reads the rest, which does not read as a Nat.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh

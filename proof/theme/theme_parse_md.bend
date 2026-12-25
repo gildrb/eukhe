@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_parse_md: mdBody unset fills from text's
-# entry, which is text's own value
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

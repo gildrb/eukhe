@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: semver
-
 import Base
 import ../../bend/semver.bend as Sv
 import ./logic/bool.bend as LLogicBool
@@ -17,9 +15,6 @@ def ps.digs_refl(+ds: List<&2, Sv.Dig>) -> {True{} == Sv.Num.digs_eq(ds, ds) : B
       %LNat.eq_refl_rev(Sv.Dig.val(d)) : {True{} == Bool.and(_, Sv.Num.digs_eq(r, r)) : Bool}
       ps.digs_refl(r)
 
-# The rank's field reader against semver.bend's Num.read
-# -------------------------------------------------------
-
 def rk.ten_mul(v: Nat) -> {Sv.Num.ten(v) == Nat.mul(v, 10n) : Nat}:
   match v:
     case 0n:
@@ -28,7 +23,6 @@ def rk.ten_mul(v: Nat) -> {Sv.Num.ten(v) == Nat.mul(v, 10n) : Nat}:
       %rk.ten_mul(p) : {Nat.add(10n, Sv.Num.ten(p)) == Nat.add(10n, _) : Nat}
       {==}
 
-# ten increments carry once and leave the last digit as it was
 def rk.inc10(d: Sv.Dig, -r: List<&2, Sv.Dig>) -> {LLogicList.rk.I10(d <> r) == d <> Sv.Num.inc(r) : List<&2, Sv.Dig>}:
   match d:
     case Sv.D0{}:
@@ -78,7 +72,6 @@ def rk.dec_step0(d: Sv.Dig) -> {Sv.Num.dec(Nat.add(Sv.Dig.val(d), Sv.Num.ten(1n)
     case Sv.D9{}:
       {==}
 
-# d + 10 * (1 + u) is written as d after the digits of 1 + u
 def rk.dec_step(+d: Sv.Dig, u: Nat) -> {Sv.Num.dec(Nat.add(Sv.Dig.val(d), Sv.Num.ten(1n+u))) == d <> Sv.Num.dec(1n+u) : List<&2, Sv.Dig>}:
   match u:
     case 0n:

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW child_parent_spares_the_unnamed
-# The ids differ (the premise), so the act misses the submission.
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

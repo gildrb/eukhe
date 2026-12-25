@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW flight_land_ends
-# Caller k's leg is Land{f, o} (the premise, rewritten into the step), so
-# adv.land serves o, clears the flight and appends o to the landed
-# outcomes; LA.pf.get_put reads caller k's new leg back.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight

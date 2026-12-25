@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_res_round_trip
-#
-# PROOF of LAW command_ffi_res_round_trip: a resolve reply is its tag
-# (a Nat), then its path (a list of strings, cfr_strs_rt) and its text (a
-# string); each fits, so each reads back by the wire laws, leaving rest.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

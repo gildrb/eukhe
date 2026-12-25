@@ -19,14 +19,9 @@ use crate::env::FileError;
 use crate::harness::OutputLimits;
 use crate::session::SessionError;
 
-/// Lines of the result besides the script's text: the header, markers,
-/// notes.
 const LINE_MARGIN: i64 = 100;
-/// Default token budget for script output.
 pub const DEFAULT_MAX_OUTPUT_TOKENS: u64 = 10_000;
 
-/// JS `atob`: the standard alphabet, padding optional, non-zero trailing
-/// bits accepted (ASCII whitespace is stripped before decoding).
 const ATOB: GeneralPurpose = GeneralPurpose::new(
   &alphabet::STANDARD,
   GeneralPurposeConfig::new()
@@ -34,20 +29,15 @@ const ATOB: GeneralPurpose = GeneralPurpose::new(
     .with_decode_padding_mode(DecodePaddingMode::Indifferent),
 );
 
-/// Why a file of the result could not be written; its Display is the
-/// reason the tool result shows.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum OutputWriteError {
-  /// The run has no execution environment to write to.
   #[error("no execution environment")]
   NoEnvironment,
-  /// Reading or recording the run's output directory failed.
   #[error("{source}")]
   Directory {
     #[source]
     source: SessionError,
   },
-  /// Creating the directory or writing the file failed.
   #[error("{source}")]
   File {
     #[source]
@@ -55,10 +45,7 @@ pub(crate) enum OutputWriteError {
   },
 }
 
-/// Writes one file of the result under a fixed name (the run's output
-/// directory); resolves to its path.
 pub(crate) trait OutputFiles: Send + Sync {
-  /// Write `data` as `name`.
   fn write(
     &self,
     name: &str,
@@ -66,36 +53,27 @@ pub(crate) trait OutputFiles: Send + Sync {
   ) -> impl Future<Output = Result<String, OutputWriteError>> + Send;
 }
 
-/// What [`format_result`] needs besides the result.
 pub(crate) struct FormatOptions<'a> {
-  /// Images `models.generateImages()` returned during the run.
   pub(crate) generated_images: u64,
   pub(crate) wall_ms: f64,
   pub(crate) max_output_tokens: u64,
-  /// The run's tool calls, for the failure summary.
   pub(crate) calls: &'a [CodemodeNestedCall],
   pub(crate) limits: OutputLimits,
-  /// The tokenizer of the model that reads the result: it counts the
-  /// token budget.
   pub(crate) tokenizer: Arc<Tokenizer>,
 }
 
-/// The tool result's content, and the path of the complete text when it was
-/// cut.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct FormattedResult {
   pub(crate) content: Vec<UserContentBlock>,
   pub(crate) full_output_path: Option<String>,
 }
 
-/// An item of the laid-out result.
 #[derive(Debug, Clone, PartialEq)]
 enum Item {
   Text(String),
   Image { data: String, mime_type: String },
 }
 
-/// The range of JS `array.slice(start, end)` on `len` elements.
 fn js_slice(len: usize, start: i64, end: Option<i64>) -> std::ops::Range<usize> {
   let len = i64::try_from(len).unwrap_or(i64::MAX);
   let clamp = |index: i64| {
@@ -110,18 +88,12 @@ fn js_slice(len: usize, start: i64, end: Option<i64>) -> std::ops::Range<usize> 
   usize::try_from(start).unwrap_or(0)..usize::try_from(end).unwrap_or(0)
 }
 
-/// Which end of a text [`within_tokens`] keeps.
 #[derive(Debug, Clone, Copy)]
 enum End {
   Head,
   Tail,
 }
 
-/// The longest start ([`End::Head`]) or end ([`End::Tail`]) of `text`
-/// within `budget` tokens of `tokenizer`, cut at a character: the kept
-/// length is bisected on the exact count. The probes count through the
-/// encoding, outside the tokenizer's cache: each is a different text, never
-/// seen again.
 fn within_tokens<'t>(text: &'t str, budget: u64, end: End, tokenizer: &Tokenizer) -> &'t str {
   let encoding = tokenizer.encoding();
   if u64::from(encoding.count(text)) <= budget {
@@ -137,7 +109,6 @@ fn within_tokens<'t>(text: &'t str, budget: u64, end: End, tokenizer: &Tokenizer
     End::Head => &text[..boundaries[kept]],
     End::Tail => &text[boundaries[chars - kept]..],
   };
-  // `keep(low)` fits, `keep(high)` does not.
   let (mut low, mut high) = (0, chars);
   while high - low > 1 {
     let mid = low + (high - low) / 2;
@@ -150,8 +121,6 @@ fn within_tokens<'t>(text: &'t str, budget: u64, end: End, tokenizer: &Tokenizer
   keep(low)
 }
 
-/// JS `x.toFixed(1)`: an exact tie rounds to the larger neighbour, where
-/// Rust's formatting rounds it to even.
 fn to_fixed_1(x: f64) -> String {
   let scaled = x * 10.0;
   #[expect(
@@ -165,7 +134,6 @@ fn to_fixed_1(x: f64) -> String {
   format!("{x:.1}")
 }
 
-/// Like the script's `text()`: strings as is, other values as compact JSON.
 fn value_text(value: &JsonValue) -> String {
   if let JsonValue::String(text) = value {
     text.to_string()
@@ -174,9 +142,6 @@ fn value_text(value: &JsonValue) -> String {
   }
 }
 
-/// Lay out the script's output so the model can tell items apart: with more
-/// than one text item, each starts with a `==> text N/M <==` line;
-/// `console` lines follow all other output in one `<console_output>` block.
 fn format_items(output: &[CodemodeOutputItem], value: Option<&JsonValue>) -> Vec<Item> {
   let returned = value.map(|value| CodemodeOutputItem::Text {
     text: value_text(value),
@@ -230,8 +195,6 @@ fn format_items(output: &[CodemodeOutputItem], value: Option<&JsonValue>) -> Vec
   items
 }
 
-/// Join adjacent text items into one, each part starting on its own line
-/// (judged by the last non-empty part).
 fn join_adjacent_text(items: Vec<Item>) -> Vec<Item> {
   let mut joined = Vec::new();
   let mut text: Option<String> = None;
@@ -260,10 +223,6 @@ fn join_adjacent_text(items: Vec<Item>) -> Vec<Item> {
   joined
 }
 
-/// Apply the token budget (`max_tokens` of `tokenizer`) and the byte and
-/// line limits: when the combined text exceeds one, the text items become
-/// one item that keeps the start and end of the text, and images follow
-/// it. The complete text is written to `output.txt`.
 async fn truncate<W: OutputFiles>(
   items: Vec<Item>,
   max_tokens: u64,
@@ -283,8 +242,6 @@ async fn truncate<W: OutputFiles>(
   }
   let combined = texts.join("\n");
   let length = utf16_len(&combined);
-  // Within the byte limit too: a UTF-16 unit is at most 3 UTF-8 bytes,
-  // and the rest of the result is a few short lines.
   let max_units = limits.max_bytes as u64 / 4;
   let max_lines = i64::try_from(limits.max_lines).unwrap_or(i64::MAX);
   let line_budget = (max_lines - LINE_MARGIN).div_euclid(2);
@@ -348,7 +305,6 @@ async fn truncate<W: OutputFiles>(
   (truncated, full_output_path)
 }
 
-/// File extension of an image type `image()` accepts.
 fn image_extension(mime_type: &str) -> &'static str {
   const EXTENSIONS: [(&str, &str); 4] = [
     ("image/png", ".png"),
@@ -362,9 +318,6 @@ fn image_extension(mime_type: &str) -> &'static str {
     .unwrap_or(".bin")
 }
 
-/// Save one image as `image-<index><ext>`; the label names its path, or why
-/// it was not saved. A failed write must not discard the result of a script
-/// whose calls already ran: it becomes part of the label.
 async fn label_image<W: OutputFiles>(
   data: &str,
   mime_type: &str,
@@ -375,8 +328,6 @@ async fn label_image<W: OutputFiles>(
     .chars()
     .filter(|c| !matches!(c, '\t' | '\n' | '\u{c}' | '\r' | ' '))
     .collect();
-  // JS `atob` throws on invalid base64 and fails the whole layout; here the
-  // label says so instead.
   let bytes = match ATOB.decode(cleaned) {
     Ok(bytes) => bytes,
     Err(error) => {
@@ -391,8 +342,6 @@ async fn label_image<W: OutputFiles>(
   )
 }
 
-/// Save each image to a file and put a text item with its path before it;
-/// an image shown twice is saved once.
 async fn save_images<W: OutputFiles>(items: Vec<Item>, files: &W) -> Vec<Item> {
   let mut labels: HashMap<String, String> = HashMap::new();
   let mut result = Vec::with_capacity(items.len());
@@ -456,8 +405,6 @@ fn format_error(error: &CodemodeError, calls: &[CodemodeNestedCall]) -> String {
   format!("{head}\n\n{summary}")
 }
 
-/// The tool result's content for a script's result, and the path of the
-/// complete text when it was cut.
 pub(crate) async fn format_result<W: OutputFiles>(
   result: &CodemodeResult,
   options: FormatOptions<'_>,
@@ -492,8 +439,6 @@ pub(crate) async fn format_result<W: OutputFiles>(
     files,
   )
   .await;
-  // After truncation, which joins the text items and moves images after
-  // them, so each path stays next to its image.
   let content = join_adjacent_text(save_images(truncated, files).await);
   let header = format!(
     "{status}\nWall time {} seconds\nOutput:\n",

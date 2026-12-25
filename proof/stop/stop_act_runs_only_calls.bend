@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_act_runs_only_calls
-#
-# PROOF: act by act, both sides compute.
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

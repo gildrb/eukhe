@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW grep_keeps_pieces
-#
-# PROOF: by induction on es: an entry leaves rem less what it kept
-# (kp.left), and taking off its count then the rest's is taking off their
-# sum (ds.sub_sub).
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
 import ./base.bend as LA
 
-# an entry leaves rem less what it kept
 def kp.left(e: Sr.Ent, +p: Nat, +rem: Nat) -> {Sr.left(e, p, rem) == Nat.sub(rem, Sr.kept(e, p, rem)) : Nat}:
   match e:
     case Sr.Ent{i, f}:

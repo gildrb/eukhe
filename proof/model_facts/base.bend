@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of area model_facts share: each part of a
-# request Rust writes reads back (the wire's round trips, LWire.pw6.nat).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF
@@ -58,7 +55,6 @@ def mfb.row(m: Maybe<&2, Nat>, +t: Nat, +k: Nat, +rest: String, hm: {LawsBase.wi
       %LWire.pw6.nat(k, rest, hk) : {Wr.Got{Fx.PRow{Some{x}, t, k}, rest} == FMF.get_row.k(Some{x}, t, _) : Wr.Dec<Fx.PRow>}
       {==}
 
-# the row x = PRow{m, t, k} and the rows xs after it read back
 def mfb.go(xs: List<&2, Fx.PRow>, +m: Maybe<&2, Nat>, +t: Nat, +k: Nat, +rest: String, +hm: {LawsBase.wire_mfits(m) == True{} : Bool}, +ht: {LawsBase.wire_fits(t) == True{} : Bool}, +hk: {LawsBase.wire_fits(k) == True{} : Bool}, +hr: {ModelFacts.mf.rows_fit(xs) == True{} : Bool}) -> {Wr.Got{Fx.PRow{m, t, k} <> xs, rest} == FMF.get_rows.go(List.length(&2, Fx.PRow, xs), FMF.get_row(ModelFacts.mf.row(Fx.PRow{m, t, k}, ModelFacts.mf.items(xs, rest)))) : Wr.Dec<List<&2, Fx.PRow>>}:
   match xs:
     case Nil{}:

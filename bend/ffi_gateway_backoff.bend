@@ -1,14 +1,3 @@
-# ffi_gateway_backoff: the entry of the compiled Bend core for the Signal
-# gateway's reconnect wait (bend/gateway_backoff.bend; Rust:
-# crates/eukhe-gateway link.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  the last wait: 0 none | 1, the wait in ms (Nat)
-#   reply    the next wait in ms (Nat)
-#
-# Malformed input, or input left after the request, answers
-# `E gateway_backoff: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./gateway_backoff.bend as Gb
@@ -36,7 +25,6 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Maybe<&2, Nat>>:
   get_req.start(W.get_nat(s))
 
@@ -54,6 +42,5 @@ def ffi.got(r: W.Dec<Maybe<&2, Nat>>) -> String:
     case W.Bad{}:
       W.err("gateway_backoff: malformed request")
 
-# the entry: decode the last wait, answer the next one
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

@@ -1,8 +1,3 @@
-# eukhe: lemmas of area call_lift about the arguments: the code's `has`
-# is "the names do not lack k" (CallLift.lacks over CallLift.keys_of), an
-# argument named k found after arguments named otherwise makes `has`
-# true, and the code's rename renames exactly that argument in place
-
 import Base
 import ../../../bend/call_lift.bend as Cl
 import ../../../laws/call_lift.bend as CallLift
@@ -30,7 +25,6 @@ def cll.or_true(b: Bool) -> {Bool.or(b, True{}) == True{} : Bool}:
     case False{}:
       {==}
 
-# some argument is named k exactly when the names do not lack k
 def cll.has(+args: List<&2, Cl.Arg>, +k: String) -> {Cl.has(args, k) == Bool.not(CallLift.lacks(CallLift.keys_of(args), k)) : Bool}:
   match args:
     case Nil{}:
@@ -39,11 +33,9 @@ def cll.has(+args: List<&2, Cl.Arg>, +k: String) -> {Cl.has(args, k) == Bool.not
       %Equal.sym(String, Cl.arg_key(a), CallLift.key_of(a), cll.key(a)) : {Bool.or(String.eq(_, k), Cl.has(rest, k)) == Bool.not(Bool.and(Bool.not(String.eq(CallLift.key_of(a), k)), CallLift.lacks(CallLift.keys_of(rest), k))) : Bool}
       cll.or_not(String.eq(CallLift.key_of(a), k), Cl.has(rest, k), CallLift.lacks(CallLift.keys_of(rest), k), cll.has(rest, k))
 
-# has, read off what the names say about k
 def cll.has_is(+args: List<&2, Cl.Arg>, +k: String, -b: Bool, e: {CallLift.lacks(CallLift.keys_of(args), k) == b : Bool}) -> {Cl.has(args, k) == Bool.not(b) : Bool}:
   Equal.trans(Bool, Cl.has(args, k), Bool.not(CallLift.lacks(CallLift.keys_of(args), k)), Bool.not(b), cll.has(args, k), Equal.cong(Bool, Bool, z => Bool.not(z), CallLift.lacks(CallLift.keys_of(args), k), b, e))
 
-# an argument named k, after any others, makes has true
 def cll.has_at(+pre: List<&2, Cl.Arg>, +x: Cl.Arg, post: List<&2, Cl.Arg>, +k: String, named: {CallLift.key_of(x) == k : String}) -> {Cl.has(List.append(&2, Cl.Arg, pre, x <> post), k) == True{} : Bool}:
   match pre:
     case Nil{}:
@@ -62,7 +54,6 @@ def cll.named(x: Cl.Arg, -to: String, -post: List<&2, Cl.Arg>) -> {Cl.arg_named(
     case Cl.Added{k, j}:
       {==}
 
-# an argument the premise says is not named from stays in place
 def cll.rename_skip(b: Bool, +a: Cl.Arg, -tail: List<&2, Cl.Arg>, -mv: List<&2, Cl.Arg>, -want: List<&2, Cl.Arg>, -q: Bool, -to: String, h: {Bool.and(Bool.not(b), q) == True{} : Bool}, ih: {q == True{} : Bool} -> {mv == want : List<&2, Cl.Arg>}) -> {Cl.rename.at(b, a, tail, mv, to) == a <> want : List<&2, Cl.Arg>}:
   match b:
     case True{}:
@@ -70,8 +61,6 @@ def cll.rename_skip(b: Bool, +a: Cl.Arg, -tail: List<&2, Cl.Arg>, -mv: List<&2, 
     case False{}:
       Equal.cong(List<&2, Cl.Arg>, List<&2, Cl.Arg>, z => a <> z, mv, want, ih(h))
 
-# the first argument named from (x, after arguments pre named otherwise)
-# is renamed in place, every other argument kept
 def cll.rename_at(+pre: List<&2, Cl.Arg>, +x: Cl.Arg, +post: List<&2, Cl.Arg>, +from: String, +to: String, named: {CallLift.key_of(x) == from : String}, before: {CallLift.lacks(CallLift.keys_of(pre), from) == True{} : Bool}) -> {Cl.rename(List.append(&2, Cl.Arg, pre, x <> post), from, to) == List.append(&2, Cl.Arg, pre, CallLift.renamed(x, to) <> post) : List<&2, Cl.Arg>}:
   match pre:
     case Nil{}:

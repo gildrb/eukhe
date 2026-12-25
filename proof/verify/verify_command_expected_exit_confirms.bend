@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_command_expected_exit_confirms
-#
-# PROOF: the command's code is the expected one (LL.vl.eq_refl), so the exit
-# confirms.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW flag_needs_reason: the code's non-empty test
-# is the spec's (AgLog.ag.some_eq)
-
 import Base
 import ../../bend/autoresearch/line.bend as ArL
 import ../../bend/autoresearch/state.bend as ArS

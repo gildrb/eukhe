@@ -23,14 +23,8 @@ pub fn parse_session_entries(content: &str) -> Vec<Value> {
     .collect()
 }
 
-/// The bounded first-line read cap for header-only judgments (TS
-/// `SESSION_LIST_HEADER_PREFIX_MAX_CHARS`): a session header line is a
-/// serialized `SessionHeader` and lands well inside 512 bytes.
 pub const SESSION_LIST_HEADER_READ_MAX_BYTES: usize = 512;
 
-/// Parse one session file line as the `session` header (the TS
-/// `readSessionHeader` body): a JSON object tagged `session` that
-/// deserializes into the typed header.
 fn parse_session_header_line(line: &str) -> Option<SessionHeader> {
   session_header_value(serde_json::from_str(line.trim()).ok()?)
 }
@@ -42,13 +36,6 @@ pub(crate) fn session_header_value(value: Value) -> Option<SessionHeader> {
   serde_json::from_value(value).ok()
 }
 
-/// The stored first line: the typed header plus the `session` type tag.
-///
-/// The tag leads the line (TS `SessionHeader` declares `type` first, so the
-/// TS session file's first line starts with `{"type":"session",...}`); the
-/// JSON map preserves insertion order (the workspace's `serde_json` runs
-/// with `preserve_order`), so the tag is rebuilt into the leading slot
-/// instead of appended.
 #[must_use]
 pub fn session_header_line(header: &SessionHeader) -> Value {
   let header = serde_json::to_value(header);
@@ -60,20 +47,11 @@ pub fn session_header_line(header: &SessionHeader) -> Value {
   Value::Object(ordered)
 }
 
-/// Read the file's first line when it ends within `max_bytes` bytes.
-///
-/// `None` when no line ends within the bound (an over-long first line, an
-/// unreadable file, an empty file): the caller judges such a file with a full
-/// read, never on truncated bytes. A final line without a trailing newline is
-/// still a line (`str::lines` reads one too).
 pub(crate) fn read_first_line_bounded(path: &Path, max_bytes: usize) -> Option<Vec<u8>> {
   let mut file = fs::File::open(path).ok()?;
   read_first_line_bounded_from(&mut file, max_bytes)
 }
 
-/// The bounded first-line read over an already-open handle (the roster
-/// gate shares one open with the fold: the fresh handle sits at byte 0,
-/// where the path-based read started).
 pub(crate) fn read_first_line_bounded_from(
   file: &mut fs::File,
   max_bytes: usize,
@@ -96,16 +74,10 @@ pub(crate) fn read_first_line_bounded_from(
   None
 }
 
-/// Drop one `\r\n` line return off the line's own bytes, like `str::lines`.
 fn strip_line_return(line: &[u8]) -> Vec<u8> {
   line.strip_suffix(b"\r").unwrap_or(line).to_vec()
 }
 
-/// The session file's header, read from the first line bounded to
-/// [`SESSION_LIST_HEADER_READ_MAX_BYTES`] (the TS `isValidSessionFile`
-/// precedent: judge a file by its header line, not a full-file read).
-/// `None` also covers an over-long first line: the bounded read refuses to
-/// judge a truncated one.
 #[must_use]
 pub fn read_session_header_bounded(path: &Path) -> Option<SessionHeader> {
   let line = read_first_line_bounded(path, SESSION_LIST_HEADER_READ_MAX_BYTES)?;
@@ -113,7 +85,6 @@ pub fn read_session_header_bounded(path: &Path) -> Option<SessionHeader> {
   parse_session_header_line(text)
 }
 
-/// Read the first line of a session file and parse it as a header.
 #[must_use]
 pub fn read_session_header(path: &Path) -> Option<SessionHeader> {
   let file = fs::File::open(path).ok()?;
@@ -122,8 +93,6 @@ pub fn read_session_header(path: &Path) -> Option<SessionHeader> {
   parse_session_header_line(&first)
 }
 
-/// A session file is valid when its first line is a `session` header, judged
-/// on the bounded header read.
 #[must_use]
 pub fn is_valid_session_file(path: &Path) -> bool {
   read_session_header_bounded(path).is_some()
@@ -142,13 +111,7 @@ impl SessionFile {
     }
   }
 
-  /// Load an existing session file. Errors when the header is missing/invalid.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the file cannot be read, is empty, or its
-  /// header is missing or invalid; malformed entry lines are skipped,
-  /// matching the TS loader.
   pub fn open(path: &Path) -> Result<Self> {
     let read_context = || format!("read session file {}", path.display());
     let file = fs::File::open(path).with_context(read_context)?;
@@ -169,7 +132,6 @@ impl SessionFile {
     let mut file = Self::from_header(path, header);
     for line in lines {
       let line = line.with_context(read_context)?;
-      // Malformed lines are skipped, matching the TS loader.
       if let Ok(entry) = serde_json::from_str::<SessionEntry>(line.trim()) {
         file.entries.push(entry);
       }
@@ -181,13 +143,7 @@ impl SessionFile {
     Ok(file)
   }
 
-  /// Load the verified compacted context without decoding old message bodies.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the windowed load fails or the window holds
-  /// no session header; a malformed retained row falls back to the
-  /// full [`SessionFile::open`] load, so its errors surface here too.
   pub fn open_windowed(path: &Path) -> Result<Self> {
     let Some(mut window) = eukhe_core::session::window::WindowedSessionStore::open(path)? else {
       return Self::open(path);
@@ -244,7 +200,6 @@ impl SessionFile {
     Ok(())
   }
 
-  /// Merge appends made while the disk snapshot loaded without holding the store lock.
   #[cfg(test)]
   fn install_full_history(&mut self, mut full: Self) {
     let Some(window) = &self.window else {

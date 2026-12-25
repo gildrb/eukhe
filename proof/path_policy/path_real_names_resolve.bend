@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_real_names_resolve
-#
-# PROOF: with no link the lookup finds none, so each name enters the
-# directory reached so far: from at, the names xs reach Base's reverse of xs
-# onto at (List.reverse.go), by induction on xs; from `/` that is
-# List.reverse of xs.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl

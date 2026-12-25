@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_file_entry_fits_example
-# A recovery over an empty file fits.
 import Base
 import ../../bend/cron_store.bend as CS
 import ../../bend/cron_file.bend as CF

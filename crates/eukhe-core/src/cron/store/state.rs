@@ -33,8 +33,6 @@ impl AgentCronJobStore {
       .collect()
   }
 
-  /// The files of this store: the one file, or each registered session's
-  /// artifact file with its session id.
   fn files(&self) -> Vec<(Option<String>, PathBuf)> {
     if self.file_path.is_none() {
       return self
@@ -48,16 +46,7 @@ impl AgentCronJobStore {
     vec![(None, self.require_file_path())]
   }
 
-  /// The one way a jobs file changes: every file of the store is locked,
-  /// read, handed to `change` (with each file's session id in artifact
-  /// mode) and, when `change` succeeds, each file it changed is written
-  /// while the locks are still held. A change that fails writes nothing.
-  /// The heartbeat listeners hear of a change of the heartbeat catalog.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a lock is not acquired (another process holds
-  /// it), when a file cannot be read or written, or `change`'s error.
   fn update_files<T>(
     &self,
     change: impl FnOnce(&[Option<String>], &mut [CronJobsState]) -> anyhow::Result<T>,
@@ -92,13 +81,7 @@ impl AgentCronJobStore {
     Ok(result)
   }
 
-  /// A pass over each file on its own (a claim pass, a recovery, a finish
-  /// step): `mutator` changes one file's state and answers its
-  /// dispatches.
-  ///
   /// # Errors
-  ///
-  /// See [`Self::update_files`].
   pub(crate) fn mutate_states(
     &self,
     mut mutator: impl FnMut(&mut CronJobsState) -> Vec<AgentCronDispatch>,
@@ -106,18 +89,7 @@ impl AgentCronJobStore {
     self.update_files(|_, states| Ok(states.iter_mut().flat_map(&mut mutator).collect()))
   }
 
-  /// A user's action on the jobs: `change` sees every job of the store,
-  /// in file order, as the files hold them now, and changes them in
-  /// place (a new job is pushed). In artifact mode each job then goes to
-  /// its session's file and each claim record follows its job (a claim
-  /// record of no job stays in its file); a job of a session with no
-  /// registered file is an error and nothing is written. The claim
-  /// records and the records this build cannot read are never changed.
-  ///
   /// # Errors
-  ///
-  /// See [`Self::update_files`]; also a job whose session has no
-  /// registered artifact file.
   pub(crate) fn mutate_jobs<T>(
     &self,
     change: impl FnOnce(&mut Vec<AgentCronJob>) -> anyhow::Result<T>,
@@ -144,13 +116,7 @@ impl AgentCronJobStore {
   }
 }
 
-/// Artifact mode: each job goes to the file of its session (in their
-/// order), and each claim record to the file of its job's session; a claim
-/// record of no job stays in its file.
-///
 /// # Errors
-///
-/// Returns an error when a job's session has no registered file.
 fn partition_by_session(
   sessions: &[Option<String>],
   states: &mut [CronJobsState],
@@ -200,7 +166,6 @@ pub(crate) fn normalize_optional_label(label: Option<&str>) -> Option<String> {
   trimmed.map(std::string::ToString::to_string)
 }
 
-/// The heartbeat a session runs: its newest active or paused heartbeat.
 pub(crate) fn heartbeat_of<'a>(
   jobs: &'a [AgentCronJob],
   active_session_id: &str,
@@ -213,9 +178,6 @@ pub(crate) fn heartbeat_of<'a>(
 }
 
 impl CronJobsState {
-  /// Every file pass uses the first position of a job id as its key.
-  /// Claims name that same key, or none for an absent job. Passes that
-  /// return a keep mask include unread claims after the readable ones.
   pub(super) fn project<T>(
     &self,
     claim: impl Fn(Option<u64>, &AgentCronDispatchRecord) -> T,
@@ -238,7 +200,6 @@ impl CronJobsState {
     (slots, claims)
   }
 
-  /// Consume the core's keep mask in the same order as the projection.
   pub(super) fn apply_keep(
     &mut self,
     keep: Vec<bool>,
@@ -255,9 +216,6 @@ impl CronJobsState {
   }
 }
 
-/// A claim pass (the compiled core decides it: `rule::take_all`): each job
-/// becomes what the core answers; a job it claims gets one claim record,
-/// naming `owner` and counting as a live run of it.
 pub(crate) fn claim_due_in_state(
   state: &mut CronJobsState,
   due_at: u64,
@@ -300,14 +258,6 @@ pub(crate) fn claim_due_in_state(
   dispatches
 }
 
-/// A recovery (the compiled core decides it: `rule::recover_all`, from
-/// whose each claim record is): the claim records it clears go (this
-/// process's own with no live run, a dead owner's); an active job whose
-/// claim was cleared records the interruption. A one-shot is fired again
-/// (`Back::Refire`): it stays active, due again at the occurrence of its
-/// cleared claim record (`scheduledFor`), its run count kept, so the next
-/// claim pass fires it under its original request id and a session that
-/// already admitted the first fire dedupes this one onto it.
 pub(crate) fn recover_interrupted_in_state(
   state: &mut CronJobsState,
   now: u64,
@@ -347,15 +297,7 @@ pub(crate) fn recover_interrupted_in_state(
   }
 }
 
-/// Cross-process state locks, taken in path order: owned locks (the
-/// `owner` file names this process and this hold), so a lock past the
-/// staleness age is taken over only when its owner is provably dead, and
-/// a release never removes another holder's lock. 100 attempts x 10ms, as
-/// TS `withCronJobsStateLocks`.
-///
 /// # Errors
-///
-/// Returns an error when a lock stays held (contention) or cannot be made.
 fn lock_states(paths: &[PathBuf]) -> anyhow::Result<Vec<LockDir>> {
   let mut unique: Vec<&PathBuf> = paths.iter().collect();
   unique.sort();
@@ -384,7 +326,6 @@ fn lock_states(paths: &[PathBuf]) -> anyhow::Result<Vec<LockDir>> {
   Ok(guards)
 }
 
-/// The records of one list of the file: `None` when the value is not a list.
 fn record_list(value: Option<Value>) -> Option<Vec<Value>> {
   match value {
     None => Some(Vec::new()),
@@ -395,7 +336,6 @@ fn record_list(value: Option<Value>) -> Option<Vec<Value>> {
   }
 }
 
-/// Split records into those this build reads and those it keeps as they are.
 fn split_records<T: serde::de::DeserializeOwned>(records: Vec<Value>) -> (Vec<T>, Vec<Value>) {
   let mut read = Vec::new();
   let mut unread = Vec::new();
@@ -435,13 +375,7 @@ fn read_state_file(path: &Path, reading: Reading) -> anyhow::Result<CronJobsStat
   })
 }
 
-/// A corrupt jobs file read for `reading`: the compiled core decides
-/// whether it is moved aside (an update) or left in place (a read); either
-/// way the file reads as no jobs.
-///
 /// # Errors
-///
-/// Returns an error when the file cannot be moved aside.
 fn open_corrupt(path: &Path, reason: &str, reading: Reading) -> anyhow::Result<CronJobsState> {
   if !rule::moves_aside(reading) {
     tracing::warn!(path = %path.display(), %reason, "cron jobs file is corrupt; read as no jobs");
@@ -470,8 +404,6 @@ fn open_corrupt(path: &Path, reason: &str, reading: Reading) -> anyhow::Result<C
   Ok(CronJobsState::default())
 }
 
-/// Read a jobs file without changing it. A corrupt file reads as no jobs
-/// and is reported.
 pub(crate) fn read_jobs_state(path: &Path) -> CronJobsState {
   read_state_file(path, Reading::Read).unwrap_or_else(|error| {
     tracing::warn!(%error, "cron jobs file is corrupt; read as no jobs");
@@ -479,13 +411,7 @@ pub(crate) fn read_jobs_state(path: &Path) -> CronJobsState {
   })
 }
 
-/// Read a jobs file for an update, under its lock. A corrupt file is
-/// handled as the compiled core decides for an update (moved aside, the
-/// update starting from an empty state).
-///
 /// # Errors
-///
-/// Returns an error when a corrupt file cannot be moved aside.
 pub(crate) fn load_jobs_state(path: &Path) -> anyhow::Result<CronJobsState> {
   let state = read_state_file(path, Reading::Update)?;
   let unread = state.unread_jobs.len() + state.unread_dispatches.len();

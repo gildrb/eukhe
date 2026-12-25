@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW rec_capped_reads_the_row
-#
-# PROOF: Rec.capped computes to Rk.capped; a row x is below x + 1 + y and
-# x + 2 + y (by induction on x), the lower rung long + 1 below long + 2,
-# and the empty rows 0 to 3 below 4.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as RunRecover

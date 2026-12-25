@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW attack_label_is_spec
-#
-# PROOF: by cases on verify's label, certified as the spec's (LA.am.label).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

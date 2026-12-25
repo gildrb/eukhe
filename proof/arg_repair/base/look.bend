@@ -1,9 +1,3 @@
-# eukhe: lemmas of the proofs of area arg_repair: the code's lookups
-# compute the words the laws use (spec/harness/arguments.bend): a key among
-# the sent keys, the sent keys, the declared names, the first declared
-# argument of a name, the first text of a key, a key's decoding, the
-# renaming and the reading records (induction over the list, rs.*)
-
 import Base
 import ../../../bend/arg_repair.bend as Ar
 import ../../../spec/harness/arguments.bend as ArgSpec

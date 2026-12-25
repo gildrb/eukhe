@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW mcp_url_v6_unique_local
-#
-# PROOF: split the low byte once for both high bytes. LV.m6.go carries
-# each word's refusal through an arbitrary suffix after the first `:`.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl

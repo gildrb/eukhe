@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW job_entry
-
 import Base
 import ../../bend/ffi_job.bend as FJb
 import ../../bend/job.bend as Jb
@@ -13,9 +11,6 @@ import ../wire/wire_u32_round_trip.bend as PWireU32RoundTrip
 
 def pw6.u32(+x: U32, +rest: String) -> {Wr.Got{x, rest} == Wr.get_u32(Wr.put_u32(x, rest)) : Wr.Dec<U32>}:
   Equal.sym(Wr.Dec<U32>, Wr.get_u32(Wr.put_u32(x, rest)), Wr.Got{x, rest}, Wire.wire_u32_round_trip(x, rest))
-
-# Job
-# ---
 
 def pw6.cap(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FJb.get_cap(FJb.put_cap(m, rest)) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:

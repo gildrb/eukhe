@@ -1,23 +1,15 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// One entry of a document as the core sees it: the place of its key and
-/// of its value.
 pub type DocEntry = (u64, u64);
 
-/// How the read of a document under its lock ended.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Read<K, V> {
-  /// No file.
   Missing,
-  /// The document's entries, in order.
   Parsed(Vec<(K, V)>),
-  /// A file that cannot be read or parsed, or of a version this build
-  /// does not know.
   Broken,
 }
 
-/// One edit of one key.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Edit<K, V> {
   Set(K, V),
@@ -35,9 +27,6 @@ fn read_entries(reply: &mut Reader<'_>) -> Result<Vec<DocEntry>, WireError> {
   reply.list(|r| Ok((r.nat()?, r.nat()?)))
 }
 
-/// The item at `place` of `items`, taken (each place is taken at most
-/// once): a place the request did not send, or one taken twice, is a
-/// reply of an inconsistent build.
 fn take<T>(items: &mut [Option<T>], place: u64) -> Result<T, WireError> {
   usize::try_from(place)
     .ok()
@@ -46,12 +35,6 @@ fn take<T>(items: &mut [Option<T>], place: u64) -> Result<T, WireError> {
     .ok_or(WireError::malformed("a place the request sent, once"))
 }
 
-/// What a read/modify/write of `edit` over the document `read` writes
-/// (`Cf.rmw`): the entries to write, in order, or `None` when the core
-/// refuses (the read is broken). The document's entries cross the wire as
-/// their places; the edit's key is the place of the entry with that key
-/// (the place after the last when there is none), its value the place
-/// after the last.
 #[must_use]
 pub fn rmw<K: PartialEq, V>(read: Read<K, V>, edit: Edit<K, V>) -> Option<Vec<(K, V)>> {
   let mut request = Writer::new();
@@ -105,19 +88,13 @@ pub fn rmw<K: PartialEq, V>(read: Read<K, V>, edit: Edit<K, V>) -> Option<Vec<(K
   })
 }
 
-/// What the load of one leaf of a settings document found.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Outcome {
-  /// The value is one its setting holds.
   Good,
-  /// A value its setting (or its cvar) does not admit.
   BadType,
-  /// A key no setting declares.
   Undeclared,
 }
 
-/// The leaves that apply and the leaves a diagnostic names, each by its
-/// path's place, in order (`Cf.applied`, `Cf.reported`).
 #[must_use]
 pub fn leaves(leaves: &[(u64, Outcome)]) -> (Vec<u64>, Vec<u64>) {
   let mut request = Writer::new();
@@ -130,34 +107,25 @@ pub fn leaves(leaves: &[(u64, Outcome)]) -> (Vec<u64>, Vec<u64>) {
   })
 }
 
-/// One provider's `providerMaxInFlight` entry as written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Val {
-  /// A whole number (a count past `u32::MAX` is `u32::MAX`).
   Num(u32),
-  /// Anything else.
   Malformed,
 }
 
-/// `providerMaxInFlight` as written.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum InFlight<'a> {
   Unset,
-  /// A map: each provider's place and its entry.
   Map(&'a [(u64, Val)]),
-  /// A value that is not a map.
   NotMap,
 }
 
-/// A provider's in-flight limit.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Lim {
   Unlimited,
   Cap(u32),
 }
 
-/// The in-flight limit of each provider of `providers` (places), in order
-/// (`Cf.limits`).
 #[must_use]
 pub fn limits(in_flight: InFlight<'_>, providers: &[u64]) -> Vec<Lim> {
   let mut request = Writer::new();
@@ -195,23 +163,13 @@ pub fn limits(in_flight: InFlight<'_>, providers: &[u64]) -> Vec<Lim> {
   })
 }
 
-/// Whether the project directory is trusted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Trust {
   Trusted,
   Untrusted,
 }
 
-/// What applies of the leaves `keys` of a project document (or a project
-/// prompt file) under `trust`, each a path (the key names from the top,
-/// or the file name) and a value: the leaves that apply, in order, and
-/// the names of the withheld ones, each once (`Cf.project` over no global
-/// entries, `Cf.withheld`).
-///
 /// # Errors
-///
-/// [`Error::Wire`] when a key name is past the wire's bounds
-/// ([`crate::wire::STR_MAX`] chars); else only from an inconsistent build.
 #[allow(clippy::type_complexity)] // the leaves that apply and the withheld names
 pub fn project<V>(
   trust: Trust,
@@ -247,11 +205,6 @@ fn resolve<K, V>(
     .collect()
 }
 
-/// The entries that apply when the `project` entries go over the `global`
-/// ones (`Cf.finds` of `Cf.merge` over every name, the global names first):
-/// a project entry replaces the global entry of its name whole. Each entry
-/// is one field, its whole value; names and values cross the wire as their
-/// places.
 #[must_use]
 pub fn merge<N: PartialEq, V>(global: Vec<(N, V)>, project: Vec<(N, V)>) -> Vec<(N, V)> {
   let mut names: Vec<Option<N>> = Vec::new();

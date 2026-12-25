@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_u32_exact
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -17,9 +15,6 @@ def wu_nat_eq_sound(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, n => 1n+n, p, q, wu_nat_eq_sound(p, q, e))
 
-# get_u32 accepts only what get_nat read and from_nat keeps
-
-# a motive: at Got{y, r}, a is the Nat answer of y and r; trivial at Bad
 def wu_M(a: Wr.Dec<Nat>, d: Wr.Dec<U32>) -> Type:
   match d:
     case Wr.Got{y, r}:
@@ -45,6 +40,5 @@ def wu_fit_inv(+r: Wr.Dec<Nat>, -x: U32, -rest: String, h: {Wr.get_u32.fit(r) ==
       %h : wu_M(Wr.Bad{}, _)
       Unit{}
 
-# LAW wire_u32_exact
 def Wire.wire_u32_exact(s, x, rest, h):
   Wire.wire_nat_exact(s, U32.to_nat(x), rest, wu_fit_inv(Wr.get_nat(s), x, rest, h))

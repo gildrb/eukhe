@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_too_long_exists
-
 import Base
 import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
@@ -9,7 +7,6 @@ import ../base/logic/list.bend as LLogicList
 import ../base/logic/nat.bend as LLogicNat
 import ./base.bend as LA
 
-# a canonical list fits the wire as its length does
 def wn_fits_len(+t: List<&2, Nat>, +d: Nat, +c: {LLogicBool.wn_okc(t, d) == True{} : Bool})
   -> {LawsBase.wire_fits(LLogicNat.wo_value(d <> t)) == Nat.is_le(List.length(&2, Nat, d <> t), 14n) : Bool}:
   %Equal.sym(Nat, LawsBase.wire_digits(LLogicNat.wo_value(d <> t)), List.length(&2, Nat, LLogicList.wn_full(LLogicNat.wo_value(d <> t))), LList.wn_wl(LLogicNat.wo_value(d <> t))) : {Nat.is_le(_, 14n) == Nat.is_le(List.length(&2, Nat, d <> t), 14n) : Bool}

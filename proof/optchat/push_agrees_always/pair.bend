@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proof of LAW push_agrees_always: pair
-
 import Base
 import ../../../bend/optchat/fit.bend as OFit
 import ../../../bend/optchat/info.bend as OInfo
@@ -9,9 +7,6 @@ def pa.snd_cons(-n: ONode.Node, r: List<&2, ONode.Node> & List<&2, ONode.Node>) 
   (ms, out) = r
   {==}
 
-# One step
-# --------
-
 def pa.fit_none(f: Nat, -t: List<&2, Bool>, -bud: Nat, -w: List<&2, ONode.Node>) -> {Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit.go(f, None{}, OFit.Last{}, t, bud, 0n, OInfo.All{1n}, w)) == w : List<&2, ONode.Node>}:
   match f:
     case 0n:
@@ -19,7 +14,6 @@ def pa.fit_none(f: Nat, -t: List<&2, Bool>, -bud: Nat, -w: List<&2, ONode.Node>)
     case 1n+g:
       {==}
 
-# a fit that merges a, then fits: one merge
 def pa.base_fit(+f: Nat, +y: List<&2, ONode.Node>, +a: ONode.Node, +w: List<&2, ONode.Node>, +t: List<&2, Bool>, +bud: Nat,
   hc: {OFit.choose(OFit.Last{}, t, bud, 0n, OInfo.All{1n}, y) == Some{a} : Maybe<&2, ONode.Node>},
   hm: {OFit.merge(OInfo.All{1n}, y, a) == w : List<&2, ONode.Node>},

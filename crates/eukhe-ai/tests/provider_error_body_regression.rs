@@ -20,12 +20,10 @@ fn raw_context() -> Context {
     .expect("context")
 }
 
-/// The shared `normalizeContext({ systemPrompt: "", messages, tools: [] })`.
 fn context() -> TranscriptContext {
   normalize_context(raw_context())
 }
 
-/// `normalizeContext({ messages: context.messages })`.
 fn messages_only_context() -> TranscriptContext {
   let messages = context().into_messages();
   normalize_context(Context {
@@ -67,13 +65,10 @@ fn responses_model() -> Model {
   .expect("model")
 }
 
-/// The default `openaiMock.parsedBody`.
 fn default_parsed_body() -> JsonValue {
   json!({ "error": "blocked by gateway WAF" })
 }
 
-/// The mocked `openai` client: every request fails with HTTP 403 carrying
-/// `parsed_body` as the error body.
 fn openai_forbidden_fetch(parsed_body: &JsonValue) -> FetchFunction {
   let body = json!({ "error": parsed_body }).to_string();
   Arc::new(move |_request: reqwest::Request| {
@@ -89,7 +84,6 @@ fn openai_forbidden_fetch(parsed_body: &JsonValue) -> FetchFunction {
   })
 }
 
-/// `{ apiKey: "test" }` with the mocked `openai` client.
 fn openai_options(parsed_body: &JsonValue) -> ProviderStreamOptions {
   let mut options = ProviderStreamOptions::default();
   options.stream.request.api_key = Some("test".to_owned());
@@ -162,7 +156,6 @@ async fn openai_responses_status_only_keeps_the_prefix_and_surfaces_the_body() {
   assert!(message.contains("blocked by gateway WAF"), "{message}");
 }
 
-/// The Bedrock `send()` failure: one HTTP answer of the local server.
 struct BedrockReply {
   status: u16,
   reason: &'static str,
@@ -170,8 +163,6 @@ struct BedrockReply {
   body: JsonValue,
 }
 
-/// Starts a local server answering every request with `reply`; returns its
-/// base URL.
 async fn start_bedrock_server(reply: BedrockReply) -> String {
   let listener = TcpListener::bind("127.0.0.1:0").await.expect("bind");
   let url = format!("http://{}", listener.local_addr().expect("address"));
@@ -202,7 +193,6 @@ async fn start_bedrock_server(reply: BedrockReply) -> String {
   url
 }
 
-/// Reads one HTTP/1.1 request with a `content-length` body.
 async fn read_request(socket: &mut tokio::net::TcpStream) {
   let mut buffer = Vec::new();
   let mut chunk = [0_u8; 4096];
@@ -229,8 +219,6 @@ async fn read_request(socket: &mut tokio::net::TcpStream) {
   }
 }
 
-/// `streamSimple(getModel("amazon-bedrock", id), normalizeContext({ messages }), {})`
-/// against the local server.
 async fn run_bedrock(model_id: &str, reply: BedrockReply) -> AssistantMessage {
   let url = start_bedrock_server(reply).await;
   let mut model = get_builtin_model("amazon-bedrock", model_id)

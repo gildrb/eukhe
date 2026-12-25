@@ -2,9 +2,6 @@ use std::collections::HashMap;
 
 use super::{DaemonInfo, DaemonStatus};
 
-/// One planned action for a discovered daemon (TS `ReapAction`).
-/// Declaration order is shutdown execution priority. Equal kinds keep
-/// discovery order, including the default service first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum ReapActionKind {
   Shutdown,
@@ -38,10 +35,6 @@ impl<'a> ReapAction<'a> {
   }
 }
 
-/// What `doctor --fix` may do with each discovered daemon (pure; TS
-/// `planReap`). Only clearly-safe targets are touched: orphaned socket
-/// files, and reachable idle daemons on non-default sockets. The default
-/// daemon, and any daemon with live sessions, are never touched.
 pub(crate) fn plan_reap(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'_>> {
   let mut pid_counts: HashMap<u32, usize> = HashMap::new();
   for pid in daemons.iter().filter_map(|daemon| daemon.pid) {
@@ -82,9 +75,6 @@ pub(crate) fn plan_reap(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'
     .collect()
 }
 
-/// What `shutdown` does with each discovered daemon (pure; TS
-/// `planShutdownAll`): orphan files go, unreachable ones only with `force`,
-/// everything reachable is asked to stop.
 pub(crate) fn plan_shutdown_all(daemons: &[DaemonInfo], force: bool) -> Vec<ReapAction<'_>> {
   daemons
     .iter()
@@ -115,7 +105,6 @@ pub(crate) fn plan_shutdown_all(daemons: &[DaemonInfo], force: bool) -> Vec<Reap
 #[path = "plan_tests.rs"]
 mod tests;
 
-/// The confirmation decision for `shutdown` (TS `planShutdownConfirmation`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ShutdownConfirmationPlan {
   None,

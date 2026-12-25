@@ -52,7 +52,6 @@ async fn manual_compaction_answers_the_ts_result_and_places_the_summary() {
     Some("pi.compaction")
   );
 
-  // The context now starts at the summary: a second run skips.
   let skipped = run_manual_compaction(session.harness(), session.deps(), &root, None, cx()).await;
   assert_eq!(
     skipped,
@@ -96,10 +95,8 @@ async fn abort_with_no_live_compaction_is_a_no_op() {
   session.close(cx()).await.unwrap();
 }
 
-/// The kind of [`turn_task`].
 const TURN: &str = "test.turn";
 
-/// A turn of [`turn_task`]: the first, or the follow-up its abort starts.
 #[derive(Clone, Serialize, Deserialize)]
 struct Turn {
   followup: bool,
@@ -111,8 +108,6 @@ enum TurnPhase {
   Run,
 }
 
-/// The gates of [`turn_task`]: the first turn runs, the follow-up runs, the
-/// follow-up may end.
 struct TurnGates {
   running: watch::Sender<bool>,
   followup_running: watch::Sender<bool>,
@@ -127,10 +122,6 @@ async fn opened(gate: &watch::Sender<bool>) {
     .expect("the gates live as long as the test");
 }
 
-/// The first turn runs until it is stopped; its abort starts the follow-up
-/// turn in the conversation (as an aborted child hands its withdrawn report
-/// on and the report starts the parent's next run) and ends once the
-/// follow-up runs; the follow-up ends at `release`.
 fn turn_task(gates: &Arc<TurnGates>) -> Task<Turn, TurnPhase, (), ()> {
   let (abort_gates, run_gates) = (Arc::clone(gates), Arc::clone(gates));
   let aborted = || NextTaskState::Terminal {
@@ -201,11 +192,6 @@ fn turn_task(gates: &Arc<TurnGates>) -> Task<Turn, TurnPhase, (), ()> {
   )
 }
 
-/// A manual compaction summarizes a settled transcript: its interrupt
-/// returns once the conversation is idle, also after a run the abort itself
-/// started, which the abort does not wait for. Paused clock: the sleep ends
-/// only once every task parked, so an interrupt that returned with the
-/// follow-up still running fails here.
 #[tokio::test(start_paused = true)]
 async fn the_interrupt_returns_once_the_run_its_abort_started_ended() {
   let gates = Arc::new(TurnGates {

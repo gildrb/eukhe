@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cron_once_refires
-# The model's verdict Cr.clears is the spec's clears_spec
-# (LCj.cj.clears), so the claim is cleared; an
-# active one-shot's recovery then computes.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_job.bend as CronJob

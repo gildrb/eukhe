@@ -12,7 +12,6 @@ pub enum DaemonWorkerLifecycle {
   Failed,
 }
 
-/// Worker -> supervisor roster frames, outside the client-facing schema.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "type",
@@ -35,8 +34,6 @@ pub enum DaemonWorkerRosterOutbound {
   },
 }
 
-/// Frame header the worker writes to the supervisor pipe, tagging the payload
-/// that follows in the same frame.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -76,7 +73,6 @@ pub enum PayloadEncoding {
   AssistantDelta,
 }
 
-/// A single-use, worker-memory-only admission for one direct peer.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonWorkerPeerGrant {
@@ -89,7 +85,6 @@ pub struct DaemonWorkerPeerGrant {
   pub issuer_generation: String,
 }
 
-/// Commands a direct peer may send before it holds an authenticated role.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "type",
@@ -109,7 +104,6 @@ pub enum DaemonPeerCommand {
   },
 }
 
-/// Worker lifecycle commands on the supervisor -> worker channel.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "type",
@@ -182,10 +176,6 @@ pub enum DaemonWorkerCommand {
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// Drop a parked watch (`wait_for_idle`, `wait_for_headless_completion`)
-  /// whose requester went away: the supervisor sends it with the watch's
-  /// own frame request id, and the worker aborts that wait without
-  /// answering it.
   CancelRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
@@ -193,37 +183,24 @@ pub enum DaemonWorkerCommand {
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// A `shutdown` with `ifIdle` asks the worker to quiesce: an idle
-  /// worker closes its run gate (no new run starts) and answers
-  /// success; a worker with work answers a failure and keeps its gate
-  /// open. The gate opens again on [`Self::WorkerRelease`], or by
-  /// itself after a bounded hold when no stop follows.
   WorkerQuiesce {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// The idle shutdown did not commit: the worker opens its run gate.
   WorkerRelease {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// A supervisor of another build gives the worker's session to its
-  /// own build: the worker records its work as resumable (no abort, no
-  /// close), answers, and exits; the supervisor relaunches the session.
   WorkerHandover {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
     #[serde(flatten)]
     rest: JsonMap,
   },
-  /// The supervisor's responsiveness probe: the worker answers it on its
-  /// connection loop, ahead of every running command, so only a worker
-  /// that stopped running (stopped by a signal, a wedged runtime) leaves
-  /// it unanswered.
   WorkerPing {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     id: Option<String>,
@@ -232,7 +209,6 @@ pub enum DaemonWorkerCommand {
   },
 }
 
-/// The subset of `create` persisted in the durable worker descriptor.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DurableDaemonCreateCommand {
@@ -244,7 +220,6 @@ pub struct DurableDaemonCreateCommand {
   pub rest: JsonMap,
 }
 
-/// Durable supervisor-side worker record (recovery journal), version 1 or 2.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DaemonWorkerDescriptor {
@@ -287,13 +262,9 @@ pub struct DaemonWorkerDescriptor {
   pub rest: JsonMap,
 }
 
-/// The descriptor key of the worker's build (in `rest`).
 const DESCRIPTOR_BUILD_ID_KEY: &str = "buildId";
 
 impl DaemonWorkerDescriptor {
-  /// The build of the worker process this descriptor records
-  /// (`eukhe-build-info::DAEMON_BUILD_ID`); `None` for a descriptor
-  /// written before workers reported their build.
   #[must_use]
   pub fn build_id(&self) -> Option<&str> {
     self
@@ -302,7 +273,6 @@ impl DaemonWorkerDescriptor {
       .and_then(Value::as_str)
   }
 
-  /// Record the build of the worker process.
   pub fn set_build_id(&mut self, build_id: &str) {
     self.rest.insert(
       DESCRIPTOR_BUILD_ID_KEY.to_string(),
@@ -311,18 +281,11 @@ impl DaemonWorkerDescriptor {
   }
 }
 
-/// The supervisor's process-level verdict on the worker that hosts one
-/// session (`get_worker_liveness`). It is read from the worker process
-/// (pid and start identity), never from failed requests: a worker that is
-/// slow to answer is still `Live`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum WorkerLiveness {
-  /// The worker process is alive.
   Live,
-  /// The process is gone and the supervisor is relaunching it.
   Recovering,
-  /// No worker process hosts the session and none is coming.
   Gone,
 }
 

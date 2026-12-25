@@ -27,17 +27,10 @@ use readers::{NativeBinaryReader, NativeDirReader, NativeTextLineReader};
 
 pub(crate) use paths::resolve_path;
 
-/// The modes of the files and directories a [`NativeExecutionEnv`]
-/// creates. A mode applies at creation only (no window); an existing file
-/// keeps its own.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CreationModes {
-  /// Node's modes (files 0o666, directories 0o777) less the process
-  /// umask: the user's own files, which the tools write.
   #[default]
   Umask,
-  /// Owner only (files 0o600, directories 0o700): eukhe's own state, a
-  /// session storage.
   Private,
 }
 
@@ -73,37 +66,27 @@ enum FlushTarget {
   Directory,
 }
 
-/// Options of [`NativeExecutionEnv::new`].
 #[derive(Clone, Debug, Default)]
 pub struct NativeExecutionEnvOptions {
-  /// Directory relative paths and commands resolve against.
   pub cwd: String,
-  /// The shell for string commands; default `/bin/bash`, else `bash` on
-  /// `PATH`, else `sh`.
   pub shell_path: Option<String>,
-  /// Variables commands get on top of the process environment.
   pub shell_env: Option<BTreeMap<String, String>>,
   pub watch: NativeWatchOptions,
-  /// The modes of the files and directories `create_dir`, `write_file`
-  /// and `append_file` create.
   pub creation: CreationModes,
 }
 
-/// The process's own file system and shell: the TS `NodeExecutionEnv`.
 pub struct NativeExecutionEnv {
   cwd: String,
   shell_path: Option<String>,
   shell_env: Option<BTreeMap<String, String>>,
   watch_options: NativeWatchOptions,
   creation: CreationModes,
-  /// Process groups of the commands still running.
   active_child_pids: Arc<Mutex<HashSet<u32>>>,
   #[cfg(test)]
   spill_hook: Option<exec::SpillHook>,
 }
 
 impl NativeExecutionEnv {
-  /// Every local environment sees the same files.
   pub const ID: &'static str = "node:local";
 
   #[must_use]
@@ -124,7 +107,6 @@ impl NativeExecutionEnv {
     resolve_path(&self.cwd, path)
   }
 
-  /// Resolve and check cancellation on first poll, before any single-path I/O.
   fn at_path<'a, T, F>(
     &'a self,
     path: &'a str,
@@ -142,7 +124,6 @@ impl NativeExecutionEnv {
   }
 }
 
-/// `abortResult`: an `aborted` failure when the context is cancelled.
 pub(super) fn abort_result(cx: &Context, path: Option<&str>) -> Result<(), FileError> {
   if cx.aborted() {
     return Err(FileError::new(
@@ -154,7 +135,6 @@ pub(super) fn abort_result(cx: &Context, path: Option<&str>) -> Result<(), FileE
   Ok(())
 }
 
-/// The error Node's `fs` operations reject with when their signal aborts.
 fn abort_error(path: &str) -> FileError {
   FileError::new(
     FileErrorCode::Aborted,
@@ -163,7 +143,6 @@ fn abort_error(path: &str) -> FileError {
   )
 }
 
-/// Run blocking file system work on tokio's blocking pool.
 pub(super) async fn blocking<T, F>(work: F) -> io::Result<T>
 where
   F: FnOnce() -> io::Result<T> + Send + 'static,
@@ -174,7 +153,6 @@ where
     .map_err(io::Error::other)?
 }
 
-/// Run blocking file system work on `path`, reporting `syscall` if it fails.
 async fn blocking_fs<T, F>(path: &str, syscall: &str, work: F) -> Result<T, FileError>
 where
   F: FnOnce(&str) -> io::Result<T> + Send + 'static,
@@ -186,13 +164,10 @@ where
     .map_err(|error| fs_error(error, syscall, path))
 }
 
-/// Whether a forced removal ignores a missing path.
 fn ignored_missing(force: bool, error: &io::Error) -> bool {
   force && error.kind() == io::ErrorKind::NotFound
 }
 
-/// Keep the open and its dependent calls in one blocking job. Report the
-/// failing syscall at the source, without wrapping and downcasting I/O errors.
 async fn with_file<T: Send + 'static>(
   path: &str,
   options: OpenOptions,
@@ -209,8 +184,6 @@ async fn with_file<T: Send + 'static>(
   .map_err(|error| fs_error(io::Error::other(error), "open", path))?
 }
 
-/// Await `work` unless the context aborts first, like Node's `fs` calls that
-/// take a `signal`.
 async fn with_signal<T>(
   work: impl Future<Output = Result<T, FileError>>,
   cx: &Context,
@@ -226,7 +199,6 @@ async fn with_signal<T>(
   }
 }
 
-/// Node's `stats.mtimeMs`.
 #[allow(
   clippy::cast_precision_loss,
   reason = "Node computes mtimeMs as a double the same way"
@@ -235,8 +207,6 @@ pub(super) fn mtime_ms(metadata: &Metadata) -> f64 {
   metadata.mtime() as f64 * 1000.0 + metadata.mtime_nsec() as f64 / 1_000_000.0
 }
 
-/// `readdir(directory)`: entry names, sorted like libuv's `scandir` (byte
-/// order). Names that are not UTF-8 are decoded lossily, as Node does.
 pub(super) fn read_names(directory: &str) -> io::Result<Vec<String>> {
   let mut names = std::fs::read_dir(directory)?
     .map(|entry| entry.map(|entry| entry.file_name().to_string_lossy().into_owned()))
@@ -245,7 +215,6 @@ pub(super) fn read_names(directory: &str) -> io::Result<Vec<String>> {
   Ok(names)
 }
 
-/// `fileInfoFromStats`.
 pub(super) fn file_info_from_metadata(
   path: &str,
   metadata: &Metadata,
@@ -273,12 +242,6 @@ pub(super) fn file_info_from_metadata(
   })
 }
 
-/// The `lstat` of each listed name in `directory`, in the given order. An
-/// entry removed between the scan and its `lstat` is left out, as a scan
-/// taken just after the removal would have: a reader beside a live owner
-/// (the read-only session view) lists a directory whose temporary files the
-/// owner renames away at any moment, and failing the whole listing on one
-/// of them fails the read.
 pub(super) async fn listed_entry_infos(
   directory: &str,
   names: Vec<String>,
@@ -302,7 +265,6 @@ async fn listed_entry_info(directory: &str, name: &str) -> Result<Option<FileInf
   }
 }
 
-/// Lossless enough path string of an OS path, as Node decodes file names.
 fn path_string(path: &std::path::Path) -> String {
   path.to_string_lossy().into_owned()
 }
@@ -316,8 +278,6 @@ fn symlink_refused(path: &str, cause: io::Error) -> FileError {
   .with_cause(Arc::new(cause))
 }
 
-/// `mkdir(path, { recursive, mode })`: every directory it creates gets
-/// `mode` (less the umask).
 async fn make_dir(path: &str, recursive: bool, mode: u32) -> Result<(), FileError> {
   blocking_fs(path, "mkdir", move |target| {
     std::fs::DirBuilder::new()
@@ -328,7 +288,6 @@ async fn make_dir(path: &str, recursive: bool, mode: u32) -> Result<(), FileErro
   .await
 }
 
-/// Six random characters of `mkdtemp`'s template.
 fn random_suffix() -> String {
   const ALPHABET: &[u8] = b"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789";
   uuid::Uuid::new_v4().as_bytes()[..6]
@@ -337,7 +296,6 @@ fn random_suffix() -> String {
     .collect()
 }
 
-/// `fs.mkdtemp(prefix)`.
 async fn make_temp_dir(prefix: &str) -> Result<String, FileError> {
   loop {
     let path = format!("{prefix}{}", random_suffix());
@@ -428,7 +386,6 @@ impl NativeExecutionEnv {
     let no_follow = options.no_follow;
     let target = resolved.clone();
     let (file, metadata) = tokio::task::spawn_blocking(move || {
-      // Nonblocking, so opening a FIFO does not wait for a writer.
       let mut flags = OFlag::O_NONBLOCK;
       if no_follow {
         flags |= OFlag::O_NOFOLLOW;
@@ -530,8 +487,6 @@ impl NativeExecutionEnv {
       let metadata = file
         .metadata()
         .map_err(|error| fs_error(error, "fstat", path))?;
-      // POSIX refuses to open a directory for writing; check explicitly
-      // like the TS does for Windows.
       if metadata.is_dir() != directory {
         return Err(FileError::new(code, message, Some(path.to_owned())));
       }
@@ -609,7 +564,6 @@ impl NativeExecutionEnv {
       Err(error) => return Err(fs_error(error, "lstat", &resolved)),
     };
     if metadata.is_dir() && !options.recursive {
-      // Node's ERR_FS_EISDIR is not one of the codes `toFileError` maps.
       return Err(FileError::new(
         FileErrorCode::Unknown,
         format!("Path is a directory: rm returned EISDIR (is a directory) {resolved}"),
@@ -650,14 +604,12 @@ impl NativeExecutionEnv {
   }
 }
 
-/// `createTempDir` of `NodeExecutionEnv`.
 async fn create_temp_dir(prefix: Option<&str>, cx: &Context) -> Result<String, FileError> {
   abort_result(cx, None)?;
   let prefix = prefix.unwrap_or("tmp-");
   make_temp_dir(&paths::join(&[&paths::tmp_dir(), prefix])).await
 }
 
-/// `createTempFile` of `NodeExecutionEnv`.
 pub(super) async fn create_temp_file(
   options: &TempFileOptions,
   cx: &Context,
@@ -675,8 +627,6 @@ pub(super) async fn create_temp_file(
 }
 
 fn reader_error(error: io::Error, no_follow: bool, syscall: &str, path: &str) -> FileError {
-  // O_NOFOLLOW reports a final-component symlink as ELOOP (EMLINK
-  // on some BSDs).
   if no_follow && matches!(uv_code(&error), "ELOOP" | "EMLINK") {
     return symlink_refused(path, error);
   }

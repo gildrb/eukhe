@@ -13,15 +13,9 @@ use super::{
   Suggestions,
 };
 
-/// fd's `--max-results` (TS `walkDirectoryWithFd`): the walk stops once
-/// this many entries match.
 const MAX_WALK_RESULTS: usize = 100;
-/// The menu's row cap (TS `topEntries.slice(0, 20)`).
 const MAX_SUGGESTIONS: usize = 20;
 
-/// An in-flight `@` file search: the walk thread sends its result over
-/// `results` (`None` when there is nothing to suggest). Dropping the
-/// handle cancels the walk, so a stale search costs nothing.
 #[derive(Debug)]
 pub struct FileSearch {
   pub(crate) results: Receiver<Option<Suggestions>>,
@@ -34,9 +28,6 @@ impl Drop for FileSearch {
   }
 }
 
-/// Start the background search for the typed `@` token against the
-/// session cwd. `leading` (the matching agent mentions) heads the menu,
-/// ahead of the file matches, and keeps it open when no file matches.
 pub(super) fn spawn(base: &Path, at_prefix: String, leading: Vec<CompletionItem>) -> FileSearch {
   let (tx, results) = mpsc::channel();
   let cancel = Arc::new(AtomicBool::new(false));
@@ -49,8 +40,6 @@ pub(super) fn spawn(base: &Path, at_prefix: String, leading: Vec<CompletionItem>
   FileSearch { results, cancel }
 }
 
-/// The file matches with `leading` ahead of them (`None` when both are
-/// empty).
 fn with_leading(
   leading: Vec<CompletionItem>,
   files: Option<Suggestions>,
@@ -69,24 +58,17 @@ fn with_leading(
   })
 }
 
-/// One walk result in fd's printed form: relative to the walk base,
-/// directories carrying their trailing `/`.
 struct WalkedEntry {
   path: String,
   is_directory: bool,
 }
 
-/// The `@dir/partial` scope (TS `resolveScopedFuzzyQuery`): the walk
-/// runs inside `base_dir` for `query`, and `display_base` rebuilds the
-/// typed scope in the item paths.
 struct ScopedQuery {
   base_dir: PathBuf,
   query: String,
   display_base: String,
 }
 
-/// Split a scoped query at its last `/`: the typed directory must
-/// exist, else the query stays unscoped.
 fn resolve_scoped_query(base: &Path, raw_query: &str) -> Option<ScopedQuery> {
   let normalized = to_display_path(raw_query);
   let slash_index = normalized.rfind('/')?;
@@ -109,11 +91,6 @@ fn resolve_scoped_query(base: &Path, raw_query: &str) -> Option<ScopedQuery> {
   })
 }
 
-/// Walk with fd's semantics (TS `walkDirectoryWithFd`): the parallel
-/// `ignore` walker with hidden entries included, links followed, and
-/// `.git` pruned, the base itself skipped, the walk cut at
-/// [`MAX_WALK_RESULTS`] or on cancel. Results come back in fd's printed
-/// form -- relative to the base, directories carrying their trailing `/`.
 fn walk_directory(
   walk_base: &Path,
   regex: Option<&regex::Regex>,
@@ -171,10 +148,6 @@ fn walk_directory(
   found.into_inner().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The walk thread body (TS `getFuzzyFileSuggestions`): resolve the
-/// typed scope, walk with fd's semantics, score, and build the items.
-/// `None` means no menu: fd matched nothing, the query was an invalid
-/// regex (fd exits non-zero), or every entry scored zero.
 fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestions> {
   let (raw_query, _is_at_prefix, is_quoted_prefix) = parse_path_prefix(at_prefix);
   let scoped_query = resolve_scoped_query(base, &raw_query);
@@ -196,7 +169,6 @@ fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestio
     )
   };
   let found = walk_directory(&walk_base, regex.as_ref(), full_path_mode, cancel);
-  // The stable sort keeps fd's arrival order within a score.
   let mut scored_entries: Vec<(i32, WalkedEntry)> = found
     .into_iter()
     .map(|entry| {
@@ -251,9 +223,6 @@ fn search(base: &Path, at_prefix: &str, cancel: &AtomicBool) -> Option<Suggestio
   })
 }
 
-/// TS `scoreEntry`: exact name 100, name prefix 80, name contains 50,
-/// path contains 30, +10 for directories (when positive), all
-/// case-insensitive against the fd-printed path.
 fn score_entry(file_path: &str, query: &str, is_directory: bool) -> i32 {
   let file_name = file_path
     .trim_end_matches('/')
@@ -279,9 +248,6 @@ fn score_entry(file_path: &str, query: &str, is_directory: bool) -> i32 {
   score
 }
 
-/// The fd path query (TS `buildFdPathQuery`): the raw query when it
-/// holds no `/`; otherwise the segments regex-escaped and joined with
-/// `[\\/]`, a trailing separator included.
 fn build_fd_path_query(query: &str) -> String {
   let normalized = to_display_path(query);
   if !normalized.contains('/') {
@@ -305,13 +271,10 @@ fn build_fd_path_query(query: &str) -> String {
   pattern
 }
 
-/// Normalize backslashes to `/` on every platform (TS `toDisplayPath`).
 fn to_display_path(value: &str) -> String {
   value.replace('\\', "/")
 }
 
-/// Rebuild the scoped display path (TS `scopedPathForDisplay`): the
-/// typed base plus the walk-relative path.
 fn scoped_path_for_display(display_base: &str, relative_path: &str) -> String {
   let normalized = to_display_path(relative_path);
   if display_base == "/" {

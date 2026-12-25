@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW thread_entry_refuses
-#
-# PROOF: the entry answers either the count, which opens with a Nat (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th

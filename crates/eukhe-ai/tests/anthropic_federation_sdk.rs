@@ -9,8 +9,6 @@ use eukhe_types::pi_ai::{ProviderEnv, ProviderHeaders, StopReason, TranscriptCon
 use serde_json::json;
 use tempfile::TempDir;
 
-/// TS `beforeAll`: a temp dir holding `identity.jwt` and the env naming it.
-/// Dropping the dir is the TS `afterAll`.
 fn federation_env() -> (TempDir, ProviderEnv) {
   let temp_dir = tempfile::Builder::new()
     .prefix("pi-anthropic-federation-")
@@ -34,7 +32,6 @@ fn federation_env() -> (TempDir, ProviderEnv) {
   (temp_dir, env)
 }
 
-/// TS `RecordedRequest`s: `{ path, authorization }`.
 fn recorded(captured: &Captured) -> Vec<(String, Option<String>)> {
   requests(captured)
     .iter()
@@ -49,7 +46,6 @@ fn test_context() -> TranscriptContext {
   }))
 }
 
-/// Restores process env vars on drop (TS `vi.unstubAllEnvs`).
 struct StubbedEnv(Vec<(String, Option<String>)>);
 
 impl StubbedEnv {

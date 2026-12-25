@@ -68,7 +68,6 @@ fn completed_sse_fetch() -> (FetchFunction, Arc<FetchRecorder>) {
   })
 }
 
-/// Assert the debug stats of `session_id` match the listed camelCase fields.
 fn assert_stats(session_id: &str, expected: &JsonValue) {
   let stats =
     serde_json::to_value(get_openai_codex_websocket_debug_stats(session_id).expect("stats"))
@@ -163,7 +162,6 @@ async fn forwards_auto_transport_and_raw_provider_events_from_stream_simple() {
 
 #[tokio::test]
 async fn scopes_cached_websockets_to_the_authenticated_account() {
-  // Regression for #7284: rotating accounts must not reuse a socket authenticated by another account.
   let _isolation = isolate().await;
   let (fetch, fetch_calls) = unexpected_fetch();
   let recorder = mock_websocket(MockWebSocketConfig {
@@ -353,7 +351,6 @@ async fn opens_a_fresh_cached_websocket_before_the_backend_connection_age_limit(
   )
   .result()
   .await;
-  // TS `vi.setSystemTime(startedAt + 56 min)`.
   test_clock::set_offset_ms(56.0 * 60.0 * 1000.0);
   let mut messages = first_context.messages().to_vec();
   messages.push(assistant(first));

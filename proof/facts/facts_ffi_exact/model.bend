@@ -1,6 +1,3 @@
-# eukhe: lemmas of the proof of LAW facts_ffi_exact: the model's fit and
-# Google budget in the closed forms of the laws' spec terms
-
 import Base
 import ../../../bend/facts.bend as Fx
 import ../../../laws/facts/model.bend as Facts
@@ -8,12 +5,9 @@ import ../../base/logic/logic.bend as LLogicLogic
 import ../../base/nat.bend as LNat
 import ../base.bend as LA
 
-# the fit without a caller's cap: the model's cap through the window
 def fem.fit_model(+mm: Nat, +b: Nat, +a: Nat, +win: Fx.Win) -> {Fx.fit(None{}, mm, b, a, win) == Facts.budgets.fit(Fx.cap.shrink(mm, win), b, a) : Fx.Fit}:
   {==}
 
-# the fit with the caller's cap x: x plus the budget, at most mm, through
-# the window
 def fem.fit_caller(+x: Nat, +mm: Nat, +b: Nat, +a: Nat, +win: Fx.Win) -> {Fx.fit(Some{x}, mm, b, a, win) == Facts.budgets.fit(Fx.cap.shrink(Nat.min(Nat.add(x, b), mm), win), b, a) : Fx.Fit}:
   %LA.w2.cap_sum(x, mm, b) : {Fx.fit(Some{x}, mm, b, a, win) == Facts.budgets.fit(Fx.cap.shrink(_, win), b, a) : Fx.Fit}
   {==}
@@ -69,7 +63,6 @@ def fem.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       fem.lt_le(p, q, h)
 
-# x held inside lo..hi by the clamp is max(lo, min(x, hi))
 def fem.held_hi(+x: Nat, +lo: Nat, +hi: Nat, g: Bool, eg: {Nat.is_lt(hi, x) == g : Bool}, lohi: {Nat.is_le(lo, hi) == True{} : Bool}, lox: {Nat.is_le(lo, x) == True{} : Bool}) -> {Fx.clamp.hi(g, x, hi) == Nat.max(lo, Nat.min(x, hi)) : Nat}:
   match g:
     case True{}:
@@ -90,7 +83,5 @@ def fem.held_lo(+x: Nat, +lo: Nat, +hi: Nat, c: Bool, ec: {Nat.is_lt(x, lo) == c
 def fem.clamp_held(+x: Nat, +lo: Nat, +hi: Nat, lohi: {Nat.is_le(lo, hi) == True{} : Bool}) -> {Fx.clamp(x, lo, hi) == Nat.max(lo, Nat.min(x, hi)) : Nat}:
   fem.held_lo(x, lo, hi, Nat.is_lt(x, lo), {==}, lohi)
 
-# the Google budget of an ordered rule: the user's budget of the level,
-# else the rule's, held inside minimal..high
 def fem.held(+b: Fx.Budgets, c: Fx.Customs, +l: Fx.Lv, +ordered: {Fx.Budgets.ordered(b) == True{} : Bool}) -> {Fx.gtokens(b, c, l) == Facts.budgets.held(Maybe.default(&2, Nat, Fx.Customs.at(c, l), Fx.Budgets.at(b, l)), Fx.Budgets.minimal(b), Fx.Budgets.high(b)) : Nat}:
   fem.clamp_held(Maybe.default(&2, Nat, Fx.Customs.at(c, l), Fx.Budgets.at(b, l)), Fx.Budgets.minimal(b), Fx.Budgets.high(b), LA.pf.ord_mh(b, ordered))

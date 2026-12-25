@@ -1,7 +1,3 @@
-// Wire shapes of the bridge and of the
-// daemon's session values, as far as the app reads them. Daemon JSON is
-// open-ended: unknown fields pass through untouched.
-
 export type Json = null | boolean | number | string | Json[] | { [key: string]: Json };
 
 export type Cursor = { generation: string; sequence: number };
@@ -29,7 +25,6 @@ export type Message = {
     | "branchSummary";
   content?: Content;
   timestamp?: number | string;
-  // assistant
   usage?: Usage;
   timing?: Timing;
   durationMs?: number;
@@ -37,21 +32,16 @@ export type Message = {
   errorMessage?: string;
   model?: string;
   responseModel?: string;
-  // user
   admissionId?: string;
   details?: { admissionId?: string };
-  // toolResult
   toolCallId?: string;
   isError?: boolean;
-  // custom
   customType?: string;
   display?: boolean;
-  // bashExecution
   command?: string;
   output?: string;
   exitCode?: number;
   cancelled?: boolean;
-  // summaries
   summary?: string;
 };
 
@@ -60,7 +50,6 @@ export type Queue = { queuedCount: number; steering: QueueItem[]; followUps: Que
 
 export type ContextUsage = { tokens: number; contextWindow: number; percent?: number };
 
-/** Why a loop ended (eukhe-types `LoopEnd`). */
 export type LoopEnd =
   | "satisfied"
   | "check_broke"
@@ -70,50 +59,35 @@ export type LoopEnd =
   | "out_of_budget"
   | "stopped";
 
-/** Where a loop is (eukhe-types `LoopPhase`). */
 export type LoopPhase =
   | { state: "off" | "armed" | "turn" | "judging" | "paused" }
   | { state: "ended"; end: LoopEnd };
 
-/** What one check of the condition showed (eukhe-types `LoopEvidence`): a
- * command's run, or the ruling of a stated condition's model judge. */
 export type LoopEvidence =
   | { kind: "exited"; code: number }
   | { kind: "ruled"; met: boolean }
   | { kind: "no_status" | "timed_out" | "spawn_failed" | "cancelled" | "unruled" };
 
-/** A session's `/loop` (eukhe-types `LoopStatus`): `loop_update` and `state.loop`. */
 export type LoopStatus = {
   phase: LoopPhase;
-  /** The iterations started (the first turn is 1). */
   iteration: number;
-  /** The automatic iterations left; absent with no count. */
   remaining?: number;
-  /** The deadline, in milliseconds since the epoch; absent with no span. */
   deadlineMs?: number;
-  /** `until`: the loop stops once the condition holds; else once it no longer
-   * holds. `stated`: the user's words, decided by a model judge; else a command. */
   condition?: { command: string; until: boolean; stated?: boolean };
   prompt: string;
   failures: number;
-  /** The last evidence, and the iteration it was read after. */
   lastCheck?: { iteration: number; evidence: LoopEvidence };
-  /** The bound given at `/loop`. */
   limit?: { kind: "iterations"; iterations: number } | { kind: "duration"; durationMs: number };
   startedAtMs?: number;
-  /** The verdict of `lastCheck` on the stop condition: 0 confirmed, 1 refuted, 2 broken, 3 unjudged. */
   verdict?: 0 | 1 | 2 | 3;
-  /** The last line the loop reported (its start, its end). */
   message?: string;
 };
 
-/** The daemon's AgentConnectionState (`get_connection_state`). */
 export type AgentState = {
   cwd?: string;
   model?: ModelRef | null;
   thinkingLevel?: string;
   availableThinkingLevels?: string[];
-  /** The tiers the model honors, as the CLI's /tier lists them (`["default"]` without any). */
   availableServiceTiers?: string[];
   serviceTier?: string | null;
   isStreaming?: boolean;
@@ -146,16 +120,11 @@ export type PromptProgress = { processed: number; total: number; cache: number; 
 
 export type StreamUpdate = { type: string; delta?: string };
 
-/** How a child's hand-back check ended (eukhe-types `CheckOutcome`). */
 export type CheckOutcome =
   | { kind: "passed" }
   | { kind: "failed"; code: number | null }
   | { kind: "timedOut" };
 
-/**
- * One report of a child's hand-back check (eukhe-types `CheckProgress`):
- * at its start, every 30 s while it runs, at its end.
- */
 export type CheckProgress = {
   child: string;
   place: "checkout" | "integration";
@@ -166,7 +135,6 @@ export type CheckProgress = {
     | { kind: "ended"; outcome: CheckOutcome; lastLines: string[] };
 };
 
-/** The 32 SessionEvent types the tab reads: the reducer folds 30; `run_report` shows its frame's `report`, `ran_effects_update` nothing. */
 export type SessionEvent =
   | { type: "agent_start" }
   | { type: "agent_end" }
@@ -178,8 +146,6 @@ export type SessionEvent =
       type: "message_update";
       message: Message;
       assistantMessageEvent?: StreamUpdate;
-      // The open reply's output tokens so far, counted by the daemon with
-      // the model's tokenizer; on the updates it recounted at.
       outputTokens?: number;
     }
   | { type: "message_end"; message: Message }
@@ -232,14 +198,12 @@ export type SessionEvent =
   | { type: "ran_effects_update"; effects: unknown[] }
   | { type: "run_report"; ran: unknown[]; unknown: unknown[] };
 
-/** A reply the bridge words for the tab (`/effects`, `/undo`, `/diff`): the text every surface shows. */
 export type TextReply = { text: string };
 
 export type ServerFrame =
   | { type: "hello"; protocol: number; build: string; ops: string[] }
   | { type: "reply"; id: number; data: unknown }
   | { type: "failure"; id: number; error: string }
-  /** `report`: a `run_report`'s end-of-run message. */
   | { type: "event"; event: SessionEvent; cursor?: Cursor; report?: string }
   | { type: "resync"; reason: string }
   | { type: "unavailable"; error: string }

@@ -1,19 +1,3 @@
-// The lint rule `eukhe/token-literals`: a presentation value written outside
-// the token source (src/tokens.stylex.ts) is an error. vite.config.ts turns
-// it on for src/; src/tokens.test.ts applies the same patterns to
-// global.css, which the linter does not read.
-//
-// It reports, in every string and template part:
-//   - a color: `#rgb`..`#rrggbbaa`, a color function (`rgb(`, `light-dark(`, ...),
-//     or a named color as the whole value of a color property;
-//   - a length other than zero (`px`, `em`, `rem`, viewport units except 100);
-//   - a duration other than zero (`150ms`, `2s`);
-//   - an easing function (`cubic-bezier(`, `linear(`, `steps(`);
-// and every number or non-keyword string given to a property whose value is
-// a token by nature (z-index, font weight and size, line height, opacity,
-// letter spacing, durations and easings), or to a Radix offset or lucide
-// stroke width in JSX. 0 is a value nowhere; opacity 1 is full opacity.
-
 import { definePlugin, defineRule, type ESTree } from "vite-plus/lint/plugins";
 
 const TOKEN_SOURCE = /[\\/]tokens\.stylex\.ts$/;
@@ -32,7 +16,6 @@ const LENGTH =
 const VIEWPORT = { vw: true, vh: true, dvh: true, svh: true, lvh: true, vmin: true, vmax: true };
 const DURATION = /(?<![\w.#-])(\d*\.?\d+)(ms|s)(?![\w-])/gi;
 
-/** Properties whose every value is a token: a number or a free string there is a literal. */
 const TOKEN_PROPERTIES = {
   zIndex: true,
   fontWeight: true,
@@ -68,7 +51,6 @@ const KEYWORDS = {
   "step-end": true,
 };
 
-/** JSX props that take pixels or milliseconds as numbers. */
 const NUMERIC_PROPS = {
   sideOffset: true,
   alignOffset: true,
@@ -103,7 +85,6 @@ const NAMED_COLORS = new Set(
   ).split(" "),
 );
 
-/** The first presentation value in `text`, described, or null. */
 export function literalIn(text: string): string | null {
   for (const { what, test } of PATTERNS) {
     const found = test.exec(text);
@@ -121,7 +102,6 @@ export function literalIn(text: string): string | null {
   return null;
 }
 
-/** The CSS property a value sits under: the nearest key that is not a condition (`default`, `:hover`, `@media`, `[media.touch]`). */
 function propertyOf(node: ESTree.Node): string | null {
   for (let at: ESTree.Node = node; at?.parent; at = at.parent) {
     const parent: ESTree.Node = at.parent;

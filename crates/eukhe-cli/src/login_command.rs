@@ -12,36 +12,27 @@ use crate::table::format_pad_end_table;
 
 mod terminal_panel;
 
-/// The variable `eukhe login` reads an API key from.
 const API_KEY_ENV: &str = "EUKHE_LOGIN_API_KEY";
 
-/// The subscription logins with a device-code flow: the Codex
-/// Subscription's is an option (`--device`); xAI and GitHub Copilot have
-/// only that one.
 const DEVICE_CODE_PROVIDERS: [&str; 3] = ["openai-codex", "github-copilot", "xai"];
 
-/// The credential a login stores.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Credential {
-  /// The provider's subscription login, else its API key.
   Default,
-  /// An API key (`--key`).
   ApiKey,
 }
 
-/// Whether the login opens the sign-in URL in the browser.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Browser {
   Open,
-  /// `--no-browser`: the URL is only printed.
   Skip,
 }
 
-/// The parsed `eukhe login` invocation.
 #[derive(Debug, PartialEq, Eq)]
 enum LoginCommand {
-  /// The providers and their login state.
-  List { output: Format },
+  List {
+    output: Format,
+  },
   Login {
     provider: String,
     credential: Credential,
@@ -50,7 +41,6 @@ enum LoginCommand {
   },
 }
 
-/// Why the `login` arguments name no login.
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 enum LoginUsageError {
   #[error("unknown option: {0}")]
@@ -67,7 +57,6 @@ enum LoginUsageError {
   NoDeviceCodeLogin(String),
 }
 
-/// Run `eukhe login`; returns the process exit code.
 pub fn run_login_command(args: &[String]) -> i32 {
   let command = match parse_login_command(args) {
     Ok(command) => command,
@@ -135,9 +124,6 @@ fn parse_login_command(args: &[String]) -> Result<LoginCommand, LoginUsageError>
   }
 }
 
-/// The login row `provider` names: its subscription login unless `--key`
-/// asks for its API key; a provider without a subscription login logs in
-/// with its key.
 fn chosen_row(
   rows: Vec<ProviderRow>,
   provider: &str,
@@ -168,9 +154,6 @@ fn chosen_row(
   Ok(row)
 }
 
-/// Whether a row's provider is logged in: the row's status is the
-/// configured one (a stored credential of its kind, or an API key from the
-/// environment or models.json).
 fn logged_in(row: &ProviderRow) -> bool {
   matches!(
     row.status.as_ref().map(|status| status.style),
@@ -178,7 +161,6 @@ fn logged_in(row: &ProviderRow) -> bool {
   )
 }
 
-/// The listing, then exit 0 when a provider is logged in, else 1.
 fn print_listing(rows: &[ProviderRow], output: Format) -> i32 {
   match output {
     Format::Text => println!("{}", listing_table(rows)),
@@ -191,8 +173,6 @@ fn print_listing(rows: &[ProviderRow], output: Format) -> i32 {
   i32::from(!rows.iter().any(logged_in))
 }
 
-/// `provider  login  status  name`, `-` for a row without a status,
-/// columns padded to their widest cell.
 fn listing_table(rows: &[ProviderRow]) -> String {
   const HEADERS: [&str; 4] = ["provider", "login", "status", "name"];
   let cells: Vec<[&str; 4]> = rows
@@ -212,8 +192,6 @@ fn listing_table(rows: &[ProviderRow]) -> String {
   format_pad_end_table(&HEADERS, &cells)
 }
 
-/// `{"providers":[{"provider","name","method":"oauth"|"api_key",
-/// "loggedIn","status"}]}`.
 fn listing_json(rows: &[ProviderRow]) -> Value {
   let providers: Vec<Value> = rows
     .iter()
@@ -233,8 +211,6 @@ fn listing_json(rows: &[ProviderRow]) -> Value {
   json!({ "providers": providers })
 }
 
-/// The subscription login on the plain terminal: the provider's flow
-/// against a panel whose requests [`terminal_panel::serve`] answers.
 fn run_subscription(
   row: &ProviderRow,
   agent_dir: &Path,
@@ -257,8 +233,6 @@ fn run_subscription(
   runtime.block_on(async {
     let (requests_tx, requests) = tokio::sync::mpsc::unbounded_channel();
     let surface = LoginSurface::with(AuthPanelHandle::new(requests_tx), open_browser, method);
-    // The surface (the panel's sender) drops with the login, which
-    // ends the terminal's request loop.
     let login = async move {
       run_subscription_login(agent_dir, &row.id, &row.name, flow.as_ref(), &surface).await
     };
@@ -270,7 +244,6 @@ fn run_subscription(
   })
 }
 
-/// The API-key login: the key stored as `/login` stores it.
 fn store_api_key(row: &ProviderRow, agent_dir: &Path) -> ProviderAuthOutcome {
   api_key_input(&row.name).map_or_else(
     |error| ProviderAuthOutcome::Error(format!("could not read the API key: {error}")),
@@ -282,8 +255,6 @@ fn store_api_key(row: &ProviderRow, agent_dir: &Path) -> ProviderAuthOutcome {
   )
 }
 
-/// The API key: `EUKHE_LOGIN_API_KEY`, else piped stdin, else typed on the
-/// terminal without echo. `None`: the prompt was cancelled.
 fn api_key_input(provider_name: &str) -> std::io::Result<Option<String>> {
   if let Some(key) = std::env::var(API_KEY_ENV)
     .ok()

@@ -24,16 +24,12 @@ const ASK: &str = "list the subreddits";
 
 const ANSWER: &str = "- r/Bitcoin\n- r/ethereum\n- r/CryptoCurrency";
 
-/// What the repetition guard reports for 200 lines of `- r/Bitcoin`.
 const CUT: &str = "Provider stream repeating: the same line 64 times in a row: \"- r/Bitcoin\"";
 
-/// Each request the model got, as its messages.
 type Seen = Arc<Mutex<Vec<Vec<String>>>>;
 
-/// Each request the model got, as its messages and its idle deadline.
 type SeenIdle = Arc<Mutex<Vec<(Vec<String>, Option<f64>)>>>;
 
-/// The line `- r/Bitcoin`, 200 times.
 fn looped() -> Vec<AssistantContentBlock> {
   vec![faux_text("- r/Bitcoin\n".repeat(200))]
 }
@@ -42,8 +38,6 @@ fn answer() -> Vec<AssistantContentBlock> {
   vec![faux_text(ANSWER)]
 }
 
-/// A model that decodes greedily: it replies `noted` to a request that
-/// ends with a harness note, and `plain` to any other request.
 fn greedy(
   seen: &Seen,
   plain: Vec<AssistantContentBlock>,
@@ -75,7 +69,6 @@ fn greedy(
   })
 }
 
-/// A logged message: what it says, its stop reason and its error.
 type Logged = (String, Option<StopReason>, Option<String>);
 
 fn user(text: &str) -> Logged {
@@ -90,7 +83,6 @@ fn failed(error: &str) -> Logged {
   )
 }
 
-/// The note of `attempt`, the `attempt - 1`th noted retry of a generation.
 fn note(attempt: u64, cause: NoteCause) -> String {
   let spent = u32::try_from(attempt - 1).unwrap();
   format!(
@@ -111,8 +103,6 @@ fn repeated() -> NoteCause {
   }
 }
 
-/// Run one input to its end: its status, reason and detail, and the
-/// messages the transcript logs (its system entries aside).
 async fn settle(
   setup: &ChatSetup,
   max_retries: u32,
@@ -165,9 +155,6 @@ async fn settle(
   )
 }
 
-/// The observed failure: the request that looped was sent again, looped
-/// again, and failed the run. Now its retry ends with a note, which the
-/// model answers.
 #[tokio::test]
 async fn a_retry_after_a_repeating_stream_ends_its_request_with_a_note_and_answers() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -203,7 +190,6 @@ async fn a_retry_after_a_repeating_stream_ends_its_request_with_a_note_and_answe
   );
 }
 
-/// A reply with no answer is noted the same way.
 #[tokio::test]
 async fn a_retry_after_no_answer_ends_its_request_with_a_note_and_answers() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -247,11 +233,6 @@ async fn a_retry_after_no_answer_ends_its_request_with_a_note_and_answers() {
   );
 }
 
-/// LAWS.bend H4.5: a stream that stalled is noted (M3). Its retry
-/// is a new request: it ends with a note and has twice the idle deadline
-/// the stream stalled under, so it does not stall the same way again. A
-/// noted retry spends a note: with no transient retries left
-/// (`retry.maxRetries` 0) the run still answers.
 #[tokio::test]
 async fn a_retry_after_a_stall_has_a_note_and_twice_the_idle_deadline() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -328,10 +309,6 @@ async fn a_retry_after_a_stall_has_a_note_and_twice_the_idle_deadline() {
   );
 }
 
-/// A model that loops whatever the note: each retry names its own
-/// attempt, so no two requests are the same, and the run fails once the
-/// notes (`MAX_NOTES`) run out. A noted retry spends a note, not a retry:
-/// the retry policy (2 retries) does not stop it.
 #[tokio::test]
 async fn every_retry_after_a_cut_sends_a_new_request_until_the_notes_run_out() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());

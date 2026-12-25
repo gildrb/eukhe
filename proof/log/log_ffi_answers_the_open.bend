@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW log_ffi_answers_the_open
-#
-# The length reads back (the wire's Nat round trip), then the last newline
-# (pl.last_rt), nothing is left, and the entry spells the rule's decision
-# as the spec does (pl.tail_spell).
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

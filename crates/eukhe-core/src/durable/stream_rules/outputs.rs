@@ -10,8 +10,6 @@ pub(super) struct Output {
 }
 
 impl Output {
-  /// Where this output came from, as an interruption names it: a prose stream, or the tool
-  /// call it came from with the path it touched.
   pub(super) fn origin(&self) -> String {
     if let Some(path) = self.path.as_deref() {
       format!("{} on {path}", self.scope)
@@ -21,7 +19,6 @@ impl Output {
   }
 }
 
-/// One output per tool call (per target for edits), then one per prose stream.
 pub(super) fn outputs(message: &AssistantMessage) -> Vec<Output> {
   let mut result = Vec::new();
   let mut text = None;
@@ -54,7 +51,6 @@ pub(super) fn outputs(message: &AssistantMessage) -> Vec<Output> {
   result
 }
 
-/// Read aliases too: streamed and recorded arguments precede tool validation.
 fn argument<'a>(args: &'a JsonObject, key: &str, aliases: &[&str]) -> Option<&'a str> {
   args
     .get(key)

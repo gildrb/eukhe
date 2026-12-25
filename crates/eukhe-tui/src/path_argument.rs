@@ -1,6 +1,3 @@
-/// Parse the path argument of `/export` or `/import` (TS
-/// `getPathCommandArgument`): `None` for no argument; a quoted argument runs
-/// to its closing quote; an unquoted one ends at the first whitespace.
 pub fn path_command_argument(text: &str, command: &str) -> Option<String> {
   if text == command {
     return None;

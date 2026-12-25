@@ -56,8 +56,6 @@ impl MockSupervisor {
         Err(_) => return,
       }
     };
-    // macOS accept(2) hands the connection the listener's O_NONBLOCK
-    // (Linux does not); the serve below reads blocking.
     stream
       .set_nonblocking(false)
       .expect("blocking mock connection");
@@ -136,8 +134,6 @@ fn attach_data(id: &str, prompt_age_ms: u64) -> Value {
 }
 
 fn loader_elapsed_secs(prompt_age_ms: u64) -> u64 {
-  // The ambient TMUX variable adds a startup notice to the
-  // transcript; scrub it so the run is the same inside tmux and out.
   std::env::remove_var("TMUX");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");
@@ -186,8 +182,6 @@ fn loader_elapsed_secs(prompt_age_ms: u64) -> u64 {
 
 #[test]
 fn the_loader_anchor_survives_the_agents_view_round_trip() {
-  // The turn's prompt landed 25s ago. First attach (the turn running):
-  // the loader already counts ~25s.
   let first = loader_elapsed_secs(25_000);
   assert!(
     first >= 20,
@@ -198,8 +192,6 @@ fn the_loader_anchor_survives_the_agents_view_round_trip() {
     returned >= 20,
     "the round trip keeps the prompt's anchor (the timer continues, not ~0s): {returned}s"
   );
-  // A NEWER human prompt re-anchors: the clock follows the newest
-  // prompt, not the old one.
   let reanchored = loader_elapsed_secs(3_000);
   assert!(
     reanchored <= 15,

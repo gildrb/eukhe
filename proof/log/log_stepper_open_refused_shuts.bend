@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW log_stepper_open_refused_shuts
-#
-# An open that reads its Bool and nothing else answers a plan, no error
-# form; every other open answers Shut.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg

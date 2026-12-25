@@ -36,11 +36,6 @@ use crate::kernel::rlm_runtime::{
   ranked_models, DEFAULT_RLM_MODEL_SEARCH_LIMIT, MAX_RLM_MODEL_SEARCH_LIMIT,
 };
 
-/// Register every `rlm.*` handler of `children` onto `registry`. A spawn
-/// (`rlm.run`, `rlm.split`) first asks at the run pause's gate: a paused
-/// session starts none until it runs again. A spawn that fails shows the
-/// user its error once ([`super::spawn::show_spawn_failure`]); the model
-/// reads it as the tool's result.
 pub(super) fn register(registry: &HostRequestRegistry, children: &Arc<Children>) {
   fn handler<F>(children: &Arc<Children>, run: fn(Arc<Children>, HostCall) -> F) -> HostCallHandler
   where
@@ -130,7 +125,6 @@ pub(super) fn optional_count(
   })
 }
 
-/// Spawn admission and collection both wake on changes to the children registry.
 pub(super) async fn watch_children(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -149,7 +143,6 @@ pub(super) async fn watch_children(
   Ok((changed, watch))
 }
 
-/// The conversation a request acts on: the calling tool's, else the root.
 pub(super) fn conversation_of(call: &HostCall) -> ConversationId {
   call
     .call
@@ -176,7 +169,6 @@ pub(super) fn whole_ms(value: f64) -> u64 {
   value.max(0.0) as u64
 }
 
-/// Commit through the conversation `conversation_id` of the open Harness.
 pub(super) async fn commit<T, F, Fut>(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -195,7 +187,6 @@ where
   Ok(conversation.commit(change, &cx()).await?)
 }
 
-/// The registry row of `task_id`: rows are keyed by the task's decimal id.
 fn row_of(state: &ChildrenState, task_id: TaskId) -> Option<&ChildRow> {
   state.children.get(&task_id.to_string())
 }
@@ -262,8 +253,6 @@ async fn progress_note(children: Arc<Children>, call: HostCall) -> anyhow::Resul
   })
 }
 
-/// `rlm.items`: the child's account of its work list, merged into its
-/// `eukhe.rlm.items` document; answers how many items it holds.
 async fn items(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let marks = super::work_list::marks(&call.data)?;
   let harness = children.harness.require()?;
@@ -275,7 +264,6 @@ async fn items(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value>
   Ok(json!({ "accounted": accounted }))
 }
 
-/// The roster row of `row`, overlaid with the host's live facts.
 pub(super) fn entry(
   row: &ChildRow,
   listing: Option<&RlmChildListing>,
@@ -313,9 +301,6 @@ pub(super) fn entry(
   }
 }
 
-/// `rlm.list_subagents`: the roster. A listing is no read ([`mark_read`]):
-/// it shows a settled child's compacted answer preview, never its full
-/// answer, so the child's report still reaches the parent.
 async fn list_subagents(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let harness = children.harness.require()?;
   let state = read_children(&harness, conversation_of(&call), &cx()).await?;
@@ -341,11 +326,6 @@ fn missing(target: &str, kind: &str) -> anyhow::Error {
   anyhow!("No direct RLM {kind} matches \"{target}\" in the current parent session")
 }
 
-/// `rlm.delete_subagent`: abort a live child's task (its abort delivers the
-/// cancelled notice a running child is owed), tear the session down at the
-/// host, then leave a tombstone `rlm.collect` answers with a settled
-/// cancelled envelope. A failed teardown keeps the child selectable so the
-/// caller can retry.
 async fn delete_subagent(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let target = target(&call, "rlm.delete_subagent")?;
   let harness = children.harness.require()?;
@@ -360,9 +340,6 @@ async fn delete_subagent(children: Arc<Children>, call: HostCall) -> anyhow::Res
   Ok(serde_json::to_value(&result)?)
 }
 
-/// Delete the live child `target` selects in `conversation_id` (the body of
-/// `rlm.delete_subagent`, shared with the host's `delete_rlm_subagent`
-/// command).
 pub(super) async fn delete_child_row(
   harness: &Harness,
   host: &dyn RlmSubagentHost,
@@ -424,8 +401,6 @@ pub(super) async fn delete_child_row(
 }
 
 fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
-  // TS `_rlmDeletedCollectEntryForRun`: a delete accepted the cancellation,
-  // so the entry reports it as a settled answer.
   let (status, settled, error) = if row.is_deleted() {
     (
       "cancelled",
@@ -456,19 +431,6 @@ fn collect_result(row: &ChildRow, now: f64) -> RlmChildResult {
   }
 }
 
-/// `rlm.collect`: typed fan-in. Running children are awaited inside one
-/// shared wait, `timeout_ms` clamped to the cap of every wait on the
-/// agent's work (30 minutes, the compiled core's `wait_any` timeout; the
-/// kernel keeps a cell inside it from detaching at its blocking budget);
-/// a timeout returns current snapshots, never an error. The agent tree's
-/// next action ends the wait (T10): a queued message first, then the
-/// first result that arrived. A wait the message ended answers
-/// `end: "message"` and leaves the children running, their reports owed.
-/// `ignore_messages: true` keeps the wait on the children until they
-/// settle or the timeout passes, ignoring queued parent inputs.
-/// `arrived` names the waited children settled and unread when the wait
-/// ended. An abort of the turn that stops the waiting cell (Esc) cancels
-/// the children it waited on ([`cancel_waited`]) and fails the wait.
 async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let targets = list_argument(call.data.get("targets"), || {
     anyhow!("rlm.collect targets must be an array of child ids or names")
@@ -500,8 +462,6 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
     live.extend(state.live().map(ChildRow::task_id));
   }
   for target in targets {
-    // A live row owns its selector; a tombstone answers only a selector
-    // no live child holds.
     let Some(row) = state.select(target, "child")? else {
       let tombstones = state.children.values().filter(|row| row.is_deleted());
       let Some(row) = resolve(tombstones, target).selected(target, "child")? else {
@@ -527,9 +487,6 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
       cancel_waited(&harness, conversation_id, &live).await?;
       bail!("rlm.collect aborted: the turn was cancelled");
     }
-    // A stop that is no abort request (a closing session signals the
-    // call without marking it) leaves the children running; the wait
-    // goes on as before it.
     waited = wait_for_verdicts(&harness, conversation_id, &live, deadline, None, messages).await?;
   }
   let state = read_children(&harness, conversation_id, &cx()).await?;
@@ -561,12 +518,6 @@ async fn collect(children: Arc<Children>, call: HostCall) -> anyhow::Result<Valu
   })
 }
 
-/// The parent read the outcome of each settled child of `rows` through a
-/// cell of its own tool call (`call`): its report reached the parent. Each
-/// unread one turns read and its queued report is withdrawn (`Collect` in
-/// `bend/child.bend`), so its report phase ends without waking the parent
-/// for a turn that restates what it read. A request outside a tool call (a
-/// detached job's) reads for nobody.
 async fn mark_read<'a>(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -601,38 +552,20 @@ async fn mark_read<'a>(
   Ok(())
 }
 
-/// Whether a queued input for the parent ends an `rlm.collect` wait
-/// (`end: "message"`, T10) or the wait goes on until its children settle.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Messages {
-  /// A queued input ends the wait with `end: "message"`.
   End,
-  /// The wait ignores queued inputs and returns only when the children
-  /// reach their verdicts or the deadline passes.
   Ignore,
 }
 
-/// How [`wait_for_verdicts`] ended.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Waited {
-  /// Every child reached its verdict, or the deadline passed.
   Over,
-  /// A child's result arrived while others still run.
   Arrived,
-  /// A message for the parent is queued: it reads it first.
   Message,
-  /// The requesting cell's stop signal fired first.
   Stopped,
 }
 
-/// Wait on the children of `task_ids` until the agent tree's next action
-/// is no wait (T10: a queued message, else a result that arrived: a
-/// child's verdict the parent has not read), every child reached its
-/// verdict (its row left `spawning`/`running`) or its task ended, or
-/// `deadline` passed, or `stop` (the requesting cell's stop signal) fired.
-/// The row, not the task: a settled child's task stays live while its
-/// report waits behind the parent's busy turn — possibly the very turn
-/// that waits here.
 async fn wait_for_verdicts(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -718,8 +651,6 @@ async fn wait_for_verdicts(
   outcome
 }
 
-/// Whether `publication` queues, places or settles an input of
-/// `conversation_id`.
 fn moves_inputs(publication: &CommitPublication, conversation_id: ConversationId) -> bool {
   publication.changes.iter().any(|change| {
     if let CommitChange::Submission(record) = change {
@@ -730,9 +661,6 @@ fn moves_inputs(publication: &CommitPublication, conversation_id: ConversationId
   })
 }
 
-/// Whether an input other than a child's report waits queued for
-/// `conversation_id`: a user message or steer, a peer's message, a job
-/// notice. A report is a child's result, read through its row.
 async fn message_queued(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -748,7 +676,6 @@ async fn message_queued(
   }))
 }
 
-/// Whether `request_id` names a child's report ([`report_request_id`]).
 fn is_report(request_id: &str) -> bool {
   request_id
     .strip_prefix("rlm:")
@@ -759,7 +686,6 @@ fn is_report(request_id: &str) -> bool {
     })
 }
 
-/// Resolves when `stop` fires; never without one.
 async fn stopped(stop: Option<&AbortSignal>) {
   if let Some(stop) = stop {
     stop.cancelled().await;
@@ -768,9 +694,6 @@ async fn stopped(stop: Option<&AbortSignal>) {
   }
 }
 
-/// Whether the stop of the cell `call` runs is an abort of its turn: the
-/// `python` call carries an abort request's mark (a closing session signals
-/// the call without marking it, and a restart's mark is no abort request).
 async fn turn_aborted(harness: &Harness, call: &HostCall) -> anyhow::Result<bool> {
   let Some(api) = &call.call else {
     return Ok(false);
@@ -779,11 +702,6 @@ async fn turn_aborted(harness: &Harness, call: &HostCall) -> anyhow::Result<bool
   Ok(record.is_some_and(|record| record.abort_requested && record.abort_reason.is_none()))
 }
 
-/// Cancel the children of `task_ids` still running: the turn whose cell
-/// waited on them was aborted, and an aborted wait cancels every handle it
-/// awaited, then waits for each to settle. Each child task's abort cancels the
-/// child's run at the host and marks its row cancelled, owing no report
-/// (`task::abort`); a child that reached its verdict keeps it.
 async fn cancel_waited(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -799,7 +717,6 @@ async fn cancel_waited(
   Ok(abort_tasks(harness, &running, &cx()).await?)
 }
 
-/// Mark the entire group before waiting for any abort handler to finish.
 pub(super) async fn abort_tasks(
   harness: &Harness,
   task_ids: &[TaskId],
@@ -814,11 +731,6 @@ pub(super) async fn abort_tasks(
   Ok(())
 }
 
-/// `rlm.answer`: the settled-or-not state of the one live child `target`
-/// selects, with its full final answer independently of report delivery:
-/// `{status, settled, sessionId, answer?, error?, failure?, scopedHandback?,
-/// patch?}`. A finished writer carries its scoped hand-back; a failed or
-/// cancelled writer carries its partial patch (not applied).
 async fn answer(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let target = target(&call, "rlm.answer")?;
   let harness = children.harness.require()?;

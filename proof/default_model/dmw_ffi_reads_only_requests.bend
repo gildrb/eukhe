@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dmw_ffi_reads_only_requests
-#
-# PROOF: whatever a decoder of the entry reads is the spelling of what it
-# read, then its rest, and fits the wire (dmc.*, tag by tag with the
-# wire's exactness laws: an unknown tag is Bad; a fact with
-# wire_bool_exact); the stages carry the input spelled up to their field
-# (`pre`), so an answer that is no error comes from a request read whole,
-# nothing left, and is the spelled resolution (dmro.fin with LS.dms.res).
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../bend/ffi_default_model.bend as FDm
@@ -20,12 +11,8 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/base/spell.bend as LAWireSpell
 import ./base/spell.bend as LS
 
-# s spelled up to a field a is s spelled up to its spelling b
 def dmc.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Decoders: what each read is its spelling, then its rest, and fits
-# -----------------------------------------------------------------
 
 def dmc.Saved(s: String, d: Wr.Dec<Dm.Saved>) -> Type:
   match d:
@@ -89,7 +76,6 @@ def dmc.next.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def dmc.next(+s: String) -> dmc.Next(s, FDm.get_next(s)):
   dmc.next.go(s, Wr.get_nat(s), {==})
 
-# the request: its spelling, then its rest, and it fits
 def dmc.In(s: String, d: Wr.Dec<Dm.In>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -134,26 +120,18 @@ def dmc.in.go(+s: String, d: Wr.Dec<Dm.Saved>, xd: dmc.Saved(s, d)) -> dmc.In(s,
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def dmc.in(+s: String) -> dmc.In(s, FDm.get_in(s)):
   dmc.in.go(s, FDm.get_saved(s), dmc.saved(s))
-
-# The entry
-# ---------
 
 def dmro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, Dm.In, x => {(s, (DefaultModel.dmw_in_fits(x), a)) == (DefaultModel.dmw_spell_req(x, ""), (True{}, DefaultModel.dmw_spell_answer(x))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def dmro.top_eq(+s: String, +x: Dm.In, +a: String, e: {s == DefaultModel.dmw_spell_req(x, "") : String}, f: {DefaultModel.dmw_in_fits(x) == True{} : Bool}, ea: {a == DefaultModel.dmw_spell_answer(x) : String}) -> {(s, (DefaultModel.dmw_in_fits(x), a)) == (DefaultModel.dmw_spell_req(x, ""), (True{}, DefaultModel.dmw_spell_answer(x))) : String & (Bool & String)}:
   %Equal.sym(String, s, DefaultModel.dmw_spell_req(x, ""), e) : {(_, (DefaultModel.dmw_in_fits(x), a)) == (DefaultModel.dmw_spell_req(x, ""), (True{}, DefaultModel.dmw_spell_answer(x))) : String & (Bool & String)}
   %Equal.sym(Bool, DefaultModel.dmw_in_fits(x), True{}, f) : {(DefaultModel.dmw_spell_req(x, ""), (_, a)) == (DefaultModel.dmw_spell_req(x, ""), (True{}, DefaultModel.dmw_spell_answer(x))) : String & (Bool & String)}
   %Equal.sym(String, a, DefaultModel.dmw_spell_answer(x), ea) : {(DefaultModel.dmw_spell_req(x, ""), (True{}, _)) == (DefaultModel.dmw_spell_req(x, ""), (True{}, DefaultModel.dmw_spell_answer(x))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def dmro.fin(+s: String, +x: Dm.In, r: String, pre: {s == DefaultModel.dmw_spell_req(x, r) : String}, f: {DefaultModel.dmw_in_fits(x) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FDm.ffi.end(Wr.end(r), x)) == False{} : Bool}) -> dmro.G(s, FDm.ffi.end(Wr.end(r), x)):
   match r:
     case SNil{}:

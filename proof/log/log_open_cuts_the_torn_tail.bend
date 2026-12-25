@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_open_cuts_the_torn_tail
-#
-# A file's length and its last newline are those of its parse (the lines
-# and the tail after them: proof/log/base.bend, pl.len_parse and
-# pl.last_parse); on a parse, the rule and the spec agree case by case
-# (pl.tail_p).
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../bend/log.bend as Lr

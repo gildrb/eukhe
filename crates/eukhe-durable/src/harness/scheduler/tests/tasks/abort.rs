@@ -23,7 +23,6 @@ use crate::session::{SessionError, SessionResult};
 use crate::tasks::{define_task, NextTaskState, TaskDefinition, TaskRuntime, TaskRuntimeBackend};
 use crate::types::{JoinPolicy, TaskId, TaskStatus};
 
-/// What the `test.marked` abort handler saw of its task.
 #[derive(Debug, PartialEq)]
 struct AbortSaw {
   abort_requested: bool,
@@ -54,7 +53,6 @@ async fn rejects_the_runs_commits_and_memo_writes_after_the_mark_and_settles_thr
         async move {
           runtime.memo_or("kept", &1, &cx).await?;
           reached.resolve(());
-          // Keep working after the signal: every later write of this run must reject.
           aborted(&runtime.signal()).await;
           *lock(&memo_read) = Some(runtime.memo::<i64>("kept", context()).await?);
           if let Err(error) = runtime.memo_or("late", &2, context()).await {
@@ -144,7 +142,6 @@ async fn starts_no_further_phase_after_a_mark_that_lands_during_a_phase_with_pro
         async move {
           advance(&runtime, Two::Two, &cx).await?;
           reached.resolve(());
-          // Ignores the signal and returns normally after the mark.
           proceed.await;
           Ok(())
         }
@@ -173,8 +170,6 @@ async fn starts_no_further_phase_after_a_mark_that_lands_during_a_phase_with_pro
   harness.close(context()).await.unwrap();
 }
 
-/// The body runs as a spawned task ([`super::as_task`]) so the second
-/// `abort_task` enqueues like the TS microtask continuation.
 #[tokio::test]
 async fn signals_and_joins_the_run_before_returning_then_runs_the_abort_handler() {
   super::as_task(signals_and_joins_body()).await;
@@ -212,7 +207,6 @@ async fn signals_and_joins_body() {
   harness.close(context()).await.unwrap();
 }
 
-/// The `run` phase of the waiting tasks: wait on the task in `first`.
 fn wait_on_first(
   first: &Shared<Option<TaskId>>,
 ) -> impl Fn(StepRun, StepRuntime, Context) -> BoxFuture<'static, SessionResult<()>>
@@ -307,7 +301,6 @@ async fn does_not_signal_a_running_abort_handler_when_aborted_again_and_a_cancel
     {
       let run_release = run_release.clone();
       move |_task, _runtime, _cx| {
-        // Ignores the signal, so the first caller is still joining when it gives up.
         let released = run_release.wait();
         async move {
           released.await;
@@ -339,7 +332,6 @@ async fn does_not_signal_a_running_abort_handler_when_aborted_again_and_a_cancel
   let id = start(&root, &run).await;
   harness.resume().unwrap();
   flush().await;
-  // This caller gives up while joining; the mark and the abort invocation are unaffected.
   let controller = AbortController::new();
   let cancelled = tokio::spawn(harness.abort_task(id.erase(), &with_signal(&controller.signal())));
   while !abort_requested(&harness, id.erase()).await {
@@ -400,7 +392,6 @@ async fn never_starts_phase_one_when_the_abort_lands_while_the_reservation_settl
   let held = storage.hold_commits();
   harness.resume().unwrap();
   held.entered().await;
-  // The reservation commit is in storage; the abort mark commit queues behind it.
   let aborting = tokio::spawn(harness.abort_task(id.erase(), context()));
   flush().await;
   held.release();
@@ -431,7 +422,6 @@ async fn lets_an_abort_mark_win_over_a_fault_that_races_it() {
       *lock(&marking) = Some(tokio::spawn(harness.abort_task(task.id.erase(), context())));
       async move {
         entered.await;
-        // The mark is in storage but not committed when the handler throws, so the fault commit queues behind it.
         Err(SessionError::error("would fault"))
       }
     }

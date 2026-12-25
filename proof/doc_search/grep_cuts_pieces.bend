@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW grep_cuts_pieces
-#
-# PROOF: by induction on os: an entry's notice (or none) is put before the
-# notices of the rest, whatever follows them (cpc.put, per class and cut
-# flag). One entry: per class and cut flag, one notice or none.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

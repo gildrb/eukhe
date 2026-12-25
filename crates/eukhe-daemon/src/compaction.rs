@@ -18,12 +18,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// The worker's `compact` / `abort_compaction` commands over the hosted
-/// durable session. The `compaction_start` frame of a run comes from the
-/// event bridge (the task's `pi.live` status) carrying the command's
-/// instructions; its `compaction_end` is this command's (the TS
-/// `CompactionResult` the response carries, or the abort), and a skip,
-/// which starts no task, emits its frame pair here.
 #[derive(Clone)]
 pub(crate) struct CompactionManager {
   session: SessionSlot,
@@ -31,16 +25,9 @@ pub(crate) struct CompactionManager {
   core: Arc<Mutex<SessionCore>>,
 }
 
-/// What a manual compaction does to a turn running when it starts.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum RunningTurn {
-  /// Interrupt it: abort it, compact, submit the inputs queued behind it
-  /// again, then resume it when the compaction compacted or was a no-op.
-  /// The `compact` command and a `/compact` sent with Enter.
   Interrupt,
-  /// Leave it running (the summary lands at its next boundary): a
-  /// `/compact` the follow-up key queued behind the turn, which waited
-  /// for it to yield.
   Keep,
 }
 
@@ -57,11 +44,6 @@ impl CompactionManager {
     }
   }
 
-  /// `compact` (TS `session.compact(customInstructions)`): interrupt the
-  /// running turn, run one manual compaction, and answer the TS
-  /// `CompactionResult`; skips, aborts, and failures answer the session's
-  /// error message exactly like the TS daemon catch. The caller passed
-  /// the run gate (`admission`).
   pub(crate) async fn run(
     &self,
     custom_instructions: Option<String>,
@@ -73,17 +55,6 @@ impl CompactionManager {
     Ok(Some(serde_json::to_value(result)?))
   }
 
-  /// One manual compaction with its `compaction_start`/`compaction_end`
-  /// frame pair, settled: the `compact` command and the `/compact`
-  /// session command share it. `running_turn` decides what happens to a
-  /// running turn; an interrupted one gets its queued inputs back and
-  /// resumes (see [`RunningTurn::Interrupt`]). A loop whose turn the
-  /// interrupt cuts is held across the compaction and takes its work up
-  /// again whatever the compaction did. An interrupted turn resumes
-  /// unless resubmitted inputs drive the next run or a loop is on: the
-  /// loop's turn comes first. The caller passed the run gate
-  /// (`_admission`):
-  /// the resubmissions and the resume admit under it.
   pub(crate) async fn compact(
     &self,
     custom_instructions: Option<String>,
@@ -98,12 +69,8 @@ impl CompactionManager {
     let main = hosted
       .main()
       .map_err(|error| ManualCompactionError::Failed(error.to_string()))?;
-    // The live turn is aborted first: the compaction summarizes a
-    // settled transcript.
     let busy = self.core.lock().unwrap().is_busy();
     let interrupted = if busy && running_turn == RunningTurn::Interrupt {
-      // The interrupt is the compaction's, not the user's: a loop
-      // with a turn in flight is held, not paused.
       let held =
         eukhe_core::durable::loop_mode::hold_loop_for_compaction(hosted.harness(), &main, cx())
           .await
@@ -111,7 +78,6 @@ impl CompactionManager {
       match interrupt_turn(hosted.harness(), &main, cx()).await {
         Ok(queued) => Some((queued, held)),
         Err(error) => {
-          // No compaction follows: the held loop is released here.
           resume_loop(&hosted, &main).await;
           return Err(ManualCompactionError::Failed(error.to_string()));
         }
@@ -119,7 +85,6 @@ impl CompactionManager {
     } else {
       None
     };
-    // The claim ties the run's task frames to this command.
     if let Some(view) = self.core.lock().unwrap().view.as_mut() {
       view
         .translator
@@ -220,10 +185,6 @@ impl CompactionManager {
     outcome
   }
 
-  /// Settle this command's claim with its `compaction_end` frame,
-  /// emitting it now when the claimed task already ended (else the
-  /// task's end emits it). `false` when no task started: nothing of the
-  /// run reached the wire.
   fn settle(&self, end: SessionEvent, task_started: bool) -> bool {
     let settled = if let Some(view) = self.core.lock().unwrap().view.as_mut() {
       view.translator.settle_manual_compaction(end, task_started)
@@ -240,10 +201,6 @@ impl CompactionManager {
     }
   }
 
-  /// `abort_compaction` (TS `abortCompaction`): abort every live
-  /// compaction of the shown conversation (the manual run and the
-  /// automatic threshold/overflow runs alike). Succeeds whether or not a
-  /// run is in flight; the TS handler always replies success.
   pub(crate) async fn abort(&self) -> CommandResult {
     if let Some(hosted) = self.session.get() {
       let main = hosted.main()?;
@@ -253,8 +210,6 @@ impl CompactionManager {
   }
 }
 
-/// After a manual compaction settled (or could not start): a loop held
-/// for it takes its work up again. Answers whether a loop is on.
 async fn resume_loop(
   hosted: &crate::worker::HostedSession,
   main: &eukhe_durable::harness::Conversation,
@@ -275,24 +230,17 @@ async fn resume_loop(
 }
 
 impl Worker {
-  /// `compact { customInstructions? }`.
   pub(crate) async fn handle_compaction(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let custom_instructions = payload
       .get("customInstructions")
       .and_then(Value::as_str)
       .map(str::to_string);
-    // A compaction is work a stop interrupts: it holds the run gate
-    // until it ends.
     let admission = RunAdmission::enter(&self.core).await;
     self.compaction.run(custom_instructions, &admission).await
   }
 }
 
-/// The `compaction_end` event of an unsuccessful compaction (TS
-/// `_endCompactionUnsuccessfully`'s event shape): `aborted` marks a
-/// cancelled run; a skip or failure carries its `error_message` with the
-/// matching `error_severity`.
 pub(crate) fn compaction_end_unsuccessful(
   reason: CompactionReason,
   aborted: bool,

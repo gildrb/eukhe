@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW once_life_step_is_spec
-#
-# PROOF: the spec's life of j is the model's (once_life_is_spec), and so
-# is the spec's life of j with r after it; the model's life of j with r
-# after it is one step from the model's life of j (LA.ob.go_snoc).
-
 import Base
 import ../../bend/once.bend as O
 import ../../spec/once/life.bend as S

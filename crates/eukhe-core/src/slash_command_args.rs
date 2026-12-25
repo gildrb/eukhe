@@ -6,35 +6,21 @@ use crate::autonomous::{
   UNLIMITED_AUTONOMOUS_LIMIT,
 };
 
-/// The compiled core's refusal of an `/auto` argument string: its usage
-/// text, shown as the core wrote it.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{text}")]
 pub struct SlashArgsRefusal {
-  /// The core's usage text.
   pub text: String,
 }
 
-/// A parsed `/auto` argument string.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AutonomousCommand {
   Status,
-  On {
-    config: AgentAutonomousConfig,
-  },
+  On { config: AgentAutonomousConfig },
   Off,
-  /// Turn autonomous mode on, then send `text` as the user's message.
-  Task {
-    text: String,
-  },
+  Task { text: String },
 }
 
-/// Parse `/auto [status|off|on [--max-continuations <n>] ...|<task>]`, typed
-/// as `name`: the command, or the core's usage text.
-///
 /// # Errors
-///
-/// The core's refusal of `args`.
 pub fn parse_auto_command(
   name: AutoName,
   args: &str,
@@ -42,14 +28,11 @@ pub fn parse_auto_command(
   command(slash_args::auto(name, args))
 }
 
-/// What the removed `/goal` answers, whatever its arguments: the core's
-/// pointer to `/auto`.
 #[must_use]
 pub fn goal_pointer(args: &str) -> String {
   slash_args::goal_pointer(args)
 }
 
-/// The session's command for the core's answer.
 fn command(args: AutoArgs) -> Result<AutonomousCommand, SlashArgsRefusal> {
   match args {
     AutoArgs::Status => Ok(AutonomousCommand::Status),
@@ -74,7 +57,6 @@ fn command(args: AutoArgs) -> Result<AutonomousCommand, SlashArgsRefusal> {
   }
 }
 
-/// A named limit as the autonomous config holds it.
 fn limit(limit: Limit) -> u64 {
   if let Limit::Value(value) = limit {
     value
@@ -83,9 +65,6 @@ fn limit(limit: Limit) -> u64 {
   }
 }
 
-/// The `[autonomous-status: ...]` block: on or off, the continuations the
-/// run made, why the last run stopped; the limits are the run's budget and
-/// the checks the run's acceptance checks.
 #[must_use]
 pub fn format_autonomous_status(status: &AgentAutonomousStatus) -> String {
   let state = if status.enabled { "on" } else { "off" };

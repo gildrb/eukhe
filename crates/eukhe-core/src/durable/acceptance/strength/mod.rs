@@ -23,52 +23,38 @@ use super::evidence::{ran_of, Ran};
 use crate::autonomous::run_gate_command;
 use crate::durable::budget::{BudgetGate, ToolOutcome};
 
-/// The most breaks one measurement runs.
 pub(crate) const MAX_BREAKS: usize = 24;
-/// The most surviving breaks a mark keeps.
 const MAX_SURVIVORS: usize = 8;
-/// The most scratch copies one measurement runs breaks in at once.
 const MAX_COPIES: usize = 4;
-/// The shortest time limit of one break's run.
 const MIN_BREAK_TIMEOUT_MS: u64 = 10_000;
 
-/// What the check must do to pass.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pass {
-  /// A command: exit with this code.
   Exit(u32),
-  /// An until-condition: hold (exit 0).
   Holds,
 }
 
-/// One measurement's question: the check, and the workspace whose changed
-/// lines it breaks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Probe {
   pub(crate) command: String,
   pub(crate) pass: Pass,
   pub(crate) timeout_ms: u64,
-  /// The check's own files: never broken.
   pub(crate) protected: Vec<String>,
   pub(crate) workspace: PathBuf,
   pub(crate) baseline: Option<String>,
-  /// The state the breaks are made from: it also picks the sample.
   pub(crate) at: u64,
 }
 
-/// What one measurement found.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Measurement {
   pub(crate) caught: u64,
   pub(crate) ran: u64,
   pub(crate) planned: u64,
   pub(crate) survivors: Vec<Survivor>,
-  /// Why fewer breaks ran than planned, or why none was planned.
   pub(crate) note: Option<String>,
 }
 
 impl Measurement {
-  /// No break ran out of `planned`, for `note`.
   fn none(planned: usize, note: String) -> Self {
     Self {
       caught: 0,
@@ -84,13 +70,6 @@ fn count(n: usize) -> u64 {
   u64::try_from(n).unwrap_or(u64::MAX)
 }
 
-/// Breaks the code a task changed and runs a check on each break.
-///
-/// The product implementation ([`MutantBreaker`]) works in scratch copies
-/// of the workspace and never writes the user's files; tests script one.
-/// `measure` resolves with what it found (a measurement that could not run
-/// says why in its note), and with `Err` only when `cx` was cancelled:
-/// nothing is recorded then, and the check is measured again.
 pub(crate) trait Breaker: Send + Sync {
   fn measure<'a>(
     &'a self,
@@ -99,8 +78,6 @@ pub(crate) trait Breaker: Send + Sync {
   ) -> BoxFuture<'a, SessionResult<Measurement>>;
 }
 
-/// The product [`Breaker`]: the breaks of [`mutants`] in scratch copies,
-/// each run behind the session's budget.
 pub(crate) struct MutantBreaker {
   pub(crate) budget: Arc<BudgetGate>,
 }
@@ -115,8 +92,6 @@ impl Breaker for MutantBreaker {
   }
 }
 
-/// A file that belongs to the check, not to the code under test: one of
-/// its protected files, or a test file by its path.
 fn check_file(path: &str, protected: &[String]) -> bool {
   const TEST_DIRS: &[&str] = &["test", "tests", "__tests__", "spec", "proof", "proofs"];
   let name = path.rsplit('/').next().unwrap_or(path);
@@ -134,7 +109,6 @@ fn check_file(path: &str, protected: &[String]) -> bool {
     || name == "LAWS.bend"
 }
 
-/// The readable changed files both kinds of probe may break, in diff order.
 fn changed_code<'a>(
   workspace: &'a Path,
   baseline: Option<&str>,
@@ -152,9 +126,6 @@ fn changed_code<'a>(
   )
 }
 
-/// The breaks of the lines the task changed in the code under test, in
-/// file and line order; a Rust file's inline test module (from its
-/// `#[cfg(test)]` on) is the check's.
 fn plan(
   workspace: &Path,
   baseline: Option<&str>,
@@ -179,21 +150,13 @@ fn plan(
   Ok(planned)
 }
 
-/// How one break's run ended.
 enum Outcome {
   Caught,
   Survived,
-  /// It did not run (the budget refused it, the check could not start):
-  /// the measurement is cut short, for this reason.
   NotRun(String),
 }
 
-/// The check run in `dir` behind the budget: what it did, or why it did not
-/// run.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn run_check(
   budget: &Arc<BudgetGate>,
   command: &str,
@@ -221,9 +184,6 @@ async fn run_check(
   }
 }
 
-/// How a break's run ended: a check that passes let the break through; one
-/// that fails, runs past its time or dies caught it; one that could not
-/// start or was cancelled showed nothing.
 fn outcome(pass: Pass, ran: &Ran) -> SessionResult<Outcome> {
   Ok(match (ran.verdict(pass, None)?, ran.evidence) {
     (Verdict::Confirmed, _) => Outcome::Survived,
@@ -235,7 +195,6 @@ fn outcome(pass: Pass, ran: &Ran) -> SessionResult<Outcome> {
   })
 }
 
-/// What one scratch copy's share of the breaks showed.
 #[derive(Default)]
 struct Share {
   caught: u64,
@@ -244,12 +203,7 @@ struct Share {
   note: Option<String>,
 }
 
-/// Run `breaks` one after another in `copy`, each file put back after its
-/// run; stop at the first break that did not run.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn run_share(
   budget: &Arc<BudgetGate>,
   probe: &Probe,
@@ -308,21 +262,12 @@ async fn run_share(
   Ok(share)
 }
 
-/// Remove the compiled cache beside the file at `path` in a scratch copy
-/// (Python's `__pycache__`): a cache keyed by the source's mtime in whole
-/// seconds and its size would run the unbroken code for a break of the
-/// same length written within the same second (`*` to `+`), and the
-/// broken code after the file is put back.
 fn drop_bytecode(path: &Path) {
   if let Some(dir) = path.parent() {
-    // Absent is the usual case; a cache that cannot be removed only
-    // risks the stale run it guards against.
     let _ = std::fs::remove_dir_all(dir.join("__pycache__"));
   }
 }
 
-/// `original` with the line of `mutant` replaced by its text (the line
-/// endings kept).
 fn broken_text(original: &str, mutant: &Mutant) -> String {
   let index = usize::try_from(mutant.line)
     .unwrap_or(usize::MAX)
@@ -336,9 +281,6 @@ fn broken_text(original: &str, mutant: &Mutant) -> String {
   mutants::splice(original, offset, len, &mutant.text)
 }
 
-/// The time limit of one break's run: three times the unbroken run plus
-/// five seconds (a break that loops is caught by it), at least
-/// [`MIN_BREAK_TIMEOUT_MS`], at most the check's own limit.
 fn break_timeout(unbroken_ms: u64, limit_ms: u64) -> u64 {
   unbroken_ms
     .saturating_mul(3)
@@ -347,13 +289,11 @@ fn break_timeout(unbroken_ms: u64, limit_ms: u64) -> u64 {
     .min(limit_ms)
 }
 
-/// How many scratch copies run breaks at once.
 fn copies(planned: usize) -> usize {
   let cores = std::thread::available_parallelism().map_or(1, std::num::NonZero::get);
   (cores / 2).clamp(1, MAX_COPIES).min(planned)
 }
 
-/// A scratch copy of `workspace`, made off the async threads.
 async fn copy_of(workspace: &Path) -> Result<Scratch, String> {
   let workspace = workspace.to_path_buf();
   tokio::task::spawn_blocking(move || scratch::copy(&workspace))
@@ -363,12 +303,7 @@ async fn copy_of(workspace: &Path) -> Result<Scratch, String> {
     .map_err(|error| format!("a scratch copy of the workspace could not be made: {error}"))
 }
 
-/// Measure `probe`'s check: [`plan`], the unbroken run in a first scratch
-/// copy, then the sampled breaks over [`copies`] copies.
-///
 /// # Errors
-///
-/// `cx` was cancelled.
 async fn measure(
   budget: &Arc<BudgetGate>,
   probe: Probe,
@@ -417,7 +352,6 @@ async fn measure(
   let timeout_ms = break_timeout(unbroken_ms, probe.timeout_ms);
   let mut copies_made = vec![first];
   for _ in 1..copies(planned) {
-    // Fewer copies run the same breaks, only slower.
     let Ok(copy) = copy_of(&probe.workspace).await else {
       break;
     };

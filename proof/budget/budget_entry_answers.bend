@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW budget_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (be.req_rt), so the entry answers the model's decision by its encoders, which are the spec's spellings (be.reply).
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

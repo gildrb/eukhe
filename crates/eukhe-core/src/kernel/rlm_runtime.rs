@@ -6,8 +6,6 @@ use crate::models::resolver::{
   canonical_match, model_key, model_reference, suffix_match, unique_or_else,
 };
 
-/// Thinking levels the RLM surface accepts, matching the TS `THINKING_LEVELS`
-/// (`core/thinking-levels.ts`); the values live in `eukhe-types`.
 pub const THINKING_LEVELS: [&str; 7] = ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
 
 const RLM_SUBAGENT_SESSION_NAME_MAX_LENGTH: usize = 64;
@@ -15,7 +13,6 @@ pub const DEFAULT_RLM_MODEL_SEARCH_LIMIT: usize = 8;
 pub const MAX_RLM_MODEL_SEARCH_LIMIT: usize = 20;
 const RLM_MODEL_ERROR_SUGGESTION_LIMIT: usize = 3;
 
-/// One catalog model the search/match helpers work over.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RlmModelInfo {
   pub provider: String,
@@ -30,7 +27,6 @@ impl RlmModelInfo {
   }
 }
 
-/// One search match returned to the kernel.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct RlmModelMatch {
   pub provider: String,
@@ -43,12 +39,7 @@ fn error(operation: &str, message: &str) -> anyhow::Error {
   anyhow::anyhow!("{operation} {message}")
 }
 
-/// Validate the requested subagent session name. `None` when absent.
-///
 /// # Errors
-///
-/// Returns an error, prefixed with `operation`, when the name is empty after
-/// trimming or longer than the subagent name length limit.
 pub fn normalize_requested_rlm_subagent_session_name(
   value: Option<&str>,
   operation: &str,
@@ -67,12 +58,7 @@ pub fn normalize_requested_rlm_subagent_session_name(
   Ok(Some(name.to_string()))
 }
 
-/// Validate the requested thinking level. `None` when absent.
-///
 /// # Errors
-///
-/// Returns an error, prefixed with `operation`, when the level is not one of
-/// the supported thinking levels.
 pub fn normalize_requested_rlm_subagent_thinking_level(
   value: Option<&str>,
   operation: &str,
@@ -91,12 +77,7 @@ pub fn normalize_requested_rlm_subagent_thinking_level(
   Ok(Some(matched))
 }
 
-/// Validate the requested model override. `None` when absent.
-///
 /// # Errors
-///
-/// Returns an error, prefixed with `operation`, when the model override is
-/// empty after trimming.
 pub fn normalize_requested_rlm_subagent_model(
   value: Option<&str>,
   operation: &str,
@@ -109,8 +90,6 @@ pub fn normalize_requested_rlm_subagent_model(
   Ok(Some(model.to_string()))
 }
 
-/// A readable, collision-resistant default name usable as an
-/// agent-message selector, matching the TS product.
 pub fn create_default_rlm_subagent_session_name(prompt: &str, child_id: &str) -> String {
   let prompt_slug = slugify(prompt);
   let id_suffix: String = child_id
@@ -141,9 +120,6 @@ pub fn create_default_rlm_subagent_session_name(prompt: &str, child_id: &str) ->
   format!("subagent-{prompt_part}-{id_suffix}")
 }
 
-/// NFKD-equivalent slug for the practical character space: Latin letters
-/// decompose to their base ASCII letter (dropping diacritics), everything
-/// else collapses into the separator.
 fn slugify(prompt: &str) -> String {
   let mut slug = String::with_capacity(prompt.len());
   let mut last_dash = false;
@@ -195,8 +171,6 @@ const LATIN_BASES: &[(u32, u32, char)] = &[
 ];
 
 fn latin_base(ch: char) -> Option<char> {
-  // to_lowercase() handles non-ASCII uppercase accents; to_ascii_lowercase
-  // leaves them untouched.
   let lowercase = ch.to_lowercase().next().unwrap_or(ch);
   let code = lowercase as u32;
   LATIN_BASES
@@ -212,8 +186,6 @@ fn normalize_model_search_text(value: &str) -> String {
     .collect()
 }
 
-/// Rank and cap model matches the same way `findRlmModelMatches` does:
-/// exact match, then prefix, then substring, then alphabetical order.
 #[must_use]
 pub fn find_rlm_model_matches(
   query: &str,
@@ -230,7 +202,6 @@ pub fn find_rlm_model_matches(
   ranked_models(query, fields, limit)
 }
 
-/// A miss has no rank. Within each match class, selector precedes id and name.
 fn search_rank(query: &str, fields: [&str; 3]) -> Option<usize> {
   if query.is_empty() {
     return Some(0);
@@ -253,8 +224,6 @@ fn search_rank(query: &str, fields: [&str; 3]) -> Option<usize> {
     })
 }
 
-/// Keep only the best `limit` hits. Catalog position breaks ties between
-/// identical selectors, preserving the original stable order.
 pub(crate) fn ranked_models<'a>(
   query: &str,
   models: impl Iterator<Item = (&'a str, &'a str, &'a str)>,
@@ -287,9 +256,6 @@ pub(crate) fn ranked_models<'a>(
     .collect()
 }
 
-/// The single model a short-form reference resolves to: its unique match, or
-/// the fallback when nothing matches. `None` when several match or nothing
-/// resolves, so an ambiguous reference is never auto-resolved.
 #[must_use]
 pub fn find_unique_rlm_short_form_model_match<'a>(
   reference: &str,
@@ -305,12 +271,7 @@ pub fn find_unique_rlm_short_form_model_match<'a>(
   unique_or_else(models.iter().filter(matches), || fallback.filter(matches))
 }
 
-/// A parent's exact reference needs no catalog. Otherwise the first full
-/// selector wins; a short form must be unique before inheriting a parent.
-///
 /// # Errors
-///
-/// An unknown or ambiguous selector, with the closest available models.
 pub fn resolve_rlm_catalog_reference(
   reference: &str,
   target: &str,
@@ -355,8 +316,6 @@ pub fn resolve_rlm_catalog_reference(
   })
 }
 
-/// Rejection message for an unresolved model reference, with the expected
-/// selector form and close matches.
 #[must_use]
 pub fn format_rlm_model_unavailable_error(
   reference: &str,
@@ -384,7 +343,6 @@ fn unavailable_message(reference: &str, target: &str, suggestions: Vec<RlmModelM
   message
 }
 
-/// Parse the `kwargs` object of a kernel host request. Missing -> empty.
 pub fn kwargs_from_payload(payload: &Value) -> serde_json::Map<String, Value> {
   payload
     .get("kwargs")

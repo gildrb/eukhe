@@ -19,7 +19,6 @@ use serde_json::{json, Value};
 
 const PROMPT: &str = "after the disk came back";
 const ANSWER: &str = "answered again";
-/// The session re-attach window's test seam (`interactive/reconnect.rs`).
 const RECONNECT_WINDOW_ENV: &str = "EUKHE_TEST_SESSION_RECONNECT_WINDOW_MS";
 
 fn response(id: &str, command: &str, data: &Value) -> Value {
@@ -35,8 +34,6 @@ fn frame(header: &Value, payload: &Value) -> Vec<u8> {
   .expect("encode frame")
 }
 
-/// The session worker behind the direct link: hello, `peer_auth`, the
-/// attach, then it dies (closes the link) and never comes back.
 fn serve_worker(listener: &UnixListener, died: &AtomicBool) {
   let (mut stream, _) = listener.accept().expect("worker accept");
   stream
@@ -88,10 +85,6 @@ fn serve_worker(listener: &UnixListener, died: &AtomicBool) {
   let _ = stream.shutdown(std::net::Shutdown::Both);
 }
 
-/// The supervisor: it serves the session over a direct link until the
-/// worker dies, refuses the one re-attach attempt the client's window
-/// allows (by the active id, then by the durable id), then serves the
-/// session again and answers its prompt.
 // One scripted supervisor (the request loop and its reachability state);
 // split, its arms would lose the state they share.
 #[allow(clippy::too_many_lines)]
@@ -110,7 +103,6 @@ fn serve_supervisor(listener: &UnixListener, worker_socket: &Path, died: &Atomic
       "serverCapabilities": ["direct_peer_transport"],
       "clientId": "mock",
   }));
-  // The attaches refused since the worker died: the first attempt's two.
   let mut refused = 0_u32;
   let mut reader = BufReader::new(stream);
   let mut line = String::new();
@@ -221,9 +213,7 @@ fn serve_supervisor(listener: &UnixListener, worker_socket: &Path, died: &Atomic
 
 #[test]
 fn a_submit_after_the_reattach_window_reattaches_and_is_answered() {
-  // The ambient TMUX variable adds a startup notice to the transcript.
   std::env::remove_var("TMUX");
-  // The window allows one re-attach attempt; each test is its own process.
   std::env::set_var(RECONNECT_WINDOW_ENV, "0");
   let dir = tempfile::TempDir::new().expect("temp dir");
   let socket = dir.path().join("tui.sock");

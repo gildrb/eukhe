@@ -1,10 +1,3 @@
-# eukhe: lemmas of the cvar_layers proofs: whatever the entry's decoder
-# reads is the laws' spelling of what it read (laws/cvar_layers.bend
-# spell_*), then its rest, and every number of it fits the wire. Stage by
-# stage with the wire's exactness laws (wire_nat_exact, wire_bool_exact,
-# wire_nat_decoded_fits): an unknown tag reads Bad; a list's count is its
-# length (as proof/cvar/base/read.bend).
-
 import Base
 import ../../../bend/cvar.bend as Cv
 import ../../../bend/ffi_cvar_layers.bend as FCL
@@ -17,17 +10,12 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def clr.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# n read with a count of 1 + m is a list of length 1 + m
 def clr.len(-A: Data, -xs: List<&2, A>, -m: Nat, -G: Nat -> Type, g: G(1n+m), e: {List.length(&2, A, xs) == 1n+m : Nat}) -> G(List.length(&2, A, xs)):
   %Equal.sym(Nat, List.length(&2, A, xs), 1n+m, e) : G(_)
   g
-
-# Values
-# ------
 
 def clr.Val(s: String, d: Wr.Dec<Cv.Val>) -> Type:
   match d:
@@ -64,12 +52,8 @@ def clr.val.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a value read is spelled and fits
 def clr.val(+s: String) -> clr.Val(s, FCL.get_val(s)):
   clr.val.go(s, Wr.get_nat(s), {==})
-
-# Types, scopes, layers, flags
-# ----------------------------
 
 def clr.Ty(s: String, d: Wr.Dec<Cv.Ty>) -> Type:
   match d:
@@ -78,7 +62,6 @@ def clr.Ty(s: String, d: Wr.Dec<Cv.Ty>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a ty read is spelled
 def clr.ty(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> clr.Ty(s, FCL.get_ty.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -99,7 +82,6 @@ def clr.Scope(s: String, d: Wr.Dec<Cv.Scope>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a scope read is spelled
 def clr.scope(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> clr.Scope(s, FCL.get_scope.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -120,7 +102,6 @@ def clr.Layer(s: String, d: Wr.Dec<Cv.Layer>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a layer read is spelled
 def clr.layer(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> clr.Layer(s, FCL.get_layer.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -141,7 +122,6 @@ def clr.Flag(s: String, d: Wr.Dec<Cv.Flag>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a flag read is spelled
 def clr.flag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> clr.Flag(s, FCL.get_flag.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -154,9 +134,6 @@ def clr.flag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
           Unit{}
     case Wr.Bad{}:
       Unit{}
-
-# Declarations
-# ------------
 
 def clr.Decl(s: String, d: Wr.Dec<Cv.Decl>) -> Type:
   match d:
@@ -209,14 +186,9 @@ def clr.decl.id(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a declaration read is spelled and fits
 def clr.decl(+s: String) -> clr.Decl(s, FCL.get_decl(s)):
   clr.decl.id(s, Wr.get_nat(s), {==})
 
-# Declaration lists
-# -----------------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def clr.decls.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.Decl>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -278,12 +250,8 @@ def clr.decls.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# a list of declarations read is spelled and fits
 def clr.decls(+s: String) -> clr.Decls(s, FCL.get_decls(Wr.get_nat(s))):
   clr.decls.top(s, Wr.get_nat(s), {==})
-
-# Sets
-# ----
 
 def clr.Bind(s: String, d: Wr.Dec<Cv.Bind>) -> Type:
   match d:
@@ -308,14 +276,9 @@ def clr.bind.id(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a set read is spelled and fits
 def clr.bind(+s: String) -> clr.Bind(s, FCL.get_bind(s)):
   clr.bind.id(s, Wr.get_nat(s), {==})
 
-# Set lists
-# ---------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def clr.binds.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.Bind>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -377,12 +340,8 @@ def clr.binds.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<N
     case Wr.Bad{}:
       Unit{}
 
-# a list of sets read is spelled and fits
 def clr.binds(+s: String) -> clr.Binds(s, FCL.get_binds(Wr.get_nat(s))):
   clr.binds.top(s, Wr.get_nat(s), {==})
-
-# Agents
-# ------
 
 def clr.Ag(s: String, d: Wr.Dec<Cv.Ag>) -> Type:
   match d:
@@ -407,14 +366,9 @@ def clr.ag.profile(+s: String, d: Wr.Dec<List<&2, Cv.Bind>>, xd: clr.Binds(s, d)
     case Wr.Bad{}:
       Unit{}
 
-# an agent read is spelled and fits
 def clr.ag(+s: String) -> clr.Ag(s, FCL.get_ag(s)):
   clr.ag.profile(s, FCL.get_binds(Wr.get_nat(s)), clr.binds(s))
 
-# Agent lists
-# -----------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def clr.ags.PL(s: String, m: Nat, d: Wr.Dec<List<&2, Cv.Ag>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -476,15 +430,9 @@ def clr.ags.top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a list of agents read is spelled and fits
 def clr.ags(+s: String) -> clr.Ags(s, FCL.get_ags(Wr.get_nat(s))):
   clr.ags.top(s, Wr.get_nat(s), {==})
 
-# Requests
-# --------
-
-# the request a spelled as the grammar spells it, then rest (spell_ask is
-# this with nothing after it: clr.ask_onto_nil)
 def clr.ask_onto(a: FCL.Ask, rest: String) -> String:
   match a:
     case FCL.AskRegistry{ds}:
@@ -522,7 +470,6 @@ def clr.Ask(s: String, d: Wr.Dec<FCL.Ask>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# 0: the registry
 def clr.ask.reg(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d: Wr.Dec<List<&2, Cv.Decl>>, xd: clr.Decls(s0, d)) -> clr.Ask(s, FCL.get_reg(d)):
   match d:
     case Wr.Got{+ds, +s1}:
@@ -531,7 +478,6 @@ def clr.ask.reg(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}
     case Wr.Bad{}:
       Unit{}
 
-# 1: the values
 def clr.ask.vals_fam(+s: String, +ds: List<&2, Cv.Decl>, +c: List<&2, Cv.Bind>, +s2: String, pre: {s == Wr.put_nat(1n, Cl.spell_decls(ds, Cl.spell_binds(c, s2))) : String}, fd: {Cl.decls_fit(ds) == True{} : Bool}, fc: {Cl.binds_fit(c) == True{} : Bool}, d: Wr.Dec<List<&2, Cv.Ag>>, xd: clr.Ags(s2, d)) -> clr.Ask(s, FCL.get_vals.fam(ds, c, d)):
   match d:
     case Wr.Got{+f, +s3}:
@@ -556,7 +502,6 @@ def clr.ask.vals(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String
     case Wr.Bad{}:
       Unit{}
 
-# 2: a toggle
 def clr.ask.tog_id(+s: String, +ds: List<&2, Cv.Decl>, +c: List<&2, Cv.Bind>, +f: List<&2, Cv.Ag>, +l: Cv.Layer, +s4: String, pre: {s == Wr.put_nat(2n, Cl.spell_decls(ds, Cl.spell_binds(c, Cl.spell_ags(f, Cl.spell_layer(l, s4))))) : String}, fd: {Cl.decls_fit(ds) == True{} : Bool}, fc: {Cl.binds_fit(c) == True{} : Bool}, ff: {Cl.ags_fit(f) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s4) == d : Wr.Dec<Nat>}) -> clr.Ask(s, FCL.get_tog.id(ds, c, f, l, d)):
   match d:
     case Wr.Got{+x, +s5}:
@@ -596,7 +541,6 @@ def clr.ask.tog(+s: String, +s0: String, pre: {s == Wr.put_nat(2n, s0) : String}
     case Wr.Bad{}:
       Unit{}
 
-# 3: a check
 def clr.ask.chk_set(+s: String, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +s2: String, pre: {s == Wr.put_nat(3n, Cl.spell_decls(ds, Cl.spell_layer(l, s2))) : String}, fd: {Cl.decls_fit(ds) == True{} : Bool}, d: Wr.Dec<Cv.Bind>, xd: clr.Bind(s2, d)) -> clr.Ask(s, FCL.get_chk.set(ds, l, d)):
   match d:
     case Wr.Got{+b, +s3}:
@@ -620,7 +564,6 @@ def clr.ask.chk(+s: String, +s0: String, pre: {s == Wr.put_nat(3n, s0) : String}
     case Wr.Bad{}:
       Unit{}
 
-# 4: the sets written
 def clr.ask.wr_flag(+s: String, +ds: List<&2, Cv.Decl>, +ss: List<&2, Cv.Bind>, +s2: String, pre: {s == Wr.put_nat(4n, Cl.spell_decls(ds, Cl.spell_binds(ss, s2))) : String}, fd: {Cl.decls_fit(ds) == True{} : Bool}, fs: {Cl.binds_fit(ss) == True{} : Bool}, d: Wr.Dec<Cv.Flag>, xd: clr.Flag(s2, d)) -> clr.Ask(s, FCL.get_wr.flag(ds, ss, d)):
   match d:
     case Wr.Got{+g, +s3}:
@@ -644,7 +587,6 @@ def clr.ask.wr(+s: String, +s0: String, pre: {s == Wr.put_nat(4n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-# 5: a settings document
 def clr.ask.doc_global(+s: String, +ds: List<&2, Cv.Decl>, +m: List<&2, Cv.Bind>, +s2: String, pre: {s == Wr.put_nat(5n, Cl.spell_decls(ds, Cl.spell_binds(m, s2))) : String}, fd: {Cl.decls_fit(ds) == True{} : Bool}, fm: {Cl.binds_fit(m) == True{} : Bool}, d: Wr.Dec<List<&2, Cv.Bind>>, xd: clr.Binds(s2, d)) -> clr.Ask(s, FCL.get_doc.global(ds, m, d)):
   match d:
     case Wr.Got{+g, +s3}:
@@ -690,6 +632,5 @@ def clr.ask.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# a request read is spelled and fits, then its rest
 def clr.ask(+s: String) -> clr.Ask(s, FCL.get_ask(s)):
   clr.ask.go(s, Wr.get_nat(s), {==})

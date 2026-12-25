@@ -17,16 +17,13 @@ use crate::memory::{
   RETRY, SETTLE_TIMEOUT,
 };
 
-/// A compactor call the test answers with the line.
 type Call = oneshot::Sender<String>;
 
-/// A compactor whose every call waits for the test's answer.
 struct Gated {
   calls: mpsc::UnboundedSender<Call>,
 }
 
 impl Summarizer for Gated {
-  /// A whole-reply model: its response starts with the test's answer.
   fn complete(&self, _context: Context, mut started: ResponseStarted) -> SummarizerFuture {
     let (answer, line) = oneshot::channel();
     let asked = self.calls.send(answer);
@@ -39,11 +36,8 @@ impl Summarizer for Gated {
   }
 }
 
-/// A compactor call the test starts (its response's first event) and
-/// answers with the line.
 type StagedCall = (ResponseStarted, Call);
 
-/// A compactor whose every call hands the test its start and its answer.
 struct Staged {
   calls: mpsc::UnboundedSender<StagedCall>,
 }
@@ -80,9 +74,6 @@ async fn staged_pair(dir: &tempfile::TempDir) -> (Memory, mpsc::UnboundedReceive
   (memory, asked)
 }
 
-/// Two compactions on one new cache prefix: the second waits for the
-/// first, and goes once the first's response starts, before its line is
-/// done (§3.3).
 #[tokio::test]
 async fn a_waiting_compaction_goes_once_the_writers_response_starts() {
   let dir = tempfile::tempdir().unwrap();
@@ -98,10 +89,6 @@ async fn a_waiting_compaction_goes_once_the_writers_response_starts() {
   assert_eq!((alone, first_open), (true, true));
 }
 
-/// A closing session lets the running calls finish (stopped, the next
-/// process would send them again) and starts none: the merge their lines
-/// make ready waits. A turn that waits again opens the chat back up.
-/// The lines together pass [`NODE`]: their merge is a model call.
 #[tokio::test]
 async fn a_closing_session_finishes_the_running_calls_and_starts_none() {
   let dir = tempfile::tempdir().unwrap();
@@ -113,8 +100,6 @@ async fn a_closing_session_finishes_the_running_calls_and_starts_none() {
   let close = tokio::spawn(async move { closing.finish_calls(Duration::from_secs(30)).await });
   tokio::time::sleep(Duration::from_millis(100)).await;
   let waited = !close.is_finished();
-  // The call held back for the first one's prefix was admitted before
-  // the close: it runs, and the close waits for it too.
   started.signal();
   let (_, second) = within(asked.recv()).await.unwrap();
   let line = |c: &str| c.repeat(NODE / 2 + 1);
@@ -130,8 +115,6 @@ async fn a_closing_session_finishes_the_running_calls_and_starts_none() {
   merge.send(line("m")).unwrap();
 }
 
-/// A turn that waits for the whole view: its lines become due, so the
-/// compactor builds them (nothing is built before a request asks).
 fn wait_for_the_view(memory: &Memory) -> tokio::task::JoinHandle<anyhow::Result<RenderedView>> {
   let memory = memory.clone();
   tokio::spawn(async move { memory.settled_history(SETTLE_TIMEOUT, 0).await })
@@ -145,8 +128,6 @@ async fn settled_text(memory: &Memory) -> String {
     .text
 }
 
-/// One chat seen by three handles in this process: the owner, then two
-/// clients on its socket (as other processes would be).
 struct Chat {
   owner: Memory,
   first: Memory,
@@ -181,24 +162,16 @@ async fn open() -> Chat {
   }
 }
 
-/// Fail instead of hanging when a step never comes.
 async fn within<F: Future>(future: F) -> F::Output {
   tokio::time::timeout(Duration::from_secs(30), future)
     .await
     .expect("the step comes")
 }
 
-/// A message too long to be its own line: the compactor must summarize it.
 fn long(id: u64) -> String {
   format!("message {id}: {}", "x".repeat(NODE))
 }
 
-/// One runtime thread, so every step below happens in a fixed order: the
-/// compactor's answer runs the node's build to its end (the line reaches
-/// the owner) before the appending client's frame leaves, so each append
-/// reaches the owner right after the line that settles the view: exactly
-/// where a render separate from the settling step shows the appended
-/// message unsummarized.
 #[tokio::test(flavor = "current_thread")]
 async fn a_settled_view_never_shows_a_placeholder_while_another_client_appends() {
   let mut chat = open().await;
@@ -213,7 +186,6 @@ async fn a_settled_view_never_shows_a_placeholder_while_another_client_appends()
       futures::poll!(view.as_mut()).is_pending(),
       "message {id} is not summarized yet"
     );
-    // Once this answers, the wait is registered at the owner.
     chat.first.status().await.unwrap();
     let call = within(chat.calls.recv())
       .await
@@ -231,9 +203,6 @@ async fn a_settled_view_never_shows_a_placeholder_while_another_client_appends()
   }
 }
 
-/// Runtime files and the view cache stay out of the chat's history (an
-/// ignore file from before one existed gets its line, and a view a chat
-/// committed before is untracked).
 #[test]
 fn a_commit_keeps_runtime_files_and_the_view_cache_out() {
   let dir = tempfile::tempdir().unwrap();
@@ -249,7 +218,6 @@ fn a_commit_keeps_runtime_files_and_the_view_cache_out() {
     assert!(output.status.success(), "git {args:?}: {output:?}");
     String::from_utf8(output.stdout).unwrap()
   };
-  // A throwaway repository, with its own identity.
   git(&["init", "-q"]);
   git(&["config", "user.name", "eukhe test"]);
   git(&["config", "user.email", "test@eukhe.invalid"]);
@@ -278,8 +246,6 @@ fn no_model() -> Arc<Scripted> {
   Scripted::with(Vec::new())
 }
 
-/// A compactor request: its system prompt, its tools' names, and its text
-/// blocks with whether each carries a cache mark.
 type RequestShape = (Option<String>, Vec<String>, Vec<(String, bool)>);
 
 fn request_texts(context: &Context) -> impl Iterator<Item = (&str, bool)> {
@@ -310,8 +276,6 @@ fn request_shape(context: &Context) -> RequestShape {
   (context.system_prompt.clone(), tools, texts)
 }
 
-/// Short messages are their own lines (no model call), and so is the
-/// merge of two short lines; `zoom` opens lines and messages.
 #[tokio::test]
 async fn short_messages_are_their_own_lines() {
   let dir = tempfile::tempdir().unwrap();
@@ -354,11 +318,6 @@ async fn short_messages_are_their_own_lines() {
   assert_eq!(summarizer.requests(), Vec::new());
 }
 
-/// Every compactor call sends the compactor's own system prompt and no
-/// tools, then its own view up to its node (only built lines,
-/// `id+n|text`), then the task, marked as the request's end; messages
-/// compress in parallel. The view then shows the model's lines, the
-/// message stays one zoom away.
 #[tokio::test]
 async fn compactions_send_their_own_prompt_and_see_built_lines_only() {
   let dir = tempfile::tempdir().unwrap();
@@ -371,8 +330,6 @@ async fn compactions_send_their_own_prompt_and_see_built_lines_only() {
   ]);
   let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
   let long = |c: &str| c.repeat(NODE);
-  // One step logs both, so neither node waits for the other; a turn
-  // makes them due, and their merge follows once both are built.
   memory
     .import(vec![echo(long("x")), echo(long("y\n"))])
     .await
@@ -392,8 +349,6 @@ async fn compactions_send_their_own_prompt_and_see_built_lines_only() {
       texts,
     )
   };
-  // Both messages compressed at once: the second did not wait for the
-  // first, and saw no line of it.
   let (line_0, line_1) = (
     memory.zoom(0, 2).await.unwrap().text,
     rendered.lines().nth(2).unwrap().to_string(),
@@ -431,7 +386,6 @@ async fn compactions_send_their_own_prompt_and_see_built_lines_only() {
   );
 }
 
-/// `date(id)`: the stored date as local date and time.
 #[tokio::test]
 async fn dates_read_as_local_date_and_time() {
   let dir = tempfile::tempdir().unwrap();
@@ -464,9 +418,6 @@ async fn dates_read_as_local_date_and_time() {
   );
 }
 
-/// The view is the fold of the logs and `view.json` only its cache: an
-/// old chat's saved view is imported once as logged merges, and deleting
-/// `view.json` afterwards reproduces the identical view.
 #[tokio::test]
 async fn deleting_the_saved_view_reproduces_the_identical_view() {
   let dir = tempfile::tempdir().unwrap();
@@ -477,8 +428,6 @@ async fn deleting_the_saved_view_reproduces_the_identical_view() {
     }
     memory.settled_history(SETTLE_TIMEOUT, 0).await.unwrap();
   }
-  // A chat from before the merges were logged: its view merged the
-  // first four messages (every node is built: short lines are free).
   std::fs::write(dir.path().join(VIEW_FILE), "[[2,0],[0,4]]").unwrap();
   let imported = {
     let memory = Memory::open(dir.path(), no_model()).await.unwrap();
@@ -510,9 +459,6 @@ async fn owner_and_client(dir: &std::path::Path) -> (Memory, Memory) {
   (owner, client)
 }
 
-/// A subscriber sees each step's built nodes, from the owner and across
-/// the socket alike: here the one step of a turn's wait, which builds both
-/// lines (free) and then the merge they make ready.
 #[tokio::test]
 async fn subscribers_see_the_lines_each_step_builds() {
   let dir = tempfile::tempdir().unwrap();
@@ -544,8 +490,6 @@ async fn subscribers_see_the_lines_each_step_builds() {
   );
 }
 
-/// A second handle is the owner's client; when the owner goes, it takes
-/// the chat over and the ids go on.
 #[tokio::test]
 async fn a_second_handle_is_a_client_and_takes_over() {
   let dir = tempfile::tempdir().unwrap();
@@ -580,11 +524,6 @@ fn leave_stale_socket(path: &std::path::Path) {
   dead.bind(&socket2::SockAddr::unix(path).unwrap()).unwrap();
 }
 
-/// A socket that refuses connections is stale (its owner died): the next
-/// process takes it over. The fixture binds without listening, so a connect
-/// is refused even while a concurrent test's `fork` holds a descriptor
-/// copy (a bound-then-dropped listener would keep accepting through such a
-/// copy until the child's `exec`).
 #[cfg(unix)]
 #[tokio::test]
 async fn a_stale_socket_is_taken_over() {
@@ -596,9 +535,6 @@ async fn a_stale_socket_is_taken_over() {
   assert!(memory.owns().await);
 }
 
-/// A chat dir whose `lock` path is past every endpoint name limit (108
-/// bytes), with the agent dir (whose run dir holds the short endpoints)
-/// set to a fresh short dir. Nextest runs each test in its own process.
 fn long_chat_dir() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf) {
   let root = tempfile::tempdir().unwrap();
   let dir = root
@@ -613,9 +549,6 @@ fn long_chat_dir() -> (tempfile::TempDir, tempfile::TempDir, std::path::PathBuf)
   (root, agent, dir)
 }
 
-/// A `lock` too long to name an endpoint still has one owner, at a short
-/// endpoint in the run dir, whose client reaches it and takes over when
-/// it goes.
 #[tokio::test]
 async fn a_chat_with_a_long_lock_path_has_one_reachable_owner() {
   let (_root, agent, dir) = long_chat_dir();
@@ -634,8 +567,6 @@ async fn a_chat_with_a_long_lock_path_has_one_reachable_owner() {
   check_takeover(owner, client).await;
 }
 
-/// A long `lock` linking to a socket that refuses connections (its owner
-/// died) is taken over.
 #[cfg(unix)]
 #[tokio::test]
 async fn a_long_lock_linking_to_a_stale_socket_is_taken_over() {
@@ -674,9 +605,6 @@ async fn a_resent_append_is_written_once() {
   );
 }
 
-/// A keyed append is written once per key, across an owner restart too:
-/// the key rides on the logged line, and a key at or below its scope's
-/// newest is answered without a write. Other scopes count on their own.
 #[tokio::test]
 async fn a_keyed_append_is_written_once_across_owner_restarts() {
   async fn keyed(memory: &Memory, kind: Kind, text: &str, scope: &str, seq: u64) -> KeyedAppend {
@@ -725,9 +653,6 @@ async fn a_keyed_append_is_written_once_across_owner_restarts() {
   assert_eq!(memory.status().await.unwrap().messages, 5);
 }
 
-/// `zoom(id, 1)` gives message id whole, with its images (§5), across an
-/// owner restart too; a message without images (every message of an old
-/// log) gives none, and lines never carry images.
 #[tokio::test]
 async fn a_message_zoomed_whole_comes_with_its_images() {
   let dir = tempfile::tempdir().unwrap();
@@ -778,8 +703,6 @@ async fn a_message_zoomed_whole_comes_with_its_images() {
   );
 }
 
-/// Images saved for a message whose line never got written (a crash in
-/// between) never reach the message that takes its id.
 #[tokio::test]
 async fn images_of_an_unlogged_message_never_reach_the_next_one() {
   let dir = tempfile::tempdir().unwrap();
@@ -803,10 +726,6 @@ async fn images_of_an_unlogged_message_never_reach_the_next_one() {
   );
 }
 
-/// A failed node is reported, then left alone while the chat is idle: no
-/// call goes out however long nothing happens. A turn's wait tries it
-/// again at once, then every [`RETRY`] while the turn waits, with no
-/// backoff, until it is built.
 #[tokio::test(start_paused = true)]
 async fn a_failed_node_is_tried_again_only_for_a_waiting_turn() {
   let dir = tempfile::tempdir().unwrap();
@@ -817,16 +736,11 @@ async fn a_failed_node_is_tried_again_only_for_a_waiting_turn() {
   ]);
   let memory = Memory::open(dir.path(), summarizer.clone()).await.unwrap();
   memory.append(Kind::Echo, &"y".repeat(NODE)).await.unwrap();
-  // A turn makes the line due and stops waiting once its call went out.
   let turn = wait_for_the_view(&memory);
   summarizer.requested(1).await;
   turn.abort();
-  // Once the owner answers, it has handled the failure: a retry it
-  // scheduled counts from now.
   let failed = memory.status().await.unwrap();
   tokio::time::sleep(RETRY * 3).await;
-  // Once the owner answers again, a retry due in the idle time has
-  // started its call; the yield runs it.
   memory.status().await.unwrap();
   tokio::task::yield_now().await;
   assert_eq!(
@@ -857,8 +771,6 @@ async fn a_failed_node_is_tried_again_only_for_a_waiting_turn() {
   assert_eq!(memory.status().await.unwrap().last_error, None);
 }
 
-/// The owner's compactor calls end with it: a call still waiting for the
-/// model is dropped when the last handle goes.
 #[tokio::test]
 async fn a_stopped_owner_drops_its_running_compactor_calls() {
   let dir = tempfile::tempdir().unwrap();
@@ -876,16 +788,12 @@ async fn a_stopped_owner_drops_its_running_compactor_calls() {
   within(call.closed()).await;
 }
 
-/// Append one message and return its expected view without a model reply.
 async fn append_echo(memory: &Memory, text: &str) -> String {
   memory.append(Kind::Echo, text).await.unwrap();
   let message = format!("echo: {text}");
   format!("<chat>\n0+1|{}\n</chat>", cut(&message))
 }
 
-/// A node whose calls keep failing is built from its input, cut to
-/// [`NODE`] bytes, at its third failure: the waiting turn gets a line
-/// that fits, not an error, and the node is not tried again.
 #[tokio::test(start_paused = true)]
 async fn a_node_that_keeps_failing_is_built_from_its_input() {
   let dir = tempfile::tempdir().unwrap();
@@ -902,8 +810,6 @@ async fn a_node_that_keeps_failing_is_built_from_its_input() {
   assert_eq!(memory.status().await.unwrap().last_error, None);
 }
 
-/// A model whose every call fails; its [`FAILURES`]-th call first moves
-/// the message log away, so no message can be read from then on.
 struct LosesTheLog {
   calls: std::sync::atomic::AtomicU32,
   log: std::path::PathBuf,
@@ -919,11 +825,6 @@ impl Summarizer for LosesTheLog {
   }
 }
 
-/// Regression (laws/compactor.bend R10): the failure cap builds a node
-/// from the input its failed call had, with no read, so a log that cannot
-/// be read by then does not keep the node unbuilt. The old cap read the
-/// message again: the node stayed unbuilt and the waiting turn got an
-/// error.
 #[tokio::test(start_paused = true)]
 async fn the_failure_cap_reads_nothing() {
   let dir = tempfile::tempdir().unwrap();
@@ -945,8 +846,6 @@ fn address(line: &str) -> (u64, u64) {
   (id.parse().unwrap(), count.parse().unwrap())
 }
 
-/// The byte budget includes the frame and addresses. Every original is
-/// covered exactly once by an aligned, zoomable range.
 fn check_history(view: &RenderedView) {
   assert!(view.text.len() <= 128_000);
   assert!(!view.text.contains(PLACEHOLDER));
@@ -963,10 +862,6 @@ fn check_history(view: &RenderedView) {
   assert_eq!(end, view.messages);
 }
 
-/// A turn whose message the model never summarizes gets the view at its
-/// deadline, the line shown as the message cut to [`NODE`] bytes: never
-/// an error, never a placeholder (H2.3). The deadline runs on the owner
-/// thread's clock, so this test runs in real time.
 #[tokio::test]
 async fn a_turn_gets_the_view_by_its_deadline_when_the_model_never_answers() {
   let dir = tempfile::tempdir().unwrap();
@@ -983,8 +878,6 @@ async fn a_turn_gets_the_view_by_its_deadline_when_the_model_never_answers() {
     format!("<chat>\n0+1|{PLACEHOLDER}\n</chat>")
   );
 
-  // At 248 previews only the framing and addresses push us over;
-  // at 257 the previews alone exceed the budget.
   memory
     .import((1..=256).map(|id| echo(long(id))).collect())
     .await
@@ -998,7 +891,6 @@ async fn a_turn_gets_the_view_by_its_deadline_when_the_model_never_answers() {
     assert!(view.text.contains(&format!("message {}:", end - 1)));
     assert!(!view.text.contains("Beppu"));
 
-    // Follow the topic cue at each level, not a known message id.
     let japan = |text: &str| {
       let line = text.lines().find(|line| line.contains("Japan")).unwrap();
       address(line)
@@ -1017,8 +909,6 @@ async fn a_turn_gets_the_view_by_its_deadline_when_the_model_never_answers() {
   }
 }
 
-/// A model that answers with thinking only (an empty line) still gives a
-/// line that fits: the message cut to [`NODE`] bytes, after one call.
 #[tokio::test(start_paused = true)]
 async fn an_empty_reply_still_gives_a_line_that_fits() {
   let dir = tempfile::tempdir().unwrap();
@@ -1029,15 +919,11 @@ async fn an_empty_reply_still_gives_a_line_that_fits() {
   assert_eq!(summarizer.requests().len(), 1);
 }
 
-/// A provider that serves one request at a time, as a local model does: a
-/// merge takes the slot and never answers; a message's summary answers
-/// [`leaf`]. Each call reports whether it is a merge.
 struct OneSlot {
   slot: Arc<tokio::sync::Semaphore>,
   calls: mpsc::UnboundedSender<bool>,
 }
 
-/// A summary line: two of them are too long to be their own merge.
 fn leaf() -> String {
   "l".repeat(NODE / 2 + 1)
 }
@@ -1058,10 +944,6 @@ impl Summarizer for OneSlot {
   }
 }
 
-/// The incident (H2.1): on a one-slot provider a merge call holds the
-/// slot, and the line a turn needs waits behind it. A waiting turn stops
-/// the merge, so the needed line goes at once; the stopped merge is no
-/// failure and starts again once the view is settled.
 #[tokio::test]
 async fn a_waiting_turn_stops_a_merge_that_holds_the_slot() {
   let dir = tempfile::tempdir().unwrap();
@@ -1077,8 +959,6 @@ async fn a_waiting_turn_stops_a_merge_that_holds_the_slot() {
   .unwrap();
   memory.append(Kind::User, &long(0)).await.unwrap();
   memory.append(Kind::User, &long(1)).await.unwrap();
-  // A first turn makes both lines due; once they are built, their merge
-  // starts.
   within(memory.settled_history(Duration::from_secs(3600), 0))
     .await
     .unwrap();
@@ -1086,8 +966,6 @@ async fn a_waiting_turn_stops_a_merge_that_holds_the_slot() {
   for _ in 0..3 {
     kinds.push(within(asked.recv()).await.unwrap());
   }
-  // The merge of the two lines runs and holds the slot; the third
-  // message's summary queues behind it.
   memory.append(Kind::User, &long(2)).await.unwrap();
   let view = within(memory.settled_history(Duration::from_secs(3600), 0))
     .await
@@ -1106,8 +984,6 @@ async fn a_waiting_turn_stops_a_merge_that_holds_the_slot() {
   );
 }
 
-/// Regression: a client's settled render with a huge
-/// `memory.settleTimeoutMs` panicked adding its reply deadline to now.
 #[tokio::test]
 async fn a_huge_settle_timeout_does_not_overflow_the_reply_deadline() {
   let deadline = Some(
@@ -1120,25 +996,16 @@ async fn a_huge_settle_timeout_does_not_overflow_the_reply_deadline() {
   assert_eq!(super::answered(deadline, async { 7 }).await.unwrap(), 7);
 }
 
-/// A compactor line long enough that a few hundred of them pass the
-/// view's ceiling, unique per call.
 fn line(n: u64) -> String {
   format!("{n:06} {}", "l".repeat(NODE - 64))
 }
 
-/// Counts the steps the chat takes: an append landed, a turn got its
-/// view, the owner built lines.
 type Steps = Arc<tokio::sync::watch::Sender<u64>>;
 
 fn step(steps: &Steps) {
   steps.send_modify(|count| *count += 1);
 }
 
-/// Fail instead of hanging when the chat stops moving. `future` takes as
-/// long as its steps do: every append and every built line is fsynced on
-/// the owner's one thread, and on a loaded disk the ~1500 fsyncs of the
-/// test below take longer than any fixed bound for a whole phase. A
-/// healthy chat never goes 30 s without a step; a hung one does.
 async fn unless_stalled<F: Future>(
   steps: &mut tokio::sync::watch::Receiver<u64>,
   future: F,
@@ -1156,14 +1023,6 @@ async fn unless_stalled<F: Future>(
   }
 }
 
-/// The planner's events race (H2, §3.2, §4): three handles append from
-/// their own tasks on a multi-threaded runtime while a fourth task answers
-/// the compactor's calls in bursts, newest first, and two turns wait for
-/// the view between appends. Whatever order the owner sees messages,
-/// finished calls, waits and their stops in, every view a waiting turn
-/// gets is settled; once a merge is built, the next message's batch (the
-/// view is past its ceiling) merges; and the view reloaded from the logs
-/// alone is the live one.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn turns_wait_while_calls_finish_in_any_order() {
   let Chat {
@@ -1193,7 +1052,6 @@ async fn turns_wait_while_calls_finish_in_any_order() {
         burst.push(call);
       }
       for call in burst.into_iter().rev() {
-        // A call the owner stopped is gone: its answer goes nowhere.
         let _ = call.send(line(n));
         n += 1;
       }
@@ -1267,7 +1125,6 @@ async fn turns_wait_while_calls_finish_in_any_order() {
   .unwrap();
   check_history(&last);
   let status = owner.status().await.unwrap();
-  // The step counter's subscription holds the owner too.
   builds.abort();
   let _ = builds.await;
   drop((owner, first, second));

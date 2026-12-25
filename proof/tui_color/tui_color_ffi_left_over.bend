@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tui_color_ffi_left_over
-# The request reads back with the left-over input as its rest
-# (LA.tcf.dec); a rest that is not empty fails the end check.
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/wire.bend as Wr

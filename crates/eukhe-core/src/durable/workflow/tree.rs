@@ -1,5 +1,3 @@
-//! Workflow tree facts, scope ownership, budget allocation and handback.
-
 use std::path::PathBuf;
 
 use eukhe_bend::rules::agent_tree::{Lim, Patch};
@@ -8,8 +6,6 @@ use serde_json::{json, Map, Value};
 
 use super::batch::{Batch, LeafPlace, Limit, Room};
 
-/// A writing scope has at least one path and no blank paths. Script calls
-/// trim them; kernel callers retain the original spelling in the task line.
 pub(super) fn scope(value: &Value, spelling: impl Fn(&str) -> &str) -> Option<Vec<String>> {
   let paths = value.as_array().filter(|paths| !paths.is_empty())?;
   paths
@@ -21,27 +17,18 @@ pub(super) fn scope(value: &Value, spelling: impl Fn(&str) -> &str) -> Option<Ve
     .collect()
 }
 
-/// The session's write scope and the room a new batch gets in it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
   pub(crate) write_scope: Vec<String>,
-  /// The session's workspace root, for resolving absolute scope paths.
   pub(crate) cwd: Option<PathBuf>,
   pub(crate) room: Room,
 }
 
-/// Why a facts reply does not read.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("rlm.tree_facts: {0}")]
 pub(crate) struct FactsError(&'static str);
 
-/// The facts of an `rlm.tree_facts` reply. The batch's root sits one
-/// level below the session; its limit is the session's free less the
-/// tenth the session keeps for itself.
-///
 /// # Errors
-///
-/// A missing or mistyped field.
 pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
   let Some(list) = reply.get("writeScope").and_then(Value::as_array) else {
     return Err(FactsError("writeScope must be a list"));
@@ -87,7 +74,6 @@ pub(crate) fn facts(reply: &Value) -> Result<Facts, FactsError> {
   })
 }
 
-/// Read a budget amount in its ledger units, matching child allocation.
 #[expect(
   clippy::cast_precision_loss,
   clippy::cast_possible_truncation,
@@ -120,19 +106,14 @@ fn budget_value(key: &str, amount: u64) -> Value {
   }
 }
 
-/// The durable key of a writing batch.
 pub(crate) fn batch_key(run_id: &str, batch: u32) -> String {
   format!("{run_id}:{batch}")
 }
 
-/// The nodes a batch of `agents` writing agents holds: its leaves and
-/// its integrators.
 pub(crate) fn nodes(agents: usize) -> u64 {
   u64::try_from(agents.saturating_mul(2).saturating_sub(1)).unwrap_or(u64::MAX)
 }
 
-/// The `node` and `budget` kwargs of a writing leaf's spawn. Its path runs
-/// from the tree's root through its session and the batch's root.
 pub(crate) fn leaf_kwargs(batch: &Batch, place: &LeafPlace) -> Map<String, Value> {
   let path = format!("{}L{}", batch.room.path, place.path);
   let role = if path.ends_with('L') { "left" } else { "right" };
@@ -156,9 +137,6 @@ pub(crate) fn leaf_kwargs(batch: &Batch, place: &LeafPlace) -> Map<String, Value
   kwargs
 }
 
-/// What a writing agent's children wrote: the patch over the batch's
-/// units, and the paths that came back as conflicts (written outside the
-/// agent's scope, or changed by both sides).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Written {
   pub(crate) patch: Patch,
@@ -179,8 +157,6 @@ fn patch(value: Option<&Value>) -> Patch {
     .unwrap_or_default()
 }
 
-/// What the settled child of an `rlm.answer` state wrote: its scoped
-/// hand-back when it finished, its unapplied patch when it failed.
 pub(crate) fn written(state: &Value) -> Written {
   if let Some(handback) = state
     .get("scopedHandback")
@@ -202,8 +178,6 @@ pub(crate) fn written(state: &Value) -> Written {
 }
 
 impl Written {
-  /// This and a later child's writes of the same agent: per unit the
-  /// later version where it wrote one; the conflicts of both.
   pub(crate) fn then(self, later: Written) -> Written {
     let units = self.patch.len().max(later.patch.len());
     let patch = (0..units)
@@ -225,7 +199,6 @@ impl Written {
     Written { patch, conflicts }
   }
 
-  /// The batch end of this agent: its patch over `units` units.
   pub(crate) fn patch_over(&self, units: usize) -> Patch {
     if let 0 = self.patch.len() {
       vec![None; units]

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW run_overflow_compacts_once
-#
-# PROOF: the reply's step is the rule over the grown counts (LA.rk.reply_rule): an overflow compacts when it has a cut and the generation has not compacted.
-
 import Base
 import ../../bend/run/decision.bend as RnDecision
 import ../../bend/run/state.bend as RnState

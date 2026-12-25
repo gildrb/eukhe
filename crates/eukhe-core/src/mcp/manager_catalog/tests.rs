@@ -58,8 +58,6 @@ fn no_user_servers() -> Box<dyn Fn() -> Option<HashMap<String, McpServerConfig>>
 
 fn manager_with_sources(agent_dir: PathBuf, declared: Vec<String>) -> McpManager {
   McpManager::new(McpManagerOptions {
-    // File-backed store in the agent dir: credentials persist across
-    // manager instances like the product paths.
     auth_storage: crate::auth::AuthStorage::create(&agent_dir),
     get_user_servers: no_user_servers(),
     agent_dir: Some(agent_dir),
@@ -188,7 +186,6 @@ fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
   let agent_dir = tempfile::tempdir().expect("tempdir");
   let endpoint_a = "https://service-a.example/mcp";
   let endpoint_b = "https://service-b.example/mcp";
-  // Install a connected record at endpoint A.
   let mut manager = manager_with_local(
     agent_dir.path(),
     &[entry_json("pinned-service", endpoint_a)],
@@ -203,8 +200,6 @@ fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
     ))
     .map_err(|_| ())
     .unwrap();
-  // Make the record connected (a verified handshake in the past) and
-  // store the OAuth grant the handshake proved, bound to endpoint A.
   {
     let mut record = store.get("pinned-service").cloned().unwrap();
     record.status = RecordStatus::Connected;
@@ -233,14 +228,12 @@ fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
       )
       .unwrap();
   }
-  // Re-resolve at endpoint A: the integration serves A.
   manager.refresh();
   assert_eq!(
     manager.integration_endpoint("pinned-service").as_deref(),
     Some(endpoint_a),
     "dispatch config serves the installed endpoint"
   );
-  // The catalog moves to endpoint B.
   let manager = {
     std::mem::drop(manager);
     manager_with_local(
@@ -248,14 +241,11 @@ fn installed_connections_are_endpoint_pinned_across_catalog_url_changes() {
       &[entry_json("pinned-service", endpoint_b)],
     )
   };
-  // The connection keeps its approved endpoint for BOTH dispatch and
-  // management — even though the catalog URL changed.
   assert_eq!(
     manager.integration_endpoint("pinned-service").as_deref(),
     Some(endpoint_a),
     "the pin survives the catalog URL change"
   );
-  // And the record remains manageable: the roster still lists it.
   let roster = manager.connection_roster();
   let pinned = roster
     .iter()
@@ -283,14 +273,12 @@ fn vanished_sources_pin_from_the_record_and_stay_manageable() {
     .map_err(|_| ())
     .unwrap();
   drop(store);
-  // The service leaves the local source.
   let manager = manager_with_local(agent_dir.path(), &[]);
   let pinned = manager
     .service_descriptor("vanished-service")
     .expect("pinned from the record");
   assert!(pinned.pinned_from_record);
   assert_eq!(pinned.transport.endpoint(), Some(endpoint));
-  // Never one-click connectable, but still manageable (roster row).
   assert!(!fresh_mcp_login_allowed(pinned));
   let roster = manager.connection_roster();
   assert!(
@@ -299,7 +287,6 @@ fn vanished_sources_pin_from_the_record_and_stay_manageable() {
       .any(|entry| entry.server == "vanished-service"),
     "the pinned connection stays manageable (verify/disconnect)"
   );
-  // The pinned service is NOT offered as pasteable (it is ready-shaped).
   assert!(!is_pasteable_token_service(pinned));
 }
 
@@ -413,7 +400,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     get_catalog_sources: None,
     probe_override: Some(probe_for_inputs),
   })));
-  // The pre-install view: setup_required with the paste marker.
   let views = {
     let manager = std::sync::Arc::clone(&manager);
     tokio::task::spawn_blocking(move || manager.lock().unwrap().service_catalog_views())
@@ -433,7 +419,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     .setup_hint
     .as_deref()
     .is_some_and(|hint| hint.contains("paste")));
-  // Install: paste a token for the service.
   let inputs = manager
     .lock()
     .unwrap()
@@ -449,7 +434,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     "the token is pinned to the endpoint"
   );
   assert_eq!(install.tool_count, Some(3));
-  // The probe verified exactly the service endpoint with the token.
   let probed = log.lock().unwrap().clone();
   assert_eq!(
     probed,
@@ -482,7 +466,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
   );
   assert_eq!(after.connection_ids, vec!["paste-service".to_string()]);
   assert_eq!(after.tool_count, Some(3));
-  // The roster shows the connection connected and generic.
   let entry = roster
     .iter()
     .find(|entry| entry.server == "paste-service")
@@ -492,7 +475,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     entry.generic,
     "the kernel dispatches it through the generic API"
   );
-  // The credential: typed, bound to the endpoint.
   let credential = credential.expect("credential stored");
   match credential {
     AuthCredential::McpStaticToken {
@@ -504,7 +486,6 @@ async fn paste_flow_installs_a_bearer_token_service_end_to_end() {
     }
     other => panic!("wrong credential type: {other:?}"),
   }
-  // A multi-credential service is NOT pasteable (fail closed).
   let two_cred = serde_json::json!({
       "server": "two-cred", "service": "two-cred", "label": "Two",
       "url": "https://two.example/mcp", "aliases": [],

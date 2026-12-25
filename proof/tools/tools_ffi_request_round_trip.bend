@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tools_ffi_request_round_trip
-
 import Base
 import ../../bend/ffi_tools.bend as FTl
 import ../../bend/tools.bend as Tl
@@ -7,9 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/tools.bend as Tools
 import ../../laws/wire.bend as Wire
 import ../base/wire.bend as LWire
-
-# tools
-# -----
 
 def fe.segs_codes(gs: List<&2, Tl.Seg>) -> {FTl.segs(FTl.codes(gs)) == gs : List<&2, Tl.Seg>}:
   match gs:

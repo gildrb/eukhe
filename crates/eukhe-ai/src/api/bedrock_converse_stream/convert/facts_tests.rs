@@ -20,12 +20,10 @@ fn any_candidate(model: &Model, needles: &[&str]) -> bool {
     .any(|candidate| needles.iter().any(|needle| candidate.contains(needle)))
 }
 
-/// The old id list of native `xhigh` effort and of block binding.
 const NATIVE_XHIGH: [&str; 6] = [
   "opus-4-7", "opus-4-8", "opus-5", "sonnet-5", "haiku-5", "fable-5",
 ];
 
-/// The old effort rule: the id list before the thinking-level map.
 fn old_effort(model: &Model, level: ThinkingLevel) -> String {
   if level == ThinkingLevel::Xhigh && any_candidate(model, &NATIVE_XHIGH) {
     return "xhigh".to_owned();
@@ -44,7 +42,6 @@ fn old_effort(model: &Model, level: ThinkingLevel) -> String {
   .to_owned()
 }
 
-/// The old adaptive-thinking pattern of the rulebook (one family).
 fn old_adaptive(model: &Model) -> bool {
   any_candidate(
     model,
@@ -61,7 +58,6 @@ fn old_adaptive(model: &Model) -> bool {
   )
 }
 
-/// The old prompt-caching rule.
 fn old_prompt_caching(model: &Model, env: Option<&ProviderEnv>) -> bool {
   if !any_candidate(model, &["claude"]) {
     return crate::utils::provider_env::get_provider_env_value("AWS_BEDROCK_FORCE_CACHE", env)
@@ -82,7 +78,6 @@ fn old_prompt_caching(model: &Model, env: Option<&ProviderEnv>) -> bool {
   )
 }
 
-/// The old budget table of budget-based Claude.
 fn old_budget(level: ThinkingLevel, budgets: Option<&ThinkingBudgets>) -> u64 {
   let default_budget: u64 = match level {
     ThinkingLevel::Minimal => 1024,
@@ -159,8 +154,6 @@ fn a_row_without_native_xhigh_in_its_map_is_sent_high() {
   );
 }
 
-/// The prefix-bound models (Fable 5.1+, Opus, Sonnet and Haiku 5.5), the
-/// only ones that take block binding.
 const PREFIX_BOUND: [&str; 12] = [
   "opus-5-5",
   "sonnet-5-5",
@@ -176,8 +169,6 @@ const PREFIX_BOUND: [&str; 12] = [
   "fable-5-9",
 ];
 
-/// The old adaptive list (less Bedrock's Sonnet 4.6, which takes budget
-/// thinking on Bedrock) and the prefix-bound list of block binding.
 #[test]
 fn block_binding_and_adaptive_thinking_are_the_rulebook_answers_of_the_old_lists() {
   let models: Vec<Model> = bedrock()
@@ -262,7 +253,6 @@ fn the_budget_is_the_one_budget_table() {
   assert_eq!(differences, Vec::<String>::new());
 }
 
-/// The old Claude check (TS `isAnthropicClaudeModel`): the id and the name.
 fn old_is_claude(model: &Model) -> bool {
   let id = model.id.to_lowercase();
   let name = model.name.to_lowercase();
@@ -273,9 +263,6 @@ fn old_is_claude(model: &Model) -> bool {
     || name.contains("claude")
 }
 
-/// Every model of the compiled catalog and crafted ids: the rulebook's
-/// `bedrock_reasoning` gives the old Claude check (the reasoning fields
-/// have changed since, `tests/bedrock_converse_stream/thinking_payload.rs`).
 #[test]
 fn the_claude_shape_is_the_rulebook_answer_of_the_old_name_check() {
   let template = bedrock().remove(0);

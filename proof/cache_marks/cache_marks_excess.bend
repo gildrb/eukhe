@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cache_marks_excess
-#
-# PROOF: by cases on the count: 0 to 3 compute to no error; from 4 on
-# both sides compute to the text with the count.
-
 import Base
 import ../../bend/cache_marks.bend as Cm
 import ../../bend/ffi_cache_marks.bend as FCm

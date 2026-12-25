@@ -21,22 +21,6 @@ fn live_card<'a>(chat: &'a mut [ChatEntry], id: &'a str) -> Option<(usize, &'a m
   matching_cards(chat, id).find(|(_, card)| !card.aborted)
 }
 
-/// Fold one streamed tool call into the live transcript (TS
-/// `getOrCreatePendingToolComponent` without its async deferral).
-///
-/// A provider announces a tool call before its function name streams in:
-/// the wire `toolCall` block first arrives with an empty `name`, and later
-/// `message_update` frames fill it. A card is therefore only created once
-/// the call is identifiable (`id` non-empty) and named; a card created
-/// earlier would carry the empty name forever (no later event corrects it),
-/// fall through to the generic panel, and render the raw arguments JSON
-/// instead of the tool's own card. An existing card refreshes from the
-/// latest frame -- the newest streamed name and arguments win (TS builds the
-/// component against the latest streaming call). A card settled by a failed
-/// frame is not an existing card for this purpose: a reused id re-arms as a
-/// fresh card, the way TS's empty `pendingTools` map forces a new component
-/// (`resetPendingToolState` cleared it) while the old aborted component keeps
-/// its sweep-written result in the transcript.
 pub fn apply_streamed_tool_card(
   view: &mut crate::view::AgentView,
   id: &str,
@@ -62,10 +46,6 @@ pub fn apply_streamed_tool_card(
   }
 }
 
-/// TS `message_end`'s failed-frame sweep: every still-pending tool card
-/// settles with the failure text as an error result, and the card drops the
-/// tool's late result frames (`resetPendingToolState` cleared the pending
-/// map the same way -- a late `tool_execution_end` finds no component there).
 pub fn settle_pending_tool_cards<S: std::hash::BuildHasher + Default>(
   view: &mut crate::view::AgentView,
   pending: &mut std::collections::HashSet<String, S>,
@@ -89,14 +69,6 @@ pub fn settle_pending_tool_cards<S: std::hash::BuildHasher + Default>(
   }
 }
 
-/// `tool_execution_start` folded into the live transcript: mark the matching
-/// card running, or create it when the assistant-message frames have not
-/// arrived yet. The daemon-reported tool name is authoritative -- it
-/// backfills a card still carrying an empty streamed name, so the card
-/// routes to its tool-specific renderer (TS creates missing components with
-/// `event.toolName`). A card settled by a failed frame is not a match: a
-/// reused id gets a fresh card for its new invocation, exactly like TS's
-/// empty pending map.
 pub fn apply_tool_execution_start(
   view: &mut crate::view::AgentView,
   tool_call_id: &str,
@@ -125,22 +97,11 @@ pub fn apply_tool_execution_start(
   })));
 }
 
-/// The failure row a failed assistant message renders (TS
-/// `AssistantMessageComponent.rebuild`): an abort always shows, a provider
-/// `error` only when the message carries no tool calls (their cards carry
-/// the failure then). `None` for settled messages.
 pub struct AssistantErrorRow {
-  /// The rendered row text (provider errors carry the `Error: ` prefix).
   pub text: String,
-  /// `stopReason: "aborted"` (drives the tool-call trailing spacer).
   pub aborted: bool,
 }
 
-/// The failed-attempt error row a retry supersedes (SANCTIONED DIVERGENCE
-/// from TS, operator ruling 2026-09-23 -- the TS chat keeps one such row per
-/// failed attempt): an error-only assistant entry, no blocks and no tool
-/// calls (their cards carry the failure), not an abort. The episode's
-/// `provider_retry_outcome` row replaces every superseded attempt.
 #[must_use]
 pub fn is_superseded_attempt_row(entry: &ChatEntry) -> bool {
   matches!(
@@ -161,8 +122,6 @@ pub(super) fn provider_error(message: &eukhe_types::ai::AssistantMessage) -> &st
     .unwrap_or("Unknown error")
 }
 
-/// Decode a failed assistant message's error row (TS `createErrorComponent`
-/// inputs); `None` for settled messages.
 #[must_use]
 pub fn assistant_error_row(
   message: &eukhe_types::ai::AssistantMessage,
@@ -186,7 +145,6 @@ pub fn assistant_error_row(
   }
 }
 
-/// Decode an assistant wire message into a message component plus tool cards.
 #[must_use]
 pub fn assistant_value_to_entries(message: &eukhe_types::ai::AssistantMessage) -> Vec<ChatEntry> {
   let (blocks, tool_calls) = assistant_message_parts(message);
@@ -213,8 +171,6 @@ pub fn assistant_value_to_entries(message: &eukhe_types::ai::AssistantMessage) -
   entries
 }
 
-/// The ordered visible blocks (thinking, text) and tool calls of one
-/// assistant message.
 #[must_use]
 pub fn assistant_message_parts(
   message: &eukhe_types::ai::AssistantMessage,

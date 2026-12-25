@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW command_ffi_menu_round_trip
-#
-# PROOF of LAW command_ffi_menu_round_trip: a menu reply is its tag (a
-# Nat), then for the children their path (a list of strings, cfr_strs_rt)
-# and their places (a list of Nats, wire_list_round_trip); each fits, so
-# each reads back, leaving rest.
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

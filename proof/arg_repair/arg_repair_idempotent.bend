@@ -1,16 +1,3 @@
-# eukhe: the proof of LAW arg_repair_idempotent
-#
-# PROOF: by induction over the arguments of the first repair, the sent
-# keys of both repairs and the names taken generalized (equal names,
-# id.go): each repaired argument comes back plain, under the name c the
-# first repair read (sv.step), and every dialect reads c sent as c again
-# (sv.fix: an alias's canonical name is admitted only as itself), no
-# earlier argument took c (id.fo_*: the same names are taken), and its
-# value as read reads as nothing more (id.cp, from the readings' types,
-# arg_repair_coerce_typed); so its step keeps it with no record (id.st2),
-# and the rest repairs to itself (the hypothesis). The well-formed dialect
-# is not needed (arg_repair_idempotent_any).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
@@ -18,9 +5,6 @@ import ../../laws/arg_repair.bend as ArgRepair
 import ./base.bend as AB
 import ./base/step.bend as SV
 import ./arg_repair_coerce_typed.bend as PCoerceTyped
-
-# Terms
-# -----
 
 def id.names(ss: List<&2, Ar.Seen>) -> List<&2, String>:
   match ss:
@@ -45,12 +29,8 @@ def id.is_rep(v: Ar.Verdict) -> Bool:
     case Ar.Rejected{x}:
       False{}
 
-# a refusal is no repair
 def id.no(-G: Type, -x: Ar.Refusal, -os: List<&2, Ar.Out>, -xs: List<&2, Ar.Record>, e: {Ar.Rejected{x} == Ar.Repaired{os, xs} : Ar.Verdict}) -> G:
   Logic.absurd(G, Equal.cong(Ar.Verdict, Bool, w => id.is_rep(w), Ar.Rejected{x}, Ar.Repaired{os, xs}, e))
-
-# Names taken
-# -----------
 
 def id.fo_at(b: Bool, -k: String, -r: Maybe<&2, String>, -hh: Bool, h: {Ar.pick.at(b, k, r) == None{} : Maybe<&2, String>}, ih: {r == None{} : Maybe<&2, String>} -> {hh == False{} : Bool}) -> {Bool.or(b, hh) == False{} : Bool}:
   match b:
@@ -59,7 +39,6 @@ def id.fo_at(b: Bool, -k: String, -r: Maybe<&2, String>, -hh: Bool, h: {Ar.pick.
     case False{}:
       ih(h)
 
-# no seen name is c: c is none of the names
 def id.fo_has(+c: String, ss: List<&2, Ar.Seen>, h: {Ar.first_of(c, ss) == None{} : Maybe<&2, String>}) -> {Ar.has(c, id.names(ss)) == False{} : Bool}:
   match ss:
     case Nil{}:
@@ -76,7 +55,6 @@ def id.has_at(b: Bool, -k: String, -r: Maybe<&2, String>, -hh: Bool, h: {Bool.or
     case False{}:
       ih(h)
 
-# c is none of the names: no seen name is c
 def id.has_fo(+c: String, ss: List<&2, Ar.Seen>, h: {Ar.has(c, id.names(ss)) == False{} : Bool}) -> {Ar.first_of(c, ss) == None{} : Maybe<&2, String>}:
   match ss:
     case Nil{}:
@@ -93,9 +71,6 @@ def id.hs(+c: String, -cur: String, s: Ar.Seen, +ss1: List<&2, Ar.Seen>, +ss2: L
   %Equal.sym(Ar.Seen, s, Ar.Seen{c, cur}, hs) : {id.names(_ <> ss1) == id.names(Ar.Seen{c, c} <> ss2) : List<&2, String>}
   %hss : {c <> id.names(ss1) == c <> _ : List<&2, String>}
   {==}
-
-# Values read
-# -----------
 
 def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {Ar.coerce.val(k, it, v) == r : Maybe<&2, Ar.To>}, hok: {PCoerceTyped.ct.ok(k, r) == True{} : Bool}) -> {Ar.coerce.val(k, it, ArgRepair.ar_value(v, r)) == None{} : Maybe<&2, Ar.To>}:
   match k:
@@ -226,7 +201,6 @@ def id.ci(k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val, r: Maybe<&2, Ar.To>, er: {
             case Ar.TArr{}:
               Logic.absurd({Ar.coerce.val(Ar.KOther{}, it, ArgRepair.ar_value(v, Some{Ar.TArr{}})) == None{} : Maybe<&2, Ar.To>}, hok)
 
-# a value as read reads as nothing more
 def id.cp(p: Maybe<&2, Ar.Prop>, +v: Ar.Val) -> {Ar.coerce(p, ArgRepair.ar_value(v, Ar.coerce(p, v))) == None{} : Maybe<&2, Ar.To>}:
   match p:
     case None{}:
@@ -240,9 +214,6 @@ def id.cp(p: Maybe<&2, Ar.Prop>, +v: Ar.Val) -> {Ar.coerce(p, ArgRepair.ar_value
             case Some{+t}:
               id.ci(Ar.kind(t), it, v, Ar.coerce.val(Ar.kind(t), it, v), {==}, PCoerceTyped.ct.val(Ar.kind(t), it, v))
 
-# The second step
-# ---------------
-
 def id.st_ok(same: Bool, to: Maybe<&2, Ar.To>, +c: String, -v: Ar.Val, es: {same == True{} : Bool}, eto: {to == None{} : Maybe<&2, Ar.To>}) -> {Ar.step.ok(same, c, to, Nil{}, c, v) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}:
   %Equal.sym(Bool, same, True{}, es) : {Ar.step.ok(_, c, to, Nil{}, c, v) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}
   %Equal.sym(Maybe<&2, Ar.To>, to, None{}, eto) : {Ar.step.ok(True{}, c, _, Nil{}, c, v) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}
@@ -252,19 +223,13 @@ def id.st_first(f: Maybe<&2, String>, +c: String, +ps: List<&2, Ar.Prop>, +v: Ar
   %Equal.sym(Maybe<&2, String>, f, None{}, ef) : {Ar.step.first(_, c, ps, Nil{}, c, v) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}
   id.st_ok(String.eq(c, c), Ar.coerce(Ar.prop(c, ps), v), c, v, AB.ab.str_refl(c), eto)
 
-# a plain argument whose name is its own, untaken, and whose value reads as
-# nothing more, is kept with no record
 def id.st2(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, -ks: List<&2, String>, +ss: List<&2, Ar.Seen>, +c: String, +v: Ar.Val, en: {Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, c) == Ar.NAs{c} : Ar.Named}, ef: {Ar.first_of(c, ss) == None{} : Maybe<&2, String>}, eto: {Ar.coerce(Ar.prop(c, ps), v) == None{} : Maybe<&2, Ar.To>}) -> {Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks, ss, Ar.Arg{c, None{}, v}) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}:
   %Equal.sym(Ar.Named, Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, c), Ar.NAs{c}, en) : {Ar.step.named(_, ps, ss, Nil{}, c, v) == Ar.StepOk{Ar.Out{c, None{}}, Nil{}, Ar.Seen{c, c}} : Ar.Step}
   id.st_first(Ar.first_of(c, ss), c, ps, v, ef, eto)
 
-# The walk
-# --------
-
 def id.eto(+c: String, +ps: List<&2, Ar.Prop>, +v: Ar.Val, to: Maybe<&2, Ar.To>, hto: {to == Ar.coerce(Ar.prop(c, ps), v) : Maybe<&2, Ar.To>}) -> {Ar.coerce(Ar.prop(c, ps), ArgRepair.ar_value(v, to)) == None{} : Maybe<&2, Ar.To>}:
   %Equal.sym(Maybe<&2, Ar.To>, to, Ar.coerce(Ar.prop(c, ps), v), hto) : {Ar.coerce(Ar.prop(c, ps), ArgRepair.ar_value(v, _)) == None{} : Maybe<&2, Ar.To>}
   id.cp(Ar.prop(c, ps), v)
-
 
 def id.ok(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks1: List<&2, String>, +ss1: List<&2, Ar.Seen>, +ks2: List<&2, String>, +ss2: List<&2, Ar.Seen>, +hss: {id.names(ss1) == id.names(ss2) : List<&2, String>}, +k: String, +m: Maybe<&2, String>, +v: Ar.Val, +t: List<&2, Ar.Arg>, +c: String, +to: Maybe<&2, Ar.To>, -r: List<&2, Ar.Record>, +s: Ar.Seen, +os1: List<&2, Ar.Out>, -xs1: List<&2, Ar.Record>, +os: List<&2, Ar.Out>, -xs: List<&2, Ar.Record>, eos: {Ar.Out{c, to} <> os1 == os : List<&2, Ar.Out>}, hx: {Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, c) == Ar.NAs{c} : Ar.Named}, hf: {Ar.first_of(c, ss1) == None{} : Maybe<&2, String>}, hto: {to == Ar.coerce(Ar.prop(c, ps), v) : Maybe<&2, Ar.To>}, hs: {s == Ar.Seen{c, ArgRepair.ar_cur(Ar.decoded(ks1, k, m), k)} : Ar.Seen}, ih: {Ar.go(ArgRepair.ar_after(t, os1), Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks2, Ar.Seen{c, c} <> ss2) == Ar.Repaired{ArgRepair.ar_kept(os1), Nil{}} : Ar.Verdict}) -> {Ar.go(ArgRepair.ar_after(Ar.Arg{k, m, v} <> t, os), Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks2, ss2) == Ar.Repaired{ArgRepair.ar_kept(os), Nil{}} : Ar.Verdict}:
   +val = ArgRepair.ar_value(v, to)
@@ -304,7 +269,6 @@ def id.go(args: List<&2, Ar.Arg>, +ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<
       +st = Ar.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks1, ss1, a)
       id.cons(ps, cl, als, rs, ks1, ss1, ks2, ss2, hss, a, t, st, SV.sv.step(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks1, ss1, a), Ar.go(t, Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, ks1, Ar.seen.next(st, ss1)), os, xs, ok, s2 => hs => o2 => x2 => e => id.go(t, ps, cl, als, rs, ks1, Ar.seen.next(st, ss1), ks2, s2, hs, o2, x2, e))
 
-# every repaired call repairs to itself, for every dialect
 def id.all(sc: Ar.Schema, d: Ar.Dialect, +args: List<&2, Ar.Arg>, +os: List<&2, Ar.Out>, +rs: List<&2, Ar.Record>, ok: {Ar.repair(sc, d, args) == Ar.Repaired{os, rs} : Ar.Verdict}) -> {Ar.repair(sc, d, ArgRepair.ar_after(args, os)) == Ar.Repaired{ArgRepair.ar_kept(os), Nil{}} : Ar.Verdict}:
   match sc:
     case Ar.Schema{+ps, +cl}:

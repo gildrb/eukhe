@@ -1,12 +1,3 @@
-# eukhe: lemmas of area listing: the verdicts of the scan, entry by entry
-#
-# The scan's verdict on an entry (the spec's sp_pick, which the code's
-# Ls.pick is: ls.pick) lists it as a storage under n exactly when it is a
-# storage directory named n (lsv.store1), as a legacy file under n exactly
-# when it is `<n>.jsonl` and n is free (lsv.legacy1), and is always about
-# the entry itself (lsv.own1); folded over the entries (lsv.stores,
-# lsv.legacies, lsv.owns).
-
 import Base
 import ../../../bend/staging.bend as Sg
 import ../../../bend/listing.bend as Ls
@@ -29,9 +20,6 @@ def lsv.and_f(a: Bool) -> {Bool.and(a, False{}) == False{} : Bool}:
       {==}
     case False{}:
       {==}
-
-# Storages
-# --------
 
 def lsv.dir(+n: String, main: Bool, hid: Bool, +s: String) -> {Listing.sp_is_store(n, Listing.sp_dir(main, hid, s)) == Bool.and(main, Bool.and(Bool.not(hid), LawsBase.text_same(s, n))) : Bool}:
   match main:
@@ -67,9 +55,6 @@ def lsv.stores(+n: String, xs: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> {L
       %lsv.store1(n, x, all) : {Bool.or(Listing.sp_is_store(n, Listing.sp_pick(x, all)), Listing.sp_has_store(n, LA.ls.sp_scan.go(r, all))) == Bool.or(_, Listing.sp_store_named(n, r)) : Bool}
       %lsv.stores(n, r, all) : {Bool.or(Listing.sp_is_store(n, Listing.sp_pick(x, all)), Listing.sp_has_store(n, LA.ls.sp_scan.go(r, all))) == Bool.or(Listing.sp_is_store(n, Listing.sp_pick(x, all)), _) : Bool}
       {==}
-
-# Legacy files
-# ------------
 
 def lsv.leg(+n: String, g: Bool, +st: String) -> {Listing.sp_is_legacy(n, Listing.sp_legacy(g, st)) == Bool.and(Bool.not(g), LawsBase.text_same(st, n)) : Bool}:
   match g:
@@ -131,9 +116,6 @@ def lsv.legacies(+n: String, xs: List<&2, Sg.Seen>, +all: List<&2, Sg.Seen>) -> 
       %Equal.sym(Bool, Listing.sp_is_legacy(n, Listing.sp_pick(x, all)), Bool.and(Listing.sp_file_entry(n, x), K), lsv.legacy1(n, x, all)) : {Bool.or(_, Listing.sp_has_legacy(n, LA.ls.sp_scan.go(r, all))) == Bool.and(Bool.or(Listing.sp_file_entry(n, x), Listing.sp_file_named(n, r)), K) : Bool}
       %Equal.sym(Bool, Listing.sp_has_legacy(n, LA.ls.sp_scan.go(r, all)), Bool.and(Listing.sp_file_named(n, r), K), lsv.legacies(n, r, all)) : {Bool.or(Bool.and(Listing.sp_file_entry(n, x), K), _) == Bool.and(Bool.or(Listing.sp_file_entry(n, x), Listing.sp_file_named(n, r)), K) : Bool}
       lsv.or_and(Listing.sp_file_entry(n, x), Listing.sp_file_named(n, r), K)
-
-# Each verdict is about its entry
-# -------------------------------
 
 def lsv.own_dir(main: Bool, hid: Bool, +s: String, eh: {Listing.sp_hidden(s) == hid : Bool}) -> {Listing.sp_own1(Listing.sp_dir(main, hid, s), Sg.Seen{Sg.Utf{s}, Sg.KDir{main}}) == True{} : Bool}:
   match main:

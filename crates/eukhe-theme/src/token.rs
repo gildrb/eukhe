@@ -1,14 +1,11 @@
 macro_rules! tokens {
     ($($token:ident => $key:literal),+ $(,)?) => {
-        /// One color token of a theme file's `colors` section.
         #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
         pub enum Token { $($token),+ }
 
         impl Token {
-            /// Palette indices follow declaration order.
             pub const ALL: [Token; 59] = [$(Self::$token),+];
 
-            /// The theme key and HTML custom property name.
             #[must_use]
             pub fn name(self) -> &'static str {
                 match self { $(Self::$token => $key),+ }

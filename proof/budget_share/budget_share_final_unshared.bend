@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_share_final_unshared
-#
-# PROOF: a final answer is within the share whatever n is, so the first
-# scan's test is the fit (bsm.ok_plain) and it finds the first offer that
-# fits (bsm.ff).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/budget_share.bend as Bs

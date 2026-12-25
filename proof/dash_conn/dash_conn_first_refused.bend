@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dash_conn_first_refused
-#
-# PROOF: a waiting socket's first frame takes the gate's pass; a refusal
-# closes with its text (computes).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

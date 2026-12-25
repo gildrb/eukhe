@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW sweep_stays_out_real
-# Entry by entry (so.one): the class meet gives (LA.rr.met: the class on
-# the laws' text helpers) enters exactly a directory with no main.jsonl
-# that it does not judge a leftover; a file, a symlink, a storage and a
-# leftover are never entered.
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging

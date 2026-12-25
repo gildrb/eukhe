@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW stream_failure_entry_reads
-#
-# PROOF: the question's tag reads back, then each field by its round trip
-# (sfr.*: a Maybe, a cause, a block; the wire laws for numbers and texts;
-# every number and length fits by the premise), so each stage of the
-# decoder hands the next one exactly the rest after its field.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

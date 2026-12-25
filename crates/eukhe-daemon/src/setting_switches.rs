@@ -21,7 +21,6 @@ use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::durable_host::suspended::WithdrawnInput;
 use crate::worker::{lock_core, CommandResult, HostedSession, Worker};
 
-/// The queue-mode wire vocabulary (TS `AgentConnectionQueueMode`).
 const QUEUE_MODES: &[&str] = &["all", "one-at-a-time"];
 
 fn effective_service_tier(
@@ -40,12 +39,10 @@ fn effective_service_tier(
   }
 }
 
-/// Whether `model` is the catalog entry with this provider and model id.
 fn same_model(model: &Model, provider: &str, id: &str) -> bool {
   model.provider.as_str() == provider && model.id.as_ref() == id
 }
 
-/// A scope entry keeps its original wire fields for connection snapshots.
 fn scoped_identity(entry: &Value) -> Option<(&str, &str)> {
   let model = entry.get("model")?;
   Some((model.get("provider")?.as_str()?, model.get("id")?.as_str()?))
@@ -59,7 +56,6 @@ fn cycle_direction(payload: &Value) -> CycleDirection {
   }
 }
 
-/// Start at the first match, or at slot zero when the model left the catalog.
 fn neighbor<T>(
   items: &[T],
   direction: CycleDirection,
@@ -79,7 +75,6 @@ fn neighbor<T>(
   })
 }
 
-/// Keep catalog indices, not model copies. Only the chosen model survives the switch.
 fn cycle_target(
   scoped: &[Value],
   mut available: Vec<Model>,
@@ -112,7 +107,6 @@ fn cycle_target(
   Some((available.swap_remove(index), level))
 }
 
-/// A rejected cvar command can carry structured data as well as a message.
 pub(crate) type CvarReply = Result<Option<Value>, SwitchError>;
 
 #[derive(Debug, thiserror::Error)]
@@ -150,20 +144,13 @@ pub(crate) fn enabled(payload: &Value) -> Option<&'static str> {
     .map(|enabled| if enabled { "true" } else { "false" })
 }
 
-/// The main conversation's agent.
 async fn main_agent(hosted: &HostedSession) -> eukhe_durable::session::SessionResult<Agent> {
   hosted.main()?.agent(&BACKGROUND_CONTEXT).await
 }
 
 impl Worker {
-  /// `cycle_model { direction? }` (TS `session.cycleModel`): cycle within
-  /// the scoped model list when one is set (each entry clamped to the
-  /// available catalog), else within the available catalog. Fewer than
-  /// two candidates answer success with `null` data, like TS.
   pub(crate) async fn handle_cycle_model(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
-    // Same serialization as `set_model`: the cycle's switch and tier
-    // re-clamp run under the replacement gate.
     let _replacement_gate = self.replacement_gate.lock().await;
     let scoped = Arc::clone(&lock_core(&self.core).scoped_models);
     let current = main_agent(&hosted).await?.model;
@@ -184,8 +171,6 @@ impl Worker {
     let thinking_level = self
       .apply_model(&hosted, &next_model, scoped_thinking, ModelSave::Chat)
       .await?;
-    // The clamp runs BEFORE the roster flush so the published snapshot
-    // carries the clamped tier with the switched-to model.
     self.clamp_service_tier_for_model();
     self.push_roster_delta();
     let service_tier = lock_core(&self.core)
@@ -199,13 +184,6 @@ impl Worker {
     })))
   }
 
-  /// Re-clamp the active service tier for the shown model (TS
-  /// `_clampServiceTierForModel` on a model switch, #2144's
-  /// `clampServiceTier`): a preference the model does not support
-  /// degrades to `default`; the `service_tier_changed` event fires only
-  /// when the ACTIVE tier moves. The stored preference keeps the
-  /// requested tier, so switching back to (or resuming on) a capable
-  /// model re-applies it.
   pub(crate) fn clamp_service_tier_for_model(&self) {
     let (changed, clamped) = {
       let mut core = lock_core(&self.core);
@@ -223,10 +201,6 @@ impl Worker {
     }
   }
 
-  /// The replacement sessions (`new_session` / `switch_session` /
-  /// `import_jsonl` / `fork`) re-seed the service tier like a create: the
-  /// session's default preference, then the active tier re-clamps against
-  /// the restored model (the clamp's event contract).
   pub(crate) fn reseed_service_tier_for_replacement(&self) {
     let Some(hosted) = self.session.get() else {
       return;
@@ -236,9 +210,6 @@ impl Worker {
     self.clamp_service_tier_for_model();
   }
 
-  /// `set_scoped_models { scopedModels }` (TS
-  /// `session.setScopedModels`): store the scoped model list the cycler
-  /// and the connection state surface.
   pub(crate) fn handle_set_scoped_models(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
     let Some(scoped) = payload.get("scopedModels").and_then(Value::as_array) else {
@@ -283,13 +254,6 @@ impl Worker {
     )
   }
 
-  /// `cycle_thinking_level { direction? }` (TS
-  /// `session.cycleThinkingLevel`): one step through the levels the
-  /// model offers, forward unless `direction` is `backward`, wrapping at
-  /// the ends (`cycle_thinking_level`). A ladder
-  /// of fewer than two levels (no model, no reasoning, an `off`-only
-  /// map) answers success with `null` data: nothing changes. Else the
-  /// step applies through the `set_thinking_level` flow.
   pub(crate) async fn handle_cycle_thinking_level(&self, payload: &Value) -> DaemonResponse {
     const COMMAND: &str = "cycle_thinking_level";
     let next = match self.next_thinking_level(payload).await {
@@ -297,7 +261,6 @@ impl Worker {
       Ok(None) => return response_success(None, COMMAND, Some(Value::Null)),
       Err(error) => return response_failure(None, COMMAND, &error.to_string(), None),
     };
-    // Selection awaited the agent; the setter rechecks the live session.
     let applied = async {
       let hosted = self.ready_session()?;
       self.set_thinking_level(&hosted, next).await
@@ -309,17 +272,8 @@ impl Worker {
     response_success(None, COMMAND, Some(json!({ "level": next.as_str() })))
   }
 
-  /// `set_service_tier { serviceTier }` (TS `session.setServiceTier`,
-  /// #2144 semantics): the preference keeps the REQUESTED tier (only the
-  /// active state clamps), so switching to a capable model re-applies it;
-  /// the settings default (which the durable stream reads) persists only
-  /// when the model supports the tier; and the `service_tier_changed`
-  /// event follows an effective change. An unchanged request answers
-  /// success without side effects.
   pub(crate) async fn handle_set_service_tier(&self, payload: &Value) -> CommandResult {
     self.ready_session()?;
-    // The tier mutation runs under the replacement gate so a session
-    // swap's re-seed never interleaves with it.
     let _replacement_gate = self.replacement_gate.lock().await;
     let Some(tier) = payload
       .get("serviceTier")
@@ -347,8 +301,6 @@ impl Worker {
         )
         .await;
       if let Err(error) = saved {
-        // The session already switched; the default is best-effort
-        // like TS.
         eprintln!("eukhe-daemon worker: setting the default service tier failed: {error}");
       }
     }
@@ -360,8 +312,6 @@ impl Worker {
     Ok(None)
   }
 
-  /// Readiness errors take precedence over a malformed field. The commit
-  /// rechecks readiness after the unlock.
   #[tracing::instrument(skip(self, decl, value), fields(id = decl.id))]
   pub(crate) async fn handle_switch(
     &self,
@@ -380,11 +330,6 @@ impl Worker {
       .map(|()| None)
   }
 
-  /// `cvar { line, global }`: run a cvar command list for this session
-  /// (its own sets and aliases), or with `global` write its `set` /
-  /// `toggle` commands to the global config.cfg. Answers the replicated
-  /// values; a rejected command applies nothing and fails with its typed
-  /// `data` ([`CvarFailureData`]).
   #[tracing::instrument(skip(self, payload))]
   pub(crate) async fn handle_cvar(&self, payload: &Value) -> CvarReply {
     let Some(line) = payload.get("line").and_then(Value::as_str) else {
@@ -402,8 +347,6 @@ impl Worker {
       .map_err(SwitchError::Cvar)
   }
 
-  /// `cvar_save`: write this session's own sets of persisting cvars to
-  /// its `agents/<agent>.cfg`.
   #[tracing::instrument(skip(self))]
   pub(crate) async fn handle_cvar_save(&self) -> CvarReply {
     let session = self.cvar_session()?;
@@ -433,11 +376,6 @@ impl Worker {
       .map_err(SwitchError::Cvar)
   }
 
-  /// `abort_retry` (TS `session.abortRetry`): stop an in-flight provider
-  /// retry. A retry is part of the main conversation's run, so stopping
-  /// it aborts the run; the queued inputs the abort withdraws stay
-  /// suspended (shown, resubmitted by `resume_queue`), like `abort`.
-  /// Without a retry in progress the command is a success no-op.
   pub(crate) async fn handle_abort_retry(&self) -> CommandResult {
     let hosted = self.ready_session()?;
     let withdrawn = {
@@ -468,10 +406,6 @@ impl Worker {
   }
 }
 
-/// The failure response of `command` for a cvar line that did not apply:
-/// the message is the error's text; a rejected command also carries its
-/// typed `data` (`{ kind, id?, message }`: the wire line drops `error`
-/// when `data` is present).
 pub(crate) fn cvar_failure(command: &str, error: SwitchError) -> DaemonResponse {
   let message = error.to_string();
   let mut response = response_failure(None, command, &message, None);

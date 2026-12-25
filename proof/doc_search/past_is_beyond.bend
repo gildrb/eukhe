@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW past_is_beyond: the list after the skip is empty exactly
-# when the skip is the length or more
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

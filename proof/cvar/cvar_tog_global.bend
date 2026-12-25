@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cvar_tog_global
-# The lookup gives the Global declaration d; in an agent layer the verdict
-# asks whether d is Local: it is not.
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/resolution.bend as Cvar

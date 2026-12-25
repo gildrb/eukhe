@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW infer_guard_periods
-#
-# PROOF: 4(1 + q) <= k < 4(2 + q) makes k/4 = 1 + q (LAGuard.gb.quarter_at,
-# by induction on q, four chunks of the window at a time); a quarter of
-# at least 1 is the longest period.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer_guard.bend as InferGuard

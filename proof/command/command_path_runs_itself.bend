@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_path_runs_itself
-#
-# PROOF of LAW command_path_runs_itself: the names of a declared path are
-# spaceless names (cmd_wf), so the words of its line are the path
-# itself; the walk over them from the root lands on the path with its own
-# entry (B.cb_walk_root: every prefix is declared and found by its name,
-# never by an alias); finishing there runs it when it has a default or no
-# child, else opens its menu, which is cmd_ended (kids.any is
-# cmd_has_kid).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -23,7 +13,6 @@ def pri_at(b: Bool, -p: List<&2, List<&2, Nat>>) -> {Cmd.finish.at(b, p) == Comm
     case False{}:
       {==}
 
-# finishing on the state of p is cmd_ended of p's entry
 def pri_end(m: Maybe<&2, Cmd.Ent>, +t: List<&2, Cmd.Ent>, +p: List<&2, List<&2, Nat>>, hf: {LA.cb_fits(m, p) == True{} : Bool}) -> {Cmd.finish(LA.cb_st.of(m, p), t) == Command.cmd_ended.of(m, t, p) : Cmd.Res}:
   match m:
     case None{}:

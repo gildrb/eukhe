@@ -1,10 +1,8 @@
 use crate::keys::{Chord, Key, Modifier};
 
-/// An X keysym.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Keysym(pub(super) u32);
 
-/// An X keycode.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Keycode(pub(super) u8);
 
@@ -41,14 +39,11 @@ impl Keysym {
       Key::CapsLock => Self(0xffe5),
       Key::NumLock => Self(0xff7f),
       Key::PrintScreen => Self(0xff61),
-      // F1 is 0xffbe and the function keys run on without gaps.
       Key::Function(key) => Self(0xffbd + u32::from(key.number())),
       Key::Char(character) => Self::of_char(character),
     }
   }
 
-  /// Latin-1 characters are their own keysym; the rest of Unicode sits at
-  /// `0x0100_0000` plus the code point.
   pub(super) fn of_char(character: char) -> Self {
     match character {
       '\n' | '\r' => Self(0xff0d),
@@ -59,15 +54,12 @@ impl Keysym {
   }
 }
 
-/// Where a keysym sits on a keycode: its first column, or the second, which
-/// Shift reaches.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Level {
   Base,
   Shifted,
 }
 
-/// The core keyboard mapping: `per_code` keysyms for each keycode from `min`.
 pub(super) struct Keymap {
   min: u8,
   per_code: u8,
@@ -92,7 +84,6 @@ impl Keymap {
       .map(|(row, code)| (Keycode(code), row))
   }
 
-  /// The keycode and level typing `keysym`, base level first.
   pub(super) fn find(&self, keysym: Keysym) -> Option<(Keycode, Level)> {
     let at = |column: usize, level| {
       self
@@ -103,8 +94,6 @@ impl Keymap {
     at(0, Level::Base).or_else(|| at(1, Level::Shifted))
   }
 
-  /// A keycode with no keysym at all, which text can borrow for a keysym
-  /// the layout lacks.
   pub(super) fn spare(&self) -> Option<Keycode> {
     self
       .rows()
@@ -118,11 +107,8 @@ impl Keymap {
   }
 }
 
-/// One key press and release with its modifiers, as planned against a keymap.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) enum Stroke {
-  /// Press `modifiers` in order, tap `key` (none for a modifier-only
-  /// chord), release them in reverse.
   Mapped {
     modifiers: Vec<Keycode>,
     key: Option<Keycode>,
@@ -132,15 +118,12 @@ pub(super) enum Stroke {
   },
 }
 
-/// Why keys could not be planned.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 pub(super) enum PlanError {
   #[error("the keyboard layout has no key for keysym {0:#x}")]
   Unmapped(u32),
 }
 
-/// The strokes typing `text`: a character the layout lacks borrows a spare
-/// keycode.
 pub(super) fn plan_text(keymap: &Keymap, text: &str) -> Result<Vec<Stroke>, PlanError> {
   let shift = keymap.find(SHIFT_L).map(|(code, _)| code);
   text
@@ -165,7 +148,6 @@ pub(super) fn plan_text(keymap: &Keymap, text: &str) -> Result<Vec<Stroke>, Plan
     .collect()
 }
 
-/// The one stroke a chord makes. A key only Shift reaches adds Shift.
 pub(super) fn plan_chord(keymap: &Keymap, chord: Chord) -> Result<Stroke, PlanError> {
   let code = |keysym: Keysym| keymap.find(keysym).ok_or(PlanError::Unmapped(keysym.0));
   let mut modifiers = chord
@@ -187,7 +169,6 @@ pub(super) fn plan_chord(keymap: &Keymap, chord: Chord) -> Result<Stroke, PlanEr
   Ok(Stroke::Mapped { modifiers, key })
 }
 
-/// The keycodes holding `modifiers` down for a pointer gesture.
 pub(super) fn modifier_codes(
   keymap: &Keymap,
   modifiers: crate::keys::Modifiers,

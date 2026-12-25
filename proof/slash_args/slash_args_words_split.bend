@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW slash_args_words_split
-#
-# PROOF: the tokenizer reads s, then c and t (LA.sab.go_app); after s no
-# quote is open (its quote is R2's: LA.sab.q.run), so the White_Space c
-# ends the words so far (LA.sab.split.st), and the words before it do not
-# change those read after (LA.sab.go_add).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../bend/gateway_answer.bend as Ga

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_stand_sends_no_request
-#
-# PROOF: the walk's Stands and the text read the reply as Plain, which changes no request; an answered run sends none (LS.sts.plain).
-
 import Base
 import ../../bend/run/request.bend as RnRequest
 import ../../bend/run/state.bend as RnState

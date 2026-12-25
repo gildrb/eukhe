@@ -14,19 +14,12 @@ use super::producer::{self, UpdateProducer};
 use super::types;
 use eukhe_types::daemon::DaemonCommand;
 
-/// The hosted session's picker state: the published options, the
-/// discovered models, and the serialized queue every config operation
-/// runs through (TS `enqueueConfig`/`configTask`).
 pub(crate) struct HostedConfig {
   pub(crate) queue: tokio::sync::Mutex<()>,
   pub(crate) published: tokio::sync::Mutex<Vec<SessionConfigOption>>,
   pub(crate) models: tokio::sync::Mutex<Vec<eukhe_types::ai::Model>>,
 }
 
-/// `session/set_config_option`: apply one picker selection through the
-/// worker's wire commands and answer the refreshed options (TS #2455).
-/// Config work is serialized through the session's queue, so selections
-/// and the event-driven refreshes observe one another in arrival order.
 pub(super) async fn handle_set_config_option(
   id: Value,
   params: Value,
@@ -35,7 +28,6 @@ pub(super) async fn handle_set_config_option(
   tx: producer::FrameSink,
 ) {
   let params = types::SetConfigOptionParams::parse(&params);
-  // The session resolves before the queue (TS reads `session?.id`).
   let resolved = {
     let guard = state.lock().await;
     guard.hosted(&params.session_id).map(|hosted| {
@@ -50,7 +42,6 @@ pub(super) async fn handle_set_config_option(
     let _ = tx.send(jsonrpc::session_not_found(&id, &params.session_id));
     return;
   };
-  // One config operation at a time (TS `enqueueConfig`).
   let _guard = config.queue.lock().await;
   let live = {
     let guard = state.lock().await;
@@ -78,9 +69,6 @@ pub(super) async fn handle_set_config_option(
   let _ = tx.send(response);
 }
 
-/// One failed wire config operation: the TS handler's `RequestError`
-/// shapes. Display is the `reason` (invalid params) or `details`
-/// (internal error) payload.
 #[derive(Debug, thiserror::Error)]
 pub(super) enum WireConfigError {
   #[error("ACP session is closed or closing")]
@@ -98,10 +86,8 @@ pub(super) enum WireConfigError {
   InvalidOption { config_id: String },
   #[error(transparent)]
   Link(#[from] DaemonLinkError),
-  /// The worker refused `set_model`: its error text, verbatim.
   #[error("{}", message.as_deref().unwrap_or("the model switch failed"))]
   ModelSwitchRefused { message: Option<String> },
-  /// The worker refused `set_thinking_level`: its error text, verbatim.
   #[error("{}", message.as_deref().unwrap_or("the thinking level switch failed"))]
   ThinkingSwitchRefused { message: Option<String> },
   #[error("the worker's live state could not be read; try again")]
@@ -118,7 +104,6 @@ pub(super) enum WireConfigError {
 }
 
 impl WireConfigError {
-  /// The JSON-RPC error frame (the TS `invalidParams` data shape).
   fn response(self, id: &Value) -> Value {
     match self {
       WireConfigError::SessionClosed
@@ -137,19 +122,14 @@ impl WireConfigError {
   }
 }
 
-/// A failed `get_available_models` (TS `getAvailableModels` rejects).
 #[derive(Debug, thiserror::Error)]
 pub(super) enum ModelDiscoveryError {
   #[error(transparent)]
   Link(#[from] DaemonLinkError),
-  /// The worker refused discovery: its error text, verbatim.
   #[error("{}", message.as_deref().unwrap_or("model discovery failed"))]
   Refused { message: Option<String> },
 }
 
-/// Apply one selection (TS `session/set_config_option`'s handler body):
-/// validate against the worker's live state, apply through the worker's
-/// `set_model` / `set_thinking_level` commands.
 async fn apply_wire_config(
   link: &Arc<DaemonLink>,
   daemon_session_id: &str,
@@ -240,8 +220,6 @@ async fn apply_wire_config(
   }
 }
 
-/// Fetch the worker's live connection state (TS `getState`): the model
-/// metadata, the effective thinking level, and the supported levels.
 pub(super) async fn fetch_connection_state(
   link: &Arc<DaemonLink>,
   active_session_id: &str,
@@ -260,7 +238,6 @@ pub(super) async fn fetch_connection_state(
   response.data
 }
 
-/// Fetch the worker's available models (TS `getAvailableModels`).
 pub(super) async fn fetch_available_models(
   link: &Arc<DaemonLink>,
   active_session_id: &str,
@@ -284,8 +261,6 @@ pub(super) async fn fetch_available_models(
   Ok(serde_json::from_value(models).unwrap_or_default())
 }
 
-/// Build the pickers from one connection state (the shared computation's
-/// wire-side input adapter).
 pub(super) fn picker_options_from_state(
   state: Option<&Value>,
   models: &[eukhe_types::ai::Model],
@@ -307,12 +282,6 @@ pub(super) fn picker_options_from_state(
   session_config_options(model, &thinking_level, &levels, models)
 }
 
-/// Recompute the options from the worker's live state and publish the
-/// change (TS `refreshConfig`). A failed state fetch rejects (TS's
-/// refresh rethrows `getState`'s failure): the published set stays
-/// untouched — never clobbered with an empty list — and the caller
-/// decides whether the error answers the request or is dropped like the
-/// TS trigger site's `.catch(() => undefined)`.
 pub(super) async fn refresh_wire_config(
   link: &Arc<DaemonLink>,
   daemon_session_id: &str,

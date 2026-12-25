@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_access_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (dash_access_entry_reads), so the entry answers the model's verdict,
-# spelled (daa.reply: case by case).
-
 import Base
 import ../../bend/dash_access.bend as Ac
 import ../../bend/ffi_dash_access.bend as FAc

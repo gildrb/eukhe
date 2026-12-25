@@ -15,9 +15,6 @@ use daemon::supervisor_command;
 use process::Daemon;
 use process_table::{descends_from, ProcessRow};
 
-/// Every live `python -m rlm.repl` process in `table`: the adjacent
-/// `-m rlm.repl` pair avoids matching an unrelated process that merely
-/// mentions the module (a zombie lists no arguments).
 fn kernel_pids(table: &[ProcessRow]) -> Vec<u32> {
   let mut found: Vec<u32> = table
     .iter()
@@ -28,8 +25,6 @@ fn kernel_pids(table: &[ProcessRow]) -> Vec<u32> {
   found
 }
 
-/// Poll until a kernel runs under `supervisor` (its workers start the
-/// kernels); answers every kernel under it.
 fn await_new_kernel(supervisor: u32, budget: Duration) -> Vec<u32> {
   let deadline = Instant::now() + budget;
   loop {
@@ -49,9 +44,6 @@ fn await_new_kernel(supervisor: u32, budget: Duration) -> Vec<u32> {
   }
 }
 
-/// Poll until none of `kernels` runs — the session-end dispose is the
-/// teardown being verified, so a kernel that survives the end path past
-/// the budget is the leak this test exists to catch.
 fn await_kernels_gone(kernels: &[u32], budget: Duration) {
   let deadline = Instant::now() + budget;
   loop {
@@ -74,8 +66,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Da
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   Daemon::spawn_listening(
     supervisor_command(socket, agent_dir)
-      // Hermetic agent dir: the ambient environment may export a real
-      // agent dir; point every fallback at the test sandbox instead.
       .env("EUKHE_CODING_AGENT_DIR", agent_dir)
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
@@ -86,12 +76,8 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, lost_window_ms: &str) -> Da
   )
 }
 
-/// JSONL supervisor client (command envelopes, id-matched responses).
 type Client = command_client::Client<120, 240>;
 
-/// A faux script whose single turn runs one python cell that writes a
-/// receipt: the turn boots the session's kernel and proves it executed
-/// real code. `cell_tail` runs in the same cell after the receipt write.
 fn write_faux_script(dir: &Path, cell_tail: &str) -> PathBuf {
   let receipts_dir = dir.join("receipts");
   std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
@@ -120,8 +106,6 @@ fn write_faux_script(dir: &Path, cell_tail: &str) -> PathBuf {
   script
 }
 
-/// Create a session on the supervisor and run its one scripted turn
-/// (prompt + idle wait). Returns the active session id.
 fn create_session_with_kernel(client: &mut Client, dir: &Path, script: &Path, id: &str) -> String {
   let sessions_dir = dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
@@ -160,7 +144,6 @@ fn create_session_with_kernel(client: &mut Client, dir: &Path, script: &Path, id
   session_id
 }
 
-/// The cell's receipt proves the kernel executed code for the session.
 fn await_receipt(dir: &Path) {
   let receipt = dir.join("receipts").join("cell.json");
   let deadline = Instant::now() + Duration::from_secs(30);
@@ -178,10 +161,6 @@ fn await_receipt(dir: &Path) {
   }
 }
 
-/// `kill` disposes the session's kernel before the response: a worker
-/// holding its kernel past the session end (the #235 leak class) leaves
-/// the `python -m rlm.repl` process orphaned when the worker exits, and
-/// this test catches it as a kernel pid that never clears the diff.
 #[test]
 fn kill_disposes_the_session_kernel() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -194,12 +173,9 @@ fn kill_disposes_the_session_kernel() {
   assert_eq!(hello["type"], "daemon_hello");
   let session_id = create_session_with_kernel(&mut client, dir.path(), &script, "c1");
 
-  // The session's kernel booted and executed the cell.
   await_receipt(dir.path());
   let kernels = await_new_kernel(daemon.child.id(), Duration::from_mins(2));
 
-  // User delete: the routed `kill` closes the session (the supervisor
-  // stops the worker right after, so the whole path is exercised).
   client.send_command(
     "k1",
     &json!({ "type": "kill", "activeSessionId": session_id }),
@@ -207,14 +183,9 @@ fn kill_disposes_the_session_kernel() {
   let killed = client.read_response("k1");
   assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-  // The kernel died with the session: process exit never runs the
-  // engine-drop teardown, so only the explicit dispose clears this.
   await_kernels_gone(&kernels, Duration::from_secs(90));
 }
 
-/// Daemon `shutdown` routes a `shutdown` to every worker: each worker
-/// disposes its kernel before its own process exit (no destructors run on
-/// `std::process::exit`, so the dispose must happen in the handler).
 #[test]
 fn shutdown_disposes_session_kernels_before_the_worker_exits() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -229,8 +200,6 @@ fn shutdown_disposes_session_kernels_before_the_worker_exits() {
   await_receipt(dir.path());
   let kernels = await_new_kernel(daemon.child.id(), Duration::from_mins(2));
 
-  // Daemon stop: the supervisor routes `shutdown` to the workers and
-  // then exits itself.
   client.send_command("sd", &json!({ "type": "shutdown" }));
   let shutdown = client.read_response("sd");
   assert_eq!(shutdown["success"], true, "shutdown failed: {shutdown}");
@@ -238,10 +207,6 @@ fn shutdown_disposes_session_kernels_before_the_worker_exits() {
   await_kernels_gone(&kernels, Duration::from_secs(90));
 }
 
-/// A `SIGKILLed` supervisor leaves orphaned workers: the supervisor-lost
-/// monitor exits them after the lost window, and the exit path (TS
-/// `shutdown(0)`'s session close) disposes the kernel first — the exit
-/// itself would orphan it forever.
 #[test]
 fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -249,8 +214,6 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
   let socket = dir.path().join("supervisor.sock");
   let script = write_faux_script(dir.path(), "");
 
-  // A short supervisor-lost window: the orphaned worker exits quickly
-  // once its supervisor is gone (the env flows to the spawned workers).
   let mut daemon = spawn_supervisor(&socket, &agent_dir, "5000");
   let (mut client, hello) = Client::connect(&socket);
   assert_eq!(hello["type"], "daemon_hello");
@@ -258,21 +221,12 @@ fn orphan_exit_disposes_the_kernel_before_the_worker_exits() {
   await_receipt(dir.path());
   let kernels = await_new_kernel(daemon.child.id(), Duration::from_mins(2));
 
-  // Hard-kill the supervisor: no graceful stop runs, so the worker's
-  // supervisor-lost monitor is the only cleanup left.
   daemon.child.kill().expect("SIGKILL supervisor");
   let _ = daemon.child.wait();
 
   await_kernels_gone(&kernels, Duration::from_secs(90));
 }
 
-/// The orphan exit is bounded even when the session's turn can never end
-/// on its own: the kernel cell wedges for an hour, the supervisor is
-/// `SIGKILLed` mid-cell, and the worker still exits after the ongoing-work
-/// cap (one more lost window) - aborting the wedged cell and disposing the
-/// kernel on the way out. Before the cap, the live turn deferred the exit
-/// on every availability check, so the worker and its kernel lingered
-/// orphaned for as long as the cell ran.
 #[test]
 fn orphan_exit_disposes_a_wedged_cell_kernel_within_the_bound() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -309,8 +263,6 @@ fn orphan_exit_disposes_a_wedged_cell_kernel_within_the_bound() {
   );
   let prompted = client.read_response("p1");
   assert_eq!(prompted["success"], true, "prompt failed: {prompted}");
-  // The cell is running: the kernel booted and wrote the receipt before
-  // the sleep, so the turn is wedged inside the cell.
   await_receipt(dir.path());
   let kernels = await_new_kernel(daemon.child.id(), Duration::from_mins(2));
 

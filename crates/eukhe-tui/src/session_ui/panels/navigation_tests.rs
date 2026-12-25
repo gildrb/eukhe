@@ -55,8 +55,6 @@ fn options(socket: std::path::PathBuf, cwd: std::path::PathBuf) -> InteractiveOp
 
 fn serve(listener: &UnixListener) -> Result<(), String> {
   let (stream, _) = listener.accept().expect("accept test client");
-  // A broken close must fail this fixture visibly, not strand a join for
-  // the test runner's ten-minute timeout.
   stream
     .set_read_timeout(Some(Duration::from_secs(2)))
     .expect("bounded mock reads");
@@ -112,9 +110,6 @@ fn roster(count: usize) -> Vec<Value> {
     .collect()
 }
 
-/// The measured region is input dispatch plus the loop's post-input dock
-/// sync, not connection setup or feed construction. The generation guard
-/// catches the original per-key family rebuild without a flaky time limit.
 #[tokio::test]
 async fn navigation_keeps_feed_work_out_of_input_and_applies_latest_roster() {
   let dir = tempfile::TempDir::new().expect("isolated session directory");
@@ -245,8 +240,6 @@ async fn navigation_keeps_feed_work_out_of_input_and_applies_latest_roster() {
   eprintln!("agent-panel navigation: assertions passed; awaiting mock transport shutdown");
   drop(session);
   close.close();
-  // close() publishes cancellation. A synchronous join here would block
-  // this current-thread runtime before its writer can consume that signal.
   tokio::task::spawn_blocking(move || server.join())
     .await
     .expect("join task completes")

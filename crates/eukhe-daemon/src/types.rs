@@ -1,6 +1,5 @@
 use serde_json::Value;
 
-/// Extract the text of a message content field (string or content blocks).
 #[must_use]
 pub fn message_text(message: &Value) -> String {
   content_to_text(&message["content"])
@@ -18,7 +17,6 @@ pub(crate) fn text_blocks(blocks: &[Value]) -> impl Iterator<Item = &str> {
     .filter_map(|block| block["text"].as_str())
 }
 
-/// An empty string or block list is valid content; other shapes are absent.
 pub(crate) fn content_parts(content: &Value) -> Option<impl Iterator<Item = &str>> {
   let (plain, blocks) = match content {
     Value::String(text) => (Some(text.as_str()), &[][..]),
@@ -40,7 +38,6 @@ pub(crate) fn join_parts<'a>(
   Some(text)
 }
 
-/// Keep exactly `max` scalars when they fit. Only a further scalar costs the ellipsis.
 pub(crate) fn compact_preview<'a>(parts: impl IntoIterator<Item = &'a str>, max: usize) -> String {
   const ELLIPSIS: &str = "...";
   let mut text = String::with_capacity(max);
@@ -54,7 +51,6 @@ pub(crate) fn compact_preview<'a>(parts: impl IntoIterator<Item = &'a str>, max:
       }
       let width = 1 + usize::from(separator);
       if width > remaining {
-        // A pending space can leave one of the ellipsis slots free.
         for _ in remaining..ELLIPSIS.len() {
           text.pop();
         }
@@ -73,14 +69,12 @@ pub(crate) fn compact_preview<'a>(parts: impl IntoIterator<Item = &'a str>, max:
   text
 }
 
-/// A wire message's `role`, parsed off the raw message.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MessageRole {
   User,
   Assistant,
   ToolResult,
   Custom,
-  /// Any other role string.
   Other,
 }
 
@@ -97,7 +91,6 @@ impl MessageRole {
   }
 }
 
-/// The message's role; `None` when `role` is absent or not a string.
 pub fn message_role(message: &Value) -> Option<MessageRole> {
   message
     .get("role")
@@ -105,14 +98,12 @@ pub fn message_role(message: &Value) -> Option<MessageRole> {
     .map(MessageRole::parse)
 }
 
-/// A content block's `type`, parsed off the raw block.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum BlockKind {
   Text,
   Thinking,
   Image,
   ToolCall,
-  /// Any other type, or none.
   Other,
 }
 

@@ -27,7 +27,6 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// The input of the stored loop (an opaque submission id), required.
 fn loop_input(state: &DirectorState) -> Option<eukhe_durable::types::SubmissionId> {
   let input = state.run.as_ref().and_then(|run| run.input);
   assert!(input.is_some(), "the loop knows its run: {state:?}");
@@ -59,8 +58,6 @@ async fn the_global_budget_hands_back_whatever_the_layers_say() {
   submit(&root, "go").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
-  // The core would continue the run again (no checks, no budget); the
-  // loop's one step was spent.
   assert_eq!(
     user_origins(&entries(&root).await),
     vec![
@@ -90,7 +87,6 @@ async fn the_global_budget_hands_back_whatever_the_layers_say() {
       found_left: None,
     }
   );
-  // The continuation the global budget refused was not charged.
   let autonomous = autonomous_state(&harness, root.id(), cx())
     .await
     .expect("read");
@@ -101,8 +97,6 @@ async fn the_global_budget_hands_back_whatever_the_layers_say() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The limits of a loop of one step: the autonomous run continues once,
-/// then the loop hands back.
 fn one_step() -> DirectorLimits {
   DirectorLimits {
     max_steps: 1,
@@ -110,8 +104,6 @@ fn one_step() -> DirectorLimits {
   }
 }
 
-/// The stack after a loop spent its steps on the autonomous run's
-/// continuations and handed back.
 fn spent(state: &DirectorState) -> DirectorState {
   DirectorState {
     stack: vec![Layer {
@@ -164,7 +156,6 @@ async fn a_reminder_leads_the_next_continuation_and_leaves() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The text of the last message of a request.
 fn last_text(messages: &[Message]) -> String {
   match messages.last() {
     Some(Message::User(message)) => match &message.content {
@@ -177,7 +168,6 @@ fn last_text(messages: &[Message]) -> String {
   }
 }
 
-/// Answer `message`, recording the last text the request sent.
 fn recorded(seen: &Arc<Mutex<Vec<String>>>, message: AssistantMessage) -> FauxResponseStep {
   let seen = Arc::clone(seen);
   FauxResponseStep::factory(move |request, _, _, _| {
@@ -252,7 +242,6 @@ async fn a_forced_tool_layer_forces_the_requests_until_the_model_calls_it() {
   harness.close(cx()).await.expect("close");
 }
 
-/// The display rows of the Director stack, oldest first.
 fn director_notices(entries: Vec<EntryRecord>) -> Vec<CustomEntryData> {
   entries
     .into_iter()
@@ -279,12 +268,9 @@ async fn a_forced_call_the_model_never_makes_fails_once_and_the_next_run_is_not_
     recorded(&seen, text("no call")),
     recorded(&seen, text("still no call")),
     recorded(&seen, text("plain")),
-    // Taken only by a forced retry of the second run.
     recorded(&seen, text("unused")),
   ]);
 
-  // The forced run asks twice (its one try), then fails; its last miss
-  // removed the layer, so the next run goes unforced.
   submit(&root, "go").await;
   harness.wait_for_idle(cx()).await.expect("idle");
   submit(&root, "again").await;
@@ -335,7 +321,6 @@ async fn a_reminder_waits_on_the_stack_until_a_continuation_comes() {
     .expect("directors.push succeeds");
   setup.faux.set_responses(vec![answer("a")]);
 
-  // No layer continues the first run: the reminder stays.
   submit(&root, "go").await;
   harness.wait_for_idle(cx()).await.expect("idle");
   let state = director_state(&harness, root.id(), cx())
@@ -355,7 +340,6 @@ async fn a_reminder_waits_on_the_stack_until_a_continuation_comes() {
     }
   );
 
-  // The autonomous continuation of the next run carries it.
   autonomous_unchecked(&setup, &harness, &root, AgentAutonomousConfig::default()).await;
   setup
     .faux
@@ -408,8 +392,6 @@ async fn the_autonomous_run_keeps_its_place_on_a_full_stack() {
   submit(&root, "work").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
-  // The pushed layer filled the cap; the autonomous run still came on
-  // the stack and continued the run.
   let texts = user_texts(&entries(&root).await);
   assert_eq!(texts.len(), 2, "{texts:?}");
   assert!(
@@ -456,8 +438,6 @@ async fn a_reopen_reads_the_stack_back_and_a_fork_restores_the_stack_of_its_entr
     before
   );
 
-  // At the first answer the autonomous layer had made one step; before
-  // the run's input, the conversation had no Director.
   let entries = entries(&root).await;
   let first_answer = assistant_ids(&entries)[0];
   let forked = root
@@ -503,14 +483,6 @@ async fn a_reopen_reads_the_stack_back_and_a_fork_restores_the_stack_of_its_entr
   harness.close(cx()).await.expect("close");
 }
 
-/// The display row of a kept truncated answer. The stop Directors let a
-/// reply that hit the output limit stand when it has text and the window
-/// has room (laws/stop/cut.bend: such a turn is kept with a warning).
-/// Regression (v0.10.67): the reply was failed and asked again with a
-/// note. The run ends after its one request; the answer keeps
-/// its text and the stop reason length, with no error; one warning row
-/// with the output-limit text follows it, shown to the user and never
-/// model context.
 #[tokio::test]
 async fn a_kept_truncated_answer_is_followed_by_one_warning_row() {
   let setup = setup();
@@ -530,7 +502,6 @@ async fn a_kept_truncated_answer_is_followed_by_one_warning_row() {
   submit(&root, "go").await;
   harness.wait_for_idle(cx()).await.expect("idle");
 
-  // The transcript after the user's input: the answer, then its row.
   let shown: Vec<_> = entries(&root)
     .await
     .into_iter()
@@ -575,8 +546,6 @@ async fn a_kept_truncated_answer_is_followed_by_one_warning_row() {
   harness.close(cx()).await.expect("close");
 }
 
-/// An old session's stack held the removed goal's layer (version 1): the
-/// migration drops it, and the other layers and the loop stay.
 #[test]
 fn a_stack_with_the_removed_goal_layer_migrates_without_it() {
   let old = r#"{"stack":[{"kind":{"type":"autonomous"},"budget":3},{"kind":{"type":"goal"},"budget":7},{"kind":{"type":"reminder","text":"Run the tests."},"budget":0}],"loop":{"left":5}}"#;

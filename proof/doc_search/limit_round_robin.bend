@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW limit_round_robin: the code's rounds are the spec's rounds;
-# a spent budget gives zeros, so the code may stop there; a jump over d
-# full rounds is d of the spec's rounds (base/rr_jump.bend), so the code may
-# jump whenever rr.ok holds, and go round by round otherwise
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
@@ -60,7 +55,6 @@ def rr.plus_eq(xs: List<&2, Nat>, ys: List<&2, Nat>) -> {Sr.rr.add(xs, ys) == Do
           %rr.plus_eq(t, u) : {Nat.add(x, y) <> Sr.rr.add(t, u) == Nat.add(x, y) <> _ : List<&2, Nat>}
           {==}
 
-# with no budget, the spec's rounds keep nothing
 def rr.spent(f: Nat, +cs: List<&2, Nat>, +r: Nat) -> {Sr.rr.zeros(cs) == DocSearch.ds_rounds(f, cs, r, 0n) : List<&2, Nat>}:
   match f:
     case 0n:
@@ -104,7 +98,6 @@ def rr.ok_parts(+f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat, +d: Nat, e: {True
   +rest = Bool.and(Nat.is_le(d, f), Bool.and(hm, Sr.rr.clear(cs, r, d)))
   LARrJump.rj.and_r(Nat.is_lt(0n, d), rest, Equal.sym(Bool, True{}, Sr.rr.ok(f, cs, r, b, d), e))
 
-# the jumping rounds are the spec's rounds
 def rr.fast_eq(fuel: Nat, ok: Bool, +f: Nat, +cs: List<&2, Nat>, +r: Nat, +b: Nat, +d: Nat, e: {ok == Sr.rr.ok(f, cs, r, b, d) : Bool}) -> {Sr.rr.fast(fuel, ok, f, cs, r, b, d) == DocSearch.ds_rounds(f, cs, r, b) : List<&2, Nat>}:
   match fuel:
     case 0n:

@@ -13,8 +13,6 @@ use super::{
 };
 use crate::store::{Clipboard, EditStore};
 
-/// The section's concrete anchor lines in ascending order, shared by
-/// the seen guard, stale recovery, and mismatch reporting.
 pub(super) struct AnchoredEdits<'a> {
   pub(super) edits: &'a [Edit],
   pub(super) lines: Vec<u32>,
@@ -50,9 +48,6 @@ fn duplicated_values<'a>(lines: &[&'a str]) -> HashSet<&'a str> {
   duplicated
 }
 
-/// All anchors must move by the same offset. A maximal run of anchors
-/// shares two neighbors; a duplicate anywhere in it requires both existing
-/// neighbors to match, otherwise one matching neighbor is sufficient.
 fn validated_offset(
   previous: &str,
   current: &str,
@@ -76,7 +71,6 @@ fn validated_offset(
       if *offset.get_or_insert(delta) != delta {
         return None;
       }
-      // A mapping only exists for identical source and current lines.
       let value = previous_lines[(line - 1) as usize];
       duplicate |= previous_duplicates.contains(value) || current_duplicates.contains(value);
     }
@@ -132,12 +126,6 @@ fn remap_edits(
   Some((remapped, offset))
 }
 
-/// Remap `edits`, authored against the snapshot `store` holds for
-/// `file_hash`, onto `current_text` and apply them there.
-///
-/// `None` when no snapshot carries the tag, the remap does not hold, the
-/// remapped edits do not apply, or they change nothing: the caller then
-/// rejects the section as stale.
 pub(super) fn try_recover(
   store: &EditStore,
   path: &Path,
@@ -156,8 +144,6 @@ pub(super) fn try_recover(
     RECOVERY_SESSION_CHAIN_WARNING
   };
   let (edits, offset) = remap_edits(&snapshot.text, current_text, edits)?;
-  // A remap that no longer applies is a failed recovery, not an error of
-  // its own: the stale-tag rejection explains what happened.
   let applied = apply_edits(current_text, &edits, clipboard).ok()?;
   if applied.text == current_text {
     return None;

@@ -53,7 +53,6 @@ async fn preserves_raw_gemini_finish_reasons_for_google_generative_ai_errors() {
     message.error_message.as_deref(),
     Some("Provider stopped with: MALFORMED_FUNCTION_CALL")
   );
-  // eukhe addition: the stream-failure diagnostic.
   let diagnostics = message.diagnostics.expect("diagnostics");
   assert_eq!(diagnostics[0].kind, DiagnosticKind::ProviderStreamFailure);
 }
@@ -86,10 +85,8 @@ async fn maps_stop_with_a_tool_call_to_tool_use() {
     .any(|block| matches!(block, AssistantContentBlock::ToolCall(_))));
 }
 
-/// Chunks and models an `onProviderStreamEvent` observer received.
 pub(crate) type ReceivedEvents = Arc<Mutex<Vec<(JsonValue, Model)>>>;
 
-/// `onProviderStreamEvent` recording each chunk and model.
 pub(crate) fn recording_observer() -> (OnProviderStreamEvent, ReceivedEvents) {
   let received = Arc::new(Mutex::new(Vec::new()));
   let sink = Arc::clone(&received);
@@ -225,8 +222,6 @@ async fn preserves_native_medium_effort_for_gemini_3_1_pro() {
   );
 }
 
-/// Thinking off on a budget model sends a zero budget and no thought
-/// summaries.
 #[tokio::test]
 async fn disables_gemini_2_5_thinking_when_reasoning_is_omitted() {
   let payload = capture("gemini-2.5-flash", &json!({}), None).await;
@@ -284,9 +279,6 @@ async fn uses_mapped_levels_for_token_budgets() {
   );
 }
 
-/// The Google budget models outside the Gemini 2.5 tables take the default
-/// ladder (the model's effort budgets), and the `-latest` aliases stay on
-/// `thinkingBudget`.
 #[tokio::test]
 async fn budget_models_without_a_gemini_2_5_table_take_omps_ladder() {
   for id in [

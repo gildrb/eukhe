@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_step_refuses: a list of no event's shape reads as no event; input left over or no list is no event either
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd
@@ -27,7 +25,6 @@ def sr.three(+tag: Nat, t: List<&2, Nat>, e: {Bool.and(Bound.bd_len_is(t, 3n), B
                 case +x <> +y:
                   {==}
 
-# a list of no event's shape is no event
 def sr.ev(xs: List<&2, Nat>, e: {Bound.bd_event_ok(xs) == False{} : Bool}) -> {None{} == FBd.ev(xs) : Maybe<&2, FBd.Ev>}:
   match xs:
     case Nil{}:

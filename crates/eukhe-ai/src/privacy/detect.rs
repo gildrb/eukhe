@@ -2,9 +2,6 @@ use eukhe_bend::rules::privacy::{
   ip_ends, Candidate, Class, BEFORE_BYTES, OTHER_MARK, REST_CHARS, WORD_MARK,
 };
 
-/// A detected value: it runs from the position [`detect`] ran at to
-/// `end`; its first `keep` bytes (the `Bearer ` of a credential) stay
-/// visible and the rest becomes the token.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Found {
   pub(super) class: Class,
@@ -13,7 +10,6 @@ pub(super) struct Found {
 }
 
 impl Found {
-  /// A match all of whose bytes become the token.
   fn whole(class: Class, end: usize) -> Found {
     Found {
       class,
@@ -23,12 +19,10 @@ impl Found {
   }
 }
 
-/// A word char: a letter or digit of any script, or `_`.
 pub(super) fn is_word(c: char) -> bool {
   c.is_alphanumeric() || c == '_'
 }
 
-/// Whether the char at byte `at` of `text` is a word char.
 fn word_at(text: &str, at: usize) -> bool {
   text
     .get(at..)
@@ -36,21 +30,11 @@ fn word_at(text: &str, at: usize) -> bool {
     .is_some_and(is_word)
 }
 
-// IP addresses (the compiled core)
-// --------------------------------
-
-/// The IP addresses of one text, as the compiled core decides them: the
-/// start and the end of each, in order.
 pub(super) struct Ips {
   found: Vec<(usize, usize)>,
 }
 
 impl Ips {
-  /// Ask the core, in one call, about every position of `text` that
-  /// could start an address: no word char before it, and a `:` or `.`
-  /// where one must come (an IPv6 starts with `::` or with a group of
-  /// one to four hex digits and a `:`; an IPv4 with one to three digits
-  /// and a `.`).
   pub(super) fn of(text: &str) -> Ips {
     let mut starts = Vec::new();
     let mut candidates = Vec::new();
@@ -70,7 +54,6 @@ impl Ips {
     Ips { found }
   }
 
-  /// The end of the address that starts at `at`.
   pub(super) fn at(&self, at: usize) -> Option<usize> {
     self
       .found
@@ -80,10 +63,6 @@ impl Ips {
   }
 }
 
-/// Whether an address can start at `at`: `::`, one to four hex digits and
-/// a `:`, or one to three digits and a `.` (every address of
-/// laws/privacy/ip.bend starts so; the corpus bridge test asks the core at
-/// every position without this gate and finds the same addresses).
 fn could_start_ip(bytes: &[u8], at: usize) -> bool {
   let at_most = |from: usize, to: usize, want: u8| {
     bytes
@@ -105,9 +84,6 @@ fn could_start_ip(bytes: &[u8], at: usize) -> bool {
   false
 }
 
-/// The candidate at `at`: the line before it (at most [`BEFORE_BYTES`]),
-/// the text from it (at most [`REST_CHARS`] chars), each non-ASCII char as
-/// its class.
 pub(super) fn candidate(text: &str, at: usize) -> Candidate {
   let mut start = at.saturating_sub(BEFORE_BYTES);
   while !text.is_char_boundary(start) {
@@ -119,8 +95,6 @@ pub(super) fn candidate(text: &str, at: usize) -> Candidate {
   }
 }
 
-/// A char as a candidate carries it: an ASCII char as itself, any other
-/// as [`WORD_MARK`] or [`OTHER_MARK`].
 fn wire_char(c: char) -> char {
   if c.is_ascii() {
     c
@@ -131,7 +105,6 @@ fn wire_char(c: char) -> char {
   }
 }
 
-/// The byte length of the first `chars` chars of `text`.
 pub(super) fn chars_to_bytes(text: &str, chars: usize) -> usize {
   text
     .char_indices()
@@ -139,41 +112,29 @@ pub(super) fn chars_to_bytes(text: &str, chars: usize) -> usize {
     .map_or(text.len(), |(index, _)| index)
 }
 
-/// The byte at `at`, when there is one.
 fn byte(text: &str, at: usize) -> Option<u8> {
   text.as_bytes().get(at).copied()
 }
 
-/// The byte before `at`, when there is one.
 fn byte_before(text: &str, at: usize) -> Option<u8> {
   at.checked_sub(1).and_then(|before| byte(text, before))
 }
 
-/// The end of the run of bytes from `at` up to `stop` that `keep`
-/// accepts.
 fn run_to(text: &str, at: usize, stop: usize, keep: impl Fn(u8) -> bool) -> usize {
   let run = text.as_bytes().get(at..stop).unwrap_or_default();
   at + run.iter().take_while(|b| keep(**b)).count()
 }
 
-/// The end of the run of bytes from `at` that `keep` accepts.
 fn run(text: &str, at: usize, keep: impl Fn(u8) -> bool) -> usize {
   run_to(text, at, text.len(), keep)
 }
 
-/// [`run`], stopped after `limit` bytes: a grammar whose value is at most
-/// `limit - 1` long reads no further, so text of many starts stays linear.
 fn run_at_most(text: &str, at: usize, limit: usize, keep: impl Fn(u8) -> bool) -> usize {
   run_to(text, at, text.len().min(at + limit), keep)
 }
 
-/// A class grammar's match at `at`: the class found and where it ends.
 type Detector<'a> = &'a dyn Fn(&str, usize) -> Option<Found>;
 
-/// The first class whose grammar matches at `at`: a literal that reads as
-/// a token of a `mapped` class, then each class's grammar; the IP
-/// addresses are `ips`'s. The caller holds that `at` is a char boundary
-/// and that the scrubbed output's char before it is no word char.
 pub(super) fn detect(
   text: &str,
   at: usize,
@@ -182,11 +143,8 @@ pub(super) fn detect(
   mapped: &[Class],
 ) -> Option<Found> {
   if let Some((class, end)) = token_at(text, at, mapped) {
-    // A literal that reads as a token is itself a value of its class:
-    // it gets a token of its own, so a token maps back to one value.
     return Some(Found::whole(class, end));
   }
-  // The detectors, in order: the first one that matches at `at` wins.
   let detectors: [Detector<'_>; 10] = [
     &private_key,
     &|t, a| term(t, a, terms),
@@ -202,8 +160,6 @@ pub(super) fn detect(
   detectors.iter().find_map(|detector| detector(text, at))
 }
 
-/// A token of a `mapped` class at `at` (`IP_12`), followed by no word
-/// char: its class and end.
 pub(super) fn token_at(text: &str, at: usize, mapped: &[Class]) -> Option<(Class, usize)> {
   let name_end = run(text, at, |b| b.is_ascii_uppercase());
   let name = text.get(at..name_end)?;
@@ -215,12 +171,6 @@ pub(super) fn token_at(text: &str, at: usize, mapped: &[Class]) -> Option<(Class
   (end > name_end + 1 && !word_at(text, end)).then_some((class, end))
 }
 
-// Credentials (one way)
-// ---------------------
-
-/// A PEM private key block, whole: `-----BEGIN <label>-----` with a label
-/// that names a private key, through its `-----END <label>-----`.
-/// Certificates and public keys are no secret and pass.
 fn private_key(text: &str, at: usize) -> Option<Found> {
   const BEGIN: &str = "-----BEGIN ";
   let rest = text.get(at..).and_then(|rest| rest.strip_prefix(BEGIN))?;
@@ -238,15 +188,12 @@ fn private_key(text: &str, at: usize) -> Option<Found> {
 /// What a vendor token's body must hold besides its charset.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Mix {
-  /// Any body (a fixed-length hex body is random enough).
   Any,
   Digit,
   DigitAndLetter,
   DigitUpperAndLower,
 }
 
-/// One vendor's token shape: a case-sensitive prefix, the body's charset
-/// and length bounds, and the character mix a random body shows.
 struct VendorKey {
   prefix: &'static str,
   body: fn(u8) -> bool,
@@ -280,7 +227,6 @@ fn lower_hex(b: u8) -> bool {
 }
 
 const VENDOR_KEYS: &[VendorKey] = &[
-  // OpenAI (`sk-`, `sk-proj-`), Anthropic (`sk-ant-`).
   VendorKey {
     prefix: "sk-",
     body: alnum_dash_underscore,
@@ -288,7 +234,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 512,
     mix: Mix::DigitUpperAndLower,
   },
-  // GitHub tokens.
   VendorKey {
     prefix: "ghp_",
     body: alnum,
@@ -331,7 +276,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 255,
     mix: Mix::DigitAndLetter,
   },
-  // Slack.
   VendorKey {
     prefix: "xoxa-",
     body: alnum_dash,
@@ -367,7 +311,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 255,
     mix: Mix::Digit,
   },
-  // AWS access key ids.
   VendorKey {
     prefix: "AKIA",
     body: upper_digit,
@@ -382,7 +325,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 16,
     mix: Mix::Digit,
   },
-  // Google API keys.
   VendorKey {
     prefix: "AIza",
     body: alnum_dash_underscore,
@@ -390,7 +332,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 35,
     mix: Mix::DigitAndLetter,
   },
-  // GitLab.
   VendorKey {
     prefix: "glpat-",
     body: alnum_dash_underscore,
@@ -398,7 +339,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 255,
     mix: Mix::DigitAndLetter,
   },
-  // DigitalOcean.
   VendorKey {
     prefix: "dop_v1_",
     body: lower_hex,
@@ -406,7 +346,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 64,
     mix: Mix::Any,
   },
-  // Shopify.
   VendorKey {
     prefix: "shpat_",
     body: lower_hex,
@@ -428,7 +367,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
     max: 32,
     mix: Mix::Any,
   },
-  // npm.
   VendorKey {
     prefix: "npm_",
     body: alnum,
@@ -438,7 +376,6 @@ const VENDOR_KEYS: &[VendorKey] = &[
   },
 ];
 
-/// Whether `body` shows `mix`.
 fn mixed(body: &[u8], mix: Mix) -> bool {
   let digit = body.iter().any(u8::is_ascii_digit);
   let upper = body.iter().any(u8::is_ascii_uppercase);
@@ -455,7 +392,6 @@ fn mixed(body: &[u8], mix: Mix) -> bool {
   digit && upper && lower
 }
 
-/// A token with a known vendor prefix: the whole token.
 fn vendor_key(text: &str, at: usize) -> Option<Found> {
   let rest = text.get(at..)?;
   VENDOR_KEYS.iter().find_map(|key| {
@@ -470,10 +406,6 @@ fn vendor_key(text: &str, at: usize) -> Option<Found> {
   })
 }
 
-/// A bearer credential: `Bearer ` (or `bearer `) and a token68 of at
-/// least 20 chars with a digit and a letter; `Bearer ` stays visible.
-/// Prose (`Bearer authentication`) and templates (`Bearer ${token}`)
-/// pass.
 fn bearer(text: &str, at: usize) -> Option<Found> {
   let rest = text.get(at..)?;
   rest
@@ -493,7 +425,6 @@ fn bearer(text: &str, at: usize) -> Option<Found> {
     })
 }
 
-/// The IBAN length of each country of the IBAN registry.
 const IBAN_LENGTHS: &[(&str, usize)] = &[
   ("AD", 24),
   ("AE", 23),
@@ -585,9 +516,6 @@ const IBAN_LENGTHS: &[(&str, usize)] = &[
   ("YE", 30),
 ];
 
-/// An IBAN: a registry country, two check digits and the country's
-/// length of uppercase letters and digits, written whole or in groups of
-/// four, whose mod-97 sum is 1.
 fn iban(text: &str, at: usize) -> Option<Found> {
   let bytes = text.as_bytes();
   let head = bytes.get(at..at + 4)?;
@@ -600,12 +528,10 @@ fn iban(text: &str, at: usize) -> Option<Found> {
   let mut chars: Vec<u8> = head.to_vec();
   let mut end = at + 4;
   if byte(text, end) == Some(b' ') {
-    // Groups of four, the last one shorter when the length says so.
     while chars.len() < *length && byte(text, end) == Some(b' ') {
       let group = end + 1;
       let group_end = run(text, group, upper_digit).min(group + 4);
       let size = group_end - group;
-      // `chars.len() < *length` here: a zero-length group never fits.
       if size < 4 && chars.len() + size != *length {
         return None;
       }
@@ -620,8 +546,6 @@ fn iban(text: &str, at: usize) -> Option<Found> {
     .then_some(Found::whole(Class::Iban, end))
 }
 
-/// The mod-97 sum of an IBAN: its first four chars moved to the end,
-/// each letter read as two digits (`A` = 10).
 fn iban_sum(chars: &[u8]) -> u32 {
   chars[4..].iter().chain(&chars[..4]).fold(0u32, |sum, &c| {
     if c.is_ascii_digit() {
@@ -632,9 +556,6 @@ fn iban_sum(chars: &[u8]) -> u32 {
   })
 }
 
-/// Published test card numbers (Stripe, Visa, Mastercard, Amex,
-/// Discover, JCB, Diners): payment code and its tests carry them, and
-/// they pay for nothing.
 const TEST_CARDS: &[&str] = &[
   "4242424242424242",
   "4111111111111111",
@@ -654,21 +575,14 @@ const TEST_CARDS: &[&str] = &[
   "38520000023237",
 ];
 
-/// A card number: 13 to 19 digits, whole or in groups (fours, the last
-/// one shorter; or the 4-6-5 and 4-6-4 forms) split by one kind of
-/// separator (a space or a dash), with a network's prefix and length,
-/// a valid Luhn sum, and no published test number.
 fn card(text: &str, at: usize) -> Option<Found> {
   if byte_before(text, at) == Some(b'.') {
     return None;
   }
-  // Every card shape opens with four digits or with the whole number; a
-  // position that is no digit opens none (its run is empty).
   let first = run(text, at, |b| b.is_ascii_digit()) - at;
   if !matches!(first, 4 | 13..=19) {
     return None;
   }
-  // The digit groups (at most five) and where each ends.
   let mut groups = [(0usize, 0usize); 5];
   let mut count = 0;
   let mut separator = None;
@@ -690,7 +604,6 @@ fn card(text: &str, at: usize) -> Option<Found> {
     start = end + 1;
   }
   let bytes = text.as_bytes();
-  // The longest run of leading groups that is a card.
   (1..=count).rev().find_map(|taken| {
     let mut sizes = [0usize; 5];
     let mut digits = [0u8; 19];
@@ -724,54 +637,42 @@ fn card(text: &str, at: usize) -> Option<Found> {
   })
 }
 
-/// A card network: the prefixes it issues (each a digit count and its
-/// bounds) and the lengths it writes them in.
 struct CardNetwork {
   prefixes: &'static [(usize, u32, u32)],
   lengths: &'static [usize],
 }
 
-/// The networks of [`card`], of [`TEST_CARDS`]' issuers: Visa,
-/// Mastercard, American Express, Discover, Diners Club, JCB, `UnionPay`.
 const CARD_NETWORKS: &[CardNetwork] = &[
-  // Visa.
   CardNetwork {
     prefixes: &[(1, 4, 4)],
     lengths: &[13, 16, 19],
   },
-  // Mastercard.
   CardNetwork {
     prefixes: &[(2, 51, 55), (4, 2221, 2720)],
     lengths: &[16],
   },
-  // American Express.
   CardNetwork {
     prefixes: &[(2, 34, 34), (2, 37, 37)],
     lengths: &[15],
   },
-  // Discover.
   CardNetwork {
     prefixes: &[(4, 6011, 6011), (3, 644, 649), (2, 65, 65)],
     lengths: &[16, 17, 18, 19],
   },
-  // Diners Club.
   CardNetwork {
     prefixes: &[(3, 300, 305), (2, 36, 36), (2, 38, 38), (2, 39, 39)],
     lengths: &[14, 15, 16, 17, 18, 19],
   },
-  // JCB.
   CardNetwork {
     prefixes: &[(4, 3528, 3589)],
     lengths: &[16, 17, 18, 19],
   },
-  // UnionPay.
   CardNetwork {
     prefixes: &[(2, 62, 62)],
     lengths: &[16, 17, 18, 19],
   },
 ];
 
-/// Whether the digits carry a card network's prefix and length.
 fn network(digits: &[u8]) -> bool {
   let prefix = |count: usize| {
     digits
@@ -789,7 +690,6 @@ fn network(digits: &[u8]) -> bool {
   })
 }
 
-/// The Luhn check of a digit run.
 fn luhn(digits: &[u8]) -> bool {
   let sum: u32 = digits
     .iter()
@@ -808,11 +708,6 @@ fn luhn(digits: &[u8]) -> bool {
   sum.is_multiple_of(10)
 }
 
-// Personal values (mapped back)
-// -----------------------------
-
-/// A phrase of `privacy.terms` (longest first), compared char by char
-/// case-insensitively, followed by no word char.
 fn term(text: &str, at: usize, terms: &[Vec<char>]) -> Option<Found> {
   let rest = text.get(at..)?;
   terms.iter().find_map(|term| {
@@ -829,15 +724,10 @@ fn term(text: &str, at: usize, terms: &[Vec<char>]) -> Option<Found> {
   })
 }
 
-/// A char of an email's local part.
 fn local_char(b: u8) -> bool {
   b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'%' | b'+' | b'-')
 }
 
-/// An email: a local part that starts with a letter or digit, `@`, and
-/// two or more dot-separated labels whose last is 2 to 24 letters. Not an
-/// email: an scp-style remote (`git@github.com:org/repo`) and a
-/// resolution suffix (`icon@2x.png`).
 fn email(text: &str, at: usize) -> Option<Found> {
   let bytes = text.as_bytes();
   if !byte(text, at)?.is_ascii_alphanumeric() || byte_before(text, at).is_some_and(local_char) {
@@ -887,7 +777,6 @@ fn email(text: &str, at: usize) -> Option<Found> {
   .then_some(Found::whole(Class::Email, end))
 }
 
-/// Whether the digits at `at..at + count` are all digits.
 fn digits_at(text: &str, at: usize, count: usize) -> bool {
   text
     .as_bytes()
@@ -895,30 +784,20 @@ fn digits_at(text: &str, at: usize, count: usize) -> bool {
     .is_some_and(|run| run.iter().all(u8::is_ascii_digit))
 }
 
-/// Whether a number goes on at `end`: a word char, or `separator` and a digit.
 fn number_continues(text: &str, end: usize, separator: u8) -> bool {
   word_at(text, end)
     || (byte(text, end) == Some(separator)
       && byte(text, end + 1).is_some_and(|b| b.is_ascii_digit()))
 }
 
-/// Whether a dashed number goes on at `end` (a word char, or a dash and
-/// a digit).
 fn continues(text: &str, end: usize) -> bool {
   number_continues(text, end, b'-')
 }
 
-/// Whether a number goes on at `end` (a word char, or a decimal point
-/// and a digit).
 fn number_goes_on(text: &str, end: usize) -> bool {
   number_continues(text, end, b'.')
 }
 
-/// A dashed digit number at `at` — the shape the social security
-/// number `AAA-GG-SSSS` and the North American phone `NXX-NXX-XXXX`
-/// share: three digits, a dash, `mid` digits, a dash, `last` digits —
-/// as its three groups and its end, when nothing before or after
-/// continues the number.
 fn dashed_number(
   text: &str,
   at: usize,
@@ -944,18 +823,12 @@ fn dashed_number(
   ))
 }
 
-/// A US social security number `AAA-GG-SSSS` with an area that is
-/// assigned (not 000, 666 or 9xx), a group that is not 00 and a serial
-/// that is not 0000.
 fn ssn(text: &str, at: usize) -> Option<Found> {
   let (area, group, serial, end) = dashed_number(text, at, 2, 4)?;
   (area != "000" && area != "666" && !area.starts_with('9') && group != "00" && serial != "0000")
     .then_some(Found::whole(Class::Id, end))
 }
 
-/// A phone number: `+`, a country code and digits split by single
-/// spaces, dashes or parentheses, 8 to 15 digits in all (E.164), where
-/// the `+` is no operator; or a North American `NXX-NXX-XXXX`.
 fn phone(text: &str, at: usize) -> Option<Found> {
   let byte = byte(text, at)?;
   if byte == b'+' {

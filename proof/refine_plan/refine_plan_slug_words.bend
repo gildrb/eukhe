@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW refine_plan_slug_words
-#
-# PROOF: the code's text past each writer state (rps.E: nothing written,
-# in a word, past a cut) is the spec's words joined from that state, char
-# by char (rps.main); the reverse-lead-reverse trim is dropping the
-# trailing `_`s (rps.rlr).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan
 import ./base/chars.bend as LCh
 
-# s without its trailing `_`s, read forward
 def rps.drop.at(u: Bool, c: Char, r: String) -> String:
   match u:
     case False{}:
@@ -28,9 +20,6 @@ def rps.drop(s: String) -> String:
       SNil{}
     case SCon{+c, t}:
       rps.drop.at(Char.is_eq(c, '_'), c, rps.drop(t))
-
-# Reversal
-# --------
 
 def rps.lr(d: String, acc: String) -> String:
   match d:
@@ -56,8 +45,6 @@ def rps.lr.at(d: String, +c: Char, u: Bool, eu: {Char.is_eq(c, '_') == u : Bool}
         case False{}:
           {==}
 
-# the leading `_`s of a reversal onto acc: the drop of s reversed onto acc,
-# or, when s is all `_`, the leading `_`s of acc dropped
 def rps.lead_rev(s: String, +acc: String) -> {Rp.slug.lead(String.reverse.go(s, acc)) == rps.lr(rps.drop(s), acc) : String}:
   match s:
     case SNil{}:
@@ -79,15 +66,10 @@ def rps.rlr.at(d: String) -> {String.reverse.go(rps.lr(d, SNil{}), SNil{}) == d 
     case SCon{h, t}:
       rps.rev_rev(SCon{h, t}, SNil{})
 
-# the trailing `_`s dropped by reversing, dropping the leading ones, reversing
 def rps.rlr(+s: String) -> {String.reverse(Rp.slug.lead(String.reverse(s))) == rps.drop(s) : String}:
   %Equal.sym(String, Rp.slug.lead(String.reverse.go(s, SNil{})), rps.lr(rps.drop(s), SNil{}), rps.lead_rev(s, SNil{})) : {String.reverse.go(_, SNil{}) == rps.drop(s) : String}
   rps.rlr.at(rps.drop(s))
 
-# One char
-# --------
-
-# a char other than `_`: squeezing, leading and trailing drops keep it
 def rps.sq_keep(+c: Char, ec: {Char.is_eq(c, '_') == False{} : Bool}, +m: String) -> {Rp.slug.squeeze(SCon{c, m}) == SCon{c, Rp.slug.squeeze(m)} : String}:
   %Equal.sym(Bool, Char.is_eq(c, '_'), False{}, ec) : {Rp.slug.squeeze.at(Bool.and(_, String.starts_with(m, "_")), c, Rp.slug.squeeze(m)) == SCon{c, Rp.slug.squeeze(m)} : String}
   {==}
@@ -104,7 +86,6 @@ def rps.sw_keep(+c: Char, ec: {Char.is_eq(c, '_') == False{} : Bool}, +m: String
   %Equal.sym(Bool, Char.is_eq(c, '_'), False{}, ec) : {String.starts_with.go.if(SNil{}, m, _) == False{} : Bool}
   {==}
 
-# the code's text past a writer state: nothing written, in a word, past a cut
 def rps.E(at: RefinePlan.RsAt, m: String) -> String:
   match at:
     case RefinePlan.RsStart{}:
@@ -121,7 +102,6 @@ def rps.cut_lead(b: Bool, +s: String) -> {Rp.slug.lead(Rp.slug.squeeze.at(b, '_'
     case False{}:
       {==}
 
-# a slug char c (not `_`) written in each state
 def rps.keep(+c: Char, +ec: {Char.is_eq(c, '_') == False{} : Bool}, +m: String, +g: String, ih: {rps.E(RefinePlan.RsIn{}, m) == g : String}, +at: RefinePlan.RsAt) -> {rps.E(at, SCon{c, m}) == RefinePlan.rs_slug.word(at, c, g) : String}:
   match at:
     case RefinePlan.RsStart{}:
@@ -142,7 +122,6 @@ def rps.keep(+c: Char, +ec: {Char.is_eq(c, '_') == False{} : Bool}, +m: String, 
       %ih : {SCon{'_', SCon{c, rps.drop(Rp.slug.squeeze(m))}} == SCon{'_', SCon{c, _}} : String}
       {==}
 
-# U+0130: `i`, then a cut
 def rps.dotted(+m: String, +g: String, ih: {rps.E(RefinePlan.RsGap{}, m) == g : String}, +at: RefinePlan.RsAt) -> {rps.E(at, SCon{'i', SCon{'_', m}}) == RefinePlan.rs_slug.word(at, 'i', g) : String}:
   match at:
     case RefinePlan.RsStart{}:
@@ -155,7 +134,6 @@ def rps.dotted(+m: String, +g: String, ih: {rps.E(RefinePlan.RsGap{}, m) == g : 
       %ih : {rps.E(RefinePlan.RsGap{}, SCon{'i', SCon{'_', m}}) == SCon{'_', SCon{'i', _}} : String}
       {==}
 
-# a cut
 def rps.cut(+m: String, -t: String, ih0: {rps.E(RefinePlan.RsStart{}, m) == RefinePlan.rs_slug.go(t, RefinePlan.RsStart{}) : String}, ih2: {rps.E(RefinePlan.RsGap{}, m) == RefinePlan.rs_slug.go(t, RefinePlan.RsGap{}) : String}, +at: RefinePlan.RsAt) -> {rps.E(at, SCon{'_', m}) == RefinePlan.rs_slug.go(t, RefinePlan.rs_slug.next(RefinePlan.RsCut{}, at)) : String}:
   match at:
     case RefinePlan.RsStart{}:
@@ -166,7 +144,6 @@ def rps.cut(+m: String, -t: String, ih0: {rps.E(RefinePlan.RsStart{}, m) == Refi
     case RefinePlan.RsGap{}:
       ih2
 
-# an alphanumeric ASCII char is not `_`
 def rps.alnum.at(+c: Char, b: Bool, eb: {Char.is_eq(c, '_') == b : Bool}, eA: {Bool.or(Char.is_lower(c), Char.is_digit(c)) == True{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case False{}:
@@ -178,7 +155,6 @@ def rps.alnum.at(+c: Char, b: Bool, eb: {Char.is_eq(c, '_') == b : Bool}, eA: {B
 def rps.alnum(+c: Char, eA: {Bool.or(Char.is_lower(c), Char.is_digit(c)) == True{} : Bool}) -> {Char.is_eq(c, '_') == False{} : Bool}:
   rps.alnum.at(c, Char.is_eq(c, '_'), {==}, eA)
 
-# one char of the title: the code's text and the spec's agree in every state
 def rps.step(+A: Bool, +Up: Bool, +D: Bool, +K: Bool, +c: Char, eA: {Bool.or(Char.is_lower(c), Char.is_digit(c)) == A : Bool}, eU: {Char.is_upper(c) == Up : Bool}, +m: String, +t: String, ih0: {rps.E(RefinePlan.RsStart{}, m) == RefinePlan.rs_slug.go(t, RefinePlan.RsStart{}) : String}, ih1: {rps.E(RefinePlan.RsIn{}, m) == RefinePlan.rs_slug.go(t, RefinePlan.RsIn{}) : String}, ih2: {rps.E(RefinePlan.RsGap{}, m) == RefinePlan.rs_slug.go(t, RefinePlan.RsGap{}) : String}, +at: RefinePlan.RsAt) -> {rps.E(at, Rp.slug.put.at(A, Up, D, K, c, m)) == RefinePlan.rs_slug.put(RefinePlan.rs_ch.at(A, Up, D, K, c), at, RefinePlan.rs_slug.go(t, RefinePlan.rs_slug.next(RefinePlan.rs_ch.at(A, Up, D, K, c), at))) : String}:
   match A:
     case True{}:

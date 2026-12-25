@@ -29,18 +29,9 @@ mod supervisor;
 use supervisor::process::Daemon;
 use supervisor::spawn_supervisor;
 
-/// How long the mock provider holds the turn open between its first
-/// streamed chunk and the finish chunk. Must exceed the TUI's 10s
-/// `UI_REQUEST_TIMEOUT_MS` so a serialized dispatch reproduces the exact
-/// dogfood failure (a response that cannot arrive inside the client cap).
 const TURN_HOLD_MS: u64 = 12_000;
-/// The bar for "fast mid-turn" (the TS reference answers in single-digit
-/// ms; this leaves generous CI margin for a cold first read).
 const FAST_RESPONSE_MS: u64 = 2_000;
 
-/// A mock OpenAI-completions provider that streams one content chunk,
-/// sleeps `TURN_HOLD_MS`, then finishes: the client session is provably
-/// mid-turn for the whole sleep window.
 struct SlowMock {
   requests: Arc<Mutex<usize>>,
   port: u16,
@@ -116,8 +107,6 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<usize>>) -> std::io::Result
     let mut requests = requests.lock().expect("mock lock");
     *requests += 1;
   }
-  // First chunk goes out immediately so the assistant `message_start`
-  // streams; the sleep holds the turn open mid-stream.
   let mut payload = String::new();
   write!(
     payload,
@@ -138,13 +127,10 @@ fn serve(mut stream: TcpStream, requests: &Arc<Mutex<usize>>) -> std::io::Result
   stream.write_all(tail.as_bytes())
 }
 
-/// One client connection: request/response plus every session event that
-/// streamed while the response was outstanding.
 struct Client {
   reader: BufReader<std::os::unix::net::UnixStream>,
   writer: std::os::unix::net::UnixStream,
   events: Vec<Value>,
-  /// The `state_tree_update` frames this connection got.
   tree_updates: Vec<Value>,
 }
 
@@ -201,9 +187,6 @@ impl Client {
       .unwrap_or_else(|error| panic!("write command {id}: {error}"));
   }
 
-  /// Send a command and measure the time until its response arrives;
-  /// session events observed along the way are collected like
-  /// [`Self::request`].
   fn timed_request(&mut self, id: &str, command: &Value) -> (Value, Duration) {
     let started = Instant::now();
     self.send_command(id, command);
@@ -231,7 +214,6 @@ impl Client {
     }
   }
 
-  /// Block until a `state_tree_update` frame reaches `cursor`.
   fn wait_for_tree_cursor(&mut self, cursor: u64) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !self
@@ -248,9 +230,6 @@ impl Client {
     }
   }
 
-  /// Block until the live run settles (the `agent_end` frame), long
-  /// after the mid-turn measurements: the mock's hold window outlasts
-  /// them, so a quiet-drain would stop while the turn still streams.
   fn wait_for_settled(&mut self) {
     let deadline = Instant::now() + Duration::from_mins(1);
     loop {
@@ -265,8 +244,6 @@ impl Client {
     }
   }
 
-  /// Block until the stream shows the given event shape (a session event
-  /// whose `message.role` matches), collecting everything on the way.
   fn wait_for_event(&mut self, role: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -283,7 +260,6 @@ impl Client {
   }
 }
 
-/// One measured command: name, wire command, and the response time.
 struct Measurement {
   command: String,
   elapsed: Duration,
@@ -297,11 +273,6 @@ fn info_command(name: &str, session_id: &str) -> Value {
   })
 }
 
-/// The client command family the TUI serves through its 10s
-/// `UI_REQUEST_TIMEOUT_MS` bound: `/system-prompt`, `/session`,
-/// `/context` (+ its `/usage` alias), plus the same-route getters the TUI
-/// refreshes (`get_session_context`, `get_tool_definition`,
-/// `get_resource_snapshot`).
 const MATRIX: &[(&str, &str)] = &[
   ("get_session_stats", "/session"),
   ("get_context_tree", "/context, /usage"),
@@ -345,9 +316,6 @@ fn print_table(phase: &str, measurements: &[Measurement]) {
   }
 }
 
-/// One supervisor with one created, attached session over the mock
-/// provider. Fields drop in order: the supervisor dies before its
-/// directory goes.
 struct OpenSession {
   _supervisor: Daemon,
   client: Client,
@@ -385,8 +353,6 @@ fn open_session() -> OpenSession {
     .to_string(),
   )
   .expect("write models.json");
-  // No session title: its background request would add to the provider
-  // request count the test asserts.
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({ "onboardingCompleted": true, "titles": { "generate": false } }).to_string(),
@@ -429,12 +395,6 @@ fn open_session() -> OpenSession {
   }
 }
 
-/// `get_chat_view` answers the block the interactive client prints on
-/// open (`OptChat` spec §10): the view the session's next fresh turn
-/// starts from, read from the pinned call without waiting on any turn.
-/// A fresh session pins nothing -- its transcript holds every message,
-/// so the agent sees no view and the block shows none (never the raw
-/// view's placeholders).
 #[test]
 fn get_chat_view_answers_the_root_sessions_view() {
   let mut session = open_session();
@@ -450,10 +410,6 @@ fn get_chat_view_answers_the_root_sessions_view() {
   assert_eq!(reply, eukhe_types::daemon::ChatViewReply { view: None });
 }
 
-/// `get_memory` answers the root session's chat memory — the `/memory`
-/// header and view, without the `<chat>` frame — without waiting on any
-/// turn. A fresh agent dir's chat is empty and its compactor follows the
-/// default model.
 #[test]
 fn get_memory_answers_the_root_sessions_memory() {
   let mut session = open_session();
@@ -482,9 +438,6 @@ fn get_memory_answers_the_root_sessions_memory() {
   );
 }
 
-/// `get_memory_tree` answers the root session's memory tree: a fresh
-/// agent dir's chat has no view lines, and a line past its end opens into
-/// nothing.
 #[test]
 fn get_memory_tree_answers_the_root_sessions_tree() {
   let mut session = open_session();
@@ -537,8 +490,6 @@ fn get_memory_tree_answers_the_root_sessions_tree() {
   );
 }
 
-/// The nodes that the first `count` state tree records make, in id order:
-/// a `put` sets its node; a `del` removes its node and the nodes below it.
 fn replay_state_tree(
   records: &[eukhe_types::daemon::StateTreeRecord],
   count: usize,
@@ -566,9 +517,6 @@ fn replay_state_tree(
   nodes.into_values().collect()
 }
 
-/// `get_state_tree` answers the session's state tree: the snapshot holds
-/// the root conversation under the root, the records after cursor 0 make
-/// the snapshot, and a rewind plan to cursor 0 stops every node.
 #[test]
 fn get_state_tree_answers_the_sessions_tree() {
   use eukhe_types::daemon::{
@@ -637,10 +585,6 @@ fn get_state_tree_answers_the_sessions_tree() {
   );
 }
 
-/// `subscribe_state_tree` answers the snapshot and then streams the new
-/// records, from the snapshot's cursor on, to the subscribed connection
-/// only: another connection attached to the same session never gets a
-/// `state_tree_update` frame.
 #[test]
 fn subscribe_state_tree_streams_records_to_its_connection_only() {
   use eukhe_types::daemon::{StateTreeRecord, StateTreeRecords, StateTreeReply};
@@ -672,7 +616,6 @@ fn subscribe_state_tree_streams_records_to_its_connection_only() {
   );
   assert_eq!(client.request("p1")["success"], true);
   client.wait_for_settled();
-  // What the other connection reads after the turn, from the snapshot.
   let mut since = info_command("get_state_tree", &session_id);
   since["since"] = json!(snapshot.cursor);
   let (response, _) = other.timed_request("o2", &since);
@@ -682,7 +625,6 @@ fn subscribe_state_tree_streams_records_to_its_connection_only() {
     panic!("records with since");
   };
   client.wait_for_tree_cursor(read.cursor);
-  // The frames, applied from the snapshot's cursor as a client does.
   let mut have = snapshot.cursor;
   let mut streamed: Vec<StateTreeRecord> = Vec::new();
   for frame in &client.tree_updates {
@@ -702,8 +644,6 @@ fn subscribe_state_tree_streams_records_to_its_connection_only() {
     have = update.cursor;
   }
   let count = usize::try_from(read.cursor - snapshot.cursor).expect("a cursor fits");
-  // A round trip on the other connection: a frame routed to it would
-  // be on its queue before this answer.
   let (response, _) = other.timed_request("o3", &info_command("get_state_tree", &session_id));
   assert_eq!(response["success"], true);
   subscribe["type"] = json!("unsubscribe_state_tree");
@@ -721,8 +661,6 @@ fn subscribe_state_tree_streams_records_to_its_connection_only() {
 
 #[test]
 fn client_commands_answer_fast_while_a_turn_streams() {
-  // Bound by name (not `..`), so the supervisor and its directory live
-  // until the test ends.
   let OpenSession {
     _supervisor,
     mut client,
@@ -731,7 +669,6 @@ fn client_commands_answer_fast_while_a_turn_streams() {
     _dir,
   } = open_session();
 
-  // Phase 1: idle measurements (the baseline every command must beat).
   let idle = run_matrix(&mut client, &session_id, "idle");
   print_table("idle", &idle);
   for measurement in &idle {
@@ -744,8 +681,6 @@ fn client_commands_answer_fast_while_a_turn_streams() {
     );
   }
 
-  // Phase 2: a turn holds open mid-stream, then the same matrix runs
-  // while the assistant message is streaming (the dogfood window).
   client.send_command(
     "p1",
     &json!({ "type": "prompt", "activeSessionId": session_id, "message": "hello" }),
@@ -771,7 +706,6 @@ fn client_commands_answer_fast_while_a_turn_streams() {
         );
   }
 
-  // The turn settles normally after the hold window.
   client.wait_for_settled();
   let types = client
     .events

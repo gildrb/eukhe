@@ -1,30 +1,15 @@
-# eukhe: the laws of area screen, section requirement: the entry bend/ffi_screen.bend on every input, from the
-# requirement
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/screen.bend as Sc
 import ../../bend/wire.bend as Wr
 
-# ---- screen: the entry from the requirement ----
-
-# The spec of the whole entry, written from the requirement (S8, the rules
-# of the interface in the header of bend/screen.bend and the laws above)
-# and the wire's primitives only: no function of bend/screen.bend or
-# bend/ffi_screen.bend (their types only), but Sc.reveal through the plain
-# formula pace_reveal_formula pins.
-
-# the characters a frame adds with backlog b (pace_reveal_formula)
 def sc_sp_reveal(+min: Nat, +k: Nat, +b: Nat) -> Nat:
   Nat.min(b, Nat.max(min, Nat.div(b, 1n+k)))
 
-# n characters arrive on the pace (r received, s shown), then a frame
 def sc_sp_pace(+min: Nat, +k: Nat, +r: Nat, +s: Nat, +n: Nat) -> String:
   +r2 = Nat.add(r, n)
   Wr.put_nat(r2, Wr.put_nat(Nat.add(s, sc_sp_reveal(min, k, Nat.sub(r2, s))), ""))
 
-# the paint m when at most n more checks than the one it reads ran (r the
-# checks after it), else none (more than three checks)
 def sc_sp_short(r: List<&2, Bool>, n: Nat, m: Maybe<&2, Sc.Paint>) -> Maybe<&2, Sc.Paint>:
   match r:
     case Nil{}:
@@ -36,8 +21,6 @@ def sc_sp_short(r: List<&2, Bool>, n: Nat, m: Maybe<&2, Sc.Paint>) -> Maybe<&2, 
         case 1n+k:
           sc_sp_short(rest, k, m)
 
-# the third check c passed (the fresh redraw is drawn) or failed (the
-# first frame is kept); r the checks after it
 def sc_sp_d3(c: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
   match c:
     case True{}:
@@ -45,8 +28,6 @@ def sc_sp_d3(c: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
     case False{}:
       sc_sp_short(r, 0n, Some{Sc.Kept{0n}})
 
-# the second check b passed (the full redraw is drawn), or the third
-# decides
 def sc_sp_d2(b: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
   match b:
     case True{}:
@@ -58,7 +39,6 @@ def sc_sp_d2(b: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
         case c <> rest:
           sc_sp_d3(c, rest)
 
-# the first check a passed (the frame is drawn), or the second decides
 def sc_sp_d1(a: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
   match a:
     case True{}:
@@ -70,10 +50,6 @@ def sc_sp_d1(a: Bool, r: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
         case b <> rest:
           sc_sp_d2(b, rest)
 
-# the paint on the checks run so far, in order (the frame, its full
-# redraw, its fresh redraw): the first passing check's frame; all three
-# failed: kept, the first frame; while every check so far failed and
-# fewer than three ran (or more than three ran): none yet
 def sc_sp_decide(ks: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
   match ks:
     case Nil{}:
@@ -81,8 +57,6 @@ def sc_sp_decide(ks: List<&2, Bool>) -> Maybe<&2, Sc.Paint>:
     case a <> rest:
       sc_sp_d1(a, rest)
 
-# a step of the paint: 0 (run the next check), 1 frame full, 2 frame, 3
-# frame
 def sc_sp_put_step(m: Maybe<&2, Sc.Paint>) -> String:
   match m:
     case None{}:
@@ -103,7 +77,6 @@ def sc_sp_paint.fit(fits: Bool, ks: List<&2, Bool>) -> String:
     case False{}:
       Wr.err("screen: more than three checks")
 
-# the reply to the checks run so far: more than three is an error
 def sc_sp_paint(+ks: List<&2, Bool>) -> String:
   sc_sp_paint.fit(Nat.is_le(List.length(&2, Bool, ks), 3n), ks)
 
@@ -121,21 +94,16 @@ def sc_sp_put_st(s: Sc.St, rest: String) -> String:
     case Sc.Comm{}:
       Wr.put_nat(2n, rest)
 
-# a block: its id, its state's tag, its length
 def sc_sp_put_blk(b: Sc.Blk, rest: String) -> String:
   match b:
     case Sc.Blk{i, s, l}:
       Wr.put_nat(i, sc_sp_put_st(s, Wr.put_nat(l, rest)))
 
-# a transcript: its blocks, the next id, the width
 def sc_sp_put_tx(t: Sc.Tx) -> String:
   match t:
     case Sc.Tx{bs, n, w}:
       Wr.put_list(~Sc.Blk, ~sc_sp_put_blk, bs, Wr.put_nat(n, Wr.put_nat(w, "")))
 
-# block i (state s, length l) after the change g: Some{n} grows an active
-# block by n characters, up to 2^32 - 1 (a length already past it stays),
-# None makes it final; a final or committed block stays as it is
 def sc_sp_change(g: Maybe<&2, Nat>, i: Nat, s: Sc.St, +l: Nat) -> Sc.Blk:
   match g:
     case None{}:
@@ -155,7 +123,6 @@ def sc_sp_change(g: Maybe<&2, Nat>, i: Nat, s: Sc.St, +l: Nat) -> Sc.Blk:
         case Sc.Comm{}:
           Sc.Blk{i, Sc.Comm{}, l}
 
-# the block, changed by g when its id is the event's (hit)
 def sc_sp_edit.at(hit: Bool, g: Maybe<&2, Nat>, i: Nat, s: Sc.St, l: Nat) -> Sc.Blk:
   match hit:
     case True{}:
@@ -163,7 +130,6 @@ def sc_sp_edit.at(hit: Bool, g: Maybe<&2, Nat>, i: Nat, s: Sc.St, l: Nat) -> Sc.
     case False{}:
       Sc.Blk{i, s, l}
 
-# every block of bs with id x changed by g, the others as they are
 def sc_sp_edit(bs: List<&2, Sc.Blk>, +x: Nat, +g: Maybe<&2, Nat>) -> List<&2, Sc.Blk>:
   match bs:
     case Nil{}:
@@ -173,8 +139,6 @@ def sc_sp_edit(bs: List<&2, Sc.Blk>, +x: Nat, +g: Maybe<&2, Nat>) -> List<&2, Sc
         case Sc.Blk{+i, s, l}:
           sc_sp_edit.at(Nat.is_eq(i, x), g, i, s, l) <> sc_sp_edit(rest, x, g)
 
-# a flush: the final blocks from the start are committed, up to the first
-# active block (it and every block after it stay)
 def sc_sp_flush(bs: List<&2, Sc.Blk>) -> List<&2, Sc.Blk>:
   match bs:
     case Nil{}:
@@ -190,9 +154,6 @@ def sc_sp_flush(bs: List<&2, Sc.Blk>) -> List<&2, Sc.Blk>:
             case Sc.Active{}:
               Sc.Blk{i, Sc.Active{}, l} <> rest
 
-# one event on the transcript: Open adds an active empty block with the
-# next id (then the next id is one more), Grow and Fin change the blocks
-# with their id, Flush commits, Resize sets the width
 def sc_sp_step(t: Sc.Tx, e: Sc.Ev) -> Sc.Tx:
   match t:
     case Sc.Tx{bs, +n, w}:
@@ -208,7 +169,6 @@ def sc_sp_step(t: Sc.Tx, e: Sc.Ev) -> Sc.Tx:
         case Sc.Resize{v}:
           Sc.Tx{bs, n, v}
 
-# the events es, in order, on the transcript t
 def sc_sp_run(es: List<&2, Sc.Ev>, t: Sc.Tx) -> Sc.Tx:
   match es:
     case Nil{}:
@@ -216,8 +176,6 @@ def sc_sp_run(es: List<&2, Sc.Ev>, t: Sc.Tx) -> Sc.Tx:
     case e <> rest:
       sc_sp_run(rest, sc_sp_step(t, e))
 
-# children of heights hs from row y in a viewport of `rows` rows: each at
-# its row, its visible height cut at the viewport's bottom
 def sc_sp_stack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> List<&2, Sc.Rect>:
   match hs:
     case Nil{}:
@@ -225,7 +183,6 @@ def sc_sp_stack(hs: List<&2, Nat>, +y: Nat, +rows: Nat) -> List<&2, Sc.Rect>:
     case +h <> rest:
       Sc.Rect{y, Nat.min(h, Nat.sub(rows, y))} <> sc_sp_stack(rest, Nat.add(y, h), rows)
 
-# the spec's answer to a request
 def sc_sp_answer(q: FSc.Req) -> String:
   match q:
     case FSc.ReqRun{t, es}:
@@ -292,8 +249,6 @@ def sc_sp_blk.id(r: Wr.Dec<Nat>) -> Wr.Dec<Sc.Blk>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a block: its id, its state's tag (0 active, 1 final, 2 committed), its
-# length
 def sc_sp_blk(s: String) -> Wr.Dec<Sc.Blk>:
   sc_sp_blk.id(Wr.get_nat(s))
 
@@ -325,8 +280,6 @@ def sc_sp_pacereq.k(min: Nat, r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a pace: the minimum, the lag, received, shown, then the characters
-# that arrive
 def sc_sp_pacereq(r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
   match r:
     case Wr.Got{min, s}:
@@ -334,7 +287,6 @@ def sc_sp_pacereq(r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a paint: the checks run so far
 def sc_sp_paintreq(r: Wr.Dec<List<&2, Bool>>) -> Wr.Dec<FSc.Req>:
   match r:
     case Wr.Got{ks, s}:
@@ -392,8 +344,6 @@ def sc_sp_ev.of(r: Wr.Dec<Nat>) -> Wr.Dec<Sc.Ev>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# an event: its tag (0 Open, 1 Grow, 2 Fin, 3 Flush, 4 Resize), then its
-# fields
 def sc_sp_ev(s: String) -> Wr.Dec<Sc.Ev>:
   sc_sp_ev.of(Wr.get_nat(s))
 
@@ -418,7 +368,6 @@ def sc_sp_run.n(bs: List<&2, Sc.Blk>, r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a run: the blocks, the next id, the width, then the events
 def sc_sp_run.bs(r: Wr.Dec<List<&2, Sc.Blk>>) -> Wr.Dec<FSc.Req>:
   match r:
     case Wr.Got{bs, s}:
@@ -440,7 +389,6 @@ def sc_sp_stack.y(hs: List<&2, Nat>, r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# a stack: the heights, the start row, the rows
 def sc_sp_stack.hs(r: Wr.Dec<List<&2, Nat>>) -> Wr.Dec<FSc.Req>:
   match r:
     case Wr.Got{hs, s}:
@@ -468,32 +416,12 @@ def sc_sp_req.of(r: Wr.Dec<Nat>) -> Wr.Dec<FSc.Req>:
     case Wr.Bad{}:
       Wr.Bad{}
 
-# the request s starts with: its tag (0 run, 1 pace, 2 stack, 3 paint),
-# then its fields; and what follows
 def sc_sp_req(s: String) -> Wr.Dec<FSc.Req>:
   sc_sp_req.of(Wr.get_nat(s))
 
-# the entry's answer to the input s
 def sc_spec(s: String) -> String:
   sc_sp.of(sc_sp_req(s))
 
-# LAW screen_ffi_exact (compiled core): on every input the interface's
-# entry answers the spec: for a run the transcript after the frame's
-# events (Open adds an active empty block with the next id; Grow lengthens
-# each active block of its id, up to 2^32 - 1 characters; Fin makes
-# each active block of its id final; Flush commits the final blocks from
-# the start up to the first active one; Resize sets the width); for a pace
-# the characters received and those a frame shows (the plain formula of
-# pace_reveal_formula); for a stack each child's row and visible height;
-# for a paint the first passing check's frame, Kept after three failed,
-# else a request for the next check; and exactly "screen: more than three
-# checks", "screen: input left over" or "screen: malformed request"
-# otherwise
-# EXCLUDES: a block changed by an event of another id, a committed block
-#   changed, a flush past an active block, an Open with another id, a
-#   pace or a stack by another rule, a paint before its check, a field
-#   misread, a reply spelled otherwise, a default for malformed input,
-#   input left over ignored, another error text
 law screen_ffi_exact:
   for +s: String
   {FSc.ffi(s) == sc_spec(s) : String}

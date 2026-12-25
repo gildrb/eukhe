@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_exit_stands
-#
-# PROOF: case analysis: every case with no work left, a verdict and no pending reading computes to the exit of its cause, standing; the others contradict a premise.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

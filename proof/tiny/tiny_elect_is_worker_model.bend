@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW tiny_elect_is_worker_model
-#
-# PROOF: the code's comparison of the texts is the spec's (LA.te.same),
-# which the premise names as the comparison of the tags; on the same
-# Bool a pong's choice gets what the model's need gets (te.need_pong).
-# With no worker both start one.
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/base.bend as LawsBase

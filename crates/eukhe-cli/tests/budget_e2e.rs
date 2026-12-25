@@ -8,7 +8,6 @@ use std::time::{Duration, Instant};
 use eukhe::eukhe_command;
 use serde_json::{json, Value};
 
-/// How long a test waits for something the run must do.
 const WAIT: Duration = Duration::from_secs(60);
 
 fn command(home: &Path, args: &[&str], script: &Value) -> std::process::Command {
@@ -17,7 +16,6 @@ fn command(home: &Path, args: &[&str], script: &Value) -> std::process::Command 
     .args(args)
     .env("HOME", home)
     .env("EUKHE_FAUX_SCRIPT", script.to_string())
-    // Keep the isolated HOME authoritative.
     .env_remove("EUKHE_CODING_AGENT_DIR")
     .env_remove("EUKHE_AGENT_DIR")
     .env_remove("EUKHE_SESSION_DIR")
@@ -43,13 +41,10 @@ fn output(command: &mut std::process::Command) -> (String, String, i32) {
   )
 }
 
-/// The default agent dir's budgets under `home`.
 fn budgets(home: &Path) -> PathBuf {
   home.join(".eukhe/budgets")
 }
 
-/// The one account ledger in `dir`: its owner (the file's stem) and every
-/// complete record; `None` while there is none.
 fn ledger(dir: &Path) -> Option<(String, Vec<Value>)> {
   let mut files: Vec<PathBuf> = std::fs::read_dir(dir)
     .ok()?
@@ -73,8 +68,6 @@ fn ledger(dir: &Path) -> Option<(String, Vec<Value>)> {
   Some((owner, records))
 }
 
-/// The state after the last record of the one ledger in `dir`, with the
-/// account's owner.
 fn ledger_state(dir: &Path) -> Option<(String, Value)> {
   let (owner, records) = ledger(dir)?;
   let state = records.last()?["state"].clone();
@@ -94,9 +87,6 @@ fn held(state: &Value, dimension: &str) -> u64 {
   })
 }
 
-/// free + held + (spent − mark) + lent == limit + over in `dimension`:
-/// the run's limit holds what it spent since it started (`mark`, the
-/// account's spend at its start, B19).
 fn assert_balanced(state: &Value, dimension: &str) {
   let limit = state["limits"][dimension]
     .as_u64()
@@ -112,7 +102,6 @@ fn assert_balanced(state: &Value, dimension: &str) {
   );
 }
 
-/// The phase and shortage of the agent `agent` of the account.
 fn member(state: &Value, agent: &str) -> (Value, Value) {
   let member = &state["members"][agent];
   (member["phase"].clone(), member["short"].clone())
@@ -125,8 +114,6 @@ fn events(stdout: &str) -> Vec<Value> {
     .collect()
 }
 
-/// What the provider billed over every assistant message the stream
-/// ended: input, output, cache reads and writes.
 fn billed(events: &[Value]) -> (u64, u64) {
   let answers: Vec<&Value> = events
     .iter()
@@ -158,8 +145,6 @@ fn read_call(path: &str) -> Value {
   json!({ "content": [{ "type": "toolCall", "name": "read", "arguments": { "i": "Reading a file", "path": path } }] })
 }
 
-/// B1, B4, B6: with one tool call left, the second call is not run, the
-/// agent is told, and it still gives its final answer.
 #[test]
 fn a_tool_call_past_the_budget_is_not_run_and_the_agent_still_answers() {
   let home = tempfile::TempDir::new().unwrap();
@@ -214,11 +199,6 @@ fn a_tool_call_past_the_budget_is_not_run_and_the_agent_still_answers() {
   assert_balanced(&state, "toolCalls");
 }
 
-/// B6, B8, B15: with limits on, the run's first request carries the
-/// notice of its limits (written before the request reads its context, so
-/// before the answer); with limits off it carries none. The faux model
-/// answers with the request's user text; `-p` prints that answer (text
-/// mode: on stdout; JSON mode: the last assistant message) and exits 0.
 #[test]
 fn the_first_request_carries_the_limits_notice_only_with_limits_on() {
   const NOTICE: &str = "[budget] This task has a budget: ";
@@ -260,10 +240,6 @@ fn the_first_request_carries_the_limits_notice_only_with_limits_on() {
   }
 }
 
-/// B17, B1: limits above the floor of one request that cannot hold the
-/// run's first request (its real context) beside its final answer's
-/// reserve send nothing: no answer, exit 1, nothing spent or held, and the
-/// error names the short dimension and its limit and that the run ended.
 #[test]
 fn a_first_request_past_the_budget_is_never_sent() {
   let home = tempfile::TempDir::new().unwrap();
@@ -286,11 +262,6 @@ fn a_first_request_past_the_budget_is_never_sent() {
   assert_eq!(state["account"]["holds"], json!([]), "{state:#}");
 }
 
-/// B17, B14: `--budget-*` limits below the floor of one request (tokens
-/// 50; a `--budget-time` of 40 s, below the first request's 30 s and the
-/// final answer's 20 s) are refused when they are set: no answer, exit 1,
-/// nothing reserved, and the error names the short dimension, its limit
-/// and the floor.
 #[test]
 fn a_budget_below_the_floor_of_one_request_is_refused_when_set() {
   for (flag, value, refusal) in [
@@ -320,9 +291,6 @@ fn a_budget_below_the_floor_of_one_request_is_refused_when_set() {
     }
 }
 
-/// B3, B9: what the ledger reports as spent is the sum of what the
-/// provider reported, one model request per answer, and the budget
-/// balances.
 #[test]
 fn the_ledgers_total_is_the_sum_of_the_providers_usage() {
   let home = tempfile::TempDir::new().unwrap();
@@ -364,12 +332,6 @@ fn the_ledgers_total_is_the_sum_of_the_providers_usage() {
   }
 }
 
-/// B14, B1: a `--budget-time` (60 s) that holds the first request (its
-/// 30 s floor and the final answer's 20 s reserve) but whose deadline comes
-/// within them mid-run: the first request answers after 12 s with a tool
-/// call, which runs; the next work request is refused for time, the agent
-/// is told to wrap up, and its final answer is granted and given: the run
-/// ends with that answer before its deadline.
 #[test]
 fn a_deadline_reached_mid_run_wraps_it_up_with_its_final_answer() {
   let home = tempfile::TempDir::new().unwrap();
@@ -435,8 +397,6 @@ fn a_deadline_reached_mid_run_wraps_it_up_with_its_final_answer() {
   );
 }
 
-/// Stops the supervisor a headless run started on the sandbox's socket
-/// when the test ends, passing or not.
 struct SandboxedDaemon {
   socket: PathBuf,
 }
@@ -463,7 +423,6 @@ impl Drop for SandboxedDaemon {
     if writeln!(stream, "{frame}").is_err() || stream.flush().is_err() {
       return;
     }
-    // Readiness: the shutdown answer, then the supervisor closes.
     let _ = BufReader::new(reader)
       .lines()
       .map_while(Result::ok)
@@ -471,12 +430,8 @@ impl Drop for SandboxedDaemon {
   }
 }
 
-/// The kernel cell the parent spawns its two children with: neither names
-/// a budget of its own.
 const SPAWN_TWO: &str = "one = await rlm.spawn(\"lane one\", name=\"kid-one\")\ntwo = await rlm.spawn(\"lane two\", name=\"kid-two\")\nprint(one.rlm_child_id, two.rlm_child_id)";
 
-/// Every account ledger in `dir`: its owner (the file's stem) and every
-/// complete record.
 fn ledgers(dir: &Path) -> Vec<(String, Vec<Value>)> {
   let Ok(entries) = std::fs::read_dir(dir) else {
     return Vec::new();
@@ -502,12 +457,6 @@ fn ledgers(dir: &Path) -> Vec<(String, Vec<Value>)> {
     .collect()
 }
 
-/// B4 under the agent tree (T14): a parent with a budget that asks two
-/// read-only helpers gives each its own budget, carved from its one
-/// account (the tree gives every child a limit under a limited parent):
-/// the parent's ledger records a carve for each child and its reclaim
-/// when the child ended, each child's account is its own ledger, and no
-/// record of the parent's account passes the root's budget.
 #[test]
 fn a_parents_helpers_are_carved_from_its_one_account() {
   let home = tempfile::TempDir::new().unwrap();
@@ -549,7 +498,6 @@ fn a_parents_helpers_are_carved_from_its_one_account() {
     .env("EUKHE_FAUX_CHILD_SCRIPT", &child_script)
     .env("EUKHE_OFFLINE", "1")
     .env("EUKHE_CODING_AGENT_DIR", &agent_dir)
-    // A supervisor the test fails to stop takes its workers down soon.
     .env(
       eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
       "15000",
@@ -608,13 +556,9 @@ impl Drop for Killed {
   }
 }
 
-/// B5: a run killed while its request is in flight left a reservation on
-/// disk; the next run of the session charges it in full, once, and the
-/// budget still balances.
 #[test]
 fn a_run_killed_mid_request_is_charged_its_reservation_once() {
   let home = tempfile::TempDir::new().unwrap();
-  // the provider answers only after the test killed the run
   let slow = json!({ "responses": [{ "content": [{ "type": "text", "text": "too late" }], "delayMs": 600_000 }] });
   let mut child = Killed(
     command(
@@ -628,7 +572,6 @@ fn a_run_killed_mid_request_is_charged_its_reservation_once() {
     .expect("binary present"),
   );
   let dir = budgets(home.path());
-  // the reservation is on disk before the request is sent
   let started = Instant::now();
   let reserved = loop {
     if let Some((_, state)) = ledger_state(&dir) {
@@ -653,8 +596,6 @@ fn a_run_killed_mid_request_is_charged_its_reservation_once() {
   assert_eq!(amount(&crashed, "spent", "tokens"), 0, "{crashed:#}");
   assert_eq!(held(&crashed, "tokens"), reserved, "{crashed:#}");
 
-  // the session continues: what was in flight is charged in full
-  // (the interrupted turn may be answered again before the new prompt)
   let quick = json!({ "responses": ["back"], "repeatLastResponse": true });
   let (stdout, stderr, code) = run(
     home.path(),
@@ -664,7 +605,6 @@ fn a_run_killed_mid_request_is_charged_its_reservation_once() {
   assert_eq!(code, 0, "stderr: {stderr}");
   let (tokens, _) = billed(&events(&stdout));
   let (_, records) = ledger(&dir).expect("a ledger");
-  // One recovery charged the crashed hold; any other found nothing open.
   let recoveries = records
     .windows(2)
     .filter(|pair| {

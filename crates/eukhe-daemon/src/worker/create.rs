@@ -24,17 +24,13 @@ use super::durable_host::{self, meta, HostRequest, HostedSession};
 use super::{emit_worker_event_with, lock_core, paths, Worker};
 use crate::protocol::CommandFailure;
 
-/// Why a `create` payload was refused; the Display is the wire message.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum CreatePayloadError {
-  /// `sessionPath` or `sessionDir` names a `~` path with no home.
   #[error("{source}")]
   ExpandTilde {
     #[source]
     source: anyhow::Error,
   },
-  /// No `sessionDir`, and the agent's sessions directory cannot be
-  /// resolved.
   #[error("{source}")]
   SessionsDir {
     #[source]
@@ -48,12 +44,10 @@ pub(crate) enum CreatePayloadError {
   ThinkingLevel { level: String },
   #[error("Invalid thinking level: expected a string")]
   ThinkingNotString,
-  /// `rlmDepth` or `rlmMaxDepth` is not a u32.
   #[error("create {key} must be a non-negative integer")]
   RlmDepth { key: &'static str },
   #[error(transparent)]
   Cwd(#[from] crate::session_cwd::CwdError),
-  /// A typed field (`skills`, `systemPrompt`, ...) does not decode.
   #[error("Invalid {key}: {source}")]
   Field {
     key: &'static str,
@@ -62,7 +56,6 @@ pub(crate) enum CreatePayloadError {
   },
 }
 
-/// Why a just-imported legacy session's name was not adopted.
 #[derive(Debug, thiserror::Error)]
 enum LegacyNameError {
   #[error("read {}: {source}", path.display())]
@@ -75,7 +68,6 @@ enum LegacyNameError {
   Commit(#[from] eukhe_durable::session::SessionError),
 }
 
-/// The parsed `create` command.
 pub(crate) struct CreateParams {
   pub(crate) session_path: Option<PathBuf>,
   pub(crate) no_session: bool,
@@ -84,53 +76,28 @@ pub(crate) struct CreateParams {
   pub(crate) thinking: Option<ModelThinkingLevel>,
   pub(crate) cwd: String,
   pub(crate) session_dir: PathBuf,
-  /// A caller-chosen session id (RLM children derive it from their
-  /// durable task id, so a rerun reopens the same child storage).
   pub(crate) session_id: Option<String>,
   pub(crate) rlm_depth: Option<u32>,
   pub(crate) rlm_max_depth: Option<u32>,
   pub(crate) rlm_child_id: Option<String>,
-  /// Main's worker (`runtimeMetadata.worker`, a subagent create).
   pub(crate) worker: bool,
   pub(crate) parent_active_session_id: Option<String>,
   pub(crate) parent_session_id: Option<String>,
-  /// The parent's session file (`parentSessionPath`, RLM children).
   pub(crate) parent_session_path: Option<String>,
-  /// The node's place in the agent tree (`runtimeMetadata` `treeRole`,
-  /// `treeScope`, `treePath`, `treeDeadline`).
   pub(crate) tree: Option<TreePlace>,
   pub(crate) child_script: Option<String>,
   pub(crate) model_patterns: Option<Vec<String>>,
-  /// The parent's in-flight model request the spawn anchored to (TS
-  /// `spawnedByRequestId`, in the create config): reaches the child's
-  /// semantic-edge ledger registration.
   pub(crate) spawned_by_request_id: Option<String>,
-  /// The create config's prompt inputs (`systemPrompt`,
-  /// `appendSystemPrompt`, `skills`, `promptTemplates`).
   pub(crate) prompt: PromptConfig,
-  /// The create config's autonomous flags (TS `createAgentSession`
-  /// applies them to the startup session).
   pub(crate) autonomous: Option<AgentAutonomousConfig>,
-  /// The create config's acceptance checks (the CLI's `--accept-*`
-  /// flags, a client's `acceptance`): the session's owner sets them.
   pub(crate) acceptance: Option<AcceptanceSeed>,
-  /// The family a spawned child inherits (the create config's
-  /// `cvarFamily`: its parent's effective family, root first).
   pub(crate) cvar_family: Option<Vec<eukhe_core::settings::cvar::AgentLayer>>,
-  /// What the create does to the session's budget before its first
-  /// turn: the create config's `budget` limits it.
   pub(crate) budget: CreateBudget,
-  /// A run the supervisor ended (the create carries `interruptedRun`)
-  /// stops at the open instead of resuming.
   pub(crate) stored_work: eukhe_core::durable::StoredWork,
 }
 
 impl CreateParams {
-  /// Parse a `create` payload.
-  ///
   /// # Errors
-  ///
-  /// The invalid field.
   pub(crate) fn parse(payload: &Value, agent_dir: &Path) -> Result<Self, CreatePayloadError> {
     let expand = |path: &str| {
       paths::expand_tilde(path).map_err(|source| CreatePayloadError::ExpandTilde { source })
@@ -173,8 +140,6 @@ impl CreateParams {
       paths::sessions_dir(agent_dir).map_err(|source| CreatePayloadError::SessionsDir { source })?
     };
     let (rlm_depth, rlm_max_depth) = create_payload_rlm_depth(payload)?;
-    // The supervisor resolved and checked the cwd; a gone cwd (deleted
-    // since, or a respawn) is refused here too, never replaced by `/`.
     let cwd = crate::session_cwd::session_cwd(payload.get("cwd").and_then(Value::as_str))?
       .to_string_lossy()
       .into_owned();
@@ -187,7 +152,6 @@ impl CreateParams {
         .and_then(Value::as_str)
         .map(str::to_string)
     };
-    // A string is prompt text; `{"file": "<path>"}` is a file to read.
     let custom_system_prompt = field(payload, "systemPrompt")?;
     let append_system_prompt = field(payload, "appendSystemPrompt")?.unwrap_or_default();
     let prompt = PromptConfig {
@@ -246,7 +210,6 @@ impl CreateParams {
     })
   }
 
-  /// The session id and storage this create opens.
   fn storage(&self) -> (String, SessionStorage) {
     if self.no_session {
       let id = self.session_id.clone().unwrap_or_else(new_session_id);
@@ -262,11 +225,6 @@ impl CreateParams {
     (session_id, SessionStorage::Jsonl { dir, fsync: true })
   }
 
-  /// Fill the parent link, RLM depth and worker flag a create names none
-  /// of (the TUI resuming a saved child, a message waking a stopped
-  /// worker): the storage's recorded lineage, else the legacy session
-  /// header the open imports. A create that names its parent (an RLM
-  /// spawn) keeps its own.
   pub(crate) async fn fill_stored_lineage(&mut self, cx: &Context) {
     if self.parent_session_path.is_some() {
       return;
@@ -297,7 +255,6 @@ impl CreateParams {
     }
   }
 
-  /// Whether the already resolved `storage` of this create already exists.
   fn reopens(&self, storage: &SessionStorage) -> bool {
     let SessionStorage::Jsonl { dir, .. } = storage else {
       return false;
@@ -309,13 +266,10 @@ impl CreateParams {
   }
 }
 
-/// A fresh session id (`UUIDv7`, like every eukhe session).
 fn new_session_id() -> String {
   uuid::Uuid::now_v7().to_string()
 }
 
-/// The legacy `<sessions>/<id>.jsonl` the open of `storage` imports (its
-/// storage directory does not exist yet), as `open_session` decides.
 fn legacy_import_source(session_id: &str, storage: &SessionStorage) -> Option<PathBuf> {
   let SessionStorage::Jsonl { dir, .. } = storage else {
     return None;
@@ -327,9 +281,6 @@ fn legacy_import_source(session_id: &str, storage: &SessionStorage) -> Option<Pa
   legacy.is_file().then_some(legacy)
 }
 
-/// The parent link and RLM depth a legacy session header records
-/// (`parentSession`, `rlmDepth`), with the parent path resolved to its
-/// imported storage. `None` for a root or an unreadable file.
 async fn legacy_lineage(legacy: &Path) -> Option<(String, u32)> {
   let content = tokio::fs::read_to_string(legacy).await.ok()?;
   let header = eukhe_core::session::parse_session_entries(&content)
@@ -349,10 +300,6 @@ async fn legacy_lineage(legacy: &Path) -> Option<(String, u32)> {
   Some((crate::session_store::storage_session_path(&parent), depth))
 }
 
-/// Carry a just-imported legacy session's name into its storage: the
-/// import moves the transcript, while the name (the file's latest
-/// `session_info` row) is daemon metadata (`eukhe.daemon.session`), so a
-/// resumed session keeps the name its saved row showed.
 async fn adopt_legacy_session_name(
   hosted: &HostedSession,
   legacy: &Path,
@@ -387,8 +334,6 @@ async fn adopt_legacy_session_name(
 
 impl Worker {
   pub(super) async fn handle_create(&self, payload: &Value) -> Result<Value, CommandFailure> {
-    // One create in flight at a time: a concurrent create joins this
-    // open and answers with the created summary.
     let _create_gate = self.create_gate.lock().await;
     let existing_summary = {
       let core = lock_core(&self.core);
@@ -396,8 +341,6 @@ impl Worker {
     };
     if let Some(summary) = existing_summary {
       let summary = summary.finish();
-      // Idempotent re-create after a supervisor restart or respawn:
-      // a budget the create names applies to a session without one.
       self.rebind_herdr_reporter(payload);
       let applied = match (
         CreateParams::parse(payload, &self.config.agent_dir),
@@ -419,19 +362,12 @@ impl Worker {
     let hosted = self.open_hosted(&params, &cx).await?;
     self.install_hosted(hosted, &params, &cx).await?;
     self.rebind_herdr_reporter(payload);
-    // A failed durable rebind fails the create: the session's stored
-    // jobs would otherwise keep targeting stale live ids unannounced.
     self.bind_scheduled_jobs().await?;
     let summary = {
       let core = lock_core(&self.core);
       self.summary_snapshot_locked(&core)
     }
     .finish();
-    // The revival evidence (TS `hasLiveSessionWork`: an active session
-    // counts): a created session is live work until its first run
-    // settles, so a hard kill before that settle (supervisor and
-    // worker both) revives it on the next boot; the run-end record
-    // flips the journal to idle.
     self
       .record_recovery(true, "create")
       .map_err(|error| CommandFailure::plain(format!("record create recovery: {error:#}")))?;
@@ -441,8 +377,6 @@ impl Worker {
     self.poke_context_tree_refresh();
     let mut data = serde_json::to_value(&summary).unwrap_or(Value::Null);
     if payload.get("interruptedCompaction").is_some() {
-      // A failed abort keeps the supervisor's record pending: the
-      // next replacement retries it.
       let persisted = match self.abort_interrupted_compaction(&cx).await {
         Ok(()) => true,
         Err(error) => {
@@ -474,14 +408,6 @@ impl Worker {
     Ok(data)
   }
 
-  /// A supervisor-declared interrupted compaction: the user aborted it
-  /// while the worker was wedged (the supervisor acknowledged and
-  /// journaled the abort), but the durable compaction task resumed with
-  /// the reopened session. The abort lands now: every live compaction of
-  /// the main conversation is aborted and awaited, and the observer's
-  /// `cancelled` outcome row is committed before the reply consumes the
-  /// record. No live compaction (it settled before the wedge) leaves
-  /// nothing to disclose.
   async fn abort_interrupted_compaction(&self, cx: &Context) -> anyhow::Result<()> {
     let Some(hosted) = self.session.get() else {
       return Err(::core::convert::Into::into(anyhow::anyhow!(
@@ -498,9 +424,6 @@ impl Worker {
     Ok(())
   }
 
-  /// A run the supervisor interrupted (`supervisor/interrupted_runs.rs`):
-  /// the open stopped it (`StoredWork::Stop`); its turn goes on by
-  /// itself (`interrupted_run.rs`).
   async fn resume_interrupted_run(
     &self,
     interrupted: &Value,
@@ -515,7 +438,6 @@ impl Worker {
     super::interrupted_run::resume(&hosted.main()?, &interrupted, cx).await
   }
 
-  /// The session config and the same scripted models its compactor uses.
   async fn host_request(
     &self,
     params: &CreateParams,
@@ -531,8 +453,6 @@ impl Worker {
     config.stored_work = params.stored_work;
     config.role = SessionRole {
       rlm_depth: params.rlm_depth.unwrap_or(0),
-      // A spawned child carries its parent's bound in the create;
-      // every other session starts from the global setting.
       rlm_max_depth: params.rlm_max_depth.unwrap_or_else(|| {
         crate::rlm_children::configured_rlm_max_depth(
           &eukhe_core::settings::SettingsManager::create(&params.cwd, &self.config.agent_dir),
@@ -573,8 +493,6 @@ impl Worker {
       thinking: params.thinking.map(|level| level.as_str().to_owned()),
       child_script: params.child_script.clone(),
     });
-    // This crate's tests run this checkout's runtime, never the user's
-    // `~/.eukhe/kernel`.
     #[cfg(test)]
     {
       config.kernel_python = Some(crate::durable_test_support::kernel_runtime::kernel_python());
@@ -627,15 +545,11 @@ impl Worker {
         },
       );
     }));
-    // An irreversible effect asks the root session's editors first
-    // (spec I12); a subagent hands the question up. No editor: it runs.
     let editor_permissions = self.editor_permissions.clone();
     config.editor_permission = Some(Arc::new(move |request| {
       let editor_permissions = editor_permissions.clone();
       Box::pin(async move { editor_permissions.ask(request).await })
     }));
-    // Each accepted `rlm.progress.note` is a roster `note` candidate:
-    // keep the latest on the core and push the changed summary.
     let progress_core = Arc::clone(&self.core);
     let progress_pushes = self.roster_pushes.clone();
     config.progress_note = Some(Arc::new(move |text: &str, at_ms: f64| {
@@ -689,8 +603,6 @@ impl Worker {
     Ok(HostRequest { config, scripted })
   }
 
-  /// The supervisor's provider admission over this worker's link; `None`
-  /// for a worker without a supervisor.
   fn supervisor_admission(&self) -> Option<eukhe_core::admission::AdmissionHandle> {
     (!self.config.supervisor_socket_path.as_os_str().is_empty()).then(|| {
       eukhe_core::admission::AdmissionHandle::new(Arc::new(
@@ -702,10 +614,6 @@ impl Worker {
     })
   }
 
-  /// The chat memory of session `session_id` (a root session, or main's
-  /// worker, which keeps its own chat and never reads main's): its own
-  /// chat. Each hosted session owns its handle; reopening closes the old
-  /// session before opening the replacement.
   async fn chat_memory(
     &self,
     session_id: &str,
@@ -714,8 +622,6 @@ impl Worker {
     let agent_dir = self.config.agent_dir.clone();
     let chat = eukhe_core::memory::session_chat_dir(&agent_dir, session_id);
     let _open = self.chat_memory_open.lock().await;
-    // The compactor works for this session's chat: its requests pass
-    // the session's budget.
     let summarizer: Arc<dyn eukhe_core::memory::Summarizer> =
       match (scripted, self.supervisor_admission()) {
         (Some(scripted), _) => Arc::new(scripted),
@@ -729,12 +635,7 @@ impl Worker {
     eukhe_core::memory::Memory::open(chat, summarizer).await
   }
 
-  /// The worker's faux script models (`None` without a create script),
-  /// built at the first open and shared by every later one.
-  ///
   /// # Errors
-  ///
-  /// The script is malformed.
   fn scripted_models(&self) -> Result<Option<durable_host::ScriptedModels>, FauxScriptError> {
     let Some(script) = &self.config.script else {
       return Ok(None);
@@ -746,13 +647,7 @@ impl Worker {
     Ok(Some(self.scripted_models.get_or_init(|| parsed).clone()))
   }
 
-  /// Open the session `params` names: lease, legacy import, Harness open,
-  /// `resume()`. An explicit model/thinking flag on an existing session
-  /// reconfigures its main conversation.
-  ///
   /// # Errors
-  ///
-  /// A held lease or open failure.
   pub(crate) async fn open_hosted(
     &self,
     params: &CreateParams,
@@ -765,8 +660,6 @@ impl Worker {
       .host_request(params, session_id, storage)
       .await
       .map_err(|error| CommandFailure::plain(format!("{error:#}")))?;
-    // A scripted open overrides an off-catalog selector. Reconfigure
-    // only a model this same script can resolve.
     let model = params.model.as_ref().filter(|model| {
       !request
         .scripted
@@ -806,13 +699,7 @@ impl Worker {
     Ok(hosted)
   }
 
-  /// Make `hosted` the worker's session: the core identity, the session
-  /// metadata, and the event bridge on its main conversation.
-  ///
   /// # Errors
-  ///
-  /// The metadata or event stream is unreadable;
-  /// the session is closed again.
   pub(crate) async fn install_hosted(
     &self,
     hosted: Arc<HostedSession>,
@@ -824,7 +711,6 @@ impl Worker {
         meta::set_session_name(hosted.harness(), Some(name.trim().to_string()), cx).await?;
       }
       let session_meta = meta::read_session_meta(hosted.harness(), cx).await?;
-      // The RLM lineage survives into later opens that name none.
       if let Some(parent) = &params.parent_session_path {
         let lineage = meta::Lineage {
           parent_session_path: parent.clone(),
@@ -838,8 +724,6 @@ impl Worker {
           meta::record_lineage(hosted.harness(), lineage, cx).await?;
         }
       }
-      // Opening a killed session makes it live again (the old
-      // create's `active` state row).
       if session_meta.archived {
         meta::clear_archived(hosted.harness(), cx).await?;
       }
@@ -872,7 +756,6 @@ impl Worker {
         core.child_script.clone_from(&params.child_script);
         core.prompt = params.prompt.clone();
         core.scoped_models = self.resolve_scoped_models(params);
-        // The session's own default (its sets over the config).
         let tier = Some(hosted.deps().settings.manager().get_default_service_tier());
         core.service_tier = tier;
         core.active_service_tier = tier;
@@ -895,8 +778,6 @@ impl Worker {
       let _ = hosted.close(cx).await;
       return Err(error.into());
     }
-    // The installed session's chat memory (a root session's; none for
-    // a subagent or a scripted session) reports its progress live.
     self
       .follow_memory_updates(hosted.deps().memory.as_ref())
       .await;
@@ -912,8 +793,6 @@ impl Worker {
         eprintln!("eukhe-daemon worker: closing the replaced session failed: {error}");
       }
     }
-    // Warm the model vocabulary before its first context count. Summary
-    // readers also initialize/count outside core if the model later changes.
     let model = {
       let core = lock_core(&self.core);
       super::shown_model(&core, &self.session)
@@ -928,19 +807,13 @@ impl Worker {
     core.created = true;
     core.shutdown_requested = false;
     let summary = self.summary_snapshot_locked(&core);
-    // A fresh session parks immediately: the idle-passivation loop
-    // arms from here.
     self.park_notify.notify_one();
     drop(core);
     self.publish_own_summary(&summary.finish());
-    // A reply owed from before a restart whose run already answered
-    // goes out now (the receiving row dedupes a repeat).
     self.deliver_owed_reply();
     Ok(())
   }
 
-  /// The `models` patterns (else settings `enabledModels`) resolved into
-  /// the session's scoped list `{ model, thinkingLevel? }`.
   fn resolve_scoped_models(&self, params: &CreateParams) -> Arc<[Value]> {
     let settings_patterns;
     let patterns = if let Some(patterns) = params.model_patterns.as_deref() {
@@ -963,8 +836,6 @@ impl Worker {
       .collect()
   }
 
-  /// Start a fresh reporter generation for `config`, report the current
-  /// session state, and return the reporter for the caller's slot.
   pub(super) fn start_herdr_reporter(
     &self,
     config: crate::herdr::HerdrConfig,
@@ -985,10 +856,8 @@ impl Worker {
     reporter
   }
 
-  /// (Re)bind the pane reporter from the create payload's client env.
   pub(super) fn rebind_herdr_reporter(&self, payload: &Value) {
     let herdr_config = client_herdr_config(payload);
-    // A live RLM child shares the parent's pane: it never reports.
     let spawned_as_child = payload
       .get("rlmDepth")
       .and_then(Value::as_u64)
@@ -1006,7 +875,6 @@ impl Worker {
         .herdr
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
-      // A re-create without a pane identity keeps the existing binding.
       if !slot.enabled() {
         *slot = crate::herdr::HerdrReporter::default();
       }
@@ -1024,7 +892,6 @@ impl Worker {
   }
 }
 
-/// The pane reporter identity a create or attach payload's client env names.
 pub(super) fn client_herdr_config(payload: &Value) -> Option<crate::herdr::HerdrConfig> {
   let client_env: std::collections::BTreeMap<String, String> = payload
     .get("env")
@@ -1034,8 +901,6 @@ pub(super) fn client_herdr_config(payload: &Value) -> Option<crate::herdr::Herdr
   crate::herdr::HerdrConfig::from_env(&client_env)
 }
 
-/// Apply an explicit create model/thinking to an existing session's main
-/// conversation (a new root takes them at creation).
 async fn reconfigure_main(
   hosted: &HostedSession,
   model: Option<&ModelRequest>,
@@ -1072,9 +937,6 @@ async fn reconfigure_main(
   Ok(())
 }
 
-/// The create config's acceptance checks on the main conversation, set
-/// as its owner: a session that already carries exactly these checks
-/// keeps them and their verdicts (a reopened session).
 async fn seed_checks(
   hosted: &HostedSession,
   seed: &AcceptanceSeed,
@@ -1085,11 +947,6 @@ async fn seed_checks(
   Ok(())
 }
 
-/// The create config's autonomous flags on the main conversation (TS
-/// `createAgentSession` parity, the rpc startup seed's rule): turn the run
-/// on with its checks and the limits its removed options ask unless the
-/// session already runs autonomously (a reopened session keeps its
-/// state).
 async fn enable_autonomous(
   hosted: &HostedSession,
   config: &AgentAutonomousConfig,
@@ -1100,8 +957,6 @@ async fn enable_autonomous(
     .await?
     .enabled
   {
-    // The startup flags set the state only (no `autonomous_status`
-    // row, TS `createAgentSession({ autonomous })`).
     configure_autonomous(
       hosted.harness(),
       &hosted.deps().budget,
@@ -1127,8 +982,6 @@ pub(super) fn active_session_id_of(payload: &[u8]) -> String {
     .unwrap_or_default()
 }
 
-/// RLM depth fields of a create payload: `(depth, max_depth)`. Values must
-/// be non-negative integers that fit a u32.
 fn create_payload_rlm_depth(
   payload: &Value,
 ) -> Result<(Option<u32>, Option<u32>), CreatePayloadError> {
@@ -1147,7 +1000,6 @@ fn create_payload_rlm_depth(
   Ok((depth, max_depth))
 }
 
-/// Optional typed create fields: absent and null both leave the default.
 fn field<T: serde::de::DeserializeOwned>(
   payload: &Value,
   key: &'static str,

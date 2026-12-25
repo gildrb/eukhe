@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW screen_ffi_unknown_request
-#
-# PROOF: the request tag reads as itself or Bad (ws_nat_read); a tag of 4
-# or more is no request: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_screen.bend as FSc
 import ../../bend/wire.bend as Wr

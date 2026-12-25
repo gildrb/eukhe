@@ -7,8 +7,6 @@ use eukhe_types::pi_ai::{AnyModel, Model};
 
 use super::compose::layered_streams;
 
-/// `providers` with the built-in `catalog` models they lack, plus a
-/// provider for each catalog provider none of them is.
 pub(super) fn with_catalog_models(
   providers: Vec<Provider>,
   catalog: &[eukhe_types::ai::Model],
@@ -53,16 +51,12 @@ pub(super) fn with_catalog_models(
   layered
 }
 
-/// The `eukhe_ai` form of a registry catalog model (the same JSON shape).
 fn session_model(model: &eukhe_types::ai::Model) -> Result<Model, serde_json::Error> {
   serde_json::to_value(model).and_then(serde_json::from_value)
 }
 
-/// The base provider's list and the joined list it was extended to.
 type Joined = Option<(Arc<[AnyModel]>, Arc<[AnyModel]>)>;
 
-/// `base` with each of `models` whose id its chat models lack. The joined
-/// list is cached against the base list it extends.
 fn with_models(base: Provider, models: Vec<Model>) -> Provider {
   let base = Arc::new(base);
   let joined: Mutex<Joined> = Mutex::new(None);
@@ -103,8 +97,6 @@ fn with_models(base: Provider, models: Vec<Model>) -> Provider {
   }
 }
 
-/// A provider only the catalog has: its models, a stored API key, and each
-/// model streaming through its api's built-in implementation.
 fn catalog_provider(id: String, models: Vec<Model>) -> Provider {
   let models: Arc<[AnyModel]> = models.into_iter().map(AnyModel::Chat).collect();
   let get_models: GetModelsFn = Arc::new(move || Ok(Arc::clone(&models)));

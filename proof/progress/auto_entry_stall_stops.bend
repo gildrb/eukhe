@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW auto_entry_stall_stops
-# PROOF: the spelled request is the one auto_entry answers; the work's
-# count did not grow and s is below t, so judge counts s + 1 stalls, and
-# twice the cap is reached: Stop.
-
 import Base
 import ../../bend/ffi_progress.bend as FPr
 import ../../bend/progress.bend as Pr

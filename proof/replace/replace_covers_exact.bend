@@ -1,12 +1,7 @@
-# eukhe: the proof of LAW replace_covers_exact
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
 import ./base.bend as LA
-
-# (D1) replace_covers_exact: by induction on the ranks, the builds of bs
-# and the starts
 
 def st.ranks_eq(xs: List<&2, Nat>, ys: List<&2, Nat>) -> {Rp.ranks_eq(xs, ys) == Replace.rp_ranks_eq(xs, ys) : Bool}:
   match xs ys:

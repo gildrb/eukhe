@@ -29,7 +29,6 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The branch-call filter per platform alias (assemble_artifacts.TARGET_ALIASES).
 FILTERS = {
   "linux-x64": "--x86",
   "linux-arm64": "--arm64",

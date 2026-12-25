@@ -22,8 +22,6 @@ fn staging_dirs(staging: &Path, files: &[ModelFile]) -> Vec<PathBuf> {
 }
 ";
 
-/// What worker.rs lines 9-52 became: `Activity` and `Shared` written
-/// again; `docs` keeps their docs, else none.
 fn worker_body(docs: bool) -> String {
   let doc = |text: &str| if docs { text.to_owned() } else { String::new() };
   format!(
@@ -56,19 +54,16 @@ impl Shared {{
   )
 }
 
-/// A hashline body: `text`'s lines as `+` rows.
 fn rows(text: &str) -> String {
   text.lines().flat_map(|line| ["+", line, "\n"]).collect()
 }
 
-/// `text` with `insert` put before its 1-based line `line`.
 fn inserted(text: &str, line: usize, insert: &str) -> String {
   let lines: Vec<&str> = text.split_inclusive('\n').collect();
   let (head, tail) = lines.split_at(line - 1);
   format!("{}{insert}{}", head.concat(), tail.concat())
 }
 
-/// `text` with its 1-based lines `first..=last` replaced by `body`.
 fn replaced(text: &str, first: usize, last: usize, body: &str) -> String {
   let lines: Vec<&str> = text.split_inclusive('\n').collect();
   format!(
@@ -78,8 +73,6 @@ fn replaced(text: &str, first: usize, last: usize, body: &str) -> String {
   )
 }
 
-/// Apply `ops` to `path` (holding `text`): the error text, or the file
-/// after the edit.
 fn edit(path: &str, text: &str, ops: &str) -> Result<String, String> {
   let ws = Workspace::new();
   ws.write(path, text);

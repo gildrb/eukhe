@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW task_life_example
-#
-# PROOF: closed: each anchor computes.
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area aux_fallback share
-
 import Base
 import ../../bend/aux_fallback.bend as Af
 import ../../bend/ffi_aux_fallback.bend as FAf
@@ -11,16 +9,9 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 
-# ---- aux_fallback_wire ----
-
-# Place after PROOF.bend section wire: the proofs use its Laws.wire_*
-# fills and wr_and_l / wr_and_r.
-
-# a Nat that fits reads back (Laws.wire_nat_round_trip, turned around)
 def pfw.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
-# a Bool reads back (Laws.wire_bool_round_trip, turned around)
 def pfw.bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   Equal.sym(Wr.Dec<Bool>, Wr.get_bool(Wr.put_bool(b, rest)), Wr.Got{b, rest}, Wire.wire_bool_round_trip(b, rest))
 
@@ -35,11 +26,9 @@ def AuxFallbackWire.afw_key_round_trip(k, rest, h):
       %pfw.nat(r, z, LLogicBool.and_r(LawsBase.wire_fits(s), LawsBase.wire_fits(r), h1)) : {FAf.get_key.r(p, s, _) == Wr.Got{Af.K{p, s, r}, z} : Wr.Dec<Af.Key>}
       {==}
 
-# a key reads back (turned around for rewriting)
 def pfw.key(+k: Af.Key, +rest: String, h: {AuxFallbackWire.afw_key_fits(k) == True{} : Bool}) -> {Wr.Got{k, rest} == FAf.get_key(FAf.put_key(k, rest)) : Wr.Dec<Af.Key>}:
   Equal.sym(Wr.Dec<Af.Key>, FAf.get_key(FAf.put_key(k, rest)), Wr.Got{k, rest}, AuxFallbackWire.afw_key_round_trip(k, rest, h))
 
-# the items of xs, then rest (Af.Key; a copy of PROOF.bend wire's wr_items)
 def pfw.key_items(xs: List<&2, Af.Key>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -56,13 +45,11 @@ def pfw.key_put_go(xs: List<&2, Af.Key>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~Af.Key, ~FAf.put_key, t, rest), (List.length(&2, Af.Key, t), pfw.key_items(t, rest)), pfw.key_put_go(t, rest)) : {Wr.put_list.step(~Af.Key, ~FAf.put_key, x, _) == (1n+List.length(&2, Af.Key, t), FAf.put_key(x, pfw.key_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pfw.key_put(+xs: List<&2, Af.Key>, -rest: String) ->
   {Wr.put_list(~Af.Key, ~FAf.put_key, xs, rest) == Wr.put_nat(List.length(&2, Af.Key, xs), pfw.key_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~Af.Key, ~FAf.put_key, xs, rest), (List.length(&2, Af.Key, xs), pfw.key_items(xs, rest)), pfw.key_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Af.Key, xs), pfw.key_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t (wr_list_go_rt for Af.Key)
 def pfw.key_go_rt(+t: List<&2, Af.Key>, +x: Af.Key, +rest: String,
   +hf: {AuxFallbackWire.afw_keys_fit(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~Af.Key, ~FAf.get_key, List.length(&2, Af.Key, t), FAf.get_key(FAf.put_key(x, pfw.key_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Af.Key>>}:
@@ -87,7 +74,6 @@ def AuxFallbackWire.afw_keys_round_trip(xs, rest, h):
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Af.Key, x <> t), pfw.key_items(x <> t, r))), Wr.Got{List.length(&2, Af.Key, x <> t), pfw.key_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, Af.Key, x <> t), pfw.key_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Af.Key, x <> t)), AuxFallbackWire.afw_keys_fit(x <> t), hh))) : {Wr.get_list.start(~Af.Key, ~FAf.get_key, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, Af.Key>>}
       pfw.key_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Af.Key, x <> t)), AuxFallbackWire.afw_keys_fit(x <> t), hh))
 
-# a list that fits reads back (turned around for rewriting)
 def pfw.keys(+xs: List<&2, Af.Key>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Af.Key, xs)), AuxFallbackWire.afw_keys_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~Af.Key, ~FAf.get_key, Wr.put_list(~Af.Key, ~FAf.put_key, xs, rest)) : Wr.Dec<List<&2, Af.Key>>}:
   Equal.sym(Wr.Dec<List<&2, Af.Key>>, Wr.get_list(~Af.Key, ~FAf.get_key, Wr.put_list(~Af.Key, ~FAf.put_key, xs, rest)), Wr.Got{xs, rest}, AuxFallbackWire.afw_keys_round_trip(xs, rest, h))
@@ -102,7 +88,6 @@ def AuxFallbackWire.afw_route_round_trip(r, rest, h):
       %pfw.key(k, rest, h) : {FAf.get_route.fallback(_) == Wr.Got{Af.Fallback{k}, rest} : Wr.Dec<Af.Route>}
       {==}
 
-# a route reads back (turned around for rewriting)
 def pfw.route(+r: Af.Route, +rest: String, h: {AuxFallbackWire.afw_route_fits(r) == True{} : Bool}) -> {Wr.Got{r, rest} == FAf.get_route(FAf.put_route(r, rest)) : Wr.Dec<Af.Route>}:
   Equal.sym(Wr.Dec<Af.Route>, FAf.get_route(FAf.put_route(r, rest)), Wr.Got{r, rest}, AuxFallbackWire.afw_route_round_trip(r, rest, h))
 
@@ -118,7 +103,6 @@ def AuxFallbackWire.afw_gate_round_trip(g, rest, h):
       %pfw.nat(s, z, LLogicBool.and_r(LawsBase.wire_fits(p), LawsBase.wire_fits(s), hh)) : {FAf.get_gate.s(p, _) == Wr.Got{Af.Lookup{p, s}, z} : Wr.Dec<Af.Gate>}
       {==}
 
-# a gate reads back (turned around for rewriting)
 def pfw.gate(+g: Af.Gate, +rest: String, h: {AuxFallbackWire.afw_gate_fits(g) == True{} : Bool}) -> {Wr.Got{g, rest} == FAf.get_gate(FAf.put_gate(g, rest)) : Wr.Dec<Af.Gate>}:
   Equal.sym(Wr.Dec<Af.Gate>, FAf.get_gate(FAf.put_gate(g, rest)), Wr.Got{g, rest}, AuxFallbackWire.afw_gate_round_trip(g, rest, h))
 
@@ -132,7 +116,6 @@ def AuxFallbackWire.afw_sel_round_trip(x, rest, h):
       %pfw.nat(s, rest, h) : {FAf.get_sel.other(_) == Wr.Got{Af.Other{s}, rest} : Wr.Dec<Af.Sel>}
       {==}
 
-# a sel reads back (turned around for rewriting)
 def pfw.sel(+x: Af.Sel, +rest: String, h: {AuxFallbackWire.afw_sel_fits(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FAf.get_sel(FAf.put_sel(x, rest)) : Wr.Dec<Af.Sel>}:
   Equal.sym(Wr.Dec<Af.Sel>, FAf.get_sel(FAf.put_sel(x, rest)), Wr.Got{x, rest}, AuxFallbackWire.afw_sel_round_trip(x, rest, h))
 
@@ -145,7 +128,6 @@ def AuxFallbackWire.afw_look_round_trip(x, rest, h):
       %pfw.nat(w, rest, h) : {FAf.get_look.tag(_, 1n) == Wr.Got{Af.Hit{w}, rest} : Wr.Dec<Af.Look>}
       {==}
 
-# a look reads back (turned around for rewriting)
 def pfw.look(+x: Af.Look, +rest: String, h: {AuxFallbackWire.afw_look_fits(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FAf.get_look(FAf.put_look(x, rest)) : Wr.Dec<Af.Look>}:
   Equal.sym(Wr.Dec<Af.Look>, FAf.get_look(FAf.put_look(x, rest)), Wr.Got{x, rest}, AuxFallbackWire.afw_look_round_trip(x, rest, h))
 
@@ -174,13 +156,9 @@ def AuxFallbackWire.afw_req_round_trip(x, rest, h):
       %pfw.keys(sh, z, LLogicBool.and_r(AuxFallbackWire.afw_route_fits(r), lt, hh)) : {FAf.get_req.shown(r, _) == Wr.Got{FAf.PassReq{r, sh}, z} : Wr.Dec<FAf.Req>}
       {==}
 
-# a req reads back (turned around for rewriting)
 def pfw.req(+x: FAf.Req, +rest: String, h: {AuxFallbackWire.afw_req_fits(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FAf.get_req(FAf.put_req(x, rest)) : Wr.Dec<FAf.Req>}:
   Equal.sym(Wr.Dec<FAf.Req>, FAf.get_req(FAf.put_req(x, rest)), Wr.Got{x, rest}, AuxFallbackWire.afw_req_round_trip(x, rest, h))
 
-# ---- the entry by the grammar's spelling ----
-
-# the entry's encoders write what the grammar spells
 def pfs.key(k: Af.Key, -rest: String) -> {FAf.put_key(k, rest) == AuxFallbackWire.afw_spell_key(k, rest) : String}:
   match k:
     case Af.K{p, s, r}:
@@ -233,7 +211,6 @@ def pfs.look(x: Af.Look, -rest: String) -> {FAf.put_look(x, rest) == AuxFallback
     case Af.Hit{w}:
       {==}
 
-# a request the entry writes is the grammar's spelling of it
 def pfs.req(x: FAf.Req, -rest: String) -> {FAf.put_req(x, rest) == AuxFallbackWire.afw_spell_req(x, rest) : String}:
   match x:
     case FAf.GateReq{p, sel, ok}:
@@ -248,7 +225,6 @@ def pfs.req(x: FAf.Req, -rest: String) -> {FAf.put_req(x, rest) == AuxFallbackWi
       %pfs.keys(sh, rest) : {FAf.put_req(FAf.PassReq{r, sh}, rest) == Wr.put_nat(2n, FAf.put_route(r, _)) : String}
       {==}
 
-# a spelled request that fits, then rest, runs to the entry's end check
 def pfs.run(+x: FAf.Req, +rest: String, fits: {AuxFallbackWire.afw_req_fits(x) == True{} : Bool}) -> {FAf.ffi(AuxFallbackWire.afw_spell_req(x, rest)) == FAf.ffi.end(Wr.end(rest), x) : String}:
   %pfs.req(x, rest) : {FAf.ffi(_) == FAf.ffi.end(Wr.end(rest), x) : String}
   %pfw.req(x, rest, fits) : {FAf.ffi.go(_) == FAf.ffi.end(Wr.end(rest), x) : String}

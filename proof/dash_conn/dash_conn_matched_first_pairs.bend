@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dash_conn_matched_first_pairs
-#
-# PROOF: the frame is a pairing (dmp.go); what it presents is the spec's
-# (dash_token_spec), a token (dmp.shown); the stored token is the spec's
-# (dash_stored_spec), held; Rust matched: the socket pairs (dmp.holds).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da

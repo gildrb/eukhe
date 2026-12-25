@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW core_effort_reads_only_requests
-#
-# PROOF: whatever the entry's decoder reads is the spelling of a request
-# that fits, then its rest (EX.ex.req); an answer that is no error form
-# comes from a request read whole with nothing left, and is the entry's
-# reply, the spelled reply of the model's decision (ES.es.answer).
-
 import Base
 import ../../bend/ffi_effort.bend as FEf
 import ../../bend/wire.bend as Wr
@@ -17,15 +10,12 @@ import ./core_effort_reads_only_requests/exact.bend as EX
 def ro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FEf.Req, q => {(s, (EffortLadder.core_effort_fits(q), a)) == (EffortLadder.core_effort_spell_req(q, ""), (True{}, EffortLadder.core_effort_spell_answer(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def ro.top_eq(+s: String, +q: FEf.Req, +a: String, e: {s == EffortLadder.core_effort_spell_req(q, "") : String}, f: {EffortLadder.core_effort_fits(q) == True{} : Bool}, ea: {a == EffortLadder.core_effort_spell_answer(q) : String}) -> {(s, (EffortLadder.core_effort_fits(q), a)) == (EffortLadder.core_effort_spell_req(q, ""), (True{}, EffortLadder.core_effort_spell_answer(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, EffortLadder.core_effort_spell_req(q, ""), e) : {(_, (EffortLadder.core_effort_fits(q), a)) == (EffortLadder.core_effort_spell_req(q, ""), (True{}, EffortLadder.core_effort_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(Bool, EffortLadder.core_effort_fits(q), True{}, f) : {(EffortLadder.core_effort_spell_req(q, ""), (_, a)) == (EffortLadder.core_effort_spell_req(q, ""), (True{}, EffortLadder.core_effort_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(String, a, EffortLadder.core_effort_spell_answer(q), ea) : {(EffortLadder.core_effort_spell_req(q, ""), (True{}, _)) == (EffortLadder.core_effort_spell_req(q, ""), (True{}, EffortLadder.core_effort_spell_answer(q))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def ro.fin(+s: String, +q: FEf.Req, r: String, pre: {s == EffortLadder.core_effort_spell_req(q, r) : String}, f: {EffortLadder.core_effort_fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FEf.ffi.done(Wr.end(r), q)) == False{} : Bool}) -> ro.G(s, FEf.ffi.done(Wr.end(r), q)):
   match r:
     case SNil{}:

@@ -19,29 +19,23 @@ use super::errors::{
 };
 use super::events::EventSource;
 
-/// TS `DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS`.
 pub(crate) const DEFAULT_WEBSOCKET_CONNECT_TIMEOUT_MS: f64 = 15_000.0;
 
-/// `WebSocket.OPEN`.
 pub(crate) const READY_STATE_OPEN: u16 = 1;
 
-/// The payload of a `message` event.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WebSocketData {
   Text(String),
   Binary(Vec<u8>),
 }
 
-/// A WebSocket event as the TS listeners see it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum WebSocketEvent {
   Open,
   Message(WebSocketData),
-  /// `error`: the event's message (or its nested error's message).
   Error {
     message: Option<String>,
   },
-  /// `close`: the close code and reason when present.
   Close {
     code: Option<u16>,
     reason: Option<String>,
@@ -49,16 +43,11 @@ pub(crate) enum WebSocketEvent {
   },
 }
 
-/// Receives the events dispatched while it is alive: TS
-/// `addEventListener` for every event type; dropping it removes the
-/// listeners.
 pub(crate) struct WebSocketListener {
   receiver: mpsc::UnboundedReceiver<WebSocketEvent>,
 }
 
 impl WebSocketListener {
-  /// The next dispatched event; pending forever once the socket dropped
-  /// its listener set (a socket that never fires again).
   pub(crate) async fn next(&mut self) -> WebSocketEvent {
     if let Some(event) = self.receiver.recv().await {
       event
@@ -68,14 +57,12 @@ impl WebSocketListener {
   }
 }
 
-/// Listener registry a socket dispatches to (TS `EventTarget`).
 #[derive(Debug, Default)]
 pub(crate) struct WebSocketListeners {
   senders: Mutex<Vec<mpsc::UnboundedSender<WebSocketEvent>>>,
 }
 
 impl WebSocketListeners {
-  /// Add a listener.
   pub(crate) fn subscribe(&self) -> WebSocketListener {
     let (sender, receiver) = mpsc::unbounded_channel();
     self
@@ -86,7 +73,6 @@ impl WebSocketListeners {
     WebSocketListener { receiver }
   }
 
-  /// Deliver `event` to every live listener.
   pub(crate) fn dispatch(&self, event: &WebSocketEvent) {
     self
       .senders
@@ -96,25 +82,13 @@ impl WebSocketListeners {
   }
 }
 
-/// TS `WebSocketLike`: the socket surface the Codex transport uses.
-///
-/// Implementations deliver `open`, `message`, `error`, and `close` events
-/// to the listeners returned by [`WebSocketLike::listen`] in the order the
-/// runtime fires them; events fired while nobody listens are lost.
-/// `send` follows the WHATWG `WebSocket.send` contract (an error while
-/// connecting, silently dropped once closing); `close` never fails.
 pub(crate) trait WebSocketLike: Send + Sync {
-  /// `socket.send(data)`.
   fn send(&self, data: String) -> Result<(), Thrown>;
-  /// `socket.close(code, reason)`.
   fn close(&self, code: u16, reason: &str);
-  /// `socket.readyState`, when the runtime exposes it.
   fn ready_state(&self) -> Option<u16>;
-  /// `addEventListener` for every event type.
   fn listen(&self) -> WebSocketListener;
 }
 
-/// TS `new WebSocket(url, { headers })`: create a connecting socket.
 pub(crate) type WebSocketConstructor = Arc<
   dyn Fn(
       &str,
@@ -128,7 +102,6 @@ pub(crate) type WebSocketConstructor = Arc<
 #[cfg(test)]
 static WEBSOCKET_CONSTRUCTOR_OVERRIDE: Mutex<Option<WebSocketConstructor>> = Mutex::new(None);
 
-/// Test hook: TS `vi.stubGlobal("WebSocket", MockWebSocket)`.
 #[cfg(test)]
 pub(crate) fn set_websocket_constructor(constructor: Option<WebSocketConstructor>) {
   *WEBSOCKET_CONSTRUCTOR_OVERRIDE
@@ -136,8 +109,6 @@ pub(crate) fn set_websocket_constructor(constructor: Option<WebSocketConstructor
     .unwrap_or_else(PoisonError::into_inner) = constructor;
 }
 
-/// TS `getWebSocketConstructor`: the runtime socket (with proxy support
-/// from the environment, like the Bun branch).
 fn get_websocket_constructor() -> WebSocketConstructor {
   #[cfg(test)]
   if let Some(constructor) = WEBSOCKET_CONSTRUCTOR_OVERRIDE
@@ -152,12 +123,10 @@ fn get_websocket_constructor() -> WebSocketConstructor {
   })
 }
 
-/// TS `closeWebSocketSilently`.
 pub(crate) fn close_websocket_silently(socket: &dyn WebSocketLike, code: u16, reason: &str) {
   socket.close(code, reason);
 }
 
-/// TS `isWebSocketReusable`: open, or the runtime does not expose a state.
 pub(crate) fn is_websocket_reusable(socket: &dyn WebSocketLike) -> bool {
   socket
     .ready_state()
@@ -172,7 +141,6 @@ async fn timeout_wait(ms: f64) {
   }
 }
 
-/// TS `connectWebSocket`: open a socket and wait for `open`.
 pub(crate) async fn connect_websocket(
   url: &str,
   headers: &HeaderMap,
@@ -216,8 +184,6 @@ pub(crate) async fn connect_websocket(
   outcome.map(|()| socket)
 }
 
-/// Only nonempty data and failures produce an item. Every close here is
-/// premature: `CodexStream::process` stops pulling at the terminal frame.
 fn websocket_item(event: WebSocketEvent) -> Option<Result<JsonValue, Thrown>> {
   match event {
     WebSocketEvent::Open => None,
@@ -243,8 +209,6 @@ fn websocket_item(event: WebSocketEvent) -> Option<Result<JsonValue, Thrown>> {
   }
 }
 
-/// Listen before sending. A silent socket is ended by the stream-idle
-/// deadline. Dropping the stream detaches the listener.
 pub(crate) fn parse_websocket(
   socket: &dyn WebSocketLike,
   signal: Option<AbortSignal>,
@@ -263,7 +227,6 @@ pub(crate) fn parse_websocket(
       let Some(item) = websocket_item(event) else {
         continue;
       };
-      // Cancellation during decoding takes precedence even over a malformed frame.
       if signal.as_ref().is_some_and(AbortSignal::aborted) {
         return Err(aborted_error());
       }

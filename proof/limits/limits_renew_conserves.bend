@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_renew_conserves
-#
-# PROOF: a spent dimension renews by its limit (lmb.free); what the code counts used is the spec's use (lmb.used); (n - x) + x is the larger of n and x (lmb.sub_add_max).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B

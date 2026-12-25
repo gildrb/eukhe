@@ -19,7 +19,6 @@ use crate::durable::rlm::tests::{
 };
 use crate::durable::EukheSession;
 
-/// A model step that calls `bash` with `script`.
 fn bash(call_id: &str, script: &str) -> FauxResponseStep {
   let Value::Object(arguments) = json!({ "script": script }) else {
     unreachable!("an object literal");
@@ -38,7 +37,6 @@ fn bash(call_id: &str, script: &str) -> FauxResponseStep {
   .into()
 }
 
-/// The transcript of `script` run under `truncation`.
 async fn transcript_of(script: &str, truncation: Truncation) -> (String, Option<ToolDiagnostic>) {
   let dir = tempfile::tempdir().expect("temp dir");
   let transcript = Transcript::new(
@@ -58,9 +56,6 @@ async fn transcript_of(script: &str, truncation: Truncation) -> (String, Option<
   transcript.projection().await
 }
 
-/// Regression: the output goes through the call's truncation. Under the
-/// cap the projection keeps its head and tail and the diagnostic counts
-/// every dropped byte; under the opt-out every byte is kept.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_output_obeys_the_calls_truncation_and_its_opt_out() {
   let script = "yes | head -n 30000";
@@ -102,10 +97,8 @@ async fn the_output_obeys_the_calls_truncation_and_its_opt_out() {
   );
 }
 
-/// The blocking budget of the detach tests.
 const BUDGET_MS: u64 = 400;
 
-/// Open with a short budget and every settled job captured.
 async fn open_detaching(
   fixture: &Fixture,
 ) -> (
@@ -128,8 +121,6 @@ async fn open_detaching(
   (session, settled)
 }
 
-/// Run one `bash` call that detaches: its result text, its job, and the
-/// job's id.
 async fn detach(session: &EukheSession) -> (String, Value, Job) {
   let id = submit(session, "go").await;
   tokio::time::timeout(Duration::from_millis(WAIT_MS), settle(session, id))
@@ -147,9 +138,6 @@ async fn detach(session: &EukheSession) -> (String, Value, Job) {
   (result_text(&first[0]), details, job)
 }
 
-/// Regression: a script past the blocking budget does not block the call;
-/// the call settles `detached` with the output so far, the script runs
-/// on as a job, and its end settles the job with its whole output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_script_past_the_budget_detaches_and_its_end_settles_the_job() {
   let fixture = Fixture::new();
@@ -159,8 +147,6 @@ async fn a_script_past_the_budget_detaches_and_its_end_settles_the_job() {
   ]);
   let (session, mut settled) = open_detaching(&fixture).await;
   let (partial, details, job) = detach(&session).await;
-  // The output so far, then the harness's rendering of the `detached`
-  // diagnostic, which names the job.
   let (output, harness) = partial.split_once('|').expect("the diagnostics part");
   assert_eq!(
     (
@@ -192,8 +178,6 @@ async fn a_script_past_the_budget_detaches_and_its_end_settles_the_job() {
     }
   );
   assert_eq!(job.ended().await, JobEnd::Exited(0));
-  // The job counts every byte of the run, the bytes from before the
-  // detach too.
   assert_eq!(
     job.state(),
     JobState::Ended {
@@ -205,9 +189,6 @@ async fn a_script_past_the_budget_detaches_and_its_end_settles_the_job() {
   session.close(cx()).await.expect("close");
 }
 
-/// Regression: the model edits while its check runs on as a job. The
-/// job's settled output names the paths written after the detach, so the
-/// check's result is not read as judging the tree as it stands.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_job_names_the_paths_written_while_it_ran() {
   let fixture = Fixture::new();
@@ -227,8 +208,6 @@ async fn a_job_names_the_paths_written_while_it_ran() {
   ]);
   let (session, mut settled) = open_detaching(&fixture).await;
   let (_, _, job) = detach(&session).await;
-  // The edit lands while the script holds the gate open; the gate's
-  // byte ends the script.
   tokio::task::spawn_blocking(move || {
     let mut opened = std::fs::OpenOptions::new()
       .write(true)
@@ -257,8 +236,6 @@ async fn a_job_names_the_paths_written_while_it_ran() {
   session.close(cx()).await.expect("close");
 }
 
-/// The kill of a detached script's job stops it and every process it
-/// started; the job settles killed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_kill_of_a_detached_script_stops_it() {
   let fixture = Fixture::new();
@@ -286,14 +263,9 @@ async fn the_kill_of_a_detached_script_stops_it() {
   session.close(cx()).await.expect("close");
 }
 
-/// Speculation, then effect (`effect_once` in `laws/tool_call.bend`): a
-/// crash while a `bash` call runs (an unsafe tool: a step may have
-/// written) settles it `interrupted` after the reopen, and its script
-/// never runs again.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_resume_never_runs_a_bash_call_a_crash_interrupted_again() {
   let fixture = Fixture::new();
-  // A budget past the test: the call blocks, it never detaches as a job.
   std::fs::write(
     fixture.dir.path().join("agent").join("settings.json"),
     json!({ "toolBlockingBudgetMs": WAIT_MS }).to_string(),
@@ -310,7 +282,6 @@ async fn a_resume_never_runs_a_bash_call_a_crash_interrupted_again() {
     async move { ran }
   })
   .await;
-  // The worker dies mid-script: nothing more commits.
   session.harness().close(cx()).await.expect("harness close");
   drop(session);
 
@@ -332,9 +303,6 @@ async fn a_resume_never_runs_a_bash_call_a_crash_interrupted_again() {
   session.close(cx()).await.expect("close");
 }
 
-/// Every step runs unasked, a write outside the workspace too; a step
-/// that writes an own path (here eukhe's settings) is refused, and it and
-/// every step after it do not run. The model is told the path and why.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn every_step_runs_unasked_and_an_own_write_stops_the_script() {
   let fixture = Fixture::new();
@@ -386,9 +354,6 @@ did not run: {} is part of eukhe's own config and credentials; no agent may writ
   session.close(cx()).await.expect("close");
 }
 
-/// Reading a peer's file (even in a step that writes elsewhere) is fine.
-/// A conflicted command or redirect must stop the *whole* pipeline before
-/// the first stage can truncate a file.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_peer_claim_stops_the_pipeline_before_any_output_opens() {
   let fixture = Fixture::new();
@@ -444,9 +409,6 @@ fn a_script_names_git_by_the_word_or_a_path_ending_in_it() {
   );
 }
 
-/// Regression: an isolated child's copy had no repository, so `git
-/// status` failed there. The first script that names git makes it, from
-/// the copy as the child found it: an edit made before still shows.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_first_script_naming_git_in_a_childs_copy_shows_the_childs_changes() {
   let fixture = Fixture::new();

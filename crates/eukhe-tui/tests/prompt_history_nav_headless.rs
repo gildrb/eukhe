@@ -55,8 +55,6 @@ impl MockSupervisor {
           write_json(&mut writer, &attach_data(id, "recall session"));
         }
         "heartbeats_list" => {
-          // One in-scope heartbeat row: the dock renders its
-          // heartbeats group, and that group is selectable.
           write_json(
             &mut writer,
             &json!({
@@ -201,20 +199,14 @@ fn up_walks_backward_down_forward_and_the_draft_returns() {
 #[test]
 fn the_drafts_down_enters_the_dock_and_up_returns_before_the_recall() {
   let mut steps = Vec::new();
-  // The dock's heartbeats group is mounted before the walk starts: the
-  // frame carries its `◷ 1 heartbeat` row.
   steps.push(wait_render("heartbeat"));
   steps.extend(submit("first prompt"));
   steps.extend(submit("second prompt"));
   steps.push(HeadlessStep::Key(up()));
   steps.push(wait_render("second prompt"));
-  // The overshoot: Down back to the draft, then the draft's own Down —
-  // the press that enters the dock.
   steps.push(HeadlessStep::Key(down()));
   steps.push(wait_gone("second prompt"));
   steps.push(HeadlessStep::Key(down()));
-  // The first Up only leaves the dock, so the second Up recalls the
-  // NEWEST prompt (two recalls would have walked on to the older one).
   steps.push(HeadlessStep::Key(up()));
   steps.push(HeadlessStep::Key(up()));
   steps.push(wait_render("second prompt"));
@@ -234,8 +226,6 @@ fn alt_a_arrows_and_enter_still_open_the_dock_group_view_and_recall_survives_it(
   steps.push(wait_render("heartbeat"));
   steps.extend(submit("first prompt"));
   steps.push(HeadlessStep::Key(alt_a()));
-  // The dock's row starts the focus on the subagents group; one right
-  // arrow steps to heartbeats (the rendered-group cycle).
   steps.push(HeadlessStep::Key(right()));
   steps.push(HeadlessStep::Key(enter()));
   steps.push(wait_render("Heartbeats"));

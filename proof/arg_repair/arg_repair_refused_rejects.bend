@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_refused_rejects
-#
-# PROOF: by induction over the arguments, the names taken generalized
-# (rr.go): a repaired step's key read is not refused (sv.step, sv.nok_hr),
-# so when the refused key is this argument's the step refuses; else the
-# rest of the call is refused (the hypothesis), and a refusal of the rest
-# refuses the call.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/arg_repair.bend as Ar
@@ -29,7 +21,6 @@ def rr.or_l(b1: Bool, -b2: Bool, e1: {b1 == False{} : Bool}, eb: {Bool.or(b1, b2
     case False{}:
       eb
 
-# a repaired step's key read is not refused
 def rr.head(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +ks: List<&2, String>, +k: String, +m: Maybe<&2, String>, +c: String, hn: {SV.sv.nok2(Ar.lookup(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), rs), Ar.lookup(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), als), Ar.found(Ar.prop(ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), ps)), cl, ArgRepair.ar_cur(Ar.decoded(ks, k, m), k), c) == True{} : Bool}) -> {Maybe.is_some(&2, String, ArgSpec.first_text(ArgRepair.ar_cur(ArgSpec.decoding(ks, k, m), k), rs)) == False{} : Bool}:
   +cur = ArgRepair.ar_cur(Ar.decoded(ks, k, m), k)
   %PSpec.rs.decoded(ks, k, m) : {Maybe.is_some(&2, String, ArgSpec.first_text(ArgRepair.ar_cur(_, k), rs)) == False{} : Bool}

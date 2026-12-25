@@ -50,11 +50,6 @@ class RLMSubagentActivity:
   tool_name: str | None = None
 
 
-# The run status of a roster row: `stopped` is a child that answered with
-# items of its work list left (`items_left` names them); `cancelled` is a
-# child whose run was stopped before it answered (Esc on the cell that
-# waited on it, a cancel, a delete of the running child); the row stays
-# until the child is deleted.
 SUBAGENT_STATUSES = ("running", "completed", "stopped", "error", "cancelled")
 
 
@@ -155,7 +150,6 @@ async def host_request(
     raise TypeError(f"payload must be a dict or None, got {type(payload).__name__}")
   from . import repl
 
-  # request_type goes last so a payload "type" key cannot reroute the request.
   reply = await repl.host_request({**(payload or {}), "type": request_type})
   return _parse_host_reply(request_type, reply)
 
@@ -602,10 +596,6 @@ async def progress_note(message: str) -> RLMProgressNoteResult:
   stripped = message.strip()
   if not stripped:
     raise ValueError("message must not be empty")
-  # The host measures message.length in UTF-16 code units, so 512 astral
-  # characters are 1024 units there and would fail its check after Python
-  # accepted them. Measure the stripped message the same way; surrogatepass
-  # counts a lone surrogate as one unit, matching the host's length.
   if (
     len(stripped.encode("utf-16-le", "surrogatepass")) // 2
     > RLM_PROGRESS_NOTE_MAX_LENGTH
@@ -709,8 +699,6 @@ class _HarnessProxy:
     return _HarnessProxy._fallback
 
   def __getattr__(self, name: str) -> Any:
-    # A chat-memory session's memory is the chat: its harness exposes
-    # no memory or prompt-note method.
     if name in CHAT_MEMORY_ABSENT_METHODS and chat_memory_session():
       raise AttributeError(f"rlm.harness has no {name}: {CHAT_MEMORY_MESSAGE}")
     return getattr(self._resolve(), name)
@@ -763,8 +751,6 @@ class _RLMFactoryNamespace:
   and the API with worked examples): ``rlm.factory.help()``.
   """
 
-  # The factory module loads at the first call: a kernel that runs no
-  # factory never imports it.
   async def run(self, spec_id: str, *, name: str | None = None) -> dict[str, Any]:
     from . import factory
 
@@ -899,7 +885,6 @@ class _RLMNamespace:
   def __call__(self, *args: Any, **kwargs: Any) -> Any:
     raise TypeError(_NOT_CALLABLE_MESSAGE)
 
-  # AttributeError keeps hasattr() semantics intact while still naming the replacement.
   def __getattr__(self, name: str) -> Any:
     if name == "run":
       raise AttributeError(_RENAMED_RUN_MESSAGE)
@@ -961,8 +946,6 @@ __all__ = [
   "split",
 ]
 
-# Lazily re-export the MCP base class. Kept lazy so `import rlm` never requires
-# the optional `mcp` SDK — only integration packages that subclass it do.
 _LAZY_MCP = {"McpIntegration", "McpToolError", "NotEnabled"}
 
 

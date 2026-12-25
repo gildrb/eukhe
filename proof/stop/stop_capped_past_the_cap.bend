@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_capped_past_the_cap
-#
-# PROOF: each bound plus x is not below the bound (LR.str.past).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

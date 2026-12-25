@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_errors
-# The entry answers a decision, which is no error form
-# (LARetryFfi.rf.answer_ok), or one of its two error forms.
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/wire.bend as Wr

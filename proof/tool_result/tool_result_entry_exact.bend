@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW tool_result_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_tool_result.bend answers Got{x,
-# rest} only for an input that is the spec's spelling of x before rest,
-# with the count of x within the wire (trx.*: a predicate per decoder
-# answer, carried stage by stage with wire_bool_exact and the exactness of
-# a list of Bools, LLog.pe.bools_exact; a count past the wire makes the
-# list decoder refuse). The entry answers a value only for a request read
-# whole with nothing left: that input is the spelled request (trx.top).
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../bend/ffi_tool_result.bend as FTr
@@ -28,7 +18,6 @@ def trx.RP(s: String, d: Wr.Dec<FTr.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a list decoded from a count past the wire is refused
 def trx.count_fits(b: Bool, +n: Nat, +x: String, -ks: List<&2, Bool>, -r: String, eb: {LawsBase.wire_fits(n) == b : Bool}, ed: {Wr.get_list(~Bool, ~Wr.get_bool, Wr.put_nat(n, x)) == Wr.Got{ks, r} : Wr.Dec<List<&2, Bool>>}) -> {LawsBase.wire_fits(n) == True{} : Bool}:
   match b:
     case True{}:
@@ -56,7 +45,6 @@ def trx.err(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<Bool>
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def trx.top(-s: String, d: Wr.Dec<FTr.Req>, rp: trx.RP(s, d), ok: {LawsBase.wire_opens_err(FTr.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FTr.Req, r => {s == ToolResult.sp_w_req(r, "") : String} & {ToolResult.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

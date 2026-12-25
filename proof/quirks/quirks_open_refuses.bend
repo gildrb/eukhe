@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW quirks_open_refuses
-#
-# PROOF: a rulebook read whole answers a reply that opens with T or F
-# (qof.reply), never 'E'; every other branch of the open's decoder is the
-# refused state with the one error text.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_quirks.bend as FQ

@@ -11,18 +11,13 @@ use super::store::{
 
 const MAX_TIMEOUT_MS: u64 = 2_147_483_647;
 
-/// A claimed dispatch paired with its optional settle callback.
 type PendingDispatch = (RunningDispatch, Option<Box<dyn FnOnce() + Send>>);
 
-/// Scheduler hooks: how claimed jobs actually run.
 pub trait AgentCronSchedulerHooks: Send + Sync {
-  /// Run one claimed job; return `Some("skipped")` to record a skip.
   fn run_job(
     &self,
     job: &super::AgentCronJob,
   ) -> impl Future<Output = anyhow::Result<Option<&'static str>>> + Send;
-  /// Observe a dispatch being handed to a lane; the returned closure is
-  /// invoked when the lane's work settles (even on errors).
   fn begin_dispatch(&self, _dispatch: &AgentCronDispatch) -> Option<Box<dyn FnOnce() + Send>> {
     None
   }
@@ -37,7 +32,6 @@ pub struct AgentCronScheduler<H: AgentCronSchedulerHooks> {
   timer: Mutex<Option<tokio::task::JoinHandle<()>>>,
 }
 
-/// State shared with the timer task.
 pub struct SchedulerCore<H: AgentCronSchedulerHooks> {
   store: Arc<AgentCronJobStore>,
   hooks: Arc<H>,
@@ -64,7 +58,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     }
   }
 
-  /// Start the scheduler; recovers interrupted dispatches on first start.
   pub async fn start(&self) {
     self.core.stopped.store(false, Ordering::SeqCst);
     if !self.core.has_started.swap(true, Ordering::SeqCst) {
@@ -76,7 +69,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     self.schedule_next().await;
   }
 
-  /// Stop the timer loop.
   pub async fn stop(&self) {
     self.core.stopped.store(true, Ordering::SeqCst);
     if let Some(handle) = self.timer.lock().await.take() {
@@ -84,7 +76,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     }
   }
 
-  /// Re-evaluate the next wake time immediately.
   pub async fn wake(&self) {
     if self.core.stopped.load(Ordering::SeqCst) {
       return;
@@ -93,18 +84,12 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
     self.schedule_next().await;
   }
 
-  /// Claim all due jobs and dispatch them. Returns how many ran.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a cron state lock or write fails.
   pub async fn run_due(&self) -> anyhow::Result<usize> {
     self.core.run_due_at(self.core.hooks.now()).await
   }
 }
 
-/// Panic-safe reset for the scheduler's run-pass flag: cleared on drop
-/// however the pass unwinds.
 struct RunningGuard<'a>(&'a AtomicBool);
 
 impl Drop for RunningGuard<'_> {
@@ -114,13 +99,7 @@ impl Drop for RunningGuard<'_> {
 }
 
 impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
-  /// Run one dispatch pass for jobs due at or before `now`, returning how
-  /// many dispatches ran. Returns `Ok(0)` without dispatching when the
-  /// scheduler is stopped or another pass is already running.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when a cron state lock or write fails.
   pub async fn run_due_at(&self, now: u64) -> anyhow::Result<usize> {
     if (self.stopped.load(Ordering::SeqCst) && self.has_started.load(Ordering::SeqCst))
       || self
@@ -168,8 +147,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
         .or_insert_with(|| Arc::new(Mutex::new(())))
         .clone()
     };
-    // Serialize per-session dispatches: the lane lock queues this run
-    // behind any in-flight work for the same session.
     let _guard = lane.lock().await;
     let result = self.run_dispatch(running, end_dispatch).await;
     let mut lanes = self.dispatch_lanes.lock().await;
@@ -177,8 +154,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
     result
   }
 
-  /// Run one claimed dispatch and record its result. The running dispatch
-  /// drops at the end, after the result is on record.
   async fn run_dispatch(
     &self,
     running: RunningDispatch,
@@ -217,13 +192,6 @@ impl<H: AgentCronSchedulerHooks + 'static> SchedulerCore<H> {
 }
 
 impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
-  /// (Re)start the wake timer to the next active run.
-  ///
-  /// The timer task parks on the wake notify while the store has no
-  /// active runs instead of exiting, so a catalog mutation's wake can
-  /// always re-arm it (the TS `recomputeScheduledSessionWake` shape:
-  /// every recompute arms a fresh timer). An exited task would leave
-  /// the notify with no waiter, and later wakes would reach nobody.
   async fn schedule_next(&self) {
     let mut timer = self.timer.lock().await;
     if timer.as_ref().is_some_and(|task| !task.is_finished()) {
@@ -238,8 +206,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
         tokio::pin!(notified);
         notified.as_mut().enable();
         let Some(next) = core.store.next_active_run_at() else {
-          // Nothing to fire: park until a mutation re-arms
-          // (an explicit stop is the only exit).
           if core.stopped.load(Ordering::SeqCst) {
             return;
           }
@@ -256,7 +222,6 @@ impl<H: AgentCronSchedulerHooks + 'static> AgentCronScheduler<H> {
         if core.stopped.load(Ordering::SeqCst) {
           return;
         }
-        // Fire the due batch and reschedule for the following run.
         core.run_due_at(core.hooks.now()).await.ok();
       }
     });

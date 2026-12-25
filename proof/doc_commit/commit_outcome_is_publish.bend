@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_outcome_is_publish
-#
-# PROOF: every operation and fault computes.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit

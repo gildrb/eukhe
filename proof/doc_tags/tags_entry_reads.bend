@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tags_entry_reads
-#
-# PROOF: the count reads back (wire_nat_round_trip, it fits), then each
-# scan in turn (ptg.go_rt); rest is never read.
-
 import Base
 import ../../bend/doc_tags.bend as Dt
 import ../../bend/ffi_doc_tags.bend as FDt

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_left_over_exact
-# The left-over error comes only from a request the decoder read with
-# input after it: a malformed input answers another text, and a request
-# read whole a decision, never an error form (LARetryFfi.rf.answer_err).
-# What the decoder reads is the encoding of that request and of the input
-# after it (retry_ffi_request_exact), which the laws spell
-# (LARetryFfi.rf.req), and fits the wire (LARetryFfi.rf.fr).
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/wire.bend as Wr

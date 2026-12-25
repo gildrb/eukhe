@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW env_child_from_merge
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv
 
-# a member of the filtered list is a member of the list
 def pce.put_in(b: Bool, +h: Env.Var, +r: List<&2, Env.Var>, -t: List<&2, Env.Var>, +v: Env.Var, i: Env.In(v, Env.keep.put(b, h, r)), ih: Env.In(v, r) -> Env.In(v, t)) -> Env.In(v, h <> t):
   match b:
     case True{}:

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW limit_values
-# The first entry of the map is p's: the slot is its value.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_utf8
-#
-# PROOF: split on the three length tests in the order the code asks them;
-# in each case both sides compute the same bytes.
-
 import Base
 import ../../laws/glob.bend as Glob
 import ../../bend/glob/items.bend as GItems

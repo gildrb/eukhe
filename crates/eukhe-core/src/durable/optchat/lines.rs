@@ -12,27 +12,19 @@ use crate::durable::entries::{
 };
 use crate::memory::{cap_text, labeled, text_pieces, Kind};
 
-/// One message for the chat log.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LogLine {
   pub kind: Kind,
   pub text: String,
-  /// The images the message carried, `[image: mime]` in its text.
   pub images: Vec<ImageContent>,
 }
 
-/// What an entry's model messages are to the first message of a call.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Lead {
-  /// Joins the user's texts in the call's first message: the user's
-  /// words, reports, nudges, the user's `!` runs.
   Joins,
-  /// Harness state or a summary: rides right after the call's first
-  /// message.
   State,
 }
 
-/// How a leading entry of a call enters its first message.
 pub(crate) fn lead_of(entry: &EntryRecord) -> Lead {
   if is_input_entry(entry) || entry.kind == BASH_ENTRY.kind() {
     return Lead::Joins;
@@ -46,14 +38,7 @@ pub(crate) fn lead_of(entry: &EntryRecord) -> Lead {
   Lead::State
 }
 
-/// The chat log lines of committed entries, in order: a long text is
-/// split over several lines of the same kind, the first carrying the
-/// entry's images.
-///
 /// # Errors
-///
-/// A `pi.user` entry whose origin does not decode, or a report whose text
-/// does not start with its header.
 pub(crate) fn entry_lines(entries: &[EntryRecord]) -> SessionResult<Vec<LogLine>> {
   let mut lines = Vec::new();
   for entry in entries {
@@ -69,7 +54,6 @@ pub(crate) fn entry_lines(entries: &[EntryRecord]) -> SessionResult<Vec<LogLine>
   Ok(lines)
 }
 
-/// Count the same pieces as the logger without copying the text or images into log lines.
 pub(super) fn entry_line_count(entry: &EntryRecord) -> SessionResult<usize> {
   Ok(
     whole_lines(entry)?
@@ -79,12 +63,7 @@ pub(super) fn entry_line_count(entry: &EntryRecord) -> SessionResult<usize> {
   )
 }
 
-/// A chat as `zoom("Name")` gives it: each of its entries' log lines as
-/// `kind: text`, one after the other.
-///
 /// # Errors
-///
-/// As [`entry_lines`].
 pub(crate) fn chat_text(entries: &[EntryRecord]) -> SessionResult<String> {
   let mut lines = Vec::new();
   for entry in entries {
@@ -97,10 +76,8 @@ pub(crate) fn chat_text(entries: &[EntryRecord]) -> SessionResult<String> {
   Ok(lines.join("\n"))
 }
 
-/// One message before long texts are split: kind, owned text, and borrowed image blocks.
 type WholeLine<'a> = (Kind, String, &'a [UserContentBlock]);
 
-/// The lines of one entry before long texts are split.
 fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
   if is_input_entry(entry) {
     return input_lines(entry);
@@ -135,8 +112,6 @@ fn whole_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
   Ok(Vec::new())
 }
 
-/// A user input by its origin: the user's words with their images, or a
-/// report normalized to its `[id] ` line; harness nudges are not logged.
 fn input_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
   let origin = input_origin(entry)?;
   let words = user_contents(entry)
@@ -148,8 +123,6 @@ fn input_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
         .map(|(content, text)| (Kind::User, text, user_content_blocks(content)))
         .collect(),
     ),
-    // A repeat of the loop's prompt says nothing new; harness nudges
-    // are not logged.
     InputOrigin::Loop { .. }
     | InputOrigin::Goal { .. }
     | InputOrigin::Autonomous { .. }
@@ -166,7 +139,6 @@ fn input_lines(entry: &EntryRecord) -> SessionResult<Vec<WholeLine<'_>>> {
   }
 }
 
-/// The talk accumulated so far, as one Eukhe entry when it is not blank.
 fn flush_talk(entries: &mut Vec<WholeLine<'static>>, talk: &mut String) {
   if !talk.trim().is_empty() {
     entries.push((Kind::Eukhe, std::mem::take(talk), &[]));
@@ -199,7 +171,6 @@ fn assistant_lines(message: &Message) -> Vec<WholeLine<'static>> {
   entries
 }
 
-/// A tool result, clipped, with the images it returned.
 fn tool_result_line(message: &Message) -> Option<WholeLine<'_>> {
   let Message::ToolResult(result) = message else {
     return None;
@@ -211,7 +182,6 @@ fn tool_result_line(message: &Message) -> Option<WholeLine<'_>> {
   ))
 }
 
-/// The user's own `!command`: what it ran and printed.
 fn bash_line(entry: &EntryRecord) -> Option<WholeLine<'static>> {
   let data = entry.data.as_ref()?;
   if data.get("excludeFromContext").and_then(JsonValue::as_bool) == Some(true) {
@@ -226,16 +196,9 @@ fn bash_line(entry: &EntryRecord) -> Option<WholeLine<'static>> {
   ))
 }
 
-/// What a session `custom` row is to the chat.
 enum CustomRow<'a> {
-  /// A report or a background event: logged as `[id] ...` and delivered
-  /// with the user's texts.
   Report(&'a str),
-  /// A harness nudge (an old session's goal context): delivered with the user's
-  /// texts, never logged (not the user's words).
   Nudge,
-  /// Harness state and bookkeeping: re-derived every turn, or never
-  /// model context; never logged, never among the user's texts.
   State,
 }
 
@@ -270,10 +233,6 @@ fn classify_custom(entry: &EntryRecord) -> CustomRow<'_> {
   }
 }
 
-/// A report's log line: ONE leading `[id] `, then the headline and the
-/// body (§6: "[Name] report"), so the compactor and the view tag it
-/// `work`. The delivered input keeps its own header (`[agent-message from
-/// child:x]\n\nbody` and the like); the log holds `[child:x] body`.
 fn report_line(report: &Report, body: &str) -> String {
   let (id, headline) = match report {
     Report::AgentMessage { from, name } => (from.sender_label(name), String::new()),
@@ -327,8 +286,6 @@ fn report_line(report: &Report, body: &str) -> String {
   line
 }
 
-/// A custom report row's log line: an agent's answer as `[name] answer`
-/// from its details, any other report as `[custom_type] text`.
 fn custom_report_line(entry: &EntryRecord, custom_type: &str, text: &str) -> String {
   let reply = entry
     .data
@@ -351,8 +308,6 @@ fn custom_report_line(entry: &EntryRecord, custom_type: &str, text: &str) -> Str
   }
 }
 
-/// The text of user content: text blocks, images as `[image: mime]`, one
-/// per line.
 pub(crate) fn user_text(content: &UserContent) -> String {
   match content {
     UserContent::Text(text) => text.clone(),
@@ -360,7 +315,6 @@ pub(crate) fn user_text(content: &UserContent) -> String {
   }
 }
 
-/// The images of user content, in order (none for plain text).
 pub(crate) fn user_images(content: &UserContent) -> Vec<ImageContent> {
   blocks_images(user_content_blocks(content))
 }
@@ -383,7 +337,6 @@ fn blocks_text(blocks: &[UserContentBlock]) -> String {
     .join("\n")
 }
 
-/// The image blocks among `blocks`, in order.
 fn blocks_images(blocks: &[UserContentBlock]) -> Vec<ImageContent> {
   blocks
     .iter()

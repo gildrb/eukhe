@@ -5,11 +5,8 @@ use super::cvar::CvarLineTarget;
 use super::{AgentView, SessionUi, StatusKind};
 use crate::dictation::{run_take, DictationUpdate, Phase, Signal, TakeEvent, Trigger};
 
-/// The cvar that turns the dictation keys on.
 const STT_ENABLED: &str = "stt.enabled";
 
-/// The take that runs. Dropping it aborts its task: the recorder stops
-/// and the temporary WAV file goes away.
 pub(crate) struct DictationTake {
   id: u64,
   phase: Phase,
@@ -24,8 +21,6 @@ impl Drop for DictationTake {
 }
 
 impl SessionUi {
-  /// Runs the dictation actions of key `id`: true when the key was a
-  /// dictation key (or Esc during a take) and nothing else may run it.
   #[tracing::instrument(skip(self, view))]
   pub(crate) async fn handle_dictation_key(&mut self, id: &str, view: &mut AgentView) -> bool {
     let matches = view.editor.keybindings().matcher(id);
@@ -51,12 +46,10 @@ impl SessionUi {
         (Phase::Transcribing, Trigger::Hold | Trigger::Toggle) => None,
       };
       if let Some(signal) = signal {
-        // The take reads its signals until its recording ends.
         let _ = take.signals.send(signal);
       }
       return true;
     }
-    // A new take: only with backends and with `stt.enabled` on.
     let Some(backends) = self.dictation.clone() else {
       self.note_as("Dictation is not available here", StatusKind::Warning, view);
       return true;
@@ -100,16 +93,12 @@ impl SessionUi {
     true
   }
 
-  /// Drops the take that runs (its task aborts) and clears its status.
   fn end_take(&mut self, view: &mut AgentView) {
     self.dictation_take = None;
     view.chrome.dictation = None;
     self.dirty = true;
   }
 
-  /// Folds a step of a take: the status line follows the phase, the
-  /// transcript goes into the draft, a failure shows as an error row.
-  /// A step of a take that is no longer the current one is dropped.
   pub(crate) fn apply_dictation_update(&mut self, update: DictationUpdate, view: &mut AgentView) {
     let Some(take) = self
       .dictation_take

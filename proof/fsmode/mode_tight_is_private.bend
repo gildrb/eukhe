@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mode_tight_is_private
-# A group or other digit past 0 makes the mode loose (Mode.loose is the or
-# of the two digits' set tests), which the premise excludes.
-
 import Base
 import ../../bend/fsmode.bend as Fs
 import ../../laws/fsmode.bend as Fsmode

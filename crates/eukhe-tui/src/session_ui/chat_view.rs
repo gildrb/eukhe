@@ -8,7 +8,6 @@ use super::{
 };
 use eukhe_client::daemon_client::DaemonClient;
 
-/// Why a bounded UI fetch failed.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum UiFetchError {
   #[error("{name} did not answer within {UI_REQUEST_TIMEOUT_MS} ms")]
@@ -23,20 +22,12 @@ pub(crate) enum UiFetchError {
   Daemon(#[source] anyhow::Error),
 }
 
-/// A landed open-time fetch. A response from an older fetch (a rebind
-/// raced it) never applies -- the epoch drops it.
 pub(crate) struct ChatViewUpdate {
   pub epoch: u64,
-  /// The view (`Ok(None)`: the session keeps no chat memory), or why the
-  /// fetch failed; `None` when the daemon lacks the `chat_view` lane.
   pub view: Option<Result<Option<ChatViewSnapshot>, UiFetchError>>,
-  /// The memory's status (`Ok(None)`: no chat memory), or why the fetch
-  /// failed; `None` when the daemon lacks the `memory` lane.
   pub memory: Option<Result<Option<MemoryStatusSnapshot>, UiFetchError>>,
 }
 
-/// One bounded daemon request decoded as `T` (the open-time fetch and the
-/// `/memory` tree's level fetches).
 pub(super) async fn fetch<T: serde::de::DeserializeOwned>(
   client: &DaemonClient,
   request: DaemonCommand,
@@ -57,9 +48,6 @@ pub(super) async fn fetch<T: serde::de::DeserializeOwned>(
 }
 
 impl SessionUi {
-  /// Fetch the chat memory's view and status for the session just
-  /// attached, in the background: the attach and the first frame never
-  /// wait on it. A daemon without a lane is never asked for it.
   pub(super) fn spawn_chat_view_fetch(&mut self) {
     let wants_view = self.client.supports_server_capability(CHAT_VIEW_CAPABILITY);
     let wants_memory = self.client.supports_server_capability(MEMORY_CAPABILITY);
@@ -104,8 +92,6 @@ impl SessionUi {
         )
       };
       let (view, memory) = tokio::join!(view, memory);
-      // The run loop owns the receiver; a closed loop has no
-      // transcript left to fold the view into.
       let _ = updates.send(ChatViewUpdate {
         epoch,
         view,
@@ -114,10 +100,6 @@ impl SessionUi {
     });
   }
 
-  /// Fold a landed open-time fetch: the view as the collapsed block, the
-  /// memory's view size into the gauge, a failure as a warning row;
-  /// nothing for a session without the chat memory or with an empty
-  /// view (the agent sees nothing, so there is nothing to print).
   pub(crate) fn apply_chat_view(&mut self, update: ChatViewUpdate, view: &mut AgentView) {
     if update.epoch < self.chat_view_epoch {
       return;

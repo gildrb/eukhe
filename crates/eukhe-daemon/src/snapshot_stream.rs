@@ -3,12 +3,8 @@ use anyhow::{anyhow, Result};
 use eukhe_types::daemon::SnapshotPurpose;
 use serde_json::{json, Value};
 
-/// Byte budget for one chunk's serialized `messages` array. Mirrors the
-/// product default (`SNAPSHOT_TARGET_CHUNK_BYTES`).
 pub(crate) const SNAPSHOT_TARGET_CHUNK_BYTES: usize = 512 * 1024;
 
-/// Stream identity announced in the attach response and carried by every
-/// snapshot event (`snapshotStream` on the wire).
 #[derive(Debug, Clone)]
 pub(crate) struct SnapshotStream {
   pub id: String,
@@ -16,12 +12,9 @@ pub(crate) struct SnapshotStream {
   pub target_chunk_bytes: u64,
 }
 
-/// The outbound records of one snapshot transfer.
 #[derive(Debug)]
 pub(crate) enum SnapshotStreamEvents {
-  /// `session_snapshot_begin`, the chunk records, `session_snapshot_end`.
   Streamed(Vec<Value>),
-  /// The transcript could not be transferred: `session_snapshot_failed`.
   Failed(Value),
 }
 
@@ -34,9 +27,6 @@ impl SnapshotStreamEvents {
   }
 }
 
-/// The client capability set for one attach command, normalized the way the
-/// supervisor's `normalizeCapabilities` does: unsupported entries are
-/// dropped and missing capabilities default to the standard pair.
 pub(crate) fn attach_client_capabilities(capabilities: Option<&[String]>) -> Vec<String> {
   if let Some(capabilities) = capabilities {
     crate::protocol::normalize_client_capabilities(capabilities)
@@ -47,32 +37,16 @@ pub(crate) fn attach_client_capabilities(capabilities: Option<&[String]>) -> Vec
   }
 }
 
-/// True when the client asked for chunked snapshot delivery.
 pub(crate) fn wants_chunked(capabilities: &[String]) -> bool {
   capabilities.iter().any(|cap| cap == "chunked_snapshot")
 }
 
-/// True when the client asked for image payloads to leave the snapshot
-/// (the `elide_snapshot_images` capability, the image-heavy session-open
-/// fix's fast path).
 pub(crate) fn wants_image_elision(capabilities: &[String]) -> bool {
   capabilities
     .iter()
     .any(|cap| cap == "elide_snapshot_images")
 }
 
-/// The attach snapshot's image-payload elision (the image-heavy
-/// session-open fix): every `toolResult` message's image content blocks
-/// travel with their base64 payload replaced by an empty string plus the
-/// block's metadata — `elidedBytes` (the payload's character count) and,
-/// when the bounded header read parses them, `widthPx`/`heightPx`, so the
-/// client renders the same fallback metadata rows without the payload.
-/// The transcript's image rows are fallback-only metadata rows (TS
-/// `tool-execution.ts` mounts its `Image` components with
-/// `fallbackOnly`), so nothing a client renders consumes the payload; an
-/// image-heavy session's snapshot stops serializing megabytes of base64
-/// per attach. The store keeps the payload: model resend, persistence,
-/// and clients without the capability all read the untouched form.
 pub(crate) fn elide_snapshot_image_payloads(messages: &mut [Value]) {
   for message in messages.iter_mut() {
     if message_role(message) != Some(MessageRole::ToolResult) {
@@ -111,8 +85,6 @@ pub(crate) fn elide_snapshot_image_payloads(messages: &mut [Value]) {
   }
 }
 
-/// Snapshot id: `<activeSessionId>-<generation>-<sequence>` derived from
-/// the event cursor, so a regenerated snapshot never reuses an old id.
 fn snapshot_stream_id(
   active_session_id: &str,
   generation: &str,
@@ -121,16 +93,6 @@ fn snapshot_stream_id(
   format!("{active_session_id}-{generation}-{last_event_sequence}")
 }
 
-/// Convert a worker attach result into its streamed form plus the snapshot
-/// event records: the transcript leaves the response (`messages` arrays
-/// emptied) and the response advertises the `snapshotStream` the events
-/// carry.
-///
-/// `Err` means the worker response could not even identify a snapshot; the
-/// attach itself fails before any record is produced.
-/// [`SnapshotStreamEvents::Failed`] means the response was streamable but
-/// the transcript could not be transferred; the caller sends the streamed
-/// response followed by the failed record.
 pub(crate) fn stream_attach(
   mut data: Value,
   active_session_id: &str,
@@ -175,12 +137,8 @@ pub(crate) fn stream_attach(
     message_count,
     target_chunk_bytes: SNAPSHOT_TARGET_CHUNK_BYTES as u64,
   };
-  // The transcript leaves the response; the snapshot header keeps an
-  // empty `messages` array so the streamed shape matches the full one.
   let messages = snapshot.remove("messages").unwrap_or(Value::Null);
   snapshot.insert("messages".to_string(), Value::Array(Vec::new()));
-  // Legacy (non-slim) attach results duplicate the transcript at the top
-  // level; the streamed form drops the copy instead of shipping it empty.
   match object.get_mut("messages") {
     Some(Value::Array(messages)) => *messages = Vec::new(),
     Some(Value::Null) | None => {
@@ -216,8 +174,6 @@ fn json_type_name(value: &Value) -> &'static str {
   }
 }
 
-/// Counts the bytes a serializer writes, so a message's wire size is
-/// measured without materializing it.
 struct ByteCount(usize);
 
 impl std::io::Write for ByteCount {
@@ -231,10 +187,6 @@ impl std::io::Write for ByteCount {
   }
 }
 
-/// Split the transcript into chunk `messages` arrays under the byte budget.
-/// A single message larger than the budget travels alone; messages are
-/// never split. The messages move into their chunk; each is measured once
-/// without allocating.
 fn chunk_messages(messages: Vec<Value>, target_chunk_bytes: usize) -> Vec<Vec<Value>> {
   let mut chunks: Vec<Vec<Value>> = Vec::new();
   let mut current: Vec<Value> = Vec::new();
@@ -257,10 +209,6 @@ fn chunk_messages(messages: Vec<Value>, target_chunk_bytes: usize) -> Vec<Vec<Va
   chunks
 }
 
-/// Build the begin/chunk/end records (or the failed record) for a streamed
-/// attach result. `messages` is the transcript the streamed response left
-/// out; `data` is the already-streamed response (for the end record's
-/// event cursor).
 fn snapshot_event_lines(
   messages: Value,
   stream: &SnapshotStream,

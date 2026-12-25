@@ -20,35 +20,24 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The limited provider's id.
 const PROVIDER: &str = "local-inference";
 
-/// The two subagents' child ids.
 const FIRST: &str = "sub-first";
 const SECOND: &str = "sub-second";
 
-/// What the mock provider has seen of the sessions' model requests.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 struct MockCounts {
-  /// Requests that reached the mock.
   arrived: usize,
-  /// Requests the mock is holding unanswered.
   in_flight: usize,
-  /// The most requests ever held at once.
   peak_in_flight: usize,
 }
 
 #[derive(Default)]
 struct MockState {
   counts: MockCounts,
-  /// Requests `1..=released` (in arrival order) may be answered.
   released: usize,
 }
 
-/// A mock OpenAI-completions provider that holds every session request
-/// unanswered until the test releases it, counting how many it holds at
-/// once. The chat-memory compactor's requests (routed under `/memory`)
-/// are answered at once and never counted.
 struct GatedMock {
   state: Arc<(Mutex<MockState>, Condvar)>,
   port: u16,
@@ -84,13 +73,11 @@ impl GatedMock {
     self.lock().counts
   }
 
-  /// Let the first `count` requests be answered.
   fn release(&self, count: usize) {
     self.lock().released = count;
     self.state.1.notify_all();
   }
 
-  /// Block until `count` requests reached the mock.
   fn wait_arrived(&self, count: usize) {
     let deadline = Instant::now() + Duration::from_mins(1);
     let mut state = self.lock();
@@ -175,7 +162,6 @@ fn chunk(delta: &Value, finish_reason: Option<&str>) -> String {
   .to_string()
 }
 
-/// One successful streamed completion carrying `content`.
 fn write_answer(stream: &mut TcpStream, content: &str) -> std::io::Result<()> {
   let mut payload = String::new();
   for data in [
@@ -197,8 +183,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_command(socket, agent_dir)
       .env_remove("EUKHE_CODING_AGENT_DIR")
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -208,7 +192,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   )
 }
 
-/// One supervisor client connection.
 struct Client {
   reader: BufReader<UnixStream>,
   writer: UnixStream,
@@ -260,7 +243,6 @@ impl Client {
       .unwrap_or_else(|error| panic!("write command {id}: {error}"));
   }
 
-  /// The response for `id`; session events on the way are skipped.
   fn response(&mut self, id: &str) -> Value {
     let deadline = Instant::now() + Duration::from_mins(2);
     loop {
@@ -277,8 +259,6 @@ impl Client {
     self.response(id)
   }
 
-  /// Create the idle root session the subagents descend from; answers
-  /// its `(sessionFile, activeSessionId, sessionId)`.
   fn create_parent(&mut self, cwd: &Path, session_dir: &Path) -> (String, String, String) {
     let created = self.request(
       "create",
@@ -306,8 +286,6 @@ impl Client {
     )
   }
 
-  /// The `admission` field of subagent `child_id`'s roster summary
-  /// (`None` when absent).
   fn admission(&mut self, child_id: &str) -> Option<String> {
     let list = self.request("list", &json!({ "type": "list" }));
     assert_eq!(list["success"], true, "list failed: {list}");
@@ -319,8 +297,6 @@ impl Client {
     summary["admission"].as_str().map(str::to_owned)
   }
 
-  /// Poll the roster until subagent `child_id`'s admission reads
-  /// `expected` (`None`: the field is absent).
   fn wait_admission(&mut self, child_id: &str, expected: Option<&str>) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -337,8 +313,6 @@ impl Client {
   }
 }
 
-/// models.json (the limited mock provider plus the compactor's own route)
-/// and the global settings limiting the provider to one request in flight.
 fn write_agent_config(agent_dir: &Path, mock: &GatedMock) {
   std::fs::write(
     agent_dir.join("models.json"),
@@ -356,8 +330,6 @@ fn write_agent_config(agent_dir: &Path, mock: &GatedMock) {
                     "maxTokens": 4096
                 }]
             },
-            // The chat-memory compactor's provider: without its own
-            // model it would run on the limited route and take slots.
             "chat-memory": {
                 "api": "openai-completions",
                 "baseUrl": format!("http://127.0.0.1:{}/memory", mock.port),
@@ -386,8 +358,6 @@ fn write_agent_config(agent_dir: &Path, mock: &GatedMock) {
   .expect("write settings.json");
 }
 
-/// Spawn subagent `child_id` of the root and prompt it: its turn starts
-/// and its model request goes to the limited provider.
 async fn spawn_and_prompt(children: &SupervisorChildSessions, child_id: &str, session_id: &str) {
   let child = children
     .spawn(RlmChildSpawnRequest {
@@ -422,8 +392,6 @@ async fn spawn_and_prompt(children: &SupervisorChildSessions, child_id: &str, se
     .expect("prompt child");
 }
 
-// The test thread blocks on the mock and the supervisor socket while the
-// spawned children's link tasks keep running on the runtime's workers.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_limited_provider_admits_one_request_across_sessions() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -454,13 +422,10 @@ async fn a_limited_provider_admits_one_request_across_sessions() {
     child_script: None,
   });
 
-  // The first subagent's request takes the one slot and is held there.
   spawn_and_prompt(&children, FIRST, "0a000000-0000-4000-8000-00000000000a").await;
   mock.wait_arrived(1);
   observer.wait_admission(FIRST, Some("generating"));
 
-  // The second subagent's request waits for the slot: it never reaches
-  // the provider while the first one is out.
   spawn_and_prompt(&children, SECOND, "0b000000-0000-4000-8000-00000000000b").await;
   observer.wait_admission(SECOND, Some("queued"));
   assert_eq!(
@@ -472,15 +437,11 @@ async fn a_limited_provider_admits_one_request_across_sessions() {
     }
   );
 
-  // The first request finishes and frees the slot: the waiting request
-  // takes it and goes out.
   mock.release(1);
   mock.wait_arrived(2);
   observer.wait_admission(SECOND, Some("generating"));
   observer.wait_admission(FIRST, None);
 
-  // Every later request (the root may answer its children's reports) is
-  // answered at once; none of them ever overlapped another.
   mock.release(usize::MAX);
   observer.wait_admission(SECOND, None);
   let counts = mock.counts();

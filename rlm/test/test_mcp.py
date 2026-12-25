@@ -53,8 +53,6 @@ print("sentinel tail " + secret, file=sys.stderr, flush=True)
 raise ImportError("fixture startup crash")
 """
 
-# A raw JSON-RPC stdio server with resources: a paginated listing, a text
-# resource and a binary one.
 _RESOURCE_STDIO_FIXTURE = r"""import base64, json, sys
 while line := sys.stdin.readline():
     request = json.loads(line)
@@ -476,7 +474,6 @@ class McpRegistryTest(unittest.TestCase):
     with mock.patch.object(mcp, "_read_auth", return_value=cred):
       with self.assertRaises(RuntimeError):
         asyncio.run(mcp._headers("remote", config))
-      # Exact match only: even a trailing-slash difference is a changed entry.
       config["url"] = "https://old.example/mcp/"
       with self.assertRaises(RuntimeError):
         asyncio.run(mcp._headers("remote", config))
@@ -506,14 +503,11 @@ class McpRegistryTest(unittest.TestCase):
     with mock.patch.object(mcp, "_read_auth", return_value=cred):
       headers = asyncio.run(mcp._headers("github", config))
     self.assertEqual(headers["Authorization"], "Bearer pasted-token")
-    # A bearer stored for ANOTHER endpoint never attaches — exact match.
     with mock.patch.object(
       mcp, "_read_auth", return_value={**cred, "endpoint": "https://old.example/mcp"}
     ):
       with self.assertRaises(RuntimeError):
         asyncio.run(mcp._headers("github", config))
-    # No bearer (missing credential, or a non-static shape) fails closed:
-    # the connection must NOT silently fall back to anonymous.
     with mock.patch.object(
       mcp, "_read_auth", return_value={"type": "oauth", "access": "x"}
     ):
@@ -547,8 +541,6 @@ class McpRegistryTest(unittest.TestCase):
       "url": "https://api.example/mcp",
       "credentialSource": "static-token",
     }
-    # A bearer that LOOKS like an env-var name or a `!command` is attached
-    # as the literal pasted value, never resolved like a stored api_key.
     for pasted in ("GITHUB_PAT_TOKEN", "!sh -c secret", "  spaced-token  "):
       cred = {
         "type": "mcp_static_token",
@@ -1036,8 +1028,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
     run(generation.discover())
     return generation
 
-  # -- inventory pass-through --------------------------------------------
-
   def _patch_host(self, responses):
     async def host_request(request_type, payload):
       reply = responses[request_type]
@@ -1074,8 +1064,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
     self.assertEqual(connections[1]["setupHint"], "configure API key")
 
   def test_list_connections_rejects_malformed_host_data(self):
-    # One table: each malformed host reply must fail the whole call instead
-    # of passing a broken inventory shape through to the agent.
     for reply in (
       {"connections": [{"label": "no-connection-id"}]},
       {"connections": ["not-a-dict"]},
@@ -1174,8 +1162,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
       with self.assertRaises(ValueError):
         run(mcp.search_plugins("notion", limit=51))
 
-  # -- live tool discovery ------------------------------------------------
-
   def test_describe_tool_returns_schema_copy(self):
     schema = {"type": "object", "properties": {"query": {"type": "string"}}}
     generation = self.generation(
@@ -1202,8 +1188,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
 
     described = run(scenario())
     self.assertEqual(described["inputSchema"], schema)
-    # Isolated copies: mutating the returned schema (nested included) must
-    # never reach the cached canonical inventory.
     described["inputSchema"]["injected"] = True
     described["name"] = "mutated"
     self.assertNotIn("injected", generation.tools["search-docs"]["inputSchema"])
@@ -1282,12 +1266,9 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
     self.assertEqual(by_description["searched"], ["notion-work"])
     self.assertEqual(by_description["unavailable"], [])
     self.assertFalse(by_description["truncated"])
-    # No match is not an error, and the policy-disabled tool never matches.
     self.assertEqual(no_match["tools"], [])
     self.assertFalse(no_match["truncated"])
-    # Hitting the limit on the only policy-allowed match reports truncation.
     self.assertTrue(limited["truncated"])
-    # A failing connection surfaces its error instead of hiding it.
     self.assertIsNotNone(error)
 
   def test_search_tools_without_connection_searches_connected_only(self):
@@ -1413,7 +1394,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
     self.assertEqual(str(error), "MCP mcp.list_connections request failed")
     self.assertIsNone(error.__cause__)
     self.assertIsNone(error.__context__)
-    # The full formatted chain (not just str(exc)) must stay secret-free.
     formatted = "".join(
       traceback.format_exception(type(error), error, error.__traceback__)
     )
@@ -1429,8 +1409,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
 
   def test_host_inventory_timeouts_report_a_fixed_message(self):
     async def hanging_host_request(request_type, payload):
-      # The host never answers: the inventory's own timeout bound (the
-      # behavior under test) is what settles the call.
       await asyncio.Event().wait()
 
     with (
@@ -1443,13 +1421,7 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
       str(caught.exception), "MCP mcp.list_connections request timed out"
     )
 
-  # -- tools/list pagination ----------------------------------------------
-
   def test_discover_cursor_paging_is_honest(self):
-    # One table covers the cursor contract: pages are followed in order, a
-    # REPEATED cursor refuses instead of looping, the page cap refuses
-    # instead of publishing a partial inventory, and a malformed cursor
-    # is rejected — every failure leaves the tool inventory untouched.
     tools = [SimpleNamespace(name="one", description="", inputSchema={})]
     with self.subTest("pages are followed in order"):
       tools_page_two = [SimpleNamespace(name="two", description="", inputSchema={})]
@@ -1485,8 +1457,6 @@ class McpDiscoveryInventoryTest(unittest.TestCase):
         with self.assertRaisesRegex(mcp.McpDiscoveryError, "malformed"):
           run(generation.discover())
         self.assertEqual(generation.tools, {})
-
-  # -- moved shared helpers ----------------------------------------------
 
   def test_parse_result_text_and_non_text_content(self):
     block = type("B", (), {"text": "hello"})()

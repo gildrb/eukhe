@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW runners_registry_names
-#
-# PROOF: closed: the names compute.
-
 import Base
 import ../../bend/runners.bend as Ru
 import ../../bend/ffi_runners.bend as FRu

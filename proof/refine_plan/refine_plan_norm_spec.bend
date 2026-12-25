@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_norm_spec
-#
-# PROOF: the model's functions are the spec helpers, function by function (rpb.norm).
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../bend/ffi_refine_plan.bend as FRp

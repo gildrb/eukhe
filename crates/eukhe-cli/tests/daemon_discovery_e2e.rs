@@ -18,10 +18,6 @@ use serde_json::Value;
 mod process;
 use process::Daemon;
 
-/// Environment keys this box's own eukhe worker sets; they must not
-/// leak into spawned supervisors (the same scrub list as
-/// `daemon_commands_e2e.rs`). An inherited `EUKHE_DAEMON_SOCKET` would
-/// point the invocation's state root at the real daemon.
 const SCRUB_ENV: [&str; 10] = [
   "EUKHE_DAEMON_SOCKET",
   "EUKHE_INTERNAL_DAEMON_WORKER",
@@ -35,17 +31,12 @@ const SCRUB_ENV: [&str; 10] = [
   "EUKHE_INTERNAL_SESSION_LEASE_OWNER_ID",
 ];
 
-/// Child-mode env var for the launcher test's re-exec'd client (below):
-/// the socket the client must launch a supervisor on.
 const LAUNCHER_CLIENT_SOCKET_ENV: &str = "EUKHE_TEST_LAUNCHER_CLIENT_SOCKET";
 
 fn cli_binary() -> PathBuf {
   PathBuf::from(env!("CARGO_BIN_EXE_eukhe"))
 }
 
-/// Spawn the real supervisor on a fixture socket the way production does
-/// (`eukhe --mode daemon --daemon-socket`), with agent dir and TMPDIR
-/// pinned inside the fixture root so every socket it ever makes stays there.
 fn spawn_daemon(socket: &Path, agent_dir: &Path, tmp_dir: &Path) -> Daemon {
   std::fs::create_dir_all(agent_dir).expect("agent dir");
   std::fs::create_dir_all(tmp_dir).expect("tmp dir");
@@ -68,9 +59,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path, tmp_dir: &Path) -> Daemon {
   Daemon::spawn_bound(&mut command, socket, Duration::from_secs(10))
 }
 
-/// Run the CLI with its state root pinned inside `root`: agent dir and TMPDIR
-/// resolve there, so the invocation's `DaemonStateRoot` can never be the
-/// ambient environment's real paths.
 fn run_cli(root: &Path, args: &[&str]) -> Output {
   let agent_dir = root.join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
@@ -86,17 +74,6 @@ fn run_cli(root: &Path, args: &[&str]) -> Output {
   command.output().expect("spawn CLI binary")
 }
 
-/// The same launcher used before the TUI attaches must create a supervisor
-/// outside the TUI's terminal session. Otherwise closing that terminal can
-/// hang up a daemon that still serves other clients.
-///
-/// The launching client is a separate process: this test binary re-exec'd
-/// in the child mode below, with the fixture's state environment pinned on
-/// its spawn the same way `spawn_daemon` pins its children. The supervisor
-/// the client launches inherits that pinned environment — never this
-/// process's ambient one, which on a dev box points at the real agent dir —
-/// and afterwards the whole client process is gone, not just its runtime:
-/// the terminal-close scenario. Only the supervisor it spawned may remain.
 #[test]
 fn interactive_launcher_detaches_supervisor_from_client_session() {
   use std::io::{BufRead as _, BufReader};
@@ -136,7 +113,6 @@ fn interactive_launcher_detaches_supervisor_from_client_session() {
     String::from_utf8_lossy(&client.stdout),
     String::from_utf8_lossy(&client.stderr),
   );
-  // The spawning client's process, runtime, and probe connection are gone.
 
   let stream = connect_std(&socket).expect("daemon socket");
   let mut hello = String::new();
@@ -159,11 +135,6 @@ fn interactive_launcher_detaches_supervisor_from_client_session() {
   assert!(connect_std(&socket).is_ok(), "daemon remains available");
 }
 
-/// Child mode for the test above (a plain `cargo test` run without the env
-/// var passes trivially): this binary re-exec'd as the launching client —
-/// run the real launcher (`ensure_daemon_running_with`, the interactive
-/// mode's pre-TUI path) against the fixture socket and exit, leaving only
-/// the detached supervisor behind.
 #[test]
 fn launcher_client_child_mode() {
   let Some(socket) = std::env::var_os(LAUNCHER_CLIENT_SOCKET_ENV) else {
@@ -186,20 +157,12 @@ fn launcher_client_child_mode() {
     .expect("launch supervisor");
 }
 
-/// Cleanup for a daemon spawned by the interactive launcher rather than by
-/// this test process's `Command`, including a failed assertion's unwind:
-/// write the force-shutdown command over the wire, wait for the supervisor
-/// to stop listening (its listener is torn down as it exits), and SIGKILL
-/// it when the bound passes — a hung daemon must not leak into later test
-/// binaries, nor outlive the fixture tempdir's removal below.
 struct DetachedDaemon {
   socket: PathBuf,
 }
 
 impl Drop for DetachedDaemon {
   fn drop(&mut self) {
-    // `None`: the daemon is already gone, or wedged before its hello
-    // with no pid to kill — nothing left to clean up.
     let Some(pid) = run_shutdown_on_socket(&self.socket) else {
       return;
     };
@@ -213,14 +176,9 @@ impl Drop for DetachedDaemon {
   }
 }
 
-/// Connect to the daemon on `socket`, read its hello for the supervisor
-/// pid, and write the force-shutdown command. `None`: the daemon is
-/// already gone, or wedged before its hello.
 fn run_shutdown_on_socket(socket: &Path) -> Option<i32> {
   use std::io::{BufRead as _, BufReader, Write as _};
   let mut stream = connect_std(socket).ok()?;
-  // A wedged daemon must not hang the cleanup handshake: the hello is
-  // read under a short bound.
   stream.set_read_timeout(Some(Duration::from_secs(2))).ok()?;
   let mut hello = String::new();
   BufReader::new(stream.try_clone().ok()?)
@@ -235,14 +193,10 @@ fn run_shutdown_on_socket(socket: &Path) -> Option<i32> {
       "protocol": { "name": "eukhe.daemon", "version": eukhe_types::daemon::DAEMON_PROTOCOL_VERSION },
       "command": { "type": "shutdown", "force": true }
   });
-  // The write is best-effort: a failed write leaves the kill path above
-  // as the safety net.
   let _ = writeln!(stream, "{command}");
   Some(pid)
 }
 
-/// Wait until nothing accepts connections on `socket`, bounded; `false`
-/// means the bound passed with the socket still live.
 fn socket_stops_accepting(socket: &Path, bound: Duration) -> bool {
   let deadline = Instant::now() + bound;
   while connect_std(socket).is_ok() {
@@ -262,7 +216,6 @@ fn stderr(output: &Output) -> String {
   String::from_utf8_lossy(&output.stderr).into_owned()
 }
 
-/// Every socketPath in a JSON report, from both the stopped and failed rows.
 fn reported_socket_paths(report: &Value) -> Vec<String> {
   ["stopped", "failed", "reaped", "skipped"]
     .iter()
@@ -282,17 +235,13 @@ fn reported_socket_paths(report: &Value) -> Vec<String> {
     .collect()
 }
 
-/// A live supervisor on a non-default socket inside the root: `doctor`
-/// (inspect only) lists it and leaves it running; `doctor --fix` stops the
-/// idle daemon and reports the reap.
 #[test]
 fn doctor_lists_and_then_reaps_an_idle_root_owned_daemon() {
   let fixture = tempfile::tempdir().expect("fixture");
   let agent_dir = fixture.path().join("agent");
-  let socket = agent_dir.join("daemon.sock"); // non-default: not <socket-dir>/daemon.sock
+  let socket = agent_dir.join("daemon.sock");
   let mut daemon = spawn_daemon(&socket, &agent_dir, &fixture.path().join("tmp"));
 
-  // Inspect-only doctor: the daemon shows up in the table and survives.
   let inspect = run_cli(fixture.path(), &["doctor"]);
   assert_eq!(inspect.status.code(), Some(0), "{}", stderr(&inspect));
   let table = stdout(&inspect);
@@ -316,7 +265,6 @@ fn doctor_lists_and_then_reaps_an_idle_root_owned_daemon() {
   );
   assert!(daemon.child.try_wait().expect("wait").is_none());
 
-  // `doctor --fix` reaps the idle non-default daemon.
   let fix = run_cli(fixture.path(), &["doctor", "--fix", "--json"]);
   assert_eq!(fix.status.code(), Some(0), "{}", stderr(&fix));
   let report: Value = serde_json::from_str(&stdout(&fix)).expect("reap json report");
@@ -348,10 +296,6 @@ fn doctor_lists_and_then_reaps_an_idle_root_owned_daemon() {
   wait_until_stopped(&socket, &mut daemon);
 }
 
-/// `shutdown` without `--force` demands confirmation, and its absence is
-/// missing input (exit 2): no TTY on stdin is the router error, `--json`
-/// without force is the one-line JSON error document on stderr with stdout
-/// empty. The daemon survives both.
 #[test]
 fn shutdown_without_force_requires_confirmation_and_harms_nothing() {
   let fixture = tempfile::tempdir().expect("fixture");
@@ -359,7 +303,6 @@ fn shutdown_without_force_requires_confirmation_and_harms_nothing() {
   let socket = agent_dir.join("daemon.sock");
   let mut daemon = spawn_daemon(&socket, &agent_dir, &fixture.path().join("tmp"));
 
-  // Non-interactive stdin: the router refuses before any discovery.
   let tty_error = run_cli(fixture.path(), &["shutdown"]);
   assert_eq!(tty_error.status.code(), Some(2));
   assert!(
@@ -372,8 +315,6 @@ fn shutdown_without_force_requires_confirmation_and_harms_nothing() {
   );
   assert!(connect_std(&socket).is_ok());
 
-  // JSON without force: the one stderr error document asks for --force,
-  // stdout stays empty.
   let json_error = run_cli(fixture.path(), &["shutdown", "--json"]);
   assert_eq!(json_error.status.code(), Some(2));
   assert_eq!(
@@ -395,22 +336,18 @@ fn shutdown_without_force_requires_confirmation_and_harms_nothing() {
     "report: {report}"
   );
 
-  // The daemon is untouched by both refusals.
   assert!(connect_std(&socket).is_ok());
   assert!(daemon.child.try_wait().expect("wait").is_none());
 }
 
 #[test]
 fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
-  // Fixture A holds a live supervisor; fixture B is a completely different
-  // state root. Everything run from B must leave A untouched.
   let fixture_a = tempfile::tempdir().expect("fixture A");
   let fixture_b = tempfile::tempdir().expect("fixture B");
   let agent_a = fixture_a.path().join("agent");
   let socket_a = agent_a.join("daemon.sock");
   let mut daemon = spawn_daemon(&socket_a, &agent_a, &fixture_a.path().join("tmp"));
 
-  // `status` from root B: A is not in B's root, so nothing is reported.
   let status = run_cli(fixture_b.path(), &["status", "--json"]);
   assert_eq!(
     status.status.code(),
@@ -435,7 +372,6 @@ fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
     stdout(&shutdown)
   );
 
-  // The daemon in A survived untouched: still listening, still running.
   assert!(
     connect_std(&socket_a).is_ok(),
     "foreign daemon socket must still accept connections"
@@ -445,8 +381,6 @@ fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
     "foreign daemon process must still be running"
   );
 
-  // Positive control: the same shutdown rooted at A does stop A's daemon —
-  // containment only excludes what is outside the invocation's root.
   let shutdown = run_cli(fixture_a.path(), &["shutdown", "--force", "--json"]);
   assert_eq!(
     shutdown.status.code(),
@@ -467,14 +401,9 @@ fn discovery_and_shutdown_from_another_root_leave_a_foreign_daemon_alive() {
     stdout(&shutdown)
   );
 
-  // The supervisor exits and stops listening.
   wait_until_stopped(&socket_a, &mut daemon);
 }
 
-/// Run the CLI with an isolated HOME and TMPDIR under `fixture` -- so the
-/// unscoped default scope is `<fixture>/tmp/eukhe-<uid>` plus
-/// `<fixture>/home/.eukhe`, never the box's real ones -- and only the
-/// scope-naming variables in `scope` set.
 fn run_cli_scoped(fixture: &Path, scope: &[(&str, &Path)], args: &[&str]) -> Output {
   let mut command = Command::new(cli_binary());
   command
@@ -492,8 +421,6 @@ fn run_cli_scoped(fixture: &Path, scope: &[(&str, &Path)], args: &[&str]) -> Out
   command.output().expect("spawn CLI binary")
 }
 
-/// The `shutdown --force --json` report's socket paths, after asserting
-/// the run succeeded with no failed rows.
 fn force_shutdown_paths(output: &Output) -> Vec<String> {
   assert_eq!(
     output.status.code(),
@@ -513,14 +440,6 @@ fn force_shutdown_paths(output: &Output) -> Vec<String> {
   reported_socket_paths(&report)
 }
 
-/// The regression: `shutdown --force` scoped to its own socket and agent
-/// dir (isolated HOME, `EUKHE_DAEMON_SOCKET`, `EUKHE_CODING_AGENT_DIR`)
-/// also swept the per-user default socket dir and stopped the default
-/// daemon there. HOME points the default-discovery root at the fixture,
-/// so its `home/.eukhe/run/daemon.sock` daemon stands in for the user's
-/// own. A scope named by env socket, by agent dir alone, or by the
-/// `--daemon-socket` flag stops its own daemon and leaves the default one
-/// running; only the unscoped invocation reaches the default daemon.
 #[test]
 fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
   use std::os::unix::fs::PermissionsExt;
@@ -546,8 +465,6 @@ fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
     );
   };
 
-  // Scoped by env socket and agent dir, the reported bug's environment:
-  // `status` lists its own daemon only, `shutdown --force` stops it only.
   let env_agent = root.join("env/agent");
   let env_socket = root.join("env/daemon.sock");
   let mut env_daemon = spawn_daemon(&env_socket, &env_agent, &tmp);
@@ -572,8 +489,6 @@ fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
   wait_until_stopped(&env_socket, &mut env_daemon);
   assert_default_running(&mut default_daemon, "env-scoped shutdown");
 
-  // Scoped by agent dir alone: the daemon inside it, not the default one
-  // the unscoped socket resolution would name.
   let agent_only = root.join("agent-only");
   let agent_only_socket = agent_only.join("daemon.sock");
   let mut agent_only_daemon = spawn_daemon(&agent_only_socket, &agent_only, &tmp);
@@ -589,7 +504,6 @@ fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
   wait_until_stopped(&agent_only_socket, &mut agent_only_daemon);
   assert_default_running(&mut default_daemon, "agent-dir-scoped shutdown");
 
-  // Scoped by the flag, nothing in the env.
   let flag_socket = root.join("flag.sock");
   let mut flag_daemon = spawn_daemon(&flag_socket, &root.join("flag-agent"), &tmp);
   let flag = flag_socket.to_string_lossy().to_string();
@@ -610,9 +524,6 @@ fn a_scoped_shutdown_stops_its_own_daemon_and_leaves_the_default_one_running() {
   wait_until_stopped(&default_socket, &mut default_daemon);
 }
 
-/// Wait for the daemon's socket to stop accepting connections and its
-/// process to exit, bounded at 10s (a supervisor shutdown handshake is fast;
-/// the bound only guards a stuck test).
 fn wait_until_stopped(socket: &Path, daemon: &mut Daemon) {
   let deadline = Instant::now() + Duration::from_secs(10);
   while connect_std(socket).is_ok() && Instant::now() < deadline {

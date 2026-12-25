@@ -1,8 +1,3 @@
-# eukhe: the matcher's searches are the spec's (laws/shape/search.bend R7-R9):
-# the answer at each place is the spec's (the backtracking matcher,
-# proof/shape/base/seek.bend), and the places, shapes and fits follow the
-# spec's order, by induction along the code.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
@@ -33,9 +28,6 @@ def shf2.next(st: S.Start, -X: Maybe<&2, S.Hit>, -Y: Maybe<&2, S.Hit>, h: {X == 
       {==}
     case S.Anywhere{}:
       h
-
-# Fits
-# ----
 
 def shf2.got(g: Maybe<&2, S.Got>) -> {S.got_text(g) == ShapeSearch.sp_got_text(g) : Maybe<&2, String>}:
   match g:
@@ -68,11 +60,9 @@ def shf2.hit(m: Maybe<&2, S.Hit>, +i: Nat, -X: Maybe<&2, S.Found>, -Y: Maybe<&2,
         case S.Hit{+r, +p}:
           Equal.cong(S.Fit, Maybe<&2, S.Found>, w => Some{S.Found{i, w}}, S.fit(p, r), ShapeSearch.sp_fit(p, r), shf2.fit(p, r))
 
-# the matcher's answer at a place is the spec's, any fuel past its count
 def shf2.fast_at(+f: Nat, +ps: List<&2, S.Piece>, +ends: Bool, +s: S.St, h: {Nat.is_lt(Shape.sp_left(s), f) == True{} : Bool}) -> {S.first_at(ps, ends, s) == Shape.sp_answer(f, ps, ends, s) : Maybe<&2, S.St>}:
   LK.shk.seek(S.budget(s), S.Want{s}, f, ps, S.BAt{0n}, S.FEnd{}, ends, LU.shu.one(f, s, h))
 
-# `first`'s search is the spec's, each place's answer by the matcher
 def shf2.ffind(text: String, +f: Nat, +st: S.Start, +ps: List<&2, S.Piece>, +ends: Bool, +pos: Nat, +left: Nat, word: Bool, +caps: List<&2, Maybe<&2, S.Got>>, +h: {Nat.is_lt(left, f) == True{} : Bool}) -> {S.first.find(text, st, ps, ends, pos, left, word, caps) == ShapeSearch.sp_find.go(text, f, st, ps, ends, pos, left, word, caps) : Maybe<&2, S.Hit>}:
   match text:
     case SNil{}:
@@ -90,7 +80,6 @@ def shf2.ffind(text: String, +f: Nat, +st: S.Start, +ps: List<&2, S.Piece>, +end
       +D = {ShapeSearch.sp_find.go(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps) : Maybe<&2, S.Hit>}
       shf2.try(Shape.sp_answer(f, ps, ends, s), pos, S.find.next(st, j => C), B, shf2.next(st, C, D, shf2.ffind(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, LU.shu.lt_dec(left, f, h))))
 
-# a shape's search from the text start is the spec's
 def shf2.fshape(sh: S.Shape, +text: String) -> {S.first.shape(sh, text, String.length(text)) == ShapeSearch.sp_find(1n+String.length(text), sh, ShapeSearch.sp_start(text)) : Maybe<&2, S.Hit>}:
   match sh:
     case S.Shape{+st, +ps, +ends}:
@@ -108,9 +97,6 @@ def shf2.first(shs: List<&2, S.Shape>, +text: String, +i: Nat) -> {S.first.go(sh
       +a = {ShapeSearch.sp_start(text) : S.At}
       %Equal.sym(Maybe<&2, S.Hit>, S.first.shape(sh, text, String.length(text)), ShapeSearch.sp_find(f, sh, a), shf2.fshape(sh, text)) : {S.first.hit(_, i, k => S.first.go(t, text, String.length(text), 1n+i)) == ShapeSearch.sp_first.go(sh <> t, f, a, i) : Maybe<&2, S.Found>}
       shf2.hit(ShapeSearch.sp_find(f, sh, a), i, S.first.go(t, text, String.length(text), 1n+i), ShapeSearch.sp_first.go(t, f, a, 1n+i), shf2.first(t, text, 1n+i))
-
-# All
-# ---
 
 def shf2.may(st: S.Start, +pos: Nat) -> {S.may(st, pos) == ShapeSearch.sp_may(st, pos) : Bool}:
   match st:
@@ -166,7 +152,6 @@ def shf2.allgo(text: String, +f: Nat, +st: S.Start, +ps: List<&2, S.Piece>, +end
       +hl = {LU.shu.lt_dec(left, f, h) : {Nat.is_lt(Shape.sp_dec(left), f) == True{} : Bool}}
       shf2.here(ShapeSearch.sp_tried(b, f, ps, ends, s), pos, skip, k => S.all.go(t, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, k), k => ShapeSearch.sp_all.go(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, k), k => shf2.allgo(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps, k, hl))
 
-# all of a shape is the spec's
 def shf2.all(sh: S.Shape, +text: String) -> {S.all(sh, text) == ShapeSearch.sp_all(sh, text) : List<&2, S.Fit>}:
   match sh:
     case S.Shape{+st, +ps, +ends}:
@@ -195,7 +180,6 @@ def shf2.go(text: String, +f: Nat, +st: S.Start, +ps: List<&2, S.Piece>, +ends: 
       +D = {ShapeSearch.sp_find.go(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps) : Maybe<&2, S.Hit>}
       shf2.try(Shape.sp_answer(f, ps, ends, s), pos, S.find.next(st, j => C), B, shf2.next(st, C, D, shf2.go(t, f, st, ps, ends, 1n+pos, Shape.sp_dec(left), Shape.sp_word(x), caps)))
 
-# the search of a shape is the spec's
 def shf2.find(+f: Nat, sh: S.Shape, a: S.At) -> {S.find(f, sh, a) == ShapeSearch.sp_find(f, sh, a) : Maybe<&2, S.Hit>}:
   match sh:
     case S.Shape{+st, +ps, +ends}:

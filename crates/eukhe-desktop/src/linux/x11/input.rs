@@ -20,22 +20,15 @@ use crate::geometry::GlobalPoint;
 use crate::keys::Modifiers;
 use crate::types::{DeliveryMode, Support, Window};
 
-/// The session's master pair: `eukhe pointer` and `eukhe keyboard`.
 const PAIR_NAME: &[u8] = b"eukhe";
 const PAIR_POINTER: &[u8] = b"eukhe pointer";
-/// How long each button and key stays down, so toolkits see two frames.
 const PRESS_HOLD: Duration = Duration::from_millis(12);
-/// Release to next press of a multi-click, well under GTK's 250 ms
-/// double-click time.
 const CLICK_GAP: Duration = Duration::from_millis(50);
 const SCROLL_GAP: Duration = Duration::from_millis(35);
 const KEY_GAP: Duration = Duration::from_millis(10);
-/// Lets the toolkit take the last event before focus and pointer go back.
 const TAKEOVER_SETTLE: Duration = Duration::from_millis(120);
-/// Most scroll detents one step sends.
 const MAX_DETENTS: u32 = 100;
 
-/// Asks for `XInput` 2.2, which MPX and raw events need.
 pub(super) fn xi2(conn: &RustConnection) -> Result<Support, XError> {
   let version = conn.xinput_xi_query_version(2, 2)?.reply()?;
   Ok(
@@ -47,15 +40,12 @@ pub(super) fn xi2(conn: &RustConnection) -> Result<Support, XError> {
   )
 }
 
-/// The background route, set up on first use.
 pub(in crate::linux) enum Pair {
   Unprobed,
-  /// Boxed: a connection is large next to the other states.
   Ready(Box<Mpx>),
   Unavailable(Detail),
 }
 
-/// A connection whose XTEST input drives the session's master pair.
 pub(in crate::linux) struct Mpx {
   conn: RustConnection,
   root: xproto::Window,
@@ -69,8 +59,6 @@ impl Mpx {
     let pair = if let Some(pair) = find_pair(&conn)? {
       pair
     } else {
-      // A pair stays for the server's life: removing masters crashes
-      // Qt 6.5+ clients (QTBUG-146876) and mutter 42.
       let add = HierarchyChangeDataAddMaster {
         send_core: false,
         enable: true,
@@ -111,7 +99,6 @@ impl Mpx {
   }
 }
 
-/// The master pointer named for the session's pair and its keyboard.
 fn find_pair(
   conn: &RustConnection,
 ) -> Result<Option<(xinput::DeviceId, xinput::DeviceId)>, XError> {
@@ -141,8 +128,6 @@ fn edge_type(edge: Edge, down: u8, up: u8) -> u8 {
   }
 }
 
-/// XTEST on one connection: the core devices, or the pair its client
-/// pointer names.
 #[derive(Clone, Copy)]
 struct Xtest<'a> {
   conn: &'a RustConnection,
@@ -181,15 +166,12 @@ impl Xtest<'_> {
     )
   }
 
-  /// Waits until the server ran every request sent so far.
   fn sync(&self) -> Result<(), XError> {
     self.conn.get_input_focus()?.reply()?;
     Ok(())
   }
 }
 
-/// A failure built here: `Refused` before input went out, else
-/// `InputFailed`.
 fn failure(sent: Sent, detail: impl Into<Detail>) -> Error {
   let detail = detail.into();
   if matches!(sent, Sent::Some) {
@@ -199,15 +181,12 @@ fn failure(sent: Sent, detail: impl Into<Detail>) -> Error {
   }
 }
 
-/// A key or button the gesture put down and has not brought up yet.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Down {
   Key(Keycode),
   Button(u8),
 }
 
-/// One gesture's sending: what went out, what is still down and the step's
-/// checks between. Dropping it releases what it pressed and flushes.
 struct Gesture<'a> {
   xtest: Xtest<'a>,
   delivery: &'a Delivery<'a>,
@@ -225,7 +204,6 @@ impl<'a> Gesture<'a> {
     }
   }
 
-  /// The step's check before a press, then the press.
   fn press(&mut self, input: Down) -> Result<(), Error> {
     self.delivery.before_press(self.sent)?;
     self.sent = Sent::Some;
@@ -245,7 +223,6 @@ impl<'a> Gesture<'a> {
     }
   }
 
-  /// A release: once sent, the input is no longer held.
   fn release(&mut self, input: Down) -> Result<(), Error> {
     self
       .send_release(input)
@@ -277,8 +254,6 @@ impl<'a> Gesture<'a> {
     }
   }
 
-  /// Holds `modifiers`, runs `body`, releases them in reverse whatever
-  /// `body` returned.
   fn holding(
     &mut self,
     modifiers: &[Keycode],
@@ -303,8 +278,6 @@ impl<'a> Gesture<'a> {
     result
   }
 
-  /// Presses, holds and releases one input, releasing even when the hold
-  /// fails.
   fn press_release(&mut self, input: Down) -> Result<(), Error> {
     self.press(input)?;
     let held = self.pause(PRESS_HOLD);
@@ -312,7 +285,6 @@ impl<'a> Gesture<'a> {
     held.and(released)
   }
 
-  /// Taps `code`: press, hold, release.
   fn tap(&mut self, code: Keycode) -> Result<(), Error> {
     self.press_release(Down::Key(code))
   }
@@ -327,8 +299,6 @@ impl<'a> Gesture<'a> {
     Ok(())
   }
 
-  /// Releases everything still down, in reverse order, and flushes the
-  /// connection.
   fn settle(&mut self) -> Result<(), Error> {
     let down = std::mem::take(&mut self.down);
     let mut first = None;
@@ -351,7 +321,6 @@ impl<'a> Gesture<'a> {
     self.xtest.sync().map_err(|error| self.failed(&error))
   }
 
-  /// The step's check before a press, then the motion.
   fn motion(&mut self, at: (i16, i16)) -> Result<(), Error> {
     self.delivery.before_press(self.sent)?;
     self.sent = Sent::Some;
@@ -361,14 +330,10 @@ impl<'a> Gesture<'a> {
 
 impl Drop for Gesture<'_> {
   fn drop(&mut self) {
-    // A cancelled step has no caller to return an error to; its releases
-    // and flush still go out.
     let _ = self.settle();
   }
 }
 
-/// X button numbers: 1 left, 2 middle, 3 right; 4 to 7 scroll up, down,
-/// left, right.
 fn button(button: MouseButton) -> u8 {
   match button {
     MouseButton::Left => 1,
@@ -377,7 +342,6 @@ fn button(button: MouseButton) -> u8 {
   }
 }
 
-/// The scroll buttons and detents of a delta in lines.
 fn detents(dx: i32, dy: i32) -> [(u8, u32); 2] {
   let axis = |delta: i32, negative: u8, positive: u8| {
     let button = if delta < 0 { negative } else { positive };
@@ -386,7 +350,6 @@ fn detents(dx: i32, dy: i32) -> [(u8, u32); 2] {
   [axis(dy, 4, 5), axis(dx, 6, 7)]
 }
 
-/// A global point as root coordinates.
 fn root_point(point: GlobalPoint) -> Result<(i16, i16), Error> {
   if let (Some(x), Some(y)) = (coordinate(point.x), coordinate(point.y)) {
     Ok((x, y))
@@ -421,7 +384,6 @@ impl X11 {
     }
   }
 
-  /// Sets the pair up on first use.
   fn probe_pair(&mut self) {
     if let Pair::Unprobed = self.pair {
       self.pair = match self.extensions.xinput {
@@ -434,7 +396,6 @@ impl X11 {
     }
   }
 
-  /// The pair [`Self::probe_pair`] set up.
   fn pair(&self) -> Result<&Mpx, Error> {
     match &self.pair {
       Pair::Ready(mpx) => Ok(mpx),
@@ -467,7 +428,6 @@ impl X11 {
     Ok((keymap, strokes))
   }
 
-  /// The step's pointer input at a point of `window`.
   pub(in crate::linux) fn pointer(
     &mut self,
     window: &Window,
@@ -504,7 +464,6 @@ impl X11 {
     }
   }
 
-  /// Keys for `window`'s focused element.
   pub(in crate::linux) fn window_keys(
     &mut self,
     window: &Window,
@@ -526,8 +485,6 @@ impl X11 {
     }
   }
 
-  /// Keys sent in a takeover of `window`, after `prepare` (an element's
-  /// focus request, which may raise the window) ran inside it.
   pub(in crate::linux) fn takeover_keys(
     &mut self,
     window: &Window,
@@ -543,8 +500,6 @@ impl X11 {
     })
   }
 
-  /// Activates `window`, runs `body`, then gives the user's focus and
-  /// pointer back. `moves_to` is where `body` leaves the core pointer.
   fn takeover(
     &self,
     window: XWindow,
@@ -558,13 +513,11 @@ impl X11 {
       return Err(error);
     }
     let result = body(self);
-    // The toolkit reads the state the input left before it changes.
     std::thread::sleep(TAKEOVER_SETTLE);
     self.hand_back(&user, window, moves_to);
     result
   }
 
-  /// Whether the user holds a key or button on the core devices now.
   pub(in crate::linux) fn input_held(&self) -> Held {
     let keys = self
       .conn
@@ -593,8 +546,6 @@ impl X11 {
     }
   }
 
-  /// A takeover needs XTEST for its input and `XInput` 2 to watch the
-  /// user's, and starts only once they hold nothing.
   pub(in crate::linux) fn admit_takeover(&self) -> Result<(), Error> {
     match (self.extensions.xtest, self.extensions.xinput) {
       (Support::Supported, Support::Supported) => {}
@@ -609,7 +560,6 @@ impl X11 {
   }
 }
 
-/// A click or scroll at `at`, with `modifiers` held.
 fn gesture(
   xtest: Xtest<'_>,
   delivery: &Delivery<'_>,
@@ -638,8 +588,6 @@ fn gesture(
   gesture.finish()
 }
 
-/// Types `strokes` through `xtest`. A character the layout lacks borrows a
-/// spare keycode of the core map (`main`), given back right after.
 fn type_strokes(
   main: &RustConnection,
   keymap: &Keymap,
@@ -675,7 +623,6 @@ fn type_strokes(
         let row = vec![keysym.0; usize::from(width)];
         lend(main, spare, width, &row).map_err(|error| gesture.failed(&error))?;
         let typed = gesture.tap(spare);
-        // The key must reach the server before its keysym goes back.
         let synced = xtest.sync().map_err(|error| landed(&error));
         let restored = lend(main, spare, width, &vec![0; row.len()]);
         typed?;
@@ -688,8 +635,6 @@ fn type_strokes(
   gesture.finish()
 }
 
-/// Maps `code` to `keysyms` in the core keymap and waits until the server
-/// applied it, so input on another connection meets the new mapping.
 fn lend(main: &RustConnection, code: Keycode, width: u8, keysyms: &[u32]) -> Result<(), XError> {
   main.change_keyboard_mapping(1, code.0, width, keysyms)?;
   main.get_input_focus()?.reply()?;

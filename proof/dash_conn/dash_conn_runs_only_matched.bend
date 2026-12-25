@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW dash_conn_runs_only_matched
-#
-# PROOF: by cases on the socket and the event. Only a later frame of a
-# paired socket can run (a first frame's pass pairs or refuses:
-# dcr.first_not_run; the rest compute). Its pass is the check of the
-# stored token, which is the spec's (dash_stored_spec), against Rust's
-# match: it runs only with a token stored and a match (dro.later_ran).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da

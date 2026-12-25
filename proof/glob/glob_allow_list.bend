@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_allow_list
-#
-# PROOF: by induction on ps: the list's verdict is the first pattern's or
-# the rest's (or_else is or, GS.gs.af_or).
-
 import Base
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob

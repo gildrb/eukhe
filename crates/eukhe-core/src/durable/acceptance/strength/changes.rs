@@ -2,21 +2,15 @@ use std::path::Path;
 
 use super::super::workspace::{git, EMPTY_TREE};
 
-/// One file the task changed and its changed lines (from 1, as the file
-/// is now), in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Changed {
-  /// Relative to the workspace.
   pub(crate) path: String,
   pub(crate) lines: Vec<u32>,
 }
 
-/// Why the changed lines are unknown.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Unknown {
-  /// The workspace is no git repository.
   NoRepository,
-  /// git could not diff the workspace against the baseline.
   NoDiff(String),
 }
 
@@ -33,8 +27,6 @@ impl Unknown {
   }
 }
 
-/// The commit the workspace at `cwd` holds now; `None` outside a git
-/// repository or before its first commit.
 pub(crate) async fn baseline(cwd: &Path) -> Option<String> {
   let cwd = cwd.to_path_buf();
   tokio::task::spawn_blocking(move || {
@@ -47,12 +39,7 @@ pub(crate) async fn baseline(cwd: &Path) -> Option<String> {
   .flatten()
 }
 
-/// The files under `cwd` the task changed since `baseline` (the empty tree
-/// when `None`), with their changed lines.
-///
 /// # Errors
-///
-/// [`Unknown`]: no git repository, or no diff.
 pub(crate) fn changed_lines(cwd: &Path, baseline: Option<&str>) -> Result<Vec<Changed>, Unknown> {
   let Some(_) = git(cwd, &["rev-parse", "--show-toplevel"]) else {
     return Err(Unknown::NoRepository);
@@ -84,7 +71,6 @@ pub(crate) fn changed_lines(cwd: &Path, baseline: Option<&str>) -> Result<Vec<Ch
     .map(|path| String::from_utf8_lossy(path).into_owned())
   {
     let Ok(text) = std::fs::read_to_string(cwd.join(&path)) else {
-      // Binary or unreadable: nothing to break line by line.
       continue;
     };
     let count = u32::try_from(text.lines().count()).unwrap_or(u32::MAX);
@@ -97,7 +83,6 @@ pub(crate) fn changed_lines(cwd: &Path, baseline: Option<&str>) -> Result<Vec<Ch
   Ok(changed)
 }
 
-/// The new-side lines of each file of a `--unified=0` diff.
 fn hunks(diff: &str) -> Vec<Changed> {
   let mut files: Vec<Changed> = Vec::new();
   let mut current: Option<Changed> = None;
@@ -116,7 +101,6 @@ fn hunks(diff: &str) -> Vec<Changed> {
   files
 }
 
-/// The new-side lines of a hunk header `@@ -a[,b] +c[,d] @@`.
 fn new_range(line: &str) -> Option<std::ops::Range<u32>> {
   let rest = line.strip_prefix("@@ ")?;
   let new = rest.split(' ').find_map(|word| word.strip_prefix('+'))?;

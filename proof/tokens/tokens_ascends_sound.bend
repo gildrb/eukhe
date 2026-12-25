@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tokens_ascends_sound
-# Induction on the steps before the pair: ascends.from compares each value
-# with the one before it, so the pair's comparison is a conjunct.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/tokens.bend as Tk

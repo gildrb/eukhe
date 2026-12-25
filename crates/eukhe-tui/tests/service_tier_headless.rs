@@ -71,8 +71,6 @@ impl MockSupervisor {
           write_json(&mut writer, &attach_data(id));
         }
         "set_service_tier" => {
-          // The daemon arm answers success with no data; the
-          // follow-up get_state read reports the applied tier.
           write_json(
             &mut writer,
             &json!({
@@ -174,8 +172,6 @@ use plan::run_plan;
 
 #[test]
 fn tier_command_shows_applies_and_rejects() {
-  // The leading settle (the sibling harnesses' pattern): the attach
-  // must land its model + provider before the first submit reads them.
   let steps = vec![
     HeadlessStep::WaitMs(400),
     HeadlessStep::Submit("/tier".to_string()),
@@ -188,7 +184,6 @@ fn tier_command_shows_applies_and_rejects() {
   let frames = run_plan(steps);
   assert!(!frames.is_empty(), "frames were captured");
   let all = frames.join("\n");
-  // No argument: the current tier with the model's available tiers.
   assert!(
     all.contains("Service tier: default (available: default, flex, priority)"),
     "the show note rendered:\n{all}"
@@ -201,8 +196,6 @@ fn tier_command_shows_applies_and_rejects() {
     all.contains("Available: default, flex,"),
     "the error lists the available tiers:\n{all}"
   );
-  // `flex` applies through the daemon switch; the state refresh reports
-  // the applied tier and the status line's model badge shows it.
   assert!(
     all.contains("Service tier: flex"),
     "the applied-tier note rendered:\n{all}"

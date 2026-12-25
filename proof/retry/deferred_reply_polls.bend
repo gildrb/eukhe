@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW deferred_reply_polls
-# With ms left (positive) the deadline test of a deferred reply fails, so
-# it polls a job with no failures in a row: by cases on the job and the ms.
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry/deferred.bend as RetryDeferred

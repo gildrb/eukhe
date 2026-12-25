@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW core_effort_unknown_request
-#
-# PROOF: the request tag reads as itself or Bad (ws_nat_read), and a tag
-# of 3 or more is no request: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_effort.bend as FEf
 import ../../bend/wire.bend as Wr

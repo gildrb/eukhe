@@ -1,10 +1,7 @@
-# eukhe: the proof of LAW skill_loaded_order
-
 import Base
 import ../../bend/skill_load.bend as Sk
 import ../../laws/skill_load.bend as SkillLoad
 
-# by induction on xs: a good head keeps its path in front
 def slo.order(xs: List<&2, Sk.Cand>, -ys: List<&2, Sk.Cand>) -> {Sk.loaded(List.append(&2, Sk.Cand, xs, ys)) == List.append(&2, Nat, Sk.loaded(xs), Sk.loaded(ys)) : List<&2, Nat>}:
   match xs:
     case Nil{}:

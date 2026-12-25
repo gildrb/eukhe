@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area admission share: admission/pot
-
 import Base
 import ../../../../bend/admission.bend as Ad
 import ./bit.bend as LAAdmissionBit
@@ -12,18 +10,12 @@ import ../logic.bend as LALogic
 import ./terms.bend as AT
 import ../../../../laws/admission.bend as Admission
 
-# What w waits for
-# ----------------
-
 def aw.pot0(t: List<&2, Ad.Tk>) -> {AT.pot(t, 0n) == Ad.cnt(Ad.Holding{}, Ad.Ia{}, t) : Nat}:
   match t:
     case Nil{}:
       {==}
     case h <> r:
       {==}
-
-# What each change does to it
-# ---------------------------
 
 def aw.pot_pre(t: List<&2, Ad.Tk>, +w: Nat) -> {AT.pot(Ad.preempt(t), w) == AT.pot(t, w) : Nat}:
   match t w:
@@ -47,7 +39,6 @@ def aw.pot_pre_on(l: Ad.Lim, t: List<&2, Ad.Tk>, +w: Nat) -> {AT.pot(Ad.preempt.
     case Ad.Cap{p}:
       aw.pot_pre(t, w)
 
-# a new ticket comes after w
 def aw.pot_app(t: List<&2, Ad.Tk>, +x: Ad.Tk, +w: Nat, ws: {Admission.adm_waits_ia(Ad.get(t, w)) == True{} : Bool}) -> {AT.pot(List.append(&2, Ad.Tk, t, [x]), w) == Ad.bit(Ad.hit(Ad.Holding{}, Ad.Ia{}, x), AT.pot(t, w)) : Nat}:
   match t w:
     case Nil{} _:
@@ -65,8 +56,6 @@ def aw.end0(+r: List<&2, Ad.Tk>, +q: Nat, -a: Bool, ih: {Ad.le(Ad.bit(a, AT.pot(
   %aw.pot0(r) : {Ad.le(Ad.bit(a, AT.pot(Ad.put(r, q, Ad.Ended{}), 0n)), _) == True{} : Bool}
   ih
 
-# a ticket that ends drops what it weighed (an interactive slot at
-# least, if it held one)
 def aw.pot_end(t: List<&2, Ad.Tk>, +k: Nat, +w: Nat) -> {Ad.le(Ad.bit(LALogic.ad.at(Ad.Holding{}, Ad.Ia{}, Ad.get(t, k)), AT.pot(Ad.put(t, k, Ad.Ended{}), w)), AT.pot(t, w)) == True{} : Bool}:
   match t k w:
     case Nil{} _ _:
@@ -109,7 +98,6 @@ def aw.col0(+c1: Ad.Cls, s1: Ad.Sts, -r: List<&2, Ad.Tk>, w: Nat, g: {LALogic.ad
     case Ad.Ended{}:
       LALogic.ad.absurd({AT.pot(Ad.Tk{c1, Ad.Held{}} <> r, w) == AT.pot(Ad.Tk{c1, Ad.Ended{}} <> r, w) : Nat}, g)
 
-# collecting a grant changes nothing w waits for
 def aw.pot_col(t: List<&2, Ad.Tk>, +k: Nat, +w: Nat, +g: {LALogic.ad.isg(Ad.get(t, k)) == True{} : Bool}) -> {AT.pot(Ad.put(t, k, Ad.Held{}), w) == AT.pot(t, w) : Nat}:
   match t k w:
     case Nil{} _ _:
@@ -125,8 +113,6 @@ def aw.pot_col(t: List<&2, Ad.Tk>, +k: Nat, +w: Nat, +g: {LALogic.ad.isg(Ad.get(
       +b = Bool.or(Ad.hit(Ad.Holding{}, Ad.Ia{}, Ad.Tk{c1, s1}), Ad.hit(Ad.Waiting{}, Ad.Ia{}, Ad.Tk{c1, s1}))
       Equal.cong(Nat, Nat, y => Ad.bit(b, y), AT.pot(Ad.put(r, q, Ad.Held{}), p), AT.pot(r, p), aw.pot_col(r, q, p, g))
 
-# an interactive grant while w waits goes to a waiter ahead of it: it
-# moves from waiting to holding, which w waits for alike
 def aw.pot_mark_ia(t: List<&2, Ad.Tk>, +w: Nat, +e: {Admission.adm_waits_ia(Ad.get(Ad.mark(Ad.Ia{}, t), w)) == True{} : Bool}) -> {AT.pot(Ad.mark(Ad.Ia{}, t), w) == AT.pot(t, w) : Nat}:
   match t:
     case Nil{}:
@@ -174,7 +160,6 @@ def aw.pot_mark_ia(t: List<&2, Ad.Tk>, +w: Nat, +e: {Admission.adm_waits_ia(Ad.g
         case Ad.Bg{} Ad.Ended{} 1n+p:
           Equal.cong(Nat, Nat, y => Ad.bit(Bool.or(Ad.hit(Ad.Holding{}, Ad.Ia{}, Ad.Tk{Ad.Bg{}, Ad.Ended{}}), Ad.hit(Ad.Waiting{}, Ad.Ia{}, Ad.Tk{Ad.Bg{}, Ad.Ended{}})), y), AT.pot(Ad.mark(Ad.Ia{}, r), p), AT.pot(r, p), aw.pot_mark_ia(r, p, e))
 
-# a background grant changes nothing w waits for
 def aw.pot_mark_bg(t: List<&2, Ad.Tk>, +w: Nat) -> {AT.pot(Ad.mark(Ad.Bg{}, t), w) == AT.pot(t, w) : Nat}:
   match t:
     case Nil{}:
@@ -206,7 +191,6 @@ def aw.pot_mark_bg(t: List<&2, Ad.Tk>, +w: Nat) -> {AT.pot(Ad.mark(Ad.Bg{}, t), 
         case _ Ad.Ended{} 1n+p:
           Equal.cong(Nat, Nat, y => Ad.bit(Bool.or(Ad.hit(Ad.Holding{}, Ad.Ia{}, Ad.Tk{hc, Ad.Ended{}}), Ad.hit(Ad.Waiting{}, Ad.Ia{}, Ad.Tk{hc, Ad.Ended{}})), y), AT.pot(Ad.mark(Ad.Bg{}, r), p), AT.pot(r, p), aw.pot_mark_bg(r, p))
 
-# a new background request changes nothing w waits for
 def aw.st_bg(+l: Ad.Lim, +ts: List<&2, Ad.Tk>, +w: Nat, ws: {Admission.adm_waits_ia(Ad.get(ts, w)) == True{} : Bool}) -> {Ad.le(AT.pot(Ad.admit.bg(l, ts), w), AT.pot(ts, w)) == True{} : Bool}:
   +hi = Ad.cnt(Ad.Holding{}, Ad.Ia{}, ts)
   +wi = Ad.cnt(Ad.Waiting{}, Ad.Ia{}, ts)

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_entry_decides
-#
-# PROOF: the spelled request reads back whole, nothing left (LA.stb.req); the answer is the spelled spec answer (LA.stb.reply).
-
 import Base
 import ../../bend/ffi_stop.bend as FS
 import ../../bend/wire.bend as Wr

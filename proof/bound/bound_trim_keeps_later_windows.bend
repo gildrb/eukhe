@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_trim_keeps_later_windows: the tail window of a text, read from its end, takes whole lines from the end while they fit in the cap's bytes and lines; what Rust keeps is the end of the stored text (its last lines, then a piece of the line before), so the window of what it keeps then any later output reads the same lines as the window of the whole stored text then that output: either the stored text is kept whole, or what is kept holds more than the cap's bytes (the window stops on a line at or before the piece, which fits on neither side), or what is kept holds at least as many whole last lines as the cap (the window stops before the piece)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
@@ -7,9 +5,6 @@ import ../../bend/ffi_bound.bend as FBd
 import ../../bend/wire.bend as Wr
 import ../../laws/bound.bend as Bound
 import ./base.bend as LBound
-
-# Logic
-# -----
 
 def tk.If(b: Bool, G: Type) -> Type:
   match b:
@@ -31,9 +26,6 @@ def tk.use(b: Bool, -G: Type, h: {b == True{} : Bool}, x: tk.If(b, G)) -> G:
       x
     case False{}:
       Logic.absurd(G, h)
-
-# Nats
-# ----
 
 def tk.le_add(a: Nat, +t: Nat) -> {Nat.is_le(a, Nat.add(a, t)) == True{} : Bool}:
   match a:
@@ -136,7 +128,6 @@ def tk.lt_imp_le(b: Nat, c: Nat, h: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.
 def tk.lt_trans(+a: Nat, +b: Nat, +c: Nat, h1: {Nat.is_lt(a, b) == True{} : Bool}, h2: {Nat.is_lt(b, c) == True{} : Bool}) -> {Nat.is_lt(a, c) == True{} : Bool}:
   tk.lt_le(a, b, c, h1, tk.lt_imp_le(b, c, h2))
 
-# r <= c < s gives c - r < s - r
 def tk.lt_sub(r: Nat, c: Nat, s: Nat, hrc: {Nat.is_le(r, c) == True{} : Bool}, hcs: {Nat.is_lt(c, s) == True{} : Bool}) -> {Nat.is_lt(Nat.sub(c, r), Nat.sub(s, r)) == True{} : Bool}:
   match r c s:
     case 0n c s:
@@ -180,7 +171,6 @@ def tk.sub_le0(a: Nat, b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.su
     case 1n+x 1n+y:
       tk.sub_le0(x, y, h)
 
-# T less a d that is 0 is the text's bytes
 def tk.st0(+T: Nat, d: Nat, +R: List<&2, Nat>, hd: {d == 0n : Nat}, tT: {T == Bound.bd_total(R) : Nat}) -> {Nat.sub(T, d) == Bound.bd_total(R) : Nat}:
   Equal.trans(Nat, Nat.sub(T, d), Nat.sub(T, 0n), Bound.bd_total(R), Equal.cong(Nat, Nat, z => Nat.sub(T, z), d, 0n, hd), Equal.trans(Nat, Nat.sub(T, 0n), T, Bound.bd_total(R), LBound.bnd.sub_zero(T), tT))
 
@@ -190,9 +180,6 @@ def tk.kq(+j: Nat, o: Bool) -> {Nat.is_le(1n+j, Bd.lines(1n+j, o)) == True{} : B
       LBound.bnd.le_refl(1n+j)
     case True{}:
       LBound.bnd.le_succ(1n+j)
-
-# Lists
-# -----
 
 def tk.rev_snoc(a: List<&2, Nat>, +x: Nat) -> {Bound.bd_rev(List.append(&2, Nat, a, [x])) == x <> Bound.bd_rev(a) : List<&2, Nat>}:
   match a:
@@ -243,8 +230,6 @@ def tk.lp_rev(xs: List<&2, Nat>, h: {Bound.bd_lines_pos(xs) == True{} : Bool}) -
         case 1n++g:
           tk.lp_app(Bound.bd_rev(r), [1n+g], tk.lp_rev(r, h), {==})
 
-# the last bytes of a text, as many as all its bytes, are all its lines
-# (every line holds a byte)
 def tk.sfx_all(R: List<&2, Nat>, lp: {Bound.bd_lines_pos(R) == True{} : Bool}) -> {Bound.bd_sfx(R, Bound.bd_total(R)) == R : List<&2, Nat>}:
   match R:
     case Nil{}:
@@ -259,19 +244,12 @@ def tk.sfx_all(R: List<&2, Nat>, lp: {Bound.bd_lines_pos(R) == True{} : Bool}) -
           %Equal.sym(Nat, Nat.sub(Nat.add(g, t), g), t, tk.add_sub_l(g, t)) : {(1n+g) <> Bound.bd_sfx(rest, _) == (1n+g) <> rest : List<&2, Nat>}
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => (1n+g) <> z, Bound.bd_sfx(rest, t), rest, tk.sfx_all(rest, lp))
 
-# Fills
-# -----
-
 def tk.fill_zero(xs: List<&2, Nat>, +c: Nat) -> {Bd.fill(xs, 0n, c) == Bd.Win{0n, 0n} : Bd.Win}:
   match xs:
     case Nil{}:
       {==}
     case x <> rest:
       {==}
-
-# Under bytes: what is kept holds more than the bytes the fill has left
-# (c < p + S): the fill stops on a line before or at the piece of the
-# line the kept end starts in, on both sides
 
 def tk.gb.step(+r: Nat, +rest: List<&2, Nat>, +s: Nat, +p: Nat, +j: Nat, +c: Nat, ih: tk.If(Nat.is_lt(Nat.sub(c, Nat.add(p, r)), Nat.sub(1n+s, r)), {Bd.fill(Bound.bd_glue(0n, Bound.bd_sfx(rest, Nat.sub(1n+s, r))), j, Nat.sub(c, Nat.add(p, r))) == Bd.fill(Bound.bd_glue(0n, rest), j, Nat.sub(c, Nat.add(p, r))) : Bd.Win}), lt: {Nat.is_lt(c, Nat.add(p, 1n+s)) == True{} : Bool}, f2: Bool, e2: {Nat.is_le(Nat.add(p, r), c) == f2 : Bool}) -> {Bd.fill.pick(f2, Nat.add(p, r), Bd.fill(Bound.bd_sfx(rest, Nat.sub(1n+s, r)), j, Nat.sub(c, Nat.add(p, r)))) == Bd.fill.pick(f2, Nat.add(p, r), Bd.fill(rest, j, Nat.sub(c, Nat.add(p, r)))) : Bd.Win}:
   match f2:
@@ -316,9 +294,6 @@ def tk.gb.z(+r: Nat, +rest: List<&2, Nat>, +p: Nat, n: Nat, +c: Nat, hb: Bool, e
         case False{}:
           Unit{}
 
-# the fill of what is kept (the end of the text from S bytes, its first
-# line glued to p bytes) is the fill of the whole text, when that end
-# holds more than the bytes the fill has left
 def tk.gb(R: List<&2, Nat>, S: Nat, +p: Nat, n: Nat, +c: Nat, hb: Bool, eh: {Nat.is_lt(c, Nat.add(p, S)) == hb : Bool}) -> tk.If(hb, {Bd.fill(Bound.bd_glue(p, Bound.bd_sfx(R, S)), n, c) == Bd.fill(Bound.bd_glue(p, R), n, c) : Bd.Win}):
   match R:
     case Nil{}:
@@ -335,8 +310,6 @@ def tk.gb(R: List<&2, Nat>, S: Nat, +p: Nat, n: Nat, +c: Nat, hb: Bool, eh: {Nat
               ih = tk.gb(rest, Nat.sub(1n+s, r), 0n, j, Nat.sub(c, Nat.add(p, r)), Nat.is_lt(Nat.sub(c, Nat.add(p, r)), Nat.sub(1n+s, r)), {==})
               tk.gb.go(r, rest, s, p, j, c, ih, hb, eh)
 
-# the later output's lines come first (from the end): the fill reads them
-# alike on both sides, then the kept end
 def tk.fyb(Y: List<&2, Nat>, +R: List<&2, Nat>, +S: Nat, +p: Nat, n: Nat, +c: Nat, lt: {Nat.is_lt(c, Nat.add(p, S)) == True{} : Bool}) -> {Bd.fill(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, S))), n, c) == Bd.fill(List.append(&2, Nat, Y, Bound.bd_glue(p, R)), n, c) : Bd.Win}:
   match Y:
     case Nil{}:
@@ -348,12 +321,6 @@ def tk.fyb(Y: List<&2, Nat>, +R: List<&2, Nat>, +S: Nat, +p: Nat, n: Nat, +c: Na
         case 1n++j:
           Equal.cong(Bd.Win, Bd.Win, v => Bd.fill.pick(Nat.is_le(y, c), y, v), Bd.fill(List.append(&2, Nat, ys, Bound.bd_glue(p, Bound.bd_sfx(R, S))), j, Nat.sub(c, y)), Bd.fill(List.append(&2, Nat, ys, Bound.bd_glue(p, R)), j, Nat.sub(c, y)), tk.fyb(ys, R, S, p, j, Nat.sub(c, y), tk.le_lt(Nat.sub(c, y), c, Nat.add(p, S), LBound.bnd.sub_le(c, y), lt)))
 
-# Under lines: what is kept holds the last q lines whole and a byte of the
-# line before (the end mline reads), and the fill takes at most q lines
-
-# the claim for a kept end m: none when there is none; else that end
-# holds a byte and the fill of it (after the later lines Y) is the fill of
-# the whole text
 def tk.LGY(m: Maybe<&2, Nat>, R: List<&2, Nat>, Y: List<&2, Nat>, p: Nat, n: Nat, c: Nat) -> Type:
   match m:
     case None{}:
@@ -394,8 +361,6 @@ def tk.gl.z(m: Maybe<&2, Nat>, +r: Nat, +rest: List<&2, Nat>, +p: Nat, +c: Nat, 
       (pos, eq) = ih
       (tk.pos_add2(r, v, pos), tk.fill_zero(Bound.bd_glue(p, Bound.bd_sfx(r <> rest, Nat.add(r, v))), c))
 
-# the kept end mline reads (the last q lines and a byte), its first line
-# glued to p bytes: the fill of at most q lines reads the same lines
 def tk.gl(R: List<&2, Nat>, q: Nat, +p: Nat, n: Nat, +c: Nat, nq: {Nat.is_le(n, q) == True{} : Bool}) -> tk.LGY(Bd.mline(R, q), R, Nil{}, p, n, c):
   match R:
     case Nil{}:
@@ -441,9 +406,6 @@ def tk.fyl(Y: List<&2, Nat>, +R: List<&2, Nat>, +q: Nat, +p: Nat, n: Nat, +c: Na
           tk.fyl.z(Bd.mline(R, q), R, y, ys, p, c, tk.fyl(ys, R, q, p, 0n, c, LBound.bnd.le0(q)))
         case 1n++j:
           tk.fyl.s(Bd.mline(R, q), R, y, ys, p, j, c, tk.fyl(ys, R, q, p, j, Nat.sub(c, y), LBound.bnd.le_trans(j, 1n+j, q, LBound.bnd.le_succ(j), nq)))
-
-# The window
-# ----------
 
 def tk.nil(xs: List<&2, Nat>) -> Bool:
   match xs:
@@ -511,15 +473,12 @@ def tk.keep_eq(+A: List<&2, Nat>, +B: List<&2, Nat>, +j: Nat, +q: Nat, +w: Nat, 
   %Equal.sym(Bd.Win, Bd.fill(A, 1n+j, 1n+q), Bd.fill(B, 1n+j, 1n+q), eqF) : {Bd.keep.of(_, A, w) == Bd.keep.of(Bd.fill(B, 1n+j, 1n+q), B, w) : Bd.Win}
   tk.kof(Bd.fill(B, 1n+j, 1n+q), A, B, w, nilE)
 
-# the window of what is kept then Y is the window of the text then Y
 def tk.G(R: List<&2, Nat>, S: Nat, Y: List<&2, Nat>, p: Nat, k: Nat, b: Nat, w: Nat) -> Type:
   {Bd.keep(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, S))), k, b, w) == Bd.keep(List.append(&2, Nat, Y, Bound.bd_glue(p, R)), k, b, w) : Bd.Win}
 
-# kept whole
 def tk.core_full(+R: List<&2, Nat>, +S: Nat, +Y: List<&2, Nat>, +p: Nat, +k: Nat, +b: Nat, +w: Nat, e: {S == Bound.bd_total(R) : Nat}, lp: {Bound.bd_lines_pos(R) == True{} : Bool}) -> tk.G(R, S, Y, p, k, b, w):
   Equal.cong(List<&2, Nat>, Bd.Win, z => Bd.keep(List.append(&2, Nat, Y, Bound.bd_glue(p, z)), k, b, w), Bound.bd_sfx(R, S), R, Equal.trans(List<&2, Nat>, Bound.bd_sfx(R, S), Bound.bd_sfx(R, Bound.bd_total(R)), R, Equal.cong(Nat, List<&2, Nat>, z => Bound.bd_sfx(R, z), S, Bound.bd_total(R), e), tk.sfx_all(R, lp)))
 
-# kept: more than the cap's bytes
 def tk.core_bytes(+j: Nat, +q0: Nat, S: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +p: Nat, +w: Nat, lt: {Nat.is_lt(1n+q0, S) == True{} : Bool}) -> tk.G(R, S, Y, p, 1n+j, 1n+q0, w):
   match S:
     case 0n:
@@ -528,7 +487,6 @@ def tk.core_bytes(+j: Nat, +q0: Nat, S: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat
       +lt2 = tk.lt_le(1n+q0, 1n+s, Nat.add(p, 1n+s), lt, tk.le_addl(p, 1n+s))
       tk.keep_eq(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, 1n+s))), List.append(&2, Nat, Y, Bound.bd_glue(p, R)), j, q0, w, tk.fyb(Y, R, 1n+s, p, 1n+j, 1n+q0, lt2), tk.nil_e(R, s, Y, p))
 
-# kept: the last lines (at least the cap's) and a byte
 def tk.core_v(+j: Nat, +q0: Nat, v: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +p: Nat, +w: Nat, lg: tk.LGY(Some{v}, R, Y, p, 1n+j, 1n+q0)) -> tk.G(R, v, Y, p, 1n+j, 1n+q0, w):
   match v:
     case 0n:
@@ -537,9 +495,6 @@ def tk.core_v(+j: Nat, +q0: Nat, v: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +
     case 1n++s:
       (pos, eq) = lg
       tk.keep_eq(List.append(&2, Nat, Y, Bound.bd_glue(p, Bound.bd_sfx(R, 1n+s))), List.append(&2, Nat, Y, Bound.bd_glue(p, R)), j, q0, w, eq, tk.nil_e(R, s, Y, p))
-
-# The margin's cases
-# ------------------
 
 def tk.case_v(+j: Nat, +q0: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +p: Nat, +w: Nat, +T: Nat, +v: Nat, tT: {T == Bound.bd_total(R) : Nat}, lp: {Bound.bd_lines_pos(R) == True{} : Bool}, lgy: tk.LGY(Some{v}, R, Y, p, 1n+j, 1n+q0), le: Bool, e: {Nat.is_le(v, T) == le : Bool}) -> tk.G(R, Nat.sub(T, Nat.sub(T, v)), Y, p, 1n+j, 1n+q0, w):
   match le:
@@ -578,16 +533,11 @@ def tk.case(+j: Nat, +q0: Nat, +R: List<&2, Nat>, +Y: List<&2, Nat>, +p: Nat, +w
     case False{}:
       tk.case_ml(mv, j, q0, R, Y, p, w, T, tT, lp, lgy)
 
-# The stream
-# ----------
-
-# the bytes a tail stores after a look: the text's less the cut
 def tk.stored(w0: Bd.Win, +j: Nat, +q0: Nat, +bs: Nat, +nl: Nat, +op: Bool, +x: Bd.Body, +len: Nat) -> {Bound.bd_st_stored(Bound.bd_fst.look(Bd.look.of(Bd.Cap{1n+q0, 1n+j, True{}}, bs, nl, op, x, len, w0))) == Nat.sub(len, Nat.sub(len, Bd.margin(Bd.Cap{1n+q0, 1n+j, True{}}, x))) : Nat}:
   match w0:
     case Bd.Win{kb, kl}:
       {==}
 
-# a tail window of a text Z then p bytes then ys reads Z from its end
 def tk.win(+Z: List<&2, Nat>, +p: Nat, +ys: List<&2, Nat>, +j: Nat, +q0: Nat, +o2: Bool, +h2: Nat, +w: Nat, +m2: Nat) -> {Bd.window(Bd.Cap{1n+q0, 1n+j, True{}}, Bd.Body{Bound.bd_then(Z, p, ys), o2, h2, w, m2}) == Bd.keep(List.append(&2, Nat, Bound.bd_rev(ys), Bound.bd_glue(p, Bound.bd_rev(Z))), 1n+j, 1n+q0, w) : Bd.Win}:
   Equal.cong(List<&2, Nat>, Bd.Win, z => Bd.keep(z, 1n+j, 1n+q0, w), List.reverse(&2, Nat, Bound.bd_then(Z, p, ys)), List.append(&2, Nat, Bound.bd_rev(ys), Bound.bd_glue(p, Bound.bd_rev(Z))), Equal.trans(List<&2, Nat>, List.reverse(&2, Nat, Bound.bd_then(Z, p, ys)), Bound.bd_rev(Bound.bd_then(Z, p, ys)), List.append(&2, Nat, Bound.bd_rev(ys), Bound.bd_glue(p, Bound.bd_rev(Z))), LBound.bnd.rev(Bound.bd_then(Z, p, ys)), tk.rev_then(Z, p, ys)))
 

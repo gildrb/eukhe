@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW fail_cap_builds
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 import ../base/logic/logic.bend as LLogicLogic
 
-# a built line stays built
 def pc.run_made(os: List<&2, C.Outcome>) -> {C.Pend.run(os, C.Made{}) == C.Made{} : C.Pend}:
   match os:
     case Nil{}:

@@ -1,20 +1,9 @@
-# eukhe: lemmas of area privacy, section token: the token map
-# (bend/privacy/token.bend) is the spec's state machine
-# (spec/harness/privacy_map.bend): the code's count is the length of what
-# a class holds, its find the place of a value there (no class holding a
-# value twice), its value the value at a place; String.eq is equality
-# (copied from proof/arg_repair/base.bend, prefix pmp.)
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/privacy/token.bend as Tk
 import ../../../spec/harness/privacy.bend as S
 import ../../../spec/harness/privacy_map.bend as Sm
 import ../../../laws/privacy/token.bend as PrivacyToken
-
-# Logic
-# -----
-
 
 def pmp.fst(-A: Type, -B: Type, p: A & B) -> A:
   (a, b) = p
@@ -33,9 +22,6 @@ def pmp.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b ==
       e
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
-
-# String.eq is equality
-# ---------------------
 
 def pmp.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
   Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
@@ -125,7 +111,6 @@ def pmp.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(
 def pmp.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   pmp.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, pmp.str_sound(a, b, EQ{}, e))
 
-# the code's char by char test is String.eq
 def pmp.same_go(a: String, b: String, c: Cmp) -> {Cmp.is_eq(String.order.go(a, b, c)) == Bool.and(Cmp.is_eq(c), Tk.same(a, b)) : Bool}:
   match a b:
     case SNil{} SNil{}:
@@ -164,9 +149,6 @@ def pmp.same_go(a: String, b: String, c: Cmp) -> {Cmp.is_eq(String.order.go(a, b
 def pmp.same(+a: String, +b: String) -> {Tk.same(a, b) == String.eq(a, b) : Bool}:
   Equal.sym(Bool, String.eq(a, b), Tk.same(a, b), pmp.same_go(a, b, EQ{}))
 
-# Classes
-# -------
-
 def pmp.tag(c: Tk.Class) -> {Tk.Class.tag(c) == Sm.ord(c) : Nat}:
   match c:
     case Tk.Person{}:
@@ -191,7 +173,6 @@ def pmp.ceq(+c: Tk.Class, +d: Tk.Class) -> {Tk.Class.eq(c, d) == Sm.same_class(c
   %Equal.sym(Nat, Tk.Class.tag(d), Sm.ord(d), pmp.tag(d)) : {Nat.is_eq(Sm.ord(c), _) == Sm.same_class(c, d) : Bool}
   {==}
 
-# classes the spec tells apart by nothing are one
 def pmp.class_eq(c: Tk.Class, d: Tk.Class, h: {Sm.same_class(c, d) == True{} : Bool}) -> {c == d : Tk.Class}:
   match c d:
     case Tk.Person{} Tk.Person{}:
@@ -323,9 +304,6 @@ def pmp.class_eq(c: Tk.Class, d: Tk.Class, h: {Sm.same_class(c, d) == True{} : B
     case Tk.Iban{} Tk.Iban{}:
       {==}
 
-# Lists
-# -----
-
 def pmp.len_snoc(xs: List<&2, String>, -w: String) -> {List.length(&2, String, List.append(&2, String, xs, [w])) == 1n+List.length(&2, String, xs) : Nat}:
   match xs:
     case Nil{}:
@@ -341,7 +319,6 @@ def pmp.count_at(b: Bool, -n: Nat, +xs: List<&2, String>, +w: String, ih: {n == 
     case False{}:
       ih
 
-# the code's count of a class is the length of what the class holds
 def pmp.count(es: List<&2, Tk.Ent>, +c: Tk.Class) -> {Tk.count(es, c) == List.length(&2, String, Sm.held(es, c)) : Nat}:
   match es:
     case Nil{}:
@@ -352,11 +329,6 @@ def pmp.count(es: List<&2, Tk.Ent>, +c: Tk.Class) -> {Tk.count(es, c) == List.le
           %Equal.sym(Bool, Tk.Class.eq(c, d), Sm.same_class(c, d), pmp.ceq(c, d)) : {Nat.add(Tk.bit(_), Tk.count(rest, c)) == List.length(&2, String, Sm.held.add(Sm.same_class(c, d), Sm.held(rest, c), w)) : Nat}
           pmp.count_at(Sm.same_class(c, d), Tk.count(rest, c), Sm.held(rest, c), w, pmp.count(rest, c))
 
-# Places
-# ------
-
-# the place of v in a list with w after it: its place before, else the
-# new last place when v is w
 def pmp.psnoc(m: Maybe<&2, Nat>, hit: Bool, +n: Nat) -> Maybe<&2, Nat>:
   match m:
     case Some{i}:
@@ -412,11 +384,6 @@ def pmp.fresh_none(m: Maybe<&2, Nat>, h: {Sm.fresh(m) == True{} : Bool}) -> {m =
     case Some{i}:
       Logic.absurd({Some{i} == None{} : Maybe<&2, Nat>}, h)
 
-# find
-# ----
-
-# a value equal to the newest entry of its class: the map holds it
-# nowhere older
 def pmp.find_hit(q: Bool, +rest: List<&2, Tk.Ent>, +c: Tk.Class, +d: Tk.Class, +v: String, +w: String,
   eq: {String.eq(v, w) == q : Bool}, ec: {c == d : Tk.Class},
   hf: {Sm.fresh(Sm.place(Sm.held(rest, d), w)) == True{} : Bool})
@@ -443,8 +410,6 @@ def pmp.find_at(sc: Bool, +rest: List<&2, Tk.Ent>, +c: Tk.Class, +d: Tk.Class, +
     case False{}:
       {==}
 
-# with no class holding a value twice, the code's find is the place of
-# the value among its class's values
 def pmp.find(es: List<&2, Tk.Ent>, +c: Tk.Class, +v: String, +ok: {Sm.distinct(es) == True{} : Bool}) -> {Tk.find(es, c, v) == Sm.place(Sm.held(es, c), v) : Maybe<&2, Nat>}:
   match es:
     case Nil{}:
@@ -458,9 +423,6 @@ def pmp.find(es: List<&2, Tk.Ent>, +c: Tk.Class, +v: String, +ok: {Sm.distinct(e
           %Equal.sym(Bool, Tk.same(v, w), String.eq(v, w), pmp.same(v, w)) : {Tk.find.at(Bool.and(Sm.same_class(c, d), _), rest, c, Tk.find(rest, c, v)) == Sm.place(Sm.held.add(Sm.same_class(c, d), Sm.held(rest, c), w), v) : Maybe<&2, Nat>}
           %Equal.sym(Maybe<&2, Nat>, Tk.find(rest, c, v), Sm.place(Sm.held(rest, c), v), pmp.find(rest, c, v, hr)) : {Tk.find.at(Bool.and(Sm.same_class(c, d), String.eq(v, w)), rest, c, _) == Sm.place(Sm.held.add(Sm.same_class(c, d), Sm.held(rest, c), w), v) : Maybe<&2, Nat>}
           pmp.find_at(Sm.same_class(c, d), rest, c, d, v, w, {==}, hf)
-
-# value
-# -----
 
 def pmp.at_snoc(xs: List<&2, String>, +w: String, i: Nat) -> {Sm.at(List.append(&2, String, xs, [w]), i) == Tk.value.at(Nat.is_eq(i, 1n+List.length(&2, String, xs)), w, Sm.at(xs, i)) : Maybe<&2, String>}:
   match xs:
@@ -493,8 +455,6 @@ def pmp.value_at(sc: Bool, +rest: List<&2, Tk.Ent>, +c: Tk.Class, +i: Nat, +w: S
     case False{}:
       {==}
 
-# the code's value of a class at an index is the spec's value at that
-# place
 def pmp.value(es: List<&2, Tk.Ent>, +c: Tk.Class, +i: Nat) -> {Tk.value(es, c, i) == Sm.at(Sm.held(es, c), i) : Maybe<&2, String>}:
   match es:
     case Nil{}:
@@ -506,9 +466,6 @@ def pmp.value(es: List<&2, Tk.Ent>, +c: Tk.Class, +i: Nat) -> {Tk.value(es, c, i
           %Equal.sym(Nat, Tk.count(rest, c), List.length(&2, String, Sm.held(rest, c)), pmp.count(rest, c)) : {Tk.value.at(Bool.and(Sm.same_class(c, d), Nat.is_eq(i, 1n+_)), w, Tk.value(rest, c, i)) == Sm.at(Sm.held.add(Sm.same_class(c, d), Sm.held(rest, c), w), i) : Maybe<&2, String>}
           %Equal.sym(Maybe<&2, String>, Tk.value(rest, c, i), Sm.at(Sm.held(rest, c), i), pmp.value(rest, c, i)) : {Tk.value.at(Bool.and(Sm.same_class(c, d), Nat.is_eq(i, 1n+List.length(&2, String, Sm.held(rest, c)))), w, _) == Sm.at(Sm.held.add(Sm.same_class(c, d), Sm.held(rest, c), w), i) : Maybe<&2, String>}
           pmp.value_at(Sm.same_class(c, d), rest, c, i, w)
-
-# One value, one token
-# --------------------
 
 def pmp.new(+es: List<&2, Tk.Ent>, +c: Tk.Class, +v: String, m: Maybe<&2, Nat>) -> {Tk.scrub_val.new(es, c, v, m) == Sm.scrub1.place(m, es, c, v) : Tk.Step}:
   match m:
@@ -525,8 +482,6 @@ def pmp.val_of(r: Bool, +es: List<&2, Tk.Ent>, +c: Tk.Class, +v: String, ok: {Sm
     case False{}:
       {==}
 
-# with no class holding a value twice, a value's token and the map after
-# it are the spec's
 def pmp.val(b: Tk.Book, +c: Tk.Class, +v: String, ok: {Sm.book_distinct(b) == True{} : Bool}) -> {Tk.scrub_val(b, c, v) == Sm.scrub1(b, c, v) : Tk.Step}:
   match b:
     case Tk.Book{+es}:
@@ -548,14 +503,10 @@ def pmp.kept_of(r: Bool, +es: List<&2, Tk.Ent>, +c: Tk.Class, +v: String, ok: {S
     case False{}:
       ok
 
-# a scrub from a map with no value held twice leaves one
 def pmp.kept(b: Tk.Book, +c: Tk.Class, +v: String, ok: {Sm.book_distinct(b) == True{} : Bool}) -> {Sm.book_distinct(Sm.step_book(Sm.scrub1(b, c, v))) == True{} : Bool}:
   match b:
     case Tk.Book{+es}:
       pmp.kept_of(S.reversible(c), es, c, v, ok)
-
-# A text
-# ------
 
 def pmp.push(t: Tk.Tok, r: Tk.Toks) -> {Tk.scrub_vals.cons(t, r) == Sm.push(t, r) : Tk.Toks}:
   match r:
@@ -573,8 +524,6 @@ def pmp.toks_book(t: Tk.Tok, r: Tk.Toks) -> {Sm.toks_book(Sm.push(t, r)) == Sm.t
     case Tk.Toks{m, ts}:
       {==}
 
-# with no class holding a value twice, a text's tokens and the map after
-# them are the spec's
 def pmp.scrub_vals(vs: List<&2, Tk.Val>, +b: Tk.Book, +ok: {Sm.book_distinct(b) == True{} : Bool}) -> {Tk.scrub_vals(vs, b) == Sm.scrub_vals(vs, b) : Tk.Toks}:
   match vs:
     case Nil{}:
@@ -585,7 +534,6 @@ def pmp.scrub_vals(vs: List<&2, Tk.Val>, +b: Tk.Book, +ok: {Sm.book_distinct(b) 
           %Equal.sym(Tk.Step, Tk.scrub_val(b, c, v), Sm.scrub1(b, c, v), pmp.val(b, c, v, ok)) : {Tk.scrub_vals.cons(Tk.Step.t(_), Tk.scrub_vals(rest, Tk.Step.m(_))) == Sm.push(Sm.step_tok(Sm.scrub1(b, c, v)), Sm.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v)))) : Tk.Toks}
           pmp.step(Sm.scrub1(b, c, v), rest, pmp.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v)), pmp.kept(b, c, v, ok)))
 
-# every scrub from a map with no value held twice leaves one
 def pmp.dk(vs: List<&2, Tk.Val>, +b: Tk.Book, +ok: {Sm.book_distinct(b) == True{} : Bool}) -> {Sm.book_distinct(Sm.toks_book(Sm.scrub_vals(vs, b))) == True{} : Bool}:
   match vs:
     case Nil{}:
@@ -595,9 +543,6 @@ def pmp.dk(vs: List<&2, Tk.Val>, +b: Tk.Book, +ok: {Sm.book_distinct(b) == True{
         case Tk.Val{+c, +v}:
           %Equal.sym(Tk.Book, Sm.toks_book(Sm.push(Sm.step_tok(Sm.scrub1(b, c, v)), Sm.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v))))), Sm.toks_book(Sm.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v)))), pmp.toks_book(Sm.step_tok(Sm.scrub1(b, c, v)), Sm.scrub_vals(rest, Sm.step_book(Sm.scrub1(b, c, v))))) : {Sm.book_distinct(_) == True{} : Bool}
           pmp.dk(rest, Sm.step_book(Sm.scrub1(b, c, v)), pmp.kept(b, c, v, ok))
-
-# Restores
-# --------
 
 def pmp.tok_of(r: Bool, b: Tk.Book, +c: Tk.Class, +i: Nat) -> {Tk.restore_tok.of(r, b, c, i) == Sm.restore1.of(r, b, c, i) : Maybe<&2, String>}:
   match r:
@@ -612,7 +557,6 @@ def pmp.tok(+b: Tk.Book, +c: Tk.Class, +i: Nat) -> {Tk.restore_tok(b, c, i) == S
   %Equal.sym(Bool, Tk.reversible(c), S.reversible(c), PrivacyToken.privacy_classes(c)) : {Tk.restore_tok.of(_, b, c, i) == Sm.restore1(b, c, i) : Maybe<&2, String>}
   pmp.tok_of(S.reversible(c), b, c, i)
 
-# a text's tokens restore to the spec's values
 def pmp.restore_toks(rs: List<&2, Tk.Ref>, +b: Tk.Book) -> {Tk.restore_toks(rs, b) == Sm.restore_toks(rs, b) : List<&2, Maybe<&2, String>>}:
   match rs:
     case Nil{}:

@@ -5,7 +5,6 @@ use eukhe_chord::context::AbortSignal;
 use crate::auth::errors::named_error;
 use crate::utils::diagnostics::Thrown;
 
-/// A buffered HTTP request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FetchRequest {
   pub(crate) method: &'static str,
@@ -41,13 +40,11 @@ impl FetchRequest {
     self
   }
 
-  /// `new URLSearchParams(fields).toString()` as the body.
   pub(crate) fn form(self, fields: &[(&str, &str)]) -> Self {
     let body = form_urlencode(fields);
     self.body(body)
   }
 
-  /// A request header, case-insensitively.
   #[cfg(test)]
   pub(crate) fn header_value(&self, name: &str) -> Option<&str> {
     self
@@ -57,7 +54,6 @@ impl FetchRequest {
       .map(|(_, value)| value.as_str())
   }
 
-  /// The body parsed as `application/x-www-form-urlencoded`.
   #[cfg(test)]
   pub(crate) fn form_fields(&self) -> Vec<(String, String)> {
     url::form_urlencoded::parse(self.body.as_deref().unwrap_or_default().as_bytes())
@@ -65,7 +61,6 @@ impl FetchRequest {
       .collect()
   }
 
-  /// The body parsed as JSON.
   #[cfg(test)]
   pub(crate) fn json_body(&self) -> serde_json::Value {
     serde_json::from_str(self.body.as_deref().unwrap_or_default())
@@ -91,7 +86,6 @@ pub(crate) fn form_urlencode(fields: &[(&str, &str)]) -> String {
   serializer.finish()
 }
 
-/// A buffered HTTP response.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct FetchResponse {
   pub(crate) status: u16,
@@ -101,12 +95,10 @@ pub(crate) struct FetchResponse {
 }
 
 impl FetchResponse {
-  /// `response.ok`.
   pub(crate) fn ok(&self) -> bool {
     (200..=299).contains(&self.status)
   }
 
-  /// `response.headers.get(name)`.
   pub(crate) fn header(&self, name: &str) -> Option<&str> {
     self
       .headers
@@ -115,12 +107,10 @@ impl FetchResponse {
       .map(|(_, value)| value.as_str())
   }
 
-  /// `response.json()`.
   pub(crate) fn json(&self) -> Result<serde_json::Value, Thrown> {
     serde_json::from_str(&self.body).map_err(|error| named_error("SyntaxError", error.to_string()))
   }
 
-  /// A JSON object or array, else `Null`.
   pub(super) fn json_container(&self) -> serde_json::Value {
     if let Ok(json @ (serde_json::Value::Object(_) | serde_json::Value::Array(_))) = self.json() {
       json
@@ -129,7 +119,6 @@ impl FetchResponse {
     }
   }
 
-  /// A JSON response, the test helper `jsonResponse(body, status)`.
   #[cfg(test)]
   pub(crate) fn json_response(body: &serde_json::Value, status: u16) -> Self {
     Self {
@@ -141,15 +130,12 @@ impl FetchResponse {
   }
 }
 
-/// Combines the per-request timeout with the caller's cancellation signal.
 pub(super) fn device_request_signal(signal: &AbortSignal) -> AbortSignal {
   AbortSignal::any(&[crate::auth::errors::timeout_signal(30_000), signal.clone()])
 }
 
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
-/// `fetch(request, { signal })`. Fails with the signal's reason when it
-/// aborts first, and with `TypeError: fetch failed` on network errors.
 pub(crate) async fn fetch(
   request: FetchRequest,
   signal: Option<&AbortSignal>,
@@ -230,7 +216,6 @@ pub(crate) mod mock {
     MOCK.lock().unwrap_or_else(PoisonError::into_inner).clone()
   }
 
-  /// Holds the test lock; removes the mock when dropped (`vi.unstubAllGlobals`).
   pub(crate) struct FetchMockGuard {
     _serial: tokio::sync::OwnedMutexGuard<()>,
   }
@@ -241,15 +226,12 @@ pub(crate) mod mock {
     }
   }
 
-  /// Take the test lock without stubbing `fetch` (tests that bind the
-  /// fixed callback ports).
   pub(crate) async fn serial() -> FetchMockGuard {
     let serial = Arc::clone(&SERIAL).lock_owned().await;
     *MOCK.lock().unwrap_or_else(PoisonError::into_inner) = None;
     FetchMockGuard { _serial: serial }
   }
 
-  /// Stub `fetch` with `mock` until the guard drops.
   pub(crate) async fn install<F, Fut>(mock: F) -> FetchMockGuard
   where
     F: Fn(FetchRequest) -> Fut + Send + Sync + 'static,

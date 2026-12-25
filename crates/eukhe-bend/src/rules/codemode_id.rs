@@ -1,27 +1,14 @@
 use crate::wire::Writer;
 use crate::{Entry, Error};
 
-/// The identifier a code-mode script uses for the tool named `name`: each
-/// char a JavaScript identifier may not hold at its place becomes `_` (the
-/// first may be an ASCII letter, `_` or `$`; a later one also an ASCII
-/// digit); `""` is `_` (`Ci.of`).
-///
 /// # Errors
-///
-/// [`Error::Wire`] when `name` is past [`crate::wire::STR_MAX`] chars; else
-/// only from an inconsistent build (see [`crate::expect_core`]).
 pub fn identifier(name: &str) -> Result<String, Error> {
   let mut request = Writer::new();
   request.tag(0).str(name);
   Entry::CodemodeId.query(&mut request, crate::wire::read_string)
 }
 
-/// Whether `text` is an identifier of code mode: not empty, an ASCII letter,
-/// `_` or `$` first, then also ASCII digits (`Ci.test`).
-///
 /// # Errors
-///
-/// As [`identifier`].
 pub fn is_identifier(text: &str) -> Result<bool, Error> {
   let mut request = Writer::new();
   request.tag(1).str(text);

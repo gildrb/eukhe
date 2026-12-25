@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_keep_open_narrowed
-#
-# PROOF: the file's token is R2's (dash_stored_spec), there here, so the
-# mode decides (pa.held_some). 64 u + r leaves what r leaves by 64: each 64
-# counts one more quotient and starts the remainder again (km.shift, by
-# induction on u; km.d: the count does not change the remainder). For the
-# 63 values of 8 g + o with octal digits g, o not both 0 the remainder is
-# not 0 (kn.low, computed per digit pair), so the file is narrowed.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -14,11 +5,9 @@ import ../../laws/dash.bend as Dash
 import ./base.bend as LA
 import ./dash_stored_spec.bend as PDashStoredSpec
 
-# the file's token, read by the code, is there as R2 says
 def kon.has(+f: Da.Disk, -x: Bool, e: {Dash.sp_has(Dash.sp_stored(f)) == x : Bool}) -> {Dash.sp_has(Da.stored(f)) == x : Bool}:
   Equal.trans(Bool, Dash.sp_has(Da.stored(f)), Dash.sp_has(Dash.sp_stored(f)), x, Equal.cong(Maybe<&2, List<&2, Nat>>, Bool, z => Dash.sp_has(z), Da.stored(f), Dash.sp_stored(f), Dash.dash_stored_spec(f)), e)
 
-# the remainder by 64 does not see the counted quotient
 def km.d(n: Nat, m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Pair.snd(Nat, Nat, Nat.divmod.go(n, m, e, r)) : Nat}:
   match n:
     case 0n:
@@ -30,7 +19,6 @@ def km.d(n: Nat, m: Nat, +d: Nat, +e: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.d
         case 1n+mp:
           km.d(np, mp, d, e, 1n+r)
 
-# 64 u + r leaves what r leaves
 def km.shift(u: Nat, +r: Nat, +d: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(Nat.add(Nat.mul(u, 64n), r), 63n, d, 0n)) == Pair.snd(Nat, Nat, Nat.divmod.go(r, 63n, 0n, 0n)) : Nat}:
   match u:
     case 0n:
@@ -38,7 +26,6 @@ def km.shift(u: Nat, +r: Nat, +d: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(Nat.
     case 1n+p:
       km.shift(p, r, 1n+d)
 
-# no digit is below 0
 def kn.lt0(-G: Type, q: Nat, e: {Nat.is_lt(q, 0n) == True{} : Bool}) -> G:
   match q:
     case 0n:

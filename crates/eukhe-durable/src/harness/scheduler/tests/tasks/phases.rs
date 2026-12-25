@@ -111,7 +111,6 @@ async fn faults_a_phase_without_durable_progress_and_a_throwing_phase() {
   let document_only = one_step::<(), _, _>(
     "test.document-only",
     |_task, runtime: StepRuntime, cx: Context| async move {
-      // A commit that returns no state is not progress.
       runtime
         .commit(|_tx, _current| async { Ok(None) }, &cx)
         .await
@@ -187,7 +186,6 @@ async fn compares_checkpoints_by_value_including_arrays() {
     )
     .phase("collect", |task, runtime, cx: Context| {
       let Collect::Collect { items } = task.checkpoint;
-      // Two rounds of progress, then an equal copy of the checkpoint, which is no progress.
       let next = if items.len() < 2 {
         let mut next = items.clone();
         next.push(format!("item{}", items.len()));
@@ -237,7 +235,6 @@ struct WriterResult {
   entry_id: EntryId,
 }
 
-/// What the `write` phase read from its memos.
 #[derive(Debug, PartialEq)]
 struct MemoReads {
   before: Option<String>,
@@ -282,7 +279,6 @@ async fn commits_results_with_entries_atomically_keeps_memos_until_terminal_and_
           );
           let winners = [first?, second?];
           let after = runtime.memo::<String>("choice", &cx).await?;
-          // Memo names never resolve to inherited object properties.
           let inherited = runtime.memo::<String>("toString", &cx).await?;
           let own = runtime.memo_or("toString", &"own".to_owned(), &cx).await?;
           *lock(&memo_reads) = Some(MemoReads {
@@ -301,7 +297,6 @@ async fn commits_results_with_entries_atomically_keeps_memos_until_terminal_and_
                   .await?
                   .child("lines")?
                   .push(["wrote"])?;
-                // Task creation defaults to the task's own conversation.
                 let id = tx
                   .create_task(
                     definition,
@@ -388,7 +383,6 @@ async fn commits_results_with_entries_atomically_keeps_memos_until_terminal_and_
     lock(&answer_memos).take(),
     Some(json(r#"{"choice":"a","toString":"own"}"#))
   );
-  // A receipt has no checkpoint (its state is the outcome) and no memos.
   assert_eq!(receipt.memos, None);
   let TaskOutcome::Completed { result } = receipt.clone().decode::<WriterResult>().unwrap().outcome
   else {
@@ -534,7 +528,6 @@ async fn resumes_a_waiting_task_once_every_task_in_on_is_terminal_whatever_the_o
   harness.close(context()).await.unwrap();
 }
 
-// #10549
 #[tokio::test]
 async fn stamps_started_at_at_the_first_run_and_ended_at_when_terminal_keeping_started_at_through_a_wait(
 ) {
@@ -623,7 +616,6 @@ async fn stamps_started_at_at_the_first_run_and_ended_at_when_terminal_keeping_s
     ]
   );
 
-  // The waiter runs again at 5_000; its start stays the first run.
   set_clock(5_000.0);
   gate.resolve(());
   let settled_waiter = harness.wait_for_task(waiter_id, context()).await.unwrap();
@@ -646,8 +638,6 @@ enum Ab {
   B,
 }
 
-/// One phase observation: the phase, what it saw, and whether a value stayed
-/// the same within the phase.
 type PhaseSeen<T> = (String, T, Option<bool>);
 
 fn tool_names(snapshot: &RegistrySnapshot) -> Vec<String> {
@@ -719,7 +709,6 @@ async fn keeps_one_registry_snapshot_per_phase_and_refreshes_it_at_the_phase_bou
   harness.close(context()).await.unwrap();
 }
 
-/// TS `PingHooks`.
 #[derive(Clone)]
 struct PingHooks {
   ping: Option<Arc<dyn Fn() + Send + Sync>>,
@@ -743,7 +732,6 @@ async fn ping(
   Ok(lock(pings).clone())
 }
 
-/// One `seen` row of the agent phases test.
 type AgentSeen = (String, Vec<String>, ModelThinkingLevel, Option<bool>);
 
 #[tokio::test]
@@ -834,14 +822,12 @@ async fn resolves_the_agent_at_first_use_in_a_phase_from_its_snapshot_keeps_it_f
   let id = create(&root, &phases, &()).await;
   harness.resume().unwrap();
 
-  // Configured during the phase but before its first use: the lazy resolution reads it.
   waiting_before_use.wait().await;
   root
     .configure(thinking(ModelThinkingLevel::Low), context())
     .await
     .unwrap();
   before_use.resolve(());
-  // Configured and installed after the first use: not seen until the next phase.
   waiting_after_use.wait().await;
   add_hooks(&registry, &phases, pinger("late"), None).unwrap();
   root
@@ -920,10 +906,6 @@ async fn rejects_an_agent_wait_whose_caller_context_is_cancelled_without_affecti
   harness.close(context()).await.unwrap();
 }
 
-/// Replaces the TS settings getter that throws (JS-only): the conversation's
-/// committed `pi.agent` value does not decode, so the phase's agent
-/// resolution fails; its first caller already stopped waiting and the second
-/// caller observes the shared failure.
 #[tokio::test]
 async fn observes_a_failed_agent_resolution_whose_only_caller_stopped_waiting() {
   let resolved: Shared<Option<SessionResult<ModelThinkingLevel>>> = shared(None);
@@ -935,7 +917,6 @@ async fn observes_a_failed_agent_resolution_whose_only_caller_stopped_waiting() 
         let (caller, cancel) = with_cancel(&cx);
         cancel.cancel(Some(reason("caller gone")));
         let _ = runtime.agent(&caller).await;
-        // Let the abandoned resolution settle before the task ends.
         flush().await;
         let result = runtime.agent(&cx).await.map(|agent| agent.thinking_level);
         *lock(&resolved) = Some(result);

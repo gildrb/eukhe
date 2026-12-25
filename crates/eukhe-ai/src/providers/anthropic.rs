@@ -23,8 +23,6 @@ use crate::utils::diagnostics::Thrown;
 
 struct AnthropicApiKeyAuth;
 
-/// The non-empty value of `env_var`, read with the abort signal checked
-/// after it; `None` when the variable is absent or empty.
 async fn env_value(
   ctx: &dyn AuthContext,
   signal: &AbortSignal,
@@ -125,7 +123,6 @@ impl ApiKeyAuth for AnthropicApiKeyAuth {
   }
 }
 
-/// TS `anthropicProvider()`.
 #[must_use]
 pub fn anthropic_provider() -> Provider {
   build_provider(CreateProviderOptions {

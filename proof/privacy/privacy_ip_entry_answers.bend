@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW privacy_ip_entry_answers
-#
-# PROOF: the request reads back as the strings spelled
-# (wire_strs_round_trip), which pair back into the candidates (pen.pairs);
-# the entry's answers are the laws' (pen.answers).
-
 import Base
 import ../../bend/privacy/ip.bend as Ip
 import ../../bend/ffi_privacy.bend as FP

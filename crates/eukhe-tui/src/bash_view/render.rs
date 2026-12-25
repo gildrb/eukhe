@@ -3,9 +3,6 @@ use super::{
   Span, Theme, ThemeColor,
 };
 
-/// The table's column geometry: the command, duration, pid, and status
-/// cells sized over the rows and their header labels, with the command
-/// column taking whatever width remains.
 pub(super) struct Columns {
   command: usize,
   duration: usize,
@@ -28,16 +25,12 @@ impl Columns {
       .chain([str_width("PID")])
       .max()
       .unwrap_or(0);
-    // The status cell carries the operator's status dot beside the
-    // word (menu_panel::status_dot).
     let status = activities
       .iter()
       .map(|activity| str_width(activity.status.as_str()) + 2)
       .chain([str_width("Status")])
       .max()
       .unwrap_or(0);
-    // The fixed cells: the indent, the three two-column gaps, and
-    // the duration, pid, and status columns.
     let fixed = 2 + 2 + 2 + 2 + duration_content + pid + status;
     let command = width.saturating_sub(fixed);
     Self {
@@ -48,7 +41,6 @@ impl Columns {
     }
   }
 
-  /// The dim column header row.
   pub(super) fn header_row(&self, theme: &Theme, width: usize) -> Line {
     let mut row = vec![Span::raw("  ")];
     row.push(theme.fg_span(ThemeColor::Dim, plain_cell("Command", self.command)));
@@ -61,12 +53,6 @@ impl Columns {
     truncate_line(&row, width, "")
   }
 
-  /// One columned row: the command, the duration, the pid, and the
-  /// status word in its status color (running green, a nonzero exit
-  /// red -- failed -- everything else dim). The selected row's wash
-  /// spans the full frame width (the operator's "table fills the
-  /// width" ruling) while the columns keep their content-hug
-  /// geometry.
   pub(super) fn activity_row(
     &self,
     theme: &Theme,
@@ -114,9 +100,6 @@ impl Columns {
   }
 }
 
-/// The status state's color (the operator's color-coding directive, on
-/// the existing status vocabulary): running green, a settled nonzero
-/// exit red -- the failed state -- everything else dim.
 fn status_state(activity: &BashActivity) -> (ThemeColor, Option<i64>) {
   if activity.running() {
     return (ThemeColor::Success, None);
@@ -129,13 +112,8 @@ fn status_state(activity: &BashActivity) -> (ThemeColor, Option<i64>) {
   (color, activity.exit_code)
 }
 
-/// The drill-in's one metadata row (the operator's refined shape): pid,
-/// started, and duration joined by dim dots, with the status dot and
-/// word trailing in its state color -- the facts that frame the command,
-/// one row, not a block of labeled pairs.
 pub(super) fn metadata_row(theme: &Theme, width: usize, activity: &BashActivity) -> Line {
   let mut row = vec![Span::raw("  ")];
-  // Every optional fact has a successor: the status is always last.
   let mut fact = |label: &'static str, value: String| {
     row.push(theme.fg_span(ThemeColor::Dim, label));
     row.push(theme.fg_span(ThemeColor::Muted, value));
@@ -163,9 +141,6 @@ pub(super) fn metadata_row(theme: &Theme, width: usize, activity: &BashActivity)
   truncate_line(&row, width, "")
 }
 
-/// A dim region marker row (`...` over the region's first row while
-/// output continues above it, `v` under the last while the window
-/// sits lifted off the newest output).
 pub(super) fn marker_line(theme: &Theme, width: usize, marker: &str) -> Line {
   let line = vec![
     Span::raw("  "),
@@ -174,13 +149,10 @@ pub(super) fn marker_line(theme: &Theme, width: usize, marker: &str) -> Line {
   truncate_line(&line, width, "")
 }
 
-/// `single_line`: collapse all whitespace runs to single spaces.
 fn single_line(value: &str) -> String {
   value.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
-/// The duration cell: whole milliseconds read as a compact human word
-/// (`780ms`, `3.4s`, `2m 05s`), `--` when the wire carries none.
 pub(super) fn format_duration(duration_ms: Option<u64>) -> String {
   let Some(ms) = duration_ms else {
     return "--".to_string();

@@ -22,7 +22,7 @@ import sys
 import tempfile
 import time
 
-STALE = 10  # seconds: a lock this old is a crashed eukhe's
+STALE = 10
 
 
 def merge(saved, declared):

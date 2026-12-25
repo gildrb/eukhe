@@ -5,7 +5,6 @@ use reqwest::header::HeaderMap;
 
 use crate::types::FetchFunction;
 
-/// One request the mock received.
 #[derive(Debug, Clone)]
 pub(crate) struct Recorded {
   pub(crate) url: String,
@@ -24,7 +23,6 @@ impl Recorded {
   }
 }
 
-/// `Response.json(body, { status })`.
 pub(crate) fn json_response(status: u16, body: &JsonValue) -> reqwest::Response {
   response(
     status,
@@ -33,7 +31,6 @@ pub(crate) fn json_response(status: u16, body: &JsonValue) -> reqwest::Response 
   )
 }
 
-/// `new Response(body, { status, headers })`.
 pub(crate) fn response(status: u16, headers: &[(&str, &str)], body: String) -> reqwest::Response {
   let mut builder = http::Response::builder().status(status);
   for (name, value) in headers {
@@ -51,7 +48,6 @@ pub(crate) fn recorded(requests: &Requests) -> Vec<Recorded> {
     .clone()
 }
 
-/// A `fetch` that records each request and answers with `handler`.
 pub(crate) fn mock_fetch(
   handler: impl Fn(&Recorded) -> reqwest::Response + Send + Sync + 'static,
 ) -> (FetchFunction, Requests) {

@@ -18,7 +18,6 @@ use crate::types::SimpleStreamOptions;
 use crate::utils::diagnostics::Thrown;
 use crate::utils::retry::is_retryable_assistant_error;
 
-/// One SSE event of the fake endpoint, sent after `delay`.
 struct Paced {
   delay: Duration,
   event: serde_json::Value,
@@ -31,17 +30,8 @@ fn now(event: serde_json::Value) -> Paced {
   }
 }
 
-/// The API key of the test's client.
 const KEY: &str = "test-key";
 
-/// Reads one request; whether it is the test client's messages request
-/// (`POST /v1/messages` with [`KEY`]), read whole. The port is the host's:
-/// a connect to a port its owner (a test of this process or of another)
-/// closed reaches whichever listener reuses it, so a foreign request, or
-/// a peer that closes mid-request, is never served. The body is read too:
-/// a socket closed with request bytes still unread resets the connection,
-/// and the reset can discard the response tail the client has not read
-/// yet (macOS does), failing an answered request.
 async fn read_messages_request(socket: &mut TcpStream) -> bool {
   let mut head = Vec::new();
   let mut byte = [0_u8; 1];
@@ -71,20 +61,10 @@ async fn read_messages_request(socket: &mut TcpStream) -> bool {
   socket.read_exact(&mut body).await.is_ok()
 }
 
-/// The idle deadline of these tests. It counts from the request's start,
-/// so it also covers the setup (auth, request build, connect): far above
-/// what setup takes on a loaded machine, and far above the gaps of the
-/// fake endpoint.
 const IDLE_MS: u64 = 5_000;
 
-/// The bound of each wait of a test that should end: past the deadline,
-/// with room for a loaded machine.
 const BOUND: Duration = Duration::from_millis(4 * IDLE_MS);
 
-/// Serves the test client's one request: SSE headers, then `events`; with
-/// `stall`, the connection then stays silent and `closed` fires once the
-/// client drops it, otherwise the response ends. Returns the base URL and
-/// a receiver that fires once the response head is written.
 async fn serve_once(
   events: Vec<Paced>,
   stall: Option<oneshot::Sender<()>>,
@@ -95,7 +75,6 @@ async fn serve_once(
   let exchange = Arc::new(Mutex::new(Some((events, stall, head_sent))));
   tokio::spawn(async move {
     loop {
-      // A peer gone before its accept leaves the listener intact.
       let Ok((mut socket, _)) = listener.accept().await else {
         continue;
       };
@@ -117,10 +96,8 @@ async fn serve_once(
                     )
                     .await
                     .expect("response head");
-        // The test may have ended already.
         let _ = head_sent.send(());
         for Paced { delay, event } in events {
-          // The pacing is the stimulus: gaps between wire events.
           tokio::time::sleep(delay).await;
           let name = event["type"].as_str().expect("event type");
           let data = format!("event: {name}\ndata: {event}\n\n");
@@ -220,8 +197,6 @@ fn message_start() -> serde_json::Value {
 async fn a_stream_silent_after_its_headers_fails_as_a_retryable_stall_and_drops_the_connection() {
   let (closed, connection_closed) = oneshot::channel();
   let (base_url, mut head) = serve_once(vec![now(message_start())], Some(closed)).await;
-  // A foreign request reaching the port first (another test's connect to
-  // a port it saw closed) is not served.
   let mut stranger = TcpStream::connect(base_url.trim_start_matches("http://"))
     .await
     .expect("connect");
@@ -230,8 +205,6 @@ async fn a_stream_silent_after_its_headers_fails_as_a_retryable_stall_and_drops_
     .await
     .expect("foreign request");
   let (models, model) = models_at(&base_url);
-  // Without the deadline the stream never ends; the guard turns that hang
-  // into a failure.
   let message = tokio::time::timeout(BOUND, models.complete_simple(&model, hello(), options()))
     .await
     .expect("the stalled stream ends");
@@ -259,8 +232,6 @@ async fn a_stream_silent_after_its_headers_fails_as_a_retryable_stall_and_drops_
 
 #[tokio::test(flavor = "multi_thread")]
 async fn provider_events_without_content_hold_a_stream_open_past_the_deadline() {
-  // A usage-only `message_delta` is a provider event with no stream
-  // event of its own (like a Responses `response.in_progress`).
   let usage = || Paced {
     delay: Duration::from_millis(IDLE_MS / 5),
     event: json!({"type": "message_delta", "delta": {}, "usage": {"output_tokens": 0}}),

@@ -109,7 +109,6 @@ async fn maps_public_bool_questions_and_answers_to_typesafe_noul_values() {
   assert_eq!(payload["questions"]["category"]["type"], "choice");
   assert_eq!(payload["questions"]["satisfaction"]["type"], "score");
   assert_eq!(payload["questions"]["approved"]["type"], "noul");
-  // System One has no temperature field; the option is ignored.
   assert!(payload.get("temperature").is_none());
   assert_eq!(requests[0].header("authorization"), Some("Bearer secret"));
   assert_eq!(requests[0].url, "https://api.typesafe.ai/v1/systemone");
@@ -142,7 +141,6 @@ async fn maps_public_bool_questions_and_answers_to_typesafe_noul_values() {
 #[tokio::test]
 async fn posts_openrouter_system_one_requests_to_its_typesafe_compatible_endpoint() {
   let (fetch, requests) = mock_fetch(|_| {
-    // Response shape observed from the live OpenRouter endpoint.
     json_response(
       200,
       &json!({
@@ -171,7 +169,6 @@ async fn posts_openrouter_system_one_requests_to_its_typesafe_compatible_endpoin
     result.answers["approved"],
     ClassifierAnswer::Bool { probability: 0.95 }
   );
-  // Priced from the catalog like chat usage; matches OpenRouter's reported cost.
   assert!((result.usage.expect("usage").cost.total - 0.000_012_936).abs() < 5e-13);
 }
 
@@ -298,8 +295,6 @@ async fn reports_request_timeouts_separately_from_caller_cancellation() {
   );
 }
 
-/// Rust `fetch` has no per-request signal object; the observable equivalent
-/// is that the second attempt runs (and succeeds) under its own timeout.
 #[tokio::test]
 async fn creates_a_fresh_timeout_for_every_retry_attempt() {
   let attempts = Arc::new(AtomicUsize::new(0));
@@ -336,7 +331,6 @@ async fn returns_malformed_responses_as_classifier_errors() {
     .error_message
     .expect("message")
     .contains("did not return an answer for category"));
-  // The request was billed, so its usage is kept.
   let usage = result.usage.expect("usage");
   assert_eq!((usage.input, usage.output), (10, 2));
 }

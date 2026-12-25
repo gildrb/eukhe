@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW tx_committed_inert
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
 import ../base/logic/logic.bend as LLogicLogic
 
-# Committed blocks are inert
 def ps.app_assoc(xs: List<&2, Sc.Blk>, -ys: List<&2, Sc.Blk>, -zs: List<&2, Sc.Blk>) -> {List.append(&2, Sc.Blk, List.append(&2, Sc.Blk, xs, ys), zs) == List.append(&2, Sc.Blk, xs, List.append(&2, Sc.Blk, ys, zs)) : List<&2, Sc.Blk>}:
   match xs:
     case Nil{}:
@@ -18,7 +15,6 @@ def ps.bcons(-x: Sc.Blk, -a: List<&2, Sc.Blk>, -b: List<&2, Sc.Blk>, e: {a == b 
   %e : {x <> a == x <> _ : List<&2, Sc.Blk>}
   {==}
 
-# a committed block heads the edit unchanged, hit or not
 def ps.edit_comm(+i: Nat, +l: Nat, L: List<&2, Sc.Blk>, +x: Nat, +g: Maybe<&2, Nat>, h: Bool) -> {Sc.edit.go(Sc.Blk{i, Sc.Comm{}, l} <> L, x, g, h) == Sc.Blk{i, Sc.Comm{}, l} <> Sc.edit.go(L, x, g, Sc.bid.at(L, x)) : List<&2, Sc.Blk>}:
   match g h:
     case None{} True{}:

@@ -2,41 +2,6 @@ import Base
 import ./wire.bend as W
 import ./cvar.bend as Cv
 
-# ffi_cvar_layers: the resolution of the cvars (bend/cvar.bend `refusal`,
-# `value`, `layered`, `tog`, `check`, `written`, `document`) as an entry
-# of the compiled Bend core. Entry 6 (bend/ffi_cvar.bend) keeps the
-# expansion and the presses: its laws pin its answer to every input.
-#
-# Wire (crates/eukhe-bend/WIRE.md):
-#   Val   = 0 VNat (Nat) | 1 VBool (Bool)
-#   Ty    = 0 TNat | 1 TBool
-#   Scope = 0 Global | 1 Local
-#   Decl  = a record (id: Nat, ty: Ty, scope: Scope, persist: Bool,
-#           replicate: Bool, init: Val)
-#   Bind  = a record (id: Nat, val: Val)
-#   Ag    = a record (profile: List<Bind>, sets: List<Bind>)
-#   Layer = 0 Config | 1 Agent
-#   Flag  = 0 Persist | 1 Replicate
-# Request: a tag, then
-#   0  registry: the declarations (List<Decl>)
-#   1  values: the declarations, config.cfg (List<Bind>), the family
-#      chain, root first (List<Ag>)
-#   2  toggle: the declarations, config.cfg, the family, the Layer, the id
-#   3  check: the declarations, the Layer, the set (Bind)
-#   4  written: the declarations, the agent's sets (List<Bind>), the Flag
-#   5  document: the declarations, the merged document's sets, the global
-#      document's sets (List<Bind> each)
-# Reply:
-#   0  0 accept | 1 then an id declared twice | 2 then the id of a default
-#      of the wrong type (the first declaration the registry drops)
-#   1  a count, then per declaration in order its value and the value a
-#      layer sets (Maybe<Val> each)
-#   2  0 undeclared | 1 Global | 2 not a Bool | 3 then the Bind that flips
-#   3  0 undeclared | 1 Global | 2 a value of the wrong type | 3 valid
-#   4  the sets written (List<Bind>)
-#   5  the config sets of the document (List<Bind>)
-# Any other input, or input left over: the error form.
-
 type Ask is Data:
   AskRegistry{decls: List<&2, Cv.Decl>}
   AskValues{decls: List<&2, Cv.Decl>, cfg: List<&2, Cv.Bind>, fam: List<&2, Cv.Ag>}
@@ -44,9 +9,6 @@ type Ask is Data:
   AskCheck{decls: List<&2, Cv.Decl>, layer: Cv.Layer, set: Cv.Bind}
   AskWritten{decls: List<&2, Cv.Decl>, sets: List<&2, Cv.Bind>, flag: Cv.Flag}
   AskDocument{decls: List<&2, Cv.Decl>, merged: List<&2, Cv.Bind>, global: List<&2, Cv.Bind>}
-
-# Decoding
-# --------
 
 def get_val.nat(r: W.Dec<Nat>) -> W.Dec<Cv.Val>:
   match r:
@@ -145,7 +107,6 @@ def get_flag.go(r: W.Dec<Nat>) -> W.Dec<Cv.Flag>:
     case W.Bad{}:
       W.Bad{}
 
-# a declaration, field by field
 def get_decl.init(i: Nat, t: Cv.Ty, c: Cv.Scope, p: Bool, q: Bool, r: W.Dec<Cv.Val>) -> W.Dec<Cv.Decl>:
   match r:
     case W.Got{v, s}:
@@ -198,7 +159,6 @@ def get_decls.cons(d: Cv.Decl, r: W.Dec<List<&2, Cv.Decl>>) -> W.Dec<List<&2, Cv
     case W.Bad{}:
       W.Bad{}
 
-# n more declarations after the one cur answers
 def get_decls.go(n: Nat, cur: W.Dec<Cv.Decl>) -> W.Dec<List<&2, Cv.Decl>>:
   match n:
     case 0n:
@@ -214,7 +174,6 @@ def get_decls.go(n: Nat, cur: W.Dec<Cv.Decl>) -> W.Dec<List<&2, Cv.Decl>>:
         case W.Bad{}:
           W.Bad{}
 
-# a list of declarations, its count read
 def get_decls(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Decl>>:
   match r:
     case W.Got{n, s}:
@@ -226,7 +185,6 @@ def get_decls(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Decl>>:
     case W.Bad{}:
       W.Bad{}
 
-# a set
 def get_bind.val(i: Nat, r: W.Dec<Cv.Val>) -> W.Dec<Cv.Bind>:
   match r:
     case W.Got{v, s}:
@@ -251,7 +209,6 @@ def get_binds.cons(b: Cv.Bind, r: W.Dec<List<&2, Cv.Bind>>) -> W.Dec<List<&2, Cv
     case W.Bad{}:
       W.Bad{}
 
-# n more sets after the one cur answers
 def get_binds.go(n: Nat, cur: W.Dec<Cv.Bind>) -> W.Dec<List<&2, Cv.Bind>>:
   match n:
     case 0n:
@@ -267,7 +224,6 @@ def get_binds.go(n: Nat, cur: W.Dec<Cv.Bind>) -> W.Dec<List<&2, Cv.Bind>>:
         case W.Bad{}:
           W.Bad{}
 
-# a list of sets, its count read
 def get_binds(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Bind>>:
   match r:
     case W.Got{n, s}:
@@ -279,7 +235,6 @@ def get_binds(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Bind>>:
     case W.Bad{}:
       W.Bad{}
 
-# an agent: its profile, then its own sets
 def get_ag.sets(p: List<&2, Cv.Bind>, r: W.Dec<List<&2, Cv.Bind>>) -> W.Dec<Cv.Ag>:
   match r:
     case W.Got{ss, s}:
@@ -304,7 +259,6 @@ def get_ags.cons(a: Cv.Ag, r: W.Dec<List<&2, Cv.Ag>>) -> W.Dec<List<&2, Cv.Ag>>:
     case W.Bad{}:
       W.Bad{}
 
-# n more agents after the one cur answers
 def get_ags.go(n: Nat, cur: W.Dec<Cv.Ag>) -> W.Dec<List<&2, Cv.Ag>>:
   match n:
     case 0n:
@@ -320,7 +274,6 @@ def get_ags.go(n: Nat, cur: W.Dec<Cv.Ag>) -> W.Dec<List<&2, Cv.Ag>>:
         case W.Bad{}:
           W.Bad{}
 
-# a family chain, its count read
 def get_ags(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Ag>>:
   match r:
     case W.Got{n, s}:
@@ -331,9 +284,6 @@ def get_ags(r: W.Dec<Nat>) -> W.Dec<List<&2, Cv.Ag>>:
           get_ags.go(m, get_ag(s))
     case W.Bad{}:
       W.Bad{}
-
-# The requests
-# ------------
 
 def get_reg(r: W.Dec<List<&2, Cv.Decl>>) -> W.Dec<Ask>:
   match r:
@@ -485,12 +435,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_val(v: Cv.Val, rest: String) -> String:
   match v:
@@ -552,7 +498,6 @@ def put_check(c: Cv.Check, rest: String) -> String:
     case Cv.CkFine{}:
       W.put_nat(3n, rest)
 
-# per declaration of xs: the value of its cvar, then the value a layer sets
 def put_values.items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&2, Cv.Bind>, +fam: List<&2, Cv.Ag>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -561,10 +506,6 @@ def put_values.items(xs: List<&2, Cv.Decl>, +ds: List<&2, Cv.Decl>, +cfg: List<&
       +x = Cv.Decl.id(d)
       put_mval(Cv.value(ds, cfg, fam, x), put_mval(Cv.layered(ds, cfg, fam, x), put_values.items(t, ds, cfg, fam, rest)))
 
-# The entry
-# ---------
-
-# the answer to a request
 def answer(a: Ask) -> String:
   match a:
     case AskRegistry{ds}:
@@ -597,6 +538,5 @@ def run(r: W.Dec<Ask>) -> String:
     case W.Bad{}:
       fail()
 
-# a request in, its answer out
 def ffi(input: String) -> String:
   run(get_ask(input))

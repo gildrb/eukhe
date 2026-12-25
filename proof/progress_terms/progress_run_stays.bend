@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_run_stays
-#
-# PROOF: by unfolding; a stopped run by cases on the continuations
-# (pgt.run_stop).
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

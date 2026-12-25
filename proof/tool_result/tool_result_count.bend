@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tool_result_count
-#
-# PROOF: the blocks sent are the spec's (tool_result_spec), which sends
-# one block per block (tc.go, by induction).
-
 import Base
 import ../../bend/tool_result.bend as Tr
 import ../../spec/harness/tool_result.bend as S

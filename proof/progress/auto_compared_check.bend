@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW auto_compared_check
-
 import Base
 import ../../laws/progress.bend as Progress
 import ../../bend/progress.bend as Pr

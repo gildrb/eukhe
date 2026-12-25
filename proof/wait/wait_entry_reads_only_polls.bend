@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wait_entry_reads_only_polls
-# Whatever the stepper's poll decoder reads is three spelled Bools, then
-# its rest (wire_bool_exact, Bool by Bool). Nothing read, or a rest that
-# is not empty, answers the malformed-poll error, which the premise
-# excludes; a poll read whole is the input's spelling.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt
@@ -12,7 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wait.bend as WaitLaws
 import ./base.bend as LA
 
-# a poll, then rest, spelled
 def rp.sp(r: Wt.Polled, rest: String) -> String:
   match r:
     case Wt.Polled{w, c, l}:
@@ -49,13 +42,11 @@ def rp.go(-s: String, d: Wr.Dec<Bool>, inv: LA.wr.Bool(s, d)) -> rp.Poll(s, FWt.
 def rp.G(s: String) -> Type:
   Sigma<&1, &1, Wt.Polled, r => {s == WaitLaws.ww_spell(r) : String}>
 
-# a poll read whole is the input's spelling
 def rp.done(-s: String, r: Wt.Polled, pre: {s == rp.sp(r, "") : String}) -> rp.G(s):
   match r:
     case Wt.Polled{w, c, l}:
       (Wt.Polled{w, c, l}, pre)
 
-# a poll read with input left over answers the error form
 def rp.fin(-s: String, +w: Wt.W, +r: Wt.Polled, rest: String, pre: {s == rp.sp(r, rest) : String}, ok: {LawsBase.wire_opens_err(WaitLaws.ww_reply(FWt.step.end(Wr.end(rest), w, r))) == False{} : Bool}) -> rp.G(s):
   match rest:
     case SNil{}:

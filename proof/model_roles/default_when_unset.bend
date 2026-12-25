@@ -1,12 +1,8 @@
-# eukhe: the proof of LAW default_when_unset
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles
 import ./base.bend as LA
 
-# with the all-roles setting unset, a role without its own setting takes
-# its default, whether or not it takes a chat model
 def pmr.fill_unset(b: Bool) -> {Mr.fill(b, Mr.Unset{}) == Mr.Default{} : Mr.Src}:
   match b:
     case True{}:

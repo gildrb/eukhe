@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW wire_strs_round_trip
-#
-# PROOF of LAW wire_strs_round_trip: the count fits, so it reads back
-# (wire_nat_round_trip); then the item loop reads each string back
-# (wire_str_round_trip), leaving the spelling of the next one, and the
-# last leaves rest (induction on the list).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -12,7 +5,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 
-# the item loop reads back x then t
 def ws_strs_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {LawsBase.wire_strs_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, t), Wr.get_str(Wr.put_str(x, LawsBase.wire_spell_strs.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}:
   match t:
     case Nil{}:

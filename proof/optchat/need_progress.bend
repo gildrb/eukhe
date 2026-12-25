@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW need_progress
-# The scan of the whole view (LAP.pc.scan, proof/optchat/base/scan.bend)
-# from message 0: the view tiles the chat (view_covers).
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../bend/optchat/bits.bend as OBits

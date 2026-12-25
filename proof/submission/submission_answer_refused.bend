@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW submission_answer_refused
-
 import Base
 import ../../bend/submission.bend as Sb
 import ../../bend/ffi_submission.bend as FSb
@@ -12,8 +10,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ../../laws/submission.bend as Submission
 import ./base.bend as LASubmission
-
-# PROOF of LAW submission_answer_refused: case on the submission: a settled one or a placed input contradicts a premise; a queued input or write refuses by computation.
 
 def Submission.submission_answer_refused(s, a, open, np):
   match s:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auth_read_left_over
-# The request with input after it reads back with that input left
-# (LAR.ar.spell_app, LAR.ar.spell_go); input left is refused.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../bend/ffi_auth_read.bend as FR

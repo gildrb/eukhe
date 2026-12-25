@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW mcp_url_case
-#
-# PROOF: the hosts read alike (mc.k1): up to the changed char the `[` drop and, after it, the `]` drop and the lowercasing treat both texts the same, and the two chars lower alike (mc.k2).
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl
 import ./base/text.bend as LT
 
-# the lowercased text after the trailing `]`s drop, of x then u b and x then l b
 def mc.k2.at(g: Bool, r1: String, r2: String, +c: Char, e: {String.to_lower(r1) == String.to_lower(r2) : String}) -> {String.to_lower(Mu.drop_close.at(g, c, r1)) == String.to_lower(Mu.drop_close.at(g, c, r2)) : String}:
   match g:
     case False{}:
@@ -43,7 +38,6 @@ def mc.k1.at(g: Bool, +c: Char, +r: String, +u: Char, +l: Char, +b: String, same
     case False{}:
       mc.k2(SCon{c, r}, u, l, b, same, nuc, nlc)
 
-# the host as read, of a then u b and a then l b
 def mc.k1(a: String, +u: Char, +l: Char, +b: String, +same: {Char.to_lower(u) == Char.to_lower(l) : Char}, nuo: {Char.is_eq(u, '[') == False{} : Bool}, nlo: {Char.is_eq(l, '[') == False{} : Bool}, +nuc: {Char.is_eq(u, ']') == False{} : Bool}, +nlc: {Char.is_eq(l, ']') == False{} : Bool}) -> {Mu.bare(String.append(a, SCon{u, b})) == Mu.bare(String.append(a, SCon{l, b})) : String}:
   match a:
     case SNil{}:

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW loop_records_evidence
-#
-# PROOF: the event is the loop's own (lb.judging_mine); lb.records splits the
-# condition and the evidence under both premises (lb.When): a confirmed and a
-# broken check end with Check{i, ev}; a refuted one advances with it, and an
-# advance keeps it (lb.adv_last); no condition and a cancelled check are
-# excluded by the premises.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

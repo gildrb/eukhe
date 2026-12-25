@@ -1,6 +1,3 @@
-//! Close, reopen, and continue where a task stopped.
-//! Run from the workspace:
-//!   cargo run -p eukhe-durable --example 13-recovery
 use std::io::Write;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -38,11 +35,8 @@ enum TickerState {
   Tick { n: u64 },
 }
 
-/// Lines the task prints. The task runs on the Harness's tokio tasks, so it
-/// collects its lines here and `run` writes them to `out` in order.
 type Printed = Arc<Mutex<Vec<String>>>;
 
-/// TS `reachedTick`: armed during the first run, fired at tick 2.
 type TickTwo = Arc<Mutex<Option<oneshot::Sender<()>>>>;
 
 fn ticker_task(
@@ -77,10 +71,6 @@ fn ticker_task(
       let tick_two = Arc::clone(&tick_two);
       async move {
         let TickerState::Tick { n } = task.checkpoint;
-        // Save the intent before the effect. A memo keeps the first
-        // value written under its name, so if the process dies after
-        // printing but before the next checkpoint is saved, the rerun
-        // sees the memo and does not print the same tick twice.
         let name = format!("printed-{n}");
         if runtime.memo::<bool>(&name, &task_context).await?.is_none() {
           runtime.memo_or(&name, &true, &task_context).await?;
@@ -95,18 +85,10 @@ fn ticker_task(
             .unwrap_or_else(PoisonError::into_inner)
             .take();
           if let Some(reached) = armed {
-            // The receiver is alive until `run` closes the
-            // first Harness.
             let _ = reached.send(());
-            // TS closes the Harness in the same turn of the event
-            // loop, before this phase's next commit runs. Tokio
-            // runs this phase in parallel with `run`, so wait for
-            // the close to signal the invocation; the commit
-            // below then rejects as TS's does.
             runtime.signal().cancellation_token().cancelled().await;
           }
         }
-        // Save the outcome: the next tick, or the final result.
         let to = task.input.to;
         runtime
           .commit(
@@ -126,9 +108,6 @@ fn ticker_task(
             &task_context,
           )
           .await?;
-        // Wait a little between ticks. Closing the Harness cancels
-        // this wait; the checkpoint saved above is where the next
-        // Harness continues.
         runtime.sleep(runtime.now()? + 50.0, &task_context).await
       }
     }),
@@ -161,11 +140,7 @@ fn flush(out: &mut (dyn Write + Send), printed: &Printed) -> std::io::Result<()>
   Ok(())
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-///
-/// The first step that fails.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -173,9 +148,6 @@ pub async fn run(
 ) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
 
-  // Everything a task needs to continue is in storage, so a new Harness
-  // over the same storage picks up where the last one stopped. This
-  // example keeps its storage in JSONL files so it survives closing.
   let directory = tempfile::Builder::new()
     .prefix("pi-durable-example-")
     .tempdir()?;
@@ -191,9 +163,6 @@ pub async fn run(
     ..Extension::named("ticker")
   }))?;
 
-  // First run: start counting to 5, and close the Harness right after tick
-  // 2 is printed, before its next checkpoint is saved. That is the same
-  // situation as a crash between the effect and saving its outcome.
   let first_run = open(storage_path, &registry).await?;
   let definition = ticker.as_definition_ref();
   let input = to_json(&TickerInput { to: 5 })?;
@@ -224,8 +193,6 @@ pub async fn run(
   first_run.close(context).await?;
   flush(out, &printed)?;
 
-  // Read the saved record through a Harness that never resumes, so nothing
-  // runs.
   let reader = open(storage_path, &registry).await?;
   let saved = reader
     .get_task(ticker_id, context)
@@ -242,9 +209,6 @@ pub async fn run(
     to_json(&saved.state)?
   )?;
 
-  // Second run: nothing to restart by hand. Waiting for the unfinished task
-  // enables scheduling and continues it. Tick 2 runs again because its
-  // outcome was never saved, but its memo says it was already printed.
   let second_run = open(storage_path, &registry).await?;
   let counted = second_run.wait_for_task(ticker_id, context).await?;
   flush(out, &printed)?;

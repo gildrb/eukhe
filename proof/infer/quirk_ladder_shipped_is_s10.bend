@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW quirk_ladder_shipped_is_s10
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 import ../base/effort.bend as LEffort
 
-# with the shipped default ladder, the ladder rule keeps what S10 keeps
 def pq.lad_ship_e(e: Ef.Ent, l: Ef.Lv) -> {If.lad.keep(l, e, If.Defaults.reasoning(If.lad.shipped())) == Ef.keep.e(l, e) : Bool}:
   match e l:
     case Ef.Null{} _:

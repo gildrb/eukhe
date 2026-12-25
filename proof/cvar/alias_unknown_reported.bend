@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW alias_unknown_reported
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar

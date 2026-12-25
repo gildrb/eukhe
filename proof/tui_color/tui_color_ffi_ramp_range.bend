@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tui_color_ffi_ramp_range
-# The request reads back whole (LA.tcf.dec); the range check fails (the
-# premise), and the reply is the range error.
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/tui_color.bend as TC

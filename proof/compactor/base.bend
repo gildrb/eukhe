@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area compactor share
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
@@ -56,7 +54,6 @@ def pc.and_true(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : 
 def pc.lt_self(+x: Nat) -> {Nat.is_lt(x, 1n+x) == True{} : Bool}:
   pc.lt_succ_of_le(x, x, LNat.le_refl(x))
 
-# an outcome that counts lowers a pending line's weight
 def pc.after_falls(n: Nat, o: C.Outcome, +m: Nat, lands: {C.Outcome.lands(o) == True{} : Bool}) -> {Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{n}, o)), m), Nat.add(1n+n, m)) == True{} : Bool}:
   match n o:
     case +p C.Built{}:
@@ -70,7 +67,6 @@ def pc.after_falls(n: Nat, o: C.Outcome, +m: Nat, lands: {C.Outcome.lands(o) == 
     case p C.Stopped{}:
       LLogicLogic.absurd({Nat.is_lt(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{p}, C.Stopped{})), m), Nat.add(1n+p, m)) == True{} : Bool}, lands)
 
-# and no outcome raises it
 def pc.after_holds(n: Nat, o: C.Outcome, +m: Nat) -> {Nat.is_le(Nat.add(C.Pend.weight(C.Pend.after(C.Owed{n}, o)), m), Nat.add(1n+n, m)) == True{} : Bool}:
   match n o:
     case +p C.Built{}:
@@ -125,9 +121,6 @@ def pc.settle_bounded(es: List<&2, C.End>, +ps: List<&2, C.Pend>) -> {Nat.is_le(
       +lands = C.Outcome.lands(o)
       pc.bounded_step(Bool.and(due, lands), C.hits(rest, next), C.measure(C.run(rest, next)), C.measure(next), C.measure(ps), pc.settle_bounded(rest, next), pc.settle_holds(ps, k, o), +both => pc.settle_falls(ps, k, o, LLogicBool.and_l(due, lands, both), LLogicBool.and_r(due, lands, both)))
 
-# (H2) Need first
-# ---------------
-
 def pc.needed_cons(+info: OInfo.Info, +h: ONode.Node, +v: List<&2, ONode.Node>, ns: List<&2, ONode.Node>, +e: {C.needed(info, v, ns) == True{} : Bool}) -> {C.needed(info, h <> v, ns) == True{} : Bool}:
   match ns:
     case Nil{}:
@@ -164,14 +157,6 @@ def pc.cand_ok(v: List<&2, ONode.Node>, +info: OInfo.Info, +busy: List<&2, ONode
 def pc.need_first(+cfg: OState.Cfg, +s: OState.St) -> {C.needed(OState.St.info(s), OState.St.view(s), OQueue.cands.need(cfg, s)) == True{} : Bool}:
   pc.cand_ok(OState.St.view(s), OState.St.info(s), OState.St.busy(s), OState.Cfg.jobs(cfg), 0n, Nat.sub(OState.Cfg.jobs(cfg), List.length(&2, ONode.Node, OState.St.busy(s))))
 
-# (H1) A line after the replies it asked again on
-# -----------------------------------------------
-# Over replies the line asks again after (Compactor.asks), line.go takes
-# one more call per reply, keeps each as the best reply, and goes on with
-# the rest from the last of them (lp.go); the best reply it holds then
-# is past the node and its length is its bytes (lp.Lk, lp.lk).
-
-# a text's Text.len is its bytes
 def lp.len(t: List<&2, C.W>) -> {C.Text.len(t) == Compactor.bytes(t) : Nat}:
   match t:
     case Nil{}:
@@ -191,7 +176,6 @@ def lp.len(t: List<&2, C.W>) -> {C.Text.len(t) == Compactor.bytes(t) : Nat}:
           %lp.len(rest) : {4n+C.Text.len(rest) == 4n+_ : Nat}
           {==}
 
-# the best reply a line holds: its length is its bytes, past the node
 def lp.Lk(node: Nat, b: Maybe<&2, List<&2, C.W>>, bl: Nat) -> Type:
   match b:
     case None{}:
@@ -200,7 +184,6 @@ def lp.Lk(node: Nat, b: Maybe<&2, List<&2, C.W>>, bl: Nat) -> Type:
       +n = Compactor.bytes(a)
       {bl == n : Nat} & {Nat.is_lt(node, n) == True{} : Bool}
 
-# the best reply's length after the replies ps
 def lp.bl(ps: List<&2, C.Reply>, bl: Nat) -> Nat:
   match ps:
     case Nil{}:
@@ -212,7 +195,6 @@ def lp.bl(ps: List<&2, C.Reply>, bl: Nat) -> Nat:
         case C.Says{ws}:
           lp.bl(rest, C.Text.len(ws))
 
-# k more calls
 def lp.plus(x: C.Line, k: Nat) -> C.Line:
   match x:
     case C.Line{c, l}:
@@ -244,13 +226,11 @@ def lp.add_zero(k: Nat) -> {Nat.add(k, 0n) == k : Nat}:
       %lp.add_zero(p) : {1n+Nat.add(p, 0n) == 1n+_ : Nat}
       {==}
 
-# a line that ends at its next call, after k calls before it
 def lp.plus_one(x: C.Line, +l: Maybe<&2, List<&2, C.W>>, +k: Nat, e: {x == C.Line{1n, l} : C.Line}) -> {lp.plus(x, k) == C.Line{1n+k, l} : C.Line}:
   %Equal.sym(C.Line, x, C.Line{1n, l}, e) : {lp.plus(_, k) == C.Line{1n+k, l} : C.Line}
   %lp.add_one(k) : {C.Line{Nat.add(k, 1n), l} == C.Line{_, l} : C.Line}
   {==}
 
-# a reply past the node, shorter than the best: the line asks again
 def lp.next(fit: Bool, less: Bool, -ws: List<&2, C.W>, -node: Nat, -b: Maybe<&2, List<&2, C.W>>, -input: List<&2, C.W>, -rec: C.Line, ef: {fit == False{} : Bool}, el: {less == True{} : Bool}) -> {C.line.next(fit, less, ws, node, b, input, rec) == C.Line.more(rec) : C.Line}:
   match fit less:
     case True{} y:
@@ -260,12 +240,10 @@ def lp.next(fit: Bool, less: Bool, -ws: List<&2, C.W>, -node: Nat, -b: Maybe<&2,
     case False{} True{}:
       {==}
 
-# a text past the node does not fit it
 def lp.over(+node: Nat, +t: List<&2, C.W>, e: {Nat.is_lt(node, Compactor.bytes(t)) == True{} : Bool}) -> {Nat.is_le(C.Text.len(t), node) == False{} : Bool}:
   %Equal.sym(Nat, C.Text.len(t), Compactor.bytes(t), lp.len(t)) : {Nat.is_le(_, node) == False{} : Bool}
   LNat.lt_not_le(node, Compactor.bytes(t), e)
 
-# a reply below the best reply is shorter than it
 def lp.less(-node: Nat, b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +t: List<&2, C.W>, lk: lp.Lk(node, b, bl), e: {Compactor.below(b, Compactor.bytes(t)) == True{} : Bool}) -> {C.shorter(C.Text.len(t), b, bl) == True{} : Bool}:
   match b:
     case None{}:
@@ -276,7 +254,6 @@ def lp.less(-node: Nat, b: Maybe<&2, List<&2, C.W>>, +bl: Nat, +t: List<&2, C.W>
       %Equal.sym(Nat, C.Text.len(t), Compactor.bytes(t), lp.len(t)) : {Nat.is_lt(_, Compactor.bytes(a)) == True{} : Bool}
       e
 
-# no reply past the node is empty
 def lp.empty(-G: Type, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, -more: List<&2, C.Reply>, go: {Compactor.asks(C.Says{Nil{}} <> more, node, b) == True{} : Bool}) -> G:
   +e1 = LLogicBool.and_l(Bool.and(Nat.is_lt(node, 0n), Compactor.below(b, 0n)), Compactor.asks(more, node, Some{Nil{}}), go)
   +e2 = LLogicBool.and_l(Nat.is_lt(node, 0n), Compactor.below(b, 0n), e1)
@@ -308,8 +285,6 @@ def lp.go(ps: List<&2, C.Reply>, +T: Nat, +node: Nat, +b: Maybe<&2, List<&2, C.W
                 lp.next(Nat.is_le(C.Text.len(w <> t), node), C.shorter(C.Text.len(w <> t), b, bl), w <> t, node, b, input, rec, lp.over(node, w <> t, eo), lp.less(node, b, bl, w <> t, lk, eb)),
                 Equal.trans(C.Line, C.Line.more(rec), C.Line.more(lp.plus(X, k)), lp.plus(X, 1n+k), Equal.cong(C.Line, C.Line, z => C.Line.more(z), rec, lp.plus(X, k), ih), lp.more_plus(X, k)))
 
-# after the replies, the best reply the line holds is still past the
-# node, its length its bytes
 def lp.lk(ps: List<&2, C.Reply>, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: Nat, lk: lp.Lk(node, b, bl), +go: {Compactor.asks(ps, node, b) == True{} : Bool}) -> lp.Lk(node, Compactor.last_said(ps, b), lp.bl(ps, bl)):
   match ps:
     case Nil{}:
@@ -329,8 +304,6 @@ def lp.lk(ps: List<&2, C.Reply>, +node: Nat, +b: Maybe<&2, List<&2, C.W>>, +bl: 
               +ga = LLogicBool.and_r(Bool.and(Nat.is_lt(node, n), Compactor.below(b, n)), Compactor.asks(more, node, Some{w <> t}), go)
               lp.lk(more, node, Some{w <> t}, C.Text.len(w <> t), (lp.len(w <> t), eo), ga)
 
-# a line with no tries left after the replies ends with the best one, else
-# the input, cut
 def lp.end(+node: Nat, b: Maybe<&2, List<&2, C.W>>, -input: List<&2, C.W>) -> {C.line.end(node, b, input) == C.cut(Compactor.or_input(b, input), node) : List<&2, C.W>}:
   match b:
     case None{}:

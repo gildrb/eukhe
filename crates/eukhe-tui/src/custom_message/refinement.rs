@@ -7,7 +7,6 @@ use crate::{Line, Span};
 use serde::Deserialize;
 use serde_json::Value;
 
-/// One refinement's message scope (`details.scope`).
 #[derive(Debug, Clone, Copy, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum Scope {
@@ -24,7 +23,6 @@ impl Scope {
   }
 }
 
-/// One edit's action (`edits[].action`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum EditAction {
@@ -34,7 +32,6 @@ enum EditAction {
 }
 
 impl EditAction {
-  /// Infinitive, result verb, and edit heading.
   fn verbs(self) -> (&'static str, &'static str, &'static str) {
     match self {
       Self::Create => ("create", "created", "Created"),
@@ -44,7 +41,6 @@ impl EditAction {
   }
 }
 
-/// The required envelope of a refinement outcome's details.
 #[derive(Deserialize)]
 struct OutcomeHead<'a> {
   #[serde(borrow)]
@@ -52,7 +48,6 @@ struct OutcomeHead<'a> {
   scope: Scope,
 }
 
-/// The required fields of one edit.
 #[derive(Deserialize)]
 struct EditHead<'a> {
   action: EditAction,
@@ -63,8 +58,6 @@ struct EditHead<'a> {
   applied: bool,
 }
 
-/// One decoded edit: its typed head over the raw entry, whose
-/// `before`/`after`/field values stay opaque display data.
 struct Edit<'a> {
   action: EditAction,
   kind: &'a str,
@@ -86,8 +79,6 @@ impl<'a> Edit<'a> {
   }
 }
 
-/// TS `isRefinementOutcomeMessage` (summary + scope + applied-edit list)
-/// with the full outcome shape; malformed payloads render the notice.
 pub(super) fn refinement_outcome_entry(
   content: &eukhe_types::ai::UserContent,
   details: &Value,
@@ -136,7 +127,6 @@ pub(super) fn refinement_outcome_entry(
   }))
 }
 
-/// TS `refinementHeader`: the outcome line over the applied edit list.
 fn refinement_outcome_line(edits: &[Edit<'_>], rollback_of: Option<&str>) -> String {
   let (unchanged, operation, partial) = if rollback_of.is_some() {
     ("Harness rollback", "Harness rollback", "rolled back")
@@ -163,8 +153,6 @@ fn refinement_outcome_line(edits: &[Edit<'_>], rollback_of: Option<&str>) -> Str
   if !edits.iter().all(|edit| edit.kind == first.kind) {
     return format!("Harness refined - {count} edits applied");
   }
-  // TS: `memory` pluralizes to `memories`, every other kind just
-  // appends `s`; mixed actions collapse to `changed`.
   let action = if edits.iter().all(|edit| edit.action == first.action) {
     let (_, past, _) = first.action.verbs();
     past
@@ -178,8 +166,6 @@ fn refinement_outcome_line(edits: &[Edit<'_>], rollback_of: Option<&str>) -> Str
   }
 }
 
-/// TS `editLabel`/`editFieldRows` for one edit; `editScope(edit, fallback)`
-/// takes the edit's own scope, else the message scope.
 fn refinement_edit_row(edit: &Edit<'_>, fallback_scope: &str) -> RefinementEditRow {
   let raw = edit.raw;
   let scope = ["after", "before"]
@@ -220,8 +206,6 @@ fn refinement_edit_row(edit: &Edit<'_>, fallback_scope: &str) -> RefinementEditR
   }
 }
 
-/// The editable harness fields shown per edit, in display order (TS
-/// `EDIT_FIELDS`), with their display labels.
 const EDIT_FIELDS: [(&str, &str); 6] = [
   ("title", "Title"),
   ("content", "Description"),
@@ -231,8 +215,6 @@ const EDIT_FIELDS: [(&str, &str); 6] = [
   ("metadata", "Metadata"),
 ];
 
-/// TS `fieldValueLines`: strings split on newlines, objects one JSON row,
-/// everything else (and empty values) no rows.
 fn field_value_lines(value: Option<&Value>) -> Vec<String> {
   match value {
     Some(Value::String(text)) if !text.is_empty() => text.split('\n').map(str::to_string).collect(),
@@ -243,7 +225,6 @@ fn field_value_lines(value: Option<&Value>) -> Vec<String> {
   }
 }
 
-/// One entry's field rows (TS `entryFieldRows`).
 fn entry_field_rows<'a>(
   entry: &'a Value,
   prefix: &'static str,
@@ -258,9 +239,6 @@ fn entry_field_rows<'a>(
   })
 }
 
-/// The edit fields for one edit (TS `editFieldRows`): failed edits show
-/// before/proposed, updates show -/+ changes for changed fields, create and
-/// delete show their value as added/removed rows.
 fn edit_field_rows(edit: &Edit<'_>) -> Vec<EditField> {
   let raw = edit.raw;
   let before = raw.get("before").filter(|v| v.is_object());
@@ -310,16 +288,12 @@ fn edit_field_rows(edit: &Edit<'_>) -> Vec<EditField> {
 mod layout;
 pub(crate) use layout::render_refinement_outcome;
 
-/// One line-diff op over the field's removed/added values.
 enum DiffOp<'a> {
   Context(&'a str),
   Removed(&'a str),
   Added(&'a str),
 }
 
-/// Longest-common-subsequence line diff (the full-context form of the TS
-/// `diff` package's `diffLines`): equal runs stay in order, removals come
-/// before the additions that replace them.
 fn line_diff<'a>(removed: &'a [String], added: &'a [String]) -> Vec<DiffOp<'a>> {
   let mut table = vec![vec![0usize; added.len() + 1]; removed.len() + 1];
   for (i, r) in removed.iter().enumerate().rev() {

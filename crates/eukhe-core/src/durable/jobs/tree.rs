@@ -27,20 +27,14 @@ use crate::durable::messages::JOB_SETTLED_CUSTOM_TYPE;
 use crate::durable::rlm::{now_millis, submit_notice, CustomNotice};
 use crate::durable::{EukheSession, HostDeps, OpenedSession, ServiceStop, StoredWork};
 
-/// The document kind of a job node.
 pub const JOB_DOC_KIND: &str = "eukhe.job";
 
-/// Records a writer batch takes at most.
 const BATCH: usize = 64;
 
-/// The `eukhe.job` document value.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub(super) struct JobDocState {
-  /// [`JobKind::name`].
   kind: String,
   label: String,
-  /// The code the job's process exited with, once that is durable; a
-  /// killed job has none.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   exit: Option<i64>,
 }
@@ -60,22 +54,16 @@ pub(super) static JOB_DOC: SessionDocFamily<JobDocState, JobDocState> = if let O
   panic!("eukhe.job has a valid version")
 };
 
-/// The one end of a job, which the writer commits as the retirement of
-/// its node (and, for an exit, the exit on the node first).
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct JobEnded {
   pub(super) id: JobId,
   pub(super) kind: JobKind,
-  /// What ran, for people ([`JobDocState::label`]).
   pub(super) label: String,
   pub(super) end: JobEnd,
 }
 
-/// The custom type of the notice of a job end the writer could not
-/// commit.
 pub const JOB_RECORD_FAILED_CUSTOM_TYPE: &str = "job_record_failed";
 
-/// The ids of the job nodes of `tree`, in start order.
 fn job_ids(tree: &SessionTree<StateNode>) -> Vec<String> {
   tree
     .iter()
@@ -86,9 +74,6 @@ fn job_ids(tree: &SessionTree<StateNode>) -> Vec<String> {
     .collect()
 }
 
-/// Start the session's job writer and its sweep of the jobs of an earlier
-/// process when the session opens (one service), and let the job table
-/// see the order of the session's entries.
 pub fn install(deps: &Arc<HostDeps>) {
   deps.add_service(Box::new(|opened: OpenedSession| {
     async move {
@@ -127,7 +112,6 @@ pub fn install(deps: &Arc<HostDeps>) {
   }));
 }
 
-/// Commit the node of the job `id`: its start record.
 #[tracing::instrument(skip_all, fields(job = %id))]
 pub(super) async fn commit_start(
   harness: &Harness,
@@ -152,9 +136,6 @@ pub(super) async fn commit_start(
     .await
 }
 
-/// Record the exit of each job of `ends` that exited on its node, in one
-/// commit (none when none exited): the kill point `job:exited` follows,
-/// before the batch's ends retire the nodes.
 #[tracing::instrument(skip_all)]
 pub(super) async fn commit_exits(harness: &Harness, ends: &[JobEnded]) -> SessionResult<()> {
   let exits: Vec<(JobId, JobDocState, i64)> = ends
@@ -191,14 +172,12 @@ pub(super) async fn commit_exits(harness: &Harness, ends: &[JobEnded]) -> Sessio
   Ok(())
 }
 
-/// Retire the nodes of the jobs of `ends` in one commit.
 #[tracing::instrument(skip_all, fields(ends = ends.len()))]
 async fn commit_ends(harness: &Harness, ends: Vec<JobEnded>) -> SessionResult<()> {
   harness
     .commit(
       move |tx| async move {
         for JobEnded { id, end, .. } in ends {
-          // The retirement of an absent node retires nothing.
           tracing::debug!(job = %id, ?end, "retiring the node of an ended job");
           tx.retire_doc(&JOB_DOC, id.as_str()).await?;
         }
@@ -209,12 +188,6 @@ async fn commit_ends(harness: &Harness, ends: Vec<JobEnded>) -> SessionResult<()
     .await
 }
 
-/// Commit the ends of the table, a batch per commit, until the session
-/// closes: first the exits of the batch, then the retirement of its nodes.
-/// An exit that does not commit leaves the retirement to say the job
-/// ended. When a batch fails, commit its ends one at a time, so one bad
-/// end loses no other; an end that fails alone goes to the main
-/// conversation as a notice.
 #[tracing::instrument(skip_all)]
 pub(super) async fn write_records(harness: Harness, mut queue: mpsc::UnboundedReceiver<JobEnded>) {
   let mut batch = Vec::new();
@@ -255,9 +228,6 @@ pub(super) async fn write_records(harness: Harness, mut queue: mpsc::UnboundedRe
   }
 }
 
-/// Settle the job nodes the history left (the jobs of an earlier process;
-/// a job this process recorded is never one): each is reported to `main`
-/// and retired ([`settle_stale`]). The run comes back as `mode`.
 #[tracing::instrument(skip_all)]
 async fn interrupt_stale(deps: Weak<HostDeps>, harness: Harness, main: Conversation, mode: Mode) {
   let Some(tree) = deps
@@ -290,18 +260,6 @@ async fn interrupt_stale(deps: Weak<HostDeps>, harness: Harness, main: Conversat
   }
 }
 
-/// Settle the node of `id`, a job of an earlier process, as the compiled
-/// core says (`once::restart` of its journal, `Intended` then `Started`):
-/// its process died with the worker that ran it (the supervisor reaps a
-/// dead worker's process groups). Its exit on the node shows it ran to
-/// its end ([`Seen::Landed`]): adopted, reported to `main` with its exit
-/// code (a steer, request id `job-exited:<id>`). Without one nothing
-/// tells whether it ran ([`Seen::Dark`]), and a job is never launched
-/// twice: treated as not run, reported to `main` (the `job_settled` row
-/// of status `interrupted`, a steer, request id `job-interrupted:<id>`),
-/// and noted unknown in `main`'s ledger in the commit that retires its
-/// node. A closing session admits no notice: the node stays for the next
-/// open.
 #[tracing::instrument(skip_all, fields(job = %id))]
 pub(super) async fn settle_stale(
   harness: &Harness,
@@ -335,8 +293,6 @@ pub(super) async fn settle_stale(
         "The compiled core adopted a job whose exit is not on record",
       ))
     }
-    // A started journal is never absent, ended, or unstarted: nothing
-    // to report; the node only goes.
     (Verdict::Skip | Verdict::Abandon | Verdict::Settled, _) => None,
   };
   let effect = match settled {
@@ -365,19 +321,13 @@ pub(super) async fn settle_stale(
     .await
 }
 
-/// How a job of an earlier process settles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Stale {
-  /// Its exit is on record: it ran to its end.
   Ran { code: i64 },
-  /// Nothing tells whether it ran: treated as not run.
   Interrupted,
 }
 
 impl Stale {
-  /// The notice of the job `id` of `kind` that ran `label`, for the main
-  /// conversation: a `job_settled` row on the steer lane, under a request
-  /// id the harness admits once.
   fn notice(self, id: &JobId, kind: &str, label: &str) -> SessionResult<InputSubmissionDraft> {
     let (status, body, request_id) = match self {
             Self::Ran { code } => (
@@ -426,8 +376,6 @@ impl Stale {
     })
   }
 
-  /// The ledger entry of a job treated as not run, for the run that came
-  /// back as `mode`; none for a job that ran.
   fn unknown(self, id: &JobId, label: String, mode: Mode) -> Option<UnknownEffect> {
     match self {
       Self::Ran { .. } => None,
@@ -454,22 +402,12 @@ impl Stale {
   }
 }
 
-/// The orphan jobs a rewind sent the kill to.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Orphans {
-  /// The jobs whose end came within the wait.
   pub stopped: Vec<JobId>,
-  /// The jobs that had not ended when the wait passed: their kill was
-  /// sent, and their end comes later.
   pub stopping: Vec<JobId>,
 }
 
-/// Stop the orphan jobs of a rewind of `session` to the state tree just
-/// after `target` was added (`None`: the empty tree): send the kill to
-/// every running job that started after that entry
-/// ([`JobTable::rewind_to`](super::JobTable::rewind_to)), then wait for
-/// their ends, at most the session's blocking budget. A kill only sends
-/// the signal, so a job can end after the wait: it is `stopping`.
 #[tracing::instrument(skip_all)]
 pub async fn stop_orphans(session: &EukheSession, target: Option<EntryId>) -> Orphans {
   let deps = session.deps();
@@ -491,8 +429,6 @@ pub async fn stop_orphans(session: &EukheSession, target: Option<EntryId>) -> Or
   orphans
 }
 
-/// The `running-jobs` system prompt section: the running jobs of the
-/// session state tree, their count and ids; absent while none runs.
 pub fn running_jobs_section(deps: &Arc<HostDeps>) -> Arc<PromptSection> {
   let deps = Arc::downgrade(deps);
   section(

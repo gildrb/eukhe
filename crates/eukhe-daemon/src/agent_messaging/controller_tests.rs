@@ -9,9 +9,6 @@ use serde_json::{json, Value};
 use std::sync::Arc;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 
-/// A scripted JSONL supervisor: answers `list_agent_peers` with a roster,
-/// `get_worker_peer_transport` per script, and `send_message` with a TS
-/// receipt addressed to the requested target.
 async fn spawn_fake_supervisor(
   socket: std::path::PathBuf,
   roster: Value,
@@ -108,8 +105,6 @@ fn controller(
   }
 }
 
-/// A scripted target worker socket for direct peer delivery: records every
-/// command payload and answers `peer_auth` and `worker_deliver_message`.
 async fn spawn_fake_worker(
   worker_socket: &std::path::Path,
 ) -> Arc<std::sync::Mutex<Vec<(String, Value)>>> {
@@ -197,9 +192,6 @@ async fn spawn_fake_worker(
   received
 }
 
-/// A controller whose children host reads one durable child (`sub-kid1`,
-/// live id `ddd444`) from its durable children roster: the same document
-/// `rlm.list_subagents` reads.
 fn controller_with_children(
   socket: std::path::PathBuf,
   own_summary: Option<Value>,
@@ -214,8 +206,6 @@ fn controller_with_children(
   controller
 }
 
-/// Seed the durable children roster with one admitted child (the state
-/// `rlm.spawn` leaves behind, without the supervisor round trip).
 fn admit_child(controller: &LinkAgentMessageController, child: RlmChildIdentity) {
   controller
     .children
@@ -236,8 +226,6 @@ fn own_summary() -> Option<Value> {
   }))
 }
 
-/// The observe roster reduced to what the family classifiers decide:
-/// each listed row's live id and relationship, in roster order.
 fn labeled(
   sessions: &[Value],
   identity: &FamilyIdentity,
@@ -256,8 +244,6 @@ fn input() -> AgentMessageSendInput {
   )
 }
 
-/// Rows without a parent edge to or from this session never enter its
-/// family: other root sessions are not reachable.
 #[tokio::test]
 async fn family_leaves_other_roots_out() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -276,11 +262,6 @@ async fn family_leaves_other_roots_out() {
   assert_eq!(controller.family().await.unwrap(), Vec::new());
 }
 
-/// The family view labels this session's registry children as Child
-/// members (with the RLM child id and persisted session id as alias
-/// selectors) and its own parent as the Parent member. A sibling (a row
-/// sharing this session's parent) and a top-level row from another
-/// family are not members, even with a matching name.
 #[tokio::test]
 async fn family_labels_children_and_parent_from_the_registry() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -318,8 +299,6 @@ async fn family_labels_children_and_parent_from_the_registry() {
     },
   );
   let family = controller.family().await.unwrap();
-  // TS `selectAgentFamily` order: parent, then children. Neither the
-  // sibling (bbb222) nor the unrelated top-level row (xxx999) enters.
   assert_eq!(
     family,
     vec![
@@ -341,8 +320,6 @@ async fn family_labels_children_and_parent_from_the_registry() {
   );
 }
 
-/// A child resolves its parent by the persisted session id too (the
-/// live id can change across a parent worker restart).
 #[tokio::test]
 async fn family_resolves_the_parent_by_session_id() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -369,9 +346,6 @@ async fn family_resolves_the_parent_by_session_id() {
   assert_eq!(family[0].id, "rrr777");
 }
 
-/// Registry children the roster does not list stay addressable as Child
-/// members keyed by their durable session id (the wake-resolvable
-/// selector), the spawn-time live id kept as an alias.
 #[tokio::test]
 async fn family_keeps_off_roster_children_addressable() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -403,7 +377,6 @@ async fn family_keeps_off_roster_children_addressable() {
   assert_eq!(family[0].path, None, "an unnamed caller gives no path");
 }
 
-/// A refused ticket falls back to the supervisor-routed `send_message`.
 #[tokio::test]
 async fn refused_ticket_falls_back_to_the_supervisor_route() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -422,8 +395,6 @@ async fn refused_ticket_falls_back_to_the_supervisor_route() {
   assert_eq!(receipt.receiver_role, Some(AgentFamilyRelationship::Child));
 }
 
-/// The self-target guard answers with the TS string before any wire
-/// traffic.
 #[tokio::test]
 async fn self_target_is_refused() {
   let controller = controller(std::path::PathBuf::from("/nonexistent.sock"), None);
@@ -441,10 +412,6 @@ async fn self_target_is_refused() {
   );
 }
 
-/// A minted ticket delivers straight to the target worker's socket,
-/// addressed to the ticket's resolved session: `peer_auth` with the
-/// worker purpose, then `worker_deliver_message` carrying the TS
-/// sender identity block, and the receipt maps onto the kernel shape.
 #[tokio::test]
 async fn direct_ticket_delivers_to_the_target_worker_socket() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -464,7 +431,6 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
   let socket = dir.path().join("sup.sock");
   spawn_fake_supervisor(socket.clone(), json!({ "sessions": [] }), Some(ticket)).await;
   let controller = controller(socket, own_summary());
-  // The supervisor resolved the durable selector "sess-b" into the ticket.
   let receipt = controller
     .send_agent_message(AgentMessageSendInput {
       target: "sess-b".to_string(),
@@ -477,7 +443,6 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
   assert_eq!(receipt.target, "bbb222");
   assert_eq!(receipt.target_session_name.as_deref(), Some("beta"));
 
-  // The wire saw the exact two commands with the TS shapes.
   let received = received.lock().unwrap().clone();
   assert_eq!(received.len(), 2, "{received:?}");
   assert_eq!(received[0].0, "peer_auth");
@@ -487,7 +452,6 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
   let delivery = &received[1].1;
   assert_eq!(delivery["targetActiveSessionId"], "bbb222");
   assert_eq!(delivery["message"], "hello there");
-  // TS sender identity block: endpoint fields plus the agent client id.
   assert_eq!(delivery["sender"]["activeSessionId"], "aaa111");
   assert_eq!(delivery["sender"]["sessionId"], "sess-a");
   assert_eq!(delivery["sender"]["sessionName"], "alpha");
@@ -496,8 +460,6 @@ async fn direct_ticket_delivers_to_the_target_worker_socket() {
   assert!(delivery.get("audience").is_none());
 }
 
-/// A peer direct delivery marks the ticket request and the delivered
-/// payload with `audience: "peer"`.
 #[tokio::test]
 async fn peer_direct_ticket_marks_audience_on_request_and_delivery() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -541,8 +503,6 @@ async fn peer_direct_ticket_marks_audience_on_request_and_delivery() {
   assert_eq!(delivery["message"], "hello peer");
 }
 
-/// A peer supervisor fallback carries `audience: "peer"` and the sending
-/// worker's token; the family fallback carries neither.
 #[tokio::test]
 async fn peer_fallback_carries_audience_and_worker_token() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -567,10 +527,6 @@ async fn peer_fallback_carries_audience_and_worker_token() {
   assert_eq!(send["command"]["workerToken"], "tok-a");
 }
 
-/// A session file recorded under a migrated storage root still names
-/// its session: the durable id (the file-name stem) resolves the
-/// alias when the canonical paths differ (the storage-root
-/// re-parenting fix).
 #[test]
 fn same_session_file_resolves_the_storage_root_alias() {
   assert!(same_session_file(
@@ -585,18 +541,12 @@ fn same_session_file_resolves_the_storage_root_alias() {
     "/agent/sessions/01a0d0a5-e954-71b7-8479-8dc7980768a1.jsonl",
     "/agent/sessions/21b1e1b6-f065-4288-9fa0-9ec8980768a2.jsonl",
   ));
-  // The durable id is uuid-shaped: a shared NON-uuid stem (arbitrary
-  // create-provided sessionPath values) never aliases across families.
   assert!(!same_session_file(
     "/project-a/session.jsonl",
     "/project-b/session.jsonl",
   ));
 }
 
-/// The observe roster is the caller's parent and children with
-/// edge-derived labels plus its own row (`isCurrent`): a sibling, the
-/// subagents spawned by OTHER parents (the daemon-wide "every subagent is
-/// a child" mislabel regression), and other roots never appear.
 #[test]
 fn summaries_label_the_nuclear_family_by_durable_edges() {
   let identity = FamilyIdentity {
@@ -648,8 +598,6 @@ fn summaries_label_the_nuclear_family_by_durable_edges() {
     .find(|s| s.active_session_id.as_deref() == Some("ppp000"))
     .unwrap();
   assert_eq!(parent.relationship, Some(AgentFamilyRelationship::Parent));
-  // The sibling, the other family's subagent and the other root
-  // session are outside the caller's reach: absent, never mislabeled.
   assert!(!summaries
     .iter()
     .any(|s| s.active_session_id.as_deref() == Some("sib222")));
@@ -666,11 +614,6 @@ fn summaries_label_the_nuclear_family_by_durable_edges() {
     .any(|s| s.active_session_id.as_deref() == Some("root555")));
 }
 
-/// A file binding one level down is a Child (a session a user created
-/// under a parent, no spawn ids, exactly like a spawned one); a
-/// same-depth binding — a fork of a non-root session — is not the
-/// source's child, and the child never sees its siblings (TS
-/// `selectAgentFamily`, reduced to parent and children).
 #[test]
 fn summaries_bind_a_child_one_level_down_and_leave_a_same_depth_fork_out() {
   let parent = FamilyIdentity {
@@ -740,11 +683,6 @@ fn summaries_bind_a_child_one_level_down_and_leave_a_same_depth_fork_out() {
   );
 }
 
-/// A depth-0 binding is no parent edge (TS `familyCatalogEntry`): a
-/// root fork names its source at depth 0 yet stays a root — never its
-/// source's Child, and from its own view (built through `from_summary`,
-/// the production path) never a child of its source. A root's
-/// user-created child is still its Child.
 #[test]
 fn summaries_treat_a_root_fork_as_a_root() {
   let parent = FamilyIdentity {
@@ -782,8 +720,6 @@ fn summaries_treat_a_root_fork_as_a_root() {
     ]
   );
 
-  // From the root fork's own view: its source and every other root
-  // are outside its family, never a Parent.
   let fork = FamilyIdentity::from_summary(
     Some(&json!({
         "sessionId": "sess-frk",
@@ -815,12 +751,6 @@ fn summaries_treat_a_root_fork_as_a_root() {
   );
 }
 
-/// A caller's observe roster marks its own row.
-/// TS #2493: observe rows carry the typed family status (the busy
-/// verdict: `running` while work is in flight, `idle` for a
-/// resident-but-quiet session) plus the separate live activity axis —
-/// a quiet row is `idle`, never the pre-fix `inactive` the coarse
-/// activity mapping produced.
 #[test]
 fn summaries_carry_the_typed_status_and_activity() {
   let identity = FamilyIdentity {
@@ -834,26 +764,22 @@ fn summaries_carry_the_typed_status_and_activity() {
     session_name: None,
   };
   let sessions = vec![
-    // The current session streams a tool call: running, tool work.
     json!({
         "activeSessionId": "me000", "sessionId": "sess-me", "runtimeKind": "top-level",
         "activity": "working", "isStreaming": true, "isCompacting": false,
         "isSessionActive": true, "isRunningTools": true, "attachedClients": 1,
     }),
-    // The parent sits quiet with a client attached: idle, a user.
     json!({
         "activeSessionId": "ppp00", "sessionId": "sess-p", "runtimeKind": "top-level",
         "activity": "idle", "isStreaming": false, "isCompacting": false,
         "isSessionActive": false, "isRunningTools": false, "attachedClients": 1,
     }),
-    // A child mid-compaction: running, compacting.
     json!({
         "activeSessionId": "ch111", "sessionId": "sess-ch", "runtimeKind": "subagent",
         "activity": "working", "isStreaming": false, "isCompacting": true,
         "isSessionActive": true, "isRunningTools": false, "attachedClients": 0,
         "parentActiveSessionId": "me000", "parentSessionId": "sess-me",
     }),
-    // A quiet child with no client: idle, idle.
     json!({
         "activeSessionId": "ch222", "sessionId": "sess-ch2", "runtimeKind": "subagent",
         "activity": "idle", "isStreaming": false, "isCompacting": false,
@@ -886,8 +812,6 @@ fn summaries_carry_the_typed_status_and_activity() {
   );
   assert_eq!(row("ch222").status, AgentFamilyStatus::Idle);
   assert_eq!(row("ch222").activity, Some(AgentObserveActivity::Idle));
-  // The passivated child: inactive, with no activity axis at all
-  // (TS marks the field absent for members with no live session).
   let passivated = summaries
     .iter()
     .find(|s| s.session_id == "sess-ch3")
@@ -896,8 +820,6 @@ fn summaries_carry_the_typed_status_and_activity() {
   assert_eq!(passivated.activity, None);
 }
 
-/// A root caller's observe roster lists neither the other root sessions
-/// nor another family's subagents.
 #[test]
 fn summaries_leave_other_roots_and_foreign_children_out() {
   let identity = FamilyIdentity {
@@ -926,9 +848,6 @@ fn summaries_leave_other_roots_and_foreign_children_out() {
   );
 }
 
-/// The peers roster (`list_agent_peers` -> `agent_peer_summary`) carries
-/// the session file under `sessionPath`, not `sessionFile`: a
-/// passivated parent resolves by the alias on the peers shape too.
 #[tokio::test]
 async fn family_resolves_a_moved_parent_by_the_peers_roster_alias() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -957,10 +876,6 @@ async fn family_resolves_a_moved_parent_by_the_peers_roster_alias() {
   assert_eq!(family[0].id, "rrr777");
 }
 
-/// A child worker replacement (a new live id, the same rlm child id and
-/// persisted session id) joins its registry record by the durable ids:
-/// the family lists the child ONCE, never the roster row plus the
-/// leftover registry entry.
 #[tokio::test]
 async fn family_joins_a_replaced_child_by_its_durable_ids() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -996,11 +911,6 @@ async fn family_joins_a_replaced_child_by_its_durable_ids() {
   assert!(children[0].aliases.contains(&"sub-kid1".to_string()));
 }
 
-/// The family roster resolves a parent whose worker was replaced (the
-/// live id went stale) through the durable persisted id, and a
-/// parent whose recorded path moved (the storage-root migration)
-/// through the session-file alias: the pre-restart child's
-/// parent-reply reaches its true parent, never a name-holder.
 #[tokio::test]
 async fn family_resolves_a_moved_parent_by_the_session_file_alias() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1029,9 +939,6 @@ async fn family_resolves_a_moved_parent_by_the_session_file_alias() {
   assert_eq!(family[0].id, "rrr777");
 }
 
-/// Two branches under one root plus another root's family: the
-/// supervisor roster (`list_agent_peers` with `scope: roster`, the peer
-/// shape) the mesh tests read.
 fn mesh_roster() -> Value {
   json!({ "sessions": [
       { "activeSessionId": "root00", "sessionId": "sess-root", "sessionName": "boss",
@@ -1054,7 +961,6 @@ fn mesh_roster() -> Value {
   ]})
 }
 
-/// `kid-a`'s own summary: a subagent of `boss`.
 fn kid_a_summary() -> Option<Value> {
   Some(json!({
       "activeSessionId": "aaa111",
@@ -1067,8 +973,6 @@ fn kid_a_summary() -> Option<Value> {
   }))
 }
 
-/// A subagent reaches only its parent: its sibling and a cousin on the
-/// other branch are outside its family, by name or path alike.
 #[tokio::test]
 async fn a_subagent_reaches_only_its_parent_and_children() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1098,9 +1002,6 @@ async fn a_subagent_reaches_only_its_parent_and_children() {
   }
 }
 
-/// The observe roster is the caller's parent and children: from `kid-b`,
-/// the root, its own row and its child carrying the roster note; its
-/// sibling and the other root's family stay out.
 #[test]
 fn summaries_reach_parent_and_children_with_their_notes() {
   let roster = mesh_roster();
@@ -1132,8 +1033,6 @@ fn summaries_reach_parent_and_children_with_their_notes() {
   );
 }
 
-/// Peer discovery lists live peer rows, drops the caller's own row, drops
-/// rows with no live active session id, and preserves the roster fields.
 #[tokio::test]
 async fn list_peers_maps_live_rows_and_excludes_self() {
   let dir = tempfile::TempDir::new().unwrap();
@@ -1201,8 +1100,6 @@ async fn list_peers_maps_live_rows_and_excludes_self() {
   assert_eq!(list["command"]["workerToken"], "tok-a");
 }
 
-/// A headless observer has no authenticated worker identity and lists no
-/// peers without contacting the supervisor.
 #[tokio::test]
 async fn list_peers_is_empty_for_headless_without_a_request() {
   let dir = tempfile::TempDir::new().unwrap();

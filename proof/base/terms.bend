@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: Bool and Nat terms
-# against the laws' Bool, both ways.
-
 import Base
 import ./logic/logic.bend as LLogicLogic
 

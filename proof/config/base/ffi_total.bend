@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of the config entry share (bend/ffi_config.bend):
-# the entry reads every input as the reader of spec/settings/config.bend
-# does (LFR.pfc.ask); a request read whole is answered as the laws spell
-# its decision (LFP.pfr.answer); anything else is the error form.
-
 import Base
 import ../../../bend/ffi_config.bend as FC
 import ../../../bend/wire.bend as Wr
@@ -15,7 +10,6 @@ import ../../../laws/wire.bend as Wire
 import ../../base/wire.bend as LWire
 import ../../base/logic/string.bend as LLogicString
 
-# the answer to what the reader read: the error form, or the decision
 def pto.of(m: Maybe<&2, FC.Ask>) -> String:
   match m:
     case None{}:
@@ -37,7 +31,6 @@ def pto.whole(r: Wr.Dec<FC.Ask>) -> {FC.run(r) == pto.of(CS.cf_r_whole(r)) : Str
     case Wr.Bad{}:
       {==}
 
-# the entry answers what the reader reads
 def pto.ffi(+s: String) -> {FC.ffi(s) == pto.of(CS.cf_read(s)) : String}:
   %Equal.sym(Wr.Dec<FC.Ask>, FC.get_ask(Wr.get_nat(s)), CS.cf_r_ask(Wr.get_nat(s)), LFR.pfc.ask(Wr.get_nat(s))) : {FC.run(_) == pto.of(CS.cf_read(s)) : String}
   pto.whole(CS.cf_r_ask(Wr.get_nat(s)))
@@ -53,7 +46,6 @@ def pto.nats_not_err(+xs: List<&2, Nat>, +rest: String) -> {LawsBase.wire_opens_
   %Equal.sym(String, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest), Wr.put_nat(List.length(&2, Nat, xs), LLogicString.wr_items(xs, rest)), LWire.wr_put_list(xs, rest)) : {LawsBase.wire_opens_err(_) == False{} : Bool}
   Wire.wire_nat_not_err(List.length(&2, Nat, xs), LLogicString.wr_items(xs, rest))
 
-# a decision never opens with the error form
 def pto.reply_not_err(a: FC.Ask) -> {LawsBase.wire_opens_err(CS.cf_w_reply(a)) == False{} : Bool}:
   match a:
     case FC.AskRmw{r, e}:

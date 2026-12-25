@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wfw_malformed_unless_request
-#
-# PROOF: the decoder reads only spelled requests that fit, the rest after
-# them untouched (wc.req of wfw_reads_only_requests); when it reads none
-# the entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_workflow.bend as FW
 import ../../bend/wire.bend as Wr

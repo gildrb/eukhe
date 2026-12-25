@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_malformed_unless_request
-#
-# PROOF: what the decoder reads is the spelling of a request that fits,
-# then the rest it leaves (mu.Q, stage by stage with the list, path and
-# rule invariants of path_policy_ffi_reads_only_requests); when it reads
-# none the entry answers the malformed error, which the premise excludes.
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/path_policy.bend as Pp
@@ -17,7 +10,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ./path_policy_ffi_reads_only_requests.bend as PRO
 
-# a request read is the spelling of a request that fits, then the rest
 def mu.Q(s: String, d: Wr.Dec<FPp.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -25,7 +17,6 @@ def mu.Q(s: String, d: Wr.Dec<FPp.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the request read: its spelling (each equation used twice) and its fit
 def mu.done(+s: String, -a: List<&2, Nat>, -b: List<&2, Nat>, -c: List<&2, Nat>, +at: List<&2, Nat>, +l: Bool, +s5: String, +ro: List<&2, List<&2, Nat>>, +ru: List<&2, Pp.Rule>, +se: List<&2, List<&2, Nat>>, pre: {s == LawsBase.wire_spell_nats(a, LawsBase.wire_spell_nats(b, LawsBase.wire_spell_nats(c, LawsBase.wire_spell_nats(at, Wr.put_bool(l, s5))))) : String}, fa: {PathPolicy.pp_nats_fit(a) == True{} : Bool}, fb: {PathPolicy.pp_nats_fit(b) == True{} : Bool}, fc: {PathPolicy.pp_nats_fit(c) == True{} : Bool}, fat: {PathPolicy.pp_nats_fit(at) == True{} : Bool}, +ua: {a == PathPolicy.pp_flat(ro) : List<&2, Nat>}, +ub: {b == PathPolicy.pp_flat(PathPolicy.pp_rules(ru)) : List<&2, Nat>}, +uc: {c == PathPolicy.pp_flat(se) : List<&2, Nat>}) -> mu.Q(s, Wr.Got{FPp.Req{Pp.Pol{ro, ru, se}, Pp.Res{at, l}}, s5}):
   (PRO.ro.pre(s, a, b, c, at, l, s5, ro, ru, se, pre, ua, ub, uc), PRO.ro.fits(a, b, c, at, l, ro, ru, se, fa, fb, fc, fat, ua, ub, uc))
 

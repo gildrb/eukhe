@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW optchat_start_counts
-# A start sets the busy calls to ONode.Nodes.add(busy, n) and nothing
-# else (sc.set); adding n gives it one call when it had none and keeps
-# every other count (LCs.cs.add).
-
 import Base
 import ../../bend/optchat/node.bend as ONode
 import ../../bend/optchat/state.bend as OState

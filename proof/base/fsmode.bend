@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: fsmode
-
 import Base
 import ../../bend/fsmode.bend as Fs
 import ./logic/logic.bend as LLogicLogic

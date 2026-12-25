@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW replace_never_downgrades_spec
-#
-# The model's never_back keeps the builds seen, the spec its ranks
-# (rnb.ranks); a build's rank is the same both ways (rnb.rank) and the
-# model's order is rank_below (rk.lt_spec), so not_below is rp_not_below
-# (rnb.not_below) and never_back.go is rp_never_back_spec.go for any builds
-# seen (rnb.go). The model's never_back holds of every trace: a start
-# replaces the daemon only with a build of a higher rank
-# (`pr.replace_older`), and the rank order is transitive (`pr.lt_trans`),
-# so the daemon after a start is below no daemon before it (`pr.rising`).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
@@ -16,15 +5,11 @@ import ../base/bool.bend as LBool
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# The spec's order is the model's never_back
-# ------------------------------------------
-
 def rnb.rank(b: Rp.Build) -> {Rp.Build.rank(b) == Replace.rp_rank_of(b) : List<&2, Nat>}:
   match b:
     case Rp.Build{r, i}:
       {==}
 
-# the ranks of builds
 def rnb.ranks(bs: List<&2, Rp.Build>) -> List<&2, List<&2, Nat>>:
   match bs:
     case Nil{}:
@@ -52,9 +37,6 @@ def rnb.go(xs: List<&2, Rp.Build>, +seen: List<&2, Rp.Build>) -> {Rp.never_back.
       %rnb.not_below(seen, x) : {Rp.never_back.go(x <> t, seen) == Bool.and(_, Rp.never_back.go(t, x <> seen)) : Bool}
       {==}
 
-# The model's never_back holds of every trace
-# -------------------------------------------
-
 def pr.nb_self(-S: List<&2, Rp.Build>, +b: Rp.Build, inv: {Rp.not_below(S, b) == True{} : Bool}) -> {Rp.not_below(b <> S, b) == True{} : Bool}:
   %Equal.sym(Bool, Rp.lt(Rp.Build.rank(b), Rp.Build.rank(b)), False{}, LA.pr.lt_irrefl(Rp.Build.rank(b))) : {Bool.and(Bool.not(_), Rp.not_below(S, b)) == True{} : Bool}
   inv
@@ -70,7 +52,6 @@ def pr.lift.put(p: Bool, q: Bool, rb: List<&2, Nat>, rc: List<&2, Nat>, re: List
     case False{} False{}:
       ih(inv)
 
-# b below none of S and c above b: c below none of S
 def pr.lift(S: List<&2, Rp.Build>, +b: Rp.Build, +c: Rp.Build, +h: {Rp.lt(Rp.Build.rank(b), Rp.Build.rank(c)) == True{} : Bool}, inv: {Rp.not_below(S, b) == True{} : Bool}) -> {Rp.not_below(S, c) == True{} : Bool}:
   match S:
     case Nil{}:
@@ -85,7 +66,6 @@ def pr.next.put(v: Rp.Verdict, +c: Rp.Build, +b: Rp.Build, -k: Rp.Caller, +S: Li
     case Rp.Keep{r}:
       pr.nb_self(S, b, inv)
 
-# from the daemon b, below none of S, no daemon goes back
 def pr.rising(ss: List<&2, Rp.Start>, +b: Rp.Build, +S: List<&2, Rp.Build>, +inv: {Rp.not_below(S, b) == True{} : Bool}) -> {Rp.never_back.go(Rp.trace.go(ss, Some{b}), b <> S) == True{} : Bool}:
   match ss:
     case Nil{}:

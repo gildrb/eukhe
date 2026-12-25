@@ -1,16 +1,12 @@
-# eukhe: the proof of LAW quirk_ladder_reasons_only_so
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
 import ../base/logic/logic.bend as LLogicLogic
 
-# a level of m with a wire entry
 def ro.G(m: Ef.LvMap) -> Type:
   &l: Ef.Lv -> {Ef.entry(l, m) == Ef.Wire{} : Ef.Ent}
 
-# the scan of the map from max: a wire entry is found
 def ro.f6(o: Ef.Ent, mi: Ef.Ent, lo: Ef.Ent, me: Ef.Ent, hi: Ef.Ent, xh: Ef.Ent, mx: Ef.Ent, h: {If.lad.wired.e(mx) == True{} : Bool}) -> ro.G(Ef.LvMap{o, mi, lo, me, hi, xh, mx}):
   match mx:
     case Ef.Wire{}:

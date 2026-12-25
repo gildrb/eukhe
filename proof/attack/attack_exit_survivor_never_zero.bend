@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW attack_exit_survivor_never_zero
-#
-# PROOF: a survivor keeps done from being certified (LA.am.cert_survivor); a run
-# with a check whose done is not certified never exits 0
-# (LA.am.exit_uncertified).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

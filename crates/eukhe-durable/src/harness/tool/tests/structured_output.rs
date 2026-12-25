@@ -25,7 +25,6 @@ fn setup() -> ChatSetup {
   chat_setup(RegisterFauxProviderOptions::default())
 }
 
-/// TS `Count`.
 fn count() -> TSchema {
   Type::object([("count", Type::number())])
 }
@@ -158,8 +157,6 @@ async fn stores_exactly_what_callers_and_events_get_without_the_models_output_an
   let chat = open_chat(Arc::new(MemoryStorage::new()), &setup, None)
     .await
     .unwrap();
-  // Rust deviation: TS wraps `storage.commit` to record the created
-  // documents; the commit publications carry the same adopted values.
   let stored: Arc<std::sync::Mutex<Vec<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&stored);
   let subscription = chat
@@ -289,7 +286,6 @@ async fn turns_structured_output_that_breaks_the_schema_into_an_error_result_for
     .unwrap();
     let received = nested(&setup, name).await;
     assert!(received.is_error);
-    // The broken value is dropped; a schema-less tool's error result still carries its output, here none.
     if schema {
       assert_eq!(received.structured_output, None);
     } else {
@@ -307,7 +303,6 @@ async fn turns_structured_output_that_breaks_the_schema_into_an_error_result_for
 
     let model_setup = self::setup();
     add_tool(&model_setup.registry, returning(name, result, extra), None).unwrap();
-    // The model never sees structured output: its call stands, and the host gets a report.
     let stored = direct(&model_setup, name).await;
     assert!(!stored.is_error);
     assert!(!serde_json::to_string(&stored.content)
@@ -419,7 +414,6 @@ async fn keeps_structured_output_when_after_tool_replaces_the_output_and_validat
   let chat = run_probe(&setup).await;
   chat.harness.close(context()).await.unwrap();
   let received = received_all(&received);
-  // A schema-less tool's value is its output, so redacting the output redacts what programs get.
   assert_eq!(received[0].structured_output, Some(json(r#""rewritten""#)));
   assert_eq!(received[1].structured_output, Some(json(r#"{"count":1}"#)));
   assert!(received[2].is_error);

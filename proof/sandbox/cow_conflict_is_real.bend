@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cow_conflict_is_real
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox
@@ -23,7 +21,6 @@ def px.real_go(x: Bool, y: Bool, z: Bool, +p: Maybe<&2, Nat>, +c: Maybe<&2, Nat>
     case False{} False{} False{}:
       {==}
 
-# a merge that clashes saw both sides change, apart
 def px.real(+p: Maybe<&2, Nat>, +b: Maybe<&2, Nat>, +c: Maybe<&2, Nat>, h: {Sb.One.clash(Sb.merge1(p, b, c)) == True{} : Bool}) -> {Bool.or(Bool.or(Sb.m.eq(c, b), Sb.m.eq(p, b)), Sb.m.eq(p, c)) == False{} : Bool}:
   px.real_go(Sb.m.eq(c, b), Sb.m.eq(p, b), Sb.m.eq(p, c), p, c, h)
 

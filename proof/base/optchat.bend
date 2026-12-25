@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of two or more areas share: optchat
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/node.bend as ONode

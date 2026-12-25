@@ -1,22 +1,16 @@
 use std::sync::{Mutex, PoisonError};
 
-const MAX_UUID_V7_TIMESTAMP: f64 = 281_474_976_710_655.0; // 0xffffffffffff
+const MAX_UUID_V7_TIMESTAMP: f64 = 281_474_976_710_655.0;
 const MAX_SEQUENCE: u64 = (1 << 41) - 1;
 
-/// Errors of [`uuidv7`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum UuidError {
-  /// TS `RangeError`: invalid timestamp or exhausted sequence.
   #[error("{0}")]
   Range(String),
-  /// The OS random source failed (JS `getRandomValues` cannot fail).
   #[error("random source failed: {0}")]
   Random(String),
 }
 
-/// The process-wide generator state: the last ordinary timestamp (so ids stay
-/// ordered when the clock goes back) and the 41-bit sequence seeded from the
-/// first id's random bytes.
 #[derive(Debug, Default)]
 pub(crate) struct UuidV7Generator {
   last_ordinary_timestamp: Option<u64>,
@@ -24,8 +18,6 @@ pub(crate) struct UuidV7Generator {
 }
 
 impl UuidV7Generator {
-  /// Generate one id. `timestamp_ms` is preserved for follower ids; without
-  /// it the id uses `now_ms`, never older than the previous ordinary id.
   pub(crate) fn generate(
     &mut self,
     timestamp_ms: Option<f64>,
@@ -87,7 +79,6 @@ impl UuidV7Generator {
       .iter()
       .fold(String::with_capacity(32), |mut hex, byte| {
         use std::fmt::Write as _;
-        // Writing to a `String` cannot fail.
         let _ = write!(hex, "{byte:02x}");
         hex
       });
@@ -107,12 +98,7 @@ static GENERATOR: Mutex<UuidV7Generator> = Mutex::new(UuidV7Generator {
   sequence: None,
 });
 
-/// Generate a time-ordered `UUIDv7`. A supplied timestamp is preserved for follower ids.
-///
 /// # Errors
-///
-/// [`UuidError::Range`] when the timestamp is not an integer in `0..=2^48 - 1`
-/// or the 41-bit sequence is exhausted.
 pub fn uuidv7(timestamp_ms: Option<f64>) -> Result<String, UuidError> {
   // `Date.now()` is a whole number of milliseconds, far below 2^53.
   #[allow(clippy::cast_precision_loss)]

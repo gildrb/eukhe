@@ -128,8 +128,6 @@ fn unset_or_equal_selectors_keep_the_session_model_without_a_notice() {
 fn configured_selector_routes_to_the_auxiliary_model() {
   let setup = Setup::new(&serde_json::json!({ "auxiliaryModel": "testaux/aux-model" }));
   let routed = setup.resolve(None);
-  // The auxiliary call runs on the auxiliary model's own key, never the
-  // session's, and there is nothing to tell.
   assert_eq!(summary(&routed), ("aux-model", Some("aux-key"), None));
   assert_eq!(routed.headers, None);
 }
@@ -172,8 +170,6 @@ fn the_all_roles_model_routes_and_its_fallback_names_it() {
 #[test]
 fn too_small_window_falls_back_and_a_fitting_one_routes() {
   let setup = Setup::new(&serde_json::json!({ "auxiliaryModel": "testaux/aux-model" }));
-  // The required size exceeds the auxiliary window (128000): the
-  // routing falls back instead of failing over-limit on the wire.
   let notice = "The auxiliaryModel setting \"testaux/aux-model\" was not used for the compaction summary: its context window is too small for the request. The session model faux/session-model ran it.";
   assert_eq!(
     summary(&setup.resolve(Some(200_000))),

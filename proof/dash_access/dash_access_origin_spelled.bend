@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW dash_access_origin_spelled
-#
-# PROOF: the scheme holds no ':' (it is http or https but for case:
-# LA.dab.scheme_nocolon), so the origin cuts at the "://" after it
-# (LA.dab.sep_text); the code's default port is the spec's (LA.dab.scheme);
-# both authorities read as their host and port (LA.dab.split_spell); the
-# code's host comparison is the spec's (LA.dab.same) and so is its port
-# default (LA.dab.port_or).
-
 import Base
 import ../../bend/dash_access.bend as Ac
 import ../../laws/dash_access.bend as DashAccess

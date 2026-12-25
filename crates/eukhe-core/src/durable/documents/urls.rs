@@ -20,11 +20,8 @@ use crate::durable::tool_surface::kernel_manager;
 use crate::kernel::manager::McpResource;
 use crate::memory::Zoomed;
 
-/// How long one MCP server may take to list or read a resource.
 const MCP_TIMEOUT_MS: u64 = 30_000;
 
-/// One entry of an MCP server's resource listing (the kernel's
-/// `mcp_resource` reply).
 #[derive(Deserialize)]
 struct ListedResource {
   uri: String,
@@ -36,7 +33,6 @@ struct ListedResource {
   description: String,
 }
 
-/// One part of a read MCP resource: its text, or the size of its bytes.
 #[derive(Deserialize)]
 struct ResourcePart {
   uri: String,
@@ -46,18 +42,13 @@ struct ResourcePart {
   size: Option<u64>,
 }
 
-/// The file-backed roots.
 #[derive(Clone, Copy)]
 enum Root {
-  /// `repo://`: the workspace root.
   Workspace,
-  /// `skill://<name>`: the directory of the skill `name`.
   Skills,
 }
 
 impl Root {
-  /// The file or directory `names` (root first) reach and the root its
-  /// real path must stay under; `None` when no skill has the first name.
   fn locate(self, host: &DocumentsHost, names: &[&str]) -> Option<Located> {
     match self {
       Root::Workspace => Some(Located {
@@ -94,12 +85,10 @@ fn rejection(reason: &'static str, message: &impl ToString) -> Rejection {
   Rejection::new(Function::Read, reason, message)
 }
 
-/// A URL the scheme's root does not serve: unknown scheme or escape.
 pub(super) fn url_error(error: &UrlError) -> Rejection {
   rejection(url_rejection(error), error)
 }
 
-/// A count in a `memory://` path.
 fn count(segment: &str) -> Result<u64, Rejection> {
   segment.parse().map_err(|_| {
     rejection(
@@ -109,10 +98,6 @@ fn count(segment: &str) -> Result<u64, Rejection> {
   })
 }
 
-/// Read `url`. `cwd` shortens display paths; `api` is the tool call the
-/// read runs in (`agent://` needs it: the subagents are its
-/// conversation's). A file-backed URL is read through `gate`. The outer
-/// error is a failed file worker.
 #[tracing::instrument(name = "documents.read_url", skip_all, fields(scheme = url.scheme.name()))]
 pub(super) async fn read(
   host: &Arc<DocumentsHost>,
@@ -298,8 +283,6 @@ pub(super) async fn read(
   }))
 }
 
-/// A file-backed URL under `root`, read on a blocking thread through
-/// `gate`.
 #[tracing::instrument(name = "documents.read_file_url", skip_all)]
 async fn file(
   host: &Arc<DocumentsHost>,

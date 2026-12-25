@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW revive_ffi_ages_as_model
-# The entry answers the spec's reply (Revive.revive_ffi_answers); with no
-# other veto that is the spec's freshness of the stamp, and a stamp at
-# `at` read at at + a is not in the future (at <= at + a) and a ms old
-# ((at + a) - at = a, PRvAges.rva.sub): Rv.fresh(m, a).
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv
@@ -11,7 +5,6 @@ import ../../laws/revive.bend as Revive
 import ./revive_ffi_answers.bend as PRvAnswers
 import ./revive_veto_ages_as_model.bend as PRvAges
 
-# at is at most at + a
 def rfm.le(at: Nat, +a: Nat) -> {True{} == Nat.is_le(at, Nat.add(at, a)) : Bool}:
   match at:
     case 0n:

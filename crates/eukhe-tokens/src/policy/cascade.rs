@@ -2,16 +2,12 @@ use super::ModelRef;
 use super::revision::{RevisionTerm, revision_satisfies};
 use super::taxonomy::{ModelIdentity, classify_model, glob_match, unknown};
 
-/// Each model-constrained rule in the catalog selects a single id or glob.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum ModelSelector {
-  /// The whole target id, case-sensitive.
   Exact(&'static str),
-  /// A `*` glob over the lowercased target id.
   Glob(&'static str),
 }
 
-/// A compiled cascade rule's selector; `None` leaves a dimension open.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Selector {
   pub(crate) class: Option<&'static str>,
@@ -24,7 +20,6 @@ pub(crate) struct Selector {
 }
 
 impl Selector {
-  /// A rule matching every target, to be narrowed with struct update syntax.
   pub(crate) const ANY: Self = Self {
     class: None,
     providers: None,
@@ -49,7 +44,6 @@ impl Selector {
     .count()
   }
 
-  /// `(exactness, dimensions, priority)` when the rule matches `target`.
   fn rank(&self, target: &Target<'_>) -> Option<(u8, usize, i32)> {
     if self
       .class
@@ -82,17 +76,12 @@ impl Selector {
   }
 }
 
-/// The structured target a cascade resolves: a model id classified on its
-/// host, carried by a wire API.
 pub(crate) struct Target<'a> {
   model: ModelRef<'a>,
   identity: ModelIdentity,
 }
 
 impl<'a> Target<'a> {
-  /// The image-tokenization and thinking-replay target: the id's
-  /// lenient identity on its host, or an unclassified target when the id
-  /// is empty.
   pub(crate) fn new(model: ModelRef<'a>) -> Self {
     let identity = if model.id.is_empty() {
       unknown()
@@ -103,9 +92,6 @@ impl<'a> Target<'a> {
   }
 }
 
-/// The winning value of one axis among `rules`. The reference implementation
-/// throws on an equal-rank contest; the checked-in rules never produce one,
-/// and the first declared rule would hold here.
 pub(crate) fn resolve_axis<'r, T>(
   rules: &'r [(Selector, T)],
   target: &Target<'_>,

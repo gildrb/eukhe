@@ -46,22 +46,17 @@ use crate::session::{SessionError, SessionResult};
 const ARGS_PREVIEW_CHARS: usize = 200;
 const ERROR_PREVIEW_CHARS: usize = 500;
 
-/// Globals for finding tools, answered from the start data, so a replay
-/// sees what the first run saw.
 pub(super) const DISCOVERY_GLOBALS: [&str; 3] =
   ["searchTools", "describeTool", "describeNamespace"];
 
-/// Whether a tool is internal to code mode, hidden from the script's `tools`.
 fn is_internal_tool(name: &str) -> bool {
   name.starts_with(CODEMODE_INTERNAL_PREFIX)
 }
 
-/// A tool's name as the script sees it: internal tools lose their prefix.
 fn script_tool_name(name: &str) -> &str {
   name.strip_prefix(CODEMODE_INTERNAL_PREFIX).unwrap_or(name)
 }
 
-/// `text` cut to `max` UTF-16 code units for display, ending in `...`.
 fn cut(text: &str, max: usize) -> String {
   if text.encode_utf16().nth(max).is_none() {
     return text.to_owned();
@@ -69,8 +64,6 @@ fn cut(text: &str, max: usize) -> String {
   format!("{}...", utf16_prefix(text, max - 3))
 }
 
-/// A failed result: its text is the model's message, and its row is an error
-/// row.
 fn error_result(message: String) -> ToolExecutionResult {
   ToolExecutionResult {
     output: Some(vec![UserContentBlock::Text(TextContent::new(message))]),
@@ -79,8 +72,6 @@ fn error_result(message: String) -> ToolExecutionResult {
   }
 }
 
-/// The error a divergence ends with: the result text and the abort message
-/// carry the same statement.
 fn divergence(message: &str) -> ToolExecutionResult {
   error_result(format!(
     "The script took a different path when resumed after a restart: {message}"
@@ -94,23 +85,19 @@ fn now_ms() -> f64 {
     .floor()
 }
 
-/// The reason a context has already been aborted with, if any.
 fn abort_reason(cx: &Context) -> Option<AbortReason> {
   cx.abort_signal()
     .and_then(|signal: AbortSignal| signal.reason())
 }
 
-/// `JSON.stringify(value) ?? ""`.
 fn json_text(value: Option<&JsonValue>) -> String {
   value.map_or_default(ToString::to_string)
 }
 
-/// The nested key of a call: a tool's is `c<id>`, keyed under its name.
 fn call_key(id: u64) -> String {
   format!("c{id}")
 }
 
-/// A result number as a list index; past `usize` it is past every list.
 fn result_index(seq: u64) -> usize {
   usize::try_from(seq).unwrap_or(usize::MAX)
 }
@@ -127,8 +114,6 @@ fn describe_call(call: &CodemodeHostCall) -> String {
   describe_call_of(call.target, &call.name, call.args.as_ref())
 }
 
-/// The text of a schema-less tool's collapsed output: a string, or an array
-/// of text and image blocks.
 fn text_of(value: Option<&JsonValue>) -> String {
   if let Some(JsonValue::String(text)) = value {
     return text.to_string();
@@ -144,11 +129,6 @@ fn text_of(value: Option<&JsonValue>) -> String {
   String::new()
 }
 
-/// What a script gets for a nested call. A tool with a schema resolves with
-/// its value, also on an error result that carries one (`bash`'s `{ output,
-/// exitCode }` for a nonzero exit); a schema-less tool resolves with its text
-/// output. Any other error rejects, with its text: a schema-less tool's
-/// output, else its error diagnostics.
 fn outcome_of(name: &str, structured: bool, result: &NestedToolExecutionResult) -> CodemodeOutcome {
   let value = if structured {
     result.structured_output.clone()
@@ -158,8 +138,6 @@ fn outcome_of(name: &str, structured: bool, result: &NestedToolExecutionResult) 
   if !result.is_error || (structured && value.is_some()) {
     return CodemodeOutcome::Ok { value };
   }
-  // A structured rejection has no value. A text rejection already
-  // carries its collapsed text, also exposed as structuredOutput.
   let message = value
     .as_ref()
     .and_then(JsonValue::as_str)
@@ -186,7 +164,6 @@ fn error_diagnostics(result: &NestedToolExecutionResult) -> String {
     .join("\n")
 }
 
-/// Images in a `models.generateImages()` result.
 fn count_images(value: Option<&JsonValue>) -> u64 {
   value
     .and_then(|value| value.get("output"))
@@ -199,8 +176,6 @@ fn count_images(value: Option<&JsonValue>) -> u64 {
     })
 }
 
-/// A script's call of `models.classify()` or `models.generateImages()` as the
-/// call of its internal tool.
 fn as_tool_call(call: CodemodeHostCall) -> CodemodeHostCall {
   if call.target == CodemodeCallTarget::Tool {
     return call;
@@ -227,8 +202,6 @@ fn as_tool_call(call: CodemodeHostCall) -> CodemodeHostCall {
   }
 }
 
-/// Both live and replayed calls answer the VM. Only a tool that actually
-/// ran has a nested result for the details row.
 struct CallDone {
   outcome: CodemodeOutcome,
   result: Option<NestedToolExecutionResult>,
@@ -253,7 +226,6 @@ impl CallDone {
   }
 }
 
-/// A finished live call waiting for its journal commit.
 struct Finished {
   id: u64,
   at: f64,
@@ -261,45 +233,38 @@ struct Finished {
   global: Option<JournalGlobal>,
 }
 
-/// Only live calls need a timestamp; replay uses the journal's clock.
 struct CallCompletion {
   call: CodemodeHostCall,
   at: Option<f64>,
   done: SessionResult<CallDone>,
 }
 
-/// Durable work drained even after the VM stops: a commit's result and
-/// what its success does to the call.
 struct Work {
   result: SessionResult<()>,
   action: WorkAction,
 }
 
-/// What a successful commit does to the call.
 enum WorkAction {
-  /// The fingerprint of the first run is committed.
   Fingerprint,
-  /// An outcome the call decided is stored; then the VM stops with
-  /// `abort`.
-  Decided { abort: String },
-  /// The held calls were checked against an earlier attempt's keys: the
-  /// other call made under a key, when it is another one.
+  Decided {
+    abort: String,
+  },
   Released {
     calls: Vec<CodemodeHostCall>,
     other: Option<(usize, String)>,
   },
-  /// A journal commit of finished calls and acknowledged counts.
-  Pumped { batch: Vec<Finished>, issued: u64 },
+  Pumped {
+    batch: Vec<Finished>,
+    issued: u64,
+  },
 }
 
-/// What waits for the fingerprint check.
 enum Gated {
   DeliverReplayed,
   CallReplayed(CodemodeHostCall),
   Release,
 }
 
-/// What the start commit found.
 enum Found {
   Done(ToolExecutionResult),
   Start {
@@ -309,7 +274,6 @@ enum Found {
   },
 }
 
-/// Execute the code mode tool with `source`: the whole call.
 #[expect(
   clippy::too_many_lines,
   reason = "one ported upstream routine: build the start record, then find or commit it"
@@ -322,7 +286,6 @@ pub(super) async fn execute(
 ) -> SessionResult<ToolExecutionResult> {
   let parsed = parse_codemode_source(source).map_err(|error| SessionError::error(error.0))?;
   let agent = api.agent(&cx).await?;
-  // The model reads the result: its tokenizer counts the output budget.
   let tokenizer = agent
     .model
     .as_ref()
@@ -443,7 +406,6 @@ pub(super) async fn execute(
   call.execute(&parsed.code).await
 }
 
-/// The state of one execution.
 #[expect(
   clippy::struct_excessive_bools,
   reason = "the flags mirror upstream code mode's independent per-call state"
@@ -452,57 +414,30 @@ struct CodemodeCall {
   options: Arc<CodemodeToolOptions>,
   api: Arc<dyn ToolExecutionApi>,
   cx: Context,
-  /// The tokenizer of the model that reads the result.
   tokenizer: Arc<Tokenizer>,
   start: Arc<CodemodeStart>,
-  /// The journal as this attempt found it; replay delivers exactly these.
   replayed: Vec<JournalEntry>,
-  /// Journal index of each replayed call ID.
   replay_index: HashMap<u64, usize>,
-  /// Entries in the journal, replayed and live; the next delivery is
-  /// `journal_length + 1`.
   journal_length: u64,
-  /// Replayed entries delivered so far.
   next_replayed: usize,
   replaying: bool,
-  /// Whether an earlier attempt ran this call: its nested call keys may
-  /// already exist.
   rerun: bool,
-  /// Whether live calls may launch; before, they are held.
   released: bool,
-  /// The count an earlier attempt recorded after the script's first run.
   first_issued: Option<u64>,
-  /// The highest issued count known to be committed: calls up to it may
-  /// launch.
   durable_issued: u64,
-  /// Live calls waiting for their issued count to be committed.
   waiting: Vec<CodemodeHostCall>,
-  /// Replay: results of journaled calls, ready to deliver in journal order.
   ready: HashMap<u64, CodemodeOutcome>,
-  /// Replay: calls the journal does not have, admitted once replay is done.
   held: Vec<CodemodeHostCall>,
-  /// Live: finished calls waiting for their journal commit.
   queue: Vec<Finished>,
-  /// Acknowledged counts to record, by result number (0: the first run).
   acks: BTreeMap<u64, u64>,
   committing: bool,
-  /// Set once the call decided an outcome other than the script's own
-  /// (divergence, mismatch).
   ended: Option<ToolExecutionResult>,
   failure: Option<SessionError>,
-  /// Whether this call aborted the run (TS `controller.signal.aborted`).
   aborted_run: bool,
-  /// Set with `ended`, `failure`, and when the run finishes: what work in
-  /// flight checks before a paid model call.
   stopped_flag: Arc<AtomicBool>,
-  /// `models.classify()`/`generateImages()` calls in flight.
   model_slots: Arc<Semaphore>,
-  /// Images `models.generateImages()` returned.
   generated_images: u64,
-  /// The script's tool calls for `details`, by VM call ID.
   rows: BTreeMap<u64, CodemodeNestedCall>,
-  /// Whether the VM's fingerprint is checked or recorded; nothing is
-  /// delivered or admitted before.
   gate_open: bool,
   gated: Vec<Gated>,
   run: Option<CodemodeRunHandle>,
@@ -571,8 +506,6 @@ impl CodemodeCall {
     self.run.as_ref().expect("the run started")
   }
 
-  /// Whether nothing more may happen: the run has its outcome, or the call
-  /// decided or failed.
   fn stopped(&self) -> bool {
     self.ended.is_some()
       || self.failure.is_some()
@@ -656,7 +589,6 @@ impl CodemodeCall {
         ));
       }
     }
-    // A replay that ends where the live run went on is a divergence.
     if let Some(during) = result.during.filter(|_| self.rerun) {
       let seq = result_index(during.seq);
       let continued = self.recorded_issued(during.seq).is_some()
@@ -676,7 +608,6 @@ impl CodemodeCall {
     self.complete(result).await
   }
 
-  /// Process the run's events and the call's work until the run finishes.
   async fn drive(&mut self, run: &mut CodemodeRun) -> Option<CodemodeResult> {
     let mut abort = self
       .cx
@@ -715,8 +646,6 @@ impl CodemodeCall {
     self.abort_run(message);
   }
 
-  /// End the call with `message`: store it as the outcome, then stop the
-  /// VM with an error the script cannot catch.
   fn diverge(&mut self, message: &str) {
     if self.ended.is_some() || self.failure.is_some() {
       return;
@@ -725,8 +654,6 @@ impl CodemodeCall {
     self.end(result, message.to_owned());
   }
 
-  /// Decide `result` as the outcome: store it, then stop the VM with
-  /// `abort`.
   fn end(&mut self, result: ToolExecutionResult, abort: String) {
     self.ended = Some(result.clone());
     self.stopped_flag.store(true, Ordering::SeqCst);
@@ -749,7 +676,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Store a decided outcome unless one is stored.
   fn store_decided(&self, result: ToolExecutionResult) -> BoxFuture<'static, SessionResult<()>> {
     let task_id = self.api.task_id();
     self.api.commit(
@@ -764,7 +690,6 @@ impl CodemodeCall {
     )
   }
 
-  /// Store an outcome the call decided before or without a VM; returns it.
   async fn decide(self, decided: ToolExecutionResult) -> SessionResult<ToolExecutionResult> {
     let result = self.with_details(decided);
     self.store_decided(result.clone()).await?;
@@ -788,8 +713,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Apply a held-calls check: a call another attempt made under a key
-  /// diverges; none found releases the held calls.
   fn apply_release(&mut self, calls: Vec<CodemodeHostCall>, other: Option<(usize, String)>) {
     if self.stopped() {
       return;
@@ -806,13 +729,10 @@ impl CodemodeCall {
     ));
   }
 
-  /// Apply a journal commit: count its calls, deliver its results, and
-  /// launch what the counts cover.
   fn apply_pumped(&mut self, batch: Vec<Finished>, issued: u64) {
     self.durable_issued = self.durable_issued.max(issued);
     for item in batch {
       self.journal_length += 1;
-      // The run ignores deliveries once it finishes.
       if let Err(error) = self
         .run()
         .deliver(self.journal_length, item.at, item.id, &item.outcome)
@@ -856,8 +776,6 @@ impl CodemodeCall {
     }
   }
 
-  /// A call's work failed: an abort fails the call; anything else is a key
-  /// an earlier attempt admitted with another tool or other arguments.
   fn call_failed(&mut self, call: &CodemodeHostCall, error: SessionError) {
     if self.stopped() {
       return;
@@ -1004,8 +922,6 @@ impl CodemodeCall {
     self.gate(Gated::CallReplayed(call));
   }
 
-  /// Replay: deliver journaled results in journal order, each once the VM
-  /// has issued its call.
   fn deliver_replayed(&mut self) {
     while let Some(entry) = self
       .replayed
@@ -1026,7 +942,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Result zero is the first run; subsequent counts live on their entries.
   fn recorded_issued(&self, seq: u64) -> Option<u64> {
     if seq == 0 {
       self.first_issued
@@ -1057,19 +972,14 @@ impl CodemodeCall {
     }
     self.acks.insert(seq, issued);
     if !self.replaying {
-      // A rerun without a journal: every call an earlier attempt could
-      // have admitted is made by now.
       if seq == 0 && self.rerun {
         self.gate(Gated::Release);
       }
-      // Committed at once when the script has processed everything
-      // delivered; otherwise with the next commit.
       if seq == self.journal_length {
         self.pump();
       }
       return;
     }
-    // Caught up: the VM processed everything delivered and waits.
     if seq != self.next_replayed as u64 {
       return;
     }
@@ -1090,10 +1000,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Let the held calls launch, and later live calls, each once its issued
-  /// count is committed. On a rerun, an earlier attempt may have admitted
-  /// some of them under their keys, as other calls: all held calls are
-  /// checked first, and a divergence launches none.
   fn release(&mut self) {
     if self.stopped() {
       return;
@@ -1125,7 +1031,6 @@ impl CodemodeCall {
     self.launch_covered();
   }
 
-  /// Launch the waiting calls whose issued count is committed.
   fn launch_covered(&mut self) {
     if !self.released || self.stopped() {
       return;
@@ -1140,8 +1045,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Run one live call; its result is journaled when it finishes.
-  /// The caller has checked that the run is not stopped.
   fn launch(&self, call: CodemodeHostCall) {
     let running = match call.target {
       CodemodeCallTarget::Tool => self.call_tool(&call),
@@ -1160,7 +1063,6 @@ impl CodemodeCall {
     );
   }
 
-  /// A nested call of the tool, keyed `c<id>`, and its outcome.
   fn call_tool(&self, call: &CodemodeHostCall) -> BoxFuture<'static, SessionResult<CallDone>> {
     let name = call.name.clone();
     let structured = self
@@ -1190,8 +1092,6 @@ impl CodemodeCall {
     async move {
       let _slot = if model {
         let permit = slots.acquire_owned().await.map_err(SessionError::other)?;
-        // The call may have stopped while this one waited: a finished
-        // script admits no new paid call.
         if stopped.load(Ordering::SeqCst) || run.finished() {
           return Err(SessionError::error("The script has ended"));
         }
@@ -1212,8 +1112,6 @@ impl CodemodeCall {
     .boxed()
   }
 
-  /// A global's outcome: discovery from the start data, the model
-  /// catalog, or a host global.
   fn call_global(&self, call: &CodemodeHostCall) -> BoxFuture<'static, SessionResult<CallDone>> {
     if DISCOVERY_GLOBALS.contains(&call.name.as_str()) {
       let done = discover(&self.start, &call.name, call.args.as_ref()).map_or_else(
@@ -1245,8 +1143,6 @@ impl CodemodeCall {
     async move { global_result(&cx, running.await) }.boxed()
   }
 
-  /// The script made a tool call: its row appears, running, also while it
-  /// waits to launch.
   fn started_row(&mut self, call: &CodemodeHostCall) {
     self
       .rows
@@ -1261,8 +1157,6 @@ impl CodemodeCall {
       });
   }
 
-  /// A tool call ended: its row gets its status, duration, and error (an
-  /// error result is an error row, also when the script got its value).
   fn finish_tool(&mut self, id: u64, done: &CallDone) {
     let Some(row) = self.rows.get_mut(&id) else {
       return;
@@ -1290,8 +1184,6 @@ impl CodemodeCall {
     }
   }
 
-  /// The rows in call order; calls still running when the script ended
-  /// were cancelled.
   fn details(&self) -> CodemodeToolDetails {
     CodemodeToolDetails {
       calls: self
@@ -1311,9 +1203,6 @@ impl CodemodeCall {
     }
   }
 
-  /// Journal finished calls and acknowledged counts in one commit, then
-  /// deliver the calls and launch the calls the counts cover; one commit in
-  /// flight at a time, so what arrives meanwhile goes into the next.
   fn pump(&mut self) {
     if self.committing || self.stopped() {
       return;
@@ -1373,8 +1262,6 @@ impl CodemodeCall {
     );
   }
 
-  /// The script's own outcome, stored with its store writes in one
-  /// transaction.
   async fn complete(self, result: CodemodeResult) -> SessionResult<ToolExecutionResult> {
     let details = self.details();
     let files = RunFiles {
@@ -1441,7 +1328,6 @@ impl CodemodeCall {
   }
 }
 
-/// A catalog or host global rejects in the script unless the call was aborted.
 fn global_result(
   cx: &Context,
   result: Result<Option<JsonValue>, impl std::fmt::Display>,
@@ -1457,7 +1343,6 @@ fn global_result(
   }
 }
 
-/// Stop at the first key an earlier attempt used for another call.
 async fn check_held(
   api: &Arc<dyn ToolExecutionApi>,
   calls: &[CodemodeHostCall],
@@ -1490,7 +1375,6 @@ async fn check_held(
   Ok(None)
 }
 
-/// The run's recorded output directory, when it is a string.
 fn output_dir(item: Option<DraftItem>) -> Option<String> {
   item.and_then(|item| {
     item
@@ -1500,8 +1384,6 @@ fn output_dir(item: Option<DraftItem>) -> Option<String> {
   })
 }
 
-/// Writes the result's files under fixed names into the run's output
-/// directory, so a rerun overwrites them.
 struct RunFiles {
   api: Arc<dyn ToolExecutionApi>,
   env: Option<Arc<dyn ExecutionEnv>>,
@@ -1510,8 +1392,6 @@ struct RunFiles {
 }
 
 impl RunFiles {
-  /// The run's output directory: the recorded one, else a new temp
-  /// directory, recorded before any file is written.
   async fn directory(&self, env: &Arc<dyn ExecutionEnv>) -> Result<String, OutputWriteError> {
     let task_id = self.api.task_id();
     let recorded = self

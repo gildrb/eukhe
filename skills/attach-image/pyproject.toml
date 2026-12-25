@@ -1,6 +1,3 @@
-# eukhe-runtime (rlm.skill) is always installed in the kernel venv before
-# skills, so it is intentionally not declared as a dependency (it is not
-# published on any package index).
 [project]
 name = "eukhe-skill-attach-image"
 version = "0.1.0"

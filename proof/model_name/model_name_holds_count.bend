@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW model_name_holds_count
-#
-# PROOF: by induction on the groups: each group adds a row of one verdict
-# per set (LH.mnh.row_len) before the verdicts of the others.
-
 import Base
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName

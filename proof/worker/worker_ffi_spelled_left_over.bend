@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW worker_ffi_spelled_left_over
-#
-# PROOF of LAW worker_ffi_spelled_left_over: the decoder reads the spelled
-# request and leaves the rest (we_spelled); a rest that is not empty is
-# refused.
-
 import Base
 import ../../bend/ffi_worker.bend as FWk
 import ../../bend/wire.bend as Wr

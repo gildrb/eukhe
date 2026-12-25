@@ -18,8 +18,6 @@ fn matches_namespace(namespace: &StartNamespace, query: &str) -> bool {
     || to_codemode_identifier(&namespace.name) == to_codemode_identifier(query)
 }
 
-/// Why a discovery global's arguments are refused; its Display is the
-/// thrown error's message.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub(super) enum DiscoverError {
   #[error("describeTool() expects a tool name")]
@@ -34,8 +32,6 @@ pub(super) enum DiscoverError {
   NamespaceNotAString,
 }
 
-/// What discovery global `name` resolves to with the script's argument list
-/// `args`; `Ok(None)` is `undefined`, `Err` the thrown error.
 #[expect(
   clippy::too_many_lines,
   reason = "one ported upstream routine dispatching every discovery global"

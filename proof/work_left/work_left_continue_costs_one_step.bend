@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW work_left_continue_costs_one_step
-#
-# PROOF: project the cost result from the shared case analysis.
-
 import Base
 import ../../bend/work_left.bend as Wl
 import ../../spec/agents/work_left.bend as SpL

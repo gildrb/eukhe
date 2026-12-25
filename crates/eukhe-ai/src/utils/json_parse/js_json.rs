@@ -2,14 +2,12 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue};
 
 use crate::utils::js::{js_number_value, js_ordered_object, utf16_len};
 
-/// A `SyntaxError` from `JSON.parse`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{message}")]
 pub struct JsonSyntaxError {
   pub message: String,
 }
 
-/// JS `JSON.parse(text)`.
 pub(crate) fn parse(text: &str) -> Result<JsonValue, JsonSyntaxError> {
   let mut parser = Parser {
     text,
@@ -25,15 +23,10 @@ pub(crate) fn parse(text: &str) -> Result<JsonValue, JsonSyntaxError> {
   Ok(value)
 }
 
-/// Context characters V8 shows on each side of an unexpected token.
 const MAX_CONTEXT_CHARACTERS: usize = 10;
 
-/// Source length (UTF-16) from which V8 shows a context window instead of the
-/// whole source.
 const MIN_ORIGINAL_SOURCE_LENGTH_FOR_CONTEXT: usize = 21;
 
-/// Sources V8 reports as a whole (`"undefined" is not valid JSON`): what
-/// `JSON.parse` receives for common non-string arguments.
 const SPECIAL_SOURCES: [&str; 4] = ["undefined", "NaN", "Infinity", "[object Object]"];
 
 struct Parser<'a> {
@@ -47,8 +40,6 @@ impl Parser<'_> {
     utf16_len(&self.text[..self.pos.min(self.text.len())])
   }
 
-  /// V8's `(line L column C)`: `\n`, `\r`, and `\r\n` each end a line; the
-  /// column counts UTF-16 code units from the line start, 1-based.
   fn line_column(&self) -> (usize, usize) {
     let end = self.pos.min(self.bytes.len());
     let mut line = 1;
@@ -67,12 +58,10 @@ impl Parser<'_> {
     (line, 1 + utf16_len(&self.text[line_start..end]))
   }
 
-  /// A V8 `<message> in JSON at position ...` error.
   fn error_at(&self, message: &str) -> JsonSyntaxError {
     self.located(&format!("{message} in JSON"))
   }
 
-  /// `<lead> at position P (line L column C)`.
   fn located(&self, lead: &str) -> JsonSyntaxError {
     let (line, column) = self.line_column();
     JsonSyntaxError {
@@ -83,8 +72,6 @@ impl Parser<'_> {
     }
   }
 
-  /// V8's unexpected-token message for the character at the cursor, or the
-  /// end-of-input message at the end of the source.
   fn unexpected(&self) -> JsonSyntaxError {
     if self.pos >= self.bytes.len() {
       return JsonSyntaxError {

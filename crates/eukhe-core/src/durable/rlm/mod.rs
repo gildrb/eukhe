@@ -24,14 +24,9 @@ pub(crate) use tool::{aborted, call_aborted, with_diagnostics};
 #[cfg(test)]
 pub(crate) mod tests;
 
-/// Serializes the real-kernel tests of this crate: each boots a `CPython`
-/// kernel, several boots at once starve every wait budget under a
-/// parallel test run (the daemon tests' `FAUX_TEST_LOCK` pattern), and a
-/// test that shuts every live kernel down must not run beside them.
 #[cfg(test)]
 static KERNEL_TEST_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// Hold for the whole body of a real-kernel test.
 #[cfg(test)]
 pub(crate) async fn kernel_test_lock() -> tokio::sync::MutexGuard<'static, ()> {
   KERNEL_TEST_LOCK.lock().await
@@ -66,11 +61,8 @@ pub use self::refine::{refine_now, RefineRequest};
 pub(crate) use self::tool::tool_result;
 pub use self::tool::{python_parameters, PYTHON_TOOL_NAME};
 
-/// The extension name.
 pub const RLM_EXTENSION: &str = "eukhe.rlm";
 
-/// A custom message row the RLM side writes (boot notices, refinement
-/// rows), stored as an [`super::entries::CUSTOM_ENTRY`].
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct CustomNotice {
   pub(crate) custom_type: String,
@@ -130,7 +122,6 @@ impl CustomNotice {
   }
 }
 
-/// A boot or refinement publishes all its rows in order in the caller's commit.
 async fn append_drafts(
   tx: eukhe_durable::session::Tx,
   conversation_id: ConversationId,
@@ -152,15 +143,10 @@ pub(crate) fn now_millis() -> u64 {
     .map_or_default(|duration| duration.as_millis() as u64)
 }
 
-/// What the RLM extension shares between its tool, hooks, and host
-/// handlers. Host handlers hold it weakly: the registry lives in
-/// [`HostDeps`], which this holds.
 pub(crate) struct RlmRuntime {
   pub(crate) deps: Arc<HostDeps>,
   pub(crate) kernels: Arc<KernelPool>,
-  /// The session's `rlm.query` slots and bytes ([`query`]).
   queries: query::QueryLedger,
-  /// The `jobs.wait`s in flight the kernel named ([`wait`]).
   waits: wait::Waits,
 }
 
@@ -175,8 +161,6 @@ async fn require_conversation(
     .ok_or_else(|| anyhow::anyhow!("conversation {id} does not exist"))
 }
 
-/// Both query and refinement accept a length-limited reply. The caller
-/// supplies its own diagnostics when the provider gave no usable answer.
 fn model_reply(
   reply: AssistantMessage,
   failed: impl FnOnce(StopReason) -> String,
@@ -198,8 +182,6 @@ impl RlmRuntime {
     require_conversation(&self.deps.harness.require()?, id, cx).await
   }
 
-  /// The conversation a host request targets (the requesting cell's
-  /// call, else the root) and its resolved agent.
   pub(crate) async fn target(
     &self,
     call: Option<&Arc<dyn ToolExecutionApi>>,
@@ -218,25 +200,15 @@ impl RlmRuntime {
     Ok((root.id(), agent))
   }
 
-  /// The catalog model of `model`, when the collection knows it.
   pub(crate) fn model(&self, model: &ModelRef) -> Option<eukhe_types::pi_ai::Model> {
     self.deps.models.get_model(&model.provider, &model.model_id)
   }
 }
 
-/// The background context host handlers and services run on.
 pub(crate) fn background() -> Context {
   eukhe_chord::context::BACKGROUND_CONTEXT.clone()
 }
 
-/// The `eukhe.rlm` extension of a session: the `python` tool (none when
-/// the kernel cannot start, [`HostDeps::kernel_unavailable`]), the
-/// run-boundary refinement hook, and the RLM host-request handlers (registered
-/// into `deps.host_requests` now). At open it prewarms the main
-/// conversation's kernel (the user-facing one: the root unless a fork or
-/// tree move made another conversation the main) when the session asks for
-/// it or a namespace snapshot exists; at close it disposes every kernel
-/// with a final snapshot.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   let runtime = Arc::new(RlmRuntime {
@@ -245,8 +217,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
     queries: query::QueryLedger::default(),
     waits: wait::Waits::default(),
   });
-  // The daemon's out-of-band kernel lanes reach the pool through the deps
-  // (weakly: the runtime owns the pool and holds the deps).
   let _first_extension_wins = deps.rlm_kernels.set(Arc::downgrade(&runtime.kernels));
   host::register(&runtime);
   jobs::register(&runtime);
@@ -256,8 +226,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   factory_report::register(&runtime);
   let refine_allowed = boundary::register(&runtime);
   let service_runtime = Arc::clone(&runtime);
-  // A kernel that cannot start (its Python could not be fetched) is
-  // never booted.
   let kernel_usable = deps.kernel_unavailable.is_none();
   deps.add_service(Box::new(move |opened: OpenedSession| {
     async move {
@@ -274,8 +242,6 @@ pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   if refine_allowed {
     hooks.push(refine::refine_hook(&runtime));
   }
-  // No `python` tool when the kernel cannot start
-  // ([`kernel_unavailable_notice`]): the model is never offered it.
   let tools = if kernel_usable {
     vec![tool::python_tool(&runtime)]
   } else {

@@ -20,9 +20,6 @@ use crate::harness::usage::{record_usage, UsageBucket};
 use crate::session::{SessionResult, Tx};
 use crate::types::{ConversationId, TypedEntry, TypedEntryDraft};
 
-/// How a tool task ends; the result is settled either way. `Failed`
-/// (execution threw or was interrupted) records cancellation intent for the
-/// conversations the call owns; a result with `is_error` still completes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum ToolEnding {
   Completed,
@@ -30,7 +27,6 @@ pub(super) enum ToolEnding {
   Failed { message: String },
 }
 
-/// An error diagnostic with `code`.
 pub(super) fn tool_diagnostic(code: &str, message: &str) -> ToolDiagnostic {
   ToolDiagnostic {
     omitted: None,
@@ -42,8 +38,6 @@ pub(super) fn tool_diagnostic(code: &str, message: &str) -> ToolDiagnostic {
   }
 }
 
-/// An error result the Harness writes itself: no output and one `error`
-/// diagnostic with `code`.
 #[must_use]
 pub fn harness_error(code: &str, message: &str) -> ToolExecutionResult {
   ToolExecutionResult {
@@ -54,20 +48,10 @@ pub fn harness_error(code: &str, message: &str) -> ToolExecutionResult {
   }
 }
 
-/// The shortest name segment a suggestion matches on; a shorter one (`id`,
-/// `to`) is noise (omp `MIN_TOOL_NAME_SUGGESTION_SEGMENT`).
 const MIN_SUGGESTION_SEGMENT: usize = 3;
 
-/// The most names one message suggests (omp `MAX_TOOL_NAME_SUGGESTIONS`).
 const MAX_SUGGESTIONS: usize = 3;
 
-/// The `tool_unavailable` message of a call of `name`, with the closest
-/// `offered` names (omp `agent-loop.ts:2918-2968`,
-/// `formatToolNotFoundMessage`). First come the names within the edit
-/// distance of a slash-command suggestion (case ignored), nearest first: a
-/// typo. Then come the names that end with the call's last `__` or `_`
-/// segment, longest segment first: a model that mistypes a long tool id
-/// keeps its verb (omp `suggestToolNames`). Ties are in name order.
 #[must_use]
 pub(crate) fn tool_unavailable_message<'a>(
   name: &str,
@@ -119,10 +103,6 @@ pub(crate) fn tool_unavailable_message<'a>(
   }
 }
 
-/// The Harness's truncation diagnostic of an output that `retain` cut by
-/// `dropped_bytes` bytes and `dropped_lines` lines, while the result still
-/// holds that output (`still`): none when the compiled core gives no notice
-/// (`bend/bound.bend` `notice`).
 pub(super) fn truncated(
   dropped_lines: u64,
   dropped_bytes: u64,
@@ -147,7 +127,6 @@ pub(super) fn truncated(
   })
 }
 
-/// Both a live report and a recovered slot omit an empty output block.
 pub(super) fn text_output(text: &str) -> Vec<UserContentBlock> {
   if text.is_empty() {
     Vec::new()
@@ -156,9 +135,6 @@ pub(super) fn text_output(text: &str) -> Vec<UserContentBlock> {
   }
 }
 
-/// An error result from the call's last progress (its partial output,
-/// details, diagnostics, and spend); `retain` is the tool's retention,
-/// which kept that output.
 pub(super) fn from_slot(
   slot: Option<&SlotProgress>,
   retain: OutputRetain,
@@ -212,27 +188,13 @@ fn render_diagnostics(diagnostics: &[ToolDiagnostic]) -> String {
   format!("<harness>\n{}\n</harness>", lines.join("\n"))
 }
 
-/// When a result was created and how long its execution took (TS `{
-/// timestamp, durationMs? }`).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct ToolResultMeta {
-  /// The Harness clock.
   pub timestamp: f64,
-  /// How long `execute()` took in this attempt, measured with a monotonic
-  /// clock; `None` for calls that did not execute, and for interrupted or
-  /// aborted calls.
   pub duration_ms: Option<u64>,
 }
 
-/// Append a `pi.tool-result` entry. The content ends with the rendered
-/// diagnostics, so the stored message is exactly what the model sees; `data`
-/// keeps the structured list. A result's usage is added to `pi.usage` in the
-/// same commit.
-///
 /// # Errors
-///
-/// The transaction settled, the details are not JSON, or a usage document
-/// failure.
 pub async fn append_tool_result(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -283,7 +245,6 @@ pub async fn append_tool_result(
   .await
 }
 
-/// The Harness clock as the message's millisecond timestamp.
 #[expect(
   clippy::cast_possible_truncation,
   clippy::cast_sign_loss,
@@ -293,16 +254,12 @@ fn timestamp_ms(timestamp: f64) -> u64 {
   timestamp as u64
 }
 
-/// Bounded result content and what bounding dropped.
 pub(super) struct BoundedContent {
   pub(super) content: Vec<UserContentBlock>,
   pub(super) dropped_bytes: usize,
   pub(super) dropped_lines: usize,
 }
 
-/// Bound the text of result content. When the joined text exceeds the
-/// limits, the text items are replaced by one bounded item at the position of
-/// the first (head) or last (tail) text item; other content is kept.
 pub(super) fn bound_content(
   content: Vec<UserContentBlock>,
   limits: &OutputLimits,

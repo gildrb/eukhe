@@ -32,14 +32,8 @@ use std::sync::Arc;
 #[path = "support/ctty.rs"]
 mod ctty;
 
-/// The child-mode socket: set (with the socket path) only when this very
-/// binary is re-executed as the product-under-test.
 const CHILD_SOCKET_ENV: &str = "EUKHE_LOGIN_PANEL_CHILD_SOCKET";
 
-/// The child half of the e2e: runs the real interactive loop in terminal
-/// mode (the harness pty) against the parent's mock supervisor, with the
-/// scripted provider-auth hook that drives the panel. A plain `cargo
-/// test` run (no `CHILD_SOCKET_ENV`) passes trivially.
 #[test]
 fn login_panel_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -54,9 +48,6 @@ fn login_panel_child_mode() {
   let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
-/// The `/mcp`-view child half: the same real interactive loop with a
-/// scripted client-auth hook (the `/mcp` view's login dispatch) and a
-/// roster that carries the connectable `linear` service.
 #[test]
 fn login_panel_mcp_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -71,11 +62,6 @@ fn login_panel_mcp_child_mode() {
   let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
-/// The model-picker sign-in child half: the real interactive loop with a
-/// catalog whose one model comes from a provider the client does not
-/// count as signed in (the picker's "require sign in" discovery row) and
-/// a scripted provider-auth hook whose API-key login succeeds — the
-/// picked model must route through the login flow and apply after it.
 #[test]
 fn model_sign_in_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -90,9 +76,6 @@ fn model_sign_in_child_mode() {
   let _ = runtime.block_on(run_interactive(options, UiMode::Terminal));
 }
 
-/// The scripted provider-auth hook: the Codex Subscription row and the
-/// panel-driven login (a progress line, then the paste prompt, then the
-/// TS status row).
 struct ScriptedProviderAuth;
 
 impl ProviderAuthCommands for ScriptedProviderAuth {
@@ -165,7 +148,6 @@ impl ProviderAuthCommands for ScriptedProviderAuth {
   }
 
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-    // The panel PTY e2e drives no Anthropic subscription auth.
     Box::pin(async move { None })
   }
 }
@@ -208,9 +190,6 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The `/mcp` view's client-auth hook (the login the view's Enter runs):
-/// one progress line, then the TS status. The paste arm shares the panel
-/// (the masked field).
 struct ScriptedClientAuth;
 
 impl eukhe_tui::client_auth::ClientAuthCommands for ScriptedClientAuth {
@@ -256,10 +235,6 @@ fn mcp_child_options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The model-picker sign-in catalog: one model from a provider the client
-/// does not count as signed in (the operator's discovery path — the
-/// picker keeps the row visible, marked "require sign in"), with the
-/// levels and tiers the daemon serves for a non-reasoning model.
 fn unauthenticated_catalog_model() -> eukhe_types::ai::CatalogModel {
   serde_json::from_value(serde_json::json!({
       "id": "glm-5.3-fast", "name": "GLM 5.3 Fast",
@@ -273,9 +248,6 @@ fn unauthenticated_catalog_model() -> eukhe_types::ai::CatalogModel {
   .expect("mock model deserializes")
 }
 
-/// The model-picker sign-in provider-auth hook: the `zai` API-key row and
-/// a login that succeeds for any submitted key (the sign-in the picked
-/// model routes through).
 struct ScriptedModelPickerAuth;
 
 impl ProviderAuthCommands for ScriptedModelPickerAuth {
@@ -303,8 +275,6 @@ impl ProviderAuthCommands for ScriptedModelPickerAuth {
     api_key: Option<&str>,
   ) -> Pin<Box<dyn std::future::Future<Output = ProviderAuthOutcome> + Send>> {
     let name = provider.name.clone();
-    // Own the borrowed key before the boxed future (the trait's
-    // future has no lifetime).
     let api_key = api_key.map(str::to_string);
     Box::pin(async move {
       if api_key.as_deref().is_some_and(|key| !key.is_empty()) {
@@ -341,14 +311,10 @@ impl ProviderAuthCommands for ScriptedModelPickerAuth {
   }
 
   fn anthropic_subscription_warning(&self) -> ProviderWarningFuture {
-    // The scripted picker drives no Anthropic subscription auth.
     Box::pin(async move { None })
   }
 }
 
-/// The model-picker sign-in child's options: the unauthenticated-provider
-/// catalog, no configured providers (the picker marks the row), and the
-/// scripted provider-auth hook.
 fn model_sign_in_child_options(socket: PathBuf) -> InteractiveOptions {
   InteractiveOptions {
     budget: None,
@@ -361,27 +327,16 @@ fn model_sign_in_child_options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The startup contract: the inline surface arms bracketed paste before
-/// any input is handled.
 const PASTE_ENABLE: &str = "\x1b[?2004h";
-/// The terminal takeover signatures the login flow must never emit: the
-/// screen clear (`\x1b[2J`) and the bracketed-paste release (the
-/// `renderer.suspend` bracket's bytes).
 const SCREEN_CLEAR: &str = "\x1b[2J";
 const PASTE_DISABLE: &str = "\x1b[?2004l";
 
-/// The terminal-sequence e2e: `/login` selects the Codex Subscription
-/// row, the login drives the inline auth panel, and the pty's byte
-/// stream shows the panel and its paste field rendering WITHOUT any
-/// terminal takeover -- the old flow's screen clear + raw stdin prompt
-/// never happen.
 #[test]
 fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
   let mut harness = LoginPanelHarness::start();
 
   harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-  // `/login` opens the provider selector.
   harness.write(b"/login\r");
   harness.wait_from_start("Search providers", "the provider selector panel");
 
@@ -394,7 +349,6 @@ fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
     "the inline paste prompt",
   );
 
-  // The typed code submits; the settled status lands.
   harness.write(b"code-1\r");
   harness.wait_from(
     mark,
@@ -402,8 +356,6 @@ fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
     "the settled login status",
   );
 
-  // The terminal takeover never happened: no screen clear and no
-  // bracketed-paste release anywhere in the login window.
   let window = harness.window_since(mark);
   assert!(
     find_subsequence(window, SCREEN_CLEAR.as_bytes()).is_none(),
@@ -417,17 +369,12 @@ fn panel_login_renders_the_paste_prompt_without_a_terminal_takeover() {
   harness.finish();
 }
 
-/// The `/mcp`-view login e2e (the operator's exact action): Enter on the
-/// connection row runs the login flow, and the pty's byte stream shows
-/// the panel rendering INLINE -- no screen clear, no bracketed-paste
-/// release -- with the settled status landing as a transcript note.
 #[test]
 fn mcp_view_enter_login_renders_inline_without_a_terminal_takeover() {
   let mut harness = LoginPanelHarness::start_mcp();
 
   harness.wait_from_start(PASTE_ENABLE, "the startup bracketed-paste enable");
 
-  // `/mcp` opens the connections view with the roster's Linear row.
   harness.write(b"/mcp\r");
   harness.wait_from_start("Linear", "the connections view row");
 
@@ -452,14 +399,6 @@ fn mcp_view_enter_login_renders_inline_without_a_terminal_takeover() {
   harness.finish();
 }
 
-/// The model-picker sign-in e2e (the operator's bug report): a model from
-/// a provider the user is not signed in to stays visible in the picker
-/// (marked "require sign in"), selecting it sends the switch, the
-/// daemon's typed not-signed-in refusal routes the provider's sign-in
-/// flow (the `/login` provider menu, preselected on the provider's row,
-/// then the API-key prompt), and a successful sign-in applies the model
-/// automatically (the `Model: <id>` status row after the login's own
-/// status row, never the old dead-end refusal).
 #[test]
 fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
   let mut harness = LoginPanelHarness::start_model_sign_in();
@@ -481,15 +420,12 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
   harness.wait_from(mark, "Search providers", "the provider login menu");
   harness.wait_from(mark, "ZAI", "the preselected provider row");
 
-  // Enter opens the API-key prompt; the submitted key signs in.
   harness.write(b"\r");
   harness.wait_from(mark, "Enter API key:", "the API-key prompt");
   harness.write(b"sk-fake\r");
 
   harness.wait_from(mark, "Model: glm-5.3-fast", "the automatic model retry");
 
-  // The old dead-end refusal never appeared: the daemon rejection the
-  // operator reported is gone from the whole flow.
   let window = harness.window_since(mark);
   assert!(
     find_subsequence(window, "Model not found".as_bytes()).is_none(),
@@ -499,28 +435,21 @@ fn model_picker_routes_the_sign_in_flow_and_applies_after_login() {
   harness.finish();
 }
 
-/// One pty-backed product child plus the mock supervisor it attaches to.
 struct LoginPanelHarness {
   child: Child,
-  /// The mock-supervisor server thread's join handle (it exits with
-  /// the child's connection).
   _server: std::thread::JoinHandle<()>,
   master: PtyReader,
 }
 
 impl LoginPanelHarness {
-  /// The `/login` child (the provider-auth hook).
   fn start() -> LoginPanelHarness {
     LoginPanelHarness::start_for("login_panel_child_mode")
   }
 
-  /// The `/mcp`-view child (the client-auth hook + the roster).
   fn start_mcp() -> LoginPanelHarness {
     LoginPanelHarness::start_for("login_panel_mcp_child_mode")
   }
 
-  /// The model-picker sign-in child (the unauthenticated catalog + the
-  /// provider-auth hook).
   fn start_model_sign_in() -> LoginPanelHarness {
     LoginPanelHarness::start_for("model_sign_in_child_mode")
   }
@@ -573,16 +502,10 @@ impl LoginPanelHarness {
 
   fn finish(mut self) {
     let _ = self.child.kill();
-    // Reap the child so no zombie is left behind.
     let _ = self.child.wait();
   }
 }
 
-/// A child of this very binary with the pty slave as its CONTROLLING
-/// terminal (setsid + TIOCSCTTY, claimed by the child mode itself through
-/// `ctty::claim_controlling_tty`): the renderer sizes itself from
-/// `/dev/tty`, which must be the harness pty, never the runner's own
-/// terminal.
 fn spawn_child(socket: &std::path::Path, slave: &OwnedFd, child_test: &str) -> Child {
   let mut command = Command::new(std::env::current_exe().expect("test binary"));
   command
@@ -600,8 +523,6 @@ fn slave_as_stdio(slave: &OwnedFd) -> Stdio {
   slave.try_clone().expect("clone pty slave").into()
 }
 
-/// Non-blocking reader over the pty master, collecting the raw byte
-/// stream the child writes.
 struct PtyReader {
   file: std::fs::File,
   output: Vec<u8>,
@@ -625,9 +546,6 @@ impl PtyReader {
     self.file.write_all(payload).expect("write to the pty");
   }
 
-  /// Drain the master until the needle appears in the output collected
-  /// since the given mark, bounded by a generous harness deadline
-  /// (attach + first renders).
   fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     loop {
@@ -654,8 +572,6 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     .position(|window| window == needle)
 }
 
-/// One attached session behind a mock supervisor socket (the same frame
-/// contract the headless e2e harness serves).
 struct MockSupervisor {
   listener: std::os::unix::net::UnixListener,
 }
@@ -769,8 +685,6 @@ impl MockSupervisor {
           );
         }
         "get_mcp_connections" => {
-          // The roster the `/mcp` view renders: one connectable
-          // OAuth service (Enter runs its login flow).
           write_json(
             &mut writer,
             &json!({

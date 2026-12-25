@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_exit_keeps_code
-#
-# PROOF: by cases on whether every check holds and on certified: a nonzero code
-# stays in each (LS.sg.keep).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

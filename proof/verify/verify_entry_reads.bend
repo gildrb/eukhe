@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_entry_reads
-#
-# PROOF: the laws' reader is the entry's decoder (vr.req), which reads a
-# spelled request back with nothing left (ve.req).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/ffi_verify.bend as FV

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tree_ffi_error_keeps
-#
-# PROOF: a malformed ask and input left after an ask keep the core; an ask
-# read whole answers the core's answer, which opens with its tag, never
-# 'E' (ts.ans_ok), so the premise excludes it.
-
 import Base
 import ../../bend/ffi_tree.bend as Ft
 import ../../bend/tree.bend as Tr
@@ -13,7 +7,6 @@ import ../../laws/tree.bend as Tree
 import ../wire/base/spell.bend as LAWireSpell
 import ./base/spell.bend as LASpell
 
-# a step's answer to an ask read whole is no error
 def ek.absurd(-G: Type, -R: Tr.St & Tr.Ans, ep: {Ft.step.ans(R) == (Ft.Live{Pair.fst(Tr.St, Tr.Ans, R)}, Ft.put_ans(Pair.snd(Tr.St, Tr.Ans, R), "")) : Ft.St & String}, ok: {LawsBase.wire_opens_err(Ft.put_ans(Pair.snd(Tr.St, Tr.Ans, R), "")) == False{} : Bool}, bad: {LawsBase.wire_opens_err(Pair.snd(Ft.St, String, Ft.step.ans(R))) == True{} : Bool}) -> G:
   LAWireSpell.ws_absurd(G,
     Equal.trans(Bool, True{}, LawsBase.wire_opens_err(Pair.snd(Ft.St, String, Ft.step.ans(R))), False{},

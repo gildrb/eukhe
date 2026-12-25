@@ -13,8 +13,6 @@ use eukhe_chord::{
 };
 use futures::future::{BoxFuture, FutureExt};
 
-/// Hydrate a revision at first attachment and reduce later publications.
-/// None skips the publication; empty operations still notify event observers.
 pub(super) trait Revision: ObservedValue {
   type Key: Copy + Ord + Send + Sync + 'static;
   type Metadata: Send + 'static;
@@ -32,16 +30,9 @@ pub(super) trait Revision: ObservedValue {
   ) -> Option<(Self, Ops)>;
 }
 
-/// Receives each next revision of a mount, and the Session's close.
-///
-/// Implementations must not block or call Session operations: every method
-/// runs synchronously inside the Session's commit or close listener.
 pub(super) trait ViewObserver<V>: Send + Sync {
-  /// The next revision and the mount's operations that produced it.
   fn advance(&self, _value: &V, _ops: &Ops, _cx: &Context) {}
 
-  /// Every publication, after the mount took it; `ops` are the mount's,
-  /// possibly none.
   fn publication(
     &self,
     _before: &V,
@@ -52,7 +43,6 @@ pub(super) trait ViewObserver<V>: Send + Sync {
   ) {
   }
 
-  /// The Session began closing; `failure` is set when it failed.
   fn close_session(&self, failure: Option<Arc<SessionError>>);
 }
 
@@ -76,11 +66,8 @@ impl<V: ObservedValue> ViewObserver<V> for CommittedWatch<V> {
   }
 }
 
-/// Drops one observer, and the mount with its last observer. Idempotent.
 pub(super) type Detach = Arc<dyn Fn() + Send + Sync>;
 
-/// Creates an observer from the current revision, on the Session line:
-/// `(value, release, storage)`; `release` detaches it.
 type CreateObserver<V, O> = Box<
   dyn FnOnce(V, Box<dyn FnOnce() + Send>, Arc<dyn Storage>) -> BoxFuture<'static, SessionResult<O>>
     + Send,
@@ -136,11 +123,7 @@ impl<V: Revision> Views<V> {
     }
   }
 
-  /// Observe the Session's commits and close.
-  ///
   /// # Errors
-  ///
-  /// The Session is closed or failed.
   pub(super) fn subscribe(&self) -> SessionResult<()> {
     let weak = Arc::downgrade(&self.inner);
     let commits = self
@@ -152,7 +135,6 @@ impl<V: Revision> Views<V> {
         }
         Ok(())
       }))?;
-    // The subscription lives as long as the Session; dropping the handle keeps it.
     drop(commits);
     let weak = Arc::downgrade(&self.inner);
     let close = self.inner.session.subscribe_close(Arc::new(move || {
@@ -164,12 +146,10 @@ impl<V: Revision> Views<V> {
     Ok(())
   }
 
-  /// Report an observer's listener failure through the Harness.
   pub(super) fn report(&self, error: SessionError) {
     self.inner.session.report(error);
   }
 
-  /// A disposable read-only Chord state of the view.
   pub(super) fn state(
     &self,
     id: V::Key,
@@ -196,7 +176,6 @@ impl<V: Revision> Views<V> {
     .boxed()
   }
 
-  /// A serialized exact-frame watch of the view; cancelling `cx` stops it.
   pub(super) fn watch(
     &self,
     id: V::Key,
@@ -219,10 +198,6 @@ impl<V: Revision> Views<V> {
     .boxed()
   }
 
-  /// Register an observer created from the current revision, atomically on
-  /// the Session line: it sees every later publication and nothing earlier.
-  /// `create` may read committed Storage, still on the line. The returned
-  /// detach drops it, and the mount with its last observer.
   pub(super) fn attach<O>(
     &self,
     id: V::Key,
@@ -283,7 +258,6 @@ impl<V: Revision> Inner<V> {
     };
     let value = lock(&mount).value.clone();
     let observer = create(value, release, Arc::clone(&this.storage)).await?;
-    // Close or cancellation may begin while the mount hydrates; register nothing then.
     let mut mounted = lock(&mount);
     {
       let mut state = this.lock();
@@ -303,7 +277,6 @@ impl<V: Revision> Inner<V> {
   }
 
   fn publish(&self, publication: &CommitPublication, cx: &Context) {
-    // Attach/detach are rare. Snapshot by reference, not a Vec per commit.
     let mounts = Arc::clone(&self.lock().mounts);
     for (&id, mount) in mounts.iter() {
       let (before, after, ops, observers) = {

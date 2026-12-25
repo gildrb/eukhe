@@ -9,31 +9,20 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 
-/// How long the phone waits for anything the gateway must do.
 pub const WAIT: Duration = Duration::from_secs(90);
 
-/// What the gateway asked `signal-cli` to do, in order.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Seen {
-  /// `send`: a message to the phone.
   Sent { recipient: String, text: String },
-  /// `sendTyping`: the typing indicator started (`stop` false) or stopped.
   Typing { stop: bool },
-  /// `sendReceipt`: the read receipt of the phone message sent at
-  /// `timestamp`.
   Receipt { timestamp: u64 },
-  /// A method the fake does not implement (answered with JSON-RPC error
-  /// -32601, as `signal-cli` answers an unknown method).
   Other { method: String },
 }
 
 #[derive(Default)]
 struct State {
   seen: Vec<Seen>,
-  /// The running child's stdout (the FIFO its relay reads); `None` while
-  /// no child runs.
   to_gateway: Option<File>,
-  /// Children that started (the gateway restarts one that exits).
   started: usize,
 }
 
@@ -47,8 +36,6 @@ impl Shared {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Wait until `ready` returns a value, at most [`WAIT`]; `what` names
-  /// the wait in the panic, with everything the gateway did.
   fn wait_for<T>(&self, what: &str, mut ready: impl FnMut(&State) -> Option<T>) -> T {
     let deadline = Instant::now() + WAIT;
     let mut state = self.lock();
@@ -71,17 +58,13 @@ impl Shared {
   }
 }
 
-/// One phone message: where the gateway's log stood when it went out, and
-/// its Signal timestamp (the id the gateway's read receipt names).
 #[derive(Debug, Clone, Copy)]
 pub struct Said {
   from: usize,
   timestamp: u64,
 }
 
-/// The test's end of the fake, and the phone of `sender`.
 pub struct FakeSignalCli {
-  /// The script `gateway.signal.cliPath` names.
   pub cli_path: PathBuf,
   account: String,
   sender: String,
@@ -91,16 +74,11 @@ pub struct FakeSignalCli {
 
 impl Drop for FakeSignalCli {
   fn drop(&mut self) {
-    // EOF on the child's stdout relay: a child the gateway left behind
-    // ends with the test.
     self.shared.lock().to_gateway = None;
   }
 }
 
 impl FakeSignalCli {
-  /// Make the FIFOs and the `cliPath` script in `dir` and serve them:
-  /// `account` is the gateway's account, `sender` the phone (an allowed
-  /// contact).
   pub fn start(dir: &Path, account: &str, sender: &str) -> FakeSignalCli {
     let from_gateway = dir.join("signal-cli.in");
     let to_gateway = dir.join("signal-cli.out");
@@ -132,8 +110,6 @@ impl FakeSignalCli {
     });
     let served = Arc::clone(&shared);
     std::thread::spawn(move || loop {
-      // Each child opens both FIFOs: its stdin relay the first, its
-      // stdout relay the second; the opens pair up in that order.
       let Ok(requests) = File::open(&from_gateway) else {
         return;
       };
@@ -158,7 +134,6 @@ impl FakeSignalCli {
     }
   }
 
-  /// Wait until the gateway started `signal-cli`.
   pub fn wait_started(&self) {
     self
       .shared
@@ -167,12 +142,10 @@ impl FakeSignalCli {
       });
   }
 
-  /// Everything the gateway did so far.
   pub fn seen(&self) -> Vec<Seen> {
     self.shared.lock().seen.clone()
   }
 
-  /// The phone sends `text` (a direct message to the account).
   pub fn say(&self, text: &str) -> Said {
     let timestamp = {
       let mut next = self
@@ -212,8 +185,6 @@ impl FakeSignalCli {
     Said { from, timestamp }
   }
 
-  /// Wait for the first message to the phone after `said` that contains
-  /// `needle`; its text.
   pub fn wait_reply(&self, said: &Said, needle: &str) -> String {
     self
       .shared
@@ -224,25 +195,6 @@ impl FakeSignalCli {
       })
   }
 
-  /// Wait until the run `said` started has ended and every event the
-  /// daemon sent by the end of a session read after it reached the phone;
-  /// every message the phone got since `said`, in order.
-  ///
-  /// The run ended when the gateway stopped the typing indicator (it
-  /// does at the run's `agent_end`). Messages of the run's end may still
-  /// be on their way (the daemon sends them after `agent_end`): the phone
-  /// then sends `/status`, whose session read the daemon answers after
-  /// every event it sent before, and two blank messages (the gateway
-  /// ignores them). Each phone message is handled whole before the next
-  /// one starts, and its handling first relays the daemon events that
-  /// came in, so the second blank message's read receipt means every
-  /// event before the status read reached the phone. The status reply
-  /// itself is left out.
-  ///
-  /// The end-of-run message of irreversible effects is not among them:
-  /// the daemon's run service reports a run's end on its own time, after
-  /// `agent_end`, so the status read can come first. A run that sends it
-  /// waits for it ([`Self::wait_reply`]) before settling.
   pub fn settle_run(&self, said: &Said) -> Vec<String> {
     self.shared.wait_for("the run ends", |state| {
       state.seen[said.from..]
@@ -277,8 +229,6 @@ impl FakeSignalCli {
       .collect()
   }
 
-  /// [`Self::settle_run`], then assert no message of the run contains
-  /// `needle`; the run's messages.
   pub fn assert_run_never_says(&self, said: &Said, needle: &str) -> Vec<String> {
     let replies = self.settle_run(said);
     assert!(
@@ -289,7 +239,6 @@ impl FakeSignalCli {
   }
 }
 
-/// The texts of the `send` requests in `seen`.
 fn sent_texts(seen: &[Seen]) -> impl Iterator<Item = &str> {
   seen.iter().filter_map(|seen| match seen {
     Seen::Sent { text, .. } => Some(text.as_str()),
@@ -297,14 +246,12 @@ fn sent_texts(seen: &[Seen]) -> impl Iterator<Item = &str> {
   })
 }
 
-/// Where the read receipt of the phone message sent at `timestamp` is.
 fn receipt_at(seen: &[Seen], timestamp: u64) -> Option<usize> {
   seen
     .iter()
     .position(|seen| *seen == Seen::Receipt { timestamp })
 }
 
-/// Answer one child's requests until its stdin relay closes.
 fn serve(requests: BufReader<File>, shared: &Shared) {
   let mut timestamp = 1_800_000_000_000u64;
   for line in requests.lines() {

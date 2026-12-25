@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW rows_entry_errors: every stage of the entry's
-# decoders answers the malformed error form when it fails; the last one
-# answers the left-over error form for input after the request, else an
-# answer, which opens with a Nat (wire_nat_not_err), never 'E'
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/doc_rows.bend as Dr
@@ -14,11 +9,9 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../base/ffi_doc_lines/exact.bend as Fdx
 
-# the law's claim on a reply x
 def rer.G(x: String) -> Type:
   {Bool.or(LawsBase.text_same(x, Wr.err("doc_rows: malformed request")), LawsBase.text_same(x, Wr.err("doc_rows: input left over"))) == True{} : Bool}
 
-# an answer never opens with 'E': refute e
 def rer.no(-G: Type, -x: String, ok: {LawsBase.wire_opens_err(x) == False{} : Bool}, e: {LawsBase.wire_opens_err(x) == True{} : Bool}) -> G:
   Fdx.fdx_absurd(G, Equal.trans(Bool, True{}, LawsBase.wire_opens_err(x), False{}, Equal.sym(Bool, LawsBase.wire_opens_err(x), True{}, e), ok))
 

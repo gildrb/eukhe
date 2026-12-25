@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW irreversible_entry_answers
-#
-# PROOF: the entry's decoder reads back the request Rust writes
-# (LA.irb.rt), and its reply encoder is the laws' spelling (LA.irb.reply).
-
 import Base
 import ../../bend/ffi_irreversible.bend as FIr
 import ../../bend/wire.bend as Wr

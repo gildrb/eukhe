@@ -4,12 +4,10 @@ use serde_json::{json, Value};
 use crate::protocol::{response_failure, response_success, DaemonResponse};
 use crate::worker::SessionSlot;
 
-/// The `export_*` command set over the hosted session's main conversation.
 pub(crate) struct ExportCommands {
   session: SessionSlot,
 }
 
-/// Which file an export writes.
 #[derive(Clone, Copy)]
 enum ExportFormat {
   Html,
@@ -30,15 +28,10 @@ impl ExportCommands {
     ExportCommands { session }
   }
 
-  /// `export_html`: render the session to a standalone HTML file; the
-  /// response carries the written path (TS `{ path }`).
   pub(crate) async fn export_html(&self, payload: &Value) -> DaemonResponse {
     self.export(ExportFormat::Html, payload).await
   }
 
-  /// `export_jsonl`: the main conversation's history re-chained linearly
-  /// into a JSONL file; the response carries the resolved path (TS
-  /// `{ path }`).
   pub(crate) async fn export_jsonl(&self, payload: &Value) -> DaemonResponse {
     self.export(ExportFormat::Jsonl, payload).await
   }

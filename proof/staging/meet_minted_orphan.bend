@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW meet_minted_orphan
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
@@ -7,7 +5,6 @@ import ./base.bend as LA
 import ../../laws/base.bend as LawsBase
 import ../base/staging.bend as LStg
 
-# the lock file of a swept name x, alone: an orphan
 def mo.alone(+x: String, sw: {True{} == Staging.sp_swept(x) : Bool}) -> {Sg.meet([Sg.Seen{Sg.Utf{String.append(x, ".lock")}, Sg.KFile{}}]) == [Sg.MOrphan{}] : List<&2, Sg.Met>}:
   +k = String.append(x, ".lock")
   +lf = {Sg.Seen{Sg.Utf{k}, Sg.KFile{}} : Sg.Seen}
@@ -17,8 +14,6 @@ def mo.alone(+x: String, sw: {True{} == Staging.sp_swept(x) : Bool}) -> {Sg.meet
   %Equal.sym(Bool, LawsBase.text_same(k, x), False{}, LA.rr.lock_ne(x)) : {[Staging.sp_met.lock(True{}, Bool.or(_, False{}))] == [Sg.MOrphan{}] : List<&2, Sg.Met>}
   {==}
 
-# the lock file of a swept name x beside the directory x: kept, and the
-# directory judged
 def mo.beside(+x: String, +m: Bool, +sw: {True{} == Staging.sp_swept(x) : Bool}) -> {Sg.meet([Sg.Seen{Sg.Utf{String.append(x, ".lock")}, Sg.KFile{}}, Sg.Seen{Sg.Utf{x}, Sg.KDir{m}}]) == [Sg.MKeep{}, Sg.MLeftover{}] : List<&2, Sg.Met>}:
   +k = String.append(x, ".lock")
   +lf = {Sg.Seen{Sg.Utf{k}, Sg.KFile{}} : Sg.Seen}

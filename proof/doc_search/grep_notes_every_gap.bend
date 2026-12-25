@@ -1,11 +1,6 @@
-# eukhe: the proof of LAW grep_notes_every_gap
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch
-
-# Grep: a notice for each class left out
-# --------------------------------------
 
 def ps.bump(b: Bool, x: Nat) -> Nat:
   match b:
@@ -14,8 +9,6 @@ def ps.bump(b: Bool, x: Nat) -> Nat:
     case False{}:
       x
 
-# the count of a notice after one more entry: one more when the notice
-# reports the entry
 def ps.add(c: Sr.Count, x: Sr.Class, n: Sr.Note) -> {Sr.Note.count(Sr.Count.add(c, x), n) == ps.bump(Sr.Note.cls(n, x, False{}), Sr.Note.count(c, n)) : Nat}:
   match c:
     case Sr.Count{a, b, d, e, f, g, h, i, j, q}:
@@ -198,7 +191,6 @@ def ps.skip(w: Sr.Reason, x: Sr.Class, count: Nat, before: Nat, h: {count == ps.
     case Sr.Skipped{v}:
       h
 
-# Partial status changes one counter independently of the entry class.
 def ps.partial(c: Sr.Count, n: Sr.Note, x: Sr.Class, before: Nat, h: {Sr.Note.count(c, n) == ps.bump(Sr.Note.cls(n, x, False{}), before) : Nat}) -> {Sr.Note.count(Sr.Count.part(True{}, c), n) == ps.bump(Sr.Note.cls(n, x, True{}), before) : Nat}:
   match c:
     case Sr.Count{a, b, d, e, f, g, i, j, k, q}:
@@ -263,7 +255,6 @@ def ps.or_bump(b: Bool, +x: Nat) -> {Bool.or(b, Bool.not(Nat.is_eq(x, 0n))) == B
     case False{}:
       {==}
 
-# the law grep_notes_every_gap
 def ps.notes_every_gap(os: List<&2, Sr.Out>, +n: Sr.Note) -> {Sr.noted(n, os) == Bool.not(Nat.is_eq(Sr.Note.count(Sr.account(os), n), 0n)) : Bool}:
   match os:
     case Nil{}:

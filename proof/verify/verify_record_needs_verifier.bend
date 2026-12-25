@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_record_needs_verifier
-#
-# PROOF: every actor: the owner's and the worker's Record compute to the
-# refusal; the verifier refutes the premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

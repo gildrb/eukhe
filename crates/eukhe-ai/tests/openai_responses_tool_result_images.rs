@@ -162,8 +162,6 @@ async fn verify_tool_result_images_stay_in_function_call_output(
   assert!(response_text.contains("circle"));
 }
 
-/// The second request keeps the tool result text and image inside
-/// `function_call_output`, with no later user message.
 fn assert_function_call_output_payload(payload: Option<&JsonValue>, tool_text: &str) {
   let response_input = payload
     .and_then(|payload| payload["input"].as_array())
@@ -203,7 +201,6 @@ fn assert_function_call_output_payload(payload: Option<&JsonValue>, tool_text: &
   assert_eq!(later_user_messages, 0);
 }
 
-/// `OpenAI` Responses Provider (gpt-5-mini)
 #[tokio::test]
 #[ignore = "needs OPENAI_API_KEY; run with --ignored"]
 async fn openai_responses_should_send_tool_result_images_in_function_call_output() {
@@ -215,7 +212,6 @@ async fn openai_responses_should_send_tool_result_images_in_function_call_output
   .await;
 }
 
-/// Azure `OpenAI` Responses Provider (gpt-4o-mini)
 #[tokio::test]
 #[ignore = "needs AZURE_OPENAI_API_KEY and AZURE_OPENAI_BASE_URL or AZURE_OPENAI_RESOURCE_NAME; run with --ignored"]
 async fn azure_openai_responses_should_send_tool_result_images_in_function_call_output() {
@@ -230,7 +226,6 @@ async fn azure_openai_responses_should_send_tool_result_images_in_function_call_
     .await;
 }
 
-/// GitHub Copilot Responses Provider (gpt-5-mini)
 #[tokio::test]
 #[ignore = "needs a GitHub Copilot token (COPILOT_GITHUB_TOKEN/GH_TOKEN/GITHUB_TOKEN); run with --ignored"]
 async fn github_copilot_responses_should_send_tool_result_images_in_function_call_output() {
@@ -243,7 +238,6 @@ async fn github_copilot_responses_should_send_tool_result_images_in_function_cal
   .await;
 }
 
-/// `OpenAI` Codex Responses Provider (gpt-5.5)
 #[tokio::test]
 #[ignore = "needs an OpenAI Codex token in env; run with --ignored"]
 async fn openai_codex_responses_should_send_tool_result_images_in_function_call_output() {

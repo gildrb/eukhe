@@ -22,7 +22,6 @@ fn options(
   }
 }
 
-/// Runs the flow with scripted results and returns the value and poll times.
 async fn run(
   options: OAuthDeviceCodePollOptions,
   results: Vec<OAuthDeviceCodePollResult<&'static str>>,

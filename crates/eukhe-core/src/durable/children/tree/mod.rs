@@ -1,16 +1,3 @@
-//! A session's place in the agent tree and its local crown
-//! (requirements T1-T16 of `spec/README.md`; decisions:
-//! `eukhe_bend::rules::agent_tree`).
-//!
-//! Each session keeps a LOCAL crown in its `eukhe.rlm.tree` conversation
-//! document: the root is the session itself (its scope), then its two
-//! split children and its help leaves; a child's own subtree lives in the
-//! child's session. Bounds passed to the core cover the current crown
-//! and the requested structure ([`plan::bounds`]), with no inherited
-//! node quota. Every event goes through the core's `step`; Rust maps
-//! paths to units ([`plan::refine`], [`plan::mask`]) and keeps the crown
-//! between calls.
-
 mod plan;
 
 #[cfg(test)]
@@ -33,11 +20,9 @@ use crate::durable::deps::{SessionRole, SessionShape};
 use crate::durable::{v1_doc, Checkpoint};
 pub(crate) use plan::{child_limits, dimension, hold, mask, paths, spent, unit_path};
 
-/// The text a spawn of a session outside the agent tree reads.
 pub(crate) const OUTSIDE_TREE: &str =
   "this session is outside the agent tree: only a tree node splits or asks a help leaf";
 
-/// The place of the tree's root: the whole workspace.
 #[must_use]
 pub fn root_place() -> TreePlace {
   TreePlace {
@@ -48,9 +33,6 @@ pub fn root_place() -> TreePlace {
   }
 }
 
-/// The session's place in the tree: the one its spawn named, or the
-/// root's for a top-level session of the `single` shape. Main (the
-/// `main-worker` shape) is above the tree: its worker is the root.
 #[must_use]
 pub(crate) fn place_of(role: &SessionRole, shape: SessionShape) -> Option<TreePlace> {
   match (&role.tree, shape) {
@@ -60,21 +42,15 @@ pub(crate) fn place_of(role: &SessionRole, shape: SessionShape) -> Option<TreePl
   }
 }
 
-/// Where a spawned child sits in its parent's local crown.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", tag = "kind")]
 pub(crate) enum Slot {
-  /// A split child of this session.
   Side { dir: Dir },
-  /// Help leaf `index` of this session.
   Help { index: usize },
-  /// The tree's root under main (main keeps no crown).
   Root,
-  /// A node of a crown its spawner keeps itself (a workflow's batch).
   External,
 }
 
-/// How a node's run ended, as its parent records it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum End {
   Finished(Patch),
@@ -82,69 +58,52 @@ pub(crate) enum End {
   Cancelled,
 }
 
-/// One half of an admitted split.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Half {
-  /// The paths of the units it owns.
   pub(crate) scope: Vec<String>,
   pub(crate) mask: Scope,
   pub(crate) limit: Lim,
   pub(crate) deadline: Lim,
 }
 
-/// The two halves of an admitted split.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Halves {
   pub(crate) left: Half,
   pub(crate) right: Half,
 }
 
-/// A split as its caller names it, in paths.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct SplitRequest {
   pub(crate) left: Vec<String>,
   pub(crate) right: Vec<String>,
-  /// `None`: the rest of the session's scope.
   pub(crate) own: Option<Vec<String>>,
-  /// `None`: the default hold ([`hold`]).
   pub(crate) hold: Option<u64>,
 }
 
-/// What a session's tree facts are, as a spawner outside its crown reads
-/// them (a workflow's batch).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Facts {
-  /// The paths the session itself writes now.
   pub(crate) write_scope: Vec<String>,
-  /// What it may still spend or give.
   pub(crate) free: Lim,
   pub(crate) deadline: Lim,
 }
 
-/// A session's local crown with what maps it to paths and tasks.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Local {
-  /// Unit paths; index = position in every scope and patch.
   pub(crate) units: Vec<String>,
   crown: Crown,
-  /// The budget dimension the crown's amounts count; `None`: unlimited.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) dimension: Option<BudgetDimension>,
-  /// The tasks of its split children.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) left: Option<u64>,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub(crate) right: Option<u64>,
-  /// The tasks of its help leaves, by index.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   pub(crate) helps: Vec<u64>,
-  /// The sides already run again once.
   #[serde(default, skip_serializing_if = "Vec::is_empty")]
   redone: Vec<Dir>,
 }
 
-/// The `eukhe.rlm.tree` document.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TreeState {
@@ -152,18 +111,10 @@ pub(crate) struct TreeState {
   pub(crate) local: Option<Local>,
 }
 
-pub(crate) static TREE_DOC: ConversationDoc<TreeState> = v1_doc(
-  "eukhe.rlm.tree",
-  // A fork starts outside any split: its children are not the fork's.
-  LatestFork::Initial,
-  Checkpoint::Default,
-);
+pub(crate) static TREE_DOC: ConversationDoc<TreeState> =
+  v1_doc("eukhe.rlm.tree", LatestFork::Initial, Checkpoint::Default);
 
-/// The committed local crown of `conversation_id`, if it has one.
-///
 /// # Errors
-///
-/// Document read failures.
 pub(crate) async fn read_local(
   reader: &(impl DocumentReader + ?Sized),
   conversation_id: ConversationId,
@@ -176,11 +127,7 @@ pub(crate) async fn read_local(
   )
 }
 
-/// The local crown inside a commit.
-///
 /// # Errors
-///
-/// Document read failures.
 pub(crate) async fn tx_local(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -189,11 +136,7 @@ pub(crate) async fn tx_local(
   Ok(from_json::<TreeState>(&value)?.local)
 }
 
-/// Write the local crown inside a commit.
-///
 /// # Errors
-///
-/// Document write failures.
 pub(crate) async fn tx_put_local(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -217,7 +160,6 @@ fn deadline_ms(deadline: Lim) -> Option<u64> {
   }
 }
 
-/// The node at `slot` in `crown`, for a slot of this session's crown.
 fn status_at(crown: &Crown, slot: Slot) -> Option<Status> {
   match slot {
     Slot::Side { dir } => crown.tree.at(&[dir]).map(|node| node.info().status),
@@ -227,8 +169,6 @@ fn status_at(crown: &Crown, slot: Slot) -> Option<Status> {
 }
 
 impl Local {
-  /// The crown of a session at `place` before its first split: a running
-  /// root over its own scope with `limit`, counted in `dimension`.
   #[must_use]
   pub(crate) fn open(place: &TreePlace, limit: Lim, dimension: Option<BudgetDimension>) -> Self {
     let mut units: Vec<String> = Vec::with_capacity(place.scope.len());
@@ -249,7 +189,6 @@ impl Local {
     }
   }
 
-  /// The local crown.
   #[must_use]
   pub(crate) fn crown(&self) -> &Crown {
     &self.crown
@@ -267,23 +206,17 @@ impl Local {
     }
   }
 
-  /// The core's decision on `event`.
-  ///
   /// # Errors
-  ///
-  /// The core's refusal; the crown stays.
   pub(crate) fn step(&self, event: &CrownEvent) -> Result<Self, Refusal> {
     agent_tree::step(plan::bounds(&self.crown, event), &self.crown, event)
       .map(|crown| self.with_crown(crown, self.units.clone()))
   }
 
-  /// What the session may still spend or give.
   #[must_use]
   pub(crate) fn free(&self) -> Lim {
     agent_tree::free(&self.crown, &[]).unwrap_or(Lim::Value(0))
   }
 
-  /// The session's facts for a spawner outside its crown.
   #[must_use]
   pub(crate) fn facts(&self) -> Facts {
     let own = match &self.crown.tree {
@@ -297,14 +230,7 @@ impl Local {
     }
   }
 
-  /// Admit the split `request`: the named paths become units, the core
-  /// decides the split and each child's budget. `worst_request`: one
-  /// worst-case model request in the crown's dimension (the default hold
-  /// is two of them, or a tenth of the room).
-  ///
   /// # Errors
-  ///
-  /// The core's refusal; nothing changes.
   pub(crate) fn split(
     &self,
     request: &SplitRequest,
@@ -353,11 +279,7 @@ impl Local {
     Ok((self.with_crown(split, units), halves))
   }
 
-  /// Admit a help leaf with limit `amount`; answers its index.
-  ///
   /// # Errors
-  ///
-  /// The core's refusal; nothing changes.
   pub(crate) fn help(&self, amount: u64) -> Result<(Self, usize), Refusal> {
     let next = self.step(&CrownEvent::Help {
       at: Vec::new(),
@@ -367,17 +289,11 @@ impl Local {
     Ok((next, index))
   }
 
-  /// The default limit of a help leaf: a tenth of what is free.
   #[must_use]
   pub(crate) fn help_amount(&self) -> u64 {
     hold(self.free(), 0)
   }
 
-  /// Record the end of the child at `slot`: what it spent beyond what
-  /// the crown already holds (`spent` is its whole spend so far; the
-  /// core lets it spend at most its free), then how it ended. An event
-  /// the core refuses (a node a tick or a cancel already settled) leaves
-  /// the crown as it is.
   #[must_use]
   pub(crate) fn settle(&self, slot: Slot, spent: u64, end: &End) -> Self {
     let crown = self.crown();
@@ -440,12 +356,7 @@ impl Local {
     }
   }
 
-  /// Run the failed split child at `dir` again, once per side, with
-  /// `extra` more to spend.
-  ///
   /// # Errors
-  ///
-  /// The side already ran again (`NotRedoable`), or the core's refusal.
   pub(crate) fn redo(&self, dir: Dir, extra: u64) -> Result<Self, Refusal> {
     if self.redone.contains(&dir) {
       return Err(Refusal::NotRedoable);
@@ -459,8 +370,6 @@ impl Local {
     Ok(next)
   }
 
-  /// The crown after the clock read `now`, and the tasks of the children
-  /// it cancelled (past their deadline, or under a node that is).
   #[must_use]
   pub(crate) fn tick(&self, now: u64) -> (Self, Vec<u64>) {
     let before = self.crown();
@@ -485,7 +394,6 @@ impl Local {
     (next, tasks)
   }
 
-  /// The deadline of a child of this crown, as its place names it.
   #[must_use]
   pub(crate) fn deadline_of(deadline: Lim) -> Option<u64> {
     deadline_ms(deadline)

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW path_judge_guards_secret_ancestor
-#
-# PROOF: at is a strict ancestor of the entry m/k/at, so the model's
-# ancestor test holds over the secret entries (pha.anc) and over the rules'
-# entries followed by them (pp.ancestor_append); the class is then guarded
-# (pp.anc_res).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl
@@ -13,7 +6,6 @@ import ./base.bend as LA
 import ./path_ancestor_guarded.bend as PPathAncestorGuarded
 import ./path_holds_above_secret.bend as PPathHoldsAboveSecret
 
-# an ancestor of an entry of ys is an ancestor of an entry of xs ++ ys
 def pp.ancestor_append(xs: List<&2, List<&2, Nat>>, +ys: List<&2, List<&2, Nat>>, +at: List<&2, Nat>, h: {Pp.any_ancestor(ys, at) == True{} : Bool}) -> {Pp.any_ancestor(List.append(&2, List<&2, Nat>, xs, ys), at) == True{} : Bool}:
   match xs:
     case Nil{}:

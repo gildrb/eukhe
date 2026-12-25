@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW path_own_tree
-#
-# PROOF: the rule's path is at or above k ++ p (LAC.pcc.under_app), so the
-# rule names the path.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/path_own.bend as Po

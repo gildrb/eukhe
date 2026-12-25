@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_open_refuses: a list of another length than six is no
-# limits; input left over or no list refuses too
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

@@ -60,8 +60,6 @@ impl FollowUp {
     let Some((user, answer)) = exchange(&view.chat) else {
       return;
     };
-    // A repeated workflow can reuse a previous transition immediately,
-    // even on a machine with no local model installed.
     if let Some(next) = continuation(view.editor.get_history(), user) {
       view.editor.set_prediction(Some(next));
       return;

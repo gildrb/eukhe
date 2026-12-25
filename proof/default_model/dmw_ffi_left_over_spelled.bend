@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dmw_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's encoding (LS.dms.req), whose
-# input left over answers the error form (dmw_left_over).
-
 import Base
 import ../../bend/ffi_default_model.bend as FDm
 import ../../bend/wire.bend as Wr

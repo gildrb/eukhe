@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_empty_redoes
-#
-# PROOF: the cap test is rewritten with its premise; the recovery computes.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../spec/harness/stop.bend as StSpec

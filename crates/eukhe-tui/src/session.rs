@@ -2,19 +2,13 @@ use anyhow::{Context, Result};
 use eukhe_types::session::{AgentMessage, FileEntry};
 use std::path::Path;
 
-/// A transcript item rendered by the agent view.
 #[derive(Debug, Clone, PartialEq)]
 pub enum TranscriptItem {
   UserMessage {
     text: String,
   },
-  /// One assistant message's rendered content (text and thinking blocks
-  /// in wire order). Thinking blocks keep their type through the replay:
-  /// the transcript gates them on the detail level like the live path.
   Assistant {
     blocks: Vec<crate::chat::MessageBlock>,
-    /// `toolUse` when the message carried tool calls (a message
-    /// without them is the turn's reply, set off by a blank row).
     has_tool_calls: bool,
   },
   ToolCall {
@@ -26,12 +20,7 @@ pub enum TranscriptItem {
     tool_call_id: String,
     tool_name: String,
     text: String,
-    /// The full wire content blocks (text and image), so replayed tool
-    /// results render their image rows like live ones.
     content: Vec<serde_json::Value>,
-    /// The wire `details` record (stdout/stderr/result/sent receipts),
-    /// folded onto the pending tool card so replayed cells render their
-    /// structured output exactly like live ones.
     details: serde_json::Value,
     is_error: bool,
   },
@@ -48,40 +37,25 @@ pub enum TranscriptItem {
     provider: String,
     model_id: String,
   },
-  /// Client-side notice (command output, errors, list rows) rendered muted.
   SystemNote {
     text: String,
   },
-  /// One decoded custom-message row (agent messages, injected prompts,
-  /// outcomes, and the generic custom box).
   CustomRow {
     entry: crate::chat::ChatEntry,
   },
 }
 
-/// Live event surfaced through a [`SessionStream`].
 #[derive(Debug, Clone, PartialEq)]
 pub enum SessionEvent {
-  /// A new transcript item appended to the view.
   Item(TranscriptItem),
-  /// Stream finished (no more events).
   End,
 }
 
-/// Source of session events. Implementations range from a JSONL capture
-/// (replay) to a live daemon connection.
 pub trait SessionStream: Send {
-  /// Pull the next event, `End` once the stream is finished.
-  ///
   /// # Errors
-  ///
-  /// Implementations report their own transport or decode failures;
-  /// the bundled JSONL replay stream never returns `Err` (its entries
-  /// were validated at load).
   fn poll(&mut self) -> Result<SessionEvent>;
 }
 
-/// Stream a recorded session JSONL file entry by entry.
 pub struct JsonlSessionStream {
   entries: std::vec::IntoIter<FileEntry>,
   pending: Vec<TranscriptItem>,
@@ -98,13 +72,7 @@ impl JsonlSessionStream {
     }
   }
 
-  /// Load all entries from a session JSONL file (skip undecodable lines).
-  ///
   /// # Errors
-  ///
-  /// Returns `Err` when the file cannot be read, or a non-empty line
-  /// fails to decode as an entry (the error carries the line's
-  /// 1-based number).
   pub fn from_path(path: &Path) -> Result<Self> {
     let raw = std::fs::read_to_string(path)
       .with_context(|| format!("reading session {}", path.display()))?;
@@ -113,12 +81,7 @@ impl JsonlSessionStream {
   }
 }
 
-/// Parse session JSONL text into file entries, ignoring blank lines.
-///
 /// # Errors
-///
-/// Returns `Err` on the first non-blank line that does not decode as a
-/// `FileEntry` (the error carries the line's 1-based number).
 pub fn parse_jsonl(raw: &str) -> Result<Vec<FileEntry>> {
   let mut entries = Vec::new();
   for (i, line) in raw.lines().enumerate() {
@@ -136,8 +99,6 @@ pub fn parse_jsonl(raw: &str) -> Result<Vec<FileEntry>> {
   Ok(entries)
 }
 
-/// Fold a session entry into the transcript (paired tool results attach to
-/// nothing here; they render as their own panel lines).
 #[must_use]
 pub fn entry_to_items(entry: &FileEntry) -> Vec<TranscriptItem> {
   match entry {
@@ -231,15 +192,10 @@ fn message_to_items(message: &AgentMessage) -> Vec<TranscriptItem> {
       artifact: b.artifact.clone(),
       excluded: b.exclude_from_context.unwrap_or(false),
     }],
-    // Custom/branch/compaction messages carry UI-specific payloads; the
-    // standard agent view skips non-displayed ones.
     _ => Vec::new(),
   }
 }
 
-/// The concatenated text of a replayed tool result's text blocks
-/// (un-modeled blocks have no display text, TS renders only typed text
-/// blocks).
 fn tool_result_text(content: &[eukhe_types::ai::UserContentBlock]) -> String {
   content
     .iter()
@@ -248,9 +204,6 @@ fn tool_result_text(content: &[eukhe_types::ai::UserContentBlock]) -> String {
     .join("\n")
 }
 
-/// The user-message display text (TS `conversation-components`' user
-/// branch): the text blocks joined, or the `[image]` placeholder when the
-/// message carries content but no text.
 fn user_display_text(content: &eukhe_types::ai::UserContent) -> String {
   let text = content.text();
   if !text.is_empty() {

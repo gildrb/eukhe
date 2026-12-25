@@ -14,8 +14,6 @@ use crate::keys::{Chord, Key, Modifier, Modifiers};
 use crate::menus::{self, Check, MenuError, MenuItem, Submenu};
 use crate::types::{DeliveryMode, Window};
 
-/// How long a command may take to read enabled once its window is key:
-/// `AppKit` revalidates menus on its own schedule after an activation.
 const SETTLE_TIMEOUT: Duration = Duration::from_millis(1500);
 const SETTLE_POLL: Duration = Duration::from_millis(100);
 
@@ -28,13 +26,11 @@ const ITEM_ATTRIBUTES: [&str; 6] = [
   "AXChildren",
 ];
 
-/// One menu level: the item elements and what each reads as.
 struct Level {
   elements: Vec<AxHandle>,
   items: Vec<MenuItem>,
 }
 
-/// The items of the menu `path` opens; `[]` is the menu bar.
 pub(super) fn items(pid: i32, path: &[String]) -> Result<Vec<MenuItem>, Error> {
   Ok(level(pid, path)?.items)
 }
@@ -75,7 +71,6 @@ fn children(element: &AxHandle) -> Result<Vec<AxHandle>, Error> {
   }
 }
 
-/// The named items of `elements`; separators drop out.
 fn describe(names: &Names, elements: Vec<AxHandle>, path: &[String]) -> Level {
   let mut level = Level {
     elements: Vec::with_capacity(elements.len()),
@@ -129,8 +124,6 @@ fn item(values: &[Read], path: &[String]) -> Option<MenuItem> {
   })
 }
 
-/// `AXMenuItemCmdModifiers` bits: Shift 1, Option 2, Control 4, and 8 for
-/// no Command.
 fn shortcut(key: Option<&str>, modifiers: Option<&Read>) -> Option<String> {
   let mut characters = key?.chars();
   let character = characters.next()?.to_lowercase().next()?;
@@ -164,7 +157,6 @@ fn shortcut(key: Option<&str>, modifiers: Option<&Read>) -> Option<String> {
   )
 }
 
-/// The element of the command `path` names (exact native titles).
 fn command(pid: i32, path: &[String]) -> Result<(AxHandle, MenuItem), Error> {
   let Some((last, parents)) = path.split_last() else {
     return Err(::core::convert::Into::into(MenuError::PathLength));
@@ -177,8 +169,6 @@ fn command(pid: i32, path: &[String]) -> Result<(AxHandle, MenuItem), Error> {
   ))
 }
 
-/// Waits for a command `AppKit` shows disabled until it revalidates its
-/// menus for the new key window.
 fn enabled(element: &AxHandle, item: MenuItem) -> Result<(), Error> {
   let reads_enabled = || !matches!(element.read("AXEnabled"), Ok(Some(Value::Bool(false))));
   if guard::wait_for(SETTLE_TIMEOUT, SETTLE_POLL, reads_enabled) {
@@ -193,9 +183,6 @@ fn perform(element: &AxHandle) -> Result<(), Error> {
     .map_err(|code| ax::after_send(code, "pressing the menu command"))
 }
 
-/// Presses the command `path` names for `window`: in the background its
-/// window is made key inside its app first, as commands dispatch through
-/// the key window.
 pub(super) fn press(
   spi: &Spi,
   source: &Source,

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_tail_is_head_reversed: both windows keep the reversed lines; the library's reverse is the spec's (LBound.bnd.rev)
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

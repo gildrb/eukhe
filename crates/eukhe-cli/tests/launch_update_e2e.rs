@@ -36,14 +36,11 @@ const PLATFORM: &str = "linux-arm64";
 #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
 const PLATFORM: &str = "darwin-arm64";
 
-/// The terminal half ([`install_pty::run_child`]).
 #[test]
 fn launch_update_child_mode() {
   install_pty::run_child();
 }
 
-/// A loopback HTTP/1.1 server answering fixed routes, one request per
-/// connection, counting the requests. Bound before the client starts.
 struct Mirror {
   port: u16,
   requests: Arc<AtomicUsize>,
@@ -101,10 +98,6 @@ impl Mirror {
   }
 }
 
-/// Release `NEW` as the release workflow publishes it: release.json,
-/// SHA256SUMS, the `.tar.xz` and the pin of main. Its payload's `eukhe`
-/// runs this checkout's binary with the payload as its package dir, so it
-/// reports `NEW`.
 fn release_routes() -> HashMap<String, Vec<u8>> {
   let real = Path::new(env!("CARGO_BIN_EXE_eukhe"))
     .canonicalize()
@@ -173,22 +166,14 @@ fn release_routes() -> HashMap<String, Vec<u8>> {
   ])
 }
 
-/// How a launch may reach the mirror.
 #[derive(Clone, Copy)]
 enum Launch {
-  /// Online, the check on.
   Checks,
-  /// Offline mode.
   Offline,
-  /// `update.autoDownload` off.
   TurnedOff,
-  /// A CI run.
   Ci,
 }
 
-/// The test's world: an install of `OLD` (`root/eukhe-OLD`, the real
-/// binary reporting `OLD` through its package.json, and `bin/eukhe`), the
-/// agent dir, the daemon socket and the mirror.
 struct World {
   dir: tempfile::TempDir,
   mirror: Mirror,
@@ -257,7 +242,6 @@ impl World {
     self.base().join("daemon.sock")
   }
 
-  /// The install's launcher, run by a shell on a fresh pty.
   fn client(&self, launch: Launch) -> Client {
     let base = self.base();
     let path = format!(
@@ -297,12 +281,10 @@ impl World {
     Client::spawn(command, 120)
   }
 
-  /// The payload the launcher execs.
   fn launched_payload(&self) -> PathBuf {
     launched_payload(&self.launcher())
   }
 
-  /// The session storages (`<sessions>/<id>/`).
   fn sessions(&self) -> Vec<PathBuf> {
     std::fs::read_dir(self.agent_dir().join("sessions"))
       .expect("sessions dir")
@@ -326,8 +308,6 @@ fn a_launch_stages_the_new_release_and_restart_lands_on_it_with_the_session() {
   client.pty.wait_for("firstanswer42", "the first answer");
   client.pty.wait_for(NOTICE, "the staged-update notice");
 
-  // Staged: the new payload sits beside the install, the launcher still
-  // runs the old one.
   let old = world.root().join(format!("eukhe-{OLD}"));
   let new = world.root().join(format!("eukhe-{NEW}"));
   assert_eq!(
@@ -338,7 +318,6 @@ fn a_launch_stages_the_new_release_and_restart_lands_on_it_with_the_session() {
     (format!("{{\"version\": \"{NEW}\"}}\n"), old)
   );
 
-  // `/restart` applies it and starts the new version on this session.
   let before = client.pty.mark();
   client.submit("/restart");
   client.pty.wait_for_after(
@@ -373,7 +352,6 @@ fn a_launch_stages_the_new_release_and_restart_lands_on_it_with_the_session() {
     "an answer on the restarted session",
   );
 
-  // One session the whole way, holding both prompts.
   let sessions = world.sessions();
   assert_eq!(sessions.len(), 1, "one session: {sessions:?}");
   let log = std::fs::read_to_string(sessions[0].join("main.jsonl")).expect("session log");

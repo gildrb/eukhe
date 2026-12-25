@@ -25,7 +25,6 @@ async fn handles_direct_openai_responses_requests_with_aligned_cache_affinity_id
   }))
   .expect("context");
 
-  // TS `{ retry: 2 }`: up to three attempts.
   let mut last_failure = String::new();
   for _ in 0..3 {
     let mut options = ProviderStreamOptions::default();

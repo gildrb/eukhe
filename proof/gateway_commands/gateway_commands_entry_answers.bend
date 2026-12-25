@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left
-# (gateway_commands_entry_reads), so the entry answers the code's parse,
-# spelled by the laws' tags (gca.out, case by case).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/ffi_gateway_commands.bend as FGc

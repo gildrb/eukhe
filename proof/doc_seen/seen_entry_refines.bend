@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW seen_entry_refines
-
 import Base
 import ../../bend/doc_seen.bend as Ds
 import ../../bend/ffi_doc_seen.bend as Fds
@@ -10,16 +8,6 @@ import ../../laws/wire.bend as Wire
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 
-# ---- documents codecs ----
-
-# The proofs of the codec laws of LAWS.bend section documents (F11, F4):
-# the entries bend/ffi_doc_seen.bend and bend/ffi_doc_lines.bend read
-# back every request whose numbers fit the wire (lemmas fsv_*, fln_*, on
-# the wire laws and wr_and_l / wr_and_r of section wire).
-
-# ==== seen codec ====
-
-# a seen run reads back
 def fsv_iv(iv: Ds.Iv, +rest: String, h: {DocSeen.seen.IvFit(iv) == True{} : Bool}) -> {Fds.get_iv(Fds.put_iv(iv, rest)) == Wr.Got{iv, rest} : Wr.Dec<Ds.Iv>}:
   match iv:
     case Ds.Iv{+lo, +hi}:
@@ -28,7 +16,6 @@ def fsv_iv(iv: Ds.Iv, +rest: String, h: {DocSeen.seen.IvFit(iv) == True{} : Bool
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(hi, rest)), Wr.Got{hi, rest}, Wire.wire_nat_round_trip(hi, rest, LLogicBool.and_r(LawsBase.wire_fits(lo), LawsBase.wire_fits(hi), hh))) : {Fds.get_iv.hi(lo, _) == Wr.Got{Ds.Iv{lo, hi}, rest} : Wr.Dec<Ds.Iv>}
       {==}
 
-# an anchor reads back
 def fsv_at(a: Ds.At, +rest: String, h: {DocSeen.seen.AtFit(a) == True{} : Bool}) -> {Fds.get_at(Fds.put_at(a, rest)) == Wr.Got{a, rest} : Wr.Dec<Ds.At>}:
   match a:
     case Ds.At{+n, w}:
@@ -43,9 +30,6 @@ def fsv_at(a: Ds.At, +rest: String, h: {DocSeen.seen.AtFit(a) == True{} : Bool})
           %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(1n, Wr.put_nat(x, rest))), Wr.Got{1n, Wr.put_nat(x, rest)}, Wire.wire_nat_round_trip(1n, Wr.put_nat(x, rest), {==})) : {Fds.get_at.w(n, Fds.get_mnat.tag(_)) == Wr.Got{Ds.At{n, Some{x}}, rest} : Wr.Dec<Ds.At>}
           %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(x, rest)), Wr.Got{x, rest}, Wire.wire_nat_round_trip(x, rest, LLogicBool.and_r(LawsBase.wire_fits(n), LawsBase.wire_fits(x), hh))) : {Fds.get_at.w(n, Fds.get_mnat.some(_)) == Wr.Got{Ds.At{n, Some{x}}, rest} : Wr.Dec<Ds.At>}
           {==}
-
-# Lists of seen runs
-# ------------------
 
 def fsv_ivs_items(xs: List<&2, Ds.Iv>, rest: String) -> String:
   match xs:
@@ -77,7 +61,6 @@ def fsv_ivs_loop(+t: List<&2, Ds.Iv>, +x: Ds.Iv, +rest: String, +hf: {DocSeen.se
       %Equal.sym(Wr.Dec<List<&2, Ds.Iv>>, Wr.get_list.go(~Ds.Iv, ~Fds.get_iv, List.length(&2, Ds.Iv, u), Fds.get_iv(r2)), Wr.Got{y <> u, rest}, fsv_ivs_loop(u, y, rest, LLogicBool.and_r(DocSeen.seen.IvFit(x), DocSeen.seen.IvsFit(y <> u), hf))) : {Wr.get_list.cons(Ds.Iv, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ds.Iv>>}
       {==}
 
-# a list of seen runs reads back
 def fsv_ivs(+xs: List<&2, Ds.Iv>, +rest: String, hl: {LawsBase.wire_fits(List.length(&2, Ds.Iv, xs)) == True{} : Bool}, hi: {DocSeen.seen.IvsFit(xs) == True{} : Bool}) -> {Wr.get_list(~Ds.Iv, ~Fds.get_iv, Wr.put_list(~Ds.Iv, ~Fds.put_iv, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Ds.Iv>>}:
   match xs:
     case Nil{}:
@@ -88,9 +71,6 @@ def fsv_ivs(+xs: List<&2, Ds.Iv>, +rest: String, hl: {LawsBase.wire_fits(List.le
       %Equal.sym(String, Wr.put_list(~Ds.Iv, ~Fds.put_iv, x <> t, rest), Wr.put_nat(List.length(&2, Ds.Iv, x <> t), items), fsv_ivs_put(x <> t, rest)) : {Wr.get_list(~Ds.Iv, ~Fds.get_iv, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ds.Iv>>}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Ds.Iv, x <> t), items)), Wr.Got{List.length(&2, Ds.Iv, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, Ds.Iv, x <> t), items, hl)) : {Wr.get_list.start(~Ds.Iv, ~Fds.get_iv, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ds.Iv>>}
       fsv_ivs_loop(t, x, rest, hi)
-
-# Lists of anchors
-# ----------------
 
 def fsv_ats_items(xs: List<&2, Ds.At>, rest: String) -> String:
   match xs:
@@ -122,7 +102,6 @@ def fsv_ats_loop(+t: List<&2, Ds.At>, +x: Ds.At, +rest: String, +hf: {DocSeen.se
       %Equal.sym(Wr.Dec<List<&2, Ds.At>>, Wr.get_list.go(~Ds.At, ~Fds.get_at, List.length(&2, Ds.At, u), Fds.get_at(r2)), Wr.Got{y <> u, rest}, fsv_ats_loop(u, y, rest, LLogicBool.and_r(DocSeen.seen.AtFit(x), DocSeen.seen.AtsFit(y <> u), hf))) : {Wr.get_list.cons(Ds.At, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Ds.At>>}
       {==}
 
-# a list of anchors reads back
 def fsv_ats(+xs: List<&2, Ds.At>, +rest: String, hl: {LawsBase.wire_fits(List.length(&2, Ds.At, xs)) == True{} : Bool}, hi: {DocSeen.seen.AtsFit(xs) == True{} : Bool}) -> {Wr.get_list(~Ds.At, ~Fds.get_at, Wr.put_list(~Ds.At, ~Fds.put_at, xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, Ds.At>>}:
   match xs:
     case Nil{}:
@@ -134,7 +113,6 @@ def fsv_ats(+xs: List<&2, Ds.At>, +rest: String, hl: {LawsBase.wire_fits(List.le
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, Ds.At, x <> t), items)), Wr.Got{List.length(&2, Ds.At, x <> t), items}, Wire.wire_nat_round_trip(List.length(&2, Ds.At, x <> t), items, hl)) : {Wr.get_list.start(~Ds.At, ~Fds.get_at, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Ds.At>>}
       fsv_ats_loop(t, x, rest, hi)
 
-# the entry reads a request back and answers the model's verdict
 def fsv_entry(+seen: List<&2, Ds.Iv>, +ats: List<&2, Ds.At>, +h: {DocSeen.seen.WireFits(seen, ats) == True{} : Bool}) -> {Fds.ffi(Fds.put_req(seen, ats, "")) == Fds.put_check(Ds.check(seen, ats), "") : String}:
   +hs = LLogicBool.and_l(Bool.and(LawsBase.wire_fits(List.length(&2, Ds.Iv, seen)), DocSeen.seen.IvsFit(seen)), Bool.and(LawsBase.wire_fits(List.length(&2, Ds.At, ats)), DocSeen.seen.AtsFit(ats)), h)
   +ha = LLogicBool.and_r(Bool.and(LawsBase.wire_fits(List.length(&2, Ds.Iv, seen)), DocSeen.seen.IvsFit(seen)), Bool.and(LawsBase.wire_fits(List.length(&2, Ds.At, ats)), DocSeen.seen.AtsFit(ats)), h)

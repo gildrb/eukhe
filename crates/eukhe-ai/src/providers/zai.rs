@@ -6,7 +6,6 @@ use crate::api::builtin::{anthropic_messages_api, openai_completions_api};
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `zaiProvider()`.
 #[must_use]
 pub fn zai_provider() -> Provider {
   build_provider(CreateProviderOptions {

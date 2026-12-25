@@ -26,7 +26,6 @@ async fn create(worker: &Worker, payload: &Value) {
   assert!(created.success, "create failed: {created:?}");
 }
 
-/// A created in-memory session on `dir` (cwd and agent dir under it).
 async fn created_worker(dir: &Path, script: Option<Value>) -> Arc<Worker> {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let worker = Arc::new(Worker::new(worker_config(dir, script), None));
@@ -38,8 +37,6 @@ fn faux_script(reasoning: bool) -> Value {
   json!({ "modelId": "faux-1", "reasoning": reasoning, "responses": ["ack"] })
 }
 
-/// A models.json fixture: one signed-in provider with `count` reasoning
-/// mock models.
 fn models_fixture(dir: &Path, count: usize) {
   std::fs::create_dir_all(dir.join("agent")).expect("agent dir");
   let models: Vec<Value> = (1..=count)
@@ -74,7 +71,6 @@ async fn connection_state(worker: &Worker) -> Value {
   response.data.expect("connection state data")
 }
 
-/// The settings of `worker`'s session (its own sets over the config).
 fn session_settings(worker: &Worker) -> Arc<eukhe_core::settings::SettingsManager> {
   worker
     .session
@@ -85,15 +81,10 @@ fn session_settings(worker: &Worker) -> Arc<eukhe_core::settings::SettingsManage
     .manager()
 }
 
-/// The global settings documents of `dir`'s agent dir, as another process
-/// would read them.
 fn global_settings(dir: &Path) -> eukhe_core::settings::SettingsManager {
   eukhe_core::settings::SettingsManager::create(dir, dir.join("agent"))
 }
 
-/// The connection state carries the settings-seeded switches: the TS
-/// default service tier ("default") and the queue modes (steering "all",
-/// follow-up "one-at-a-time").
 #[tokio::test]
 async fn connection_state_seeds_the_settings_switches() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -105,9 +96,6 @@ async fn connection_state_seeds_the_settings_switches() {
   assert_eq!(data["scopedModels"], json!([]));
 }
 
-/// `cycle_model` steps through the available catalog (forward, then
-/// backward back to the start) and answers the TS cycle shape; a session
-/// with a single available model answers `null`.
 #[tokio::test]
 async fn cycle_model_steps_through_the_available_models() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -136,9 +124,6 @@ async fn cycle_model_steps_through_the_available_models() {
   assert_eq!(response.data, Some(Value::Null));
 }
 
-/// `cycle_model` answers the daemon model-allowlist refusal with the loud
-/// message and never switches. The scoped list pins the cycle to the two
-/// fixture models.
 #[tokio::test]
 async fn cycle_model_refuses_models_outside_the_allowlist() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -173,7 +158,6 @@ async fn cycle_model_refuses_models_outside_the_allowlist() {
   assert_eq!(connection_state(&worker).await["model"]["id"], start);
 }
 
-/// A scoped entry's pinned thinking level rides the cycled-to model.
 #[tokio::test]
 async fn cycle_model_applies_the_scoped_thinking_level() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -233,9 +217,6 @@ async fn cycle_model_applies_the_scoped_thinking_level() {
   assert_eq!(response.data, Some(Value::Null));
 }
 
-/// The create's `models` config resolves into the session's scoped list
-/// in the request's order, and a create without `models` falls back to
-/// the settings `enabledModels`.
 #[tokio::test]
 async fn create_resolves_the_models_scope_for_the_session() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -277,8 +258,6 @@ async fn create_resolves_the_models_scope_for_the_session() {
   assert_eq!(ids, vec![json!("mock-1"), json!("mock-2")], "{data}");
 }
 
-/// `set_scoped_models` stores the list (visible on the connection state)
-/// and rejects malformed entries.
 #[tokio::test]
 async fn set_scoped_models_stores_and_validates() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -307,8 +286,6 @@ async fn set_scoped_models_stores_and_validates() {
   }
 }
 
-/// `cycle_thinking_level` without a reasoning model answers `null`; a
-/// reasoning model advances to its next supported level.
 #[tokio::test]
 async fn cycle_thinking_level_cycles_the_supported_levels() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -327,9 +304,6 @@ async fn cycle_thinking_level_cycles_the_supported_levels() {
   assert_eq!(connection_state(&worker).await["thinkingLevel"], level);
 }
 
-/// `cycle_thinking_level { direction }` steps through the faux reasoning
-/// ladder (off, minimal, low, medium, high) both ways and wraps; the
-/// connection state shows each applied level.
 #[tokio::test]
 async fn cycle_thinking_level_steps_both_ways_and_wraps() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -348,9 +322,6 @@ async fn cycle_thinking_level_steps_both_ways_and_wraps() {
   );
 }
 
-/// Regression: an unset thinking level showed as `off` while the request
-/// sent no level and the server thought at its own default. The shown
-/// conversation without a level now shows `default`, never `off`.
 #[tokio::test]
 async fn an_unset_thinking_level_shows_as_default() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -375,9 +346,6 @@ async fn an_unset_thinking_level_shows_as_default() {
   );
 }
 
-/// `set_service_tier` keeps the REQUESTED preference while an unsupported
-/// tier clamps the active state to `default` (TS #2144); the settings
-/// default persists only for a supported tier; a missing tier fails.
 #[tokio::test]
 async fn set_service_tier_clamps_the_active_tier() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -416,8 +384,6 @@ async fn set_service_tier_clamps_the_active_tier() {
   );
 }
 
-/// The replacement re-seed takes the settings default preference and
-/// re-clamps the active tier against the shown model.
 #[tokio::test]
 async fn replacement_reseed_restores_the_settings_tier() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -433,8 +399,6 @@ async fn replacement_reseed_restores_the_settings_tier() {
   assert_eq!(core.active_service_tier, Some(ServiceTier::Default));
 }
 
-/// `set_transport` sets the session's transport; an unknown transport
-/// fails the command.
 #[tokio::test]
 async fn set_transport_sets_the_session_transport() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -453,8 +417,6 @@ async fn set_transport_sets_the_session_transport() {
   assert!(!response.success);
 }
 
-/// The queue-mode switches show on the connection state, and reject
-/// values outside the TS vocabulary.
 #[tokio::test]
 async fn queue_mode_switches_update_the_state() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -485,7 +447,6 @@ async fn queue_mode_switches_update_the_state() {
   }
 }
 
-/// Missing `enabled` rejects a retry switch but turns compaction off.
 #[tokio::test]
 async fn retry_and_compaction_keep_their_distinct_enabled_defaults() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -532,11 +493,6 @@ async fn retry_and_compaction_keep_their_distinct_enabled_defaults() {
   );
 }
 
-/// Regression (S4 scope leak): the switches wrote the global
-/// settings.json, so a switch in one session changed every other session
-/// over the same agent dir. Now each is a set of a Local cvar in the
-/// session's own layer: the session that switched shows it, another
-/// session (and the global settings.json) keep their values.
 #[tokio::test]
 async fn a_switch_changes_only_its_own_session() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -580,9 +536,6 @@ async fn a_switch_changes_only_its_own_session() {
   assert_eq!(values(&global_settings(dir.path())), unchanged);
 }
 
-/// `cvar` runs a line into the session and answers its replicated values;
-/// a session set of a Global cvar is rejected with kind `global` and
-/// applies nothing of its line.
 #[tokio::test]
 async fn cvar_rejects_a_global_cvar_from_a_session() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -608,8 +561,6 @@ async fn cvar_rejects_a_global_cvar_from_a_session() {
       error_info: None,
     }
   );
-  // The wire line drops `error` when `data` is present: the message
-  // must reach the client in `data` (a TUI showed "unknown error").
   assert_eq!(
     crate::protocol::response_line(&response),
     json!({
@@ -644,8 +595,6 @@ async fn cvar_rejects_a_global_cvar_from_a_session() {
   );
 }
 
-/// `cvar` with `global` writes the global config.cfg: every session over
-/// the agent dir reads the value.
 #[tokio::test]
 async fn a_global_cvar_line_reaches_every_session() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -664,10 +613,6 @@ async fn a_global_cvar_line_reaches_every_session() {
   );
 }
 
-/// A spawned child (`rlmDepth` > 0) installs the create's `cvarFamily` as
-/// its inherited layers: it starts with its parent's Local set,
-/// `subagent.cfg` overrides it, and a Global cvar keeps the config's value
-/// whatever the profile says.
 #[tokio::test]
 async fn a_child_inherits_its_parents_family_under_its_profile() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -703,8 +648,6 @@ async fn a_child_inherits_its_parents_family_under_its_profile() {
   assert_eq!(values(), (Some(json!("web-socket")), Some(Value::Null)));
 }
 
-/// `abort_retry` without a retry in progress is a success no-op (TS aborts
-/// only an in-flight retry).
 #[tokio::test]
 async fn abort_retry_without_a_retry_answers_success() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -713,9 +656,6 @@ async fn abort_retry_without_a_retry_answers_success() {
   assert!(response.success, "failed: {response:?}");
 }
 
-/// `abort_retry` during a provider retry stops the run: the scripted
-/// provider fails with a retryable error, the retry waits out a long
-/// backoff, and the abort ends the run without the retry's answer.
 #[tokio::test]
 async fn abort_retry_stops_an_in_flight_retry() {
   let dir = tempfile::tempdir().expect("tempdir");

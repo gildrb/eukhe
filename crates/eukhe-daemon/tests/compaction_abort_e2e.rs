@@ -33,11 +33,9 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-// The durable session storage reader the CLI e2e suites share.
 #[path = "../../eukhe-cli/tests/support/durable_store.rs"]
 mod durable_store;
 
-/// The text of a stored custom row's content (a string or text blocks).
 fn row_text(content: &Value) -> String {
   match content {
     Value::String(text) => text.clone(),
@@ -49,20 +47,12 @@ fn row_text(content: &Value) -> String {
   }
 }
 
-/// The session's durable main transcript (the only storage in the dir).
 fn transcript(session_dir: &Path) -> durable_store::Transcript {
   let dirs = durable_store::session_dirs(session_dir);
   assert_eq!(dirs.len(), 1, "one session storage: {dirs:?}");
   durable_store::read_transcript(&dirs[0])
 }
 
-/// An OpenAI-compatible SSE mock whose summarizer response can be held in
-/// flight (`hold_summarizer`): while set, any request carrying the
-/// summarization prompt sleeps before its response, so the client-side
-/// abort lands mid-compaction (the dropped request kills the connection;
-/// the mock thread exits on its failed write). The per-request usage list
-/// makes the second turn's usage cross the compaction threshold (127910
-/// tokens against a 500-token headroom).
 struct CompactionMock {
   requests: Arc<Mutex<Vec<Value>>>,
   hold_summarizer: Arc<AtomicBool>,
@@ -201,10 +191,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
 mod event_client;
 type Client = event_client::Client<90, 180>;
 
-/// Abort the in-flight threshold compaction over the daemon wire: the
-/// durable `cancelled` outcome row, its broadcast pair before the aborted
-/// `compaction_end` event, no committed compaction entry, and the session
-/// keeps working.
 #[test]
 fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -254,8 +240,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
             "sessionDir": session_dir.to_string_lossy(),
             "provider": "local-inference",
             "model": "mock-1",
-            // A chat-memory root starts every turn fresh and never
-            // threshold-compacts; a depth-1 session keeps its context.
             "rlmDepth": 1,
         },
     }),
@@ -276,7 +260,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
   let attached = client.request("a1");
   assert_eq!(attached["success"], true, "attach failed: {attached}");
 
-  // Seed turn (small usage): the compaction threshold stays silent.
   client.wire.send_command(
     "p1",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "seed turn"}),
@@ -284,8 +267,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
   let seeded = client.request("p1");
   assert_eq!(seeded["success"], true, "seed prompt failed: {seeded}");
 
-  // The crossing turn reports 127910 tokens (over the 500-token
-  // headroom).
   client.wire.send_command(
     "p2",
     &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "crossing turn"}),
@@ -301,7 +282,7 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
         "p3",
         &json!({"type": "prompt_and_wait", "activeSessionId": session_id, "message": "compacting turn"}),
     );
-  let summarizer_index = 2; // turn 1, turn 2, then turn 3's compaction summarizer
+  let summarizer_index = 2;
   let deadline = Instant::now() + Duration::from_mins(1);
   while Instant::now() < deadline && mock.request_count() <= summarizer_index {
     std::thread::sleep(Duration::from_millis(50));
@@ -351,7 +332,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     },
   );
 
-  // The start event went out before the summarizer ran (the loader).
   assert!(
     client
       .events
@@ -360,8 +340,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     "the threshold compaction_start broadcast"
   );
 
-  // The durable cancelled row's broadcast pair, then the aborted
-  // `compaction_end` (TS `_endCompactionUnsuccessfully` order).
   let row_start = client
     .events
     .iter()
@@ -416,14 +394,10 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
       .collect::<Vec<_>>()
   );
   let end_event = client.events[compaction_end_index].clone();
-  // Aborts carry no error message or severity (TS: the row owns the
-  // disclosure; the event carries `aborted: true`).
   assert!(end_event.get("errorMessage").is_none(), "{end_event}");
   assert!(end_event.get("errorSeverity").is_none(), "{end_event}");
   assert_eq!(end_event["willRetry"], false);
 
-  // The durable session carries exactly the cancelled row and no
-  // compaction entry (an aborted run never commits).
   let stored = transcript(&session_dir);
   assert!(
     stored.of_kind("pi.compaction").is_empty(),
@@ -438,8 +412,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
     json!({"reason": "threshold", "outcome": "cancelled"})
   );
 
-  // The next turn runs (its own blocking compaction now completes), and
-  // the disclosure row never reaches the provider request.
   mock.hold_summarizer.store(false, Ordering::SeqCst);
   let before_next = mock.request_count();
   client.wire.send_command(
@@ -462,8 +434,6 @@ fn abort_compaction_mid_threshold_run_records_the_cancelled_outcome() {
   );
 }
 
-/// Find the resident worker's pid from the persisted descriptors (the
-/// supervisor's own durable state under `daemon-workers/<socket hash>/`).
 fn worker_pid(agent_dir: &Path) -> u32 {
   let workers_dir = agent_dir.join("daemon-workers");
   let deadline = Instant::now() + Duration::from_mins(1);
@@ -503,7 +473,6 @@ fn worker_pid(agent_dir: &Path) -> u32 {
   );
 }
 
-/// The supervisor's terminal-compaction journal for this socket, if written.
 fn supervision_journal(agent_dir: &Path) -> Option<PathBuf> {
   let workers_dir = agent_dir.join("daemon-workers");
   for hash_dir in std::fs::read_dir(&workers_dir)
@@ -528,14 +497,6 @@ fn signal(pid: u32, signal: &str) {
   assert!(status.success(), "kill {signal} {pid} failed");
 }
 
-/// The wedged-worker abort (the abort supervision): a worker frozen
-/// mid-compaction cannot answer its own abort command. The supervisor
-/// acknowledges the abort immediately (never the worker's 30s route
-/// timeout), declares the run terminal after the grace window — the
-/// synthetic aborted `compaction_end` clears every attached loader and the
-/// terminal record lands in the supervisor's own journal — and the
-/// replacement worker's create replay discloses the cancelled outcome in
-/// the rebuilt durable transcript.
 #[test]
 fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -585,8 +546,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
             "sessionDir": session_dir.to_string_lossy(),
             "provider": "local-inference",
             "model": "mock-1",
-            // A chat-memory root starts every turn fresh and never
-            // threshold-compacts; a depth-1 session keeps its context.
             "rlmDepth": 1,
         },
     }),
@@ -702,8 +661,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
   assert!(end_event.get("errorSeverity").is_none(), "{end_event}");
   assert_eq!(end_event["willRetry"], false);
 
-  // The terminal record persisted in the supervisor's own journal,
-  // unconsumed (the replacement's create replay owns the consumption).
   let journal_path = supervision_journal(&agent_dir).expect("the supervision journal exists");
   let journal = std::fs::read_to_string(&journal_path).expect("read journal");
   let record: Value = serde_json::from_str(journal.lines().last().expect("a journal record"))
@@ -714,8 +671,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
 
   signal(pid, "-KILL");
   let deadline = Instant::now() + Duration::from_secs(90);
-  // Readiness: the storage's raw log carries the row; then read it
-  // through the durable reader.
   while !durable_store::session_dirs(&session_dir).iter().any(|dir| {
     std::fs::read_to_string(dir.join("main.jsonl"))
       .is_ok_and(|content| content.contains("\"compaction_outcome\""))
@@ -739,8 +694,6 @@ fn wedged_worker_abort_acks_immediately_and_declares_terminal() {
     "the aborted compaction never commits an entry"
   );
 
-  // The replay consumed the record: the journal drops it, so a later
-  // relaunch never replays it again.
   let deadline = Instant::now() + Duration::from_mins(1);
   loop {
     let journal = std::fs::read_to_string(&journal_path).expect("read journal");

@@ -1,32 +1,6 @@
-# ffi_headless_exit: the entry of the compiled Bend core that decides the
-# exit code of a headless run (bend/headless_exit.bend; Rust: eukhe-bend
-# rules/headless.rs `exit`). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  command failed (a Bool); the wait: 0 quiet | 1 gave up |
-#            2 budget deadline; the run: 0 no run | 1 answered | 2
-#            unanswered, then the reason; the primary entry: 0 nothing |
-#            1 answer | 2 unfinished | 3 provider error | 4 aborted | 5
-#            slash ok | 6 slash failed | 7 budget refused; compaction
-#            failed, budget answered (a Bool each)
-#   reason   0 model error | 1 run limit | 2 no model | 3 forced tool |
-#            4 faulted | 5 aborted | 6 reset | 7 stale | 8 withdrawn |
-#            9 other | 10 budget refused
-#   reply    the code (Nat), then the cause: 0 answered | 1 command
-#            failed | 2 gave up | 3 run failed, then the reason | 4
-#            provider error | 5 aborted | 6 unfinished | 7 slash failed |
-#            8 compaction failed | 9 budget limited | 10 budget
-#            unanswered
-#
-# Malformed input, or input left after the request, answers
-# `E headless_exit: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./headless_exit.bend as Hx
-
-# Requests
-# --------
 
 def get_wait(r: W.Dec<Nat>) -> W.Dec<Hx.Wait>:
   match r:
@@ -163,12 +137,8 @@ def get_facts.command(d: W.Dec<Bool>) -> W.Dec<Hx.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_facts(s: String) -> W.Dec<Hx.Facts>:
   get_facts.command(W.get_bool(s))
-
-# Replies
-# -------
 
 def put_reason(r: Hx.Reason, rest: String) -> String:
   match r:
@@ -220,7 +190,6 @@ def put_cause(c: Hx.Cause, rest: String) -> String:
     case Hx.CBudgetUnanswered{}:
       W.put_nat(10n, rest)
 
-# the spelling of an exit: its code, then its cause
 def put_verdict(v: Hx.Verdict, rest: String) -> String:
   match v:
     case Hx.Verdict{n, c}:
@@ -240,6 +209,5 @@ def ffi.got(r: W.Dec<Hx.Facts>) -> String:
     case W.Bad{}:
       W.err("headless_exit: malformed request")
 
-# the entry: decode the facts, answer the exit
 def ffi(input: String) -> String:
   ffi.got(get_facts(input))

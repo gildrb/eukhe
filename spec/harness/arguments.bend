@@ -1,45 +1,6 @@
-# harness (spec): charitable argument repair: the
-# requirement S1-S5 and the words the laws of area arg_repair
-# (laws/arg_repair.bend, laws/arg_repair/coerce.bend) state it with: a
-# call's sent keys, a key's decoding, the first text a list gives a key,
-# the first declared argument of a name, the name a key read is read as.
-# No law equals the repair to a function of this file: each law states one
-# property of the shipped repair. A spec: the shipped code never calls it.
-#
-# S1: a sent key in a JSON string (Rust: its decoding, up to 3 layers) is
-#     read as its decoding, unless that is the key itself or another sent
-#     key.
-# S2: the key read so is refused when the dialect refuses it (the first
-#     hint); else read as the canonical name of its first alias when it is
-#     an undeclared alias, that name admitted as it would be sent: refused
-#     when the dialect refuses it, unknown when a closed schema does not
-#     declare it or when it is itself an undeclared alias (a chain); else
-#     as itself when it is declared or the schema is open; else it is
-#     unknown (the declared names, in order). A refusal names the key
-#     refused: the canonical name for an alias's.
-# S3: the arguments are read in order; the first that is refused, unknown,
-#     or read as a name an earlier argument took (the key that took it
-#     first) refuses the whole call.
-# S4: a value of a declared argument with a `type` is read as that type
-#     when it spells it: a number or boolean for `string` is its JSON text
-#     (`true`/`false`); a string, trimmed of White_Space, for `boolean`
-#     whose ASCII lower case is `true`, `yes`, `on`, `1` (true) or `false`,
-#     `no`, `off`, `0` (false); for `integer` an optional `+`/`-` then
-#     ASCII digits within -2^63..2^63-1, as its JSON text without leading
-#     zeros; for `number` its f64 reading; for `object` (opening with `{`)
-#     the object it reads as; for `array` (opening with `[`) the array it
-#     reads as, else (`items.type` `string`) the one-item array of it. A
-#     string past 4,096 chars has no text: no boolean, no integer.
-# S5: each argument records, in order: its key decoded (S1), its key read
-#     as another name (S2), its value read (S4); nothing else.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 
-# S1-S2: keys
-# -----------
-
-# s is one of xs
 def member(+s: String, xs: List<&2, String>) -> Bool:
   match xs:
     case Nil{}:
@@ -63,7 +24,6 @@ def decoding.keep(drop: Bool, p: String) -> Maybe<&2, String>:
     case False{}:
       Some{p}
 
-# S1: the decoding a sent key is read as, if any
 def decoding(+ks: List<&2, String>, +k: String, m: Maybe<&2, String>) -> Maybe<&2, String>:
   match m:
     case None{}:
@@ -78,7 +38,6 @@ def key_read.of(dm: Maybe<&2, String>, k: String) -> String:
     case Some{p}:
       p
 
-# S1: the key an argument is read as, ks the call's sent keys
 def key_read(+ks: List<&2, String>, a: Ar.Arg) -> String:
   match a:
     case Ar.Arg{+k, p, v}:
@@ -91,7 +50,6 @@ def first_text.at(hit: Bool, x: String, r: Maybe<&2, String>) -> Maybe<&2, Strin
     case False{}:
       r
 
-# the text of the first pair keyed k
 def first_text(+k: String, kvs: List<&2, Ar.KV>) -> Maybe<&2, String>:
   match kvs:
     case Nil{}:
@@ -117,7 +75,6 @@ def declared.at(hit: Bool, p: Ar.Prop, r: Maybe<&2, Ar.Prop>) -> Maybe<&2, Ar.Pr
     case False{}:
       r
 
-# the first declared argument named k
 def declared(+k: String, ps: List<&2, Ar.Prop>) -> Maybe<&2, Ar.Prop>:
   match ps:
     case Nil{}:
@@ -145,13 +102,9 @@ def name_of.at(dec: Bool, al: Maybe<&2, String>, k: String) -> String:
         case Some{c}:
           c
 
-# S2: the name a key read k is read as when the call is repaired: k when
-# it is declared or no alias names it, else its first alias's canonical
-# name
 def name_of(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +k: String) -> String:
   name_of.at(is_some(declared(k, ps)), first_text(k, als), k)
 
-# S2: the names the arguments are read as, in order
 def names(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, xs: List<&2, Ar.Arg>) -> List<&2, String>:
   match xs:
     case Nil{}:
@@ -159,16 +112,12 @@ def names(+ps: List<&2, Ar.Prop>, +als: List<&2, Ar.KV>, +ks: List<&2, String>, 
     case a <> t:
       name_of(ps, als, key_read(ks, a)) <> names(ps, als, ks, t)
 
-# S3: no name of ns is one before it (taken: the names before them)
 def fresh(ns: List<&2, String>, +taken: List<&2, String>) -> Bool:
   match ns:
     case Nil{}:
       True{}
     case +n <> t:
       Bool.and(Bool.not(member(n, taken)), fresh(t, n <> taken))
-
-# S5: records
-# -----------
 
 def renamed(same: Bool, k: String, c: String) -> List<&2, Ar.Record>:
   match same:
@@ -202,7 +151,6 @@ def name.chain(al: Maybe<&2, String>, +c: String, ps: List<&2, Ar.Prop>) -> Ar.N
     case Some{e}:
       Ar.NUnknown{c, declared_names(ps)}
 
-# S2: an alias's canonical name c, admitted as the key c sent would be
 def name.target(h: Maybe<&2, String>, dec: Bool, closed: Bool, al: Maybe<&2, String>, +c: String, ps: List<&2, Ar.Prop>) -> Ar.Named:
   match h:
     case Some{x}:
@@ -238,7 +186,6 @@ def name.refused(h: Maybe<&2, String>, sc: Ar.Schema, +als: List<&2, Ar.KV>, rs:
         case Ar.Schema{+ps, cl}:
           name.alias(first_text(k, als), is_some(declared(k, ps)), cl, k, ps, als, rs)
 
-# S2: what the key read is
 def name(sc: Ar.Schema, d: Ar.Dialect, +k: String) -> Ar.Named:
   match d:
     case Ar.Dialect{als, +rs}:
@@ -271,7 +218,6 @@ def kind.of(t: String, s: Bool, b: Bool, i: Bool, n: Bool, o: Bool, a: Bool) -> 
                         case False{}:
                           Ar.KOther{}
 
-# the declared type named t
 def kind(+t: String) -> Ar.Ty:
   kind.of(t, String.eq(t, "string"), String.eq(t, "boolean"), String.eq(t, "integer"), String.eq(t, "number"), String.eq(t, "object"), String.eq(t, "array"))
 
@@ -316,7 +262,6 @@ def small.at(up: Bool, x: U32) -> U32:
     case False{}:
       x
 
-# s with A-Z as a-z (Rust `to_ascii_lowercase`)
 def small(s: String) -> String:
   match s:
     case SNil{}:
@@ -333,7 +278,6 @@ def lead.at(w: Bool, c: Char, t: String, r: String) -> String:
     case False{}:
       SCon{c, t}
 
-# Unicode White_Space (Rust `char::is_whitespace`)
 def white.code(+x: U32) -> Bool:
   Bool.or(Bool.and(U32.is_ge(x, 9), U32.is_le(x, 13)), Bool.or(U32.is_eq(x, 32), Bool.or(U32.is_eq(x, 133), Bool.or(U32.is_eq(x, 160), Bool.or(U32.is_eq(x, 5760), Bool.or(Bool.and(U32.is_ge(x, 8192), U32.is_le(x, 8202)), Bool.or(U32.is_eq(x, 8232), Bool.or(U32.is_eq(x, 8233), Bool.or(U32.is_eq(x, 8239), Bool.or(U32.is_eq(x, 8287), U32.is_eq(x, 12288)))))))))))
 
@@ -342,7 +286,6 @@ def white(c: Char) -> Bool:
     case Chr{+x}:
       white.code(x)
 
-# s without leading White_Space
 def lead(s: String) -> String:
   match s:
     case SNil{}:
@@ -350,7 +293,6 @@ def lead(s: String) -> String:
     case SCon{+c, +t}:
       lead.at(white(c), c, t, lead(t))
 
-# s without leading and trailing White_Space (Rust `str::trim`)
 def trimmed(s: String) -> String:
   String.reverse(lead(String.reverse(lead(s))))
 
@@ -365,7 +307,6 @@ def truth.of(yes: Bool, no: Bool) -> Maybe<&2, Ar.To>:
         case False{}:
           None{}
 
-# the boolean a lower-case word spells
 def truth(+w: String) -> Maybe<&2, Ar.To>:
   truth.of(member(w, ["true", "yes", "on", "1"]), member(w, ["false", "no", "off", "0"]))
 
@@ -395,7 +336,6 @@ def integer.in(ok: Bool, text: String) -> Maybe<&2, Ar.To>:
     case False{}:
       None{}
 
-# canonical digits a no larger than b
 def not_above(+a: String, +b: String) -> Bool:
   +la = String.length(a)
   +lb = String.length(b)
@@ -439,7 +379,6 @@ def plain_digits.fin(s: String) -> String:
     case SCon{c, t}:
       SCon{c, t}
 
-# digits without leading zeros; `0` for none
 def plain_digits(s: String) -> String:
   plain_digits.fin(nozero(s))
 
@@ -464,7 +403,6 @@ def integer.lead(minus: Bool, plus: Bool, c: Char, t: String) -> Maybe<&2, Ar.To
         case False{}:
           integer.body(False{}, SCon{c, t})
 
-# the i64 a trimmed text spells
 def integer(s: String) -> Maybe<&2, Ar.To>:
   match s:
     case SNil{}:
@@ -548,7 +486,6 @@ def read_val(+k: Ar.Ty, it: Maybe<&2, String>, v: Ar.Val) -> Maybe<&2, Ar.To>:
     case Ar.VObj{}:
       None{}
 
-# S4: v as the declared argument p reads it (none: kept)
 def read(p: Maybe<&2, Ar.Prop>, v: Ar.Val) -> Maybe<&2, Ar.To>:
   match p:
     case None{}:
@@ -572,7 +509,6 @@ def take.free(f: Maybe<&2, String>, +c: String, ps: List<&2, Ar.Prop>, pre: List
     case None{}:
       take.ok(String.eq(c, k), c, read(declared(c, ps), v), pre, k, v)
 
-# the key sent first for the name c among the names taken
 def taken.at(hit: Bool, x: String, r: Maybe<&2, String>) -> Maybe<&2, String>:
   match hit:
     case True{}:
@@ -610,7 +546,6 @@ def take.decoded(sc: Ar.Schema, d: Ar.Dialect, ss: List<&2, Ar.Seen>, +sent: Str
     case Some{+p}:
       take.key(sc, d, ss, [Ar.RAlias{sent, p}], p, v)
 
-# S1-S5 for one argument, the names in ss taken before it
 def take(sc: Ar.Schema, d: Ar.Dialect, +ks: List<&2, String>, ss: List<&2, Ar.Seen>, a: Ar.Arg) -> Ar.Step:
   match a:
     case Ar.Arg{+k, m, v}:
@@ -642,6 +577,5 @@ def walk(args: List<&2, Ar.Arg>, +sc: Ar.Schema, +d: Ar.Dialect, +ks: List<&2, S
       +st = take(sc, d, ks, ss, a)
       walk.cons(st, walk(t, sc, d, ks, walk.next(st, ss)))
 
-# S1-S5: the repair of a call
 def repair(sc: Ar.Schema, d: Ar.Dialect, +args: List<&2, Ar.Arg>) -> Ar.Verdict:
   walk(args, sc, d, sent_keys(args), Nil{})

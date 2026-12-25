@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW ai_lines_break
-#
-# PROOF: the break read whole opens a new part (aitl.brk), and each char
-# of a, no break char, joins the first part (aitl.app).
-
 import Base
 import ../../bend/ai_text.bend as T
 import ../../laws/ai_text.bend as AiText

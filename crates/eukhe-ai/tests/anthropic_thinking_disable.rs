@@ -35,8 +35,6 @@ fn make_e2e_context() -> Context {
     .expect("context")
 }
 
-/// The words `pong` (any case) in `text`, a word being a run of ASCII
-/// letters, digits and `_`.
 fn count_pongs(text: &str) -> usize {
   text
     .split(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
@@ -60,7 +58,6 @@ async fn run_without_reasoning(model: &Model) -> RunResult {
       }
       AssistantMessageEvent::ThinkingDelta { delta, .. } => {
         thinking_event_count += 1;
-        // JS `delta.length` counts UTF-16 code units.
         thinking_char_count += delta.encode_utf16().count();
       }
       _ => {}
@@ -113,8 +110,6 @@ async fn sends_thinking_type_disabled_for_budget_based_reasoning_models_when_thi
   assert_eq!(payload.get("output_config"), None);
 }
 
-/// An adaptive-only model rejects `disabled`; thinking off omits
-/// `thinking` and pins the lowest effort.
 #[tokio::test]
 async fn pins_the_lowest_effort_for_adaptive_reasoning_models_when_thinking_is_off() {
   let payload = capture_simple_payload(

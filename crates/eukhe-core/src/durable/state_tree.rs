@@ -9,29 +9,21 @@ use eukhe_durable::types::CommitPublication;
 use tokio::sync::{mpsc, watch};
 use tokio::task::JoinHandle;
 
-/// Where the live state tree is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum TreeCursor {
-  /// The build runs.
   Building,
-  /// The tree is live; its cursor.
   Ready(usize),
-  /// The tree stopped (its build or a record panicked): no read gets it.
   Failed,
 }
 
-/// The tree, while it is live.
 enum Slot {
   Building,
   Ready(Box<StateTree>),
   Failed,
 }
 
-/// The commit subscription, which the tree ends when it fails.
 type Subscription = Arc<Mutex<Option<Unsubscribe>>>;
 
-/// The live state tree of one session. Dropping it stops following the
-/// commits.
 pub struct LiveStateTree {
   slot: Arc<Mutex<Slot>>,
   cursor: watch::Receiver<TreeCursor>,
@@ -43,7 +35,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Log each change that the tree did not take.
 fn report(results: Vec<Result<Applied, StateError>>) {
   for result in results {
     match result {
@@ -54,15 +45,12 @@ fn report(results: Vec<Result<Applied, StateError>>) {
   }
 }
 
-/// End the commit subscription.
 fn unsubscribe(subscription: &Subscription) {
   if let Some(unsubscribe) = lock(subscription).take() {
     unsubscribe.unsubscribe();
   }
 }
 
-/// Marks the tree failed and ends the subscription when the recorder
-/// unwinds from a panic.
 struct FailOnPanic {
   slot: Arc<Mutex<Slot>>,
   cursor: Arc<watch::Sender<TreeCursor>>,
@@ -87,20 +75,13 @@ impl Drop for FailOnPanic {
 }
 
 impl LiveStateTree {
-  /// Follow the commits of `harness`, then take the history with
-  /// `take_history` and build the tree from it in the background. A
-  /// commit in the history and in the stream counts once.
-  ///
   /// # Errors
-  ///
-  /// The Session is closed.
   pub(crate) fn start(
     harness: &Harness,
     take_history: impl FnOnce() -> Vec<HistoryCommit>,
   ) -> SessionResult<Self> {
     let (queue, commits) = mpsc::unbounded_channel::<CommitPublication>();
     let listener: CommitListener = Arc::new(move |publication, _| {
-      // A closed queue means the tree stopped; it records nothing more.
       let _ = queue.send(publication.clone());
     });
     let subscription: Subscription =
@@ -125,11 +106,8 @@ impl LiveStateTree {
     })
   }
 
-  /// Run `read` on the tree once the build ends. `None` when the tree
-  /// failed.
   pub async fn read<R>(&self, read: impl FnOnce(&StateTree) -> R) -> Option<R> {
     let mut cursor = self.cursor.clone();
-    // The recorder holds the sender until it sets an end state.
     let _ = cursor
       .wait_for(|cursor| *cursor != TreeCursor::Building)
       .await;
@@ -139,8 +117,6 @@ impl LiveStateTree {
     }
   }
 
-  /// The cursor of the tree; it changes after each commit that adds
-  /// records.
   #[must_use]
   pub fn cursor(&self) -> watch::Receiver<TreeCursor> {
     self.cursor.clone()
@@ -154,8 +130,6 @@ impl Drop for LiveStateTree {
   }
 }
 
-/// Build the tree from `history` on a blocking thread, then record the
-/// queued commits, a batch at a time, until the queue closes.
 #[tracing::instrument(skip_all)]
 async fn record_commits(
   history: Vec<HistoryCommit>,
@@ -183,7 +157,6 @@ async fn record_commits(
   );
   {
     let mut slot = lock(&guard.slot);
-    // Sent under the slot lock: a later batch sends a later cursor.
     guard.cursor.send_replace(TreeCursor::Ready(tree.cursor()));
     *slot = Slot::Ready(Box::new(tree));
   }
@@ -202,7 +175,6 @@ async fn record_commits(
           changed
         });
       }
-      // Only this task sets the slot, and it is ready here.
       Slot::Building | Slot::Failed => return,
     }
   }

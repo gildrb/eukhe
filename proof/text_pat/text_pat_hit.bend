@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW text_pat_hit
-#
-# PROOF: one pattern is the table of it alone, whose `or` with nothing is
-# itself (LA.tpb.hit).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../laws/base.bend as LawsBase

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW flag_accepted: the code's walk finds the
-# logged run (FL.fl.found), changes no row but for flags (FL.fl.unmark)
-# and no other run's flag (FL.fl.other)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/line.bend as ArL

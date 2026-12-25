@@ -169,7 +169,6 @@ async fn creates_independent_disposable_states_for_one_incarnation() {
     .await
     .unwrap()
     .unwrap();
-  // Independent states: disposing one leaves the other attached (below).
   set_value(&test, 1).await;
   flush().await;
   assert_eq!(number(&first.value()), Some(1.0));
@@ -459,8 +458,6 @@ async fn continues_from_exact_committed_values_after_the_tracker_cache_unloads()
       .unwrap(),
   );
   assert_eq!(reloaded, baseline);
-  // TS also expects a fresh object (`not.toBe`); Rust MemoryStorage may share
-  // its immutable stored value, so the reload is observed via the read count.
   assert!(test.storage.document_read_count() > reads);
   set_value(&test, 6).await;
   flush().await;
@@ -468,8 +465,6 @@ async fn continues_from_exact_committed_values_after_the_tracker_cache_unloads()
   state.dispose().unwrap();
 }
 
-/// TS checks `Object.isFrozen` is false; Rust values are immutable by type, so
-/// the observable part is that the state shares the snapshot's revision.
 #[tokio::test]
 async fn exposes_trusted_shared_immutable_values_without_freezing() {
   let test = create_state().await;

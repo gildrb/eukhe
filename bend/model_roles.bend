@@ -1,34 +1,5 @@
-# model_roles: where the model of every model role comes from. The Rust
-# code is crates/eukhe-core/src/models/roles.rs (`role_table`), over
-# `eukhe_bend::rules::model_roles`; every role reads its model there.
-#
-# A role is one setting that names a model (eukhe_types ModelRole, in its
-# order): the chat (`defaultProvider`/`defaultModel`), the memory
-# compactor (`memory.model`), compaction and summaries (`auxiliaryModel`),
-# image turns (`imageModel`), subagents (`subagentDefaultModel`), main's
-# worker (`workerModel`), the phone gateway (`gateway.signal.model`),
-# `rlm.query` (`rlm.queryModel`), titles, the judge, translation, speech
-# and dictation
-# (`modelRoles.<role>`). One more setting, `modelRoles.all`, names the
-# model of every role.
-#
-# A role's model comes, in this order, from:
-#
-#   - its own setting, when it is set;
-#   - else the all-roles setting, when it is set and the role takes a chat
-#     model (speech and dictation take only local models: the all-roles
-#     model never reaches them);
-#   - else the role's default (the chat: the startup chain; the memory
-#     compactor: `auxiliaryModel`, else the session model; subagents and
-#     main's worker: the parent's model, never `subagentDefaultModel` for
-#     the worker; the local roles: their chain; the others: the session
-#     model).
-#
-# The table answers every role once, in the role order.
-
 import Base
 
-# A model role, in the eukhe_types ModelRole order.
 type Role is Data:
   Chat{}
   Memory{}
@@ -44,39 +15,27 @@ type Role is Data:
   Speech{}
   Dictation{}
 
-# A setting that names a model: unset, or the selector n (opaque).
 type Choice is Data:
   Unset{}
   Sel{n: Nat}
 
-# The own setting of every role, one field per role.
 type Owns is Data:
   Owns{chat: Choice, memory: Choice, auxiliary: Choice, image: Choice, subagent: Choice, worker: Choice, gateway: Choice, query: Choice, titles: Choice, judge: Choice, translate: Choice, speech: Choice, dictation: Choice}
 
-# One resolution: the roles' own settings and the all-roles setting.
 type In is Data:
   In{owns: Owns, all: Choice}
 
-# Where a role's model comes from: its own setting n, the all-roles
-# setting n, or the role's default.
 type Src is Data:
   Own{n: Nat}
   All{n: Nat}
   Default{}
 
-# One row of the table.
 type Row is Data:
   Row{role: Role, src: Src}
 
-# The roles
-# ---------
-
-# Every role, in order.
 def roles() -> List<&2, Role>:
   [Chat{}, Memory{}, Auxiliary{}, Image{}, Subagent{}, Worker{}, Gateway{}, Query{}, Titles{}, Judge{}, Translate{}, Speech{}, Dictation{}]
 
-# The role takes a chat model (a remote or local text model): every role
-# but speech and dictation.
 def takes_chat(r: Role) -> Bool:
   match r:
     case Chat{}:
@@ -106,7 +65,6 @@ def takes_chat(r: Role) -> Bool:
     case Dictation{}:
       False{}
 
-# The own setting of role r.
 def own(o: Owns, r: Role) -> Choice:
   match o:
     case Owns{chat, memory, auxiliary, image, subagent, worker, gateway, query, titles, judge, translate, speech, dictation}:
@@ -138,11 +96,6 @@ def own(o: Owns, r: Role) -> Choice:
         case Dictation{}:
           dictation
 
-# The resolver
-# ------------
-
-# a role without its own setting: the all-roles setting when it takes a
-# chat model and the setting is set, else the default
 def fill(takes: Bool, all: Choice) -> Src:
   match takes:
     case True{}:
@@ -154,7 +107,6 @@ def fill(takes: Bool, all: Choice) -> Src:
     case False{}:
       Default{}
 
-# where the model of role r comes from, given its own setting
 def source(r: Role, mine: Choice, all: Choice) -> Src:
   match mine:
     case Sel{n}:
@@ -162,7 +114,6 @@ def source(r: Role, mine: Choice, all: Choice) -> Src:
     case Unset{}:
       fill(takes_chat(r), all)
 
-# the rows of the roles rs
 def rows(rs: List<&2, Role>, +o: Owns, +all: Choice) -> List<&2, Row>:
   match rs:
     case Nil{}:
@@ -170,7 +121,6 @@ def rows(rs: List<&2, Role>, +o: Owns, +all: Choice) -> List<&2, Row>:
     case +r <> rest:
       Row{r, source(r, own(o, r), all)} <> rows(rest, o, all)
 
-# the table of x: every role once, in order
 def resolve(x: In) -> List<&2, Row>:
   match x:
     case In{o, all}:

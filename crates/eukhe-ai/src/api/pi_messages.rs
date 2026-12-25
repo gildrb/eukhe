@@ -28,13 +28,10 @@ use crate::utils::now_ms;
 use crate::utils::provider_env::get_provider_env_value;
 use crate::utils::utf8_stream::Utf8StreamDecoder;
 
-/// The process-wide client behind the default `fetch` (TS `globalThis.fetch`).
 static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(reqwest::Client::new);
 
 const MAX_DIAGNOSTIC_STRING_LENGTH: usize = 8192;
 
-/// TS `PiMessagesOptions`: the shared stream options plus the pi-messages
-/// keys of [`ProviderStreamOptions::extra`].
 #[derive(Clone, Default)]
 struct PiMessagesOptions {
   stream: StreamOptions,
@@ -55,12 +52,8 @@ impl PiMessagesOptions {
   }
 }
 
-/// TS `PiMessagesRewriteImpact`: impact summary of a server-side message
-/// rewrite (e.g. a gateway policy), kept as the JSON object sent.
 type PiMessagesRewriteImpact = JsonObject;
 
-/// TS `PiMessagesEvent`: a serialized assistant-message event as sent by a
-/// pi-messages backend.
 #[derive(Debug, Deserialize)]
 #[serde(tag = "type", rename_all_fields = "camelCase")]
 enum PiMessagesEvent {
@@ -119,15 +112,11 @@ enum PiMessagesEvent {
   },
 }
 
-/// A failure of one pi-messages request (TS `catch (error)`).
 enum PiMessagesFailure {
-  /// TS `PiMessagesResponseError`: a non-2xx response, with its
-  /// `diagnosticDetails`.
   Response {
     error: Thrown,
     diagnostic_details: JsonObject,
   },
-  /// Any other thrown value.
   Thrown(Thrown),
 }
 
@@ -137,13 +126,10 @@ impl From<Thrown> for PiMessagesFailure {
   }
 }
 
-/// TS `new Error(message)`.
 fn error(message: impl Into<String>) -> PiMessagesFailure {
   PiMessagesFailure::Thrown(ErrorObject::new(message).thrown())
 }
 
-/// TS `parsePiMessagesErrorBody`: the parsed body when it is an object whose
-/// `error` is a non-array object.
 fn parse_pi_messages_error_body(body: &str) -> Option<JsonObject> {
   let JsonValue::Object(parsed) = json_parse(body).ok()? else {
     return None;
@@ -166,7 +152,6 @@ fn error_string_field<'a>(error_body: Option<&'a JsonObject>, key: &str) -> Opti
   error_body?.get("error")?.get(key)?.as_str()
 }
 
-/// TS `createPiMessagesResponseError`.
 fn create_pi_messages_response_error(
   model: &Model,
   url: &reqwest::Url,
@@ -224,10 +209,8 @@ fn append_rewrite_diagnostic(message: &mut AssistantMessage, rewrite: Option<Jso
   );
 }
 
-/// TS `createEventConverter`: folds wire events into the partial message.
 struct EventConverter {
   partial: AssistantMessage,
-  /// The live partial of the converted events.
   live: Partial,
   tool_json: HashMap<usize, String>,
 }
@@ -285,8 +268,6 @@ impl EventConverter {
     Ok(block)
   }
 
-  /// TS `partial.content[index] = block`. JS arrays may grow sparse; a
-  /// Rust transcript cannot hold holes, so an index past the end fails.
   fn set_block(&mut self, index: usize, block: AssistantContentBlock) -> Result<(), Thrown> {
     let content = &mut self.partial.content;
     if index > content.len() {
@@ -302,9 +283,6 @@ impl EventConverter {
     Ok(())
   }
 
-  /// The shared update of a terminal event: the stop reason, usage and
-  /// response id, the provider thinking level when the event names one,
-  /// and a rewrite diagnostic when present.
   fn apply_terminal(
     &mut self,
     stop_reason: StopReason,
@@ -480,7 +458,6 @@ impl EventConverter {
         content_index,
         tool_call,
       } => {
-        // TS `Object.assign(block, event.toolCall)`.
         let block = Self::tool_call_block(&mut self.partial.content, content_index)?;
         let JsonValue::Object(mut merged) = serde_json::to_value(&*block).map_err(thrown)? else {
           return Err(type_error("tool call block is not an object"));
@@ -503,7 +480,6 @@ impl EventConverter {
   }
 }
 
-/// TS `parsePiMessagesEvent`: the first `data:` line of one SSE event.
 fn parse_pi_messages_event(raw: &str) -> Result<Option<JsonValue>, Thrown> {
   let data = raw
     .split('\n')
@@ -533,7 +509,6 @@ async fn abortable<T, E>(
   }
 }
 
-/// TS `readPiMessagesEvents`: the raw JSON events of the SSE body.
 struct PiMessagesEventReader {
   response: reqwest::Response,
   signal: Option<eukhe_chord::context::AbortSignal>,
@@ -543,7 +518,6 @@ struct PiMessagesEventReader {
 }
 
 impl PiMessagesEventReader {
-  /// The next parsed event, `None` at the end of the body.
   async fn next_event(&mut self) -> Result<Option<JsonValue>, Thrown> {
     loop {
       while let Some(split) = self.buffer.find("\n\n") {
@@ -584,8 +558,6 @@ fn terminated(error: impl std::fmt::Display) -> Thrown {
   type_error(format!("terminated: {error}"))
 }
 
-/// TS `resolveCacheRetention`: backend defaults apply when unset; only the
-/// legacy `PI_CACHE_RETENTION=long` env opt-in is mapped.
 fn resolve_cache_retention(
   cache_retention: Option<CacheRetention>,
   env: Option<&ProviderEnv>,
@@ -596,8 +568,6 @@ fn resolve_cache_retention(
   cache_retention.or(retention_fallback)
 }
 
-/// TS `new URL(...)` of the base URL without trailing slashes plus `/messages`,
-/// `searchParams.set("debug", "1")` when requested.
 fn messages_url(base_url: &str, debug: bool) -> Result<reqwest::Url, Thrown> {
   let mut url = reqwest::Url::parse(&format!("{}/messages", base_url.trim_end_matches('/')))
     .map_err(|_| type_error("Invalid URL"))?;
@@ -629,9 +599,6 @@ fn upsert<K: PartialEq, V>(
   }
 }
 
-/// Request headers: the defaults spread with the caller's headers (an
-/// object literal, so keys are exact-case), then combined per name like a
-/// fetch `Headers` init.
 fn request_headers(api_key: &str, options: &StreamOptions) -> Result<HeaderMap, Thrown> {
   let mut record: Vec<(String, String)> = vec![
     ("authorization".to_owned(), format!("Bearer {api_key}")),
@@ -675,8 +642,6 @@ fn request_headers(api_key: &str, options: &StreamOptions) -> Result<HeaderMap, 
 /// Insert `value` under `key` only when it is present.
 use super::insert_if_some;
 
-/// TS `JSON.stringify(payload)` input: `{ model, context, options }` with
-/// undefined options omitted.
 fn build_payload(
   model: &Model,
   context: &TranscriptContext,
@@ -732,7 +697,6 @@ fn default_fetch(
   })
 }
 
-/// The request body of TS `stream`, up to the first terminal event.
 async fn run_stream(
   model: &Model,
   context: &TranscriptContext,
@@ -813,7 +777,6 @@ async fn run_stream(
   )))
 }
 
-/// TS `createErrorEvent`: a fresh error message (the partial is dropped).
 fn create_error_event(
   model: &Model,
   failure: &PiMessagesFailure,
@@ -859,8 +822,6 @@ fn create_error_event(
   }
 }
 
-/// Streams a request with pi-messages options (TS `stream`). Must be called
-/// inside a tokio runtime.
 #[must_use]
 pub fn stream(
   model: &Model,
@@ -888,9 +849,6 @@ pub fn stream(
   stream
 }
 
-/// TS `streamSimple`: the simple options with `reasoning` and `toolChoice`
-/// forwarded. TS also forwards an untyped `debug` key; Rust
-/// [`SimpleStreamOptions`] has no extra keys, so it is never set here.
 #[must_use]
 pub fn stream_simple(
   model: &Model,
@@ -923,7 +881,6 @@ pub fn stream_simple(
   )
 }
 
-/// The `pi-messages` API module.
 #[must_use]
 pub fn streams() -> ProviderStreams {
   ProviderStreams::immediate(stream, stream_simple)

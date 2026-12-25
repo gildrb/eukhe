@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW default_quiet_when_honoured
-#
-# PROOF: case analysis over the request. Where the session runs on the
-# saved default (a usable saved default) it has no notice; every other
-# case opens it idle or on another model, which contradicts the premise
-# (LA.pdm.idle_not_saved, LA.pdm.other_not_saved).
-
 import Base
 import ../../bend/default_model.bend as Dm
 import ../../laws/default_model.bend as DefaultModel

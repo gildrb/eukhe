@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW model_facts_ffi_flag_known
-# The answer reads back (LAMF.mfb.ans); the default is a closed char.
-
 import Base
 import ../../bend/ffi_model_facts.bend as FMF
 import ../../bend/infer.bend as If

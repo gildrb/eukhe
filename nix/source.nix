@@ -1,10 +1,3 @@
-# eukhe built from source, in the same layout as the prebuilt release (see
-# package.nix): the binary, its Python runtime, the bundled skills, and the
-# bundled model catalog made from the pinned models.dev snapshot kept in the
-# repository (the build has no network; eukhe reads only the bundled catalog
-# and its compiled-in fallback, and never fetches one). A source build is no
-# release: it reports <workspace version>-dev (eukhe-build-info), and so does
-# its package version.
 {
   lib,
   rustPlatform,
@@ -15,8 +8,6 @@
   onnxruntime,
   stdenv,
   src,
-  # The source revision (flake `self.rev`/`self.dirtyRev`), compiled into the
-  # build identity: the flake source carries no .git for the build to ask.
   commit ? null,
 }:
 rustPlatform.buildRustPackage {
@@ -25,13 +16,10 @@ rustPlatform.buildRustPackage {
   inherit src;
   env = lib.optionalAttrs (commit != null) { EUKHE_BUILD_COMMIT = commit; };
 
-  # The one git dependency, crossterm's fork (root Cargo.toml
-  # [patch.crates-io]), is pinned by commit in Cargo.lock and by hash here.
   cargoLock = {
     lockFile = src + "/Cargo.lock";
     outputHashes."crossterm-0.28.1" = "sha256-E0HlWhiJiaINnY3ev05AHKOwEV8VI4D/GCbHSEwmqSo=";
   };
-  # The shipping profile of the release builds (root Cargo.toml [profile.dist]).
   buildType = "dist";
   cargoBuildFlags = [
     "-p"
@@ -39,7 +27,6 @@ rustPlatform.buildRustPackage {
     "--bin"
     "eukhe"
   ];
-  # The suites need network, sockets and uv (the tests' kernel venv).
   doCheck = false;
 
   nativeBuildInputs = [
@@ -56,10 +43,6 @@ rustPlatform.buildRustPackage {
     cp LICENSE THIRD-PARTY-NOTICES "$payload/"
     python3 .github/scripts/release/bundle_catalog.py generate --out "$payload"
     ${import ./kernel-bytecode.nix { inherit lib python314; } "$payload"}
-    # git commits the chat memory after every turn; a user's own git
-    # earlier on PATH wins. The Python kernel needs nothing on PATH: eukhe
-    # fetches its own pinned uv and Python. The tiny-model worker loads
-    # ONNX Runtime (>= 1.24) at run time; a user's own ORT_DYLIB_PATH wins.
     makeWrapper "$payload/eukhe" "$out/bin/eukhe" \
       --suffix PATH : ${lib.makeBinPath [ git ]} \
       --set-default ORT_DYLIB_PATH ${lib.getLib onnxruntime}/lib/libonnxruntime${stdenv.hostPlatform.extensions.sharedLibrary}

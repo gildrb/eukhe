@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW kernel_answer_exact
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

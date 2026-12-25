@@ -1,6 +1,3 @@
-//! Host request handling: execute-side requests answered by the host
-//! (harness/directors/etc.) and their settle/exit waits.
-
 use std::future::Future;
 use std::pin::Pin;
 
@@ -13,21 +10,10 @@ use crate::kernel::shared::{
 };
 use crate::kernel::transport::KernelTransport;
 
-/// The `version` of an `fs.*` rejection the kernel transport answers: a
-/// sandbox path outside every shared mount.
 const FS_TRANSPORT_VERSION: &str = "transport@1";
 
-/// The cell source attached to a host request is capped at this many
-/// characters (TS #2475: `MAX_CELL_SOURCE_CHARS`, repl-manager.ts:81-82):
-/// the spawning cell's source rides on every host request it triggers, and
-/// an uncapped multi-KB cell re-shipped per progress note (and persisted
-/// per child as spawn code) dwarfs the request it tags.
 const MAX_CELL_SOURCE_CHARS: usize = 2 * 1024;
 
-/// Cap a cell source for host-request attachment: a source within the cap
-/// passes verbatim; a longer one keeps the first `MAX_CELL_SOURCE_CHARS`
-/// characters and carries the truncation marker so the consumer knows the
-/// prefix is partial (TS repl-manager.ts:110-111's cap helper).
 pub(super) fn cap_cell_source(code: &str) -> std::borrow::Cow<'_, str> {
   let mut tail = code.chars();
   tail.nth(MAX_CELL_SOURCE_CHARS - 1);
@@ -41,12 +27,8 @@ pub(super) fn cap_cell_source(code: &str) -> std::borrow::Cow<'_, str> {
   }
 }
 
-/// The host requests that block their cell until the agent's work settles:
-/// a call whose executing cell is in one does not detach at its budget.
 const BLOCKING_WAITS: [&str; 2] = ["jobs.wait", "rlm.collect"];
 
-/// One blocking wait of the executing cell, counted while its handler
-/// runs (also when its task is aborted).
 struct BlockingWait(Arc<Inner>);
 
 impl BlockingWait {
@@ -55,7 +37,6 @@ impl BlockingWait {
       .get("type")
       .and_then(Value::as_str)
       .is_some_and(|kind| BLOCKING_WAITS.contains(&kind));
-    // A detached cell's call already settled: nothing holds it.
     let executing = lock(&inner.guarded)
       .active_execution
       .as_ref()
@@ -76,7 +57,6 @@ impl Drop for BlockingWait {
   }
 }
 
-/// Validated payload and the execution context captured for this request.
 struct PreparedHostRequest {
   request_type: String,
   payload: serde_json::Map<String, Value>,
@@ -109,25 +89,15 @@ impl PreparedHostRequest {
   }
 }
 
-/// Constructed at parsed ingress for jobs.wait: its unpolled future owns
-/// the registration, and dropping a buffered action releases it.
 pub(super) type PreparedHostRequestTask = Pin<Box<dyn Future<Output = ()> + Send>>;
 
-/// Parsed ingress may already have seen this cell's done frame while its
-/// earlier output still awaits capacity. Never attach that settled call.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(super) enum HostAttribution {
   Live,
   Settled,
 }
 
-// ---------------------------------------------------------------------------
-// Host requests
-// ---------------------------------------------------------------------------
-
 impl Inner {
-  /// Run one host request the gate served (`frames.rs`) on its handler
-  /// and send its one reply over the protocol.
   pub(crate) fn start_host_request(
     self: &Arc<Self>,
     request_id: String,
@@ -150,7 +120,6 @@ impl Inner {
       HostAttribution::Settled => None,
     };
     let is_wait = data.get("type").and_then(Value::as_str) == Some("jobs.wait");
-    // Keep the original child's lifetime, not a later replacement kernel's.
     let wait_exit = if is_wait {
       lock(&self.child)
         .as_ref()
@@ -158,9 +127,6 @@ impl Inner {
     } else {
       None
     };
-    // Only the wait's bounded in-memory registration runs at ordered ingress.
-    // Its future owns that registration before another frame can be dispatched;
-    // target resolution and every other handler remain on their spawned task.
     let response: anyhow::Result<HostHandlerFuture> = if is_wait {
       self
         .prepare_host_request(data, &origin, attribution)
@@ -194,14 +160,10 @@ impl Inner {
   pub(super) fn start_prepared_host_request(&self, task: PreparedHostRequestTask) {
     let task = tokio::spawn(task);
     let mut g = lock(&self.guarded);
-    // Completed task handles are dropped so the inflight set stays bounded.
     g.host_inflight.retain(|handle| !handle.is_finished());
     g.host_inflight.push(task);
   }
 
-  /// Send the one reply to host request `request_id`: its handler's
-  /// result, or the error of a failed request (rendered with its chain,
-  /// the reply frame's `error` text).
   #[tracing::instrument(level = "debug", skip(self, reply))]
   pub(crate) async fn send_host_reply(&self, request_id: &str, reply: anyhow::Result<Value>) {
     let data = reply.map_or_else(
@@ -215,8 +177,6 @@ impl Inner {
     self.write_host_reply(request_id, data).await;
   }
 
-  /// Send the one reply to a host request the gate refused
-  /// ([`Refusal::reply`]).
   #[tracing::instrument(level = "debug", skip(self))]
   pub(crate) async fn send_host_refusal(&self, request_id: &str, refusal: &Refusal) {
     self.append_diagnostic(&format!("host request refused for {request_id}: {refusal}"));
@@ -290,11 +250,6 @@ impl Inner {
     origin: &RequestOrigin,
   ) -> anyhow::Result<Value> {
     let mut request = self.prepare_host_request(data, origin, HostAttribution::Live)?;
-    // A wrapped kernel's `fs.*` paths are the sandbox's: they reach the
-    // handler as the host's, through the shared mounts, and the reply's
-    // paths go back as the sandbox's. A path outside every mount is
-    // refused here as the fs functions' typed rejection (`FsError`
-    // with reason `outside` in the kernel); no handler runs.
     let path_map = match &self.options.transport {
       KernelTransport::Wrapped(wrapper) => request
         .request_type
@@ -319,7 +274,6 @@ impl Inner {
     Ok(result)
   }
 
-  /// Wait (bounded) for the in-flight host request tasks to settle.
   pub(crate) async fn wait_for_host_requests_to_settle(
     &self,
     tasks: Vec<tokio::task::JoinHandle<()>>,

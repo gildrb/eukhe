@@ -14,7 +14,6 @@ use eukhe_types::pi_ai::{Context, JsonValue, Model, ProviderHeaders};
 use futures::future::BoxFuture;
 use serde_json::json;
 
-/// `{ env: async (name) => table[name], fileExists: async () => false }`.
 struct TableAuthContext {
   env: HashMap<String, String>,
 }
@@ -68,7 +67,6 @@ fn headers(entries: &[(&str, Option<&str>)]) -> ProviderHeaders {
     .collect()
 }
 
-/// The params the fake SDK's `create` would see (TS `mockState.createParams`).
 type Params = Arc<Mutex<Option<JsonValue>>>;
 
 fn capture_params() -> (OnPayload<Model>, Params) {
@@ -95,7 +93,6 @@ fn only_request(captured: &Captured) -> CapturedRequest {
   all[0].clone()
 }
 
-/// `expect(createParams?.betas ?? []).not.toContain("oauth-2025-04-20")`.
 fn assert_no_oauth_beta(params: &JsonValue) {
   let betas = params.get("betas").cloned().unwrap_or_else(|| json!([]));
   assert!(
@@ -107,7 +104,6 @@ fn assert_no_oauth_beta(params: &JsonValue) {
   );
 }
 
-/// `expect(createParams?.system).toEqual([expect.objectContaining({ text: "System prompt." })])`.
 fn assert_system_prompt(params: &JsonValue) {
   let system = params["system"].as_array().expect("system blocks");
   assert_eq!(system.len(), 1, "{system:?}");
@@ -141,8 +137,6 @@ async fn run_models(
     .await;
   (only_request(&captured), params(&captured_params))
 }
-
-// --- Anthropic auth token env ---
 
 #[tokio::test]
 async fn uses_authorization_headers_without_oauth_mode_request_shaping() {
@@ -179,7 +173,6 @@ async fn preserves_oauth_request_shaping_for_anthropic_oauth_token() {
   let models = models_with_env("ANTHROPIC_OAUTH_TOKEN", "sk-ant-oat-test");
   let (request, params) = run_models(&models, SimpleStreamOptions::default()).await;
 
-  // `apiKey: null`, `authToken: "sk-ant-oat-test"`.
   assert_eq!(request.header("x-api-key"), None);
   assert_eq!(
     request.header("authorization").as_deref(),
@@ -207,8 +200,6 @@ async fn lets_explicit_request_headers_override_anthropic_auth_token() {
     Some("Bearer explicit-token")
   );
 }
-
-// --- Anthropic-compatible user agents ---
 
 #[tokio::test]
 async fn uses_pis_user_agent_by_default_for_anthropic_messages_requests() {

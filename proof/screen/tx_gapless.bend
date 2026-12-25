@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW tx_gapless
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
 import ../base/logic/logic.bend as LLogicLogic
 
-# a new active block at the end changes no gap
 def ps.gapp(bs: List<&2, Sc.Blk>, +i: Nat, +l: Nat, +seen: Bool) -> {Sc.gapless.go(bs, seen) == Sc.gapless.go(List.append(&2, Sc.Blk, bs, [Sc.Blk{i, Sc.Active{}, l}]), seen) : Bool}:
   match bs:
     case Nil{}:
@@ -25,7 +22,6 @@ def ps.gapp(bs: List<&2, Sc.Blk>, +i: Nat, +l: Nat, +seen: Bool) -> {Sc.gapless.
             case Sc.Active{}:
               ps.gapp(rest, i, l, True{})
 
-# a growth or a final changes no gap
 def ps.gedit(bs: List<&2, Sc.Blk>, +x: Nat, hit: Bool, +g: Maybe<&2, Nat>, +seen: Bool) -> {Sc.gapless.go(bs, seen) == Sc.gapless.go(Sc.edit.go(bs, x, g, hit), seen) : Bool}:
   match bs:
     case Nil{}:
@@ -77,7 +73,6 @@ def ps.gedit(bs: List<&2, Sc.Blk>, +x: Nat, hit: Bool, +g: Maybe<&2, Nat>, +seen
                 case False{}:
                   ps.gedit(rest, x, Sc.bid.at(rest, x), g, True{})
 
-# a flush of blocks without a gap after `seen` leaves no gap
 def ps.gflush(bs: List<&2, Sc.Blk>, seen: Bool, h: {Sc.gapless.go(bs, seen) == True{} : Bool}) -> {Sc.gapless.go(Sc.flush(bs), False{}) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -124,8 +119,6 @@ def ps.grun(es: List<&2, Sc.Ev>, +t: Sc.Tx, h: {Sc.gapless(Sc.Tx.blocks(t)) == T
 
 def ps.tx_gapless(es: List<&2, Sc.Ev>, +w: Nat) -> {Sc.gapless(Sc.Tx.blocks(Sc.run(es, Sc.Tx{Nil{}, 0n, w}))) == True{} : Bool}:
   ps.grun(es, Sc.Tx{Nil{}, 0n, w}, {==})
-
-# (S8) The interface
 
 def Screen.tx_gapless(es, w):
   ps.tx_gapless(es, w)

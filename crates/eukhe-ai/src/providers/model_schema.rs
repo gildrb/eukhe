@@ -8,18 +8,15 @@ fn description(text: &str) -> Options {
   Options::new().set("description", text)
 }
 
-/// `ModelThinkingLevelSchema`.
 #[must_use]
 pub fn model_thinking_level_schema() -> TSchema {
   Type::enum_(MODEL_THINKING_LEVELS.iter().copied())
 }
 
-/// `ThinkingLevelMapValueSchema`.
 fn thinking_level_map_value_schema() -> TSchema {
   Type::union([Type::string(), Type::null()])
 }
 
-/// `ThinkingLevelMapSchema`.
 #[must_use]
 pub fn thinking_level_map_schema() -> TSchema {
   Type::partial(Type::record(
@@ -28,7 +25,6 @@ pub fn thinking_level_map_schema() -> TSchema {
   ))
 }
 
-/// `ModelCostRatesProperties`.
 fn model_cost_rates_properties() -> Vec<(&'static str, TSchema)> {
   vec![
     (
@@ -50,7 +46,6 @@ fn model_cost_rates_properties() -> Vec<(&'static str, TSchema)> {
   ]
 }
 
-/// `ModelCostTierSchema`.
 #[must_use]
 pub fn model_cost_tier_schema() -> TSchema {
   let mut properties = vec![(
@@ -63,7 +58,6 @@ pub fn model_cost_tier_schema() -> TSchema {
   Type::object(properties)
 }
 
-/// `ModelCostSchema`.
 #[must_use]
 pub fn model_cost_schema() -> TSchema {
   let mut properties = model_cost_rates_properties();

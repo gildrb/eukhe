@@ -2,8 +2,6 @@ use serde::de::{self, Visitor};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::fmt;
 
-/// A session row's `type`. Tags this daemon never reads keep their text in
-/// `Other`, so a row round-trips byte-identical.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum EntryType {
   Session,
@@ -57,14 +55,12 @@ impl EntryType {
       .expect("every known entry type is in the table")
   }
 
-  /// The known tag `text` names, `None` for any other text.
   fn known(text: &str) -> Option<Self> {
     Self::KNOWN
       .iter()
       .find_map(|(tag, make)| (*tag == text).then_some(make()))
   }
 
-  /// Entry types that represent user intent (vs daemon bookkeeping).
   #[must_use]
   pub fn is_content(&self) -> bool {
     match self {

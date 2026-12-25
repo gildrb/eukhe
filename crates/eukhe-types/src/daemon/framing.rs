@@ -2,10 +2,7 @@ use anyhow::{anyhow, Context, Result};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
 pub const FRAME_PREFIX_BYTES: usize = 8;
-/// What [`PrivateFrameReader`] reads from its socket at a time.
 const READ_CHUNK_BYTES: usize = 8192;
-/// Payloads from this size on leave the decoder in the buffer they arrived
-/// in instead of as a copy.
 const MOVED_PAYLOAD_BYTES: usize = 64 * 1024;
 
 #[derive(Debug, Clone, Copy)]
@@ -38,12 +35,7 @@ fn assert_frame_length(name: &str, value: usize, maximum: usize) -> Result<()> {
   Ok(())
 }
 
-/// Encode one length-prefixed private frame.
-///
 /// # Errors
-///
-/// Returns an error if serializing `header` fails, or if the header or
-/// payload length exceeds `limits`.
 fn encode_frame_header(
   header: &serde_json::Value,
   payload_len: usize,
@@ -67,12 +59,7 @@ fn encode_frame_header(
   Ok(frame)
 }
 
-/// Encode one length-prefixed private frame.
-///
 /// # Errors
-///
-/// Returns an error if serializing `header` fails, or if the header or
-/// payload length exceeds `limits`.
 pub fn encode_private_frame(
   header: &serde_json::Value,
   payload: &[u8],
@@ -83,15 +70,12 @@ pub fn encode_private_frame(
   Ok(frame)
 }
 
-/// Incremental decoder: feed it socket chunks, pull complete frames out.
 #[derive(Debug, Default)]
 pub struct PrivateFrameDecoder {
   buffer: Vec<u8>,
   limits: PrivateFrameLimits,
 }
 
-/// The decoder keeps its buffer up to this capacity between frames; the
-/// excess of a larger frame is released once the frame is out.
 const KEPT_BUFFER_BYTES: usize = 64 * 1024;
 
 impl PrivateFrameDecoder {
@@ -108,14 +92,7 @@ impl PrivateFrameDecoder {
     self.buffer.len()
   }
 
-  /// Feed one socket chunk in; returns every frame the chunk completed.
-  /// Incomplete trailing bytes stay buffered for the next call.
-  ///
   /// # Errors
-  ///
-  /// Returns an error if a buffered frame's length prefix exceeds
-  /// `limits`, its header length is zero, or its header bytes are not a
-  /// JSON object.
   pub fn push(&mut self, chunk: &[u8]) -> Result<Vec<PrivateFrame>> {
     self.buffer.extend_from_slice(chunk);
     let mut frames = Vec::new();
@@ -160,8 +137,6 @@ impl PrivateFrameDecoder {
     }
     if offset > 0 {
       self.buffer.drain(..offset);
-      // A drained large frame (an attach transcript) leaves no
-      // resident copy of itself in the buffer.
       self
         .buffer
         .shrink_to(KEPT_BUFFER_BYTES.max(self.buffer.len()));
@@ -169,12 +144,7 @@ impl PrivateFrameDecoder {
     Ok(frames)
   }
 
-  /// Errors when the channel ended mid-frame, like `PrivateFrameDecoder.finish`.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when buffered bytes remain, i.e. the channel ended
-  /// mid-frame.
   pub fn finish(&self) -> Result<()> {
     if !self.buffer.is_empty() {
       return Err(anyhow!(
@@ -186,12 +156,7 @@ impl PrivateFrameDecoder {
   }
 }
 
-/// Write one frame to a byte sink.
-///
 /// # Errors
-///
-/// Returns an error if encoding the frame fails or if writing or flushing
-/// it on `writer` fails.
 pub async fn write_frame<W: AsyncWrite + Unpin>(
   writer: &mut W,
   header: &serde_json::Value,
@@ -204,21 +169,7 @@ pub async fn write_frame<W: AsyncWrite + Unpin>(
   Ok(())
 }
 
-/// Write a private frame without re-buffering the payload.
-///
-/// Same wire bytes as [`write_frame`] — the length prefix, header, and
-/// payload go out in order, one frame — only the intermediate
-/// whole-frame buffer is skipped: the payload writes straight from the
-/// caller's slice, so a large payload does not pay a second
-/// payload-sized allocation and copy per frame. The header serializes and
-/// both frame lengths assert exactly like [`encode_private_frame`]; the
-/// caller holds its write lock across both writes, so no other frame can
-/// interleave.
-///
 /// # Errors
-///
-/// Returns an error if serializing `header` fails, or if the header or
-/// payload length exceeds `limits`, or if writing the frame on `writer` fails.
 pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
   writer: &mut W,
   header: &serde_json::Value,
@@ -232,10 +183,6 @@ pub async fn write_frame_segments<W: AsyncWrite + Unpin>(
   Ok(())
 }
 
-/// Stateful frame reader over a byte stream. Frames that arrive in the same
-/// chunk (or arrive while previous frames wait in the queue) are all handed
-/// out one `read_frame` call at a time; partial frames stay buffered until the
-/// next chunk completes them. `Ok(None)` means clean EOF at a frame boundary.
 pub struct PrivateFrameReader<R> {
   reader: R,
   decoder: PrivateFrameDecoder,
@@ -251,19 +198,11 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
     }
   }
 
-  /// Buffered bytes of a partially received frame, if any.
   pub fn buffered_bytes(&self) -> usize {
     self.decoder.buffered_bytes()
   }
 
-  /// Read the next frame; `Ok(None)` means clean EOF at a frame boundary.
-  ///
   /// # Errors
-  ///
-  /// Returns an error if reading from the underlying stream fails, the
-  /// stream ends mid-frame, or a received frame is malformed (length
-  /// prefix over `limits`, zero header length, or a header that is not a
-  /// JSON object).
   pub async fn read_frame(&mut self) -> Result<Option<PrivateFrame>> {
     let mut chunk = [0u8; READ_CHUNK_BYTES];
     loop {
@@ -278,8 +217,6 @@ impl<R: AsyncRead + Unpin> PrivateFrameReader<R> {
           .with_context(|| "private frame channel ended mid-frame")?;
         return Ok(None);
       }
-      // push() returns every frame completed by this chunk; partial
-      // frames stay buffered inside the decoder for the next read.
       let frames = self.decoder.push(&chunk[..read])?;
       self.queue.extend(frames);
     }

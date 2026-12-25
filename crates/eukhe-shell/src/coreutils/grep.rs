@@ -9,9 +9,6 @@ use grep_searcher::SearcherBuilder;
 
 use super::{broken, message, operands_or, options, reason, Io, Options, Syntax};
 
-/// A basic regular expression as the engine's syntax: `\(`, `\)`, `\{`,
-/// `\}`, `\|`, `\+`, `\?` are the operators, their bare forms literals;
-/// `\<` and `\>` are word boundaries; a leading `*` is literal.
 fn basic(pattern: &str) -> String {
   const OPERATORS: &str = "(){}|+?";
   let mut out = String::with_capacity(pattern.len());
@@ -38,7 +35,6 @@ fn basic(pattern: &str) -> String {
   out
 }
 
-/// Every file under `path`, in name order.
 fn walk(path: PathBuf, visit: &mut impl FnMut(PathBuf)) {
   let entries = path.is_dir().then(|| std::fs::read_dir(&path));
   if let Some(Ok(entries)) = entries {
@@ -94,13 +90,10 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
       return Some(2);
     }
   };
-  // The `Lossy` sink needs line numbers; `-n` decides whether they show.
   let mut searcher = SearcherBuilder::new()
     .line_number(true)
     .invert_match(has('v'))
     .build();
-  // Discover inputs before searching: directory diagnostics precede even
-  // a quiet hit. Open files only as the search reaches them. `None` is stdin.
   let mut inputs = Vec::new();
   let operands = operands_or(operands, if recursive { &["."] } else { &["-"] });
   let mut failed = false;
@@ -139,7 +132,6 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     }
   }
   let quiet = has('q');
-  // Quiet and list stop at the first match, even with -c.
   let stop_at_first = quiet || has('l');
   let counts = has('c');
   let show_lines = !stop_at_first && !counts;
@@ -148,7 +140,6 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
   let mut found = false;
   let mut text = String::new();
   for (name, path) in inputs {
-    // The name prefix is the same on every line and on a count.
     text.clear();
     if named {
       text.push_str(&name);
@@ -156,7 +147,6 @@ pub(super) fn grep(args: &[String], cwd: &Path, io: &mut Io) -> Option<i32> {
     }
     let prefix = text.len();
     let mut count = 0u64;
-    // A line that could not be written ends the search.
     let mut unwritten: Option<std::io::Error> = None;
     let sink = Lossy(|number, line| {
       count += 1;

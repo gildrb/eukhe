@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW kernel_ffi_refuses_one_error
-#
-# The entry answers a request with a Nat first (a count or an end's tag:
-# never 'E', wire_nat_not_err), and anything else with the one error form;
-# so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/kernel_local.bend as KL
@@ -25,7 +19,6 @@ def kfr.end(e: KL.End) -> {LawsBase.wire_opens_err(FKL.put_end(e, "")) == False{
     case KL.Crash{}:
       {==}
 
-# no answer to a request opens with 'E'
 def kfr.answer(a: KL.Ask) -> {LawsBase.wire_opens_err(FKL.answer(a)) == False{} : Bool}:
   match a:
     case KL.AskPlan{uv, python, env}:

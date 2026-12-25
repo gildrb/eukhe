@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_str_decoded_fits
-#
-# PROOF of LAW wire_str_decoded_fits: a decoded string is the n chars
-# after its length n (wr_take_spec of wire_str_exact), and a decoded Nat
-# fits (wire_nat_decoded_fits), so its length fits.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -13,7 +7,6 @@ import ../base/wire.bend as LWire
 import ./wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ./wire_str_exact.bend as PWireStrExact
 
-# what a string decoder answer says: its string fits
 def ws_fits_of(d: Wr.Dec<String>) -> Type:
   match d:
     case Wr.Got{+a, r}:

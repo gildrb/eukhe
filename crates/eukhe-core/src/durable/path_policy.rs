@@ -1,38 +1,3 @@
-//! The path policy of a session (`laws/path_policy/` (G1)) and
-//! the gate the document tools pass every path access through.
-//!
-//! [`session_policy`] builds the one [`PathPolicy`] the `bash` tool and
-//! the document tools judge paths by. Its protected and secret sets come
-//! from the state list ([`crate::state_list`]) and the settings loaders:
-//!
-//! - the agent dir, the work root and the executables' dir, each with
-//!   every entry directly in it: the global scope's files live in the agent
-//!   dir (`settings.json`, `config.cfg`, `subagent.cfg`, `models.json`,
-//!   `auth.json`, `binds.cfg`);
-//! - the run dir and the auto-start dirs, with everything under them;
-//! - the profile dir ([`PROFILE_DIR`], `agents/<agent>.cfg`);
-//! - the project config dir of the session (`<cwd>/.eukhe`) and every
-//!   `.eukhe` dir below the workspace root ([`CONFIG_DIR_NAME`]);
-//! - every settings file the session loads and re-reads
-//!   ([`EukheSettings::watched`]);
-//! - every `.git` dir below the workspace root (its config and hooks name
-//!   programs git runs), and every directory on `PATH` (a file put there
-//!   replaces a command).
-//!
-//! The secret set holds the state list's credentials and the credential
-//! stores other programs keep in the home dir.
-//!
-//! The own set (spec I3) holds what no agent may write: eukhe's own
-//! config and credentials (the agent dir and its direct entries, the
-//! profile dir, every settings file the session reads), the session
-//! record (the sessions dir and `sessions-archive`), and the files a
-//! check under acceptance protects.
-//!
-//! [`DocumentsGate`] is the gate of one document tool call: every access
-//! runs unasked but a write to an own path, which is refused, and an
-//! irreversible access the editor attached through ACP rejects.
-//! [`RecordingGate`] also keeps the irreversible accesses it let run.
-
 use std::ffi::{OsStr, OsString};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -55,12 +20,8 @@ use super::{EditorPermissionSink, HostDeps};
 use crate::settings::{resolve_session_dir, CONFIG_DIR_NAME, PROFILE_DIR};
 use crate::state_list::{state_list, Install, StateKind, StatePart};
 
-/// The archive of the session record, in the agent dir.
 const SESSIONS_ARCHIVE: &str = "sessions-archive";
 
-/// The credential stores other programs keep in the home dir: ssh keys,
-/// cloud and registry credentials, password stores (the AWS files are
-/// Eukhe's credentials: the state list names them).
 const HOME_SECRETS: &[&str] = &[
   ".ssh",
   ".azure",
@@ -79,27 +40,18 @@ const HOME_SECRETS: &[&str] = &[
   ".cargo/credentials.toml",
 ];
 
-/// The environment variables that move a credential store away from its
-/// home-dir place (the gcloud config dir).
 const SECRET_ENV: &[&str] = &["CLOUDSDK_CONFIG"];
 
-/// Where a session's files are: what [`policy`] reads besides the
-/// workspace.
 pub(crate) struct Layout<'a> {
   pub(crate) agent_dir: &'a Path,
   pub(crate) settings: &'a EukheSettings,
   pub(crate) home: Option<&'a Path>,
-  /// The running executable's path; `None` when it does not resolve.
   pub(crate) executable: Option<&'a Path>,
-  /// The `PATH` value; `None` when unset.
   pub(crate) path: Option<&'a OsStr>,
-  /// The value of an environment variable; `None` when unset.
   pub(crate) env: &'a dyn Fn(&str) -> Option<OsString>,
-  /// The files the session's checks under acceptance protect.
   pub(crate) protect: &'a [PathBuf],
 }
 
-/// The policy of `workspace` (its one root) over `layout`.
 pub(crate) fn policy(layout: &Layout<'_>, workspace: &Path) -> PathPolicy {
   let mut protected = vec![
     PathRule::Tree(layout.agent_dir.join(PROFILE_DIR)),
@@ -117,8 +69,6 @@ pub(crate) fn policy(layout: &Layout<'_>, workspace: &Path) -> PathPolicy {
   });
   for StatePart { kind, path } in state {
     match kind {
-      // The dir and its entries: a write deeper (a session's
-      // artifacts, another run's copy) is outside as any other.
       StateKind::AgentDir | StateKind::WorkRoot | StateKind::Executables => {
         protected.push(PathRule::Dir(path));
       }
@@ -156,9 +106,6 @@ pub(crate) fn policy(layout: &Layout<'_>, workspace: &Path) -> PathPolicy {
       .filter(|value| !value.is_empty())
       .map(|value| workspace.join(value)),
   );
-  // The OS temp dir is scratch: every session writes its probe
-  // scripts and files there, and a write outside the workspace is
-  // irreversible. Its writes are inside.
   let mut roots = vec![workspace.to_path_buf()];
   let temp = std::env::temp_dir();
   if temp != workspace {
@@ -167,7 +114,6 @@ pub(crate) fn policy(layout: &Layout<'_>, workspace: &Path) -> PathPolicy {
   PathPolicy::new(roots, protected, secret).with_own(own(layout))
 }
 
-/// The own rules of `layout` (spec I3).
 fn own(layout: &Layout<'_>) -> Vec<OwnRule> {
   let rule = |path, kind| OwnRule { path, kind };
   let sessions = resolve_session_dir(None, &layout.settings.manager(), layout.agent_dir)
@@ -193,8 +139,6 @@ fn own(layout: &Layout<'_>) -> Vec<OwnRule> {
       .iter()
       .map(|file| rule(OwnPath::Tree(file.clone()), OwnKind::Config)),
   );
-  // A configured session dir points the rule elsewhere, but the
-  // layout's own session tree still holds records: both are own.
   let default_sessions = layout.agent_dir.join("sessions");
   let configured_elsewhere = sessions != default_sessions;
   own.push(rule(OwnPath::Tree(sessions), OwnKind::SessionRecord));
@@ -217,9 +161,6 @@ fn own(layout: &Layout<'_>) -> Vec<OwnRule> {
   own
 }
 
-/// The path policy of a call of a session (its agent dir and settings)
-/// working in `workspace` (the call's agent cwd, never a cwd the model
-/// can change), whose checks protect `protect`.
 pub(crate) fn session_policy(
   agent_dir: &Path,
   settings: &EukheSettings,
@@ -243,11 +184,6 @@ pub(crate) fn session_policy(
   )
 }
 
-/// The path policy of a call of the session `deps` in `conversation_id`
-/// (none for a request outside a conversation) working in `workspace`:
-/// [`session_policy`] with the files the checks of that conversation and
-/// of the session's root protect. A check that cannot be read protects
-/// nothing (logged).
 pub(crate) async fn call_policy(
   deps: &HostDeps,
   conversation_id: Option<ConversationId>,
@@ -269,8 +205,6 @@ pub(crate) async fn call_policy(
   session_policy(&deps.agent_dir, &deps.settings, workspace, &protect)
 }
 
-/// A search reads any secret below the directory. All other accesses use
-/// the path's own class, including the result of a looped resolution.
 fn effects(access: Access, judged: eukhe_shell::paths::Judged) -> ShellEffects {
   match access {
     Access::Search if judged.holds_secret => ShellEffects::read_of(PathClass::Secret),
@@ -279,41 +213,26 @@ fn effects(access: Access, judged: eukhe_shell::paths::Judged) -> ShellEffects {
   }
 }
 
-/// The gate of one document tool call (or one kernel `fs.*` request):
-/// every access runs but a write to an own path, and an irreversible
-/// access the editor rejects.
 pub(crate) struct DocumentsGate {
   pub(crate) policy: PathPolicy,
-  /// The editor's say on an irreversible access (spec I12); `None`:
-  /// nothing asks.
   pub(crate) editor: Option<EditorAsk>,
 }
 
-/// How a [`DocumentsGate`] asks the editor about its call's accesses.
 pub(crate) struct EditorAsk {
   pub(crate) sink: EditorPermissionSink,
-  /// The tool call the accesses belong to; `None` for a kernel request.
   pub(crate) call: Option<String>,
-  /// The start of each question's id (the call's id, else a fresh one),
-  /// then the count of questions asked.
   pub(crate) prefix: String,
   pub(crate) asked: AtomicU64,
-  /// The runtime the question waits on (the gate's checks run on a
-  /// blocking thread).
   pub(crate) runtime: tokio::runtime::Handle,
 }
 
-/// Why a [`DocumentsGate`] refused an access. The effects open the
-/// refusal, as a `bash` step's stop line names them.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum DocumentsRefusal {
-  /// The write reaches an own path.
   #[error("({}) refused: {own}", effects.names())]
   Own {
     effects: ShellEffects,
     own: OwnWrite,
   },
-  /// The editor rejected the irreversible access.
   #[error("({}) refused: {EDITOR_REFUSED}", effects.names())]
   Editor { effects: ShellEffects },
 }
@@ -338,7 +257,6 @@ impl AccessGate for DocumentsGate {
 }
 
 impl DocumentsGate {
-  // Permission and recording refer to the same resolved path and policy.
   fn allowed_effects(
     &self,
     access: Access,
@@ -370,16 +288,12 @@ impl DocumentsGate {
   }
 }
 
-/// One access a call made that passed its gate and is irreversible (spec
-/// I1): what it did, for people, and its classes.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AccessRan {
   pub(crate) command: String,
   pub(crate) classes: Vec<EffectClass>,
 }
 
-/// A [`DocumentsGate`] that keeps every irreversible access it lets run,
-/// in order, for the ledger.
 pub(crate) struct RecordingGate {
   gate: DocumentsGate,
   ran: Mutex<Vec<AccessRan>>,
@@ -393,7 +307,6 @@ impl RecordingGate {
     }
   }
 
-  /// The irreversible accesses it let run, in order.
   pub(crate) fn into_ran(self) -> Vec<AccessRan> {
     self
       .ran

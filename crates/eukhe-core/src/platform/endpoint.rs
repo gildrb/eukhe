@@ -8,18 +8,9 @@ use sha2::Digest as _;
 
 use super::socket_dir::prepare_socket_dir;
 
-/// The dir of the short endpoints, in the run dir or `/tmp/eukhe-<uid>`.
 const SHORT_DIR: &str = "sock";
 
-/// Bind the endpoint at `path` with the server peer rule, its socket file
-/// (macOS) private to this user. A `path` too long to name an endpoint
-/// binds at its [`short_endpoint`] and becomes a symbolic link to it; an
-/// existing `path` is in use, as for a bind (`AddrInUse`).
-///
 /// # Errors
-///
-/// The bind fails, no short dir passes the socket dir check, or the link
-/// cannot be made.
 #[tracing::instrument(skip_all, fields(path = %path.display()))]
 pub async fn bind_endpoint(path: &Path) -> Result<Box<dyn TransportListener>> {
   if is_addressable(path) {
@@ -31,7 +22,6 @@ pub async fn bind_endpoint(path: &Path) -> Result<Box<dyn TransportListener>> {
     return Err(std::io::Error::from(std::io::ErrorKind::AddrInUse).into());
   }
   let endpoint = short_endpoint(path)?;
-  // No link names the endpoint: a socket file there is a dead owner's.
   remove_if_present(&endpoint)?;
   let listener = bind_transport(&endpoint, eukhe_bend::rules::fsmode::peer_verdict).await?;
   restrict(&endpoint)?;
@@ -47,15 +37,7 @@ pub async fn bind_endpoint(path: &Path) -> Result<Box<dyn TransportListener>> {
   Ok(listener)
 }
 
-/// The short endpoint of `path`: `sock/<hash of the canonical path>` in the
-/// run dir, else in `/tmp/eukhe-<uid>` when even that path is too long (a
-/// deep agent dir). The dir it is in passes the socket dir check (created
-/// when missing).
-///
 /// # Errors
-///
-/// `path` has no dir, its dir cannot be resolved, or no short dir is short
-/// enough or passes the check.
 pub fn short_endpoint(path: &Path) -> Result<PathBuf> {
   let (Some(dir), Some(file_name)) = (path.parent(), path.file_name()) else {
     return Err(anyhow!("the endpoint {} has no directory", path.display()));
@@ -66,7 +48,6 @@ pub fn short_endpoint(path: &Path) -> Result<PathBuf> {
     .iter()
     .fold(String::with_capacity(16), |mut name, byte| {
       use std::fmt::Write as _;
-      // Writing to a String cannot fail.
       let _ = write!(name, "{byte:02x}");
       name
     });
@@ -89,12 +70,7 @@ pub fn short_endpoint(path: &Path) -> Result<PathBuf> {
   Ok(short_dir.join(name))
 }
 
-/// Remove the link at `path` and, where endpoints are files, the socket
-/// file it names: for a link whose endpoint nothing serves.
-///
 /// # Errors
-///
-/// A removal fails other than for a missing file.
 pub fn remove_link(path: &Path) -> std::io::Result<()> {
   if ENDPOINTS_ARE_FILES {
     let endpoint = eukhe_types::platform::transport::endpoint_behind(path);
@@ -105,7 +81,6 @@ pub fn remove_link(path: &Path) -> std::io::Result<()> {
   remove_if_present(path)
 }
 
-/// Make the socket file at `path` private (endpoints that are files).
 fn restrict(path: &Path) -> Result<()> {
   if ENDPOINTS_ARE_FILES {
     super::restrict_file(path)

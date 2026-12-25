@@ -1,5 +1,4 @@
 use super::KeybindingDefinition;
-/// TUI-level bindings (`TUI_KEYBINDINGS`).
 pub const TUI_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("tui.editor.cursorUp", def!(&["up"], scope "editor")),
   ("tui.editor.cursorDown", def!(&["down"], scope "editor")),
@@ -21,8 +20,6 @@ pub const TUI_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ),
   (
     "tui.editor.cursorLineStart",
-    // "super+left" is the macOS Cmd+Left line-start key (a prompt-
-    // editor-keybinds addition; see the divergence note above).
     def!(
         &["home", "ctrl+a", "super+left"],
         scope "editor"
@@ -184,8 +181,6 @@ pub const TUI_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("tui.input.submit", def!(&["enter"], scope "editor")),
   ("tui.input.tab", def!(&["tab"], scope "editor")),
   ("tui.input.copy", def!(&["ctrl+c"], scope "editor")),
-  // The fullscreen transcript window (`terminal.fullscreen`); inline
-  // mode leaves these keys to the editor.
   ("tui.viewport.pageUp", def!(&["pageUp"])),
   ("tui.viewport.pageDown", def!(&["pageDown"])),
   ("tui.viewport.top", def!(&["ctrl+home"])),
@@ -206,7 +201,6 @@ pub const TUI_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("tui.select.cancel", def!(&["escape", "ctrl+c"])),
 ];
 
-/// App-level bindings (`KEYBINDINGS` additions in coding-agent).
 pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("app.interrupt", def!(&[])),
   ("app.clear", def!(&["ctrl+c"])),
@@ -220,7 +214,6 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
     "app.model.cycleBackward",
     def!(&["shift+ctrl+p", "shift+alt+m"]),
   ),
-  // The `/scoped-models` selector's keys.
   ("app.models.save", def!(&["ctrl+s"])),
   ("app.models.enableAll", def!(&["ctrl+a"])),
   ("app.models.clearAll", def!(&["ctrl+x"])),
@@ -237,15 +230,9 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ),
   ("app.tools.expand", def!(&["ctrl+o"], scope "editor")),
   ("app.subagents.focus", def!(&["alt+a"])),
-  // The focused dock's expand key: the pinned agents block opens in full
-  // or folds to its first rows.
   ("app.subagents.pinned", def!(&["space"])),
-  // The worker pane (`crate::worker_pane`): show or hide it, and its
-  // full view (Esc returns from the full view).
   ("app.worker.toggle", def!(&["alt+w"])),
   ("app.worker.full", def!(&["shift+alt+w"])),
-  // The in-app terminal pane (`crate::tty_pane`): focus/chat and its
-  // docked/full placement; F12 force-kills the child.
   ("app.tty.toggle", def!(&["alt+t"])),
   ("app.tty.full", def!(&["shift+alt+t"])),
   ("app.heartbeats.openSelected", def!(&["right"])),
@@ -263,7 +250,6 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
   ("app.session.tree", def!(&[])),
   ("app.session.fork", def!(&[])),
   ("app.session.resume", def!(&[])),
-  // Dictation (S9): no default key; `binds.cfg` binds them.
   ("app.stt.pushToTalk", def!(&[])),
   ("app.stt.toggle", def!(&[])),
   ("app.agents.back", def!(&["left"])),

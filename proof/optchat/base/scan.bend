@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of area optchat share: the need-first scan of
-# bend/optchat/queue.bend (need_progress, need_progress_due)
-
 import Base
 import ../../../bend/compactor.bend as C
 import ../../../bend/optchat/bits.bend as OBits
@@ -12,15 +9,6 @@ import ../../base/logic/bool.bend as LLogicBool
 import ../../base/logic/logic.bend as LLogicLogic
 import ../../base/nat.bend as LNat
 import ./step.bend as LA
-
-# (H2) Progress
-# -------------
-# The queue scans the view oldest first and stops after jobs unbuilt
-# lines. A line the scan passes is built, or busy: then a call of the
-# busy list starts at it, and the view's lines start in order, so that
-# call starts before every later line. pc.ahead(s, busy), the busy calls
-# that start at s or later, plus the unbuilt lines passed stays below
-# jobs: the scan reaches a line that is neither built nor busy.
 
 def pc.add_zero(n: Nat) -> {n == Nat.add(n, 0n) : Nat}:
   match n:
@@ -62,7 +50,6 @@ def pc.pow2_pos(+l: Nat) -> {OBits.Nat.is_pos(OBits.pow2(l)) == True{} : Bool}:
     case 1n+p:
       pc.double_pos(OBits.pow2(p), pc.pow2_pos(p))
 
-# every line covers a message
 def pc.count_pos(n: ONode.Node) -> {OBits.Nat.is_pos(ONode.Node.count(n)) == True{} : Bool}:
   match n:
     case ONode.Node{l, i}:
@@ -120,7 +107,6 @@ def pc.sub_pos(b: Nat, j: Nat, e: {Nat.is_lt(b, j) == True{} : Bool}) -> {OBits.
     case 1n+p 1n+q:
       pc.sub_pos(p, q, e)
 
-# equal nodes start together
 def pc.same_eq(+xs: List<&2, Bool>, +ys: List<&2, Bool>, e: {OBits.Bits.same(xs, ys) == True{} : Bool}) -> {Nat.is_eq(OBits.Bits.val(xs), OBits.Bits.val(ys)) == True{} : Bool}:
   %LA.pa.cmp_val(xs, ys) : {Cmp.is_eq(_) == True{} : Bool}
   e
@@ -132,7 +118,6 @@ def pc.eq_start(a: ONode.Node, b: ONode.Node, +e: {ONode.Node.eq(a, b) == True{}
       %LA.cover.eq_of_is_eq(OBits.Bits.val(ia), OBits.Bits.val(ib), pc.same_eq(ia, ib, LLogicBool.and_r(Nat.is_eq(la, lb), OBits.Bits.same(ia, ib), e))) : {OBits.shl(la, OBits.Bits.val(ia)) == OBits.shl(la, _) : Nat}
       {==}
 
-# the busy calls that start at s or later
 def pc.ahead(+s: Nat, bs: List<&2, ONode.Node>) -> Nat:
   match bs:
     case Nil{}:
@@ -168,7 +153,6 @@ def pc.drop_step(x: Bool, -y: Bool, +s: Nat, +s2: Nat, +sb: Nat, +a1: Nat, +a2: 
       %Equal.sym(Nat, 1n+Nat.add(x2, a2), Nat.add(x2, 1n+a2), LA.cover.add_succ(x2, a2)) : {Nat.is_le(_, Nat.add(x1, a1)) == True{} : Bool}
       pc.le_add_both(x2, x1, 1n+a2, a1, pc.bit_le(Nat.is_le(s2, sb), Nat.is_le(s, sb), z => LNat.le_trans(s, s2, sb, LNat.pc.lt_to_le(s, s2, lt), z)), ih(has))
 
-# a busy call at s drops out of the calls ahead once the scan is past s
 def pc.ahead_drop(bs: List<&2, ONode.Node>, +h: ONode.Node, +s: Nat, +s2: Nat, +lt: {Nat.is_lt(s, s2) == True{} : Bool}, +st: {ONode.Node.start(h) == s : Nat}, has: {ONode.Nodes.has(bs, h) == True{} : Bool}) -> {Nat.is_le(1n+pc.ahead(s2, bs), pc.ahead(s, bs)) == True{} : Bool}:
   match bs:
     case Nil{}:
@@ -185,8 +169,6 @@ def pc.under_busy(+a1: Nat, +a2: Nat, +unb: Nat, +jobs: Nat, under: {Nat.is_lt(N
   %LA.cover.add_succ(a2, unb) : {Nat.is_lt(_, jobs) == True{} : Bool}
   LNat.pc.le_lt_trans(1n+Nat.add(a2, unb), Nat.add(a1, unb), jobs, pc.le_add_both(1n+a2, a1, unb, unb, drop, LNat.le_refl(unb)), under)
 
-# one line of the scan: a built line passes, a free one starts, a busy
-# one passes and its call drops out of the calls ahead
 def pc.scan_step(stop: Bool, b: Bool, f: Bool, +info: OInfo.Info, +h: ONode.Node, +rest: List<&2, ONode.Node>, +busy: List<&2, ONode.Node>, +jobs: Nat, +unb: Nat, +r: Nat, +a1: Nat, +a2: Nat, estop: {stop == False{} : Bool}, idle: {Bool.or(Bool.and(Bool.not(b), f), C.idle(info, rest, busy)) == True{} : Bool}, under: {Nat.is_lt(Nat.add(a1, unb), jobs) == True{} : Bool}, mono: {Nat.is_le(a2, a1) == True{} : Bool}, drop: {f == False{} : Bool} -> {Nat.is_le(1n+a2, a1) == True{} : Bool}, ih: {C.idle(info, rest, busy) == True{} : Bool} -> {Nat.is_lt(Nat.add(a2, Nat.add(unb, OBits.bit(Bool.not(b), 0n))), jobs) == True{} : Bool} -> {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cand.view(rest, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(b), 0n)), 1n+r))) == True{} : Bool}) -> {OBits.Nat.is_pos(List.length(&2, ONode.Node, OQueue.cand.emit(stop, b, f, h, OQueue.cand.view(rest, info, busy, jobs, Nat.add(unb, OBits.bit(Bool.not(b), 0n)), Nat.sub(1n+r, OBits.bit(Bool.and(Bool.not(b), f), 0n)))))) == True{} : Bool}:
   match stop b f:
     case True{} y z:

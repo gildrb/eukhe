@@ -9,9 +9,6 @@ fn registry() -> &'static Registry {
   &REGISTRY
 }
 
-/// Track a kernel from the moment startup begins so cleanup can dispose a
-/// kernel that is still booting. Entries are weak: dropping the manager
-/// deregisters implicitly even if `remove` was not called.
 pub(crate) fn add(inner: &std::sync::Arc<Inner>) {
   let mut entries = crate::kernel::shared::lock(registry());
   entries.retain(|weak| weak.strong_count() > 0);
@@ -20,7 +17,6 @@ pub(crate) fn add(inner: &std::sync::Arc<Inner>) {
   }
 }
 
-/// Stop tracking a kernel: teardown or defunct transition.
 pub(crate) fn remove(inner: &Inner) {
   let mut entries = crate::kernel::shared::lock(registry());
   entries.retain(|weak| {
@@ -38,11 +34,6 @@ fn contains(entries: &[Weak<Inner>], inner: &std::sync::Arc<Inner>) -> bool {
     .any(|weak| std::ptr::eq(Weak::as_ptr(weak), std::sync::Arc::as_ptr(inner)))
 }
 
-/// Flush and tear down every live kernel, discarding individual failures:
-/// the shutdown of one wedged kernel must not block the others.
-///
-/// Mirrors the TS async shutdown handler (`snapshot: true`, no host-request
-/// drain) run before process exit.
 pub async fn shutdown_all_live_kernels() {
   let snapshots: Vec<std::sync::Arc<Inner>> = {
     let mut entries = crate::kernel::shared::lock(registry());
@@ -65,7 +56,6 @@ pub async fn shutdown_all_live_kernels() {
   }
 }
 
-/// The sessions the registry currently serves.
 #[must_use]
 pub fn live_kernel_count() -> usize {
   let mut entries = crate::kernel::shared::lock(registry());

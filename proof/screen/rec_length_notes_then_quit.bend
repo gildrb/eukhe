@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW rec_length_notes_then_quit
-#
-# PROOF: induction on the notes left m, for every row j: with m left the
-# row j is below the cap m + j (long.below_more), so the length stop is
-# retried with note j + 1 and m - 1 are left under the same cap, read as
-# (m - 1) + (j + 1); with none left the row is at the cap (long.below_self)
-# and the run fails.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/screen/recover.bend as ScreenRecover

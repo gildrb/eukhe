@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW command_ffi_out_reads_spelled
-#
-# PROOF of LAW command_ffi_out_reads_spelled: the spelled key reply is
-# the entry's own encoding, so the round trip reads it back
-# (command_ffi_out_round_trip).
-
 import Base
 import ../../bend/ffi_command.bend as FCmd
 import ../../bend/wire.bend as Wr

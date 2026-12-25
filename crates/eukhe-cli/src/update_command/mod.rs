@@ -16,8 +16,6 @@ use release::{Pin, Release, Releases, PLATFORM};
 pub(crate) use launch_check::launch_restarter;
 pub(crate) use restart::{print_build_identity, BUILD_IDENTITY_FLAG};
 
-/// Where the update steps report: the terminal of `eukhe update`, or the
-/// log of a background check that must not write over the TUI.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Voice {
   Terminal,
@@ -40,30 +38,20 @@ impl Voice {
   }
 }
 
-/// The releases of gildrb/eukhe; `EUKHE_RELEASES_URL` names a mirror with
-/// the same layout (`latest/download/<asset>`, `download/<tag>/<asset>`).
 const RELEASES_URL: &str = "https://github.com/gildrb/eukhe/releases";
 const ENV_RELEASES_URL: &str = "EUKHE_RELEASES_URL";
 
-/// The release main pins (the Nix flake's), which install.sh also checks a
-/// tarball of the newest release against; `EUKHE_RELEASE_PIN_URL` names
-/// another copy.
 const PIN_URL: &str = "https://raw.githubusercontent.com/gildrb/eukhe/main/nix/release.json";
 const ENV_PIN_URL: &str = "EUKHE_RELEASE_PIN_URL";
 
-/// The release installer.
 const INSTALL_COMMAND: &str = "curl -fsSL https://eukhe.com/install | sh";
 
-/// What `eukhe update` was asked to do.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
-  /// Print the running and the newest version.
   Check,
-  /// Install the newest version.
   Install,
 }
 
-/// Runs `eukhe update`; returns the exit code.
 pub(crate) fn run(mode: Mode) -> i32 {
   crate::public_command::finish(run_update(mode))
 }
@@ -78,23 +66,18 @@ fn run_update(mode: Mode) -> Result<()> {
   let runtime = crate::public_command::current_thread_runtime()
     .map_err(|error| anyhow!("cannot start the async runtime: {error}"))?;
   let installed = runtime.block_on(update(running, install.as_ref()))?;
-  // Outside the runtime: the daemon probe runs one of its own.
   if let Some(note) = installed.as_deref().and_then(daemon_note) {
     println!("{note}");
   }
   Ok(())
 }
 
-/// The kind of the running install.
 fn detect() -> Result<InstallKind> {
   let exe = std::env::current_exe()?;
   let exe = exe.canonicalize().unwrap_or(exe);
   Ok(classify(&exe, &Places::of_process()))
 }
 
-/// Whether `latest` is a newer version than `running` (the daemon build
-/// order of `eukhe-client`: a `-dev` build ranks below the releases of its
-/// series).
 fn is_newer(running: &str, latest: &str) -> bool {
   let running = Build {
     version: running,
@@ -107,8 +90,6 @@ fn is_newer(running: &str, latest: &str) -> bool {
   relation(running, latest) == Relation::Newer
 }
 
-/// The releases this build reads: the mirror and the pin the environment
-/// names, else gildrb/eukhe's.
 fn releases(running: &str) -> Result<Releases> {
   let url = |key: &str, default: &str| {
     std::env::var(key)
@@ -123,8 +104,6 @@ fn releases(running: &str) -> Result<Releases> {
   )
 }
 
-/// Checks for, and with an install, installs the newest release; returns
-/// the version it installed.
 async fn update(running: &str, install: Option<&Installer>) -> Result<Option<String>> {
   let Some(platform) = PLATFORM else {
     bail!(
@@ -148,7 +127,6 @@ async fn update(running: &str, install: Option<&Installer>) -> Result<Option<Str
   Ok(Some(latest.version))
 }
 
-/// Stage, switch, prune.
 async fn apply(
   releases: &Releases,
   latest: &Release,
@@ -165,8 +143,6 @@ async fn apply(
   Ok(())
 }
 
-/// Download, check and unpack `latest` into `<root>/eukhe-<version>`; the
-/// launcher still execs the running payload. Returns the payload.
 async fn stage_release(
   releases: &Releases,
   latest: &Release,
@@ -197,8 +173,6 @@ async fn stage_release(
   swap::place(&stage, &staged, install, &latest.version)
 }
 
-/// The note for running daemons of another version: they keep running the
-/// binary they started from.
 fn daemon_note(version: &str) -> Option<String> {
   let mut versions: Vec<String> = discover_daemons(&current_state_root(None))
     .into_iter()
@@ -216,8 +190,6 @@ fn daemon_note(version: &str) -> Option<String> {
     })
 }
 
-/// The refusal for an install this command does not change: what owns it
-/// and the command that updates it.
 fn require_installer(kind: InstallKind) -> Result<Installer> {
   match kind {
         InstallKind::Installer(install) => Ok(install),
@@ -252,7 +224,6 @@ fn require_installer(kind: InstallKind) -> Result<Installer> {
     }
 }
 
-/// `path` as one shell word.
 fn shell_word(path: &Path) -> String {
   let text = path.display().to_string();
   if text

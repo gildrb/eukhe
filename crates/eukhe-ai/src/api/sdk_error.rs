@@ -2,7 +2,6 @@ use eukhe_types::pi_ai::JsonValue;
 
 use crate::utils::js::{js_truthy, json_stringify};
 
-/// The message for a failed request.
 pub(crate) fn sdk_error_message(
   status: Option<u16>,
   error: Option<&JsonValue>,

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW fallback_entry_is_model
-#
-# PROOF: a list of Nats that fits reads back whole (Wire.wire_list_round_trip)
-# with nothing left; its Nats parse back to the request
-# (fallback_entry_parses); the reply is the spec's spelling (LA.fbb.reply).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../bend/ffi_fallback.bend as FFb

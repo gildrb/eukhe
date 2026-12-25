@@ -179,7 +179,6 @@ fn options(socket: PathBuf, screen_mode: ScreenMode) -> InteractiveOptions {
 
 fn run(steps: Vec<HeadlessStep>) -> eukhe_tui::interactive::InteractiveOutcome {
   std::env::remove_var("TMUX");
-  // No platform clipboard tool: the copy is the OSC 52 request.
   std::env::remove_var("DISPLAY");
   std::env::remove_var("WAYLAND_DISPLAY");
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -281,13 +280,10 @@ fn a_drag_across_two_rows_copies_the_exact_text_and_esc_clears() {
     },
     HeadlessStep::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE)),
     HeadlessStep::WaitMs(50),
-    // Shown, then cleared: this release has nothing to copy.
     mouse(MouseEventKind::Up(left), end_col, end_row),
     HeadlessStep::WaitMs(50),
   ]);
   let texts = osc52_texts(&outcome.clipboard_emissions);
-  // The screen's text: "bravo" to its row's end, then the next row
-  // from its first column through "charlie".
   let lines: Vec<&str> = frame.split('\n').collect();
   let first = lines[usize::from(start_row)][usize::from(start_col)..].trim_end();
   let second = &lines[usize::from(end_row)][..usize::from(end_col) + "charlie".len()];

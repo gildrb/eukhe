@@ -24,7 +24,6 @@ use crate::types::{
 };
 use eukhe_types::daemon::StateTreeKind as TableName;
 
-/// One stored content revision and the commit that wrote it.
 #[derive(Clone, Debug)]
 struct DocumentRevision {
   content: DocumentContent,
@@ -37,7 +36,6 @@ struct StoredDocumentState {
   revisions: Vec<DocumentRevision>,
 }
 
-/// The commands one batch issues for one document.
 #[derive(Debug, Default)]
 struct DocumentAction {
   create: Option<DocumentCreate>,
@@ -62,7 +60,6 @@ struct DocumentAddressIndex {
 const TASK_STATUSES: usize = TaskStatus::Terminal as usize + 1;
 const SUBMISSION_STATUSES: usize = SubmissionStatus::Unanswered as usize + 1;
 
-/// Keep both ordered indexes in step with one task or submission replacement.
 fn index_status(
   ids: &mut BTreeSet<u64>,
   by_status: &mut [BTreeSet<u64>],
@@ -81,7 +78,6 @@ fn index_status(
   by_status[status].insert(id);
 }
 
-/// Sorted ID sets stand in for the TS sorted arrays with binary search.
 #[derive(Debug, Default)]
 struct State {
   record_types: HashMap<u64, TableName>,
@@ -108,7 +104,6 @@ struct State {
   closed: bool,
 }
 
-/// IDs of `ids` after the cursor position `after` (TS `upperBound(ids, after)`).
 fn ids_after(ids: &BTreeSet<u64>, after: Option<i64>) -> impl Iterator<Item = u64> + '_ {
   let start = after
     .and_then(|id| u64::try_from(id).ok())
@@ -116,8 +111,6 @@ fn ids_after(ids: &BTreeSet<u64>, after: Option<i64>) -> impl Iterator<Item = u6
   ids.range((start, Bound::Unbounded)).copied()
 }
 
-/// Sorted `ids` in scan order, after the cursor's ID when there is one (TS
-/// `scanIndexes`). Skip non-matches before counting the page.
 fn scan_page<'a, T: PageItem + Clone + 'a>(
   ids: &BTreeSet<u64>,
   start: ScanStart,
@@ -140,8 +133,6 @@ fn scan_page<'a, T: PageItem + Clone + 'a>(
   }
 }
 
-/// IDs of `ids` at or below `upper`, newest first. `upper` is a JS number:
-/// an ID, a cursor minus one, or infinity.
 fn ids_at_or_below(ids: &BTreeSet<u64>, upper: f64) -> impl Iterator<Item = u64> + '_ {
   let end = if upper < 0.0 {
     None
@@ -168,7 +159,6 @@ fn id_number(id: u64) -> f64 {
   id as f64
 }
 
-/// The document content after the latest base at or before `at`.
 fn materialize(
   state: &State,
   id: DocumentId,
@@ -177,7 +167,6 @@ fn materialize(
   let Some(stored) = state.documents.get(&id.get()) else {
     return Ok(None);
   };
-  // Revisions are appended in commit order, so those at or before `at` are a prefix.
   let revisions = match at {
     DocumentPoint::Current => &stored.revisions[..],
     DocumentPoint::At(at) => {
@@ -234,8 +223,6 @@ fn materialize(
   }))
 }
 
-/// The fork chain's segments from the requested conversation back to the
-/// root, each bounded by the cutoffs of all its descendants.
 fn segments(
   state: &State,
   conversation_id: ConversationId,
@@ -258,8 +245,6 @@ fn segments(
   Ok(std::iter::once(first).chain(ancestors))
 }
 
-/// Visit matching entries newest first. The same walk serves single-ID,
-/// head-only and paged reads without building the whole fork chain.
 fn descending_entries<'a>(
   state: &'a State,
   index: &'a HashMap<u64, BTreeSet<u64>>,
@@ -636,8 +621,6 @@ fn prepare_document_actions(writes: &[StorageWrite]) -> Result<DocumentActions, 
   Ok(actions)
 }
 
-/// A fully validated, detached state mutation whose application performs no
-/// fallible preparation.
 #[derive(Debug)]
 pub struct PreparedMemoryCommit {
   state: Arc<Mutex<State>>,
@@ -649,28 +632,21 @@ pub struct PreparedMemoryCommit {
 }
 
 impl PreparedMemoryCommit {
-  /// The sequence the commit takes.
   #[must_use]
   pub fn seq(&self) -> Seq {
     self.seq
   }
 
-  /// The detached writes for persistence, with every `document.copy`
-  /// resolved into a `document.create` of the copied base.
   #[must_use]
   pub fn writes(&self) -> &[StorageWrite] {
     &self.writes
   }
 
-  /// Whether `writes()[index]` is a `document.copy` resolved into a
-  /// creation. TS builds that base content as `{ kind, version, value }`,
-  /// so its JSON key order differs from a caller-supplied base.
   #[must_use]
   pub fn is_resolved_copy(&self, index: usize) -> bool {
     self.resolved_copies.get(index).copied().unwrap_or(false)
   }
 
-  /// Apply the commit once; later calls only return its sequence.
   pub fn apply(&self) -> Seq {
     if !self.applied.swap(true, Ordering::AcqRel) {
       let mut state = lock_state(&self.state);
@@ -680,11 +656,6 @@ impl PreparedMemoryCommit {
   }
 }
 
-/// Detached in-memory reference implementation of [`Storage`].
-///
-/// Reads and retained writes are owned copies, matching the ownership
-/// boundary of serialization-backed stores. This is backend conformance, not
-/// validation. Clones share one store.
 #[derive(Clone, Debug)]
 pub struct MemoryStorage {
   state: Arc<Mutex<State>>,
@@ -704,7 +675,6 @@ fn stored_entry(state: &State, id: EntryId, entry: &EntryRecord) -> StoredEntry 
 }
 
 impl MemoryStorage {
-  /// An empty store.
   #[must_use]
   pub fn new() -> Self {
     Self {
@@ -721,13 +691,7 @@ impl MemoryStorage {
     read(&state)
   }
 
-  /// Validate and detach one commit without changing observable state.
-  /// `seq` defaults to the next sequence.
-  ///
   /// # Errors
-  ///
-  /// The storage is closed, `seq` does not strictly increase, or the batch
-  /// is invalid (rejected document copies are [`StorageError::Rejected`]).
   pub fn prepare_commit(
     &self,
     writes: &[StorageWrite],
@@ -842,7 +806,6 @@ impl MemoryStorage {
       #[expect(clippy::cast_precision_loss, reason = "cursor IDs are safe integers")]
       let after = after.map(|after| after as f64);
       let conversation = query.conversation_id;
-      // The cursor narrows the bound on the side the scan moves away from.
       Ok(match order {
         ScanOrder::Descending => {
           let max_entry_id = after.map_or(max_bound, |after| max_bound.min(after - 1.0));
@@ -857,7 +820,6 @@ impl MemoryStorage {
         }
         ScanOrder::Ascending => {
           let min_entry_id = after.map_or(min_bound, |after| min_bound.max(after + 1.0));
-          // Visit the fork chain's segments from the root forward.
           #[expect(
             clippy::cast_possible_truncation,
             clippy::cast_sign_loss,
@@ -1169,8 +1131,6 @@ impl Storage for MemoryStorage {
 
 #[cfg(test)]
 impl MemoryStorage {
-  /// Reopen after `close()`, as a fresh process would reopen the same
-  /// database, keeping every committed record (TS test `reopen()`).
   pub(crate) fn reopen(&self) {
     lock_state(&self.state).closed = false;
   }

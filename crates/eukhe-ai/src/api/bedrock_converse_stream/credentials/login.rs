@@ -22,7 +22,6 @@ use crate::utils::diagnostics::{ErrorObject, SdkValue, Thrown};
 use crate::utils::js::{js_to_string, js_truthy, json_stringify, json_stringify_pretty};
 use crate::utils::json_parse::js_json_parse;
 
-/// `LoginCredentialsFetcher.REFRESH_THRESHOLD`.
 const REFRESH_THRESHOLD_MS: f64 = 5.0 * 60.0 * 1000.0;
 
 /// Messages for access-denied error types returned by refresh.
@@ -45,7 +44,6 @@ const REFRESH_ERROR_MESSAGES: [(&str, &str); 3] = [
 fn token_file_path(resolution: &Resolution<'_>, login_session: &str) -> String {
   let env = resolution.env;
   let directory = env.var("AWS_LOGIN_CACHE_DIRECTORY").unwrap_or_else(|| {
-    // `os.homedir()` reads `HOME` before the password database.
     let home = env
       .var("HOME")
       .or_else(|| env.os_home_dir.clone())
@@ -56,7 +54,6 @@ fn token_file_path(resolution: &Resolution<'_>, login_session: &str) -> String {
   node_path_join(&[&directory, &format!("{hash}.json")])
 }
 
-/// `loadToken()`: the validated cache file.
 fn load_token(path: &str) -> ProviderResult<JsonObject> {
   let failure = |error: &Thrown| {
     ProviderFailure::credentials_final(format!(
@@ -105,7 +102,6 @@ fn load_token(path: &str) -> ProviderResult<JsonObject> {
   Ok(token)
 }
 
-/// `new Date(token.accessToken.expiresAt).getTime()`.
 fn access_token_expiry(token: &JsonObject) -> f64 {
   token
     .get("accessToken")
@@ -113,7 +109,6 @@ fn access_token_expiry(token: &JsonObject) -> f64 {
     .map_or(f64::NAN, js_date_from_json)
 }
 
-/// `toCredentials(token.accessToken)`.
 fn to_credentials(token: &JsonObject) -> AwsCredentials {
   let field = |key: &str| {
     token
@@ -130,11 +125,8 @@ fn to_credentials(token: &JsonObject) -> AwsCredentials {
   }
 }
 
-/// Why a `DPoP` proof could not be made; shown after `Failed to generate
-/// Dpop proof: `.
 #[derive(Debug, thiserror::Error)]
 enum DpopError {
-  /// The cached `dpopKey` PEM body is not base64.
   #[error("{source}")]
   KeyEncoding {
     #[source]
@@ -144,19 +136,14 @@ enum DpopError {
   InvalidPrivateKey,
   #[error("EC private key has no public key")]
   NoPublicKey,
-  /// ring refused the key pair (its error is a fixed description; ring
-  /// implements `std::error::Error` only with its `std` feature).
   #[error("{rejected}")]
   KeyRejected { rejected: ring::error::KeyRejected },
   #[error("Invalid EC public key")]
   InvalidPublicKey,
-  /// Signing failed (ring's unspecified error).
   #[error("{failure}")]
   Sign { failure: ring::error::Unspecified },
 }
 
-/// The SEC1 `ECPrivateKey` DER fields: the 32-byte private scalar and the
-/// uncompressed public point.
 fn sec1_key_parts(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), DpopError> {
   let invalid = || DpopError::InvalidPrivateKey;
   let mut reader = DerReader { bytes: der };
@@ -177,7 +164,6 @@ fn sec1_key_parts(der: &[u8]) -> Result<(Vec<u8>, Vec<u8>), DpopError> {
   Ok((private_key, public_key))
 }
 
-/// A minimal DER TLV reader.
 struct DerReader<'a> {
   bytes: &'a [u8],
 }
@@ -211,8 +197,6 @@ impl<'a> DerReader<'a> {
   }
 }
 
-/// `generateDpop(method, endpoint)`: an ES256 `dpop+jwt` signed with the
-/// cached `dpopKey`.
 fn generate_dpop(token_path: &str, method: &str, endpoint: &str) -> ProviderResult<String> {
   let token = load_token(token_path)?;
   let dpop_failure = |error: DpopError| {
@@ -271,7 +255,6 @@ fn generate_dpop(token_path: &str, method: &str, endpoint: &str) -> ProviderResu
   ))
 }
 
-/// `${protocol}//${hostname}${port ? ":" + port : ""}${path}` of a request.
 fn dpop_endpoint(url: &Url) -> String {
   let host = url.host_str().unwrap_or_default();
   if let Some(port) = url.port() {
@@ -281,7 +264,6 @@ fn dpop_endpoint(url: &Url) -> String {
   }
 }
 
-/// The refresh call and cache update (the `try` block of `refresh`).
 async fn refresh_with_signin(
   resolution: &Resolution<'_>,
   token_path: &str,
@@ -366,7 +348,6 @@ async fn refresh_with_signin(
   );
   updated.insert("refreshToken".to_owned(), refresh_token);
   if let Some(directory) = std::path::Path::new(token_path).parent() {
-    // `mkdir` failures are ignored; the write reports its own.
     let _ = resolution
       .abortable(tokio::fs::create_dir_all(directory))
       .await?;
@@ -381,7 +362,6 @@ async fn refresh_with_signin(
   Ok(to_credentials(&updated))
 }
 
-/// `refresh(token)`.
 async fn refresh(
   resolution: &Resolution<'_>,
   token_path: &str,
@@ -439,7 +419,6 @@ async fn refresh(
     return Err(ProviderFailure::credentials_final(message));
   }
   if access_token_expiry(&fresh) > now_ms() {
-    // The SDK logs the refresh failure through the client logger (a no-op).
     return Ok(to_credentials(&fresh));
   }
   Err(ProviderFailure::credentials(format!(
@@ -448,12 +427,7 @@ async fn refresh(
   )))
 }
 
-/// `fromLoginCredentials({ profile })()`.
-///
 /// # Errors
-///
-/// `Profile … does not contain login_session.` (chain continues), token
-/// load/refresh errors (chain stops), or the signal's reason.
 pub(crate) async fn from_login_credentials(
   resolution: &Resolution<'_>,
   profile_name: &str,

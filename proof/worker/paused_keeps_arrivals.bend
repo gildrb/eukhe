@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW paused_keeps_arrivals
-#
-# PROOF of LAW paused_keeps_arrivals: a pause keeps what was kept and
-# pauses the tree; then, by induction on the quiet events, for every paused
-# state (pka): a pause, a gate, a tool's end and the run's end keep the
-# tree paused and the kept ids as they are; a report keeps the tree paused
-# and puts its id last (List.append is associative); a resume and a waking
-# message contradict the premise; a running state contradicts the mode.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

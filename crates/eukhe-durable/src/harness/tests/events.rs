@@ -58,7 +58,6 @@ fn start(stream: &AgentEventStream) -> Batches {
   batches
 }
 
-/// Attach and start an event stream that records every delivered batch.
 async fn listen(harness: &Harness, conversation: &Conversation) -> (AgentEventStream, Batches) {
   let stream = watch_events(harness, conversation.id(), context())
     .await
@@ -118,7 +117,6 @@ fn text_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// Faux step held until `release` or the request's abort.
 fn held(release: &Deferred, message: AssistantMessage) -> FauxResponseStep {
   let release = release.clone();
   FauxResponseStep::Factory(Arc::new(move |_, options, _, _| {
@@ -139,7 +137,6 @@ fn held(release: &Deferred, message: AssistantMessage) -> FauxResponseStep {
   }))
 }
 
-/// A tool definition over an async `execute`.
 fn define<F, Fut>(
   name: &str,
   description: &str,
@@ -162,7 +159,6 @@ fn print(api: &dyn crate::harness::types::ToolExecutionApi, text: &str) {
   api.output(ToolOutputChunk::Text(text), None).unwrap();
 }
 
-/// Rebuild the streamed text of block 0 from `message_start` and the text deltas that follow it.
 fn streamed_text(events: &[AgentEvent]) -> String {
   let mut text = String::new();
   for event in events {
@@ -196,7 +192,6 @@ fn streamed_text(events: &[AgentEvent]) -> String {
   text
 }
 
-/// Apply message changes to a copy of `message`, as an events-only consumer would.
 fn apply_changes(message: &AssistantMessage, changes: &[MessageChange]) -> AssistantMessage {
   let mut next = message.clone();
   for change in changes {
@@ -269,7 +264,6 @@ fn apply_changes(message: &AssistantMessage, changes: &[MessageChange]) -> Assis
   next
 }
 
-/// Committed `pi.live` values of every commit that has one.
 fn live_values(harness: &Harness) -> Arc<Mutex<Vec<JsonValue>>> {
   let values: Arc<Mutex<Vec<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&values);
@@ -296,7 +290,6 @@ fn live_values(harness: &Harness) -> Arc<Mutex<Vec<JsonValue>>> {
   values
 }
 
-/// Committed partials of the generation, one per commit that has one.
 fn partials_of(values: &Arc<Mutex<Vec<JsonValue>>>) -> Vec<AssistantMessage> {
   values
     .lock()
@@ -350,7 +343,6 @@ async fn streams_a_run_as_lifecycle_events_and_text_deltas_that_rebuild_the_answ
       inputs: vec![submission.id()]
     })
   );
-  // After each event, the rebuilt text equals the committed partial of that commit.
   let rebuilt: Vec<String> = all
     .iter()
     .enumerate()
@@ -420,7 +412,6 @@ async fn reports_tool_start_output_appends_and_the_result_entry() {
   let OpenChat { harness, root } = open_chat(storage(), &setup, None).await.unwrap();
   let (stream, batches) = listen(&harness, &root).await;
   let submission = root.submit(input("go"), context()).await.unwrap();
-  // The output events rebuild the slot's retained window.
   let output = |batches: &Batches| {
     rebuild_outputs(&events(batches))
       .last()
@@ -473,7 +464,6 @@ async fn reports_tool_start_output_appends_and_the_result_entry() {
     (call.tool_call_id.as_str(), entry.kind.as_str()),
     ("c1", "pi.tool-result")
   );
-  // As in the coding agent, the tool ends directly before its result message.
   let end_index = all.iter().position(|event| event == end).unwrap();
   assert_eq!(
     types(&all[end_index..end_index + 3]),
@@ -483,7 +473,6 @@ async fn reports_tool_start_output_appends_and_the_result_entry() {
       &all[end_index + 1],
       AgentEvent::MessageStart { message: Message::ToolResult(result) } if result.tool_call_id == "c1"
   ));
-  // Two turns: the tool round, and the answer.
   assert_eq!(
     types(&all)
       .iter()
@@ -502,7 +491,6 @@ async fn reports_tool_start_output_appends_and_the_result_entry() {
   harness.close(context()).await.unwrap();
 }
 
-/// The retained window after each output update.
 fn rebuild_outputs(events: &[AgentEvent]) -> Vec<String> {
   let mut rebuilt = Vec::new();
   let mut text = String::new();
@@ -632,7 +620,6 @@ async fn replaces_undelivered_batches_with_one_snapshot_after_100_pending_batche
   harness.close(context()).await.unwrap();
 }
 
-/// eukhe addition: `delivered()` is a barrier for every batch committed before it.
 #[tokio::test]
 async fn delivered_resolves_once_every_batch_of_a_finished_run_reached_the_listener() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -648,7 +635,6 @@ async fn delivered_resolves_once_every_batch_of_a_finished_run_reached_the_liste
   let kinds = types(&events(&batches));
   assert!(kinds.contains(&"run_end"), "{kinds:?}");
   assert_eq!(kinds.last(), Some(&"usage_changed"), "{kinds:?}");
-  // A later commit queues one more batch; the next barrier covers it.
   note(&root, "note").await;
   stream.delivered().await;
   assert_eq!(
@@ -660,7 +646,6 @@ async fn delivered_resolves_once_every_batch_of_a_finished_run_reached_the_liste
   harness.close(context()).await.unwrap();
 }
 
-/// eukhe addition: an overflow snapshot is the frame `delivered()` waits for.
 #[tokio::test]
 async fn delivered_covers_the_overflow_snapshot_once_the_stream_starts() {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
@@ -719,7 +704,6 @@ async fn rebuilds_every_committed_partial_of_thinking_text_and_tool_call_argumen
   let all = events(&batches);
   let mut rebuilt: Vec<AssistantMessage> = Vec::new();
   let mut current: Option<AssistantMessage> = None;
-  // The streamed tool-calling message, up to its end; the short final answer commits no partial.
   for event in &all {
     match event {
       AgentEvent::MessageEnd { entry } if entry.kind == "pi.assistant" => break,
@@ -808,8 +792,6 @@ async fn rebuilds_a_sliding_tail_window_from_output_trims_and_appends() {
   submission.wait(context()).await.unwrap();
   flush().await;
   let all = events(&batches);
-  // Every rebuilt window is the tail the tool kept at some point: its last
-  // three lines, in order.
   let windows: Vec<String> = (0..6)
     .map(|last: usize| {
       (last.saturating_sub(2)..=last).fold(String::new(), |mut text, line| {
@@ -833,7 +815,6 @@ async fn rebuilds_a_sliding_tail_window_from_output_trims_and_appends() {
       ..
     }
   )));
-  // The running output reached the observers only: no commit stored it.
   assert!(lives
     .lock()
     .unwrap_or_else(PoisonError::into_inner)
@@ -931,7 +912,6 @@ async fn ends_a_call_that_never_runs_and_a_tool_aborted_with_its_generation() {
     5000,
   )
   .await;
-  // Aborting the generation aborts its round: the tool ends with its aborted result first (spec §8.5).
   let live = harness
     .snapshot(&LIVE_DOC, root.id(), context())
     .await
@@ -942,7 +922,6 @@ async fn ends_a_call_that_never_runs_and_a_tool_aborted_with_its_generation() {
   submission.wait(context()).await.unwrap();
   flush().await;
   let all = events(&batches);
-  // The call not offered ends after its calling message and directly before its result message.
   let round: Vec<String> = all
     .iter()
     .map(|event| match event {
@@ -1216,7 +1195,6 @@ async fn reports_usage_only_updates_cleared_tool_progress_tools_ending_without_e
       .await
       .unwrap();
   }
-  // A usage-only change sends the usage and no changes.
   change(|live| {
     live
       .child("generation")?
@@ -1254,7 +1232,6 @@ async fn reports_usage_only_updates_cleared_tool_progress_tools_ending_without_e
   })
   .await
   .unwrap();
-  // A safe replay clears the running slot's progress.
   change(|live| {
     let slot = live.child("tools")?.child(0)?;
     slot.delete("details")?;
@@ -1263,7 +1240,6 @@ async fn reports_usage_only_updates_cleared_tool_progress_tools_ending_without_e
   })
   .await
   .unwrap();
-  // A fault marks the slot done without an entry.
   change(|live| {
     live.child("tools")?.child(0)?.set("status", "done")?;
     Ok(())
@@ -1314,7 +1290,6 @@ async fn reports_usage_only_updates_cleared_tool_progress_tools_ending_without_e
       r#"[{"type":"tool_execution_update","toolCallId":"c1","toolName":"t","details":null,"diagnostics":[]}]"#,
     ),
     json(r#"[{"type":"tool_execution_end","toolCallId":"c1","toolName":"t"}]"#),
-    // Retired documents read as their initial values.
     json(r#"[{"type":"usage_changed","usage":{"models":{},"tools":{}}}]"#),
     json(r#"[{"type":"agent_changed","agent":{}}]"#),
   ];

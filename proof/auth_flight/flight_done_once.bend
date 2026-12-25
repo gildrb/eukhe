@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW flight_done_once
-# Every run from the open's empty desk keeps each caller number held once
-# and below the next one's (PDS.pid); so an event that ends caller k's
-# refresh names k once and leaves k not live, numbered below the next
-# caller (PDS.pen); from then on no event names k, and k stays not live
-# (PDS.pq, by induction over the later events).
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S
@@ -19,7 +12,6 @@ def pdo.ids_code(+d: F.Desk, +e: F.DEv, h: {MV.mv.ids(d) == True{} : Bool}) -> {
   %Equal.sym(F.DRes, F.desk.step(d, e), D.af_desk(d, e), LAE.ae.desk(d, e)) : {MV.mv.ids(SS.af_after(_)) == True{} : Bool}
   PDS.pid.step(d, e, h)
 
-# every run keeps each number held once and below the next one's
 def pdo.ids_run(evs: List<&2, F.DEv>, +d: F.Desk, h: {MV.mv.ids(d) == True{} : Bool}) -> {MV.mv.ids(SS.af_go(evs, d)) == True{} : Bool}:
   match evs:
     case Nil{}:
@@ -41,8 +33,6 @@ def pdo.quiet_at(+i: Nat, +o: F.DOut, rest: List<&2, F.DEv>, +d1: F.Desk, t: ({S
   %Equal.sym(Nat, SS.af_names(i, o), 0n, z) : ({Bool.or(Nat.is_lt(0n, _), SS.af_named(i, rest, d1)) == False{} : Bool} & {SS.af_live(i, S.af_cs(SS.af_go(rest, d1))) == False{} : Bool})
   ih((dk, lt))
 
-# from a desk where i is not live and numbered below the next caller, no
-# answer names i and i stays not live
 def pdo.quiet_run(evs: List<&2, F.DEv>, +d: F.Desk, +i: Nat, q: ({SS.af_live(i, S.af_cs(d)) == False{} : Bool} & {Nat.is_lt(i, MV.mv.m_of(d)) == True{} : Bool})) -> ({SS.af_named(i, evs, d) == False{} : Bool} & {SS.af_live(i, S.af_cs(SS.af_go(evs, d))) == False{} : Bool}):
   match evs:
     case Nil{}:

@@ -11,110 +11,51 @@ use eukhe_types::daemon::timing::{
   WORKER_SUPERVISOR_CHECK_MS,
 };
 
-/// The worker's Harness close (pending commits flush, the lease releases)
-/// after its kernel teardown.
 pub const HARNESS_CLOSE_MS: u64 = 2_000;
 
-/// After the stop grace, a worker gets SIGTERM, then this long to exit.
 pub const WORKER_TERM_GRACE_MS: u64 = 2_000;
 
-/// After SIGKILL, the supervisor waits this long for the worker's exit.
 pub const WORKER_KILL_VERIFY_MS: u64 = 1_000;
 
-/// What the launcher adds to the drain before it stops a supervisor that
-/// did not exit (the supervisor's own exit after its last worker).
 pub const LAUNCHER_DRAIN_MARGIN_MS: u64 = 2_000;
 
-/// An idle shutdown asks every worker to quiesce at the same time and
-/// waits this long for all the answers (one window, not one per worker).
-/// A worker that does not answer in time is busy only when the
-/// supervisor's roster records work for it.
 pub const QUIESCE_ANSWER_MS: u64 = 5_000;
 
-/// A worker re-records its busy evidence this often while it has work.
 pub const BUSY_REFRESH_MS: u64 = 5 * 60_000;
 
-/// A boot this soon after a busy worker's crash revives it, however long
-/// its run already took.
 pub const REVIVAL_BOOT_WINDOW_MS: u64 = 25 * 60_000;
 
-/// A worker that fails more often than this inside the restart window is
-/// given up.
 pub const RESTART_GIVE_UP_AFTER: u32 = 5;
 
-/// The first restart pause; each further failure in the window doubles it.
 pub const RESTART_BASE_BACKOFF_MS: u64 = 250;
 
-/// The longest restart pause.
 pub const RESTART_MAX_BACKOFF_MS: u64 = 30_000;
 
-/// A worker whose crash loop repeats at most this long after each restart
-/// is given up (it is a loop, not a rare crash).
 pub const RESTART_CRASH_LOOP_MS: u64 = 120_000;
 
-/// The supervisor asks each connected worker this often whether it still
-/// runs (`worker_ping`, answered on the worker's connection loop).
 pub const WORKER_PROBE_INTERVAL_MS: u64 = 5_000;
 
-/// A worker that leaves one probe unanswered this long is hung (stopped,
-/// or its runtime wedged): the supervisor kills it and restarts it. The
-/// wait runs on the monotonic clock, which stands still while the machine
-/// sleeps, and it outlasts a worker paused for 40 s, which answers late
-/// and keeps its run.
 pub const WORKER_UNRESPONSIVE_MS: u64 = 60_000;
 
-/// The timeouts derived from the base values (ms), as the compiled core
-/// answers them.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Derived {
-  /// The longest kernel teardown: the snapshot flush, the host-request
-  /// drain, the shutdown send, its reply, the exit wait, then SIGTERM
-  /// and SIGKILL.
   pub kernel_teardown_ms: u64,
-  /// The cooperative grace of every stop (ADR 0011): a routed `kill` or
-  /// `shutdown` gets this long to settle before the supervisor kills the
-  /// worker. It covers the longest kernel teardown and the Harness close.
   pub stop_grace_ms: u64,
-  /// The longest stop of one worker: the grace, SIGTERM, SIGKILL.
-  /// Workers stop in parallel, so this is the supervisor's drain too.
   pub supervisor_drain_ms: u64,
-  /// How long a launcher waits for a supervisor it asked to shut down
-  /// before it kills it: after the supervisor's whole drain.
   pub launcher_shutdown_wait_ms: u64,
-  /// How long a parent waits for the kill of one RLM child session: the
-  /// parent's kill route grace, then the child's whole drain, then the
-  /// margin.
   pub rlm_child_kill_timeout_ms: u64,
-  /// A worker whose supervisor stays unreachable this long exits (the
-  /// default of the lost-exit window). A client relaunches the
-  /// supervisor, the supervisor starts, and the worker sees it, all
-  /// before this time.
   pub worker_lost_exit_default_ms: u64,
-  /// How long a `busy` recovery record still proves interrupted live
-  /// work: one refresh period plus the boot window. A record older than
-  /// this is residue of a run that already ended; the session stays down
-  /// and reopens through the next client create.
   pub revival_busy_evidence_max_age_ms: u64,
-  /// A quiesced worker opens its run gate again after this long when no
-  /// stop and no release came (its supervisor died while it decided).
-  /// The hold outlasts the answer window and then the stop's own grace,
-  /// so a committed shutdown reaches the worker before the gate opens.
   pub quiesce_hold_ms: u64,
-  /// The window the restart failures are counted in (monotonic clock):
-  /// the give-up count of crash loops, each failure at most the longest
-  /// pause plus the loop period after the one before it.
   pub restart_window_ms: u64,
 }
 
-/// The derived timeouts: the compiled core's answer on the base values,
-/// asked once per process.
 #[must_use]
 pub fn derived() -> &'static Derived {
   static DERIVED: LazyLock<Derived> = LazyLock::new(derive);
   &DERIVED
 }
 
-/// Every base value is a small constant: each fits the wire.
 fn derive() -> Derived {
   let mut request = Writer::new();
   request

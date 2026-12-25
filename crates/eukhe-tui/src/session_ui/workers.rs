@@ -6,45 +6,33 @@ use super::{AgentView, DaemonCommand, SessionUi};
 use crate::chat::StatusKind;
 use crate::worker_pane::{PaneMode, WorkerPane};
 
-/// The double-Escape window that pauses a running worker.
 pub(super) const PAUSE_ESCAPE_WINDOW: std::time::Duration = std::time::Duration::from_secs(1);
 
-/// What a worker request asked.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum WorkerAction {
   Pause,
   Resume,
 }
 
-/// A worker request's answer, folded back on the UI loop.
 #[derive(Debug)]
 pub(crate) enum WorkerOutcome {
-  /// The pane's watch attach answered (the attach data, or the failure).
   Attached {
     worker: String,
     result: Result<Value, String>,
   },
-  /// A pause or resume answered: main's workers after it, or the
-  /// failure.
   Control {
-    /// The main session that asked: another session's answer is
-    /// dropped.
     main: String,
     action: WorkerAction,
     result: Result<Vec<SessionWorker>, String>,
   },
 }
 
-/// A pane key.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(super) enum PaneKey {
-  /// `app.worker.toggle`: show or hide the pane.
   Toggle,
-  /// `app.worker.full`: the full view, or back from it.
   Full,
 }
 
-/// The pane's mode after `key`.
 fn after_key(mode: PaneMode, key: PaneKey) -> PaneMode {
   match (key, mode) {
     (PaneKey::Toggle, PaneMode::Hidden) | (PaneKey::Full, PaneMode::Full) => PaneMode::Docked,
@@ -54,7 +42,6 @@ fn after_key(mode: PaneMode, key: PaneKey) -> PaneMode {
 }
 
 impl SessionUi {
-  /// Main's workers, from its own roster row (`summary.workers`).
   fn roster_workers(&self) -> Vec<SessionWorker> {
     self
       .roster
@@ -69,10 +56,6 @@ impl SessionUi {
       .unwrap_or_default()
   }
 
-  /// Follow main's roster row: the workers it lists, and the pane on
-  /// the first active one -- running, paused or idle -- else the pane
-  /// of a finished one (a new worker gets a pane and its watch attach;
-  /// a pane whose worker is no longer listed goes, its watch detached).
   pub(super) fn sync_workers(&mut self, view: &mut AgentView) {
     let workers = self.roster_workers();
     self.set_workers(workers, view);
@@ -90,8 +73,6 @@ impl SessionUi {
         )
       })
       .or_else(|| {
-        // A worker that is no longer active keeps its pane (it says its
-        // outcome).
         view.worker_pane.as_ref().and_then(|pane| {
           self
             .workers
@@ -127,15 +108,12 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Take the pane down and detach its watch.
   fn drop_worker_pane(&self, view: &mut AgentView) {
     let Some(pane) = view.worker_pane.take() else {
       return;
     };
     let client = self.client.clone();
     tokio::spawn(async move {
-      // The watch only fed the pane: a failed detach leaves a
-      // display-only subscription that ends with the connection.
       let _ = client
         .request_ok(DaemonCommand::Detach {
           id: None,
@@ -147,8 +125,6 @@ impl SessionUi {
     });
   }
 
-  /// Watch-attach the worker `worker` off the UI loop; the answer folds
-  /// back as [`WorkerOutcome::Attached`].
   fn watch_worker(&self, worker: String) {
     let client = self.client.clone();
     let updates = self.agents_updates.clone();
@@ -163,7 +139,6 @@ impl SessionUi {
     });
   }
 
-  /// A worker of main runs now (the double Escape pauses it).
   pub(super) fn worker_running(&self) -> bool {
     self
       .workers
@@ -171,7 +146,6 @@ impl SessionUi {
       .any(|worker| worker.state == WorkerRunState::Running)
   }
 
-  /// A worker of main is paused (bare `/resume` resumes it).
   pub(super) fn worker_paused(&self) -> bool {
     self
       .workers
@@ -179,7 +153,6 @@ impl SessionUi {
       .any(|worker| worker.state == WorkerRunState::Paused)
   }
 
-  /// Ask the daemon to pause or resume main's workers, off the UI loop.
   pub(super) fn control_workers(&mut self, action: WorkerAction, view: &mut AgentView) {
     if self.workers.is_empty() {
       self.note_as("This session has no worker.", StatusKind::Warning, view);
@@ -231,7 +204,6 @@ impl SessionUi {
     });
   }
 
-  /// Fold one worker request's answer.
   pub(super) fn apply_worker_outcome(&mut self, outcome: WorkerOutcome, view: &mut AgentView) {
     match outcome {
       WorkerOutcome::Attached { worker, result } => {
@@ -271,8 +243,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One pane key: show, hide, or the full view. Without a worker the
-  /// key says so.
   pub(super) fn worker_pane_key(&mut self, key: PaneKey, view: &mut AgentView) {
     if let Some(pane) = view.worker_pane.as_mut() {
       pane.mode = after_key(pane.mode, key);
@@ -282,8 +252,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Esc on the full pane returns to the docked pane; `false` when the
-  /// pane is not in its full view (the Esc goes on).
   pub(super) fn leave_full_worker_pane(&mut self, view: &mut AgentView) -> bool {
     match view.worker_pane.as_mut() {
       Some(pane) if pane.mode == PaneMode::Full => {

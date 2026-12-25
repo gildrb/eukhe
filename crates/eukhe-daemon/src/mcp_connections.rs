@@ -7,22 +7,10 @@ use serde_json::{json, Value};
 use crate::worker::{CommandResult, Worker};
 
 impl Worker {
-  /// The hosted session's MCP manager (the one its prompt gating and
-  /// kernel MCP bridge read).
   fn mcp_manager(&self) -> anyhow::Result<Arc<Mutex<McpManager>>> {
     Ok(Arc::clone(&self.ready_session()?.deps().mcp))
   }
 
-  /// `get_mcp_connections`: the roster from the session's MCP manager
-  /// (auth gating over settings plus the built-in catalog) and the
-  /// resolved service-catalog views, from ONE fresh local read — the
-  /// manager reloads the auth store and re-resolves its integrations and
-  /// catalog first (TS `buildServiceCatalogViews` re-reads the store and
-  /// re-resolves the catalog on every open), so an externally changed
-  /// settings file, a record another process wrote, or a credential the
-  /// interactive client just stored is visible on the next open. The
-  /// roster read gates through the auth store, whose snapshot takes a
-  /// blocking lock — never on the runtime.
   pub(crate) async fn handle_get_mcp_connections(&self) -> CommandResult {
     let manager = self.mcp_manager()?;
     let (roster, services, diagnostics) = tokio::task::spawn_blocking(move || {
@@ -49,9 +37,6 @@ impl Worker {
     })))
   }
 
-  /// `set_mcp_static_token`: the inline paste flow's install step. Stores
-  /// the credential bound to the service endpoint (the pin), verifies with
-  /// a real handshake, and persists the connection record.
   pub(crate) async fn handle_set_mcp_static_token(&self, payload: &Value) -> CommandResult {
     let manager = self.mcp_manager()?;
     let Some(server) = payload.get("server").and_then(Value::as_str) else {
@@ -60,8 +45,6 @@ impl Worker {
     let Some(token) = payload.get("token").and_then(Value::as_str) else {
       bail!("set_mcp_static_token requires a token");
     };
-    // Gather under a short manager lock; the install (credential store +
-    // handshake probe) awaits without holding it.
     let inputs = {
       let manager = manager.lock().unwrap_or_else(PoisonError::into_inner);
       manager.paste_install_inputs(server)?
@@ -76,9 +59,6 @@ impl Worker {
     })))
   }
 
-  /// `remove_mcp_connection`: remove one connection's credential and its
-  /// connection record (the durable endpoint pin) in one step — the
-  /// view's remove-account action.
   pub(crate) async fn handle_remove_mcp_connection(&self, payload: &Value) -> CommandResult {
     let manager = self.mcp_manager()?;
     let Some(server) = payload.get("server").and_then(Value::as_str) else {

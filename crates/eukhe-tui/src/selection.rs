@@ -5,26 +5,19 @@ use crate::soft_wrap::RowWrap;
 use crate::style::{Modifier, Style};
 use crate::{Line, Span};
 
-/// A cell: a transcript row id (rows numbered top to bottom from the
-/// transcript's first row) and a screen column.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Cell {
   pub row: usize,
   pub col: usize,
 }
 
-/// One transcript row as the model reads it: its glyphs (the text of
-/// each, for the copy) and how it sits in a soft-wrapped block.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
   wrap: RowWrap,
-  /// Each glyph's text and its width on the wire: 0 for a one-cell
-  /// blank, else the cells it takes.
   glyphs: Vec<(String, usize)>,
 }
 
 impl Row {
-  /// The row a rendered transcript line shows.
   pub(crate) fn of(line: &Line) -> Row {
     use unicode_segmentation::UnicodeSegmentation;
     let text = crate::app::plain_row(line);
@@ -38,7 +31,6 @@ impl Row {
       let g = rest.graphemes(true).next().unwrap_or(rest);
       rest = &rest[g.len()..];
       match crate::width::grapheme_width(g) {
-        // A zero-width cluster rides with the glyph before it.
         0 => {
           if let Some((last, _)) = glyphs.last_mut() {
             last.push_str(g);
@@ -79,34 +71,14 @@ fn write_cell(w: &mut Writer, at: Cell) {
   w.nat(nat(at.row)).nat(nat(at.col));
 }
 
-/// One input of the selection.
 #[derive(Debug)]
 pub(crate) enum Event<'a> {
-  /// The left button went down on `at` (`time` in ms, `row` the row
-  /// under it).
-  Press {
-    at: Cell,
-    time: u64,
-    row: &'a Row,
-  },
-  /// The button moved to `at` while held; `lo..=hi` the transcript rows
-  /// on screen.
-  Drag {
-    at: Cell,
-    lo: usize,
-    hi: usize,
-  },
-  /// The button went up; `rows` the rows of the shown range, from its
-  /// first row on.
-  Release {
-    rows: &'a [Row],
-  },
+  Press { at: Cell, time: u64, row: &'a Row },
+  Drag { at: Cell, lo: usize, hi: usize },
+  Release { rows: &'a [Row] },
   Key,
   Esc,
   Wheel,
-  /// The text the selection covers changed, or the width it was laid
-  /// out at (rows that only moved are not a change: the view follows
-  /// them).
   Changed,
 }
 
@@ -146,7 +118,6 @@ impl Event<'_> {
   }
 }
 
-/// The scroll step a drag asks for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Pan {
   None,
@@ -154,7 +125,6 @@ pub(crate) enum Pan {
   Down,
 }
 
-/// Glyphs `from..to` of release row `row`, after a newline when `nl`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Piece {
   pub row: usize,
@@ -163,15 +133,11 @@ pub(crate) struct Piece {
   pub nl: bool,
 }
 
-/// The model's answer to one input.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Reply {
-  /// The range to show, start and end cells both in.
   pub sel: Option<(Cell, Cell)>,
-  /// The pieces to copy.
   pub copy: Option<Vec<Piece>>,
   pub pan: Pan,
-  /// The input is spent (the app does not see it).
   pub eat: bool,
 }
 
@@ -211,27 +177,23 @@ fn read_reply(r: &mut Reader<'_>) -> Result<Reply, WireError> {
   })
 }
 
-/// The selection's state, kept in the Bend heap.
 #[derive(Debug)]
 pub(crate) struct Selection {
   stepper: Stepper,
 }
 
 impl Selection {
-  /// Nothing selected.
   pub(crate) fn open() -> Selection {
     let opened = Stepper::open_with(Entry::Selection, |_| {}, read_reply);
     let (stepper, _) = expect_core(Entry::Selection, opened);
     Selection { stepper }
   }
 
-  /// Feed one input; the model's answer.
   pub(crate) fn step(&mut self, event: &Event<'_>) -> Reply {
     self.stepper.decide(|w| event.write(w), read_reply)
   }
 }
 
-/// The text of `pieces` over the release rows `rows`.
 pub(crate) fn copy_text(pieces: &[Piece], rows: &[Row]) -> String {
   let mut text = String::new();
   for piece in pieces {
@@ -248,8 +210,6 @@ pub(crate) fn copy_text(pieces: &[Piece], rows: &[Row]) -> String {
   text
 }
 
-/// `line` with the cells `from..=to` (`to` `None`: to the row's end)
-/// shown reversed; zero-width escapes stay where they are.
 pub(crate) fn highlight(line: &Line, from: usize, to: Option<usize>) -> Line {
   use unicode_segmentation::UnicodeSegmentation;
   let mark = Style::new().add_modifier(Modifier::REVERSED);

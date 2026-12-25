@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_alias_refused_exact
-#
-# PROOF: the first argument's key (not decoded) has no refusal, no
-# declaration and an alias whose canonical name has the refusal's first
-# hint (the lookups of base/look.bend), so it is read as that name refused
-# (ax.named), its step refuses with it (ax.step), and a refused first step
-# refuses the call.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
@@ -13,15 +5,12 @@ import ../../laws/arg_repair.bend as ArgRepair
 import ./base/look.bend as PSpec
 import ./arg_repair_refused_exact.bend as PRefusedExact
 
-# a key's lookups, as the spec's
 def ax.look(+k: String, +kvs: List<&2, Ar.KV>, -m: Maybe<&2, String>, e: {ArgSpec.first_text(k, kvs) == m : Maybe<&2, String>}) -> {Ar.lookup(k, kvs) == m : Maybe<&2, String>}:
   Equal.trans(Maybe<&2, String>, Ar.lookup(k, kvs), ArgSpec.first_text(k, kvs), m, PSpec.rs.lookup(k, kvs), e)
 
-# an undeclared key, as the spec's
 def ax.undeclared(+k: String, +ps: List<&2, Ar.Prop>, e: {ArgSpec.declared(k, ps) == None{} : Maybe<&2, Ar.Prop>}) -> {Ar.found(Ar.prop(k, ps)) == False{} : Bool}:
   Equal.cong(Maybe<&2, Ar.Prop>, Bool, q => Ar.found(q), Ar.prop(k, ps), None{}, Equal.trans(Maybe<&2, Ar.Prop>, Ar.prop(k, ps), ArgSpec.declared(k, ps), None{}, PSpec.rs.prop(k, ps), e))
 
-# the key read as its alias's canonical name, refused
 def ax.named(+ps: List<&2, Ar.Prop>, +cl: Bool, +als: List<&2, Ar.KV>, +rs: List<&2, Ar.KV>, +k: String, +c: String, +h: String, er: {Ar.lookup(k, rs) == None{} : Maybe<&2, String>}, ed: {Ar.found(Ar.prop(k, ps)) == False{} : Bool}, ea: {Ar.lookup(k, als) == Some{c} : Maybe<&2, String>}, ec: {Ar.lookup(c, rs) == Some{h} : Maybe<&2, String>}) -> {Ar.named(Ar.Schema{ps, cl}, Ar.Dialect{als, rs}, k) == Ar.NRefused{c, h} : Ar.Named}:
   %Equal.sym(Maybe<&2, String>, Ar.lookup(k, rs), None{}, er) : {Ar.named.hint(_, Ar.Schema{ps, cl}, als, rs, k) == Ar.NRefused{c, h} : Ar.Named}
   %Equal.sym(Maybe<&2, String>, Ar.lookup(k, als), Some{c}, ea) : {Ar.named.alias(_, Ar.found(Ar.prop(k, ps)), cl, k, ps, als, rs) == Ar.NRefused{c, h} : Ar.Named}

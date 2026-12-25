@@ -24,11 +24,9 @@ const FORMAT_VERSION: f64 = 1.0;
 const MAIN_FILE: &str = "main.jsonl";
 const RECLAIM_SUFFIX: &str = ".reclaim";
 const JSONL_SUFFIX: &str = ".jsonl";
-/// File-name prefixes of the two sidecar kinds.
 const TASK_FILE_PREFIX: &str = "task-";
 const DOC_FILE_PREFIX: &str = "doc-";
 
-/// Best-effort removal of one sidecar or stale reclaim file.
 const REMOVE_FILE: RemoveOptions = RemoveOptions {
   recursive: false,
   force: true,
@@ -36,41 +34,25 @@ const REMOVE_FILE: RemoveOptions = RemoveOptions {
 
 type Cause = Arc<dyn Error + Send + Sync + 'static>;
 
-/// Options of [`JsonlStorage::open`].
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct JsonlStorageOptions {
-  /// Flush every affected sidecar before appending the main marker. Defaults
-  /// to false.
   pub fsync: bool,
-  /// Keep the committed history for [`JsonlStorage::take_history`].
-  /// Defaults to [`CommitHistory::Drop`].
   pub history: CommitHistory,
 }
 
-/// What [`JsonlStorage`] does with its committed history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CommitHistory {
-  /// Keep no commit.
   #[default]
   Drop,
-  /// Keep each commit that open replays, and each later commit, until
-  /// [`JsonlStorage::take_history`] takes them.
   Keep,
 }
 
-/// One commit of the history: its sequence and its writes. A replayed
-/// commit has the writes as recovery rebuilds them: recovery drops the
-/// sidecar states of a task before its terminal record, and document
-/// contents that a later base replaces.
 #[derive(Clone, Debug, PartialEq)]
 pub struct HistoryCommit {
-  /// The commit's sequence.
   pub seq: Seq,
-  /// The writes, in commit order.
   pub writes: Vec<StorageWrite>,
 }
 
-/// Committed JSONL data that cannot be recovered (TS `JsonlCorruptionError`).
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("{message}")]
 pub struct JsonlCorruptionError {
@@ -80,7 +62,6 @@ pub struct JsonlCorruptionError {
 }
 
 impl JsonlCorruptionError {
-  /// The JS `error.name`.
   pub const NAME: &'static str = "JsonlCorruptionError";
 
   fn new(message: impl Into<String>) -> Self {
@@ -97,22 +78,17 @@ impl JsonlCorruptionError {
     }
   }
 
-  /// The error message.
   #[must_use]
   pub fn message(&self) -> &str {
     &self.message
   }
 
-  /// The JS `error.cause`.
   #[must_use]
   pub fn cause(&self) -> Option<&Cause> {
     self.cause.as_ref()
   }
 }
 
-/// A publication I/O failure left the files in an unknown state; every later
-/// call fails with the same error until the storage is reopened (TS
-/// `JsonlStoragePoisonedError`).
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("JSONL storage is poisoned and must be reopened")]
 pub struct JsonlStoragePoisonedError {
@@ -121,18 +97,14 @@ pub struct JsonlStoragePoisonedError {
 }
 
 impl JsonlStoragePoisonedError {
-  /// The JS `error.name`.
   pub const NAME: &'static str = "JsonlStoragePoisonedError";
 
-  /// The failure that poisoned the storage.
   #[must_use]
   pub fn cause(&self) -> &Cause {
     &self.cause
   }
 }
 
-/// A filesystem failure of one JSONL action: the TS `errorFromFile` error
-/// (`JSONL <action> failed: <message>`, caused by the [`FileError`]).
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("JSONL {action} failed: {}", .cause.message)]
 pub struct JsonlFileError {
@@ -142,41 +114,30 @@ pub struct JsonlFileError {
 }
 
 impl JsonlFileError {
-  /// The failed file operation.
   #[must_use]
   pub fn cause(&self) -> &FileError {
     &self.cause
   }
 }
 
-/// A commit future was dropped after it began writing files, so they hold a
-/// publication of unknown extent; the storage is poisoned with this cause.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("JSONL commit was cancelled during publication")]
 pub struct JsonlCommitCancelledError;
 
-/// The TS `throw new Error("JsonlStorage is closed")`.
 #[derive(Clone, Copy, Debug, thiserror::Error)]
 #[error("JsonlStorage is closed")]
 struct ClosedError;
 
-/// An answer of the compiled core's rules (`bend/log.bend`) this storage
-/// cannot act on: a step that names a sidecar file or a marker the commit
-/// does not have, a commit plan with no ack, an open of a file refused or
-/// cut past its end. Only an inconsistent build answers one.
 #[derive(Clone, Debug, thiserror::Error)]
 #[error("JSONL plan: {0}")]
 struct JsonlPlanError(String);
 
-/// What the steps of a commit's plan act on: its sidecar files, their
-/// paths, and its marker.
 struct Publish<'a> {
   encoded: &'a EncodedCommit,
   paths: &'a [String],
 }
 
 impl Publish<'_> {
-  /// The commit's sidecar file at `index`: its name, its records, its path.
   fn sidecar(&self, step: Act, index: usize) -> Result<(&str, &str, &str), Cause> {
     let (Some((file, content)), Some(path)) = (
       self.encoded.sidecars.get_index(index),
@@ -190,8 +151,6 @@ impl Publish<'_> {
   }
 }
 
-/// The commit a plan step acts on; a step outside a commit is an error of
-/// the compiled core's plan.
 fn require_publish<'a, 'b>(
   commit: Option<&'a Publish<'b>>,
   step: Act,
@@ -256,12 +215,10 @@ fn is_terminal(task: &JsonValue) -> bool {
   status_of(task) == Some("terminal")
 }
 
-/// `^(?:doc|task)-(?:0|[1-9]\d*)\.jsonl$`.
 fn is_sidecar_file_name(name: &str) -> bool {
   name.strip_suffix(JSONL_SUFFIX).is_some_and(is_sidecar_stem)
 }
 
-/// `^(?:doc|task)-(?:0|[1-9]\d*)\.jsonl\.reclaim$`.
 fn is_reclaim_file_name(name: &str) -> bool {
   name
     .strip_suffix(RECLAIM_SUFFIX)
@@ -281,7 +238,6 @@ fn is_sidecar_stem(stem: &str) -> bool {
       && digits.bytes().all(|byte| byte.is_ascii_digit()))
 }
 
-/// TS `isCurrentOnly` on a JSON `DocumentCreate`.
 fn is_current_only(record: &JsonValue) -> bool {
   let scope_kind = get(record, "scope")
     .and_then(|scope| get(scope, "kind"))
@@ -290,8 +246,6 @@ fn is_current_only(record: &JsonValue) -> bool {
   scope_kind != Some("conversation") || history == Some("latest")
 }
 
-/// An indexed slot holds the parsed record until a marker confirms it.
-/// A consumed slot is distinct from a missing (possibly reclaimed) record.
 type RecordIndex<'a> = HashMap<(Sidecar, i64, i64), Option<&'a SidecarRecord>>;
 
 fn json_line(value: &JsonValue) -> String {
@@ -303,16 +257,12 @@ fn object<const N: usize>(entries: [(&str, JsonValue); N]) -> JsonValue {
 }
 
 fn number(value: i64) -> JsonValue {
-  // Ids, sequences, and ordinals are safe integers.
   JsonValue::try_from(value).unwrap_or(JsonValue::Null)
 }
 
-/// One operation of a validated commit marker.
 #[derive(Clone, Debug)]
 enum MainOperation {
-  /// `conversation`, `entry`, or `submission`: replayed as written.
   Record(JsonValue),
-  /// A terminal task, inline in the marker.
   Task {
     id: i64,
     write: JsonValue,
@@ -322,7 +272,6 @@ enum MainOperation {
     ordinal: i64,
   },
   Document {
-    /// A creation carries the record; a change names just the ID.
     record: Option<JsonValue>,
     id: i64,
     ordinal: i64,
@@ -346,8 +295,6 @@ enum Sidecar {
 }
 
 impl Sidecar {
-  /// The sidecar file (`doc-<id>.jsonl` / `task-<id>.jsonl`) that holds
-  /// this sidecar's records.
   fn file_name(self) -> String {
     let (prefix, id) = match self {
       Self::Task(id) => (TASK_FILE_PREFIX, id),
@@ -368,12 +315,10 @@ impl Sidecar {
 
 #[derive(Clone, Debug)]
 struct SidecarRecord {
-  /// The parsed line, re-serialized verbatim when reclamation retains it.
   raw: JsonValue,
   seq: i64,
   ordinal: i64,
   sidecar: Sidecar,
-  /// Task value or document content according to `sidecar`.
   value: JsonValue,
 }
 
@@ -398,18 +343,14 @@ struct ParsedFile<T> {
 #[derive(Clone, Debug)]
 struct EncodedCommit {
   marker: String,
-  /// File name → appended text, in first-write order.
   sidecars: IndexMap<String, String>,
 }
 
-/// Classify the writes once, before publication. Reclamation uses the
-/// candidate state, but it becomes the store's state only after the ack.
 #[derive(Default)]
 struct SidecarChanges {
   current_only: HashSet<i64>,
   retired: IndexSet<i64>,
   bases: IndexSet<i64>,
-  /// Task id → whether its final main write is terminal.
   final_tasks: IndexMap<i64, bool>,
 }
 
@@ -684,23 +625,16 @@ fn parse_sidecar_record(
   })
 }
 
-/// Mutable bookkeeping; never locked across an `.await`.
 #[derive(Default)]
 struct State {
   closed: bool,
   poison: Option<Arc<JsonlStoragePoisonedError>>,
   current_only_documents: HashSet<i64>,
   live_task_sidecars: HashSet<i64>,
-  /// Sidecar files whose directory entries this fsync storage made
-  /// durable (the plan keeps `main.jsonl`'s).
   durable_entries: HashSet<String>,
-  /// The replayed commits, while [`CommitHistory::Keep`] keeps them.
   history: Option<Vec<HistoryCommit>>,
 }
 
-/// Poisons the storage unless the commit that armed it settles: a commit
-/// future dropped once it has begun writing files leaves records that no
-/// later commit may reuse the sequence or ordinals of.
 struct Publication<'a> {
   storage: &'a JsonlStorage,
   settled: bool,
@@ -715,13 +649,11 @@ impl Publication<'_> {
 impl Drop for Publication<'_> {
   fn drop(&mut self) {
     if !self.settled {
-      // Keeps the cause of an I/O failure that already poisoned it.
       self.storage.poison(Arc::new(JsonlCommitCancelledError));
     }
   }
 }
 
-/// Portable JSONL implementation of the storage contract.
 pub struct JsonlStorage {
   fs: Arc<dyn FileSystem>,
   directory: String,
@@ -729,11 +661,7 @@ pub struct JsonlStorage {
   fsync: bool,
   memory: MemoryStorage,
   state: Mutex<State>,
-  /// The compiled core's plan of this storage's steps; never locked
-  /// across an `.await`.
   plan: Mutex<Plan>,
-  /// Held across each whole commit: one commit prepares against the state
-  /// its predecessor applied, and none appends while another reclaims.
   commit_lock: AsyncMutex<()>,
 }
 
@@ -748,11 +676,7 @@ impl std::fmt::Debug for JsonlStorage {
 }
 
 impl JsonlStorage {
-  /// Open or create a JSONL storage directory using the supplied filesystem.
-  ///
   /// # Errors
-  /// Fails when the directory cannot be prepared or read, or when its
-  /// committed data is corrupt ([`JsonlCorruptionError`]).
   pub async fn open(
     directory: &str,
     fs: Arc<dyn FileSystem>,
@@ -795,9 +719,6 @@ impl JsonlStorage {
     Ok(storage)
   }
 
-  /// The kept history, in sequence order: the commits that open replayed
-  /// and the commits since. It stops keeping: a later call, or a storage
-  /// opened with [`CommitHistory::Drop`], returns none.
   pub fn take_history(&self) -> Vec<HistoryCommit> {
     self.lock().history.take().unwrap_or_default()
   }
@@ -806,8 +727,6 @@ impl JsonlStorage {
     self.state.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Record a commit in the kept history, building its writes only when
-  /// history is kept.
   fn keep_history(&self, seq: Seq, writes: impl FnOnce() -> Vec<StorageWrite>) {
     if let Some(history) = &mut self.lock().history {
       history.push(HistoryCommit {
@@ -835,8 +754,6 @@ impl JsonlStorage {
     )
     .await?;
 
-    // Armed before the plan: the plan marks main.jsonl's entry durable
-    // once its steps run, so a commit dropped from here on poisons.
     let publication = Publication {
       storage: self,
       settled: false,
@@ -878,10 +795,6 @@ impl JsonlStorage {
     Ok(seq)
   }
 
-  /// Does the steps of a plan of the compiled core in order (`Lg.Act`,
-  /// laws/log.bend): the steps of a commit act on its sidecar files and its
-  /// marker; a directory flush makes the entries of the commit's sidecar
-  /// files durable. Answers whether the plan acknowledges its commit.
   async fn run_plan(
     &self,
     acts: &[Act],
@@ -892,7 +805,6 @@ impl JsonlStorage {
     for &step in acts {
       match step {
         Act::FlushParent => {
-          // The root directory has no parent and no entry.
           if let Some(parent) = Path::new(&self.directory).parent().and_then(Path::to_str) {
             self
               .flush_directory(parent, "flush of the parent directory", cx)
@@ -1072,12 +984,6 @@ impl JsonlStorage {
     replacements
   }
 
-  /// Replace or remove the sidecars `replacements` names. The caller has
-  /// made the markers that authorize them durable first (an fsync storage
-  /// flushed `main.jsonl`), so a crash cannot resurrect a marker whose
-  /// sidecar records are gone. The marker already published this state, so
-  /// reclamation is retryable best-effort maintenance: every failure stops
-  /// or skips it silently.
   async fn reclaim_sidecars(&self, replacements: &IndexMap<String, impl AsRef<str>>, cx: &Context) {
     for (file, content) in replacements {
       self.replace_sidecar(file, content.as_ref(), cx).await;
@@ -1092,11 +998,8 @@ impl JsonlStorage {
     else {
       return;
     };
-    // The entry changes: until a directory flush makes the change
-    // durable, a commit appending to the file flushes the directory first.
     self.lock().durable_entries.remove(file);
     if content.is_empty() {
-      // Best-effort: a sidecar left behind is reclaimed on the next open.
       let _ = self.fs.remove(&path, REMOVE_FILE, cx).await;
       return;
     }
@@ -1105,9 +1008,6 @@ impl JsonlStorage {
     }
   }
 
-  /// Appends one commit record to a JSONL file (`AppendSide`,
-  /// `AppendMain`): the one append call of the log, wrapped as the TS
-  /// `errorFromFile` error of `action`.
   async fn append_file(
     &self,
     path: &str,
@@ -1122,8 +1022,6 @@ impl JsonlStorage {
       .map_err(|error| file_cause(action, error))
   }
 
-  /// Flushes the storage directory (a plan's `FlushParent`, `FlushDir`):
-  /// one flush call, wrapped as the TS `errorFromFile` error of `action`.
   async fn flush_directory(
     &self,
     path: &str,
@@ -1137,8 +1035,6 @@ impl JsonlStorage {
       .map_err(|error| file_cause(action, error))
   }
 
-  /// Flushes one file (a plan's `FlushSide`, `FlushMain`): the one flush
-  /// call, wrapped as the TS `errorFromFile` error of `action`.
   async fn flush_file(&self, path: &str, action: String, cx: &Context) -> Result<(), Cause> {
     self
       .fs
@@ -1147,12 +1043,6 @@ impl JsonlStorage {
       .map_err(|error| file_cause(action, error))
   }
 
-  /// Publishes a staged reclamation: writes `content` to the temporary
-  /// file `file<RECLAIM_SUFFIX>`, renames it into place at `path`, and,
-  /// when the storage syncs, flushes the temporary file first and the
-  /// storage directory after. The first failed step stops the
-  /// publication silently. Answers whether the directory flush, if there
-  /// was one, succeeded.
   async fn publish_staged(&self, file: &str, path: &str, content: &str, cx: &Context) -> bool {
     let temporary_name = format!("{file}{RECLAIM_SUFFIX}");
     let Ok(temporary_path) = self
@@ -1173,7 +1063,6 @@ impl JsonlStorage {
     if self.fsync && self.fs.flush_file(&temporary_path, cx).await.is_err() {
       return false;
     }
-    // Best-effort: a leftover temporary file is removed on the next open.
     if self
       .fs
       .rename_file(&temporary_path, path, cx)
@@ -1211,7 +1100,6 @@ impl JsonlStorage {
       .map_err(|error| failed(error_from_file("directory listing", error)))?;
     for info in &listed {
       if info.kind == FileKind::File && is_reclaim_file_name(&info.name) {
-        // Best-effort, like the TS `await fs.remove(...)` whose result is unused.
         let _ = fs.remove(&info.path, REMOVE_FILE, cx).await;
       }
     }
@@ -1435,7 +1323,6 @@ impl JsonlStorage {
     Ok(())
   }
 
-  /// Apply one recovered commit at its persisted sequence.
   fn replay(&self, seq: i64, writes: &[JsonValue]) -> Result<(), StorageError> {
     let invalid = |cause: Cause| {
       failed(JsonlCorruptionError::caused(
@@ -1466,8 +1353,6 @@ impl JsonlStorage {
       .map_err(|error| failed(error_from_file("path join", error)))
   }
 
-  /// Like commits, reads check for closure or poison when first polled,
-  /// not when the caller obtains the future.
   fn read<'a, T: 'a>(
     &'a self,
     read: impl FnOnce(&'a MemoryStorage) -> BoxFuture<'a, Result<T, StorageError>> + Send + 'a,
@@ -1530,8 +1415,6 @@ fn confirm_record<'a>(
   Ok(Some(&record.value))
 }
 
-/// `Number(file.slice(file.indexOf("-") + 1, -".jsonl".length))`; `None` when
-/// the number is not a safe integer and so names no record.
 fn file_numeric_id(file: &str) -> Option<i64> {
   let stem = file.strip_suffix(JSONL_SUFFIX)?;
   let digits = &stem[stem.find('-')? + 1..];
@@ -1539,7 +1422,6 @@ fn file_numeric_id(file: &str) -> Option<i64> {
   safe_integer(Some(&JsonValue::try_from(number).ok()?))
 }
 
-/// A byte offset as the JS number `truncateFile` takes.
 fn byte_size(size: usize) -> f64 {
   // File sizes stay far below 2^53.
   #[allow(clippy::cast_precision_loss)]
@@ -1547,8 +1429,6 @@ fn byte_size(size: usize) -> f64 {
   size
 }
 
-/// UTF-8 decoding of one complete line like `new TextDecoder("utf-8",
-/// { fatal: true })`: invalid bytes fail and a leading BOM is dropped.
 fn decode_line(bytes: &[u8]) -> Result<&str, std::str::Utf8Error> {
   let text = std::str::from_utf8(bytes)?;
   Ok(text.strip_prefix('\u{FEFF}').unwrap_or(text))

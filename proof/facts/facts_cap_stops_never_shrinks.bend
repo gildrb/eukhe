@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW facts_cap_stops_never_shrinks
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts

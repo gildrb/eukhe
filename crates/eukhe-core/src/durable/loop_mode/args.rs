@@ -6,57 +6,34 @@ use eukhe_types::loop_mode::{LoopCondition, LoopEnd, LoopEvidence, LoopLimit, Lo
 
 use super::docs::LoopDoc;
 
-/// The usage line every malformed-arguments message ends with.
 const LOOP_USAGE: &str = "Usage: /loop [count|duration] [--while|--until '<command>'|<condition in words>] [prompt]. A count N repeats the prompt at most N times after the first turn: N+1 turns at most. Examples: /loop 10, /loop 10m, /loop 20 --until 'bun test' fix the failing tests, /loop 5 --until the README explains every flag.";
 
-// Every wire limit fits a client's double-precision integer range (2^53 - 1).
 const _: () = assert!(NAT_MAX <= 9_007_199_254_740_991);
 
-/// How long one run of the condition command may take.
 pub(crate) const CONDITION_TIMEOUT_MS: u64 = 30_000;
 
-/// How many chars of a command or of its output a status line quotes.
 const PREVIEW_CHARS: usize = 60;
 
-/// A parsed `/loop` command.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum LoopCommand {
-  /// `/loop --stop`.
   Stop,
-  /// `/loop --status`.
   Status,
-  /// `/loop [count|duration] [--while|--until <condition>] [prompt]`.
   Enter {
     limit: Option<LoopLimit>,
     condition: Option<ConditionArg>,
-    /// The text after the condition's first word.
     prompt: Option<String>,
   },
 }
 
-/// The text after `--until` / `--while`, before it is classified: a
-/// command or a condition in words.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct ConditionArg {
-  /// The flag was `--until`.
   pub(crate) until: bool,
-  /// The first shell word, quotes removed.
   pub(crate) word: String,
-  /// The whole text after the flag.
   pub(crate) raw: String,
-  /// Some part of the first word was quoted or escaped.
   pub(crate) quoted: bool,
 }
 
-/// The condition of `arg` and the loop's prompt, once the shell's lookup
-/// of its first word is known (`found`: an executable on PATH or a shell
-/// builtin). The compiled core classifies: a command is the first word,
-/// and the prompt the text after it; a stated condition is the whole text,
-/// and the prompt is that text too.
-///
 /// # Errors
-///
-/// The core's refusal (a text past the wire's bound).
 pub(crate) fn resolve_condition(
   arg: &ConditionArg,
   prompt: Option<String>,
@@ -78,13 +55,7 @@ pub(crate) fn resolve_condition(
   Ok((condition, prompt))
 }
 
-/// Parse the arguments of `/loop`.
-///
 /// # Errors
-///
-/// The malformed-arguments message for the malformed part: a limit-shaped
-/// token that is no limit, an unknown flag, a flag without a command, an
-/// unterminated quote, both polarities.
 pub(crate) fn parse_loop_command(args: &str) -> Result<LoopCommand, String> {
   let trimmed = args.trim();
   if trimmed == "--stop" {
@@ -115,7 +86,6 @@ fn unit_ms(unit: &str) -> Option<u64> {
     .map(|(_, milliseconds)| *milliseconds)
 }
 
-/// A positive amount. The wire bounds the resulting count or total milliseconds.
 fn amount(digits: &str) -> Option<u64> {
   digits.parse::<u64>().ok().filter(|n| *n > 0)
 }
@@ -135,8 +105,6 @@ fn add_duration(total: u64, digits: &str, unit: u64) -> Result<u64, &'static str
     .ok_or("Loop duration must be positive.")
 }
 
-/// A compact duration (`10m`, `1h30m`). Keep the first amount error, but
-/// check the whole shape: `10x10` gets usage, not an unknown-unit error.
 fn compound_duration(token: &str) -> Result<LoopLimit, String> {
   let mut total = Ok(0);
   let mut rest = token;
@@ -163,7 +131,6 @@ fn compound_duration(token: &str) -> Result<LoopLimit, String> {
     .map_err(str::to_owned)
 }
 
-/// Split an optional leading limit token off `input`.
 fn take_limit(input: &str) -> Result<(Option<LoopLimit>, &str), String> {
   let unsigned = input.strip_prefix(['+', '-']).unwrap_or(input);
   if !unsigned.starts_with(|c: char| c.is_ascii_digit()) {
@@ -189,16 +156,7 @@ fn is_shell_space(c: char) -> bool {
   matches!(c, ' ' | '\t' | '\n' | '\r')
 }
 
-/// One shell word from the start of `text`: quoted and unquoted runs
-/// concatenate; no escapes in single quotes; `\"`, `\\`, `\$`, `` \` `` in
-/// double quotes; a backslash escapes the next char
-/// unquoted; the word ends at unquoted whitespace.
-/// Answers the word, the text after it, and whether any part of the word
-/// was quoted or escaped.
-///
 /// # Errors
-///
-/// An unclosed quote.
 fn read_shell_word(text: &str) -> Result<(String, &str, bool), ()> {
   let text = text.trim_start_matches(is_shell_space);
   let mut value = String::new();
@@ -234,17 +192,12 @@ fn read_shell_word(text: &str) -> Result<(String, &str, bool), ()> {
   Ok((value, text[end..].trim(), quoted))
 }
 
-/// The first word of `text` as written, up to whitespace: a word with an
-/// apostrophe or an unpaired quote inside it (`don't`) is prose, never
-/// shell syntax.
 fn plain_word(text: &str) -> (String, &str) {
   let text = text.trim_start_matches(is_shell_space);
   let end = text.find(is_shell_space).unwrap_or(text.len());
   (text[..end].to_owned(), text[end..].trim())
 }
 
-/// The flag name at the start of `rest`: `--` then a lowercase letter then
-/// lowercase letters or dashes, followed by whitespace, `=`, or the end.
 fn flag_name(rest: &str) -> Option<&str> {
   let body = rest.strip_prefix("--")?;
   if !body.starts_with(|c: char| c.is_ascii_lowercase()) {
@@ -262,9 +215,6 @@ fn flag_name(rest: &str) -> Option<&str> {
   }
 }
 
-/// Split an optional leading `--while` / `--until` flag off `input`: the
-/// text after it, its first word, and the text after that word (the
-/// prompt of a command condition).
 fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
   let mut rest = input.trim();
   let mut condition: Option<ConditionArg> = None;
@@ -287,8 +237,6 @@ fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
             )
     };
     let raw = value_text.trim();
-    // A quote that opens the text starts a command; one inside the
-    // first word (an apostrophe) is prose.
     let (value, left, quoted) = match read_shell_word(value_text) {
       Ok(word) => word,
       Err(()) if raw.starts_with(['\'', '"']) => {
@@ -314,7 +262,6 @@ fn take_condition(input: &str) -> Result<(Option<ConditionArg>, &str), String> {
   Ok((condition, rest))
 }
 
-/// `one` when `n` is one, `many` otherwise.
 fn plural<'a>(n: u64, one: &'a str, many: &'a str) -> &'a str {
   if n == 1 {
     one
@@ -323,7 +270,6 @@ fn plural<'a>(n: u64, one: &'a str, many: &'a str) -> &'a str {
   }
 }
 
-/// `n` of a unit, spelled out.
 fn budget(duration_ms: u64) -> String {
   let spell = |n: u64, unit: &str| format!("{n} {unit}{}", plural(n, "", "s"));
   if duration_ms.is_multiple_of(3_600_000) {
@@ -333,8 +279,6 @@ fn budget(duration_ms: u64) -> String {
   } else if duration_ms.is_multiple_of(1_000) {
     spell(duration_ms / 1_000, "second")
   } else {
-    // The parser takes no unit finer than a second; this arm still
-    // spells any other span exactly.
     format!("{duration_ms} ms")
   }
 }
@@ -343,12 +287,10 @@ fn repeats_word(n: u64) -> &'static str {
   plural(n, "repeat", "repeats")
 }
 
-/// The command quoted for a status line: one line, bounded.
 fn quote_command(command: &str) -> String {
   format!("`{}`", preview(command))
 }
 
-/// The first line of `text` with content, control chars dropped, bounded.
 pub(crate) fn preview(text: &str) -> String {
   let line = text
     .lines()
@@ -373,8 +315,6 @@ fn polarity(condition: &LoopCondition) -> &'static str {
   }
 }
 
-/// The condition as a status line reads it: `until|while '<command>'
-/// succeeds`, or for a stated condition `until|while (judged): <text>`.
 pub(crate) fn describe_condition(condition: &LoopCondition) -> String {
   let polarity = polarity(condition);
   if condition.stated {
@@ -384,7 +324,6 @@ pub(crate) fn describe_condition(condition: &LoopCondition) -> String {
   }
 }
 
-/// The line of a loop that just started.
 pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
   let limit = doc.limit.map_or_else(String::new, |limit| match limit {
     LoopLimit::Iterations { iterations } => format!(
@@ -418,13 +357,10 @@ pub(crate) fn enabled_message(doc: &LoopDoc) -> String {
   format!("Loop mode enabled.{limit}{condition} {tail} {keys}")
 }
 
-/// The check output's first line with content, previewed; `None` when
-/// the output has none.
 fn previewed_line(output: Option<&str>) -> Option<String> {
   output.map(preview).filter(|line| !line.is_empty())
 }
 
-/// ` (<the first line of the check's output>)`, or nothing.
 fn in_parens(output: Option<&str>) -> String {
   previewed_line(output).map_or_default(|line| format!(" ({line})"))
 }
@@ -516,8 +452,6 @@ fn broke_text(head: &str, detail: &str, evidence: Option<LoopEvidence>) -> Strin
   }
 }
 
-/// The same check appears as a short label in `/loop --status` and as
-/// a sentence in the next iteration's prompt.
 pub(super) enum EvidenceView {
   Status,
   Prompt,
@@ -551,7 +485,6 @@ impl EvidenceView {
   }
 }
 
-/// `/loop --status`: where the loop is and why.
 pub(crate) fn status_message(doc: &LoopDoc, now_ms: u64) -> String {
   let state = &doc.state;
   if let LoopPhase::Ended { .. } = state.phase {

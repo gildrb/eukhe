@@ -14,18 +14,10 @@ impl AgentCronJobStore {
     heartbeat_of(&self.read_jobs(), active_session_id).map(|(_, job)| job.clone())
   }
 
-  /// Create the heartbeat job for a session, cancelling its existing
-  /// active/paused heartbeat first.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the schedule text cannot be parsed, when the
-  /// schedule is not recurring, or when the heartbeat instruction is empty.
   pub fn create_heartbeat(&self, input: &CreateAgentCronJobInput) -> anyhow::Result<AgentCronJob> {
     let job = input.heartbeat(JobSource::Heartbeat, "Heartbeat")?;
     self.mutate_jobs(|jobs| {
-      // Stop the session's existing heartbeats (the compiled core
-      // leaves a completed or cancelled one as it is).
       for existing in jobs.iter_mut() {
         if existing.is_session_heartbeat(&input.active_session_id) {
           existing.halt(Halt::Stop, &job.created_at);
@@ -38,8 +30,6 @@ impl AgentCronJobStore {
   }
 
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn pause_heartbeat(
     &self,
     active_session_id: &str,
@@ -48,13 +38,7 @@ impl AgentCronJobStore {
     self.change_current_heartbeat(active_session_id, HeartbeatManagementAction::Pause, now)
   }
 
-  /// Resume the heartbeat for a session, recomputing its next run time.
-  /// Returns `Ok(None)` when the session has no heartbeat.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the stored schedule is invalid or not
-  /// recurring.
   pub fn resume_heartbeat(
     &self,
     active_session_id: &str,
@@ -64,8 +48,6 @@ impl AgentCronJobStore {
   }
 
   /// # Errors
-  ///
-  /// Returns an error when the state lock or write fails.
   pub fn clear_heartbeat(
     &self,
     active_session_id: &str,
@@ -81,21 +63,12 @@ impl AgentCronJobStore {
     now: u64,
   ) -> anyhow::Result<Option<AgentCronJob>> {
     self.change_heartbeat(action, now, |jobs| {
-      // The newest heartbeat names the job. As with cancel, the first
-      // record with that id is the one the store changes.
       let (_, heartbeat) = heartbeat_of(jobs, active_session_id)?;
       jobs.iter().position(|job| job.id == heartbeat.id)
     })
   }
 
-  /// Apply a pause, stop, or resume management action to a heartbeat job.
-  /// Returns `Ok(None)` when no matching heartbeat job was found (cancelled
-  /// and completed jobs are left untouched).
-  ///
   /// # Errors
-  ///
-  /// Returns an error when resuming a job whose stored schedule is invalid
-  /// or not recurring.
   pub fn manage_heartbeat(
     &self,
     active_session_id: &str,

@@ -19,13 +19,9 @@ use crate::{
   scope::{shown_path, SearchWalk},
 };
 
-/// Regex options of one search.
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct RegexOptions {
-  /// Match without regard to case.
   pub(super) ignore_case: bool,
-  /// Let matches span lines: set when the pattern holds a literal newline or
-  /// a `\n` escape.
   pub(super) multiline: bool,
 }
 
@@ -60,9 +56,6 @@ fn build_regex_matcher(
   build(false)
 }
 
-/// Compiles `pattern`. An invalid pattern is repaired in omp's order: stray
-/// braces are escaped first, then stray parentheses, and the last resort
-/// searches the pattern as a literal.
 pub(super) fn build_matcher(
   pattern: &str,
   options: RegexOptions,
@@ -98,11 +91,7 @@ fn strip_regex_error_prefix(message: &str) -> &str {
 }
 
 enum Repair {
-  /// Quotes literal parentheses after the regex engine reports invalid group
-  /// syntax, preserving escaped parentheses and every other operator.
   Parentheses,
-  /// Escapes braces that are not a valid `{n}`, `{n,}`, or `{n,m}` repetition
-  /// or the body of a `\p{..}`, `\P{..}`, `\x{..}`, or `\u{..}` escape.
   Braces,
 }
 
@@ -117,8 +106,6 @@ impl Repair {
     let mut cursor = 0;
     while let Some(offset) = pattern[cursor..].find(['\\', open, close]) {
       let at = cursor + offset;
-      // All three delimiters are ASCII. Skip a backslash and the
-      // entire escaped character, including a braced escape's body.
       cursor = at + 1;
       if pattern.as_bytes()[at] == b'\\' {
         let Some(escaped) = pattern[cursor..].chars().next() else {
@@ -154,7 +141,6 @@ impl Repair {
   }
 }
 
-/// `start` follows `{`. Return the first byte after the closing `}`.
 fn repetition_end(pattern: &str, start: usize) -> Option<usize> {
   let digits = |at: usize| pattern[at..].bytes().take_while(u8::is_ascii_digit).count();
   let mut end = start + digits(start);
@@ -168,8 +154,6 @@ fn repetition_end(pattern: &str, start: usize) -> Option<usize> {
   pattern[end..].starts_with('}').then_some(end + 1)
 }
 
-/// Makes a bare file-name glob match at any depth (`*.rs` -> `**/*.rs`) and
-/// closes unbalanced braces.
 fn normalize_recursive_glob(glob: &str) -> String {
   let normalized = glob.replace('\\', "/");
   let mut pattern = if normalized.contains('/')
@@ -201,7 +185,6 @@ fn is_exact_brace_union(pattern: &str) -> bool {
       .any(|character| matches!(character, '*' | '?' | '[' | ']' | '{' | '}'))
 }
 
-/// Compiles a walk filter glob; `*`, `?`, and classes do not cross `/`.
 pub(super) fn compile_walk_glob(glob: &str) -> Result<GlobMatcher, GrepError> {
   let pattern = normalize_recursive_glob(glob.trim());
   GlobBuilder::new(&pattern)
@@ -211,26 +194,14 @@ pub(super) fn compile_walk_glob(glob: &str) -> Result<GlobMatcher, GrepError> {
     .map_err(GrepError::WalkGlob)
 }
 
-/// What a directory walk found: the files to search, and the entries it
-/// did not give, one [`Tally`] per reason.
 #[derive(Default)]
 pub(super) struct Walk {
-  /// Regular files in path order.
   pub(super) files: Vec<PathBuf>,
-  /// `.git` and `node_modules` entries the walk did not enter.
   pub(super) excluded: Tally,
-  /// Symbolic links; the walk does not follow them.
   pub(super) symlinks: Tally,
-  /// Entries the walk could not read (no permission, vanished, a bad
-  /// ignore file, and other errors).
   pub(super) errors: Tally,
 }
 
-/// Regular files under `root` in path order, filtered by every glob in
-/// `globs` (matched against the `/`-separated path relative to `root`).
-/// `.git` is never entered; `node_modules` only when a glob names it;
-/// eukhe temporary files are hidden. Examples in the tallies are shown
-/// relative to `shown_root`.
 pub(super) fn walk_files(
   root: &Path,
   shown_root: &Path,
@@ -282,20 +253,13 @@ pub(super) fn walk_files(
   Ok(walk)
 }
 
-/// How much of a file [`read_file`] put in the buffer.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum FileRead {
-  /// The whole file.
   Whole,
-  /// The file is larger than the size limit: only its first bytes.
   Partial,
 }
 
-/// Reads `path` into `buffer`: the whole file, or its first `max_bytes`
-/// bytes when it is larger.
-///
 /// # Errors
-/// The file cannot be opened or read, or it is not a regular file.
 pub(super) fn read_file(path: &Path, buffer: &mut Vec<u8>, max_bytes: u64) -> io::Result<FileRead> {
   let file = File::open(path)?;
   let metadata = file.metadata()?;
@@ -317,13 +281,11 @@ pub(super) fn read_file(path: &Path, buffer: &mut Vec<u8>, max_bytes: u64) -> io
   }
 }
 
-/// Per-file search configuration shared by every file of one request.
 pub(super) struct FileSearcher {
   searcher: Searcher,
   max_columns: usize,
 }
 
-/// Matches of one file and whether its fetch cap stopped the search.
 pub(super) struct FileHits {
   pub(super) matches: Vec<GrepMatch>,
   pub(super) limit_reached: bool,
@@ -349,8 +311,6 @@ impl FileSearcher {
     }
   }
 
-  /// Searches `content`, stopping after `max_count` (at least one) matching
-  /// lines; the after-context of the last one still arrives.
   pub(super) fn search(
     &mut self,
     matcher: &RegexMatcher,
@@ -427,11 +387,6 @@ fn line_number(number: Option<u64>) -> io::Result<u64> {
   number.ok_or_else(|| io::Error::other("the searcher reported a line without its number"))
 }
 
-/// The text of one line without its terminator (`\n` or `\r\n`; other
-/// trailing characters stay), and whether it was cut. A line longer than
-/// `max_columns` bytes keeps its first `max_columns` bytes (at a character
-/// boundary) and ends with [`super::CUT_MARKER`] and the count of bytes cut,
-/// so a cut row cannot look like the whole line.
 fn row_text(bytes: &[u8], max_columns: usize) -> (String, bool) {
   let body = if let Some(line) = bytes.strip_suffix(b"\n") {
     line.strip_suffix(b"\r").unwrap_or(line)

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW limits_entry_left_over
-#
-# PROOF: the spelled request reads back with the rest untouched
-# (limits_entry_answers' lpe.req); the rest is not empty, so the entry
-# answers the error form.
-
 import Base
 import ../../bend/ffi_limits.bend as FL
 import ../../bend/wire.bend as Wr

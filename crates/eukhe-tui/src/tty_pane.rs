@@ -24,69 +24,43 @@ use crate::{Line, Span};
 
 use crate::worker_pane::PaneMode;
 
-/// The argument `eukhe` recognizes before its normal CLI parsing to run the
-/// PTY child helper.
 pub const HELPER_ARG: &str = "__eukhe-pty-helper";
 
-/// The terminal program the pane starts when no command is given.
 const DEFAULT_SHELL: &str = "/bin/sh";
 
-/// Scrollback rows kept in the pane's virtual terminal. Older rows are
-/// dropped when the cap is reached.
 const MAX_SCROLLBACK_ROWS: usize = 10_000;
 
-/// How many bytes one PTY read asks for.
 const READ_BUFFER_BYTES: usize = 8_192;
 
-/// The pane's process state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TtyStatus {
-  /// The child is still running.
   Running,
-  /// The child ended with the recorded exit code (none when it was killed
-  /// by a signal or its status could not be observed).
   Exited(Option<i32>),
 }
 
-/// One event sent from the PTY reader thread to the UI loop.
 enum TtyEvent {
   Data(Vec<u8>),
   Closed,
 }
 
-/// One interactive terminal pane.
 pub struct TtyPane {
-  /// How the pane is placed around the chat.
   pub mode: PaneMode,
-  /// Whether keystrokes go to the terminal instead of the chat editor.
   pub focused: bool,
-  /// The command line shown in the pane header.
   pub command: String,
   status: TtyStatus,
   vt: Vt,
-  /// The write half of the PTY master.
   master: Option<File>,
-  /// The child process; kept for status polling and group kill.
   child: Option<Child>,
-  /// The child's pid while it is known (also after `child` was reaped).
   pid: Option<u32>,
   rx: UnboundedReceiver<TtyEvent>,
   wake: Arc<Notify>,
   size: (u16, u16),
-  /// Bytes at the end of a read chunk that were an incomplete UTF-8
-  /// sequence.
   pending_utf8: Vec<u8>,
-  /// Whether the reader saw the master close.
   eof: bool,
 }
 
 impl TtyPane {
-  /// Start `command` in a new PTY with the pane's initial size. An empty
-  /// command starts the user's shell.
-  ///
   /// # Errors
-  ///
-  /// The PTY, helper process, or reader thread could not be started.
   pub fn spawn(command: &str, cwd: &Path, cols: u16, rows: u16) -> Result<Self, String> {
     let cols = cols.max(1);
     let rows = rows.max(1);
@@ -146,20 +120,16 @@ impl TtyPane {
     })
   }
 
-  /// The notifier the UI loop awaits while this pane is mounted.
   #[must_use]
   pub fn wake(&self) -> Arc<Notify> {
     Arc::clone(&self.wake)
   }
 
-  /// The child's current process state.
   #[must_use]
   pub fn status(&self) -> TtyStatus {
     self.status
   }
 
-  /// Apply every pending PTY event and refresh the child's status.
-  /// Returns whether anything visible changed.
   pub fn drain(&mut self) -> bool {
     let mut changed = false;
     while let Ok(event) = self.rx.try_recv() {
@@ -173,8 +143,6 @@ impl TtyPane {
     changed
   }
 
-  /// Send input bytes to the child. Returns whether the pane still has a
-  /// live write side.
   pub fn write_bytes(&mut self, bytes: &[u8]) -> bool {
     let Some(master) = self.master.as_mut() else {
       return false;
@@ -182,7 +150,6 @@ impl TtyPane {
     master.write_all(bytes).is_ok()
   }
 
-  /// Resize both the PTY and the virtual terminal.
   pub fn resize(&mut self, cols: u16, rows: u16) {
     let cols = cols.max(1);
     let rows = rows.max(1);
@@ -204,8 +171,6 @@ impl TtyPane {
     }
   }
 
-  /// Force-kill the child's process group and wait for the child. The
-  /// pane keeps its final screen and status until closed.
   pub fn kill(&mut self) {
     if let Some(mut child) = self.child.take() {
       if let Some(pid) = self.pid.and_then(|pid| i32::try_from(pid).ok()) {
@@ -218,7 +183,6 @@ impl TtyPane {
     self.master = None;
   }
 
-  /// The rows the pane paints at `width` x `rows`, header included.
   pub(crate) fn render(
     &mut self,
     theme: &Theme,
@@ -250,7 +214,6 @@ impl TtyPane {
     out
   }
 
-  /// ` tty - running  <hint>` with the command name and status.
   fn header(&self, theme: &Theme, hint: &str) -> Line {
     let (state, color) = match self.status {
       TtyStatus::Running => ("running".to_string(), ThemeColor::Success),
@@ -274,8 +237,6 @@ impl TtyPane {
     ]
   }
 
-  /// Feed bytes to the virtual terminal, holding a split UTF-8 sequence
-  /// until the rest arrives.
   fn feed_bytes(&mut self, bytes: &[u8]) {
     self.pending_utf8.extend_from_slice(bytes);
     match std::str::from_utf8(&self.pending_utf8) {
@@ -303,14 +264,12 @@ impl TtyPane {
     }
   }
 
-  /// Record the child's exit and close the PTY master.
   fn finish_status(&mut self, status: Option<i32>) -> bool {
     self.status = TtyStatus::Exited(status);
     self.master = None;
     true
   }
 
-  /// Poll the child's exit status. Returns whether the status changed.
   fn poll_status(&mut self) -> bool {
     let Some(mut child) = self.child.take() else {
       return false;
@@ -345,9 +304,6 @@ impl Drop for TtyPane {
   }
 }
 
-/// The program and arguments for a spawned PTY child: `eukhe` itself as the
-/// controlling-terminal helper, or the shell directly in a test binary that
-/// has no helper dispatch.
 fn spawn_child(
   slave: &OwnedFd,
   slave_path: &Path,
@@ -403,7 +359,6 @@ fn spawn_child(
     .map_err(|error| format!("start pty shell: {error}"))
 }
 
-/// Start the thread that reads PTY master output into the UI channel.
 fn start_reader(
   mut reader: File,
   tx: UnboundedSender<TtyEvent>,
@@ -432,34 +387,22 @@ fn start_reader(
     .map(drop)
 }
 
-/// Kill a child that failed to reach the reader setup.
 fn terminate_child(child: &mut Child) {
   let _ = child.kill();
   let _ = child.wait();
 }
 
-/// Run the PTY child helper when `args` starts with [`HELPER_ARG`], returning
-/// its exit code; `None` leaves normal CLI parsing to the caller.
 #[must_use]
 pub fn run_helper_if_requested(args: &[String]) -> Option<i32> {
   let (first, rest) = args.split_first()?;
   (*first == HELPER_ARG).then(|| run_pty_helper(rest))
 }
 
-/// Run the PTY child helper: become a session leader, claim `slave` as the
-/// controlling terminal, wire stdin/stdout/stderr to it, then exec the
-/// requested shell. `args` is everything after [`HELPER_ARG`].
-///
-/// Returns the process exit code when setup fails; on success this never
-/// returns.
 #[must_use]
 pub fn run_pty_helper(args: &[String]) -> i32 {
   (helper_setup(args)).map_or_else(|message| helper_error(&message), |never| match never {})
 }
 
-/// Prepare the PTY child helper and exec the requested shell. A setup
-/// failure is returned as its message; the `Ok` variant is uninhabited
-/// because a successful `execvp` does not return.
 fn helper_setup(args: &[String]) -> Result<Infallible, String> {
   let Some((slave_path, rest)) = args.split_first() else {
     return Err("missing pty slave path".to_string());
@@ -503,7 +446,6 @@ fn helper_setup(args: &[String]) -> Result<Infallible, String> {
   execvp(&program, &command_args).map_err(|error| format!("exec {program:?}: {error}"))
 }
 
-/// Report a helper setup failure on stderr and return its exit code.
 fn helper_error(message: &str) -> i32 {
   eprintln!("eukhe pty helper: {message}");
   1
@@ -551,8 +493,6 @@ pub(crate) fn encode_key(key: &KeyEvent) -> Option<Vec<u8>> {
   Some(bytes)
 }
 
-/// The control byte for Ctrl+<char>, or `None` when the terminal has no
-/// single-byte control encoding for it.
 fn control_byte(c: char) -> Option<u8> {
   const CONTROL_KEYS: [(char, u8); 8] = [
     (' ', 0),
@@ -573,7 +513,6 @@ fn control_byte(c: char) -> Option<u8> {
     .find_map(|(ch, byte)| (*ch == c).then_some(*byte))
 }
 
-/// The legacy xterm encoding of a function key.
 fn function_key_bytes(n: u8) -> Option<Vec<u8>> {
   const FUNCTION_KEYS: [&[u8]; 12] = [
     b"\x1bOP",
@@ -593,7 +532,6 @@ fn function_key_bytes(n: u8) -> Option<Vec<u8>> {
   FUNCTION_KEYS.get(index).map(|bytes| bytes.to_vec())
 }
 
-/// `view`'s TTY pane as `rows` rows of `width` (none without a pane).
 pub(crate) fn pane_rows(view: &mut AgentView, width: usize, rows: usize) -> Vec<Line> {
   let Some(mut pane) = view.tty_pane.take() else {
     return Vec::new();

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW idle_only_fires_answer
-# Each event is read whole (LARetryIdle.ri.ev); the model answers none
-# to a life, a hold and the end of a hold, ended or not.
-
 import Base
 import ../../bend/ffi_retry_idle.bend as Fi
 import ../../bend/retry.bend as R

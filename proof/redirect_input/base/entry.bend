@@ -1,8 +1,3 @@
-# eukhe: lemmas of the entry proofs of area redirect_input: the reply
-# encoders are the spec spellers, a spelled request reads back (rie.*_rt),
-# and a decoded one is spelled (rix.*: a predicate per decoder answer,
-# carried stage by stage with the wire exactness lemmas dcw.nat, dcw.str)
-
 import Base
 import ../../../bend/redirect_input.bend as Ri
 import ../../../bend/ffi_redirect_input.bend as FRi
@@ -14,9 +9,6 @@ import ../../base/wire_dec.bend as LE
 import ../../base/staging.bend as LStg
 import ../../base/bool.bend as LBool
 import ../../base/logic/bool.bend as LLogicBool
-
-# Encoders
-# --------
 
 def rie.ms(m: Maybe<&2, String>, rest: String) -> {FRi.put_ms(m, rest) == RedirectInput.ri_w_ms(m, rest) : String}:
   match m:
@@ -43,9 +35,6 @@ def rie.answer(a: Ri.Answer) -> {FRi.put_answer(a) == RedirectInput.ri_w_answer(
     case Ri.Failed{+f}:
       %Equal.sym(String, FRi.put_fail(f), RedirectInput.ri_w_fail(f, ""), rie.fail(f)) : {Wr.put_nat(1n, _) == RedirectInput.ri_w_answer(Ri.Failed{f}) : String}
       {==}
-
-# Round trips
-# -----------
 
 def rie.ms_rt(m: Maybe<&2, String>, +rest: String, h: {RedirectInput.ri_fit_ms(m) == True{} : Bool}) -> {FRi.get_ms(RedirectInput.ri_w_ms(m, rest)) == Wr.Got{m, rest} : Wr.Dec<Maybe<&2, String>>}:
   match m:
@@ -94,9 +83,6 @@ def rie.req_rt(q: FRi.Req, +rest: String, h: {RedirectInput.ri_fit_req(q) == Tru
       %Equal.sym(Wr.Dec<Ri.Fail>, FRi.get_fail.start(Wr.get_nat(RedirectInput.ri_w_fail(f, rest))), Wr.Got{f, rest}, rie.fail_rt(f, rest, h)) : {FRi.get_fail(_) == Wr.Got{FRi.QText{f}, rest} : Wr.Dec<FRi.Req>}
       {==}
 
-# Replies never open with 'E'
-# ---------------------------
-
 def rie.answer_ok(a: Ri.Answer) -> {LawsBase.wire_opens_err(FRi.put_answer(a)) == False{} : Bool}:
   match a:
     case Ri.Pasted{c, m}:
@@ -116,9 +102,6 @@ def rie.reply_ok(q: FRi.Req) -> {LawsBase.wire_opens_err(FRi.answer(q)) == False
       LE.dcw.sfin_ok(Wr.put_str.go(Ri.text(f), SNil{}, 0n), "")
     case FRi.QNotice{x}:
       LE.dcw.sfin_ok(Wr.put_str.go(Ri.notice(x), SNil{}, 0n), "")
-
-# Decoded requests are spelled
-# ----------------------------
 
 def rix.MS(s: String, d: Wr.Dec<Maybe<&2, String>>) -> Type:
   match d:
@@ -148,7 +131,6 @@ def rix.ms_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rix.MS(s, FRi.
     case Wr.Bad{}:
       Unit{}
 
-# a Maybe<String> decoded is spelled, and fits
 def rix.ms(+s: String) -> rix.MS(s, FRi.get_ms(s)):
   rix.ms_at(s, Wr.get_nat(s), LE.dcw.nat(s))
 
@@ -279,7 +261,6 @@ def rix.req_at(+s: String, d: Wr.Dec<Nat>, np: LE.dcw.NP(s, d)) -> rix.RP(s, FRi
 def rix.T(s: String) -> Type:
   Sigma<&1, &1, FRi.Req, q => {s == RedirectInput.ri_w_req(q, "") : String} & {RedirectInput.ri_fit_req(q) == True{} : Bool}>
 
-# a value answered: a request read whole, nothing left
 def rix.top(-s: String, d: Wr.Dec<FRi.Req>, rp: rix.RP(s, d), ok: {LawsBase.wire_opens_err(FRi.ffi.got(d)) == False{} : Bool}) -> rix.T(s):
   match d:
     case Wr.Got{+q, rest}:

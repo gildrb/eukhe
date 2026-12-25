@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_entry_left_over
-# The laws' spelling is the entry's encoding (LARetryFfi.rf.req); a request
-# that fits reads back with the input after it untouched
-# (retry_ffi_request_round_trip), and that input is not the end.
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/wire.bend as Wr

@@ -18,8 +18,6 @@ fn home_dir() -> PathBuf {
 }
 
 impl PackageManager {
-  /// Add settings-base convention directories (project first), the
-  /// `.agents/skills` ancestor scan, and the bundled built-in skills.
   pub(super) fn add_auto_discovered_resources(
     &self,
     accumulator: &mut ResourceAccumulator,
@@ -52,7 +50,6 @@ impl PackageManager {
       .into_iter()
       .filter(|dir| *dir != user_agents_skills_dir)
       .collect::<Vec<PathBuf>>();
-    // Broken ignore rules found by the scans below.
     let mut diagnostics: Vec<ResourceDiagnostic> = Vec::new();
 
     let add_resources = |accumulator: &mut ResourceAccumulator,
@@ -132,8 +129,6 @@ impl PackageManager {
         };
         let builtin_entries =
           collect_skill_entries(bundled_dir, SkillDiscoveryMode::Pi, &mut diagnostics);
-        // Bundled skills must ship with the package; warn instead of
-        // silently exposing none.
         if builtin_entries.is_empty() {
           diagnostics.push(ResourceDiagnostic::Warning {
             message: if bundled_dir.exists() {

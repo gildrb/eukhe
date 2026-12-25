@@ -1,22 +1,6 @@
-# ffi_headless_settle: the entry of the compiled Bend core that decides
-# whether a headless run may stop waiting (bend/headless_settle.bend;
-# Rust: eukhe-bend rules/headless.rs `settle`). Grammar:
-# crates/eukhe-bend/WIRE.md.
-#
-#   request  busy (Bool), jobs, kernel jobs, children, workflow runs,
-#            wakes (a Nat each), unknown, limit hit (a Bool each)
-#   reply    0 finished | 1 waiting | 2 give up
-#
-# Malformed input, or input left after the request, answers
-# `E headless_settle: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./headless_settle.bend as Hs
-
-# Requests
-# --------
 
 def get_facts.limit(b: Bool, j: Nat, k: Nat, c: Nat, w: Nat, x: Nat, u: Bool, d: W.Dec<Bool>) -> W.Dec<Hs.Facts>:
   match d:
@@ -74,14 +58,9 @@ def get_facts.busy(d: W.Dec<Bool>) -> W.Dec<Hs.Facts>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_facts(s: String) -> W.Dec<Hs.Facts>:
   get_facts.busy(W.get_bool(s))
 
-# Replies
-# -------
-
-# the spelling of a decision, then rest
 def put_settle(x: Hs.Settle, rest: String) -> String:
   match x:
     case Hs.Finished{}:
@@ -105,6 +84,5 @@ def ffi.got(r: W.Dec<Hs.Facts>) -> String:
     case W.Bad{}:
       W.err("headless_settle: malformed request")
 
-# the entry: decode the facts, answer the decision
 def ffi(input: String) -> String:
   ffi.got(get_facts(input))

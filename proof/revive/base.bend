@@ -1,14 +1,9 @@
-# eukhe: lemmas the proofs of area revive share
-
 import Base
 import ../../bend/ffi_revive.bend as FR
 import ../../bend/revive.bend as Rv
 import ../../bend/wire.bend as Wr
 import ../../laws/revive.bend as Revive
 import ../base/nat.bend as LNat
-
-# Impossible cases
-# ----------------
 
 def rvb.if_some(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
@@ -17,7 +12,6 @@ def rvb.if_some(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# a None that is a Some proves anything
 def rvb.none_some(-A: Data, -x: A, -G: Type, e: {None{} == Some{x} : Maybe<&2, A>}) -> G:
   %e : rvb.if_some(A, _, G)
   Unit{}
@@ -29,12 +23,8 @@ def rvb.or(m: Maybe<&2, Rv.Facts>, d: Rv.Facts) -> Rv.Facts:
     case Some{x}:
       x
 
-# Some is injective
 def rvb.some_inj(+x: Rv.Facts, -y: Rv.Facts, e: {Some{x} == Some{y} : Maybe<&2, Rv.Facts>}) -> {x == y : Rv.Facts}:
   Equal.cong(Maybe<&2, Rv.Facts>, Rv.Facts, m => rvb.or(m, x), Some{x}, Some{y}, e)
-
-# The reader, stage by stage
-# --------------------------
 
 def rvb.k(fl: Bool, a: Bool, l: Maybe<&2, Nat>, b: Rv.Busy, n: Nat, m: Nat, r: Wr.Dec<Nat>) -> {Revive.rv_read.k(fl, a, l, b, n, m, r) == FR.get_facts.skew(fl, a, l, b, n, m, r) : Wr.Dec<Rv.Facts>}:
   match r:
@@ -112,16 +102,12 @@ def rvb.archived(fl: Bool, r: Wr.Dec<Bool>) -> {Revive.rv_read.archived(fl, r) =
     case Wr.Bad{}:
       {==}
 
-# the entry reads every input as the laws' reader does
 def rvb.failed(r: Wr.Dec<Bool>) -> {Revive.rv_read.failed(r) == FR.get_facts.archived(r) : Wr.Dec<Rv.Facts>}:
   match r:
     case Wr.Got{fl, s}:
       rvb.archived(fl, Wr.get_bool(s))
     case Wr.Bad{}:
       {==}
-
-# The decision
-# ------------
 
 def rvb.and_t(x: Bool) -> {x == Bool.and(x, True{}) : Bool}:
   match x:
@@ -137,7 +123,6 @@ def rvb.of_succ(b: Bool, p: Nat, q: Nat, m: Nat, k: Nat) -> {Revive.rv_fresh.of(
     case False{}:
       {==}
 
-# the spec's freshness (two cases on at <= now) is the model's
 def rvb.fresh(at: Nat, now: Nat, +m: Nat, +k: Nat) -> {Revive.rv_fresh.of(Nat.is_le(at, now), at, now, m, k) == Bool.and(Nat.is_le(at, Nat.add(now, k)), Nat.is_le(Nat.sub(now, at), m)) : Bool}:
   match at now:
     case 0n 0n:
@@ -178,7 +163,6 @@ def rvb.busy_reply(b: Rv.Busy, +now: Nat, +m: Nat, +k: Nat) -> {FR.put_veto(Rv.v
     case Rv.Stamp{at}:
       rvb.stamp(at, now, m, k)
 
-# the entry's veto, put on the wire, is the spec's reply
 def rvb.reply(f: Rv.Facts) -> {FR.put_veto(Rv.veto(f)) == Revive.rv_reply(f) : String}:
   match f:
     case Rv.Facts{fl, a, l, b, n, m, k}:
@@ -196,10 +180,6 @@ def rvb.reply(f: Rv.Facts) -> {FR.put_veto(Rv.veto(f)) == Revive.rv_reply(f) : S
                 case None{}:
                   rvb.busy_reply(b, n, m, k)
 
-# The age of the busy evidence
-# ----------------------------
-
-# r is never r + k + 1
 def rvb.ne_more(r: Nat, -k: Nat) -> {Nat.is_eq(r, 1n+Nat.add(r, k)) == False{} : Bool}:
   match r:
     case 0n:
@@ -207,7 +187,6 @@ def rvb.ne_more(r: Nat, -k: Nat) -> {Nat.is_eq(r, 1n+Nat.add(r, k)) == False{} :
     case 1n+q:
       rvb.ne_more(q, k)
 
-# one more ms of a run is one more tick at its end
 def rvb.since_snoc(c: Nat, +h: Nat, r: Nat) -> {Rv.since(1n+c, h, r) == Rv.tick(h, Rv.since(c, h, r)) : Nat}:
   match c:
     case 0n:
@@ -215,7 +194,6 @@ def rvb.since_snoc(c: Nat, +h: Nat, r: Nat) -> {Rv.since(1n+c, h, r) == Rv.tick(
     case 1n+p:
       rvb.since_snoc(p, h, Rv.tick(h, r))
 
-# with no refresh (h = 0) a run only counts on
 def rvb.since_zero(c: Nat, +r: Nat) -> {Nat.add(c, r) == Rv.since(c, 0n, r) : Nat}:
   match c:
     case 0n:
@@ -224,8 +202,6 @@ def rvb.since_zero(c: Nat, +r: Nat) -> {Nat.add(c, r) == Rv.since(c, 0n, r) : Na
       %LNat.add_succ(p, r) : {_ == Rv.since(p, 0n, 1n+r) : Nat}
       rvb.since_zero(p, 1n+r)
 
-# the remainder loop of Nat.mod, r counted and m left before its wrap, runs
-# as a run with a refresh every r + m + 1 ms
 def rvb.go_since(n: Nat, m: Nat, -d: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.divmod.go(n, m, d, r)) == Rv.since(n, 1n+Nat.add(r, m), r) : Nat}:
   match n:
     case 0n:
@@ -241,7 +217,6 @@ def rvb.go_since(n: Nat, m: Nat, -d: Nat, +r: Nat) -> {Pair.snd(Nat, Nat, Nat.di
           %Equal.sym(Bool, Nat.is_eq(r, 1n+Nat.add(r, mp)), False{}, rvb.ne_more(r, mp)) : {Pair.snd(Nat, Nat, Nat.divmod.go(np, mp, d, 1n+r)) == Rv.since(np, 2n+Nat.add(r, mp), Rv.tick.put(_, r)) : Nat}
           rvb.go_since(np, mp, d, 1n+r)
 
-# c mod h is the time since the last record of a run c ms from its start
 def rvb.mod_since(+c: Nat, +h: Nat) -> {Nat.mod(c, h) == Rv.since(c, h, 0n) : Nat}:
   match h:
     case 0n:
@@ -250,13 +225,11 @@ def rvb.mod_since(+c: Nat, +h: Nat) -> {Nat.mod(c, h) == Rv.since(c, h, 0n) : Na
     case 1n+bp:
       rvb.go_since(c, bp, 0n, 0n)
 
-# a tick takes c mod h to (c + 1) mod h
 def rvb.mod_step(+c: Nat, +h: Nat) -> {Nat.mod(1n+c, h) == Rv.tick(h, Nat.mod(c, h)) : Nat}:
   %Equal.sym(Nat, Nat.mod(1n+c, h), Rv.since(1n+c, h, 0n), rvb.mod_since(1n+c, h)) : {_ == Rv.tick(h, Nat.mod(c, h)) : Nat}
   %Equal.sym(Nat, Nat.mod(c, h), Rv.since(c, h, 0n), rvb.mod_since(c, h)) : {Rv.since(1n+c, h, 0n) == Rv.tick(h, _) : Nat}
   rvb.since_snoc(c, h, 0n)
 
-# c more ms from x mod h leave (x + c) mod h
 def rvb.since_mod(c: Nat, +h: Nat, +x: Nat) -> {Rv.since(c, h, Nat.mod(x, h)) == Nat.mod(Nat.add(x, c), h) : Nat}:
   match c:
     case 0n:

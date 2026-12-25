@@ -12,18 +12,11 @@ pub(crate) struct ActivityUpdates {
   pub commands: mpsc::UnboundedSender<CommandCatalogUpdate>,
   pub chat_view: mpsc::UnboundedSender<ChatViewUpdate>,
   pub memory_tree: mpsc::UnboundedSender<super::MemoryTreeUpdate>,
-  /// Settled `@name message` deliveries and worker requests (see
-  /// [`AgentsUpdate`]).
   pub agent_messages: mpsc::UnboundedSender<AgentsUpdate>,
-  /// The steps of a dictation take (see [`crate::dictation::run_take`]).
   pub dictation: mpsc::UnboundedSender<crate::dictation::DictationUpdate>,
 }
 
 impl SessionUi {
-  /// Subscribe this client to the live agent roster (TS
-  /// `subscribeAgentRoster`): the snapshot seeds the subagent summary
-  /// counts, `roster_update` pushes keep them live. A failed
-  /// subscription degrades to no counts (TS `rosterBar = undefined`).
   pub(super) async fn subscribe_roster(&mut self) {
     let snapshot = self
       .client
@@ -45,8 +38,6 @@ impl SessionUi {
     }
   }
 
-  /// Apply one roster push (`changed` upsert by agent id, `removed`
-  /// deletes, `resync` replaces the whole roster; TS `roster-store`).
   pub(super) fn apply_roster_update(
     &mut self,
     changed: Vec<Value>,
@@ -56,8 +47,6 @@ impl SessionUi {
     crate::agents_view_state::update_roster(&mut self.roster, changed, removed, resync);
   }
 
-  /// This session's family identity: the keys its subagents' roster
-  /// rows reference it by.
   pub(super) fn family_identity(&self) -> crate::subagents::SessionIdentity {
     crate::subagents::SessionIdentity::new(
       (!self.active_session_id.is_empty()).then(|| self.active_session_id.clone()),
@@ -66,16 +55,10 @@ impl SessionUi {
     )
   }
 
-  /// Refresh the one-line activity dock and the title's cost (the
-  /// only writer of `chrome.cost_usd`) from the existing session
-  /// feeds, and the prompt's `@name` completions from the family.
   pub(super) fn update_subagent_summary(&mut self, view: &mut AgentView) {
     let identity = self.family_identity();
-    // Main's workers and the worker pane follow main's roster row.
     self.sync_workers(view);
     self.subagent_counts = crate::subagents::count_descendants(&self.roster, &identity);
-    // The title's spend is the family rollup the agents view bills
-    // the session's row, refreshed on every roster push.
     view.chrome.cost_usd = crate::subagents::family_cost(&self.roster, &identity);
     view.quota_park = self
       .own_summary()
@@ -109,7 +92,6 @@ impl SessionUi {
     self.refresh_agent_mentions(view);
   }
 
-  /// The session's own roster row's summary.
   fn own_summary(&self) -> Option<&Value> {
     self
       .roster
@@ -121,7 +103,6 @@ impl SessionUi {
       })
   }
 
-  /// What the session waits on, from its own roster row (`waitingOn`).
   fn own_waiting_on(&self) -> Option<crate::activity::WaitingOn> {
     self
       .own_summary()
@@ -131,9 +112,6 @@ impl SessionUi {
       })
   }
 
-  /// The account each provider's requests of this session use (identity
-  /// by provider), from its own roster row (`accounts`); empty before
-  /// the session sent to a provider.
   pub(super) fn own_accounts(&self) -> std::collections::BTreeMap<String, String> {
     self
       .own_summary()
@@ -145,13 +123,7 @@ impl SessionUi {
       .unwrap_or_default()
   }
 
-  /// The dock's feed state: the live counts, the loop's label, and
-  /// the selection/focus the caller owns. The row render, the focus
-  /// hand-off, and the arrows' traversal all read this one mapping --
-  /// a group renders exactly when it stays traversable.
   pub(super) fn activity_dock_state(&self) -> crate::chrome::ActivityDock {
-    // The loop's label reads the clock: a duration limit counts down
-    // on every dock refresh.
     let loop_label = tray_loop_label(&self.loop_view.status, crate::agents_view_state::now_ms());
     let bash_rows = crate::bash_view::parse_bash_activities(&self.bash_activities);
     let bash_running = bash_rows
@@ -182,7 +154,6 @@ impl SessionUi {
     }
   }
 
-  /// The editor's Down and Alt+A hand focus to the compact dock.
   pub(super) fn focus_subagents_summary(
     &mut self,
     source: &DockFocusSource,
@@ -202,10 +173,6 @@ impl SessionUi {
     true
   }
 
-  /// Open the scoped agents view from the focused summary line (TS
-  /// `openScopedAgentsView` -> `returnToAgentsView("scoped_agents_view")`):
-  /// the session detaches and the agents view reopens scoped to this
-  /// session's subtree, anchored on it.
   pub(super) fn open_scoped_agents_view(&mut self, view: &mut AgentView) {
     self.subagents_focused = false;
     self.sync_activity_dock_focus(view);
@@ -219,10 +186,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// The dock's Enter hand-off (the operator's direct-navigation
-  /// redesign): the focused group opens its own view directly -- the
-  /// scoped agents view for subagents, the heartbeats view, or the
-  /// bash view -- with no intermediate grouped list.
   pub(super) fn open_dock_group_view(&mut self, view: &mut AgentView) {
     match self.activity_group {
       crate::chrome::ActivityGroup::Subagents => {
@@ -251,14 +214,6 @@ impl SessionUi {
     }
   }
 
-  /// Open the read-only info panel over the editor dock (the
-  /// operator's 2026-09-26 directive: the client info displays --
-  /// `/context`, `/session`, `/system-prompt`, `/logs`, `/changelog`,
-  /// `/hotkeys`, and `/list` -- render as the
-  /// docked popup panel, the `/mcp` and `/model` panel grammar,
-  /// instead of flooding the transcript with rows that persist). The
-  /// content is whatever the command already built; ESC closes and
-  /// returns focus to the chat with the transcript untouched.
   pub(super) fn open_info_panel(
     &mut self,
     view: &mut AgentView,
@@ -269,9 +224,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Refresh feed-derived dock counts only when a feed lands. Input and
-  /// animation use `sync_activity_dock_focus`, without walking the roster
-  /// or parsing the bash/factory history again.
   pub(crate) fn sync_activity_dock(&mut self, view: &mut AgentView) {
     let dock = self.activity_dock_state();
     if view.chrome.activity.as_ref() != Some(&dock) {
@@ -281,8 +233,6 @@ impl SessionUi {
     self.sync_activity_dock_focus(view);
   }
 
-  /// Focus, selection and the loop's countdown can change without a feed
-  /// update. The feed owns every count until its next delivery.
   pub(crate) fn sync_activity_dock_focus(&mut self, view: &mut AgentView) {
     let Some(dock) = view.chrome.activity.as_mut() else {
       return;
@@ -307,13 +257,6 @@ impl SessionUi {
 #[path = "panels/navigation_tests.rs"]
 mod navigation_tests;
 
-/// The retry-episode collapse (SANCTIONED DIVERGENCE from TS, operator
-/// ruling 2026-09-23): pop the trailing failed-attempt error row the
-/// retry supersedes, so the ONE line the episode shows while it runs is
-/// the transient loader (updated in place) and the ONE line it leaves is
-/// the durable outcome row. Returns the popped row; `None` when the
-/// trailing entry is anything else (an abort row, tool-call-carrying
-/// failures, a settled reply).
 pub(crate) fn pop_superseded_attempt_row(view: &mut AgentView) -> Option<crate::chat::ChatEntry> {
   if view
     .chat

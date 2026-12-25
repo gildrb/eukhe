@@ -10,7 +10,6 @@ use crate::types::{
 
 use super::wire::{WireServiceProviderUpdate, WireServiceSubscriptionSnapshot};
 
-/// Converts operation batches between a codec's input and output types.
 trait BatchCodec {
   type Input;
   type Output;
@@ -125,7 +124,6 @@ impl<C: BatchCodec> StateCodecRegistry<C> {
   }
 }
 
-/// A generation owns a separate dictionary for each state member.
 type StateKey = (Option<ServiceInstanceAddress>, String);
 
 struct StateCodecRegistry<C> {
@@ -183,19 +181,14 @@ impl<C> StateCodecRegistry<C> {
   }
 }
 
-/// Stateful operation encoders for every replicated state in one service
-/// subscription.
 pub struct ServiceStateEncoder {
   codecs: StateCodecRegistry<Encoder>,
 }
 
-/// Stateful operation decoders for every replicated state in one service
-/// subscription.
 pub struct ServiceStateDecoder {
   codecs: StateCodecRegistry<Decoder>,
 }
 
-/// A fresh encoder for one subscription.
 #[must_use]
 pub fn create_service_state_encoder() -> ServiceStateEncoder {
   ServiceStateEncoder {
@@ -203,7 +196,6 @@ pub fn create_service_state_encoder() -> ServiceStateEncoder {
   }
 }
 
-/// A fresh decoder for one subscription.
 #[must_use]
 pub fn create_service_state_decoder() -> ServiceStateDecoder {
   ServiceStateDecoder {
@@ -224,11 +216,7 @@ impl Default for ServiceStateDecoder {
 }
 
 impl ServiceStateEncoder {
-  /// Encode a subscription baseline, restarting every dictionary.
-  ///
   /// # Errors
-  ///
-  /// A duplicate state member.
   pub fn encode_snapshot(
     &mut self,
     snapshot: &ServiceSubscriptionSnapshot,
@@ -236,11 +224,7 @@ impl ServiceStateEncoder {
     self.codecs.subscription(snapshot)
   }
 
-  /// Encode one update.
-  ///
   /// # Errors
-  ///
-  /// A duplicate or unknown state member.
   pub fn encode_update(
     &mut self,
     update: &ServiceProviderUpdate,
@@ -250,11 +234,7 @@ impl ServiceStateEncoder {
 }
 
 impl ServiceStateDecoder {
-  /// Decode a subscription baseline, restarting every dictionary.
-  ///
   /// # Errors
-  ///
-  /// A duplicate state member or an undecodable op.
   pub fn decode_snapshot(
     &mut self,
     snapshot: &WireServiceSubscriptionSnapshot,
@@ -262,11 +242,7 @@ impl ServiceStateDecoder {
     self.codecs.subscription(snapshot)
   }
 
-  /// Decode one update.
-  ///
   /// # Errors
-  ///
-  /// A duplicate or unknown state member, or an undecodable op.
   pub fn decode_update(
     &mut self,
     update: &WireServiceProviderUpdate,

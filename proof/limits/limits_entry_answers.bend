@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW limits_entry_answers
-#
-# PROOF: a spelled request that fits reads back whole with the rest
-# untouched (lpe.req: each decoder stage reads its field by the round trip
-# laws of the wire, a list by wire_list_spells_items and
-# wire_list_reads_items, the budget's amounts, asks and accounts by
-# budget's lemmas); with nothing left the entry answers the model's answer
-# by its encoders, which are the spec's spellings (lpe.reply).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -19,9 +10,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../wire/base/dec.bend as LAWireDec
 import ../budget/base/entry.bend as BE
-
-# Round trip: the fields
-# ----------------------
 
 def lpe.and2(+a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
@@ -110,9 +98,6 @@ def lpe.win(+l: String, +u: Nat, +rest: String, fl: {LawsBase.wire_fits(String.l
   %BE.be.nat(u, rest, fu) : {Wr.Got{L.Win{l, u}, rest} == FL.get_win.u(l, _) : Wr.Dec<L.Win>}
   {==}
 
-# Round trip: the lists
-# ---------------------
-
 def lpe.nats(+xs: List<&2, Nat>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, xs)), LawsBase.wire_nats_fit(xs)) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)) : Wr.Dec<List<&2, Nat>>}:
   Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, rest)), Wr.Got{xs, rest}, Wire.wire_list_round_trip(xs, rest, h))
 
@@ -120,7 +105,6 @@ def lpe.strs(+xs: List<&2, String>, +rest: String, h: {LawsBase.wire_strs_fit(xs
   %Equal.sym(String, Wr.put_list(~String, ~Wr.put_str, xs, rest), LawsBase.wire_spell_strs(xs, rest), Wire.wire_strs_spells(xs, rest)) : {Wr.Got{xs, rest} == Wr.get_list(~String, ~Wr.get_str, _) : Wr.Dec<List<&2, String>>}
   Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list(~String, ~Wr.get_str, LawsBase.wire_spell_strs(xs, rest)), Wr.Got{xs, rest}, Wire.wire_strs_round_trip(xs, rest, h))
 
-# the item loop reads the spelled limits back
 def lpe.lims_items(xs: List<&2, L.Lims>, +rest: String, h: {Limits.sp_fit_limss(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == LawsBase.wire_items(~L.Lims, ~FL.get_lims, List.length(&2, L.Lims, xs), LawsBase.wire_put_items(~L.Lims, ~Limits.sp_w_lims, xs, rest)) : Wr.Dec<List<&2, L.Lims>>}:
   match xs:
     case Nil{}:
@@ -135,7 +119,6 @@ def lpe.lims_items(xs: List<&2, L.Lims>, +rest: String, h: {Limits.sp_fit_limss(
       %lpe.lims_items(t, rest, ft) : {Wr.Got{x <> t, rest} == LawsBase.wire_items.cons(L.Lims, x, _) : Wr.Dec<List<&2, L.Lims>>}
       {==}
 
-# a spelled list of limits that fits reads back
 def lpe.limss(+xs: List<&2, L.Lims>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, L.Lims, xs)) == True{} : Bool}, fx: {Limits.sp_fit_limss(xs) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~L.Lims, ~FL.get_lims, Wr.put_list(~L.Lims, ~Limits.sp_w_lims, xs, rest)) : Wr.Dec<List<&2, L.Lims>>}:
   +n = List.length(&2, L.Lims, xs)
   +s1 = LawsBase.wire_put_items(~L.Lims, ~Limits.sp_w_lims, xs, rest)
@@ -145,7 +128,6 @@ def lpe.limss(+xs: List<&2, L.Lims>, +rest: String, fc: {LawsBase.wire_fits(List
   %BE.be.nat(n, s1, fc) : {Wr.Got{xs, rest} == LawsBase.wire_read_list.count(~L.Lims, ~FL.get_lims, _) : Wr.Dec<List<&2, L.Lims>>}
   lpe.lims_items(xs, rest, fx)
 
-# the item loop reads the spelled windows back
 def lpe.win_items(ws: List<&2, L.Win>, +rest: String, h: {Limits.sp_fit_wins(ws) == True{} : Bool}) -> {Wr.Got{ws, rest} == LawsBase.wire_items(~L.Win, ~FL.get_win, List.length(&2, L.Win, ws), LawsBase.wire_put_items(~L.Win, ~Limits.sp_w_win, ws, rest)) : Wr.Dec<List<&2, L.Win>>}:
   match ws:
     case Nil{}:
@@ -165,7 +147,6 @@ def lpe.win_items(ws: List<&2, L.Win>, +rest: String, h: {Limits.sp_fit_wins(ws)
           %lpe.win_items(t, rest, ft) : {Wr.Got{L.Win{l, u} <> t, rest} == LawsBase.wire_items.cons(L.Win, L.Win{l, u}, _) : Wr.Dec<List<&2, L.Win>>}
           {==}
 
-# a spelled list of windows that fits reads back
 def lpe.wins(+ws: List<&2, L.Win>, +rest: String, fc: {LawsBase.wire_fits(List.length(&2, L.Win, ws)) == True{} : Bool}, fw: {Limits.sp_fit_wins(ws) == True{} : Bool}) -> {Wr.Got{ws, rest} == Wr.get_list(~L.Win, ~FL.get_win, Wr.put_list(~L.Win, ~Limits.sp_w_win, ws, rest)) : Wr.Dec<List<&2, L.Win>>}:
   +n = List.length(&2, L.Win, ws)
   +s1 = LawsBase.wire_put_items(~L.Win, ~Limits.sp_w_win, ws, rest)
@@ -175,10 +156,6 @@ def lpe.wins(+ws: List<&2, L.Win>, +rest: String, fc: {LawsBase.wire_fits(List.l
   %BE.be.nat(n, s1, fc) : {Wr.Got{ws, rest} == LawsBase.wire_read_list.count(~L.Win, ~FL.get_win, _) : Wr.Dec<List<&2, L.Win>>}
   lpe.win_items(ws, rest, fw)
 
-# Round trip: the request
-# -----------------------
-
-# a spelled request that fits reads back, the rest untouched
 def lpe.req(q: FL.Req, +rest: String, h: {Limits.sp_fit_req(q) == True{} : Bool}) -> {FL.get_req(Limits.sp_w_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FL.Req>}:
   match q:
     case FL.QFill{+t, +k, +a, +set, +ps, +own}:
@@ -285,9 +262,6 @@ def lpe.req(q: FL.Req, +rest: String, h: {Limits.sp_fit_req(q) == True{} : Bool}
       %lpe.strs(ns, rest, fn) : {FL.get_prefix.ns(text, _) == v : Wr.Dec<FL.Req>}
       {==}
 
-# Replies: the encoders are the spec's spellings
-# ----------------------------------------------
-
 def lpe.w_val(v: L.Val, -r1: String, -r2: String, e: {r1 == r2 : String}) -> {FL.put_val(v, r1) == Limits.sp_w_val(v, r2) : String}:
   match v:
     case L.Unset{}:
@@ -374,7 +348,6 @@ def lpe.w_pair(p: L.KV, -r1: String, -r2: String, e: {r1 == r2 : String}) -> {FL
         case L.KReqs{}:
           Equal.cong(String, String, z => Wr.put_nat(4n, Wr.put_str(v, z)), r1, r2, e)
 
-# the items of a list of pairs, by either writer
 def lpe.w_pair_items(ps: List<&2, L.KV>, -r1: String, -r2: String, e: {r1 == r2 : String}) -> {LawsBase.wire_put_items(~L.KV, ~FL.put_pair, ps, r1) == LawsBase.wire_put_items(~L.KV, ~Limits.sp_w_kv, ps, r2) : String}:
   match ps:
     case Nil{}:
@@ -382,7 +355,6 @@ def lpe.w_pair_items(ps: List<&2, L.KV>, -r1: String, -r2: String, e: {r1 == r2 
     case Con{p, t}:
       lpe.w_pair(p, LawsBase.wire_put_items(~L.KV, ~FL.put_pair, t, r1), LawsBase.wire_put_items(~L.KV, ~Limits.sp_w_kv, t, r2), lpe.w_pair_items(t, r1, r2, e))
 
-# a list of pairs, by either writer: the count, then the items
 def lpe.w_pairs(+ps: List<&2, L.KV>, +r1: String, +r2: String, e: {r1 == r2 : String}) -> {Wr.put_list(~L.KV, ~FL.put_pair, ps, r1) == Wr.put_list(~L.KV, ~Limits.sp_w_kv, ps, r2) : String}:
   -n = List.length(&2, L.KV, ps)
   -i1 = LawsBase.wire_put_items(~L.KV, ~FL.put_pair, ps, r1)
@@ -400,7 +372,6 @@ def lpe.w_prefix(p: L.Prefix) -> {FL.put_prefix(p) == Limits.sp_w_prefix(p) : St
     case L.Refused{w}:
       {==}
 
-# the entry's answer is the model's answer, spelled
 def lpe.reply(q: FL.Req) -> {FL.answer(q) == Limits.sp_w_reply(q) : String}:
   match q:
     case FL.QFill{t, k, a, set, ps, own}:

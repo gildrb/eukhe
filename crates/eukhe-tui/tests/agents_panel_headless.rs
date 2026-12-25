@@ -23,7 +23,6 @@ use serde_json::{json, Value};
 #[path = "agents_panel/navigation.rs"]
 mod navigation;
 
-/// The `alt` label the hints render on this host (`Option` on macOS).
 const ALT_LABEL: &str = if cfg!(target_os = "macos") {
   "Option"
 } else {
@@ -172,14 +171,10 @@ fn a_running_subagent_shows_in_the_block_until_it_stops() {
   let plan = HeadlessPlan {
     steps: vec![
       wait("settled answer"),
-      // The block heads the dock with the root's live row and its
-      // settled leaf.
       wait("agents 2 (1 settled), jobs 0"),
       wait("`- worker-1  root  crates/eukhe-tui  qwen3.8-27b:high  Executing - "),
       wait("-> bash  ctx 64k/128k 50%  $0.25"),
       wait("   `- leaf-1  L  crates/eukhe-tui/src  -  finished"),
-      // The message ends the root's run: the roster push says it
-      // is idle, and the whole tree goes.
       HeadlessStep::Submit("@worker-1 wrap up".to_string()),
       wait("you -> worker-1: wrap up"),
       HeadlessStep::WaitGone {

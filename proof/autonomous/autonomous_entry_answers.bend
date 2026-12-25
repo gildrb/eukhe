@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW autonomous_entry_answers
-#
-# PROOF: the entry's decoder is the laws' reader (au.req), which reads
-# the spelled request back whole with nothing left (au.req_rt), so the
-# entry answers the core's step, spelled as the spec spells it (au.put).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/autonomous.bend as Au

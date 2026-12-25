@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW headless_exit_code_zero_iff_success
-#
-# PROOF: case by case on the cause: each side computes (a run failed for
-# any reason has code 1).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit

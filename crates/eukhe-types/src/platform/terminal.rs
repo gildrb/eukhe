@@ -3,9 +3,6 @@ use std::io;
 
 use nix::sys::termios::{tcflow, tcgetattr, tcsetattr, FlowArg, SetArg, Termios};
 
-/// The classic control characters `stty sane` restores (Linux
-/// defaults): a poisoned tty may carry zeroes here, and canonical
-/// editing depends on them (`VERASE`, `VEOF`, ...).
 const SANE_CONTROL_CHARS: [(usize, u8); 12] = [
   (libc::VINTR, 3),
   (libc::VQUIT, 28),
@@ -21,36 +18,22 @@ const SANE_CONTROL_CHARS: [(usize, u8); 12] = [
   (libc::VMIN, 1),
 ];
 
-/// The outcome of a cooked-tty verification.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TtyCooked {
-  /// The tty already reads cooked; nothing changed.
   AlreadyCooked,
-  /// The tty read raw and the sane reconstruction was applied.
   Repaired,
-  /// No tty or no termios access: nothing to verify (the headless
-  /// harness, a dead terminal).
   Unavailable,
 }
 
-/// Whether the attrs describe a cooked tty: canonical input and echo -
-/// the two flags a raw leak takes away.
 fn cooked(attrs: &libc::termios) -> bool {
   attrs.c_lflag & (libc::ICANON | libc::ECHO) == (libc::ICANON | libc::ECHO)
 }
 
-/// `OLCUC` (map lowercase to uppercase on output) is the one recipe
-/// flag only Linux termios carries - macOS never grew the bit, so
-/// there is nothing to clear off it there.
 #[cfg(target_os = "linux")]
 const OLCUC: libc::tcflag_t = libc::OLCUC;
-/// macOS never sees the flag.
 #[cfg(target_os = "macos")]
 const OLCUC: libc::tcflag_t = 0;
 
-/// Rebuild a sane cooked mode in place (the `stty sane` recipe): the
-/// line discipline on, signal characters live, echo with erase
-/// rendering, and the classic control characters restored.
 fn make_sane(attrs: &mut libc::termios) {
   attrs.c_iflag &=
     !(libc::IGNBRK | libc::BRKINT | libc::PARMRK | libc::ISTRIP | libc::INLCR | libc::IGNCR);
@@ -65,17 +48,11 @@ fn make_sane(attrs: &mut libc::termios) {
   }
 }
 
-/// The reopen-stdin fallback for the no-controlling-terminal case:
-/// Linux exposes open descriptors under /proc, macOS through its
-/// fdesc `/dev/fd` (there is no /proc on the Mac).
 #[cfg(target_os = "linux")]
 const STDIN_TTY_PATH: &str = "/proc/self/fd/0";
 #[cfg(target_os = "macos")]
 const STDIN_TTY_PATH: &str = "/dev/fd/0";
 
-/// The process tty (`/dev/tty`, stdin when no controlling terminal
-/// exists - the restore path must still be able to repair the pane it
-/// owns).
 fn tty() -> Option<File> {
   if let Ok(tty) = File::open("/dev/tty") {
     Some(tty)
@@ -84,22 +61,6 @@ fn tty() -> Option<File> {
   }
 }
 
-/// Lift a pending Ctrl+S output stop on the process tty: the stop the
-/// line discipline armed from a VSTOP received while the tty was
-/// cooked (a Ctrl+S at the shell prompt, or in a suspend window) is
-/// RUNTIME state — it survives every `tcsetattr`, and an exit restore
-/// that never re-arms raw would leave the shell on a frozen prompt
-/// until Ctrl+Q. The kernels lift it on different triggers. Linux: only
-/// the IXON transition to off (`n_tty` clears the stopped flag when
-/// software flow control turns off; a `tcflow(TCOON)` clears only the
-/// separate `TCOFF` state, and an identical-attrs write clears nothing).
-/// macOS (xnu): only `tcflow(TCOON)` (`TIOCSTART` clears `TS_TTSTOP`;
-/// neither the IXON toggle nor `cfmakeraw` does). So the lift runs
-/// both: the two-step toggle clears IXON for one `tcsetattr` and writes
-/// the captured attributes straight back (the shell's own flow-control
-/// configuration returns byte-equal), then `TCOON` restarts output.
-/// Best-effort: no tty means nothing to lift, and the caller proceeds
-/// (the same swallow-first contract as `disable_raw_mode`).
 pub fn restart_output() {
   let Some(tty) = tty() else {
     return;
@@ -110,25 +71,17 @@ pub fn restart_output() {
   let restored = attrs.clone();
   let mut lifted = libc::termios::from(attrs);
   lifted.c_iflag &= !libc::IXON;
-  // The two writes run Linux's stop-lift (the IXON transition) and
-  // then restore the exact captured state.
   if tcsetattr(&tty, SetArg::TCSANOW, &Termios::from(lifted)).is_ok() {
     let _ = tcsetattr(&tty, SetArg::TCSANOW, &restored);
   }
-  // xnu's stop-lift (Linux: restarts only a TCOFF stop, none here).
   let _ = tcflow(&tty, FlowArg::TCOON);
 }
 
-/// Verify the process tty and repair a raw state: the force-quit
-/// restore already ran its best-effort `disable_raw_mode`, so a raw
-/// read here means the saved original was poisoned or the restore write
-/// failed - the sane reconstruction applies directly.
 #[must_use]
 pub fn ensure_cooked_tty() -> TtyCooked {
   let Some(tty) = tty() else {
     return TtyCooked::Unavailable;
   };
-  // The fd is the freshly opened process tty.
   let Ok(current) = tcgetattr(&tty) else {
     return TtyCooked::Unavailable;
   };
@@ -137,7 +90,6 @@ pub fn ensure_cooked_tty() -> TtyCooked {
     return TtyCooked::AlreadyCooked;
   }
   make_sane(&mut attrs);
-  // The recipe matches the `stty sane` set.
   if tcsetattr(&tty, SetArg::TCSANOW, &Termios::from(attrs)).is_err() {
     let _ = io::Write::write_all(
       &mut io::stderr(),

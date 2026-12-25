@@ -2,16 +2,6 @@ import Base
 import ./wire.bend as W
 import ./progress.bend as M
 
-# ffi_progress: the autonomous run's progress check (bend/progress.bend
-# `judge`) as an entry of the compiled Bend core, with the count held
-# below the bound t (Rust sends the wire's largest Nat). The request: t, the
-# cap (directors.stallSteps),
-# the prior check of the same run (Maybe: its stalls and its work;
-# bend/ffi_work.bend `ffi` decides which prior that is), the work now. The
-# reply: the Run, its tag (Go 0, Stop 1, Steer 2) and its count of stalls.
-# Any other input answers the error form "progress: malformed request".
-# laws/progress.bend (run_entry, run_entry_*) pins the entry.
-
 def put_prior(p: Maybe<&2, M.Prior>, rest: String) -> String:
   match p:
     case None{}:
@@ -103,6 +93,5 @@ def run.t(r: W.Dec<Nat>) -> String:
     case W.Bad{}:
       W.err("progress: malformed request")
 
-# the entry
 def ffi(input: String) -> String:
   run.t(W.get_nat(input))

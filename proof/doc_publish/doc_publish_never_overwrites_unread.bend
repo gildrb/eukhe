@@ -1,17 +1,8 @@
-# eukhe: the proof of LAW doc_publish_never_overwrites_unread
-#
-# PROOF: by induction on the re-reads, for every place a run stands
-# (dpo.Ok: an ended run is safe). Each step keeps it: a target gone is
-# refused; one whose version equals the base (the equation Nat.is_eq(v, b)
-# == True) is placed, and that equation is the safety of the write; other
-# bytes are rebased onto (the run goes on) or refused.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../laws/doc_publish.bend as DocPublish
 import ../../spec/harness/doc_publish.bend as S
 
-# where a run stands is safe: an ended run replaced only bytes it read
 def dpo.Ok(a: DocPublish.At) -> Type:
   match a:
     case DocPublish.Going{b, c}:
@@ -19,7 +10,6 @@ def dpo.Ok(a: DocPublish.At) -> Type:
     case DocPublish.Ended{r}:
       {S.safe(r) == True{} : Bool}
 
-# other bytes after the step's choice: rebased onto, or refused
 def dpo.left(+b: Nat, +c: Nat, +v: Nat, lt: Bool, r: Maybe<&2, Nat>) -> dpo.Ok(DocPublish.sp_next(Dp.step.moved(lt), b, c, Some{v}, r)):
   match lt:
     case True{}:
@@ -31,7 +21,6 @@ def dpo.left(+b: Nat, +c: Nat, +v: Nat, lt: Bool, r: Maybe<&2, Nat>) -> dpo.Ok(D
     case False{}:
       {==}
 
-# a version v met at base b: placed exactly when it is b
 def dpo.eq(+n: Nat, +b: Nat, +c: Nat, +v: Nat, r: Maybe<&2, Nat>, e: Bool, h: {Nat.is_eq(v, b) == e : Bool}) -> dpo.Ok(DocPublish.sp_next(Dp.step(n, S.seen.of(e)), b, c, Some{v}, r)):
   match e:
     case True{}:
@@ -39,7 +28,6 @@ def dpo.eq(+n: Nat, +b: Nat, +c: Nat, +v: Nat, r: Maybe<&2, Nat>, e: Bool, h: {N
     case False{}:
       dpo.left(b, c, v, Nat.is_lt(n, Dp.bound()), r)
 
-# one step keeps a run safe
 def dpo.next(+n: Nat, +b: Nat, +c: Nat, d: Maybe<&2, Nat>, r: Maybe<&2, Nat>) -> dpo.Ok(DocPublish.sp_next(Dp.step(n, S.seen(b, d)), b, c, d, r)):
   match d:
     case None{}:

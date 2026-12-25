@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW package_source_npm_spec_whole
-#
-# PROOF: after the first char, t holds no `@` (no cut: PNa.pna.none), or
-# its first `@` is the last char (an empty version: PNa.pna.cut).
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/gateway_answer.bend as Ga

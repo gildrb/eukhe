@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_list_exact
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -7,7 +5,6 @@ import ../base/logic/string.bend as LLogicString
 import ../base/wire.bend as LWire
 import ./wire_nat_exact.bend as PWireNatExact
 
-# what the item loop's answer says about its input s (m + 1 items)
 def wr_pl(s: String, m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -26,7 +23,6 @@ def wr_list_step(-s: String, +x: Nat, +s3: String, -k: Nat, ex: {s == Wr.put_nat
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only items that are encodings
 def wr_list_spec(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur : Wr.Dec<Nat>}) ->
   wr_pl(s, m, Wr.get_list.go(~Nat, ~Wr.get_nat, m, cur)):
   match m cur:
@@ -40,7 +36,6 @@ def wr_list_spec(m: Nat, cur: Wr.Dec<Nat>, +s: String, er: {Wr.get_nat(s) == cur
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says about its input s
 def wr_pls(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{xs, r}:

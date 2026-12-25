@@ -1,10 +1,3 @@
-# eukhe: lemmas shared by the proofs of area dash_access: what the code
-# reads from a written authority (dab.split_spell: a well-formed writing
-# reads as its host and port) and what a text the code reads as an
-# authority is (dab.split_inv: the writing of a well-formed authority), the
-# same for the origin's "://" cut and its scheme, and the code's name test
-# against the spec's ASCII-case comparison
-
 import Base
 import ../../bend/dash_access.bend as Ac
 import ../../laws/dash_access.bend as DashAccess
@@ -13,8 +6,6 @@ import ../../laws/doc_commit.bend as DocCommit
 import ../base/nat.bend as LNat
 import ../base/staging.bend as LStg
 
-# every length fits, as the doc_commit spec says it (its list lemmas are
-# reused)
 def dab.fits(xs: List<&2, String>) -> {DashAccess.sp_fit_strs(xs) == DocCommit.sp_fit_strs(xs) : Bool}:
   match xs:
     case Nil{}:
@@ -22,9 +13,6 @@ def dab.fits(xs: List<&2, String>) -> {DashAccess.sp_fit_strs(xs) == DocCommit.s
     case x <> t:
       %dab.fits(t) : {Bool.and(LawsBase.wire_fits(String.length(x)), DashAccess.sp_fit_strs(t)) == Bool.and(LawsBase.wire_fits(String.length(x)), _) : Bool}
       {==}
-
-# Logic
-# -----
 
 def dab.BD(b: Bool, t: Type, f: Type) -> Type:
   match b:
@@ -99,7 +87,6 @@ def dab.or_true_r_eq(a: Bool, -b: Bool, +e: {b == True{} : Bool}) -> {Bool.or(a,
   %Equal.sym(Bool, b, True{}, e) : {Bool.or(a, _) == True{} : Bool}
   dab.or_true_r(a)
 
-# the head of a text, d if empty
 def dab.head(s: String, d: Char) -> Char:
   match s:
     case SNil{}:
@@ -114,10 +101,6 @@ def dab.tail(s: String) -> String:
     case SCon{+c, +t}:
       t
 
-# Chars
-# -----
-
-# a digit is not k when k is no digit
 def dab.dig_ne.at(+c: Char, +k: Char, b: Bool, +eb: {Char.is_eq(c, k) == b : Bool}, +hd: {Char.is_digit(c) == True{} : Bool}, +hk: {Char.is_digit(k) == False{} : Bool}) -> {Char.is_eq(c, k) == False{} : Bool}:
   match b:
     case False{}:
@@ -129,9 +112,6 @@ def dab.dig_ne.at(+c: Char, +k: Char, b: Bool, +eb: {Char.is_eq(c, k) == b : Boo
 
 def dab.dig_ne(+c: Char, +k: Char, +hd: {Char.is_digit(c) == True{} : Bool}, +hk: {Char.is_digit(k) == False{} : Bool}) -> {Char.is_eq(c, k) == False{} : Bool}:
   dab.dig_ne.at(c, k, Char.is_eq(c, k), {==}, hd, hk)
-
-# Scans: the code's are the spec's
-# -------------------------------
 
 def dab.stops(s: String) -> {Ac.stops(s) == DashAccess.sp_holds(s) : Bool}:
   match s:
@@ -185,7 +165,6 @@ def dab.or3(a: Bool, b: Bool, c: Bool, -d: Bool) -> {Bool.or(Bool.or(a, Bool.or(
             case False{}:
               {==}
 
-# the code's host test is R2's
 def dab.named(+n: String, -p: Maybe<&2, Nat>, +al: List<&2, String>) -> {Ac.host_allowed.of(Ac.HostPort{n, p}, al) == DashAccess.sp_named(n, al) : Bool}:
   %Equal.sym(Bool, Ac.among(n, Ac.loopback()), DashAccess.sp_any_ci(n, Ac.loopback()), dab.among(n, Ac.loopback())) : {Bool.or(_, Ac.among(n, al)) == DashAccess.sp_named(n, al) : Bool}
   %Equal.sym(Bool, Ac.among(n, al), DashAccess.sp_any_ci(n, al), dab.among(n, al)) : {Bool.or(DashAccess.sp_any_ci(n, Ac.loopback()), _) == DashAccess.sp_named(n, al) : Bool}
@@ -205,15 +184,10 @@ def dab.append_nil(s: String) -> {String.append(s, SNil{}) == s : String}:
     case SCon{+c, +t}:
       Equal.cong(String, String, z => SCon{c, z}, String.append(t, SNil{}), t, dab.append_nil(t))
 
-# Numbers
-# -------
-
-# acc is at most 10 acc + d
 def dab.le10(+acc: Nat, +d: Nat) -> {Nat.is_le(acc, Nat.add(Nat.mul(10n, acc), d)) == True{} : Bool}:
   %Equal.sym(Nat, Nat.add(Nat.add(acc, Nat.mul(9n, acc)), d), Nat.add(acc, Nat.add(Nat.mul(9n, acc), d)), LNat.add_assoc(acc, Nat.mul(9n, acc), d)) : {Nat.is_le(acc, _) == True{} : Bool}
   LNat.le_add_right(acc, Nat.add(Nat.mul(9n, acc), d))
 
-# the value after acc is at least acc
 def dab.mono.go(s: String, +acc: Nat) -> {Nat.is_le(acc, DashAccess.sp_value(acc, s)) == True{} : Bool}:
   match s:
     case SNil{}:
@@ -236,7 +210,6 @@ def dab.cap_le.at(b: Bool, +x: Nat, +e: {Nat.is_le(x, 65535n) == b : Bool}) -> {
     case False{}:
       {==}
 
-# the cap stays within 65536
 def dab.cap_le(+x: Nat) -> {Nat.is_le(Ac.cap(x), 65536n) == True{} : Bool}:
   dab.cap_le.at(Nat.is_le(x, 65535n), x, {==})
 
@@ -247,7 +220,6 @@ def dab.cap_ge.at(+b: Bool, +y: Nat, +x: Nat, +e: {Nat.is_le(x, 65535n) == b : B
     case False{}:
       hy
 
-# the cap keeps every bound up to 65536
 def dab.cap_ge(+y: Nat, +x: Nat, +hx: {Nat.is_le(y, x) == True{} : Bool}, +hy: {Nat.is_le(y, 65536n) == True{} : Bool}) -> {Nat.is_le(y, Ac.cap(x)) == True{} : Bool}:
   dab.cap_ge.at(Nat.is_le(x, 65535n), y, x, {==}, hx, hy)
 
@@ -269,7 +241,6 @@ def dab.eq_sound(a: Nat, b: Nat, +e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a =
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, z => 1n+z, p, q, dab.eq_sound(p, q, e))
 
-# a + 1 <= b: a < b
 def dab.lt_of_le(a: Nat, b: Nat, +e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {Nat.is_lt(a, b) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -281,10 +252,6 @@ def dab.lt_of_le(a: Nat, b: Nat, +e: {Nat.is_le(1n+a, b) == True{} : Bool}) -> {
     case 1n+p 1n+q:
       dab.lt_of_le(p, q, e)
 
-# Ports, read forth
-# -----------------
-
-# well-formed digits read as their value
 def dab.digits(s: String, +acc: Nat, +hd: {DashAccess.sp_all_digits(s) == True{} : Bool}, +hv: {Nat.is_le(DashAccess.sp_value(acc, s), 65535n) == True{} : Bool}) -> {Ac.digits(s, acc) == Some{DashAccess.sp_value(acc, s)} : Maybe<&2, Nat>}:
   match s:
     case SNil{}:
@@ -311,7 +278,6 @@ def dab.port.pl(plus: Bool, +c: Char, +t: String, +hd: {DashAccess.sp_all_digits
       %Equal.sym(Bool, Char.is_eq(c, '+'), False{}, dab.dig_ne(c, '+', hc, {==})) : {Ac.port.sign(_, c, t) == Some{DashAccess.sp_value(0n, SCon{c, t})} : Maybe<&2, Nat>}
       dab.num(c, t, hd, hv)
 
-# a well-formed port reads as its value
 def dab.port(+plus: Bool, +ds: String, +ok: {DashAccess.sp_port_ok(Some{DashAccess.SpPort{plus, ds}}) == True{} : Bool}) -> {Ac.port(DashAccess.sp_sign(plus, ds)) == Some{DashAccess.sp_value(0n, ds)} : Maybe<&2, Nat>}:
   match ds:
     case SNil{}:
@@ -322,7 +288,6 @@ def dab.port(+plus: Bool, +ds: String, +ok: {DashAccess.sp_port_ok(Some{DashAcce
       +hv = dab.and_r(DashAccess.sp_all_digits(SCon{c, t}), Nat.is_le(DashAccess.sp_value(0n, SCon{c, t}), 65535n), ok2)
       dab.port.pl(plus, c, t, hd, hv)
 
-# a text without ':' has no last ':'
 def dab.last_none(s: String, +h: {DashAccess.sp_has(s, ':') == False{} : Bool}) -> {Ac.last(s) == None{} : Maybe<&2, Ac.Cut>}:
   match s:
     case SNil{}:
@@ -333,7 +298,6 @@ def dab.last_none(s: String, +h: {DashAccess.sp_has(s, ':') == False{} : Bool}) 
       %Equal.sym(Bool, Char.is_eq(c, ':'), False{}, dab.or_l(Char.is_eq(c, ':'), DashAccess.sp_has(t, ':'), h2)) : {Ac.last.here(_, t) == None{} : Maybe<&2, Ac.Cut>}
       {==}
 
-# digits hold no ':'
 def dab.digits_nocolon(s: String, +hd: {DashAccess.sp_all_digits(s) == True{} : Bool}) -> {DashAccess.sp_has(s, ':') == False{} : Bool}:
   match s:
     case SNil{}:
@@ -349,7 +313,6 @@ def dab.sign_nocolon(plus: Bool, +ds: String, +hd: {DashAccess.sp_all_digits(ds)
     case False{}:
       dab.digits_nocolon(ds, hd)
 
-# the last ':' is the one before the port
 def dab.last_any(+n: String, +p: String, +np: {Ac.last(p) == None{} : Maybe<&2, Ac.Cut>}) -> {Ac.last(String.append(n, SCon{':', p})) == Some{Ac.Cut{n, p}} : Maybe<&2, Ac.Cut>}:
   match n:
     case SNil{}:
@@ -359,7 +322,6 @@ def dab.last_any(+n: String, +p: String, +np: {Ac.last(p) == None{} : Maybe<&2, 
       %Equal.sym(Maybe<&2, Ac.Cut>, Ac.last(String.append(t, SCon{':', p})), Some{Ac.Cut{t, p}}, dab.last_any(t, p, np)) : {Ac.last.at(c, String.append(t, SCon{':', p}), _) == Some{Ac.Cut{SCon{c, t}, p}} : Maybe<&2, Ac.Cut>}
       {==}
 
-# an inside without ']' closes at the ']' after it
 def dab.close_app(i: String, +r: String, +h: {DashAccess.sp_has(i, ']') == False{} : Bool}) -> {Ac.close(String.append(i, SCon{']', r})) == Some{Ac.Cut{String.append(i, "]"), r}} : Maybe<&2, Ac.Cut>}:
   match i:
     case SNil{}:
@@ -370,9 +332,6 @@ def dab.close_app(i: String, +r: String, +h: {DashAccess.sp_has(i, ']') == False
       %Equal.sym(Maybe<&2, Ac.Cut>, Ac.close(x), Some{Ac.Cut{String.append(t, "]"), r}}, dab.close_app(t, r, dab.or_r(Char.is_eq(c, ']'), DashAccess.sp_has(t, ']'), h2))) : {Ac.close.at(Char.is_eq(c, ']'), c, x, _) == Some{Ac.Cut{SCon{c, String.append(t, "]")}, r}} : Maybe<&2, Ac.Cut>}
       %Equal.sym(Bool, Char.is_eq(c, ']'), False{}, dab.or_l(Char.is_eq(c, ']'), DashAccess.sp_has(t, ']'), h2)) : {Ac.close.at(_, c, x, Some{Ac.Cut{String.append(t, "]"), r}}) == Some{Ac.Cut{SCon{c, String.append(t, "]")}, r}} : Maybe<&2, Ac.Cut>}
       {==}
-
-# Authorities, read forth
-# -----------------------
 
 def dab.after_port(+n: String, p: Maybe<&2, DashAccess.SpPort>, +ok: {DashAccess.sp_port_ok(p) == True{} : Bool}) -> {Ac.after(n, DashAccess.sp_port_text(p)) == Ac.HostPort{n, DashAccess.sp_port_of(p)} : Ac.Authority}:
   match p:
@@ -429,7 +388,6 @@ def dab.split_parts(a: DashAccess.SpAuth, +hs: {Ac.stops(DashAccess.sp_spell(a))
       %Equal.sym(Maybe<&2, Ac.Cut>, Ac.close(r), Some{Ac.Cut{String.append(i, "]"), DashAccess.sp_port_text(p)}}, dab.close_app(i, DashAccess.sp_port_text(p), hi)) : {Ac.bracket(Ac.cons('[', _)) == Ac.HostPort{SCon{'[', String.append(i, "]")}, DashAccess.sp_port_of(p)} : Ac.Authority}
       dab.after_port(SCon{'[', String.append(i, "]")}, p, hq)
 
-# a well-formed authority reads as its host and port
 def dab.split_spell(+a: DashAccess.SpAuth, +ok: {DashAccess.sp_well(a) == True{} : Bool}) -> {Ac.split(DashAccess.sp_spell(a)) == Ac.HostPort{DashAccess.sp_name(a), DashAccess.sp_port(a)} : Ac.Authority}:
   +ok2 = ok
   +hn = dab.not_t(DashAccess.sp_holds(DashAccess.sp_spell(a)), dab.and_l(Bool.not(DashAccess.sp_holds(DashAccess.sp_spell(a))), DashAccess.sp_well.parts(a), ok2))
@@ -437,12 +395,6 @@ def dab.split_spell(+a: DashAccess.SpAuth, +ok: {DashAccess.sp_well(a) == True{}
   +hs = Equal.trans(Bool, Ac.stops(DashAccess.sp_spell(a)), DashAccess.sp_holds(DashAccess.sp_spell(a)), False{}, dab.stops(DashAccess.sp_spell(a)), hn)
   dab.split_parts(a, hs, hp)
 
-
-# Ports, read back
-# ----------------
-
-# what the digits read from s after acc are: all digits, and below 65536
-# only their value; never below acc (acc at most 65536)
 def dab.DgP(s: String, +acc: Nat, m: Maybe<&2, Nat>) -> Type:
   match m:
     case None{}:
@@ -487,7 +439,6 @@ def dab.dig_inv(s: String, +acc: Nat, +hacc: {Nat.is_le(acc, 65536n) == True{} :
       +x = Nat.add(Nat.mul(10n, acc), Ac.digit(c))
       dab.dg.step(c, t, acc, hacc, Char.is_digit(c), {==}, Ac.digits(t, Ac.cap(x)), dab.dig_inv(t, Ac.cap(x), dab.cap_le(x)))
 
-# what num reads from s: one or more digits worth at most 65535
 def dab.NP(s: String, m: Maybe<&2, Nat>) -> Type:
   match m:
     case None{}:
@@ -527,7 +478,6 @@ def dab.num_inv(+s: String) -> dab.NP(s, Ac.num(s)):
     case SCon{+c, +t}:
       dab.np.digits(SCon{c, t}, {==}, Ac.digits(SCon{c, t}, 0n), dab.dig_inv(SCon{c, t}, 0n, {==}))
 
-# what port reads from q: an optional '+', then a well-formed port
 def dab.PP(q: String, m: Maybe<&2, Nat>) -> Type:
   match m:
     case None{}:
@@ -563,10 +513,6 @@ def dab.port_inv(+q: String) -> dab.PP(q, Ac.port(q)):
     case SCon{+c, +t}:
       dab.pp.sign(Char.is_eq(c, '+'), c, t, {==})
 
-# Cuts, read back
-# ---------------
-
-# what close cut: the inside, ']' and the rest
 def dab.CP(t: String, m: Maybe<&2, Ac.Cut>) -> Type:
   match m:
     case None{}:
@@ -598,7 +544,6 @@ def dab.close_inv(t: String) -> dab.CP(t, Ac.close(t)):
     case SCon{+c, +u}:
       dab.cp.cons(c, u, Char.is_eq(c, ']'), {==}, Ac.close(u), dab.close_inv(u))
 
-# what last cut: the text before the last ':', and after it
 def dab.LP(s: String, m: Maybe<&2, Ac.Cut>) -> Type:
   match m:
     case None{}:
@@ -631,10 +576,6 @@ def dab.last_inv(s: String) -> dab.LP(s, Ac.last(s)):
     case SCon{+c, +t}:
       dab.lp.at(c, t, Ac.last(t), dab.last_inv(t))
 
-# Authorities, read back
-# ----------------------
-
-# what split read: the writing of a well-formed authority
 def dab.SP(s: String, a: Ac.Authority) -> Type:
   match a:
     case Ac.HostPort{+n, +p}:
@@ -642,8 +583,6 @@ def dab.SP(s: String, a: Ac.Authority) -> Type:
     case Ac.NoAuthority{}:
       Unit
 
-# a witness: s is its writing, s holds no forbidden char, its parts are
-# well formed
 def dab.sp.mk(-s: String, +w: DashAccess.SpAuth, +es: {s == DashAccess.sp_spell(w) : String}, +hn: {DashAccess.sp_holds(s) == False{} : Bool}, +hp: {DashAccess.sp_well.parts(w) == True{} : Bool}) -> Sigma<&1, &1, DashAccess.SpAuth, w2 => {s == DashAccess.sp_spell(w2) : String} & {DashAccess.sp_well(w2) == True{} : Bool}>:
   +es2 = es
   +hn2 = Equal.trans(Bool, DashAccess.sp_holds(DashAccess.sp_spell(w)), DashAccess.sp_holds(s), False{}, Equal.cong(String, Bool, z => DashAccess.sp_holds(z), DashAccess.sp_spell(w), s, Equal.sym(String, s, DashAccess.sp_spell(w), es2)), hn)
@@ -655,7 +594,6 @@ def dab.has_of_colons(+h: String, +e: {Ac.colons(h) == False{} : Bool}) -> {Dash
 def dab.holds_of_stops(+s: String, +e: {Ac.stops(s) == False{} : Bool}) -> {DashAccess.sp_holds(s) == False{} : Bool}:
   Equal.trans(Bool, DashAccess.sp_holds(s), Ac.stops(s), False{}, Equal.sym(Bool, Ac.stops(s), DashAccess.sp_holds(s), dab.stops(s)), e)
 
-# a bracketed reading with a port
 def dab.si.wp(-t: String, +i: String, -d: Char, -q: String, +et: {t == String.append(i, SCon{']', SCon{d, q}}) : String}, ed: {d == ':' : Char}, hn: {DashAccess.sp_holds(SCon{'[', t}) == False{} : Bool}, +hi: {DashAccess.sp_has(i, ']') == False{} : Bool}, -n: String, m: Maybe<&2, Nat>, pp: dab.PP(q, m)) -> dab.SP(SCon{'[', t}, Ac.with_port(n, m)):
   match m:
     case None{}:
@@ -674,7 +612,6 @@ def dab.si.colon(kd: Bool, +d: Char, +q: String, +ekd: {Char.is_eq(d, ':') == kd
     case False{}:
       Unit{}
 
-# a bracketed reading: nothing, or ':' and a port, after the ']'
 def dab.si.after(-t: String, +i: String, r: String, +n: String, +et: {t == String.append(i, SCon{']', r}) : String}, hn: {DashAccess.sp_holds(SCon{'[', t}) == False{} : Bool}, +hi: {DashAccess.sp_has(i, ']') == False{} : Bool}) -> dab.SP(SCon{'[', t}, Ac.after(n, r)):
   match r:
     case SNil{}:
@@ -692,7 +629,6 @@ def dab.si.br(-t: String, m: Maybe<&2, Ac.Cut>, cp: dab.CP(t, m), +hn: {DashAcce
           (+i, (ex, (et, hi))) = cp
           dab.si.after(t, i, r, SCon{'[', x}, et, hn, hi)
 
-# a host that is not bracketed, starting where the text starts
 def dab.si.hostok(+h: String, -c: Char, -t: String, -y: String, +ek: {Char.is_eq(c, '[') == False{} : Bool}, eh: {SCon{c, t} == String.append(h, y) : String}, he: {String.is_empty(h) == False{} : Bool}, hc: {Ac.colons(h) == False{} : Bool}) -> {DashAccess.sp_plain_ok(h) == True{} : Bool}:
   match h:
     case SNil{}:
@@ -755,16 +691,12 @@ def dab.si.ok(kb: Bool, +c: Char, +t: String, +ekb: {Ac.stops(SCon{c, t}) == kb 
     case False{}:
       dab.si.form(Char.is_eq(c, '['), c, t, {==}, dab.holds_of_stops(SCon{c, t}, ekb))
 
-# every text the code reads as an authority is a well-formed writing
 def dab.split_inv(s: String) -> dab.SP(s, Ac.split(s)):
   match s:
     case SNil{}:
       Unit{}
     case SCon{+c, +t}:
       dab.si.ok(Ac.stops(SCon{c, t}), c, t, {==})
-
-# Origins
-# -------
 
 def dab.scheme.of(x: Bool, y: Bool) -> {Ac.scheme.of(x, y) == DashAccess.sp_scheme.at(x, 80n, DashAccess.sp_scheme.at(y, 443n, None{})) : Maybe<&2, Nat>}:
   match x:
@@ -777,7 +709,6 @@ def dab.scheme.of(x: Bool, y: Bool) -> {Ac.scheme.of(x, y) == DashAccess.sp_sche
         case False{}:
           {==}
 
-# the code's default port is the spec's
 def dab.scheme(+sc: String) -> {Ac.scheme(sc) == DashAccess.sp_scheme(sc) : Maybe<&2, Nat>}:
   %dab.same(sc, "http") : {Ac.scheme.of(Ac.same(sc, "http"), Ac.same(sc, "https")) == DashAccess.sp_scheme.at(_, 80n, DashAccess.sp_scheme.at(DashAccess.sp_ci(sc, "https"), 443n, None{})) : Maybe<&2, Nat>}
   %dab.same(sc, "https") : {Ac.scheme.of(Ac.same(sc, "http"), Ac.same(sc, "https")) == DashAccess.sp_scheme.at(Ac.same(sc, "http"), 80n, DashAccess.sp_scheme.at(_, 443n, None{})) : Maybe<&2, Nat>}
@@ -794,7 +725,6 @@ def dab.none_some(-G: Type, -d: Nat, +e: {None{} == Some{d} : Maybe<&2, Nat>}) -
   %e : dab.MN.If(_, G)
   Unit{}
 
-# a char that lowers to k is no ':' when k is none
 def dab.cn.c(+c: Char, +k: Char, kc: Bool, +ekc: {Char.is_eq(c, ':') == kc : Bool}, +el: {Char.is_eq(Char.to_lower(c), k) == True{} : Bool}, +nk: {Char.is_eq(k, ':') == False{} : Bool}) -> {Char.is_eq(c, ':') == False{} : Bool}:
   match kc:
     case False{}:
@@ -806,7 +736,6 @@ def dab.cn.c(+c: Char, +k: Char, kc: Bool, +ekc: {Char.is_eq(c, ':') == kc : Boo
       +e2 = Equal.trans(Bool, Char.is_eq(':', ':'), Char.is_eq(k, ':'), False{}, Equal.cong(Char, Bool, z => Char.is_eq(z, ':'), ':', k, ek), nk)
       dab.absurdT({Char.is_eq(c, ':') == False{} : Bool}, e2)
 
-# a text equal, but for case, to one without ':' holds none
 def dab.cn(sc: String, lw: String, +e: {LawsBase.text_same(DashAccess.sp_lower(sc), lw) == True{} : Bool}, +nw: {DashAccess.sp_has(lw, ':') == False{} : Bool}) -> {DashAccess.sp_has(sc, ':') == False{} : Bool}:
   match sc lw:
     case SNil{} SNil{}:
@@ -832,11 +761,9 @@ def dab.sn(+sc: String, -d: Nat, k1: Bool, +e1: {DashAccess.sp_ci(sc, "http") ==
         case False{}:
           dab.none_some({DashAccess.sp_has(sc, ':') == False{} : Bool}, d, e)
 
-# a scheme with a default port holds no ':'
 def dab.scheme_nocolon(+sc: String, -d: Nat, +e: {DashAccess.sp_scheme(sc) == Some{d} : Maybe<&2, Nat>}) -> {DashAccess.sp_has(sc, ':') == False{} : Bool}:
   dab.sn(sc, d, DashAccess.sp_ci(sc, "http"), {==}, DashAccess.sp_ci(sc, "https"), {==}, e)
 
-# an origin as written cuts at the "://" after its scheme
 def dab.sep_text(sc: String, +x: String, +h: {DashAccess.sp_has(sc, ':') == False{} : Bool}) -> {Ac.sep(String.append(sc, SCon{':', SCon{'/', SCon{'/', x}}})) == Some{Ac.Cut{sc, x}} : Maybe<&2, Ac.Cut>}:
   match sc:
     case SNil{}:
@@ -848,7 +775,6 @@ def dab.sep_text(sc: String, +x: String, +h: {DashAccess.sp_has(sc, ':') == Fals
       %Equal.sym(Bool, Char.is_eq(c, ':'), False{}, dab.or_l(Char.is_eq(c, ':'), DashAccess.sp_has(t, ':'), h2)) : {Ac.sep.at(_, c, r, Some{Ac.Cut{t, x}}) == Some{Ac.Cut{SCon{c, t}, x}} : Maybe<&2, Ac.Cut>}
       {==}
 
-# what the "://" cut read: scheme, "://", the rest
 def dab.SepP(o: String, m: Maybe<&2, Ac.Cut>) -> Type:
   match m:
     case None{}:
@@ -909,7 +835,6 @@ def dab.se.at(kc: Bool, +c: Char, +t: String, +ekc: {Char.is_eq(c, ':') == kc : 
     case False{}:
       dab.se.cons(c, t, m, ih)
 
-# every cut origin is scheme "://" rest
 def dab.sep_inv(o: String) -> dab.SepP(o, Ac.sep(o)):
   match o:
     case SNil{}:

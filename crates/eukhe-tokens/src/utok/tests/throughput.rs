@@ -4,8 +4,6 @@ use crate::utok::Encoding;
 
 const TARGET_BYTES: usize = 2 << 20;
 
-/// English prose and Rust code: this crate's own sources (doc comments and
-/// code), repeated to 2 MiB.
 fn english_code() -> String {
   let sources = [
     include_str!("../bpe.rs"),
@@ -32,9 +30,6 @@ fn english_code() -> String {
   text
 }
 
-/// Synthetic CJK: Han ideographs drawn from the first 2,500 of the URO block
-/// (the low range holds many common characters) by a splitmix64 stream,
-/// with a full-width comma or full stop every 8–23 characters.
 fn cjk() -> String {
   let mut state = 0x00c0_ffee_u64;
   let mut next = || {

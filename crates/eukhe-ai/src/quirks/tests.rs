@@ -40,18 +40,12 @@ const QUERY: Query<'static> = Query {
   host: Some("host"),
 };
 
-/// Every model of the compiled catalog.
 pub(super) fn catalog<'a>() -> impl Iterator<Item = &'a Model> {
   crate::models_generated::MODELS
     .values()
     .flat_map(|models| models.values())
 }
 
-/// Loading the shipped rulebook leaves the catalog check to this test:
-/// every process that sends a request loads it, and the check asks the core
-/// about each catalog model (~0.7 s of each `eukhe -p` start). The first
-/// load in this process (nextest runs each test in its own) takes a small
-/// part of what the check alone takes.
 #[test]
 fn the_shipped_rulebook_compiles() {
   let started = Instant::now();
@@ -67,8 +61,6 @@ fn the_shipped_rulebook_compiles() {
   );
 }
 
-/// Two families that both match a model of the compiled catalog do not
-/// pass the catalog check: no family wins by its id.
 #[test]
 fn families_that_overlap_on_a_catalog_model_are_rejected() {
   let book = Rulebook::from_json(
@@ -93,8 +85,6 @@ fn families_that_overlap_on_a_catalog_model_are_rejected() {
   );
 }
 
-/// A model outside the catalog that two shipped families match names no
-/// family, so neither family's directives apply.
 #[test]
 fn a_model_two_shipped_families_match_names_no_family() {
   let both = model(
@@ -130,10 +120,6 @@ fn a_model_two_shipped_families_match_names_no_family() {
   );
 }
 
-/// The compiled core's verdicts come back as the errors of their rules:
-/// an unknown directive, and a clash that names the rule and the first
-/// later rule of its layer, target and directive with another value (a
-/// value parsed here: `20` and `20` are one value).
 #[test]
 fn the_core_names_an_unknown_directive_and_a_clash() {
   let errors = compile(&[
@@ -381,11 +367,6 @@ fn a_host_of_scope_capabilities_sets_only_capability_directives() {
   );
 }
 
-/// The capability hosts of the shipped rulebook change no wire setting:
-/// provider `openai` behind a loopback URL keeps the loopback settings, and
-/// a llama.cpp provider on a LAN address gets no host settings, as before
-/// the capability rules; both keep their capability endpoints where they
-/// had them.
 #[test]
 fn the_shipped_capability_hosts_keep_the_wire_settings() {
   let openai_local = model(
@@ -545,9 +526,6 @@ fn prefix_bound_claude_models_deny_native_forced_tool_choice() {
   assert_eq!(Quirks::of(&opus).tool_choice_native(), Some(false));
 }
 
-/// `stops_output_at_window` holds for Claude 4.5 and later on the Claude
-/// API only: not for older Claude there, not for the same model on
-/// Bedrock, and not on a gateway that shares the Claude API's model ids.
 #[test]
 fn claude_4_5_and_later_stop_at_the_window_on_the_claude_api_only() {
   let stops = |api: &str, provider: &str, id: &str, url: &str| {
@@ -584,10 +562,6 @@ fn claude_4_5_and_later_stop_at_the_window_on_the_claude_api_only() {
   );
 }
 
-/// The shipped Qwen families split at the revision 3.8 (omp's class
-/// `qwen`, `revision ">=3.8"`): the revision follows `qwen` in the bare
-/// name; a size (`8b`) is not a revision, and an id with no revision is
-/// below 3.8.
 #[test]
 fn the_shipped_qwen_families_split_at_the_revision_3_8() {
   let book = Rulebook::shipped();
@@ -656,10 +630,6 @@ fn a_bad_revision_range_an_undefined_tier_family_and_a_bad_ladder_do_not_compile
   );
 }
 
-/// The provider-id checks the host rules replaced, kept here only as their
-/// oracle: every model of the compiled catalog gets the old answer (the
-/// compound tool-call ids over the three Responses APIs, the lists of
-/// which depended on the API).
 #[test]
 fn the_shipped_host_rules_give_the_former_provider_checks() {
   let flag = eukhe_bend::rules::model_facts::flag;
@@ -701,9 +671,6 @@ fn the_shipped_host_rules_give_the_former_provider_checks() {
   }
 }
 
-/// A family takes what the families it is outside leave: a model one of
-/// them matches is theirs alone; an `outside` naming no family, or a
-/// family that is itself outside others, does not compile.
 #[test]
 fn a_family_outside_others_takes_only_what_they_leave() {
   let book = Rulebook::from_json(
@@ -762,11 +729,6 @@ fn a_family_outside_others_takes_only_what_they_leave() {
   );
 }
 
-/// The Anthropic thinking forms of the shipped catalog: `thinking.display`
-/// on adaptive Claude 4.7 and later only, budget thinking with an effort on
-/// Opus 4.5, `between_tools` as Sonnet 5.5's off and an explicit `disabled`
-/// as Haiku 5.5's
-/// (`compat.supportsBetweenToolsThinking`, `compat.disabledThinking`).
 #[test]
 fn the_shipped_anthropic_thinking_forms_follow_omp() {
   let api = "anthropic-messages";

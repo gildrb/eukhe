@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW all_fills
-
 import Base
 import ../../bend/model_roles.bend as Mr
 import ../../laws/model_roles.bend as ModelRoles

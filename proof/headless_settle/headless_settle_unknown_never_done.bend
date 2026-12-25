@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW headless_settle_unknown_never_done
-#
-# PROOF: whatever comes before it, a failed pending-work read makes the
-# run pending (hs.stays).
-
 import Base
 import ../../laws/headless_settle.bend as HeadlessSettle
 import ./base.bend as LAHeadlessSettle

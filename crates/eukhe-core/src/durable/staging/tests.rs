@@ -3,10 +3,8 @@ use std::time::Duration;
 
 use super::*;
 
-/// The bound of the rule (`bend/staging.bend` `day`): a day.
 const STALE_AFTER: Duration = Duration::from_hours(24);
 
-/// Set the modification time of `path` to `age` ago.
 fn age(path: &Path, age: Duration) {
   File::open(path)
     .expect("open")
@@ -14,7 +12,6 @@ fn age(path: &Path, age: Duration) {
     .expect("set times");
 }
 
-/// A fresh staging directory for the session `name` under `sessions`.
 fn staging(sessions: &Path, name: &str, kind: StagingKind) -> PathBuf {
   let (parent, staging) = staging_dir(&sessions.join(name), kind).expect("staging dir");
   assert_eq!(parent, sessions);
@@ -22,7 +19,6 @@ fn staging(sessions: &Path, name: &str, kind: StagingKind) -> PathBuf {
   staging
 }
 
-/// The entry names of `dir`, sorted.
 fn names(dir: &Path) -> Vec<String> {
   let mut names: Vec<String> = std::fs::read_dir(dir)
     .expect("read dir")
@@ -57,7 +53,6 @@ fn sweeps_only_staging_dirs_and_tombstones_untouched_past_the_bound() {
     .expect("a bound above an hour");
   let id = "0123456789abcdef0123456789abcdef";
 
-  // Crash leftovers: no entry and the directory changed within the bound.
   let stale_import = staging(&sessions, "s1", StagingKind::Import);
   std::fs::write(stale_import.join("main.jsonl"), "{}\n").expect("main");
   age(&stale_import.join("main.jsonl"), stale);
@@ -70,7 +65,6 @@ fn sweeps_only_staging_dirs_and_tombstones_untouched_past_the_bound() {
   age(&stale_tombstone.join("main.jsonl"), stale);
   age(&stale_tombstone, stale);
 
-  // Builds and deletes that may still run.
   let fresh = staging(&sessions, "s3", StagingKind::Import);
   let young_fork = staging(&sessions, "s4", StagingKind::Fork);
   age(&young_fork, young);
@@ -81,7 +75,6 @@ fn sweeps_only_staging_dirs_and_tombstones_untouched_past_the_bound() {
   std::fs::create_dir(&young_tombstone).expect("tombstone");
   age(&young_tombstone, young);
 
-  // Everything else, as old as the leftovers.
   let elsewhere = dir.path().join("elsewhere");
   std::fs::create_dir(&elsewhere).expect("elsewhere");
   age(&elsewhere, stale);
@@ -142,8 +135,6 @@ fn stale() -> Duration {
   STALE_AFTER + Duration::from_hours(1)
 }
 
-/// Before the fix, `std::fs::rename` replaced an empty directory at the
-/// target.
 #[tokio::test]
 async fn publish_never_replaces_an_entry_at_the_target() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -162,8 +153,6 @@ async fn publish_never_replaces_an_entry_at_the_target() {
   );
 }
 
-/// Before the fix, age was the only evidence: a build older than a day
-/// lost its staging directory under it.
 #[test]
 fn a_held_staging_dir_is_never_swept() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -180,7 +169,6 @@ fn a_held_staging_dir_is_never_swept() {
     (Vec::<PathBuf>::new(), true)
   );
 
-  // Its process died: the lock file stays, nobody holds it.
   let lock_file = lock_path(&staging);
   drop(lock);
   std::fs::write(&lock_file, "").expect("a left lock file");
@@ -191,8 +179,6 @@ fn a_held_staging_dir_is_never_swept() {
   );
 }
 
-/// Before the fix, the sweep looked only at the direct entries of the
-/// sessions directory.
 #[test]
 fn sweeps_leftovers_at_every_depth_it_owns() {
   let dir = tempfile::tempdir().expect("tempdir");
@@ -204,14 +190,12 @@ fn sweeps_leftovers_at_every_depth_it_owns() {
   let leftover = deep.join(format!(".c1.import-{ID}"));
   std::fs::create_dir(&leftover).expect("leftover");
   age(&leftover, stale());
-  // A storage is never entered, whatever it holds.
   let storage = artifacts.join("parent").join("s2");
   std::fs::create_dir(&storage).expect("storage");
   std::fs::write(storage.join("main.jsonl"), "{}\n").expect("main");
   let inside = storage.join(format!(".x.fork-{ID}"));
   std::fs::create_dir(&inside).expect("inside");
   age(&inside, stale());
-  // A lock file whose directory is gone: stale and free, then young.
   let orphan = sessions.join(format!(".s3.fork-{ID}.lock"));
   std::fs::write(&orphan, "").expect("orphan");
   age(&orphan, stale());

@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW limits_entry_tag_anywhere
-#
-# PROOF: the fields spelled before the unknown tag read back
-# (limits_entry_answers' lpe lemmas); the unknown tag reads as no value
-# (BE.be.nat, then the decoder's case past the known ones); no value at
-# any stage carries through every later stage to no request, which the
-# entry answers with the error form. A preset's limit: the list's count
-# reads back, the presets before it read back, its limits read as no
-# value, so the list does (ltw.items, by induction on the presets).
-
 import Base
 import ../../bend/budget.bend as B
 import ../../bend/limits.bend as L
@@ -21,9 +11,6 @@ import ../budget/base/entry.bend as BE
 import ./limits_entry_answers.bend as PEntryAnswers
 import ./limits_entry_unknown_tag.bend as PUnknownTag
 
-# Maybe
-# -----
-
 def ltw.MIf(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
   match m:
     case None{}:
@@ -31,7 +18,6 @@ def ltw.MIf(-A: Data, m: Maybe<&2, A>, G: Type) -> Type:
     case Some{x}:
       G
 
-# None is no Some
 def ltw.none_some(-A: Data, -b: A, -G: Type, e: {None{} == Some{b} : Maybe<&2, A>}) -> G:
   %e : ltw.MIf(A, _, G)
   Unit{}
@@ -43,12 +29,8 @@ def ltw.get(-A: Data, m: Maybe<&2, A>, z: A) -> A:
     case Some{x}:
       x
 
-# Some is one to one
 def ltw.some_inj(-A: Data, +a: A, -b: A, e: {Some{a} == Some{b} : Maybe<&2, A>}) -> {a == b : A}:
   Equal.cong(Maybe<&2, A>, A, m => ltw.get(A, m, a), Some{a}, Some{b}, e)
-
-# An unknown tag reads as no value
-# --------------------------------
 
 def ltw.kind(+m: Nat, +rest: String, f: {LawsBase.wire_fits(6n+m) == True{} : Bool}) -> {Wr.Bad{} == FL.get_kind(Wr.put_nat(6n+m, rest)) : Wr.Dec<L.Run>}:
   %BE.be.nat(6n+m, rest, f) : {Wr.Bad{} == FL.get_kind.n(_) : Wr.Dec<L.Run>}
@@ -62,7 +44,6 @@ def ltw.val(+m: Nat, +rest: String, f: {LawsBase.wire_fits(3n+m) == True{} : Boo
   %BE.be.nat(3n+m, rest, f) : {Wr.Bad{} == FL.get_val.n(_) : Wr.Dec<L.Val>}
   {==}
 
-# limits cut at a dimension whose tag reads as no value read as none
 def ltw.lims(l: L.Lims, d: B.Dim, +bad: String, h: {Limits.sp_fit_lims(l) == True{} : Bool}, hb: {Wr.Bad{} == FL.get_val(bad) : Wr.Dec<L.Val>}) -> {Wr.Bad{} == FL.get_lims(Limits.sp_w_lims_cut(l, d, bad)) : Wr.Dec<L.Lims>}:
   match l:
     case L.Lims{+c, +k, +m, +n, +r}:
@@ -121,10 +102,6 @@ def ltw.lims(l: L.Lims, d: B.Dim, +bad: String, h: {Limits.sp_fit_lims(l) == Tru
           %hb : {Wr.Bad{} == FL.get_lims.r(c, k, m, n, _) : Wr.Dec<L.Lims>}
           {==}
 
-# The presets
-# -----------
-
-# the item loop on what a cut of the presets spells, if any
 def ltw.items_dec(r: Maybe<&2, String>, n: Nat) -> Maybe<&2, Wr.Dec<List<&2, L.Lims>>>:
   match r:
     case None{}:
@@ -132,7 +109,6 @@ def ltw.items_dec(r: Maybe<&2, String>, n: Nat) -> Maybe<&2, Wr.Dec<List<&2, L.L
     case Some{s}:
       Some{LawsBase.wire_items(~L.Lims, ~FL.get_lims, n, s)}
 
-# no list, if the cut spells anything
 def ltw.items_bad(r: Maybe<&2, String>) -> Maybe<&2, Wr.Dec<List<&2, L.Lims>>>:
   match r:
     case None{}:
@@ -140,8 +116,6 @@ def ltw.items_bad(r: Maybe<&2, String>) -> Maybe<&2, Wr.Dec<List<&2, L.Lims>>>:
     case Some{s}:
       Some{Wr.Bad{}}
 
-# a preset before the cut reads back, so the loop reads no list as the
-# loop after it does
 def ltw.items_step(r: Maybe<&2, String>, +h: L.Lims, +n: Nat, fh: {Limits.sp_fit_lims(h) == True{} : Bool}, ih: {ltw.items_dec(r, n) == ltw.items_bad(r) : Maybe<&2, Wr.Dec<List<&2, L.Lims>>>}) -> {ltw.items_dec(Limits.sp_w_items_cut.then(h, r), 1n+n) == ltw.items_bad(Limits.sp_w_items_cut.then(h, r)) : Maybe<&2, Wr.Dec<List<&2, L.Lims>>>}:
   match r:
     case None{}:
@@ -152,8 +126,6 @@ def ltw.items_step(r: Maybe<&2, String>, +h: L.Lims, +n: Nat, fh: {Limits.sp_fit
       %Equal.sym(Wr.Dec<List<&2, L.Lims>>, LawsBase.wire_items(~L.Lims, ~FL.get_lims, n, s), Wr.Bad{}, e) : {Some{LawsBase.wire_items.cons(L.Lims, h, _)} == Some{Wr.Bad{}} : Maybe<&2, Wr.Dec<List<&2, L.Lims>>>}
       {==}
 
-# presets cut at the j-th one's limit whose tag reads as no value read
-# as no list
 def ltw.items(ps: List<&2, L.Lims>, j: Nat, +d: B.Dim, +bad: String, fp: {Limits.sp_fit_limss(ps) == True{} : Bool}, hb: {Wr.Bad{} == FL.get_val(bad) : Wr.Dec<L.Val>}) -> {ltw.items_dec(Limits.sp_w_items_cut(ps, j, d, bad), List.length(&2, L.Lims, ps)) == ltw.items_bad(Limits.sp_w_items_cut(ps, j, d, bad)) : Maybe<&2, Wr.Dec<List<&2, L.Lims>>>}:
   match ps:
     case Nil{}:
@@ -170,10 +142,6 @@ def ltw.items(ps: List<&2, L.Lims>, j: Nat, +d: B.Dim, +bad: String, fp: {Limits
           +ft = BE.be.and_r(Limits.sp_fit_lims(h), Limits.sp_fit_limss(t), h0)
           ltw.items_step(Limits.sp_w_items_cut(t, i, d, bad), h, List.length(&2, L.Lims, t), fh, ltw.items(t, i, d, bad, ft, hb))
 
-# The requests
-# ------------
-
-# a fill's head reads back; the fill goes on at its limits set
 def ltw.fill_head(+t: L.Toggle, +k: L.Run, +a: L.Auth, +x: String) -> {FL.ffi.got(FL.get_fill.set(t, k, a, FL.get_lims(x))) == FL.ffi(Limits.sp_w_fill_head(t, k, a, x)) : String}:
   +g = FL.ffi.got(FL.get_fill.set(t, k, a, FL.get_lims(x)))
   %BE.be.nat(0n, Wr.put_bool(Limits.sp_on(t), Wr.put_nat(Limits.sp_kind_tag(k), Wr.put_nat(Limits.sp_auth_tag(a), x))), {==}) : {g == FL.ffi.got(FL.get_req.n(_)) : String}
@@ -182,8 +150,6 @@ def ltw.fill_head(+t: L.Toggle, +k: L.Run, +a: L.Auth, +x: String) -> {FL.ffi.go
   %PEntryAnswers.lpe.auth(a, x) : {g == FL.ffi.got(FL.get_fill.a(t, k, _)) : String}
   {==}
 
-# a fill cut in its j-th preset: the count and the presets before it read
-# back, the cut preset reads as no list
 def ltw.fill_ps(r: Maybe<&2, String>, +t: L.Toggle, +k: L.Run, +a: L.Auth, +set: L.Lims, +n: Nat, +s: String, fs: {Limits.sp_fit_lims(set) == True{} : Bool}, fc: {LawsBase.wire_fits(n) == True{} : Bool}, ih: {ltw.items_dec(r, n) == ltw.items_bad(r) : Maybe<&2, Wr.Dec<List<&2, L.Lims>>>}, at: {Limits.sp_w_fill_cut.ps(t, k, a, set, n, r) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match r:
     case None{}:
@@ -198,7 +164,6 @@ def ltw.fill_ps(r: Maybe<&2, String>, +t: L.Toggle, +k: L.Run, +a: L.Auth, +set:
       %Equal.sym(Wr.Dec<List<&2, L.Lims>>, LawsBase.wire_items(~L.Lims, ~FL.get_lims, n, u), Wr.Bad{}, e) : {FL.ffi.got(FL.get_fill.ps(t, k, a, set, _)) == Wr.err("limits: malformed request") : String}
       {==}
 
-# a fill
 def ltw.fill(p: Limits.Spot, +t: L.Toggle, +k: L.Run, +a: L.Auth, +set: L.Lims, +ps: List<&2, L.Lims>, +own: L.Lims, +m: Nat, +rest: String, +s: String, fit: {Limits.sp_fit_req(FL.QFill{t, k, a, set, ps, own}) == True{} : Bool}, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_fill_cut(p, t, k, a, set, ps, own, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:
@@ -258,7 +223,6 @@ def ltw.fill(p: Limits.Spot, +t: L.Toggle, +k: L.Run, +a: L.Auth, +set: L.Lims, 
       %ltw.lims(own, d, Wr.put_nat(3n+m, rest), fo, ltw.val(m, rest, fu)) : {FL.ffi.got(FL.get_fill.own(t, k, a, set, ps, _)) == Wr.err("limits: malformed request") : String}
       {==}
 
-# a request with no tag but its own
 def ltw.only(p: Limits.Spot, +m: Nat, +rest: String, +s: String, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_only_cut(p, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:
@@ -277,7 +241,6 @@ def ltw.only(p: Limits.Spot, +m: Nat, +rest: String, +s: String, fu: {LawsBase.w
     case Limits.InOwn{d}:
       ltw.none_some(String, s, {FL.ffi(s) == Wr.err("limits: malformed request") : String}, at)
 
-# a profile
 def ltw.profile(p: Limits.Spot, +k: L.Run, -a: L.Auth, +m: Nat, +rest: String, +s: String, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_req_cut(FL.QProfile{k, a}, p, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:
@@ -298,7 +261,6 @@ def ltw.profile(p: Limits.Spot, +k: L.Run, -a: L.Auth, +m: Nat, +rest: String, +
     case Limits.InOwn{d}:
       ltw.none_some(String, s, {FL.ffi(s) == Wr.err("limits: malformed request") : String}, at)
 
-# a preset
 def ltw.preset(p: Limits.Spot, +c: L.Scale, +k: L.Run, -a: L.Auth, +m: Nat, +rest: String, +s: String, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_req_cut(FL.QPreset{c, k, a}, p, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:
@@ -327,7 +289,6 @@ def ltw.preset(p: Limits.Spot, +c: L.Scale, +k: L.Run, -a: L.Auth, +m: Nat, +res
     case Limits.InOwn{d}:
       ltw.none_some(String, s, {FL.ffi(s) == Wr.err("limits: malformed request") : String}, at)
 
-# a floor
 def ltw.floor(p: Limits.Spot, +l: L.Lims, -c: B.Ask, -keep: B.Ask, +m: Nat, +rest: String, +s: String, fit: {Limits.sp_fit_req(FL.QFloor{l, c, keep}) == True{} : Bool}, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_req_cut(FL.QFloor{l, c, keep}, p, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:
@@ -351,7 +312,6 @@ def ltw.floor(p: Limits.Spot, +l: L.Lims, -c: B.Ask, -keep: B.Ask, +m: Nat, +res
     case Limits.InOwn{d}:
       ltw.none_some(String, s, {FL.ffi(s) == Wr.err("limits: malformed request") : String}, at)
 
-# a renewal
 def ltw.renew(p: Limits.Spot, +l: L.Lims, -mark: B.Amt, -now: Nat, -a: B.Acct, +m: Nat, +rest: String, +s: String, fit: {Limits.sp_fit_req(FL.QRenew{l, mark, now, a}) == True{} : Bool}, fu: {LawsBase.wire_fits(Limits.sp_unknown(p, m)) == True{} : Bool}, at: {Limits.sp_w_req_cut(FL.QRenew{l, mark, now, a}, p, Wr.put_nat(Limits.sp_unknown(p, m), rest)) == Some{s} : Maybe<&2, String>}) -> {FL.ffi(s) == Wr.err("limits: malformed request") : String}:
   match p:
     case Limits.AtReq{}:

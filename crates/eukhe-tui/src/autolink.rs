@@ -1,25 +1,10 @@
 use crate::text_shapes::TextShape;
 
-/// marked's autolink rules as shapes. The discriminant is the global shape
-/// id (120 plus the index in `bend/autolink_shapes.bend` `table`;
-/// `laws/autolink_shapes.bend`); above each, marked's regex it replaces.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[repr(u32)]
 enum AutolinkShape {
-  /// `rules.inline.autolink`: angle-form link. Capture 1 is the link
-  /// target, capture 2 the `@` marking the email alternative:
-  /// ``^<([a-zA-Z][a-zA-Z0-9+.-]{1,31}:[^\s\x00-\x1f<>]*|[a-zA-Z0-9.!#$%&'*+/=?^_`{|}~-]+(@)[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?(?:\.[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?)+(?![-_]))>``
   Angle = 120,
-  /// `rules.inline.url` (gfm): bare url/www/email. Capture 1 is the
-  /// scheme (`www.` included), capture 2 the `@` marking the email
-  /// alternative:
-  /// `^((?:[hH][tT][tT][pP][sS]?|[fF][tT][pP])://|www\.)(?:[a-zA-Z0-9\-]+\.?)+[^\s<]*|^[A-Za-z0-9._+-]+(@)[a-zA-Z0-9-_]+(?:\.[a-zA-Z0-9-_]*[a-zA-Z0-9])+(?![-_])`
   Bare = 121,
-  /// `rules.inline._backpedal`: trailing-punctuation trim. Balanced paren
-  /// groups survive; a punctuation run may only be consumed when it does
-  /// not end the string (the `(?!$)` guard), so the tokenizer's fixpoint
-  /// loop peels a trailing run one character per pass:
-  /// `(?:[^?!.,:;*_'"~()&]+|\([^)]*\)|&(?![a-zA-Z0-9]+;$)|[?!.,:;*_'"~)]+(?!$))+`
   Backpedal = 122,
 }
 
@@ -29,11 +14,6 @@ impl TextShape for AutolinkShape {
   }
 }
 
-/// One autolink match: the visible label, the href marked puts on the
-/// token (before `markdown.ts` normalizes it with `new URL()`), and the
-/// raw text the lexer consumes for it (`markdown.ts` advances by
-/// `token.raw`; for bare urls that is the backpedaled match, so a trimmed
-/// trailing punctuation run stays in the text stream).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct AutolinkToken {
   pub raw: String,
@@ -41,15 +21,10 @@ pub(crate) struct AutolinkToken {
   pub href: String,
 }
 
-/// The text up to its first Unicode white space char. No autolink fit holds
-/// one, and the one look past a fit, the email's `(?![-_])`, answers the
-/// same at the text end as at white space (`laws/autolink_shapes.bend` R1,
-/// R2), so the core reads no more of the rest of the line than a fit can use.
 fn before_space(src: &str) -> &str {
   src.find(char::is_whitespace).map_or(src, |end| &src[..end])
 }
 
-/// The `autolink` rule: `<scheme:...>` or `<email>`. Never backpedaled.
 pub(crate) fn angle_token(src: &str) -> Option<AutolinkToken> {
   let caps = AutolinkShape::Angle.captures(before_space(src))?;
   let raw = caps.get(0)?.to_string();
@@ -62,10 +37,6 @@ pub(crate) fn angle_token(src: &str) -> Option<AutolinkToken> {
   Some(AutolinkToken { raw, text, href })
 }
 
-/// The gfm `url` rule: bare protocol links, `www.` links (href gains a
-/// `http://` scheme), and bare emails (href gains `mailto:`). The url/www
-/// branch runs the `_backpedal` fixpoint loop; the email branch needs none
-/// (its domain grammar cannot end on punctuation).
 pub(crate) fn bare_token(src: &str) -> Option<AutolinkToken> {
   let caps = AutolinkShape::Bare.captures(before_space(src))?;
   if caps.get(2).is_some() {
@@ -101,14 +72,6 @@ pub(crate) fn bare_token(src: &str) -> Option<AutolinkToken> {
   })
 }
 
-/// Cheap per-position gate for the gfm `url` rule: the rule can only match
-/// when its literal prefix is present at the position - the schemes
-/// case-insensitive (marked's `[hH][tT][tT][pP][sS]?` protocol classes),
-/// `www.` literal - or, for the email alternative, when a local-part run
-/// leads directly to an `@`. Both tests are bounded char scans with no
-/// string copy and no regex, so a plain-text stream full of
-/// candidate-shaped starts (every `h` of `history history ...`) stays
-/// linear instead of re-copying the remaining text once per position.
 pub(crate) fn bare_candidate(bytes: &[char], i: usize, line_has_at: bool) -> bool {
   for (prefix, ci) in [
     ("https://", true),

@@ -248,8 +248,6 @@ fn memory_updates_replace_the_gauge_without_scrolling_the_turn() {
       HeadlessStep::Submit(PROMPT.to_string()),
       wait(ANSWER),
       wait(WORKING_GAUGE),
-      // The request is still open: the rename makes the mock end
-      // it, and the marker drops.
       HeadlessStep::Submit(RENAME.to_string()),
       HeadlessStep::WaitGone {
         needle: WORKING_GAUGE.to_string(),

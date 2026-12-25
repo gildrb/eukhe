@@ -1,10 +1,7 @@
 use serde_json::{json, Value};
 
-/// Protocol version the manager speaks; the runtime announces its own in the
-/// `ready` event and the handshake must match exactly.
 pub const REPL_PROTOCOL_VERSION: u64 = 3;
 
-/// One request frame.
 #[derive(Debug, Clone, serde::Serialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Request {
@@ -24,10 +21,6 @@ pub enum Request {
   },
   Restore {
     path: String,
-    /// The snapshot's own byte caps bound the restore's record reads:
-    /// a corrupt or sparse snapshot file cannot force a huge allocation
-    /// (the writer enforced these when it framed the payload; the
-    /// reader enforces the same limits before every blob read).
     max_bytes: u64,
     max_variable_bytes: u64,
   },
@@ -36,10 +29,6 @@ pub enum Request {
     servers: Vec<String>,
     timeout_ms: u64,
   },
-  /// Call a `@remote` function of the kernel (`module`, `function`: its
-  /// registration) with keyword arguments `args`, bounded by
-  /// `timeout_ms`. Answered by `done` (`status` `ok` with `result`, or
-  /// `error` with `error` and `reason`).
   Call {
     module: String,
     function: String,
@@ -84,7 +73,6 @@ impl Request {
   }
 }
 
-/// One parsed event frame.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
   Ready {
@@ -123,13 +111,9 @@ pub enum Event {
   },
 }
 
-/// The cell a `host_request` frame names as its sender (its `cell` field).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RequestOrigin {
-  /// The frame has no `cell` field (a runtime that predates it).
   Unstated,
-  /// The id of the cell whose code, or an asyncio task it created, sent
-  /// the request; `None` from outside every cell (a user thread).
   Cell(Option<String>),
 }
 
@@ -149,41 +133,23 @@ impl Event {
   }
 }
 
-/// Why a protocol line is not a valid event; each variant carries the line,
-/// clipped to its first 200 characters.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ProtocolLineError {
-  /// The line is not JSON.
   #[error("unparseable protocol line: {line}")]
   Unparseable { line: String },
-  /// The line is JSON but not an object.
   #[error("non-object protocol line: {line}")]
   NonObject { line: String },
-  /// The line names no event, or one the protocol does not have.
   #[error("unknown protocol event: {line}")]
   UnknownEvent { line: String },
-  /// A `result` frame without a string id.
   #[error("result frame without id: {line}")]
   ResultWithoutId { line: String },
-  /// A `host_request` frame without a string id.
   #[error("host_request frame without id: {line}")]
   HostRequestWithoutId { line: String },
-  /// A `done` frame without a string id.
   #[error("done frame without id: {line}")]
   DoneWithoutId { line: String },
 }
 
-/// Parse one protocol line into an event, or explain why the frame is invalid.
-///
-/// `done` and `host_request` route strictly by non-empty string id (the
-/// runtime mints uuid hex ids and echoes the host's uuids); silently dropping
-/// an id-less one would leave the awaiting request unsettled forever.
-///
 /// # Errors
-///
-/// [`ProtocolLineError`] when the line is not valid JSON, is not a JSON
-/// object, names an unknown protocol event, or frames an id-less `done`,
-/// `result`, or `host_request`.
 pub fn parse_event(line: &str) -> Result<Event, ProtocolLineError> {
   let clipped = || clip(line).to_owned();
   let mut value: Value =

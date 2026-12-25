@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW rebase_conflict_no_write
-#
-# PROOF: the rule is the spec's (rr.refines). Invalid edits are a
-# conflict; else the head differs, and the edit e fails at its first
-# context, its window having no copy in the head (rc.win, rc.land); a
-# failure anywhere in the list makes the whole list a conflict (rc.all,
-# rc.all.of), which the crossing check keeps (rc.crossed).
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec

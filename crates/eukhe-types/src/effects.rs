@@ -4,28 +4,19 @@ use serde::{Deserialize, Serialize};
 
 use crate::shell::{ShellEffect, ShellEffects};
 
-/// What kind of effect it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EffectKind {
-  /// A tool call.
   Tool,
-  /// A provider request.
   Request,
-  /// A background job.
   Job,
-  /// A file write.
   Write,
-  /// A subagent spawn.
   Spawn,
-  /// A cron fire or a heartbeat.
   Fire,
-  /// The delivery of a queued or steering message.
   Message,
 }
 
 impl EffectKind {
-  /// The wire name.
   #[must_use]
   pub const fn name(self) -> &'static str {
     match self {
@@ -40,20 +31,14 @@ impl EffectKind {
   }
 }
 
-/// A person's optional correction of a step Eukhe treated as not run,
-/// after looking at the world. Nothing waits for one.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EffectResolution {
-  /// It ran.
   Ran,
-  /// It did not run.
   NotRun,
 }
 
 impl EffectResolution {
-  /// The word a person types for it (`eukhe effects resolve <id>
-  /// ran|not-run`, `/effects ran|not-run <id>`).
   #[must_use]
   pub const fn word(self) -> &'static str {
     match self {
@@ -62,7 +47,6 @@ impl EffectResolution {
     }
   }
 
-  /// The resolution `word` names ([`Self::word`]), in any case.
   #[must_use]
   pub fn from_word(word: &str) -> Option<Self> {
     [Self::Ran, Self::NotRun]
@@ -71,33 +55,20 @@ impl EffectResolution {
   }
 }
 
-/// The class of an effect (spec/README.md I1): read, write and exec inside
-/// the workspace are reversible; every other class is irreversible
-/// (`eukhe_bend::rules::irreversible::is_irreversible`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum EffectClass {
-  /// Reads files or shell state.
   Read = 0,
-  /// Changes files inside the workspace.
   Write = 1,
-  /// Runs a program.
   Exec = 2,
-  /// Talks to the network.
   Net = 3,
-  /// Writes or deletes outside the workspace.
   Outside = 4,
-  /// Writes a protected place (`.git`, a `.eukhe` dir, a `PATH` dir, an
-  /// auto-start dir, eukhe's run dir, work root or executables dir).
   Protected = 5,
-  /// Reads or writes a secret.
   Secret = 6,
-  /// Past the vocabulary: an MCP tool not declared read-only.
   Unknown = 7,
 }
 
 impl EffectClass {
-  /// Every class, in code order.
   pub const ALL: [Self; 8] = [
     Self::Read,
     Self::Write,
@@ -109,13 +80,11 @@ impl EffectClass {
     Self::Unknown,
   ];
 
-  /// The class's code (`bend/irreversible.bend`: 0 to 7).
   #[must_use]
   pub fn code(self) -> u8 {
     self as u8
   }
 
-  /// The class's wire name.
   #[must_use]
   pub fn as_str(self) -> &'static str {
     match self {
@@ -131,27 +100,17 @@ impl EffectClass {
   }
 }
 
-/// Why a restart treated a step of unknown outcome as not run: the world
-/// showed nothing of it and running it again was not safe.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum UnknownCause {
-  /// A repeat may change the world again (a command, a request to a
-  /// host, a partial edit).
   NotRepeatSafe,
-  /// Its target declares no deduplication of a repeat of its key.
   NoDedup,
-  /// It was already sent again as often as its target's declaration
-  /// allows.
   ResendsSpent,
-  /// Its tool is no longer offered.
   ToolGone,
-  /// Its run was stopped: nothing of it starts any more.
   RunStopped,
 }
 
 impl UnknownCause {
-  /// The reason for people, as the end-of-run report shows it.
   #[must_use]
   pub const fn text(self) -> &'static str {
     match self {
@@ -164,42 +123,27 @@ impl UnknownCause {
   }
 }
 
-/// A step whose outcome a restart could not tell and that was not safe to
-/// repeat: Eukhe treated it as not run, never ran it again, and its run
-/// went on.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UnknownEffect {
-  /// The effect's id in its conversation: a tool call's id, a request's
-  /// `request:<task>:<attempt>`, a job's `job:<id>`.
   pub id: String,
   pub kind: EffectKind,
-  /// What it is, for people: the tool and its call (`bash: git push`),
-  /// the job's label.
   pub what: String,
-  /// When the restart settled it, in ms since the epoch.
   pub at: f64,
-  /// Why it was treated as not run; none in a ledger written before the
-  /// cause was kept.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub cause: Option<UnknownCause>,
-  /// The run of the root session whose end-of-run report lists it.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub settled_run: Option<u64>,
-  /// A person's correction; none while it stands as treated not run.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub resolution: Option<EffectResolution>,
 }
 
 impl UnknownEffect {
-  /// Nobody corrected it: it stands as treated not run.
   #[must_use]
   pub fn is_open(&self) -> bool {
     self.resolution.is_none()
   }
 
-  /// One line for people: `<id> <kind> <treated-not-run|ran|not-run>
-  /// <what>`.
   #[must_use]
   pub fn line(&self) -> String {
     let state = self
@@ -208,9 +152,6 @@ impl UnknownEffect {
     format!("{} {} {state} {}", self.id, self.kind.name(), self.what)
   }
 
-  /// Its line in the end-of-run report's `Unknown after a crash,
-  /// treated as not run:` section: `- <what> (<why>)`, a tool call by
-  /// its tool and call, any other step by its kind first.
   #[must_use]
   pub fn report_line(&self) -> String {
     let why = self.cause.map_or("cut by a crash", UnknownCause::text);
@@ -226,9 +167,6 @@ impl UnknownEffect {
   }
 }
 
-/// The steps the run `run` treated as not run, oldest first: the ledger's
-/// entries it settled, model requests apart (their usage report settles
-/// them, O11).
 pub fn treated_not_run(
   effects: &[UnknownEffect],
   run: u64,
@@ -238,22 +176,17 @@ pub fn treated_not_run(
     .filter(move |effect| effect.settled_run == Some(run) && effect.kind != EffectKind::Request)
 }
 
-/// The `get_unknown_effects` response data: the session's ledger, oldest
-/// first, open and resolved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct UnknownEffectsReply {
   pub effects: Vec<UnknownEffect>,
 }
 
-/// The `resolve_unknown_effect` response data: the effect as resolved.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct ResolvedEffectReply {
   pub effect: UnknownEffect,
 }
 
 impl EffectClass {
-  /// The classes of a shell step's effects, in code order (one class per
-  /// effect, same code).
   #[must_use]
   pub fn of_shell(effects: ShellEffects) -> Vec<Self> {
     effects.iter().map(Self::of_shell_effect).collect()
@@ -271,7 +204,6 @@ impl EffectClass {
     }
   }
 
-  /// The classes' names joined by `+` (`exec+net`).
   #[must_use]
   pub fn names(classes: &[Self]) -> String {
     classes
@@ -282,22 +214,14 @@ impl EffectClass {
   }
 }
 
-/// What ran an irreversible effect.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum RanKind {
-  /// One step of a `bash` script (or of a cell's `bash()`).
   ShellStep,
-  /// A document tool's or kernel `fs.*` access.
   DocumentAccess,
-  /// An MCP tool call not declared read-only.
   McpCall,
 }
 
-/// The command as a report shows it: its first non-empty line, cut at
-/// 100 Unicode scalar values, plus ` ... (+N more lines)` when the command
-/// has more lines or the line ran past the cap. The ledger keeps the
-/// full command.
 #[must_use]
 pub fn command_excerpt(command: &str) -> std::borrow::Cow<'_, str> {
   let mut lines = command.lines();
@@ -318,37 +242,22 @@ pub fn command_excerpt(command: &str) -> std::borrow::Cow<'_, str> {
   }
 }
 
-/// An irreversible effect that ran, as its root session's ledger keeps it
-/// (spec I4, I5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RanEffect {
-  /// `e<N>`: per root session, from 1, never reused.
   pub id: String,
-  /// The effect's stable id (`<session>:<tool call>:<step>`): recording
-  /// the same key again changes nothing.
   pub key: String,
-  /// The root session's run it ran in.
   pub run: u64,
   pub kind: RanKind,
-  /// What ran, for people.
   pub command: String,
-  /// Every class of it, in code order.
   pub classes: Vec<EffectClass>,
-  /// The subagent that ran it; `None` for the root agent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub agent: Option<String>,
-  /// The session that ran it.
   pub session_id: Arc<str>,
-  /// When it was recorded, in ms since the epoch.
   pub at_ms: u64,
 }
 
 impl RanEffect {
-  /// The effect's line in the end-of-run message: `- e3 git push origin
-  /// main (net)`, `- e4 curl -X POST https://x (exec+net; subagent
-  /// fix-tests)`; a long command by its excerpt
-  /// ([`command_excerpt`]).
   #[must_use]
   pub fn report_line(&self) -> String {
     let classes = EffectClass::names(&self.classes);
@@ -367,9 +276,6 @@ impl RanEffect {
     }
   }
 
-  /// What the model reads in the tool result that caused it:
-  /// `[irreversible: e3 git push origin main (net)]`; a long command by
-  /// its excerpt ([`command_excerpt`]).
   #[must_use]
   pub fn tool_note(&self) -> String {
     format!(
@@ -381,12 +287,9 @@ impl RanEffect {
   }
 }
 
-/// An irreversible effect that ran, before its root's ledger numbered it
-/// (the ledger sets `id` and `run`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RanEffectDraft {
-  /// The effect's stable id (`<session>:<tool call>:<step>`).
   pub key: String,
   pub kind: RanKind,
   pub command: String,
@@ -398,7 +301,6 @@ pub struct RanEffectDraft {
 }
 
 impl RanEffectDraft {
-  /// The effect as the ledger records it: `e<number>` in run `run`.
   #[must_use]
   pub fn recorded(self, number: u64, run: u64) -> RanEffect {
     RanEffect {
@@ -415,17 +317,12 @@ impl RanEffectDraft {
   }
 }
 
-/// The end of one root run (spec I6): the irreversible effects that ran in
-/// it, in order, and the effects a crash left unknown that it treated as
-/// not run.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RunReport {
   pub ran: Vec<RanEffect>,
   pub unknown: Vec<UnknownEffect>,
 }
 
-/// The one end-of-run message of `report`; `None` when both of its lists
-/// are empty.
 #[must_use]
 pub fn run_report_text(report: &RunReport) -> Option<String> {
   let ran = (!report.ran.is_empty()).then(|| {
@@ -444,9 +341,6 @@ pub fn run_report_text(report: &RunReport) -> Option<String> {
   (!lines.is_empty()).then(|| lines.join("\n"))
 }
 
-/// The one notice row a transcript shows for `report` (the terminal UI):
-/// the counts and where the full ledger lists them. `None` when nothing
-/// ran; the line-per-effect text stays in [`run_report_text`].
 #[must_use]
 pub fn run_notice_text(ran: usize, unknown: usize) -> Option<String> {
   fn plural<'a>(n: usize, one: &'a str, many: &'a str) -> &'a str {
@@ -476,8 +370,6 @@ pub fn run_notice_text(ran: usize, unknown: usize) -> Option<String> {
   }
 }
 
-/// The whole ledger for people (`/effects`, `eukhe effects`, spec I7): one
-/// [`RanEffect::report_line`] per effect, by id.
 #[must_use]
 pub fn ledger_text(ran: &[RanEffect]) -> String {
   if ran.is_empty() {
@@ -489,42 +381,28 @@ pub fn ledger_text(ran: &[RanEffect]) -> String {
     .join("\n")
 }
 
-/// The `get_ran_effects` response data: the root session's whole ledger
-/// of irreversible effects that ran, by id.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct RanEffectsReply {
   pub effects: Vec<RanEffect>,
 }
 
-/// The daemon asks an attached editor whether one irreversible effect may
-/// run (the `editor_permission` frame, spec I12).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct EditorPermissionRequest {
-  /// Unique within the session; the answer names it.
   pub request_id: String,
-  /// The tool call of the session that runs the effect; none outside a
-  /// tool call.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub tool_call_id: Option<String>,
-  /// What runs, for people.
   pub command: String,
-  /// Every class of it, in code order.
   pub classes: Vec<EffectClass>,
-  /// The subagent that runs it; `None` for the root agent.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub agent: Option<String>,
 }
 
-/// The editor's answer to one [`EditorPermissionRequest`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum EditorVerdict {
-  /// It runs.
   Allow,
-  /// It does not run (rejected or cancelled in the editor).
   Reject,
-  /// The editor has no permission method: it runs.
   Unsupported,
 }
 

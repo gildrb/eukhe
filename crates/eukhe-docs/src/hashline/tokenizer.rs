@@ -5,8 +5,6 @@ use super::{
   types::{Anchor, Cursor, FileOp, ParsedRange},
 };
 
-/// An operation's locator. A register and colon belong to the header, not
-/// to each spelling of the locator.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum BlockTarget {
   Span {
@@ -18,8 +16,6 @@ pub(crate) enum BlockTarget {
     anchor: Anchor,
   },
   Gap(Cursor),
-  /// `PUT <N*`: omp reads it as `PUT <N`; eukhe keeps the block locator so
-  /// staging rejects it like every other `N*` form.
   GapBlock(Anchor),
 }
 
@@ -38,7 +34,6 @@ impl BlockTarget {
   }
 }
 
-/// One classified payload row.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Token {
   Blank {
@@ -78,8 +73,6 @@ pub(crate) enum Token {
   },
 }
 
-/// Classify every row of `text` (LF or CRLF), numbering rows from 1. A
-/// trailing newline does not produce an extra row.
 pub(crate) fn tokenize(text: &str) -> Vec<Token> {
   text
     .split_terminator('\n')
@@ -88,7 +81,6 @@ pub(crate) fn tokenize(text: &str) -> Vec<Token> {
     .collect()
 }
 
-/// Whether text is a complete operation header.
 pub(crate) fn is_hunk_header_text(text: &str) -> bool {
   parse_hunk_header(text, 0).is_some()
 }
@@ -109,8 +101,6 @@ fn parse_span(raw: &str, op: AbsoluteRangeOp) -> Option<(BlockTarget, &str)> {
   if let Some(rest) = tail.strip_prefix('*') {
     return Some((BlockTarget::Block { op, anchor: start }, rest));
   }
-  // A missing second number (including a dangling separator) is a single
-  // line. A star after a second number is not a valid suffix.
   let (end, rest) = number(tail).unwrap_or((start, tail));
   Some((
     BlockTarget::Span {
@@ -208,7 +198,6 @@ fn parse_hunk_header(line: &str, line_num: u32) -> Option<Token> {
   parse_suffix(tail, target, line_num)
 }
 
-/// An opening ASCII quote requires a matching final quote.
 pub(super) fn unquote_path(raw: &str) -> Option<&str> {
   let Some(quote @ (b'\'' | b'"')) = raw.bytes().next() else {
     return Some(raw);
@@ -216,13 +205,6 @@ pub(super) fn unquote_path(raw: &str) -> Option<&str> {
   raw[1..].strip_suffix(char::from(quote))
 }
 
-/// Whether a header path closes a bracket it never opened (`Foo] [bar.ts`).
-///
-/// The path runs from the row's opening `[` to its final `]`, so a path may
-/// legitimately contain brackets (`app/[slug]/page.tsx`). An unmatched `]`
-/// cannot come from one authored header — it means the row holds two bracket
-/// groups, as in `[*** Begin Patch] [migrations.ts#5275]`, and reading it as a
-/// path would aim the edit at a file named after the surrounding noise.
 pub(crate) fn header_path_has_orphan_bracket(path: &str) -> bool {
   let mut depth = 0u32;
   for byte in path.bytes() {

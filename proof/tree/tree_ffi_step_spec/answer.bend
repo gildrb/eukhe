@@ -1,6 +1,3 @@
-# eukhe: lemmas of LAW tree_ffi_step_spec: on a valid tree the laws'
-# answer to a record (tree.answer) is the spec's (TS.answer).
-
 import Base
 import ../../../bend/tree.bend as Tr
 import ../../../laws/tree.bend as Tree
@@ -35,7 +32,6 @@ def ta.lost(s: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>) -> {Tree.tree.lost(s, b) 
           %LB.ts.has(b, k) : {Tree.tree.lost.at(Tr.has(b, k), k, Tree.tree.lost(rest, b)) == TS.key.if(Bool.not(_), k, TS.lost(rest, b)) : List<&2, Nat>}
           ta.lost_at(Tr.has(b, k), k, Tree.tree.lost(rest, b), TS.lost(rest, b), ta.lost(rest, b))
 
-# on a valid tree the laws' answer to a record is the spec's
 def ta.answer(+t: List<&2, Tr.Ent>, r: Tr.Rec, +good: {Tr.sound(t) == True{} : Bool}) -> {Tree.tree.answer(t, r) == TS.answer(t, r) : Tr.Ans}:
   match r:
     case Tr.Do{o}:

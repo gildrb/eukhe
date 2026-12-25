@@ -1,5 +1,3 @@
-# eukhe: proof of WA1 for ended ordinals.
-
 import Base
 import ../../bend/workflow.bend as W
 import ../../laws/workflow/model.bend as Old

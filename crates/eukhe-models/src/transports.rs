@@ -7,15 +7,7 @@ use crate::metrics;
 use crate::pi_ai_model::registry_model;
 use crate::Model;
 
-/// The compiled catalog, shared as one immutable list (the TS
-/// `installedModels`): every built-in provider's pi-ai models in provider
-/// order, in the registry's model form.
-///
 /// # Panics
-///
-/// Panics when a compiled pi-ai entry has no registry form (a compat
-/// block that is not a JSON object); the compiled table is static data
-/// and this crate's tests convert every entry.
 #[must_use]
 pub fn compiled_models() -> &'static [Model] {
   static COMPILED: LazyLock<Vec<Model>> = LazyLock::new(|| {
@@ -34,17 +26,9 @@ pub fn compiled_models() -> &'static [Model] {
   &COMPILED
 }
 
-/// The transports the client implements that the pi-ai compiled catalog
-/// carries no entry for: the `(provider, api, baseUrl)` tuples the bundled
-/// model catalog (`models.bundled.json`) selects outside pi-ai's own
-/// provider tables. Template-less (no request headers): pinning keeps the
-/// catalog's entries on these transports, and the catalog still cannot
-/// introduce any other.
 pub const SUPPLEMENTAL_TRANSPORTS: [(&str, &str, &str); 1] =
   [("azure-openai-responses", "azure-openai-responses", "")];
 
-/// Distinct compiled `(provider, api, baseUrl)` tuples: the compiled
-/// catalog's, then [`SUPPLEMENTAL_TRANSPORTS`].
 #[must_use]
 pub fn compiled_transport_tuples() -> Vec<(&'static str, &'static str, &'static str)> {
   let mut seen: HashSet<(&str, &str, &str)> = HashSet::new();
@@ -62,8 +46,6 @@ pub fn compiled_transport_tuples() -> Vec<(&'static str, &'static str, &'static 
     .collect()
 }
 
-/// The provider ids the client compiles in: every compiled catalog
-/// provider and the supplemental transports' providers.
 #[must_use]
 pub fn compiled_provider_ids() -> std::collections::BTreeSet<&'static str> {
   compiled_models()

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW child_delivered_once
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/model.bend as Child
@@ -7,10 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ./base.bend as LA
 
-# The report
-# ----------
-
-# a clash of constructors proves anything
 def child.pc.MD(x: Maybe<&2, Ch.Fate>, t: Type, u: Type) -> Type:
   match x:
     case None{}:
@@ -33,7 +27,6 @@ def pc.zero_succ(-A: Type, -p: Nat, e: {0n == 1n+p : Nat}) -> A:
   %e : child.pc.ND(_, Unit, A)
   Unit{}
 
-# x is 0 and 1 at once
 def pc.one_zero(-A: Type, x: Nat, e: {0n == x : Nat}, r: {Nat.is_eq(x, 1n) == True{} : Bool}) -> A:
   match x:
     case 0n:
@@ -52,9 +45,6 @@ def pc.eq_next(+m: Nat, +n: Nat, e: {Nat.is_eq(m, n) == True{} : Bool}) -> {Nat.
     case 1n+p 1n+q:
       pc.eq_next(p, q, e)
 
-# delivered_once: `soon` holds when the open, unmarked task owes id n with
-# no submission of n yet or n queued, or the report reached the parent
-# (placed or read); `ready` when n is queued, or the report reached it
 def pc.unmarked(cut: Maybe<&2, Bool>) -> Bool:
   match cut:
     case None{}:
@@ -114,7 +104,6 @@ def pc.soon(s: Ch.St) -> Bool:
         case Ch.Ended{}:
           Nat.is_eq(Nat.add(Ch.placed(inbox), Ch.reads(inbox)), 1n)
 
-# the submission just made is found queued
 def pc.fs_new(same: Bool, -x: Maybe<&2, Ch.Fate>, e: {same == True{} : Bool}) -> {pc.fs(Maybe.or(&2, Ch.Fate, Ch.fate.here(same, Ch.Queued{}), x)) == True{} : Bool}:
   match same:
     case True{}:
@@ -151,7 +140,6 @@ def pc.fs_of_fq(x: Maybe<&2, Ch.Fate>, e: {pc.fq(x) == True{} : Bool}) -> {pc.fs
         case Ch.Read{}:
           LLogicLogic.absurd({pc.fs(Some{Ch.Read{}}) == True{} : Bool}, e)
 
-# no queued submission where none exists
 def pc.fq_none(-A: Type, x: Maybe<&2, Ch.Fate>, e: {None{} == x : Maybe<&2, Ch.Fate>}, r: {pc.fq(x) == True{} : Bool}) -> A:
   match x:
     case None{}:
@@ -159,7 +147,6 @@ def pc.fq_none(-A: Type, x: Maybe<&2, Ch.Fate>, e: {None{} == x : Maybe<&2, Ch.F
     case Some{f}:
       pc.none_some(A, f, e)
 
-# one step of the report rule from K leaves the report soon
 def pc.soon_owe.at(same: Bool, +kr: Ch.Report, +n: Nat, +m: Nat, f: Ch.Fate, +rest: List<&2, Ch.Sub>, +eb: {Nat.is_eq(m, n) == same : Bool}, kph: {LA.pc.Kowe.at(same, n, m, f) == True{} : Bool}, +kin: {LA.pc.Old(rest, m) == True{} : Bool}) -> {pc.soon(Ch.owe(Maybe.or(&2, Ch.Fate, Ch.fate.here(same, f), Ch.fate(rest, n)), kr, n, True{}, Ch.Sub{m, f} <> rest)) == True{} : Bool}:
   match same:
     case True{}:
@@ -190,7 +177,6 @@ def pc.soon_owe(inbox: List<&2, Ch.Sub>, +kr: Ch.Report, +n: Nat, kph: {LA.pc.Ko
         case Ch.Sub{+m, f}:
           pc.soon_owe.at(Nat.is_eq(m, n), kr, n, m, f, rest, {==}, kph, kin)
 
-# a soon report is ready after one more task step
 def pc.ready_owe(x: Maybe<&2, Ch.Fate>, +kr: Ch.Report, +n: Nat, +inbox: List<&2, Ch.Sub>, ex: {Ch.fate(inbox, n) == x : Maybe<&2, Ch.Fate>}, sn: {pc.fs(x) == True{} : Bool}) -> {pc.ready(Ch.owe(x, kr, n, True{}, inbox)) == True{} : Bool}:
   match x:
     case None{}:
@@ -249,8 +235,6 @@ def pc.soon_of_ready(s: Ch.St, r: {pc.ready(s) == True{} : Bool}) -> {pc.soon(s)
         case Ch.Ended{}:
           r
 
-# a delivery of the queued submission n places it: the report reached
-# the parent once
 def pc.del_at(same: Bool, +n: Nat, +m: Nat, f: Ch.Fate, +rest: List<&2, Ch.Sub>, eb: {Nat.is_eq(m, n) == same : Bool}, kph: {LA.pc.Kowe.at(same, n, m, f) == True{} : Bool}, +kin: {LA.pc.Old(rest, m) == True{} : Bool}, r: {pc.fq(Maybe.or(&2, Ch.Fate, Ch.fate.here(same, f), Ch.fate(rest, n))) == True{} : Bool}) -> {Nat.add(Ch.placed(Ch.act(Ch.Sub{m, f} <> rest, Ch.Place{n})), Ch.reads(Ch.act(Ch.Sub{m, f} <> rest, Ch.Place{n}))) == 1n : Nat}:
   match same:
     case True{}:
@@ -273,8 +257,6 @@ def pc.zero_add(-a: Nat, -b: Nat, ea: {0n == a : Nat}, eb: {0n == b : Nat}) -> {
   %ea : {0n == Nat.add(_, b) : Nat}
   eb
 
-# a delivery of any id leaves a report that reached the parent reached
-# once
 def pc.del_end(inbox: List<&2, Ch.Sub>, +x: Nat, +kin: {LA.pc.Kin(inbox) == True{} : Bool}, r: {Nat.is_eq(Nat.add(Ch.placed(inbox), Ch.reads(inbox)), 1n) == True{} : Bool}) -> {Nat.add(Ch.placed(Ch.act(inbox, Ch.Place{x})), Ch.reads(Ch.act(inbox, Ch.Place{x}))) == 1n : Nat}:
   match inbox:
     case Nil{}:
@@ -325,10 +307,6 @@ def pc.ready_deliver(+cfg: Ch.Cfg, +s: Ch.St, +m: Nat, k: {LA.pc.K(s) == True{} 
   %em : {Ch.St.reached(Ch.step(cfg, s, Ch.Deliver{_})) == 1n : Nat}
   pc.ready_deliver0(cfg, s, k, r)
 
-# from any state that owes the report: a reopen, three task steps (the
-# first may run a pending abort, which hands the report on), and a
-# delivery of the id the task then owes have it reach the parent, exactly
-# once
 def pc.delivered(+cfg: Ch.Cfg, s: Ch.St, +d1: Nat, +o1: Ch.Obs, +d2: Nat, +o2: Ch.Obs, +d3: Nat, +o3: Ch.Obs, +m: Nat, +k: {LA.pc.K(s) == True{} : Bool}, ow: {Ch.Ph.owing(Ch.St.ph(s)) == True{} : Bool}, em: {Ch.St.owed(Ch.run([Ch.Reopen{}, Ch.Poll{d1, o1}, Ch.Poll{d2, o2}, Ch.Poll{d3, o3}], cfg, s)) == m : Nat}) -> {Ch.St.reached(Ch.run([Ch.Reopen{}, Ch.Poll{d1, o1}, Ch.Poll{d2, o2}, Ch.Poll{d3, o3}, Ch.Deliver{m}], cfg, s)) == 1n : Nat}:
   match s:
     case Ch.St{ph, cut, open, +inbox}:

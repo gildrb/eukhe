@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW limits_on_profile
-#
-# PROOF: a dimension neither set nor given by a preset goes by the toggle (lmb.by_set, lmb.none_case); on, a given profile value is taken (lop.v).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/budget.bend as B
@@ -10,7 +6,6 @@ import ../../laws/limits.bend as Limits
 import ../../spec/budget/limits.bend as S
 import ./base.bend as LB
 
-# the principal's profile value, given, is taken
 def lop.v(v: L.Val, -tb: L.Val, h: {S.given(v) == True{} : Bool}) -> {L.Pick{L.Pick.v(L.on.profile(v, tb)), L.Pick.src(L.on.profile(v, tb))} == L.Pick{v, L.Profile{}} : L.Pick}:
   match v:
     case L.Unset{}:

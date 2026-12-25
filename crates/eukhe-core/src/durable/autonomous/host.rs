@@ -15,13 +15,6 @@ use crate::durable::children::WorkLedger;
 use crate::durable::directors::{push_director, DirectorLimits, Layer};
 use crate::durable::{HarnessCell, HostCall, HostRequestRegistry};
 
-/// The services of the autonomous extension: the session's Harness and
-/// budget gate (what the session's budget admits at a step), the Director
-/// stack's limits (read at each step: the settings can change), the
-/// final-answer judge (whether the answer of an autonomous run's passing
-/// claim states work left), and the work of each conversation the run's
-/// progress check counts (a cache of what the transcript shows: a new
-/// process reads the transcript again).
 #[derive(Clone)]
 pub(crate) struct AutonomousHost {
   pub(crate) harness: HarnessCell,
@@ -32,7 +25,6 @@ pub(crate) struct AutonomousHost {
 }
 
 impl AutonomousHost {
-  /// The conversation `conversation_id` of the open Harness.
   pub(crate) async fn conversation(
     &self,
     conversation_id: ConversationId,
@@ -41,8 +33,6 @@ impl AutonomousHost {
     conversation_of(&self.harness.require()?, conversation_id, cx).await
   }
 
-  /// The conversation a host request targets: the executing tool call's
-  /// conversation, else the root.
   fn target(&self, call: &HostCall) -> SessionResult<ConversationId> {
     if let Some(api) = &call.call {
       Ok(api.conversation_id())
@@ -55,7 +45,6 @@ impl AutonomousHost {
     }
   }
 
-  /// `directors.push`: put the asked layer on top of the stack.
   #[tracing::instrument(skip_all)]
   async fn push(&self, call: HostCall) -> anyhow::Result<Value> {
     let cx = BACKGROUND_CONTEXT.clone();
@@ -73,9 +62,6 @@ impl AutonomousHost {
   }
 }
 
-/// The layer a `directors.push` request asks for: `{"layer": "reminder",
-/// "text": ...}`, or `{"layer": "forceTool", "tool": ..., "tries": ...}`
-/// (`tries`, the retries per forced run, defaults to 1).
 fn pushed_layer(data: &Value) -> anyhow::Result<Layer> {
   let text = |field: &str| {
     data
@@ -103,7 +89,6 @@ fn pushed_layer(data: &Value) -> anyhow::Result<Layer> {
   }
 }
 
-/// Register `directors.push`.
 pub(crate) fn register_host_requests(host: &AutonomousHost, registry: &HostRequestRegistry) {
   let host = host.clone();
   registry.register(

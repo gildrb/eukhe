@@ -1,12 +1,5 @@
 use super::*;
 
-/// Streaming-throughput verifier: two big (~12k-token) unpaced faux turns
-/// must render at the producer's rate, not at a fixed frame-rate ceiling.
-/// The worker coalesces provider deltas into latest-snapshot frames (at
-/// most one per flush tick), so a burst of ~3000 deltas lands as a handful
-/// of wire frames and the turn settles within seconds. The pre-fix
-/// regression broadcast one wire frame per delta and the TUI starved at
-/// the tick rate: a single turn rendered for over a minute.
 #[tokio::test]
 async fn tui_big_streamed_turns_render_at_the_producer_rate() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -91,8 +84,6 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
     .expect("interactive run");
   let wall = started.elapsed();
 
-  // Verification seam: dump the captured frames for manual frame-diffing
-  // against the TS product (EUKHE_TUI_DUMP_FRAMES=<dir>).
   if let Ok(dump) = std::env::var("EUKHE_TUI_DUMP_FRAMES") {
     for (index, frame) in outcome.frames.iter().enumerate() {
       let _ = std::fs::write(
@@ -129,7 +120,6 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
     "only {len} segment markers ever rendered mid-turn (needs >= 5); the applied stream starved",
     len = marks.len()
   );
-  // The whole run keeps up with the producer (Linux, see the bound).
   if cfg!(target_os = "linux") {
     assert!(
       wall < Duration::from_secs(100),
@@ -139,12 +129,6 @@ async fn tui_big_streamed_turns_render_at_the_producer_rate() {
   drop(supervisor);
 }
 
-/// Regression: the headless exit gate held for every pending member but
-/// the stream pace (S8 pacing: when the stream ends, the frames go on
-/// until all the text shows, then the message settles). A fast producer
-/// leaves a backlog behind the pace when its stream ends; the run ended
-/// right after the `WaitIdle` released, one or two frames in, and the
-/// captured transcript stopped mid-reply.
 #[tokio::test]
 async fn tui_headless_run_ends_only_after_the_paced_reply_shows_whole() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -183,12 +167,6 @@ async fn tui_headless_run_ends_only_after_the_paced_reply_shows_whole() {
   drop(supervisor);
 }
 
-/// User-keybinding verifier (TS `keybindings.json` parity, roadmap item
-/// "keybinding customization"): a settings fixture rebinding
-/// `app.tools.expand` from `ctrl+o` to `ctrl+alt+x` drives the whole
-/// surface -- the override key fires the action (the status line shows
-/// the `details` segment), the default key no longer does, and
-/// `/hotkeys` documents the effective binding instead of the default.
 #[tokio::test]
 async fn tui_renders_and_fires_user_keybindings_from_settings() {
   use crossterm::event::{KeyCode, KeyModifiers};
@@ -197,8 +175,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
   let agent_dir = dir.path().join("agent");
   let session_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&session_dir).expect("session dir");
-  // The settings fixture: one binding overridden exactly like a user's
-  // `~/.eukhe/keybindings.json` would.
   std::fs::write(
     agent_dir.join("keybindings.json"),
     r#"{ "app.tools.expand": "ctrl+alt+x" }"#,
@@ -236,8 +212,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     version: "0.0.0".to_string(),
     client_auth: None,
     provider_auth: None,
-    // The exact load path the CLI uses: the fixture overrides the
-    // default set.
     keybindings: eukhe_tui::keybindings::KeybindingsManager::create(&agent_dir),
     session_rlm_depth: None,
     prompt_stash: std::sync::Arc::default(),
@@ -258,13 +232,9 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
   let ctrl_o = key(KeyCode::Char('o'), KeyModifiers::CONTROL);
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // One scripted turn so the transcript holds a rendered reply.
       eukhe_tui::interactive::HeadlessStep::Submit("hello".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // The user's key fires the rebound action: overview -> details.
       ctrl_alt_x,
-      // The default key must no longer fire it (a second cycle would
-      // reach the "all" mode).
       ctrl_o,
       eukhe_tui::interactive::HeadlessStep::Submit("/hotkeys".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
@@ -289,8 +259,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
       },
     ],
     width: 120,
-    // Tall enough that the `/hotkeys` info panel holds a real window
-    // of the guide.
     height: 60,
   };
   let outcome = run_headless_bounded(options, plan)
@@ -302,13 +270,10 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     rendered.contains(" - details"),
     "the override key cycled conversation detail:\n{rendered}"
   );
-  // The default key leaves the detail unchanged: the default ctrl+o is
-  // no longer bound, so the level never reaches the expanded mode.
   assert!(
     !rendered.contains(" - expanded"),
     "the default ctrl+o must not cycle after the override:\n{rendered}"
   );
-  // The scripted turn still ran under the custom bindings.
   assert!(
     rendered.contains("scripted reply"),
     "the scripted turn rendered:\n{rendered}"
@@ -321,8 +286,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
     rendered.contains("Scroll to bottom and follow output"),
     "the End key jumped the panel to the guide's bottom:\n{rendered}"
   );
-  // The removed default key is gone (no other default binding uses
-  // ctrl+o).
   assert!(
     !rendered.contains("Ctrl+O"),
     "the hotkeys guide must not show the removed default:\n{rendered}"
@@ -339,11 +302,6 @@ async fn tui_renders_and_fires_user_keybindings_from_settings() {
   drop(supervisor);
 }
 
-/// The visible follow-up queue (TS `queuedMessagesContainer`): prompts
-/// submitted while a turn runs park on their lanes — Enter on the steering
-/// lane, the follow-up key on the follow-up lane — and render as dim
-/// preview rows above the prompt dock with the browse hint. The strip
-/// clears as the queue drains behind the run.
 #[tokio::test]
 async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
   use crossterm::event::{KeyCode, KeyModifiers};
@@ -441,21 +399,17 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
         needle: "Waiting - ".to_string(),
         timeout_ms: 30_000,
       },
-      // Enter while the turn runs parks on the steering lane.
       eukhe_tui::interactive::HeadlessStep::Submit("steering prompt".to_string()),
-      // The follow-up key (alt+enter) parks on the follow-up lane.
       eukhe_tui::interactive::HeadlessStep::Type("follow-up prompt".to_string()),
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
         KeyCode::Enter,
         KeyModifiers::ALT,
       )),
-      // Both previews showed: the rename releases the held turn.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Follow-up: follow-up prompt".to_string(),
         timeout_ms: 30_000,
       },
       eukhe_tui::interactive::HeadlessStep::Submit("/name strip shown".to_string()),
-      // The barrier holds until the queue drained behind the turn.
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 60_000 },
     ],
     width: 100,
@@ -468,7 +422,6 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
 
   assert!(!outcome.frames.is_empty(), "frames were captured");
   let rendered = outcome.frames.join("\n");
-  // The queue strip rendered both parked previews and the browse hint.
   assert!(
     rendered.contains("Steering: steering prompt"),
     "the steering preview rendered:\n{rendered}"
@@ -509,21 +462,6 @@ async fn tui_prompts_queued_behind_a_turn_render_the_queue_strip() {
   drop(supervisor);
 }
 
-/// The live-dogfood failure pair (Kevin's repro, 2026-09-21): a session
-/// created with an explicit `--provider`/`--model` on a worker whose
-/// registry has no configured credentials — the auth-scoped `available`
-/// list is empty while the bundled catalog still carries the flagged
-/// model. The pre-fix turn failed with "No models available" (the daemon
-/// fed the resolver the auth-scoped list; TS `resolveCliModel` uses
-/// `getAll()`), and a `/model` pick failed with "Model not found" leaving
-/// the status label stale. The fixed contract: the flagged model resolves
-/// from the full catalog, the turn fails at the request's auth resolution
-/// (pi-ai's unconfigured-provider error), and the pick of the unsigned
-/// provider never surfaces the dead-end "Model not found" — the daemon's
-/// typed refusal routes the sign-in flow (TS
-/// `ensureModelProviderConfigured`), which in this headless composition (no
-/// provider-auth hook) lands the TS external-config error; the failed pick
-/// keeps the label (nothing switched).
 #[tokio::test]
 async fn tui_flagged_model_turn_reports_the_unconfigured_provider_without_credentials() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -620,12 +558,6 @@ async fn tui_flagged_model_turn_reports_the_unconfigured_provider_without_creden
   drop(supervisor);
 }
 
-/// The dogfood acceptance for a pick that CAN apply: a models.json provider
-/// (its inline key configures auth) carries two models, the session starts
-/// on the first, and a `/model` pick of the second must move the footer
-/// label immediately and leave the next turn resolving the switched model
-/// (the turn reaches the provider; the dead endpoint's retry banner is the
-/// proof the run started, not a resolution failure).
 #[tokio::test]
 async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -721,8 +653,6 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
       eukhe_tui::interactive::HeadlessStep::Submit("/model chat".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("mock-2".to_string()),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
-      // The pick returns the hub to its roles; Esc closes it, so the
-      // status line shows again.
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Model: mock-2".to_string(),
         timeout_ms: 30_000,
@@ -762,15 +692,6 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
   drop(supervisor);
 }
 
-/// `--models` scope end to end: the create config's `models` patterns
-/// reach the daemon session through the supervisor's durable create
-/// (the scope rides the same allow-list a respawn replays), and the
-/// declared cycle keys (TS `handleModelCycle`) walk the session's
-/// scope order — not the catalog's: mock-2 sits between the scoped
-/// pair in the catalog and must never appear, forward cycles
-/// mock-1 -> mock-3, backward mock-3 -> mock-1, both with the
-/// provider-qualified status row. The cycle arms had no dispatch site
-/// on the base, so the test fails there at the first render barrier.
 #[tokio::test]
 async fn tui_scoped_models_cycle_through_the_session_scope() {
   use crossterm::event::{KeyCode, KeyModifiers};
@@ -816,17 +737,12 @@ async fn tui_scoped_models_cycle_through_the_session_scope() {
   };
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      // The startup chain lands on the first scoped model; the
-      // attach settles before the cycle.
       eukhe_tui::interactive::HeadlessStep::WaitIdle { timeout_ms: 30_000 },
-      // alt+m cycles forward through the scope: mock-1 -> mock-3
-      // (unscoped cycling would show mock-2, the next available).
       key(KeyCode::Char('m'), KeyModifiers::ALT),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Model: test-provider/mock-3".to_string(),
         timeout_ms: 30_000,
       },
-      // shift+alt+m cycles backward: mock-3 -> mock-1.
       key(KeyCode::Char('m'), KeyModifiers::SHIFT | KeyModifiers::ALT),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
         needle: "Model: test-provider/mock-1".to_string(),

@@ -29,24 +29,16 @@ use process::Daemon;
 #[path = "support/ctty.rs"]
 mod ctty;
 
-/// The parent hands the child its launch through this env var; unset, the
-/// child test passes trivially (a plain `cargo test` runs only parents).
 const CHILD_ENV: &str = "EUKHE_ANTHROPIC_REMOTE_LOGIN_CHILD";
-/// The registered redirect the flow's callback server listens on.
 const CALLBACK_PORT: u16 = 53692;
 const AUTHORIZE_PREFIX: &str = "https://claude.ai/oauth/authorize?";
-/// The logged-in status row's tail (its head wraps on a narrow screen).
 const LOGGED_IN: &str = "Credentials saved to";
 
-/// Every parent test logs in through the one registered callback port:
-/// they run one at a time.
 fn port_lock() -> std::sync::MutexGuard<'static, ()> {
   static LOCK: Mutex<()> = Mutex::new(());
   LOCK.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The interactive client half: the shipped entry point on the parent's
-/// pty, attached to the parent's supervisor.
 #[test]
 fn anthropic_remote_login_child_mode() {
   let Ok(config) = std::env::var(CHILD_ENV) else {
@@ -62,10 +54,6 @@ fn anthropic_remote_login_child_mode() {
   let _ = eukhe_cli::main_with_runtime(&args, &eukhe_cli::PrintRuntime);
 }
 
-/// The fake token endpoint: records every token request body and answers
-/// the scripted statuses in order (200 once the script runs out). Any
-/// other request (a local port scanner probing `GET /v1/models`) gets a
-/// 404 and is neither recorded nor counted against the script.
 struct TokenServer {
   url: String,
   bodies: Arc<Mutex<Vec<Value>>>,
@@ -105,7 +93,6 @@ impl TokenServer {
         } else {
           r#"{"error":"invalid_grant","error_description":"Invalid authorization code"}"#
         };
-        // The token reply.
         let _ = write!(
                     stream,
                     "HTTP/1.1 {status} X\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{reply}",
@@ -125,7 +112,6 @@ impl TokenServer {
   }
 }
 
-/// One HTTP request: its request line and its body (by `content-length`).
 fn read_request(stream: &TcpStream) -> Option<(String, String)> {
   let mut reader = BufReader::new(stream);
   let mut request_line = String::new();
@@ -158,16 +144,12 @@ fn read_request(stream: &TcpStream) -> Option<(String, String)> {
 
 struct Supervisor(Daemon);
 
-/// Stop by protocol; the inner `Daemon` guard then stops the supervisor and
-/// its workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
   }
 }
 
-/// The protocol shutdown; waits (bounded) for the supervisor its hello
-/// names to exit.
 fn graceful_shutdown(socket: &Path) {
   let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
     return;
@@ -205,8 +187,6 @@ fn graceful_shutdown(socket: &Path) {
   }
 }
 
-/// The test's isolated world: home, agent dir, supervisor, token server.
-/// Fields drop in order: the supervisor stops before its dir goes.
 struct World {
   _supervisor: Supervisor,
   tokens: TokenServer,
@@ -258,7 +238,6 @@ impl World {
     }
   }
 
-  /// The interactive client on a `cols` x 30 pty.
   fn client(&self, cols: u16) -> Client {
     let pty = openpty(
       Some(&Winsize {
@@ -292,8 +271,6 @@ impl World {
       .stdout(slave.try_clone().expect("clone pty slave"))
       .stderr(slave.try_clone().expect("clone pty slave"));
     isolate(&mut command, self.dir.path(), &self.agent_dir);
-    // The child mode claims the pty slave as its controlling terminal
-    // (`ctty::claim_controlling_tty`) before anything touches the tty.
     let child = command.spawn().expect("spawn the interactive client");
     drop(command);
     drop(slave);
@@ -303,7 +280,6 @@ impl World {
     }
   }
 
-  /// The stored credential, once the login wrote it.
   fn stored_access(&self) -> Option<String> {
     let auth: Value =
       serde_json::from_str(&std::fs::read_to_string(self.agent_dir.join("auth.json")).ok()?)
@@ -314,7 +290,6 @@ impl World {
   }
 }
 
-/// Pin every state path of a spawned process inside the test's dir.
 fn isolate(command: &mut Command, root: &Path, agent_dir: &Path) {
   command
     .env("HOME", root)
@@ -349,17 +324,10 @@ enum Screen {
   Fullscreen,
 }
 
-/// How the harness's "user" puts text into the field.
 #[derive(Clone, Copy)]
 enum Paste {
-  /// A bracketed paste (what a modern terminal sends).
   Bracketed,
-  /// Plain keystrokes (a terminal or multiplexer without bracketed
-  /// paste).
   Typed,
-  /// Plain keystrokes the terminal delivers in ONE write (a fast paste
-  /// into a multiplexer): more than one 1024-byte tty read is pending at
-  /// once.
   TypedOneWrite,
 }
 
@@ -369,11 +337,7 @@ struct Client {
 }
 
 impl Client {
-  /// `/login`, then the Anthropic subscription row (the first row);
-  /// returns the sign-in URL read whole from the byte stream.
   fn open_anthropic_login(&mut self) -> url::Url {
-    // The path segment is `[T]` when the fixture lives under a temp
-    // dir (CI's TMPDIR) and `[D]` elsewhere.
     self.pty.wait_for_any(&["[D] ", "[T] "], "the chat footer");
     self.pty.write(b"/login");
     self.pty.wait_for("/login", "the typed command");
@@ -399,7 +363,6 @@ impl Client {
           .pty
           .write(format!("\x1b[200~{text}\x1b[201~").as_bytes());
       }
-      // Keystrokes arrive in terminal-sized writes.
       Paste::Typed => {
         for chunk in text.as_bytes().chunks(256) {
           self.pty.write(chunk);
@@ -424,7 +387,6 @@ impl Drop for Client {
   }
 }
 
-/// Non-blocking reader over the pty master.
 struct PtyReader {
   file: std::fs::File,
   output: Vec<u8>,
@@ -449,8 +411,6 @@ impl PtyReader {
     }
   }
 
-  /// Write all of `payload`, draining the child's output while the
-  /// pty's input queue is full.
   fn write(&mut self, payload: &[u8]) {
     let deadline = Instant::now() + Duration::from_secs(30);
     let mut rest = payload;
@@ -467,12 +427,10 @@ impl PtyReader {
     }
   }
 
-  /// Drain until `needle` shows in the escape-stripped stream.
   fn wait_for(&mut self, needle: &str, what: &str) {
     self.wait_for_any(&[needle], what);
   }
 
-  /// Drain until any of `needles` shows in the escape-stripped stream.
   fn wait_for_any(&mut self, needles: &[&str], what: &str) {
     let deadline = Instant::now() + Duration::from_secs(45);
     loop {
@@ -491,8 +449,6 @@ impl PtyReader {
   }
 }
 
-/// The stream without CSI and OSC sequences: a soft-wrapped URL's pieces
-/// are adjacent once the styling between them drops.
 fn strip_escapes(bytes: &[u8]) -> String {
   let text = String::from_utf8_lossy(bytes);
   let mut out = String::with_capacity(text.len());
@@ -534,10 +490,6 @@ fn query(url: &url::Url, name: &str) -> String {
   )
 }
 
-/// The one exchange the login made: the pasted code, the login's state,
-/// the PKCE verifier behind the URL's challenge (never the state: the URL
-/// travels through the browser, the verifier stays on this machine), and
-/// the registered redirect.
 fn assert_exchange(world: &World, url: &url::Url, code: &str) {
   use base64::Engine as _;
   use sha2::Digest as _;
@@ -571,7 +523,6 @@ fn assert_exchange(world: &World, url: &url::Url, code: &str) {
   assert_eq!(world.stored_access().as_deref(), Some("e2e-access"));
 }
 
-/// The paste path, end to end, for one terminal shape.
 fn paste_logs_in(screen: Screen, cols: u16, paste: Paste, code: &str) {
   let _port = port_lock();
   let world = World::new(screen, Vec::new());
@@ -589,8 +540,6 @@ fn paste_logs_in(screen: Screen, cols: u16, paste: Paste, code: &str) {
   ] {
     query(&url, name);
   }
-  // The address bar of the failed localhost page, copied with the
-  // stray whitespace a terminal copy adds.
   let redirect = format!(
     "  http://localhost:53692/callback?code={code}&state={}  ",
     query(&url, "state")
@@ -690,8 +639,6 @@ fn the_browser_callback_logs_in_when_it_arrives_first() {
   }
   let _port = port_lock();
   if TcpListener::bind(("127.0.0.1", CALLBACK_PORT)).is_err() {
-    // Another process holds the registered port: the callback cannot
-    // reach this login (the paste tests cover that case).
     eprintln!("skipped: port {CALLBACK_PORT} is busy");
     return;
   }

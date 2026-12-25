@@ -19,7 +19,6 @@ fn describe_cut(range: ParsedRange, register: Option<&str>) -> String {
   )
 }
 
-/// Whether an edit stream reads or writes a clipboard register.
 pub(crate) fn has_clipboard_edit(edits: &[Edit]) -> bool {
   edits.iter().any(|edit| match edit {
     Edit::Cut { .. } | Edit::Paste { .. } => true,
@@ -38,9 +37,6 @@ fn known_registers(clipboard: &Clipboard) -> Vec<&str> {
   known
 }
 
-/// The lines a paste reads. A named gap paste of an empty register pastes
-/// nothing and warns; a named span paste of one, or an anonymous paste with
-/// no single pending cut, is rejected.
 fn read_register<'a>(
   register: Option<&str>,
   target: PasteTarget,
@@ -129,8 +125,6 @@ fn capture(
   }
 }
 
-/// Lower cut/paste operations into inserts and deletes against the original
-/// file lines.
 pub(crate) fn resolve_clipboard_edits(
   edits: &[Edit],
   file_lines: &[&str],
@@ -183,8 +177,6 @@ pub(crate) fn resolve_clipboard_edits(
   Ok(resolved)
 }
 
-/// Validate anonymous clipboard sequencing without mutating the supplied
-/// clipboard.
 pub(crate) fn validate_clipboard_sequence(
   edits: &[Edit],
   clipboard: &Clipboard,
@@ -192,7 +184,6 @@ pub(crate) fn validate_clipboard_sequence(
   if !has_clipboard_edit(edits) {
     return Ok(());
   }
-  // Validation observes register presence and pending descriptions, not payload lines.
   let mut fork = Clipboard {
     named: clipboard.named.as_ref().map(|named| {
       named

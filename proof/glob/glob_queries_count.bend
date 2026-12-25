@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_queries_count
-#
-# PROOF: both queries answer once per size, by induction on the sizes.
-
 import Base
 import ../../bend/glob/items.bend as GItems
 import ../../bend/glob/queries.bend as GQuery

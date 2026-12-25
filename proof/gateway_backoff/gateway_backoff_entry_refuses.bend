@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW gateway_backoff_entry_refuses
-#
-# PROOF: the entry answers either a wait, a Nat (never 'E':
-# wire_nat_not_err), or the one error form; so an answer that opens with
-# 'E' is that error form.
-
 import Base
 import ../../bend/gateway_backoff.bend as Gb
 import ../../bend/ffi_gateway_backoff.bend as FGb

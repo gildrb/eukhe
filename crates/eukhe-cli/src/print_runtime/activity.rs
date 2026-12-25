@@ -5,11 +5,8 @@ use eukhe_durable::harness::{Conversation, ConversationEntryQuery};
 use eukhe_durable::session::SessionError;
 use eukhe_durable::types::EntryId;
 
-/// The transcript read's page size.
 const PAGE: usize = 64;
 
-/// The newest entry of `conversation` before the run: the run's entries
-/// are the ones after it.
 pub(super) async fn newest_entry(
   conversation: &Conversation,
   cx: &Context,
@@ -20,8 +17,6 @@ pub(super) async fn newest_entry(
   Ok(page.items.first().map(|entry| entry.id))
 }
 
-/// Whether the run acted: a tool result newer than `since` (none: the
-/// whole transcript) from a call with an effect.
 pub(super) async fn run_activity(
   conversation: &Conversation,
   since: Option<EntryId>,

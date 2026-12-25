@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (tle.req),
-# so the entry answers the rules' decision, encoded as the spec spells it
-# (tlr.answer).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

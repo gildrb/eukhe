@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW command_named_word_resolves
-#
-# PROOF of LAW command_named_word_resolves: the named entry's path is q
-# and its last name y (nm_path), a name that names the same entry
-# (nm_canon_hit). The loose words of q and w, and of q and y, walk to
-# the state of q, then both words step onto e's path with e (nm_walk_line);
-# the text after them walks from there the same way, so both lines
-# finish alike.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

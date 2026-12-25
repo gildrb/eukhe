@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_failure_by_counts
-#
-# PROOF: the reply is an error exactly on its test (dcq.isf); some publish failed exactly when the failed count is not 0 (dcq.failed), none landed exactly when the landed count is 0 (dcq.landed).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

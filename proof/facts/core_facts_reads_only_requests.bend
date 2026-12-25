@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW core_facts_reads_only_requests
-#
-# PROOF: whatever a decoder of the entry reads is the grammar's spelling of
-# what it read, then its rest, and fits the wire (fd.*, field by field with
-# the wire's exactness laws: an unknown tag is Bad); the stages carry the
-# input spelled up to their field (`pre`), so an answer that is no error
-# comes from a request read whole, nothing left, and is the spelled reply
-# of the model's decision (fro.fin with LA.fs.answer).
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx
@@ -20,12 +11,8 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/base/spell.bend as LAWireSpell
 import ./base.bend as LA
 
-# s spelled up to a field a is s spelled up to its spelling b
 def fd.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Decoders: what each reads is its spelling, then its rest, and fits
-# ------------------------------------------------------------------
 
 def fd.MN(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -76,7 +63,6 @@ def fd.Req(s: String, d: Wr.Dec<FFx.Req>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a presence tag: 0 none, 1 then a Nat that fits
 def fd.mnat.some(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s0) == d : Wr.Dec<Nat>}) -> fd.MN(s, FFx.get_mnat.some(d)):
   match d:
     case Wr.Got{+x, +s1}:
@@ -101,7 +87,6 @@ def fd.mnat.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def fd.mnat(+s: String) -> fd.MN(s, FFx.get_mnat(s)):
   fd.mnat.go(s, Wr.get_nat(s), {==})
 
-# a request's level: tags 0 to 5
 def fd.elv.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> fd.EL(s, FFx.get_elv.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -126,7 +111,6 @@ def fd.elv.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def fd.elv(+s: String) -> fd.EL(s, FFx.get_elv(s)):
   fd.elv.go(s, Wr.get_nat(s), {==})
 
-# a budget level: tags 0 to 3
 def fd.lv.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> fd.LV(s, FFx.get_lv.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -147,7 +131,6 @@ def fd.lv.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 def fd.lv(+s: String) -> fd.LV(s, FFx.get_lv(s)):
   fd.lv.go(s, Wr.get_nat(s), {==})
 
-# the user's budgets: four presence tags
 def fd.cus.s3(+s: String, +v0: Maybe<&2, Nat>, +v1: Maybe<&2, Nat>, +v2: Maybe<&2, Nat>, +s3: String, pre: {s == FactsBudgets.facts_spell_mnat(v0, FactsBudgets.facts_spell_mnat(v1, FactsBudgets.facts_spell_mnat(v2, s3))) : String}, f0: {LawsBase.core_mfits(v0) == True{} : Bool}, f1: {LawsBase.core_mfits(v1) == True{} : Bool}, f2: {LawsBase.core_mfits(v2) == True{} : Bool}, d: Wr.Dec<Maybe<&2, Nat>>, xd: fd.MN(s3, d)) -> fd.CU(s, FFx.get_customs.of(FFx.seq.fin(~FFx.P2<FFx.P2<Maybe<&2, Nat>, Maybe<&2, Nat>>, Maybe<&2, Nat>>, ~Maybe<&2, Nat>, FFx.P2{FFx.P2{v0, v1}, v2}, d))):
   match d:
     case Wr.Got{+v3, +r}:
@@ -184,7 +167,6 @@ def fd.cus.s0(+s: String, d: Wr.Dec<Maybe<&2, Nat>>, xd: fd.MN(s, d)) -> fd.CU(s
 def fd.cus(+s: String) -> fd.CU(s, FFx.get_customs(s)):
   fd.cus.s0(s, FFx.get_mnat(s), fd.mnat(s))
 
-# a budget table: four Nats
 def fd.bud.s3(+s: String, +v0: Nat, +v1: Nat, +v2: Nat, +s3: String, pre: {s == Wr.put_nat(v0, Wr.put_nat(v1, Wr.put_nat(v2, s3))) : String}, f0: {LawsBase.wire_fits(v0) == True{} : Bool}, f1: {LawsBase.wire_fits(v1) == True{} : Bool}, f2: {LawsBase.wire_fits(v2) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s3) == d : Wr.Dec<Nat>}) -> fd.BU(s, FFx.get_budgets.of(FFx.seq.fin(~FFx.P2<FFx.P2<Nat, Nat>, Nat>, ~Nat, FFx.P2{FFx.P2{v0, v1}, v2}, d))):
   match d:
     case Wr.Got{+v3, +r}:
@@ -221,7 +203,6 @@ def fd.bud.s0(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def fd.bud(+s: String) -> fd.BU(s, FFx.get_budgets(s)):
   fd.bud.s0(s, Wr.get_nat(s), {==})
 
-# a budget rule: 0 none, 1 then a table
 def fd.mb.some(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: Wr.Dec<Fx.Budgets>, xd: fd.BU(s0, d)) -> fd.MB(s, FFx.get_mbudgets.some(d)):
   match d:
     case Wr.Got{+b, +s1}:
@@ -246,7 +227,6 @@ def fd.mb.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 def fd.mb(+s: String) -> fd.MB(s, FFx.get_mbudgets(s)):
   fd.mb.go(s, Wr.get_nat(s), {==})
 
-# the window facts: four Nats, then a Bool
 def fd.WI(s: String, d: Wr.Dec<Fx.Win>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -297,10 +277,6 @@ def fd.win.s0(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def fd.win(+s: String) -> fd.WI(s, FFx.get_win(s)):
   fd.win.s0(s, Wr.get_nat(s), {==})
 
-# Requests, by tag
-# ----------------
-
-# a level request: level, user's budgets, defaults
 def fd.lvl.s2(+s: String, +v0: Fx.ELv, +v1: Fx.Customs, +s2: String, pre: {s == Wr.put_nat(0n, FactsBudgets.facts_spell_elv(v0, FactsBudgets.facts_spell_customs(v1, s2))) : String}, f1: {FactsBudgets.core_customs_fit(v1) == True{} : Bool}, d: Wr.Dec<Fx.Budgets>, xd: fd.BU(s2, d)) -> fd.Req(s, FFx.get_level.of(FFx.seq.fin(~FFx.P2<Fx.ELv, Fx.Customs>, ~Fx.Budgets, FFx.P2{v0, v1}, d))):
   match d:
     case Wr.Got{+v2, +r}:
@@ -325,7 +301,6 @@ def fd.lvl.s0(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# a room request: budget, ceiling, answer
 def fd.room.s2(+s: String, +v0: Nat, +v1: Nat, +s2: String, pre: {s == Wr.put_nat(1n, Wr.put_nat(v0, Wr.put_nat(v1, s2))) : String}, f0: {LawsBase.wire_fits(v0) == True{} : Bool}, f1: {LawsBase.wire_fits(v1) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> fd.Req(s, FFx.get_room.of(FFx.seq.fin(~FFx.P2<Nat, Nat>, ~Nat, FFx.P2{v0, v1}, d))):
   match d:
     case Wr.Got{+v2, +r}:
@@ -351,7 +326,6 @@ def fd.room.s0(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String},
     case Wr.Bad{}:
       Unit{}
 
-# an adjust request: caller's cap, model's cap, level, user's budgets, defaults, answer
 def fd.adj.s6(+s: String, +v0: Maybe<&2, Nat>, +v1: Nat, +v2: Fx.ELv, +v3: Fx.Customs, +v4: Fx.Budgets, +v5: Nat, +s6: String, pre: {s == Wr.put_nat(2n, FactsBudgets.facts_spell_mnat(v0, Wr.put_nat(v1, FactsBudgets.facts_spell_elv(v2, FactsBudgets.facts_spell_customs(v3, FactsBudgets.facts_spell_budgets(v4, Wr.put_nat(v5, s6))))))) : String}, f0: {LawsBase.core_mfits(v0) == True{} : Bool}, f1: {LawsBase.wire_fits(v1) == True{} : Bool}, f3: {FactsBudgets.core_customs_fit(v3) == True{} : Bool}, f4: {FactsBudgets.core_budgets_fit(v4) == True{} : Bool}, f5: {LawsBase.wire_fits(v5) == True{} : Bool}, d: Wr.Dec<Fx.Win>, xd: fd.WI(s6, d)) -> fd.Req(s, FFx.get_adjust.of(FFx.seq.fin(~FFx.P2<FFx.P2<FFx.P2<FFx.P2<FFx.P2<Maybe<&2, Nat>, Nat>, Fx.ELv>, Fx.Customs>, Fx.Budgets>, Nat>, ~Fx.Win, FFx.P2{FFx.P2{FFx.P2{FFx.P2{FFx.P2{v0, v1}, v2}, v3}, v4}, v5}, d))):
   match d:
     case Wr.Got{+v6, +r}:
@@ -408,7 +382,6 @@ def fd.adj.s0(+s: String, +s0: String, pre: {s == Wr.put_nat(2n, s0) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# a Google request: rule, user's budgets, budget level
 def fd.ggl.s2(+s: String, +v0: Maybe<&2, Fx.Budgets>, +v1: Fx.Customs, +s2: String, pre: {s == Wr.put_nat(3n, FactsBudgets.facts_spell_mbudgets(v0, FactsBudgets.facts_spell_customs(v1, s2))) : String}, f0: {FactsBudgets.core_mbudgets_fit(v0) == True{} : Bool}, f1: {FactsBudgets.core_customs_fit(v1) == True{} : Bool}, d: Wr.Dec<Fx.Lv>, xd: fd.LV(s2, d)) -> fd.Req(s, FFx.get_google.of(FFx.seq.fin(~FFx.P2<Maybe<&2, Fx.Budgets>, Fx.Customs>, ~Fx.Lv, FFx.P2{v0, v1}, d))):
   match d:
     case Wr.Got{+v2, +r}:
@@ -432,7 +405,6 @@ def fd.ggl.s0(+s: String, +s0: String, pre: {s == Wr.put_nat(3n, s0) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# an aux request: user's budgets, defaults, answer, top
 def fd.aux.s3(+s: String, +v0: Fx.Customs, +v1: Fx.Budgets, +v2: Nat, +s3: String, pre: {s == Wr.put_nat(4n, FactsBudgets.facts_spell_customs(v0, FactsBudgets.facts_spell_budgets(v1, Wr.put_nat(v2, s3)))) : String}, f0: {FactsBudgets.core_customs_fit(v0) == True{} : Bool}, f1: {FactsBudgets.core_budgets_fit(v1) == True{} : Bool}, f2: {LawsBase.wire_fits(v2) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s3) == d : Wr.Dec<Nat>}) -> fd.Req(s, FFx.get_aux.of(FFx.seq.fin(~FFx.P2<FFx.P2<Fx.Customs, Fx.Budgets>, Nat>, ~Nat, FFx.P2{FFx.P2{v0, v1}, v2}, d))):
   match d:
     case Wr.Got{+v3, +r}:
@@ -466,7 +438,6 @@ def fd.aux.s0(+s: String, +s0: String, pre: {s == Wr.put_nat(4n, s0) : String}, 
     case Wr.Bad{}:
       Unit{}
 
-# a cap request: caller's cap, model's cap, needs, window facts
 def fd.cap.s3(+s: String, +v0: Maybe<&2, Nat>, +v1: Nat, +v2: Bool, +s3: String, pre: {s == Wr.put_nat(5n, FactsBudgets.facts_spell_mnat(v0, Wr.put_nat(v1, Wr.put_bool(v2, s3)))) : String}, f0: {LawsBase.core_mfits(v0) == True{} : Bool}, f1: {LawsBase.wire_fits(v1) == True{} : Bool}, d: Wr.Dec<Fx.Win>, xd: fd.WI(s3, d)) -> fd.Req(s, FFx.get_cap.of(FFx.seq.fin(~FFx.P2<FFx.P2<Maybe<&2, Nat>, Nat>, Bool>, ~Fx.Win, FFx.P2{FFx.P2{v0, v1}, v2}, d))):
   match d:
     case Wr.Got{+v3, +r}:
@@ -521,26 +492,18 @@ def fd.req.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def fd.req(+s: String) -> fd.Req(s, FFx.get_req(s)):
   fd.req.go(s, Wr.get_nat(s), {==})
-
-# The entry
-# ---------
 
 def fro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FFx.Req, q => {(s, (FactsBudgets.core_facts_req_fits(q), a)) == (FactsBudgets.facts_spell_req(q, ""), (True{}, FactsBudgets.facts_spell_answer(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def fro.top_eq(+s: String, +q: FFx.Req, +a: String, e: {s == FactsBudgets.facts_spell_req(q, "") : String}, f: {FactsBudgets.core_facts_req_fits(q) == True{} : Bool}, ea: {a == FactsBudgets.facts_spell_answer(q) : String}) -> {(s, (FactsBudgets.core_facts_req_fits(q), a)) == (FactsBudgets.facts_spell_req(q, ""), (True{}, FactsBudgets.facts_spell_answer(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, FactsBudgets.facts_spell_req(q, ""), e) : {(_, (FactsBudgets.core_facts_req_fits(q), a)) == (FactsBudgets.facts_spell_req(q, ""), (True{}, FactsBudgets.facts_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(Bool, FactsBudgets.core_facts_req_fits(q), True{}, f) : {(FactsBudgets.facts_spell_req(q, ""), (_, a)) == (FactsBudgets.facts_spell_req(q, ""), (True{}, FactsBudgets.facts_spell_answer(q))) : String & (Bool & String)}
   %Equal.sym(String, a, FactsBudgets.facts_spell_answer(q), ea) : {(FactsBudgets.facts_spell_req(q, ""), (True{}, _)) == (FactsBudgets.facts_spell_req(q, ""), (True{}, FactsBudgets.facts_spell_answer(q))) : String & (Bool & String)}
   {==}
 
-# the end check: nothing left answers the request, anything left is the
-# error form
 def fro.fin(+s: String, +q: FFx.Req, r: String, pre: {s == FactsBudgets.facts_spell_req(q, r) : String}, f: {FactsBudgets.core_facts_req_fits(q) == True{} : Bool}, ok: {LawsBase.wire_opens_err(FFx.ffi.done(Wr.end(r), q)) == False{} : Bool}) -> fro.G(s, FFx.ffi.done(Wr.end(r), q)):
   match r:
     case SNil{}:

@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of the hand-back entry share (laws/sandbox.bend,
-# section the hand-back entry: spelled requests)
-
 import Base
 import ../../../bend/ffi_sandbox.bend as FSb
 import ../../../bend/sandbox.bend as Sb
@@ -12,9 +9,6 @@ import ../../base/logic/bool.bend as LLogicBool
 import ../../base/wire.bend as LWire
 import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
-
-# The rule
-# --------
 
 def cw.same(a: Maybe<&2, Nat>, b: Maybe<&2, Nat>) -> {Sb.m.eq(a, b) == Sandbox.cow_same_spec(a, b) : Bool}:
   match a b:
@@ -63,9 +57,6 @@ def cw.put_plan(x: Sb.Plan) -> {FSb.put_plan(x, "") == Sandbox.cow_spell_plan(x)
     case Sb.Drop{}:
       {==}
 
-# The entry reads every input as the laws' reader does
-# -----------------------------------------------------
-
 def cw.some(r: Wr.Dec<Nat>) -> {Sandbox.cow_read_doc.some(r) == FSb.get_doc.some(r) : Wr.Dec<Maybe<&2, Nat>>}:
   match r:
     case Wr.Got{x, s}:
@@ -91,9 +82,6 @@ def cw.doc(r: Wr.Dec<Nat>) -> {Sandbox.cow_read_doc(r) == FSb.get_doc.go(r) : Wr
     case Wr.Bad{}:
       {==}
 
-# The reader reads back what Rust writes
-# --------------------------------------
-
 def cw.rt_doc(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == Sandbox.cow_read_doc(Wr.get_nat(Sandbox.cow_spell_doc(m, rest))) : Wr.Dec<Maybe<&2, Nat>>}:
   match m:
     case None{}:
@@ -104,19 +92,12 @@ def cw.rt_doc(m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == T
       %LWire.pw6.nat(x, rest, h) : {Wr.Got{Some{x}, rest} == Sandbox.cow_read_doc.some(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# a content: the laws' reader is the entry's
 def cse.docs(s: String) -> {Sandbox.cow_read_doc(Wr.get_nat(s)) == FSb.get_doc(s) : Wr.Dec<Maybe<&2, Nat>>}:
   cw.doc(Wr.get_nat(s))
 
-# a content that fits, as the entry reads it: itself, with what follows it
 def cse.rt_get(+m: Maybe<&2, Nat>, +rest: String, +h: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FSb.get_doc(Sandbox.cow_spell_doc(m, rest)) : Wr.Dec<Maybe<&2, Nat>>}:
   Equal.trans(Wr.Dec<Maybe<&2, Nat>>, Wr.Got{m, rest}, Sandbox.cow_read_doc(Wr.get_nat(Sandbox.cow_spell_doc(m, rest))), FSb.get_doc(Sandbox.cow_spell_doc(m, rest)), cw.rt_doc(m, rest, h), cse.docs(Sandbox.cow_spell_doc(m, rest)))
 
-# What the entry reads is spelled
-# -------------------------------
-
-# what a content decoder answer says about its input s: s spells it, and
-# it fits
 def cmu(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+m, rest}:
@@ -124,7 +105,6 @@ def cmu(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a content tag 1: its id
 def cmu.some(-s0: String, +s1: String, pre: {s0 == Wr.put_nat(1n, s1) : String}, r: Wr.Dec<Nat>, er: {Wr.get_nat(s1) == r : Wr.Dec<Nat>}) -> cmu(s0, FSb.get_doc.some(r)):
   match r:
     case Wr.Got{+x, +s2}:
@@ -151,6 +131,5 @@ def cmu.top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# every content the entry reads is spelled, and fits
 def cmu.all(+s: String) -> cmu(s, FSb.get_doc(s)):
   cmu.top(s, Wr.get_nat(s), {==})

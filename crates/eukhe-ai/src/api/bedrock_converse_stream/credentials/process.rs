@@ -12,10 +12,8 @@ use crate::utils::diagnostics::ErrorObject;
 use crate::utils::js::{js_to_string, js_trim, js_truthy};
 use crate::utils::json_parse::js_json_parse;
 
-/// `exec`'s default `maxBuffer` (bytes per output stream).
 const MAX_BUFFER: usize = 1024 * 1024;
 
-/// Why `exec` failed; its Display is Node's error message.
 #[derive(Debug, thiserror::Error)]
 enum ExecError {
   #[error("spawn /bin/sh {source}")]
@@ -25,14 +23,12 @@ enum ExecError {
   },
   #[error("spawn /bin/sh: missing stdio pipes")]
   MissingPipes,
-  /// Reading the `stream` output (`stdout` / `stderr`) failed.
   #[error("{stream} {source}")]
   Read {
     stream: &'static str,
     #[source]
     source: std::io::Error,
   },
-  /// The `stream` output passed `maxBuffer`.
   #[error("{stream} maxBuffer length exceeded")]
   MaxBuffer { stream: &'static str },
   #[error("{source}")]
@@ -40,13 +36,10 @@ enum ExecError {
     #[source]
     source: std::io::Error,
   },
-  /// The command exited unsuccessfully.
   #[error("Command failed: {command}\n{stderr}")]
   Failed { command: String, stderr: String },
 }
 
-/// Read the `name` stream (`stdout` / `stderr`) up to `limit` bytes; fails
-/// once it exceeds the limit or the read fails.
 async fn read_limited(
   mut stream: impl AsyncRead + Unpin,
   name: &'static str,
@@ -72,8 +65,6 @@ async fn read_limited(
   }
 }
 
-/// Node `promisify(exec)(command)`: stdout on a zero exit, else the error
-/// (`Command failed: <command>\n<stderr>`).
 async fn exec(command: &str) -> Result<String, ExecError> {
   let mut child = Command::new("/bin/sh")
     .arg("-c")
@@ -84,7 +75,6 @@ async fn exec(command: &str) -> Result<String, ExecError> {
     .kill_on_drop(true)
     .spawn()
     .map_err(|source| ExecError::Spawn { source })?;
-  // exec leaves the child's stdin pipe open.
   let stdin = child.stdin.take();
   let (Some(stdout), Some(stderr)) = (child.stdout.take(), child.stderr.take()) else {
     return Err(ExecError::MissingPipes);
@@ -113,18 +103,15 @@ async fn exec(command: &str) -> Result<String, ExecError> {
   }
 }
 
-/// `String(value)` of a credential field.
 fn field_string(value: &JsonValue) -> String {
   js_to_string(value)
 }
 
-/// `getValidatedProcessCredentials(profileName, data, profiles)`.
 fn validated_process_credentials(
   profile_name: &str,
   data: &JsonValue,
 ) -> Result<AwsCredentials, ErrorObject> {
   let version = json_property(data, "Version")?;
-  // JS `data.Version !== 1`: exact equality with the number 1.
   let is_version_one =
     version.and_then(JsonValue::as_f64).map(f64::to_bits) == Some(1_f64.to_bits());
   if !is_version_one {
@@ -159,7 +146,6 @@ fn validated_process_credentials(
   })
 }
 
-/// `resolveProcessCredentials(profileName, profiles)`.
 async fn resolve_process_credentials(
   resolution: &Resolution<'_>,
   profile_name: &str,
@@ -190,13 +176,7 @@ async fn resolve_process_credentials(
     .map_err(|error| ProviderFailure::credentials(error.message))
 }
 
-/// `fromProcess({ profile })()`: `profile` is the explicit profile (`None`
-/// falls back to `AWS_PROFILE` / `default`).
-///
 /// # Errors
-///
-/// `CredentialsProviderError`s (all let the chain continue), or the signal's
-/// reason.
 pub(crate) async fn from_process(
   resolution: &Resolution<'_>,
   profile: &str,

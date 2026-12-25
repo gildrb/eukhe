@@ -18,7 +18,6 @@ const CLIENT_ID: &str = "b1a00492-073a-47ea-816f-4c329264a828";
 fn with_overrides(mut base: Value, overrides: &Value) -> Value {
   let object = base.as_object_mut().expect("object");
   for (key, value) in overrides.as_object().expect("overrides").clone() {
-    // `undefined` overrides drop the key, as JSON.stringify does.
     if value.is_null() {
       object.shift_remove(&key);
     } else {
@@ -160,7 +159,6 @@ async fn uses_the_device_grant_delays_polling_and_handles_pending_and_slow_down(
       expires_in_seconds: Some(900.0),
     }]
   );
-  // slow_down raised the interval to 10 seconds
   assert_eq!(
     *poll_times.lock().unwrap_or_else(PoisonError::into_inner),
     vec![5000, 10_000, 20_000]
@@ -194,7 +192,6 @@ async fn falls_back_to_the_default_poll_interval_when_the_response_reports_inter
   login_xai_for_test(never_aborted_signal(), Events::default())
     .await
     .expect("login");
-  // RFC 8628 default interval is 5 seconds when the server does not require a wait.
   assert_eq!(
     *poll_times.lock().unwrap_or_else(PoisonError::into_inner),
     vec![5000]

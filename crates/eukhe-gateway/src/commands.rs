@@ -3,57 +3,32 @@ use eukhe_bend::{decide, expect_core, Entry};
 use eukhe_types::slash_commands::SESSION_SLASH_COMMAND_NAMES;
 use eukhe_types::undo::DiffScope;
 
-/// A phone command (case-insensitive name, exact argument count).
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum PhoneCommand {
   Help,
   Sessions,
-  /// `/use N`, with `N` as written.
   Use(String),
   Latest,
   New,
   Stop,
   Status,
   Memory,
-  /// `/model` lists; `/model N` switches to the Nth listed model.
   Model(Option<String>),
-  /// `/reasoning` shows; `/reasoning <level>` sets it.
   Reasoning(Option<String>),
-  /// `/model all` lists; `/model all N` makes the Nth listed model the
-  /// model of every role.
   ModelAll(Option<String>),
-  /// `/restart`: start the gateway again on the installed build.
   Restart,
-  /// `/effects`: the session's ledger of irreversible effects.
   Effects,
-  /// `/undo`: restore the workspace to the start of the last prompt.
   Undo,
-  /// `/diff` (since the last prompt started) or `/diff all` (since the
-  /// session's first prompt).
   Diff(DiffScope),
 }
 
-/// What one text message means to the gateway.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Parsed {
   Command(PhoneCommand),
-  /// A command-shaped message that runs nothing: the gateway answers it
-  /// (the command list, a usage line, or a suggestion) and the agent
-  /// never sees it.
   Answer(String),
-  /// Text for the agent.
   Prompt,
 }
 
-/// Parse one text message (without images).
-///
-/// A first word of `/` plus letters, digits, `-` or `_` is command-shaped;
-/// any other text (a path such as `/tmp/x`, a sentence) goes to the agent,
-/// and so does a session command (`/compact`, ...): the session runs it.
-/// A command-shaped message that names a command with the wrong arguments
-/// gets its usage; an unknown name alone gets suggestions; an unknown name
-/// followed by more words goes to the agent. A Signal message body is far
-/// below the wire's `STR_MAX`.
 pub(crate) fn parse(text: &str) -> Parsed {
   type PhoneParse = fn(&mut Reader<'_>) -> Result<PhoneCommand, WireError>;
   const PHONE_COMMANDS: [PhoneParse; 15] = [
@@ -112,9 +87,6 @@ pub(crate) fn parse(text: &str) -> Parsed {
   )
 }
 
-/// The `/help` text: the core's answer to a lone `/` (laws
-/// `gateway_commands_lone_slash`, `gateway_commands_more_example`), so the command
-/// list has one copy, in the Bend model.
 pub(crate) fn help() -> String {
   let answer = match parse("/") {
     Parsed::Answer(text) => Ok(text),
@@ -126,8 +98,6 @@ pub(crate) fn help() -> String {
   expect_core(Entry::GatewayCommands, answer)
 }
 
-/// An optional argument of the reply: `/model N`, `/reasoning <level>`,
-/// `/model all N`.
 fn maybe_str(reader: &mut Reader<'_>) -> Result<Option<String>, WireError> {
   Ok(if reader.maybe()? {
     Some(reader.str()?.to_owned())

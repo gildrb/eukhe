@@ -1,54 +1,13 @@
-# ffi_budget: the entry of the compiled Bend core for the ledger of a task
-# tree's budget (bend/budget.bend; Rust: eukhe-bend rules/budget.rs, asked
-# by eukhe-budget ledger.rs for every reservation, settlement, carve,
-# close and funding). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   an amount   four Nats: money, tokens, tool calls, model requests
-#   an ask      an amount, then a duration in ms (Nat)
-#   a hold      its id (Nat), then its amount
-#   an account  free, spent, lent, over (an amount each), the holds
-#               (List), the deadline (Nat, ms)
-#   a phase     a tag (Nat): 0 Working, 1 WrapUp, 2 Exhausted
-#   request  a question, its tag then its fields:
-#            0 reserve: the use, a tag (0 work, 1 final answer, 2 side
-#              request), the asking agent's phase, the id (Nat), now
-#              (Nat, ms), base, keep, step (the agent's largest recent
-#              step as spent, an ask), the wanted ask, the smaller
-#              offers (List of asks), the account
-#            1 settle: the id (Nat), the actual amount, the account
-#            2 carve: the parent agent's phase, now (Nat, ms), the wanted
-#              ask, base, the parent's account
-#            3 close: the child's account, the parent's account
-#            4 fund: the ask, the account
-#   reply    reserve: 0, the offer's place (Nat), its ask, the account,
-#              T|F low | 1, the reason, the agent's phase
-#            settle, fund: the account
-#            carve: 0, the parent's account, the child's account | 1, the
-#              reason
-#            close: 0, the parent's account, the child's account | 1,
-#            a reason, its tag: 0 short, then the dimension, a tag
-#              (0 money, 1 tokens, 2 time, 3 tool calls, 4 model
-#              requests) | 1 the id is
-#              held | 2 the phase admits nothing of the kind
-#
-# Malformed input (an unknown tag, a missing field, input left after the
-# request) answers `E budget: malformed request`, never a default. Pure:
-# no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./budget.bend as B
 
-# A request of the entry
 type Req is Data:
   QReserve{use: B.Use, phase: B.Phase, id: Nat, now: Nat, base: B.Ask, keep: B.Ask, step: B.Ask, want: B.Ask, less: List<&2, B.Ask>, acct: B.Acct}
   QSettle{id: Nat, act: B.Amt, acct: B.Acct}
   QCarve{phase: B.Phase, now: Nat, want: B.Ask, base: B.Ask, acct: B.Acct}
   QClose{child: B.Acct, parent: B.Acct}
   QFund{n: B.Ask, acct: B.Acct}
-
-# Decoders
-# --------
 
 def get_amt.r(c: Nat, k: Nat, n: Nat, r: W.Dec<Nat>) -> W.Dec<B.Amt>:
   match r:
@@ -78,7 +37,6 @@ def get_amt.c(r: W.Dec<Nat>) -> W.Dec<B.Amt>:
     case W.Bad{}:
       W.Bad{}
 
-# the amount at the start of s
 def get_amt(s: String) -> W.Dec<B.Amt>:
   get_amt.c(W.get_nat(s))
 
@@ -96,7 +54,6 @@ def get_ask.amt(r: W.Dec<B.Amt>) -> W.Dec<B.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the ask at the start of s
 def get_ask(s: String) -> W.Dec<B.Ask>:
   get_ask.amt(get_amt(s))
 
@@ -114,11 +71,9 @@ def get_hold.id(r: W.Dec<Nat>) -> W.Dec<B.Hold>:
     case W.Bad{}:
       W.Bad{}
 
-# the hold at the start of s
 def get_hold(s: String) -> W.Dec<B.Hold>:
   get_hold.id(W.get_nat(s))
 
-# the phase of tag n
 def get_phase.of(n: Nat, s: String) -> W.Dec<B.Phase>:
   match n:
     case 0n:
@@ -141,7 +96,6 @@ def get_phase.tag(r: W.Dec<Nat>) -> W.Dec<B.Phase>:
     case W.Bad{}:
       W.Bad{}
 
-# the phase at the start of s
 def get_phase(s: String) -> W.Dec<B.Phase>:
   get_phase.tag(W.get_nat(s))
 
@@ -187,12 +141,8 @@ def get_acct.free(r: W.Dec<B.Amt>) -> W.Dec<B.Acct>:
     case W.Bad{}:
       W.Bad{}
 
-# the account at the start of s
 def get_acct(s: String) -> W.Dec<B.Acct>:
   get_acct.free(get_amt(s))
-
-# Requests
-# --------
 
 def get_reserve.acct(u: B.Use, p: B.Phase, id: Nat, now: Nat, base: B.Ask, keep: B.Ask, step: B.Ask, want: B.Ask, less: List<&2, B.Ask>, r: W.Dec<B.Acct>) -> W.Dec<Req>:
   match r:
@@ -257,7 +207,6 @@ def get_reserve.phase(u: B.Use, r: W.Dec<B.Phase>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the use of tag n, then the rest of a reserve
 def get_reserve.use(n: Nat, s: String) -> W.Dec<Req>:
   match n:
     case 0n:
@@ -364,7 +313,6 @@ def get_fund(r: W.Dec<B.Ask>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request of tag n
 def get_req.of(n: Nat, s: String) -> W.Dec<Req>:
   match n:
     case 0n:
@@ -395,12 +343,8 @@ def get_req.tag(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.tag(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_amt(x: B.Amt, rest: String) -> String:
   match x:
@@ -474,10 +418,6 @@ def put_close(c: B.Close) -> String:
     case B.Busy{}:
       W.put_nat(1n, "")
 
-# The entry
-# ---------
-
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QReserve{u, p, id, now, base, keep, step, want, less, a}:
@@ -505,6 +445,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("budget: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

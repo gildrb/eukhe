@@ -14,7 +14,6 @@ use crate::session::tests::support::json;
 use crate::tasks::{define_task, AnyTask, NextTaskState, TaskDefinition};
 use crate::types::{TaskId, TaskOptions, TaskOutcome, TaskOwnership, TaskState, TaskStatus};
 
-/// Fake external service whose operations are idempotent by request key.
 #[derive(Clone, Default)]
 struct TransferService(Arc<Mutex<TransferLedger>>);
 
@@ -62,9 +61,6 @@ struct Receipt {
   receipt: u64,
 }
 
-/// Intent/effect/outcome task: `prepare` commits the intent, `apply` performs
-/// the effect and commits the outcome. While `interrupt` is set, the first
-/// `apply` blocks after the effect until the invocation is signalled.
 fn transfer_task(service: &TransferService, interrupt: &Arc<AtomicBool>) -> AnyTask {
   let service = service.clone();
   let interrupt = Arc::clone(interrupt);
@@ -121,7 +117,6 @@ fn transfer_task(service: &TransferService, interrupt: &Arc<AtomicBool>) -> AnyT
   .erase()
 }
 
-/// TS `{ status: "aborted" }`.
 fn aborted_without_reason<S>() -> NextTaskState<S, Receipt> {
   NextTaskState::Terminal {
     outcome: TaskOutcome::Aborted {
@@ -160,7 +155,6 @@ async fn resumes_an_intent_effect_outcome_task_interrupted_after_its_intent_acro
     OpenTasksOptions::default(),
   )
   .await;
-  // Open reconciled `running` to `pending` and kept the checkpoint and memos; nothing ran yet.
   let record = second
     .harness
     .get_task(id, context())
@@ -207,7 +201,6 @@ async fn resumes_an_intent_effect_outcome_task_interrupted_after_its_intent_acro
   third.harness.close(context()).await.unwrap();
 }
 
-/// `tx.createTask(Transfer, { amount: 7 }, { ownership: { kind: "conversation" } })`.
 async fn create_transfer(root: &Conversation, transfer: &AnyTask) -> TaskId {
   let definition = transfer.as_definition_ref();
   root
@@ -231,7 +224,6 @@ async fn create_transfer(root: &Conversation, transfer: &AnyTask) -> TaskId {
     .unwrap()
 }
 
-// #10549
 #[tokio::test]
 async fn keeps_a_tasks_started_at_across_close_and_reopen_and_stamps_ended_at_when_it_settles() {
   let (_directory, path) = store_path();
@@ -294,8 +286,6 @@ async fn keeps_a_tasks_started_at_across_close_and_reopen_and_stamps_ended_at_wh
   second.harness.close(context()).await.unwrap();
 }
 
-/// TS `Abortable`: the run ignores its signal until `run_release`; the abort
-/// handler blocks while `abort_gate` is set.
 fn abortable_task(
   log: &Log,
   abort_gate: &Arc<AtomicBool>,
@@ -336,7 +326,6 @@ fn abortable_task(
       let release = run_release.wait();
       async move {
         log.push("run");
-        // Ignores the abort signal until released, so the mark is durable while the run is active.
         release.await;
         Ok(())
       }
@@ -355,7 +344,6 @@ async fn resumes_abort_work_after_close_at_every_direct_task_abort_stage() {
   let abortable = abortable_task(&log, &abort_gate, &abort_reached, &run_release);
   let tasks = std::slice::from_ref(&abortable);
 
-  // Stage 1: the mark is committed while the run invocation is still active.
   let opened = open_tasks(jsonl(&path).await, tasks, OpenTasksOptions::default()).await;
   let id = create_in(&opened.harness, &abortable).await;
   opened.harness.resume().unwrap();
@@ -376,7 +364,6 @@ async fn resumes_abort_work_after_close_at_every_direct_task_abort_stage() {
   assert_eq!(aborting.await.unwrap().unwrap(), TaskAbortResult::Marked);
   assert_eq!(log.all(), ["run"]);
 
-  // Stage 2: reopen dispatches the abort invocation, never the run; close while it is active.
   let opened = open_tasks(jsonl(&path).await, tasks, OpenTasksOptions::default()).await;
   let record = opened
     .harness
@@ -391,7 +378,6 @@ async fn resumes_abort_work_after_close_at_every_direct_task_abort_stage() {
   opened.harness.close(context()).await.unwrap();
   assert_eq!(log.all(), ["run", "abort"]);
 
-  // Stage 3: a fresh abort invocation settles the task.
   abort_gate.store(false, Ordering::SeqCst);
   let opened = open_tasks(jsonl(&path).await, tasks, OpenTasksOptions::default()).await;
   opened.harness.resume().unwrap();
@@ -410,7 +396,6 @@ async fn resumes_abort_work_after_close_at_every_direct_task_abort_stage() {
   opened.harness.close(context()).await.unwrap();
   assert_eq!(log.all(), ["run", "abort", "abort"]);
 
-  // Stage 4: the terminal receipt survives reopen and nothing runs again.
   let opened = open_tasks(jsonl(&path).await, tasks, OpenTasksOptions::default()).await;
   opened.harness.resume().unwrap();
   flush().await;

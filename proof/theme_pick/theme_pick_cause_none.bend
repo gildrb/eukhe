@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_pick_cause_none: no file blames the name,
-# so the search for one finds none (LA.pk.blame_none): a pick that warns
-# has the cause "no theme", one that does not has none
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName

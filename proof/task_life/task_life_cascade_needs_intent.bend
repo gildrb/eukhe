@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW task_life_cascade_needs_intent
-#
-# PROOF: case on the owner and its mark: a terminal owner, or a live one
-# with no mark and no failed outcome, has no intent (it computes); every
-# other case contradicts the premise calm. With no intent every row keeps
-# its mark (tlc.quiet, by induction).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/task_life.bend as Tl

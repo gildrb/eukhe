@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW optchat_ctx_exact
-# The compaction's view keeps the compaction view's lines while each is
-# built and ends by the bound, and stops at the first that is not
-# (cx.go); the bound in bits is worth the spec's (LQ.oq.bound) and a
-# line's end compares in bits as in numbers (LQ.oq.le).
-
 import Base
 import ../../bend/optchat/bits.bend as OBits
 import ../../bend/optchat/ctx.bend as OCtx

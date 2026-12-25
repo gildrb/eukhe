@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_exit_compaction_failed_fails
-#
-# PROOF: above the flags every cause has code 1 (hx.facts_fail, hx.run_fails); with no earlier failure the failed compaction is the cause (hx.comp_fails), code 1.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../laws/headless_exit.bend as HeadlessExit

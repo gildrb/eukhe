@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW dash_entry_exact
-#
-# PROOF: each decoder of bend/ffi_dash.bend answers Got{x, rest} only for
-# an input that is the spec's spelling of x before rest, with x within
-# the wire (dx.*: a predicate per decoder answer, carried stage by stage
-# with the wire's exactness laws wire_nat_exact and wire_str_exact, the fit
-# of a decoded Nat wire_nat_decoded_fits, and the refusal of a too long
-# count wire_nat_too_long). The entry answers a value only for a request
-# read whole with nothing left: that input is the spelled request (dx.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/dash.bend as Da
@@ -24,9 +14,6 @@ import ../base/wire.bend as LWire
 import ../base/logic/string.bend as LLogicString
 import ./base.bend as LA
 
-# Logic
-# -----
-
 def dx.DT(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -34,17 +21,12 @@ def dx.DT(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
     case Wr.Bad{}:
       G
 
-# a decoder answered Got and Bad
 def dx.got_bad(-A: Data, -G: Type, -x: A, -r: String, e: {Wr.Got{x, r} == Wr.Bad{} : Wr.Dec<A>}) -> G:
   %e : dx.DT(A, _, G)
   Unit{}
 
-# s is the tag t then s1, and s1 is x: s is the tag t then x
 def dx.after(-s: String, +t: Nat, -s1: String, -x: String, pre: {s == Wr.put_nat(t, s1) : String}, e: {s1 == x : String}) -> {s == Wr.put_nat(t, x) : String}:
   Equal.trans(String, s, Wr.put_nat(t, s1), Wr.put_nat(t, x), pre, Equal.cong(String, String, z => Wr.put_nat(t, z), s1, x, e))
-
-# Primitives
-# ----------
 
 def dx.NP(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -64,7 +46,6 @@ def dx.nat.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def dx.nat(+s: String) -> dx.NP(s, Wr.get_nat(s)):
   dx.nat.at(s, Wr.get_nat(s), {==})
 
-# a decoded string's length fits: a longer one's count is refused
 def dx.str_fits.at(b: Bool, +s: String, +a: String, +r: String, eb: {LawsBase.wire_fits(String.length(a)) == b : Bool}, e1: {s == Wr.put_str(a, r) : String}, ed: {Wr.get_str(s) == Wr.Got{a, r} : Wr.Dec<String>}) -> {LawsBase.wire_fits(String.length(a)) == True{} : Bool}:
   match b:
     case True{}:
@@ -94,9 +75,6 @@ def dx.str.at(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<St
 
 def dx.str(+s: String) -> dx.SP(s, Wr.get_str(s)):
   dx.str.at(s, Wr.get_str(s), {==})
-
-# Files
-# -----
 
 def dx.DP(s: String, d: Wr.Dec<Da.Disk>) -> Type:
   match d:
@@ -137,9 +115,6 @@ def dx.disk.go(-s: String, d: Wr.Dec<Nat>, np: dx.NP(s, d)) -> dx.DP(s, FDa.get_
 def dx.disk(+s: String) -> dx.DP(s, FDa.get_file(Wr.get_nat(s))):
   dx.disk.go(s, Wr.get_nat(s), dx.nat(s))
 
-# Presented texts
-# ---------------
-
 def dx.SdP(s: String, d: Wr.Dec<Da.Said>) -> Type:
   match d:
     case Wr.Got{x, r}:
@@ -175,9 +150,6 @@ def dx.said.go(-s: String, d: Wr.Dec<Nat>, np: dx.NP(s, d)) -> dx.SdP(s, FDa.get
 def dx.said(+s: String) -> dx.SdP(s, FDa.get_said(Wr.get_nat(s))):
   dx.said.go(s, Wr.get_nat(s), dx.nat(s))
 
-# Rotations
-# ---------
-
 def dx.RoP(s: String, d: Wr.Dec<Da.Rotation>) -> Type:
   match d:
     case Wr.Got{o, r}:
@@ -204,9 +176,6 @@ def dx.rotation.go(-s: String, d: Wr.Dec<Nat>, np: dx.NP(s, d)) -> dx.RoP(s, FDa
 
 def dx.rotation(+s: String) -> dx.RoP(s, FDa.get_rotation(Wr.get_nat(s))):
   dx.rotation.go(s, Wr.get_nat(s), dx.nat(s))
-
-# The request
-# -----------
 
 def dx.RP(s: String, d: Wr.Dec<FDa.Req>) -> Type:
   match d:
@@ -276,7 +245,6 @@ def dx.req.go(-s: String, d: Wr.Dec<Nat>, np: dx.NP(s, d)) -> dx.RP(s, FDa.get_r
 def dx.req(+s: String) -> dx.RP(s, FDa.get_req(s)):
   dx.req.go(s, Wr.get_nat(s), dx.nat(s))
 
-# a value answered: a request read whole, nothing left
 def dx.top(-s: String, d: Wr.Dec<FDa.Req>, rp: dx.RP(s, d), ok: {LawsBase.wire_opens_err(FDa.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FDa.Req, r => {s == Dash.sp_w_req(r, "") : String} & {Dash.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

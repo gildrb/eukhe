@@ -24,11 +24,8 @@ use crate::durable::models::provider::final_error_of;
 
 pub use crate::durable::OutcomesState;
 
-/// The extension name.
 pub const RETRY_OUTCOME_EXTENSION: &str = "eukhe.retry_outcome";
 
-/// The faux test provider's queue exhaustion (no provider failure: the
-/// disclosure gate excludes it).
 const FAUX_QUEUE_EXHAUSTED: &str = "No more faux responses queued";
 
 static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
@@ -37,7 +34,6 @@ static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
   Checkpoint::Always,
 );
 
-/// One episode end the observer services.
 #[derive(Debug, PartialEq)]
 enum Observed {
   Ended {
@@ -47,16 +43,12 @@ enum Observed {
   },
 }
 
-/// The `eukhe.retry_outcome` extension of a session: no hooks, only the
-/// post-commit observer started at open.
 #[must_use]
 pub fn extension(deps: &Arc<HostDeps>) -> Arc<Extension> {
   deps.add_service(Box::new(start));
   define_extension(Extension::named(RETRY_OUTCOME_EXTENSION))
 }
 
-/// Start the observer on the opened session; the stop unsubscribes and
-/// ends the service task (servicing the facts already queued).
 fn start(
   opened: OpenedSession,
 ) -> futures::future::BoxFuture<'static, SessionResult<Option<ServiceStop>>> {
@@ -93,24 +85,13 @@ fn start(
     .boxed()
 }
 
-/// The provider failure episodes the observer follows across commits: per
-/// conversation with a retry scheduled, the run that scheduled it. An
-/// episode ends on the assistant entry of a commit that schedules no
-/// retry, or without one when its run ends (an abort during the backoff,
-/// a run failed outside the provider), so the map holds only running
-/// episodes.
 #[derive(Debug, Default)]
 struct Episodes {
   retrying: HashMap<ConversationId, TaskId>,
 }
 
 impl Episodes {
-  /// The episode ends `publication` commits, then the episodes whose run
-  /// it ends.
-  ///
   /// # Errors
-  ///
-  /// A committed `pi.live` revision does not decode as [`LiveState`].
   fn observe(&mut self, publication: &CommitPublication) -> Result<Vec<Observed>, JsonError> {
     let mut ended = Vec::new();
     for change in &publication.changes {
@@ -136,9 +117,6 @@ impl Episodes {
     Ok(ended)
   }
 
-  /// The episode end `entry` stands for, when it is an assistant entry
-  /// whose commit schedules no retry: a provider failure (gated like the
-  /// old disclosure), or a settled answer after a scheduled retry.
   fn episode_end(
     &mut self,
     entry: &EntryRecord,
@@ -148,7 +126,6 @@ impl Episodes {
       return Ok(None);
     };
     if let LiveChange::Revised(live) = committed_live(entry.conversation_id, publication)? {
-      // pi-durable commits the failed attempt with its scheduled retry.
       if let (Some(run), Some(_)) = (
         live.run,
         live.generation.and_then(|generation| generation.retry),
@@ -159,7 +136,6 @@ impl Episodes {
     }
     let was_retrying = self.retrying.remove(&entry.conversation_id).is_some();
     let reported = match message.stop_reason {
-      // Overflow recovery reports through the compaction rows.
       StopReason::Error => !is_context_overflow(message, None),
       StopReason::Aborted => false,
       StopReason::Stop
@@ -185,22 +161,14 @@ fn assistant_message(entry: &EntryRecord) -> Option<&AssistantMessage> {
     .filter(|_| entry.kind == ASSISTANT_ENTRY.kind())
 }
 
-/// What one commit did to a conversation's `pi.live` document.
 #[derive(Debug)]
 enum LiveChange {
-  /// The commit leaves it as it was.
   Untouched,
-  /// The commit retired it.
   Retired,
-  /// The commit's revision.
   Revised(Box<LiveState>),
 }
 
-/// What `publication` did to the `pi.live` document of `conversation_id`.
-///
 /// # Errors
-///
-/// The committed revision does not decode as [`LiveState`].
 fn committed_live(
   conversation_id: ConversationId,
   publication: &CommitPublication,
@@ -228,8 +196,6 @@ fn committed_live(
   Ok(LiveChange::Untouched)
 }
 
-/// Service one episode end; a failure is logged (the row is a disclosure,
-/// never a reason to fail the session).
 async fn service(harness: &eukhe_durable::harness::Harness, models: &Models, event: Observed) {
   let Observed::Ended {
     conversation_id,
@@ -244,7 +210,6 @@ async fn service(harness: &eukhe_durable::harness::Harness, models: &Models, eve
     let Some(row) = outcome_row(&conversation, entry_id, &message, &cx).await? else {
       return Ok(());
     };
-    // The provider's display name, for the row's next step.
     let provider = models.get_provider(message.provider.as_str()).map_or_else(
       || message.provider.as_str().to_owned(),
       |provider| provider.name.clone(),
@@ -256,7 +221,6 @@ async fn service(harness: &eukhe_durable::harness::Harness, models: &Models, eve
   }
 }
 
-/// Count the consecutive failed attempts before the ending, newest first.
 async fn outcome_row(
   conversation: &Conversation,
   entry_id: EntryId,
@@ -285,7 +249,6 @@ async fn outcome_row(
   Ok(history.finish())
 }
 
-/// Only the newest failure contributes text. Older attempts still count across pages.
 struct RetryHistory<'a> {
   failure: Option<&'a AssistantMessage>,
   row: Option<RetryRow>,
@@ -323,16 +286,12 @@ impl<'a> RetryHistory<'a> {
   }
 }
 
-/// One episode verdict.
 struct RetryRow {
   success: bool,
   attempts: u32,
   error: String,
 }
 
-/// Whether a failed message carries the provider stream failure diagnostic
-/// (the disclosure gate): agent-lifecycle failures and the
-/// faux queue exhaustion carry none.
 fn is_provider_failure(message: &AssistantMessage) -> bool {
   let faux_exhausted = message.provider.as_str() == "faux"
     && message.error_message.as_deref() == Some(FAUX_QUEUE_EXHAUSTED);
@@ -344,8 +303,6 @@ fn is_provider_failure(message: &AssistantMessage) -> bool {
     })
 }
 
-/// Append the row once per ending entry: the outcomes document records the
-/// entry in the same commit, so a replayed observation cannot double-write.
 async fn record_row(
   conversation: &Conversation,
   entry_id: EntryId,

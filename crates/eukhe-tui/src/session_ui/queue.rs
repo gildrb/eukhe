@@ -87,8 +87,6 @@ impl SessionUi {
         self.dirty = true;
       }
       Ok(Some(status)) => self.note(&queue_mutation_status_note(&status, false), view),
-      // A malformed request (never sent by this build) surfaces the
-      // daemon error like every other command.
       Ok(None) => {}
       Err(error) => self.note(&format!("{error:#}"), view),
     }
@@ -115,8 +113,6 @@ impl SessionUi {
       return Ok(());
     }
     let trimmed = text.trim();
-    // `images` stays absent on a replace: the server keeps the item's
-    // attachments (some markers cannot be resolved by this client).
     let mutation = if trimmed.is_empty() {
       serde_json::json!({ "type": "delete" })
     } else {
@@ -134,8 +130,6 @@ impl SessionUi {
         view.editor.set_text(&draft);
       }
       Ok(Some(status)) => {
-        // Enter submissions clear the editor before the mutation;
-        // a failed edit returns to the editor, never swallowed.
         view.editor.set_text(text);
         self.note(&queue_mutation_status_note(&status, true), view);
       }

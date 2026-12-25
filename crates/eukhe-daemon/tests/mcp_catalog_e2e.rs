@@ -27,12 +27,8 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// The daemon e2e tests each supervise a daemon + a session worker;
-/// serializing them keeps the harness out of parallel-spawn resource races.
 static DAEMON_E2E: std::sync::Mutex<()> = std::sync::Mutex::new(());
 
-/// Spawn the supervisor. A stray ambient package dir never leaks in; the
-/// kernel runtime and skills fall back to the source checkout.
 fn spawn_supervisor(socket: &Path, agent_dir: &Path) -> Daemon {
   let mut command = supervisor_command(socket, agent_dir);
   command.env("EUKHE_CODING_AGENT_DIR", agent_dir);
@@ -49,24 +45,15 @@ mod command_client;
 type Client = command_client::Client<120, 240>;
 
 impl Client {
-  /// Graceful supervisor stop: the supervisor routes `shutdown` to its
-  /// resident worker (no orphaned workers race the next daemon in the
-  /// suite), then exits. The `Drop` SIGKILL stays as the safety net.
   fn shutdown_daemon(&mut self) {
     self.send_command("shutdown", &json!({ "type": "shutdown" }));
     let _ = self.read_response("shutdown");
   }
 }
 
-/// TS parity (byte-exact, the daemon wire renders it on the card): the
-/// pinned-definition hint.
 const PINNED_FROM_RECORD_HINT: &str =
   "This service's catalog source is unavailable; its connection keeps the pinned definition.";
 
-/// The user's local source: a GitHub entry whose two fields alias one token,
-/// and one pasteable service whose endpoint cannot resolve (the reserved
-/// `invalid` TLD): the install's verification fails closed with the network
-/// category instead of touching any real endpoint.
 fn local_services_document() -> Value {
   let github_field = |id: &str| {
     json!({
@@ -115,7 +102,6 @@ fn local_services_document() -> Value {
   })
 }
 
-/// Write `document` as the user's default local source.
 fn write_local_services(agent_dir: &Path, document: &Value) {
   std::fs::write(agent_dir.join("mcp-services.json"), document.to_string())
     .expect("write local source");
@@ -154,8 +140,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
     .expect("active session id")
     .to_string();
 
-  // The resolved catalog surfaces: 4 service cards (the two built-ins and
-  // the two local entries), the fixture row pasteable.
   client.send_command(
     "m1",
     &json!({ "type": "get_mcp_connections", "activeSessionId": session_id }),
@@ -233,8 +217,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
       .is_some_and(|error| error != "credential-changed"),
     "a fixed network category, not a guard discard: {installed}"
   );
-  // The credential: typed, bound to the endpoint (read from the auth file
-  // the daemon and the kernel share).
   let auth: Value =
     serde_json::from_str(&std::fs::read_to_string(agent_dir.join("auth.json")).expect("auth.json"))
       .expect("auth json");
@@ -244,7 +226,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
     auth["mcp:paste-fixture"]["endpoint"],
     "https://paste-fixture.invalid/mcp"
   );
-  // The connection record: the durable endpoint pin.
   let records: Value = serde_json::from_str(
     &std::fs::read_to_string(agent_dir.join("mcp-connections.json")).expect("mcp-connections.json"),
   )
@@ -253,8 +234,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
   assert_eq!(record["serviceId"], "paste-fixture");
   assert_eq!(record["endpoint"], "https://paste-fixture.invalid/mcp");
 
-  // The roster reflects the install: the service row now carries the
-  // account (pending verification), and the connections roster lists it.
   client.send_command(
     "m2",
     &json!({ "type": "get_mcp_connections", "activeSessionId": session_id }),
@@ -283,7 +262,6 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
     "the roster lists the installed connection: {connections:?}"
   );
 
-  // The disconnect: the credential and the record leave together.
   client.send_command(
     "r1",
     &json!({
@@ -328,17 +306,12 @@ fn catalog_surfaces_and_paste_installs_through_the_daemon() {
   client.shutdown_daemon();
 }
 
-/// A connection record whose service left every source keeps a pinned row
-/// through the real daemon (TS parity): manageable, never one-click
-/// connectable, and carrying the byte-exact catalog-source hint.
 #[test]
 fn pinned_row_shows_the_source_unavailable_hint() {
   let _serial = DAEMON_E2E.lock().unwrap();
   let dir = tempfile::tempdir().expect("tempdir");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // A local source that does NOT define the service, plus the durable
-  // record the pin is built from.
   write_local_services(
     &agent_dir,
     &json!({
@@ -391,8 +364,6 @@ fn pinned_row_shows_the_source_unavailable_hint() {
   );
 }
 
-/// One pinned card off the daemon's `/mcp` roster: create a session, read
-/// the service catalog, find the pinned row.
 fn pinned_service_view(client: &mut Client, dir: &std::path::Path, id: &str) -> Value {
   client.send_command(
     &format!("c-{id}"),

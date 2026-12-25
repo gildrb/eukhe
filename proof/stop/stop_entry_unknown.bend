@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_entry_unknown
-#
-# PROOF: the tag 2 + n reads as itself when it fits and as Bad when too long (ws_nat_read); both ways the request is Bad.
-
 import Base
 import ../../bend/ffi_stop.bend as FS
 import ../../bend/wire.bend as Wr

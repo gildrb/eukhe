@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_pending_pauses
-#
-# PROOF: the claim computes.
-
 import Base
 import ../../bend/stop.bend as S
 import ../../bend/ffi_stop.bend as FS

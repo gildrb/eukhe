@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW budget_low_by_spend
-#
-# PROOF: each grant's low is exactly that two steps do not fit what was
-# free before it (br.low, as in budget_low_by_steps), which names neither
-# the offers nor the offer granted; so both are the same.
-
 import Base
 import ../../laws/budget.bend as Budget
 import ../../bend/budget.bend as B

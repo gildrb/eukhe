@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW restart_gives_up
-
 import Base
 import ../../bend/supervise.bend as Su
 import ../../laws/supervise.bend as Supervise
@@ -23,7 +21,6 @@ def ps.le_lt(a: Nat, b: Nat, c: Nat, ab: {Nat.is_le(a, b) == True{} : Bool}, bc:
     case 1n+p 1n+q 1n+r:
       ps.le_lt(p, q, r, ab, bc)
 
-# k + 1 at most n makes k below n
 def ps.lt_of_le_succ(k: Nat, n: Nat, h: {Nat.is_le(1n+k, n) == True{} : Bool}) -> {Nat.is_lt(k, n) == True{} : Bool}:
   match k n:
     case 0n 0n:
@@ -51,10 +48,6 @@ def ps.add_zero(a: Nat) -> {Nat.add(a, 0n) == a : Nat}:
       %ps.add_zero(p) : {1n+Nat.add(p, 0n) == 1n+_ : Nat}
       {==}
 
-# (D1) restart_gives_up
-# ---------------------
-
-# the ages of A at most x
 def ps.young.put(b: Bool, r: Nat) -> Nat:
   match b:
     case True{}:
@@ -90,7 +83,6 @@ def ps.young_len(+x: Nat, A: List<&2, Nat>) -> {Nat.is_le(ps.young(x, A), List.l
     case +a <> +t:
       ps.young_len.put(Nat.is_le(a, x), ps.young(x, t), List.length(&2, Nat, t), ps.young_len(x, t))
 
-# the window keeps every young age g ms later: one age
 def ps.keep.at(b1: Bool, +a: Nat, +x: Nat, +g: Nat, +w: Nat, e1: {Nat.is_le(a, x) == b1 : Bool}, b2: Bool, e2: {Nat.is_lt(Nat.add(g, a), w) == b2 : Bool}, lt: {Nat.is_lt(Nat.add(g, x), w) == True{} : Bool}, +y: Nat, +k: List<&2, Nat>, ih: {Nat.is_le(y, ps.young(Nat.add(g, x), k)) == True{} : Bool})
   -> {Nat.is_le(ps.young.put(b1, y), ps.young(Nat.add(g, x), Su.keep.put(b2, Nat.add(g, a), k))) == True{} : Bool}:
   match b1 b2:
@@ -104,7 +96,6 @@ def ps.keep.at(b1: Bool, +a: Nat, +x: Nat, +g: Nat, +w: Nat, e1: {Nat.is_le(a, x
     case False{} False{}:
       ih
 
-# the window keeps every young age g ms later
 def ps.keep(+w: Nat, +g: Nat, +x: Nat, A: List<&2, Nat>, +lt: {Nat.is_lt(Nat.add(g, x), w) == True{} : Bool})
   -> {Nat.is_le(ps.young(x, A), ps.young(Nat.add(g, x), Su.keep(w, Su.older(g, A)))) == True{} : Bool}:
   match A:
@@ -113,7 +104,6 @@ def ps.keep(+w: Nat, +g: Nat, +x: Nat, A: List<&2, Nat>, +lt: {Nat.is_lt(Nat.add
     case +a <> +t:
       ps.keep.at(Nat.is_le(a, x), a, x, g, w, {==}, Nat.is_lt(Nat.add(g, a), w), {==}, lt, ps.young(x, t), Su.keep(w, Su.older(g, t)), ps.keep(w, g, x, t, lt))
 
-# the span from c is at least c
 def ps.span_ge(gs: List<&2, Nat>, +c: Nat) -> {Nat.is_le(c, Su.span.go(gs, c)) == True{} : Bool}:
   match gs:
     case Nil{}:
@@ -121,7 +111,6 @@ def ps.span_ge(gs: List<&2, Nat>, +c: Nat) -> {Nat.is_le(c, Su.span.go(gs, c)) =
     case +g <> +rest:
       LNat.le_trans(c, Nat.add(g, c), Su.span.go(rest, Nat.add(g, c)), LNat.le_add_left(g, c), ps.span_ge(rest, Nat.add(g, c)))
 
-# a new failure is young
 def ps.young_new(+z: Nat, +k: List<&2, Nat>) -> {ps.young(z, 0n <> k) == 1n+ps.young(z, k) : Nat}:
   %Equal.sym(Bool, Nat.is_le(0n, z), True{}, LNat.zero_le(z)) : {ps.young.put(_, ps.young(z, k)) == 1n+ps.young(z, k) : Nat}
   {==}
@@ -130,8 +119,6 @@ def ps.block.yo(+z: Nat, +k: List<&2, Nat>, +m: Nat, kept: {Nat.is_le(m, ps.youn
   %Equal.sym(Nat, ps.young(z, 0n <> k), 1n+ps.young(z, k), ps.young_new(z, k)) : {Nat.is_le(1n+m, _) == True{} : Bool}
   kept
 
-# from a state with m failures at most x ms old (and n at least m), the
-# failures gs inside the window leave at least m + |gs| in the window
 def ps.block(+c: Su.Cfg, gs: List<&2, Nat>, s: Su.St, +x: Nat, +m: Nat,
   yo: {Nat.is_le(m, ps.young(x, Su.St.ages(s))) == True{} : Bool},
   nm: {Nat.is_le(m, Su.St.n(s)) == True{} : Bool},
@@ -153,13 +140,11 @@ def ps.block(+c: Su.Cfg, gs: List<&2, Nat>, s: Su.St, +x: Nat, +m: Nat,
           %ps.add_succ_r(List.length(&2, Nat, rest), m) : {Nat.is_le(_, Su.St.n(Su.go(c, rest, Su.St{0n <> k, 1n+List.length(&2, Nat, k)}))) == True{} : Bool}
           ps.block(c, rest, Su.St{0n <> k, 1n+List.length(&2, Nat, k)}, z, 1n+m, yo2, nm2, sp)
 
-# the first failure of the loop is young
 def ps.first_young(+c: Su.Cfg, s: Su.St, +g: Nat) -> {Nat.is_le(1n, ps.young(0n, Su.St.ages(Su.step(c, s, g)))) == True{} : Bool}:
   match s:
     case Su.St{a, n}:
       LNat.zero_le(ps.young(0n, Su.kept(c, g, a)))
 
-# and counted
 def ps.first_n(+c: Su.Cfg, s: Su.St, +g: Nat) -> {Nat.is_le(1n, Su.St.n(Su.step(c, s, g))) == True{} : Bool}:
   match s:
     case Su.St{a, n}:
@@ -191,8 +176,6 @@ def ps.restart_gives_up(+c: Su.Cfg, +pre: List<&2, Nat>, +g: Nat, +gs: List<&2, 
   +lt = ps.lt_of_le_succ(Su.Cfg.k(c), n, ps.le_k(List.length(&2, Nat, gs), Su.Cfg.k(c), n, many, blk))
   %Equal.sym(Su.St, Su.go(c, List.append(&2, Nat, pre, g <> gs), Su.St.empty()), Su.go(c, g <> gs, s0), ps.go_append(c, pre, g <> gs, Su.St.empty())) : {Su.gives_up(Su.verdict(c, Su.St.n(_))) == True{} : Bool}
   ps.gives_up_of(c, n, lt)
-
-# (D1) Supervisor
 
 def Supervise.restart_gives_up(c, pre, g, gs, many, fast):
   ps.restart_gives_up(c, pre, g, gs, many, fast)

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW arg_repair_entry_left_over
-#
-# PROOF: the spelled request reads back with the rest untouched
-# (ae.req_rt); the rest is not empty, so the entry answers the error form.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../bend/ffi_arg_repair.bend as FAr

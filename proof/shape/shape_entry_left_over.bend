@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shape_entry_left_over
-#
-# PROOF: the request reads back with the rest after it (LE.she.req_rt); a rest
-# that is not empty is the error.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

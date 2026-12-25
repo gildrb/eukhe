@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW glob_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (ge.req), so the entry answers the model's decision, spelled: the model's answer (a check spells parse's error).
-
 import Base
 import ../../bend/ffi_glob.bend as FG
 import ../../bend/wire.bend as Wr

@@ -2,20 +2,6 @@ import Base
 import ./wire.bend as W
 import ./skill_load.bend as M
 
-# ffi_skill_load: the check of a skill file's frontmatter and the
-# description of a prompt template (bend/skill_load.bend `check`,
-# `summary`) as an entry of the compiled Bend core. Request: a tag, then
-#   0  a skill file: its frontmatter's name (0 none | 1 and the string),
-#      its dir's name, its frontmatter's description (0 none | 1 and the
-#      string)
-#   1  a template: its frontmatter's description (0 none | 1 and the
-#      string), its body
-# Reply: a skill: T|F it loads, its name, then the messages (a count, then
-# each); a template: its description. Any other input: the error form.
-
-# Decoding
-# --------
-
 def get_text.some(r: W.Dec<String>) -> W.Dec<Maybe<&2, String>>:
   match r:
     case W.Got{x, s}:
@@ -39,7 +25,6 @@ def get_text.go(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
     case W.Bad{}:
       W.Bad{}
 
-# a string that may be missing
 def get_text(s: String) -> W.Dec<Maybe<&2, String>>:
   get_text.go(W.get_nat(s))
 
@@ -94,12 +79,8 @@ def get_ask.go(r: W.Dec<Nat>) -> W.Dec<M.Ask>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_ask(s: String) -> W.Dec<M.Ask>:
   get_ask.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_strs.items(xs: List<&2, String>, rest: String) -> String:
   match xs:
@@ -116,10 +97,6 @@ def put_checked(c: M.Checked) -> String:
     case M.Checked{l, n, ms}:
       W.put_bool(l, W.put_str(n, put_strs(ms, "")))
 
-# The entry
-# ---------
-
-# the answer to a request
 def answer(a: M.Ask) -> String:
   match a:
     case M.AskSkill{n, p, d}:

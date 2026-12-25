@@ -186,7 +186,6 @@ fn the_pane_seeds_from_the_snapshot_and_folds_the_live_stream() {
       is_error: false,
     },
   );
-  // A replayed frame (its sequence already seen) changes nothing.
   pane.apply(8, TurnUpdate::UserMessage("replayed".to_string()));
   pane.apply(9, TurnUpdate::Idle);
   assert!(!pane.working());

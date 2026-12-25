@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW metric_line_reads
-
 import Base
 import ../../bend/autoresearch/dec.bend as D
 import ../../bend/autoresearch/line.bend as L
@@ -10,16 +8,13 @@ import ./base/line.bend as AL
 import ./metric_line_reads/parse.bend as ALR
 import ./metric_line_reads/value.bend as ALV
 
-# the value fits: a canonical decimal worth the value as written
 def alm.yes(-name: String, +neg: Bool, +int: List<&2, Nat>, +fs: List<&2, Nat>, eb: {Nat.is_le(D.len(ALV.alv.ds(int, fs)), 15n) == True{} : Bool}, hi: {SD.digits_ok(int) == True{} : Bool}, hf: {SD.digits_ok(fs) == True{} : Bool}) -> {Nat.is_le(SL.dlen(ALV.alv.sig(int, fs)), 15n) == True{} : Bool} & ({name == name : String} & ({SD.canon.ds(Bool.and(neg, L.any_d(ALV.alv.ds(int, fs))), ALV.alv.ds(int, fs), D.len(ALV.alv.f(fs))) == True{} : Bool} & {SD.same(D.Dec{Bool.and(neg, L.any_d(ALV.alv.ds(int, fs))), ALV.alv.ds(int, fs), D.len(ALV.alv.f(fs))}, D.Dec{neg, ALV.alv.app(int, fs), SL.dlen(fs)}) == True{} : Bool})):
   ((%ALV.alv.sig_eq(int, fs) : {Nat.is_le(_, 15n) == True{} : Bool}; eb), ({==}, (ALV.alv.canon_ok(neg, int, fs, hi, hf), ALV.alv.same(neg, ALV.alv.ds(int, fs), D.len(ALV.alv.f(fs)), SL.dlen(fs), ALV.alv.app(int, fs), ALV.alv.k(fs), ALV.alv.v1(int, fs), ALV.alv.e(int, fs)))))
 
-# the value does not fit: nor do the spec's significant digits
 def alm.no(+int: List<&2, Nat>, +fs: List<&2, Nat>, eb: {Nat.is_le(D.len(ALV.alv.ds(int, fs)), 15n) == False{} : Bool}) -> {Nat.is_le(SL.dlen(ALV.alv.sig(int, fs)), 15n) == False{} : Bool}:
   %ALV.alv.sig_eq(int, fs) : {Nat.is_le(_, 15n) == False{} : Bool}
   eb
 
-# the 15-digit test, split
 def alm.fit(b: Bool, -sp: String, -name: String, +neg: Bool, +int: List<&2, Nat>, fr: Maybe<&2, List<&2, Nat>>, -trail: String, eb: {Nat.is_le(D.len(ALV.alv.ds(int, L.frac_ds(fr))), 15n) == b : Bool}, hi: {SD.digits_ok(int) == True{} : Bool}, hf: {SD.digits_ok(L.frac_ds(fr)) == True{} : Bool}) -> SL.Means(L.canon.fit(b, name, neg, ALV.alv.ds(int, L.frac_ds(fr)), D.len(ALV.alv.f(L.frac_ds(fr)))), L.Parts{sp, name, neg, int, fr, trail}):
   match b:
     case False{}:

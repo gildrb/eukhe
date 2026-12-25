@@ -5,14 +5,11 @@ use eukhe_tui::width::str_width;
 #[cfg(test)]
 mod tests;
 
-/// The UTF-16 length limit of one chunk.
 const CHUNK_UNITS: usize = 2000;
 
-/// One Signal message: plain text and its `signal-cli` text styles.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct StyledText {
   pub(crate) text: String,
-  /// `start:length:STYLE`, in UTF-16 code units of `text`.
   pub(crate) styles: Vec<String>,
 }
 
@@ -35,7 +32,6 @@ impl Style {
   }
 }
 
-/// A styled range, in UTF-16 code units: `start..end`.
 #[derive(Debug, Clone, Copy)]
 struct Span {
   start: usize,
@@ -43,7 +39,6 @@ struct Span {
   style: Style,
 }
 
-/// Rendered text with its length in UTF-16 code units and its styled ranges.
 #[derive(Debug, Default)]
 struct Rendered {
   text: String,
@@ -57,8 +52,6 @@ impl Rendered {
     self.units += text.encode_utf16().count();
   }
 
-  /// Starts an output line: a line break unless nothing is out yet, so
-  /// leading blank lines disappear.
   fn begin_line(&mut self) {
     if !self.text.is_empty() {
       self.text.push('\n');
@@ -66,7 +59,6 @@ impl Rendered {
     }
   }
 
-  /// Styles everything pushed since `start` (a former `units`).
   fn style_from(&mut self, start: usize, style: Style) {
     if self.units > start {
       self.spans.push(Span {
@@ -89,10 +81,6 @@ impl Rendered {
   }
 }
 
-/// Renders agent Markdown as Signal messages of at most 2000 UTF-16 code
-/// units each. Splits prefer blank lines, then line breaks, then spaces.
-/// Unclosed markers stay literal text. Never returns an empty chunk; blank
-/// input gives no chunks.
 pub(crate) fn render(markdown: &str) -> Vec<StyledText> {
   let lines: Vec<&str> = markdown.lines().collect();
   let mut out = Rendered::default();
@@ -152,20 +140,12 @@ pub(crate) fn render(markdown: &str) -> Vec<StyledText> {
   out.into_chunks()
 }
 
-/// Where a table's cells go: the width of every column (the rule row) and,
-/// per row, the spaces after each cell but the last column's
-/// (`layout` in `bend/gateway_width.bend`, `laws/gateway_width.bend`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct Layout {
   widths: Vec<usize>,
   pads: Vec<Vec<usize>>,
 }
 
-/// The layout of a table whose cells have these display widths, row by
-/// row (`layout` in `bend/gateway_width.bend`, run as the compiled Bend
-/// core): a column is as wide as its widest cell (a missing cell is 0
-/// wide), and a cell's pad is its column's width less its own. A width
-/// above the wire's largest Nat is that Nat (no cell is that wide).
 fn layout(rows: &[Vec<usize>]) -> Layout {
   expect_core(Entry::GatewayWidth, decide(rows))
 }
@@ -205,8 +185,6 @@ fn decide(rows: &[Vec<usize>]) -> Result<Layout, Error> {
 }
 
 impl Rendered {
-  /// Pushes a table (header, delimiter row, body rows) as a monospace
-  /// block with aligned columns.
   fn push_table(&mut self, lines: &[&str]) {
     let rows: Vec<Vec<Rendered>> = lines
       .iter()
@@ -253,8 +231,6 @@ impl Rendered {
     self.style_from(start, Style::Monospace);
   }
 
-  /// Splits the text into chunks of at most [`CHUNK_UNITS`], with the
-  /// styles clipped to each chunk and re-based on its start.
   fn into_chunks(self) -> Vec<StyledText> {
     let text = self.text.as_str();
     let end = text.trim_end().len();
@@ -278,12 +254,9 @@ impl Rendered {
       let (chunk_end, next) = if limit == rest.len() {
         (limit, limit)
       } else {
-        // A boundary in the first half makes a needlessly short chunk.
         let window = &rest[..limit];
         let floor = limit / 2;
         let late = |at: &usize| *at >= floor;
-        // Both trimming the chunk and skipping the next leading
-        // newlines already handle the rest of a blank-line run.
         if let Some(at) = window
           .rfind("\n\n")
           .filter(late)
@@ -326,13 +299,11 @@ impl Rendered {
   }
 }
 
-/// Markdown block markers allow at most three leading spaces.
 fn block_start(line: &str) -> Option<&str> {
   let content = line.trim_start_matches(' ');
   (line.len() - content.len() <= 3).then_some(content)
 }
 
-/// An opening code fence: its character and run length.
 fn fence_open(line: &str) -> Option<(u8, usize)> {
   let content = block_start(line)?;
   let fence = *content.as_bytes().first()?;
@@ -351,7 +322,6 @@ fn fence_closes(line: &str, fence: u8, length: usize) -> bool {
   })
 }
 
-/// The content of an ATX heading line (`# x`), without the closing hashes.
 fn heading(line: &str) -> Option<&str> {
   let content = block_start(line)?;
   let level = run_length(content.as_bytes(), 0, b'#');
@@ -377,7 +347,6 @@ fn table_cells(line: &str) -> impl Iterator<Item = &str> {
   row.split('|').map(str::trim)
 }
 
-/// A table delimiter row (`|---|:--:|`).
 fn is_delimiter_row(line: &str) -> bool {
   line.contains('|')
     && table_cells(line).all(|cell| {
@@ -393,7 +362,6 @@ fn run_length(bytes: &[u8], from: usize, byte: u8) -> usize {
     .count()
 }
 
-/// The start of the backtick run of exactly `length` that closes a code span.
 fn code_close(bytes: &[u8], from: usize, length: usize) -> Option<usize> {
   let mut index = from;
   while let Some(offset) = bytes[index..].iter().position(|&byte| byte == b'`') {
@@ -407,7 +375,6 @@ fn code_close(bytes: &[u8], from: usize, length: usize) -> Option<usize> {
   None
 }
 
-/// Skip an escape or a whole code span while scanning for an inline delimiter.
 fn next_inline(bytes: &[u8], index: usize) -> usize {
   match bytes[index] {
     b'\\' => index + 2,
@@ -419,8 +386,6 @@ fn next_inline(bytes: &[u8], index: usize) -> usize {
   }
 }
 
-/// The index of the bracket that closes the one before `from`, skipping
-/// nested pairs, escapes and code spans.
 fn bracket_close(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<usize> {
   let mut depth = 0_usize;
   let mut index = from;
@@ -439,8 +404,6 @@ fn bracket_close(bytes: &[u8], from: usize, open: u8, close: u8) -> Option<usize
   None
 }
 
-/// The start of the delimiter (`length` times `marker`) that closes an
-/// emphasis opened before `from`.
 fn emphasis_close(text: &str, from: usize, marker: u8, length: usize) -> Option<usize> {
   let bytes = text.as_bytes();
   let mut index = from;
@@ -451,7 +414,6 @@ fn emphasis_close(text: &str, from: usize, marker: u8, length: usize) -> Option<
     }
     let run = run_length(bytes, index, marker);
     index += run;
-    // `***` closes both a strong and an emphasis: take its tail.
     if run == length || run == 3 {
       let at = index - length;
       if at > from
@@ -465,13 +427,11 @@ fn emphasis_close(text: &str, from: usize, marker: u8, length: usize) -> Option<
   None
 }
 
-/// Renders the inline Markdown of one line.
 fn inline(text: &str, out: &mut Rendered) {
   let bytes = text.as_bytes();
   let mut plain = 0;
   let mut index = 0;
   while index < bytes.len() {
-    // Only a consumed span advances `plain`; unclosed markers stay literal.
     index = match bytes[index] {
       b'\\' if bytes.get(index + 1).is_some_and(u8::is_ascii_punctuation) => {
         out.push(&text[plain..index]);
@@ -554,16 +514,12 @@ fn inline(text: &str, out: &mut Rendered) {
   out.push(&text[plain..]);
 }
 
-/// A link: `[label](target)`, `![label](target)` or `<target>`.
 struct Link<'a> {
-  /// Empty for an autolink.
   label: &'a str,
   target: &'a str,
-  /// The byte after the link.
   end: usize,
 }
 
-/// The link that starts at `index`, if one does.
 fn link_at(text: &str, index: usize) -> Option<Link<'_>> {
   let bytes = text.as_bytes();
   if bytes[index] == b'<' {
@@ -587,7 +543,6 @@ fn link_at(text: &str, index: usize) -> Option<Link<'_>> {
   }
   let end = bracket_close(bytes, close + 2, b'(', b')')?;
   let target = text[close + 2..end].trim();
-  // Drop a link title: `url "title"`.
   let target = target.split_whitespace().next().unwrap_or(target);
   let target = target
     .strip_prefix('<')

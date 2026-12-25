@@ -11,13 +11,6 @@ use crate::session_store::EntryType;
 use crate::types::MessageRole;
 use serde::{Deserialize, Serialize};
 
-/// TS `SessionUsageSummary` (`sessionUsageSummaryFrom`): the token/cost
-/// summary rows publish. `inputTokens` folds cache reads and writes into
-/// the input total; `cost` is the provider-billed total.
-///
-/// `Eq` is manual: `cost` is the f64 under `JsNumber`, and JSON numbers are
-/// always finite (a NaN never round-trips `serde_json`), so equality is
-/// total.
 #[derive(Debug, Clone, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SessionUsageSummary {
@@ -28,8 +21,6 @@ pub struct SessionUsageSummary {
 
 impl Eq for SessionUsageSummary {}
 
-/// TS `sessionUsageSummaryFrom`: `None` — an absent wire field — when the
-/// session recorded no billable work at all.
 #[must_use]
 pub fn session_usage_summary_from(usage: &Usage) -> Option<SessionUsageSummary> {
   let input_tokens = usage
@@ -46,8 +37,6 @@ pub fn session_usage_summary_from(usage: &Usage) -> Option<SessionUsageSummary> 
   })
 }
 
-/// Replacing an assistant keeps its first position: cost additions follow
-/// insertion order, including after a sidecar reload.
 mod assistant_rows {
   use super::{IndexMap, PersistedUsage, Usage};
   use serde::de::{SeqAccess, Visitor};
@@ -89,12 +78,6 @@ mod assistant_rows {
   }
 }
 
-/// The scan-side wire shape of a usage block. Persisted files carry
-/// partial objects (`{input, output, totalTokens}` without
-/// `cacheRead`/`cacheWrite`/`cost`), and TS `JSON.parse` never rejects
-/// one — the fold keeps the row and every field it does not find
-/// defaults to zero, instead of dropping the message (its count, model,
-/// and search text) with the block.
 #[derive(Debug, Clone, Copy, Default, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ScanUsage {
@@ -146,23 +129,12 @@ impl From<ScanUsage> for Usage {
   }
 }
 
-/// The fold's two billable totals (TS PR #2506's `usageTotal`
-/// projection): `own` subtracts every attributed child block (the child's
-/// own row carries it), `total` keeps the child spend (the session-tree
-/// spend including settled children).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct SessionUsageTotals {
   pub own: Usage,
   pub total: Usage,
 }
 
-/// The persisted form of one usage block (the scan-state sidecar's
-/// encoding): token counts unchanged, the five cost floats as
-/// `to_bits()` integers. The workspace's `serde_json` runs without
-/// `float_roundtrip`, and its decimal parse need not round-trip every
-/// shortest-repr float — a one-ulp drift in a persisted block would make
-/// a resumed fold's sums differ from a full scan's. The window sidecar
-/// encodes its floats the same way (eukhe-core `window_cache::float_bits`).
 #[derive(Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PersistedUsage {
@@ -214,8 +186,6 @@ impl From<PersistedUsage> for Usage {
   }
 }
 
-/// `#[serde(with)]` for every persisted `Usage` field: the bits encoding
-/// above, behind the plain `Usage` field type.
 mod usage_bits {
   use super::{PersistedUsage, Usage};
   use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -232,16 +202,6 @@ mod usage_bits {
   }
 }
 
-/// The streaming whole-file own-usage accumulator: feed one entry at a
-/// time in file order, then read [`summary`](Self::summary). Line order is
-/// the fold's authority — an attribution folds only when its target is
-/// already in the map (the assistant entry precedes its children's settle
-/// in the file). Serialize is the persisted sidecar's form: every cost
-/// float rides as `to_bits()` ([`PersistedUsage`]) so a resumed fold sums
-/// bit-identical floats to a full scan. Persisted in
-/// `<stem>.info-cache.json`: any change to this fold's semantics or fields
-/// must bump `info_sidecar::INFO_SIDECAR_VERSION`, or old sessions keep
-/// the old build's prefix fold.
 #[derive(Default, Clone, Serialize, Deserialize)]
 pub struct UsageScan {
   #[serde(with = "assistant_rows")]
@@ -253,24 +213,16 @@ pub struct UsageScan {
 }
 
 impl UsageScan {
-  /// TS `storeSessionScanState`'s retained-usage accounting: the number of
-  /// per-assistant-message records the scan state keeps resident.
   pub(crate) fn retained_entries(&self) -> usize {
     self.assistant_usage_by_id.len()
   }
 
-  /// Record the billed assistant, moving an escaped ID out of the parser.
   pub(crate) fn fold_assistant(&mut self, id: Cow<'_, str>, usage: Option<Usage>) {
     if let Some(usage) = usage {
       self.assistant_usage_by_id.insert(id.into_owned(), usage);
     }
   }
 
-  /// TS `foldSessionScanLine`: a `child_usage_attributed` entry folds
-  /// only when its target is already in the map — the latest aggregate
-  /// replaces the raw block while every child block accumulates. A
-  /// malformed attribution (missing aggregate or child block)
-  /// contributes nothing; well-formed files always carry both.
   pub(crate) fn fold_child_attribution(
     &mut self,
     target_id: Option<&str>,
@@ -288,17 +240,12 @@ impl UsageScan {
     }
   }
 
-  /// TS `foldSessionScanLine`: a `compaction` or `branch_summary`
-  /// entry's own usage (the summarization call's billed block).
   pub(crate) fn fold_summarization(&mut self, usage: Option<Usage>) {
     if let Some(usage) = usage {
       self.summarization_usage.add_usage(&usage);
     }
   }
 
-  /// The totals behind [`summary`](Self::summary): `own` subtracts the
-  /// attributed child spend, `total` keeps it (the deletion capture reads
-  /// both from the child's frozen file).
   #[must_use]
   pub fn totals(&self) -> SessionUsageTotals {
     let mut total = Usage::default();
@@ -311,17 +258,12 @@ impl UsageScan {
     SessionUsageTotals { own, total }
   }
 
-  /// TS `snapshotSessionInfo`'s total: the assistant aggregates plus the
-  /// summarization calls, minus every attributed child block (clamped
-  /// at zero to absorb attribution drift).
   #[must_use]
   pub fn summary(&self) -> Option<SessionUsageSummary> {
     session_usage_summary_from(&self.totals().own)
   }
 }
 
-/// The standalone scanner's minimal entry parse: only the usage fold's
-/// fields, so unknown (and large) content is skipped by serde.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ScanEntry<'a> {
@@ -351,8 +293,6 @@ struct ScanMessage<'a> {
 }
 
 impl ScanEntry<'_> {
-  /// The standalone scanner's dispatch: fold this parsed entry into a
-  /// scan (the same fold the listing scan drives).
   fn fold_into(self, scan: &mut UsageScan) {
     match self.type_ {
       EntryType::Message => {
@@ -385,8 +325,6 @@ impl ScanEntry<'_> {
   }
 }
 
-/// Whole-file scan over every parsable line: invalid lines contribute
-/// nothing, exactly like the listing scan.
 fn scan_file(path: &Path) -> Option<UsageScan> {
   let file = fs::File::open(path).ok()?;
   let mut scan = UsageScan::default();
@@ -409,20 +347,11 @@ fn scan_file(path: &Path) -> Option<UsageScan> {
   Some(scan)
 }
 
-/// Whole-file own usage (the saved-row summary) for the one-off readers
-/// outside the resumable scan: the saved-delete capture
-/// (`saved_session_commands`), which reads the file once while it is
-/// still alive. The listing surfaces, the worker's live row, and the
-/// spawn ledger's tombstone fallback (`rlm_ledger`) all read the
-/// resumable `session_store::read_session_info` instead.
 #[must_use]
 pub fn read_own_usage_summary(path: &Path) -> Option<SessionUsageSummary> {
   scan_file(path).and_then(|scan| scan.summary())
 }
 
-/// Whole-file own + total usage (the deletion capture reads both from the
-/// child's frozen file: `own` for the child's own row, `total` for the
-/// spend the parent's attribution carries).
 #[must_use]
 pub fn read_session_usage(path: &Path) -> Option<SessionUsageTotals> {
   scan_file(path).map(|scan| scan.totals())

@@ -34,14 +34,8 @@ use durable_store::{read_transcript, session_dirs};
 #[path = "support/ctty.rs"]
 mod ctty;
 
-/// The parent hands the child its launch through this env var; unset, the
-/// test passes trivially (a plain `cargo test` runs only the parent).
 const CHILD_ENV: &str = "EUKHE_INTERACTIVE_FORK_CHILD";
 
-/// The interactive client half: the same entry point the shipped binary
-/// calls, over the pty the parent opened — the real fork startup
-/// (`--fork` resolution, the client-side copy, the daemon create, the TUI).
-/// The exit code lands in the outcome file for the parent to assert.
 #[test]
 fn interactive_fork_child_mode() {
   let Ok(config) = std::env::var(CHILD_ENV) else {
@@ -66,9 +60,6 @@ fn interactive_fork_child_mode() {
 
 struct Supervisor(Daemon);
 
-/// Stop the supervisor by protocol; the inner `Daemon` guard then stops the
-/// supervisor and its workers, so a failing test leaks nothing. Drop runs
-/// even on panic.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -76,9 +67,6 @@ impl Drop for Supervisor {
   }
 }
 
-/// Liveness that ignores zombies (the platform probe: `/proc` where it is
-/// mounted, `kill(pid, 0)` plus `ps` elsewhere). Best effort (it runs in
-/// `Drop`): a probe that cannot answer reads as gone.
 fn process_alive(pid: u32) -> bool {
   matches!(
     eukhe_types::platform::process::is_process_alive(pid),
@@ -86,8 +74,6 @@ fn process_alive(pid: u32) -> bool {
   )
 }
 
-/// Send the daemon protocol shutdown and wait (bounded) for the supervisor
-/// it names to exit.
 fn graceful_shutdown(socket: &Path) {
   let Ok(stream) = eukhe_types::platform::transport::connect_std(socket) else {
     return;
@@ -132,8 +118,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, session_dir: &Path) -> Supe
     .env("EUKHE_SESSION_DIR", session_dir)
     .env("EUKHE_OFFLINE", "1")
     .env_remove(eukhe_daemon::lease::SESSION_LEASE_OWNER_ID_ENV)
-    // The worker connect budget (the gate boxes are slower than a
-    // laptop).
     .env("EUKHE_DAEMON_WORKER_CONNECT_TIMEOUT_MS", "90000");
   Supervisor(Daemon::spawn_bound(
     &mut command,
@@ -142,9 +126,6 @@ fn spawn_supervisor(socket: &Path, agent_dir: &Path, session_dir: &Path) -> Supe
   ))
 }
 
-/// Open the source session as a live daemon worker (a create with
-/// `sessionPath` over the socket), so the fork runs against a session the
-/// daemon already hosts. Returns the worker's active session id.
 async fn make_session_active(socket: &Path, session_path: &Path, cwd: &Path) -> String {
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
     .await
@@ -177,8 +158,6 @@ async fn make_session_active(socket: &Path, session_path: &Path, cwd: &Path) -> 
     .to_string()
 }
 
-/// The live daemon roster rows: `sessionFile` (canonical) and
-/// `activeSessionId` per hosted session.
 async fn daemon_roster(socket: &Path) -> Vec<(PathBuf, String)> {
   let (client, _events) = eukhe_client::daemon_client::DaemonClient::connect(socket)
     .await
@@ -213,13 +192,10 @@ async fn daemon_roster(socket: &Path) -> Vec<(PathBuf, String)> {
     })
 }
 
-/// The storage's commit log: a session's bytes on disk.
 fn commit_log(storage: &Path) -> Vec<u8> {
   std::fs::read(storage.join("main.jsonl")).expect("read the commit log")
 }
 
-/// Non-blocking reader over the pty master, collecting the raw byte stream
-/// the child writes (the login-panel harness's reader).
 struct PtyReader {
   file: std::fs::File,
   output: Vec<u8>,
@@ -239,9 +215,6 @@ impl PtyReader {
     self.file.write_all(payload).expect("write to the pty");
   }
 
-  /// Read what the child wrote so far, as a terminal keeps doing while
-  /// its program exits: on macOS the exiting child's last close of its
-  /// controlling tty waits until the master has read the pending output.
   fn drain(&mut self) {
     let mut buffer = [0u8; 8192];
     while let Ok(n) = self.file.read(&mut buffer) {
@@ -252,8 +225,6 @@ impl PtyReader {
     }
   }
 
-  /// Drain the master until the needle appears in the collected stream,
-  /// bounded by the harness deadline.
   fn wait_for(&mut self, needle: &str, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(45);
     loop {
@@ -286,10 +257,6 @@ fn find_subsequence(haystack: &[u8], needle: &[u8]) -> Option<usize> {
     .position(|window| window == needle)
 }
 
-/// The interactive `--fork` launch, end to end: the client copies a live
-/// hosted session into a fresh file, the daemon opens the fork, the TUI
-/// renders the copied transcript and takes a new turn on it, and the
-/// source stays hosted with its bytes untouched.
 #[tokio::test]
 async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -298,8 +265,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
   let cwd = dir.path().join("project");
   std::fs::create_dir_all(&session_dir).expect("sessions dir");
   std::fs::create_dir_all(&cwd).expect("project dir");
-  // The cwd as the launched process sees it: canonical (`/var` reads
-  // `/private/var` on macOS).
   let cwd = cwd.canonicalize().expect("canonical project dir");
   let socket = dir.path().join("daemon.sock");
   let supervisor = spawn_supervisor(&socket, &agent_dir, &session_dir);
@@ -322,7 +287,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     "the seed run failed: {}",
     String::from_utf8_lossy(&seeded.stderr)
   );
-  // Durable sessions are storage directories (`<sessions>/<id>/`).
   let storages = session_dirs(&session_dir);
   assert_eq!(storages.len(), 1, "one source session storage");
   let source = storages.into_iter().next().expect("the source storage");
@@ -382,11 +346,8 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
   drop(slave);
   let mut pty_reader = PtyReader::new(pty.master);
 
-  // The TUI renders the forked transcript: the source's exchange.
   pty_reader.wait_for("seedphrase4fork", "the copied transcript");
 
-  // The daemon hosts the fork: a roster row naming a new session file —
-  // never the source — under its own id.
   let source_canonical = eukhe_daemon::lease::canonical_session_path(&source);
   let deadline = Instant::now() + Duration::from_secs(45);
   let (fork_file, fork_id) = 'hosted: {
@@ -418,7 +379,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     Some(cwd.display().to_string().as_str()),
     "the fork adopts the launch cwd"
   );
-  // The branch copied the source's exchange.
   let texts = fork.chat_texts();
   assert!(
     texts.iter().any(|text| text == "seedphrase4fork tell me"),
@@ -429,12 +389,9 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
     "the copied assistant row rides the fork: {texts:?}"
   );
 
-  // The fork is live: a new turn on it answers through the scripted
-  // engine.
   pty_reader.write(b"forked turn\r");
   pty_reader.wait_for("forkfollowanswer", "the new turn on the fork");
 
-  // Exit cleanly (ctrl+d), and the launch reports success.
   pty_reader.write(b"\x04");
   let deadline = Instant::now() + Duration::from_secs(30);
   loop {
@@ -452,8 +409,6 @@ async fn interactive_fork_launch_copies_and_the_daemon_opens_the_fork() {
   let outcome = std::fs::read_to_string(&outcome).expect("the child wrote its outcome");
   assert_eq!(outcome, "0", "the fork launch exits 0");
 
-  // The source is untouched and both sessions stay hosted (resident
-  // sessions outlive the client).
   let source_after = commit_log(&source);
   assert_eq!(
     source_before, source_after,

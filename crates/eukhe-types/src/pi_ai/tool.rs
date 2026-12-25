@@ -6,29 +6,21 @@ use super::string_enum::string_enum;
 use super::ToolSchema;
 
 string_enum! {
-    /// `OpenAI` grammar variants for constrained sampling.
     pub enum GrammarFormat {
         OpenAILark => "openai_lark",
         OpenAIRegex => "openai_regex",
     }
 }
 
-/// TS `Partial<Record<GrammarFormat, string>>`.
 pub type GrammarVariants = IndexMap<GrammarFormat, String>;
 
 string_enum! {
-    /// How strictly a JSON-schema constrained-sampling request applies.
     pub enum JsonSchemaStrictness {
         Prefer => "prefer",
         Require => "require",
     }
 }
 
-/// Optional provider-side constrained sampling config for a tool.
-///
-/// `json_schema` roughly maps to `strict` in APIs that implement it as
-/// JSON-schema constrained sampling. Grammar variants let callers provide
-/// provider-specific encodings of the same intended language.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type")]
 pub enum ConstrainedSamplingConfig {
@@ -38,10 +30,8 @@ pub enum ConstrainedSamplingConfig {
   Grammar { variants: GrammarVariants },
 }
 
-/// TS `false | ConstrainedSamplingConfig` (`Tool.constrainedSampling`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ToolConstrainedSampling {
-  /// `false`: constrained sampling explicitly disabled.
   Disabled,
   Config(ConstrainedSamplingConfig),
 }
@@ -73,9 +63,6 @@ impl<'de> Deserialize<'de> for ToolConstrainedSampling {
   }
 }
 
-/// A tool definition. `parameters` is the tool's parameter schema: wire JSON
-/// identical to what `TypeBox` serializes, plus its `TypeBox` markers when
-/// built with `eukhe_ai::typebox::Type`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Tool {
@@ -84,19 +71,15 @@ pub struct Tool {
   pub parameters: ToolSchema,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub constrained_sampling: Option<ToolConstrainedSampling>,
-  /// eukhe addition: the tool's claim on a strict schema when the
-  /// provider takes fewer strict tools than a request has: higher first. Default 0: every tool equal.
   #[serde(default, skip_serializing_if = "is_zero")]
   pub priority: u32,
 }
 
-/// Serde `skip_serializing_if`: a default priority stays off the wire.
 #[allow(clippy::trivially_copy_pass_by_ref)] // Serde passes a reference.
 const fn is_zero(priority: &u32) -> bool {
   *priority == 0
 }
 
-/// A reference to a tool by name (`toolsRemoved`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ToolReference {
   pub name: String,

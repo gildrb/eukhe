@@ -472,8 +472,6 @@ async fn stops_policy_updates_and_keeps_authentication_when_the_retry_delay_exce
 
 #[tokio::test]
 async fn rejects_a_non_http_s_verification_uri_before_it_reaches_on_device_code() {
-  // A malicious enterprise OAuth server could return a verification_uri that
-  // the browser launcher would otherwise hand to the OS.
   let _guard = install(|request| {
     if request.url.ends_with("/login/device/code") {
       return Ok(json_response(
@@ -581,7 +579,6 @@ async fn waits_before_polling_and_increases_the_interval_after_slow_down() {
   login_github_copilot_for_test(Events::default())
     .await
     .expect("login");
-  // slow_down carried a server-provided interval of 7 seconds.
   assert_eq!(
     *poll_times.lock().unwrap_or_else(PoisonError::into_inner),
     vec![5000, 10_000, 17_000]
@@ -646,8 +643,6 @@ async fn times_out_after_repeated_slow_down_responses() {
     vec![5000, 15_000]
   );
 }
-
-// From test/oauth-auth.test.ts.
 
 #[tokio::test]
 async fn github_copilot_to_auth_derives_base_url_from_the_token_proxy_endpoint() {

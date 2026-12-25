@@ -24,16 +24,12 @@ use crate::durable::claims::Claims;
 use crate::durable::path_policy::{AccessRan, RecordingGate};
 use crate::durable::{ran_effects, HostCall, HostRequestRegistry};
 
-/// Every request carries the kernel's working directory, so relative paths
-/// resolve the way the model's `os.chdir` expects, and the arguments as the
-/// kernel received them.
 #[derive(Deserialize)]
 struct KernelCall {
   cwd: PathBuf,
   args: JsonObject,
 }
 
-/// Why a call changed nothing; the message names the fix.
 #[derive(Debug, Serialize)]
 pub(super) struct Rejection {
   pub(super) version: &'static str,
@@ -51,10 +47,6 @@ impl Rejection {
   }
 }
 
-/// A performed call: its typed result, for a `memory://` message read
-/// whole, the message's images (the wire tool shows them; the kernel's
-/// reply carries the text only), and the irreversible accesses it made as
-/// the root's ledger recorded them.
 pub(super) struct Performed {
   pub(super) done: Done,
   pub(super) images: Vec<ImageContent>,
@@ -72,7 +64,6 @@ enum Reply {
   Rejected(Rejection),
 }
 
-/// The image of a read: its file, mime type, pixel size, and bytes.
 pub(super) struct ReadImage<'a> {
   pub(super) absolute: Option<&'a Path>,
   pub(super) mime_type: &'static str,
@@ -81,7 +72,6 @@ pub(super) struct ReadImage<'a> {
   pub(super) bytes: &'a [u8],
 }
 
-/// A performed call's typed result.
 #[derive(Serialize)]
 #[serde(untagged)]
 pub(super) enum Done {
@@ -93,7 +83,6 @@ pub(super) enum Done {
 }
 
 impl Done {
-  /// The model-facing text.
   pub(super) fn rendered(&self) -> &str {
     if let Self::Read(reply) = self {
       &reply.rendered
@@ -111,7 +100,6 @@ impl Done {
     }
   }
 
-  /// The image a read returned (a PNG or JPEG without a selector).
   pub(super) fn image(&self) -> Option<ReadImage<'_>> {
     match self {
       Self::Read(ReadReply {
@@ -136,9 +124,6 @@ impl Done {
     }
   }
 
-  /// Mark seen the rows of a read or grep result that reached the model:
-  /// those whose line of [`Done::rendered`] is not in `cut` (the lines an
-  /// output bound left out). Only seen lines are edit anchors.
   pub(super) fn mark_seen(&self, documents: &Documents, cut: &Cut) {
     let kept = |rows: &[Row]| -> Vec<u32> {
       rows
@@ -167,18 +152,12 @@ impl Done {
   }
 }
 
-/// The 0-based lines cut wholly or in part. Empty for an unbounded result.
 #[derive(Default)]
 pub(super) struct Cut {
   lines: std::ops::Range<usize>,
 }
 
 impl Cut {
-  /// The lines of `rendered` that are not whole in `kept`, which is
-  /// `rendered` less `omitted.bytes` contiguous bytes (an output bound
-  /// keeps a head and a tail). The bound cuts after line
-  /// `omitted.at`; when the bytes do not agree with that, the cut covers
-  /// every place it could lie.
   pub(super) fn of(rendered: &str, kept: &str, omitted: &OmittedOutput) -> Self {
     let count = usize::try_from(omitted.bytes).unwrap_or(usize::MAX);
     if count == 0 || kept.len() >= rendered.len() {
@@ -224,7 +203,6 @@ impl Cut {
       .zip(kept.iter().rev())
       .take_while(|(a, b)| a == b)
       .count();
-    // The cut starts at some byte in `earliest..=prefix`.
     let earliest = kept.len().saturating_sub(suffix).min(prefix);
     lines(earliest, prefix)
   }
@@ -234,19 +212,16 @@ impl Cut {
 pub(super) struct ReadReply {
   version: &'static str,
   path: String,
-  /// The file read; `None` for an internal URL read as text.
   absolute: Option<PathBuf>,
   rendered: String,
   diags: Vec<String>,
   #[serde(flatten)]
   content: ReadReplyContent,
-  /// The shown rows and their lines in `rendered`.
   #[serde(skip)]
   rows: Vec<Row>,
 }
 
 impl ReadReply {
-  /// An internal URL (`agent://`, `memory://`) read as `text`.
   pub(super) fn text(url: String, text: String) -> Self {
     Self {
       version: Function::Read.identity().version,
@@ -267,18 +242,14 @@ enum ReadReplyContent {
     tag: Option<String>,
     text: String,
     total_lines: usize,
-    /// Inclusive `[start, end]` spans of shown lines.
     shown: Vec<[usize; 2]>,
   },
   Directory {
     entries: Vec<DirEntryReply>,
   },
-  /// What the session holds behind an internal URL, as text.
   Text {
     text: String,
   },
-  /// A PNG or JPEG: the wire tool shows it as an image, within the
-  /// model's image limits; the kernel's reply carries these facts only.
   Image {
     mime_type: &'static str,
     width: u32,
@@ -291,7 +262,6 @@ enum ReadReplyContent {
 
 #[derive(Serialize)]
 struct DirEntryReply {
-  /// Slash-separated, relative to the listed directory (depth 2).
   path: String,
   is_dir: bool,
   size: Option<u64>,
@@ -322,7 +292,6 @@ struct EditFileReply {
   absolute: PathBuf,
   change: &'static str,
   destination: Option<PathBuf>,
-  /// Why the file was not written (`change` is `not_written`).
   reason: Option<String>,
   diff: String,
   first_changed_line: Option<u32>,
@@ -344,9 +313,7 @@ struct GrepFileReply {
   path: String,
   absolute: PathBuf,
   tag: Option<String>,
-  /// `[line, text]` of each matching line.
   matches: Vec<(u32, String)>,
-  /// The shown rows and their lines in `rendered`.
   #[serde(skip)]
   rows: Vec<Row>,
 }
@@ -357,9 +324,7 @@ pub(super) struct GlobReply {
   rendered: String,
   paths: Vec<String>,
   truncated: bool,
-  /// Ranked paths skipped before `paths`.
   skip: u64,
-  /// The `skip` that returns the next paths, when more follow.
   next_skip: Option<u64>,
 }
 
@@ -430,7 +395,6 @@ pub(super) fn read_rejection(error: &ReadError) -> &'static str {
   }
 }
 
-/// The rejection reason of an internal URL no root serves.
 pub(super) fn url_rejection(error: &UrlError) -> &'static str {
   match error {
     UrlError::UnknownScheme { .. } => "scheme",
@@ -492,7 +456,6 @@ fn edit_reply(outcome: HashlineOutcome) -> EditReply {
   }
 }
 
-/// The rejection reason of an edit: what the model must fix.
 fn edit_rejection(error: &EditError) -> &'static str {
   match error {
     EditError::Parse { .. } | EditError::Syntax(_) => "parse",
@@ -560,8 +523,6 @@ fn glob_rejection(error: &GlobError) -> &'static str {
   }
 }
 
-/// Both entry points decode before touching a document. Decode failures
-/// are `arguments` rejections; operation failures carry their own reason.
 fn invoke<T: DeserializeOwned, E: ToString>(
   function: Function,
   args: JsonObject,
@@ -578,8 +539,6 @@ fn invoke<T: DeserializeOwned, E: ToString>(
   run(decoded).map_err(|error| Rejection::new(function, reason(&error), &error))
 }
 
-/// Both entry points claim the full batch under the document path locks,
-/// including both ends of a move. Only a wire call also needs a crash probe.
 struct SessionWitness<'a> {
   claims: &'a Claims,
   probe: Option<ProbeWitness>,
@@ -731,22 +690,11 @@ fn perform_blocking(
   PERFORMERS[function as usize](documents, function, cwd, args, gate, witness)
 }
 
-/// Who performs a call.
 pub(super) enum Caller {
-  /// A documents tool call: its writes are an exactly-once effect, each
-  /// recorded in the call's task before it lands ([`ProbeWitness`]).
   Tool(Arc<dyn ToolExecutionApi>),
-  /// A kernel `fs.*` request, from inside the tool call it runs in (if
-  /// any); it claims its writes without recording a crash probe.
   Kernel(Option<Arc<dyn ToolExecutionApi>>),
 }
 
-/// Run one call whose arguments are already in the function's dialect,
-/// resolving relative paths against `cwd`: a `read` of an internal URL
-/// through [`urls::read`] (the caller's tool call is the one it runs in),
-/// the rest on a blocking thread. Every path access passes the gate of the
-/// session's path policy over `workspace` (the call's agent cwd: never a
-/// cwd the model can change). The outer error is a failed worker.
 #[tracing::instrument(name = "documents.perform", skip_all, fields(function = function.identity().name))]
 pub(super) async fn perform(
   host: &Arc<DocumentsHost>,
@@ -795,9 +743,6 @@ pub(super) async fn perform(
   }
 }
 
-/// Record `accesses`, the irreversible accesses of one call (of `api`, or
-/// a kernel request outside a tool call), in the root's ledger, keyed by
-/// the call and their order in it.
 async fn record_accesses(
   host: &DocumentsHost,
   api: Option<&dyn ToolExecutionApi>,
@@ -836,9 +781,6 @@ async fn record_accesses(
   ran_effects::record_effects(&deps, conversation, drafts).await
 }
 
-/// Serve one `fs.*` request: repair the kernel's arguments by the
-/// function's contract, then perform the call; relative paths resolve
-/// against the cwd the kernel sent with it (its `os.getcwd()`).
 async fn handle(
   host: Arc<DocumentsHost>,
   function: Function,
@@ -866,7 +808,6 @@ async fn handle(
     .await?
     {
       Ok(performed) => {
-        // The kernel gets the whole result.
         performed.done.mark_seen(&host.documents, &Cut::default());
         Reply::Done {
           done: performed.done,
@@ -879,7 +820,6 @@ async fn handle(
   Ok(serde_json::to_value(reply)?)
 }
 
-/// Register the `fs.*` requests over `host`.
 pub(super) fn register(registry: &HostRequestRegistry, host: &Arc<DocumentsHost>) {
   for function in Function::ALL {
     let host = Arc::clone(host);

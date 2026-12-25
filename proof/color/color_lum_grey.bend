@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW color_lum_grey: the three weighted terms of a gray
-# sum to 10000 times its linear value at every leaf of lin's table (a
-# closed check per part, cl.table), so at lin(c) for every c (cl.lin, a
-# walk of the table)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color
@@ -56,7 +51,6 @@ def lumg.t14() -> {LCl.cl.all(LCl.ClGrey{}, Co.lin.t14()) == True{} : Bool}:
 def lumg.t15() -> {LCl.cl.all(LCl.ClGrey{}, Co.lin.t15()) == True{} : Bool}:
   {==}
 
-# every leaf of lin's table, part by part
 def lumg.all() -> {LCl.cl.all(LCl.ClGrey{}, Co.lin.table()) == True{} : Bool}:
   LCl.cl.table(LCl.ClGrey{}, lumg.t0(), lumg.t1(), lumg.t2(), lumg.t3(), lumg.t4(), lumg.t5(), lumg.t6(), lumg.t7(), lumg.t8(), lumg.t9(), lumg.t10(), lumg.t11(), lumg.t12(), lumg.t13(), lumg.t14(), lumg.t15())
 

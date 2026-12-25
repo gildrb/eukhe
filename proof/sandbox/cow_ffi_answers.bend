@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cow_ffi_answers
-# The entry answers a spelled request with the spelled plan of the model
-# (cow_entry_answers_spelled), and the model's plan is the laws' rule over
-# the laws' equality (LACow.cw.plan).
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/sandbox.bend as Sb

@@ -1,13 +1,8 @@
-# eukhe: the proof of LAW path_resolve_spec
-# The walk from the names at, after segs, is the spec's reading of segs:
-# its uncancelled `..` climb at (none past its root), then its names stay.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tools.bend as Tools
 import ../base/list.bend as LList
 
-# u uncancelled `..` climbing the names at, then the names ns on top
 def prs.at(u: Nat, ns: List<&2, Nat>, at: List<&2, Nat>) -> Maybe<&2, List<&2, Nat>>:
   match u:
     case 0n:
@@ -19,7 +14,6 @@ def prs.at(u: Nat, ns: List<&2, Nat>, at: List<&2, Nat>) -> Maybe<&2, List<&2, N
         case a <> t:
           prs.at(v, ns, t)
 
-# a name n on top of at: it cancels one `..` of u, or stays under ns
 def prs.name(+n: Nat, u: Nat, +ns: List<&2, Nat>, +at: List<&2, Nat>) -> {prs.at(u, ns, n <> at) == prs.at(Tools.tp_ups.name(u), Tools.tp_names.name(n, u, ns), at) : Maybe<&2, List<&2, Nat>>}:
   match u:
     case 0n:

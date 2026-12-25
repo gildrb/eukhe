@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW path_policy_ffi_rejects_left_over
-
 import Base
 import ../../bend/ffi_path_policy.bend as FPp
 import ../../bend/wire.bend as Wr

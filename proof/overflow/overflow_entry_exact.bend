@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW overflow_entry_exact
-#
-# PROOF: each decoder stage of bend/ffi_overflow.bend answers Got{x, rest}
-# only for an input that is the spec's spelling of what it read so far
-# before rest, every number and length within the wire (ovx.*: the stage
-# carries `pre`, the input spelled up to its field, and extends it with
-# its field's exactness law: wire_nat_exact and wire_nat_decoded_fits,
-# wire_str_exact and the length fits of LE.dcw.str). The entry answers a
-# value only for a request read whole with nothing left: that input is the
-# spelled request (ovx.top).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O
@@ -53,7 +42,6 @@ def ovx.stop.at(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a stop decoded is spelled
 def ovx.stop(+s: String) -> ovx.STP(s, FO.get_stop(s)):
   ovx.stop.at(s, Wr.get_nat(s), {==})
 
@@ -120,7 +108,6 @@ def ovx.ov(-s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-
 def ovx.rc.o(-s: String, +st: O.Stop, +ds: Nat, +s2: String, pre: {s == Wr.put_nat(1n, Overflow.sp_w_stop(st, Wr.put_nat(ds, s2))) : String}, fds: {LawsBase.wire_fits(ds) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s2) == d : Wr.Dec<Nat>}) -> ovx.RP(s, FO.get_rc.output(st, ds, d)):
   match d:
     case Wr.Got{+o, +r}:
@@ -148,7 +135,6 @@ def ovx.rc(-s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: 
     case Wr.Bad{}:
       Unit{}
 
-
 def ovx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> ovx.RP(s, FO.get_req.tag(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -162,7 +148,6 @@ def ovx.tag(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) 
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def ovx.top(-s: String, d: Wr.Dec<FO.Req>, rp: ovx.RP(s, d), ok: {LawsBase.wire_opens_err(FO.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, FO.Req, r => {s == Overflow.sp_w_req(r, "") : String} & {Overflow.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

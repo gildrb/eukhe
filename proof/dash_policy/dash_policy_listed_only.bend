@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW dash_policy_listed_only
-#
-# PROOF: a catalog verdict means the code's catalog table lists n, a
-# session verdict that its session table does (dlo.cat, dlo.ses: the
-# other cases answer another verdict). A listed name is one of the
-# table's names (the code's comparison is equality: dpb.same_eq), and
-# Rust's table places each of them where the verdict says (dlo.all: a
-# finite check, computed), so n is placed there (dlo.mem, by induction on
-# the table).
-
 import Base
 import ../../bend/dash_policy.bend as Dp
 import ../../laws/base.bend as LawsBase
@@ -24,7 +14,6 @@ def dlo.V.If(v: Dp.Verdict, G: Type) -> Type:
     case Dp.NotRun{}:
       Unit
 
-# a session or refused verdict is no catalog verdict
 def dlo.not_cat(-G: Type, -v: Dp.Verdict, e: {v == Dp.ForCatalog{} : Dp.Verdict}, nc: dlo.V.If(v, G)) -> G:
   %e : dlo.V.If(_, G)
   nc
@@ -42,7 +31,6 @@ def dlo.not_ses(-G: Type, -v: Dp.Verdict, e: {v == Dp.ForSession{} : Dp.Verdict}
   %e : dlo.S.If(_, G)
   nc
 
-# a catalog verdict: the catalog table lists the name
 def dlo.cat(a: Bool, b: Bool, e: {Dp.verdict.of(a, b) == Dp.ForCatalog{} : Dp.Verdict}) -> {a == True{} : Bool}:
   match a:
     case True{}:
@@ -54,7 +42,6 @@ def dlo.cat(a: Bool, b: Bool, e: {Dp.verdict.of(a, b) == Dp.ForCatalog{} : Dp.Ve
         case False{}:
           dlo.not_cat({False{} == True{} : Bool}, Dp.NotRun{}, e, Unit{})
 
-# a session verdict: the session table lists the name
 def dlo.ses(a: Bool, b: Bool, e: {Dp.verdict.of(a, b) == Dp.ForSession{} : Dp.Verdict}) -> {b == True{} : Bool}:
   match a:
     case True{}:
@@ -66,7 +53,6 @@ def dlo.ses(a: Bool, b: Bool, e: {Dp.verdict.of(a, b) == Dp.ForSession{} : Dp.Ve
         case False{}:
           dlo.not_ses({False{} == True{} : Bool}, Dp.NotRun{}, e, Unit{})
 
-# Rust's table places every name of xs at k
 def dlo.all(xs: List<&2, String>, +k: DashPolicy.DpClass) -> Bool:
   match xs:
     case Nil{}:
@@ -74,7 +60,6 @@ def dlo.all(xs: List<&2, String>, +k: DashPolicy.DpClass) -> Bool:
     case x <> t:
       Bool.and(LA.dpb.is(DashPolicy.dp_class(x, DashPolicy.dp_wire()), k), dlo.all(t, k))
 
-# the first name of xs is n, as the code compares
 def dlo.head(+n: String, xs: List<&2, String>) -> Bool:
   match xs:
     case Nil{}:
@@ -82,8 +67,6 @@ def dlo.head(+n: String, xs: List<&2, String>) -> Bool:
     case x <> t:
       Dp.same(x, n)
 
-# a name a table lists, every name of which Rust's table places at k, is
-# placed at k (c: whether it is the table's first name)
 def dlo.mem(+n: String, xs: List<&2, String>, +k: DashPolicy.DpClass, c: Bool, +ec: {dlo.head(n, xs) == c : Bool}, +all: {dlo.all(xs, k) == True{} : Bool}, inn: {Dp.listed(n, xs) == True{} : Bool}) -> {DashPolicy.dp_class(n, DashPolicy.dp_wire()) == Some{k} : Maybe<&2, DashPolicy.DpClass>}:
   match xs:
     case Nil{}:

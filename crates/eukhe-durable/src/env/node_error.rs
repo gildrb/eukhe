@@ -128,14 +128,11 @@ fn uv_error(error: &io::Error) -> (&'static str, &'static str, FileErrorCode) {
     .unwrap_or(("UNKNOWN", "unknown error", Unknown))
 }
 
-/// libuv's name and description of an OS error, as Node formats it
-/// (`uv_err_name`, `uv_strerror`).
 pub(crate) fn uv_error_name(error: &io::Error) -> (&'static str, &'static str) {
   let (name, description, _) = uv_error(error);
   (name, description)
 }
 
-/// The Node error code of an OS error, e.g. `"ENOENT"`.
 pub(crate) fn uv_code(error: &io::Error) -> &'static str {
   uv_error(error).0
 }
@@ -150,14 +147,10 @@ fn file_error(
   FileError::new(code, message, path.map(str::to_owned)).with_cause(Arc::new(error))
 }
 
-/// `toFileError` of the error Node throws when `syscall` on `path` fails:
-/// message `CODE: description, syscall 'path'`, `error.path` = `path`.
 pub(crate) fn fs_error(error: io::Error, syscall: &str, path: &str) -> FileError {
   file_error(error, format_args!("{syscall} '{path}'"), Some(path))
 }
 
-/// [`fs_error`] of a two-path call: message `CODE: description, syscall
-/// 'path' -> 'dest'`, `error.path` = `path`.
 pub(crate) fn fs_error_dest(error: io::Error, syscall: &str, path: &str, dest: &str) -> FileError {
   file_error(
     error,
@@ -166,9 +159,6 @@ pub(crate) fn fs_error_dest(error: io::Error, syscall: &str, path: &str, dest: &
   )
 }
 
-/// `toFileError(error, fallbackPath)` of a failed call on an open file
-/// descriptor (`read`, `fstat`, `fsync`, ...), whose Node message names no
-/// path: `CODE: description, syscall`.
 pub(crate) fn fd_error(error: io::Error, syscall: &str, fallback_path: Option<&str>) -> FileError {
   file_error(error, syscall, fallback_path)
 }

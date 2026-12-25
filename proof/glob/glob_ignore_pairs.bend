@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW glob_ignore_pairs
-#
-# PROOF: the rule list pairs texts and codes in order and stops at the
-# shorter list (GI.ig.irs_take).
-
 import Base
 import ../../bend/glob/queries.bend as GQuery
 import ../../laws/glob.bend as Glob

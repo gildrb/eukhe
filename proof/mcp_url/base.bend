@@ -1,14 +1,6 @@
-# eukhe: lemmas shared by the proofs of area mcp_url: each function of
-# bend/mcp_url.bend is the spec helper of laws/mcp_url.bend that states
-# its requirement (by induction on the text or list it reads, case by case
-# on the Bool or constructor it matches)
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../laws/mcp_url.bend as McpUrl
-
-# Text
-# ----
 
 def mub.lead_open.at(b: Bool, c: Char, t: String, r: String) -> {Mu.drop_open.at(b, c, t, r) == McpUrl.mu_lead.at(b, c, t, r) : String}:
   match b:
@@ -78,9 +70,6 @@ def mub.plus(s: String) -> {Mu.unsigned(s) == McpUrl.mu_plus(s) : String}:
     case SCon{+c, t}:
       mub.plus.at(Char.is_eq(c, '+'), c, t)
 
-# Digits
-# ------
-
 def mub.decs(s: String) -> {Mu.all_dec(s) == McpUrl.mu_decs(s) : Bool}:
   match s:
     case SNil{}:
@@ -130,9 +119,6 @@ def mub.hval(s: String, +v: U32) -> {Mu.hex(s, v) == McpUrl.mu_hval(s, v) : U32}
       %Equal.sym(U32, Mu.hex_digit(c), McpUrl.mu_hdigit(c), mub.hdigit(c)) : {Mu.hex(t, U32.add(U32.mul(v, 16), _)) == McpUrl.mu_hval(t, U32.add(U32.mul(v, 16), McpUrl.mu_hdigit(c))) : U32}
       mub.hval(t, U32.add(U32.mul(v, 16), McpUrl.mu_hdigit(c)))
 
-# Parts
-# -----
-
 def mub.small(b: Bool, v: U32) -> {Mu.part.small(b, v) == McpUrl.mu_sig.val(b, v) : Mu.Part}:
   match b:
     case True{}:
@@ -174,9 +160,6 @@ def mub.part(+s: String) -> {Mu.part(s) == McpUrl.mu_part(s) : Mu.Part}:
   %Equal.sym(String, Mu.unsigned(s), McpUrl.mu_plus(s), mub.plus(s)) : {Mu.part.digits(Bool.and(Bool.not(String.is_empty(_)), Mu.all_dec(_)), _) == McpUrl.mu_part(s) : Mu.Part}
   %Equal.sym(Bool, Mu.all_dec(McpUrl.mu_plus(s)), McpUrl.mu_decs(McpUrl.mu_plus(s)), mub.decs(McpUrl.mu_plus(s))) : {Mu.part.digits(Bool.and(Bool.not(String.is_empty(McpUrl.mu_plus(s))), _), McpUrl.mu_plus(s)) == McpUrl.mu_part(s) : Mu.Part}
   mub.digits(Bool.and(Bool.not(String.is_empty(McpUrl.mu_plus(s))), McpUrl.mu_decs(McpUrl.mu_plus(s))), McpUrl.mu_plus(s))
-
-# IPv4
-# ----
 
 def mub.quad(p: Mu.Part, q: Mu.Part, r: Mu.Part, s: Mu.Part) -> {Mu.quad(p, q, r, s) == McpUrl.mu_quad_orig(p, q, r, s) : Mu.V4}:
   match p:
@@ -234,9 +217,6 @@ def mub.v4(ps: List<&2, String>) -> {Mu.v4.parts(ps) == McpUrl.mu_v4.parts(ps) :
                       mub.four(p, q, r, s)
                     case x <> t5:
                       {==}
-
-# IPv6
-# ----
 
 def mub.word.sig(b: Bool, +g: String) -> {Mu.word.sig(b, g) == McpUrl.mu_word.sig(b, g) : Maybe<&2, U32>}:
   match b:

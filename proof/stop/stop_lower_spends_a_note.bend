@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_lower_spends_a_note
-#
-# PROOF: the lower rung is the noted error; its step computes.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../bend/run/state.bend as RnState

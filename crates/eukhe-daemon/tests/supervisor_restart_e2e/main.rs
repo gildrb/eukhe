@@ -35,8 +35,6 @@ type Client = command_client::Client<20, 20>;
 #[path = "../support/buffered_lines.rs"]
 mod buffered_lines;
 
-/// A raw private-frame client for one session worker's own socket (the
-/// worker serves direct connections even while no supervisor exists).
 #[path = "../support/worker_frames.rs"]
 mod worker_frames;
 type WorkerClient = worker_frames::WorkerClient<10>;
@@ -55,7 +53,6 @@ impl WorkerClient {
     (client, hello)
   }
 
-  /// One request/response round trip with a fresh request id.
   fn request(&mut self, command_type: &str, payload: &Value) -> Value {
     static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
     let request_id = format!(
@@ -83,7 +80,6 @@ impl WorkerClient {
   }
 }
 
-/// One persisted worker descriptor, as written by the supervisor.
 #[derive(Clone)]
 struct WorkerDescriptor {
   worker_id: String,
@@ -92,11 +88,6 @@ struct WorkerDescriptor {
   token: String,
 }
 
-/// Wait until the worker's recovery journal holds the admission `busy:
-/// true` record for one session (the durable busy-at-crash evidence): the
-/// kill that follows provably lands mid-turn, whatever the runner's
-/// pacing does to the stream (the loaded-host failure mode where the
-/// whole turn settled before the kill and the revival signal was lost).
 fn wait_for_busy_journal_evidence(agent_dir: &Path, socket: &Path, session_id: &str) {
   let journal_path = eukhe_daemon::descriptor::descriptor_dir(agent_dir, socket)
     .join(format!("{session_id}.recovery.jsonl"));
@@ -138,7 +129,6 @@ fn load_worker_descriptor(agent_dir: &Path, socket: &Path, worker_id: &str) -> W
   }
 }
 
-/// Worker ids with a registration log line at or after `since`.
 fn workers_registered_since(log_path: &Path, since: &str) -> Vec<String> {
   let Ok(content) = std::fs::read_to_string(log_path) else {
     return Vec::new();

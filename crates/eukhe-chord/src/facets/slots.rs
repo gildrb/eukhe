@@ -78,7 +78,6 @@ impl LocalKeyedServiceRegistry {
     })
   }
 
-  /// The failure every entry point raises once this registry is disposed.
   fn assert_live(state: &LocalRegistryState) -> Result<(), ChordError> {
     if state.disposed {
       return Err(ChordError::error(

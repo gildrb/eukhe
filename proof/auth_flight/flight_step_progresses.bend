@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW flight_step_progresses
-# Caller k's step puts the leg its adv gives at its index (LA.pf.put_eta,
-# LA.pf.get_put); split on the leg and on what adv reads (the store's
-# freshness, the flight in flight, the fetch's result, the landed
-# outcome): every leg it gives ranks below the one it moved. A served leg
-# and a wait whose flight has not landed contradict the premise.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/model.bend as AuthFlight
 import ./base.bend as LA
 
-# a landed wait is served
 def pg.got(m: Maybe<&2, F.Out>, +f: Nat, +w: F.W, mv: {Maybe.is_some(&2, F.Out, m) == True{} : Bool}) -> {Nat.is_lt(AuthFlight.af_rank(F.Adv.l(F.adv.wait.got(f, m, w))), 1n) == True{} : Bool}:
   match m:
     case None{}:
@@ -57,7 +49,6 @@ def pg.adv(l: F.Leg, ok: Bool, +c: Nat, fr: Bool, fl: Bool, +ld: List<&2, F.Out>
     case F.Served{v, o}:
       LA.auth_flight.pf.absurdF({Nat.is_lt(AuthFlight.af_rank(F.Adv.l(F.adv(F.Served{v, o}, ok, F.W{F.Sto{c, fr}, fl, ld, n}))), AuthFlight.af_rank(F.Served{v, o})) == True{} : Bool}, mv)
 
-# the leg at index k after its step is the leg adv gives
 def pg.at(+l: F.Leg, +k: Nat, +ok: Bool, +w: F.W, +cs: List<&2, F.Leg>, at: {List.get(&2, F.Leg, cs, k) == Some{l} : Maybe<&2, F.Leg>}) -> {List.get(&2, F.Leg, F.St.cs(F.step.at(List.get(&2, F.Leg, cs, k), k, ok, w, cs)), k) == Some{F.Adv.l(F.adv(l, ok, w))} : Maybe<&2, F.Leg>}:
   +g = at
   %Equal.sym(Maybe<&2, F.Leg>, List.get(&2, F.Leg, cs, k), Some{l}, g) : {List.get(&2, F.Leg, F.St.cs(F.step.at(_, k, ok, w, cs)), k) == Some{F.Adv.l(F.adv(l, ok, w))} : Maybe<&2, F.Leg>}

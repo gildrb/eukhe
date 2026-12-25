@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW auth_read_store_is_model
-# The entry answers the laws' reply (LAR.ar.answers); on either
-# freshness of the peer's credential that reply directs the model's store.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_read.bend as AuthRead

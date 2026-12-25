@@ -1,14 +1,10 @@
-/// Syntax outside the grammar, named for the reader.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Unsupported(pub &'static str);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Link {
-  /// First pipeline, or after a newline or `;`.
   Always,
-  /// `&&`: runs when the previous pipeline succeeded.
   And,
-  /// `||`: runs when the previous pipeline failed.
   Or,
 }
 
@@ -18,7 +14,6 @@ pub(crate) struct Pipeline {
   pub commands: Vec<Command>,
 }
 
-/// One simple command: a step.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Command {
   pub assigns: Vec<Assign>,
@@ -26,7 +21,6 @@ pub(crate) struct Command {
   pub redirects: Vec<Redirect>,
 }
 
-/// `NAME=value`.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Assign {
   pub name: String,
@@ -40,32 +34,18 @@ pub(crate) struct Word {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Quoting {
-  /// Subject to field splitting and pathname expansion.
   Bare,
-  /// Inside quotes, or escaped.
   Quoted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Part {
-  Lit {
-    text: String,
-    quoting: Quoting,
-  },
-  /// `$NAME`, `${NAME}`.
-  Var {
-    name: String,
-    quoting: Quoting,
-  },
-  /// `$?`.
-  Status {
-    quoting: Quoting,
-  },
-  /// A leading `~`.
+  Lit { text: String, quoting: Quoting },
+  Var { name: String, quoting: Quoting },
+  Status { quoting: Quoting },
   Tilde,
 }
 
-/// Only file targets need word expansion. A duplicate always names an fd.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Redirect<T = Word> {
   File { fd: u32, mode: FileMode, target: T },
@@ -91,27 +71,16 @@ enum Token {
   Newline,
   Join(Link),
   Pipe,
-  /// `<`, `>`, `>>` before their target word.
-  Redirect {
-    fd: u32,
-    mode: FileMode,
-  },
-  /// `>&N`.
-  Dup {
-    fd: u32,
-    to: u32,
-  },
-  /// `&>`, `&>>` before their target word.
+  Redirect { fd: u32, mode: FileMode },
+  Dup { fd: u32, to: u32 },
   Both(FileMode),
 }
 
-/// Words that start syntax outside the grammar at command position.
 const RESERVED: &[&str] = &[
   "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac",
   "function", "select", "time", "coproc", "{", "}", "!", "[[", "]]",
 ];
 
-/// Builtins whose meaning needs a real shell's state.
 const SHELL_ONLY: &[&str] = &[
   "set",
   "source",
@@ -159,7 +128,6 @@ const SHELL_ONLY: &[&str] = &[
   "continue",
 ];
 
-/// The script's pipelines, or the first syntax outside the grammar.
 pub(crate) fn parse(source: &str) -> Result<Vec<Pipeline>, Unsupported> {
   let mut tokens = lex(source)?.into_iter().peekable();
   let mut list = Vec::new();
@@ -180,22 +148,8 @@ pub(crate) fn parse(source: &str) -> Result<Vec<Pipeline>, Unsupported> {
   }
 }
 
-/// The characters a script is cut at outside the grammar: the ones that
-/// end a word (`;`, `&`, `|`, a newline) and the brackets a subshell or
-/// a command substitution opens and closes (`` ` `` opens one, `$(` opens
-/// at the `$`). One list so [`parts`] cuts the same script where the
-/// word ends.
 const CUTS: &[char] = &['(', ')', '`', ';', '&', '|', '\n'];
 
-/// The simple commands of a script outside the grammar, found without
-/// running it, to name what the script as a whole may do: the script is
-/// cut at every cut point ([`CUTS`], not inside single quotes), the
-/// reserved words that open each piece are dropped, and each piece parses
-/// as a command of the grammar. A piece that still does not parse gives
-/// one command of its blank-separated words, quotes removed (a leading
-/// `~` stays the home directory), with the words after `<`, `>` and `>>`
-/// as redirection targets. The result over-approximates: a piece may be
-/// no command at all.
 pub(crate) fn parts(source: &str) -> Vec<Command> {
   let mut pieces = Vec::new();
   let mut quoted = false;
@@ -275,7 +229,6 @@ pub(crate) fn parts(source: &str) -> Vec<Command> {
 
 type Tokens = std::iter::Peekable<std::vec::IntoIter<Token>>;
 
-/// A redirection's target word.
 fn target(tokens: &mut Tokens) -> Result<Word, Unsupported> {
   let Some(Token::Word(word)) = tokens.next() else {
     return Err(Unsupported("a redirection without a target"));
@@ -283,7 +236,6 @@ fn target(tokens: &mut Tokens) -> Result<Word, Unsupported> {
   Ok(word)
 }
 
-/// A pipe continues this pipeline; every other separator starts a new one.
 fn command(tokens: &mut Tokens) -> Result<(Command, Option<Link>), Unsupported> {
   let mut command = Command::default();
   let next = loop {
@@ -332,7 +284,6 @@ fn command(tokens: &mut Tokens) -> Result<(Command, Option<Link>), Unsupported> 
   Ok((command, next))
 }
 
-/// The word's text when it is one unquoted literal.
 fn bare_literal(word: &Word) -> Option<&str> {
   let [Part::Lit {
     text,
@@ -344,10 +295,6 @@ fn bare_literal(word: &Word) -> Option<&str> {
   Some(text)
 }
 
-/// The words of `script` when it is exactly one simple command whose every
-/// word is literal text (quotes removed; no variable, `$?`, `~` or
-/// pathname pattern), with no assignment or redirection: what runs is
-/// these words, whatever the shell's state. Any other script: `None`.
 #[must_use]
 pub fn literal_command(script: &str) -> Option<Vec<String>> {
   let pipelines = parse(script).ok()?;
@@ -363,15 +310,10 @@ pub fn literal_command(script: &str) -> Option<Vec<String>> {
   command.words.iter().map(literal_text).collect()
 }
 
-/// Whether `c` is a pathname-expansion metacharacter: an unquoted one in a
-/// word makes it a pattern ([`crate::expand`]), so such a word is not
-/// literal text ([`literal_command`]) and a pathspec holding one names no
-/// single file.
 pub(crate) fn is_glob_meta(c: char) -> bool {
   matches!(c, '*' | '?' | '[')
 }
 
-/// The text of a word made only of literals, none of them a bare pattern.
 fn literal_text(word: &Word) -> Option<String> {
   word
     .parts
@@ -398,7 +340,6 @@ fn is_name(name: &str) -> bool {
   chars.next().is_some_and(is_name_start) && chars.all(is_name_char)
 }
 
-/// `NAME=value` when the word starts with an unquoted `NAME=`.
 fn assignment(word: &Word) -> Result<Option<Assign>, Unsupported> {
   let Some(Part::Lit {
     text,
@@ -428,7 +369,6 @@ fn assignment(word: &Word) -> Result<Option<Assign>, Unsupported> {
   }))
 }
 
-/// Append text to the word being built, merging with its last literal.
 fn push_text(word: &mut Option<Word>, text: &str, quoting: Quoting) {
   let word = word.get_or_insert_with(Word::default);
   if let Some(Part::Lit {
@@ -453,7 +393,6 @@ fn flush(word: &mut Option<Word>, tokens: &mut Vec<Token>) {
   }
 }
 
-/// A `$` at `chars[*at]`: a parameter, or a literal `$`.
 fn dollar(
   chars: &[char],
   at: &mut usize,
@@ -503,8 +442,6 @@ fn dollar(
   Ok(())
 }
 
-/// The digits of the word being built when it is a bare number: the fd
-/// of the redirection that follows it.
 fn take_fd(word: &mut Option<Word>) -> Option<u32> {
   let fd = word
     .as_ref()
@@ -515,7 +452,6 @@ fn take_fd(word: &mut Option<Word>) -> Option<u32> {
   Some(fd)
 }
 
-/// Characters that end an unquoted word.
 fn ends_word(c: char) -> bool {
   matches!(
     c,
@@ -534,7 +470,6 @@ fn lex(source: &str) -> Result<Vec<Token>, Unsupported> {
     let next = chars.get(at + 1).copied();
     match (c, next) {
       ('"', _) => {
-        // An empty `""` is still a word.
         quoting = if quoting == Quoting::Bare {
           push_text(&mut word, "", Quoting::Quoted);
           Quoting::Quoted

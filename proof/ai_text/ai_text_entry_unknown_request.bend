@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW ai_text_entry_unknown_request
-#
-# PROOF: the tag 5 + n reads as itself when it fits and as Bad when too
-# long (ws_nat_read); both ways the request is Bad.
-
 import Base
 import ../../bend/ffi_ai_text.bend as FT
 import ../../bend/wire.bend as Wr

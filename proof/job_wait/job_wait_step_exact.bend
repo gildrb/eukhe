@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_wait_step_exact
-# The step reads one tag with the wire's decoder: a Nat decoded is its
-# spelling (wire_nat_exact); a tag past 1, input left after it, or no
-# Nat answers the error form, against the premise.
-
 import Base
 import ../../bend/ffi_job_wait.bend as FJw
 import ../../bend/job.bend as M

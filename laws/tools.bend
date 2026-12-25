@@ -1,65 +1,30 @@
-# eukhe: the laws of area tools
-
 import Base
 import ../bend/ffi_tools.bend as FTl
 import ../bend/tools.bend as Tl
 import ../bend/wire.bend as Wr
 import ./base.bend as LawsBase
 
-# (S7) The tool surface
-# ---------------------
-# the model in bend/tools.bend. Every input is free:
-# any tools that join and quit, any schemas, any paths, any parts of a
-# step.
-#
-# Requirements (sources: bend/tools.bend header 1-4; spec/README.md rows
-# A1, I1; crates/eukhe-docs/src/url.rs `walk` and `resolve`):
-# A1: (spec/README.md) one loop: the roster is fixed at open; late tools
-#     come through `dyn`.
-# S7: the tool surface. (1) A session's roster never changes: tools that
-#     come later join the dynamic set behind `dyn`; every request sends
-#     the roster it started with (the prompt cache stays valid); a call
-#     through `dyn` reaches a tool as the last join or quit of it says.
-#     (2) The schema: laws/tool_surface.bend R3. (3) An internal URL's
-#     path resolves under the root of its scheme: a name goes one level
-#     down, `.` (or an empty segment) stays, `..` goes one level up; a
-#     path that goes above its root is rejected, never clamped; the names
-#     it reaches are the names no `..` cancels, deepest first (url.rs
-#     `walk` reads them back root first). (4) The shell step: G2.
-# G2: (spec/README.md I1) a step's effects are every effect of every part
-#     of it; only a part that names a secret path gives the secret effect
-#     (6). Whether a step runs: laws/shell.bend R7, R8.
-
-# LAW roster_fixed: no event changes the roster: tools that join go behind `dyn`
 law roster_fixed:
   for es: List<&2, Tl.Ev>
   for +s: Tl.Sess
   {Tl.Sess.roster(Tl.run(es, s)) == Tl.Sess.roster(s) : List<&2, Nat>}
 
-# LAW roster_sent_fixed: every request of a session sends the roster it started with
 law roster_sent_fixed:
   for es: List<&2, Tl.Ev>
   for +r: List<&2, Nat>
   for d: List<&2, Nat>
   {Tl.all_eq(Tl.Sess.sent(Tl.run(es, Tl.Sess{r, d, Nil{}})), r) == True{} : Bool}
 
-# LAW dyn_reaches_joined: a tool that joins is reachable through `dyn`
 law dyn_reaches_joined:
   for +s: Tl.Sess
   for +t: Nat
   {Tl.dyn_call(Tl.step(s, Tl.Join{t}), t) == True{} : Bool}
 
-# LAW dyn_drops_quit: a tool that quits is not reachable through `dyn`
 law dyn_drops_quit:
   for +s: Tl.Sess
   for +t: Nat
   {Tl.dyn_call(Tl.step(s, Tl.Quit{t}), t) == False{} : Bool}
 
-# (S7, 1) The roster over a history
-# ---------------------------------
-# Every input is free: any session, any events.
-
-# how many requests (Turn) es holds
 def tr_turns(es: List<&2, Tl.Ev>) -> Nat:
   match es:
     case Nil{}:
@@ -73,7 +38,6 @@ def tr_turns(es: List<&2, Tl.Ev>) -> Nat:
         case Tl.Turn{}:
           1n+tr_turns(rest)
 
-# n copies of the roster r
 def tr_copies(n: Nat, +r: List<&2, Nat>) -> List<&2, List<&2, Nat>>:
   match n:
     case 0n:
@@ -81,7 +45,6 @@ def tr_copies(n: Nat, +r: List<&2, Nat>) -> List<&2, List<&2, Nat>>:
     case 1n+m:
       r <> tr_copies(m, r)
 
-# what an event that names tool t (b) says of t: v
 def tr_hit(b: Bool, v: Bool) -> Maybe<&2, Bool>:
   match b:
     case True{}:
@@ -89,8 +52,6 @@ def tr_hit(b: Bool, v: Bool) -> Maybe<&2, Bool>:
     case False{}:
       None{}
 
-# what one event says of tool t: a join of t that it is reached, a quit
-# of t that it is not, any other event nothing
 def tr_says(e: Tl.Ev, +t: Nat) -> Maybe<&2, Bool>:
   match e:
     case Tl.Join{u}:
@@ -100,7 +61,6 @@ def tr_says(e: Tl.Ev, +t: Nat) -> Maybe<&2, Bool>:
     case Tl.Turn{}:
       None{}
 
-# what a later event said, else what this one says
 def tr_later(later: Maybe<&2, Bool>, here: Maybe<&2, Bool>) -> Maybe<&2, Bool>:
   match later:
     case Some{v}:
@@ -108,7 +68,6 @@ def tr_later(later: Maybe<&2, Bool>, here: Maybe<&2, Bool>) -> Maybe<&2, Bool>:
     case None{}:
       here
 
-# what the last event of es that joins or quits t says of t
 def tr_last(es: List<&2, Tl.Ev>, +t: Nat) -> Maybe<&2, Bool>:
   match es:
     case Nil{}:
@@ -116,7 +75,6 @@ def tr_last(es: List<&2, Tl.Ev>, +t: Nat) -> Maybe<&2, Bool>:
     case e <> rest:
       tr_later(tr_last(rest, t), tr_says(e, t))
 
-# what m says, else b
 def tr_or(m: Maybe<&2, Bool>, b: Bool) -> Bool:
   match m:
     case Some{v}:
@@ -124,67 +82,45 @@ def tr_or(m: Maybe<&2, Bool>, b: Bool) -> Bool:
     case None{}:
       b
 
-# LAW roster_sent_per_request (A1, S7): after any events from any session, the rosters sent are one copy of the session's roster per request (Turn) among the events, in front of the rosters sent before it; joins and quits record nothing
-# EXCLUDES: a run that ignores its events (which roster_fixed and
-#   roster_sent_fixed let pass), a request that records no roster, two, or
-#   the dynamic tools, a join or a quit that records one, a record lost
 law roster_sent_per_request:
   for es: List<&2, Tl.Ev>
   for +s: Tl.Sess
   {Tl.Sess.sent(Tl.run(es, s)) == List.append(&2, List<&2, Nat>, tr_copies(tr_turns(es), Tl.Sess.roster(s)), Tl.Sess.sent(s)) : List<&2, List<&2, Nat>>}
 
-# LAW dyn_reach_follows_last_event (A1, S7): after any events from any session, a call through `dyn` reaches tool t exactly as the last join or quit of t among the events says (a join: reached; a quit: not), and as before the events when none joins or quits t
-# EXCLUDES: a run that ignores, skips, repeats or reorders its events, a
-#   join or a quit that changes whether another tool is reached, a request
-#   that changes the dynamic tools
 law dyn_reach_follows_last_event:
   for es: List<&2, Tl.Ev>
   for +s: Tl.Sess
   for +t: Nat
   {Tl.dyn_call(Tl.run(es, s), t) == tr_or(tr_last(es, t), Tl.dyn_call(s, t)) : Bool}
 
-# LAW schema_has_intent: every schema the harness sends has the intent parameter
 law schema_has_intent:
   for s: Tl.Schema
   {Tl.elem(Tl.Schema.params(Tl.build(s)), Tl.intent()) == True{} : Bool}
 
-# LAW schema_versioned: every schema the harness sends has a version of at least 1
 law schema_versioned:
   for s: Tl.Schema
   {Nat.is_le(1n, Tl.Schema.version(Tl.build(s))) == True{} : Bool}
 
-# LAW schema_keeps_params: the harness keeps every parameter a tool declares
 law schema_keeps_params:
   for +s: Tl.Schema
   for +x: Nat
   for has: {Tl.elem(Tl.Schema.params(s), x) == True{} : Bool}
   {Tl.elem(Tl.Schema.params(Tl.build(s)), x) == True{} : Bool}
 
-# LAW schema_build_idempotent: building a built schema changes nothing
 law schema_build_idempotent:
   for +s: Tl.Schema
   {Tl.build(Tl.build(s)) == Tl.build(s) : Tl.Schema}
 
-# LAW path_rejects_escape: a path that goes above its root is rejected, never clamped
 law path_rejects_escape:
   for +segs: List<&2, Tl.Seg>
   for out: {Tl.stays(segs, 0n) == False{} : Bool}
   {Tl.resolve(segs) == None{} : Maybe<&2, List<&2, Nat>>}
 
-# LAW path_resolves_inside: a path that stays under its root resolves
 law path_resolves_inside:
   for +segs: List<&2, Tl.Seg>
   for inside: {Tl.stays(segs, 0n) == True{} : Bool}
   {Maybe.is_some(&2, List<&2, Nat>, Tl.resolve(segs)) == True{} : Bool}
 
-# Which names a path reaches (S7.6: `..` goes up one segment; `.` and an
-# empty segment do not move; a path above its root is refused, never
-# clamped). Together the four laws below decide Tl.resolve on every path:
-# dropping each `.` and each name followed by `..` leaves a path of names
-# only (path_names_plain), or one that begins with `..` (path_up_at_root,
-# where the path before it is empty).
-
-# the path of the names ns, in order
 def tools_name_path(ns: List<&2, Nat>) -> List<&2, Tl.Seg>:
   match ns:
     case Nil{}:
@@ -192,64 +128,33 @@ def tools_name_path(ns: List<&2, Nat>) -> List<&2, Tl.Seg>:
     case n <> rest:
       Tl.Name{n} <> tools_name_path(rest)
 
-# LAW path_up_cancels: a name followed by `..`, anywhere in a path, changes nothing: the path
-# resolves as without the two
-# EXCLUDES: `..` that keeps the name, goes two levels up, or drops the
-#   root-most name instead of the deepest
 law path_up_cancels:
   for +pre: List<&2, Tl.Seg>
   for +n: Nat
   for +post: List<&2, Tl.Seg>
   {Tl.resolve(List.append(&2, Tl.Seg, pre, Tl.Name{n} <> Tl.Up{} <> post)) == Tl.resolve(List.append(&2, Tl.Seg, pre, post)) : Maybe<&2, List<&2, Nat>>}
 
-# LAW path_here_drops: a `.`, anywhere in a path, changes nothing: the path resolves as without it
-# EXCLUDES: `.` read as a name, as `..`, or as the end of the path
 law path_here_drops:
   for +pre: List<&2, Tl.Seg>
   for +post: List<&2, Tl.Seg>
   {Tl.resolve(List.append(&2, Tl.Seg, pre, Tl.Here{} <> post)) == Tl.resolve(List.append(&2, Tl.Seg, pre, post)) : Maybe<&2, List<&2, Nat>>}
 
-# LAW path_names_plain: a path of names only reaches those names, deepest (last) first
-# EXCLUDES: names root first, a name dropped, repeated or changed
 law path_names_plain:
   for +ns: List<&2, Nat>
   {Tl.resolve(tools_name_path(ns)) == Some{List.reverse(&2, Nat, ns)} : Maybe<&2, List<&2, Nat>>}
 
-# LAW path_up_at_root: `..` where a path has reached its root (the segments before it resolve to
-# the root) goes above it: the path is refused, whatever follows
-# EXCLUDES: `..` at the root clamped to the root, skipped, or read as a
-#   name; a path that goes above its root answered because later names
-#   bring it back under
 law path_up_at_root:
   for +pre: List<&2, Tl.Seg>
   for +post: List<&2, Tl.Seg>
   for root: {Tl.resolve(pre) == Some{Nil{}} : Maybe<&2, List<&2, Nat>>}
   {Tl.resolve(List.append(&2, Tl.Seg, pre, Tl.Up{} <> post)) == None{} : Maybe<&2, List<&2, Nat>>}
 
-# LAW tools_ffi_request_round_trip (compiled core, S7): the path entry's decoder (FTl.get_req, bend/ffi_tools.bend) reads back the segments of a path as the entry's own encoder FTl.put_req writes them (every count and code of FTl.codes within the wire), and leaves what follows untouched; the spelling Rust writes is pinned by tools_ffi_answers_spelled and tools_ffi_tags_example, not here
-# EXCLUDES: a decoder that misreads, drops, reorders or shifts a segment
-#   the encoder wrote, or eats the input after the request (a code drift
-#   both Bend sides share passes this law)
 law tools_ffi_request_round_trip:
   for +gs: List<&2, Tl.Seg>
   for +rest: String
   for h: {Bool.and(LawsBase.wire_fits(List.length(&2, Nat, FTl.codes(gs))), LawsBase.wire_nats_fit(FTl.codes(gs))) == True{} : Bool}
   {FTl.get_req(FTl.put_req(gs, rest)) == Wr.Got{gs, rest} : Wr.Dec<List<&2, Tl.Seg>>}
 
-# The path entry, spelled
-# -----------------------
-# The round trip above reads and writes through the entry's own encoder
-# (FTl.put_req, FTl.codes): a segment code drift both sides share (Up and
-# Here swapped, a name offset) passes it. The laws below spell the request
-# and the reply with the wire primitives as Rust writes and reads them
-# (crates/eukhe-docs/src/url.rs `resolve`): the segment codes as a wire
-# list of Nats (0 Up `..`, 1 Here `.` or empty, 2 + n the name at segment
-# index n); the reply to a path is the model's resolution (Tl.resolve,
-# whose names the path laws above and path_resolve_spec pin): 0 when the
-# path goes above its root, else 1 then the names it reaches, deepest
-# first, as a wire list of Nats.
-
-# the code Rust writes for a segment
 def tools_seg_code(g: Tl.Seg) -> Nat:
   match g:
     case Tl.Up{}:
@@ -266,16 +171,13 @@ def tools_seg_codes(gs: List<&2, Tl.Seg>) -> List<&2, Nat>:
     case g <> rest:
       tools_seg_code(g) <> tools_seg_codes(rest)
 
-# a request as Rust spells it: the segment codes, then rest
 def tools_spell_req(gs: List<&2, Tl.Seg>, rest: String) -> String:
   LawsBase.wire_spell_nats(tools_seg_codes(gs), rest)
 
-# the count and every code of a request fit the wire
 def tools_req_fits(gs: List<&2, Tl.Seg>) -> Bool:
   +cs = tools_seg_codes(gs)
   Bool.and(LawsBase.wire_fits(List.length(&2, Nat, cs)), LawsBase.wire_nats_fit(cs))
 
-# the reply as Rust reads it: 0 above the root, else 1 then the names
 def tools_spell_names(m: Maybe<&2, List<&2, Nat>>) -> String:
   match m:
     case None{}:
@@ -283,27 +185,14 @@ def tools_spell_names(m: Maybe<&2, List<&2, Nat>>) -> String:
     case Some{xs}:
       Wr.put_nat(1n, LawsBase.wire_spell_nats(xs, ""))
 
-# the spelled reply to a request: the model's resolution of the path
 def tools_spell_answer(gs: List<&2, Tl.Seg>) -> String:
   tools_spell_names(Tl.resolve(gs))
 
-# LAW tools_ffi_answers_spelled: a path spelled as Rust writes it, every count and code within
-# the wire, is answered as Rust reads it: 0 when the model's resolution
-# (Tl.resolve) goes above the root, else 1 then the names it reaches,
-# deepest first
-# EXCLUDES: a request or reply tag drift both sides of the Bend entry share
-#   (Up and Here swapped, a name offset other than 2, the reply tags
-#   swapped), names spelled root first, an entry that answers another walk
-#   than the model's (a path clamped at its root)
 law tools_ffi_answers_spelled:
   for +gs: List<&2, Tl.Seg>
   for fits: {tools_req_fits(gs) == True{} : Bool}
   {FTl.ffi(tools_spell_req(gs, "")) == tools_spell_answer(gs) : String}
 
-# LAW tools_ffi_left_over_spelled: a spelled path that fits, followed by any more input,
-# answers the error form "tools: input left over"
-# EXCLUDES: trailing input ignored, or read as part of the request, or
-#   answered with another error text
 law tools_ffi_left_over_spelled:
   for +gs: List<&2, Tl.Seg>
   for fits: {tools_req_fits(gs) == True{} : Bool}
@@ -311,23 +200,12 @@ law tools_ffi_left_over_spelled:
   for +t: String
   {FTl.ffi(tools_spell_req(gs, SCon{c, t})) == Wr.err("tools: input left over") : String}
 
-# LAW tools_ffi_reads_only_requests: an answer that is not the error form answers a path: the
-# input is exactly the spelling of a path whose count and codes fit the
-# wire, and the answer is the spelled names it reaches
-# EXCLUDES: a decoder that accepts a short list or input left over and
-#   answers it anyway (a default instead of the error form)
 law tools_ffi_reads_only_requests:
   for +s: String
   for ok: {LawsBase.wire_opens_err(FTl.ffi(s)) == False{} : Bool}
   exs gs: List<&2, Tl.Seg>
   {(s, (tools_req_fits(gs), FTl.ffi(s))) == (tools_spell_req(gs, ""), (True{}, tools_spell_answer(gs))) : String & (Bool & String)}
 
-# LAW tools_ffi_malformed_unless_request: every answer but the error form "tools: malformed
-# request" comes from an input that begins with a spelled path that fits
-# (with tools_ffi_answers_spelled and tools_ffi_left_over_spelled this
-# pins the entry's answer to every input)
-# EXCLUDES: the left-over error (or any answer) for input that does not
-#   begin with a request, the malformed error spelled with another text
 law tools_ffi_malformed_unless_request:
   for +s: String
   for other: {String.eq(FTl.ffi(s), Wr.err("tools: malformed request")) == False{} : Bool}
@@ -335,27 +213,9 @@ law tools_ffi_malformed_unless_request:
   exs rest: String
   {(s, tools_req_fits(gs)) == (tools_spell_req(gs, rest), True{}) : String & Bool}
 
-# LAW tools_ffi_tags_example: anchor: the bytes Rust sends and reads: `a/../b` (codes 2, 0,
-# 4) reaches b (1 then [2]); `..` goes above the root (0); `.` and the
-# empty path reach the root (1 then []); `a/b` reaches [1, 0], deepest
-# first; `a/../..` goes above the root; a short list and empty input are
-# malformed; input after the path is left over
-# EXCLUDES: a tag table both sides of the Bend entry agree on but Rust does
-#   not (segment codes, the reply's 0/1), names root first
 law tools_ffi_tags_example:
   {[FTl.ffi("3,2,0,4,"), FTl.ffi("1,0,"), FTl.ffi("1,1,"), FTl.ffi("0,"), FTl.ffi("2,2,3,"), FTl.ffi("3,2,0,0,"), FTl.ffi("2,2,"), FTl.ffi(""), FTl.ffi("1,1,x")] == ["1,1,2,", "0,", "1,0,", "1,0,", "1,2,1,0,", "0,", Wr.err("tools: malformed request"), Wr.err("tools: malformed request"), Wr.err("tools: input left over")] : List<&2, String>}
 
-# (S7, 3) The path entry, against a spec
-# --------------------------------------
-# An internal URL's path is a list of segments under the root of its
-# scheme: a name goes one level down, `.` (or an empty segment) stays,
-# `..` goes one level up; a path that goes above its root is rejected,
-# never clamped. Read from its end, each `..` cancels the nearest name
-# before it that no other `..` cancels; the names left are the names the
-# path reaches; a `..` that no name before it is left to cancel goes above
-# the root. Every input is free: any segments, any text.
-
-# a name met with u uncancelled `..` after it: it cancels one of them
 def tp_ups.name(u: Nat) -> Nat:
   match u:
     case 0n:
@@ -363,7 +223,6 @@ def tp_ups.name(u: Nat) -> Nat:
     case 1n+v:
       v
 
-# the `..` of segs that no name of segs cancels
 def tp_ups(segs: List<&2, Tl.Seg>) -> Nat:
   match segs:
     case Nil{}:
@@ -377,8 +236,6 @@ def tp_ups(segs: List<&2, Tl.Seg>) -> Nat:
         case Tl.Here{}:
           tp_ups(rest)
 
-# the name n before the names ns that stay, with u uncancelled `..` after
-# it: it stays (the shallowest, last) when no `..` is left to cancel it
 def tp_names.name(n: Nat, u: Nat, ns: List<&2, Nat>) -> List<&2, Nat>:
   match u:
     case 0n:
@@ -386,7 +243,6 @@ def tp_names.name(n: Nat, u: Nat, ns: List<&2, Nat>) -> List<&2, Nat>:
     case 1n+v:
       ns
 
-# the names of segs that no `..` cancels, deepest (last) first
 def tp_names(segs: List<&2, Tl.Seg>) -> List<&2, Nat>:
   match segs:
     case Nil{}:
@@ -407,13 +263,9 @@ def tp_resolve.at(u: Nat, ns: List<&2, Nat>) -> Maybe<&2, List<&2, Nat>>:
     case 1n+v:
       None{}
 
-# the names the path reaches, deepest first; None when a `..` goes above
-# the root
 def tp_resolve(+segs: List<&2, Tl.Seg>) -> Maybe<&2, List<&2, Nat>>:
   tp_resolve.at(tp_ups(segs), tp_names(segs))
 
-# the segment a request code names (the grammar of bend/ffi_tools.bend):
-# 0 `..`, 1 `.`, 2 + n the name n
 def tp_seg(c: Nat) -> Tl.Seg:
   match c:
     case 0n:
@@ -430,7 +282,6 @@ def tp_segs(cs: List<&2, Nat>) -> List<&2, Tl.Seg>:
     case c <> rest:
       tp_seg(c) <> tp_segs(rest)
 
-# the reply: 0 (above the root), or 1 then the names
 def tp_reply(m: Maybe<&2, List<&2, Nat>>) -> String:
   match m:
     case None{}:
@@ -438,11 +289,9 @@ def tp_reply(m: Maybe<&2, List<&2, Nat>>) -> String:
     case Some{ns}:
       Wr.put_nat(1n, Wr.put_list(~Nat, ~Wr.put_nat, ns, ""))
 
-# the error form of an input that is no request
 def tp_malformed() -> String:
   SCon{'E', SCon{' ', "tools: malformed request"}}
 
-# the error form of a request followed by more input
 def tp_left_over() -> String:
   SCon{'E', SCon{' ', "tools: input left over"}}
 
@@ -460,72 +309,26 @@ def tp_entry.read(r: Wr.Dec<List<&2, Nat>>) -> String:
     case Wr.Bad{}:
       tp_malformed()
 
-# the reply of the path entry to the input s: the request is a list of
-# codes read with the wire primitives
 def tp_entry(s: String) -> String:
   tp_entry.read(Wr.get_list(~Nat, ~Wr.get_nat, s))
 
-# LAW path_resolve_spec (S7 3): every path resolves as the spec reads
-# it: each `..` cancels the nearest name before it left to cancel; the
-# names no `..` cancels are the names reached, deepest first; a `..` with
-# no name left to cancel goes above the root, and the path is rejected
-# EXCLUDES: a path clamped at its root, a `..` that cancels another name
-#   or none, names reordered, dropped, repeated or invented, `.` taken as
-#   a name or as `..`
 law path_resolve_spec:
   for +segs: List<&2, Tl.Seg>
   {Tl.resolve(segs) == tp_resolve(segs) : Maybe<&2, List<&2, Nat>>}
 
-# LAW tools_ffi_exact (compiled core): on every input the path entry
-# answers exactly the spec's reply: a whole request (a list of codes read
-# with the wire's reader, nothing left) gets 0 when its path goes above
-# its root, else 1 then the names it reaches; a request followed by more
-# input gets exactly the error form "tools: input left over"; any other
-# input exactly the error form "tools: malformed request"
-# EXCLUDES: a code read as another segment, a reply in another spelling,
-#   input left over ignored, a default for malformed input, another error
-#   text
 law tools_ffi_exact:
   for +s: String
   {FTl.ffi(s) == tp_entry(s) : String}
 
-# LAW tools_ffi_example (compiled core): anchor: the bytes of requests and
-# their replies: names 0 and 1, `..`, name 2 reach 2 under 0; `..` at the
-# root is rejected; the empty path reaches the root; input left over; a
-# list shorter than its count
-# EXCLUDES: another spelling of a request or a reply
 law tools_ffi_example:
   {[FTl.ffi("4,2,3,0,4,"), FTl.ffi("2,0,2,"), FTl.ffi("0,"), FTl.ffi("1,1,x"), FTl.ffi("1,")] == ["1,2,2,0,", "0,", "1,0,", tp_left_over(), tp_malformed()] : List<&2, String>}
 
-# ---- shell_classification ----
-
-# shell_classification: the laws of section G2 (PROOF.bend proves them
-# as Tools.<law>).
-
-# (G2) Shell classification
-# -------------------------
-# the step model of bend/tools.bend part 4. A step has a
-# set of effects (codes: 0 read, 1 write, 2 exec, 3 net, 4 outside, 5
-# protected, 6 secret): every effect of every part of it (its command,
-# each redirection, each path it names; every command an external script
-# holds). A part names a path that is or holds a secret, or not; only such
-# a part gives the secret effect. Every input is free: any parts, any
-# effects.
-
-# LAW elem_finds_a_member: c is an element of any list that holds c,
-# wherever it stands
-# EXCLUDES: a membership test that misses the first or a later element,
-#   or one that stops early
 law elem_finds_a_member:
   for +pre: List<&2, Nat>
   for +c: Nat
   for +post: List<&2, Nat>
   {Tl.elem(List.append(&2, Nat, pre, c <> post), c) == True{} : Bool}
 
-# LAW elem_only_members: c is an element of xs only when xs holds c: some
-# entries, then c, then some more
-# EXCLUDES: a membership test that answers yes for a list without c (the
-#   empty list, a constant yes, a code next to c)
 law elem_only_members:
   for +xs: List<&2, Nat>
   for +c: Nat
@@ -534,7 +337,6 @@ law elem_only_members:
   exs post: List<&2, Nat>
   {xs == List.append(&2, Nat, pre, c <> post) : List<&2, Nat>}
 
-# LAW step_holds_every_part: a step made of parts has every effect of every part
 law step_holds_every_part:
   for +pre: List<&2, List<&2, Nat>>
   for +p: List<&2, Nat>
@@ -543,7 +345,6 @@ law step_holds_every_part:
   for has: {Tl.elem(p, c) == True{} : Bool}
   {Tl.elem(Tl.join(List.append(&2, List<&2, Nat>, pre, p <> post)), c) == True{} : Bool}
 
-# some list of xs holds c
 def tools_some_has(xs: List<&2, List<&2, Nat>>, +c: Nat) -> Bool:
   match xs:
     case Nil{}:
@@ -551,18 +352,12 @@ def tools_some_has(xs: List<&2, List<&2, Nat>>, +c: Nat) -> Bool:
     case x <> rest:
       Bool.or(Tl.elem(x, c), tools_some_has(rest, c))
 
-# LAW step_holds_only_its_parts: a step made of parts has no effect that
-# no part has: every effect of the step is an effect of one of its parts
-# EXCLUDES: an effect the join adds (a secret effect between parts, a
-#   code no part holds)
 law step_holds_only_its_parts:
   for +xs: List<&2, List<&2, Nat>>
   for +c: Nat
   for has: {Tl.elem(Tl.join(xs), c) == True{} : Bool}
   {tools_some_has(xs, c) == True{} : Bool}
 
-# some part of ps names a path that is or holds a secret: its secret
-# field is True
 def tools_some_secret(ps: List<&2, Tl.Part>) -> Bool:
   match ps:
     case Nil{}:
@@ -572,30 +367,17 @@ def tools_some_secret(ps: List<&2, Tl.Part>) -> Bool:
         case Tl.Part{o, s}:
           Bool.or(s, tools_some_secret(rest))
 
-# LAW secret_needs_a_secret_path: a step has the secret effect (6) only when one of its parts names
-# a path that is or holds a secret (an operand, an option value, a
-# redirection target, the working directory of a command that reads it
-# because it names no path): a step whose parts name none (each part's
-# secret field False) has no secret effect, whatever else they hold
-# EXCLUDES: a secret effect from a part's own codes, from a part that
-#   names no secret path, or from nowhere
 law secret_needs_a_secret_path:
   for +ps: List<&2, Tl.Part>
   for has: {Tl.elem(Tl.join(Tl.parts.effs(ps)), 6n) == True{} : Bool}
   {tools_some_secret(ps) == True{} : Bool}
 
-# LAW secret_path_gives_secret: a part that names a path that is or holds a secret (its secret field
-# True), with any own codes, anywhere among the parts, gives its step the
-# secret effect (6)
-# EXCLUDES: a secret path that gives no secret effect (in the first, a
-#   middle or the last part; with or without own codes)
 law secret_path_gives_secret:
   for +pre: List<&2, Tl.Part>
   for +o: List<&2, Nat>
   for +post: List<&2, Tl.Part>
   {Tl.elem(Tl.join(Tl.parts.effs(List.append(&2, Tl.Part, pre, Tl.Part{o, True{}} <> post))), 6n) == True{} : Bool}
 
-# ys, with y in front unless y is the tool that quits (hit)
 def tr_keep(hit: Bool, y: Nat, ys: List<&2, Nat>) -> List<&2, Nat>:
   match hit:
     case True{}:
@@ -603,7 +385,6 @@ def tr_keep(hit: Bool, y: Nat, ys: List<&2, Nat>) -> List<&2, Nat>:
     case False{}:
       y <> ys
 
-# the dynamic tools ds without tool t
 def tr_drop(ds: List<&2, Nat>, +t: Nat) -> List<&2, Nat>:
   match ds:
     case Nil{}:
@@ -611,7 +392,6 @@ def tr_drop(ds: List<&2, Nat>, +t: Nat) -> List<&2, Nat>:
     case +y <> rest:
       tr_keep(Nat.is_eq(y, t), y, tr_drop(rest, t))
 
-# the session after event e
 def tr_step(s: Tl.Sess, e: Tl.Ev) -> Tl.Sess:
   match s:
     case Tl.Sess{+r, d, x}:
@@ -623,21 +403,11 @@ def tr_step(s: Tl.Sess, e: Tl.Ev) -> Tl.Sess:
         case Tl.Turn{}:
           Tl.Sess{r, d, r <> x}
 
-# LAW roster_step_spec (A1): every event moves a session exactly as the
-# spec states: a join puts the tool in front of the dynamic tools, a quit
-# removes every copy of it and keeps the others in order, a request
-# records the roster in front of the rosters sent; the roster never
-# changes
-# EXCLUDES: a join that adds nothing, another tool or a copy too many; a
-#   quit that keeps a copy, drops another tool too (or every tool) or
-#   reorders the rest; a request that records another roster or none; a
-#   step that changes the roster
 law roster_step_spec:
   for +s: Tl.Sess
   for +e: Tl.Ev
   {Tl.step(s, e) == tr_step(s, e) : Tl.Sess}
 
-# the session after the events es from s: one step at a time, in order
 def tr_run(es: List<&2, Tl.Ev>, s: Tl.Sess) -> Tl.Sess:
   match es:
     case Nil{}:
@@ -645,11 +415,6 @@ def tr_run(es: List<&2, Tl.Ev>, s: Tl.Sess) -> Tl.Sess:
     case e <> rest:
       tr_run(rest, tr_step(s, e))
 
-# LAW roster_run_spec (A1): a session after events is the spec's step
-# taken once per event, in order, from where the session started
-# EXCLUDES: a run that ignores its events (`run(es, s) = s`, which
-#   roster_fixed and roster_sent_fixed let pass), skips, repeats or
-#   reorders them, or steps another way than the step
 law roster_run_spec:
   for +es: List<&2, Tl.Ev>
   for +s: Tl.Sess

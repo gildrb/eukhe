@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_ladder_plain_exact
-
 import Base
 import ../../bend/effort.bend as Ef
 import ../../bend/infer.bend as If
@@ -8,7 +6,6 @@ import ../base/effort.bend as LEffort
 import ../base/fsmode.bend as LFsmode
 import ./base.bend as LA
 
-# a map with no entry leaves every level to the default ladder
 def pq.lad_none(l: Ef.Lv, +dl: List<&2, Ef.Lv>) -> {If.lad.keep(l, Ef.entry(l, Ef.LvMap.none()), dl) == Ef.has(dl, l) : Bool}:
   match l:
     case Ef.Off{}:

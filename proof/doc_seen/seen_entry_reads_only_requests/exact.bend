@@ -1,8 +1,3 @@
-# eukhe: exactness of the request decoders of bend/ffi_doc_seen.bend: a
-# decoder that answers Got{v, rest} saw exactly the laws' spelling of v
-# (laws/doc_seen.bend seen.spell_*) followed by rest, and every number of
-# v fits the wire (used by the entry laws of doc_seen)
-
 import Base
 import ../../../bend/doc_seen.bend as Ds
 import ../../../bend/ffi_doc_seen.bend as Fds
@@ -14,9 +9,6 @@ import ../../wire/wire_nat_exact.bend as PWireNatExact
 import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/base/spell.bend as LAWireSpell
 
-# ---- Nat ----
-
-# what a Nat decoder's answer says about its input s
 def fsx_pn(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{+n, r}:
@@ -31,13 +23,9 @@ def fsx_nat_go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# every Nat the decoder reads is spelled and fits
 def fsx_nat(+s: String) -> fsx_pn(s, Wr.get_nat(s)):
   fsx_nat_go(s, Wr.get_nat(s), {==})
 
-# ---- Iv ----
-
-# what a seen run decoder's answer says about its input s
 def fsx_pi(s: String, d: Wr.Dec<Ds.Iv>) -> Type:
   match d:
     case Wr.Got{+x, r}:
@@ -45,7 +33,6 @@ def fsx_pi(s: String, d: Wr.Dec<Ds.Iv>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a spelled lo that fits, then a spelled hi that fits
 def fsx_iv_hi(-s: String, -lo: Nat, -s2: String, el: {s == Wr.put_nat(lo, s2) : String},
   fl: {LawsBase.wire_fits(lo) == True{} : Bool}, d: Wr.Dec<Nat>, pn: fsx_pn(s2, d)) -> fsx_pi(s, Fds.get_iv.hi(lo, d)):
   match d:
@@ -65,13 +52,9 @@ def fsx_iv_lo(-s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pi(s, Fds.get
     case Wr.Bad{}:
       Unit{}
 
-# every seen run the decoder reads is spelled and fits
 def fsx_iv(+s: String) -> fsx_pi(s, Fds.get_iv(s)):
   fsx_iv_lo(s, Wr.get_nat(s), fsx_nat(s))
 
-# ---- Maybe<Nat> ----
-
-# what a Maybe<Nat> decoder's answer says about its input s
 def fsx_pm(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{m, r}:
@@ -79,7 +62,6 @@ def fsx_pm(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# tag 1, then a spelled Nat that fits
 def fsx_mnat_some(-s: String, -s2: String, e1: {s == Wr.put_nat(1n, s2) : String}, d: Wr.Dec<Nat>,
   pn: fsx_pn(s2, d)) -> fsx_pm(s, Fds.get_mnat.some(d)):
   match d:
@@ -90,7 +72,6 @@ def fsx_mnat_some(-s: String, -s2: String, e1: {s == Wr.put_nat(1n, s2) : String
     case Wr.Bad{}:
       Unit{}
 
-# the tag is 0 (none) or 1 (then a Nat)
 def fsx_mnat_tag(-s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pm(s, Fds.get_mnat.tag(d)):
   match d:
     case Wr.Got{t, +r}:
@@ -106,13 +87,9 @@ def fsx_mnat_tag(-s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pm(s, Fds.
     case Wr.Bad{}:
       Unit{}
 
-# every Maybe<Nat> the decoder reads is spelled and fits
 def fsx_mnat(+s: String) -> fsx_pm(s, Fds.get_mnat(s)):
   fsx_mnat_tag(s, Wr.get_nat(s), fsx_nat(s))
 
-# ---- At ----
-
-# what an anchor decoder's answer says about its input s
 def fsx_pa(s: String, d: Wr.Dec<Ds.At>) -> Type:
   match d:
     case Wr.Got{+x, r}:
@@ -120,7 +97,6 @@ def fsx_pa(s: String, d: Wr.Dec<Ds.At>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a line that fits and a width that fits: the anchor fits
 def fsx_at_fit(-n: Nat, m: Maybe<&2, Nat>, fn: {LawsBase.wire_fits(n) == True{} : Bool},
   fm: {LawsBase.wire_mfits(m) == True{} : Bool}) -> {DocSeen.seen.AtFit(Ds.At{n, m}) == True{} : Bool}:
   match m:
@@ -129,7 +105,6 @@ def fsx_at_fit(-n: Nat, m: Maybe<&2, Nat>, fn: {LawsBase.wire_fits(n) == True{} 
     case Some{x}:
       LAWireSpell.ws_and_tt(LawsBase.wire_fits(n), LawsBase.wire_fits(x), fn, fm)
 
-# a spelled line, then a spelled width
 def fsx_at_w(-s: String, -n: Nat, -s2: String, en: {s == Wr.put_nat(n, s2) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool}, d: Wr.Dec<Maybe<&2, Nat>>, pm: fsx_pm(s2, d)) -> fsx_pa(s, Fds.get_at.w(n, d)):
   match d:
@@ -149,11 +124,8 @@ def fsx_at_n(-s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pa(s, Fds.get_
     case Wr.Bad{}:
       Unit{}
 
-# every anchor the decoder reads is spelled and fits
 def fsx_at(+s: String) -> fsx_pa(s, Fds.get_at(s)):
   fsx_at_n(s, Wr.get_nat(s), fsx_nat(s))
-
-# ---- List<Iv> ----
 
 def fsx_ivs_items(xs: List<&2, Ds.Iv>, rest: String) -> String:
   match xs:
@@ -174,7 +146,6 @@ def fsx_ivs_put(+xs: List<&2, Ds.Iv>, -rest: String) -> {Wr.put_list(~Ds.Iv, ~Do
   %Equal.sym(Nat & String, Wr.put_list.go(~Ds.Iv, ~DocSeen.seen.spell_iv, xs, rest), (List.length(&2, Ds.Iv, xs), fsx_ivs_items(xs, rest)), fsx_ivs_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, Ds.Iv, xs), fsx_ivs_items(xs, rest)) : String}
   {==}
 
-# what the item loop's answer says about its input s (m + 1 items)
 def fsx_ivs_pll(s: String, m: Nat, d: Wr.Dec<List<&2, Ds.Iv>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -209,7 +180,6 @@ def fsx_ivs_loop(m: Nat, cur: Wr.Dec<Ds.Iv>, +s: String, pc: fsx_pi(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list-of-runs decoder's answer says about its input s
 def fsx_pivs(s: String, d: Wr.Dec<List<&2, Ds.Iv>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -254,11 +224,8 @@ def fsx_ivs_top(+s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pivs(s, Wr.
     case Wr.Bad{}:
       Unit{}
 
-# every list of seen runs the decoder reads is spelled and fits
 def fsx_ivs(+s: String) -> fsx_pivs(s, Wr.get_list(~Ds.Iv, ~Fds.get_iv, s)):
   fsx_ivs_top(s, Wr.get_nat(s), fsx_nat(s))
-
-# ---- List<At> ----
 
 def fsx_ats_items(xs: List<&2, Ds.At>, rest: String) -> String:
   match xs:
@@ -313,7 +280,6 @@ def fsx_ats_loop(m: Nat, cur: Wr.Dec<Ds.At>, +s: String, pc: fsx_pa(s, cur)) ->
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list-of-anchors decoder's answer says about its input s
 def fsx_pats(s: String, d: Wr.Dec<List<&2, Ds.At>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -358,6 +324,5 @@ def fsx_ats_top(+s: String, d: Wr.Dec<Nat>, pn: fsx_pn(s, d)) -> fsx_pats(s, Wr.
     case Wr.Bad{}:
       Unit{}
 
-# every list of anchors the decoder reads is spelled and fits
 def fsx_ats(+s: String) -> fsx_pats(s, Wr.get_list(~Ds.At, ~Fds.get_at, s)):
   fsx_ats_top(s, Wr.get_nat(s), fsx_nat(s))

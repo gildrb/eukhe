@@ -171,8 +171,6 @@ async fn the_started_session_gets_the_budget_of_the_flags() {
   let mut options = run_options(dir.path());
   options.session.no_session = true;
   options.config.budget = Some(limits.into());
-  // A configured model, not `EUKHE_FAUX_SCRIPT`: a process-wide variable
-  // would reach the other tests of a `cargo test` run (one process).
   std::fs::create_dir_all(&options.config.agent_dir).expect("agent dir");
   std::fs::write(
         options.config.agent_dir.join("models.json"),

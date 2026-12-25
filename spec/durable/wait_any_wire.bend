@@ -1,34 +1,8 @@
-# durable (spec): the wire of the wait_any entry
-# (bend/ffi_wait_any.bend, crates/eukhe-bend/WIRE.md) restated without the
-# entry's code: how Rust spells a request, which requests fit the wire,
-# and how a reply spells the model's decision (bend/wait_any.bend, whose
-# answers the laws of area wait_any pin as properties). The laws state
-# that the entry answers every spelled request with its spelled reply,
-# and that any input it answers without the error form is a spelled
-# request. A spec: the shipped code never calls it.
-#
-# W1: a request is its tag, then its fields: 0 a poll: named, the cancel
-#     fired, the cap passed (a Bool each), the targets (a list of Nats:
-#     0 running, 1 ready, 2 gone); 1 a step: the session has a wake path
-#     (Bool), the job's watchers (Nat), its phase (0 live, 1 kept, 2 sent)
-#     and the event (0 watch, 1 unwatch, 2 settles, 3 taken); 2 a timeout:
-#     the asked seconds (0 none | 1, the seconds). It fits when each Nat it
-#     carries (the target count, the watchers, the seconds) fits the wire.
-# W2: a reply is, for a poll, 0 wait | 1, the index taken | 2 nothing to
-#     wait for | 3 capped | 4 cancelled; for a step, the watchers, the
-#     phase and the deliveries made (a Nat each); for a timeout, the
-#     seconds.
-# W3: anything else is no request: the entry answers it with the error
-#     form `E wait_any: malformed request`.
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../bend/ffi_wait_any.bend as FWa
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
-
-# Codes (W1)
-# ----------
 
 def c_tgt(t: Wa.Tgt) -> Nat:
   match t:
@@ -66,9 +40,6 @@ def c_ev(e: Wa.Ev) -> Nat:
     case Wa.Taken{}:
       3n
 
-# Requests (W1)
-# -------------
-
 def w_asked(a: Maybe<&2, Nat>, rest: String) -> String:
   match a:
     case None{}:
@@ -76,7 +47,6 @@ def w_asked(a: Maybe<&2, Nat>, rest: String) -> String:
     case Some{t}:
       Wr.put_nat(1n, Wr.put_nat(t, rest))
 
-# a request, then rest
 def w_req(q: FWa.Req, rest: String) -> String:
   match q:
     case FWa.QPoll{n, c, l, ts}:
@@ -95,7 +65,6 @@ def fit_asked(a: Maybe<&2, Nat>) -> Bool:
     case Some{t}:
       LawsBase.wire_fits(t)
 
-# every Nat the request carries fits the wire
 def fit(q: FWa.Req) -> Bool:
   match q:
     case FWa.QPoll{n, c, l, +ts}:
@@ -106,9 +75,6 @@ def fit(q: FWa.Req) -> Bool:
           LawsBase.wire_fits(w)
     case FWa.QTimeout{a}:
       fit_asked(a)
-
-# Replies (W2): a decision, spelled
-# ---------------------------------
 
 def w_pick(p: Wa.Pick) -> String:
   match p:
@@ -130,7 +96,6 @@ def w_out(o: Wa.Out) -> String:
         case Wa.D{w, p}:
           Wr.put_nat(w, Wr.put_nat(c_phase(p), Wr.put_nat(k, "")))
 
-# the reply to a request: the model's decision, spelled
 def w_reply(q: FWa.Req) -> String:
   match q:
     case FWa.QPoll{n, c, l, ts}:

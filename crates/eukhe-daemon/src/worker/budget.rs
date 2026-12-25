@@ -16,28 +16,14 @@ use super::{
 };
 use crate::setting_switches::{CvarReply, SwitchError};
 
-/// What a create does to its session's budget before the first turn.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum CreateBudget {
-  /// Nothing: the session spends from the budget its ledger (or its
-  /// parent's) gives it, if any.
   Keep,
-  /// The create config's `budget`: the session's standing limits, each
-  /// run's set limits from now on (the current run's included).
   Set(RunLimits),
-  /// A fork of the session `source`: it draws from the source's budget,
-  /// a shared member of its account below the source. A source without a
-  /// budget leaves the fork without one.
   Share { source: String },
 }
 
-/// Apply `budget` to the session `hosted` (ledger file IO, on the blocking
-/// pool).
-///
 /// # Errors
-///
-/// The ledger's failure (its text): the session would spend without the
-/// budget its creator gave it.
 pub(crate) async fn apply_create_budget(
   hosted: &HostedSession,
   budget: &CreateBudget,
@@ -57,8 +43,6 @@ pub(crate) async fn apply_create_budget(
       .map(|_| ())
       .map_err(|error| error.to_string()),
     CreateBudget::Share { source } => match gate.ledger().join(&source) {
-      // A source without a budget; a fork that already draws from it
-      // or has a budget of its own (a reopen).
       Ok(_) | Err(BudgetError::NoBudget(_) | BudgetError::AlreadyOpen(_)) => Ok(()),
       Err(error) => Err(error.to_string()),
     },
@@ -68,11 +52,6 @@ pub(crate) async fn apply_create_budget(
 }
 
 impl Worker {
-  /// Follow the budget and the check feed of `hosted` (the installed
-  /// session; `None` for none): the previous forwarder stops, and a new
-  /// one sends the session's budget, then each change of it, as
-  /// `budget_update` events, and each check report as a `check_update`
-  /// event, until the next follow.
   pub(crate) async fn follow_budget(&self, hosted: Option<&HostedSession>) {
     let epoch = {
       let mut core = lock_core(&self.core);
@@ -101,17 +80,7 @@ impl Worker {
     super::lifecycle::replace_forwarder(&self.budget_updates, task).await;
   }
 
-  /// A message of the principal (`text`; empty for one that carries no
-  /// prefix of the principal's): sent while the session is idle it
-  /// starts a fresh interactive run, its limits filled with what its
-  /// `/b` prefix asks; one that joins the running run (queued or
-  /// steering) sets what its prefix asks on that run
-  /// ([`BudgetGate::begin_message`]). Returns the text after the prefix.
-  /// Ledger file IO, on the blocking pool.
-  ///
   /// # Errors
-  ///
-  /// Only a rejection by the ledger carries the prefix refusal tag.
   pub(super) async fn begin_message_run(
     &self,
     hosted: &HostedSession,
@@ -131,8 +100,6 @@ impl Worker {
       .map_err(|error| PromptError::PrefixRefused(error.to_string()))
   }
 
-  /// `get_budget` (Rust-native): the session's budget, `budget` null for
-  /// a session without one.
   pub(crate) async fn handle_get_budget(&self) -> CommandResult {
     self
       .answer_budget(|gate| {
@@ -143,10 +110,6 @@ impl Worker {
       .await
   }
 
-  /// `set_budget { limits, standing }` (Rust-native): the limits of the
-  /// session's running run, or, while it runs nothing, of its next run;
-  /// with `standing`, the session's standing limits (every run's, the
-  /// current one's included); a number or `unlimited` per dimension.
   pub(crate) async fn handle_set_budget(&self, payload: &Value) -> CommandResult {
     let limits: RunLimits = field(payload, "limits")?;
     let standing = payload
@@ -170,16 +133,11 @@ impl Worker {
       .await
   }
 
-  /// `set_budget_limits { on }` (Rust-native): write `budget.limits` to
-  /// the global config.cfg and answer the line of the toggle: with
-  /// limits on, the numbers the active profile enforces for this
-  /// session's login.
   pub(super) async fn handle_set_budget_limits(&self, payload: &Value) -> CvarReply {
     let on = field(payload, "on").map_err(|error| SwitchError::Message(error.to_string()))?;
     self.answer_budget_limits(on).await
   }
 
-  /// The prompt toggle and `set_budget_limits` return the same line.
   pub(super) async fn answer_budget_limits(&self, on: bool) -> CvarReply {
     let mode = if on {
       BudgetLimitsMode::On
@@ -209,9 +167,6 @@ impl Worker {
     Ok(serde_json::to_value(BudgetLimitsReply { text }).ok())
   }
 
-  /// `add_budget { amounts }` (Rust-native): `amounts` more budget for
-  /// the session's running run, or, while it runs nothing, for its next
-  /// run; a session without a budget gets them as its budget.
   pub(crate) async fn handle_add_budget(&self, payload: &Value) -> CommandResult {
     let amounts: BudgetAmounts = field(payload, "amounts")?;
     let live = self.run_live();
@@ -229,14 +184,10 @@ impl Worker {
       .await
   }
 
-  /// Whether a run is live on the session's shown conversation: limits
-  /// set or added meanwhile are its own, else the next run's.
   fn run_live(&self) -> bool {
     lock_core(&self.core).is_busy()
   }
 
-  /// `audit_budget` (Rust-native): the ledger replayed record by record,
-  /// and its settled spends against the total it reports.
   pub(crate) async fn handle_audit_budget(&self) -> CommandResult {
     self
       .answer_budget(|gate| {
@@ -254,8 +205,6 @@ impl Worker {
       .await
   }
 
-  /// Answer with what `call` reads from or does to the session's budget,
-  /// or with the ledger's error.
   async fn answer_budget<T: serde::Serialize + Send + 'static>(
     &self,
     call: impl FnOnce(&BudgetGate) -> anyhow::Result<T> + Send + 'static,
@@ -270,7 +219,6 @@ impl Worker {
   }
 }
 
-/// The field `key` of a budget command, or the refusal that names it.
 fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::Result<T> {
   let Some(value) = payload.get(key) else {
     return Err(::core::convert::Into::into(anyhow::anyhow!(
@@ -280,13 +228,6 @@ fn field<T: serde::de::DeserializeOwned>(payload: &Value, key: &str) -> anyhow::
   serde::Deserialize::deserialize(value).map_err(|error| anyhow::anyhow!("invalid {key}: {error}"))
 }
 
-/// Send the budget `gate` reports, then each change of it: the report
-/// lands on the core (the attach snapshot's `state.budget`) and goes out as
-/// one `budget_update` event. A session without a budget sends nothing
-/// until it gets one. Each plan notice of the gate (limits off, a plan
-/// window past the reserve line) goes out as one `plan_usage` event with
-/// its text in local time. The forwarder ends with the session's gate, or
-/// when another follow took its place (`epoch` is no longer the core's).
 #[tracing::instrument(skip_all)]
 async fn forward_budget(
   gate: Arc<BudgetGate>,
@@ -294,8 +235,6 @@ async fn forward_budget(
   core: Arc<Mutex<SessionCore>>,
   events: Arc<EventPump>,
 ) {
-  // Subscribed before the first read: a change the read misses is
-  // delivered after it.
   let mut updates = gate.watch();
   let mut notices = gate.plan_notices();
   let mut budget = match tokio::task::spawn_blocking(move || gate.report()).await {
@@ -343,8 +282,6 @@ async fn forward_budget(
                 }
                 emit_event_locked(&mut core, &events, SessionEvent::PlanUsage { notice, text });
             }
-            // A notice missed while the forwarder lagged is not sent
-            // again: the next reading past the line is.
             Err(tokio::sync::broadcast::error::RecvError::Lagged(_)) => {}
             Err(tokio::sync::broadcast::error::RecvError::Closed) => return,
         },

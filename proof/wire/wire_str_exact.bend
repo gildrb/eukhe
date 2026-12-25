@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_str_exact
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/wire.bend as Wire
@@ -8,7 +6,6 @@ import ../base/logic/wire.bend as LLogicWire
 import ../base/wire.bend as LWire
 import ./wire_nat_exact.bend as PWireNatExact
 
-# what take's answer says about its input s
 def wr_pt(s: String, n: Nat, d: Wr.Dec<String>) -> Type:
   match d:
     case Wr.Got{+a, r}:
@@ -26,7 +23,6 @@ def wr_take_step(c: Char, +t: String, -m: Nat, r: Wr.Dec<String>, ih: wr_pt(t, m
     case Wr.Bad{}:
       Unit{}
 
-# the reference take(n, s) == Got{a, r} only when s == a ++ r and a has n chars
 def wr_take_spec(n: Nat, s: String) -> wr_pt(s, n, LLogicWire.wo_take(n, s)):
   match n:
     case 0n:
@@ -38,7 +34,6 @@ def wr_take_spec(n: Nat, s: String) -> wr_pt(s, n, LLogicWire.wo_take(n, s)):
         case SCon{c, +t}:
           wr_take_step(c, t, m, LLogicWire.wo_take(m, t), wr_take_spec(m, t))
 
-# what a String decoder answer says about its input s
 def wr_ps(s: String, d: Wr.Dec<String>) -> Type:
   match d:
     case Wr.Got{a, r}:

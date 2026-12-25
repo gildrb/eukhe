@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tui_effort_ramp_distinct
-
 import Base
 import ../../laws/tui_color.bend as TuiColor
 import ./base.bend as LA

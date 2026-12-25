@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_ended_stays_any_outcome
-#
-# PROOF: the entry answers the spelled request with the spelled loop after
-# the model's tick (dir_ffi_answers_spelled), and the tick of an ended loop
-# is that loop.
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rows_kept: per event, the state an accepted
-# step leaves (AE.ev.*): a start or an init appends the abandoned pending
-# run, a log the logged one, a line, an end or the mode keeps the rows
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS
@@ -19,7 +15,6 @@ def rk.same(+s: ArS.St, +s2: ArS.St, h: AE.ev.Same(s, s2)) -> rk.R(s, s2):
   (hs, hr) = r
   (Nil{}, Equal.trans(List<&2, ArS.Row>, ArM.ar_runs(s2), ArM.ar_runs(s), List.append(&2, ArS.Row, ArM.ar_runs(s), Nil{}), hr, AE.ev.app_nil(ArM.ar_runs(s))))
 
-# the state's rows, then the abandoned pending run
 def rk.gone(+s: ArS.St, +s2: ArS.St, -x: ArS.St, h: {s2 == x : ArS.St}, hr: {ArM.ar_runs(x) == ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)) : List<&2, ArS.Row>}) -> rk.R(s, s2):
   (ArM.ar_gone(s), Equal.trans(List<&2, ArS.Row>, ArM.ar_runs(s2), ArM.ar_runs(x), List.append(&2, ArS.Row, ArM.ar_runs(s), ArM.ar_gone(s)), Equal.cong(ArS.St, List<&2, ArS.Row>, y => ArM.ar_runs(y), s2, x, h), Equal.trans(List<&2, ArS.Row>, ArM.ar_runs(x), ArS.snoc(ArM.ar_runs(s), ArM.ar_gone(s)), List.append(&2, ArS.Row, ArM.ar_runs(s), ArM.ar_gone(s)), hr, AE.ev.app(ArM.ar_runs(s), ArM.ar_gone(s)))))
 

@@ -13,7 +13,6 @@ use crate::durable::rlm::tests::{
 use crate::durable::{EukheSession, SessionRole};
 use crate::memory::{Memory, ResponseStarted, Summarizer, SummarizerFuture};
 
-/// Every tool of the session's registry: its name, caps and gate.
 fn dump(session: &EukheSession) -> Vec<(String, ShellEffects, Covered)> {
   session
     .registry()
@@ -37,7 +36,6 @@ fn dump(session: &EukheSession) -> Vec<(String, ShellEffects, Covered)> {
     .collect()
 }
 
-/// A chat memory compactor with no model (the registry test sends no turn).
 struct NoModel;
 
 impl Summarizer for NoModel {
@@ -50,10 +48,6 @@ impl Summarizer for NoModel {
   }
 }
 
-/// The real registry of a session without and with chat memory is the
-/// compiled core's one registry (`registry`, whose laws
-/// `gate_covers_every_runner` and `python_gated_each_call` pin it): chat
-/// memory adds no tool, so a subagent offers its parent's tool list.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_registry_is_its_model() {
   let fixture = Fixture::new();
@@ -72,8 +66,6 @@ async fn the_registry_is_its_model() {
   assert_eq!((dump(&classic), dump(&chat)), (model.clone(), model));
 }
 
-/// The roster of a session opened under `settings` (`settings.json`) as
-/// `role`, with chat memory or not: name, caps and gate of each tool.
 async fn roster_of(
   settings: serde_json::Value,
   role: SessionRole,
@@ -102,11 +94,6 @@ async fn roster_of(
   dump(&session)
 }
 
-/// The tool surface is decided by role and shape when the session opens:
-/// a root in the `main-worker` shape offers the compiled core's main
-/// roster (read-only tools and the worker tools, with and without chat
-/// memory); a `single` root and a child of a `main-worker` family offer
-/// the full registry, which has no worker tool.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_tool_surface_follows_role_and_shape() {
   let main_worker = json!({ "sessionShape": "main-worker" });
@@ -138,9 +125,6 @@ async fn the_tool_surface_follows_role_and_shape() {
   );
 }
 
-/// Regression (audit C1): an `python` cell ran outside any rule. Now a
-/// cell runs unasked as every runner of code does: its marker file is
-/// written and the model reads its output.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_cell_runs_unasked() {
   let _kernel = kernel_test_lock().await;

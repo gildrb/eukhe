@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_head_whole_lines: the first line fits, so the fill takes it, and a fill's bytes are those of its first lines (LBound.bnd.fill)
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

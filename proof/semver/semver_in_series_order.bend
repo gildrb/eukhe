@@ -1,14 +1,6 @@
-# eukhe: the proof of LAW semver_in_series_order
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
-
-# PROOF of LAW semver_in_series_order: by induction on the majors (pso.l3)
-# then the minors (pso.l2), as Ver.le3 and Ver.le2 descend: a major or a
-# minor below the series' puts v below X.Y.0, one above puts it at or past
-# X.(Y+1).0 (for the minor: the case Y+1 at v's minor is X.(Y+1).0 or
-# newer whatever v's patch), equal ones put v in the interval.
 
 def pso.l2(b: Nat, vb: Nat, +vc: Nat) -> {Nat.is_eq(b, vb) == Bool.and(Sv.Ver.le2(b, vb, 0n, vc), Bool.not(Sv.Ver.le2(1n+b, vb, 0n, vc))) : Bool}:
   match b vb:

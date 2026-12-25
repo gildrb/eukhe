@@ -15,7 +15,6 @@ use crate::env::{
   WatchMode, WatchTarget,
 };
 
-/// What a runner allows a case without its own timeout (Vitest's default).
 const DEFAULT_TIMEOUT_MS: u64 = 5_000;
 
 fn context() -> &'static Context {
@@ -28,7 +27,6 @@ fn aborted_context() -> Context {
   with_abort_signal(&controller.signal(), context())
 }
 
-/// The `code` of a failed result, as the TS string.
 trait ErrorCode {
   fn code_str(&self) -> &'static str;
 }
@@ -49,7 +47,6 @@ fn error_code<T, E: ErrorCode>(result: &Result<T, E>) -> Option<&'static str> {
   result.as_ref().err().map(ErrorCode::code_str)
 }
 
-/// `getOrThrow`.
 #[track_caller]
 fn get<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
   match result {
@@ -58,7 +55,6 @@ fn get<T, E: std::fmt::Debug>(result: Result<T, E>) -> T {
   }
 }
 
-/// `new TextDecoder().decode(bytes)`.
 fn decode(bytes: &[u8]) -> String {
   let text = Utf8Decoder::new().decode_all(bytes);
   if let Some(rest) = text.strip_prefix('\u{feff}') {
@@ -68,7 +64,6 @@ fn decode(bytes: &[u8]) -> String {
   }
 }
 
-/// `new TextDecoder("utf-8", { ignoreBOM: from > 0 }).decode(bytes.subarray(from, to))`.
 fn decode_range(bytes: &[u8], from: u64, to: u64) -> String {
   let from = usize::try_from(from).unwrap_or(usize::MAX).min(bytes.len());
   let to = usize::try_from(to).unwrap_or(usize::MAX).min(bytes.len());
@@ -80,7 +75,6 @@ fn decode_range(bytes: &[u8], from: u64, to: u64) -> String {
   }
 }
 
-/// JS `array.slice(start, end)` for non-negative bounds.
 fn slice<T: Clone>(items: &[T], start: usize, end: Option<usize>) -> Vec<T> {
   let end = end.unwrap_or(items.len()).min(items.len());
   let start = start.min(end);
@@ -107,8 +101,6 @@ async fn read_all(
   (pages, done)
 }
 
-/// Whether a change reports `path`: an overflow, or a reported path at or
-/// above it.
 fn covers(change: &WatchChange, path: &str) -> bool {
   match change {
     WatchChange::Overflow => true,
@@ -121,7 +113,6 @@ fn covers(change: &WatchChange, path: &str) -> bool {
   }
 }
 
-/// A watch of `targets` while a case changes files: the TS `watching` helper.
 struct Watching {
   env: Arc<dyn ExecutionEnv>,
   changes: Arc<Mutex<Vec<WatchChange>>>,
@@ -158,8 +149,6 @@ impl Watching {
     get(self.env.absolute_path(path, context()).await)
   }
 
-  /// Wait up to three seconds for a change, after `change` started, that
-  /// reports `path`.
   async fn expect_change<F: Future<Output = ()>>(&self, path: &str, change: F) {
     let target = self.absolute(path).await;
     let from = self.changes().len();
@@ -184,7 +173,6 @@ impl Watching {
   }
 }
 
-/// Stdout and stderr of a command, collected through `on_output`.
 struct Collected {
   result: Result<ShellExecResult, ExecutionError>,
   stdout: String,
@@ -247,7 +235,6 @@ fn recursive(path: &str) -> WatchTarget {
   }
 }
 
-/// Builds cases bound to one provider.
 struct Cases {
   options: EnvConformanceOptions,
   cases: Vec<EnvConformanceCase>,
@@ -280,8 +267,6 @@ impl Cases {
     self.add(name, None, test);
   }
 
-  /// Watch cases wait up to three seconds per step, longer than test runners
-  /// allow by default.
   fn watch_case<F, Fut>(&mut self, name: &'static str, test: F)
   where
     F: Fn(Arc<dyn ExecutionEnv>) -> Fut + Send + Sync + 'static,
@@ -291,9 +276,6 @@ impl Cases {
   }
 }
 
-/// Creates runner-independent cases for an [`ExecutionEnv`]. The provider must
-/// call its test exactly once per case with an environment whose `cwd` is a
-/// fresh, empty, writable directory.
 #[must_use]
 pub fn create_env_conformance(options: EnvConformanceOptions) -> Vec<EnvConformanceCase> {
   let shell: Arc<[String]> = options
@@ -375,8 +357,6 @@ fn add_line_scan_cases(cases: &mut Cases) {
   cases.case(
     "binary reader scans lines like decoding the whole file",
     |env| async move {
-      // A byte-order mark, an invalid sequence before a newline, an empty
-      // line, a later U+FEFF, and no final newline.
       let bytes: &[u8] = &[
         0xef, 0xbb, 0xbf, 0x61, 0x0a, 0xe2, 0x82, 0x0a, 0x0a, 0xef, 0xbb, 0xbf, 0x62, 0x0a, 0xc3,
         0xa9,
@@ -674,7 +654,6 @@ fn add_watch_file_changes(cases: &mut Cases) {
       watching
         .expect_change("AGENTS.md", write(env.as_ref(), "AGENTS.md", "two!"))
         .await;
-      // Editors replace a file by renaming a new one over it.
       watching
         .expect_change("AGENTS.md", async {
           write(env.as_ref(), "AGENTS.md.tmp", "three").await;
@@ -728,7 +707,6 @@ fn add_watch_cases(cases: &mut Cases) {
           .await,
       );
       let watching = Watching::start(&env, &[recursive("skills")]).await;
-      // Written before any watcher on the new directories can exist.
       watching
         .expect_change(
           "skills/a/b/SKILL.md",
@@ -996,7 +974,6 @@ fn add_windowed_exec_cases(cases: &mut Cases, shell: &Arc<[String]>) {
           min_interval_ms: 0.0,
           bytes_per_second: 1_000_000_000.0,
         };
-        // (bytes, newlines, tail, skip violations)
         let state = Arc::new(Mutex::new((
           0_usize,
           0_usize,
@@ -1114,8 +1091,6 @@ fn add_symlink_cases(cases: &mut Cases, shell: &Arc<[String]>) {
           Some("invalid")
         );
 
-        // Only the final component is refused; earlier symlinked directories
-        // still resolve.
         let inner = get(
           env
             .open_binary_reader("dirlink/inner.txt", no_follow, context())
@@ -1163,14 +1138,7 @@ fn add_symlink_cases(cases: &mut Cases, shell: &Arc<[String]>) {
   );
 }
 
-/// Run every case against `options.with_env`, concurrently, each within its
-/// timeout (5 s by default, like Vitest), the Rust counterpart of
-/// `registerEnvConformance`.
-///
 /// # Panics
-///
-/// Panics after all cases ran when any failed or timed out, listing them under
-/// `suite`.
 pub async fn run_env_conformance(suite: &str, options: EnvConformanceOptions) {
   let cases = create_env_conformance(options);
   let mut running: Vec<(&'static str, BoxFuture<'static, Result<(), String>>)> = Vec::new();

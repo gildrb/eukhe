@@ -7,7 +7,6 @@ use crate::utils::diagnostics::Thrown;
 
 const LABEL: &str = "DeepSeek";
 
-/// The account's balances.
 pub(crate) async fn usage(
   model: &Model,
   options: &ProviderRequestOptions,

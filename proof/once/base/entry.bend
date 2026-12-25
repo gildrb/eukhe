@@ -1,14 +1,3 @@
-# eukhe: lemmas the proofs of area once share: the entry
-#
-# A spelled event is read whole: the stepper runs the event on the life
-# (oe.spelled; a keyed policy's cap reads back by the wire's round trip,
-# then its declaration).
-# The replies are spelled as Rust reads them (oe.put_life,
-# oe.put_verdict). From the life a journal tells, every reply is the
-# spec's for the records read so far (oe.model). The entry reads every
-# input as the laws' reader does (oe.read). Two spelled strings that are
-# equal spell the same string before the same rest (oe.str_inj).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../bend/ffi_once.bend as FO
@@ -21,11 +10,6 @@ import ../base.bend as LA
 import ../../base/wire.bend as PBaseWire
 import ../once_life_is_spec.bend as POnceLifeIsSpec
 
-# A spelled event
-# ---------------
-
-# a question with a keyed policy: its cap reads back, then its
-# declaration
 def oe.keyed(-l: O.Life, m: O.Mode, s: O.Seen, d: O.Dedup, +cap: Nat, fit: {LawsBase.wire_fits(cap) == True{} : Bool}) -> {FO.step(FO.Eff{l}, Once.on_spell(FO.Ask{m, O.Keyed{d, cap}, s})) == FO.step.ev(FO.Ask{m, O.Keyed{d, cap}, s}, l) : FO.St & String}:
   match m:
     case O.Resume{}:
@@ -81,7 +65,6 @@ def oe.keyed(-l: O.Life, m: O.Mode, s: O.Seen, d: O.Dedup, +cap: Nat, fit: {Laws
               %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(cap, "1,2,")), Wr.Got{cap, "1,2,"}, Wire.wire_nat_round_trip(cap, "1,2,", fit)) : {FO.step.got(FO.get_ev.policy(O.Stop{}, FO.get_policy.cap(_)), l) == FO.step.ev(FO.Ask{O.Stop{}, O.Keyed{O.Lasting{}, cap}, O.Clean{}}, l) : FO.St & String}
               {==}
 
-# a question with the policy never: no number to read
 def oe.never(-l: O.Life, m: O.Mode, s: O.Seen) -> {FO.step(FO.Eff{l}, Once.on_spell(FO.Ask{m, O.Never{}, s})) == FO.step.ev(FO.Ask{m, O.Never{}, s}, l) : FO.St & String}:
   match m:
     case O.Resume{}:
@@ -101,7 +84,6 @@ def oe.never(-l: O.Life, m: O.Mode, s: O.Seen) -> {FO.step(FO.Eff{l}, Once.on_sp
         case O.Clean{}:
           {==}
 
-# a question with the policy safe: no number to read
 def oe.safe(-l: O.Life, m: O.Mode, s: O.Seen) -> {FO.step(FO.Eff{l}, Once.on_spell(FO.Ask{m, O.Safe{}, s})) == FO.step.ev(FO.Ask{m, O.Safe{}, s}, l) : FO.St & String}:
   match m:
     case O.Resume{}:
@@ -121,7 +103,6 @@ def oe.safe(-l: O.Life, m: O.Mode, s: O.Seen) -> {FO.step(FO.Eff{l}, Once.on_spe
         case O.Clean{}:
           {==}
 
-# a spelled event is read whole: the stepper runs the event on the life
 def oe.spelled(-l: O.Life, e: FO.Ev, fit: {Once.on_fit.ev(e) == True{} : Bool}) -> {FO.step(FO.Eff{l}, Once.on_spell(e)) == FO.step.ev(e, l) : FO.St & String}:
   match e:
     case FO.Note{r}:
@@ -145,10 +126,6 @@ def oe.spelled(-l: O.Life, e: FO.Ev, fit: {Once.on_fit.ev(e) == True{} : Bool}) 
         case O.Keyed{d, cap}:
           oe.keyed(l, m, s, d, cap, fit)
 
-# The replies
-# -----------
-
-# a life is answered as Rust reads it
 def oe.put_life(l: O.Life) -> {FO.put_life(l) == Once.on_spell_life(l) : String}:
   match l:
     case O.Absent{}:
@@ -164,7 +141,6 @@ def oe.put_life(l: O.Life) -> {FO.put_life(l) == Once.on_spell_life(l) : String}
     case O.Void{}:
       {==}
 
-# a verdict is answered as Rust reads it
 def oe.put_verdict(v: O.Verdict) -> {FO.put_verdict(v) == Once.on_spell_verdict(v) : String}:
   match v:
     case O.Skip{}:
@@ -180,25 +156,20 @@ def oe.put_verdict(v: O.Verdict) -> {FO.put_verdict(v) == Once.on_spell_verdict(
     case O.Settled{}:
       {==}
 
-# the reply to a record: the spec's life of the records read
 def oe.life_reply(+j: List<&2, O.Rec>) -> {FO.put_life(O.life(j)) == Once.on_spell_life(S.life_spec(j)) : String}:
   %Once.once_life_is_spec(j) : {FO.put_life(O.life(j)) == Once.on_spell_life(_) : String}
   oe.put_life(O.life(j))
 
-# the reply to a question: the spec's verdict for the records read
 def oe.verdict_reply(+j: List<&2, O.Rec>, +s: O.Seen, +m: O.Mode, +p: O.Policy) -> {FO.put_verdict(O.recover(O.life(j), s, m, p)) == Once.on_spell_verdict(S.verdict_spec(S.life_spec(j), s, m, p)) : String}:
   %Once.once_life_is_spec(j) : {FO.put_verdict(O.recover(O.life(j), s, m, p)) == Once.on_spell_verdict(S.verdict_spec(_, s, m, p)) : String}
   %LA.ob.recover_spec(O.life(j), s, m, p) : {FO.put_verdict(O.recover(O.life(j), s, m, p)) == Once.on_spell_verdict(_) : String}
   oe.put_verdict(O.recover(O.life(j), s, m, p))
 
-# two equal heads before two equal tails
 def oe.cons(-a: String, -b: String, -x: List<&2, String>, -y: List<&2, String>, e1: {a == b : String}, e2: {x == y : List<&2, String>}) -> {a <> x == b <> y : List<&2, String>}:
   %e2 : {a <> x == b <> _ : List<&2, String>}
   %e1 : {a <> x == _ <> x : List<&2, String>}
   {==}
 
-# from the life the records j tell, every reply of the stepper is the
-# spec's for the records read so far
 def oe.model(es: List<&2, FO.Ev>, +j: List<&2, O.Rec>, +fits: {Once.on_fit(es) == True{} : Bool}) -> {Once.on_replies(es, FO.Eff{O.life(j)}) == Once.on_spec(es, j) : List<&2, String>}:
   match es:
     case Nil{}:
@@ -212,9 +183,6 @@ def oe.model(es: List<&2, FO.Ev>, +j: List<&2, O.Rec>, +fits: {Once.on_fit(es) =
         case FO.Ask{+m, +p, +s}:
           %Equal.sym(FO.St & String, FO.step(FO.Eff{O.life(j)}, Once.on_spell(FO.Ask{m, p, s})), FO.step.ev(FO.Ask{m, p, s}, O.life(j)), oe.spelled(O.life(j), FO.Ask{m, p, s}, LA.ob.and_l(Once.on_fit.policy(p), Once.on_fit(rest), fits))) : {Once.on_reply(_) <> Once.on_replies(rest, Once.on_state(_)) == Once.on_spell_verdict(S.verdict_spec(S.life_spec(j), s, m, p)) <> Once.on_spec(rest, j) : List<&2, String>}
           oe.cons(FO.put_verdict(O.recover(O.life(j), s, m, p)), Once.on_spell_verdict(S.verdict_spec(S.life_spec(j), s, m, p)), Once.on_replies(rest, FO.Eff{O.life(j)}), Once.on_spec(rest, j), oe.verdict_reply(j, s, m, p), oe.model(rest, j, LA.ob.and_r(Once.on_fit.policy(p), Once.on_fit(rest), fits)))
-
-# The laws' reader
-# ----------------
 
 def oe.rd_rec_tag(n: Nat, s: String) -> {Once.on_read_rec.tag(n, s) == FO.get_rec.tag(n, s) : Wr.Dec<O.Rec>}:
   match n:
@@ -354,16 +322,12 @@ def oe.rd_tag(n: Nat, +s: String) -> {Once.on_read.tag(n, s) == FO.get_ev.tag(n,
     case 2n+p:
       {==}
 
-# the entry reads every event as the laws' reader does
 def oe.read(r: Wr.Dec<Nat>) -> {Once.on_read.go(r) == FO.get_ev.go(r) : Wr.Dec<FO.Ev>}:
   match r:
     case Wr.Got{n, s}:
       oe.rd_tag(n, s)
     case Wr.Bad{}:
       {==}
-
-# Strings
-# -------
 
 def oe.GotM(a: String, r: String, d: Wr.Dec<String>) -> Type:
   match d:
@@ -372,17 +336,13 @@ def oe.GotM(a: String, r: String, d: Wr.Dec<String>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# two equal answers of a decoder hold the same string and the same rest
 def oe.got_inj(-a: String, -r: String, -c: String, -s: String, g: {Wr.Got{a, r} == Wr.Got{c, s} : Wr.Dec<String>}) -> ({a == c : String} & {r == s : String}):
   %g : oe.GotM(a, r, _)
   ({==}, {==})
 
-# two spelled strings that are equal spell the same string before the
-# same rest
 def oe.str_inj(+a: String, +c: String, +r: String, +s: String, fa: {LawsBase.wire_fits(String.length(a)) == True{} : Bool}, fc: {LawsBase.wire_fits(String.length(c)) == True{} : Bool}, same: {Wr.put_str(a, r) == Wr.put_str(c, s) : String}) -> ({a == c : String} & {r == s : String}):
   oe.got_inj(a, r, c, s, Equal.trans(Wr.Dec<String>, Wr.Got{a, r}, Wr.get_str(Wr.put_str(a, r)), Wr.Got{c, s}, Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, r)), Wr.Got{a, r}, Wire.wire_str_round_trip(a, r, fa)), Equal.trans(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, r)), Wr.get_str(Wr.put_str(c, s)), Wr.Got{c, s}, Equal.cong(String, Wr.Dec<String>, x => Wr.get_str(x), Wr.put_str(a, r), Wr.put_str(c, s), same), Wire.wire_str_round_trip(c, s, fc))))
 
-# the entry answers a spelled key request with the key
 def oe.key_answers(+a: String, +b: String, fa: {LawsBase.wire_fits(String.length(a)) == True{} : Bool}, fb: {LawsBase.wire_fits(String.length(b)) == True{} : Bool}) -> {FO.ffi(Once.on_spell_key(a, b)) == O.key(a, b) : String}:
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(a, Wr.put_str(b, ""))), Wr.Got{a, Wr.put_str(b, "")}, Wire.wire_str_round_trip(a, Wr.put_str(b, ""), fa)) : {FO.ffi.scope(_) == O.key(a, b) : String}
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(b, "")), Wr.Got{b, ""}, Wire.wire_str_round_trip(b, "", fb)) : {FO.ffi.id(a, _) == O.key(a, b) : String}

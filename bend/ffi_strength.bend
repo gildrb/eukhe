@@ -1,47 +1,15 @@
-# ffi_strength: the compiled Bend core's entry for the strength of the
-# checks (bend/strength.bend). Rust `eukhe_bend::rules::strength` calls it
-# through `eukhe_bend::call` from eukhe-core durable/acceptance (the
-# verifier's step after verify ended a claim, the label, the strength of
-# each check) and eukhe-cli print_runtime (the exit code of a headless
-# run).
-#
-# Request (crates/eukhe-bend/WIRE.md): a tag, then its fields.
-#   0 settle:   verify's label, the state now (Nat), the gauges
-#   1 label:    verify's label, the state now, the gauges
-#   2 exit:     the run's own exit code (Nat), the state now, the slots
-#               (bend/ffi_verify.bend's spelling), the gauges
-#   3 record:   who, the index (Nat), the mark, the gauges
-#   4 strength: the state now, one gauge
-# Verify's label: 0 verified, 1 failed, 2 unverified, 3 passed. Who: 0 the
-# owner, 1 the worker, 2 the verifier. A gauge: the bar (0 exempt, 1
-# waived, 2 needs then the percent, a Nat), then the mark (0 unmeasured,
-# 1 measured then the breaks caught, run and planned and the state, four
-# Nats). The gauges: List<Gauge>.
-# Reply: settle: 0 measure then the index, or 1 end then the label;
-# label: the label (0 verified, 1 failed, 2 unverified, 3 passed, 4 not
-# certified); exit: the code (Nat); record: admitted (Bool), then the
-# gauges; strength: 0 strong, 1 weak, 2 unshown, 3 free.
-# Any other input (an unknown tag, a malformed field, input left after the
-# request) answers the error form "strength: malformed request", never a
-# default. laws/strength.bend (section entry) states this file's laws.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./verify.bend as V
 import ./ffi_verify.bend as FV
 import ./strength.bend as St
 
-# A request of the entry
 type Req is Data:
   QSettle{l: V.Label, now: Nat, gs: List<&2, St.Gauge>}
   QLabel{l: V.Label, now: Nat, gs: List<&2, St.Gauge>}
   QExit{base: Nat, now: Nat, slots: List<&2, V.Slot>, gs: List<&2, St.Gauge>}
   QRecord{who: V.Actor, i: Nat, m: St.Mark, gs: List<&2, St.Gauge>}
   QStrength{now: Nat, g: St.Gauge}
-
-# Decoders
-# --------
 
 def get_vlabel(r: W.Dec<Nat>) -> W.Dec<V.Label>:
   match r:
@@ -137,11 +105,9 @@ def get_gauge.bar(r: W.Dec<St.Bar>) -> W.Dec<St.Gauge>:
     case W.Bad{}:
       W.Bad{}
 
-# the gauge at the start of s
 def get_gauge(s: String) -> W.Dec<St.Gauge>:
   get_gauge.bar(get_bar(W.get_nat(s)))
 
-# the gauges at the start of s
 def get_gauges(s: String) -> W.Dec<List<&2, St.Gauge>>:
   W.get_list(~St.Gauge, ~get_gauge, s)
 
@@ -257,7 +223,6 @@ def get_req.strength(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request whose tag r read
 def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
   match r:
     case W.Got{t, s}:
@@ -276,9 +241,6 @@ def get_req(r: W.Dec<Nat>) -> W.Dec<Req>:
           W.Bad{}
     case W.Bad{}:
       W.Bad{}
-
-# Encoders
-# --------
 
 def put_bar(b: St.Bar, rest: String) -> String:
   match b:
@@ -336,7 +298,6 @@ def put_recorded(r: Bool & List<&2, St.Gauge>) -> String:
   (ok, gs) = r
   W.put_bool(ok, W.put_list(~St.Gauge, ~put_gauge, gs, ""))
 
-# the reply of a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QSettle{l, now, gs}:
@@ -349,9 +310,6 @@ def answer(q: Req) -> String:
       put_recorded(St.record(who, i, m, gs))
     case QStrength{now, g}:
       put_strength(St.strength(now, g), "")
-
-# The entry
-# ---------
 
 def ffi.done(q: Req, end: Bool) -> String:
   match end:
@@ -367,6 +325,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("strength: malformed request")
 
-# the entry: decode the request, answer the model's decision
 def ffi(input: String) -> String:
   ffi.got(get_req(W.get_nat(input)))

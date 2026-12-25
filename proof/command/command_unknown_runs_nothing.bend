@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW command_unknown_runs_nothing
-#
-# PROOF of LAW command_unknown_runs_nothing: the words of the line are q,
-# w and more (every word is spaceless); the walk over q lands on q with
-# its entry (B.cb_walk_root); w names no child of q by its lowercase name
-# (q ++ [lower w] is not declared) nor by an alias, so the search finds
-# none and, q taking no text, the walk stands at OffPath{q, w}
-# (B.cb_line_miss); an unknown word stays whatever follows
-# (B.cb_walk_lost) and finishes as Unknown{q, w}.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

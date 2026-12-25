@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW glob_token_wild
-#
-# PROOF: `?` is one byte of the class `[^/]` (literal_separator) or `.`,
-# `*` a run of that class (GS.gs.m1 for the alternatives); per shape of
-# the bytes.
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems

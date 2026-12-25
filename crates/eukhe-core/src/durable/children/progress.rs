@@ -6,12 +6,9 @@ use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, LatestFork};
 use serde::{Deserialize, Serialize};
 
-/// Hard bound for one progress note, in UTF-16 code units.
 pub(crate) const RLM_PROGRESS_NOTE_MAX_LENGTH: usize = 512;
-/// Minimum spacing between accepted notes.
 pub(crate) const RLM_PROGRESS_NOTE_MIN_INTERVAL_MS: f64 = 10_000.0;
 
-/// The newest accepted note of a conversation.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProgressState {
@@ -19,12 +16,10 @@ pub(crate) struct ProgressState {
   pub(crate) latest: Option<ProgressNote>,
 }
 
-/// One accepted note.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ProgressNote {
   pub(crate) message: String,
-  /// Wall-clock acceptance time (ms).
   pub(crate) at: f64,
 }
 
@@ -34,18 +29,12 @@ pub(crate) static PROGRESS_DOC: ConversationDoc<ProgressState> = v1_doc(
   Checkpoint::Default,
 );
 
-/// Outcome of one note.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(crate) enum NoteOutcome {
   Accepted,
-  /// Throttled; ms until the next note is accepted.
-  Throttled {
-    retry_after_ms: u64,
-  },
+  Throttled { retry_after_ms: u64 },
 }
 
-/// Accept or throttle `message` (already validated) at `now` inside a
-/// commit.
 pub(crate) async fn tx_note(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -73,7 +62,6 @@ pub(crate) async fn tx_note(
   Ok(NoteOutcome::Accepted)
 }
 
-/// Message length in UTF-16 code units, matching the host-side bound.
 pub(crate) fn utf16_length(message: &str) -> usize {
   message.chars().map(char::len_utf16).sum()
 }

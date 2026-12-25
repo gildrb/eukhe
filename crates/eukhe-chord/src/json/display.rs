@@ -3,7 +3,6 @@ use std::fmt::Write as _;
 use super::number::write_js_number;
 use super::{JsonObject, JsonValue};
 
-/// Append `JSON.stringify(value)`.
 pub(crate) fn write_json(out: &mut String, value: &JsonValue) {
   match value {
     JsonValue::Null => out.push_str("null"),
@@ -38,7 +37,6 @@ pub(crate) fn write_object(out: &mut String, object: &JsonObject) {
   out.push('}');
 }
 
-/// Append a string quoted as `JSON.stringify` quotes it.
 pub(crate) fn write_json_string(out: &mut String, text: &str) {
   out.push('"');
   for character in text.chars() {
@@ -59,8 +57,6 @@ pub(crate) fn write_json_string(out: &mut String, text: &str) {
   out.push('"');
 }
 
-/// JS `String(value)`: arrays join their elements with `,` (null as empty),
-/// objects are `[object Object]`.
 pub(crate) fn js_string(value: &JsonValue) -> String {
   let mut out = String::new();
   write_js_string(&mut out, value, /*top_level*/ true);

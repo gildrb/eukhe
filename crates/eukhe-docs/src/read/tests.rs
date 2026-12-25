@@ -3,7 +3,6 @@ use std::path::Path;
 use super::*;
 use crate::gate::Open;
 
-/// A read of these tests: the gate is not their subject.
 fn read(
   store: &EditStore,
   cwd: &Path,
@@ -13,8 +12,6 @@ fn read(
   super::read(store, cwd, home, authored, &Open)
 }
 
-/// A read of an internal URL of these tests: the gate is not their
-/// subject.
 fn read_under(
   store: &EditStore,
   cwd: &Path,
@@ -57,8 +54,6 @@ fn whole_small_file_has_header_and_rows_and_records_no_seen_lines() {
   );
 }
 
-/// Each row's `at` is the index of its line in `rendered`: the header is
-/// line 0, and the ellipsis between spans takes a line.
 #[test]
 fn rows_point_at_their_rendered_lines() {
   let (dir, store) = setup(&numbered_file(20));
@@ -80,8 +75,6 @@ fn rows_point_at_their_rendered_lines() {
   assert_eq!(raw.rows, []);
 }
 
-/// A file over the size limit reads without a tag, and a notice says why
-/// and how to change it; its bytes count as seen for `write`.
 #[test]
 fn file_over_the_size_limit_reads_with_a_not_editable_notice() {
   let mut text = "first\n".repeat(10);
@@ -111,8 +104,6 @@ fn file_over_the_size_limit_reads_with_a_not_editable_notice() {
     .contains(&crate::store::digest(text.as_bytes())));
 }
 
-/// A NUL-free file that is not UTF-8 is named with its encoding, not
-/// called binary; `:raw` shows it lossy, with no tag, and records its bytes.
 #[test]
 fn non_utf8_file_is_named_with_its_encoding() {
   let (dir, store) = setup("x");
@@ -139,8 +130,6 @@ fn non_utf8_file_is_named_with_its_encoding() {
     .contains(&crate::store::digest(b"caf\xE9\n")));
 }
 
-/// A PNG read without a selector is an image with its header's size; with
-/// `:raw` it is its bytes.
 #[test]
 fn png_without_a_selector_reads_as_an_image() {
   let (dir, store) = setup("x");
@@ -288,7 +277,6 @@ fn repo_url(path: &str) -> Url<'_> {
   }
 }
 
-/// The names joined under `root`; `missing` names none.
 fn under(root: &Path) -> impl Fn(&[&str]) -> Option<crate::Located> + '_ {
   |names| {
     (names.first() != Some(&"missing")).then(|| crate::Located {
@@ -349,9 +337,6 @@ fn url_above_its_root_is_rejected_even_when_the_file_exists() {
   );
 }
 
-/// A symlink inside the root that points outside it is rejected: the real
-/// path must stay under the root's real path. A symlink that stays inside
-/// reads as usual.
 #[test]
 fn url_through_a_symlink_out_of_its_root_is_rejected() {
   let (dir, store) = setup("secret\n");
@@ -379,8 +364,6 @@ fn url_through_a_symlink_out_of_its_root_is_rejected() {
   );
 }
 
-/// A root without a real path (here: gone) is an error, not a read that
-/// skips the symlink check.
 #[test]
 fn url_under_a_root_without_a_real_path_is_an_error() {
   let (dir, store) = setup("outside\n");

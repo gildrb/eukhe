@@ -34,7 +34,6 @@ impl CodePreview {
   }
 }
 
-/// JS String.prototype.trim whitespace set.
 fn is_js_whitespace(ch: char) -> bool {
   matches!(
     ch,
@@ -60,12 +59,10 @@ pub(crate) fn js_trim_end(s: &str) -> &str {
   s.trim_end_matches(is_js_whitespace)
 }
 
-/// Number of UTF-16 code units (JS String.length).
 fn utf16_len(s: &str) -> usize {
   s.chars().map(char::len_utf16).sum()
 }
 
-/// JS s.slice(0, n): first n UTF-16 code units.
 fn utf16_slice_prefix(s: &str, n: usize) -> String {
   let mut units = 0usize;
   for (idx, ch) in s.char_indices() {
@@ -90,7 +87,6 @@ fn truncate_descriptor(text: &str) -> String {
   format!("{}{ellipsis}", js_trim_end(&cut))
 }
 
-/// Mask secrets, blobs, and oversized strings before display.
 pub(crate) fn redact_noise(text: &str) -> String {
   let step1 = PreviewShape::Blob.replace_all(text, "<blob>");
   let step2 = PreviewShape::SecretQuoted.replace_all(&step1, "$1=<redacted>");
@@ -105,7 +101,6 @@ pub(crate) fn descriptor(text: &str) -> String {
   truncate_descriptor(js_trim(&collapse_whitespace(&redact_noise(text))))
 }
 
-/// Strip a leading ! magic and a leading cd-prefix chain segment.
 pub(crate) fn strip_bash_prefix(line: &str) -> String {
   let no_magic = PreviewShape::Magic.replace(line, "");
   let trimmed = js_trim(&no_magic);
@@ -127,7 +122,6 @@ pub(crate) fn is_skippable_bash_line(line: &str) -> bool {
     .is_some()
 }
 
-/// Split a command line into shell-quoted words.
 fn shell_words(line: &str) -> Vec<String> {
   PreviewShape::ShellWord
     .captures_iter(line)
@@ -141,13 +135,10 @@ fn shell_words(line: &str) -> Vec<String> {
     .collect()
 }
 
-/// Drop a leading ./ from a path.
 pub(crate) fn path_tail(path: &str) -> String {
   PreviewShape::DotSlash.replace(path, "")
 }
 
-/// Shorten well-known runner invocations (given as their shell words) for
-/// display.
 fn simplify_runner_command(words: &[String]) -> Option<String> {
   let joined = words.join(" ");
   if words.first().map(String::as_str) == Some("npx")
@@ -192,7 +183,6 @@ fn simplify_runner_command(words: &[String]) -> Option<String> {
     }
     return None;
   }
-  // TS findIndex: word === "pytest" (the -m clause is unreachable there).
   if words.first().map(String::as_str) == Some("uv")
     && words.get(1).map(String::as_str) == Some("run")
   {
@@ -222,8 +212,6 @@ fn simplify_runner_command(words: &[String]) -> Option<String> {
   None
 }
 
-/// Shorten file-mutation commands (cat >, tee, `apply_patch`; `words` are
-/// the line's shell words) for display.
 fn simplify_mutation_command(line: &str, words: &[String]) -> Option<String> {
   if words.is_empty() {
     return None;
@@ -260,14 +248,12 @@ pub(crate) fn simplify_bash_command_line(line: &str) -> String {
   simplify_words(line, &shell_words(line))
 }
 
-/// [`simplify_bash_command_line`] of a line whose shell words are `words`.
 fn simplify_words(line: &str, words: &[String]) -> String {
   simplify_runner_command(words)
     .or_else(|| simplify_mutation_command(line, words))
     .unwrap_or_else(|| line.to_string())
 }
 
-/// Split a && b; c into its command segments.
 pub(crate) fn split_command_chain(line: &str) -> Vec<String> {
   PreviewShape::ChainSeparator
     .split(line)
@@ -278,8 +264,6 @@ pub(crate) fn split_command_chain(line: &str) -> Vec<String> {
 }
 
 fn heredoc_body(lines: &[String], start_index: usize, delimiter: &str) -> Option<String> {
-  // While args stream, preview the partial heredoc body rather than the
-  // low-signal heredoc opener.
   let mut body: Vec<&str> = Vec::new();
   for line in lines.iter().skip(start_index + 1) {
     if js_trim(line) == delimiter {
@@ -295,8 +279,6 @@ fn heredoc_body(lines: &[String], start_index: usize, delimiter: &str) -> Option
 }
 
 pub(crate) fn preview_heredoc(lines: &[String]) -> Option<CodePreview> {
-  // A generic heredoc body is low-signal; keep it as a fallback and prefer a
-  // later, more specific heredoc (python/bash/node/write) if one follows.
   let mut fallback: Option<CodePreview> = None;
   for (i, raw) in lines.iter().enumerate() {
     let line = strip_bash_prefix(raw);
@@ -316,8 +298,6 @@ pub(crate) fn preview_heredoc(lines: &[String]) -> Option<CodePreview> {
       }
       continue;
     }
-    // Match bash/sh as an interpreter word (incl. /bin/sh), not a path
-    // suffix like script.sh.
     if PreviewShape::ShellRun.is_match(&line) {
       let preview = preview_bash_command(&body);
       if !preview.text.is_empty() {
@@ -350,8 +330,6 @@ pub(crate) fn preview_heredoc(lines: &[String]) -> Option<CodePreview> {
   fallback
 }
 
-/// The signal score of a command line, given its simplified form and its
-/// shell words.
 pub(crate) fn bash_line_score(
   line: &str,
   simplified: &str,
@@ -376,7 +354,6 @@ pub(crate) fn bash_line_score(
   score + index
 }
 
-/// Pick the highest-signal line of a bash command as its preview.
 pub fn preview_bash_command(command: &str) -> CodePreview {
   let lines: Vec<String> = command.split('\n').map(String::from).collect();
   let heredoc = preview_heredoc(&lines);

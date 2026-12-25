@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW worker_ffi_unknown_note
-#
-# PROOF of LAW worker_ffi_unknown_note: the cursor and the messages read
-# back (wr_nat, wr_umsgs); the note tag 2 + n reads as itself or as Bad
-# (ws_nat_read); both ways the note is Bad (wu_note), so the request is
-# malformed.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../bend/ffi_worker.bend as FWk

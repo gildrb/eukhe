@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW cron_file_finish_refines
-# The dispatch's claim record is the claim of job ji that p holds and
-# runs; no two jobs share an id, so it is at most one record, on the
-# first job of id ji, and the key the finish step reads is ji exactly when
-# that job is p's and p runs it (`cfn.hit`). Job by job (the first job of
-# id x): when x is ji and the job is p's and run, its row is the answer
-# cron_finish_refines ties to the model's finish step and its claim record
-# goes; otherwise nothing of it changes, and the model's finish step of it
-# changes nothing either (`cfn.noop`).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -24,10 +14,6 @@ import ./base/logic.bend as LCfl
 import ./cron_file_recover_refines.bend as LCrv
 import ../cron/base/cron.bend as LACron
 
-# Whose the claim is
-# ------------------
-
-# the job's claim on record is p's and p runs the job
 def cfn.owned(+p: Nat, j: Cr.Job) -> Bool:
   match j:
     case Cr.Job{i, s, st, nx, k, cl, ru, ss, h}:
@@ -124,8 +110,6 @@ def cfn.hit_pick(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, 
               %Equal.sym(Bool, Nat.is_eq(i, ji), False{}, eq) : {CronFile.hit_spec.pin(Bool.and(_, Bool.and(Nat.is_eq(w, p), Cr.has(p, ru))), Some{i}, CronFile.hit_spec(CronFileView.pins_of(p, ji, t))) == cfn.mhit(p, ji, LCfd.cfd.first(ji, t)) : Maybe<&2, Nat>}
               ih
 
-# no two jobs share an id: the key the finish step reads is ji exactly when
-# the first job of id ji is p's and p runs it
 def cfn.hit(+p: Nat, +ji: Nat, rs: List<&2, Cr.Rec>, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFile.hit_spec(CronFileView.pins_of(p, ji, rs)) == cfn.mhit(p, ji, LCfd.cfd.first(ji, rs)) : Maybe<&2, Nat>}:
   match rs:
     case Nil{}:
@@ -139,9 +123,6 @@ def cfn.hit(+p: Nat, +ji: Nat, rs: List<&2, Cr.Rec>, +d: {CronFileView.distinct(
               cfn.hit_pick(Nat.is_eq(i, ji), i, s, st, nx, k, cl, ru, ss, h, p, ji, t, {==}, LCfd.cfd.distinct_head(jj, t, d), cfn.hit(p, ji, t, LCfd.cfd.distinct_tail(jj, t, d)))
         case Cr.Raw{y}:
           cfn.hit(p, ji, t, d)
-
-# Rows
-# ----
 
 def cfn.fin_of(g: Bool, +j: Cr.Job, +u: Nat, +r: Bool, +b: Bool, +n: Nat) -> CS.Fin:
   match g:
@@ -280,9 +261,6 @@ def cfn.raws(rs: List<&2, Cr.Rec>, fs: List<&2, CS.Fin>, +u: Nat) -> {CronFileVi
           %cfn.raws(t, fs, u) : {y <> CronFileView.raw_rows(CronFileView.finish_rows(t, fs, u)) == y <> _ : List<&2, Nat>}
           {==}
 
-# The claim records kept
-# ----------------------
-
 def cfn.mm_pick(g: Bool, l: List<&2, Cr.Claim>) -> List<&2, Cr.Claim>:
   match g:
     case True{}:
@@ -290,8 +268,6 @@ def cfn.mm_pick(g: Bool, l: List<&2, Cr.Claim>) -> List<&2, Cr.Claim>:
     case False{}:
       l
 
-# the claim records naming x a finish step of p's run of job ji keeps: the
-# first job of id x's claim, unless x is ji and that claim is p's and run
 def cfn.mmarks(+x: Nat, +ji: Nat, +p: Nat, m: Maybe<&2, Cr.Job>, +u: Nat) -> List<&2, Cr.Claim>:
   match m:
     case None{}:
@@ -383,7 +359,6 @@ def cfn.marks_h(hj: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, 
     case False{}:
       cfn.marks_hf(Nat.is_eq(i, x), i, s, st, nx, k, o, w, ru, ss, h, p, ji, x, t, List.append(&2, Bool, CronFile.drops_spec(CronFileView.pins_of(p, ji, t)), xs), u, eqh, {==}, nt, ih)
 
-# no two jobs share an id: the claim records naming x a finish step keeps
 def cfn.marks(+x: Nat, +p: Nat, +ji: Nat, rs: List<&2, Cr.Rec>, +xs: List<&2, Bool>, +u: Nat, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFileView.marks_at(x, CronFileView.select_marks(CronFileView.marks_of(rs, u), List.append(&2, Bool, CronFile.drops_spec(CronFileView.pins_of(p, ji, rs)), xs))) == cfn.mmarks(x, ji, p, LCfd.cfd.first(x, rs), u) : List<&2, Cr.Claim>}:
   match rs:
     case Nil{}:
@@ -404,9 +379,6 @@ def cfn.marks(+x: Nat, +p: Nat, +ji: Nat, rs: List<&2, Cr.Rec>, +xs: List<&2, Bo
                       cfn.marks_h(Bool.and(Nat.is_eq(i, ji), Bool.and(Nat.is_eq(w, p), Cr.has(p, ru))), i, s, st, nx, k, o, w, ru, ss, h, p, ji, x, t, xs, u, {==}, LCfd.cfd.distinct_head(jj, t, d), LCfd.cfd.distinct_tail(jj, t, d), cfn.marks(x, p, ji, t, xs, u, LCfd.cfd.distinct_tail(jj, t, d)))
         case Cr.Raw{y}:
           cfn.marks(x, p, ji, t, xs, u, d)
-
-# The claim records this build cannot read
-# ----------------------------------------
 
 def cfn.stays_app(a: List<&2, CF.Pin>, +b: List<&2, CF.Pin>) -> {CronFile.stays_spec(List.append(&2, CF.Pin, a, b)) == List.append(&2, Bool, CronFile.stays_spec(a), CronFile.stays_spec(b)) : List<&2, Bool>}:
   match a:
@@ -498,9 +470,6 @@ def cfn.raws_stay(rd: List<&2, Nat>) -> {CronFileView.select_raws(rd, CronFile.s
       %Equal.sym(List<&2, Nat>, CronFileView.select_raws(t, CronFile.stays_spec(CronFileView.unpinned(t))), t, cfn.raws_stay(t)) : {y <> _ == y <> t : List<&2, Nat>}
       {==}
 
-# A finish step that is not p's, or not run, changes nothing the file holds
-# -------------------------------------------------------------------------
-
 def cfn.and_t(a: Bool) -> {Bool.and(a, True{}) == a : Bool}:
   match a:
     case True{}:
@@ -561,10 +530,6 @@ def cfn.id_finish(+p: Nat, +c: Nat, +o: Cr.Out, +j: Cr.Job) -> {CronFileView.id_
   %Equal.sym(Nat, CronFileView.id_of(j), Cr.Job.id(j), LCfd.cfd.id_eq(j)) : {Cr.Job.id(Cr.finish(p, c, o, j)) == _ : Nat}
   LACron.pc.id_finish(p, c, o, j)
 
-# One job
-# -------
-
-# the finish step of p's run of the first job of id x, p's and run
 def cfn.on_own(+v: Nat, +p: Nat, +c: Nat, +o: Cr.Out, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, cl: Maybe<&2, Cr.Claim>, +ru: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +r3: List<&2, Nat>, +rd: List<&2, Nat>, +eqo: {cfn.owned(p, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}) == True{} : Bool}) -> {(Some{CronFileView.fin_row(CronStore.finish_spec(1n+v, Cron.fact_of(Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, 1n+v), Cron.ran_of(o), Cron.failed_of(o), Nat.mul(c, 1n+v)), Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, 1n+v)}, (Nil{}, (r3, rd))) == (Some{CronFileView.row_of(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}), 1n+v)}, (LCfd.cfd.own(Cr.finish(p, c, o, Cr.Job{i, s, st, nx, k, cl, ru, ss, h}), 1n+v), (r3, rd))) : CronFileView.Obs()}:
   match cl:
     case None{}:
@@ -609,9 +574,6 @@ def cfn.on_ow(ow: Bool, +v: Nat, +p: Nat, +c: Nat, +o: Cr.Out, +x: Nat, +j: Cr.J
       %Equal.sym(CronFileView.FRow, CronFileView.row_of(j, u), LCfd.cfd.prow(CronFileView.id_of(j), vj), LCfd.cfd.row_view(j, u)) : {(Some{_}, (LCfd.cfd.own(j, u), (r3, rd))) == (Some{LCfd.cfd.prow(CronFileView.id_of(j), vj)}, (LCfd.cfd.pcl(vj), (r3, rd))) : CronFileView.Obs()}
       %Equal.sym(List<&2, Cr.Claim>, LCfd.cfd.own(j, u), LCfd.cfd.pcl(vj), LCfd.cfd.own_view(j, u)) : {(Some{LCfd.cfd.prow(CronFileView.id_of(j), vj)}, (_, (r3, rd))) == (Some{LCfd.cfd.prow(CronFileView.id_of(j), vj)}, (LCfd.cfd.pcl(vj), (r3, rd))) : CronFileView.Obs()}
       {==}
-
-# Job by job
-# ----------
 
 def cfn.nh(ow: Bool, +x: Nat, +ji: Nat, ne: {Nat.is_eq(x, ji) == False{} : Bool}) -> {CronFile.names_spec(x, cfn.hk(ow, ji)) == False{} : Bool}:
   match ow:

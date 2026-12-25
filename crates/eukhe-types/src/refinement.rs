@@ -1,6 +1,5 @@
 use serde::{Deserialize, Serialize};
 
-/// Refinement entry kinds (the continual harness component set).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RefinementKind {
@@ -11,7 +10,6 @@ pub enum RefinementKind {
   Factory,
 }
 
-/// Edit action against a harness entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum RefinementAction {

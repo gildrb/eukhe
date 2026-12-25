@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW job_ticks_counts
-# Induction on the first list: a tick adds one, any other event none.
-
 import Base
 import ../../bend/job.bend as Jb
 import ../../laws/job_step.bend as JobStep

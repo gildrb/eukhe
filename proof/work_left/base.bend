@@ -1,8 +1,3 @@
-# eukhe: lemmas the proofs of area work_left share: the entry's decoder
-# reads a request spelled by the spec (spec/agents/work_left.bend), its
-# counts within the wire, back whole; the entry spells a step as the spec
-# does
-
 import Base
 import ../../bend/progress.bend as Pg
 import ../../bend/work_left.bend as Wl
@@ -14,9 +9,6 @@ import ../../laws/wire.bend as Wire
 import ../../laws/work_left.bend as WorkLeft
 import ../base/logic/bool.bend as LLogicBool
 import ../base/staging.bend as LStg
-
-# Read back
-# ---------
 
 def wl.reading_rt(r: Wl.Reading, -rest: String) -> {FWl.get_reading(Wr.get_nat(SpL.w_reading(r, rest))) == Wr.Got{r, rest} : Wr.Dec<Wl.Reading>}:
   match r:
@@ -37,9 +29,6 @@ def wl.stop_rt(+k: Nat, +rest: String, h: {LawsBase.wire_fits(k) == True{} : Boo
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(k, rest)), Wr.Got{k, rest}, Wire.wire_nat_round_trip(k, rest, h)) : {FWl.get_stall.count(True{}, _) == Wr.Got{Pg.Stop{k}, rest} : Wr.Dec<Pg.Run>}
   {==}
 
-# a spelled request reads back (with the entry's decoder), the rest
-# untouched, when its progress check reads back (hs) and its steps fit the
-# wire (hn)
 def wl.req_rt.at(+d: Bool, +q: Bool, +a: Bool, +b: Bool, +s: Pg.Run, +n: Nat, +r: Wl.Reading, +rest: String, hs: {FWl.get_stall(Wr.get_nat(SpL.w_stall(s, Wr.put_nat(n, SpL.w_reading(r, rest))))) == Wr.Got{s, Wr.put_nat(n, SpL.w_reading(r, rest))} : Wr.Dec<Pg.Run>}, hn: {LawsBase.wire_fits(n) == True{} : Bool}) -> {FWl.get_facts(SpL.w_req(Wl.Facts{d, q, a, b, s, n, r}, rest)) == Wr.Got{Wl.Facts{d, q, a, b, s, n, r}, rest} : Wr.Dec<Wl.Facts>}:
   +r8 = SpL.w_reading(r, rest)
   +r7 = Wr.put_nat(n, r8)
@@ -58,8 +47,6 @@ def wl.req_rt.at(+d: Bool, +q: Bool, +a: Bool, +b: Bool, +s: Pg.Run, +n: Nat, +r
   %Equal.sym(Wr.Dec<Wl.Reading>, FWl.get_reading(Wr.get_nat(r8)), Wr.Got{r, rest}, wl.reading_rt(r, rest)) : {FWl.get_facts.reading(d, q, a, b, s, n, _) == qq : Wr.Dec<Wl.Facts>}
   {==}
 
-# a spelled request whose counts fit the wire reads back whole, the rest
-# untouched (a steer never fits: it is no request)
 def wl.req_rt(+f: Wl.Facts, +rest: String, +fits: {WorkLeft.wl_fits(f) == True{} : Bool}) -> {FWl.get_facts(SpL.w_req(f, rest)) == Wr.Got{f, rest} : Wr.Dec<Wl.Facts>}:
   match f:
     case Wl.Facts{+d, +q, +a, +b, s, +n, +r}:
@@ -73,10 +60,6 @@ def wl.req_rt(+f: Wl.Facts, +rest: String, +fits: {WorkLeft.wl_fits(f) == True{}
         case Pg.Steer{+k}:
           LStg.stg.absurdF({FWl.get_facts(SpL.w_req(Wl.Facts{d, q, a, b, Pg.Steer{k}, n, r}, rest)) == Wr.Got{Wl.Facts{d, q, a, b, Pg.Steer{k}, n, r}, rest} : Wr.Dec<Wl.Facts>}, fits)
 
-# The reply
-# ---------
-
-# the entry spells a step as the spec does
 def wl.put(s: Wl.Step, -rest: String) -> {FWl.put_step(s, rest) == SpL.w_step(s, rest) : String}:
   match s:
     case Wl.Continue{m}:
@@ -85,8 +68,6 @@ def wl.put(s: Wl.Step, -rest: String) -> {FWl.put_step(s, rest) == SpL.w_step(s,
       {==}
     case Wl.Ask{}:
       {==}
-
-# Classify the facts once for the ask, cost and continue_due laws.
 
 def work.Outcomes(+f: Wl.Facts) -> Type:
   {SpL.asks(Wl.decide(f)) == SpL.ask_due(f) : Bool} &

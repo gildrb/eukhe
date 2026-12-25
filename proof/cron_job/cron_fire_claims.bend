@@ -1,21 +1,10 @@
-# eukhe: the proof of LAW cron_fire_claims
-# By cases on the event. A claim pass adds a start only to a due active
-# job with no claim, whose claim it then puts on record (the start is the
-# head: fc.head). Every other event keeps the starts, or (a recovery that
-# fires a one-shot again) empties them; neither is x <> the starts
-# (fc.noloop, fc.nil_cons), so the premise is impossible.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../laws/cron_job.bend as CronJob
 
-# Lists
-# -----
-
 def fc.void(-A: Type, e: Empty) -> A:
   match e:
 
-# Unit on the empty list, Empty on a cons
 def fc.ConsE(l: List<&2, Nat>) -> Type:
   match l:
     case Nil{}:
@@ -41,7 +30,6 @@ def fc.nil_cons(+x: Nat, -ss: List<&2, Nat>, e: {Nil{} == x <> ss : List<&2, Nat
   %e : fc.ConsE(_)
   Unit{}
 
-# no list is itself with one more element in front
 def fc.noloop(ss: List<&2, Nat>, +x: Nat, e: {ss == x <> ss : List<&2, Nat>}) -> Empty:
   match ss:
     case Nil{}:
@@ -49,12 +37,8 @@ def fc.noloop(ss: List<&2, Nat>, +x: Nat, e: {ss == x <> ss : List<&2, Nat>}) ->
     case +y <> +t:
       fc.noloop(t, y, Equal.cong(List<&2, Nat>, List<&2, Nat>, l => fc.tail(l), y <> t, x <> (y <> t), e))
 
-# starts kept: the premise is impossible
 def fc.same(-A: Type, +after: List<&2, Nat>, +ss: List<&2, Nat>, +x: Nat, keep: {after == ss : List<&2, Nat>}, st: {after == x <> ss : List<&2, Nat>}) -> A:
   fc.void(A, fc.noloop(ss, x, Equal.trans(List<&2, Nat>, ss, after, x <> ss, Equal.sym(List<&2, Nat>, after, ss, keep), st)))
-
-# The steps that keep the starts
-# ------------------------------
 
 def fc.pick(b: Bool, -a: Cr.Job, -j: Cr.Job, ea: {CronJob.starts_spec(a) == CronJob.starts_spec(j) : List<&2, Nat>}) -> {CronJob.starts_spec(Cr.job.pick(b, a, j)) == CronJob.starts_spec(j) : List<&2, Nat>}:
   match b:
@@ -198,9 +182,6 @@ def fc.finish(+p: Nat, +c: Nat, +o: Cr.Out, j: Cr.Job) -> {CronJob.starts_spec(C
     case Cr.Job{+i, +s, +st, +nx, +k, +cl, +rs, +ss, +h}:
       fc.run(Cr.has(p, rs), p, c, o, i, s, st, nx, k, cl, rs, ss, h)
 
-# A recovery keeps the starts, or empties them
-# --------------------------------------------
-
 def fc.rec_end(once: Bool, +x: Nat, +i: Nat, +s: Cr.Sched, +nx: Maybe<&2, Nat>, +k: Nat, y: Cr.Claim, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, e: {CronJob.starts_spec(Cr.recover.end(once, i, s, nx, k, y, rs, ss, h)) == x <> ss : List<&2, Nat>}) -> Empty:
   match once:
     case True{}:
@@ -236,9 +217,6 @@ def fc.recover(+p: Nat, +dead: List<&2, Nat>, +x: Nat, j: Cr.Job, e: {CronJob.st
             case Cr.Claim{+xo, +o}:
               fc.rec_go(Cr.clears(p, o, rs, dead), x, i, s, st, nx, k, Cr.Claim{xo, o}, rs, ss, h, e)
 
-# A claim pass
-# ------------
-
 def fc.take_due(due: Bool, +p: Nat, +c: Nat, +x: Nat, +i: Nat, +s: Cr.Sched, +n: Nat, +k: Nat, cl: Maybe<&2, Cr.Claim>, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, e: {CronJob.starts_spec(Cr.take.due(due, p, c, i, s, n, k, cl, rs, ss, h)) == x <> ss : List<&2, Nat>}) -> ({cl == None{} : Maybe<&2, Cr.Claim>} & {Cr.Job.claim(Cr.take.due(due, p, c, i, s, n, k, cl, rs, ss, h)) == Some{Cr.Claim{x, p}} : Maybe<&2, Cr.Claim>}):
   match due:
     case False{}:
@@ -269,10 +247,6 @@ def fc.take(+p: Nat, +c: Nat, +x: Nat, j: Cr.Job, e: {CronJob.starts_spec(Cr.tak
         case Cr.Cancelled{}:
           fc.void(({cl == None{} : Maybe<&2, Cr.Claim>} & {cl == Some{Cr.Claim{x, p}} : Maybe<&2, Cr.Claim>}), fc.noloop(ss, x, e))
 
-# CronJob
-# -------
-
-# what the law concludes of event e
 def fc.G(+e: Cr.Ev, +c: Nat, +dead: List<&2, Nat>, +j: Cr.Job, +x: Nat) -> Type:
   ({CronJob.take_spec(e) == True{} : Bool} & ({Cr.Job.claim(j) == None{} : Maybe<&2, Cr.Claim>} & {Cr.Job.claim(Cr.job(e, c, dead, j)) == CronJob.fired_by_spec(e, x) : Maybe<&2, Cr.Claim>}))
 

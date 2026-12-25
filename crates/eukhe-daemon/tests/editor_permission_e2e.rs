@@ -13,12 +13,8 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-/// A write, then three irreversible steps: a `.git` dir, a write into it,
-/// another write into it.
 const SCRIPT: &str = "echo one > one.txt\nmkdir .git\necho two > .git/two\necho three > .git/three";
 
-/// JSONL supervisor client that keeps the `editor_permission` frames it
-/// reads while it waits for a response.
 struct Client {
   wire: command_client::Client<120, 240>,
   questions: VecDeque<Value>,
@@ -32,7 +28,6 @@ impl Client {
     }
   }
 
-  /// Send `command` and read until its response.
   fn command(&mut self, id: &str, command: &Value) -> Value {
     self.wire.send_command(id, command);
     let line = self
@@ -42,7 +37,6 @@ impl Client {
     line
   }
 
-  /// The next `editor_permission` frame.
   fn question(&mut self) -> Value {
     let deadline = Instant::now() + Duration::from_mins(2);
     loop {
@@ -61,9 +55,6 @@ impl Client {
   }
 }
 
-/// A daemon over `dir` whose faux model calls `bash` with [`SCRIPT`], one
-/// connected client attached to the session it created as an editor, and
-/// the session id.
 fn open_as_editor(dir: &Path) -> (Daemon, Client, String) {
   let agent_dir = dir.join("agent");
   let sessions_dir = agent_dir.join("sessions");
@@ -129,8 +120,6 @@ fn open_as_editor(dir: &Path) -> (Daemon, Client, String) {
   (daemon, client, session)
 }
 
-/// Answer the next question with `verdict`: the question's command and
-/// classes.
 fn answer(client: &mut Client, session: &str, at: usize, verdict: &str) -> (Value, Value) {
   let frame = client.question();
   assert_eq!(frame["activeSessionId"], json!(session));
@@ -147,8 +136,6 @@ fn answer(client: &mut Client, session: &str, at: usize, verdict: &str) -> (Valu
   (request["command"].clone(), request["classes"].clone())
 }
 
-/// Wait until the session is idle and answer the text of its one tool
-/// result.
 fn tool_result(client: &mut Client, session: &str) -> String {
   client.command(
     "w1",
@@ -181,8 +168,6 @@ fn read(dir: &Path, name: &str) -> Option<String> {
   std::fs::read_to_string(dir.join(name)).ok()
 }
 
-/// The editor allows the first irreversible step and rejects the second:
-/// the script stops there, and the model reads that the editor refused it.
 #[test]
 fn the_editor_allows_one_irreversible_step_and_rejects_the_next() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -216,8 +201,6 @@ fn the_editor_allows_one_irreversible_step_and_rejects_the_next() {
     );
 }
 
-/// An editor without the permission method answers `unsupported`: the
-/// step runs, and nothing is asked again in the session.
 #[test]
 fn an_unsupported_editor_is_asked_once() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -242,8 +225,6 @@ fn an_unsupported_editor_is_asked_once() {
   );
 }
 
-/// The editor detaches with a question open: no editor is left, so the
-/// step runs, and so does every later one, unasked.
 #[test]
 fn an_editor_that_detaches_unanswered_lets_the_step_run() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -270,8 +251,6 @@ fn an_editor_that_detaches_unanswered_lets_the_step_run() {
   );
 }
 
-/// The result of the script when every step ran: its output, then the
-/// note of each irreversible step.
 fn ran_all() -> String {
   "$ echo one >one.txt\n$ mkdir .git\n$ echo two >.git/two\n$ echo three >.git/three\n\
 [irreversible: e1 mkdir .git (write+protected)]\n\

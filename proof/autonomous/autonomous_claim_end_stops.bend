@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW autonomous_claim_end_stops
-#
-# PROOF: by cases on the label, the budget and the reading: where the
-# claim does not go on, both sides compute; where it goes on (a passing
-# label, the budget working, the reading missing or work left), the
-# premise reads True == False.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/verify.bend as V

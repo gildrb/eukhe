@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW fit_reaches_budget
-
 import Base
 import ../../bend/optchat/fit.bend as OFit
 import ../../bend/optchat/info.bend as OInfo
@@ -10,7 +8,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ./base/step.bend as LA
 import ./base/over.bend as LOv
 
-# a type picked by a Maybe: a rewrite through it refutes Some == None
 def pf.NoneT(m: Maybe<&2, ONode.Node>, A: Type) -> Type:
   match m:
     case None{}:
@@ -22,7 +19,6 @@ def pf.some_none(-A: Type, -x: ONode.Node, e: {Some{x} == None{} : Maybe<&2, ONo
   %e : pf.NoneT(_, A)
   Unit{}
 
-# not above is at most
 def pf.cmp_le(c: Cmp, e: {False{} == Cmp.is_gt(c) : Bool}) -> {Cmp.is_le(c) == True{} : Bool}:
   match c:
     case LT{}:
@@ -32,7 +28,6 @@ def pf.cmp_le(c: Cmp, e: {False{} == Cmp.is_gt(c) : Bool}) -> {Cmp.is_le(c) == T
     case GT{}:
       LLogicLogic.absurd({False{} == True{} : Bool}, e)
 
-# a merge at a pair of v drops one line
 def pf.mlen.pick(h: Bool, +info: OInfo.Info, +a: ONode.Node, +x: ONode.Node, +y: ONode.Node, +more: List<&2, ONode.Node>,
   ih: {LA.pf.Has(info, y <> more, a) == True{} : Bool} -> {List.length(&2, ONode.Node, y <> more) == 1n+List.length(&2, ONode.Node, OFit.merge(info, y <> more, a)) : Nat},
   e: {Bool.or(h, LA.pf.Has(info, y <> more, a)) == True{} : Bool})
@@ -60,9 +55,6 @@ def pf.merge_len(v: List<&2, ONode.Node>, +info: OInfo.Info, +a: ONode.Node) -> 
       e => LLogicLogic.absurd({0n == 1n : Nat}, e)
     case +x <> +rest:
       e => pf.mlen.here(info, a, x, rest, pf.merge_len(rest, info, a), e)
-
-# Best is complete
-# ----------------
 
 def pf.bnone.or(-x: Bool, -b: Bool, e: {False{} == x : Bool}, eb: {b == False{} : Bool}) -> {Bool.or(x, b) == False{} : Bool}:
   %e : {Bool.or(_, b) == False{} : Bool}
@@ -107,9 +99,6 @@ def pf.best_none(v: List<&2, ONode.Node>, +m: OFit.Age, +t: List<&2, Bool>, +inf
       (e, {==})
     case +a <> +rest:
       pf.bnone.step(rest, m, t, info, a, cur, pf.best_none(rest, m, t, info, OFit.best.pair(m, t, info, a, List.head(&2, ONode.Node, rest), cur), e))
-
-# A fit reaches its budget
-# ------------------------
 
 def pf.Goal(+ph: Nat, +info: OInfo.Info, +budget: Nat, +w: List<&2, ONode.Node>) -> Type:
   Or({Nat.is_le(OFit.view_size(ph, info, w), budget) == True{} : Bool}, {S.can_merge(info, w) == False{} : Bool})
@@ -179,8 +168,6 @@ def pf.fit_reach(fuel: Nat, c: Maybe<&2, ONode.Node>, +m: OFit.Age, +t: List<&2,
 def fit_reaches_budget(+m: OFit.Age, +t: List<&2, Bool>, +budget: Nat, +ph: Nat, +info: OInfo.Info, +v: List<&2, ONode.Node>)
   -> Or({Nat.is_le(OFit.view_size(ph, info, OFit.fit.view(m, t, budget, ph, info, v)), budget) == True{} : Bool}, {S.can_merge(info, OFit.fit.view(m, t, budget, ph, info, v)) == False{} : Bool}):
   pf.fit_reach(List.length(&2, ONode.Node, v), OFit.choose(m, t, budget, ph, info, v), m, t, budget, ph, info, v, fit.pf.le_refl(List.length(&2, ONode.Node, v)), {==})
-
-# (e) A batch
 
 def Optchat.fit_reaches_budget(m, t, budget, ph, info, v):
   fit_reaches_budget(m, t, budget, ph, info, v)

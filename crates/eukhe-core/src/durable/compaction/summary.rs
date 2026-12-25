@@ -39,7 +39,6 @@ use super::utils::{
 
 use super::CompactionRuntime;
 
-/// The `before_compact` hook of `eukhe.compaction`.
 pub(super) fn before_compact_hook(runtime: &Arc<CompactionRuntime>) -> BeforeCompactHook {
   let runtime = Arc::clone(runtime);
   Arc::new(
@@ -55,7 +54,6 @@ pub(super) fn before_compact_hook(runtime: &Arc<CompactionRuntime>) -> BeforeCom
   )
 }
 
-/// One hook invocation: decline, or summarize and answer the summary.
 async fn decide(
   runtime: &Arc<CompactionRuntime>,
   request: &CompactionRequest,
@@ -71,8 +69,6 @@ async fn decide(
   let Some(conversation) = harness.conversation(api.conversation_id(), cx).await? else {
     return Ok(Some(CompactionDecision::Decline));
   };
-  // The compaction head (a previous summary) leads the summarized
-  // entries; everything after it is this compaction's history.
   let (head_summary, history_records) = match request.entries.as_slice() {
     [head, history @ ..] if head.kind == COMPACTION_ENTRY.kind() => {
       (head::previous_summary(head)?, history)
@@ -83,14 +79,9 @@ async fn decide(
   let history = head::agent_messages(head::flattened_models(history_records.iter()))
     .map_err(|error| SessionError::error(format!("{error:#}")))?;
   if history.is_empty() && previous.is_none() {
-    // Nothing new and nothing to update (too short to compact):
-    // the compaction ends without a summary.
     return Ok(Some(CompactionDecision::Decline));
   }
-  // The recent-state anchor: the newest assistant text of the kept tail.
   let anchor = kept_tail_anchor(&conversation, request, cx).await?;
-  // File operations: the previous summary's carried lists plus the
-  // history's operations, merged and re-formatted (TS #2385).
   let mut file_ops = FileOperations::default();
   file_ops.read.extend(head_summary.read_files);
   file_ops.edited.extend(head_summary.modified_files);
@@ -105,8 +96,6 @@ async fn decide(
       .models
       .get_model(&reference.provider, &reference.model_id)
   }) else {
-    // No model resolves: the built-in summarizer path fails the same
-    // way (fail_no_model), so decline and let it answer.
     return Ok(None);
   };
   let reserve = deps.settings.manager().get_compaction_reserve_tokens();
@@ -123,8 +112,6 @@ async fn decide(
     show_auxiliary_notice(&conversation, text, cx).await;
   }
   let mut model = routed.model;
-  // The completion budget (TS `generateSummary`: floor(0.8 * reserve)),
-  // clamped by the model's own limit like the harness's pin.
   let mut max_tokens = history_summary_completion_budget(reserve);
   if model.max_tokens > 0 {
     max_tokens = max_tokens.min(model.max_tokens);
@@ -147,14 +134,10 @@ async fn decide(
       .map(|(name, value)| (name, Some(value)))
       .collect()
   });
-  // `abort_compaction` (a task abort) cancels the in-flight summarizer,
-  // like pi-durable's own summarize phase.
   let signal = cx.abort_signal();
   options.options.stream.request.signal.clone_from(&signal);
 
   let tokenizer = model_tokenizer(&model);
-  // The head supplies model messages only (user, assistant, tool result),
-  // so the history is already in the form convert_to_llm would return.
   let budget = summary_input_budget_tokens(model.context_window, max_tokens);
   let floor = min_summary_input_tokens(model.context_window);
   let whole = serialize_conversation(&history);
@@ -223,8 +206,6 @@ async fn decide(
     if let Some(signal) = &signal {
       signal.throw_if_aborted().map_err(SessionError::Aborted)?;
     }
-    // The failure label ("Summarization failed"): an error
-    // stop bubbles out of the hook and fails the compaction task.
     if reply.stop_reason == StopReason::Error {
       let sent_tokens = if fit.exact {
         fit.tokens
@@ -263,9 +244,6 @@ async fn decide(
   }))
 }
 
-/// One planned summarization call: its messages,
-/// already converted for the model, the budget they were packed for, and
-/// their serialization when the fit check already made it.
 struct SummaryWindow {
   messages: Vec<AgentMessage>,
   budget: u64,
@@ -273,7 +251,6 @@ struct SummaryWindow {
 }
 
 impl SummaryWindow {
-  /// The windows of `messages` under `budget` ([`plan_summary_windows`]).
   fn plan(
     messages: Vec<AgentMessage>,
     tokenizer: &Tokenizer,
@@ -289,9 +266,6 @@ impl SummaryWindow {
   }
 }
 
-/// The recent-state anchor over the kept tail: the newest assistant text
-/// of the entries from `first_kept` on (the committed context, so a busy
-/// conversation reads its placed state).
 async fn kept_tail_anchor(
   conversation: &Conversation,
   request: &CompactionRequest,
@@ -309,11 +283,6 @@ async fn kept_tail_anchor(
   Ok(head::recent_state_anchor(head::flattened_models(kept)))
 }
 
-/// Route the summarizer through `auxiliaryModel` when it is set, usable,
-/// and its known window fits the exact request this compaction issues,
-/// counted with that model's tokenizer (TS #2411 `_resolveAuxiliaryModel`);
-/// otherwise the session model with no key of its own (the session's
-/// [`Models`] already carry its auth).
 fn route_auxiliary(
   deps: &super::HostDeps,
   session_model: &eukhe_types::pi_ai::Model,

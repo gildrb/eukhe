@@ -3,38 +3,6 @@ import ./wire.bend as W
 import ./infer.bend as If
 import ./facts.bend as Fx
 
-# ffi_model_facts: the model facts a wire API decides from the rulebook's
-# answers (bend/facts.bend sections 1, 3 and 4: `flag`, `adaptive`,
-# `effort`, `reasoning`, `price`) as an entry of the compiled
-# Bend core. Rust gathers the facts (the
-# rulebook's answer for a directive, the model's compat flag, the
-# AWS_BEDROCK_FORCE_CACHE flag, the thinking-level map, the price rows of
-# the model's provider and API); the model decides. The texts stay in Rust: a map's wire string is sent as
-# the code 0 (the defaults are 2 low, 3 medium, 4 high, so a reply 0 means
-# the map's own string), a price row names this model 0 or another model 1,
-# this tier 0 or another tier 1, and carries its index as its multiplier
-# (the reply is the index of the row that prices the tier). Request: a tag,
-# then
-#   0  a flag (`Fx.flag`): the rulebook's answer (0 known, then the value:
-#      1 true, any other false | 1 unknown), then the decision when no
-#      rule applies (a Bool)
-#   1  adaptive thinking (`Fx.adaptive`): the model's compat flag (0 none
-#      | 1 then the Bool), then the rulebook's answer
-#   2  the Bedrock effort (`Fx.effort`): the thinking-level map's entries,
-#      minimal to max (each 0 missing | 1 then 0 null | 1 then the wire
-#      code), then the level (0 minimal .. 5 max)
-#   3  a service tier's multiplier (`Fx.price`): the rows (a count, then
-#      each row: its model (0 every model | 1 then the model's number),
-#      its tier's number and its multiplier in hundredths), then the
-#      model's number and the tier's number
-#   4  the Bedrock reasoning fields (`Fx.reasoning`): the rulebook's shape
-#      (0 none | 1 Claude | 2 GPT), the thinking-level map's entry of the
-#      level (as in 2), then the level (as in 2)
-# Reply to 0 and 1: the Bool; to 2: the Nat; to 3: 0 no row | 1 then the
-# multiplier; to 4: 1 the thinking block | 2 then the nested effort. Any
-# other input: the error form.
-
-# A request of the entry
 type Req is Data:
   QFlag{a: If.Ans, d: Bool}
   QAdaptive{c: Maybe<&2, Bool>, a: If.Ans}
@@ -42,10 +10,6 @@ type Req is Data:
   QPrice{rows: List<&2, Fx.PRow>, m: Nat, t: Nat}
   QReasoning{s: Maybe<&2, Fx.Shape>, e: Maybe<&2, Maybe<&2, Nat>>, l: Fx.ELv}
 
-# Decoding
-# --------
-
-# a Maybe<Nat>: 0 none | 1 then the Nat
 def get_mnat.some(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match r:
     case W.Got{n, s}:
@@ -69,7 +33,6 @@ def get_mnat(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
     case W.Bad{}:
       W.Bad{}
 
-# the rulebook's answer: 0 known, then the value | 1 unknown
 def get_ans.known(r: W.Dec<Nat>) -> W.Dec<If.Ans>:
   match r:
     case W.Got{v, s}:
@@ -93,7 +56,6 @@ def get_ans(r: W.Dec<Nat>) -> W.Dec<If.Ans>:
     case W.Bad{}:
       W.Bad{}
 
-# a compat flag: 0 none | 1 then the Bool
 def get_mbool.some(r: W.Dec<Bool>) -> W.Dec<Maybe<&2, Bool>>:
   match r:
     case W.Got{b, s}:
@@ -117,7 +79,6 @@ def get_mbool(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Bool>>:
     case W.Bad{}:
       W.Bad{}
 
-# a thinking-level map entry: 0 missing | 1 then 0 null | 1 then the code
 def get_ent.val(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Maybe<&2, Nat>>>:
   match r:
     case W.Got{v, s}:
@@ -157,7 +118,6 @@ def get_ent(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Maybe<&2, Nat>>>:
     case W.Bad{}:
       W.Bad{}
 
-# a request's level: 0 minimal .. 5 max
 def get_elv.tag(t: Nat, s: String) -> W.Dec<Fx.ELv>:
   match t:
     case 0n:
@@ -182,7 +142,6 @@ def get_elv(r: W.Dec<Nat>) -> W.Dec<Fx.ELv>:
     case W.Bad{}:
       W.Bad{}
 
-# 0 a flag: the answer, then the decision when no rule applies
 def get_flag.d(a: If.Ans, r: W.Dec<Bool>) -> W.Dec<Req>:
   match r:
     case W.Got{d, s}:
@@ -197,7 +156,6 @@ def get_flag(r: W.Dec<If.Ans>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# 1 adaptive thinking: the compat flag, then the answer
 def get_adaptive.a(c: Maybe<&2, Bool>, r: W.Dec<If.Ans>) -> W.Dec<Req>:
   match r:
     case W.Got{a, s}:
@@ -212,7 +170,6 @@ def get_adaptive(r: W.Dec<Maybe<&2, Bool>>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# 2 the Bedrock effort: six entries, then the level
 def get_effort.l(mi: Maybe<&2, Maybe<&2, Nat>>, lo: Maybe<&2, Maybe<&2, Nat>>, me: Maybe<&2, Maybe<&2, Nat>>, hi: Maybe<&2, Maybe<&2, Nat>>, xh: Maybe<&2, Maybe<&2, Nat>>, mx: Maybe<&2, Maybe<&2, Nat>>, r: W.Dec<Fx.ELv>) -> W.Dec<Req>:
   match r:
     case W.Got{l, s}:
@@ -262,7 +219,6 @@ def get_effort(r: W.Dec<Maybe<&2, Maybe<&2, Nat>>>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# a price row: its model (Maybe<Nat>), its tier, its multiplier
 def get_row.k(m: Maybe<&2, Nat>, t: Nat, r: W.Dec<Nat>) -> W.Dec<Fx.PRow>:
   match r:
     case W.Got{k, s}:
@@ -294,7 +250,6 @@ def get_rows.cons(x: Fx.PRow, r: W.Dec<List<&2, Fx.PRow>>) -> W.Dec<List<&2, Fx.
     case W.Bad{}:
       W.Bad{}
 
-# n more rows after the one cur answers
 def get_rows.go(n: Nat, cur: W.Dec<Fx.PRow>) -> W.Dec<List<&2, Fx.PRow>>:
   match n:
     case 0n:
@@ -310,7 +265,6 @@ def get_rows.go(n: Nat, cur: W.Dec<Fx.PRow>) -> W.Dec<List<&2, Fx.PRow>>:
         case W.Bad{}:
           W.Bad{}
 
-# the rows: a count, then each row
 def get_rows.count(n: Nat, s: String) -> W.Dec<List<&2, Fx.PRow>>:
   match n:
     case 0n:
@@ -325,7 +279,6 @@ def get_rows(r: W.Dec<Nat>) -> W.Dec<List<&2, Fx.PRow>>:
     case W.Bad{}:
       W.Bad{}
 
-# 3 a tier's multiplier: the rows, the model, the tier
 def get_price.t(rows: List<&2, Fx.PRow>, m: Nat, r: W.Dec<Nat>) -> W.Dec<Req>:
   match r:
     case W.Got{t, s}:
@@ -347,7 +300,6 @@ def get_price(r: W.Dec<List<&2, Fx.PRow>>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# a shape: 0 none | 1 Claude | 2 GPT
 def get_shape.tag(t: Nat, s: String) -> W.Dec<Maybe<&2, Fx.Shape>>:
   match t:
     case 0n:
@@ -366,7 +318,6 @@ def get_shape(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Fx.Shape>>:
     case W.Bad{}:
       W.Bad{}
 
-# 4 the Bedrock reasoning fields: the shape, the entry, the level
 def get_reasoning.l(x: Maybe<&2, Fx.Shape>, e: Maybe<&2, Maybe<&2, Nat>>, r: W.Dec<Fx.ELv>) -> W.Dec<Req>:
   match r:
     case W.Got{l, s}:
@@ -410,12 +361,8 @@ def get_req.go(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_req(s: String) -> W.Dec<Req>:
   get_req.go(W.get_nat(s))
-
-# Encoding
-# --------
 
 def put_mnat(m: Maybe<&2, Nat>) -> String:
   match m:
@@ -431,10 +378,6 @@ def put_rfields(f: Fx.RFields) -> String:
     case Fx.RNested{e}:
       W.put_nat(2n, W.put_nat(e, ""))
 
-# The decisions
-# -------------
-
-# the answer to a request: the model's decision, encoded
 def answer(q: Req) -> String:
   match q:
     case QFlag{a, d}:

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW call_lift_rename_moves
-#
-# PROOF: some argument is named from (x: cll.has_at), none is named to (the premise, through has == not lacks: cll.has_is), so the op renames; the code's rename renames x in place and keeps every other argument (cll.rename_at, induction on pre: an argument before x is named otherwise, the premise).
-
 import Base
 import ../../bend/call_lift.bend as Cl
 import ../../laws/call_lift.bend as CallLift

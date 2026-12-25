@@ -1,19 +1,7 @@
-# eukhe: lemmas of area slash_args: a numeral's value (sa_number) against
-# the code's text tests, for LAW slash_args_digits_value. Two words compare
-# as their values (san.wcmp), so two digits compare as their values
-# (san.dig); a numeral of digits is below ten to its length (san.bound);
-# of one length, two numerals compare in text order as in value order
-# (san.same); a shorter one is the smaller when the longer leads with a
-# digit other than `0` (san.short). No bound is ever computed: the values
-# meet only through these lemmas.
-
 import Base
 import ../../../laws/slash_args/model.bend as SlashArgs
 import ../../base/staging.bend as LStg
 import ../base.bend as LA
-
-# Logic
-# -----
 
 def san.eq_lt(-G: Type, e: {EQ{} == LT{} : Cmp}) -> G:
   LStg.stg.absurd(G, Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), EQ{}, LT{}, e))
@@ -35,7 +23,6 @@ def san.and_r(a: Bool, b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       LStg.stg.absurdF({b == True{} : Bool}, e)
 
-# c, then d on a tie
 def san.then(c: Cmp, d: Cmp) -> Cmp:
   match c:
     case LT{}:
@@ -44,9 +31,6 @@ def san.then(c: Cmp, d: Cmp) -> Cmp:
       d
     case GT{}:
       GT{}
-
-# Naturals
-# --------
 
 def san.assoc(a: Nat, -b: Nat, -c: Nat) -> {Nat.add(Nat.add(a, b), c) == Nat.add(a, Nat.add(b, c)) : Nat}:
   match a:
@@ -69,7 +53,6 @@ def san.add_s(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}:
     case 1n++p:
       Equal.cong(Nat, Nat, z => 1n+z, Nat.add(p, 1n+b), 1n+Nat.add(p, b), san.add_s(p, b))
 
-# the same p added on the left keeps the order
 def san.addl(p: Nat, -a: Nat, -b: Nat) -> {Nat.cmp(Nat.add(p, a), Nat.add(p, b)) == Nat.cmp(a, b) : Cmp}:
   match p:
     case 0n:
@@ -77,7 +60,6 @@ def san.addl(p: Nat, -a: Nat, -b: Nat) -> {Nat.cmp(Nat.add(p, a), Nat.add(p, b))
     case 1n++q:
       san.addl(q, a, b)
 
-# below p, below p + z
 def san.ltadd(v: Nat, p: Nat, -z: Nat, h: {Nat.cmp(v, p) == LT{} : Cmp}) -> {Nat.cmp(v, Nat.add(p, z)) == LT{} : Cmp}:
   match v:
     case 0n:
@@ -138,7 +120,6 @@ def san.cmp_eq(a: Nat, b: Nat, h: {Nat.cmp(a, b) == EQ{} : Cmp}) -> {a == b : Na
         case 1n++q:
           Equal.cong(Nat, Nat, z => 1n+z, p, q, san.cmp_eq(p, q, h))
 
-# m below n + 1: m at most n
 def san.lt_succ_le(m: Nat, n: Nat, h: {Nat.cmp(m, 1n+n) == LT{} : Cmp}) -> {Cmp.is_le(Nat.cmp(m, n)) == True{} : Bool}:
   match m:
     case 0n:
@@ -166,7 +147,6 @@ def san.lt_succ_le(m: Nat, n: Nat, h: {Nat.cmp(m, 1n+n) == LT{} : Cmp}) -> {Cmp.
             case 1n++q:
               san.lt_succ_le(1n+r, q, h)
 
-# m at most n: n - m + m is n
 def san.sub_add(m: Nat, n: Nat, h: {Cmp.is_le(Nat.cmp(m, n)) == True{} : Bool}) -> {Nat.add(Nat.sub(n, m), m) == n : Nat}:
   match m:
     case 0n:
@@ -182,9 +162,6 @@ def san.sub_add(m: Nat, n: Nat, h: {Cmp.is_le(Nat.cmp(m, n)) == True{} : Bool}) 
         case 1n++q:
           Equal.trans(Nat, Nat.add(Nat.sub(q, p), 1n+p), 1n+Nat.add(Nat.sub(q, p), p), 1n+q, san.add_s(Nat.sub(q, p), p), Equal.cong(Nat, Nat, z => 1n+z, Nat.add(Nat.sub(q, p), p), q, san.sub_add(p, q, h)))
 
-# Powers of ten
-# -------------
-
 def san.pow_pos(n: Nat) -> {Nat.cmp(0n, Nat.pow(10n, n)) == LT{} : Cmp}:
   match n:
     case 0n:
@@ -195,7 +172,6 @@ def san.pow_pos(n: Nat) -> {Nat.cmp(0n, Nat.pow(10n, n)) == LT{} : Cmp}:
 def san.lt_mul10(x: Nat, +p: Nat, h: {Nat.cmp(x, p) == LT{} : Cmp}) -> {Nat.cmp(x, Nat.mul(10n, p)) == LT{} : Cmp}:
   san.ltadd(x, p, Nat.mul(9n, p), h)
 
-# below 10^m: below 10^(d+m)
 def san.pow_up(d: Nat, +x: Nat, +m: Nat, h: {Nat.cmp(x, Nat.pow(10n, m)) == LT{} : Cmp}) -> {Nat.cmp(x, Nat.pow(10n, Nat.add(d, m))) == LT{} : Cmp}:
   match d:
     case 0n:
@@ -203,8 +179,6 @@ def san.pow_up(d: Nat, +x: Nat, +m: Nat, h: {Nat.cmp(x, Nat.pow(10n, m)) == LT{}
     case 1n++e:
       san.lt_mul10(x, Nat.pow(10n, Nat.add(e, m)), san.pow_up(e, x, m, h))
 
-# x * P + v against y * P + w, v and w below P: x against y, then v
-# against w
 def san.lex(x: Nat, y: Nat, +p: Nat, +v: Nat, +w: Nat, +hv: {Nat.cmp(v, p) == LT{} : Cmp}, +hw: {Nat.cmp(w, p) == LT{} : Cmp}) -> {Nat.cmp(Nat.add(Nat.mul(x, p), v), Nat.add(Nat.mul(y, p), w)) == san.then(Nat.cmp(x, y), Nat.cmp(v, w)) : Cmp}:
   match x:
     case 0n:
@@ -222,16 +196,12 @@ def san.lex(x: Nat, y: Nat, +p: Nat, +v: Nat, +w: Nat, +hv: {Nat.cmp(v, p) == LT
         %Equal.sym(Nat, Nat.add(Nat.add(p, Nat.mul(b, p)), w), Nat.add(p, Nat.add(Nat.mul(b, p), w)), san.assoc(p, Nat.mul(b, p), w)) : {Nat.cmp(Nat.add(p, Nat.add(Nat.mul(a, p), v)), _) == san.then(Nat.cmp(a, b), Nat.cmp(v, w)) : Cmp}
         Equal.trans(Cmp, Nat.cmp(Nat.add(p, Nat.add(Nat.mul(a, p), v)), Nat.add(p, Nat.add(Nat.mul(b, p), w))), Nat.cmp(Nat.add(Nat.mul(a, p), v), Nat.add(Nat.mul(b, p), w)), san.then(Nat.cmp(a, b), Nat.cmp(v, w)), san.addl(p, Nat.add(Nat.mul(a, p), v), Nat.add(Nat.mul(b, p), w)), san.lex(a, b, p, v, w, hv, hw))
 
-# a lead digit d above 0: v below P is below d * P + w
 def san.lead_lt(d: Nat, +v: Nat, +p: Nat, +w: Nat, hd: {Nat.cmp(0n, d) == LT{} : Cmp}, hv: {Nat.cmp(v, p) == LT{} : Cmp}) -> {Nat.cmp(v, Nat.add(Nat.mul(d, p), w)) == LT{} : Cmp}:
   match d:
     case 0n:
       san.eq_lt({Nat.cmp(v, Nat.add(Nat.mul(0n, p), w)) == LT{} : Cmp}, hd)
     case 1n++e:
       Equal.trans(Cmp, Nat.cmp(v, Nat.add(Nat.add(p, Nat.mul(e, p)), w)), Nat.cmp(v, Nat.add(p, Nat.add(Nat.mul(e, p), w))), LT{}, Equal.cong(Nat, Cmp, z => Nat.cmp(v, z), Nat.add(Nat.add(p, Nat.mul(e, p)), w), Nat.add(p, Nat.add(Nat.mul(e, p), w)), san.assoc(p, Nat.mul(e, p), w)), san.ltadd(v, p, Nat.add(Nat.mul(e, p), w), hv))
-
-# Words and digits
-# ----------------
 
 def san.B(b: Bool, x: Nat) -> Nat:
   match b:
@@ -247,7 +217,6 @@ def san.wb(b: Bool, -p: Nat, -t: Word(p)) -> {Word.to_nat(1n+p, WCon{b, t}) == s
     case True{}:
       {==}
 
-# the higher bits decide, the low bit on a tie
 def san.step(x: Nat, y: Nat, a: Bool, b: Bool) -> {Nat.cmp(san.B(a, x), san.B(b, y)) == Word.cmp.fin(a, b, Nat.cmp(x, y)) : Cmp}:
   match x y:
     case 0n 0n:
@@ -291,7 +260,6 @@ def san.step(x: Nat, y: Nat, a: Bool, b: Bool) -> {Nat.cmp(san.B(a, x), san.B(b,
         case True{} True{}:
           san.step(p, q, True{}, True{})
 
-# two words compare as their values
 def san.wcmp(+n: Nat, a: Word(n), b: Word(n)) -> {Word.cmp(n, a, b) == Nat.cmp(Word.to_nat(n, a), Word.to_nat(n, b)) : Cmp}:
   match n:
     case 0n:
@@ -322,7 +290,6 @@ def san.le_lt(a: Nat, b: Nat, h: {Cmp.is_le(Nat.cmp(a, b)) == True{} : Bool}) ->
         case 1n++q:
           san.le_lt(p, q, h)
 
-# n at most k + 9: n - k below 10
 def san.dlt(k: Nat, n: Nat, h: {Cmp.is_le(Nat.cmp(n, Nat.add(k, 9n))) == True{} : Bool}) -> {Nat.cmp(Nat.sub(n, k), 10n) == LT{} : Cmp}:
   match k:
     case 0n:
@@ -338,7 +305,6 @@ def san.dlt(k: Nat, n: Nat, h: {Cmp.is_le(Nat.cmp(n, Nat.add(k, 9n))) == True{} 
         case 1n++m:
           san.dlt(j, m, h)
 
-# n at least k and not k: n - k above 0
 def san.dpos(k: Nat, n: Nat, hge: {Cmp.is_ge(Nat.cmp(n, k)) == True{} : Bool}, hne: {Cmp.is_eq(Nat.cmp(n, k)) == False{} : Bool}) -> {Nat.cmp(0n, Nat.sub(n, k)) == LT{} : Cmp}:
   match k:
     case 0n:
@@ -354,7 +320,6 @@ def san.dpos(k: Nat, n: Nat, hge: {Cmp.is_ge(Nat.cmp(n, k)) == True{} : Bool}, h
         case 1n++m:
           san.dpos(j, m, hge, hne)
 
-# a and b at least k: a - k against b - k is a against b
 def san.csub(k: Nat, a: Nat, b: Nat, ha: {Cmp.is_ge(Nat.cmp(a, k)) == True{} : Bool}, hb: {Cmp.is_ge(Nat.cmp(b, k)) == True{} : Bool}) -> {Nat.cmp(Nat.sub(a, k), Nat.sub(b, k)) == Nat.cmp(a, b) : Cmp}:
   match k:
     case 0n:
@@ -382,17 +347,14 @@ def san.csub(k: Nat, a: Nat, b: Nat, ha: {Cmp.is_ge(Nat.cmp(a, k)) == True{} : B
             case 1n++q:
               san.csub(j, p, q, ha, hb)
 
-# a digit's code at least that of `0`, as values
 def san.ge48(+x: U32, h: {U32.is_ge(x, 48) == True{} : Bool}) -> {Cmp.is_ge(Nat.cmp(U32.to_nat(x), 48n)) == True{} : Bool}:
   Equal.trans(Bool, Cmp.is_ge(Nat.cmp(U32.to_nat(x), U32.to_nat(48))), Cmp.is_ge(U32.cmp(x, 48)), True{}, Equal.cong(Cmp, Bool, z => Cmp.is_ge(z), Nat.cmp(U32.to_nat(x), U32.to_nat(48)), U32.cmp(x, 48), Equal.sym(Cmp, U32.cmp(x, 48), Nat.cmp(U32.to_nat(x), U32.to_nat(48)), san.ucmp(x, 48))), h)
 
-# an ASCII digit's value is below 10
 def san.d10(c: Char, h: {Char.is_digit(c) == True{} : Bool}) -> {Nat.cmp(SlashArgs.sa_dval(c), 10n) == LT{} : Cmp}:
   match c:
     case Chr{+x}:
       san.dlt(48n, U32.to_nat(x), Equal.trans(Bool, Cmp.is_le(Nat.cmp(U32.to_nat(x), U32.to_nat(57))), Cmp.is_le(U32.cmp(x, 57)), True{}, Equal.cong(Cmp, Bool, z => Cmp.is_le(z), Nat.cmp(U32.to_nat(x), U32.to_nat(57)), U32.cmp(x, 57), Equal.sym(Cmp, U32.cmp(x, 57), Nat.cmp(U32.to_nat(x), U32.to_nat(57)), san.ucmp(x, 57))), san.and_r(U32.is_ge(x, 48), U32.is_le(x, 57), h)))
 
-# an ASCII digit other than `0` has a value above 0
 def san.d0(c: Char, +h: {Bool.and(Char.is_digit(c), Bool.not(Char.is_eq(c, '0'))) == True{} : Bool}) -> {Nat.cmp(0n, SlashArgs.sa_dval(c)) == LT{} : Cmp}:
   match c:
     case Chr{+x}:
@@ -400,14 +362,9 @@ def san.d0(c: Char, +h: {Bool.and(Char.is_digit(c), Bool.not(Char.is_eq(c, '0'))
       +hz = LA.sab.not_t(Char.is_eq(Chr{x}, '0'), san.and_r(Char.is_digit(Chr{x}), Bool.not(Char.is_eq(Chr{x}, '0')), h))
       san.dpos(48n, U32.to_nat(x), san.ge48(x, san.and_l(U32.is_ge(x, 48), U32.is_le(x, 57), hd)), Equal.trans(Bool, Cmp.is_eq(Nat.cmp(U32.to_nat(x), U32.to_nat(48))), Cmp.is_eq(U32.cmp(x, 48)), False{}, Equal.cong(Cmp, Bool, z => Cmp.is_eq(z), Nat.cmp(U32.to_nat(x), U32.to_nat(48)), U32.cmp(x, 48), Equal.sym(Cmp, U32.cmp(x, 48), Nat.cmp(U32.to_nat(x), U32.to_nat(48)), san.ucmp(x, 48))), hz))
 
-# two ASCII digits compare as their values
 def san.dig(+x: U32, +y: U32, hx: {Char.is_digit(Chr{x}) == True{} : Bool}, hy: {Char.is_digit(Chr{y}) == True{} : Bool}) -> {U32.cmp(x, y) == Nat.cmp(SlashArgs.sa_dval(Chr{x}), SlashArgs.sa_dval(Chr{y})) : Cmp}:
   Equal.trans(Cmp, U32.cmp(x, y), Nat.cmp(U32.to_nat(x), U32.to_nat(y)), Nat.cmp(Nat.sub(U32.to_nat(x), 48n), Nat.sub(U32.to_nat(y), 48n)), san.ucmp(x, y), Equal.sym(Cmp, Nat.cmp(Nat.sub(U32.to_nat(x), 48n), Nat.sub(U32.to_nat(y), 48n)), Nat.cmp(U32.to_nat(x), U32.to_nat(y)), san.csub(48n, U32.to_nat(x), U32.to_nat(y), san.ge48(x, san.and_l(U32.is_ge(x, 48), U32.is_le(x, 57), hx)), san.ge48(y, san.and_l(U32.is_ge(y, 48), U32.is_le(y, 57), hy)))))
 
-# Numerals
-# --------
-
-# a numeral of digits is below ten to its length
 def san.bound(s: String, +h: {SlashArgs.sa_digits(s) == True{} : Bool}) -> {Nat.cmp(SlashArgs.sa_number(s), Nat.pow(10n, String.length(s))) == LT{} : Cmp}:
   match s:
     case SNil{}:
@@ -420,7 +377,6 @@ def san.bound(s: String, +h: {SlashArgs.sa_digits(s) == True{} : Bool}) -> {Nat.
       +hu = san.and_r(Char.is_digit(c), SlashArgs.sa_digits(u), h)
       Equal.trans(Cmp, Nat.cmp(Nat.add(Nat.mul(d, p), v), Nat.mul(10n, p)), Nat.cmp(Nat.add(Nat.mul(d, p), v), Nat.add(Nat.mul(10n, p), 0n)), LT{}, Equal.cong(Nat, Cmp, z => Nat.cmp(Nat.add(Nat.mul(d, p), v), z), Nat.mul(10n, p), Nat.add(Nat.mul(10n, p), 0n), Equal.sym(Nat, Nat.add(Nat.mul(10n, p), 0n), Nat.mul(10n, p), san.add0(Nat.mul(10n, p)))), Equal.trans(Cmp, Nat.cmp(Nat.add(Nat.mul(d, p), v), Nat.add(Nat.mul(10n, p), 0n)), san.then(Nat.cmp(d, 10n), Nat.cmp(v, 0n)), LT{}, san.lex(d, 10n, p, v, 0n, san.bound(u, hu), san.pow_pos(String.length(u))), Equal.cong(Cmp, Cmp, z => san.then(z, Nat.cmp(v, 0n)), Nat.cmp(d, 10n), LT{}, san.d10(c, hc))))
 
-# past a decided char, text order keeps its answer
 def san.ord_ne(k: Cmp, t: String, u: String, h: {Cmp.is_eq(k) == False{} : Bool}) -> {String.order.go(t, u, k) == k : Cmp}:
   match k:
     case EQ{}:
@@ -497,8 +453,6 @@ def san.same.cs(c: Char, +t: String, c2: Char, +u: String, hx: {Char.is_digit(c)
         case Chr{+y}:
           san.same.cc(x, t, y, u, hx, hy, bt, bu, el, ih)
 
-# two numerals of digits of one length compare in value order as in text
-# order
 def san.same(a: String, b: String, +ha: {SlashArgs.sa_digits(a) == True{} : Bool}, +hb: {SlashArgs.sa_digits(b) == True{} : Bool}, +hl: {Nat.cmp(String.length(a), String.length(b)) == EQ{} : Cmp}) -> {Nat.cmp(SlashArgs.sa_number(a), SlashArgs.sa_number(b)) == String.order.go(a, b, EQ{}) : Cmp}:
   match a:
     case SNil{}:
@@ -514,8 +468,6 @@ def san.same(a: String, b: String, +ha: {SlashArgs.sa_digits(a) == True{} : Bool
         case SCon{+c2, +u}:
           san.same.cs(c, t, c2, u, san.and_l(Char.is_digit(c), SlashArgs.sa_digits(t), ha), san.and_l(Char.is_digit(c2), SlashArgs.sa_digits(u), hb), san.bound(t, san.and_r(Char.is_digit(c), SlashArgs.sa_digits(t), ha)), san.bound(u, san.and_r(Char.is_digit(c2), SlashArgs.sa_digits(u), hb)), san.cmp_eq(String.length(t), String.length(u), hl), san.same(t, u, san.and_r(Char.is_digit(c), SlashArgs.sa_digits(t), ha), san.and_r(Char.is_digit(c2), SlashArgs.sa_digits(u), hb), hl))
 
-# a numeral a of digits shorter than c then u, c a digit other than `0`,
-# is the smaller
 def san.short(+a: String, +c: Char, +u: String, +ha: {SlashArgs.sa_digits(a) == True{} : Bool}, hc: {Bool.and(Char.is_digit(c), Bool.not(Char.is_eq(c, '0'))) == True{} : Bool}, hl: {Nat.cmp(String.length(a), 1n+String.length(u)) == LT{} : Cmp}) -> {Nat.cmp(SlashArgs.sa_number(a), SlashArgs.sa_number(SCon{c, u})) == LT{} : Cmp}:
   +la = String.length(a)
   +lu = String.length(u)
@@ -548,8 +500,5 @@ def san.fit.at(k: Cmp, +d: Char, +t: String, +m: Char, +mt: String, +hs: {SlashA
     case GT{}:
       san.fit.gt(d, t, m, mt, hsl, hm, e)
 
-# the code's test of the numeral s against the bound numeral m (fewer
-# digits, or as many and at most m in text order) is the order of their
-# values
 def san.fit(+d: Char, +t: String, +m: Char, +mt: String, +hs: {SlashArgs.sa_digits(SCon{d, t}) == True{} : Bool}, +hsl: {Bool.and(Char.is_digit(d), Bool.not(Char.is_eq(d, '0'))) == True{} : Bool}, +hm: {SlashArgs.sa_digits(SCon{m, mt}) == True{} : Bool}, +hml: {Bool.and(Char.is_digit(m), Bool.not(Char.is_eq(m, '0'))) == True{} : Bool}) -> {Bool.or(Nat.is_lt(String.length(SCon{d, t}), String.length(SCon{m, mt})), Bool.and(Nat.is_eq(String.length(SCon{d, t}), String.length(SCon{m, mt})), String.is_le(SCon{d, t}, SCon{m, mt}))) == Nat.is_le(SlashArgs.sa_number(SCon{d, t}), SlashArgs.sa_number(SCon{m, mt})) : Bool}:
   san.fit.at(Nat.cmp(String.length(SCon{d, t}), String.length(SCon{m, mt})), d, t, m, mt, hs, hsl, hm, hml, {==})

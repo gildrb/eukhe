@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW task_life_join_all_settled_quiet
-#
-# PROOF: allSettled's marks are keep_all's, which count none
-# (tlj.count_keep).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../spec/durable/task_life.bend as Sp

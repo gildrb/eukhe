@@ -1,8 +1,3 @@
-# eukhe: String lemmas of area call_lift
-#
-# String.eq is reflexive (clm.str_refl), through the order of a string
-# with itself (clm.str_order_refl) and of a U32 / Word with itself.
-
 import Base
 
 def clm.word_refl(n: Nat, w: Word(n)) -> {Word.cmp(n, w, w) == EQ{} : Cmp}:
@@ -37,11 +32,9 @@ def clm.str_order_refl(a: String) -> {String.order.go(a, a, EQ{}) == EQ{} : Cmp}
           %Equal.sym(Cmp, U32.cmp(x, x), EQ{}, clm.u32_refl(x)) : {String.order.go(t, t, _) == EQ{} : Cmp}
           clm.str_order_refl(t)
 
-# String.eq(a, a) holds
 def clm.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
   %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, clm.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
   {==}
 
-# True is String.eq(a, a), the side the rewrites read
 def clm.str_refl_sym(+a: String) -> {True{} == String.eq(a, a) : Bool}:
   Equal.sym(Bool, String.eq(a, a), True{}, clm.str_refl(a))

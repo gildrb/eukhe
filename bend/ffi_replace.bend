@@ -1,20 +1,3 @@
-# ffi_replace: the compiled core's entry for the launcher's replacement
-# verdict (bend/replace.bend), called by crates/eukhe-client
-# (`daemon_build.rs`: `relation`, `replacement_verdict`). The wire format
-# is bend/wire.bend (crates/eukhe-bend/WIRE.md).
-#
-# A request is one constructor:
-#   0 Relation{client, daemon, same}         answers the Rel tag
-#   1 Verdict{client, daemon, same, caller}  answers the Verdict
-# client and daemon are the versions (the hello `appVersion`; Rust sends
-# the first 65 chars, which decide the rank: law replace_rank_cut); same
-# says whether the build ids are equal: the model reads the ids only
-# through that equality (laws replace_ffi_relation, replace_ffi_verdict).
-# Rel tags: 0 Same, 1 Older, 2 Newer, 3 Other. Verdict: tag 0 Replace, or
-# tag 1 Keep then the Rel tag. Caller tags: 0 Interactive, 1 Background.
-# A malformed request (or input left over) answers the error form, never
-# a default.
-
 import Base
 import ./wire.bend as W
 import ./replace.bend as Rp
@@ -22,9 +5,6 @@ import ./replace.bend as Rp
 type Req is Data:
   ReqRelation{client: String, daemon: String, same: Bool}
   ReqVerdict{client: String, daemon: String, same: Bool, caller: Rp.Caller}
-
-# Encoders
-# --------
 
 def put_caller(k: Rp.Caller, rest: String) -> String:
   match k:
@@ -51,16 +31,12 @@ def put_verdict(v: Rp.Verdict, rest: String) -> String:
     case Rp.Keep{r}:
       W.put_nat(1n, put_rel(r, rest))
 
-# the encoding of a request (what Rust writes)
 def put_req(q: Req, rest: String) -> String:
   match q:
     case ReqRelation{c, d, same}:
       W.put_nat(0n, W.put_str(c, W.put_str(d, W.put_bool(same, rest))))
     case ReqVerdict{c, d, same, k}:
       W.put_nat(1n, W.put_str(c, W.put_str(d, W.put_bool(same, put_caller(k, rest)))))
-
-# Decoders
-# --------
 
 def get_caller.tag(n: Nat, s: String) -> W.Dec<Rp.Caller>:
   match n:
@@ -150,21 +126,14 @@ def get_req.of(r: W.Dec<Nat>) -> W.Dec<Req>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the head of s (what the entry reads)
 def get_req(s: String) -> W.Dec<Req>:
   get_req.of(W.get_nat(s))
 
-# The entry
-# ---------
-
-# the relation of a daemon of version d to a client of version c, with
-# equal build ids exactly when same (Rp.relation reads the ids only so)
 def relation(+c: String, +d: String, same: Bool) -> Rp.Rel:
   +rc = Rp.rank(c)
   +rd = Rp.rank(d)
   Rp.rel.put(same, Rp.lt(rd, rc), Rp.lt(rc, rd))
 
-# the model's answer to a request, encoded
 def answer(q: Req) -> String:
   match q:
     case ReqRelation{c, d, same}:

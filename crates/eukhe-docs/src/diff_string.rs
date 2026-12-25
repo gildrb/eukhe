@@ -14,17 +14,12 @@ const PREVIEW_ELISION_MARKER: &str = "…";
 const PREVIEW_GAP_ROW: &str = "";
 const OPENERS: [(char, char); 3] = [(')', '('), (']', '['), ('}', '{')];
 
-/// Rendered diff plus the 1-indexed first changed line in the new text.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct DiffOutput {
-  /// Numbered diff rows.
   pub(crate) diff: String,
-  /// First line affected in the new text.
   pub(crate) first_changed_line: Option<u32>,
 }
 
-/// Lines of a text visible before adding enclosing bracket context. A common
-/// run adjoins a change at each end except at the file boundaries.
 fn visible_lines(runs: &[Run], span: impl Fn(&Run) -> &std::ops::Range<usize>) -> BTreeSet<usize> {
   let mut visible = BTreeSet::new();
   for (index, run) in runs.iter().enumerate() {
@@ -43,7 +38,6 @@ fn visible_lines(runs: &[Run], span: impl Fn(&Run) -> &std::ops::Range<usize>) -
   visible
 }
 
-/// Generate a numbered diff with nearby and enclosing-block context.
 pub(crate) fn generate_diff_string(old: &str, new: &str) -> DiffOutput {
   let runs = line_runs(old, new);
   let old_lines: Vec<_> = old.split('\n').collect();
@@ -107,11 +101,6 @@ fn is_hash_comment_start(line: &str, byte_index: usize) -> bool {
     .all(|byte| matches!(byte, b' ' | b'\t'))
 }
 
-/// Off-window lines holding the bracket that opens or closes a visible one.
-///
-/// omp asks tree-sitter first and falls back to this lexical scan for files
-/// without a grammar; eukhe has no grammars yet, so the scan is the whole
-/// behavior.
 fn find_block_context_lines(full_lines: &[&str], visible: &BTreeSet<usize>) -> BTreeSet<usize> {
   let mut context = BTreeSet::new();
   if visible.is_empty() || visible.len() >= full_lines.len() {
@@ -253,7 +242,6 @@ fn parse_compact_diff_line(line: &str) -> Option<ParsedCompactDiffLine<'_>> {
   })
 }
 
-/// Move the added `run` into `output`, its middle elided when long.
 fn append_added_run(output: &mut Vec<Cow<'_, str>>, run: &mut Vec<String>, edge_lines: usize) {
   let collapse_threshold = edge_lines * 2 + 1;
   if run.len() <= collapse_threshold {
@@ -273,7 +261,6 @@ fn append_added_run(output: &mut Vec<Cow<'_, str>>, run: &mut Vec<String>, edge_
   }
 }
 
-/// Build a compact current-file preview from numbered diff rows.
 pub(crate) fn build_compact_diff_preview(diff: &str) -> String {
   let lines = diff.split('\n').filter(|_| !diff.is_empty());
   let added_run_context = ADDED_RUN_CONTEXT_LINES;

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW retry_ffi_request_exact
-
 import Base
 import ../../bend/ffi_retry.bend as Fr
 import ../../bend/retry.bend as R
@@ -9,20 +7,6 @@ import ../../laws/wire.bend as Wire
 import ./base.bend as LA
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
-
-# ---- retry_ffi ----
-
-# proof_retry_ffi: the laws of LAWS.bend section retry, R7 (the entry of
-# bend/ffi_retry.bend). Round trip: each field reads back by the wire laws
-# (wire_nat_round_trip, wire_bool_round_trip), a Maybe and a Cause by their
-# tag, a list of attempts item by item (rw.list_rt). Exactness: each
-# decoder layer that answers Got gives the prefix of the encoding
-# (wire_nat_exact, wire_bool_exact), down to the request. The entry laws
-# rewrite the decoded request into the entry. The list lemmas follow the
-# failover pilot of the infrastructure slice (ff_list_rt, ff_list_ex).
-
-# Decoder answers
-# ---------------
 
 def rw.DG(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
   match d:
@@ -55,16 +39,11 @@ def rw.got_v(-A: Data, +a: A, -b: A, -s: String, -r: String, e: {Wr.Got{a, s} ==
 def rw.got_r(-A: Data, -a: A, -b: A, -s: String, -r: String, e: {Wr.Got{a, s} == Wr.Got{b, r} : Wr.Dec<A>}) -> {s == r : String}:
   Equal.cong(Wr.Dec<A>, String, d => rw.rst(A, d), Wr.Got{a, s}, Wr.Got{b, r}, e)
 
-# Exactness
-# ---------
-
 def rw.nex(+s: String, +n: Nat, +rest: String, h: {Wr.get_nat(s) == Wr.Got{n, rest} : Wr.Dec<Nat>}) -> {Wr.put_nat(n, rest) == s : String}:
   Equal.sym(String, s, Wr.put_nat(n, rest), Wire.wire_nat_exact(s, n, rest, h))
 
 def rw.bex(+s: String, +b: Bool, +rest: String, h: {Wr.get_bool(s) == Wr.Got{b, rest} : Wr.Dec<Bool>}) -> {Wr.put_bool(b, rest) == s : String}:
   Equal.sym(String, s, Wr.put_bool(b, rest), Wire.wire_bool_exact(s, b, rest, h))
-
-# Maybe<Nat>
 
 def rw.mnex_some(dn: Wr.Dec<Nat>, +s1: String, +w: Maybe<&2, Nat>, +rest: String, ed: {Wr.get_nat(s1) == dn : Wr.Dec<Nat>}, +h: {Fr.get_mnat.some(dn) == Wr.Got{w, rest} : Wr.Dec<Maybe<&2, Nat>>}) -> {Wr.put_nat(1n, s1) == Fr.put_mnat(w, rest) : String}:
   match dn:
@@ -94,8 +73,6 @@ def rw.mnex_tag(d: Wr.Dec<Nat>, +s: String, +w: Maybe<&2, Nat>, +rest: String, e
 def rw.mnat_ex(+s: String, +w: Maybe<&2, Nat>, +rest: String, h: {Fr.get_mnat(s) == Wr.Got{w, rest} : Wr.Dec<Maybe<&2, Nat>>}) -> {Fr.put_mnat(w, rest) == s : String}:
   Equal.sym(String, s, Fr.put_mnat(w, rest), rw.mnex_tag(Wr.get_nat(s), s, w, rest, {==}, h))
 
-# Maybe<Cause>
-
 def rw.some_c(+a: R.Cause, -b: R.Cause, e: {Some{a} == Some{b} : Maybe<&2, R.Cause>}) -> {a == b : R.Cause}:
   Equal.cong(Maybe<&2, R.Cause>, R.Cause, m => Maybe.default(&2, R.Cause, m, a), Some{a}, Some{b}, e)
 
@@ -110,7 +87,6 @@ def rw.none_some(-k: R.Cause, -G: Type, e: {None{} == Some{k} : Maybe<&2, R.Caus
   %e : rw.MS(_, G)
   Unit{}
 
-# a tag a cause decodes from is that cause's tag
 def rw.cause_inv(t: Nat, +k: R.Cause, e: {Fr.cause.of(t) == Some{k} : Maybe<&2, R.Cause>}) -> {t == Fr.cause.tag(k) : Nat}:
   match t:
     case 0n:
@@ -194,8 +170,6 @@ def rw.mcex_tag(d: Wr.Dec<Nat>, +s: String, +m: Maybe<&2, R.Cause>, +rest: Strin
 def rw.mcause_ex(+s: String, +m: Maybe<&2, R.Cause>, +rest: String, h: {Fr.get_mcause(s) == Wr.Got{m, rest} : Wr.Dec<Maybe<&2, R.Cause>>}) -> {Fr.put_mcause(m, rest) == s : String}:
   Equal.sym(String, s, Fr.put_mcause(m, rest), rw.mcex_tag(Wr.get_nat(s), s, m, rest, {==}, h))
 
-# Facts
-
 def rw.fx_text(+p: Bool, +l: Bool, +st: Maybe<&2, Nat>, +k: Maybe<&2, R.Cause>, d: Wr.Dec<Bool>, +s4: String, +f: R.Facts, +rest: String, ed: {Wr.get_bool(s4) == d : Wr.Dec<Bool>}, +h: {Fr.get_facts.text(p, l, st, k, d) == Wr.Got{f, rest} : Wr.Dec<R.Facts>}) -> {Wr.put_bool(p, Wr.put_bool(l, Fr.put_mnat(st, Fr.put_mcause(k, s4)))) == Fr.put_facts(f, rest) : String}:
   match d:
     case Wr.Got{+t, +s5}:
@@ -241,8 +215,6 @@ def rw.fx_parked(d: Wr.Dec<Bool>, +s: String, +f: R.Facts, +rest: String, ed: {W
 def rw.facts_ex(+s: String, +f: R.Facts, +rest: String, h: {Fr.get_facts(s) == Wr.Got{f, rest} : Wr.Dec<R.Facts>}) -> {Fr.put_facts(f, rest) == s : String}:
   Equal.sym(String, s, Fr.put_facts(f, rest), rw.fx_parked(Wr.get_bool(s), s, f, rest, {==}, h))
 
-# Tried and lists of them (after the failover pilot's ff_tried_ex, ff_list_ex)
-
 def rw.tex_wait(+at: Nat, dw: Wr.Dec<Maybe<&2, Nat>>, +s1: String, +t: R.Tried, +rest: String, ew: {Fr.get_mnat(s1) == dw : Wr.Dec<Maybe<&2, Nat>>}, +h: {Fr.get_tried.wait(at, dw) == Wr.Got{t, rest} : Wr.Dec<R.Tried>}) -> {Wr.put_nat(at, s1) == Fr.put_tried(t, rest) : String}:
   match dw:
     case Wr.Got{+w, +s2}:
@@ -263,7 +235,6 @@ def rw.tex_at(d: Wr.Dec<Nat>, +s: String, +t: R.Tried, +rest: String, ed: {Wr.ge
 def rw.tried_ex(+s: String, +t: R.Tried, +rest: String, h: {Fr.get_tried(s) == Wr.Got{t, rest} : Wr.Dec<R.Tried>}) -> {s == Fr.put_tried(t, rest) : String}:
   rw.tex_at(Wr.get_nat(s), s, t, rest, {==}, h)
 
-# what the items after a count of 1+m read: their encoding, and 1+m of them
 def rw.LexOK(m: Nat, s1: String, ts: List<&2, R.Tried>, rest: String) -> Type:
   {s1 == LA.rw.items(ts, rest) : String} & {R.length(ts) == 1n+m : Nat}
 
@@ -320,8 +291,6 @@ def rw.lex_start(d: Wr.Dec<Nat>, +s: String, +ts: List<&2, R.Tried>, +rest: Stri
 def rw.list_ex(+s: String, +ts: List<&2, R.Tried>, +rest: String, h: {Wr.get_list(~R.Tried, ~Fr.get_tried, s) == Wr.Got{ts, rest} : Wr.Dec<List<&2, R.Tried>>}) -> {Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest) == s : String}:
   Equal.sym(String, s, Wr.put_list(~R.Tried, ~Fr.put_tried, ts, rest), rw.lex_start(Wr.get_nat(s), s, ts, rest, {==}, h))
 
-# Requests: classify
-
 def rw.qx_classify(d: Wr.Dec<R.Facts>, +s1: String, +q: Fr.Req, +rest: String, ed: {Fr.get_facts(s1) == d : Wr.Dec<R.Facts>}, +h: {Fr.get_classify(d) == Wr.Got{q, rest} : Wr.Dec<Fr.Req>}) -> {Wr.put_nat(0n, s1) == Fr.put_req(q, rest) : String}:
   match d:
     case Wr.Got{+f, +s2}:
@@ -331,8 +300,6 @@ def rw.qx_classify(d: Wr.Dec<R.Facts>, +s1: String, +q: Fr.Req, +rest: String, e
       {==}
     case Wr.Bad{}:
       rw.bad_got(Fr.Req, {Wr.put_nat(0n, s1) == Fr.put_req(q, rest) : String}, q, rest, h)
-
-# Requests: wait
 
 def rw.wx_server(+b: Nat, +a: Nat, +c: Nat, +dr: Nat, d: Wr.Dec<Maybe<&2, Nat>>, +s5: String, +q: Fr.Req, +rest: String, ed: {Fr.get_mnat(s5) == d : Wr.Dec<Maybe<&2, Nat>>}, +h: {Fr.get_wait.server(b, a, c, dr, d) == Wr.Got{q, rest} : Wr.Dec<Fr.Req>}) -> {Wr.put_nat(1n, Wr.put_nat(b, Wr.put_nat(a, Wr.put_nat(c, Wr.put_nat(dr, s5))))) == Fr.put_req(q, rest) : String}:
   match d:
@@ -375,8 +342,6 @@ def rw.wx_base(d: Wr.Dec<Nat>, +s1: String, +q: Fr.Req, +rest: String, ed: {Wr.g
       rw.wx_attempt(b, Wr.get_nat(s2), s2, q, rest, {==}, h)
     case Wr.Bad{}:
       rw.bad_got(Fr.Req, {Wr.put_nat(1n, s1) == Fr.put_req(q, rest) : String}, q, rest, h)
-
-# Requests: failover
 
 def rw.fx_policy_max(+len: Nat, +ts: List<&2, R.Tried>, +sw: Nat, +b: Nat, d: Wr.Dec<Nat>, +s5: String, +q: Fr.Req, +rest: String, ed: {Wr.get_nat(s5) == d : Wr.Dec<Nat>}, +h: {Fr.get_failover.policy(len, ts, Fr.get_policy.max(sw, b, d)) == Wr.Got{q, rest} : Wr.Dec<Fr.Req>}) -> {Wr.put_nat(2n, Wr.put_nat(len, Wr.put_list(~R.Tried, ~Fr.put_tried, ts, Wr.put_nat(sw, Wr.put_nat(b, s5))))) == Fr.put_req(q, rest) : String}:
   match d:
@@ -421,8 +386,6 @@ def rw.fx_len(d: Wr.Dec<Nat>, +s1: String, +q: Fr.Req, +rest: String, ed: {Wr.ge
     case Wr.Bad{}:
       rw.bad_got(Fr.Req, {Wr.put_nat(2n, s1) == Fr.put_req(q, rest) : String}, q, rest, h)
 
-# Requests: stall
-
 def rw.sx(d: Wr.Dec<Nat>, +s1: String, +q: Fr.Req, +rest: String, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, +h: {Fr.get_stall(d) == Wr.Got{q, rest} : Wr.Dec<Fr.Req>}) -> {Wr.put_nat(3n, s1) == Fr.put_req(q, rest) : String}:
   match d:
     case Wr.Got{+i, +s2}:
@@ -432,8 +395,6 @@ def rw.sx(d: Wr.Dec<Nat>, +s1: String, +q: Fr.Req, +rest: String, ed: {Wr.get_na
       {==}
     case Wr.Bad{}:
       rw.bad_got(Fr.Req, {Wr.put_nat(3n, s1) == Fr.put_req(q, rest) : String}, q, rest, h)
-
-# Requests: the tag
 
 def rw.qx_tag(t: Nat, +s1: String, +q: Fr.Req, +rest: String, +h: {Fr.get_req.tag(t, s1) == Wr.Got{q, rest} : Wr.Dec<Fr.Req>}) -> {Wr.put_nat(t, s1) == Fr.put_req(q, rest) : String}:
   match t:

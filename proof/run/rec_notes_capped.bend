@@ -1,17 +1,9 @@
-# eukhe: the proof of LAW rec_notes_capped
-
 import Base
 import ../../bend/stop.bend as Stop
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/run/recover.bend as Run
 import ./base.bend as LA
 
-# Every recovery stops at its cap
-# -------------------------------
-# Each lemma takes a cap test u with its equation e, as a match needs a
-# parameter.
-
-# n < m, so n < 1 + m
 def below_up(+n: Nat, +m: Nat, h: {RnRecovery.below(n, m) == True{} : Bool}) -> {RnRecovery.below(n, 1n+m) == True{} : Bool}:
   match n m:
     case 0n 0n:
@@ -23,7 +15,6 @@ def below_up(+n: Nat, +m: Nat, h: {RnRecovery.below(n, m) == True{} : Bool}) -> 
     case 1n+p 1n+q:
       below_up(p, q, h)
 
-# n = m, so n < 1 + m
 def below_eq(+n: Nat, +m: Nat, h: {Nat.is_eq(n, m) == True{} : Bool}) -> {RnRecovery.below(n, 1n+m) == True{} : Bool}:
   match n m:
     case 0n 0n:
@@ -35,8 +26,6 @@ def below_eq(+n: Nat, +m: Nat, h: {Nat.is_eq(n, m) == True{} : Bool}) -> {RnReco
     case 1n+p 1n+q:
       below_eq(p, q, h)
 
-# a length stop with no text: a compaction keeps the row, a note under the
-# cap and the last rung (the row is the cap) end within cap + 1
 def cap_think(+rc: RnRecovery.RCfg, s: Bool, u: Bool, lower: Bool, q: Bool, +k: RnRecovery.Rk, +row: Nat, +same: Nat, +last: Nat, e: {RnRecovery.below(RnRecovery.Rk.longs(k, row), RnRecovery.RCfg.long(rc)) == u : Bool}, eq: {Nat.is_eq(RnRecovery.Rk.longs(k, row), RnRecovery.RCfg.long(rc)) == q : Bool}, ok: {RnRecovery.Rk.capped(rc, k, row) == True{} : Bool}) -> {RnRecovery.Rec.capped(rc, RnRecovery.Dec.r(RnRecovery.rec.think(s, u, Bool.and(lower, q), RnRecovery.Rk.longs(k, row), same, last, RnRecovery.Rec{k, row, same, last}))) == True{} : Bool}:
   match s:
     case True{}:

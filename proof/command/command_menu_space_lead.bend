@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW command_menu_space_lead
-#
-# PROOF of LAW command_menu_space_lead: a line with a space has two or
-# more words (msl_words_two: a space starts a word after the words
-# before it, and the words of a line are never none), and a leading
-# space adds one empty first word. With two or more words the cut keeps
-# the first word, so the words before the last stay not none with or
-# without the empty word before them; the menu walks them from the root,
-# where the empty word changes nothing (step.empty of Top is Top), and
-# both menus compute to the same term.
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command
@@ -16,7 +5,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 import ./base/space.bend as LSp
 
-# two or more words
 def msl_two(ws: List<&2, List<&2, Nat>>) -> Bool:
   match ws:
     case Nil{}:
@@ -38,7 +26,6 @@ def msl_two_at(b: Bool, -c: Nat, r: List<&2, Nat>, h: {Bool.and(Bool.not(b), Com
     case False{}:
       msl_two_put(c, Cmd.words(r), ih(h))
 
-# a line with a space has two or more words
 def msl_words_two(line: List<&2, Nat>, h: {Command.cmd_spaceless(line) == False{} : Bool}) -> {msl_two(Cmd.words(line)) == True{} : Bool}:
   match line:
     case Nil{}:
@@ -51,7 +38,6 @@ def msl_pair(c: List<&2, List<&2, Nat>> & List<&2, Nat>, -a: List<&2, Nat>, +t: 
     case (d, p):
       {==}
 
-# an empty first word before two or more words changes nothing the menu
 def msl_lead(ws: List<&2, List<&2, Nat>>, +t: List<&2, Cmd.Ent>, h: {msl_two(ws) == True{} : Bool}) -> {Cmd.menu.cut(Cmd.cut(Nil{} <> ws), t) == Cmd.menu.cut(Cmd.cut(ws), t) : Cmd.Menu}:
   match ws:
     case Nil{}:

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: nat
-
 import Base
 import ../../../bend/tree.bend as Tr
 import ../../base/bool.bend as LBool
@@ -8,9 +6,6 @@ import ../../base/logic/logic.bend as LLogicLogic
 import ../../base/nat.bend as LNat
 import ./bool.bend as LABool
 import ./logic.bend as LALogic
-
-# Numbers
-# -------
 
 def pt.eq_refl(k: Nat) -> {True{} == Nat.is_eq(k, k) : Bool}:
   match k:
@@ -51,7 +46,6 @@ def pt.ne_at(+a: Nat, +y: Nat, +x: Nat, ay: {a == y : Nat}, ne: {Nat.is_eq(y, x)
   %Equal.sym(Nat, a, y, ay) : {Nat.is_eq(_, x) == False{} : Bool}
   ne
 
-# a key a test rejects is not a key it accepts
 def pt.ne_by(+a: Nat, +x: Nat, -f: Nat -> Bool, na: {f(a) == False{} : Bool}, hx: {f(x) == True{} : Bool}) -> {Nat.is_eq(a, x) == False{} : Bool}:
   LALogic.pt.ne_go(a, x, Nat.is_eq(a, x), {==}, f, na, hx)
 
@@ -61,8 +55,6 @@ def pt.ne_by2(+a: Nat, +x: Nat, -f: Nat -> Bool, ha: {f(a) == True{} : Bool}, nx
 def pt.eq_of(+a: Nat, +b: Nat, ab: {a == b : Nat}) -> {Nat.is_eq(b, a) == True{} : Bool}:
   %ab : {Nat.is_eq(_, a) == True{} : Bool}
   Equal.sym(Bool, True{}, Nat.is_eq(a, a), pt.eq_refl(a))
-
-# The largest parent key of a fork
 
 def tc.ge_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_ge(a, b) == True{} : Bool}, +bc: {Nat.is_ge(b, c) == True{} : Bool}) -> {Nat.is_ge(a, c) == True{} : Bool}:
   match a b c:
@@ -79,7 +71,6 @@ def tc.ge_trans(a: Nat, b: Nat, c: Nat, +ab: {Nat.is_ge(a, b) == True{} : Bool},
     case 1n+p 1n+q 1n+r:
       tc.ge_trans(p, q, r, ab, bc)
 
-# b at or above p and below x: p is below x
 def tc.ge_lt(b: Nat, p: Nat, x: Nat, +bp: {Nat.is_ge(b, p) == True{} : Bool}, +bx: {Nat.is_lt(b, x) == True{} : Bool}) -> {Nat.is_lt(p, x) == True{} : Bool}:
   match b p x:
     case _ _ 0n:
@@ -124,11 +115,9 @@ def tc.nlt_go(+a: Nat, +b: Nat, +c: Nat, d: Bool, +ed: {Nat.is_lt(c, b) == d : B
     case False{}:
       {==}
 
-# a below c and a not below b: c not below b
 def tc.nlt_up(+a: Nat, +b: Nat, +c: Nat, +ac: {Nat.is_lt(a, c) == True{} : Bool}, +nab: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_lt(c, b) == False{} : Bool}:
   tc.nlt_go(a, b, c, Nat.is_lt(c, b), {==}, ac, nab)
 
-# a kept node's key is x or more
 def tc.kept_ge(+e: Tr.Ent, +x: Nat, c: Bool, +ec: {Nat.is_eq(Tr.Ent.k(e), x) == c : Bool}, +h: {Bool.or(c, Bool.not(Nat.is_lt(Tr.Ent.p(e), x))) == True{} : Bool}, +pk: {Nat.is_lt(Tr.Ent.p(e), Tr.Ent.k(e)) == True{} : Bool}) -> {Nat.is_lt(Tr.Ent.k(e), x) == False{} : Bool}:
   match c:
     case True{}:
@@ -146,8 +135,6 @@ def pd.lt_add2(n: Nat) -> {Nat.is_lt(n, 2n+n) == True{} : Bool}:
     case 1n+p:
       pd.lt_add2(p)
 
-# a list with no key x and every parent at most b below x has no node a
-# delete of x may remove
 def tc.fx_nil(t: List<&2, Tr.Ent>, +x: Nat, +b: Nat, +nk: {LALogic.tc.nokey(t, x) == True{} : Bool}, +pb: {LALogic.tc.ple(t, b) == True{} : Bool}, +bx: {Nat.is_lt(b, x) == True{} : Bool}) -> {LALogic.tc.fx(t, x) == Nil{} : List<&2, Tr.Ent>}:
   match t:
     case Nil{}:

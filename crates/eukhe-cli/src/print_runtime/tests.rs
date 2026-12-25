@@ -145,7 +145,6 @@ async fn a_print_run_sends_no_request_after_its_final_answer() {
   let dir = tempfile::TempDir::new().expect("tempdir");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // The keep window leaves the seed turn before the cut.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({
@@ -175,8 +174,6 @@ async fn a_print_run_sends_no_request_after_its_final_answer() {
   let (failure, result, provider) = run_in(dir.path(), storage, &script, &[&seed, &probe]).await;
   assert_eq!(failure, None);
   assert_eq!(final_answer(&result).as_deref(), Some("recovered reply"));
-  // The session is closed: a request it started after the answer would
-  // have been counted by now.
   assert_eq!(provider.call_count(), 4);
 }
 
@@ -233,9 +230,6 @@ async fn a_dropped_truncated_reply_is_no_result_and_has_no_warning() {
   );
 }
 
-/// An idle wait that outlives a zero wait limit stops at the limit instead
-/// of waiting for the held turn: the post-deadline sample still sees the
-/// conversation busy and gives up with the pending-work facts.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_idle_wait_that_outlives_the_limit_gives_up_at_the_limit() {
   let dir = tempfile::TempDir::new().expect("tempdir");
@@ -299,16 +293,11 @@ async fn an_idle_wait_that_outlives_the_limit_gives_up_at_the_limit() {
   close(opened).await;
 }
 
-/// The wait for background work ends at the deadline of the session's time
-/// budget: no woken turn can work past it, so the run ends there. Before,
-/// a job that outlived the budget held the run until the job settled or
-/// the wait limit (an hour by default) elapsed.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
   let dir = tempfile::TempDir::new().expect("tempdir");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // The `bash` call detaches its script after 500 ms.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "toolBlockingBudgetMs": 500 }).to_string(),
@@ -337,7 +326,6 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
   let watch = RunWatch::start(&opened, &conversation, cx)
     .await
     .expect("the run watch starts");
-  // The turn ends with the job running: a zero wait limit returns at once.
   let mut options = run_options(dir.path(), &["Run the build."]);
   options.config.wait_limit = std::time::Duration::ZERO;
   let ended = drive_prompts(&opened, &conversation, &watch, &options, cx)
@@ -350,8 +338,6 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
       ..
     }
   ));
-  // A time limit below the floor of one request (B17): `limit` writes it
-  // as a run whose time is nearly spent.
   opened
     .session
     .budget()
@@ -376,8 +362,6 @@ async fn the_wait_for_background_work_ends_at_the_time_budgets_deadline() {
   else {
     panic!("the job outlives the budget: {settled:?}");
   };
-  // The answer came before the budget, not from its reserve: the budget
-  // ended the run unanswered.
   let exit = run_exit(
     &opened,
     &conversation,
@@ -420,7 +404,6 @@ async fn a_final_answer_with_a_job_running_at_the_budget_deadline_exits_zero() {
   let dir = tempfile::TempDir::new().expect("tempdir");
   let agent_dir = dir.path().join("agent");
   std::fs::create_dir_all(&agent_dir).expect("agent dir");
-  // The `bash` call detaches its script after 500 ms.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({ "toolBlockingBudgetMs": 500 }).to_string(),
@@ -456,8 +439,6 @@ async fn a_final_answer_with_a_job_running_at_the_budget_deadline_exits_zero() {
   let watch = RunWatch::start(&opened, &conversation, cx)
     .await
     .expect("the run watch starts");
-  // The final answer ends the turn with the job running: a zero wait
-  // limit returns at once; the time budget then ends the wait.
   let mut options = run_options(dir.path(), &["Run the build."]);
   options.config.wait_limit = std::time::Duration::ZERO;
   drive_prompts(&opened, &conversation, &watch, &options, cx)
@@ -558,8 +539,6 @@ async fn a_parked_run_exits_one_and_says_until_when() {
   };
   let script = serde_json::json!({ "responses": [] });
   let (session, provider) = faux_session(dir.path(), &script, storage).await;
-  // The provider behaviors (the quota park among them) a session gets on
-  // its own model collection; the faux collection is supplied, so install them.
   let _runtime = eukhe_core::durable::ProviderRuntime::install(
     &session.deps().models,
     session.deps(),
@@ -629,7 +608,6 @@ async fn a_failed_session_command_stops_the_prompt_loop() {
   .await;
   let error = failure.expect("the command failed");
   assert_ne!(error, "");
-  // The later prompt never ran: the failure row is the terminal entry.
   let primary = result.primary.expect("the failure row");
   assert_eq!(
     primary,
@@ -721,8 +699,6 @@ fn image_prompts_carry_the_text_then_the_images() {
   );
 }
 
-// --- print-mode MCP wiring (TS `createAgentSessionServices` parity) ---
-
 #[tokio::test]
 async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
   let home = tempfile::TempDir::new().unwrap();
@@ -749,8 +725,6 @@ async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
     vec!["fixture-echo".to_string()]
   );
   let manager = std::sync::Arc::new(std::sync::Mutex::new(built_manager));
-  // The kernel's config host request serves the declared server with
-  // the declared stdio config (registration-time integrations).
   let mut handlers = eukhe_core::kernel::shared::HostRequestHandlers::default();
   eukhe_core::mcp::McpManager::register_host_handlers(&manager, &mut handlers);
   let config = handlers.get("mcp.config").unwrap().clone();
@@ -763,8 +737,6 @@ async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
   assert_eq!(result["type"], "stdio");
   assert_eq!(result["command"], "python3");
   assert_eq!(result["args"], serde_json::json!(["echo.py"]));
-  // A settings rewrite reaches the same manager on the next refresh:
-  // the closures re-read settings per resolution.
   std::fs::write(
     agent_dir.join("settings.json"),
     serde_json::json!({
@@ -787,8 +759,6 @@ async fn print_mode_mcp_manager_serves_settings_servers_and_resolves_live() {
       vec!["second-echo".to_string()]
     );
   }
-  // The already-registered handler keeps its registration-time
-  // integrations -- the registration shape a live session dispatches.
   let result = config(eukhe_core::kernel::shared::HostRequestPayload {
     data: serde_json::json!({ "server": "fixture-echo" }),
     cell_source_code: None,
@@ -856,7 +826,6 @@ fn print_mode_mcp_manager_resolves_declared_catalog_sources() {
     .find(|service| service.service_id == "my-local")
     .expect("declared source entry resolved");
   assert!(my_local.local_source);
-  // Live: dropping the declaration withdraws the entry on refresh.
   std::fs::write(agent_dir.join("settings.json"), settings(&[])).unwrap();
   manager.refresh();
   assert!(
@@ -906,8 +875,6 @@ fn print_lease_outlives_runtime_writers_on_every_return_path() {
             )
             .unwrap(),
           );
-          // An async task parked forever: only the runtime drop
-          // cancels it, and its drop unblocks the writer.
           let (cancel_tx, cancel_rx) = std::sync::mpsc::channel();
           let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
           tokio::spawn(async move {

@@ -1,7 +1,3 @@
-# eukhe: the laws of area cron_file: the entry (bend/ffi_cron_file.bend)
-# answers the passes of laws/cron_file/pass.bend on the store's clock, and
-# refuses every other input
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -11,11 +7,6 @@ import ../../bend/wire.bend as Wr
 import ../base.bend as LawsBase
 import ../cron.bend as Cron
 import ./pass.bend as CronFile
-
-# The entry's wire
-# ----------------
-# The spellers and the reader are the entry's grammar written with the
-# wire primitives and the spellers of laws/cron.bend alone.
 
 def spell_slot(x: CF.Slot, rest: String) -> String:
   match x:
@@ -39,7 +30,6 @@ def spell_pin(x: CF.Pin, rest: String) -> String:
 def spell_slots(js: List<&2, CF.Slot>, rest: String) -> String:
   Wr.put_list(~CF.Slot, ~spell_slot, js, rest)
 
-# the request Rust writes for a
 def spell_pass(a: CF.Pass) -> String:
   match a:
     case CF.PassTake{js, cs, d, n}:
@@ -96,7 +86,6 @@ def pins_fit(cs: List<&2, CF.Pin>) -> Bool:
     case c <> t:
       Bool.and(pin_fit(c), pins_fit(t))
 
-# every number of a fits the wire: each count, key, fact and time
 def pass_fits(a: CF.Pass) -> Bool:
   match a:
     case CF.PassTake{+js, +cs, d, n}:
@@ -119,7 +108,6 @@ def spell_closed(x: CF.Closed) -> String:
     case CF.Closed{ks, fs}:
       spell_keeps(ks, Wr.put_list(~CS.Fin, ~Cron.spell_fin, fs, ""))
 
-# the reply to a: the decision of the spec, on the store's clock
 def spell_answer(a: CF.Pass) -> String:
   match a:
     case CF.PassTake{js, cs, d, n}:
@@ -128,8 +116,6 @@ def spell_answer(a: CF.Pass) -> String:
       spell_swept(CronFile.recover_all_spec(js, cs))
     case CF.PassFinish{js, cs, r, b, n}:
       spell_closed(CronFile.finish_all_spec(Cron.minute_spec(), js, cs, r, b, n))
-
-# Reader: the requests the entry accepts
 
 def read_slot.fact(k: Nat, r: Wr.Dec<CS.Fact>) -> Wr.Dec<CF.Slot>:
   match r:
@@ -326,29 +312,19 @@ def read_pass.whole(r: Wr.Dec<CF.Pass>) -> Maybe<&2, CF.Pass>:
     case Wr.Bad{}:
       None{}
 
-# the request s is, when s is exactly one request
 def read_pass(s: String) -> Maybe<&2, CF.Pass>:
   read_pass.whole(read_pass.go(Wr.get_nat(s)))
 
-# Laws
-# ----
-
-# LAW cron_file_entry_answers: on every request Rust writes whose numbers fit the wire, the entry answers the spec's pass on the store's clock (a minute is 60000 ms)
-# EXCLUDES: a misread record, count or time, a reply in another order, a pass other than the spec's
 law cron_file_entry_answers:
   for +a: CF.Pass
   for fits: {pass_fits(a) == True{} : Bool}
   {FF.ffi(spell_pass(a)) == spell_answer(a) : String}
 
-# LAW cron_file_entry_malformed_exact: every input that is not exactly one request (input left over after it included) gets exactly the error form 'E ', then "cron_file: malformed request"
-# EXCLUDES: a default pass on a malformed or truncated request
 law cron_file_entry_malformed_exact:
   for +s: String
   for no: {read_pass(s) == None{} : Maybe<&2, CF.Pass>}
   {FF.ffi(s) == SCon{'E', SCon{' ', "cron_file: malformed request"}} : String}
 
-# LAW cron_file_entry_example: anchor: the strings Rust sends: a claim pass over two due jobs, one named by a claim record (rolled) and one not (claimed); a recovery that clears the claim of a dead process and keeps a record it cannot read; a finish step that drops the dispatch's claim record and counts a good run; a request with input left over is refused
-# EXCLUDES: replies spelled in another order, a claim on a job a claim record names
 law cron_file_entry_example:
   {FF.ffi("0,2,5,0,1,6,1,10,0,7,0,1,6,1,10,0,1,1,7,10,10,") == "2,2,1,16,1,1,16," : String} &
   {FF.ffi("1,1,5,0,1,6,1,10,0,2,0,1,5,1,T1,") == "2,FT1,1,0,1,10," : String} &
@@ -356,8 +332,6 @@ law cron_file_entry_example:
   {read_pass("2,1,5,0,1,6,1,10,0,2,0,1,5,T1,TF10,x") == None{} : Maybe<&2, CF.Pass>} &
   {FF.ffi("2,1,5,0,1,6,1,10,0,2,0,1,5,T1,TF10,x") == "E cron_file: malformed request" : String}
 
-# LAW cron_file_entry_fits_example: anchor: a request whose numbers fit the wire exists, so cron_file_entry_answers speaks of something
-# EXCLUDES: a vacuous cron_file_entry_answers
 law cron_file_entry_fits_example:
   exs a: CF.Pass
   {pass_fits(a) == True{} : Bool}

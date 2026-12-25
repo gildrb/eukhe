@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_stale_mark_unshown
-#
-# PROOF: the mark's state is not the state now: the model's first stage answers
-# unshown.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

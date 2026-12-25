@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_idle_step_refused
-# An event read whole runs the model's step, whose reply is no error form
-# (LA.ri.reply_ok); every other input keeps the state and answers the
-# malformed event.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi

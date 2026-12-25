@@ -1,55 +1,34 @@
 use crate::wire::{Reader, WireError, Writer};
 use crate::{Entry, Error};
 
-/// A submission's lifecycle: its type, its status and its entry ids (`Sb.Sub`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Sub {
-  /// An input admitted but not in the transcript yet.
   InputQueued,
-  /// An input placed at its user entry.
   InputPlaced { entry: u64 },
-  /// An input answered by the `answer` entry.
   InputAnswered { entry: u64, answer: u64 },
-  /// An input settled without an answer, at its user entry when it was
-  /// placed.
   InputUnanswered { entry: Option<u64> },
-  /// A passive write admitted but not appended yet.
   WriteQueued,
-  /// A passive write appended at `entry`.
   WriteDone { entry: u64 },
-  /// A passive write settled without being placed.
   WriteUnanswered,
 }
 
-/// A staged change (`Sb.Change`); an unanswered settlement's reason and
-/// detail stay with the caller.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Change {
-  /// Place a queued submission at `entry`.
   Place { entry: u64 },
-  /// Answer a placed input with the `answer` entry.
   Answer { answer: u64 },
-  /// Settle the submission unanswered.
   Unanswered,
 }
 
-/// Why a change is refused (`Sb.Why`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-  /// The submission is not queued.
   NotQueued,
-  /// The submission is not a placed input.
   NotPlacedInput,
 }
 
-/// The outcome of a change (`Sb.Out`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Out {
-  /// The submission stays as it is.
   Stays,
-  /// The submission moves to this lifecycle.
   Moves(Sub),
-  /// The change does not apply.
   Refused(Why),
 }
 
@@ -88,16 +67,7 @@ fn get_sub(reply: &mut Reader<'_>) -> Result<Sub, WireError> {
   })
 }
 
-/// The outcome of `change` on `sub` (`Sb.step`): a settled submission
-/// stays; placing moves a queued input to placed and a queued write to
-/// done; an answer moves a placed input to answered; settling unanswered
-/// moves any unsettled input or write to unanswered, an input keeping its
-/// user entry; anything else is refused.
-///
 /// # Errors
-///
-/// [`Error::Wire`] when an entry id is past [`crate::wire::NAT_MAX`]; else
-/// only from an inconsistent build (see [`crate::expect_core`]).
 pub fn step(sub: Sub, change: Change) -> Result<Out, Error> {
   let mut request = Writer::new();
   put_sub(&mut request, sub);

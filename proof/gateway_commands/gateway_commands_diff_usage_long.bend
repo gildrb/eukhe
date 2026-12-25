@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_diff_usage_long
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); two words or more get the usage line, whether the first is `all` or not (case by case).
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

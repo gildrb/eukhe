@@ -3,29 +3,19 @@ use std::f32::consts::PI;
 use rustfft::num_complex::Complex;
 use rustfft::FftPlanner;
 
-/// The sample rate Whisper hears.
 pub(crate) const SAMPLE_RATE: u32 = 16_000;
-/// The samples of one window (30 s).
 pub(crate) const WINDOW_SAMPLES: usize = 480_000;
-/// The mel bands of a frame.
 pub(crate) const MEL_BANDS: usize = 80;
-/// The frames of one window.
 pub(crate) const FRAMES: usize = 3_000;
 const FFT_SIZE: usize = 400;
 const HOP: usize = 160;
-/// The frequency bins of one frame's spectrum.
 pub(crate) const FREQUENCY_BINS: usize = FFT_SIZE / 2 + 1;
 const MAX_FREQUENCY: f64 = 8_000.0;
-/// The width of one frequency bin: `SAMPLE_RATE / FFT_SIZE` hertz.
 const BIN_HERTZ: f64 = 40.0;
 
-/// The `[MEL_BANDS, FRAMES]` log-mel features (row-major) of the first
-/// 30 s of `samples` (16 kHz), zero-padded when shorter.
 pub(crate) fn log_mel(samples: &[f32], filters: &[[f32; FREQUENCY_BINS]]) -> Vec<f32> {
   let clip = &samples[..samples.len().min(WINDOW_SAMPLES)];
   let half = FFT_SIZE / 2;
-  // The window zero-padded to 30 s, then reflect-padded by half a frame
-  // at both ends (`center=True`, `pad_mode="reflect"`).
   let mut padded = vec![0.0_f32; WINDOW_SAMPLES + FFT_SIZE];
   padded[half..half + clip.len()].copy_from_slice(clip);
   for offset in 1..=half {
@@ -66,9 +56,6 @@ pub(crate) fn log_mel(samples: &[f32], filters: &[[f32; FREQUENCY_BINS]]) -> Vec
   features
 }
 
-/// The `[MEL_BANDS, FREQUENCY_BINS]` slaney mel filterbank (row-major)
-/// over 0..8 kHz with slaney area normalization (librosa's default, the
-/// filters Whisper was trained with).
 pub(crate) fn mel_filters() -> Vec<[f32; FREQUENCY_BINS]> {
   let mel_max = hertz_to_mel(MAX_FREQUENCY);
   #[allow(

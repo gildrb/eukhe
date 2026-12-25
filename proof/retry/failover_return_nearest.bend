@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW failover_return_nearest
-# A switch to a provider the request tried is no fresh pick (whose
-# provider was not tried), so it is the return pick (LW.fw.split) over the
-# chain order after the provider that just failed; that order ranks each
-# of its providers at its rs.rank (LW.fw.order_ranked) and holds x
-# (LW.fw.order_mem); a return to x may go out by the model's test exactly
-# when R3's (LW.fw.return_wait); the return pick is no later than any
-# provider of it a return may go to (LW.fw.back_nearest).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

@@ -10,11 +10,8 @@ use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::UserContent;
 use serde_json::Value;
 
-/// How many entries one page of the count reads.
 const PAGE: usize = 64;
 
-/// The `interruptedRun` a reopen carries: what happened, and the
-/// declaration's identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Interrupted {
   cause: String,
@@ -22,7 +19,6 @@ pub(super) struct Interrupted {
 }
 
 impl Interrupted {
-  /// The declaration in `value`.
   pub(super) fn parse(value: &Value) -> anyhow::Result<Self> {
     let field = |key: &str| {
       value
@@ -38,7 +34,6 @@ impl Interrupted {
   }
 }
 
-/// The display row of a reopen that did `next`.
 fn notice(cause: &str, next: Reopened) -> String {
   match next {
         Reopened::Continue { n } => format!(
@@ -50,24 +45,18 @@ fn notice(cause: &str, next: Reopened) -> String {
     }
 }
 
-/// The harness continuation of a turn the supervisor interrupted.
 fn continuation(cause: &str) -> String {
   format!(
         "{cause}; Eukhe restarted the session worker, which stopped this turn mid-run. Continue the user's latest request from where it stopped. A tool call that was running when the worker stopped may or may not have taken effect: check its result or the state it changes before running it again. The final answer says the session worker was restarted."
     )
 }
 
-/// What one entry is to the count.
 enum Counted {
-  /// No input.
   Other,
-  /// A restart continuation.
   Continuation,
-  /// An input of another origin: the turn starts there.
   TurnStart,
 }
 
-/// What `entry` is to the count.
 fn counted(entry: &EntryRecord) -> SessionResult<Counted> {
   if entry.kind != USER_ENTRY.kind() {
     return Ok(Counted::Other);
@@ -82,8 +71,6 @@ fn counted(entry: &EntryRecord) -> SessionResult<Counted> {
   })
 }
 
-/// The automatic continues this turn made: the restart continuations since
-/// the conversation's last input of another origin.
 async fn continues_made(main: &Conversation, cx: &Context) -> SessionResult<u64> {
   let mut made = 0;
   let mut pages = main.entry_pages(ConversationEntryQuery::default(), PAGE, cx);
@@ -99,11 +86,6 @@ async fn continues_made(main: &Conversation, cx: &Context) -> SessionResult<u64>
   Ok(made)
 }
 
-/// Go on with the turn the supervisor interrupted: write the row that says
-/// what happened and, below the cap, submit the continuation (queued input
-/// that took the session first drives the turn instead). Request ids are
-/// the declaration's, so a replayed declaration writes one row and one
-/// continuation.
 pub(super) async fn resume(
   main: &Conversation,
   interrupted: &Interrupted,

@@ -8,26 +8,15 @@ description = "Session supervisor, worker processes, and wire protocol."
 
 [dependencies]
 eukhe-types = { path = "../eukhe-types" }
-# The compiled Bend core: the orphan exit and the restart budget.
 eukhe-bend = { path = "../eukhe-bend" }
 eukhe-theme = { path = "../eukhe-theme" }
-# The build identity the supervisor's hello reports (`runtime.buildId`).
 eukhe-build-info = { path = "../eukhe-build-info" }
 eukhe-core = { path = "../eukhe-core" }
 eukhe-docs = { path = "../eukhe-docs" }
-# The session worker hosts the eukhe agent on the durable Harness
-# (`eukhe-durable`, the pi-durable port) with `eukhe-ai` models and
-# `eukhe-chord` contexts/JSON.
 eukhe-durable = { path = "../eukhe-durable" }
 eukhe-chord = { path = "../eukhe-chord" }
 eukhe-ai = { path = "../eukhe-ai" }
-# The session model's tokenizer: the context usage the clients show, the
-# session stats, and a streaming answer's output tokens
-# (`message_update.outputTokens`) count real tokens.
 eukhe-tokens.workspace = true
-# `eukhe-daemon tiny-worker`: the shared tiny-model worker its sessions
-# spawn runs this binary too (the ONNX engine, run-time dlopen), so the
-# daemon binary alone is a complete engine image.
 eukhe-tiny = { path = "../eukhe-tiny" }
 eukhe-tiny-onnx = { path = "../eukhe-tiny-onnx" }
 anyhow = { workspace = true }
@@ -40,22 +29,15 @@ tokio-util = "0.7"
 tracing.workspace = true
 sha2 = "0.10"
 uuid = { version = "1", features = ["v4", "v7"] }
-# The binary's global allocator (see the workspace manifest).
 mimalloc.workspace = true
 
 [dev-dependencies]
 filetime = "0.2"
 tempfile = "3"
 socket2 = "0.6"
-# The supervisor property suite draws sibling rosters for the live
-# rename ladder; the plain std features are enough (no fork/timeout).
 proptest = { workspace = true }
 url = "2"
-# `test-util` (tokio time pause) is test-only: the mutation-drain latch test
-# drives real timeouts through the paused clock.
 tokio = { workspace = true, features = ["test-util"] }
-# The e2e `Daemon` guard pins and kills the supervisor's process tree
-# (pidfd, process groups) and waits on the pidfds.
 rustix = { version = "1", features = ["process", "event"] }
 
 [[bin]]

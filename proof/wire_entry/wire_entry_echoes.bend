@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW wire_entry_echoes
-#
-# PROOF: each field's reader reads the spec's decimal spelling back and
-# leaves the rest (LAWireDec.wdec.reads_nat, wire_u32_reads_decimal,
-# LAWireDec.wdec.reads_bool, wire_str_reads_decimal,
-# wire_nats_reads_decimal), so the entry reads the whole request with
-# nothing left and writes the values again; each writer writes the spec's
-# spelling (LAWireDec.wdec.nat, LAWireDec.wdec.u32, LAWireDec.wdec.bool,
-# wire_str_decimal, wire_nats_decimal).
-
 import Base
 import ../../bend/ffi_wire.bend as FW
 import ../../bend/wire.bend as Wr

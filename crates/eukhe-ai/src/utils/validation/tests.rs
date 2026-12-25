@@ -30,7 +30,6 @@ fn tool_call(arguments: JsonValue) -> ToolCall {
   }
 }
 
-/// `createToolCallWithPlainSchema(schema, value)`.
 fn create_tool_call_with_plain_schema(schema: JsonValue, value: JsonValue) -> (Tool, ToolCall) {
   let mut parameters = json!({ "type": "object", "properties": {}, "required": ["value"] });
   parameters["properties"]["value"] = schema;
@@ -39,10 +38,6 @@ fn create_tool_call_with_plain_schema(schema: JsonValue, value: JsonValue) -> (T
   (tool(parameters), tool_call(arguments))
 }
 
-/// JS-only: the TS replaces `globalThis.Function` to force `TypeBox`'s
-/// interpreted fallback. Rust has no code generation; the observable
-/// equivalent is that the `Type.Object` schema converts and passes under both
-/// evaluators the port carries (compiled and interpreted).
 #[test]
 fn still_validates_when_function_constructor_is_unavailable() {
   let parameters = Type::object([("count", Type::number())]);
@@ -64,8 +59,6 @@ fn still_validates_when_function_constructor_is_unavailable() {
   );
 }
 
-/// The caller-stack path a refused validation thread falls back to answers
-/// exactly like the validation thread, for a pass and a refusal.
 #[test]
 fn the_inline_fallback_validates_like_the_validation_thread() {
   let tool = tool(Type::object([("count", Type::number())]));
@@ -194,9 +187,6 @@ fn still_coerces_nullable_unions_when_the_original_value_does_not_match_any_arm(
   );
 }
 
-/// The TS also runs `TypeBox`'s generated code (`new Function(Compile(..).Code())`)
-/// because its CSP test pins the interpreted fallback; the Rust equivalent
-/// checks the compiled validator directly.
 #[test]
 fn accepts_null_for_nullable_array_schemas_with_items() {
   let (tool, call) = create_tool_call_with_plain_schema(
@@ -254,10 +244,6 @@ fn validate_tool_call_reports_unknown_tools() {
   assert_eq!(error.to_string(), "Tool \"missing\" not found");
 }
 
-/// A `$ref` cycle that never consumes the value overflows V8's stack in the
-/// TS; the port reports the same `RangeError` after its 512 levels instead
-/// of crashing, whatever stack the caller has: here a 256 KiB one, far
-/// below what those levels need.
 #[test]
 fn self_referencing_ref_cycles_throw_range_error() {
   let error = std::thread::Builder::new()
@@ -278,9 +264,6 @@ fn self_referencing_ref_cycles_throw_range_error() {
   );
 }
 
-/// `TypeBox` compiles `pattern` at build time, so an invalid pattern throws V8's
-/// `SyntaxError` (`Invalid regular expression: /(/u: Unterminated group`); the
-/// port keeps the class and prefix, with the regex engine's reason.
 #[test]
 fn invalid_patterns_throw_syntax_error() {
   let (tool, call) =

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cow_entry_left_over
-# The entry reads the three contents back with the input after them
-# (cse.rt_get); that input is not empty, so they are not the whole input
-# (Wr.end is String.is_empty).
-
 import Base
 import ../../bend/ffi_sandbox.bend as FSb
 import ../../bend/wire.bend as Wr

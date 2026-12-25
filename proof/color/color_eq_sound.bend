@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW color_eq_sound: the three channel tests hold, and
-# two U32 that compare equal are one value (LCl.cl.eq)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../laws/color/math.bend as Color

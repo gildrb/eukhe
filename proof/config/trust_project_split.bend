@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW trust_project_split
-# The items of two runs of keys are the items of each; the values that
-# apply of two runs of items are those of the first over nothing, then
-# those of the second over the global values. Inductions on the first run.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
@@ -14,7 +9,6 @@ def pts.item(s: Cf.Scope, k: Nat, v: Nat, a: List<&2, Cf.Item>, b: List<&2, Cf.I
     case Cf.GlobalOnly{}:
       {==}
 
-# the items of two runs of keys are the items of each
 def pts.items(xs: List<&2, Cf.PKey>, +ys: List<&2, Cf.PKey>) -> {Cf.items(List.append(&2, Cf.PKey, xs, ys)) == List.append(&2, Cf.Item, Cf.items(xs), Cf.items(ys)) : List<&2, Cf.Item>}:
   match xs:
     case Nil{}:
@@ -32,7 +26,6 @@ def pts.guard(b: Bool, e: Cf.Entry, a: List<&2, Cf.Entry>, c: List<&2, Cf.Entry>
     case False{}:
       {==}
 
-# the values of two runs of items
 def pts.eff(+t: Cf.Trust, +g: List<&2, Cf.Entry>, a: List<&2, Cf.Item>, +b: List<&2, Cf.Item>) -> {Cf.effective(t, g, List.append(&2, Cf.Item, a, b)) == List.append(&2, Cf.Entry, Cf.effective(t, Nil{}, a), Cf.effective(t, g, b)) : List<&2, Cf.Entry>}:
   match a:
     case Nil{}:

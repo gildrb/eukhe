@@ -30,8 +30,6 @@ pub use options::google_thinking_budget;
 pub(crate) use options::{pi_headers, simple_request_options, GoogleRequestOptions};
 pub(crate) use stream::{run_google_stream, GENERATIVE_AI, VERTEX};
 
-/// Thinking level for Gemini 3 models: mirrors Google's `ThinkingLevel`
-/// enum values (TS `GoogleApiThinkingLevel`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 pub enum GoogleApiThinkingLevel {
   #[serde(rename = "THINKING_LEVEL_UNSPECIFIED")]
@@ -47,7 +45,6 @@ pub enum GoogleApiThinkingLevel {
 }
 
 impl GoogleApiThinkingLevel {
-  /// The wire value.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -60,8 +57,6 @@ impl GoogleApiThinkingLevel {
   }
 }
 
-/// TS `ResolvedGoogleThinkingLevel = Exclude<ThinkingLevel, "xhigh" | "max">`.
-/// Discriminants are the four level tags of the compiled Google budget rule.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ResolvedGoogleThinkingLevel {
   Minimal = 0,
@@ -71,7 +66,6 @@ pub enum ResolvedGoogleThinkingLevel {
 }
 
 impl ResolvedGoogleThinkingLevel {
-  /// The pi level name.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -83,17 +77,11 @@ impl ResolvedGoogleThinkingLevel {
   }
 }
 
-/// Resolve a supported pi level or model-specific Google mapping to a
-/// standard Google level.
-///
 /// # Errors
-///
-/// When the model maps `level` to a value that is not a standard Google level.
 pub fn resolve_google_thinking_level(
   model: &Model,
   level: ThinkingLevel,
 ) -> Result<ResolvedGoogleThinkingLevel, Thrown> {
-  // `undefined` when the key is absent, `null` when mapped to null.
   let default = Cow::Borrowed(level.as_str());
   let (resolved, mapped) = match thinking_level_map(model)
     .and_then(|map| map.get(&ModelThinkingLevel::from(level)))
@@ -120,17 +108,11 @@ pub fn resolve_google_thinking_level(
   }
 }
 
-/// Whether this model uses Gemini's discrete `thinkingLevel` control instead
-/// of the token-based `thinkingBudget` control: the quirks rulebook's
-/// `google_thinking_level`; a model the rulebook does not name takes the
-/// budget control. Supported levels come from the model's
-/// `thinkingLevelMap`; this only selects the Google wire format.
 #[must_use]
 pub fn uses_google_thinking_level(model: &Model) -> bool {
   eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_thinking_level(), false)
 }
 
-/// TS `toGoogleThinkingLevel`.
 #[must_use]
 pub const fn to_google_thinking_level(
   level: ResolvedGoogleThinkingLevel,
@@ -143,13 +125,7 @@ pub const fn to_google_thinking_level(
   }
 }
 
-/// TS `getDisabledGoogleThinkingConfig`: the `ThinkingConfig` that turns
-/// thinking off (or as low as the model allows). A zero budget sends no
-/// thought summaries (`includeThoughts: false`).
-///
 /// # Errors
-///
-/// When the fallback level has an unsupported mapping.
 pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, Thrown> {
   if let Some(fallback) = uses_google_thinking_level(model)
     .then(|| clamp_thinking_level(model, ModelThinkingLevel::Off).reasoning())
@@ -161,33 +137,11 @@ pub fn get_disabled_google_thinking_config(model: &Model) -> Result<JsonValue, T
   Ok(json!({ "includeThoughts": false, "thinkingBudget": 0 }))
 }
 
-/// Determines whether a streamed Gemini `Part` should be treated as
-/// "thinking".
-///
-/// Protocol note (Gemini / Vertex AI thought signatures):
-/// - `thought: true` is the definitive marker for thinking content (thought
-///   summaries).
-/// - `thoughtSignature` is an encrypted representation of the model's
-///   internal thought process used to preserve reasoning context across
-///   multi-turn interactions. It can appear on ANY part type (text,
-///   functionCall, etc.); it does NOT indicate the part itself is thinking.
-/// - For non-functionCall responses, the signature appears on the last part
-///   for context replay.
-/// - When persisting/replaying model outputs, signature-bearing parts must be
-///   preserved as-is; do not merge/move signatures across parts.
-///
-/// See: <https://ai.google.dev/gemini-api/docs/thought-signatures>
 #[must_use]
 pub fn is_thinking_part(thought: Option<&JsonValue>, _thought_signature: Option<&str>) -> bool {
   thought == Some(&JsonValue::Bool(true))
 }
 
-/// Retain thought signatures during streaming.
-///
-/// Some backends only send `thoughtSignature` on the first delta for a given
-/// part/block; later deltas may omit it. This keeps the last non-empty
-/// signature for the current block. It does NOT merge or move signatures
-/// across distinct response parts.
 #[must_use]
 pub fn retain_thought_signature(
   existing: Option<String>,
@@ -199,9 +153,7 @@ pub fn retain_thought_signature(
     .or(existing)
 }
 
-/// Thought signatures must be base64 for Google APIs (`TYPE_BYTES`).
 fn is_valid_thought_signature(signature: &str) -> bool {
-  // /^[A-Za-z0-9+/]+={0,2}$/
   let body = signature.trim_end_matches('=');
   let padding = signature.len() - body.len();
   !body.is_empty()
@@ -212,19 +164,11 @@ fn is_valid_thought_signature(signature: &str) -> bool {
       .all(|byte| byte.is_ascii_alphanumeric() || byte == b'+' || byte == b'/')
 }
 
-/// Whether a model behind a Google API carries the tool-call id in its
-/// function calls and responses (and gets sanitized ids): the quirks
-/// rulebook's `google_tool_call_ids` (Gemini 3 and later, Claude, gpt-oss);
-/// a model the rulebook does not name carries none.
 #[must_use]
 pub fn requires_tool_call_id(model: &Model) -> bool {
   eukhe_bend::rules::model_facts::flag(Quirks::of(model).google_tool_call_ids(), false)
 }
 
-/// Whether a tool result's images go inside `functionResponse.parts`: the
-/// quirks rulebook's `google_multimodal_function_response` (Gemini before 3
-/// says no: its images go into a separate user turn); a model the rulebook
-/// does not name takes them inside.
 fn supports_multimodal_function_response(model: &Model) -> bool {
   eukhe_bend::rules::model_facts::flag(
     Quirks::of(model).google_multimodal_function_response(),
@@ -240,12 +184,9 @@ const JSON_SCHEMA_META_DECLARATIONS: [&str; 8] = [
   "$vocabulary",
   "$comment",
   "$defs",
-  // pre-draft-2019-09 equivalent of $defs
   "definitions",
 ];
 
-/// Strip meta-declarations from a schema object. Arrays and primitives are
-/// returned unchanged (objects nested inside arrays are not visited).
 fn sanitize_for_open_api(schema: &JsonValue) -> JsonValue {
   let JsonValue::Object(object) = schema else {
     return schema.clone();
@@ -259,23 +200,13 @@ fn sanitize_for_open_api(schema: &JsonValue) -> JsonValue {
   )
 }
 
-/// Which schema field `convert_tools` fills (TS `useParameters`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ToolSchemaField {
-  /// `parametersJsonSchema`: full JSON Schema (anyOf, oneOf, const, ...).
   ParametersJsonSchema,
-  /// Legacy `parameters` (`OpenAPI` 3.03 Schema), meta keys stripped. Needed
-  /// for Cloud Code Assist with Claude models, where the API translates
-  /// `parameters` into Anthropic's `input_schema`.
   Parameters,
 }
 
-/// Convert tools to Gemini function declarations format. `None` for an
-/// empty tool list.
-///
 /// # Errors
-///
-/// When a tool requires strict sampling that cannot be provided.
 pub fn convert_tools(
   tools: &[Tool],
   field: ToolSchemaField,
@@ -284,8 +215,6 @@ pub fn convert_tools(
   Ok(google_tools(tools, field, strict_plan)?.map(|(tools, _)| tools))
 }
 
-/// The request needs both the declarations and whether any declaration
-/// actually used strict sampling after the provider's cap.
 fn google_tools(
   tools: &[Tool],
   field: ToolSchemaField,
@@ -317,7 +246,6 @@ fn google_tools(
   Ok(Some((vec![JsonValue::Object(group)], any_strict)))
 }
 
-/// The SDK `FunctionCallingConfigMode` values pi-ai sends.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FunctionCallingConfigMode {
   Auto,
@@ -327,7 +255,6 @@ pub enum FunctionCallingConfigMode {
 }
 
 impl FunctionCallingConfigMode {
-  /// The wire value.
   #[must_use]
   pub const fn as_str(self) -> &'static str {
     match self {
@@ -339,7 +266,6 @@ impl FunctionCallingConfigMode {
   }
 }
 
-/// Map a tool choice string to Gemini `FunctionCallingConfigMode`.
 #[must_use]
 pub fn map_tool_choice(choice: &str) -> FunctionCallingConfigMode {
   match choice {
@@ -349,11 +275,7 @@ pub fn map_tool_choice(choice: &str) -> FunctionCallingConfigMode {
   }
 }
 
-/// TS `resolveGoogleFunctionCallingMode`.
-///
 /// # Errors
-///
-/// When a tool requires strict sampling that cannot be provided.
 pub fn resolve_google_function_calling_mode(
   tools: &[Tool],
   tool_choice: Option<&str>,
@@ -373,8 +295,6 @@ fn function_calling_mode(
   tool_choice: Option<&str>,
   use_strict_mode: bool,
 ) -> Option<FunctionCallingConfigMode> {
-  // JS truthiness: an empty string means no choice. Explicit none/any
-  // take precedence over strict mode; auto and no choice do not.
   let choice = tool_choice
     .filter(|choice| !choice.is_empty())
     .map(map_tool_choice);
@@ -384,11 +304,7 @@ fn function_calling_mode(
   choice
 }
 
-/// Map a Gemini `FinishReason` to a stop reason.
-///
 /// # Errors
-///
-/// `Unhandled stop reason: <reason>` for a value outside the SDK enum.
 pub fn map_stop_reason(reason: &str) -> Result<StopReason, Thrown> {
   match reason {
     "STOP" => Ok(StopReason::Stop),
@@ -413,7 +329,6 @@ pub fn map_stop_reason(reason: &str) -> Result<StopReason, Thrown> {
   }
 }
 
-/// TS `Pick<StreamOptions, "maxRetries" | "maxRetryDelayMs" | "signal">`.
 #[derive(Debug, Clone, Default)]
 pub struct GoogleRetryOptions {
   pub max_retries: Option<u32>,
@@ -421,15 +336,7 @@ pub struct GoogleRetryOptions {
   pub signal: Option<AbortSignal>,
 }
 
-/// Run a Google request with the shared provider retry policy
-/// (408/409/429/5xx with backoff, honoring retry-after). The SDK's
-/// `ApiError` has a `status` property but no `headers` property, and the
-/// retry policy only retries errors that carry both, so the error gains an
-/// undefined `headers` before it is rethrown.
-///
 /// # Errors
-///
-/// The last request error, or the retry policy's abort/cap errors.
 pub async fn retry_google_request<T, F, Fut>(
   mut request: F,
   options: Option<&GoogleRetryOptions>,
@@ -454,8 +361,6 @@ where
   .await
 }
 
-/// `if (error instanceof Error && "status" in error && !("headers" in error))
-/// error.headers = undefined`.
 fn add_missing_headers(error: Thrown) -> Thrown {
   let Some(object) = error.downcast_ref::<ErrorObject>() else {
     return error;

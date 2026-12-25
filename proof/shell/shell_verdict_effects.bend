@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shell_verdict_effects
-#
-# PROOF: by induction on the parts: a part's effects are those of the
-# same part without its own-write fact, by definition.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/shell.bend as Shell

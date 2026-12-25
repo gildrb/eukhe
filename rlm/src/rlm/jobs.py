@@ -33,12 +33,8 @@ _MESSAGE_TEXT = (
   " waiting again: the jobs keep running and their results arrive on their own."
 )
 
-# A wait asked for no length: the host caps it.
 _UNBOUNDED_MS = 2**53
 
-# A subagent's status (`rlm.collect`: queued, running, done, error,
-# cancelled; the `rlm.list_subagents` roster: running, completed, error,
-# cancelled) as a job state
 _CHILD_STATES = {
   "queued": "running",
   "running": "running",
@@ -263,16 +259,12 @@ async def _wait(
   from . import host_request
 
   wait_id = uuid.uuid4().hex
-  # targets: None waits on all work; a list (empty: only the handles)
-  # names the session jobs.
   payload: dict[str, Any] = {
     "targets": named,
     "local": ["ready" if handle._done.is_set() else "running" for handle in local],
     "timeout_s": seconds,
     "wait_id": wait_id,
   }
-  # The host task writes its frame before these FIFO-scheduled watchers run.
-  # The host owns the registration at ordered ingress, before spawning handlers.
   host = asyncio.ensure_future(host_request("jobs.wait", payload))
   watchers = {
     asyncio.ensure_future(handle._wait()): index
@@ -321,7 +313,6 @@ async def _wait(
 async def _wait_children(children: list[Any], seconds: int | None) -> Job | None:
   from . import _child_result_from_payload, _collect_target_selector, host_request
 
-  # The host caps the wait at its 30 minutes.
   timeout_ms = _UNBOUNDED_MS if seconds is None else seconds * 1000
   payload = await host_request(
     "rlm.collect",
@@ -337,8 +328,6 @@ async def _wait_children(children: list[Any], seconds: int | None) -> Job | None
   if not isinstance(entries, list) or not isinstance(arrived, list):
     raise RuntimeError("rlm.collect returned an invalid results list")
   results = [_child_result_from_payload(entry) for entry in entries]
-  # The child whose result arrived in this wait comes first; a child
-  # settled before it is the fallback.
   for result in sorted(results, key=lambda result: result.rlm_child_id not in arrived):
     if result.settled:
       return _child_job(

@@ -14,7 +14,6 @@ fn managed_model(provider: &str) -> Model {
   managed_model_with(provider, &json!({}))
 }
 
-/// [`managed_model`] with `compat` entries added.
 fn managed_model_with(provider: &str, compat: &JsonValue) -> Model {
   let mut all = json!({ "forceAdaptiveThinking": true, "supportsMidConvoEffort": true });
   for (key, value) in compat.as_object().expect("compat object") {
@@ -74,8 +73,6 @@ async fn capture(model: &Model, ctx: &JsonValue, effort: Option<&str>) -> Captur
   capture_thinking(model, ctx, true, effort).await
 }
 
-/// One request through the real param path; `thinking_enabled` false is
-/// thinking off.
 async fn capture_thinking(
   model: &Model,
   ctx: &JsonValue,
@@ -126,9 +123,6 @@ fn bound_adaptive() -> JsonValue {
   })
 }
 
-/// The first request sends its effort top-level; a later change keeps
-/// the top-level effort byte-stable and goes as a control before the turn's
-/// user message, so the earlier request's messages stay a prefix.
 #[tokio::test]
 async fn keeps_the_first_effort_top_level_and_sends_a_change_as_a_control() {
   let model = managed_model("anthropic");
@@ -178,8 +172,6 @@ async fn keeps_the_first_effort_top_level_and_sends_a_change_as_a_control() {
   );
 }
 
-/// Each recorded change replays before the reply of the request that made
-/// it; an unchanged effort sends no control.
 #[tokio::test]
 async fn replays_recorded_changes_and_skips_unchanged_efforts() {
   let model = managed_model("anthropic");
@@ -267,8 +259,6 @@ async fn sends_the_requested_effort_top_level_max() {
   sends_the_requested_effort_top_level("max").await;
 }
 
-/// No effort named leaves the API's per-model default; the reply
-/// records that none is in force.
 #[tokio::test]
 async fn an_omitted_effort_sends_none_and_still_enables_drop_block() {
   let Captured { payload, message } = capture(
@@ -305,8 +295,6 @@ async fn does_not_invent_markers_for_legacy_or_other_provider_assistants() {
   );
 }
 
-/// Haiku 5.5 turns thinking off
-/// with `disabled`, no effort, no control.
 #[tokio::test]
 async fn off_sends_disabled_thinking_on_a_model_that_accepts_it() {
   let model = managed_model_with("anthropic", &json!({ "disabledThinking": "disabled" }));
@@ -325,8 +313,6 @@ async fn off_sends_disabled_thinking_on_a_model_that_accepts_it() {
   assert_eq!(effort_messages(&payload), Vec::<JsonValue>::new());
   assert_eq!(message.provider_thinking_level.as_deref(), Some("none"));
 
-  // One effort in force (no control): still `disabled`, the top-level
-  // effort kept.
   let Captured { payload, .. } = capture_thinking(
     &model,
     &json!({ "messages": [
@@ -349,8 +335,6 @@ async fn off_sends_disabled_thinking_on_a_model_that_accepts_it() {
   assert_eq!(effort_messages(&payload), Vec::<JsonValue>::new());
 }
 
-/// Thinking `disabled` is a 400 above `high` and with a per-message control in
-/// the history; off falls back to lowest-effort adaptive.
 #[tokio::test]
 async fn off_falls_back_to_the_lowest_adaptive_effort_when_the_history_forbids_disabled() {
   let model = managed_model_with("anthropic", &json!({ "disabledThinking": "disabled" }));
@@ -392,8 +376,6 @@ async fn off_falls_back_to_the_lowest_adaptive_effort_when_the_history_forbids_d
   );
 }
 
-/// An adaptive-only model (Fable, Opus 5.x) cannot turn thinking off;
-/// off pins the lowest effort.
 #[tokio::test]
 async fn off_pins_the_lowest_effort_on_an_adaptive_only_model() {
   let Captured { payload, message } = capture_thinking(
@@ -415,7 +397,6 @@ async fn off_pins_the_lowest_effort_on_an_adaptive_only_model() {
   );
   assert_eq!(message.provider_thinking_level.as_deref(), Some("low"));
 
-  // Without the prefix binding (Opus 5): no `thinking` field at all.
   let unbound = managed_model_with(
     "anthropic",
     &json!({ "supportsThinkingBindingControls": false }),
@@ -444,8 +425,6 @@ async fn off_pins_the_lowest_effort_on_an_adaptive_only_model() {
   );
 }
 
-/// Sonnet 5.5 turns thinking off with `between_tools`, except while
-/// an `xhigh`/`max` effort is in force (a 400 there).
 #[tokio::test]
 async fn off_sends_between_tools_on_a_model_that_has_it() {
   let model = managed_model_with("anthropic", &json!({ "disabledThinking": "between-tools" }));
@@ -475,8 +454,6 @@ async fn off_sends_between_tools_on_a_model_that_has_it() {
   );
 }
 
-/// A change in a tool loop goes at the
-/// end, after the tool results, never between `tool_use` and `tool_result`.
 #[tokio::test]
 async fn a_change_in_a_tool_loop_goes_after_the_tool_results() {
   let model = managed_model("anthropic");
@@ -505,13 +482,6 @@ async fn a_change_in_a_tool_loop_goes_after_the_tool_results() {
   assert_eq!(messages[3], control("high"));
 }
 
-/// The built-in models' first request at each `--thinking` level (against
-/// a stub provider): Haiku 5.5 turns
-/// thinking off with `disabled`, Fable 5.1 pins `low`, Sonnet 5.5 sends
-/// `between_tools`, Opus 5 omits `thinking`; every other level sends its
-/// own effort top-level. Regression: every level sent effort `high`
-/// top-level with the level only in a trailing per-message control, and off
-/// sent adaptive thinking at effort low.
 #[tokio::test]
 async fn builtin_models_send_the_requested_effort_like_omp() {
   let bound = |display: bool| {
@@ -694,7 +664,6 @@ fn generates_exact_model_and_transport_gates() {
   assert_eq!(open_router["baseUrl"], "https://openrouter.ai/api");
   assert_eq!(open_router["compat"]["supportsMidConvoEffort"], true);
   assert_eq!(unsupported["compat"].get("supportsMidConvoEffort"), None);
-  // OpenRouter rejects configuration_update on Opus 5 but accepts it on Fable 5.1.
   assert_eq!(
     as_json(&builtin_model(
       "openrouter",

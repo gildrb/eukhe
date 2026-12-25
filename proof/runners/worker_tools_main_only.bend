@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW worker_tools_main_only
-
 import Base
 import ../../bend/runners.bend as Ru
 import ../../laws/runners.bend as Runners
@@ -12,7 +10,6 @@ def wt.MD(m: Maybe<&2, Ru.ToolReg>, n: Type, s: Type) -> Type:
     case Some{x}:
       s
 
-# no tool of xs is a worker tool
 def wt.none(xs: List<&2, Ru.ToolReg>) -> Bool:
   match xs:
     case Nil{}:
@@ -20,7 +17,6 @@ def wt.none(xs: List<&2, Ru.ToolReg>) -> Bool:
     case +x <> rest:
       Bool.and(Bool.not(Runners.worker_tool(x)), wt.none(rest))
 
-# no tool of a list without worker tools is one
 def wt.each(xs: List<&2, Ru.ToolReg>, i: Nat, +t: Ru.ToolReg, none: {wt.none(xs) == True{} : Bool}, at: {List.get(&2, Ru.ToolReg, xs, i) == Some{t} : Maybe<&2, Ru.ToolReg>}) -> {Runners.worker_tool(t) == False{} : Bool}:
   match xs:
     case Nil{}:

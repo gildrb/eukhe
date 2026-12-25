@@ -8,19 +8,10 @@ use nix::sys::signal::{kill, Signal};
 use nix::sys::wait::{waitpid, WaitPidFlag, WaitStatus};
 use nix::unistd::Pid;
 
-/// Set only when this binary is re-executed as the stopping child.
 const CHILD_ENV: &str = "EUKHE_SUSPEND_STOP_ONCE_CHILD";
 const RESUMED: &str = "resumed";
-/// Suspend cycles of one child. On macOS the double stop showed on every
-/// cycle; on Linux it is a race between the caller and the thread that
-/// takes the group signal, lost on a few percent of the cycles, so the
-/// child repeats the stop until a lost race is all but certain.
 const CYCLES: u32 = 200;
 
-/// The child half: a second thread makes the process multi-threaded (the
-/// TUI's shape: the loop plus its terminal reader), then the caller stops
-/// its own group `CYCLES` times and reports each continuation. A plain
-/// `cargo test` run (no `CHILD_ENV`) passes trivially.
 #[test]
 fn stop_once_child() {
   if std::env::var_os(CHILD_ENV).is_none() {
@@ -58,8 +49,6 @@ fn one_sigcont_resumes_a_stopped_process_group() {
     .spawn()
     .expect("spawn the stopping child");
   let pid = Pid::from_raw(i32::try_from(child.id()).expect("pid fits i32"));
-  // Every stop gets exactly one SIGCONT, so a doubled stop does not
-  // strand the child: it shows as more stops than cycles.
   let mut stops = 0_u32;
   let exit = loop {
     match waitpid(pid, Some(WaitPidFlag::WUNTRACED)).expect("wait for the child") {
@@ -91,8 +80,6 @@ fn one_sigcont_resumes_a_stopped_process_group() {
     stops, CYCLES,
     "the child ran past a stop or stopped again after its resume"
   );
-  // libtest's own `test stop_once_child ... ` shares the first line, so
-  // the markers are counted, not the lines.
   assert_eq!(
     output.matches(RESUMED).count(),
     usize::try_from(CYCLES).expect("cycles fit usize"),

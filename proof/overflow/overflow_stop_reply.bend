@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_stop_reply
-#
-# PROOF: a stop reply is no error, so only its usage test counts, and that is a window and the reads past it (LA.ovb.or_false drops the length arm).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

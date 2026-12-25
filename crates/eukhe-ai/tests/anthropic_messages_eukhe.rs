@@ -51,7 +51,6 @@ async fn marked_user_blocks_carry_cache_control_and_optional_marks_fill_the_rest
             { "type": "text", "text": "tail", "cache_control": { "type": "ephemeral" } }
         ] }])
   );
-  // Two message marks leave two slots: system first, then the last tool.
   assert_eq!(
     body["system"][0]["cache_control"],
     json!({ "type": "ephemeral" })
@@ -129,8 +128,6 @@ async fn a_marked_assistant_text_block_carries_cache_control() {
   );
 }
 
-/// A transcript whose leading system message has a shared `core` section
-/// and a per-session `cwd` section, then `messages`.
 fn sectioned(messages: Value) -> eukhe_types::pi_ai::TranscriptContext {
   let mut all = vec![json!({
       "role": "system",
@@ -157,7 +154,6 @@ async fn a_cache_breakpoint_sends_the_shared_prefix_as_its_own_marked_block() {
       ]),
     ),
     (
-      // OAuth: billing and identity lead, neither marked.
       "sk-ant-oat-x",
       json!([
           { "type": "text", "text": "x-anthropic-billing-header: cc_version=2.1.325.ff3; cc_entrypoint=cli; cch=00000;" },
@@ -175,14 +171,12 @@ async fn a_cache_breakpoint_sends_the_shared_prefix_as_its_own_marked_block() {
     let (_, result) = collect(stream_anthropic(&model(&json!({})), &context, options)).await;
     assert_eq!(result.stop_reason, StopReason::Stop);
     let mut body = requests(&captured).pop().expect("request").body;
-    // The attestation hashes the whole body; it is not under test here.
     if let Some(text) = body["system"][0]["text"].as_str() {
       if let Some((head, _)) = text.split_once("cch=") {
         body["system"][0]["text"] = json!(format!("{head}cch=00000;"));
       }
     }
     assert_eq!(body["system"], system, "{key}");
-    // The end mark, the prefix, the tool, the tail: all four slots.
     assert_eq!(
       body["tools"][0]["cache_control"],
       json!({ "type": "ephemeral" })
@@ -195,7 +189,6 @@ async fn the_shared_prefix_mark_outranks_the_tool_and_tail_marks() {
   let (fetch, captured) = ok_fetch();
   let mut options = options(fetch);
   options.stream.system_cache_breakpoint = Some("core".into());
-  // Two marked blocks and the end mark leave one slot: the prefix's.
   let context = sectioned(json!([{
       "role": "user",
       "content": [marked("a"), marked("b"), { "type": "text", "text": "tail" }],
@@ -255,7 +248,6 @@ async fn http_failures_record_a_provider_stream_failure_diagnostic() {
   ))
   .await;
   assert_eq!(result.stop_reason, StopReason::Error);
-  // v1.0.4 message: the SDK `APIError` text.
   assert_eq!(
     result.error_message.as_deref(),
     Some(r#"529 {"type":"error","error":{"type":"overloaded_error","message":"Overloaded"}}"#)
@@ -296,16 +288,12 @@ async fn in_stream_error_events_are_classified() {
   assert_eq!(details["providerErrorType"], json!("overloaded_error"));
 }
 
-/// Anthropic's refusal of a subscription request's client version `sent`,
-/// naming `required`.
 fn version_refusal(sent: &str, required: &str) -> String {
   format!(
     r#"{{"type":"error","error":{{"type":"invalid_request_error","message":"Claude Code {sent} does not support this model; version {required} or newer is required.","details":{{"error_code":"claude_code_version_too_old"}}}}}}"#
   )
 }
 
-/// The client version of each captured request: its User-Agent, and the
-/// version of its billing header's `cc_version=<version>.<fingerprint>;`.
 fn sent_versions(captured: &anthropic_support::Captured) -> Vec<(String, String)> {
   requests(captured)
     .iter()
@@ -344,7 +332,6 @@ async fn a_refused_client_version_sends_again_and_later_requests_keep_it() {
   let context = anthropic_support::context(&json!({
       "messages": [{ "role": "user", "content": "hi", "timestamp": 1 }]
   }));
-  // One provider's API: its requests share the learned version.
   let api = streams_sharing(ClientVersion::default());
   for _ in 0..2 {
     let mut options = ProviderStreamOptions::default();

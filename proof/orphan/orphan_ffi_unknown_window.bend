@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW orphan_ffi_unknown_window
-#
-# PROOF: the window tag reads as itself or Bad (ws_nat_read), and a tag of
-# 2 or more is no window: Bad, the malformed error form.
-
 import Base
 import ../../bend/ffi_orphan.bend as FO
 import ../../bend/wire.bend as Wr

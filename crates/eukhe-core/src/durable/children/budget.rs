@@ -14,23 +14,15 @@ use super::registry::read_children;
 use crate::durable::budget::BudgetGate;
 use crate::durable::rlm::optional;
 
-/// Conversations per page of the open's scan.
 const SCAN_PAGE_SIZE: usize = 256;
-/// The keys of a spawn's `budget` argument.
 const BUDGET_KEYS: [&str; 5] = ["cost_usd", "tokens", "time_s", "tool_calls", "requests"];
 
-/// One child its spawner named a budget for: it gets that allotment before
-/// it runs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct Allotment {
-  /// The child's durable session id: its ledger's name.
   pub(super) session_id: String,
-  /// The budget its spawner named.
   pub(super) limits: BudgetLimits,
 }
 
-/// `value` times `scale` as a whole amount of a budget; `None` when it is
-/// no number, negative, or past a budget's range.
 #[expect(
   clippy::cast_precision_loss,
   clippy::cast_possible_truncation,
@@ -44,15 +36,7 @@ fn scaled(value: &Value, scale: f64) -> Option<u64> {
     .then_some(amount as u64)
 }
 
-/// The `budget` argument of a spawn (`{cost_usd?, tokens?, time_s?,
-/// tool_calls?, requests?}`) as the limits of the child's allotment;
-/// `None` when the spawn names none (the child draws from its parent's
-/// account).
-///
 /// # Errors
-///
-/// `budget` is no object, has another key, or holds a value that is no
-/// amount.
 pub(super) fn named_budget(
   kwargs: &Map<String, Value>,
   operation: &str,
@@ -77,8 +61,6 @@ pub(super) fn named_budget(
       unsupported.join(", ")
     );
   }
-  // A scale reads a number in the caller's unit (dollars, seconds);
-  // none reads a whole count.
   let amount = |key: &str, scale: Option<f64>| {
     let Some(value) = budget.get(key).filter(|value| !value.is_null()) else {
       return Ok(None);
@@ -106,7 +88,6 @@ pub(super) fn named_budget(
   Ok((!limits.is_unlimited()).then_some(limits))
 }
 
-/// The refusal a spawn batch gets when its allotments do not fit.
 fn refusal_text(refusal: Refusal, report: &BudgetReport) -> String {
   let short = match refusal {
     Refusal::Short(dimension) => dimension.label(),
@@ -117,17 +98,12 @@ fn refusal_text(refusal: Refusal, report: &BudgetReport) -> String {
   format!("Budget: the children's allotments do not fit what is left ({short})")
 }
 
-/// The blocking part of [`allot`]: the ledger's answers are on disk when
-/// it returns. `Err` is the text the spawner reads.
 fn carve_all(gate: &BudgetGate, children: &[Allotment]) -> Result<Vec<String>, String> {
   if !gate.ledger().exists() {
-    // No account to carve from: each child gets an account of exactly
-    // the budget its spawner named.
     let own = gate.ledger().path();
     let dir = own.parent().unwrap_or_else(|| std::path::Path::new("."));
     for child in children {
       match Ledger::of(dir, &child.session_id).open_root(child.limits) {
-        // A child that already has its own budget keeps it.
         Ok(_) | Err(LedgerError::AlreadyOpen(_)) => {}
         Err(error) => return Err(error.to_string()),
       }
@@ -150,7 +126,6 @@ fn carve_all(gate: &BudgetGate, children: &[Allotment]) -> Result<Vec<String>, S
   let Err(refused) = all else {
     return Ok(carved);
   };
-  // All or none: what this batch already took goes back.
   for child in &carved {
     if let Err(error) = gate.reclaim(child, /*force*/ true) {
       tracing::warn!(%child, %error, "returning the allotment of a refused spawn batch");
@@ -159,8 +134,6 @@ fn carve_all(gate: &BudgetGate, children: &[Allotment]) -> Result<Vec<String>, S
   Err(refused)
 }
 
-/// Run a ledger operation off the session thread. A stopped task is
-/// distinct from a refusal or a ledger error returned by the operation.
 async fn ledger_task<T: Send + 'static, E: Send + 'static>(
   gate: &Arc<BudgetGate>,
   operation: impl FnOnce(&BudgetGate) -> Result<T, E> + Send + 'static,
@@ -173,8 +146,6 @@ async fn ledger_task<T: Send + 'static, E: Send + 'static>(
     .map_err(|error| SessionError::error(describe(error)))
 }
 
-/// Joining, releasing and reconciling work only on an existing account.
-/// A session without one has no members or loans to change.
 async fn with_account<T: Default + Send + 'static>(
   gate: &Arc<BudgetGate>,
   operation: impl FnOnce(&BudgetGate) -> Result<T, LedgerError> + Send + 'static,
@@ -193,17 +164,7 @@ async fn with_account<T: Default + Send + 'static>(
   .await
 }
 
-/// Makes sure every child of `children` (each one its spawner named a
-/// budget for) holds that allotment before it runs: each one this session
-/// lends nothing to yet is carved its named budget, all of them or none.
-/// Answers the children it carved.
-///
 /// # Errors
-///
-/// The allotments do not fit (`Budget: the children's allotments do not
-/// fit what is left (<dimension>)`), a named budget leaves out a dimension
-/// the account limits, or the ledger failed: nothing stays carved, and the
-/// children must not start.
 #[tracing::instrument(level = "debug", skip_all)]
 pub(super) async fn allot(
   gate: &Arc<BudgetGate>,
@@ -220,18 +181,7 @@ pub(super) async fn allot(
   .await
 }
 
-/// Before a prompt or a message reaches the existing child
-/// `child_session_id`: a child that holds no allotment of this account and
-/// is not one of its members (its last task ended and gave its budget
-/// back) joins this session's account as a shared member, so the work the
-/// words start has a budget. A child that still holds its allotment or its
-/// membership, one with a live account of its own, and a session with no
-/// budget change nothing.
-///
 /// # Errors
-///
-/// The ledger failed: the child has no budget, and the words must not be
-/// sent as work.
 pub async fn relend(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionResult<()> {
   let child = child_session_id.to_owned();
   with_account(
@@ -252,16 +202,7 @@ pub async fn relend(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionRe
   .await
 }
 
-/// The child `child_session_id`'s work ended: it gives back what it holds
-/// of this session's budget. A carved allotment is reclaimed (what it has
-/// free returns, its spend becomes this account's, what it left in flight
-/// is charged at what it held); a shared member is released (what it holds
-/// settles at what it held, and it leaves the account). A child that holds
-/// neither, and a session with no budget, change nothing.
-///
 /// # Errors
-///
-/// The ledger failed; the open's [`reconcile`] asks again.
 #[tracing::instrument(level = "debug", skip(gate))]
 pub(super) async fn give_back(gate: &Arc<BudgetGate>, child_session_id: &str) -> SessionResult<()> {
   let child = child_session_id.to_owned();
@@ -285,19 +226,7 @@ pub(super) async fn give_back(gate: &Arc<BudgetGate>, child_session_id: &str) ->
   .await
 }
 
-/// At a session's open, after its Harness is set and before it resumes:
-/// gives back ([`give_back`]) the budget of every child of this session
-/// that no task serves (no registry row of any conversation names it as
-/// spawning or running): a child carved for a spawn whose commit never
-/// landed, and a child that ended while its parent was down or crashed
-/// before its give-back. A child with a live row keeps its budget: its
-/// task's end gives it back. It must run before the Harness resumes: a
-/// spawn admitted meanwhile is carved before its row exists.
-///
 /// # Errors
-///
-/// A ledger, storage or document read failure. What stayed out is asked
-/// for again at the next open.
 #[tracing::instrument(level = "debug", skip_all)]
 pub async fn reconcile(
   gate: &Arc<BudgetGate>,

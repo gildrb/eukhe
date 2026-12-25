@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW tiny_run_entry_answers
-#
-# PROOF: the spelled outcome reads back whole with nothing left
-# (tre.seen), so the entry steps the model's run (Tn.step_run) and spells
-# its reply as sp_w_do does (tre.reply).
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../bend/ffi_tiny_run.bend as FTr

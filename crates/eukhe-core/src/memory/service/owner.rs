@@ -13,7 +13,6 @@ use super::client::{read_frame, send_frame, write_lines};
 use super::{ClientFrame, Outcome, Reply, ReplyFrame, Request, Summarizer};
 use crate::memory::view::Part;
 
-/// The largest request or reply line accepted on the socket.
 const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) struct OwnerHandle {
@@ -26,19 +25,14 @@ pub(super) struct OwnerHandle {
 
 impl Drop for OwnerHandle {
   fn drop(&mut self) {
-    // Stop serving: the connections close and their clients fail over.
     self.server.abort();
-    // The actor finishes the commands already queued, then stops; only
-    // then may another process write the files.
     let _ = self.commands.send(Command::Shutdown);
     if let Some(actor) = self.actor.take() {
-      // A panicked actor has nothing left to finish.
       let _ = actor.join();
     }
     if self.identity.is_some()
       && eukhe_types::platform::socket_identity(&self.lock) == self.identity
     {
-      // Already gone is fine: the next claimer binds a fresh one.
       let _ = std::fs::remove_file(&self.lock);
     }
   }
@@ -49,18 +43,13 @@ pub(super) enum Command {
     request: Request,
     reply: oneshot::Sender<Outcome>,
   },
-  /// Send every update from now on to `sender`, until it closes.
   Subscribe {
     sender: tokio::sync::mpsc::UnboundedSender<MemoryUpdate>,
   },
-  /// The response of node `part`'s call number `build` has started: its
-  /// prefix is cached, so the calls waiting for it may go (§3.3).
   Started {
     part: Part,
     build: u64,
   },
-  /// Node `part`'s call number `build` ended; `input` is the node's input,
-  /// which the failure cap cuts (laws/compactor.bend R10).
   Built {
     part: Part,
     build: u64,
@@ -93,8 +82,6 @@ impl OwnerHandle {
       .spawn(move || {
         let actor = match Actor::load(&actor_dir, summarizer, runtime, actor_commands) {
           Ok(actor) => {
-            // The opener waits for this; if it went away the
-            // actor still serves the socket below.
             let _ = ready_sender.send(Ok(()));
             actor
           }
@@ -130,7 +117,6 @@ impl OwnerHandle {
       .reply()
   }
 
-  /// Every update from now on, in this process.
   pub(super) fn subscribe(
     &self,
   ) -> anyhow::Result<tokio::sync::mpsc::UnboundedReceiver<MemoryUpdate>> {
@@ -143,16 +129,11 @@ impl OwnerHandle {
   }
 }
 
-/// Accept clients until the owner goes away. Every connection task lives
-/// in a `JoinSet` owned by this one: aborting the server closes them all.
 async fn serve(listener: Box<dyn TransportListener>, commands: mpsc::Sender<Command>) {
   let mut connections = tokio::task::JoinSet::new();
   loop {
-    // Reap finished connections so the set does not grow forever.
     while connections.try_join_next().is_some() {}
     let Ok(stream) = listener.accept().await else {
-      // Accept errors are transient (descriptor exhaustion, aborted
-      // handshakes); keep serving after a short pause.
       tokio::time::sleep(Duration::from_millis(100)).await;
       continue;
     };
@@ -160,12 +141,6 @@ async fn serve(listener: Box<dyn TransportListener>, commands: mpsc::Sender<Comm
   }
 }
 
-/// One client connection: JSON-line frames in, replies out by id. Its
-/// requests reach the actor in the order they arrive; each reply is
-/// awaited on its own task, so a waiting request never blocks the
-/// connection, and a cancelled one drops its wait. A `subscribe` request
-/// streams every update under its id. When the client hangs up, its
-/// pending replies are dropped.
 async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Sender<Command>) {
   let (read_half, write_half) = stream.split();
   let (replies, lines) = tokio::sync::mpsc::unbounded_channel();
@@ -178,13 +153,10 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
     while tasks.try_join_next().is_some() {}
     waits.retain(|_, wait| !wait.is_finished());
     let Some(frame) = read_frame(&mut reader, &mut line, MAX_LINE_BYTES).await else {
-      // Not a chat client: close the connection at once so a foreign
-      // prober never waits on it.
       break;
     };
     match frame {
       ClientFrame::Cancel { id } => {
-        // Dropping the reply's receiver drops the actor's waiter.
         if let Some(wait) = waits.remove(&id) {
           wait.abort();
         }
@@ -220,7 +192,6 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
         let (reply, receiver) = oneshot::channel();
         let sent = commands.send(Command::Request { request, reply });
         if sent.is_err() {
-          // The actor stopped: hang up so the client fails over.
           break;
         }
         let replies = replies.clone();
@@ -228,13 +199,11 @@ async fn serve_connection(stream: Box<dyn TransportStream>, commands: mpsc::Send
           let outcome = receiver.await.unwrap_or_else(|_| {
             Outcome::Error("the chat memory actor stopped before replying".to_string())
           });
-          // A client that went away loses only its own reply.
           let _ = send_frame(&replies, &ReplyFrame { id, outcome });
         });
         waits.insert(id, wait);
       }
     }
   }
-  // The client hung up; its pending replies have no reader.
   tasks.abort_all();
 }

@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_holds_at_or_under_secret
-#
-# PROOF: the judgment's holds is the secret test or the ancestor test of
-# the secret entries; the entry s is at or above k ++ s (pcc.under_app),
-# so the secret test holds (pri.any).
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../laws/path_policy/policy.bend as PathPolicy

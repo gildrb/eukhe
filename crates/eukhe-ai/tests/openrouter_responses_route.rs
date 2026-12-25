@@ -85,9 +85,6 @@ async fn sends_chat_models_to_responses_with_the_reasoning_summary() {
   }
 }
 
-/// Thinking off (the caller turns reasoning off) sends
-/// `reasoning: {enabled: false}`; a request that names no level and does
-/// not turn reasoning off sends no `reasoning`.
 #[tokio::test]
 async fn turns_reasoning_off_with_enabled_false() {
   for id in ["openai/gpt-5.4", "~anthropic/claude-haiku-latest"] {

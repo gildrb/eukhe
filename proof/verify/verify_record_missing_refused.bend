@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW verify_record_missing_refused
-#
-# PROOF: the revision equals itself (LA.va.eq_refl); put finds no slot where
-# nth finds none (LA.va.put_none); the refusal computes.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

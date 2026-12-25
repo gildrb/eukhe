@@ -395,8 +395,6 @@ fn a_tall_message_scrolls_before_the_selection_moves() {
       },
     })),
   });
-  // Twelve rows: the rule, the header and the blank, six of content,
-  // the scroll indicator, the hint and its blank.
   let window = |tree: &mut MemoryTreeView| {
     let rows = plain(&tree.render(&theme(), 160, &kb(), 12));
     rows[3..rows.len() - 2].to_vec()

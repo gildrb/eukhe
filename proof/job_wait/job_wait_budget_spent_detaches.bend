@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW job_wait_budget_spent_detaches
-# The open with a spelled budget is the poll at rest (JWB.jwb.open). By
-# induction on the events from a wait with 1+p ticks left: with no end
-# among them, the tick that spends the last tick of budget detaches, and
-# a detached wait answers its turn forever (JWB.jwb.final).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw

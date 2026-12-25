@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW job_wait_end_in_time_settles
-# The open with a spelled budget is the poll at rest (JWB.jwb.open). By
-# induction on the events from a wait with 1+p ticks left: fewer ticks
-# than the budget never detach, an earlier end already settled (a final
-# wait answers its turn forever: JWB.jwb.final), and the end then settles.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_job_wait.bend as FJw

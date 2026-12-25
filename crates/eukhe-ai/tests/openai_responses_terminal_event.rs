@@ -219,8 +219,6 @@ fn create_unfinished_tool_call_events() -> Vec<JsonValue> {
   ]
 }
 
-/// llama.cpp omits `output_index` from every event and sends both done
-/// events after all deltas.
 fn create_tool_calls_without_output_index_events() -> Vec<JsonValue> {
   let call = |n: &str, arguments: &str| json!({ "type": "function_call", "id": format!("fc_{n}"), "call_id": format!("call_{n}"), "name": "bash", "arguments": arguments });
   vec![
@@ -234,7 +232,6 @@ fn create_tool_calls_without_output_index_events() -> Vec<JsonValue> {
   ]
 }
 
-/// TS `processResponsesStream(events, output, stream, model)`.
 async fn process(
   events: Vec<JsonValue>,
   output: &mut AssistantMessage,
@@ -251,12 +248,6 @@ async fn process(
   .await
 }
 
-/// Process `events` and record `partial.stopReason` at every event carrying a
-/// `partial` (TS wraps `stream.push`). The partial is live, so a consumer
-/// reads it as each event arrives: the processor yields before every
-/// provider event, and `futures::join!` (unlike `tokio::join!`, which
-/// rotates) polls the producer before the consumer every round, so the
-/// consumer drains each event's pushes before the next event is processed.
 async fn process_observing_stop_reasons(
   events: Vec<JsonValue>,
   output: &mut AssistantMessage,
@@ -339,7 +330,6 @@ async fn rejects_completed_streams_whose_tool_call_never_received_output_item_do
   ));
 }
 
-// https://github.com/earendil-works/pi/issues/9974
 #[tokio::test]
 async fn rejects_parallel_tool_calls_without_output_index_instead_of_running_mixed_up_calls() {
   let model = create_model();

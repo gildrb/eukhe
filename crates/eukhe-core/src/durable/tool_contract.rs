@@ -12,18 +12,14 @@ use super::HostDeps;
 
 const INTENT_DESCRIPTION: &str = "2-6 word present-participle intent.";
 
-/// The intent parameter's name.
 const INTENT: &str = "i";
 
-/// The intent parameter: an optional string.
 fn intent() -> TSchema {
   Type::optional(Type::string_with(
     Options::new().set("description", INTENT_DESCRIPTION),
   ))
 }
 
-/// A closed object of `i` followed by the tool's own `properties`, at schema
-/// version `version`.
 pub(crate) fn parameters<'a>(
   version: u32,
   properties: impl IntoIterator<Item = (&'a str, TSchema)>,
@@ -36,12 +32,6 @@ pub(crate) fn parameters<'a>(
   )
 }
 
-/// The schema the harness sends for a tool that declares `schema`
-/// (`build` of bend/tools.bend, run as the compiled core): the core
-/// decides the parameters in order (`i` first unless the schema has it,
-/// every declared parameter kept in its place) and the version (the
-/// declared `n` of `title: "v<n>"`, else 0, at least 1). Every other key
-/// keeps its place, so building a built schema changes nothing.
 pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
   let declared = schema
     .json()
@@ -50,8 +40,6 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
     .and_then(|title| title.strip_prefix('v'))
     .and_then(|number| number.parse::<u32>().ok())
     .unwrap_or(0);
-  // The parameters as numbers: `i` is the intent's, the others 1, 2, ...
-  // in declared order.
   let names: Vec<&String> = schema
     .json()
     .get("properties")
@@ -75,7 +63,6 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
     let declared = node.get("properties").and_then(JsonValue::as_object);
     let mut sent = JsonObject::new();
     for &param in &built.params {
-      // 0 is the intent; n > 0 the n-th declared parameter.
       let name = param
         .checked_sub(1)
         .and_then(|index| usize::try_from(index).ok())
@@ -99,7 +86,6 @@ pub(crate) fn build(schema: &ToolSchema) -> ToolSchema {
 }
 
 impl HostDeps {
-  /// The calling agent's working directory, falling back to the session's.
   pub(super) fn tool_cwd(&self, agent: &Agent) -> PathBuf {
     agent
       .cwd
@@ -123,7 +109,6 @@ impl HostDeps {
   }
 }
 
-/// The model sees the text first, followed by any attached images.
 pub(super) fn output(
   text: String,
   images: impl IntoIterator<Item = ImageContent>,

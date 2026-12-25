@@ -14,14 +14,10 @@ use crate::utils::abort::registered_abort;
 use crate::utils::diagnostics::{type_error, ErrorObject, Thrown};
 use crate::utils::js::{js_to_string, js_truthy, json_stringify};
 
-/// The pinned SDK version (TS `VERSION`).
 pub(crate) const SDK_VERSION: &str = "0.129.0";
 
-/// SDK default request timeout of `beta.messages.create` in milliseconds.
 const DEFAULT_TIMEOUT_MS: f64 = 600_000.0;
 
-/// The headers the SDK sends: case-insensitive, last write wins, `null`
-/// removes and records the name (TS `buildHeaders` → `{ values, nulls }`).
 #[derive(Debug, Default, Clone)]
 pub(crate) struct HeaderBag {
   values: IndexMap<String, String>,
@@ -55,19 +51,15 @@ impl HeaderBag {
   }
 }
 
-/// How the SDK client authenticates.
 #[derive(Clone)]
 pub(crate) enum ClientAuth {
-  /// `apiKey` / `authToken` constructor options (either may be null).
   Static {
     api_key: Option<String>,
     auth_token: Option<String>,
   },
-  /// `config` with OIDC workload identity federation (token cache).
   Federation(Arc<FederationAuth>),
 }
 
-/// A constructed SDK client (TS `new PiAnthropic({...})`).
 #[derive(Clone)]
 pub(crate) struct SdkClient {
   pub(crate) base_url: String,
@@ -76,7 +68,6 @@ pub(crate) struct SdkClient {
   pub(crate) fetch: Option<FetchFunction>,
 }
 
-/// Per-request options (TS `{ signal, timeout, maxRetries: 0 }`).
 #[derive(Default)]
 pub(crate) struct RequestOptions {
   pub(crate) signal: Option<AbortSignal>,
@@ -89,9 +80,7 @@ fn auth_error_message() -> &'static str {
   "Could not resolve authentication method. Expected one of apiKey, authToken, credentials, config, or profile to be set. Or for one of the \"X-Api-Key\" or \"Authorization\" headers to be explicitly omitted"
 }
 
-/// An HTTP status error (TS `APIError.generate` for a status response).
 pub(crate) fn status_error(status: u16, body: &str, headers: HeaderMap) -> Thrown {
-  // TS `safeJSON(errText)`: parsed JSON, or the text as `message`.
   let parsed: Option<JsonValue> = serde_json::from_str(body).ok();
   let message = parsed.is_none().then_some(body);
   let text = crate::api::sdk_error::sdk_error_message(Some(status), parsed.as_ref(), message);
@@ -103,8 +92,6 @@ pub(crate) fn status_error(status: u16, body: &str, headers: HeaderMap) -> Throw
   .thrown()
 }
 
-/// An `APIError` without status or headers (`APIUserAbortError`,
-/// `APIConnectionError`, `APIConnectionTimeoutError`).
 fn statusless_error(message: &str) -> Thrown {
   ErrorObject {
     status: Some(None),
@@ -118,15 +105,12 @@ pub(crate) const USER_ABORT_MESSAGE: &str = "Request was aborted.";
 pub(crate) const CONNECTION_ERROR_MESSAGE: &str = "Connection error.";
 pub(crate) const TIMEOUT_MESSAGE: &str = "Request timed out.";
 
-/// Outcome of a messages request that failed, with what the eukhe
-/// stream-failure diagnostic needs.
 pub(crate) struct RequestFailure {
   pub(crate) thrown: Thrown,
   pub(crate) http: Option<(u16, String, HeaderMap)>,
   pub(crate) connection: Option<ConnectionFailure>,
 }
 
-/// A transport-level failure of the request.
 pub(crate) struct ConnectionFailure {
   pub(crate) timeout: bool,
   pub(crate) cause: String,
@@ -142,7 +126,6 @@ impl RequestFailure {
   }
 }
 
-/// TS `transformOutputFormat`.
 fn transform_output_format(params: JsonObject) -> Result<JsonObject, Thrown> {
   let Some(output_format) = params.get("output_format").filter(|value| js_truthy(value)) else {
     return Ok(params);
@@ -173,7 +156,6 @@ fn transform_output_format(params: JsonObject) -> Result<JsonObject, Thrown> {
 }
 
 impl SdkClient {
-  /// TS `buildURL("/v1/messages?beta=true")`.
   fn messages_url(&self) -> String {
     let path = "/v1/messages?beta=true";
     if self.base_url.ends_with('/') {
@@ -183,8 +165,6 @@ impl SdkClient {
     }
   }
 
-  /// TS `client.beta.messages.create(params, options).asResponse()` for a
-  /// streaming request with `maxRetries: 0`.
   #[allow(clippy::too_many_lines)] // One linear port of the SDK request path.
   pub(crate) async fn create_message_stream(
     &self,
@@ -286,8 +266,6 @@ impl SdkClient {
     if response.status().is_success() {
       return Ok(response);
     }
-    // TS `shouldRetry`: a 401 on a token-cache request invalidates the
-    // cached token even though no retry follows (`maxRetries: 0`).
     if status == 401 {
       if let ClientAuth::Federation(federation) = &self.auth {
         federation.invalidate();
@@ -371,7 +349,6 @@ impl SdkClient {
   }
 }
 
-/// Fetch and body reads race cancellation with equal priority.
 pub(super) async fn operation_or_abort<T>(
   operation: impl Future<Output = T>,
   signal: Option<&AbortSignal>,
@@ -391,8 +368,6 @@ enum SendError {
   Failed { timeout: bool, cause: String },
 }
 
-/// TS `/timed? ?out/i` over the error and its cause (the compiled core's
-/// [`Rule::Timeout`]).
 fn is_timeout_text(text: &str) -> bool {
   err_text::holds(Rule::Timeout, &[text])
 }

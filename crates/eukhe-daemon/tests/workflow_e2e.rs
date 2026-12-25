@@ -1,17 +1,3 @@
-//! Dynamic workflows end to end: a real supervisor, a parent worker whose
-//! faux model calls the `workflow` tool, and real faux child workers the
-//! script's `agent()` calls spawn as silent RLM children.
-//!
-//! The `workflow` call returns at once and the run goes on in the
-//! background. The run fans out three agents with `parallel`, pipes two
-//! items through two stages with `pipeline` (the first stage asks for a
-//! schema), and returns every answer in one `[job-settled job:workflow-N]`
-//! report that starts a parent turn; the parent gets no child reports, and
-//! the `workflow_activity` lane shows the finished run. A second run of
-//! size small completes seven agents, beyond its former lifetime total.
-//! Writing agents run in concurrency-sized waves, with every answer and
-//! no harness-imposed lifetime maximum.
-
 #![allow(clippy::too_many_lines)]
 
 use std::os::unix::net::{UnixListener, UnixStream};
@@ -170,7 +156,6 @@ fn workflow_call(script: &str, size: &str) -> Value {
     ] })
 }
 
-/// The text of the `workflow` tool results, in order.
 fn workflow_results(messages: &[Value]) -> Vec<String> {
   messages
     .iter()
@@ -179,8 +164,6 @@ fn workflow_results(messages: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The bodies of the workflow reports (`[job-settled job:workflow-N ...]`
-/// inputs) that reached the transcript, in order.
 fn workflow_reports(messages: &[Value]) -> Vec<String> {
   messages
     .iter()
@@ -189,15 +172,11 @@ fn workflow_reports(messages: &[Value]) -> Vec<String> {
     .collect()
 }
 
-/// The JSON value a workflow report returned (its text after `Output:`).
 fn returned(report: &str) -> Value {
   let body = report.split_once("Output:").map_or("", |(_, body)| body);
   serde_json::from_str(body.trim()).unwrap_or_else(|_| panic!("report JSON: {report}"))
 }
 
-/// Wait until the parent and every background task it owns (workflow
-/// runs and their reports' turns included) settled (`request` asserts the
-/// barrier's success).
 fn wait_quiescent(client: &mut Client, id: &str, session: &str) {
   client.request_data(
     id,
@@ -224,7 +203,6 @@ fn a_workflow_fans_out_pipes_and_outlives_the_former_agent_limit() {
   let mut client = connect(&lane.socket());
   let parent = lane.create_parent(&mut client, &parent_script, &child_script);
 
-  // The call returns at once: the turn ends before the script does.
   client.run_turn(&parent, "run the workflow");
   let started = workflow_results(&client.messages(&parent));
   assert_eq!(started.len(), 1, "{started:?}");
@@ -233,7 +211,6 @@ fn a_workflow_fans_out_pipes_and_outlives_the_former_agent_limit() {
     "{}",
     started[0]
   );
-  // The run's report wakes the parent once the script ends.
   wait_quiescent(&mut client, "idle1", &parent);
   let messages = client.messages(&parent);
   let reports = workflow_reports(&messages);
@@ -259,7 +236,6 @@ fn a_workflow_fans_out_pipes_and_outlives_the_former_agent_limit() {
         "request": "the request",
     })
   );
-  // Silent children: no report reached the parent.
   assert_eq!(
     messages
       .iter()
@@ -312,7 +288,6 @@ fn a_workflow_fans_out_pipes_and_outlives_the_former_agent_limit() {
     "{labels:?}"
   );
 
-  // Size small queues calls beyond its concurrency; all seven answer.
   client.run_turn(&parent, "run more agents than the former lifetime total");
   wait_quiescent(&mut client, "idle2", &parent);
   let messages = client.messages(&parent);
@@ -377,10 +352,6 @@ fn a_workflow_fans_out_pipes_and_outlives_the_former_agent_limit() {
 const HELD_SCRIPT: &str = r#"export const meta = { name: "held", description: "two held agents", phases: [] };
 return await parallel([1, 2].map((n) => () => agent(`held ${n}`, { label: `held ${n}` })));"#;
 
-/// Regression: a run outlives a crash of its parent's worker. The worker
-/// dies while the run's agents run; the supervisor stops the children of
-/// the dead parent, the relaunched worker resumes the run task, runs each
-/// interrupted agent once more, and the run reports exactly once.
 #[test]
 fn a_run_survives_a_parent_worker_crash_and_reports_once() {
   let lane = Lane::new();
@@ -396,7 +367,6 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
   let mut client = connect(&lane.socket());
   let parent = lane.create_parent(&mut client, &parent_script, &child_script);
   client.run_turn(&parent, "run the held workflow");
-  // Both agents' children exist: the crash interrupts them.
   let deadline = Instant::now() + Duration::from_mins(1);
   let mut poll = 0;
   loop {
@@ -419,8 +389,6 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     std::thread::sleep(Duration::from_millis(20));
   }
 
-  // The relaunched worker reads its faux script again from the start:
-  // its one answer is the report's turn.
   lane.script("parent", &json!([{ "text": "workflow done" }]));
   let state = client.request_data(
     "state",
@@ -433,8 +401,6 @@ fn a_run_survives_a_parent_worker_crash_and_reports_once() {
     .expect("run kill");
   assert!(killed.success(), "kill -9 {pid}");
 
-  // The supervisor relaunches the worker with backoff; the barrier
-  // answers once the relaunched worker serves the session.
   let deadline = Instant::now() + Duration::from_mins(2);
   let mut attempt = 0;
   loop {
@@ -484,9 +450,6 @@ const parts = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13];
 const done = await parallel(parts.map((n) => () => agent(`write part ${n}`, { label: `part ${n}`, scope: [`part${n}`] })));
 return { concurrency: budget.concurrency, writers: budget.writers, results: done.map((answer) => answer.result) };"#;
 
-/// Thirteen writing agents exceed both medium concurrency and its former
-/// lifetime total. They run in concurrency-sized waves, every agent
-/// answers, and the report names no problem.
 #[test]
 fn writing_agents_past_concurrency_run_in_waves() {
   let lane = Lane::new();
@@ -695,8 +658,6 @@ return await parallel([() => agent("write the budgeted part", { scope: ["budgete
 #[test]
 fn an_explicit_user_budget_still_fails_the_workflow() {
   let lane = Lane::new();
-  // Two requests admit the first model call and retain its final-answer
-  // reserve. Delegation must not spend that reserve on a child.
   std::fs::write(
     lane.agent_dir().join("settings.json"),
     json!({ "titles": { "generate": false } }).to_string(),
@@ -796,9 +757,6 @@ const [answer, denied] = await parallel([
 ]);
 return { writers: budget.writers, concurrency: budget.concurrency, answer, denied };"#;
 
-/// A readiness gate, not a delay: keep the accepted connection open until
-/// the test permits this faux response. Wake and join the accept thread on
-/// timeout too, so a failed test cannot leave an acceptor behind.
 fn held_response(listener: &UnixListener, socket: &Path) -> UnixStream {
   let accept = listener.try_clone().expect("clone response gate");
   let (ready, received) = std::sync::mpsc::channel();
@@ -874,8 +832,6 @@ fn a_readonly_helper_waits_for_nested_work_and_returns_the_full_result() {
   let owner_active = owner["activeSessionId"].as_str().expect("owner active id");
   let owner_session = owner["sessionId"].as_str().expect("owner session id");
   let owner_file = owner["sessionFile"].as_str().expect("owner saved session");
-  // Help leaves inherit their parent's path. The outer node owns the
-  // workspace at L; its real spawned help leaf owns no writing scope.
   let created = client.request_data(
     "create-outer",
     &json!({
@@ -923,9 +879,6 @@ fn a_readonly_helper_waits_for_nested_work_and_returns_the_full_result() {
     .expect("helper active id")
     .to_owned();
 
-  // The held connection proves the helper already loaded its entire
-  // response queue. Its future child reads this replacement instead;
-  // the helper keeps its original started/final responses in memory.
   lane.script(
     "helper-family",
     &json!([{ "text": descendant_answer, "holdUntilReleased": descendant_gate.to_string_lossy() }]),

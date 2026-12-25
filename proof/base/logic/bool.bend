@@ -1,13 +1,9 @@
-# eukhe: lemmas the proofs of two or more areas share: logic/bool
-
 import Base
 import ../../../bend/replace.bend as Rp
 import ../../../bend/retry.bend as R
 import ../../../bend/semver.bend as Sv
 import ../../../bend/tree.bend as Tr
 import ./logic.bend as LLogicLogic
-
-# ---- Nat.divmod by 10 ----
 
 def wn_lt10(d: Nat) -> Bool:
   match d:
@@ -41,7 +37,6 @@ def wn_nz10(d: Nat) -> Bool:
     case 1n+p:
       wn_lt10(1n+p)
 
-# d <> t is a canonical digit list: digits below 10, the last (highest) not 0
 def wn_okc(t: List<&2, Nat>, d: Nat) -> Bool:
   match t:
     case Nil{}:
@@ -63,9 +58,6 @@ def not_true_implies_false(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {b == 
     case False{}:
       {==}
 
-# Bounds
-
-# every key of t is below b
 def tc.lt(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
   match t:
     case Nil{}:
@@ -73,7 +65,6 @@ def tc.lt(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
     case +e <> r:
       Bool.and(Nat.is_lt(Tr.Ent.k(e), b), tc.lt(r, b))
 
-# every key of t is b or more
 def tc.ge(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
   match t:
     case Nil{}:
@@ -81,7 +72,6 @@ def tc.ge(t: List<&2, Tr.Ent>, +b: Nat) -> Bool:
     case +e <> r:
       Bool.and(Bool.not(Nat.is_lt(Tr.Ent.k(e), b)), tc.ge(r, b))
 
-# a fork's left keys are below its split, its right keys at or above it
 def tc.bst(m: Tr.KMap) -> Bool:
   match m:
     case Tr.KNil{}:
@@ -91,7 +81,6 @@ def tc.bst(m: Tr.KMap) -> Bool:
     case Tr.KFork{+mid, +mp, +l, +r}:
       Bool.and(tc.bst(l), Bool.and(tc.bst(r), Bool.and(tc.lt(Tr.KMap.read(l), mid), tc.ge(Tr.KMap.read(r), mid))))
 
-# the most significant of the digits is not 0 (there is one)
 def rk.nz(ds: List<&2, Sv.Dig>) -> Bool:
   match ds:
     case Nil{}:
@@ -106,11 +95,6 @@ def rk.not_true(b: Bool, f: {b == True{} : Bool} -> Empty) -> {b == False{} : Bo
     case False{}:
       {==}
 
-# (R3) The failover walk
-# ----------------------
-
-# what pick.fresh guarantees of its switch: no wait, not the last
-# provider, not tried
 def rp.fresh_ok(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>) -> Bool:
   match m:
     case None{}:
@@ -120,10 +104,6 @@ def rp.fresh_ok(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>) -> B
         case R.Switch{+to, d}:
           Bool.and(Nat.is_eq(d, 0n), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.not(R.seen(to, ts))))
 
-# Order
-# -----
-
-# last is no element of xs
 def rp.notin(+last: Nat, xs: List<&2, Nat>) -> Bool:
   match xs:
     case Nil{}:
@@ -131,9 +111,6 @@ def rp.notin(+last: Nat, xs: List<&2, Nat>) -> Bool:
     case x <> rest:
       Bool.and(Bool.not(Nat.is_eq(x, last)), rp.notin(last, rest))
 
-# what pick.back guarantees of its switch: the wait is the backoff, and
-# never less than its server's wait; not the last provider; the wait is
-# positive and at most max
 def rp.back_ok(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +backoff: Nat, +max: Nat) -> Bool:
   match m:
     case None{}:
@@ -143,7 +120,6 @@ def rp.back_ok(m: Maybe<&2, R.Switch>, +last: Nat, +ts: List<&2, R.Tried>, +back
         case R.Switch{+to, +d}:
           Bool.and(Nat.is_eq(Nat.max(backoff, R.server(to, ts)), d), Bool.and(Bool.not(Nat.is_eq(to, last)), Bool.and(Nat.is_gt(d, 0n), Nat.is_le(d, max))))
 
-# Bool.and == True splits
 def and_l(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
     case False{}:

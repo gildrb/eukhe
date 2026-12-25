@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW child_owing_submits_once
-# The inbox holds no submission n, so the task reads no fate
-# (LAR.pcr.none); the report rule on no fate computes for an open and for
-# a closing parent (po.none).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../laws/child/run.bend as ChildRun

@@ -1,6 +1,5 @@
 use super::*;
 
-/// A value a tool or task handler hands back to the test.
 type Slot<T> = Arc<Mutex<Option<T>>>;
 
 fn put<T>(slot: &Slot<T>, value: T) {
@@ -11,7 +10,6 @@ fn get<T: Clone>(slot: &Slot<T>) -> Option<T> {
   slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// The TS string of a submission status.
 fn status_text(status: SubmissionStatus) -> &'static str {
   match status {
     SubmissionStatus::Queued => "queued",
@@ -21,7 +19,6 @@ fn status_text(status: SubmissionStatus) -> &'static str {
   }
 }
 
-/// TS `{ content: [{ type: "text", text }] }`.
 fn text_result(text: impl Into<String>) -> ToolExecutionResult {
   ToolExecutionResult {
     output: Some(vec![UserContentBlock::Text(TextContent::new(text.into()))]),
@@ -29,7 +26,6 @@ fn text_result(text: impl Into<String>) -> ToolExecutionResult {
   }
 }
 
-/// The faux model every child conversation is configured with.
 fn faux_model() -> AgentChange {
   AgentChange {
     model: FieldChange::Set(ModelRef {
@@ -54,7 +50,6 @@ fn call(name: &str, arguments: serde_json::Value, id: &str) -> AssistantContentB
   faux_tool_call(name, arguments, Some(id.to_owned()))
 }
 
-/// TS `fauxAssistantMessage([fauxToolCall(name, arguments, { id })], { stopReason: "toolUse" })`.
 fn call_message(name: &str, arguments: serde_json::Value, id: &str) -> AssistantMessage {
   faux_assistant_message(vec![call(name, arguments, id)], tool_use())
 }
@@ -66,7 +61,6 @@ fn text_message(text: &str) -> AssistantMessage {
   )
 }
 
-/// The error of a rejected operation whose value is not `Debug`.
 fn rejection<T>(result: SessionResult<T>) -> SessionError {
   match result {
     Ok(_) => panic!("expected a rejection"),
@@ -74,7 +68,6 @@ fn rejection<T>(result: SessionResult<T>) -> SessionError {
   }
 }
 
-/// `pi.user` entries of a conversation.
 async fn user_entries(conversation: &Conversation, limit: usize) -> usize {
   conversation
     .entries(ConversationEntryQuery::default(), limit, None, context())
@@ -86,8 +79,6 @@ async fn user_entries(conversation: &Conversation, limit: usize) -> usize {
     .count()
 }
 
-/// Create a conversation owned by the calling tool task, configured with
-/// the faux model when `configured`.
 async fn create_owned_child(
   tx: Tx,
   task_id: TaskId,
@@ -106,7 +97,6 @@ fn children_initial() -> JsonValue {
   json("{}")
 }
 
-/// TS `Children`: the supervisor's child conversation, per parent.
 const CHILDREN_DOC: ConversationDoc<JsonValue> = match ConversationDoc::define(
   DocDefinition {
     kind: "test.children",
@@ -121,20 +111,17 @@ const CHILDREN_DOC: ConversationDoc<JsonValue> = match ConversationDoc::define(
   Err(_) => panic!("valid definition"),
 };
 
-/// Input of the supervisor task (TS `{ parent: ConversationId }`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SupervisorInput {
   parent: ConversationId,
 }
 
-/// TS `{ phase: "run" }`.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "lowercase")]
 enum SupervisorStep {
   Run,
 }
 
-/// Result of the supervisor task (TS `{ answer: EntryId }`).
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 struct SupervisorResult {
   answer: EntryId,
@@ -208,7 +195,6 @@ async fn gives_a_tool_an_invocation_bound_handle_whose_submissions_stay_durable_
 ) {
   let setup = chat_setup(RegisterFauxProviderOptions::default());
   let handle: Slot<Arc<dyn ConversationHandle>> = Slot::default();
-  // TS starts `missing` as a non-undefined placeholder; here `None` is that placeholder.
   let missing_is_none: Slot<bool> = Slot::default();
   let submission: Slot<Arc<dyn Submission>> = Slot::default();
   let (handle_slot, missing_slot, submission_slot) = (
@@ -277,7 +263,6 @@ async fn gives_a_tool_an_invocation_bound_handle_whose_submissions_stay_durable_
     .await
     .unwrap();
   assert_eq!(get(&missing_is_none), Some(true));
-  // The call ended: the handle and its submission reject, while the submission record remains.
   let handle = get(&handle).expect("the tool kept its handle");
   let submission = get(&submission).expect("the tool kept its submission");
   let error = rejection(
@@ -307,7 +292,6 @@ async fn gives_a_tool_an_invocation_bound_handle_whose_submissions_stay_durable_
     error.to_string().contains("invocation has ended"),
     "{error}"
   );
-  // Nothing was admitted or marked after the call ended.
   let child_conversation = harness
     .conversation(handle.id(), context())
     .await
@@ -377,8 +361,6 @@ async fn rejects_a_handle_operation_queued_on_the_line_when_the_invocation_ends_
             .expect("the child conversation exists");
           ready.resolve((child, task_id));
           go.wait().await;
-          // Called while the invocation is alive, with a context that is not the call's: the handle binds it to the
-          // invocation. It reaches the line only after the abort mark.
           let late = tokio::spawn(handle.submit(InputSubmissionDraft::new("late"), context()));
           *submitting.lock().unwrap_or_else(PoisonError::into_inner) = Some(late);
           queued.resolve(());
@@ -401,7 +383,6 @@ async fn rejects_a_handle_operation_queued_on_the_line_when_the_invocation_ends_
     .await
     .unwrap();
   let (child, task_id) = ready.wait().await;
-  // Hold the Session line, queue the abort mark behind it, then let the tool queue its submit.
   let release: Deferred = deferred();
   let held = release.clone();
   let holding = tokio::spawn(root.commit(
@@ -412,7 +393,6 @@ async fn rejects_a_handle_operation_queued_on_the_line_when_the_invocation_ends_
     context(),
   ));
   let aborting = tokio::spawn(harness.abort_task(task_id, context()));
-  // TS runs `abortTask` up to its line wait synchronously; let the spawned abort reach the line first.
   flush().await;
   go.resolve(());
   queued.wait().await;
@@ -670,7 +650,6 @@ async fn aborts_the_children_of_a_tool_call_that_throws_or_is_interrupted_while_
     TaskOutcomeStatus::Aborted
   );
 
-  // The second call hangs until the process stops; on reopen it is interrupted.
   let second = opened
     .root
     .submit(InputSubmissionDraft::new("two"), context())
@@ -903,7 +882,6 @@ async fn lets_a_background_supervisor_resubmit_after_a_restart_without_submittin
     .await
     .unwrap();
   opened.harness.resume().unwrap();
-  // The submission is admitted and its generation requested; then the process stops.
   reached.wait().await;
   opened.harness.close(context()).await.unwrap();
 
@@ -922,7 +900,6 @@ async fn lets_a_background_supervisor_resubmit_after_a_restart_without_submittin
     .unwrap()
     .unwrap();
   assert_eq!(user_entries(&child_conversation, 100).await, 1);
-  // The root never waited for the background supervisor.
   opened.root.wait_for_idle(context()).await.unwrap();
   opened.harness.close(context()).await.unwrap();
 }

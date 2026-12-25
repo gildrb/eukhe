@@ -17,8 +17,6 @@ use crate::utils::headers::provider_headers_to_record;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 use crate::utils::sanitize_unicode::sanitize_surrogates;
 
-/// Image generation over `OpenRouter`'s chat completions endpoint. Never fails:
-/// errors become a result with `stopReason` `"error"` (or `"aborted"`).
 pub async fn generate_images(
   model: ImageModel,
   context: ImagesContext,
@@ -121,8 +119,6 @@ async fn run(
       let Some(image_url) = image_url.filter(|url| url.starts_with("data:")) else {
         continue;
       };
-      // TS `/^data:([^;]+);base64,(.+)$/` (JS `.` excludes line
-      // terminators): the compiled core's `ai_text::data_url`.
       let Some((mime_type, data)) = ai_text::data_url(image_url) else {
         continue;
       };
@@ -135,15 +131,12 @@ async fn run(
   Ok(())
 }
 
-/// `new OpenAI({ apiKey, baseURL, fetch, defaultHeaders })` with
-/// `defaultHeaders: providerHeadersToRecord({ ...model.headers, ...optionsHeaders })`.
 fn create_client(
   model: &ImageModel,
   api_key: &str,
   options_headers: Option<&ProviderHeaders>,
   fetch: Option<FetchFunction>,
 ) -> OpenAiClient {
-  // JS object spread: an overridden key keeps its first position.
   let mut spread: ProviderHeaders = model
     .headers
     .iter()
@@ -196,7 +189,6 @@ fn build_params(model: &ImageModel, context: &ImagesContext) -> JsonValue {
   })
 }
 
-/// `value || 0` for a token count.
 fn count(value: Option<&JsonValue>) -> f64 {
   value
     .and_then(JsonValue::as_f64)
@@ -204,8 +196,6 @@ fn count(value: Option<&JsonValue>) -> f64 {
     .unwrap_or(0.0)
 }
 
-/// A token count as `Usage` stores it. Counts are integers in practice; a
-/// fractional count is truncated.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // non-negative, below 2^53
 fn tokens(value: f64) -> u64 {
   value.max(0.0) as u64
@@ -243,7 +233,6 @@ fn parse_usage(raw: &JsonValue, model: &ImageModel) -> Usage {
   }
 }
 
-/// The `OpenRouter` image API module.
 #[must_use]
 pub fn images() -> ProviderImages {
   ProviderImages {

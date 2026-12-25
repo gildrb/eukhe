@@ -7,33 +7,15 @@ use crate::autonomous::now_millis;
 use crate::durable::observe::compaction_trace::trace;
 use crate::kernel::provisioner::IpythonKernelProvisioner;
 
-/// The notice's `customType` (TS `ipython_state`).
 pub const IPYTHON_STATE_CUSTOM_TYPE: &str = "ipython_state";
 
-/// How long the namespace listing may take before it is abandoned (TS
-/// `KERNEL_STATE_LISTING_TIMEOUT_MS`): a stuck kernel degrades the notice
-/// to the no-detail arm rather than hanging the compaction.
 pub const KERNEL_STATE_LISTING_TIMEOUT_MS: u64 = 5_000;
 
-/// The kernel-state view the post-compaction notice reads: TS
-/// `IpythonKernelProvisioner`'s `hasRunningKernel` /
-/// `pruneOversizedVariables` / `listNamespaceNames` trio, narrowed to what
-/// the notice needs. Implementations never fail: a missing or broken
-/// kernel reports `false`/`None` and the notice adapts (TS wraps every
-/// call in `?.` and `.catch(() => null)`). Object-safe on purpose (the
-/// session holds `Arc<dyn CompactionKernelProbe>` and tests inject a
-/// scripted probe), hence boxed futures.
 pub trait CompactionKernelProbe: Send + Sync {
-  /// Whether a kernel has finished starting and is currently running.
   fn has_running_kernel(&self) -> bool;
-  /// Persist the namespace, then remove variables above the
-  /// per-variable snapshot limit; the pruned names, or `None` when no
-  /// kernel/snapshot target exists.
   fn prune_oversized_variables(
     &self,
   ) -> Pin<Box<dyn Future<Output = Option<Vec<String>>> + Send + '_>>;
-  /// Live user-defined top-level names, or `None` when the listing
-  /// failed or no kernel is running.
   fn list_namespace_names(
     &self,
     signal: Option<crate::kernel::cancellation::AbortSignal>,
@@ -57,12 +39,6 @@ impl CompactionKernelProbe for crate::kernel::provisioner::IpythonKernelProvisio
   }
 }
 
-/// The notice text (TS `_syncKernelStateAfterCompaction`'s builder): the
-/// `[python-state]` header, the persistence statement, the pruning
-/// disclosure, and the live-names detail. `names` is `None` when the
-/// listing failed on a kernel that is still running (the notice lands
-/// without the detail arm, TS `names === null`); `pruned` carries the
-/// names removed above the per-variable snapshot limit.
 #[must_use]
 pub fn notice_content(pruned: Option<&[String]>, names: Option<&[String]>) -> String {
   let detail = match names {
@@ -86,8 +62,6 @@ Your Python kernel persisted through compaction; its remaining variables, import
     )
 }
 
-/// The durable notice row: display false, no details (TS appends
-/// `appendCustomMessageEntry(customType, content, display, undefined)`).
 #[must_use]
 pub fn notice_message(content: String) -> CustomMessage {
   CustomMessage {
@@ -100,11 +74,6 @@ pub fn notice_message(content: String) -> CustomMessage {
   }
 }
 
-/// Capture the notice content after a compaction (TS
-/// `_syncKernelStateAfterCompaction`'s probe half): prune, list the live
-/// names under the listing timeout, and decide whether the notice lands.
-/// `None` when no kernel is running, or when a failed listing belongs to
-/// a kernel that stopped mid-probe.
 pub async fn capture_notice_content(probe: &dyn CompactionKernelProbe) -> Option<String> {
   if !probe.has_running_kernel() {
     return None;

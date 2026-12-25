@@ -1,11 +1,3 @@
-// The composer's model button and reasoning button, each with its menu.
-// The model menu lists the available models (the current one checked),
-// "All models" (the catalog, on demand) and, only when the model honors
-// more than one, the service tiers. The reasoning menu lists the thinking
-// levels. Level and tier names are the daemon's strings, shown verbatim as
-// the CLI shows them (`availableThinkingLevels`, `availableServiceTiers`).
-// Changes apply at once; the result shows in the menu.
-
 import * as Menu from "@radix-ui/react-dropdown-menu";
 import * as stylex from "@stylexjs/stylex";
 import { Brain, Check, ChevronDown } from "lucide-preact";
@@ -20,17 +12,14 @@ import { ui } from "../ui.ts";
 
 type Status = { text: string; error: boolean } | null;
 
-/** The thinking levels the daemon offers for the current model. */
 export function thinkingLevels(state: AgentState | undefined): string[] {
   return state?.availableThinkingLevels ?? [];
 }
 
-/** The service tiers the daemon offers; a choice exists only with more than one. */
 export function serviceTiers(state: AgentState | undefined): string[] {
   return state?.availableServiceTiers ?? [];
 }
 
-/** Run a change and report it in the menu: "Switching", then `done` or the error. */
 function useApply(): [
   Status,
   (action: Promise<void>, done: string) => void,
@@ -55,12 +44,10 @@ function StatusLine({ status }: { status: Status }) {
   ) : null;
 }
 
-/** One radio row: the name, an optional trailing note, the check of the current one. */
 function Choice({ value, children }: { value: string; children: ComponentChildren }) {
   return (
     <Menu.RadioItem
       value={value}
-      // The menu stays open, so the result shows under the choices.
       onSelect={(event) => event.preventDefault()}
       {...stylex.props(ui.menuItem)}
     >
@@ -74,13 +61,11 @@ function Choice({ value, children }: { value: string; children: ComponentChildre
   );
 }
 
-/** The reasoning button: the current level, opening the levels. `defaultOpen` is a test seam. */
 export function ReasoningMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const state = useStore((current) => current.session?.state);
   const [status, apply, setStatus] = useApply();
   const levels = thinkingLevels(state);
   const level = state?.thinkingLevel ?? levels[0] ?? "";
-  // A model without a choice of levels gets no button.
   if (levels.length < 2) return null;
   return (
     <Menu.Root defaultOpen={defaultOpen} onOpenChange={(open) => open && setStatus(null)}>
@@ -127,7 +112,6 @@ export function ReasoningMenu({ defaultOpen = false }: { defaultOpen?: boolean }
   );
 }
 
-/** The model button: the models, and the service tiers when there is a choice. `defaultOpen` is a test seam. */
 export function ModelMenu({ defaultOpen = false }: { defaultOpen?: boolean }) {
   const session = useStore((current) => current.session);
   const [models, setModels] = useState<Model[] | null>(null);

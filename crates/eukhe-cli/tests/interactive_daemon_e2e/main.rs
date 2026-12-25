@@ -30,20 +30,12 @@ mod durable_store;
 
 use durable_store::{read_transcript, session_dirs, storage_contains, try_read_transcript};
 
-/// A one-pixel PNG (the clipboard seam fixture image).
 const MINIMAL_PNG: &[u8] = &[
   137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 1, 0, 0, 0, 1, 8, 6, 0, 0,
   0, 31, 21, 196, 137, 0, 0, 0, 13, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 0, 5, 0,
   1, 255, 137, 153, 61, 29, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
 ];
 
-/// Point the clipboard seam (`EUKHE_TEST_CLIPBOARD_IMAGE`) at the shared
-/// [`MINIMAL_PNG`] fixture. The variable is process-wide, so every pasting
-/// test reads ONE fixture file that outlives them all (cargo's
-/// `CARGO_TARGET_TMPDIR`): a per-test file under the test's own temp dir
-/// dangled once that test finished, and a parallel test's paste then read
-/// the deleted path -- no image, no `[image #N]` marker. The file lands by
-/// rename, so a concurrent run of this binary never reads it half-written.
 fn install_clipboard_fixture() {
   static INSTALLED: std::sync::LazyLock<()> = std::sync::LazyLock::new(|| {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR"));
@@ -66,9 +58,6 @@ impl std::ops::Deref for Supervisor {
   }
 }
 
-/// Stop the daemon on `socket` by protocol so it can shut its workers down;
-/// the inner `Daemon` guard then stops the supervisor and its workers. Drop
-/// runs even when the test panics, so a failing test leaks no workers.
 impl Drop for Supervisor {
   fn drop(&mut self) {
     graceful_shutdown(&self.0.socket);
@@ -76,12 +65,9 @@ impl Drop for Supervisor {
   }
 }
 
-/// Kill a leaked worker process (SIGKILL; it already failed the graceful
-/// path) and wait briefly for it to disappear.
 fn kill_worker(pid: u32) {
   for round in 0..2 {
     if let Ok(raw) = i32::try_from(pid) {
-      // Ignored as before: the liveness poll below is the check.
       let _ = nix::sys::signal::kill(
         nix::unistd::Pid::from_raw(raw),
         nix::sys::signal::Signal::SIGKILL,
@@ -102,8 +88,6 @@ fn kill_worker(pid: u32) {
   eprintln!("worker {pid} still alive after two teardown kills");
 }
 
-/// RAII guard for a detached supervisor (spawned by
-/// `ensure_daemon_running_with`): shuts the daemon down on scope exit.
 struct DetachedDaemon {
   socket: PathBuf,
 }
@@ -118,7 +102,6 @@ impl Drop for DetachedDaemon {
         if Instant::now() >= deadline {
           eprintln!("spawned supervisor {pid} missed the shutdown deadline; killing");
           if let Ok(raw) = i32::try_from(pid) {
-            // Ignored as before: best-effort teardown.
             let _ = nix::sys::signal::kill(
               nix::unistd::Pid::from_raw(raw),
               nix::sys::signal::Signal::SIGKILL,
@@ -136,13 +119,7 @@ impl Drop for DetachedDaemon {
   }
 }
 
-/// Shut the spawned supervisor down by protocol and assert that it — and
-/// every worker process it spawned — actually exited, and (on Linux) the
-/// socket file went away. A daemon that only stops its workers but stays
-/// parked on its listening socket would leak both processes (the TS
-/// client's `waitForDaemonGone` relies on the daemon exiting).
 fn assert_daemon_stops_clean(socket: &Path) {
-  // Sync JSONL exchange (called from the sync guard path).
   use std::io::{BufRead, BufReader, Write};
 
   let stream =
@@ -154,8 +131,6 @@ fn assert_daemon_stops_clean(socket: &Path) {
   reader.read_line(&mut hello).expect("read daemon_hello");
   let hello: serde_json::Value = serde_json::from_str(hello.trim()).expect("parse hello");
   let supervisor_pid = hello["supervisorPid"].as_u64().expect("supervisorPid") as u32;
-  // The worker processes the supervisor spawned for live sessions, captured
-  // before the shutdown so reparented workers can still be tracked.
   let worker_pids = child_pids_of(supervisor_pid);
 
   let command = serde_json::json!({
@@ -169,7 +144,6 @@ fn assert_daemon_stops_clean(socket: &Path) {
   writer.write_all(line.as_bytes()).expect("send shutdown");
   writer.flush().expect("flush");
 
-  // The supervisor process exits by itself and cleans up its socket.
   let deadline = Instant::now() + Duration::from_secs(10);
   while process_alive(supervisor_pid) {
     assert!(
@@ -183,7 +157,6 @@ fn assert_daemon_stops_clean(socket: &Path) {
     !eukhe_types::platform::endpoints::endpoint_exists(socket),
     "the spawned supervisor closed its socket and removed its file"
   );
-  // No worker process outlives the shutdown.
   for pid in worker_pids {
     let deadline = Instant::now() + Duration::from_secs(10);
     while process_alive(pid) {
@@ -196,12 +169,6 @@ fn assert_daemon_stops_clean(socket: &Path) {
   }
 }
 
-/// Off Linux the exit keeps its socket file: a refused connect cannot
-/// prove the listener closed (a full backlog refuses too), so the file
-/// waits for the next start's stale-socket prepare. Both halves hold: the
-/// file outlives the exit and serves nothing, and the product's next
-/// start on the same path replaces it (a new inode), serves its hello,
-/// and stops clean in turn.
 #[cfg(not(target_os = "linux"))]
 async fn assert_the_next_start_reclaims_the_socket(socket: &Path, spawn_cwd: &Path) {
   use std::os::unix::fs::MetadataExt;
@@ -229,15 +196,9 @@ async fn assert_the_next_start_reclaims_the_socket(socket: &Path, spawn_cwd: &Pa
     stale,
     "the successor bound a fresh socket file in place of the stale one"
   );
-  // The successor serves its hello on the reclaimed path (the stop's
-  // handshake reads it) and leaks nothing either.
   assert_daemon_stops_clean(socket);
 }
 
-/// Sync JSONL shutdown request (Drop runs inside the async test runtime, so
-/// no nested runtime may be built here). Best effort; callers kill the child
-/// process afterwards regardless. Returns the supervisor pid from the hello
-/// so the caller can reap the workers it spawned.
 fn graceful_shutdown(socket: &Path) -> Option<u32> {
   use std::io::{BufRead, BufReader, Write};
 
@@ -250,7 +211,7 @@ fn graceful_shutdown(socket: &Path) -> Option<u32> {
   let mut reader = BufReader::new(stream);
   let mut writer = write_half;
   let mut hello = String::new();
-  let _ = reader.read_line(&mut hello); // daemon_hello
+  let _ = reader.read_line(&mut hello);
   let supervisor_pid = serde_json::from_str::<serde_json::Value>(hello.trim())
     .ok()
     .and_then(|hello| hello["supervisorPid"].as_u64())
@@ -270,8 +231,6 @@ fn graceful_shutdown(socket: &Path) -> Option<u32> {
     return None;
   }
   let _ = writer.flush();
-  // Wait briefly for the supervisor to accept the shutdown (it stops every
-  // worker before exiting, so the response is the sync point).
   let _ = reader
     .get_ref()
     .set_read_timeout(Some(Duration::from_secs(5)));
@@ -280,13 +239,6 @@ fn graceful_shutdown(socket: &Path) -> Option<u32> {
   supervisor_pid
 }
 
-/// The headless run's wall: the plan's barriers are each bounded, but the
-/// run loop has no global exit bound — a turn that never settles holds the
-/// idle gate closed and the run parks forever. The wall turns that into a
-/// failing test instead of a hung binary; dropping the expired future
-/// cancels the run loop, and the supervisor guards still tear the daemons
-/// down. Generous against real load: the suite settles in 16-63s wall and
-/// the longest plan's barriers sum to ~120s.
 const HEADLESS_RUN_BOUND: Duration = Duration::from_secs(300);
 
 async fn run_headless_bounded(
@@ -308,18 +260,10 @@ async fn run_headless_bounded(
     }
 }
 
-/// Kill supervisors leaked by earlier runs of this verifier: a binary
-/// that dies without unwinding (a kill, an abort) runs no `Drop`, so its
-/// daemons get reparented to init and keep contending for CPU and memory
-/// with every later run. A daemon matches when its `--daemon-socket` sits
-/// in a `tempfile`-created `.tmpXXXXXX` dir (this suite's spawn shape —
-/// the product's own daemons never use that prefix) and its parent is
-/// dead (ppid 1). A daemon of a still-running test keeps its test binary
-/// as the parent and never matches.
 fn sweep_orphan_test_daemons() {
   static SWEEPED: std::sync::OnceLock<()> = std::sync::OnceLock::new();
   if SWEEPED.set(()).is_err() {
-    return; // a later test's spawn: the first spawn already swept
+    return;
   }
   let mut swept = 0;
   for row in process_table::snapshot() {
@@ -343,13 +287,12 @@ fn sweep_orphan_test_daemons() {
       continue;
     }
     if row.ppid != 1 && process_alive(row.ppid) {
-      continue; // a live run's daemon: its test binary is still up
+      continue;
     }
     let pid = row.pid;
     let Ok(raw) = i32::try_from(pid) else {
       continue;
     };
-    // Ignored as before: an orphan already gone is fine.
     let _ = nix::sys::signal::kill(
       nix::unistd::Pid::from_raw(raw),
       nix::sys::signal::Signal::SIGKILL,
@@ -365,8 +308,6 @@ fn spawn_supervisor(dir: &Path) -> Supervisor {
   spawn_supervisor_with(dir, |_| {})
 }
 
-/// [`spawn_supervisor`] with `configure` applied to the daemon's command
-/// (its environment) before it starts.
 fn spawn_supervisor_with(dir: &Path, configure: impl FnOnce(&mut Command)) -> Supervisor {
   sweep_orphan_test_daemons();
   let socket = dir.join("daemon.sock");
@@ -384,19 +325,8 @@ fn spawn_supervisor_with(dir: &Path, configure: impl FnOnce(&mut Command)) -> Su
   ))
 }
 
-/// The trampoline env: set (to the JSON `[program, args...]` of the real
-/// command), this binary re-executed in [`pdeathsig_trampoline_child_mode`]
-/// arms its parent-death signal and execs that command in place.
 const PDEATHSIG_EXEC_ENV: &str = "EUKHE_INTERACTIVE_DAEMON_PDEATHSIG_EXEC";
 
-/// Route `command` through [`pdeathsig_trampoline_child_mode`]: this test
-/// binary is spawned instead, with `command`'s env and cwd, arms
-/// `PR_SET_PDEATHSIG(SIGKILL)`, and execs `command`'s program and args —
-/// same pid, same parent (the spawning harness thread, whose exit fires
-/// the signal), and the death signal survives the exec. The stdio is
-/// null, exactly what [`daemon_mode_args`] gives the daemon (libtest's own
-/// banner in the trampoline lands there too, never on a stream the
-/// harness reads).
 fn die_with_test_binary(command: &Command) -> Command {
   let argv: Vec<&str> = std::iter::once(command.get_program())
     .chain(command.get_args())
@@ -424,9 +354,6 @@ fn die_with_test_binary(command: &Command) -> Command {
   trampoline
 }
 
-/// The die-with-the-test-binary trampoline (a plain `cargo test` run
-/// without the env passes trivially): arm the parent-death signal, then
-/// exec the real daemon command in this very process.
 #[test]
 fn pdeathsig_trampoline_child_mode() {
   let Ok(encoded) = std::env::var(PDEATHSIG_EXEC_ENV) else {
@@ -434,8 +361,6 @@ fn pdeathsig_trampoline_child_mode() {
   };
   let command_line: Vec<String> = serde_json::from_str(&encoded).expect("decode the daemon argv");
   let (program, args) = command_line.split_first().expect("the daemon program");
-  // Linux only: other platforms have no parent-death signal, so there
-  // the per-test guards are the whole teardown.
   #[cfg(target_os = "linux")]
   rustix::process::set_parent_process_death_signal(Some(rustix::process::Signal::KILL))
     .expect("arm the parent-death signal");
@@ -446,8 +371,6 @@ fn pdeathsig_trampoline_child_mode() {
   panic!("exec the daemon {program}: {error}");
 }
 
-/// Create a live session through the daemon protocol (the same `create`
-/// config the TUI sends), writing the scripted engine config first.
 async fn create_session_via_daemon(
   socket: &Path,
   script_path: &Path,
@@ -488,7 +411,6 @@ async fn create_session_via_daemon(
     .to_string()
 }
 
-/// The base options every utility-command verifier shares.
 fn base_options(
   supervisor: &Supervisor,
   dir: &Path,
@@ -531,8 +453,6 @@ fn base_options(
   }
 }
 
-/// Whether a session storage under `session_dir` holds a model message with
-/// a PNG image block (a submitted draft's attached image).
 fn a_session_persisted_a_png(session_dir: &Path) -> bool {
   session_dirs(session_dir).iter().any(|storage| {
     read_transcript(storage)

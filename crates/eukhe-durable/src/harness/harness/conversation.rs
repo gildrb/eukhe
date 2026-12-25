@@ -27,17 +27,13 @@ use crate::types::{
   SubmissionId, SubmissionRecord, TaskId,
 };
 
-/// The bounds of [`Conversation::entries`] (TS `Omit<EntryQuery,
-/// "conversationId">`).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConversationEntryQuery {
   pub min_entry_id: Option<EntryId>,
   pub max_entry_id: Option<EntryId>,
-  /// Default descending; with a cursor, the cursor's order.
   pub order: Option<ScanOrder>,
 }
 
-/// A lazy scan. The query and page size stay fixed for the cursor's lifetime.
 pub struct EntryPages<'a> {
   conversation: &'a Conversation,
   cx: &'a Context,
@@ -53,11 +49,7 @@ enum PagePosition {
 }
 
 impl EntryPages<'_> {
-  /// Fetch the next page, returning `None` after the scan is complete.
-  ///
   /// # Errors
-  ///
-  /// Propagates the storage error. A failed or cancelled fetch ends the scan.
   pub async fn next_page(&mut self) -> SessionResult<Option<Vec<EntryRecord>>> {
     let cursor = match std::mem::replace(&mut self.position, PagePosition::Done) {
       PagePosition::First => None,
@@ -81,8 +73,6 @@ fn reach(options: ConversationAbortOptions) -> ConversationAbortReach {
   }
 }
 
-/// Stateless handle for one conversation, bound to the Harness that returned
-/// it. Compare handles by [`Conversation::id`].
 #[derive(Clone)]
 pub struct Conversation {
   id: ConversationId,
@@ -98,8 +88,6 @@ impl std::fmt::Debug for Conversation {
   }
 }
 
-/// A committed context's cheap head/tail capture. Derivation is deferred until
-/// [`CapturedContext::view`], and reuses the scheduler's retained context range.
 #[derive(Clone, Debug)]
 pub struct CapturedContext {
   conversation: Conversation,
@@ -107,7 +95,6 @@ pub struct CapturedContext {
 }
 
 impl CapturedContext {
-  /// The head marker of this capture, without scanning its active entries.
   #[must_use]
   pub fn head(&self) -> Option<EntryId> {
     self
@@ -116,8 +103,6 @@ impl CapturedContext {
       .and_then(|bounds| bounds.head.as_ref().map(|head| head.id))
   }
 
-  /// Derive only entries within this capture, sharing the existing retained
-  /// range when its head matches. Later entries cannot affect the result.
   #[must_use]
   pub fn view(&self, cx: &Context) -> BoxFuture<'static, SessionResult<ContextView>> {
     self.conversation.core.tasks.read_captured_context(
@@ -133,30 +118,21 @@ impl Conversation {
     Self { id, core }
   }
 
-  /// Harness-private services, for sibling harness modules.
   pub(crate) fn core(&self) -> &Arc<Core> {
     &self.core
   }
 
-  /// The conversation's ID.
   #[must_use]
   pub fn id(&self) -> ConversationId {
     self.id
   }
 
-  /// The agent resolved with the current registry snapshot and settings.
   #[must_use]
   pub fn agent(&self, cx: &Context) -> BoxFuture<'static, SessionResult<Agent>> {
     self.core.resolve_agent(self.id, None, cx)
   }
 
-  /// `configure()` in its own commit.
-  ///
   /// # Errors
-  ///
-  /// The registry's roster is fixed and the change sets the agent's
-  /// `tools`, `modelTools` or `extensions` ([`RosterFixed`]); nothing is
-  /// written then. Commit failures.
   #[must_use]
   pub fn configure(
     &self,
@@ -195,11 +171,6 @@ impl Conversation {
       .boxed()
   }
 
-  /// Durably admit user input or a passive entry write. A display-only
-  /// write (only `kind` and `data`) is appended at once unless a reset is
-  /// queued. Otherwise a busy conversation, or one with queued items,
-  /// queues it in `pi.inbox`; `WhenBusy::Reject` rejects with
-  /// `ConversationBusy` instead and writes nothing.
   pub fn submit(
     &self,
     submission: impl Into<SubmissionDraft>,
@@ -208,9 +179,6 @@ impl Conversation {
     self.core.submissions.submit(self.id, submission.into(), cx)
   }
 
-  /// Admit a write of a `pi.reset` entry that starts a new context,
-  /// carrying `handoff` as a user message when given. Resolves after
-  /// admission; while busy, it is placed at the next boundary.
   #[must_use]
   pub fn reset(
     &self,
@@ -241,10 +209,6 @@ impl Conversation {
     .boxed()
   }
 
-  /// Admit a manual compaction task and return its ID. It summarizes while
-  /// the conversation keeps working and places its summary through a write
-  /// submission: at once when idle, otherwise at the next boundary (spec
-  /// §8.7).
   #[must_use]
   pub fn compact(
     &self,
@@ -268,7 +232,6 @@ impl Conversation {
       .boxed()
   }
 
-  /// Session commit whose `tx.create_task()` defaults to this conversation.
   pub fn commit<T, F, Fut>(&self, change: F, cx: &Context) -> BoxFuture<'static, SessionResult<T>>
   where
     T: Send + 'static,
@@ -282,9 +245,6 @@ impl Conversation {
     self.core.session.commit_with(change, cx, scope).boxed()
   }
 
-  /// Committed raw active transcript and model context. With `at`, the
-  /// context as of that visible entry: the same view `fork(at)` would start
-  /// with, without creating a conversation.
   #[must_use]
   pub fn context(
     &self,
@@ -294,8 +254,6 @@ impl Conversation {
     read_context(&self.core.session, self.id, cx, options.at)
   }
 
-  /// Capture the current context's head and tail on the Session line without
-  /// materializing its active transcript. The read is enqueued at this call.
   #[must_use]
   pub fn capture_context(
     &self,
@@ -312,8 +270,6 @@ impl Conversation {
     .boxed()
   }
 
-  /// Fork-aware history of this conversation, newest first unless
-  /// `query.order` is ascending.
   #[must_use]
   pub fn entries(
     &self,
@@ -343,7 +299,6 @@ impl Conversation {
       .boxed()
   }
 
-  /// Fetch pages on demand, in the order of `query`.
   #[must_use]
   pub fn entry_pages<'a>(
     &'a self,
@@ -360,11 +315,7 @@ impl Conversation {
     }
   }
 
-  /// Collect all entries oldest first, reading `page_size` at a time.
-  ///
   /// # Errors
-  ///
-  /// Returns the first page-fetch error.
   pub async fn history(&self, page_size: usize, cx: &Context) -> SessionResult<Vec<EntryRecord>> {
     let mut entries = super::scan_all(|cursor| {
       self.entries(ConversationEntryQuery::default(), page_size, cursor, cx)
@@ -374,7 +325,6 @@ impl Conversation {
     Ok(entries)
   }
 
-  /// Fork this conversation at the visible entry `at`.
   #[must_use]
   pub fn fork(
     &self,
@@ -396,13 +346,6 @@ impl Conversation {
     )
   }
 
-  /// Withdraw queued inputs (queued writes stay), mark every live
-  /// non-background task of the ordinary ownership scope, signal them, and
-  /// resolve once those tasks are terminal. Work started after the marks
-  /// (also a run the withdrawal itself started) runs on unawaited: a
-  /// caller that needs the scope idle follows with
-  /// [`Self::wait_for_idle`]. Background subtrees survive unless
-  /// `options.background` is set.
   #[must_use]
   pub fn abort(
     &self,
@@ -422,14 +365,6 @@ impl Conversation {
       .boxed()
   }
 
-  /// [`Self::abort`] on a Harness whose scheduling has not resumed yet (a
-  /// reopen that must not run the work it reopened): the abort marks are
-  /// enqueued on the Session line before scheduling resumes, so they
-  /// commit ahead of the first reservation and no marked task runs
-  /// another phase; its abort hook settles it. The marks say a restart
-  /// left the work behind, so each hook reports what its work may have
-  /// done: a tool call whose intent was recorded settles `interrupted`,
-  /// one that never started `abandoned`, never plain `aborted`.
   #[must_use]
   pub fn abort_unresumed(
     &self,
@@ -446,9 +381,6 @@ impl Conversation {
     aborted.boxed()
   }
 
-  /// Resolve when the ordinary ownership scope has no live non-background
-  /// task: this conversation and the conversations owned, transitively, by
-  /// its non-background tasks.
   #[must_use]
   pub fn wait_for_idle(&self, cx: &Context) -> BoxFuture<'static, SessionResult<()>> {
     self.core.tasks.resume();
@@ -456,10 +388,6 @@ impl Conversation {
   }
 }
 
-/// Invocation-bound handle for tasks and tools. Every operation, and every
-/// operation of a submission it returns, first checks the invocation and
-/// runs under its signal, so it rejects once the invocation ends; admitted
-/// work stays durable.
 struct BoundConversation {
   id: ConversationId,
   binding: InvocationBinding,
@@ -467,7 +395,6 @@ struct BoundConversation {
   tasks: TaskScheduler,
 }
 
-/// The invocation-bound handle of conversation `id`.
 pub(crate) fn bound_conversation(
   id: ConversationId,
   binding: InvocationBinding,
@@ -529,7 +456,6 @@ impl ConversationHandle for BoundConversation {
   }
 }
 
-/// A submission returned by a bound handle; bound like it.
 struct BoundSubmission {
   inner: SubmissionHandle,
   binding: InvocationBinding,

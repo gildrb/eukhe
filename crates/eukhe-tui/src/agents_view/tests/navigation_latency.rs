@@ -29,8 +29,6 @@ fn scoped_left_uses_latest_feed_metadata_and_current_selection() {
   );
 }
 
-/// Measures only the final Left dispatch, excluding roster/catalog
-/// reconciliation. The workload is scaled, not the user's saved history.
 #[test]
 fn scoped_left_microbenchmark_with_agents_and_saved_history() {
   let mut roster = vec![roster_entry("p", "idle", &parent_summary("p"))];

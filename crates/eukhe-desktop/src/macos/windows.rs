@@ -3,18 +3,14 @@ use crate::geometry::GlobalRect;
 use crate::roster::{Listing, RosterWindow};
 use crate::types::{Focus, Pid, Window, WindowId};
 
-/// Windows smaller than this on either side are never listed.
 const MIN_WINDOW_EDGE: u32 = 16;
 
-/// Whether capture is granted, which decides whether a record's sharing
-/// state means anything: without it every window reads as unshared.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum CaptureGrant {
   Granted,
   Denied,
 }
 
-/// A rectangle as whole logical points; `None` past `i32`/`u32`.
 pub(super) fn global_rect(rect: Rect) -> Option<GlobalRect> {
   let whole = |value: f64, low: f64, high: f64| {
     let value = value.round();
@@ -37,8 +33,6 @@ pub(super) fn global_rect(rect: Rect) -> Option<GlobalRect> {
   })
 }
 
-/// Whether a window list includes `record`: shared with capture, on screen,
-/// at least [`MIN_WINDOW_EDGE`] on each side, and named.
 pub(super) fn listed(record: &WindowRecord, grant: CaptureGrant) -> Option<GlobalRect> {
   let shared = match grant {
     CaptureGrant::Granted => !matches!(record.sharing, None | Some(0)),
@@ -57,8 +51,6 @@ pub(super) fn listed(record: &WindowRecord, grant: CaptureGrant) -> Option<Globa
     .then_some(bounds)
 }
 
-/// The listed windows, front to back. The front app's focused window
-/// (`ax_focused`, when listed) holds focus, else its frontmost window.
 pub(super) fn windows(
   records: Vec<WindowRecord>,
   grant: CaptureGrant,
@@ -98,7 +90,6 @@ pub(super) fn windows(
     .collect()
 }
 
-/// Every on-screen record as a roster row, front to back.
 pub(super) fn roster(records: Vec<WindowRecord>, grant: CaptureGrant) -> Vec<RosterWindow> {
   records
     .into_iter()
@@ -123,7 +114,6 @@ pub(super) fn window_id(id: u32) -> WindowId {
   WindowId::new(&id.to_string())
 }
 
-/// The window server id a listed window carries.
 pub(super) fn server_id(window: &Window) -> Option<u32> {
   window.id.as_str().parse().ok()
 }

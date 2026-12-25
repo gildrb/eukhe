@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW pace_never_back
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen
 import ../base/nat.bend as LNat
 
-# s is at most s + x
 def ps.le_add_self(s: Nat, +x: Nat) -> {Nat.is_le(s, Nat.add(s, x)) == True{} : Bool}:
   match s:
     case 0n:

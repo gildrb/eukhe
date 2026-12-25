@@ -1,19 +1,13 @@
-/// One inclusive, one-based line range.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct LineRange {
   pub start_line: u64,
-  /// `None` extends to the end of the file.
   pub end_line: Option<u64>,
 }
 
-/// A parsed read selector.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum Selector {
-  /// No selector: the whole file, numbered.
   Whole,
-  /// The whole file verbatim, without numbers or header.
   Raw,
-  /// Sorted, merged line ranges; `raw` drops numbering and the header.
   Lines { ranges: Vec<LineRange>, raw: bool },
 }
 
@@ -24,27 +18,22 @@ impl Selector {
   }
 }
 
-/// A selector syntax or bounds error; the message is model-facing.
 #[derive(Clone, Debug, Eq, PartialEq, thiserror::Error)]
 #[error("{0}")]
 pub struct SelectorError(String);
 
 impl SelectorError {
-  /// A comma-separated range list aimed at a directory.
   pub(crate) fn directory_multi_range() -> Self {
     Self("Multi-range line selectors are not supported for directory listings.".to_owned())
   }
 }
 
-/// Whether one-based `line` falls inside any of `ranges`.
 pub(crate) fn line_in_ranges(line: u64, ranges: &[LineRange]) -> bool {
   ranges
     .iter()
     .any(|range| line >= range.start_line && range.end_line.is_none_or(|end| line <= end))
 }
 
-/// Both path recognition and parsing use the same range grammar. Keep the
-/// digits as text here: even out-of-bounds selectors must split off a path.
 fn range_parts(input: &str) -> (&str, &str) {
   let input = strip_line_prefix(input);
   input.split_at(input.bytes().take_while(u8::is_ascii_digit).count())
@@ -59,7 +48,6 @@ fn range_rhs(rest: &str) -> Option<&str> {
     .or_else(|| rest.strip_prefix(".."))
 }
 
-/// Parse one `N`, `N-M`, `N-`, `N+K`, `N..M`, or `N..` chunk.
 fn parse_line_range_chunk(input: &str) -> Result<Option<LineRange>, SelectorError> {
   let (digits, rest) = range_parts(input);
   if digits.is_empty() {
@@ -120,7 +108,6 @@ fn parse_u64(input: &str) -> Result<u64, SelectorError> {
     .map_err(|_| SelectorError(format!("Line selector '{input}' is too large.")))
 }
 
-/// Parse, sort, and merge a comma-separated list of line ranges.
 fn parse_line_ranges(input: &str) -> Result<Option<Vec<LineRange>>, SelectorError> {
   let mut ranges = Vec::new();
   for chunk in input.split(',') {
@@ -130,8 +117,6 @@ fn parse_line_ranges(input: &str) -> Result<Option<Vec<LineRange>>, SelectorErro
     ranges.push(range);
   }
   ranges.sort_unstable_by_key(|range| range.start_line);
-  // Merge into the preceding range in place. An open end covers all
-  // later starts and stays open when either range has no upper bound.
   ranges.dedup_by(|current, last| {
     if last
       .end_line
@@ -145,12 +130,7 @@ fn parse_line_ranges(input: &str) -> Result<Option<Vec<LineRange>>, SelectorErro
   Ok(Some(ranges))
 }
 
-/// Parse a selector (without its leading colon).
-///
 /// # Errors
-///
-/// A malformed range, or a selector made only of read-like chunks that do
-/// not combine.
 pub fn parse_selector(input: Option<&str>) -> Result<Selector, SelectorError> {
   let Some(input) = input.filter(|value| !value.is_empty()) else {
     return Ok(Selector::Whole);
@@ -190,16 +170,12 @@ fn invalid_selector(input: &str) -> SelectorError {
   ))
 }
 
-/// A path with its trailing selector peeled off.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct SplitPath<'a> {
   pub path: &'a str,
-  /// Selector text without its leading colon.
   pub selector: Option<&'a str>,
 }
 
-/// Peel a selector from the end of `raw_path` (`a.rs:10-20`, `a.rs:raw`,
-/// `a.rs:raw:10-20`, `a.rs:10-20:raw`).
 #[must_use]
 pub fn split_path_and_selector(raw_path: &str) -> SplitPath<'_> {
   let Some((path, candidate)) = raw_path

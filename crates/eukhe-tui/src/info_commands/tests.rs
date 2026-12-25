@@ -21,8 +21,6 @@ fn client_text_rows_wrap_and_pad_to_the_width() {
   ];
   for width in [7, 23, 80] {
     let rendered = render_client_text(&rows, &theme, width);
-    // The TS `Spacer(1)` leading blank rides first, unpadded;
-    // every CONTENT row below it pads to exactly the width.
     assert!(!rendered.is_empty(), "the leading spacer always renders");
     assert!(rendered[0].is_empty(), "the leading spacer is the TS blank");
     for row in &rendered[1..] {
@@ -75,7 +73,6 @@ fn session_info_matches_ts_shape() {
       "Use /context for token, cost, and context usage.",
     ]
   );
-  // A session name adds the Name row; a missing file is in-memory.
   let mut with_name = stats;
   with_name["sessionFile"] = Value::Null;
   let rows = plain(&session_info_rows(&with_name, Some("lane work")));
@@ -99,8 +96,6 @@ fn logs_rows_match_ts_shape() {
       String::new(),
       format!("Directory: {}", logs.display()),
       String::new(),
-      // 2048/1024 = 2.0 KB; the 1-byte file rounds to 0.0 KB;
-      // rows sort by name; dot-entries stay hidden.
       "* a-second.log (0.0 KB)".to_string(),
       "* client-errors.log (2.0 KB)".to_string(),
       String::new(),
@@ -108,7 +103,6 @@ fn logs_rows_match_ts_shape() {
         .to_string(),
     ]
   );
-  // A missing directory renders the empty state (TS catch).
   let missing = dir.path().join("no-such-logs");
   assert_eq!(plain(&logs_rows(&missing))[4], "No logs written yet.");
 }
@@ -116,7 +110,6 @@ fn logs_rows_match_ts_shape() {
 #[test]
 fn system_prompt_header_counts_utf16_units() {
   let rows = plain(&system_prompt_header_rows("héllo \u{1f44d}"));
-  // 5 chars + space + the surrogate-pair thumbs-up = 8 UTF-16 units.
   assert_eq!(rows, vec!["System Prompt (8 chars)"]);
 }
 
@@ -355,14 +348,11 @@ fn context_bar_color_follows_the_percent() {
             }"#,
   );
   let rows = context_tree_rows(&tree, 120, ContextTreeScope::Collapsed);
-  // The root row carries the bar: warning at >= 80 percent.
   let bar = rows[3]
     .iter()
     .find(|span| span.text.contains('#'))
     .expect("the bar cell");
   assert_eq!(bar.color, Some(ThemeColor::Warning));
-  // Under 80 the bar is the accent color (fixture A covers it at
-  // 0.5 percent); the token cells are default-foreground.
 }
 
 #[test]
@@ -845,8 +835,6 @@ fn client_text_renders_spacer_then_margined_rows() {
     &theme,
     10,
   );
-  // Spacer(1), then Text(1, 0): one leading margin column, padded to
-  // the full width; a blank source line is a full-width blank row.
   let text: Vec<String> = rows
     .iter()
     .map(|row| row.iter().map(|span| span.content.as_str()).collect())
@@ -862,15 +850,11 @@ fn client_text_wraps_long_rows_at_the_content_width() {
     .iter()
     .map(|row| row.iter().map(|span| span.content.as_str()).collect())
     .collect();
-  // Content width 6: the wrapped rows keep the one-column margins
-  // and pad to the full width.
   assert_eq!(text, vec!["", " aaaa   ", " bb cc  "]);
 }
 
 #[test]
 fn js_to_fixed_matches_the_js_rounding() {
-  // Half-away-from-zero on the decimal expansion (Rust's {:.1} would
-  // round 0.25 to 0.2; JS toFixed gives 0.3).
   assert_eq!(js_to_fixed(0.25, 1), "0.3");
   assert_eq!(js_to_fixed(0.5, 1), "0.5");
   assert_eq!(js_to_fixed(1.005, 2), "1.00");
@@ -891,7 +875,6 @@ fn grouped_matches_to_locale_string() {
 fn truncate_plain_matches_truncate_to_width() {
   assert_eq!(truncate_plain("short", 10), "short");
   assert_eq!(truncate_plain("truncate me", 8), "trunc...");
-  // The ellipsis clips when the width cannot hold it.
   assert_eq!(truncate_plain("abcdef", 2), "..");
   assert_eq!(truncate_plain("abcdef", 1), ".");
 }

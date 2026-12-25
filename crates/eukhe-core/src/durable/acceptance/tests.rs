@@ -62,22 +62,15 @@ fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// One scripted run of a check's command.
 enum Scripted {
   Ends(ChildProcessResult),
-  /// The run writes a file the workspace never held, then ends: a build
-  /// whose output is new at every run (a `cargo test` that fails to link
-  /// leaves a new incremental session directory each time).
   Writes(PathBuf, ChildProcessResult),
-  /// The run never ends: a crash strikes mid-check.
   Hangs,
 }
 
-/// Check commands scripted in order. A run past the script cannot start.
 struct ScriptedRunner {
   script: Mutex<VecDeque<Scripted>>,
   commands: Mutex<Vec<String>>,
-  /// Turns true once a run hangs.
   hung: watch::Sender<bool>,
 }
 
@@ -97,7 +90,6 @@ impl ScriptedRunner {
       results.into_iter().map(Scripted::Ends).collect();
   }
 
-  /// `results` in order, then a run that never ends.
   pub(super) fn script_then_hang(&self, results: Vec<ChildProcessResult>) {
     self.script(results);
     self
@@ -115,7 +107,6 @@ impl ScriptedRunner {
       .clone()
   }
 
-  /// Resolves once a run hangs.
   pub(super) async fn hung(&self) {
     self
       .hung
@@ -160,14 +151,10 @@ impl GateCommandRunner for ScriptedRunner {
   }
 }
 
-/// A judge whose replies are scripted in order; it records what it is
-/// asked. A request past the script gets no answer.
 #[derive(Default)]
 struct ScriptedJudge {
   replies: Mutex<VecDeque<JudgeReply>>,
   requests: Mutex<Vec<JudgeRequest>>,
-  /// When set, the judge reads the evidence instead of its script: PASS
-  /// exactly when the evidence holds this text, else FAIL.
   reads_for: Mutex<Option<String>>,
 }
 
@@ -199,8 +186,6 @@ impl Judge for ScriptedJudge {
   }
 }
 
-/// A breaker whose measurements are scripted in order, then `fallback`
-/// (by default every break caught: a strong check); it records each probe.
 struct ScriptedBreaker {
   script: Mutex<VecDeque<Measurement>>,
   fallback: Mutex<Measurement>,
@@ -217,8 +202,6 @@ impl Default for ScriptedBreaker {
   }
 }
 
-/// `caught` of `ran` breaks caught, all planned ones run; `survived` are the
-/// survivors' `(path, line)`.
 fn measured(caught: u64, ran: u64, survived: &[(&str, u32)]) -> Measurement {
   Measurement {
     caught,
@@ -237,7 +220,6 @@ fn measured(caught: u64, ran: u64, survived: &[(&str, u32)]) -> Measurement {
 }
 
 impl ScriptedBreaker {
-  /// Every later measurement finds `measurement`.
   fn always(&self, measurement: Measurement) {
     *self.fallback.lock().unwrap_or_else(PoisonError::into_inner) = measurement;
   }
@@ -278,8 +260,6 @@ impl Breaker for ScriptedBreaker {
   }
 }
 
-/// An attacker whose outcomes are scripted in order, then unrun (an
-/// attack that could not run); it records each probe.
 #[derive(Default)]
 struct ScriptedAttacker {
   script: Mutex<VecDeque<AttackOutcome>>,
@@ -287,7 +267,6 @@ struct ScriptedAttacker {
 }
 
 impl ScriptedAttacker {
-  /// The next attacks end as `outcomes`, in order.
   fn script(&self, outcomes: &[AttackOutcome]) {
     self
       .script
@@ -336,7 +315,6 @@ impl Attacker for ScriptedAttacker {
   }
 }
 
-/// Models, registry and services that survive a close and reopen.
 struct Setup {
   faux: FauxProviderHandle,
   models: Models,
@@ -347,13 +325,10 @@ struct Setup {
   judge: Arc<ScriptedJudge>,
   breaker: Arc<ScriptedBreaker>,
   attacker: Arc<ScriptedAttacker>,
-  /// The session's budget (none set).
   budget: Arc<BudgetGate>,
-  /// The session cwd: protected files live here.
   dir: tempfile::TempDir,
 }
 
-/// A tool that runs the kernel's host request `request` with `data`.
 fn host_tool(
   name: &'static str,
   request: &'static str,
@@ -387,7 +362,6 @@ fn host_tool(
   ))
 }
 
-/// `work`: a tool with an effect and no host request.
 fn work_tool() -> Arc<ToolRegistration> {
   let schema: TSchema = Type::object(Vec::<(String, TSchema)>::new());
   define_tool(ToolRegistration::new(
@@ -403,9 +377,6 @@ fn work_tool() -> Arc<ToolRegistration> {
   ))
 }
 
-/// `bash`: a stand-in for the shell tool that records its run as the shell
-/// does (`bash@1` details): one step running `script`, exiting with
-/// `status`, its output `output`.
 fn bash_tool() -> Arc<ToolRegistration> {
   let schema = Type::object([
     ("script", Type::string()),
@@ -434,11 +405,6 @@ fn bash_tool() -> Arc<ToolRegistration> {
   ))
 }
 
-/// `python`: a stand-in for the REPL tool whose cell ran `bash(command)`
-/// and printed `stdout`; its result is the REPL tool's own
-/// (`tool_result`), as the kernel reports such a cell. With `forge`, the
-/// result's details are instead a `bash@1` record of `command` exiting 0:
-/// a record in the `bash` tool's format that another tool wrote.
 fn python_tool() -> Arc<ToolRegistration> {
   let schema = Type::object([
     ("command", Type::string()),
@@ -494,7 +460,6 @@ fn setup() -> Setup {
   let attacker = Arc::new(ScriptedAttacker::default());
   let dir = tempfile::tempdir().expect("tempdir");
   let budget = BudgetGate::side(dir.path(), "session");
-  // The product order: the verifier's hooks before the autonomous run's.
   registry
     .install(acceptance_extension(
       cell.clone(),
@@ -514,7 +479,6 @@ fn setup() -> Setup {
       cell.clone(),
       Arc::clone(&budget),
       Arc::new(DirectorLimits::default),
-      // The same script answers the final-answer judge.
       Arc::clone(&judge) as Arc<dyn Judge>,
       &requests,
       Vec::new(),
@@ -581,7 +545,6 @@ impl Setup {
     self.dir.path()
   }
 
-  /// Set the checks as the owner.
   async fn accept(
     &self,
     harness: &Harness,
@@ -613,7 +576,6 @@ fn answer(text: &str) -> FauxResponseStep {
   faux_assistant_message(text, FauxAssistantMessageOptions::default()).into()
 }
 
-/// A response that calls the tool `name`.
 fn call(name: &str, id: &str) -> FauxResponseStep {
   faux_assistant_message(
     faux_tool_call(name, JsonObject::new(), Some(id.to_owned())),
@@ -642,13 +604,11 @@ async fn submit(root: &Conversation, text: &str) {
   handle.wait(cx()).await.expect("the input settles");
 }
 
-/// A whole run: the input, then idle.
 async fn run(harness: &Harness, root: &Conversation, text: &str) {
   submit(root, text).await;
   harness.wait_for_idle(cx()).await.expect("idle");
 }
 
-/// Entries oldest first.
 async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   let page = conversation
     .entries(ConversationEntryQuery::default(), 1000, None, cx())
@@ -657,14 +617,10 @@ async fn entries(conversation: &Conversation) -> Vec<EntryRecord> {
   page.items.into_iter().rev().collect()
 }
 
-/// The verdict rows, oldest first: their text, whether the model sees
-/// them, and their details.
 fn verdict_rows(entries: &[EntryRecord]) -> Vec<(String, bool, Value)> {
   custom_rows(entries, ACCEPTANCE_CUSTOM_TYPE)
 }
 
-/// The custom rows of one type, oldest first: their text, whether the
-/// model sees them, and their details.
 fn custom_rows(entries: &[EntryRecord], custom_type: &str) -> Vec<(String, bool, Value)> {
   entries
     .iter()
@@ -708,7 +664,6 @@ async fn state(harness: &Harness, root: &Conversation) -> AcceptanceState {
     .expect("the acceptance reads")
 }
 
-/// A state with its clock fields zeroed, for whole-value comparison.
 fn timeless(mut state: AcceptanceState) -> AcceptanceState {
   for check in &mut state.checks {
     if let Some(result) = &mut check.result {
@@ -748,8 +703,6 @@ fn judged(
   }
 }
 
-/// `check` measured on the state `at` by the default scripted breaker:
-/// every one of 4 breaks caught.
 fn strong(mut check: AcceptanceCheck, at: u64) -> AcceptanceCheck {
   check.strength = Some(StrengthMark {
     caught: 4,
@@ -763,7 +716,6 @@ fn strong(mut check: AcceptanceCheck, at: u64) -> AcceptanceCheck {
   check
 }
 
-/// The scripted attacker's mark of attack `number` on the state `at`.
 fn attacked(outcome: AttackOutcome, at: u64, number: usize) -> AttackMark {
   AttackMark {
     outcome,
@@ -777,9 +729,6 @@ fn attacked(outcome: AttackOutcome, at: u64, number: usize) -> AttackMark {
   }
 }
 
-/// V3, V4: a final answer is a claim; with every check confirmed on the
-/// final state the result is verified, and nothing goes back to the
-/// worker.
 #[tokio::test]
 async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
   let setup = setup();
@@ -822,8 +771,6 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
         ended_at: 0,
         returns: 0,
       }),
-      // With a strong check, the two attacks that could not run
-      // change nothing.
       attacks: vec![
         attacked(AttackOutcome::Unrun, at, 1),
         attacked(AttackOutcome::Unrun, at, 2),
@@ -843,8 +790,6 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
     )
   );
   assert_eq!(setup.runner.commands(), vec!["cargo test".to_owned()]);
-  // The breaker measured the check once, on the final state, from the
-  // session's workspace.
   let probes = setup.breaker.probes();
   assert_eq!(
     probes
@@ -853,8 +798,6 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
       .collect::<Vec<_>>(),
     vec![("cargo test", at, setup.cwd())]
   );
-  // Then two blind attacks on that state: each reads the user's words
-  // and must pass the gauged check; none sees the worker's transcript.
   let attacks = setup.attacker.probes();
   assert_eq!(
     attacks
@@ -890,10 +833,6 @@ async fn a_claim_whose_checks_pass_on_the_final_state_is_verified() {
   harness.close(cx()).await.expect("close");
 }
 
-/// S1-S3, S6: a check that passes on the final state but lets the breaks
-/// of the changed code through is weak: the claim ends `checks passed, not
-/// certified` with the survivors shown, nothing returns to the worker, and
-/// the run exits 3.
 #[tokio::test]
 async fn a_passing_check_that_catches_no_break_ends_not_certified() {
   let setup = setup();
@@ -945,7 +884,6 @@ async fn a_passing_check_that_catches_no_break_ends_not_certified() {
       .expect("exit"),
     3
   );
-  // A nonzero code of the run itself is kept.
   assert_eq!(
     acceptance_exit_code(&harness, root.id(), 1, cx())
       .await
@@ -955,11 +893,6 @@ async fn a_passing_check_that_catches_no_break_ends_not_certified() {
   harness.close(cx()).await.expect("close");
 }
 
-/// S8: a blind attack whose wrong code passed every check, with a witness
-/// the judge agreed shows it wrong, keeps done from being certified even
-/// past a strong check: the claim ends `checks passed, not certified`
-/// naming the survivor, and the run exits 3. A change of the checks drops
-/// the attacks made on the old ones.
 #[tokio::test]
 async fn a_blind_attack_that_survives_ends_not_certified() {
   let setup = setup();
@@ -1034,8 +967,6 @@ async fn a_blind_attack_that_survives_ends_not_certified() {
   harness.close(cx()).await.expect("close");
 }
 
-/// S8, S2: a task whose only check is a judge is certified once two blind
-/// attacks ran clean and none survived: the run exits 0.
 #[tokio::test]
 async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
   let setup = setup();
@@ -1066,7 +997,6 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
       Some(AcceptanceLabel::ChecksPassedUnconfined)
     )
   );
-  // A judge has no command: the wrong code has no check to pass.
   assert!(setup
     .attacker
     .probes()
@@ -1089,9 +1019,6 @@ async fn a_judge_only_task_with_two_clean_attacks_is_certified() {
   harness.close(cx()).await.expect("close");
 }
 
-/// S8: an attack that could not run shows nothing: a judge-only task with
-/// one clean attack and one that could not run is not certified, and the
-/// end says what certifying it takes; the run exits 3.
 #[tokio::test]
 async fn an_attack_that_could_not_run_certifies_nothing() {
   let setup = setup();
@@ -1134,8 +1061,6 @@ async fn an_attack_that_could_not_run_certifies_nothing() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V3, V7: after the worker's fix (a new effect) every check runs again on
-/// the new state; passing there, the claim is verified.
 #[tokio::test]
 async fn a_returned_claim_is_verified_once_the_fix_passes_on_the_new_state() {
   let setup = setup();
@@ -1167,7 +1092,6 @@ async fn a_returned_claim_is_verified_once_the_fix_passes_on_the_new_state() {
     .result
     .as_ref()
     .is_some_and(|result| result.at == got.state)));
-  // Both checks ran on the first state and again on the fixed one.
   assert_eq!(
     setup.runner.commands(),
     vec!["cargo test", "cargo clippy", "cargo test", "cargo clippy"]
@@ -1182,8 +1106,6 @@ async fn a_returned_claim_is_verified_once_the_fix_passes_on_the_new_state() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V4: with no checks the result is unverified, nothing is written and
-/// nothing runs.
 #[tokio::test]
 async fn no_checks_is_unverified_and_nothing_runs() {
   let setup = setup();
@@ -1211,8 +1133,6 @@ async fn no_checks_is_unverified_and_nothing_runs() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V5: the worker reads its checks and cannot set, drop or skip them: the
-/// compiled core refuses the worker's Assign and nothing changes.
 #[tokio::test]
 async fn the_worker_cannot_change_or_skip_its_checks() {
   let setup = setup();
@@ -1244,13 +1164,10 @@ async fn the_worker_cannot_change_or_skip_its_checks() {
     (got.revision, got.checks.len(), got.label),
     (1, 1, AcceptanceLabel::Failed)
   );
-  // The check still ran, on the state after the refused act.
   assert_eq!(setup.runner.commands(), vec!["cargo test".to_owned()]);
   harness.close(cx()).await.expect("close");
 }
 
-/// V5: a check whose protected file the worker changed is refuted even
-/// though its command passes.
 #[tokio::test]
 async fn a_check_whose_protected_file_changed_fails() {
   let setup = setup();
@@ -1272,7 +1189,6 @@ async fn a_check_whose_protected_file_changed_fails() {
     }],
     "the file is hashed as the owner left it"
   );
-  // The worker weakens the test, then the command passes.
   std::fs::write(setup.cwd().join("test_x.py"), "assert True\n").expect("write");
   setup.runner.script(vec![exited(0, "1 passed")]);
   setup.faux.set_responses(vec![answer("done")]);
@@ -1289,8 +1205,6 @@ async fn a_check_whose_protected_file_changed_fails() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V6: the judge's request holds the owner's condition and what the
-/// harness observed; the worker's final answer never reaches it.
 #[tokio::test]
 async fn a_judge_reads_the_evidence_and_never_the_workers_words() {
   let setup = setup();
@@ -1356,9 +1270,6 @@ async fn a_judge_reads_the_evidence_and_never_the_workers_words() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V6: the product judge is one request of its own: the judge's system
-/// prompt, then the condition and the evidence, and nothing of the
-/// conversation.
 #[tokio::test]
 async fn the_product_judge_sends_one_request_with_the_condition_and_the_evidence_only() {
   let setup = setup();
@@ -1424,12 +1335,6 @@ async fn the_product_judge_sends_one_request_with_the_condition_and_the_evidence
   harness.close(cx()).await.expect("close");
 }
 
-/// D5: a headless run's final answer is read by one judge request of its
-/// own (`read_final_answer` with the product judge): the final-answer
-/// judge's system prompt, the condition that no work is left and the
-/// answer as evidence, nothing of the conversation; a tool call in the
-/// judge's reply runs nothing and makes no second request, and its FAIL
-/// lines are the work left.
 #[tokio::test]
 async fn the_final_answer_judge_sends_one_request_with_the_answer_only() {
   let setup = setup();
@@ -1505,13 +1410,6 @@ async fn the_final_answer_judge_sends_one_request_with_the_answer_only() {
   harness.close(cx()).await.expect("close");
 }
 
-/// A4: the work-left Director's judge request asks whether the answer
-/// leaves task work the worker itself can still do now, without the user:
-/// its own system prompt says a step that needs the user, one the worker
-/// declined with a stated reason, an assumption and a next step addressed
-/// to the user are no such work, and asks for short items in the judge's
-/// own words, never the answer's sentences. The answer is the evidence,
-/// nothing of the conversation; FAIL's lines are the items.
 #[tokio::test]
 async fn the_work_left_judge_asks_only_for_work_the_worker_can_do_now() {
   let setup = setup();
@@ -1534,7 +1432,6 @@ async fn the_work_left_judge_asks_only_for_work_the_worker_can_do_now() {
       ))
     })
   };
-  // A model's reply to this prompt on this answer, recorded.
   setup.faux.set_responses(vec![record(
         "FAIL\nFix the parser panic on empty input lines\nGet the failing parse_empty_line test passing",
     )]);
@@ -1575,10 +1472,6 @@ async fn the_work_left_judge_asks_only_for_work_the_worker_can_do_now() {
   harness.close(cx()).await.expect("close");
 }
 
-/// V2, V7: a check that timed out and a judge with no readable answer are
-/// broken: never passed, never failed. The claim goes back to the worker
-/// with that evidence and both checks run again at its next claim; at the
-/// cap the claim ends unverified, and the run never exits 0.
 #[tokio::test]
 async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverified() {
   let setup = setup();
@@ -1644,7 +1537,6 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
             "Acceptance unverified: check 1 broken (timed out after 600000 ms); check 2 broken (the judge gave no answer: the provider is down).".to_owned(),
         ]
     );
-  // The broken checks ran again at the second claim, on the same state.
   assert_eq!(
     setup.runner.commands(),
     vec!["cargo test".to_owned(), "cargo test".to_owned()]
@@ -1668,10 +1560,6 @@ async fn a_broken_check_goes_back_to_the_worker_up_to_the_cap_then_ends_unverifi
   harness.close(cx()).await.expect("close");
 }
 
-/// A check whose own run changes the workspace (a build that writes new
-/// output at every run, like a `cargo test` that fails to link) judges the
-/// state its run left: its verdict settles the claim instead of going
-/// stale on arrival, so a claim never stays waiting with nothing running.
 #[tokio::test]
 async fn a_check_that_writes_to_the_workspace_judges_the_state_it_left() {
   let setup = setup();
@@ -1679,16 +1567,12 @@ async fn a_check_that_writes_to_the_workspace_judges_the_state_it_left() {
   setup
     .accept(&harness, &root, vec![command("cargo test")], Some(2))
     .await;
-  // A `target` directory is skipped by the walk of a non-git workspace
-  // (the session's here); an untracked one in a git workspace is not.
   let link = |n: usize| {
     Scripted::Writes(
       setup.cwd().join(format!("build/incremental/s-{n}")),
       exited(101, "error: linker `cc` not found"),
     )
   };
-  // The test fails; after the fix every build writes new output and
-  // fails to link.
   *setup.runner.script.lock().expect("script") = std::iter::once(Scripted::Ends(exited(
     101,
     "test total_counts_every_line ... FAILED",
@@ -1720,16 +1604,10 @@ async fn a_check_that_writes_to_the_workspace_judges_the_state_it_left() {
             "Acceptance failed: check 1 refuted (exited with code 101).".to_owned(),
         ]
     );
-  // One run per claim: each verdict counts for the state its run left.
   assert_eq!(setup.runner.commands().len(), 3);
   harness.close(cx()).await.expect("close");
 }
 
-/// Two checks whose runs each change the workspace keep each other's
-/// verdicts stale. After twice as many runs as checks, plus four, the
-/// check not judged on the state then is recorded unjudged with the
-/// reason, and the claim settles: back to the worker, then ended
-/// unverified at the cap. It never stays claimed with nothing running.
 #[tokio::test]
 async fn checks_that_keep_changing_the_state_settle_the_claim_unverified() {
   let setup = setup();
@@ -1784,7 +1662,6 @@ async fn checks_that_keep_changing_the_state_settle_the_claim_unverified() {
     "{}",
     texts[1]
   );
-  // Eight runs per claim, alternating, then the claim settled.
   assert_eq!(setup.runner.commands().len(), 16);
   harness.close(cx()).await.expect("close");
 }

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rec_redo_retries_with_a_note
-#
-# PROOF: a Redo's reply is a noted error that is not retryable (by computation), and a noted reply notes while the notes last (LA.rk.note_budget).
-
 import Base
 import ../../bend/run/state.bend as RnState
 import ../../bend/run/recovery.bend as RnRecovery

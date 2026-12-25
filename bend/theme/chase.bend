@@ -1,25 +1,15 @@
-# theme: resolving a value through a file's variables: the indexed variable trees and the cycle-checked walk
-
 import Base
 import ../color.bend as Co
 import ./file.bend as TFile
 
-# Variables
-# ----------
-
-# a value resolved: a color, or why it is none
 type Got is Data:
   Hit{v: TFile.Val}
   Miss{why: TFile.Why}
 
-# one step along a chain of variables (laws/theme.bend theme_chase_chain
-# states where a chain ends): its end, or the next value to read with the
-# variables met so far
 type Step is Data:
   Stop{g: Got}
   Go{seen: List<&2, Nat>, j: TFile.Json}
 
-# i is in xs (stops at the first hit)
 def seen.has(xs: List<&2, Nat>, +i: Nat, hit: Bool) -> Bool:
   match xs:
     case Nil{}:
@@ -31,7 +21,6 @@ def seen.has(xs: List<&2, Nat>, +i: Nat, hit: Bool) -> Bool:
         case False{}:
           seen.has(rest, i, Nat.is_eq(x, i))
 
-# the value of the variable at index n
 def var.val(xs: List<&2, TFile.Var>, n: Nat) -> Maybe<&2, TFile.Json>:
   match xs n:
     case Nil{} _:
@@ -55,14 +44,6 @@ def num.got(m: Maybe<&2, U32>, text: String) -> Got:
     case Some{i}:
       Hit{TFile.Idx{i}}
 
-# The variables, indexed
-# ----------------------
-# The variables sit in a tree split by index (a node keeps the first h of
-# its variables on its lo side), so a lookup costs a step per level, not
-# a step per variable before it; the variables met so far sit in a tree of
-# the same shape. Any split answers as the list does (only the speed
-# depends on it): the build halves.
-
 type VT is Data:
   VL{xs: List<&2, TFile.Var>}
   VN{h: Nat, lo: VT, hi: VT}
@@ -74,7 +55,6 @@ def vt.h(t: VT) -> Nat:
     case VN{h, lo, hi}:
       h
 
-# the value of variable i, lt telling whether i is below t's split
 def vt.get(t: VT, lt: Bool, +i: Nat) -> Maybe<&2, TFile.Json>:
   match t:
     case VL{xs}:
@@ -87,12 +67,9 @@ def vt.get(t: VT, lt: Bool, +i: Nat) -> Maybe<&2, TFile.Json>:
           +k = Nat.sub(i, h)
           vt.get(hi, Nat.is_lt(k, vt.h(hi)), k)
 
-# the value of variable i
 def vt.at(+t: VT, +i: Nat) -> Maybe<&2, TFile.Json>:
   vt.get(t, Nat.is_lt(i, vt.h(t)), i)
 
-# the n variables xs as a tree; small: n is at most 1; fuel bounds the
-# depth
 def vt.build(fuel: Nat, small: Bool, +xs: List<&2, TFile.Var>, +n: Nat) -> VT:
   match fuel:
     case 0n:
@@ -117,7 +94,6 @@ def st.h(t: ST) -> Nat:
     case SN{h, lo, hi}:
       h
 
-# no variable met, in a tree of t's shape
 def st.of(t: VT) -> ST:
   match t:
     case VL{xs}:
@@ -125,7 +101,6 @@ def st.of(t: VT) -> ST:
     case VN{h, lo, hi}:
       SN{h, st.of(lo), st.of(hi)}
 
-# variable i was met, lt telling whether i is below t's split
 def st.has(t: ST, lt: Bool, +i: Nat) -> Bool:
   match t:
     case SL{xs}:
@@ -141,7 +116,6 @@ def st.has(t: ST, lt: Bool, +i: Nat) -> Bool:
 def st.mem(+t: ST, +i: Nat) -> Bool:
   st.has(t, Nat.is_lt(i, st.h(t)), i)
 
-# variable i met too, lt telling whether i is below t's split
 def st.ins(t: ST, lt: Bool, +i: Nat) -> ST:
   match t:
     case SL{xs}:
@@ -157,8 +131,6 @@ def st.ins(t: ST, lt: Bool, +i: Nat) -> ST:
 def st.add(+t: ST, +i: Nat) -> ST:
   st.ins(t, Nat.is_lt(i, st.h(t)), i)
 
-# one step along a chain of variables over the trees: its end, or the
-# next value to read with the variables met so far
 type FStep is Data:
   FStop{g: Got}
   FGo{seen: ST, j: TFile.Json}
@@ -198,9 +170,6 @@ def look.str(+vt: VT, +seen: ST, s: String, at: Maybe<&2, Nat>) -> FStep:
     case SCon{+c, rest}:
       look.sym(Char.is_eq(c, '#'), vt, seen, SCon{c, rest}, at)
 
-# read one value: "" is the terminal default, a #-string a hex color, any
-# other string names a variable (met before: a cycle); a number is an
-# index; anything else is no color
 def look.step(+vt: VT, +seen: ST, j: TFile.Json) -> FStep:
   match j:
     case TFile.JStr{s, at}:
@@ -210,7 +179,6 @@ def look.step(+vt: VT, +seen: ST, j: TFile.Json) -> FStep:
     case TFile.JOther{text}:
       FStop{Miss{TFile.BadValue{text}}}
 
-# follow the steps for at most fuel of them
 def look.walk(fuel: Nat, +vt: VT, fs: FStep) -> Got:
   match fuel:
     case 0n:
@@ -226,9 +194,6 @@ def look.walk(fuel: Nat, +vt: VT, fs: FStep) -> Got:
         case FGo{seen, j}:
           look.walk(f, vt, look.step(vt, seen, j))
 
-# a file's variables, indexed: their tree, the empty seen tree of its
-# shape, and the steps a chase may take (one more than there are
-# variables: each step past the first meets a new variable)
 type Ix is Data:
   Ix{vt: VT, seen: ST, fuel: Nat}
 
@@ -239,12 +204,10 @@ def index(+vars: List<&2, TFile.Var>) -> Ix:
   +n = List.length(&2, TFile.Var, vars)
   index.of(vt.build(n, Nat.is_le(n, 1n), vars, n), n)
 
-# the color a value resolves to through the indexed variables
 def look(ix: Ix, j: TFile.Json) -> Got:
   match ix:
     case Ix{vt, seen, fuel}:
       look.walk(fuel, vt, FGo{seen, j})
 
-# the color a value resolves to through the variables
 def chase(+vars: List<&2, TFile.Var>, j: TFile.Json) -> Got:
   look(index(vars), j)

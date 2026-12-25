@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW work_list_entry_exact
-#
-# PROOF: the decoder answers Got{done, rest} only for an input that is the
-# list encoding of done before rest (LLog.pe.bools_exact), which is the
-# spec's spelling (LA.wlb.put_list), with the count within the wire (a
-# count past it makes the list decoder refuse: wlx.count_fits). The entry
-# answers a value only for a request read whole with nothing left: that
-# input is the spelled request (wlx.top).
-
 import Base
 import ../../bend/ffi_work_list.bend as FWl
 import ../../bend/wire.bend as Wr
@@ -26,7 +17,6 @@ def wlx.RP(s: String, d: Wr.Dec<List<&2, Bool>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# a list decoded from a count past the wire is refused
 def wlx.count_fits(b: Bool, +n: Nat, +x: String, -ks: List<&2, Bool>, -r: String, eb: {LawsBase.wire_fits(n) == b : Bool}, ed: {Wr.get_list(~Bool, ~Wr.get_bool, Wr.put_nat(n, x)) == Wr.Got{ks, r} : Wr.Dec<List<&2, Bool>>}) -> {LawsBase.wire_fits(n) == True{} : Bool}:
   match b:
     case True{}:
@@ -47,7 +37,6 @@ def wlx.items(+s: String, d: Wr.Dec<List<&2, Bool>>, ed: {Wr.get_list(~Bool, ~Wr
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def wlx.top(-s: String, d: Wr.Dec<List<&2, Bool>>, rp: wlx.RP(s, d), ok: {LawsBase.wire_opens_err(FWl.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, List<&2, Bool>, r => {s == WorkList.sp_w_req(r, "") : String} & {WorkList.sp_fit_req(r) == True{} : Bool}>:
   match d:
     case Wr.Got{+q, rest}:

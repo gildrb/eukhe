@@ -1,19 +1,9 @@
-# eukhe: the proof of LAW edit_cut_points_split
-#
-# PROOF: byte by byte over the body. The two cut points take the bytes in
-# turn, so put back together they are the body (any n). Before the n-th
-# `\n` the first part takes every byte and counts each `\n`; at it, it
-# stops with that `\n` last, so it holds n of them (n at most the body's
-# count) and, unless n is 0 and it is empty, ends with a `\n`: a byte put
-# before a part that holds a `\n` leaves its last byte alone.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_lines.bend as Dl
 import ../../laws/doc_lines.bend as DocLines
 import ./base.bend as LA
 
-# the cut points put back together are the body
 def ecs.app(bs: List<&2, Dl.B>, n: Nat) -> {List.append(&2, Dl.B, Dl.upto(bs, n), Dl.from(bs, n)) == bs : List<&2, Dl.B>}:
   match bs:
     case Nil{}:
@@ -42,7 +32,6 @@ def ecs.app(bs: List<&2, Dl.B>, n: Nat) -> {List.append(&2, Dl.B, Dl.upto(bs, n)
               %ecs.app(rest, m) : {Dl.N{} <> List.append(&2, Dl.B, Dl.upto(rest, m), Dl.from(rest, m)) == Dl.N{} <> _ : List<&2, Dl.B>}
               {==}
 
-# the first part holds n `\n` bytes
 def ecs.count(bs: List<&2, Dl.B>, n: Nat, fits: {Nat.is_le(n, Dl.lfs(bs)) == True{} : Bool}) -> {Dl.lfs(Dl.upto(bs, n)) == n : Nat}:
   match bs:
     case Nil{}:
@@ -80,12 +69,10 @@ def ecs.NZ(n: Nat, G: Type) -> Type:
     case 1n+p:
       G
 
-# 0 is no successor
 def ecs.zero_succ(-G: Type, -m: Nat, e: {0n == 1n+m : Nat}) -> G:
   %e : ecs.NZ(_, G)
   Unit{}
 
-# a byte put before a part that holds a `\n` leaves its last byte alone
 def ecs.closed_cons(u: List<&2, Dl.B>, b: Dl.B, m: Nat, h: {Dl.lfs(u) == 1n+m : Nat}) -> {DocLines.lines.Closed(u) == DocLines.lines.Closed(b <> u) : Bool}:
   match u:
     case Nil{}:
@@ -93,7 +80,6 @@ def ecs.closed_cons(u: List<&2, Dl.B>, b: Dl.B, m: Nat, h: {Dl.lfs(u) == 1n+m : 
     case c <> more:
       {==}
 
-# the first part of no `\n` is empty
 def ecs.upto0(bs: List<&2, Dl.B>) -> {Nil{} == Dl.upto(bs, 0n) : List<&2, Dl.B>}:
   match bs:
     case Nil{}:
@@ -107,7 +93,6 @@ def ecs.upto0(bs: List<&2, Dl.B>) -> {Nil{} == Dl.upto(bs, 0n) : List<&2, Dl.B>}
         case Dl.N{}:
           {==}
 
-# the first part is empty or ends with a `\n`
 def ecs.closed(bs: List<&2, Dl.B>, n: Nat, fits: {Nat.is_le(n, Dl.lfs(bs)) == True{} : Bool}) -> {DocLines.lines.Closed(Dl.upto(bs, n)) == True{} : Bool}:
   match bs:
     case Nil{}:

@@ -1,9 +1,3 @@
-# eukhe: lemmas the proofs of area cron_file share: the entry's wire
-# (bend/ffi_cron_file.bend). Each record the laws spell reads back; each
-# list of records that fits reads back; the entry's reply writers write
-# what the laws' spellers write; the entry reads every input as the laws'
-# reader does, stage by stage.
-
 import Base
 import ../../../bend/cron.bend as Cr
 import ../../../bend/cron_store.bend as CS
@@ -20,9 +14,6 @@ import ../../base/wire.bend as LWire
 import ../../cron/base/entry.bend as LCe
 import ../../cron/base/answer.bend as LAn
 import ./logic.bend as LCfl
-
-# Records
-# -------
 
 def cfw.slot(x: CF.Slot, +rest: String, +fit: {CronFileEntry.slot_fit(x) == True{} : Bool}) -> {Wr.Got{x, rest} == FF.get_slot(CronFileEntry.spell_slot(x, rest)) : Wr.Dec<CF.Slot>}:
   match x:
@@ -67,9 +58,6 @@ def cfw.pin(x: CF.Pin, +rest: String, fit: {CronFileEntry.pin_fit(x) == True{} :
     case CF.Unpinned{}:
       {==}
 
-# Lists of records
-# ----------------
-
 def cfw.slots_items(xs: List<&2, CF.Slot>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -99,7 +87,6 @@ def cfw.slots_go_rt(+t: List<&2, CF.Slot>, +x: CF.Slot, +rest: String, +hf: {Cro
       %Equal.sym(Wr.Dec<List<&2, CF.Slot>>, Wr.get_list.go(~CF.Slot, ~FF.get_slot, List.length(&2, CF.Slot, u), FF.get_slot(CronFileEntry.spell_slot(y, cfw.slots_items(u, rest)))), Wr.Got{y <> u, rest}, cfw.slots_go_rt(u, y, rest, LCfl.cfl.and_r(CronFileEntry.slot_fit(x), CronFileEntry.slots_fit(y <> u), hf))) : {Wr.get_list.cons(CF.Slot, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, CF.Slot>>}
       {==}
 
-# a list of records that fits reads back, and the rest is untouched
 def cfw.slots_rt(+xs: List<&2, CF.Slot>, +rest: String, +h: {Bool.and(LawsBase.wire_fits(List.length(&2, CF.Slot, xs)), CronFileEntry.slots_fit(xs)) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~CF.Slot, ~FF.get_slot, Wr.put_list(~CF.Slot, ~CronFileEntry.spell_slot, xs, rest)) : Wr.Dec<List<&2, CF.Slot>>}:
   match xs:
     case Nil{}:
@@ -138,7 +125,6 @@ def cfw.keys_go_rt(+t: List<&2, Maybe<&2, Nat>>, +x: Maybe<&2, Nat>, +rest: Stri
       %Equal.sym(Wr.Dec<List<&2, Maybe<&2, Nat>>>, Wr.get_list.go(~Maybe<&2, Nat>, ~FF.get_key, List.length(&2, Maybe<&2, Nat>, u), FF.get_key(Cron.spell_mnat(y, cfw.keys_items(u, rest)))), Wr.Got{y <> u, rest}, cfw.keys_go_rt(u, y, rest, LCfl.cfl.and_r(LawsBase.core_mfits(x), CronFileEntry.keys_fit(y <> u), hf))) : {Wr.get_list.cons(Maybe<&2, Nat>, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, Maybe<&2, Nat>>>}
       {==}
 
-# a list of records that fits reads back, and the rest is untouched
 def cfw.keys_rt(+xs: List<&2, Maybe<&2, Nat>>, +rest: String, +h: {Bool.and(LawsBase.wire_fits(List.length(&2, Maybe<&2, Nat>, xs)), CronFileEntry.keys_fit(xs)) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~Maybe<&2, Nat>, ~FF.get_key, Wr.put_list(~Maybe<&2, Nat>, ~Cron.spell_mnat, xs, rest)) : Wr.Dec<List<&2, Maybe<&2, Nat>>>}:
   match xs:
     case Nil{}:
@@ -177,7 +163,6 @@ def cfw.holds_go_rt(+t: List<&2, CF.Hold>, +x: CF.Hold, +rest: String, +hf: {Cro
       %Equal.sym(Wr.Dec<List<&2, CF.Hold>>, Wr.get_list.go(~CF.Hold, ~FF.get_hold, List.length(&2, CF.Hold, u), FF.get_hold(CronFileEntry.spell_hold(y, cfw.holds_items(u, rest)))), Wr.Got{y <> u, rest}, cfw.holds_go_rt(u, y, rest, LCfl.cfl.and_r(CronFileEntry.hold_fit(x), CronFileEntry.holds_fit(y <> u), hf))) : {Wr.get_list.cons(CF.Hold, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, CF.Hold>>}
       {==}
 
-# a list of records that fits reads back, and the rest is untouched
 def cfw.holds_rt(+xs: List<&2, CF.Hold>, +rest: String, +h: {Bool.and(LawsBase.wire_fits(List.length(&2, CF.Hold, xs)), CronFileEntry.holds_fit(xs)) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~CF.Hold, ~FF.get_hold, Wr.put_list(~CF.Hold, ~CronFileEntry.spell_hold, xs, rest)) : Wr.Dec<List<&2, CF.Hold>>}:
   match xs:
     case Nil{}:
@@ -216,7 +201,6 @@ def cfw.pins_go_rt(+t: List<&2, CF.Pin>, +x: CF.Pin, +rest: String, +hf: {CronFi
       %Equal.sym(Wr.Dec<List<&2, CF.Pin>>, Wr.get_list.go(~CF.Pin, ~FF.get_pin, List.length(&2, CF.Pin, u), FF.get_pin(CronFileEntry.spell_pin(y, cfw.pins_items(u, rest)))), Wr.Got{y <> u, rest}, cfw.pins_go_rt(u, y, rest, LCfl.cfl.and_r(CronFileEntry.pin_fit(x), CronFileEntry.pins_fit(y <> u), hf))) : {Wr.get_list.cons(CF.Pin, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, CF.Pin>>}
       {==}
 
-# a list of records that fits reads back, and the rest is untouched
 def cfw.pins_rt(+xs: List<&2, CF.Pin>, +rest: String, +h: {Bool.and(LawsBase.wire_fits(List.length(&2, CF.Pin, xs)), CronFileEntry.pins_fit(xs)) == True{} : Bool}) -> {Wr.Got{xs, rest} == Wr.get_list(~CF.Pin, ~FF.get_pin, Wr.put_list(~CF.Pin, ~CronFileEntry.spell_pin, xs, rest)) : Wr.Dec<List<&2, CF.Pin>>}:
   match xs:
     case Nil{}:
@@ -225,9 +209,6 @@ def cfw.pins_rt(+xs: List<&2, CF.Pin>, +rest: String, +h: {Bool.and(LawsBase.wir
       %Equal.sym(String, Wr.put_list(~CF.Pin, ~CronFileEntry.spell_pin, x <> t, rest), Wr.put_nat(List.length(&2, CF.Pin, x <> t), cfw.pins_items(x <> t, rest)), cfw.pins_put(x <> t, rest)) : {Wr.Got{x <> t, rest} == Wr.get_list(~CF.Pin, ~FF.get_pin, _) : Wr.Dec<List<&2, CF.Pin>>}
       %LWire.pw6.nat(List.length(&2, CF.Pin, x <> t), cfw.pins_items(x <> t, rest), LCfl.cfl.and_l(LawsBase.wire_fits(List.length(&2, CF.Pin, x <> t)), CronFileEntry.pins_fit(x <> t), h)) : {Wr.Got{x <> t, rest} == Wr.get_list.start(~CF.Pin, ~FF.get_pin, _) : Wr.Dec<List<&2, CF.Pin>>}
       Equal.sym(Wr.Dec<List<&2, CF.Pin>>, Wr.get_list.go(~CF.Pin, ~FF.get_pin, List.length(&2, CF.Pin, t), FF.get_pin(CronFileEntry.spell_pin(x, cfw.pins_items(t, rest)))), Wr.Got{x <> t, rest}, cfw.pins_go_rt(t, x, rest, LCfl.cfl.and_r(LawsBase.wire_fits(List.length(&2, CF.Pin, x <> t)), CronFileEntry.pins_fit(x <> t), h)))
-
-# Reply writers
-# -------------
 
 def cfw.tooks_step(+x: CS.Took, r: Nat & String) -> {Wr.put_list.step(~CS.Took, ~FC.put_took, x, r) == Wr.put_list.step(~CS.Took, ~Cron.spell_took, x, r) : Nat & String}:
   match r:
@@ -282,9 +263,6 @@ def cfw.fins_go(xs: List<&2, CS.Fin>, +rest: String) -> {Wr.put_list.go(~CS.Fin,
 def cfw.fins(xs: List<&2, CS.Fin>, +rest: String) -> {Wr.put_list(~CS.Fin, ~FC.put_fin, xs, rest) == Wr.put_list(~CS.Fin, ~Cron.spell_fin, xs, rest) : String}:
   %cfw.fins_go(xs, rest) : {Wr.put_list.fin(Wr.put_list.go(~CS.Fin, ~FC.put_fin, xs, rest)) == Wr.put_list.fin(_) : String}
   {==}
-
-# The reader
-# ----------
 
 def cfe.slot_fact(k: Nat, r: Wr.Dec<CS.Fact>) -> {CronFileEntry.read_slot.fact(k, r) == FF.get_slot.fact(k, r) : Wr.Dec<CF.Slot>}:
   match r:
@@ -598,7 +576,6 @@ def cfe.pass_tag(t: Nat, +s: String) -> {CronFileEntry.read_pass.tag(t, s) == FF
     case 3n+p:
       {==}
 
-# the entry reads every input as the laws' reader does
 def cfe.pass(r: Wr.Dec<Nat>) -> {CronFileEntry.read_pass.go(r) == FF.get_pass.go(r) : Wr.Dec<CF.Pass>}:
   match r:
     case Wr.Got{t, s}:

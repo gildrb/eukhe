@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW headless_task_unfinished_exits_one
-#
-# PROOF: case analysis: an answer with work left computes to exit 1 incomplete; every other case contradicts the premise.
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht

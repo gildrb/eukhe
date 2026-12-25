@@ -35,7 +35,6 @@ fn events_with_cache_creation(cache_creation: Option<JsonValue>) -> Vec<JsonValu
   ]
 }
 
-// claude-opus-4-8: input 5, cacheWrite (5m) 6.25 per Mtok. 1h write = 2x input = 10.
 fn hi_context() -> TranscriptContext {
   context(&json!({ "messages": [{ "role": "user", "content": "hi", "timestamp": 1 }] }))
 }
@@ -68,11 +67,9 @@ async fn prices_the_1h_portion_at_2x_input_and_the_rest_at_the_5m_rate() {
 
   assert_eq!(result.usage.cache_write, 1_000_000);
   assert_eq!(result.usage.cache_write_1h, Some(400_000));
-  // 600k * 6.25/Mtok + 400k * 10/Mtok = 3.75 + 4.0 = 7.75
   assert_close(result.usage.cost.cache_write, 7.75);
 }
 
-// Regression for #9210: Vercel AI Gateway sends cache usage in message_delta, not message_start.
 #[tokio::test]
 async fn prices_1h_cache_writes_reported_only_in_message_delta() {
   let model = get_builtin_model("vercel-ai-gateway", "anthropic/claude-haiku-4.5").expect("model");
@@ -110,6 +107,5 @@ async fn falls_back_to_the_5m_rate_when_no_breakdown_is_reported() {
 
   assert_eq!(result.usage.cache_write, 1_000_000);
   assert_eq!(result.usage.cache_write_1h.unwrap_or(0), 0);
-  // 1M * 6.25/Mtok = 6.25
   assert_close(result.usage.cost.cache_write, 6.25);
 }

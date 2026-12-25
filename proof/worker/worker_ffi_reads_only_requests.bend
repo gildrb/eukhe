@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW worker_ffi_reads_only_requests
-#
-# PROOF of LAW worker_ffi_reads_only_requests: an answer that is not the
-# error form comes from a request the decoder read whole (a malformed
-# request or input left over answers the error form). The decoder accepts
-# only spellings that fit (ci_req_all of proof/worker/base/reads.bend);
-# that request is the witness, and the entry answers it with the spelled
-# reply (we_run).
-
 import Base
 import ../../bend/ffi_worker.bend as FWk
 import ../../bend/wire.bend as Wr
@@ -16,7 +7,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ./base/entry.bend as LAWorkerEntry
 import ./base/reads.bend as LAWorkerReads
 
-# the claim: s spells a request that fits, and the entry answers it
 def wro_goal(+s: String) -> Type:
   &r: FWk.Req -> {(s, (Worker.wk_req_fits(r), FWk.ffi(s))) == (Worker.wk_spell_req(r, ""), (True{}, Worker.wk_spell_reply(r))) : String & (Bool & String)}
 

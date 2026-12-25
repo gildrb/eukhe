@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_outcome_warns
-#
-# PROOF: both sync results compute.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

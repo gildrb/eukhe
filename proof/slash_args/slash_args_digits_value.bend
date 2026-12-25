@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW slash_args_digits_value
-#
-# PROOF: a digit other than `0` then digits is the code's positive test
-# (LA.sab.positive_lead) and not the text `0` (sdf.ne0: the first chars
-# differ), so both tests read the bound's numeral: fewer digits, or as many
-# and at most it in text order; that is the order of the values
-# (LAN.san.fit: a shorter numeral is the smaller, LAN.san.short; of one
-# length, value order is text order, LAN.san.same).
-
 import Base
 import ../../bend/slash_args.bend as Sa
 import ../../laws/slash_args/model.bend as SlashArgs
@@ -21,7 +12,6 @@ def sdf.and_r(a: Bool, b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == T
     case False{}:
       LStg.stg.absurdF({b == True{} : Bool}, e)
 
-# a text whose first char differs from `0` compares unequal to "0"
 def sdf.ne.go(c: Cmp, t: String, h: {Cmp.is_eq(c) == False{} : Bool}) -> {Cmp.is_eq(String.order.go(t, SNil{}, c)) == False{} : Bool}:
   match c:
     case EQ{}:

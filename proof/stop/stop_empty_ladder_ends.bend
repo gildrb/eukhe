@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW stop_empty_ladder_ends
-#
-# PROOF: every note that is no empty note counts no empty note: the
-# first empty reply gets note 1 and each next record computes notes 2, 3
-# and the failed run; a row of 3 + x is not below 3 (x is 0 or more).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/run/state.bend as RnState

@@ -1,20 +1,12 @@
 use std::hash::Hash;
 
-/// One code unit: `u8` (UTF-8), `u16` (UTF-16 native-endian), `u32` (UTF-32).
 pub(crate) trait Unit: Copy + Eq + Ord + Hash + 'static {
-  /// Decode the codepoint starting at `units[i]`.
-  /// Returns `(codepoint, units_consumed)`; permissive on malformed input.
   fn decode(units: &[Self], i: usize) -> (char, usize);
 
-  /// Encode `cp` into `out`, returning the unit count written.
-  /// `out` must have room for 4 units.
   fn encode(cp: char, out: &mut [Self]) -> usize;
 
-  /// Identity byte view when this flavor already is UTF-8 (`u8` only).
-  /// Lets the engine skip per-piece re-encoding for `str` input.
   fn as_utf8(units: &[Self]) -> Option<&[u8]>;
 
-  /// The unit as an ASCII byte when it encodes one (`< 0x80`).
   fn ascii(self) -> Option<u8>;
 }
 
@@ -25,8 +17,6 @@ impl Unit for u8 {
     if b < 0x80 {
       return (b as char, 1);
     }
-    // Permissive multi-byte decode: on malformed input yield U+FFFD and
-    // consume one unit.
     let need = match b {
       0xc0..=0xdf => 2,
       0xe0..=0xef => 3,
@@ -85,7 +75,7 @@ impl Unit for u16 {
       let cp = 0x10000 + (((u32::from(u) - 0xd800) << 10) | (u32::from(lo) - 0xdc00));
       return (char::from_u32(cp).unwrap_or(char::REPLACEMENT_CHARACTER), 2);
     }
-    (char::REPLACEMENT_CHARACTER, 1) // lone surrogate
+    (char::REPLACEMENT_CHARACTER, 1)
   }
 
   #[inline]
@@ -132,8 +122,6 @@ impl Unit for u32 {
   }
 }
 
-/// The codepoints of `units`, permissively decoded (utf.rs semantics:
-/// malformed sequences and lone surrogates yield U+FFFD, consuming minimally).
 pub(crate) struct DecodedChars<'a, U: Unit> {
   units: &'a [U],
   pos: usize,
@@ -154,29 +142,21 @@ impl<U: Unit> Iterator for DecodedChars<'_, U> {
 }
 
 impl<'a, U: Unit> DecodedChars<'a, U> {
-  /// Decode from the first unit.
   pub(crate) fn new(units: &'a [U]) -> Self {
     Self { units, pos: 0 }
   }
 }
 
-/// The codepoints of `units` as scalar values, for the codepoint-stream
-/// consumers ([`is_nfc_codepoints`](crate::utok::ucd::is_nfc_codepoints) and
-/// `into_nfc`).
 #[inline]
 pub(crate) fn decoded_cp_units<U: Unit>(units: &[U]) -> impl Iterator<Item = u32> + '_ {
   DecodedChars::new(units).map(u32::from)
 }
 
-/// `units` reinterpreted as `&str` when the flavor is UTF-8 and the bytes
-/// are valid — the borrowed fast path of the UTF-8 callers.
 #[inline]
 pub(crate) fn as_str<U: Unit>(units: &[U]) -> Option<&str> {
   std::str::from_utf8(U::as_utf8(units)?).ok()
 }
 
-/// Borrowable text in any flavor. Public entry type for
-/// [`Encoding::count`](crate::utok::Encoding::count) / `encode`.
 pub(crate) trait Utf {
   type Unit: Unit;
   fn units(&self) -> &[Self::Unit];

@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/get
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/bool.bend as LBool
@@ -10,9 +8,6 @@ import ../logic.bend as LALogic
 import ../nat.bend as LANat
 import ./above.bend as LATreeAbove
 import ./dels.bend as LATreeDels
-
-# Lookup
-# ------
 
 def pt.get_hit(+h: Tr.Ent, +r: List<&2, Tr.Ent>, +x: Nat, eq: {Nat.is_eq(Tr.Ent.k(h), x) == True{} : Bool}) -> {Tr.get(h <> r, x) == Some{h} : Maybe<&2, Tr.Ent>}:
   %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(h), x), True{}, eq) : {Tr.get.go(h <> r, x, _) == Some{h} : Maybe<&2, Tr.Ent>}
@@ -32,7 +27,6 @@ def pt.get_go_cong(b: Bool, +h: Tr.Ent, +s: List<&2, Tr.Ent>, +r: List<&2, Tr.En
     case False{}:
       e
 
-# a lookup sees past a head that agrees
 def pt.get_cons_cong(+h: Tr.Ent, +s: List<&2, Tr.Ent>, +r: List<&2, Tr.Ent>, +x: Nat, e: {Tr.get(s, x) == Tr.get(r, x) : Maybe<&2, Tr.Ent>}) -> {Tr.get(h <> s, x) == Tr.get(h <> r, x) : Maybe<&2, Tr.Ent>}:
   pt.get_go_cong(Nat.is_eq(Tr.Ent.k(h), x), h, s, r, x, e)
 
@@ -150,7 +144,6 @@ def pt.dd_go(+e: Tr.Ent, +r: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, +x: Nat, c:
       %Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(e <> r, x), Tr.get(r, x), pt.get_miss(e, r, x, ec)) : {LALogic.pt.look(Tr.dels.go(r, b, Tr.held.at(r, b)), _, x) == None{} : Maybe<&2, Tr.Ent>}
       ih
 
-# the dels drop a key the target lacks
 def pt.dels_drop(s: List<&2, Tr.Ent>, +b: List<&2, Tr.Ent>, hit: Bool, eh: {Tr.held.at(s, b) == hit : Bool}, +x: Nat, +hb: {Tr.has(b, x) == False{} : Bool}) -> {LALogic.pt.look(Tr.dels.go(s, b, hit), Tr.get(s, x), x) == None{} : Maybe<&2, Tr.Ent>}:
   match s:
     case Nil{}:
@@ -181,7 +174,6 @@ def pt.reach_tail(+a: List<&2, Tr.Ent>, +x: Nat, +z: Tr.Ent, c: Bool, ec: {Tr.sa
     case False{}:
       {==}
 
-# below two heads with one key, the lists agree as they did
 def pt.agree_strip(es: List<&2, Tr.Ent>, +h1: Tr.Ent, +r1: List<&2, Tr.Ent>, +h2: Tr.Ent, +r2: List<&2, Tr.Ent>, ag: LALogic.pt.Agree(es, h1 <> r1, h2 <> r2), +al: {Tr.above(Tr.Ent.k(h1), es) == True{} : Bool}, +st: {Tr.sorted(es) == True{} : Bool}, +keq: {Tr.Ent.k(h1) == Tr.Ent.k(h2) : Nat}) -> LALogic.pt.Agree(es, r1, r2):
   match es:
     case Nil{}:
@@ -194,7 +186,6 @@ def pt.agree_strip(es: List<&2, Tr.Ent>, +h1: Tr.Ent, +r1: List<&2, Tr.Ent>, +h2
       +hd = Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(r1, k), Tr.get(h1 <> r1, k), Tr.get(r2, k), Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, k), Tr.get(r1, k), pt.get_miss(h1, r1, k, ne1)), Equal.trans(Maybe<&2, Tr.Ent>, Tr.get(h1 <> r1, k), Tr.get(h2 <> r2, k), Tr.get(r2, k), eq0, pt.get_miss(h2, r2, k, ne2)))
       (hd, pt.agree_strip(rest, h1, r1, h2, r2, agt, LATreeAbove.pt.above_tail(Tr.Ent.k(h1), e, rest, al, st), LLogicBool.and_r(Tr.above(k, rest), Tr.sorted(rest), st), keq))
 
-# two sorted lists that agree have the same first key
 def pt.ext_head(+h1: Tr.Ent, +r1: List<&2, Tr.Ent>, +h2: Tr.Ent, +r2: List<&2, Tr.Ent>, c: Cmp, ec: {Nat.cmp(Tr.Ent.k(h1), Tr.Ent.k(h2)) == c : Cmp}, e1: {Tr.get(h1 <> r1, Tr.Ent.k(h1)) == Tr.get(h2 <> r2, Tr.Ent.k(h1)) : Maybe<&2, Tr.Ent>}, e2: {Tr.get(h1 <> r1, Tr.Ent.k(h2)) == Tr.get(h2 <> r2, Tr.Ent.k(h2)) : Maybe<&2, Tr.Ent>}, +s1: {Tr.sorted(h1 <> r1) == True{} : Bool}, +s2: {Tr.sorted(h2 <> r2) == True{} : Bool}) -> {Tr.Ent.k(h1) == Tr.Ent.k(h2) : Nat}:
   match c:
     case LT{}:
@@ -245,7 +236,6 @@ def tc.get_go(m: Tr.KMap, +x: Nat, b: Bool, +eb: {Tr.KMap.at(m, x) == b : Bool},
       +ih = tc.get_go(r, x, Tr.KMap.at(r, x), {==}, LBool.tc.bst_r(mid, mp, l, r, bt))
       Equal.trans(Maybe<&2, Tr.Ent>, Tr.KMap.get(r, x), Tr.get(Tr.KMap.read(r), x), Tr.get(List.append(&2, Tr.Ent, Tr.KMap.read(l), Tr.KMap.read(r)), x), ih, Equal.sym(Maybe<&2, Tr.Ent>, Tr.get(List.append(&2, Tr.Ent, Tr.KMap.read(l), Tr.KMap.read(r)), x), Tr.get(Tr.KMap.read(r), x), tc.get_app_r(Tr.KMap.read(l), Tr.KMap.read(r), mid, x, LTree.tc.bst_lt(mid, mp, l, r, bt), eb)))
 
-# a lookup down the map is the lookup in its nodes
 def tc.get(+m: Tr.KMap, +x: Nat, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Tr.KMap.get(m, x) == Tr.get(Tr.KMap.read(m), x) : Maybe<&2, Tr.Ent>}:
   tc.get_go(m, x, Tr.KMap.at(m, x), {==}, bt)
 
@@ -262,12 +252,10 @@ def tc.hangs(s: List<&2, Tr.Ent>, +m: Tr.KMap, +bt: {LLogicBool.tc.bst(m) == Tru
       %Equal.sym(Bool, Tr.KMap.hangs(rest, m), Tr.rooted.go(rest, Tr.KMap.read(m)), tc.hangs(rest, m, bt)) : {Bool.and(Bool.and(Nat.is_lt(p, Tr.Ent.k(e)), Bool.or(Nat.is_eq(p, 0n), Tr.has(Tr.KMap.read(m), p))), _) == Tr.rooted.go(e <> rest, Tr.KMap.read(m)) : Bool}
       {==}
 
-# the test of a put on the map is ok on the list
 def tc.good_put(+m: Tr.KMap, +k: Nat, +p: Nat, +bt: {LLogicBool.tc.bst(m) == True{} : Bool}) -> {Bool.and(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), Tr.KMap.has(m, p))) == Tr.ok(Tr.KMap.read(m), k, p) : Bool}:
   %Equal.sym(Bool, Tr.KMap.has(m, p), Tr.has(Tr.KMap.read(m), p), tc.has(m, p, bt)) : {Bool.and(Nat.is_lt(p, k), Bool.or(Nat.is_eq(p, 0n), _)) == Tr.ok(Tr.KMap.read(m), k, p) : Bool}
   {==}
 
-# two sorted lists that agree on their keys are equal
 def pt.ext(l1: List<&2, Tr.Ent>, l2: List<&2, Tr.Ent>, +s1: {Tr.sorted(l1) == True{} : Bool}, +s2: {Tr.sorted(l2) == True{} : Bool}, A1: LALogic.pt.Agree(l1, l1, l2), A2: LALogic.pt.Agree(l2, l1, l2)) -> {l1 == l2 : List<&2, Tr.Ent>}:
   match l1 l2:
     case Nil{} Nil{}:

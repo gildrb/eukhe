@@ -11,21 +11,14 @@ use crate::models::registry::LOGIN_EXPIRED_REPORT;
 #[path = "backups_tests.rs"]
 mod tests;
 
-/// Why a dead end took the model+credential out for the rest of the
-/// session.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Trigger {
-  /// The usage limit or plan quota is spent.
   UsageLimit,
-  /// The provider rejected the credential (401/403, an expired login
-  /// the refresh cannot cure).
   AuthRejected,
-  /// The provider does not serve this model to the account.
   ModelGone,
 }
 
 impl Trigger {
-  /// The short reason of a switch line.
   #[must_use]
   pub fn text(self) -> &'static str {
     match self {
@@ -36,8 +29,6 @@ impl Trigger {
   }
 }
 
-/// Whether `failure` names a login the provider will not take (the same
-/// wording the provider runtime's generic move reads).
 pub(super) fn login_rejected(failure: &AssistantMessage) -> bool {
   failure
     .diagnostics
@@ -57,10 +48,6 @@ pub(super) fn unsupported_model(failure: &AssistantMessage) -> bool {
   })
 }
 
-/// Whether `failure`'s newest stream failure names a model gone: a 404
-/// status, or a provider error type that says not found (the same facts
-/// the retry classifier reads; kept here so the retry module stays the
-/// transient path's own).
 fn model_gone(failure: &AssistantMessage) -> bool {
   let details = failure
     .diagnostics
@@ -78,10 +65,6 @@ fn model_gone(failure: &AssistantMessage) -> bool {
   })
 }
 
-/// The dead end of `failure` for its model+credential ([`Trigger`]);
-/// `accounts_out` is why every account of its provider is out. A budget
-/// refusal is the budget's, not the provider's; a failure that is no
-/// error never triggers.
 #[must_use]
 pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option<Trigger> {
   if is_budget_refusal(failure)
@@ -119,9 +102,6 @@ pub fn trigger(failure: &AssistantMessage, accounts_out: Option<&Why>) -> Option
   None
 }
 
-/// Whether `reading`, `provider`'s newest quota reading, shows a window
-/// spent: any window at its full thousand permille whose reset has not
-/// passed. No reading: not exhausted.
 #[must_use]
 pub fn quota_exhausted(reading: Option<&PlanQuota>, now_ms: u64) -> bool {
   let Some(reading) = reading else {
@@ -132,36 +112,25 @@ pub fn quota_exhausted(reading: Option<&PlanQuota>, now_ms: u64) -> bool {
   })
 }
 
-/// One chain entry's facts as [`pick`] reads them.
 // Independent facts the pick reads one by one, not a state machine.
 #[allow(clippy::struct_excessive_bools)]
 pub struct Entry<'a> {
   pub model: &'a Model,
-  /// The request already sat on it (its own model, or a move it made).
   pub tried: bool,
-  /// A dead end took it out for the session.
   pub dead: bool,
-  /// Its provider has a working authenticated credential.
   pub credentialed: bool,
-  /// The allowlist permits it.
   pub allowed: bool,
-  /// It serves the request's images.
   pub images: bool,
-  /// Its newest quota reading shows a window spent.
   pub exhausted: bool,
 }
 
 impl Entry<'_> {
-  /// Whether [`pick`] may take the entry.
   #[must_use]
   pub fn usable(&self) -> bool {
     !self.tried && !self.dead && self.credentialed && self.allowed && self.images && !self.exhausted
   }
 }
 
-/// The backup the session goes on with: the first usable entry in chain
-/// order (the session model, then the `model.backups` entries as
-/// listed). `None`: every entry is out; the existing error stands.
 #[must_use]
 pub fn pick<'a>(entries: &[Entry<'a>]) -> Option<&'a Model> {
   entries
@@ -170,8 +139,6 @@ pub fn pick<'a>(entries: &[Entry<'a>]) -> Option<&'a Model> {
     .map(|entry| entry.model)
 }
 
-/// The one-line notice of a switch to `to` because `why`
-/// ([`Trigger::text`]).
 #[must_use]
 pub fn switch_notice(to: &Model, why: Trigger) -> String {
   format!(

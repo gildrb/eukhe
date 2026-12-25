@@ -7,7 +7,6 @@ use crate::auth::oauth::load_xai_oauth;
 use crate::auth::{env_api_key_auth, lazy_oauth, LazyOAuthInput, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `xaiProvider()`.
 #[must_use]
 pub fn xai_provider() -> Provider {
   build_provider(CreateProviderOptions {

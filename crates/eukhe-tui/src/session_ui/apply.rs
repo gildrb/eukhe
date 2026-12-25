@@ -135,8 +135,6 @@ impl SessionUi {
       } else {
         client.request_ok(abort(active_session_id.clone())).await
       };
-      // A daemon that rejects the command itself gets the plain
-      // abort too (TS `isUnknownDaemonCommandError`'s arm).
       if matches!(&result, Err(error) if error.to_string().contains("abort_and_send_queued")) {
         result = client.request_ok(abort(active_session_id)).await;
       }
@@ -229,7 +227,6 @@ impl SessionUi {
 
   pub(crate) async fn rebuild_transcript(&mut self, view: &mut AgentView) {
     self.transcript_stale = false;
-    // The rebuilt transcript invalidates the tracked status row.
     self.last_status_index = None;
     let Ok(data) = self
       .bounded_request(
@@ -258,8 +255,6 @@ impl SessionUi {
       }
       None => return,
     };
-    // A restore notice this view showed before stays out of the
-    // rebuilt transcript (`crate::restore_notices`).
     messages.retain(|message| self.restore_notices.shows(&self.session_id, message));
     self.restore_notices.record(&self.session_id, &messages);
     let mut entries = crate::snapshot::transcript_to_entries(&messages);
@@ -289,8 +284,6 @@ impl SessionUi {
     for entry in entries {
       view.push_entry(entry);
     }
-    // The latest prompt's client-only end rows survive this rebuild
-    // too (LAWS.bend section turn_visibility Q3).
     for row in &self.carried_rows {
       view.push_entry(row.clone());
     }
@@ -316,8 +309,6 @@ impl SessionUi {
         event,
         meta_sequence,
       } => {
-        // The worker pane's watch: its events fold into the pane,
-        // never into main's transcript.
         if let Some(pane) = view
           .worker_pane
           .as_mut()
@@ -365,8 +356,6 @@ impl SessionUi {
         reason,
       } => {
         if self.is_active_session(&active_session_id) {
-          // Whether a turn of this view was running when the
-          // session closed: its end must say so.
           let working = self.turn_active
             || self.run_open
             || self.prompt_in_flight > 0
@@ -374,12 +363,8 @@ impl SessionUi {
           self.turn_active = false;
           self.run_open = false;
           self.run_awaits_turn = false;
-          // No turn of this session ends on this stream any
-          // more: a late prompt ack re-arms nothing.
           self.session_closed = true;
           self.last_prompt_turn_end = self.turn_ends_seen;
-          // Nothing runs for this view any more: no loader, no
-          // retry countdown, no compaction row outlives it.
           Self::stop_loader(view);
           view.retry = None;
           view.compaction = None;
@@ -410,8 +395,6 @@ impl SessionUi {
       DaemonClientEvent::DirectLinkLost { active_session_id } => {
         if self.is_active_session(&active_session_id) {
           self.transport_lost = Some(active_session_id);
-          // The turn's frames stop until the re-attach: the
-          // loader says so instead of a stale phase.
           Self::set_working_phase(TurnPhase::Reconnecting, view);
         }
       }
@@ -419,8 +402,6 @@ impl SessionUi {
         self.note(&format!("the daemon is shutting down ({reason})"), view);
         self.daemon_closing_notice = Some(reason);
       }
-      // The roster push keeps the subagent summary counts live (TS
-      // `subscribeAgentRoster` -> `updateSubagentSummaryLine`).
       DaemonClientEvent::RosterUpdate {
         changed,
         removed,
@@ -523,19 +504,13 @@ impl SessionUi {
           view.push_entry(ChatEntry::User { text });
         }
       }
-      // `session_info_changed`: the display name moved (the `/name`
-      // path also sets it locally; this is the other-client arm).
       TurnUpdate::SessionInfoChanged { name } => {
         self.session_name = name;
         view.chrome.session_name.clone_from(&self.session_name);
         self.dirty = true;
       }
-      // `service_tier_changed`: keep the local tier state current (TS
-      // patches the connection state; `/fast` reads it).
       TurnUpdate::ServiceTierChanged { tier } => {
         self.service_tier = Some(tier.as_str().to_string());
-        // The tray badge follows the applied tier (the `fast`
-        // token for priority).
         view.chrome.service_tier.clone_from(&self.service_tier);
         self.dirty = true;
       }
@@ -608,7 +583,6 @@ impl SessionUi {
         result,
         is_error,
       } => {
-        // The result goes into the next request's prompt.
         let model = self.session_model(view);
         let content = result.content.clone();
         self.speed_clock.prompt_added(move || {
@@ -618,13 +592,10 @@ impl SessionUi {
         });
         if let Some(failed) = self.apply_tool_result(&tool_call_id, &result, is_error, false, view)
         {
-          // The footer counts the calls their cards mark failed.
           if failed {
             self.turn_usage.tool_failed();
           }
           Self::set_working_phase(TurnPhase::Requesting, view);
-          // The tool that owned the loader note finished executing
-          // (TS clears `workingMessage` in the tool's `finally`).
           if let Some(working) = &mut view.working {
             working.message = None;
           }
@@ -634,8 +605,6 @@ impl SessionUi {
         self.end_open_message(view);
         self.turn_ends_seen += 1;
         self.turn_active = false;
-        // The request ended: the compactor's work of this
-        // request is over, the `mem` gauge drops its marker.
         self.settle_memory_gauge(view);
         view.retry = None;
         Self::flush_pending_bash(view);
@@ -752,8 +721,6 @@ impl SessionUi {
         }
       }
       TurnUpdate::Idle => {
-        // Read before the resets below: whether a run ended, and
-        // whether this client stopped it.
         let ran = self.run_open || self.turn_active;
         let stop = if self.run_interrupted {
           super::terminal::RunStop::Interrupted
@@ -784,8 +751,6 @@ impl SessionUi {
         self.run_awaits_turn = false;
         self.run_interrupted = false;
         self.retry_popped_attempt = None;
-        // The run is over unless a later prompt of this client is
-        // still owed its turn (admitted in between, or traveling).
         if !self.prompts_owed() {
           self.turn_active = false;
         }
@@ -935,8 +900,6 @@ impl SessionUi {
       Self::track_stream_activity(event, view);
     }
     let (blocks, tool_calls) = assistant_message_parts(message);
-    // A message_start always opens a new streaming message (the engine
-    // emits one per provider call); later frames update it in place.
     let usage_output = message.usage.output;
     if streaming {
       if starts_message {
@@ -1123,8 +1086,6 @@ impl SessionUi {
     self.run_awaits_turn = true;
     self.turn_error_shown = false;
     self.settle_memory_gauge(view);
-    // TS `agent_start` clears the pending tool map: no card
-    // from a previous run settles on this one's failure.
     self.pending_tools.clear();
     self.aborted_tools.clear();
     self.enter_phase(view, TurnPhase::Requesting);

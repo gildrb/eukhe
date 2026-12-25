@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW package_source_entry_left_over
-#
-# PROOF: the spelled request reads back with the extra input left (pse.req_rt), which the entry refuses.
-
 import Base
 import ../../bend/package_source.bend as Ps
 import ../../bend/ffi_package_source.bend as FPs

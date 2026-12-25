@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW search_limit_answers: the request reads back whole, and the
-# cut bit is the spec's
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs

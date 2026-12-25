@@ -28,19 +28,13 @@ from typing import Any, NoReturn
 _HEAD_CAP = 512 * 1024
 _TAIL_CAP = 3 * 512 * 1024
 _READ_CHUNK = 65536
-# Fixed child-side fd for the status channel; POSIX shells (notably dash) only
-# guarantee single-digit fds in redirection syntax.
 _STATUS_FD = 9
 _OUTPUT_FD = 8
 _COMPLETION_PREFIX = b"\x1eeukhe-complete:"
 _COMPLETION_SUFFIX = b"\x1f"
-# Cancelled one-shot awaits: TERM grace before the group KILL, then the bounded
-# wait for a confirmed group exit before CancelledError propagates.
 _CANCEL_TERM_GRACE = 0.5
 _CANCEL_KILL_WAIT = 2.0
 _COMPLETION_NOTICE_COMMAND_CAP = 1000
-# Display MIME the host aggregates into a per-cell summary of the bash()
-# commands the cell ran (first capped command, count, line total).
 _BASH_COMMAND_MIME = "application/vnd.eukhe.bash-command+json"
 _ASYNCIO_WRAPPER_CALLBACKS = {
   ("asyncio.tasks", "gather.<locals>._done_callback"),
@@ -51,7 +45,6 @@ _ASYNCIO_WRAPPER_CALLBACKS = {
 }
 
 _live_handles: set["BashHandle"] = set()
-# Kernel-owned opaque IDs: retained results are bounded, never resolved by PID.
 _activity_handles: dict[str, "BashHandle"] = {}
 _activity_order: deque[str] = deque()
 _ACTIVITY_HISTORY_CAP = 64
@@ -209,7 +202,6 @@ class _BoundedBuffer:
         return
       self._tail.append(chunk)
       self._tail_size += len(chunk)
-      # Trim the oldest chunk instead of dropping it whole so exactly _TAIL_CAP bytes stay.
       while self._tail_size > _TAIL_CAP:
         excess = self._tail_size - _TAIL_CAP
         oldest = self._tail[0]
@@ -277,30 +269,16 @@ class BashHandle:
     self._callbacks: list[Callable[[], None]] = []
     self._reap_callback: Callable[[], None] | None = None
     self._result_consumed = False
-    # The host admitted this handle's completion notice: the notice
-    # delivers its result, so a `jobs.wait()` on all work skips it.
     self._noticed = False
-    # Who asked this command to stop before it settled ("agent": the
-    # handle's kill(); "user": the bash view's kill; "interrupt": a
-    # cancelled one-shot await). A nonzero exit after a stop request is
-    # that stop, not a failure; the first stopper wins.
     self._stopped_by: str | None = None
     self._consumed_notice: Callable[[], None] | None = None
     self._callback_lock = threading.Lock()
     self._started = time.monotonic()
     self._started_at = datetime.now(timezone.utc).isoformat()
-    # Own process group so kill() signals the whole pipeline.
     self._status_read = -1
     self._wake_read = -1
     self._wake_write = -1
-    # True only while the pump moves a chunk from the pipe into the buffer.
     self._pump_transfer = False
-    # Full-duplex status channel: the child end rides in as stdin (fd 0)
-    # and the script remaps it to _STATUS_FD before swapping in /dev/null
-    # (dash rejects multi-digit fds in redirections at parse time). The
-    # parent end doubles as the gate: the child blocks on it until the
-    # pid is journaled, so a kernel kill in that window cannot leak an
-    # unjournaled command (parent death closes the socket -> child exits).
     parent_sock, child_sock = socket.socketpair()
     self._status_read = parent_sock.detach()
     status_write = child_sock.detach()
@@ -311,7 +289,6 @@ class BashHandle:
       os.close(status_write)
       raise
     completion_token = secrets.token_hex(32)
-    # Halves stop passive echoes; a deliberate forgery freezes only this call while later bytes stay live.
     token_midpoint = len(completion_token) // 2
     self._completion_marker = (
       _COMPLETION_PREFIX + completion_token.encode("ascii") + _COMPLETION_SUFFIX
@@ -339,9 +316,6 @@ class BashHandle:
       os.close(status_write)
     self._pid: int = self._proc.pid
     self._released = False
-    # The journal this handle enrolls in, resolved once and before the
-    # handle is visible to `_kill_live_handles`: its inactive record must
-    # reach the same file even if the environment changes meanwhile.
     journal = _journal_target()
     self._journal: _JournalTarget | None = (
       journal if isinstance(journal, _JournalTarget) else None
@@ -354,16 +328,11 @@ class BashHandle:
       and _record_journal(self._pid, active=True, journal=journal)
     )
     if not enrolled:
-      # Fail closed: a configured journal that cannot enroll the pid must
-      # not let the command run (the host reaper would never see it).
       self._abort_spawn()
       raise RuntimeError(
         "bash(): orphan-journal enrollment failed (journal configured but the "
         "pid could not be recorded); the spawned process was killed"
       )
-    # Journal first, then open the gate: the child does not run the user
-    # command until this byte arrives. A failed write means the child
-    # already died; the status/EOF paths report that normally.
     try:
       os.write(self._status_read, b"\n")
     except OSError:
@@ -380,8 +349,6 @@ class BashHandle:
 
   @property
   def running(self) -> bool:
-    # Group liveness, matching kill()'s guard and the journal; poll()/await
-    # keep foreground result semantics after `cmd &` returns early.
     self._released = True
     return not self._reaped
 
@@ -404,8 +371,6 @@ class BashHandle:
     self._stop("agent", sig, grace)
 
   def _stop(self, stopper: str, sig: int = signal.SIGTERM, grace: float = 5.0) -> None:
-    # Guard on group death, not _done: kill() must still reach a lingering
-    # background group after the foreground result was already delivered.
     self._released = True
     if self._reaped:
       return
@@ -485,19 +450,12 @@ class BashHandle:
     return self._completion_output
 
   def _report(self) -> None:
-    # Finalize at foreground completion (status channel), not EOF, so
-    # `cmd &` does not hang the await; the shell then `wait`s for its
-    # background jobs, keeping the journaled group identity alive.
     status: int | None = None
     try:
       status = self._read_status()
-      # Reserve the delivered status before draining so a shell death during
-      # the drain window cannot override it with wait()'s signal exit code.
       with self._callback_lock:
         self._status = status
     finally:
-      # _watch blocks on this event without a timeout, so every exit path
-      # (parsed status, EOF, garbage, exception) must set it.
       self._status_known.set()
     if status is not None:
       output = self._wait_for_completion()
@@ -506,20 +464,13 @@ class BashHandle:
       self._finalize(status, output)
 
   def _watch(self) -> None:
-    # Observe shell death independently of the status socket: an early
-    # `exit`/`exec`/`set -e`/fatal signal skips `printf`, and background
-    # children can hold the socket open past the shell's lifetime.
     exit_code = self._proc.wait()
     if self._wake_write >= 0:
-      # Unblock _read_status: background children can hold the status socket
-      # open past the shell's lifetime via bash's saved-fd duplicate.
       try:
         os.write(self._wake_write, b"x")
       except OSError:
         pass
       os.close(self._wake_write)
-    # _report always sets _status_known (try/finally), so wait indefinitely:
-    # a slow reporter can never lose a delivered status to wait()'s code.
     self._status_known.wait()
     with self._callback_lock:
       delivered = self._status
@@ -542,12 +493,10 @@ class BashHandle:
         _activity_handles.pop(_activity_order.popleft(), None)
 
   def _reap_group(self) -> bool:
-    # Group liveness, not leader death, gates the inactive record: members
-    # that outlive the leader would leak behind a stale journal anchor.
     try:
       os.killpg(self._pid, 0)
     except ProcessLookupError:
-      return True  # group already gone
+      return True
     except PermissionError:
       pass
     return _signal_group(self._pid, signal.SIGKILL)
@@ -556,21 +505,17 @@ class BashHandle:
     if self._status_read < 0:
       return None
     try:
-      # DefaultSelector (kqueue/epoll) instead of select(): select() rejects
-      # fds >= FD_SETSIZE (1024) even when the process fd limit is higher.
       with selectors.DefaultSelector() as sel:
         sel.register(self._status_read, selectors.EVENT_READ)
         sel.register(self._wake_read, selectors.EVENT_READ)
         line = b""
         while b"\n" not in line:
           ready = {key.fd for key, _ in sel.select()}
-          # Prefer status bytes: any status write happens before shell exit,
-          # so it is already readable whenever the wake fd fires.
           if self._status_read not in ready:
-            break  # shell died without writing a status
+            break
           chunk = os.read(self._status_read, 64)
           if not chunk:
-            break  # EOF without a full status line
+            break
           line += chunk
       return int(line)
     except (OSError, ValueError):
@@ -580,14 +525,11 @@ class BashHandle:
       os.close(self._wake_read)
 
   def _drain_grace(self) -> None:
-    # Best-effort fallback when process exit/EOF arrives without a sentinel.
     deadline = time.monotonic() + 0.5
     size = self._buffer.size()
     while time.monotonic() < deadline:
       if self._eof.wait(0.05):
         return
-      # A chunk between pipe read and buffer commit (transfer flag) is
-      # invisible to both FIONREAD and the buffer size; wait it out.
       if self._pipe_pending() or self._pump_transfer:
         size = self._buffer.size()
         continue
@@ -597,7 +539,6 @@ class BashHandle:
       size = current
 
   def _pipe_pending(self) -> bool:
-    # FIONREAD on the capture pipe.
     if self._eof.is_set():
       return False
     stdout = self._proc.stdout
@@ -664,7 +605,6 @@ class BashHandle:
     from . import repl
 
     activity = {"id": self._activity_id, "pid": self._pid, "active": True}
-    # Publish synchronously before bash() returns and the creating cell can end.
     repl.emit({"application/vnd.eukhe.bash-activity+json": activity})
     notice = self._notify_background_completion(cell_finished, activity)
     try:
@@ -686,8 +626,6 @@ class BashHandle:
     try:
       result = await self._wait()
       await self._wait_reaped()
-      # The cell may do other work before awaiting this handle. Do not classify
-      # it as detached until that whole cell has crossed its completion barrier.
       await cell_finished.wait()
       if (
         self._awaited_by_creating_cell or self._result_consumed or not repl.is_active()
@@ -700,12 +638,10 @@ class BashHandle:
         "command": command,
         "exitCode": result.exit_code,
       }
-      # A stopped command that still exited 0 finished on its own terms.
       if self._stopped_by is not None and result.exit_code != 0:
         completion["stoppedBy"] = self._stopped_by
       reply = await repl.host_request(completion)
       if isinstance(reply, dict) and reply.get("status") == "ok":
-        # Notice accepted by the host; later reads must ask it to withdraw.
         self._noticed = True
         self._arm_consumed_notice(command)
       else:
@@ -714,17 +650,13 @@ class BashHandle:
           "Inspect the saved handle with poll(), output(), or tail().\n"
         )
     except (OSError, RuntimeError):
-      # Standalone runtimes have no host handler, and teardown can close
-      # the bridge while a process is finishing. Shell results stay usable.
       return
     finally:
-      # Reap and deliver (or report rejection) before releasing kernel residency.
       repl.emit(
         {"application/vnd.eukhe.bash-activity+json": {**activity, "active": False}}
       )
 
   def _arm_consumed_notice(self, command: str) -> None:
-    # Armed only post-acceptance: the withdrawal can never overtake its notice.
     dispatch = functools.partial(self._notify_result_consumed, command)
 
     with self._callback_lock:
@@ -773,8 +705,6 @@ class BashHandle:
           self._reap_callback = None
 
   async def _wait(self) -> BashResult:
-    # Asyncio-native wakeup: no executor thread is parked for the command's
-    # duration, so many concurrent awaits cannot exhaust the default pool.
     loop = asyncio.get_running_loop()
     fut: asyncio.Future[None] = loop.create_future()
 
@@ -782,7 +712,7 @@ class BashHandle:
       try:
         loop.call_soon_threadsafe(lambda: fut.done() or fut.set_result(None))
       except RuntimeError:
-        pass  # awaiting loop already closed
+        pass
 
     self._add_done_callback(_wake)
     await fut
@@ -790,19 +720,9 @@ class BashHandle:
     return self._result
 
   async def _wait_owned(self) -> BashResult:
-    # One-shot `await bash(cmd)` owns the process: a cancelled await (e.g.
-    # a kernel interrupt) must not leave the command running. TERM, bounded
-    # grace, group KILL, then a bounded confirmed-exit wait before the
-    # CancelledError propagates, so no side effect can land after it.
     try:
       return await self._wait()
     except asyncio.CancelledError:
-      # Signal synchronously first: even if the cleanup awaits below are
-      # re-cancelled, TERM is already delivered and the escalation timer
-      # armed. The confirm wait runs as a shielded task so repeated
-      # cancels of this task cannot skip it (they re-raise into awaits
-      # inside this except block); the loop re-awaits until it finishes
-      # (the confirm coroutine itself is bounded).
       self._stop("interrupt", grace=_CANCEL_TERM_GRACE)
       confirm = asyncio.ensure_future(self._confirm_group_exit())
       while not confirm.done():
@@ -835,8 +755,6 @@ class BashHandle:
     return True
 
   def _abort_spawn(self) -> None:
-    # Enrollment failed before the gate opened: kill the child and unwind
-    # the handle before threads start.
     for fd in (self._status_read, self._wake_read, self._wake_write):
       if fd >= 0:
         try:
@@ -859,9 +777,6 @@ class BashHandle:
       _record_journal(self._pid, active=False, journal=self._journal)
 
   def __await__(self) -> Generator[Any, None, BashResult]:
-    # A handle awaited before any other API use is a one-shot command tied
-    # to the await (kill-on-cancel); touching the handle API first marks it
-    # as a deliberate background handle whose awaits only wait.
     try:
       current_task = asyncio.current_task()
     except RuntimeError:
@@ -887,9 +802,6 @@ class BashHandle:
         self._note_result_consumed(current_task)
 
   def __reduce__(self) -> NoReturn:
-    # Reviving a handle would resurrect a stale pid and raw fd numbers: dill
-    # restores the pickled pipe by reopening its fd number in the new kernel
-    # (and closing it), so a snapshot must never persist a live handle.
     raise TypeError("cannot pickle 'BashHandle' object: live process handle")
 
   def __repr__(self) -> str:
@@ -927,14 +839,11 @@ def bash(command: str) -> BashHandle:
 
 
 def _shell() -> str:
-  # Read per call so env changes made in the REPL apply to later commands.
   override = os.environ.get("EUKHE_BASH_SHELL")
   if override:
     if not os.path.isabs(override):
       raise ValueError("EUKHE_BASH_SHELL must be an absolute path")
     return override
-  # PATH fallback only serves bare/standalone runtime use: the host always
-  # injects EUKHE_BASH_SHELL (an absolute path) when a shell exists.
   shell = shutil.which("bash")
   return shell or "/bin/sh"
 
@@ -945,11 +854,6 @@ def _with_prefix(command: str) -> str:
 
 
 def _fence_printf() -> str:
-  # `\command -p printf` defeats alias expansion but not a user-defined shell
-  # function named `command`, which would swallow both fence frames and leave
-  # the await hanging until the shell dies (wedged behind background jobs). A
-  # slash-qualified command name bypasses function and alias lookup for
-  # ordinary command names, so resolve printf on the system default utility PATH.
   path = shutil.which("printf", path=os.confstr("CS_PATH") or os.defpath)
   if path and "'" not in path:
     return f"'{path}'"
@@ -957,7 +861,6 @@ def _fence_printf() -> str:
 
 
 def _status_script(command: str, completion_a: str, completion_b: str) -> str:
-  # Closed control fds preserve background behavior; supported shells atomically write the frame.
   emit = _fence_printf()
   return (
     f"exec {_STATUS_FD}>&0 {_OUTPUT_FD}>&1 0</dev/null\n"
@@ -1011,9 +914,9 @@ def _signal_group(pid: int, sig: int) -> bool:
   try:
     os.killpg(pid, sig)
   except ProcessLookupError:
-    return True  # already dead: safe to mark the journal record inactive
+    return True
   except OSError:
-    return False  # not delivered: the record must stay active for the host reaper
+    return False
   return True
 
 
@@ -1027,13 +930,7 @@ def _process_start_id(pid: int) -> str | None:
   except (OSError, ValueError):
     pass
   try:
-    # macOS has no /proc; /bin/ps is always present there, so use the
-    # absolute path (bare `ps` stays only as the exotic-POSIX last resort).
     ps = "/bin/ps" if sys.platform == "darwin" else "ps"
-    # `lstart` renders in the subprocess timezone and locale, so pin both
-    # for a durable identity (TS getPsProcessStartId; the Rust host reads
-    # the same pinned values - an unpinned match would drift on non-UTC
-    # hosts and the identity comparison would never agree).
     out = subprocess.run(
       [ps, "-p", str(pid), "-o", "lstart="],
       capture_output=True,
@@ -1060,7 +957,6 @@ class _BadJournal:
 
 
 def _journal_target() -> _JournalTarget | _BadJournal | None:
-  # `None`: no journal is configured, so nothing is recorded.
   path = os.environ.get("EUKHE_INTERNAL_ORPHAN_PROCESS_JOURNAL")
   owner = os.environ.get("EUKHE_KERNEL_OWNER_PID")
   if not path or not owner:
@@ -1072,9 +968,6 @@ def _journal_target() -> _JournalTarget | _BadJournal | None:
 
 
 def _record_journal(pid: int, active: bool, journal: _JournalTarget) -> bool:
-  # Fail closed: True means the whole record is on disk. Enrollment
-  # (active=True) also needs the process start id: without it the host
-  # reaper cannot tell the group from a reused pid.
   start_id = _process_start_id(pid) if active else None
   if active and start_id is None:
     return False
@@ -1082,7 +975,6 @@ def _record_journal(pid: int, active: bool, journal: _JournalTarget) -> bool:
     "version": 1,
     "pid": pid,
     "ownerPid": journal.owner_pid,
-    # The host reaps bash children per kernel pid when it kills or loses this kernel.
     "kernelPid": os.getpid(),
     **({"processStartId": start_id} if start_id else {}),
     "active": active,
@@ -1096,7 +988,6 @@ def _record_journal(pid: int, active: bool, journal: _JournalTarget) -> bool:
       while view:
         written = os.write(fd, view)
         if written <= 0:
-          # A truncated line is discarded by the host: not recorded.
           return False
         view = view[written:]
       os.fsync(fd)
@@ -1131,8 +1022,6 @@ def _cap_activity_rows(
   """Apply finished-first eviction in linear encoded work, preserving row order."""
   if not rows:
     return rows
-  # Default JSON escaping makes these ASCII lengths exact encoded byte costs.
-  # A list adds ", " between rows; the empty wrapper already owns its brackets.
   sizes = [len(json.dumps(row)) for row in rows]
   size = len(json.dumps({**(frame_fields or {}), "activities": []}))
   size += sum(sizes) + 2 * (len(rows) - 1)
@@ -1186,22 +1075,12 @@ def activity_request(
           "outputBytes": handle._buffer.written(),
         }
       )
-    # The serialized list frame stays under the same 16 KiB cap as the
-    # tail: long commands are truncated per row first, then rows drop
-    # until the response fits - finished rows drop before running ones,
-    # so live processes never fall off the activity list while they
-    # are still the ones the user can act on.
     return {"activities": _cap_activity_rows(rows, frame_fields)}
   if action == "tail":
     if isinstance(lines, bool) or not isinstance(lines, int) or not 1 <= lines <= 200:
       raise ValueError("lines must be an integer between 1 and 200")
-    # Each retained buffer is bounded, and the response has a further byte cap.
     tail = "\n".join(handle._buffer.text().splitlines()[-lines:])
     payload = tail.encode("utf-8")[-16_384:].decode("utf-8", errors="replace")
-    # json escaping can expand one character to six bytes, so a
-    # byte-slice of the decoded text cannot bound the serialized size
-    # alone. Trim the wrapped payload from the oldest end; the repl
-    # handler enforces the same cap on the complete response frame.
     while len(json.dumps({"tail": payload})) > 16_384:
       excess = len(json.dumps({"tail": payload})) - 16_384
       keep = max(1, len(payload) - excess // 6 - 1)

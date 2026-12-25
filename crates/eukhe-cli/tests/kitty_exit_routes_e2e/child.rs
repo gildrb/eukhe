@@ -170,8 +170,6 @@ fn replay_stream() -> eukhe_tui::session::JsonlSessionStream {
   eukhe_tui::session::JsonlSessionStream::from_path(&path).expect("replay stream")
 }
 
-/// The route matrix: every route runs once on the probed path and the
-/// parity exit runs once more on the known-terminal path (the direct
 use eukhe_tui::agents_view::{run_agents_view, AgentsViewOptions, AgentsViewUiMode};
 use eukhe_tui::interactive::{run_interactive, UiMode};
 #[path = "../support/terminal_options.rs"]

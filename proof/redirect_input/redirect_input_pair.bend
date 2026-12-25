@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_pair
-#
-# PROOF: the pair is calm, so it cleans to itself (LQ.qa.clean); with no `?` or `://` it is cut at its `#` (LP.rp.split_hit), and neither value holds a code=, state= or error= pair (LQ.qa.nocarry), so the head is the code and the fragment the state.
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

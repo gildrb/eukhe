@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW quirks_open_answers
-# The two lists read back (the wire's list round trip), the rules read
-# back from their flat list, the entry's compile flag is the model's
-# `compiles` (through the spec's verdicts) and its verdicts are spelled as
-# the spec spells them.
-
 import Base
 import ../../bend/ffi_quirks.bend as FQ
 import ../../bend/infer.bend as If

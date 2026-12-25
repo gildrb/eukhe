@@ -4,7 +4,6 @@ use eukhe_theme::{
   RawValue, Rgb, ThemeLoadError, ThemeRules, Token,
 };
 
-/// The compiled core's theme rules.
 pub const THEME_RULES: ThemeRules = ThemeRules { load, resolve };
 
 fn json(value: &RawValue) -> core::Json<'_> {
@@ -56,7 +55,6 @@ fn palette(name: &str, painted: &core::Painted) -> Palette {
   })
 }
 
-/// The reason a user reads for `fault`, tokens by their names.
 fn reason(fault: &core::Fault) -> ThemeLoadError {
   ThemeLoadError {
     reason: fault.reason(|t| {

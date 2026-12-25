@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dash_conn_later_refused
-#
-# PROOF: a paired socket's frame takes the frame check's pass; a refusal
-# closes with its text (computes).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../bend/ffi_dash.bend as FDa

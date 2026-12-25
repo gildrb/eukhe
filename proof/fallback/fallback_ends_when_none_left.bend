@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW fallback_ends_when_none_left
-#
-# PROOF: past a keep (LA.fbb.past_keep), with every candidate and every
-# default tried (LA.fbb.all_in_app) there is no first untried model
-# (LA.fbb.first_none), and none left ends every failure but a usage limit
-# with that failure (LA.fbb.none_ends).
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../laws/fallback.bend as Fallback

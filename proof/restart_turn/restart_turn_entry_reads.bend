@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW restart_turn_entry_reads
-#
-# PROOF: the tag computes; the count made reads back by
-# wire_nat_round_trip (it fits by the premise).
-
 import Base
 import ../../bend/restart_turn.bend as Rt
 import ../../bend/ffi_restart_turn.bend as FRt

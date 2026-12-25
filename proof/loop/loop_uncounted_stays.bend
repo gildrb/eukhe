@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_uncounted_stays
-#
-# PROOF: the count after a history with no Enter is the count before it
-# less the iterations started, and no count stays no count (lh.left_hist,
-# by induction on the history from lh.left_step); the premise says the
-# loop had none.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

@@ -28,7 +28,6 @@ use crate::utils::transcript::{resolve_transcript, resolve_transcript_tools};
 
 pub use stream::{process_responses_stream, OpenAIResponsesStreamOptions, ResolveServiceTierFn};
 
-/// Tool name → the argument property that carries a grammar tool's raw input.
 pub type GrammarToolInputProperties = IndexMap<String, String>;
 
 struct ParsedTextSignature {
@@ -53,7 +52,6 @@ fn parse_text_signature(signature: Option<&str>) -> Option<ParsedTextSignature> 
         }
       }
     }
-    // Fall through to legacy plain-string handling.
   }
   Some(ParsedTextSignature {
     id: signature.to_owned(),
@@ -91,45 +89,26 @@ fn input_image(mime_type: &str, data: &str) -> JsonObject {
   object
 }
 
-/// TS `ConvertResponsesMessagesOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct ConvertResponsesMessagesOptions {
-  /// Default: true.
   pub include_system_prompt: Option<bool>,
   pub grammar_tool_input_properties: Option<GrammarToolInputProperties>,
-  /// Whether later system messages are sent in place; otherwise they are
-  /// folded into the leading prompt.
   pub supports_mid_convo_system_messages: Option<bool>,
   pub supports_additional_tools: Option<bool>,
   pub supports_tool_search: Option<bool>,
   pub tool_options: Option<ConvertResponsesToolsOptions>,
-  /// eukhe addition: whether marked user text blocks
-  /// ([`TextContent::cache_breakpoint`](eukhe_types::pi_ai::TextContent))
-  /// carry `prompt_cache_breakpoint: {"mode": "explicit"}` on the models
-  /// with explicit prompt-cache controls
-  /// ([`supports_explicit_cache_breakpoints`]). The API decides: not every
-  /// Responses backend is known to accept the field.
   pub explicit_cache_breakpoints: bool,
 }
 
-/// TS `ConvertResponsesToolsOptions`.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct ConvertResponsesToolsOptions {
-  /// TS `strict?: boolean | null`: `None` is undefined, `Some(None)` null.
   pub strict: Option<Option<bool>>,
-  /// Default: true.
   pub supports_strict_mode: Option<bool>,
-  /// Default: false.
   pub supports_openai_grammar_tools: Option<bool>,
   pub tool_search_result: Option<bool>,
-  /// At most this many tools of the list get strict schemas (the quirks
-  /// rulebook's `strict_cap`); `None`: no cap.
   pub strict_cap: Option<u32>,
 }
 
-/// eukhe addition: the Responses `tool_choice` of a provider-neutral
-/// choice: `"auto"`, `"none"`, `"required"`, or `{type: "function", name}`
-/// for a named tool.
 #[must_use]
 pub fn responses_tool_choice(choice: &ToolChoice) -> JsonValue {
   match choice {
@@ -140,22 +119,11 @@ pub fn responses_tool_choice(choice: &ToolChoice) -> JsonValue {
   }
 }
 
-/// eukhe addition: whether `model` has the explicit prompt-cache controls:
-/// the quirks rulebook's `explicit_cache_breakpoints` (false where no rule
-/// applies). These models accept `prompt_cache_breakpoint: {"mode":
-/// "explicit"}` on `input_text` items and `reasoning.context:
-/// "all_turns"`; the requests of every other model carry neither field.
 #[must_use]
 pub fn supports_explicit_cache_breakpoints(model: &Model) -> bool {
   eukhe_bend::rules::model_facts::flag(Quirks::of(model).explicit_cache_breakpoints(), false)
 }
 
-/// eukhe addition: pin `reasoning.context: "all_turns"` in the request's
-/// reasoning object, when it sends one, on the models with explicit
-/// prompt-cache controls: the reasoning of earlier turns stays in the
-/// prompt, so a user message sent mid-run keeps the cached prefix (with
-/// `current_turn` it drops the earlier reasoning and the cache misses).
-/// Other models' requests stay unchanged.
 pub fn apply_reasoning_context(model: &Model, params: &mut JsonObject) {
   if !supports_explicit_cache_breakpoints(model) {
     return;
@@ -165,8 +133,6 @@ pub fn apply_reasoning_context(model: &Model, params: &mut JsonObject) {
   }
 }
 
-/// `part.replace(/[^a-zA-Z0-9_-]/g, "_")`, cut to 64 UTF-16 units, trailing
-/// underscores removed.
 fn normalize_id_part(part: &str) -> String {
   let mut sanitized = normalize_tool_call_id(part);
   sanitized.truncate(sanitized.trim_end_matches('_').len());
@@ -174,7 +140,6 @@ fn normalize_id_part(part: &str) -> String {
 }
 
 fn build_foreign_responses_item_id(item_id: &str) -> String {
-  // `fc_` plus a short hash is ASCII and well under 64 characters.
   format!("fc_{}", short_hash(item_id))
 }
 
@@ -191,22 +156,13 @@ fn compat_supports_developer_role(model: &Model) -> Option<bool> {
   }
 }
 
-/// Split `id` at the first two `|` pieces like JS `id.split("|")`
-/// destructured into `[callId, itemId]`.
 fn split_tool_call_id(id: &str) -> (&str, Option<&str>) {
   let mut pieces = id.split('|');
   let call_id = pieces.next().unwrap_or_default();
   (call_id, pieces.next())
 }
 
-/// TS `convertResponsesMessages`. The target's host keeps compound
-/// `call|item` tool-call ids when the rulebook says so
-/// (`compound_tool_call_ids`); else every id is normalized.
-///
 /// # Errors
-///
-/// What TS throws: a corrupt reasoning signature (`JSON.parse`), invalid
-/// constrained-sampling tool definitions.
 #[allow(clippy::too_many_lines)] // One TS function; split would scatter its shared state.
 pub fn convert_responses_messages(
   model: &Model,
@@ -231,7 +187,6 @@ pub fn convert_responses_messages(
     } else {
       normalize_id_part(item_id)
     };
-    // OpenAI Responses API requires item id to start with "fc"
     if !normalized_item_id.starts_with("fc_") {
       normalized_item_id = normalize_id_part(&format!("fc_{normalized_item_id}"));
     }
@@ -252,7 +207,6 @@ pub fn convert_responses_messages(
   let tool_options = options.tool_options.unwrap_or_default();
   let append_system_tool_additions =
     |messages: &mut Vec<JsonValue>, message: &SystemMessage, seed: &str| -> Result<(), Thrown> {
-      // Anchoring requires at least one of additional_tools and tool search.
       let Some(tools) = message
         .tools_added
         .as_deref()
@@ -346,7 +300,6 @@ pub fn convert_responses_messages(
                 }
                 UserContentBlock::Image(image) => input_image(&image.mime_type, &image.data),
               };
-              // eukhe addition: a marked block ends a cacheable prefix.
               if explicit_breakpoints && has_cache_breakpoint(item) {
                 object.insert(
                   "prompt_cache_breakpoint".to_owned(),
@@ -419,7 +372,6 @@ fn convert_assistant_message(
       }
       AssistantContentBlock::Text(text) => {
         let parsed_signature = parse_text_signature(text.text_signature.as_deref());
-        // OpenAI requires id to be max 64 characters
         let msg_id = match parsed_signature.as_ref().map(|parsed| parsed.id.as_str()) {
           None | Some("") if text_block_index == 0 => format!("msg_pi_{msg_index}"),
           None | Some("") => format!("msg_pi_{msg_index}_{text_block_index}"),
@@ -495,11 +447,7 @@ fn convert_assistant_message(
   Ok(output)
 }
 
-/// TS `convertResponsesTools`.
-///
 /// # Errors
-///
-/// Invalid constrained-sampling tool definitions (what TS throws).
 pub fn convert_responses_tools(
   tools: &[Tool],
   options: &ConvertResponsesToolsOptions,
@@ -530,8 +478,6 @@ pub fn convert_responses_tools(
         });
         ("custom", ("format", format), None)
       } else {
-        // The plan has checked every tool. A true default forces
-        // a strict schema even for tools beyond the cap.
         let (strict, parameters) = if default_strict == Some(true) {
           (
             Some(true),

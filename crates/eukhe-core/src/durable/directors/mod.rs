@@ -33,34 +33,16 @@ pub(crate) use work_left::{
 use super::autonomous::{conversation_of, open_doc, read_doc, write_doc};
 use crate::settings::Settings;
 
-/// The reminders and forced calls a stack holds when the
-/// `directors.stackCap` setting is unset or `0`.
 pub const DEFAULT_STACK_CAP: usize = 8;
 
-/// The places the autonomous run keeps on every stack, above the cap of
-/// the pushed layers: the stack holds at most `stackCap + 1` layers
-/// ([`DirectorLimits::bound`]).
 pub const RESERVED_LAYERS: usize = 1;
 
-/// The custom type of the display row that records a forced call that
-/// failed (display-only: the user sees it, the model does not).
 pub const DIRECTOR_NOTICE_CUSTOM_TYPE: &str = "eukhe.director";
 
-/// The steps (continuations) one run's loop makes when the
-/// `directors.maxSteps` setting is unset or `0`.
 pub const DEFAULT_MAX_STEPS: u64 = 200;
 
-/// The autonomous continuations in a row with no new work at which the
-/// run is asked once for another approach, when the `directors.stallSteps`
-/// setting is unset or `0`; twice as many end the run, not done
-/// (`crate::durable::autonomous`). The first continuation can be an answer
-/// that only states a plan; the second carries the no-progress note that
-/// asks for one concrete step; the third shows that the model did not act
-/// on that note.
 pub const DEFAULT_STALL_STEPS: u64 = 3;
 
-/// Version 1 could hold the removed goal's layer (`{"type":"goal"}`): the
-/// migration drops it, and the rest of the stack and the loop stay.
 fn migrate_directors(value: &JsonObject, _from: u64) -> Result<DirectorState, CallbackError> {
   let mut value = value.clone();
   if let Some(JsonValue::Array(stack)) = value.get_mut("stack") {
@@ -92,9 +74,6 @@ pub static DIRECTORS_DOC: RewindableConversationDoc<DirectorState> = if let Ok(t
   panic!("eukhe.directors has a valid version")
 };
 
-/// `eukhe.directors`: the stack (bottom first), the loop of the
-/// conversation's last run, the work-left Director's last decision, and
-/// what the last run found left of its task.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct DirectorState {
@@ -108,13 +87,9 @@ pub struct DirectorState {
   pub found_left: Option<FoundLeft>,
 }
 
-/// The loop of one run: the run's first input, the steps left, and how it
-/// ended.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RunLoop {
-  /// The first input of the run (`pi.live` `run.inputs[0]`): a run with
-  /// another first input starts a new loop.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub input: Option<SubmissionId>,
   pub left: u64,
@@ -123,8 +98,6 @@ pub struct RunLoop {
 }
 
 impl DirectorState {
-  /// The forced tool of the next request: the topmost forced call the
-  /// model has not made yet.
   #[must_use]
   pub fn forced_tool(&self) -> Option<ForcedTool> {
     self.stack.iter().rev().find_map(|layer| match &layer.kind {
@@ -144,11 +117,8 @@ impl DirectorState {
   }
 }
 
-/// The cap of the pushed layers, the global budget of a loop, and the
-/// autonomous continuations in a row with no new work that steer the run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DirectorLimits {
-  /// The reminders and forced calls the stack may hold.
   pub stack_cap: usize,
   pub max_steps: u64,
   pub stall_steps: u64,
@@ -165,15 +135,11 @@ impl Default for DirectorLimits {
 }
 
 impl DirectorLimits {
-  /// The layers the whole stack may hold: the pushed layers and the
-  /// place of the autonomous run. A decision of the stack gets this cap.
   #[must_use]
   pub fn bound(self) -> usize {
     self.stack_cap.saturating_add(RESERVED_LAYERS)
   }
 
-  /// The limits the `directors` settings give (`0` or unset takes the
-  /// default).
   #[must_use]
   pub fn of(settings: &Settings) -> Self {
     let directors = settings.directors.as_ref();
@@ -196,11 +162,7 @@ impl DirectorLimits {
   }
 }
 
-/// The Director stack of `conversation_id` (empty when it never had one).
-///
 /// # Errors
-///
-/// Read failures, or a value that does not decode.
 #[tracing::instrument(skip_all)]
 pub async fn director_state(
   reader: &(impl DocumentReader + ?Sized),
@@ -214,14 +176,7 @@ pub async fn director_state(
   )
 }
 
-/// Put `layer` on top of the stack of `conversation_id`, in one commit.
-/// Returns the new state. A reminder or a forced call needs room under
-/// `stack_cap`; the autonomous run has its own place, one layer.
-///
 /// # Errors
-///
-/// The stack holds `stack_cap` pushed layers already, an autonomous layer
-/// is on the stack already, or read/commit failures.
 #[tracing::instrument(skip_all)]
 pub async fn push_director(
   harness: &Harness,

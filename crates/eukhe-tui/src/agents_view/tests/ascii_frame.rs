@@ -1,6 +1,5 @@
 use super::*;
 
-/// One row of the given shape; the cost/age stay fixed.
 fn row(title: &str, section: Section, kind: RowKind, depth: usize) -> AgentsViewRow {
   AgentsViewRow {
     section,
@@ -77,8 +76,6 @@ fn the_painted_frame_is_ascii_for_ascii_session_data() {
     cwd: None,
   });
   mode.notice = Some("refused\ntry again later".to_string());
-  // The selection at the top shows the running rows and the trailing
-  // more row; at the bottom, the leading more row and the last row.
   let mut out: Vec<u8> = Vec::new();
   let mut term = crate::inline_term::InlineTerminal::new(80, 40);
   let mut text = String::new();

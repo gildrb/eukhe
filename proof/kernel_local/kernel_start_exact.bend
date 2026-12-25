@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW kernel_start_exact
-# With all three there both sides are Up; otherwise both are the verdict
-# on the steps (ks.ran).
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

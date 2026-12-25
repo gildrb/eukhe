@@ -8,9 +8,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixListener;
 use std::path::PathBuf;
 
-/// The plan height and the mock, in the same shape the other headless
-/// batteries use (the mock serves one session and answers the boot
-/// handshake; nothing else arrives unless a step produces it).
 const PLAN_HEIGHT: u16 = 40;
 
 struct MockBoot {
@@ -42,8 +39,6 @@ impl MockBoot {
         Err(_) => return,
       }
     };
-    // macOS accept(2) hands the connection the listener's O_NONBLOCK
-    // (Linux does not); the serve below reads blocking.
     stream
       .set_nonblocking(false)
       .expect("blocking mock connection");
@@ -149,9 +144,6 @@ fn options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The first frame paints without any input after the open: the open's
-/// rebuild leaves the surface dirty and the link is quiet, so the only
-/// wake is the dirty frame's own deadline on the frame arm.
 #[test]
 fn the_first_frame_paints_on_a_fully_quiet_link() {
   let outcome = run_boot_plan(vec![]);
@@ -162,9 +154,6 @@ fn the_first_frame_paints_on_a_fully_quiet_link() {
   );
 }
 
-/// A `WaitRender` barrier whose needle never arrives pops on its deadline:
-/// the barrier's re-check runs at the loop top, so the deadline's wake is
-/// the only thing that observes it on a quiet surface.
 #[test]
 fn a_wait_render_barrier_times_out_on_a_quiet_surface() {
   let outcome = run_boot_plan(vec![HeadlessStep::WaitRender {

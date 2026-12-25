@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW tree_snapshot_catches_up
-#
-# PROOF: the core's snapshot after the first n records is their replay
-# (tree_core_snap); replaying the records after them on it is the replay
-# of the first n records and then the rest (sc.go_append), which is the
-# whole journal (sc.take_drop); the core's live tree is the journal's
-# replay (tree_core_tree).
-
 import Base
 import ../../bend/tree.bend as Tr
 import ../../laws/tree.bend as Tree
@@ -19,7 +11,6 @@ def sc.go_append(pre: List<&2, Tr.Rec>, +post: List<&2, Tr.Rec>, +t: List<&2, Tr
     case +r <> rest:
       sc.go_append(rest, post, Tr.apply(t, r))
 
-# the first n records, then the rest, are the records
 def sc.take_drop(xs: List<&2, Tr.Rec>, n: Nat) -> {List.append(&2, Tr.Rec, List.take(&2, Tr.Rec, xs, n), List.drop(&2, Tr.Rec, xs, n)) == xs : List<&2, Tr.Rec>}:
   match xs n:
     case Nil{} _:

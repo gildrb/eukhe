@@ -270,7 +270,6 @@ fn attach_envelope(state: &Value) -> Value {
 
 #[test]
 fn reconstructs_the_last_user_prompt_timestamp() {
-  // The numeric ms form (the live engine's wire shape).
   let mut attach = slim_attach();
   let snapshot = attach.get_mut("snapshot").expect("snapshot");
   let messages = snapshot
@@ -282,8 +281,6 @@ fn reconstructs_the_last_user_prompt_timestamp() {
   messages[0]["timestamp"] = json!(1_700_000_000_000u64);
   let view = reconstruct(&attach_data_from_response(attach).unwrap()).expect("reconstructs");
   assert_eq!(view.last_user_prompt_ms, Some(1_700_000_000_000));
-  // The newest user prompt wins over an older one and over a newer
-  // non-user message.
   let mut attach = slim_attach();
   let messages = attach
     .get_mut("snapshot")
@@ -736,8 +733,6 @@ fn decodes_the_preparing_turn_label_as_the_starting_row() {
     event_to_update(event(committed)),
     TurnUpdate::QueueUpdated(crate::queued::QueuedMessages::default())
   );
-  // An active action that is not a turn never projects a starting
-  // row.
   let other_kind = json!({
       "type": "session_action_update",
       "actions": {
@@ -784,7 +779,6 @@ fn retry_outcome_row_collapses_the_superseded_attempts() {
     recovered,
   ];
   let entries = transcript_to_entries(&msgs(messages));
-  // Exactly: the user row, the ONE outcome line, the recovered reply.
   assert_eq!(entries.len(), 3, "entries: {entries:?}");
   assert!(matches!(
       entries[1],
@@ -792,7 +786,6 @@ fn retry_outcome_row_collapses_the_superseded_attempts() {
           if text.contains("Recovered after 2 retries")
               && text.contains("429 Too many concurrent requests")
   ));
-  // Zero superseded attempt rows survive.
   assert!(
     entries
       .iter()
@@ -1077,7 +1070,6 @@ fn session_command_rows_decode_once() {
       text: "/goal ship it".to_string()
     })
   );
-  // The closing frame of the pair must not duplicate the row.
   let end = json!({ "type": "message_end", "message": echo });
   assert_eq!(event_to_update(event(end)), TurnUpdate::StatusUpdate);
 
@@ -1093,7 +1085,6 @@ fn session_command_rows_decode_once() {
       kind: StatusKind::Info
     })
   );
-  // A failed command's outcome row carries the error tone.
   let failed = shown_custom(
     "session_slash_command_result",
     "Command failed: boom",
@@ -1110,7 +1101,6 @@ fn session_command_rows_decode_once() {
 
 #[test]
 fn session_command_rows_respect_display_and_shape() {
-  // Non-display rows (the refine result) render nothing.
   let hidden = json!({
       "role": "custom",
       "customType": "session_slash_command_result",
@@ -1135,8 +1125,6 @@ fn session_command_rows_respect_display_and_shape() {
     message_value_to_entries(&msg(other)).as_slice(),
     [ChatEntry::CustomPanel(_)]
   ));
-  // A command row without command details renders the malformed
-  // notice (TS `isSessionSlashCommandMessage` fallback).
   let malformed = shown_custom("session_slash_command", "/goal", &json!({}));
   assert_eq!(
     message_value_to_entries(&msg(malformed)),
@@ -1363,8 +1351,6 @@ fn transcript_replay_stacks_provider_failure_rows() {
     failed_attempt(6),
   ];
   let chat = transcript_to_entries(&msgs(transcript));
-  // One user + reply + the reply's usage footer, one user, then one
-  // entry per failed attempt.
   assert_eq!(chat.len(), 7, "chat: {chat:?}");
   assert!(
     matches!(chat[2], ChatEntry::TurnFooter(_)),
@@ -1421,7 +1407,6 @@ fn transcript_replay_renders_contentless_abort() {
 
 #[test]
 fn decodes_compaction_events() {
-  // The start pair (TS `AgentSession.compact` event).
   assert_eq!(
     event_to_update(event(json!({
         "type": "compaction_start",
@@ -1442,7 +1427,6 @@ fn decodes_compaction_events() {
       custom_instructions: None,
     }
   );
-  // Success carries the client-facing result.
   assert_eq!(
     event_to_update(event(json!({
         "type": "compaction_end",
@@ -1465,7 +1449,6 @@ fn decodes_compaction_events() {
       error_severity: None,
     }
   );
-  // A skip carries the warning message; the result stays absent.
   assert_eq!(
     event_to_update(event(json!({
         "type": "compaction_end",
@@ -1497,7 +1480,6 @@ fn decodes_compaction_events() {
 
 #[test]
 fn transcript_replay_renders_the_compaction_outcome_row() {
-  // A skipped auto-compaction warns (TS `CompactionOutcomeMessageComponent`).
   let items = message_value_to_entries(&msg(json!({
       "role": "custom",
       "customType": "compaction_outcome",
@@ -1512,7 +1494,6 @@ fn transcript_replay_renders_the_compaction_outcome_row() {
       kind: StatusKind::Warning,
     }]
   );
-  // A failed overflow recovery errors.
   let items = message_value_to_entries(&msg(json!({
       "role": "custom",
       "customType": "compaction_outcome",
@@ -1525,7 +1506,6 @@ fn transcript_replay_renders_the_compaction_outcome_row() {
       ChatEntry::Status { kind: StatusKind::Error, text }
           if text == "Context overflow recovery failed: boom"
   ));
-  // A cancelled compaction errors too (TS: only `skipped` warns).
   let items = message_value_to_entries(&msg(json!({
       "role": "custom",
       "customType": "compaction_outcome",
@@ -1538,8 +1518,6 @@ fn transcript_replay_renders_the_compaction_outcome_row() {
       ChatEntry::Status { kind: StatusKind::Error, text }
           if text == "Compaction cancelled"
   ));
-  // An envelope TS `isCompactionOutcomeMessage` rejects renders the
-  // malformed notice (invalid reason and outcome both).
   for details in [
     json!({ "reason": "manual", "outcome": "skipped" }),
     json!({ "reason": "threshold", "outcome": "compacted" }),
@@ -1564,8 +1542,6 @@ fn transcript_replay_renders_the_compaction_outcome_row() {
 
 #[test]
 fn transcript_replay_renders_the_compaction_summary() {
-  // The attach snapshot's `role: "compactionSummary"` message (the
-  // session store's fold) renders the summary row with its fields.
   let items = message_value_to_entries(&msg(json!({
       "role": "compactionSummary",
       "summary": "the story so far",
@@ -1592,8 +1568,6 @@ fn transcript_replay_skips_contentless_settled_messages() {
       "stopReason": "stop",
   })));
   assert_eq!(items, Vec::new());
-  // A provider error beside tool calls renders no message row either:
-  // the cards carry the failure.
   let items = message_value_to_entries(&msg(json!({
       "role": "assistant",
       "content": [
@@ -1801,7 +1775,6 @@ fn attach_snapshot_carries_the_tray_context_usage() {
   assert_eq!(usage.tokens, 9_400);
   assert_eq!(usage.context_window, 128_000);
 
-  // Unknown tokens (a fresh compaction) clear the tray display.
   let mut attach = slim_attach();
   attach["snapshot"]["state"]["contextUsage"] =
     json!({ "tokens": null, "contextWindow": 128_000, "percent": null });
@@ -1811,7 +1784,6 @@ fn attach_snapshot_carries_the_tray_context_usage() {
     None
   );
 
-  // A state without the field (a model-less session) stays `None`.
   let data = attach_data_from_response(slim_attach()).unwrap();
   assert_eq!(
     reconstruct(&data).expect("reconstructs").context_usage,
@@ -1875,12 +1847,10 @@ fn an_image_heavy_transcript_replays_and_renders_its_first_frame() {
   let entries = transcript_to_entries(&msgs(messages));
   assert_eq!(entries.len(), 32, "a user row and a card per turn");
 
-  // The first-frame geometry pass over the whole transcript completes.
   let mut view = test_view();
   for entry in entries {
     view.push_entry(entry);
   }
-  // The whole transcript renders, and its rows carry no payload bytes.
   let rows = view.render_transcript(100);
   assert!(rows.len() > 40, "the transcript frame renders");
   let flat: Vec<String> = rows.iter().map(line_text).collect();
@@ -1915,7 +1885,6 @@ fn elided_image_tool_results_render_their_marker_metadata() {
       .any(|row| row.trim_end() == "      [image/png - 64x32]"),
     "the marker's dimensions render: {flat:?}"
   );
-  // The hidden form renders the same metadata with its size.
   assert_eq!(
     card.result.as_ref().unwrap().text_output(false),
     "Loaded 1 image(s) into context: /tmp/shot.png\n[Image: [image/png]]"

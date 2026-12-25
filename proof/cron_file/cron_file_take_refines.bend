@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW cron_file_take_refines
-# Job by job (the first job of id x, proof/cron_file/base/file.bend): the
-# claim pass of that job sees a claim record exactly when the job has a
-# claim on record (no two jobs share an id), so its answer is the one
-# cron_take_refines ties to the model's claim step; its row is that
-# answer, and the claim records naming x are its claim on record plus the
-# one record the pass adds when it claims the job. Every other job's
-# records name other ids; the records this build cannot read stay.
-
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS
@@ -19,9 +10,6 @@ import ../../laws/cron_file/view.bend as CronFileView
 import ../cron/cron_take_refines.bend as PTakeRefines
 import ./base/file.bend as LCfd
 import ./base/logic.bend as LCfl
-
-# Claimed
-# -------
 
 def cft.mclaimed(m: Maybe<&2, Cr.Job>) -> Bool:
   match m:
@@ -69,8 +57,6 @@ def cft.keys_pick(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2,
           %Equal.sym(Bool, Nat.is_eq(x, i), False{}, Equal.trans(Bool, Nat.is_eq(x, i), Nat.is_eq(i, x), False{}, LCfl.cfl.eq_comm(x, i), eq)) : {Bool.or(_, CronFile.claimed_spec(x, CronFileView.keys_of(t))) == cft.mclaimed(LCfd.cfd.first(x, t)) : Bool}
           ih
 
-# no two jobs share an id: a claim record names x exactly when the first
-# job of id x has a claim on record
 def cft.keys(+x: Nat, rs: List<&2, Cr.Rec>, +d: {CronFileView.distinct(rs) == True{} : Bool}) -> {CronFile.claimed_spec(x, CronFileView.keys_of(rs)) == cft.mclaimed(LCfd.cfd.first(x, rs)) : Bool}:
   match rs:
     case Nil{}:
@@ -83,9 +69,6 @@ def cft.keys(+x: Nat, rs: List<&2, Cr.Rec>, +d: {CronFileView.distinct(rs) == Tr
               cft.keys_pick(Nat.is_eq(i, x), i, s, st, nx, k, cl, ru, ss, h, x, t, {==}, LCfd.cfd.distinct_head(Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, t, d), cft.keys(x, t, LCfd.cfd.distinct_tail(Cr.Job{i, s, st, nx, k, cl, ru, ss, h}, t, d)))
         case Cr.Raw{y}:
           cft.keys(x, t, d)
-
-# Rows
-# ----
 
 def cft.mrow(+x: Nat, m: Maybe<&2, Cr.Job>, +ks: List<&2, Maybe<&2, Nat>>, +d: Nat, +n: Nat, +u: Nat) -> Maybe<&2, CronFileView.FRow>:
   match m:
@@ -131,9 +114,6 @@ def cft.rows(+x: Nat, rs: List<&2, Cr.Rec>, +ks: List<&2, Maybe<&2, Nat>>, +d: N
         case Cr.Raw{y}:
           cft.rows(x, t, ks, d, n, u)
 
-# The records this build cannot read
-# ----------------------------------
-
 def cft.raw_took(a: CS.Took, j: Cr.Job, +u: Nat, rest: List<&2, CronFileView.FRow>) -> {CronFileView.raw_rows(CronFileView.took_row(a, j, u) <> rest) == CronFileView.raw_rows(rest) : List<&2, Nat>}:
   match a:
     case CS.Keep{}:
@@ -169,10 +149,6 @@ def cft.raws(rs: List<&2, Cr.Rec>, ts: List<&2, CS.Took>, +u: Nat) -> {CronFileV
           %cft.raws(t, ts, u) : {y <> CronFileView.raw_rows(CronFileView.take_rows(t, ts, u)) == y <> _ : List<&2, Nat>}
           {==}
 
-# The claim records a claim pass adds
-# -----------------------------------
-
-# the claims of the record a claim pass of p adds for job j
 def cft.new_cl(t: CS.Took, j: Cr.Job, +p: Nat, +u: Nat) -> List<&2, Cr.Claim>:
   match t:
     case CS.Keep{}:
@@ -282,9 +258,6 @@ def cft.news(+x: Nat, rs: List<&2, Cr.Rec>, +ks: List<&2, Maybe<&2, Nat>>, +d: N
         case Cr.Raw{y}:
           cft.news(x, t, ks, d, n, p, u, dd)
 
-# One job, against cron_take_refines
-# ----------------------------------
-
 def cft.row_took(t: CS.Took, j: Cr.Job, +p: Nat, +u: Nat) -> {CronFileView.took_row(t, j, u) == LCfd.cfd.prow(CronFileView.id_of(j), Cron.took_view(t, j, p, u)) : CronFileView.FRow}:
   match t:
     case CS.Keep{}:
@@ -300,7 +273,6 @@ def cft.row_took(t: CS.Took, j: Cr.Job, +p: Nat, +u: Nat) -> {CronFileView.took_
         case Cr.Job{i, s, st, nx, k, cl, rs, ss, h}:
           {==}
 
-# a job with no claim on record: its records are the one a claim adds
 def cft.mt_none(t: CS.Took, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +p: Nat, +u: Nat) -> {List.append(&2, Cr.Claim, Nil{}, cft.new_cl(t, Cr.Job{i, s, st, nx, k, None{}, rs, ss, h}, p, u)) == LCfd.cfd.pcl(Cron.took_view(t, Cr.Job{i, s, st, nx, k, None{}, rs, ss, h}, p, u)) : List<&2, Cr.Claim>}:
   match t:
     case CS.Keep{}:
@@ -325,7 +297,6 @@ def cft.mt_due(b: Bool, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Na
         case Cr.Claim{o, w}:
           {==}
 
-# a job with a claim on record: a claim pass only keeps or rolls it
 def cft.mt_some(+i: Nat, +s: Cr.Sched, st: Cr.Status, nx: Maybe<&2, Nat>, +k: Nat, +x: Cr.Claim, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>, +p: Nat, +u: Nat, +d: Nat, +n: Nat) -> {List.append(&2, Cr.Claim, LCfd.cfd.own_cl(Some{x}, u), cft.new_cl(CronStore.take_spec(Cron.fact_of(Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h}, u), True{}, d, n), Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h}, p, u)) == LCfd.cfd.pcl(Cron.took_view(CronStore.take_spec(Cron.fact_of(Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h}, u), True{}, d, n), Cr.Job{i, s, st, nx, k, Some{x}, rs, ss, h}, p, u)) : List<&2, Cr.Claim>}:
   match st:
     case Cr.Active{}:

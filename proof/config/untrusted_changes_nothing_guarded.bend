@@ -1,15 +1,9 @@
-# eukhe: the proof of LAW untrusted_changes_nothing_guarded
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
 import ../base/logic/bool.bend as LLogicBool
 import ./base/config.bend as LA
 
-# Trust
-# -----
-
-# LAW untrusted_changes_nothing_guarded
 def pcf.untrusted_changes_nothing_guarded(+g: List<&2, Cf.Entry>, items: List<&2, Cf.Item>, +k: Nat, +h: {Cf.only_guarded(items, k) == True{} : Bool}) -> {Cf.lookup(Cf.effective(Cf.Untrusted{}, g, items), k) == Cf.lookup(g, k) : Maybe<&2, Nat>}:
   match items:
     case Nil{}:

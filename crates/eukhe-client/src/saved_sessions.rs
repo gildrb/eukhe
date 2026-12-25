@@ -10,24 +10,16 @@ use serde_json::{Map, Value};
 
 use crate::daemon_client::DaemonClient;
 
-/// Starts the daemon (or confirms one is running) before a connection.
-/// The launcher owns the spawn and readiness wait; `ensure` must return
-/// quickly when a daemon already runs.
 pub trait DaemonLauncher: Send + Sync + 'static {
   fn ensure(&self) -> impl Future<Output = anyhow::Result<()>> + Send;
 }
 
-/// The future one [`SharedDaemonLauncher::ensure`] call returns.
 type EnsureFuture = Pin<Box<dyn Future<Output = anyhow::Result<()>> + Send>>;
 
-/// A [`DaemonLauncher`] behind a shared, cloneable handle. The trait is
-/// not dyn-safe (its method returns `impl Future`); this handle is, so an
-/// options struct can hold the launcher the composition root gives.
 #[derive(Clone)]
 pub struct SharedDaemonLauncher(Arc<dyn Fn() -> EnsureFuture + Send + Sync>);
 
 impl SharedDaemonLauncher {
-  /// Share `launcher`.
   pub fn new(launcher: impl DaemonLauncher) -> Self {
     let launcher = Arc::new(launcher);
     Self(Arc::new(move || -> EnsureFuture {
@@ -36,19 +28,12 @@ impl SharedDaemonLauncher {
     }))
   }
 
-  /// Start the daemon, or confirm that one runs (see
-  /// [`DaemonLauncher::ensure`]).
-  ///
   /// # Errors
-  ///
-  /// The launcher's error: the daemon did not start.
   pub async fn ensure(&self) -> anyhow::Result<()> {
     (self.0)().await
   }
 }
 
-/// The attach capabilities: the interactive client's set (snapshot state
-/// without duplicated history or image payloads).
 pub(crate) const ATTACH_CAPABILITIES: [&str; 4] = [
   "attach_snapshot",
   "event_sequence",
@@ -56,23 +41,17 @@ pub(crate) const ATTACH_CAPABILITIES: [&str; 4] = [
   "elide_snapshot_images",
 ];
 
-/// One saved root session.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SavedSession {
   pub id: String,
   pub path: String,
   pub cwd: String,
-  /// The session's own name; `None` when absent or blank.
   pub name: Option<String>,
-  /// The session name, else its first message; `None` when both are
-  /// absent or blank.
   pub title: Option<String>,
-  /// The last write, RFC 3339 UTC; empty when the daemon could not date it.
   pub modified: String,
 }
 
-/// One `list_saved_sessions` row (`serializeSavedSessionInfo`).
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct SavedRow {
@@ -91,12 +70,8 @@ struct SavedList {
   sessions: Vec<SavedRow>,
 }
 
-/// The reply rules every prompt the Signal gateway sends carries ahead of
-/// the user's text.
 pub const SIGNAL_REPLY_RULES: &str = "[Signal reply rules: ASD-STE100 Simplified Technical English. Lead with the answer. Max 8 short lines. Max 20 words per sentence. No filler, no prose, no tables. Markdown bold/code only.]";
 
-/// A prompt text without the [`SIGNAL_REPLY_RULES`] the gateway puts first
-/// (the first message of a phone-started session).
 #[must_use]
 pub fn strip_signal_reply_rules(text: &str) -> &str {
   text
@@ -104,14 +79,7 @@ pub fn strip_signal_reply_rules(text: &str) -> &str {
     .map_or(text, str::trim_start)
 }
 
-/// The root rows (depth 0, no parent) of a `list_saved_sessions` answer,
-/// newest first (the daemon's order). A phone-started session's first
-/// message titles it without the [`SIGNAL_REPLY_RULES`], on every surface
-/// that lists it.
-///
 /// # Errors
-///
-/// The answer does not have the `{ sessions: [row...] }` shape.
 fn root_sessions(data: &Value) -> anyhow::Result<Vec<SavedSession>> {
   let list = SavedList::deserialize(data).context("read the saved-session list")?;
   Ok(
@@ -137,22 +105,13 @@ fn root_sessions(data: &Value) -> anyhow::Result<Vec<SavedSession>> {
   )
 }
 
-/// The sessions directory a saved-session list scans.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionDir<'a> {
-  /// The daemon's own: the session dir its settings name under its agent
-  /// dir (a host that does not read eukhe settings).
   Configured,
-  /// This directory (`~` expands on the daemon side).
   At(&'a Path),
 }
 
-/// The saved root sessions of `session_dir`, newest first; see
-/// [`root_sessions`].
-///
 /// # Errors
-///
-/// The request fails or the answer has another shape.
 pub async fn list_root_sessions(
   client: &DaemonClient,
   session_dir: SessionDir<'_>,
@@ -167,8 +126,6 @@ pub async fn list_root_sessions(
     .request_ok(DaemonCommand::ListSavedSessions {
       id: None,
       active_session_id: None,
-      // Required by the cwd-addressed form; without the `current`
-      // scope every cwd's sessions answer.
       cwd: Some(cwd.display().to_string()),
       session_dir,
       scope: Value::Null,
@@ -179,19 +136,13 @@ pub async fn list_root_sessions(
   root_sessions(&data)
 }
 
-/// The ids of a session the daemon opened.
 pub struct CreatedSession {
   pub active_session_id: String,
   pub session_id: String,
   pub session_file: String,
 }
 
-/// Open a session as a resident one (a saved `session_path`, else a new
-/// session). The daemon reuses a live worker of the same session.
-///
 /// # Errors
-///
-/// The create fails, or its answer lacks the session ids.
 pub async fn create_resident(
   client: &DaemonClient,
   session_path: Option<String>,
@@ -228,13 +179,7 @@ pub async fn create_resident(
   })
 }
 
-/// Attach to `active_session_id` with the interactive client's
-/// capabilities, as a client of `kind`; answers the attach data (with its
-/// `snapshot`).
-///
 /// # Errors
-///
-/// The attach request fails.
 pub async fn attach(
   client: &DaemonClient,
   active_session_id: &str,

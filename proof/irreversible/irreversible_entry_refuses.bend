@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW irreversible_entry_refuses
-#
-# PROOF: the entry answers either the model's answer, which opens with a
-# Bool or a Nat (never 'E': LA.irb.answer_ok), or the one error form; so
-# an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/ffi_irreversible.bend as FIr
 import ../../bend/wire.bend as Wr

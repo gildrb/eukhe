@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW search_page_answers: the request reads back whole (the wire's
-# list round trip), its multi bit reads back, and the reply's Nats are the
-# spec's: the entry works the page out from t (Sr.page.n, next.n,
-# past.n), which is the page, continuation and skip past the end over
-# the t files upto(t)
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../bend/ffi_doc_search.bend as FDs
@@ -26,7 +20,6 @@ def pg.add_succ(a: Nat, -b: Nat) -> {Nat.add(a, 1n+b) == 1n+Nat.add(a, b) : Nat}
     case 1n+p:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, 1n+b), 1n+Nat.add(p, b), pg.add_succ(p, b))
 
-# the files i, i + 1, ... after the first s of them
 def pg.drop(t: Nat, +i: Nat, s: Nat) -> {Sr.upto.go(Nat.sub(t, s), Nat.add(s, i)) == List.drop(&2, Nat, Sr.upto.go(t, i), s) : List<&2, Nat>}:
   match t s:
     case 0n s:
@@ -37,7 +30,6 @@ def pg.drop(t: Nat, +i: Nat, s: Nat) -> {Sr.upto.go(Nat.sub(t, s), Nat.add(s, i)
       %pg.add_succ(p, i) : {Sr.upto.go(Nat.sub(u, p), _) == List.drop(&2, Nat, Sr.upto.go(u, 1n+i), p) : List<&2, Nat>}
       pg.drop(u, 1n+i, p)
 
-# the first k of the files i, i + 1, ... (n of them)
 def pg.take(n: Nat, +i: Nat, k: Nat) -> {Sr.upto.go(Nat.min(k, n), i) == List.take(&2, Nat, Sr.upto.go(n, i), k) : List<&2, Nat>}:
   match n k:
     case 0n 0n:
@@ -64,7 +56,6 @@ def pg.empty(n: Nat, -x: Nat) -> {Nat.is_eq(n, 0n) == List.is_empty(&2, Nat, Sr.
     case 1n+u:
       {==}
 
-# the files 0 .. t - 1 after the first s, from s on
 def pg.from(+t: Nat, +s: Nat) -> {Sr.upto.go(Nat.sub(t, s), s) == List.drop(&2, Nat, Sr.upto(t), s) : List<&2, Nat>}:
   %pg.add_zero(s) : {Sr.upto.go(Nat.sub(t, s), _) == List.drop(&2, Nat, Sr.upto(t), s) : List<&2, Nat>}
   pg.drop(t, 0n, s)

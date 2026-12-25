@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_broken_check_ends
-#
-# PROOF: the check is the loop's own (lj.judged_own), so the step is
-# Lp.judged.mine; the four premises are rewritten into the goal as one Bool
-# (lj.broken_if) and lj.broken splits the condition and the evidence: each
-# case computes to the broken end, or a premise is False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

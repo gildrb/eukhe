@@ -1,10 +1,5 @@
 use std::collections::BTreeMap;
 
-/// The allowlist of client env vars the Herdr connector consumes (TS
-/// `DAEMON_CLIENT_ENV_KEYS`, plus the connector's own tuning keys). The
-/// tuning keys ride the same allowlist so a pane can tune the debounce
-/// and the retry grace per session — the TS read them from the shared
-/// daemon process env, which the session-scoped port deliberately cannot.
 pub const HERDR_CLIENT_ENV_KEYS: [&str; 7] = [
   "HERDR_ENV",
   "HERDR_PANE_ID",
@@ -15,9 +10,6 @@ pub const HERDR_CLIENT_ENV_KEYS: [&str; 7] = [
   "HERDR_PI_RETRY_GRACE_MS",
 ];
 
-/// Collect the allowlisted vars from a process-env-like source (the
-/// client side of the wire contract: only these keys may travel on the
-/// create).
 #[must_use]
 pub fn collect_client_env(source: impl Fn(&str) -> Option<String>) -> BTreeMap<String, String> {
   let mut env = BTreeMap::new();
@@ -29,9 +21,6 @@ pub fn collect_client_env(source: impl Fn(&str) -> Option<String>) -> BTreeMap<S
   env
 }
 
-/// Re-filter a received env map to the allowlist with non-empty values
-/// (the daemon side of the wire contract: the peer is untrusted, so a
-/// forwarded map never carries more than the connector reads anyway).
 #[must_use]
 pub fn filter_client_env(env: &BTreeMap<String, String>) -> BTreeMap<String, String> {
   env

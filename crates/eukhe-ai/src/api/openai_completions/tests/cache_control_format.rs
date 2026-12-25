@@ -25,8 +25,6 @@ fn fable_batch() -> Model {
   get_builtin_model("openrouter", "anthropic/claude-fable-5.1:batch").expect("catalog model")
 }
 
-/// TS `capturePayload(model, options, messages)`: system prompt, one `read`
-/// tool, and `messages` (default: one user "Hello").
 async fn capture(
   model: &Model,
   cache_retention: Option<CacheRetention>,
@@ -162,9 +160,6 @@ async fn omits_anthropic_style_cache_markers_when_cache_retention_is_none() {
   assert!(last_message(&params)["content"].is_string());
 }
 
-/// eukhe addition: with a cache breakpoint the leading prompt goes as two
-/// text parts, the shared prefix and the session's tail, each marked; the
-/// prefix mark outranks the tool's, the tool's the tail's.
 #[tokio::test]
 async fn a_cache_breakpoint_marks_the_shared_prefix_part() {
   let system = json!({
@@ -194,7 +189,6 @@ async fn a_cache_breakpoint_marks_the_shared_prefix_part() {
         { "type": "text", "text": "Working directory: /a", "cache_control": { "type": "ephemeral" } },
     ])
   );
-  // Two marked blocks and the end mark leave one slot: the prefix's.
   let marked = |text: &str| json!({ "type": "text", "text": text, "cacheBreakpoint": "ephemeral" });
   let (ctx, options) = breakpoint(json!([{
       "role": "user",

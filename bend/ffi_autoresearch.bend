@@ -1,45 +1,3 @@
-# ffi_autoresearch: the stepper of the compiled Bend core for
-# autoresearch (Rust: crates/eukhe-bend/src/rules/autoresearch.rs, `Lab`;
-# host: eukhe-core's autoresearch tools). Its state is autoresearch's
-# state (bend/autoresearch/state.bend), kept in the Bend heap. The host
-# sends each event as it happens (autoresearch.init(), a run's start,
-# each line of its output, its end, autoresearch.log(), a flag, the
-# mode) and reads what to do; it asks for a snapshot when it shows the
-# state. The codec is the wire format of bend/wire.bend
-# (crates/eukhe-bend/WIRE.md):
-#
-#   open    (nothing)                                     reply: T
-#   step    Q                                             reply: per Q
-#   Q       0 Cfg, new segment: Bool, harness: Bool       Res
-#           1 run: Nat (a run starts)                     Res
-#           2 text: String (a line of its output)         Res
-#           3 negative: Bool, code: Nat, timed out: Bool  Res
-#           4 Status, description: String,
-#             justification: Maybe String, deviations: Nat Res
-#           5 run: Nat, reason: String (a flag)           Res
-#           6 Mode                                        Res
-#           7 (a snapshot)                                Snap
-#   Cfg     name, goal, metric, unit: String, Dir, secondary, scope,
-#           off limits: List String, max iterations: Maybe Nat
-#   Dir     0 lower | 1 higher       Mode    0 on | 1 off
-#   Status  0 keep | 1 discard | 2 crash | 3 checks_failed
-#   Res     0 Eff, stopped: Bool | 1 refusal: String
-#   Eff     0 nothing | 1 commit | 2 reset
-#   Snap    Maybe Cfg, segment: Nat, Mode, List Row, pending: Maybe Nat,
-#           baseline: Maybe Dec, best: Maybe Dec, logged: Nat,
-#           confidence (tenths): Maybe Nat
-#   Row     id, segment: Nat, Maybe Status, abandoned, finished: Bool,
-#           metric: Maybe Dec, metrics: List (String, Dec), passed,
-#           flagged: Bool, description: String
-#   Dec     negative: Bool, digits: List Nat, scale: Nat
-#
-# A refusal keeps the state. A malformed request (or one with input left
-# over) keeps the state and answers `E autoresearch: malformed request`;
-# an open with input opens the refused state and answers `E autoresearch:
-# malformed open`; the refused state answers every step `E autoresearch:
-# the open was refused`. laws/autoresearch/entry.bend pins the entry.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./autoresearch/dec.bend as D
@@ -48,13 +6,9 @@ import ./autoresearch/state.bend as S
 import ./autoresearch/step.bend as P
 import ./autoresearch/stats.bend as T
 
-# a request: an event or the snapshot
 type Q is Data:
   QEv{e: S.Ev}
   QSnap{}
-
-# Decoders
-# --------
 
 def get_maybe.some(-A: Data, r: W.Dec<A>) -> W.Dec<Maybe<&2, A>>:
   match r:
@@ -75,7 +29,6 @@ def get_mstr.tag(n: Nat, s: String) -> W.Dec<Maybe<&2, String>>:
     case 2n+p:
       W.Bad{}
 
-# a Maybe String
 def get_mstr(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, String>>:
   match r:
     case W.Got{n, s}:
@@ -92,7 +45,6 @@ def get_mnat.tag(n: Nat, s: String) -> W.Dec<Maybe<&2, Nat>>:
     case 2n+p:
       W.Bad{}
 
-# a Maybe Nat
 def get_mnat(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, Nat>>:
   match r:
     case W.Got{n, s}:
@@ -206,7 +158,6 @@ def get_cfg.name(r: W.Dec<String>) -> W.Dec<S.Cfg>:
     case W.Bad{}:
       W.Bad{}
 
-# a configuration
 def get_cfg(s: String) -> W.Dec<S.Cfg>:
   get_cfg.name(W.get_str(s))
 
@@ -343,12 +294,8 @@ def get_q.go(r: W.Dec<Nat>) -> W.Dec<Q>:
     case W.Bad{}:
       W.Bad{}
 
-# the request at the start of s
 def get_q(s: String) -> W.Dec<Q>:
   get_q.go(W.get_nat(s))
-
-# Encoders
-# --------
 
 def put_strs(xs: List<&2, String>, rest: String) -> String:
   W.put_list(~String, ~W.put_str, xs, rest)
@@ -427,13 +374,11 @@ def put_kv(kv: L.Kv, rest: String) -> String:
 def put_kvs(kvs: List<&2, L.Kv>, rest: String) -> String:
   W.put_list(~L.Kv, ~put_kv, kvs, rest)
 
-# a row, abandoned or not
 def put_row(ab: Bool, r: S.Row, rest: String) -> String:
   match r:
     case S.Row{id, sg, st, m, ms, ps, fn, fl, desc}:
       W.put_nat(id, W.put_nat(sg, put_mstatus(st, W.put_bool(ab, W.put_bool(fn, put_mdec(m, put_kvs(ms, W.put_bool(ps, W.put_bool(fl, W.put_str(desc, rest))))))))))
 
-# a row that ended: abandoned when it has no status
 def put_ended(r: S.Row, rest: String) -> String:
   match r:
     case S.Row{id, sg, +st, m, ms, ps, fn, fl, desc}:
@@ -446,7 +391,6 @@ def put_rows.go(rs: List<&2, S.Row>, rest: String) -> String:
     case r <> t:
       put_ended(r, put_rows.go(t, rest))
 
-# the rows: those that ended, then the pending one
 def put_rows(+m: String, +seg: Nat, +rs: List<&2, S.Row>, p: Maybe<&2, S.Pend>, rest: String) -> String:
   match p:
     case None{}:
@@ -461,7 +405,6 @@ def pending(p: Maybe<&2, S.Pend>) -> Maybe<&2, Nat>:
     case Some{S.Pend{id, kvs, fin}}:
       Some{id}
 
-# a snapshot of state s
 def put_snap(+s: S.St) -> String:
   match s:
     case S.St{+c, +seg, mode, +runs, +pend}:
@@ -476,15 +419,10 @@ def put_eff(e: S.Eff, rest: String) -> String:
     case S.Reset{}:
       W.put_nat(2n, rest)
 
-# The stepper
-# -----------
-
-# autoresearch's state, or a refused open
 type St is Data:
   Live{s: S.St}
   Refused{}
 
-# an event's answer: the state after it and the reply
 def answer(r: S.Res, s: S.St) -> St & String:
   match r:
     case S.Took{s2, e, stop}:
@@ -492,7 +430,6 @@ def answer(r: S.Res, s: S.St) -> St & String:
     case S.Refuse{t}:
       (Live{s}, W.put_nat(1n, W.put_str(t, "")))
 
-# one request, whole
 def serve(+s: S.St, q: Q) -> St & String:
   match q:
     case QEv{e}:
@@ -517,7 +454,6 @@ def step.q(+s: S.St, d: W.Dec<Q>) -> St & String:
     case W.Bad{}:
       (Live{s}, fail())
 
-# step: one request; the reply says what to do, or shows the state
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{s}:
@@ -532,6 +468,5 @@ def open.end(whole: Bool) -> St & String:
     case False{}:
       (Refused{}, W.err("autoresearch: malformed open"))
 
-# open: no experiment, no run (the host replays its log through step)
 def open(input: String) -> St & String:
   open.end(W.end(input))

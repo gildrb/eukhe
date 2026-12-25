@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW doc_publish_entry_refuses
-#
-# PROOF: the entry answers either a step, which opens with a digit (never
-# 'E'), or the one error form; so an answer that opens with 'E' is that
-# error form.
-
 import Base
 import ../../bend/doc_publish.bend as Dp
 import ../../bend/ffi_doc_publish.bend as FDp

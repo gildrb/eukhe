@@ -8,7 +8,6 @@ use crate::harness::scheduler::IndexSizes;
 use crate::harness::tests::support::context;
 use crate::types::TaskOutcome;
 
-/// Subagent calls the parent makes, one after the other.
 const CALLS: usize = 25;
 
 #[tokio::test]
@@ -28,8 +27,6 @@ async fn forgets_the_chains_of_ended_subagent_calls_below_a_live_parent() {
         .await
     }),
   );
-  // A subagent call: a conversation the call owns, with a run in it; the
-  // call ends in its next phase, holding its outcome until the run ends.
   script.script(
     "call",
     Behavior::default().run(|script, runtime, cx| async move {
@@ -49,7 +46,6 @@ async fn forgets_the_chains_of_ended_subagent_calls_below_a_live_parent() {
   script.open("run");
   let parent = script.start(&root, "parent").await;
   script.slot("running").wait().await;
-  // The parent, listed below the root conversation, whose edge is known.
   let baseline = IndexSizes {
     live: 1,
     settled: 0,
@@ -69,7 +65,6 @@ async fn forgets_the_chains_of_ended_subagent_calls_below_a_live_parent() {
       }
     );
   }
-  // Neither the ended calls nor their conversations' owner edges are kept.
   assert_eq!(harness.core().tasks().index_sizes(), baseline);
   script.open("parent");
   assert_eq!(

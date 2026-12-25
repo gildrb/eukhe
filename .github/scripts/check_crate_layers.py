@@ -30,8 +30,6 @@ FRONTENDS = frozenset({"eukhe-tui", "eukhe-cli", "eukhe-dashboard", "eukhe-gatew
 WIRE_SIDE = frozenset({"eukhe-client", "eukhe-tui", "eukhe-dashboard", "eukhe-gateway"})
 ENGINE = frozenset({"eukhe-core", "eukhe-daemon", "eukhe-durable"})
 
-# A workspace crate's workspace dependencies: name -> {(dependency, kind)},
-# kind one of "normal", "build", "dev".
 Graph = dict[str, set[tuple[str, str]]]
 
 

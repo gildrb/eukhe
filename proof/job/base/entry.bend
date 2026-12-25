@@ -1,10 +1,3 @@
-# eukhe: what the job entry's and the rewind entry's decoders read
-#
-# Each decoder of a part answers a value only for input that spells it as
-# the laws do (laws/job.bend), every number within the wire: each number
-# read is exactly its encoding (wire_nat_exact, wire_u32_exact,
-# wire_bool_exact) and fits (wire_nat_decoded_fits).
-
 import Base
 import ../../../bend/ffi_job.bend as FJb
 import ../../../bend/ffi_job_rewind.bend as FJr
@@ -27,12 +20,8 @@ def jer.and_tt(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : B
     case False{}:
       LLogicLogic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
-# s0 spelled with s in place of x is s0 spelled with y, when x is y
 def jer.then(f: String -> String, -s0: String, -x: String, -y: String, pre: {s0 == f(x) : String}, e: {x == y : String}) -> {s0 == f(y) : String}:
   Equal.trans(String, s0, f(x), f(y), pre, Equal.cong(String, String, f, x, y, e))
-
-# The job entry
-# -------------
 
 def jer.CodeRP(r: String, d: Wr.Dec<Jb.Code>) -> Type:
   match d:
@@ -216,7 +205,6 @@ def jer.ev_go(+r: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(r) == d : Wr.Dec<Nat>}
 def jer.ev(+r: String) -> jer.EvRP(r, FJb.get_ev(r)):
   jer.ev_go(r, Wr.get_nat(r), {==})
 
-# a cap: 0, or 1 then the number
 def jer.CapRP(r: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{m, q}:
@@ -254,10 +242,6 @@ def jer.cap_go(+r: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(r) == d : Wr.Dec<Nat>
 def jer.cap(+r: String) -> jer.CapRP(r, FJb.get_cap(r)):
   jer.cap_go(r, Wr.get_nat(r), {==})
 
-# The rewind entry
-# ----------------
-
-# a commit: 0, or 1 then the number
 def jer.CommitRP(r: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{m, q}:
@@ -319,7 +303,6 @@ def jer.seen_go(+r: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(r) == d : Wr.Dec<B
 def jer.seen(+r: String) -> jer.SeenRP(r, FJr.get_seen(r)):
   jer.seen_go(r, Wr.get_bool(r), {==})
 
-# n jobs read: as many as the count, each fits, spelled
 def jer.SeensRP(r: String, n: Nat, d: Wr.Dec<List<&2, Jb.Seen>>) -> Type:
   match d:
     case Wr.Got{xs, q}:
@@ -340,7 +323,6 @@ def jer.seens_cons(+x: Jb.Seen, -k: Nat, -r0: String, -q: String, d: Wr.Dec<List
     case Wr.Bad{}:
       Unit{}
 
-# m more jobs after the one cur answers
 def jer.seens_go(m: Nat, -r0: String, cur: Wr.Dec<Jb.Seen>, rp: jer.SeenRP(r0, cur)) -> jer.SeensRP(r0, 1n+m, FJr.get_seens.go(m, cur)):
   match m:
     case 0n:
@@ -358,7 +340,6 @@ def jer.seens_go(m: Nat, -r0: String, cur: Wr.Dec<Jb.Seen>, rp: jer.SeenRP(r0, c
         case Wr.Bad{}:
           Unit{}
 
-# the jobs after their count n
 def jer.seens(+n: Nat, +s: String) -> jer.SeensRP(s, n, FJr.get_seens(Wr.Got{n, s})):
   match n:
     case 0n:

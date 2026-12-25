@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW thread_log_append
-#
-# PROOF: by induction on the first stream: its first message is kept or
-# skipped in front of the rest's log either way (tla.keep, by cases on
-# whether the session wrote it).
-
 import Base
 import ../../bend/thread.bend as Th
 import ../../spec/memory/thread.bend as S

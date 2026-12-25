@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW log_ffi_left_over_spelled
-#
-# The length reads back (the wire's Nat round trip), then the last newline
-# (llo.last_rt), the rest untouched; the end check sees the char left and
-# answers the left-over error.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../bend/ffi_log.bend as FLg
@@ -12,7 +6,6 @@ import ../../laws/log.bend as Log
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 
-# a last newline that fits reads back, the rest untouched
 def llo.last_rt(last: Maybe<&2, Nat>, +rest: String, h: {Log.log_last_fits(last) == True{} : Bool}) -> {Wr.Got{last, rest} == FLg.get_last(Log.log_spell_last(last, rest)) : Wr.Dec<Maybe<&2, Nat>>}:
   match last:
     case None{}:

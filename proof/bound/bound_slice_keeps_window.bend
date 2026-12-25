@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_slice_keeps_window: the window's bytes are within the text (cuts within it) and its lines are some of the text's, so the span is the window's width and the dropped lines are the rest
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

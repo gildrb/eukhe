@@ -32,15 +32,12 @@ use crate::types::{
 
 type StepTask = Task<JsonValue, JsonValue, JsonValue, ()>;
 
-/// Await `future` within the 30 s deadline [`eventually`] uses, so a call
-/// that never settles fails the test instead of hanging the suite.
 async fn within<T>(future: impl Future<Output = T>) -> T {
   tokio::time::timeout(std::time::Duration::from_secs(30), future)
     .await
     .expect("settled before the deadline")
 }
 
-/// A test failure with a fixed message.
 #[derive(Debug, thiserror::Error)]
 #[error("{0}")]
 struct TestFailure(&'static str);
@@ -53,7 +50,6 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// TS `rejects.toBe(error)` for a storage error: the call gets it itself.
 #[track_caller]
 fn assert_storage<T: std::fmt::Debug>(result: SessionResult<T>, message: &str) {
   match result {
@@ -62,7 +58,6 @@ fn assert_storage<T: std::fmt::Debug>(result: SessionResult<T>, message: &str) {
   }
 }
 
-/// TS `rejects.toMatchObject({ name: "SessionFailed", cause })`.
 #[track_caller]
 fn assert_failed<T: std::fmt::Debug>(result: SessionResult<T>, message: &str) {
   match result {
@@ -71,7 +66,6 @@ fn assert_failed<T: std::fmt::Debug>(result: SessionResult<T>, message: &str) {
   }
 }
 
-/// TS `expect(await harness.closed).toEqual({ reason: "failed", error })`.
 #[track_caller]
 fn assert_ended_failed(end: &SessionEnd, message: &str) {
   assert!(
@@ -80,7 +74,6 @@ fn assert_ended_failed(end: &SessionEnd, message: &str) {
   );
 }
 
-/// The messages of the reports so far.
 fn reported(reports: &Reports) -> Vec<String> {
   reports.all().iter().map(ToString::to_string).collect()
 }
@@ -103,7 +96,6 @@ fn aborted_state() -> NextTaskState<JsonValue, JsonValue> {
   }
 }
 
-/// `tx.appendEntry(root.id, { kind: "note" })` in its own commit.
 fn note(root: &Conversation) -> BoxFuture<'static, SessionResult<EntryId>> {
   let id = root.id();
   root.commit(
@@ -128,11 +120,8 @@ async fn start(root: &Conversation, task: &StepTask) -> TaskId {
 
 type Signals = Arc<Mutex<Vec<&'static str>>>;
 
-/// The wait a reentrant report started.
 type Reentered = Arc<Mutex<Option<BoxFuture<'static, SessionResult<()>>>>>;
 
-/// Waits for its signal, records that it saw it, and ends `aborted` through
-/// its abort handler.
 fn waiting_task(signals: &Signals) -> StepTask {
   let signals = Arc::clone(signals);
   define_task(
@@ -157,17 +146,13 @@ fn waiting_task(signals: &Signals) -> StepTask {
   )
 }
 
-/// Hook before a scan of entries: `(limit, cursor, context)`.
 type ScanHook = Arc<
   dyn Fn(usize, Option<&Cursor>, &Context) -> BoxFuture<'static, Result<(), StorageError>>
     + Send
     + Sync,
 >;
-/// Hook before (or, for close, after) a Storage call.
 type CallHook = Arc<dyn Fn() -> Result<(), StorageError> + Send + Sync>;
 
-/// [`ControlledStorage`] with hooks on the calls these tests intercept (TS
-/// subclasses overriding single methods).
 #[derive(Default)]
 struct Hooks {
   task: Option<CallHook>,
@@ -250,16 +235,12 @@ impl crate::storage::intercept::Intercept for Hooked {
   }
 }
 
-/// A held range scan: `entered` resolves when it arrives, `release` lets it go on.
 #[derive(Clone)]
 struct HeldRange {
   entered: Deferred,
   release: Deferred,
 }
 
-/// Fails each Storage method named in `failing` once with `disk gone`. A
-/// scan of entries with a limit above 1 is the context read's scan of its
-/// range, off the Session line; `held_range` holds it until released.
 #[derive(Clone, Default)]
 struct FailingCalls {
   failing: Arc<Mutex<HashSet<&'static str>>>,
@@ -372,7 +353,6 @@ async fn ends_everything_with_the_first_error_the_call_later_calls_waits_watches
   flush().await;
 
   storage.fail_next_commit(failure("disk gone"));
-  // The call that hit it gets the storage error itself.
   assert_storage(note(&root).await, "disk gone");
 
   assert_failed(task.await.unwrap(), "disk gone");
@@ -383,7 +363,6 @@ async fn ends_everything_with_the_first_error_the_call_later_calls_waits_watches
     WatchEnd::SessionFailed(Arc::clone(&disk_gone))
   );
   assert_eq!(stream.closed().await, WatchEnd::SessionFailed(disk_gone));
-  // Every later call, and a wait that starts now.
   assert_failed(harness.get_task(id, context()).await, "disk gone");
   assert_failed(harness.wait_for_idle(context()).await, "disk gone");
   assert_failed(
@@ -468,12 +447,10 @@ async fn ends_storage_calls_underway_with_session_failed_and_closes_once_they_ha
   *lock(&calls.held_range) = Some(held.clone());
   let reading = tokio::spawn(root.context(context(), ContextOptions::default()));
   held.entered.wait().await;
-  // Another call fails the Session while the context read is underway.
   calls.fail("mintId");
   assert_storage(note(&root).await, "disk gone");
   let closed = tokio::spawn(harness.closed());
   assert!(!settled(&closed).await);
-  // The read succeeds at the backend, yet its caller gets the failure: nothing it read is used.
   release.resolve(());
   assert_failed(reading.await.unwrap(), "disk gone");
   assert_ended_failed(&closed.await.unwrap(), "disk gone");
@@ -507,7 +484,6 @@ async fn closes_the_backend_only_after_a_paged_read_underway_which_cannot_start_
         }
         .boxed()
       })),
-      // TS pushes before `super.close()`; the order against the backend's close is unobservable here.
       close: Some(Arc::new(move || {
         lock(&closed).push("close");
         Ok(())
@@ -516,7 +492,6 @@ async fn closes_the_backend_only_after_a_paged_read_underway_which_cannot_start_
     },
   );
   let Started { harness, root, .. } = started(storage).await;
-  // More entries than one page of the context read.
   let id = root.id();
   root
     .commit(
@@ -705,8 +680,6 @@ async fn fails_it_for_a_storage_request_error_from_a_commit_whose_effect_is_unkn
 
 #[tokio::test]
 async fn fails_only_the_call_for_an_invalid_request() {
-  // TS opens over a plain `MemoryStorage`; `ControlledStorage` with no
-  // injected failure is one.
   let Started {
     harness,
     root,
@@ -768,8 +741,6 @@ async fn fails_only_the_call_for_an_invalid_request() {
         context(),
       )
       .await,
-    // `pi.live` keeps no history. TS casts `LiveDoc` past the
-    // rewindable type check; Rust calls the erased read under it.
     harness
       .snapshot_as_of_at(
         &erase(&LIVE_DOC),
@@ -802,11 +773,9 @@ async fn fails_it_for_a_throw_in_its_own_commit_listeners_which_would_leave_memo
     reports,
     ..
   } = started(ControlledStorage::new()).await;
-  // Rust: the listener returns its failure instead of throwing it.
   let subscription = harness
     .observe_commits(Arc::new(|_, _| Err(SessionError::error("listener bug"))))
     .unwrap();
-  // The commit itself is durable and resolves; the Session fails behind it.
   note(&root).await.unwrap();
   assert_ended_failed(&harness.closed().await, "listener bug");
   assert_eq!(reported(&reports), ["listener bug"]);
@@ -866,8 +835,6 @@ async fn ends_an_abort_that_joins_a_run_ignoring_its_signal_and_a_reentrant_repo
       ..Extension::default()
     }))
     .unwrap();
-  // The handler reaches the Harness through a slot filled after open (TS
-  // closes over the `harness` binding).
   let slot: Arc<Mutex<Option<Harness>>> = Arc::default();
   let reentered: Reentered = Arc::default();
   let mut options = HarnessOptions::new(create_models(), Arc::new(registry));
@@ -897,8 +864,6 @@ async fn ends_an_abort_that_joins_a_run_ignoring_its_signal_and_a_reentrant_repo
   let aborting = tokio::spawn(harness.abort_task(id, context()));
   held.entered().await;
   held.release();
-  // The abort mark commits and the abort joins the run, which ignores its
-  // signal; then the Session fails. TS waits 5 ms; this waits for the mark.
   let marked = &harness;
   eventually(|| async move {
     marked
@@ -924,7 +889,6 @@ async fn does_not_fail_it_for_a_read_its_caller_cancelled() {
   let controller = AbortController::new();
   let signal = controller.signal();
   let aborting = controller.clone();
-  // TS overrides `MemoryStorage`; `ControlledStorage` with no injected failure is one.
   let storage = Hooked::new(
     &ControlledStorage::new(),
     Hooks {

@@ -16,32 +16,20 @@ use eukhe_tui::auth_panel::{AuthPanelHandle, PastePromptTone, PasteStyle};
 use eukhe_tui::provider_auth::ProviderAuthOutcome;
 use futures::future::BoxFuture;
 
-/// TS the login dialog's manual-input prompt (the callback-server
-/// providers' paste line).
 const MANUAL_INPUT_PROMPT: &str = "Paste redirect URL below, or complete login in browser:";
-/// TS `showWaiting` for the Copilot device flow (the composition root's
-/// onAuth handling for `github-copilot`).
 const COPILOT_WAITING: &str = "Waiting for browser authentication...";
-/// The error a cancelled prompt answers the flow with.
 const LOGIN_CANCELLED: &str = "Login cancelled";
-/// How often the login re-checks the pane's cancel flag.
 const CANCEL_POLL_INTERVAL: Duration = Duration::from_millis(250);
-/// The select option id of a flow's device-code login.
 const DEVICE_CODE_METHOD: &str = "device_code";
 
-/// Opens a URL in the user's browser.
 pub(crate) type BrowserOpener = fn(&str);
 
-/// The login method a flow that offers several takes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum LoginMethod {
-  /// The flow's first option: the browser login.
   Default,
-  /// The flow's device-code option.
   DeviceCode,
 }
 
-/// The surface one login drives: the inline auth panel and the browser.
 #[derive(Clone)]
 pub(crate) struct LoginSurface {
   panel: AuthPanelHandle,
@@ -50,7 +38,6 @@ pub(crate) struct LoginSurface {
 }
 
 impl LoginSurface {
-  /// The panel, with the system browser.
   pub(crate) fn new(panel: AuthPanelHandle) -> Self {
     LoginSurface::with(
       panel,
@@ -59,7 +46,6 @@ impl LoginSurface {
     )
   }
 
-  /// The panel, with this browser opener and method choice.
   pub(crate) fn with(
     panel: AuthPanelHandle,
     open_browser: BrowserOpener,
@@ -73,21 +59,13 @@ impl LoginSurface {
   }
 }
 
-/// The inline auth panel as one pi-ai login attempt's interaction.
 struct PanelAuthInteraction {
   surface: LoginSurface,
   provider_id: String,
   signal: AbortSignal,
-  /// A retried attempt keeps the browser tab the first one opened.
   open_browser: bool,
-  /// The attempt's `state` (its authorization URL's): a paste echoing
-  /// another login's state is rejected before the flow sees it.
   expected_state: Mutex<Option<String>>,
-  /// The user cancelled a prompt (Esc).
   cancelled: AtomicBool,
-  /// A code reached the flow (a paste answered the manual prompt, or
-  /// the browser callback ended the race): a later failure is the
-  /// token exchange's.
   code_delivered: AtomicBool,
 }
 
@@ -116,7 +94,6 @@ impl PanelAuthInteraction {
     }
   }
 
-  /// One text prompt (the placeholder renders as an example).
   async fn text_prompt(
     &self,
     message: &str,
@@ -124,7 +101,6 @@ impl PanelAuthInteraction {
     style: PasteStyle,
     allow_empty: bool,
   ) -> Result<String, Thrown> {
-    // TS `showPrompt` renders the placeholder as an example.
     let message = placeholder.map_or_else(
       || message.to_string(),
       |placeholder| format!("{message} (e.g. {placeholder})"),
@@ -142,9 +118,6 @@ impl PanelAuthInteraction {
     answer.ok_or_else(|| self.cancel())
   }
 
-  /// The manual paste racing the browser callback: rejected pastes
-  /// notice and re-mount the field; the accepted one reaches the flow
-  /// as a `code=..&state=..` query.
   async fn manual_code(&self, prompt_signal: Option<AbortSignal>) -> Result<String, Thrown> {
     loop {
       let paste = self.surface.panel.paste_prompt(
@@ -155,8 +128,6 @@ impl PanelAuthInteraction {
       let input = if let Some(signal) = &prompt_signal {
         tokio::select! {
             reason = signal.cancelled() => {
-                // The callback ended the race (its code goes to
-                // the exchange) unless the whole login aborted.
                 if !self.signal.aborted() {
                     self.code_delivered.store(true, Ordering::Relaxed);
                 }
@@ -185,14 +156,12 @@ impl PanelAuthInteraction {
               .finish(),
           );
         }
-        // The warning row under the re-mounted paste field.
         Err(rejected) => self.surface.panel.notice(rejected.to_string()),
       }
     }
   }
 }
 
-/// A paste's code, checked against the login's state when one is known.
 fn verified_paste(
   input: &str,
   expected_state: Option<&str>,
@@ -216,8 +185,6 @@ impl AuthInteraction for PanelAuthInteraction {
   fn prompt(&self, prompt: AuthPrompt) -> BoxFuture<'_, Result<String, Thrown>> {
     Box::pin(async move {
       match prompt.kind {
-        // The panel has no picker: the flows list their default
-        // (the browser login) first.
         AuthPromptKind::Select { message, options } => {
           let chosen = match self.surface.method {
             LoginMethod::Default => options.into_iter().next(),
@@ -234,8 +201,6 @@ impl AuthInteraction for PanelAuthInteraction {
             })
           })
         }
-        // A blank answer is the flow's to judge (the Copilot
-        // domain prompt's "blank for github.com").
         AuthPromptKind::Text {
           message,
           placeholder,
@@ -273,21 +238,15 @@ impl AuthInteraction for PanelAuthInteraction {
       } => {
         self.show_url(&verification_uri, Some(&format!("Enter code: {user_code}")));
         if self.provider_id == GITHUB_COPILOT_PROVIDER_ID {
-          // TS `showWaiting`.
           self.surface.panel.waiting(COPILOT_WAITING);
         }
       }
-      // TS `showLoginDialog`'s `onProgress` arm: a `dialog.showProgress`
-      // line.
       AuthEvent::Progress { message } => self.surface.panel.progress(message),
-      // Guidance and a failed exchange's retry reason stay readable
-      // under the re-mounted paste field.
       AuthEvent::Info { message, .. } => self.surface.panel.notice(message),
     }
   }
 }
 
-/// The `state` parameter of an authorization URL.
 fn authorization_state(url: &str) -> Option<String> {
   url::Url::parse(url).ok().and_then(|url| {
     url
@@ -301,7 +260,6 @@ fn login_error(message: impl Into<String>) -> Thrown {
   Arc::new(std::io::Error::other(message.into()))
 }
 
-/// Aborts the login when the pane exits, until dropped.
 struct CancelWatch(tokio::task::JoinHandle<()>);
 
 impl CancelWatch {
@@ -321,10 +279,6 @@ impl Drop for CancelWatch {
   }
 }
 
-/// TS `showLoginDialog` + `completeProviderAuthentication`: run the
-/// provider's flow on the panel, store the credential, and report the TS
-/// status. A cancelled surface stays silent; a failed flow reports the TS
-/// error row.
 pub(crate) async fn run_subscription_login(
   agent_dir: &Path,
   provider_id: &str,
@@ -361,8 +315,6 @@ pub(crate) async fn run_subscription_login(
         if cancelled {
           return ProviderAuthOutcome::Cancelled;
         }
-        // The code reached the flow and the exchange failed: the
-        // same panel retries with a fresh login.
         if interaction.code_delivered.load(Ordering::Relaxed) {
           surface
             .panel
@@ -375,12 +327,9 @@ pub(crate) async fn run_subscription_login(
       }
     }
   };
-  // The pane exited while the login ran: no credential write lands.
   if surface.panel.cancelled() {
     return ProviderAuthOutcome::Cancelled;
   }
-  // A login as a new identity adds an account; a login again as a known
-  // one replaces it.
   let mut auth = AuthStorage::create(agent_dir);
   let identity = eukhe_ai::auth::oauth::oauth_identity(provider_id, &credential);
   let account = match auth.add_account(provider_id, stored_oauth_credential(&credential), &identity)

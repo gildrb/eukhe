@@ -9,8 +9,6 @@ use crate::registry::ResidentWorker;
 use crate::supervisor::{Supervisor, ROUTE_TIMEOUT_MS};
 
 impl Supervisor {
-  /// A live, connected, non-stopping resident (TS `isLiveWorker(worker)
-  /// && worker.client`).
   pub(crate) async fn is_live_connected_worker(&self, resident: &Arc<ResidentWorker>) -> bool {
     if self.is_stopping(resident) {
       return false;
@@ -19,8 +17,6 @@ impl Supervisor {
     lifecycle == DaemonWorkerLifecycle::Ready && resident.cmd_tx.lock().await.is_some()
   }
 
-  /// The live connected residents in creation order (TS walks its
-  /// insertion-ordered worker map).
   pub(crate) async fn live_workers_in_creation_order(&self) -> Vec<Arc<ResidentWorker>> {
     let mut residents = Vec::new();
     for resident in self.registry.list().await {
@@ -37,8 +33,6 @@ impl Supervisor {
     ordered.into_iter().map(|(_, resident)| resident).collect()
   }
 
-  /// Selector-less `agent_messages_status`: the first live worker's
-  /// safety status, or the TS empty-status object when none is live.
   pub(crate) async fn handle_agent_messages_status_broadcast(
     &self,
     command: &eukhe_types::daemon::DaemonCommand,
@@ -64,9 +58,6 @@ impl Supervisor {
     )
   }
 
-  /// Selector-less `agent_messages_pause` / `agent_messages_resume`:
-  /// broadcast to every live worker, answer the first failure, else the
-  /// first success's data (`data: null` when no worker answered).
   pub(crate) async fn handle_agent_messages_pause_resume_broadcast(
     &self,
     command: &eukhe_types::daemon::DaemonCommand,

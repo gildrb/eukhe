@@ -1,8 +1,6 @@
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 
-/// The error text of a request that marks `marked` user text blocks, when
-/// that is more than one request may carry.
 #[must_use]
 pub fn excess(marked: usize) -> Option<String> {
   let mut request = Writer::new();
@@ -10,8 +8,6 @@ pub fn excess(marked: usize) -> Option<String> {
   Entry::CacheMarks.evaluate(&mut request, crate::wire::read_optional_string)
 }
 
-/// Which of the optional marks `wants` (in the provider's priority order)
-/// the request carries after `placed` marks on its messages.
 #[must_use]
 pub fn grant<const N: usize>(placed: usize, wants: [bool; N]) -> [bool; N] {
   let mut request = Writer::new();

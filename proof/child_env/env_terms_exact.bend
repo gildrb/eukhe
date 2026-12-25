@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW env_terms_exact
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../bend/ffi_child_env.bend as FEnv

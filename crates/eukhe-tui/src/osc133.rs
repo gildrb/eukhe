@@ -1,25 +1,18 @@
 use crate::Line;
 
-/// Zone start (prompt start): first row of a marked message.
 pub const ZONE_START: &str = "\x1b]133;A\x07";
-/// Zone end (command start): last row of a marked message.
 pub const ZONE_END: &str = "\x1b]133;B\x07";
 
-/// The exact end-of-message prefix TS writes (`B` immediately followed by
-/// `C`, prepended to the last row).
 pub const ZONE_END_PREFIX: &str = "\x1b]133;B\x07\x1b]133;C\x07";
 
-/// Prepend the zone-start sequence to a rendered row.
 pub fn mark_start(line: &mut Line) {
   line.insert(0, crate::Span::raw(ZONE_START));
 }
 
-/// Prepend the end-of-message sequences (`B` then `C`) to the last row.
 pub fn mark_end(line: &mut Line) {
   line.insert(0, crate::Span::raw(ZONE_END_PREFIX));
 }
 
-/// Mark the first and last rows of a rendered message.
 pub(crate) fn mark_message(rows: &mut [Line]) {
   if let Some((first, rest)) = rows.split_first_mut() {
     mark_start(first);
@@ -27,14 +20,12 @@ pub(crate) fn mark_message(rows: &mut [Line]) {
   }
 }
 
-/// Which zone sequences a rendered row carries.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct RowMarkers {
   pub start: bool,
   pub end: bool,
 }
 
-/// Detect the zone sequences at the start of a rendered row.
 #[must_use]
 pub fn row_markers(line: &Line) -> RowMarkers {
   let joined: String = line.iter().map(|s| s.content.as_str()).collect();
@@ -48,14 +39,10 @@ pub fn row_markers(line: &Line) -> RowMarkers {
   markers
 }
 
-/// Strip zone-marker spans from a rendered row. Markers are always inserted
-/// as their own raw spans at the row head, so removal only inspects leading
-/// spans whose content is made of marker sequences.
 pub fn strip(line: &mut Line) {
   line.retain(|span| !markers_only(&span.content));
 }
 
-/// True when a span's content is nothing but zone-marker sequences.
 fn markers_only(content: &str) -> bool {
   let mut rest = content;
   loop {

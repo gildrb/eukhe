@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tui_resolves_at
-# Induction on p: each entry of p in front shifts the role's index by one;
-# with p empty the role is the entry x itself.
-
 import Base
 import ../../bend/theme/file.bend as TFile
 import ../../bend/tui_color.bend as TC

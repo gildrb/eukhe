@@ -8,8 +8,6 @@ use crate::errors::StorageError;
 use crate::storage::MemoryStorage;
 use crate::types::{Seq, Storage, StorageWrite, TaskId, TaskStatus};
 
-/// Memory storage that fails the commit writing the armed task's terminal
-/// record with `disk gone`, then disarms.
 pub(super) struct Failing {
   inner: MemoryStorage,
   reject: Mutex<Option<TaskId>>,
@@ -23,19 +21,16 @@ impl Failing {
     })
   }
 
-  /// TS `reject = id`.
   pub(super) fn arm(&self, id: TaskId) {
     *self.reject.lock().unwrap_or_else(PoisonError::into_inner) = Some(id);
   }
 
-  /// Reopen after `close()`, keeping every committed record.
   pub(super) fn reopen(self: &Arc<Self>) -> Arc<Self> {
     self.inner.reopen();
     Arc::clone(self)
   }
 }
 
-/// The failure `Failing` returns.
 #[derive(Debug, thiserror::Error)]
 #[error("disk gone")]
 pub(super) struct DiskGone;

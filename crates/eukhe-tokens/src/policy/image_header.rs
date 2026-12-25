@@ -1,23 +1,13 @@
 use super::image::ImageSize;
 
-/// Enough decoded bytes to reach a JPEG SOF marker behind typical EXIF/ICC
-/// segments; PNG/GIF/WebP need only the first 30 bytes. A multiple of 4 so
-/// the base64 slice decodes cleanly: `4 * ceil(64 KiB / 3)`.
 const HEADER_BASE64_CHARS: usize = 4 * (64 * 1024usize).div_ceil(3);
 
-/// Pixel size read from the header of base64-encoded image data; `None`
-/// when the data is empty, not a PNG/JPEG/GIF/WebP, or its header carries
-/// no non-zero size.
 #[must_use]
 pub fn base64_image_size(base64: &str) -> Option<ImageSize> {
   let header = decode_base64_prefix(base64, HEADER_BASE64_CHARS);
   parse_image_size(&header).and_then(ImageSize::nonempty)
 }
 
-/// Decodes the first `max_chars` characters of `input` the way Node's
-/// `Buffer.from(…, "base64")` does: the standard and URL-safe alphabets,
-/// other characters (whitespace) skipped, decoding stopped at the first
-/// `=`, and a trailing partial byte dropped.
 fn decode_base64_prefix(input: &str, max_chars: usize) -> Vec<u8> {
   let mut out = Vec::with_capacity(input.len().min(max_chars) * 3 / 4);
   let mut bits: u32 = 0;
@@ -81,7 +71,6 @@ fn u24_le(header: &[u8], offset: usize) -> u32 {
   u32::from_le_bytes([header[offset], header[offset + 1], header[offset + 2], 0])
 }
 
-/// JPEG magic already matched. Walk segments until the first frame.
 fn parse_jpeg(header: &[u8]) -> Option<ImageSize> {
   let mut remaining = header.get(2..)?;
   while let Some(marker_start) = remaining.iter().position(|&byte| byte == 0xff) {
@@ -109,8 +98,6 @@ fn parse_jpeg(header: &[u8]) -> Option<ImageSize> {
   None
 }
 
-/// The magic prefixes are disjoint. A short header, like an unrecognized
-/// format, provides neither dimension.
 fn parse_image_size(header: &[u8]) -> Option<ImageSize> {
   if header.starts_with(PNG_MAGIC) {
     return (header.len() >= 26 && magic_equals(header, 12, b"IHDR")).then(|| ImageSize {

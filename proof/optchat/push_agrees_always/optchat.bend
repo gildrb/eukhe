@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proof of LAW push_agrees_always: optchat
-
 import Base
 import ../../../bend/optchat/bits.bend as OBits
 import ../../../bend/optchat/fit.bend as OFit
@@ -14,9 +12,6 @@ import ./list.bend as LLList
 import ./logic.bend as LLLogic
 import ./nat.bend as LLNat
 import ./pair.bend as LLPair
-
-# Bits and their values
-# ---------------------
 
 def pa.val_inc(x: List<&2, Bool>) -> {OBits.Bits.val(OBits.Bits.inc(x)) == 1n+OBits.Bits.val(x) : Nat}:
   match x:
@@ -36,7 +31,6 @@ def pa.val_shl(l: Nat, +x: List<&2, Bool>) -> {OBits.Bits.val(OBits.Bits.shl(l, 
     case 1n+p:
       Equal.cong(Nat, Nat, z => Nat.double(z), OBits.Bits.val(OBits.Bits.shl(p, x)), LLLogic.pa.sh(p, OBits.Bits.val(x)), pa.val_shl(p, x))
 
-# a full adder: the sum bit, then twice the carry
 def pa.fa(x: Bool, y: Bool, c: Bool, -S: Nat) -> {OBits.bit(Bool.xor(Bool.xor(x, y), c), Nat.double(OBits.bit(Bool.or(Bool.and(x, y), Bool.and(c, Bool.or(x, y))), S))) == OBits.bit(c, OBits.bit(x, OBits.bit(y, Nat.double(S)))) : Nat}:
   match x y c:
     case False{} False{} False{}:
@@ -64,7 +58,6 @@ def pa.val_add.cons(+x: Bool, +y: Bool, +c: Bool, +A: Nat, +B: Nat, -L: Nat,
   %LLNat.pa.double_add(A, B) : {OBits.bit(Bool.xor(Bool.xor(x, y), c), Nat.double(OBits.bit(Bool.or(Bool.and(x, y), Bool.and(c, Bool.or(x, y))), Nat.add(A, B)))) == OBits.bit(c, OBits.bit(x, OBits.bit(y, _))) : Nat}
   pa.fa(x, y, c, Nat.add(A, B))
 
-# the value of x + y + c
 def pa.val_add(xs: List<&2, Bool>, ys: List<&2, Bool>, +c: Bool) -> {OBits.Bits.val(OBits.Bits.add.go(xs, ys, c)) == OBits.bit(c, Nat.add(OBits.Bits.val(xs), OBits.Bits.val(ys))) : Nat}:
   match xs ys:
     case Nil{} +ys:
@@ -126,9 +119,6 @@ def pa.bits_eq_self(x: List<&2, Bool>) -> {OBits.Bits.eq(x, x) == True{} : Bool}
         case True{}:
           pa.bits_eq_self(t)
 
-# Push is the counter
-# -------------------
-
 def pa.push_ge(ds: List<&2, Bool>, +j: Nat) -> {OPush.push(LLLogic.pa.GE(ds, j), LLLogic.pa.nb(LLLogic.pa.sh(j, LLLogic.pa.B(ds)))) == LLLogic.pa.GE(LLLogic.pa.inc(ds), j) : List<&2, OPush.Entry>}:
   match ds:
     case Nil{}:
@@ -156,7 +146,6 @@ def pa.same_vals(xs: List<&2, List<&2, Bool>>, ys: List<&2, List<&2, Bool>>, +e:
       %Equal.sym(Bool, OBits.Bits.same(x, y), True{}, pa.same_val(x, y, Equal.cong(List<&2, Nat>, Nat, z => LLLogic.pa.hd(z), OBits.Bits.val(x) <> LLLogic.pa.vals(xt), OBits.Bits.val(y) <> LLLogic.pa.vals(yt), e))) : {Bool.and(_, OPush.Bitss.same(xt, yt)) == True{} : Bool}
       pa.same_vals(xt, yt, Equal.cong(List<&2, Nat>, List<&2, Nat>, z => LLLogic.pa.tl(z), OBits.Bits.val(x) <> LLLogic.pa.vals(xt), OBits.Bits.val(y) <> LLLogic.pa.vals(yt), e))
 
-# val(nb(2x)) = 2·val(nb(x))
 def pa.val_nb2(+x: Nat) -> {OBits.Bits.val(LLLogic.pa.nb(Nat.double(x))) == Nat.double(OBits.Bits.val(LLLogic.pa.nb(x))) : Nat}:
   Equal.trans(Nat, OBits.Bits.val(LLLogic.pa.nb(Nat.double(x))), Nat.double(x), Nat.double(OBits.Bits.val(LLLogic.pa.nb(x))), pa.val_nb(Nat.double(x)), Equal.cong(Nat, Nat, z => Nat.double(z), x, OBits.Bits.val(LLLogic.pa.nb(x)), Equal.sym(Nat, OBits.Bits.val(LLLogic.pa.nb(x)), x, pa.val_nb(x))))
 
@@ -176,7 +165,6 @@ def pa.vs_lifts(xs: List<&2, ONode.Node>) -> {LLLogic.pa.vals(OPush.starts(LLLog
         case ONode.Node{+l, +i}:
           Equal.cong(List<&2, Nat>, List<&2, Nat>, z => Nat.double(OBits.Bits.val(OBits.Bits.shl(l, i))) <> z, LLLogic.pa.vals(OPush.starts(LLLogic.pa.lifts(t))), LLLogic.pa.dbls(LLLogic.pa.vals(OPush.starts(t))), pa.vs_lifts(t))
 
-# one level up, every state doubles
 def pa.vst(ds: List<&2, Bool>, +j: Nat) -> {LLLogic.pa.SE(ds, 1n+j) == LLLogic.pa.dbls(LLLogic.pa.SE(ds, j)) : List<&2, Nat>}:
   match ds:
     case Nil{}:
@@ -188,7 +176,6 @@ def pa.vst(ds: List<&2, Bool>, +j: Nat) -> {LLLogic.pa.SE(ds, 1n+j) == LLLogic.p
         case True{}:
           LLLogic.pa.cons2(OBits.Bits.val(LLLogic.pa.nb(Nat.double(LLLogic.pa.sh(1n+j, LLLogic.pa.B(r))))), Nat.double(OBits.Bits.val(LLLogic.pa.nb(LLLogic.pa.sh(1n+j, LLLogic.pa.B(r))))), LLLogic.pa.SE(r, 2n+j), LLLogic.pa.dbls(LLLogic.pa.SE(r, 1n+j)), pa.val_nb2(LLLogic.pa.sh(1n+j, LLLogic.pa.B(r))), pa.vst(r, 1n+j))
 
-# line 0 starts at 2·B(r)
 def pa.vlast(d: Bool, +r: Nat) -> {OBits.Bits.val(OFit.pair_start(LLLogic.pa.line(d, r))) == Nat.double(r) : Nat}:
   match d:
     case False{}:
@@ -210,7 +197,6 @@ def pa.sv_r(+r: List<&2, Bool>, +v1: Nat, e1: {v1 == Nat.double(LLLogic.pa.B(r))
       Equal.trans(List<&2, Nat>, LLLogic.pa.rev(LLLogic.pa.SE(r, 1n)), LLLogic.pa.rev(LLLogic.pa.dbls(LLLogic.pa.SE(r, 0n))), LLLogic.pa.dbls(LLLogic.pa.rev(LLLogic.pa.SE(r, 0n))), Equal.cong(List<&2, Nat>, List<&2, Nat>, z => LLLogic.pa.rev(z), LLLogic.pa.SE(r, 1n), LLLogic.pa.dbls(LLLogic.pa.SE(r, 0n)), pa.vst(r, 0n)), LLList.pa.dbls_rev(LLLogic.pa.SE(r, 0n), Nil{})),
       e1))
 
-# the view's starts are push's states, oldest first
 def pa.sv(ds: List<&2, Bool>) -> {LLLogic.pa.SG(ds) == LLLogic.pa.rev(LLLogic.pa.SE(ds, 0n)) : List<&2, Nat>}:
   match ds:
     case Nil{}:
@@ -244,7 +230,6 @@ def pa.gt_ff(c: Cmp) -> {Cmp.is_gt(OBits.Cmp.then(OBits.Cmp.then(c, EQ{}), EQ{})
     case GT{}:
       {==}
 
-# both sides of the cross comparison times 4
 def pa.cross_lift(+u: List<&2, Bool>, +la: Nat, +lb: Nat, +xa: List<&2, Bool>, +xb: List<&2, Bool>) -> {OFit.more_due.cross(False{} <> u, 1n+la, 1n+lb, False{} <> xa, False{} <> xb) == OFit.more_due.cross(u, la, lb, xa, xb) : Bool}:
   %pa.shl_ff(lb, u) : {OBits.Bits.gt(OBits.Bits.add(_, OBits.Bits.shl(1n+la, False{} <> xb)), OBits.Bits.add(OBits.Bits.shl(1n+la, False{} <> u), OBits.Bits.shl(1n+lb, False{} <> xa))) == OFit.more_due.cross(u, la, lb, xa, xb) : Bool}
   %pa.shl_ff(la, xb) : {OBits.Bits.gt(OBits.Bits.add(False{} <> False{} <> OBits.Bits.shl(lb, u), _), OBits.Bits.add(OBits.Bits.shl(1n+la, False{} <> u), OBits.Bits.shl(1n+lb, False{} <> xa))) == OFit.more_due.cross(u, la, lb, xa, xb) : Bool}
@@ -252,7 +237,6 @@ def pa.cross_lift(+u: List<&2, Bool>, +la: Nat, +lb: Nat, +xa: List<&2, Bool>, +
   %pa.shl_ff(lb, xa) : {OBits.Bits.gt(OBits.Bits.add(False{} <> False{} <> OBits.Bits.shl(lb, u), False{} <> False{} <> OBits.Bits.shl(la, xb)), OBits.Bits.add(False{} <> False{} <> OBits.Bits.shl(la, u), _)) == OFit.more_due.cross(u, la, lb, xa, xb) : Bool}
   pa.gt_ff(OBits.Bits.cmp(OBits.Bits.add(OBits.Bits.shl(lb, u), OBits.Bits.shl(la, xb)), OBits.Bits.add(OBits.Bits.shl(la, u), OBits.Bits.shl(lb, xa))))
 
-# hu: T + 2 is twice T0 + 2
 def pa.md_lift(+x: ONode.Node, +c: ONode.Node, -t: List<&2, Bool>, +t0: List<&2, Bool>, hu: {False{} <> OBits.Bits.inc(t0) == OBits.Bits.inc(t) : List<&2, Bool>})
   -> {OFit.more_due(OFit.Last{}, t, LLLogic.pa.lift(x), LLLogic.pa.lift(c)) == OFit.more_due(OFit.Last{}, t0, x, c) : Bool}:
   match x c:
@@ -284,8 +268,6 @@ def pa.pick_lift(ok: Bool, +cur: Maybe<&2, ONode.Node>, +x: ONode.Node, -t: List
     case True{}:
       pa.take_lift(cur, x, t, t0, hu)
 
-# the pair of x and the next line is mergeable in up(V, z) as in V; the
-# last lifted line and z never are (z is level 0)
 def pa.pair_lift(v: List<&2, ONode.Node>, +x: ONode.Node, +cur: Maybe<&2, ONode.Node>, +iz: List<&2, Bool>, -t: List<&2, Bool>, +t0: List<&2, Bool>, hu: {False{} <> OBits.Bits.inc(t0) == OBits.Bits.inc(t) : List<&2, Bool>})
   -> {OFit.best.pair(OFit.Last{}, t, OInfo.All{1n}, LLLogic.pa.lift(x), List.head(&2, ONode.Node, LLLogic.pa.up(v, ONode.Node{0n, iz})), LLLogic.pa.liftm(cur)) == LLLogic.pa.liftm(OFit.best.pair(OFit.Last{}, t0, OInfo.All{1n}, x, List.head(&2, ONode.Node, v), cur)) : Maybe<&2, ONode.Node>}:
   match v x:
@@ -386,7 +368,6 @@ def pa.good_gv(ds: List<&2, Bool>) -> LLLogic.pa.GoodAll(LLLogic.pa.B(ds), LLLog
 def pa.vii(+i: List<&2, Bool>) -> {OBits.Bits.val(OBits.Bits.inc(OBits.Bits.inc(i))) == 2n+OBits.Bits.val(i) : Nat}:
   Equal.trans(Nat, OBits.Bits.val(OBits.Bits.inc(OBits.Bits.inc(i))), 1n+OBits.Bits.val(OBits.Bits.inc(i)), 2n+OBits.Bits.val(i), pa.val_inc(OBits.Bits.inc(i)), LLogicNat.pa.succ(OBits.Bits.val(OBits.Bits.inc(i)), 1n+OBits.Bits.val(i), pa.val_inc(i)))
 
-# T + 2 = 3 + 2R
 def pa.vu(+R: Nat) -> {OBits.Bits.val(True{} <> OBits.Bits.inc(LLLogic.pa.nb(R))) == 3n+Nat.double(R) : Nat}:
   Equal.cong(Nat, Nat, z => 1n+Nat.double(z), OBits.Bits.val(OBits.Bits.inc(LLLogic.pa.nb(R))), 1n+R, Equal.trans(Nat, OBits.Bits.val(OBits.Bits.inc(LLLogic.pa.nb(R))), 1n+OBits.Bits.val(LLLogic.pa.nb(R)), 1n+R, pa.val_inc(LLLogic.pa.nb(R)), LLogicNat.pa.succ(OBits.Bits.val(LLLogic.pa.nb(R)), R, pa.val_nb(R))))
 
@@ -410,7 +391,6 @@ def pa.vY(+l: Nat, +R: Nat)
       pa.vu(R),
       Equal.cong(Nat, Nat, z => Nat.double(z), OBits.Bits.val(OBits.Bits.shl(l, PA)), LLLogic.pa.sh(l, 2n+Nat.double(R)), Equal.trans(Nat, OBits.Bits.val(OBits.Bits.shl(l, PA)), LLLogic.pa.sh(l, OBits.Bits.val(PA)), LLLogic.pa.sh(l, 2n+Nat.double(R)), pa.val_shl(l, PA), Equal.cong(Nat, Nat, z => LLLogic.pa.sh(l, z), OBits.Bits.val(PA), 2n+Nat.double(R), Equal.trans(Nat, OBits.Bits.val(PA), 2n+OBits.Bits.val(LLLogic.pa.nb(Nat.double(R))), 2n+Nat.double(R), pa.vii(LLLogic.pa.nb(Nat.double(R))), Equal.cong(Nat, Nat, z => 2n+z, OBits.Bits.val(LLLogic.pa.nb(Nat.double(R))), Nat.double(R), pa.val_nb(Nat.double(R)))))))))
 
-# the pair (a0, b0) is more due than a lifted line of the view of R
 def pa.old_one(c: ONode.Node, +R: Nat, g: LLLogic.pa.Good(c, R)) -> {OFit.more_due(OFit.Last{}, LLLogic.pa.tb0(R), LLLogic.pa.a0(R), LLLogic.pa.lift(c)) == True{} : Bool}:
   match c:
     case ONode.Node{+l, +i}:
@@ -477,8 +457,6 @@ def pa.take_base(cur: Maybe<&2, ONode.Node>, +t: List<&2, Bool>, +a: ONode.Node,
       %Equal.sym(Bool, OFit.more_due(OFit.Last{}, t, a, c), True{}, oc) : {OFit.best.go(OFit.Last{}, t, OInfo.All{1n}, [b], Some{OFit.best.vs(_, a, c)}) == Some{a} : Maybe<&2, ONode.Node>}
       {==}
 
-# best picks a when (a, b) may merge, comes last, and beats every line
-# before it
 def pa.best_base(xs: List<&2, ONode.Node>, +cur: Maybe<&2, ONode.Node>, +t: List<&2, Bool>, +a: ONode.Node, +b: ONode.Node, +mab: {OFit.mergeable(OInfo.All{1n}, a, b) == True{} : Bool}, pre: LLLogic.pa.PreAll(t, a, xs), oc: LLLogic.pa.OldM(t, a, cur))
   -> {OFit.best.go(OFit.Last{}, t, OInfo.All{1n}, List.append(&2, ONode.Node, xs, [a, b]), cur) == Some{a} : Maybe<&2, ONode.Node>}:
   match xs:
@@ -507,7 +485,6 @@ def pa.mhere_base(xs: List<&2, ONode.Node>, +x: ONode.Node, +a: ONode.Node, +b: 
       %Equal.sym(Bool, ONode.Node.eq(x, a), False{}, ex) : {OFit.merge.pick(Bool.and(_, OFit.mergeable(OInfo.All{1n}, x, y)), x, y, List.append(&2, ONode.Node, r, [a, b]), y <> List.append(&2, ONode.Node, r, [ONode.Node.parent(a)])) == x <> y <> List.append(&2, ONode.Node, r, [ONode.Node.parent(a)]) : List<&2, ONode.Node>}
       {==}
 
-# the merge of a replaces (a, b) by their parent
 def pa.merge_base(xs: List<&2, ONode.Node>, +a: ONode.Node, +b: ONode.Node, +mab: {OFit.mergeable(OInfo.All{1n}, a, b) == True{} : Bool}, -t: List<&2, Bool>, pre: LLLogic.pa.PreAll(t, a, xs))
   -> {OFit.merge(OInfo.All{1n}, List.append(&2, ONode.Node, xs, [a, b]), a) == List.append(&2, ONode.Node, xs, [ONode.Node.parent(a)]) : List<&2, ONode.Node>}:
   match xs:
@@ -551,7 +528,6 @@ def pa.hn_base(+r: List<&2, Bool>)
   %Equal.sym(Bool, Nat.is_gt(1n+List.length(&2, Bool, r), 1n+List.length(&2, Bool, r)), False{}, LLNat.pa.gt_self(1n+List.length(&2, Bool, r))) : {OFit.choose.if(_, OFit.Last{}, LLLogic.pa.tb0(R), OInfo.All{1n}, LLLogic.pa.GV(True{} <> r)) == None{} : Maybe<&2, ONode.Node>}
   {==}
 
-# lowest digit 0: the new line merges with line 0
 def pa.F_base(+r: List<&2, Bool>, +f: Nat) -> LLLogic.pa.FT(False{} <> r, f):
   +R = LLLogic.pa.B(r)
   +X = LLLogic.pa.lifts(LLLogic.pa.GV(r))
@@ -560,7 +536,6 @@ def pa.F_base(+r: List<&2, Bool>, +f: Nat) -> LLLogic.pa.FT(False{} <> r, f):
   %Equal.sym(List<&2, ONode.Node>, List.append(&2, ONode.Node, List.append(&2, ONode.Node, X, [LLLogic.pa.a0(R)]), [LLLogic.pa.b0(R)]), List.append(&2, ONode.Node, X, [LLLogic.pa.a0(R), LLLogic.pa.b0(R)]), LLList.pa.app_ab(X, LLLogic.pa.a0(R), LLLogic.pa.b0(R))) : {Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit.go(1n+f, OFit.choose(OFit.Last{}, LLLogic.pa.tb0(R), n, 0n, OInfo.All{1n}, _), OFit.Last{}, LLLogic.pa.tb0(R), n, 0n, OInfo.All{1n}, _)) == LLLogic.pa.GV(True{} <> r) : List<&2, ONode.Node>}
   LLPair.pa.base_fit(f, List.append(&2, ONode.Node, X, [LLLogic.pa.a0(R), LLLogic.pa.b0(R)]), LLLogic.pa.a0(R), LLLogic.pa.GV(True{} <> r), LLLogic.pa.tb0(R), n, pa.hc_base(r), pa.hm_base(r), pa.hn_base(r))
 
-# lowest digit 1: the step is the lifted step of the higher digits
 def pa.F_lift(+r: List<&2, Bool>, +f: Nat, ih: LLLogic.pa.FT(r, f)) -> LLLogic.pa.FT(True{} <> r, f):
   +R = LLLogic.pa.B(r)
   +iz = LLLogic.pa.nb(2n+Nat.double(R))
@@ -589,14 +564,10 @@ def pa.F(ds: List<&2, Bool>, +f: Nat) -> LLLogic.pa.FT(ds, f):
         case True{}:
           pa.F_lift(r, f, pa.F(r, f))
 
-# the view push's budget leaves after message T is the view of T + 1
 def pa.step(+ds: List<&2, Bool>) -> {OFit.fit.view(OFit.Last{}, LLLogic.pa.T2(ds), List.length(&2, OPush.Entry, LLLogic.pa.GE(LLLogic.pa.inc(ds), 0n)), 0n, OInfo.All{1n}, LLLogic.pa.V(ds)) == LLLogic.pa.GV(LLLogic.pa.inc(ds)) : List<&2, ONode.Node>}:
   %Equal.sym(Nat, List.length(&2, OPush.Entry, LLLogic.pa.GE(LLLogic.pa.inc(ds), 0n)), LLLogic.pa.bud(ds), LLList.pa.len_GE(LLLogic.pa.inc(ds), 0n)) : {Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit.go(List.length(&2, ONode.Node, LLLogic.pa.V(ds)), OFit.choose(OFit.Last{}, LLLogic.pa.T2(ds), _, 0n, OInfo.All{1n}, LLLogic.pa.V(ds)), OFit.Last{}, LLLogic.pa.T2(ds), _, 0n, OInfo.All{1n}, LLLogic.pa.V(ds))) == LLLogic.pa.GV(LLLogic.pa.inc(ds)) : List<&2, ONode.Node>}
   %Equal.sym(Nat, List.length(&2, ONode.Node, LLLogic.pa.V(ds)), 1n+List.length(&2, ONode.Node, LLLogic.pa.GV(ds)), LLList.pa.len_app1(LLLogic.pa.GV(ds), ONode.Node.leaf(LLLogic.pa.nb(LLLogic.pa.B(ds))))) : {Pair.snd(List<&2, ONode.Node>, List<&2, ONode.Node>, OFit.fit.go(_, OFit.choose(OFit.Last{}, LLLogic.pa.T2(ds), LLLogic.pa.bud(ds), 0n, OInfo.All{1n}, LLLogic.pa.V(ds)), OFit.Last{}, LLLogic.pa.T2(ds), LLLogic.pa.bud(ds), 0n, OInfo.All{1n}, LLLogic.pa.V(ds))) == LLLogic.pa.GV(LLLogic.pa.inc(ds)) : List<&2, ONode.Node>}
   pa.F(ds, List.length(&2, ONode.Node, LLLogic.pa.GV(ds)))
-
-# The law
-# -------
 
 def pa.agree(n: Nat, +ds: List<&2, Bool>) -> {OPush.agree.go(n, OFit.Last{}, LLLogic.pa.nb(LLLogic.pa.B(ds)), LLLogic.pa.GE(ds, 0n), LLLogic.pa.GV(ds)) == True{} : Bool}:
   match n:

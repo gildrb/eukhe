@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW core_effort_left_over
-
 import Base
 import ../../bend/ffi_effort.bend as FEf
 import ../../bend/wire.bend as Wr

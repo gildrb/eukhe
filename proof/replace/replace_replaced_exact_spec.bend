@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW replace_replaced_exact_spec
-#
-# PROOF of LAW replace_replaced_exact_spec: by induction on the starts, from
-# any running daemon (rre.go): a start counts as rp_replaces_spec (rre.one:
-# the model counts its own verdict, which is verdict_spec(rel_spec(c, b), k)
-# by replace_verdict_exact, and both count a Replace as 1 and a Keep as 0),
-# and the next daemon is rp_after_spec (replace_after_exact_spec).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace
@@ -19,7 +11,6 @@ def rre.put(v: Rp.Verdict) -> {Rp.replaces.put(v) == Replace.rp_verdict_count(v)
     case Rp.Keep{r}:
       {==}
 
-# one start counts as rp_replaces_spec
 def rre.one(+s: Rp.Start, +d: Maybe<&2, Rp.Build>) -> {Rp.replaces(s, d) == Replace.rp_replaces_spec(s, d) : Nat}:
   match s:
     case Rp.Start{+c, +k}:

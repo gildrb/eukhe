@@ -1,52 +1,7 @@
-# ffi_refine_plan: the entry of the compiled Bend core for the /refine
-# planner (bend/refine_plan.bend; Rust: eukhe-bend rules/refine_plan.rs).
-# Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   verb     0 create | 1 update | 2 delete
-#   comp     0 prompt | 1 memory | 2 skill | 3 subagent | 4 factory
-#   val      0 missing | 1 null | 2 object | 3 other
-#   pyref    type, import, python_import, callable, call_pattern (each a
-#            Maybe<String>)
-#   args     dag, machine (each a val)
-#   ed       action (Maybe<verb>), kind (Maybe<comp>), id, title (each a
-#            Maybe<String>), has content (Bool), reference (Maybe<pyref>),
-#            arguments (Maybe<args>), stored, changed since the baseline,
-#            held by the session's memory (each a Bool)
-#   opts     factory enabled, baseline given (each a Bool)
-#   was      applied, has before, has after (each a Bool)
-#   win      context window, max tokens, output reserve, system prompt
-#            length (each a Nat)
-#   search   0 full | 1 probe: low, high, length (Nats) | 2 final
-#   request  a question, its tag then its fields:
-#            0 ids: List<ed>              reply: List<Maybe<String>>
-#            1 plan: opts, List<ed>       reply: plan
-#            2 back: the result id, List<was>
-#                                         reply: back
-#            3 norm: summary, rationale, expected outcome (each a
-#              Maybe<String>)             reply: texts
-#            4 scan: the text             reply: Bool
-#            5 fit: win, the conversation length, search, the prompt
-#              length                     reply: step
-#   out      0 invalid: the message | 1 refused: the message | 2 removed |
-#            3 written
-#   row      verb, comp, id (String), out
-#   plan     List<row>, the change lines (List<String>)
-#   pick     the row's index (Nat), verb
-#   back     summary, rationale, expected outcome, reason (each a
-#            String), List<pick>
-#   texts    summary, rationale, expected outcome (each a String)
-#   step     0 try: the length, search | 1 ok: the max tokens | 2 no
-#            room: the text
-#
-# Malformed input, or input left after the request, answers
-# `E refine_plan: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./refine_plan.bend as Rp
 
-# A request of the entry
 type Req is Data:
   QIds{eds: List<&2, Rp.Ed>}
   QPlan{opts: Rp.Opts, eds: List<&2, Rp.Ed>}
@@ -54,9 +9,6 @@ type Req is Data:
   QNorm{summary: Maybe<&2, String>, rationale: Maybe<&2, String>, outcome: Maybe<&2, String>}
   QScan{text: String}
   QFit{win: Rp.Win, conv: Nat, search: Rp.Search, plen: Nat}
-
-# Requests
-# --------
 
 def get_verb.tag(t: Nat, s: String) -> W.Dec<Rp.Verb>:
   match t:
@@ -623,9 +575,6 @@ def get_req.start(r: W.Dec<Nat>) -> W.Dec<Req>:
 def get_req(s: String) -> W.Dec<Req>:
   get_req.start(W.get_nat(s))
 
-# Replies
-# -------
-
 def put_verb(x: Rp.Verb, rest: String) -> String:
   match x:
     case Rp.ACreate{}:
@@ -749,7 +698,6 @@ def put_step(x: Rp.Step, rest: String) -> String:
     case Rp.TNo{text}:
       W.put_nat(2n, W.put_str(text, rest))
 
-# the reply of a request: the model's answer, encoded
 def answer(q: Req) -> String:
   match q:
     case QIds{eds}:
@@ -779,6 +727,5 @@ def ffi.got(r: W.Dec<Req>) -> String:
     case W.Bad{}:
       W.err("refine_plan: malformed request")
 
-# the entry: decode the request, answer the model's answer
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

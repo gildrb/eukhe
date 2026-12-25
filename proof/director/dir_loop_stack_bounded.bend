@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW dir_loop_stack_bounded
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../laws/director.bend as Director
 import ./base.bend as LA
 
-# the stack a step that ends keeps is within cap too
 def pd.kept_bounded(+s: List<&2, Dr.Layer>, vs: List<&2, Dr.Verdict>, +cap: Nat, fits: {Nat.is_le(List.length(&2, Dr.Layer, s), cap) == True{} : Bool}) -> {Nat.is_le(List.length(&2, Dr.Layer, Dr.kept(s, vs, cap)), cap) == True{} : Bool}:
   LA.pd.go_bounded(s, vs, Nat.is_lt(List.length(&2, Dr.Layer, s), cap), True{}, cap, 0n, fits, {==})
 
@@ -27,7 +24,6 @@ def pd.settle_bounded(d: Dr.Dec, +n: Nat, +s: List<&2, Dr.Layer>, vs: List<&2, D
         case Dr.Failed{}:
           hk
 
-# one loop step keeps the stack within cap
 def pd.tick_bounded(+cap: Nat, l: Dr.Loop, +vs: List<&2, Dr.Verdict>, +h: {Nat.is_le(List.length(&2, Dr.Layer, Dr.Loop.stack(l)), cap) == True{} : Bool}) -> {Nat.is_le(List.length(&2, Dr.Layer, Dr.Loop.stack(Dr.tick(cap, l, vs))), cap) == True{} : Bool}:
   match l:
     case Dr.Loop{+n, +s, e}:

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW edit_lands_every_file
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/doc_commit.bend as Cm
@@ -25,7 +23,6 @@ def pc.lands_put(x: Cm.Fault, k: Cm.Op, -rest: List<&2, Cm.Doc>, +n: Nat, ok: {B
           %ih(ok) : {n <> Cm.landed.go(rest, 1n+n) == n <> _ : List<&2, Nat>}
           {==}
 
-# with no failed publish, every file lands
 def pc.lands_go(fs: List<&2, Cm.Doc>, +n: Nat, ok: {Cm.failing(fs) == False{} : Bool}) -> {Cm.landed.go(fs, n) == Cm.ids(fs, n) : List<&2, Nat>}:
   match fs:
     case Nil{}:
@@ -35,7 +32,6 @@ def pc.lands_go(fs: List<&2, Cm.Doc>, +n: Nat, ok: {Cm.failing(fs) == False{} : 
         case Cm.Doc{k, c, x}:
           pc.lands_put(x, k, rest, n, ok, h => pc.lands_go(rest, 1n+n, h))
 
-# the law edit_lands_every_file
 def pc.lands_every_file(+fs: List<&2, Cm.Doc>, same: {Cm.conflict(fs) == False{} : Bool}, sound: {Cm.failing(fs) == False{} : Bool}) -> {Cm.landed(fs) == Cm.ids(fs, 0n) : List<&2, Nat>}:
   %Equal.sym(Bool, Cm.conflict(fs), False{}, same) : {Cm.landed.pick(_, fs) == Cm.ids(fs, 0n) : List<&2, Nat>}
   pc.lands_go(fs, 0n, sound)

@@ -2,13 +2,6 @@ use std::process::Stdio;
 
 use super::{GitContext, Path};
 
-/// Capture git context for the header (best effort; None outside a repo).
-///
-/// Contract (TS `captureGitContext`): every field is independently optional;
-/// the context exists when at least one probe succeeds. `branch` is
-/// `--show-current`, so a detached HEAD yields no branch. The remote URL is
-/// normalized through the git-source parser when it parses, else kept
-/// verbatim. The three probes run concurrently.
 #[must_use]
 pub fn capture_git_context(cwd: &Path) -> Option<GitContext> {
   let probes: [&[&str]; 3] = [
@@ -16,7 +9,6 @@ pub fn capture_git_context(cwd: &Path) -> Option<GitContext> {
     &["branch", "--show-current"],
     &["remote", "get-url", "origin"],
   ];
-  // Spawn every probe before waiting on any.
   let children = probes.map(|args| {
     std::process::Command::new("git")
       .args(eukhe_shell::GIT_UNTRUSTED_REPO_ARGS)

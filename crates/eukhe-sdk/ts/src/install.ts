@@ -11,7 +11,6 @@ import { installedLauncher, type Env } from "./discover.ts";
 
 const run = promisify(execFile);
 
-/** Where releases come from; tests point these at a local server. */
 export type ReleaseSource = { releases: string; pin: string };
 
 export const GITHUB: ReleaseSource = {
@@ -20,7 +19,6 @@ export const GITHUB: ReleaseSource = {
 };
 
 export type InstallOptions = {
-  /** `X.Y.Z` (also `vX.Y.Z`, `eukhe-vX.Y.Z`); the newest release otherwise. */
   version?: string;
   env?: Env;
   source?: ReleaseSource;
@@ -29,18 +27,10 @@ export type InstallOptions = {
 
 export type Installed = { version: string; payload: string; launcher: string };
 
-/** A failed install step; the message says which. */
 export class InstallFailed extends Error {
   readonly $ = "InstallFailed";
 }
 
-/**
- * Install an eukhe release the way install.sh does: download the archive for
- * this platform, check it against the release's SHA256SUMS (and the hash
- * pinned in nix/release.json for the newest release), unpack it to
- * ~/.local/share/eukhe/eukhe-<version> and write the ~/.local/bin/eukhe launcher.
- * Never uses root.
- */
 export async function install(options: InstallOptions = {}): Promise<Installed> {
   const env = options.env ?? process.env;
   const source = options.source ?? GITHUB;
@@ -70,7 +60,6 @@ export async function install(options: InstallOptions = {}): Promise<Installed> 
   }
 }
 
-/** The release archive suffix of this platform (`darwin-arm64`, `linux-x64`, `linux-arm64`). */
 export function platformAlias(platform: NodeJS.Platform, arch: string): string {
   if (platform === "linux" && arch === "x64") return "linux-x64";
   if (platform === "linux" && arch === "arm64") return "linux-arm64";
@@ -85,7 +74,6 @@ function releaseVersion(requested: string): string {
   return version;
 }
 
-/** SHA256SUMS of the requested release (the newest one by default), by file name. */
 async function sumsOf(source: ReleaseSource, requested: string | undefined): Promise<ReadonlyMap<string, string>> {
   const url =
     requested === undefined
@@ -100,7 +88,6 @@ async function sumsOf(source: ReleaseSource, requested: string | undefined): Pro
   return sums;
 }
 
-/** The newest release's version: SHA256SUMS lists its archives by name. */
 function newestVersion(sums: ReadonlyMap<string, string>, alias: string): string {
   const pattern = new RegExp(`^eukhe-(\\d+\\.\\d+\\.\\d+)-${alias}\\.tar\\.gz$`);
   for (const name of sums.keys()) {
@@ -121,7 +108,6 @@ const Pin = z.object({
   assets: z.record(z.string(), z.object({ url: z.string(), hash: z.string() })),
 });
 
-/** Cross-check the newest release against the hash nix/release.json pins on main. */
 async function checkPin(
   source: ReleaseSource,
   version: string,
@@ -156,7 +142,6 @@ async function readPin(source: ReleaseSource): Promise<z.output<typeof Pin> | nu
   }
 }
 
-/** Unpack, livecheck, move the payload in place, write the launcher, prune older payloads. */
 async function place(archive: string, version: string, env: Env, log: (line: string) => void): Promise<Installed> {
   const root = env["EUKHE_INSTALL_ROOT"] ?? join(homedir(), ".local", "share", "eukhe");
   const launcher = installedLauncher(env);
@@ -199,7 +184,6 @@ async function versionOf(binary: string): Promise<string> {
 
 type Triple = [number, number, number];
 
-/** Keep the current payload and the newest one before it (a daemon may still run from it). */
 async function prune(root: string, current: string): Promise<void> {
   const older: { path: string; version: Triple }[] = [];
   for (const name of await readdir(root)) {

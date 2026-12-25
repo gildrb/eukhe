@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW step_end_names_its_text
-# Case by case on the line's tries left, the reply, whether it fits and
-# whether it is shorter: each end carries the reply just read, the best
-# reply the line holds, or its input, under the tag that names it.
-
 import Base
 import ../../bend/compactor.bend as C
 import ../../laws/compactor.bend as Compactor
 
-# an end with the best reply, else the input
 def sen.end(-c: Nat, b: Maybe<&2, List<&2, C.W>>, -said: Maybe<&2, List<&2, C.W>>, -input: List<&2, C.W>) -> Compactor.NextNames(C.Ends{c, C.end.of(b, input)}, said, b, input):
   match b:
     case None{}:

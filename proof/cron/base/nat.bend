@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area cron share: nat
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/cron.bend as Cr
@@ -30,7 +28,6 @@ def pc.lt_succ_le(a: Nat, b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat
     case 1n+p 1n+q:
       pc.lt_succ_le(p, q, h)
 
-# x <= c gives x <= c + d
 def cron.pc.le_add(x: Nat, c: Nat, +d: Nat, h: {Nat.is_le(x, c) == True{} : Bool}) -> {Nat.is_le(x, Nat.add(c, d)) == True{} : Bool}:
   match x c:
     case 0n _:
@@ -40,7 +37,6 @@ def cron.pc.le_add(x: Nat, c: Nat, +d: Nat, h: {Nat.is_le(x, c) == True{} : Bool
     case 1n+p 1n+q:
       cron.pc.le_add(p, q, d, h)
 
-# x <= c gives x < c + 1 + k
 def pc.lt_add(x: Nat, c: Nat, +k: Nat, h: {Nat.is_le(x, c) == True{} : Bool}) -> {Nat.is_lt(x, Nat.add(c, 1n+k)) == True{} : Bool}:
   match x c:
     case 0n 0n:
@@ -70,10 +66,6 @@ def pc.eq_flip(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == False{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       pc.eq_flip(p, q, h)
 
-# The finish step keeps the invariant
-# -----------------------------------
-
-# a pause lies after the clock: x <= c gives x < c + delay(k)
 def pc.lt_delay(+x: Nat, +c: Nat, k: Nat, +le: {Nat.is_le(x, c) == True{} : Bool}) -> {Nat.is_lt(x, Nat.add(c, Cr.delay(k))) == True{} : Bool}:
   match k:
     case 0n:
@@ -108,7 +100,6 @@ def pc.lt_pick(b: Bool, +n: Nat, +u: Nat, +x: Nat, ltu: {Nat.is_lt(x, u) == True
     case False{}:
       ltn
 
-# the next run after a failure lies after every start
 def pc.lt_later(+nx: Maybe<&2, Nat>, +x: Nat, +u: Nat, ltu: {Nat.is_lt(x, u) == True{} : Bool}, bl: LALogic.pc.Below(x, nx)) -> {Nat.is_lt(x, Cr.later(nx, u)) == True{} : Bool}:
   match nx:
     case None{}:
@@ -127,7 +118,6 @@ def pc.top_tick(+ss: List<&2, Nat>, +c: Nat, +d: Nat, -nx: Maybe<&2, Nat>, t: LA
       (a, b) = t
       (cron.pc.le_add(x, c, d, a), b)
 
-# an active job's count holds for any status
 def pc.cnt_down(+st: Cr.Status, +k: Nat, +h: List<&2, Cr.Mark>, c6: LALogic.pc.Cnt(Cr.Active{}, k, h)) -> LALogic.pc.Cnt(st, k, h):
   match st:
     case Cr.Active{}:

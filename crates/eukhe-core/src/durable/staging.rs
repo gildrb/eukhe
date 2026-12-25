@@ -9,24 +9,17 @@ use std::time::SystemTime;
 
 use crate::platform::fs::{rename_no_replace, sync_directory};
 
-/// The suffix of the lock file beside a staging directory.
 const LOCK_SUFFIX: &str = ".lock";
 
-/// The commit log of a durable storage: a directory with it is a storage,
-/// and the sweep does not look inside it.
 const MAIN_FILE: &str = "main.jsonl";
 
-/// What a staging directory builds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum StagingKind {
-  /// A legacy session imported into a new storage.
   Import,
-  /// A session copied and forked into a new storage.
   Fork,
 }
 
 impl StagingKind {
-  /// The infix of the staging directory name: `.<name>.<label>-<uuid>`.
   fn label(self) -> &'static str {
     match self {
       Self::Import => "import",
@@ -35,8 +28,6 @@ impl StagingKind {
   }
 }
 
-/// The parent of `target` and a fresh staging directory beside it; `None`
-/// when `target` has no name or parent, or a path is not UTF-8.
 pub(crate) fn staging_dir(target: &Path, kind: StagingKind) -> Option<(PathBuf, PathBuf)> {
   let name = target.file_name()?.to_str()?;
   let parent = match target.parent()? {
@@ -52,15 +43,12 @@ pub(crate) fn staging_dir(target: &Path, kind: StagingKind) -> Option<(PathBuf, 
   Some((parent, staging))
 }
 
-/// The lock file of the staging directory `staging`.
 fn lock_path(staging: &Path) -> PathBuf {
   let mut name = staging.as_os_str().to_owned();
   name.push(LOCK_SUFFIX);
   PathBuf::from(name)
 }
 
-/// Remove a failed operation's staging directory, if it is still there;
-/// a failed removal is logged, never replacing the caller's error.
 pub(crate) async fn remove_failed_staging(staging: &Path, what: &str) {
   if tokio::fs::try_exists(staging).await.unwrap_or(true) {
     if let Err(cleanup) = tokio::fs::remove_dir_all(staging).await {
@@ -73,8 +61,6 @@ pub(crate) async fn remove_failed_staging(staging: &Path, what: &str) {
   }
 }
 
-/// The held lock of a staging directory: while it lives, no sweep takes
-/// the directory. Drop removes the lock file and then releases the lock.
 #[derive(Debug)]
 pub(crate) struct StagingLock {
   path: PathBuf,
@@ -95,14 +81,7 @@ impl Drop for StagingLock {
   }
 }
 
-/// Create the lock file of the staging directory `staging` (before the
-/// directory) and hold its exclusive lock. Hold the guard until the
-/// staging directory is published or removed. A sweep that inspects the
-/// fresh lock file holds it only for a moment: the wait is short.
-///
 /// # Errors
-///
-/// The lock file exists already or cannot be created or locked.
 pub(crate) fn lock_staging(staging: &Path) -> io::Result<StagingLock> {
   let path = lock_path(staging);
   let file = std::fs::OpenOptions::new()
@@ -113,12 +92,9 @@ pub(crate) fn lock_staging(staging: &Path) -> io::Result<StagingLock> {
   Ok(StagingLock { path, _file: file })
 }
 
-/// The failed step of [`publish`].
 #[derive(Debug)]
 pub(crate) enum PublishError {
-  /// An entry is at the target already: nothing moved.
   TargetExists,
-  /// A step failed.
   Step {
     action: &'static str,
     path: PathBuf,
@@ -126,17 +102,7 @@ pub(crate) enum PublishError {
   },
 }
 
-/// Make the storage built in `staging` durable and move it to `target`: fsync
-/// every file and directory under `staging`, rename it to `target` (both in
-/// `parent`) unless an entry is there, and fsync `parent` so the rename
-/// survives a power loss too.
-///
 /// # Errors
-///
-/// [`PublishError::TargetExists`] when an entry is at `target` (it stays as
-/// it was), else the step that failed. Before the rename nothing is at
-/// `target`; only the final sync of `parent` fails with the storage already
-/// in place.
 pub(crate) async fn publish(
   staging: &Path,
   target: &Path,
@@ -187,31 +153,13 @@ fn step<'a>(action: &'static str, path: &'a Path) -> impl FnOnce(io::Error) -> P
   }
 }
 
-/// What [`sweep_stale_staging_dirs`] did.
 #[derive(Debug, Default)]
 pub struct StagingSweep {
-  /// The stale staging directories, tombstones and lock files removed.
   pub removed: Vec<PathBuf>,
-  /// The entries that could not be inspected or removed.
   pub failed: Vec<(PathBuf, io::Error)>,
 }
 
-/// Remove, under each of `roots` and at every depth, the import and fork
-/// staging directories, the saved-session tombstones, and the staging lock
-/// files without their directory, that no live process holds the lock of
-/// and that nothing touched for a day: neither the entry nor any of its
-/// direct entries changed since (`bend/staging.bend` `day`). The walk enters
-/// every other directory, except a storage (it holds `main.jsonl`) and a
-/// symlink. Everything else stays: held and younger leftovers (a build or a
-/// delete may be running), symlinks, other files and names. A missing root
-/// is empty. Blocking; run it off the async executor. The daemon runs it at
-/// boot and periodically.
-///
 /// # Errors
-///
-/// A root exists but cannot be listed. An entry that cannot be inspected
-/// or removed is reported in [`StagingSweep::failed`] and the sweep goes
-/// on.
 pub fn sweep_stale_staging_dirs(roots: &[&Path]) -> io::Result<StagingSweep> {
   let now = SystemTime::now();
   let mut sweep = StagingSweep::default();
@@ -267,7 +215,6 @@ pub fn sweep_stale_staging_dirs(roots: &[&Path]) -> io::Result<StagingSweep> {
         match swept {
           Ok(true) => sweep.removed.push(path.clone()),
           Ok(false) => {}
-          // Its owner published or removed it meanwhile.
           Err(error) if error.kind() == io::ErrorKind::NotFound => {}
           Err(error) => sweep.failed.push((path.clone(), error)),
         }
@@ -277,8 +224,6 @@ pub fn sweep_stale_staging_dirs(roots: &[&Path]) -> io::Result<StagingSweep> {
   Ok(sweep)
 }
 
-/// An entry's type, symlinks not followed; a directory's `main`: it holds
-/// `main.jsonl`, a file.
 fn form(entry: &std::fs::DirEntry) -> io::Result<rule::Form> {
   let file_type = entry.file_type()?;
   Ok(if file_type.is_dir() {
@@ -293,8 +238,6 @@ fn form(entry: &std::fs::DirEntry) -> io::Result<rule::Form> {
   })
 }
 
-/// Take the lock of `lock` when it exists: `Ok(None)` when no lock file is
-/// there, an error `WouldBlock` when a live process holds it.
 fn take_lock(lock: &Path) -> io::Result<Option<File>> {
   let file = match std::fs::OpenOptions::new().write(true).open(lock) {
     Ok(file) => file,
@@ -308,9 +251,6 @@ fn take_lock(lock: &Path) -> io::Result<Option<File>> {
   }
 }
 
-/// Probe the lock of the judged entry `path`, read its times, and do the
-/// plan the rule answers (holding the lock while it removes); whether it
-/// removed the entry.
 fn sweep_judged(path: &Path, cand: rule::Cand, now: SystemTime) -> io::Result<bool> {
   let lock = match cand {
     rule::Cand::Dir => lock_path(path),

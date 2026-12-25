@@ -1,13 +1,3 @@
-# eukhe: the proof of LAW selection_ffi_reads_only_events
-#
-# Every decoder answer says what it read (ro.P*: the input is the
-# spelling of the value read and what follows, and the value fits), stage
-# by stage from the wire's exactness laws (wire_nat_exact,
-# wire_nat_decoded_fits). An answer without the error form read an input
-# with nothing left over; that input is the spelling of the event, which
-# fits, and the stepper answers the model's step on it (LAW
-# selection_ffi_decides).
-
 import Base
 import ../../bend/selection.bend as M
 import ../../bend/ffi_selection.bend as F
@@ -21,9 +11,6 @@ import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ./base.bend as LS
 import ./selection_ffi_decides.bend as PSelectionFfiDecides
-
-# Nat
-# ---
 
 def ro.Pnat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -41,9 +28,6 @@ def ro.nat.k(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 
 def ro.nat(+s: String) -> ro.Pnat(s, Wr.get_nat(s)):
   ro.nat.k(s, Wr.get_nat(s), {==})
-
-# Cell
-# ----
 
 def ro.Pcell(s: String, d: Wr.Dec<M.Cell>) -> Type:
   match d:
@@ -71,9 +55,6 @@ def ro.cell.row(+s: String, d: Wr.Dec<Nat>, p: ro.Pnat(s, d)) -> ro.Pcell(s, F.g
 def ro.cell(+s: String) -> ro.Pcell(s, F.get_cell(s)):
   ro.cell.row(s, Wr.get_nat(s), ro.nat(s))
 
-# Glyphs
-# ------
-
 def ro.Pgs(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -81,7 +62,6 @@ def ro.Pgs(s: String, d: Wr.Dec<List<&2, Nat>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# what the item loop's answer says about its input s (m + 1 items)
 def ro.Pl(s: String, m: Nat, d: Wr.Dec<List<&2, Nat>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -148,9 +128,6 @@ def ro.gs.top(+s: String, d: Wr.Dec<Nat>, p: ro.Pnat(s, d)) -> ro.Pgs(s, Wr.get_
 
 def ro.gs(+s: String) -> ro.Pgs(s, F.get_gs(s)):
   ro.gs.top(s, Wr.get_nat(s), ro.nat(s))
-
-# Rows
-# ----
 
 def ro.Pwrap(s: String, d: Wr.Dec<M.Wrap>) -> Type:
   match d:
@@ -297,9 +274,6 @@ def ro.rows.top(+s: String, d: Wr.Dec<Nat>, p: ro.Pnat(s, d)) -> ro.Prows(s, Wr.
 def ro.rows(+s: String) -> ro.Prows(s, Wr.get_list(~M.Row, ~F.get_row, s)):
   ro.rows.top(s, Wr.get_nat(s), ro.nat(s))
 
-# Events
-# ------
-
 def ro.Pev(s: String, d: Wr.Dec<M.Ev>) -> Type:
   match d:
     case Wr.Got{+e, r}:
@@ -401,9 +375,6 @@ def ro.ev(+s: String, d: Wr.Dec<Nat>, p: ro.Pnat(s, d)) -> ro.Pev(s, F.get_ev.go
       ro.ev.tag(n, s, s1, en)
     case Wr.Bad{}:
       Unit{}
-
-# The answer
-# ----------
 
 def ro.Goal(+s: M.St, +str: String) -> Type:
   Exists(M.Ev, ev => {(str, (Selection.sl_ev_fits(ev), F.step(F.Live{s}, str))) == (Selection.sl_spell_ev(ev, ""), (True{}, (Selection.sl_live(M.step(s, ev)), Selection.sl_spell_reply(M.step(s, ev))))) : String & (Bool & (F.St & String))})

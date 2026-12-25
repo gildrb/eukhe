@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW facts_adaptive_compat_wins
-#
-# PROOF: the compat flag is a closed prefix and the answer reads back
-# (LAMF.mfb.ans); Fx.adaptive of Some{b} is b.
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_model_facts.bend as FMF

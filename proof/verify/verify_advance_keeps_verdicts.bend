@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW verify_advance_keeps_verdicts
-#
-# PROOF: case on the claim, on what is due and on the label
-# (LA.va.go_keeps): every step answers the revision it was given, and
-# either the slots it was given or, on a return for a broken check, those
-# slots with some opened (LA.va.reopen_keeps).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../spec/verified/verify.bend as S

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW cron_make_refines
-# A live process's step appends the new job; the last job record of a
-# list with one job appended is that job.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr

@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW finish_records_exit: the code's exit test is
-# the law's (AE.ev.exit)
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/state.bend as ArS

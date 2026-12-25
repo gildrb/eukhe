@@ -6,9 +6,6 @@ use eukhe_types::pi_ai::{JsonObject, JsonValue, ToolSchema};
 
 use crate::utils::js::{js_number_value, js_ordered_object};
 
-/// `TypeBox` schema options (`{ description, default, minLength, ... }`):
-/// JSON values, or schemas for the options that hold one
-/// (`additionalProperties: Type.Integer()`), in insertion order.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Options {
   entries: Vec<(String, OptionValue)>,
@@ -26,13 +23,11 @@ impl Options {
     Self::default()
   }
 
-  /// Sets a JSON option (`{ ...options, [key]: value }`).
   #[must_use]
   pub fn set(self, key: impl Into<String>, value: impl Into<JsonValue>) -> Self {
     self.with(key.into(), OptionValue::Json(value.into()))
   }
 
-  /// Sets a schema-valued option, keeping its `TypeBox` markers.
   #[must_use]
   pub fn schema(self, key: impl Into<String>, schema: TSchema) -> Self {
     self.with(key.into(), OptionValue::Schema(schema))
@@ -47,12 +42,10 @@ impl Options {
     self
   }
 
-  /// The options as serialized and with schema markers, in JS key order.
   fn into_parts(self) -> (JsonObject, JsonObject) {
     (self.json(), self.view())
   }
 
-  /// The options as serialized, in JS object key order.
   fn json(&self) -> JsonObject {
     js_ordered_object(
       self
@@ -69,7 +62,6 @@ impl Options {
     )
   }
 
-  /// The options with schema values' markers.
   fn view(&self) -> JsonObject {
     js_ordered_object(
       self
@@ -87,7 +79,6 @@ impl Options {
   }
 }
 
-/// Options from a JSON object (no schema-valued options; use [`Options::schema`]).
 impl From<JsonObject> for Options {
   fn from(options: JsonObject) -> Self {
     Self {
@@ -99,7 +90,6 @@ impl From<JsonObject> for Options {
   }
 }
 
-/// A `TypeBox` schema: wire JSON plus `TypeBox`'s hidden markers.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TSchema {
   json: JsonValue,
@@ -107,13 +97,11 @@ pub struct TSchema {
 }
 
 impl TSchema {
-  /// The serialized schema (`JSON.parse(JSON.stringify(schema))`).
   #[must_use]
   pub fn json(&self) -> &JsonValue {
     &self.json
   }
 
-  /// The schema with its non-enumerable markers as keys.
   #[must_use]
   pub fn typebox(&self) -> &JsonValue {
     &self.view
@@ -126,7 +114,6 @@ impl From<TSchema> for ToolSchema {
   }
 }
 
-/// A `Type.Literal` value.
 #[derive(Debug, Clone, PartialEq)]
 pub enum LiteralValue {
   String(String),
@@ -174,7 +161,6 @@ impl From<bool> for LiteralValue {
   }
 }
 
-/// A `Type.Enum` value (`string | number`).
 #[derive(Debug, Clone, PartialEq)]
 pub enum EnumValue {
   String(String),
@@ -214,7 +200,6 @@ impl From<i32> for EnumValue {
   }
 }
 
-/// JS object literal key order at every level of a JSON value.
 fn js_ordered_deep(value: &JsonValue) -> JsonValue {
   match value {
     JsonValue::Object(map) => JsonValue::Object(js_ordered_object(
@@ -230,7 +215,6 @@ fn js_ordered_deep(value: &JsonValue) -> JsonValue {
   }
 }
 
-/// One enumerable field of a node under construction.
 enum Part {
   Json(JsonValue),
   Schema(TSchema),
@@ -239,8 +223,6 @@ enum Part {
 }
 
 impl Part {
-  /// This part as JSON, each schema read through `of` (`json` for the wire
-  /// form, `view` for the TypeScript view).
   fn project(&self, of: impl Fn(&TSchema) -> &JsonValue) -> JsonValue {
     match self {
       Self::Json(value) => value.clone(),
@@ -266,7 +248,6 @@ impl Part {
   }
 }
 
-/// `Memory.Create({ '~kind': kind }, parts, options)`.
 fn create(kind: &str, parts: &[(&str, Part)], options: Options) -> TSchema {
   let (options_json, options_view) = options.into_parts();
   let json_fields: JsonObject = parts
@@ -283,7 +264,6 @@ fn create(kind: &str, parts: &[(&str, Part)], options: Options) -> TSchema {
   }
 }
 
-/// `Memory.Update(schema, hidden, options)`.
 fn update(schema: TSchema, hidden: &[(&str, JsonValue)], options: Options) -> TSchema {
   let (options_json, options_view) = options.into_parts();
   let TSchema { json, view } = schema;
@@ -301,7 +281,6 @@ const STRING_KEY: &str = "^.*$";
 const NUMBER_KEY: &str = "^-?(?:0|[1-9][0-9]*)(?:\\.[0-9]+)?$";
 const INTEGER_KEY: &str = "^-?(?:0|[1-9][0-9]*)$";
 
-/// `CreateRecord(pattern, value)`.
 fn create_record(pattern: &str, value: TSchema) -> TSchema {
   let pattern_properties = Part::Properties(vec![(pattern.to_owned(), value)]);
   create(
@@ -314,7 +293,6 @@ fn create_record(pattern: &str, value: TSchema) -> TSchema {
   )
 }
 
-/// `FromKey(key, value)`: the record shape for a key type.
 fn record_from_key(key: &JsonValue, value: TSchema) -> TSchema {
   let object_of = |keys: Vec<String>, value: TSchema| {
     Type::object(keys.into_iter().map(|key| (key, value.clone())))
@@ -371,7 +349,6 @@ fn record_from_key(key: &JsonValue, value: TSchema) -> TSchema {
   }
 }
 
-/// The members of a `Union`'s `anyOf` list (empty when absent or not an array).
 fn union_members(value: &JsonValue) -> &[JsonValue] {
   value
     .get("anyOf")
@@ -392,17 +369,13 @@ fn flatten(types: &[JsonValue]) -> Vec<JsonValue> {
     .collect()
 }
 
-/// The `TypeBox` `Type` namespace. `*_with` variants take the TS options.
 pub struct Type;
 
 impl Type {
-  /// `Type.Object(properties)`.
   pub fn object<K: Into<String>>(properties: impl IntoIterator<Item = (K, TSchema)>) -> TSchema {
     Self::object_with(properties, Options::new())
   }
 
-  /// `Type.Object(properties, options)`: `required` lists the properties
-  /// not wrapped in [`Type::optional`].
   pub fn object_with<K: Into<String>>(
     properties: impl IntoIterator<Item = (K, TSchema)>,
     options: Options,
@@ -480,7 +453,6 @@ impl Type {
     create("Null", &[("type", type_name("null"))], options)
   }
 
-  /// `Type.Literal(value)`.
   pub fn literal(value: impl Into<LiteralValue>) -> TSchema {
     Self::literal_with(value, Options::new())
   }
@@ -502,7 +474,6 @@ impl Type {
     )
   }
 
-  /// `Type.Union(types)`.
   pub fn union(types: impl IntoIterator<Item = TSchema>) -> TSchema {
     Self::union_with(types, Options::new())
   }
@@ -515,7 +486,6 @@ impl Type {
     )
   }
 
-  /// `Type.Intersect(types)`.
   pub fn intersect(types: impl IntoIterator<Item = TSchema>) -> TSchema {
     Self::intersect_with(types, Options::new())
   }
@@ -528,7 +498,6 @@ impl Type {
     )
   }
 
-  /// `Type.Array(items)`.
   #[must_use]
   pub fn array(items: TSchema) -> TSchema {
     Self::array_with(items, Options::new())
@@ -543,7 +512,6 @@ impl Type {
     )
   }
 
-  /// `Type.Tuple(types)`: `items` with `additionalItems: false` and `minItems`.
   pub fn tuple(types: impl IntoIterator<Item = TSchema>) -> TSchema {
     Self::tuple_with(types, Options::new())
   }
@@ -563,26 +531,18 @@ impl Type {
     )
   }
 
-  /// `Type.Record(key, value)`: `patternProperties` for `String`/`Number`/
-  /// `Integer`/`Any` keys (a `String` key's `pattern` becomes the pattern),
-  /// an object with required properties for literal keys and unions of
-  /// literals, as `TypeBox` derives it.
   #[must_use]
   pub fn record(key: TSchema, value: TSchema) -> TSchema {
     Self::record_with(key, value, Options::new())
   }
 
   /// # Panics
-  ///
-  /// Never for builder-made keys: `Enum`/`Intersect` keys are evaluated, and
-  /// builder enums only hold string and number values.
   #[must_use]
   pub fn record_with(key: TSchema, value: TSchema, options: Options) -> TSchema {
     let TSchema { view, .. } = key;
     update(record_from_key(&view, value), &[], options)
   }
 
-  /// `Type.Enum(values)`.
   pub fn enum_(values: impl IntoIterator<Item = impl Into<EnumValue>>) -> TSchema {
     Self::enum_with(values, Options::new())
   }
@@ -602,7 +562,6 @@ impl Type {
     )
   }
 
-  /// `Type.Unsafe(schema)`: the schema as given (`Value.Convert` leaves it alone).
   #[must_use]
   pub fn unsafe_(schema: JsonObject) -> TSchema {
     let schema = JsonValue::Object(schema);
@@ -647,7 +606,6 @@ impl Type {
     )
   }
 
-  /// `Type.Optional(type)`: an optional object property.
   #[must_use]
   pub fn optional(schema: TSchema) -> TSchema {
     update(
@@ -657,7 +615,6 @@ impl Type {
     )
   }
 
-  /// `Type.Readonly(type)`: a readonly object property.
   #[must_use]
   pub fn readonly(schema: TSchema) -> TSchema {
     update(
@@ -667,15 +624,11 @@ impl Type {
     )
   }
 
-  /// `Type.Partial(type)`.
   #[must_use]
   pub fn partial(schema: TSchema) -> TSchema {
     Self::partial_with(schema, Options::new())
   }
 
-  /// `Type.Partial(type, options)`: an `Object` with every property made
-  /// optional (so no `required`), keeping its other keys and merging
-  /// `options`. Non-object types only take the options.
   #[must_use]
   pub fn partial_with(schema: TSchema, options: Options) -> TSchema {
     if !algebra::is_kind(&schema.view, "Object") {

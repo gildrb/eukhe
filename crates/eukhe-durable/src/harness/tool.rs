@@ -52,19 +52,11 @@ use crate::types::{
   DocumentReaderExt, EntryId, TaskAbortReason, TaskId, TaskOutcome, TaskOutcomeError,
 };
 
-/// The next step an interrupted call's result gives the model: the call may
-/// have changed state before it stopped, so the model checks that state
-/// instead of running the call again blindly (eukhe addition; TS ends the
-/// text at "may have partially run").
 const INTERRUPTED_NEXT_STEP: &str =
   "Check the state it changes (files, processes, jobs) before you run it again.";
 
-/// The most chars of a call's arguments its ledger entry shows.
 const NOTED_ARGUMENT_CHARS: usize = 120;
 
-/// A model-issued call, read from its assistant entry, or a nested call a
-/// running tool made through `execute_tool()`, whose call the input carries
-/// because no entry holds it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(
   tag = "kind",
@@ -72,37 +64,29 @@ const NOTED_ARGUMENT_CHARS: usize = 120;
   rename_all_fields = "camelCase"
 )]
 pub enum ToolTaskInput {
-  /// `{ kind: "model", assistant, callId }`.
-  Model { assistant: EntryId, call_id: String },
-  /// `{ kind: "nested", parent, parentCallId, key, call, progress? }`.
+  Model {
+    assistant: EntryId,
+    call_id: String,
+  },
   Nested {
     parent: TaskId,
     parent_call_id: String,
     key: String,
     call: ToolCall,
-    /// `Some(false)`: commit no running output, details, or diagnostics
-    /// to the slot; the result still gets them. TS `progress?: false`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     progress: Option<bool>,
   },
 }
 
-/// Checkpoint of a tool task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "phase", rename_all = "camelCase")]
 pub enum ToolTaskCheckpoint {
   Call,
-  /// Durable intent: the final arguments, the dialect repairs that made
-  /// them, and the replay policy recorded before execution.
   Execute {
     arguments: PiJsonObject,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     repairs: Vec<Repair>,
     replay: ToolReplay,
-    /// What a call of a probed tool recorded, durably before it
-    /// changed anything, of the change it was about to make
-    /// ([`ToolExecutionApi::probe`](super::types::ToolExecutionApi::probe));
-    /// `None` before that, and again once a recovery runs the call anew.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     probe: Option<JsonValue>,
   },
@@ -121,13 +105,11 @@ pub enum ToolTaskCheckpoint {
   rename_all_fields = "camelCase"
 )]
 pub enum ToolTaskResult {
-  /// `{ kind: "model", entryId, control? }`.
   Model {
     entry_id: EntryId,
     #[serde(skip_serializing_if = "Option::is_none")]
     control: Option<ToolControl>,
   },
-  /// `{ kind: "nested" }`.
   Nested,
 }
 
@@ -163,7 +145,6 @@ impl<'de> Deserialize<'de> for ToolTaskResult {
   }
 }
 
-/// The version 1 input: a model-issued call.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct ToolTaskInputV1 {
@@ -171,19 +152,11 @@ struct ToolTaskInputV1 {
   call_id: String,
 }
 
-/// The tool task's type (TS `typeof ToolTask`).
 pub type ToolTask = Task<ToolTaskInput, ToolTaskCheckpoint, ToolTaskResult, ToolHooks>;
 
 type Runtime = TaskRuntime<ToolTaskInput, ToolTaskCheckpoint, ToolTaskResult, ToolHooks>;
 type Running = RunningTask<ToolTaskInput, ToolTaskCheckpoint, ToolTaskResult>;
 
-/// Built-in tool task: resolves the called tool among its phase agent's
-/// tools, validates, runs `before_tool`, records intent, executes, runs
-/// `after_tool`, and settles the result, all in one `call` handler so
-/// nothing separates resolution from settlement. `execute` is reached only
-/// by recovery and applies the replay rule. A model-issued call settles by
-/// appending its result entry; a nested call by writing its result to its
-/// caller's `NestedResultDoc`.
 pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
   define_task(
     TaskDefinition::new(
@@ -192,7 +165,6 @@ pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
       |_input: &ToolTaskInput| Ok(ToolTaskCheckpoint::Call),
       abort,
     )
-    // Version 1 had only model-issued calls.
     .migrate(|input, checkpoint, _version| {
       let ToolTaskInputV1 { assistant, call_id } = from_json(input)?;
       Ok(Migrated {
@@ -205,8 +177,6 @@ pub static TOOL_TASK: LazyLock<ToolTask> = LazyLock::new(|| {
   )
 });
 
-/// The call phase asks the effect gate (`bend/tool_call.bend`): a call
-/// runs only when a committed entry holds it and its tool is offered.
 async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let input = task.input;
   let (call, tool) = resolve_call(&runtime, &input, &cx).await?;
@@ -268,10 +238,6 @@ async fn call(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()>
   run(&runtime, &input, &call, &tool, args, repairs, journal, &cx).await
 }
 
-/// Journal the begin of a call in its slot, as its journal's open says: a
-/// start marks it running (a nested slot also shows the arguments the call
-/// runs with, `changed` when they differ from its input's); a rerun's clear
-/// drops what the interrupted attempt published.
 async fn begin_call(
   runtime: &Runtime,
   attempt: Attempt,
@@ -304,14 +270,6 @@ async fn begin_call(
   Ok(journal)
 }
 
-/// Recovery after intent, in the order of spec O13. A call of a probed
-/// tool that recorded what it changes asks its probe what the world shows
-/// of that change, and the compiled core what a resumed run does with it
-/// (`bend/once.bend`): adopt a change that landed, run again one that
-/// never will; when the world tells nothing, run it again only when the
-/// stored and the current policy both say `safe`, else treat it as not
-/// run. Any other call asks the effect gate, which decides the same by the
-/// policy alone.
 async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let ToolTaskCheckpoint::Execute {
     arguments,
@@ -355,8 +313,6 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
     }
     Recover::Missing => return Err(missing(&input)),
   };
-  // The rerun reports from scratch; its journal clears what the interrupted attempt published.
-  // The rerun records its own probe: the last attempt's change never landed.
   let journal = begin_call(
     &runtime,
     Attempt::Rerun,
@@ -376,11 +332,6 @@ async fn execute(task: Running, runtime: Runtime, cx: Context) -> SessionResult<
   .await
 }
 
-/// The abort handler asks the effect gate how the call settles. A call a
-/// restart cut after its intent, when its caller ended with the restart,
-/// asks its tool's probe and the compiled core what a stopped run does
-/// with it: adopt a change that landed, report not started one that never
-/// will, else report it interrupted.
 async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()> {
   let (call, tool) = resolve_call(&runtime, &task.input, &cx).await?;
   let retain = retain_of(tool.as_deref());
@@ -447,12 +398,6 @@ async fn abort(task: Running, runtime: Runtime, cx: Context) -> SessionResult<()
   .await
 }
 
-/// What a restart of the run (`mode`) does with a call of a probed tool
-/// whose intent holds `record`: its journal is intended and started, the
-/// tool's `probe` says what the world shows of its change (no record: the
-/// call never got to the step it records, but nothing on record says so),
-/// `policy` says whether a repeat is safe, and the compiled core decides
-/// (`eukhe_bend::rules::once`).
 async fn probed(
   probe: &ToolProbe,
   record: Option<JsonValue>,
@@ -468,9 +413,6 @@ async fn probed(
   verdict
 }
 
-/// The once policy of a call whose intent recorded `stored` and whose tool
-/// now says `now`: a repeat is safe only when both say so (the effect
-/// gate's rule, `once_tool_gate_agrees`).
 fn repeat_policy(stored: Replay, now: Replay) -> Policy {
   if matches!((stored, now), (Replay::Safe, Replay::Safe)) {
     Policy::Safe
@@ -479,16 +421,12 @@ fn repeat_policy(stored: Replay, now: Replay) -> Policy {
   }
 }
 
-/// The error of a verdict the core never gives a started call (an
-/// inconsistent build).
 fn inconsistent_verdict() -> SessionError {
   SessionError::error(
     "A started tool call is adopted, run again, interrupted or not started at a restart",
   )
 }
 
-/// The result of a probed call whose change landed before a restart cut
-/// it: it ran, though its own result died with the process.
 fn landed(call: &ToolCall) -> ToolExecutionResult {
   let text = format!(
     "Tool {} was cut by a restart after its change landed: what it changes shows the \
@@ -501,8 +439,6 @@ fn landed(call: &ToolCall) -> ToolExecutionResult {
   }
 }
 
-/// Settle a call a restart found landed: it ran, though its own result died
-/// with the process.
 async fn adopted(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -512,11 +448,6 @@ async fn adopted(
   complete(runtime, input, call, landed(call), cx).await
 }
 
-/// Settle a call a restart cut, whose outcome nobody can tell and whose
-/// repeat is not safe: it is treated as not run. Its result says it was
-/// interrupted, and the effects ledger notes it in the same commit, for
-/// its run's end-of-run report. `failed` records cancellation intent, so
-/// the call's owned conversations, left unsupervised, are aborted.
 async fn interrupt(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -547,10 +478,6 @@ async fn interrupt(
   .await
 }
 
-/// The ledger's record of a call a restart treated as not run, for
-/// `cause`: the tool (no longer offered: a plain tool call) and a short
-/// form of its call (`bash: git push`: a call of one string argument by
-/// that string, any other by its arguments).
 fn unknown(
   runtime: &Runtime,
   call: &ToolHookCall,
@@ -579,8 +506,6 @@ fn unknown(
   })
 }
 
-/// The effect a call of `tool` is, as its kill points and ledger id spell
-/// it: what its probe declares, else a tool call.
 fn effect_of(tool: &ToolRegistration) -> EffectKind {
   tool
     .probe
@@ -588,7 +513,6 @@ fn effect_of(tool: &ToolRegistration) -> EffectKind {
     .map_or(EffectKind::Tool, |probe| probe.effect)
 }
 
-/// The gate's policy of a tool's replay.
 fn policy(replay: ToolReplay) -> Replay {
   if replay == ToolReplay::Safe {
     Replay::Safe
@@ -597,8 +521,6 @@ fn policy(replay: ToolReplay) -> Replay {
   }
 }
 
-/// The tool offered now, with the policy its intent records (a tool that
-/// names none is unsafe).
 fn offered(tool: Option<Arc<ToolRegistration>>) -> Option<(Arc<ToolRegistration>, Replay)> {
   tool.map(|tool| {
     let replay = policy(tool.replay_of());
@@ -606,8 +528,6 @@ fn offered(tool: Option<Arc<ToolRegistration>>) -> Option<(Arc<ToolRegistration>
   })
 }
 
-/// The error of a task whose call no committed entry holds: nothing of the
-/// call ran or settled.
 fn missing(input: &ToolTaskInput) -> SessionError {
   match input {
     ToolTaskInput::Model { assistant, call_id } => {
@@ -623,18 +543,12 @@ fn missing(input: &ToolTaskInput) -> SessionError {
   }
 }
 
-/// How `tool` retains its running output; a tool no longer offered kept it
-/// the default way, and an opted-out tool drops nothing, so its retention
-/// never shows.
 fn retain_of(tool: Option<&ToolRegistration>) -> OutputRetain {
   tool
     .and_then(|tool| tool.truncation.limits())
     .map_or(OutputRetain::Head, |limits| limits.retain)
 }
 
-/// The call: from the input for a nested call, which hooks see with its
-/// parent, else the tool call `call_id` of the committed assistant entry;
-/// `None` when no committed entry holds it.
 async fn resolve_call(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -673,7 +587,6 @@ async fn resolve_call(
   let Some(call) = call else {
     return Ok((None, None));
   };
-  // The called tool: among the tools a call of this kind resolves among.
   let agent = runtime.agent(cx).await?;
   let tool = agent
     .tools_for(input)
@@ -683,35 +596,27 @@ async fn resolve_call(
   Ok((Some(call), tool))
 }
 
-/// Why a call's arguments are invalid; its Display is the
-/// `invalid_arguments` result's text.
 #[derive(Debug, thiserror::Error)]
 enum ToolArgumentError {
-  /// The Harness's repair refused them.
   #[error("{source}")]
   Repair {
     #[source]
     source: ArgumentError,
   },
-  /// The tool's own repair (`prepare_arguments`) failed.
   #[error("{source}")]
   Prepare {
     #[source]
     source: SessionError,
   },
-  /// They do not match the implementation's schema.
   #[error("{source}")]
   Validation {
     #[source]
     source: ValidationError,
   },
-  /// Repaired or coerced arguments that are not an object.
   #[error("Tool arguments must be an object, got {value}")]
   NotAnObject { value: PiJsonValue },
 }
 
-/// The arguments an object value holds; any other value is not an object
-/// (TS casts the repaired value; validation then rejects a non-object).
 fn into_arguments(value: PiJsonValue) -> Result<PiJsonObject, ToolArgumentError> {
   match value {
     PiJsonValue::Object(args) => Ok(args),
@@ -719,8 +624,6 @@ fn into_arguments(value: PiJsonValue) -> Result<PiJsonObject, ToolArgumentError>
   }
 }
 
-/// The call's arguments as repaired by the tool; a failing repair makes them
-/// invalid (the error is why).
 fn prepare(tool: &ToolRegistration, args: PiJsonObject) -> Result<PiJsonObject, ToolArgumentError> {
   let Some(prepare_arguments) = &tool.prepare_arguments else {
     return Ok(args);
@@ -730,7 +633,6 @@ fn prepare(tool: &ToolRegistration, args: PiJsonObject) -> Result<PiJsonObject, 
   into_arguments(value)
 }
 
-/// Arguments validated and coerced against the implementation's schema.
 fn validate(
   tool: &ToolRegistration,
   call: &ToolCall,
@@ -747,8 +649,6 @@ fn invalid(error: &ToolArgumentError) -> ToolExecutionResult {
   harness_error("invalid_arguments", &error.to_string())
 }
 
-/// Settle a call with the Harness's own `result`: a call that never
-/// executed, or one whose change a restart found landed.
 async fn complete(
   runtime: &Runtime,
   input: &ToolTaskInput,
@@ -769,9 +669,6 @@ async fn complete(
   .await
 }
 
-/// Run every `before_tool` hook: the first `block` wins, otherwise
-/// `arguments` replace the call's arguments; a hook error blocks unless the
-/// invocation is signalled.
 async fn before_tool(
   runtime: &Runtime,
   call: &ToolHookCall,
@@ -821,9 +718,6 @@ async fn before_tool(
   Ok(state.into_inner().unwrap_or_else(PoisonError::into_inner))
 }
 
-/// Finish a call's slot when it has the call's kind: a nested call's slot
-/// records its summary, a model-issued call's its result entry. `value`
-/// builds the field's JSON only when the slot is written.
 fn finish_call_slot(
   slot: Option<&Draft>,
   field: &str,
@@ -837,19 +731,6 @@ fn finish_call_slot(
   Ok(())
 }
 
-/// Commit the tool's terminal state and mark its slot done. A model-issued
-/// call appends its result entry and ends with the entry ID; a nested call
-/// writes its result to the caller's `NestedResultDoc`, records its usage,
-/// and ends with a small receipt. Nested calls this call left running are
-/// aborted first, so they report into their slots before the slots below the
-/// call leave `pi.live`. `build` receives the call's last progress, so an
-/// abort can report its partial output: what it reported to the live
-/// progress board in this process (read, and taken off the board only once
-/// the settle committed), else what an earlier version committed to its
-/// slot. After a crash a call has no progress on the board: its partial
-/// live output is lost, and an interruption reports what is durable. An
-/// effect a restart left unknown (`noted`) enters the effects ledger in
-/// the same commit.
 #[expect(
   clippy::too_many_arguments,
   reason = "the call, how it ended, its result, its ledger note, and its timing"
@@ -878,7 +759,6 @@ where
   };
   let mut nested_ids: Vec<TaskId> = index.calls.into_values().collect();
   nested_ids.sort_unstable();
-  // Mark them all before waiting for any: one may run until a sibling is cancelled.
   futures::future::try_join_all(nested_ids.iter().map(|id| runtime.abort_owned(*id, cx))).await?;
   let input = input.clone();
   let call = call.clone();
@@ -910,8 +790,6 @@ where
             if let Some(usage) = &nested.usage {
               record_usage(&tx, conversation_id, UsageBucket::Tools, &call.name, usage).await?;
             }
-            // The caller is never terminal before its owned nested calls; a missing entry is a bug, not
-            // a race.
             let index = tx.doc(&NESTED_CALLS_DOC, *parent).await?;
             let listed = from_json::<NestedCalls>(&index.value()?)?
               .calls
@@ -949,7 +827,6 @@ where
             }
           }
         };
-        // A call that made no nested calls has no slots below it; skipping the scan keeps many leaves linear.
         if !nested_ids.is_empty() {
           remove_nested_slots(&live, task_id)?;
         }
@@ -963,7 +840,6 @@ where
     .inspect(|()| board.remove(task_id))
 }
 
-/// The terminal outcome of a call that ended as `ending` with `settled`.
 fn outcome_of(ending: ToolEnding, settled: ToolTaskResult) -> TaskOutcome<ToolTaskResult> {
   match ending {
     ToolEnding::Aborted => TaskOutcome::Aborted {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_request_id_found
-#
-# PROOF: what rid.index answers from 0 is 0 plus the place of a request-id
-# header (awf.rid_found); d + 0 is d.
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

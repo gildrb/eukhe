@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW wire_strs_decoded_fit
-#
-# PROOF of LAW wire_strs_decoded_fit: every decoded string fits
-# (wire_str_decoded_fits), the loop reads exactly the count's items, and
-# the count is a decoded Nat, so it fits (wire_nat_decoded_fits).
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -12,7 +6,6 @@ import ./base/spell.bend as LAWireSpell
 import ./wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ./wire_str_decoded_fits.bend as PWireStrDecodedFits
 
-# what the item loop's answer says (m + 1 items): every string fits
 def ws_fl(m: Nat, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -43,7 +36,6 @@ def ws_fl_spec(m: Nat, cur: Wr.Dec<String>, +s: String, er: {Wr.get_str(s) == cu
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says: the list fits
 def ws_ff(d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW lines_entry_malformed_unless_carry
-#
-# PROOF: spelled runs that fit read back with the rest untouched (lea_runs,
-# fln_runs), so the entry goes on to the carry's decoder, which reads only
-# a spelled ending (fdx_end); when it reads none the entry answers the
-# carry's error, which the premise excludes.
-
 import Base
 import ../../bend/doc_lines.bend as Dl
 import ../../bend/ffi_doc_lines.bend as Fdl
@@ -19,13 +12,11 @@ import ./lines_entry_answers.bend as PLinesEntryAnswers
 def lmc_Ex(t: String) -> Type:
   &c: Dl.End -> &rest: String -> {t == LawsBase.proj_spell_end(c, rest) : String}
 
-# spelled runs that fit read back, the rest untouched
 def lmc_read(+rs: List<&2, Dl.Run>, +t: String, +fits: {DocLines.lines.WireFits(rs) == True{} : Bool}) ->
   {Wr.get_list(~Dl.Run, ~Fdl.get_run, Wr.put_list(~Dl.Run, ~DocLines.lines.spell_run, rs, t)) == Wr.Got{rs, t} : Wr.Dec<List<&2, Dl.Run>>}:
   %PLinesEntryAnswers.lea_runs(rs, t) : {Wr.get_list(~Dl.Run, ~Fdl.get_run, _) == Wr.Got{rs, t} : Wr.Dec<List<&2, Dl.Run>>}
   PLinesEntryRefines.fln_runs(rs, t, LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits), LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, Dl.Run, rs)), DocLines.lines.RunsFit(rs), fits))
 
-# the premise, after the runs read back
 def lmc_move(+rs: List<&2, Dl.Run>, +t: String, +fits: {DocLines.lines.WireFits(rs) == True{} : Bool},
   other: {String.eq(Fdl.ffi(Wr.put_list(~Dl.Run, ~DocLines.lines.spell_run, rs, t)), Wr.err("doc_lines: malformed carry")) == False{} : Bool}) ->
   {String.eq(Fdl.run.carry(rs, Fdl.get_end(t)), Wr.err("doc_lines: malformed carry")) == False{} : Bool}:

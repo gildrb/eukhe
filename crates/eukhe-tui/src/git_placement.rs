@@ -3,29 +3,20 @@ use std::time::Duration;
 
 use tokio::sync::mpsc;
 
-/// How often the background probe re-reads the placement (a branch switch
-/// shows within this window).
 const REFRESH: Duration = Duration::from_secs(2);
 
-/// The cwd's git placement.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitPlacement {
-  /// The checked-out branch, or the short commit id of a detached HEAD.
   pub branch: Option<String>,
-  /// Set when the cwd is inside a linked worktree.
   pub worktree: Option<LinkedWorktree>,
 }
 
-/// A linked worktree (`git worktree add`): the primary checkout's
-/// directory name and the worktree's own directory name.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LinkedWorktree {
   pub project: String,
   pub name: String,
 }
 
-/// Probe the placement of `cwd`: the nearest ancestor holding `.git`.
-/// `None` outside a repository or when the git files are unreadable.
 #[must_use]
 pub fn probe(cwd: &Path) -> Option<GitPlacement> {
   let root = cwd.ancestors().find(|dir| dir.join(".git").exists())?;
@@ -36,8 +27,6 @@ pub fn probe(cwd: &Path) -> Option<GitPlacement> {
       worktree: None,
     });
   }
-  // A `.git` file points at the real git dir: a linked worktree (its
-  // git dir names the shared one in `commondir`) or a submodule.
   let pointer = std::fs::read_to_string(&dot_git).ok()?;
   let git_dir = root.join(pointer.strip_prefix("gitdir:")?.trim());
   Some(GitPlacement {
@@ -46,7 +35,6 @@ pub fn probe(cwd: &Path) -> Option<GitPlacement> {
   })
 }
 
-/// The project and worktree names of a linked worktree rooted at `root`.
 fn linked_worktree(root: &Path, git_dir: &Path) -> Option<LinkedWorktree> {
   let common = std::fs::read_to_string(git_dir.join("commondir")).ok()?;
   let common = git_dir.join(common.trim());
@@ -64,7 +52,6 @@ fn linked_worktree(root: &Path, git_dir: &Path) -> Option<LinkedWorktree> {
   })
 }
 
-/// The branch `HEAD` names, or the short id of a detached `HEAD`.
 fn read_branch(git_dir: &Path) -> Option<String> {
   let head = std::fs::read_to_string(git_dir.join("HEAD")).ok()?;
   let head = head.trim();
@@ -80,9 +67,6 @@ fn read_branch(git_dir: &Path) -> Option<String> {
   }
 }
 
-/// Watch the placement of `cwd` on a background task: every change
-/// (the first probe included, when it finds a repository) arrives on the
-/// returned channel. The task ends when the receiver drops.
 pub(crate) fn watch(cwd: PathBuf) -> mpsc::UnboundedReceiver<Option<GitPlacement>> {
   let (tx, rx) = mpsc::unbounded_channel();
   tokio::spawn(async move {

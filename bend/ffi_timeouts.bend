@@ -1,26 +1,6 @@
-# ffi_timeouts: the compiled Bend core's entry for the supervisor's
-# timeouts (the base values: bend/supervise.bend section Timeouts). Rust
-# `eukhe_daemon::timeouts::derived` calls it once through
-# `eukhe_bend::call` and keeps the answer for the process.
-#
-# Request (crates/eukhe-bend/WIRE.md): a record of the 19 base values, in
-# the order of Su.Tm (Nats: ms, but k, the give-up count):
-#   snap host kstep kterm kverify harness wterm wverify margin refresh
-#   boot relaunch startup check slack k bmax loop qanswer
-# Reply: a record of the 9 derived values (Nats, ms):
-#   teardown stop_grace drain launcher_wait child_kill lost max_age
-#   quiesce_hold window
-# A derived value past the wire (15 digits or more) answers the error form
-# "timeouts: a value past the wire": the entry never writes a number Rust
-# cannot read. A malformed request or input left over answers the error
-# form "timeouts: malformed request".
-
 import Base
 import ./wire.bend as W
 import ./supervise.bend as Su
-
-# Decoding
-# --------
 
 def get_tm.qanswer(snap: Nat, host: Nat, kstep: Nat, kterm: Nat, kverify: Nat, harness: Nat, wterm: Nat, wverify: Nat, margin: Nat, refresh: Nat, boot: Nat, relaunch: Nat, startup: Nat, check: Nat, slack: Nat, k: Nat, bmax: Nat, loop: Nat, r: W.Dec<Nat>) -> W.Dec<Su.Tm>:
   match r:
@@ -155,15 +135,9 @@ def get_tm.snap(r: W.Dec<Nat>) -> W.Dec<Su.Tm>:
     case W.Bad{}:
       W.Bad{}
 
-# the base values at the start of s
 def get_tm(s: String) -> W.Dec<Su.Tm>:
   get_tm.snap(W.get_nat(s))
 
-# Encoding
-# --------
-
-# 1 + how many more decimal digits follow the lowest one of a value whose
-# higher part is q (the fuel f >= q is enough)
 def digits.go(f: Nat, q: Nat) -> Nat:
   match f:
     case 0n:
@@ -176,21 +150,12 @@ def digits.go(f: Nat, q: Nat) -> Nat:
           +m = {1n+p : Nat}
           1n+digits.go(g, Nat.div(m, 10n))
 
-# how many decimal digits n has (0 has one)
 def digits(n: Nat) -> Nat:
   +m = n
   1n+digits.go(m, Nat.div(m, 10n))
 
-# a number Rust reads back: at most 14 digits (below 10^14)
 def fits(n: Nat) -> Bool:
   Nat.is_le(digits(n), 14n)
-
-# A derived value is computed as a Maybe: the value when Rust can read it
-# back, None once it is past the wire. Every sum adds two values that fit
-# (each below 10^14, the sum below 2^48 - 1), and the product doubles or
-# adds a value that fits, so no step passes the runtime's Nat range,
-# whatever the base values (the laws' derivation, laws/timeouts.bend
-# tw_values, sums them whole).
 
 def fit.put(ok: Bool, n: Nat) -> Maybe<&2, Nat>:
   match ok:
@@ -199,7 +164,6 @@ def fit.put(ok: Bool, n: Nat) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# n, when Rust reads it back; else None
 def fit(+n: Nat) -> Maybe<&2, Nat>:
   fit.put(fits(n), n)
 
@@ -210,7 +174,6 @@ def plus.some(x: Nat, b: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case Some{y}:
       fit(Nat.add(x, y))
 
-# a + b, None when either or the sum is past the wire
 def plus(a: Maybe<&2, Nat>, b: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match a:
     case None{}:
@@ -218,7 +181,6 @@ def plus(a: Maybe<&2, Nat>, b: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case Some{x}:
       plus.some(x, b)
 
-# twice h, plus y when the bit r is 1
 def times.bit(r: Nat, +h: Maybe<&2, Nat>, y: Nat) -> Maybe<&2, Nat>:
   match r:
     case 0n:
@@ -226,8 +188,6 @@ def times.bit(r: Nat, +h: Maybe<&2, Nat>, y: Nat) -> Maybe<&2, Nat>:
     case 1n+q:
       plus(plus(h, h), Some{y})
 
-# x * y for a y that fits, None when past the wire: the product of half x
-# (rounded down), doubled, plus y when x is odd (the fuel f >= x)
 def times.go(f: Nat, x: Nat, +y: Nat) -> Maybe<&2, Nat>:
   match f:
     case 0n:
@@ -240,7 +200,6 @@ def times.go(f: Nat, x: Nat, +y: Nat) -> Maybe<&2, Nat>:
           +x1 = {1n+p : Nat}
           times.bit(Nat.mod(x1, 2n), times.go(g, Nat.div(x1, 2n), y), y)
 
-# x * b, None when b or the product is past the wire (x is at least 1)
 def times(+x: Nat, b: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match b:
     case None{}:
@@ -248,7 +207,6 @@ def times(+x: Nat, b: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case Some{y}:
       times.go(x, x, y)
 
-# the derived values, in reply order (Rust's `timeouts::Derived` fields)
 def derived(t: Su.Tm) -> List<&2, Maybe<&2, Nat>>:
   match t:
     case Su.Tm{snap, host, +kstep, kterm, kverify, harness, wterm, wverify, +margin, refresh, boot, relaunch, startup, check, slack, k, bmax, loop, qanswer}:
@@ -265,7 +223,6 @@ def every.cons(x: Nat, m: Maybe<&2, List<&2, Nat>>) -> Maybe<&2, List<&2, Nat>>:
     case Some{xs}:
       Some{x <> xs}
 
-# every value, when none is past the wire
 def every(ms: List<&2, Maybe<&2, Nat>>) -> Maybe<&2, List<&2, Nat>>:
   match ms:
     case Nil{}:
@@ -277,7 +234,6 @@ def every(ms: List<&2, Maybe<&2, Nat>>) -> Maybe<&2, List<&2, Nat>>:
         case Some{x}:
           every.cons(x, every(t))
 
-# the values of xs, one after the other, then rest
 def put_nats(xs: List<&2, Nat>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -292,12 +248,8 @@ def answer.of(m: Maybe<&2, List<&2, Nat>>) -> String:
     case None{}:
       W.err("timeouts: a value past the wire")
 
-# the reply to the base values t
 def answer(t: Su.Tm) -> String:
   answer.of(every(derived(t)))
-
-# The entry
-# ---------
 
 def ffi.fin(done: Bool, t: Su.Tm) -> String:
   match done:

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW tiny_seat_under_lock
-#
-# PROOF: a seat run is Locking without the lock, Seating with it, or
-# Over. Locking answers the lock with a ping and goes to Seating holding
-# the lock; any other outcome answers nothing and the lock stays unheld
-# (ts.locking). Seating answers a ping with a seat under the lock and
-# ends; any other outcome answers nothing (ts.seating). Over answers
-# nothing to every outcome (ts.over).
-
 import Base
 import ../../bend/tiny.bend as Tn
 import ../../laws/tiny/run.bend as TinyRun

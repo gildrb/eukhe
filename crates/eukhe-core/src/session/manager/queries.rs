@@ -1,7 +1,5 @@
 use super::{FileEntry, Path, SessionHeader, SessionManager};
 
-/// Only ids from disk suppress pending rows. Retained duplicates stay in
-/// their original order, and rows without ids are never pending appends.
 fn merge_history(mut disk: Vec<FileEntry>, mut retained: Vec<FileEntry>) -> Vec<FileEntry> {
   let loaded: std::collections::HashSet<_> = disk.iter().filter_map(FileEntry::id).collect();
   retained.retain(|entry| entry.id().is_some_and(|id| !loaded.contains(id)));
@@ -10,30 +8,11 @@ fn merge_history(mut disk: Vec<FileEntry>, mut retained: Vec<FileEntry>) -> Vec<
 }
 
 impl SessionManager {
-  /// The active compacted context without hydrating old message bodies.
-  ///
-  /// An attached window contributes only its walk-resolved settings
-  /// overlay: the transcript comes from `file_entries` (the one-copy
-  /// authority since `adopt_window` moves the walk's trees in). The
-  /// window's own trees are detached at adoption, so asking the window
-  /// for a context would walk an empty window.
   #[must_use]
   pub fn active_context(&self) -> super::SessionContext {
     super::context_for(&self.file_entries, self.get_leaf_id(), self.window.as_ref())
   }
-  /// Capture a historical read request while locked; await it after releasing
-  /// the session mutex. Current unpersisted rows are merged into the snapshot.
-  /// A full-history window under the session's sole runtime lease serves
-  /// the retained rows directly instead of re-reading and re-parsing a
-  /// file whose rows the manager already holds.
-  ///
   /// # Errors
-  ///
-  /// The returned future errors when reading the session file fails, or
-  /// when the file read panics and the blocking task fails to join. When
-  /// the manager holds no windowed store — or holds the sole lease over
-  /// a full-history window — the retained entries are returned without
-  /// touching the disk.
   pub fn history_snapshot(
     &self,
   ) -> impl std::future::Future<Output = anyhow::Result<Vec<FileEntry>>> + Send + 'static {
@@ -57,7 +36,6 @@ impl SessionManager {
     }
   }
 
-  /// Loaded current-context records; not a whole-history view.
   #[must_use]
   pub fn retained_entries(&self) -> &[FileEntry] {
     &self.file_entries
@@ -95,8 +73,6 @@ impl SessionManager {
       .map(|index| &self.file_entries[index])
   }
 
-  /// Newest `git_state` reachable without hydration: the loaded active
-  /// branch first, then the window's pre-boundary metadata (newest first).
   pub(crate) fn latest_git_context(&self) -> Option<eukhe_types::session::GitContext> {
     self
       .active_branch_entries()
@@ -138,14 +114,7 @@ impl SessionManager {
     self.window.is_none()
   }
 
-  /// Hydrate before historical reads or mutation. Loading uses a blocking
-  /// worker; the selected leaf is retained and disk appends are preserved.
-  ///
   /// # Errors
-  ///
-  /// Returns an error when the full-history hydration of the windowed
-  /// store fails. A manager without a window is already hydrated and
-  /// succeeds without touching the disk.
   pub async fn ensure_full_history(&mut self) -> anyhow::Result<()> {
     let Some(window) = self.window.as_mut() else {
       return Ok(());
@@ -170,12 +139,7 @@ impl SessionManager {
     self.session_file.as_deref()
   }
 
-  /// Entries excluding the session header (TS `getEntries()`).
-  ///
   /// # Panics
-  ///
-  /// Asserts that the manager holds no windowed store: hydrate the full
-  /// session history first.
   #[must_use]
   pub fn get_entries(&self) -> Vec<FileEntry> {
     self
@@ -186,12 +150,7 @@ impl SessionManager {
       .collect()
   }
 
-  /// All entries including the header (whole-file views).
-  ///
   /// # Panics
-  ///
-  /// Asserts that the manager holds no windowed store: hydrate the full
-  /// session history first.
   #[must_use]
   pub fn get_all_entries(&self) -> &[FileEntry] {
     self.assert_full_history();
@@ -215,24 +174,14 @@ impl SessionManager {
     crate::session::first_header(&self.file_entries)
   }
 
-  /// Look up an entry by id (file position index).
-  ///
   /// # Panics
-  ///
-  /// Asserts that the manager holds no windowed store: hydrate the full
-  /// session history first.
   #[must_use]
   pub fn get_entry_by_id(&self, id: &str) -> Option<&FileEntry> {
     self.assert_full_history();
     self.by_id.get(id).map(|&index| &self.file_entries[index])
   }
 
-  /// The active label for a target entry id.
-  ///
   /// # Panics
-  ///
-  /// Asserts that the manager holds no windowed store: hydrate the full
-  /// session history first.
   #[must_use]
   pub fn get_label(&self, target_id: &str) -> Option<String> {
     self.assert_full_history();

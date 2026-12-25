@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW overflow_message_calm
-#
-# PROOF: the code's message test is its strict form (LA.ovb.message), whose
-# second conjunct is false when a calm pattern is found.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/text_pat.bend as Tp

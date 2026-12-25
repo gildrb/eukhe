@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW flight_one_leader
-# The open's empty desk has no leader; every event keeps at most one
-# leader per provider: an arrival, a waiting caller and a found that moves
-# a leader on add none; a loading caller leads only a provider with no
-# flight in flight; a cut, a land and an unwind only remove leaders.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S
@@ -162,7 +156,6 @@ def pol.step_code(+d: F.Desk, +e: F.DEv, h: MV.mv.Lead(d)) -> MV.mv.Lead(SS.af_a
   %Equal.sym(F.DRes, F.desk.step(d, e), D.af_desk(d, e), LAE.ae.desk(d, e)) : MV.mv.Lead(SS.af_after(_))
   pol.step(d, e, h)
 
-# every run keeps one leader per provider
 def pol.run(evs: List<&2, F.DEv>, +d: F.Desk, h: MV.mv.Lead(d)) -> MV.mv.Lead(SS.af_go(evs, d)):
   match evs:
     case Nil{}:

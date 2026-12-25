@@ -5,22 +5,15 @@ use std::process::{Command, Stdio};
 use anyhow::Context;
 use serde::Deserialize;
 
-/// The systemd user unit that `programs.eukhe.gateway` installs.
 const SERVICE_UNIT: &str = "eukhe-gateway.service";
 
-/// One `signal-cli -o json listAccounts` row.
 #[derive(Deserialize)]
 struct LinkedAccount {
   number: Option<String>,
   aci: Option<String>,
 }
 
-/// The accounts `signal-cli` has linked or registered: the number, or the
-/// ACI of a numberless account.
-///
 /// # Errors
-///
-/// `signal-cli` is missing, fails, or prints rows without a number or ACI.
 pub fn linked_accounts(cli_path: &Path) -> anyhow::Result<Vec<String>> {
   let output = Command::new(cli_path)
     .args(["-o", "json", "listAccounts"])
@@ -53,12 +46,7 @@ pub fn linked_accounts(cli_path: &Path) -> anyhow::Result<Vec<String>> {
     .collect()
 }
 
-/// Link this computer to the phone's Signal app as a new device. Shows the
-/// steps; `signal-cli link` prints the QR code and waits for the scan.
-///
 /// # Errors
-///
-/// The user cancels, or `signal-cli link` fails.
 pub fn link_device(cli_path: &Path) -> anyhow::Result<()> {
   println!("No Signal account is linked. Link this computer to your phone:");
   println!("1. On the phone, open Signal > Settings > Linked devices > Link new device.");
@@ -78,8 +66,6 @@ pub fn link_device(cli_path: &Path) -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Whether the systemd user service of the gateway is installed. `false`
-/// where there is no systemd.
 #[must_use]
 pub fn service_installed() -> bool {
   Command::new("systemctl")
@@ -91,11 +77,7 @@ pub fn service_installed() -> bool {
     .is_ok_and(|status| status.success())
 }
 
-/// Restart the gateway service so it picks up the linked account.
-///
 /// # Errors
-///
-/// `systemctl` cannot run or the restart fails.
 pub fn restart_service() -> anyhow::Result<()> {
   let status = Command::new("systemctl")
     .args(["--user", "restart", SERVICE_UNIT])
@@ -107,7 +89,6 @@ pub fn restart_service() -> anyhow::Result<()> {
   Ok(())
 }
 
-/// Ask a yes/no question on the terminal; Enter means yes.
 fn confirm(question: &str) -> anyhow::Result<bool> {
   print!("{question} [Y/n] ");
   std::io::stdout()

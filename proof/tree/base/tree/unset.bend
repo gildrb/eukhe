@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area tree share: tree/unset
-
 import Base
 import ../../../../bend/tree.bend as Tr
 import ../../../base/logic/bool.bend as LLogicBool
@@ -16,7 +14,6 @@ import ./put.bend as LATreePut
 import ./sorted.bend as LATreeSorted
 import ./sound.bend as LATreeSound
 
-# an unset of a key below every key of r keeps r
 def tc.unset_above(r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} : Bool}, +sr: {Tr.sorted(r) == True{} : Bool}) -> {Tr.unset(r, k) == r : List<&2, Tr.Ent>}:
   match r:
     case Nil{}:
@@ -28,7 +25,6 @@ def tc.unset_above(r: List<&2, Tr.Ent>, +k: Nat, +ar: {Tr.above(k, r) == True{} 
       %Equal.sym(Bool, Nat.is_eq(Tr.Ent.k(f), k), False{}, ne) : {Tr.unset.go(f <> r2, k, _) == f <> r2 : List<&2, Tr.Ent>}
       Equal.cong(List<&2, Tr.Ent>, List<&2, Tr.Ent>, ys => f <> ys, Tr.unset(r2, k), r2, tc.unset_above(r2, k, LATreeAbove.pt.above_lt(k, Tr.Ent.k(f), r2, ar, af), sr2))
 
-# unsetting the keys a walk drops is the walk's prune
 def tc.unsets_drops(t: List<&2, Tr.Ent>, +gone: List<&2, Nat>, hit: Bool, +st: {Tr.sorted(t) == True{} : Bool}) -> {LALogic.tc.unsets(LALogic.tc.dgo(t, gone, hit), t) == Tr.prune.go(t, gone, hit) : List<&2, Tr.Ent>}:
   match t:
     case Nil{}:
@@ -94,7 +90,6 @@ def tc.go_read(rs: List<&2, Tr.Rec>, +hs: List<&2, Nat>, +m: Tr.KMap, +bt: {LLog
 def tc.live_read(+hs: List<&2, Nat>, +rs: List<&2, Tr.Rec>) -> {Tr.KMap.read(Tr.KMap.go(rs, hs, Tr.KNil{})) == Tr.replay(rs) : List<&2, Tr.Ent>}:
   tc.go_read(rs, hs, Tr.KNil{}, {==}, {==}, {==})
 
-# the map after the first n records of the journal log of rs
 def tc.at_read(+hs: List<&2, Nat>, +rs: List<&2, Tr.Rec>, +n: Nat) -> {Tr.KMap.read(Tr.St.at(List.reverse.go(&2, Tr.Rec, rs, Nil{}), hs, n)) == Tr.replay(List.take(&2, Tr.Rec, rs, n)) : List<&2, Tr.Ent>}:
   %Equal.sym(List<&2, Tr.Rec>, List.reverse(&2, Tr.Rec, List.reverse.go(&2, Tr.Rec, rs, Nil{})), rs, LAList.tc.rev_rev(rs)) : {Tr.KMap.read(Tr.KMap.go(List.take(&2, Tr.Rec, _, n), hs, Tr.KNil{})) == Tr.replay(List.take(&2, Tr.Rec, rs, n)) : List<&2, Tr.Ent>}
   tc.live_read(hs, List.take(&2, Tr.Rec, rs, n))

@@ -6,10 +6,8 @@ use crate::skills::{
   PromptTemplate, Skill,
 };
 
-/// AGENTS.md-family candidates, in priority order.
 const CONTEXT_FILE_CANDIDATES: [&str; 4] = ["AGENTS.md", "AGENTS.MD", "CLAUDE.md", "CLAUDE.MD"];
 
-/// A loaded context file (path + content).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContextFile {
   pub path: PathBuf,
@@ -28,14 +26,10 @@ fn load_context_file_from_dir(dir: &Path) -> Option<ContextFile> {
   })
 }
 
-/// Load the global (agentDir) context file first, then the nearest-to-root
-/// ancestor chain of cwd. Port of loadProjectContextFiles.
 #[must_use]
 pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFile> {
   let mut context_files: Vec<_> = load_context_file_from_dir(agent_dir).into_iter().collect();
   let global_count = context_files.len();
-  // Read nearest first, then reverse only the ancestors. Their paths
-  // are distinct; only the global file can also occur in the walk.
   let ancestors: Vec<ContextFile> = cwd
     .ancestors()
     .filter_map(load_context_file_from_dir)
@@ -50,8 +44,6 @@ pub fn load_project_context_files(cwd: &Path, agent_dir: &Path) -> Vec<ContextFi
   context_files
 }
 
-// Session resource resolution (package-manager `resolve()`) feeds the
-// loader below.
 pub(crate) mod resolution;
 
 use anyhow::{Context, Result};
@@ -61,64 +53,41 @@ use crate::packages::BundledSkillsDir;
 use crate::prompts::{PromptOrigin, SourcedPrompt};
 use crate::settings::{SettingsManager, TrustLevel};
 
-/// Loaded resources for a session.
 #[derive(Debug, Default)]
 pub struct LoadedResources {
   pub skills: Vec<Skill>,
   pub skill_diagnostics: Vec<ResourceDiagnostic>,
-  /// Prompt templates that failed to load or lost a name collision, each
-  /// with its path, then the system prompt files that did not load.
   pub prompt_diagnostics: Vec<ResourceDiagnostic>,
   pub prompts: Vec<PromptTemplate>,
   pub agents_files: Vec<ContextFile>,
-  /// The replacement system prompt: the explicit input, else the
-  /// discovered `SYSTEM.md`.
   pub system_prompt: Option<SourcedPrompt>,
-  /// The appended system prompts: the explicit inputs, else the
-  /// discovered `APPEND_SYSTEM.md`.
   pub append_system_prompt: Vec<SourcedPrompt>,
 }
 
-/// One system prompt input from a caller. Its type is explicit: text is
-/// always prompt text, and a file is always a file to read. On the wire, a
-/// JSON string is text and `{"file": "<path>"}` is a file.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(untagged)]
 pub enum SystemPromptInput {
-  /// The prompt text.
   Text(String),
-  /// A file that holds the prompt text. A relative path starts at the
-  /// session cwd.
   File { file: PathBuf },
 }
 
-/// Resource loading options (the TS `DefaultResourceLoaderOptions` surface,
-/// minus the theme machinery).
 #[derive(Default)]
 pub struct ResourceLoaderOptions {
   pub cwd: PathBuf,
   pub agent_dir: PathBuf,
-  /// Settings manager for package resolution; loaded from disk when `None`.
   pub settings: Option<SettingsManager>,
-  /// Built-in skills directory (default: the packaged layout).
   pub bundled_skills_dir: BundledSkillsDir,
-  /// Extra force-exclude patterns for built-in skills.
   pub extra_builtin_skill_overrides: Vec<String>,
   pub additional_skill_paths: Vec<String>,
   pub additional_prompt_paths: Vec<String>,
   pub no_skills: bool,
   pub no_prompt_templates: bool,
   pub no_context_files: bool,
-  /// `--system-prompt` or `--system-prompt-file`. It overrides the
-  /// discovered `SYSTEM.md`.
   pub system_prompt: Option<SystemPromptInput>,
-  /// `--append-system-prompt` and `--append-system-prompt-file`, in
-  /// order. They override the discovered `APPEND_SYSTEM.md`.
   pub append_system_prompt: Vec<SystemPromptInput>,
 }
 
 impl ResourceLoaderOptions {
-  /// Options with just the working directories set.
   pub fn new(cwd: impl Into<PathBuf>, agent_dir: impl Into<PathBuf>) -> Self {
     Self {
       cwd: cwd.into(),
@@ -128,31 +97,17 @@ impl ResourceLoaderOptions {
   }
 }
 
-/// Theme path resolution inputs (the TS resource-loader theme options).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ThemePathOptions {
   pub cwd: PathBuf,
   pub agent_dir: PathBuf,
-  /// `--theme <path>` entries (TS `additionalThemePaths`).
   pub additional_theme_paths: Vec<PathBuf>,
-  /// `--no-themes`: skip the resolved resource themes; the `--theme`
-  /// paths still register.
   pub no_themes: bool,
 }
 
 pub use resolution::{resolve_theme_paths, theme_sources};
 
-/// Load all session resources: package-manager resolution (configured
-/// packages, settings arrays, auto-discovery, bundled skills) feeds the
-/// enabled skill and prompt paths. Configured packages that are not
-/// installed are not installed here: each one becomes a warning diagnostic
-/// that gives the `eukhe package install` command.
-///
 /// # Errors
-///
-/// Returns an error when the session resource resolution fails (a
-/// configured package source cannot be parsed), or when an explicit system
-/// prompt file cannot be read.
 pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResources> {
   let settings = options
     .settings
@@ -163,8 +118,6 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
 
   let mut resources = LoadedResources::default();
 
-  // Skills: CLI paths + additional paths first, then resolved paths in
-  // precedence order; name collisions resolve first-wins in load order.
   let skills_result = if resolution.skill_paths.is_empty() {
     crate::skills::LoadSkillsResult {
       skills: Vec::new(),
@@ -188,8 +141,6 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     })
     .collect();
   resources.skill_diagnostics = skills_result.diagnostics;
-  // Resolution-time warnings (e.g. missing bundled skills directory), then
-  // one warning per configured package that is not installed.
   resources
     .skill_diagnostics
     .extend(resolution.resolved.diagnostics);
@@ -237,12 +188,10 @@ pub fn load_resources(mut options: ResourceLoaderOptions) -> Result<LoadedResour
     })
     .collect();
 
-  // Agents files (project context).
   if !options.no_context_files {
     resources.agents_files = load_project_context_files(&options.cwd, &options.agent_dir);
   }
 
-  // System prompts: the explicit inputs, else the discovered files.
   let system_prompts = load_system_prompts(&SystemPromptRequest {
     cwd: &options.cwd,
     agent_dir: &options.agent_dir,
@@ -268,25 +217,14 @@ fn diagnostics_path(diagnostic: &ResourceDiagnostic) -> Option<&str> {
   }
 }
 
-/// The inputs of [`load_system_prompts`].
 pub(crate) struct SystemPromptRequest<'a> {
-  /// The session cwd. The project files are in `<cwd>/.eukhe/`.
   pub(crate) cwd: &'a Path,
-  /// The agent dir. The global files are in it.
   pub(crate) agent_dir: &'a Path,
-  /// The trust of the project at `cwd`. The project `SYSTEM.md` and
-  /// `APPEND_SYSTEM.md` load only for a trusted project.
   pub(crate) trust: TrustLevel,
-  /// The explicit replacement prompt. It overrides the discovered
-  /// `SYSTEM.md`.
   pub(crate) system: Option<&'a SystemPromptInput>,
-  /// The explicit appended prompts, in order. They override the
-  /// discovered `APPEND_SYSTEM.md`.
   pub(crate) append: &'a [SystemPromptInput],
 }
 
-/// The system prompt texts that apply, and the problems with the
-/// discovered files.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct SystemPrompts {
   pub(crate) system: Option<SourcedPrompt>,
@@ -294,15 +232,7 @@ pub(crate) struct SystemPrompts {
   pub(crate) diagnostics: Vec<ResourceDiagnostic>,
 }
 
-/// Resolve the system prompt inputs of a session. An explicit input wins
-/// over the discovered file of its slot. A discovered file is the project
-/// file when the project is trusted, else the global file. An untrusted
-/// project file does not load: one warning names all of them. A discovered
-/// file that cannot be read is an error diagnostic.
-///
 /// # Errors
-///
-/// Returns an error when an explicit file input cannot be read.
 pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<SystemPrompts> {
   let mut diagnostics = Vec::new();
   let mut withheld = Vec::new();
@@ -348,7 +278,6 @@ pub(crate) fn load_system_prompts(request: &SystemPromptRequest<'_>) -> Result<S
   })
 }
 
-/// The two system prompt slots.
 #[derive(Debug, Clone, Copy)]
 struct PromptSlot {
   text_flag: &'static str,
@@ -357,14 +286,12 @@ struct PromptSlot {
 }
 
 impl PromptSlot {
-  /// The replacement prompt.
   const SYSTEM: Self = Self {
     text_flag: "--system-prompt",
     file_flag: "--system-prompt-file",
     file_name: "SYSTEM.md",
   };
 
-  /// The appended prompts.
   const APPEND: Self = Self {
     text_flag: "--append-system-prompt",
     file_flag: "--append-system-prompt-file",
@@ -372,8 +299,6 @@ impl PromptSlot {
   };
 }
 
-/// The text of an explicit input. Text stays text. A file that cannot be
-/// read is an error.
 fn read_explicit_prompt(
   cwd: &Path,
   input: &SystemPromptInput,
@@ -403,11 +328,6 @@ fn read_explicit_prompt(
   }
 }
 
-/// The discovered file of `slot`: `<cwd>/.eukhe/<name>` when the project's
-/// trust lets it apply (the compiled core decides: `config::project` of
-/// the key of its file name), else `<agentDir>/<name>`. A withheld project
-/// file goes into `withheld`. A file whose presence cannot be checked is
-/// an error diagnostic.
 fn discover_prompt_file(
   request: &SystemPromptRequest<'_>,
   slot: PromptSlot,
@@ -448,9 +368,6 @@ fn discover_prompt_file(
   exists(&global).then_some(global)
 }
 
-/// The prompt of the discovered file of `slot`: the file its trust lets
-/// apply, read; `None` when no file applies. An unreadable file is an
-/// error diagnostic, and a withheld project file goes into `withheld`.
 fn discovered_prompt(
   request: &SystemPromptRequest<'_>,
   slot: PromptSlot,
@@ -461,8 +378,6 @@ fn discovered_prompt(
     .and_then(|path| read_discovered_prompt(path, diagnostics))
 }
 
-/// The text of a discovered file. A file that cannot be read is an error
-/// diagnostic.
 fn read_discovered_prompt(
   path: PathBuf,
   diagnostics: &mut Vec<ResourceDiagnostic>,
@@ -491,9 +406,6 @@ fn is_local_path(path: &str) -> bool {
     .any(|scheme| trimmed.starts_with(scheme))
 }
 
-/// TS dedupe keeps the FIRST template of each name; each later one from
-/// another file is a collision diagnostic with its path (the same file
-/// reached twice is one template).
 fn dedupe_prompts(
   prompts: Vec<PromptTemplate>,
   diagnostics: &mut Vec<ResourceDiagnostic>,
@@ -505,7 +417,6 @@ fn dedupe_prompts(
       .get(&prompt.name)
       .is_some_and(|winner_path| *winner_path == prompt.file_path)
     {
-      // The same file reached twice is one template.
       continue;
     }
     if let Some(winner_path) = winners.get(&prompt.name) {

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_model_switch
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); a one argument other than `all` (other) is a switch.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

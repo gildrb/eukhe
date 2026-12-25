@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW layout_whole_when_room
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

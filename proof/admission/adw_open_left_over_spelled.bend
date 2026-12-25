@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW adw_open_left_over_spelled
-#
-# PROOF: the spelled open is the entry's encoding (asp.lim); the decoder
-# reads it back with the rest left over (paw.open), refused (awl.open).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../bend/ffi_admission.bend as FAd

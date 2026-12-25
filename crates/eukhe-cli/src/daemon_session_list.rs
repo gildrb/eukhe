@@ -1,10 +1,7 @@
 use serde_json::{json, Value};
 
-/// 12-char display id, mirroring `DISPLAY_ID_LENGTH`.
 const DISPLAY_ID_LENGTH: usize = 12;
 
-/// The status column, in display order: `archived` by lifecycle, else
-/// working/idle by activity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 enum ListStatus {
   Working,
@@ -30,8 +27,6 @@ impl ListStatus {
   }
 }
 
-/// `isSessionSummary`: a structural guard so malformed daemon rows fall back
-/// to raw JSON output exactly like the TS client.
 fn is_session_summary(value: &Value) -> bool {
   ["id", "sessionId", "cwd", "lifecycle", "activity"]
     .iter()
@@ -62,21 +57,17 @@ fn number_field(value: &Value, path: &str) -> Option<f64> {
   pointer(value, path).and_then(Value::as_f64)
 }
 
-/// JSON-pointer-lite lookup for the nested action fields.
 fn pointer<'a>(value: &'a Value, path: &str) -> Option<&'a Value> {
   path
     .split('.')
     .try_fold(value, |current, key| current.get(key))
 }
 
-/// `getSessionSummaries`: both tables borrow the wire rows. One malformed
-/// row sends the whole document back to the raw JSON renderer.
 pub(crate) fn get_session_summaries(data: &Value) -> Option<&[Value]> {
   let sessions = data.get("sessions")?.as_array()?;
   sessions.iter().all(is_session_summary).then_some(sessions)
 }
 
-/// `isLiveSessionSummary`: return the routable id only for a valid summary.
 pub(crate) fn live_session_summary(data: &Value) -> Option<&str> {
   string_field(data, "activeSessionId").filter(|_| is_session_summary(data))
 }
@@ -89,10 +80,6 @@ fn model_fields(summary: &Value) -> Option<(&str, &str)> {
     .zip(model.get("id").and_then(Value::as_str))
 }
 
-/// One session of `sessions --json` as a jsonl row: the identity, status,
-/// model, timestamps, and tree (branch) fields the list summary tracks.
-/// Fields the summary omits stay absent; the id falls back to the roster
-/// id when the row names no session id.
 pub(crate) fn session_jsonl_row(summary: &Value) -> Value {
   let mut row = serde_json::Map::new();
   if let Some(id) = summary
@@ -128,13 +115,10 @@ pub(crate) fn session_jsonl_row(summary: &Value) -> Value {
   Value::Object(row)
 }
 
-/// The `list` table's columns.
 const LIST_HEADERS: [&str; 7] = [
   "name", "id", "status", "age", "model", "messages", "clients",
 ];
 
-/// The fixed-column table, mirroring `formatSessionListTable` (colors are
-/// TTY-only in TS; this output is color-free like TS piped output).
 pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
   let now = crate::util_time::now_ms();
   let mut sorted: Vec<_> = sessions
@@ -166,7 +150,6 @@ pub(crate) fn format_session_list_table(sessions: &[Value]) -> String {
   crate::table::format_table(&LIST_HEADERS, &rows)
 }
 
-/// `formatSessionDisplayId`: the last 12 chars of a hex-normalized id.
 pub(crate) fn format_session_display_id(id: &str) -> String {
   let normalized = normalize_session_id(id);
   if is_hex(&normalized) {
@@ -175,7 +158,6 @@ pub(crate) fn format_session_display_id(id: &str) -> String {
   tail(id, DISPLAY_ID_LENGTH)
 }
 
-/// `matchesSessionIdSuffix`: hex-suffix matching for short selectors.
 pub(crate) fn matches_session_id_suffix(candidate: &str, suffix: &str) -> bool {
   let normalized_candidate = normalize_session_id(candidate);
   let normalized_suffix = normalize_session_id(suffix);
@@ -201,7 +183,6 @@ fn tail(value: &str, length: usize) -> String {
   }
 }
 
-/// `formatSessionAge`: `<n>s|m|h|d|w|y` bucketing from the modified timestamp.
 pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String {
   let Some(modified_ms) = modified.and_then(parse_iso_ms) else {
     return String::new();
@@ -212,8 +193,6 @@ pub(crate) fn format_session_age(modified: Option<&str>, now_ms: u64) -> String 
   )
 }
 
-/// RFC 3339 timestamp to epoch milliseconds, the subset `new Date(text)`
-/// accepts for daemon timestamps (UTC `Z`-suffixed ISO strings).
 pub(crate) fn parse_iso_ms(text: &str) -> Option<u64> {
   let text = text.trim();
   let (date, rest) = text.split_once('T')?;

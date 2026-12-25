@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area semver share
-
 import Base
 import ../../bend/ffi_semver.bend as FSv
 import ../../bend/semver.bend as Sv
@@ -16,9 +14,6 @@ import ../base/logic/nat.bend as LLogicNat
 import ../base/nat.bend as LNat
 import ../base/semver.bend as LSemver
 
-# Numbers
-# -------
-
 def ps.app_nil(ds: List<&2, Sv.Dig>) -> {ds == List.append(&2, Sv.Dig, ds, Nil{}) : List<&2, Sv.Dig>}:
   match ds:
     case Nil{}:
@@ -26,7 +21,6 @@ def ps.app_nil(ds: List<&2, Sv.Dig>) -> {ds == List.append(&2, Sv.Dig, ds, Nil{}
     case +d <> +r:
       Equal.cong(List<&2, Sv.Dig>, List<&2, Sv.Dig>, xs => d <> xs, r, List.append(&2, Sv.Dig, r, Nil{}), ps.app_nil(r))
 
-# incrementing the digits adds one to their value
 def ps.val_inc(ds: List<&2, Sv.Dig>) -> {1n+Sv.Num.val(ds) == Sv.Num.val(Sv.Num.inc(ds)) : Nat}:
   match ds:
     case Nil{}:
@@ -55,7 +49,6 @@ def ps.val_inc(ds: List<&2, Sv.Dig>) -> {1n+Sv.Num.val(ds) == Sv.Num.val(Sv.Num.
           %ps.val_inc(rest) : {1n+Nat.add(9n, Sv.Num.ten(Sv.Num.val(rest))) == Sv.Num.ten(_) : Nat}
           {==}
 
-# the digits of n have the value n
 def ps.val_dec(+n: Nat) -> {n == Sv.Num.val(Sv.Num.dec(n)) : Nat}:
   match n:
     case 0n:
@@ -65,14 +58,10 @@ def ps.val_dec(+n: Nat) -> {n == Sv.Num.val(Sv.Num.dec(n)) : Nat}:
       %ps.val_dec(p) : {1n+p == 1n+_ : Nat}
       {==}
 
-# Num.read takes back the digits Num.dec writes
 def ps.read_dec(+n: Nat) -> {Some{n} == Sv.Num.read(Sv.Num.dec(n)) : Maybe<&2, Nat>}:
   %ps.val_dec(n) : {Some{n} == Sv.Num.read.ok(_, Sv.Num.digs_eq(Sv.Num.dec(_), Sv.Num.dec(n))) : Maybe<&2, Nat>}
   %LSemver.ps.digs_refl(Sv.Num.dec(n)) : {Some{n} == Sv.Num.read.ok(n, _) : Maybe<&2, Nat>}
   {==}
-
-# Reading
-# -------
 
 def ps.sym_chr(d: Sv.Dig) -> {Sv.Sym.of(Sv.Dig.chr(d)) == Sv.Digit{d} : Sv.Sym}:
   match d:
@@ -97,7 +86,6 @@ def ps.sym_chr(d: Sv.Dig) -> {Sv.Sym.of(Sv.Dig.chr(d)) == Sv.Digit{d} : Sv.Sym}:
     case Sv.D9{}:
       {==}
 
-# reading the digits Num.str writes before s adds them to the field
 def ps.str_read(+ds: List<&2, Sv.Dig>, +s: String, +cur: List<&2, Sv.Dig>, +fs: List<&2, List<&2, Sv.Dig>>) -> {Sv.Ver.fields(Sv.Sym.list(s), List.append(&2, Sv.Dig, ds, cur), fs) == Sv.Ver.fields(Sv.Sym.list(Sv.Num.str(ds, s)), cur, fs) : Maybe<&2, List<&2, List<&2, Sv.Dig>>>}:
   match ds:
     case Nil{}:
@@ -106,7 +94,6 @@ def ps.str_read(+ds: List<&2, Sv.Dig>, +s: String, +cur: List<&2, Sv.Dig>, +fs: 
       %ps.sym_chr(d) : {Sv.Ver.fields(_ <> Sv.Sym.list(s), List.append(&2, Sv.Dig, rest, cur), fs) == Sv.Ver.fields(Sv.Sym.list(Sv.Num.str(rest, SCon{Sv.Dig.chr(d), s})), cur, fs) : Maybe<&2, List<&2, List<&2, Sv.Dig>>>}
       ps.str_read(rest, SCon{Sv.Dig.chr(d), s}, cur, fs)
 
-# parse(show(v)) is v
 def ps.roundtrip(v: Sv.Ver) -> {Sv.Ver.parse(Sv.Ver.show(v)) == Some{v} : Maybe<&2, Sv.Ver>}:
   match v:
     case Sv.Ver{+a, +b, +c}:
@@ -120,9 +107,6 @@ def ps.roundtrip(v: Sv.Ver) -> {Sv.Ver.parse(Sv.Ver.show(v)) == Some{v} : Maybe<
       %ps.read_dec(b) : {Sv.Ver.of3(Some{a}, _, Sv.Num.read(Sv.Num.dec(c))) == Some{Sv.Ver{a, b, c}} : Maybe<&2, Sv.Ver>}
       %ps.read_dec(c) : {Sv.Ver.of3(Some{a}, Some{b}, _) == Some{Sv.Ver{a, b, c}} : Maybe<&2, Sv.Ver>}
       {==}
-
-# The order
-# ---------
 
 def ps.num_refl(a: Nat) -> {Sv.Num.le(a, a) == True{} : Bool}:
   match a:
@@ -161,17 +145,14 @@ def semver.ps.le_refl(v: Sv.Ver) -> {Sv.Ver.le(v, v) == True{} : Bool}:
     case Sv.Ver{+a, +b, +c}:
       ps.le3_refl(a, b, c)
 
-# no version is newer than itself
 def ps.lt_irrefl(+v: Sv.Ver) -> {False{} == Sv.Ver.lt(v, v) : Bool}:
   %Equal.sym(Bool, Sv.Ver.le(v, v), True{}, semver.ps.le_refl(v)) : {False{} == Bool.not(_) : Bool}
   {==}
 
-# a version newer than u is not u
 def ps.lt_ne(+u: Sv.Ver, -w: Sv.Ver, h: {Sv.Ver.lt(u, w) == True{} : Bool}, e: {u == w : Sv.Ver}) -> Empty:
   +self = Equal.cong(Sv.Ver, Bool, x => Sv.Ver.lt(u, x), u, w, e)
   LLogicLogic.absurd(Empty, Equal.trans(Bool, False{}, Sv.Ver.lt(u, w), True{}, Equal.trans(Bool, False{}, Sv.Ver.lt(u, u), Sv.Ver.lt(u, w), ps.lt_irrefl(u), self), h))
 
-# m names a number of at least p
 def ps.atl(p: Nat, m: Maybe<&2, Nat>) -> Bool:
   match m:
     case None{}:
@@ -222,8 +203,6 @@ def ps.atl_add(+p: Nat, +s: Sv.Ver, m: Maybe<&2, Sv.Ver>, acc: Maybe<&2, Nat>, h
     case Some{+v}:
       ps.atl_keep(p, Sv.Ver.in_series(s, v), Sv.Ver.patch(v), acc, h)
 
-# with tag t of the series among the tags, the highest patch is at least
-# the patch of t
 def ps.top_mid(+s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, +v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}, ins: {Sv.Ver.in_series(s, v) == True{} : Bool}) -> {ps.atl(Sv.Ver.patch(v), Sv.Rel.top(s, List.append(&2, String, xs, t <> ys))) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -263,7 +242,6 @@ def ps.le3_same(a: Nat, +b: Nat, +x: Nat, +y: Nat) -> {Sv.Num.le(x, y) == Sv.Ver
     case 1n+p:
       ps.le3_same(p, b, x, y)
 
-# the next release is newer than each tag of the series
 def ps.next_newer(s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}, +ins: {Sv.Ver.in_series(s, v) == True{} : Bool}) -> {Sv.Ver.lt(v, Sv.Rel.next(s, List.append(&2, String, xs, t <> ys))) == True{} : Bool}:
   match s v:
     case Sv.Ver{+a, +b, +c} Sv.Ver{+va, +vb, +vc}:
@@ -273,7 +251,6 @@ def ps.next_newer(s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, St
       %Equal.sym(Bool, Sv.Num.le(Sv.Rel.after(Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys))), vc), False{}, ps.after_gt(vc, Sv.Rel.top(Sv.Ver{a, b, c}, List.append(&2, String, xs, t <> ys)), ps.top_mid(Sv.Ver{a, b, c}, xs, t, ys, Sv.Ver{va, vb, vc}, parsed, ins))) : {Bool.not(_) == True{} : Bool}
       {==}
 
-# the next release is of the series
 def ps.series_next(s: Sv.Ver, tags: List<&2, String>) -> {Sv.Ver.in_series(s, Sv.Rel.next(s, tags)) == True{} : Bool}:
   match s:
     case Sv.Ver{+a, +b, c}:
@@ -289,11 +266,9 @@ def ps.next_ne.go(+s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, S
       +into = Equal.trans(Bool, Sv.Ver.in_series(s, v), Sv.Ver.in_series(s, Sv.Rel.next(s, List.append(&2, String, xs, t <> ys))), True{}, same, ps.series_next(s, List.append(&2, String, xs, t <> ys)))
       LLogicLogic.absurd(Empty, Equal.trans(Bool, False{}, Sv.Ver.in_series(s, v), True{}, Equal.sym(Bool, Sv.Ver.in_series(s, v), False{}, eb), into))
 
-# no version tag names the next release
 def ps.next_ne(+s: Sv.Ver, +xs: List<&2, String>, +t: String, +ys: List<&2, String>, +v: Sv.Ver, parsed: {Sv.Tag.ver(t) == Some{v} : Maybe<&2, Sv.Ver>}) -> {v != Sv.Rel.next(s, List.append(&2, String, xs, t <> ys)) : Sv.Ver}:
   e => ps.next_ne.go(s, xs, t, ys, v, parsed, Sv.Ver.in_series(s, v), {==}, e)
 
-# a fresh series starts at patch 0
 def ps.add_skip(+s: Sv.Ver, m: Maybe<&2, Sv.Ver>, +acc: Maybe<&2, Nat>, h: {Sv.Rel.ofs.of(s, m) == False{} : Bool}) -> {acc == Sv.Rel.add(s, m, acc) : Maybe<&2, Nat>}:
   match m:
     case None{}:
@@ -302,19 +277,6 @@ def ps.add_skip(+s: Sv.Ver, m: Maybe<&2, Sv.Ver>, +acc: Maybe<&2, Nat>, h: {Sv.R
       %Equal.sym(Bool, Sv.Ver.in_series(s, w), False{}, h) : {acc == Sv.Rel.keep(_, Sv.Ver.patch(w), acc) : Maybe<&2, Nat>}
       {==}
 
-# ---- entry ----
-
-# The entry bend/ffi_semver.bend (laws/semver.bend section entry). A
-# request is a tag, then strings and a list of strings: each reads back by
-# the wire laws (wire_str_round_trip, and the list loop below), and each
-# decoder layer that answers Got gives the prefix of the encoding
-# (wire_nat_exact, wire_str_exact). The guard (no 7 digits in a row) is
-# the spec's seven_spec, and each reply part is the spec's (sv_*).
-
-# Lists of strings
-# ----------------
-
-# the items of a list of strings, then rest
 def sv_ss_items(xs: List<&2, String>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -330,12 +292,10 @@ def sv_ss_put_go(xs: List<&2, String>, -rest: String) -> {Wr.put_list.go(~String
       %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, t, rest), (List.length(&2, String, t), sv_ss_items(t, rest)), sv_ss_put_go(t, rest)) : {Wr.put_list.step(~String, ~Wr.put_str, x, _) == (1n+List.length(&2, String, t), Wr.put_str(x, sv_ss_items(t, rest))) : Nat & String}
       {==}
 
-# a list of strings is its count, then its items
 def sv_ss_put(+xs: List<&2, String>, -rest: String) -> {Wr.put_list(~String, ~Wr.put_str, xs, rest) == Wr.put_nat(List.length(&2, String, xs), sv_ss_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~String, ~Wr.put_str, xs, rest), (List.length(&2, String, xs), sv_ss_items(xs, rest)), sv_ss_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, String, xs), sv_ss_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t
 def sv_ss_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {Semver.strs_all(x <> t) == True{} : Bool}) -> {Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, t), Wr.get_str(Wr.put_str(x, sv_ss_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, String>>}:
   match t:
     case Nil{}:
@@ -346,7 +306,6 @@ def sv_ss_go_rt(+t: List<&2, String>, +x: String, +rest: String, +hf: {Semver.st
       %Equal.sym(Wr.Dec<List<&2, String>>, Wr.get_list.go(~String, ~Wr.get_str, List.length(&2, String, u), Wr.get_str(Wr.put_str(y, sv_ss_items(u, rest)))), Wr.Got{y <> u, rest}, sv_ss_go_rt(u, y, rest, LLogicBool.and_r(LawsBase.wire_fits(String.length(x)), Semver.strs_all(y <> u), hf))) : {Wr.get_list.cons(String, x, _) == Wr.Got{x <> y <> u, rest} : Wr.Dec<List<&2, String>>}
       {==}
 
-# a list of strings that fits reads back
 def sv_tags_rt(+xs: List<&2, String>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, String, xs)), Semver.strs_all(xs)) == True{} : Bool}) -> {Wr.get_list(~String, ~Wr.get_str, Semver.spell_tags(xs, rest)) == Wr.Got{xs, rest} : Wr.Dec<List<&2, String>>}:
   match xs:
     case Nil{}:
@@ -357,9 +316,6 @@ def sv_tags_rt(+xs: List<&2, String>, +rest: String, h: {Bool.and(LawsBase.wire_
       %Equal.sym(String, Wr.put_list(~String, ~Wr.put_str, x <> t, r), Wr.put_nat(List.length(&2, String, x <> t), sv_ss_items(x <> t, r)), sv_ss_put(x <> t, r)) : {Wr.get_list(~String, ~Wr.get_str, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, String>>}
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, String, x <> t), sv_ss_items(x <> t, r))), Wr.Got{List.length(&2, String, x <> t), sv_ss_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, String, x <> t), sv_ss_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))) : {Wr.get_list.start(~String, ~Wr.get_str, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, String>>}
       sv_ss_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, String, x <> t)), Semver.strs_all(x <> t), hh))
-
-# Requests read back
-# ------------------
 
 def sv_dec_release(+c: String, +ts: List<&2, String>, +h: {Semver.release_fits(c, ts) == True{} : Bool}) -> {FSv.get_req(Semver.spell_release(c, ts)) == Wr.Got{FSv.QRelease{c, ts}, ""} : Wr.Dec<FSv.Req>}:
   +hc = LLogicBool.and_l(LawsBase.wire_fits(String.length(c)), Bool.and(LawsBase.wire_fits(List.length(&2, String, ts)), Semver.strs_all(ts)), h)
@@ -373,10 +329,6 @@ def sv_dec_series(+w: String, +r: String, +h: {Semver.series_fits(w, r) == True{
   %Equal.sym(Wr.Dec<String>, Wr.get_str(Wr.put_str(r, "")), Wr.Got{r, ""}, Wire.wire_str_round_trip(r, "", LLogicBool.and_r(LawsBase.wire_fits(String.length(w)), LawsBase.wire_fits(String.length(r)), h))) : {FSv.get_series.release(w, _) == Wr.Got{FSv.QSeries{w, r}, ""} : Wr.Dec<FSv.Req>}
   {==}
 
-# The guard is the spec's
-# -----------------------
-
-# a digit and x, or the digit and y, is the digit and x when y adds nothing to x
 def sv_and_dup(d: Bool, x: Bool, y: Bool, h: {Bool.or(x, y) == x : Bool}) -> {Bool.or(Bool.and(d, x), Bool.and(d, y)) == Bool.and(d, x) : Bool}:
   match d:
     case True{}:
@@ -384,7 +336,6 @@ def sv_and_dup(d: Bool, x: Bool, y: Bool, h: {Bool.or(x, y) == x : Bool}) -> {Bo
     case False{}:
       {==}
 
-# a text that starts with b digits starts with a digits, for a <= b
 def sv_lead_mono(a: Nat, b: Nat, t: String, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Bool.or(FSv.lead(a, t), FSv.lead(b, t)) == FSv.lead(a, t) : Bool}:
   match a b t:
     case 0n _ _:
@@ -396,7 +347,6 @@ def sv_lead_mono(a: Nat, b: Nat, t: String, h: {Nat.is_le(a, b) == True{} : Bool
     case 1n++p 1n++q SCon{c, +u}:
       sv_and_dup(FSv.digit(c), FSv.lead(p, u), FSv.lead(q, u), sv_lead_mono(p, q, u, h))
 
-# a or (b or g) is a or g when b adds nothing to a
 def sv_or_absorb(a: Bool, b: Bool, g: Bool, h: {Bool.or(a, b) == a : Bool}) -> {Bool.or(a, Bool.or(b, g)) == Bool.or(a, g) : Bool}:
   match a:
     case True{}:
@@ -412,7 +362,6 @@ def sv_or_dup(a: Bool, g: Bool) -> {Bool.or(a, Bool.or(a, g)) == Bool.or(a, g) :
     case False{}:
       {==}
 
-# a run of 7 digits at the start is a run of 7 digits somewhere
 def sv_lead7_long(t: String) -> {Bool.or(FSv.lead(7n, t), FSv.long(t)) == FSv.long(t) : Bool}:
   match t:
     case SNil{}:
@@ -431,11 +380,9 @@ def sv_le_down(k: Nat, n: Nat, h: {Nat.is_le(1n+k, n) == True{} : Bool}) -> {Nat
     case 1n+p 1n+q:
       sv_le_down(p, q, h)
 
-# after a char that is no digit the count starts again at 7
 def sv_go.off(+t: String, ih6: {Semver.seven_spec.go(Semver.seven_spec.marks(t), 7n) == Bool.or(FSv.lead(7n, t), FSv.long(t)) : Bool}) -> {Semver.seven_spec.go(Semver.seven_spec.marks(t), 7n) == FSv.long(t) : Bool}:
   Equal.trans(Bool, Semver.seven_spec.go(Semver.seven_spec.marks(t), 7n), Bool.or(FSv.lead(7n, t), FSv.long(t)), FSv.long(t), ih6, sv_lead7_long(t))
 
-# the count needs one more digit: a digit ends the run of 7
 def sv_go.one(y: Sv.Sym, +t: String, ih6: {Semver.seven_spec.go(Semver.seven_spec.marks(t), 7n) == Bool.or(FSv.lead(7n, t), FSv.long(t)) : Bool}) -> {Semver.seven_spec.go(Semver.digit_spec.of(y) <> Semver.seven_spec.marks(t), 1n) == Bool.or(Bool.and(FSv.digit.of(y), FSv.lead(0n, t)), Bool.or(Bool.and(FSv.digit.of(y), FSv.lead(6n, t)), FSv.long(t))) : Bool}:
   match y:
     case Sv.Digit{d}:
@@ -445,7 +392,6 @@ def sv_go.one(y: Sv.Sym, +t: String, ih6: {Semver.seven_spec.go(Semver.seven_spe
     case Sv.Other{}:
       sv_go.off(t, ih6)
 
-# the count needs 2 + k more digits (k <= 5): a digit takes one off
 def sv_go.more(y: Sv.Sym, +t: String, +k: Nat, hk: {Nat.is_le(1n+k, 6n) == True{} : Bool}, ih6: {Semver.seven_spec.go(Semver.seven_spec.marks(t), 7n) == Bool.or(FSv.lead(7n, t), FSv.long(t)) : Bool}, ihk: {Semver.seven_spec.go(Semver.seven_spec.marks(t), 1n+k) == Bool.or(FSv.lead(1n+k, t), FSv.long(t)) : Bool}) -> {Semver.seven_spec.go(Semver.digit_spec.of(y) <> Semver.seven_spec.marks(t), 2n+k) == Bool.or(Bool.and(FSv.digit.of(y), FSv.lead(1n+k, t)), Bool.or(Bool.and(FSv.digit.of(y), FSv.lead(6n, t)), FSv.long(t))) : Bool}:
   match y:
     case Sv.Digit{d}:
@@ -455,8 +401,6 @@ def sv_go.more(y: Sv.Sym, +t: String, +k: Nat, hk: {Nat.is_le(1n+k, 6n) == True{
     case Sv.Other{}:
       sv_go.off(t, ih6)
 
-# the count scan with 1 + m digits still needed (m <= 6) answers whether
-# s starts with 1 + m digits or holds 7 digits in a row anywhere
 def sv_go(s: String, m: Nat, +hm: {Nat.is_le(m, 6n) == True{} : Bool}) -> {Semver.seven_spec.go(Semver.seven_spec.marks(s), 1n+m) == Bool.or(FSv.lead(1n+m, s), FSv.long(s)) : Bool}:
   match s m:
     case SNil{} _:
@@ -466,12 +410,9 @@ def sv_go(s: String, m: Nat, +hm: {Nat.is_le(m, 6n) == True{} : Bool}) -> {Semve
     case SCon{c, +t} 1n++k:
       sv_go.more(Sv.Sym.of(c), t, k, hm, sv_go(t, 6n, {==}), sv_go(t, k, sv_le_down(k, 6n, hm)))
 
-# the code's guard (some run holds more than digits() digits) is the
-# spec's count scan from 7
 def sv_long(+s: String) -> {FSv.long(s) == Semver.seven_spec(s) : Bool}:
   Equal.sym(Bool, Semver.seven_spec(s), FSv.long(s), Equal.trans(Bool, Semver.seven_spec.go(Semver.seven_spec.marks(s), 7n), Bool.or(FSv.lead(7n, s), FSv.long(s)), FSv.long(s), sv_go(s, 6n, {==}), sv_lead7_long(s)))
 
-# not a and not b is not (a or b)
 def sv_dm(a: Bool, -b: Bool) -> {Bool.and(Bool.not(a), Bool.not(b)) == Bool.not(Bool.or(a, b)) : Bool}:
   match a:
     case True{}:
@@ -509,7 +450,6 @@ def sv_req_series(+w: String, +r: String) -> {FSv.short.req(FSv.QSeries{w, r}) =
   %Equal.sym(Bool, FSv.short(w), Bool.not(Semver.seven_spec(w)), sv_short(w)) : {Bool.and(_, Bool.not(Semver.seven_spec(r))) == Bool.not(Bool.or(Semver.seven_spec(w), Semver.seven_spec(r))) : Bool}
   sv_dm(Semver.seven_spec(w), Semver.seven_spec(r))
 
-# a guard that is not of a False/True premise
 def sv_not_false(-a: Bool, -x: Bool, e: {a == Bool.not(x) : Bool}, h: {x == False{} : Bool}) -> {a == True{} : Bool}:
   %h : {a == Bool.not(_) : Bool}
   e
@@ -518,11 +458,6 @@ def sv_not_true(-a: Bool, -x: Bool, e: {a == Bool.not(x) : Bool}, h: {x == True{
   %h : {a == Bool.not(_) : Bool}
   e
 
-# The release question's reply
-# ----------------------------
-
-# a release question that fits, with no 7-digit run, answers what
-# release.put answers for the model's release
 def svr.reply(+c: String, +ts: List<&2, String>, +fit: {Semver.release_fits(c, ts) == True{} : Bool}, few: {Bool.or(Semver.seven_spec(c), Semver.seven_tags(ts)) == False{} : Bool}, -R: String, h: {FSv.release.put(Sv.Rel.release(c, ts), c, ts) == R : String}) -> {FSv.ffi(Semver.spell_release(c, ts)) == R : String}:
   %Equal.sym(Wr.Dec<FSv.Req>, FSv.get_req(Semver.spell_release(c, ts)), Wr.Got{FSv.QRelease{c, ts}, ""}, sv_dec_release(c, ts, fit)) : {FSv.ffi.got(_) == R : String}
   %Equal.sym(Bool, FSv.short.req(FSv.QRelease{c, ts}), True{}, sv_not_false(FSv.short.req(FSv.QRelease{c, ts}), Bool.or(Semver.seven_spec(c), Semver.seven_tags(ts)), sv_req_release(c, ts), few)) : {FSv.ffi.short(FSv.QRelease{c, ts}, _) == R : String}
@@ -546,10 +481,6 @@ def sv_series(r: Maybe<&2, Sv.Ver>, w: Maybe<&2, Sv.Ver>) -> {Wr.put_nat(FSv.ser
         case Some{s}:
           sv_series_in(Sv.Ver.in_series(s, v))
 
-# Exactness
-# ---------
-
-# what the item loop's answer says about its input s (m + 1 items)
 def sv_pl(s: String, m: Nat, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -568,7 +499,6 @@ def sv_list_step(-s: String, +x: String, +s3: String, -k: Nat, ex: {s == Wr.put_
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only items that are encodings
 def sv_list_spec(m: Nat, cur: Wr.Dec<String>, +s: String, er: {Wr.get_str(s) == cur : Wr.Dec<String>}) ->
   sv_pl(s, m, Wr.get_list.go(~String, ~Wr.get_str, m, cur)):
   match m cur:
@@ -582,7 +512,6 @@ def sv_list_spec(m: Nat, cur: Wr.Dec<String>, +s: String, er: {Wr.get_str(s) == 
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list decoder answer says about its input s
 def sv_pls(s: String, d: Wr.Dec<List<&2, String>>) -> Type:
   match d:
     case Wr.Got{xs, r}:
@@ -619,13 +548,9 @@ def sv_list_top(+s: String, r: Wr.Dec<Nat>, er: {Wr.get_nat(s) == r : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# a decoded list of strings is exactly its encoding
 def sv_tags_ex(+s: String, -xs: List<&2, String>, -rest: String, h: {Wr.get_list(~String, ~Wr.get_str, s) == Wr.Got{xs, rest} : Wr.Dec<List<&2, String>>}) -> {s == Semver.spell_tags(xs, rest) : String}:
   %h : sv_pls(s, _)
   sv_list_top(s, Wr.get_nat(s), {==})
-
-# The witness
-# -----------
 
 def sv_ex_rel(-s: String, -c: String, -s2: String, -ts: List<&2, String>, e2: {s2 == Semver.spell_tags(ts, "") : String}, es: {s == Wr.put_nat(0n, Wr.put_str(c, s2)) : String}) -> {s == Semver.spell_release(c, ts) : String}:
   %e2 : {s == Wr.put_nat(0n, Wr.put_str(c, _)) : String}
@@ -642,7 +567,6 @@ def sv_ex_tags(+s: String, +c: String, +s2: String, d: Wr.Dec<List<&2, String>>,
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
-# s is the tag t, then s1, and s1 is x
 def sv_ex_sub(-s: String, -s1: String, -x: String, e1: {s1 == x : String}, es: {s == Wr.put_nat(0n, s1) : String}) -> {s == Wr.put_nat(0n, x) : String}:
   %e1 : {s == Wr.put_nat(0n, _) : String}
   es
@@ -681,7 +605,6 @@ def sv_ex_ser_str(+s: String, +s1: String, d: Wr.Dec<String>, ed: {Wr.get_str(s1
     case Wr.Bad{}:
       LLogicLogic.absurd_true(Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>, ok)
 
-# a reply that is no error comes from a spelled request
 def sv_ex_top(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FSv.ffi.got(FSv.get_req.start(d))) == False{} : Bool}) -> Sigma<&1, &1, FSv.Req, q => {s == Semver.spell_req(q) : String}>:
   match d:
     case Wr.Got{+t, +s1}:

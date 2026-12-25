@@ -8,54 +8,40 @@ use tokio::io::AsyncWriteExt;
 use super::{existing, UndoError};
 use crate::workspace_snapshot::git::git_command;
 
-/// A file above this size is held back: not snapshotted, never touched.
 pub(crate) const FILE_CAP_BYTES: u64 = 16 * 1024 * 1024;
 
-/// A workspace with more files than this is not snapshotted.
 pub(crate) const MAX_FILES: usize = 200_000;
 
 const TURNS: &str = "refs/eukhe/turns/";
 const BASE: &str = "refs/eukhe/base/";
 const HELD: &str = "refs/eukhe/held/";
 
-/// The directory, in the shadow git dir, of the turns whose snapshot
-/// failed.
 const LOST: &str = "lost";
 
-/// The file, in [`LOST`], of a store that a turn start could not read.
 const UNREAD: &str = "unread";
 
-/// The directory, in the shadow git dir, of the root run each turn
-/// starts (its number, in decimal).
 const RUNS: &str = "runs";
 
-/// What the store holds: the snapshots, and why each turn that has none
-/// lacks it.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub(crate) struct Loaded {
   pub state: Snapshots,
   pub lost: BTreeMap<u64, String>,
 }
 
-/// The excludes every snapshot adds to the workspace's own.
 const OWN_EXCLUDES: &str = ".git\n.eukhe\n";
 
-/// A tree of the workspace and the paths it held back (over the size cap,
-/// nested repositories as `dir/`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Taken {
   pub tree: String,
   pub held: BTreeSet<String>,
 }
 
-/// One path's entry in a tree: its mode and object.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) struct Blob {
   pub mode: String,
   pub oid: String,
 }
 
-/// A path that differs between two trees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Change {
   pub path: String,
@@ -63,19 +49,14 @@ pub(crate) struct Change {
   pub now: Option<Blob>,
 }
 
-/// The shadow git dir of one session and its workspace.
 #[derive(Debug, Clone)]
 pub(crate) struct Store {
   git_dir: PathBuf,
   workspace: PathBuf,
-  /// The exclude lines of this store: [`OWN_EXCLUDES`], then each of
-  /// eukhe's own directories that lies in the workspace.
   excludes: String,
 }
 
 impl Store {
-  /// The store in `git_dir` of `workspace`, never taking `state` (eukhe's
-  /// own directories: the agent dir, the work root) where they lie in it.
   pub(crate) fn new(git_dir: PathBuf, workspace: PathBuf, state: &[PathBuf]) -> Self {
     let excludes = std::iter::once(OWN_EXCLUDES.to_owned())
       .chain(
@@ -97,13 +78,10 @@ impl Store {
     &self.workspace
   }
 
-  /// `git args` on the shadow git dir and the workspace, every path
-  /// taken literally.
   async fn git(&self, args: &[&str], input: Option<Vec<u8>>) -> Result<Vec<u8>, UndoError> {
     self.git_with(&["--literal-pathspecs"], args, input).await
   }
 
-  /// `git flags args` on the shadow git dir and the workspace.
   async fn git_with(
     &self,
     flags: &[&str],
@@ -118,7 +96,6 @@ impl Store {
     run(git_command(&all, &self.workspace), args, input).await
   }
 
-  /// Create the shadow git dir (private) when it is missing.
   async fn ensure(&self) -> Result<(), UndoError> {
     if self.git_dir.join("HEAD").is_file() {
       return Ok(());
@@ -144,8 +121,6 @@ impl Store {
     Ok(())
   }
 
-  /// The shadow repository's excludes: its own, then the workspace's
-  /// `.git/info/exclude`.
   fn write_excludes(&self) -> Result<(), UndoError> {
     let workspace_excludes =
       std::fs::read_to_string(self.workspace.join(".git/info/exclude")).unwrap_or_default();
@@ -158,7 +133,6 @@ impl Store {
     Ok(())
   }
 
-  /// Snapshot the workspace as it is now: its tree and what it held back.
   pub(crate) async fn take(&self) -> Result<Taken, UndoError> {
     self.ensure().await?;
     self.write_excludes()?;
@@ -209,7 +183,6 @@ impl Store {
     Ok(nul_split(&listed).collect())
   }
 
-  /// Keep `taken` as the snapshot of `turn`.
   pub(crate) async fn keep(&self, turn: u64, taken: &Taken) -> Result<(), UndoError> {
     let held = text(
       &self
@@ -225,7 +198,6 @@ impl Store {
       .await
   }
 
-  /// Keep the snapshot of `turn` as the session's first.
   pub(crate) async fn keep_base(&self, turn: u64, tree: &str) -> Result<(), UndoError> {
     self.update_ref(&format!("{BASE}{turn}"), tree).await
   }
@@ -234,14 +206,7 @@ impl Store {
     self.git(&["update-ref", name, oid], None).await.map(drop)
   }
 
-  /// The snapshots the refs and the lost turns hold: the live turns,
-  /// newest first, and the session's first turn. An empty state before
-  /// the first turn.
-  ///
   /// # Errors
-  ///
-  /// [`UndoError::Unread`] once a turn start could not read the store;
-  /// git or file IO failed.
   pub(crate) async fn load(&self) -> Result<Loaded, UndoError> {
     let lost = self.lost()?;
     let (mut live, mut base) = (Vec::new(), Vec::new());
@@ -263,8 +228,6 @@ impl Store {
       live = turn_of(TURNS);
       base = turn_of(BASE);
     }
-    // A lost turn is never undone (its /undo is refused), so it is
-    // live; the first turn may be one.
     let extra: Vec<u64> = lost
       .keys()
       .copied()
@@ -281,7 +244,6 @@ impl Store {
     })
   }
 
-  /// The turns whose snapshot failed, and why.
   fn lost(&self) -> Result<BTreeMap<u64, String>, UndoError> {
     let Some(entries) = existing(std::fs::read_dir(self.git_dir.join(LOST)))? else {
       return Ok(BTreeMap::new());
@@ -302,12 +264,7 @@ impl Store {
     Ok(lost)
   }
 
-  /// Record that the snapshot of `turn` failed with `reason` (`None`: the
-  /// store could not be read, so the turn's number is unknown).
-  ///
   /// # Errors
-  ///
-  /// The record cannot be written.
   pub(crate) fn lose(&self, turn: Option<u64>, reason: &str) -> Result<(), UndoError> {
     let dir = self.git_dir.join(LOST);
     crate::platform::perms::create_dir_all_private(&dir)?;
@@ -316,11 +273,7 @@ impl Store {
     Ok(())
   }
 
-  /// Record that `turn` starts the root session's run `run`.
-  ///
   /// # Errors
-  ///
-  /// The record cannot be written.
   pub(crate) fn keep_run(&self, turn: u64, run: u64) -> Result<(), UndoError> {
     let dir = self.git_dir.join(RUNS);
     crate::platform::perms::create_dir_all_private(&dir)?;
@@ -328,12 +281,7 @@ impl Store {
     Ok(())
   }
 
-  /// The root run `turn` starts; `None` when the store has no record of
-  /// it (a snapshot kept before runs were recorded).
-  ///
   /// # Errors
-  ///
-  /// The record cannot be read, or holds no number.
   pub(crate) fn run_of(&self, turn: u64) -> Result<Option<u64>, UndoError> {
     let path = self.git_dir.join(RUNS).join(turn.to_string());
     let Some(run) = existing(std::fs::read_to_string(path))? else {
@@ -347,8 +295,6 @@ impl Store {
     })
   }
 
-  /// Delete the refs and run records of the turns `old` has and `new`
-  /// does not.
   pub(crate) async fn forget(&self, old: &Snapshots, new: &Snapshots) -> Result<(), UndoError> {
     for turn in old.live.iter().filter(|turn| !new.live.contains(turn)) {
       self
@@ -366,8 +312,6 @@ impl Store {
     Ok(())
   }
 
-  /// The tree and held paths of the snapshot of `turn`: a live one, else
-  /// the session's first.
   pub(crate) async fn snapshot(&self, turn: u64) -> Result<Taken, UndoError> {
     let tree = if let Ok(tree) = self.resolve(&format!("{TURNS}{turn}")).await {
       tree
@@ -390,7 +334,6 @@ impl Store {
     ))
   }
 
-  /// The paths that differ between the trees `before` and `now`.
   pub(crate) async fn changes(&self, before: &str, now: &str) -> Result<Vec<Change>, UndoError> {
     let out = self
       .git(
@@ -401,13 +344,10 @@ impl Store {
     parse_diff_tree(&out)
   }
 
-  /// Which of `paths` the workspace's ignore rules ignore now.
   pub(crate) async fn ignored(&self, paths: Vec<&String>) -> Result<BTreeSet<String>, UndoError> {
     if paths.is_empty() {
       return Ok(BTreeSet::new());
     }
-    // check-ignore takes its paths as they are and refuses pathspec
-    // magic, so no --literal-pathspecs.
     let out = self
       .git_with(
         &[],
@@ -417,7 +357,6 @@ impl Store {
       .await;
     match out {
       Ok(out) => Ok(nul_split(&out).collect()),
-      // check-ignore exits 1 when it ignores none of them.
       Err(UndoError::Git {
         status: Some(1), ..
       }) => Ok(BTreeSet::new()),
@@ -425,7 +364,6 @@ impl Store {
     }
   }
 
-  /// The unified diff from `before` to `now` over `paths`.
   pub(crate) async fn unified(
     &self,
     before: &str,
@@ -450,14 +388,11 @@ impl Store {
     Ok(String::from_utf8_lossy(&self.git(&args, None).await?).into_owned())
   }
 
-  /// The content of the object `oid`.
   pub(crate) async fn blob(&self, oid: &str) -> Result<Vec<u8>, UndoError> {
     self.git(&["cat-file", "blob", oid], None).await
   }
 }
 
-/// The candidates of a snapshot, sorted: the paths it takes, the paths it
-/// drops from the index (gone, ignored, held back) and the held ones.
 struct Sorted {
   keep: Vec<String>,
   drop: Vec<String>,
@@ -476,7 +411,6 @@ fn sort_candidates(
   };
   for path in candidates {
     if path.ends_with('/') {
-      // A nested repository: git lists its directory.
       sorted.held.insert(path);
       continue;
     }
@@ -500,8 +434,6 @@ fn sort_candidates(
   sorted
 }
 
-/// Parse `git diff-tree -r -z` records:
-/// `:<old mode> <new mode> <old oid> <new oid> <status>\0<path>\0`.
 fn parse_diff_tree(out: &[u8]) -> Result<Vec<Change>, UndoError> {
   let mut fields = out.split(|b| *b == 0).filter(|f| !f.is_empty());
   let mut changes = Vec::new();
@@ -568,8 +500,6 @@ async fn run(
     .stderr(Stdio::piped())
     .kill_on_drop(true);
   let mut child = command.spawn()?;
-  // The input is written beside the reads: a child that answers while it
-  // reads (check-ignore) would block on a full pipe otherwise.
   let stdin = child.stdin.take();
   let feed = tokio::spawn(async move {
     if let (Some(mut stdin), Some(input)) = (stdin, input) {

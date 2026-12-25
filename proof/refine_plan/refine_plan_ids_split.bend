@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW refine_plan_ids_split
-#
-# PROOF: induction on xs.
-
 import Base
 import ../../bend/refine_plan.bend as Rp
 import ../../laws/refine_plan/model.bend as RefinePlan

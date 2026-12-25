@@ -1,33 +1,10 @@
 use super::*;
 
-/// A wire offset no kernel socket buffer reaches: a blocked writer has
-/// handed the kernel at most its socket buffers plus one partial line
-/// (the defaults are far smaller - Linux ~208 KiB, macOS 8 KiB), so an
-/// event starting past this offset was queued in the supervisor behind
-/// the blocked write.
 const SOCKET_SLACK: usize = 1 << 20;
 
-/// The scripted answer's text blocks, and each block's length.
 const BLOCKS: usize = 40;
 const BLOCK_BYTES: usize = 2_000;
 
-/// A slow reader's `prompt_and_wait` reply trails every session event the
-/// turn emitted before it, even while the writer is backlogged: the worker
-/// writes a turn's frames before the reply on its own socket, and the
-/// per-client writer polls its session-event arm ahead of the response
-/// arm, so the reply cannot jump the events queued ahead of it.
-///
-/// The scripted faux provider streams one large response of
-/// [`BLOCKS`] text blocks, so a client that reads nothing blocks the
-/// writer mid-turn. A block's end goes out at once, never coalesced, with
-/// the message so far: the turn's wire volume has a floor that no flush
-/// timing lowers. A second connection's `wait_for_idle` answer is the
-/// readiness signal. The precondition: a blocked writer can have handed
-/// the kernel only its socket buffers plus one partial line, so a
-/// pre-reply session event at a wire offset past [`SOCKET_SLACK`] was
-/// still queued in the supervisor when `wait_for_idle` answered; the test
-/// asserts a minimum count of those, so a turn too small to build a queue
-/// fails loudly.
 #[test]
 fn slow_client_reads_turn_events_before_the_reply() {
   let dir = tempfile::TempDir::new().expect("temp dir");

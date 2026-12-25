@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tui_paints_bound
-# A role has a color in the table exactly when its index is below the
-# table's length (pb.has, induction on the table); then induction on the
-# roles.
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/tui_color.bend as TC

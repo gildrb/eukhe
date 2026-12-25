@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW trust_withheld_exact
-# Key by key, from any warning so far: a key that applies adds nothing, a
-# withheld one adds its rule's name unless named before (an induction on
-# the keys, over every warning so far).
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
@@ -38,7 +33,6 @@ def pwe.hit(+t: Cf.Trust, h: Cf.Hit, rest: List<&2, Cf.PKey>, +acc: List<&2, Str
       %LA.pcf.applies(t, s) : {Cf.withheld.go(t, rest, Cf.withheld.add(Cf.applies(t, s), n, acc)) == Config.cf_once(Config.cf_names.put(_, n, ns), acc) : List<&2, String>}
       pwe.add(Cf.applies(t, s), t, rest, n, acc, ns, ih)
 
-# the warning so far is acc: the names follow, each once
 def pwe.go(+t: Cf.Trust, ks: List<&2, Cf.PKey>, +acc: List<&2, String>) -> {Cf.withheld.go(t, ks, acc) == Config.cf_once(Config.cf_names(t, ks), acc) : List<&2, String>}:
   match ks:
     case Nil{}:

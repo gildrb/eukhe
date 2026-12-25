@@ -2,7 +2,6 @@ use eukhe_ai::auth::oauth::oauth_identity;
 use eukhe_ai::auth::OAuthCredential;
 use serde_json::{Map, Value};
 
-/// A credential's `type`: the two this file reads, or another.
 #[derive(serde::Deserialize, Clone, Copy, PartialEq, Eq)]
 #[serde(rename_all = "snake_case")]
 enum CredentialKind {
@@ -12,36 +11,25 @@ enum CredentialKind {
   Other,
 }
 
-/// The `type` of `credential`; `None` when absent or not a string.
 fn credential_kind(credential: &Map<String, Value>) -> Option<CredentialKind> {
   credential
     .get("type")
     .and_then(|kind| <CredentialKind as serde::Deserialize>::deserialize(kind).ok())
 }
 
-/// The key of a provider entry's account list.
 const ACCOUNTS: &str = "accounts";
-/// The key of an account's identity.
 const IDENTITY: &str = "identity";
-/// The key of the reset of an account's usage limit (epoch ms).
 const LIMITED_UNTIL: &str = "limitedUntil";
-/// The entries of MCP servers: one credential each, never accounts.
 const MCP_PREFIX: &str = "mcp:";
 
-/// One login of a provider.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Account {
-  /// Who the login signs in as; empty when the login names no one.
   pub identity: String,
-  /// The reset of the usage limit the account last hit (epoch ms).
   pub limited_until_ms: Option<u64>,
-  /// The credential: the stored object without the account's own keys.
   pub credential: Map<String, Value>,
 }
 
 impl Account {
-  /// The account of `credential`, a login of `provider`, named by its
-  /// identity ([`identity_of`]).
   #[must_use]
   pub fn new(provider: &str, credential: Map<String, Value>) -> Self {
     Self {
@@ -51,8 +39,6 @@ impl Account {
     }
   }
 
-  /// How a list names the account: its identity, else `account <place>`
-  /// (from 1).
   #[must_use]
   pub fn label(&self, place: usize) -> String {
     if self.identity.is_empty() {
@@ -74,8 +60,6 @@ impl Account {
   }
 }
 
-/// Which account of a provider: its place in the list (from 1) or its
-/// identity.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AccountSelector {
   Place(usize),
@@ -83,7 +67,6 @@ pub enum AccountSelector {
 }
 
 impl AccountSelector {
-  /// A place when `text` is a number, else an identity.
   #[must_use]
   pub fn parse(text: &str) -> Self {
     if let Ok(place) = text.trim().parse::<usize>() {
@@ -93,7 +76,6 @@ impl AccountSelector {
     }
   }
 
-  /// The index of the account it names among `accounts`.
   #[must_use]
   pub fn index(&self, accounts: &[Account]) -> Option<usize> {
     match self {
@@ -105,9 +87,6 @@ impl AccountSelector {
   }
 }
 
-/// The identity of a credential of `provider`: the subscription login's
-/// email and organization ([`oauth_identity`]), the end of an
-/// API key (`key ...<last 6>`), empty otherwise.
 #[must_use]
 pub fn identity_of(provider: &str, credential: &Map<String, Value>) -> String {
   match credential_kind(credential) {
@@ -121,7 +100,6 @@ pub fn identity_of(provider: &str, credential: &Map<String, Value>) -> String {
   }
 }
 
-/// `key ...<last 6>` of an API key; a key of 11 chars or fewer is `key`.
 fn key_identity(key: &str) -> String {
   let chars: Vec<char> = key.chars().collect();
   if chars.len() <= 11 {
@@ -134,9 +112,6 @@ fn key_identity(key: &str) -> String {
   }
 }
 
-/// The accounts of a provider entry, in order: the account list, or the
-/// one credential an entry written before accounts holds. An entry of
-/// neither shape has none.
 #[must_use]
 pub fn accounts_of(provider: &str, entry: &Value) -> Vec<Account> {
   let Some(object) = entry.as_object() else {
@@ -170,7 +145,6 @@ pub fn accounts_of(provider: &str, entry: &Value) -> Vec<Account> {
   }
 }
 
-/// A provider entry holding `accounts`.
 #[must_use]
 pub fn entry_of(accounts: &[Account]) -> Value {
   let mut entry = Map::new();
@@ -181,8 +155,6 @@ pub fn entry_of(accounts: &[Account]) -> Value {
   Value::Object(entry)
 }
 
-/// `accounts` with `account` added: in place of the account of the same
-/// identity (a login again as the same account), else last.
 #[must_use]
 pub fn with_account(mut accounts: Vec<Account>, account: Account) -> Vec<Account> {
   if let Some(at) = accounts
@@ -196,9 +168,6 @@ pub fn with_account(mut accounts: Vec<Account>, account: Account) -> Vec<Account
   accounts
 }
 
-/// `accounts` with the credential of the account `identity` replaced (a
-/// refresh); the account keeps its place, identity and limit. Unchanged
-/// when no account has that identity.
 #[must_use]
 pub fn with_credential(
   mut accounts: Vec<Account>,
@@ -214,7 +183,6 @@ pub fn with_credential(
   accounts
 }
 
-/// `accounts` with the account `identity` limited until `until_ms`.
 #[must_use]
 pub fn with_limit(mut accounts: Vec<Account>, identity: &str, until_ms: u64) -> Vec<Account> {
   if let Some(account) = accounts
@@ -226,8 +194,6 @@ pub fn with_limit(mut accounts: Vec<Account>, identity: &str, until_ms: u64) -> 
   accounts
 }
 
-/// The entries of `document` written before accounts (one credential of
-/// a provider), each rewritten as a one-account list. MCP entries stay.
 #[must_use]
 pub fn migrated_entries(document: &Map<String, Value>) -> Vec<(String, Value)> {
   document
@@ -245,7 +211,6 @@ pub fn migrated_entries(document: &Map<String, Value>) -> Vec<(String, Value)> {
     .collect()
 }
 
-/// Whether `provider` keeps accounts (every provider but an MCP server).
 #[must_use]
 pub fn keeps_accounts(provider: &str) -> bool {
   !provider.starts_with(MCP_PREFIX)

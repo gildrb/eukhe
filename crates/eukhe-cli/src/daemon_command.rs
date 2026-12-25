@@ -25,15 +25,11 @@ use crate::daemon_session_list::{
 };
 use crate::public_command::usage_error;
 
-/// Parsed arguments for one daemon client command.
 #[derive(Debug)]
 struct ParsedDaemonCommand {
   socket_path: PathBuf,
   json: bool,
   positionals: Vec<String>,
-  /// `--help`/`-h` becomes the internal no-op `help` command, exactly like
-  /// the TS `runDaemonClientCommand` fallthrough. The public router
-  /// intercepts help requests before this layer.
   help: bool,
 }
 
@@ -79,12 +75,8 @@ pub(crate) fn run_daemon_command(command: &str, args: &[String]) -> Result<Optio
   Ok(None)
 }
 
-/// The CLI's hello budget: TS `waitForHello` waits 3s; 15s lets daemons busy
-/// loading large sessions still greet.
 pub(crate) const HELLO_TIMEOUT_MS: u64 = 15_000;
 
-/// A daemon connection for the synchronous commands: requests block on the
-/// connection's own current-thread runtime.
 struct Daemon {
   runtime: tokio::runtime::Runtime,
   client: DaemonClient,
@@ -104,7 +96,6 @@ impl Daemon {
     })
   }
 
-  /// `requireSuccess`: surface the daemon's error text before rendering.
   fn request(&mut self, command: DaemonCommand) -> Result<DaemonResponse> {
     let response = self.runtime.block_on(request(
       &self.client,
@@ -122,7 +113,6 @@ impl Daemon {
     Ok(self.request(command)?.data.unwrap_or(Value::Null))
   }
 
-  /// Most commands emit the raw payload in JSON mode, without interpreting it.
   fn render(
     &mut self,
     command: DaemonCommand,
@@ -134,8 +124,6 @@ impl Daemon {
       .and_then(|data| if json { print_json(&data) } else { text(data) })
   }
 
-  /// Both schedule changes use the daemon's job id if present; JSON
-  /// still prints the untouched reply.
   fn render_job(
     &mut self,
     command: DaemonCommand,
@@ -150,9 +138,6 @@ impl Daemon {
   }
 }
 
-/// A [`DaemonClient::connect_probe`] failure in the CLI's words: Node's
-/// `connect` text for an unreachable socket, and the daemon log path on
-/// every endpoint failure.
 pub(crate) fn connect_error(error: anyhow::Error, socket_path: &Path) -> anyhow::Error {
   if is_daemon_timeout(&error) {
     return anyhow!(
@@ -179,9 +164,6 @@ pub(crate) fn connect_error(error: anyhow::Error, socket_path: &Path) -> anyhow:
   closed_error(None, socket_path)
 }
 
-/// One request in the CLI's words: daemons older than this protocol are
-/// refused before sending, and timeouts and closes name the command, the
-/// daemon's closing reason, and the daemon log.
 pub(crate) async fn request(
   client: &DaemonClient,
   events: &mut UnboundedReceiver<DaemonClientEvent>,
@@ -236,7 +218,6 @@ fn daemon_log_path(socket_path: &Path) -> PathBuf {
   eukhe_daemon::paths::daemon_log_path(socket_path, &crate::config::get_agent_dir())
 }
 
-/// `Socket: <path>. Daemon log: <log path>.` (TS `daemonEndpointDetails`).
 fn endpoint_details(socket_path: &Path) -> String {
   format!(
     "Socket: {}. Daemon log: {}.",
@@ -245,8 +226,6 @@ fn endpoint_details(socket_path: &Path) -> String {
   )
 }
 
-/// Node's `connect` error text for the same failure (`connect ENOENT
-/// <path>` and friends).
 fn node_connect_error(error: &std::io::Error, socket_path: &Path) -> String {
   const CODES: [(std::io::ErrorKind, &str); 3] = [
     (std::io::ErrorKind::NotFound, "ENOENT"),
@@ -260,9 +239,6 @@ fn node_connect_error(error: &std::io::Error, socket_path: &Path) -> String {
     .unwrap_or_else(|| error.to_string())
 }
 
-/// Port of `parseDaemonClientCommand`: option scanning with `--` passthrough
-/// semantics (`send`/`cron` keep the separator as an operand, the others
-/// consume it). The command name is fixed by the public router.
 fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCommand> {
   let mut parsed = ParsedDaemonCommand {
     socket_path: eukhe_client::paths::resolve_daemon_socket_path(None),
@@ -273,7 +249,6 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
   let mut args = args.iter();
   while let Some(arg) = args.next() {
     match arg.as_str() {
-      // send/cron parse `--` themselves as an end-of-flags separator.
       "--" => {
         if matches!(command, "cron" | "send") {
           parsed.positionals.push(arg.clone());
@@ -298,7 +273,6 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
   Ok(parsed)
 }
 
-/// `normalizeSocketPath`: lexically resolve against the current directory.
 fn normalize_socket_path(value: &str) -> PathBuf {
   let path = Path::new(value);
   if path.is_absolute() {
@@ -314,7 +288,6 @@ fn print_json(value: &Value) -> Result<()> {
   crate::json_out::print_json_document(value)
 }
 
-/// `requireActiveSessionId`: the first operand.
 fn require_active_session_id(args: &[String]) -> Result<String> {
   let Some(id) = args.first().cloned() else {
     return Err(usage_error("Missing agent id or name"));
@@ -322,8 +295,6 @@ fn require_active_session_id(args: &[String]) -> Result<String> {
   Ok(id)
 }
 
-/// `sessions` renders the same RPC as `list` as an operator table, or one
-/// compact JSON row per session (identity, status, model, timestamps, branch).
 fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> Result<()> {
   if let Some(arg) = args
     .iter()
@@ -390,20 +361,15 @@ fn session_rows(data: &Value) -> Result<&[Value]> {
   Ok(sessions)
 }
 
-/// Whether `id` or the row's `sessionId` satisfies `test`.
 fn row_id_matches(row: &Value, id: &str, test: impl Fn(&str) -> bool) -> bool {
   test(id) || string_field(row, "sessionId").is_some_and(test)
 }
 
-/// `resolveLiveSessionSelector`: match a name/id/session-id selector against
-/// the live session list, with unambiguous hex-suffix fallback.
 fn resolve_live_session_selector(client: &mut Daemon, selector: Option<&str>) -> Result<String> {
   let data = client.data(list_command(Some(false)))?;
   let mut sessions = session_rows(&data)?
     .iter()
     .filter_map(|row| string_field(row, "activeSessionId").map(|id| (id, row)));
-  // With no selector every live agent is a candidate. Only pay for
-  // normalized suffixes when an explicit selector had no exact match.
   let (first, second) = if let Some(selector) = selector {
     let mut exact = sessions.clone().filter(|(id, row)| {
       row_id_matches(row, id, |id| id == selector)
@@ -439,8 +405,6 @@ fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     active_session_id,
     rest: serde_json::Map::new(),
   })?;
-  // A `--json` run echoes whatever the daemon sent (the raw payload, or
-  // the whole frame when there is none); only a text run interprets it.
   if json {
     return response
       .data
@@ -468,8 +432,6 @@ fn run_kill(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   Ok(())
 }
 
-/// The response as the TS wire shape (`data ?? response` prints the frame the
-/// daemon sent, including the `type` tag the typed struct does not carry).
 fn response_value(response: &DaemonResponse) -> Value {
   let mut value = json!({
       "type": "response",
@@ -509,8 +471,6 @@ fn run_rename(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   })
 }
 
-/// `state [<agent>] [--since <cursor>] [--follow]` and `state rewind-plan
-/// <cursor> [<agent>]`: the session state tree of one live agent.
 fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let mut operands = args.iter().map(String::as_str).peekable();
   let rewind_target = operands
@@ -613,10 +573,6 @@ fn run_state(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   Ok(())
 }
 
-/// Print each `state_tree_update` of the subscribed session, from the
-/// cursor `have`: a frame the reply already covered is skipped, and an
-/// overlapping one prints only its records after `have`. Runs until the
-/// connection closes.
 fn follow_state_tree(
   client: &mut Daemon,
   active_session_id: &str,
@@ -677,8 +633,6 @@ fn follow_state_tree(
   }
 }
 
-/// Records as `eukhe state --since` prints them: `cursor <to> (from
-/// <from>)`, then one line per change.
 fn state_records_lines(from: u64, to: u64, records: &[StateTreeRecord]) -> Vec<String> {
   let mut lines = vec![format!("cursor {to} (from {from})")];
   for record in records {
@@ -693,12 +647,8 @@ fn state_records_lines(from: u64, to: u64, records: &[StateTreeRecord]) -> Vec<S
   lines
 }
 
-/// The snapshot as `eukhe state` prints it: the cursor, then each node as
-/// `<kind> <key>`, indented two spaces per level under its parent.
 fn state_snapshot_lines(snapshot: &StateTreeSnapshot) -> Vec<String> {
   let mut lines = vec![format!("cursor {}", snapshot.cursor)];
-  // Parents come before their children in id order. Depth belongs to the
-  // traversal, not the sibling group: top-level nodes are depth zero.
   let mut children: HashMap<u64, Vec<&StateTreeNode>> = HashMap::new();
   for node in &snapshot.nodes {
     children.entry(node.parent).or_default().push(node);
@@ -721,8 +671,6 @@ fn state_snapshot_lines(snapshot: &StateTreeSnapshot) -> Vec<String> {
   lines
 }
 
-/// One state tree change: `put <kind> <key> #<id> under #<parent>` or
-/// `del #<id>`.
 fn state_op_line(op: &StateTreeOp) -> String {
   match op {
     StateTreeOp::Put(node) => format!(
@@ -736,15 +684,12 @@ fn state_op_line(op: &StateTreeOp) -> String {
   }
 }
 
-/// What one `eukhe effects` run asks.
 #[derive(Debug, PartialEq, Eq)]
 struct EffectsRequest<'a> {
   selector: Option<&'a str>,
-  /// With no correction, `effects [<agent>]` lists the ledger.
   correction: Option<EffectCorrection<'a>>,
 }
 
-/// `effects resolve <id> <ran|not-run> [<agent>]`: correct one.
 #[derive(Debug, PartialEq, Eq)]
 struct EffectCorrection<'a> {
   effect_id: &'a str,
@@ -753,7 +698,6 @@ struct EffectCorrection<'a> {
 
 const EFFECTS_RESOLVE_USAGE: &str = "Usage: eukhe effects resolve <id> <ran|not-run> [<agent>]";
 
-/// Parse the `effects` operands (the options are gone already).
 fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
   let unknown = |operand: &str| usage_error(format!("Unknown effects operand: {operand}"));
   let (correction, operands) = if args.first().is_some_and(|first| first == "resolve") {
@@ -773,7 +717,6 @@ fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
       rest,
     )
   } else {
-    // The list form diagnoses the second operand before checking the first.
     if let Some(extra) = args.get(1) {
       return Err(unknown(extra));
     }
@@ -794,10 +737,6 @@ fn parse_effects_args(args: &[String]) -> Result<EffectsRequest<'_>> {
   })
 }
 
-/// `effects [<agent>]` and `effects resolve <id> <ran|not-run>
-/// [<agent>]`: the ledger of one live agent (the irreversible effects
-/// that ran, then the steps a restart treated as not run, when there are
-/// any), and an optional correction of one of those steps.
 fn run_effects(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   let request = parse_effects_args(args)?;
   let active_session_id = resolve_live_session_selector(client, request.selector)?;
@@ -823,8 +762,6 @@ fn run_effects(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
   })
 }
 
-/// `effects [<agent>]`: the agent's whole ledger (spec I7). JSON is
-/// `{"ran": [...], "unknown": [...]}`.
 fn list_effects(client: &mut Daemon, active_session_id: String, json: bool) -> Result<()> {
   let ran = client.data(DaemonCommand::GetRanEffects {
     id: None,
@@ -849,9 +786,6 @@ fn list_effects(client: &mut Daemon, active_session_id: String, json: bool) -> R
   Ok(())
 }
 
-/// The ledger as `eukhe effects` prints it: the irreversible effects that
-/// ran ([`ledger_text`]), then, when there are any, a blank line and the
-/// steps a restart treated as not run ([`effects_lines`]).
 fn ledger_lines(ran: &[RanEffect], unknown: &[UnknownEffect]) -> Vec<String> {
   let mut lines: Vec<String> = ledger_text(ran)
     .lines()
@@ -864,9 +798,6 @@ fn ledger_lines(ran: &[RanEffect], unknown: &[UnknownEffect]) -> Vec<String> {
   lines
 }
 
-/// The steps a restart treated as not run as `eukhe effects` prints them:
-/// one line per step, oldest first (`<id> <kind>
-/// <treated-not-run|ran|not-run> <what>`).
 fn effects_lines(effects: &[UnknownEffect]) -> Vec<String> {
   if effects.is_empty() {
     return vec!["No step was treated as not run after a crash.".to_owned()];
@@ -881,8 +812,6 @@ struct ParsedSendArgs {
   target_active_session_id: String,
   from_active_session_id: Option<String>,
   message: String,
-  /// The advertised delivery lane: steering (default when the agent is
-  /// busy) or a queued follow-up.
   delivery_mode: Option<&'static str>,
 }
 
@@ -900,7 +829,6 @@ fn run_send(client: &mut Daemon, args: &[String], json: bool) -> Result<()> {
     rest: serde_json::Map::new(),
   };
   client.render(command, json, |data| {
-    // `isAgentMessageReceipt`: a target block with a routable active id.
     let Some(id) = string_field(&data, "target.activeSessionId") else {
       println!("ok");
       return Ok(());
@@ -1075,9 +1003,6 @@ fn run_cron_cancel(client: &mut Daemon, args: &[String], json: bool) -> Result<(
   })
 }
 
-/// `formatAgentCronJob`: the one-line schedule list entry. The label,
-/// prompt, expression, and last error are model- or user-authored text, so
-/// they render through the remote-text sanitizer.
 fn format_agent_cron_job(job: &Value) -> String {
   let id = string_field(job, "id").unwrap_or_default();
   let status = string_field(job, "status").unwrap_or_default();
@@ -1106,9 +1031,6 @@ fn format_agent_cron_job(job: &Value) -> String {
     )
 }
 
-/// `toLocaleString()` for a cron timestamp: en-US long-form-ish date with a
-/// 12-hour clock, e.g. `9/16/2026, 6:36:59 PM`. Rendered in UTC; a daemon
-/// machine running a non-UTC system timezone shifts the wall-clock part.
 fn cron_datetime(value: Option<&Value>) -> String {
   let Some(ms) = value
     .and_then(Value::as_str)

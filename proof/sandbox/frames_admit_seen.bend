@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW frames_admit_seen
-
 import Base
 import ../../laws/sandbox.bend as Sandbox
 

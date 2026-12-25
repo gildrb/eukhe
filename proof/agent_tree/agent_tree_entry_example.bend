@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW agent_tree_entry_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/ffi_agent_tree.bend as FAt

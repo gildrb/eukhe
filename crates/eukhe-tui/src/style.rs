@@ -3,7 +3,6 @@ use std::ops::{BitOr, BitOrAssign};
 
 use crate::theme::Color;
 
-/// A set of text modifiers.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Modifier(u8);
 
@@ -15,7 +14,6 @@ impl Modifier {
   pub const REVERSED: Self = Self(1 << 4);
   pub const CROSSED_OUT: Self = Self(1 << 5);
 
-  /// Every modifier with its builder name, in SGR-writing order.
   const NAMES: [(Self, &'static str); 6] = [
     (Self::BOLD, "bold"),
     (Self::DIM, "dim"),
@@ -35,7 +33,6 @@ impl Modifier {
     self.0 == 0
   }
 
-  /// Whether every modifier in `other` is set.
   #[must_use]
   pub const fn contains(self, other: Self) -> bool {
     self.0 & other.0 == other.0
@@ -68,7 +65,6 @@ impl fmt::Debug for Modifier {
   }
 }
 
-/// A cell style. `None` colors leave the terminal's current color.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub struct Style {
   pub fg: Option<Color>,
@@ -104,8 +100,6 @@ impl Style {
     self
   }
 
-  /// Layer `other` over this style: its colors win where set, its
-  /// modifiers add.
   #[must_use]
   pub const fn patch(self, other: Self) -> Self {
     Self {
@@ -124,8 +118,6 @@ impl Style {
   }
 }
 
-/// The builder chain that rebuilds the style:
-/// `Style::new().fg(Color::Rgb(1, 2, 3)).bold()`.
 impl fmt::Debug for Style {
   fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
     f.write_str("Style::new()")?;

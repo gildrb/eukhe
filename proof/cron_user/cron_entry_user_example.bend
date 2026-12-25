@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cron_entry_user_example
-# Each string computes.
 import Base
 import ../../bend/cron.bend as Cr
 import ../../bend/cron_store.bend as CS

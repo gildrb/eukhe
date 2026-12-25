@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW model_name_entry_reads_only_requests
-#
-# PROOF: whatever the decoder reads is the spelling of a request that fits,
-# then its rest (mnx.rp_all); an answer that is not the error form comes
-# from a request read with nothing left, answered with the spelled spec
-# answer (mne.answer); the Bad and left-over arms answer the error form,
-# which contradicts the premise (ws_absurd).
-
 import Base
 import ../../bend/ffi_model_name.bend as FM
 import ../../bend/wire.bend as Wr

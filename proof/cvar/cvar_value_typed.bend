@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW cvar_value_typed
-
 import Base
 import ../../bend/cvar.bend as Cv
 import ../../laws/cvar/model.bend as Cvar
@@ -37,7 +35,6 @@ def pv.ty_true(a: Cv.Ty, b: Cv.Ty, h: {Cv.Ty.eq(a, b) == True{} : Bool}) -> {a =
     case Cv.TBool{} Cv.TBool{}:
       {==}
 
-# the declaration found in a typed list is typed
 def pv.find_typed(ds: List<&2, Cv.Decl>, +x: Nat, b: Bool, +d: Cv.Decl, em: {Cv.find.go(ds, x, b) == Some{d} : Maybe<&2, Cv.Decl>}, +at: {Cv.all_typed(ds) == True{} : Bool}) -> {Cv.Decl.typed(d) == True{} : Bool}:
   match ds:
     case Nil{}:
@@ -62,14 +59,12 @@ def pv.valid_ty(l: Cv.Layer, +d: Cv.Decl, +s: Cv.Bind, h: {Cv.valid.at(Some{d}, 
     case Cv.Agent{}:
       LA.cvar.pv.and_r(Cv.Decl.local(d), Cv.Ty.eq(Cv.Val.ty(Cv.Bind.val(s)), Cv.Decl.ty(d)), h)
 
-# a set that hits x has the type of x's declaration
 def pv.hit_ty(+s: Cv.Bind, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +d: Cv.Decl, em: {Cv.find(ds, x) == Some{d} : Maybe<&2, Cv.Decl>}, +h: {Cv.hit.at([s], ds, l, x) == True{} : Bool}) -> {Cv.Ty.eq(Cv.Val.ty(Cv.Bind.val(s)), Cv.Decl.ty(d)) == True{} : Bool}:
   +ha = LA.pv.hit_l(s, ds, l, x, h)
   +ex = LA.pv.eq_true(Cv.Bind.id(s), x, LA.cvar.pv.and_l(Nat.is_eq(Cv.Bind.id(s), x), Cv.valid(ds, l, s), ha))
   +hv = LA.cvar.pv.and_r(Nat.is_eq(Cv.Bind.id(s), x), Cv.valid(ds, l, s), ha)
   pv.valid_ty(l, d, s, LA.pv.valid_m(ds, l, s, x, Some{d}, em, ex, hv))
 
-# the value is absent or has type t
 def pv.mty(m: Maybe<&2, Cv.Val>, t: Cv.Ty) -> Bool:
   match m:
     case None{}:
@@ -84,7 +79,6 @@ def pv.step_ty(b: Bool, +s: Cv.Bind, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: N
     case False{}:
       hc
 
-# every layer keeps the type of x's declaration
 def pv.layer_ty(ss: List<&2, Cv.Bind>, +ds: List<&2, Cv.Decl>, +l: Cv.Layer, +x: Nat, +d: Cv.Decl, +cur: Maybe<&2, Cv.Val>, +em: {Cv.find(ds, x) == Some{d} : Maybe<&2, Cv.Decl>}, hc: {pv.mty(cur, Cv.Decl.ty(d)) == True{} : Bool}) -> {pv.mty(Cv.layer(ss, ds, l, x, cur), Cv.Decl.ty(d)) == True{} : Bool}:
   match ss:
     case Nil{}:

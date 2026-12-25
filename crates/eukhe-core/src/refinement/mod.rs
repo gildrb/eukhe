@@ -4,12 +4,9 @@ use std::path::{Path, PathBuf};
 pub use eukhe_types::refinement::{RefinementAction, RefinementKind};
 use serde::{Deserialize, Serialize};
 
-/// Directory name under the agent dir (or session artifact dir).
 pub const HARNESS_STATE_DIR_NAME: &str = "harness";
-/// Cross-session refinement history file name.
 pub const REFINEMENT_HISTORY_FILE_NAME: &str = "refinement_history.jsonl";
 
-/// Default overview content limit (TS `DEFAULT_OVERVIEW_*` constants).
 pub const DEFAULT_OVERVIEW_CONTENT_LIMIT: usize = 140;
 
 const KINDS: [RefinementKind; 5] = [
@@ -20,7 +17,6 @@ const KINDS: [RefinementKind; 5] = [
   RefinementKind::Factory,
 ];
 
-/// Session scope of a harness entry.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum HarnessScope {
@@ -28,10 +24,6 @@ pub enum HarnessScope {
   Global,
 }
 
-/// One editable continual harness entry. The TS entry schema keeps
-/// `created_at`/`updated_at` snake-cased (the rest of the fields are
-/// single words); the wire result and the saved state file both carry the
-/// TS naming.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessEntry {
@@ -54,7 +46,6 @@ pub struct HarnessEntry {
   pub version: u64,
 }
 
-/// One refinement event record.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct HarnessRefinementEvent {
@@ -63,19 +54,13 @@ pub struct HarnessRefinementEvent {
   pub changes: Vec<String>,
   pub evidence: String,
   pub outcome: String,
-  /// The TS event schema keeps the snake-cased `created_at` (the rest of
-  /// the fields are single words).
   #[serde(rename = "created_at")]
   pub created_at: String,
 }
 
-/// The persisted continual harness state.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct HarnessState {
   pub schema: u64,
-  /// Entries keyed by kind, then id. Ordered (`BTreeMap`): the state
-  /// serializes to the on-disk harness JSON, and unordered iteration
-  /// would write random key order (and churn the file between runs).
   pub entries: BTreeMap<RefinementKind, BTreeMap<String, HarnessEntry>>,
   pub refinements: Vec<HarnessRefinementEvent>,
 }
@@ -113,33 +98,18 @@ pub fn get_harness_state_path(harness_state_dir: &Path) -> PathBuf {
   harness_state_dir.join("harness_state.json")
 }
 
-/// The settings file the factory opt-in gate reads: the agent dir's
-/// settings.json, the same document the kernel-side gate resolves through
-/// `EUKHE_CODING_AGENT_DIR` (the host exports the session's agent
-/// dir to the kernel, so both sides read one setting).
 pub const FACTORY_SETTINGS_FILE_NAME: &str = "settings.json";
 
-/// The one refusal every gated factory surface raises while the opt-in is
-/// off. Byte-identical to the kernel's `FACTORY_DISABLED_MESSAGE`
-/// (`rlm/src/rlm/factory.py`), so one exact message pins
-/// both sides of the gate.
 pub const FACTORY_DISABLED_MESSAGE: &str = "the factory is disabled; run /factory on to enable it";
 
-/// Where a session's memory lives. A chat-memory session (`OptChat`)
-/// remembers through the chat alone: its continual harness keeps only tools
-/// (skills, subagent specs, factories), never memories or prompt notes, and
-/// nothing refines it automatically.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum HarnessMemory {
-  /// Memories and prompt notes are continual-harness entries.
   #[default]
   Harness,
-  /// The chat is the only memory.
   Chat,
 }
 
 impl HarnessMemory {
-  /// Whether this memory lets the harness hold entries of `kind`.
   #[must_use]
   pub fn holds(self, kind: RefinementKind) -> bool {
     if matches!(kind, RefinementKind::Prompt | RefinementKind::Memory) {
@@ -150,17 +120,8 @@ impl HarnessMemory {
   }
 }
 
-/// The refusal for a memory or prompt-note write in a chat-memory session.
-/// Byte-identical to the kernel's `CHAT_MEMORY_MESSAGE`
-/// (`rlm/src/rlm/harness.py`).
 pub const CHAT_MEMORY_MESSAGE: &str = "eukhe's memory is the chat: say it in your reply";
 
-/// The `factory.enabled` opt-in setting (default off), read leniently from
-/// the agent dir's settings.json exactly like the kernel-side
-/// `rlm.factory.factory_enabled()`: a missing file or key, a wrong-typed
-/// value, or a corrupt document all read as the fail-closed disabled
-/// default, so an unreadable setting refuses the factory instead of
-/// silently enabling it.
 #[must_use]
 pub fn factory_enabled(agent_dir: &Path) -> bool {
   let Ok(raw) = std::fs::read_to_string(agent_dir.join(FACTORY_SETTINGS_FILE_NAME)) else {
@@ -176,8 +137,6 @@ pub fn factory_enabled(agent_dir: &Path) -> bool {
     .unwrap_or(false)
 }
 
-/// Load harness state; a corrupt or unreadable file degrades to empty rather
-/// than throwing (prompt builds run on every turn).
 pub fn load_harness_state(harness_state_dir: &Path, scope: HarnessScope) -> HarnessState {
   let state_path = get_harness_state_path(harness_state_dir);
   let Ok(raw) = std::fs::read_to_string(&state_path) else {
@@ -218,11 +177,7 @@ pub fn load_harness_state(harness_state_dir: &Path, scope: HarnessScope) -> Harn
   state
 }
 
-/// Merge global + local states: local ids conflict-prefixed with their scope.
-///
 /// # Panics
-///
-/// Both input states must contain a map for each component kind.
 #[must_use]
 pub fn merge_harness_states(
   global_state: &HarnessState,
@@ -259,12 +214,7 @@ pub fn merge_harness_states(
   merged
 }
 
-/// Atomically save harness state (0o600 for new files).
-///
 /// # Errors
-///
-/// Returns an error when the harness directory cannot be created, the state
-/// cannot be serialized, or the atomic write fails.
 pub fn save_harness_state(
   harness_state_dir: &Path,
   state: &HarnessState,
@@ -280,12 +230,7 @@ pub fn save_harness_state(
   Ok(state_path)
 }
 
-/// Locked read-modify-write of the harness state file: both writer sides
-/// (the kernel and refine) take `{file}.lock` around the reload and the save.
-///
 /// # Errors
-///
-/// Error when the directory cannot be created, the state lock cannot be acquired, or the atomic write fails.
 pub fn update_harness_state<R>(
   harness_state_dir: &Path,
   scope: HarnessScope,
@@ -315,7 +260,6 @@ pub fn get_refinement_history_path(harness_state_dir: &Path) -> PathBuf {
   harness_state_dir.join(REFINEMENT_HISTORY_FILE_NAME)
 }
 
-/// One refinement outcome (applied-edit record), persisted for rollback.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RefinementResult {
@@ -331,10 +275,6 @@ pub struct RefinementResult {
   pub scope: Option<HarnessScope>,
 }
 
-/// One applied (or failed) edit with before/after snapshots. The wire shape
-/// is the TS `AppliedRefinementEdit extends RefinementEdit`: the planned
-/// edit's own fields (title, content, path, reference, arguments,
-/// metadata) ride along with the snapshots.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AppliedRefinementEdit {
@@ -369,10 +309,6 @@ impl AppliedRefinementEdit {
     self.after.as_ref().or(self.before.as_ref())
   }
 
-  /// Start one applied-edit row from a planned edit: the TS wire shape
-  /// (`AppliedRefinementEdit extends RefinementEdit`) carries the plan's
-  /// own fields; the applying branch fills the action/kind/id resolution
-  /// and the outcome fields (before/after, applied, error).
   fn planned(
     edit: &planner::RefinementEdit,
     action: RefinementAction,
@@ -398,7 +334,6 @@ impl AppliedRefinementEdit {
   }
 }
 
-/// Infer a result scope from its edits' before/after scopes.
 #[must_use]
 pub fn infer_refinement_result_scope(result: &RefinementResult) -> Option<HarnessScope> {
   result.scope.or_else(|| {
@@ -411,13 +346,7 @@ pub fn infer_refinement_result_scope(result: &RefinementResult) -> Option<Harnes
   })
 }
 
-/// Append a refinement to the global history log (JSONL).
-///
 /// # Errors
-///
-/// Returns an error when the harness directory cannot be created, the
-/// refinement cannot be serialized, or the history file cannot be opened or
-/// appended to.
 pub fn append_global_refinement(
   harness_state_dir: &Path,
   result: &RefinementResult,
@@ -435,7 +364,6 @@ pub fn append_global_refinement(
   Ok(history_path)
 }
 
-/// Load the global refinement history; malformed lines are skipped.
 #[must_use]
 pub fn load_global_refinement_history(harness_state_dir: &Path) -> Vec<RefinementResult> {
   let history_path = get_refinement_history_path(harness_state_dir);
@@ -452,8 +380,6 @@ pub fn load_global_refinement_history(harness_state_dir: &Path) -> Vec<Refinemen
     .collect()
 }
 
-/// Merge global and session history by id; session entries win, inheriting an
-/// existing scope when they carry none.
 #[must_use]
 pub fn merge_refinement_history(
   global: &[RefinementResult],
@@ -481,7 +407,6 @@ pub(crate) fn compact_text(text: &str, max_length: usize) -> String {
   format!("{truncated}...")
 }
 
-/// Digest-notation notice body for a refinement.
 #[must_use]
 pub fn format_refinement_notice_body(result: &RefinementResult) -> String {
   let mut lines = vec![compact_text(

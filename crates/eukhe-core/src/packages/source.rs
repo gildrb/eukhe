@@ -2,8 +2,6 @@ use std::path::{Path, PathBuf};
 
 use eukhe_bend::rules::package_source as rules;
 
-/// Scope a package source belongs to: user settings, project settings, or an
-/// ephemeral resolve-only scope (temporary sources are never persisted).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum SourceScope {
   User,
@@ -11,7 +9,6 @@ pub enum SourceScope {
   Temporary,
 }
 
-/// Persisted settings scope for package sources.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UserOrProject {
   User,
@@ -39,39 +36,27 @@ impl From<UserOrProject> for SourceScope {
   }
 }
 
-/// A parsed `npm:` source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NpmSource {
-  /// The spec with the `npm:` prefix removed (`@scope/pkg@1.2.3`).
   pub spec: String,
   pub name: String,
-  /// True when the spec pins a version; pinned packages never auto-update.
   pub pinned: bool,
 }
 
-/// A parsed git source (subset of the hosted-git-info forms; the generic
-/// fallback covers every host containing a dot or `localhost`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitSource {
-  /// Clone URL, always valid for `git clone` (no ref suffix).
   pub repo: String,
-  /// Git host domain (`github.com`).
   pub host: String,
-  /// Repository path (`user/repo`).
   pub path: String,
-  /// Optional ref (branch, tag, or commit).
   pub r#ref: Option<String>,
-  /// True when a ref was specified; pinned packages never auto-update.
   pub pinned: bool,
 }
 
-/// A local filesystem source.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LocalSource {
   pub path: String,
 }
 
-/// The parsed form of a package source string.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ParsedSource {
   Npm(NpmSource),
@@ -79,11 +64,8 @@ pub enum ParsedSource {
   Local(LocalSource),
 }
 
-/// A package source parse error names the rejected part and defect.
 pub use rules::{Defect as SourceDefect, Part as SourcePart};
 
-/// A package source that has a recognized npm/git shape but carries a part
-/// that could escape the install root or be read as a command-line option.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SourceParseError {
   pub input: String,
@@ -125,35 +107,18 @@ impl From<rules::Git> for GitSource {
   }
 }
 
-/// Parse a package source into a git source.
-///
-/// Rules: with the `git:` prefix every historical shorthand form is accepted;
-/// without it only explicit protocol URLs parse as git. `Ok(None)` means the
-/// source has no git shape; a git-shaped source whose host, path, ref, or
-/// clone URL could escape the install root or act as a git option is an
-/// error.
-///
 /// # Errors
-///
-/// Returns a [`SourceParseError`] naming the rejected part.
 pub fn parse_git_url(source: &str) -> Result<Option<GitSource>, SourceParseError> {
   rules::git(source)
     .map(|git| git.map(GitSource::from))
     .map_err(|flaw| rejection(source, flaw))
 }
 
-/// Parse an npm spec into name and optional pinned version.
 pub fn parse_npm_spec(spec: &str) -> (String, Option<String>) {
   rules::npm_spec(spec)
 }
 
-/// Parse a raw package source string.
-///
 /// # Errors
-///
-/// Returns a [`SourceParseError`] when an `npm:` spec or a git-shaped source
-/// carries a part that could escape its install root or be read as a
-/// command-line option; such sources never fall back to another kind.
 pub fn parse_source(source: &str) -> Result<ParsedSource, SourceParseError> {
   Ok(
     match rules::source(source).map_err(|flaw| rejection(source, flaw))? {
@@ -168,13 +133,10 @@ pub fn parse_source(source: &str) -> Result<ParsedSource, SourceParseError> {
   )
 }
 
-/// Lexical absolutization (node `path.resolve`): joins onto the base and
-/// collapses `.`/`..` without touching the filesystem.
 pub fn lexical_resolve(base: &Path, input: &str) -> PathBuf {
   eukhe_docs::lexical_normalize(&base.join(input))
 }
 
-/// node `path.relative` over pre-resolved absolute paths.
 pub fn path_relative(from: &Path, to: &Path) -> String {
   let from: Vec<_> = from.components().collect();
   let to: Vec<_> = to.components().collect();

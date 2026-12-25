@@ -1,9 +1,3 @@
-# eukhe: exactness of the request decoder of bend/ffi_aux_fallback.bend:
-# whatever a decoder reads is the grammar's spelling of what it read
-# (laws/aux_fallback/wire.bend afw_spell_*), then its rest, and every number of
-# it fits the wire (used by afw_reads_only_requests and
-# afw_malformed_unless_request)
-
 import Base
 import ../../../bend/aux_fallback.bend as Af
 import ../../../bend/ffi_aux_fallback.bend as FAf
@@ -16,11 +10,8 @@ import ../../wire/wire_nat_decoded_fits.bend as PWireNatDecodedFits
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../wire/base/spell.bend as LAWireSpell
 
-# s spelled up to a field a is s spelled up to its spelling b
 def afx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# ---- Nat, Bool ----
 
 def afx.PN(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
@@ -36,7 +27,6 @@ def afx.nat.go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
     case Wr.Bad{}:
       Unit{}
 
-# every Nat the decoder reads is spelled and fits
 def afx.nat(+s: String) -> afx.PN(s, Wr.get_nat(s)):
   afx.nat.go(s, Wr.get_nat(s), {==})
 
@@ -54,11 +44,8 @@ def afx.bool.go(+s: String, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s) == d : Wr.Dec<B
     case Wr.Bad{}:
       Unit{}
 
-# every Bool the decoder reads is spelled
 def afx.bool(+s: String) -> afx.PB(s, Wr.get_bool(s)):
   afx.bool.go(s, Wr.get_bool(s), {==})
-
-# ---- Key ----
 
 def afx.PK(s: String, d: Wr.Dec<Af.Key>) -> Type:
   match d:
@@ -91,11 +78,8 @@ def afx.key.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PK(s, FAf.ge
     case Wr.Bad{}:
       Unit{}
 
-# every key the decoder reads is spelled and fits
 def afx.key(+s: String) -> afx.PK(s, FAf.get_key(s)):
   afx.key.go(s, Wr.get_nat(s), afx.nat(s))
-
-# ---- Route ----
 
 def afx.PR(s: String, d: Wr.Dec<Af.Route>) -> Type:
   match d:
@@ -130,11 +114,8 @@ def afx.route.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PR(s, FAf.
     case Wr.Bad{}:
       Unit{}
 
-# every route the decoder reads is spelled and fits
 def afx.route(+s: String) -> afx.PR(s, FAf.get_route(s)):
   afx.route.go(s, Wr.get_nat(s), afx.nat(s))
-
-# ---- Gate ----
 
 def afx.PG(s: String, d: Wr.Dec<Af.Gate>) -> Type:
   match d:
@@ -182,11 +163,8 @@ def afx.gate.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PG(s, FAf.g
     case Wr.Bad{}:
       Unit{}
 
-# every gate the decoder reads is spelled and fits
 def afx.gate(+s: String) -> afx.PG(s, FAf.get_gate(s)):
   afx.gate.go(s, Wr.get_nat(s), afx.nat(s))
-
-# ---- Sel ----
 
 def afx.PS(s: String, d: Wr.Dec<Af.Sel>) -> Type:
   match d:
@@ -221,11 +199,8 @@ def afx.sel.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PS(s, FAf.ge
     case Wr.Bad{}:
       Unit{}
 
-# every selector the decoder reads is spelled and fits
 def afx.sel(+s: String) -> afx.PS(s, FAf.get_sel(s)):
   afx.sel.go(s, Wr.get_nat(s), afx.nat(s))
-
-# ---- Look ----
 
 def afx.PL(s: String, d: Wr.Dec<Af.Look>) -> Type:
   match d:
@@ -265,13 +240,9 @@ def afx.look.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PL(s, FAf.g
     case Wr.Bad{}:
       Unit{}
 
-# every lookup result the decoder reads is spelled and fits
 def afx.look(+s: String) -> afx.PL(s, FAf.get_look(s)):
   afx.look.go(s, Wr.get_nat(s), afx.nat(s))
 
-# ---- List<Key> ----
-
-# what the item loop's answer says about its input s (m + 1 keys)
 def afx.PLL(s: String, m: Nat, d: Wr.Dec<List<&2, Af.Key>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -279,7 +250,6 @@ def afx.PLL(s: String, m: Nat, d: Wr.Dec<List<&2, Af.Key>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# one more spelled key before the rest of the loop
 def afx.keys.step(-s: String, +x: Af.Key, -s3: String, -k: Nat, ex: {s == AuxFallbackWire.afw_spell_key(x, s3) : String}, fx: {AuxFallbackWire.afw_key_fits(x) == True{} : Bool},
   d: Wr.Dec<List<&2, Af.Key>>, ih: afx.PLL(s3, k, d)) -> afx.PLL(s, 1n+k, Wr.get_list.cons(Af.Key, x, d)):
   match d:
@@ -292,7 +262,6 @@ def afx.keys.step(-s: String, +x: Af.Key, -s3: String, -k: Nat, ex: {s == AuxFal
     case Wr.Bad{}:
       Unit{}
 
-# the item loop accepts only spelled keys that fit
 def afx.keys.loop(m: Nat, cur: Wr.Dec<Af.Key>, +s: String, pc: afx.PK(s, cur)) ->
   afx.PLL(s, m, Wr.get_list.go(~Af.Key, ~FAf.get_key, m, cur)):
   match m cur:
@@ -308,7 +277,6 @@ def afx.keys.loop(m: Nat, cur: Wr.Dec<Af.Key>, +s: String, pc: afx.PK(s, cur)) -
     case 1n++k Wr.Bad{}:
       Unit{}
 
-# what a list-of-keys decoder's answer says about its input s
 def afx.PKL(s: String, d: Wr.Dec<List<&2, Af.Key>>) -> Type:
   match d:
     case Wr.Got{+xs, r}:
@@ -316,7 +284,6 @@ def afx.PKL(s: String, d: Wr.Dec<List<&2, Af.Key>>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# the count spelled before the keys is the list's length
 def afx.keys.eq(-s: String, -s2: String, -m: Nat, +xs: List<&2, Af.Key>, -r: String,
   en: {s == Wr.put_nat(1n+m, s2) : String}, e1: {s2 == AuxFallbackWire.afw_spell_key_items(xs, r) : String},
   e2: {List.length(&2, Af.Key, xs) == 1n+m : Nat}) -> {s == AuxFallbackWire.afw_spell_keys(xs, r) : String}:
@@ -324,7 +291,6 @@ def afx.keys.eq(-s: String, -s2: String, -m: Nat, +xs: List<&2, Af.Key>, -r: Str
   %e1 : {s == Wr.put_nat(1n+m, _) : String}
   en
 
-# m + 1 spelled keys after their count: a spelled list that fits
 def afx.keys.conv(-s: String, -s2: String, -m: Nat, en: {s == Wr.put_nat(1n+m, s2) : String},
   fn: {LawsBase.wire_fits(1n+m) == True{} : Bool}, d: Wr.Dec<List<&2, Af.Key>>, pl: afx.PLL(s2, m, d)) -> afx.PKL(s, d):
   match d:
@@ -338,7 +304,6 @@ def afx.keys.conv(-s: String, -s2: String, -m: Nat, en: {s == Wr.put_nat(1n+m, s
     case Wr.Bad{}:
       Unit{}
 
-# the count 0 is the empty list; else the item loop runs
 def afx.keys.nat(+s: String, n: Nat, +s2: String, en: {s == Wr.put_nat(n, s2) : String},
   fn: {LawsBase.wire_fits(n) == True{} : Bool}) -> afx.PKL(s, Wr.get_list.start(~Af.Key, ~FAf.get_key, Wr.Got{n, s2})):
   match n:
@@ -356,13 +321,9 @@ def afx.keys.top(+s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PKL(s, Wr.
     case Wr.Bad{}:
       Unit{}
 
-# every list of keys the decoder reads is spelled and fits
 def afx.keys(+s: String) -> afx.PKL(s, Wr.get_list(~Af.Key, ~FAf.get_key, s)):
   afx.keys.top(s, Wr.get_nat(s), afx.nat(s))
 
-# ---- Req ----
-
-# the request: its spelling, then its rest, and it fits
 def afx.PQ(s: String, d: Wr.Dec<FAf.Req>) -> Type:
   match d:
     case Wr.Got{+x, r}:
@@ -460,7 +421,5 @@ def afx.req.go(-s: String, d: Wr.Dec<Nat>, pn: afx.PN(s, d)) -> afx.PQ(s, FAf.ge
     case Wr.Bad{}:
       Unit{}
 
-# whatever the entry's decoder reads is a spelled request that fits, then
-# the rest
 def afx.req(+s: String) -> afx.PQ(s, FAf.get_req(s)):
   afx.req.go(s, Wr.get_nat(s), afx.nat(s))

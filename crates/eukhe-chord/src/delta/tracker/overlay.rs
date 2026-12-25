@@ -7,13 +7,8 @@ use super::TrackerError;
 use crate::delta::ops::{Path, Seg};
 use crate::json::{canonical_array_index, copy_json, js_string, JsonNumber, JsonObject, JsonValue};
 
-/// Index of a node in its context.
 pub(crate) type NodeId = usize;
 
-/// Where a node's base container sits: under an object key, or at a source
-/// index of a base array or an inserted source. Together with the container
-/// identity it keys the node, so held handles follow their element through
-/// reindexing.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) enum Slot {
   Root,
@@ -44,7 +39,6 @@ pub(crate) struct OverlayNode {
   pub(crate) prepared_path: Option<Path>,
 }
 
-/// The lifecycle of a context.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Status {
   Open,
@@ -54,23 +48,17 @@ pub(crate) enum Status {
   Stale,
 }
 
-/// A value being placed into the draft.
 pub(crate) enum Supplied {
-  /// An external value: copied on placement.
   Value(JsonValue),
-  /// A draft of another context, already copied.
   Copied(JsonValue),
-  /// A draft node of this context: its current content is copied.
   Node(NodeId),
 }
 
-/// A property read: a primitive, or the node of a container.
 pub(crate) enum Item {
   Value(JsonValue),
   Node(NodeId),
 }
 
-/// Property names on the array prototype chain (`property in Array.prototype`).
 const ARRAY_PROTOTYPE_KEYS: [&str; 49] = [
   "__defineGetter__",
   "__defineSetter__",
@@ -145,12 +133,9 @@ pub(crate) struct ContextState {
   pub(crate) base_value: Option<JsonValue>,
   pub(crate) overlay_released: bool,
   pub(crate) simple_object_materialization: bool,
-  /// Whether the tracker's registry still lists this context
-  /// (`registryRef`).
   pub(crate) registered: bool,
 }
 
-/// `arrayIndex(property)` for a segment.
 pub(crate) fn array_index(segment: &Seg) -> Option<usize> {
   match segment {
     Seg::Index(index) => (*index < 4_294_967_295).then_some(*index),
@@ -213,7 +198,6 @@ impl ContextState {
     Ok(())
   }
 
-  /// Readable and the node exists (a released overlay has no nodes).
   pub(crate) fn assert_node(&self, node: NodeId) -> Result<(), TrackerError> {
     self.assert_readable()?;
     if node >= self.nodes.len() {
@@ -222,8 +206,6 @@ impl ContextState {
     Ok(())
   }
 
-  /// Drop every overlay reference (`clearContext` /
-  /// `releaseOverlayReferences`): held handles see a settled overlay.
   pub(crate) fn release(&mut self) {
     self.registered = false;
     self.overlay_released = true;
@@ -267,7 +249,6 @@ impl ContextState {
     id
   }
 
-  /// The node holding `value` at `slot`, if one was created.
   pub(crate) fn find_node(&self, slot: Slot, value: &JsonValue) -> Option<NodeId> {
     let address = value.container_address()?;
     self.node_index.get(&(slot, address)).copied()
@@ -291,7 +272,6 @@ impl ContextState {
     self.nodes[node].base.get(key).is_some()
   }
 
-  /// A tombstone masks the base value until a write restores the key.
   fn object_entry(&self, node: NodeId, key: &Arc<str>) -> Option<(&JsonValue, bool)> {
     let entry = &self.nodes[node];
     if let Some(value) = entry.writes.get(key) {
@@ -320,8 +300,6 @@ impl ContextState {
     }
   }
 
-  /// The current value of a source entry and whether it came from the
-  /// entry override maps.
   pub(crate) fn entry_value_and_override(
     &mut self,
     node: NodeId,
@@ -362,7 +340,6 @@ impl ContextState {
     }
   }
 
-  /// The current value of a source entry.
   pub(crate) fn entry_value_at(
     &mut self,
     node: NodeId,
@@ -383,7 +360,6 @@ impl ContextState {
       .ok_or(TrackerError::OverlayIndexOutOfRange)
   }
 
-  /// `getProperty`.
   pub(crate) fn get_property(
     &mut self,
     node: NodeId,
@@ -412,7 +388,6 @@ impl ContextState {
     ))))
   }
 
-  /// `getArrayIndex`.
   pub(crate) fn get_array_index(
     &mut self,
     node: NodeId,
@@ -425,8 +400,6 @@ impl ContextState {
     Ok(Some(self.entry_item(node, piece.kind, piece.at(offset))))
   }
 
-  /// The pre-placement checks of `setProperty`, in order, for callers that
-  /// must copy a draft of another context before placing it.
   pub(crate) fn set_target(
     &mut self,
     node: NodeId,
@@ -449,7 +422,6 @@ impl ContextState {
     Ok(SetTarget::Index(index))
   }
 
-  /// `setProperty`.
   pub(crate) fn set_property(
     &mut self,
     node: NodeId,
@@ -487,7 +459,6 @@ impl ContextState {
     }
   }
 
-  /// `deleteProperty`.
   pub(crate) fn delete_property(
     &mut self,
     node: NodeId,
@@ -509,7 +480,6 @@ impl ContextState {
     Ok(())
   }
 
-  /// `hasProperty`.
   pub(crate) fn has_property(
     &mut self,
     node: NodeId,
@@ -531,7 +501,6 @@ impl ContextState {
     Ok(self.object_value(node, &property.object_key()).is_some())
   }
 
-  /// `Object.keys(proxy)`: array indices, or object keys in JS order.
   pub(crate) fn keys(&mut self, node: NodeId) -> Result<Vec<Arc<str>>, TrackerError> {
     self.assert_node(node)?;
     if self.is_array(node) {
@@ -545,7 +514,6 @@ impl ContextState {
     Ok(self.own_keys(node))
   }
 
-  /// `ownKeys` of an object node.
   pub(crate) fn own_keys(&self, node: NodeId) -> Vec<Arc<str>> {
     let entry = &self.nodes[node];
     let base = entry.base.as_object();
@@ -562,7 +530,6 @@ impl ContextState {
     }
     let retained = base_keys()
       .filter(|&key| !entry.deletes.contains_key(key) && !entry.readded.contains_key(key));
-    // Writes are unique and never tombstoned. Only new and re-added keys move.
     let appended = entry
       .writes
       .keys()
@@ -584,7 +551,6 @@ impl ContextState {
       .collect()
   }
 
-  /// The number a placement coerces to (`Number(value)`).
   fn supplied_number(&mut self, supplied: &Supplied) -> Result<f64, TrackerError> {
     Ok(match supplied {
       Supplied::Value(value) | Supplied::Copied(value) => js_to_number(value),
@@ -595,7 +561,6 @@ impl ContextState {
     })
   }
 
-  /// `clonePlacement`.
   pub(crate) fn clone_placement(&mut self, supplied: Supplied) -> Result<JsonValue, TrackerError> {
     match supplied {
       Supplied::Value(value) => Ok(copy_json(&value)),
@@ -607,12 +572,10 @@ impl ContextState {
     }
   }
 
-  /// `cloneNode`: the node's current content, sharing clean subtrees.
   pub(crate) fn clone_node(&mut self, node: NodeId) -> JsonValue {
     self.clone_with(node, /*placement*/ false)
   }
 
-  /// `clonePlacementNode`: a fresh alias-free copy of the node's content.
   pub(crate) fn clone_placement_node(&mut self, node: NodeId) -> JsonValue {
     self.clone_with(node, /*placement*/ true)
   }
@@ -644,7 +607,6 @@ impl ContextState {
     JsonValue::Object(Arc::new(result))
   }
 
-  /// `cloneStored` / `clonePlacementStored` of the value at `slot`.
   pub(crate) fn clone_slot(&mut self, slot: Slot, value: JsonValue, placement: bool) -> JsonValue {
     if !value.is_container() {
       return value;
@@ -660,7 +622,6 @@ impl ContextState {
     }
   }
 
-  /// Callers supply a non-empty source.
   pub(super) fn insert_piece(&mut self, items: Vec<JsonValue>) -> Piece {
     let length = items.len();
     let source: SourceId = self.sources.len();
@@ -668,8 +629,6 @@ impl ContextState {
     Piece::insert(source, 0, length)
   }
 
-  /// Fresh values can extend the last inserted source. Sorts instead move
-  /// existing pieces and must keep their source identities.
   pub(super) fn replace_values(
     &mut self,
     node: NodeId,
@@ -709,7 +668,6 @@ impl ContextState {
     (start + length == self.sources[source].len()).then_some(source)
   }
 
-  /// `replacePieceRange`.
   pub(crate) fn replace_piece_range(
     &mut self,
     node: NodeId,
@@ -731,7 +689,6 @@ impl ContextState {
     self.mark_dirty(node);
   }
 
-  /// `setArrayIndex`.
   pub(crate) fn set_array_index(
     &mut self,
     node: NodeId,
@@ -765,7 +722,6 @@ impl ContextState {
     Ok(())
   }
 
-  /// `setArrayLength`: shrink, or grow with `null`s.
   pub(crate) fn set_array_length(&mut self, node: NodeId, next: usize) {
     let current = self.array_length(node);
     if next == current {
@@ -778,7 +734,6 @@ impl ContextState {
     }
   }
 
-  /// The current string form of an item (`String(value)` for sorting).
   pub(crate) fn item_string(&mut self, item: &Item) -> String {
     match item {
       Item::Value(value) => js_string(value),
@@ -792,17 +747,14 @@ pub(crate) fn length_json(length: usize) -> JsonValue {
   JsonValue::Number(JsonNumber::new(length as f64).unwrap_or_default())
 }
 
-/// `toArrayLength`.
 pub(crate) fn to_array_length(number: f64) -> Result<usize, TrackerError> {
   if number.is_nan() || number.fract() != 0.0 || number < 0.0 || number >= 4_294_967_296.0 {
     return Err(TrackerError::InvalidArrayLength);
   }
   #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-  // checked integral in [0, 2^32)
   Ok(number as usize)
 }
 
-/// JS `Number(value)` for a JSON value.
 pub(crate) fn js_to_number(value: &JsonValue) -> f64 {
   match value {
     JsonValue::Null => 0.0,
@@ -822,7 +774,6 @@ fn is_js_whitespace(character: char) -> bool {
   )
 }
 
-/// ECMA-262 `StringToNumber`.
 fn string_to_number(text: &str) -> f64 {
   let trimmed = text.trim_matches(is_js_whitespace);
   if trimmed.is_empty() {
@@ -862,7 +813,6 @@ fn string_to_number(text: &str) -> f64 {
   trimmed.parse().unwrap_or(f64::NAN)
 }
 
-/// `StrUnsignedDecimalLiteral` without `Infinity`.
 fn is_decimal_literal(text: &str) -> bool {
   let (mantissa, exponent) = if let Some(at) = text.find(['e', 'E']) {
     (&text[..at], Some(&text[at + 1..]))

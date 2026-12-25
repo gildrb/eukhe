@@ -10,7 +10,6 @@ use crate::auth::{env_api_key_auth, lazy_oauth, Credential, LazyOAuthInput, Prov
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 use crate::utils::model_operations::is_model_type;
 
-/// TS `openaiProvider()`.
 #[must_use]
 pub fn openai_provider() -> Provider {
   build_provider(CreateProviderOptions {
@@ -31,7 +30,6 @@ pub fn openai_provider() -> Provider {
       models.extend(classifier_models(&OPENAI_CLASSIFIER_MODELS));
       models
     }),
-    // Sign in with ChatGPT tokens only reach the Responses API; the Decisions API rejects them.
     filter_all_models: Some(Arc::new(|models, credential| match credential {
       Some(Credential::OAuth(_)) => models
         .into_iter()

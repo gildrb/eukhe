@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_gate_on_seen_never_stale
-#
-# PROOF: an absent file computes; a present one is answered by gate.seen, which is never stale (dcf.st).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

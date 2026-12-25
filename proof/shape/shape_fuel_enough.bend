@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shape_fuel_enough
-#
-# PROOF: S.go reads the spec's readings for every fuel (LAll.shall.all), and
-# those do not depend on a fuel past the place's count of chars after it
-# (LU.shu.fi, between the fuel and one past that count).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

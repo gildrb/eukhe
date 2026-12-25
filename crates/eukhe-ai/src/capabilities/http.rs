@@ -8,39 +8,28 @@ use crate::utils::headers::provider_headers_to_record;
 use crate::utils::js::json_stringify;
 use crate::utils::provider_retry::{retry_provider_request, ProviderRetryOptions};
 
-/// What a capability request sends.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Body {
-  /// A `GET` without a body.
   Get,
-  /// A `POST` of this JSON value.
   Post(JsonValue),
 }
 
-/// One capability request: a label for errors, the absolute URL, and the
-/// dialect's default headers (auth included).
 #[derive(Debug, Clone)]
 pub(crate) struct Call<'a> {
-  /// Names the provider in error messages (`"<label> returned 404"`).
   pub(crate) label: &'a str,
   pub(crate) url: String,
   pub(crate) defaults: ProviderHeaders,
   pub(crate) body: Body,
 }
 
-/// The base URL without trailing slashes.
 pub(crate) fn trimmed(base_url: &str) -> &str {
   base_url.trim_end_matches('/')
 }
 
-/// The OpenAI-style versioned root of `base_url`: the base URL when it
-/// ends with `/v1`, else the base URL with `/v1` appended.
 pub(crate) fn v1_root(base_url: &str) -> String {
   format!("{}/v1", unversioned_root(base_url))
 }
 
-/// The unversioned root of `base_url`: the base URL without a trailing
-/// `/v1`.
 pub(crate) fn unversioned_root(base_url: &str) -> &str {
   let base = trimmed(base_url);
   base.strip_suffix("/v1").unwrap_or(base)
@@ -50,8 +39,6 @@ fn configured_key(options: &ProviderRequestOptions) -> Option<&str> {
   options.api_key.as_deref().filter(|key| !key.is_empty())
 }
 
-/// The resolved API key, or the error that names the unconfigured
-/// provider.
 pub(crate) fn api_key<'a>(
   model: &Model,
   options: &'a ProviderRequestOptions,
@@ -63,7 +50,6 @@ fn bearer(key: &str) -> ProviderHeaders {
   header_source([("authorization", format!("Bearer {key}"))])
 }
 
-/// Keyless hosts receive no authorization header.
 pub(super) fn optional_auth(options: &ProviderRequestOptions) -> ProviderHeaders {
   configured_key(options).map_or_default(bearer)
 }
@@ -75,7 +61,6 @@ pub(super) fn required_auth(
   api_key(model, options).map(bearer)
 }
 
-/// Headers of the form `[(name, value)]` as a header source.
 pub(crate) fn header_source<const N: usize>(pairs: [(&str, String); N]) -> ProviderHeaders {
   pairs
     .into_iter()
@@ -83,9 +68,6 @@ pub(crate) fn header_source<const N: usize>(pairs: [(&str, String); N]) -> Provi
     .collect()
 }
 
-/// Runs `call`: `POST` bodies go through `onPayload` first; the parsed
-/// response body comes back after `onResponse`. Retries follow the request
-/// options (`maxRetries` defaults to 2).
 #[tracing::instrument(skip_all, fields(label = call.label, url = %call.url))]
 pub(crate) async fn send(
   model: &Model,
@@ -146,12 +128,10 @@ pub(crate) async fn send(
   Ok(response.body)
 }
 
-/// The error of a response without the expected shape.
 pub(crate) fn unexpected(label: &str, what: &str) -> Thrown {
   error(format!("{label} returned an unexpected {what}"))
 }
 
-/// A non-negative integer field.
 pub(crate) fn count(value: Option<&JsonValue>) -> Option<u64> {
   value.and_then(JsonValue::as_u64)
 }
@@ -162,7 +142,6 @@ pub(super) fn token_count(label: &str, value: Option<&JsonValue>) -> Result<Toke
     .ok_or_else(|| unexpected(label, "token count"))
 }
 
-/// A required array: a missing array or one malformed item fails the whole response.
 pub(super) fn items<T>(
   label: &str,
   what: &str,

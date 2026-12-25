@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW main_roster_read_or_workers
-
 import Base
 import ../../bend/runners.bend as Ru
 import ../../laws/runners.bend as Runners
@@ -12,7 +10,6 @@ def mr.MD(m: Maybe<&2, Ru.ToolReg>, n: Type, s: Type) -> Type:
     case Some{x}:
       s
 
-# every tool of xs may be on main's roster
 def mr.all(xs: List<&2, Ru.ToolReg>) -> Bool:
   match xs:
     case Nil{}:
@@ -20,7 +17,6 @@ def mr.all(xs: List<&2, Ru.ToolReg>) -> Bool:
     case +x <> rest:
       Bool.and(Runners.main_ok(x), mr.all(rest))
 
-# every tool of a list whose tools may all be on main's roster may be
 def mr.each(xs: List<&2, Ru.ToolReg>, i: Nat, +t: Ru.ToolReg, all: {mr.all(xs) == True{} : Bool}, at: {List.get(&2, Ru.ToolReg, xs, i) == Some{t} : Maybe<&2, Ru.ToolReg>}) -> {Runners.main_ok(t) == True{} : Bool}:
   match xs:
     case Nil{}:

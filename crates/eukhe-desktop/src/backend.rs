@@ -10,14 +10,12 @@ use crate::types::{DeliveryMode, Focus, MenuPress};
 
 pub(crate) use crate::ax::FieldKind;
 
-/// How one attempt of a step reaches its window.
 #[allow(
   dead_code,
   reason = "the platform backends read the mode and menu policy"
 )]
 pub(crate) struct Delivery<'a> {
   pub(crate) mode: DeliveryMode,
-  /// Whether a background press that opens a control's menu is refused.
   pub(crate) menus: MenuPress,
   token: &'a Token,
   watch: &'a InputWatch,
@@ -39,25 +37,20 @@ impl<'a> Delivery<'a> {
     }
   }
 
-  /// Before each press: refuses on a cancel or the user's own input, as
-  /// `Refused` when `sent` is nothing yet, else `Unverified`.
   pub(crate) fn before_press(&self, sent: Sent) -> Result<(), Error> {
     self.token.check_sent(sent)?;
     self.watch.check_press(sent)
   }
 
-  /// The step's cancellation, for waits between presses.
   pub(crate) fn token(&self) -> &Token {
     self.token
   }
 
-  /// The step's watch on the user's input, to route a helper process.
   pub(crate) fn watch(&self) -> &InputWatch {
     self.watch
   }
 }
 
-/// A mouse button.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum MouseButton {
@@ -67,7 +60,6 @@ pub enum MouseButton {
   Middle,
 }
 
-/// Clicks in one gesture: 1 to 3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u8", into = "u8")]
 pub struct ClickCount(u8);
@@ -104,12 +96,10 @@ impl From<ClickCount> for u8 {
   }
 }
 
-/// A click count outside 1 to 3.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("click count {0} is outside 1 to 3")]
 pub struct ClickCountRange(u8);
 
-/// Pointer input at a global point.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) enum PointerEvent {
   Click {
@@ -124,24 +114,19 @@ pub(crate) enum PointerEvent {
   },
 }
 
-/// Keyboard input for an element or a window.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(crate) enum Typing<'a> {
   Text(&'a str),
   Chord(Chord),
 }
 
-/// What an element's value reads right after `set_value` wrote it.
 pub(crate) struct ValueReadback {
-  /// `None` when the value could not be read back.
   pub(crate) actual: Option<String>,
   pub(crate) field: FieldKind,
 }
 
-/// The selection an element reports right after `select_range`.
 pub(crate) struct SelectionReadback {
   pub(crate) range: Utf16Range,
-  /// The element's value as read with the selection.
   pub(crate) value: String,
   pub(crate) focus: Focus,
 }

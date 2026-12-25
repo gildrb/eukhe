@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW restart_turn_continues
-#
-# PROOF: below picks the code's continue.
-
 import Base
 import ../../bend/restart_turn.bend as Rt
 import ../../laws/restart_turn.bend as RestartTurn

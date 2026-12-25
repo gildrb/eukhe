@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW theme_required_spec: one case per test of the
-# token against the five optional tokens
-
 import Base
 import ../../bend/theme/token.bend as TToken
 import ../../bend/theme/reader.bend as TReader

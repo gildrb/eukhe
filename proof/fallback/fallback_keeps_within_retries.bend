@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW fallback_keeps_within_retries
-#
-# PROOF: the model keeps exactly when n <= retries (Fb.kept); the premise
-# says it does.
-
 import Base
 import ../../bend/fallback.bend as Fb
 import ../../laws/fallback.bend as Fallback

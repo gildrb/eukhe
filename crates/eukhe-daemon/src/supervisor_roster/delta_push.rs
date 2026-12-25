@@ -1,7 +1,5 @@
 use super::*;
 
-/// A supervisor with one registered resident worker, carrying the
-/// token `handle_worker_roster_delta` authenticates.
 async fn supervisor_with_registered_worker(dir: &Path) -> Supervisor {
   let supervisor = Supervisor::new(crate::supervisor::SupervisorOptions {
     socket_path: dir.join("daemon.sock"),
@@ -50,10 +48,6 @@ async fn supervisor_with_registered_worker(dir: &Path) -> Supervisor {
   supervisor
 }
 
-/// The worker's session summary in the wire shape `push_roster_delta`
-/// sends (worker.rs `session_summary`): the busy flip carries
-/// `activity: "working"` / `isStreaming: true`, the idle flip settles
-/// both back.
 fn flip_summary(dir: &Path, busy: bool) -> Value {
   json!({
       "id": "a-delta",
@@ -80,11 +74,6 @@ fn flip_summary(dir: &Path, busy: bool) -> Value {
   })
 }
 
-/// The stale-delta gate at the handler: a push can race a newer
-/// authoritative pull, so a delayed older snapshot (a lower
-/// sequence) must not overwrite a newer one — the TS worker never
-/// has this race (its roster deltas ride one ordered supervisor
-/// client socket).
 #[tokio::test]
 async fn worker_roster_delta_drops_stale_sequences() {
   fn summary(level: &str) -> Value {
@@ -177,12 +166,9 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "a stamped-zero pull starts the slot: {fresh:?}"
   );
   assert_eq!(entry_level(), serde_json::json!("off"));
-  // In-order deltas apply (the newer level lands).
   let applied = delta(&supervisor, "seq-token", "high", Some(2), "i1").await;
   assert!(applied.success, "sequence 2 applies: {applied:?}");
   assert_eq!(entry_level(), serde_json::json!("high"));
-  // The delayed older snapshot (sequence 1, delivered after 2) answers
-  // success but never overwrites the newer state.
   let stale = delta(&supervisor, "seq-token", "low", Some(1), "i1").await;
   assert!(
     stale.success,
@@ -193,7 +179,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     serde_json::json!("high"),
     "the stale snapshot never overwrites the newer one"
   );
-  // A newer sequence applies again.
   let applied = delta(&supervisor, "seq-token", "low", Some(3), "i1").await;
   assert!(applied.success, "sequence 3 applies: {applied:?}");
   assert_eq!(entry_level(), serde_json::json!("low"));
@@ -254,8 +239,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "a post-push equal-counter pull has the newer content"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // The in-flight push at the same counter is now stale, whichever
-  // arrival order the supervisor saw. It cannot overwrite that pull.
   let stale_equal = delta(&supervisor, "seq-token", "low", Some(5), "i1").await;
   assert!(
     stale_equal.success,
@@ -301,11 +284,9 @@ async fn worker_roster_delta_drops_stale_sequences() {
     "a superseded zero-counter pull drops"
   );
   assert_eq!(entry_level(), serde_json::json!("medium"));
-  // An unsequenced delta applies (a caller that stamped nothing).
   let unsequenced = delta(&supervisor, "seq-token", "low", None, "i2").await;
   assert!(unsequenced.success, "unsequenced applies: {unsequenced:?}");
   assert_eq!(entry_level(), serde_json::json!("low"));
-  // A wrong token still fails authentication, before the gate.
   let rejected = delta(&supervisor, "wrong-token", "high", Some(9), "i2").await;
   assert!(
     !rejected.success,
@@ -314,9 +295,6 @@ async fn worker_roster_delta_drops_stale_sequences() {
   let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// Wrap one delta's fields in the parsed frame shape the handler takes
-/// (unsequenced: these tests exercise the batching cadence, not the
-/// stale-delta gate).
 fn delta_frame(worker_token: &str, summary: Value, removed: Vec<String>) -> WorkerRosterDelta {
   WorkerRosterDelta {
     worker_token: worker_token.to_string(),
@@ -327,19 +305,12 @@ fn delta_frame(worker_token: &str, summary: Value, removed: Vec<String>) -> Work
   }
 }
 
-/// TS parity for the delta push cadence (`daemon-supervisor.ts`
-/// `applyWorkerRosterDelta` + `scheduleRosterPush`): one
-/// `worker_roster_delta` produces one `roster_update` — the entry
-/// write and the removals batch into one coalesced flush, never one
-/// push per mutation. A subscriber counts the pushes, so a duplicate
-/// is wire-visible.
 #[tokio::test]
 async fn worker_roster_delta_pushes_one_update_per_flip() {
   let dir = tempfile::tempdir().expect("temp dir");
   let supervisor = Arc::new(supervisor_with_registered_worker(dir.path()).await);
   let mut events = supervisor.events.subscribe();
 
-  // The busy flip of a turn start: one push, running.
   supervisor
     .handle_worker_roster_delta(
       "d1",
@@ -355,7 +326,6 @@ async fn worker_roster_delta_pushes_one_update_per_flip() {
     "a-delta"
   );
 
-  // The idle flip at settle: one push, idle.
   supervisor
     .handle_worker_roster_delta(
       "d2",
@@ -368,9 +338,6 @@ async fn worker_roster_delta_pushes_one_update_per_flip() {
   assert_eq!(pushes[0]["changed"][0]["status"], "idle");
 }
 
-/// Every accepted worker delta stamps the row's `lastHeardFromAt` with the
-/// time the supervisor heard it, and a write that is not the worker's
-/// word (a pull, a test write) keeps the stamp.
 #[tokio::test]
 async fn worker_roster_delta_stamps_when_the_worker_was_heard() {
   let dir = tempfile::tempdir().expect("temp dir");
@@ -400,17 +367,12 @@ async fn worker_roster_delta_stamps_when_the_worker_was_heard() {
   assert_eq!(rewritten.last_heard_from_at, Some(heard));
 }
 
-/// A delta carrying removals batches them with the summary write into
-/// the same single push (the TS apply writes entries and deletes
-/// removals before the one `scheduleRosterPush` flush).
 #[tokio::test]
 async fn worker_roster_delta_batches_removals_into_the_same_push() {
   let dir = tempfile::tempdir().expect("temp dir");
   let supervisor = Arc::new(supervisor_with_registered_worker(dir.path()).await);
   let mut events = supervisor.events.subscribe();
 
-  // A child agent the delta will remove: a subagent summary keyed
-  // parent session path + child id.
   let child_summary = json!({
       "activity": "idle",
       "isSessionActive": false,
@@ -442,8 +404,6 @@ async fn worker_roster_delta_batches_removals_into_the_same_push() {
     .expect("child agent id")
     .to_string();
 
-  // One delta carrying both the parent's summary and the child
-  // removal: still exactly one push, entry and removal together.
   supervisor
     .handle_worker_roster_delta(
       "d2",
@@ -465,13 +425,6 @@ async fn worker_roster_delta_batches_removals_into_the_same_push() {
   assert_eq!(pushes[0]["removed"][0], json!(child_agent_id));
 }
 
-/// The busy/idle flip cadence benchmark: alternating deltas against a
-/// subscribed supervisor, counting `roster_update` pushes and their
-/// serialized payloads per flip. Each push serializes twice
-/// supervisor-side (the changed entries and the outbound frame), so
-/// the serialization count is double the push count. Run with
-/// `cargo test -p eukhe-daemon roster_delta_push_benchmark -- --ignored
-/// --nocapture`.
 #[ignore = "manual roster delta push benchmark"]
 #[tokio::test]
 async fn roster_delta_push_benchmark() {
@@ -481,7 +434,6 @@ async fn roster_delta_push_benchmark() {
   let supervisor = Arc::new(supervisor_with_registered_worker(dir.path()).await);
   let mut events = supervisor.events.subscribe();
 
-  // Warm-up flips keep allocator noise out of the timed window.
   for i in 0..WARMUP_FLIPS {
     let summary = flip_summary(dir.path(), i % 2 == 0);
     supervisor

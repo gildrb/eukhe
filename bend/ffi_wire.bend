@@ -1,10 +1,3 @@
-# ffi_wire: the wire round trip through the compiled Bend core, for the
-# Rust test of crates/eukhe-bend (no rule): the request is a Nat, a U32, a
-# Bool, a String and a List of Nats; the reply is the same values as Bend
-# reads them, written again by bend/wire.bend's encoders (so the reply
-# equals the request exactly when Bend reads back what Rust wrote). A
-# malformed request, or input left over, answers the error form.
-
 import Base
 import ./wire.bend as W
 

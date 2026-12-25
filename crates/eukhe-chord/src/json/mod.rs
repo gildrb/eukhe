@@ -19,117 +19,79 @@ pub(crate) use display::{js_string, write_json};
 pub(crate) use number::write_js_number;
 pub(crate) use utf16::utf16_units;
 
-/// Errors converting into or out of [`JsonValue`].
 #[derive(Debug, thiserror::Error)]
 pub enum JsonError {
-  /// A float was NaN or infinite.
   #[error("Value contains a non-finite number and is not strict JSON")]
   NonFinite,
-  /// An integer is beyond `Number.MAX_SAFE_INTEGER` and would lose precision.
   #[error("Value contains an integer beyond Number.MAX_SAFE_INTEGER and is not exact JSON")]
   UnsafeInteger,
-  /// JSON text could not be parsed as strict JSON.
   #[error("{0}")]
   Parse(serde_json::Error),
-  /// A typed value could not be serialized.
   #[error("{0}")]
   Serialize(String),
-  /// A JSON value did not match the requested type.
   #[error("{0}")]
   Deserialize(serde_json::Error),
 }
 
-/// A strict JSON value. See the [module docs](self).
-///
-/// ```
-/// use eukhe_chord::json::JsonValue;
-/// let value = JsonValue::parse(r#"{"z":1,"1":2,"a":-0}"#).unwrap();
-/// assert_eq!(value.to_string(), r#"{"1":2,"z":1,"a":0}"#);
-/// let copy = value.clone(); // O(1), shares the object
-/// assert!(copy.strict_equals(&value));
-/// ```
 #[derive(Clone, Default)]
 pub enum JsonValue {
-  /// `null`.
   #[default]
   Null,
-  /// `true` / `false`.
   Bool(bool),
-  /// A finite double.
   Number(JsonNumber),
-  /// A string.
   String(Arc<str>),
-  /// A dense array.
   Array(Arc<Vec<JsonValue>>),
-  /// An object in JS own-property order.
   Object(Arc<JsonObject>),
 }
 
-/// The `null` value, for returning references to absent entries.
 pub static NULL: JsonValue = JsonValue::Null;
 
 impl JsonValue {
-  /// Parse JSON text (`JSON.parse`), rejecting numbers that overflow to
-  /// infinity. Lone surrogate escapes are rejected (not representable), and
-  /// nesting deeper than `serde_json`'s recursion limit (128) fails where V8
-  /// would only fail at its stack limit.
-  ///
   /// # Errors
-  ///
-  /// [`JsonError::Parse`] for invalid JSON text or numbers beyond the double range.
   pub fn parse(text: &str) -> Result<Self, JsonError> {
     serde_json::from_str(text).map_err(JsonError::Parse)
   }
 
-  /// An empty object.
   #[must_use]
   pub fn object() -> Self {
     Self::Object(Arc::new(JsonObject::new()))
   }
 
-  /// An empty array.
   #[must_use]
   pub fn array() -> Self {
     Self::Array(Arc::new(Vec::new()))
   }
 
-  /// Whether this is `null`.
   #[must_use]
   pub fn is_null(&self) -> bool {
     matches!(self, Self::Null)
   }
 
-  /// Whether this is a number.
   #[must_use]
   pub fn is_number(&self) -> bool {
     matches!(self, Self::Number(_))
   }
 
-  /// Whether this is a string.
   #[must_use]
   pub fn is_string(&self) -> bool {
     matches!(self, Self::String(_))
   }
 
-  /// Whether this is an array.
   #[must_use]
   pub fn is_array(&self) -> bool {
     matches!(self, Self::Array(_))
   }
 
-  /// Whether this is an object.
   #[must_use]
   pub fn is_object(&self) -> bool {
     matches!(self, Self::Object(_))
   }
 
-  /// Whether this is an array or object.
   #[must_use]
   pub fn is_container(&self) -> bool {
     matches!(self, Self::Array(_) | Self::Object(_))
   }
 
-  /// The boolean.
   #[must_use]
   pub fn as_bool(&self) -> Option<bool> {
     if let Self::Bool(flag) = self {
@@ -139,7 +101,6 @@ impl JsonValue {
     }
   }
 
-  /// The number.
   #[must_use]
   pub fn as_number(&self) -> Option<JsonNumber> {
     if let Self::Number(number) = self {
@@ -149,25 +110,21 @@ impl JsonValue {
     }
   }
 
-  /// The number as a double.
   #[must_use]
   pub fn as_f64(&self) -> Option<f64> {
     self.as_number().map(JsonNumber::get)
   }
 
-  /// The number as `u64`, only when exactly representable.
   #[must_use]
   pub fn as_u64(&self) -> Option<u64> {
     self.as_number().and_then(JsonNumber::as_u64)
   }
 
-  /// The number as `i64`, only when exactly representable.
   #[must_use]
   pub fn as_i64(&self) -> Option<i64> {
     self.as_number().and_then(JsonNumber::as_i64)
   }
 
-  /// The string.
   #[must_use]
   pub fn as_str(&self) -> Option<&str> {
     if let Self::String(text) = self {
@@ -177,7 +134,6 @@ impl JsonValue {
     }
   }
 
-  /// The array items.
   #[must_use]
   pub fn as_array(&self) -> Option<&[JsonValue]> {
     if let Self::Array(items) = self {
@@ -187,7 +143,6 @@ impl JsonValue {
     }
   }
 
-  /// The object.
   #[must_use]
   pub fn as_object(&self) -> Option<&JsonObject> {
     if let Self::Object(object) = self {
@@ -197,7 +152,6 @@ impl JsonValue {
     }
   }
 
-  /// The array items for mutation, copying them first when shared.
   pub fn as_array_mut(&mut self) -> Option<&mut Vec<JsonValue>> {
     if let Self::Array(items) = self {
       Some(Arc::make_mut(items))
@@ -206,7 +160,6 @@ impl JsonValue {
     }
   }
 
-  /// The object for mutation, copying it first when shared.
   pub fn as_object_mut(&mut self) -> Option<&mut JsonObject> {
     if let Self::Object(object) = self {
       Some(Arc::make_mut(object))
@@ -215,20 +168,16 @@ impl JsonValue {
     }
   }
 
-  /// An object's own value for `key`.
   #[must_use]
   pub fn get(&self, key: &str) -> Option<&JsonValue> {
     self.as_object().and_then(|object| object.get(key))
   }
 
-  /// An array's item at `index`.
   #[must_use]
   pub fn get_index(&self, index: usize) -> Option<&JsonValue> {
     self.as_array().and_then(|items| items.get(index))
   }
 
-  /// JS `===`: containers compare by identity, primitives by value
-  /// (`0 === -0`).
   #[must_use]
   pub fn strict_equals(&self, other: &JsonValue) -> bool {
     match (self, other) {
@@ -242,7 +191,6 @@ impl JsonValue {
     }
   }
 
-  /// The container allocation address, the identity JS compares.
   pub(crate) fn container_address(&self) -> Option<usize> {
     match self {
       Self::Array(items) => Some(Arc::as_ptr(items) as usize),
@@ -251,7 +199,6 @@ impl JsonValue {
     }
   }
 
-  /// A weak handle to this container's allocation, for retention checks.
   #[cfg(test)]
   pub(crate) fn downgrade(&self) -> Option<WeakContainer> {
     match self {
@@ -262,7 +209,6 @@ impl JsonValue {
   }
 }
 
-/// A weak container reference observing whether an allocation is released.
 #[cfg(test)]
 pub(crate) enum WeakContainer {
   Array(std::sync::Weak<Vec<JsonValue>>),
@@ -280,7 +226,6 @@ impl WeakContainer {
 }
 
 impl PartialEq for JsonValue {
-  /// Deep JSON equality ignoring object key order (`0 == -0`).
   fn eq(&self, other: &Self) -> bool {
     match (self, other) {
       (Self::Array(left), Self::Array(right)) => Arc::ptr_eq(left, right) || left == right,
@@ -291,7 +236,6 @@ impl PartialEq for JsonValue {
 }
 
 impl fmt::Display for JsonValue {
-  /// `JSON.stringify(value)`.
   fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
     let mut text = String::new();
     write_json(&mut text, self);
@@ -308,7 +252,6 @@ impl fmt::Debug for JsonValue {
 impl std::ops::Index<&str> for JsonValue {
   type Output = JsonValue;
 
-  /// The object's value for `key`, or `null` when absent.
   fn index(&self, key: &str) -> &JsonValue {
     self.get(key).unwrap_or(&NULL)
   }
@@ -317,7 +260,6 @@ impl std::ops::Index<&str> for JsonValue {
 impl std::ops::Index<usize> for JsonValue {
   type Output = JsonValue;
 
-  /// The array's item at `index`, or `null` when absent.
   fn index(&self, index: usize) -> &JsonValue {
     self.get_index(index).unwrap_or(&NULL)
   }
@@ -349,7 +291,6 @@ impl From<JsonNumber> for JsonValue {
 impl TryFrom<f64> for JsonValue {
   type Error = JsonError;
 
-  /// Fails for NaN and the infinities.
   fn try_from(value: f64) -> Result<Self, JsonError> {
     serialization::number(value)
   }
@@ -360,7 +301,6 @@ macro_rules! safe_integer_try_from {
         impl TryFrom<$source> for JsonValue {
             type Error = JsonError;
 
-            /// Fails beyond `Number.MAX_SAFE_INTEGER`, where doubles lose integers.
             fn try_from(value: $source) -> Result<Self, JsonError> {
                 to_json(&value)
             }
@@ -400,7 +340,6 @@ impl<T: Into<JsonValue>> From<Vec<T>> for JsonValue {
 }
 
 impl<T: Into<JsonValue>> From<Option<T>> for JsonValue {
-  /// `None` is `null`.
   fn from(value: Option<T>) -> Self {
     value.map_or(Self::Null, Into::into)
   }
@@ -418,14 +357,6 @@ impl<T: Into<JsonValue>> FromIterator<T> for JsonValue {
   }
 }
 
-/// Copy a value into an alias-free strict-JSON tree owned by the caller
-/// (`copyJson`): every container is a fresh allocation, so a container placed
-/// at two paths becomes two independent containers.
-///
-/// `copyJson`'s validation of JS values (cycles, accessors, symbols, sparse
-/// arrays, `undefined`) has no Rust counterpart: [`JsonValue`] is strict by
-/// construction. Its `omitUndefinedProperties` option maps to [`to_json`] of a
-/// record whose optional fields use `skip_serializing_if`.
 #[must_use]
 pub fn copy_json(value: &JsonValue) -> JsonValue {
   match value {
@@ -440,9 +371,6 @@ pub fn copy_json(value: &JsonValue) -> JsonValue {
   }
 }
 
-/// Whether untrusted `serde_json` data is finite strict JSON (`isJsonValue`):
-/// every number must be a finite double. Cycles, prototypes, accessors, and
-/// `undefined` cannot occur in `serde_json::Value`.
 #[must_use]
 pub fn is_json_value(value: &serde_json::Value) -> bool {
   match value {

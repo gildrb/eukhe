@@ -2,10 +2,6 @@ use crate::lease::SessionAlreadyActiveError;
 use crate::protocol::CommandFailure;
 use std::path::Path;
 
-/// The live holder of a refused session file, as the lease record names
-/// it: the process identity (pid) and, when the holder recorded one, its
-/// active session id. Both the daemon's typed lease rejection and the
-/// CLI's read-only lease probe reduce to this shape before rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HoldIdentity {
   pub pid: Option<u32>,
@@ -13,8 +9,6 @@ pub struct HoldIdentity {
 }
 
 impl HoldIdentity {
-  /// From the typed lease rejection (the create/open failure the
-  /// worker raises against a live foreign owner).
   fn from_error(error: &SessionAlreadyActiveError) -> Self {
     Self {
       pid: error.holder_pid,
@@ -22,8 +16,6 @@ impl HoldIdentity {
     }
   }
 
-  /// The holder identity the refusal names: the holder's active session
-  /// id when it recorded one, else the pid, else the anonymous fallback.
   fn holder_id(&self) -> String {
     if let Some(id) = self
       .active_session_id
@@ -40,24 +32,12 @@ impl HoldIdentity {
   }
 }
 
-/// Whether a live holder's process image is Eukhe. The classification is
-/// a claim about *what to tell the user*, not a security boundary: it errs
-/// toward the generic wording whenever the executable cannot be resolved
-/// or does not match a known shape.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum HolderFlavor {
-  /// Eukhe (another window or daemon of the same binary, an installed
-  /// `eukhe` binary, or a cargo dev build).
   ThisBuild,
-  /// A process the classifier cannot name.
   AnotherProcess,
 }
 
-/// Resolve a live holder's process image, classified: the pid maps to
-/// the executable (best-effort, the liveness-probe contract), which names
-/// the flavor and the take-over line's what-you-are-killing annotation.
-/// `None` (unresolvable) classifies anonymously and resolves no
-/// executable.
 fn holder_process(pid: Option<u32>) -> (HolderFlavor, Option<std::path::PathBuf>) {
   let exe = pid
     .and_then(eukhe_types::platform::process::process_executable_path)
@@ -69,10 +49,6 @@ fn holder_process(pid: Option<u32>) -> (HolderFlavor, Option<std::path::PathBuf>
   (flavor, exe)
 }
 
-/// The classification core, factored for tests: `exe` is the holder's
-/// resolved process image, `own_exe` this process's own. The path checks
-/// match whole path COMPONENTS (no raw substrings): an arbitrary parent
-/// directory named `target` is no evidence.
 fn classify_from(exe: Option<&Path>, own_exe: Option<&Path>) -> HolderFlavor {
   let Some(exe) = exe else {
     return HolderFlavor::AnotherProcess;
@@ -104,10 +80,6 @@ fn classify_from(exe: Option<&Path>, own_exe: Option<&Path>) -> HolderFlavor {
   HolderFlavor::AnotherProcess
 }
 
-/// Whether `exe` lies under the cargo profile directory this process runs
-/// from: a build under a custom `CARGO_TARGET_DIR` has no `target`
-/// component, but its binaries (the daemon in `<dir>/<profile>/`, a test
-/// or example in `<dir>/<profile>/deps/`) share the profile directory.
 fn in_own_cargo_profile(exe: &Path, own: &Path) -> bool {
   let Some(profile_dir) = own.parent() else {
     return false;
@@ -119,20 +91,12 @@ fn in_own_cargo_profile(exe: &Path, own: &Path) -> bool {
   is_profile && exe.starts_with(profile_dir)
 }
 
-/// The user-facing refusal for a session file a live foreign process
-/// holds: the holder's pid is resolved and classified live, then rendered
-/// with the session's identity (the footer grounds the message in what
-/// the picker names). `session_path` is the refused file (the name probe
-/// is best-effort: an unreadable file renders without the name, never
-/// fails the refusal).
 #[must_use]
 pub fn refusal_message(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
   let (flavor, holder_exe) = holder_process(hold.pid);
   refusal_for_flavor(flavor, hold, session_path, holder_exe.as_deref())
 }
 
-/// The holder's recorded identity for the footer: its active session id,
-/// else the file path the picker names.
 fn session_label(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
   if let Some(id) = hold
     .active_session_id
@@ -147,13 +111,6 @@ fn session_label(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
   )
 }
 
-/// The session's name from its durable file, for the footer (best-effort:
-/// the lease is held, but reading the file for its name never fails the
-/// refusal). A bounded-cost scan, not a full load: the refusal fires
-/// while the holder is live and the file may be large or still growing,
-/// so this reads line by line (constant memory) and parses only the
-/// `session_info` candidates -- the latest one wins, exactly like
-/// `SessionFile::session_name`.
 fn session_name_of(session_path: Option<&Path>) -> Option<String> {
   use std::io::BufRead;
   let path = session_path?;
@@ -182,9 +139,6 @@ fn session_name_of(session_path: Option<&Path>) -> Option<String> {
   name
 }
 
-/// One paste-safe line: control characters (a session id from a hostile
-/// lease could carry newlines) collapse to spaces, so no interpolated
-/// value can ever re-flow the refusal's structure.
 fn single_line(value: &str) -> String {
   value
     .chars()
@@ -192,18 +146,10 @@ fn single_line(value: &str) -> String {
     .collect()
 }
 
-/// A single-quoted shell word: the recorded id cannot break out of the
-/// argument (the one character a quoted word cannot hold, the quote
-/// itself, is re-quoted as `'\''`), so pasting the command always runs
-/// `--resume` with exactly the id the lease recorded.
 fn shell_quote(value: &str) -> String {
   format!("'{}'", value.replace('\'', "'\\''"))
 }
 
-/// The take-over option: kill the holder and retry. With a resolved pid
-/// the `kill` is the surgical command; without one the state-root sweep
-/// (`eukhe shutdown --force`, which stops every daemon it discovers) is
-/// the honest fallback.
 fn take_over_lines(hold: &HoldIdentity, holder_exe: Option<&Path>) -> Vec<String> {
   let mut lines = vec!["* Take over on this daemon:".to_string()];
   if let Some(pid) = hold.pid {
@@ -225,8 +171,6 @@ fn take_over_lines(hold: &HoldIdentity, holder_exe: Option<&Path>) -> Vec<String
   lines
 }
 
-/// The footer: the session's id (or file path) with its name, the same
-/// identity the session picker shows.
 fn session_footer(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
   let label = session_label(hold, session_path);
   if let Some(name) = session_name_of(session_path) {
@@ -236,14 +180,6 @@ fn session_footer(hold: &HoldIdentity, session_path: Option<&Path>) -> String {
   }
 }
 
-/// The refusal text for a classified holder: what happened (the
-/// classified headline), then the paths out with copy-pasteable commands
-/// (operator-directed): continue on the holder's daemon, or take the
-/// session over on this daemon. Eukhe holders point at the other daemon's
-/// socket (the `--daemon-socket` flag connects to it), and an anonymous
-/// holder claims nothing. Split from [`refusal_message`] so the exact
-/// wording stays testable against a synthetic classification, not a live
-/// foreign process.
 #[must_use]
 pub fn refusal_for_flavor(
   flavor: HolderFlavor,
@@ -302,10 +238,6 @@ runtime lease."
   lines.join("\n")
 }
 
-/// A runtime lease refusal: the typed
-/// rejection answers with the user-facing refusal and its wire info
-/// (`session_already_active`, the TS `serializeDaemonError` shape); any
-/// other create failure keeps its raw error text.
 pub(crate) fn lease_failure(error: &anyhow::Error) -> CommandFailure {
   if let Some(active) = error.downcast_ref::<SessionAlreadyActiveError>() {
     CommandFailure {

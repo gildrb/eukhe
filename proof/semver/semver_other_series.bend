@@ -1,11 +1,8 @@
-# eukhe: the proof of LAW semver_other_series
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver
 import ./base.bend as LA
 
-# a tag of another series changes nothing
 def ps.top_skip(+s: Sv.Ver, xs: List<&2, String>, +t: String, +ys: List<&2, String>, h: {Sv.Rel.ofs(s, t) == False{} : Bool}) -> {Sv.Rel.top(s, List.append(&2, String, xs, ys)) == Sv.Rel.top(s, List.append(&2, String, xs, t <> ys)) : Maybe<&2, Nat>}:
   match xs:
     case Nil{}:

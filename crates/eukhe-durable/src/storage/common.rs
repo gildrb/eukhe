@@ -7,17 +7,14 @@ use crate::types::{
   DocumentRecordScope, EntryRecord, ScanOrder, SubmissionRecord,
 };
 
-/// A failure TS raises with `throw new Error(message)` or `new TypeError(message)`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error("{0}")]
 pub(crate) struct StorageFailure(pub(crate) String);
 
-/// `throw new Error(message)`: a failure that fails the Session.
 pub(crate) fn failure(message: impl Into<String>) -> StorageError {
   StorageError::failed(StorageFailure(message.into()))
 }
 
-/// `new Error(message, { cause })`.
 #[derive(Debug, Clone, thiserror::Error)]
 #[error("{message}")]
 pub(crate) struct CausedFailure {
@@ -26,7 +23,6 @@ pub(crate) struct CausedFailure {
   cause: StorageError,
 }
 
-/// `throw new Error(message, { cause })`.
 pub(crate) fn failure_with_cause(message: impl Into<String>, cause: StorageError) -> StorageError {
   StorageError::failed(CausedFailure {
     message: message.into(),
@@ -34,7 +30,6 @@ pub(crate) fn failure_with_cause(message: impl Into<String>, cause: StorageError
   })
 }
 
-/// Records a scan pages by ID.
 pub(crate) trait PageItem {
   fn page_id(&self) -> u64;
 }
@@ -69,9 +64,6 @@ impl PageItem for DocumentRecord {
   }
 }
 
-/// The `after` ID of a backend cursor (TS `cursorId`): absent without a
-/// cursor or `after`; `Invalid storage cursor` unless a safe integer. The
-/// compiled core decides (`eukhe_bend::rules::scan::cursor_id`).
 pub(crate) fn cursor_id(cursor: Option<&Cursor>) -> Result<Option<i64>, StorageError> {
   let (read, after) = super::scan::cursor_after(cursor);
   match expect_core(Entry::Scan, scan::cursor_id(read)) {
@@ -81,8 +73,6 @@ pub(crate) fn cursor_id(cursor: Option<&Cursor>) -> Result<Option<i64>, StorageE
   }
 }
 
-/// Clone at most `limit` records; the extra item only signals a continuation
-/// after the last returned. The cursor carries the scan's `order`.
 pub(crate) fn page<'a, T: PageItem + Clone + 'a>(
   mut values: impl Iterator<Item = &'a T>,
   limit: usize,
@@ -96,7 +86,6 @@ pub(crate) fn page<'a, T: PageItem + Clone + 'a>(
   crate::types::Page { items, next }
 }
 
-/// Whether the incarnation is alive at `at`: `createdAt <= at < retiredAt`.
 pub(crate) fn is_alive_at(record: &DocumentRecord, at: DocumentPoint) -> bool {
   match at {
     DocumentPoint::Current => record.retired_at.is_none(),
@@ -106,8 +95,6 @@ pub(crate) fn is_alive_at(record: &DocumentRecord, at: DocumentPoint) -> bool {
   }
 }
 
-/// Whether the scope keeps only current content: every scope but a
-/// rewindable conversation document.
 pub(crate) fn is_current_only(scope: DocumentRecordScope) -> bool {
   !matches!(
     scope,

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stream_failure_classify_none
-#
-# PROOF: the code's cause is the first rule of the table that holds (LA.sfd.classify); none holds, so it is unknown (LA.sfd.none).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/stream_failure.bend as Sf

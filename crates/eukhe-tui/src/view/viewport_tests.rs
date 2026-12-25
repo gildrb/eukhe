@@ -110,7 +110,6 @@ fn page_top_and_bottom_move_the_window() {
   assert_eq!(top[..content], all[..content]);
   assert_eq!(top[content], more_below(all.len() - content));
 
-  // One page keeps the last visible row in view as the first.
   view.scroll_viewport(ScrollRequest::Down(ScrollAmount::Page));
   let paged = window(&mut view);
   let page = content - 1;
@@ -122,14 +121,11 @@ fn page_top_and_bottom_move_the_window() {
   view.scroll_viewport(ScrollRequest::Bottom);
   assert_eq!(window(&mut view), follow);
 
-  // Paging up from the bottom: the window's old top row ends up one
-  // page lower.
   view.scroll_viewport(ScrollRequest::Up(ScrollAmount::Page));
   let up = window(&mut view);
   let first = all.len() - rows - page;
   assert_eq!(up[..content], all[first..first + content]);
 
-  // Paging down past the end follows again.
   view.scroll_viewport(ScrollRequest::Down(ScrollAmount::Page));
   view.scroll_viewport(ScrollRequest::Down(ScrollAmount::Page));
   assert_eq!(window(&mut view), follow);

@@ -30,14 +30,8 @@ use crate::durable::messages::{
 pub use crate::durable::OutcomesState;
 use crate::durable::{v1_doc, Checkpoint};
 
-/// The reported failure of a run whose one overflow compaction did not make
-/// the retried request fit (TS `_checkCompaction` text).
 pub const OVERFLOW_RECOVERY_FAILED: &str = "Context overflow recovery failed after one compact-and-retry attempt. Try reducing context or switching to a larger-context model.";
 
-/// The reported skip of a run that ended on a context overflow with
-/// nothing to cut: its newest turn alone does not fit, so the user must
-/// shrink it or switch models (the compaction dead-end warning, naming
-/// both remedies).
 pub const OVERFLOW_TURN_TOO_LARGE: &str = "Auto-compaction skipped: The most recent turn alone is too large to reduce further; shrink it (e.g. clear large tool output) or switch to a larger-context model.";
 
 static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
@@ -46,48 +40,35 @@ static OUTCOMES_DOC: ConversationDoc<OutcomesState> = v1_doc(
   Checkpoint::Always,
 );
 
-/// One commit fact the observer services.
 enum Observed {
   Settled(Settled),
-  /// A context-overflow error ended the run of `conversation_id`.
   OverflowEnded {
     conversation_id: ConversationId,
     entry_id: EntryId,
   },
-  /// Everything queued before it was serviced.
   Barrier(tokio::sync::oneshot::Sender<()>),
 }
 
-/// One settled compaction the observer services.
 #[derive(Debug, PartialEq)]
 struct Settled {
   conversation_id: ConversationId,
-  /// The task's durable id (its idempotency key).
   task_id: String,
   outcome: SettledOutcome,
 }
 
-/// How the task settled.
 #[derive(Debug, PartialEq)]
 enum SettledOutcome {
-  /// A summary was placed (entry or submission): the follow-ups run.
   Summarized(CompactionReason),
-  /// Only automatic compactions leave an unsuccessful outcome row.
   Report(CompactionOutcomeReason, Problem),
 }
 
 #[derive(Debug, PartialEq)]
 enum Problem {
-  /// Completed without a summary.
   Skipped,
-  /// Failed with `message`.
   Failed(String),
-  /// Aborted by the user.
   Aborted,
 }
 
-/// Start the observer on the opened session; the stop unsubscribes and
-/// ends the service task.
 pub(crate) fn start(
   runtime: Arc<CompactionRuntime>,
   opened: OpenedSession,
@@ -104,21 +85,16 @@ pub(crate) fn start(
                 let Some(harness) = harness else {
                     return;
                 };
-                // A commit publishes to its listeners in turn on the session
-                // line: a waiter woken by that publication may run before
-                // this listener queued its fact. One line read passes it.
                 if let Err(error) = harness.conversation(barrier_root, &BACKGROUND_CONTEXT).await {
                     tracing::debug!(target: "eukhe.compaction", "observer barrier read failed: {error:#}");
                 }
                 let (done, settled) = tokio::sync::oneshot::channel();
-                // A stopped observer has nothing left to service.
                 if events.send(Observed::Barrier(done)).is_ok() {
                     let _ = settled.await;
                 }
             }
             .boxed()
         });
-        // One observer per session: a second start keeps the first barrier.
         let _ = runtime.deps.compaction_barrier.set(barrier);
         let listener_events = events;
         let listener_runtime = Arc::clone(&runtime);
@@ -136,8 +112,6 @@ pub(crate) fn start(
                                 tracing::error!(target: "eukhe.compaction", "compaction task {task_id} does not decode: {error}");
                             }
                         },
-                        // One settled assistant turn appended: the review
-                        // prompt's trigger counter.
                         CommitChange::Entry(entry) if entry.kind == ASSISTANT_ENTRY.kind() => {
                             listener_runtime.autorefine.note_settled_turn();
                             if overflow_ends_run(entry, publication) {
@@ -161,8 +135,6 @@ pub(crate) fn start(
     .boxed()
 }
 
-/// Service one observed fact; a failure is logged (the row is a
-/// disclosure, never a reason to fail the session).
 async fn service(runtime: &Arc<CompactionRuntime>, event: Observed) {
   let handled = match event {
     Observed::Settled(settled) => handle(runtime, settled).await,
@@ -171,7 +143,6 @@ async fn service(runtime: &Arc<CompactionRuntime>, event: Observed) {
       entry_id,
     } => report_overflow(runtime, conversation_id, entry_id).await,
     Observed::Barrier(done) => {
-      // The waiter may have given up; nothing to report then.
       let _ = done.send(());
       Ok(())
     }
@@ -181,9 +152,6 @@ async fn service(runtime: &Arc<CompactionRuntime>, event: Observed) {
   }
 }
 
-/// Whether `entry` is a context-overflow error that ends its run: no
-/// `pi.compaction` task starts in the same commit (the generation's one
-/// overflow compaction appends the error together with its task).
 fn overflow_ends_run(entry: &EntryRecord, publication: &CommitPublication) -> bool {
   let overflowed = entry
     .model
@@ -201,8 +169,6 @@ fn overflow_ends_run(entry: &EntryRecord, publication: &CommitPublication) -> bo
     })
 }
 
-/// Both kinds of disclosure read the current conversation. A closed
-/// session fails the observer; a conversation removed since the event is skipped.
 async fn current_conversation(
   deps: &HostDeps,
   conversation_id: ConversationId,
@@ -216,11 +182,6 @@ async fn current_conversation(
   Ok(harness.conversation(conversation_id, cx).await?)
 }
 
-/// The reported outcome of a run that ended on a context overflow: the
-/// failed-recovery row when the run already compacted for an overflow
-/// (pi-durable retries once), else the skip row when compaction is enabled
-/// (nothing to cut: the newest turn alone overflows). Disabled compaction
-/// reports nothing.
 async fn report_overflow(
   runtime: &Arc<CompactionRuntime>,
   conversation_id: ConversationId,
@@ -250,8 +211,6 @@ async fn report_overflow(
   outcome_row(&conversation, format!("overflow:{entry_id}"), row, cx).await
 }
 
-/// Whether an overflow compaction sits between the run's prompt (the
-/// newest placed input before `entry_id`) and `entry_id`.
 async fn run_compacted_for_overflow(
   conversation: &Conversation,
   entry_id: EntryId,
@@ -277,14 +236,7 @@ async fn run_compacted_for_overflow(
   Ok(false)
 }
 
-/// The settle of one task record, when it is a terminal `pi.compaction`.
-/// The Session publishes a task's terminal record exactly once (it refuses
-/// to replace a terminal task), so each settle is observed once and no
-/// record of serviced task ids is kept.
-///
 /// # Errors
-///
-/// The record's input or result does not decode as the compaction task's.
 fn settle_of(record: &TaskRecord) -> Result<Option<Settled>, JsonError> {
   if record.kind != COMPACTION_TASK.definition().name() {
     return Ok(None);
@@ -306,14 +258,10 @@ fn settle_of(record: &TaskRecord) -> Result<Option<Settled>, JsonError> {
       }
       Problem::Skipped
     }
-    // A faulted task (an uncaught throw, e.g. a hook error) is a
-    // failed compaction to the user.
     TaskOutcome::Failed { error, .. } | TaskOutcome::Faulted { error } => {
       Problem::Failed(error.message.clone())
     }
     TaskOutcome::Aborted { .. } => Problem::Aborted,
-    // An orphaned compaction (its definition unavailable) never
-    // settles through this observer.
     TaskOutcome::Orphaned { .. } => return Ok(None),
   };
   if input.reason == CompactionReason::Manual {
@@ -327,8 +275,6 @@ fn settle_of(record: &TaskRecord) -> Result<Option<Settled>, JsonError> {
   Ok(Some(settled(SettledOutcome::Report(reason, problem))))
 }
 
-/// Service one settled compaction: the outcome row, the kernel notice,
-/// and the auto-refine arming.
 async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Result<()> {
   let deps = &runtime.deps;
   let cx = &BACKGROUND_CONTEXT;
@@ -337,8 +283,6 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
   };
   match event.outcome {
     SettledOutcome::Summarized(reason) => {
-      // Every trigger, including manual compaction, first reports a
-      // surviving kernel (TS `_syncKernelStateAfterCompaction`).
       notice_surviving_kernel(deps, &conversation, cx).await;
       if reason != CompactionReason::Manual && deps.host == SessionHost::Resident {
         runtime.autorefine.arm();
@@ -384,8 +328,6 @@ async fn handle(runtime: &Arc<CompactionRuntime>, event: Settled) -> anyhow::Res
   }
 }
 
-/// The skip message of a compaction that completed without a summary: the
-/// already-compacted head, or nothing to summarize.
 async fn skip_message(conversation: &Conversation, cx: &Context) -> &'static str {
   conversation
     .context(cx, eukhe_durable::harness::types::ContextOptions::default())
@@ -400,9 +342,6 @@ async fn skip_message(conversation: &Conversation, cx: &Context) -> &'static str
     )
 }
 
-/// Append the outcome row once per task id: the conversation's
-/// `eukhe.compaction.outcomes` document records the task in the same
-/// commit, so a crash between observe and append cannot double-write.
 async fn outcome_row(
   conversation: &Conversation,
   task_id: String,
@@ -413,9 +352,6 @@ async fn outcome_row(
   crate::durable::append_recorded_entry(conversation, &OUTCOMES_DOC, task_id, draft_entry, cx).await
 }
 
-/// Submit the post-compaction `ipython_state` notice when a kernel of the
-/// conversation survived (a write submission: placed at once when idle,
-/// otherwise at the next boundary, after the compaction commit).
 async fn notice_surviving_kernel(deps: &HostDeps, conversation: &Conversation, cx: &Context) {
   let Some(pool) = deps.rlm_kernels.get().and_then(std::sync::Weak::upgrade) else {
     return;
@@ -444,7 +380,6 @@ async fn notice_surviving_kernel(deps: &HostDeps, conversation: &Conversation, c
   }
 }
 
-/// Outcome and kernel notices share the camelCase user content wire shape.
 fn row_draft(row: CustomMessage) -> anyhow::Result<EntryDraft> {
   let content = serde_json::from_value(serde_json::to_value(row.content)?)?;
   Ok(custom_entry_draft(

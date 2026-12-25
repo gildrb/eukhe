@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_ffi_history
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo
@@ -7,9 +5,6 @@ import ../../bend/wire.bend as Wr
 import ../../laws/notice.bend as Notice
 import ./base.bend as LA
 
-# By induction on the asks: each spelled ask steps the entry as the rule
-# answers it (LA.nt.step), the state stays the record of the asks before
-# (Notice.nt_book), and the rule's answer is the spec's (LA.nt.rule).
 def nh.go(qs: List<&2, No.Ask>, +past: List<&2, No.Ask>, +out: String, +hf: {Notice.nt_asks_fit(qs) == True{} : Bool}) -> {Notice.nt_run(qs, (FNo.Live{Notice.nt_book(past)}, out)) == out <> Notice.nt_replies(qs, past) : List<&2, String>}:
   match qs:
     case Nil{}:

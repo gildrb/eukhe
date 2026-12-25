@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW run_ffi_left_over_spelled
-#
-# PROOF: the spelled request is the entry's encoding of it (LSp.sp.ask)
-# before input that is not empty, which the entry refuses
-# (run_ffi_refuses_left_over).
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/wire.bend as Wr

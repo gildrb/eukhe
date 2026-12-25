@@ -1,8 +1,6 @@
 use super::super::work_list::{LeftItem, LeftWhy, Stopped};
 use super::*;
 
-/// One parent turn that splits `a` and `b`, the left half given `items`;
-/// returns the left child's row once its task prompt went out.
 async fn split_with_items(
   opened: &Opened,
   setup: &Setup,
@@ -32,8 +30,6 @@ async fn split_with_items(
     .expect("the split admitted the left child")
 }
 
-/// The left child replies, accounts for its items with `account`, and
-/// answers; returns its row once its task ended.
 async fn hand_back(
   opened: &Opened,
   host: &FakeHost,
@@ -76,10 +72,6 @@ fn account(marks: &[(&str, ItemMark)]) -> ItemAccount {
   }
 }
 
-/// A child given S2, M1 and U4 that did S2, left M1 with a reason and never
-/// accounted for U4 settles `stopped` with both; its parent gets the
-/// stopped report although the child replied, and its roster row and
-/// `rlm.collect` name the items left. Its task prompt lists its items.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_with_items_left_hands_back_stopped_with_them() {
   let setup = setup();
@@ -167,8 +159,6 @@ async fn a_child_with_items_left_hands_back_stopped_with_them() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A child that accounted every item done and replied settles `done`
-/// without a notice, as a child given no items does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_child_that_did_every_item_settles_done() {
   let setup = setup();
@@ -190,10 +180,6 @@ async fn a_child_that_did_every_item_settles_done() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// `rlm.items` merges a child's account into its own document: a later
-/// account of an item replaces the earlier one, and the run's outcome
-/// reads it back; an item both done and left, or left without a reason,
-/// is refused.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn rlm_items_keeps_the_latest_account_of_each_item() {
   let setup = setup();
@@ -243,9 +229,6 @@ async fn rlm_items_keeps_the_latest_account_of_each_item() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A child with items left that an abort meets after its integration,
-/// while its checks wait, stays `stopped` with them: the abort keeps what
-/// landed and never reads the child as done.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_abort_during_the_checks_keeps_a_stopped_child_stopped() {
   let setup = setup();
@@ -307,8 +290,6 @@ async fn an_abort_during_the_checks_keeps_a_stopped_child_stopped() {
   opened.harness.close(cx()).await.unwrap();
 }
 
-/// A help leaf given items (`rlm.spawn` `items`) that did one of two
-/// hands back stopped with the other, as a split child does.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn a_help_leaf_with_items_left_hands_back_stopped() {
   let setup = setup();

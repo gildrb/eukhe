@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_daemons_exact_spec
-#
-# PROOF of LAW replace_daemons_exact_spec: by induction on the starts, from any
-# running daemon (rde.go): each daemon is rp_after_spec of its start
-# (replace_after_exact_spec), threaded to the next start.
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

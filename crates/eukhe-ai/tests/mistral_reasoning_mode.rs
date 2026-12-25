@@ -51,7 +51,6 @@ fn level(name: &str) -> ThinkingLevel {
   serde_json::from_value(json!(name)).expect("thinking level")
 }
 
-/// TS `capturePayload(model, options)`.
 async fn capture(model: &Model, mut options: SimpleStreamOptions) -> JsonValue {
   let context = normalize_context(
     serde_json::from_value::<Context>(json!({
@@ -97,8 +96,6 @@ async fn omits_reasoning_controls_for_magistral_when_thinking_is_off() {
   assert!(payload.get("reasoningEffort").is_none());
 }
 
-/// Regression for #8700 and #9375: Medium and GLM-5.2 ignore Magistral's
-/// `prompt_mode`.
 const EFFORT_MODELS: [&str; 3] = ["mistral-small-2603", "mistral-medium-latest", "zai-glm-5-2"];
 
 fn effort_map(model_id: &str) -> JsonValue {
@@ -141,7 +138,6 @@ async fn sends_reasoning_effort_none_when_thinking_is_off() {
   }
 }
 
-/// Regression for #9678: requested levels must reach Mistral-hosted GLM models.
 #[tokio::test]
 async fn sends_max_for_glm_5_2() {
   let model = make_model("zai-glm-5-2", true, Some(glm_5_2_levels()));
@@ -169,8 +165,6 @@ async fn zai_glm_5_3_maps_medium_to_high() {
   assert_eq!(payload["reasoningEffort"], json!("high"));
 }
 
-/// Regression for #8700: reasoning controls must respect the model's
-/// reasoning capability.
 #[tokio::test]
 async fn omits_reasoning_controls_for_non_reasoning_models() {
   let payload = capture(

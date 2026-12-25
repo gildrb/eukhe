@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW cron_open_refines
-# A live process's update steps to a read file; the files moved aside gain
-# the corrupt one exactly when there was one (Cr.heal), which is what the
-# decision on a corrupt file read for an update (move it aside) does.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW submission_drop
-
 import Base
 import ../../bend/submission.bend as Sb
 import ../../bend/ffi_submission.bend as FSb
@@ -12,8 +10,6 @@ import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ../../laws/submission.bend as Submission
 import ./base.bend as LASubmission
-
-# PROOF of LAW submission_drop: case on the submission: a settled one contradicts the premise; a queued input moves to the input unanswered with no entry, a placed input to the input unanswered at its entry, a queued write to the write unanswered, each by computation.
 
 def Submission.submission_drop(s, open):
   match s:

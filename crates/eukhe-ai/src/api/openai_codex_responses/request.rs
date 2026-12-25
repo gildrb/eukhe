@@ -22,10 +22,8 @@ use super::CodexOptions;
 
 const DEFAULT_CODEX_BASE_URL: &str = "https://chatgpt.com/backend-api";
 const JWT_CLAIM_PATH: &str = "https://api.openai.com/auth";
-/// The WebSocket beta header value.
 pub(crate) const OPENAI_BETA_RESPONSES_WEBSOCKETS: &str = "responses_websockets=2026-02-06";
 
-/// TS `buildRequestBody`.
 pub(crate) fn build_request_body(
   model: &Model,
   context: &TranscriptContext,
@@ -99,7 +97,6 @@ pub(crate) fn build_request_body(
         json!("none")
       }
     } else {
-      // `model.thinkingLevelMap?.[effort] ?? effort`.
       reasoning_effort
         .as_str()
         .and_then(ModelThinkingLevel::parse)
@@ -132,7 +129,6 @@ pub(crate) fn build_request_body(
   Ok(JsonValue::Object(body))
 }
 
-/// Inserts into `body` through `insert` when the option is present.
 fn insert_if_some<T>(
   body: &mut JsonObject,
   value: Option<T>,
@@ -143,7 +139,6 @@ fn insert_if_some<T>(
   }
 }
 
-/// `value || fallback` for an option that may be any JSON value.
 fn or_default(value: Option<&JsonValue>, fallback: &str) -> JsonValue {
   value
     .filter(|value| js_truthy(value))
@@ -151,7 +146,6 @@ fn or_default(value: Option<&JsonValue>, fallback: &str) -> JsonValue {
     .unwrap_or_else(|| json!(fallback))
 }
 
-/// `value ?? fallback` (JSON `null` counts as nullish).
 fn nullish_or(value: Option<&JsonValue>, fallback: JsonValue) -> JsonValue {
   value
     .filter(|value| !value.is_null())
@@ -159,7 +153,6 @@ fn nullish_or(value: Option<&JsonValue>, fallback: JsonValue) -> JsonValue {
     .unwrap_or(fallback)
 }
 
-/// TS `resolveCodexServiceTier`.
 pub(crate) fn resolve_codex_service_tier(
   response_service_tier: Option<&str>,
   request_service_tier: Option<&str>,
@@ -174,7 +167,6 @@ pub(crate) fn resolve_codex_service_tier(
     .map(str::to_owned)
 }
 
-/// TS `resolveCodexUrl`.
 pub(crate) fn resolve_codex_url(base_url: Option<&str>) -> String {
   let normalized = base_url
     .filter(|url| !url.trim().is_empty())
@@ -187,7 +179,6 @@ pub(crate) fn resolve_codex_url(base_url: Option<&str>) -> String {
   format!("{root}/codex/responses")
 }
 
-/// TS `resolveCodexWebSocketUrl`.
 pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<String, Thrown> {
   let mut url = url::Url::parse(&resolve_codex_url(base_url))
     .map_err(|error| type_error(format!("Invalid URL: {error}")))?;
@@ -197,17 +188,14 @@ pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<Stri
     .find(|(scheme, _)| *scheme == url.scheme())
     .map(|(_, target)| target);
   if let Some(scheme) = websocket_scheme {
-    // `https`↔`wss` and `http`↔`ws` are both special schemes, so the switch succeeds.
     let _ = url.set_scheme(scheme);
   }
   Ok(url.to_string())
 }
 
-/// TS `extractAccountId`.
 pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
   let failed = || ErrorObject::new("Failed to extract accountId from token").thrown();
   let payload = crate::auth::oauth::jwt_payload(token).ok_or_else(failed)?;
-  // `atob`: forgiving base64 (padding optional, ASCII whitespace ignored).
   let engine = GeneralPurpose::new(
     &alphabet::STANDARD,
     GeneralPurposeConfig::new()
@@ -247,26 +235,22 @@ fn header_value(value: &str) -> Result<HeaderValue, Thrown> {
   HeaderValue::from_str(value).map_err(|_| type_error(format!("Invalid header value: \"{value}\"")))
 }
 
-/// `headers.set(name, value)`.
 pub(crate) fn set_header(headers: &mut HeaderMap, name: &str, value: &str) -> Result<(), Thrown> {
   headers.insert(header_name(name)?, header_value(value)?);
   Ok(())
 }
 
-/// TS `buildBaseCodexHeaders`.
 fn build_base_codex_headers(
   init_headers: Option<&IndexMap<String, String>>,
   additional_headers: Option<&ProviderHeaders>,
   account_id: &str,
   token: &str,
 ) -> Result<HeaderMap, Thrown> {
-  // Defaults first so model and caller headers can override them, matching the other providers.
   let mut headers = HeaderMap::new();
   set_header(&mut headers, "originator", "pi")?;
   set_header(&mut headers, "version", CLIENT_VERSION)?;
   set_header(&mut headers, "User-Agent", get_pi_user_agent())?;
   for (name, value) in init_headers.into_iter().flatten() {
-    // `headers.set(key, value)` for each `Object.entries(initHeaders)`.
     set_header(&mut headers, name, value)?;
   }
   for (name, value) in additional_headers.into_iter().flatten() {
@@ -281,14 +265,11 @@ fn build_base_codex_headers(
   Ok(headers)
 }
 
-/// The headers of a backend request other than a response (the model
-/// listing): the base headers for `token`'s account.
 pub(crate) fn backend_headers(token: &str) -> Result<HeaderMap, Thrown> {
   let account_id = extract_account_id(token)?;
   build_base_codex_headers(None, None, &account_id, token)
 }
 
-/// TS `buildSSEHeaders`.
 pub(crate) fn build_sse_headers(
   init_headers: Option<&IndexMap<String, String>>,
   additional_headers: Option<&ProviderHeaders>,
@@ -309,7 +290,6 @@ pub(crate) fn build_sse_headers(
   Ok(headers)
 }
 
-/// TS `buildWebSocketHeaders`.
 pub(crate) fn build_websocket_headers(
   init_headers: Option<&IndexMap<String, String>>,
   additional_headers: Option<&ProviderHeaders>,

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW failover_bounded
-# A switch is made only within the budget: the attempts (1 + the switches
-# made) are at most retry.failover.maxRetries (LW.fw.split), and the
-# model's count is the laws' (LW.fw.count).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

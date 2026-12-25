@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW mcp_url_refuses_example
-#
-# PROOF: closed: both sides compute.
-
 import Base
 import ../../bend/mcp_url.bend as Mu
 import ../../bend/ffi_mcp_url.bend as FMu

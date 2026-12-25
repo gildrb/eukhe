@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tui_color_ffi_ramp
-# The request reads back whole (LA.tcf.dec); the range check is the
-# premise; the reply is the spec's list of the model's rungs (LA.tcf.rungs).
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/tui_color.bend as TC

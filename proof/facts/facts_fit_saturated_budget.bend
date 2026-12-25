@@ -1,12 +1,9 @@
-# eukhe: the proof of LAW facts_fit_saturated_budget
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../laws/facts/model.bend as Facts
 import ../base/logic/logic.bend as LLogicLogic
 import ./base.bend as LA
 
-# y at most b: b is not below y
 def w2.le_not_lt(+y: Nat, +b: Nat, h: {Nat.is_le(y, b) == True{} : Bool}) -> {Nat.is_lt(b, y) == False{} : Bool}:
   match y b:
     case 0n b:
@@ -16,7 +13,6 @@ def w2.le_not_lt(+y: Nat, +b: Nat, h: {Nat.is_le(y, b) == True{} : Bool}) -> {Na
     case 1n+p 1n+q:
       w2.le_not_lt(p, q, h)
 
-# a budget of mm or more fills the ceiling mm
 def w2.cap_budget(+base: Maybe<&2, Nat>, +mm: Nat, +b: Nat, h: {Nat.is_le(mm, b) == True{} : Bool}) -> {Fx.fit.cap(base, mm, b) == mm : Nat}:
   match base:
     case None{}:
@@ -25,8 +21,6 @@ def w2.cap_budget(+base: Maybe<&2, Nat>, +mm: Nat, +b: Nat, h: {Nat.is_le(mm, b)
       %Equal.sym(Bool, Nat.is_lt(b, Nat.sub(mm, x)), False{}, w2.le_not_lt(Nat.sub(mm, x), b, LA.pf.le_trans(Nat.sub(mm, x), mm, b, LA.pf.sub_le(mm, x), h))) : {Fx.fit.cap.add(_, x, mm, b) == mm : Nat}
       {==}
 
-# a budget of mm or more fits as the ceiling of mm through the window,
-# all of it after the answer's tokens
 def w2.fit_full(+base: Maybe<&2, Nat>, +mm: Nat, +b: Nat, +a: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool, +h: {Nat.is_le(mm, b) == True{} : Bool}, +hf: {Nat.is_le(f, mm) == True{} : Bool}) -> {Fx.fit(base, mm, b, a, Fx.Win{w, p, s, f, st}) == Fx.Fit{Fx.cap.shrink(mm, Fx.Win{w, p, s, f, st}), Nat.sub(Fx.cap.shrink(mm, Fx.Win{w, p, s, f, st}), a)} : Fx.Fit}:
   +W = {Fx.Win{w, p, s, f, st} : Fx.Win}
   +M = Fx.cap.shrink(mm, W)

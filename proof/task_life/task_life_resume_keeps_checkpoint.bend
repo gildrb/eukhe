@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW task_life_resume_keeps_checkpoint
-#
-# PROOF: case on the state: each resumed state computes, with the same
-# checkpoint and outcome, and none is running.
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

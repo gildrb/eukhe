@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_answer_one_note_each
-#
-# PROOF: the notes of a reply that is not an error are one report a file (dcq.notes, dcq.reports_len).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

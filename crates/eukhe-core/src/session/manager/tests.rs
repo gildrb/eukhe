@@ -17,9 +17,6 @@ fn generated_entry_ids_are_unique_and_link_to_previous_entry() {
   assert_eq!(manager.get_leaf_id(), previous.as_deref());
 }
 
-/// The compaction row is the full TS `CompactionEntry` record:
-/// `fromHook: false` is present (never a missing key), and the details
-/// and usage ride along.
 #[test]
 fn append_compaction_serializes_the_full_ts_record() {
   let tmp = tempfile::tempdir().unwrap();
@@ -64,10 +61,6 @@ fn iso_format_round_trips() {
   assert_eq!(super::super::timestamp_to_millis(&stamp), 1_704_067_200_012);
 }
 
-/// Loading a legacy session file is read-only: a torn tail row is skipped
-/// in memory, a pre-v3 header migrates in memory, and appends after the
-/// load stay in memory — the file keeps its exact bytes throughout (the
-/// legacy writer used to repair, migrate, and append by rewriting it).
 #[test]
 fn loading_a_legacy_file_never_writes_it() {
   let tmp = tempfile::tempdir().unwrap();

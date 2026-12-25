@@ -8,14 +8,8 @@ use eukhe_core::tiny::TinyHome;
 use super::{lock_core, HostedSession, Worker};
 
 impl Worker {
-  /// Starts the title of `message` when it is the first user prompt of a
-  /// top-level session with no name; at most once per worker. A scripted
-  /// session (the faux-script verification seam) takes no title: its
-  /// script answers the session's requests from one queue, in order, and
-  /// a title request would take a turn's answer.
   pub(crate) fn start_title(&self, hosted: &Arc<HostedSession>, message: &str) {
     let text = message.trim();
-    // A slash command is no conversation subject.
     if text.is_empty() || text.starts_with('/') || self.scripted_models.get().is_some() {
       return;
     }
@@ -47,7 +41,6 @@ impl Worker {
   }
 }
 
-/// Generates the title and stores it.
 #[tracing::instrument(skip_all)]
 async fn title_session(worker: Weak<Worker>, hosted: Arc<HostedSession>, message: String) {
   let deps = Arc::clone(hosted.deps());
@@ -90,8 +83,6 @@ async fn title_session(worker: Weak<Worker>, hosted: Arc<HostedSession>, message
   let Some(worker) = worker.upgrade() else {
     return;
   };
-  // The session-name path, under the rename gate: a name the user set
-  // meanwhile wins, and a replaced session is not this one.
   let _rename = worker.rename_gate.lock().await;
   let current = worker
     .session

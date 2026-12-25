@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area facts share
-
 import Base
 import ../../bend/facts.bend as Fx
 import ../../bend/ffi_facts.bend as FFx
@@ -11,16 +9,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/nat.bend as LNat
 import ../base/wire.bend as LWire
-
-# ---- facts ----
-
-# proof_facts: proofs of LAWS.bend section model_facts (the model in
-# bend/facts.bend). PROOF.bend proves each law as Laws.<law> with the
-# pf.<law> of this file. The rulebook laws reuse the lookup lemmas of
-# PROOF.bend section quirks.
-
-# Nat order
-# ---------
 
 def facts.pf.le_refl(+n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
   match n:
@@ -36,7 +24,6 @@ def facts.pf.le_succ(+n: Nat) -> {Nat.is_le(n, 1n+n) == True{} : Bool}:
     case 1n+p:
       facts.pf.le_succ(p)
 
-# a not below b: b is at most a
 def pf.not_lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -77,13 +64,6 @@ def pf.sub_le(+m: Nat, +a: Nat) -> {Nat.is_le(Nat.sub(m, a), m) == True{} : Bool
     case 1n+p 1n+q:
       pf.le_trans(Nat.sub(p, q), p, 1n+p, pf.sub_le(p, q), facts.pf.le_succ(p))
 
-# Budgets
-# -------
-
-# Budgets of the shipped core (fit, aux, Google)
-# ---------------------------------------------
-
-# the ceiling with a caller's cap is the sum, never above mm
 def w2.cap_succ(c: Bool, +x: Nat, +q: Nat, +b: Nat) -> {Fx.fit.cap.add(c, 1n+x, 1n+q, b) == 1n+Fx.fit.cap.add(c, x, q, b) : Nat}:
   match c:
     case True{}:
@@ -128,10 +108,6 @@ def w2.cap_sum(+x: Nat, +mm: Nat, +b: Nat) -> {Fx.fit.cap(Some{x}, mm, b) == Nat
       %w2.cap_sum(p, q, b) : {Fx.fit.cap.add(Nat.is_lt(b, Nat.sub(q, p)), 1n+p, 1n+q, b) == 1n+_ : Nat}
       w2.cap_succ(Nat.is_lt(b, Nat.sub(q, p)), p, q, b)
 
-# The output cap
-# --------------
-
-# p + q past w: p past w, or q past what is left of w after p
 def pf.lt_add(+w: Nat, +p: Nat, +q: Nat) -> {Bool.or(Nat.is_lt(w, p), Nat.is_lt(Nat.sub(w, p), q)) == Nat.is_lt(w, Nat.add(p, q)) : Bool}:
   match w p:
     case 0n 0n:
@@ -143,7 +119,6 @@ def pf.lt_add(+w: Nat, +p: Nat, +q: Nat) -> {Bool.or(Nat.is_lt(w, p), Nat.is_lt(
     case 1n+a 1n+b:
       pf.lt_add(a, b, q)
 
-# (w - p) - s is w - (p + s)
 def pf.sub_sub(+w: Nat, +p: Nat, +s: Nat) -> {Nat.sub(Nat.sub(w, p), s) == Nat.sub(w, Nat.add(p, s)) : Nat}:
   match w p:
     case 0n p:
@@ -153,19 +128,16 @@ def pf.sub_sub(+w: Nat, +p: Nat, +s: Nat) -> {Nat.sub(Nat.sub(w, p), s) == Nat.s
     case 1n+a 1n+b:
       pf.sub_sub(a, b, s)
 
-# the conflict decided without the sum is the conflict of the sum
 def pf.over(+w: Nat, +p: Nat, +s: Nat, +x: Nat) -> {Fx.cap.over(w, p, s, x) == Nat.is_lt(w, Nat.add(Nat.add(p, s), x)) : Bool}:
   %pf.lt_add(w, Nat.add(p, s), x) : {Fx.cap.over(w, p, s, x) == _ : Bool}
   %pf.lt_add(w, p, s) : {Fx.cap.over(w, p, s, x) == Bool.or(_, Nat.is_lt(Nat.sub(w, Nat.add(p, s)), x)) : Bool}
   %pf.sub_sub(w, p, s) : {Fx.cap.over(w, p, s, x) == Bool.or(Bool.or(Nat.is_lt(w, p), Nat.is_lt(Nat.sub(w, p), s)), Nat.is_lt(_, x)) : Bool}
   {==}
 
-# the window shrink is the shrink of the conflict the laws state
 def pf.shrink(+x: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool) -> {Fx.cap.fit(Facts.cap_conflict(x, Fx.Win{w, p, s, f, st}), x, w, p, s, f) == Fx.cap.shrink(x, Fx.Win{w, p, s, f, st}) : Nat}:
   %pf.over(w, p, s, x) : {Fx.cap.fit(Bool.and(Bool.not(st), Bool.and(Nat.is_lt(0n, w), _)), x, w, p, s, f) == Fx.cap.shrink(x, Fx.Win{w, p, s, f, st}) : Nat}
   {==}
 
-# a below b: a at most b
 def pf.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is_le(a, b) == True{} : Bool}:
   match a b:
     case 0n b:
@@ -175,7 +147,6 @@ def pf.lt_le(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.is
     case 1n+p 1n+q:
       pf.lt_le(p, q, h)
 
-# w below q + x: what is left of w after q is at most x
 def pf.lt_sub_le(+w: Nat, +q: Nat, +x: Nat, h: {Nat.is_lt(w, Nat.add(q, x)) == True{} : Bool}) -> {Nat.is_le(Nat.sub(w, q), x) == True{} : Bool}:
   match w q:
     case 0n q:
@@ -185,7 +156,6 @@ def pf.lt_sub_le(+w: Nat, +q: Nat, +x: Nat, h: {Nat.is_lt(w, Nat.add(q, x)) == T
     case 1n+a 1n+b:
       pf.lt_sub_le(a, b, x, h)
 
-# a below b: a - b is 0
 def pf.sub_zero_lt(+a: Nat, +b: Nat, h: {Nat.is_lt(a, b) == True{} : Bool}) -> {Nat.sub(a, b) == 0n : Nat}:
   match a b:
     case 0n b:
@@ -242,8 +212,6 @@ def pf.max_le(+f: Nat, +y: Nat, +x: Nat, hf: {Nat.is_le(f, x) == True{} : Bool},
     case 1n+p 1n+q 1n+r:
       pf.max_le(p, q, r, hf, hy)
 
-# the shrunk cap at c (the shrink's condition, e its evidence) is at most
-# the floor or the wish
 def pf.fit_le(c: Bool, +x: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool, e: {Bool.and(Bool.not(st), Bool.and(Nat.is_lt(0n, w), Fx.cap.over(w, p, s, x))) == c : Bool}) -> {Nat.is_le(Fx.cap.fit(c, x, w, p, s, f), Nat.max(f, x)) == True{} : Bool}:
   match c:
     case True{}:
@@ -255,7 +223,6 @@ def pf.fit_le(c: Bool, +x: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool, e
     case False{}:
       pf.le_max_r(f, x)
 
-# a shrunk cap is at most the floor or the wish
 def pf.shrink_le(+x: Nat, +w: Nat, +p: Nat, +s: Nat, +f: Nat, +st: Bool) -> {Nat.is_le(Fx.cap.shrink(x, Fx.Win{w, p, s, f, st}), Nat.max(f, x)) == True{} : Bool}:
   pf.fit_le(Bool.and(Bool.not(st), Bool.and(Nat.is_lt(0n, w), Fx.cap.over(w, p, s, x))), x, w, p, s, f, st, {==})
 
@@ -278,7 +245,6 @@ def w2.min_r(+b: Nat, +y: Nat, h: {Nat.is_le(y, b) == True{} : Bool}) -> {Nat.mi
       %w2.min_r(p, q, h) : {1n+Nat.min(p, q) == 1n+_ : Nat}
       {==}
 
-# the minimal budget of an ordered rule is at most its high budget
 def pf.ord_mh(+b: Fx.Budgets, +ordered: {Fx.Budgets.ordered(b) == True{} : Bool}) -> {Nat.is_le(Fx.Budgets.minimal(b), Fx.Budgets.high(b)) == True{} : Bool}:
   match b:
     case Fx.Budgets{+mi, +lo, +me, +hi}:
@@ -296,10 +262,6 @@ def pc.f_mnat(+m: Maybe<&2, Nat>, +rest: String, h: {LawsBase.core_mfits(m) == T
       %LWire.pc.nat(x, rest, h) : {Wr.Got{Some{x}, rest} == FFx.get_mnat.some(_) : Wr.Dec<Maybe<&2, Nat>>}
       {==}
 
-# (facts)
-# -------
-
-# the seq of FFx reads back a then b (the two decoders in turn)
 def pc.seqFFx(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, +b: B, +r2: String, d: Wr.Dec<A>,
   h1: {Wr.Got{a, r} == d : Wr.Dec<A>}, h2: {Wr.Got{b, r2} == get(r) : Wr.Dec<B>}) ->
   {Wr.Got{FFx.P2{a, b}, r2} == FFx.seq(~A, ~B, ~get, d) : Wr.Dec<FFx.P2<A, B>>}:
@@ -307,7 +269,6 @@ def pc.seqFFx(~A: Data, ~B: Data, ~get: String -> Wr.Dec<B>, +a: A, +r: String, 
   %h2 : {Wr.Got{FFx.P2{a, b}, r2} == FFx.seq.fin(~A, ~B, a, _) : Wr.Dec<FFx.P2<A, B>>}
   {==}
 
-# a Fx.ELv reads back
 def pc.f_elv(+x: Fx.ELv, +rest: String) -> {Wr.Got{x, rest} == FFx.get_elv(FFx.put_elv(x, rest)) : Wr.Dec<Fx.ELv>}:
   match x:
     case Fx.EMinimal{}:
@@ -323,7 +284,6 @@ def pc.f_elv(+x: Fx.ELv, +rest: String) -> {Wr.Got{x, rest} == FFx.get_elv(FFx.p
     case Fx.EMax{}:
       {==}
 
-# a Fx.Lv reads back
 def pc.f_lv(+x: Fx.Lv, +rest: String) -> {Wr.Got{x, rest} == FFx.get_lv(FFx.put_lv(x, rest)) : Wr.Dec<Fx.Lv>}:
   match x:
     case Fx.Minimal{}:
@@ -335,7 +295,6 @@ def pc.f_lv(+x: Fx.Lv, +rest: String) -> {Wr.Got{x, rest} == FFx.get_lv(FFx.put_
     case Fx.High{}:
       {==}
 
-# the user's budgets that fit read back
 def pc.f_customs(+c: Fx.Customs, +rest: String, h: {FactsBudgets.core_customs_fit(c) == True{} : Bool}) -> {Wr.Got{c, rest} == FFx.get_customs(FFx.put_customs(c, rest)) : Wr.Dec<Fx.Customs>}:
   match c:
     case Fx.Customs{+mi, +lo, +me, +hi}:
@@ -358,7 +317,6 @@ def pc.f_customs(+c: Fx.Customs, +rest: String, h: {FactsBudgets.core_customs_fi
       %e3 : {Wr.Got{Fx.Customs{mi, lo, me, hi}, rest} == FFx.get_customs.of(_) : Wr.Dec<Fx.Customs>}
       {==}
 
-# a budget table that fits reads back
 def pc.f_budgets(+b: Fx.Budgets, +rest: String, h: {FactsBudgets.core_budgets_fit(b) == True{} : Bool}) -> {Wr.Got{b, rest} == FFx.get_budgets(FFx.put_budgets(b, rest)) : Wr.Dec<Fx.Budgets>}:
   match b:
     case Fx.Budgets{+mi, +lo, +me, +hi}:
@@ -381,7 +339,6 @@ def pc.f_budgets(+b: Fx.Budgets, +rest: String, h: {FactsBudgets.core_budgets_fi
       %e3 : {Wr.Got{Fx.Budgets{mi, lo, me, hi}, rest} == FFx.get_budgets.of(_) : Wr.Dec<Fx.Budgets>}
       {==}
 
-# a Maybe<Budgets> that fits reads back
 def pc.f_mbudgets(+m: Maybe<&2, Fx.Budgets>, +rest: String, h: {FactsBudgets.core_mbudgets_fit(m) == True{} : Bool}) -> {Wr.Got{m, rest} == FFx.get_mbudgets(FFx.put_mbudgets(m, rest)) : Wr.Dec<Maybe<&2, Fx.Budgets>>}:
   match m:
     case None{}:
@@ -390,7 +347,6 @@ def pc.f_mbudgets(+m: Maybe<&2, Fx.Budgets>, +rest: String, h: {FactsBudgets.cor
       %pc.f_budgets(b, rest, h) : {Wr.Got{Some{b}, rest} == FFx.get_mbudgets.some(_) : Wr.Dec<Maybe<&2, Fx.Budgets>>}
       {==}
 
-# a Bool reads back
 def pc.f_bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put_bool(b, rest)) : Wr.Dec<Bool>}:
   match b:
     case True{}:
@@ -398,7 +354,6 @@ def pc.f_bool(+b: Bool, +rest: String) -> {Wr.Got{b, rest} == Wr.get_bool(Wr.put
     case False{}:
       {==}
 
-# the window facts that fit read back
 def pc.f_win(+win: Fx.Win, +rest: String, h: {FactsBudgets.core_win_fit(win) == True{} : Bool}) -> {Wr.Got{win, rest} == FFx.get_win(FFx.put_win(win, rest)) : Wr.Dec<Fx.Win>}:
   match win:
     case Fx.Win{+n, +p, +s, +f, +st}:
@@ -424,8 +379,6 @@ def pc.f_win(+win: Fx.Win, +rest: String, h: {FactsBudgets.core_win_fit(win) == 
       %e4 : {Wr.Got{Fx.Win{n, p, s, f, st}, rest} == FFx.get_win.of(_) : Wr.Dec<Fx.Win>}
       {==}
 
-
-# a budget request that fits reads back
 def pc.f_req(+q: FFx.Req, +rest: String, h: {FactsBudgets.core_facts_req_fits(q) == True{} : Bool}) -> {Wr.Got{q, rest} == FFx.get_req(FFx.put_req(q, rest)) : Wr.Dec<FFx.Req>}:
   match q:
     case FFx.Level{+l, +c, +d}:
@@ -539,9 +492,6 @@ def pc.f_req(+q: FFx.Req, +rest: String, h: {FactsBudgets.core_facts_req_fits(q)
       %e3 : {Wr.Got{FFx.Cap{x, mm, n, w}, rest} == FFx.get_cap.of(_) : Wr.Dec<FFx.Req>}
       {==}
 
-# The entry's writer is the grammar's spelling
-# --------------------------------------------
-
 def fs.mnat(m: Maybe<&2, Nat>, +rest: String) -> {FFx.put_mnat(m, rest) == FactsBudgets.facts_spell_mnat(m, rest) : String}:
   match m:
     case None{}:
@@ -645,8 +595,6 @@ def fs.gb(g: Fx.GB, +rest: String) -> {FFx.put_gb(g, rest) == FactsBudgets.facts
     case Fx.Unordered{}:
       {==}
 
-# the entry's reply to a request is the spelled reply of the model's
-# decision
 def fs.answer(q: FFx.Req) -> {FFx.answer(q) == FactsBudgets.facts_spell_answer(q) : String}:
   match q:
     case FFx.Level{l, c, d}:
@@ -662,16 +610,11 @@ def fs.answer(q: FFx.Req) -> {FFx.answer(q) == FactsBudgets.facts_spell_answer(q
     case FFx.Cap{x, mm, n, w}:
       fs.mnat(Fx.cap(x, mm, n, w), "")
 
-# a spelled request that fits, then rest, runs to the entry's end check
 def fs.run(+q: FFx.Req, +rest: String, fits: {FactsBudgets.core_facts_req_fits(q) == True{} : Bool}) -> {FFx.ffi(FactsBudgets.facts_spell_req(q, rest)) == FFx.ffi.done(Wr.end(rest), q) : String}:
   %fs.req(q, rest) : {FFx.ffi(_) == FFx.ffi.done(Wr.end(rest), q) : String}
   %pc.f_req(q, rest, fits) : {FFx.ffi.go(_) == FFx.ffi.done(Wr.end(rest), q) : String}
   {==}
 
-# Bool
-# ----
-
-# a or b false: a false
 def fb.or_fl(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case False{}:
@@ -679,7 +622,6 @@ def fb.or_fl(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {a ==
     case True{}:
       LLogicLogic.absurd_true({True{} == False{} : Bool}, h)
 
-# a or b false: b false
 def fb.or_fr(+a: Bool, +b: Bool, +h: {Bool.or(a, b) == False{} : Bool}) -> {b == False{} : Bool}:
   match a:
     case False{}:
@@ -719,16 +661,12 @@ def fb.and_tt(+a: Bool, +b: Bool, +ea: {a == True{} : Bool}, +eb: {b == True{} :
     case True{}:
       eb
 
-# x false and x true: anything
 def fb.clash(-A: Type, x: Bool, f: {x == False{} : Bool}, t: {x == True{} : Bool}) -> A:
   match x:
     case False{}:
       LLogicLogic.absurd(A, t)
     case True{}:
       LLogicLogic.absurd_true(A, f)
-
-# Budget rules (the facts_google_* laws)
-# --------------------------------------
 
 def fg.p1(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +h: {Facts.rule_falls(mi, lo, me, hi) == False{} : Bool}) -> {Nat.is_le(mi, lo) == True{} : Bool}:
   pf.not_lt_le(lo, mi, fb.or_fl(Nat.is_lt(lo, mi), Bool.or(Nat.is_lt(me, lo), Nat.is_lt(hi, me)), h))
@@ -741,17 +679,14 @@ def fg.p3(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +h: {Facts.rule_falls(mi, lo, 
   +r = fb.or_fr(Nat.is_lt(lo, mi), Bool.or(Nat.is_lt(me, lo), Nat.is_lt(hi, me)), h)
   pf.not_lt_le(hi, me, fb.or_fr(Nat.is_lt(me, lo), Nat.is_lt(hi, me), r))
 
-# a rule that never falls has minimal at most high
 def fg.mh(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +h: {Facts.rule_falls(mi, lo, me, hi) == False{} : Bool}) -> {Nat.is_le(mi, hi) == True{} : Bool}:
   pf.le_trans(mi, lo, hi, fg.p1(mi, lo, me, hi, h), pf.le_trans(lo, me, hi, fg.p2(mi, lo, me, hi, h), fg.p3(mi, lo, me, hi, h)))
 
-# a rule that never falls is ordered: its Google budget is gtokens
 def fg.tokens(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +c: Fx.Customs, +l: Fx.Lv, +h: {Facts.rule_falls(mi, lo, me, hi) == False{} : Bool}) -> {Fx.gbudget(Some{Fx.Budgets{mi, lo, me, hi}}, c, l) == Fx.Tokens{Fx.gtokens(Fx.Budgets{mi, lo, me, hi}, c, l)} : Fx.GB}:
   +o = fb.and_tt(Nat.is_le(mi, lo), Bool.and(Nat.is_le(lo, me), Nat.is_le(me, hi)), fg.p1(mi, lo, me, hi, h), fb.and_tt(Nat.is_le(lo, me), Nat.is_le(me, hi), fg.p2(mi, lo, me, hi, h), fg.p3(mi, lo, me, hi, h)))
   %Equal.sym(Bool, Fx.Budgets.ordered(Fx.Budgets{mi, lo, me, hi}), True{}, o) : {Fx.gbudget.rule(_, Fx.Budgets{mi, lo, me, hi}, c, l) == Fx.Tokens{Fx.gtokens(Fx.Budgets{mi, lo, me, hi}, c, l)} : Fx.GB}
   {==}
 
-# the model reads the user's budget of the level as the laws do
 def fg.at(+c: Fx.Customs, +l: Fx.Lv) -> {Fx.Customs.at(c, l) == Facts.customs_spec(c, l) : Maybe<&2, Nat>}:
   match c:
     case Fx.Customs{mi, lo, me, hi}:
@@ -765,7 +700,6 @@ def fg.at(+c: Fx.Customs, +l: Fx.Lv) -> {Fx.Customs.at(c, l) == Facts.customs_sp
         case Fx.High{}:
           {==}
 
-# x inside lo..hi is held as it is
 def fg.kept.hi(+g: Bool, +x: Nat, +hi: Nat, +eg: {Nat.is_lt(hi, x) == g : Bool}, +b: {Nat.is_le(x, hi) == True{} : Bool}) -> {Fx.clamp.hi(g, x, hi) == x : Nat}:
   match g:
     case True{}:
@@ -783,8 +717,6 @@ def fg.kept.lo(+c: Bool, +x: Nat, +lo: Nat, +hi: Nat, +ec: {Nat.is_lt(x, lo) == 
 def fg.kept(+x: Nat, +lo: Nat, +hi: Nat, +a: {Nat.is_le(lo, x) == True{} : Bool}, +b: {Nat.is_le(x, hi) == True{} : Bool}) -> {Fx.clamp(x, lo, hi) == x : Nat}:
   fg.kept.lo(Nat.is_lt(x, lo), x, lo, hi, {==}, a, b)
 
-# the Google budget of a rule that never falls, with the user's budget n
-# of the level, is the clamp of n
 def fg.user.t(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +c: Fx.Customs, +l: Fx.Lv, +n: Nat, +u: {Facts.customs_spec(c, l) == Some{n} : Maybe<&2, Nat>}) -> {Fx.Tokens{Fx.gtokens(Fx.Budgets{mi, lo, me, hi}, c, l)} == Fx.Tokens{Fx.clamp(n, mi, hi)} : Fx.GB}:
   +ua = Equal.trans(Maybe<&2, Nat>, Fx.Customs.at(c, l), Facts.customs_spec(c, l), Some{n}, fg.at(c, l), u)
   %Equal.sym(Maybe<&2, Nat>, Fx.Customs.at(c, l), Some{n}, ua) : {Fx.Tokens{Fx.clamp(Maybe.default(&2, Nat, _, Fx.Budgets.at(Fx.Budgets{mi, lo, me, hi}, l)), mi, hi)} == Fx.Tokens{Fx.clamp(n, mi, hi)} : Fx.GB}
@@ -793,15 +725,10 @@ def fg.user.t(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +c: Fx.Customs, +l: Fx.Lv,
 def fg.user(+mi: Nat, +lo: Nat, +me: Nat, +hi: Nat, +c: Fx.Customs, +l: Fx.Lv, +n: Nat, +h: {Facts.rule_falls(mi, lo, me, hi) == False{} : Bool}, +u: {Facts.customs_spec(c, l) == Some{n} : Maybe<&2, Nat>}) -> {Fx.gbudget(Some{Fx.Budgets{mi, lo, me, hi}}, c, l) == Fx.Tokens{Fx.clamp(n, mi, hi)} : Fx.GB}:
   Equal.trans(Fx.GB, Fx.gbudget(Some{Fx.Budgets{mi, lo, me, hi}}, c, l), Fx.Tokens{Fx.gtokens(Fx.Budgets{mi, lo, me, hi}, c, l)}, Fx.Tokens{Fx.clamp(n, mi, hi)}, fg.tokens(mi, lo, me, hi, c, l, h), fg.user.t(mi, lo, me, hi, c, l, n, u))
 
-# Tokens of equal budgets are equal
 def fg.tok(+x: Nat, +y: Nat, +e: {x == y : Nat}) -> {Fx.Tokens{x} == Fx.Tokens{y} : Fx.GB}:
   %e : {Fx.Tokens{x} == Fx.Tokens{_} : Fx.GB}
   {==}
 
-# Answer room (facts_room_*, facts_fit_budget_*)
-# ----------------------------------------------
-
-# the smaller of b and x is b or x
 def fr.mm(+b: Nat, +x: Nat) -> {Bool.or(Nat.is_eq(Nat.min(b, x), b), Nat.is_eq(Nat.min(b, x), x)) == True{} : Bool}:
   match b x:
     case 0n x:
@@ -811,7 +738,6 @@ def fr.mm(+b: Nat, +x: Nat) -> {Bool.or(Nat.is_eq(Nat.min(b, x), b), Nat.is_eq(N
     case 1n+p 1n+q:
       fr.mm(p, q)
 
-# a at most m: min(b, m - a) is b, or a plus it is m
 def fr.cut(+b: Nat, +m: Nat, +a: Nat, +h: {Nat.is_le(a, m) == True{} : Bool}) -> {Bool.or(Nat.is_eq(Nat.min(b, Nat.sub(m, a)), b), Nat.is_eq(Nat.add(a, Nat.min(b, Nat.sub(m, a))), m)) == True{} : Bool}:
   match m a:
     case 0n 0n:
@@ -823,10 +749,6 @@ def fr.cut(+b: Nat, +m: Nat, +a: Nat, +h: {Nat.is_le(a, m) == True{} : Bool}) ->
     case 1n+q 1n+p:
       fr.cut(b, q, p, h)
 
-# Price rows (facts_tier_price_model_row_first, facts_price_*)
-# -----------------------------------------------------------
-
-# a row hits the model's lookup exactly when it is a row of the model for the tier
 def fp.hit_m(+r: Fx.PRow, +m: Nat, +t: Nat) -> {Fx.PRow.hit(r, m, t, True{}) == Facts.row_of_model(r, m, t) : Bool}:
   match r:
     case Fx.PRow{rm, rt, k}:
@@ -836,7 +758,6 @@ def fp.hit_m(+r: Fx.PRow, +m: Nat, +t: Nat) -> {Fx.PRow.hit(r, m, t, True{}) == 
         case Some{x}:
           fb.and_comm(Nat.is_eq(rt, t), Nat.is_eq(x, m))
 
-# a row hits the every-model lookup exactly when it is a row of every model for the tier
 def fp.hit_a(+r: Fx.PRow, +m: Nat, +t: Nat) -> {Fx.PRow.hit(r, m, t, False{}) == Facts.row_of_all(r, t) : Bool}:
   match r:
     case Fx.PRow{rm, rt, k}:
@@ -860,7 +781,6 @@ def fp.pick_t(+x: Bool, +ex: {x == True{} : Bool}, +r: Fx.PRow, +later: Maybe<&2
     case False{}:
       LLogicLogic.absurd({Fx.price.pick(False{}, r, later) == Some{Fx.PRow.mult(r)} : Maybe<&2, Nat>}, ex)
 
-# no row of the model: the model's lookup finds nothing
 def fp.none_m(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_model(rows, m, t) == False{} : Bool}) -> {Fx.price.find(rows, m, t, True{}) == None{} : Maybe<&2, Nat>}:
   match rows:
     case Nil{}:
@@ -869,7 +789,6 @@ def fp.none_m(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_mod
       +hr = Equal.trans(Bool, Fx.PRow.hit(r, m, t, True{}), Facts.row_of_model(r, m, t), False{}, fp.hit_m(r, m, t), fb.or_fl(Facts.row_of_model(r, m, t), Facts.rows_of_model(more, m, t), h))
       Equal.trans(Maybe<&2, Nat>, Fx.price.pick(Fx.PRow.hit(r, m, t, True{}), r, Fx.price.find(more, m, t, True{})), Fx.price.find(more, m, t, True{}), None{}, fp.pick_f(Fx.PRow.hit(r, m, t, True{}), hr, r, Fx.price.find(more, m, t, True{})), fp.none_m(more, m, t, fb.or_fr(Facts.row_of_model(r, m, t), Facts.rows_of_model(more, m, t), h)))
 
-# no row of every model: the every-model lookup finds nothing
 def fp.none_a(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_all(rows, t) == False{} : Bool}) -> {Fx.price.find(rows, m, t, False{}) == None{} : Maybe<&2, Nat>}:
   match rows:
     case Nil{}:
@@ -878,7 +797,6 @@ def fp.none_a(+rows: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +h: {Facts.rows_of_all
       +hr = Equal.trans(Bool, Fx.PRow.hit(r, m, t, False{}), Facts.row_of_all(r, t), False{}, fp.hit_a(r, m, t), fb.or_fl(Facts.row_of_all(r, t), Facts.rows_of_all(more, t), h))
       Equal.trans(Maybe<&2, Nat>, Fx.price.pick(Fx.PRow.hit(r, m, t, False{}), r, Fx.price.find(more, m, t, False{})), Fx.price.find(more, m, t, False{}), None{}, fp.pick_f(Fx.PRow.hit(r, m, t, False{}), hr, r, Fx.price.find(more, m, t, False{})), fp.none_a(more, m, t, fb.or_fr(Facts.row_of_all(r, t), Facts.rows_of_all(more, t), h)))
 
-# the model's lookup finds the first row of the model for the tier
 def fp.first_m(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +k: Nat, +h: {Facts.rows_of_model(pre, m, t) == False{} : Bool}) -> {Fx.price.find(List.append(&2, Fx.PRow, pre, Fx.PRow{Some{m}, t, k} <> post), m, t, True{}) == Some{k} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:
@@ -889,7 +807,6 @@ def fp.first_m(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: N
       +hr = Equal.trans(Bool, Fx.PRow.hit(r, m, t, True{}), Facts.row_of_model(r, m, t), False{}, fp.hit_m(r, m, t), fb.or_fl(Facts.row_of_model(r, m, t), Facts.rows_of_model(more, m, t), h))
       Equal.trans(Maybe<&2, Nat>, Fx.price.pick(Fx.PRow.hit(r, m, t, True{}), r, Fx.price.find(X, m, t, True{})), Fx.price.find(X, m, t, True{}), Some{k}, fp.pick_f(Fx.PRow.hit(r, m, t, True{}), hr, r, Fx.price.find(X, m, t, True{})), fp.first_m(more, post, m, t, k, fb.or_fr(Facts.row_of_model(r, m, t), Facts.rows_of_model(more, m, t), h)))
 
-# the every-model lookup finds the first row of every model for the tier
 def fp.first_a(+pre: List<&2, Fx.PRow>, +post: List<&2, Fx.PRow>, +m: Nat, +t: Nat, +k: Nat, +h: {Facts.rows_of_all(pre, t) == False{} : Bool}) -> {Fx.price.find(List.append(&2, Fx.PRow, pre, Fx.PRow{None{}, t, k} <> post), m, t, False{}) == Some{k} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:

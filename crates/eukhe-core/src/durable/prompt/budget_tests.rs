@@ -15,36 +15,12 @@ use crate::durable::{open_session, SessionConfig, SessionStorage};
 use crate::memory::{Memory, ResponseStarted, Summarizer, SummarizerFuture};
 use crate::packages::get_bundled_skills_dir;
 
-/// The most bytes eukhe's own system prompt and tool schemas may take in
-/// one request of a default root session (chat memory on, as the daemon
-/// and headless runs open it): release v0.10.67 (f58acb642) sent 21,926
-/// bytes, its bundled skills counted (system prompt 9,490, tool schemas
-/// 12,436). The agent tree raised it by 300 to 22,226 (system prompt
-/// 9,712, tool schemas 12,514): the split rule (when to split, scopes,
-/// shared files, integrate and check) and the workflow's writing `scope`
-/// replace the spawn `why` rule, and what remained after trimming the
-/// replaced subagent guidance is that rule's own text. Each tree node's
-/// own place (its scope and room to split, a `session-role` line of 90
-/// bytes on a root that can spawn; this test's root has no child host and
-/// sends the no-subagents line instead) is paid for by trimming 92 bytes
-/// of the layers: 22,113 (system prompt 9,704, tool schemas 12,409). The
-/// attention pillar (N3, the owner's decision of 2026-11-17) raised it by
-/// 423 to 22,536 (system prompt 10,129, tool schemas 12,407): the core
-/// layer's "Decide, act, report" rules (never stop to ask for permission
-/// or confirmation, or offer to do the rest; ask only when the goal is
-/// ambiguous in a way no evidence can settle) and the critical layer's
-/// stop rule (a question is no stopping point; a refusal, missing
-/// credential or protected file blocks only its own step). The job and
-/// cell notices previewing their command and bounded output in the
-/// `bash` and `python` schemas raised it by 28 to 22,564 (system prompt
-/// 10,276, tool schemas 12,288).
 const PROMPT_BUDGET_BYTES: usize = 22_564;
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
 }
 
-/// A chat-memory compactor that is never asked: the one message is short.
 struct NoSummarizer;
 
 impl Summarizer for NoSummarizer {
@@ -57,7 +33,6 @@ impl Summarizer for NoSummarizer {
   }
 }
 
-/// The captured request: its system prompt text and the tools it offers.
 type Sent = Arc<Mutex<Option<(String, Vec<Tool>)>>>;
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
@@ -71,10 +46,6 @@ async fn a_default_root_request_stays_within_the_prompt_budget() {
   );
 }
 
-/// A session whose kernel cannot start (its Python is not fetched and the
-/// machine is offline) sends no larger a
-/// prompt than one whose kernel can: it drops the `python` schema and the
-/// kernel's package list, and says it has no Python REPL.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn an_unavailable_kernel_does_not_grow_the_prompt() {
   let (available, available_report) = default_root_request(Kernel::Available).await;
@@ -87,16 +58,12 @@ async fn an_unavailable_kernel_does_not_grow_the_prompt() {
   );
 }
 
-/// Whether the session's kernel can start.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Kernel {
-  /// The tests' kernel interpreter.
   Available,
-  /// No interpreter named, no fetched Python, offline.
   Unavailable,
 }
 
-/// Puts an env variable back when dropped.
 struct EnvVar(&'static str, Option<std::ffi::OsString>);
 
 impl EnvVar {
@@ -119,8 +86,6 @@ impl Drop for EnvVar {
   }
 }
 
-/// The bytes of eukhe's own system prompt and tool schemas in the first
-/// request of a default root session, and their breakdown.
 async fn default_root_request(kernel: Kernel) -> (usize, String) {
   let _env_lock = crate::kernel::bootstrap::KERNEL_ENV_LOCK.lock().await;
   let checkout = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
@@ -193,8 +158,6 @@ async fn default_root_request(kernel: Kernel) -> (usize, String) {
     tools.iter().any(|tool| tool.name == "python"),
     kernel == Kernel::Available
   );
-  // Each tool's schema as the transcript declares it to the provider:
-  // name, description, parameters.
   let schemas: Vec<(String, usize)> = tools
     .iter()
     .map(|tool| {
@@ -211,12 +174,6 @@ async fn default_root_request(kernel: Kernel) -> (usize, String) {
   (total, report)
 }
 
-/// The system prompt without the user's skills: the inventory groups under
-/// the HOME the tests run in (`~/.agents/skills/<name>/SKILL.md:`) differ
-/// from machine to machine. eukhe's own bundled skills
-/// (`get_bundled_skills_dir`) stay, wherever the checkout lives (also
-/// under HOME), with their directory written `skills/`: every user gets
-/// their inventory, and only the checkout's path differs.
 fn without_user_skills(system: &str) -> String {
   let bundled = format!("{}/", get_bundled_skills_dir().display());
   let home = std::env::var_os("HOME").map(|home| home.to_string_lossy().into_owned());

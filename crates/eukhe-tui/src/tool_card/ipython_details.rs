@@ -2,7 +2,6 @@ use eukhe_types::daemon::{WaitingJob, WaitingJobKind};
 use eukhe_types::job::JobId;
 use serde_json::Value;
 
-/// Parsed `details` of one ipython execution result.
 pub(crate) struct IpythonDetails {
   pub(crate) duration_ms: Option<f64>,
   pub(crate) status: Option<String>,
@@ -10,8 +9,6 @@ pub(crate) struct IpythonDetails {
   pub(crate) error: Option<IpythonError>,
   pub(crate) sent_agent_messages: Vec<Value>,
   pub(crate) bash_commands: Option<BashCommands>,
-  /// The job the call names: the cell's own job once it detached, the
-  /// job a `waiting` call waits on, the job a `busy` kernel runs.
   pub(crate) job: Option<WaitingJob>,
 }
 
@@ -20,8 +17,6 @@ pub(crate) struct IpythonError {
   pub(crate) evalue: String,
 }
 
-/// The `bashCommands` details field: the first executed `bash()` command,
-/// how many ran, and their summed non-blank line count.
 pub(crate) struct BashCommands {
   pub(crate) first: String,
   pub(crate) count: usize,
@@ -43,8 +38,6 @@ pub(crate) fn read_error_details(value: &Value) -> Option<IpythonError> {
   })
 }
 
-/// The `job` details field: `{ id, kind?, label?, startedAtMs? }` (a
-/// job without `kind` is a cell: only a cell holds the kernel).
 pub(super) fn read_job(value: &Value) -> Option<WaitingJob> {
   Some(WaitingJob {
     id: JobId::new(value["id"].as_str()?).ok()?,
@@ -79,7 +72,6 @@ impl IpythonDetails {
   }
 }
 
-/// `formatDuration`: whole `ms` below a second, tenths above.
 pub(crate) fn format_duration(duration_ms: f64) -> String {
   if duration_ms < 1000.0 {
     format!("{}ms", duration_ms.round())
@@ -88,8 +80,6 @@ pub(crate) fn format_duration(duration_ms: f64) -> String {
   }
 }
 
-/// Strip one layer of repr quotes so an `execute_result` string compares
-/// cleanly (TS `stripReprQuotes`).
 pub(crate) fn strip_repr_quotes(text: &str) -> &str {
   let trimmed = text.trim();
   if trimmed.len() >= 2
@@ -102,20 +92,12 @@ pub(crate) fn strip_repr_quotes(text: &str) -> &str {
   }
 }
 
-/// One parsed sent agent message (TS `SentAgentMessageDisplay`): the body
-/// text, whether the receipt is `delivered` (vs `queued`), and the
-/// counterpart agent's display name (TS `formatAgentMessageParticipant`
-/// with the `"sent"` direction: name, then active session id, session id,
-/// then `unknown`; the `to <role>` prefix and the role word fold into the
-/// viewer-relative arrow -- the operator's 2026-09-25 directive).
 pub(crate) struct SentAgentMessage {
   pub(crate) message: String,
   pub(crate) delivered: bool,
   pub(crate) counterpart: String,
 }
 
-/// Parse one `sentAgentMessages` entry; `None` on a malformed record
-/// (a missing message or target leaves nothing renderable).
 pub(crate) fn parse_sent_agent_message(value: &Value) -> Option<SentAgentMessage> {
   let message = value.get("message")?.as_str()?.to_string();
   let delivered = value.get("deliveryStatus").and_then(Value::as_str) == Some("delivered");
@@ -137,9 +119,6 @@ pub(crate) fn parse_sent_agent_message(value: &Value) -> Option<SentAgentMessage
   })
 }
 
-/// True when `text` is the `agent_message.send` receipt dict for one of the
-/// sent messages already summarized above the output (TS
-/// `isAgentMessageReceipt`).
 pub(crate) fn is_agent_message_receipt(text: Option<&str>, messages: &[Value]) -> bool {
   if messages.is_empty() {
     return false;
@@ -157,15 +136,10 @@ pub(crate) fn is_agent_message_receipt(text: Option<&str>, messages: &[Value]) -
     .any(|id| receipt.starts_with(id))
 }
 
-/// A background shell launched by the cell (TS `readBackgroundShellHandle`:
-/// the result is a `<BashHandle pid=... running|exit_code=N command=...>`
-/// repr and the cell launches that literal command).
 pub(crate) struct BackgroundShell {
   pub(crate) exit_code: Option<i64>,
 }
 
-/// TS `readLiteralShellLaunch`: the cell is a single `bash('...')` call
-/// (optionally assigned, optionally preceded by the rlm import).
 pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
   let source = code
     .trim()
@@ -181,7 +155,6 @@ pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
   }
   let head = &source[..open];
   let call = head.trim_end();
-  // `(?:([A-Za-z_]\w*)\s*=\s*)?(?:rlm\.)?bash`
   let call_name = call.strip_suffix("bash")?;
   let call_name = call_name.strip_suffix(".rlm").unwrap_or(call_name);
   if !call_name.is_empty() {
@@ -199,8 +172,6 @@ pub(crate) fn literal_shell_command(code: &str) -> Option<String> {
   read_python_string(source[open + 1..source.len() - 1].trim())
 }
 
-/// A single-quoted or double-quoted python string literal body (TS
-/// `readPythonString`).
 pub(crate) fn read_python_string(text: &str) -> Option<String> {
   let mut chars = text.chars();
   let quote = chars.next()?;

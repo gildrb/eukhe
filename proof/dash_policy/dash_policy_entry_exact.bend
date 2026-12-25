@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW dash_policy_entry_exact
-#
-# PROOF: the decoder answers Got{n, rest} only for an input that is the
-# spelling of n before rest (wire_str_exact), with n's length within the
-# wire (a longer count is refused: wire_nat_too_long). The entry answers
-# a verdict only for a request read whole with nothing left: that input is
-# the spelled request (dpx.top).
-
 import Base
 import ../../bend/ffi_dash_policy.bend as FDp
 import ../../bend/wire.bend as Wr
@@ -25,12 +17,10 @@ def dpx.DT(-A: Data, d: Wr.Dec<A>, G: Type) -> Type:
     case Wr.Bad{}:
       G
 
-# a decoder answered Got and Bad
 def dpx.got_bad(-A: Data, -G: Type, -x: A, -r: String, e: {Wr.Got{x, r} == Wr.Bad{} : Wr.Dec<A>}) -> G:
   %e : dpx.DT(A, _, G)
   Unit{}
 
-# a decoded string's length fits: a longer one's count is refused
 def dpx.str_fits.at(b: Bool, +s: String, +a: String, +r: String, eb: {LawsBase.wire_fits(String.length(a)) == b : Bool}, e1: {s == Wr.put_str(a, r) : String}, ed: {Wr.get_str(s) == Wr.Got{a, r} : Wr.Dec<String>}) -> {LawsBase.wire_fits(String.length(a)) == True{} : Bool}:
   match b:
     case True{}:
@@ -58,7 +48,6 @@ def dpx.str.at(+s: String, d: Wr.Dec<String>, ed: {Wr.get_str(s) == d : Wr.Dec<S
     case Wr.Bad{}:
       Unit{}
 
-# a value answered: a request read whole, nothing left
 def dpx.top(-s: String, d: Wr.Dec<String>, sp: dpx.SP(s, d), ok: {LawsBase.wire_opens_err(FDp.ffi.got(d)) == False{} : Bool}) -> Sigma<&1, &1, String, n => {s == Wr.put_str(n, "") : String} & {LawsBase.wire_fits(String.length(n)) == True{} : Bool}>:
   match d:
     case Wr.Got{+a, rest}:

@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW cron_recover_refines
-# A job with no claim stays on both sides. A claim of o on record: the
-# laws' verdict from whose it is (p's own: p no longer runs it; another's:
-# o is dead) is the model's `clears` for a live p (crv.verdict: when o is p,
-# o is not dead); with that verdict both sides clear the claim and end the
-# run of an active job alike (crv.go).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/cron.bend as Cr
@@ -24,7 +17,6 @@ def crv.eq_of(+a: Nat, +b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == 
       %crv.eq_of(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
 
-# p's own claim: the verdict clears it exactly when p no longer runs it
 def crv.mine(r: Bool, -d: Bool, no: {d == False{} : Bool}) -> {Bool.or(Bool.not(r), d) == CronStore.clear_spec(CS.Mine{r}) : Bool}:
   match r:
     case True{}:
@@ -42,8 +34,6 @@ def crv.verdict(b: Bool, +p: Nat, +o: Nat, +rs: List<&2, Nat>, +dead: List<&2, N
     case False{}:
       {==}
 
-# with one verdict b, both sides clear the claim, and end the run of an
-# active job: a one-shot is fired again at its claim's occurrence
 def crv.go(b: Bool, +v: Nat, +i: Nat, +s: Cr.Sched, +st: Cr.Status, +nx: Maybe<&2, Nat>, +k: Nat, +oc: Nat, +o: Nat, +rs: List<&2, Nat>, +ss: List<&2, Nat>, +h: List<&2, Cr.Mark>) -> {Cron.back_view(CronStore.recover_spec(CS.Fact{st, Cron.plan_of(s, 1n+v), Cron.scale_opt(nx, 1n+v), k}, b), b, Cr.Job{i, s, st, nx, k, Some{Cr.Claim{oc, o}}, rs, ss, h}, 1n+v) == Cron.view(Cr.recover.go(b, i, s, st, nx, k, Cr.Claim{oc, o}, rs, ss, h), 1n+v) : Cron.View()}:
   match b:
     case False{}:

@@ -5,8 +5,6 @@ use serde_json::{json, Map, Value};
 
 use super::error::RpcCommandError;
 
-/// The RPC response data channel: absent (key omitted) or present
-/// (possibly JSON null).
 #[derive(Debug, Clone, PartialEq)]
 pub enum ResponseData {
   Absent,
@@ -14,12 +12,10 @@ pub enum ResponseData {
 }
 
 impl ResponseData {
-  /// Encode a typed reply without losing a serialization error or a JSON null.
   pub(super) fn serialized(reply: impl serde::Serialize) -> Result<Self, RpcCommandError> {
     Ok(Self::Present(serde_json::to_value(reply)?))
   }
 
-  /// Wrap an already projected list without serializing its rows again.
   pub(super) fn list(key: &str, rows: Vec<Value>) -> Self {
     let mut object = Map::new();
     object.insert(key.to_owned(), Value::Array(rows));
@@ -47,9 +43,6 @@ fn response_header(id: Option<&Value>, command: &str) -> Map<String, Value> {
   object
 }
 
-/// A success response in the TS key order (`id`, `type`, `command`,
-/// `success`, `data`): `id` and `data` are omitted when absent, exactly
-/// like the TS object literals under `JSON.stringify`.
 #[must_use]
 pub fn success(id: Option<&Value>, command: &str, data: ResponseData) -> Value {
   let mut object = response_header(id, command);
@@ -60,8 +53,6 @@ pub fn success(id: Option<&Value>, command: &str, data: ResponseData) -> Value {
   Value::Object(object)
 }
 
-/// An error response: `id` echoed when the command carried one, the
-/// TS error text under `error`.
 #[must_use]
 pub fn error(id: Option<&Value>, command: &str, message: &str) -> Value {
   let mut object = response_header(id, command);
@@ -70,8 +61,6 @@ pub fn error(id: Option<&Value>, command: &str, message: &str) -> Value {
   Value::Object(object)
 }
 
-/// One parsed inbound command: the echo `id`, the `type`, and the raw
-/// payload (every handler reads its fields from it, TS-loose).
 #[derive(Debug, Clone)]
 pub struct RpcCommand {
   pub id: Option<Value>,
@@ -79,17 +68,12 @@ pub struct RpcCommand {
   pub payload: Value,
 }
 
-/// What one stdin line parsed into.
 #[derive(Debug, Clone)]
 pub enum ParsedLine {
   Command(RpcCommand),
-  /// The frame failed the JSON or shape parse: the protocol error
-  /// response to answer with.
   ParseError(Value),
 }
 
-/// Parse one stdin line the way `runRpcModeWithConnectionInternal`'s
-/// `handleInputLine` does.
 #[must_use]
 pub fn parse_line(line: &str) -> ParsedLine {
   let trimmed = line.trim();
@@ -117,9 +101,6 @@ pub fn parse_line(line: &str) -> ParsedLine {
   })
 }
 
-/// The image attachment of a prompt-family command (TS `ImageContent`:
-/// `{type: "image", data, mimeType}`); entries without payload data or
-/// a mime type are dropped, not failed.
 #[must_use]
 pub fn command_images(payload: &Value) -> Vec<ImageContent> {
   let Some(images) = payload.get("images").and_then(Value::as_array) else {
@@ -141,9 +122,6 @@ pub fn command_images(payload: &Value) -> Vec<ImageContent> {
     .collect()
 }
 
-/// The user input of a prompt-family command: the text alone, or the text
-/// block followed by the image blocks (TS `{role: "user", content: [text,
-/// ...images]}`).
 #[must_use]
 pub fn command_content(text: &str, images: Vec<ImageContent>) -> UserContent {
   if images.is_empty() {
@@ -155,7 +133,6 @@ pub fn command_content(text: &str, images: Vec<ImageContent>) -> UserContent {
   UserContent::Blocks(blocks)
 }
 
-/// The `streamingBehavior` of a prompt command: `"steer"` or `"followUp"`.
 #[must_use]
 pub fn command_streaming_behavior(payload: &Value) -> Option<WhenBusy> {
   match payload.get("streamingBehavior").and_then(Value::as_str) {

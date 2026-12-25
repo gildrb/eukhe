@@ -7,8 +7,6 @@ env -i HOME="$HOME" PATH="$PATH" USER="$USER" LANG=C.UTF-8 CARGO_NET_OFFLINE=tru
   NEXTEST_TEST_THREADS=2 cargo nextest run --locked --no-tests fail \
   -p eukhe-core --lib -E 'test(durable::optchat::tests::)' >&2
 
-# Count the Rust sources the hand-written crates carry: no Bend tree (laws, proofs, the
-# compiled core and its generated artifacts) and no generated files the crates own.
 python3 - <<'PY'
 import re
 import subprocess
@@ -38,7 +36,6 @@ for name in files.decode().split('\0'):
         sloc = hits = 0
         for line in source:
             code = line.strip()
-            # A `//` line comment carries no control flow; a string or doc comment is counted.
             if not code or code.startswith(b'//'):
                 continue
             sloc += 1

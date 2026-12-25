@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_watch_repeat_keeps_token
-#
-# PROOF: acts the child did before keep its work (pp.repeat of
-# proof/progress/base.bend), so the poll looks with the token unchanged.
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

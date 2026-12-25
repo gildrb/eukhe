@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW settle_falls
-
 import Base
 import ../../laws/compactor.bend as Compactor
 import ./base.bend as LA

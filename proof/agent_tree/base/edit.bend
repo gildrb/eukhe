@@ -1,18 +1,8 @@
-# eukhe: lemmas of the edit proofs of area agent_tree: the code's edit at
-# a path is the node at the path (S.node_at) handed to T.local with the
-# depth left after the path (at_edit.npred) and put back (at_edit.via,
-# at_edit.edit_at); the code's checks are the spec's (tiles = splits, any
-# = owns_some, size = nodes, free = room); put and node_at agree (frame);
-# cancel and fail quiet a subtree; a tick leaves no late node
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/agent_tree.bend as T
 import ../../../spec/agents/agent_tree.bend as S
 import ../../../laws/agent_tree.bend as AgentTree
-
-# Logic
-# -----
 
 def at_edit.MIf(m: Maybe<&2, T.Node>, G: Type) -> Type:
   match m:
@@ -101,10 +91,6 @@ def at_edit.add_succ(+a: Nat, +b: Nat) -> {1n+Nat.add(a, b) == Nat.add(a, 1n+b) 
       %at_edit.add_succ(w, b) : {2n+Nat.add(w, b) == 1n+_ : Nat}
       {==}
 
-# The edit at a path
-# ------------------
-
-# k after one pred per step of p: the depth left at the node p names
 def at_edit.npred(p: List<&2, T.Dir>, k: Nat) -> Nat:
   match p:
     case Nil{}:
@@ -119,7 +105,6 @@ def at_edit.gate(k: Nat) -> Bool:
     case 1n+q:
       True{}
 
-# the node's step put back at p
 def at_edit.lift(s: T.Step, +p: List<&2, T.Dir>, +t: T.Node) -> T.Step:
   match s:
     case T.Took{m}:
@@ -127,7 +112,6 @@ def at_edit.lift(s: T.Step, +p: List<&2, T.Dir>, +t: T.Node) -> T.Step:
     case T.Refused{why}:
       T.Refused{why}
 
-# the edit through the spec's node at p
 def at_edit.via(m: Maybe<&2, T.Node>, +p: List<&2, T.Dir>, +t: T.Node, op: T.Op, k: Nat) -> T.Step:
   match m:
     case None{}:
@@ -170,7 +154,6 @@ def at_edit.via_r(+m: Maybe<&2, T.Node>, +i: T.Info, +own: List<&2, Bool>, +rest
     case Some{n}:
       at_edit.lift_r(T.local(op, n, at_edit.npred(rest, T.pred(k))), i, own, rest, l, r)
 
-# the code's edit is the spec's node handed to local and put back
 def at_edit.edit_at(+p: List<&2, T.Dir>, +t: T.Node, +op: T.Op, +k: Nat) -> {at_edit.via(S.node_at(p, t), p, t, op, k) == T.edit(p, t, op, k) : T.Step}:
   match p:
     case Nil{}:
@@ -199,7 +182,6 @@ def at_edit.npred_zero(+p: List<&2, T.Dir>) -> {0n == at_edit.npred(p, 0n) : Nat
     case Con{d, rest}:
       at_edit.npred_zero(rest)
 
-# depth left at p is positive exactly when 1 + length(p) <= depth
 def at_edit.depth(+p: List<&2, T.Dir>, +k: Nat) -> {Nat.is_le(1n+S.length(p), k) == at_edit.gate(at_edit.npred(p, k)) : Bool}:
   match p:
     case Nil{}:
@@ -219,9 +201,6 @@ def at_edit.depth(+p: List<&2, T.Dir>, +k: Nat) -> {Nat.is_le(1n+S.length(p), k)
           {==}
         case 1n+q:
           at_edit.depth(rest, q)
-
-# Put and node_at
-# ---------------
 
 def at_edit.node_at_put(+p: List<&2, T.Dir>, +t: T.Node, -n: T.Node, +m: T.Node, e: {S.node_at(p, t) == Some{n} : Maybe<&2, T.Node>}) -> {Some{m} == S.node_at(p, S.put(p, t, m)) : Maybe<&2, T.Node>}:
   match p:
@@ -291,13 +270,9 @@ def at_edit.frame_lift(+s: T.Step, +p: List<&2, T.Dir>, +t: T.Node, +n: T.Node, 
     case T.Refused{why}:
       at_edit.put_same(p, t, n, e)
 
-# an edit at the node n at p changes nothing outside p's subtree
 def at_edit.frame(+op: T.Op, +p: List<&2, T.Dir>, +t: T.Node, +n: T.Node, +k: Nat, +e: {S.node_at(p, t) == Some{n} : Maybe<&2, T.Node>}) -> {S.put(p, AgentTree.landed(at_edit.via(S.node_at(p, t), p, t, op, k), t), n) == t : T.Node}:
   %Equal.sym(Maybe<&2, T.Node>, S.node_at(p, t), Some{n}, e) : {S.put(p, AgentTree.landed(at_edit.via(_, p, t, op, k), t), n) == t : T.Node}
   at_edit.frame_lift(T.local(op, n, at_edit.npred(p, k)), p, t, n, e)
-
-# Cancel, fail
-# ------------
 
 def at_edit.nrc(+i: T.Info) -> {Bool.not(T.running(T.st_of(T.cancel_info(i)))) == True{} : Bool}:
   match i:
@@ -346,7 +321,6 @@ def at_edit.failed_node(+n: T.Node, +q: List<&2, Maybe<&2, Nat>>) -> {AgentTree.
         case T.Info{st, s, lim, sp, dl, pa}:
           at_edit.and_tt(AgentTree.patch_is(q, q), Bool.and(S.quiet(T.cancel_all(l)), S.quiet(T.cancel_all(r))), at_edit.patch_refl(q), at_edit.and_tt(S.quiet(T.cancel_all(l)), S.quiet(T.cancel_all(r)), at_edit.quiet_cancel(l), at_edit.quiet_cancel(r)))
 
-# a fail as the node's running flag decides it
 def at_edit.fail_if(c: Bool, n: T.Node, q: List<&2, Maybe<&2, Nat>>) -> T.Step:
   match c:
     case True{}:
@@ -394,10 +368,6 @@ def at_edit.fail_nr(+p: List<&2, T.Dir>, +t: T.Node, +q: List<&2, Maybe<&2, Nat>
   %Equal.sym(Bool, S.is_running(n), False{}, r) : {at_edit.lift(at_edit.fail_if(_, n, q), p, t) == T.Refused{T.NotRunning{}} : T.Step}
   {==}
 
-# Tick
-# ----
-
-# the info j is not running late at now
 def at_edit.ok_info(+j: T.Info, +now: Nat) -> Bool:
   Bool.not(Bool.and(T.running(T.st_of(j)), S.up(T.deadline_of(j), now)))
 
@@ -409,7 +379,6 @@ def at_edit.late_gen(+u: Bool, +s: List<&2, Bool>, +lim: T.Lim, +sp: Nat, +d: Na
       %Equal.sym(Bool, Nat.is_le(d, now), False{}, eu) : {Bool.not(_) == True{} : Bool}
       {==}
 
-# the ticked info of a node is never late
 def at_edit.head(+c: Bool, +i: T.Info, +now: Nat) -> {at_edit.ok_info(T.tick_info(Bool.or(c, T.expired(i, now)), i), now) == True{} : Bool}:
   match c:
     case True{}:
@@ -449,7 +418,6 @@ def at_edit.tick_late(+t: T.Node, +now: Nat, +c: Bool) -> {S.none_late(T.tick(t,
       +u = Bool.or(c, T.expired(i, now))
       at_edit.and_tt(at_edit.ok_info(T.tick_info(u, i), now), Bool.and(S.none_late(T.tick(l, now, u), now), S.none_late(T.tick(r, now, u), now)), at_edit.head(c, i, now), at_edit.and_tt(S.none_late(T.tick(l, now, u), now), S.none_late(T.tick(r, now, u), now), at_edit.tick_late(l, now, u), at_edit.tick_late(r, now, u)))
 
-# a node not late at now has not expired
 def at_edit.expired_false(+i: T.Info, +now: Nat, h: {at_edit.ok_info(i, now) == True{} : Bool}) -> {False{} == T.expired(i, now) : Bool}:
   match i:
     case T.Info{st, s, lim, sp, dl, pa}:
@@ -481,9 +449,6 @@ def at_edit.tick_keep(+t: T.Node, +now: Nat, +e: {S.none_late(t, now) == True{} 
       %at_edit.tick_keep(l, now, at_edit.and_l(S.none_late(l, now), S.none_late(r, now), hr)) : {T.Split{i, own, T.tick(l, now, False{}), T.tick(r, now, False{})} == T.Split{i, own, _, r} : T.Node}
       %at_edit.tick_keep(r, now, at_edit.and_r(S.none_late(l, now), S.none_late(r, now), hr)) : {T.Split{i, own, T.tick(l, now, False{}), T.tick(r, now, False{})} == T.Split{i, own, T.tick(l, now, False{}), _} : T.Node}
       {==}
-
-# Budget: free is room
-# --------------------
 
 def at_edit.minus_less(+l: T.Lim, +n: Nat) -> {S.minus(l, n) == T.lim_less(l, n) : T.Lim}:
   match l:
@@ -545,13 +510,9 @@ def at_edit.room_free(+n: T.Node) -> {S.room(n) == T.free(n) : T.Lim}:
       %at_edit.ml_drop(S.minus(T.limit_of(i), T.spent_of(i)), S.held(l)) : {S.room(T.Split{i, own, l, r}) == T.lim_drop(_, S.held(r)) : T.Lim}
       at_edit.ml_drop(S.minus_lim(S.minus(T.limit_of(i), T.spent_of(i)), S.held(l)), S.held(r))
 
-# the code's budget check is the spec's
 def at_edit.fits(+a: Nat, +n: T.Node) -> {S.has(a, S.room(n)) == T.lim_fits(a, T.free(n)) : Bool}:
   %at_edit.room_free(n) : {S.has(a, S.room(n)) == T.lim_fits(a, _) : Bool}
   at_edit.has_fits(S.room(n), a)
-
-# Split: the code's checks are the spec's
-# ---------------------------------------
 
 def at_edit.nodes_size(+t: T.Node) -> {S.nodes(t) == T.size(t) : Nat}:
   match t:
@@ -684,7 +645,6 @@ def at_edit.scopes_eq(+s: List<&2, Bool>, +own: List<&2, Bool>, +ls: List<&2, Bo
   %at_edit.owns_any(rs) : {Bool.and(S.splits(s, own, ls, rs), Bool.and(S.owns_some(ls), S.owns_some(rs))) == Bool.and(S.splits(s, own, ls, rs), Bool.and(S.owns_some(ls), _)) : Bool}
   {==}
 
-# the split's four late checks as Bools, then the node
 def at_edit.split_code(c3: Bool, c4: Bool, c5: Bool, c6: Bool, x: T.Node) -> T.Step:
   match c3:
     case True{}:
@@ -823,9 +783,6 @@ def at_edit.split_m(+m: Maybe<&2, T.Node>, +b: T.Bounds, +t: T.Node, +p: List<&2
     case Some{n}:
       at_edit.split_n(n, b, t, p, own, ls, rs, hold)
 
-# Finish
-# ------
-
 def at_edit.finish_dec(+c: Bool, +i: T.Info, +own: List<&2, Bool>, +l: T.Node, +r: T.Node, +q: List<&2, Maybe<&2, Nat>>, +p: List<&2, T.Dir>, +t: T.Node) -> {at_edit.lift(T.finish_settled(c, i, own, l, r, q), p, t) == AgentTree.decided(AgentTree.first_failed([AgentTree.Check{c, T.Unsettled{}}]), S.put(p, t, T.Split{T.settle_info(i, T.Finished{}, q), own, l, r})) : T.Step}:
   match c:
     case True{}:
@@ -866,9 +823,6 @@ def at_edit.finish_m(+m: Maybe<&2, T.Node>, +t: T.Node, +p: List<&2, T.Dir>, +q:
       {==}
     case Some{n}:
       at_edit.finish_n(n, t, p, q, at_edit.npred(p, k))
-
-# Spend
-# -----
 
 def at_edit.spend_dec(+c: Bool, +n: T.Node, +a: Nat, +p: List<&2, T.Dir>, +t: T.Node) -> {at_edit.lift(T.spend_fits(c, n, a), p, t) == AgentTree.decided(AgentTree.first_failed([AgentTree.Check{c, T.NoBudget{}}]), S.put(p, t, T.add_spent(n, a))) : T.Step}:
   match c:
@@ -912,9 +866,6 @@ def at_edit.spend_m(+m: Maybe<&2, T.Node>, +t: T.Node, +p: List<&2, T.Dir>, +a: 
       {==}
     case Some{n}:
       at_edit.spend_n(n, t, p, a, at_edit.npred(p, k))
-
-# Redo
-# ----
 
 def at_edit.redoable_fcl(+c: T.Node) -> {AgentTree.failed_or_cancelled_leaf(c) == T.redoable(c) : Bool}:
   match c:

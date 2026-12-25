@@ -1,21 +1,9 @@
-# eukhe: the trim lemmas of LAW dash_stored_spec
-#
-# The code trims the start, reverses, trims the start again and reverses
-# back; the spec strips the start (sp_lstrip), then the end (sp_rstrip).
-# Trimming the start of X reversed onto acc trims the end of X: what is
-# left of X once its trailing whitespace is gone comes back reversed
-# onto acc, or, when nothing of X is left, acc is trimmed (tm.go). The
-# whitespace test is the spec's (space.bend).
-
 import Base
 import ../../../bend/dash.bend as Da
 import ../../../laws/dash.bend as Dash
 import ../../base/string.bend as LString
 import ../../base/logic/string.bend as LLogicString
 import ./space.bend as LSpace
-
-# The start
-# ---------
 
 def tm.if(b: Bool, -c: Char, -t: String, -r: String) -> {Da.trim_start.if(b, c, t, r) == Dash.sp_rstrip.if(Bool.not(b), c, t, r) : String}:
   match b:
@@ -24,7 +12,6 @@ def tm.if(b: Bool, -c: Char, -t: String, -r: String) -> {Da.trim_start.if(b, c, 
     case False{}:
       {==}
 
-# the code's trimmed start is the spec's
 def tm.lstrip(s: String) -> {Da.trim_start(s) == Dash.sp_lstrip(s) : String}:
   match s:
     case SNil{}:
@@ -34,11 +21,6 @@ def tm.lstrip(s: String) -> {Da.trim_start(s) == Dash.sp_lstrip(s) : String}:
       %Equal.sym(String, Da.trim_start(t), Dash.sp_lstrip(t), tm.lstrip(t)) : {Da.trim_start.if(Dash.sp_space(c), c, t, _) == Dash.sp_rstrip.if(Bool.not(Dash.sp_space(c)), c, t, Dash.sp_lstrip(t)) : String}
       tm.if(Dash.sp_space(c), c, t, Dash.sp_lstrip(t))
 
-# The end
-# -------
-
-# what is left of X without its trailing whitespace (r), reversed onto
-# acc; acc trimmed when nothing is left
 def tm.pick(r: String, acc: String) -> String:
   match r:
     case SNil{}:
@@ -68,7 +50,6 @@ def tm.step(rt: String, +c: Char, +acc: String) -> {tm.pick(rt, SCon{c, acc}) ==
     case SCon{x, y}:
       tm.cons(Dash.sp_space(c), c, x, y, acc)
 
-# trimming the start of X reversed onto acc
 def tm.go(X: String, +acc: String) -> {Da.trim_start(String.reverse.go(X, acc)) == tm.pick(Dash.sp_rstrip(X), acc) : String}:
   match X:
     case SNil{}:
@@ -92,7 +73,6 @@ def tm.back(r: String) -> {String.reverse.go(tm.pick(r, SNil{}), SNil{}) == r : 
       Equal.trans(String, String.reverse.go(String.reverse.go(SCon{x, y}, SNil{}), SNil{}), LLogicString.wr_app(SCon{x, y}, SNil{}), SCon{x, y},
         LString.wr_rev_rev(SCon{x, y}, SNil{}, SNil{}), tm.app_nil(SCon{x, y}))
 
-# the code's trim is the spec's
 def tm.trim(+s: String) -> {Da.trim(s) == Dash.sp_rstrip(Dash.sp_lstrip(s)) : String}:
   +L = Da.trim_start(s)
   Equal.trans(String, Da.trim(s), String.reverse.go(tm.pick(Dash.sp_rstrip(L), SNil{}), SNil{}), Dash.sp_rstrip(Dash.sp_lstrip(s)),

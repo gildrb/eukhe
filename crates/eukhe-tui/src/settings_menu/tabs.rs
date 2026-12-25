@@ -3,17 +3,11 @@ use crate::theme::{Theme, ThemeColor};
 use crate::width::truncate_line;
 use crate::{Line, Span};
 
-/// One tab of the settings menu: its label and the ids of the settings
-/// rows it groups.
 struct TabLayout {
   name: &'static str,
   ids: &'static [&'static str],
 }
 
-/// The settings tabs: General (session behavior), Models (model-side
-/// choices), Display (what the UI renders), Terminal (how eukhe uses the
-/// terminal), Editor (the input editor), Agents (the agent tree and its
-/// services).
 const TAB_LAYOUT: &[TabLayout] = &[
   TabLayout {
     name: "General",
@@ -68,13 +62,6 @@ const TAB_LAYOUT: &[TabLayout] = &[
   },
 ];
 
-/// Resolve the layout against the menu's rows: each tab keeps the
-/// indices of its rows, in the layout's order. The layout is the single
-/// source of the grouping, so a non-empty row set must be covered
-/// exactly once both ways -- a layout id the rows do not carry, or a row
-/// that rides no tab, is a programming error that panics here rather
-/// than silently hiding a setting; an empty row set carries no tabs, so
-/// the menu keeps its "No settings available" empty state.
 pub(crate) fn row_indices(rows: &[SettingsMenuRow]) -> Vec<(&'static str, Vec<usize>)> {
   if rows.is_empty() {
     return Vec::new();
@@ -108,14 +95,6 @@ pub(crate) fn row_indices(rows: &[SettingsMenuRow]) -> Vec<(&'static str, Vec<us
   tabs
 }
 
-/// The tab strip (one row under the search field, aligned with the rows'
-/// inner column): one `N Name` per tab -- the number dim, the name muted,
-/// the active tab white bold (the operator's 2026-09-28 selection
-/// ruling: the settings page's own selected-section styling renders the
-/// theme's text color, not the dock's background band)
-/// -- four spaces between tabs (the operator's 2026-09-28 spacing pass),
-/// truncated to the frame width like every status row. The numbers are
-/// the digit keys that jump straight to the tab.
 pub(crate) fn strip_row(
   theme: &Theme,
   width: usize,

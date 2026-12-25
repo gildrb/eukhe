@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW replace_after_exact_spec
-#
-# PROOF of LAW replace_after_exact_spec: with no daemon both sides are the
-# client's build; else the model's verdict is verdict_spec(rel_spec(c, b), k)
-# (replace_verdict_exact), and after.put picks as rp_after_pick (rae.pick).
-
 import Base
 import ../../bend/replace.bend as Rp
 import ../../laws/replace.bend as Replace

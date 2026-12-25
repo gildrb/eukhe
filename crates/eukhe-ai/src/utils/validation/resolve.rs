@@ -8,22 +8,16 @@ use super::js_value::{
 use super::keywords;
 use crate::utils::js::array_index_key;
 
-/// `Resolve.DefaultBase`.
 pub(crate) const DEFAULT_BASE: &str = "https://json-schema.org";
 
-/// A value a reference can resolve to.
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Resolved<'s> {
-  /// A value inside the schema document.
   Value(&'s JsValue),
-  /// A native function (an inherited member reached by name).
   Function,
-  /// An array `length` reached by a JSON pointer.
   Number(f64),
 }
 
 impl<'s> Resolved<'s> {
-  /// `value ?? fallback` treats `null` as absent.
   fn non_nullish(self) -> Option<Self> {
     if matches!(self, Self::Value(JsValue::Null)) {
       None
@@ -32,7 +26,6 @@ impl<'s> Resolved<'s> {
     }
   }
 
-  /// The schema object, when this is one (`Schema.IsSchemaObject`).
   pub(crate) fn schema_object(self) -> Option<&'s JsValue> {
     if let Self::Value(value @ JsValue::Object(_)) = self {
       Some(value)
@@ -42,26 +35,21 @@ impl<'s> Resolved<'s> {
   }
 }
 
-/// `new URL(input, base)`.
 pub(crate) fn new_url(input: &str, base: &str) -> Result<Url, JsError> {
   Url::parse(base)
     .and_then(|base| base.join(input))
     .map_err(|_| JsError::invalid_url())
 }
 
-/// Both absent and empty fragments have an empty `url.hash`.
 fn fragment(url: &Url) -> Option<&str> {
   url.fragment().filter(|fragment| !fragment.is_empty())
 }
 
-/// `new URL(base || '.', DefaultBase)`.
 fn initial_base(base: &str) -> Result<Url, JsError> {
   new_url(if base.is_empty() { "." } else { base }, DEFAULT_BASE)
 }
 
-/// `Pointer.Indices(pointer)`.
 fn pointer_indices(pointer: &str) -> impl Iterator<Item = Cow<'_, str>> {
-  // Drop exactly the first empty segment, including the empty pointer.
   pointer
     .split('/')
     .skip(usize::from(pointer.is_empty() || pointer.starts_with('/')))
@@ -74,7 +62,6 @@ fn pointer_indices(pointer: &str) -> impl Iterator<Item = Cow<'_, str>> {
     })
 }
 
-/// `Array.prototype` members other than `length` and `constructor`.
 const ARRAY_METHODS: [&str; 38] = [
   "at",
   "concat",
@@ -116,7 +103,6 @@ const ARRAY_METHODS: [&str; 38] = [
   "toString",
 ];
 
-/// `GetIndex(index, value)`: a property read on an object or array.
 fn pointer_index<'s>(index: &str, value: Resolved<'s>) -> Option<Resolved<'s>> {
   if is_unsafe_property_key(index) {
     return None;
@@ -143,14 +129,12 @@ fn pointer_index<'s>(index: &str, value: Resolved<'s>) -> Option<Resolved<'s>> {
   None
 }
 
-/// `Pointer.Get(value, pointer)`.
 fn pointer_get<'s>(value: &'s JsValue, pointer: &str) -> Option<Resolved<'s>> {
   pointer_indices(pointer).try_fold(Resolved::Value(value), |current, index| {
     pointer_index(&index, current)
   })
 }
 
-/// The first `Some` of `results` in order; the first error propagates.
 fn first_found<T, E>(
   results: impl IntoIterator<Item = Result<Option<T>, E>>,
 ) -> Result<Option<T>, E> {
@@ -243,7 +227,6 @@ fn match_schema<'s>(
   first_found(candidates.chain(std::iter::once_with(|| match_hash(schema, reference))))
 }
 
-/// `FromValue`: every match is computed; the last one found wins.
 fn from_value<'s>(
   schema: &'s JsValue,
   base: &Url,
@@ -269,13 +252,10 @@ fn from_value<'s>(
   Ok(None)
 }
 
-/// `Resolve.Base(schema, base, target)`.
 fn base_of(schema: &JsValue, base: &str, target: &JsValue) -> Result<Option<String>, JsError> {
   find_base(schema, &initial_base(base)?, target)
 }
 
-/// `Resolve.Ref(context, schema, base, ref, applySchemaId = false)` with an
-/// empty context.
 fn resolve<'s>(
   schema: Option<&'s JsValue>,
   base: &str,
@@ -291,7 +271,6 @@ fn resolve_with_url<'s>(
 ) -> Result<(Option<Resolved<'s>>, Url), JsError> {
   let resolved_base = initial_base(base)?;
   let initial_reference = new_url(reference, resolved_base.as_str())?;
-  // RefContext: `reference in {}` holds for inherited Object.prototype names.
   if NativeFunction::inherited(reference).is_some_and(|_| !is_unsafe_property_key(reference)) {
     return Ok((Some(Resolved::Function), initial_reference));
   }
@@ -299,11 +278,9 @@ fn resolve_with_url<'s>(
     .map(|schema| from_value(schema, &resolved_base, &initial_reference))
     .transpose()?
     .flatten();
-  // RefRemote never finds anything in an empty context.
   Ok((local.and_then(Resolved::non_nullish), initial_reference))
 }
 
-/// `Resolve.Resource`.
 fn resource<'s>(
   schema: &'s JsValue,
   base: &str,
@@ -316,7 +293,6 @@ fn resource<'s>(
   )
 }
 
-/// The traversal state `ResolveRef` reads (`Stack.#StackFrame`).
 pub(crate) struct StackFrame<'a, 's> {
   pub(crate) root: &'s JsValue,
   pub(crate) ids: &'a [&'s JsValue],
@@ -328,18 +304,15 @@ pub(crate) struct StackFrame<'a, 's> {
   pub(crate) in_retrieved_frame: bool,
 }
 
-/// A schema whose base comes from where it was found (`retrievedResource`).
 pub(crate) struct RetrievedResource<'s> {
   pub(crate) target: &'s JsValue,
   pub(crate) base: String,
   pub(crate) root: &'s JsValue,
 }
 
-/// A `$ref` resolution with its scope side effects.
 pub(crate) struct RefResult<'s> {
   pub(crate) schema: Option<Resolved<'s>>,
   pub(crate) retrieved_resource: Option<RetrievedResource<'s>>,
-  /// `(target, resource)`: the enclosing `$id` resource to enter.
   pub(crate) resolved_resource: Option<(&'s JsValue, &'s JsValue)>,
 }
 
@@ -364,7 +337,6 @@ fn legacy_retrieved_resource<'s>(
   )
 }
 
-/// `Resolve.ResolveRef`.
 pub(crate) fn resolve_ref<'s>(
   frame: &StackFrame<'_, 's>,
   reference: &str,
@@ -385,7 +357,6 @@ pub(crate) fn resolve_ref<'s>(
   };
   let canonical = canonical_href(&url);
   let is_remote = canonical != frame.resource_base;
-  // RemoteRetrievedResource needs a context entry; only the legacy lookup applies.
   let retrieved_resource = legacy_retrieved_resource(frame, reference, reference_base, target)?;
   let resolved_resource = if is_remote && keywords::id(target).is_none() {
     resource(frame.root, reference_base, canonical)?
@@ -401,7 +372,6 @@ pub(crate) fn resolve_ref<'s>(
   })
 }
 
-/// `url.href.split('#')[0]`.
 fn canonical_href(url: &Url) -> &str {
   url
     .as_str()
@@ -409,7 +379,6 @@ fn canonical_href(url: &Url) -> &str {
     .map_or(url.as_str(), |(href, _)| href)
 }
 
-/// `Resolve.ResolveRecursiveRef`.
 pub(crate) fn resolve_recursive_ref<'s>(
   frame: &StackFrame<'_, 's>,
   reference: &str,
@@ -422,7 +391,6 @@ pub(crate) fn resolve_recursive_ref<'s>(
   resolve(ref_root, &frame.lexical_base, reference)
 }
 
-/// `Resolve.ResolveDynamicRef` / `Resolve.DynamicRef`.
 pub(crate) fn resolve_dynamic_ref<'s>(
   frame: &StackFrame<'_, 's>,
   reference: &str,
@@ -467,7 +435,6 @@ pub(crate) fn resolve_dynamic_ref<'s>(
   ))
 }
 
-/// `new URL(base).href` and the `$id` chain applied on top of it.
 pub(crate) fn apply_ids(base: &str, ids: &[&JsValue]) -> Result<String, JsError> {
   let mut href = Url::parse(base)
     .map_err(|_| JsError::invalid_url())?

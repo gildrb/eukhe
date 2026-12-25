@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW commit_check_is_conflict
-#
-# PROOF: by induction on the files: a changed file stops the check and
-# makes the edit conflict; an unchanged one is skipped by both.
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/doc_commit.bend as DocCommit

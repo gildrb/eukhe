@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW scan_start_mismatch
-#
-# PROOF: case on the two orders: equal ones contradict other; for different ones both starts compute to the refusal.
-
 import Base
 import ../../bend/scan.bend as Sc
 import ../../bend/ffi_scan.bend as FSc

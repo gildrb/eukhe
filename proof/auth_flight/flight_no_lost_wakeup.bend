@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW flight_no_lost_wakeup
-# The open's empty desk has no waiting caller; every event keeps every
-# waiting caller's provider in flight: an arrival and a caller that moves
-# on keep every flight; a caller joins only a flight in flight; a land or
-# an unwind of a leader takes its provider's waiting callers with it, and
-# keeps every other provider's flight.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/entry.bend as S
@@ -163,7 +156,6 @@ def pnl.step_code(+d: F.Desk, +e: F.DEv, h: {MV.mv.led(d) == True{} : Bool}) -> 
   %Equal.sym(F.DRes, F.desk.step(d, e), D.af_desk(d, e), LAE.ae.desk(d, e)) : {MV.mv.led(SS.af_after(_)) == True{} : Bool}
   pnl.step(d, e, h)
 
-# every run keeps every waiting caller led
 def pnl.run(evs: List<&2, F.DEv>, +d: F.Desk, h: {MV.mv.led(d) == True{} : Bool}) -> {MV.mv.led(SS.af_go(evs, d)) == True{} : Bool}:
   match evs:
     case Nil{}:

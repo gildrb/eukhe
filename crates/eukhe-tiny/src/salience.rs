@@ -1,32 +1,18 @@
-//! Line salience scoring and folding: keep the highest-relevance lines of a
-//! long tool output or file within a line budget while folding low-signal spans.
-//!
-//! Callers supply per-line relevance scores (from a local attention-head model,
-//! an opted-in remote scoring endpoint, or the built-in [`lexical_scores`]
-//! baseline) and pass them to [`fold_lines`] + [`render_folded`].
-
 use std::collections::HashSet;
 
-/// Budget for folding a line-oriented output.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct FoldBudget {
-  /// Maximum number of seed lines selected by score before context expansion.
   pub max_lines: usize,
-  /// Number of surrounding lines kept on each side of a selected seed line.
   pub context_lines: usize,
 }
 
-/// One contiguous slice of the original line sequence after folding.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum FoldSegment {
-  /// Lines `start..end` (0-based, exclusive end) kept verbatim.
   Keep { start: usize, end: usize },
-  /// Lines `start..end` folded into a single marker.
   Omit { start: usize, end: usize },
 }
 
 impl FoldSegment {
-  /// Number of original lines covered by this segment.
   #[must_use]
   pub const fn len(&self) -> usize {
     {
@@ -35,17 +21,12 @@ impl FoldSegment {
     }
   }
 
-  /// Whether this segment covers zero lines.
   #[must_use]
   pub const fn is_empty(&self) -> bool {
     self.len() == 0
   }
 }
 
-/// Partition `0..line_count` into alternating [`FoldSegment::Keep`] and
-/// [`FoldSegment::Omit`] spans from per-line `scores` and `budget`.
-///
-/// Ties break toward earlier lines; non-finite scores sort lowest.
 #[must_use]
 pub fn fold_lines(line_count: usize, scores: &[f32], budget: FoldBudget) -> Vec<FoldSegment> {
   if line_count == 0 {
@@ -106,8 +87,6 @@ pub fn fold_lines(line_count: usize, scores: &[f32], budget: FoldBudget) -> Vec<
   segments
 }
 
-/// Render `lines` according to `segments`, replacing each omitted span with a
-/// compact count marker.
 #[must_use]
 pub fn render_folded(lines: &[&str], segments: &[FoldSegment]) -> String {
   let mut out = Vec::new();
@@ -129,11 +108,6 @@ pub fn render_folded(lines: &[&str], segments: &[FoldSegment]) -> String {
   out.join("\n")
 }
 
-/// Fast local baseline scorer: scores each line by query-token overlap plus
-/// diagnostic keywords (`error`, `failed`, `panic`, `traceback`, `exception`).
-///
-/// Serves as the zero-dependency fallback when no local attention-head ONNX
-/// model is active.
 #[must_use]
 pub fn lexical_scores(query: &str, lines: &[&str]) -> Vec<f32> {
   let query_terms: HashSet<String> = tokenize(query).collect();

@@ -1,5 +1,3 @@
-# eukhe: lemmas of the proof of LAW push_agrees_always: list
-
 import Base
 import ../../../bend/optchat/node.bend as ONode
 import ../../../bend/optchat/push.bend as OPush
@@ -21,7 +19,6 @@ def pa.app_assoc(xs: List<&2, Nat>, +ys: List<&2, Nat>, +zs: List<&2, Nat>) -> {
     case +h <> t:
       Equal.cong(List<&2, Nat>, List<&2, Nat>, z => h <> z, List.append(&2, Nat, List.append(&2, Nat, t, ys), zs), List.append(&2, Nat, t, List.append(&2, Nat, ys, zs)), pa.app_assoc(t, ys, zs))
 
-# reversing onto acc is reversing, then acc
 def pa.rev_app(xs: List<&2, Nat>, +acc: List<&2, Nat>) -> {List.reverse.go(&2, Nat, xs, acc) == List.append(&2, Nat, List.reverse.go(&2, Nat, xs, Nil{}), acc) : List<&2, Nat>}:
   match xs:
     case Nil{}:
@@ -94,7 +91,6 @@ def pa.len_GV(ds: List<&2, Bool>) -> {List.length(&2, ONode.Node, LLLogic.pa.GV(
         pa.len_app1(LLLogic.pa.lifts(LLLogic.pa.GV(r)), LLLogic.pa.line(d, LLLogic.pa.B(r))),
         LLogicNat.pa.succ(List.length(&2, ONode.Node, LLLogic.pa.lifts(LLLogic.pa.GV(r))), List.length(&2, Bool, r), Equal.trans(Nat, List.length(&2, ONode.Node, LLLogic.pa.lifts(LLLogic.pa.GV(r))), List.length(&2, ONode.Node, LLLogic.pa.GV(r)), List.length(&2, Bool, r), pa.len_lifts(LLLogic.pa.GV(r)), pa.len_GV(r))))
 
-# the higher lines of the view of r, then ys
 def pa.size_hi(+r: List<&2, Bool>, +ys: List<&2, ONode.Node>) -> {LLLogic.pa.vs(List.append(&2, ONode.Node, LLLogic.pa.lifts(LLLogic.pa.GV(r)), ys)) == Nat.add(LLLogic.pa.vs(ys), List.length(&2, Bool, r)) : Nat}:
   Equal.trans(Nat, LLLogic.pa.vs(List.append(&2, ONode.Node, LLLogic.pa.lifts(LLLogic.pa.GV(r)), ys)), Nat.add(LLLogic.pa.vs(ys), List.length(&2, ONode.Node, LLLogic.pa.lifts(LLLogic.pa.GV(r)))), Nat.add(LLLogic.pa.vs(ys), List.length(&2, Bool, r)),
     pa.size_app(LLLogic.pa.lifts(LLLogic.pa.GV(r)), ys),

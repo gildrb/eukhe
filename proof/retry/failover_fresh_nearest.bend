@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW failover_fresh_nearest
-# With a provider x of the chain not tried, the switch is the fresh pick
-# (a return needs every provider tried: LW.fw.all_has), over the chain
-# order after the provider that just failed; that order ranks each of its
-# providers at its rs.rank (LW.fw.order_ranked) and holds x (x is not the
-# provider that just failed, which was tried: LW.fw.last_seen,
-# LW.fw.order_mem); the fresh pick is no later than any provider of it not
-# tried (LW.fw.fresh_nearest).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

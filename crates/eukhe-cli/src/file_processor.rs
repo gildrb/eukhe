@@ -3,30 +3,19 @@ use std::path::{Path, PathBuf};
 
 use eukhe_types::pi_ai::ImageContent;
 
-/// TS `DEFAULT_MAX_BYTES`: 4.5MB of base64 payload, headroom below the
-/// provider's 5MB limit.
 const DEFAULT_MAX_BYTES: usize = 4_500_000;
 
-/// The expanded first prompt: @file text blocks joined into one string,
-/// plus the image attachments.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct ProcessedFiles {
   pub text: String,
   pub images: Vec<ImageContent>,
 }
 
-/// A file-argument failure: the exact stderr line TS prints before
-/// `process.exit(1)`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct FileProcessingError {
   pub message: String,
 }
 
-/// Expand the `@file` arguments (TS `processFileArguments`): every
-/// argument resolves against the cwd (with the TS macOS filename
-/// variants), a missing file fails the run, an empty file is skipped, an
-/// image attaches as base64, and anything else embeds as a `<file name>`
-/// text block.
 pub fn process_file_arguments(
   file_args: &[String],
   cwd: &Path,
@@ -45,8 +34,6 @@ pub fn process_file_arguments(
       continue;
     }
     match eukhe_tui::image_load::load_image_from_path(&absolute_path) {
-      // An image: attach the payload (the same sniff the paste path
-      // uses), with the auto-resize setting gating the size limit.
       Ok(Some(image)) => {
         if auto_resize_images && image.data.len() > DEFAULT_MAX_BYTES {
           let _ = writeln!(

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_idle_step_reads_spelled
-# What the event decoder reads is spelled, and so is the input after it,
-# its time fits the wire (LA.ri.pe); a reply that is no error form has
-# nothing after the event, so the input is the spelled event.
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_retry_idle.bend as Fi
@@ -11,7 +7,6 @@ import ../../laws/retry_idle.bend as RetryIdle
 import ../../laws/base.bend as LawsBase
 import ./base.bend as LA
 
-# an event read with nothing after it is the spelled event
 def rs.fin(-i: String, e: R.IdleEv, pe: LA.ri.PE(i, Wr.Got{e, SNil{}})) -> Sigma<&1, &1, R.IdleEv, e => {i == RetryIdle.spell_ev(e) : String} & {RetryIdle.ev_fits(e) == True{} : Bool}>:
   match e:
     case R.IdleLife{now}:

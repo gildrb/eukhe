@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW list_import_keeps_others
-
 import Base
 import ../../bend/staging.bend as Sg
 import ../../laws/staging.bend as Staging
@@ -24,7 +22,6 @@ def pg.dirn_app(+n: Nat, es: List<&2, Sg.Ent>, +x: List<&2, Sg.Ent>) -> {Bool.or
         case Sg.Legacy{st, r}:
           pg.dirn_app(n, rest, x)
 
-# with the directory s added, dirn is the same for a name that is not s
 def pg.dirn_other(+n: Nat, +all: List<&2, Sg.Ent>, +s: Nat, ne: {Nat.is_eq(s, n) == False{} : Bool}) -> {Sg.dirn(n, all) == Sg.dirn(n, Sg.imported(s, all)) : Bool}:
   %pg.dirn_app(n, all, [Sg.Dir{s, True{}, False{}, True{}}]) : {Sg.dirn(n, all) == _ : Bool}
   %Equal.sym(Bool, Nat.is_eq(s, n), False{}, ne) : {Sg.dirn(n, all) == Bool.or(Sg.dirn(n, all), Bool.or(_, False{})) : Bool}
@@ -57,7 +54,6 @@ def pg.leg_step(c: Bool, +st: Nat, +r: Bool, +n: Nat, +all: List<&2, Sg.Ent>, +s
       %pg.mem_miss(st, n, l2, Bool.and(r, Bool.not(Sg.dirn(st, all))), ec) : {Sg.mem(n, l1) == _ : Bool}
       ih
 
-# the legacy files listed with the directory s added, for a name not s
 def pg.leg_other(+all: List<&2, Sg.Ent>, +s: Nat, +n: Nat, ys: List<&2, Sg.Ent>, +ne: {Nat.is_eq(s, n) == False{} : Bool}) -> {Sg.mem(n, Sg.legacies(Sg.imported(s, all), ys)) == Sg.mem(n, Sg.legacies(all, ys)) : Bool}:
   match ys:
     case Nil{}:
@@ -83,7 +79,6 @@ def pg.leg_tail(+all: List<&2, Sg.Ent>, es: List<&2, Sg.Ent>, +x: List<&2, Sg.En
           %pg.leg_tail(all, rest, x) : {Sg.keep.put(st, List.append(&2, Nat, Sg.legacies(all, rest), Sg.legacies(all, x)), q) == Sg.keep.put(st, _, q) : List<&2, Nat>}
           {==}
 
-# the law list_import_keeps_others
 def pg.app_nil(xs: List<&2, Nat>) -> {xs == List.append(&2, Nat, xs, Nil{}) : List<&2, Nat>}:
   match xs:
     case Nil{}:

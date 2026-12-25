@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area bound share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/bound.bend as Bd
@@ -8,19 +6,12 @@ import ../../bend/wire.bend as Wr
 import ../../laws/bound.bend as Bound
 import ../../laws/wire.bend as Wire
 
-# Logic
-# -----
-
-# a or False is False only when a is
 def bnd.or_f(a: Bool, e: {Bool.or(a, False{}) == False{} : Bool}) -> {a == False{} : Bool}:
   match a:
     case True{}:
       e
     case False{}:
       {==}
-
-# Nats
-# ----
 
 def bnd.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -97,7 +88,6 @@ def bnd.le_succ(n: Nat) -> {Nat.is_le(n, 1n+n) == True{} : Bool}:
     case 1n++p:
       bnd.le_succ(p)
 
-# a - d is at most a
 def bnd.sub_le(a: Nat, d: Nat) -> {Nat.is_le(Nat.sub(a, d), a) == True{} : Bool}:
   match a d:
     case 0n +d:
@@ -107,7 +97,6 @@ def bnd.sub_le(a: Nat, d: Nat) -> {Nat.is_le(Nat.sub(a, d), a) == True{} : Bool}
     case 1n++p 1n++q:
       bnd.le_trans(Nat.sub(p, q), p, 1n+p, bnd.sub_le(p, q), bnd.le_succ(p))
 
-# a + (b - a) is b when a is at most b
 def bnd.add_sub(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.add(a, Nat.sub(b, a)) == b : Nat}:
   match a b:
     case 0n +b:
@@ -117,7 +106,6 @@ def bnd.add_sub(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
     case 1n++p 1n++q:
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(p, Nat.sub(q, p)), q, bnd.add_sub(p, q, h))
 
-# (b - a) + a is b when a is at most b
 def bnd.sub_add(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.add(Nat.sub(b, a), a) == b : Nat}:
   match a b:
     case 0n +b:
@@ -129,7 +117,6 @@ def bnd.sub_add(a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.
       %Equal.sym(Nat, Nat.add(Nat.sub(q, p), 1n+p), 1n+Nat.add(Nat.sub(q, p), p), bnd.add_succ(Nat.sub(q, p), p)) : {_ == 1n+q : Nat}
       Equal.cong(Nat, Nat, x => 1n+x, Nat.add(Nat.sub(q, p), p), q, bnd.sub_add(p, q, h))
 
-# x <= b and w <= b - x give x + w <= b
 def bnd.le_add_sub(x: Nat, +w: Nat, +b: Nat, hx: {Nat.is_le(x, b) == True{} : Bool}, hw: {Nat.is_le(w, Nat.sub(b, x)) == True{} : Bool}) -> {Nat.is_le(Nat.add(x, w), b) == True{} : Bool}:
   match x b:
     case 0n +b:
@@ -140,7 +127,6 @@ def bnd.le_add_sub(x: Nat, +w: Nat, +b: Nat, hx: {Nat.is_le(x, b) == True{} : Bo
     case 1n++p 1n++q:
       bnd.le_add_sub(p, w, q, hx, hw)
 
-# x + t <= b gives x <= b and t <= b - x
 def bnd.le_add_l(x: Nat, +t: Nat, +b: Nat, h: {Nat.is_le(Nat.add(x, t), b) == True{} : Bool}) -> {Nat.is_le(x, b) == True{} : Bool}:
   match x b:
     case 0n +b:
@@ -159,9 +145,6 @@ def bnd.le_add_r(x: Nat, +t: Nat, +b: Nat, h: {Nat.is_le(Nat.add(x, t), b) == Tr
       Logic.absurd({Nat.is_le(t, Nat.sub(0n, 1n+p)) == True{} : Bool}, h)
     case 1n++p 1n++q:
       bnd.le_add_r(p, t, q, h)
-
-# Lists
-# -----
 
 def bnd.total(xs: List<&2, Nat>) -> {Bd.total(xs) == Bound.bd_total(xs) : Nat}:
   match xs:
@@ -192,7 +175,6 @@ def bnd.rev_go(xs: List<&2, Nat>, +acc: List<&2, Nat>) -> {List.reverse.go(&2, N
       %Equal.sym(List<&2, Nat>, List.append(&2, Nat, List.append(&2, Nat, Bound.bd_rev(rest), [x]), acc), List.append(&2, Nat, Bound.bd_rev(rest), x <> acc), bnd.app_one(Bound.bd_rev(rest), x, acc)) : {List.reverse.go(&2, Nat, rest, x <> acc) == _ : List<&2, Nat>}
       bnd.rev_go(rest, x <> acc)
 
-# the library's reverse is the spec's
 def bnd.rev(+xs: List<&2, Nat>) -> {List.reverse(&2, Nat, xs) == Bound.bd_rev(xs) : List<&2, Nat>}:
   %bnd.app_nil(Bound.bd_rev(xs)) : {List.reverse(&2, Nat, xs) == _ : List<&2, Nat>}
   bnd.rev_go(xs, Nil{})
@@ -212,7 +194,6 @@ def bnd.len_app(a: List<&2, Nat>, +ys: List<&2, Nat>) -> {List.length(&2, Nat, L
     case +h <> +t:
       Equal.cong(Nat, Nat, n => 1n+n, List.length(&2, Nat, List.append(&2, Nat, t, ys)), Nat.add(List.length(&2, Nat, t), List.length(&2, Nat, ys)), bnd.len_app(t, ys))
 
-# the reverse holds the same bytes and lines
 def bnd.total_rev(xs: List<&2, Nat>) -> {Bound.bd_total(Bound.bd_rev(xs)) == Bound.bd_total(xs) : Nat}:
   match xs:
     case Nil{}:
@@ -233,9 +214,6 @@ def bnd.len_rev(xs: List<&2, Nat>) -> {List.length(&2, Nat, Bound.bd_rev(xs)) ==
       %Equal.sym(Nat, Nat.add(List.length(&2, Nat, rest), 1n), 1n+Nat.add(List.length(&2, Nat, rest), 0n), bnd.add_succ(List.length(&2, Nat, rest), 0n)) : {_ == 1n+List.length(&2, Nat, rest) : Nat}
       Equal.cong(Nat, Nat, n => 1n+n, Nat.add(List.length(&2, Nat, rest), 0n), List.length(&2, Nat, rest), bnd.add_zero(List.length(&2, Nat, rest)))
 
-# The window
-# ----------
-
 def bnd.fill_pick(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat, ih: {Bd.Win{Bound.bd_total(Bound.bd_take(rest, m)), m} == w : Bd.Win}) -> {Bd.Win{Bound.bd_total(Bound.bd_take(x <> rest, Bound.bd_count.pick(fits, m))), Bound.bd_count.pick(fits, m)} == Bd.fill.pick(fits, x, w) : Bd.Win}:
   match fits:
     case True{}:
@@ -244,7 +222,6 @@ def bnd.fill_pick(fits: Bool, +x: Nat, +rest: List<&2, Nat>, +w: Bd.Win, +m: Nat
     case False{}:
       {==}
 
-# the model's fill is the spec's first lines: the count of those that fit
 def bnd.fill(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Bd.Win{Bound.bd_total(Bound.bd_take(xs, Bound.bd_count(xs, k, b))), Bound.bd_count(xs, k, b)} == Bd.fill(xs, k, b) : Bd.Win}:
   match xs:
     case Nil{}:
@@ -263,10 +240,6 @@ def bnd.lines(n: Nat, o: Bool) -> {Bd.lines(n, o) == Bound.bd_lines(n, o) : Nat}
     case True{}:
       {==}
 
-# More Nats
-# ---------
-
-# not a < x gives x <= a
 def bnd.nlt_le(a: Nat, x: Nat, e: {Nat.is_lt(a, x) == False{} : Bool}) -> {Nat.is_le(x, a) == True{} : Bool}:
   match a x:
     case a 0n:
@@ -276,7 +249,6 @@ def bnd.nlt_le(a: Nat, x: Nat, e: {Nat.is_lt(a, x) == False{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       bnd.nlt_le(p, q, e)
 
-# not a <= x gives x <= a
 def bnd.nle_le(a: Nat, x: Nat, e: {Nat.is_le(a, x) == False{} : Bool}) -> {Nat.is_le(x, a) == True{} : Bool}:
   match a x:
     case 0n 0n:
@@ -288,7 +260,6 @@ def bnd.nle_le(a: Nat, x: Nat, e: {Nat.is_le(a, x) == False{} : Bool}) -> {Nat.i
     case 1n+p 1n+q:
       bnd.nle_le(p, q, e)
 
-# (1 + l) - s is 1 + (l - s) when s <= l
 def bnd.sub_succ(l: Nat, s: Nat, h: {Nat.is_le(s, l) == True{} : Bool}) -> {Nat.sub(1n+l, s) == 1n+Nat.sub(l, s) : Nat}:
   match l s:
     case 0n 0n:
@@ -300,7 +271,6 @@ def bnd.sub_succ(l: Nat, s: Nat, h: {Nat.is_le(s, l) == True{} : Bool}) -> {Nat.
     case 1n++p 1n++t:
       bnd.sub_succ(p, t, h)
 
-# a - (a - m) is m when m <= a
 def bnd.sub_sub(a: Nat, m: Nat, h: {Nat.is_le(m, a) == True{} : Bool}) -> {Nat.sub(a, Nat.sub(a, m)) == m : Nat}:
   match a m:
     case 0n 0n:
@@ -313,7 +283,6 @@ def bnd.sub_sub(a: Nat, m: Nat, h: {Nat.is_le(m, a) == True{} : Bool}) -> {Nat.s
       %Equal.sym(Nat, Nat.sub(1n+l, Nat.sub(l, t)), 1n+Nat.sub(l, Nat.sub(l, t)), bnd.sub_succ(l, Nat.sub(l, t), bnd.sub_le(l, t))) : {_ == 1n+t : Nat}
       Equal.cong(Nat, Nat, z => 1n+z, Nat.sub(l, Nat.sub(l, t)), t, bnd.sub_sub(l, t, h))
 
-# a - (a - m) is at most m
 def bnd.subsub_le(a: Nat, m: Nat) -> {Nat.is_le(Nat.sub(a, Nat.sub(a, m)), m) == True{} : Bool}:
   match a m:
     case 0n m:
@@ -332,12 +301,8 @@ def bnd.least_le.at(le: Bool, +a: Nat, +x: Nat, e: {Nat.is_le(a, x) == le : Bool
     case False{}:
       bnd.nle_le(a, x, e)
 
-# the lesser of a and x is at most a
 def bnd.least_le(+a: Nat, +x: Nat) -> {Nat.is_le(Bd.least(a, x), a) == True{} : Bool}:
   bnd.least_le.at(Nat.is_le(a, x), a, x, {==})
-
-# The window within the text
-# --------------------------
 
 def bnd.le_add_mono(y: Nat, +a: Nat, +b: Nat, h: {Nat.is_le(a, b) == True{} : Bool}) -> {Nat.is_le(Nat.add(y, a), Nat.add(y, b)) == True{} : Bool}:
   match y:
@@ -372,7 +337,6 @@ def bnd.keep_bytes.of(m: Nat, +ys: List<&2, Nat>, c: Nat, hc: {Nat.is_le(c, Boun
     case 1n++p:
       bnd.take_le(ys, 1n+p)
 
-# a keep under a cut within the lines keeps at most their bytes
 def bnd.keep_bytes(+ys: List<&2, Nat>, k: Nat, b: Nat, +c: Nat, hc: {Nat.is_le(c, Bound.bd_total(ys)) == True{} : Bool}) -> {Nat.is_le(Bound.bd_win_bytes(Bd.keep(ys, k, b, c)), Bound.bd_total(ys)) == True{} : Bool}:
   match k:
     case 0n:
@@ -394,7 +358,6 @@ def bnd.fill_lines.pick(fits: Bool, +x: Nat, w: Bd.Win, +n: Nat, ih: {Nat.is_le(
     case False{}:
       bnd.le0(1n+n)
 
-# a fill keeps at most the lines it has
 def bnd.fill_lines(xs: List<&2, Nat>, k: Nat, +b: Nat) -> {Nat.is_le(Bound.bd_win_lines(Bd.fill(xs, k, b)), List.length(&2, Nat, xs)) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -423,7 +386,6 @@ def bnd.keep_lines.of(w: Bd.Win, xs: List<&2, Nat>, c: Nat, h: {Nat.is_le(Bound.
         case 1n+m:
           h
 
-# a keep keeps at most the lines it has
 def bnd.keep_lines(+xs: List<&2, Nat>, k: Nat, b: Nat, +c: Nat) -> {Nat.is_le(Bound.bd_win_lines(Bd.keep(xs, k, b, c)), List.length(&2, Nat, xs)) == True{} : Bool}:
   match k:
     case 0n:
@@ -449,7 +411,6 @@ def bnd.tail_lines(+xs: List<&2, Nat>, +k: Nat, +b: Nat, +tl: Nat) -> {Nat.is_le
   %bnd.len_rev(xs) : {Nat.is_le(Bound.bd_win_lines(Bd.keep(Bound.bd_rev(xs), k, b, tl)), _) == True{} : Bool}
   bnd.keep_lines(Bound.bd_rev(xs), k, b, tl)
 
-# under cuts within the text, a window keeps at most the text's bytes
 def bnd.win_bytes(c: Bd.Cap, x: Bd.Body, hc: {Nat.is_le(Bound.bd_body_head(x), Bound.bd_total(Bound.bd_body_lines(x))) == True{} : Bool}, tc: {Nat.is_le(Bound.bd_body_tail(x), Bound.bd_total(Bound.bd_body_lines(x))) == True{} : Bool}) -> {Nat.is_le(Bound.bd_win_bytes(Bd.window(c, x)), Bound.bd_total(Bound.bd_body_lines(x))) == True{} : Bool}:
   match c:
     case Bd.Cap{+b, +k, t}:
@@ -463,7 +424,6 @@ def bnd.win_bytes(c: Bd.Cap, x: Bd.Body, hc: {Nat.is_le(Bound.bd_body_head(x), B
             case Bd.Body{+xs, o, +h, +tl, m}:
               bnd.tail_bytes(xs, k, b, tl, tc)
 
-# a window keeps at most the text's lines
 def bnd.win_lines(c: Bd.Cap, x: Bd.Body) -> {Nat.is_le(Bound.bd_win_lines(Bd.window(c, x)), List.length(&2, Nat, Bound.bd_body_lines(x))) == True{} : Bool}:
   match c:
     case Bd.Cap{+b, +k, t}:
@@ -477,15 +437,9 @@ def bnd.win_lines(c: Bd.Cap, x: Bd.Body) -> {Nat.is_le(Bound.bd_win_lines(Bd.win
             case Bd.Body{+xs, o, +h, +tl, m}:
               bnd.tail_lines(xs, k, b, tl)
 
-# Replies
-# -------
-
-# a list that fits reads back whole (laws/wire.bend wire_list_round_trip,
-# turned around to rewrite a decoded spelling into its list)
 def bnd.read(+xs: List<&2, Nat>, h: {Bound.bd_fits(xs) == True{} : Bool}) -> {Wr.Got{xs, ""} == Wr.get_list(~Nat, ~Wr.get_nat, Bound.bd_spell(xs)) : Wr.Dec<List<&2, Nat>>}:
   Equal.sym(Wr.Dec<List<&2, Nat>>, Wr.get_list(~Nat, ~Wr.get_nat, Wr.put_list(~Nat, ~Wr.put_nat, xs, "")), Wr.Got{xs, ""}, Wire.wire_list_round_trip(xs, "", h))
 
-# a Nat over 1 is no Bool
 def bnd.bit_none(n: Nat, e: {Nat.is_le(n, 1n) == False{} : Bool}) -> {None{} == FBd.bit(n) : Maybe<&2, Bool>}:
   match n:
     case 0n:
@@ -495,7 +449,6 @@ def bnd.bit_none(n: Nat, e: {Nat.is_le(n, 1n) == False{} : Bool}) -> {None{} == 
     case 2n+x:
       {==}
 
-# a body whose shape is not a body's reads as none
 def bnd.body_none(xs: List<&2, Nat>, e: {Bound.bd_body_ok(xs) == False{} : Bool}) -> {None{} == FBd.body(xs) : Maybe<&2, Bd.Body>}:
   match xs:
     case Nil{}:
@@ -532,7 +485,6 @@ def bnd.mline_go(more: Bool, +r: Nat, +rest: List<&2, Nat>, +p: Nat, +m: Maybe<&
       %Equal.sym(Maybe<&2, Nat>, m, Bound.bd_mline.go(False{}, rest, p), ih) : {Bd.mline.add(r, _) == None{} : Maybe<&2, Nat>}
       {==}
 
-# the model's mline is the spec's
 def bnd.mline(rs: List<&2, Nat>, +q: Nat) -> {Bd.mline(rs, q) == Bound.bd_mline(rs, q) : Maybe<&2, Nat>}:
   match rs:
     case Nil{}:
@@ -555,7 +507,6 @@ def bnd.mlines(m: Maybe<&2, Nat>, +len: Nat) -> {Bd.margin.lines(m, len) == Boun
     case Some{v}:
       {==}
 
-# the model's margin is the spec's
 def bnd.margin(c: Bd.Cap, x: Bd.Body) -> {Bd.margin(c, x) == Bound.bd_margin(c, x) : Nat}:
   match c:
     case Bd.Cap{b, +k, t}:
@@ -586,7 +537,6 @@ def bnd.keep_of(m: Nat, +xs: List<&2, Nat>, +c: Nat) -> {Bd.keep.of(Bd.Win{Bound
     case 1n++p:
       {==}
 
-# the model's keep is the spec's
 def bnd.keep(+xs: List<&2, Nat>, k: Nat, b: Nat, +c: Nat) -> {Bd.keep(xs, k, b, c) == Bound.bd_keep(xs, k, b, c) : Bd.Win}:
   match k:
     case 0n:
@@ -599,7 +549,6 @@ def bnd.keep(+xs: List<&2, Nat>, k: Nat, b: Nat, +c: Nat) -> {Bd.keep(xs, k, b, 
           %bnd.fill(xs, 1n+j, 1n+q) : {Bd.keep.of(_, xs, c) == Bound.bd_keep.lines(Bound.bd_count(xs, 1n+j, 1n+q), xs, c) : Bd.Win}
           bnd.keep_of(Bound.bd_count(xs, 1n+j, 1n+q), xs, c)
 
-# the model's window is the spec's
 def bnd.window(c: Bd.Cap, x: Bd.Body) -> {Bd.window(c, x) == Bound.bd_window(c, x) : Bd.Win}:
   match c:
     case Bd.Cap{+b, +k, t}:

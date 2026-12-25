@@ -10,7 +10,6 @@ use crate::api::builtin::{
 use crate::auth::{env_api_key_auth, ProviderAuth};
 use crate::models::{build_provider, CreateProviderOptions, Provider, ProviderApi};
 
-/// TS `opencodeProvider()`.
 #[must_use]
 pub fn opencode_provider() -> Provider {
   build_provider(CreateProviderOptions {
@@ -43,7 +42,6 @@ pub fn opencode_provider() -> Provider {
         with_opencode_session_header(openai_responses_api()),
       ),
     ]))),
-    // OpenCode Zen serves TypeSafe's System One protocol at /zen/v1/systemone.
     classifiers: Some(IndexMap::from([(
       "typesafe-system-one".to_owned(),
       typesafe_system_one_api(),

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_surface_build_adds_at_most_one
-# By cases on the model's test of the intent: the declared parameters as
-# they are (nothing put before them), or the intent put before them.
-
 import Base
 import ../../bend/tools.bend as Tl
 import ../../laws/tool_surface.bend as ToolSurface

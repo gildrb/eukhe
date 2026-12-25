@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW verify_all_confirmed_unconfined_passes
-#
-# PROOF: the confirmations refute nothing (LL.vl.pass_unrefuted) and all
-# hold (LL.vl.pass_holds), by induction on their number; there is one;
-# programs run unconfined.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../laws/verify.bend as Verify

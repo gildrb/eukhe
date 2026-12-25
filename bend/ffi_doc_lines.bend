@@ -1,29 +1,6 @@
-# ffi_doc_lines: the entry of the compiled Bend core for the line endings
-# of a file (bend/doc_lines.bend `plan`, `carry`, `write`; Rust:
-# crates/eukhe-docs hashline/endings.rs, text.rs). Pure: no IO, no
-# @unsafe, no foreign effect.
-#
-# Three requests:
-#   plan   runs: List<Run>, carry: End      Run = end: Maybe<End>, n: Nat
-#          reply: List<Seps>                Seps = end: End, n: Nat
-#   `L` then a projection                   (the carry of a loaded file)
-#          reply: End
-#   `W` then two projections                (a whole-file write: the file
-#          reply: bom: Bool, sep: End,       on disk, then the content)
-#                 warn: Bool
-# End = Lf (tag 0) | CrLf (tag 1); Maybe<End> = 0 | 1 then the End.
-# A projection is bom: Bool, then List<Line>, Line = len: Nat, end:
-# Maybe<End>. A plan request starts with a digit (its count), so the
-# entry reads it first; an input that is no plan is read as `L` or `W`.
-# A malformed request, or one with input left over, answers the wire
-# error form.
-
 import Base
 import ./wire.bend as W
 import ./doc_lines.bend as M
-
-# End
-# ---
 
 def put_end(e: M.End, rest: String) -> String:
   match e:
@@ -47,9 +24,6 @@ def get_end.tag(r: W.Dec<Nat>) -> W.Dec<M.End>:
 
 def get_end(s: String) -> W.Dec<M.End>:
   get_end.tag(W.get_nat(s))
-
-# Maybe<End>
-# ----------
 
 def put_mend(m: Maybe<&2, M.End>, rest: String) -> String:
   match m:
@@ -81,9 +55,6 @@ def get_mend.tag(r: W.Dec<Nat>) -> W.Dec<Maybe<&2, M.End>>:
 def get_mend(s: String) -> W.Dec<Maybe<&2, M.End>>:
   get_mend.tag(W.get_nat(s))
 
-# Run and Seps
-# ------------
-
 def get_run.n(o: Maybe<&2, M.End>, r: W.Dec<Nat>) -> W.Dec<M.Run>:
   match r:
     case W.Got{n, s}:
@@ -111,12 +82,8 @@ def put_seps(x: M.Seps, rest: String) -> String:
     case M.Seps{e, n}:
       put_end(e, W.put_nat(n, rest))
 
-# the encoding of a request (what Rust writes; the laws read it back)
 def put_req(rs: List<&2, M.Run>, c: M.End, rest: String) -> String:
   W.put_list(~M.Run, ~put_run, rs, put_end(c, rest))
-
-# Projections
-# -----------
 
 def get_line.end(n: Nat, r: W.Dec<Maybe<&2, M.End>>) -> W.Dec<M.Line>:
   match r:
@@ -156,9 +123,6 @@ def put_kept(k: M.Kept) -> String:
   match k:
     case M.Kept{b, e, w}:
       W.put_bool(b, put_end(e, W.put_bool(w, "")))
-
-# The requests
-# ------------
 
 def run.done(rs: List<&2, M.Run>, c: M.End, done: Bool) -> String:
   match done:
@@ -220,7 +184,6 @@ def kind.pick(l: Bool, w: Bool, t: String) -> String:
         case False{}:
           W.err("doc_lines: malformed runs")
 
-# an input that is no plan: `L` (76) or `W` (87), then its projections
 def kind(input: String) -> String:
   match input:
     case SNil{}:
@@ -237,7 +200,5 @@ def run.runs(r: W.Dec<List<&2, M.Run>>, input: String) -> String:
     case W.Bad{}:
       kind(input)
 
-# the entry: a plan (runs of line endings and the first carry in, the
-# separators out), or the carry of a projection, or a write's decision
 def ffi(+input: String) -> String:
   run.runs(W.get_list(~M.Run, ~get_run, input), input)

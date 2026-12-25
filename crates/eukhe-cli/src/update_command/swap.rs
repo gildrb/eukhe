@@ -6,17 +6,14 @@ use anyhow::{bail, Context, Result};
 use super::install::{launcher_dir, launcher_script, Installer, PAYLOAD_PREFIX};
 use super::Voice;
 
-/// The stage directory name's prefix (`.stage-eukhe-<version>.<pid>`).
 const STAGE_PREFIX: &str = ".stage-eukhe-";
 
-/// A stage directory in the install root; removed when dropped.
 pub(super) struct Stage {
   dir: PathBuf,
   voice: Voice,
 }
 
 impl Stage {
-  /// `<root>/.stage-eukhe-<version>.<pid>`, the name install.sh stages in.
   pub(super) fn create(install: &Installer, version: &str, voice: Voice) -> Result<Self> {
     let dir = install
       .root
@@ -41,8 +38,6 @@ impl Drop for Stage {
   }
 }
 
-/// Unpacks the verified `.tar.xz` `tarball` into the stage and checks that its
-/// `eukhe` runs and reports `version`; returns the staged payload.
 pub(super) fn unpack(stage: &Stage, tarball: &Path, version: &str) -> Result<PathBuf> {
   let payload = stage.path("payload");
   let file =
@@ -60,10 +55,7 @@ pub(super) fn unpack(stage: &Stage, tarball: &Path, version: &str) -> Result<Pat
   Ok(payload)
 }
 
-/// Check the reported version both before placing and before reusing a payload.
 fn verify_version(payload: &Path, binary: &Path, version: &str) -> Result<()> {
-  // The staged manifest decides the reported version, as it will once
-  // installed; an inherited EUKHE_PACKAGE_DIR must not answer instead.
   let output = Command::new(binary)
     .arg("--version")
     .env("EUKHE_PACKAGE_DIR", payload)
@@ -86,9 +78,6 @@ fn reports(payload: &Path, version: &str) -> bool {
   verify_version(payload, &payload.join("eukhe"), version).is_ok()
 }
 
-/// Moves the staged payload to `<root>/eukhe-<version>`; the launcher still
-/// execs the running payload. A payload of that version already there that
-/// reports it is kept, as install.sh keeps it.
 pub(super) fn place(
   stage: &Stage,
   staged: &Path,
@@ -104,7 +93,6 @@ pub(super) fn place(
       ));
       return Ok(payload);
     }
-    // A broken earlier copy: moved into the stage, removed with it.
     let replaced = stage.path("replaced");
     std::fs::rename(&payload, &replaced)
       .with_context(|| format!("cannot move {} aside", payload.display()))?;
@@ -114,7 +102,6 @@ pub(super) fn place(
   Ok(payload)
 }
 
-/// Points the launcher at `<root>/eukhe-<version>` by rename.
 pub(super) fn point_launcher(install: &Installer, version: &str) -> Result<()> {
   let name = format!("{PAYLOAD_PREFIX}{version}");
   let dir = launcher_dir(install);
@@ -137,19 +124,15 @@ pub(super) fn point_launcher(install: &Installer, version: &str) -> Result<()> {
   Ok(())
 }
 
-/// `<root>/eukhe-<version>`.
 pub(super) fn payload_path(install: &Installer, version: &str) -> PathBuf {
   install.root.join(format!("{PAYLOAD_PREFIX}{version}"))
 }
 
-/// The payload of `version` in the root, when one is there and reports it.
 pub(super) fn placed_payload(install: &Installer, version: &str) -> Option<PathBuf> {
   let payload = payload_path(install, version);
   reports(&payload, version).then_some(payload)
 }
 
-/// The newest version above `running` whose payload sits in the root and
-/// reports it: an update an earlier launch staged.
 pub(super) fn newest_placed(install: &Installer, running: &str) -> Option<String> {
   let newest = std::fs::read_dir(&install.root)
     .ok()?
@@ -169,24 +152,17 @@ pub(super) fn newest_placed(install: &Installer, running: &str) -> Option<String
   placed_payload(install, &newest).map(|_| newest)
 }
 
-/// Removes the stage directories a crashed update or install left (their
-/// process is gone); reports what it could not remove.
 pub(super) fn sweep_stages(install: &Installer) -> Vec<String> {
   remove_directories(&install.root, |path| {
     stage_owner(path).is_some_and(owner_gone)
   })
 }
 
-/// The pid a stage directory is named after (`.stage-eukhe-<version>.<pid>`).
 fn stage_owner(path: &Path) -> Option<u32> {
   let name = path.file_name()?.to_str()?.strip_prefix(STAGE_PREFIX)?;
   name.rsplit_once('.')?.1.parse().ok()
 }
 
-/// Whether the stage directory's owner no longer stages: no process `pid`
-/// runs (a failed probe keeps the directory), or it is this process, which
-/// sweeps before it stages (a process an earlier one `exec`ed into keeps
-/// its pid).
 fn owner_gone(pid: u32) -> bool {
   pid == std::process::id()
     || matches!(
@@ -195,8 +171,6 @@ fn owner_gone(pid: u32) -> bool {
     )
 }
 
-/// Removes the payloads other than `current` and the running one, as
-/// install.sh prunes; reports what it could not remove.
 pub(super) fn prune(install: &Installer, current: &Path) -> Vec<String> {
   remove_directories(&install.root, |path| {
     path

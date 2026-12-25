@@ -1,9 +1,3 @@
-# eukhe: lemmas of the screen entry's spelled laws (laws/screen/interface.bend
-# `screen_spell_*`): the laws' spellings are the entry's encoders
-# (scsp.req), a request that fits reads back with any rest after it
-# (scsp.rt), and the entry's answer is the spelled reply of the model's
-# decision (scsp.answer).
-
 import Base
 import ../../../bend/ffi_screen.bend as FSc
 import ../../../bend/screen.bend as Sc
@@ -16,9 +10,6 @@ import ../../base/wire.bend as LWire
 import ../../wire/base/spell.bend as LAWireSpell
 import ../../wire/wire_nats_spells.bend as PWireNatsSpells
 import ../screen_ffi_run.bend as PScreenFfiRun
-
-# Spellings are the encoders
-# --------------------------
 
 def scsp.blk(b: Sc.Blk, -rest: String) -> {Screen.screen_spell_blk(b, rest) == FSc.put_blk(b, rest) : String}:
   match b:
@@ -106,7 +97,6 @@ def scsp.pace(p: Sc.Pace, -rest: String) -> {FSc.put_pace(p, rest) == Screen.scr
     case Sc.Pace{r, s}:
       {==}
 
-# the laws' spelling of a request is the entry's encoder
 def scsp.req(q: FSc.Req, rest: String) -> {Screen.screen_spell_req(q, rest) == FSc.put_req(q, rest) : String}:
   match q:
     case FSc.ReqRun{+t, +es}:
@@ -124,10 +114,6 @@ def scsp.req(q: FSc.Req, rest: String) -> {Screen.screen_spell_req(q, rest) == F
       %scsp.bools(ks, rest) : {Wr.put_nat(3n, Screen.screen_spell_bools(ks, rest)) == Wr.put_nat(3n, _) : String}
       {==}
 
-# Round trips
-# -----------
-
-# the item loop reads back x, then t
 def scsp.bools.go_rt(+t: List<&2, Bool>, x: Bool, +rest: String) -> {Wr.get_list.go(~Bool, ~Wr.get_bool, List.length(&2, Bool, t), Wr.get_bool(Wr.put_bool(x, Screen.screen_spell_bools.items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Bool>>}:
   match t:
     case Nil{}:
@@ -147,7 +133,6 @@ def scsp.bools.go_rt(+t: List<&2, Bool>, x: Bool, +rest: String) -> {Wr.get_list
           %Equal.sym(Wr.Dec<List<&2, Bool>>, g, Wr.Got{y <> u, rest}, scsp.bools.go_rt(u, y, rest)) : {Wr.get_list.cons(Bool, False{}, _) == Wr.Got{False{} <> y <> u, rest} : Wr.Dec<List<&2, Bool>>}
           {==}
 
-# a list of check results whose count fits reads back
 def scsp.bools.rt(ks: List<&2, Bool>, +rest: String, h: {LawsBase.wire_fits(List.length(&2, Bool, ks)) == True{} : Bool}) -> {Wr.get_list(~Bool, ~Wr.get_bool, Wr.put_list(~Bool, ~Wr.put_bool, ks, rest)) == Wr.Got{ks, rest} : Wr.Dec<List<&2, Bool>>}:
   match ks:
     case Nil{}:
@@ -157,7 +142,6 @@ def scsp.bools.rt(ks: List<&2, Bool>, +rest: String, h: {LawsBase.wire_fits(List
       %LWire.pc.nat(1n+List.length(&2, Bool, t), Screen.screen_spell_bools.items(x <> t, rest), h) : {Wr.get_list.start(~Bool, ~Wr.get_bool, _) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, Bool>>}
       scsp.bools.go_rt(t, x, rest)
 
-# a request that fits reads back, and the rest after it is untouched
 def scsp.rt(q: FSc.Req, +rest: String, fits: {Screen.screen_req_fits(q) == True{} : Bool}) -> {FSc.get_req(FSc.put_req(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FSc.Req>}:
   match q:
     case FSc.ReqRun{+t, +es}:
@@ -208,9 +192,6 @@ def scsp.rt(q: FSc.Req, +rest: String, fits: {Screen.screen_req_fits(q) == True{
       %Equal.sym(Wr.Dec<List<&2, Bool>>, Wr.get_list(~Bool, ~Wr.get_bool, Wr.put_list(~Bool, ~Wr.put_bool, ks, rest)), Wr.Got{ks, rest}, scsp.bools.rt(ks, rest, fits)) : {FSc.get_paint(_) == Wr.Got{FSc.ReqPaint{ks}, rest} : Wr.Dec<FSc.Req>}
       {==}
 
-# The answer
-# ----------
-
 def scsp.step(m: Maybe<&2, Sc.Paint>, -rest: String) -> {FSc.put_step(m, rest) == Screen.screen_spell_step(m, rest) : String}:
   match m:
     case None{}:
@@ -224,7 +205,6 @@ def scsp.step(m: Maybe<&2, Sc.Paint>, -rest: String) -> {FSc.put_step(m, rest) =
         case Sc.Kept{f}:
           {==}
 
-# one, two and three checks: the reply is the spec's, case by case
 def scsp.paint.c1(x1: Bool) -> {FSc.paint.reply.fit(True{}, [x1]) == Screen.screen_paint_reply.fit(True{}, [x1]) : String}:
   match x1:
     case True{}:
@@ -262,8 +242,6 @@ def scsp.paint.c3(x1: Bool, x2: Bool, x3: Bool) -> {FSc.paint.reply.fit(True{}, 
     case False{} False{} False{}:
       {==}
 
-# the paint reply on at most three checks (b: whether at most three ran)
-# is the spec's; more than three is the error on both sides
 def scsp.paint.fit(b: Bool, +ks: List<&2, Bool>, e: {Nat.is_le(List.length(&2, Bool, ks), 3n) == b : Bool}) -> {FSc.paint.reply.fit(b, ks) == Screen.screen_paint_reply.fit(b, ks) : String}:
   match b:
     case True{}:
@@ -290,7 +268,6 @@ def scsp.paint.fit(b: Bool, +ks: List<&2, Bool>, e: {Nat.is_le(List.length(&2, B
 def scsp.paint(+ks: List<&2, Bool>) -> {FSc.paint.reply(ks) == Screen.screen_paint_reply(ks) : String}:
   scsp.paint.fit(Nat.is_le(List.length(&2, Bool, ks), 3n), ks, {==})
 
-# the entry's answer is the spelled reply of the model's decision
 def scsp.answer(q: FSc.Req) -> {FSc.answer(q) == Screen.screen_spell_answer(q) : String}:
   match q:
     case FSc.ReqRun{+t, +es}:

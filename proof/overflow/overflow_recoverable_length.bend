@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW overflow_recoverable_length
-#
-# PROOF: by cases on the limit: a limit of 0 is never above an output, and a limit above 0 leaves the output test alone.
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/overflow.bend as O

@@ -1,35 +1,4 @@
-# semver: eukhe's release versions (laws/semver.bend R1). The rule runs as compiled Bend (entry bend/ffi_semver.bend,
-# laws/semver.bend R2): `eukhe-next-version` computes a release with it and
-# crates/eukhe-build-info's build script checks EUKHE_RELEASE_VERSION.
-#
-# 1. Numbers. A number is written in decimal without leading zeros: "0",
-#    "7", "10", never "", "07" or "+7". Num.show writes one; Num.read
-#    takes the digits of a field (last digit first) and accepts them only
-#    when they are the way Num.show writes their value.
-# 2. Versions. A version is major.minor.patch, three numbers and two dots
-#    and nothing else. Ver.show writes one, Ver.parse reads one and
-#    refuses any other text.
-# 3. The order. Major first, then minor, then patch. Ver.lt(u, v): v is
-#    newer than u.
-# 4. Tags and titles. The tag of v is "eukhe-v" ++ show(v); its release is
-#    titled "Eukhe v" ++ show(v). Tag.ver reads a tag back; any other text
-#    (the upstream "v1.2.3" tags, "eukhe-v0.9.9-main.4") is no version.
-# 5. The next release. The series is the workspace version X.Y.Z of
-#    Cargo.toml (Z is not used). The next release of the series is X.Y.P:
-#    P is 1 + the highest patch among the version tags of the series, 0
-#    when there is none. Tags of other series change nothing.
-# 6. A release. The workspace version must be X.Y.0, and the next release
-#    must be newer than every version tag (a tag of a newer series stops
-#    it); else there is none and the script fails.
-#
-# A number is unary underneath (Nat): the model reads and writes any
-# number, and runs fast on small ones; the entry refuses a number of more
-# than 6 digits.
-
 import Base
-
-# 1. Numbers
-# ----------
 
 type Dig is Data:
   D0{}
@@ -92,7 +61,6 @@ def Dig.chr(d: Dig) -> Char:
 def Dig.eq(+a: Dig, +b: Dig) -> Bool:
   Nat.is_eq(Dig.val(a), Dig.val(b))
 
-# the digits of a number, last digit first
 def Num.ten(n: Nat) -> Nat:
   match n:
     case 0n:
@@ -107,7 +75,6 @@ def Num.val(ds: List<&2, Dig>) -> Nat:
     case d <> rest:
       Nat.add(Dig.val(d), Num.ten(Num.val(rest)))
 
-# the digits of the next number
 def Num.inc(ds: List<&2, Dig>) -> List<&2, Dig>:
   match ds:
     case Nil{}:
@@ -135,7 +102,6 @@ def Num.inc(ds: List<&2, Dig>) -> List<&2, Dig>:
         case D9{}:
           D0{} <> Num.inc(rest)
 
-# the digits of n as Num.show writes them: "0" for 0, else no leading zero
 def Num.dec(n: Nat) -> List<&2, Dig>:
   match n:
     case 0n:
@@ -154,7 +120,6 @@ def Num.digs_eq(xs: List<&2, Dig>, ys: List<&2, Dig>) -> Bool:
     case +x <> xr +y <> yr:
       Bool.and(Dig.eq(x, y), Num.digs_eq(xr, yr))
 
-# ds (last digit first) written before acc
 def Num.str(ds: List<&2, Dig>, acc: String) -> String:
   match ds:
     case Nil{}:
@@ -169,12 +134,8 @@ def Num.read.ok(n: Nat, ok: Bool) -> Maybe<&2, Nat>:
     case False{}:
       None{}
 
-# the number of a field's digits, when Num.show writes it that way
 def Num.read(+ds: List<&2, Dig>) -> Maybe<&2, Nat>:
   Num.read.ok(Num.val(ds), Num.digs_eq(Num.dec(Num.val(ds)), ds))
-
-# 2. Versions
-# -----------
 
 type Ver is Data:
   Ver{major: Nat, minor: Nat, patch: Nat}
@@ -196,7 +157,6 @@ def Sym.when(hit: Bool, y: Sym, miss: Sym) -> Sym:
     case False{}:
       miss
 
-# the symbol of a char: one compare per symbol, on the char's code
 def Sym.of(+c: Char) -> Sym:
   Sym.when(Char.is_eq(c, '0'), Digit{D0{}}, Sym.when(Char.is_eq(c, '1'), Digit{D1{}}, Sym.when(Char.is_eq(c, '2'), Digit{D2{}}, Sym.when(Char.is_eq(c, '3'), Digit{D3{}}, Sym.when(Char.is_eq(c, '4'), Digit{D4{}}, Sym.when(Char.is_eq(c, '5'), Digit{D5{}}, Sym.when(Char.is_eq(c, '6'), Digit{D6{}}, Sym.when(Char.is_eq(c, '7'), Digit{D7{}}, Sym.when(Char.is_eq(c, '8'), Digit{D8{}}, Sym.when(Char.is_eq(c, '9'), Digit{D9{}}, Sym.when(Char.is_eq(c, '.'), Dot{}, Other{})))))))))))
 
@@ -207,9 +167,6 @@ def Sym.list(s: String) -> List<&2, Sym>:
     case SCon{c, t}:
       Sym.of(c) <> Sym.list(t)
 
-# the fields of a text split at its dots: cur is the field being read
-# (last digit first), fs the fields read (last first); None on a symbol
-# that is no digit and no dot
 def Ver.fields(ss: List<&2, Sym>, cur: List<&2, Dig>, fs: List<&2, List<&2, Dig>>) -> Maybe<&2, List<&2, List<&2, Dig>>>:
   match ss:
     case Nil{}:
@@ -230,7 +187,6 @@ def Ver.of3(a: Maybe<&2, Nat>, b: Maybe<&2, Nat>, c: Maybe<&2, Nat>) -> Maybe<&2
     case _ _ _:
       None{}
 
-# three fields, last first
 def Ver.of_fields(m: Maybe<&2, List<&2, List<&2, Dig>>>) -> Maybe<&2, Ver>:
   match m:
     case None{}:
@@ -244,9 +200,6 @@ def Ver.of_fields(m: Maybe<&2, List<&2, List<&2, Dig>>>) -> Maybe<&2, Ver>:
 
 def Ver.parse(s: String) -> Maybe<&2, Ver>:
   Ver.of_fields(Ver.fields(Sym.list(s), Nil{}, Nil{}))
-
-# 3. The order
-# ------------
 
 def Num.le(a: Nat, b: Nat) -> Bool:
   match a b:
@@ -279,18 +232,13 @@ def Ver.le3(a1: Nat, a2: Nat, b1: Nat, b2: Nat, c1: Nat, c2: Nat) -> Bool:
     case 1n+p 1n+q:
       Ver.le3(p, q, b1, b2, c1, c2)
 
-# u is v or older
 def Ver.le(u: Ver, v: Ver) -> Bool:
   match u v:
     case Ver{a1, b1, c1} Ver{a2, b2, c2}:
       Ver.le3(a1, a2, b1, b2, c1, c2)
 
-# v is newer than u
 def Ver.lt(u: Ver, v: Ver) -> Bool:
   Bool.not(Ver.le(v, u))
-
-# 4. Tags and titles
-# ------------------
 
 def Tag.of(v: Ver) -> String:
   String.append("eukhe-v", Ver.show(v))
@@ -305,8 +253,6 @@ def Tag.after.when(hit: Bool, m: Maybe<&2, String>) -> Maybe<&2, String>:
     case False{}:
       None{}
 
-# the text after the prefix p of t, None when t does not start with p
-# (one char compare per char of p)
 def Tag.after(p: String, t: String) -> Maybe<&2, String>:
   match p:
     case SNil{}:
@@ -318,7 +264,6 @@ def Tag.after(p: String, t: String) -> Maybe<&2, String>:
         case SCon{d, tr}:
           Tag.after.when(Char.is_eq(c, d), Tag.after(pr, tr))
 
-# the text after a tag's `eukhe-v`, None for any other text
 def Tag.strip(t: String) -> Maybe<&2, String>:
   Tag.after("eukhe-v", t)
 
@@ -329,12 +274,8 @@ def Tag.ver.of(m: Maybe<&2, String>) -> Maybe<&2, Ver>:
     case Some{s}:
       Ver.parse(s)
 
-# the version a tag names, None for any other text
 def Tag.ver(t: String) -> Maybe<&2, Ver>:
   Tag.ver.of(Tag.strip(t))
-
-# 5. The next release
-# -------------------
 
 def Ver.in_series(s: Ver, v: Ver) -> Bool:
   match s v:
@@ -376,7 +317,6 @@ def Rel.add(+s: Ver, m: Maybe<&2, Ver>, acc: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case Some{+v}:
       Rel.keep(Ver.in_series(s, v), Ver.patch(v), acc)
 
-# the highest patch among the version tags of the series, None when none
 def Rel.top(+s: Ver, tags: List<&2, String>) -> Maybe<&2, Nat>:
   match tags:
     case Nil{}:
@@ -396,7 +336,6 @@ def Rel.next(+s: Ver, tags: List<&2, String>) -> Ver:
     case Ver{a, b, c}:
       Ver{a, b, Rel.after(Rel.top(Ver{a, b, c}, tags))}
 
-# the tag names a version of the series
 def Rel.ofs.of(+s: Ver, m: Maybe<&2, Ver>) -> Bool:
   match m:
     case None{}:
@@ -407,7 +346,6 @@ def Rel.ofs.of(+s: Ver, m: Maybe<&2, Ver>) -> Bool:
 def Rel.ofs(+s: Ver, t: String) -> Bool:
   Rel.ofs.of(s, Tag.ver(t))
 
-# no tag names a version of the series
 def Rel.none(+s: Ver, tags: List<&2, String>) -> Bool:
   match tags:
     case Nil{}:
@@ -415,7 +353,6 @@ def Rel.none(+s: Ver, tags: List<&2, String>) -> Bool:
     case t <> rest:
       Bool.and(Bool.not(Rel.ofs(s, t)), Rel.none(s, rest))
 
-# every tag that names a version names one of the series
 def Rel.only.of(+s: Ver, m: Maybe<&2, Ver>) -> Bool:
   match m:
     case None{}:
@@ -430,9 +367,6 @@ def Rel.only(+s: Ver, tags: List<&2, String>) -> Bool:
     case t <> rest:
       Bool.and(Rel.only.of(s, Tag.ver(t)), Rel.only(s, rest))
 
-# 6. A release
-# ------------
-
 def Rel.older(+n: Ver, m: Maybe<&2, Ver>) -> Bool:
   match m:
     case None{}:
@@ -440,7 +374,6 @@ def Rel.older(+n: Ver, m: Maybe<&2, Ver>) -> Bool:
     case Some{v}:
       Ver.lt(v, n)
 
-# n is newer than every version tag
 def Rel.newest(+n: Ver, tags: List<&2, String>) -> Bool:
   match tags:
     case Nil{}:
@@ -472,7 +405,5 @@ def Rel.release.of(m: Maybe<&2, Ver>, +tags: List<&2, String>) -> Maybe<&2, Ver>
         case Ver{a, b, c}:
           Rel.release.at(a, b, c, tags)
 
-# the release of a commit: the workspace version `cargo` and the
-# repository's tags; None when there is none
 def Rel.release(cargo: String, +tags: List<&2, String>) -> Maybe<&2, Ver>:
   Rel.release.of(Ver.parse(cargo), tags)

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_slice_conserves: the window is within the text (whole lines are a part of it, a cut is within it), so its bytes and the rest add up
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

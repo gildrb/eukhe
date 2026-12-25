@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW quirks_faults_iff_rejected
-# No verdict is a fault exactly when every verdict is fine (QV.qv.faults);
-# the model's verdicts are all fine exactly when the spec's scan is
-# (QP.qp.fine_all), which is exactly when the rulebook compiles
-# (QP.qp.all_fine).
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/quirks.bend as Quirks

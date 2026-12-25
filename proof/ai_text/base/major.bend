@@ -1,8 +1,3 @@
-# eukhe: lemmas of the R1 proofs (gemini_major): digits then a text that
-# begins with no digit read back as those digits (aitm.digits), and what
-# major.digits answers is the run at the start (aitm.dig_sound); the walk
-# over the prefixes (aitm.s*).
-
 import Base
 import ../../../bend/model_name.bend as M
 import ../../../bend/ai_text.bend as T
@@ -26,7 +21,6 @@ def aitm.drop(-d: String, -r: String, p: {T.dig.take(String.append(d, r)) == d :
   (a, b) = p
   b
 
-# one or more digits, then a text that begins with no digit: the digits
 def aitm.digits(+d: String, +rest: String, hd: {AiText.sp_digs(d) == True{} : Bool}, hr: {AiText.sp_no_dig(rest) == True{} : Bool}) -> {T.major.digits(String.append(d, rest)) == Some{d} : Maybe<&2, String>}:
   +h2 = hd
   %Equal.sym(String, T.dig.take(String.append(d, rest)), d, aitm.take(d, rest, LD.aitd.app(d, rest, LD.aitd.digs_digits(d, h2), hr))) : {T.found(Bool.not(String.is_empty(_)), _) == Some{d} : Maybe<&2, String>}
@@ -52,13 +46,8 @@ def aitm.ds_fin(+y: String, +d: String, p: {T.dig.take(y) == d : String} & {Bool
   +edn = Equal.trans(Bool, Bool.not(String.is_empty(d)), Bool.not(String.is_empty(ty)), True{}, Equal.cong(String, Bool, z => Bool.not(String.is_empty(z)), d, ty, Equal.sym(String, ty, d, e)), ne)
   (e1, (LD.aitd.digs_of(d, eds, edn), LD.aitd.drop_nodig(y)))
 
-# what major.digits answers is the run of digits at the start, one or
-# more, and the rest begins with no digit
 def aitm.dig_sound(+y: String, +d: String, h: {T.major.digits(y) == Some{d} : Maybe<&2, String>}) -> aitm.DS(y, d):
   aitm.ds_fin(y, d, aitm.found_sound(Bool.not(String.is_empty(T.dig.take(y))), T.dig.take(y), d, {==}, h))
-
-# the sound walk
-# --------------
 
 def aitm.G(id: String, d: String) -> Type:
   Sigma<&1, &1, Bool, live => Sigma<&1, &1, String, rest => {id == String.append(AiText.sp_gem(live), String.append(d, rest)) : String} & ({AiText.sp_digs(d) == True{} : Bool} & {AiText.sp_no_dig(rest) == True{} : Bool})>>

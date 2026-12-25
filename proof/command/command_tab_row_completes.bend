@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW command_tab_row_completes
-#
-# PROOF of LAW command_tab_row_completes: the line keyed below q answers
-# Tab through the row of the selection at q (KB.kb_key); place i holds e,
-# a child of q, so the row is e (LA.kr_hit) and Tab answers key.tab on e:
-# e's path (join is cmd_render), a space when e has a child (kids.any is
-# cmd_has_kid) or expects text, the menu open when it has a child, no
-# submit. In a well-formed table e's names are names (KB.kb_wf_get), so
-# e's line ends in no space (KB.kb_es_kid), which fixes its shape
-# (KB.kb_shape).
-
 import Base
 import ../../bend/command.bend as Cmd
 import ../../laws/command/paths.bend as Command

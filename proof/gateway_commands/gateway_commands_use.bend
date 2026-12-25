@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_use
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); the name is `use` (cmd), whose one argument the code keeps.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

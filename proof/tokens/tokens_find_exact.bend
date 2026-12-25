@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tokens_find_exact
-# Induction on the entries; two tones are equal exactly when their places
-# are (tfe.eq, by cases).
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens

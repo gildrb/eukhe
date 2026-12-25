@@ -1,13 +1,7 @@
-# eukhe: the proof of LAW sel_single_press
-
 import Base
 import ../../bend/selection.bend as M
 import ../../laws/selection.bend as Selection
 import ./base.bend as LS
-
-# A press that does not count on counts 1 (ssp.clicks): the model's count
-# is 1 unless the press is near the last one and that one counted 1 or 2
-# (next(n) is 1 from 3 on); a count of 1 holds the button (Pressed).
 
 def ssp.near(c: Bool, n: Nat, no: {Bool.and(c, Bool.or(Nat.is_eq(n, 1n), Nat.is_eq(n, 2n))) == False{} : Bool}) -> {M.near(c, n) == 1n : Nat}:
   match c:

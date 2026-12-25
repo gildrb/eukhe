@@ -1,7 +1,3 @@
-# eukhe: more pieces' parts (laws/shape/match.bend R6): Same, Bound, Begin, End,
-# a capture, an Ahead, the rounds of a Many; a split from no place; a
-# Many's parts followed by more parts.
-
 import Base
 import ../../../bend/shape.bend as S
 import ../../../laws/shape/match.bend as Shape
@@ -10,9 +6,6 @@ import ./has.bend as LH
 import ./fuel.bend as LU
 import ./chars.bend as LQ
 import ./split.bend as LP
-
-# Lists
-# -----
 
 def shr.has_fits(-z: S.St, xs: List<&2, S.St>, +n: Nat, h: Shape.sp_has(z, xs), +hf: {LU.shu.fits(n, xs) == True{} : Bool}) -> {Nat.is_lt(Shape.sp_left(z), n) == True{} : Bool}:
   match xs:
@@ -43,7 +36,6 @@ def shr.moved_has(-y: S.St, +l: Nat, xs: List<&2, S.St>, h: Shape.sp_has(y, Shap
     case +x <> +t:
       shr.moved_has.go(y, l, x, t, LH.shh.app_split(y, Shape.sp_if(Nat.is_lt(Shape.sp_left(x), l), [x]), Shape.sp_moved(l, t), h), k => shr.moved_has(y, l, t, k))
 
-
 def shr.moved_lt.go(-y: S.St, +l: Nat, +x: S.St, -t: List<&2, S.St>, e: Shape.sp_has(y, Shape.sp_if(Nat.is_lt(Shape.sp_left(x), l), [x])) | Shape.sp_has(y, Shape.sp_moved(l, t)), ih: Shape.sp_has(y, Shape.sp_moved(l, t)) -> {Nat.is_lt(Shape.sp_left(y), l) == True{} : Bool}) -> {Nat.is_lt(Shape.sp_left(y), l) == True{} : Bool}:
   match e:
     case Inl{+a}:
@@ -53,7 +45,6 @@ def shr.moved_lt.go(-y: S.St, +l: Nat, +x: S.St, -t: List<&2, S.St>, e: Shape.sp
     case Inr{b}:
       ih(b)
 
-# a round kept by Many has fewer chars after it than l
 def shr.moved_lt(-y: S.St, +l: Nat, xs: List<&2, S.St>, h: Shape.sp_has(y, Shape.sp_moved(l, xs))) -> {Nat.is_lt(Shape.sp_left(y), l) == True{} : Bool}:
   match xs:
     case Nil{}:
@@ -61,7 +52,6 @@ def shr.moved_lt(-y: S.St, +l: Nat, xs: List<&2, S.St>, h: Shape.sp_has(y, Shape
     case +x <> +t:
       shr.moved_lt.go(y, l, x, t, LH.shh.app_split(y, Shape.sp_if(Nat.is_lt(Shape.sp_left(x), l), [x]), Shape.sp_moved(l, t), h), k => shr.moved_lt(y, l, t, k))
 
-# a reading with fewer chars after it than l is kept by Many
 def shr.moved_in(+y: S.St, +l: Nat, xs: List<&2, S.St>, h: Shape.sp_has(y, xs), +hl: {Nat.is_lt(Shape.sp_left(y), l) == True{} : Bool}) -> Shape.sp_has(y, Shape.sp_moved(l, xs)):
   match xs:
     case Nil{}:
@@ -74,9 +64,6 @@ def shr.moved_in(+y: S.St, +l: Nat, xs: List<&2, S.St>, h: Shape.sp_has(y, xs), 
           Inl{{==}}
         case Inr{k}:
           LH.shh.app_r(y, Shape.sp_if(Nat.is_lt(Shape.sp_left(x), l), [x]), Shape.sp_moved(l, t), shr.moved_in(y, l, t, k, hl))
-
-# Captures
-# --------
 
 def shr.cap_split(c: S.St, +t: List<&2, S.St>, +k: Nat, +at: Nat, +from: String) -> {Shape.sp_cap(c <> t, k, at, from) == List.append(&2, S.St, Shape.sp_cap([c], k, at, from), Shape.sp_cap(t, k, at, from)) : List<&2, S.St>}:
   match c:
@@ -108,8 +95,6 @@ def shr.cap_from.go(+x: S.St, -t: List<&2, S.St>, +k: Nat, +at: Nat, +from: Stri
     case Inr{b}:
       shr.cap_from.fin(x, t, k, at, from, z, ih(b))
 
-
-# a captured reading comes from an inner reading
 def shr.cap_from(-z: S.St, xs: List<&2, S.St>, +k: Nat, +at: Nat, +from: String, h: Shape.sp_has(z, Shape.sp_cap(xs, k, at, from))) -> &y: S.St -> (Shape.sp_has(y, xs) & {Shape.sp_head(Shape.sp_cap([y], k, at, from)) == Some{z} : Maybe<&2, S.St>}):
   match xs:
     case Nil{}:
@@ -117,7 +102,6 @@ def shr.cap_from(-z: S.St, xs: List<&2, S.St>, +k: Nat, +at: Nat, +from: String,
     case +x <> +t:
       shr.cap_from.go(x, t, k, at, from, z, LH.shh.app_split(z, Shape.sp_cap([x], k, at, from), Shape.sp_cap(t, k, at, from), shr.cap_cons(x, t, k, at, from, z, h)), q => shr.cap_from(z, t, k, at, from, q))
 
-# an inner reading, captured, is a reading of the capture
 def shr.cap_has(-x: S.St, -z: S.St, xs: List<&2, S.St>, +k: Nat, +at: Nat, +from: String, hx: Shape.sp_has(x, xs), +e: {Shape.sp_head(Shape.sp_cap([x], k, at, from)) == Some{z} : Maybe<&2, S.St>}) -> Shape.sp_has(z, Shape.sp_cap(xs, k, at, from)):
   match xs:
     case Nil{}:

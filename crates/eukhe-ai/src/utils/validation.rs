@@ -33,20 +33,12 @@ use self::keywords::Members;
 use crate::utils::js::{js_trim, json_stringify_pretty, number_to_js_string};
 use crate::utils::text::join_with;
 
-/// Errors of [`validate_tool_call`] / [`validate_tool_arguments`]; `Display`
-/// is the TS `Error.message`.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum ValidationError {
-  /// No tool with the call's name.
   #[error("Tool \"{name}\" not found")]
   ToolNotFound { name: String },
-  /// The arguments fail the schema: `Validation failed for tool ...` with
-  /// one line per `TypeBox` error and the received arguments.
   #[error("{message}")]
   InvalidArguments { message: String },
-  /// An exception the TS lets escape for a malformed schema (an invalid
-  /// `pattern`, an unresolvable `$ref` URL, a `null` sub-schema, a
-  /// self-referencing `$ref` cycle, ...).
   #[error("{message}")]
   Thrown { kind: JsErrorKind, message: String },
 }
@@ -60,13 +52,7 @@ impl From<JsError> for ValidationError {
   }
 }
 
-/// Finds a tool by name and validates the tool call arguments against its
-/// schema, returning the validated (and possibly coerced) arguments.
-///
 /// # Errors
-///
-/// [`ValidationError::ToolNotFound`] when no tool matches, otherwise the
-/// errors of [`validate_tool_arguments`].
 pub fn validate_tool_call(
   tools: &[Tool],
   tool_call: &ToolCall,
@@ -79,32 +65,10 @@ pub fn validate_tool_call(
   validate_tool_arguments(tool, tool_call)
 }
 
-/// The stack of the thread validation runs on. The engine recurses up to
-/// its `MAX_DEPTH` (512) levels before the `RangeError` stand-in for V8's
-/// call stack; one level (`check_schema`, `check_keywords`, `check_ref`)
-/// measured 4,112 bytes in an unoptimized aarch64 build and the deepest
-/// leaf under it (a `$ref` URL parse) 23 KB, about 2.1 MB in all: more
-/// than the 2 MiB of a tokio worker or test thread. A thread of its own
-/// makes the depth bound independent of the caller's stack, the same on
-/// every platform and build; 8 MiB is about four times the measured need
-/// (the `Errors` pass carries larger frames), reserved, not committed.
 const VALIDATION_STACK_BYTES: usize = 8 * 1024 * 1024;
 
-/// Validates tool call arguments against the tool's schema, returning the
-/// validated (and possibly coerced) arguments. Runs on a thread with its
-/// own [`VALIDATION_STACK_BYTES`] stack; when the OS refuses a thread
-/// (`EAGAIN` under a thread or memory limit) it validates on the caller's
-/// stack instead.
-///
 /// # Errors
-///
-/// [`ValidationError::InvalidArguments`] with the formatted `TypeBox` errors
-/// when the arguments do not match, or [`ValidationError::Thrown`] for the
-/// exceptions a malformed schema raises in the TS.
-///
 /// # Panics
-///
-/// With the validation's own panic.
 pub fn validate_tool_arguments(
   tool: &Tool,
   tool_call: &ToolCall,
@@ -124,13 +88,10 @@ pub fn validate_tool_arguments(
   })
 }
 
-/// The schema document a validation runs on: the `TypeBox` view when the
-/// schema was built with [`crate::typebox::Type`], else its plain JSON.
 fn schema_source(schema: &ToolSchema) -> &JsonValue {
   schema.typebox().unwrap_or_else(|| schema.json())
 }
 
-/// [`validate_tool_arguments`] on the current thread's stack.
 fn validate_here(tool: &Tool, tool_call: &ToolCall) -> Result<JsonValue, ValidationError> {
   let source = schema_source(&tool.parameters);
   let schema = JsValue::from_json(source);
@@ -139,8 +100,6 @@ fn validate_here(tool: &Tool, tool_call: &ToolCall) -> Result<JsonValue, Validat
   normalize_optional_nulls(&mut args, &schema, &mut validators)?;
   Converter::default().convert(source, &mut args)?;
   let validator = validators.get(&schema).map_err(ValidationError::from)?;
-  // `coerced` is always an object when `args` is, so the TS replaces the
-  // contents of `args` with it.
   args = coerce_with_json_schema(args, &schema, &mut validators)?;
   let Some(failures) = validator.failures(&args)? else {
     return Ok(args.to_json());
@@ -165,16 +124,12 @@ fn validate_here(tool: &Tool, tool_call: &ToolCall) -> Result<JsonValue, Validat
   Err(ValidationError::InvalidArguments { message })
 }
 
-/// Compiled validators of one validation call, by sub-schema address.
 #[derive(Default)]
 struct Validators<'s> {
   compiled: HashMap<*const JsValue, Result<Rc<Validator<'s>>, JsError>>,
 }
 
 impl<'s> Validators<'s> {
-  /// `getValidator(schema)`. The TS caches in a `WeakMap`, whose `set`
-  /// throws for a primitive key, so a boolean schema compiles and then fails
-  /// (other primitives already fail to compile).
   fn get(&mut self, schema: &'s JsValue) -> Result<Rc<Validator<'s>>, JsError> {
     self
       .compiled
@@ -189,8 +144,6 @@ impl<'s> Validators<'s> {
       .clone()
   }
 
-  /// `getSubSchemaValidator(schema)?.Check(value)`: `None` when the schema
-  /// does not compile.
   fn check(&mut self, schema: &'s JsValue, value: &JsValue) -> Result<Option<bool>, JsError> {
     if let Ok(validator) = self.get(schema) {
       validator.check(value).map(Some)
@@ -200,7 +153,6 @@ impl<'s> Validators<'s> {
   }
 }
 
-/// The text when `value` is a JS string (`typeof value === "string"`).
 fn js_string(value: &JsValue) -> Option<&str> {
   if let JsValue::String(text) = value {
     Some(text)
@@ -209,7 +161,6 @@ fn js_string(value: &JsValue) -> Option<&str> {
   }
 }
 
-/// `new Set(schema.required ?? [])` as the set of strings it can contain.
 fn required_set(schema: &JsValue) -> Result<HashSet<&str>, JsError> {
   let not_iterable = |description: String| {
     JsError::type_error(format!(
@@ -234,10 +185,6 @@ fn required_set(schema: &JsValue) -> Result<HashSet<&str>, JsError> {
   }
 }
 
-/// Applies `pass` to every array item a schema covers: `items` is a list of
-/// item schemas zipped by position (a falsy schema covers nothing), or one
-/// schema for every item. `normalizeOptionalNulls` and
-/// `applySchemaArrayCoercion` read the keyword the same way.
 fn for_each_item<'s>(
   items: &mut [JsValue],
   items_keyword: Option<&'s JsValue>,
@@ -259,9 +206,6 @@ fn for_each_item<'s>(
   Ok(())
 }
 
-/// Removes `null`s standing for omitted optional properties: a non-required
-/// property is dropped when its schema rejects `null`. `$ref` property
-/// schemas are kept, since a sub-schema validator cannot resolve them.
 fn normalize_optional_nulls<'s>(
   value: &mut JsValue,
   schema: &'s JsValue,
@@ -284,8 +228,6 @@ fn normalize_optional_nulls<'s>(
   let required = required_set(schema)?;
   for (key, property_schema) in engine::instance_entries(properties) {
     let Some(property_value) = object.get_own_mut(&key) else {
-      // Inherited members are functions, never `null`, and recursing
-      // into a function is a no-op.
       continue;
     };
     let removable = matches!(property_value, JsValue::Null)
@@ -304,7 +246,6 @@ fn normalize_optional_nulls<'s>(
   Ok(())
 }
 
-/// `getSchemaTypes(schema)`.
 fn schema_types(schema: &JsValue) -> Result<&[JsValue], JsError> {
   let Some(type_) = schema.get_keyword("type")? else {
     return Ok(&[]);
@@ -318,7 +259,6 @@ fn schema_types(schema: &JsValue) -> Result<&[JsValue], JsError> {
   })
 }
 
-/// `matchesJsonType(value, type)`.
 fn matches_json_type(value: &JsValue, type_: &str) -> bool {
   match value {
     JsValue::Number(number) => {
@@ -333,8 +273,6 @@ fn matches_json_type(value: &JsValue, type_: &str) -> bool {
   }
 }
 
-/// `coercePrimitiveByType(value, type)`: `Some` with the coerced value when it
-/// differs from `value`, `None` when the TS returns `value` itself.
 fn coerce_primitive_by_type(value: &JsValue, type_: &str) -> Option<JsValue> {
   match (type_, value) {
     ("number" | "integer", JsValue::Null) => Some(JsValue::Number(0.0)),
@@ -371,13 +309,11 @@ fn coerce_primitive_by_type(value: &JsValue, type_: &str) -> Option<JsValue> {
   }
 }
 
-/// `value === constant` for numbers (`-0 === 0`).
 #[allow(clippy::float_cmp)] // JS strict equality on numbers is exact.
 fn is_js_number(value: f64, constant: f64) -> bool {
   value == constant
 }
 
-/// `applySchemaObjectCoercion(value, schema)`.
 fn apply_schema_object_coercion<'s>(
   object: &mut JsObject,
   schema: &'s JsValue,
@@ -395,7 +331,6 @@ fn apply_schema_object_coercion<'s>(
     .get_keyword("additionalProperties")?
     .filter(|additional| additional.is_object())
   {
-    // String characters declare indices but are not property schemas.
     let indices = properties
       .and_then(js_string)
       .map_or(0, |text| text.chars().count());
@@ -416,7 +351,6 @@ fn apply_schema_object_coercion<'s>(
   Ok(())
 }
 
-/// `applySchemaArrayCoercion(value, schema)`.
 fn apply_schema_array_coercion<'s>(
   items: &mut [JsValue],
   schema: &'s JsValue,
@@ -429,8 +363,6 @@ fn apply_schema_array_coercion<'s>(
   })
 }
 
-/// `coerceWithUnionSchema(value, schemas)`: keep a value one arm accepts,
-/// else the first arm's coercion that the arm accepts.
 fn coerce_with_union_schema<'s>(
   value: JsValue,
   schemas: &'s [JsValue],
@@ -451,8 +383,6 @@ fn coerce_with_union_schema<'s>(
   Ok(value)
 }
 
-/// `coerceWithJsonSchema(value, schema)`: AJV-style primitive coercion along
-/// `allOf`/`anyOf`/`oneOf`, `type`, object properties, and array items.
 fn coerce_with_json_schema<'s>(
   value: JsValue,
   schema: &'s JsValue,
@@ -470,8 +400,6 @@ fn coerce_with_json_schema<'s>(
     }
   }
   let mut types = keywords::strings(schema_types(schema)?);
-  // An exact match wins over every conversion, even an earlier union arm.
-  // Only matching containers can have children to coerce.
   if types.clone().any(|name| matches_json_type(&next, name)) {
     if let JsValue::Object(object) = &mut next {
       apply_schema_object_coercion(object, schema, validators)?;
@@ -488,8 +416,6 @@ fn coerce_with_json_schema<'s>(
   Ok(next)
 }
 
-/// `formatValidationPath(error)`: the instance path in dot notation, the
-/// missing property appended for `required`, `root` when empty.
 fn format_validation_path(error: &SchemaError) -> String {
   let path = error
     .instance_path
@@ -516,24 +442,13 @@ fn format_validation_path(error: &SchemaError) -> String {
   }
 }
 
-/// The first error of a value against a schema (TS `Compile(schema)`'s
-/// `Errors(value)[0]`): its JSON Pointer instance path and message.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SchemaCheckError {
-  /// `instancePath`, such as `/lines`; empty for the root.
   pub instance_path: String,
   pub message: String,
 }
 
-/// `Compile(schema).Check(value)`, and the first of `Errors(value)` when the
-/// value fails: `Ok(None)` when it matches, `Ok(Some(None))` when it fails
-/// without a reported error. Validates on the schema's `TypeBox` view when it
-/// has one, as the TS compiles the `TypeBox` schema itself.
-///
 /// # Errors
-///
-/// [`ValidationError::Thrown`] for the exceptions a malformed schema raises in
-/// the TS.
 pub fn check_value(
   schema: &ToolSchema,
   value: &JsonValue,

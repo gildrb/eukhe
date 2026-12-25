@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW bound_tail_memory: a tail stores the text, and answers a store only when the stored bytes are not past twice its bytes and 8
-
 import Base
 import ../../bend/bound.bend as Bd
 import ../../bend/ffi_bound.bend as FBd

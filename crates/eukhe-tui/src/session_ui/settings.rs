@@ -3,25 +3,15 @@ use super::{
   UI_REQUEST_TIMEOUT_MS,
 };
 
-/// The `/reload` task's report: the daemon reloaded the session's live
-/// inputs, or why the reload failed (TS `handleReloadCommand`'s outcome).
 pub(crate) type ReloadNote = Result<()>;
 
-/// The question a pending confirm answers (callers await inline in TS;
-/// the TUI loop parks the continuation instead).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum PendingConfirm {
-  /// `/import <path>`: replace the current session with the JSONL file.
   Import { path: String },
-  /// The import's stored session cwd is gone: `Yes` retries with the
-  /// fallback cwd (TS `promptForMissingSessionCwd`).
   ImportCwdFallback { path: String, fallback_cwd: String },
 }
 
 impl SessionUi {
-  /// The shipped CHANGELOG.md path (TS `getChangelogPath`): the package
-  /// directory (`EUKHE_PACKAGE_DIR` wins, else the directory of the running
-  /// executable -- the TS bun-binary layout) plus `CHANGELOG.md`.
   pub(super) fn changelog_path() -> std::path::PathBuf {
     let package_dir = match std::env::var("EUKHE_PACKAGE_DIR") {
       Ok(dir) if !dir.is_empty() => PathBuf::from(dir),
@@ -33,8 +23,6 @@ impl SessionUi {
     package_dir.join("CHANGELOG.md")
   }
 
-  /// The import confirm (TS `handleImportCommand`'s confirm): parse
-  /// the path, park the confirm, and let the panel answer it.
   pub(super) fn open_import_confirm(&mut self, command_text: &str, view: &mut AgentView) {
     let Some(input_path) = crate::path_argument::path_command_argument(command_text, "/import")
     else {
@@ -50,13 +38,11 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One key press while the confirm panel owns the frame.
   pub(super) async fn apply_confirm_action(
     &mut self,
     action: crate::confirm::ConfirmAction,
     view: &mut AgentView,
   ) -> Result<()> {
-    // Escape and ctrl+c answer like `No`.
     let yes = match action {
       crate::confirm::ConfirmAction::None => {
         self.dirty = true;
@@ -80,9 +66,6 @@ impl SessionUi {
     outcome
   }
 
-  /// The import request and its outcomes (TS `handleImportCommand`'s
-  /// `importFromJsonl` call: the cancelled note, the typed error
-  /// surfaces, and the successful rebuild + status).
   async fn run_import(
     &mut self,
     input_path: &str,
@@ -146,8 +129,6 @@ impl SessionUi {
       self.note("Import cancelled", view);
       return Ok(());
     }
-    // TS `renderCurrentSessionState`: the replacement's fresh branch
-    // renders from scratch, then the status row lands.
     self.rebuild_transcript(view).await;
     self.refresh_stats().await;
     self.rebuild_tray(view);
@@ -155,11 +136,8 @@ impl SessionUi {
     Ok(())
   }
 
-  /// `/settings` (TS `showSettingsSelector`): read the daemon state and
-  /// the settings seam, then mount the menu.
   pub(super) async fn open_settings_menu(&mut self, view: &mut AgentView) {
     let Some(state) = self.connection_state(view).await else {
-      // The failure note already rendered.
       return;
     };
     let settings = self.client_settings.clone();
@@ -228,14 +206,9 @@ impl SessionUi {
       values.tree_filter_mode = "user-only".to_string();
       values.warnings_anthropic_extra_usage = true;
       values.theme = eukhe_theme::DEFAULT_THEME_NAME.to_string();
-      // No settings seam: the tier row reads the TS default tier
-      // (getDefaultServiceTier's "default"), never a blank value.
       values.default_service_tier = "default".to_string();
     }
-    // The running surface is the truth for the fullscreen row.
     values.fullscreen = view.screen_mode == crate::screen_mode::ScreenMode::Fullscreen;
-    // The registered themes (TS `getAvailableThemes`): builtins, the
-    // custom directory's files, and the resource system's themes.
     values.available_themes = self
       .client_settings
       .as_ref()
@@ -248,23 +221,17 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One key press while the settings menu is open (TS `SettingsList`
-  /// callbacks reduced to actions the session applies).
   pub(super) async fn apply_settings_menu_action(
     &mut self,
     action: crate::settings_menu::SettingsMenuAction,
     view: &mut AgentView,
   ) {
     match action {
-      // No-op closes: a bare None and Esc inside a submenu (TS
-      // `onCancel`) keep the menu itself open.
       crate::settings_menu::SettingsMenuAction::None
       | crate::settings_menu::SettingsMenuAction::SubmenuClosed => {}
       crate::settings_menu::SettingsMenuAction::Cancel => {
         view.settings_menu = None;
       }
-      // Preview the selected theme, or restore the original on cancel.
-      // Failures report only when the choice is committed.
       crate::settings_menu::SettingsMenuAction::PreviewTheme { name }
       | crate::settings_menu::SettingsMenuAction::RestoreTheme { name } => {
         view.theme = self.resolve_theme(&name).theme;
@@ -276,9 +243,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// One settings row's change (the TS `SettingsSelectorComponent`
-  /// callback switch): daemon commands for session-owned switches, the
-  /// settings seam for persisted preferences.
   async fn apply_settings_change(&mut self, id: &str, value: &str, view: &mut AgentView) {
     match id {
       "autocompact" => {
@@ -299,8 +263,6 @@ impl SessionUi {
         if !self.persist_setting(view, |settings| settings.set_show_images(enabled)) {
           return;
         }
-        // The live tool-card effect (TS re-flags every tool
-        // component; the flag the view renders reads).
         self.show_images = enabled;
         view.show_images = enabled;
       }
@@ -342,8 +304,6 @@ impl SessionUi {
           value,
           view,
         );
-        // TS fires `handleReloadCommand()` -- the toggle takes
-        // effect after a reload.
         let _ = self.handle_reload_command(view);
       }
       "show-hardware-cursor" => {
@@ -494,7 +454,6 @@ impl SessionUi {
         if !self.persist_setting(view, |settings| settings.set_tree_filter_mode(value)) {
           return;
         }
-        // The `/tree` selector reads the live field.
         self.tree_filter_mode = crate::tree_list::filter_mode_from_str(value);
       }
       "warnings-anthropic-extra-usage" => {
@@ -521,8 +480,6 @@ impl SessionUi {
     }
   }
 
-  /// Persist one setting through the settings seam, surfacing save errors
-  /// once. Without a settings seam, allow the live setting to update.
   fn persist_setting(
     &mut self,
     view: &mut AgentView,
@@ -536,7 +493,6 @@ impl SessionUi {
       .is_ok()
   }
 
-  /// Persist one boolean row through the settings seam, surfacing errors.
   fn persist_bool_setting(
     &mut self,
     set: impl FnOnce(&dyn crate::client_settings::ClientSettings, bool) -> anyhow::Result<()>,
@@ -546,8 +502,6 @@ impl SessionUi {
     self.persist_setting(view, |settings| set(settings, value == "true"));
   }
 
-  /// A session-switch daemon command (TS fire-and-forget with a
-  /// `showError` catch): the result never blocks the menu.
   async fn daemon_switch(&mut self, command: DaemonCommand, view: &mut AgentView) {
     if let Err(error) = self
       .bounded_request(Duration::from_millis(UI_REQUEST_TIMEOUT_MS), command)
@@ -557,11 +511,6 @@ impl SessionUi {
     }
   }
 
-  /// `/fast` (TS `handleFastCommand`): toggle the priority service tier.
-  /// The TS queue (`fastModeToggleQueue`) serializes toggles; here the
-  /// dispatch is the only submission path and awaits to completion, so
-  /// toggles cannot interleave. The model is eligible when the
-  /// connection state's `availableServiceTiers` lists `priority`.
   pub(super) async fn handle_fast_command(&mut self, view: &mut AgentView) {
     const UNAVAILABLE: &str = "Fast mode requires GPT-5.4, GPT-5.5, or GPT-5.6 with ChatGPT or OpenAI API key authentication";
     let Some(state) = self.connection_state(view).await else {
@@ -573,8 +522,6 @@ impl SessionUi {
       self.note(UNAVAILABLE, view);
       return;
     }
-    // TS reads `connectionState.serviceTier` (priority = on) and flips
-    // it; the refresh after the switch confirms the daemon's tier.
     let enabled = self.service_tier.as_deref() == Some("priority");
     let tier = if enabled {
       eukhe_types::ai::ServiceTier::Default
@@ -584,16 +531,12 @@ impl SessionUi {
     if !self.set_service_tier(tier, view).await {
       return;
     }
-    // TS re-reads the state after the switch (`connection.getState()`)
-    // and patches the local tier from the response.
     let state = self.connection_state(view).await;
     if let Some(state) = state {
       if let Some(tier) = state.get("serviceTier").and_then(Value::as_str) {
         self.service_tier = Some(tier.to_string());
       }
     }
-    // The tray badge and the `/tier` completions follow the applied
-    // tier (the `fast` token for priority).
     view.chrome.service_tier.clone_from(&self.service_tier);
     self.update_model_eligibility_filters(view);
     let on = self.service_tier.as_deref() == Some("priority");
@@ -603,9 +546,6 @@ impl SessionUi {
     );
   }
 
-  /// `/rlm-max-depth` (TS `handleRlmMaxDepthCommand`): a missing
-  /// argument reports the depth and its source; `<int> [--global]` sets
-  /// the per-chat depth immediately and optionally the global default.
   pub(super) async fn handle_rlm_max_depth_command(&mut self, view: &mut AgentView, args: &str) {
     let tokens: Vec<&str> = if args.is_empty() {
       Vec::new()
@@ -693,20 +633,12 @@ impl SessionUi {
     }
   }
 
-  /// TS #2709: the Ctrl+O cycle saves the new level as the global
-  /// `chatDetail` setting (`settingsManager.setChatDetail`), so every
-  /// later chat opens at it. A failed save only lands in the settings
-  /// store's own diagnostics (TS `save` -> `recordError`): the chat
-  /// keeps the applied level either way, so the keybind shows no error.
   pub(crate) fn save_chat_detail(&self, view: &AgentView) {
     if let Some(settings) = &self.client_settings {
       let _ = settings.set_chat_detail(view.detail.wire_name());
     }
   }
 
-  /// `/reload` (TS `handleReloadCommand`): the reload box replaces the
-  /// editor (TS swaps the editor container) while the daemon reload
-  /// runs; the run loop folds the outcome in when it lands.
   pub(super) fn handle_reload_command(&mut self, view: &mut AgentView) -> Result<()> {
     view.reload_box = Some("Reloading keybindings, skills, prompts, themes...".to_string());
     self.dirty = true;
@@ -728,9 +660,6 @@ impl SessionUi {
     Ok(())
   }
 
-  /// The `/reload` request settled (TS's post-reload client work): drop
-  /// the box, re-read the user keybindings and theme, refresh the model
-  /// catalog, and surface the TS status row.
   pub(crate) async fn apply_reload_outcome(&mut self, outcome: ReloadNote, view: &mut AgentView) {
     self.reload = None;
     view.reload_box = None;
@@ -765,8 +694,6 @@ impl SessionUi {
     self.dirty = true;
   }
 
-  /// Resolve a theme name through the settings seam's sources (TS
-  /// `setTheme`); its warnings also go to the agent log.
   fn resolve_theme(&self, name: &str) -> crate::theme_catalog::ResolvedTheme {
     crate::theme_catalog::load_client_theme(self.client_settings.as_deref(), name)
   }

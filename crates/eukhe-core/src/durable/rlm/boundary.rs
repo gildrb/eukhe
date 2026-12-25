@@ -26,7 +26,6 @@ const NO_TURN_COMPACT: &str =
   "no active turn; compaction can only be requested while a turn is running";
 const NO_TURN_REFINE: &str = "no active turn; refine can only be requested while a turn is running";
 
-/// A scheduled refinement (kernel `refine.run`).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct PendingRefine {
@@ -35,8 +34,6 @@ pub struct PendingRefine {
   pub global: bool,
 }
 
-/// Run-boundary requests of one conversation that wait for the end of the
-/// requesting tool round.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct BoundaryState {
@@ -44,18 +41,14 @@ pub struct BoundaryState {
   pub refine: Option<PendingRefine>,
 }
 
-/// The `eukhe.rlm.boundary` conversation document.
 pub static BOUNDARY_DOC: ConversationDoc<BoundaryState> = v1_doc(
   "eukhe.rlm.boundary",
   LatestFork::Initial,
   Checkpoint::Always,
 );
 
-/// Register the boundary requests the session's settings allow; returns
-/// whether `refine.*` registered (the refine hook installs with it).
 pub(super) fn register(runtime: &Arc<RlmRuntime>) -> bool {
   let deps = &runtime.deps;
-  // TS `_includeCompactSkill`: the compaction `agentCallable` setting.
   let agent_callable = deps.settings.manager().get_compaction_agent_callable();
   if agent_callable {
     let weak = Arc::downgrade(runtime);
@@ -66,8 +59,6 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) -> bool {
       .host_requests
       .register("compact.run", handler(&weak, compact_run));
   }
-  // TS `_autoRefineAllowedForSession`: a top-level session with a local
-  // harness state directory (under its durable storage).
   let refine_allowed = refine_harness_dir(deps).is_some();
   if refine_allowed {
     let weak = Arc::downgrade(runtime);
@@ -81,7 +72,6 @@ pub(super) fn register(runtime: &Arc<RlmRuntime>) -> bool {
   refine_allowed
 }
 
-/// The local harness state directory of a top-level session.
 pub(crate) fn refine_harness_dir(deps: &HostDeps) -> Option<std::path::PathBuf> {
   deps
     .role
@@ -90,8 +80,6 @@ pub(crate) fn refine_harness_dir(deps: &HostDeps) -> Option<std::path::PathBuf> 
     .flatten()
 }
 
-/// Unlike handlers acquired on first poll, a boundary request pins the
-/// runtime as soon as the kernel dispatches it.
 fn handler<F>(
   weak: &Weak<RlmRuntime>,
   handle: fn(Arc<RlmRuntime>, HostCall) -> F,
@@ -134,10 +122,6 @@ async fn live(runtime: &RlmRuntime, id: ConversationId, cx: &Context) -> anyhow:
   Ok(decode_snapshot(harness.snapshot(&LIVE_DOC, id, cx).await?)?)
 }
 
-/// The conversation's context size (TS `getContextUsage`): the last
-/// measured response plus the counted tokens (the conversation model's
-/// `tokenizer`) of what follows; `None` right after a compaction, before a
-/// response measured the compacted context.
 fn context_size(view: &ContextView, tokenizer: &Tokenizer) -> Option<u64> {
   let compacted = COMPACTION_ENTRY.is(view.head.as_deref());
   if compacted {
@@ -216,8 +200,6 @@ async fn compact_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result
       eukhe_durable::harness::types::ContextOptions::default(),
     )
     .await?;
-  // TS `prepareCompaction`: only schedule a compaction that has
-  // history to summarize.
   let model = agent.model.as_ref().and_then(|model| runtime.model(model));
   let window = model.as_ref().map_or(0, |model| model.context_window);
   let tokenizer = model
@@ -238,7 +220,6 @@ async fn compact_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result
   }))
 }
 
-/// The conversation's boundary document.
 pub(super) async fn boundary_state<R>(
   reader: &R,
   id: ConversationId,
@@ -257,8 +238,6 @@ async fn refine_status(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Resu
   let (id, _) = runtime.target(call.call.as_ref(), &cx).await?;
   let harness = runtime.deps.harness.require()?;
   let pending = boundary_state(&harness, id, &cx).await?.refine.is_some();
-  // Refinement runs inside the generation between tool rounds, so a
-  // cell never observes one in flight.
   Ok(json!({ "pending": pending, "in_flight": false }))
 }
 
@@ -282,7 +261,6 @@ async fn refine_run(runtime: Arc<RlmRuntime>, call: HostCall) -> anyhow::Result<
         global: false,
       }
     };
-    // An absent field keeps the pending request's value.
     let merged = PendingRefine {
       instructions: instructions.or(current.instructions),
       global: global.unwrap_or(current.global),

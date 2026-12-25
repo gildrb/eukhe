@@ -1,6 +1,5 @@
 use crate::width::{is_whitespace_char, str_width};
 
-/// One layout line produced for rendering.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LayoutLine {
   pub text: String,
@@ -10,7 +9,6 @@ pub struct LayoutLine {
   pub source_start: usize,
 }
 
-/// Visual line mapping entry (logical line + segment bounds).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct VisualLine {
   pub logical_line: usize,
@@ -18,7 +16,6 @@ pub struct VisualLine {
   pub length: usize,
 }
 
-/// A word-wrapping chunk with logical bounds.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TextChunk {
   pub text: String,
@@ -26,7 +23,6 @@ pub struct TextChunk {
   pub end_index: usize,
 }
 
-/// Grapheme segment with char-scalar offset, mirroring Intl.Segmenter data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Segment {
   pub segment: String,
@@ -50,7 +46,6 @@ pub(crate) fn graphemes(text: &str) -> Vec<Segment> {
 }
 
 fn is_paste_marker(seg: &str) -> bool {
-  // [paste #N (+L lines | C chars)]
   if !seg.starts_with("[paste #") || !seg.ends_with(']') {
     return false;
   }
@@ -74,7 +69,6 @@ fn rest_is_empty(body: &str) -> bool {
 }
 
 fn is_image_marker(seg: &str) -> bool {
-  // [image #N]
   parse_image_marker(seg).is_some_and(|len| len == seg.len())
 }
 
@@ -83,10 +77,6 @@ pub fn is_atomic_marker(seg: &str) -> bool {
   is_paste_marker(seg) || is_image_marker(seg)
 }
 
-/// Parse the well-formed paste marker heading `s` (TS
-/// `PASTE_MARKER_REGEX`): `[paste #<id>]`, `[paste #<id> +<N> lines]`, or
-/// `[paste #<id> <N> chars]`. Returns the parsed id and the marker's byte
-/// length; a malformed head yields `None`.
 pub(crate) fn parse_paste_marker(s: &str) -> Option<(usize, usize)> {
   let rest = s.strip_prefix("[paste #")?;
   let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -98,7 +88,6 @@ pub(crate) fn parse_paste_marker(s: &str) -> Option<(usize, usize)> {
   if rest[digits..].starts_with(']') {
     return Some((id, bare));
   }
-  // ` (+<N> lines | <N> chars)]`
   let suffix = rest[digits..].strip_prefix(' ')?;
   let suffix_len = if let Some(tail) = suffix.strip_prefix('+') {
     let n = tail.bytes().take_while(u8::is_ascii_digit).count();
@@ -116,7 +105,6 @@ pub(crate) fn parse_paste_marker(s: &str) -> Option<(usize, usize)> {
   Some((id, "[paste #".len() + digits + suffix_len))
 }
 
-/// Segment text merging valid paste markers and image markers into atomic units.
 pub(crate) fn segment_with_markers(
   text: &str,
   valid_paste_ids: &dyn Fn(usize) -> bool,
@@ -177,8 +165,6 @@ pub(crate) fn segment_with_markers(
   result
 }
 
-/// `[image #N]` (the TS `IMAGE_MARKER_REGEX` grammar): the byte length of
-/// the marker, or `None` when the head is malformed.
 fn parse_image_marker(s: &str) -> Option<usize> {
   let rest = s.strip_prefix("[image #")?;
   let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
@@ -188,16 +174,11 @@ fn parse_image_marker(s: &str) -> Option<usize> {
   Some("[image #".len() + digits + 1)
 }
 
-/// Byte and char-scalar bounds of one atomic marker within the source text.
 struct MarkerSpan {
   byte: (usize, usize),
   char: (usize, usize),
 }
 
-/// One accepted marker's span at byte `start`: byte offsets slice the
-/// marker text, char-scalar offsets index it in the same space as the
-/// grapheme `Segment.index` values it is matched against (TS:
-/// Intl.Segmenter + matchAll both index by code unit).
 fn marker_span(text: &str, start: usize, len: usize) -> MarkerSpan {
   let end = start + len;
   MarkerSpan {
@@ -206,13 +187,10 @@ fn marker_span(text: &str, start: usize, len: usize) -> MarkerSpan {
   }
 }
 
-/// Char-scalar offset of a byte offset into `text` (byte must be a char
-/// boundary; markers and segment bounds always are).
 fn char_offset(text: &str, byte: usize) -> usize {
   text.char_indices().take_while(|(b, _)| *b < byte).count()
 }
 
-/// Split a line into word-wrapped chunks (port of wordWrapLine).
 pub fn word_wrap_line(
   line: &str,
   max_width: usize,

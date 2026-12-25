@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW log_stepper_step_exact
-#
-# The entry and the spec read the sidecar entries with the same wire
-# primitive; a commit's plan is the spec's (log_commit_plan) and the entry
-# spells it as the spec does (log_stepper_commit's pl.answer); every other
-# path is the same error form and the same state on both sides.
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW run_ffi_prepared_round_trip
-
 import Base
 import ../../bend/ffi_run.bend as FRn
 import ../../bend/run/decision.bend as RnDecision

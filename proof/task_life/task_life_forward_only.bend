@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW task_life_forward_only
-#
-# PROOF: case on the state and the transition: the measure never falls
-# (concrete ranks compute), but a handover or a resume of a running task,
-# which lands at its own checkpoint (Nat.is_eq(c, c), cb_nat_refl).
-
 import Base
 import ../../bend/task_life.bend as Tl
 import ../../bend/ffi_task_life.bend as FTl

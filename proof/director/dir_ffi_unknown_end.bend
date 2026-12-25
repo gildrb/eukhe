@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_unknown_end
-#
-# PROOF: the cap and the steps left read back (wire_nat_round_trip), the
-# spelled stack is the entry's own encoding of it (pds.layers) and reads
-# back (pdf.ls.rt); an end tag of 2 or more reads as itself, or as Bad when
-# too long (ws_nat_read), and the end decoder answers Bad both ways.
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr
@@ -25,7 +18,6 @@ def pdue.ans(b: Bool, +n: Nat, +rest: String) -> {FDr.get_end.go(LAWireSpell.ws_
     case False{}:
       {==}
 
-# an end tag of 2 or more is Bad
 def pdue.bad(+n: Nat, +rest: String) -> {FDr.get_end(Wr.put_nat(2n+n, rest)) == Wr.Bad{} : Wr.Dec<Maybe<&2, Dr.Out>>}:
   %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(2n+n, rest)), LAWireSpell.ws_nat_answer(LawsBase.wire_fits(2n+n), 2n+n, rest), LAWireSpell.ws_nat_read(2n+n, rest)) : {FDr.get_end.go(_) == Wr.Bad{} : Wr.Dec<Maybe<&2, Dr.Out>>}
   pdue.ans(LawsBase.wire_fits(2n+n), n, rest)

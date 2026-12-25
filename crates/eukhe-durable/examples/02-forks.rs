@@ -1,5 +1,3 @@
-//! Fork a conversation.
-//! Run: `cargo run -p eukhe-durable --example 02-forks`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -39,7 +37,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// `console.log` of a document snapshot: its JSON, or `undefined` when absent.
 fn show(value: Option<Arc<JsonObject>>) -> String {
   value.map_or_else(
     || "undefined".to_owned(),
@@ -53,10 +50,7 @@ fn note(data: &str) -> EntryDraft {
   draft
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Session and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -100,10 +94,6 @@ pub async fn run(
     )
     .await?;
 
-  // A fork is a new conversation that continues from one entry of another. It
-  // sees the parent's transcript up to that entry, and each document follows its
-  // own fork policy. NOTES uses `AsOf`, so the fork starts with the notes
-  // value from the fork entry.
   let branch = session
     .commit(
       move |tx| async move {
@@ -114,8 +104,6 @@ pub async fn run(
     )
     .await?;
 
-  // scan_entries() pages through visible entries, newest first. The fork sees
-  // "hello" (inherited from the parent) but not "goodbye", which came later.
   let branch_entries = session
     .commit(
       move |tx| async move { tx.scan_entries(EntryQuery::new(branch.id), 10, None).await },
@@ -131,7 +119,6 @@ pub async fn run(
   let fork_notes = session.snapshot(&NOTES, branch.id, context).await?;
   writeln!(out, "fork notes: {}", show(fork_notes))?;
 
-  // The fork's copy is independent: editing it leaves the parent unchanged.
   session
     .commit(
       move |tx| async move {

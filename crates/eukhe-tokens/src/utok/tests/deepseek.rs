@@ -37,9 +37,6 @@ fn deepseek_matches_reference() {
   }
 }
 
-/// V3 parity spot check: ids generated with deepseek-ai/DeepSeek-V3's
-/// tokenizer for one mixed CJK/digit/latin sample (see fixture
-/// `v3_parity`); must equal our V4-table output byte for byte.
 #[test]
 fn deepseek_v3_parity_sample() {
   let raw = include_str!("../../../fixtures/deepseek3.json");
@@ -56,8 +53,6 @@ fn deepseek_v3_parity_sample() {
   assert_eq!(Encoding::DeepSeekV3.count(text) as usize, want.len());
 }
 
-/// Flavor invariance: UTF-16 and UTF-32 inputs must yield the same ids
-/// and counts as `&str` for every fixture case (all valid text).
 #[test]
 fn deepseek_utf16_utf32_parity() {
   let raw = include_str!("../../../fixtures/deepseek3.json");

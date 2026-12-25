@@ -28,8 +28,6 @@ fn resolve_azure_model(
   })
 }
 
-/// Send the deployment name as the request's model, keeping `model.id` as
-/// the catalog id: wraps `on_payload` to set the payload's `model`.
 fn with_deployment_name(
   model: &Model,
   endpoint: &AzureEndpointOptions,
@@ -44,8 +42,6 @@ fn with_deployment_name(
     let previous = previous.clone();
     let deployment_name = deployment_name.clone();
     Box::pin(async move {
-      // `{ ...payload, model }`: spread copies own enumerable keys of
-      // objects only.
       let mut params = match payload {
         JsonValue::Object(object) => object,
         JsonValue::Null
@@ -67,9 +63,6 @@ fn with_deployment_name(
   request.on_payload = Some(on_payload);
 }
 
-/// Resolve the Azure endpoint and deployment before dispatch, inside
-/// `lazy_stream` so an unconfigured endpoint errors on the stream instead of
-/// failing out of `stream()`.
 fn azure_streams(streams: ProviderStreams) -> ProviderStreams {
   let simple = streams.clone();
   ProviderStreams {
@@ -89,7 +82,6 @@ fn azure_streams(streams: ProviderStreams) -> ProviderStreams {
       let (request_model, context) = (model.clone(), context.clone());
       let mut options = options;
       lazy_stream(model, async move {
-        // Simple options carry no API-specific keys.
         let endpoint = AzureEndpointOptions::default();
         let resolved = resolve_azure_model(&request_model, &endpoint, &options.stream.request)?;
         with_deployment_name(&request_model, &endpoint, &mut options.stream.request);
@@ -101,7 +93,6 @@ fn azure_streams(streams: ProviderStreams) -> ProviderStreams {
   }
 }
 
-/// TS `azureProvider()`.
 #[must_use]
 pub fn azure_provider() -> Provider {
   build_provider(CreateProviderOptions {

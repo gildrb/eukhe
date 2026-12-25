@@ -16,14 +16,12 @@ use crate::export_html::SessionExportData;
 use crate::session::manager::{format_iso, format_iso_now};
 use crate::session::CURRENT_SESSION_VERSION;
 
-/// The exported history rows and the id of the last one (the leaf).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ExportRows {
   pub entries: Vec<Value>,
   pub leaf_id: Option<String>,
 }
 
-/// A fresh `session` header row for `session_id` at `cwd`.
 #[must_use]
 pub fn export_header(session_id: &str, cwd: &str) -> Value {
   json!({
@@ -35,16 +33,7 @@ pub fn export_header(session_id: &str, cwd: &str) -> Value {
   })
 }
 
-/// `entries` (a conversation's fork-aware history, oldest first) as
-/// session-file rows chained linearly: `id` is the durable entry id,
-/// `parentId` the previous exported row. Bookkeeping entries (`pi.system`,
-/// `pi.reset`, custom state) are skipped. A compaction's `tokensBefore` is
-/// the context size the last assistant reply before it reported (0 when
-/// none did): the durable entry stores no count of its own.
-///
 /// # Errors
-///
-/// An entry's data or model message does not decode.
 pub fn export_rows(entries: &[EntryRecord]) -> Result<ExportRows> {
   let mut rows = Vec::new();
   let mut previous: Option<String> = None;
@@ -87,15 +76,7 @@ pub fn export_rows(entries: &[EntryRecord]) -> Result<ExportRows> {
   })
 }
 
-/// The export data of the session stored at `location`: its main
-/// conversation's history under a header naming the storage directory and
-/// the main agent's cwd. `None` for a legacy file not imported yet (it has
-/// no durable storage to read).
-///
 /// # Errors
-///
-/// A durable location without a storage, an unreadable storage, or an
-/// entry that does not decode.
 pub(crate) async fn read_export_data(
   location: &SessionLocation,
   cx: &Context,
@@ -142,11 +123,6 @@ fn iso(millis: u64) -> String {
   format_iso(millis as i64)
 }
 
-/// The session-file form of one durable entry (without `id`, `parentId`,
-/// `timestamp`), or `None` for bookkeeping entries the export skips. An
-/// engine's own input ([`hidden_input`]) exports as a `display: false`
-/// `custom_message`: the HTML view hides it, and a re-import gives it back
-/// to the model as user input. `tokens_before` is a compaction's context size.
 fn file_entry(entry: &EntryRecord, timestamp: u64, tokens_before: u64) -> Result<Option<Value>> {
   let first = || {
     entry

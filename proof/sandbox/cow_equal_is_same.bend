@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW cow_equal_is_same
-#
-# PROOF: an absent content is the same as itself; an id is equal to itself
-# (LA.px.eq_refl).
-
 import Base
 import ../../bend/sandbox.bend as Sb
 import ../../laws/sandbox.bend as Sandbox

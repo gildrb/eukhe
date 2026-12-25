@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW wait_entry_open_reads_only
-# Whatever the stepper's open decoder reads is a spelled tag and, for
-# Some, a spelled Nat that fits, then its rest (wire_nat_exact,
-# wire_nat_decoded_fits). Nothing read, or a rest that is not empty, opens
-# the refused state with the malformed-open error, which the premise
-# excludes; a deadline read whole is the input's spelling.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt
@@ -13,7 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wait.bend as WaitLaws
 import ./base.bend as LA
 
-# a deadline, then rest, spelled
 def od.sp(dl: Maybe<&2, Nat>, rest: String) -> String:
   match dl:
     case None{}:
@@ -61,7 +53,6 @@ def od.pair(-s: String, -x: String, -b: Bool, e: {s == x : String}, f: {b == Tru
   %Equal.sym(Bool, b, True{}, f) : {(x, _) == (x, True{}) : String & Bool}
   {==}
 
-# a deadline read whole is the input's spelling
 def od.done(-s: String, dl: Maybe<&2, Nat>, pre: {s == od.sp(dl, "") : String}, f: {LawsBase.wire_mfits(dl) == True{} : Bool}) -> od.G(s):
   match dl:
     case None{}:
@@ -69,7 +60,6 @@ def od.done(-s: String, dl: Maybe<&2, Nat>, pre: {s == od.sp(dl, "") : String}, 
     case Some{+d}:
       (Some{d}, od.pair(s, WaitLaws.ww_spell_dl(Some{d}), LawsBase.wire_mfits(Some{d}), pre, f))
 
-# a deadline read with input left over opens the refused state
 def od.fin(-s: String, +dl: Maybe<&2, Nat>, rest: String, pre: {s == od.sp(dl, rest) : String}, f: {LawsBase.wire_mfits(dl) == True{} : Bool}, ok: {LawsBase.wire_opens_err(WaitLaws.ww_reply(FWt.open.end(Wr.end(rest), dl))) == False{} : Bool}) -> od.G(s):
   match rest:
     case SNil{}:

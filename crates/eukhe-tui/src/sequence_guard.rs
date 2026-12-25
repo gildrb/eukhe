@@ -5,27 +5,16 @@ use crossterm::event::{
   MouseEventKind,
 };
 
-/// TS `StdinBuffer.timeout`: how long a lone `ESC` (or a half-assembled
-/// sequence) waits for its continuation before flushing.
 pub(crate) const HOLD: Duration = Duration::from_millis(10);
 
-/// One held `ESC` and the sequence reassembled behind it, if any.
 struct PendingEscape {
-  /// The committed `Esc` press; re-emitted when nothing continues it.
   head: KeyEvent,
-  /// The reassembled bytes so far, the opening `ESC` included.
   assembled: Vec<u8>,
-  /// The event that carried the first continuation byte: the
-  /// `ESC`+single-byte forms re-emit it with `ALT` added, crossterm's
-  /// own single-read parse of `\x1b<c>`.
   first: Option<Event>,
   deadline: Instant,
 }
 
 impl PendingEscape {
-  /// The deadline flush: a bare held `ESC` is the key press it looked
-  /// like; a half-assembled sequence is dropped whole (TS flushes the
-  /// raw remainder to the parser, which drops the escape form too).
   fn flush(self) -> Vec<Event> {
     if self.assembled.len() == 1 {
       vec![Event::Key(self.head)]
@@ -35,15 +24,12 @@ impl PendingEscape {
   }
 }
 
-/// The reader's escape guard: holds committed lone `ESC`s and reassembles
-/// the sequences they opened (module docs: the TS `StdinBuffer` port).
 #[derive(Default)]
 pub(crate) struct SequenceGuard {
   pending: Option<PendingEscape>,
 }
 
 impl SequenceGuard {
-  /// Feed one reader event; returns what to deliver in its place.
   pub(crate) fn feed(&mut self, event: Event, now: Instant) -> Vec<Event> {
     let Some(mut pending) = self.pending.take() else {
       let head = match &event {
@@ -64,15 +50,12 @@ impl SequenceGuard {
       return out;
     }
     let Some(bytes) = continuation_bytes(&event) else {
-      // Not a continuation: the held `ESC` stood alone (or the
-      // sequence broke) -- flush it, pass the event on.
       let mut out = pending.flush();
       out.push(event);
       return out;
     };
     pending.first = Some(pending.first.take().unwrap_or(event));
     pending.assembled.extend_from_slice(&bytes);
-    // TS: every chunk that extends the buffer resets the flush timeout.
     pending.deadline = now + HOLD;
     if is_complete_sequence(&pending.assembled) {
       return classify(&pending);
@@ -81,9 +64,6 @@ impl SequenceGuard {
     Vec::new()
   }
 
-  /// The parking wait: the remaining flush deadline while a partial
-  /// sequence is held, or `None` to park until real input -- an idle
-  /// wait has no tick of its own to bound.
   pub(crate) fn poll_deadline(&self, now: Instant) -> Option<Duration> {
     self
       .pending
@@ -91,7 +71,6 @@ impl SequenceGuard {
       .map(|pending| pending.deadline.saturating_duration_since(now))
   }
 
-  /// Flush whatever the deadline released.
   pub(crate) fn flush_expired(&mut self, now: Instant) -> Vec<Event> {
     let Some(pending) = self.pending.take() else {
       return Vec::new();
@@ -104,8 +83,6 @@ impl SequenceGuard {
   }
 }
 
-/// A bare `Esc` press: the event a committed lone-`ESC` byte produces
-/// (kitty releases and repeats are never sequence heads).
 fn is_bare_esc_press(key: &KeyEvent) -> bool {
   matches!(
     (key.code, key.kind, key.modifiers.is_empty()),
@@ -113,9 +90,6 @@ fn is_bare_esc_press(key: &KeyEvent) -> bool {
   )
 }
 
-/// The byte(s) the event stands for in the terminal stream -- the
-/// continuation forms crossterm's byte parser produces after a committed
-/// `ESC`. `None` flushes the held `ESC` and passes the event through.
 fn continuation_bytes(event: &Event) -> Option<Vec<u8>> {
   let Event::Key(key) = event else {
     return None;
@@ -124,8 +98,6 @@ fn continuation_bytes(event: &Event) -> Option<Vec<u8>> {
     return None;
   };
   match (&key.code, key.modifiers) {
-    // A bare byte's parse: uppercase bytes carry SHIFT
-    // (`char_code_to_event`), everything printable is itself.
     (KeyCode::Char(c), m) if m.is_empty() || (m == KeyModifiers::SHIFT && c.is_uppercase()) => {
       Some(c.to_string().into_bytes())
     }
@@ -138,12 +110,6 @@ fn continuation_bytes(event: &Event) -> Option<Vec<u8>> {
   }
 }
 
-/// crossterm's control-byte parse (`parse_event`), reversed: the `Char` a
-/// raw control byte is reported as, with `CONTROL`. Only the forms its
-/// parser produces are inverted -- `ESC` itself opens a sequence instead,
-/// and the caret-notation forms (`^[`, `^\\`, ...) never survive it:
-/// 0x1c-0x1f arrive as `Char('4'..='7')`, so without those rows an
-/// Alt+Ctrl+digit combo after a read boundary would split wrong.
 fn control_byte(c: char) -> Option<u8> {
   if c.is_ascii_lowercase() {
     return Some(c as u8 - b'a' + 1);
@@ -154,12 +120,9 @@ fn control_byte(c: char) -> Option<u8> {
   ('4'..='7').contains(&c).then(|| c as u8 - b'4' + 0x1c)
 }
 
-/// TS `isCompleteSequence`: whether `data` is a complete escape sequence
-/// or needs more bytes. Non-ESC payloads (plain bytes) are complete.
 fn is_complete_sequence(data: &[u8]) -> bool {
   match data {
     [0x1b] => false,
-    // X10 mouse report: `ESC [ M Cb Cx Cy` -- six bytes.
     [0x1b, b'[', b'M', ..] => data.len() >= 6,
     [0x1b, b'[', ..] => is_complete_csi(data),
     [0x1b, b']', ..] => ends_with_terminator(&data[1..], true),
@@ -169,10 +132,6 @@ fn is_complete_sequence(data: &[u8]) -> bool {
   }
 }
 
-/// TS `isCompleteCsiSequence`: a CSI completes when its final byte is in
-/// the 0x40-0x7E range -- except `<` payloads, which only ever complete as
-/// an exact SGR mouse report, so a report split mid-numbers stays held
-/// instead of completing on the first stray final byte.
 fn is_complete_csi(data: &[u8]) -> bool {
   let Some(payload) = data.get(2..).filter(|payload| !payload.is_empty()) else {
     return false;
@@ -181,7 +140,6 @@ fn is_complete_csi(data: &[u8]) -> bool {
   (0x40..=0x7e).contains(&last) && (payload[0] != b'<' || is_sgr_mouse_payload(payload))
 }
 
-/// TS's SGR mouse matcher: `<cb;cx;cy` + `M|m`, three digit fields.
 fn is_sgr_mouse_payload(payload: &[u8]) -> bool {
   let Some((last, body)) = payload.split_last() else {
     return false;
@@ -204,21 +162,12 @@ fn is_sgr_mouse_payload(payload: &[u8]) -> bool {
     .all(|f| !f.is_empty() && f.bytes().all(|b| b.is_ascii_digit()))
 }
 
-/// TS `isCompleteOscSequence` / DCS / APC: string sequences end at
-/// `ESC \` (ST); OSC also accepts BEL.
 fn ends_with_terminator(after_esc: &[u8], bel: bool) -> bool {
   after_esc.ends_with(b"\x1b\\") || (bel && after_esc.ends_with(b"\x07"))
 }
 
-/// Classify a complete reassembled sequence before anything can reach the
-/// editor as text: wheel and left-button reports and recognized keys
-/// synthesize their crossterm event, and everything else -- other mouse
-/// reports, OSC/DCS/APC replies, focus and cursor reports, kitty replies,
-/// paste markers, unknown forms -- is consumed.
 fn classify(pending: &PendingEscape) -> Vec<Event> {
   let bytes = pending.assembled.as_slice();
-  // Mouse reports (SGR, X10, rxvt `ESC [ cb ; cx ; cy M`): their
-  // bodies must never reach the editor as text.
   let mouse = matches!(bytes, [0x1b, b'[', b'<', ..] | [0x1b, b'[', .., b'M'])
     || matches!(bytes, [0x1b, b'[', b'M', ..] if bytes.len() == 6);
   let event = if mouse {
@@ -229,10 +178,6 @@ fn classify(pending: &PendingEscape) -> Vec<Event> {
   event.into_iter().collect()
 }
 
-/// An SGR wheel or left-button report (`ESC [ < cb ; cx ; cy M|m`:
-/// button 4 or 5 without the drag bit, or button 0 pressed, dragged or
-/// released): crossterm's `parse_csi_sgr_mouse` event for it. `None` for
-/// every other report.
 fn sgr_mouse(bytes: &[u8]) -> Option<Event> {
   let (last, body) = bytes.strip_prefix(b"\x1b[<").and_then(<[u8]>::split_last)?;
   let text = matches!(last, b'M' | b'm')
@@ -275,11 +220,8 @@ fn sgr_mouse(bytes: &[u8]) -> Option<Event> {
   }))
 }
 
-/// Recognized key sequences: their crossterm event. `None` consumes the
-/// sequence -- unknown sequences are dropped, never typed.
 fn classify_key(bytes: &[u8], first: Option<&Event>) -> Option<Event> {
   match bytes {
-    // crossterm's parse of a lone `ESC ESC`: one `Esc`.
     b"\x1b\x1b" => Some(Event::Key(KeyEvent::new(KeyCode::Esc, KeyModifiers::NONE))),
     [0x1b, byte, ..] if !matches!(byte, b'[' | b']' | b'P' | b'_' | b'O' | 0x1b) => match first {
       Some(Event::Key(key)) => {
@@ -330,16 +272,10 @@ fn ss3_key(fin: u8) -> Option<Event> {
   Some(Event::Key(KeyEvent::new(code, KeyModifiers::NONE)))
 }
 
-/// CSI (`ESC [ <payload>`): the key forms crossterm's parser produces,
-/// plus the sequences it consumes internally -- focus transitions, cursor
-/// position, kitty replies, paste markers -- all consumed here so a
-/// reassembled one can never reach the editor as text.
 fn csi_key(payload: &[u8]) -> Option<Event> {
   let final_byte = *payload.last()?;
   let body = &payload[..payload.len() - 1];
   match final_byte {
-    // `R` is a cursor-position report here, never F3: it stays out of
-    // this arm and falls to the consumed tail.
     b'A'..=b'D' | b'H' | b'F' | b'P' | b'Q' | b'S' => {
       let code = final_key_code(final_byte)?;
       let (modifiers, kind) = modifier_params(body);
@@ -351,22 +287,15 @@ fn csi_key(payload: &[u8]) -> Option<Event> {
       KeyEventKind::Press,
     ))),
     b'~' => tilde_key(body),
-    // A kitty flags reply is consumed, never decoded as a key.
     b'u' => (body.first() != Some(&b'?'))
       .then(|| csi_u_key(body))
       .flatten(),
     b'I' => Some(Event::FocusGained),
     b'O' => Some(Event::FocusLost),
-    // Cursor position and device attributes: crossterm parks these as
-    // internal events its `read()` never yields.
     _ => None,
   }
 }
 
-/// The `1;mods(:kind)` parameter tail (crossterm's
-/// `parse_csi_modifier_key_code`): an empty or `"1"`-only tail carries no
-/// modifiers, a digit-only tail is the mask itself (the legacy omitted-1
-/// form), and `mods:kind` carries the kitty event kind.
 fn modifier_params(body: &[u8]) -> (KeyModifiers, KeyEventKind) {
   let Ok(text) = std::str::from_utf8(body) else {
     return (KeyModifiers::NONE, KeyEventKind::Press);
@@ -374,8 +303,6 @@ fn modifier_params(body: &[u8]) -> (KeyModifiers, KeyEventKind) {
   let mut fields = text.split(';');
   let first = fields.next().unwrap_or_default();
   let Some(mods_field) = fields.next() else {
-    // `ESC [ 5 A`: the digit directly before the final byte is the
-    // mask (crossterm's fallback for the omitted-1 form).
     let mask = first
       .bytes()
       .next_back()
@@ -394,10 +321,6 @@ fn modifier_params(body: &[u8]) -> (KeyModifiers, KeyEventKind) {
   (parse_modifiers(mask), kind)
 }
 
-/// A `mods(:kind)` parameter field (the kitty form): the modifiers, the
-/// event kind, and the raw one-based mask for the lock bits. An absent or
-/// unparsable mask is the no-modifier `1` (crossterm's omitted form), and
-/// an absent kind is a press.
 fn modifier_field(field: &str) -> (KeyModifiers, KeyEventKind, u8) {
   let mut parts = field.split(':');
   let mask = parts.next().unwrap_or_default().parse::<u8>().unwrap_or(1);
@@ -408,13 +331,10 @@ fn modifier_field(field: &str) -> (KeyModifiers, KeyEventKind, u8) {
   (parse_modifiers(mask), kind, mask)
 }
 
-/// The optional `mods(:kind)` tail of a CSI parameter list: an absent one
-/// is the no-modifier `1` -- no modifiers, a press, no lock bits.
 fn modifier_tail(field: Option<&str>) -> (KeyModifiers, KeyEventKind, u8) {
   field.map_or((KeyModifiers::NONE, KeyEventKind::Press, 1), modifier_field)
 }
 
-/// crossterm's `parse_modifiers`: the mask is one-based (bit 1 = shift).
 fn parse_modifiers(mask: u8) -> KeyModifiers {
   let mask = mask.saturating_sub(1);
   [
@@ -444,16 +364,12 @@ fn parse_kind(kind: u8) -> KeyEventKind {
   .unwrap_or(KeyEventKind::Press)
 }
 
-/// The tilde forms (`ESC [ <n> (;mods(:kind)?)? ~`): navigation and
-/// function keys, plus modifyOtherKeys reports (`ESC [ 27;mods;code ~`);
-/// every other number (paste markers included) is consumed.
 fn tilde_key(body: &[u8]) -> Option<Event> {
   let Ok(text) = std::str::from_utf8(body) else {
     return None;
   };
   let mut fields = text.split(';');
   let first = fields.next().and_then(|f| f.parse::<u8>().ok())?;
-  // Ghostty uses modifyOtherKeys for Shift+Enter when Kitty is inactive.
   if first == 27 {
     let (Some(modifiers), Some(codepoint), None) = (fields.next(), fields.next(), fields.next())
     else {
@@ -492,13 +408,6 @@ fn tilde_key(body: &[u8]) -> Option<Event> {
   Some(Event::Key(KeyEvent::new_with_kind(code, modifiers, kind)))
 }
 
-/// CSI-u / kitty (`ESC [ <cp>(:alt)?(;mods(:kind)?)? u`): printable
-/// codepoints and the control specials, with the shifted alternate
-/// resolving to the produced character. The 57xxx functional range is
-/// consumed -- a split keypad report must not leak, and no surface this
-/// reader feeds dispatches those keys. A bare `ESC [ <cp> u` printable
-/// carries crossterm's `BARE_CSI_U` provenance like the unsplit parse
-/// (the reader's kitty-printable dedup keys on it).
 fn csi_u_key(body: &[u8]) -> Option<Event> {
   let Ok(text) = std::str::from_utf8(body) else {
     return None;
@@ -544,8 +453,6 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
     ),
     0x1b => (KeyCode::Esc, KeyEventState::empty()),
     0x0d => (KeyCode::Enter, KeyEventState::empty()),
-    // Raw mode is always on under this reader, so LF is not Enter
-    // (crossterm's own raw-mode branch).
     0x0a => (KeyCode::Char('\n'), bare_char_state),
     0x09 if modifiers.contains(KeyModifiers::SHIFT) => (KeyCode::BackTab, KeyEventState::empty()),
     0x09 => (KeyCode::Tab, KeyEventState::empty()),
@@ -571,9 +478,6 @@ fn csi_u_key(body: &[u8]) -> Option<Event> {
   )))
 }
 
-/// crossterm's `parse_modifiers_to_state`: the lock bits ride the mask
-/// above the modifier bits -- caps lock and num lock, delivered as event
-/// state.
 fn lock_state(mask: u8) -> KeyEventState {
   let mask = mask.saturating_sub(1);
   [

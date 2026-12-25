@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW notice_ffi_spell_example
-
 import Base
 import ../../bend/notice.bend as No
 import ../../bend/ffi_notice.bend as FNo

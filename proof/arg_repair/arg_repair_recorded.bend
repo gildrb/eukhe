@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_recorded
-#
-# PROOF: by induction over the arguments, the sent keys and the names
-# taken generalized (rc.go): a repaired step's records are its decoding,
-# its renaming and its reading (sv.step), which are the laws' changes of
-# its out (rc.ok, with base/look.bend's decoding, renaming and reading);
-# the rest's records are the rest's changes (the hypothesis).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
@@ -14,8 +6,6 @@ import ./base.bend as AB
 import ./base/step.bend as SV
 import ./base/look.bend as PSpec
 
-# a verdict with its records replaced by the changes of its outs, the
-# sent keys ks given
 def rc.RC(+ks: List<&2, String>, +args: List<&2, Ar.Arg>, v: Ar.Verdict) -> Ar.Verdict:
   match v:
     case Ar.Repaired{+os, rs}:

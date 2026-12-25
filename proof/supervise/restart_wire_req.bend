@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW restart_wire_req
-
 import Base
 import ../../bend/ffi_supervise.bend as FS
 import ../../bend/supervise.bend as Su

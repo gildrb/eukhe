@@ -5,7 +5,6 @@ use super::pieces::{append_merged, Piece, PieceKind, SourceId};
 use super::TrackerError;
 use crate::json::JsonValue;
 
-/// `clampIndex(ToIntegerOrInfinity(value), length)`.
 pub(crate) fn clamp_index(value: i64, length: usize) -> usize {
   let length = i128::try_from(length).unwrap_or(i128::MAX);
   let value = i128::from(value);
@@ -17,9 +16,7 @@ pub(crate) fn clamp_index(value: i64, length: usize) -> usize {
   usize::try_from(clamped).unwrap_or(0)
 }
 
-/// The sort state captured before the comparator runs.
 pub(crate) struct SortPlan {
-  /// Permutation of dense positions in both `entries` and the projected values.
   pub(crate) order: Vec<usize>,
   entries: Vec<(PieceKind, usize)>,
   base_snapshot: HashMap<usize, JsonValue>,
@@ -28,7 +25,6 @@ pub(crate) struct SortPlan {
 }
 
 impl ContextState {
-  /// Array mutators require a writable array node (`mutatorNode`).
   pub(crate) fn mutator_node(&self, node: NodeId) -> Result<(), TrackerError> {
     self.assert_node(node)?;
     if !self.is_array(node) {
@@ -37,7 +33,6 @@ impl ContextState {
     self.assert_writable()
   }
 
-  /// Finish every fallible copy before changing the array.
   fn placements(&mut self, items: Vec<Supplied>) -> Result<Vec<JsonValue>, TrackerError> {
     items
       .into_iter()
@@ -45,7 +40,6 @@ impl ContextState {
       .collect()
   }
 
-  /// The item a held entry reads as (`publicSortValue` / `getArrayIndex`).
   pub(super) fn entry_item(&mut self, node: NodeId, kind: PieceKind, source_index: usize) -> Item {
     let (value, overridden) = self.entry_value_and_override(node, kind, source_index);
     if !value.is_container() {
@@ -156,7 +150,6 @@ impl ContextState {
     }
     let mut items = Vec::with_capacity(end - start);
     for _ in start..end {
-      // Every item is an independent copy.
       let item = match supplied {
         Supplied::Value(value) | Supplied::Copied(value) => Supplied::Value(value.clone()),
         Supplied::Node(child) => Supplied::Node(*child),
@@ -193,7 +186,6 @@ impl ContextState {
     Ok(())
   }
 
-  /// Capture the order and values `sort` compares.
   pub(crate) fn sort_prepare<T>(
     &mut self,
     node: NodeId,
@@ -240,7 +232,6 @@ impl ContextState {
     Ok((plan, projected))
   }
 
-  /// Apply a sorted token order captured by [`Self::sort_prepare`].
   pub(crate) fn sort_finish(&mut self, node: NodeId, plan: &SortPlan) -> Result<(), TrackerError> {
     self.assert_node(node)?;
     let overlay = self.array(node);
@@ -255,7 +246,6 @@ impl ContextState {
     }
     let comparator_was_structural = self.array(node).generation != plan.generation;
     let current_length = self.array_length(node);
-    // Only a structural comparator write can change the original source positions.
     let same_prefix = if comparator_was_structural {
       self
         .array(node)
@@ -291,8 +281,6 @@ impl ContextState {
       .set_override(kind, source_index, snapshot.cloned());
   }
 
-  /// Replace entries a reentrant comparator duplicated with copies
-  /// (`deduplicateArrayEntries`).
   fn deduplicate_array_entries(&mut self, node: NodeId) {
     let pieces = self.array(node).pieces().to_vec();
     let mut seen: HashSet<(PieceKind, usize)> = HashSet::new();
@@ -333,7 +321,6 @@ impl ContextState {
   }
 }
 
-/// `piecesFromSortOrder`.
 fn pieces_from_sort_order(plan: &SortPlan) -> Vec<Piece> {
   let mut pieces: Vec<Piece> = Vec::new();
   for &token in &plan.order {

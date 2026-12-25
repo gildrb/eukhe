@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW path_real_no_link_never_loops
-#
-# PROOF: with no link the lookup finds none, so the fuel never falls, no
-# link is followed and the loop flag stays as it started (False), by
-# induction on the segments.
-
 import Base
 import ../../bend/path_policy.bend as Pp
 import ../../bend/tools.bend as Tl

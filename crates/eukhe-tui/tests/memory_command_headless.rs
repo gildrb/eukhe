@@ -208,20 +208,15 @@ fn memory_opens_the_tree_drills_down_and_shows_live_updates() {
   };
   let plan = HeadlessPlan {
     steps: vec![
-      // The open-time status seeds the gauge.
       wait("mem 87K/128K"),
       HeadlessStep::Submit("/memory".to_string()),
       wait(HEADER),
       wait("> + 32+1  2026-10-03 08:00  user 1  (not summarized yet)"),
-      // The newest line holds one message: Right opens it whole.
       key(KeyCode::Right),
       wait("    then ship it"),
-      // Up to the summary line, whose halves Right fetches.
       key(KeyCode::Up),
       key(KeyCode::Right),
       wait("+ 16+16"),
-      // The updates pushed after the expansion move the gauge while
-      // the tree is open; Esc closes the tree, the gauge stays.
       wait(LIVE_GAUGE),
       key(KeyCode::Esc),
       HeadlessStep::WaitGone {
@@ -229,7 +224,6 @@ fn memory_opens_the_tree_drills_down_and_shows_live_updates() {
         timeout_ms: 10_000,
       },
       wait(LIVE_GAUGE),
-      // An unknown subcommand runs nothing: never the memory view.
       HeadlessStep::Submit("/memory zoom 40".to_string()),
       wait("Unknown: /memory zoom. Choose one of: view, model"),
     ],

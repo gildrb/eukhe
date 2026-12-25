@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW server_peer_entry_refuses
-#
-# PROOF: the entry answers either a verdict, which opens with a Nat (never
-# 'E': wire_nat_not_err), or the one error form; so an answer that opens
-# with 'E' is that error form.
-
 import Base
 import ../../bend/server_peer.bend as Sp
 import ../../bend/ffi_server_peer.bend as FSp
@@ -14,7 +8,6 @@ import ../../laws/wire.bend as Wire
 import ../wire/wire_nat_not_err.bend as PWireNatNotErr
 import ../base/staging.bend as LStg
 
-# a verdict never opens with 'E'
 def spf.answer_ok(q: FSp.Req) -> {LawsBase.wire_opens_err(FSp.answer(q)) == False{} : Bool}:
   match q:
     case FSp.Req{p, o, i, c}:

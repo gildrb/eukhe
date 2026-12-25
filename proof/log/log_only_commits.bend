@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW log_only_commits
-
 import Base
 import ../../spec/durable/log.bend as Lg
 import ../../laws/log.bend as Log
@@ -12,7 +10,6 @@ def pl.take0(-A: Data, xs: List<&2, A>) -> {Nil{} == List.take(&2, A, xs, 0n) : 
     case x <> rest:
       {==}
 
-# the head x before a cut of the commits
 def pl.head_take(x: Nat, c: List<&2, Nat>, rest: List<&2, List<&2, Nat>>, n: Nat) -> {LA.pl.head(x, List.take(&2, List<&2, Nat>, c <> rest, n)) == List.take(&2, List<&2, Nat>, (x <> c) <> rest, n) : List<&2, List<&2, Nat>>}:
   match n:
     case 0n:
@@ -25,7 +22,6 @@ def pl.head_pair(+x: Nat, +cs: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, -K
     case (+m, e):
       (m, (%Equal.sym(List<&2, List<&2, Nat>>, K, List.take(&2, List<&2, Nat>, cs <> rest, m), e) : {LA.pl.head(x, _) == List.take(&2, List<&2, Nat>, (x <> cs) <> rest, m) : List<&2, List<&2, Nat>>}; pl.head_take(x, cs, rest, m)))
 
-# a torn line is a prefix of the commits from it
 def pl.keep_take(k: Nat, c: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>) -> &n: Nat -> {LA.log.pl.keep(k, c) == List.take(&2, List<&2, Nat>, c <> rest, n) : List<&2, List<&2, Nat>>}:
   match k:
     case 0n:
@@ -36,9 +32,6 @@ def pl.keep_take(k: Nat, c: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>) -> &n
           (1n, (%pl.take0(List<&2, Nat>, rest) : {[Nil{}] == Nil{} <> _ : List<&2, List<&2, Nat>>}; {==}))
         case +x <> +cs:
           pl.head_pair(x, cs, rest, LA.log.pl.keep(j, cs), pl.keep_take(j, cs, rest))
-
-# Only a prefix of the commits
-# ---------------------------
 
 def pl.ml1_torn(+l: List<&2, List<&2, Nat>>, +c: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, +k: Nat, r: &n: Nat -> {LA.log.pl.keep(k, c) == List.take(&2, List<&2, Nat>, c <> rest, n) : List<&2, List<&2, Nat>>}) -> &n: Nat -> {List.append(&2, List<&2, Nat>, l, List.take(&2, List<&2, Nat>, c <> rest, n)) == Lg.recover(List.append(&2, Nat, Lg.render(l), List.take(&2, Nat, Lg.line(c), k))) : List<&2, List<&2, Nat>>}:
   match r:
@@ -88,15 +81,11 @@ def pl.f1(cs: List<&2, List<&2, Nat>>, +q: Nat, +k: Nat, +fe: Bool, +l: List<&2,
                   +l2 = List.append(&2, List<&2, Nat>, l, [c])
                   pl.ml1_step(l, c, rest, LA.pl.fin(k, Lg.more(rest, q3, Lg.St{True{}, True{}, l2, None{}, [c]})), pl.ml1(rest, q3, k, True{}, True{}, l2, [c]))
 
-# The laws
-# --------
-
 def pl.oc_lift(-l0: List<&2, List<&2, Nat>>, -cs: List<&2, List<&2, Nat>>, -f: List<&2, List<&2, Nat>>, -d: List<&2, List<&2, Nat>>, r: &n: Nat -> {List.append(&2, List<&2, Nat>, l0, List.take(&2, List<&2, Nat>, cs, n)) == f : List<&2, List<&2, Nat>>}, s: {f == d : List<&2, List<&2, Nat>>}) -> &n: Nat -> {d == List.append(&2, List<&2, Nat>, l0, List.take(&2, List<&2, Nat>, cs, n)) : List<&2, List<&2, Nat>>}:
   match r:
     case (+n, e):
       (n, Equal.sym(List<&2, List<&2, Nat>>, List.append(&2, List<&2, Nat>, l0, List.take(&2, List<&2, Nat>, cs, n)), d, Equal.trans(List<&2, List<&2, Nat>>, List.append(&2, List<&2, Nat>, l0, List.take(&2, List<&2, Nat>, cs, n)), f, d, e, s)))
 
-# an absent file, a crash that drops the entries
 def pl.only_drop(cs: List<&2, List<&2, Nat>>, +q: Nat, +k: Nat) -> &n: Nat -> {Lg.Disk.log(Lg.crash(k, True{}, Lg.first(cs, q, Lg.St{True{}, False{}, Nil{}, None{}, Nil{}}))) == List.take(&2, List<&2, Nat>, cs, n) : List<&2, List<&2, Nat>>}:
   match cs:
     case Nil{}:
@@ -117,7 +106,6 @@ def pl.only_drop(cs: List<&2, List<&2, Nat>>, +q: Nat, +k: Nat) -> &n: Nat -> {L
                   +m = Lg.more(rest, q3, Lg.St{True{}, True{}, [c], None{}, [c]})
                   pl.oc_lift(Nil{}, c <> rest, LA.pl.fin(k, m), Lg.Disk.log(Lg.crash(k, True{}, m)), pl.ml1_step(Nil{}, c, rest, LA.pl.fin(k, m), pl.ml1(rest, q3, k, True{}, True{}, [c], [c])), LA.pl.surv(k, True{}, m, LA.pl.mt(True{}, rest, q3, [c], [c])))
 
-# the law log_only_commits
 def pl.only(d: Lg.Disk, e: Lg.Epoch) -> &n: Nat -> {Lg.Disk.log(Lg.after(d, e)) == List.append(&2, List<&2, Nat>, Lg.Disk.log(d), List.take(&2, List<&2, Nat>, Lg.Epoch.cs(e), n)) : List<&2, List<&2, Nat>>}:
   match d:
     case Lg.Absent{}:

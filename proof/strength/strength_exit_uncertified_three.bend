@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW strength_exit_uncertified_three
-#
-# PROOF: the model's exit is the spec's (LS.sg.exit); the premises decide every
-# case of the spec's: all confirmed, some check, not certified, so a run of
-# code 0 exits the unjudged code, which is 3.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

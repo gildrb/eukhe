@@ -1,18 +1,8 @@
-# eukhe: lemmas of the entry proofs of area verify: the entry's decoder
-# reads every input as the laws' reader does (vr.verdict to vr.req: stage
-# by stage; the slots by their item loop, vr.list_go), and what the entry
-# answers on what that reader read: its answer to the request read whole
-# (vr.got_some), its error form where no request is read whole
-# (vr.got_none)
-
 import Base
 import ../../../bend/verify.bend as V
 import ../../../bend/ffi_verify.bend as FV
 import ../../../bend/wire.bend as Wr
 import ../../../spec/verified/verify_wire.bend as SW
-
-# Verdicts and slots
-# ------------------
 
 def vr.verdict(d: Wr.Dec<Nat>) -> {FV.get_verdict(d) == SW.r_verdict(d) : Wr.Dec<V.Verdict>}:
   match d:
@@ -62,7 +52,6 @@ def vr.slot_tag(d: Wr.Dec<Nat>) -> {FV.get_slot.tag(d) == SW.r_slot.tag(d) : Wr.
 def vr.slot(s: String) -> {FV.get_slot(s) == SW.r_slot(s) : Wr.Dec<V.Slot>}:
   vr.slot_tag(Wr.get_nat(s))
 
-# the item loops read the same slots
 def vr.list_go(n: Nat, cur: Wr.Dec<V.Slot>) -> {Wr.get_list.go(~V.Slot, ~FV.get_slot, n, cur) == Wr.get_list.go(~V.Slot, ~SW.r_slot, n, cur) : Wr.Dec<List<&2, V.Slot>>}:
   match n:
     case 0n:
@@ -95,9 +84,6 @@ def vr.list_start(d: Wr.Dec<Nat>) -> {Wr.get_list.start(~V.Slot, ~FV.get_slot, d
 def vr.slots(s: String) -> {FV.get_slots(s) == SW.r_slots(s) : Wr.Dec<List<&2, V.Slot>>}:
   vr.list_start(Wr.get_nat(s))
 
-# Acceptances
-# -----------
-
 def vr.acc_tries(rev: Nat, slots: List<&2, V.Slot>, claimed: Bool, d: Wr.Dec<Nat>) -> {FV.get_acc.tries(rev, slots, claimed, d) == SW.r_acc.tries(rev, slots, claimed, d) : Wr.Dec<V.Acc>}:
   match d:
     case Wr.Got{tries, s}:
@@ -129,9 +115,6 @@ def vr.acc_rev(d: Wr.Dec<Nat>) -> {FV.get_acc.rev(d) == SW.r_acc.rev(d) : Wr.Dec
 
 def vr.acc(s: String) -> {FV.get_acc(s) == SW.r_acc(s) : Wr.Dec<V.Acc>}:
   vr.acc_rev(Wr.get_nat(s))
-
-# Actors, evidence, answers
-# -------------------------
 
 def vr.actor(d: Wr.Dec<Nat>) -> {FV.get_actor(d) == SW.r_actor(d) : Wr.Dec<V.Actor>}:
   match d:
@@ -193,9 +176,6 @@ def vr.answer(d: Wr.Dec<Nat>) -> {FV.get_answer(d) == SW.r_answer(d) : Wr.Dec<V.
     case Wr.Bad{}:
       {==}
 
-# Acts
-# ----
-
 def vr.op_assign(d: Wr.Dec<Nat>) -> {FV.get_op.assign(d) == SW.r_op.assign(d) : Wr.Dec<V.Op>}:
   match d:
     case Wr.Got{n, s}:
@@ -246,9 +226,6 @@ def vr.op(d: Wr.Dec<Nat>) -> {FV.get_op(d) == SW.r_op(d) : Wr.Dec<V.Op>}:
           {==}
     case Wr.Bad{}:
       {==}
-
-# Requests
-# --------
 
 def vr.act_a(who: V.Actor, op: V.Op, d: Wr.Dec<V.Acc>) -> {FV.get_req.act_a(who, op, d) == SW.r_req.act_a(who, op, d) : Wr.Dec<FV.Req>}:
   match d:
@@ -396,7 +373,6 @@ def vr.claims(d: Wr.Dec<Bool>) -> {FV.get_req.claims(d) == SW.r_req.claims(d) : 
     case Wr.Bad{}:
       {==}
 
-# the entry's decoder is the laws' reader
 def vr.req(d: Wr.Dec<Nat>) -> {FV.get_req(d) == SW.r_req(d) : Wr.Dec<FV.Req>}:
   match d:
     case Wr.Got{t, +s}:
@@ -424,9 +400,6 @@ def vr.req(d: Wr.Dec<Nat>) -> {FV.get_req(d) == SW.r_req(d) : Wr.Dec<FV.Req>}:
           {==}
     case Wr.Bad{}:
       {==}
-
-# The entry on what the reader read
-# ---------------------------------
 
 def vr.MS(m: Maybe<&2, FV.Req>, G: Type) -> Type:
   match m:
@@ -457,7 +430,6 @@ def vr.val(d: FV.Req, m: Maybe<&2, FV.Req>) -> FV.Req:
     case Some{x}:
       x
 
-# Some is one to one
 def vr.some(+p: FV.Req, +q: FV.Req, e: {Some{p} == Some{q} : Maybe<&2, FV.Req>}) -> {q == p : FV.Req}:
   Equal.sym(FV.Req, p, q, Equal.cong(Maybe<&2, FV.Req>, FV.Req, m => vr.val(p, m), Some{p}, Some{q}, e))
 
@@ -469,7 +441,6 @@ def vr.end_some(b: Bool, +q: FV.Req, +p: FV.Req, got: {SW.r_whole.end(b, p) == S
     case False{}:
       vr.none_some(q, {FV.ffi.done(p, False{}) == FV.answer(q) : String}, got)
 
-# where the reader finds the whole request q, the entry answers q
 def vr.got_some(r: Wr.Dec<FV.Req>, +q: FV.Req, got: {SW.r_whole(r) == Some{q} : Maybe<&2, FV.Req>}) -> {FV.ffi.got(r) == FV.answer(q) : String}:
   match r:
     case Wr.Got{p, +s}:
@@ -484,7 +455,6 @@ def vr.end_none(b: Bool, -q: FV.Req, no: {SW.r_whole.end(b, q) == None{} : Maybe
     case False{}:
       {==}
 
-# where the reader finds no whole request, the entry answers its error form
 def vr.got_none(r: Wr.Dec<FV.Req>, no: {SW.r_whole(r) == None{} : Maybe<&2, FV.Req>}) -> {FV.ffi.got(r) == Wr.err("verify: malformed request") : String}:
   match r:
     case Wr.Got{q, +s}:

@@ -1,27 +1,7 @@
-# ffi_fallback: the entry of the compiled Bend core for the model a run
-# goes on with after its model failed (bend/fallback.bend `choose`; Rust:
-# eukhe-bend rules/fallback.rs). Grammar: crates/eukhe-bend/WIRE.md.
-#
-#   request  one List<Nat>: the failure, then the count of candidates, the
-#            candidates in order, the count of signed-in defaults, the
-#            defaults in order, then the tried models
-#            failure  0, n, retries (Failed) | 1 (Login) | 2, until
-#                     (Quota) | 3 (Unset)
-#   reply    0 (keep) | 1, m (switch) | 2, until (wait) | 3, failure (end,
-#            with the failure it carries)
-#
-# Malformed input, or input left after the request, answers
-# `E fallback: malformed request`, never a default.
-# Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./fallback.bend as F
 
-# Decoding
-# --------
-
-# a list cut in two: the first items, then the rest
 type Parts is Data:
   Parts{head: List<&2, Nat>, rest: List<&2, Nat>}
 
@@ -34,7 +14,6 @@ def split.cons(x: Nat, r: Maybe<&2, Parts>) -> Maybe<&2, Parts>:
         case Parts{a, b}:
           Some{Parts{x <> a, b}}
 
-# the first n items, then the rest; None when fewer than n
 def split(n: Nat, xs: List<&2, Nat>) -> Maybe<&2, Parts>:
   match n:
     case 0n:
@@ -55,7 +34,6 @@ def parse.cut_defaults(k: F.Why, cands: List<&2, Nat>, r: Maybe<&2, Parts>) -> M
         case Parts{defaults, tried}:
           Some{F.In{k, cands, defaults, tried}}
 
-# the signed-in defaults (their count first), then the tried models
 def parse.defaults(k: F.Why, cands: List<&2, Nat>, xs: List<&2, Nat>) -> Maybe<&2, F.In>:
   match xs:
     case Nil{}:
@@ -72,8 +50,6 @@ def parse.cut(k: F.Why, r: Maybe<&2, Parts>) -> Maybe<&2, F.In>:
         case Parts{cands, rest}:
           parse.defaults(k, cands, rest)
 
-# the candidates (their count first), then the defaults and the tried
-# models
 def parse.lists(k: F.Why, xs: List<&2, Nat>) -> Maybe<&2, F.In>:
   match xs:
     case Nil{}:
@@ -112,7 +88,6 @@ def parse.kind(k: Nat, xs: List<&2, Nat>) -> Maybe<&2, F.In>:
     case 4n+q:
       None{}
 
-# the request a list of Nats spells, None when it spells none
 def parse(xs: List<&2, Nat>) -> Maybe<&2, F.In>:
   match xs:
     case Nil{}:
@@ -120,14 +95,9 @@ def parse(xs: List<&2, Nat>) -> Maybe<&2, F.In>:
     case k <> t:
       parse.kind(k, t)
 
-# the list at the start of s
 def get_req(s: String) -> W.Dec<List<&2, Nat>>:
   W.get_list(~Nat, ~W.get_nat, s)
 
-# The entry
-# ---------
-
-# the spelling of a failure, then rest
 def put_why(k: F.Why, rest: String) -> String:
   match k:
     case F.Failed{n, retries}:
@@ -139,7 +109,6 @@ def put_why(k: F.Why, rest: String) -> String:
     case F.Unset{}:
       W.put_nat(3n, rest)
 
-# the reply's spelling of a choice
 def put_choice(c: F.Choice) -> String:
   match c:
     case F.Keep{}:
@@ -172,6 +141,5 @@ def ffi.got(r: W.Dec<List<&2, Nat>>) -> String:
     case W.Bad{}:
       W.err("fallback: malformed request")
 
-# the entry: decode the request, answer the model's choice
 def ffi(input: String) -> String:
   ffi.got(get_req(input))

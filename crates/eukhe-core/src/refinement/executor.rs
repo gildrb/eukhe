@@ -12,14 +12,11 @@ use super::{
 use eukhe_types::ai::AssistantMessage;
 use eukhe_types::session::AgentMessage;
 
-/// `/refine` request options.
 #[derive(Debug, Default, Clone)]
 pub struct RefineOptions {
   pub global: bool,
   pub instructions: Option<String>,
   pub rollback_id: Option<String>,
-  /// Where the session's memory lives: a chat-memory session's
-  /// refinement authors skills, subagent specs, and factories only.
   pub memory: HarnessMemory,
 }
 
@@ -33,7 +30,6 @@ impl RefineOptions {
   }
 }
 
-/// A planned refinement awaiting application.
 pub struct RefinementPlan {
   pub proposal: RefinementProposal,
   pub id: String,
@@ -41,15 +37,12 @@ pub struct RefinementPlan {
   pub rollback_scope: Option<HarnessScope>,
 }
 
-/// Mint a refinement id in the canonical `refine_<timestamp>` format.
 pub fn generate_refinement_id() -> String {
   let iso = crate::session::manager::format_iso_now();
   let digits: String = iso.chars().filter(char::is_ascii_digit).collect();
   format!("refine_{}", &digits[..digits.len().min(17)])
 }
 
-/// Harness overview section for the refine prompt (per-kind, 40-entry cap,
-/// 240-char content/ref/args snippets), over the kinds `memory` holds.
 #[must_use]
 pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> String {
   let mut lines: Vec<String> = Vec::new();
@@ -91,7 +84,6 @@ pub fn overview_for_prompt(state: &HarnessState, memory: HarnessMemory) -> Strin
   lines.join("\n")
 }
 
-/// Prior-refinement-history section for the refine prompt.
 #[must_use]
 pub fn history_for_prompt(history: &[RefinementResult]) -> String {
   if history.is_empty() {
@@ -130,11 +122,6 @@ pub fn history_for_prompt(history: &[RefinementResult]) -> String {
     .join("\n\n")
 }
 
-/// Model-call seam (test seam over eukhe-ai completion): takes the request
-/// model (output budget pre-clamped), the call's system prompt (TS sends
-/// the review-gate prompt for the auto-refine review and the `/refine`
-/// subsystem prompt for the plan), and the user prompt, returns the
-/// reply text.
 pub type RefinerFn = Box<
   dyn FnOnce(
       eukhe_types::ai::Model,
@@ -145,7 +132,6 @@ pub type RefinerFn = Box<
     > + Send,
 >;
 
-/// Serialize the conversation for the refine prompt, tail-capped.
 fn conversation_text(messages: &[AgentMessage], cap: usize) -> String {
   let serialized = crate::durable::compaction::utils::serialize_conversation(messages);
   let chars: Vec<char> = serialized.chars().collect();
@@ -156,17 +142,7 @@ fn conversation_text(messages: &[AgentMessage], cap: usize) -> String {
   }
 }
 
-/// Produce a refinement proposal (rollback, or the LLM pass) without mutating
-/// any harness state. Callers re-read the harness file before applying because
-/// the LLM call can take many seconds.
-///
 /// # Errors
-///
-/// Returns an error when a requested rollback id is not in the refinement
-/// history, when building the refinement request fails because the prompt
-/// leaves no output-token room in the model's context window, when the
-/// refinement call itself fails, or when its reply cannot be parsed into
-/// a proposal.
 pub async fn plan_refinement(
   messages: &[AgentMessage],
   state: &HarnessState,
@@ -253,13 +229,6 @@ fn assistant_text(reply: &AssistantMessage) -> String {
     .join("\n")
 }
 
-/// Apply a plan to the (re-read) harness state. `factory_enabled` is the
-/// `factory.enabled` opt-in (default off), resolved by the caller
-/// immediately before this call — after the planning request — so the
-/// synchronous apply always decides on the current setting, never a
-/// pre-request snapshot: while it is off, factory create/update edits
-/// refuse with the one disabled message, the same gate the kernel-side
-/// factory writers raise.
 pub fn apply_refinement_plan(
   state: &mut HarnessState,
   plan: RefinementPlan,
@@ -284,7 +253,6 @@ pub fn apply_refinement_plan(
   )
 }
 
-/// The auto-refine review verdict.
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct AutoRefineReview {
   pub should_refine: bool,
@@ -292,7 +260,6 @@ pub struct AutoRefineReview {
   pub instructions: Option<String>,
 }
 
-/// Context for an auto-refine review checkpoint.
 pub struct AutoRefineReviewContext {
   pub reason: String,
   pub turns_since_last_review: u32,
@@ -314,9 +281,6 @@ fn parse_auto_refine_review(text: &str) -> anyhow::Result<AutoRefineReview> {
   })
 }
 
-/// Model-call seam of the auto-refine review (test seam over the session's
-/// models): sends the review prompt as the last user message of a request
-/// that continues the reviewed conversation, and returns the reply's text.
 pub type ReviewFn = Box<
   dyn FnOnce(
       String,
@@ -325,15 +289,7 @@ pub type ReviewFn = Box<
     + Send,
 >;
 
-/// The automatic /refine review gate. The reviewed trajectory is the
-/// conversation the request continues; the review prompt follows it: the
-/// gate's instructions, the trigger, the merged harness state, and the
-/// refinement history.
-///
 /// # Errors
-///
-/// Returns an error when the review call fails or its reply cannot be
-/// parsed into a review.
 pub async fn review_auto_refine(
   state: &HarnessState,
   history: &[RefinementResult],

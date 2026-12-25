@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW aws_rid_complete
-#
-# PROOF: `x-` strips off; M then a tail is accepted (awb.rid_app), M being
-# one or more word chars or `-`.
-
 import Base
 import ../../bend/aws_text.bend as A
 import ../../laws/aws_text.bend as AwsText

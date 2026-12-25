@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW tokens_type_ascends
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens

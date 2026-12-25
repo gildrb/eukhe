@@ -49,7 +49,6 @@ fn options(api_key: &str, extra: &JsonValue) -> ProviderStreamOptions {
   options
 }
 
-/// `onPayload` capturing the last payload.
 fn capture_payload() -> (OnPayload<Model>, Arc<Mutex<Option<JsonValue>>>) {
   let captured: Arc<Mutex<Option<JsonValue>>> = Arc::default();
   let sink = Arc::clone(&captured);
@@ -179,7 +178,6 @@ async fn skips_reasoning_only_history_after_an_aborted_turn() {
     )
     .await;
 
-  // The key assertion: no 400 error from orphaned reasoning item
   assert_no_error(&response);
 }
 
@@ -241,7 +239,6 @@ async fn handles_same_provider_different_model_handoff_with_tool_calls() {
     .complete(&model_b, context, request_options.into())
     .await;
 
-  // The key assertion: no 400 error from orphaned function_call
   assert_no_error(&response);
 
   log_payload(
@@ -336,7 +333,6 @@ async fn handles_cross_provider_handoff_from_anthropic_to_openai_codex() {
     false,
   );
 
-  // The key assertion: no 400 error
   assert_no_error(&response);
 
   assert!(text_of(&response).contains("42"));

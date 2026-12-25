@@ -27,7 +27,6 @@ use crate::types::{
   ContextEditAction, ConversationId, DocumentReader, EntryDraft, EntryHead, EntryId, JsonObject,
 };
 
-/// TS `{ snapshot: async () => undefined, snapshotAsOf: async () => undefined }`.
 struct NoDocuments;
 
 impl DocumentReader for NoDocuments {
@@ -51,7 +50,6 @@ impl DocumentReader for NoDocuments {
   }
 }
 
-/// One planned entry: its section patch and the targets it omits.
 #[derive(Debug, PartialEq)]
 struct Planned {
   sections: IndexMap<String, Option<String>>,
@@ -103,8 +101,6 @@ async fn append_drafts(conversation: &Conversation, drafts: &[SystemDraft]) {
     .unwrap();
 }
 
-/// Plan against the current context, append the plan, and check that replay
-/// then yields `desired` in order.
 async fn apply(conversation: &Conversation, desired: &[(&str, &str)]) -> Vec<Planned> {
   let desired = desired_map(desired);
   let view = conversation
@@ -147,7 +143,6 @@ async fn apply(conversation: &Conversation, desired: &[(&str, &str)]) -> Vec<Pla
     .collect()
 }
 
-/// The harness stays open for the conversation's lifetime.
 struct Root {
   _harness: crate::harness::Harness,
   conversation: Conversation,
@@ -277,7 +272,6 @@ async fn renders_sections_in_order_with_tags_omissions_wrappers_and_failures() {
           render: Arc::new(move |value: &PromptInput, cx: &Context| {
             let rendered = (wrapped.render)(value, cx);
             async move {
-              // TS template literal of the awaited value.
               let text = rendered.await?.unwrap_or_else(|| "undefined".to_owned());
               Ok(Some(format!("{text} (git)")))
             }
@@ -364,8 +358,6 @@ fn replays_sections_in_place_deletes_on_null_and_appends_re_additions() {
   assert_eq!(shown, desired_map(&[("b", "20"), ("c", "3"), ("a", "10")]));
 }
 
-/// eukhe addition: the breakpoint is the last of the leading shared
-/// sections of the leading system message.
 #[test]
 fn the_cache_breakpoint_ends_the_leading_shared_sections() {
   let text = |_: &PromptInput, _: &Context| ready(Ok(Some("t".to_owned()))).boxed();
@@ -391,7 +383,6 @@ fn the_cache_breakpoint_ends_the_leading_shared_sections() {
     breakpoint(&[system("", &["a", "b", "c", "d"]), user("x").into()]),
     Some("b".to_owned())
   );
-  // A shared section after a per-session one stays after the mark.
   assert_eq!(
     breakpoint(&[system("", &["b", "d", "c"])]),
     Some("d".to_owned())
@@ -453,7 +444,6 @@ async fn rewrites_order_only_changes_and_re_additions_as_two_entries() {
     apply(readded, &[("a", "1"), ("c", "3")]).await,
     [planned(&[("b", None)], None)]
   );
-  // Patching would append `b` after `c`.
   assert_eq!(
     apply(readded, &[("a", "1"), ("b", "2"), ("c", "3")]).await,
     [
@@ -485,7 +475,6 @@ async fn rebaselines_after_a_head_marker_omitting_retained_deltas_on_both_sides_
     .unwrap();
   apply(conversation, &[("a", "1"), ("b", "20")]).await;
   let delta = last_system_id(conversation).await;
-  // The head keeps the delta but cuts its baseline: replay alone would show only `b`.
   marker(conversation, EntryHead::Entry(delta)).await;
   assert_eq!(
     apply(conversation, &[("a", "1"), ("b", "20")]).await,
@@ -495,13 +484,11 @@ async fn rebaselines_after_a_head_marker_omitting_retained_deltas_on_both_sides_
     )]
   );
   let baseline = last_system_id(conversation).await;
-  // A system entry follows the marker now, so later changes are ordinary patches.
   assert_eq!(
     apply(conversation, &[("a", "1"), ("b", "21")]).await,
     [planned(&[("b", Some("21"))], None)]
   );
   let after = last_system_id(conversation).await;
-  // A second marker keeps deltas from both sides of the first one.
   marker(conversation, EntryHead::Entry(delta)).await;
   assert_eq!(
     apply(conversation, &[("a", "1"), ("b", "21")]).await,
@@ -528,8 +515,6 @@ async fn writes_a_complete_post_head_baseline_even_when_replay_already_matches()
   assert_eq!(apply(conversation, &[]).await, []);
 }
 
-// Tool loadout preparation.
-
 fn declaration(name: &str, description: Option<&str>) -> Tool {
   Tool {
     name: name.to_owned(),
@@ -540,7 +525,6 @@ fn declaration(name: &str, description: Option<&str>) -> Tool {
   }
 }
 
-/// One planned message's tool and section changes.
 #[derive(Debug, PartialEq)]
 struct ToolPlan {
   removed: Option<Vec<String>>,
@@ -561,8 +545,6 @@ fn tool_plan(
   }
 }
 
-/// Plan tools only, append the plan, check that replay offers `tools` in
-/// order, and return each message's changes.
 async fn apply_tools(
   conversation: &Conversation,
   tools: &[Tool],
@@ -629,19 +611,16 @@ async fn adds_removes_replaces_changed_declarations_and_rewrites_the_order_when_
     apply_tools(conversation, &[a.clone(), c.clone()], &[]).await,
     [tool_plan(Some(&["b"]), None, None)]
   );
-  // A changed declaration at the end is removed and re-added in place.
   let c2 = declaration("c", Some("changed"));
   assert_eq!(
     apply_tools(conversation, &[a.clone(), c2.clone()], &[]).await,
     [tool_plan(Some(&["c"]), Some(&["c"]), None)]
   );
-  // A changed declaration in the middle would move to the end, so the whole order is rewritten.
   let a2 = declaration("a", Some("changed"));
   assert_eq!(
     apply_tools(conversation, &[a2.clone(), c2.clone()], &[]).await,
     [tool_plan(Some(&["a", "c"]), Some(&["a", "c"]), None)]
   );
-  // Order-only change.
   assert_eq!(
     apply_tools(conversation, &[c2, a2], &[]).await,
     [tool_plan(Some(&["a", "c"]), Some(&["c", "a"]), None)]
@@ -670,7 +649,6 @@ async fn puts_tool_changes_on_the_last_section_entry_and_re_declares_every_tool_
       Some(&[("x", Some("1")), ("y", Some("2"))])
     )]
   );
-  // Section order changes need two entries; the tool change rides on the second.
   assert_eq!(
     apply_tools(
       conversation,

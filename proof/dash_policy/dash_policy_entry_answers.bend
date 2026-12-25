@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW dash_policy_entry_answers
-#
-# PROOF: the spelled request reads back whole with nothing left (the
-# decoder is the wire's string decoder: wire_str_round_trip), so the entry
-# answers the model's verdict with its tag, which is Rust's (dpa.tag: case
-# by case).
-
 import Base
 import ../../bend/dash_policy.bend as Dp
 import ../../bend/ffi_dash_policy.bend as FDp

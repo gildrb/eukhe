@@ -1,14 +1,3 @@
-# eukhe: the proof of LAW tui_color_ffi_total
-# Whatever the entry's decoder reads is the spelling of a request whose
-# numbers fit, then its rest (tx.req: each number by wire_nat_exact and
-# wire_nat_decoded_fits, the stages composed along the request's
-# spelling). A decoder that reads nothing, or a rest that is not empty,
-# answers the malformed error, which the premise excludes; a request read
-# whole is the input's spelling, and its answer is tc_reply (tot.answer:
-# the ramp's range test is ramp_in, its rungs the spec's list; the band is
-# the model's (FB.fb.band_go), which is usage_level (tui_usage_band_percents);
-# the roles are the model's).
-
 import Base
 import ../../bend/ffi_tui_color.bend as FTC
 import ../../bend/tui_color.bend as TC
@@ -22,20 +11,14 @@ import ./base.bend as LA
 import ./tui_color_ffi_band.bend as FB
 import ./tui_usage_band_percents.bend as UO
 
-# Reading
-# -------
-
-# s spelled up to a field a is s spelled up to its spelling b
 def tx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
 
-# both halves of an and hold
 def tx.and(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   %Equal.sym(Bool, b, True{}, hb) : {Bool.and(True{}, _) == True{} : Bool}
   {==}
 
-# a Nat read from s: s is its spelling, then the rest, and it fits
 def tx.Nat(s: String, d: Wr.Dec<Nat>) -> Type:
   match d:
     case Wr.Got{n, r}:
@@ -53,7 +36,6 @@ def tx.nat.go(+s: String, d: Wr.Dec<Nat>, +ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def tx.nat(+s: String) -> tx.Nat(s, Wr.get_nat(s)):
   tx.nat.go(s, Wr.get_nat(s), {==})
 
-# a color read from s: s is its spelling, then the rest, and it fits
 def tx.Px(s: String, d: Wr.Dec<TC.Px>) -> Type:
   match d:
     case Wr.Got{p, r}:
@@ -85,7 +67,6 @@ def tx.px(-s: String, d: Wr.Dec<Nat>, inv: tx.Nat(s, d)) -> tx.Px(s, FTC.get_px(
     case Wr.Bad{}:
       Unit{}
 
-# a request read from s: s is its spelling, then the rest, and it fits
 def tx.Req(s: String, d: Wr.Dec<FTC.Req>) -> Type:
   match d:
     case Wr.Got{q, r}:
@@ -155,9 +136,6 @@ def tx.req.go(+s: String, d: Wr.Dec<Nat>, inv: tx.Nat(s, d)) -> tx.Req(s, FTC.ge
 def tx.req(+s: String) -> tx.Req(s, FTC.get_req(s)):
   tx.req.go(s, Wr.get_nat(s), tx.nat(s))
 
-# Answering
-# ---------
-
 def tot.ramp(b: Bool, +lo: TC.Px, +hi: TC.Px, +n: Nat) -> {FTC.answer.ramp(b, lo, hi, n) == TuiColor.tc_reply.ramp(b, lo, hi, n) : String}:
   match b:
     case True{}:
@@ -181,15 +159,12 @@ def tot.answer(q: FTC.Req) -> {FTC.answer(q) == TuiColor.tc_reply(q) : String}:
 def tot.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FTC.Req, q => {(s, (TuiColor.req_fits(q), a)) == (TuiColor.spell_req(q, ""), (True{}, TuiColor.tc_reply(q))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def tot.top(+s: String, +q: FTC.Req, +a: String, e: {s == TuiColor.spell_req(q, "") : String}, f: {TuiColor.req_fits(q) == True{} : Bool}, ea: {a == TuiColor.tc_reply(q) : String}) -> {(s, (TuiColor.req_fits(q), a)) == (TuiColor.spell_req(q, ""), (True{}, TuiColor.tc_reply(q))) : String & (Bool & String)}:
   %Equal.sym(String, s, TuiColor.spell_req(q, ""), e) : {(_, (TuiColor.req_fits(q), a)) == (TuiColor.spell_req(q, ""), (True{}, TuiColor.tc_reply(q))) : String & (Bool & String)}
   %Equal.sym(Bool, TuiColor.req_fits(q), True{}, f) : {(TuiColor.spell_req(q, ""), (_, a)) == (TuiColor.spell_req(q, ""), (True{}, TuiColor.tc_reply(q))) : String & (Bool & String)}
   %Equal.sym(String, a, TuiColor.tc_reply(q), ea) : {(TuiColor.spell_req(q, ""), (True{}, _)) == (TuiColor.spell_req(q, ""), (True{}, TuiColor.tc_reply(q))) : String & (Bool & String)}
   {==}
 
-# a request read with input left over answers the malformed error, which
-# the premise excludes
 def tot.fin(+s: String, +q: FTC.Req, r: String, pre: {s == TuiColor.spell_req(q, r) : String}, f: {TuiColor.req_fits(q) == True{} : Bool}, ok: {String.eq(FTC.run.end(Wr.end(r), q), TuiColor.malformed_err()) == False{} : Bool}) -> tot.G(s, FTC.run.end(Wr.end(r), q)):
   match r:
     case SNil{}:

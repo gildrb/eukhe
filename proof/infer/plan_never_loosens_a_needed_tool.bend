@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW plan_never_loosens_a_needed_tool
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -14,7 +12,6 @@ def w2.of_none(m: Maybe<&2, Nat>, +L: List<&2, If.ToolPrio>, +ls: List<&2, Nat>,
     case Some{i}:
       LLogicLogic.absurd_true({Some{i} == None{} : Maybe<&2, Nat>}, Equal.cong(If.Plan, Bool, LA.w2.over, If.Over{i}, If.Fits{ls}, f))
 
-# is_eq(a, i) true, a not needed, i needed: impossible
 def w2.eq_ne(+a: Nat, +i: Nat, h: {Nat.is_eq(a, i) == True{} : Bool}, +need: List<&2, Nat>, en: {If.elem(need, a) == False{} : Bool}, n: {If.elem(need, i) == True{} : Bool}) -> Empty:
   +na = LA.w2.elem_at(need, a, i, LLogicNat.eq_of_is_eq(a, i, h), n)
   LLogicLogic.absurd_true(Empty, Equal.trans(Bool, True{}, If.elem(need, a), False{}, Equal.sym(Bool, If.elem(need, a), True{}, na), en))
@@ -33,7 +30,6 @@ def w2.ne_of(+a: Nat, +i: Nat, +need: List<&2, Nat>, en: {If.elem(need, a) == Fa
     case True{}:
       Empty.absurd({Nat.is_eq(a, i) == False{} : Bool}, w2.eq_ne(a, i, ee, need, en, n))
 
-# no tool of ls needs a strict schema: no needed id is among ids(ls)
 def w2.none_go(+ls: List<&2, If.ToolPrio>, +need: List<&2, Nat>, hit: Bool, eh: {If.needs.at(ls, need) == hit : Bool}, z: {If.needs.go(ls, need, hit) == None{} : Maybe<&2, Nat>}, +i: Nat, +n: {If.elem(need, i) == True{} : Bool}) -> {If.elem(If.ids(ls), i) == False{} : Bool}:
   match ls:
     case Nil{}:

@@ -7,8 +7,6 @@ use serde_json::json;
 
 fn make_custom_model(compat: Option<JsonValue>) -> Model {
   let mut overrides = json!({
-      // Id intentionally does not match any built-in adaptive substring. This
-      // mirrors corporate proxy schemes such as `anthropic--claude-opus-latest`.
       "id": "vendor--claude-opus-latest",
       "name": "Vendor Proxy Opus Latest",
       "provider": "vendor-proxy",
@@ -47,8 +45,6 @@ async fn sends_adaptive_thinking_payload_when_compat_force_adaptive_thinking_is_
   )
   .await;
 
-  // `display` goes only to adaptive Claude 4.7 and later (the models
-  // that accept it).
   assert_eq!(
     payload.get("thinking"),
     Some(&json!({ "type": "adaptive" }))
@@ -88,7 +84,6 @@ async fn uses_adaptive_thinking_effort_without_a_token_budget_for_kimi_coding(
   )
   .await;
 
-  // Kimi rejects `display`.
   assert_eq!(
     payload.get("thinking"),
     Some(&json!({ "type": "adaptive" }))
@@ -132,8 +127,6 @@ async fn allows_built_in_adaptive_models_to_opt_out_with_compat_force_adaptive_t
   assert_eq!(payload.get("output_config"), None);
 }
 
-/// An adaptive model rejects `thinking: {type: disabled}`; off omits
-/// `thinking` and pins the lowest effort.
 #[tokio::test]
 async fn omits_thinking_and_pins_the_lowest_effort_when_reasoning_is_off_under_the_override() {
   let payload = capture_simple_payload(

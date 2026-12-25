@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW rows_gate_goes_as_required
-#
-# PROOF: every raw, utf8, utf16 and nul: both sides compute equal.
-
 import Base
 import ../../laws/doc_rows.bend as DocRows
 

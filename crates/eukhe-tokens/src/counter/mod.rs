@@ -13,14 +13,8 @@ use crate::{
 
 pub use view::{AssistantTurn, MessageParts, Part, ai_assistant, ai_blocks};
 
-/// Fragments one cache generation holds before it ages out (two
-/// generations: a hit in the old one moves to the new one). Sized so a
-/// long transcript's messages (each a few fragments) stay cached between
-/// the counts of two requests: ~3 MB per generation.
 const CACHE_GENERATION: usize = 65_536;
 
-/// The model whose replayed reasoning a [`Tokenizer`] prices: a turn of
-/// this exact model on this wire and host replays natively.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 struct Reader {
   api: String,
@@ -33,8 +27,6 @@ impl Reader {
     turn.api == self.api && turn.provider == self.provider && turn.model == self.id
   }
 
-  /// The reader replays `OpenAI` Responses history: a reasoning item goes
-  /// back as itself and bills at its reported reasoning tokens.
   fn replays_responses_items(&self) -> bool {
     matches!(
       self.api.as_str(),
@@ -43,20 +35,13 @@ impl Reader {
   }
 }
 
-/// Verdict of [`Tokenizer::check_token_budget`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TokenBudgetCheck {
-  /// Whether the text fits the budget.
   pub fits: bool,
-  /// The count behind the verdict: the exact count when `exact`, else the
-  /// UTF-8 byte length, a hard upper bound (every token consumes at least
-  /// one byte).
   pub tokens: u64,
-  /// Whether `tokens` is the exact tokenizer count.
   pub exact: bool,
 }
 
-/// Exact fragment counts keyed by a hash of the text, in two generations.
 #[derive(Default)]
 struct FragmentCache {
   current: HashMap<(u64, usize), u32>,
@@ -87,9 +72,6 @@ impl FragmentCache {
   }
 }
 
-/// Model-aware local token counter; see the module docs. Immutable apart
-/// from its count cache, so one instance per reading model is shared
-/// process-wide ([`Tokenizer::for_model`]).
 pub struct Tokenizer {
   encoding: Encoding,
   image_rule: Option<ImageTokenization>,
@@ -110,14 +92,10 @@ impl std::fmt::Debug for Tokenizer {
   }
 }
 
-/// Process-wide tokenizers by reading model, so their caches are shared.
 static TOKENIZERS: LazyLock<Mutex<HashMap<Reader, Arc<Tokenizer>>>> =
   LazyLock::new(|| Mutex::new(HashMap::new()));
 
 impl Tokenizer {
-  /// The shared tokenizer of `model`: its catalog tokenizer family
-  /// (`o200k_base` when the catalog names none), image rule and thinking
-  /// replay pricing.
   #[must_use]
   pub fn for_model(model: ModelRef<'_>) -> Arc<Tokenizer> {
     let reader = Reader {
@@ -143,9 +121,6 @@ impl Tokenizer {
     tokenizer
   }
 
-  /// A tokenizer for no particular model: `o200k_base`, the generic
-  /// image rule, signatures billed at their own tokens, every replayed
-  /// payload charged.
   #[must_use]
   pub fn unknown_model() -> Arc<Tokenizer> {
     static UNKNOWN: LazyLock<Arc<Tokenizer>> = LazyLock::new(|| {
@@ -160,22 +135,16 @@ impl Tokenizer {
     Arc::clone(&UNKNOWN)
   }
 
-  /// The tokenizer family this counter uses.
   #[must_use]
   pub fn encoding(&self) -> Encoding {
     self.encoding
   }
 
-  /// Exact tokens of `text`.
   #[must_use]
   pub fn count_text(&self, text: &str) -> u64 {
     self.count_fragments(&[text])
   }
 
-  /// The sum of the exact counts of independent fragments (not of their
-  /// concatenation). Every fragment goes through the count cache; when
-  /// [`PARALLEL_BATCH_MIN`] or more of them miss it, the misses count in
-  /// parallel.
   #[must_use]
   pub fn count_fragments<S: AsRef<str>>(&self, fragments: &[S]) -> u64 {
     let mut misses: Vec<((u64, usize), &str)> = fragments
@@ -217,10 +186,6 @@ impl Tokenizer {
     total
   }
 
-  /// Whether `fragments` fit `budget` tokens, cheapest first: UTF-8 bytes
-  /// bound the token count from above, so fragments whose bytes fit are
-  /// answered without tokenizing (upper bound); only text past that bound
-  /// pays for the exact count (strict).
   #[must_use]
   pub fn check_token_budget<S: AsRef<str>>(
     &self,
@@ -246,15 +211,11 @@ impl Tokenizer {
     }
   }
 
-  /// Input tokens of one base64-encoded image under the reader's image
-  /// rule (the generic one without), sized from the image header; an
-  /// unreadable header charges the rule's most expensive size.
   #[must_use]
   pub fn image_tokens(&self, base64: &str) -> u64 {
     billed_image_tokens(base64_image_size(base64), None, self.image_rule.as_ref())
   }
 
-  /// Tokens `message` adds to a request to the reading model.
   #[must_use]
   pub fn count_message(&self, message: &MessageParts<'_>) -> u64 {
     match message {
@@ -263,8 +224,6 @@ impl Tokenizer {
     }
   }
 
-  /// Tokens of the parts of a non-assistant message (or of any content a
-  /// caller assembled): text exactly, images by the reader's image rule.
   #[must_use]
   pub fn count_parts(&self, parts: &[Part<'_>]) -> u64 {
     let mut measure = Measure::default();
@@ -275,7 +234,6 @@ impl Tokenizer {
   }
 
   fn count_assistant(&self, turn: &AssistantTurn<'_>) -> u64 {
-    // eukhe's replay drops an aborted or failed turn whole.
     if turn.dropped {
       return 0;
     }
@@ -298,13 +256,10 @@ impl Tokenizer {
           signature,
           redacted,
         } => {
-          // Another model's redacted thinking is dropped; its
-          // visible thinking replays as text.
           if !*redacted && (native || !text.trim().is_empty()) {
             measure.text(text);
           }
           if !native {
-            // Its signature never replays.
             continue;
           }
           let Some(signature) = signature.filter(|signature| !signature.is_empty()) else {
@@ -329,8 +284,6 @@ impl Tokenizer {
       measure.extra += turn.reasoning.unwrap_or(0);
     }
     let visible = measure.total(self);
-    // The reader rebuilds its own signed reasoning from the signature and
-    // bills it at the turn's output size.
     if signed_reasoning {
       return visible.max(turn.output);
     }
@@ -338,7 +291,6 @@ impl Tokenizer {
   }
 }
 
-/// The `type` of a serialized thinking signature item.
 #[derive(serde::Deserialize)]
 #[serde(rename_all = "lowercase")]
 enum SignatureKind {
@@ -347,21 +299,17 @@ enum SignatureKind {
   Other,
 }
 
-/// A serialized thinking signature, read only for its `type`.
 #[derive(serde::Deserialize)]
 struct SignatureItem {
   #[serde(rename = "type")]
   kind: Option<SignatureKind>,
 }
 
-/// Whether a thinking signature is a serialized `OpenAI` Responses
-/// reasoning item (`{"type":"reasoning",...}`), which replays as itself.
 fn is_reasoning_item(signature: &str) -> bool {
   serde_json::from_str::<SignatureItem>(signature)
     .is_ok_and(|item| matches!(item.kind, Some(SignatureKind::Reasoning)))
 }
 
-/// Text fragments and fixed-price extras of one message.
 #[derive(Default)]
 struct Measure<'a> {
   fragments: Vec<&'a str>,

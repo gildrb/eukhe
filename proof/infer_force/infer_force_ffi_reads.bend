@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW infer_force_ffi_reads
-#
-# PROOF: each decoder stage answers Got only for the spelling of its
-# value, within the wire (Wire.wire_nat_exact, wire_nat_decoded_fits,
-# wire_bool_exact): a request decoded is spelled (rd.req); the entry
-# answers a value only for a request read whole, nothing left (rd.top).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_infer_force.bend as FF
@@ -13,7 +6,6 @@ import ../../laws/base.bend as LawsBase
 import ../../laws/wire.bend as Wire
 import ../../laws/infer_force.bend as InferForce
 
-# both are True: so is their and
 def rd.both(+a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
     case True{}:
@@ -21,7 +13,6 @@ def rd.both(+a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Boo
     case False{}:
       Logic.absurd({Bool.and(False{}, b) == True{} : Bool}, ea)
 
-# the request q, then rest
 def rd.spell(q: FF.Req, rest: String) -> String:
   match q:
     case FF.QFlag{i, sup, free}:
@@ -29,7 +20,6 @@ def rd.spell(q: FF.Req, rest: String) -> String:
     case FF.QAfter{i, r, c}:
       Wr.put_nat(1n, Wr.put_nat(i, Wr.put_nat(r, Wr.put_bool(c, rest))))
 
-# a decoded request is spelled, and fits
 def rd.RP(s: String, x: Wr.Dec<FF.Req>) -> Type:
   match x:
     case Wr.Got{q, rr}:
@@ -116,14 +106,12 @@ def rd.go(+s: String, x: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == x : Wr.Dec<Nat>}) ->
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled, and fits
 def rd.req(+s: String) -> rd.RP(s, FF.get_req(s)):
   rd.go(s, Wr.get_nat(s), {==})
 
 def rd.T(s: String) -> Type:
   Sigma<&1, &1, FF.Req, q => {s == InferForce.spell_ask(q) : String} & {InferForce.ask_fits(q) == True{} : Bool}>
 
-# the request read whole: its spelling with nothing after is spell_ask
 def rd.whole(-s: String, q: FF.Req, rp: {s == rd.spell(q, "") : String} & {InferForce.ask_fits(q) == True{} : Bool}) -> rd.T(s):
   match q:
     case FF.QFlag{i, sup, free}:
@@ -131,7 +119,6 @@ def rd.whole(-s: String, q: FF.Req, rp: {s == rd.spell(q, "") : String} & {Infer
     case FF.QAfter{i, r, c}:
       (FF.QAfter{i, r, c}, rp)
 
-# a value answered: a request read whole, nothing left
 def rd.top(-s: String, x: Wr.Dec<FF.Req>, rp: rd.RP(s, x), ok: {LawsBase.wire_opens_err(FF.run(x)) == False{} : Bool}) -> rd.T(s):
   match x:
     case Wr.Got{q, rest}:

@@ -6,10 +6,6 @@ use crate::durable::autonomous::{autonomous_state, set_autonomous, AutonomousCha
 use crate::durable::budget::wrap_models_with_budget;
 use crate::durable::directors::{left_continuation, run_left, DIRECTOR_NOTICE_CUSTOM_TYPE};
 
-/// AU1, AU2: the commands of an autonomous run's removed gates are command
-/// checks beside the intent check; a refuted claim goes back to the worker
-/// with its evidence (the checks' return: no continuation of the run's
-/// own), and the claim the checks end stops the run with its label.
 #[tokio::test]
 async fn an_autonomous_run_stops_when_its_checks_end_the_claim() {
   let setup = setup();
@@ -88,11 +84,6 @@ async fn an_autonomous_run_stops_when_its_checks_end_the_claim() {
   harness.close(cx()).await.expect("close");
 }
 
-/// AU7: a passed intent check does not end an autonomous run whose final
-/// answer names a failing test: the final-answer judge reads the answer,
-/// and the run goes on with one Director step that lists the work left;
-/// once the answer states no work left, the claim stops the run with its
-/// label.
 #[tokio::test]
 async fn a_passing_claim_whose_answer_states_work_left_goes_on() {
   let setup = setup();
@@ -133,7 +124,6 @@ async fn a_passing_claim_whose_answer_states_work_left_goes_on() {
     user_texts(&entries)[1],
     left_continuation(&["test_cli fails".to_owned()])
   );
-  // One display row tells the user the run went on; the model never sees it.
   assert_eq!(
     custom_rows(&entries, DIRECTOR_NOTICE_CUSTOM_TYPE),
     vec![(
@@ -176,10 +166,6 @@ async fn a_passing_claim_whose_answer_states_work_left_goes_on() {
   harness.close(cx()).await.expect("close");
 }
 
-/// AU7 and the run's report: the work a passing claim's answer states left
-/// is what the run found left of its task, and the next answer, which the
-/// used-up budget leaves unread, keeps it: the run that ends on its budget
-/// reports that work at its end.
 #[tokio::test]
 async fn a_run_that_ends_on_its_budget_reports_the_work_its_answer_left() {
   let setup = setup();
@@ -195,7 +181,6 @@ async fn a_run_that_ends_on_its_budget_reports_the_work_its_answer_left() {
   )
   .await
   .expect("autonomous on");
-  // Three model requests: the answer, the work, the next answer.
   setup
     .budget
     .set(BudgetLimits {

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW strength_exit_zero_needs_certified
-#
-# PROOF: the model's exit is the spec's (LS.sg.exit); then by cases on whether
-# every check is confirmed, the run's code and certified (LS.sg.ez.all).
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

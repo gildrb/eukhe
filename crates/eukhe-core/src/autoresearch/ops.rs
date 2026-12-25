@@ -14,23 +14,15 @@ use super::runner::{self, RunEnd, HARNESS, SCRIPT, TIMEOUT_EXIT};
 use super::store::Durability;
 use super::{Autoresearch, Session};
 
-/// The last lines of a run's output its reply shows, and their bytes at
-/// most.
 const TAIL_LINES: usize = 10;
 const TAIL_BYTES: usize = 4096;
 
-/// The runs of the current segment `state` lists (the last ones).
 const STATE_RUNS: usize = 20;
 
-/// The heading of the ideas backlog in the notes.
 const IDEAS: &str = "## Ideas";
 
-/// The heading of the constraints in the notes.
 const CONSTRAINTS: &str = "## Constraints";
 
-/// What an operation answers: the reply to the caller, the Lab's mode
-/// after it, and whether it turned the mode on (an accepted init or
-/// `SetMode(On)`).
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) struct Reply {
   pub(crate) value: Value,
@@ -38,26 +30,21 @@ pub(crate) struct Reply {
   pub(crate) started: bool,
 }
 
-/// `autoresearch.init` arguments.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct InitArgs {
   pub(crate) name: String,
   pub(crate) metric: String,
-  /// `None`: the goal of the session's config, else the name.
   pub(crate) goal: Option<String>,
   pub(crate) unit: String,
   pub(crate) direction: Direction,
   pub(crate) secondary: Vec<String>,
   pub(crate) scope: Vec<String>,
   pub(crate) off_limits: Vec<String>,
-  /// Written to the notes' `## Constraints` section.
   pub(crate) constraints: Vec<String>,
   pub(crate) max_iterations: Option<u32>,
   pub(crate) new_segment: bool,
 }
 
-/// `autoresearch.log` arguments: the earlier runs to flag first, then the
-/// log of the pending run.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct LogArgs {
   pub(crate) status: Status,
@@ -67,22 +54,13 @@ pub(crate) struct LogArgs {
 }
 
 impl Autoresearch {
-  /// Resolve the branch first, then open the store of the resulting checkout.
   async fn branch_session(&self, goal: &str) -> anyhow::Result<(Branch, Session)> {
     let workspace = Workspace::of(&self.cwd).await?;
     let branch = ensure_branch(&workspace, Some(goal), &today()?).await?;
     Ok((branch, self.session().await?))
   }
 
-  /// Open or reconfigure the session (`Event::Init`). Off an
-  /// `autoresearch/*` branch, the branch comes first (a clean tree is
-  /// needed); on it, an accepted init commits the harness changes as the
-  /// baseline.
-  ///
   /// # Errors
-  ///
-  /// [`super::Refused`], a dirty tree off the branch, a store or core
-  /// failure.
   pub(crate) async fn init(&self, args: InitArgs) -> anyhow::Result<Reply> {
     let goal_hint = args.goal.as_deref().unwrap_or(&args.name);
     let (branch, mut session) = self.branch_session(goal_hint).await?;
@@ -145,13 +123,7 @@ impl Autoresearch {
     })
   }
 
-  /// Run the benchmark once (`Start`, a `Line` per output line,
-  /// `Finish`), each step through `steps`. A run whose script was
-  /// refused stays unfinished: the next run abandons it.
-  ///
   /// # Errors
-  ///
-  /// [`super::Refused`] (no session yet), a store, run or core failure.
   pub(crate) async fn run(
     &self,
     timeout: Duration,
@@ -206,14 +178,7 @@ impl Autoresearch {
     })
   }
 
-  /// Flag the runs of `args.flags`, then log the pending run, then carry
-  /// out the Lab's effect: commit a kept run, reset the tree for every
-  /// other status. The scope deviations are the changed paths outside
-  /// the scope or inside the off-limits paths.
-  ///
   /// # Errors
-  ///
-  /// [`super::Refused`], a store or core failure.
   pub(crate) async fn log(&self, args: LogArgs) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
     let mut flagged = Vec::with_capacity(args.flags.len());
@@ -285,22 +250,12 @@ impl Autoresearch {
     })
   }
 
-  /// Flag run `run` as suspect (its result leaves baseline, best and
-  /// confidence).
-  ///
   /// # Errors
-  ///
-  /// [`super::Refused`], a store or core failure.
   pub(crate) async fn flag(&self, run: u32, reason: String) -> anyhow::Result<Reply> {
     self.update(&Event::Flag { run, reason }).await
   }
 
-  /// Replace the notes with `body`, and/or add `idea` to the ideas
-  /// backlog; answer the notes.
-  ///
   /// # Errors
-  ///
-  /// The notes cannot be read or written, a store or core failure.
   pub(crate) async fn notes(
     &self,
     body: Option<String>,
@@ -325,12 +280,7 @@ impl Autoresearch {
     })
   }
 
-  /// The session of the current branch: config, runs, baseline, best,
-  /// confidence, pending run, mode, notes.
-  ///
   /// # Errors
-  ///
-  /// A store or core failure.
   pub(crate) async fn state(&self) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
     let snapshot = session.snapshot()?;
@@ -351,37 +301,23 @@ impl Autoresearch {
     })
   }
 
-  /// The Lab's snapshot of the current branch.
-  ///
   /// # Errors
-  ///
-  /// A store or core failure.
   pub(crate) async fn snapshot(&self) -> anyhow::Result<Snapshot> {
     self.session().await?.snapshot()
   }
 
-  /// The Lab's snapshot of the current branch, and the branch's name
-  /// (`None` off git or on a detached head).
-  ///
   /// # Errors
-  ///
-  /// A git, store or core failure.
   pub(crate) async fn view(&self) -> anyhow::Result<(Snapshot, Option<String>)> {
     let mut session = self.session().await?;
     let snapshot = session.snapshot()?;
     Ok((snapshot, session.workspace.branch))
   }
 
-  /// Turn the mode on or off (`SetMode`).
-  ///
   /// # Errors
-  ///
-  /// [`super::Refused`], a store or core failure.
   pub(crate) async fn set_mode(&self, mode: Mode) -> anyhow::Result<Reply> {
     self.update(&Event::SetMode(mode)).await
   }
 
-  /// Flag and mode changes return the state following the logged event.
   async fn update(&self, event: &Event) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
     let started = matches!(event, Event::SetMode(Mode::On));
@@ -394,26 +330,14 @@ impl Autoresearch {
     })
   }
 
-  /// `/autoresearch <goal>`: put the workspace on an `autoresearch/*`
-  /// branch (from a clean tree) and turn the mode of its store on.
-  ///
   /// # Errors
-  ///
-  /// A dirty tree off the branch, a git, store or core failure.
   pub(crate) async fn begin(&self, goal: &str) -> anyhow::Result<Branch> {
     let (branch, mut session) = self.branch_session(goal).await?;
     session.accept(&Event::SetMode(Mode::On), Durability::Synced)?;
     Ok(branch)
   }
 
-  /// `/autoresearch clear`: turn the mode off and close the session of
-  /// the current branch. Its store moves aside to
-  /// `<store>.cleared-<ms>` (kept, not deleted); the next init starts a
-  /// new session. The tree and the branch stay as they are.
-  ///
   /// # Errors
-  ///
-  /// A store, core or rename failure.
   pub(crate) async fn clear(&self) -> anyhow::Result<PathBuf> {
     let mut session = self.session().await?;
     session.accept(&Event::SetMode(Mode::Off), Durability::Synced)?;
@@ -431,13 +355,11 @@ impl Autoresearch {
   }
 }
 
-/// Today in the local time zone, `YYYYMMDD`.
 fn today() -> anyhow::Result<String> {
   let now = crate::platform::local_time(SystemTime::now())?;
   Ok(format!("{:04}{:02}{:02}", now.year, now.month, now.day))
 }
 
-/// A git effect's note, or its failure (the event is logged either way).
 fn outcome_of(result: anyhow::Result<String>) -> Value {
   Value::String(result.unwrap_or_else(|error| format!("failed: {error:#}")))
 }
@@ -515,7 +437,6 @@ fn snapshot_json(snapshot: &Snapshot) -> Value {
   })
 }
 
-/// The last [`TAIL_LINES`] lines of `log`, at most [`TAIL_BYTES`].
 fn tail(log: &Path) -> anyhow::Result<String> {
   let bytes = std::fs::read(log).with_context(|| format!("could not read {}", log.display()))?;
   let start = bytes.len().saturating_sub(TAIL_BYTES);
@@ -543,15 +464,11 @@ fn bullets(items: &[String]) -> String {
   })
 }
 
-/// `notes` with `idea` added as the last bullet of the `## Ideas`
-/// section (made at the end when missing).
 fn add_idea(notes: &str, idea: &str) -> String {
   let current = section(notes, IDEAS).unwrap_or_default();
   set_section(notes, IDEAS, &format!("{current}- {}\n", idea.trim()))
 }
 
-/// The body of section `heading` of `notes` (up to the next `## `
-/// heading); `None` when it has none.
 fn section(notes: &str, heading: &str) -> Option<String> {
   let (start, end) = section_bounds(notes, heading)?;
   let body = &notes[start..end];
@@ -563,8 +480,6 @@ fn section(notes: &str, heading: &str) -> Option<String> {
   )
 }
 
-/// `notes` with the body of section `heading` replaced by `body` (the
-/// section added at the end when missing).
 fn set_section(notes: &str, heading: &str, body: &str) -> String {
   let block = format!("{heading}\n\n{body}");
   match section_bounds(notes, heading) {
@@ -578,8 +493,6 @@ fn set_section(notes: &str, heading: &str, body: &str) -> String {
   }
 }
 
-/// Where section `heading` starts (its heading line) and ends (the next
-/// `## ` heading line, or the end).
 fn section_bounds(notes: &str, heading: &str) -> Option<(usize, usize)> {
   let mut offset = 0;
   let mut start = None;

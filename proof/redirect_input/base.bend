@@ -1,7 +1,3 @@
-# eukhe: lemmas of area redirect_input: each function of bend/redirect_input.bend is
-# the spec helper of laws/redirect_input.bend (by the same matches, every
-# inner call rewritten by its own lemma)
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../laws/redirect_input.bend as RedirectInput

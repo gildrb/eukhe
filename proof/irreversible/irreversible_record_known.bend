@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW irreversible_record_known
-#
-# PROOF: finding the key passes the entries of pre, which lack it, and
-# stops at its entry, id |pre| + 1 (LA.irb.known); a found key answers
-# Known with that id and keeps the ledger.
-
 import Base
 import ../../bend/irreversible.bend as Ir
 import ../../laws/irreversible.bend as Irreversible

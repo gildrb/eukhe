@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW trust_untrusted_withholds_others
-# The key's rule makes it something other than a preference: an
-# untrusted project does not admit it, and the warning adds its name.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

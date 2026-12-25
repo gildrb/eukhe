@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW launcher_op_keeps_workers
-#
-# `at` keeps the count (induction on i and the workers); a commit keeps
-# the workers whatever it decides.
-
 import Base
 import ../../bend/launcher.bend as La
 import ../../laws/launcher.bend as Launcher

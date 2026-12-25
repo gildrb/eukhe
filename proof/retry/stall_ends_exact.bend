@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW stall_ends_exact
-# By induction on the gaps (re.go): the walk from `last` ends as the end
-# of its gaps read whole (re.acc of whether a gap is past the deadline, the
-# sum of the gaps before the first such one, and the sum of all), shifted
-# by last (re.shift). The stream's walk is the walk from 0 (re.top).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry
 import ../base/nat.bend as LNat
 
-# how the walk from last ends: stalled d after last plus the calm gaps c,
-# or closed at last plus all the gaps t
 def re.acc(late: Bool, +c: Nat, +t: Nat, +d: Nat, +last: Nat) -> R.Idle:
   match late:
     case True{}:
@@ -18,7 +10,6 @@ def re.acc(late: Bool, +c: Nat, +t: Nat, +d: Nat, +last: Nat) -> R.Idle:
     case False{}:
       R.IdleClose{Nat.add(last, t)}
 
-# a walk from last + g is the walk from last with g more of every sum
 def re.shift(late: Bool, +c: Nat, +t: Nat, +d: Nat, +last: Nat, +g: Nat) -> {re.acc(late, c, t, d, Nat.add(last, g)) == re.acc(late, Nat.add(g, c), Nat.add(g, t), d, last) : R.Idle}:
   match late:
     case True{}:
@@ -43,7 +34,6 @@ def re.go(gs: List<&2, Nat>, +d: Nat, +last: Nat) -> {R.idle.go(gs, d, last) == 
     case +g <> +rest:
       re.step(Nat.is_gt(g, d), g, rest, d, last, re.go(rest, d, Nat.add(last, g)))
 
-# the walk from 0 ends as the spec's end
 def re.top(late: Bool, +gs: List<&2, Nat>, +d: Nat) -> {re.acc(late, Retry.rs.sum(Retry.rs.calm(gs, d)), Retry.rs.sum(gs), d, 0n) == Retry.rs.end.of(late, gs, d) : R.Idle}:
   match late:
     case True{}:

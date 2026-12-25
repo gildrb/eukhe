@@ -18,20 +18,15 @@ use tokio::time::Instant;
 const REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 const BACKOFF_MIN: Duration = Duration::from_secs(1);
 const BACKOFF_MAX: Duration = Duration::from_mins(1);
-/// A child that ran this long was healthy: the next restart waits the
-/// shortest backoff again.
 const HEALTHY_RUN: Duration = Duration::from_mins(5);
-/// Requests waiting for the stdin writer.
 const WRITE_QUEUE: usize = 64;
 
-/// A JSON-RPC notification of `signal-cli` (`receive`).
 #[derive(Debug, Deserialize)]
 pub(super) struct Notification {
   pub(super) method: String,
   pub(super) params: Value,
 }
 
-/// A handle to the supervised `signal-cli` child. Cheap to clone.
 #[derive(Clone)]
 pub(super) struct Rpc {
   shared: Arc<Shared>,
@@ -42,7 +37,6 @@ struct Shared {
   link: Mutex<Link>,
 }
 
-/// The current child, or why there is none.
 enum Link {
   Up {
     writer: mpsc::Sender<String>,
@@ -53,7 +47,6 @@ enum Link {
   },
 }
 
-/// One running child and the tasks that serve it.
 struct Running {
   child: Child,
   stdout: Lines<BufReader<ChildStdout>>,
@@ -68,7 +61,6 @@ struct Request<'a, P> {
   params: &'a P,
 }
 
-/// One stdout line of `signal-cli`.
 #[derive(Deserialize)]
 #[serde(untagged)]
 enum Frame {
@@ -78,7 +70,6 @@ enum Frame {
 
 #[derive(Deserialize)]
 struct Response {
-  /// Null when `signal-cli` could not read the request's id.
   id: Option<u64>,
   #[serde(flatten)]
   outcome: Outcome,
@@ -98,7 +89,6 @@ struct RpcError {
 }
 
 impl Shared {
-  /// Whichever arrives first, a reply or the timeout, retires the request.
   async fn take_waiter(&self, id: u64) -> Option<oneshot::Sender<Result<Value>>> {
     match &mut *self.link.lock().await {
       Link::Up { pending, .. } => pending.remove(&id),
@@ -106,7 +96,6 @@ impl Shared {
     }
   }
 
-  /// Marks the link down and fails every request still waiting on it.
   async fn go_down(&self, reason: &str) {
     let previous = std::mem::replace(
       &mut *self.link.lock().await,
@@ -116,7 +105,6 @@ impl Shared {
     );
     if let Link::Up { pending, .. } = previous {
       for waiter in pending.into_values() {
-        // A closed receiver is a request that already gave up.
         let _ = waiter.send(Err(anyhow!(
           "signal-cli stopped before it answered: {reason}"
         )));
@@ -126,9 +114,6 @@ impl Shared {
 }
 
 impl Rpc {
-  /// Starts `<cli_path> -a <account> jsonRpc` and its supervisor.
-  /// Notifications go to `notifications`; the supervisor stops when that
-  /// channel closes.
   #[tracing::instrument(skip_all, fields(cli_path = %cli_path.display()))]
   pub(super) async fn start(
     cli_path: PathBuf,
@@ -152,7 +137,6 @@ impl Rpc {
     Ok(Rpc { shared })
   }
 
-  /// Sends one request and waits up to 30 s for its result.
   #[tracing::instrument(level = "debug", skip(self, params))]
   pub(super) async fn call<P, R>(&self, method: &'static str, params: &P) -> Result<R>
   where
@@ -197,8 +181,6 @@ impl Rpc {
       .with_context(|| format!("signal-cli {method} returned an unexpected result"))
   }
 
-  /// Sends one request whose answer the caller does not read (typing,
-  /// a read receipt): it fails only when the request does.
   pub(super) async fn notify<P>(&self, method: &'static str, params: &P) -> Result<()>
   where
     P: Serialize + Sync,
@@ -208,8 +190,6 @@ impl Rpc {
   }
 }
 
-/// Spawns one child, its stdin writer and stderr forwarder, and marks the
-/// link up.
 #[tracing::instrument(skip_all)]
 async fn launch(shared: &Shared, cli_path: &Path, account: &str) -> Result<Running> {
   let mut child = Command::new(cli_path)
@@ -289,7 +269,6 @@ impl Response {
       Outcome::Result(value) => Ok(value),
       Outcome::Error(error) => Err(anyhow!("{} (code {})", error.message, error.code)),
     };
-    // A closed receiver is a request that already gave up.
     let _ = waiter.send(result);
   }
 }
@@ -302,9 +281,6 @@ impl Running {
   }
 }
 
-/// Serves the child until it exits, then restarts it with exponential
-/// backoff (1 s to 60 s, reset after 5 healthy minutes). Returns when the
-/// notification receiver closes.
 #[tracing::instrument(skip_all)]
 async fn supervise(
   shared: Arc<Shared>,
@@ -331,7 +307,6 @@ async fn supervise(
                           return;
                       }
                   }
-                  // The line may hold message text: log only the parse error.
                   Err(error) => tracing::warn!(%error, "unrecognized signal-cli output line"),
               },
               Ok(None) => break running.child.wait().await.map_or_else(

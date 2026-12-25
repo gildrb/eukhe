@@ -56,13 +56,11 @@ const NOTES_DOC: RewindableConversationDoc<JsonValue> = match RewindableConversa
   Err(_) => panic!("valid definition"),
 };
 
-/// Entry kind whose data is a double, so NaN data reaches strict-JSON validation.
 const INVALID: Entry<f64> = match Entry::define("invalid") {
   Ok(token) => token,
   Err(_) => panic!("valid entry kind"),
 };
 
-/// The TS `null` family seed.
 const NULL: JsonValue = JsonValue::Null;
 
 fn terminal(task: &AnyTaskRecord) -> AnyTaskRecord {
@@ -97,7 +95,6 @@ fn conversation_options(conversation_id: ConversationId) -> TaskOptions {
   }
 }
 
-/// `session.commitWith(fn, context)` without a bound scope.
 fn commit_with<T, F, Fut>(
   session: &Session,
   change: F,
@@ -207,7 +204,6 @@ async fn allows_table_reads_only_before_the_first_table_write() {
           tx.scan_entries(EntryQuery::new(conversation_id), 10, None)
             .await,
         );
-        // Document access remains available after table writes.
         tx.doc(&NOTES_DOC, conversation_id)
           .await?
           .set("text", "after write")?;
@@ -390,8 +386,6 @@ async fn creates_conversations_entries_and_tasks_with_minted_ids() {
   flush().await;
   let changes = publications.last().changes;
   assert_eq!(changes.len(), 4);
-  // TS checks reference identity with the admitted batch; Rust storage keeps
-  // copies, so each change must equal one admitted write.
   let admitted = storage.admitted_commits().pop().unwrap();
   for change in &changes {
     let write = match change {
@@ -710,8 +704,6 @@ async fn takes_ownership_of_table_json_and_rejects_non_strict_values() {
     session, storage, ..
   } = open_test_session();
   let conversation_id = create_conversation(&session).await;
-  // TS mutates the payload after appending; Rust JSON values are immutable,
-  // so the stored data is checked against the appended value.
   let payload = json(r#"{"nested":{"value":1}}"#);
   let entry = session
     .commit(
@@ -739,7 +731,6 @@ async fn takes_ownership_of_table_json_and_rejects_non_strict_values() {
       .data,
     Some(json(r#"{"nested":{"value":1}}"#))
   );
-  // TS `data: undefined` is an absent Rust `data`.
   let omitted = session
     .commit(
       move |tx| tx.append_entry(conversation_id, EntryDraft::new("omitted")),
@@ -757,8 +748,6 @@ async fn takes_ownership_of_table_json_and_rejects_non_strict_values() {
     .data
     .is_none());
 
-  // `JsonValue` cannot hold NaN; a typed entry with NaN data reaches the
-  // same strict-JSON rejection.
   let commits = storage.commit_count();
   assert_error(
     session
@@ -844,7 +833,6 @@ async fn creates_a_task_and_then_its_document_in_one_transaction_without_read_af
             conversation_options(conversation_id),
           )
           .await?;
-        // Validation uses the candidate task record, not a caller table read.
         let progress = tx.doc(&PROGRESS_DOC, created_task_id).await?;
         child(&progress, "lines").push([json(r#""created""#)])?;
         let step = tx
@@ -874,7 +862,6 @@ async fn creates_a_task_and_then_its_document_in_one_transaction_without_read_af
     .iter()
     .any(|change| matches!(change, CommitChange::Task(task) if task.id == task_id)));
   assert_eq!(documents.len(), 2);
-  // Task documents derive their conversation from the task record.
   for document in &documents {
     assert_eq!(document.conversation_id, Some(conversation_id));
   }

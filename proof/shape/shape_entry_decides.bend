@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW shape_entry_decides
-#
-# PROOF: the encoding of a request that fits reads back with nothing left
-# (LE.she.req_rt), so the entry answers the request; the answer is the
-# spelled spec answer (LE.she.answer).
-
 import Base
 import ../../bend/shape.bend as S
 import ../../bend/ffi_shape.bend as FS

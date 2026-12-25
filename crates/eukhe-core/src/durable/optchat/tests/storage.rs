@@ -436,7 +436,6 @@ async fn parked_keyed_appends_survive_flush_cancellation_and_ordered_follow_flus
     .await
     .unwrap();
   peer.wait_for_append().await;
-  // Follow and newly committed suffixes arrive while the first append is admitted.
   let other = session
     .harness
     .create_conversation(
@@ -468,8 +467,6 @@ async fn parked_keyed_appends_survive_flush_cancellation_and_ordered_follow_flus
     )
     .await
     .unwrap();
-  // A run starts after the logger captured the old tail, while it is still
-  // paging that prefix. Its new input must remain held back on every page.
   session.submit("held by the new run").await;
   entered.notified().await;
   assert!(pinned_call(&session.harness, root, cx())

@@ -1,14 +1,9 @@
-# eukhe: the proof of LAW auto_stops_without_progress
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/progress.bend as Pr
 import ../../laws/progress.bend as Progress
 import ../base/nat.bend as LNat
 import ./base.bend as LA
-
-# Numbers
-# -------
 
 def pp.lt_self(+n: Nat) -> {Nat.is_le(1n+n, n) == False{} : Bool}:
   match n:
@@ -41,15 +36,10 @@ def pp.repeats_app(segs: List<&2, List<&2, Nat>>, +hist: List<&2, Nat>, +more: L
       (w, rr) = r
       (LA.pp.within_app(seg, hist, more, w), pp.repeats_app(rest, hist, more, rr))
 
-# The run's progress check
-# ------------------------
-
-# a run of repeats does not grow the work
 def pp.grew_no(+hist: List<&2, Nat>, +seg: List<&2, Nat>, w: Pr.Within(seg, hist)) -> {Pr.grew(hist, seg) == False{} : Bool}:
   %Equal.sym(Nat, Pr.work(List.append(&2, Nat, hist, seg)), Pr.work(hist), LA.pp.repeat(hist, seg, w)) : {Nat.is_le(1n+Pr.work(hist), _) == False{} : Bool}
   pp.lt_self(Pr.work(hist))
 
-# the last check: the stalls reach twice the cap, so the run stops
 def pp.last.at(b: Bool, steer: Bool, +c2: Nat, +cap: Nat, +s: Nat, +h: List<&2, Nat>, e: {Nat.is_le(c2, 1n+s) == b : Bool}, long: {Nat.is_le(c2, 1n+s) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(Nil{}, cap, h, Pr.strike.put(b, steer, 1n+s))) == True{} : Bool}:
   match b:
     case True{}:
@@ -57,7 +47,6 @@ def pp.last.at(b: Bool, steer: Bool, +c2: Nat, +cap: Nat, +s: Nat, +h: List<&2, 
     case False{}:
       Logic.absurd_true({Pr.Run.stopped(Pr.run(Nil{}, cap, h, Pr.strike.go(steer, 1n+s))) == True{} : Bool}, Equal.trans(Bool, True{}, Nat.is_le(c2, 1n+s), False{}, Equal.sym(Bool, Nat.is_le(c2, 1n+s), True{}, long), e))
 
-# a steered run goes on like one that goes on
 def pp.next.go(steer: Bool, +cap: Nat, +s: Nat, +h: List<&2, Nat>, +seg: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, ih: {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.Go{1n+s})) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.strike.go(steer, 1n+s))) == True{} : Bool}:
   match steer:
     case True{}:
@@ -65,7 +54,6 @@ def pp.next.go(steer: Bool, +cap: Nat, +s: Nat, +h: List<&2, Nat>, +seg: List<&2
     case False{}:
       ih
 
-# a check before the last: the run stops now, or the next checks stop it
 def pp.next.at(b: Bool, steer: Bool, +cap: Nat, +s: Nat, +h: List<&2, Nat>, +seg: List<&2, Nat>, +rest: List<&2, List<&2, Nat>>, ih: {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.Go{1n+s})) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(seg <> rest, cap, h, Pr.strike.put(b, steer, 1n+s))) == True{} : Bool}:
   match b:
     case True{}:
@@ -73,18 +61,14 @@ def pp.next.at(b: Bool, steer: Bool, +cap: Nat, +s: Nat, +h: List<&2, Nat>, +seg
     case False{}:
       pp.next.go(steer, cap, s, h, seg, rest, ih)
 
-# the bound at the last check
 def pp.long_last(+c2: Nat, +s: Nat, long: {Nat.is_le(c2, Nat.add(1n+s, 0n)) == True{} : Bool}) -> {Nat.is_le(c2, 1n+s) == True{} : Bool}:
   %pp.add_zero(1n+s) : {Nat.is_le(c2, _) == True{} : Bool}
   long
 
-# the bound after one more check
 def pp.long_next(+c2: Nat, +s: Nat, +l: Nat, long: {Nat.is_le(c2, Nat.add(1n+s, 1n+l)) == True{} : Bool}) -> {Nat.is_le(c2, Nat.add(2n+s, l)) == True{} : Bool}:
   %pp.add_succ(s, l) : {Nat.is_le(c2, 1n+_) == True{} : Bool}
   long
 
-# from Go{s}, checks of repeats stop the run once s + their number
-# reaches twice the cap
 def pp.stops(rest: List<&2, List<&2, Nat>>, +seg: List<&2, Nat>, +cap: Nat, +s: Nat, +hist: List<&2, Nat>, r: Pr.Repeats(seg <> rest, hist), long: {Nat.is_le(Nat.add(cap, cap), Nat.add(1n+s, List.length(&2, List<&2, Nat>, rest))) == True{} : Bool}) -> {Pr.Run.stopped(Pr.run(seg <> rest, cap, hist, Pr.Go{s})) == True{} : Bool}:
   match rest:
     case Nil{}:
@@ -101,7 +85,6 @@ def pp.run_stops(+cap: Nat, +s: Nat, +hist: List<&2, Nat>, +seg: List<&2, Nat>, 
   +l = List.length(&2, List<&2, Nat>, segs)
   pp.stops(segs, seg, cap, s, hist, r, LNat.le_trans(Nat.add(cap, cap), 1n+l, Nat.add(1n+s, l), long, LNat.le_add_left(s, l)))
 
-# a stopped verdict is Stop with its count
 def pp.stop_of(g: Pr.Run, e: {Pr.Run.stopped(g) == True{} : Bool}) -> {g == Pr.Stop{Pr.Run.stalls(g)} : Pr.Run}:
   match g:
     case Pr.Go{n}:

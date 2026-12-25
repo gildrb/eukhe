@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW orphan_live_not_due: a live run keeps the
-# invariant that its last exit check was not due (oh.live); on a history
-# and one more event that check is the test on the machine's folds
-# (oh.due_snoc), whose work and absence are the declared ones (oh.busy_eq,
-# oh.absent_eq)
-
 import Base
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan

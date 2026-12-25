@@ -19,7 +19,6 @@ use supervisor::spawn_listening as spawn_supervisor;
 mod command_client;
 type Client = command_client::Client<30, 30>;
 
-/// One faux-engine session script written to disk.
 fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
   let path = dir.join(format!("{name}.json"));
   std::fs::write(
@@ -30,9 +29,6 @@ fn write_faux_script(dir: &Path, name: &str, responses: &Value) -> PathBuf {
   path
 }
 
-/// The kernel cell that calls one host request and records its receipt (or
-/// the failure) on disk for the test to read. Every send cell shares this
-/// recording contract, so a failure is never mistaken for a missing receipt.
 fn host_request_cell(command: &str, payload: &Value, receipt_path: &Path) -> String {
   let payload = payload.to_string();
   format!(
@@ -42,10 +38,6 @@ fn host_request_cell(command: &str, payload: &Value, receipt_path: &Path) -> Str
     )
 }
 
-/// The kernel cell that sends one agent message to the sender's parent and
-/// records the receipt (or the failure) on disk for the test to read. The
-/// kernel's `rlm` name is the namespace object; `host_request` imports
-/// from the runtime module.
 fn send_cell(message: &str, receipt_path: &Path) -> String {
   host_request_cell(
     "agent_message.send",
@@ -65,8 +57,6 @@ struct Session {
   session_id: String,
 }
 
-/// Create the named faux-engine root session through the supervisor; its
-/// session file is the parent edge's key.
 fn create_root_session(
   client: &mut Client,
   name: &str,
@@ -107,9 +97,6 @@ fn create_root_session(
   (session, session_file)
 }
 
-/// Spawn the named RLM child of `parent` through a child registry bound
-/// to it (the construction the parent's worker performs), and wait until
-/// the child's spawn turn answered.
 async fn spawn_child(
   socket: &Path,
   agent_dir: &Path,
@@ -214,7 +201,6 @@ fn wait_idle(client: &mut Client, id: &str, active_session_id: &str) {
   );
 }
 
-/// The session's messages through the supervisor route.
 fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   client.send_command(
     id,
@@ -225,8 +211,6 @@ fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   serde_json::to_string(&response["data"]).expect("messages json")
 }
 
-/// A proof harness: supervisor, the faux root B and its faux child A, a
-/// client.
 struct Messaging {
   dir: tempfile::TempDir,
   daemon: Daemon,
@@ -236,8 +220,6 @@ struct Messaging {
   beta: Session,
 }
 
-/// The receipt the kernel cell recorded for `index`, or the recorded
-/// failure (which fails the test with the traceback).
 fn read_receipt(messaging: &Messaging, index: usize) -> Value {
   let receipt_path = messaging.receipts_dir.join(format!("{index}.json"));
   let error_path = messaging.receipts_dir.join(format!("{index}.error"));
@@ -258,11 +240,6 @@ fn read_receipt(messaging: &Messaging, index: usize) -> Value {
   }
 }
 
-/// The alpha script: the spawn turn's answer, then two full turns (a send
-/// tool call plus the closing text each): the faux provider queues its
-/// responses across the whole session, so the second post-restart turn
-/// consumes the second pair. Each send records its receipt at
-/// `receipts/0.json`.
 fn alpha_responses(receipts_dir: &Path) -> Value {
   let receipt_path = receipts_dir.join("0.json");
   let send = python_tool_call(&send_cell("hello from alpha", &receipt_path));
@@ -275,7 +252,6 @@ fn alpha_responses(receipts_dir: &Path) -> Value {
   ])
 }
 
-/// The alpha script for a peer send to the live `target` session.
 fn peer_responses(receipts_dir: &Path, target: &str) -> Value {
   let receipt_path = receipts_dir.join("0.json");
   let send = python_tool_call(&host_request_cell(
@@ -290,9 +266,6 @@ fn peer_responses(receipts_dir: &Path, target: &str) -> Value {
   ])
 }
 
-/// Spawn the supervisor, the root session B, and its child A. The alpha
-/// script is built after B exists because a peer send targets B's live
-/// session id.
 fn setup_messaging_with(
   alpha_responses: impl FnOnce(&Path, &Session) -> Value,
   beta_responses: &Value,
@@ -305,7 +278,6 @@ fn setup_messaging_with(
 
   let receipts_dir = dir.path().join("receipts");
   std::fs::create_dir_all(&receipts_dir).expect("receipts dir");
-  // One reply per delivered prompt (two turns arrive over the session).
   let beta_path = write_faux_script(dir.path(), "beta", beta_responses);
 
   let receipts = receipts_dir;
@@ -342,8 +314,6 @@ fn setup_messaging() -> Messaging {
   )
 }
 
-/// Verifier 1: a kernel send in child A to its parent delivers straight
-/// through the peer transport into worker B, with the TS sender identity.
 #[test]
 fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
   let messaging = setup_messaging();
@@ -361,11 +331,8 @@ fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
     "report to your parent",
   );
   wait_idle(&mut client, "w1", &alpha.active_session_id);
-  // B runs the delivered prompt.
   wait_idle(&mut client, "w2", &beta.active_session_id);
 
-  // The kernel cell observed the delivery receipt: the TS receipt shape
-  // with the target endpoint and the delivery status.
   let receipt = read_receipt(&messaging, 0);
   assert_eq!(
     receipt["target"]["activeSessionId"], beta.active_session_id,
@@ -381,8 +348,6 @@ fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
     "A's turn finished: {alpha_messages}"
   );
 
-  // B rendered the agent-message prompt exactly once, from the TS sender
-  // identity (the sending session's name, labeled as B's child).
   let beta_messages = messages(&mut client, "gm2", &beta.active_session_id);
   let prompt = "[agent-message from child:alpha]\\n\\nhello from alpha";
   assert_eq!(
@@ -420,16 +385,12 @@ fn worker_to_worker_kernel_send_delivers_over_the_peer_transport() {
     "the card details carry the delivery id: {delivered}"
   );
 
-  // A's closing turn completed too.
   assert!(
     alpha_messages.contains("alpha turn done"),
     "A's turn finished: {alpha_messages}"
   );
 }
 
-/// Verifier 1b: an explicit peer send carries the peer audience through the
-/// ticket and delivery path, and the recipient renders the peer-labeled
-/// sender identity.
 #[test]
 fn peer_audience_delivers_with_peer_label() {
   let messaging = setup_messaging_with(
@@ -485,10 +446,6 @@ fn peer_audience_delivers_with_peer_label() {
   assert_eq!(delivered["details"]["fromRelationship"], "peer");
 }
 
-/// Verifier 2: the previously-hanging client-to-client shape. Both clients
-/// are attached; a kernel send from A into B completes with a receipt, B
-/// renders the prompt once, and the supervisor's route plane stays healthy
-/// (both clients keep getting answers afterwards).
 #[test]
 fn attached_client_to_client_send_completes_without_route_starvation() {
   let messaging = setup_messaging();
@@ -499,7 +456,6 @@ fn attached_client_to_client_send_completes_without_route_starvation() {
     ..
   } = messaging;
 
-  // Two attached clients, one per session.
   let (mut client_a, _hello_a) = Client::connect(socket);
   client_a.send_command(
     "attach-a",
@@ -515,7 +471,6 @@ fn attached_client_to_client_send_completes_without_route_starvation() {
   let attached_b = client_b.read_response("attach-b");
   assert_eq!(attached_b["success"], true, "attach B failed: {attached_b}");
 
-  // The send turn: A's kernel messages B while both clients are attached.
   prompt(
     &mut client_a,
     "p1",
@@ -524,7 +479,6 @@ fn attached_client_to_client_send_completes_without_route_starvation() {
   );
   wait_idle(&mut client_a, "w1", &alpha.active_session_id);
 
-  // B's attached client sees the delivered prompt turn.
   let started = Instant::now();
   let beta_messages = loop {
     assert!(
@@ -546,15 +500,12 @@ fn attached_client_to_client_send_completes_without_route_starvation() {
   );
   assert!(beta_messages.contains("beta reply"), "{beta_messages}");
 
-  // The receipt was observed by A's kernel.
   let receipt = read_receipt(&messaging, 0);
   assert_eq!(
     receipt["target"]["activeSessionId"], beta.active_session_id,
     "receipt observed: {receipt}"
   );
 
-  // No route starvation: both clients keep getting fresh answers, and
-  // events still flow to the attached clients.
   let served_by = Instant::now();
   client_a.send_command(
     "state-a",
@@ -580,9 +531,6 @@ fn attached_client_to_client_send_completes_without_route_starvation() {
   );
 }
 
-/// Verifier 3: a supervisor death mid-conversation does not stop the
-/// workers; after they re-register with the restarted supervisor, the next
-/// kernel send still delivers over the peer transport.
 #[test]
 fn supervisor_death_mid_conversation_still_delivers_after_re_registration() {
   let mut messaging = setup_messaging();
@@ -591,7 +539,6 @@ fn supervisor_death_mid_conversation_still_delivers_after_re_registration() {
   let agent_dir = messaging.dir.path().join("agent");
 
   let (mut client, _hello) = Client::connect(&messaging.socket);
-  // Turn 1 completes before the supervisor dies.
   prompt(&mut client, "p1", &alpha_id, "first message");
   wait_idle(&mut client, "w1", &alpha_id);
   wait_idle(&mut client, "w2", &beta_id);
@@ -603,17 +550,13 @@ fn supervisor_death_mid_conversation_still_delivers_after_re_registration() {
     1
   );
 
-  // kill -9 the supervisor; both workers keep running.
   messaging.daemon.child.kill().expect("kill -9 supervisor");
   let _ = messaging.daemon.child.wait();
 
-  // Restart the supervisor on the same socket and agent dir.
   let daemon = spawn_supervisor(&messaging.socket, &agent_dir);
   messaging.daemon = daemon;
   let (mut client, _hello2) = Client::connect(&messaging.socket);
 
-  // Both workers re-register within a bounded window (the roster and the
-  // worker connections come back with them).
   let started = Instant::now();
   let re_registered = loop {
     assert!(
@@ -640,14 +583,10 @@ fn supervisor_death_mid_conversation_still_delivers_after_re_registration() {
   };
   assert_eq!(re_registered.len(), 2);
 
-  // The next kernel send still delivers: the supervisor link reconnects,
-  // the ticket mints against the rebuilt roster, and B runs the prompt.
   prompt(&mut client, "p2", &alpha_id, "second message");
   wait_idle(&mut client, "w3", &alpha_id);
   wait_idle(&mut client, "w4", &beta_id);
 
-  // The post-restart send observed its own receipt (the script's second
-  // turn rewrites the receipt file).
   let receipt = read_receipt(&messaging, 0);
   assert_eq!(
     receipt["target"]["activeSessionId"], beta_id,

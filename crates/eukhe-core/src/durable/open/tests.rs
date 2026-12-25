@@ -204,7 +204,6 @@ async fn reopening_the_storage_keeps_the_root_and_its_entries() {
   let before = entries(&session).await;
   session.close(cx()).await.expect("close");
 
-  // The reopen asks for nothing: the root keeps its model.
   config.model = None;
   let session = open_session(config, cx()).await.expect("reopen");
   assert_eq!(session.root().id(), root_id);
@@ -420,8 +419,6 @@ async fn a_session_without_a_kernel_creates_a_file_through_the_write_tool() {
   }
   let _env_lock = crate::kernel::bootstrap::KERNEL_ENV_LOCK.lock().await;
   let fixture = fixture();
-  // No interpreter named, no fetched Python, offline: the kernel cannot
-  // start.
   let kernel_dir = fixture.agent_dir.join("no-kernel");
   let _env = [
     EnvVar::set("EUKHE_KERNEL_DIR", Some(kernel_dir.as_os_str())),
@@ -490,7 +487,6 @@ async fn a_remote_model_edits_a_stylesheet_through_the_scrub_without_corrupting_
     serde_json::json!({ "privacy": { "anonymizeRemote": true } }).to_string(),
   )
   .expect("settings");
-  // The faux model behind a remote endpoint.
   let mut provider = fixture.faux.provider.clone();
   let mut remote = fixture.faux.get_model();
   remote.base_url = "https://api.example.com/v1".to_owned();
@@ -509,7 +505,6 @@ async fn a_remote_model_edits_a_stylesheet_through_the_scrub_without_corrupting_
           _options: Option<&eukhe_ai::types::SimpleStreamOptions>,
           _state: &eukhe_ai::providers::faux::FauxProviderState,
           _model: &eukhe_types::pi_ai::Model| {
-      // The model edits rows 1 and 2 as it read them.
       let read = context
         .messages()
         .iter()
@@ -699,7 +694,6 @@ async fn a_bad_models_json_entry_shows_on_the_settings_error_row() {
   let session = open_session(config, cx()).await.expect("open");
   let main = session.main();
   let mut rows = Vec::new();
-  // The settings service submits the row from its own task.
   for _ in 0..500 {
     rows = main
       .entries(ConversationEntryQuery::default(), 1000, None, cx())
@@ -964,8 +958,6 @@ async fn prompt_sections_join_to_the_old_system_prompt() {
         FauxAssistantMessageOptions::default(),
       ))
     })]);
-  // A user rule map in the agent dir: its additions join the cached
-  // prefix for every model.
   std::fs::write(
     fixture.agent_dir.join("model-prompts.toml"),
     "[[rule]]\nmatch = [\"*\"]\nfiles = [\"model.md\"]\n",
@@ -1012,7 +1004,6 @@ async fn prompt_sections_join_to_the_old_system_prompt() {
     rlm_depth: Some(0),
     rlm_parent_agent: None,
     tree: None,
-    // No daemon child host in this fixture.
     daemonless: true,
     generic_mcp_servers: deps.generic_mcp_servers.clone(),
     memory: None,
@@ -1107,8 +1098,6 @@ async fn sessions_in_two_projects_send_one_marked_prompt_prefix() {
   let [(_, _, alpha), (_, _, beta)] = &systems[..] else {
     panic!("two sessions");
   };
-  // Billing, identity, the shared prefix, the project's tail: the prefix
-  // is byte for byte the same block, marked at the same position.
   assert_eq!(alpha[2], beta[2]);
   for (project, cwd, system) in &systems {
     let marked: Vec<usize> = system
@@ -1276,7 +1265,6 @@ async fn jobs_are_state_tree_nodes_the_prompt_shows_and_a_rewind_stops_the_orpha
         FauxAssistantMessageOptions::default(),
       ))
     }),
-    // The turn the reopen's interrupted-job notice wakes.
     answer("noted"),
   ]);
   let mut config = fixture.config(fixture.jsonl());
@@ -1295,7 +1283,6 @@ async fn jobs_are_state_tree_nodes_the_prompt_shows_and_a_rewind_stops_the_orpha
     .unwrap_or_else(PoisonError::into_inner)
     .take()
     .expect("the request was captured");
-  // Last: it comes and goes, after every stable section.
   assert!(
     system.ends_with(
       "\n\n<running-jobs>\n2 background jobs run: bash-kept, bash-orphan.\n</running-jobs>"
@@ -1385,7 +1372,6 @@ async fn a_rewind_keeps_a_job_that_started_before_its_target() {
     },
   );
   job_nodes_become(&session, &["bash-early", "bash-late", "bash-deaf"]).await;
-  // The early node was durable before the job started: before the entry.
   let order = session
     .state_tree()
     .read(|state| {
@@ -1463,7 +1449,6 @@ async fn interrupted_jobs(
 #[tokio::test]
 async fn a_job_cut_by_a_restart_is_reported_interrupted_once() {
   let fixture = fixture();
-  // The turn the notice wakes.
   fixture.faux.set_responses(vec![answer("noted")]);
   let mut config = fixture.config(fixture.jsonl());
   config.model = Some(fixture.model().into());

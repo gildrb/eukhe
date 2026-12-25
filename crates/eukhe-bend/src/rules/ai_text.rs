@@ -1,8 +1,6 @@
 use crate::wire::{read_bool, read_optional_string, read_string, Reader, Writer};
 use crate::Entry;
 
-/// The digits of a Gemini id's major version: the run of ASCII digits
-/// after a leading `gemini-` or `gemini-live-`.
 #[must_use]
 pub fn gemini_major(id: &str) -> Option<String> {
   let mut request = Writer::new();
@@ -10,8 +8,6 @@ pub fn gemini_major(id: &str) -> Option<String> {
   Entry::AiText.evaluate(&mut request, read_optional_string)
 }
 
-/// Whether one `/`-separated part of `text` is an API version: `v`, one or
-/// more digits, then nothing or `beta` and any digits.
 #[must_use]
 pub fn api_version(text: &str) -> bool {
   let mut request = Writer::new();
@@ -19,8 +15,6 @@ pub fn api_version(text: &str) -> bool {
   Entry::AiText.evaluate(&mut request, read_bool)
 }
 
-/// A base64 data URL (`data:<mime>;base64,<data>`, a mime without `;`, data
-/// without a line terminator): its mime and data.
 #[must_use]
 pub fn data_url(text: &str) -> Option<(&str, &str)> {
   let mut request = Writer::new();
@@ -32,8 +26,6 @@ pub fn data_url(text: &str) -> Option<(&str, &str)> {
   Some((&body[..mime_end], data))
 }
 
-/// The first event boundary of an event-stream `buffer` (a line break,
-/// `\r\n` else `\r` or `\n`, right after another): its byte range.
 #[must_use]
 pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
   let mut request = Writer::new();
@@ -46,7 +38,6 @@ pub fn event_boundary(buffer: &str) -> Option<std::ops::Range<usize>> {
   Some(begin..end)
 }
 
-/// `raw` split at each line break (`\r\n` as one, else `\r` or `\n`).
 #[must_use]
 pub fn lines(raw: &str) -> Vec<String> {
   let mut request = Writer::new();
@@ -54,8 +45,6 @@ pub fn lines(raw: &str) -> Vec<String> {
   Entry::AiText.evaluate(&mut request, |reader| reader.list(read_string))
 }
 
-/// The byte offset of char `n` of `text` (its length at `n` = the char
-/// count).
 fn char_offset(text: &str, n: u64) -> Option<usize> {
   let n = usize::try_from(n).ok()?;
   text

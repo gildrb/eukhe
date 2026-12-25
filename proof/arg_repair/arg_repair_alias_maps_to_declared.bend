@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_alias_maps_to_declared
-#
-# PROOF: in a well-formed dialect every alias's canonical name is declared
-# (al.wf, by induction over the aliases); a repaired step's name satisfies
-# the naming facts (sv.step), so an undeclared alias is read as its first
-# canonical name (al.at); by induction over the arguments (al.go) as in
-# arg_repair_never_renames.
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec
@@ -28,7 +20,6 @@ def al.conv(-ps: List<&2, Ar.Prop>, -cl: Bool, -als: List<&2, Ar.KV>, -rs: List<
     case Ar.Rejected{x}:
       {==}
 
-# an alias's canonical name, if any, is declared
 def al.text(m: Maybe<&2, String>, ps: List<&2, Ar.Prop>) -> Bool:
   match m:
     case None{}:
@@ -43,7 +34,6 @@ def al.wf_at(b: Bool, -c: String, -r: Maybe<&2, String>, -ps: List<&2, Ar.Prop>,
     case False{}:
       hr
 
-# in a well-formed dialect, the first alias of k names a declared argument
 def al.wf(+ps: List<&2, Ar.Prop>, +rs: List<&2, Ar.KV>, als: List<&2, Ar.KV>, +k: String, h: {ArgRepair.ar_wf.alias(ps, rs, als) == True{} : Bool}) -> {al.text(Ar.lookup(k, als), ps) == True{} : Bool}:
   match als:
     case Nil{}:

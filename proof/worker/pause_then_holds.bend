@@ -1,16 +1,8 @@
-# eukhe: the proof of LAW pause_then_holds
-#
-# PROOF of LAW pause_then_holds: after the pause the tree is paused; every
-# event that is not a resume or a waking message keeps it paused (pth_step),
-# so it is paused after the quiet events (pth_after, by induction on them);
-# a gate of a paused state holds and parks (pth_gate).
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker
 import ./base.bend as LAWorker
 
-# the events that keep a paused tree paused
 def pth_quiet(e: Wk.Ev) -> Bool:
   match e:
     case Wk.Resume{}:
@@ -48,7 +40,6 @@ def pth_step(m: Wk.Mode, -p: Maybe<&2, Nat>, -k: List<&2, Nat>, -n: Nat, e: Wk.E
     case Wk.Paused{} Wk.End{}:
       {==}
 
-# a paused tree stays paused over quiet events
 def pth_after(h: List<&2, Wk.Ev>, s: Wk.St, q: {Worker.wk_quiet(h) == True{} : Bool}, hm: {Worker.wk_paused(s) == True{} : Bool}) ->
   {Worker.wk_paused(Worker.wk_after(h, s)) == True{} : Bool}:
   match h s:
@@ -69,7 +60,6 @@ def pth_after(h: List<&2, Wk.Ev>, s: Wk.St, q: {Worker.wk_quiet(h) == True{} : B
     case Con{Wk.End{}, r} Wk.St{+m, +p, +k, +n}:
       pth_after(r, Worker.wk_state(Wk.step(Wk.St{m, p, k, n}, Wk.End{})), q, pth_step(m, p, k, n, Wk.End{}, hm, {==}))
 
-# a gate of a paused state holds and parks
 def pth_gate(x: Wk.St, -kind: Nat, -id: Nat, hm: {Worker.wk_paused(x) == True{} : Bool}) ->
   {Wk.step(x, Wk.Gate{kind, id}) == (Worker.wk_held(x, id), Wk.Hold{}) : Wk.St & Wk.Verdict}:
   match x:
@@ -80,7 +70,6 @@ def pth_gate(x: Wk.St, -kind: Nat, -id: Nat, hm: {Worker.wk_paused(x) == True{} 
         case Wk.Paused{}:
           {==}
 
-# a pause pauses any state
 def pth_pause(s: Wk.St) -> {Worker.wk_paused(Worker.wk_state(Wk.step(s, Wk.Pause{}))) == True{} : Bool}:
   match s:
     case Wk.St{m, p, k, n}:

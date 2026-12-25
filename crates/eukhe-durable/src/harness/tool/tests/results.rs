@@ -208,7 +208,6 @@ async fn offers_the_tail_window_with_the_configured_pace_not_a_head_window_and_a
     bytes_per_second: 100.0 * 1024.0,
   })));
   assert!(windows.contains(&None));
-  // 8 bytes written, 8 skipped, then "x\n" dropped by the window: 3 lines, 18 bytes in all.
   let tailed = results(&ran.entries)
     .into_iter()
     .find(|result| result.tool_call_id == "c1")
@@ -290,7 +289,6 @@ async fn turns_a_throw_into_a_tool_error_result_with_the_partial_output() {
   ran.harness.close(context()).await.unwrap();
 }
 
-/// A tool `echo` recording its arguments.
 fn recording_echo(seen: &Arc<Mutex<Vec<PiJsonValue>>>) -> Arc<ToolRegistration> {
   let seen = Arc::clone(seen);
   tool("echo", move |args, _, _| {
@@ -361,7 +359,6 @@ async fn validates_arguments_before_and_after_before_tool_and_applies_blocks_and
     ],
   )
   .await;
-  // Parallel tools append their results in completion order.
   let by_id: BTreeMap<String, (bool, String)> = results(&ran.entries)
     .iter()
     .map(|result| {
@@ -384,8 +381,6 @@ async fn validates_arguments_before_and_after_before_tool_and_applies_blocks_and
   assert_eq!(by_id["ok"], (false, String::new()));
   assert!(by_id["invalid"].0);
   assert!(by_id["invalid"].1.contains("Validation failed"));
-  // The dialect repair reads a number as the declared string, with a
-  // warning, before the first validation.
   assert_eq!(
     by_id["coerced"],
     (
@@ -428,8 +423,6 @@ async fn repairs_arguments_with_prepare_arguments_before_validation_and_a_throwi
           if text == "throw" {
             return Err(SessionError::error("cannot repair"));
           }
-          // An object is no spelling of the declared string, so
-          // the dialect repair leaves it to this repair.
           Ok(match text["n"].as_f64() {
             Some(number) => serde_json::json!({ "text": format!("#{number}") }),
             None => args,
@@ -459,7 +452,6 @@ async fn repairs_arguments_with_prepare_arguments_before_validation_and_a_throwi
   assert_eq!(by_id["fixed"], "");
   assert_eq!(by_id["broken"], harness_error("cannot repair"));
   assert_eq!(locked(&seen), [serde_json::json!({ "text": "#7" })]);
-  // The stored call keeps what the model sent.
   let Some([Message::Assistant(assistant)]) = ran.entries[2].model.as_deref() else {
     panic!("assistant entry without an assistant message");
   };
@@ -690,13 +682,9 @@ async fn chains_after_tool_replacements_and_observes_the_round_with_after_tools(
   ran.harness.close(context()).await.unwrap();
 }
 
-/// What `after_tools` observed: the assistant entry and the result entries.
 type Observed = (EntryId, Vec<EntryId>);
 
-/// A conversation owned by a live task of `root_id` whose definition no
-/// registry holds, so it stays pending.
 async fn task_owned_child(harness: &Harness, root_id: ConversationId) -> Conversation {
-  // An owner task no registered definition takes stays live and pending.
   let owner = define_task(
     TaskDefinition::<JsonValue, JsonValue, JsonValue, ()>::new(
       "test.owner",
@@ -766,7 +754,6 @@ async fn runs_the_hooks_of_the_selected_extensions_a_task_owned_child_copies_its
   });
   setup.registry.install(Arc::clone(&echo)).unwrap();
   setup.registry.install(Arc::clone(&audit)).unwrap();
-  // Audit is installed but not in the default selection.
   setup
     .settings
     .update(|settings| settings.extensions = Some(vec![Arc::clone(&echo)]));
@@ -905,7 +892,6 @@ async fn applies_add_tools_and_terminates_only_when_every_result_of_the_round_as
   );
   let entries = all_entries(&first.root, context()).await.unwrap();
   assert_eq!(entries.last().unwrap().kind, "pi.assistant");
-  // addTools appends to the stored tool array, skipping names it already holds.
   let agent = first
     .harness
     .snapshot(&AGENT_DOC, first.root.id(), context())
@@ -919,8 +905,6 @@ async fn applies_add_tools_and_terminates_only_when_every_result_of_the_round_as
   first.harness.close(context()).await.unwrap();
 }
 
-/// A call rebuilt from its slot after a restart names what its tool's
-/// retention dropped, typed: a tail-retaining tool lost the start.
 #[test]
 fn a_recovered_slot_reports_the_dropped_output_where_the_tool_dropped_it() {
   let slot = crate::harness::live::SlotProgress {

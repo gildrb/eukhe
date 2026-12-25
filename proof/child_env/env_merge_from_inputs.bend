@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW env_merge_from_inputs
-
 import Base
 import ../../bend/child_env.bend as Env
 import ../../laws/child_env.bend as ChildEnv

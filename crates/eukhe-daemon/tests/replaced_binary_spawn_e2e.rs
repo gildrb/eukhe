@@ -20,8 +20,6 @@ fn spawn_supervisor(binary: &Path, socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(
     supervisor_args(daemon_env(&mut command), socket, agent_dir)
       .env_remove("EUKHE_CODING_AGENT_DIR")
-      // A supervisor killed at teardown must not leak its session workers
-      // into later test binaries.
       .env(
         eukhe_daemon::worker::WORKER_SUPERVISOR_LOST_EXIT_MS_ENV,
         "15000",
@@ -43,9 +41,6 @@ fn read_line(reader: &mut BufReader<std::os::unix::net::UnixStream>) -> Value {
   }
 }
 
-/// The supervisor's private copy of the daemon binary: a hard link on the
-/// target filesystem (a copy when the link cannot be made), so replacing it
-/// never touches the cargo-built binary other tests run.
 fn private_binary(dir: &Path) -> PathBuf {
   let bin_dir = dir.join("bin");
   std::fs::create_dir_all(&bin_dir).expect("bin dir");
@@ -73,8 +68,6 @@ fn a_replaced_supervisor_binary_still_launches_workers_of_its_own_build() {
   let socket = dir.path().join("d.sock");
   let _supervisor = spawn_supervisor(&binary, &socket, &agent_dir);
 
-  // Replace the binary under the running supervisor with a different
-  // "build": a worker launched from the path would run it (and exit 97).
   std::fs::remove_file(&binary).expect("unlink the supervisor binary");
   std::fs::write(&binary, "#!/bin/sh\nexit 97\n").expect("write the replacement");
   let mut permissions = std::fs::metadata(&binary)

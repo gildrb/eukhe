@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW retry_wait_jitter_spread
-# The model's step is R2's (LA.rx.wait_of); under it a draw below the step
-# is its own remainder (LA.rx.jit_small).
-
 import Base
 import ../../bend/retry.bend as R
 import ../../laws/retry.bend as Retry

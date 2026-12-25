@@ -11,16 +11,13 @@ use crate::types::{Cursor, Page};
 
 type Sender<T> = oneshot::Sender<SessionResult<T>>;
 
-/// The waiters of one key, by registration ID.
 type WaiterSet<T> = Vec<(u64, Sender<T>)>;
 
 struct WaiterSets<K, T> {
-  /// Insertion-ordered keys (JS `Map` order) with their waiters.
   sets: Vec<(K, WaiterSet<T>)>,
   next: u64,
 }
 
-/// Removes a waiter's registration if its future is dropped before settlement.
 struct WaiterRegistration<K, T>
 where
   K: Clone + Eq + Hash + Send + 'static,
@@ -48,8 +45,6 @@ where
   }
 }
 
-/// Pending waits by key. Each settles once: through `resolve`,
-/// `reject_all`, or cancellation of its context.
 pub(crate) struct Waiters<K, T> {
   inner: Arc<Mutex<WaiterSets<K, T>>>,
 }
@@ -78,8 +73,6 @@ where
     Self::default()
   }
 
-  /// Register a wait for `key` now; the future settles with its value, the
-  /// `reject_all` error, or `cx`'s abort reason.
   pub(crate) fn add(
     &self,
     key: K,
@@ -136,7 +129,6 @@ where
     .right_future()
   }
 
-  /// Keys with pending waiters, in first-registration order.
   pub(crate) fn keys(&self) -> Vec<K> {
     lock(&self.inner)
       .sets
@@ -145,7 +137,6 @@ where
       .collect()
   }
 
-  /// Settle every waiter of `key` with `value`.
   pub(crate) fn resolve(&self, key: &K, value: &T) {
     let set = {
       let mut sets = lock(&self.inner);
@@ -153,28 +144,21 @@ where
       position.map(|position| sets.sets.remove(position).1)
     };
     for (_, sender) in set.unwrap_or_default() {
-      // A waiter whose future was dropped no longer listens.
       let _ = sender.send(Ok(value.clone()));
     }
   }
 
-  /// Reject every pending waiter with `error`.
   pub(crate) fn reject_all(&self, error: &SessionError) {
     let sets = std::mem::take(&mut lock(&self.inner).sets);
     for (_, set) in sets {
       for (_, sender) in set {
-        // A waiter whose future was dropped no longer listens.
         let _ = sender.send(Err(error.clone()));
       }
     }
   }
 }
 
-/// Every item of a paginated scan, in page order.
-///
 /// # Errors
-///
-/// The first failing page's error.
 pub(crate) async fn scan_all<T, F, Fut>(mut scan: F) -> SessionResult<Vec<T>>
 where
   F: FnMut(Option<Cursor>) -> Fut,
@@ -192,8 +176,6 @@ where
   }
 }
 
-/// The error of every operation after the Harness closed: `SessionFailed`
-/// with the cause when it closed because the Session failed.
 pub(crate) fn closed_error(session: &Session) -> SessionError {
   if let Some(cause) = session.failure() {
     SessionError::session_failed(cause)
@@ -202,7 +184,6 @@ pub(crate) fn closed_error(session: &Session) -> SessionError {
   }
 }
 
-/// `Harness is closed`, for a Harness whose Session is already gone.
 pub(crate) fn harness_closed() -> SessionError {
   SessionError::error("Harness is closed")
 }

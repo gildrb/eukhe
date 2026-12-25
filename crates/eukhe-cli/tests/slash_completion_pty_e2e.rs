@@ -15,13 +15,9 @@ use eukhe_tui::interactive::{
 
 const CHILD_SOCKET_ENV: &str = "EUKHE_SLASH_COMPLETION_CHILD_SOCKET";
 
-/// The step treated as not run that the session's ledger holds.
 const EFFECT_ID: &str = "toolu_01AbC";
 const EFFECT_WHAT: &str = "bash: make deploy";
 
-/// The child half: the real interactive loop in terminal mode against the
-/// parent's mock supervisor. Without `CHILD_SOCKET_ENV` it does nothing:
-/// only the parent test drives it.
 #[test]
 fn slash_completion_child_mode() {
   let Ok(socket) = std::env::var(CHILD_SOCKET_ENV) else {
@@ -116,8 +112,6 @@ impl Harness {
       .process_group(0)
       .spawn()
       .expect("spawn child");
-    // The child holds the socket for the whole test; the tree dies
-    // with it at teardown.
     std::mem::forget(dir);
     let master: OwnedFd = pty.master;
     fcntl(master.as_raw_fd(), F_SETFL(OFlag::O_NONBLOCK)).expect("non-blocking pty master");
@@ -129,7 +123,6 @@ impl Harness {
     }
   }
 
-  /// Read the pty until `needle` shows after byte `mark`.
   fn wait_from(&mut self, mark: usize, needle: &str, what: &str) {
     let deadline = Instant::now() + Duration::from_secs(30);
     while !contains(&self.output[mark..], needle.as_bytes()) {
@@ -206,9 +199,6 @@ fn child_options(socket: PathBuf) -> InteractiveOptions {
   }
 }
 
-/// The mock supervisor: the hello, the attach of one session with a
-/// settled exchange and one open effect, and an empty success for every
-/// other command.
 fn serve(listener: &std::os::unix::net::UnixListener) {
   let Ok((stream, _)) = listener.accept() else {
     return;

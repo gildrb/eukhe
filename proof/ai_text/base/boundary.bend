@@ -1,18 +1,9 @@
-# eukhe: lemmas of the R4 proofs (event_boundary): no boundary at a place
-# exactly when the code's length there is 0 (aitb.zero_bnd); two breaks
-# read whole have the code's length of the two (aitb.eq); a length the
-# code finds is two breaks read whole (aitb.bnd_sound); the walk answers
-# the first place with a length (aitb.first, aitb.none, aitb.sound).
-
 import Base
 import ../../../bend/ai_text.bend as T
 import ../../../laws/ai_text.bend as AiText
 import ../../wire/wire_bool_exact.bend as PWireBoolExact
 import ../../model_name/base.bend as LA
 import ./dig.bend as LD
-
-# Nat
-# ---
 
 def aitb.zero(n: Nat) -> Bool:
   match n:
@@ -28,7 +19,6 @@ def aitb.NZ(n: Nat, G: Type) -> Type:
     case 1n+k:
       G
 
-# 0 is no successor
 def aitb.zs(-G: Type, -j: Nat, e: {0n == 1n+j : Nat}) -> G:
   %e : aitb.NZ(_, G)
   Unit{}
@@ -42,9 +32,6 @@ def aitb.zero_t(n: Nat, h: {aitb.zero(n) == True{} : Bool}) -> {n == 0n : Nat}:
 
 def aitb.zero_n(+n: Nat, -G: Type, e: {0n == n : Nat}, nz: {aitb.zero(n) == False{} : Bool}) -> G:
   LA.mnb.absurd(G, Equal.trans(Bool, True{}, aitb.zero(n), False{}, Equal.cong(Nat, Bool, z => aitb.zero(z), 0n, n, e), nz))
-
-# Span
-# ----
 
 def aitb.st(m: Maybe<&2, T.Span>) -> Nat:
   match m:
@@ -67,7 +54,6 @@ def aitb.ln(m: Maybe<&2, T.Span>) -> Nat:
 def aitb.SI(m: Maybe<&2, T.Span>, i: Nat, l: Nat) -> Type:
   Sigma<&1, &1, Nat, k => {m == Some{T.Span{k, l}} : Maybe<&2, T.Span>} & {1n+k == i : Nat}>
 
-# a shifted answer is an answer one char later
 def aitb.shift_inv(m: Maybe<&2, T.Span>, +i: Nat, +l: Nat, h: {T.shift(m) == Some{T.Span{i, l}} : Maybe<&2, T.Span>}) -> aitb.SI(m, i, l):
   match m:
     case None{}:
@@ -77,9 +63,6 @@ def aitb.shift_inv(m: Maybe<&2, T.Span>, +i: Nat, +l: Nat, h: {T.shift(m) == Som
         case T.Span{+i0, +l0}:
           +hh = h
           (i0, (Equal.cong(Nat, Maybe<&2, T.Span>, z => Some{T.Span{i0, z}}, l0, l, Equal.cong(Maybe<&2, T.Span>, Nat, z => aitb.ln(z), Some{T.Span{1n+i0, l0}}, Some{T.Span{i, l}}, hh)), Equal.cong(Maybe<&2, T.Span>, Nat, z => aitb.st(z), Some{T.Span{1n+i0, l0}}, Some{T.Span{i, l}}, hh)))
-
-# No boundary here, length 0
-# --------------------------
 
 def aitb.z6(b: Bool, k: Nat) -> {aitb.zero(T.bnd.second(1n+k, T.brk.lf(b))) == False{} : Bool}:
   match b:
@@ -139,7 +122,6 @@ def aitb.z1(cr: Bool, lf: Bool, t: String) -> {aitb.zero(T.bnd.at(cr, lf, t)) ==
         case False{}:
           {==}
 
-# the code's length at u is 0 exactly when no boundary starts at u
 def aitb.zero_bnd(u: String) -> {aitb.zero(T.bnd(u)) == Bool.not(AiText.sp_bnd_at(u)) : Bool}:
   match u:
     case SNil{}:
@@ -149,12 +131,8 @@ def aitb.zero_bnd(u: String) -> {aitb.zero(T.bnd(u)) == Bool.not(AiText.sp_bnd_a
         case Chr{+xc}:
           aitb.z1(U32.is_eq(xc, 13), U32.is_eq(xc, 10), t)
 
-# no boundary starts at u: the code's length there is 0
 def aitb.no_bnd(+u: String, h: {Bool.not(AiText.sp_bnd_at(u)) == True{} : Bool}) -> {T.bnd(u) == 0n : Nat}:
   aitb.zero_t(T.bnd(u), Equal.trans(Bool, aitb.zero(T.bnd(u)), Bool.not(AiText.sp_bnd_at(u)), True{}, aitb.zero_bnd(u), h))
-
-# Two breaks read whole: their length
-# -----------------------------------
 
 def aitb.lf_one(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {T.brk.lf(b) == 1n : Nat}:
   match b:
@@ -163,7 +141,6 @@ def aitb.lf_one(b: Bool, h: {Bool.not(b) == True{} : Bool}) -> {T.brk.lf(b) == 1
     case False{}:
       {==}
 
-# after a `\r`, no `\n`: the break is `\r` alone
 def aitb.brk_cr_one(r: String, h: {AiText.sp_no_lf(r) == True{} : Bool}) -> {T.brk.cr(r) == 1n : Nat}:
   match r:
     case SNil{}:
@@ -173,8 +150,6 @@ def aitb.brk_cr_one(r: String, h: {AiText.sp_no_lf(r) == True{} : Bool}) -> {T.b
         case Chr{+yc}:
           aitb.lf_one(U32.is_eq(yc, 10), h)
 
-# two breaks read whole, at the start of a text: the code's length is the
-# length of the two
 def aitb.eq(j1: Nat, j2: Nat, +r: String, hw1: {AiText.sp_whole(j1, String.append(AiText.sp_brk(j2), r)) == True{} : Bool}, hw2: {AiText.sp_whole(j2, r) == True{} : Bool}) -> {T.bnd(String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r))) == AiText.sp_span_len(j1, j2) : Nat}:
   match j1:
     case 0n:
@@ -202,7 +177,6 @@ def aitb.eq(j1: Nat, j2: Nat, +r: String, hw1: {AiText.sp_whole(j1, String.appen
         case 2n+k:
           {==}
 
-# the length of two breaks is not 0
 def aitb.span_nz(j1: Nat, -j2: Nat) -> {aitb.zero(AiText.sp_span_len(j1, j2)) == False{} : Bool}:
   match j1:
     case 0n:
@@ -211,9 +185,6 @@ def aitb.span_nz(j1: Nat, -j2: Nat) -> {aitb.zero(AiText.sp_span_len(j1, j2)) ==
       {==}
     case 2n+k:
       {==}
-
-# A length is two breaks read whole
-# ---------------------------------
 
 def aitb.KS(w: String, n: Nat) -> Type:
   Sigma<&1, &1, Nat, j => Sigma<&1, &1, String, r => {w == String.append(AiText.sp_brk(j), r) : String} & ({AiText.sp_whole(j, r) == True{} : Bool} & {String.length(AiText.sp_brk(j)) == n : Nat})>>
@@ -242,7 +213,6 @@ def aitb.brk_at_s(cr: Bool, lf: Bool, +xc: U32, +t: String, -k: Nat, ecr: {U32.i
         case False{}:
           aitb.zs(aitb.KS(SCon{Chr{xc}, t}, 1n+k), k, e)
 
-# a break the code finds at the start of w, read whole, and its length
 def aitb.brk_sound(w: String, -k: Nat, e: {T.brk(w) == 1n+k : Nat}) -> aitb.KS(w, 1n+k):
   match w:
     case SNil{}:
@@ -265,13 +235,11 @@ def aitb.second_inv(-k0: Nat, n: Nat, -j: Nat, e: {T.bnd.second(1n+k0, n) == 1n+
 def aitb.BS(u: String, n: Nat) -> Type:
   Sigma<&1, &1, Nat, j1 => Sigma<&1, &1, Nat, j2 => Sigma<&1, &1, String, r => {u == String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r)) : String} & ({AiText.sp_whole(j1, String.append(AiText.sp_brk(j2), r)) == True{} : Bool} & ({AiText.sp_whole(j2, r) == True{} : Bool} & {AiText.sp_span_len(j1, j2) == n : Nat}))>>>
 
-# the first break is `\r\n`
 def aitb.fin_crlf(-xc: U32, -yc: U32, +w: String, -j: Nat, -k: Nat, ex: {SCon{Chr{xc}, SCon{Chr{yc}, w}} == SCon{Chr{13}, SCon{Chr{10}, w}} : String}, es: {Nat.add(2n, 1n+k) == 1n+j : Nat}, ks: aitb.KS(w, 1n+k)) -> aitb.BS(SCon{Chr{xc}, SCon{Chr{yc}, w}}, 1n+j):
   (+j2, (+r, (ew, (w2, el)))) = ks
   +y = String.append(AiText.sp_brk(j2), r)
   (0n, (j2, (r, (Equal.trans(String, SCon{Chr{xc}, SCon{Chr{yc}, w}}, SCon{Chr{13}, SCon{Chr{10}, w}}, SCon{Chr{13}, SCon{Chr{10}, y}}, ex, Equal.cong(String, String, z => SCon{Chr{13}, SCon{Chr{10}, z}}, w, y, ew)), ({==}, (w2, Equal.trans(Nat, Nat.add(2n, String.length(AiText.sp_brk(j2))), Nat.add(2n, 1n+k), 1n+j, Equal.cong(Nat, Nat, z => Nat.add(2n, z), String.length(AiText.sp_brk(j2)), 1n+k, el), es)))))))
 
-# the first break is one char c (13 `\r` or 10 `\n`), kind j1
 def aitb.fin_one(+j1: Nat, -xc: U32, +c: U32, +w: String, -j: Nat, -k: Nat, ex: {SCon{Chr{xc}, w} == SCon{Chr{c}, w} : String}, eh: {String.append(AiText.sp_brk(j1), w) == SCon{Chr{c}, w} : String}, ew1: @y: String -> {w == y : String} -> {AiText.sp_whole(j1, y) == True{} : Bool}, el1: {String.length(AiText.sp_brk(j1)) == 1n : Nat}, es: {Nat.add(1n, 1n+k) == 1n+j : Nat}, ks: aitb.KS(w, 1n+k)) -> aitb.BS(SCon{Chr{xc}, w}, 1n+j):
   (+j2, (+r, (ew, (w2, el)))) = ks
   +y = String.append(AiText.sp_brk(j2), r)
@@ -286,8 +254,6 @@ def aitb.fin_sv2(-xc: U32, -yc: U32, +w: String, -j: Nat, ex: {SCon{Chr{xc}, SCo
   (+k, (ek, es)) = sv
   aitb.fin_crlf(xc, yc, w, j, k, ex, es, aitb.brk_sound(w, k, ek))
 
-# after `\r`, a char other than `\n`: the text after the `\r` is read
-# whole as `\r`
 def aitb.whole_cr(+yc: U32, -w: String, eb: {U32.is_eq(yc, 10) == False{} : Bool}, +y: String, e: {SCon{Chr{yc}, w} == y : String}) -> {AiText.sp_whole(1n, y) == True{} : Bool}:
   Equal.trans(Bool, AiText.sp_no_lf(y), AiText.sp_no_lf(SCon{Chr{yc}, w}), True{}, Equal.cong(String, Bool, z => AiText.sp_no_lf(z), y, SCon{Chr{yc}, w}, Equal.sym(String, SCon{Chr{yc}, w}, y, e)), LA.mnb.not_f(U32.is_eq(yc, 10), eb))
 
@@ -316,7 +282,6 @@ def aitb.bnd_at_s(cr: Bool, lf: Bool, +xc: U32, +t: String, -j: Nat, ecr: {U32.i
         case False{}:
           aitb.zs(aitb.BS(SCon{Chr{xc}, t}, 1n+j), j, e)
 
-# a length the code finds at the start of u: two breaks read whole there
 def aitb.bnd_sound(u: String, -j: Nat, e: {T.bnd(u) == 1n+j : Nat}) -> aitb.BS(u, 1n+j):
   match u:
     case SNil{}:
@@ -325,9 +290,6 @@ def aitb.bnd_sound(u: String, -j: Nat, e: {T.bnd(u) == 1n+j : Nat}) -> aitb.BS(u
       match x:
         case Chr{+xc}:
           aitb.bnd_at_s(U32.is_eq(xc, 13), U32.is_eq(xc, 10), xc, t, j, {==}, {==}, e)
-
-# The walk
-# --------
 
 def aitb.miss(b: Nat, rest: Unit -> Maybe<&2, T.Span>, eb: {b == 0n : Nat}) -> {T.boundary.at(b, rest) == T.shift(rest(Unit{})) : Maybe<&2, T.Span>}:
   match b:
@@ -350,7 +312,6 @@ def aitb.hit_str(u: String, +n: Nat, eu: {T.bnd(u) == n : Nat}, nz: {aitb.zero(n
     case SCon{+x, +t}:
       aitb.hit(T.bnd(SCon{x, t}), v => T.event_boundary(t), n, eu, nz)
 
-# no boundary before two breaks read whole: the walk answers them
 def aitb.first(a: String, +j1: Nat, +j2: Nat, +r: String, hw1: {AiText.sp_whole(j1, String.append(AiText.sp_brk(j2), r)) == True{} : Bool}, hw2: {AiText.sp_whole(j2, r) == True{} : Bool}, ha: {AiText.sp_clear(a, String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r))) == True{} : Bool}) -> {T.event_boundary(String.append(a, String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r)))) == Some{T.Span{String.length(a), AiText.sp_span_len(j1, j2)}} : Maybe<&2, T.Span>}:
   match a:
     case SNil{}:
@@ -362,7 +323,6 @@ def aitb.first(a: String, +j1: Nat, +j2: Nat, +r: String, hw1: {AiText.sp_whole(
       +n = AiText.sp_span_len(j1, j2)
       Equal.trans(Maybe<&2, T.Span>, T.event_boundary(SCon{x, u}), T.shift(T.event_boundary(u)), Some{T.Span{1n+String.length(rest), n}}, aitb.miss(T.bnd(SCon{x, u}), v => T.event_boundary(u), aitb.no_bnd(SCon{x, u}, LA.mnb.and_l(Bool.not(AiText.sp_bnd_at(SCon{x, u})), AiText.sp_clear(rest, X), hh))), Equal.cong(Maybe<&2, T.Span>, Maybe<&2, T.Span>, z => T.shift(z), T.event_boundary(u), Some{T.Span{String.length(rest), n}}, aitb.first(rest, j1, j2, r, hw1, hw2, LA.mnb.and_r(Bool.not(AiText.sp_bnd_at(SCon{x, u})), AiText.sp_clear(rest, X), hh))))
 
-# no boundary at any place: the walk answers none
 def aitb.none(s: String, h: {AiText.sp_clear(s, "") == True{} : Bool}) -> {T.event_boundary(s) == None{} : Maybe<&2, T.Span>}:
   match s:
     case SNil{}:
@@ -400,7 +360,6 @@ def aitb.sound_at(b: Nat, +x: Char, +t: String, +i: Nat, +l: Nat, eb: {T.bnd(SCo
     case 1n+j:
       aitb.hit_fin(SCon{x, t}, j, i, l, h, aitb.bnd_sound(SCon{x, t}, j, eb))
 
-# an answer of the walk: the first place with two breaks read whole
 def aitb.sound(s: String, +i: Nat, +l: Nat, h: {T.event_boundary(s) == Some{T.Span{i, l}} : Maybe<&2, T.Span>}) -> aitb.GS(s, i, l):
   match s:
     case SNil{}:
@@ -411,7 +370,6 @@ def aitb.sound(s: String, +i: Nat, +l: Nat, h: {T.event_boundary(s) == Some{T.Sp
 def aitb.pair(+a: Nat, +b: Nat, +c: Nat, -d: Nat, e1: {a == c : Nat}, e2: {b == d : Nat}) -> {(a, b) == (c, d) : Nat & Nat}:
   Equal.trans(Nat & Nat, (a, b), (c, b), (c, d), Equal.cong(Nat, Nat & Nat, z => (z, b), a, c, e1), Equal.cong(Nat, Nat & Nat, z => (c, z), b, d, e2))
 
-# the answer of the sound walk, start and length as one pair
 def aitb.fin_law(-s: String, +i: Nat, -l: Nat, gs: aitb.GS(s, i, l)) -> Sigma<&1, &1, String, a => Sigma<&1, &1, Nat, j1 => Sigma<&1, &1, Nat, j2 => Sigma<&1, &1, String, r => {s == String.append(a, String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r))) : String} & ({AiText.sp_whole(j1, String.append(AiText.sp_brk(j2), r)) == True{} : Bool} & ({AiText.sp_whole(j2, r) == True{} : Bool} & ({AiText.sp_clear(a, String.append(AiText.sp_brk(j1), String.append(AiText.sp_brk(j2), r))) == True{} : Bool} & {(String.length(a), AiText.sp_span_len(j1, j2)) == (i, l) : Nat & Nat})))>>>>:
   (+a, (+j1, (+j2, (+r, (e, (w1, (w2, (cl, (ea, el))))))))) = gs
   (a, (j1, (j2, (r, (e, (w1, (w2, (cl, aitb.pair(String.length(a), AiText.sp_span_len(j1, j2), i, l, ea, el)))))))))

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW autoresearch_entry_answers
-
 import Base
 import ../../bend/ffi_autoresearch.bend as FAr
 import ../../laws/autoresearch/entry.bend as AutoresearchEntry

@@ -8,16 +8,12 @@ use futures::FutureExt;
 use crate::callback::Outcome;
 use crate::error::{report_uncaught, ChordError, ErrorReporter};
 
-/// A started JS promise: cloneable and awaitable by many callers.
 pub(crate) type Task = Shared<BoxFuture<'static, Result<(), ChordError>>>;
 
-/// An already settled [`Task`].
 pub(crate) fn ready_task(result: Result<(), ChordError>) -> Task {
   futures::future::ready(result).boxed().shared()
 }
 
-/// Poll `future` once on the calling thread with a no-op waker, the way a
-/// JS engine runs an async function up to its first suspension.
 fn poll_once<F>(future: &mut Pin<Box<F>>) -> Poll<F::Output>
 where
   F: Future,
@@ -26,10 +22,6 @@ where
   future.as_mut().poll(&mut context)
 }
 
-/// Start `future` like a JS async function call.
-///
-/// Without a Tokio runtime a future that suspends cannot continue; the task
-/// then fails with an error saying so instead of panicking.
 pub(crate) fn spawn_eager<F>(future: F) -> Task
 where
   F: Future<Output = Result<(), ChordError>> + Send + 'static,
@@ -51,7 +43,6 @@ where
   .shared()
 }
 
-/// Await `future` in the background like a `void promise.catch(report)`.
 pub(crate) fn spawn_detached<F>(future: F)
 where
   F: Future<Output = ()> + Send + 'static,
@@ -67,8 +58,6 @@ where
   drop(runtime.spawn(future));
 }
 
-/// Settle a callback outcome in the background, reporting a failure.
-/// A synchronous failure is reported before this returns.
 pub(crate) fn settle_detached(outcome: Outcome, report: ErrorReporter) {
   match outcome {
     Outcome::Done => {}
@@ -81,9 +70,6 @@ pub(crate) fn settle_detached(outcome: Outcome, report: ErrorReporter) {
   }
 }
 
-/// Yield once, like the microtask turn after a JS `await` of a settled
-/// promise. Code that continues after a JS `await` never runs in the same
-/// synchronous turn as its caller; this keeps that ordering observable.
 pub(crate) async fn microtask() {
   let mut yielded = false;
   std::future::poll_fn(|context| {

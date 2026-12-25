@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW dir_ffi_answers_spelled
-#
-# PROOF: the spelled request is the entry's own encoding of it, and so is
-# the spelled reply (pds.req, pds.loop); on that encoding the entry answers
-# the loop after the model's tick (dir_ffi_is_tick).
-
 import Base
 import ../../bend/director.bend as Dr
 import ../../bend/ffi_director.bend as FDr

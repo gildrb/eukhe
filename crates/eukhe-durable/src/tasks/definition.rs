@@ -15,15 +15,10 @@ use serde::Serialize;
 use super::runtime::{schedule, RunningTask, TaskRuntime, TaskRuntimeBackend};
 use crate::session::{SessionError, SessionResult, TaskDefinitionRef};
 
-/// Bounds of every typed task parameter: input, checkpoint, and result are
-/// JSON-serializable values shared across invocations.
 pub trait TaskValue: Serialize + DeserializeOwned + Send + Sync + 'static {}
 
 impl<T: Serialize + DeserializeOwned + Send + Sync + 'static> TaskValue for T {}
 
-/// Runs one checkpoint phase (TS `PhaseHandler`). It must commit a changed
-/// checkpoint or a terminal outcome through `runtime.commit()`; returning
-/// without durable progress faults the task.
 pub type PhaseHandler<I, S, R, H> = Arc<
   dyn Fn(
       RunningTask<I, S, R>,
@@ -34,28 +29,17 @@ pub type PhaseHandler<I, S, R, H> = Arc<
     + Sync,
 >;
 
-/// First durable checkpoint for a newly created task.
 pub type TaskInitial<I, S> = Arc<dyn Fn(&I) -> SessionResult<S> + Send + Sync>;
 
-/// Converts a record stored by any older supported version:
-/// `(input, checkpoint, from_version)`.
 pub type TaskMigrate<I, S> =
   Arc<dyn Fn(&JsonValue, &JsonValue, u64) -> SessionResult<Migrated<I, S>> + Send + Sync>;
 
-/// Result of a task migration.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Migrated<I = JsonValue, S = JsonValue> {
   pub input: I,
   pub checkpoint: S,
 }
 
-/// Executable durable state machine definition, registered in the registry
-/// by `name` (TS `TaskDefinition<I, S, R, H>`).
-///
-/// Built with [`TaskDefinition::new`] and [`TaskDefinition::phase`]. The phase
-/// map is keyed by the checkpoint's `phase` field; a handler receives the
-/// whole typed checkpoint (Rust has no per-phase narrowing). `H` is the hook
-/// handler set of this task (TS `hooks?: H`, which is type-only).
 pub struct TaskDefinition<I, S, R, H> {
   name: String,
   version: u64,
@@ -81,8 +65,6 @@ where
   R: TaskValue,
   H: Send + Sync + 'static,
 {
-  /// A definition without phases. `abort` runs in a fresh invocation after
-  /// an abort mark and must commit a terminal outcome.
   pub fn new<Init, Abort, Fut>(
     name: impl Into<String>,
     version: u64,
@@ -106,7 +88,6 @@ where
     }
   }
 
-  /// Add (or replace) the handler of checkpoints whose `phase` is `phase`.
   #[must_use]
   pub fn phase<F, Fut>(mut self, phase: impl Into<String>, handler: F) -> Self
   where
@@ -117,7 +98,6 @@ where
     self
   }
 
-  /// Convert records stored by older versions; runs at reservation.
   #[must_use]
   pub fn migrate<F>(mut self, migrate: F) -> Self
   where
@@ -127,28 +107,21 @@ where
     self
   }
 
-  /// Registered task kind persisted in `TaskRecord.kind`.
   #[must_use]
   pub fn name(&self) -> &str {
     &self.name
   }
 
-  /// Definition version persisted with live input and checkpoints.
   #[must_use]
   pub fn version(&self) -> u64 {
     self.version
   }
 
-  /// The first checkpoint of a task created with `input`.
-  ///
   /// # Errors
-  ///
-  /// The definition's own failure.
   pub fn initial(&self, input: &I) -> SessionResult<S> {
     (self.initial)(input)
   }
 
-  /// Whether the definition converts older records.
   #[must_use]
   pub fn has_migrate(&self) -> bool {
     self.migrate.is_some()
@@ -176,8 +149,6 @@ impl<I, S, R, H> fmt::Debug for TaskDefinition<I, S, R, H> {
   }
 }
 
-/// Typed executable task definition (TS `Task<I, S, R, H>`). Clones share
-/// the definition, so an erased [`AnyTask`] keeps its identity.
 pub struct Task<I, S, R, H> {
   definition: Arc<TaskDefinition<I, S, R, H>>,
 }
@@ -199,8 +170,6 @@ impl<I, S, R, H> fmt::Debug for Task<I, S, R, H> {
   }
 }
 
-/// Define an executable task. Register it in the registry so a Harness can
-/// run tasks of its kind.
 #[must_use]
 pub fn define_task<I, S, R, H>(definition: TaskDefinition<I, S, R, H>) -> Task<I, S, R, H>
 where
@@ -221,19 +190,16 @@ where
   R: TaskValue,
   H: Send + Sync + 'static,
 {
-  /// The typed definition.
   #[must_use]
   pub fn definition(&self) -> &TaskDefinition<I, S, R, H> {
     &self.definition
   }
 
-  /// The erased definition the registry and scheduler use; same identity.
   #[must_use]
   pub fn erase(&self) -> AnyTask {
     AnyTask(Arc::clone(&self.definition) as Arc<dyn ErasedTaskDefinition>)
   }
 
-  /// The definition as `tx.create_task()` takes it.
   #[must_use]
   pub fn as_definition_ref(&self) -> Arc<dyn TaskDefinitionRef> {
     Arc::clone(&self.definition) as Arc<dyn TaskDefinitionRef>
@@ -252,20 +218,9 @@ where
   }
 }
 
-/// Erased executable task definition stored in the registry and run by the
-/// scheduler over JSON input, checkpoint, and result (TS
-/// `AnyTask.definition`).
-///
-/// Implemented for every [`TaskDefinition`]; decoding the stored JSON into
-/// the typed values happens per call, and a decode failure rejects with
-/// [`SessionError::Json`].
 pub trait ErasedTaskDefinition: TaskDefinitionRef + Any {
-  /// Whether a handler exists for checkpoints of phase `phase`.
   fn has_phase(&self, phase: &str) -> bool;
 
-  /// Run the handler of `task.checkpoint.phase`. A checkpoint whose phase
-  /// has no handler rejects with the `TypeError` V8 raises for the TS call
-  /// `erased(...).phases[checkpoint.phase](...)`.
   fn run_phase(
     &self,
     task: RunningTask,
@@ -273,7 +228,6 @@ pub trait ErasedTaskDefinition: TaskDefinitionRef + Any {
     cx: Context,
   ) -> BoxFuture<'static, SessionResult<()>>;
 
-  /// Run the abort handler.
   fn run_abort(
     &self,
     task: RunningTask,
@@ -281,11 +235,8 @@ pub trait ErasedTaskDefinition: TaskDefinitionRef + Any {
     cx: Context,
   ) -> BoxFuture<'static, SessionResult<()>>;
 
-  /// TS `definition.migrate !== undefined`.
   fn has_migrate(&self) -> bool;
 
-  /// Convert a stored record of `from_version`; `None` without `migrate`.
-  /// The output is already encoded (TS `copyJson`).
   fn migrate(
     &self,
     input: &JsonValue,
@@ -376,49 +327,40 @@ where
   }
 }
 
-/// Erased executable task definition stored in the registry (TS `AnyTask`).
-/// Equality is identity: two erasures of one [`Task`] are equal.
 #[derive(Clone)]
 pub struct AnyTask(Arc<dyn ErasedTaskDefinition>);
 
 impl AnyTask {
-  /// Wrap an erased definition.
   #[must_use]
   pub fn new(definition: Arc<dyn ErasedTaskDefinition>) -> Self {
     Self(definition)
   }
 
-  /// Registered task kind.
   #[must_use]
   pub fn name(&self) -> &str {
     self.0.name()
   }
 
-  /// Definition version.
   #[must_use]
   pub fn version(&self) -> u64 {
     self.0.version()
   }
 
-  /// The erased definition.
   #[must_use]
   pub fn definition(&self) -> &Arc<dyn ErasedTaskDefinition> {
     &self.0
   }
 
-  /// The definition as `tx.create_task()` takes it.
   #[must_use]
   pub fn as_definition_ref(&self) -> Arc<dyn TaskDefinitionRef> {
     Arc::clone(&self.0) as Arc<dyn TaskDefinitionRef>
   }
 
-  /// Whether both are the same definition object.
   #[must_use]
   pub fn ptr_eq(a: &AnyTask, b: &AnyTask) -> bool {
     std::ptr::addr_eq(Arc::as_ptr(&a.0), Arc::as_ptr(&b.0))
   }
 
-  /// The typed task when the definition has these parameters.
   #[must_use]
   pub fn downcast<I, S, R, H>(&self) -> Option<Task<I, S, R, H>>
   where

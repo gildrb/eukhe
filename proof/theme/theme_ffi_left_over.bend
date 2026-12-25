@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_ffi_left_over
-# The request reads back whole and leaves the input after it
-# (LTTrip.tt.req); the entry's end check finds that input and refuses.
-
 import Base
 import ../../bend/ffi_theme.bend as FTh
 import ../../laws/theme.bend as Theme

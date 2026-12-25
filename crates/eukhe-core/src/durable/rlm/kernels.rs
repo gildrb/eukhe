@@ -26,36 +26,26 @@ use crate::kernel::state_snapshot::{
 use crate::kernel::transport::KernelTransport;
 use crate::mcp::McpServerConfig;
 
-/// Bound on the background MCP settle after a prewarm boot (one wedged
-/// server must not keep the settle task alive forever).
 const MCP_SETTLE_PER_SERVER_TIMEOUT_MS: u64 = 10_000;
 
 fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The kernel of one conversation and the boot notices it still owes.
 #[derive(Clone)]
 pub(crate) struct ConversationKernel {
   pub(crate) provisioner: IpythonKernelProvisioner,
   notices: Arc<Mutex<Vec<CustomNotice>>>,
-  /// Where the provisioner writes its namespace snapshot: the directory
-  /// of the conversation that created it (a kernel moved to another
-  /// conversation keeps writing there until it is disposed).
   pub(crate) snapshot_dir: Option<PathBuf>,
-  /// The cells of this kernel whose calls detached (ADR 0010).
   pub(crate) jobs: Arc<CellJobs>,
 }
 
 impl ConversationKernel {
-  /// Take the boot notices not delivered yet (each is delivered once).
   pub(crate) fn take_notices(&self) -> Vec<CustomNotice> {
     std::mem::take(&mut *lock(&self.notices))
   }
 }
 
-/// The `ipython_state_restored` row for a boot that lost state; `None`
-/// for a full revival (`state_restore_notice::notice_content`).
 fn restored_notice(result: &RestoreResult) -> Option<CustomNotice> {
   let text = state_restore_notice::notice_content(result)?;
   Some(CustomNotice::new(
@@ -66,12 +56,6 @@ fn restored_notice(result: &RestoreResult) -> Option<CustomNotice> {
   ))
 }
 
-/// What the session adds to the environment of its kernels and of the
-/// `bash` tool's external steps: the agent dir, the chat-memory flag (a
-/// chat-memory session remembers through the chat: the kernel's
-/// `rlm.harness` holds tools only), and, in a child's isolated copy, the
-/// mise trust its parent's workspace has
-/// ([`crate::child_workspace::tool_env`]).
 pub(crate) fn session_env(deps: &HostDeps) -> HashMap<String, String> {
   let mut env = HashMap::with_capacity(3);
   env.insert(
@@ -87,15 +71,12 @@ pub(crate) fn session_env(deps: &HostDeps) -> HashMap<String, String> {
   env
 }
 
-/// The per-conversation kernels of one session.
 pub(crate) struct KernelPool {
   deps: Weak<HostDeps>,
   kernels: Mutex<HashMap<ConversationId, ConversationKernel>>,
 }
 
 impl KernelPool {
-  /// The pool of the session `deps`; snapshot directories an older Eukhe
-  /// kept in the storage move to the work root first.
   pub(crate) fn new(deps: &Arc<HostDeps>) -> Self {
     if let Some(storage) = &deps.storage_dir {
       if let Err(error) = move_storage_snapshots(&deps.agent_dir, storage) {
@@ -112,26 +93,16 @@ impl KernelPool {
     }
   }
 
-  /// The snapshot directory of `conversation_id`'s kernel (its
-  /// `kernel-state.dill`, manifest and stderr log), in the work root;
-  /// `None` for memory storage (nothing to revive from).
   pub(crate) fn snapshot_dir(deps: &HostDeps, conversation_id: ConversationId) -> Option<PathBuf> {
     let storage = deps.storage_dir.as_ref()?;
     session_snapshots_dir(&deps.agent_dir, storage).map(|dir| dir.join(conversation_id.to_string()))
   }
 
-  /// The kernel of `conversation_id` when one was created (never creates
-  /// or boots one).
   pub(crate) fn existing(&self, conversation_id: ConversationId) -> Option<ConversationKernel> {
     lock(&self.kernels).get(&conversation_id).cloned()
   }
 
-  /// The kernel of `conversation_id`, created (not booted) on first use in
-  /// `cwd`.
-  ///
   /// # Errors
-  ///
-  /// The session closed, or the snapshot directory cannot be created.
   pub(crate) fn kernel(
     &self,
     conversation_id: ConversationId,
@@ -232,13 +203,6 @@ impl KernelPool {
     Ok(kernel)
   }
 
-  /// Boot `conversation_id`'s kernel in the background when the session
-  /// asks for a prewarm ([`HostDeps::prewarm_kernel`], top-level sessions
-  /// only: the TS `prewarmIpythonKernel && rlmDepth === 0` gate) or its
-  /// snapshot exists (a resumed session revives its namespace before the
-  /// first turn, at any depth), then settle the generic MCP servers and
-  /// hand the boot notices to the conversation as write submissions
-  /// (placed at once when idle, otherwise at the next boundary).
   pub(crate) fn prewarm(self: &Arc<Self>, conversation_id: ConversationId) {
     let Some(deps) = self.deps.upgrade() else {
       return;
@@ -256,7 +220,6 @@ impl KernelPool {
     let harness = deps.harness.clone();
     drop(deps);
     tokio::spawn(async move {
-      // A failed boot surfaces on the next python call's ensure().
       if kernel.provisioner.ensure(None, None).await.is_err() {
         return;
       }
@@ -276,8 +239,6 @@ impl KernelPool {
     });
   }
 
-  /// Dispose every kernel, flushing a final namespace snapshot (session
-  /// close).
   pub(crate) async fn dispose_all(&self) {
     let kernels: Vec<(ConversationId, ConversationKernel)> = lock(&self.kernels).drain().collect();
     for (conversation_id, kernel) in kernels {
@@ -285,13 +246,6 @@ impl KernelPool {
     }
   }
 
-  /// Dispose `conversation_id`'s kernel, flushing a namespace snapshot
-  /// first (TS #2483's settled-child release: a parent-owned child that
-  /// parks releases its kernel; the conversation's next kernel use
-  /// revives it from the snapshot). `false` when the conversation had no
-  /// kernel. Best-effort like the pool's close: a failed dispose leaves
-  /// nothing behind (the entry is gone either way, so a later use boots
-  /// fresh).
   pub(crate) async fn release(&self, conversation_id: ConversationId) -> bool {
     let Some(kernel) = lock(&self.kernels).remove(&conversation_id) else {
       return false;
@@ -300,11 +254,6 @@ impl KernelPool {
     true
   }
 
-  /// Move `from`'s kernel onto `to`, process and namespace intact (the
-  /// session's main conversation moved between them). A kernel `to`
-  /// already had is disposed without a snapshot: the moved kernel's
-  /// namespace is the conversation's now. `false` when `from` had no
-  /// kernel.
   pub(crate) async fn transfer(&self, from: ConversationId, to: ConversationId) -> bool {
     if from == to {
       return lock(&self.kernels).contains_key(&from);
@@ -329,11 +278,6 @@ impl KernelPool {
   }
 }
 
-/// Dispose `kernel`, held under `conversation_id`, with a final namespace
-/// snapshot, and move that snapshot into `conversation_id`'s directory when
-/// the kernel was created by another conversation (the next kernel of
-/// `conversation_id` revives it; the creator's directory keeps nothing of
-/// it).
 async fn dispose(conversation_id: ConversationId, kernel: &ConversationKernel) {
   kernel
     .provisioner
@@ -364,8 +308,6 @@ async fn dispose(conversation_id: ConversationId, kernel: &ConversationKernel) {
   }
 }
 
-/// Move the snapshot payload and manifest in `from` (when written) into
-/// `to`.
 async fn relocate_snapshot(from: &std::path::Path, to: &std::path::Path) -> std::io::Result<()> {
   tokio::fs::DirBuilder::new()
     .recursive(true)
@@ -385,7 +327,6 @@ async fn relocate_snapshot(from: &std::path::Path, to: &std::path::Path) -> std:
   Ok(())
 }
 
-/// Write `notice` into the conversation `conversation_id`.
 #[tracing::instrument(skip_all)]
 pub(crate) async fn submit_notice(
   harness: &eukhe_durable::harness::Harness,
@@ -407,9 +348,6 @@ pub(crate) async fn submit_notice(
   Ok(())
 }
 
-/// Kernel host requests answered through the session's
-/// [`super::super::HostRequestRegistry`] (looked up per request, with the
-/// durable call), then the embedding's extra handlers.
 struct RegistryDispatch {
   registry: super::super::HostRequestRegistry,
   extra: Option<HostRequestHandlers>,

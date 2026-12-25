@@ -53,11 +53,7 @@ fn replayed_image_blocks_render_placeholder_rows() {
   let session = session_with_image(&png, /* with_text_prompt */ false);
   let rows = frame_text(&session, 100, 30, /* show_images */ true);
   let flat = rows.join("\n");
-  // Image-only prompt: the `[image]` placeholder (TS conversation
-  // components' user branch).
   assert!(flat.contains("[image]"), "image-only user row: {flat}");
-  // The result's image block: the metadata row below the tool card
-  // (dimensions parsed from the payload).
   assert!(
     flat.contains("\n      [image/png - 64x32]"),
     "image metadata row: {flat}"

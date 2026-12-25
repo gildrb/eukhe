@@ -1,17 +1,3 @@
-# ffi_path_policy: the entry of the compiled Bend core for the judgment of
-# a resolved path (bend/path_policy.bend `judge`; crates/eukhe-shell/src/
-# paths.rs `judge`). The request is the policy and the resolved path with
-# every component interned by Rust (paths deepest first); the reply is
-# the class and whether the path holds a secret. Lists of paths cross as
-# one list (bend/wire_flat.bend); a rule is a path: 0 then the path for
-# Tree, 1 then the path for Dir, [2, n] for Named{n}. The wire format is
-# bend/wire.bend; malformed input answers the error form.
-#
-#   request  List<Nat> List<Nat> List<Nat> List<Nat> Bool
-#            (the roots, the rules, the secret entries, the path, looped)
-#   reply    Nat Bool (the class: 0 Inside, 1 Outside, 2 Protected,
-#            3 Secret; holds a secret)
-
 import Base
 import ./wire.bend as W
 import ./wire_flat.bend as Fl
@@ -33,7 +19,6 @@ def rules(rs: List<&2, Pp.Rule>) -> List<&2, List<&2, Nat>>:
     case r <> rest:
       rule(r) <> rules(rest)
 
-# the rule a path spells: n is the name of a Named rule, rest what follows
 def rule.named(n: Nat, rest: List<&2, Nat>) -> Maybe<&2, Pp.Rule>:
   match rest:
     case Nil{}:
@@ -174,7 +159,6 @@ def put_judged(j: Pp.Judged, rest: String) -> String:
     case Pp.Judged{c, h}:
       W.put_nat(cls(c), W.put_bool(h, rest))
 
-# the reply to a request read whole (done: nothing is left)
 def reply(done: Bool, q: Req) -> String:
   match done:
     case True{}:

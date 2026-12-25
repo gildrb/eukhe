@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW paint_picks_first_pass
-#
-# PROOF: each of the check results' cases computes to a frame compared with
-# itself.
-
 import Base
 import ../../bend/screen.bend as Sc
 import ../../laws/screen/interface.bend as Screen

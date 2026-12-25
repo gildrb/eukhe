@@ -10,8 +10,6 @@ mod process;
 use daemon::supervisor_command;
 use process::Daemon;
 
-// The timeout panic path cannot wait on the child; the test process exits
-// immediately afterwards, reaping it.
 fn spawn_daemon(socket: &Path, agent_dir: &Path, poison_lease_owner: Option<&str>) -> Daemon {
   let mut command = supervisor_command(socket, agent_dir);
   command.env(
@@ -41,7 +39,6 @@ fn write_script(dir: &Path, responses: &[&str]) -> PathBuf {
   script_path
 }
 
-/// The session's durable file (TS `get_session_stats` -> sessionFile).
 fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
   client.send_command(
     request_id,
@@ -55,8 +52,6 @@ fn session_file_of(client: &mut Client, id: &str, request_id: &str) -> String {
     .to_string()
 }
 
-/// The active id a create response answered (the summary's `id`, the same
-/// field a pane attaches by).
 fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (String, Value) {
   client.send_command(request_id, &json!({ "type": "create", "config": config }));
   let created = client.read_response(request_id);
@@ -69,7 +64,6 @@ fn create_session(client: &mut Client, request_id: &str, config: &Value) -> (Str
   (id, created)
 }
 
-/// The `get_budget` response data of the session `id`.
 fn budget_of(client: &mut Client, id: &str, request_id: &str) -> Value {
   client.send_command(
     request_id,
@@ -80,10 +74,6 @@ fn budget_of(client: &mut Client, id: &str, request_id: &str) -> Value {
   budget["data"].clone()
 }
 
-/// Kevin's reproducer, green: opening a saved session whose worker is
-/// already live answers the LIVE binding (the same active id the first
-/// pane holds) — never `Session is already active` — and the roster keeps
-/// exactly one session for the file.
 #[test]
 fn create_over_a_live_worker_answers_the_live_binding() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -99,7 +89,6 @@ fn create_over_a_live_worker_answers_the_live_binding() {
       "script": script_path.to_string_lossy(),
   });
 
-  // The session's first worker: one pane creates it and attaches.
   let mut first_pane = Client::connect_checked(&socket);
   let (first_id, _created) = create_session(&mut first_pane, "c1", &create_config);
   first_pane.send_command(
@@ -139,8 +128,6 @@ fn create_over_a_live_worker_answers_the_live_binding() {
     "the open must answer the LIVE binding's active id"
   );
 
-  // The reused binding routes: the second pane attaches by it and a
-  // prompt runs its turn (multi-client attach, not a zombie id).
   second_pane.send_command(
     "a2",
     &json!({ "type": "attach", "activeSessionId": reused_id }),
@@ -156,7 +143,6 @@ fn create_over_a_live_worker_answers_the_live_binding() {
   );
   assert_eq!(first_text, "first scripted");
 
-  // Exactly one session serves the file: the reuse launched nothing.
   second_pane.send_command("l1", &json!({ "type": "list", "all": true }));
   let listed = second_pane.read_response("l1");
   assert_eq!(listed["success"], true, "list failed: {listed}");
@@ -174,11 +160,6 @@ fn create_over_a_live_worker_answers_the_live_binding() {
   );
 }
 
-/// The lease owner id is stamped per worker (TS daemon-supervisor mints it
-/// at launch): even a daemon that inherited a stale
-/// `EUKHE_INTERNAL_SESSION_LEASE_OWNER_ID` from an ancestor writes
-/// leases naming the LIVE worker — so a rejection the reuse seam cannot
-/// remove (a genuinely foreign lease holder) names a real binding.
 #[test]
 fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -221,10 +202,6 @@ fn the_lease_owner_names_the_live_worker_not_a_stale_inherited_id() {
   );
 }
 
-/// A stale binding (the file's previous worker is dead) keeps the launch
-/// path: the open of the superseded file succeeds, mints the successor,
-/// and the #2575 supersede re-attaches the old pane (the create-open is
-/// never a bare rejection in this case either).
 #[test]
 fn create_over_a_dead_workers_file_launches_and_rebinds() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -255,15 +232,11 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
     .to_string();
   let session_file = session_file_of(&mut first_pane, &old_id, "s1");
 
-  // The worker dies (registry entry and descriptor gone): the binding
-  // left behind is stale.
   let mut driver = Client::connect_checked(&socket);
   driver.send_command("k1", &json!({ "type": "kill", "activeSessionId": old_id }));
   let killed = driver.read_response("k1");
   assert_eq!(killed["success"], true, "kill failed: {killed}");
 
-  // The open of the superseded file succeeds (the dead holder's lease
-  // is reclaimed) and mints the successor binding.
   driver.send_command(
     "c2",
     &json!({
@@ -284,8 +257,6 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
     .to_string();
   assert_ne!(new_id, old_id, "the successor mints a new active id");
 
-  // The supersede notice reaches the pane still attached to the old id
-  // (the #2575 seam, driven by this create).
   let binding = first_pane.read_line_of_type("session_binding");
   assert_eq!(binding["previousActiveSessionId"], old_id.as_str());
   assert_ne!(
@@ -293,8 +264,6 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
     Some(old_id.as_str()),
     "the binding event advertises the successor"
   );
-  // One session, maybe two spellings: the re-open names the file by its
-  // canonical path (macOS temp dirs sit behind `/var` -> `/private/var`).
   assert_eq!(
     binding["sessionFile"]
       .as_str()
@@ -303,12 +272,6 @@ fn create_over_a_dead_workers_file_launches_and_rebinds() {
   );
 }
 
-/// The per-file open single-flight (TS `openingWorkers`'s join): two
-/// concurrent creates for the same existing-but-unserved session file must
-/// both succeed and answer the SAME live binding — one launches, the
-/// other waits out the launch and reuses its worker — instead of both
-/// reaching the launch where one loses the runtime session lease and
-/// surfaces `Session is already active`.
 #[test]
 fn concurrent_creates_for_one_file_share_a_single_launch() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -324,7 +287,6 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
       "script": script_path.to_string_lossy(),
   });
 
-  // The saved, unserved session: a valid file no worker hosts.
   let sessions_dir = agent_dir.join("sessions");
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
   let saved_id = uuid::Uuid::now_v7().to_string();
@@ -335,8 +297,6 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
         "timestamp": "2026-01-01T00:00:00.000Z", "state": {"status": "active"}});
   std::fs::write(&session_path, format!("{header}\n{state}\n")).expect("write the saved session");
 
-  // Two panes open the SAME file concurrently: both requests are in
-  // flight before either answers.
   let mut first = Client::connect_checked(&socket);
   let mut second = Client::connect_checked(&socket);
   first.send_command(
@@ -378,8 +338,6 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
     "the concurrent opens must share one live binding (one launch, one reuse)"
   );
 
-  // The shared binding routes: the second pane attaches by it and a
-  // prompt runs its turn.
   second.send_command(
     "a-second",
     &json!({ "type": "attach", "activeSessionId": second_id }),
@@ -411,9 +369,6 @@ fn concurrent_creates_for_one_file_share_a_single_launch() {
   );
 }
 
-/// An open that names a budget gives it to a live session that has none;
-/// a later open that names another budget succeeds too and sets that one,
-/// as the principal's limits for the session's runs (B15, B19).
 #[test]
 fn create_over_a_live_worker_gives_it_each_creates_budget() {
   let dir = tempfile::TempDir::new().expect("temp dir");

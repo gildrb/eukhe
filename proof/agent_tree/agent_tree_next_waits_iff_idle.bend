@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW agent_tree_next_waits_iff_idle
-#
-# PROOF: case analysis on the view's message, arrived count and own work; each case computes.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../spec/agents/agent_tree.bend as S

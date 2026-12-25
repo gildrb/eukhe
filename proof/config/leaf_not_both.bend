@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW leaf_not_both
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config
@@ -8,7 +6,6 @@ import ../base/logic/bool.bend as LLogicBool
 import ../base/logic/logic.bend as LLogicLogic
 import ../base/logic/nat.bend as LLogicNat
 
-# an applied path is the path of a leaf
 def pcf.applied_sub(ls: List<&2, Cf.Leaf>, +q: Nat) -> {Cf.listed(Cf.applied(ls), q) == True{} : Bool} -> {Cf.listed(Cf.paths(ls), q) == True{} : Bool}:
   match ls:
     case Nil{}:
@@ -24,7 +21,6 @@ def pcf.applied_sub(ls: List<&2, Cf.Leaf>, +q: Nat) -> {Cf.listed(Cf.applied(ls)
             case Cf.Undeclared{}:
               h => LBool.ppr.or_r(Nat.is_eq(p, q), Cf.listed(Cf.paths(rest), q), pcf.applied_sub(rest, q)(h))
 
-# a reported path is the path of a leaf
 def pcf.reported_sub(ls: List<&2, Cf.Leaf>, +q: Nat) -> {Cf.listed(Cf.reported(ls), q) == True{} : Bool} -> {Cf.listed(Cf.paths(ls), q) == True{} : Bool}:
   match ls:
     case Nil{}:
@@ -40,7 +36,6 @@ def pcf.reported_sub(ls: List<&2, Cf.Leaf>, +q: Nat) -> {Cf.listed(Cf.reported(l
             case Cf.Undeclared{}:
               h => LBool.ppr.or_mono(Nat.is_eq(p, q), Cf.listed(Cf.reported(rest), q), Cf.listed(Cf.paths(rest), q), pcf.reported_sub(rest, q), h)
 
-# a list of paths of rest does not name q when the paths of rest do not
 def pcf.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Cf.Leaf>, +q: Nat, eb: {Cf.listed(ns, q) == b : Bool}, sub: {Cf.listed(ns, q) == True{} : Bool} -> {Cf.listed(Cf.paths(rest), q) == True{} : Bool}, out: {Cf.listed(Cf.paths(rest), q) == False{} : Bool}) -> {b == False{} : Bool}:
   match b:
     case True{}:
@@ -48,7 +43,6 @@ def pcf.not_in(b: Bool, +ns: List<&2, Nat>, +rest: List<&2, Cf.Leaf>, +q: Nat, e
     case False{}:
       {==}
 
-# a good leaf of path p, c saying whether p is n
 def pcf.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Cf.listed(Cf.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Cf.listed(Cf.applied(rest), n), Cf.listed(Cf.reported(rest), n)) == False{} : Bool}) -> {Bool.and(Bool.or(c, Cf.listed(Cf.applied(rest), n)), Cf.listed(Cf.reported(rest), n)) == False{} : Bool}:
   match c:
     case True{}:
@@ -57,7 +51,6 @@ def pcf.good_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.i
     case False{}:
       ih
 
-# a leaf of path p that does not apply, c saying whether p is n
 def pcf.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.is_eq(p, n) == c : Bool}, +dp: {Cf.listed(Cf.paths(rest), p) == False{} : Bool}, ih: {Bool.and(Cf.listed(Cf.applied(rest), n), Cf.listed(Cf.reported(rest), n)) == False{} : Bool}) -> {Bool.and(Cf.listed(Cf.applied(rest), n), Bool.or(c, Cf.listed(Cf.reported(rest), n))) == False{} : Bool}:
   match c:
     case True{}:
@@ -68,7 +61,6 @@ def pcf.bad_at(c: Bool, +p: Nat, +n: Nat, +rest: List<&2, Cf.Leaf>, +ec: {Nat.is
     case False{}:
       ih
 
-# LAW leaf_not_both
 def pcf.leaf_not_both(ls: List<&2, Cf.Leaf>, +n: Nat, +d: {Cf.distinct(ls) == True{} : Bool}) -> {Bool.and(Cf.listed(Cf.applied(ls), n), Cf.listed(Cf.reported(ls), n)) == False{} : Bool}:
   match ls:
     case Nil{}:

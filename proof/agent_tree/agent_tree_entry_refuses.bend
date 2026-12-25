@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW agent_tree_entry_refuses
-#
-# PROOF: the entry answers either a decision, which opens with a Nat
-# (never 'E': ate.answer_ok, on wire_nat_not_err), or the one error form;
-# so an answer that opens with 'E' is that error form.
-
 import Base
 import ../../bend/agent_tree.bend as T
 import ../../bend/ffi_agent_tree.bend as FAt

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW shape_split_complete
-#
-# PROOF: LC.shc.complete, by induction along the split, with the fuel one
-# past the chars after the place.
-
 import Base
 import ../../bend/shape.bend as S
 import ../../laws/shape/match.bend as Shape

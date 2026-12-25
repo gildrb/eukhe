@@ -7,20 +7,16 @@ use super::string_enum::string_enum;
 use super::usage::Usage;
 use super::{ImageApi, ProviderId};
 
-/// TS `ImagesInputContent = TextContent | ImageContent`.
 pub type ImagesInputContent = UserContentBlock;
 
-/// TS `ImagesOutputContent = TextContent | ImageContent`.
 pub type ImagesOutputContent = UserContentBlock;
 
-/// Input of an image-generation request.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ImagesContext {
   pub input: Vec<ImagesInputContent>,
 }
 
 string_enum! {
-    /// Why an image-generation request stopped.
     pub enum ImagesStopReason {
         Stop => "stop",
         Error => "error",
@@ -28,7 +24,6 @@ string_enum! {
     }
 }
 
-/// Result of an image-generation request.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AssistantImages {
@@ -43,6 +38,5 @@ pub struct AssistantImages {
   pub stop_reason: ImagesStopReason,
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub error_message: Option<String>,
-  /// Unix timestamp in milliseconds.
   pub timestamp: u64,
 }

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW dash_conn_nothing_before_pairing
-#
-# PROOF: a waiting socket's first frame pairs or refuses
-# (dcr.first_not_run); a frame before it is refused (computes).
-
 import Base
 import ../../bend/dash.bend as Da
 import ../../laws/dash_conn.bend as DashConn

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_any_deliveries_spec
-#
-# PROOF: induction on the events: each step is the spec's (wait_any_step_spec), its deliveries and next state read alike (wa.dl_out).
-
 import Base
 import ../../bend/wait_any.bend as Wa
 import ../../spec/durable/wait_any.bend as WaSpec

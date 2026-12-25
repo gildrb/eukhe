@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW rebase_invalid_first
-#
-# PROOF: the rule is the spec's (rr.refines). Edits the spec's S1 check
-# finds bad are refused as Invalid at that edit; otherwise the answer is
-# the edits (a head that is the base) or what landing them gives: no step
-# of a context fails as Invalid (iv.step, through the contexts iv.go and
-# the edits iv.all), and the crossing check refuses only as Crossed
-# (iv.crossed).
-
 import Base
 import ../../bend/rebase.bend as R
 import ../../spec/harness/rebase.bend as RbSpec
@@ -14,7 +5,6 @@ import ../../laws/rebase.bend as Rebase
 import ./base.bend as LR
 import ./base/refines.bend as LRR
 
-# a landing that fails as Invalid
 def iv.inv(l: R.Land) -> Bool:
   match l:
     case R.Lands{f}:
@@ -57,7 +47,6 @@ def iv.one(q: Bool, cb: List<&2, Nat>, +la: Bool, +ha: Bool, +wl: Nat, +bl: Nat,
     case False{}:
       {==}
 
-# one context's verdict fails as Invalid only if the next context does
 def iv.step(ch: List<&2, Nat>, cb: List<&2, Nat>, +la: Bool, +ha: Bool, +wl: Nat, +hl: Nat, +bl: Nat, +off: Nat, +len: Nat, ls: List<&2, Nat>, +i: Nat, -next: Unit -> R.Land, ih: {iv.inv(next(Unit{})) == False{} : Bool}) -> {iv.inv(RbSpec.step(ch, cb, la, ha, wl, hl, bl, off, len, ls, i, next)) == False{} : Bool}:
   match ch:
     case Nil{}:
@@ -107,7 +96,6 @@ def iv.all.of(l: R.Land, r: R.Outcome, hl: {iv.inv(l) == False{} : Bool}, hr: {R
         case R.TooLarge{}:
           {==}
 
-# landing the edits never refuses them as Invalid
 def iv.all(es: List<&2, R.Edit>, +b: List<&2, Nat>, +h: List<&2, Nat>, +i: Nat) -> {Rebase.rb_invalid(RbSpec.land_all(es, b, h, i)) == None{} : Maybe<&2, Nat>}:
   match es:
     case Nil{}:
@@ -122,7 +110,6 @@ def iv.cr(c: Maybe<&2, Nat>, fs: List<&2, R.Edit>) -> {Rebase.rb_invalid(RbSpec.
     case Some{i}:
       {==}
 
-# the crossing check refuses only as Crossed
 def iv.crossed(o: R.Outcome, +m: Nat, ho: {Rebase.rb_invalid(o) == None{} : Maybe<&2, Nat>}) -> {Rebase.rb_invalid(RbSpec.crossed(o, m)) == None{} : Maybe<&2, Nat>}:
   match o:
     case R.Rebased{+fs}:

@@ -1,15 +1,8 @@
-# eukhe: the proof of LAW union_tail_in_compiled_order
-#
-# PROOF: the union after the bundle's length is the compiled-only part
-# (pcu.drop_bundled), which keeps each compiled entry exactly when the
-# bundle lacks its key: the mask of those answers (put.mask, put.select).
-
 import Base
 import ../../bend/catalog_union.bend as CU
 import ../../laws/catalog_union.bend as CatalogUnion
 import ./base.bend as LA
 
-# keep each compiled entry whose key the bundle lacks
 def put.mask(cs: List<&2, CU.Ent>, +bs: List<&2, CU.Ent>) -> List<&2, Bool>:
   match cs:
     case Nil{}:

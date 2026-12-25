@@ -1,6 +1,3 @@
-# eukhe: the proof of LAW limit_other_slot
-# The slot of another provider is skipped.
-
 import Base
 import ../../bend/config.bend as Cf
 import ../../laws/config.bend as Config

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW commit_sweep_spares_other_targets
-#
-# PROOF: past the common `.eukhe-tmp-`, two different dashless digests part before either's `-` (dcq.pf), so the other target's entry is not swept (dcq.no_sweep) and the indices split around it (dcq.kept_at).
-
 import Base
 import ../../bend/doc_commit.bend as Cm
 import ../../laws/base.bend as LawsBase

@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW theme_pick_clashes_first
-# The clashes of a pick are the model's clashes over all the files. The
-# search for the first file named m answers w exactly when the file at w
-# is named m and none before it is (cf.first); a file reports a clash, at
-# its own index, with the first file of its name when that is another file
-# (cf.at); so over the files from index at (the files past at - 1), the
-# clashes at at + i are those of the file at at + i (cf.mem), none is
-# below at (cf.below), and they rise (cf.rising).
-
 import Base
 import ../../bend/theme/choice.bend as TChoice
 import ../../bend/theme/name.bend as TName
@@ -14,9 +5,6 @@ import ../../laws/theme_pick.bend as ThemePick
 import ./base.bend as LA
 import ../theme/base.bend as LT
 import ./theme_pick_broken_once.bend as BO
-
-# Lists
-# -----
 
 def cf.LI(xs: List<&2, TChoice.Ld>, G: Type) -> Type:
   match xs:
@@ -50,7 +38,6 @@ def cf.drop0(xs: List<&2, TChoice.Ld>) -> {List.drop(&2, TChoice.Ld, xs, 0n) == 
     case Con{x, t}:
       {==}
 
-# the files from at are l, then rest: the file at at is l
 def cf.dget(all: List<&2, TChoice.Ld>, at: Nat, -l: TChoice.Ld, -rest: List<&2, TChoice.Ld>, h: {List.drop(&2, TChoice.Ld, all, at) == l <> rest : List<&2, TChoice.Ld>}) -> {List.get(&2, TChoice.Ld, all, at) == Some{l} : Maybe<&2, TChoice.Ld>}:
   match all at:
     case Nil{} q:
@@ -60,7 +47,6 @@ def cf.dget(all: List<&2, TChoice.Ld>, at: Nat, -l: TChoice.Ld, -rest: List<&2, 
     case Con{x, t} 1n+p:
       cf.dget(t, p, l, rest, h)
 
-# the files from at are l, then rest: the files from at + 1 are rest
 def cf.dnext(all: List<&2, TChoice.Ld>, at: Nat, -l: TChoice.Ld, -rest: List<&2, TChoice.Ld>, h: {List.drop(&2, TChoice.Ld, all, at) == l <> rest : List<&2, TChoice.Ld>}) -> {List.drop(&2, TChoice.Ld, all, 1n+at) == rest : List<&2, TChoice.Ld>}:
   match all at:
     case Nil{} q:
@@ -70,7 +56,6 @@ def cf.dnext(all: List<&2, TChoice.Ld>, at: Nat, -l: TChoice.Ld, -rest: List<&2,
     case Con{x, t} 1n+p:
       cf.dnext(t, p, l, rest, h)
 
-# no file from at: nothing at at + i
 def cf.dnone(all: List<&2, TChoice.Ld>, at: Nat, -i: Nat, h: {List.drop(&2, TChoice.Ld, all, at) == Nil{} : List<&2, TChoice.Ld>}) -> {List.get(&2, TChoice.Ld, all, Nat.add(at, i)) == None{} : Maybe<&2, TChoice.Ld>}:
   match all at:
     case Nil{} q:
@@ -91,9 +76,6 @@ def cf.eq(a: Nat, b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b : Na
     case 1n+p 1n+q:
       Equal.cong(Nat, Nat, x => 1n+x, p, q, cf.eq(p, q, h))
 
-# Bools
-# -----
-
 def cf.and_f(x: Bool) -> {Bool.and(x, False{}) == False{} : Bool}:
   match x:
     case True{}:
@@ -107,9 +89,6 @@ def cf.or_f(x: Bool) -> {Bool.or(x, False{}) == x : Bool}:
       {==}
     case False{}:
       {==}
-
-# The first file of a name
-# ------------------------
 
 def cf.is(m: Maybe<&2, Nat>, +w: Nat) -> Bool:
   match m:
@@ -125,7 +104,6 @@ def cf.fbelow_pick(b: Bool, +a: Nat, -f: Maybe<&2, Nat>, +j: Nat, lt: {Nat.is_lt
     case False{}:
       ih
 
-# the search from index a finds nothing below a
 def cf.fbelow(ls: List<&2, TChoice.Ld>, +m: String, +a: Nat, +j: Nat, +lt: {Nat.is_lt(j, a) == True{} : Bool}) -> {cf.is(TChoice.fine.first(ls, m, a), j) == False{} : Bool}:
   match ls:
     case Nil{}:
@@ -162,8 +140,6 @@ def cf.fthere(l: TChoice.Ld, +m: String, +a: Nat, -f: Maybe<&2, Nat>, +j: Nat, +
     case TChoice.Broke{nm, st}:
       ih
 
-# the search for the first file named m answers w exactly when the file at
-# w is named m and no file before it is
 def cf.first(ls: List<&2, TChoice.Ld>, +m: String, +a: Nat, w: Nat) -> {cf.is(TChoice.fine.first(ls, m, a), Nat.add(a, w)) == Bool.and(ThemePick.th.same(ThemePick.th.name.at(ls, w), m), ThemePick.th.unnamed(List.take(&2, TChoice.Ld, ls, w), m)) : Bool}:
   match ls w:
     case Nil{} q:
@@ -174,11 +150,6 @@ def cf.first(ls: List<&2, TChoice.Ld>, +m: String, +a: Nat, w: Nat) -> {cf.is(TC
     case Con{+l, +rest} 1n++p:
       %Equal.sym(Nat, Nat.add(a, 1n+p), 1n+Nat.add(a, p), LA.pk.add_succ(a, p)) : {cf.is(TChoice.first.pick(TChoice.fine.named(l, m), a, TChoice.fine.first(rest, m, 1n+a)), _) == Bool.and(ThemePick.th.same(ThemePick.th.name.at(rest, p), m), ThemePick.th.unnamed(l <> List.take(&2, TChoice.Ld, rest, p), m)) : Bool}
       cf.fthere(l, m, a, TChoice.fine.first(rest, m, 1n+a), 1n+Nat.add(a, p), ThemePick.th.same(ThemePick.th.name.at(rest, p), m), List.take(&2, TChoice.Ld, rest, p), BO.bo.ne_succ(a, p), cf.first(rest, m, 1n+a, p))
-
-# A file's clash
-# --------------
-# The clash a file reports, at its own index at: with the first file of
-# its name, when that is another file.
 
 def cf.wif(e: Bool, w0: Nat) -> Maybe<&2, Nat>:
   match e:
@@ -229,10 +200,6 @@ def cf.ca(+all: List<&2, TChoice.Ld>, l: TChoice.Ld, +at: Nat) -> {TChoice.clash
     case TChoice.Broke{nm, st}:
       {==}
 
-# Membership
-# ----------
-
-# a clash of the file at at is no clash at j (another index)
 def cf.there(mw: Maybe<&2, Nat>, +at: Nat, -r: List<&2, TChoice.Clash>, +j: Nat, +w: Nat, -x: Bool, hne: {Nat.is_eq(at, j) == False{} : Bool}, ih: {ThemePick.th.clash.in(r, j, w) == x : Bool}) -> {ThemePick.th.clash.in(TChoice.clash.cons(cf.mk(at, mw), r), j, w) == x : Bool}:
   match mw:
     case None{}:
@@ -241,7 +208,6 @@ def cf.there(mw: Maybe<&2, Nat>, +at: Nat, -r: List<&2, TChoice.Clash>, +j: Nat,
       %Equal.sym(Bool, Nat.is_eq(at, j), False{}, hne) : {Bool.or(Bool.and(_, Nat.is_eq(w0, w)), ThemePick.th.clash.in(r, j, w)) == x : Bool}
       ih
 
-# the clashes from at report no file below at
 def cf.below(+all: List<&2, TChoice.Ld>, sub: List<&2, TChoice.Ld>, +at: Nat, +j: Nat, +w: Nat, +lt: {Nat.is_lt(j, at) == True{} : Bool}) -> {ThemePick.th.clash.in(TChoice.clashes.go(all, sub, at), j, w) == False{} : Bool}:
   match sub:
     case Nil{}:
@@ -250,7 +216,6 @@ def cf.below(+all: List<&2, TChoice.Ld>, sub: List<&2, TChoice.Ld>, +at: Nat, +j
       %Equal.sym(Maybe<&2, TChoice.Clash>, TChoice.clash.at(all, l, at), cf.mk(at, cf.w(all, l, at)), cf.ca(all, l, at)) : {ThemePick.th.clash.in(TChoice.clash.cons(_, TChoice.clashes.go(all, rest, 1n+at)), j, w) == False{} : Bool}
       cf.there(cf.w(all, l, at), at, TChoice.clashes.go(all, rest, 1n+at), j, w, False{}, BO.bo.lt_ne(j, at, lt), cf.below(all, rest, 1n+at, j, w, BO.bo.lt_succ(j, at, lt)))
 
-# the clash of the file at at, at at: by the first file of its name
 def cf.here_e(e1: Bool, e2: Bool, +w0: Nat, +at: Nat, -r: List<&2, TChoice.Clash>, +w: Nat, he1: {Nat.is_eq(w0, at) == e1 : Bool}, +he2: {Nat.is_eq(w0, w) == e2 : Bool}, hb: {ThemePick.th.clash.in(r, at, w) == False{} : Bool})
   -> {ThemePick.th.clash.in(TChoice.clash.cons(cf.mk(at, cf.wif(e1, w0)), r), at, w) == Bool.and(Bool.not(Nat.is_eq(w, at)), e2) : Bool}:
   match e1 e2:
@@ -291,7 +256,6 @@ def cf.here(l: TChoice.Ld, +all: List<&2, TChoice.Ld>, +at: Nat, -r: List<&2, TC
     case TChoice.Broke{nm, st}:
       hb
 
-# the clashes from at report, at at + i, the clash of the file there
 def cf.mem(+all: List<&2, TChoice.Ld>, sub: List<&2, TChoice.Ld>, +at: Nat, i: Nat, +w: Nat, hd: {List.drop(&2, TChoice.Ld, all, at) == sub : List<&2, TChoice.Ld>})
   -> {ThemePick.th.clash.in(TChoice.clashes.go(all, sub, at), Nat.add(at, i), w) == ThemePick.th.clash.ok(all, Nat.add(at, i), w) : Bool}:
   match sub i:
@@ -307,9 +271,6 @@ def cf.mem(+all: List<&2, TChoice.Ld>, sub: List<&2, TChoice.Ld>, +at: Nat, i: N
       %Equal.sym(Nat, Nat.add(at, 1n+p), 1n+Nat.add(at, p), LA.pk.add_succ(at, p)) : {ThemePick.th.clash.in(TChoice.clashes.go(all, l <> rest, at), _, w) == ThemePick.th.clash.ok(all, _, w) : Bool}
       %Equal.sym(Maybe<&2, TChoice.Clash>, TChoice.clash.at(all, l, at), cf.mk(at, cf.w(all, l, at)), cf.ca(all, l, at)) : {ThemePick.th.clash.in(TChoice.clash.cons(_, TChoice.clashes.go(all, rest, 1n+at)), 1n+Nat.add(at, p), w) == ThemePick.th.clash.ok(all, 1n+Nat.add(at, p), w) : Bool}
       cf.there(cf.w(all, l, at), at, TChoice.clashes.go(all, rest, 1n+at), 1n+Nat.add(at, p), w, ThemePick.th.clash.ok(all, 1n+Nat.add(at, p), w), BO.bo.ne_succ(at, p), cf.mem(all, rest, 1n+at, p, w, cf.dnext(all, at, l, rest, hd)))
-
-# Order
-# -----
 
 def cf.above_m(mw: Maybe<&2, Nat>, +a: Nat, -r: List<&2, TChoice.Clash>, +x: Nat, lt: {Nat.is_lt(x, a) == True{} : Bool}, ih: {ThemePick.th.clash.above(r, x) == True{} : Bool}) -> {ThemePick.th.clash.above(TChoice.clash.cons(cf.mk(a, mw), r), x) == True{} : Bool}:
   match mw:
@@ -340,9 +301,6 @@ def cf.rising(+all: List<&2, TChoice.Ld>, sub: List<&2, TChoice.Ld>, +at: Nat) -
     case Con{+l, +rest}:
       %Equal.sym(Maybe<&2, TChoice.Clash>, TChoice.clash.at(all, l, at), cf.mk(at, cf.w(all, l, at)), cf.ca(all, l, at)) : {ThemePick.th.clash.rising(TChoice.clash.cons(_, TChoice.clashes.go(all, rest, 1n+at))) == True{} : Bool}
       cf.rising_m(cf.w(all, l, at), at, TChoice.clashes.go(all, rest, 1n+at), cf.above(all, rest, 1n+at, at, BO.bo.lt_self(at)), cf.rising(all, rest, 1n+at))
-
-# The law
-# -------
 
 def cf.go(r: TName.Res, +ls: List<&2, TChoice.Ld>, +n: String, +i: Nat, +w: Nat)
   -> {ThemePick.th.clash.in(ThemePick.th.clashes.of(TChoice.pick.go(r, ls, n)), i, w) == ThemePick.th.clash.ok(ls, i, w) : Bool} & {ThemePick.th.clash.rising(ThemePick.th.clashes.of(TChoice.pick.go(r, ls, n))) == True{} : Bool}:

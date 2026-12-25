@@ -1,9 +1,3 @@
-# eukhe: lemmas shared by the proofs of area stop: the walk is the
-# spec's case by case (stb.walk), the model's window test is the spec's
-# (stb.bound, stb.full), a spelled request reads back (stb.req), the
-# answer is the spelled spec answer (stb.reply), the rounds left
-# (stb.sub_*), and the model's row test against Nat's order (stb.below).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/stop.bend as S
@@ -16,10 +10,6 @@ import ../../spec/harness/stop.bend as StSpec
 import ../base/wire.bend as LWire
 import ../wire/wire_bool_round_trip.bend as PWireBoolRoundTrip
 import ../../bend/run/recovery.bend as RnRecovery
-
-# Logic
-# -----
-
 
 def stb.and_l(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -34,9 +24,6 @@ def stb.and_r(a: Bool, -b: Bool, h: {Bool.and(a, b) == True{} : Bool}) -> {b == 
       h
     case False{}:
       Logic.absurd({b == True{} : Bool}, h)
-
-# The verdicts and the walk
-# -------------------------
 
 def stb.on(b: Bool) -> {S.on(b) == StSpec.go_if(b) : S.Verdict}:
   match b:
@@ -121,10 +108,6 @@ def stb.walk(f: S.Facts) -> {S.walk(f) == StSpec.pick(f) : S.Pick}:
                     case False{}:
                       {==}
 
-# The window
-# ----------
-
-# the spec's window test is the model's
 def stb.bound(+w: Nat, +c: Nat, +p: Nat, +o: Nat) -> {StSpec.ran_out(w, c, p, o) == RnRecovery.bound(w, c, p, o) : Bool}:
   match w:
     case 0n:
@@ -132,16 +115,10 @@ def stb.bound(+w: Nat, +c: Nat, +p: Nat, +o: Nat) -> {StSpec.ran_out(w, c, p, o)
     case 1n+v:
       {==}
 
-# the spec's full is the model's: the same window test, the same
-# compaction
 def stb.full(+w: Nat, +c: Nat, +p: Nat, +o: Nat, cu: Bool) -> {StSpec.full(w, c, p, o, cu) == RnRecovery.full(w, c, p, o, cu) : Bool}:
   %stb.bound(w, c, p, o) : {Bool.and(cu, StSpec.ran_out(w, c, p, o)) == Bool.and(cu, _) : Bool}
   {==}
 
-# The entry
-# ---------
-
-# a spelled request that fits reads back, the rest untouched
 def stb.req(q: FS.Ask, +rest: String, +h: {Stop.sp_fit(q) == True{} : Bool}) -> {FS.get_ask(Stop.sp_w_ask(q, rest)) == Wr.Got{q, rest} : Wr.Dec<FS.Ask>}:
   match q:
     case FS.AskWalk{+c, +t, +b, +p, +w, +ca, +pr, +o, +cu}:
@@ -177,7 +154,6 @@ def stb.req(q: FS.Ask, +rest: String, +h: {Stop.sp_fit(q) == True{} : Bool}) -> 
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(d, rest)), Wr.Got{d, rest}, Wire.wire_nat_round_trip(d, rest, h1)) : {FS.get_rounds.done(m, _) == Wr.Got{FS.AskRounds{m, d}, rest} : Wr.Dec<FS.Ask>}
       {==}
 
-# the spelled pick of the code's walk is the spelled pick of the spec's
 def stb.w_pick(p: S.Pick) -> {FS.put_pick(p, "") == Stop.sp_w_pick(p) : String}:
   match p:
     case S.Stands{}:
@@ -202,9 +178,6 @@ def stb.w_round(m: Maybe<&2, String>) -> {FS.put_text(m, "") == Stop.sp_w_round(
     case Some{t}:
       {==}
 
-# The round note
-# --------------
-
 def stb.round_text(left: Nat, +max: Nat) -> {S.rounds.text(left, max) == StSpec.round_text(left, max) : String}:
   match left:
     case 0n:
@@ -221,13 +194,10 @@ def stb.round_at(near: Bool, +left: Nat, +max: Nat) -> {S.rounds.at(near, left, 
     case False{}:
       {==}
 
-# the round note after any rounds of any cap is the spec's
 def stb.rounds(+m: Nat, +d: Nat) -> {S.rounds(m, d) == StSpec.rounds(m, d) : Maybe<&2, String>}:
   +l = Nat.sub(Nat.sub(m, 1n), d)
   stb.round_at(Nat.is_le(l, 10n), l, m)
 
-# the entry's answer to a request is the spelled spec answer: the stop
-# the entry reads from the window is the spec's (stb.bound)
 def stb.reply(q: FS.Ask) -> {FS.answer(q) == Stop.sp_w_reply(q) : String}:
   match q:
     case FS.AskWalk{+c, +t, +b, +p, +w, +ca, +pr, +o, +cu}:
@@ -239,10 +209,6 @@ def stb.reply(q: FS.Ask) -> {FS.answer(q) == Stop.sp_w_reply(q) : String}:
       %Equal.sym(Maybe<&2, String>, S.rounds(m, d), StSpec.rounds(m, d), stb.rounds(m, d)) : {FS.put_text(_, "") == Stop.sp_w_reply(FS.AskRounds{m, d}) : String}
       stb.w_round(StSpec.rounds(m, d))
 
-# The ladder
-# ----------
-
-# the model's test of a row under the cap is Nat's
 def stb.below(+a: Nat, +b: Nat) -> {Nat.is_lt(a, b) == RnRecovery.below(a, b) : Bool}:
   match a b:
     case 0n 0n:
@@ -254,7 +220,6 @@ def stb.below(+a: Nat, +b: Nat) -> {Nat.is_lt(a, b) == RnRecovery.below(a, b) : 
     case 1n+p 1n+q:
       stb.below(p, q)
 
-# a row at the cap is not under it
 def stb.eq_not_below(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) -> {RnRecovery.below(a, b) == False{} : Bool}:
   match a b:
     case 0n 0n:
@@ -266,7 +231,6 @@ def stb.eq_not_below(+a: Nat, +b: Nat, h: {Nat.is_eq(a, b) == True{} : Bool}) ->
     case 1n+p 1n+q:
       stb.eq_not_below(p, q, h)
 
-# a row one past the cap is neither under it nor at it
 def stb.succ_not_below(+m: Nat) -> {RnRecovery.below(1n+m, m) == False{} : Bool}:
   match m:
     case 0n:
@@ -281,7 +245,6 @@ def stb.succ_not_eq(+m: Nat) -> {Nat.is_eq(1n+m, m) == False{} : Bool}:
     case 1n+q:
       stb.succ_not_eq(q)
 
-# a rung that remains never fails the run
 def stb.think_left(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, -r: RnRecovery.Rec, h: {Bool.or(s, Bool.or(u, l)) == True{} : Bool}) -> {Stop.quits(RnRecovery.Dec.act(RnRecovery.rec.think(s, u, l, x, same, last, r))) == False{} : Bool}:
   match s:
     case True{}:
@@ -297,7 +260,6 @@ def stb.think_left(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, -
             case False{}:
               Logic.absurd({Stop.quits(RnRecovery.Dec.act(RnRecovery.rec.think(False{}, False{}, False{}, x, same, last, r))) == False{} : Bool}, h)
 
-# with every rung spent the run fails, the row as it was
 def stb.think_spent(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, +r: RnRecovery.Rec, h: {Bool.or(s, Bool.or(u, l)) == False{} : Bool}) -> {RnRecovery.rec.think(s, u, l, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}:
   match s:
     case True{}:
@@ -312,9 +274,6 @@ def stb.think_spent(s: Bool, u: Bool, l: Bool, -x: Nat, -same: Nat, -last: Nat, 
               Logic.absurd({RnRecovery.rec.think(False{}, False{}, True{}, x, same, last, r) == RnRecovery.Dec{RnRecovery.Quit{}, r} : RnRecovery.Dec}, Equal.sym(Bool, True{}, False{}, h))
             case False{}:
               {==}
-
-# The rounds left
-# ---------------
 
 def stb.sub_zero(z: Nat) -> {Nat.sub(z, 0n) == z : Nat}:
   match z:

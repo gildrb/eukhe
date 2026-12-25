@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW semver_le_exact
-#
-# PROOF of LAW semver_le_exact: Ver.le3 walks both majors down together:
-# a lower major answers True, a higher one False, equal ones hand over to
-# Ver.le2 on the minors, which hands over to Num.le on the patches; each
-# walk is the native compare of the spec (induction on the pair).
-
 import Base
 import ../../bend/semver.bend as Sv
 import ../../laws/semver.bend as Semver

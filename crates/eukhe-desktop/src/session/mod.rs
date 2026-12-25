@@ -20,28 +20,20 @@ use crate::roster::RosterWindow;
 use crate::text_range::TextSelectRequest;
 use crate::types::{Capabilities, ImageCaps, Takeover, Window, WindowFilter, WindowSelector};
 
-/// How a session takes the input lease.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct SessionOptions {
-  /// The per-user lock file every session's input goes through
-  /// ([`crate::default_input_lock`]).
   pub input_lock: PathBuf,
-  /// The name other sessions see while this one holds input.
   pub holder: String,
 }
 
-/// What an observation returns; absent fields are not taken.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct ObserveOptions {
-  /// Take a screenshot scaled into these caps.
   #[serde(default)]
   pub screenshot: Option<ImageCaps>,
-  /// Read the accessibility tree.
   #[serde(default)]
   pub tree: Option<TreeOptions>,
 }
 
-/// One window as observed now.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct Observation {
   pub window: Window,
@@ -49,8 +41,6 @@ pub struct Observation {
   pub tree: Option<Tree>,
 }
 
-/// Where keys and text go: the element holding focus in the window, or an
-/// element by ref, which is focused first.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(from = "Option<ElementRef>", into = "Option<ElementRef>")]
 pub enum KeyTarget {
@@ -74,8 +64,6 @@ impl From<KeyTarget> for Option<ElementRef> {
   }
 }
 
-/// Where a click or scroll lands: an element's center, or a pixel of the
-/// window's last screenshot.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(untagged)]
 pub enum PointTarget {
@@ -83,26 +71,21 @@ pub enum PointTarget {
   Pixel(FramePoint),
 }
 
-/// One input step on a window.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Step {
-  /// The element's own press action.
   Press {
     target: ElementRef,
   },
-  /// Writes the element's value, then reads it back.
   SetValue {
     target: ElementRef,
     value: String,
   },
-  /// Types text as key presses.
   Type {
     text: String,
     #[serde(default)]
     into: KeyTarget,
   },
-  /// Presses one chord, such as `cmd+s`.
   Key {
     chord: Chord,
     #[serde(default)]
@@ -121,12 +104,9 @@ pub enum Step {
     at: PointTarget,
     delta: ScrollDelta,
   },
-  /// Runs a menu-bar command by its label path.
   Menu {
     path: MenuPath,
   },
-  /// Selects text in the element's value, or places the caret, without
-  /// changing the value.
   SelectText {
     target: ElementRef,
     #[serde(flatten)]
@@ -134,8 +114,6 @@ pub enum Step {
   },
 }
 
-/// What a batch of steps did, one effect per step run. The batch stops after
-/// the first effect that is not `Confirmed`; later steps are not run.
 #[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
 pub struct ActReport {
   pub steps: Vec<Effect>,
@@ -143,7 +121,6 @@ pub struct ActReport {
 
 type Reply<T> = mpsc::SyncSender<T>;
 
-/// One request to the worker, with its reply channel.
 enum Job {
   Capabilities {
     reply: Reply<Capabilities>,
@@ -194,7 +171,6 @@ enum Job {
   },
 }
 
-/// Cancels the session's operation when the last owner lets go.
 struct CancelOnDrop(CancelSource);
 
 impl Drop for CancelOnDrop {
@@ -203,8 +179,6 @@ impl Drop for CancelOnDrop {
   }
 }
 
-/// A desktop session. Every call blocks until the worker answers; call it
-/// from a blocking context. The worker serves one call at a time, in order.
 pub struct Desktop {
   jobs: mpsc::Sender<Job>,
   cancel: CancelOnDrop,
@@ -216,12 +190,7 @@ fn closed<T>(_: T) -> Error {
 }
 
 impl Desktop {
-  /// Starts the worker and opens the platform backend on it.
-  ///
   /// # Errors
-  ///
-  /// The backend's refusal: `Unsupported` where no backend serves this
-  /// desktop, `NotPermitted`, `Platform`.
   pub fn open(options: SessionOptions) -> Result<Self, Error> {
     let cancel = CancelSource::default();
     let (jobs, inbox) = mpsc::channel();
@@ -243,14 +212,11 @@ impl Desktop {
     })
   }
 
-  /// Read-tier operations: inspection, never input.
   #[must_use]
   pub fn read(&self) -> Reader<'_> {
     Reader { desktop: self }
   }
 
-  /// Exec-tier operations: input and launches, under the caller's
-  /// takeover policy.
   #[must_use]
   pub fn exec(&self, takeover: Takeover) -> Executor<'_> {
     Executor {
@@ -259,16 +225,11 @@ impl Desktop {
     }
   }
 
-  /// Stops the running call and every call queued before this one.
   pub fn cancel(&self) {
     self.cancel.0.cancel();
   }
 
-  /// Stops the worker and waits for it to release the backend.
-  ///
   /// # Errors
-  ///
-  /// `Platform` when the worker thread panicked.
   pub fn close(self) -> Result<(), Error> {
     let Self {
       jobs,
@@ -295,43 +256,27 @@ impl Desktop {
   }
 }
 
-/// Inspection: windows, screenshots, trees, menus, applications.
 pub struct Reader<'a> {
   desktop: &'a Desktop,
 }
 
 impl Reader<'_> {
   /// # Errors
-  ///
-  /// `Closed` once the session is closed.
   pub fn capabilities(&self) -> Result<Capabilities, Error> {
     self.desktop.call(|reply| Job::Capabilities { reply })
   }
 
-  /// The top-level windows `filter` keeps, front to back.
-  ///
   /// # Errors
-  ///
-  /// The backend's refusal.
   pub fn windows(&self, filter: WindowFilter) -> Result<Vec<Window>, Error> {
     self.desktop.call(|reply| Job::Windows { filter, reply })?
   }
 
-  /// The one window `selector` names.
-  ///
   /// # Errors
-  ///
-  /// `Window` when it names none or several, listing the candidates.
   pub fn window(&self, selector: WindowSelector) -> Result<Window, Error> {
     self.desktop.call(|reply| Job::Window { selector, reply })?
   }
 
-  /// A screenshot and/or the accessibility tree of one window. A
-  /// screenshot becomes the frame that window's pixel steps use.
-  ///
   /// # Errors
-  ///
-  /// `Window`, `Capture`, `NotPermitted`, `Cancelled`.
   pub fn observe(
     &self,
     selector: WindowSelector,
@@ -346,11 +291,7 @@ impl Reader<'_> {
     })?
   }
 
-  /// Elements of one window matching `query`, each with a ref.
-  ///
   /// # Errors
-  ///
-  /// `Window`, `NotPermitted`, `Cancelled`.
   pub fn find(&self, selector: WindowSelector, query: FindQuery) -> Result<Vec<FoundNode>, Error> {
     let token = self.desktop.token();
     self.desktop.call(|reply| Job::Find {
@@ -361,12 +302,7 @@ impl Reader<'_> {
     })?
   }
 
-  /// The items of the menu at `path` in the window's menu bar; the bar
-  /// itself for an empty path.
-  ///
   /// # Errors
-  ///
-  /// `Window`, `Menu`, `Unsupported`.
   pub fn menu_items(
     &self,
     selector: WindowSelector,
@@ -379,40 +315,26 @@ impl Reader<'_> {
     })?
   }
 
-  /// Installed applications `query` keeps, sorted by name.
-  ///
   /// # Errors
-  ///
-  /// `Unsupported`, `Platform`.
   pub fn applications(&self, query: AppQuery) -> Result<Vec<Application>, Error> {
     self
       .desktop
       .call(|reply| Job::Applications { query, reply })?
   }
 
-  /// Every on-screen window, popup menus and system panels included.
-  ///
   /// # Errors
-  ///
-  /// `Unsupported` off macOS.
   pub fn roster(&self) -> Result<Vec<RosterWindow>, Error> {
     self.desktop.call(|reply| Job::Roster { reply })?
   }
 }
 
-/// Input and launches.
 pub struct Executor<'a> {
   desktop: &'a Desktop,
   takeover: Takeover,
 }
 
 impl Executor<'_> {
-  /// Runs `steps` on one window under the input lease, in order.
-  ///
   /// # Errors
-  ///
-  /// Refusals before any step ran: `Window`, `InputBusy`,
-  /// `UserIntervened`, `Cancelled`.
   pub fn act(&self, selector: WindowSelector, steps: Vec<Step>) -> Result<ActReport, Error> {
     let token = self.desktop.token();
     let takeover = self.takeover;
@@ -425,11 +347,7 @@ impl Executor<'_> {
     })?
   }
 
-  /// Opens an application, file, folder or URL.
-  ///
   /// # Errors
-  ///
-  /// `Application`, `Unsupported`, `Platform`, `InputBusy`.
   pub fn open_application(&self, request: OpenRequest) -> Result<Opened, Error> {
     let token = self.desktop.token();
     self.desktop.call(|reply| Job::Open {

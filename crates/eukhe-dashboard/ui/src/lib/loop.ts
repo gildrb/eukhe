@@ -1,17 +1,7 @@
-// PURE `/loop` view: the words the conversation's loop line and the loop's
-// end note show for a LoopStatus (eukhe-types `loop_mode`, the payload of
-// `loop_update` and of the open reply's `state.loop`). The line follows the
-// TUI's status-line label (eukhe-tui `loop_surface.rs`): the phase, the
-// iteration, what is left of the count or the time, the condition, and the
-// last check with the iteration it was read after. No clock reads: callers
-// pass `now`.
-
 import type { LoopEnd, LoopEvidence, LoopPhase, LoopStatus } from "./types.ts";
 
-/** The loop line: shown while a loop is on (armed, in a turn, judging or paused). */
 export type LoopLine = { lead: string; parts: string[]; paused: boolean };
 
-/** Whether a loop is on: armed, in a turn, judging or paused. */
 export function loopIsOn(phase: LoopPhase | undefined): boolean {
   return (
     phase?.state === "armed" ||
@@ -21,7 +11,6 @@ export function loopIsOn(phase: LoopPhase | undefined): boolean {
   );
 }
 
-/** Whether the loop's line counts down a deadline (the page ticks for it). */
 export function loopCountsDown(status: LoopStatus | null): boolean {
   return (
     status !== null &&
@@ -38,7 +27,6 @@ const LEADS: Record<string, string> = {
   paused: "Loop paused",
 };
 
-/** `2h5m left`, `5m30s left`, `42s left`: the two largest units, a started second counted whole. */
 export function timeLeft(leftMs: number): string {
   const total = Math.ceil(Math.max(0, leftMs) / 1000);
   const hours = Math.floor(total / 3600);
@@ -49,7 +37,6 @@ export function timeLeft(leftMs: number): string {
   return `${seconds}s left`;
 }
 
-/** What one check of the condition showed (`exit 1`, `timed out`, `judged met`). */
 export function evidenceText(evidence: LoopEvidence): string {
   switch (evidence.kind) {
     case "exited":
@@ -71,11 +58,8 @@ export function evidenceText(evidence: LoopEvidence): string {
   }
 }
 
-/** The verdict of the last check on the stop condition (0 confirmed … 3 unjudged). */
 const VERDICTS = ["condition met", "not met yet", "check broken", "no answer"];
 
-/** The condition on one line: `until test -f done`, `while pgrep server`,
- * `until (judged) the tests pass` (a stated condition, decided by a model judge). */
 function conditionText(status: LoopStatus): string | null {
   const condition = status.condition;
   if (!condition) return null;
@@ -87,7 +71,6 @@ function conditionText(status: LoopStatus): string | null {
   return `${condition.stated ? `${label} (judged)` : label} ${command}`;
 }
 
-/** What is left of the bound given at `/loop`: `7 of 10 left`, `5m30s left`. */
 function limitText(status: LoopStatus, now: number): string | null {
   const limit = status.limit;
   if (!limit) return null;
@@ -99,7 +82,6 @@ function limitText(status: LoopStatus, now: number): string | null {
   return status.deadlineMs === undefined ? null : timeLeft(status.deadlineMs - now);
 }
 
-/** The loop line at `now`, or null when no loop is on. */
 export function loopLine(status: LoopStatus | null, now: number): LoopLine | null {
   if (!status || !loopIsOn(status.phase)) return null;
   const parts: string[] = [];
@@ -122,7 +104,6 @@ export function loopLine(status: LoopStatus | null, now: number): LoopLine | nul
   };
 }
 
-/** Why a loop ended, as the end of a sentence. */
 export function endReason(end: LoopEnd, status: LoopStatus): string {
   switch (end) {
     case "satisfied": {
@@ -153,7 +134,6 @@ export function endReason(end: LoopEnd, status: LoopStatus): string {
   }
 }
 
-/** The end note of a loop that just ended, or null when the status is no end. */
 export function loopEndNote(status: LoopStatus): { kind: string; text: string } | null {
   if (status.phase.state !== "ended") return null;
   const { end } = status.phase;

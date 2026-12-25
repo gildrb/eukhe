@@ -4,7 +4,6 @@ use crate::{Entry, Error};
 pub use eukhe_types::refinement::RefinementAction as Verb;
 pub use eukhe_types::refinement::RefinementKind as Comp;
 
-/// A factory spec key's JSON value (`dag`, `machine`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Val {
   Missing,
@@ -13,8 +12,6 @@ pub enum Val {
   Other,
 }
 
-/// The string fields of a skill reference (none: absent or not a JSON
-/// string).
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Pyref {
   pub ty: Option<String>,
@@ -24,14 +21,12 @@ pub struct Pyref {
   pub call_pattern: Option<String>,
 }
 
-/// The factory spec keys of an edit's arguments.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Args {
   pub dag: Val,
   pub machine: Val,
 }
 
-/// One proposed edit and the facts of its entry.
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[allow(clippy::struct_excessive_bools)] // the independent facts of the wire's edit record
 pub struct Ed {
@@ -39,41 +34,28 @@ pub struct Ed {
   pub comp: Option<Comp>,
   pub id: Option<String>,
   pub title: Option<String>,
-  /// Whether the edit has content.
   pub content: bool,
   pub pyref: Option<Pyref>,
   pub args: Option<Args>,
-  /// Whether its entry is stored (the state the proposal starts from).
   pub exists: bool,
-  /// Whether the stored entry differs from the planning baseline's.
   pub differs: bool,
-  /// Whether the session's memory holds its kind.
   pub held: bool,
 }
 
-/// The options of an apply.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Opts {
-  /// The factory opt-in.
   pub factory: bool,
-  /// A planning baseline is given.
   pub baseline: bool,
 }
 
-/// What an edit does.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
-  /// Refused by validation: no entry shown.
   Invalid(String),
-  /// Refused after validation: the entry before it is shown.
   Refused(String),
-  /// The entry is removed.
   Removed,
-  /// The entry is written.
   Written,
 }
 
-/// One edit's row of the result.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Row {
   pub verb: Verb,
@@ -82,14 +64,12 @@ pub struct Row {
   pub out: Out,
 }
 
-/// A proposal's rows and change lines.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Plan {
   pub rows: Vec<Row>,
   pub changes: Vec<String>,
 }
 
-/// A row of the result rolled back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Was {
   pub applied: bool,
@@ -97,25 +77,21 @@ pub struct Was {
   pub after: bool,
 }
 
-/// A rollback edit: the row it reverts and its action.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pick {
   pub at: usize,
   pub verb: Verb,
 }
 
-/// A rollback proposal.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Back {
   pub summary: String,
   pub rationale: String,
   pub outcome: String,
-  /// Every rollback edit's reason.
   pub reason: String,
   pub picks: Vec<Pick>,
 }
 
-/// A proposal's texts.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Texts {
   pub summary: String,
@@ -123,8 +99,6 @@ pub struct Texts {
   pub outcome: String,
 }
 
-/// A model's window, in tokens (the system prompt's length in UTF-8
-/// bytes, one token each).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Win {
   pub window: u64,
@@ -133,8 +107,6 @@ pub struct Win {
   pub system: u64,
 }
 
-/// Where the fit's walk is: the full prompt measured, a trimmed one
-/// measured, the final one measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Search {
   Full,
@@ -142,19 +114,13 @@ pub enum Search {
   Final,
 }
 
-/// The fit's next step.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-  /// Build and measure the prompt of the conversation's last `len`
-  /// bytes, then ask again with `next`.
   Try { len: u64, next: Search },
-  /// The request's max output tokens.
   Fits(u64),
-  /// No room for output: the refusal text.
   NoRoom(String),
 }
 
-/// The question tags of the entry.
 const IDS: u32 = 0;
 const PLAN: u32 = 1;
 const BACK: u32 = 2;
@@ -162,7 +128,6 @@ const NORM: u32 = 3;
 const SCAN: u32 = 4;
 const FIT: u32 = 5;
 
-/// The id each edit names: its id, else a create's slug of its title.
 #[must_use]
 pub fn ids(eds: &[Ed]) -> Vec<Option<String>> {
   let mut writer = Writer::new();
@@ -173,7 +138,6 @@ pub fn ids(eds: &[Ed]) -> Vec<Option<String>> {
   })
 }
 
-/// The rows and change lines of a proposal's edits, in order.
 #[must_use]
 pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
   let mut writer = Writer::new();
@@ -188,7 +152,6 @@ pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
         0 => Out::Invalid(reader.str()?.to_string()),
         1 => Out::Refused(reader.str()?.to_string()),
         2 => Out::Removed,
-        // `tag_of` answers a tag below 4: this is 3.
         _ => Out::Written,
       };
       Ok(Row {
@@ -203,7 +166,6 @@ pub fn plan(opts: Opts, eds: &[Ed]) -> Plan {
   })
 }
 
-/// The rollback of a result with id `id` and these rows.
 #[must_use]
 pub fn back(id: &str, was: &[Was]) -> Back {
   let mut writer = Writer::new();
@@ -238,7 +200,6 @@ pub fn back(id: &str, was: &[Was]) -> Back {
   })
 }
 
-/// A proposal's texts: each given one, else its default.
 #[must_use]
 pub fn norm(summary: Option<&str>, rationale: Option<&str>, outcome: Option<&str>) -> Texts {
   let mut writer = Writer::new();
@@ -255,21 +216,11 @@ pub fn norm(summary: Option<&str>, rationale: Option<&str>, outcome: Option<&str
   })
 }
 
-/// Whether a JSON candidate ends mid-value (in a string, or with brackets
-/// left open). A model reply is not text eukhe encoded: one past the wire's
-/// longest string is refused, not a panic.
-///
 /// # Errors
-///
-/// The text is longer than [`crate::wire::STR_MAX`] chars.
 pub fn incomplete(text: &str) -> Result<bool, Error> {
   Entry::RefinePlan.query(Writer::new().tag(SCAN).str(text), crate::wire::read_bool)
 }
 
-/// One step of fitting a refinement request: the window, the
-/// conversation's length, where the walk is and the length of the prompt
-/// last built (lengths in UTF-8 bytes). Every number saturates at the
-/// wire's largest Nat ([`NAT_MAX`], about 10^14 tokens).
 #[must_use]
 pub fn fit(win: Win, conv: u64, search: Search, plen: u64) -> Step {
   let mut writer = Writer::new();
@@ -297,7 +248,6 @@ pub fn fit(win: Win, conv: u64, search: Search, plen: u64) -> Step {
         next: read_search(reader)?,
       },
       1 => Step::Fits(reader.nat()?),
-      // `tag_of` answers a tag below 3: this is 2.
       _ => Step::NoRoom(reader.str()?.to_string()),
     })
   })
@@ -369,7 +319,6 @@ fn read_search(reader: &mut Reader<'_>) -> Result<Search, WireError> {
       high: reader.nat()?,
       len: reader.nat()?,
     },
-    // `tag_of` answers a tag below 3: this is 2.
     _ => Search::Final,
   })
 }

@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW main_roster_offers_workers
-
 import Base
 import ../../laws/runners.bend as Runners
 

@@ -2,25 +2,12 @@ use crate::style::Modifier;
 use crate::Span;
 use std::fmt::Write;
 
-/// Remove all escape sequences (CSI, OSC, DCS, APC/PM/SOS, and ordinary
-/// two-char escapes), leaving plain text -- the exact port of TS `stripAnsi`
-/// (utils.ts:899): the common CSI form goes first (its regex fast path),
-/// then the shared scanner (`escape_len`) handles the wider CSI grammar,
-/// control strings, and malformed sequences. An ESC immediately before a
-/// line separator stays (TS strips neither half of `ESC \n`).
-///
 /// # Panics
-///
-/// Cannot panic for any valid `str`: the internal `expect`s guard
-/// byte-scan invariants (every visited index starts a char; the
-/// two-char strip only runs once the following char exists).
 #[must_use]
 pub fn strip_ansi(text: &str) -> String {
   if !text.contains('\u{1b}') {
     return text.to_string();
   }
-  // TS COMMON_CSI_REGEX: `\x1b\[[0-9;:?<=>]*[\x40-\x7e]`, anywhere in the
-  // string (including inside control strings -- TS strips those too).
   let mut common_csi_stripped = String::with_capacity(text.len());
   let bytes = text.as_bytes();
   let mut i = 0;
@@ -70,9 +57,6 @@ pub fn strip_ansi(text: &str) -> String {
   result
 }
 
-/// Encode a line as an ANSI string with SGR sequences. A style change
-/// resets the previous span's attributes first, so a plain span after a
-/// bold one is not painted bold.
 #[must_use]
 pub fn line_to_ansi(line: &[Span]) -> String {
   let mut out = String::new();

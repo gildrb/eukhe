@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW restart_turn_entry_refuses
-#
-# PROOF: the entry answers either what follows, which opens with its tag
-# (never 'E': wire_nat_not_err), or the one error form; so an answer that
-# opens with 'E' is that error form.
-
 import Base
 import ../../bend/restart_turn.bend as Rt
 import ../../bend/ffi_restart_turn.bend as FRt

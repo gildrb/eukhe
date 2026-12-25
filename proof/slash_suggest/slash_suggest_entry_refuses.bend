@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW slash_suggest_entry_refuses
-#
-# PROOF: the entry answers either a suggestion, Nats (never 'E':
-# wire_nat_not_err), or the one error form; so an answer that opens with
-# 'E' is that error form.
-
 import Base
 import ../../bend/slash_suggest.bend as Ss
 import ../../bend/ffi_slash_suggest.bend as FSs

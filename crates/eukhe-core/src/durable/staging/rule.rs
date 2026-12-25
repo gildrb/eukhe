@@ -3,58 +3,40 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use eukhe_bend::wire::{Reader, WireError, Writer, NAT_MAX};
 use eukhe_bend::Entry;
 
-/// An entry's type, symlinks not followed (`Sg.Form`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Form {
-  /// A directory; `main`: it holds `main.jsonl`, a file.
   Dir { main: bool },
-  /// A regular file.
   File,
-  /// A symlink or anything else.
   Other,
 }
 
-/// An entry of a directory listing: its name (`None`: not UTF-8) and type.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Seen<'a> {
   pub(crate) name: Option<&'a str>,
   pub(crate) form: Form,
 }
 
-/// What the sweep does with an entry of a directory it lists (`Sg.Met`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Met {
-  /// Keep it, do not enter it.
   Keep,
-  /// A directory the walk enters.
   Descend,
-  /// A staging directory or a tombstone: judge it.
   Leftover,
-  /// A staging lock file whose directory is gone: judge it.
   Orphan,
 }
 
-/// What the sweep judges (`Sg.Cand`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Cand {
-  /// A staging directory or a tombstone, its lock file beside it.
   Dir,
-  /// A staging lock file whose directory is gone.
   Lock,
 }
 
-/// A lock probe (`Sg.Lock`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Probe {
-  /// A live process holds the lock.
   Held,
-  /// The sweep holds the lock now: no live process does.
   Free,
-  /// No lock file is there.
   Absent,
 }
 
-/// What the sweep does with a judged entry (`Sg.Plan`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Plan {
   Keep,
@@ -63,19 +45,13 @@ pub(crate) enum Plan {
   RemoveFile,
 }
 
-/// What an entry of the sessions directory is to the listing (`Ls.Pick`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Pick {
   Skip,
-  /// A storage, listed under its name.
   Store(String),
-  /// A legacy file not imported, listed under its stem.
   Legacy(String),
 }
 
-/// An entry of the sessions directory with what was read of it (`Ls.Obs`):
-/// its cwd (`None`: it does not read) and the modification times of its
-/// files.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Obs<'a> {
   pub(crate) seen: Seen<'a>,
@@ -83,8 +59,6 @@ pub(crate) struct Obs<'a> {
   pub(crate) times: Vec<SystemTime>,
 }
 
-/// A listed session (`Ls.Row`): the place of its entry in the request,
-/// what it is, and its newest time.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Row {
   pub(crate) at: usize,
@@ -112,8 +86,6 @@ fn put_seens(w: &mut Writer, seens: &[Seen<'_>]) {
   }
 }
 
-/// A time as seconds and nanoseconds after the epoch; a time before it is
-/// the epoch, seconds saturate at the wire's largest Nat.
 fn put_time(w: &mut Writer, time: SystemTime) {
   let since = time.duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO);
   w.nat(since.as_secs().min(NAT_MAX))
@@ -133,7 +105,6 @@ fn read_time(r: &mut Reader<'_>) -> Result<SystemTime, WireError> {
   Ok(UNIX_EPOCH + Duration::new(secs, nanos))
 }
 
-/// A list: its length, then its items.
 fn read_list<T>(
   r: &mut Reader<'_>,
   mut item: impl FnMut(&mut Reader<'_>) -> Result<T, WireError>,
@@ -149,16 +120,12 @@ fn read_pick(r: &mut Reader<'_>) -> Result<Pick, WireError> {
   })
 }
 
-/// Whether a publish moved its storage: its rename without replacement met
-/// an entry at the target (`taken`) or not (`Sg.settle`).
 pub(crate) fn moved(taken: bool) -> bool {
   let mut w = Writer::new();
   w.tag(0).bool(taken);
   Entry::Staging.evaluate(&mut w, |r| Ok(r.tag_of(2, "a publish verdict")? == 0))
 }
 
-/// What the sweep does with each entry of a directory listing, in order
-/// (`Sg.meet`).
 pub(crate) fn meet(seens: &[Seen<'_>]) -> Vec<Met> {
   let mut w = Writer::new();
   w.tag(1);
@@ -175,8 +142,6 @@ pub(crate) fn meet(seens: &[Seen<'_>]) -> Vec<Met> {
   })
 }
 
-/// The plan for a judged entry: its lock probe, the time now, its own
-/// modification time and those of its direct entries (`Sg.judge`).
 pub(crate) fn judge(
   cand: Cand,
   probe: Probe,
@@ -208,8 +173,6 @@ pub(crate) fn judge(
   })
 }
 
-/// What each entry of the sessions directory is to the listing, in order
-/// (`Ls.scan`).
 pub(crate) fn scan(seens: &[Seen<'_>]) -> Vec<Pick> {
   let mut w = Writer::new();
   w.tag(3);
@@ -217,8 +180,6 @@ pub(crate) fn scan(seens: &[Seen<'_>]) -> Vec<Pick> {
   Entry::Staging.evaluate(&mut w, |r| read_list(r, read_pick))
 }
 
-/// The listed sessions, newest first, then by id, then by place
-/// (`Ls.rows`).
 pub(crate) fn rows(obs: &[Obs<'_>]) -> Vec<Row> {
   let mut w = Writer::new();
   w.tag(4).count(obs.len());

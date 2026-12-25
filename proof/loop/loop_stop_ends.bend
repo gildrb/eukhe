@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW loop_stop_ends
-#
-# PROOF: the premise is rewritten into the goal (lj.If); lj.stop_ends splits
-# the phase: on, Lp.stop computes to the stopped end; off or ended, the
-# premise is False.
-
 import Base
 import ../../bend/loop.bend as Lp
 import ../../spec/loop/loop.bend as S

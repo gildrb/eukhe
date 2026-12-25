@@ -2,8 +2,6 @@ use super::subscribers::{event_line, EventLine};
 use super::{paths, util, Arc, Result, Supervisor, Value};
 
 impl Supervisor {
-  /// Publish one supervisor-built session frame: serialized once, then
-  /// shared by every attached connection.
   pub(crate) fn publish_session_event(&self, active_session_id: &str, frame: &Value) {
     (serde_json::to_vec(frame)).map_or_else(
       |error| {
@@ -15,11 +13,6 @@ impl Supervisor {
     );
   }
 
-  /// Publish one session line to the session's attached connections
-  /// (the send-time delivery pass — TS `handleWorkerFrame`'s fan-out
-  /// evaluates the attached set in the same pass that writes). A full
-  /// queue drops the frame and the stall-cycle transition lands in the
-  /// daemon log (finding 4a visibility).
   pub(crate) fn publish_session_line(&self, active_session_id: &str, line: &EventLine) {
     let outcome = self.session_subscribers.publish(active_session_id, line);
     if !outcome.lagged.is_empty() {
@@ -34,9 +27,6 @@ impl Supervisor {
     self.log.append(&format!("[{}] {message}", util::now_iso()));
   }
 
-  /// The spawn ledger for one sessions dir (TS `rlmSpawnLedgerFor`): the
-  /// default dir's ledger is memoized; any other dir constructs a fresh
-  /// instance (its seeding no-ops when its ledger file exists).
   pub(crate) async fn rlm_spawn_ledger_for(
     self: &Arc<Self>,
     session_dir: Option<&str>,

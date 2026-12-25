@@ -1,5 +1,3 @@
-# eukhe: lemmas the proofs of area workflow share
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/ffi_workflow.bend as FW
@@ -11,22 +9,6 @@ import ../../laws/workflow/model.bend as Workflow
 import ../base/logic/bool.bend as LLogicBool
 import ../base/wire.bend as LWire
 import ./wfw_sts_round_trip.bend as PWfwStsRoundTrip
-
-# ---- workflow ----
-
-# proof_workflow: the WF laws (laws/workflow/model.bend) of the admission
-# rule W.admit and the limits W.effective of bend/workflow.bend.
-#
-# The search W.found reads the earlier run's rows one by one. A row the
-# laws' wf_has rejects (not its key, or no answer) is a miss for W.found
-# too (pw.hit: the same test, its two sides swapped and W.serves read as
-# wf_answered), so a list wf_has rejects is searched to its end (pw.miss)
-# and the first row of the key with an answer is found at its position
-# (pw.first). The limits go by the two arms of W.capped.
-
-# Bool and Nat kit
-# ----------------
-
 
 def pw.and_t(a: Bool, -b: Bool, ea: {a == True{} : Bool}, eb: {b == True{} : Bool}) -> {Bool.and(a, b) == True{} : Bool}:
   match a:
@@ -77,7 +59,6 @@ def pw.le_refl(n: Nat) -> {Nat.is_le(n, n) == True{} : Bool}:
     case 1n+p:
       pw.le_refl(p)
 
-# not a <= b: b <= a
 def pw.le_flip(a: Nat, b: Nat, e: {Nat.is_le(a, b) == False{} : Bool}) -> {Nat.is_le(b, a) == True{} : Bool}:
   match a b:
     case 0n 0n:
@@ -116,10 +97,6 @@ def pw.eq_comm(a: Nat, b: Nat) -> {Nat.is_eq(a, b) == Nat.is_eq(b, a) : Bool}:
     case 1n+x 1n+y:
       pw.eq_comm(x, y)
 
-# The search for the first answered row
-# -------------------------------------
-
-# the laws' answered statuses are the ones the code serves from
 def pw.answered(s: W.Sts) -> {Workflow.wf_answered(s) == W.serves(s) : Bool}:
   match s:
     case W.Queued{}:
@@ -135,14 +112,11 @@ def pw.answered(s: W.Sts) -> {Workflow.wf_answered(s) == W.serves(s) : Bool}:
     case W.Cached{}:
       {==}
 
-# a row's hit as wf_has tests it is the hit W.found tests
 def pw.hit(+k: Nat, +key: Nat, +s: W.Sts) -> {Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)) == Bool.and(Nat.is_eq(k, key), W.serves(s)) : Bool}:
   %pw.eq_comm(key, k) : {Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)) == Bool.and(_, W.serves(s)) : Bool}
   %pw.answered(s) : {Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)) == Bool.and(Nat.is_eq(key, k), _) : Bool}
   {==}
 
-# no row of rs has key k and an answer: the search from any position finds
-# none
 def pw.miss(rs: List<&2, W.Row>, +k: Nat, +i: Nat, +h: {Workflow.wf_has(rs, k) == False{} : Bool}) -> {W.found(rs, k, i) == None{} : Maybe<&2, Nat>}:
   match rs:
     case Nil{}:
@@ -152,9 +126,6 @@ def pw.miss(rs: List<&2, W.Row>, +k: Nat, +i: Nat, +h: {Workflow.wf_has(rs, k) =
       %Equal.sym(Bool, Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)), False{}, pw.or_f_l(Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)), Workflow.wf_has(rest, k), h)) : {W.found.at(_, i, W.found(rest, k, 1n+i)) == None{} : Maybe<&2, Nat>}
       pw.miss(rest, k, 1n+i, pw.or_f_r(Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s)), Workflow.wf_has(rest, k), h))
 
-# rows pre with no row of key k and an answer, then a row of key k with an
-# answer, then post: the search from position i finds that row at i plus
-# the length of pre
 def pw.first(pre: List<&2, W.Row>, +k: Nat, +s: W.Sts, -post: List<&2, W.Row>, +i: Nat, +h: {Workflow.wf_has(pre, k) == False{} : Bool}, a: {Workflow.wf_answered(s) == True{} : Bool}) -> {W.found(List.append(&2, W.Row, pre, W.Row{k, s} <> post), k, i) == Some{Nat.add(List.length(&2, W.Row, pre), i)} : Maybe<&2, Nat>}:
   match pre:
     case Nil{}:
@@ -167,16 +138,9 @@ def pw.first(pre: List<&2, W.Row>, +k: Nat, +s: W.Sts, -post: List<&2, W.Row>, +
       %Equal.sym(Nat, 1n+Nat.add(List.length(&2, W.Row, rest), i), Nat.add(List.length(&2, W.Row, rest), 1n+i), pw.add_succ(List.length(&2, W.Row, rest), i)) : {W.found(List.append(&2, W.Row, rest, W.Row{k, s} <> post), k, 1n+i) == Some{_} : Maybe<&2, Nat>}
       pw.first(rest, k, s, post, 1n+i, pw.or_f_r(Bool.and(Nat.is_eq(key, k), Workflow.wf_answered(s2)), Workflow.wf_has(rest, k), h), a)
 
-# ---- workflow_wire ----
-
-# Place after PROOF.bend section wire: the proofs use its Laws.wire_*
-# fills and wr_and_l / wr_and_r.
-
-# a Nat that fits reads back (Laws.wire_nat_round_trip, turned around)
 def pww.nat(+n: Nat, +rest: String, h: {LawsBase.wire_fits(n) == True{} : Bool}) -> {Wr.Got{n, rest} == Wr.get_nat(Wr.put_nat(n, rest)) : Wr.Dec<Nat>}:
   Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(n, rest)), Wr.Got{n, rest}, Wire.wire_nat_round_trip(n, rest, h))
 
-# a sts reads back (turned around for rewriting)
 def pww.sts(+s: W.Sts, +rest: String) -> {Wr.Got{s, rest} == FW.get_sts(FW.put_sts(s, rest)) : Wr.Dec<W.Sts>}:
   Equal.sym(Wr.Dec<W.Sts>, FW.get_sts(FW.put_sts(s, rest)), Wr.Got{s, rest}, Workflow.wfw_sts_round_trip(s, rest))
 
@@ -188,7 +152,6 @@ def Workflow.wfw_prior_round_trip(m, rest):
       %pww.sts(s, rest) : {FW.get_prior.some(_) == Wr.Got{Some{s}, rest} : Wr.Dec<Maybe<&2, W.Sts>>}
       {==}
 
-# a prior reads back (turned around for rewriting)
 def pww.prior(+m: Maybe<&2, W.Sts>, +rest: String) -> {Wr.Got{m, rest} == FW.get_prior(FW.put_prior(m, rest)) : Wr.Dec<Maybe<&2, W.Sts>>}:
   Equal.sym(Wr.Dec<Maybe<&2, W.Sts>>, FW.get_prior(FW.put_prior(m, rest)), Wr.Got{m, rest}, Workflow.wfw_prior_round_trip(m, rest))
 
@@ -200,11 +163,9 @@ def Workflow.wfw_row_round_trip(r, rest, h):
       %pww.sts(s, z) : {FW.get_row.sts(k, _) == Wr.Got{W.Row{k, s}, z} : Wr.Dec<W.Row>}
       {==}
 
-# a row reads back (turned around for rewriting)
 def pww.row(+r: W.Row, +rest: String, h: {Workflow.wfw_row_fits(r) == True{} : Bool}) -> {Wr.Got{r, rest} == FW.get_row(FW.put_row(r, rest)) : Wr.Dec<W.Row>}:
   Equal.sym(Wr.Dec<W.Row>, FW.get_row(FW.put_row(r, rest)), Wr.Got{r, rest}, Workflow.wfw_row_round_trip(r, rest, h))
 
-# the items of xs, then rest (W.Row; a copy of PROOF.bend wire's wr_items)
 def pww.row_items(xs: List<&2, W.Row>, rest: String) -> String:
   match xs:
     case Nil{}:
@@ -221,13 +182,11 @@ def pww.row_put_go(xs: List<&2, W.Row>, -rest: String) ->
       %Equal.sym(Nat & String, Wr.put_list.go(~W.Row, ~FW.put_row, t, rest), (List.length(&2, W.Row, t), pww.row_items(t, rest)), pww.row_put_go(t, rest)) : {Wr.put_list.step(~W.Row, ~FW.put_row, x, _) == (1n+List.length(&2, W.Row, t), FW.put_row(x, pww.row_items(t, rest))) : Nat & String}
       {==}
 
-# a list is its count, then its items
 def pww.row_put(+xs: List<&2, W.Row>, -rest: String) ->
   {Wr.put_list(~W.Row, ~FW.put_row, xs, rest) == Wr.put_nat(List.length(&2, W.Row, xs), pww.row_items(xs, rest)) : String}:
   %Equal.sym(Nat & String, Wr.put_list.go(~W.Row, ~FW.put_row, xs, rest), (List.length(&2, W.Row, xs), pww.row_items(xs, rest)), pww.row_put_go(xs, rest)) : {Wr.put_list.fin(_) == Wr.put_nat(List.length(&2, W.Row, xs), pww.row_items(xs, rest)) : String}
   {==}
 
-# the item loop reads back x then t (wr_list_go_rt for W.Row)
 def pww.row_go_rt(+t: List<&2, W.Row>, +x: W.Row, +rest: String,
   +hf: {Workflow.wfw_rows_fit(x <> t) == True{} : Bool}) ->
   {Wr.get_list.go(~W.Row, ~FW.get_row, List.length(&2, W.Row, t), FW.get_row(FW.put_row(x, pww.row_items(t, rest)))) == Wr.Got{x <> t, rest} : Wr.Dec<List<&2, W.Row>>}:
@@ -252,7 +211,6 @@ def Workflow.wfw_rows_round_trip(xs, rest, h):
       %Equal.sym(Wr.Dec<Nat>, Wr.get_nat(Wr.put_nat(List.length(&2, W.Row, x <> t), pww.row_items(x <> t, r))), Wr.Got{List.length(&2, W.Row, x <> t), pww.row_items(x <> t, r)}, Wire.wire_nat_round_trip(List.length(&2, W.Row, x <> t), pww.row_items(x <> t, r), LLogicBool.and_l(LawsBase.wire_fits(List.length(&2, W.Row, x <> t)), Workflow.wfw_rows_fit(x <> t), hh))) : {Wr.get_list.start(~W.Row, ~FW.get_row, _) == Wr.Got{x <> t, r} : Wr.Dec<List<&2, W.Row>>}
       pww.row_go_rt(t, x, r, LLogicBool.and_r(LawsBase.wire_fits(List.length(&2, W.Row, x <> t)), Workflow.wfw_rows_fit(x <> t), hh))
 
-# a list that fits reads back (turned around for rewriting)
 def pww.rows(+xs: List<&2, W.Row>, +rest: String, h: {Bool.and(LawsBase.wire_fits(List.length(&2, W.Row, xs)), Workflow.wfw_rows_fit(xs)) == True{} : Bool}) ->
   {Wr.Got{xs, rest} == Wr.get_list(~W.Row, ~FW.get_row, Wr.put_list(~W.Row, ~FW.put_row, xs, rest)) : Wr.Dec<List<&2, W.Row>>}:
   Equal.sym(Wr.Dec<List<&2, W.Row>>, Wr.get_list(~W.Row, ~FW.get_row, Wr.put_list(~W.Row, ~FW.put_row, xs, rest)), Wr.Got{xs, rest}, Workflow.wfw_rows_round_trip(xs, rest, h))
@@ -266,7 +224,6 @@ def Workflow.wfw_pool_round_trip(p, rest, h):
       %pww.nat(l, z, LLogicBool.and_r(LawsBase.wire_fits(t), LawsBase.wire_fits(l), hh)) : {FW.get_pool.left(t, _) == Wr.Got{W.Pool{t, l}, z} : Wr.Dec<W.Pool>}
       {==}
 
-# a pool reads back (turned around for rewriting)
 def pww.pool(+p: W.Pool, +rest: String, h: {Workflow.wfw_pool_fits(p) == True{} : Bool}) -> {Wr.Got{p, rest} == FW.get_pool(FW.put_pool(p, rest)) : Wr.Dec<W.Pool>}:
   Equal.sym(Wr.Dec<W.Pool>, FW.get_pool(FW.put_pool(p, rest)), Wr.Got{p, rest}, Workflow.wfw_pool_round_trip(p, rest, h))
 
@@ -291,7 +248,6 @@ def Workflow.wfw_req_round_trip(r, rest, h):
       %pww.nat(cap, z, LLogicBool.and_r(LawsBase.wire_fits(m), LawsBase.wire_fits(cap), h1)) : {FW.get_req.cap(c, m, _) == Wr.Got{FW.LimitsReq{c, m, cap}, z} : Wr.Dec<FW.Req>}
       {==}
 
-# a req reads back (turned around for rewriting)
 def pww.req(+r: FW.Req, +rest: String, h: {Workflow.wfw_req_fits(r) == True{} : Bool}) -> {Wr.Got{r, rest} == FW.get_req(FW.put_req(r, rest)) : Wr.Dec<FW.Req>}:
   Equal.sym(Wr.Dec<FW.Req>, FW.get_req(FW.put_req(r, rest)), Wr.Got{r, rest}, Workflow.wfw_req_round_trip(r, rest, h))
 
@@ -304,7 +260,6 @@ def pw.take_size(p: W.Pool) -> {W.size(W.take(p)) == W.size(p) : Nat}:
         case 1n+m:
           pw.add_succ(t, m)
 
-# one event of the model is the spec's step
 def pw.step_exact(e: W.Ev, p: W.Pool) -> {W.step(e, p) == Workflow.wf_step(e, p) : W.Pool}:
   match e:
     case W.Ask{}:
@@ -324,7 +279,6 @@ def pw.step_exact(e: W.Ev, p: W.Pool) -> {W.step(e, p) == Workflow.wf_step(e, p)
             case 1n+s:
               {==}
 
-# the model's run is the fold of the spec's step
 def pw.run_exact(es: List<&2, W.Ev>, +p: W.Pool) -> {W.run(es, p) == Workflow.wf_run(es, p) : W.Pool}:
   match es:
     case Nil{}:
@@ -333,13 +287,11 @@ def pw.run_exact(es: List<&2, W.Ev>, +p: W.Pool) -> {W.run(es, p) == Workflow.wf
       %pw.step_exact(e, p) : {W.run(rest, W.step(e, p)) == Workflow.wf_run(rest, _) : W.Pool}
       pw.run_exact(rest, W.step(e, p))
 
-# the model's size is the spec's units
 def pw.size_exact(p: W.Pool) -> {W.size(p) == Workflow.wf_units(p) : Nat}:
   match p:
     case W.Pool{t, l}:
       {==}
 
-# from a spent budget the spec's spawns leave the pool
 def pw.spawns_spent(m: Nat, -t: Nat) -> {Workflow.wf_spawns(m, W.Pool{t, 0n}) == W.Pool{t, 0n} : W.Pool}:
   match m:
     case 0n:
@@ -347,7 +299,6 @@ def pw.spawns_spent(m: Nat, -t: Nat) -> {Workflow.wf_spawns(m, W.Pool{t, 0n}) ==
     case 1n+x:
       {==}
 
-# the model's spawns are the spec's
 def pw.spawns_exact(+n: Nat, p: W.Pool) -> {W.spawns(n, p) == Workflow.wf_spawns(n, p) : W.Pool}:
   match n:
     case 0n:
@@ -374,7 +325,6 @@ def pw.cost_of(h: Bool) -> {W.cost.go(h) == Workflow.wf_cost.of(h) : Nat}:
     case False{}:
       {==}
 
-# the model's cache lookup is the spec's
 def pw.member(+k: Nat, cache: List<&2, Nat>) -> {W.member(k, cache) == Workflow.wf_cached(k, cache) : Bool}:
   match cache:
     case Nil{}:
@@ -384,7 +334,6 @@ def pw.member(+k: Nat, cache: List<&2, Nat>) -> {W.member(k, cache) == Workflow.
       %pw.member(k, rest) : {Bool.or(Nat.is_eq(k, c), W.member(k, rest)) == Bool.or(Nat.is_eq(k, c), _) : Bool}
       {==}
 
-# the model's cost of one call is the spec's
 def pw.cost(+k: Nat, +cache: List<&2, Nat>) -> {W.cost(k, cache) == Workflow.wf_cost(k, cache) : Nat}:
   %pw.member(k, cache) : {W.cost.go(W.member(k, cache)) == Workflow.wf_cost.of(_) : Nat}
   pw.cost_of(W.member(k, cache))
@@ -396,7 +345,6 @@ def pw.resumed_one(h: Bool, -n: Nat) -> {Nat.add(W.cost.go(h), n) == Workflow.wf
     case False{}:
       {==}
 
-# the model's count of a resume's spawns is the spec's
 def pw.resumed(+cache: List<&2, Nat>, keys: List<&2, Nat>) -> {W.resumed(cache, keys) == Workflow.wf_resumed(cache, keys) : Nat}:
   match keys:
     case Nil{}:
@@ -413,7 +361,6 @@ def pw.result(o: W.Out) -> {W.result(o) == Workflow.wf_result(o) : Maybe<&2, Nat
     case W.Failed{}:
       {==}
 
-# the model's results are the spec's
 def pw.results(os: List<&2, W.Out>) -> {W.results(os) == Workflow.wf_results(os) : List<&2, Maybe<&2, Nat>>}:
   match os:
     case Nil{}:

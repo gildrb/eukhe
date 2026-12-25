@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW runners_ffi_spec
-# The entry answers the laws' reader and spelled decision (LARunnersEntry.rn.exact);
-# that decision is the spec's (runners_registry_spec).
-
 import Base
 import ../../bend/ffi_runners.bend as FRu
 import ../../bend/runners.bend as Ru

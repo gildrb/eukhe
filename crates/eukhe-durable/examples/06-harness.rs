@@ -1,5 +1,3 @@
-//! Open a Harness with a registry of extensions.
-//! Run: `cargo run -p eukhe-durable --example 06-harness`
 use std::io::Write;
 use std::sync::Arc;
 
@@ -49,7 +47,6 @@ async fn main() -> Result<(), BoxError> {
   run(&mut std::io::stdout(), &args, key.as_deref()).await
 }
 
-/// `console.log` of a document snapshot: its JSON, or `undefined` when absent.
 fn show(value: Option<Arc<JsonObject>>) -> String {
   value.map_or_else(
     || "undefined".to_owned(),
@@ -57,15 +54,11 @@ fn show(value: Option<Arc<JsonObject>>) -> String {
   )
 }
 
-/// A JSON array of names.
 fn names<'a>(items: impl Iterator<Item = &'a str>) -> JsonValue {
   JsonValue::from(items.map(JsonValue::from).collect::<Vec<_>>())
 }
 
-/// Runs the example, writing what the TS example prints to `out`.
-///
 /// # Errors
-/// Harness and output failures.
 pub async fn run(
   out: &mut (dyn Write + Send),
   _args: &[String],
@@ -73,10 +66,6 @@ pub async fn run(
 ) -> Result<(), BoxError> {
   let context = &*BACKGROUND_CONTEXT;
 
-  // A Harness is a Session plus conversation handles and durable tasks. Extension
-  // code (tools, prompt sections, hooks, tasks) comes in named extensions
-  // installed in a registry the application owns. Nothing in the registry is
-  // saved; it is this process's code.
   let read = define_tool(ToolRegistration::new(
     "read",
     "Read a file",
@@ -101,7 +90,6 @@ pub async fn run(
   let registry = create_registry();
   registry.install(files)?;
 
-  // `models` is pi-ai's model access; generation calls models through it.
   let harness = Harness::open(
     Arc::new(MemoryStorage::new()),
     HarnessOptions::new(
@@ -112,10 +100,6 @@ pub async fn run(
   )
   .await?;
 
-  // The root conversation always has ID 1. The first root() call creates it,
-  // its built-in documents, the `agent` choices, and whatever `init` writes, all
-  // in one commit. Later calls, including after a restart, return it and ignore
-  // both options.
   let root = harness
     .root(
       RootOptions {
@@ -136,7 +120,6 @@ pub async fn run(
     .await?;
   let root_notes = harness.snapshot(&NOTES, root.id(), context).await?;
   writeln!(out, "root: {} {}", root.id(), show(root_notes))?;
-  // The stored choices are names; agent() resolves them against the registry.
   let stored = harness.snapshot(&AGENT_DOC, root.id(), context).await?;
   writeln!(out, "stored agent: {}", show(stored))?;
   let agent = root.agent(context).await?;

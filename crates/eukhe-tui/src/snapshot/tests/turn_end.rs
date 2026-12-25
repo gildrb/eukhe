@@ -50,8 +50,6 @@ fn running(messages: impl IntoIterator<Item = Value>) -> Vec<ChatEntry> {
   fold_transcript(&msgs(messages), TurnTail::Running)
 }
 
-/// The entries with the tool cards' fold instants cleared: two folds of
-/// the same transcript compare whole.
 fn unclocked(mut entries: Vec<ChatEntry>) -> Vec<ChatEntry> {
   for entry in &mut entries {
     if let ChatEntry::Tool(card) = entry {
@@ -62,11 +60,6 @@ fn unclocked(mut entries: Vec<ChatEntry>) -> Vec<ChatEntry> {
   entries
 }
 
-/// F4, F5, F6 (`LAWS.bend` section `turn_visibility`): a run that ended before its
-/// prompt got any assistant message (it stopped before its first request,
-/// the engine reported nothing, or the generation failed without a
-/// message) leaves the stored prompt alone; the reopened chat says the
-/// turn ended without a reply and names the next step, like the live row.
 #[test]
 fn a_prompt_with_no_reply_and_no_run_folds_the_no_reply_row() {
   assert_eq!(
@@ -78,7 +71,6 @@ fn a_prompt_with_no_reply_and_no_run_folds_the_no_reply_row() {
       no_reply_row(),
     ]
   );
-  // A run still open may answer yet: no row.
   assert_eq!(
     running([user("say hi")]),
     vec![ChatEntry::User {
@@ -87,8 +79,6 @@ fn a_prompt_with_no_reply_and_no_run_folds_the_no_reply_row() {
   );
 }
 
-/// F4: a run that ended after a tool round, with no answering turn after
-/// it (an abort during the tools), says so on reopen too.
 #[test]
 fn a_run_that_ended_after_a_tool_round_folds_the_no_reply_row() {
   let [call, result] = tool_round();
@@ -100,10 +90,6 @@ fn a_run_that_ended_after_a_tool_round_folds_the_no_reply_row() {
   );
 }
 
-/// A run the engine stopped at its tool round cap ends after a tool
-/// round too; the attach snapshot's `runLimitError` names the cap, so the
-/// reopened chat shows that failure, as the live row did, and never the
-/// "no other model" report.
 #[test]
 fn a_run_stopped_at_its_tool_round_cap_folds_the_cap_failure() {
   let cap = "The run stopped at its tool round cap: 250 rounds (maxToolRounds)";
@@ -117,8 +103,6 @@ fn a_run_stopped_at_its_tool_round_cap_folds_the_cap_failure() {
   assert_eq!(unclocked(entries), unclocked(expected));
 }
 
-/// A tool round followed by another prompt is no evidence the run ended
-/// (a steering prompt lands mid-run): no row there.
 #[test]
 fn a_tool_round_before_the_next_prompt_folds_no_row() {
   let [call, result] = tool_round();
@@ -126,8 +110,6 @@ fn a_tool_round_before_the_next_prompt_folds_no_row() {
   assert!(!entries.contains(&no_reply_row()), "entries: {entries:?}");
 }
 
-/// F8: a blank answer shows the "without a reply" row live; the reopened
-/// chat folds the same row, also for a turn an older prompt ended.
 #[test]
 fn a_blank_answer_folds_the_no_reply_row() {
   let blank = json!({ "role": "assistant", "content": [], "stopReason": "stop" });
@@ -150,8 +132,6 @@ fn a_blank_answer_folds_the_no_reply_row() {
       })),
     ]
   );
-  // Thinking stays in the transcript, but neither it nor whitespace
-  // counts as the answer when the model runs out of output tokens.
   let thinking = json!({
       "role": "assistant", "stopReason": "length",
       "content": [
@@ -163,9 +143,6 @@ fn a_blank_answer_folds_the_no_reply_row() {
   assert_eq!(rows.last(), Some(&no_reply_row()));
 }
 
-/// F8: a failure whose tool cards carry it shows the fallback failure row
-/// live (at its `turn_end`); the reopened chat folds the same row, unless
-/// a retry outcome row followed it (that row is the one line).
 #[test]
 fn a_failure_with_tool_calls_folds_its_failure_row() {
   let failed_tools = json!({
@@ -190,10 +167,6 @@ fn a_failure_with_tool_calls_folds_its_failure_row() {
   );
 }
 
-/// F14: the outcome row of a recovered episode lands after the answer that
-/// ended it (`retry_outcome.rs`); the reopened chat drops the failed
-/// attempts before that answer, exactly like the live chat whose retry
-/// popped them.
 #[test]
 fn a_recovered_episode_drops_its_attempts_before_the_answer() {
   let recovered = outcome(true, "Recovered after 1 retries: 529 overloaded");
@@ -208,9 +181,6 @@ fn a_recovered_episode_drops_its_attempts_before_the_answer() {
   );
 }
 
-/// F15: a reply that streamed text and then failed, with the failure
-/// disclosed by its outcome row: the reply keeps its text and the outcome
-/// row is the one error.
 #[test]
 fn a_failed_reply_with_text_keeps_one_error() {
   let failed_text = json!({
@@ -229,7 +199,6 @@ fn a_failed_reply_with_text_keeps_one_error() {
   );
 }
 
-/// `message` with this provider usage and its stream marks.
 fn used(mut message: Value, input: u64, cache_read: u64) -> Value {
   message["usage"] = json!({
       "input": input, "output": 10, "cacheRead": cache_read, "cacheWrite": 0, "totalTokens": 0,
@@ -239,7 +208,6 @@ fn used(mut message: Value, input: u64, cache_read: u64) -> Value {
   message
 }
 
-/// The footer rows of `entries`, as their text.
 fn footers(entries: &[ChatEntry]) -> Vec<String> {
   entries
     .iter()
@@ -250,9 +218,6 @@ fn footers(entries: &[ChatEntry]) -> Vec<String> {
     .collect()
 }
 
-/// A turn that used tokens closes with its usage footer after its end
-/// rows, the row the live pump pushes when the run ends; a failed tool
-/// result counts, and a turn without tokens has no footer.
 #[test]
 fn a_turn_that_used_tokens_folds_its_footer_last() {
   let [call, mut result] = tool_round();
@@ -276,8 +241,6 @@ fn a_turn_that_used_tokens_folds_its_footer_last() {
   assert!(matches!(entries[footer + 1], ChatEntry::User { .. }));
 }
 
-/// The footer counts the calls their cards mark `x`: a bash script that
-/// exited nonzero is no error result, and still counts as failed.
 #[test]
 fn a_nonzero_exit_counts_as_failed_as_its_card_marks_it() {
   let [call, mut result] = tool_round();
@@ -295,8 +258,6 @@ fn a_nonzero_exit_counts_as_failed_as_its_card_marks_it() {
   assert_eq!(footers(&entries), ["-- 1 tool, 1 failed - in 120 - out 20"]);
 }
 
-/// A tool round followed by another prompt may go on past it (a steering
-/// prompt): its usage carries into the one footer of the turn that ends.
 #[test]
 fn a_tool_round_before_the_next_prompt_carries_its_usage_on() {
   let [call, result] = tool_round();
@@ -311,8 +272,6 @@ fn a_tool_round_before_the_next_prompt_carries_its_usage_on() {
   assert!(matches!(entries.last(), Some(ChatEntry::TurnFooter(_))));
 }
 
-/// The open run's newest turn folds no footer yet; its usage so far seeds
-/// the live tally, without the in-flight partial its `message_end` adds.
 #[test]
 fn the_open_turn_hands_its_usage_to_the_live_tally() {
   let [call, result] = tool_round();

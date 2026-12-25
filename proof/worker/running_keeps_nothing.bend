@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW running_keeps_nothing
-#
-# PROOF of LAW running_keeps_nothing: by the state and the
-# event: a paused tree either stays paused or runs with nothing kept (a
-# resume, a waking message); a running tree that keeps nothing keeps
-# nothing after any event (no event of a running tree adds a kept id); a
-# running tree that keeps an id contradicts the premise.
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker.bend as Worker

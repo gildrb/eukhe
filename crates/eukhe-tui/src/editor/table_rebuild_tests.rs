@@ -25,7 +25,6 @@ fn item(value: &str) -> CompletionItem {
   }
 }
 
-/// An editor over three builtin commands and the given skills.
 fn ed(skills: &[&str]) -> Editor {
   let mut e = Editor::new();
   e.set_autocomplete_provider(CombinedAutocompleteProvider::new(
@@ -36,8 +35,6 @@ fn ed(skills: &[&str]) -> Editor {
   e
 }
 
-/// Keys typed with a pause after each (the parked menu request
-/// materializes between keys, as at a real keyboard).
 fn type_slowly(e: &mut Editor, text: &str) {
   for c in text.chars() {
     e.handle_input(&c.to_string());
@@ -62,10 +59,6 @@ fn menu_closed(e: &mut Editor) -> bool {
     .any(|event| matches!(event, EditorEvent::AutocompleteToggled(false)))
 }
 
-/// The regression: `/s` typed right after the TUI start, then the skill
-/// catalog lands. The menu stays open, lists the new skill, keeps the
-/// row the user moved to, and every row names its place in the new
-/// table.
 #[test]
 fn an_open_slash_menu_stays_open_when_the_skill_catalog_lands() {
   let mut e = ed(&[]);
@@ -98,8 +91,6 @@ fn an_open_slash_menu_stays_open_when_the_skill_catalog_lands() {
   }
 }
 
-/// The selected row is gone from the new catalog: the menu stays open
-/// on the rows that remain, with one of them selected.
 #[test]
 fn a_selected_row_the_new_catalog_drops_moves_the_selection() {
   let mut e = ed(&["skill:scan", "skill:web"]);
@@ -123,8 +114,6 @@ fn a_selected_row_the_new_catalog_drops_moves_the_selection() {
   );
 }
 
-/// No row of the new catalog matches the typed text: the menu closes
-/// (and says so).
 #[test]
 fn a_menu_with_no_row_in_the_new_catalog_closes() {
   let mut e = ed(&["skill:web"]);
@@ -138,7 +127,6 @@ fn a_menu_with_no_row_in_the_new_catalog_closes() {
   assert!(menu_closed(&mut e), "the close event fires");
 }
 
-/// A file menu has no table rows: the catalog leaves it as it is.
 #[test]
 fn an_open_file_menu_is_untouched_by_the_skill_catalog() {
   let mut e = ed(&[]);
@@ -159,8 +147,6 @@ fn an_open_file_menu_is_untouched_by_the_skill_catalog() {
   assert!(!menu_closed(&mut e), "no close event");
 }
 
-/// A changed argument list rebuilds the table too (`/tier`'s tiers
-/// follow the model): the open menu shows the new list.
 #[test]
 fn an_open_argument_menu_follows_a_changed_argument_list() {
   let mut e = Editor::new();

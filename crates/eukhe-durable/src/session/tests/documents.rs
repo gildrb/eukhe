@@ -98,7 +98,6 @@ const MEMBER_DOC: SessionDocFamily<JsonValue, String> =
     Err(_) => panic!("valid definition"),
   };
 
-/// `snapshot[key]`, `None` when absent (TS `undefined`).
 fn field(snapshot: &Arc<JsonObject>, key: &str) -> Option<JsonValue> {
   JsonValue::Object(Arc::clone(snapshot)).get(key).cloned()
 }
@@ -107,12 +106,10 @@ fn message(snapshot: &Arc<JsonObject>) -> Option<JsonValue> {
   field(snapshot, "message")
 }
 
-/// The `serde_json` form of a persisted record or write.
 fn to_serde(value: &impl Serialize) -> serde_json::Value {
   serde_json::to_value(value).expect("records serialize")
 }
 
-/// Vitest `toMatchObject`: objects match by subset, arrays element-wise.
 fn matches(actual: &serde_json::Value, expected: &serde_json::Value) -> bool {
   match (actual, expected) {
     (serde_json::Value::Object(actual), serde_json::Value::Object(expected)) => {
@@ -156,7 +153,6 @@ fn count_type(writes: &[StorageWrite], kind: &str) -> usize {
     .count()
 }
 
-/// `expect.objectContaining({ type: "document.create", record: { kind: "test.live" } })`.
 fn has_live_create(writes: &[StorageWrite]) -> bool {
   writes.iter().any(|write| {
     matches(
@@ -172,7 +168,6 @@ fn has_retire(writes: &[StorageWrite], id: crate::types::DocumentId) -> bool {
     .any(|write| matches!(write, StorageWrite::DocumentRetire { id: retired } if *retired == id))
 }
 
-/// Increment the numeric `draft[key]`.
 fn increment(draft: &Draft, key: &str) -> SessionResult<()> {
   let current = draft
     .get(key)?
@@ -226,7 +221,6 @@ async fn setup_live() -> (TestSession, ConversationId) {
   (test, conversation_id)
 }
 
-/// A captured Tx operation the test awaits after the callback settled.
 type Pending = Arc<Mutex<Option<TxFuture<Draft>>>>;
 
 fn take_pending(pending: &Pending) -> TxFuture<Draft> {
@@ -330,7 +324,6 @@ async fn returns_shared_immutable_snapshots_and_keeps_prior_revisions_stable() {
   assert!(!Arc::ptr_eq(&second, &first));
   assert_eq!(field(&first, "nested"), Some(json(r#"{"count":0}"#)));
   assert_eq!(field(&second, "nested"), Some(json(r#"{"count":1}"#)));
-  // Unchanged subtrees are structurally shared between immutable revisions.
   assert!(field(&second, "items")
     .unwrap()
     .strict_equals(&field(&first, "items").unwrap()));
@@ -377,16 +370,12 @@ async fn adopts_by_pointer_swap_and_shares_operation_payloads_with_the_published
     .find(|op| matches!(op, Op::Set(..)))
     .unwrap();
   assert_eq!(set.to_json(), json(r#"["s",["other"],{"label":"y"}]"#));
-  // Trusted immutability: the Session makes no second copy of operation payloads.
   let Op::Set(_, payload) = set else {
     unreachable!("found a set op")
   };
   assert!(payload.strict_equals(&field(&snapshot, "other").unwrap()));
 }
 
-/// TS checks that each placement copies the mutable source object
-/// (`not.toBe`). Rust values are immutable, so a shared placement can never
-/// observe a later mutation; the observable contract is the stored values.
 #[tokio::test]
 async fn copies_assigned_values_per_placement() {
   let (test, conversation_id) = setup_live().await;
@@ -547,8 +536,6 @@ async fn aborts_every_change_when_the_callback_fails() {
   );
 }
 
-/// `liveInitCount` is module state in TS; Rust tests run in parallel, so this
-/// test counts initializations of its own `test.live` token.
 #[tokio::test]
 async fn memoizes_concurrent_duplicate_acquisition_and_initializes_once() {
   static LIVE_INIT_COUNT: AtomicUsize = AtomicUsize::new(0);
@@ -596,8 +583,6 @@ async fn memoizes_concurrent_duplicate_acquisition_and_initializes_once() {
   assert_eq!(count_type(&storage.last_commit(), "document.create"), 1);
 }
 
-/// `seeds` is module state in TS; this test records seeds of its own
-/// `test.member` token so parallel Rust tests cannot interleave.
 #[tokio::test]
 async fn uses_the_first_family_seed_and_ignores_seeds_for_existing_members() {
   static SEEDS: Mutex<Vec<String>> = Mutex::new(Vec::new());
@@ -697,7 +682,6 @@ async fn rejects_a_callback_that_succeeds_with_a_pending_acquisition_and_drains_
   ));
   gate.entered().await;
   flush().await;
-  // The line stays held until the late acquisition settles.
   assert!(!commit.is_finished());
   gate.release();
   assert_error(commit.await.unwrap(), "pending Tx operations");
@@ -783,7 +767,6 @@ fn missing_task(conversation_id: ConversationId) -> AnyTaskRecord {
   .expect("a valid task record")
 }
 
-/// TS passes `{} as never` to `setTask`; Rust needs a well-typed record.
 #[tokio::test]
 async fn rejects_tx_use_after_the_callback_settles() {
   let (test, conversation_id) = setup_live().await;
@@ -858,16 +841,11 @@ async fn rejects_tokens_whose_semantics_or_version_disagree_with_the_stored_inca
   );
 }
 
-/// A typed document value that serializes to a non-finite number.
 #[derive(Serialize, Deserialize)]
 struct NonFinite {
   at: f64,
 }
 
-/// TS initializes with a `Date` and pushes `undefined` into a draft. Rust
-/// drafts accept only `JsonValue`, so both halves use a typed initializer
-/// that is not strict JSON (NaN); the second half keeps the TS assertions
-/// on a conversation document: nothing is admitted and nothing is created.
 #[tokio::test]
 async fn rejects_non_json_initializer_values_and_draft_placements_before_storage_admission() {
   const DATE_DOC: SessionDoc<NonFinite> = match SessionDoc::define(DocDefinition {
@@ -961,7 +939,6 @@ async fn rolls_back_prepared_documents_when_batch_assembly_fails() {
             .await?
             .set("message", "lost")?;
           tx.doc(&COUNTER_DOC, ()).await?.set("count", 2)?;
-          // Replacing a missing task fails during assembly, after every change was prepared.
           tx.set_task(missing_task(conversation_id))
         },
         context(),
@@ -1047,7 +1024,6 @@ async fn fails_the_session_after_a_storage_failure_and_publishes_nothing() {
     test.session.commit(|_tx| async { Ok(()) }, context()).await,
     Err(SessionError::Failed(_))
   ));
-  // TS awaits close and ignores nothing: a failed close still settles.
   let _ = test.session.close(context()).await;
 }
 
@@ -1141,7 +1117,6 @@ async fn retires_documents_and_creates_a_new_incarnation_at_the_same_address() {
     .await
     .unwrap()
     .is_none());
-  // Retiring an absent address is a no-op.
   let commits = test.storage.commit_count();
   test.session.commit(retire, context()).await.unwrap();
   assert_eq!(test.storage.commit_count(), commits);
@@ -1272,8 +1247,6 @@ async fn reloads_an_unloaded_document_from_storage() {
   let reads = test.storage.document_read_count();
   test.session.unload_documents().await.unwrap();
   let reloaded = snapshot_live(&test, conversation_id).await;
-  // TS also expects a fresh object (`not.toBe`); Rust MemoryStorage shares
-  // its immutable stored value, so the reload is observed via the read count.
   assert!(test.storage.document_read_count() > reads);
   assert_eq!(reloaded, loaded);
   test
@@ -1294,8 +1267,6 @@ async fn reloads_an_unloaded_document_from_storage() {
   );
 }
 
-/// TS compares the delivered context by identity; Rust `Context` has no
-/// identity, so the commit context carries a unique value the listener reads.
 #[tokio::test]
 async fn delivers_complete_publications_synchronously_after_adoption() {
   let (test, conversation_id) = setup_live().await;

@@ -16,58 +16,33 @@ use super::oauth_discovery::{
 use super::oauth_http::OAuthHttp;
 use url::Url;
 
-/// One MCP server's OAuth setup: builtin catalog entries and `--oauth`
-/// user servers both reduce to this.
 #[derive(Debug, Clone, PartialEq)]
 pub struct McpOAuthConfig {
-  /// MCP server name; the credential lands under `mcp:<server>`.
   pub server: String,
-  /// Human-readable label for progress and error messages.
   pub label: String,
-  /// The MCP resource URL discovery starts from.
   pub url: String,
-  /// Pre-registered client id (servers without dynamic registration).
   pub client_id: Option<String>,
-  /// Requested scopes; defaults to the server's advertised scopes.
   pub scopes: Option<String>,
 }
 
-/// The interactive surface a login drives (the TS `OAuthLoginCallbacks`).
 pub trait McpLoginUi: Send + Sync {
-  /// Narration for slow steps (discovery, registration, exchange).
   fn on_progress(&self, message: &str);
-  /// The authorization URL to open in a browser, plus instructions.
   fn on_auth(&self, url: &str, instructions: &str);
-  /// Ask the user for one line of input (the callback fallback when no
-  /// manual-paste surface exists). An error means the login was
-  /// cancelled or the surface went away.
   fn on_prompt(
     &self,
     message: &str,
     placeholder: &str,
   ) -> Pin<Box<dyn Future<Output = Result<String>> + Send>>;
-  /// The manual-paste channel racing the browser callback: `None` when
-  /// the surface offers none. Resolving `None` cancels the login. The
-  /// flow asks again after a rejected paste or a failed exchange, so
-  /// each call mounts a fresh paste field.
   fn on_manual_code_input(&self) -> Option<Pin<Box<dyn Future<Output = Option<String>> + Send>>>;
-  /// A paste, a browser hit, or an exchange failed but the login goes
-  /// on: show `reason` where the paste field is (re-)mounted. Only
-  /// flows with a paste surface call it; the panel shows a warning row
-  /// that clears on the next submit.
   fn on_input_rejected(&self, reason: &str);
 }
 
-/// Wall-clock milliseconds since the epoch (the `expires` convention).
 fn now_ms() -> i64 {
   std::time::SystemTime::now()
     .duration_since(std::time::UNIX_EPOCH)
     .map_or(i64::MAX, |elapsed| elapsed.as_millis() as i64)
 }
 
-/// Build the credential the flow persists. A missing `expires_in` defaults
-/// to one hour; some servers omit `refresh_token` on refresh, so the prior
-/// one is kept.
 fn to_credentials(
   token: TokenResponse,
   token_endpoint: &str,
@@ -97,8 +72,6 @@ fn to_credentials(
   }
 }
 
-/// The authorization URL a login opens: the PKCE challenge, the CSRF state,
-/// the callback redirect, the scopes, and the resource indicator.
 fn authorization_url(endpoint: &str, params: &[(String, String)]) -> Result<String> {
   let mut url = Url::parse(endpoint).map_err(|_| anyhow!("Authorization endpoint is invalid"))?;
   url.query_pairs_mut().extend_pairs(
@@ -109,31 +82,19 @@ fn authorization_url(endpoint: &str, params: &[(String, String)]) -> Result<Stri
   Ok(url.to_string())
 }
 
-/// Append a query or form parameter whose value is present.
 fn push_present_param(params: &mut Vec<(String, String)>, name: &str, value: Option<&str>) {
   if let Some(value) = value {
     params.push((name.to_string(), value.to_string()));
   }
 }
 
-/// Append a query or form parameter whose value is non-empty.
 fn push_nonempty_param(params: &mut Vec<(String, String)>, name: &str, value: &str) {
   if !value.is_empty() {
     params.push((name.to_string(), value.to_string()));
   }
 }
 
-/// Run one interactive login for a server; the returned credential is
-/// ready to persist under `mcp:<server>`.
-///
 /// # Errors
-///
-/// Returns an error when the discovery document cannot be fetched, the
-/// server supports neither dynamic client registration nor a configured
-/// client id, client registration fails, the authorization URL cannot be
-/// built, or the paste is cancelled; without a paste surface also when no
-/// callback port binds, the browser hit or prompt answer is rejected, or
-/// the token exchange fails.
 pub async fn mcp_login(
   http: &dyn OAuthHttp,
   config: &McpOAuthConfig,
@@ -163,12 +124,8 @@ pub async fn mcp_login(
   };
 
   let (verifier, challenge) = generate_pkce();
-  // `state` is independent of the PKCE verifier: the verifier is the
-  // token-exchange secret, `state` is echoed on the redirect URL.
   let state = random_state();
   let callback = CallbackServer::start(&config.label, &state).await;
-  // Every candidate is registered: with all ports busy the browser
-  // still lands on the first one, whose address the user pastes.
   let redirect_uri = callback.as_ref().map_or_else(
     |_| redirect_uri_for(CALLBACK_PORT_BASE),
     CallbackServer::redirect_uri,
@@ -202,8 +159,6 @@ pub async fn mcp_login(
          page that fails to load: copy that page's full address and paste it below.",
   );
 
-  // Race the local callback server against a manual paste (a browser on
-  // another machine); whichever settles a valid code first wins.
   let mut manual = ui.on_manual_code_input();
   let paste_surface = manual.is_some();
   let (server, mut bind_error) = (callback).map_or_else(
@@ -252,7 +207,6 @@ pub async fn mcp_login(
           } => RaceStep::Paste(answer),
       };
       match step {
-        // The wait re-arms for the next browser hit either way.
         RaceStep::Callback(Ok(code)) => {
           wait.set(wait_once());
           break code;
@@ -262,8 +216,6 @@ pub async fn mcp_login(
           if !paste_surface {
             return Err(rejected.into());
           }
-          // The pending paste field stays; the notice says why
-          // the browser did not finish the login.
           ui.on_input_rejected(&rejected.to_string());
         }
         RaceStep::Paste(None) => bail!("Login cancelled"),
@@ -276,7 +228,6 @@ pub async fn mcp_login(
         },
       }
     };
-    // The callback won: the pending paste prompt goes away.
     drop(manual.take());
 
     ui.on_progress("Exchanging authorization code for tokens...");
@@ -309,27 +260,13 @@ pub async fn mcp_login(
   }
 }
 
-/// One step of the race: the browser callback or the paste answer.
 enum RaceStep {
   Callback(CallbackResult),
-  /// The paste answered: the input, or `None` when cancelled.
   Paste(Option<String>),
 }
 
-/// Refresh stored credentials. Every binding the login established must
-/// still hold; anything drifted requires a fresh login.
-///
 /// # Errors
-///
-/// Returns an error when the stored credential is not OAuth, is no longer
-/// bound to the same endpoint, resource, issuer, or token endpoint, carries
-/// no refresh token, when discovery fails or changed modes, or when the
-/// token exchange fails.
-///
 /// # Panics
-///
-/// The `expect` on the discovery resource is unreachable: the discovery-mode
-/// check above it already rejects a mode mismatch.
 pub async fn mcp_refresh_token(
   http: &dyn OAuthHttp,
   config: &McpOAuthConfig,

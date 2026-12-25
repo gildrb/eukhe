@@ -7,7 +7,6 @@ use crate::utils::assistant_message_frame::{
   reduce_assistant_message_frames, AssistantMessageFrameEncoder,
 };
 
-/// A reasoning model on a local OpenAI-compatible server.
 fn local_model() -> Model {
   test_model(json!({
       "provider": "elpis",
@@ -16,16 +15,12 @@ fn local_model() -> Model {
   }))
 }
 
-/// What one streamed reply left.
 struct Streamed {
-  /// The settled message's content.
   settled: JsonValue,
-  /// The content a client that replays the stream's frames holds.
   replayed: JsonValue,
   stop_reason: StopReason,
 }
 
-/// Stream one reply: a chunk per delta, then `finish_reason`.
 async fn stream(model: &Model, deltas: &[JsonValue], finish_reason: &str) -> Streamed {
   let mut chunks: Vec<JsonValue> = deltas
     .iter()
@@ -65,8 +60,6 @@ fn content(text: &str) -> JsonValue {
   json!({ "content": text })
 }
 
-/// A `<think>` section in the content is thinking, its tags split across
-/// chunks included; the text after it is the answer.
 #[tokio::test]
 async fn a_think_section_in_the_content_is_thinking() {
   let streamed = stream(
@@ -88,11 +81,6 @@ async fn a_think_section_in_the_content_is_thinking() {
   assert_eq!(streamed.replayed, expected);
 }
 
-/// A chat template that prefills `<think>` leaves only the close in the
-/// stream (Qwen3, DeepSeek-R1): the text before a bare `</think>` was
-/// reasoning. The stream's blocks only grow, so a client sees the leading
-/// text block end empty and the reasoning go on as a thinking block; the
-/// settled message holds the thinking and the answer.
 #[tokio::test]
 async fn a_bare_close_makes_the_leading_text_thinking() {
   let streamed = stream(
@@ -122,8 +110,6 @@ async fn a_bare_close_makes_the_leading_text_thinking() {
   );
 }
 
-/// A reply cut at the output limit inside its `<think>` section is
-/// reasoning only: no text.
 #[tokio::test]
 async fn a_think_section_cut_at_the_output_limit_is_thinking() {
   let streamed = stream(
@@ -138,8 +124,6 @@ async fn a_think_section_cut_at_the_output_limit_is_thinking() {
   assert_eq!(streamed.stop_reason, StopReason::Length);
 }
 
-/// A stream that carries a reasoning field keeps that reasoning: a tagged
-/// copy in the content is dropped, and so is a stray close.
 #[tokio::test]
 async fn tags_beside_a_reasoning_field_are_dropped() {
   let expected = json!([
@@ -158,7 +142,6 @@ async fn tags_beside_a_reasoning_field_are_dropped() {
   }
 }
 
-/// A reasoning tag inside a Markdown code span or fenced block is text.
 #[tokio::test]
 async fn a_tag_inside_code_stays_text() {
   let answer = "Use `<think>` tags:\n```xml\n<think>x</think>\n```\ndone";
@@ -168,7 +151,6 @@ async fn a_tag_inside_code_stays_text() {
   assert_eq!(streamed.replayed, expected);
 }
 
-/// The official `OpenAI` endpoint never leaks: its content is not scanned.
 #[tokio::test]
 async fn the_official_openai_endpoint_is_not_scanned() {
   let answer = "<think>plan</think>The answer.";

@@ -1,6 +1,3 @@
-//! `eukhe.optchat` over a real Harness, a faux model, and a real chat
-//! memory in a temp dir.
-
 mod memory_peer;
 mod storage;
 
@@ -54,8 +51,6 @@ fn lock<T>(mutex: &Mutex<T>) -> std::sync::MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// A compactor with no model: every test message is short, so every view
-/// line is free (the message itself).
 struct NoModel;
 
 impl Summarizer for NoModel {
@@ -68,7 +63,6 @@ impl Summarizer for NoModel {
   }
 }
 
-/// One logged line as the chat files hold it.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 struct Line {
   i: u64,
@@ -78,7 +72,6 @@ struct Line {
   key: Option<AppendKey>,
 }
 
-/// Every logged line, by id.
 fn chat_lines(chat_dir: &Path) -> Vec<(Kind, String)> {
   let mut lines: Vec<Line> = Vec::new();
   let Ok(days) = std::fs::read_dir(chat_dir.join("main")) else {
@@ -99,8 +92,6 @@ fn chat_lines(chat_dir: &Path) -> Vec<(Kind, String)> {
     .collect()
 }
 
-/// A message as the tests compare it: role, then text blocks (cache marks
-/// shown) and tool calls.
 fn describe(message: &Message) -> String {
   match message {
     Message::System(_) => "system".to_string(),
@@ -163,12 +154,10 @@ fn call(name: &str, arguments: serde_json::Value) -> eukhe_types::pi_ai::Assista
   )
 }
 
-/// The requests the faux model received, each described.
 #[derive(Clone, Default)]
 struct Requests(Arc<Mutex<Vec<Vec<Message>>>>);
 
 impl Requests {
-  /// A step that records its request and answers `reply`.
   fn step(&self, reply: eukhe_types::pi_ai::AssistantMessage) -> FauxResponseStep {
     let requests = Arc::clone(&self.0);
     FauxResponseStep::factory(move |request, _, _, _| {
@@ -190,8 +179,6 @@ impl Requests {
   }
 }
 
-/// Models, registry, and memory that survive a close/reopen, like a host
-/// process's own objects.
 struct Setup {
   dir: tempfile::TempDir,
   faux: FauxProviderHandle,
@@ -200,13 +187,9 @@ struct Setup {
   memory: Memory,
   chat: Arc<OptChat>,
   cell: HarnessCell,
-  /// Released by the `wait` tool's caller; the tool reports it started.
   started: Arc<Notify>,
-  /// Ends the `hold` tool's call (it reports its start on `started`).
   release: Arc<Notify>,
-  /// What the Harness reported.
   reports: Arc<Mutex<Vec<String>>>,
-  /// The Harness settings (its compaction policy).
   settings: Arc<LiveSettings>,
 }
 
@@ -285,8 +268,6 @@ impl Setup {
     )
   }
 
-  /// Open a session over `storage`: the Harness, the root with the faux
-  /// model, and (root role) the logger, then resume scheduling.
   async fn open(&self, storage: Arc<dyn Storage>, logger: Logging) -> Session {
     let mut options = HarnessOptions::new(self.models.clone(), Arc::new(self.registry.clone()));
     options.settings = Some(Arc::clone(&self.settings) as Arc<dyn HarnessSettingsSource>);
@@ -355,7 +336,6 @@ impl Setup {
   }
 }
 
-/// Whether a session runs the chat logger.
 #[derive(Clone, Copy)]
 enum Logging {
   On,
@@ -369,8 +349,6 @@ struct Session {
 }
 
 impl Session {
-  /// Submit `text` and wait until the conversation is idle and the logger
-  /// has logged everything.
   async fn run(&self, chat: &OptChat, text: &str) {
     self.submit(text).await;
     self.root.wait_for_idle(cx()).await.unwrap();
@@ -396,7 +374,6 @@ impl Session {
       .unwrap();
   }
 
-  /// Send `text` to the running call: it joins at the next tool boundary.
   async fn steer(&self, text: &str) {
     self
       .root
@@ -414,7 +391,6 @@ impl Session {
       .unwrap();
   }
 
-  /// Stop the logger and close the Harness; nothing was reported.
   async fn close(self, setup: &Setup) {
     if let Some(logger) = self.logger {
       logger.stop().await;
@@ -432,7 +408,6 @@ impl Session {
   }
 }
 
-/// A tool that reports it started, then runs until its call is aborted.
 fn wait_tool(started: Arc<Notify>) -> Arc<ToolRegistration> {
   define_tool(ToolRegistration::new(
     "wait",
@@ -451,7 +426,6 @@ fn wait_tool(started: Arc<Notify>) -> Arc<ToolRegistration> {
   ))
 }
 
-/// A tool that reports it started, then answers `held` once released.
 fn hold_tool(started: Arc<Notify>, release: Arc<Notify>) -> Arc<ToolRegistration> {
   define_tool(ToolRegistration::new(
     "hold",
@@ -471,8 +445,6 @@ fn hold_tool(started: Arc<Notify>, release: Arc<Notify>) -> Arc<ToolRegistration
   ))
 }
 
-/// The view as a subagent's first message describes it: its pieces, the
-/// first marked at the view's last whole block of lines.
 async fn view_text(memory: &Memory) -> String {
   let pieces = memory.render().await.unwrap().pieces();
   let marked = pieces.len() - 1;
@@ -490,9 +462,6 @@ async fn view_text(memory: &Memory) -> String {
     .join("|")
 }
 
-/// The view of the history before the chat's last `verbatim` messages as
-/// a root call's first message describes it: its pieces, the last marked
-/// at the view's end.
 async fn history_text(memory: &Memory, verbatim: u64) -> String {
   let pieces = memory
     .settled_history(crate::memory::SETTLE_TIMEOUT, verbatim)
@@ -527,7 +496,6 @@ async fn a_run_sends_its_thread_verbatim_after_the_older_history_and_logs_it() {
   let session = setup
     .open(Arc::new(MemoryStorage::new()), Logging::On)
     .await;
-  // "earlier" is history the transcript never held: the view keeps it.
   let history = history_text(&setup.memory, 0).await;
   session.run(&setup.chat, "hello").await;
   let zoomed = setup.memory.zoom(0, 1).await.unwrap().text;
@@ -563,7 +531,6 @@ async fn a_run_sends_its_thread_verbatim_after_the_older_history_and_logs_it() {
       ],
     ),
   );
-  // The first message of a run is byte-identical across its requests.
   let all = requests.all();
   assert_eq!(all[0][1], all[1][1]);
   session.close(&setup).await;
@@ -588,8 +555,6 @@ async fn zoom_and_date_keep_their_schemas_and_read_the_chat() {
       )
     })
     .collect();
-  // The shared intent parameter is tool_contract's; this test pins only
-  // zoom's and date's own arguments.
   let intent = declared[0].2["properties"]["i"].clone();
   assert_eq!(
     declared,
@@ -675,8 +640,6 @@ async fn the_pinned_view_survives_a_reopen_mid_run() {
   session.submit("hello").await;
   started.await;
   session.close(&setup).await;
-  // The chat moves on while the session is down: a fresh render would
-  // differ from the pinned view.
   setup.memory.append(Kind::User, "meanwhile").await.unwrap();
   setup
     .faux
@@ -721,7 +684,6 @@ async fn compacting_setup<const N: usize>(
       ..PartialCompactionPolicy::default()
     });
   });
-  // The summarizer is answered `SUMMARY`; the agent from its script.
   let script = Arc::new(Mutex::new(std::collections::VecDeque::from(replies)));
   let requests = Requests::default();
   setup.faux.set_responses(
@@ -747,11 +709,6 @@ async fn compacting_setup<const N: usize>(
   (setup, requests)
 }
 
-/// Between two calls a root's request only grows at its end unless a
-/// compaction ran between them (LAW `thread_request_prefix_kept`). A
-/// compaction in the middle of a run moves the view at once (the history
-/// it cut scrolls into it); the next run sends that view byte-identical,
-/// the request before it as its prefix.
 #[tokio::test]
 async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
   let (setup, requests) = compacting_setup([
@@ -768,7 +725,6 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
   let started = setup.started.notified();
   session.submit("again").await;
   started.await;
-  // Compact while the tool runs: the summary lands at the next boundary.
   let compaction = session.root.compact(None, cx()).await.unwrap();
   session
     .harness
@@ -811,11 +767,6 @@ async fn a_root_request_grows_only_at_its_end_until_a_compaction() {
   session.close(&setup).await;
 }
 
-/// A side request that continues an idle root after a compaction (the
-/// auto-refine review) pins the view under the new head as a run would;
-/// the next run takes that view over instead of rendering another, so the
-/// side request's messages are the run's request up to its input, even
-/// when the chat grew in between.
 #[tokio::test]
 async fn a_side_request_pins_the_view_the_next_run_sends() {
   let (setup, requests) = compacting_setup([answer("done"), answer("ok")]).await;
@@ -843,7 +794,6 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
     .side_request(session.root.id(), continuation.messages, cx())
     .await
     .unwrap();
-  // A rendered view would hold this line; the pinned one does not.
   setup
     .memory
     .append(Kind::User, "logged later")
@@ -857,8 +807,6 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
     (next[..side.len()].to_vec(), next.len()),
     (side.clone(), side.len() + 1)
   );
-  // The view the side request pinned: the history before the kept
-  // answer, without the line logged after it.
   assert_eq!(
         describe(&side[1]),
         "user:<chat>\n0+1|user: hello\n</chat>[cache]|The conversation history before this point was compacted into the following summary:\n\n<summary>\nSUMMARY\n</summary>"
@@ -866,11 +814,6 @@ async fn a_side_request_pins_the_view_the_next_run_sends() {
   session.close(&setup).await;
 }
 
-/// `pinned_call` reads the call the conversation's requests lead with:
-/// no lines before a compaction (the transcript holds every message, so
-/// the agent sees no view and a client shows it none), then the settled
-/// view of the history that scrolled out -- built lines only, never a
-/// placeholder.
 #[tokio::test]
 async fn the_pinned_call_reads_the_view_the_requests_lead_with() {
   let (setup, _) = compacting_setup([answer("done"), answer("ok")]).await;
@@ -883,7 +826,6 @@ async fn the_pinned_call_reads_the_view_the_requests_lead_with() {
     pinned.as_ref().is_some_and(|call| call.pieces.is_empty()),
     "the transcript holds every message: {pinned:?}"
   );
-  // A previous release pinned an oversized history at this same head.
   let mut old = pinned.unwrap();
   old.pieces = vec!["x".repeat(64_000), "y".repeat(64_001)];
   session
@@ -937,7 +879,6 @@ async fn a_crash_between_append_and_cursor_logs_no_line_twice() {
   let logged = chat_lines(&setup.chat_dir());
   let cursor = session.cursor().await;
   session.close(&setup).await;
-  // The crash: every line is in the chat, the cursor never committed.
   let session = setup.open(setup.jsonl().await, Logging::Off).await;
   session
     .harness
@@ -977,8 +918,6 @@ async fn a_subagent_pins_one_view_for_its_conversation_and_logs_nothing() {
     .open(Arc::new(MemoryStorage::new()), Logging::Off)
     .await;
   session.run(&setup.chat, "task").await;
-  // The pin built the view's lines (nothing is summarized before a call
-  // shows it): the view as the subagent saw it.
   let view = view_text(&setup.memory).await;
   setup.memory.append(Kind::User, "later").await.unwrap();
   session.run(&setup.chat, "next").await;
@@ -1020,10 +959,6 @@ fn system(text: &str, timestamp: u64) -> Message {
   })
 }
 
-/// A subagent's request shape: systems before the call's first non-user
-/// message replayed into one; the view pieces (all but the last
-/// cache-marked), the leading user texts joined, their images after;
-/// harness state after the first message; earlier messages dropped.
 #[test]
 fn a_subagent_request_joins_the_leading_user_texts_behind_the_view() {
   let call = CallState {
@@ -1078,10 +1013,6 @@ fn a_subagent_request_joins_the_leading_user_texts_behind_the_view() {
   );
 }
 
-/// A root call's request is its own transcript verbatim: every earlier
-/// turn with its tool calls, results and images stays as the harness built
-/// it. The view of the older history leads the first user message, marked
-/// at its end; with no older history the transcript goes unchanged.
 #[test]
 fn a_root_request_keeps_its_thread_verbatim_behind_the_older_history() {
   let image = UserContentBlock::Image(ImageContent {
@@ -1147,8 +1078,6 @@ fn a_root_request_keeps_its_thread_verbatim_behind_the_older_history() {
   );
 }
 
-/// A `pi.user` entry of `text` placed by an input of `origin`, as the
-/// boundary commits it.
 fn user_entry(text: &str, origin: InputOrigin) -> EntryRecord {
   use eukhe_durable::entries::{UserData, USER_ENTRY};
   use eukhe_durable::types::TypedEntryDraft;
@@ -1176,7 +1105,6 @@ fn placed(draft: EntryDraft) -> EntryRecord {
   }
 }
 
-/// A logged line without images.
 fn logged(kind: Kind, text: &str) -> LogLine {
   LogLine {
     kind,
@@ -1243,9 +1171,6 @@ fn reports_delivered_as_input_are_logged_as_their_id_line() {
   );
 }
 
-/// An input placed as its own `eukhe.custom` input entry (an injected custom
-/// turn) is logged by its origin, as its `pi.user` entry was, and leads a
-/// call as the user's texts do.
 #[test]
 fn input_entries_are_logged_by_their_origin() {
   use eukhe_durable::types::{EntryId, EntryRecord};
@@ -1299,8 +1224,6 @@ fn input_entries_are_logged_by_their_origin() {
     .all(|entry| super::lines::lead_of(entry) == super::lines::Lead::Joins));
 }
 
-/// Regression: the user's own words that look like a harness header are
-/// logged as the user's words.
 #[test]
 fn user_words_shaped_like_a_harness_header_are_logged_as_typed() {
   let texts = [
@@ -1319,9 +1242,6 @@ fn user_words_shaped_like_a_harness_header_are_logged_as_typed() {
   );
 }
 
-/// An agent's answer to the user's `@name` message is logged once as the
-/// `work` line `[name] answer`; the answering agent's owed-reply
-/// bookkeeping row is never logged.
 #[test]
 fn agent_replies_are_logged_as_work_and_owed_rows_are_not() {
   let reply = crate::durable::custom_entry_draft(
@@ -1365,8 +1285,6 @@ fn entry(kind: &str, message: Message) -> EntryRecord {
   }
 }
 
-/// A user's text longer than [`CAP`] is logged as several messages in a
-/// row, never cut (§1).
 #[test]
 fn long_user_texts_are_logged_as_several_messages() {
   let text = format!("{}{}", "a".repeat(CAP), "b".repeat(7));
@@ -1380,8 +1298,6 @@ fn long_user_texts_are_logged_as_several_messages() {
   );
 }
 
-/// Thoughts are shown but never logged, and a tool's output is clipped to
-/// its head and tail, [`CAP`] characters in all, as one message (§1).
 #[test]
 fn thoughts_are_never_logged_and_tool_output_is_clipped() {
   use eukhe_ai::providers::faux::{faux_text, faux_thinking};
@@ -1431,9 +1347,6 @@ fn thoughts_are_never_logged_and_tool_output_is_clipped() {
   );
 }
 
-/// The images a user message or a tool result carries are logged with
-/// the message, so `zoom(id, 1)` gives them back (§5); the text keeps
-/// `[image: mime]` in their place.
 #[test]
 fn images_ride_with_their_logged_message() {
   use eukhe_durable::entries::{TOOL_RESULT_ENTRY, USER_ENTRY};
@@ -1486,7 +1399,6 @@ fn images_ride_with_their_logged_message() {
   );
 }
 
-/// The model's `zoom(id, 1)` gets the message whole with its images.
 #[tokio::test]
 async fn the_zoom_tool_gives_a_message_with_its_images() {
   let setup = Setup::new(MemoryRole::Root).await;
@@ -1530,9 +1442,6 @@ async fn the_zoom_tool_gives_a_message_with_its_images() {
   session.close(&setup).await;
 }
 
-/// `zoom("Name")` gives the whole chat of the subagent the conversation
-/// spawned, by its name with or without the `child:` of its reports; its
-/// steps are in its own session, never in the chat (§6).
 #[tokio::test]
 async fn zoom_by_name_gives_an_agents_whole_chat() {
   use crate::durable::children::{tx_put_row, ChildRow, ChildStatus};
@@ -1618,9 +1527,6 @@ async fn zoom_by_name_gives_an_agents_whole_chat() {
   parent.close(&setup).await;
 }
 
-/// A message the user sends while a call runs reaches it between tool
-/// calls, in the same call (its first message stays the pinned view), and
-/// is logged as `user` where it came (§6).
 #[tokio::test]
 async fn a_message_sent_during_a_call_joins_it_between_tool_calls() {
   let setup = Setup::new(MemoryRole::Root).await;
@@ -1667,10 +1573,6 @@ async fn a_message_sent_during_a_call_joins_it_between_tool_calls() {
   session.close(&setup).await;
 }
 
-/// A request transform that fails ends the turn as failed, with the
-/// transform's error, and nothing goes to the model (H6.1). A failed hook
-/// used to be reported and skipped, and the request went out with the raw
-/// transcript in place of the view.
 #[tokio::test]
 async fn a_failed_transform_fails_the_turn_and_sends_nothing() {
   let setup = Setup::new(MemoryRole::Root).await;
@@ -1681,8 +1583,6 @@ async fn a_failed_transform_fails_the_turn_and_sends_nothing() {
   let session = setup
     .open(Arc::new(MemoryStorage::new()), Logging::Off)
     .await;
-  // The session's harness is closed: the request transform fails before
-  // anything goes to the model.
   setup.cell.clear();
   let settled = session
     .root

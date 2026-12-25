@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_plain
-#
-# PROOF: the text routes to the code's command lookup on the lowercased name (gcb.known); that name is the k-th argument-free command's (cmd), which the code's table answers with no argument, for each k of the nine.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

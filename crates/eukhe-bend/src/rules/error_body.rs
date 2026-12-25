@@ -1,28 +1,18 @@
 use crate::wire::{saturate, Writer};
 use crate::Entry;
 
-/// What one place of a provider error holds, as the core reads it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Probe<'a> {
-  /// Nothing there, or a value that is neither a JSON string nor a plain
-  /// JSON object with a key (a number, an empty object, a stream, an
-  /// instance).
   Nothing,
-  /// A JSON string.
   Text(&'a str),
-  /// A plain JSON object with at least one key, serialized.
   Object(&'a str),
 }
 
-/// What the display string is made of.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Shown<'a> {
-  /// The message already carries the body (no body: it does).
   pub carried: bool,
-  /// The HTTP status, rendered as JS renders the JSON number.
   pub status: Option<&'a str>,
   pub body: Option<&'a str>,
-  /// The provider's prefix (`OpenAI API error`).
   pub prefix: Option<&'a str>,
   pub message: &'a str,
 }
@@ -45,9 +35,6 @@ fn put_probe(writer: &mut Writer, probe: Probe<'_>) {
   }
 }
 
-/// The body of a provider error whose places hold `body` (Mistral's
-/// `body`), `error` (`openai`'s parsed `error`) and `response`
-/// (Bedrock's `$response.body`).
 #[must_use]
 pub fn body(body: Probe<'_>, error: Probe<'_>, response: Probe<'_>) -> Option<String> {
   let mut request = Writer::new();
@@ -58,7 +45,6 @@ pub fn body(body: Probe<'_>, error: Probe<'_>, response: Probe<'_>) -> Option<St
   Entry::ErrorBody.evaluate(&mut request, crate::wire::read_optional_string)
 }
 
-/// The display string of a provider error.
 #[must_use]
 pub fn show(parts: &Shown<'_>) -> String {
   let mut request = Writer::new();
@@ -70,8 +56,6 @@ pub fn show(parts: &Shown<'_>) -> String {
   Entry::ErrorBody.evaluate(&mut request, crate::wire::read_string)
 }
 
-/// `text` cut to `cap` UTF-16 code units, with a marker that counts the
-/// units cut.
 #[must_use]
 pub fn truncate(text: &str, cap: usize) -> String {
   let mut request = Writer::new();

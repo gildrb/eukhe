@@ -24,13 +24,10 @@ const LIVE_STATUSES: [TaskStatus; 4] = [
 ];
 const SCAN_PAGE_SIZE: usize = 256;
 
-/// A live task's durable status without its checkpoint and outcome payloads
-/// (spec §9.5).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "status", rename_all = "camelCase")]
 pub enum TaskGraphState {
   Pending {
-    /// The checkpoint's `phase`; absent when it is not a string.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     phase: Option<String>,
   },
@@ -44,12 +41,12 @@ pub enum TaskGraphState {
     on: Vec<TaskId>,
     policy: JoinPolicy,
   },
-  /// Outcome held until its ordinary owned work drains.
-  Completing { outcome: TaskOutcomeStatus },
+  Completing {
+    outcome: TaskOutcomeStatus,
+  },
 }
 
 impl TaskGraphState {
-  /// The TS `status` string.
   #[must_use]
   pub fn status(&self) -> &'static str {
     match self {
@@ -61,40 +58,30 @@ impl TaskGraphState {
   }
 }
 
-/// One live task of the graph.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TaskGraphNode {
   pub id: TaskId,
   pub kind: String,
   pub conversation_id: ConversationId,
-  /// Owner task; absent for a conversation-owned task.
   #[serde(default, skip_serializing_if = "Option::is_none")]
   pub owner: Option<TaskId>,
   pub background: bool,
   pub abort_requested: bool,
   pub state: TaskGraphState,
-  /// Conversations this task owns, in ID order.
   pub conversations: Vec<ConversationId>,
 }
 
-/// Every live task of the Session (spec §9.5): the JSON
-/// `{ tasks: { [decimal id]: TaskGraphNode } }`. Clones share the value.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TaskGraph(JsonValue);
 
 impl TaskGraph {
-  /// The graph's JSON.
   #[must_use]
   pub fn json(&self) -> &JsonValue {
     &self.0
   }
 
-  /// The `tasks` object, keyed by decimal task ID.
-  ///
   /// # Panics
-  ///
-  /// Never: every graph this module builds holds a `tasks` object.
   #[must_use]
   pub fn tasks(&self) -> &JsonObject {
     let JsonValue::Object(tasks) = &self.0["tasks"] else {
@@ -103,11 +90,7 @@ impl TaskGraph {
     tasks
   }
 
-  /// The node of task `id`, or `None` when it is not live.
-  ///
   /// # Errors
-  ///
-  /// The node's JSON does not decode (never for a graph this module built).
   pub fn node(&self, id: TaskId) -> SessionResult<Option<TaskGraphNode>> {
     self
       .tasks()
@@ -117,11 +100,7 @@ impl TaskGraph {
       .map_err(SessionError::from)
   }
 
-  /// Every node in key order.
-  ///
   /// # Errors
-  ///
-  /// A node's JSON does not decode (never for a graph this module built).
   pub fn nodes(&self) -> SessionResult<Vec<TaskGraphNode>> {
     self
       .tasks()
@@ -130,7 +109,6 @@ impl TaskGraph {
       .collect()
   }
 
-  /// Whether both graphs are the same revision (TS `toBe`).
   #[must_use]
   pub fn same(&self, other: &Self) -> bool {
     self.0.strict_equals(&other.0)
@@ -147,7 +125,6 @@ impl ObservedValue for TaskGraph {
   }
 }
 
-/// Serialized exact-frame watch of the task graph.
 pub type TaskGraphWatch = CommittedWatch<TaskGraph>;
 
 pub(super) type TaskGraphView = Views<TaskGraph>;
@@ -217,7 +194,6 @@ impl Revision for TaskGraph {
     publication: &CommitPublication,
   ) -> Option<(Self, Ops)> {
     let mut ops: Vec<Op> = Vec::new();
-    // Nodes this publication set or deleted, over the mount's value.
     let mut changed: HashMap<String, Option<TaskGraphNode>> = HashMap::new();
     let node =
       |changed: &HashMap<String, Option<TaskGraphNode>>, key: &str| -> Option<TaskGraphNode> {
@@ -288,7 +264,6 @@ impl Revision for TaskGraph {
       let mut conversations = owner.conversations;
       conversations.extend(ids);
       conversations.sort_unstable();
-      // Conversation IDs are safe integers.
       let json = to_json(&conversations).expect("conversation IDs are JSON");
       ops.push(Op::Set(
         vec![
@@ -302,7 +277,6 @@ impl Revision for TaskGraph {
     if ops.is_empty() {
       return None;
     }
-    // The operations were derived from the mounted value.
     let next =
       apply_immutable(self.json(), &ops).expect("graph operations apply to the mounted graph");
     Some((TaskGraph(next), Ops::from(ops)))
@@ -310,12 +284,10 @@ impl Revision for TaskGraph {
 }
 
 fn decode_node(json: &JsonValue) -> TaskGraphNode {
-  // Every node in the mount was encoded by this module.
   from_json(json).expect("mounted graph nodes decode")
 }
 
 fn node_json(node: &TaskGraphNode) -> JsonValue {
-  // Task records are JSON, so their nodes are.
   to_json(node).expect("graph nodes are JSON")
 }
 
@@ -349,7 +321,6 @@ fn state_of(state: &TaskState) -> TaskGraphState {
       on: on.clone(),
       policy: *policy,
     },
-    // Terminal records never reach here: they leave the graph.
     TaskState::Completing { outcome } | TaskState::Terminal { outcome } => {
       TaskGraphState::Completing {
         outcome: outcome.status(),
@@ -362,14 +333,12 @@ fn phase_of(checkpoint: &JsonValue) -> Option<String> {
   checkpoint["phase"].as_str().map(str::to_owned)
 }
 
-/// A graph over a state's JSON value, for assertions on Chord states.
 #[cfg(test)]
 pub(crate) fn graph_from_json(value: JsonValue) -> TaskGraph {
   TaskGraph(value)
 }
 
 impl crate::harness::Harness {
-  /// A disposable read-only Chord state of the task graph.
   #[must_use = "the state is attached only when the future runs"]
   pub fn task_graph(
     &self,
@@ -378,8 +347,6 @@ impl crate::harness::Harness {
     self.core().task_graph().state((), cx)
   }
 
-  /// A serialized exact-frame watch of the task graph; cancelling `cx`
-  /// stops it.
   #[must_use = "the watch is attached only when the future runs"]
   pub fn watch_task_graph(
     &self,

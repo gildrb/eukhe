@@ -99,7 +99,6 @@ async fn rejects_runtime_operations_after_the_invocation_ends_and_stops_its_watc
   harness.resume().unwrap();
   harness.wait_for_task(id, context()).await.unwrap();
   assert_eq!(*lock(&absent), Some(true));
-  // The watch stops when the step after the phase ends the invocation; later commits deliver nothing.
   let watch = lock(&watch_slot).clone().expect("the handler watched");
   assert_eq!(watch.closed().await, WatchEnd::Stopped);
   write_notes(&harness, &NOTES, "after").await;
@@ -117,7 +116,6 @@ async fn rejects_runtime_operations_after_the_invocation_ends_and_stops_its_watc
   assert_rejects(runtime.memo_or("x", &1, context()).await, ended);
   assert_rejects(runtime.sleep(0.0, context()).await, ended);
   assert_rejects(runtime.watch_doc(&NOTES, (), context()).await, ended);
-  // The handler's own context is cancelled by now; the ended invocation still wins.
   let handler_context = lock(&handler_context).clone().expect("the handler ran");
   assert_rejects(runtime.agent(&handler_context).await, ended);
   assert_rejects(runtime.now(), ended);
@@ -139,7 +137,6 @@ static RUNTIME_NOTES: RewindableConversationDoc<Text> = match RewindableConversa
   Err(_) => panic!("test.runtime-notes has a valid version"),
 };
 
-/// What the reader saw: `[snapshot, snapshotAsOf, entries at first, messages at second, now]`.
 type ReaderSeen = (Option<String>, Option<String>, usize, usize, f64);
 
 #[tokio::test]
@@ -242,7 +239,6 @@ async fn reads_committed_documents_and_context_through_the_runtime_and_forwards_
   );
   let reported: Vec<String> = reports.all().iter().map(ToString::to_string).collect();
   assert_eq!(reported, ["reported"]);
-  // The step after the phase ends the invocation.
   flush().await;
   let captured = lock(&captured).clone().expect("the handler ran");
   assert_rejects(
@@ -278,7 +274,6 @@ async fn orders_runtime_commits_against_the_step_one_queued_before_it_lands_one_
       harness_ref.clone(),
     );
     move |_task, runtime: StepRuntime<String>, _cx: Context| {
-      // Hold the line, queue a commit without awaiting it, and return; the step queues behind that commit.
       *lock(&held) = Some(storage.hold_commits());
       let harness = lock(&harness_ref).take().expect("the Harness is open");
       queue_blocker(&harness, runtime.conversation_id());
@@ -287,7 +282,6 @@ async fn orders_runtime_commits_against_the_step_one_queued_before_it_lands_one_
         "before".to_owned(),
         context(),
       )));
-      // Queued after the handler returned, so after the step.
       let after = after.clone();
       drop(tokio::spawn(async move {
         tokio::task::yield_now().await;
@@ -358,7 +352,6 @@ async fn stops_a_watch_whose_acquisition_finishes_after_the_invocation_ended() {
       *lock(&held) = Some(storage.hold_commits());
       let harness = lock(&harness_ref).take().expect("the Harness is open");
       queue_blocker(&harness, runtime.conversation_id());
-      // Starts after the handler returned, so its line job queues behind the step that ends the invocation.
       let watching = watching.clone();
       drop(tokio::spawn(async move {
         tokio::task::yield_now().await;
@@ -417,7 +410,6 @@ async fn sleeps_until_the_harness_clock_reaches_the_deadline_rechecking_after_ea
   .await;
   let id = start(&root, &sleeper).await;
   harness.resume().unwrap();
-  // The clock stands still, so timers keep firing without waking the task.
   tokio::time::sleep(Duration::from_millis(30)).await;
   flush().await;
   assert!(!woke.is_settled());
@@ -426,8 +418,6 @@ async fn sleeps_until_the_harness_clock_reaches_the_deadline_rechecking_after_ea
   harness.close(context()).await.unwrap();
 }
 
-/// Runs on real (unpaused) time: both sleeps end through cancellation long
-/// before their 60 s deadline, and paused time would auto-advance to it.
 #[tokio::test]
 async fn rejects_a_sleep_when_the_invocation_is_signalled_or_the_sleeps_own_context_is_cancelled() {
   let results = shared(Vec::<String>::new());

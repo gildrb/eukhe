@@ -1,40 +1,6 @@
-# ffi_tiny_run: the stepper of the compiled Bend core for one process's
-# election of a tiny model's worker, and for a started worker's seat
-# (bend/tiny.bend section 4; Rust: crates/eukhe-tiny/src/election.rs,
-# worker.rs `bind`). Its state is the model's run, kept in the Bend heap.
-# Rust sends each outcome of what it was told to do, in the order they
-# arrive; the reply is what it does next. The codec is the wire format of
-# bend/wire.bend (crates/eukhe-bend/WIRE.md):
-#
-#   open    0, mine: String (a need, the process's launch tag)
-#           | 1 (a started worker's seat)               reply: Do
-#   step    Seen                                        reply: Do
-#
-#   Seen    0, Probe (a ping met it) | 1, Heard (a shutdown's answer)
-#           | 2, Launch (a launch ended) | 3 (a launch failed)
-#           | 4 (the bind lock is held)
-#   Probe   0 Missing | 1 Unreachable | 2 Pong{tag: String} | 3 Odd
-#           | 4 Garbled | 5 Hung
-#   Heard   0 Bye | 1 Other | 2 Eof | 3 Dropped
-#   Launch  0 Bound | 1 Adopted
-#   Do      0 Ping | 1 Shutdown | 2 Launch | 3 Use, Got | 4 Fail, Why
-#           | 5 Lock | 6 Adopt | 7 Take | 8 Fault | 9 Nothing
-#   Got     0 Started | 1 Joined | 2 Replaced
-#   Why     0 Io | 1 Protocol | 2 Mistagged | 3 Vacant | 4 Spawn
-#
-# A malformed open (or one with input left over) opens the refused state
-# and answers `E tiny_run: malformed open`; the refused state answers
-# every step `E tiny_run: the open was refused`. A malformed event (or
-# one with input left over) keeps the run and answers
-# `E tiny_run: malformed event`. laws/tiny/run.bend (tiny_run_entry_*)
-# pins the entry. Pure: no IO, no @unsafe.
-
 import Base
 import ./wire.bend as W
 import ./tiny.bend as Tn
-
-# Decoders
-# --------
 
 def get_probe.pong(r: W.Dec<String>) -> W.Dec<Tn.Probe>:
   match r:
@@ -146,11 +112,9 @@ def get_seen.go(r: W.Dec<Nat>) -> W.Dec<Tn.Seen>:
     case W.Bad{}:
       W.Bad{}
 
-# the outcome at the start of s
 def get_seen(s: String) -> W.Dec<Tn.Seen>:
   get_seen.go(W.get_nat(s))
 
-# what an open asks for
 type Open is Data:
   ONeed{mine: String}
   OSeat{}
@@ -178,12 +142,8 @@ def get_open.go(r: W.Dec<Nat>) -> W.Dec<Open>:
     case W.Bad{}:
       W.Bad{}
 
-# the open at the start of s
 def get_open(s: String) -> W.Dec<Open>:
   get_open.go(W.get_nat(s))
-
-# Encoder
-# -------
 
 def got.tag(g: Tn.Got) -> Nat:
   match g:
@@ -230,10 +190,6 @@ def put_do(d: Tn.Do) -> String:
     case Tn.DoNothing{}:
       W.put_nat(9n, "")
 
-# The stepper
-# -----------
-
-# the run, or a refused open
 type St is Data:
   Live{r: Tn.Run}
   Refused{}
@@ -263,7 +219,6 @@ def open.got(r: W.Dec<Open>) -> St & String:
     case W.Bad{}:
       (Refused{}, W.err("tiny_run: malformed open"))
 
-# open: a need's run, or a seat run; the reply is what Rust does first
 def open(input: String) -> St & String:
   open.got(get_open(input))
 
@@ -281,7 +236,6 @@ def step.got(+x: Tn.Run, r: W.Dec<Tn.Seen>) -> St & String:
     case W.Bad{}:
       (Live{x}, W.err("tiny_run: malformed event"))
 
-# step: one outcome; the reply is what Rust does next
 def step(st: St, input: String) -> St & String:
   match st:
     case Live{x}:

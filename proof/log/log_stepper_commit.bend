@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW log_stepper_commit
-#
-# The sidecar entries read back (pe.rt), nothing is left, and the entry
-# spells the plan's steps as the spec does (pl.answer: the act codecs
-# agree step by step).
-
 import Base
 import ../../bend/log.bend as Lr
 import ../../bend/wire.bend as Wr

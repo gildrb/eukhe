@@ -18,61 +18,32 @@ use super::event_pump::EventPump;
 use super::reads::{is_busy, rpc_context};
 use super::LineWriter;
 
-/// The composition root's failure to open a session for the RPC mode
-/// (eukhe-cli owns the assembly and its error type); its Display is the
-/// assembly error's own text, the wire error of the replacement command.
 #[derive(Debug, thiserror::Error)]
 #[error(transparent)]
 pub struct RpcEngineError(Box<dyn std::error::Error + Send + Sync>);
 
 impl RpcEngineError {
-  /// Wrap the composition root's assembly error.
   pub fn new(error: impl Into<Box<dyn std::error::Error + Send + Sync>>) -> Self {
     Self(error.into())
   }
 }
 
-/// One opened durable session plus the runtime session lease the factory
-/// acquired for its storage directory (dropped with the handle on
-/// replacement — the old session's lease releases exactly when the
-/// session that owned it closed).
 pub struct RpcEngineHandle {
   pub session: Arc<EukheSession>,
-  /// The cross-process ownership lease on the storage directory (`None`
-  /// for in-memory sessions).
   pub session_lease: Option<crate::lease::SessionLease>,
 }
 
-/// What the factory opens (TS `createRuntime` at startup, and the runtime
-/// host's `newSession` / `switchSession` / `fork` replacements).
 pub enum RpcEngineRequest {
-  /// The session the CLI flags select (`--session`, `--continue`,
-  /// `--no-session`, ...).
   Startup,
-  /// A fresh session. (Durable storage has no session header, so the
-  /// TS `parentSession` lineage has no record to land in.)
   New {
-    /// The ACTIVE session's cwd (TS `runtimeHost.newSession` builds
-    /// the fresh session over `this.cwd` — the live runtime's
-    /// project, not the CLI startup directory): the factory falls
-    /// back to the startup cwd when absent.
     cwd: Option<PathBuf>,
   },
-  /// An existing session: a durable storage directory or a legacy
-  /// `.jsonl` file (imported on open).
   Open {
     session_path: PathBuf,
-    /// The same-path reopen: the caller adopted the current lease
-    /// (TS `acquireReplacementLease` reuses it), so the factory must
-    /// not re-acquire (its own open guard would refuse our own
-    /// holder).
     reuse_lease: bool,
   },
 }
 
-/// The composition root's session assembly. The RPC mode never opens a
-/// session itself — eukhe-cli owns the assembly (cwd, model resolution,
-/// auth), exactly like the TS runtime host owns `createRuntime`.
 pub type RpcEngineFactory = Arc<
   dyn Fn(
       RpcEngineRequest,
@@ -81,12 +52,8 @@ pub type RpcEngineFactory = Arc<
     + Sync,
 >;
 
-/// The connection outputs: frames published while a prompt response is
-/// pending buffer (TS `bufferedConnectionOutputs`) and flush right after
-/// the response; otherwise they go straight to the ordered writer.
 #[derive(Clone)]
 pub(crate) struct ConnectionOutputs {
-  /// `Some` while a prompt response is pending.
   buffer: Arc<Mutex<Option<Vec<Value>>>>,
   writer: LineWriter,
 }
@@ -103,7 +70,6 @@ impl ConnectionOutputs {
     self.buffer.lock().unwrap_or_else(PoisonError::into_inner)
   }
 
-  /// Arm the prompt-response buffer (TS `promptResponsePending = true`).
   pub(crate) fn arm(&self) {
     let mut buffer = self.buffer();
     if buffer.is_none() {
@@ -111,10 +77,6 @@ impl ConnectionOutputs {
     }
   }
 
-  /// The prompt response was written: disarm the buffer and emit its
-  /// frames in order (TS `promptResponsePending = false` +
-  /// `flushConnectionEvents`, one step under the buffer lock so no frame
-  /// can slip ahead of the buffered ones).
   pub(crate) fn flush(&self) {
     let mut buffer = self.buffer();
     for frame in buffer.take().unwrap_or_default() {
@@ -122,12 +84,10 @@ impl ConnectionOutputs {
     }
   }
 
-  /// Publish one frame.
   pub(crate) fn write(&self, frame: Value) {
     self.write_all(vec![frame]);
   }
 
-  /// Publish frames in order.
   pub(crate) fn write_all(&self, frames: Vec<Value>) {
     if frames.is_empty() {
       return;
@@ -144,7 +104,6 @@ impl ConnectionOutputs {
     }
   }
 
-  /// Publish session events in order, in their pi event shapes.
   pub(crate) fn write_events(&self, events: impl IntoIterator<Item = SessionEvent>) {
     let frames = events
       .into_iter()
@@ -162,34 +121,19 @@ impl ConnectionOutputs {
   }
 }
 
-/// The live session state one RPC connection drives.
 pub struct RpcSession {
   handle: tokio::sync::RwLock<RpcEngineHandle>,
   outputs: ConnectionOutputs,
   factory: RpcEngineFactory,
   pump: tokio::sync::Mutex<Option<EventPump>>,
-  /// The last published `loop_update` status (change-gated emits across
-  /// pumps and replacements).
   last_loop: Arc<Mutex<LoopStatus>>,
-  /// The last published `budget_update` budget (change-gated emits
-  /// across pumps and replacements; `None` until the session has one).
   last_budget: Arc<Mutex<Option<BudgetReport>>>,
-  /// One replacement at a time (TS `acquireReplacementLease`): a fork
-  /// racing a `switch_session` must not interleave.
   replacement: tokio::sync::Mutex<()>,
-  /// Fired when a signal exit (SIGTERM/SIGHUP) begins: an in-flight
-  /// replacement stops waiting the running turn out (it refuses), and
-  /// later replacements answer immediately, so the 143/129 exit never
-  /// queues behind a replacement's settle.
   signal_shutdown: CancellationToken,
 }
 
 impl RpcSession {
-  /// Open the startup session through the factory and attach its pump.
-  ///
   /// # Errors
-  ///
-  /// The factory's assembly error, or the pump cannot attach.
   pub(crate) async fn start(
     factory: RpcEngineFactory,
     outputs: ConnectionOutputs,
@@ -213,29 +157,19 @@ impl RpcSession {
     })
   }
 
-  /// The current session handle. Holding the guard keeps a replacement
-  /// (which swaps under the write guard) from closing the session under
-  /// the holder.
   pub async fn handle(&self) -> tokio::sync::RwLockReadGuard<'_, RpcEngineHandle> {
     self.handle.read().await
   }
 
-  /// The current session.
   pub async fn session(&self) -> Arc<EukheSession> {
     Arc::clone(&self.handle.read().await.session)
   }
 
-  /// The connection outputs.
   pub(crate) fn outputs(&self) -> &ConnectionOutputs {
     &self.outputs
   }
 
-  /// Re-attach the pump to the current session's main conversation
-  /// after the main conversation moved in place (an in-memory fork).
-  ///
   /// # Errors
-  ///
-  /// The pump cannot attach.
   pub(crate) async fn reattach_pump(&self, session: &EukheSession) -> SessionResult<()> {
     let pump = EventPump::attach(
       session,
@@ -252,31 +186,15 @@ impl RpcSession {
     Ok(())
   }
 
-  /// Acquire the whole-session replacement lease (TS
-  /// `acquireReplacementLease`): one replacement flow at a time. The
-  /// fork path holds it across its read/fork/swap so a concurrent
-  /// `new_session`/`switch_session` cannot interleave between them.
   pub async fn replacement_lease(&self) -> tokio::sync::MutexGuard<'_, ()> {
     self.replacement.lock().await
   }
 
-  /// Begin the signal exit (SIGTERM/SIGHUP): any in-flight
-  /// replacement's settle gives way and later replacements refuse.
   pub fn fire_shutdown(&self) {
     self.signal_shutdown.cancel();
   }
 
-  /// Whole-session replacement with the lease already held by the
-  /// caller (`replacement_lease` / `replace` acquire it): settle the
-  /// running turn, build the replacement through the factory, abort
-  /// whatever the old session started meanwhile, attach the new pump,
-  /// close the old session, and swap the slot. A failed build leaves
-  /// the live session serving.
-  ///
   /// # Errors
-  ///
-  /// The factory's assembly error, a signal exit in progress, or the
-  /// replacement's pump cannot attach.
   pub async fn replace_locked(&self, request: RpcEngineRequest) -> Result<(), RpcSessionError> {
     if self.signal_shutdown.is_cancelled() {
       return Err(RpcSessionError::SignalExitInProgress);
@@ -368,24 +286,13 @@ impl RpcSession {
     Ok(())
   }
 
-  /// Whole-session replacement under its own lease.
-  ///
   /// # Errors
-  ///
-  /// See [`RpcSession::replace_locked`].
   pub async fn replace(&self, request: RpcEngineRequest) -> Result<(), RpcSessionError> {
     let _lease = self.replacement.lock().await;
     self.replace_locked(request).await
   }
 
-  /// Abort the main conversation's running work (TS `abort()`): the
-  /// user's interrupt, so a running `/loop` pauses first; then withdraw
-  /// its queued inputs and resolve once the work it stopped ended, not a
-  /// run the abort started (a withdrawn child report submitted again).
-  ///
   /// # Errors
-  ///
-  /// The loop's pause or the abort fails (the Harness is closed).
   pub async fn abort(&self) -> SessionResult<()> {
     let session = self.session().await;
     let main = session.main();
@@ -394,9 +301,6 @@ impl RpcSession {
     main.abort(ConversationAbortOptions::default(), &cx).await
   }
 
-  /// The exit settle (TS `onInputEnd` -> `waitForIdle` -> `shutdown`):
-  /// wait the main conversation idle, detach the pump (the trailing
-  /// frames streamed during the wait), and close the session.
   pub async fn dispose(&self) {
     let session = self.session().await;
     if let Err(error) = session.main().wait_for_idle(&rpc_context()).await {
@@ -409,8 +313,6 @@ impl RpcSession {
   }
 }
 
-/// Close one session, reporting a failure on stderr (the exit and the
-/// replacement proceed either way: the storage stays for the next open).
 async fn close_session(session: &EukheSession) {
   if let Err(error) = session.close(&rpc_context()).await {
     eprintln!("eukhe-daemon: rpc session close failed: {error}");

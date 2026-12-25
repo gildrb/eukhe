@@ -10,8 +10,6 @@ fn session_flags_map_to_selections() {
     session_selection(&session, &session_dir),
     SessionSelection::New
   );
-  // `--continue` resolves before this mapping
-  // (`continue_startup_selection`): the flag alone maps nowhere here.
   session.continue_recent = true;
   assert_eq!(
     session_selection(&session, &session_dir),
@@ -19,12 +17,10 @@ fn session_flags_map_to_selections() {
   );
   session.continue_recent = false;
   session.resume = Some("a1b2c3".to_string());
-  // A bare selector that is not a file attaches a live session id.
   assert_eq!(
     session_selection(&session, &session_dir),
     SessionSelection::Attach("a1b2c3".to_string())
   );
-  // An id with a saved file under the sessions dir reopens the file.
   let saved = session_dir.join("deadbeefcafe.jsonl");
   std::fs::write(&saved, "{}\n").expect("write file");
   session.resume = Some("deadbeefcafe".to_string());
@@ -32,7 +28,6 @@ fn session_flags_map_to_selections() {
     session_selection(&session, &session_dir),
     SessionSelection::Resume(saved)
   );
-  // An explicit file path reopens that session file.
   let file = dir.path().join("saved.jsonl");
   std::fs::write(&file, "{}\n").expect("write file");
   session.resume = Some(file.to_string_lossy().to_string());
@@ -66,8 +61,6 @@ fn run_options_for_continue(dir: &std::path::Path) -> RunOptions {
   }
 }
 
-/// Push every file of a durable storage to `at`: the listing's recency
-/// is the newest file time of the storage.
 fn touch_storage(dir: &std::path::Path, at: std::time::SystemTime) {
   for entry in std::fs::read_dir(dir).expect("read storage dir") {
     let path = entry.expect("storage entry").path();
@@ -82,9 +75,6 @@ fn touch_storage(dir: &std::path::Path, at: std::time::SystemTime) {
   }
 }
 
-/// P1: `--continue` reopens the newest saved session of the cwd (TS
-/// `SessionManager.continueRecent`). Sessions live in durable
-/// `<sessions>/<id>/` storages; another cwd's newer session never wins.
 #[test]
 fn continue_reopens_the_newest_durable_session_for_the_cwd() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -94,8 +84,6 @@ fn continue_reopens_the_newest_durable_session_for_the_cwd() {
   std::fs::create_dir_all(&cwd).expect("cwd");
   std::fs::create_dir_all(&other).expect("other cwd");
   std::fs::create_dir_all(&session_dir).expect("sessions dir");
-  // Forks are durable storages of their cwd; the legacy sources go, so
-  // only durable storages remain to pick from.
   let (source, id) = seed_session(&session_dir, &cwd, "first question");
   let older = fork(&fork_options(&cwd, &session_dir), &id);
   let newer = fork(&fork_options(&cwd, &session_dir), &id);
@@ -114,7 +102,6 @@ fn continue_reopens_the_newest_durable_session_for_the_cwd() {
     continue_startup_selection(&options).expect("continue resolves"),
     Some(SessionSelection::Resume(newer.clone()))
   );
-  // The whole launch opens it as the startup session.
   let tui = build_tui_options(
     &options,
     dir.path().join("d.sock"),
@@ -124,10 +111,6 @@ fn continue_reopens_the_newest_durable_session_for_the_cwd() {
   assert_eq!(tui.session, SessionSelection::Resume(newer));
 }
 
-/// Without a saved session for the cwd, `--continue` falls through to the
-/// fresh-session run (TS `continueRecent`'s own fallback); an explicit
-/// `--resume` selector or `--no-session` owns the selection first (the TS
-/// flag order), and a launch without the flag never continues.
 #[test]
 fn continue_falls_back_and_defers_to_resume_and_no_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -175,10 +158,6 @@ fn continue_falls_back_and_defers_to_resume_and_no_session() {
   );
 }
 
-/// `/resume <selector>` leaves a session run for the session it names (TS
-/// switches in place): the request is followed whether or not the run
-/// returns to the agents view, so the process never ends on it with a
-/// resume hint. Agents-back opens the view; any other exit ends the run.
 #[test]
 fn a_resume_selection_opens_that_session_before_the_view_or_the_exit() {
   let selection = SessionSelection::Attach("01a1bda2-4a03-74ef-a56e-e1c160c4eb0d".to_owned());
@@ -237,7 +216,6 @@ fn build_tui_options_reads_code_block_indent_settings() {
   .expect("options");
   assert_eq!(options.code_block_indent, "    ");
 
-  // No markdown settings: the TS default.
   let bare = tempfile::TempDir::new().expect("temp dir");
   std::fs::create_dir_all(bare.path().join("agent")).expect("agent dir");
   let options = build_tui_options(
@@ -249,9 +227,6 @@ fn build_tui_options_reads_code_block_indent_settings() {
   assert_eq!(options.code_block_indent, "  ");
 }
 
-/// `--budget-*` rides the create of the session the launch starts and of
-/// every session the run creates; a session that exists and is opened
-/// later (from the agents view, by `/resume`) keeps its own budget.
 #[test]
 fn the_launch_budget_is_for_the_sessions_this_run_starts() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -285,8 +260,6 @@ fn the_launch_budget_is_for_the_sessions_this_run_starts() {
   );
 }
 
-/// A legacy session with one user/assistant exchange, written as the
-/// JSONL rows a real run produced. Returns the file and its session id.
 fn seed_session(
   session_dir: &std::path::Path,
   cwd: &std::path::Path,
@@ -319,8 +292,6 @@ fn seed_session(
   (path, id)
 }
 
-/// Whether any file directly under the storage `dir` carries `needle`
-/// (the forked conversation's rows land in the storage's JSONL files).
 fn storage_contains(dir: &std::path::Path, needle: &str) -> bool {
   std::fs::read_dir(dir)
     .expect("read storage dir")
@@ -400,7 +371,6 @@ fn fork_startup_selection_reports_the_ts_contracts() {
   std::fs::create_dir_all(&session_dir).expect("sessions dir");
   let options = fork_options(&cwd, &session_dir);
 
-  // An empty source file: the `forkFrom` failure contract.
   let empty = session_dir.join("empty.jsonl");
   std::fs::write(&empty, "").expect("write empty file");
   let error = fork_startup_selection(&options, empty.to_str().expect("utf8 path"))
@@ -413,7 +383,6 @@ fn fork_startup_selection_reports_the_ts_contracts() {
     "unexpected error: {error:#}"
   );
 
-  // An unknown selector: the TS startup failure with the browse hint.
   let error = fork_startup_selection(&options, "does-not-exist")
     .expect_err("an unknown selector cannot fork");
   let rendered = format!("{error:#}");
@@ -427,7 +396,6 @@ fn fork_startup_selection_reports_the_ts_contracts() {
   );
 }
 
-// The tilde selector expands a unix HOME path.
 #[test]
 fn fork_startup_selection_expands_a_tilde_selector() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -464,8 +432,6 @@ fn fork_startup_selection_expands_a_tilde_selector() {
 
 #[test]
 fn fork_startup_selection_rejects_a_fifo_source_without_hanging() {
-  // A FIFO with no writer blocks a read forever; the launch must error
-  // instead.
   let dir = tempfile::TempDir::new().expect("temp dir");
   let project = dir.path().join("project");
   let session_dir = dir.path().join("sessions");
@@ -524,8 +490,6 @@ fn build_tui_options_opens_a_fork_as_the_startup_session() {
 
 #[test]
 fn a_fork_launch_never_opens_the_agents_view() {
-  // TS `shouldOpenAgentsViewForDaemonInteractive`: `--fork` opens its
-  // target directly -- even alongside an explicit `agents` request.
   let mut options = run_options_for_continue(std::path::Path::new("/does/not/matter"));
   options.agents_view_requested = true;
   assert!(

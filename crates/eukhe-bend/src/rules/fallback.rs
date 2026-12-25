@@ -1,43 +1,23 @@
 use crate::wire::{Reader, WireError, Writer, NAT_MAX};
 use crate::{Entry, Error};
 
-/// Why the model cannot go on.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Why {
-  /// The `failures`-th retryable failure in a row of the model, with the
-  /// run's `retries` (`retry.maxRetries`, 0 when retries are off).
   Failed { failures: u64, retries: u64 },
-  /// The model's provider has no usable login: it expired and its
-  /// refresh failed, or the provider has no key.
   Login,
-  /// The provider's usage limit holds until `until_ms` (epoch ms).
   Quota { until_ms: u64 },
-  /// No model was chosen.
   Unset,
 }
 
-/// What the run does.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Choice {
-  /// The run's own retry goes on with the model.
   Keep,
-  /// The run goes on with this model, a candidate or a default.
   Switch(u64),
-  /// The run waits for the usage limit's reset at `until_ms`.
   Hold { until_ms: u64 },
-  /// The request ends with this failure: the cause the end report names.
   End(Why),
 }
 
-/// What the run does after its model failed for `why`, with the
-/// configured candidates in order, the default models of the signed-in
-/// providers in order, and the models it already tried (`F.choose`). A
-/// model is any number the caller names it by; every number above the
-/// wire's largest Nat saturates there.
-///
 /// # Errors
-///
-/// [`Error`] only from an inconsistent build (see [`crate::expect_core`]).
 pub fn choose(
   why: Why,
   candidates: &[u64],
@@ -61,13 +41,11 @@ pub fn choose(
       2 => Choice::Hold {
         until_ms: reader.nat()?,
       },
-      // `tag_of` answers a tag below 4: this is 3.
       _ => Choice::End(read_why(reader)?),
     })
   })
 }
 
-/// The Nats of a failure: `0, failures, retries` | `1` | `2, until` | `3`.
 fn why_nats(why: Why) -> Vec<u64> {
   match why {
     Why::Failed { failures, retries } => vec![0, failures, retries],
@@ -77,7 +55,6 @@ fn why_nats(why: Why) -> Vec<u64> {
   }
 }
 
-/// The failure an end carries.
 fn read_why(reader: &mut Reader<'_>) -> Result<Why, WireError> {
   Ok(match reader.tag_of(4, "a fallback failure")? {
     0 => Why::Failed {
@@ -88,12 +65,10 @@ fn read_why(reader: &mut Reader<'_>) -> Result<Why, WireError> {
     2 => Why::Quota {
       until_ms: reader.nat()?,
     },
-    // `tag_of` answers a tag below 4: this is 3.
     _ => Why::Unset,
   })
 }
 
-/// The switch's model, one of the candidates or the defaults.
 fn offered(
   reader: &mut Reader<'_>,
   candidates: &[u64],

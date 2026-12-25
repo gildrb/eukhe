@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW job_rewind_entry_answers
-# The entry reads back the target and every job the laws spell (the
-# wire's round trip, LWire.pw6.nat), answers the model's kills and writes
-# them as the laws spell them.
-
 import Base
 import ../../bend/ffi_job_rewind.bend as FJr
 import ../../bend/job.bend as Jb
@@ -40,7 +35,6 @@ def ra.and_t(x: Bool, h: {x == True{} : Bool}) -> {Bool.and(x, True{}) == True{}
     case False{}:
       h
 
-# one job fits when it fits in front of others
 def ra.head_fit(s: Jb.Seen, -t: List<&2, Jb.Seen>, h: {Job.rw_seens_fit(s <> t) == True{} : Bool}) -> {Job.rw_seens_fit([s]) == True{} : Bool}:
   match s:
     case Jb.Seen{r, +a}:
@@ -51,7 +45,6 @@ def ra.tail_fit(s: Jb.Seen, -t: List<&2, Jb.Seen>, h: {Job.rw_seens_fit(s <> t) 
     case Jb.Seen{r, +a}:
       LLogicBool.and_r(LawsBase.wire_mfits(a), Job.rw_seens_fit(t), h)
 
-# the jobs after the first read back, the first one being x
 def ra.seens(t: List<&2, Jb.Seen>, +x: Jb.Seen, +rest: String, +h: {Job.rw_seens_fit(x <> t) == True{} : Bool}) -> {Wr.Got{x <> t, rest} == FJr.get_seens.go(List.length(&2, Jb.Seen, t), FJr.get_seen(Job.rw_spell_seen(x, Job.rw_spell_seens(t, rest)))) : Wr.Dec<List<&2, Jb.Seen>>}:
   match t:
     case Nil{}:

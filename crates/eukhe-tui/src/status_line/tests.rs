@@ -43,8 +43,6 @@ fn the_idle_line_reads_model_path_branch_and_context() {
       " ".repeat(15)
     )
   );
-  // Model brighter than the rest; the context label brighter than
-  // its value.
   let theme = theme();
   let fg = |needle: &str| {
     line
@@ -177,8 +175,6 @@ fn context_counts_and_tones_follow_omp() {
   .map(format_count)
   .collect();
   assert_eq!(counts, ["999", "1.5K", "10K", "128K", "1M", "2.5M", "1B"]);
-  // One count per band (the core decides the band; laws/tui_color.bend
-  // pins it): each band paints its tone.
   let tones = [0, 64_000, 89_600, 115_200].map(|tokens| context_color(tokens, 128_000));
   assert_eq!(
     tones,
@@ -636,7 +632,6 @@ fn verification_segment_shows_the_label() {
     theme.fg_style(ThemeColor::Muted).fg
   );
 
-  // No checks: no segment.
   assert_eq!(Verification::of(&AcceptanceState::default()), None);
   let line = render(&AcceptanceState::default());
   assert_eq!(text(&line), " [M] mock - [D] eukhe");

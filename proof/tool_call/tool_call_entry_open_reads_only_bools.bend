@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW tool_call_entry_open_reads_only_bools
-# What the open's decoder reads is a Bool's spelling, then its rest
-# (wire_bool_exact); the reply is the error form unless nothing is left.
-
 import Base
 import ../../bend/ffi_tool_call.bend as FTc
 import ../../bend/wire.bend as Wr

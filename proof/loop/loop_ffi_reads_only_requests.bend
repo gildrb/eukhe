@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW loop_ffi_reads_only_requests
-#
-# PROOF: a malformed request or input left over answers the error form, so
-# the decoder read a request whole. It accepts only spellings that fit
-# (le.ci_req_all); that request is the witness, and the entry answers it
-# with the spelled reply (le.run).
-
 import Base
 import ../../bend/ffi_loop.bend as FLp
 import ../../bend/wire.bend as Wr
@@ -14,7 +7,6 @@ import ../wire/base/spell.bend as LAWireSpell
 import ./base/entry.bend as LALoopEntry
 import ./base/reads.bend as LALoopReads
 
-# the claim: s spells a request that fits, and the entry answers it
 def lro_goal(+s: String) -> Type:
   &r: FLp.Req -> {(s, (LoopEntry.lp_req_fits(r), FLp.ffi(s))) == (LoopEntry.lp_spell_req(r, ""), (True{}, LoopEntry.lp_spell_reply(r))) : String & (Bool & String)}
 

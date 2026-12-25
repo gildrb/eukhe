@@ -9,7 +9,6 @@ use super::resolve::{
 use super::SourceScope;
 use crate::settings::SettingsManager;
 
-/// One resource row: path, enablement, provenance, and display naming.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceItem {
   pub path: PathBuf,
@@ -21,7 +20,6 @@ pub struct ResourceItem {
   pub subgroup_key: String,
 }
 
-/// The resources of one kind inside a group (TS `ResourceSubgroup`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceSubgroup {
   pub resource_type: ResourceType,
@@ -29,7 +27,6 @@ pub struct ResourceSubgroup {
   pub items: Vec<ResourceItem>,
 }
 
-/// One origin/scope/source bucket (TS `ResourceGroup`).
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ResourceGroup {
   pub key: String,
@@ -40,13 +37,11 @@ pub struct ResourceGroup {
   pub subgroups: Vec<ResourceSubgroup>,
 }
 
-/// The subgroup label for one resource kind (TS `RESOURCE_TYPE_LABELS`).
 #[must_use]
 pub fn resource_type_label(resource_type: ResourceType) -> &'static str {
   resource_type.names().label
 }
 
-/// The group heading for one provenance (TS `getGroupLabel`).
 fn group_label(metadata: &PathMetadata) -> String {
   if metadata.origin == ResourceOrigin::Package {
     return format!(
@@ -82,8 +77,6 @@ fn scope_word(scope: SourceScope) -> &'static str {
   }
 }
 
-/// The display name of one resource path (TS naming rules): skills named
-/// by their SKILL.md use the folder, everything else shows the file name.
 fn display_name(path: &Path, resource_type: ResourceType) -> String {
   let name = path.file_name();
   let display =
@@ -95,9 +88,6 @@ fn display_name(path: &Path, resource_type: ResourceType) -> String {
   display.map_or_default(|name| name.to_string_lossy().into_owned())
 }
 
-/// The grouped view of a full resolution (TS `buildGroups`): items grouped by
-/// origin/scope/source, subgroups per resource kind in
-/// skills/prompts/themes order, items sorted by display name.
 #[must_use]
 pub fn build_groups(resolved: &ResolvedPaths) -> Vec<ResourceGroup> {
   let mut groups: Vec<ResourceGroup> = Vec::new();
@@ -171,15 +161,7 @@ pub fn build_groups(resolved: &ResolvedPaths) -> Vec<ResourceGroup> {
   groups
 }
 
-/// Flip one resource's enablement in the settings store (TS
-/// `toggleResource`): top-level resources get `+pattern`/`-pattern`
-/// entries in their scope's resource array, package resources get filter
-/// entries on their package's object form. Returns the written pattern.
-///
 /// # Errors
-///
-/// The settings file cannot be read, parsed or written, or a higher
-/// layer sets the array, so the toggle does not apply.
 pub fn toggle_resource(
   settings: &mut SettingsManager,
   cwd: &Path,
@@ -224,8 +206,6 @@ pub fn toggle_resource(
       };
       let mut updated = packages.to_vec();
       let entry = &mut updated[index];
-      // A match is a source string or a filter object. Writing the
-      // marker always leaves at least one filter on the object.
       if entry.is_string() {
         *entry = serde_json::json!({ "source": source });
       }
@@ -243,8 +223,6 @@ pub fn toggle_resource(
   Ok(written)
 }
 
-/// Package and built-in resources use their package root. Other paths are
-/// relative to the settings document.
 fn resource_pattern(cwd: &Path, agent_dir: &Path, item: &ResourceItem) -> String {
   let project_base;
   let base = if item.metadata.origin == ResourceOrigin::Package
@@ -265,7 +243,6 @@ fn resource_pattern(cwd: &Path, agent_dir: &Path, item: &ResourceItem) -> String
   relative_path(base, &item.path)
 }
 
-/// Strip the enable/disable marker from one settings pattern entry.
 fn strip_pattern_marker(entry: &str) -> &str {
   entry
     .strip_prefix('!')
@@ -274,8 +251,6 @@ fn strip_pattern_marker(entry: &str) -> &str {
     .unwrap_or(entry)
 }
 
-/// `path.relative(base, target)` for absolute-or-cwd-relative paths: the
-/// shared prefix is dropped, remaining base components become `..`.
 pub(super) fn relative_path(base: &Path, target: &Path) -> String {
   let relative = super::source::path_relative(base, target);
   if relative.is_empty() {

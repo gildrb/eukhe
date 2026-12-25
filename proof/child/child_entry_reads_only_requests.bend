@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW child_entry_reads_only_requests
-#
-# PROOF: whatever a decoder of the entry reads is the spelling of what it
-# read, then its rest, and fits the wire (cx.*, tag by tag with the wire's
-# exactness laws: an unknown tag is Bad); the entry's stages carry the
-# input spelled up to their field (ro.*: `pre`), so an answer that is no
-# error comes from a request read whole, nothing left, and is the spelled
-# model decision (ro.fin with LA.lo.answer).
-
 import Base
 import ../../bend/child.bend as Ch
 import ../../bend/ffi_child.bend as FCh
@@ -20,12 +11,8 @@ import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../wire/base/spell.bend as LAWireSpell
 import ./base.bend as LA
 
-# s spelled up to a field a is s spelled up to its spelling b
 def cx.step(-F: String -> String, -s: String, -a: String, -b: String, pre: {s == F(a) : String}, e: {a == b : String}) -> {s == F(b) : String}:
   Equal.trans(String, s, F(a), F(b), pre, Equal.cong(String, String, F, a, b, e))
-
-# Decoders: what each read is its spelling, then its rest, and fits
-# -----------------------------------------------------------------
 
 def cx.MNat(s: String, d: Wr.Dec<Maybe<&2, Nat>>) -> Type:
   match d:
@@ -90,8 +77,6 @@ def cx.Ph(s: String, d: Wr.Dec<Ch.Ph>) -> Type:
     case Wr.Bad{}:
       Unit
 
-# Maybe<Nat>
-
 def cx.mnat.some(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s0) == d : Wr.Dec<Nat>}) -> cx.MNat(s, FCh.get_maybe_nat.some(d)):
   match d:
     case Wr.Got{+x, +s1}:
@@ -122,8 +107,6 @@ def cx.mnat.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def cx.mnat(+s: String) -> cx.MNat(s, FCh.get_maybe_nat(s)):
   cx.mnat.go(s, Wr.get_nat(s), {==})
 
-# W
-
 def cx.w.n(+s: String, +t: Maybe<&2, Nat>, +l: Nat, +s1: String, pre: {s == Child.ch_spell_mnat(t, Wr.put_nat(l, s1)) : String}, ft: {LawsBase.wire_mfits(t) == True{} : Bool}, fl: {LawsBase.wire_fits(l) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}) -> cx.W(s, FCh.get_w.n(t, l, d)):
   match d:
     case Wr.Got{+n, +s2}:
@@ -151,8 +134,6 @@ def cx.w.t(+s: String, d: Wr.Dec<Maybe<&2, Nat>>, xd: cx.MNat(s, d)) -> cx.W(s, 
 def cx.w(+s: String) -> cx.W(s, FCh.get_w(s)):
   cx.w.t(s, FCh.get_maybe_nat(s), cx.mnat(s))
 
-# Cfg
-
 def cx.cfg.f(+s: String, +st: Nat, +s0: String, pre: {s == Wr.put_nat(st, s0) : String}, fs: {LawsBase.wire_fits(st) == True{} : Bool}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s0) == d : Wr.Dec<Nat>}) -> cx.Cfg(s, FCh.get_cfg.f(st, d)):
   match d:
     case Wr.Got{+fl, +s1}:
@@ -171,8 +152,6 @@ def cx.cfg.s(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 
 def cx.cfg(+s: String) -> cx.Cfg(s, FCh.get_cfg(s)):
   cx.cfg.s(s, Wr.get_nat(s), {==})
-
-# Obs
 
 def cx.obs.busy(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d: Wr.Dec<Maybe<&2, Nat>>, xd: cx.MNat(s0, d)) -> cx.Obs(s, FCh.get_obs.busy(d)):
   match d:
@@ -211,8 +190,6 @@ def cx.obs.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}
 def cx.obs(+s: String) -> cx.Obs(s, FCh.get_obs(s)):
   cx.obs.go(s, Wr.get_nat(s), {==})
 
-# Mode
-
 def cx.mode.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> cx.Mode(s, FCh.get_mode.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -235,8 +212,6 @@ def cx.mode.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>
 def cx.mode(+s: String) -> cx.Mode(s, FCh.get_mode(s)):
   cx.mode.go(s, Wr.get_nat(s), {==})
 
-# Report
-
 def cx.report.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> cx.Report(s, FCh.get_report.go(d)):
   match d:
     case Wr.Got{+t, +s0}:
@@ -258,8 +233,6 @@ def cx.report.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Na
 
 def cx.report(+s: String) -> cx.Report(s, FCh.get_report(s)):
   cx.report.go(s, Wr.get_nat(s), {==})
-
-# Fate and Maybe<Fate>
 
 def cx.fate.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}) -> cx.Fate(s, FCh.get_fate.go(d)):
   match d:
@@ -312,8 +285,6 @@ def cx.mfate.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat
 def cx.mfate(+s: String) -> cx.MFate(s, FCh.get_mfate(s)):
   cx.mfate.go(s, Wr.get_nat(s), {==})
 
-# Ph
-
 def cx.ph.watching(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d: Wr.Dec<Ch.W>, xd: cx.W(s0, d)) -> cx.Ph(s, FCh.get_ph.watching(d)):
   match d:
     case Wr.Got{+w, +s1}:
@@ -359,29 +330,21 @@ def cx.ph.go(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>})
 def cx.ph(+s: String) -> cx.Ph(s, FCh.get_ph(s)):
   cx.ph.go(s, Wr.get_nat(s), {==})
 
-# The entry's stages
-# ------------------
-
 def ro.G(s: String, a: String) -> Type:
   Sigma<&1, &1, FCh.Req, r => {(s, (Child.ch_req_fits(r), a)) == (Child.ch_spell_req(r, ""), (True{}, Child.ch_spell_answer(r))) : String & (Bool & String)}>
 
-# a request read whole: the input, the fit and the answer are the spec's
 def ro.top_eq(+s: String, +r: FCh.Req, +a: String, e: {s == Child.ch_spell_req(r, "") : String}, f: {Child.ch_req_fits(r) == True{} : Bool}, ea: {a == Child.ch_spell_answer(r) : String}) -> {(s, (Child.ch_req_fits(r), a)) == (Child.ch_spell_req(r, ""), (True{}, Child.ch_spell_answer(r))) : String & (Bool & String)}:
   %Equal.sym(String, s, Child.ch_spell_req(r, ""), e) : {(_, (Child.ch_req_fits(r), a)) == (Child.ch_spell_req(r, ""), (True{}, Child.ch_spell_answer(r))) : String & (Bool & String)}
   %Equal.sym(Bool, Child.ch_req_fits(r), True{}, f) : {(Child.ch_spell_req(r, ""), (_, a)) == (Child.ch_spell_req(r, ""), (True{}, Child.ch_spell_answer(r))) : String & (Bool & String)}
   %Equal.sym(String, a, Child.ch_spell_answer(r), ea) : {(Child.ch_spell_req(r, ""), (True{}, _)) == (Child.ch_spell_req(r, ""), (True{}, Child.ch_spell_answer(r))) : String & (Bool & String)}
   {==}
 
-# the last stage: nothing left answers the request, anything left is the
-# error form
 def ro.fin(+s: String, +r: FCh.Req, s5: String, pre: {s == Child.ch_spell_req(r, s5) : String}, f: {Child.ch_req_fits(r) == True{} : Bool}, ok: {LawsBase.wire_opens_err(LA.lo.fin(r, Wr.end(s5))) == False{} : Bool}) -> ro.G(s, LA.lo.fin(r, Wr.end(s5))):
   match s5:
     case SNil{}:
       (r, ro.top_eq(s, r, LA.lo.fin(r, True{}), pre, f, LA.lo.answer(r)))
     case SCon{x, y}:
       LAWireSpell.ws_absurd(ro.G(s, LA.lo.fin(r, False{})), LA.lo.left_ok(r, ok))
-
-# verdict: settings, clock, elapsed ms, poll, mode
 
 def ro.vm(+s: String, +c: Ch.Cfg, +w: Ch.W, +e: Nat, +o: Ch.Obs, +s4: String, pre: {s == Wr.put_nat(0n, Child.ch_spell_cfg(c, Child.ch_spell_w(w, Wr.put_nat(e, Child.ch_spell_obs(o, s4))))) : String}, f: {Bool.and(Child.wire_cfg_fits(c), Bool.and(Child.wire_w_fits(w), Bool.and(LawsBase.wire_fits(e), Child.wire_obs_fits(o)))) == True{} : Bool}, d: Wr.Dec<Ch.Mode>, xd: cx.Mode(s4, d), ok: {LawsBase.wire_opens_err(FCh.verdict.m(c, w, e, o, d)) == False{} : Bool}) -> ro.G(s, FCh.verdict.m(c, w, e, o, d)):
   match d:
@@ -423,8 +386,6 @@ def ro.vc(+s: String, +s0: String, pre: {s == Wr.put_nat(0n, s0) : String}, d: W
     case Wr.Bad{}:
       LAWireSpell.ws_absurd(ro.G(s, Wr.err("child: bad settings")), ok)
 
-# move: fate, id
-
 def ro.mn(+s: String, +f: Maybe<&2, Ch.Fate>, +s1: String, pre: {s == Wr.put_nat(1n, Child.ch_spell_mfate(f, s1)) : String}, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s1) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FCh.move.n(f, d)) == False{} : Bool}) -> ro.G(s, FCh.move.n(f, d)):
   match d:
     case Wr.Got{+n, +s2}:
@@ -440,8 +401,6 @@ def ro.mf(+s: String, +s0: String, pre: {s == Wr.put_nat(1n, s0) : String}, d: W
     case Wr.Bad{}:
       LAWireSpell.ws_absurd(ro.G(s, Wr.err("child: bad fate")), ok)
 
-# abort: phase, delete flag
-
 def ro.ad(+s: String, +p: Ch.Ph, +s1: String, pre: {s == Wr.put_nat(2n, Child.ch_spell_ph(p, s1)) : String}, fp: {Child.wire_ph_fits(p) == True{} : Bool}, d: Wr.Dec<Bool>, ed: {Wr.get_bool(s1) == d : Wr.Dec<Bool>}, ok: {LawsBase.wire_opens_err(FCh.abort.d(p, d)) == False{} : Bool}) -> ro.G(s, FCh.abort.d(p, d)):
   match d:
     case Wr.Got{+b, +s2}:
@@ -456,8 +415,6 @@ def ro.ap(+s: String, +s0: String, pre: {s == Wr.put_nat(2n, s0) : String}, d: W
       ro.ad(s, p, s1, cx.step(z => Wr.put_nat(2n, z), s, s0, Child.ch_spell_ph(p, s1), pre, e1), fp, Wr.get_bool(s1), {==}, ok)
     case Wr.Bad{}:
       LAWireSpell.ws_absurd(ro.G(s, Wr.err("child: bad phase")), ok)
-
-# the request tag
 
 def ro.run(+s: String, d: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == d : Wr.Dec<Nat>}, ok: {LawsBase.wire_opens_err(FCh.run(d)) == False{} : Bool}) -> ro.G(s, FCh.run(d)):
   match d:

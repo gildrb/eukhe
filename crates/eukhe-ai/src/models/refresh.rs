@@ -12,29 +12,20 @@ use crate::models_store::ModelsStoreOperationOptions;
 use crate::utils::abort::{operation_signal, race_with_abort_signal};
 use crate::utils::diagnostics::Thrown;
 
-/// Options of [`Models::refresh`]: TS `ModelsRefreshOptions`.
 #[derive(Debug, Clone, Default)]
 pub struct ModelsRefreshOptions {
-  /// Default: true.
   pub allow_network: Option<bool>,
-  /// Restrict refresh to these provider ids. Unknown and static providers
-  /// are ignored.
   pub providers: Option<Vec<String>>,
-  /// Bypass provider freshness checks and fetch immediately when network
-  /// access is allowed.
   pub force: Option<bool>,
   pub signal: Option<AbortSignal>,
 }
 
-/// Outcome of [`Models::refresh`]: TS `ModelsRefreshResult`.
 #[derive(Debug, Clone, Default)]
 pub struct ModelsRefreshResult {
   pub aborted: bool,
-  /// Provider failures by provider id, in failure order.
   pub errors: IndexMap<String, Thrown>,
 }
 
-/// Awaits a spawned task, re-raising its panic.
 async fn join<T>(handle: tokio::task::JoinHandle<T>) -> T {
   handle
     .await
@@ -78,7 +69,6 @@ impl Models {
           .run_publication(&provider_id, generation, &queued_signal, publication)
           .await
       };
-      // Drop the chain entry when no publication is queued behind us.
       let mut locks = this.publication_locks();
       if locks
         .get(&provider_id)
@@ -187,7 +177,6 @@ impl Models {
     let credential_error = read_credential.as_ref().err().cloned();
     let stored_credential = read_credential.ok().flatten();
 
-    // Restore cached provider state before auth resolution or network access.
     self
       .run_provider_refresh_phase(
         &provider,
@@ -223,10 +212,6 @@ impl Models {
       .await
   }
 
-  /// Refresh selected configured dynamic providers concurrently (all when
-  /// `providers` is omitted). Provider errors and cancellation are returned
-  /// without failing; static, unknown, and unconfigured providers are
-  /// skipped.
   pub async fn refresh(&self, options: ModelsRefreshOptions) -> ModelsRefreshResult {
     let allow_network = options.allow_network.unwrap_or(true);
     let caller_signal = operation_signal(options.signal);
@@ -285,8 +270,6 @@ impl Models {
       join(refresh).await;
       Ok::<(), Thrown>(())
     };
-    // The per-provider waits never fail, so only cancellation ends this
-    // early; the refreshes then settle in the background.
     let _ = race_with_abort_signal(all_settled, &caller_signal).await;
 
     let errors = errors

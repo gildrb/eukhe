@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW gateway_commands_model_all
-#
-# PROOF: the text routes to the code's command lookup (gcb.known); `all` alone is the all-roles listing.
-
 import Base
 import ../../bend/gateway_commands.bend as Gc
 import ../../bend/gateway_answer.bend as Ga

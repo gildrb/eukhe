@@ -7,14 +7,12 @@ use crate::auth::oauth::http::FetchRequest;
 
 pub(super) const PROVIDER: &str = "github-copilot";
 
-/// The metered snapshots: field, window label.
 const SNAPSHOTS: [(&str, &str); 3] = [
   ("premium_interactions", "month premium"),
   ("chat", "month chat"),
   ("completions", "month completions"),
 ];
 
-/// The plan usage endpoint on the login's GitHub host.
 pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
   let github_token = credential.refresh.unwrap_or(credential.access);
   let domain = credential
@@ -32,8 +30,6 @@ pub(super) fn endpoint(credential: &PlanCredential<'_>) -> UsageEndpoint {
   }
 }
 
-/// The endpoint's body as a reading; `None` when every snapshot is
-/// unlimited or missing.
 pub(super) fn parse_usage(body: &Value, now_ms: u64) -> Option<PlanQuota> {
   let resets_at_ms = iso_ms(body.get("quota_reset_date"));
   let snapshots = body.get("quota_snapshots")?;

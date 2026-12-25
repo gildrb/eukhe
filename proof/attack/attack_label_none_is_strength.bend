@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW attack_label_none_is_strength
-#
-# PROOF: with no outcome, certified is bend/strength.bend's (LA.am.cert_none),
-# and the labels read it alike.
-
 import Base
 import ../../bend/verify.bend as V
 import ../../bend/strength.bend as St

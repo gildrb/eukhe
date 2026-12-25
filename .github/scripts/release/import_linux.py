@@ -46,7 +46,6 @@ def unpack(archive: Path, digest: str, sha: str, dist: Path, assets: set[str]) -
               shutil.copyfileobj(data, sink)
       if pending:
         raise ValueError(f"missing bundle members: {sorted(pending)}")
-      # tarfile stops at the first end marker, even for concatenated tars.
       source.seek(tar.offset)
       if source.read(1024) != bytes(1024) or any(
         chunk.strip(b"\0") for chunk in iter(lambda: source.read(65536), b"")
@@ -77,8 +76,6 @@ def import_linux(
     decoder = dist / f"{stem}.debug.gz"
     unpack(archive, digest, sha, dist, {package.name, decoder.name})
 
-    # Reconstruct the one-target manifest from the artifacts. No path is
-    # ever taken from the incoming manifest or checksum file.
     scratch = Path(tmp) / "payload"
     scratch.mkdir()
     verify_payload(package, scratch)

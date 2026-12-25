@@ -1,32 +1,3 @@
-# color: the color math of the themes (crates/eukhe-theme/src/color.rs,
-# laws in laws/color/). Every function here
-# is on U32 and exact; it runs as the compiled entry bend/ffi_color.bend
-# (and inside bend/ffi_theme.bend).
-#
-# - lin(c): the sRGB channel c (0..255) linearized, in units of 1/10000,
-#   rounded to nearest. A table: laws/color/math.bend pins all 256 entries to
-#   the sRGB transfer function, rounded.
-# - lum(c): the WCAG relative luminance, 2126·R + 7152·G + 722·B over the
-#   linear channels, in units of 1/1e8.
-# - contrast_ge(a, b, num, den): the WCAG contrast ratio of a and b,
-#   (L_light + 0.05) / (L_dark + 0.05), is at least num/den. Exact: the
-#   comparison is (L_dark + F)·num <= (L_light + F)·den with F = 0.05 in
-#   lum units; a luminance is at most 1e8, so L + F < 2^27 fits a U32;
-#   with num and den at most 40 (the shipped pairs ask 9/2 and 3/1) the
-#   products fit a U32. Past that the products are compared exactly on
-#   naturals without forming them: with n = nh·2^16 + nl, d·n is
-#   A·2^16 + B with A = d·nh + (d·nl) div 2^16 and B = (d·nl) mod 2^16,
-#   l·e likewise C·2^16 + D, and d·n <= l·e is A < C, or A = C and
-#   B <= D. For every U32 d, n, l, e each term is below 2^48 - 2^16
-#   (d·nh, d·nl <= (2^32 - 1)(2^16 - 1)), inside the runtime's native Nat.
-# - light(c): lum(c) is above one half.
-# - ansi256(i): the color of xterm-256 index i; to256(c): the index a
-#   256-color terminal paints for c.
-# - hex(s): the color s writes as `#rrggbb`, exactly: a `#` and six hex
-#   digits, either case; None for any other text.
-# - num(s): the xterm-256 index s writes in decimal: 0 to 255, no sign,
-#   no leading zero, no fraction; None for any other text.
-
 import Base
 
 type Rgb is Data:
@@ -37,7 +8,6 @@ def eq(+a: Rgb, +b: Rgb) -> Bool:
     case Rgb{ar, ag, ab} Rgb{br, bg, bb}:
       Bool.and(U32.is_eq(ar, br), Bool.and(U32.is_eq(ag, bg), U32.is_eq(ab, bb)))
 
-# the first of two values when c holds, else the second
 def sel(c: Bool, a: U32, b: U32) -> U32:
   match c:
     case True{}:
@@ -48,14 +18,10 @@ def sel(c: Bool, a: U32, b: U32) -> U32:
 def absdiff(+a: U32, +b: U32) -> U32:
   sel(U32.is_ge(a, b), (a - b : U32), (b - a : U32))
 
-# Linearization
-# -------------
-
 type LinT is Data:
   Leaf{v: U32}
   Node{lo: LinT, hi: LinT}
 
-# the leaf the bits select, most significant first
 def lin.go(t: LinT, bs: List<&2, Bool>) -> U32:
   match t:
     case Leaf{v}:
@@ -131,28 +97,19 @@ def lin.table() -> LinT:
 def lin(+c: U32) -> U32:
   lin.go(lin.table(), bits(c))
 
-# Luminance and contrast
-# ----------------------
-
 def lum(c: Rgb) -> U32:
   match c:
     case Rgb{r, g, b}:
       (2126 * lin(r) + 7152 * lin(g) + 722 * lin(b) : U32)
 
-# F, 0.05 in lum units
 def flare() -> U32:
   5000000
 
-# the cut of x·2^16 + y <= u·2^16 + v that keeps every term small: the
-# carries y div 2^16 and v div 2^16 move into the high parts, which are
-# then compared first, the low parts y mod 2^16 and v mod 2^16 on a tie
 def contrast.cut(+x: Nat, +y: Nat, +u: Nat, +v: Nat) -> Bool:
   +h = Nat.add(x, Nat.div(y, 65536n))
   +k = Nat.add(u, Nat.div(v, 65536n))
   Bool.or(Nat.is_lt(h, k), Bool.and(Nat.is_eq(h, k), Nat.is_le(Nat.mod(y, 65536n), Nat.mod(v, 65536n))))
 
-# d·n <= l·e on naturals, with n and e split at 2^16: d·n is
-# d·(n div 2^16)·2^16 + d·(n mod 2^16), and l·e alike
 def contrast.wide(+d: Nat, +n: Nat, +l: Nat, +e: Nat) -> Bool:
   contrast.cut(Nat.mul(d, Nat.div(n, 65536n)), Nat.mul(d, Nat.mod(n, 65536n)), Nat.mul(l, Nat.div(e, 65536n)), Nat.mul(l, Nat.mod(e, 65536n)))
 
@@ -172,9 +129,6 @@ def contrast_ge(+a: Rgb, +b: Rgb, +num: U32, +den: U32) -> Bool:
 
 def light(+c: Rgb) -> Bool:
   U32.is_gt(lum(c), 50000000)
-
-# The xterm-256 palette
-# ---------------------
 
 def ansi16() -> List<&2, Rgb>:
   [Rgb{0, 0, 0}, Rgb{128, 0, 0}, Rgb{0, 128, 0}, Rgb{128, 128, 0}, Rgb{0, 0, 128}, Rgb{128, 0, 128}, Rgb{0, 128, 128}, Rgb{192, 192, 192}, Rgb{128, 128, 128}, Rgb{255, 0, 0}, Rgb{0, 255, 0}, Rgb{255, 255, 0}, Rgb{0, 0, 255}, Rgb{255, 0, 255}, Rgb{0, 255, 255}, Rgb{255, 255, 255}]
@@ -208,7 +162,6 @@ def ansi256.pick(lo: Bool, cube: Bool, +i: U32) -> Rgb:
 def ansi256(+i: U32) -> Rgb:
   ansi256.pick(U32.is_lt(i, 16), U32.is_lt(i, 232), i)
 
-# the index of the value of xs nearest v (the first on a tie), from at
 def near.go(+v: U32, xs: List<&2, U32>, +at: U32, +best: U32, +bestd: U32) -> U32:
   match xs:
     case Nil{}:
@@ -224,7 +177,6 @@ def near(+v: U32, xs: List<&2, U32>) -> U32:
 def sq(+x: U32) -> U32:
   (x * x : U32)
 
-# the weighted squared distance of two colors (weights per mille)
 def dist(+a: Rgb, +b: Rgb) -> U32:
   match a b:
     case Rgb{ar, ag, ab} Rgb{br, bg, bb}:
@@ -233,14 +185,9 @@ def dist(+a: Rgb, +b: Rgb) -> U32:
 def to256.pick(gray: Bool, +gi: U32, +ci: U32) -> U32:
   sel(gray, (232 + gi : U32), ci)
 
-# the weighted lightness of the grays 8, 18, .. 238, the targets a color's
-# own weighted lightness picks its gray slot by
 def gray.targets() -> List<&2, U32>:
   [8000, 18000, 28000, 38000, 48000, 58000, 68000, 78000, 88000, 98000, 108000, 118000, 128000, 138000, 148000, 158000, 168000, 178000, 188000, 198000, 208000, 218000, 228000, 238000]
 
-# the index of the color r g b given the cube level indices ri gi bi and
-# its gray slot: the gray when the color is near-neutral (spread below 10)
-# and that gray is strictly closer than the cube color
 def to256.of(+r: U32, +g: U32, +b: U32, +ri: U32, +gi: U32, +bi: U32, +slot: U32) -> U32:
   +cube = {Rgb{at(levels(), ri), at(levels(), gi), at(levels(), bi)} : Rgb}
   +gv = at(grays(), slot)
@@ -253,9 +200,6 @@ def to256(+c: Rgb) -> U32:
     case Rgb{+r, +g, +b}:
       to256.of(r, g, b, near(r, levels()), near(g, levels()), near(b, levels()), near((299 * r + 587 * g + 114 * b : U32), gray.targets()))
 
-# Color text
-# ----------
-
 def digit.pick(ok: Bool, +x: U32, +base: U32) -> Maybe<&2, U32>:
   match ok:
     case True{}:
@@ -266,13 +210,11 @@ def digit.pick(ok: Bool, +x: U32, +base: U32) -> Maybe<&2, U32>:
 def in(+x: U32, lo: U32, hi: U32) -> Bool:
   Bool.and(U32.is_ge(x, lo), U32.is_le(x, hi))
 
-# the value of a decimal digit
 def dec(c: Char) -> Maybe<&2, U32>:
   match c:
     case Chr{+x}:
       digit.pick(in(x, 48, 57), x, 48)
 
-# the value of a leading decimal digit: 1 to 9
 def dec.lead(c: Char) -> Maybe<&2, U32>:
   match c:
     case Chr{+x}:
@@ -299,13 +241,11 @@ def hexd.dec(ok: Bool, +x: U32) -> Maybe<&2, U32>:
     case False{}:
       hexd.low(in(x, 97, 102), x)
 
-# the value of a hex digit: 0-9, a-f, A-F
 def hexd(c: Char) -> Maybe<&2, U32>:
   match c:
     case Chr{+x}:
       hexd.dec(in(x, 48, 57), x)
 
-# the number two digits of base b write, most significant first
 def join(+b: U32, hi: Maybe<&2, U32>, lo: Maybe<&2, U32>) -> Maybe<&2, U32>:
   match hi lo:
     case Some{x} Some{y}:

@@ -10,21 +10,15 @@ use serde::de::DeserializeOwned;
 
 use crate::tokenizer::Tokenizer;
 
-/// The devices this engine runs on.
 const CPU: &str = "cpu";
 
-/// The process's ONNX Runtime environment, built by the first session: ort
-/// allows one environment per process, ever (even after it is dropped), so
-/// every [`Runtime`] shares it. Its library is the first runtime's.
 static ENVIRONMENT: Mutex<Option<Environment>> = Mutex::new(None);
 
-/// The runtime library the process's environment loads from.
 pub(crate) struct Runtime {
   library: PathBuf,
 }
 
 impl Runtime {
-  /// Checks the options; loads nothing.
   pub(crate) fn new(options: &EngineOptions) -> Result<Runtime, WorkerFailure> {
     match &options.device {
       Device::Cpu => {}
@@ -38,7 +32,6 @@ impl Runtime {
     Ok(Runtime { library })
   }
 
-  /// A CPU session of the ONNX file at `model` (loads the runtime first).
   pub(crate) fn session(&self, model: &Path) -> Result<Session, WorkerFailure> {
     let load = |message: String| WorkerFailure::Load { message };
     let environment = {
@@ -90,8 +83,6 @@ fn library_path(option: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
   )
 }
 
-/// One worker's model. Cache only a complete load; a failed load can
-/// be retried on the next request.
 pub(crate) struct LazyModel<M> {
   dir: PathBuf,
   runtime: Runtime,

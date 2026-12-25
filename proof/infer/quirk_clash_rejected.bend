@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW quirk_clash_rejected
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/infer.bend as Infer
@@ -38,6 +36,5 @@ def pq.quirk_clash_rejected(+known: List<&2, Nat>, +pre: List<&2, If.Rule>, +a: 
   %Equal.sym(Bool, If.ambiguous(L), True{}, pq.amb_app(pre, a, mid, b, post, both)) : {Bool.and(If.known_all(L, known), Bool.not(_)) == False{} : Bool}
   LA.pq.and_f(If.known_all(L, known))
 
-# the laws' rb.clash is the model's clash (PV.pv.clash_eq)
 def Infer.quirk_clash_rejected(known, pre, a, mid, b, post, both):
   pq.quirk_clash_rejected(known, pre, a, mid, b, post, Equal.trans(Bool, If.clash(a, b), Infer.rb.clash(a, b), True{}, Equal.sym(Bool, Infer.rb.clash(a, b), If.clash(a, b), PV.pv.clash_eq(a, b)), both))

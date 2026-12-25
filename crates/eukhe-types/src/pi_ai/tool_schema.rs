@@ -4,11 +4,6 @@ use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
 use super::JsonValue;
 
-/// A tool parameter schema.
-///
-/// Equality compares the wire JSON and the `TypeBox` view: a `TypeBox`-built
-/// schema and the same JSON parsed from the wire are different values,
-/// because argument validation treats them differently.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct ToolSchema {
   json: JsonValue,
@@ -16,8 +11,6 @@ pub struct ToolSchema {
 }
 
 impl ToolSchema {
-  /// A `TypeBox`-built schema: `json` is the serialized schema, `typebox`
-  /// the same document with each node's non-enumerable markers as keys.
   #[must_use]
   pub fn from_typebox(json: JsonValue, typebox: JsonValue) -> Self {
     Self {
@@ -26,13 +19,11 @@ impl ToolSchema {
     }
   }
 
-  /// The JSON Schema as serialized (`JSON.stringify(parameters)`).
   #[must_use]
   pub fn json(&self) -> &JsonValue {
     &self.json
   }
 
-  /// The `TypeBox` view (markers inline), for `TypeBox`-built schemas.
   #[must_use]
   pub fn typebox(&self) -> Option<&JsonValue> {
     self.typebox.as_ref()
@@ -47,7 +38,6 @@ impl Deref for ToolSchema {
   }
 }
 
-/// A plain JSON Schema (no `TypeBox` markers).
 impl From<JsonValue> for ToolSchema {
   fn from(json: JsonValue) -> Self {
     Self {
@@ -69,7 +59,6 @@ impl Serialize for ToolSchema {
   }
 }
 
-/// Parsed schemas are plain JSON: the markers do not survive serialization.
 impl<'de> Deserialize<'de> for ToolSchema {
   fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
     JsonValue::deserialize(deserializer).map(Self::from)

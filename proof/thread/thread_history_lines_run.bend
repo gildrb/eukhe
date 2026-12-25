@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW thread_history_lines_run
-#
-# PROOF: by induction on the starts. A start below end adds one to the
-# count of the rest: the count still fits under the starts, the start
-# joins the run below end, and the rest's run ends where it did (the
-# induction hypothesis). The first start not below end stops the count at
-# 0: no start is counted, and that start is at or past end (thr.not_lt).
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/thread.bend as Th
@@ -13,7 +5,6 @@ import ../../spec/memory/thread.bend as S
 import ../../laws/thread.bend as Thread
 import ./base.bend as LA
 
-# a start not below e is at or past e
 def thr.not_lt(x: Nat, e: Nat, h: {Nat.is_lt(x, e) == False{} : Bool}) -> {Nat.is_le(e, x) == True{} : Bool}:
   match x e:
     case 0n 0n:

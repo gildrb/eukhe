@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW orphan_exit_holds_work: an exit at one more event
-# after a live history is the machine's exit with its folds' work, which is
-# the declared work
-
 import Base
 import ../../bend/orphan.bend as Or
 import ../../laws/orphan.bend as Orphan

@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW metric_print_canonical: per printer case (zero,
-# no point, the point among the digits, `0.` and zeros first), the value
-# parts the text spells, that they are canonical, and that they are worth
-# the decimal
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/autoresearch/dec.bend as ArD
@@ -14,12 +9,8 @@ import ./base/dec.bend as AdDec
 import ./base/line.bend as AL
 import ./metric_print_round_trip/print.bend as AdPrint
 
-# the text s spells canonical value parts worth d
 def mpc.H(s: String, +d: ArD.Dec) -> Type:
   &p: ArL.Parts -> {s == Autoresearch.ar_value_text(p) : String} & {Autoresearch.ar_canon_parts(p) == True{} : Bool} & {SD.same(d, SL.raw(p)) == True{} : Bool}
-
-# Lists
-# -----
 
 def mpc.app_cat(xs: List<&2, Nat>, -ys: List<&2, Nat>) -> {List.append(&2, Nat, xs, ys) == ArD.cat(xs, ys) : List<&2, Nat>}:
   match xs:
@@ -35,7 +26,6 @@ def mpc.ne_any(xs: List<&2, Nat>, h: {ArL.any_d(xs) == True{} : Bool}) -> {SL.no
     case x <> t:
       {==}
 
-# zeros, then a digit that is not 0: some digit is not 0
 def mpc.nz_zeros(z: Nat, +j: Nat, +t: List<&2, Nat>) -> {Autoresearch.ar_some_nz(ArD.cat(ArD.zeros(z), (1n+j) <> t)) == True{} : Bool}:
   match z:
     case 0n:
@@ -43,7 +33,6 @@ def mpc.nz_zeros(z: Nat, +j: Nat, +t: List<&2, Nat>) -> {Autoresearch.ar_some_nz
     case 1n+w:
       mpc.nz_zeros(w, j, t)
 
-# leading zeros are worth nothing
 def mpc.num_zeros(z: Nat, -ds: List<&2, Nat>) -> {SD.num.go(ArD.cat(ArD.zeros(z), ds), 0n) == SD.num.go(ds, 0n) : Nat}:
   match z:
     case 0n:
@@ -51,10 +40,6 @@ def mpc.num_zeros(z: Nat, -ds: List<&2, Nat>) -> {SD.num.go(ArD.cat(ArD.zeros(z)
     case 1n+w:
       mpc.num_zeros(w, ds)
 
-# Worth
-# -----
-
-# the same digits' worth at one scale and sign: the same value
 def mpc.same_by(neg: Bool, +a: List<&2, Nat>, +b: List<&2, Nat>, +s: Nat, en: {SD.num(a) == SD.num(b) : Nat}) -> {SD.same(ArD.Dec{neg, a, s}, ArD.Dec{neg, b, s}) == True{} : Bool}:
   match neg:
     case True{}:
@@ -72,9 +57,6 @@ def mpc.same_num(neg: Bool, +a: List<&2, Nat>, +b: List<&2, Nat>, +s: Nat, -s2: 
   %Equal.sym(Nat, s2, s, es) : {SD.same(ArD.Dec{neg, a, s}, ArD.Dec{neg, b, _}) == True{} : Bool}
   mpc.same_by(neg, a, b, s, en)
 
-# Text
-# ----
-
 def mpc.sign(neg: Bool, -s: String) -> {ArD.show.sign(neg, s) == SL.spell_sign(neg, s) : String}:
   match neg:
     case True{}:
@@ -86,7 +68,6 @@ def mpc.sp(+neg: Bool, +ds: List<&2, Nat>, +r: String) -> {ArD.show.sign(neg, Ar
   %AL.al.put_spell(ds, r) : {ArD.show.sign(neg, ArD.put_ds(ds, r)) == SL.spell_sign(neg, _) : String}
   mpc.sign(neg, ArD.put_ds(ds, r))
 
-# the point among the digits
 def mpc.e_more(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, +hm: {Nat.is_lt(q, ArD.len(t)) == True{} : Bool}) -> {ArD.show.sign(neg, ArD.show.mag(True{}, (1n+j) <> t, 1n+ArD.len(t), 1n+q)) == SL.spell_sign(neg, SL.spell_ds((1n+j) <> AdPrint.ad.take(Nat.sub(ArD.len(t), 1n+q), t), SCon{'.', SL.spell_ds(AdPrint.ad.skip(Nat.sub(ArD.len(t), 1n+q), t), "")})) : String}:
   +h = {1n+j : Nat}
   +k = Nat.sub(ArD.len(t), 1n+q)
@@ -97,19 +78,14 @@ def mpc.e_more(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, +hm: {Nat.is_lt(
   %AL.al.put_spell(f, "") : {ArD.show.sign(neg, ArD.put_ds(i, SCon{'.', ArD.put_ds(f, "")})) == SL.spell_sign(neg, SL.spell_ds(i, SCon{'.', _})) : String}
   mpc.sp(neg, i, SCon{'.', ArD.put_ds(f, "")})
 
-# `0.`, zeros, then the digits
 def mpc.e_less(+neg: Bool, +z: Nat, +ds: List<&2, Nat>) -> {ArD.show.sign(neg, SCon{'0', SCon{'.', ArD.put_ds(ArD.zeros(z), ArD.put_ds(ds, ""))}}) == SL.spell_sign(neg, SL.spell_ds([0n], SCon{'.', SL.spell_ds(ArD.cat(ArD.zeros(z), ds), "")})) : String}:
   %AdPrint.ad.put_cat(ArD.zeros(z), ds, "") : {ArD.show.sign(neg, SCon{'0', SCon{'.', _}}) == SL.spell_sign(neg, SL.spell_ds([0n], SCon{'.', SL.spell_ds(ArD.cat(ArD.zeros(z), ds), "")})) : String}
   %AL.al.put_spell(ArD.cat(ArD.zeros(z), ds), "") : {ArD.show.sign(neg, SCon{'0', SCon{'.', ArD.put_ds(ArD.cat(ArD.zeros(z), ds), "")}}) == SL.spell_sign(neg, SL.spell_ds([0n], SCon{'.', _})) : String}
   mpc.sign(neg, SCon{'0', SCon{'.', ArD.put_ds(ArD.cat(ArD.zeros(z), ds), "")}})
 
-# Canonical parts
-# ---------------
-
 def mpc.canon.at(+D: Bool, +frac: Maybe<&2, List<&2, Nat>>, di: {D == True{} : Bool}, fo: {SL.frac_ok(frac) == True{} : Bool}, fc: {Autoresearch.ar_frac_canon(frac) == True{} : Bool}) -> {Bool.and(D, Bool.and(SL.frac_ok(frac), Bool.and(Autoresearch.ar_frac_canon(frac), True{}))) == True{} : Bool}:
   AdDec.ad.and_intro(D, Bool.and(SL.frac_ok(frac), Bool.and(Autoresearch.ar_frac_canon(frac), True{})), di, AdDec.ad.and_intro(SL.frac_ok(frac), Bool.and(Autoresearch.ar_frac_canon(frac), True{}), fo, AdDec.ad.and_intro(Autoresearch.ar_frac_canon(frac), True{}, fc, {==})))
 
-# an integer part led by a digit that is not 0
 def mpc.canon(neg: Bool, +j: Nat, +it: List<&2, Nat>, +frac: Maybe<&2, List<&2, Nat>>, di: {SD.digits_ok((1n+j) <> it) == True{} : Bool}, fo: {SL.frac_ok(frac) == True{} : Bool}, fc: {Autoresearch.ar_frac_canon(frac) == True{} : Bool}) -> {Autoresearch.ar_canon_parts(ArL.Parts{" ", "m", neg, (1n+j) <> it, frac, ""}) == True{} : Bool}:
   match neg:
     case True{}:
@@ -117,7 +93,6 @@ def mpc.canon(neg: Bool, +j: Nat, +it: List<&2, Nat>, +frac: Maybe<&2, List<&2, 
     case False{}:
       mpc.canon.at(SD.digits_ok((1n+j) <> it), frac, di, fo, fc)
 
-# the integer part 0, then a fraction f
 def mpc.canon0(neg: Bool, +f: List<&2, Nat>, ne: {SL.nonempty_ds(f) == True{} : Bool}, dk: {SD.digits_ok(f) == True{} : Bool}, ln: {SD.last_nz(f) == True{} : Bool}, nz: {Autoresearch.ar_some_nz(f) == True{} : Bool}) -> {Autoresearch.ar_canon_parts(ArL.Parts{" ", "m", neg, [0n], Some{f}, ""}) == True{} : Bool}:
   match neg:
     case True{}:
@@ -125,10 +100,6 @@ def mpc.canon0(neg: Bool, +f: List<&2, Nat>, ne: {SL.nonempty_ds(f) == True{} : 
     case False{}:
       AdDec.ad.and_intro(Bool.and(SL.nonempty_ds(f), SD.digits_ok(f)), Bool.and(SD.last_nz(f), True{}), AdDec.ad.and_intro(SL.nonempty_ds(f), SD.digits_ok(f), ne, dk), AdDec.ad.and_intro(SD.last_nz(f), True{}, ln, {==}))
 
-# The cases
-# ---------
-
-# no point: the digits are the integer part
 def mpc.int(+neg: Bool, h: Nat, +t: List<&2, Nat>, hz: {Nat.is_ne(h, 0n) == True{} : Bool}, +dok: {SD.digits_ok(h <> t) == True{} : Bool}) -> mpc.H(ArD.show(ArD.Dec{neg, h <> t, 0n}), ArD.Dec{neg, h <> t, 0n}):
   match h:
     case 0n:
@@ -138,7 +109,6 @@ def mpc.int(+neg: Bool, h: Nat, +t: List<&2, Nat>, hz: {Nat.is_ne(h, 0n) == True
       +ea = Equal.trans(List<&2, Nat>, List.append(&2, Nat, ds, Nil{}), ArD.cat(ds, Nil{}), ds, mpc.app_cat(ds, Nil{}), AdPrint.ad.cat_nil(ds))
       (ArL.Parts{" ", "m", neg, ds, None{}, ""}, mpc.sp(neg, ds, ""), mpc.canon(neg, j, t, None{}, dok, {==}, {==}), mpc.same_num(neg, ds, List.append(&2, Nat, ds, Nil{}), 0n, 0n, Equal.cong(List<&2, Nat>, Nat, l => SD.num(l), ds, List.append(&2, Nat, ds, Nil{}), Equal.sym(List<&2, Nat>, List.append(&2, Nat, ds, Nil{}), ds, ea)), {==}))
 
-# more digits than the scale: the point among them
 def mpc.more(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, +hm: {Nat.is_lt(q, ArD.len(t)) == True{} : Bool}, +dok: {SD.digits_ok((1n+j) <> t) == True{} : Bool}, lt: {SD.last_nz((1n+j) <> t) == True{} : Bool}) -> mpc.H(ArD.show.sign(neg, ArD.show.mag(True{}, (1n+j) <> t, 1n+ArD.len(t), 1n+q)), ArD.Dec{neg, (1n+j) <> t, 1n+q}):
   +h = {1n+j : Nat}
   +k = Nat.sub(ArD.len(t), 1n+q)
@@ -161,7 +131,6 @@ def mpc.more(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, +hm: {Nat.is_lt(q,
   +en = Equal.cong(List<&2, Nat>, Nat, l => SD.num(l), h <> t, List.append(&2, Nat, i, f), Equal.sym(List<&2, Nat>, List.append(&2, Nat, i, f), h <> t, ea))
   (ArL.Parts{" ", "m", neg, i, Some{f}, ""}, mpc.e_more(neg, j, t, q, hm), mpc.canon(neg, j, AdPrint.ad.take(k, t), Some{f}, di, fo, lf), mpc.same_num(neg, h <> t, List.append(&2, Nat, i, f), 1n+q, SL.dlen(f), en, eL))
 
-# no more digits than the scale: `0.`, zeros, then the digits
 def mpc.less(+neg: Bool, +j: Nat, +t: List<&2, Nat>, +q: Nat, hm: {Nat.is_lt(q, ArD.len(t)) == False{} : Bool}, +dok: {SD.digits_ok((1n+j) <> t) == True{} : Bool}, lt: {SD.last_nz((1n+j) <> t) == True{} : Bool}) -> mpc.H(ArD.show.sign(neg, ArD.show.mag(False{}, (1n+j) <> t, 1n+ArD.len(t), 1n+q)), ArD.Dec{neg, (1n+j) <> t, 1n+q}):
   +h = {1n+j : Nat}
   +z = Nat.sub(q, ArD.len(t))

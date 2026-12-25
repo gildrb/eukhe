@@ -1,4 +1,3 @@
-/// splitmix64: tiny deterministic PRNG, no dev-dep needed.
 pub(crate) struct Rng(pub(crate) u64);
 
 impl Rng {
@@ -11,9 +10,6 @@ impl Rng {
   }
 }
 
-/// Deterministic pseudo-random test strings: raw bytes laundered through
-/// `from_utf8_lossy` (both sides see the same valid-UTF-8 string), plus
-/// char-sampled strings biased toward tokenizer-relevant ranges.
 pub(crate) fn random_strings(seed: u64, n: usize) -> Vec<String> {
   let mut rng = Rng(seed);
   let mut out = Vec::with_capacity(n * 2);
@@ -27,13 +23,13 @@ pub(crate) fn random_strings(seed: u64, n: usize) -> Vec<String> {
     let s: String = (0..len)
       .map(|_| {
         let c = match rng.next() % 8 {
-          0 => rng.next() % 0x80,                          // ASCII
-          1 => 0x20 + rng.next() % 4,                      // spaces/punct
-          2 => rng.next() % 0x250,                         // Latin+ext
-          3 => 0x4e00 + rng.next() % 0x100,                // CJK
-          4 => 0x1f300 + rng.next() % 0x100,               // emoji
-          5 => 0x300 + rng.next() % 0x70,                  // combining marks
-          6 => [9, 10, 13, 32][(rng.next() % 4) as usize], // whitespace
+          0 => rng.next() % 0x80,
+          1 => 0x20 + rng.next() % 4,
+          2 => rng.next() % 0x250,
+          3 => 0x4e00 + rng.next() % 0x100,
+          4 => 0x1f300 + rng.next() % 0x100,
+          5 => 0x300 + rng.next() % 0x70,
+          6 => [9, 10, 13, 32][(rng.next() % 4) as usize],
           _ => rng.next() % 0x11_0000,
         };
         char::from_u32(c as u32).unwrap_or('\u{fffd}')

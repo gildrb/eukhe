@@ -1,19 +1,9 @@
-# eukhe: lemmas the proofs of area once share: a `never` effect the world is never asked about is launched at most once
-#
-# The invariant ol.inv holds of the first world, every event of a
-# history in which the world is never asked keeps it (ol.step), so it
-# holds after every such history (ol.run); a world it holds of made at
-# most one launch (ol.out).
-
 import Base
 import ../../../bend/once.bend as O
 import ../../../laws/once.bend as Once
 import ../../../spec/once/life.bend as S
 import ../base.bend as LA
 
-# the invariant: an effect never launched has no launch made and none in
-# flight; a started one was launched at most once; an ended one has none
-# in flight
 def ol.inv(w: S.World) -> Bool:
   match w:
     case S.Wd{l, live, hit, n, k, d, x}:
@@ -156,7 +146,6 @@ def ol.stepw(w: S.World, e: S.Ev) -> {Bool.or(Bool.not(ol.inv(w)), ol.inv(Once.w
     case S.Wd{l, live, hit, n, k, d, x}:
       ol.step(e, live, hit, l, n, k, d, x)
 
-# the invariant holds after every history from a world it holds of
 def ol.run(es: List<&2, S.Ev>, +w: S.World, h: {ol.inv(w) == True{} : Bool}) -> {ol.inv(Once.wd_run(S.dim(es), w, O.Never{})) == True{} : Bool}:
   match es:
     case Nil{}:

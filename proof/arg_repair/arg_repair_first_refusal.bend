@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW arg_repair_first_refusal
-#
-# PROOF: the admitted arguments before it each repair taking their seen
-# (AW.aw.build); the argument refused alone is refused by its key read's
-# name whatever the names taken (AW.aw.no_step), so its step refuses the
-# rest (AW.aw.no_go) and the walk over the admitted ones refuses just so
-# (AW.aw.rej).
-
 import Base
 import ../../bend/arg_repair.bend as Ar
 import ../../spec/harness/arguments.bend as ArgSpec

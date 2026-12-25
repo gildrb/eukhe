@@ -1,6 +1,5 @@
 use super::{Deserialize, JsonMap, OpenRouterRouting, Serialize, Value, VercelGatewayRouting};
 
-/// Compatibility settings for OpenAI-compatible completions APIs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenAiCompletionsCompat {
@@ -65,7 +64,6 @@ pub enum CacheControlFormat {
   Anthropic,
 }
 
-/// Compatibility settings for `OpenAI` Responses APIs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct OpenAiResponsesCompat {
@@ -75,7 +73,6 @@ pub struct OpenAiResponsesCompat {
   pub supports_long_cache_retention: Option<bool>,
 }
 
-/// Compatibility settings for Anthropic Messages-compatible APIs.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct AnthropicMessagesCompat {
@@ -85,13 +82,6 @@ pub struct AnthropicMessagesCompat {
   pub supports_long_cache_retention: Option<bool>,
 }
 
-/// TS models `Model.compat` as an API-dependent conditional type. On the wire
-/// it is one of the three compat objects, all with optional fields, so the
-/// variant cannot be tagged. serde's `flatten` also cannot carry nested
-/// untagged enums, so this wrapper keeps the raw object and offers typed
-/// views: [`ModelCompat::kind`] sniffs distinctive keys and decodes into the
-/// matching typed struct, and [`ModelCompat::from_kind`] encodes one back.
-/// Keeping the raw object makes wire round-trips exactly lossless.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(transparent)]
 pub struct ModelCompat {
@@ -100,7 +90,6 @@ pub struct ModelCompat {
 
 const ANTHROPIC_COMPAT_KEYS: &[&str] = &["supportsEagerToolInputStreaming"];
 const RESPONSES_COMPAT_KEYS: &[&str] = &["sendSessionIdHeader"];
-/// Which compat object a `Model.compat` wire value carries.
 #[derive(Debug, Clone, PartialEq)]
 pub enum CompatKind {
   AnthropicMessages(AnthropicMessagesCompat),
@@ -109,13 +98,7 @@ pub enum CompatKind {
 }
 
 impl ModelCompat {
-  /// Build a [`ModelCompat`] from a typed compat value.
-  ///
   /// # Panics
-  ///
-  /// Panics if serializing `kind` to a JSON value fails or if that value
-  /// is not a JSON object. Both are unreachable for the current compat
-  /// structs, which serialize to plain JSON objects.
   // Workspace API consumed across crates (eukhe-ai, eukhe-models, eukhe-core); the
   // by-value `CompatKind` signature is fleet-wide, out of this lane's scope.
   #[allow(clippy::needless_pass_by_value)]
@@ -133,15 +116,7 @@ impl ModelCompat {
     ModelCompat { raw: map }
   }
 
-  /// Decode the raw object into the typed compat struct its keys select.
-  /// When only shared keys (e.g. `supportsLongCacheRetention`) are present,
-  /// every shape encodes them identically; the completions shape is the
-  /// fallback because it is the common case for OpenAI-compatible providers.
-  ///
   /// # Errors
-  ///
-  /// Returns the `serde_json` error when the raw object does not
-  /// deserialize into the compat struct its keys selected.
   pub fn kind(&self) -> Result<CompatKind, serde_json::Error> {
     let has_key = |keys: &[&str]| keys.iter().any(|k| self.raw.contains_key(*k));
     let value = Value::Object(self.raw.clone());

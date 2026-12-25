@@ -50,8 +50,6 @@ impl Editor {
 
   pub(crate) fn delete_to_start_of_line(&mut self) {
     let current_line = self.lines[self.cursor_line].clone();
-    // The kill starts after the hidden bang prefix (TS
-    // `deleteToStartOfLine` kills from the line start, prefix kept).
     let line_start = self.line_start_col(self.cursor_line);
     if self.cursor_col > line_start {
       self.push_undo_snapshot();

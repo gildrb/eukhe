@@ -11,7 +11,6 @@ use eukhe_ai::providers::openai::openai_provider;
 use eukhe_ai::providers::openrouter::openrouter_provider;
 use eukhe_types::pi_ai::ModelType;
 
-/// JS `Number.MAX_SAFE_INTEGER`.
 const MAX_SAFE_INTEGER: f64 = 9_007_199_254_740_991.0;
 
 #[test]
@@ -30,7 +29,6 @@ async fn resolves_stored_anthropic_oauth_credentials_via_the_lazy_flow_import() 
   store(
     credentials.as_ref(),
     "anthropic",
-    // Keep this beyond get_auth()'s refresh window.
     oauth("oauth-access-token", "r", now_f64() + 10.0 * 60_000.0),
   )
   .await;
@@ -57,7 +55,6 @@ async fn resolves_stored_github_copilot_oauth_credentials_including_per_credenti
   store(
     credentials.as_ref(),
     "github-copilot",
-    // Keep this beyond get_auth()'s refresh window.
     oauth(access, "r", now_f64() + 10.0 * 60_000.0),
   )
   .await;

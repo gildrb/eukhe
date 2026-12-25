@@ -6,17 +6,7 @@ use std::path::{Path, PathBuf};
 
 use super::fs::{rename_no_replace, sync_directory};
 
-/// Move the directory `from` to `to`, whose parent exists. On one file
-/// system a rename; across file systems a copy into `<to>.moving`, a mark
-/// `<to>.moved` (the copy is whole), the copy's rename to `to`, then the
-/// removal of `from` and of the mark. Run again after a crash, it ends the
-/// move the crash cut. Nothing to move when nothing is at `from` or a
-/// symlink is. Moves into one parent take turns (a lock on the parent).
-///
 /// # Errors
-///
-/// `AlreadyExists` when `from` and `to` both hold a directory this move did
-/// not make (nothing is removed); else the OS error.
 pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
   let Some(parent) = to.parent() else {
     return Err(::core::convert::Into::into({
@@ -32,8 +22,6 @@ pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
   if exists(&mark)? && exists(to)? {
     return finish(from, &mark, parent);
   }
-  // A copy a crash cut before its mark, or a whole one a crash cut
-  // before its rename: copied again below.
   remove(&staging)?;
   remove(&mark)?;
   if !not_found_as(fs::symlink_metadata(from).map(|meta| meta.is_dir()), false)? {
@@ -64,7 +52,6 @@ pub fn move_dir(from: &Path, to: &Path) -> io::Result<()> {
   finish(from, &mark, parent)
 }
 
-/// The last steps of a copying move: `to` is whole, so `from` and the mark go.
 fn finish(from: &Path, mark: &Path, parent: &Path) -> io::Result<()> {
   remove(from)?;
   if let Some(dir) = from.parent() {
@@ -74,26 +61,20 @@ fn finish(from: &Path, mark: &Path, parent: &Path) -> io::Result<()> {
   sync_directory(parent)
 }
 
-/// `result` with `io::ErrorKind::NotFound` read as `absent`: the entry is
-/// already not there, which is an outcome the caller accepts.
 fn not_found_as<T>(result: io::Result<T>, absent: T) -> io::Result<T> {
   super::fs::or_missing(result, absent)
 }
 
-/// `path` with `suffix` appended to its last component.
 fn sibling(path: &Path, suffix: &str) -> PathBuf {
   let mut name = OsString::from(path.as_os_str());
   name.push(suffix);
   PathBuf::from(name)
 }
 
-/// Whether an entry is at `path` (a symlink counts, followed or not).
 fn exists(path: &Path) -> io::Result<bool> {
   not_found_as(fs::symlink_metadata(path).map(|_| true), false)
 }
 
-/// Remove the entry at `path` (a directory with everything under it; a
-/// symlink itself, not its target); nothing there is no error.
 fn remove(path: &Path) -> io::Result<()> {
   let Some(meta) = super::fs::missing(fs::symlink_metadata(path))? else {
     return Ok(());
@@ -106,9 +87,6 @@ fn remove(path: &Path) -> io::Result<()> {
   super::fs::missing(removed).map(drop)
 }
 
-/// Copy the directory `from` to the new `to`: files with their bytes and
-/// mode, symlinks as symlinks, directories with their mode (set once their
-/// entries are in); each synced.
 fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
   let mut pending = vec![(from.to_path_buf(), to.to_path_buf())];
   let mut dirs = Vec::new();
@@ -129,7 +107,6 @@ fn copy_tree(from: &Path, to: &Path) -> io::Result<()> {
       fs::File::open(&target)?.sync_all()?;
     }
   }
-  // Deepest first: a directory's mode may forbid writing into it.
   for (dir, mode) in dirs.into_iter().rev() {
     sync_directory(&dir)?;
     fs::set_permissions(&dir, fs::Permissions::from_mode(mode))?;

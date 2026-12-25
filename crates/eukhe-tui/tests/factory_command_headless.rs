@@ -524,7 +524,6 @@ fn factory_off_refuses_on_a_client_whose_hello_predates_the_gate() {
     HeadlessStep::Submit("/factory off".to_string()),
     HeadlessStep::WaitMs(400),
   ];
-  // The hello advertises nothing; the daemon still answers the lane.
   let frames = run_plan_config(Vec::new(), Some(graph), steps);
   let all = flat_text(&frames);
   assert!(
@@ -544,7 +543,6 @@ fn factory_off_proceeds_when_the_lane_cannot_report() {
     HeadlessStep::Submit("/factory off".to_string()),
     HeadlessStep::WaitMs(400),
   ];
-  // The mock answers every factory action with empty data: no runs list.
   let frames = run_plan_config(Vec::new(), None, steps);
   let all = flat_text(&frames);
   assert!(
@@ -569,8 +567,6 @@ fn factory_off_refuses_when_the_advertised_lane_cannot_count() {
     HeadlessStep::Submit("/factory status".to_string()),
     HeadlessStep::WaitMs(200),
   ];
-  // The lane is advertised; the mock answers every factory action with
-  // empty data (a malformed reply the guard reads as an unreadable count).
   let frames = run_plan_config(vec!["factory_activity".to_string()], None, steps);
   let all = flat_text(&frames);
   assert!(
@@ -595,8 +591,6 @@ fn factory_off_proceeds_when_the_kernel_is_not_running() {
     HeadlessStep::Submit("/factory status".to_string()),
     HeadlessStep::WaitMs(200),
   ];
-  // The lane is advertised; the mock answers the graph read with the
-  // worker arm's exact kernel-not-running refusal.
   let frames = run_plan_config_with_graph_error(
     vec!["factory_activity".to_string()],
     None,
@@ -655,8 +649,6 @@ fn escape() -> KeyEvent {
 
 #[test]
 fn factory_page_picker_keys_paint_the_moved_selection_on_the_key() {
-  // Oldest first on the wire; the page reads newest-first, so
-  // second-run is the opening selection and first-run is one Down away.
   let graph = json!({
       "runs": [
           factory_page_run("run-old", "first-run"),
@@ -664,14 +656,11 @@ fn factory_page_picker_keys_paint_the_moved_selection_on_the_key() {
       ]
   });
   let steps = vec![
-    // Focus the dock and step to the factory group (subagents ->
-    // heartbeats -> shells -> factory); Enter opens the page.
     HeadlessStep::Key(alt_a()),
     HeadlessStep::Key(dock_right()),
     HeadlessStep::Key(dock_right()),
     HeadlessStep::Key(dock_right()),
     HeadlessStep::Key(enter()),
-    // The page opens on the feed's live head: the newest run.
     HeadlessStep::WaitRender {
       needle: "factory: second-run".to_string(),
       timeout_ms: 5_000,

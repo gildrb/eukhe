@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW glob_allow_bare
-#
-# PROOF: by induction on the text before the first `/`: no char of it is
-# `/`, so the search for the first `/` goes past it to the `/` before b;
-# with no `/` at all it finds none and the selector is kept.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/glob/queries.bend as GQuery

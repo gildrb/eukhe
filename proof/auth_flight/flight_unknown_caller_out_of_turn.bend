@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW flight_unknown_caller_out_of_turn
-# No live caller is numbered k, so the desk finds none (FR.fr.find_none):
-# a found and an unwind are out of turn, the desk kept.
-
 import Base
 import ../../bend/auth_flight.bend as F
 import ../../laws/auth_flight/desk.bend as AuthFlightDesk

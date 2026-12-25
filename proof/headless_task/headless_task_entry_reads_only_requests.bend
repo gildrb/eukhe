@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW headless_task_entry_reads_only_requests
-#
-# PROOF: each decoder stage of bend/ffi_headless_task.bend answers Got{x,
-# rest} only for an input that spells x before rest (hto.*: a predicate
-# per stage, carried with wire_nat_exact, wire_bool_exact, the tags each
-# stage accepts and the reason stage of the headless_exit proof, hxo.*);
-# a value is answered only for a request read whole, with nothing left
-# (hto.top).
-
 import Base
 import ../../bend/headless_exit.bend as Hx
 import ../../bend/headless_task.bend as Ht
@@ -22,9 +13,6 @@ import ../base/staging.bend as LStg
 import ../wire/wire_nat_exact.bend as PWireNatExact
 import ../wire/wire_bool_exact.bend as PWireBoolExact
 import ../headless_exit/headless_exit_entry_reads_only_requests.bend as PHxo
-
-# The cause, the reading
-# ----------------------
 
 def hto.CT(s: String, x: Wr.Dec<Hx.Cause>) -> Type:
   match x:
@@ -103,9 +91,6 @@ def hto.report(+s: String, x: Wr.Dec<Nat>, ed: {Wr.get_nat(s) == x : Wr.Dec<Nat>
     case Wr.Bad{}:
       Unit{}
 
-# The request
-# -----------
-
 def hto.RP(s: String, x: Wr.Dec<Ht.Facts>) -> Type:
   match x:
     case Wr.Got{f, rr}:
@@ -136,14 +121,12 @@ def hto.after_reason(-s: String, x: Wr.Dec<Hx.Cause>, ct: hto.CT(s, x)) -> hto.R
     case Wr.Bad{}:
       Unit{}
 
-# a request decoded is spelled
 def hto.req(+s: String) -> hto.RP(s, FHt.get_facts(s)):
   hto.after_reason(s, FHt.get_cause(Wr.get_nat(s)), hto.cause(s, Wr.get_nat(s), {==}))
 
 def hto.T(s: String) -> Type:
   Sigma<&1, &1, Ht.Facts, f => {s == SpT.w_task_req(f, "") : String}>
 
-# a value answered: a request read whole, nothing left
 def hto.top(-s: String, x: Wr.Dec<Ht.Facts>, rp: hto.RP(s, x), ok: {LawsBase.wire_opens_err(FHt.ffi.got(x)) == False{} : Bool}) -> hto.T(s):
   match x:
     case Wr.Got{+f, rest}:

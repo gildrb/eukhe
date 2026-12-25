@@ -6,18 +6,8 @@ pub struct ImageDimensions {
   pub height_px: u32,
 }
 
-/// The bounded-prefix decode budget for [`get_image_dimensions_prefix`]
-/// (the image-heavy session-open fix): every supported format's dimension
-/// header lives in the first bytes, and a payload whose header spills past
-/// the budget reports `None` (the caller renders the payload size instead).
 pub const IMAGE_DIMENSIONS_PREFIX_BYTES: usize = 1024;
 
-/// Read an image's pixel dimensions from a BOUNDED PREFIX of its base64
-/// payload: the image-heavy session-open fix's render-path guard — a
-/// tool result can carry megabytes of base64, and its metadata row must
-/// never decode the whole string. `None` for unsupported mime types,
-/// payloads whose quantum-aligned prefix does not decode, or headers that
-/// spill past [`IMAGE_DIMENSIONS_PREFIX_BYTES`].
 #[must_use]
 pub fn get_image_dimensions_prefix(
   data: &str,
@@ -40,7 +30,6 @@ pub fn get_image_dimensions_prefix(
 }
 
 fn png_dimensions(b: &[u8]) -> Option<ImageDimensions> {
-  // Signature (8 bytes) then IHDR: length(4) + "IHDR"(4) + width(4) + height(4).
   let b = b.first_chunk::<24>()?;
   if &b[12..16] != b"IHDR" {
     return None;
@@ -71,7 +60,6 @@ fn jpeg_dimensions(b: &[u8]) -> Option<ImageDimensions> {
       return None;
     }
     let marker = window[1];
-    // SOF0..SOF15 except DHT(0xC4), DAC(0xCC), JPG(0xC8), TEM(0xD8).
     let is_sof =
       (0xC0..=0xCF).contains(&marker) && marker != 0xC4 && marker != 0xC8 && marker != 0xCC;
     if is_sof {
@@ -99,8 +87,6 @@ fn webp_dimensions(b: &[u8]) -> Option<ImageDimensions> {
   }
   match &b[12..16] {
     b"VP8 " => {
-      // Lossy: frame tag (3 bytes), then sync code 0x9D 0x01 0x2A, then
-      // 14-bit little-endian width/height minus 1.
       let w = (u16::from_le_bytes([b[26], b[27]]) & 0x3FFF) + 1;
       let h = (u16::from_le_bytes([b[28], b[29]]) & 0x3FFF) + 1;
       Some(ImageDimensions {
@@ -109,7 +95,6 @@ fn webp_dimensions(b: &[u8]) -> Option<ImageDimensions> {
       })
     }
     b"VP8L" => {
-      // Lossless: signature 0x2F, then 14-bit packed width/height minus 1.
       let bits = u32::from_le_bytes([b[21], b[22], b[23], 0]);
       let w = (bits & 0x3FFF) + 1;
       let h = ((bits >> 14) & 0x3FFF) + 1;
@@ -119,7 +104,6 @@ fn webp_dimensions(b: &[u8]) -> Option<ImageDimensions> {
       })
     }
     b"VP8X" => {
-      // Extended: canvas size as 24-bit minus 1, width at offset 24, height at 27.
       let w = u32::from_le_bytes([b[24], b[25], b[26], 0]) + 1;
       let h = u32::from_le_bytes([b[27], b[28], b[29], 0]) + 1;
       Some(ImageDimensions {

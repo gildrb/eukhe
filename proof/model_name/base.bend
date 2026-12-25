@@ -1,18 +1,9 @@
-# eukhe: lemmas shared by the proofs of area model_name: logic and chars,
-# the prefix strip (mnb.strip_app: a spelled prefix strips off; mnb.sp: a
-# stripped prefix was there), the parts of a name (mnb.part_*), the lists
-# of strings a rule tries (mnb.*_in: one hit of the list makes the list
-# hit; mnb.*_sp: a hit of the list is a hit of one string of it).
-
 import Base
 import ../../bend/text_pat.bend as Tp
 import ../../bend/phrase.bend as P
 import ../../bend/model_name.bend as M
 import ../../laws/model_name.bend as ModelName
 import ../wire/wire_bool_exact.bend as PWireBoolExact
-
-# Logic
-# -----
 
 def mnb.BT(b: Bool, G: Type) -> Type:
   match b:
@@ -28,7 +19,6 @@ def mnb.BF(b: Bool, G: Type) -> Type:
     case False{}:
       Unit
 
-# True is not False
 def mnb.absurd(-G: Type, e: {True{} == False{} : Bool}) -> G:
   %e : mnb.BT(_, G)
   Unit{}
@@ -37,11 +27,9 @@ def mnb.absurd_f(-G: Type, e: {False{} == True{} : Bool}) -> G:
   %e : mnb.BF(_, G)
   Unit{}
 
-# a value that is True and False
 def mnb.clash(-G: Type, -x: Bool, et: {x == True{} : Bool}, ef: {x == False{} : Bool}) -> G:
   mnb.absurd(G, Equal.trans(Bool, True{}, x, False{}, Equal.sym(Bool, x, True{}, et), ef))
 
-# a lazy `or` whose right side is True is True
 def mnb.or_rl(y: Bool, -z: Bool, ez: {z == True{} : Bool}) -> {P.pm.or(y, u => z) == True{} : Bool}:
   match y:
     case True{}:
@@ -151,7 +139,6 @@ def mnb.and_true(d: Bool) -> {Bool.and(d, True{}) == d : Bool}:
     case False{}:
       {==}
 
-# a lazy `or` of two parts, each equal to a spec part, is the spec's `or`
 def mnb.or2(+a: Bool, +b: Bool, +c: Bool, +d: Bool, e1: {a == c : Bool}, e2: {b == d : Bool}) -> {P.pm.or(a, u => b) == Bool.or(c, d) : Bool}:
   %Equal.sym(Bool, a, c, e1) : {P.pm.or(_, u => b) == Bool.or(c, d) : Bool}
   %Equal.sym(Bool, b, d, e2) : {P.pm.or(c, u => _) == Bool.or(c, d) : Bool}
@@ -161,16 +148,12 @@ def mnb.and2(+a: Bool, +b: Bool, +d: Bool, e2: {b == d : Bool}) -> {P.pm.and(a, 
   %Equal.sym(Bool, b, d, e2) : {P.pm.and(a, u => _) == Bool.and(a, d) : Bool}
   mnb.and_lazy(a, d)
 
-# a lazy `and` of two True parts is True
 def mnb.and_lt(n: Bool, -l: Bool, en: {n == True{} : Bool}, el: {l == True{} : Bool}) -> {P.pm.and(n, v => l) == True{} : Bool}:
   match n:
     case True{}:
       el
     case False{}:
       mnb.absurd_f({P.pm.and(False{}, v => l) == True{} : Bool}, en)
-
-# Chars
-# -----
 
 def mnb.bool_cmp_refl(b: Bool) -> {Bool.cmp(b, b) == EQ{} : Cmp}:
   match b:
@@ -195,20 +178,15 @@ def mnb.u32_refl(x: U32) -> {U32.is_eq(x, x) == True{} : Bool}:
       %Equal.sym(Cmp, Word.cmp(32n, w, w), EQ{}, mnb.word_cmp_refl(32n, w)) : {Cmp.is_eq(_) == True{} : Bool}
       {==}
 
-# a char is the char it is
 def mnb.char_refl(c: Char) -> {Char.is_eq(c, c) == True{} : Bool}:
   match c:
     case Chr{x}:
       mnb.u32_refl(x)
 
-# Char.is_eq is equality
 def mnb.char_sound(+c: Char, +d: Char, e: {Char.is_eq(c, d) == True{} : Bool}) -> {c == d : Char}:
   match c d:
     case Chr{+x} Chr{+y}:
       Equal.cong(U32, Char, u => Chr{u}, x, y, PWireBoolExact.wr_eq_sound(x, y, e))
-
-# Texts
-# -----
 
 def mnb.app_nil(s: String) -> {String.append(s, SNil{}) == s : String}:
   match s:
@@ -230,10 +208,6 @@ def mnb.cons_eq(+x: Char, -a: String, -b: String, e: {a == b : String}) -> {SCon
 def mnb.lcons_eq(+q: String, -a: List<&2, String>, -b: List<&2, String>, e: {a == b : List<&2, String>}) -> {q <> a == q <> b : List<&2, String>}:
   Equal.cong(List<&2, String>, List<&2, String>, z => q <> z, a, b, e)
 
-# Strip
-# -----
-
-# a spelled prefix strips off
 def mnb.strip_app(p: String, -r: String) -> {M.strip(p, String.append(p, r)) == Some{r} : Maybe<&2, String>}:
   match p:
     case SNil{}:
@@ -246,7 +220,6 @@ def mnb.got_app(+p: String, -r: String) -> {M.got(M.strip(p, String.append(p, r)
   %Equal.sym(Maybe<&2, String>, M.strip(p, String.append(p, r)), Some{r}, mnb.strip_app(p, r)) : {M.got(_) == True{} : Bool}
   {==}
 
-# what strip answers says of s
 def mnb.SP(p: String, s: String, m: Maybe<&2, String>) -> Type:
   match m:
     case None{}:
@@ -269,7 +242,6 @@ def mnb.sp_go(+c: Char, +pt: String, +x: Char, +st: String, b: Bool, eb: {Char.i
     case False{}:
       Unit{}
 
-# a stripped prefix was there
 def mnb.sp(p: String, +s: String) -> mnb.SP(p, s, M.strip(p, s)):
   match p:
     case SNil{}:
@@ -285,9 +257,6 @@ def mnb.strip_eq(p: String, +s: String, -r: String, h: {M.strip(p, s) == Some{r}
   %h : mnb.SP(p, s, _)
   mnb.sp(p, s)
 
-# R1: parts
-# ---------
-
 def mnb.PartP(p: String, s: String, b: Bool) -> Type:
   match b:
     case True{}:
@@ -295,7 +264,6 @@ def mnb.PartP(p: String, s: String, b: Bool) -> Type:
     case False{}:
       Unit
 
-# a stripped p at s: a part of s at its start
 def mnb.part_at(+p: String, +s: String, m: Maybe<&2, String>, v: mnb.SP(p, s, m)) -> mnb.PartP(p, s, M.got(m)):
   match m:
     case None{}:
@@ -318,7 +286,6 @@ def mnb.part_or(+x: Char, -t: String, -p: String, b1: Bool, v1: mnb.PartP(p, SCo
     case False{}:
       mnb.part_next(x, t, p, b2, v2)
 
-# a part found is a part of s
 def mnb.part_sp(+p: String, s: String) -> mnb.PartP(p, s, M.part(p, s)):
   match s:
     case SNil{}:
@@ -334,7 +301,6 @@ def mnb.part_here(+p: String, s: String, h: {M.got(M.strip(p, s)) == True{} : Bo
       %Equal.sym(Bool, M.got(M.strip(p, SCon{x, t})), True{}, h) : {P.pm.or(_, u => M.part(p, t)) == True{} : Bool}
       {==}
 
-# a part anywhere is found
 def mnb.part_app(a: String, +p: String, +b: String) -> {M.part(p, String.append(a, String.append(p, b))) == True{} : Bool}:
   match a:
     case SNil{}:
@@ -362,7 +328,6 @@ def mnb.parts_or(+q: String, +more: List<&2, String>, -s: String, b1: Bool, v1: 
         case False{}:
           Unit{}
 
-# a list of parts found: one of them is a part of s
 def mnb.parts_sp(ps: List<&2, String>, +s: String) -> mnb.PartsP(ps, s, M.parts(ps, s)):
   match ps:
     case Nil{}:
@@ -370,7 +335,6 @@ def mnb.parts_sp(ps: List<&2, String>, +s: String) -> mnb.PartsP(ps, s, M.parts(
     case +q <> +more:
       mnb.parts_or(q, more, s, M.part(q, s), mnb.part_sp(q, s), M.parts(more, s), mnb.parts_sp(more, s))
 
-# one part of the list found: the list is found
 def mnb.parts_in(pre: List<&2, String>, +p: String, +post: List<&2, String>, +s: String, h: {M.part(p, s) == True{} : Bool}) -> {M.parts(List.append(&2, String, pre, p <> post), s) == True{} : Bool}:
   match pre:
     case Nil{}:

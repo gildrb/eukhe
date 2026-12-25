@@ -21,13 +21,10 @@ fn menu_role(role: atspi::Role) -> bool {
   )
 }
 
-/// A submenu's container: GTK's `Menu`, and the `PopupMenu` a Qt menu bar
-/// item holds its items in.
 fn submenu_role(role: atspi::Role) -> bool {
   matches!(role, atspi::Role::Menu | atspi::Role::PopupMenu)
 }
 
-/// Chrome a menu bar sits in; anything else below the window is content.
 fn container_role(role: atspi::Role) -> bool {
   matches!(
     role,
@@ -35,7 +32,6 @@ fn container_role(role: atspi::Role) -> bool {
   )
 }
 
-/// The items of the menu `path` leads to; `[]` lists the menu bar.
 pub(in crate::linux) fn menu_items(
   a11y: &A11y,
   root: &AxHandle,
@@ -53,7 +49,6 @@ pub(in crate::linux) fn menu_items(
   level(a11y, &containers, path).map(|(items, _)| items)
 }
 
-/// Presses the command `path` names.
 pub(in crate::linux) fn menu_press(
   a11y: &A11y,
   root: &AxHandle,
@@ -92,8 +87,6 @@ fn command_index<'a>(names: impl Iterator<Item = &'a str>) -> Option<i32> {
     .and_then(|(index, _)| i32::try_from(index).ok())
 }
 
-/// Children whose parent link names `object` back: a detached popup or
-/// another frame's menu never becomes a command target.
 fn menu_children(a11y: &A11y, object: &AxHandle) -> Result<Vec<AxHandle>, Error> {
   let proxy = a11y.accessible(object)?;
   let children = read(proxy.get_children())?;
@@ -136,7 +129,6 @@ fn menu_bars(a11y: &A11y, root: &AxHandle) -> Result<Vec<AxHandle>, Error> {
       bars.push(object);
       continue;
     }
-    // Menus are chrome: content and nested windows are not searched.
     if object != *root && !container_role(role) {
       seen.push(object);
       continue;
@@ -153,7 +145,6 @@ fn menu_bars(a11y: &A11y, root: &AxHandle) -> Result<Vec<AxHandle>, Error> {
   Ok(bars)
 }
 
-/// The items of `containers`, with the element of each.
 fn level(
   a11y: &A11y,
   containers: &[AxHandle],
@@ -166,7 +157,6 @@ fn level(
     let owner_role = read(owner.get_role())?;
     let owner_name = read(owner.name())?;
     let children = menu_children(a11y, container)?;
-    // Some toolkits wrap a submenu in one intermediate menu object.
     let inner = match children.as_slice() {
       [only] if owner_role != atspi::Role::MenuBar => unwrapped(a11y, only, &owner_name)?,
       _ => None,
@@ -228,8 +218,6 @@ fn level(
   Ok((items, objects))
 }
 
-/// The items inside `only` when it is a submenu wrapper: a menu without a
-/// name of its own, or with its owner's.
 fn unwrapped(
   a11y: &A11y,
   only: &AxHandle,
@@ -243,7 +231,6 @@ fn unwrapped(
   Ok(None)
 }
 
-/// The item `path` names and its element, matched level by level.
 fn resolve(a11y: &A11y, root: &AxHandle, path: &[String]) -> Result<(MenuItem, AxHandle), Error> {
   let mut containers = menu_bars(a11y, root)?;
   let mut walked: Vec<String> = Vec::with_capacity(path.len());
@@ -272,7 +259,6 @@ fn resolve(a11y: &A11y, root: &AxHandle, path: &[String]) -> Result<(MenuItem, A
   Err(refused("a menu path names at least one item"))
 }
 
-/// The accelerator of an ATK key binding `mnemonic;full mnemonic;accelerator`.
 fn accelerator(binding: &str) -> Option<&str> {
   binding
     .split(';')

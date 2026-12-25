@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_status_sound: the test is the conjunction
-# of the six pairs' differences, each the laws' th.apart once the code's
-# table lookup is the laws' (PL.pl.at)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/bundled.bend as TBundled

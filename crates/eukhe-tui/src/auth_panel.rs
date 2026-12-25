@@ -16,62 +16,32 @@ pub(crate) use render::auth_actions_row;
 #[cfg(test)]
 use render::verification_code;
 
-/// How the paste field renders its value (TS `MenuSearchInput`'s masked
-/// mode: the token paste panel renders bullets, the login dialog
-/// renders the typed key).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PasteStyle {
-  /// The typed value renders as typed (TS `LoginDialogComponent`).
   Visible,
-  /// The typed value renders as bullets (TS
-  /// `McpTokenPastePanelComponent`: a rendered line never contains the
-  /// secret).
   Masked,
 }
 
-/// The paste prompt's rendering tone: TS `showManualInput` renders its
-/// prompt muted (the browser-step hint under the URL block), while
-/// `showPrompt` renders it as a section title in text colour (the API-key
-/// prompt "Enter API key:").
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PastePromptTone {
-  /// TS `addMutedText(prompt)` -- `showManualInput`'s arm-prompt.
   Muted,
-  /// TS `addSectionTitle(message)` -- `showPrompt`'s "Enter API key:".
   Text,
 }
 
-/// One request a login flow (or its session wrapper) sends to the inline
-/// auth panel. Fire-and-forget requests render; the prompt requests
-/// await their oneshot replies; the settled requests close the
-/// panel and apply the outcome.
 pub enum AuthPanelRequest {
-  /// TS `dialog.showProgress`: a muted progress line joins the panel.
-  Progress { message: String },
-  /// TS `dialog.showWaiting`: the polling device flow's waiting line
-  /// (the Copilot browser authentication pend) -- the accent row that
-  /// joins above the actions row.
-  Waiting { message: String },
-  /// TS `dialog.showAuth`: the browser URL block (the flow launches
-  /// the browser itself; the panel only renders).
+  Progress {
+    message: String,
+  },
+  Waiting {
+    message: String,
+  },
   AuthUrl {
     url: String,
-    /// The provider instructions; `None` renders TS's default
-    /// "Complete the sign-in in your browser." line.
     instructions: Option<String>,
   },
-  /// A rejected answer or a failed step the user can retry from the
-  /// same panel (a pasted redirect from another login attempt, a token
-  /// exchange error): the warning row under the paste field, replacing
-  /// the step chatter. It stays until the user submits again.
-  Notice { message: String },
-  /// TS `dialog.showManualInput` / `armManualInput` (the muted prompt)
-  /// and `dialog.showPrompt` (the section-title prompt, TS text
-  /// colour): the prompt above the panel's paste field. Enter submits
-  /// the trimmed value (a blank submit resolves when the prompt allows
-  /// it -- TS `OAuthPrompt.allowEmpty` -- else the field stays mounted:
-  /// the token panel shows its notice, the login dialog waits
-  /// silently); Esc cancels the flow (`None`).
+  Notice {
+    message: String,
+  },
   PastePrompt {
     prompt: String,
     tone: PastePromptTone,
@@ -79,23 +49,15 @@ pub enum AuthPanelRequest {
     allow_empty: bool,
     reply: oneshot::Sender<Option<String>>,
   },
-  /// A provider login settled (`/login`'s rows): the outcome row
-  /// applies and the panel unmounts. `provider` is the row's provider
-  /// id (the model-picker sign-in route keys its parked retry on it).
   ProviderSettled {
     provider: String,
     outcome: ProviderAuthOutcome,
   },
-  /// A `/mcp` view auth command settled: its status line applies.
-  McpSettled { note: String },
+  McpSettled {
+    note: String,
+  },
 }
 
-/// A login flow's cooperative cancel signal: the flag the blocking body
-/// polls before its auth-store writes, and the watch that wakes every
-/// pending panel prompt (a prompt's answer can only come from the pane
-/// that is exiting, so a pending prompt waits on the watch instead of
-/// hanging the exit -- the watch keeps the marked value, so a mark that
-/// races a wait is never lost).
 #[derive(Clone)]
 pub struct FlowCancel {
   flag: std::sync::Arc<std::sync::atomic::AtomicBool>,
@@ -109,7 +71,6 @@ impl std::fmt::Debug for FlowCancel {
 }
 
 impl FlowCancel {
-  /// The signal starts live (nothing cancelled it yet).
   fn new() -> Self {
     FlowCancel {
       flag: std::sync::Arc::new(std::sync::atomic::AtomicBool::new(false)),
@@ -117,30 +78,22 @@ impl FlowCancel {
     }
   }
 
-  /// `true` once the driving pane exited.
   #[must_use]
   pub fn cancelled(&self) -> bool {
     self.flag.load(std::sync::atomic::Ordering::Relaxed)
   }
 
-  /// The bare flag's storage (the #2790 panel consumers load it
-  /// directly; every `mark` is visible through it).
   pub(crate) fn flag_arc(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     std::sync::Arc::clone(&self.flag)
   }
 
-  /// The pane exits: mark the flow cancelled and wake every prompt
-  /// that is waiting for an answer the exited pane can no longer give.
   pub(crate) fn mark(&self) {
     self.flag.store(true, std::sync::atomic::Ordering::Relaxed);
     let _ = self.wake.send(true);
   }
 
-  /// Wait until the flow's cancel signal fires.
   async fn wait(&self) {
     let mut marked = self.wake.subscribe();
-    // A mark that landed before the subscribe is already visible in
-    // `cancelled`; a mark after it fires `changed`.
     while !self.cancelled() {
       if marked.changed().await.is_err() {
         return;
@@ -149,24 +102,13 @@ impl FlowCancel {
   }
 }
 
-/// The flow-side handle to the inline auth panel: one login run's
-/// request channel. The composition root drives its flow against this
-/// handle; the TUI run loop owns the receiving side and services every
-/// request. Cheap to clone; a clone shares the run's channel and the
-/// run's cancel signal.
 #[derive(Clone)]
 pub struct AuthPanelHandle {
   tx: mpsc::UnboundedSender<AuthPanelRequest>,
-  /// The flow's cooperative cancel signal: the driving surface marks
-  /// it when the panel or pane exits, and a blocking login body
-  /// checks it before its auth-store writes -- a `JoinHandle::abort`
-  /// cannot reach a started `spawn_blocking` closure (#2770).
   cancel: FlowCancel,
 }
 
 impl AuthPanelHandle {
-  /// Build the handle over one run's request channel (the session
-  /// creates the pair; the loop owns the receiver).
   #[must_use]
   pub fn new(tx: mpsc::UnboundedSender<AuthPanelRequest>) -> Self {
     AuthPanelHandle {
@@ -175,48 +117,37 @@ impl AuthPanelHandle {
     }
   }
 
-  /// The flow's cancel state: `true` once the driving surface exited.
   #[must_use]
   pub fn cancelled(&self) -> bool {
     self.cancel.cancelled()
   }
 
-  /// The flow's cancel signal for the driving side (the pane marks it
-  /// on exit; every handle clone shares it).
   #[must_use]
   pub fn cancel_signal(&self) -> FlowCancel {
     self.cancel.clone()
   }
 
-  /// The bare cancel flag (the #2790 codex login's shape): the
-  /// same storage the [`FlowCancel`] arms -- loads observe every mark.
   #[must_use]
   pub fn cancel_flag(&self) -> std::sync::Arc<std::sync::atomic::AtomicBool> {
     self.cancel.flag_arc()
   }
 
-  /// Submit one request directly (the helpers below and the session's
-  /// settled notes all funnel here).
   pub fn send(&self, request: AuthPanelRequest) {
     let _ = self.tx.send(request);
   }
 
-  /// TS `dialog.showProgress`: a progress line joins the panel.
   pub fn progress(&self, message: impl Into<String>) {
     self.send(AuthPanelRequest::Progress {
       message: message.into(),
     });
   }
 
-  /// TS `dialog.showWaiting`: the polling device flow's waiting line
-  /// -- the accent row above the actions row.
   pub fn waiting(&self, message: impl Into<String>) {
     self.send(AuthPanelRequest::Waiting {
       message: message.into(),
     });
   }
 
-  /// TS `dialog.showAuth`.
   pub fn auth_url(&self, url: &str, instructions: Option<&str>) {
     self.send(AuthPanelRequest::AuthUrl {
       url: url.to_string(),
@@ -224,18 +155,12 @@ impl AuthPanelHandle {
     });
   }
 
-  /// A retryable failure, shown as the warning row under the next
-  /// paste field (see [`AuthPanelRequest::Notice`]).
   pub fn notice(&self, message: impl Into<String>) {
     self.send(AuthPanelRequest::Notice {
       message: message.into(),
     });
   }
 
-  /// TS `dialog.showManualInput` / `armManualInput` (the muted
-  /// browser-step prompt) and `dialog.showPrompt` (the text-coloured
-  /// section-title prompt): prompt above the paste field; the
-  /// submitted value resolves the future, a cancel answers `None`.
   pub async fn paste_prompt(
     &self,
     prompt: &str,
@@ -245,9 +170,6 @@ impl AuthPanelHandle {
     self.paste_prompt_with(prompt, tone, style, false).await
   }
 
-  /// The `allow_empty` variant (TS `OAuthPrompt.allowEmpty`): a blank
-  /// submit resolves as an empty answer instead of the notice (the
-  /// Copilot domain prompt's "blank for github.com").
   pub async fn paste_prompt_allow_empty(
     &self,
     prompt: &str,
@@ -257,8 +179,6 @@ impl AuthPanelHandle {
     self.paste_prompt_with(prompt, tone, style, true).await
   }
 
-  /// One paste prompt over the request channel (the two surfaces
-  /// above funnel here).
   async fn paste_prompt_with(
     &self,
     prompt: &str,
@@ -283,7 +203,6 @@ impl AuthPanelHandle {
     }
   }
 
-  /// Wait until the flow's cancel signal fires (the pane exited).
   async fn cancelled_wait(&self) {
     self.cancel.wait().await;
   }
@@ -295,24 +214,14 @@ impl std::fmt::Debug for AuthPanelHandle {
   }
 }
 
-/// The token paste panel's placeholder (TS `MenuSearchInput("Paste
-/// token", ..., { masked: true })`).
 const TOKEN_PLACEHOLDER: &str = "Paste token";
 
-/// The login dialog's paste field placeholder (TS
-/// `MenuSearchInput("Paste value")` -- the session's API-key prompt uses
-/// the same field).
 pub(crate) const PASTE_PLACEHOLDER: &str = "Paste value";
 
-/// The empty-submit notice (TS `McpTokenPastePanelComponent`'s
-/// "The value cannot be empty.").
 const EMPTY_VALUE_NOTICE: &str = "The value cannot be empty.";
 
-/// TS `LoginDialogComponent`'s default browser-step line.
 const BROWSER_DEFAULT_INSTRUCTIONS: &str = "Complete the sign-in in your browser.";
 
-/// The outcome of copying the sign-in URL (TS `getAuthActionsText`'s
-/// status: `Copied sign-in link` / `Failed to copy sign-in link`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum CopyStatus {
   Copied,
@@ -320,61 +229,32 @@ pub(crate) enum CopyStatus {
   Failed,
 }
 
-/// TS `isPrintableInput` over a key id: a single printable character
-/// types into the mounted paste field, so it stays the field's while the
-/// field shows; every other bound key (a modified one like `alt+c`) is
-/// the panel's.
 fn is_printable_key(key: &str) -> bool {
   let mut chars = key.chars();
   matches!(chars.next(), Some(c) if !c.is_control()) && chars.next().is_none()
 }
 
-/// The mounted panel: the flow's progress lines, the browser URL block,
-/// and the one active input (a paste prompt).
 #[derive(Debug)]
 pub struct AuthPanel {
-  /// TS the dialog's panel title: `Login to {provider}` / `Connect
-  /// {service}`.
   title: String,
-  /// TS `showProgress` lines, in arrival order.
   progress: Vec<String>,
-  /// Whether the progress block opened the panel (TS `showProgress`'s
-  /// empty-content arm renders the "Preparing authentication"
-  /// section title only when the panel was still empty).
   progress_open: bool,
-  /// TS `showAuth`'s URL block.
   auth_url: Option<String>,
   auth_instructions: Option<String>,
-  /// The empty-submit notice row (the token paste panel's arm only).
   notice: Option<String>,
-  /// TS `showWaiting`'s waiting line (the polling device flow's
-  /// status): the accent row above the actions row.
   waiting: Option<String>,
-  /// The active input.
   input: PanelInput,
-  /// The URL block's copy outcome (TS the actions row's status text).
   copy_status: Option<CopyStatus>,
-  /// The flow's cooperative cancel signal (TS the dialog's
-  /// `abortController`): Esc/ctrl+c on a URL screen with no mounted
-  /// input cancels the running login -- the actions row's cancel hint
-  /// is never a dead key.
   flow_cancel: Option<FlowCancel>,
 }
 
-/// The panel's active input.
 #[derive(Debug)]
 enum PanelInput {
-  /// No input mounted: the flow works between requests (its progress
-  /// lines stay; Esc has nothing to cancel -- the flow settles within
-  /// its request timeouts).
   Working,
-  /// The paste prompt (TS `showManualInput` / `showPrompt`).
   Paste {
     prompt: String,
     tone: PastePromptTone,
     style: PasteStyle,
-    /// Whether a blank submit is a valid answer (TS
-    /// `OAuthPrompt.allowEmpty`).
     allow_empty: bool,
     field: SearchInput,
     reply: Option<oneshot::Sender<Option<String>>>,
@@ -382,9 +262,6 @@ enum PanelInput {
 }
 
 impl AuthPanel {
-  /// Mount the panel for one session-surface login run (TS
-  /// `loginDialogOptions`: the rule and the title open the panel; the
-  /// dialog mounts the moment the flow starts).
   pub fn new(title: impl Into<String>) -> Self {
     AuthPanel {
       title: scrub_controls(&title.into()),
@@ -400,46 +277,26 @@ impl AuthPanel {
     }
   }
 
-  /// Arm the flow's cooperative cancel signal (TS the dialog's
-  /// `abortController`): the mounts pass the driving flow's signal so
-  /// the panel's cancel keys end a running login, not just a mounted
-  /// input.
   pub fn set_cancel_signal(&mut self, cancel: FlowCancel) {
     self.flow_cancel = Some(cancel);
   }
 
-  /// The panel's title (`Login to {provider}`, `Connect {service}`).
   #[must_use]
   pub fn title(&self) -> &str {
     &self.title
   }
 
-  /// TS `showProgress`: the first line lands under the section title
-  /// (the title renders only when the panel was still empty).
-  /// One request-fold entry (the session's channel arm calls it).
   pub fn push_progress(&mut self, message: &str) {
     if !self.content_open() {
       self.progress_open = true;
     }
-    // The flow's lines can quote provider text: the same control
-    // character hygiene every daemon-supplied row carries.
     self.progress.push(scrub_controls(message));
   }
 
-  /// TS `showWaiting` (the polling device flow's status): the accent
-  /// line replaces any earlier waiting status -- one line, the flow's
-  /// current state. One request-fold entry (the session's channel arm
-  /// calls it).
   pub fn push_waiting(&mut self, message: &str) {
-    // The flow's line can quote provider text: the same control
-    // character hygiene every daemon-supplied row carries.
     self.waiting = Some(scrub_controls(message));
   }
 
-  /// Whether any content block has landed (TS `contentContainer.children
-  /// .length > 0`): the panel renders its leading blank row once
-  /// `startContent` ever ran, and the progress section title renders
-  /// only before it.
   fn content_open(&self) -> bool {
     self.progress_open
       || self.waiting.is_some()
@@ -447,10 +304,6 @@ impl AuthPanel {
       || !matches!(self.input, PanelInput::Working)
   }
 
-  /// TS `showAuth`: the URL block replaces the content (the progress
-  /// lines and the paste field unmount with it, TS `startContent`
-  /// clears) and the auth-actions row goes live. One request-fold
-  /// entry (the session's channel arm calls it).
   pub fn show_auth_url(&mut self, url: String, instructions: Option<String>) {
     self.auth_url = Some(url);
     self.auth_instructions = instructions;
@@ -462,19 +315,12 @@ impl AuthPanel {
     self.waiting = None;
   }
 
-  /// A retryable failure's warning row (one request-fold entry): it
-  /// replaces the step chatter and shows under the paste field until
-  /// the user submits again.
   pub fn show_notice(&mut self, message: &str) {
     self.progress.clear();
     self.progress_open = false;
     self.notice = Some(scrub_controls(message));
   }
 
-  /// TS `showManualInput` / `armManualInput` (muted tone) and
-  /// `showPrompt` (the section-title tone): the prompt above a fresh
-  /// paste field (the flow's progress lines stay). One request-fold
-  /// entry (the session's channel arm calls it).
   pub fn mount_paste(
     &mut self,
     prompt: &str,
@@ -491,19 +337,9 @@ impl AuthPanel {
       field: SearchInput::new(),
       reply: Some(reply),
     };
-    // A notice that arrived for this re-prompt (a rejected paste)
-    // stays: it says why the field is back.
     self.copy_status = None;
   }
 
-  /// One key press while the panel owns the frame (TS
-  /// `LoginDialogComponent.handleInput`). The arms answer the
-  /// mounted input through its oneshot; the answered flag hands the
-  /// panel back to the flow after the match (the arms never hold the
-  /// input's reply past its last use).
-  ///
-  /// `sink` carries the copy's OSC 52 fallback: stdout on the terminal,
-  /// the session's captured buffer in a headless run.
   pub(crate) fn handle_key(
     &mut self,
     key: &str,
@@ -540,7 +376,6 @@ impl AuthPanel {
           answered = true;
         } else if matches("tui.select.confirm") {
           let value = field.value().trim();
-          // A blank reply is valid for prompts such as the default domain.
           if value.is_empty() && !*allow_empty {
             if *style == PasteStyle::Masked {
               self.notice = Some(EMPTY_VALUE_NOTICE.to_string());
@@ -560,13 +395,6 @@ impl AuthPanel {
     }
   }
 
-  /// TS `copyAuthUrl`: copy the shown URL through the platform
-  /// clipboard chain and remember the outcome for the actions row (the
-  /// status text replaces the hint until the next URL replaces both).
-  /// The payload carries exactly what the row renders -- the same
-  /// control-byte scrub and single-line fold the render applies -- so a
-  /// provider-supplied URL cannot ride the clipboard channel as a
-  /// second input source.
   fn copy_auth_url(&mut self, sink: &mut crate::clipboard::OscSink) {
     let Some(url) = self.auth_url.as_deref() else {
       return;
@@ -579,9 +407,6 @@ impl AuthPanel {
     };
   }
 
-  /// One paste payload while the panel owns the frame (TS the dialog's
-  /// field accepts pasted text): the payload lands in the paste field,
-  /// never in the hidden editor behind the panel.
   pub fn handle_paste(&mut self, text: &str) {
     match &mut self.input {
       PanelInput::Working => {}
@@ -589,9 +414,6 @@ impl AuthPanel {
     }
   }
 
-  /// Mark the driving flow's cancel signal (TS the dialog's abort):
-  /// a running login ends between its poll steps; a signal that was
-  /// never armed is a flow that owns no cancel path.
   fn mark_flow_cancelled(&self) {
     if let Some(cancel) = &self.flow_cancel {
       cancel.mark();

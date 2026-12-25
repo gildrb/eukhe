@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW flight_found_moves
-# The desk finds caller k after pre (FR.fr.find); split on its place and
-# the found: where the found answers the place's act and lands nothing,
-# the desk tells caller k one act and moves it to that act's place
-# (FR.fr.set), or lets it leave on a done (FR.fr.cut); an expired load
-# joins (wait) or leads (check) as p has a flight in flight or not. Every
-# other pair contradicts a premise.
-
 import Base
 import ../base/logic/logic.bend as Logic
 import ../../bend/auth_flight.bend as F
@@ -15,23 +7,18 @@ import ../../laws/auth_flight/safety.bend as SS
 import ./base/entry.bend as LAE
 import ./base/frame.bend as FR
 
-# the claim on a decision r of caller k at a: one act, and the desk it
-# leaves
 def pfm.H(a: F.At, r: F.DRes, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat) -> Type:
   &act: F.Act -> {r == F.DRes{F.Desk{AuthFlightDesk.af_moved(k, p, act, pre, post), n}, F.Acts{[F.To{k, act}]}} : F.DRes}
 
 def pfm.G(+a: F.At, +fd: F.Fd, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat) -> Type:
   pfm.H(a, F.found.fit(Nat.is_eq(F.At.tag(a), F.Fd.tag(fd)), fd, k, p, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post), n), k, p, pre, post, n)
 
-# a done: caller k leaves
 def pfm.done(+k: Nat, +p: String, +a: F.At, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat, nl: {SS.af_live(k, pre) == False{} : Bool}) -> pfm.H(a, F.DRes{F.Desk{F.cut(k, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post)), n}, F.Acts{[F.To{k, F.DoDone{}}]}}, k, p, pre, post, n):
   (F.DoDone{}, Equal.cong(List<&2, F.Cl>, F.DRes, r => F.DRes{F.Desk{r, n}, F.Acts{[F.To{k, F.DoDone{}}]}}, F.cut(k, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post)), List.append(&2, F.Cl, pre, post), FR.fr.cut(k, pre, p, a, post, nl)))
 
-# a move: caller k stands at a2, told act
 def pfm.set(+k: Nat, +p: String, +a: F.At, +a2: F.At, +act: F.Act, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat, nl: {SS.af_live(k, pre) == False{} : Bool}, e: {AuthFlightDesk.af_moved(k, p, act, pre, post) == List.append(&2, F.Cl, pre, F.Cl{k, p, a2} <> post) : List<&2, F.Cl>}) -> pfm.H(a, F.DRes{F.Desk{F.set(k, a2, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post)), n}, F.Acts{[F.To{k, act}]}}, k, p, pre, post, n):
   (act, Equal.cong(List<&2, F.Cl>, F.DRes, r => F.DRes{F.Desk{r, n}, F.Acts{[F.To{k, act}]}}, F.set(k, a2, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post)), AuthFlightDesk.af_moved(k, p, act, pre, post), Equal.trans(List<&2, F.Cl>, F.set(k, a2, List.append(&2, F.Cl, pre, F.Cl{k, p, a} <> post)), List.append(&2, F.Cl, pre, F.Cl{k, p, a2} <> post), AuthFlightDesk.af_moved(k, p, act, pre, post), FR.fr.set(k, a2, pre, p, a, post, nl), Equal.sym(List<&2, F.Cl>, AuthFlightDesk.af_moved(k, p, act, pre, post), List.append(&2, F.Cl, pre, F.Cl{k, p, a2} <> post), e))))
 
-# an expired load: it joins p's flight in flight, or leads a new one
 def pfm.board(fl: Bool, +k: Nat, +p: String, +pre: List<&2, F.Cl>, +post: List<&2, F.Cl>, +n: Nat, nl: {SS.af_live(k, pre) == False{} : Bool}) -> pfm.H(F.Loads{}, F.board(fl, k, List.append(&2, F.Cl, pre, F.Cl{k, p, F.Loads{}} <> post), n), k, p, pre, post, n):
   match fl:
     case True{}:

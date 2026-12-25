@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW page_window
-#
-# PROOF: the page is take(drop(ps, s), k); what follows it, drop(ps, s +
-# k), is drop(drop(ps, s), k) (ps.drop_drop); take then drop of a list is
-# the list (ps.take_drop), twice. Its length: take keeps min(k, |xs|)
-# items, drop leaves |ps| - s.
-
 import Base
 import ../../bend/doc_search.bend as Sr
 import ../../laws/doc_search.bend as DocSearch

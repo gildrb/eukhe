@@ -1,8 +1,3 @@
-// PURE session state: the open reply plus every SessionEvent folded in
-// (`reduce`), and `derivePhase`, the one source of the activity line, the
-// sidebar status word, the document title, the badge and announcements.
-// No DOM, no clock reads: callers pass `now`.
-
 import { checkKey, type RunningCheck } from "./check.ts";
 import { loopEndNote } from "./loop.ts";
 import type {
@@ -20,8 +15,6 @@ import type {
 } from "./types.ts";
 import type { fmt as Fmt } from "./format.ts";
 
-// The live rate shows once this much decode time has passed; before it,
-// the rate of the first deltas is noise.
 const LIVE_RATE_AFTER_MS = 250;
 const BASH_TAIL_CHARS = 64_000;
 const NOTE_LIMIT = 200;
@@ -55,8 +48,6 @@ export type Turn = {
   prefill: PromptProgress | null;
   prefillAt: number;
   stream: "thinking" | "writing" | null;
-  // The open reply's output tokens so far, as the daemon counted them with
-  // the model's tokenizer (`message_update.outputTokens`), and when.
   streamedTokens: number;
   streamedAt: number;
   deltaStartAt: number;
@@ -115,9 +106,7 @@ export type Session = {
   turn: Turn;
   last: Speed | null;
   bash: { command: string; output: string; startedAt: number } | null;
-  /** The session's `/loop`: `state.loop`, then every `loop_update`. */
   loop: LoopStatus | null;
-  /** The running hand-back checks of the session's children, by child and place. */
   checks: Record<string, RunningCheck>;
   serviceTier: string | null;
   memory: { stamp: number; last: unknown };
@@ -125,7 +114,6 @@ export type Session = {
   pending: Pending[];
 };
 
-/** Plain text of message content (a string, or text blocks). */
 export function contentText(content: unknown): string {
   if (typeof content === "string") return content;
   if (!Array.isArray(content)) return "";
@@ -139,7 +127,6 @@ export function contentText(content: unknown): string {
     .join("\n\n");
 }
 
-/** A user prompt without the Signal gateway's reply rules. */
 export function withoutSignalRules(text: string): string {
   if (!text.startsWith(SIGNAL_RULES)) return text;
   const end = text.indexOf("]");
@@ -170,11 +157,6 @@ function freshTurn(now: number): Turn {
 
 const EMPTY_QUEUE: Queue = { queuedCount: 0, steering: [], followUps: [] };
 
-/**
- * The session state for an `open` reply. With `replay: 'complete'` and the
- * same session already in hand, the transcript is kept (the bridge replays
- * what was missed as ordinary events).
- */
 export function openSession(reply: OpenReply, previous: Session | null, now: number): Session {
   const state = reply.state ?? {};
   const keep =
@@ -222,7 +204,6 @@ export function openSession(reply: OpenReply, previous: Session | null, now: num
   return session;
 }
 
-/** The session's display title. */
 export function sessionTitle(
   session: Pick<Session, "state" | "summary" | "messages">,
   fallback = "New chat",
@@ -253,7 +234,6 @@ function note(
   return notes;
 }
 
-/** One note of kind `output` (a command's answer), `report` (the end-of-run message) or `error`, kept with its lines. */
 export function withNote(
   session: Session,
   kind: "output" | "report" | "error",
@@ -263,7 +243,6 @@ export function withNote(
   return { ...session, notes: note(session, kind, text, now) };
 }
 
-/** The turn's assistant text in order: the copy button's selection. */
 export function assistantText(messages: Message[]): string {
   return messages
     .filter((message) => message.role === "assistant")
@@ -272,13 +251,10 @@ export function assistantText(messages: Message[]): string {
     .join("\n\n");
 }
 
-/** A message list's last assistant message: what `agent_end` and the
- * meta row judge (stop reason, speed, errors). */
 export function assistantMessage(messages: Message[]): Message | undefined {
   return messages.findLast((message) => message.role === "assistant");
 }
 
-/** Exact speed of a settled assistant message, from `usage` and `timing`. */
 export function messageSpeed(message: Message | undefined | null): Speed | null {
   if (!message || message.role !== "assistant") return null;
   const timing = message.timing ?? {};
@@ -302,9 +278,6 @@ function lastFromMessages(messages: Message[]): Speed | null {
   return speed ? { ...speed, durationMs: null } : null;
 }
 
-/** Live decode rate: the daemon's exact count of the open reply's output
- * tokens over the time from its first delta to that count, once the count
- * covers 250ms of deltas. */
 export function liveRate(turn: Turn): number | null {
   if (!turn.deltaStartAt || turn.streamedTokens <= 0) return null;
   const elapsed = turn.streamedAt - turn.deltaStartAt;
@@ -312,7 +285,6 @@ export function liveRate(turn: Turn): number | null {
   return turn.streamedTokens / (elapsed / 1000);
 }
 
-/** Prefill throughput and ETA from `prompt_progress`. */
 export function prefillRate(progress: PromptProgress | null): {
   rate: number | null;
   etaMs: number | null;
@@ -363,7 +335,6 @@ function onStreamUpdate(
   }
 }
 
-/** Fold one SessionEvent into the session. Returns a new object when anything changed. */
 export function reduce(session: Session, event: SessionEvent, now: number): Session {
   const { turn } = session;
   switch (event.type) {
@@ -670,7 +641,6 @@ export function reduce(session: Session, event: SessionEvent, now: number): Sess
     case "session_action_update":
       return { ...session, queue: event.actions };
     case "loop_update": {
-      // A loop that ends here leaves one note of why; a replayed end does not.
       const end = session.loop?.phase.state === "ended" ? null : loopEndNote(event.loop);
       return {
         ...session,
@@ -679,8 +649,6 @@ export function reduce(session: Session, event: SessionEvent, now: number): Sess
       };
     }
     case "check_update": {
-      // A running check's report replaces its last; an ended one leaves
-      // the line and adds one note of how it ended.
       const key = checkKey(event.check);
       const { [key]: _ended, ...others } = session.checks;
       switch (event.check.phase.kind) {
@@ -735,7 +703,6 @@ export function reduce(session: Session, event: SessionEvent, now: number): Sess
   }
 }
 
-/** One line naming what a tool call acts on (`cargo test`, `src/main.rs`). */
 export function toolTarget(args: unknown): string {
   if (!args || typeof args !== "object") return typeof args === "string" ? args : "";
   const record = args as Record<string, unknown>;
@@ -761,14 +728,12 @@ export function toolTarget(args: unknown): string {
   return json === "{}" ? "" : json;
 }
 
-/** A model's display name (`Faux Model`). */
 export function modelName(model: ModelRef | string | null | undefined): string {
   if (!model) return "";
   if (typeof model === "string") return model;
   return model.name || model.id || "";
 }
 
-/** The last path segment (`/home/dev/eukhe` → `eukhe`). */
 export function basename(path: string | null | undefined): string {
   if (!path) return "";
   const parts = path.split("/").filter(Boolean);
@@ -814,11 +779,6 @@ function phase(kind: PhaseName, label: string, extra: Partial<Phase> = {}): Phas
   };
 }
 
-/**
- * The one live status of the bound session (the activity line, the
- * sidebar status word, the document title, announcements). `fmt` is
- * format.ts, injected to keep this module pure.
- */
 export function derivePhase(
   state: { session: Session | null },
   now: number,

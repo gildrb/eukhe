@@ -1,12 +1,3 @@
-# eukhe: the proof of LAW glob_parse_plain
-#
-# PROOF: a char that is none of `*?[{},\` is of kind KLit (pl.kind, one
-# test at a time, each special char refuted by the premise), so a step
-# pushes it as a literal and keeps the parser in its normal mode with no
-# error (pl.step0 for the first char, pl.step after); over the whole text
-# (pl.go) the branch holds the literals last first (pl.acc), which the end
-# reverses into the text's order (pl.rev).
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/ffi_glob.bend as FG
@@ -79,7 +70,6 @@ def pl.k1(+x: U32, b: Bool, h: {Bool.not(Bool.or(b, Bool.or(U32.is_eq(x, 63), Bo
     case False{}:
       pl.k2(x, U32.is_eq(x, 63), h)
 
-# a char none of `*?[{},\` is a literal
 def pl.kind(+x: U32, h: {Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))) == True{} : Bool}) -> {GParse.kind(x) == GParse.KLit{} : GParse.K}:
   pl.k1(x, U32.is_eq(x, 42), h)
 
@@ -95,19 +85,16 @@ def pl.step(c: Char, a: List<&2, GParse.Tok>, p: Maybe<&2, Char>, k: {GParse.kin
       %Equal.sym(GParse.K, GParse.kind(x), GParse.KLit{}, k) : {GParse.step.set_prev(GParse.norm.k(GParse.St{GParse.Br{[a], True{}, False{}, False{}}, Nil{}, p, GParse.MNorm{}, None{}}, Chr{x}, _), Chr{x}) == GParse.St{GParse.Br{[GParse.TLit{Chr{x}} <> a], True{}, False{}, False{}}, Nil{}, Some{Chr{x}}, GParse.MNorm{}, None{}} : GParse.St}
       {==}
 
-# the head char of a plain text is a literal
 def pl.hk(c: Char, +u: String, h: {Glob.sp_plain(SCon{c, u}) == True{} : Bool}) -> {GParse.kind(GParse.code(c)) == GParse.KLit{} : GParse.K}:
   match c:
     case Chr{+x}:
       pl.kind(x, LLogicBool.and_l(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h))
 
-# the rest of a plain text is plain
 def pl.hr(c: Char, +u: String, h: {Glob.sp_plain(SCon{c, u}) == True{} : Bool}) -> {Glob.sp_plain(u) == True{} : Bool}:
   match c:
     case Chr{+x}:
       LLogicBool.and_r(Bool.not(Bool.or(U32.is_eq(x, 42), Bool.or(U32.is_eq(x, 63), Bool.or(U32.is_eq(x, 91), Bool.or(U32.is_eq(x, 123), Bool.or(U32.is_eq(x, 125), Bool.or(U32.is_eq(x, 44), U32.is_eq(x, 92)))))))), Glob.sp_plain(u), h)
 
-# a plain text pushes its literals, last first
 def pl.go(t: String, +a: List<&2, GParse.Tok>, +p: Maybe<&2, Char>, h: {Glob.sp_plain(t) == True{} : Bool}) -> {GParse.go(t, GParse.St{GParse.Br{[a], True{}, False{}, False{}}, Nil{}, p, GParse.MNorm{}, None{}}) == GParse.St{GParse.Br{[pl.acc(t, a)], True{}, False{}, False{}}, Nil{}, pl.last(t, p), GParse.MNorm{}, None{}} : GParse.St}:
   match t:
     case SNil{}:
@@ -119,7 +106,6 @@ def pl.go(t: String, +a: List<&2, GParse.Tok>, +p: Maybe<&2, Char>, h: {Glob.sp_
       %Equal.sym(GParse.St, GParse.step(GParse.St{GParse.Br{[a], True{}, False{}, False{}}, Nil{}, p, GParse.MNorm{}, None{}}, c), GParse.St{GParse.Br{[GParse.TLit{c} <> a], True{}, False{}, False{}}, Nil{}, Some{c}, GParse.MNorm{}, None{}}, pl.step(c, a, p, k)) : {GParse.go(u, _) == GParse.St{GParse.Br{[pl.acc(SCon{c, u}, a)], True{}, False{}, False{}}, Nil{}, pl.last(SCon{c, u}, p), GParse.MNorm{}, None{}} : GParse.St}
       pl.go(u, GParse.TLit{c} <> a, Some{c}, hu)
 
-# the literals, reversed, are the text's
 def pl.rev(t: String, a: List<&2, GParse.Tok>) -> {List.reverse.go(&2, GParse.Tok, pl.acc(t, a), Nil{}) == List.reverse.go(&2, GParse.Tok, a, Glob.sp_lits(t)) : List<&2, GParse.Tok>}:
   match t:
     case SNil{}:

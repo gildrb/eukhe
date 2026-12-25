@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW theme_parse_foreground: the foreground fills
-# from the color its written value paints (PP.pp.conc), else from the
-# table of the background's mode (PP.pp.mode)
-
 import Base
 import ../../bend/color.bend as Co
 import ../../bend/theme/file.bend as TFile

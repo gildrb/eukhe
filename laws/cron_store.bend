@@ -1,28 +1,7 @@
-# eukhe: the laws of area cron_store
-
 import Base
 import ../bend/cron.bend as Cr
 import ../bend/cron_store.bend as CS
 
-# ---- cron_store ----
-
-# SPECS (D2.2): the per-job decisions of the cron job store, the code the
-# entry bend/ffi_cron.bend runs (bend/cron_store.bend), each stated on a
-# clock of any unit u (the store's: ms, a minute being 60000). The laws
-# that hold the code to these specs state them through what Rust calls:
-# every request the entry answers (cron_entry_answers, laws/cron.bend, and
-# cron_file_entry_answers, laws/cron_file/entry.bend, on the store's
-# minute), the finish step on every clock unit (cron_file_finish_exact,
-# laws/cron_file/pass.bend) and what each answer writes on a record
-# (cron_beats_step_exact, laws/cron_beats.bend). The `cron_*_refines` laws
-# (laws/cron.bend, laws/cron_user.bend) tie each spec to the model's step.
-# The one law here is the corrupt file's (cron_open_exact).
-
-# Terms
-# -----
-
-# the pause in minutes after the k-th failure in a row: 2 minutes,
-# doubling, at most 60 (2, 2, 4, 8, 16, 32, then 60)
 def pause_min_spec(k: Nat) -> Nat:
   match k:
     case 0n:
@@ -40,12 +19,9 @@ def pause_min_spec(k: Nat) -> Nat:
     case 6n+r:
       60n
 
-# the failures in a row at which a job stops
 def cap_spec() -> Nat:
   8n
 
-# the next run of a plan after now: a one-shot has none, an interval adds
-# its length, a rule's next match is for Rust to compute
 def next_spec(p: CS.Plan, +now: Nat) -> CS.Next:
   match p:
     case CS.POnce{}:
@@ -64,7 +40,6 @@ def once_spec(p: CS.Plan) -> Bool:
     case CS.PRule{}:
       False{}
 
-# a stored next run, as the entry answers it
 def next_of_spec(m: Maybe<&2, Nat>) -> CS.Next:
   match m:
     case None{}:
@@ -83,9 +58,6 @@ def take_spec.due(le: Bool, claimed: Bool, p: CS.Plan, +now: Nat) -> CS.Took:
         case False{}:
           CS.Claimed{next_spec(p, now)}
 
-# a claim pass: an active job whose next run is at or before `due` rolls
-# its next run past `now`; it is claimed only when no claim of it is on
-# record; every other job stays
 def take_spec(f: CS.Fact, claimed: Bool, +due: Nat, +now: Nat) -> CS.Took:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -103,8 +75,6 @@ def take_spec(f: CS.Fact, claimed: Bool, +due: Nat, +now: Nat) -> CS.Took:
         case Cr.Cancelled{}:
           CS.Keep{}
 
-# a recovery clears this process's claim when this process no longer runs
-# it, and another process's claim only when that process is dead
 def clear_spec(w: CS.Who) -> Bool:
   match w:
     case CS.Mine{running}:
@@ -131,10 +101,6 @@ def recover_spec.on(st: Cr.Status, once: Bool, nx: Maybe<&2, Nat>) -> CS.Back:
     case Cr.Cancelled{}:
       CS.Kept{}
 
-# a cleared claim interrupts an active job's run: a one-shot is fired again
-# (it stays active, due again at its cleared claim's occurrence, under its
-# original request id), a repeating job keeps its next run; nothing else
-# changes
 def recover_spec(f: CS.Fact, cleared: Bool) -> CS.Back:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -151,8 +117,6 @@ def later_spec.pick(b: Bool, n: Nat, w: Nat) -> Nat:
     case False{}:
       n
 
-# the next run after a failure: the stored next run, but never before the
-# pause ends at w
 def later_spec(nx: Maybe<&2, Nat>, +w: Nat) -> Nat:
   match nx:
     case None{}:
@@ -190,12 +154,6 @@ def finish_spec.on(failed: Bool, ran: Bool, once: Bool, p: CS.Plan, nx: Maybe<&2
             case False{}:
               CS.Skipped{Cr.Active{}, next_spec(p, now), k}
 
-# the finish step of an active job's run (on clock unit u): a failure
-# (ran or skipped) counts one more in a row, and the job then pauses at the
-# cap, or else runs again after the pause (never before its next run); a
-# good run sets the count to 0 and keeps the next run; a skip keeps the
-# count and rolls the next run past now; a one-shot is finished with no
-# next run either way. A job that is not active is untouched
 def finish_spec(+u: Nat, f: CS.Fact, ran: Bool, failed: Bool, +now: Nat) -> CS.Fin:
   match f:
     case CS.Fact{st, +p, nx, k}:
@@ -209,7 +167,6 @@ def finish_spec(+u: Nat, f: CS.Fact, ran: Bool, failed: Bool, +now: Nat) -> CS.F
         case Cr.Cancelled{}:
           CS.Untouched{}
 
-# a job that is not cancelled is cancelled, with no next run
 def cancel_spec(f: CS.Fact) -> CS.Cut:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -232,9 +189,6 @@ def resume_spec.plan(p: CS.Plan, +now: Nat) -> CS.Again:
     case CS.PRule{}:
       CS.Resumed{Cr.Active{}, CS.NRoll{}, 0n}
 
-# an active or paused repeating job is active again, its next run its
-# schedule's after now, its failures in a row 0; a finished or cancelled
-# job has nothing to resume; a one-shot is not recurring
 def resume_spec(f: CS.Fact, +now: Nat) -> CS.Again:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -248,11 +202,6 @@ def resume_spec(f: CS.Fact, +now: Nat) -> CS.Again:
         case Cr.Cancelled{}:
           CS.Ended{}
 
-# User actions on one job (laws/cron_user.bend ties each to the model)
-# ---------------------------------------------------------------------
-
-# a pause: an active or paused job is paused, with no next run; a finished
-# or cancelled job is left as it is
 def pause_spec(f: CS.Fact) -> CS.Cut:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -266,8 +215,6 @@ def pause_spec(f: CS.Fact) -> CS.Cut:
         case Cr.Paused{}:
           CS.Cut{Cr.Paused{}, None{}}
 
-# a stop: an active or paused job is cancelled, with no next run; a
-# finished or cancelled job is left as it is
 def stop_spec(f: CS.Fact) -> CS.Cut:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -281,8 +228,6 @@ def stop_spec(f: CS.Fact) -> CS.Cut:
         case Cr.Paused{}:
           CS.Cut{Cr.Cancelled{}, None{}}
 
-# a hold: a pause, a stop, or a delete (cancelled with no next run, even a
-# finished or cancelled job)
 def halt_spec(f: CS.Fact, how: CS.Halt) -> CS.Cut:
   match how:
     case CS.HPause{}:
@@ -307,9 +252,6 @@ def edit_spec.live(paused: Bool, nx: Maybe<&2, Nat>, at: Maybe<&2, Nat>) -> CS.E
         case Some{a}:
           CS.Edited{Cr.Active{}, Some{a}}
 
-# an edit: a finished or cancelled job is locked; an active or paused one
-# keeps its status and, with no new schedule, its next run; a new
-# schedule gives an active job its first run `at` and a paused one none
 def edit_spec(f: CS.Fact, at: Maybe<&2, Nat>) -> CS.Edit:
   match f:
     case CS.Fact{st, p, nx, k}:
@@ -323,11 +265,9 @@ def edit_spec(f: CS.Fact, at: Maybe<&2, Nat>) -> CS.Edit:
         case Cr.Paused{}:
           edit_spec.live(True{}, nx, at)
 
-# a new job: active, first run at `at`, no failures in a row
 def make_spec(at: Nat) -> CS.Made:
   CS.Made{Cr.Active{}, at, 0n}
 
-# a corrupt file: an update moves it aside, a read leaves it
 def open_spec(update: Bool) -> Bool:
   match update:
     case True{}:
@@ -335,11 +275,6 @@ def open_spec(update: Bool) -> Bool:
     case False{}:
       False{}
 
-# Laws
-# ----
-
-# LAW cron_open_exact: the model that runs moves a corrupt file aside exactly on an update
-# EXCLUDES: a corrupt file written over by an update, or moved aside by a read
 law cron_open_exact:
   for +b: Bool
   {CS.open(b) == open_spec(b) : Bool}

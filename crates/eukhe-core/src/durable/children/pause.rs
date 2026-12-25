@@ -22,16 +22,13 @@ use eukhe_durable::harness::define::hook;
 #[cfg(test)]
 mod tests;
 
-/// The durable part of the pause state (`eukhe.pause`).
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct PauseDoc {
   #[serde(default)]
   paused: bool,
-  /// The boundary held while paused.
   #[serde(default)]
   parked: Option<u64>,
-  /// The messages kept while paused, in arrival order.
   #[serde(default)]
   kept: Vec<u64>,
 }
@@ -45,8 +42,6 @@ impl PauseDoc {
     }
   }
 
-  /// The state this document holds, with no tool call in flight (a new
-  /// process runs none yet).
   fn state(&self) -> PauseState {
     PauseState {
       mode: if self.paused {
@@ -73,13 +68,9 @@ static PAUSE_DOC: SessionDoc<PauseDoc> = if let Ok(token) = SessionDoc::define(D
   panic!("eukhe.pause has a valid version")
 };
 
-/// What the host shows of a session's pause.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct PauseView {
-  /// The session's run is paused (its summary's `isPaused`).
   pub paused: bool,
-  /// The run waits at a held boundary with no tool call in flight: it
-  /// counts as idle for the kernel release.
   pub held: bool,
 }
 
@@ -93,23 +84,15 @@ impl PauseView {
   }
 }
 
-/// What a message that reaches the session does to a paused run.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Wake {
-  /// A user's message or main's forward: it wakes the run.
   Wakes,
-  /// A report or an agent's note: it waits until the run goes on.
   Waits,
 }
 
-/// The pause of one session's run: the state the compiled core steps, kept
-/// in `eukhe.pause`, and the watch the held boundaries wait on.
 pub struct RunPause {
   harness: HarnessCell,
-  /// The state (loaded from `eukhe.pause` at the first event); one event
-  /// steps it at a time.
   state: Mutex<Option<PauseState>>,
-  /// Names each boundary and message.
   next_id: AtomicU64,
   view: watch::Sender<PauseView>,
 }
@@ -124,13 +107,11 @@ impl RunPause {
     }
   }
 
-  /// The pause as the host shows it, now and on every change.
   #[must_use]
   pub fn subscribe(&self) -> watch::Receiver<PauseView> {
     self.view.subscribe()
   }
 
-  /// Whether the run is paused now.
   #[must_use]
   pub fn view(&self) -> PauseView {
     *self.view.borrow()
@@ -140,9 +121,6 @@ impl RunPause {
     self.next_id.fetch_add(1, Ordering::Relaxed) + 1
   }
 
-  /// Step the pause model with `event`; the durable part commits when it
-  /// changed. Before the session opens nothing was paused: the state is
-  /// the default and stays unread until the Harness is there.
   async fn step(&self, event: PauseEvent, cx: &Context) -> SessionResult<PauseVerdict> {
     let mut slot = self.state.lock().await;
     let current = match (slot.as_ref(), self.harness.get()) {
@@ -190,11 +168,7 @@ impl RunPause {
     Ok(verdict)
   }
 
-  /// Pause or resume this session's own run.
-  ///
   /// # Errors
-  ///
-  /// The pause state cannot be read or committed.
   pub async fn set(&self, action: PauseAction, cx: &Context) -> SessionResult<()> {
     let event = match action {
       PauseAction::Pause => PauseEvent::Pause,
@@ -203,28 +177,14 @@ impl RunPause {
     self.step(event, cx).await.map(drop)
   }
 
-  /// A message reached the session (after it was queued): one that
-  /// [`Wake::Wakes`] wakes a paused run; one that [`Wake::Waits`] is kept
-  /// until the run goes on.
-  ///
   /// # Errors
-  ///
-  /// The pause state cannot be read or committed.
   pub async fn message(&self, wake: Wake, cx: &Context) -> SessionResult<()> {
     let id = self.next_id();
     let wakes = wake == Wake::Wakes;
     self.step(PauseEvent::Msg { id, wakes }, cx).await.map(drop)
   }
 
-  /// The run is about to start a boundary of `kind`: returns when it may
-  /// start, and whether it held; while the run is paused, waits for a
-  /// resume or a waking message. An abort of the run ends the wait (and
-  /// the run).
-  ///
   /// # Errors
-  ///
-  /// The run was aborted while it waited, or the pause state cannot be
-  /// read or committed.
   pub(crate) async fn gate(&self, kind: GateKind, cx: &Context) -> SessionResult<Gated> {
     let mut shown = self.subscribe();
     let mut gated = Gated::Went;
@@ -240,7 +200,6 @@ impl RunPause {
             Ok(Ok(())) => {}
             Ok(Err(_closed)) => return Err(SessionError::error("The run pause was dropped")),
             Err(reason) => {
-              // The aborted run ends here: nothing stays held.
               self.step(PauseEvent::End, &BACKGROUND_CONTEXT).await?;
               return Err(SessionError::Aborted(reason));
             }
@@ -258,28 +217,21 @@ impl RunPause {
     }
   }
 
-  /// A model-issued tool call that started ended.
   async fn tool_done(&self, cx: &Context) -> SessionResult<()> {
     self.step(PauseEvent::Done, cx).await.map(drop)
   }
 
-  /// The run ended.
   async fn end(&self, cx: &Context) -> SessionResult<()> {
     self.step(PauseEvent::End, cx).await.map(drop)
   }
 }
 
-/// Whether a gate let its boundary start at once or held it first.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Gated {
   Went,
   Held,
 }
 
-/// The hooks that hold a paused run: the next model request (after a tool
-/// round, before its boundary; before each preparation of a request, which
-/// then places what was queued while it held; before every request
-/// attempt), the next model-issued tool call, and the run's end.
 pub(super) fn pause_hooks(pause: &Arc<RunPause>) -> Vec<HookRegistration> {
   let (after_tools, before_prepare, before_request, on_yield) = (
     Arc::clone(pause),

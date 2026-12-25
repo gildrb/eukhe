@@ -29,7 +29,6 @@ fn json_value(text: &str) -> JsonValue {
   JsonValue::parse(text).expect("valid JSON literal")
 }
 
-/// The terminal outcome status of `record`, as TS `state.outcome.status`.
 fn outcome_status(record: &AnyTaskRecord) -> serde_json::Value {
   let state = plain(&record.state);
   assert_eq!(state["status"], "terminal", "{state}");
@@ -95,12 +94,10 @@ async fn aborts_the_nested_calls_a_caller_left_running_when_it_returns_keeping_t
     plain(&child.state)["outcome"]["result"],
     json!({ "kind": "nested" })
   );
-  // The aborted call's result keeps its details; programs get no partial output, which only the model read.
   let child_end = end_result(&events, "c1/1").expect("the nested end carries its result");
   assert!(child_end.is_error);
   assert_eq!(child_end.details, Some(json_value(r#"{"step":1}"#)));
   assert_eq!(child_end.structured_output, None);
-  // The nested call ends, with its result, before its caller.
   let ends: Vec<(String, bool)> = lock(&events)
     .iter()
     .filter_map(|event| match event {
@@ -244,7 +241,6 @@ async fn reattaches_a_replay_safe_caller_to_the_nested_calls_it_made_before_a_re
               blocked.resolve(());
               return Err(hang(&cx).await);
             }
-            // A call new to the rerun: its slot, after the reattached one's, is found and finishes.
             let second = exec(&api, "echo", json!({ "text": "b" }), &cx).await?;
             Ok(text_result(&format!(
               "run {run}: {}, {}",
@@ -407,7 +403,6 @@ async fn aborts_left_running_nested_calls_of_a_caller_interrupted_while_it_clean
           api.details(json_value(r#"{"step":1}"#), &cx).await?;
           running.resolve(());
           hang(&cx).await;
-          // The caller's cleanup waits for this abort; hold it there until the Harness closes.
           cleaning.resolve(());
           release.wait().await;
           Err::<ToolExecutionResult, _>(SessionError::error("aborted"))
@@ -448,7 +443,6 @@ async fn aborts_left_running_nested_calls_of_a_caller_interrupted_while_it_clean
   opened.harness.resume().unwrap();
   assert_eq!(settle(&opened.harness, id).await, SubmissionStatus::Done);
   opened.harness.wait_for_idle(context()).await.unwrap();
-  // The caller is replay-unsafe: it reports the interruption, and its cleanup aborts the nested call.
   let entries = all_entries(&opened.root, context()).await.unwrap();
   let result = &results(&entries)[0];
   assert_eq!(
@@ -506,7 +500,6 @@ async fn aborts_every_left_running_nested_call_before_waiting_for_any() {
   let setup = setup();
   let b_aborted = deferred::<()>();
   let started = [deferred::<()>(), deferred::<()>()];
-  // A only stops once B was told to stop.
   {
     let (started, b_aborted) = (started[0].clone(), b_aborted.clone());
     add_tool(

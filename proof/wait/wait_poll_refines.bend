@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW wait_poll_refines
-# Rust opens the stepper with a deadline of one tick or none; its first
-# poll computes to the laws' table for each of the eight polls.
-
 import Base
 import ../../bend/wait.bend as Wt
 import ../../bend/ffi_wait_race.bend as FWt

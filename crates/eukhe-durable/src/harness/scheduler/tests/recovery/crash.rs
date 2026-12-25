@@ -10,8 +10,6 @@ use crate::session::tests::support::ControlledStorage;
 use crate::tasks::{define_task, AnyTask, TaskDefinition};
 use crate::types::{Storage, TaskId, TaskOutcome, TaskQuery, TaskState, TaskStatus};
 
-/// A task whose run ignores its signal and whose abort handler blocks while
-/// `block_abort` is set.
 fn crash_task(log: &Log, block_abort: bool) -> AnyTask {
   let run_log = log.clone();
   let abort_log = log.clone();
@@ -125,7 +123,6 @@ async fn crash_while_the_mark_commit_is_in_storage_the_run_resumes() {
 async fn crash_after_the_mark_before_the_run_joins_only_the_abort_handler_runs() {
   let log = Log::default();
   let (storage, harness, id) = crashed_run(&log).await;
-  // The run ignores its signal, so abortTask never finishes joining it.
   let joining = tokio::spawn(harness.abort_task(id, context()));
   while !harness
     .get_task(id, context())

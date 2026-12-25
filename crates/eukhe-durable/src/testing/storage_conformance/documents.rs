@@ -18,7 +18,6 @@ pub(super) fn add_cases(cases: &mut Cases) {
   add_namespace_cases(cases);
 }
 
-/// `storage.document(id, at)`, `at` being `"current"` or a sequence.
 async fn document(
   s: &dyn Storage,
   document_id: u64,
@@ -27,12 +26,10 @@ async fn document(
   ok(s.document(id(document_id), q(at), cx()).await)
 }
 
-/// `storage.document(id, at)` as JSON (`null` when absent).
 async fn document_json(s: &dyn Storage, document_id: u64, at: serde_json::Value) -> JsonValue {
   j(&document(s, document_id, at).await)
 }
 
-/// `storage.findDocument(address, at)` as JSON (`null` when absent).
 async fn find_document(
   s: &dyn Storage,
   address: serde_json::Value,
@@ -41,7 +38,6 @@ async fn find_document(
   j(&ok(s.find_document(&q(address), q(at), cx()).await))
 }
 
-/// The IDs of `storage.scanDocuments(query, limit)`.
 async fn scan_document_ids(s: &dyn Storage, query: serde_json::Value, limit: usize) -> JsonValue {
   ids(&ok(s.scan_documents(&q(query), limit, None, cx()).await).items)
 }
@@ -78,7 +74,6 @@ fn add_history_cases(cases: &mut Cases) {
             )
             .await);
 
-            // Rust adaptation: copy-on-write mutation of the caller's values.
             at(&mut initial, &["items"])
                 .as_array_mut()
                 .expect("an array")
@@ -249,7 +244,6 @@ fn add_history_cases(cases: &mut Cases) {
     );
 }
 
-/// One delta setting `rows[index].value = -revision` and `revision`.
 fn set_row_change(document_id: u64, index: i64, revision: i64) -> serde_json::Value {
   json!([{
       "type": "document.change",
@@ -392,7 +386,6 @@ fn add_copy_case(cases: &mut Cases) {
                 ]),
             )
             .await;
-            // Rejected without effect: the copy and the retirement in the same batch are both absent.
             assert!(conflict_error.is_err());
             assert!(document(s, conflict_id, json!("current")).await.is_none());
             assert_eq!(
@@ -694,10 +687,6 @@ fn add_atomic_cases(cases: &mut Cases) {
     );
 }
 
-/// Rust adaptation: Rust strings cannot hold the TS lone surrogates
-/// `"\ud800"`/`"\ud801"`, so the identities are the astral characters whose
-/// UTF-16 forms start with those surrogates; lossless indexing must still
-/// keep them apart.
 fn add_identity_case(cases: &mut Cases) {
   cases.case("keeps indexed string identities lossless", |storage| async move {
         let s = &*storage;

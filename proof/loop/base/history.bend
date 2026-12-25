@@ -1,23 +1,7 @@
-# eukhe: lemmas the history proofs of area loop share (laws/loop/history.bend):
-# Bool and Nat facts (a refuted premise, the order of Nats), the bounds of
-# an automatic iteration read back from `halt`, and four one-step facts of
-# Lp.step, each proven by cases on the phase and the event, with the two
-# tests the checker cannot compute (Nat.is_eq(k, i), the bound `halt`)
-# taken as a parameter:
-# - lh.off_step: an off state is fixed by every event but Enter;
-# - lh.quiet_step: an off or paused state starts nothing and stays so;
-# - lh.view_step: what an unattended event keeps (the condition, the
-#   deadline, the count less the iteration it starts, at most one report,
-#   the prompt, the text);
-# - lh.pot_step: the automatic iterations a failing run can still start.
-# The lh.*_hist lemmas fold them over a history by induction.
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/loop.bend as Lp
 import ../../../spec/loop/loop.bend as S
-
-# ---- Bool ----
 
 def lh.and_l(a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {a == True{} : Bool}:
   match a:
@@ -37,8 +21,6 @@ def lh.and_tt(-a: Bool, -b: Bool, ha: {a == True{} : Bool}, hb: {b == True{} : B
   %Equal.sym(Bool, a, True{}, ha) : {Bool.and(_, b) == True{} : Bool}
   %Equal.sym(Bool, b, True{}, hb) : {Bool.and(True{}, _) == True{} : Bool}
   {==}
-
-# ---- Nat order ----
 
 def lh.le_zero(n: Nat) -> {Nat.is_le(0n, n) == True{} : Bool}:
   match n:
@@ -74,16 +56,12 @@ def lh.one_if_le(b: Bool) -> {Nat.is_le(S.one_if(b), 1n) == True{} : Bool}:
     case False{}:
       {==}
 
-# a count x under p, and one more (if sb) with p under q: one more with x
-# is under q
 def lh.le_bump(sb: Bool, x: Nat, p: Nat, q: Nat, ih: {Nat.is_le(x, p) == True{} : Bool}, st: {Nat.is_le(Nat.add(S.one_if(sb), p), q) == True{} : Bool}) -> {Nat.is_le(Nat.add(S.one_if(sb), x), q) == True{} : Bool}:
   match sb:
     case True{}:
       lh.le_trans(1n+x, 1n+p, q, ih, st)
     case False{}:
       lh.le_trans(x, p, q, ih, st)
-
-# ---- the bounds ----
 
 def lh.is_none(h: Maybe<&2, Lp.End>) -> Bool:
   match h:
@@ -92,7 +70,6 @@ def lh.is_none(h: Maybe<&2, Lp.End>) -> Bool:
     case Some{w}:
       False{}
 
-# g holds and no bound forbids the next iteration
 def lh.none_if(g: Bool, h: Maybe<&2, Lp.End>) -> Bool:
   match g:
     case True{}:
@@ -100,7 +77,6 @@ def lh.none_if(g: Bool, h: Maybe<&2, Lp.End>) -> Bool:
     case False{}:
       False{}
 
-# a spent count forbids the next iteration
 def lh.halt_spent(sp: Bool, t: Bool, fu: Bool, -la: Bool) -> {lh.none_if(sp, Lp.halt.fails(t, fu, sp, la)) == False{} : Bool}:
   match sp t fu:
     case False{} _ _:
@@ -112,7 +88,6 @@ def lh.halt_spent(sp: Bool, t: Bool, fu: Bool, -la: Bool) -> {lh.none_if(sp, Lp.
     case True{} False{} False{}:
       {==}
 
-# three failed turns forbid the next iteration
 def lh.halt_tired(t: Bool, -fu: Bool, -sp: Bool, -la: Bool) -> {lh.none_if(t, Lp.halt.fails(t, fu, sp, la)) == False{} : Bool}:
   match t:
     case True{}:
@@ -120,12 +95,9 @@ def lh.halt_tired(t: Bool, -fu: Bool, -sp: Bool, -la: Bool) -> {lh.none_if(t, Lp
     case False{}:
       {==}
 
-# ---- off: nothing changes ----
-
 def lh.OffStep(s: Lp.St, e: Lp.Ev) -> Type:
   {(s, Lp.Rest{}) == Lp.step(s, e) : Lp.St & Lp.Act}
 
-# an off state is fixed by every event but Enter, and answers Rest
 def lh.off_step(s: Lp.St, e: Lp.Ev, off: {S.is_on(S.phase(s)) == False{} : Bool}, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> lh.OffStep(s, e):
   match s e:
     case Lp.St{Lp.Armed{}, i, l, d, c, b, f, x} _:
@@ -174,8 +146,6 @@ def lh.off_hist(h: List<&2, Lp.Ev>, +s: Lp.St, +off: {S.is_on(S.phase(s)) == Fal
       %lh.off_step(s, e, off, lh.and_l(Bool.not(S.is_enter(e)), S.no_enter(t), nn)) : {(S.after(t, S.state(_)), Bool.and(S.is_rest(S.act(_)), S.all_rest(S.acts(t, S.state(_))))) == (s, True{}) : Lp.St & Bool}
       lh.off_hist(t, s, off, lh.and_r(Bool.not(S.is_enter(e)), S.no_enter(t), nn))
 
-# ---- quiet: off or paused ----
-
 def lh.quiet(p: Lp.Phase) -> Bool:
   match p:
     case Lp.Off{}:
@@ -194,7 +164,6 @@ def lh.quiet(p: Lp.Phase) -> Bool:
 def lh.QuietStep(s: Lp.St, e: Lp.Ev) -> Type:
   {Bool.and(Bool.not(S.starts(S.does(s, e))), lh.quiet(S.phase(S.next(s, e)))) == True{} : Bool}
 
-# a quiet state starts nothing at an unattended event, and stays quiet
 def lh.quiet_step(s: Lp.St, e: Lp.Ev, q: {lh.quiet(S.phase(s)) == True{} : Bool}, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {Bool.and(Bool.not(S.starts(S.does(s, e))), lh.quiet(S.phase(S.next(s, e)))) == True{} : Bool}:
   match s e:
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
@@ -249,7 +218,6 @@ def lh.quiet_hist(h: List<&2, Lp.Ev>, +s: Lp.St, q: {lh.quiet(S.phase(s)) == Tru
         lh.and_l(Bool.not(S.starts(S.does(s, e))), lh.quiet(S.phase(S.next(s, e))), st),
         lh.quiet_hist(t, S.next(s, e), lh.and_r(Bool.not(S.starts(S.does(s, e))), lh.quiet(S.phase(S.next(s, e))), st), lh.and_r(Bool.not(S.is_user(e)), S.unattended(t), uu)))
 
-# the interrupt starts nothing and leaves a quiet state
 def lh.abort_first(s: Lp.St) -> {Bool.and(Bool.not(S.starts(S.does(s, Lp.Abort{}))), lh.quiet(S.phase(S.next(s, Lp.Abort{})))) == True{} : Bool}:
   match s:
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x}:
@@ -270,8 +238,6 @@ def lh.abort_hist(+s: Lp.St, h: List<&2, Lp.Ev>, u: {S.unattended(h) == True{} :
   lh.and_tt(Bool.not(S.starts(S.does(s, Lp.Abort{}))), S.none_starts(S.acts(h, S.next(s, Lp.Abort{}))),
     lh.and_l(Bool.not(S.starts(S.does(s, Lp.Abort{}))), lh.quiet(S.phase(S.next(s, Lp.Abort{}))), st),
     lh.quiet_hist(h, S.next(s, Lp.Abort{}), lh.and_r(Bool.not(S.starts(S.does(s, Lp.Abort{}))), lh.quiet(S.phase(S.next(s, Lp.Abort{}))), st), u))
-
-# ---- the view: what an unattended event keeps ----
 
 type LhView is Data:
   LhView{cond: Lp.Cond, dl: Maybe<&2, Nat>, left: Maybe<&2, Nat>, rep: Bool, body: String, text: String}
@@ -313,7 +279,6 @@ def lh.bump.one(l: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case Some{n}:
       Some{1n+n}
 
-# the count before an act: one more if the act started an iteration
 def lh.bump(sb: Bool, l: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match sb:
     case True{}:
@@ -321,7 +286,6 @@ def lh.bump(sb: Bool, l: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
     case False{}:
       l
 
-# the prompt after a step (b2), unless the state is quiet: then b
 def lh.keep(q: Bool, b2: String, b: String) -> String:
   match q:
     case True{}:
@@ -329,7 +293,6 @@ def lh.keep(q: Bool, b2: String, b: String) -> String:
     case False{}:
       b2
 
-# the text an act sends, or b if it sends none
 def lh.text(a: Lp.Act, b: String) -> String:
   match a:
     case Lp.Rest{}:
@@ -347,18 +310,12 @@ def lh.text(a: Lp.Act, b: String) -> String:
     case Lp.Defer{}:
       b
 
-# a report, plus one if the loop is on after it, is at most one if the
-# loop was on (on), else none
 def lh.rep(a: Lp.Act, p2: Lp.Phase, on: Bool) -> Bool:
   Nat.is_le(Nat.add(S.one_if(S.is_report(a)), S.one_if(S.is_on(p2))), S.one_if(on))
 
 def lh.view(+s2: Lp.St, +a: Lp.Act, on: Bool, +b: String) -> LhView:
   LhView{S.cond(s2), S.deadline(s2), lh.bump(S.is_submit(a), S.left(s2)), lh.rep(a, S.phase(s2), on), lh.keep(lh.quiet(S.phase(s2)), S.body(s2), b), lh.text(a, b)}
 
-# the step r, from a state with condition c, deadline d, count l and
-# prompt b (on: the loop was on), keeps the condition, the deadline and
-# the count less the iteration it starts, reports once at most, keeps the
-# prompt unless it leaves a quiet state, and sends no other text
 def lh.ViewOk(r: Lp.St & Lp.Act, on: Bool, c: Lp.Cond, d: Maybe<&2, Nat>, l: Maybe<&2, Nat>, +b: String) -> Type:
   {lh.view(S.state(r), S.act(r), on, b) == LhView{c, d, l, True{}, b, b} : LhView}
 
@@ -492,16 +449,12 @@ def lh.view_step(s: Lp.St, e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x} Lp.Restart{}:
       {==}
 
-# an unattended event keeps the condition
 def lh.cond_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {S.cond(S.next(s, e)) == S.cond(s) : Lp.Cond}:
   Equal.cong(LhView, Lp.Cond, v => lh.v_cond(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
 
-# an unattended event keeps the deadline
 def lh.dl_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {S.deadline(S.next(s, e)) == S.deadline(s) : Maybe<&2, Nat>}:
   Equal.cong(LhView, Maybe<&2, Nat>, v => lh.v_dl(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
 
-# the count after an unattended event, and one more if it started an
-# iteration, is the count before it
 def lh.left_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {lh.bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e))) == S.left(s) : Maybe<&2, Nat>}:
   Equal.cong(LhView, Maybe<&2, Nat>, v => lh.v_left(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
 
@@ -511,15 +464,11 @@ def lh.RepStep(+s: Lp.St, +e: Lp.Ev) -> Type:
 def lh.rep_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> lh.RepStep(s, e):
   Equal.cong(LhView, Bool, v => lh.v_rep(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
 
-# an unattended event keeps the prompt, unless it leaves a quiet state
 def lh.keep_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {lh.keep(lh.quiet(S.phase(S.next(s, e))), S.body(S.next(s, e)), S.body(s)) == S.body(s) : String}:
   Equal.cong(LhView, String, v => lh.v_body(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
 
-# the text sent at an unattended event is the prompt
 def lh.text_un(+s: Lp.St, +e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}) -> {lh.text(S.does(s, e), S.body(s)) == S.body(s) : String}:
   Equal.cong(LhView, String, v => lh.v_text(v), lh.view(S.next(s, e), S.does(s, e), S.is_on(S.phase(s)), S.body(s)), LhView{S.cond(s), S.deadline(s), S.left(s), True{}, S.body(s), S.body(s)}, lh.view_step(s, e, u))
-
-# ---- the condition is kept ----
 
 def lh.cond_prompt(s: Lp.St, -t: String) -> {S.cond(S.next(s, Lp.Prompt{t})) == S.cond(s) : Lp.Cond}:
   match s:
@@ -536,7 +485,6 @@ def lh.cond_prompt(s: Lp.St, -t: String) -> {S.cond(S.next(s, Lp.Prompt{t})) == 
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       {==}
 
-# every event but Enter keeps the condition
 def lh.cond_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {S.cond(S.next(s, e)) == S.cond(s) : Lp.Cond}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -564,8 +512,6 @@ def lh.cond_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : B
         lh.cond_hist(t, S.next(s, e), lh.and_r(Bool.not(S.is_enter(e)), S.no_enter(t), nn)),
         lh.cond_step(s, e, lh.and_l(Bool.not(S.is_enter(e)), S.no_enter(t), nn)))
 
-# ---- the deadline is kept ----
-
 def lh.dl_prompt(s: Lp.St, -t: String) -> {S.deadline(S.next(s, Lp.Prompt{t})) == S.deadline(s) : Maybe<&2, Nat>}:
   match s:
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x}:
@@ -581,7 +527,6 @@ def lh.dl_prompt(s: Lp.St, -t: String) -> {S.deadline(S.next(s, Lp.Prompt{t})) =
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       {==}
 
-# every event but Enter keeps the deadline
 def lh.dl_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {S.deadline(S.next(s, e)) == S.deadline(s) : Maybe<&2, Nat>}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -609,8 +554,6 @@ def lh.dl_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : Boo
         lh.dl_hist(t, S.next(s, e), lh.and_r(Bool.not(S.is_enter(e)), S.no_enter(t), nn)),
         lh.dl_step(s, e, lh.and_l(Bool.not(S.is_enter(e)), S.no_enter(t), nn)))
 
-# ---- one report ----
-
 def lh.rep_prompt(s: Lp.St, -t: String) -> lh.RepStep(s, Lp.Prompt{t}):
   match s:
     case Lp.St{Lp.Off{}, i, l, d, c, b, f, x}:
@@ -626,7 +569,6 @@ def lh.rep_prompt(s: Lp.St, -t: String) -> lh.RepStep(s, Lp.Prompt{t}):
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       {==}
 
-# at every event but Enter: a report ends the loop, and no loop starts
 def lh.rep_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> lh.RepStep(s, e):
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -644,8 +586,6 @@ def lh.rep_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bo
     case Lp.Restart{}:
       lh.rep_un(s, Lp.Restart{}, {==})
 
-# the reports are at most one from a loop that is on, none from one that
-# is off
 def lh.rep_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : Bool}) -> {Nat.is_le(S.reports(S.acts(h, s)), S.one_if(S.is_on(S.phase(s)))) == True{} : Bool}:
   match h:
     case Nil{}:
@@ -656,9 +596,6 @@ def lh.rep_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : Bo
         lh.rep_hist(t, S.next(s, e), lh.and_r(Bool.not(S.is_enter(e)), S.no_enter(t), nn)),
         lh.rep_step(s, e, lh.and_l(Bool.not(S.is_enter(e)), S.no_enter(t), nn)))
 
-# ---- the count ----
-
-# k iterations fit in the count l
 def lh.fits(k: Nat, l: Maybe<&2, Nat>) -> Bool:
   match l:
     case None{}:
@@ -682,7 +619,6 @@ def lh.fits_bump(sb: Bool, l: Maybe<&2, Nat>, -x: Nat, ih: {lh.fits(x, l) == Tru
     case True{} Some{n}:
       ih
 
-# the automatic iterations of an unattended history fit in the count
 def lh.cnt_hist(h: List<&2, Lp.Ev>, +s: Lp.St, u: {S.unattended(h) == True{} : Bool}) -> {lh.fits(S.submits(S.acts(h, s)), S.left(s)) == True{} : Bool}:
   match h:
     case Nil{}:
@@ -692,9 +628,6 @@ def lh.cnt_hist(h: List<&2, Lp.Ev>, +s: Lp.St, u: {S.unattended(h) == True{} : B
       %lh.left_un(s, e, lh.and_l(Bool.not(S.is_user(e)), S.unattended(t), uu)) : {lh.fits(Nat.add(S.one_if(S.is_submit(S.does(s, e))), S.submits(S.acts(t, S.next(s, e)))), _) == True{} : Bool}
       lh.fits_bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e)), S.submits(S.acts(t, S.next(s, e))), lh.cnt_hist(t, S.next(s, e), lh.and_r(Bool.not(S.is_user(e)), S.unattended(t), uu)))
 
-# ---- the count is conserved ----
-
-# the count l less k iterations
 def lh.spend(k: Nat, l: Maybe<&2, Nat>) -> Maybe<&2, Nat>:
   match l:
     case None{}:
@@ -711,7 +644,6 @@ def lh.spend_zero(l: Maybe<&2, Nat>) -> {l == lh.spend(0n, l) : Maybe<&2, Nat>}:
     case Some{1n+p}:
       {==}
 
-# an iteration started (sb) spends one of the count it was started from
 def lh.spend_bump(sb: Bool, l: Maybe<&2, Nat>, -x: Nat) -> {lh.spend(x, l) == lh.spend(Nat.add(S.one_if(sb), x), lh.bump(sb, l)) : Maybe<&2, Nat>}:
   match sb l:
     case False{} _:
@@ -736,8 +668,6 @@ def lh.left_prompt(s: Lp.St, -t: String) -> {lh.bump(S.is_submit(S.does(s, Lp.Pr
     case Lp.St{Lp.Ended{w}, i, l, d, c, b, f, x}:
       {==}
 
-# at every event but Enter: the count after it, and one more if it started
-# an iteration, is the count before it
 def lh.left_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : Bool}) -> {lh.bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e))) == S.left(s) : Maybe<&2, Nat>}:
   match e:
     case Lp.Enter{lim, c2, pr, now}:
@@ -755,8 +685,6 @@ def lh.left_step(+s: Lp.St, e: Lp.Ev, ne: {Bool.not(S.is_enter(e)) == True{} : B
     case Lp.Restart{}:
       lh.left_un(s, Lp.Restart{}, {==})
 
-# the count after a history with no Enter is the count before it less the
-# automatic iterations started (none: no count)
 def lh.left_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : Bool}) -> {S.left(S.after(h, s)) == lh.spend(S.submits(S.acts(h, s)), S.left(s)) : Maybe<&2, Nat>}:
   match h:
     case Nil{}:
@@ -767,8 +695,6 @@ def lh.left_hist(h: List<&2, Lp.Ev>, +s: Lp.St, ne: {S.no_enter(h) == True{} : B
       Equal.trans(Maybe<&2, Nat>, S.left(S.after(t, S.next(s, e))), lh.spend(S.submits(S.acts(t, S.next(s, e))), S.left(S.next(s, e))), lh.spend(Nat.add(S.one_if(S.is_submit(S.does(s, e))), S.submits(S.acts(t, S.next(s, e)))), lh.bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e)))),
         lh.left_hist(t, S.next(s, e), lh.and_r(Bool.not(S.is_enter(e)), S.no_enter(t), nn)),
         lh.spend_bump(S.is_submit(S.does(s, e)), S.left(S.next(s, e)), S.submits(S.acts(t, S.next(s, e)))))
-
-# ---- the texts ----
 
 def lh.text_is(a: Lp.Act, -b: String, eq: {lh.text(a, b) == b : String}) -> S.TextIs(a, b):
   match a:
@@ -804,7 +730,6 @@ def lh.text_none(a: Lp.Act, -b: String, ns: {Bool.not(S.starts(a)) == True{} : B
     case Lp.Defer{}:
       Unit{}
 
-# acts that start nothing send no text
 def lh.texts_any(xs: List<&2, Lp.Act>, -b: String, ns: {S.none_starts(xs) == True{} : Bool}) -> S.TextsAre(xs, b):
   match xs:
     case Nil{}:
@@ -813,8 +738,6 @@ def lh.texts_any(xs: List<&2, Lp.Act>, -b: String, ns: {S.none_starts(xs) == Tru
       +nn = ns
       (lh.text_none(a, b, lh.and_l(Bool.not(S.starts(a)), S.none_starts(r), nn)), lh.texts_any(r, b, lh.and_r(Bool.not(S.starts(a)), S.none_starts(r), nn)))
 
-# the texts after a step: none from a quiet state (q), else those of the
-# prompt the step kept
 def lh.same_tail(q: Bool, +t: List<&2, Lp.Ev>, +s2: Lp.St, -b: String, eq: {lh.quiet(S.phase(s2)) == q : Bool}, u: {S.unattended(t) == True{} : Bool}, k: {lh.keep(q, S.body(s2), b) == b : String}, ih: S.TextsAre(S.acts(t, s2), S.body(s2))) -> S.TextsAre(S.acts(t, s2), b):
   match q:
     case True{}:
@@ -833,11 +756,6 @@ def lh.same_hist(h: List<&2, Lp.Ev>, +s: Lp.St, u: {S.unattended(h) == True{} : 
       +ut = lh.and_r(Bool.not(S.is_user(e)), S.unattended(t), uu)
       (lh.text_is(S.does(s, e), S.body(s), lh.text_un(s, e, ue)), lh.same_tail(lh.quiet(S.phase(S.next(s, e))), t, S.next(s, e), S.body(s), {==}, ut, lh.keep_un(s, e, ue), lh.same_hist(t, S.next(s, e), ut)))
 
-# ---- a failing run ----
-
-# the automatic iterations a run in which no turn runs to its end can
-# still start, with f turns failed in a row: 3 - f while judging; one
-# fewer in a turn (the turn must fail first); none otherwise
 def lh.pot(p: Lp.Phase, f: Nat) -> Nat:
   match p:
     case Lp.Off{}:
@@ -918,8 +836,6 @@ def lh.pot_judged(m: Bool, blocked: Bool, c: Lp.Cond, +f: Nat, -i: Nat, +l: Mayb
     case True{} False{} Lp.Stated{u, t}:
       lh.pot_verdict(Lp.said(u, ev), f, i, l, d, Lp.Stated{u, t}, b, x, ev, now, funded)
 
-# an unattended event that is no turn run to its end: the iteration it
-# starts, and those still possible after it, were possible before it
 def lh.pot_step(s: Lp.St, e: Lp.Ev, u: {Bool.not(S.is_user(e)) == True{} : Bool}, nr: {Bool.not(S.is_ran(e)) == True{} : Bool}) -> lh.PotStep(s, e):
   match s e:
     case Lp.St{p, i, l, d, c, b, f, x} Lp.Enter{lim, c2, pr, now}:
@@ -1009,7 +925,6 @@ def lh.sub23(f: Nat) -> {Nat.is_le(Nat.sub(2n, f), Nat.sub(3n, f)) == True{} : B
     case 3n+k:
       {==}
 
-# what is still possible is at most 3 - f
 def lh.pot_le(p: Lp.Phase, f: Nat) -> {Nat.is_le(lh.pot(p, f), Nat.sub(3n, f)) == True{} : Bool}:
   match p:
     case Lp.Off{}:

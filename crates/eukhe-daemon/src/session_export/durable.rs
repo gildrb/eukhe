@@ -10,10 +10,8 @@ use eukhe_durable::harness::Conversation;
 use eukhe_durable::types::EntryRecord;
 use serde_json::{json, Value};
 
-/// Entries read per history page.
 const PAGE: usize = 1_000;
 
-/// The conversation's fork-aware history, oldest first.
 async fn history(conversation: &Conversation, cx: &Context) -> Result<Vec<EntryRecord>> {
   conversation
     .history(PAGE, cx)
@@ -25,20 +23,13 @@ fn header(deps: &HostDeps) -> Value {
   export_header(&deps.session_id, &deps.cwd.to_string_lossy())
 }
 
-/// The registered theme files an HTML export resolves the session's theme
-/// name against.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum ExportThemes {
-  /// The requesting client's registered files (`themePaths`): the export
-  /// resolves exactly as that client's terminal UI does.
   Client(Vec<PathBuf>),
-  /// The resource system's themes for the session cwd: a client that
-  /// sends none.
   Session,
 }
 
 impl ExportThemes {
-  /// The `themePaths` of a command payload.
   pub(crate) fn from_payload(payload: &Value) -> Self {
     if let Some(paths) = payload.get("themePaths").and_then(Value::as_array) {
       ExportThemes::Client(
@@ -54,16 +45,7 @@ impl ExportThemes {
   }
 }
 
-/// `export_html`: render `conversation` to a standalone HTML file and answer
-/// the written path. A given `output_path` is used verbatim; without one the
-/// file is `eukhe-session-<session id>.html`. The session's `theme` setting
-/// resolves through [`eukhe_theme::ThemeSources`] (the terminal UI's
-/// resolver): a theme it cannot find is the default theme, and the
-/// warnings go to the log.
-///
 /// # Errors
-///
-/// History reads or the file write fail.
 pub(crate) async fn export_html(
   deps: &HostDeps,
   conversation: &Conversation,
@@ -125,13 +107,7 @@ pub(crate) async fn export_html(
   )
 }
 
-/// `export_jsonl`: `conversation`'s history as a linear session file under a
-/// fresh header; a relative (or omitted) path resolves against the session
-/// cwd. Answers the written path.
-///
 /// # Errors
-///
-/// History reads or the file write fail.
 pub(crate) async fn export_jsonl(
   deps: &HostDeps,
   conversation: &Conversation,

@@ -16,63 +16,42 @@ use super::draft::Draft;
 use super::ops::{DeltaError, Op};
 use crate::json::JsonValue;
 
-/// Tracker, change, and draft failures. Messages are the TS messages.
 #[derive(Clone, Debug, PartialEq, thiserror::Error)]
 pub enum TrackerError {
-  /// The draft's change was prepared, aborted, adopted, or made stale.
   #[error("Cannot use a settled overlay")]
   SettledOverlay,
-  /// A write while the change is being prepared.
   #[error("Prepared overlays are read-only")]
   PreparedReadOnly,
-  /// `prepare()` after `prepare()` or `abort()`.
   #[error("Change has already been settled")]
   ChangeSettled,
-  /// `adopt()` of another tracker's preparation.
   #[error("Prepared change belongs to a different tracker")]
   DifferentTracker,
-  /// `adopt()` of an adopted preparation.
   #[error("Prepared change has already been used")]
   AlreadyUsed,
-  /// `adopt()` of an aborted preparation.
   #[error("Prepared change has been aborted")]
   Aborted,
-  /// `adopt()` of a preparation from an older revision.
   #[error("Prepared change is stale")]
   Stale,
-  /// `adopt()` of a preparation that is not prepared.
   #[error("Prepared change is not ready")]
   NotReady,
-  /// Writing past the next array index, or deleting an element.
   #[error("Overlay arrays cannot contain holes")]
   ArrayHoles,
-  /// A `length` that is not an integer in `[0, 2^32)` (TS `RangeError`).
   #[error("Invalid array length")]
   InvalidArrayLength,
-  /// A non-index, non-`length` key written on an array.
   #[error("Only array indices and length can be written")]
   OnlyIndicesAndLength,
-  /// An array mutator on an object draft.
   #[error("Array mutator called on incompatible receiver")]
   IncompatibleReceiver,
-  /// An internal piece-table lookup failed (TS `RangeError`).
   #[error("Array overlay index is out of range")]
   OverlayIndexOutOfRange,
-  /// [`Draft::child`] of a key holding no object or array (Rust
-  /// convenience; TS would read `undefined` or a primitive).
   #[error("Draft property {0} is not an object or array")]
   NotAContainer(String),
-  /// A tracked or replacement root that is not an object or array (the TS
-  /// type constraint `T extends object`).
   #[error("Tracked values must be objects or arrays")]
   RootNotContainer,
-  /// Materializing the candidate failed.
   #[error(transparent)]
   Delta(#[from] DeltaError),
 }
 
-/// One change's overlay context, shared by its [`Change`], [`Prepared`], and
-/// [`Draft`] handles.
 #[derive(Debug)]
 pub(crate) struct ContextCell {
   state: Mutex<ContextState>,
@@ -100,30 +79,12 @@ struct TrackerInner {
   state: Mutex<TrackerState>,
 }
 
-/// One revision sequence of an immutable JSON root.
-///
-/// ```
-/// use eukhe_chord::delta::track;
-/// use eukhe_chord::json::JsonValue;
-/// let tracker = track(JsonValue::parse(r#"{"count":1}"#).unwrap()).unwrap();
-/// let change = tracker.begin_change();
-/// change.state().unwrap().set("count", 2).unwrap();
-/// let prepared = change.prepare().unwrap();
-/// tracker.adopt(&prepared).unwrap();
-/// assert_eq!(tracker.value().to_string(), r#"{"count":2}"#);
-/// assert_eq!(tracker.revision(), 1);
-/// ```
 #[derive(Clone, Debug)]
 pub struct Tracker {
   inner: Arc<TrackerInner>,
 }
 
-/// Take immutable ownership of a JSON root in O(1) (`track`). The root must
-/// be an object or array.
-///
 /// # Errors
-///
-/// The TS lifecycle errors listed on [`TrackerError`].
 pub fn track(initial: JsonValue) -> Result<Tracker, TrackerError> {
   if !initial.is_container() {
     return Err(TrackerError::RootNotContainer);
@@ -146,19 +107,16 @@ impl Tracker {
     crate::sync::lock(&self.inner.state)
   }
 
-  /// The latest adopted revision.
   #[must_use]
   pub fn value(&self) -> JsonValue {
     self.lock().value.clone()
   }
 
-  /// Number of adoptions so far.
   #[must_use]
   pub fn revision(&self) -> u64 {
     self.lock().revision
   }
 
-  /// Open an overlay draft over the current revision.
   #[must_use]
   pub fn begin_change(&self) -> Change {
     let mut tracker = self.lock();
@@ -174,12 +132,7 @@ impl Tracker {
     }
   }
 
-  /// Prepare a whole-root replacement. Takes `value` in O(1); a deeply equal
-  /// value yields empty ops and keeps the current root.
-  ///
   /// # Errors
-  ///
-  /// The TS lifecycle errors listed on [`TrackerError`].
   pub fn prepare_replace(&self, value: JsonValue) -> Result<Prepared, TrackerError> {
     if !value.is_container() {
       return Err(TrackerError::RootNotContainer);
@@ -206,12 +159,7 @@ impl Tracker {
     )
   }
 
-  /// Adopt a preparation: an infallible pointer swap after the checks.
-  /// Every competing open or prepared change becomes stale.
-  ///
   /// # Errors
-  ///
-  /// The TS lifecycle errors listed on [`TrackerError`].
   pub fn adopt(&self, prepared: &Prepared) -> Result<(), TrackerError> {
     let mut tracker = self.lock();
     let cell = &prepared.inner.context;
@@ -244,7 +192,6 @@ impl Tracker {
     Ok(())
   }
 
-  /// Live registered contexts (for retention tests).
   #[cfg(test)]
   pub(crate) fn registered_contexts(&self) -> usize {
     self
@@ -274,7 +221,6 @@ fn register(tracker: &mut TrackerState, mut state: ContextState) -> Arc<ContextC
   cell
 }
 
-/// Stale every competitor and drop its overlay in O(1) per context.
 fn invalidate(tracker: &mut TrackerState, winner: &Arc<ContextCell>) {
   for weak in std::mem::take(&mut tracker.contexts) {
     let Some(context) = weak.upgrade() else {
@@ -339,7 +285,6 @@ fn materialize_prepared(
 ) -> Result<Prepared, TrackerError> {
   let ops = ensure_operations(state, replacement_base)?;
   let base = state.base_value.clone().unwrap_or_default();
-  // Payloads are detached from the overlay; the candidate shares them.
   let value = if ops.is_empty() {
     base.clone()
   } else if state.simple_object_materialization {
@@ -373,24 +318,10 @@ fn materialize_prepared(
 #[derive(Debug)]
 struct ChangeState {
   context: Option<Arc<ContextCell>>,
-  /// The settled context, kept only to abort its preparation.
   prepared_status: Option<Arc<ContextCell>>,
   settled: bool,
 }
 
-/// An open overlay draft over one revision (`Change`). Settle it with
-/// [`Change::prepare`] or [`Change::abort`].
-///
-/// ```
-/// use eukhe_chord::delta::track;
-/// use eukhe_chord::json::JsonValue;
-/// let tracker = track(JsonValue::parse(r#"{"values":[3,1,2]}"#).unwrap()).unwrap();
-/// let change = tracker.begin_change();
-/// change.state().unwrap().child("values").unwrap().sort().unwrap();
-/// let prepared = change.prepare().unwrap();
-/// assert_eq!(prepared.value().to_string(), r#"{"values":[1,2,3]}"#);
-/// assert!(change.state().is_err()); // settled
-/// ```
 #[derive(Clone, Debug)]
 pub struct Change {
   inner: Arc<Mutex<ChangeState>>,
@@ -401,11 +332,7 @@ impl Change {
     crate::sync::lock(&self.inner)
   }
 
-  /// The root draft (`change.state`).
-  ///
   /// # Errors
-  ///
-  /// The TS lifecycle errors listed on [`TrackerError`].
   pub fn state(&self) -> Result<Draft, TrackerError> {
     let change = self.lock();
     let Some(cell) = change.context.as_ref() else {
@@ -419,12 +346,7 @@ impl Change {
     }
   }
 
-  /// Materialize the candidate and its ops without changing authority.
-  /// Draft handles are unusable afterwards.
-  ///
   /// # Errors
-  ///
-  /// The TS lifecycle errors listed on [`TrackerError`].
   pub fn prepare(&self) -> Result<Prepared, TrackerError> {
     let mut change = self.lock();
     let Some(cell) = change.context.clone() else {
@@ -458,8 +380,6 @@ impl Change {
     }
   }
 
-  /// Abort: revoke the draft, or stop a preparation from being adopted.
-  /// Idempotent.
   pub fn abort(&self) {
     let mut change = self.lock();
     if change.settled {
@@ -487,44 +407,36 @@ struct PreparedInner {
   base_revision: u64,
 }
 
-/// A materialized candidate revision and its exact op batch (`Prepared`).
-/// `ops` is empty exactly when `value` is `base`.
 #[derive(Clone, Debug)]
 pub struct Prepared {
   inner: Arc<PreparedInner>,
 }
 
 impl Prepared {
-  /// The revision the change started from.
   #[must_use]
   pub fn base(&self) -> &JsonValue {
     &self.inner.base
   }
 
-  /// The candidate revision.
   #[must_use]
   pub fn value(&self) -> &JsonValue {
     &self.inner.value
   }
 
-  /// The ops turning `base` into `value`.
   #[must_use]
   pub fn ops(&self) -> &[Op] {
     &self.inner.ops
   }
 
-  /// The shared op batch, for publishers that keep it.
   pub(crate) fn shared_ops(&self) -> Arc<[Op]> {
     Arc::clone(&self.inner.ops)
   }
 
-  /// The tracker revision of `base`.
   #[must_use]
   pub fn base_revision(&self) -> u64 {
     self.inner.base_revision
   }
 
-  /// Prevent adoption. The candidate stays readable. Idempotent.
   pub fn abort(&self) {
     abort_context(&mut self.inner.context.lock());
   }

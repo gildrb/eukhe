@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW progress_watch_new_work_restarts
-#
-# PROOF: the poll looks with the work so far as its token; that token
-# grew past the watch's (child_new_work_is_progress), so the clock is full.
-
 import Base
 import ../../bend/progress.bend as Pr
 import ../../bend/child.bend as Ch

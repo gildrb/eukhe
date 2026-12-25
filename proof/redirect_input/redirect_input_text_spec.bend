@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW redirect_input_text_spec
-#
-# PROOF: by the failure's case (rib.text).
-
 import Base
 import ../../bend/redirect_input.bend as Ri
 import ../../bend/ffi_redirect_input.bend as FRi

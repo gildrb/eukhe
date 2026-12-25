@@ -2,49 +2,31 @@ use serde::{Deserialize, Serialize};
 
 use crate::effects::RanEffect;
 
-/// What `/diff` compares the workspace with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub enum DiffScope {
-  /// The start of the newest turn not undone.
   #[default]
   Turn,
-  /// The start of the session's first turn (`/diff all`).
   All,
 }
 
-/// The `undo_turn` response data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UndoReply {
-  /// The workspace paths written back or removed, sorted.
   pub restored: Vec<String>,
-  /// The turn whose start the workspace is back at.
   pub turn: u64,
-  /// How many more turns `/undo` can take back.
   pub left: u64,
-  /// The irreversible effects of the undone prompt's run, in ledger
-  /// order: they ran, and `/undo` does not take them back.
   pub not_undone: Vec<RanEffect>,
 }
 
-/// The `get_turn_diff` response data.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TurnDiffReply {
-  /// The unified diff from the snapshot to the workspace.
   pub diff: String,
-  /// The paths that differ, sorted.
   pub paths: Vec<String>,
-  /// Paths held back (ignored, over the size cap, nested repositories as
-  /// `dir/`): not compared.
   pub skipped: Vec<String>,
 }
 
-/// What an undo prints: the prompt the workspace is back at, each path
-/// restored, how many prompts are left, then each irreversible effect of
-/// the undone prompt's run under `Not undone (irreversible):` (none when
-/// it had none).
 #[must_use]
 pub fn undo_text(reply: &UndoReply) -> String {
   let count = match reply.restored.len() {
@@ -68,8 +50,6 @@ pub fn undo_text(reply: &UndoReply) -> String {
   format!("{}\n", lines.join("\n"))
 }
 
-/// What a diff prints: the unified diff (`No changes.` when no path
-/// differs), then each path not compared.
 #[must_use]
 pub fn diff_text(reply: &TurnDiffReply) -> String {
   let mut text = if reply.paths.as_slice().is_empty() {

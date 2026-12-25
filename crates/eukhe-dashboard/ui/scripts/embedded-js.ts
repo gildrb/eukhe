@@ -15,7 +15,6 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { parseSync, transformSync, Visitor, type ESTree } from "vite/rolldown/utils";
 
-/** A TypeScript source and the JavaScript generated from it, relative to the repository. */
 type Source = { ts: string; js: string; output: "generated" | "archived" };
 
 const UI = join(import.meta.dirname, "..");
@@ -68,30 +67,21 @@ const SOURCES: Source[] = [
   },
 ];
 
-/**
- * TypeScript checked with the source in its directory but generating nothing: the export
- * template's fixtures, which the eukhe-core test `export_html::fixtures` writes from what the
- * exporters produce, so a Rust change the template's types do not accept fails here.
- */
 const CHECKED = ["crates/eukhe-core/assets/export-html/fixtures.ts"];
 
-/** A byte range of the source left out of the output. */
 type Cut = { start: number; end: number };
 
 class SourceError extends Error {}
 
-/** The line and column of `at` in `code`, for messages. */
 function position(code: string, at: number): string {
   const before = code.slice(0, at).split("\n");
   return `${before.length}:${(before.at(-1) ?? "").length + 1}`;
 }
 
-/** The start of the line holding `at`. */
 function lineStart(code: string, at: number): number {
   return code.lastIndexOf("\n", at - 1) + 1;
 }
 
-/** The end of the line holding `at`, past its newline. */
 function lineEnd(code: string, at: number): number {
   const newline = code.indexOf("\n", at);
   return newline === -1 ? code.length : newline + 1;
@@ -99,7 +89,6 @@ function lineEnd(code: string, at: number): number {
 
 const blank = (text: string) => text.trim() === "";
 
-/** `code` with the type syntax cut out. */
 function eraseTypes(path: string, code: string): string {
   const parsed = parseSync(path, code, { lang: "ts", sourceType: "script", astType: "ts" });
   const [error] = parsed.errors;
@@ -205,7 +194,6 @@ function eraseTypes(path: string, code: string): string {
   return out + code.slice(at);
 }
 
-/** A program's syntax tree without positions and literal spellings, as text. */
 function shape(path: string, code: string): string {
   const parsed = parseSync(path, code, { lang: "js", sourceType: "script", preserveParens: false });
   const [error] = parsed.errors;
@@ -222,7 +210,6 @@ function shape(path: string, code: string): string {
   );
 }
 
-/** Fails unless `js` is the program oxc's type erasure makes of `ts`. */
 function checkErasure(source: Source, ts: string, js: string): void {
   const erased = transformSync(source.ts, ts, {
     lang: "ts",
@@ -241,8 +228,6 @@ function checkErasure(source: Source, ts: string, js: string): void {
   );
 }
 
-/** Type-checks and lints `sources` against the tsconfig.json next to each, with the files of
- * `CHECKED` beside them. */
 function typeCheck(sources: Source[]): void {
   const bin = join(UI, "node_modules/.bin");
   const checked = CHECKED.filter((path) =>
@@ -267,8 +252,6 @@ function typeCheck(sources: Source[]): void {
   );
 }
 
-/** The outputs of `sources` that .gitattributes does not mark linguist-generated, so GitHub
- * would count them as JavaScript. */
 function unmarked(sources: Source[]): string[] {
   const out = execFileSync(
     "git",
@@ -280,7 +263,6 @@ function unmarked(sources: Source[]): string[] {
     .filter((path) => !out.includes(`${path}: linguist-generated: set\n`));
 }
 
-/** `mode` over the sources named in `only` (repository paths), or every source. */
 function main(mode: string | undefined, only: string[]): number {
   const sources =
     only.length === 0 ? SOURCES : SOURCES.filter((source) => only.includes(source.ts));
@@ -318,6 +300,7 @@ function main(mode: string | undefined, only: string[]): number {
     try {
       committed = readFileSync(target, "utf8");
     } catch {
+      // A missing output is stale.
       // A missing output is stale.
     }
     if (committed === js) continue;

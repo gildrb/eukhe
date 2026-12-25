@@ -15,7 +15,6 @@ pub const SESSION_LEASE_OWNER_ID_ENV: &str = "EUKHE_INTERNAL_SESSION_LEASE_OWNER
 struct LeaseOwner {
   version: u32,
   token: String,
-  /// The holder: its pid and start identity (`pid`, `processStartId`).
   #[serde(flatten)]
   process: ProcessIdentity,
   #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -24,25 +23,16 @@ struct LeaseOwner {
   created_at: String,
 }
 
-/// Error matching the TS wire shape (`session_already_active`): `Display`
-/// keeps the TS message byte-identical; the user-facing rendering lives in
-/// [`crate::hold_refusal`] (the TS/Rust co-existence refusal).
 #[derive(Debug, thiserror::Error)]
 #[error("Session is already active in {owner}: {session_path}")]
 pub struct SessionAlreadyActiveError {
   pub session_path: String,
   pub active_session_id: Option<String>,
   pub owner: String,
-  /// The live holder's pid (the error is raised only against a live
-  /// owner): what the refusal's holder classification resolves into a
-  /// product flavor (this Rust build vs the TypeScript product).
   pub holder_pid: Option<u32>,
 }
 
 impl SessionAlreadyActiveError {
-  /// The typed wire info for the refusal (`session_already_active`, the
-  /// TS `serializeDaemonError` shape): the raw fields a client renders
-  /// or acts on itself, carried beside the user-facing refusal text.
   #[must_use]
   pub fn error_info(&self) -> eukhe_types::daemon::DaemonErrorInfo {
     eukhe_types::daemon::DaemonErrorInfo::SessionAlreadyActive {
@@ -57,8 +47,6 @@ impl SessionAlreadyActiveError {
       active_session_id: owner
         .and_then(|o| o.active_session_id.clone())
         .filter(|id| !id.is_empty()),
-      // An owner without a session id is still identifiable by its
-      // pid (the descriptive session-open error surfaces it).
       owner: owner
         .and_then(|o| o.active_session_id.clone())
         .filter(|id| !id.is_empty())
@@ -79,20 +67,12 @@ pub fn canonical_session_path(path: &Path) -> PathBuf {
   }
 }
 
-/// `proc:<starttime>` start identity (TS `getProcessStartId`); shared with
-/// eukhe-core through `eukhe_types::platform`.
 #[must_use]
 pub fn get_process_start_id(pid: u32) -> Option<String> {
   eukhe_types::platform::process::process_start_id(pid)
 }
 
-/// True only for a process that is actually running: zombies do not count.
-/// Errors when the platform cannot answer (the caller treats an unverifiable
-/// owner as alive rather than reclaiming its lease).
-///
 /// # Errors
-///
-/// Returns an error when the platform cannot answer the liveness check.
 pub fn is_process_alive(pid: u32) -> anyhow::Result<bool> {
   eukhe_types::platform::process::is_process_alive(pid)
 }
@@ -142,18 +122,10 @@ fn ensure_reclaimable(directory: &Path, canonical: &Path) -> Result<()> {
   Ok(())
 }
 
-/// The holder of a lease touches its `owner.json` this often, so a reader
-/// that cannot verify the owner's identity can still see that it runs.
 const OWNER_REFRESH: Duration = Duration::from_secs(60);
 
-/// An owner whose identity a reader cannot verify keeps its lease only
-/// while its `owner.json` is younger than this: five missed refreshes.
 const UNVERIFIED_OWNER_STALE_AFTER: Duration = Duration::from_secs(5 * OWNER_REFRESH.as_secs());
 
-/// Whether the lease in `directory` may be taken over: no owner, a dead
-/// owner (or a pid with another start identity), or an owner whose start
-/// identity was not recorded or cannot be read now - a recycled pid would
-/// look the same - and whose `owner.json` the holder stopped refreshing.
 fn lease_reclaimable(directory: &Path, owner: Option<&LeaseOwner>) -> bool {
   let Some(owner) = owner else {
     return true;
@@ -168,10 +140,6 @@ fn lease_reclaimable(directory: &Path, owner: Option<&LeaseOwner>) -> bool {
       .is_some_and(|age| age > UNVERIFIED_OWNER_STALE_AFTER)
 }
 
-/// Whether a failed candidate-onto-lease-directory rename means the lease
-/// directory already exists (TS `isRenameTargetContention`): renaming onto
-/// an existing directory raises EEXIST/ENOTEMPTY. EBUSY and permission
-/// failures are never contention - they must propagate.
 fn is_rename_target_contention(error: &std::io::Error) -> bool {
   matches!(
     error.kind(),
@@ -190,47 +158,22 @@ fn reclaim_stale(directory: &Path) -> bool {
       let _ = fs::remove_dir_all(&stale);
       true
     }
-    // The lease path is already free: nothing to reclaim.
     Err(error) => error.kind() == std::io::ErrorKind::NotFound,
   }
 }
 
-/// A guard older than this is stale and gets reclaimed (TS `stale: 5000`).
 const STALE_GUARD_AFTER: Duration = Duration::from_secs(5);
 
-/// Attempts before a fast guard acquisition surfaces its failure: the TS
-/// `withLeaseGuard` budget of 100 retries at ~12ms.
 const FAST_GUARD_ATTEMPTS: u32 = 100;
 
-/// Wait past the stale window, covering the retry cadence between a
-/// stale reclaim and the next acquisition attempt.
 const THROUGH_STALE_SLACK: Duration = Duration::from_millis(500);
 
-/// How long a guard acquisition waits for a foreign holder.
 #[derive(Clone, Copy)]
 enum GuardWait {
-  /// The fast budget. The release path holds the guard only for its own
-  /// sub-millisecond bookkeeping, so a guard that stays busy for longer
-  /// belongs to a genuinely stuck peer and surfaces as a failure instead
-  /// of stalling the caller.
   Fast,
-  /// Outlast the stale window: a holder killed mid-mutation (kill -9)
-  /// can never release its guard, so an acquisition on the create/open
-  /// path must survive until the stale reclaim instead of failing
-  /// while the reclaim is still seconds away.
   ThroughStale,
 }
 
-/// Serialize lease-directory mutations with a guard directory lock.
-///
-/// The guard is a bare `<lease>.guard` directory: TS (`proper-lockfile`)
-/// reclaims a foreign guard by rmdir, so it must stay empty on every
-/// platform. The holder removes it when the action ends; a holder that
-/// dies mid-action leaves it behind, and only the `STALE_GUARD_AFTER`
-/// mtime window reclaims it (a bare guard carries no holder identity to
-/// consult). `GuardWait` picks whether an acquisition outlives that
-/// window - a fresh guard of a dead holder blocks a session open forever
-/// if the open gives up first.
 fn with_lease_guard<T>(
   directory: &Path,
   wait: GuardWait,
@@ -287,19 +230,13 @@ fn with_lease_guard<T>(
   result
 }
 
-/// A held session lease; release removes the directory when still owned.
 #[derive(Debug)]
 pub struct SessionLease {
   pub session_path: PathBuf,
-  /// The path form the holder opened the file by: the process's window
-  /// and scan caches key the file by it, so the release flushes both
-  /// under it (`session_path` is the canonical identity; a symlinked
-  /// sessions dir or macOS `/var` makes the two differ).
   opened_path: PathBuf,
   directory: PathBuf,
   token: String,
   released: std::sync::atomic::AtomicBool,
-  /// Dropping this sender stops the thread that refreshes `owner.json`.
   refresh_stop: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
@@ -333,27 +270,12 @@ impl Drop for SessionLease {
   }
 }
 
-/// The live owner of a session file's runtime lease, when one exists: the
-/// process identity another supervisor — or a surviving worker of any
-/// daemon sharing this agent dir — would collide with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveLeaseOwner {
   pub pid: u32,
-  /// The owner's recorded active session id, when it carries one (the TS
-  /// product and this port both stamp it): the holder identity the
-  /// session-hold refusal names.
   pub active_session_id: Option<String>,
 }
 
-/// Whether a live process holds the session file's runtime lease: read the
-/// shared `session-leases` ownership record (never acquiring, never
-/// reclaiming) and keep only a provably-live owner. The lease table is the
-/// one cross-daemon ownership record a shared agent dir offers, so the
-/// automatic revival paths (boot adoption, the scheduled-work re-arm)
-/// probe it before spawning a rival worker over a file another daemon's
-/// worker already serves — one owning daemon. A dead owner, a missing
-/// record, or an unreadable one answers `None` (a stale record is not
-/// live ownership).
 #[must_use]
 pub fn live_lease_owner(agent_dir: &Path, session_path: &Path) -> Option<LiveLeaseOwner> {
   let directory = lease_directory(agent_dir, session_path);
@@ -367,15 +289,7 @@ pub fn live_lease_owner(agent_dir: &Path, session_path: &Path) -> Option<LiveLea
   })
 }
 
-/// Acquire the lease for one session file. Returns `None` when leases are
-/// disabled (default) or `session_path` is empty.
-///
 /// # Errors
-///
-/// Returns an error when the runtime acquire fails (another live owner
-/// holds the lease, the lease guard stays busy past its wait budget, or
-/// the lease directory or owner files cannot be created); the `Ok(None)`
-/// answers never error.
 pub fn acquire_session_lease(
   session_path: Option<&Path>,
   agent_dir: &Path,
@@ -389,18 +303,7 @@ pub fn acquire_session_lease(
   acquire_runtime_session_lease(session_path, agent_dir).map(Some)
 }
 
-/// Acquire mandatory runtime ownership before opening or writing a session.
-/// The runtime acquire the daemon's workers use (ungated by the test
-/// env flag): the CLI print-mode guard shares it so a resume either
-/// atomically owns the file's runtime lease or answers the refusal -
-/// no observe-then-open window for a second writer.
-///
 /// # Errors
-///
-/// Returns an error when another live owner already holds the lease
-/// (`SessionAlreadyActiveError`), when the lease guard stays busy past
-/// its wait budget, or when the lease directory or owner files cannot be
-/// created.
 pub fn acquire_runtime_session_lease(
   session_path: &Path,
   agent_dir: &Path,
@@ -503,11 +406,6 @@ pub fn acquire_runtime_session_lease(
   })
 }
 
-/// The boot sweep of `<agent-dir>/session-leases`: reclaim every lease
-/// directory whose owner is provably dead (or missing), under the same
-/// guard and liveness rule the acquire path uses, and remove leftover
-/// `.lock.stale-*` directories of interrupted reclaims. A live owner and an
-/// unreadable owner record keep their lease. Returns the removal count.
 pub(crate) fn reclaim_dead_owner_leases(agent_dir: &Path) -> usize {
   let root = agent_dir.join("session-leases");
   let Ok(entries) = fs::read_dir(&root) else {

@@ -1,7 +1,3 @@
-# eukhe: the proof of LAW stop_think_notes
-#
-# PROOF: the cap test is rewritten with its premise; the ladder computes.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/stop.bend as Stop

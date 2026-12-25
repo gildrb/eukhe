@@ -26,9 +26,6 @@ fn spawn_daemon(socket: &Path, agent_dir: &Path) -> Daemon {
   Daemon::spawn_bound(&mut command, socket, Duration::from_secs(15))
 }
 
-/// Open a session file as a live daemon worker (create with sessionPath),
-/// so the print path's guard has an active session to find. Returns the
-/// worker's active session id.
 fn make_session_active(socket: &Path, session_path: &Path, cwd: &Path) -> String {
   let stream = eukhe_types::platform::transport::connect_std(socket).expect("connect daemon");
   let write_half = stream.try_clone().expect("clone");
@@ -92,8 +89,6 @@ fn run_print(args: &[&str], env: &[(String, String)]) -> (String, String, i32) {
   )
 }
 
-/// `-c` refuses an active session with the exact TS error; a fresh daemon
-/// (no live worker) still continues the most recent session.
 #[test]
 fn print_continue_refuses_an_active_daemon_session() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -115,7 +110,6 @@ fn print_continue_refuses_an_active_daemon_session() {
     ),
   ];
 
-  // One persisted print session for the work cwd.
   let (stdout, stderr, code) = run_print(
     &[
       "-p",
@@ -136,7 +130,6 @@ fn print_continue_refuses_an_active_daemon_session() {
   assert_eq!(session_files.len(), 1, "one persisted session");
   let session_path = session_files[0].clone();
 
-  // With no daemon running, -c continues the saved session.
   let (stdout, stderr, code) = run_print(
     &[
       "-p",
@@ -150,8 +143,6 @@ fn print_continue_refuses_an_active_daemon_session() {
   assert_eq!(code, 0, "stderr: {stderr}");
   assert_eq!(stdout, "first turn\n");
 
-  // A live daemon worker hosting the file makes -c refuse it with the
-  // exact TS `SessionAlreadyActiveError` message.
   let _daemon = spawn_daemon(&socket, &agent_dir);
   let active_session_id = make_session_active(&socket, &session_path, &work);
   let (stdout, stderr, code) = run_print(
@@ -166,8 +157,6 @@ fn print_continue_refuses_an_active_daemon_session() {
   );
   assert_eq!(code, 1);
   assert!(stdout.is_empty(), "stdout: {stdout}");
-  // The descriptive refusal (operator-directed): the TS-identical first
-  // line, then the holder's identity and the next steps.
   let first_line = format!(
     "Error: Session is already active in {active_session_id}: {}\n",
     session_path.canonicalize().expect("canonical").display()
@@ -191,7 +180,6 @@ fn print_continue_refuses_an_active_daemon_session() {
     "the refusal names the unlock condition: {stderr}"
   );
 
-  // The same guard applies to --resume of the active file.
   let (stdout, stderr, code) = run_print(
     &[
       "-p",
@@ -211,14 +199,6 @@ fn print_continue_refuses_an_active_daemon_session() {
   );
 }
 
-/// A session held by a live FOREIGN lease holder -- this test process
-/// stands in for the other product's holder on the shared session store --
-/// refuses `--resume` with the session-hold refusal. No daemon runs: the
-/// roster probe has nothing to answer, and the guard's lease probe is what
-/// must catch a holder no roster of this product's daemon can see. A
-/// durable session is leased on its storage directory (a legacy
-/// `<id>.jsonl` opens as the sibling `<id>/` storage), so the holder takes
-/// that lease; the guard runs before the legacy file is imported.
 #[test]
 fn print_resume_refuses_a_foreign_lease_holder() {
   let dir = tempfile::TempDir::new().expect("temp dir");

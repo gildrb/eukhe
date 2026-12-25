@@ -5,9 +5,6 @@ use crate::quirks::tests::catalog;
 use crate::quirks::{QuirksError, Rulebook};
 use crate::types::{Api, Model, ModelCostRates, ProviderId, Usage, UsageCost};
 
-/// The service tiers that the oracle prices: no tier, each tier of
-/// [`eukhe_types::ai::ServiceTier`], `fast` (a response value of the `OpenAI`
-/// Responses API) and a tier that no API knows.
 const TIERS: [Option<&str>; 8] = [
   None,
   Some("auto"),
@@ -19,11 +16,6 @@ const TIERS: [Option<&str>; 8] = [
   Some("unknown"),
 ];
 
-/// The cost that the former code gave `usage` (already priced by
-/// [`calculate_cost`]) served at `service_tier`: the Responses copy for
-/// every `openai-responses` model and for the `openai-completions` models of
-/// the `openai` provider, the Codex copy for the `openai-codex-responses`
-/// models, no tier price for any other model.
 fn former_tier_cost(model: &Model, usage: &Usage, service_tier: Option<&str>) -> UsageCost {
   let responses = model.api.as_str() == "openai-responses"
     || (model.api.as_str() == "openai-completions" && model.provider.as_str() == "openai");
@@ -50,7 +42,6 @@ fn former_tier_cost(model: &Model, usage: &Usage, service_tier: Option<&str>) ->
   cost
 }
 
-/// `model` with the provider `provider` and the wire API `api`.
 fn served_as(model: &Model, provider: &str, api: &str) -> Model {
   Model {
     provider: ProviderId::parse(provider),
@@ -59,14 +50,6 @@ fn served_as(model: &Model, provider: &str, api: &str) -> Model {
   }
 }
 
-/// Every model of the compiled catalog of a wire API that prices service
-/// tiers (and Azure, which never did), the `openai` models served over
-/// `openai-completions` (a custom model: the catalog has none) and one
-/// gateway over `openai-completions`, at every tier of [`TIERS`]: the
-/// table changes only the cost of the models of the providers other than
-/// `openai` over `openai-responses`, at `flex`, `priority` and `fast`.
-/// Those providers do not sell the `OpenAI` tier prices (the request gate
-/// of the `service_tiers` table sends them no tier).
 #[test]
 fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
   let apis = [
@@ -120,6 +103,7 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
     ("meta", 5),
     ("opencode", 29),
     ("opencode-go", 6),
+    ("stencil", 6),
     ("xai", 4),
   ];
   let expected: BTreeMap<_, _> = changed
@@ -131,10 +115,6 @@ fn the_tier_prices_change_only_the_providers_that_do_not_sell_them() {
   assert_eq!(differences, expected);
 }
 
-/// The [`calculate_cost`] that the `cache_write_1h_prices` table replaced,
-/// kept here only as an oracle, with the rate of a 1h cache write as
-/// `long_write_rate` of the selected rates: the former code billed every
-/// 1h cache write at 2x the input rate.
 #[allow(clippy::cast_precision_loss)] // Token counts are JS numbers: far below 2^53.
 fn former_calculate_cost(
   model: &Model,
@@ -167,12 +147,6 @@ fn former_calculate_cost(
   result
 }
 
-/// Every model of the compiled catalog of a wire API that reports 1h
-/// cache writes (`anthropic-messages`, `bedrock-converse-stream`), with
-/// and without 1h writes: every Claude model (Anthropic's price, which
-/// Bedrock and the gateways that resell Claude at Anthropic's list rates
-/// charge too) keeps its cost; the other models that change bill their 1h
-/// writes at their own cache write rate.
 #[test]
 fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
   let apis = ["anthropic-messages", "bedrock-converse-stream"];
@@ -216,16 +190,12 @@ fn only_claude_models_keep_the_1h_cache_write_price_of_anthropic() {
   assert_eq!(differences, expected);
 }
 
-/// A rulebook with only `section` beside the required tables.
 fn rulebook_with(section: &str) -> Result<Rulebook, Vec<QuirksError>> {
   Rulebook::from_json(&format!(
     r#"{{ "families": [], "hosts": [], "rules": [], {section} }}"#
   ))
 }
 
-/// Two rows that price one tier of one provider, API and model, a
-/// negative multiplier and a name rule that is not one: each table does
-/// not load.
 #[test]
 fn a_price_table_that_is_not_one_price_per_key_does_not_load() {
   let errors: Vec<String> = [

@@ -1,22 +1,3 @@
-//! Spawns: every child is a node of the agent tree
-//! (requirements T1-T16 of `spec/README.md`).
-//!
-//! - `rlm.split` admits a split of this session's crown and spawns both
-//!   children, each in its own copy-on-write workspace over its scope.
-//! - `rlm.run` (`rlm.spawn`) asks a read-only help leaf in the shared
-//!   workspace; with a `node` kwarg it spawns a node of a crown the caller
-//!   keeps itself (a workflow's batch).
-//! - Main's `worker_assign` creates a tree root; multiple workers may run
-//!   concurrently over the shared workspace.
-//! - `rlm.tree_facts` serves a caller that keeps its own crown.
-//!
-//! The compiled core decides each admission
-//! (`eukhe_bend::rules::agent_tree::step`) in the commit that creates the
-//! child tasks, their registry rows and their budget carves: a refusal
-//! admits nothing. A child the core gives a limit is carved that limit
-//! out of this session's account ([`super::budget`]); its unspent part
-//! returns when it settles.
-
 use std::borrow::Cow;
 use std::sync::{Arc, Mutex, PoisonError};
 
@@ -63,7 +44,6 @@ use crate::kernel::rlm_runtime::{
 pub(super) const NO_SPAWN_RUNTIME: &str =
   "rlm.spawn requires a daemon-backed session: this session has no RLM child runtime";
 
-/// The kwargs every spawn takes.
 const SPAWN_KEYS: [&str; 8] = [
   "name",
   "model",
@@ -75,28 +55,18 @@ const SPAWN_KEYS: [&str; 8] = [
   "phase",
 ];
 
-/// Validated spawn kwargs.
 #[derive(Default)]
 pub(super) struct SpawnKwargs {
   pub(super) name: Option<String>,
   pub(super) model: Option<String>,
   pub(super) thinking: Option<String>,
-  /// The roster label; `None`: derived from the prompt.
   pub(super) label: Option<String>,
-  /// The workflow phase the child serves.
   pub(super) phase: Option<String>,
   pub(super) report: ReportMode,
-  /// The budget the spawn names (`budget`): a help leaf's limit, or a
-  /// node of a caller's crown carved that budget; a split child's limit
-  /// is the core's.
   pub(super) budget: Option<BudgetLimits>,
-  /// The checks the child's task starts with, this parent their owner
-  /// (`accept`, `accept_intent`, `accept_returns`); `None`: no checks.
   pub(super) accept: Option<AcceptanceSeed>,
 }
 
-/// Validate `kwargs` of `operation`, which takes the common keys and
-/// `more`. Name, model and thinking normalize through the pure helpers.
 fn spawn_kwargs(
   kwargs: &Map<String, Value>,
   operation: &str,
@@ -153,7 +123,6 @@ fn spawn_kwargs(
   })
 }
 
-/// A node of a crown its spawner keeps itself (`node` of `rlm.run`).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct NodeKwarg {
@@ -189,17 +158,12 @@ impl NodeKwarg {
   }
 }
 
-/// One validated spawn.
 pub(super) struct SpawnSpec {
   pub(super) prompt: String,
   pub(super) kwargs: SpawnKwargs,
-  /// More details of the task prompt's row (`userMessages`, `note`).
   pub(super) details: Option<Map<String, Value>>,
-  /// Main's user entries the prompt hands over (their images go along).
   pub(super) user_entries: Vec<u64>,
-  /// The child is a worker of a main session.
   pub(super) worker: bool,
-  /// The items of the child's work list (a split half's `items`).
   pub(super) items: Vec<String>,
 }
 
@@ -221,24 +185,17 @@ impl SpawnSpec {
   }
 }
 
-/// What a spawn is in the tree.
 pub(super) enum Admission {
-  /// One read-only help leaf of this session's crown.
   Help,
-  /// A split of this session's crown: the specs are left, then right.
   Split(SplitRequest),
-  /// A node of a crown the caller keeps.
   External(TreeSpawn),
 }
 
-/// The children an admission places, with their carves, and the crown
-/// that holds them (`None`: this session's crown does not change).
 struct Placed {
   children: Vec<(TreeSpawn, Option<BudgetLimits>)>,
   local: Option<Local>,
 }
 
-/// The crown of a session at `place` before its first split or help.
 fn open_local(place: &TreePlace, report: Option<&BudgetReport>) -> Local {
   let dimension = report.and_then(|report| tree::dimension(&report.limits));
   let limit = report
@@ -249,25 +206,18 @@ fn open_local(place: &TreePlace, report: Option<&BudgetReport>) -> Local {
   Local::open(place, limit, dimension)
 }
 
-/// The facts a spawn's decision reads, gathered before its commit.
 struct Gathered {
   place: Option<TreePlace>,
   report: Option<BudgetReport>,
   keep: BudgetAmounts,
-  /// Unix ms.
   now: u64,
 }
 
-/// The place of a session in the tree; one outside it is refused with
-/// the tree's own error.
 fn place_of(place: Option<&TreePlace>) -> Result<&TreePlace, String> {
   place.ok_or_else(|| tree::OUTSIDE_TREE.to_owned())
 }
 
 impl Gathered {
-  /// The carve of a child the core gave `limit` up to `deadline`;
-  /// `named`: the spawn's own budget, carved when the crown is
-  /// unlimited.
   fn carve(
     &self,
     local: &Local,
@@ -290,7 +240,6 @@ impl Gathered {
   }
 }
 
-/// The place of child `dir` of a session at `place`.
 fn child_place(place: &TreePlace, dir: Dir, half: &Half) -> TreePlace {
   let (role, step) = if dir == Dir::Left {
     (TreeRole::Left, 'L')
@@ -305,10 +254,6 @@ fn child_place(place: &TreePlace, dir: Dir, half: &Half) -> TreePlace {
   }
 }
 
-/// Place the children `admission` spawns: the core's decision on this
-/// session's crown `local` (opened at the session's place when it has
-/// none yet), and each child's place and carve. Only a single-child
-/// admission may name a budget; the core sets both limits of a split.
 fn place_children(
   admission: &Admission,
   local: Option<&Local>,
@@ -380,11 +325,6 @@ fn place_children(
   }
 }
 
-/// Admit `specs` as `eukhe.rlm.child` tasks of the calling tool's
-/// conversation as `admission` places them, in one commit with their
-/// registry rows, the crown that holds them and their carves; then wait
-/// for each task's `spawn` phase to create its child. Names are unique
-/// among the conversation's live children.
 pub(super) async fn admit_spawns(
   children: &Arc<Children>,
   api: Option<&Arc<dyn ToolExecutionApi>>,
@@ -399,8 +339,6 @@ pub(super) async fn admit_spawns(
   };
   let harness = children.harness.require()?;
   let conversation_id = api.conversation_id();
-  // The runtime bound (`set_rlm_max_depth`) of the calling conversation
-  // overrides the configured one; the child inherits it.
   let max_depth = read_max_depth_override(&harness, conversation_id, &cx())
     .await?
     .unwrap_or(children.services.rlm_max_depth);
@@ -416,10 +354,7 @@ pub(super) async fn admit_spawns(
   let task = children.task.as_definition_ref();
   let parent_session_id = children.services.parent_session_id.clone();
   let started_at = now_ms();
-  // What the commit carved out of this session's budget: it returns
-  // when the commit does not land.
   let carved = Arc::new(Mutex::new(Vec::new()));
-  // Keep the original crown for rollback if no child starts.
   let taken = Arc::clone(&carved);
   let committed = api
     .commit(
@@ -530,10 +465,6 @@ pub(super) async fn admit_spawns(
         if let Some(local) = &local {
           tree::tx_put_local(&tx, conversation_id, local).await?;
         }
-        // Each carve leaves the account here, all of them or none,
-        // before the commit that starts the children: a refusal
-        // admits nothing, and no child starts without its carve on
-        // disk.
         let allotted = allot(&gate, allotments).await?;
         *taken.lock().unwrap_or_else(PoisonError::into_inner) = allotted;
         Ok((task_ids, previous))
@@ -544,8 +475,6 @@ pub(super) async fn admit_spawns(
   let (task_ids, previous) = match committed {
     Ok(admitted) => admitted,
     Err(error) => {
-      // No child was admitted: what the commit carved returns now
-      // (after a failure here, at this session's next open).
       return_carves(children, &carved, "a spawn that was not admitted").await;
       return Err(anyhow!("{error}"));
     }
@@ -588,11 +517,6 @@ pub(super) async fn admit_spawns(
   ))
 }
 
-/// Roll an admission whose every child failed to start: the rows become
-/// tombstones, the crown returns to its pre-admission state, and the
-/// carves return to the session's budget. Best effort: a failure here is
-/// logged, never surfaced over the spawn failures the model already
-/// reads.
 async fn rollback_admission(
   harness: &Harness,
   children: &Children,
@@ -642,8 +566,6 @@ async fn return_carves(children: &Children, carved: &Mutex<Vec<String>>, reason:
   }
 }
 
-/// `rlm.spawn`: a read-only help leaf of this session's node, or (with
-/// `node`) a node of a crown the caller keeps.
 pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   const OPERATION: &str = "rlm.spawn";
   let Some(prompt) = call.data.get("prompt").and_then(Value::as_str) else {
@@ -675,7 +597,6 @@ pub(super) async fn run(children: Arc<Children>, call: HostCall) -> anyhow::Resu
   Ok(serde_json::to_value(&handle)?)
 }
 
-/// The paths of a split half's or own scope.
 fn scope_paths(items: &[Value], what: &str) -> anyhow::Result<Vec<String>> {
   items
     .iter()
@@ -688,8 +609,6 @@ fn scope_paths(items: &[Value], what: &str) -> anyhow::Result<Vec<String>> {
     .collect()
 }
 
-/// The items of a task's work list (`items` of a split half, a spawn or
-/// a worker's task): distinct non-empty ids.
 pub(super) fn item_list(value: Option<&Value>, operation: &str) -> anyhow::Result<Vec<String>> {
   let items = list_argument(value, || {
     anyhow!("{operation} items must be a list of item ids")
@@ -712,8 +631,6 @@ pub(super) fn item_list(value: Option<&Value>, operation: &str) -> anyhow::Resul
   Ok(ids)
 }
 
-/// One half of `rlm.split`: `{scope, task, items?, name?, model?,
-/// thinking?, label?, accept?, ...}`.
 fn half_spec(data: &Value, side: &str) -> anyhow::Result<(Vec<String>, SpawnSpec)> {
   let operation = format!("rlm.split {side}");
   let Some(half) = data.get(side).and_then(Value::as_object) else {
@@ -734,10 +651,6 @@ fn half_spec(data: &Value, side: &str) -> anyhow::Result<(Vec<String>, SpawnSpec
   Ok((scope, spec))
 }
 
-/// `rlm.split`: split this session's node into two children, each over
-/// its scope in its own workspace; `own` (default: the rest of the scope)
-/// stays this session's, `hold` (default: two worst-case requests or a
-/// tenth of the room) stays free for it.
 pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let data = &call.data;
   let (left, left_spec) = half_spec(data, "left")?;
@@ -767,12 +680,6 @@ pub(super) async fn split(children: Arc<Children>, call: HostCall) -> anyhow::Re
   Ok(json!({ "left": left, "right": right }))
 }
 
-/// Show the user, once, that a spawn the model asked for failed
-/// (`operation`: `rlm.split` or `rlm.spawn`): a display-only row in the
-/// calling conversation, placed at its next boundary, while the model reads
-/// the error as the tool's result and decides what to do. The row's request
-/// id is the tool call's, so a replayed call shows no second row. A closing
-/// session takes none; a row that cannot be written is logged.
 #[tracing::instrument(skip_all, fields(operation = %operation))]
 pub(super) async fn show_spawn_failure(
   children: &Children,
@@ -816,11 +723,6 @@ pub(super) async fn show_spawn_failure(
   }
 }
 
-// ---------------------------------------------------------------------------
-// rlm.tree_facts
-// ---------------------------------------------------------------------------
-
-/// This session's crown as committed, or opened at its place.
 async fn session_local(
   children: &Children,
   harness: &Harness,
@@ -834,7 +736,6 @@ async fn session_local(
   )
 }
 
-/// An amount of `dimension` as the `budget` kwarg names it.
 #[expect(
   clippy::cast_precision_loss,
   reason = "micro-dollars below 2^53 convert exactly"
@@ -849,8 +750,6 @@ fn budget_kwarg(dimension: BudgetDimension, amount: u64) -> Value {
   }
 }
 
-/// `rlm.tree_facts`: this session's write scope and path, what it may
-/// still spend (as a `budget` kwarg), and its deadline.
 pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyhow::Result<Value> {
   let harness = children.harness.require()?;
   let local = session_local(&children, &harness, conversation_of(&call)).await?;
@@ -869,12 +768,6 @@ pub(super) async fn tree_facts(children: Arc<Children>, call: HostCall) -> anyho
   }))
 }
 
-// ---------------------------------------------------------------------------
-// checks, names, admission waits
-// ---------------------------------------------------------------------------
-
-/// The keys a check of `kind` takes (the `CheckSpec` wire shape); `None`
-/// for a kind that is no check.
 fn check_keys(kind: &str) -> Option<&'static [&'static str]> {
   const CHECK_KEYS: &[(&str, &[&str])] = &[
     (
@@ -891,9 +784,6 @@ fn check_keys(kind: &str) -> Option<&'static [&'static str]> {
     .map(|(_, keys)| *keys)
 }
 
-/// One check of `accept`: a `CheckSpec` object. A kernel's `snake_case`
-/// `timeout_ms` reads as the wire's `timeoutMs`; an unknown key, an
-/// unknown kind, or a check with no command or condition is refused.
 fn spawn_check(index: usize, item: &Value, operation: &str) -> anyhow::Result<CheckSpec> {
   let what = format!("{operation} accept[{index}]");
   let Value::Object(fields) = item else {
@@ -937,10 +827,6 @@ fn spawn_check(index: usize, item: &Value, operation: &str) -> anyhow::Result<Ch
   Ok(check)
 }
 
-/// The checks `accept` (a list of `CheckSpec` objects), `accept_intent`
-/// (whether the intent check joins them; default true) and
-/// `accept_returns` (the most returns in a row to the child's worker)
-/// give the child's task; `None` without `accept`.
 fn spawn_acceptance(
   kwargs: &Map<String, Value>,
   operation: &str,
@@ -978,14 +864,11 @@ fn spawn_acceptance(
   }
   Ok(Some(seed))
 }
-/// The spawn-name-unavailability error (TS
-/// `formatAgentSessionNameUnavailable`).
 pub(super) fn spawn_name_unavailable(name: &str, depth: u32) -> String {
   format!(
         "Agent name \"{name}\" is unavailable: an agent of that name already exists at depth {depth} under this parent"
     )
 }
-/// The message of a terminal child task that left no admitted child.
 fn admission_failure(task_id: TaskId, state: &TaskState) -> Option<anyhow::Error> {
   let TaskState::Terminal { outcome } = state else {
     return None;
@@ -1001,8 +884,6 @@ fn admission_failure(task_id: TaskId, state: &TaskState) -> Option<anyhow::Error
   }
 }
 
-/// Wait until the `spawn` phase of `task_id` admitted its child (the row
-/// leaves `spawning`) or the task ended without one.
 pub(super) async fn wait_for_admission(
   harness: &Harness,
   conversation_id: ConversationId,
@@ -1036,7 +917,6 @@ pub(super) async fn wait_for_admission(
   outcome
 }
 
-/// Present-but-non-string kwargs fail like the TS normalizers do.
 fn optional_string_kwarg<'a>(
   kwargs: &'a Map<String, Value>,
   key: &str,

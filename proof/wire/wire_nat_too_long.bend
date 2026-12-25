@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW wire_nat_too_long
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/base.bend as LawsBase
@@ -24,7 +22,6 @@ def wn_le_zero(p: Nat, h: {Nat.is_le(p, 0n) == True{} : Bool}) -> {p == 0n : Nat
     case 1n+q:
       LLogicLogic.absurd({1n+q == 0n : Nat}, h)
 
-# a <= 1 + b and not a <= b: a is 1 + b
 def wn_le_last(a: Nat, b: Nat, h1: {Nat.is_le(a, 1n+b) == True{} : Bool}, h2: {Nat.is_le(a, b) == False{} : Bool})
   -> {a == 1n+b : Nat}:
   match a b:
@@ -56,7 +53,6 @@ def wn_f2h(b: Bool, +u: List<&2, Nat>, +e2: Nat, +d: Nat, +x: String,
       %Equal.sym(Wr.Tok, Wr.tok(Wr.dchar(d)), Wr.Dig{d}, LWire.wn_tok_dig(d, hd)) : {LLogicWire.wo_end((_, x), e2 <> u) == Wr.Bad{} : Wr.Dec<Nat>}
       {==}
 
-# a canonical list of more than 14 digits: the decoder refuses it
 def wn_f2(t: List<&2, Nat>, +d: Nat, +x: String, +c: {LLogicBool.wn_okc(t, d) == True{} : Bool})
   -> {Nat.is_le(List.length(&2, Nat, d <> t), 14n) == False{} : Bool}
   -> {LLogicWire.wo_first(LLogicWire.wo_peek(LLogicString.wn_emit(d <> t, x))) == Wr.Bad{} : Wr.Dec<Nat>}:

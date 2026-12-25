@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW quirks_verdict_clash
-# Induction on the rules and the index (QV.qv.clash): at rule i, the clash
-# scan's hit is a rule p places in, p > i, that clashes (QV.qv.cg_some);
-# from index 0 the hit is p itself.
-
 import Base
 import ../../bend/infer.bend as If
 import ../../laws/quirks.bend as Quirks

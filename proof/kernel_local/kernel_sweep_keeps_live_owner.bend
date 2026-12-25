@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW kernel_sweep_keeps_live_owner
-#
-# Induction on the files and the index together: past the head, the
-# index steps down on both lists; at the head, the file is the live
-# owner's (Some is injective), so its verdict computes to keep for every
-# kind; no file: the premise is None == Some.
-
 import Base
 import ../../bend/kernel_local.bend as KL
 import ../../laws/kernel_local.bend as KernelLocal

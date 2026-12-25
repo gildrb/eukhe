@@ -11,36 +11,24 @@ use eukhe_shell::{End, Shell, Sink, Steps, Stream};
 use eukhe_types::path_policy::PathPolicy;
 use tokio::sync::mpsc;
 
-/// The benchmark entrypoint; the model never chooses the command.
 pub(crate) const SCRIPT: &str = "bash autoresearch.sh";
 
-/// The harness file in the repository root.
 pub(crate) const HARNESS: &str = "autoresearch.sh";
 
-/// The exit code a run that hit its timeout reports (as `timeout(1)`).
 pub(crate) const TIMEOUT_EXIT: i32 = 124;
 
-/// What one run needs: the environment of external steps and the path
-/// policy.
 pub(crate) struct RunGate {
   pub(crate) env: HashMap<String, String>,
   pub(crate) paths: PathPolicy,
 }
 
-/// How a run ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum RunEnd {
-  /// The script ended with this exit code.
   Exited(i32),
-  /// The timeout killed the script and every process it started.
   TimedOut,
-  /// A step writes an own path, or the editor refused it: the script
-  /// did not run on from it; the text says which and why.
   Refused(String),
 }
 
-/// The streams of one run: the log file, the bytes of each stream after
-/// its last newline, and the channel of whole lines.
 struct Lines {
   log: Mutex<File>,
   write_failed: Mutex<Option<std::io::Error>>,
@@ -51,7 +39,6 @@ struct Lines {
 impl Lines {
   fn send(&self, bytes: &[u8]) {
     let bytes = bytes.strip_suffix(b"\r").unwrap_or(bytes);
-    // The receiver lives until the run ends: a send fails only after.
     let _ = self
       .sender
       .send(String::from_utf8_lossy(bytes).into_owned());
@@ -89,14 +76,7 @@ impl Sink for Lines {
   }
 }
 
-/// Run the harness in `root` under `gate`, each step through `steps`,
-/// writing its output to `log`; `on_line` gets every whole output line in
-/// order, as it arrives.
-///
 /// # Errors
-///
-/// The log cannot be created or written, the script's task failed, or
-/// `on_line` fails (the run is then stopped).
 pub(crate) async fn run(
   gate: RunGate,
   steps: Arc<impl Steps + Send + 'static>,
@@ -122,11 +102,9 @@ pub(crate) async fn run(
         .await
     })
   };
-  // Kills the script (its process group) if this call is dropped.
   let abort = AbortOnDrop(task.abort_handle());
   let deadline = tokio::time::Instant::now() + timeout;
   let mut task = task;
-  // `None`: the timeout killed the script.
   let ran = loop {
     tokio::select! {
         line = receiver.recv() => {
@@ -139,7 +117,6 @@ pub(crate) async fn run(
     }
   };
   drop(abort);
-  // The lines the script wrote before it ended or was killed.
   while let Ok(line) = receiver.try_recv() {
     on_line(line)?;
   }
@@ -159,7 +136,6 @@ pub(crate) async fn run(
     End::Refused { command, own, .. } => {
       RunEnd::Refused(format!("`{command}` did not run: {own}."))
     }
-    // The editor refused a step (spec I12).
     End::Rejected { command, .. } => RunEnd::Refused(format!(
       "`{command}` did not run: {}.",
       crate::durable::editor_permission::EDITOR_REFUSED

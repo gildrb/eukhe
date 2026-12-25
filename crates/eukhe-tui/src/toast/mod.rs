@@ -3,14 +3,10 @@ use std::time::{Duration, Instant};
 use crate::style::Style;
 use crate::{Line, Span};
 
-/// How long a toast stays on screen before it auto-dismisses.
 pub const TOAST_TTL: Duration = Duration::from_secs(3);
 
-/// How many distinct toasts stack at once (the oldest drop first).
 pub const TOAST_STACK_LIMIT: usize = 3;
 
-/// One ephemeral confirmation: its text, how many times its action
-/// repeated inside the live window, and its expiry.
 #[derive(Debug, Clone)]
 struct Toast {
   text: String,
@@ -28,9 +24,6 @@ impl Toast {
     }
   }
 
-  /// The overlay label: the second and later repeats of the same action
-  /// inside the window read as the count bump ("Copied ... (x3)"), so a
-  /// coalesced repeat still visibly acknowledges every copy.
   fn label(&self) -> String {
     if self.repeats > 1 {
       format!(
@@ -44,30 +37,18 @@ impl Toast {
   }
 }
 
-/// The expiry `TOAST_TTL` out from `now` (an overflow near the monotonic
-/// clock's end lands at `now`, which reads as expired).
 fn expiry(now: Instant) -> Instant {
   now.checked_add(TOAST_TTL).unwrap_or(now)
 }
 
-/// The active toast stack (oldest first, newest last).
 #[derive(Debug, Default)]
 pub struct Toasts {
   entries: Vec<Toast>,
 }
 
 impl Toasts {
-  /// Show a toast. A repeat of an action whose toast is still on screen
-  /// COALESCES into that toast: its TTL resets and its repeat count
-  /// climbs, so three consecutive copies read as one "Copied ... (x3)"
-  /// toast -- never three identical rows stacked. The coalesced toast
-  /// moves to the bottom of the stack (it is the newest action). A
-  /// distinct action keeps its own toast; the stack caps at the limit
-  /// with the oldest dropping first.
   pub fn push(&mut self, text: impl Into<String>) {
     let text = text.into();
-    // Only a still-visible toast coalesces: one whose TTL already
-    // passed starts fresh (the earlier confirmation is gone).
     let now = Instant::now();
     if let Some(index) = self
       .entries
@@ -86,23 +67,17 @@ impl Toasts {
     }
   }
 
-  /// Drop the toasts whose TTL passed at `now`; `true` when any went.
   pub fn prune_expired(&mut self, now: Instant) -> bool {
     let before = self.entries.len();
     self.entries.retain(|toast| toast.expires_at > now);
     before != self.entries.len()
   }
 
-  /// The earliest entry's expiry, active or not: the run loop arms its
-  /// TTL wakeup on this so an idle surface still repaints the overlay
-  /// away (a stale past deadline self-drains -- the prune at that
-  /// iteration empties it).
   #[must_use]
   pub fn next_expiry(&self) -> Option<Instant> {
     self.entries.iter().map(|toast| toast.expires_at).min()
   }
 
-  /// The still-active toasts' labels, oldest first.
   pub fn active(&self, now: Instant) -> Vec<String> {
     self
       .entries
@@ -112,9 +87,6 @@ impl Toasts {
       .collect()
   }
 
-  /// Fast-forward every toast's expiry by `age` (test hook: expiry
-  /// without a wall-clock wait; an expiry already too close to the
-  /// monotonic clock's start lands at `now`, which reads as expired).
   #[cfg(test)]
   pub(crate) fn age_by(&mut self, age: Duration) {
     let now = Instant::now();
@@ -124,9 +96,6 @@ impl Toasts {
   }
 }
 
-/// The toast rows of the live area, oldest first: each toast is a
-/// compact right-aligned pill on its own row. A pill wider than `width`
-/// truncates to it.
 #[must_use]
 pub fn render_toasts(toasts: &[String], width: usize, style: Style) -> Vec<Line> {
   toasts

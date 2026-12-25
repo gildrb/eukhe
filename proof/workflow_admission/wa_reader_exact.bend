@@ -1,5 +1,3 @@
-# eukhe: proof that every accepted prefix has the no-pool spelling.
-
 import Base
 import ../../bend/wire.bend as Wr
 import ../../laws/workflow_admission.bend as Laws

@@ -1,11 +1,3 @@
-# eukhe: the proof of LAW admission_admit_appends
-#
-# PROOF: an admit appends one ticket of its class to the earlier tickets
-# the model's preemption leaves (Ad.preempt.on), which are the laws'
-# table (PC.pac.pre_on); its status is the model's choice, never a grant
-# left to collect, and for a background request never a rejection
-# (paa.ia, paa.bg).
-
 import Base
 import ../../bend/admission.bend as Ad
 import ../../laws/admission.bend as Admission

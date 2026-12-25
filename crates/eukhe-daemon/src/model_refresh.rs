@@ -9,8 +9,6 @@ use crate::worker::{CommandResult, Worker};
 #[cfg(test)]
 const COMMAND: &str = "refresh_models";
 
-/// The providers a `refresh_models` payload names: every signed-in one
-/// when it names none.
 fn selection(payload: &Value) -> ProviderSelection {
   let named: Vec<String> = payload
     .get("providers")
@@ -28,13 +26,10 @@ fn selection(payload: &Value) -> ProviderSelection {
 }
 
 impl Worker {
-  /// `refresh_models`: refresh, join the new models into the session,
-  /// answer the report and the catalog.
   #[tracing::instrument(skip_all)]
   pub(crate) async fn handle_refresh_models(&self, payload: &Value) -> CommandResult {
     let hosted = self.ready_session()?;
     let agent_dir = self.config.agent_dir.clone();
-    // A fresh collection: the credentials as they are now.
     let loaded = eukhe_core::durable::create_models(&agent_dir);
     eukhe_core::durable::budget::wrap_models_with_budget(
       &loaded.models,

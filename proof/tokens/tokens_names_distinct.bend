@@ -1,8 +1,3 @@
-# eukhe: the proof of LAW tokens_names_distinct
-# A reader of the keys (tnd.key: the keys of lightPalette in
-# tokens.stylex.ts) takes every tone's key back to the tone (tnd.inv, by
-# cases), so tones with one key are one tone.
-
 import Base
 import ../../bend/tokens.bend as Tk
 import ../../laws/tokens.bend as Tokens

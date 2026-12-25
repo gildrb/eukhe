@@ -1,5 +1,3 @@
-# eukhe: the proof of LAW core_facts_left_over
-
 import Base
 import ../../bend/ffi_facts.bend as FFx
 import ../../bend/wire.bend as Wr

@@ -9,7 +9,6 @@ use super::title::{generate_title, TitleOutcome, TitleRequest};
 use super::*;
 use crate::settings::cvar::{registry, Set, Sets};
 
-/// The agent dir and the worker binary, or why the test skips.
 fn smoke_env() -> Result<(PathBuf, PathBuf), String> {
   let var = |name: &str| {
     std::env::var_os(name)
@@ -66,7 +65,6 @@ async fn a_local_model_titles_a_session_and_judges() {
   eprintln!("title: {title:?}");
   assert!(matches!(title, TitleOutcome::Titled(_)), "{title:?}");
 
-  // The title started the worker; the judgment joins it (same tag).
   let judge = match resolve(Role::Judge, &role_settings(&cvars, Role::Judge), &home, "") {
     Pick::Use(candidate) => candidate,
     Pick::Unavailable => panic!("the judge role has no installed model"),

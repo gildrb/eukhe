@@ -36,7 +36,6 @@ compile_error!("native watching supports Linux (inotify) and macOS (kqueue) only
 const DEBOUNCE: Duration = Duration::from_millis(50);
 const DEFAULT_POLL_MS: u64 = 2000;
 const DEFAULT_MAX_DIRECTORIES: usize = 10_000;
-/// Rescans one sync makes while new watchers keep appearing.
 const MAX_SYNC_ROUNDS: usize = 10;
 
 fn watch_mode(polling: bool) -> WatchMode {
@@ -47,64 +46,44 @@ fn watch_mode(polling: bool) -> WatchMode {
   }
 }
 
-/// How `NativeExecutionEnv` watches (TS `NodeWatchOptions`).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct NativeWatchOptions {
-  /// Force a mode. By default `Polling` is chosen for file systems that do
-  /// not report remote changes (Linux network and FUSE file systems).
   pub mode: Option<WatchMode>,
-  /// Interval between snapshots in `Polling` mode; default 2000 ms.
   pub poll_interval_ms: Option<u64>,
-  /// Most directories one watcher covers; default 10,000.
   pub max_directories: Option<usize>,
 }
 
-/// Identifies one native watch of a [`Backend`].
 type HandleId = u64;
 
-/// What a native watch reports to: the closure TS passes to `fs.watch`.
 #[derive(Clone, Debug)]
 enum Listener {
-  /// A watched directory: TS `#onEvent(path, filename)`.
   Directory(String),
-  /// A target that is a symbolic link to a file, watched through the link:
-  /// TS `#onLinkedFileEvent(target)`.
   LinkedFile(String),
-  /// macOS: a file inside a watched directory, whose content changes kqueue
-  /// does not report on the directory: TS `#onEvent(directory, name)`, the
-  /// event `FSEvents` would report.
   #[cfg(target_os = "macos")]
-  File { directory: String, name: String },
+  File {
+    directory: String,
+    name: String,
+  },
 }
 
-/// What a [`Backend`] reads.
 enum Notice {
-  /// A native watch fired; `filename` is the name libuv would report, if
-  /// any.
   Event {
     listener: Listener,
     filename: Option<String>,
   },
-  /// The kernel dropped events (inotify `IN_Q_OVERFLOW`): rescan.
   #[cfg(target_os = "linux")]
   Overflow,
-  /// The event descriptor failed and reports nothing more.
   Broken,
 }
 
-/// Where a [`Backend`] sends what it reads.
 type Sink = Arc<dyn Fn(Vec<Notice>) + Send + Sync>;
 
-/// A native watch and the identity of what it was installed on: a path
-/// replaced by another file needs a new one.
 struct Installed {
   handle: HandleId,
   dev: u64,
   ino: u64,
 }
 
-/// A pending `setTimeout`. Clearing it (TS `clearTimeout`) cancels it even if
-/// its task already woke up and waits for the state lock.
 struct Timer {
   cancelled: Arc<AtomicBool>,
   task: AbortHandle,
@@ -121,54 +100,40 @@ impl Timer {
   }
 }
 
-/// What a fired timer does.
 #[derive(Clone, Copy)]
 enum TimerAction {
-  /// The debounce timer: `void this.#flush()`.
   Flush,
-  /// The polling timer: `void this.#flush().finally(() => this.#schedulePoll())`.
   Poll,
 }
 
-/// Whether a sync reports differences from the previous snapshot.
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Report {
-  /// The first sync of `open`: the snapshot is the baseline.
   Baseline,
   Changes,
 }
 
-/// What `#reconcileWatchers` did.
 enum Reconciled {
   Added,
   NothingAdded,
-  /// Installing a watch failed for lack of watches or support: switch to
-  /// polling.
   OutOfWatches,
 }
 
-/// The running flush: TS `#running`, awaited by `close`.
 type Running = future::Shared<BoxFuture<'static, ()>>;
 
-/// The mutable fields of TS `NodeFileWatcher`.
 struct State {
   watchers: HashMap<String, Installed>,
   events: HashSet<String>,
   snapshot: Snapshot,
   timer: Option<Timer>,
-  /// Timers TS overwrote or forgot without clearing (they still fire);
-  /// tracked only so stopping can cancel them.
   stray_timers: Vec<Timer>,
   running: Option<Running>,
   dirty: bool,
   closed: bool,
-  /// Callbacks in progress; `close` waits for them.
   delivering: usize,
   backend: Backend,
 }
 
 impl State {
-  /// TS `#stop`.
   fn stop(&mut self) {
     self.closed = true;
     if let Some(timer) = self.timer.take() {
@@ -193,23 +158,16 @@ struct Shared {
   on_change: OnWatchChange,
   poll_interval: Duration,
   max_directories: usize,
-  /// TS `#mode === "polling"`; read by scans on blocking threads.
   polling: AtomicBool,
-  /// Signalled when the last callback in progress returns.
   idle: Notify,
   state: Mutex<State>,
 }
 
-/// Watches by snapshots (TS `NodeFileWatcher`).
 pub(crate) struct NativeFileWatcher {
   shared: Arc<Shared>,
 }
 
 impl NativeFileWatcher {
-  /// Establish coverage: watchers first, then the snapshot later changes are
-  /// compared with. Fails like node.ts `watch`: a tree over the directory
-  /// budget with an `invalid` error without path; an unreadable target with
-  /// node.ts `toFileError` of the Node error.
   pub(crate) async fn open(
     targets: &[WatchTarget],
     resolve_path: &(dyn Fn(&str) -> String + Send + Sync),
@@ -261,30 +219,22 @@ impl FileWatcher for NativeFileWatcher {
       if let Some(running) = running {
         running.await;
       }
-      // A callback that started before `stop` (the overflow of a broken event
-      // descriptor) finishes before `close` resolves.
       self.shared.deliveries_settled().await;
     })
   }
 }
 
 impl Drop for NativeFileWatcher {
-  /// A watcher dropped without `close` stops: its timers, native watches,
-  /// and descriptors go with it.
   fn drop(&mut self) {
     self.shared.lock().stop();
   }
 }
 
-/// Run `work` on a blocking thread, as Node runs `fs` calls on its thread
-/// pool.
 async fn blocking<T: Send + 'static>(work: impl FnOnce() -> T + Send + 'static) -> T {
   tokio::task::spawn_blocking(work)
     .await
     .unwrap_or_else(|error| match error.try_into_panic() {
       Ok(payload) => panic::resume_unwind(payload),
-      // Blocking tasks are only cancelled by a runtime shutting down, which
-      // stops this task too.
       Err(error) => panic!("blocking watch task cancelled: {error}"),
     })
 }
@@ -334,7 +284,6 @@ impl Shared {
     watch_mode(self.polling.load(Ordering::SeqCst))
   }
 
-  /// Wait until no callback is in progress.
   async fn deliveries_settled(&self) {
     loop {
       let settled = self.idle.notified();
@@ -345,7 +294,6 @@ impl Shared {
     }
   }
 
-  /// TS `#deliver`.
   fn deliver(&self, change: WatchChange) {
     {
       let mut state = self.lock();
@@ -354,8 +302,6 @@ impl Shared {
       }
       state.delivering += 1;
     }
-    // A panicking callback must not stop watching: TS swallows what the callback throws.
-    // The panic hook has already reported the panic.
     let _ = panic::catch_unwind(AssertUnwindSafe(|| (self.on_change)(change)));
     let mut state = self.lock();
     state.delivering -= 1;
@@ -364,19 +310,16 @@ impl Shared {
     }
   }
 
-  /// TS `#schedulePoll`.
   fn schedule_poll(self: &Arc<Self>, state: &mut State) {
     if state.closed || !self.polling.load(Ordering::SeqCst) {
       return;
     }
     let timer = self.start_timer(self.poll_interval, TimerAction::Poll);
-    // TS overwrites `#timer` without clearing it: the previous timer still fires.
     if let Some(previous) = state.timer.replace(timer) {
       state.stray_timers.push(previous);
     }
   }
 
-  /// TS `#scheduleFlush`.
   fn schedule_flush(self: &Arc<Self>, state: &mut State) {
     if state.timer.is_some() {
       return;
@@ -396,7 +339,6 @@ impl Shared {
           return;
         }
         state.stray_timers.retain(|timer| !timer.is(&fired));
-        // `this.#timer = undefined`, whichever timer it holds.
         if let Some(current) = state.timer.take() {
           if !current.is(&fired) {
             state.stray_timers.push(current);
@@ -417,8 +359,6 @@ impl Shared {
     }
   }
 
-  /// TS `#flush`: start a flush, or mark the running one dirty so it goes
-  /// round again.
   fn flush(self: &Arc<Self>) -> Running {
     let mut state = self.lock();
     if let Some(running) = state.running.clone() {
@@ -434,7 +374,6 @@ impl Shared {
 
   async fn run_flush(self: Arc<Self>) {
     if let Err(error) = self.flush_rounds().await {
-      // Unlike open, a failed flush reports no path or cause.
       let code = if error.code == FileErrorCode::PermissionDenied {
         FileErrorCode::PermissionDenied
       } else {
@@ -471,8 +410,6 @@ impl Shared {
     }
   }
 
-  /// TS `#sync`: rescan, report differences, and install watchers for new
-  /// directories, rescanning until none are new.
   async fn sync(self: &Arc<Self>, mut report: Report) -> Result<HashSet<String>, FileError> {
     let mut changed = HashSet::new();
     for _ in 0..MAX_SYNC_ROUNDS {
@@ -484,7 +421,6 @@ impl Shared {
         blocking(move || scan::scan(&shared.targets, &shared.polling, shared.max_directories))
           .await?;
       let mut state = self.lock();
-      // Closed during the scan: installing watchers now would leak them.
       if state.closed {
         break;
       }
@@ -508,15 +444,11 @@ impl Shared {
           break;
         }
       }
-      // Something written into a new directory before its watcher existed shows up in
-      // the next round.
       report = Report::Changes;
     }
     Ok(changed)
   }
 
-  /// TS `#reported`: an ancestor that changed identity moved every target
-  /// below it; report those targets.
   fn reported(&self, path: &str) -> String {
     if self
       .targets
@@ -532,11 +464,6 @@ impl Shared {
       .map_or_else(|| path.to_owned(), |target| target.path.clone())
   }
 
-  /// TS `#reconcileWatchers`: watch every existing ancestor of each target,
-  /// each target directory, each target that is a symbolic link to a file
-  /// (changes to that file are not events of the link's directory), and each
-  /// directory below a recursive target (on macOS also each file within a
-  /// target). Reports whether a watcher was added.
   fn reconcile_watchers(&self, state: &mut State, linked_files: &[String]) -> Reconciled {
     let State {
       snapshot,
@@ -595,7 +522,6 @@ impl Shared {
         }
       }
     }
-    // Gone, or replaced: a watcher follows the directory it was installed on, not the path.
     watchers.retain(|path, installed| {
       let keep = wanted_paths.contains(path)
         && snapshot
@@ -626,8 +552,6 @@ impl Shared {
           );
           added = true;
         }
-        // Out of watches or unsupported: compare snapshots from now on, and say coverage
-        // was uncertain. A path that vanished or is not readable is skipped.
         Err(error) => {
           if !matches!(uv_code(&error), "ENOENT" | "EACCES" | "EPERM") {
             return Reconciled::OutOfWatches;
@@ -642,7 +566,6 @@ impl Shared {
     }
   }
 
-  /// TS `#switchToPolling`.
   fn switch_to_polling(self: &Arc<Self>) {
     {
       let mut state = self.lock();
@@ -662,7 +585,6 @@ impl Shared {
     self.schedule_poll(&mut state);
   }
 
-  /// Handle what the backend read.
   fn notify(self: &Arc<Self>, notices: Vec<Notice>) {
     for notice in notices {
       let mut state = self.lock();
@@ -692,14 +614,12 @@ impl Shared {
     }
   }
 
-  /// TS `#onEvent`.
   fn on_event(self: &Arc<Self>, state: &mut State, directory: &str, filename: Option<&str>) {
     let path = if let Some(name) = filename {
       join(directory, name)
     } else {
       directory.to_owned()
     };
-    // Events about unrelated siblings of an ancestor, or about excluded entries, are ignored.
     let relevant = self.in_scope(&path);
     if relevant {
       state.events.insert(self.reported(&path));
@@ -709,14 +629,11 @@ impl Shared {
     }
   }
 
-  /// TS `#onLinkedFileEvent`: the file a target links to changed; report
-  /// the target.
   fn on_linked_file_event(self: &Arc<Self>, state: &mut State, target: String) {
     state.events.insert(target);
     self.schedule_flush(state);
   }
 
-  /// TS `#inScope`.
   fn in_scope(&self, path: &str) -> bool {
     for target in &self.targets {
       if is_within(&target.path, path) {
@@ -738,7 +655,6 @@ impl Shared {
   }
 }
 
-/// TS `#diff` before `#reported`: paths added, changed, or removed.
 fn diff<'a>(previous: &'a Snapshot, next: &'a Snapshot) -> Vec<&'a str> {
   let mut changed = Vec::new();
   changed.extend(

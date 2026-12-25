@@ -46,18 +46,10 @@ pub const DEFAULT_MAX_TOOL_ROUNDS: NonZeroU32 = if let Some(rounds) = NonZeroU32
   panic!("250 is not zero")
 };
 
-/// Default `settings.request_resends`: the times a model request a restart
-/// found sent and unanswered is sent again to a provider that declares
-/// lasting deduplication; then it is interrupted.
 pub const DEFAULT_REQUEST_RESENDS: u32 = 2;
 
-/// Default `settings.stream_retries` (`model.streamRetries`): the
-/// same-model stream retries one turn may spend on a transient cut of its
-/// provider stream, with the retry policy's backoff; `0` keeps the cut on
-/// the `retry.maxRetries` path.
 pub const DEFAULT_STREAM_RETRIES: u32 = 5;
 
-/// The reserved section key of the agent's `instructions`.
 pub const INSTRUCTIONS_KEY: &str = "instructions";
 
 /// Built-in agent document; rewindable so forks start from the agent at
@@ -78,11 +70,8 @@ pub static AGENT_DOC: RewindableConversationDoc<AgentState> = if let Ok(token) =
   panic!("pi.agent has a valid version")
 };
 
-/// Default `settings.context_retention_ms`: ten minutes.
 const DEFAULT_CONTEXT_RETENTION_MS: f64 = 600_000.0;
 
-/// Resolve the host settings: every field over its built-in default, object
-/// fields merged.
 #[must_use]
 pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
   let retry = settings.and_then(|settings| settings.retry);
@@ -136,7 +125,6 @@ pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
         .and_then(|compaction| compaction.max_request_ms)
         .unwrap_or(DEFAULT_COMPACTION_POLICY.max_request_ms),
     },
-    // Field by field, so an unset interval keeps its default.
     progress: ProgressPolicy {
       partial_interval_ms: progress
         .and_then(|progress| progress.partial_interval_ms)
@@ -179,12 +167,7 @@ pub fn resolve_settings(settings: Option<&HarnessSettings>) -> Settings {
   }
 }
 
-/// Apply one change to `pi.agent`: a given field replaces the stored one,
-/// `Clear` clears it, `Keep` changes nothing.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn configure(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -194,14 +177,7 @@ pub async fn configure(
   apply_change(&state, change)
 }
 
-/// `add_tools` of a tool round, applied to `tools` and `modelTools`, so the
-/// next request offers the tools: an array gets each name it lacks appended,
-/// `{ remove }` loses the names, and an unset filter already lets every tool
-/// through, so nothing is written.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn add_tools(
   tx: &Tx,
   conversation_id: ConversationId,
@@ -238,7 +214,6 @@ pub async fn add_tools(
   Ok(())
 }
 
-/// The strings of a draft array.
 fn draft_strings(draft: &Draft) -> SessionResult<Vec<String>> {
   let value = draft.value()?;
   Ok(
@@ -346,14 +321,7 @@ fn apply_change(state: &Draft, change: &AgentChange) -> SessionResult<()> {
   )
 }
 
-/// Built-in part of every Harness commit that creates or forks a
-/// conversation, for `pi.agent`: a fork keeps its `asOf` copy; a new
-/// task-owned conversation copies the stored agent of its owner task's
-/// conversation; a new ownerless one starts empty.
-///
 /// # Errors
-///
-/// Document access or draft failures.
 pub async fn create_agent(tx: &Tx, conversation: &ConversationRecord) -> SessionResult<()> {
   if conversation.parent.is_some() {
     return Ok(());
@@ -363,7 +331,6 @@ pub async fn create_agent(tx: &Tx, conversation: &ConversationRecord) -> Session
     return Ok(());
   };
   let owner = tx.doc(&AGENT_DOC, owner.conversation_id).await?;
-  // `Object.assign(agent, copyJson(owner))`: own keys in order, each set.
   let copied = copy_json(&owner.value()?);
   if let Some(fields) = copied.as_object() {
     for (key, value) in fields.iter() {
@@ -373,8 +340,6 @@ pub async fn create_agent(tx: &Tx, conversation: &ConversationRecord) -> Session
   Ok(())
 }
 
-/// Handlers of the selected extensions' hooks for a task name, in extension
-/// order.
 #[must_use]
 pub fn agent_hooks(agent: &Agent, task_name: &str) -> Vec<HookHandlers> {
   agent
@@ -386,10 +351,6 @@ pub fn agent_hooks(agent: &Agent, task_name: &str) -> Vec<HookHandlers> {
     .collect()
 }
 
-/// Resolve an agent from its stored state (absent: every field unset), a
-/// registry snapshot, and resolved settings. A wrapper that fails or renames
-/// drops its target and is reported; a wrapper without a target does
-/// nothing.
 #[must_use]
 pub fn resolve_agent(
   state: Option<&AgentState>,
@@ -495,8 +456,6 @@ pub fn resolve_agent(
   }
 }
 
-/// `tools` through a stored filter: an array selects exactly its names, in
-/// its order; `{ remove }` drops names.
 fn filter_tools<'a>(
   tools: impl IntoIterator<Item = &'a Arc<ToolRegistration>> + Clone,
   filter: Option<&super::types::ToolFilter>,
@@ -525,8 +484,6 @@ fn filter_tools<'a>(
   }
 }
 
-/// Selected installed extensions: the stored array, or the default
-/// selection edited by `{ add, remove }`.
 fn select_extensions(
   stored: Option<&super::types::ExtensionSelection>,
   snapshot: &RegistrySnapshot,
@@ -599,7 +556,6 @@ fn apply_wrap<T>(
       }
     }
     Err(error) => {
-      // `Map.delete`: later entries keep their order.
       items.shift_remove(target);
       report(error);
     }

@@ -80,7 +80,6 @@ async fn runs_a_nested_call_as_its_own_tool_task_and_returns_its_result_to_the_c
       duration_ms: nested.duration_ms,
     }
   );
-  // One result entry: the model-issued call's, which records nothing of its nested calls.
   let messages = results(&ran.entries);
   let listed: Vec<(String, String)> = messages
     .iter()
@@ -103,7 +102,6 @@ async fn runs_a_nested_call_as_its_own_tool_task_and_returns_its_result_to_the_c
         "call": { "type": "toolCall", "id": "c1/1", "name": "echo", "arguments": { "text": "a" } },
     })
   );
-  // The receipt stays small: the result lived in the caller's documents, which retired with it.
   assert_eq!(
     plain(&child.state),
     json!({ "status": "terminal", "outcome": { "status": "completed", "result": { "kind": "nested" } } })
@@ -425,9 +423,6 @@ async fn rejects_explicit_keys_that_are_empty_have_a_slash_are_proto_or_are_posi
   ran.harness.close(context()).await.unwrap();
 }
 
-/// TS repairs the arguments to `{ text: undefined }`, which strict JSON
-/// cannot hold; Rust deviation: the repair drops `text`, the JSON form of the
-/// same value.
 #[tokio::test]
 async fn runs_a_nested_call_whose_repaired_arguments_set_an_optional_property_to_undefined() {
   let setup = setup();
@@ -469,10 +464,6 @@ async fn runs_a_nested_call_whose_repaired_arguments_set_an_optional_property_to
   ran.harness.close(context()).await.unwrap();
 }
 
-/// TS makes the result commit throw with details holding a `bigint`, which is
-/// not JSON. Rust deviation: `JsonValue` cannot hold one, so the result
-/// carries a usage counter beyond `Number.MAX_SAFE_INTEGER`, which strict
-/// JSON conversion rejects in the same result commit.
 #[tokio::test]
 async fn gives_callers_a_result_with_its_task_id_and_only_diagnostics_for_a_nested_call_the_scheduler_faulted(
 ) {

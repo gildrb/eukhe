@@ -1,6 +1,3 @@
-# eukhe: lemmas the proofs of area autoresearch share: one step of the
-# model (autoresearch/step): what an accepted step leaves, per event
-
 import Base
 import ../../base/logic/logic.bend as Logic
 import ../../../bend/autoresearch/dec.bend as ArD
@@ -10,9 +7,6 @@ import ../../../bend/autoresearch/step.bend as ArP
 import ../../../spec/autoresearch/metric_line.bend as SL
 import ../../../laws/autoresearch/model.bend as Autoresearch
 
-# Logic
-# -----
-
 def as.MB(m: Maybe<&2, String>, g: Type) -> Type:
   match m:
     case None{}:
@@ -20,7 +14,6 @@ def as.MB(m: Maybe<&2, String>, g: Type) -> Type:
     case Some{t}:
       Unit
 
-# a text is no nothing
 def as.some_none(-A: Type, -t: String, e: {Some{t} == None{} : Maybe<&2, String>}) -> A:
   %e : as.MB(_, A)
   Unit{}
@@ -47,7 +40,6 @@ def as.and_r(+a: Bool, -b: Bool, e: {Bool.and(a, b) == True{} : Bool}) -> {b == 
     case False{}:
       Logic.absurd({b == True{} : Bool}, e)
 
-# a or b, with b raised to c
 def as.or_mono(a: Bool, -b: Bool, -c: Bool, f: {b == True{} : Bool} -> {c == True{} : Bool}, e: {Bool.or(a, b) == True{} : Bool}) -> {Bool.or(a, c) == True{} : Bool}:
   match a:
     case True{}:
@@ -61,9 +53,6 @@ def as.or_r(a: Bool, -b: Bool, e: {b == True{} : Bool}) -> {Bool.or(a, b) == Tru
       {==}
     case False{}:
       e
-
-# Numbers
-# -------
 
 def as.add_zero(n: Nat) -> {Nat.add(n, 0n) == n : Nat}:
   match n:
@@ -95,9 +84,6 @@ def as.nat_eq(a: Nat, b: Nat, e: {Nat.is_eq(a, b) == True{} : Bool}) -> {a == b 
     case 1n+p 1n+q:
       %as.nat_eq(p, q, e) : {1n+p == 1n+_ : Nat}
       {==}
-
-# Strings
-# -------
 
 def as.lt_eq(-G: Type, e: {LT{} == EQ{} : Cmp}) -> G:
   Logic.absurd(G, Equal.cong(Cmp, Bool, c => Cmp.is_eq(c), LT{}, EQ{}, e))
@@ -171,7 +157,6 @@ def as.str_cons(+x: U32, +y: U32, +t1: String, -t2: String, r: {t1 == t2 : Strin
   %as.u32_eq(x, y)(q) : {SCon{Chr{x}, t1} == SCon{Chr{_}, t1} : String} & {EQ{} == EQ{} : Cmp}
   ({==}, {==})
 
-# two strings the order calls equal (from EQ so far) are equal
 def as.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a, b, c)) == True{} : Bool}) -> {a == b : String} & {c == EQ{} : Cmp}:
   match a b:
     case SNil{} SNil{}:
@@ -207,7 +192,6 @@ def as.str_sound(+a: String, +b: String, c: Cmp, e: {Cmp.is_eq(String.order.go(a
         case GT{}:
           Logic.absurd({SCon{Chr{x}, t1} == SCon{Chr{y}, t2} : String} & {GT{} == EQ{} : Cmp}, e)
 
-# String.eq is equality
 def as.str_eq(+a: String, +b: String, e: {String.eq(a, b) == True{} : Bool}) -> {a == b : String}:
   as.fst({a == b : String}, {EQ{} == EQ{} : Cmp}, as.str_sound(a, b, EQ{}, e))
 
@@ -225,9 +209,6 @@ def as.str_refl(a: String) -> {String.eq(a, a) == True{} : Bool}:
   %Equal.sym(Cmp, String.order.go(a, a, EQ{}), EQ{}, as.str_order_refl(a)) : {Cmp.is_eq(_) == True{} : Bool}
   {==}
 
-# Init
-# ----
-
 def as.all_name(s: String) -> {SL.all_name(s) == ArP.name_ok.go(s) : Bool}:
   match s:
     case SNil{}:
@@ -236,7 +217,6 @@ def as.all_name(s: String) -> {SL.all_name(s) == ArP.name_ok.go(s) : Bool}:
       %as.all_name(t) : {SL.all_name(SCon{Chr{x}, t}) == Bool.and(ArL.name_char(ArL.code(Chr{x})), _) : Bool}
       {==}
 
-# the spec's name test is the shipped one
 def as.name(m: String) -> {Bool.and(SL.nonempty(m), SL.all_name(m)) == ArP.name_ok(m) : Bool}:
   match m:
     case SNil{}:
@@ -265,7 +245,6 @@ def as.err_split(b: Bool, +mx: Maybe<&2, Nat>, em: {ArP.init.err.name(b, mx) == 
     case False{}:
       as.some_none({False{} == True{} : Bool} & {ArP.cap_ok(mx) == True{} : Bool}, ArP.t_name(), em)
 
-# what an accepted configuration has: a METRIC name, a cap of 1 or more
 def as.P1(c: ArS.Cfg) -> Type:
   {Bool.and(Bool.and(SL.nonempty(ArS.Cfg.metric(c)), SL.all_name(ArS.Cfg.metric(c))), Autoresearch.ar_cap_ok(ArS.Cfg.max(c))) == True{} : Bool}
 
@@ -279,7 +258,6 @@ def as.p1.of(+m: String, +mx: Maybe<&2, Nat>, pr: {ArP.name_ok(m) == True{} : Bo
 def as.p1(+c: ArS.Cfg, em: {ArP.init.err(c) == None{} : Maybe<&2, String>}) -> as.P1(c):
   as.p1.of(ArS.Cfg.metric(c), ArS.Cfg.max(c), as.err_split(ArP.name_ok(ArS.Cfg.metric(c)), ArS.Cfg.max(c), em))
 
-# the abandoned rows: the shipped ones are the law's
 def as.gone(old: Maybe<&2, ArS.Cfg>, seg: Nat, mode: ArS.Mode, runs: List<&2, ArS.Row>, pend: Maybe<&2, ArS.Pend>) -> {ArS.abandon(Autoresearch.ar_name(old), seg, pend) == Autoresearch.ar_gone(ArS.St{old, seg, mode, runs, pend}) : List<&2, ArS.Row>}:
   match pend:
     case None{}:
@@ -298,7 +276,6 @@ def as.set_eq(-c: ArS.Cfg, -seg2: Nat, -k: Nat, -runs: List<&2, ArS.Row>, -a: Li
   %hg : {ArS.St{Some{c}, seg2, ArS.On{}, ArS.snoc(runs, a), None{}} == ArS.St{Some{c}, seg2, ArS.On{}, ArS.snoc(runs, _), None{}} : ArS.St}
   {==}
 
-# a first init or a new segment needs the harness
 def as.harnT(old: Maybe<&2, ArS.Cfg>, fresh: Bool, harness: Bool) -> Type:
   match old:
     case None{}:
@@ -310,7 +287,6 @@ def as.harnT(old: Maybe<&2, ArS.Cfg>, fresh: Bool, harness: Bool) -> Type:
         case False{}:
           Unit
 
-# an init on the same segment keeps the metric and direction
 def as.keepT(old: Maybe<&2, ArS.Cfg>, fresh: Bool, c: ArS.Cfg) -> Type:
   match old:
     case None{}:
@@ -325,7 +301,6 @@ def as.keepT(old: Maybe<&2, ArS.Cfg>, fresh: Bool, c: ArS.Cfg) -> Type:
 def as.InitSt(+s: ArS.St, +c: ArS.Cfg, fresh: Bool, harness: Bool) -> ArS.St:
   ArS.St{Some{c}, Nat.add(Autoresearch.ar_seg(s), Autoresearch.ar_bump(s, ArS.Init{c, fresh, harness})), ArS.On{}, ArS.snoc(Autoresearch.ar_runs(s), Autoresearch.ar_gone(s)), None{}}
 
-# what an accepted init leaves
 def as.Init(r: ArS.Res, s: ArS.St, c: ArS.Cfg, fresh: Bool, harness: Bool) -> Type:
   match r:
     case ArS.Took{s2, eff, stop}:
@@ -377,7 +352,6 @@ def as.init.check(m: Maybe<&2, String>, +c: ArS.Cfg, old: Maybe<&2, ArS.Cfg>, fr
     case None{}:
       as.init.old(old, c, fresh, harness, seg, mode, runs, pend, as.p1(c, em))
 
-# every init step: refused, or what as.Init says
 def as.init(s: ArS.St, +c: ArS.Cfg, fresh: Bool, harness: Bool) -> as.Init(ArP.step(s, ArS.Init{c, fresh, harness}), s, c, fresh, harness):
   match s:
     case ArS.St{old, seg, mode, runs, pend}:
@@ -387,10 +361,6 @@ def as.init_took(+s: ArS.St, +c: ArS.Cfg, +fresh: Bool, +harness: Bool, -s2: ArS
   %ok : as.Init(_, s, c, fresh, harness)
   as.init(s, c, fresh, harness)
 
-# Flags, caps, modes
-# ------------------
-
-# a flagged run stays flagged when rows are appended
 def as.snoc_flag(runs: List<&2, ArS.Row>, -x: List<&2, ArS.Row>, +id: Nat, h: {Autoresearch.ar_flagged(runs, id) == True{} : Bool}) -> {Autoresearch.ar_flagged(ArS.snoc(runs, x), id) == True{} : Bool}:
   match runs:
     case Nil{}:
@@ -405,13 +375,11 @@ def as.or_and(a: Bool, -fl: Bool, -b: Bool) -> {Bool.or(Bool.and(a, fl), b) == T
     case False{}:
       h => h
 
-# setting a row's flag keeps it flagged
 def as.fset(r: ArS.Row, +id: Nat, -b: Bool) -> {Bool.or(Autoresearch.ar_flagged.at(r, id), b) == True{} : Bool} -> {Bool.or(Autoresearch.ar_flagged.at(ArP.flag.set(r), id), b) == True{} : Bool}:
   match r:
     case ArS.Row{i, sg, st, m, ms, ps, fn, fl, desc}:
       as.or_and(Nat.is_eq(i, id), fl, b)
 
-# the rows of q keep every flag of runs
 def as.FstFlag(q: List<&2, ArS.Row> & Bool, runs: List<&2, ArS.Row>, +id: Nat) -> Type:
   (rs, f) = q
   {Autoresearch.ar_flagged(runs, id) == True{} : Bool} -> {Autoresearch.ar_flagged(rs, id) == True{} : Bool}
@@ -427,7 +395,6 @@ def as.fmono.at(hit: Bool, +r: ArS.Row, +t: List<&2, ArS.Row>, q: List<&2, ArS.R
     case False{}:
       as.fmono.miss(q, r, t, id, hq)
 
-# a flag keeps the other flags
 def as.fmono(runs: List<&2, ArS.Row>, +n: Nat, +id: Nat) -> as.FstFlag(ArP.flag.rows(runs, n), runs, id):
   match runs:
     case Nil{}:
@@ -456,11 +423,6 @@ def as.lmode(b: Bool, -mode: ArS.Mode, -st: ArS.Status, -d: String, -w: Maybe<&2
     case False{}:
       {==}
 
-# What every accepted step does
-# -----------------------------
-
-# the segment moves only by a new segment, the effect is the status's,
-# the stop is the cap's, the mode the event's, and flags stay
 def as.Gen(r: ArS.Res, +s: ArS.St, +e: ArS.Ev, +id: Nat) -> Type:
   match r:
     case ArS.Took{s2, eff, stop}:
@@ -540,7 +502,6 @@ def as.gen_finish(s: ArS.St, -neg: Bool, -code: Nat, -to: Bool, -id: Nat) -> as.
                 case Some{b}:
                   Unit{}
 
-# a logged run: its row appended, the stop the cap's
 def as.gen_done(+cfg: Maybe<&2, ArS.Cfg>, +seg: Nat, +mode: ArS.Mode, +runs: List<&2, ArS.Row>, -pend: Maybe<&2, ArS.Pend>, +p: ArS.Pend, +st: ArS.Status, +d: String, +w: Maybe<&2, String>, +v: Nat, -eff: ArS.Eff, +id: Nat, heff: {eff == Autoresearch.ar_effect(ArS.Log{st, d, w, v}) : ArS.Eff})
   -> as.Gen(ArP.log.done(cfg, seg, mode, runs, p, st, d, eff), ArS.St{cfg, seg, mode, runs, pend}, ArS.Log{st, d, w, v}, id):
   +runs2 = ArS.snoc(runs, [ArS.row(ArS.primary(cfg), seg, p, Some{st}, d)])
@@ -640,7 +601,6 @@ def as.gen_mode(s: ArS.St, -m: ArS.Mode, -id: Nat) -> as.Gen(ArP.step(s, ArS.Set
     case ArS.St{cfg, +seg, mode, runs, pend}:
       (as.zero_add(seg), ({==}, (({==}, {==}), h => h)))
 
-# every step: refused, or what as.Gen says
 def as.gen(+s: ArS.St, e: ArS.Ev, +id: Nat) -> as.Gen(ArP.step(s, e), s, e, id):
   match e:
     case ArS.Init{+c, +f, +h}:

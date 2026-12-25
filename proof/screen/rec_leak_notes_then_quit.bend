@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW rec_leak_notes_then_quit
-#
-# PROOF: as rec_length_notes_then_quit's, on the leak cap: induction on the
-# notes left m, for every row j; below the cap m + j the leaked calls are
-# retried with leak note j + 1, at it the run fails.
-
 import Base
 import ../../bend/run/recovery.bend as RnRecovery
 import ../../laws/screen/recover.bend as ScreenRecover

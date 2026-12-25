@@ -1,10 +1,3 @@
-# eukhe: the proof of LAW glob_token_recursive
-#
-# PROOF: per token, its alternatives (GS.gs.m1) over the bytes: `/` is
-# the class 47..47, which is x == 47 (GL.gl.in_one); a star of any byte
-# then `/` matches the bytes that end with `/` (tr.ends); the rest is
-# Bool algebra per shape of the bytes (empty, one byte, more).
-
 import Base
 import ../../bend/glob/parse.bend as GParse
 import ../../bend/glob/items.bend as GItems
@@ -14,7 +7,6 @@ import ./base/logic.bend as GL
 import ./base/seq.bend as GS
 import ./glob_match_branches.bend as PMB
 
-# the class of `/` holds x exactly when x is 47
 def tr.e(+x: U32) -> {GMatch.bc(GItems.BSet{False{}, False{}, [GItems.BR{47, 47}]}, x) == U32.is_eq(x, 47) : Bool}:
   GL.gl.in_one(47, x)
 
@@ -23,7 +15,6 @@ def tr.and_c(-a: Bool, -b: Bool, -c: Bool, -d: Bool, ab: {a == b : Bool}, cd: {c
   %cd : {Bool.and(a, c) == Bool.and(a, _) : Bool}
   {==}
 
-# a star of any byte, then `/`: the bytes end with `/`
 def tr.ends(bs: List<&2, U32>) -> {Glob.sp_lang(bs, [GItems.Star{GItems.BAny{}}, GItems.slash()]) == Glob.sp_slash_last(bs) : Bool}:
   match bs:
     case Nil{}:
@@ -58,7 +49,6 @@ def tr.pre_m(b: Bool, s: Bool) -> {Bool.or(Bool.and(b, False{}), Bool.or(s, Fals
     case False{} False{}:
       {==}
 
-# `**/`: the empty bytes, or bytes that end with `/`
 def tr.pre(bs: List<&2, U32>) -> {GS.gs.OL(bs, [Nil{}, [GItems.slash()], [GItems.Star{GItems.BAny{}}, GItems.slash()]]) == Bool.or(List.is_empty(&2, U32, bs), Glob.sp_slash_last(bs)) : Bool}:
   match bs:
     case Nil{}:
@@ -75,7 +65,6 @@ def tr.pre(bs: List<&2, U32>) -> {GS.gs.OL(bs, [Nil{}, [GItems.slash()], [GItems
           %Equal.sym(Bool, Glob.sp_lang(x <> y <> u, [GItems.Star{GItems.BAny{}}, GItems.slash()]), Glob.sp_slash_last(y <> u), tr.ends(x <> y <> u)) : {Bool.or(Bool.and(b, False{}), Bool.or(_, False{})) == Glob.sp_slash_last(y <> u) : Bool}
           tr.pre_m(b, Glob.sp_slash_last(y <> u))
 
-# `/**`: bytes that start with `/`
 def tr.suf(bs: List<&2, U32>) -> {GS.gs.OL(bs, [[GItems.slash(), GItems.Star{GItems.BAny{}}]]) == Glob.sp_slash_first(bs) : Bool}:
   match bs:
     case Nil{}:
@@ -111,7 +100,6 @@ def tr.zom_m(b: Bool, p: Bool) -> {Bool.or(Bool.and(b, False{}), Bool.or(Bool.an
     case False{} False{}:
       {==}
 
-# `/**/`: bytes that start and end with `/`
 def tr.zom(bs: List<&2, U32>) -> {GS.gs.OL(bs, [[GItems.slash()], [GItems.slash(), GItems.Star{GItems.BAny{}}, GItems.slash()]]) == Bool.and(Glob.sp_slash_first(bs), Glob.sp_slash_last(bs)) : Bool}:
   match bs:
     case Nil{}:

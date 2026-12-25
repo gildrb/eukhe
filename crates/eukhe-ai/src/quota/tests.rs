@@ -39,7 +39,6 @@ fn oauth(access: &str) -> PlanCredential<'_> {
   }
 }
 
-/// Stub the usage endpoint with `body`; the requests it saw.
 async fn stub(body: serde_json::Value) -> (mock::FetchMockGuard, Arc<Mutex<Vec<FetchRequest>>>) {
   let seen = Arc::new(Mutex::new(Vec::new()));
   let log = Arc::clone(&seen);
@@ -88,8 +87,6 @@ fn anthropic_unified_headers_are_the_plan_windows() {
   );
 }
 
-/// The unified headers of a plan login's Haiku response (recorded
-/// 2026-11-13): only the 7-day window reported.
 #[test]
 fn recorded_plan_response_headers_read_the_seven_day_window() {
   let recorded = headers(&[
@@ -273,7 +270,6 @@ fn codex_rate_limit_headers_are_the_plan_windows() {
   );
 }
 
-/// The frame the Codex websocket sends before a response (recorded).
 fn codex_frame() -> serde_json::Value {
   json!({
       "type": "codex.rate_limits",

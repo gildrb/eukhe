@@ -1,9 +1,3 @@
-# eukhe: the proof of LAW forward_verbatim
-#
-# PROOF of LAW forward_verbatim: the pick's text is the model's body of
-# the model's messages past the cursor, which are the spec's (wb_after);
-# the body is Base's join of their texts, then the note (wb_body).
-
 import Base
 import ../../bend/worker.bend as Wk
 import ../../laws/worker/forward.bend as WorkerForward
