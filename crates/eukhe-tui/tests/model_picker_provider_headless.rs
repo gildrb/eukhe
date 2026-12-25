@@ -230,7 +230,7 @@ fn run_plan(steps: Vec<HeadlessStep>) -> Vec<String> {
 #[test]
 fn the_picker_marks_the_sessions_own_provider_current() {
   let frames = run_plan(vec![
-    HeadlessStep::Submit("/model chat".to_string()),
+    HeadlessStep::Submit("/model".to_string()),
     HeadlessStep::WaitRender {
       needle: "GLM 5.3 Local".to_string(),
       timeout_ms: 30_000,
