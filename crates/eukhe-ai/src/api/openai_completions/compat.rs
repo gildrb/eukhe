@@ -101,7 +101,7 @@ pub(crate) fn detect_compat(model: &Model) -> ResolvedCompat {
     supports_strict_mode: quirks.strict_tools().unwrap_or(false),
     strict_cap: quirks.strict_cap(),
     supports_openai_grammar_tools: false,
-    supports_mid_convo_system_messages: Some(false),
+    supports_mid_convo_system_messages: Some(true),
     supports_mid_convo_tool_additions: Some(false),
     cache_control_format: id_has_prefix(model, quirks.anthropic_cache_control_prefixes())
       .then_some(CacheControlFormat::Anthropic),

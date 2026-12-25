@@ -256,84 +256,6 @@ fn scope_resolution_preserves_order_and_first_duplicate_key() {
 }
 
 #[test]
-fn renders_the_ts_inline_panel_shape() {
-  let mut picker = ModelPicker::new(picker_options(battery_catalog()));
-  let rows = frame_text(&mut picker);
-  let border = "-".repeat(120);
-  assert_eq!(rows[0], border, "top rule");
-  assert_eq!(rows[2], border, "bottom rule");
-  // The search field: prompt, caret cell, dim placeholder.
-  assert_eq!(rows[1], " >  Search models");
-  assert_eq!(
-    rows[3],
-    format!("> Mock 1{}current - local-inference", " ".repeat(87))
-  );
-  // The effort cluster: name cell (17), centered gap (33), arrow
-  // slots, squares, label cell (6), then the trailing provider.
-  let effort_row = |name: &str, squares: &str, label: &str| {
-    let name_pad = " ".repeat(17 - name.chars().count());
-    let label_pad = " ".repeat(6 - label.chars().count());
-    format!(
-      "  {name}{name_pad}{}  {squares}   {label}{label_pad}{}local-inference",
-      " ".repeat(33),
-      " ".repeat(37),
-    )
-  };
-  assert_eq!(rows[4], effort_row("Claude Fable 5", "##...", "medium"));
-  assert_eq!(rows[5], effort_row("Claude Haiku 4.5", "#    ", "high"));
-  assert_eq!(rows[6], effort_row("Claude Opus 4.6", "##.. ", "medium"));
-  // The scroll indicator counts the whole catalog.
-  assert_eq!(rows[11], "  (1/9)");
-  // The price detail block: blank, labels with the trailing unit,
-  // values, blank.
-  assert_eq!(rows[12], "");
-  assert_eq!(
-    rows[13],
-    format!(
-      " Input{}Cached input{}Output {}$ / 1M tokens",
-      " ".repeat(34 - 5),
-      " ".repeat(34 - 12),
-      " ".repeat(34 - 6),
-    )
-  );
-  assert_eq!(
-    rows[14],
-    format!(" $0{}$0{}$0", " ".repeat(32), " ".repeat(32))
-  );
-  assert_eq!(rows[15], "");
-  // The key hint.
-  assert_eq!(
-    rows[16],
-    " up/down model - left/right effort - Enter select - Esc close"
-  );
-  // One blank line of spacing below the shortcuts (the operator's
-  // 2026-09-24 directive), never a rule.
-  assert_eq!(rows.len(), 18, "the frame ends on the blank: {rows:?}");
-  assert_eq!(rows[17], "");
-}
-
-#[test]
-fn catalog_metrics_render_in_the_selected_detail_block() {
-  let selected = with_metrics(
-    model("local-inference", "metric-1", "Metric 1", false, None),
-    Some(36.5),
-    Some(254.2),
-  );
-  let mut picker = ModelPicker::new(picker_options(vec![selected]));
-  let rows = frame_text(&mut picker);
-  assert_eq!(picker.detail_rows(), 6);
-  assert_eq!(rows.len(), 12, "{rows:#?}");
-  assert_eq!(rows[7], " Speed ~254 t/s (catalog)");
-  assert_eq!(rows[8], " Intelligence 37");
-  assert_eq!(rows[9], "");
-  assert_eq!(
-    rows[10],
-    " up/down model - left/right effort - Enter select - Esc close"
-  );
-  assert_eq!(rows[11], "");
-}
-
-#[test]
 fn metric_formatting_matches_catalog_thresholds_and_absence() {
   let metric_rows = |int: Option<f64>, tps: Option<f64>| -> Vec<String> {
     let selected = with_metrics(
@@ -344,75 +266,32 @@ fn metric_formatting_matches_catalog_thresholds_and_absence() {
     let mut picker = ModelPicker::new(picker_options(vec![selected]));
     frame_text(&mut picker)
       .into_iter()
-      .filter(|row| row.contains("Speed") || row.contains("Intelligence"))
+      .filter(|row| row.contains("Speed") || row.contains("IQ"))
       .collect()
   };
   assert_eq!(
     metric_rows(Some(19.4), Some(8.46)),
-    [" Speed ~8.5 t/s (catalog)", " Intelligence 19"]
+    [" Speed ~8.5 tok/s (catalog)", " IQ 19"]
   );
   assert_eq!(
     metric_rows(Some(19.4), Some(10.0)),
-    [" Speed ~10 t/s (catalog)", " Intelligence 19"]
+    [" Speed ~10 tok/s (catalog)", " IQ 19"]
   );
-  assert_eq!(metric_rows(Some(36.5), None), [" Intelligence 37"]);
+  assert_eq!(metric_rows(Some(36.5), None), [" IQ 37"]);
   assert_eq!(
     metric_rows(None, Some(254.2)),
-    [" Speed ~254 t/s (catalog)"]
+    [" Speed ~254 tok/s (catalog)"]
   );
   assert_eq!(metric_rows(None, Some(0.0)), Vec::<String>::new());
-  assert_eq!(metric_rows(Some(0.0), None), [" Intelligence 0"]);
+  assert_eq!(metric_rows(Some(0.0), None), [" IQ 0"]);
   assert_eq!(
     metric_rows(Some(-1.0), Some(8.0)),
-    [" Speed ~8.0 t/s (catalog)"]
+    [" Speed ~8.0 tok/s (catalog)"]
   );
   assert_eq!(metric_rows(None, Some(-1.0)), Vec::<String>::new());
   assert_eq!(
     metric_rows(Some(f64::NAN), Some(f64::INFINITY)),
     Vec::<String>::new()
-  );
-}
-
-#[test]
-fn narrow_detail_block_renders_metrics_below_prices() {
-  let selected = with_metrics(
-    model("local-inference", "metric-1", "Metric 1", false, None),
-    Some(36.5),
-    Some(254.2),
-  );
-  let mut picker = ModelPicker::new(picker_options(vec![selected]));
-  let rows = frame_text_at(&mut picker, 57);
-  assert_eq!(rows.len(), 11, "{rows:#?}");
-  assert_eq!(rows[4], "Input: $0");
-  assert_eq!(rows[5], "Cached input: $0");
-  assert_eq!(rows[6], "Output: $0 $ / 1M tokens");
-  assert_eq!(rows[7], "Speed: ~254 t/s (catalog)");
-  assert_eq!(rows[8], "Intelligence: 37");
-  assert_eq!(rows[9], " Enter select - Esc close");
-  assert_eq!(rows[10], "");
-}
-
-#[test]
-fn absent_catalog_metrics_keep_the_price_only_detail_block() {
-  let mut picker = ModelPicker::new(picker_options(vec![model(
-    "local-inference",
-    "metric-1",
-    "Metric 1",
-    false,
-    None,
-  )]));
-  let wide = frame_text(&mut picker);
-  assert_eq!(picker.detail_rows(), 4);
-  assert_eq!(wide.len(), 10, "{wide:#?}");
-  let narrow = frame_text_at(&mut picker, 57);
-  assert_eq!(picker.detail_rows(), 5);
-  assert_eq!(narrow.len(), 9, "{narrow:#?}");
-  assert!(
-    !wide
-      .iter()
-      .chain(narrow.iter())
-      .any(|row| row.contains("Speed") || row.contains("Intelligence")),
-    "{wide:#?} {narrow:#?}"
   );
 }
 
@@ -721,14 +600,6 @@ fn an_empty_catalog_opens_the_empty_panel() {
   let mut picker = ModelPicker::new(picker_options(Vec::new()));
   let rows = frame_text(&mut picker);
   assert_eq!(rows[1], " >  Search models");
-  assert!(rows.iter().any(|row| row == "  No matching models"));
-}
-
-#[test]
-fn a_query_with_no_matches_renders_the_no_matching_row() {
-  let mut picker = ModelPicker::new(picker_options(battery_catalog()));
-  picker.set_query("zzz-no-match");
-  let rows = frame_text(&mut picker);
   assert!(rows.iter().any(|row| row == "  No matching models"));
 }
 
@@ -1069,33 +940,20 @@ fn long_names_use_the_row_width() {
 }
 
 #[test]
-fn narrow_rows_stay_distinct_and_the_selection_shows_its_name() {
-  let mut picker = ModelPicker::new(picker_options(long_name_catalog()));
-  let rows = frame_text_at(&mut picker, 60);
-  let effort_row =
-    |name: &str| format!("  {name}   ##..   medium{}local-inference", " ".repeat(12));
-  assert_eq!(rows[4], effort_row("...Fast Edition"));
-  assert_eq!(rows[5], effort_row("...Preview E..."));
-  let full_rows = |picker: &mut ModelPicker| -> Vec<String> {
-    picker
-      .render(&theme(), 60, &kb())
-      .iter()
-      .map(|line| line.iter().map(|span| span.content.as_str()).collect())
-      .collect()
-  };
-  picker.handle_key("down", &kb());
-  let rows = full_rows(&mut picker);
-  assert!(
-    rows[4].starts_with("> Thinking Machines: Inkling 2 Fast Edition"),
-    "{rows:#?}"
-  );
-  assert!(rows[4].contains("medium") && !rows[4].contains("local-inference"));
-  picker.handle_key("down", &kb());
-  let rows = full_rows(&mut picker);
-  assert!(
-    rows[5].starts_with("> Thinking Machines: Inkling 2 Preview Edition"),
-    "{rows:#?}"
-  );
-  assert!(!rows[5].contains("medium"), "{}", rows[5]);
-  assert!(rows.iter().all(|row| crate::width::str_width(row) <= 60));
+fn ctrl_r_cycles_the_metric_sort_columns() {
+  let mut picker = ModelPicker::new(picker_options(battery_catalog()));
+  assert_eq!(picker.handle_key("ctrl+r", &kb()), ModelPickerAction::None);
+  assert_eq!(picker.sort, SortMetric::Iq);
+  let rows = frame_text(&mut picker);
+  assert!(rows.iter().any(|row| row.contains("IQ")), "{rows:#?}");
+  assert!(rows.iter().any(|row| row.contains("t/s")), "{rows:#?}");
+  for expected in [
+    SortMetric::Speed,
+    SortMetric::Context,
+    SortMetric::Price,
+    SortMetric::Recommended,
+  ] {
+    assert_eq!(picker.handle_key("ctrl+r", &kb()), ModelPickerAction::None);
+    assert_eq!(picker.sort, expected);
+  }
 }

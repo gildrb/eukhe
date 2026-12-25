@@ -142,6 +142,21 @@ pub trait ClientSettings: Send + Sync {
   fn clear_model_role(&self, _role: ModelRole) -> Result<()> {
     anyhow::bail!("Model role settings are unavailable")
   }
+  /// The ordered fallback selectors for local role `role`; `None` when
+  /// unset or unsupported.
+  fn fallback_chain(&self, _role: ModelRole) -> Option<Vec<String>> {
+    None
+  }
+  /// Persist `role`'s fallback chain (`retry.fallbackChains.<role>`).
+  ///
+  /// # Errors
+  ///
+  /// Returns `Err` when fallback chains are unavailable.
+  fn set_fallback_chain(&self, _role: ModelRole, _selectors: &[String]) -> Result<()> {
+    anyhow::bail!("Fallback chains are unavailable")
+  }
+  /// What local role `role` accepts (nothing for a role outside the
+  /// local group).
   fn local_role_choices(&self, _role: ModelRole) -> LocalRoleChoices {
     LocalRoleChoices::default()
   }

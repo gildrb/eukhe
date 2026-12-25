@@ -566,7 +566,8 @@ impl ScopedModelsSelector {
   }
 }
 
-const REFRESH_HINT: &str = "/models refresh adds new models";
+/// Where the selector points for models the catalog lacks.
+const REFRESH_HINT: &str = "/model refresh adds new models";
 
 fn reorder_hint(kb: &KeybindingsManager) -> Option<String> {
   let up = kb.first_label("app.models.reorderUp");

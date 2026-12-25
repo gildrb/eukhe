@@ -99,9 +99,9 @@ async fn marked_user_text_blocks_carry_cache_control() {
     })
   );
   assert_eq!(
-    message_with_role(&payload, "system"),
+    message_with_role(&payload, "developer"),
     &json!({
-        "role": "system",
+        "role": "developer",
         "content": [{ "type": "text", "text": "System prompt", "cache_control": { "type": "ephemeral" } }],
     })
   );
@@ -134,8 +134,8 @@ async fn three_marked_blocks_drop_the_optional_system_and_tool_marks() {
     })
   );
   assert_eq!(
-    message_with_role(&payload, "system"),
-    &json!({ "role": "system", "content": "System prompt" })
+    message_with_role(&payload, "developer"),
+    &json!({ "role": "developer", "content": "System prompt" })
   );
   assert!(
     payload["tools"][0].get("cache_control").is_none(),

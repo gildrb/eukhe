@@ -1,6 +1,6 @@
 use eukhe_types::pi_ai::{
-  Context, IndexMap, JsonValue, Message, SystemContent, SystemMessage, Tool, ToolReference,
-  ToolSchema, TranscriptContext,
+  Context, IndexMap, JsonValue, Message, SystemContent, SystemMessage, TextContent, Tool,
+  ToolReference, ToolSchema, TranscriptContext, UserContent, UserContentBlock, UserMessage,
 };
 
 use super::text::{get_system_message_text, MessageContent, DEFAULT_CONTENT_SEPARATOR};
@@ -142,13 +142,47 @@ pub fn get_current_system_prompt<M: TranscriptMessage>(messages: &[M]) -> String
     .map_or_else(String::new, |message| get_system_message_text(&message))
 }
 
+fn is_agent_injection(message: &SystemMessage) -> bool {
+  let text = message.content.content_text(DEFAULT_CONTENT_SEPARATOR);
+  let text = text.trim_start();
+  text.starts_with("<system-interrupt") || text.starts_with("<system-reminder")
+}
+
+fn system_as_user(message: SystemMessage) -> Message {
+  let blocks = match message.content {
+    SystemContent::Text(text) => vec![UserContentBlock::Text(TextContent::new(text))],
+    SystemContent::Blocks(blocks) => blocks
+      .into_iter()
+      .map(|block| UserContentBlock::Text(TextContent::new(block.text.to_string())))
+      .collect(),
+  };
+  Message::User(UserMessage {
+    content: UserContent::Blocks(blocks),
+    timestamp: message.timestamp,
+  })
+}
+
+/// Rebuild the transcript for APIs without mid-conversation system messages:
+/// prompt updates fold into the leading system message, while rule
+/// injections stay in place as user messages.
 #[must_use]
 pub fn collapse_system_messages(context: TranscriptContext) -> TranscriptContext {
-  let head = get_current_system_message(context.messages()).map(Message::System);
-  let rest = context
-    .into_messages()
-    .into_iter()
-    .filter(|message| !matches!(message, Message::System(_)));
+  let messages = context.into_messages();
+  let regular: Vec<Message> = messages
+    .iter()
+    .filter(|message| {
+      message
+        .as_system()
+        .is_some_and(|system| !is_agent_injection(system))
+    })
+    .cloned()
+    .collect();
+  let head = get_current_system_message(&regular).map(Message::System);
+  let rest = messages.into_iter().filter_map(|message| match message {
+    Message::System(system) if is_agent_injection(&system) => Some(system_as_user(system)),
+    Message::System(_) => None,
+    other => Some(other),
+  });
   let messages = head.into_iter().chain(rest).collect();
   TranscriptContext::from_normalized_messages(messages)
 }

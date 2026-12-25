@@ -124,14 +124,14 @@ fn live_values_open_the_text_and_the_usage_shows_without_rows() {
       names("effects ran", "tool:"),
       names("effects ran", "tool:a "),
       names("heartbeat", "check the build"),
-      names("set", ""),
+      names("cvar", "set "),
     ],
     [
       (vec!["*"], None),
       (vec!["*"], None),
       (vec![], None),
       (vec![], None),
-      (vec!["--global"], None),
+      (vec![], Some("<id> <value>")),
     ]
   );
   assert_eq!(

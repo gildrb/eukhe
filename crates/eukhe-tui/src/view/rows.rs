@@ -1,5 +1,5 @@
 use super::AgentView;
-use crate::chat::{render_assistant, render_text_rows, render_user_block, ChatEntry};
+use crate::chat::{render_assistant_blocks, render_text_rows, render_user_block, ChatEntry};
 use crate::studio::Layout;
 use crate::theme::ThemeColor;
 use crate::Line;
@@ -91,13 +91,17 @@ impl AgentView {
           });
         }
         self.md_caches.borrow_mut().remove(&index);
-        render_assistant(
+        render_assistant_blocks(
           message,
           detail,
           &self.theme,
           &self.code_block_indent,
           width,
           &mut crate::markdown::MarkdownBlockCache::default(),
+          crate::chat::AssistantThinking {
+            expanded: &|block| self.expanded_thinking.contains(&(index, block)),
+            meta: &|block| self.thinking_meta.get(&(index, block)).copied(),
+          },
         )
       }
       ChatEntry::Tool(card) => {

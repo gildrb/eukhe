@@ -240,7 +240,7 @@ pub(super) fn convert_transcript(
       && compat.supports_mid_convo_tool_additions == Some(true),
   );
   let strict_plan = request_strict_plan(normalized_context.messages(), &transcript_tools, compat)?;
-  let instruction_role = if model.reasoning && compat.supports_developer_role {
+  let instruction_role = if compat.supports_developer_role {
     "developer"
   } else {
     "system"

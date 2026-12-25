@@ -63,6 +63,19 @@ impl SessionUi {
   }
 
   pub(crate) async fn open_model_hub(&mut self, view: &mut AgentView, target: Option<HubTarget>) {
+    self.open_model_hub_query(view, target, "").await;
+  }
+
+  pub(crate) async fn open_model_hub_search(&mut self, view: &mut AgentView, query: &str) {
+    self.open_model_hub_query(view, None, query).await;
+  }
+
+  async fn open_model_hub_query(
+    &mut self,
+    view: &mut AgentView,
+    target: Option<HubTarget>,
+    query: &str,
+  ) {
     let rows = self.model_role_rows(view);
     view.model_hub = Some(ModelHub::new(
       rows,
@@ -70,6 +83,16 @@ impl SessionUi {
     ));
     if let Some(target) = target {
       self.open_role_models(target, view).await;
+    } else {
+      let mut picker = self
+        .role_picker(HubTarget::Role(ModelRole::Chat), view)
+        .await;
+      if !query.is_empty() {
+        picker.set_query(query);
+      }
+      if let Some(hub) = view.model_hub.as_mut() {
+        hub.open_models_then_target(picker);
+      }
     }
     if self.model_refresh_due() {
       self.spawn_model_catalog_refresh();
@@ -97,27 +120,24 @@ impl SessionUi {
       set: false,
     };
     let settings = self.client_settings.as_ref();
-    let mut rows: Vec<RoleRow> = ModelRole::ALL
-      .into_iter()
-      .map(|role| {
-        if role == ModelRole::Chat {
-          return RoleRow::chat((!session.is_empty()).then(|| session.clone()));
-        }
-        let target = HubTarget::Role(role);
-        if let Some(value) = settings.and_then(|settings| settings.model_role(role, &session)) {
-          RoleRow::from_value(target, &value)
-        } else {
-          unavailable(target)
-        }
-      })
-      .collect();
-    rows.push(
+    let mut rows = vec![
       if let Some(value) = settings.and_then(|settings| settings.all_roles_model()) {
         RoleRow::from_value(HubTarget::AllRoles, &value)
       } else {
         unavailable(HubTarget::AllRoles)
       },
-    );
+    ];
+    rows.extend(ModelRole::ALL.into_iter().map(|role| {
+      if role == ModelRole::Chat {
+        return RoleRow::chat((!session.is_empty()).then(|| session.clone()));
+      }
+      let target = HubTarget::Role(role);
+      if let Some(value) = settings.and_then(|settings| settings.model_role(role, &session)) {
+        RoleRow::from_value(target, &value)
+      } else {
+        unavailable(target)
+      }
+    }));
     rows
   }
 
@@ -198,7 +218,8 @@ impl SessionUi {
         thinking_level,
         scoped_models,
         viewport_rows,
-      });
+      })
+      .with_runtime_perf(self.model_perf.clone());
     }
     let thinking = match target {
       HubTarget::Role(role) => self
@@ -220,6 +241,7 @@ impl SessionUi {
       scoped_models: Vec::new(),
       viewport_rows,
     })
+    .with_runtime_perf(self.model_perf.clone())
   }
 
   pub(crate) fn tray_override(&self, view: &AgentView) -> Option<String> {
@@ -245,7 +267,40 @@ impl SessionUi {
       ModelHubAction::Choose(target) => self.open_role_models(target, view).await,
       ModelHubAction::Clear(target) => self.clear_model_role(target, view),
       ModelHubAction::Assign { target, selection } => {
-        self.assign_model_role(target, &selection, view).await;
+        // Local roles choose from their own tiny/remote list, not the chat picker.
+        if let HubTarget::Role(role) = target {
+          if role.group() == ModelRoleGroup::Local {
+            self.open_role_models(target, view).await;
+          } else {
+            self.assign_model_role(target, &selection, view).await;
+          }
+        } else {
+          self.assign_model_role(target, &selection, view).await;
+        }
+      }
+      ModelHubAction::EditFallback { role, selector } => {
+        if let Some(settings) = self.client_settings.clone() {
+          let mut chain = settings.fallback_chain(role).unwrap_or_default();
+          match selector {
+            Some(selector) => {
+              if !chain.contains(&selector) {
+                chain.push(selector);
+              }
+            }
+            None => chain.clear(),
+          }
+          match settings.set_fallback_chain(role, &chain) {
+            Ok(()) => self.note(
+              &format!(
+                "{} fallback chain: {}",
+                role.id(),
+                if chain.is_empty() { "(primary only)".to_owned() } else { chain.join(", ") }
+              ),
+              view,
+            ),
+            Err(error) => self.error_row(&error.to_string(), view),
+          }
+        }
       }
     }
     self.update_model_eligibility_filters(view);

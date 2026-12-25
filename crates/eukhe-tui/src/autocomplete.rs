@@ -100,12 +100,14 @@ pub fn get_slash_command_context(
       })
     };
   }
+  // Keep mid-line skill references working; other slash syntax stays at
+  // the prompt start.
   let token_start = before
     .iter()
     .rposition(|c| *c == ' ' || *c == '\t')
     .map_or(0, |index| index + 1);
   let prefix: String = before[token_start..].iter().collect();
-  if !prefix.starts_with('/') || prefix.chars().skip(1).any(|c| c == '/') {
+  if !prefix.starts_with("/skill:") || prefix.chars().skip(1).any(|c| c == '/') {
     return None;
   }
   Some(SlashContext {

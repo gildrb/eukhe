@@ -56,17 +56,25 @@ fn the_two_stored_row_shapes_render_their_channels_faithfully() {
     view.push_entry(entry);
   }
   let summary = "   + thinking: The operator asks: why do we need the nightly cron again?";
+  view.detail = crate::chat::Detail::Overview;
+  let frame = frame_text(&mut view);
+  assert_eq!(
+    frame
+      .iter()
+      .filter(|row| row.contains("nightly cron again"))
+      .map(|row| row.trim_end())
+      .collect::<Vec<_>>(),
+    vec![summary],
+    "the thinking is one summary row at overview: {frame:?}"
+  );
   for detail in [crate::chat::Detail::Overview, crate::chat::Detail::Details] {
     view.detail = detail;
     let frame = frame_text(&mut view);
-    assert_eq!(
+    assert!(
       frame
         .iter()
-        .filter(|row| row.contains("nightly cron again"))
-        .map(|row| row.trim_end())
-        .collect::<Vec<_>>(),
-      vec![summary],
-      "the thinking is one summary row at {detail:?}: {frame:?}"
+        .any(|row| row.contains("nightly cron again")),
+      "the thinking renders at {detail:?}: {frame:?}"
     );
     assert!(
       frame

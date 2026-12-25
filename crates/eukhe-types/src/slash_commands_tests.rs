@@ -8,8 +8,8 @@ fn registry_resolves_aliases() {
   assert_eq!(registry.resolve_name("usage"), Some("context"));
   assert_eq!(registry.resolve_name("rename"), Some("name"));
   assert_eq!(registry.resolve_name("side"), Some("btw"));
-  assert_eq!(registry.resolve_name("autonomous"), Some("auto"));
-  assert_eq!(registry.resolve_name("goal"), Some("auto"));
+  assert_eq!(registry.resolve_name("autonomous"), Some("autonomous"));
+  assert_eq!(registry.resolve_name("auto"), Some("autonomous"));
   assert!(registry.is_builtin("model"));
   assert!(!registry.is_builtin("nope"));
   // /clear remains the no-argument alias.

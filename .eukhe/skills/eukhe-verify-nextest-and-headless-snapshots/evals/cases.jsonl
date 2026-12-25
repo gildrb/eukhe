@@ -1,0 +1,6 @@
+{"prompt":"run focused eukhe tests for the model picker and headless hubs","expect_skill":"eukhe-verify-nextest-and-headless-snapshots","expect":"Run each nextest suite separately, inspect test counts, and verify frames"}
+{"prompt":"why did only one nextest test run when I passed several -p filters","expect_skill":"eukhe-verify-nextest-and-headless-snapshots","expect":"Check filter composition and summary counts; rerun suites separately"}
+{"prompt":"my edits disappeared from the shared eukhe worktree","expect_skill":"eukhe-verify-nextest-and-headless-snapshots","expect":"Check git branch and file contents, reapply edits, avoid overwriting concurrent work"}
+{"prompt":"headless eukhe test fails only on offscreen role rows or wrong frame","expect_skill":"eukhe-verify-nextest-and-headless-snapshots","expect":"Select the frame matching asserted state and adjust height or row expectations"}
+{"prompt":"verify eukhe stream rule injection tests","expect_skill":"eukhe-verify-nextest-and-headless-snapshots","expect":"Run eukhe-core stream_rules and rules_live separately and report counts"}
+{"prompt":"build a new anki deck from this PDF","expect_skill":"anki-deck","expect":"Use the anki deck skill, not eukhe verification"}

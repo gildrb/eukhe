@@ -1,4 +1,5 @@
 use anyhow::Result;
+use serde_json::Value;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -72,6 +73,26 @@ macro_rules! str_setting {
       self.manager().$setter(value)?.applied()
     }
   };
+}
+
+/// Where the config layer takes setting `decl` from (the hub's source
+/// column): no file, the global files, or the project's.
+fn fallback_decl(role: ModelRole) -> Option<&'static Decl> {
+  match role {
+    ModelRole::Titles => Some(&table::FALLBACK_CHAIN_TINY),
+    ModelRole::Judge => Some(&table::FALLBACK_CHAIN_JUDGE),
+    ModelRole::Translate => Some(&table::FALLBACK_CHAIN_TRANSLATE),
+    ModelRole::Speech => Some(&table::FALLBACK_CHAIN_SPEECH),
+    ModelRole::Dictation => Some(&table::FALLBACK_CHAIN_DICTATION),
+    ModelRole::Chat
+    | ModelRole::Memory
+    | ModelRole::Auxiliary
+    | ModelRole::Image
+    | ModelRole::Subagent
+    | ModelRole::Worker
+    | ModelRole::Gateway
+    | ModelRole::Query => None,
+  }
 }
 
 fn config_source(manager: &SettingsManager, decl: &Decl) -> ModelRoleSource {
@@ -318,6 +339,34 @@ impl ClientSettings for CliClientSettings {
     self
       .manager()
       .run_global(&commands)
+      .map_err(|error| anyhow::anyhow!("{error}"))
+  }
+
+  fn fallback_chain(&self, role: ModelRole) -> Option<Vec<String>> {
+    let decl = fallback_decl(role)?;
+    let value = self.manager().cvars().value(decl);
+    value.as_array().map(|items| {
+      items
+        .iter()
+        .filter_map(Value::as_str)
+        .map(str::trim)
+        .filter(|selector| !selector.is_empty())
+        .map(str::to_owned)
+        .collect()
+    })
+  }
+
+  fn set_fallback_chain(&self, role: ModelRole, selectors: &[String]) -> Result<()> {
+    let Some(decl) = fallback_decl(role) else {
+      anyhow::bail!("The {} role has no fallback chain", role.id())
+    };
+    let value = serde_json::to_string(selectors)?;
+    self
+      .manager()
+      .run_global(&[Command::Set {
+        id: decl.id.to_owned(),
+        value,
+      }])
       .map_err(|error| anyhow::anyhow!("{error}"))
   }
 

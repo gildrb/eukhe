@@ -246,7 +246,7 @@ fn the_status_line_shows_prefill_progress_decode_and_the_summary() {
 #[test]
 fn show_speed_off_hides_the_segment() {
   let frames = run_plan(vec![
-    HeadlessStep::Submit("/toggle terminal.showSpeed".to_string()),
+    HeadlessStep::Submit("/cvar toggle terminal.showSpeed".to_string()),
     wait_render("terminal.showSpeed = false"),
     HeadlessStep::Submit("hello".to_string()),
     HeadlessStep::WaitIdle { timeout_ms: 10_000 },

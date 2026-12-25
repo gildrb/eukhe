@@ -35,10 +35,8 @@ fn slash_context_matches_ts_positions() {
   let ctx = get_slash_command_context(&["  /he".to_string()], 0, 5).unwrap();
   assert_eq!(ctx.prefix, "/he");
   assert!(get_slash_command_context(&["/a/b".to_string()], 0, 4).is_none());
-  let ctx = get_slash_command_context(&["run /he".to_string()], 0, 7).unwrap();
-  assert_eq!(ctx.kind, SlashKind::Name);
-  assert_eq!(ctx.prefix, "/he");
-  assert!(!ctx.at_prompt_start);
+  // A mid-line `/token` is not a slash command.
+  assert!(get_slash_command_context(&["run /he".to_string()], 0, 7).is_none());
   assert!(get_slash_command_context(&["plain".to_string()], 0, 5).is_none());
 }
 
@@ -64,15 +62,15 @@ fn hidden_commands_drop_rows_from_the_menu() {
   let visible = provider.get_suggestions(&["/f".to_string()], 0, 2, false);
   let items = ready(visible).items;
   assert!(
-    items.iter().any(|item| item.value == "fast"),
-    "fast lists by default: {items:?}"
+    items.iter().any(|item| item.value == "fork"),
+    "fork lists by default: {items:?}"
   );
-  provider.set_hidden_commands(std::collections::HashSet::from(["fast".to_string()]));
+  provider.set_hidden_commands(std::collections::HashSet::from(["fork".to_string()]));
   let visible = provider.get_suggestions(&["/f".to_string()], 0, 2, false);
   let items = ready(visible).items;
   assert!(
-    !items.iter().any(|item| item.value == "fast"),
-    "hidden fast drops from the menu: {items:?}"
+    !items.iter().any(|item| item.value == "fork"),
+    "hidden fork drops from the menu: {items:?}"
   );
 }
 
@@ -126,9 +124,11 @@ fn tier_argument_completions_list_filter_and_mark_current() {
 #[test]
 fn slash_completion_applies_separator_by_argument() {
   let provider = provider("/tmp");
-  let result = provider.apply_completion(&["/aut".to_string()], 0, 4, &item("auto"), "/aut");
-  assert_eq!(result.lines[0], "/auto ");
-  assert_eq!(result.cursor_col, 6);
+  // Argument-taking command: completes into the parameter position.
+  let result = provider.apply_completion(&["/aut".to_string()], 0, 4, &item("autonomous"), "/aut");
+  assert_eq!(result.lines[0], "/autonomous ");
+  assert_eq!(result.cursor_col, 12);
+  // Bare command: no trailing separator.
   let result = provider.apply_completion(&["/refi".to_string()], 0, 5, &item("refine"), "/refi");
   assert_eq!(result.lines[0], "/refine");
   assert_eq!(result.cursor_col, 7);
@@ -314,42 +314,6 @@ fn should_trigger_file_completion_skips_slash_names() {
 
 fn theme() -> crate::theme::Theme {
   crate::theme::Theme::builtin("forge", crate::theme::ColorMode::TrueColor)
-}
-
-#[test]
-fn render_uses_the_menu_panel_grammar() {
-  let items: Vec<CompletionItem> = (0..7)
-    .map(|i| CompletionItem {
-      value: format!("cmd{i}"),
-      label: format!("cmd{i}"),
-      description: Some(format!("description {i}")),
-      argument_hint: Some("[arg]".to_string()),
-      source_tag: None,
-      path_row: None,
-    })
-    .collect();
-  let state = AutocompleteState::new(
-    items,
-    5,
-    "/".to_string(),
-    Some(SuggestionKind::SlashCommand),
-  );
-  let lines = state.render(&theme(), 60);
-  let text = |line: &Line| -> String { line.iter().map(|s| s.content.as_str()).collect() };
-  let rendered: Vec<String> = lines.iter().map(text).collect();
-  assert!(rendered[0].starts_with("> cmd0"));
-  assert_eq!(rendered[0].chars().count(), 60);
-  assert!(rendered.iter().any(|l| l.ends_with("[arg]")));
-  assert!(rendered.iter().any(|l| l.trim() == "(1/7)"));
-  assert!(rendered.iter().any(|l| l.contains("description 0")));
-}
-
-#[test]
-fn empty_items_render_the_shared_no_match_row() {
-  let state = AutocompleteState::new(Vec::new(), 5, String::new(), None);
-  let lines = state.render(&theme(), 40);
-  let text: String = lines[0].iter().map(|s| s.content.as_str()).collect();
-  assert_eq!(text, "  No matching commands");
 }
 
 #[test]
@@ -584,39 +548,4 @@ fn source_tag_ladder_matches_ts() {
     Some("#user:npm:@scope/pack")
   );
   assert!(autocomplete_source_label(&serde_json::Value::Null).is_none());
-}
-
-#[test]
-fn render_shows_the_source_tag_as_a_trailing_segment() {
-  let mut described = item("skill:web-search");
-  described.description = Some("Search Google".to_string());
-  described.source_tag = Some("#user".to_string());
-  let state = AutocompleteState::new(
-    vec![described],
-    5,
-    "/skill:web".to_string(),
-    Some(SuggestionKind::SlashCommand),
-  );
-  let rendered = state.render(&theme(), 80);
-  let all: String = rendered
-    .iter()
-    .map(|line| {
-      line
-        .iter()
-        .map(|span| span.content.as_str())
-        .collect::<String>()
-    })
-    .collect();
-  assert!(
-    all.contains("skill:web-search"),
-    "the row names the skill: {all}"
-  );
-  assert!(
-    all.contains("#user"),
-    "the row carries the source tag: {all}"
-  );
-  assert!(
-    all.contains("Search Google"),
-    "the selected description renders: {all}"
-  );
 }

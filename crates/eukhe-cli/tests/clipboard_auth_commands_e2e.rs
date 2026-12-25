@@ -518,7 +518,7 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
       eukhe_tui::interactive::HeadlessStep::Submit(
-        "/import /definitely/not/there.jsonl".to_string(),
+        "/import-session /definitely/not/there.jsonl".to_string(),
       ),
       enter(),
       eukhe_tui::interactive::HeadlessStep::Submit("hi".to_string()),
@@ -584,10 +584,14 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![
-      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", fixture.display())),
+      // The import: confirm, then the status row plus the imported
+      // branch's messages.
+      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import-session {}", fixture.display())),
       enter(),
       eukhe_tui::interactive::HeadlessStep::WaitMs(400),
-      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import {}", gone_fixture.display())),
+      // The gone-cwd fixture: the TS missing-cwd confirm, Yes
+      // retries with the fallback cwd.
+      eukhe_tui::interactive::HeadlessStep::Submit(format!("/import-session {}", gone_fixture.display())),
       enter(),
       enter(),
     ],
@@ -644,7 +648,7 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   );
   let plan = eukhe_tui::interactive::HeadlessPlan {
     steps: vec![eukhe_tui::interactive::HeadlessStep::Submit(
-      "/import".to_string(),
+      "/import-session".to_string(),
     )],
     width: 120,
     height: 36,
@@ -656,7 +660,7 @@ async fn tui_import_replaces_the_session_from_a_fixture() {
   .await
   .expect("interactive run");
   assert!(
-    rendered_frames(&outcome).contains("Usage: /import <path.jsonl>"),
+    rendered_frames(&outcome).contains("Usage: /import-session <path.jsonl>"),
     "the usage error renders"
   );
 }

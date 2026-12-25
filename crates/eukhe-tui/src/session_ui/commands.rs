@@ -1,14 +1,14 @@
 use super::{
   create_session, effort_picker, info_commands, terminal_columns, AgentView, AuthSelectorKind,
-  CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map, ModelSelectionApplied,
-  RebuildKind, Result, SessionUi, SetModelOutcome, SlashCommandExecution, SlashCommandRegistry,
-  StatusKind, SubmitBehavior, SwitchScope, Value, UI_REQUEST_TIMEOUT_MS,
+  CommandCatalogUpdate, DaemonCommand, DockFold, Duration, InfoContent, Map, RebuildKind, Result,
+  SessionUi, SlashCommandExecution, SlashCommandRegistry, StatusKind, SubmitBehavior, Value,
+  UI_REQUEST_TIMEOUT_MS,
 };
 use crate::command_paths::{PathRow, Resolution};
 use crate::model_hub::HubTarget;
 use crate::workflow_size_picker;
 use eukhe_types::model_roles::ModelRole;
-use eukhe_types::slash_commands::{MODELS_REFRESH_SUBCOMMAND, MODEL_ALL_ROLES_SUBCOMMAND};
+use eukhe_types::slash_commands::MODELS_REFRESH_SUBCOMMAND;
 use eukhe_types::workflow::WorkflowSize;
 
 impl SessionUi {
@@ -230,7 +230,7 @@ impl SessionUi {
     // recovery paths: a note, the typed draft, or the normalized alias.
     if has_args {
       match resolved.name {
-        name @ ("tree" | "fork" | "clone") => {
+        name @ ("tree" | "fork" | "duplicate") => {
           self.note(&format!("Usage: /{name}"), view);
           return Ok(());
         }
@@ -238,7 +238,7 @@ impl SessionUi {
           self.usage_error(text, &format!("/{name}"), view);
           return Ok(());
         }
-        name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload" | "heartbeats") => {
+        name @ ("copy" | "accounts" | "hotkeys" | "settings" | "reload") => {
           self.usage_error(
             &format!("/{} {}", resolved.original_name, resolved.args),
             &format!("/{name}"),
@@ -296,65 +296,15 @@ impl SessionUi {
           );
         }
       }
-      "model" | "models" => {
-        // `/models` takes no role and no text: the hub at its roles.
-        let (selector, target, all_roles) = if resolved.name == "models" {
-          if sub.first().map(String::as_str) == Some(MODELS_REFRESH_SUBCOMMAND) {
-            self.start_models_refresh(view);
-            return Ok(());
-          }
-          ("", None, None)
+      "model" => {
+        // One command for models: pick a model, then the role(s) it applies to.
+        if sub.first().map(String::as_str) == Some(MODELS_REFRESH_SUBCOMMAND) {
+          self.start_models_refresh(view);
         } else {
-          let selector = resolved.args.trim();
-          // Only the all-roles path takes text: `provider/model`.
-          let (target, all_roles) = match sub.first().map(String::as_str) {
-            Some(MODEL_ALL_ROLES_SUBCOMMAND) => (
-              Some(HubTarget::AllRoles),
-              selector
-                .split_once('/')
-                .filter(|(provider, model_id)| !provider.is_empty() && !model_id.is_empty()),
-            ),
-            Some(id) => (ModelRole::from_id(id).map(HubTarget::Role), None),
-            None => (None, None),
-          };
-          (selector, target, all_roles)
-        };
-        if selector.is_empty() {
-          self.open_model_hub(view, target).await;
-          return Ok(());
-        }
-        let Some((provider, model_id)) = all_roles else {
-          let roles: Vec<&str> = ModelRole::ALL.iter().map(|role| role.id()).collect();
-          self.usage_error(
-            text,
-            &format!(
-              "/model [{}|{MODEL_ALL_ROLES_SUBCOMMAND} [provider/model]]",
-              roles.join("|")
-            ),
-            view,
-          );
-          return Ok(());
-        };
-        match self
-          .try_set_model(provider, model_id, SwitchScope::AllRoles, view)
-          .await
-        {
-          SetModelOutcome::Switched | SetModelOutcome::Failed => {}
-          SetModelOutcome::NeedsSignIn => {
-            let applied = ModelSelectionApplied {
-              provider: provider.to_owned(),
-              model_id: model_id.to_owned(),
-              effort: None,
-            };
-            self
-              .begin_model_sign_in(&applied, SwitchScope::AllRoles, view)
-              .await;
-          }
+          self.open_model_hub_search(view, resolved.args.trim()).await;
         }
       }
-      // `/scoped-models`: the models the model-cycle keys step
-      // through.
-      "scoped-models" => self.open_scoped_models(view).await,
+      "model-scope" => self.open_scoped_models(view).await,
       "effort" => {
         let Some(state) = self.connection_state(view).await else {
           return Ok(());
@@ -438,7 +388,7 @@ impl SessionUi {
       "fork" => self.open_fork_selector(view).await?,
       // `/clone` (TS `handleCloneCommand`): duplicate the session at
       // the current position.
-      "clone" => self.handle_clone_command(view).await?,
+      "duplicate" => self.handle_clone_command(view).await?,
       "copy" => self.handle_copy_command(view).await?,
       "login" => {
         if resolved.args.is_empty() {
@@ -465,11 +415,11 @@ impl SessionUi {
       // `/accounts`: each provider's stored accounts, the one this
       // session uses, and their usage limits.
       "accounts" => self.show_accounts(view).await,
-      "import" => {
+      "import-session" => {
         let command_text = if resolved.args.is_empty() {
-          "/import".to_string()
+          "/import-session".to_string()
         } else {
-          format!("/import {}", resolved.args)
+          format!("/import-session {}", resolved.args)
         };
         self.open_import_confirm(&command_text, view);
       }
@@ -683,17 +633,14 @@ impl SessionUi {
         }
         self.set_session_name(name, view).await;
       }
-      "fast" => {
-        if !resolved.args.is_empty() {
-          self.error_row("Usage: /fast", view);
-          return Ok(());
-        }
-        self.handle_fast_command(view).await;
-      }
-      // `/tier [tier]` (TS `handleTierCommand`): show or set the
-      // session service tier.
+      // `/tier [tier|fast]`: show/set the service tier; `fast` toggles
+      // priority fast mode.
       "tier" => {
-        self.handle_tier_command(view, &resolved.args).await;
+        if resolved.args.trim() == "fast" {
+          self.handle_fast_command(view).await;
+        } else {
+          self.handle_tier_command(view, &resolved.args).await;
+        }
       }
       // `/rlm-max-depth` (TS `handleRlmMaxDepthCommand`): view or set
       // the per-chat recursive depth limit.
@@ -702,12 +649,19 @@ impl SessionUi {
           .handle_rlm_max_depth_command(view, &resolved.args)
           .await;
       }
-      // `/set`, `/toggle`, `/alias`, `/cvar`:
-      // console variables, sent to the session's daemon as `cvar`.
-      "set" | "toggle" | "alias" | "cvar" => {
-        self
-          .handle_cvar_command(resolved.name, &resolved.args, view)
-          .await;
+      // `/cvar`: console variables and aliases, sent to the session's
+      // daemon as `cvar`.
+      "cvar" => {
+        let trimmed = resolved.args.trim();
+        let mut parts = trimmed.splitn(2, char::is_whitespace);
+        let first = parts.next().unwrap_or("");
+        if matches!(first, "set" | "toggle" | "alias") {
+          self
+            .handle_cvar_command(first, parts.next().unwrap_or("").trim(), view)
+            .await;
+        } else {
+          self.handle_cvar_command("cvar", &resolved.args, view).await;
+        }
       }
       "speed" => {
         let arg = resolved.args.trim().to_lowercase();
@@ -743,10 +697,11 @@ impl SessionUi {
       // `/heartbeat ...` (TS `handleHeartbeatCommand`): view, set,
       // pause, resume or clear this session's own heartbeat.
       "heartbeat" => {
-        self.handle_heartbeat_command(&resolved.args, view).await;
-      }
-      "heartbeats" => {
-        self.open_heartbeats_view(view);
+        if resolved.args.trim() == "list" {
+          self.open_heartbeats_view(view);
+        } else {
+          self.handle_heartbeat_command(&resolved.args, view).await;
+        }
       }
       "effects" => {
         self.handle_effects_command(sub, &resolved.args, view).await;

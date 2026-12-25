@@ -155,7 +155,7 @@ fn the_refresh_shows_its_report() {
     Ok(refreshed_answer()),
     vec![
       wait("[M] faux-1"),
-      submit("/models refresh"),
+      submit("/model refresh"),
       wait("Refreshing model lists..."),
       wait("prov: 1 new, 2 already known"),
       wait("prov/refreshed-1  Refreshed One"),
@@ -176,7 +176,7 @@ fn a_refused_refresh_is_the_error_row() {
     Err("the overlay does not write"),
     vec![
       wait("[M] faux-1"),
-      submit("/models refresh"),
+      submit("/model refresh"),
       wait("the overlay does not write"),
       HeadlessStep::WaitIdle { timeout_ms: 10_000 },
     ],

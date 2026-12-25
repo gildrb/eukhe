@@ -172,14 +172,14 @@ impl SessionUi {
             Err(error) => self.error_row(&format!("{error:#}"), view),
           }
         }
-        _ => self.note_as("Usage: /cvar [save]", StatusKind::Warning, view),
+        _ => self.note_as("Usage: /cvar [set|toggle|alias|save]", StatusKind::Warning, view),
       }
       return;
     }
     let usage = match name {
-      "set" => "Usage: /set [--global] <id> <value>",
-      "toggle" => "Usage: /toggle <id>",
-      _ => "Usage: /alias <name> \"<commands>\"",
+      "set" => "Usage: /cvar set [--global] <id> <value>",
+      "toggle" => "Usage: /cvar toggle <id>",
+      _ => "Usage: /cvar alias <name> \"<commands>\"",
     };
     let parsed = parse_list(&format!("{name} {args}"));
     let Ok([command @ (Command::Set { .. } | Command::Toggle { .. } | Command::Alias { .. })]) =

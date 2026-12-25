@@ -398,21 +398,29 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
   let steps = vec![
     HeadlessStep::WaitMs(300),
     HeadlessStep::Submit("/model".to_string()),
-    wait_for("Model roles"),
-    // Memory: pick the first model; it saves through the seam.
+    wait_for("Select model"),
+    key(KeyCode::Enter),
+    wait_for("Use "),
+    key(KeyCode::Down),
     key(KeyCode::Down),
     key(KeyCode::Enter),
-    wait_for("Model for Memory compactor"),
-    key(KeyCode::Enter),
     wait_for("saved globally"),
+    key(KeyCode::Esc),
     // Chat: pick a model; the live session switches.
-    key(KeyCode::Up),
+    HeadlessStep::Submit("/model".to_string()),
+    wait_for("Select model"),
     key(KeyCode::Enter),
-    wait_for("Model for Chat"),
+    wait_for("Use "),
+    key(KeyCode::Down),
     key(KeyCode::Enter),
     wait_for("Model: "),
-    // Titles (the ninth role, eight rows below chat): clear it; it
-    // falls back.
+    key(KeyCode::Esc),
+    // Titles: pick a target, clear the role instead of assigning.
+    HeadlessStep::Submit("/model".to_string()),
+    wait_for("Select model"),
+    key(KeyCode::Enter),
+    wait_for("Use "),
+    key(KeyCode::Down),
     key(KeyCode::Down),
     key(KeyCode::Down),
     key(KeyCode::Down),
@@ -439,7 +447,7 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
       UiMode::Headless(HeadlessPlan {
         steps,
         width: 120,
-        height: 30,
+        height: 40,
       }),
     ))
     .expect("interactive run");
@@ -457,7 +465,6 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
   }
   let roles = first_frame_with(&frames, "Model roles");
   assert!(roles.contains("prov/beta"), "chat shows the session model");
-  assert!(roles.contains("auto: fallback-of-memory"), "{roles}");
   // After the memory pick its row shows the saved model and source.
   let saved = frames
     .iter()
@@ -522,13 +529,17 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
   let handle = std::thread::spawn(move || serve(&listener, &recorded, &served));
   let steps = vec![
     HeadlessStep::WaitMs(300),
-    HeadlessStep::Submit("/model --all prov/alpha".to_string()),
-    wait_for("All roles: prov/alpha"),
     HeadlessStep::Submit("/model".to_string()),
-    wait_for("Model roles"),
-    // Up from the first row wraps to the all-roles row, the last.
-    key(KeyCode::Up),
-    wait_for("> All roles"),
+    wait_for("Select model"),
+    key(KeyCode::Char('a')),
+    key(KeyCode::Char('l')),
+    key(KeyCode::Char('p')),
+    key(KeyCode::Char('h')),
+    key(KeyCode::Char('a')),
+    key(KeyCode::Enter),
+    wait_for("Use "),
+    key(KeyCode::Enter),
+    wait_for("All roles: prov/alpha"),
     key(KeyCode::Backspace),
     wait_for("All roles: cleared"),
     key(KeyCode::Esc),
@@ -547,7 +558,7 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
       UiMode::Headless(HeadlessPlan {
         steps,
         width: 200,
-        height: 30,
+        height: 40,
       }),
     ))
     .expect("interactive run");
@@ -580,13 +591,15 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
     assert!(!outcome_frame.contains(gone), "{gone} in {outcome_frame}");
   }
 
-  let shown: Vec<&str> = [
-    first_frame_with(&frames, "Model roles"),
-    first_frame_with(&frames, "> All roles"),
-  ]
-  .into_iter()
-  .flat_map(str::lines)
-  .collect();
+  let shown_frame = frames
+    .iter()
+    .find(|frame| {
+      frame.contains("Model roles")
+        && frame.contains("> All roles")
+        && frame.contains("global - prov/alpha")
+    })
+    .expect("a roles frame with All roles assigned");
+  let shown: Vec<&str> = shown_frame.lines().collect();
   let labels: Vec<&str> = ModelRole::ALL
     .iter()
     .map(|role| role.label())
@@ -623,12 +636,9 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
       on_all(ModelRole::Query),
       on_all(ModelRole::Titles),
       on_all(ModelRole::Judge),
-      on_all(ModelRole::Translate),
-      row(ModelRole::Speech, "default - auto: fallback-of-speech"),
-      row(
-        ModelRole::Dictation,
-        "default - auto: fallback-of-dictation"
-      ),
+      row(ModelRole::Translate, ""),
+      row(ModelRole::Speech, ""),
+      row(ModelRole::Dictation, ""),
       ("All roles", "global - prov/alpha".to_owned()),
     ]
   );

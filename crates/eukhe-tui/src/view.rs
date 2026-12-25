@@ -28,6 +28,12 @@ pub struct AgentView {
   pub chat: Vec<ChatEntry>,
   pub pending_bash: Vec<crate::bash_card::BashExecutionCard>,
   pub detail: Detail,
+  /// Per-block thinking timing and token counts, keyed by entry and block index.
+  pub thinking_meta: std::collections::HashMap<(usize, usize), (Option<u64>, u64)>,
+  /// Thinking blocks toggled open per block regardless of detail level.
+  pub expanded_thinking: std::collections::HashSet<(usize, usize)>,
+  /// Round-robin cursor for Ctrl+T per-block thinking toggles.
+  pub thinking_cursor: usize,
   pub working: Option<WorkingState>,
   pub compaction: Option<CompactionState>,
   pub compaction_generation: u64,
@@ -198,6 +204,9 @@ impl AgentView {
       chat: Vec::new(),
       pending_bash: Vec::new(),
       detail: Detail::Overview,
+      thinking_meta: std::collections::HashMap::new(),
+      expanded_thinking: std::collections::HashSet::new(),
+      thinking_cursor: 0,
       working: None,
       compaction: None,
       compaction_generation: 0,

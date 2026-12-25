@@ -2,7 +2,7 @@ use super::*;
 use eukhe_ai::providers::faux::{
   faux_assistant_message, faux_tool_call, FauxAssistantMessageOptions,
 };
-use eukhe_types::pi_ai::{AssistantMessageEvent as Event, JsonObject, Partial, UserContent};
+use eukhe_types::pi_ai::{AssistantMessageEvent as Event, JsonObject, Partial};
 
 fn active(scope: &str) -> Arc<Active> {
   let rule = Rule::parse(
@@ -97,26 +97,15 @@ async fn final_only_calls_are_checked_but_question_prefilters_do_not_interrupt()
 
 /// The text a draft injects: the user message it feeds the next attempt.
 fn injected_text(draft: &EntryDraft) -> String {
+  use eukhe_ai::utils::text::MessageContent;
   let messages = draft
     .model
     .as_ref()
     .expect("an injection feeds the next attempt");
-  let [eukhe_types::pi_ai::Message::User(user)] = messages.as_slice() else {
-    panic!("an injection is one user message, got {}", messages.len());
+  let [eukhe_types::pi_ai::Message::System(system)] = messages.as_slice() else {
+    panic!("an injection is one system message, got {}", messages.len());
   };
-  match &user.content {
-    UserContent::Text(text) => text.clone(),
-    UserContent::Blocks(blocks) => blocks
-      .iter()
-      .map(|block| match block {
-        eukhe_types::pi_ai::UserContentBlock::Text(text) => text.text.clone(),
-        eukhe_types::pi_ai::UserContentBlock::Image(_) => {
-          panic!("an injection carries no image")
-        }
-      })
-      .collect::<Vec<_>>()
-      .join(""),
-  }
+  system.content.content_text("\n").to_string()
 }
 
 /// The injected entry is the only trace a run leaves of why it stopped, so it names the

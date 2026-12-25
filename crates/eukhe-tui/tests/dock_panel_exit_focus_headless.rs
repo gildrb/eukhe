@@ -245,7 +245,7 @@ fn heartbeats_command_path_esc_returns_to_the_dock_item() {
     HeadlessStep::WaitMs(150),
     key(KeyCode::Right),
     HeadlessStep::WaitMs(150),
-    HeadlessStep::Submit("/heartbeats".to_string()),
+    HeadlessStep::Submit("/heartbeat list".to_string()),
     wait_render("Workspace tidy"),
     key(KeyCode::Esc),
     wait_gone("Workspace tidy"),

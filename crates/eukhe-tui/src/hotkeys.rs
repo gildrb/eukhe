@@ -128,7 +128,7 @@ pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
     r"| `{exit}` | Exit (when editor is empty) |
 | `{suspend}` | Suspend to background |
 | `{select_model}` | Open model selector |
-| `{cycle_model}` / `{cycle_model_back}` | Next / previous scoped model (/scoped-models) |
+| `{cycle_model}` / `{cycle_model_back}` | Next / previous scoped model (/model-scope) |
 | `{cycle_thinking}` / `{cycle_thinking_back}` | Next / previous thinking level |
 | `{expand_tools}` | Cycle overview -> diffs -> all output |"
   );

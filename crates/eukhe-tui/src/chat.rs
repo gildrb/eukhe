@@ -400,6 +400,16 @@ pub fn render_user_block(
   rows
 }
 
+fn thinking_meta_text(duration_ms: Option<u64>, tokens: u64) -> String {
+  duration_ms.map_or_else(
+    || format!("thinking · ~{tokens} tok"),
+    |ms| format!("thinking · {:.1}s · ~{tokens} tok", ms as f64 / 1000.0),
+  )
+}
+
+/// Thinking body lines shown before a folded `details` preview.
+pub(crate) const THINKING_PREVIEW_LINES: usize = 3;
+
 /// One assistant message: one blank row before it when it renders
 /// anything (it opens a step or the reply), then its visible blocks with
 /// no blank row between them (text as markdown at the agent text column,
@@ -415,6 +425,37 @@ pub fn render_assistant(
   code_block_indent: &str,
   width: usize,
   cache: &mut crate::markdown::MarkdownBlockCache,
+) -> Vec<Line> {
+  render_assistant_blocks(
+    message,
+    detail,
+    theme,
+    code_block_indent,
+    width,
+    cache,
+    AssistantThinking {
+      expanded: &|_| false,
+      meta: &|_| None,
+    },
+  )
+}
+
+/// Per-block thinking expansion and timing for one assistant message.
+#[derive(Clone, Copy)]
+pub struct AssistantThinking<'a> {
+  pub expanded: &'a dyn Fn(usize) -> bool,
+  pub meta: &'a dyn Fn(usize) -> Option<(Option<u64>, u64)>,
+}
+
+/// One assistant message with per-block thinking expansion and timing.
+pub fn render_assistant_blocks(
+  message: &AssistantMessage,
+  detail: Detail,
+  theme: &Theme,
+  code_block_indent: &str,
+  width: usize,
+  cache: &mut crate::markdown::MarkdownBlockCache,
+  thinking: AssistantThinking<'_>,
 ) -> Vec<Line> {
   let visible_blocks = geometry::visible_blocks(message);
   let has_visible_content = !visible_blocks.is_empty();
@@ -458,8 +499,52 @@ pub fn render_assistant(
           crate::rows::Gutter::Text.body_col(),
         ));
       }
-      MessageBlock::Thinking(text) if detail == Detail::All => {
-        out.extend(render_thinking_block(text, theme, &md, width, cache));
+      MessageBlock::Thinking(text)
+        if detail == Detail::All
+          || (detail == Detail::Details && message.streaming)
+          || (thinking.expanded)(index) =>
+      {
+        let mut rows = render_thinking_block(text, theme, &md, width, cache);
+        if let Some((duration_ms, tokens)) = (thinking.meta)(index) {
+          let label = thinking_meta_text(duration_ms, tokens);
+          rows.insert(
+            1,
+            pad_to(
+              vec![Span::styled(label, theme.fg_style(ThemeColor::Dim))],
+              width,
+              Style::default(),
+            ),
+          );
+        }
+        out.extend(rows);
+      }
+      MessageBlock::Thinking(text) if detail == Detail::Details => {
+        let mut rows = render_thinking_block(text, theme, &md, width, cache);
+        let budget = 1 + THINKING_PREVIEW_LINES;
+        if rows.len() > budget {
+          let hidden = rows.len() - budget;
+          rows.truncate(budget);
+          let dim = theme.fg_style(ThemeColor::Dim);
+          let (duration_ms, tokens) = (thinking.meta)(index)
+            .unwrap_or_else(|| (None, (text.chars().count() / 4).max(1) as u64));
+          let time = duration_ms.map_or(String::new(), |ms| format!(" · {:.1}s", ms as f64 / 1000.0));
+          rows.push(pad_to(
+            vec![
+              Span::raw("   ".to_owned()),
+              Span::styled(crate::glyphs::QUOTE_BAR, dim),
+              Span::styled(
+                format!(
+                  "{} +{hidden} lines{time} · ~{tokens} tok (Ctrl+T toggle, Ctrl+O all)",
+                  crate::glyphs::ELLIPSIS
+                ),
+                dim,
+              ),
+            ],
+            width,
+            Style::default(),
+          ));
+        }
+        out.extend(rows);
       }
       MessageBlock::Thinking(text) => {
         let summary = crate::rows::thinking_summary(text, width);
@@ -754,13 +839,9 @@ pub fn render_retry(
   vec![spacer(), pad_to(row, width, Style::default())]
 }
 
-// The unit battery lives in the child module (chat::tests); its use-super
-// glob resolves through this facade's bindings and re-exports.
 #[cfg(test)]
 mod tests;
 
-// The thinking-row tests live inline: the shared battery file is outside
-// this change's scope.
 #[cfg(test)]
 #[path = "chat_thinking_rows_tests.rs"]
 mod thinking_rows;

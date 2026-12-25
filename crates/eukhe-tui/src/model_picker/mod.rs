@@ -53,10 +53,33 @@ pub(super) fn detail_is_wide(width: usize) -> bool {
 
 use scope::ModelScope;
 use search::{score_model_search, SearchFields, SearchMatch, SearchQuery};
+use eukhe_types::JsNumber;
 use sort::{natural_cmp, version_desc, version_key};
 
 #[cfg(test)]
 mod tests;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum SortMetric {
+  Recommended,
+  Iq,
+  Speed,
+  Context,
+  Price,
+}
+
+impl SortMetric {
+  fn next(self) -> Self {
+    match self {
+      Self::Recommended => Self::Iq,
+      Self::Iq => Self::Speed,
+      Self::Speed => Self::Context,
+      Self::Context => Self::Price,
+      Self::Price => Self::Recommended,
+    }
+  }
+
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct EffortLayout {
@@ -71,6 +94,7 @@ pub(crate) struct EffortLayout {
 
 struct ModelRow<'a> {
   label: &'a str,
+  metrics: String,
   trailing: Vec<MenuSegment<'a>>,
   effort: Option<(&'a [ModelThinkingLevel], ModelThinkingLevel)>,
 }
@@ -107,6 +131,10 @@ pub struct ModelPicker {
   version_keys: Vec<Vec<String>>,
   search_fields: Vec<SearchFields>,
   labels: Vec<String>,
+  /// The active metric column sort.
+  sort: SortMetric,
+  /// Runtime output tok/s by `provider/id`.
+  runtime_perf: HashMap<String, f64>,
 }
 
 impl ModelPicker {
@@ -143,6 +171,8 @@ impl ModelPicker {
       version_keys: Vec::new(),
       search_fields: Vec::new(),
       labels: Vec::new(),
+      sort: SortMetric::Recommended,
+      runtime_perf: HashMap::new(),
     };
     picker.load_models(options.models);
     if picker.has_scoped_models() {
@@ -153,6 +183,69 @@ impl ModelPicker {
     picker
   }
 
+  /// Attach measured runtime throughput (tok/s) by `provider/id`.
+  #[must_use]
+  pub fn with_runtime_perf(mut self, perf: HashMap<String, f64>) -> Self {
+    self.runtime_perf = perf;
+    self
+  }
+
+  /// Replace runtime throughput and re-sort the catalog.
+  pub fn set_runtime_perf(&mut self, perf: HashMap<String, f64>) {
+    self.runtime_perf = perf;
+    self.resort();
+  }
+
+  fn resort(&mut self) {
+    self.model_keys.clear();
+    let mut entries: Vec<(CatalogEntry, Vec<String>, SearchFields, String)> = self
+      .all_models
+      .drain(..)
+      .zip(self.version_keys.drain(..))
+      .zip(self.search_fields.drain(..))
+      .zip(self.labels.drain(..))
+      .map(|(((model, versions), fields), label)| {
+        let key = Self::model_key_provider(&model.provider, &model.id);
+        (CatalogEntry { model, key }, versions, fields, label)
+      })
+      .collect();
+    entries.sort_by(|a, b| self.compare(&a.0, &b.0));
+    for (entry, versions, fields, label) in entries {
+      self.model_keys.push(entry.key);
+      self.all_models.push(entry.model);
+      self.version_keys.push(versions);
+      self.search_fields.push(fields);
+      self.labels.push(label);
+    }
+    self.filter_models();
+  }
+
+  pub(crate) fn runtime_perf(&self, key: &str) -> Option<f64> {
+    self.runtime_perf.get(key).copied()
+  }
+
+  fn metric_compare(&self, a: &CatalogEntry, b: &CatalogEntry) -> std::cmp::Ordering {
+    let speed = |entry: &CatalogEntry| {
+      self
+        .runtime_perf
+        .get(&entry.key)
+        .copied()
+        .or_else(|| entry.model.tps.map(JsNumber::as_f64))
+        .unwrap_or(0.0)
+    };
+    let iq = |entry: &CatalogEntry| entry.model.int.map_or(0.0, JsNumber::as_f64);
+    let price = |entry: &CatalogEntry| entry.model.cost.output.as_f64();
+    let value = |entry: &CatalogEntry| match self.sort {
+      SortMetric::Recommended => 0.0,
+      SortMetric::Iq => iq(entry),
+      SortMetric::Speed => speed(entry),
+      SortMetric::Context => entry.model.context_window as f64,
+      SortMetric::Price => -price(entry),
+    };
+    value(b).partial_cmp(&value(a)).unwrap_or(std::cmp::Ordering::Equal)
+  }
+
+  /// The active filter query.
   #[must_use]
   pub fn query(&self) -> &str {
     self.search.value()
@@ -189,6 +282,11 @@ impl ModelPicker {
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ModelPickerAction {
     if key == "ctrl+c" {
       return ModelPickerAction::Cancel;
+    }
+    if key == "ctrl+r" {
+      self.sort = self.sort.next();
+      self.resort();
+      return ModelPickerAction::None;
     }
     let matches = kb.matcher(key);
     if matches("app.model.toggleScope") || kb.matches_option_composed(key, "app.model.toggleScope")
@@ -260,9 +358,10 @@ impl ModelPicker {
   }
 
   pub(crate) fn detail_rows(&self) -> usize {
-    let metric_rows = self
-      .selected_model()
-      .map_or(0, |model| render::MetricFacts::from_model(model).rows());
+    let metric_rows = self.selected_model().map_or(0, |model| {
+      let key = Self::model_key_provider(&model.provider, &model.id);
+      render::MetricFacts::from_model(model, self.runtime_perf(&key)).rows()
+    });
     let base_rows = if detail_is_wide(self.render_width) {
       4
     } else {
@@ -349,14 +448,15 @@ impl ModelPicker {
         .unwrap_or(usize::MAX)
     };
     let featured = |entry: &CatalogEntry| entry.model.featured == Some(true);
-    self
+    let base = self
       .is_configured(&b.model)
       .cmp(&self.is_configured(&a.model))
       .then_with(|| self.is_current(&b.model).cmp(&self.is_current(&a.model)))
       .then_with(|| rank(a).cmp(&rank(b)))
       .then_with(|| a.model.provider.cmp(&b.model.provider))
       .then_with(|| featured(b).cmp(&featured(a)))
-      .then_with(|| natural_cmp(&a.model.id, &b.model.id))
+      .then_with(|| natural_cmp(&a.model.id, &b.model.id));
+    self.metric_compare(a, b).then(base)
   }
 
   fn filter_models(&mut self) {
@@ -573,8 +673,23 @@ impl ModelPicker {
       trailing.push(MenuSegment::muted("unavailable"));
     }
     trailing.push(MenuSegment::muted(&model.provider));
+    let metric_text = if self.sort == SortMetric::Recommended {
+      String::new()
+    } else {
+      let speed = self
+        .runtime_perf(key)
+        .or_else(|| model.tps.map(JsNumber::as_f64))
+        .unwrap_or(0.0);
+      format!(
+        " · IQ {} · {:.0} t/s · ctx {}",
+        model.int.map_or(0.0, JsNumber::as_f64).round(),
+        speed,
+        model.context_window
+      )
+    };
     ModelRow {
       label: &self.labels[index],
+      metrics: metric_text,
       trailing,
       effort: self
         .thinking_levels

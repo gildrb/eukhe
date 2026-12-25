@@ -1,6 +1,5 @@
 use std::collections::HashMap;
 
-use crate::model_roles::ModelRole;
 
 /// Session-executed commands (their behavior lives in the session engine).
 pub const SESSION_SLASH_COMMAND_NAMES: [&str; 10] = [
@@ -81,44 +80,14 @@ const MEMORY_SUBCOMMANDS: &[Subcommand] = &[
   },
 ];
 
-/// The `/model` subcommand that sets the all-roles model (`modelRoles.all`).
-pub const MODEL_ALL_ROLES_SUBCOMMAND: &str = "--all";
-
-/// `/model <role>`: one subcommand per model role, in hub order, then
-/// `/model --all [provider/model]` (the all-roles model, the hub's last
-/// row).
-const MODEL_SUBCOMMANDS: [Subcommand; ModelRole::ALL.len() + 1] = {
-  let mut out = [Subcommand {
-    name: "",
-    description: "",
-    usage: None,
-  }; ModelRole::ALL.len() + 1];
-  let mut i = 0;
-  while i < ModelRole::ALL.len() {
-    let role = ModelRole::ALL[i];
-    out[i] = Subcommand {
-      name: role.id(),
-      description: role.label(),
-      usage: None,
-    };
-    i += 1;
-  }
-  out[i] = Subcommand {
-        name: MODEL_ALL_ROLES_SUBCOMMAND,
-        description: "The model of every role without its own: switches the session to it and saves it (no model: opens the picker)",
-        usage: Some("[provider/model]"),
-    };
-  out
-};
-
-/// `/models refresh`.
-pub const MODELS_REFRESH_SUBCOMMAND: &str = "refresh";
-
-const MODELS_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
+const MODEL_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
   name: MODELS_REFRESH_SUBCOMMAND,
   description: "Ask the signed-in providers for their model lists and add the new models",
   usage: None,
 }];
+
+/// `/model refresh`.
+pub const MODELS_REFRESH_SUBCOMMAND: &str = "refresh";
 
 const WORKFLOWS_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
   name: "size",
@@ -131,24 +100,6 @@ const DYNAMIC_WORKFLOW_SUBCOMMANDS: &[Subcommand] = &[Subcommand {
   description: "The size of this run",
   usage: Some("<small|medium|large> <request>"),
 }];
-
-const AUTORESEARCH_SUBCOMMANDS: &[Subcommand] = &[
-  Subcommand {
-    name: "status",
-    description: "Show the autoresearch session of this branch",
-    usage: None,
-  },
-  Subcommand {
-    name: "off",
-    description: "Turn autoresearch mode and its loop off",
-    usage: None,
-  },
-  Subcommand {
-    name: "clear",
-    description: "Turn autoresearch off and close the session of this branch",
-    usage: None,
-  },
-];
 
 const EFFECTS_SUBCOMMANDS: &[Subcommand] = &[
   Subcommand {
@@ -169,15 +120,13 @@ pub const RULES_HELP: &str =
 
 const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "settings", description: "Open settings menu", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "model", description: "Set the model of each role (opens the model hub; /model <role> opens it at that role; /model --all <provider/model> sets the model of every role). Only /model switches the model: an agent asked in chat cannot; model.backups lists the models automatic failover may use", execution: SlashCommandExecution::Client, argument_hint: Some("[role|--all]"), aliases: &[], takes_argument: false, subcommands: &MODEL_SUBCOMMANDS, subcommand_optional: true },
-    BuiltinSlashCommand { name: "scoped-models", description: "Choose the models Ctrl+P steps through", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &["scoped"], takes_argument: false, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "models", description: "Open the model hub; /models refresh adds the models the signed-in providers offer now", execution: SlashCommandExecution::Client, argument_hint: Some("[refresh]"), aliases: &[], takes_argument: false, subcommands: MODELS_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "model", description: "Pick a model, then the role(s) it applies to (All roles, the live session, or any role); /model <search> filters the picker; /model refresh adds new provider models", execution: SlashCommandExecution::Client, argument_hint: Some("[search|refresh]"), aliases: &[], takes_argument: true, subcommands: MODEL_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "model-scope", description: "Choose the models Ctrl+P cycles through", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &["scoped"], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "memory", description: "Browse the chat memory as a dated, expandable tree", execution: SlashCommandExecution::Client, argument_hint: Some("[view|model]"), aliases: &[], takes_argument: false, subcommands: MEMORY_SUBCOMMANDS, subcommand_optional: true },
     BuiltinSlashCommand { name: "effort", description: "Select reasoning/thinking level (opens selector UI)", execution: SlashCommandExecution::Client, argument_hint: Some("[level]"), aliases: &["thinking"], takes_argument: false, subcommands: &[], subcommand_optional: true },
-    BuiltinSlashCommand { name: "fast", description: "Toggle OpenAI Fast mode", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "tier", description: "Show or set the service tier", execution: SlashCommandExecution::Client, argument_hint: Some("[default|flex|priority|auto]"), aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: true },
+    BuiltinSlashCommand { name: "tier", description: "Show or set the service tier; /tier fast toggles priority fast mode", execution: SlashCommandExecution::Client, argument_hint: Some("[default|flex|priority|auto|fast]"), aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: true },
     BuiltinSlashCommand { name: "export", description: "Export session (HTML default, or specify path: .html/.jsonl)", execution: SlashCommandExecution::Client, argument_hint: Some("[path]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "import", description: "Import and resume a session from a JSONL file", execution: SlashCommandExecution::Client, argument_hint: Some("<path.jsonl>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "import-session", description: "Import a session from a JSONL file and switch to it", execution: SlashCommandExecution::Client, argument_hint: Some("<path.jsonl>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "copy", description: "Copy last agent message to clipboard", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "btw", description: "Ask a side question without adding it to the session; replies follow up, esc returns", execution: SlashCommandExecution::Client, argument_hint: Some("<question>"), aliases: &["side"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "name", description: "Set or show the session display name", execution: SlashCommandExecution::Client, argument_hint: Some("[name]"), aliases: &["rename"], takes_argument: true, subcommands: &[], subcommand_optional: false },
@@ -189,7 +138,7 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "changelog", description: "Show changelog entries", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "hotkeys", description: "Show all keyboard shortcuts", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &["keys"], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "fork", description: "Create a new fork from a previous user message", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "clone", description: "Duplicate the current session at the current position", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "duplicate", description: "Duplicate the current session at the current position", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "tree", description: "Navigate session tree (switch branches)", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "login", description: "Configure provider authentication; /login <provider> starts that provider's login (each login adds an account)", execution: SlashCommandExecution::Client, argument_hint: Some("[provider]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "logout", description: "Remove provider authentication; /logout <provider> [n|identity] removes one account", execution: SlashCommandExecution::Client, argument_hint: Some("[provider [n|identity]]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
@@ -200,21 +149,17 @@ const CANONICAL_BUILTIN_SLASH_COMMANDS: &[BuiltinSlashCommand] = &[
     BuiltinSlashCommand { name: "compact", description: "Compact the session context; optional instructions focus the summary", execution: SlashCommandExecution::Session, argument_hint: Some("[instructions]"), aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "refine", description: "Refine continual harness prompt notes, skills, subagents, and memory", execution: SlashCommandExecution::Session, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "rules", description: "Turn a complaint about an earlier response into a project rule (--global: all projects)", execution: SlashCommandExecution::Session, argument_hint: Some("[--global] <complaint>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "auto", description: "Toggle autonomous mode, or start it on a task", execution: SlashCommandExecution::Session, argument_hint: Some("[on|off|status|<task>]"), aliases: &["autonomous", "goal"], takes_argument: true, subcommands: &[], subcommand_optional: false },
+    BuiltinSlashCommand { name: "autonomous", description: "Toggle autonomous mode, or start it on a task", execution: SlashCommandExecution::Session, argument_hint: Some("[on|off|status|<task>]"), aliases: &["auto"], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "accept", description: "Set or view the acceptance checks that must pass before a task is reported done", execution: SlashCommandExecution::Session, argument_hint: Some("[status|clear|cmd <command>|judge <condition>|until <command>|intent [on|off]|returns <n>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "remind", description: "Put a reminder on the Director stack; its text leads the next continuation", execution: SlashCommandExecution::Session, argument_hint: Some("<text>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "force", description: "Force the next requests to call a tool until the model calls it", execution: SlashCommandExecution::Session, argument_hint: Some("<tool> [--tries <n>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "dynamic-workflow", description: "Plan and run a multi-agent workflow script for a request", execution: SlashCommandExecution::Session, argument_hint: Some("[--size small|medium|large] <request>"), aliases: &["workflow", "wf"], takes_argument: true, subcommands: DYNAMIC_WORKFLOW_SUBCOMMANDS, subcommand_optional: true },
     BuiltinSlashCommand { name: "loop", description: "Toggle loop mode: the prompt is sent again after every turn. Bound it with a count N (N repeats after the first turn: N+1 turns at most) or a duration, or gate it with --until / --while: a quoted command (its exit status decides whether the next iteration runs) or the condition in words (a model judge decides; nothing of it runs). Esc suspends the loop; /loop --stop ends it", execution: SlashCommandExecution::Session, argument_hint: Some("[count|duration] [--while|--until '<cmd>'|<condition in words>] [prompt]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "autoresearch", description: "Run an autonomous experiment loop toward a goal: benchmark, keep only improvements", execution: SlashCommandExecution::Session, argument_hint: Some("<goal>|off|status|clear"), aliases: &["research"], takes_argument: true, subcommands: AUTORESEARCH_SUBCOMMANDS, subcommand_optional: true },
+    BuiltinSlashCommand { name: "autoresearch", description: "Run an autonomous experiment loop toward a goal: benchmark, keep only improvements", execution: SlashCommandExecution::Session, argument_hint: Some("<goal>|off|status|clear"), aliases: &["research"], takes_argument: true, subcommands: &[], subcommand_optional: true },
     BuiltinSlashCommand { name: "workflows", description: "Show this session's dynamic workflow runs: phases, agents, logs", execution: SlashCommandExecution::Client, argument_hint: Some("[size]"), aliases: &[], takes_argument: false, subcommands: WORKFLOWS_SUBCOMMANDS, subcommand_optional: true },
     BuiltinSlashCommand { name: "rlm-max-depth", description: "Set/view the per-chat persistent RLM max depth immediately; never interrupts or queues the running turn", execution: SlashCommandExecution::Client, argument_hint: Some("[<int> [--global]]"), aliases: &["depth"], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "set", description: "Set a console variable for this session (--global: in the global config.cfg)", execution: SlashCommandExecution::Client, argument_hint: Some("[--global] <id> <value>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "toggle", description: "Flip a boolean console variable for this session", execution: SlashCommandExecution::Client, argument_hint: Some("<id>"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "alias", description: "Define a console alias for this session", execution: SlashCommandExecution::Client, argument_hint: Some("<name> \"<commands>\""), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "cvar", description: "List the console variables, or save this session's to its agent cfg", execution: SlashCommandExecution::Client, argument_hint: Some("[save]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "heartbeat", description: "Set or view a persistent heartbeat; delivery defaults to steer, use --follow-up to queue; supports pause, resume, stop, and clear", execution: SlashCommandExecution::Client, argument_hint: Some("[status|pause|resume|stop|[--every <interval>] [--steer|--follow-up] <instruction>]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
-    BuiltinSlashCommand { name: "heartbeats", description: "View and manage all user and agent heartbeats", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "agents", description: "List this session's agents: status, depth, model, and what each has worked on (@name message talks to one)", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "factory", description: "Show or set the agent factory opt-in gate (off by default)", execution: SlashCommandExecution::Client, argument_hint: Some("[on|off|status]"), aliases: &[], takes_argument: true, subcommands: &[], subcommand_optional: false },
     BuiltinSlashCommand { name: "pause", description: "Pause this session's worker: its running model request and tool calls finish, nothing new starts (any message or /resume wakes it)", execution: SlashCommandExecution::Client, argument_hint: None, aliases: &[], takes_argument: false, subcommands: &[], subcommand_optional: false },

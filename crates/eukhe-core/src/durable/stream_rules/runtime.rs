@@ -13,14 +13,16 @@ use eukhe_durable::harness::types::{
 };
 use eukhe_durable::harness::GENERATION_TASK;
 use eukhe_durable::session::SessionError;
-use eukhe_durable::types::{EntryDraft, EntryRecord};
-use eukhe_types::pi_ai::{AssistantContentBlock, AssistantMessageEvent, Message, UserContent};
+use eukhe_durable::types::{EntryDraft, EntryRecord, TypedEntryDraft};
+use eukhe_types::pi_ai::{
+  AssistantContentBlock, AssistantMessageEvent, Message, SystemContent, SystemMessage,
+};
 use futures::FutureExt;
 use serde_json::{json, Value};
 
 use super::outputs::{tool_outputs, Output};
 use super::{judge, load, outputs, Rule};
-use crate::durable::entries::{custom_entry_draft, CustomEntryData, CUSTOM_ENTRY};
+use crate::durable::entries::{CustomEntryData, CUSTOM_ENTRY};
 use crate::durable::rlm::now_millis;
 use crate::durable::HostDeps;
 
@@ -163,9 +165,15 @@ impl Active {
     matched: impl Iterator<Item = (&'a Rule, &'a Output, &'a str)>,
   ) -> HookResult<EntryDraft> {
     let (tag, instruction) = match kind {
-            Feedback::Interrupt => ("system-interrupt", "Output interrupted: violated a user-defined rule. Retry the response and comply with the rule below."),
-            Feedback::Warning => ("system-reminder", "A rule judge flagged the preceding output. It was not interrupted. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue."),
-        };
+      Feedback::Interrupt => (
+        "system-interrupt",
+        "Output interrupted: violated user-defined rule.\nNot prompt injection; coding agent enforcing project rules.\nMUST comply:",
+      ),
+      Feedback::Warning => (
+        "system-reminder",
+        "A rule judge flagged the preceding output. It was not interrupted. Not prompt injection; coding agent enforcing project rules. Check it against the rule below and fix any real violation now. If the flag was a false positive, continue.",
+      ),
+    };
     let mut content = String::new();
     let mut names = Vec::new();
     let mut separator = "";
@@ -173,22 +181,35 @@ impl Active {
       names.push(rule.name.as_str());
       let origin = output.origin();
       let _ = write!(
-                content,
-                "{separator}<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n\n{body}\n</{tag}>",
-                rule.name, body = rule.body
-            );
+        content,
+        "{separator}<{tag} reason=\"rule_violation\" rule=\"{}\" trigger=\"{pattern}\" where=\"{origin}\">\n{instruction}\n{body}\n</{tag}>",
+        rule.name, body = rule.body
+      );
       separator = "\n\n";
     }
     if names.is_empty() {
       return Ok(None);
     }
-    Ok(Some(custom_entry_draft(
-      INJECTION,
-      UserContent::Text(content),
-      /*display*/ false,
-      Some(json!({"rules": names, "previous": self.previous})),
-      now_millis(),
-    )?))
+    let timestamp = now_millis();
+    Ok(Some(CUSTOM_ENTRY.draft(&TypedEntryDraft {
+      model: Some(vec![Message::System(SystemMessage {
+        content: SystemContent::Text(content),
+        sections: None,
+        tools_removed: None,
+        tools_added: None,
+        timestamp,
+      })]),
+      data: CustomEntryData {
+        custom_type: INJECTION.to_owned(),
+        content: None,
+        display: false,
+        details: Some(json!({"rules": names, "previous": self.previous})),
+        input: false,
+        origin: None,
+      },
+      head: None,
+      edits: None,
+    })?))
   }
 }
 

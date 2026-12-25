@@ -71,6 +71,7 @@ impl SessionUi {
       service_tier: None,
       speed_display_enabled: false,
       speed_stats: None,
+      model_perf: std::collections::HashMap::new(),
       speed_clock: crate::gen_speed::SpeedClock::default(),
       client_settings: options.client_settings.clone(),
       anthropic_subscription_warning_shown: false,

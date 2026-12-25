@@ -147,9 +147,6 @@ impl SessionUi {
     view: &mut AgentView,
   ) {
     use eukhe_types::ai::StopReason;
-    if !self.speed_display_enabled {
-      return;
-    }
     match message.stop_reason {
       StopReason::Aborted | StopReason::Error => return,
       StopReason::Stop | StopReason::Length | StopReason::ToolUse => {}
@@ -162,11 +159,19 @@ impl SessionUi {
     if duration_ms <= 0 || output_tokens == 0 {
       return;
     }
+    let rate = output_tokens as f64 / (duration_ms as f64 / 1000.0);
+    self.model_perf.insert(
+      format!("{}/{}", message.provider, message.model),
+      rate,
+    );
+    if !self.speed_display_enabled {
+      return;
+    }
     let stats = self.speed_stats.get_or_insert_with(SpeedStats::default);
     stats.tokens += output_tokens;
     stats.duration_ms += duration_ms;
     stats.samples += 1;
-    let last = format_rate(output_tokens as f64 / (duration_ms as f64 / 1000.0));
+    let last = format_rate(rate);
     let average = format_rate(stats.average_rate());
     view.chrome.speed_text = Some(if stats.samples > 1 {
       format!("{last} tok/s - avg {average}")

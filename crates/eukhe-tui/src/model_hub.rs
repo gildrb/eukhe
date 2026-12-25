@@ -1,4 +1,4 @@
-use eukhe_types::model_roles::ModelRole;
+use eukhe_types::model_roles::{ModelRole, ModelRoleGroup};
 
 use crate::client_settings::{LocalRoleChoices, ModelRoleSource, ModelRoleValue};
 use crate::keybindings::KeybindingsManager;
@@ -200,6 +200,49 @@ impl List {
   }
 }
 
+/// The roles-step tab: all targets, chat-group roles, or local roles.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum RoleTab {
+  All,
+  Chat,
+  Local,
+}
+
+impl RoleTab {
+  const fn label(self) -> &'static str {
+    match self {
+      Self::All => "All",
+      Self::Chat => "Chat",
+      Self::Local => "Local",
+    }
+  }
+
+  const fn matches(self, target: HubTarget) -> bool {
+    match (self, target) {
+      (Self::All, _) | (Self::Chat, HubTarget::AllRoles) => true,
+      (Self::Chat, HubTarget::Role(role)) => matches!(role.group(), ModelRoleGroup::Chat),
+      (Self::Local, HubTarget::Role(role)) => matches!(role.group(), ModelRoleGroup::Local),
+      (Self::Local, HubTarget::AllRoles) => false,
+    }
+  }
+
+  const fn next(self) -> Self {
+    match self {
+      Self::All => Self::Chat,
+      Self::Chat => Self::Local,
+      Self::Local => Self::All,
+    }
+  }
+
+  const fn prev(self) -> Self {
+    match self {
+      Self::All => Self::Local,
+      Self::Chat => Self::All,
+      Self::Local => Self::Chat,
+    }
+  }
+}
+
 /// The step the hub shows.
 #[derive(Debug)]
 enum Step {
@@ -208,6 +251,11 @@ enum Step {
   Models {
     target: HubTarget,
     picker: Box<ModelPicker>,
+    pick_target_after: bool,
+  },
+  /// The target list shown after picking a model from `/model`.
+  Targets {
+    selection: ModelSelectionApplied,
   },
   /// A local role's choice list.
   Choices {
@@ -233,6 +281,12 @@ pub enum ModelHubAction {
     target: HubTarget,
     selection: ModelSelectionApplied,
   },
+  /// Ctrl+F appends the selected model to a local role's fallback chain;
+  /// Ctrl+X clears the chain.
+  EditFallback {
+    role: ModelRole,
+    selector: Option<String>,
+  },
 }
 
 /// The hub.
@@ -240,6 +294,7 @@ pub enum ModelHubAction {
 pub struct ModelHub {
   rows: Vec<RoleRow>,
   roles: List,
+  role_tab: RoleTab,
   step: Step,
   viewport_rows: usize,
 }
@@ -248,12 +303,15 @@ impl ModelHub {
   /// The hub on its roles, the first selected.
   #[must_use]
   pub fn new(rows: Vec<RoleRow>, viewport_rows: usize) -> Self {
-    ModelHub {
+    let mut hub = ModelHub {
       roles: List::new(rows.len()),
       rows,
+      role_tab: RoleTab::All,
       step: Step::Roles,
       viewport_rows,
-    }
+    };
+    hub.refresh_roles();
+    hub
   }
 
   /// The rows, in hub order.
@@ -266,11 +324,27 @@ impl ModelHub {
   pub fn set_rows(&mut self, rows: Vec<RoleRow>) {
     let selected = self.selected_target();
     self.rows = rows;
-    let texts = self.role_texts();
-    self.roles.refilter(&texts);
+    self.refresh_roles();
     if let Some(target) = selected {
       self.select_target(target);
     }
+  }
+  fn refresh_roles(&mut self) {
+    let texts = self.role_texts();
+    let candidates: Vec<usize> = (0..self.rows.len())
+      .filter(|&at| self.role_tab.matches(self.rows[at].target))
+      .collect();
+    if self.roles.search.value().trim().is_empty() {
+      self.roles.filtered = candidates;
+    } else {
+      self.roles.filtered = crate::fuzzy::fuzzy_filter(&candidates, self.roles.search.value(), |at| {
+        texts[*at].as_str()
+      });
+    }
+    self.roles.selected = self
+      .roles
+      .selected
+      .min(self.roles.filtered.len().saturating_sub(1));
   }
 
   /// Select `target`'s row.
@@ -290,7 +364,7 @@ impl ModelHub {
   #[must_use]
   pub fn step_target(&self) -> Option<HubTarget> {
     match &self.step {
-      Step::Roles => None,
+      Step::Roles | Step::Targets { .. } => None,
       Step::Models { target, .. } | Step::Choices { target, .. } => Some(*target),
     }
   }
@@ -299,8 +373,8 @@ impl ModelHub {
   /// it).
   pub fn picker_mut(&mut self) -> Option<(HubTarget, &mut ModelPicker)> {
     match &mut self.step {
-      Step::Models { target, picker } => Some((*target, picker.as_mut())),
-      Step::Roles | Step::Choices { .. } => None,
+      Step::Models { target, picker, .. } => Some((*target, picker.as_mut())),
+      Step::Roles | Step::Targets { .. } | Step::Choices { .. } => None,
     }
   }
 
@@ -310,6 +384,16 @@ impl ModelHub {
     self.step = Step::Models {
       target,
       picker: Box::new(picker),
+      pick_target_after: false,
+    };
+  }
+
+  /// `/model`: pick a model first, then the role(s) to apply it to.
+  pub fn open_models_then_target(&mut self, picker: ModelPicker) {
+    self.step = Step::Models {
+      target: HubTarget::Role(ModelRole::Chat),
+      picker: Box::new(picker),
+      pick_target_after: true,
     };
   }
 
@@ -338,10 +422,9 @@ impl ModelHub {
   /// Pasted text goes to the open step's search field.
   pub fn paste(&mut self, text: &str) {
     match &mut self.step {
-      Step::Roles => {
+      Step::Roles | Step::Targets { .. } => {
         self.roles.search.paste(text);
-        let texts = self.role_texts();
-        self.roles.refilter(&texts);
+        self.refresh_roles();
       }
       Step::Models { picker, .. } => picker.paste(text),
       Step::Choices { items, list, .. } => {
@@ -354,36 +437,101 @@ impl ModelHub {
   /// One key id.
   pub fn handle_key(&mut self, key: &str, kb: &KeybindingsManager) -> ModelHubAction {
     let page = self.list_rows();
-    match &mut self.step {
-      Step::Roles => self.handle_roles_key(key, kb, page),
-      Step::Models { target, picker } => match picker.handle_key(key, kb) {
-        ModelPickerAction::None => ModelHubAction::None,
-        ModelPickerAction::Cancel => {
-          self.step = Step::Roles;
-          ModelHubAction::None
+    let step = std::mem::replace(&mut self.step, Step::Roles);
+    let (step, action) = match step {
+      Step::Roles => {
+        self.step = Step::Roles;
+        return self.handle_roles_key(key, kb, page);
+      }
+      Step::Models {
+        target,
+        mut picker,
+        pick_target_after,
+      } => match picker.handle_key(key, kb) {
+        ModelPickerAction::None => (
+          Step::Models {
+            target,
+            picker,
+            pick_target_after,
+          },
+          ModelHubAction::None,
+        ),
+        ModelPickerAction::Cancel => (
+          Step::Roles,
+          if pick_target_after {
+            ModelHubAction::Close
+          } else {
+            ModelHubAction::None
+          },
+        ),
+        ModelPickerAction::Apply(selection) if pick_target_after => {
+          self.role_tab = RoleTab::All;
+          self.roles = List::new(self.rows.len());
+          self.refresh_roles();
+          (Step::Targets { selection: *selection }, ModelHubAction::None)
         }
-        ModelPickerAction::Apply(selection) => ModelHubAction::Assign {
-          target: *target,
-          selection: *selection,
-        },
+        ModelPickerAction::Apply(selection) => (
+          Step::Roles,
+          ModelHubAction::Assign {
+            target,
+            selection: *selection,
+          },
+        ),
+      },
+      Step::Targets { selection } => {
+        let matches = kb.matcher(key);
+        if key == "ctrl+c" || matches("tui.select.cancel") {
+          (Step::Targets { selection }, ModelHubAction::Close)
+        } else if key == "backspace" || key == "x" {
+          let action = self
+            .selected_target()
+            .map_or(ModelHubAction::None, ModelHubAction::Clear);
+          (Step::Targets { selection }, action)
+        } else if self.roles.navigate(matches, page) {
+          (Step::Targets { selection }, ModelHubAction::None)
+        } else if matches("tui.select.confirm") {
+          match self.selected_target() {
+            Some(target) => (Step::Roles, ModelHubAction::Assign { target, selection }),
+            None => (Step::Targets { selection }, ModelHubAction::None),
+          }
+        } else {
+          let before = self.roles.search.value().to_owned();
+          self.roles.search.handle_key(key, kb);
+          if self.roles.search.value() != before {
+            self.refresh_roles();
+          }
+          (Step::Targets { selection }, ModelHubAction::None)
+        }
       },
       Step::Choices {
         target,
         items,
-        list,
+        mut list,
       } => {
         let matches = kb.matcher(key);
         if key == "ctrl+c" || matches("tui.select.cancel") {
-          self.step = Step::Roles;
-          return ModelHubAction::None;
-        }
-        if list.navigate(matches, page) {
-          return ModelHubAction::None;
-        }
-        if matches("tui.select.confirm") {
-          return match list.current() {
+          (Step::Roles, ModelHubAction::None)
+        } else if list.navigate(matches, page) {
+          (Step::Choices { target, items, list }, ModelHubAction::None)
+        } else if key == "ctrl+x" {
+          let action = match target {
+            HubTarget::Role(role) => ModelHubAction::EditFallback { role, selector: None },
+            HubTarget::AllRoles => ModelHubAction::None,
+          };
+          (Step::Choices { target, items, list }, action)
+        } else if key == "ctrl+f" {
+          let action = match (target, list.current()) {
+            (HubTarget::Role(role), Some(at)) => ModelHubAction::EditFallback {
+              role,
+              selector: Some(format!("{}/{}", items[at].provider, items[at].model_id)),
+            },
+            _ => ModelHubAction::None,
+          };
+          (Step::Choices { target, items, list }, action)
+        } else if matches("tui.select.confirm") {
+          let action = match list.current() {
             Some(at) => ModelHubAction::Assign {
-              target: *target,
+              target,
               selection: ModelSelectionApplied {
                 provider: items[at].provider.clone(),
                 model_id: items[at].model_id.clone(),
@@ -392,15 +540,19 @@ impl ModelHub {
             },
             None => ModelHubAction::None,
           };
+          (Step::Choices { target, items, list }, action)
+        } else {
+          let before = list.search.value().to_owned();
+          list.search.handle_key(key, kb);
+          if list.search.value() != before {
+            list.refilter(&choice_texts(&items));
+          }
+          (Step::Choices { target, items, list }, ModelHubAction::None)
         }
-        let before = list.search.value().to_owned();
-        list.search.handle_key(key, kb);
-        if list.search.value() != before {
-          list.refilter(&choice_texts(items));
-        }
-        ModelHubAction::None
       }
-    }
+    };
+    self.step = step;
+    action
   }
 
   fn handle_roles_key(
@@ -412,13 +564,25 @@ impl ModelHub {
     if key == "ctrl+c" {
       return ModelHubAction::Close;
     }
+    if key == "tab" || key == "shift+tab" {
+      self.role_tab = if key == "tab" {
+        self.role_tab.next()
+      } else {
+        self.role_tab.prev()
+      };
+      self.roles.selected = 0;
+      self.refresh_roles();
+      return ModelHubAction::None;
+    }
     let searching = !self.roles.search.value().is_empty();
     let matches = kb.matcher(key);
     if matches("tui.select.cancel") {
       if !searching {
         return ModelHubAction::Close;
       }
-      self.roles = List::new(self.rows.len());
+      self.roles.search = SearchInput::new();
+      self.roles.selected = 0;
+      self.refresh_roles();
       return ModelHubAction::None;
     }
     if self.roles.navigate(matches, page) {
@@ -437,8 +601,7 @@ impl ModelHub {
     let before = self.roles.search.value().to_owned();
     self.roles.search.handle_key(key, kb);
     if self.roles.search.value() != before {
-      let texts = self.role_texts();
-      self.roles.refilter(&texts);
+      self.refresh_roles();
     }
     ModelHubAction::None
   }
@@ -468,9 +631,31 @@ impl ModelHub {
   pub fn render(&mut self, theme: &Theme, width: usize, kb: &KeybindingsManager) -> Vec<Line> {
     let visible = self.list_rows();
     match &mut self.step {
-      Step::Models { target, picker } => {
-        let mut lines = vec![title_row(theme, width, *target)];
+      Step::Models {
+        target,
+        picker,
+        pick_target_after,
+      } => {
+        let title = if *pick_target_after {
+          "Select model".to_owned()
+        } else {
+          format!("Model for {}", target.label())
+        };
+        let mut lines = vec![heading_row(theme, width, &title)];
         lines.extend(picker.render(theme, width, kb));
+        lines
+      }
+      Step::Targets { selection } => {
+        let title = format!("Use {}/{} for", selection.provider, selection.model_id);
+        let mut lines = vec![heading_row(theme, width, &title)];
+        lines.extend(role_list_lines(&self.rows, &self.roles, theme, width, visible));
+        let hint = [
+          key_hint(kb, &["tui.select.confirm"], "assign"),
+          Some("Backspace/x clear".to_owned()),
+          key_hint(kb, &["tui.select.cancel"], "close"),
+        ];
+        lines.push(hint_row(theme, width, &join_hints(&hint)));
+        lines.push(Vec::new());
         lines
       }
       Step::Choices {
@@ -512,6 +697,8 @@ impl ModelHub {
         }
         let hint = [
           key_hint(kb, &["tui.select.confirm"], "assign"),
+          Some("Ctrl+F add fallback".to_owned()),
+          Some("Ctrl+X clear fallbacks".to_owned()),
           key_hint(kb, &["tui.select.cancel"], "back"),
         ];
         lines.push(hint_row(theme, width, &join_hints(&hint)));
@@ -519,56 +706,12 @@ impl ModelHub {
         lines
       }
       Step::Roles => {
-        let mut lines = vec![crate::width::truncate_line(
-          &vec![
-            crate::Span::raw(" "),
-            theme.fg_span(ThemeColor::Text, "Model roles"),
-          ],
-          width,
-          "",
-        )];
-        lines.extend(search_field_lines(
-          theme,
-          width,
-          self.roles.search.value(),
-          self.roles.search.cursor(),
-          true,
-          "Search roles",
-        ));
-        let (start, end) = self.roles.window(visible);
-        for position in start..end {
-          let row = &self.rows[self.roles.filtered[position]];
-          let primary = vec![theme.fg_span(ThemeColor::Text, row.target.label())];
-          let value_color = if row.set {
-            ThemeColor::Accent
-          } else {
-            ThemeColor::Dim
-          };
-          let trailing = [
-            MenuSegment::muted(row.source),
-            MenuSegment::themed(value_color, &row.value),
-          ];
-          lines.push(menu_row(
-            theme,
-            width,
-            primary,
-            &trailing,
-            position == self.roles.selected,
-          ));
-        }
-        if start > 0 || end < self.roles.filtered.len() {
-          lines.push(scroll_row(
-            theme,
-            width,
-            self.roles.selected + 1,
-            self.roles.filtered.len(),
-          ));
-        }
-        if self.roles.filtered.is_empty() {
-          lines.push(no_match_row(theme, width, "No matching roles"));
-        }
+        let mut lines = vec![heading_row(theme, width, "Model roles")];
+        lines.push(role_tabs_row(theme, width, self.role_tab));
+        lines.extend(role_list_lines(&self.rows, &self.roles, theme, width, visible));
         let hint = [
           key_hint(kb, &["tui.select.confirm"], "choose"),
+          Some("Tab tabs".to_owned()),
           Some("Backspace/x clear".to_owned()),
           key_hint(kb, &["tui.select.cancel"], "close"),
         ];
@@ -578,6 +721,85 @@ impl ModelHub {
       }
     }
   }
+}
+
+fn role_list_lines(
+  roles: &[RoleRow],
+  list: &List,
+  theme: &Theme,
+  width: usize,
+  visible: usize,
+) -> Vec<Line> {
+  let mut lines = search_field_lines(
+    theme,
+    width,
+    list.search.value(),
+    list.search.cursor(),
+    true,
+    "Search roles",
+  );
+  let (start, end) = list.window(visible);
+  for position in start..end {
+    let row = &roles[list.filtered[position]];
+    let primary = vec![theme.fg_span(ThemeColor::Text, row.target.label())];
+    let value_color = if row.set {
+      ThemeColor::Accent
+    } else {
+      ThemeColor::Dim
+    };
+    let trailing = [
+      MenuSegment::muted(row.source),
+      MenuSegment::themed(value_color, &row.value),
+    ];
+    lines.push(menu_row(
+      theme,
+      width,
+      primary,
+      &trailing,
+      position == list.selected,
+    ));
+  }
+  if start > 0 || end < list.filtered.len() {
+    lines.push(scroll_row(
+      theme,
+      width,
+      list.selected + 1,
+      list.filtered.len(),
+    ));
+  }
+  if list.filtered.is_empty() {
+    lines.push(no_match_row(theme, width, "No matching roles"));
+  }
+  lines
+}
+
+fn role_tabs_row(theme: &Theme, width: usize, active: RoleTab) -> Line {
+  let mut line: Line = vec![crate::Span::raw(" ")];
+  for (index, tab) in [RoleTab::All, RoleTab::Chat, RoleTab::Local]
+    .into_iter()
+    .enumerate()
+  {
+    if index > 0 {
+      line.push(crate::Span::raw("  "));
+    }
+    line.push(if tab == active {
+      theme.fg_span(ThemeColor::Accent, tab.label())
+    } else {
+      theme.fg_span(ThemeColor::Dim, tab.label())
+    });
+  }
+  crate::width::truncate_line(&line, width, crate::glyphs::ELLIPSIS)
+}
+
+fn heading_row(theme: &Theme, width: usize, title: &str) -> Line {
+  crate::width::truncate_line(
+    &vec![
+      crate::Span::raw(" "),
+      theme.fg_span(ThemeColor::Text, title.to_string()),
+    ],
+    width,
+    crate::glyphs::ELLIPSIS,
+  )
 }
 
 fn choice_texts(items: &[ChoiceItem]) -> Vec<String> {

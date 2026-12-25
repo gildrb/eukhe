@@ -76,8 +76,8 @@ impl AgentActivity {
       }),
       Self::Background { tasks } => Some(Indicator {
         text: format!(
-          "{tasks} background {} running",
-          crate::memory_block::plural_word(*tasks as u64, "task", "tasks")
+          "{} running",
+          crate::memory_block::plural(*tasks as u64, "background task", "background tasks")
         ),
         busy: true,
       }),

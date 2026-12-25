@@ -229,6 +229,7 @@ pub const APP_KEYBINDINGS: &[(&str, KeybindingDefinition)] = &[
     def!(&["shift+alt+tab"], scope "editor"),
   ),
   ("app.tools.expand", def!(&["ctrl+o"], scope "editor")),
+  ("app.thinking.toggleBlock", def!(&["ctrl+t"], scope "editor")),
   ("app.subagents.focus", def!(&["alt+a"])),
   ("app.subagents.pinned", def!(&["space"])),
   ("app.worker.toggle", def!(&["alt+w"])),

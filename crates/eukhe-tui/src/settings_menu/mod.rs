@@ -15,7 +15,7 @@ pub enum SettingsSubmenu {
   /// "Theme" (the registered themes; selection change previews).
   Theme { themes: Vec<String> },
   /// "Warnings" (the single warning toggle as its own settings list).
-  Warnings,
+  Warnings { enabled: bool },
   /// "Default Service Tier" (TS `SERVICE_TIER_OPTIONS`: default/flex/
   /// priority/auto with their descriptions).
   ServiceTier,
@@ -101,7 +101,7 @@ impl SettingsSubmenu {
         levels.len(),
       ),
       Self::Theme { themes } => ("Theme", "Select color theme", themes.len()),
-      Self::Warnings => ("Warnings", "Enable or disable individual warnings", 1),
+      Self::Warnings { .. } => ("Warnings", "Enable or disable individual warnings", 2),
       Self::ServiceTier => (
         "Default Service Tier",
         "Service tier for new sessions; applies to the current session when the model supports it",
@@ -121,13 +121,18 @@ impl SettingsSubmenu {
         let tier = SERVICE_TIER_CHOICES[index];
         (tier, Some(service_tier_description(tier)))
       }
-      Self::Warnings => {
+      Self::Warnings { .. } => {
+        let (label, value) = if index == 0 {
+          ("Anthropic extra usage: on", "true")
+        } else {
+          ("Anthropic extra usage: off", "false")
+        };
         return Choice {
-          label: "Anthropic extra usage",
-          description: None,
+          label,
+          description: Some("Show or hide the Anthropic extra usage warning"),
           id: "warnings-anthropic-extra-usage",
-          value: "true",
-        }
+          value,
+        };
       }
     };
     Choice {
@@ -386,9 +391,11 @@ pub fn settings_menu_rows(current: &SettingsCurrentValues) -> Vec<SettingsMenuRo
             id: "warnings",
             label: "Warnings",
             description: "Enable or disable individual warnings",
-            current: "configure".to_string(),
+            current: current.warnings_anthropic_extra_usage.to_string(),
             values: None,
-            submenu: Some(SettingsSubmenu::Warnings),
+            submenu: Some(SettingsSubmenu::Warnings {
+                enabled: current.warnings_anthropic_extra_usage,
+            }),
         },
         SettingsMenuRow {
             id: "thinking",
@@ -569,11 +576,22 @@ impl SettingsMenu {
     let tab = &mut self.tabs[self.tab];
     let previous = tab.search.value().to_string();
     edit(&mut tab.search);
-    // A caret-only key keeps the selection. Only a new query resets it.
     if tab.search.value() != previous {
-      tab.filtered = crate::fuzzy::fuzzy_filter(&tab.rows, tab.search.value(), |&index| {
-        self.rows[index].label
-      });
+      let positions: Vec<usize> = (0..tab.rows.len()).collect();
+      let texts: Vec<String> = tab
+        .rows
+        .iter()
+        .map(|&index| {
+          let row = &self.rows[index];
+          format!("{} {}", row.label, row.description)
+        })
+        .collect();
+      tab.filtered = crate::fuzzy::fuzzy_filter(&positions, tab.search.value(), |&position| {
+        texts[position].as_str()
+      })
+      .into_iter()
+      .map(|position| tab.rows[position])
+      .collect();
       tab.selected = 0;
     }
   }
@@ -590,13 +608,13 @@ impl SettingsMenu {
     if let (None, Some(kind)) = (cycle_step, &row.submenu) {
       // TS `SelectSubmenu` preselects the current value (the tier
       // submenu opens on the row's current tier).
-      let selected = if *kind == SettingsSubmenu::ServiceTier {
-        SERVICE_TIER_CHOICES
+      let selected = match kind {
+        SettingsSubmenu::ServiceTier => SERVICE_TIER_CHOICES
           .iter()
           .position(|tier| *tier == row.current)
-          .unwrap_or(0)
-      } else {
-        0
+          .unwrap_or(0),
+        SettingsSubmenu::Warnings { enabled } => usize::from(!*enabled),
+        SettingsSubmenu::Thinking { .. } | SettingsSubmenu::Theme { .. } => 0,
       };
       self.sub = Some(SubmenuState {
         row: row_index,

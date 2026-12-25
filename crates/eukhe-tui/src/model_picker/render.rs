@@ -3,6 +3,20 @@ use eukhe_types::JsNumber;
 use std::fmt::Write;
 
 use super::{detail_is_wide, EffortLayout, ModelPicker};
+
+/// A compact provider glyph shown before each model label.
+pub(crate) fn provider_icon(provider: &str) -> &'static str {
+  match provider {
+    "anthropic" => "✳",
+    "openai" => "◎",
+    "google" | "google-vertex" => "◉",
+    "openrouter" => "⇄",
+    "local" | "local-inference" => "⌂",
+    "mistral" => "▰",
+    "xai" => "𝕏",
+    _ => "◆",
+  }
+}
 use crate::keybindings::KeybindingsManager;
 use crate::menu_panel::{
   hint_row, menu_row, no_match_row, scroll_row, search_field_lines, MenuSegment,
@@ -72,11 +86,15 @@ pub(super) fn render(
     .map(|&index| picker.row_at(index))
     .collect();
   let effort_layout = picker.effort_layout(&window);
-  let labels: Vec<_> = window.iter().map(|model| model.label).collect();
+  let display: Vec<String> = window
+    .iter()
+    .map(|model| format!("{}{}", model.label, model.metrics))
+    .collect();
+  let labels: Vec<_> = display.iter().map(String::as_str).collect();
   let shared = labels::shared_prefixes(&labels);
-  for (offset, (model, shared)) in window.iter().zip(shared).enumerate() {
+  for (offset, ((model, shared), display)) in window.iter().zip(shared).zip(&display).enumerate() {
     let row = Row {
-      label: model.label,
+      label: display.as_str(),
       trailing: &model.trailing,
       shared,
       selected: start + offset == picker.selected,
@@ -93,7 +111,7 @@ pub(super) fn render(
 
   if let Some(model) = picker.selected_model() {
     if picker.detail_rows() > 0 {
-      lines.extend(detail_lines(theme, width, model));
+      lines.extend(detail_lines(theme, width, model, picker.runtime_perf(&ModelPicker::model_key_provider(&model.provider, &model.id))));
     }
   } else {
     lines.push(no_match_row(theme, width, "No matching models"));
@@ -265,34 +283,53 @@ fn effort_square_spans(
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub(super) struct MetricFacts {
   speed: Option<f64>,
+  runtime: bool,
   intelligence: Option<f64>,
+  context_window: u64,
+  max_tokens: u64,
 }
 
 impl MetricFacts {
-  pub(super) fn from_model(model: &Model) -> Self {
+  pub(super) fn from_model(model: &Model, measured: Option<f64>) -> Self {
+    let runtime = measured.is_some_and(|value| value.is_finite() && value > 0.0);
     Self {
-      speed: model
-        .tps
-        .map(JsNumber::as_f64)
-        .filter(|&value| value.is_finite() && value > 0.0),
+      speed: measured
+        .filter(|&value| value.is_finite() && value > 0.0)
+        .or_else(|| {
+          model
+            .tps
+            .map(JsNumber::as_f64)
+            .filter(|&value| value.is_finite() && value > 0.0)
+        }),
+      runtime,
       intelligence: model
         .int
         .map(JsNumber::as_f64)
         .filter(|&value| value.is_finite() && value >= 0.0),
+      context_window: model.context_window,
+      max_tokens: model.max_tokens,
     }
   }
 
   pub(super) fn rows(&self) -> usize {
-    usize::from(self.speed.is_some()) + usize::from(self.intelligence.is_some())
+    1 + usize::from(self.speed.is_some()) + usize::from(self.intelligence.is_some())
   }
 
-  fn lines(&self, theme: &Theme, wide: bool) -> Vec<Line> {
-    let (speed_label, intelligence_label) = if wide {
-      (" Speed ", " Intelligence ")
+  fn lines(&self, theme: &Theme, wide: bool, icon: &str) -> Vec<Line> {
+    let (context_label, speed_label, intelligence_label) = if wide {
+      (format!(" {icon} Context "), " Speed ".to_string(), " IQ ".to_string())
     } else {
-      ("Speed: ", "Intelligence: ")
+      (format!("{icon} Context: "), "Speed: ".to_string(), "IQ: ".to_string())
     };
     let mut lines = Vec::with_capacity(self.rows());
+    lines.push(vec![
+      theme.fg_span(ThemeColor::Muted, context_label),
+      Span::raw(format!(
+        "{} · max output {}",
+        crate::chrome::format_token_count(self.context_window),
+        crate::chrome::format_token_count(self.max_tokens)
+      )),
+    ]);
     if let Some(value) = self.speed {
       let number = if value >= 10.0 {
         rounded(value)
@@ -300,13 +337,16 @@ impl MetricFacts {
         format!("{value:.1}")
       };
       lines.push(vec![
-        theme.fg_span(ThemeColor::Muted, speed_label.to_string()),
-        Span::raw(format!("~{number} t/s (catalog)")),
+        theme.fg_span(ThemeColor::Muted, speed_label),
+        Span::raw(format!(
+          "~{number} tok/s ({})",
+          if self.runtime { "runtime" } else { "catalog" }
+        )),
       ]);
     }
     if let Some(value) = self.intelligence {
       lines.push(vec![
-        theme.fg_span(ThemeColor::Muted, intelligence_label.to_string()),
+        theme.fg_span(ThemeColor::Muted, intelligence_label),
         Span::raw(rounded(value)),
       ]);
     }
@@ -326,7 +366,7 @@ fn rounded(value: f64) -> String {
 }
 
 /// The selected model's price detail block (TS `renderInlineModelDetails`).
-fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
+fn detail_lines(theme: &Theme, width: usize, model: &Model, measured: Option<f64>) -> Vec<Line> {
   let price = |value: f64| -> String {
     if !value.is_finite() || value < 0.0 {
       return "--".to_string();
@@ -346,7 +386,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
     ("Output", price(model.cost.output.as_f64())),
   ];
   let unit = theme.fg_span(ThemeColor::Muted, PRICE_UNIT_TEXT);
-  let metrics = MetricFacts::from_model(model);
+  let metrics = MetricFacts::from_model(model, measured);
   let wide = detail_is_wide(width);
   let mut lines: Vec<Line> = Vec::new();
   if wide {
@@ -365,7 +405,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
     lines.push(vec![Span::raw(" ")]);
     lines.push(labels);
     lines.push(vec![Span::raw(" "), Span::raw(values)]);
-    lines.extend(metrics.lines(theme, wide));
+    lines.extend(metrics.lines(theme, wide, provider_icon(&model.provider)));
     lines.push(vec![Span::raw(" ")]);
   } else {
     for (position, (label, value)) in entries.iter().enumerate() {
@@ -379,7 +419,7 @@ fn detail_lines(theme: &Theme, width: usize, model: &Model) -> Vec<Line> {
       }
       lines.push(line);
     }
-    lines.extend(metrics.lines(theme, wide));
+    lines.extend(metrics.lines(theme, wide, provider_icon(&model.provider)));
   }
   lines
     .into_iter()
@@ -411,7 +451,7 @@ fn hint_line(theme: &Theme, width: usize, kb: &KeybindingsManager) -> Line {
       kb.key_label_or("tui.editor.cursorLeft", crate::glyphs::KEY_LEFT),
       kb.key_label_or("tui.editor.cursorRight", crate::glyphs::KEY_RIGHT)
     );
-    format!("{navigate} model - {effort} effort - {select_key} select - {close_key} close")
+    format!("{navigate} model - {effort} effort - Ctrl+R sort - {select_key} select - {close_key} close")
   } else {
     format!("{select_key} select - {close_key} close")
   };

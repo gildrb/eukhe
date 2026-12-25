@@ -49,7 +49,7 @@ async fn a_custom_provider_at_openrouter_ai_sends_no_cache_marks() {
     json!({
         "model": "anthropic/claude-sonnet-4.5",
         "messages": [
-            { "role": "system", "content": "System prompt" },
+            { "role": "developer", "content": "System prompt" },
             { "role": "user", "content": "Hello" },
         ],
         "stream": true,

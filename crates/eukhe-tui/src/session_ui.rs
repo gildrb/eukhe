@@ -146,6 +146,8 @@ pub(crate) struct SessionUi {
   show_images: bool,
   speed_display_enabled: bool,
   speed_stats: Option<SpeedStats>,
+  /// Runtime output tok/s by `provider/id` (model picker performance data).
+  model_perf: std::collections::HashMap<String, f64>,
   speed_clock: crate::gen_speed::SpeedClock,
   service_tier: Option<String>,
   client_settings: Option<std::sync::Arc<dyn crate::client_settings::ClientSettings>>,

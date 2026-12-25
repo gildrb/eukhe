@@ -439,7 +439,7 @@ const GRAMMARS: &[(&str, &Grammar)] = &[
   ("accept", &ACCEPT),
   ("loop", &LOOP),
   ("heartbeat", &HEARTBEAT),
-  ("auto", &AUTO),
+  ("autonomous", &AUTO),
   (
     "rules",
     &Grammar {
@@ -475,21 +475,12 @@ const GRAMMARS: &[(&str, &Grammar)] = &[
   ("speed", &ON_OFF),
   (
     "cvar",
-    &words(&[word(
-      "save",
-      "Save this session's console variables to its agent cfg",
-      &NOTHING,
-    )]),
-  ),
-  (
-    "set",
-    &Grammar {
-      words: &[],
-      options: &[flag("--global", "Set it in the global config.cfg")],
-      lead: Lead::None,
-      live: None,
-      usage: Some("<id> <value>"),
-    },
+    &words(&[
+      word("save", "Save this session's console variables to its agent cfg", &NOTHING),
+      word("set", "Set a console variable", &text("<id> <value>")),
+      word("toggle", "Flip a boolean console variable", &text("<id>")),
+      word("alias", "Define a console alias", &text("<name> \"<commands>\"")),
+    ]),
   ),
   (
     "rlm-max-depth",
