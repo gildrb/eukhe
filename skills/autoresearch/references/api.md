@@ -13,7 +13,9 @@ Opens or reconfigures the session of this branch and turns the loop on.
 - `max_iterations`: logged runs per segment; at the cap the loop stops.
 - `new_segment=True`: a fresh baseline; needed to change the metric or the direction.
 
-The first init needs `autoresearch.sh` in the repository root. Off an `autoresearch/*` branch it creates `autoresearch/<up to four words of the goal>-<YYYYMMDD>` (clean tree only; `-2` when the name is taken); on it, it commits the harness changes and keeps the branch name. Returns `branch`, `git`, and the state fields below.
+The first init needs `autoresearch.sh` in the repository root. Off an `autoresearch/*` branch it creates `autoresearch/<up to four words of the goal>-<YYYYMMDD>` (clean tree only; `-2` when the name is taken); on it, it normally commits the harness changes and keeps the branch name. Returns `branch`, `git`, and the state fields below.
+
+Code simplification uses `autoresearch/erasure-…` or an exact branch registered by the operator in local Git config `erasure.protectBranch`. Protected init and re-init require clean HEAD and an already committed harness. The experiment cannot supply or edit its verifier.
 
 ## `await autoresearch.run(timeout_s=600)`
 
@@ -21,9 +23,15 @@ Runs `bash autoresearch.sh` once in the repository root, as a `bash` step runs. 
 
 ## `await autoresearch.log(status, description, *, justification=None, flag_runs=())`
 
-Logs the pending run. `status`: `"keep"`, `"discard"`, `"crash"`, `"checks_failed"`. `keep` commits with message `<description>` + `Result: {...}`; the others reset the tree to the last commit. Returns `run` (the row), `vs_baseline`, `baseline`, `best`, `confidence` (`Nx noise floor`), `git`, `deviations` (paths), `flagged`, `progress` (`n/max`), `stopped` (the cap was reached), `mode`.
+Logs the pending run. `status`: `"keep"`, `"discard"`, `"crash"`, `"checks_failed"`. Normally `keep` commits with message `<description>` + `Result: {...}`; the others reset the tree to the last commit. Returns `run` (the row), `vs_baseline`, `baseline`, `best`, `best_vs_baseline`, `confidence` (`Nx noise floor`), `git`, `deviations` (paths), `flagged`, `progress` (`n/max`), `stopped` (the cap was reached), `mode`.
+
+Protected branches never reset the tree. A clean baseline commits nothing. Further keeps require the installed erasure gate to admit the exact measured trees before committing and recording the keep. Missing, stale or refused evidence cannot be overridden by `justification`. Preserve other work; never reset a shared checkout.
 
 `flag_runs`: `[{"run": n, "reason": "..."}]`, applied before the log.
+
+## `await autoresearch.stop()`
+
+Stops a protected erasure loop without committing or resetting anything. Log a finished pending run first; a refused keep is not a log. Returns the state with `mode` set to `"off"`. For other experiments only the operator or the iteration cap can stop the loop.
 
 ## `await autoresearch.flag(run, reason)`
 

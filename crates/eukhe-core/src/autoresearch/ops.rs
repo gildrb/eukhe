@@ -9,6 +9,7 @@ use eukhe_bend::rules::autoresearch::{
 use eukhe_shell::Steps;
 use serde_json::{json, Value};
 
+use super::erasure::Measured;
 use super::git::{self, ensure_branch, Branch, Workspace};
 use super::runner::{self, RunEnd, HARNESS, SCRIPT, TIMEOUT_EXIT};
 use super::store::Durability;
@@ -64,6 +65,13 @@ impl Autoresearch {
   pub(crate) async fn init(&self, args: InitArgs) -> anyhow::Result<Reply> {
     let goal_hint = args.goal.as_deref().unwrap_or(&args.name);
     let (branch, mut session) = self.branch_session(goal_hint).await?;
+    let protected = session.workspace.protected().await?;
+    if protected {
+      Measured::capture(&session.workspace)
+        .await?
+        .require_baseline(&session.workspace)
+        .await?;
+    }
     let previous = session.snapshot()?.config;
     let goal = args
       .goal
@@ -93,6 +101,7 @@ impl Autoresearch {
       &session.workspace.repo,
       session.workspace.on_autoresearch_branch(),
     ) {
+      (Some(_), _) if protected => json!("clean baseline; nothing committed"),
       (Some(repo), true) => outcome_of(
         repo
           .commit_all(&format!(
@@ -130,13 +139,24 @@ impl Autoresearch {
     steps: Arc<impl Steps + Send + 'static>,
   ) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
-    let started = session.snapshot()?.runs.len();
+    let before = session.snapshot()?;
+    let started = before.runs.len();
+    let measured = if session.workspace.protected().await? {
+      let measured = Measured::capture(&session.workspace).await?;
+      if before.baseline.is_none() {
+        measured.require_baseline(&session.workspace).await?;
+      }
+      Some(measured)
+    } else {
+      None
+    };
     let run = u32::try_from(started)
       .ok()
       .and_then(|count| count.checked_add(1))
       .context("too many runs")?;
     session.accept(&Event::Start { run }, Durability::Synced)?;
-    let log = session.opened()?.store.run_dir(run)?.join("benchmark.log");
+    let dir = session.opened()?.store.run_dir(run)?;
+    let log = dir.join("benchmark.log");
     let gate = (self.gate)();
     let root = session.workspace.root.clone();
     let end = runner::run(gate, steps, root, &log, timeout, |text| {
@@ -151,6 +171,10 @@ impl Autoresearch {
       RunEnd::Refused(text) => (None, false, Some(text)),
     };
     if let Some(exit_code) = exit_code {
+      if let Some(measured) = measured {
+        measured.unchanged(&session.workspace).await?;
+        std::fs::write(dir.join("measured.json"), serde_json::to_vec(&measured)?)?;
+      }
       session.accept(
         &Event::Finish {
           exit_code,
@@ -187,55 +211,79 @@ impl Autoresearch {
       flagged.push(run);
     }
     let before = session.snapshot()?;
-    let changed = if let Some(repo) = &session.workspace.repo {
-      repo.dirty_paths().await?
-    } else {
-      Vec::new()
+    let protected = session.workspace.protected().await?;
+    let changed = match &session.workspace.repo {
+      Some(repo) if protected => repo.protected_dirty_paths().await?,
+      Some(repo) => repo.dirty_paths().await?,
+      None => Vec::new(),
     };
     let deviated = before
       .config
       .as_ref()
       .map_or_default(|config| git::deviations(&changed, &config.scope, &config.off_limits));
-    let outcome = session.accept(
-      &Event::Log {
-        status: args.status,
-        description: args.description.clone(),
-        justification: args.justification,
-        deviations: u32::try_from(deviated.len()).context("too many changed paths")?,
-      },
-      Durability::Synced,
-    )?;
+    let event = Event::Log {
+      status: args.status,
+      description: args.description.clone(),
+      justification: args.justification,
+      deviations: u32::try_from(deviated.len()).context("too many changed paths")?,
+    };
+    let pending = before
+      .pending
+      .and_then(|id| before.runs.iter().find(|row| row.id == id));
+    let message = || -> anyhow::Result<String> {
+      let metric = before
+        .config
+        .as_ref()
+        .map_or("", |config| config.metric.as_str());
+      let value = pending
+        .and_then(|row| row.metric.as_ref())
+        .map_or_else(|| "null".to_owned(), ToString::to_string);
+      Ok(format!(
+        "{}\n\nResult: {{\"status\":\"keep\",{}:{value}}}",
+        args.description,
+        serde_json::to_string(metric)?
+      ))
+    };
+    let (outcome, git) = if protected && args.status == Status::Keep {
+      let mut opened = session.slot.take().context("missing autoresearch store")?;
+      let outcome = opened
+        .lab
+        .step(&event)?
+        .map_err(|why| super::Refused(why.text))?;
+      let dir = opened
+        .store
+        .run_dir(before.pending.context("no measured run")?)?;
+      let measured: Measured = serde_json::from_slice(
+        &std::fs::read(dir.join("measured.json"))
+          .context("missing protected run evidence; rerun the benchmark")?,
+      )?;
+      let result = measured
+        .keep(
+          &session.workspace,
+          self.gate_script.as_deref(),
+          before.baseline.is_none(),
+          &message()?,
+        )
+        .await?;
+      opened.store.append(&event, Durability::Synced)?;
+      *session.slot = Some(opened);
+      (outcome, json!(result))
+    } else {
+      let outcome = session.accept(&event, Durability::Synced)?;
+      let git = match (outcome.effect, &session.workspace.repo) {
+        (Effect::Nothing, _) => Value::Null,
+        (Effect::Commit | Effect::Reset, None) => json!("not in a git repository: nothing committed or reset"),
+        (Effect::Commit, Some(repo)) => outcome_of(repo.commit_all(&message()?).await),
+        (Effect::Reset, Some(_)) if protected => json!("protected work tree preserved"),
+        (Effect::Reset, Some(repo)) if session.workspace.on_autoresearch_branch() => outcome_of(repo.reset().await),
+        (Effect::Reset, Some(_)) => json!("not on an autoresearch/* branch: the tree was not reset; revert the run's changes yourself"),
+      };
+      (outcome, git)
+    };
     let snapshot = session.snapshot()?;
     let row = before
       .pending
       .and_then(|id| snapshot.runs.iter().find(|row| row.id == id));
-    let git = match (outcome.effect, &session.workspace.repo) {
-            (Effect::Nothing, _) => Value::Null,
-            (Effect::Commit | Effect::Reset, None) => {
-                json!("not in a git repository: nothing committed or reset")
-            }
-            (Effect::Commit, Some(repo)) => {
-                let name = snapshot
-                    .config
-                    .as_ref()
-                    .map_or("", |config| config.metric.as_str());
-                let value = row
-                    .and_then(|row| row.metric.as_ref())
-                    .map_or_else(|| "null".to_owned(), ToString::to_string);
-                let message = format!(
-                    "{}\n\nResult: {{\"status\":\"keep\",{}:{value}}}",
-                    args.description,
-                    serde_json::to_string(&name)?
-                );
-                outcome_of(repo.commit_all(&message).await)
-            }
-            (Effect::Reset, Some(repo)) if session.workspace.on_autoresearch_branch() => {
-                outcome_of(repo.reset().await)
-            }
-            (Effect::Reset, Some(_)) => json!(
-                "not on an autoresearch/* branch: the tree was not reset; revert the run's changes yourself"
-            ),
-        };
     Ok(Reply {
       value: json!({
           "run": row.map(row_json),
@@ -252,7 +300,7 @@ impl Autoresearch {
 
   /// # Errors
   pub(crate) async fn flag(&self, run: u32, reason: String) -> anyhow::Result<Reply> {
-    self.update(&Event::Flag { run, reason }).await
+    self.session().await?.update(&Event::Flag { run, reason })
   }
 
   /// # Errors
@@ -315,19 +363,24 @@ impl Autoresearch {
 
   /// # Errors
   pub(crate) async fn set_mode(&self, mode: Mode) -> anyhow::Result<Reply> {
-    self.update(&Event::SetMode(mode)).await
+    self.session().await?.update(&Event::SetMode(mode))
   }
 
-  async fn update(&self, event: &Event) -> anyhow::Result<Reply> {
+  pub(super) async fn stop(&self) -> anyhow::Result<Reply> {
     let mut session = self.session().await?;
-    let started = matches!(event, Event::SetMode(Mode::On));
-    session.accept(event, Durability::Synced)?;
-    let snapshot = session.snapshot()?;
-    Ok(Reply {
-      value: json!({ "state": snapshot_json(&snapshot) }),
-      mode: snapshot.mode,
-      started,
-    })
+    anyhow::ensure!(
+      session.workspace.protected().await?,
+      "only protected erasure loops can stop through the kernel"
+    );
+    let state = session.snapshot()?;
+    anyhow::ensure!(
+      !state
+        .runs
+        .iter()
+        .any(|row| Some(row.id) == state.pending && row.state == RunState::Finished),
+      "log the finished pending run before stopping"
+    );
+    session.update(&Event::SetMode(Mode::Off))
   }
 
   /// # Errors
@@ -352,6 +405,19 @@ impl Autoresearch {
     std::fs::rename(&dir, &aside)
       .with_context(|| format!("could not move {} aside", dir.display()))?;
     Ok(aside)
+  }
+}
+
+impl Session {
+  fn update(&mut self, event: &Event) -> anyhow::Result<Reply> {
+    let started = matches!(event, Event::SetMode(Mode::On));
+    self.accept(event, Durability::Synced)?;
+    let snapshot = self.snapshot()?;
+    Ok(Reply {
+      value: json!({ "state": snapshot_json(&snapshot) }),
+      mode: snapshot.mode,
+      started,
+    })
   }
 }
 

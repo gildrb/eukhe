@@ -35,6 +35,12 @@ impl Workspace {
   pub(crate) async fn of(cwd: &Path) -> anyhow::Result<Self> {
     let top = git_in(cwd, &["rev-parse", "--show-toplevel"]).await;
     let Some(top) = top.ok().filter(|out| out.status.success()) else {
+      anyhow::ensure!(
+        !cwd
+          .ancestors()
+          .any(|dir| dir.join(".git").symlink_metadata().is_ok()),
+        "could not identify the repository; refusing autoresearch"
+      );
       return Ok(Self {
         root: cwd.to_path_buf(),
         repo: None,
@@ -53,14 +59,24 @@ impl Workspace {
   }
 
   pub(crate) fn on_autoresearch_branch(&self) -> bool {
-    self.autoresearch_branch().is_some()
-  }
-
-  fn autoresearch_branch(&self) -> Option<&str> {
     self
       .branch
       .as_deref()
-      .filter(|branch| branch.starts_with(BRANCH_PREFIX))
+      .is_some_and(|branch| branch.starts_with(BRANCH_PREFIX))
+  }
+
+  pub(super) async fn protected(&self) -> anyhow::Result<bool> {
+    let Some(repo) = &self.repo else {
+      return Ok(false);
+    };
+    anyhow::ensure!(
+      repo.branch().await? == self.branch,
+      "branch changed during autoresearch"
+    );
+    match self.branch.as_deref() {
+      Some(branch) => repo.protects(branch).await,
+      None => Ok(false),
+    }
   }
 }
 
@@ -92,7 +108,12 @@ pub(crate) async fn ensure_branch(
   let Some(repo) = &workspace.repo else {
     return Ok(Branch::NoGit);
   };
-  if let Some(branch) = workspace.autoresearch_branch() {
+  let protected = workspace.protected().await?;
+  if let Some(branch) = workspace
+    .branch
+    .as_deref()
+    .filter(|_| protected || workspace.on_autoresearch_branch())
+  {
     return Ok(Branch::Kept(branch.to_owned()));
   }
   let dirty = repo.dirty_paths().await?;
@@ -161,12 +182,56 @@ pub(crate) fn slug(goal: &str) -> String {
 
 impl Repo {
   async fn branch(&self) -> anyhow::Result<Option<String>> {
-    let out = git_in(&self.root, &["symbolic-ref", "--quiet", "--short", "HEAD"]).await?;
+    let out = git_in(&self.root, &["symbolic-ref", "--quiet", "HEAD"]).await?;
+    if out.status.code() == Some(1) {
+      return Ok(None);
+    }
+    anyhow::ensure!(out.status.success(), "could not read HEAD");
+    Ok(Some(
+      std::str::from_utf8(&out.stdout)?
+        .trim_end_matches('\n')
+        .strip_prefix("refs/heads/")
+        .context("HEAD does not name a local branch")?
+        .to_owned(),
+    ))
+  }
+
+  async fn protects(&self, name: &str) -> anyhow::Result<bool> {
+    let keys = self
+      .run(&[
+        "config",
+        "--local",
+        "--no-includes",
+        "-z",
+        "--name-only",
+        "--list",
+      ])
+      .await?;
+    if name.starts_with("autoresearch/erasure-") {
+      return Ok(true);
+    }
+    if !keys
+      .stdout
+      .split(|byte| *byte == 0)
+      .any(|key| key == b"erasure.protectbranch")
+    {
+      return Ok(false);
+    }
+    let out = self
+      .run(&[
+        "config",
+        "--local",
+        "--no-includes",
+        "-z",
+        "--get-all",
+        "erasure.protectBranch",
+      ])
+      .await?;
     Ok(
       out
-        .status
-        .success()
-        .then(|| String::from_utf8_lossy(&out.stdout).trim().to_owned()),
+        .stdout
+        .split(|byte| *byte == 0)
+        .any(|branch| branch == name.as_bytes()),
     )
   }
 
@@ -185,6 +250,19 @@ impl Repo {
       .run(&["status", "--porcelain=v1", "-z", "--untracked-files=all"])
       .await?;
     Ok(parse_status(&String::from_utf8_lossy(&out.stdout)))
+  }
+
+  pub(super) async fn protected_dirty_paths(&self) -> anyhow::Result<Vec<String>> {
+    let out = unfiltered_command(&self.root)
+      .await?
+      .args(["status", "--porcelain=v1", "-z", "--untracked-files=all"])
+      .output()
+      .await?;
+    anyhow::ensure!(
+      out.status.success(),
+      "could not read protected work tree status"
+    );
+    Ok(parse_status(std::str::from_utf8(&out.stdout)?))
   }
 
   /// # Errors
@@ -282,16 +360,46 @@ pub(crate) fn deviations(
 }
 
 async fn git_in(dir: &Path, args: &[&str]) -> anyhow::Result<Output> {
-  tokio::process::Command::new("git")
-    .args(eukhe_shell::GIT_UNTRUSTED_REPO_ARGS)
-    .arg("-C")
-    .arg(dir)
+  git_command(dir)
     .args(args)
-    .stdin(std::process::Stdio::null())
-    .kill_on_drop(true)
     .output()
     .await
     .with_context(|| format!("could not run git {}", args.join(" ")))
+}
+
+pub(super) fn git_command(dir: &Path) -> tokio::process::Command {
+  let mut command = tokio::process::Command::new("git");
+  command
+    .args(eukhe_shell::GIT_UNTRUSTED_REPO_ARGS)
+    .arg("-C")
+    .arg(dir)
+    .env("GIT_OPTIONAL_LOCKS", "0")
+    .stdin(std::process::Stdio::null())
+    .kill_on_drop(true);
+  command
+}
+
+pub(super) async fn unfiltered_command(root: &Path) -> anyhow::Result<tokio::process::Command> {
+  let filters = git_in(
+    root,
+    &[
+      "config",
+      "-z",
+      "--name-only",
+      "--get-regexp",
+      "^filter\\..*\\.(clean|process)$",
+    ],
+  )
+  .await?;
+  anyhow::ensure!(
+    filters.status.success() || (filters.status.code() == Some(1) && filters.stderr.is_empty()),
+    "could not inspect Git filters"
+  );
+  let mut command = git_command(root);
+  for key in std::str::from_utf8(&filters.stdout)?.split_terminator('\0') {
+    command.args(["-c", &format!("{key}=")]);
+  }
+  Ok(command)
 }
 
 #[cfg(test)]

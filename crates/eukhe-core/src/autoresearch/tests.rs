@@ -436,5 +436,207 @@ async fn the_init_host_request_starts_the_loop_and_answers_exact_json() {
     (autonomous.enabled, autonomous.continuation_prompt.as_str()),
     (true, CONTINUATION)
   );
+  let stop = session
+    .deps()
+    .host_requests
+    .get("autoresearch.stop")
+    .unwrap();
+  let request = || HostCall {
+    data: json!({}),
+    cell_source_code: None,
+    call: None,
+    signal: None,
+  };
+  assert!(stop(request()).await.is_err());
+  let branch = git(&repo, &["branch", "--show-current"]);
+  git(&repo, &["config", "erasure.protectBranch", &branch]);
+  assert_eq!(stop(request()).await.unwrap()["state"]["mode"], "off");
+  assert!(
+    !autonomous_state(session.harness(), session.root().id(), cx)
+      .await
+      .unwrap()
+      .enabled
+  );
   session.close(cx).await.unwrap();
+}
+
+#[tokio::test]
+async fn protected_keeps_require_the_measured_pair_before_publication() -> anyhow::Result<()> {
+  for branch in ["autoresearch/erasure-parser", "legacy-experiment"] {
+    let home = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path();
+    repository(repo);
+    std::fs::write(repo.join("autoresearch.sh"), HARNESS)?;
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "harness"]);
+    git(repo, &["checkout", "-qb", branch]);
+    git(repo, &["config", "--add", "erasure.protectBranch", "other"]);
+    git(
+      repo,
+      &[
+        "config",
+        "--add",
+        "erasure.protectBranch",
+        "legacy-experiment",
+      ],
+    );
+    let head = git(repo, &["rev-parse", "HEAD"]);
+    let base = git(repo, &["rev-parse", "HEAD^{tree}"]);
+    let mut lab = lab(home.path(), repo);
+    let verifier = home.path().join("gate.py");
+    lab.gate_script = Some(verifier.clone());
+    let args = InitArgs {
+      name: "speed".into(),
+      metric: "time_ms".into(),
+      goal: None,
+      unit: "ms".into(),
+      direction: Direction::Lower,
+      secondary: Vec::new(),
+      scope: Vec::new(),
+      off_limits: Vec::new(),
+      constraints: Vec::new(),
+      max_iterations: None,
+      new_segment: false,
+    };
+    std::fs::write(repo.join("value.txt"), "9\n")?;
+    assert!(lab.init(args.clone()).await.is_err());
+    assert!(lab.snapshot().await?.config.is_none());
+    std::fs::write(repo.join("value.txt"), "10\n")?;
+    lab.init(args.clone()).await?;
+    assert_eq!(git(repo, &["branch", "--show-current"]), branch);
+    run(&lab).await;
+    std::fs::write(repo.join("scratch"), "late baseline edit")?;
+    assert!(lab.log(log(Status::Keep, "dirty baseline")).await.is_err());
+    std::fs::remove_file(repo.join("scratch"))?;
+    lab.log(log(Status::Keep, "clean baseline")).await?;
+    std::fs::write(repo.join("value.txt"), "7\n")?;
+    git(repo, &["add", "value.txt"]);
+    let index = git(repo, &["write-tree"]);
+    assert!(lab
+      .init(InitArgs {
+        new_segment: true,
+        ..args
+      })
+      .await
+      .is_err());
+    run(&lab).await;
+    let pending = lab.snapshot().await?;
+    assert!(lab.log(log(Status::Keep, "missing gate")).await.is_err());
+    assert!(lab.stop().await.is_err());
+    assert_eq!(lab.snapshot().await?, pending);
+    std::fs::write(&verifier, "raise SystemExit(1)\n")?;
+    assert!(lab.log(log(Status::Keep, "denied")).await.is_err());
+    assert_eq!(lab.snapshot().await?, pending);
+    std::fs::write(&verifier, "pass\n")?;
+    assert!(lab.log(log(Status::Keep, "no verdict")).await.is_err());
+    std::fs::write(&verifier, format!("import sys\nassert sys.flags.isolated\nassert sys.argv[1:] == ['{base}', '{index}']\nopen('late','w').write('user edit')\nprint('VERIFIED', *sys.argv[1:])\n"))?;
+    assert!(lab
+      .log(log(Status::Keep, "late edit during verification"))
+      .await
+      .is_err());
+    assert_eq!(std::fs::read_to_string(repo.join("late"))?, "user edit");
+    assert_eq!(git(repo, &["rev-parse", "HEAD"]), head);
+    assert_eq!(git(repo, &["write-tree"]), index);
+    assert_eq!(lab.snapshot().await?, pending);
+    std::fs::remove_file(repo.join("late"))?;
+    std::fs::write(
+      &verifier,
+      format!(
+        "import sys\nassert sys.flags.isolated\nassert sys.argv[1:] == ['{base}', '{index}']\nprint('REVIEWED', *sys.argv[1:])\n"
+      ),
+    )?;
+    std::fs::write(repo.join("value.txt"), "6\n")?;
+    git(repo, &["add", "value.txt"]);
+    std::fs::write(repo.join("value.txt"), "7\n")?;
+    assert!(lab
+      .log(log(Status::Keep, "partial staging conflict"))
+      .await
+      .is_err());
+    assert_eq!(git(repo, &["show", ":value.txt"]), "6");
+    assert_eq!(lab.snapshot().await?, pending);
+    git(repo, &["add", "value.txt"]);
+    lab.log(log(Status::Keep, "verified pair")).await?;
+    assert_eq!(git(repo, &["rev-parse", "HEAD^{tree}"]), index);
+    assert_eq!(git(repo, &["rev-parse", "HEAD^"]), head);
+    assert_eq!(git(repo, &["status", "--porcelain"]), "");
+    std::fs::write(repo.join("value.txt"), "6\n")?;
+    run(&lab).await;
+    std::fs::write(repo.join("value.txt"), "5\n")?;
+    git(repo, &["add", "value.txt"]);
+    assert!(lab
+      .log(log(Status::Keep, "staged after run"))
+      .await
+      .is_err());
+    lab.log(log(Status::Discard, "leave work intact")).await?;
+    assert_eq!(git(repo, &["show", ":value.txt"]), "5");
+    run(&lab).await;
+    assert!(lab
+      .log(log(Status::Keep, "verifier denies new pair"))
+      .await
+      .is_err());
+    lab.log(log(Status::Discard, "denied pair")).await?;
+    assert_eq!(std::fs::read_to_string(repo.join("value.txt"))?, "5\n");
+  }
+  Ok(())
+}
+
+#[tokio::test]
+async fn unreadable_protection_cannot_fall_back_to_an_unprotected_session() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  repository(dir.path());
+  std::fs::write(dir.path().join(".git/config"), "[malformed\n")?;
+  assert!(Workspace::of(dir.path()).await.is_err());
+  std::fs::remove_file(dir.path().join(".git/config"))?;
+  assert!(Workspace::of(dir.path()).await?.protected().await.is_err());
+  Ok(())
+}
+
+#[tokio::test]
+async fn protection_follows_the_created_branch_and_the_current_local_config() -> anyhow::Result<()>
+{
+  for goal in ["erasure parser", "parser"] {
+    let home = tempfile::tempdir()?;
+    let dir = tempfile::tempdir()?;
+    let repo = dir.path();
+    repository(repo);
+    std::fs::write(repo.join("autoresearch.sh"), HARNESS)?;
+    git(repo, &["add", "-A"]);
+    git(repo, &["commit", "-qm", "harness"]);
+    let mut lab = lab(home.path(), repo);
+    lab.gate_script = None;
+    let init = lab
+      .init(InitArgs {
+        name: goal.into(),
+        metric: "time_ms".into(),
+        goal: None,
+        unit: "ms".into(),
+        direction: Direction::Lower,
+        secondary: Vec::new(),
+        scope: Vec::new(),
+        off_limits: Vec::new(),
+        constraints: Vec::new(),
+        max_iterations: None,
+        new_segment: false,
+      })
+      .await?;
+    let branch = git(repo, &["branch", "--show-current"]);
+    assert_eq!(
+      init.value["git"],
+      if goal == "erasure parser" {
+        "clean baseline; nothing committed"
+      } else {
+        "nothing to commit"
+      }
+    );
+    run(&lab).await;
+    lab.log(log(Status::Keep, "baseline")).await?;
+    std::fs::write(repo.join("value.txt"), "5\n")?;
+    run(&lab).await;
+    git(repo, &["config", "--add", "erasure.protectBranch", &branch]);
+    assert!(lab.log(log(Status::Keep, "protected now")).await.is_err());
+    lab.log(log(Status::Discard, "deny without reset")).await?;
+    assert_eq!(std::fs::read_to_string(repo.join("value.txt"))?, "5\n");
+  }
+  Ok(())
 }

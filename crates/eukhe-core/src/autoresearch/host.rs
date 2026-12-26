@@ -37,6 +37,7 @@ enum Request {
   Flag,
   Notes,
   State,
+  Stop,
 }
 
 pub(crate) fn of(deps: &Arc<HostDeps>) -> Autoresearch {
@@ -74,6 +75,7 @@ pub(crate) fn register_host_requests(deps: &Arc<HostDeps>) {
     ("autoresearch.flag", Request::Flag),
     ("autoresearch.notes", Request::Notes),
     ("autoresearch.state", Request::State),
+    ("autoresearch.stop", Request::Stop),
   ] {
     let weak = Arc::downgrade(deps);
     deps.host_requests.register(
@@ -132,6 +134,7 @@ async fn handle(deps: &Arc<HostDeps>, request: Request, call: HostCall) -> anyho
         .await?
     }
     Request::State => lab.state().await?,
+    Request::Stop => lab.stop().await?,
   };
   follow_mode(deps, conversation, &reply).await?;
   Ok(reply.value)

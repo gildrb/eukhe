@@ -1,4 +1,5 @@
 mod command;
+mod erasure;
 mod git;
 mod host;
 mod ops;
@@ -34,6 +35,7 @@ pub(crate) struct Autoresearch {
   home: PathBuf,
   cwd: PathBuf,
   gate: GateSource,
+  gate_script: Option<PathBuf>,
 }
 
 struct Opened {
@@ -79,6 +81,10 @@ impl Session {
 impl Autoresearch {
   pub(crate) fn new(agent_dir: &std::path::Path, cwd: PathBuf, gate: GateSource) -> Self {
     Self {
+      gate_script: std::env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|home| home.is_absolute())
+        .map(|home| home.join(".agents/skills/erasure/scripts/gate.py")),
       home: agent_dir.join("autoresearch"),
       cwd,
       gate,

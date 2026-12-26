@@ -65,9 +65,10 @@ pub(crate) fn text(snapshot: &Snapshot, branch: Option<&str>) -> Option<String> 
         "Autoresearch mode is on: experiment `{name}`.{branch} Goal: {goal}\n\nPrimary \
   metric `{metric}`{unit}, {better} is better.{cap}\n\nFollow the autoresearch skill. `await \
   autoresearch.state()` is the source of truth for the goal, scope, runs and notes; inspect recent \
-  git history for context. Log a pending run before you run again. Continue the most promising \
-  unfinished direction and keep iterating until the user stops you or the iteration cap is \
-  reached. Preserve correctness; never game the benchmark.",
+  git history for context. Log a pending run before you run again. On a protected erasure branch, \
+  discard a refused keep without resetting user work. When no verified reduction remains, call \
+  `await autoresearch.stop()` and report. Never bypass the verifier. Otherwise continue until stopped or capped. Preserve correctness; \
+  never game the benchmark.",
         name = config.name,
         goal = config.goal,
         metric = config.metric,
@@ -76,8 +77,9 @@ pub(crate) fn text(snapshot: &Snapshot, branch: Option<&str>) -> Option<String> 
   } else {
     format!(
       "Autoresearch mode is on and this branch has no experiment yet.{branch} The user's \
-  message that turned the mode on is the goal. Build the benchmark harness that measures it; \
-  optimisation starts only after `autoresearch.init`.\n\nFollow the autoresearch skill. Write \
+  message that turned the mode on is the goal. Optimisation starts after `autoresearch.init`.\n\n\
+  Follow the autoresearch skill. On a protected erasure branch, use the approved harness already \
+  committed in clean HEAD; if unavailable, call `await autoresearch.stop()` and report. On other branches write \
   `autoresearch.sh` in the repository root (exit 0 on success, a deterministic workload, one \
   `METRIC <name>=<value>` line for the primary metric), validate it with `bash autoresearch.sh`, \
   then call `await autoresearch.init(...)` with the goal and run the baseline."

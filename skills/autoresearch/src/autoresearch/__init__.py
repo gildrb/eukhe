@@ -276,3 +276,8 @@ async def state() -> dict[str, Any]:
     "notes": reply["notes"],
     **_state(reply["state"]),
   }
+
+
+async def stop() -> dict[str, Any]:
+  reply = await host_request("autoresearch.stop")
+  return _state(reply["state"])
