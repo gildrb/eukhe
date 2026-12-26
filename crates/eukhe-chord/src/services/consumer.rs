@@ -745,10 +745,8 @@ impl KeyedPhase {
 
   fn attach_task(self, revision: u64, task: Task) -> Self {
     match self {
-      Self::BoundIdle { revision: current } if current == revision => {
-        Self::Starting { revision, task }
-      }
-      Self::Starting {
+      Self::BoundIdle { revision: current }
+      | Self::Starting {
         revision: current, ..
       } if current == revision => Self::Starting { revision, task },
       other => other,
