@@ -413,7 +413,7 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
     wait_for("Use "),
     key(KeyCode::Down),
     key(KeyCode::Enter),
-    wait_for("Model: "),
+    wait_for("Model: prov/"),
     key(KeyCode::Esc),
     // Titles: pick a target, clear the role instead of assigning.
     HeadlessStep::Submit("/model".to_string()),
@@ -584,8 +584,8 @@ fn the_all_roles_model_switches_and_shows_each_roles_source() {
   );
   let outcome_frame = first_frame_with(&frames, "All roles: prov/alpha");
   let kept = format!(
-        "Still set by the project: Memory compactor (prov/own); remove memory.model from {PROJECT_CFG} to use prov/alpha there too"
-    );
+    "Still set by the project: Memory compactor (prov/own); remove memory.model from {PROJECT_CFG} to use prov/alpha there too"
+  );
   assert!(outcome_frame.contains(&kept), "{kept} in {outcome_frame}");
   for gone in ["Own model kept", "Not covered", "Speech", "Dictation"] {
     assert!(!outcome_frame.contains(gone), "{gone} in {outcome_frame}");

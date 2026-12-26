@@ -106,21 +106,21 @@ pub(crate) enum ResumeNotice {
 impl std::fmt::Display for ResumeNotice {
   fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
     match self {
-            Self::Forked {
-                selector,
-                project,
-                session_id,
-            } => write!(
-                formatter,
-                "session {selector} belongs to another project ({project}); forked it into this project as session {session_id}"
-            ),
-            Self::Relocated { stored, cwd } => write!(
-                formatter,
-                "the session's working directory {} no longer exists; the session continues in {}",
-                stored.display(),
-                cwd.display()
-            ),
-        }
+      Self::Forked {
+        selector,
+        project,
+        session_id,
+      } => write!(
+        formatter,
+        "session {selector} belongs to another project ({project}); forked it into this project as session {session_id}"
+      ),
+      Self::Relocated { stored, cwd } => write!(
+        formatter,
+        "the session's working directory {} no longer exists; the session continues in {}",
+        stored.display(),
+        cwd.display()
+      ),
+    }
   }
 }
 
@@ -240,6 +240,7 @@ pub(crate) async fn open_headless_session(
       let cwd = config.cwd.clone();
       let (session_id, dir, lease) = fork_into_fresh(options, &source, &cwd, cx).await?;
       let mut opened = open(options, cwd, session_id, jsonl(dir), Some(lease), cx).await?;
+      apply_flag_model(options, &opened.session, cx).await?;
       opened.parent_session = Some(source.path().to_path_buf());
       opened.notice = other_project.map(|other| other.forked_as(opened.session_id.clone()));
       opened
@@ -688,7 +689,7 @@ pub(crate) async fn session_open_guard(
     Err(error) => {
       return Err(HeadlessSessionError::ActiveSessionsCheck(
         crate::daemon_command::connect_error(error, &socket),
-      ))
+      ));
     }
   };
   if let Some((client, mut events)) = connection {

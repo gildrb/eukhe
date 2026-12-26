@@ -23,6 +23,7 @@ fn serve(listener: &UnixListener, refresh: &Result<Value, &str>) -> Vec<Value> {
     let (id, command_type, command) = request.parts();
     let answer: Result<Value, &str> = match command_type {
       "attach" => Ok(attach_data()),
+      "get_model_catalog" => Err("catalog unavailable"),
       "refresh_models" => {
         received.push(command.clone());
         refresh.clone()
@@ -176,6 +177,8 @@ fn a_refused_refresh_is_the_error_row() {
     Err("the overlay does not write"),
     vec![
       wait("[M] faux-1"),
+      wait("Could not load model catalog:"),
+      wait("catalog unavailable"),
       submit("/model refresh"),
       wait("the overlay does not write"),
       HeadlessStep::WaitIdle { timeout_ms: 10_000 },

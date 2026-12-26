@@ -74,6 +74,16 @@ pub struct ModelSelection {
   pub thinking: Option<eukhe_types::ai::ModelThinkingLevel>,
 }
 
+impl ModelSelection {
+  pub(crate) fn switch_to(&mut self, provider: &str, model: &str) {
+    if self.provider.as_deref() != Some(provider) {
+      self.api_key = None;
+    }
+    self.provider = Some(provider.to_owned());
+    self.model = Some(model.to_owned());
+  }
+}
+
 #[derive(Clone)]
 pub struct InteractiveOptions {
   pub socket_path: PathBuf,

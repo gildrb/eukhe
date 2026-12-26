@@ -1160,27 +1160,57 @@ async fn an_expired_login_with_no_model_left_ends_with_the_login_report() {
   )
   .await;
   assert_eq!(
-        (
-            message.provider.as_str(),
-            message.stop_reason,
-            message.error_message.as_deref(),
-            switches(&mut events),
-            fixture.runtime.model_moves(),
-            fixture.faux_a.get_pending_response_count(),
-            fixture.faux_b.get_pending_response_count(),
-        ),
-        (
-            "faux-a",
-            StopReason::Error,
-            Some(
-                "The run ended: faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant), and no other signed-in provider can take the run. Fix: run eukhe and type /login faux-a"
-            ),
-            Vec::new(),
-            Vec::new(),
-            1,
-            1,
-        )
-    );
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      message.error_message.as_deref(),
+      switches(&mut events),
+      fixture.runtime.model_moves(),
+      fixture.faux_a.get_pending_response_count(),
+      fixture.faux_b.get_pending_response_count(),
+    ),
+    (
+      "faux-a",
+      StopReason::Error,
+      Some(
+        "The run ended: faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant), and no other signed-in provider can take the run. Fix: run eukhe and type /login faux-a"
+      ),
+      Vec::new(),
+      Vec::new(),
+      1,
+      1,
+    )
+  );
+}
+
+#[tokio::test]
+async fn a_selected_model_never_dispatches_to_an_unconfigured_signed_in_default() {
+  let fixture = fixture_second(
+    "openai-codex",
+    codex_default(),
+    &serde_json::json!({
+      "modelRoles": { "all": "faux-a/shared-1" },
+      "retry": { "maxRetries": 0 },
+    }),
+  );
+  expire_faux_a(&fixture);
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("must not dispatch")]);
+  let message = drive(
+    &fixture.models,
+    &fixture.faux_a.get_model(),
+    vec![user_message(UserContent::Text("hello".to_owned()))],
+  )
+  .await;
+  assert_eq!(
+    (
+      message.provider.as_str(),
+      message.stop_reason,
+      fixture.faux_b.get_pending_response_count()
+    ),
+    ("faux-a", StopReason::Error, 1)
+  );
 }
 
 #[tokio::test]
@@ -1198,7 +1228,7 @@ async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
   fixture.faux_a.set_responses(vec![error_step("never sent")]);
   fixture
     .faux_b
-    .set_responses(vec![error_step("model not supported")]);
+    .set_responses(vec![error_step("No API key for provider: openai-codex")]);
   expire_faux_a(&fixture);
   let message = drive(
     &fixture.models,
@@ -1207,14 +1237,38 @@ async fn an_expired_login_whose_default_fails_ends_with_the_login_report() {
   )
   .await;
   assert_eq!(
-        (message.stop_reason, message.error_message),
-        (
-            StopReason::Error,
-            Some(format!(
-                "The run ended: faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant), and no other signed-in provider can take the run. Fix: run eukhe and type /login faux-a (failover to {codex} failed too: model not supported)"
-            )),
-        )
-    );
+    (message.stop_reason, message.error_message),
+    (
+      StopReason::Error,
+      Some(format!(
+        "The run ended: faux-a has no usable login (OAuth refresh failed for faux-a: invalid_grant), and no other signed-in provider can take the run. Fix: run eukhe and type /login faux-a (failover to {codex} failed too: No API key for provider: openai-codex)"
+      )),
+    )
+  );
+}
+
+#[tokio::test]
+async fn an_image_request_skips_a_text_only_same_id_sibling() {
+  let fixture = fixture_with(/*text_only*/ true, "shared-1");
+  fixture
+    .faux_b
+    .set_responses(vec![error_step("503 primary")]);
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("wrong route")]);
+  let message = drive(
+    &fixture.models,
+    &fixture.faux_b.get_model(),
+    vec![user_message(UserContent::Blocks(vec![
+      eukhe_types::pi_ai::UserContentBlock::Image(ImageContent {
+        data: "aGk=".to_owned(),
+        mime_type: "image/png".to_owned(),
+      }),
+    ]))],
+  )
+  .await;
+  assert_eq!(message.error_message.as_deref(), Some("503 primary"));
+  assert_eq!(fixture.faux_a.get_pending_response_count(), 1);
 }
 
 struct Unconfigured;
@@ -1234,6 +1288,34 @@ impl eukhe_ai::auth::ApiKeyAuth for Unconfigured {
     Result<Option<eukhe_ai::auth::AuthResult>, eukhe_ai::utils::diagnostics::Thrown>,
   > {
     Box::pin(async { Ok(None) })
+  }
+}
+
+#[tokio::test]
+async fn a_selected_model_uses_only_configured_same_id_siblings() {
+  for (enabled, expected) in [(Vec::new(), 1), (vec!["faux-b/shared-1"], 0)] {
+    let fixture = fixture_set(
+      false,
+      "shared-1",
+      &serde_json::json!({ "enabledModels": enabled }),
+    );
+    fixture.runtime.reset_model_failover();
+    fixture
+      .faux_a
+      .set_responses(vec![error_step("503 Service Unavailable")]);
+    fixture
+      .faux_b
+      .set_responses(vec![FauxResponseStep::Message(Box::new(
+        faux_assistant_message("backup answer", FauxAssistantMessageOptions::default()),
+      ))]);
+    let message = drive(
+      &fixture.models,
+      &fixture.faux_a.get_model(),
+      vec![user_message(UserContent::Text("hello".to_owned()))],
+    )
+    .await;
+    assert_eq!(fixture.faux_b.get_pending_response_count(), expected);
+    assert_eq!(message.stop_reason == StopReason::Stop, expected == 0);
   }
 }
 
@@ -1272,6 +1354,96 @@ async fn a_sibling_without_credentials_never_receives_the_request() {
   );
   assert_eq!(switches(&mut events), Vec::<(String, u64)>::new());
   assert_eq!(fixture.faux_b.get_pending_response_count(), 1);
+}
+
+#[tokio::test]
+async fn configured_backup_must_be_available_to_the_serving_account() {
+  let fixture = fixture_set(
+    false,
+    "restricted",
+    &serde_json::json!({ "model": { "backups": ["faux-b/restricted"] } }),
+  );
+  let mut provider = (*fixture.models.get_provider("faux-b").unwrap()).clone();
+  let restricted = fixture.faux_b.get_model();
+  let mut allowed = restricted.clone();
+  allowed.id = "included".into();
+  let listed: Arc<[eukhe_types::pi_ai::AnyModel]> = Arc::new([
+    eukhe_types::pi_ai::AnyModel::Chat(restricted),
+    eukhe_types::pi_ai::AnyModel::Chat(allowed),
+  ]);
+  provider.get_models = Arc::new(move || Ok(Arc::clone(&listed)));
+  provider.filter_models = Some(Arc::new(|mut models, _| {
+    models.retain(|model| model.id.as_ref() == "included");
+    models
+  }));
+  fixture.models.set_provider(provider);
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("model not supported")]);
+  fixture.faux_b.set_responses(vec![error_step("wrong send")]);
+  let message = drive(&fixture.models, &fixture.faux_a.get_model(), Vec::new()).await;
+  assert_eq!(
+    message.error_message.as_deref(),
+    Some("model not supported")
+  );
+  assert_eq!(fixture.faux_b.get_pending_response_count(), 1);
+}
+
+#[tokio::test]
+async fn redispatch_without_credentials_stops_before_transport() {
+  let fixture = fixture_with(false, "shared-1");
+  let model = fixture.faux_a.get_model();
+  let mut provider = (*fixture.models.get_provider("faux-a").expect("faux-a")).clone();
+  provider.auth = eukhe_ai::auth::ProviderAuth {
+    api_key: Some(Arc::new(Unconfigured)),
+    oauth: None,
+  };
+  fixture.models.set_provider(provider);
+  fixture.faux_a.set_responses(vec![error_step("wrong send")]);
+  let dispatch = original_dispatch(
+    &fixture.runtime.inner,
+    &model,
+    CarriedOptions::default(),
+    true,
+  );
+  let context = TranscriptContext::from_normalized_messages(Vec::new());
+  let message = dispatch(&model, &context).result().await;
+  assert_eq!(
+    message.error_message.as_deref(),
+    Some("No API key for provider: faux-a")
+  );
+  assert_eq!(fixture.faux_a.get_pending_response_count(), 1);
+}
+
+#[tokio::test]
+async fn redispatch_drops_the_previous_accounts_endpoint() {
+  let fixture = fixture_with(false, "shared-1");
+  let mut model = fixture.faux_a.get_model();
+  let catalog_url = model.base_url.clone();
+  model.base_url = "https://previous-account.invalid".into();
+  let inner = &fixture.runtime.inner;
+  let endpoint = Arc::new(Mutex::new(None));
+  {
+    let mut originals = inner.originals.lock().unwrap();
+    let streams = originals.get_mut("faux-a").expect("registered provider");
+    let send = Arc::clone(&streams.1);
+    let endpoint = Arc::clone(&endpoint);
+    streams.1 = Arc::new(move |model, context, options| {
+      *endpoint.lock().unwrap() = Some(model.base_url.clone());
+      send(model, context, options)
+    });
+  }
+  fixture
+    .faux_a
+    .set_responses(vec![error_step("contacted catalog endpoint")]);
+  let dispatch = original_dispatch(inner, &model, CarriedOptions::default(), true);
+  let context = TranscriptContext::from_normalized_messages(Vec::new());
+  let message = dispatch(&model, &context).result().await;
+  assert_eq!(
+    message.error_message.as_deref(),
+    Some("contacted catalog endpoint")
+  );
+  assert_eq!(*endpoint.lock().unwrap(), Some(catalog_url));
 }
 
 #[tokio::test]

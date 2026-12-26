@@ -314,6 +314,11 @@ impl ProviderRuntime {
   pub fn reset_model_failover(&self) {
     self
       .inner
+      .deps
+      .explicit_model
+      .store(true, std::sync::atomic::Ordering::Relaxed);
+    self
+      .inner
       .backup_serving
       .lock()
       .unwrap_or_else(poisoned)
@@ -568,7 +573,17 @@ fn original_dispatch(
   let logins = Arc::clone(&inner.logins);
   Arc::new(move |model: &Model, context: &TranscriptContext| {
     let Some((stream, stream_simple)) = original.clone() else {
-      return create_assistant_message_event_stream();
+      let out = create_assistant_message_event_stream();
+      finish_error(
+        &out.downgrade(),
+        ErrorReason::Error,
+        terminal_message(
+          model,
+          StopReason::Error,
+          Some(format!("No transport for provider: {}", model.provider)),
+        ),
+      );
+      return out;
     };
     let models = models.clone();
     let carried = carried.clone();
@@ -577,22 +592,37 @@ fn original_dispatch(
     let logins = Arc::clone(&logins);
     let (mut request_model, context) = (model.clone(), context.clone());
     lazy_stream(model, async move {
-      let mut request = ProviderRequestOptions {
+      let resolution = models
+        .get_auth_for_model(
+          &request_model,
+          AuthResolutionOverrides {
+            signal: carried.signal.clone(),
+            ..AuthResolutionOverrides::default()
+          },
+        )
+        .await?
+        .ok_or_else(|| {
+          eukhe_ai::utils::diagnostics::ErrorObject::new(format!(
+            "{MISSING_KEY_PREFIX}{}",
+            request_model.provider
+          ))
+          .thrown()
+        })?;
+      if let Some(base_url) = resolution.auth.base_url.filter(|url| !url.is_empty()) {
+        request_model.base_url = base_url;
+      } else if let Some(catalog_model) =
+        models.get_model(request_model.provider.as_str(), &request_model.id)
+      {
+        request_model.base_url = catalog_model.base_url;
+      }
+      let request = ProviderRequestOptions {
+        api_key: resolution.auth.api_key,
+        headers: resolution.auth.headers,
+        env: resolution.env,
         signal: carried.signal,
         stream_clock: carried.stream_clock,
         ..ProviderRequestOptions::default()
       };
-      if let Some(resolution) = models
-        .get_auth_for_model(&request_model, AuthResolutionOverrides::default())
-        .await?
-      {
-        if let Some(base_url) = resolution.auth.base_url.filter(|url| !url.is_empty()) {
-          request_model.base_url = base_url;
-        }
-        request.api_key = resolution.auth.api_key;
-        request.headers = resolution.auth.headers;
-        request.env = resolution.env;
-      }
       if let Some(error) = take_login_failure(&logins, &request_model.provider) {
         return Ok(login_failed_stream(&request_model, &error));
       }
@@ -765,18 +795,53 @@ fn terminal_message(
   }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum FallbackScope {
+  Configured,
+  Automatic,
+}
+
+impl FallbackScope {
+  fn for_session(inner: &Inner, settings: &SettingsManager) -> Self {
+    let chat =
+      crate::models::roles::role_model(settings.cvars(), eukhe_types::model_roles::ModelRole::Chat);
+    if inner
+      .deps
+      .explicit_model
+      .load(std::sync::atomic::Ordering::Relaxed)
+      || chat.selector.is_some()
+    {
+      Self::Configured
+    } else {
+      Self::Automatic
+    }
+  }
+
+  fn candidates(self, settings: &SettingsManager, available: Vec<Model>) -> Vec<Model> {
+    match self {
+      Self::Configured => fallback::configured_models(settings, &available),
+      Self::Automatic => available,
+    }
+  }
+}
+
 async fn failover_chain(
   inner: &Inner,
   primary: &Model,
   settings: &SettingsManager,
   carried: &CarriedOptions,
+  scope: FallbackScope,
+  images: bool,
 ) -> Vec<Model> {
   let available = credentialed_models(inner, carried, primary).await;
+  let available = scope.candidates(settings, available);
   std::iter::once(primary.clone())
     .chain(
       alternate_providers(primary, &available, |m| (m.provider.as_str(), &m.id))
         .into_iter()
-        .filter(|candidate| allowlist_allows(settings, candidate)),
+        .filter(|candidate| {
+          model_serves_images(images, candidate) && allowlist_allows(settings, candidate)
+        }),
     )
     .collect()
 }
@@ -891,6 +956,7 @@ struct MoveRequest<'a> {
   primary: &'a Model,
   primary_reference: &'a str,
   session_reference: &'a str,
+  scope: FallbackScope,
   moved: &'a [Model],
   images: bool,
   accounts_out: Option<Why>,
@@ -904,7 +970,7 @@ enum Move {
     sticky: bool,
   },
   Stays,
-  Ends(String),
+  Ends(Why),
 }
 
 fn sticky_backup(inner: &Inner, requested: Model) -> (String, Model) {
@@ -962,7 +1028,7 @@ async fn backup_move(
   let credentialed = |model: &Model| {
     available
       .iter()
-      .any(|known| known.provider == model.provider)
+      .any(|known| known.provider == model.provider && known.id == model.id)
   };
   let now = now_millis();
   let moved: Vec<String> = request.moved.iter().map(model_reference).collect();
@@ -981,7 +1047,7 @@ async fn backup_move(
           dead: parked.contains_key(&reference),
           credentialed: credentialed(model),
           allowed: allowlist_allows(settings, model),
-          images: model_serves_images(request, model),
+          images: model_serves_images(request.images, model),
           exhausted: backups::quota_exhausted(
             QuotaBoard::latest(model.provider.as_str()).as_ref(),
             now,
@@ -1030,12 +1096,16 @@ async fn model_move(
   };
   let available = credentialed_models(inner, carried, failing).await;
   let serves =
-    |model: &Model| allowlist_allows(settings, model) && model_serves_images(request, model);
+    |model: &Model| allowlist_allows(settings, model) && model_serves_images(request.images, model);
   let candidates: Vec<Model> = fallback::configured_models(settings, &available)
     .into_iter()
     .filter(|model| serves(model))
     .collect();
-  let defaults: Vec<Model> = fallback::signed_in_defaults(&available)
+  let defaults = match request.scope {
+    FallbackScope::Automatic => fallback::signed_in_defaults(&available),
+    FallbackScope::Configured => Vec::new(),
+  };
+  let defaults: Vec<Model> = defaults
     .into_iter()
     .filter(|model| serves(model))
     .filter(|model| why != Why::Login || model.provider != failing.provider)
@@ -1058,7 +1128,7 @@ async fn model_move(
         sticky: false,
       }
     }
-    Step::End(cause) => fallback::end_report(cause, failing, error).map_or(Move::Stays, Move::Ends),
+    Step::End(cause) => Move::Ends(cause),
     Step::Keep | Step::Hold { .. } => Move::Stays,
   }
 }
@@ -1138,8 +1208,8 @@ fn allowlist_allows(settings: &SettingsManager, candidate: &Model) -> bool {
   super::enforce_allowlist(settings, &model_reference(candidate)).is_ok()
 }
 
-fn model_serves_images(request: &MoveRequest<'_>, model: &Model) -> bool {
-  !request.images || model.input.contains(&Modality::Image)
+fn model_serves_images(images: bool, model: &Model) -> bool {
+  !images || model.input.contains(&Modality::Image)
 }
 
 async fn restore_park(inner: &Arc<Inner>, conversation: ConversationId) {

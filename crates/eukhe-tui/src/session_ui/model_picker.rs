@@ -451,19 +451,20 @@ impl SessionUi {
     let active_session_id = self.active_session_id.clone();
     let updates = self.catalog_updates.clone();
     tokio::spawn(async move {
-      let Ok(value) = client
+      let landing = match client
         .request_ok(DaemonCommand::GetModelCatalog {
           id: None,
           active_session_id,
           rest: Map::default(),
         })
         .await
-      else {
-        return;
+      {
+        Ok(value) => CatalogLanding::Fetched(ModelCatalogUpdate::of_answer(&value)),
+        Err(error) => {
+          CatalogLanding::RefreshFailed(format!("Could not load model catalog: {error:#}"))
+        }
       };
-      let _ = updates.send(CatalogLanding::Fetched(ModelCatalogUpdate::of_answer(
-        &value,
-      )));
+      let _ = updates.send(landing);
     });
   }
 
@@ -559,10 +560,9 @@ impl SessionUi {
       Ok(_) => {
         // The create path's runtime config carries the picked model,
         // so `/new` sessions start on it too (TS settings default).
-        self.model_selection.provider = Some(provider.to_string());
-        self.model_selection.model = Some(model_id.to_string());
+        self.model_selection.switch_to(provider, model_id);
         self.refresh_model_label(provider, model_id, view).await;
-        self.note(&format!("Model: {model_id}"), view);
+        self.note(&format!("Model: {provider}/{model_id}"), view);
         if scope == SwitchScope::AllRoles {
           let selector = format!("{provider}/{model_id}");
           let overrides = self
@@ -620,10 +620,8 @@ impl SessionUi {
       self.error_row("the cycle answer carried no model", view);
       return;
     };
-    let (provider, model_id) = (provider.to_string(), model_id.to_string());
-    self.model_selection.provider = Some(provider.clone());
-    self.model_selection.model = Some(model_id.clone());
-    self.refresh_model_label(&provider, &model_id, view).await;
+    self.model_selection.switch_to(provider, model_id);
+    self.refresh_model_label(provider, model_id, view).await;
     self.note(&format!("Model: {provider}/{model_id}"), view);
     self.dirty = true;
   }

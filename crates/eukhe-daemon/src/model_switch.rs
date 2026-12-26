@@ -194,10 +194,11 @@ impl Worker {
         cx,
       )
       .await?;
-    hosted.events_delivered().await;
     if let Some(runtime) = hosted.deps().provider_runtime.get() {
       runtime.reset_model_failover();
     }
+    // The tier re-clamp and the roster push read the mirror.
+    hosted.events_delivered().await;
     let mut settings = SettingsManager::create(&deps.cwd, &deps.agent_dir);
     match save {
       ModelSave::Chat => report_saved(

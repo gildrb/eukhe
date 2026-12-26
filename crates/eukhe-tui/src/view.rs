@@ -385,8 +385,8 @@ impl AgentView {
           .complete(exit_code, cancelled, omitted, artifact);
         ChatEntry::BashExecution(Box::new(card))
       }
-      TranscriptItem::ModelChange { model_id, .. } => ChatEntry::Status {
-        text: format!("Model: {model_id}"),
+      TranscriptItem::ModelChange { provider, model_id } => ChatEntry::Status {
+        text: format!("Model: {provider}/{model_id}"),
         kind: crate::chat::StatusKind::Info,
       },
       TranscriptItem::CustomRow { entry } => entry,

@@ -517,6 +517,30 @@ fn update_state_keeps_the_selection_on_the_surviving_model() {
 }
 
 #[test]
+fn a_refresh_drops_effort_the_selected_model_no_longer_offers() {
+  let catalog = |levels: &[&str]| {
+    vec![model(
+      "local-inference",
+      "mock-1",
+      "Mock 1",
+      true,
+      Some(levels),
+    )]
+  };
+  let mut picker = ModelPicker::new(picker_options(catalog(&["low", "high"])));
+  assert!(picker.adjust_effort(1));
+  let ModelPickerAction::Apply(before) = picker.confirm() else {
+    panic!("expected selection");
+  };
+  assert!(before.effort.is_some());
+  picker.update_state(None, catalog(&["off"]), configured());
+  let ModelPickerAction::Apply(after) = picker.confirm() else {
+    panic!("expected selection");
+  };
+  assert_eq!(after.effort, None);
+}
+
+#[test]
 fn the_effort_seed_clamps_to_the_model_levels() {
   let catalog = vec![
     model("local-inference", "mock-1", "Mock 1", false, None),

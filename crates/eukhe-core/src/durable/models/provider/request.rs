@@ -49,6 +49,7 @@ pub(super) async fn run_request(
   out: WeakAssistantMessageEventStream,
 ) {
   let settings = inner.deps.settings.manager();
+  let scope = super::FallbackScope::for_session(&inner, &settings);
   let (session_reference, model) = sticky_backup(&inner, model);
   let images = context_has_images(&context);
   let primary = match image_route::resolve(
@@ -83,8 +84,12 @@ pub(super) async fn run_request(
   {
     failover.enabled = false;
   }
-  let mut primary_dispatch = Arc::clone(&original);
-  let mut dispatch = original;
+  let mut dispatch = if session_reference == primary_reference {
+    original
+  } else {
+    original_dispatch(&inner, &primary, carried.clone(), simple)
+  };
+  let mut primary_dispatch = Arc::clone(&dispatch);
   let mut chain: Vec<Model> = Vec::new();
   let mut serving_at = 0;
   let mut tried: Vec<Tried> = Vec::new();
@@ -94,8 +99,11 @@ pub(super) async fn run_request(
   let mut moved = Vec::new();
   let mut left_for = None;
   let mut account_waits = retry_limit(&settings);
-  let dead = provider_dead_login(&inner, &primary.provider)
-    .filter(|dead| failover.enabled && (!images || dead.moved_to.input.contains(&Modality::Image)));
+  let dead = provider_dead_login(&inner, &primary.provider).filter(|dead| {
+    scope == super::FallbackScope::Automatic
+      && failover.enabled
+      && (!images || dead.moved_to.input.contains(&Modality::Image))
+  });
   if let Some(dead) = dead {
     let _recorded = take_login_failure(&inner.logins, &primary.provider);
     primary_failure = Some(login_failed_message(&primary, &dead.error));
@@ -284,7 +292,7 @@ pub(super) async fn run_request(
       message.stop_reason == StopReason::Error && is_retryable_assistant_error(&message);
     if retryable && failover.enabled && moved.is_empty() && accounts_out.is_none() {
       if chain.is_empty() {
-        chain = failover_chain(&inner, &primary, &settings, &carried).await;
+        chain = failover_chain(&inner, &primary, &settings, &carried, scope, images).await;
       }
       #[expect(
         clippy::cast_possible_truncation,
@@ -315,7 +323,6 @@ pub(super) async fn run_request(
       }
     }
 
-    let mut report = None;
     if failover.enabled {
       let (failing, failure) = if let Some(model) = moved.last() {
         (model, &message)
@@ -326,9 +333,10 @@ pub(super) async fn run_request(
         primary: &primary,
         primary_reference: &primary_reference,
         session_reference: &session_reference,
+        scope,
         moved: &moved,
         images,
-        accounts_out,
+        accounts_out: accounts_out.filter(|_| on_primary || !moved.is_empty()),
       };
       match model_move(&inner, &settings, &carried, &request, failing, failure).await {
         Move::To {
@@ -362,17 +370,18 @@ pub(super) async fn run_request(
           continue;
         }
         Move::Stays => {}
-        Move::Ends(text) => report = Some(text),
+        Move::Ends(cause) => {
+          if on_primary {
+            left_for = Some(cause);
+          }
+        }
       }
     }
     let mut message = primary_failure.unwrap_or(message);
     let backups = failover_note(&backup_failures);
-    let report = report.or_else(|| {
-      left_for
-        .filter(|_| backups.is_some())
-        .and_then(|why| fallback::end_report(why, &primary, final_error_of(&message)))
-    });
-    if let Some(report) = report {
+    if let Some(report) =
+      left_for.and_then(|why| fallback::end_report(why, &primary, final_error_of(&message)))
+    {
       message.error_message = Some(report);
     }
     finish_failure(inner, out, timing_clock, message, backups, &settings).await;

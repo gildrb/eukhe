@@ -418,6 +418,14 @@ impl ModelPicker {
         key,
       });
     }
+    let still_offered = |key: &String, level: &mut ModelThinkingLevel| {
+      self
+        .thinking_levels
+        .get(key)
+        .is_some_and(|levels| levels.contains(level))
+    };
+    self.edited_effort.retain(still_offered);
+    self.effort_levels.retain(still_offered);
     models.sort_by(|a, b| self.compare(a, b));
     let (models, keys): (Vec<_>, Vec<_>) = models
       .into_iter()

@@ -1,5 +1,18 @@
 use super::*;
 
+#[test]
+fn switching_models_keeps_the_key_only_for_its_provider() {
+  let mut selection = crate::interactive::ModelSelection {
+    provider: Some("first".into()),
+    api_key: Some("test-key".into()),
+    ..Default::default()
+  };
+  selection.switch_to("first", "next");
+  assert_eq!(selection.api_key.as_deref(), Some("test-key"));
+  selection.switch_to("second", "next");
+  assert_eq!(selection.api_key, None);
+}
+
 fn entry(provider: &str, id: &str) -> eukhe_types::ai::CatalogModel {
   serde_json::from_value(serde_json::json!({
       "id": id,

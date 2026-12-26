@@ -677,6 +677,18 @@ async fn refreshes_oauth_credentials_with_less_than_five_minutes_remaining() {
 
 #[tokio::test]
 async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
+  let (reason, refreshes, keys) = provider_401("p1").await;
+  assert_eq!(reason, StopReason::Stop);
+  assert_eq!(refreshes, 1);
+  assert_eq!(keys, [Some("new-token".to_owned())]);
+}
+
+#[tokio::test]
+async fn another_providers_401_does_not_refresh_or_reissue_the_requested_login() {
+  assert_eq!(provider_401("p2").await, (StopReason::Error, 0, Vec::new()));
+}
+
+async fn provider_401(rejected_provider: &'static str) -> (StopReason, usize, Vec<Option<String>>) {
   let credentials = Arc::new(InMemoryCredentialStore::new());
   let refreshes = Arc::new(AtomicUsize::new(0));
   let models = create_models(CreateModelsOptions {
@@ -699,6 +711,7 @@ async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
       return answer(model, context, options);
     }
     let mut rejected = common::done_message(model, "");
+    rejected.provider = rejected_provider.into();
     rejected.stop_reason = StopReason::Error;
     rejected.error_message = Some("401 OAuth access token has expired".to_owned());
     rejected.diagnostics = Some(vec![eukhe_types::pi_ai::AssistantMessageDiagnostic {
@@ -731,13 +744,11 @@ async fn a_provider_401_refreshes_the_stored_oauth_token_and_reissues_once() {
       SimpleStreamOptions::default().into(),
     )
     .await;
-  assert_eq!(message.stop_reason, StopReason::Stop, "{message:?}");
-  assert_eq!(refreshes.load(Ordering::SeqCst), 1);
   let keys: Vec<Option<String>> = recorded(&calls)
     .into_iter()
     .map(|call| call.options.request.api_key)
     .collect();
-  assert_eq!(keys, [Some("new-token".to_owned())]);
+  (message.stop_reason, refreshes.load(Ordering::SeqCst), keys)
 }
 
 #[tokio::test]

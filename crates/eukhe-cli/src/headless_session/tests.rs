@@ -64,11 +64,31 @@ async fn resuming_another_projects_session_forks_it_here() {
   let mut options = run_options(dir.path());
   options.config.cwd = here.clone();
   options.session.resume = crate::args::Resume::Selector(source[..8].to_owned());
+  options.config.provider = Some("battery".to_owned());
+  options.config.model = Some("fork-model".to_owned());
+  std::fs::write(
+    options.config.agent_dir.join("models.json"),
+    r#"{"providers":{"battery":{"baseUrl":"http://127.0.0.1:9/v1","apiKey":"test","api":"openai-completions","models":[{"id":"fork-model"}]}}}"#,
+  )
+  .expect("write models.json");
 
   let opened = open_headless_session(&options, RpcEngineRequest::Startup, &BACKGROUND_CONTEXT)
     .await
     .expect("the run goes on");
 
+  assert_eq!(
+    opened
+      .session
+      .main()
+      .agent(&BACKGROUND_CONTEXT)
+      .await
+      .unwrap()
+      .model,
+    Some(eukhe_durable::harness::types::ModelRef {
+      provider: "battery".to_owned(),
+      model_id: "fork-model".to_owned(),
+    })
+  );
   assert_ne!(opened.session_id, source);
   assert_eq!(
     (

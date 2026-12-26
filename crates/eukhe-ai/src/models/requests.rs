@@ -237,15 +237,16 @@ impl Models {
         // The provider classified the failure as unauthenticated
         // (its newest `provider_stream_failure` diagnostic).
         Some(
-          error
-            .diagnostics
-            .as_deref()
-            .unwrap_or_default()
-            .iter()
-            .rev()
-            .find(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))
-            .and_then(|diagnostic| diagnostic.details.as_ref()?.get("kind")?.as_str())
-            == Some(StreamFailureKind::Auth.as_str()),
+          error.provider == request.provider
+            && error
+              .diagnostics
+              .as_deref()
+              .unwrap_or_default()
+              .iter()
+              .rev()
+              .find(|diagnostic| matches!(diagnostic.kind, DiagnosticKind::ProviderStreamFailure))
+              .and_then(|diagnostic| diagnostic.details.as_ref()?.get("kind")?.as_str())
+              == Some(StreamFailureKind::Auth.as_str()),
         )
       } else if matches!(event, AssistantMessageEvent::Start { .. }) {
         None
