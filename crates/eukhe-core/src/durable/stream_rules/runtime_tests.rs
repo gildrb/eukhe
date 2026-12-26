@@ -72,6 +72,47 @@ fn interleaved_calls_match_only_their_own_paths_and_payloads() {
   assert!(send(0, r#"any"}"#).is_some());
 }
 
+#[test]
+fn unfinished_paths_cannot_consume_the_language_rule() {
+  for (name, field, key) in [
+    ("read", "i", "path"),
+    ("write", "content", "path"),
+    ("write", "text", "filename"),
+  ] {
+    let mut check = streaming(active(&format!("tool:{name}(*.ts)")));
+    let call = |path: &str| eukhe_types::pi_ai::ToolCall {
+      id: "call".to_owned(),
+      name: name.to_owned(),
+      arguments: JsonObject::from_iter([
+        (field.to_owned(), json!("value as any")),
+        (key.to_owned(), json!(path)),
+      ]),
+      namespace: None,
+      thought_signature: None,
+    };
+    let partial = Partial::new(faux_assistant_message(
+      AssistantContentBlock::ToolCall(call("app.ts")),
+      FauxAssistantMessageOptions::default(),
+    ));
+    let delta = |text: &str| Event::ToolCallDelta {
+      content_index: 0,
+      delta: text.to_owned(),
+      partial: partial.clone(),
+    };
+    let end = |path| Event::ToolCallEnd {
+      content_index: 0,
+      tool_call: call(path),
+      partial: partial.clone(),
+    };
+    let prefix = format!(r#"{{"{field}":"value as any","{key}":"app.ts"#);
+    assert!(check(&delta(&prefix)).unwrap().is_none());
+    assert!(check(&delta(r#".bak"}"#)).unwrap().is_none());
+    assert!(check(&end("app.ts.bak")).unwrap().is_none());
+    assert!(check(&delta(&prefix)).unwrap().is_none());
+    assert!(check(&end("app.ts")).unwrap().is_some());
+  }
+}
+
 #[tokio::test]
 async fn final_only_calls_are_checked_but_question_prefilters_do_not_interrupt() {
   let message = faux_assistant_message(

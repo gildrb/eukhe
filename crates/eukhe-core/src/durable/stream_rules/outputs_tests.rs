@@ -16,7 +16,7 @@ fn edit_separates_files_and_keeps_added_rows_from_unfinished_sections() {
     )),
   )]);
   assert_eq!(
-    tool_outputs("edit", &args),
+    tool_outputs("edit", &args, Phase::Delta),
     [
       Output {
         scope: "tool:edit".into(),

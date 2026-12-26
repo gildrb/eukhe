@@ -28,7 +28,7 @@ pub(super) fn outputs(message: &AssistantMessage) -> Vec<Output> {
       AssistantContentBlock::Text(block) => (&mut text, &block.text),
       AssistantContentBlock::Thinking(block) => (&mut thinking, &block.thinking),
       AssistantContentBlock::ToolCall(call) => {
-        result.extend(tool_outputs(&call.name, &call.arguments));
+        result.extend(tool_outputs(&call.name, &call.arguments, Phase::Complete));
         continue;
       }
     };
@@ -58,8 +58,10 @@ fn argument<'a>(args: &'a JsonObject, key: &str, aliases: &[&str]) -> Option<&'a
     .and_then(JsonValue::as_str)
 }
 
-fn argument_path(args: &JsonObject) -> Option<&str> {
-  args.iter().find_map(|(key, value)| {
+fn argument_path<'a>(
+  mut fields: impl Iterator<Item = (&'a String, &'a JsonValue)>,
+) -> Option<&'a str> {
+  fields.find_map(|(key, value)| {
     let key = key.as_bytes();
     if key
       .last_chunk::<4>()
@@ -92,7 +94,13 @@ fn normalized(mut path: String) -> String {
   path
 }
 
-pub(super) fn tool_outputs(name: &str, arguments: &JsonObject) -> Vec<Output> {
+#[derive(Clone, Copy)]
+pub(super) enum Phase {
+  Delta,
+  Complete,
+}
+
+pub(super) fn tool_outputs(name: &str, arguments: &JsonObject, phase: Phase) -> Vec<Output> {
   if name == EDIT_TOOL_NAME {
     let Some(input) = argument(arguments, "input", EDIT_ALIASES) else {
       return Vec::new();
@@ -106,17 +114,23 @@ pub(super) fn tool_outputs(name: &str, arguments: &JsonObject) -> Vec<Output> {
       })
       .collect();
   }
+  let mut settled = arguments.iter();
+  let pending = match phase {
+    Phase::Delta => settled.next_back().map(|(key, _)| key.as_str()),
+    Phase::Complete => None,
+  };
   let (path, content) = if name == "write" {
     let Some(content) = argument(arguments, "content", WRITE_ALIASES) else {
       return Vec::new();
     };
-    (
-      argument(arguments, "path", PATH_ALIASES),
-      content.to_owned(),
-    )
+    let path = match pending {
+      Some(key) if key == "path" || PATH_ALIASES.contains(&key) => None,
+      _ => argument(arguments, "path", PATH_ALIASES),
+    };
+    (path, content.to_owned())
   } else {
     (
-      argument_path(arguments),
+      argument_path(settled),
       serde_json::to_string(arguments).expect("JSON objects have string keys"),
     )
   };

@@ -20,7 +20,7 @@ use eukhe_types::pi_ai::{
 use futures::FutureExt;
 use serde_json::{json, Value};
 
-use super::outputs::{tool_outputs, Output};
+use super::outputs::{tool_outputs, Output, Phase};
 use super::{judge, load, outputs, Rule};
 use crate::durable::entries::{CustomEntryData, CUSTOM_ENTRY};
 use crate::durable::rlm::now_millis;
@@ -294,7 +294,8 @@ fn streaming(active: Arc<Active>) -> InterruptResponse {
         if let Some(buffer) = buffer {
           if buffer.push(delta) {
             let arguments = parse_streaming_json_object(Some(&buffer.output.content));
-            return active.partial(&tool_outputs(&buffer.output.scope[5..], &arguments));
+            let name = &buffer.output.scope[5..];
+            return active.partial(&tool_outputs(name, &arguments, Phase::Delta));
           }
         }
         return Ok(None);
@@ -305,7 +306,11 @@ fn streaming(active: Arc<Active>) -> InterruptResponse {
         ..
       } => {
         buffers.remove(content_index);
-        return active.partial(&tool_outputs(&tool_call.name, &tool_call.arguments));
+        return active.partial(&tool_outputs(
+          &tool_call.name,
+          &tool_call.arguments,
+          Phase::Complete,
+        ));
       }
       Event::TextStart { .. }
       | Event::ThinkingStart { .. }
