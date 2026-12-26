@@ -21692,8 +21692,8 @@
    },
    "Qwen/Qwen3-14B": {
     "cost": {
-     "input": 0.17,
-     "output": 0.34
+     "input": 0.12,
+     "output": 0.24
     },
     "limit": {
      "context": 40960,
@@ -22056,7 +22056,8 @@
    },
    "Qwen/Qwen3.6-27B": {
     "cost": {
-     "input": 0.32,
+     "cache_read": 0.1,
+     "input": 0.45,
      "output": 3.2
     },
     "limit": {
@@ -22566,9 +22567,9 @@
    },
    "deepseek-ai/DeepSeek-V4-Pro-0813": {
     "cost": {
-     "cache_read": 0.045,
-     "input": 0.8,
-     "output": 2.4
+     "cache_read": 0.1,
+     "input": 1.3,
+     "output": 2.6
     },
     "limit": {
      "context": 1048576,
@@ -23009,9 +23010,9 @@
    },
    "meta-models/Muse-Glimmer-1.5-30B": {
     "cost": {
-     "cache_read": 0.035,
-     "input": 0.25,
-     "output": 1.1
+     "cache_read": 0.039,
+     "input": 0.29,
+     "output": 1.2
     },
     "limit": {
      "context": 1048576,
@@ -23844,8 +23845,8 @@
    },
    "zai-org/GLM-5.2": {
     "cost": {
-     "cache_read": 0.1,
-     "input": 0.55,
+     "cache_read": 0.105,
+     "input": 0.5625,
      "output": 1.8
     },
     "limit": {
@@ -23873,9 +23874,9 @@
    },
    "zai-org/GLM-5.3": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.4,
-     "output": 0.8
+     "cache_read": 0.0765,
+     "input": 0.0774,
+     "output": 1.554
     },
     "limit": {
      "context": 1048576,
@@ -36121,9 +36122,9 @@
    },
    "deepseek/deepseek-v4.1-flash": {
     "cost": {
-     "cache_read": 0.002,
-     "input": 0.13,
-     "output": 0.59
+     "cache_read": 0.018,
+     "input": 0.05,
+     "output": 0.24
     },
     "limit": {
      "context": 1048576,
@@ -36152,9 +36153,9 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.0025,
-     "input": 0.045,
-     "output": 0.25
+     "cache_read": 0.0111,
+     "input": 0.04,
+     "output": 0.3
     },
     "limit": {
      "context": 1048576,
