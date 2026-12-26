@@ -958,8 +958,19 @@ struct MoveRequest<'a> {
   session_reference: &'a str,
   scope: FallbackScope,
   moved: &'a [Model],
+  failed_backups: &'a [(String, String)],
   images: bool,
   accounts_out: Option<Why>,
+}
+
+impl MoveRequest<'_> {
+  fn failed_backup(&self, model: &Model) -> bool {
+    let identity = (model.provider.as_str(), model.id.as_ref());
+    self
+      .failed_backups
+      .iter()
+      .any(|(failed, _)| failed.split_once('/') == Some(identity))
+  }
 }
 
 enum Move {
@@ -1031,7 +1042,6 @@ async fn backup_move(
       .any(|known| known.provider == model.provider && known.id == model.id)
   };
   let now = now_millis();
-  let moved: Vec<String> = request.moved.iter().map(model_reference).collect();
   let entries: Vec<backups::Entry> = {
     let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
     std::iter::once(failing)
@@ -1043,7 +1053,7 @@ async fn backup_move(
       .map(|model| {
         let reference = model_reference(model);
         backups::Entry {
-          tried: reference == request.primary_reference || moved.contains(&reference),
+          tried: reference == request.primary_reference || request.failed_backup(model),
           dead: parked.contains_key(&reference),
           credentialed: credentialed(model),
           allowed: allowlist_allows(settings, model),
@@ -1095,8 +1105,11 @@ async fn model_move(
     return Move::Stays;
   };
   let available = credentialed_models(inner, carried, failing).await;
-  let serves =
-    |model: &Model| allowlist_allows(settings, model) && model_serves_images(request.images, model);
+  let serves = |model: &Model| {
+    allowlist_allows(settings, model)
+      && model_serves_images(request.images, model)
+      && !request.failed_backup(model)
+  };
   let candidates: Vec<Model> = fallback::configured_models(settings, &available)
     .into_iter()
     .filter(|model| serves(model))
@@ -1110,11 +1123,13 @@ async fn model_move(
     .filter(|model| serves(model))
     .filter(|model| why != Why::Login || model.provider != failing.provider)
     .collect();
-  let tried: Vec<Model> = std::iter::once(request.primary.clone())
-    .chain(request.moved.iter().cloned())
-    .collect();
   let error = final_error_of(failure);
-  match fallback::step(why, &candidates, &defaults, &tried) {
+  match fallback::step(
+    why,
+    &candidates,
+    &defaults,
+    std::slice::from_ref(request.primary),
+  ) {
     Step::Switch(at) => {
       let Some(model) = candidates.into_iter().chain(defaults).nth(at) else {
         return Move::Stays;

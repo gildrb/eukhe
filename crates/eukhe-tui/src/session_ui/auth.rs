@@ -437,7 +437,6 @@ impl SessionUi {
       effort,
       scope,
     } = pending;
-    self.spawn_model_catalog_refresh();
     match self.try_set_model(&provider, &model_id, scope, view).await {
       SetModelOutcome::Switched => {
         if let Some(level) = &effort {

@@ -40,15 +40,6 @@ impl ModelCatalogUpdate {
   }
 }
 
-pub(crate) enum CatalogLanding {
-  Fetched(ModelCatalogUpdate),
-  Refreshed {
-    lines: Vec<String>,
-    catalog: ModelCatalogUpdate,
-  },
-  RefreshFailed(String),
-}
-
 impl SessionUi {
   pub(super) fn current_model_entry(
     &self,
@@ -446,34 +437,11 @@ impl SessionUi {
     })
   }
 
-  pub(crate) fn spawn_model_catalog_refresh(&self) {
-    let client = self.client.clone();
-    let active_session_id = self.active_session_id.clone();
-    let updates = self.catalog_updates.clone();
-    tokio::spawn(async move {
-      let landing = match client
-        .request_ok(DaemonCommand::GetModelCatalog {
-          id: None,
-          active_session_id,
-          rest: Map::default(),
-        })
-        .await
-      {
-        Ok(value) => CatalogLanding::Fetched(ModelCatalogUpdate::of_answer(&value)),
-        Err(error) => {
-          CatalogLanding::RefreshFailed(format!("Could not load model catalog: {error:#}"))
-        }
-      };
-      let _ = updates.send(landing);
-    });
-  }
-
-  pub(crate) fn model_refresh_due(&self) -> bool {
-    if let Some(fetched) = self.models_fetched_at {
-      fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL
-    } else {
-      true
-    }
+  pub(super) fn model_refresh_due(&self) -> bool {
+    !self.catalog_in_flight
+      && self
+        .models_fetched_at
+        .is_none_or(|fetched| fetched.elapsed() > MODEL_CATALOG_REFRESH_TTL)
   }
 
   pub(crate) fn apply_model_catalog(&mut self, update: ModelCatalogUpdate, view: &mut AgentView) {

@@ -427,7 +427,6 @@ async fn run_interactive_surface(
   } else {
     super::status::StatusLink::new(crate::clipboard::OscSink::Stdout)
   };
-  session.spawn_model_catalog_refresh();
   session.rebuild_view(&mut view, &crate::session_ui::RebuildKind::Rebind);
   if let Some(lines) = start_lines.as_mut() {
     while let Ok(line) = lines.try_recv() {

@@ -335,6 +335,7 @@ pub(super) async fn run_request(
         session_reference: &session_reference,
         scope,
         moved: &moved,
+        failed_backups: &backup_failures,
         images,
         accounts_out: accounts_out.filter(|_| on_primary || !moved.is_empty()),
       };

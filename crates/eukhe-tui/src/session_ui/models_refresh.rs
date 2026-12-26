@@ -1,4 +1,9 @@
-use super::{AgentView, CatalogLanding, DaemonCommand, Map, ModelCatalogUpdate, SessionUi, Value};
+use super::{AgentView, DaemonCommand, Map, ModelCatalogUpdate, SessionUi, Value};
+
+pub(crate) struct CatalogLanding {
+  epoch: u64,
+  result: Result<(ModelCatalogUpdate, Vec<String>), String>,
+}
 
 fn report_lines(answer: &Value) -> Vec<String> {
   answer
@@ -14,39 +19,56 @@ fn report_lines(answer: &Value) -> Vec<String> {
 impl SessionUi {
   pub(super) fn start_models_refresh(&mut self, view: &mut AgentView) {
     self.note("Refreshing model lists...", view);
+    self.request_catalog(DaemonCommand::RefreshModels {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      providers: Vec::new(),
+      rest: Map::default(),
+    });
+  }
+
+  pub(super) fn spawn_model_catalog_refresh(&mut self) {
+    self.request_catalog(DaemonCommand::GetModelCatalog {
+      id: None,
+      active_session_id: self.active_session_id.clone(),
+      rest: Map::default(),
+    });
+  }
+
+  fn request_catalog(&mut self, command: DaemonCommand) {
+    // A reattach can reuse the same session id with a different connection.
+    self.catalog_epoch += 1;
+    self.catalog_in_flight = true;
+    let epoch = self.catalog_epoch;
     let client = self.client.clone();
-    let active_session_id = self.active_session_id.clone();
     let landings = self.catalog_updates.clone();
     tokio::spawn(async move {
-      let landing = (client
-        .request_ok(DaemonCommand::RefreshModels {
-          id: None,
-          active_session_id,
-          providers: Vec::new(),
-          rest: Map::default(),
-        })
-        .await)
-        .map_or_else(
-          |error| CatalogLanding::RefreshFailed(format!("{error:#}")),
-          |answer| CatalogLanding::Refreshed {
-            lines: report_lines(&answer),
-            catalog: ModelCatalogUpdate::of_answer(&answer),
-          },
-        );
-      let _ = landings.send(landing);
+      let fetch = matches!(command, DaemonCommand::GetModelCatalog { .. });
+      let result = match client.request_ok(command).await {
+        Ok(answer) => Ok((
+          ModelCatalogUpdate::of_answer(&answer),
+          report_lines(&answer),
+        )),
+        Err(error) if fetch => Err(format!("Could not load model catalog: {error:#}")),
+        Err(error) => Err(format!("{error:#}")),
+      };
+      let _ = landings.send(CatalogLanding { epoch, result });
     });
   }
 
   pub(crate) fn apply_catalog_landing(&mut self, landing: CatalogLanding, view: &mut AgentView) {
-    match landing {
-      CatalogLanding::Fetched(update) => self.apply_model_catalog(update, view),
-      CatalogLanding::Refreshed { lines, catalog } => {
+    if landing.epoch != self.catalog_epoch {
+      return;
+    }
+    self.catalog_in_flight = false;
+    match landing.result {
+      Ok((catalog, lines)) => {
         self.apply_model_catalog(catalog, view);
         for line in lines {
           self.note(&line, view);
         }
       }
-      CatalogLanding::RefreshFailed(error) => self.error_row(&error, view),
+      Err(error) => self.error_row(&error, view),
     }
   }
 }

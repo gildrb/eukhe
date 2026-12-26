@@ -194,6 +194,7 @@ fn setup(
   std::fs::write(
     agent_dir.join("settings.json"),
     json!({
+        "enabledModels": ["local-inference/mock-1", "local-backup/mock-1"],
         "retry": {
             "enabled": true,
             "maxRetries": 1,

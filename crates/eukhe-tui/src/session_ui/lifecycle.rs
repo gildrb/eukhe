@@ -62,6 +62,8 @@ impl SessionUi {
       default_thinking_level: options.default_thinking_level.clone(),
       models_fetched_at: None,
       catalog_updates,
+      catalog_epoch: 0,
+      catalog_in_flight: false,
       heartbeat_updates: activity_updates.heartbeats,
       code_block_indent: options.code_block_indent.clone(),
       tree_filter_mode: crate::tree_list::filter_mode_from_str(&options.tree_filter_mode),
@@ -405,6 +407,12 @@ impl SessionUi {
       } else {
         self.session_id != reconstructed.session_id
       };
+    if mounted_session_changes && !previous.is_empty() {
+      self.model_catalog.clear();
+      self.model_configured_providers.clear();
+      self.models_fetched_at = None;
+      self.pending_model_sign_in = None;
+    }
     self.active_session_id = attach.active_session_id;
     if !previous.is_empty() && previous != self.active_session_id {
       let _ = self
@@ -445,6 +453,7 @@ impl SessionUi {
       self.spawn_heartbeat_refresh();
     }
     self.spawn_command_catalog_refresh();
+    self.spawn_model_catalog_refresh();
     self.activity_group = crate::chrome::ActivityGroup::Subagents;
     match dock_fold {
       DockFold::FirstFrame => {
@@ -553,6 +562,8 @@ impl SessionUi {
         self.factory_graph = serde_json::json!({"runs": []});
       }
       view.info_panel = None;
+      view.model_hub = None;
+      view.scoped_models = None;
       view.memory_tree = None;
       self.speed_stats = None;
       view.chrome.speed_text = None;
@@ -588,10 +599,8 @@ impl SessionUi {
         }
       }
     }
-    if let Some(model) = self.pending_model.take() {
-      view.chrome.model_id = Some(model);
-      view.chrome.model_provider = self.pending_model_provider.take();
-    }
+    view.chrome.model_id = self.pending_model.take();
+    view.chrome.model_provider = self.pending_model_provider.take();
     view.chrome.service_tier.clone_from(&self.service_tier);
     view.chrome.thinking_suffix = self.pending_thinking_suffix.take();
     view.queued = self.pending_queue.take().unwrap_or_default();

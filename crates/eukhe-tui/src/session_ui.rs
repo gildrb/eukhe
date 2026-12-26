@@ -43,7 +43,8 @@ pub(crate) use keys::opening_echo_key_claimed;
 pub(crate) use lifecycle::ReattachBy;
 pub(crate) use memory::MemoryTreeUpdate;
 pub(crate) use model_picker::picker_viewport_rows;
-pub(crate) use model_picker::{CatalogLanding, ModelCatalogUpdate};
+use model_picker::ModelCatalogUpdate;
+pub(crate) use models_refresh::CatalogLanding;
 use panels::pop_superseded_attempt_row;
 pub(crate) use panels::ActivityUpdates;
 pub(crate) use prompt::request_refused_or_unreachable;
@@ -158,6 +159,8 @@ pub(crate) struct SessionUi {
   reload: Option<tokio::task::JoinHandle<()>>,
   reload_notes: mpsc::UnboundedSender<ReloadNote>,
   catalog_updates: mpsc::UnboundedSender<CatalogLanding>,
+  catalog_epoch: u64,
+  catalog_in_flight: bool,
   heartbeat_updates: mpsc::UnboundedSender<HeartbeatsUpdate>,
   pending_snapshot: Option<Vec<ChatEntry>>,
   pending_open_message: Option<usize>,

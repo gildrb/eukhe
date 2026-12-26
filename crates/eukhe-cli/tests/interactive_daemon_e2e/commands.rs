@@ -524,8 +524,8 @@ async fn tui_model_picker_applies_and_effort_reports() {
     "the /model picker listed the models.json model by name:\n{rendered}"
   );
   assert!(
-    rendered.contains("Model: mock-1"),
-    "picking the model showed the TS confirm row:\n{rendered}"
+    rendered.contains("Model: test-provider/mock-1"),
+    "the picker confirmed the selected provider and model:\n{rendered}"
   );
   assert!(
     rendered.contains("Current model does not support thinking"),
@@ -652,8 +652,8 @@ async fn tui_effort_applies_on_a_map_addressable_model_without_the_reasoning_fla
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
   assert!(
-    rendered.contains("Model: chat-plus"),
-    "picking the model showed the TS confirm row:\n{rendered}"
+    rendered.contains("Model: test-provider/chat-plus"),
+    "the picker confirmed the selected provider and model:\n{rendered}"
   );
   assert!(
     rendered.contains("Thinking level: xhigh"),

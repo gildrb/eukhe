@@ -658,7 +658,7 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
       )),
       eukhe_tui::interactive::HeadlessStep::Type("\n".to_string()),
       eukhe_tui::interactive::HeadlessStep::WaitRender {
-        needle: "Model: mock-2".to_string(),
+        needle: "Model: test-provider/mock-2".to_string(),
         timeout_ms: 30_000,
       },
       eukhe_tui::interactive::HeadlessStep::Key(crossterm::event::KeyEvent::new(
@@ -676,7 +676,7 @@ async fn tui_model_pick_refreshes_the_label_and_the_next_turn_resolves() {
     .expect("interactive run");
   let rendered = outcome.frames.join("\n");
   assert!(
-    rendered.contains("Model: mock-2"),
+    rendered.contains("Model: test-provider/mock-2"),
     "the pick applied through the daemon set_model switch:\n{rendered}"
   );
   assert!(
