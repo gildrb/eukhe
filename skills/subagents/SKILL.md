@@ -1,27 +1,16 @@
 ---
 name: subagents
-description: Split work into scoped children or ask read-only helpers, then integrate. Read before the first rlm.split or rlm.spawn; covers when rlm.query suffices.
+description: "Before rlm.split or rlm.spawn, choose writers, readers or tool-free rlm.query."
 ---
 
 # Subagents
 
-Every agent is a node of one tree. A node does its work alone, or splits into exactly two children with disjoint file scopes and becomes their parent. Read-only helpers are extra leaves. Default: do the work in this loop.
+Default: work alone. Use `rlm.query(prompt, context)` for a tool-free function over data. Use `rlm.spawn(task)` for read-only search, long logs or review when a compact result suffices; not one known lookup or command.
 
-## Decide
-
-| Call | When | Not when |
-|---|---|---|
-| `rlm.split(left, right)` | two halves write disjoint files, each worth its own planning (several edits or files) | the halves edit the same files; one half needs the other's result |
-| `rlm.spawn(task)` | a read-only job: a broad search, long logs, a review; only a compact result matters | one known lookup or command |
-| `rlm.query(prompt, context)` | a function over a slice of data, no tools | |
-
-## Split
-
-1. Scope each half by files or directories: `left={"scope": ["crates/a"], "task": "..."}`. A child writes only inside its scope; the rest of your scope stays yours (`own`).
-2. Keep shared files (lockfiles, `mod.rs`, index files, generated code) in your own scope. A child that needs one reports a conflict.
-3. Brief fully: goal, exact paths and facts, constraints, the check that means done. A child never sees this conversation. A list of work items goes in `items` (their ids): the child accounts for each, and one with items left hands back `stopped` with the list.
-4. Each child works in a copy of your workspace as it is now (uncommitted edits included), runs its check there, and reports.
-5. While the children run, work on your own scope. A child splits again inside its scope the same way (at most depth 3, 15 agents).
+1. `rlm.split(left, right)` creates exactly two children. Both halves must merit separate planning (several edits or files), write disjoint scopes and not need each other's result. Read-only helpers are extra leaves.
+2. Name each half's files or directories: `left={"scope": ["crates/a"], "task": "..."}`. You retain the rest (`own`), including shared lockfiles, `mod.rs`, indexes and generated code. A child needing those reports a conflict.
+3. Children never see this conversation. Supply goal, paths, facts, constraints and acceptance check. Pass work ids in `items`; children account for each and return `stopped` with unfinished items.
+4. Each child checks its own copy of your current workspace (uncommitted edits included) and reports. Meanwhile work your scope. Children may split within theirs: max depth 3, 15 agents.
 
 ## Integrate
 
@@ -34,4 +23,4 @@ Every agent is a node of one tree. A node does its work alone, or splits into ex
 
 A refused split states its rule (scopes overlap or leave a gap, a half is empty, depth or node bound, budget). Act on it: fix the scopes, do the work here, or wait. Never retry unchanged.
 
-Signatures and types: [references/api.md](references/api.md).
+Signatures and types: [API reference](./references/api.md).

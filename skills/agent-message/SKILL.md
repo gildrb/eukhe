@@ -1,18 +1,13 @@
 ---
 name: agent-message
-description: Send a direct text message to your parent or one of your own children (by name, id or parent/child path), broadcast to all your children, or message another live session as a peer by active session id, name or suffix. Use to reply to your parent, to ask a child that already holds the context, to steer a running child, or to message a peer session. Find family with agent-observe.list_agents and live peers with agent-observe.list_peers.
+description: "Message a parent, child or live peer, or broadcast to your children."
 ---
 
 # Agent Message
 
-## Steps
-
-1. Pick a family recipient: `await agent_observe.list_agents()` lists you, your parent and your children; read each child's `note`. Ask the child whose note shows it already has the context.
-2. Send to a child: `await agent_message.send("Which file defines the retry policy?", receiver_name="explorer")` (optionally `receiver_role="child"`). Your parent needs no name: `receiver_role="parent"`.
-3. Ambiguous child name: the error lists the matching ids; resend with one id or the `parent/child` path.
-4. Message a live peer: `await agent_message.send_peer("the build is green", target="reviewer")`. Find `target` with `await agent_observe.list_peers()`; use its active session id, session name or an unambiguous suffix.
-5. Need an answer: say so in the message. Not every message needs a reply.
-6. Read the receipt: `delivered` reached an idle agent; `queued` waits for the busy agent's current work. Do not wait on it; the reply arrives as a message.
+1. `await agent_observe.list_agents()`; ask the child whose `note` shows it has the context. `await agent_message.send("Which file defines the retry policy?", receiver_name="explorer")`; optional `receiver_role="child"`. For your parent, use `receiver_role="parent"` without a name. Ambiguous child: use a listed id or `parent/child` path.
+2. Peer: `await agent_observe.list_peers()`, then `await agent_message.send_peer("the build is green", target="reviewer")`. Target by active session id, name or unambiguous suffix.
+3. Say if you need an answer. `delivered` reached an idle agent; `queued` waits for current work. Do not wait; replies arrive as messages.
 
 ## Rules
 

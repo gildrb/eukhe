@@ -1,16 +1,14 @@
 ---
 name: directors
-description: Steer the harness's autonomous run (/auto) from the REPL. Leave a reminder that leads the next continuation, force the next requests to call a tool, or read the task's acceptance checks and their last verdicts before you call the work done.
+description: "Steer /auto with reminders or required calls; inspect completion verdicts."
 ---
 
 # Directors
 
-The user starts and stops an autonomous run with `/auto`; while it runs, the harness continues you until the task is done, its checks pass, the budget runs out, or the run stops making progress. This skill puts Directors on that run's stack and reads its checks. It never starts, pauses or ends the run.
+Only the user starts or stops `/auto`; directors never start, pause or end it. Continuations run toward completion and passing checks, bounded by budget and progress.
 
-## Steer
-
-- `await directors.remind(text)`: text that leads the next continuation (a note to your future self: the next step, a constraint, what to verify). It waits on the stack until a continuation comes.
-- `await directors.force_tool(tool, tries=1)`: the next requests must call `tool`; after `1 + tries` misses the run fails. Use it only when a step must go through that tool.
+- `await directors.remind(text)`: stack a next step, constraint or check; it waits for and leads the next continuation.
+- `await directors.force_tool(tool, tries=1)`: only when that tool is required. After `1 + tries` requests without it the run fails.
 
 ## Checks
 
@@ -19,6 +17,6 @@ The user starts and stops an autonomous run with `/auto`; while it runs, the har
 
 ## Progress
 
-Each continuation must take a concrete step with a new result. Continuations without one count as stalls: at `directors.stallSteps` in a row the harness asks you once to change approach; at twice that the run ends, not done. Change method, investigate with a read-only helper, or re-plan instead of repeating the same call.
+Each continuation needs a concrete new result. After `directors.stallSteps` consecutive stalls, the harness asks once for a change; at twice that, the run ends, not done. Change method, use a read-only helper or re-plan.
 
-Return shapes: [references/api.md](references/api.md).
+Return shapes: [API reference](./references/api.md).

@@ -1,23 +1,12 @@
 ---
 name: compact
-description: Check context usage and compact the conversation from the REPL. Use when context is filling up while substantial work remains, so a dense summary replaces old history and you keep working instead of turning terse or stopping early.
+description: "Check context usage or compact old history when more work remains."
 ---
 
 # Compact
 
-## When
+At high usage, compact at a finished step, not mid-thought. Never shorten answers or end a turn to compact.
 
-- Usage is high and real work remains: compact at a natural boundary (a finished step), not mid-thought.
-- Unsure: `await compact.status()` gives `tokens`, `context_window`, `percent` (`None` right after a compaction until the next response) and `scheduled`.
-- Never as a reason to end the turn or shorten answers.
-
-## How
-
-1. `await compact.run("keep the failing test names and the migration checklist")`. The text tells the summary what the remaining work needs; it is optional.
-2. The result is `{"scheduled": True}`, or `{"scheduled": False, "reason": ...}` when there is nothing to compact yet.
-3. Keep working. Compaction runs when the turn ends; the harness resumes you with the summary and the recent messages.
-
-## Rules
-
-- One request per turn; a second `run` only replaces the instructions.
-- REPL variables, imports and helpers survive compaction.
+1. Unsure? `await compact.status()` gives `tokens`, `context_window`, `percent` (`None` after compaction until the next response) and `scheduled`.
+2. `await compact.run("keep the failing test names and the migration checklist")`. Instructions are optional. Result: `{"scheduled": True}`, or `{"scheduled": False, "reason": ...}` if nothing to compact.
+3. Keep working. One request per turn; another `run` replaces its instructions. At turn end the harness resumes you with the summary and recent messages. REPL variables, imports and helpers survive.

@@ -1,6 +1,6 @@
 ---
 name: eukhe-verify-nextest-and-headless-snapshots
-description: Focused verification for the eukhe workspace; run nextest accurately, protect edits in a shared worktree, and diagnose frame-driven headless snapshots. Use when testing eukhe crates, verifying UI flows in eukhe-tui headless tests, or checking whether edits survived a concurrent reset.
+description: "Run Eukhe nextest, diagnose headless frames or recover edits after reset."
 ---
 
 # Eukhe focused verification
