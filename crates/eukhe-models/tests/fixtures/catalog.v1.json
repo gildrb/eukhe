@@ -5321,8 +5321,8 @@
         "text"
       ],
       "cost": {
-        "input": 0.12,
-        "output": 0.24,
+        "input": 0.17,
+        "output": 0.34,
         "cacheRead": 0,
         "cacheWrite": 0
       },
@@ -5533,9 +5533,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.051,
-        "output": 0.25,
-        "cacheRead": 0.0021,
+        "input": 0.045,
+        "output": 0.27,
+        "cacheRead": 0.0025,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5819,9 +5819,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.91,
-        "output": 4.925,
-        "cacheRead": 0.0793,
+        "input": 0.66,
+        "output": 4.01,
+        "cacheRead": 0.059,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -6105,9 +6105,9 @@
         "text"
       ],
       "cost": {
-        "input": 1.19,
-        "output": 3.74,
-        "cacheRead": 0.221,
+        "input": 1,
+        "output": 3.5,
+        "cacheRead": 0.22,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -8536,9 +8536,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.04,
-        "output": 0.3,
-        "cacheRead": 0.0111,
+        "input": 0.045,
+        "output": 0.25,
+        "cacheRead": 0.0025,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -10057,6 +10057,32 @@
         "input": 0.035,
         "output": 0.1405,
         "cacheRead": 0.0015,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "off": "none"
+      }
+    },
+    {
+      "id": "tencent/hy4.1-flash:tee",
+      "name": "Hy4.1 flash (TEE)",
+      "api": "openai-completions",
+      "provider": "openrouter",
+      "baseUrl": "https://openrouter.ai/api/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.15,
+        "output": 0.6,
+        "cacheRead": 0.015,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,

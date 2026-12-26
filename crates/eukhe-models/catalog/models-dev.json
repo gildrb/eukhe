@@ -21692,8 +21692,8 @@
    },
    "Qwen/Qwen3-14B": {
     "cost": {
-     "input": 0.12,
-     "output": 0.24
+     "input": 0.17,
+     "output": 0.34
     },
     "limit": {
      "context": 40960,
@@ -22566,9 +22566,9 @@
    },
    "deepseek-ai/DeepSeek-V4-Pro-0813": {
     "cost": {
-     "cache_read": 0.1,
-     "input": 1.3,
-     "output": 2.6
+     "cache_read": 0.045,
+     "input": 0.8,
+     "output": 2.4
     },
     "limit": {
      "context": 1048576,
@@ -22627,9 +22627,9 @@
    },
    "deepseek-ai/DeepSeek-V4.1-Flash-1017": {
     "cost": {
-     "cache_read": 0.0021,
-     "input": 0.051,
-     "output": 0.25
+     "cache_read": 0.0025,
+     "input": 0.045,
+     "output": 0.27
     },
     "limit": {
      "context": 1048576,
@@ -22783,9 +22783,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.02275,
-     "input": 0.0455,
-     "output": 0.221
+     "cache_read": 0.028125,
+     "input": 0.05625,
+     "output": 0.16875
     },
     "limit": {
      "context": 262144,
@@ -22806,7 +22806,7 @@
     "cost": {
      "cache_read": 0.034,
      "input": 0.069,
-     "output": 0.115
+     "output": 0.116
     },
     "limit": {
      "context": 262144,
@@ -23305,9 +23305,9 @@
    },
    "moonshotai/Kimi-K3.1-Pro": {
     "cost": {
-     "cache_read": 0.0793,
-     "input": 0.91,
-     "output": 4.925
+     "cache_read": 0.059,
+     "input": 0.66,
+     "output": 4.01
     },
     "limit": {
      "context": 1048576,
@@ -23844,8 +23844,8 @@
    },
    "zai-org/GLM-5.2": {
     "cost": {
-     "cache_read": 0.105,
-     "input": 0.5625,
+     "cache_read": 0.1,
+     "input": 0.55,
      "output": 1.8
     },
     "limit": {
@@ -23873,9 +23873,9 @@
    },
    "zai-org/GLM-5.3": {
     "cost": {
-     "cache_read": 0.0765,
-     "input": 0.0774,
-     "output": 1.554
+     "cache_read": 0.03,
+     "input": 0.4,
+     "output": 0.8
     },
     "limit": {
      "context": 1048576,
@@ -23932,9 +23932,9 @@
    },
    "zai-org/GLM-5.4": {
     "cost": {
-     "cache_read": 0.221,
-     "input": 1.19,
-     "output": 3.74
+     "cache_read": 0.22,
+     "input": 1,
+     "output": 3.5
     },
     "limit": {
      "context": 1048576,
@@ -36121,9 +36121,9 @@
    },
    "deepseek/deepseek-v4.1-flash": {
     "cost": {
-     "cache_read": 0.018,
-     "input": 0.05,
-     "output": 0.24
+     "cache_read": 0.002,
+     "input": 0.13,
+     "output": 0.59
     },
     "limit": {
      "context": 1048576,
@@ -36152,9 +36152,9 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.0111,
-     "input": 0.04,
-     "output": 0.3
+     "cache_read": 0.0025,
+     "input": 0.045,
+     "output": 0.25
     },
     "limit": {
      "context": 1048576,
@@ -37271,9 +37271,9 @@
    },
    "google/gemma-4-26b-a4b-it": {
     "cost": {
-     "cache_read": 0.0375,
-     "input": 0.075,
-     "output": 0.225
+     "cache_read": 0.028125,
+     "input": 0.05625,
+     "output": 0.16875
     },
     "limit": {
      "context": 262144,
@@ -37350,7 +37350,7 @@
     "cost": {
      "cache_read": 0.034,
      "input": 0.069,
-     "output": 0.115
+     "output": 0.116
     },
     "limit": {
      "context": 262144,
@@ -41778,13 +41778,13 @@
    },
    "qwen/qwen3.5-397b-a17b": {
     "cost": {
-     "cache_read": 0.22,
-     "input": 0.45,
-     "output": 3
+     "cache_read": 0.3,
+     "input": 0.5,
+     "output": 3.6
     },
     "limit": {
      "context": 262144,
-     "output": 81920
+     "output": 65536
     },
     "modalities": {
      "input": [
@@ -43061,6 +43061,36 @@
      ]
     },
     "name": "Hy4.1 flash",
+    "reasoning": true,
+    "reasoning_options": [
+     {
+      "type": "effort",
+      "values": [
+       "none",
+       "high"
+      ]
+     }
+    ],
+    "tool_call": true
+   },
+   "tencent/hy4.1-flash:tee": {
+    "cost": {
+     "cache_read": 0.015,
+     "input": 0.15,
+     "output": 0.6
+    },
+    "limit": {
+     "context": 1048576,
+     "input": 983040,
+     "output": 65536
+    },
+    "modalities": {
+     "input": [
+      "text",
+      "image"
+     ]
+    },
+    "name": "Hy4.1 flash (TEE)",
     "reasoning": true,
     "reasoning_options": [
      {
