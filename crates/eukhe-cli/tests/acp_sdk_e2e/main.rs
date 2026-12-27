@@ -94,7 +94,17 @@ impl Sandbox {
 
   fn run(&self, scenario: &str, vars: &[(&str, &Path)]) {
     let client = installed_client();
-    let mut command = Command::new("node");
+    let node = Command::new("node")
+      .args(["--print", "process.execPath"])
+      .output()
+      .expect("node on PATH");
+    assert!(
+      node.status.success(),
+      "resolving node: {}",
+      String::from_utf8_lossy(&node.stderr)
+    );
+    let executable = std::str::from_utf8(&node.stdout).expect("Node executable path");
+    let mut command = Command::new(executable.trim_end());
     command
       .arg(client.join("client.mjs"))
       .arg(scenario)
