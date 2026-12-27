@@ -258,16 +258,7 @@ impl SessionUi {
       ModelHubAction::Choose(target) => self.open_role_models(target, view).await,
       ModelHubAction::Clear(target) => self.clear_model_role(target, view),
       ModelHubAction::Assign { target, selection } => {
-        // Local roles choose from their own tiny/remote list, not the chat picker.
-        if let HubTarget::Role(role) = target {
-          if role.group() == ModelRoleGroup::Local {
-            self.open_role_models(target, view).await;
-          } else {
-            self.assign_model_role(target, &selection, view).await;
-          }
-        } else {
-          self.assign_model_role(target, &selection, view).await;
-        }
+        self.assign_model_role(target, &selection, view).await;
       }
       ModelHubAction::EditFallback { role, selector } => {
         if let Some(settings) = self.client_settings.clone() {

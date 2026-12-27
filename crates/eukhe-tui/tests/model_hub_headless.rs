@@ -188,6 +188,12 @@ impl eukhe_tui::client_settings::ClientSettings for HubSettings {
       .push("clear all".to_owned());
     Ok(())
   }
+  fn local_role_choices(&self, role: ModelRole) -> eukhe_tui::client_settings::LocalRoleChoices {
+    eukhe_tui::client_settings::LocalRoleChoices {
+      takes_remote: role == ModelRole::Titles,
+      ..Default::default()
+    }
+  }
   fn set_model_role(
     &self,
     role: ModelRole,
@@ -415,7 +421,6 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
     key(KeyCode::Enter),
     wait_for("Model: prov/"),
     key(KeyCode::Esc),
-    // Titles: pick a target, clear the role instead of assigning.
     HeadlessStep::Submit("/model".to_string()),
     wait_for("Select model"),
     key(KeyCode::Enter),
@@ -429,6 +434,11 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
     key(KeyCode::Down),
     key(KeyCode::Down),
     key(KeyCode::Down),
+    key(KeyCode::Enter),
+    wait_for("Search models"),
+    key(KeyCode::Down),
+    key(KeyCode::Enter),
+    wait_for("Titles: prov/beta, saved globally"),
     key(KeyCode::Backspace),
     wait_for("Titles: cleared, runs on fallback-of-titles"),
     key(KeyCode::Esc),
@@ -492,7 +502,7 @@ fn the_hub_lists_assigns_switches_and_clears_roles() {
     0,
     "chat never writes through the role seam"
   );
-  assert!(log.contains(&"clear titles".to_string()), "{log:?}");
+  assert_eq!(&log[1..], ["set titles=prov/beta", "clear titles"]);
   let switches: Vec<Value> = commands
     .lock()
     .expect("commands")

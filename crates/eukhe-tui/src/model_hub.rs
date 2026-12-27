@@ -497,6 +497,9 @@ impl ModelHub {
           (Step::Targets { selection }, ModelHubAction::None)
         } else if matches("tui.select.confirm") {
           match self.selected_target() {
+            Some(target) if RoleTab::Local.matches(target) => {
+              (Step::Roles, ModelHubAction::Choose(target))
+            }
             Some(target) => (Step::Roles, ModelHubAction::Assign { target, selection }),
             None => (Step::Targets { selection }, ModelHubAction::None),
           }
