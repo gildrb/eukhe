@@ -12,6 +12,7 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use nix::pty::{openpty, Winsize};
 use nix::sys::signal::{killpg, Signal};
 use nix::unistd::{dup2, execvp, getpid, setsid, tcsetpgrp, ttyname, Pid};
+use rustix::process::{waitid, WaitId, WaitIdOptions};
 use tokio::sync::mpsc::{self, UnboundedReceiver, UnboundedSender};
 use tokio::sync::Notify;
 
@@ -38,11 +39,6 @@ pub enum TtyStatus {
   Exited(Option<i32>),
 }
 
-enum TtyEvent {
-  Data(Vec<u8>),
-  Closed,
-}
-
 pub struct TtyPane {
   pub mode: PaneMode,
   pub focused: bool,
@@ -52,11 +48,10 @@ pub struct TtyPane {
   master: Option<File>,
   child: Option<Child>,
   pid: Option<u32>,
-  rx: UnboundedReceiver<TtyEvent>,
+  rx: UnboundedReceiver<Vec<u8>>,
   wake: Arc<Notify>,
   size: (u16, u16),
   pending_utf8: Vec<u8>,
-  eof: bool,
 }
 
 impl TtyPane {
@@ -93,7 +88,8 @@ impl TtyPane {
     };
     let (tx, rx) = mpsc::unbounded_channel();
     let wake = Arc::new(Notify::new());
-    if let Err(error) = start_reader(reader, tx, Arc::clone(&wake)) {
+    let child_pid = rustix::process::Pid::from_child(&child);
+    if let Err(error) = start_reader(reader, child_pid, tx, Arc::clone(&wake)) {
       terminate_child(&mut child);
       return Err(format!("start pty reader: {error}"));
     }
@@ -116,7 +112,6 @@ impl TtyPane {
       wake,
       size: (cols, rows),
       pending_utf8: Vec::new(),
-      eof: false,
     })
   }
 
@@ -132,11 +127,8 @@ impl TtyPane {
 
   pub fn drain(&mut self) -> bool {
     let mut changed = false;
-    while let Ok(event) = self.rx.try_recv() {
-      match event {
-        TtyEvent::Data(bytes) => self.feed_bytes(&bytes),
-        TtyEvent::Closed => self.eof = true,
-      }
+    while let Ok(bytes) = self.rx.try_recv() {
+      self.feed_bytes(&bytes);
       changed = true;
     }
     changed |= self.poll_status();
@@ -277,19 +269,6 @@ impl TtyPane {
     match child.try_wait() {
       Ok(Some(status)) => self.finish_status(status.code()),
       Ok(None) => {
-        if self.eof && self.status == TtyStatus::Running {
-          for _ in 0..8 {
-            std::thread::yield_now();
-            match child.try_wait() {
-              Ok(Some(status)) => return self.finish_status(status.code()),
-              Ok(None) => {}
-              Err(_) => break,
-            }
-          }
-          self.status = TtyStatus::Exited(None);
-          self.child = Some(child);
-          return true;
-        }
         self.child = Some(child);
         false
       }
@@ -361,7 +340,8 @@ fn spawn_child(
 
 fn start_reader(
   mut reader: File,
-  tx: UnboundedSender<TtyEvent>,
+  child_pid: rustix::process::Pid,
+  tx: UnboundedSender<Vec<u8>>,
   wake: Arc<Notify>,
 ) -> std::io::Result<()> {
   std::thread::Builder::new()
@@ -372,7 +352,7 @@ fn start_reader(
         match reader.read(&mut buf) {
           Ok(0) => break,
           Ok(read) => {
-            if tx.send(TtyEvent::Data(buf[..read].to_vec())).is_err() {
+            if tx.send(buf[..read].to_vec()).is_err() {
               return;
             }
             wake.notify_one();
@@ -381,7 +361,8 @@ fn start_reader(
           Err(_) => break,
         }
       }
-      let _ = tx.send(TtyEvent::Closed);
+      let options = WaitIdOptions::EXITED | WaitIdOptions::NOWAIT;
+      let _ = rustix::io::retry_on_intr(|| waitid(WaitId::Pid(child_pid), options));
       wake.notify_one();
     })
     .map(drop)
