@@ -1,6 +1,5 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::{Duration, Instant};
 
 use anyhow::{bail, Context as _};
 use futures::StreamExt as _;
@@ -186,6 +185,12 @@ struct RepoLock {
 }
 
 impl RepoLock {
+  fn for_init(root: &Path) -> anyhow::Result<Self> {
+    let file = std::fs::File::open(root)
+      .with_context(|| format!("opening the workspace root {}", root.display()))?;
+    Self::lock(file, root)
+  }
+
   fn acquire(repo_dir: &Path) -> anyhow::Result<Self> {
     let path = repo_dir.join("eukhe.lock");
     let file = std::fs::OpenOptions::new()
@@ -195,6 +200,10 @@ impl RepoLock {
       .write(true)
       .open(&path)
       .with_context(|| format!("opening the repository lock {}", path.display()))?;
+    Self::lock(file, &path)
+  }
+
+  fn lock(file: std::fs::File, path: &Path) -> anyhow::Result<Self> {
     file
       .lock()
       .with_context(|| format!("locking {}", path.display()))?;
@@ -217,63 +226,27 @@ async fn open_locked(
   Ok((workspace, repo, lock))
 }
 
-fn looks_initializing(root: &Path) -> bool {
-  let jj = root.join(".jj");
-  !jj.join("repo/store/type").is_file()
-    || !jj.join("working_copy/type").is_file()
-    || !jj.join("working_copy").is_dir()
-}
-
-async fn open_or_init(
-  cwd: &Path,
-  settings: &UserSettings,
-) -> anyhow::Result<(Workspace, Arc<ReadonlyRepo>)> {
-  let deadline = Instant::now() + Duration::from_secs(10);
-  loop {
-    if let Some(root) = workspace_root_of(cwd) {
-      match open(&root, settings).await {
-        Ok(opened) => return Ok(opened),
-        Err(error) => {
-          if Instant::now() >= deadline || !looks_initializing(&root) {
-            return Err(error);
-          }
-          std::thread::sleep(Duration::from_millis(25));
-        }
-      }
-      continue;
-    }
-    let root = repo_root_for_init(cwd);
+async fn ensure_workspace(cwd: &Path, settings: &UserSettings) -> anyhow::Result<PathBuf> {
+  let root = workspace_root_of(cwd).unwrap_or_else(|| repo_root_for_init(cwd));
+  let _init = RepoLock::for_init(&root)?;
+  if !root.join(".jj").is_dir() {
     let name = WorkspaceName::DEFAULT;
     let git_dir = root.join(".git");
-    let initialized = if git_dir.exists() {
+    if git_dir.exists() {
       Workspace::init_external_git(settings, &root, name, &git_dir).await
     } else {
       Workspace::init_internal_git(settings, &root, name, gix::hash::Kind::Sha1).await
-    };
-    match initialized {
-      Ok((workspace, repo)) => {
-        if let Err(error) = exclude_jj_from_git(&root) {
-          tracing::warn!(
-            %error,
-            root = %root.display(),
-            "could not add .jj/ to the git exclude file"
-          );
-        }
-        return Ok((workspace, repo));
-      }
-      Err(error) if Instant::now() < deadline && root.join(".jj").exists() => {
-        tracing::debug!(
-          %error,
-          root = %root.display(),
-          "retrying repository open after a concurrent initialization"
-        );
-        std::thread::sleep(Duration::from_millis(25));
-      }
-      Err(error) => {
-        return Err(error).with_context(|| format!("initializing a jj repo in {}", root.display()));
-      }
+    }
+    .with_context(|| format!("initializing a jj repo in {}", root.display()))?;
+    if let Err(error) = exclude_jj_from_git(&root) {
+      tracing::warn!(
+        %error,
+        root = %root.display(),
+        "could not add .jj/ to the git exclude file"
+      );
     }
   }
+  file_util::canonicalize(&root).with_context(|| format!("resolving {}", root.display()))
 }
 
 fn name_of(workspace: &Workspace) -> WorkspaceNameBuf {
@@ -675,10 +648,11 @@ async fn check_out_all(
 
 /// # Errors
 pub async fn init(root: &Path) -> anyhow::Result<()> {
+  std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
+  let _init = RepoLock::for_init(root)?;
   if root.join(".jj").exists() {
     bail!("{} already holds a jj repository", root.display());
   }
-  std::fs::create_dir_all(root).with_context(|| format!("creating {}", root.display()))?;
   Workspace::init_internal_git(
     &settings()?,
     root,
@@ -705,8 +679,7 @@ pub async fn track_all(cwd: &Path) -> anyhow::Result<()> {
 pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::Result<Added> {
   let name = checked_name(name)?;
   let settings = settings()?;
-  let (initialized, _) = open_or_init(cwd, &settings).await?;
-  let root = initialized.workspace_root().to_path_buf();
+  let root = ensure_workspace(cwd, &settings).await?;
   let (mut workspace, mut repo, _lock) = open_locked(&root, &settings).await?;
   let current = name_of(&workspace);
   if repo
@@ -716,7 +689,6 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
   {
     bail!("workspace {name:?} already exists");
   }
-  let root = workspace.workspace_root().to_path_buf();
   let dest = if let Some(path) = destination {
     if path.is_absolute() {
       path.to_path_buf()
@@ -724,7 +696,7 @@ pub async fn add(cwd: &Path, name: &str, destination: Option<&Path>) -> anyhow::
       cwd.join(path)
     }
   } else {
-    default_destination(&root, &name)?
+    default_destination(workspace.workspace_root(), &name)?
   };
   reject_workspace_overlap(&repo, &dest)?;
   let created_dir = !dest.exists();
