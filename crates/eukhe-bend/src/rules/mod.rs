@@ -20,6 +20,7 @@ pub mod cvar_layers;
 pub mod default_model;
 pub mod doc_plan;
 pub mod doc_publish;
+pub mod effort;
 pub mod err_text;
 pub mod error_body;
 pub mod fallback;

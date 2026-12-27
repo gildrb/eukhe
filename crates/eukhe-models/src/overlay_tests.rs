@@ -228,6 +228,22 @@ fn a_provider_listing_replaces_its_models_and_offers_and_none_removes_them() {
 }
 
 #[test]
+fn an_empty_listing_is_distinct_from_no_refresh() {
+  let pinned = [model("openai-codex", "gpt-6.3-astra", &json!({}))];
+  let provider = "openai-codex";
+  let overlay = with_provider_listing(
+    RefreshOverlay::default(),
+    provider,
+    provider_listing(&pinned, provider, &[]),
+    "now",
+  );
+  assert_eq!(
+    overlay.account_offer(provider, "gpt-6.3-astra"),
+    AccountOffer::NotOffered
+  );
+}
+
+#[test]
 fn a_model_missing_from_its_providers_listing_is_not_offered() {
   let overlay: RefreshOverlay = serde_json::from_value(json!({
       "refreshedAt": "2026-11-14T10:00:00.000Z",

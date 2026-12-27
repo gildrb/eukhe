@@ -2,7 +2,9 @@ mod render;
 
 use std::collections::{HashMap, HashSet};
 
+use eukhe_bend::rules::effort::{cycle, LadderFacts};
 use eukhe_types::ai::{AccountOffer, CatalogModel, Model, ModelThinkingLevel};
+use eukhe_types::daemon::CycleDirection;
 
 use crate::config_selector::{list_window, selection_step, wrapped_index};
 use crate::keybindings::KeybindingsManager;
@@ -196,19 +198,23 @@ impl ModelPicker {
   }
 
   fn resort(&mut self) {
-    self.model_keys.clear();
     let mut entries: Vec<(CatalogEntry, Vec<String>, SearchFields, String)> = self
       .all_models
       .drain(..)
+      .zip(self.model_keys.drain(..))
       .zip(self.version_keys.drain(..))
       .zip(self.search_fields.drain(..))
       .zip(self.labels.drain(..))
-      .map(|(((model, versions), fields), label)| {
-        let key = Self::model_key_provider(&model.provider, &model.id);
+      .map(|((((model, key), versions), fields), label)| {
         (CatalogEntry { model, key }, versions, fields, label)
       })
       .collect();
     entries.sort_by(|a, b| self.compare(&a.0, &b.0));
+    for (index, (entry, ..)) in entries.iter().enumerate().rev() {
+      if let Some(position) = self.catalog_positions.get_mut(&entry.key) {
+        *position = index;
+      }
+    }
     for (entry, versions, fields, label) in entries {
       self.model_keys.push(entry.key);
       self.all_models.push(entry.model);
@@ -216,6 +222,7 @@ impl ModelPicker {
       self.search_fields.push(fields);
       self.labels.push(label);
     }
+    self.resolve_scope_positions();
     self.filter_models();
   }
 
@@ -264,11 +271,6 @@ impl ModelPicker {
       .selected_model()
       .map(|model| Self::model_key_provider(&model.provider, &model.id));
     self.load_models(models);
-    self.selected = self
-      .all_models
-      .iter()
-      .position(|model| self.is_current(model))
-      .unwrap_or(self.selected);
     self.filter_models();
     if let Some(position) = selected_key.and_then(|key| {
       self
@@ -277,6 +279,8 @@ impl ModelPicker {
         .position(|&index| self.key_at(index) == key)
     }) {
       self.selected = position;
+    } else {
+      self.select_current_or_top();
     }
   }
 
@@ -303,7 +307,10 @@ impl ModelPicker {
       return ModelPickerAction::None;
     }
     if self.search.value().is_empty() || self.navigated_into_list {
-      for (binding, direction) in [("tui.editor.cursorLeft", -1), ("tui.editor.cursorRight", 1)] {
+      for (binding, direction) in [
+        ("tui.editor.cursorLeft", CycleDirection::Backward),
+        ("tui.editor.cursorRight", CycleDirection::Forward),
+      ] {
         if matches(binding) && self.adjust_effort(direction) {
           return ModelPickerAction::None;
         }
@@ -558,7 +565,7 @@ impl ModelPicker {
     }
   }
 
-  fn adjust_effort(&mut self, direction: isize) -> bool {
+  fn adjust_effort(&mut self, direction: CycleDirection) -> bool {
     let Some(model) = self.selected_model() else {
       return false;
     };
@@ -566,12 +573,12 @@ impl ModelPicker {
     let Some(levels) = self.thinking_levels.get(&key) else {
       return false;
     };
-    let current = self.effort_levels.get(&key).copied().unwrap_or(levels[0]);
-    let index = levels
-      .iter()
-      .position(|level| *level == current)
-      .unwrap_or(0);
-    let next_level = levels[wrapped_index(index, direction, levels.len())];
+    let Some(&current) = self.effort_levels.get(&key) else {
+      return false;
+    };
+    let Some(next_level) = cycle(&LadderFacts::from_levels(levels), current, direction) else {
+      return false;
+    };
     self.effort_levels.insert(key.clone(), next_level);
     self.edited_effort.insert(key, next_level);
     true
@@ -679,7 +686,7 @@ impl ModelPicker {
       trailing.push(MenuSegment::muted("require sign in"));
     }
     if self.not_offered.contains(key) {
-      trailing.push(MenuSegment::muted("unavailable"));
+      trailing.push(MenuSegment::muted("not listed"));
     }
     trailing.push(MenuSegment::muted(&model.provider));
     let metric_text = if self.sort == SortMetric::Recommended {

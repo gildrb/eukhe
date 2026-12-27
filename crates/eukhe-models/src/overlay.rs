@@ -140,17 +140,18 @@ pub fn with_provider_listing(
   listing: Option<ProviderListing>,
   refreshed_at: &str,
 ) -> RefreshOverlay {
-  let (added, offered) =
-    listing.map_or_else(Default::default, |listing| (listing.added, listing.offered));
+  let (added, offered) = listing.map_or_else(Default::default, |listing| {
+    (listing.added, Some(listing.offered))
+  });
   if added.is_empty() {
     overlay.providers.remove(provider);
   } else {
     overlay.providers.insert(provider.to_owned(), added);
   }
-  if offered.is_empty() {
-    overlay.offered.remove(provider);
+  if let Some(ids) = offered {
+    overlay.offered.insert(provider.to_owned(), ids);
   } else {
-    overlay.offered.insert(provider.to_owned(), offered);
+    overlay.offered.remove(provider);
   }
   refreshed_at.clone_into(&mut overlay.refreshed_at);
   overlay

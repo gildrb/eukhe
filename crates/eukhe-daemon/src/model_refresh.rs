@@ -31,6 +31,11 @@ impl Worker {
     let hosted = self.ready_session()?;
     let agent_dir = self.config.agent_dir.clone();
     let loaded = eukhe_core::durable::create_models(&agent_dir);
+    if let Some(runtime) = hosted.deps().provider_runtime.get() {
+      for (provider, identity) in runtime.pinned_accounts() {
+        loaded.accounts.pin(&provider, &identity);
+      }
+    }
     eukhe_core::durable::budget::wrap_models_with_budget(
       &loaded.models,
       &eukhe_core::durable::budget::BudgetGate::daemon(&agent_dir),

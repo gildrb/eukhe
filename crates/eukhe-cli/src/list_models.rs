@@ -75,7 +75,7 @@ fn row_cells(model: &eukhe_types::ai::Model, offer: AccountOffer) -> [String; 7]
 
 fn account_cell(offer: AccountOffer) -> &'static str {
   match offer {
-    AccountOffer::NotOffered => "unavailable",
+    AccountOffer::NotOffered => "not listed",
     AccountOffer::Offered | AccountOffer::NotRefreshed => "",
   }
 }
@@ -104,11 +104,11 @@ fn format_scaled(scaled: f64, suffix: &str) -> String {
 }
 
 const NOT_OFFERED_NOTE: &str =
-  "unavailable: missing from this account's model list at the last \"eukhe model refresh\".";
+  "not listed: absent from the last provider refresh. You can still select this model.";
 
 fn table_text(models: &[eukhe_types::ai::Model], overlay: &RefreshOverlay) -> String {
   const HEADERS: [&str; 7] = [
-    "provider", "model", "context", "max-out", "thinking", "images", "account",
+    "provider", "model", "context", "max-out", "thinking", "images", "listing",
   ];
   let marked = models
     .iter()

@@ -400,6 +400,23 @@ fn navigation_wraps_and_enter_applies_the_moved_selection() {
 }
 
 #[test]
+fn arrows_on_a_single_effort_do_not_save_an_override() {
+  for key in ["left", "right"] {
+    let entry = model("local-inference", "single", "Single", true, Some(&["high"]));
+    let mut picker = ModelPicker::new(picker_options(vec![entry]));
+    picker.handle_key(key, &kb());
+    assert_eq!(
+      picker.handle_key("enter", &kb()),
+      ModelPickerAction::Apply(Box::new(ModelSelectionApplied {
+        provider: "local-inference".to_owned(),
+        model_id: "single".to_owned(),
+        effort: None,
+      }))
+    );
+  }
+}
+
+#[test]
 fn left_right_adjust_the_selected_effort_and_enter_carries_it() {
   let mut picker = ModelPicker::new(picker_options(battery_catalog()));
   // Move onto a reasoning model; its seeded effort is medium.
@@ -462,7 +479,7 @@ fn unconfigured_providers_mark_require_sign_in_and_sort_last() {
 }
 
 #[test]
-fn models_the_account_is_not_offered_read_unavailable() {
+fn models_missing_from_the_last_listing_are_not_marked_unavailable() {
   let offered = CatalogModel {
     account: AccountOffer::Offered,
     ..model("local-inference", "mock-1", "Mock 1", false, None)
@@ -480,7 +497,7 @@ fn models_the_account_is_not_offered_read_unavailable() {
     [
       vec![MenuSegment::muted("local-inference")],
       vec![
-        MenuSegment::muted("unavailable"),
+        MenuSegment::muted("not listed"),
         MenuSegment::muted("local-inference")
       ],
       vec![MenuSegment::muted("local-inference")],
@@ -491,7 +508,7 @@ fn models_the_account_is_not_offered_read_unavailable() {
     .map(|name| {
       frame_text(&mut picker)
         .iter()
-        .any(|row| row.contains(name) && row.contains("unavailable - local-inference"))
+        .any(|row| row.contains(name) && row.contains("not listed - local-inference"))
     })
     .collect();
   assert_eq!(marked, vec![false, true, false]);
@@ -517,6 +534,31 @@ fn update_state_keeps_the_selection_on_the_surviving_model() {
 }
 
 #[test]
+fn refresh_selects_the_current_scoped_row_when_the_selection_disappears() {
+  let catalog = || {
+    vec![
+      model("local-inference", "mock-1", "Mock 1", false, None),
+      model("local-inference", "mock-2", "Mock 2", false, None),
+    ]
+  };
+  let mut options = picker_options(catalog());
+  options
+    .models
+    .push(model("local-inference", "mock-3", "Mock 3", false, None));
+  options.scoped_models = vec![
+    "local-inference/mock-2".to_string(),
+    "local-inference/mock-1".to_string(),
+    "local-inference/mock-3".to_string(),
+  ];
+  let mut picker = ModelPicker::new(options);
+  picker.handle_key("down", &kb());
+  assert_eq!(picker.selected_model().map(|m| &*m.id), Some("mock-3"));
+
+  picker.update_state(Some(current()), catalog(), configured());
+  assert_eq!(picker.selected_model().map(|m| &*m.id), Some("mock-1"));
+}
+
+#[test]
 fn a_refresh_drops_effort_the_selected_model_no_longer_offers() {
   let catalog = |levels: &[&str]| {
     vec![model(
@@ -528,7 +570,7 @@ fn a_refresh_drops_effort_the_selected_model_no_longer_offers() {
     )]
   };
   let mut picker = ModelPicker::new(picker_options(catalog(&["low", "high"])));
-  assert!(picker.adjust_effort(1));
+  assert!(picker.adjust_effort(CycleDirection::Forward));
   let ModelPickerAction::Apply(before) = picker.confirm() else {
     panic!("expected selection");
   };
@@ -961,6 +1003,29 @@ fn long_names_use_the_row_width() {
       "{name}: {rows:#?}"
     );
   }
+}
+
+#[test]
+fn ctrl_r_preserves_scoped_models_when_catalog_order_changes() {
+  let mut options = picker_options(vec![
+    model("local-inference", "a", "A", false, None),
+    with_metrics(
+      model("local-inference", "b", "B", false, None),
+      Some(90.0),
+      None,
+    ),
+  ]);
+  options.scoped_models = vec!["local-inference/a".to_string()];
+  let mut picker = ModelPicker::new(options);
+  let keys = kb();
+  picker.handle_key("ctrl+r", &keys);
+  assert_eq!(picker.key_at(picker.filtered[0]), "local-inference/a");
+
+  picker.handle_key("alt+s", &keys);
+  assert_eq!(picker.key_at(picker.filtered[0]), "local-inference/b");
+  picker.handle_key("ctrl+r", &keys);
+  picker.handle_key("alt+s", &keys);
+  assert_eq!(picker.key_at(picker.filtered[0]), "local-inference/a");
 }
 
 #[test]
