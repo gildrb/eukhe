@@ -290,7 +290,6 @@ fn set_keeps_every_other_credential_as_read() {
 
 struct CountingOAuth {
   calls: std::sync::atomic::AtomicUsize,
-  delay_ms: u64,
 }
 
 impl CountingOAuth {
@@ -317,9 +316,6 @@ impl OAuthIntegration for CountingOAuth {
     _credentials: &AuthStorageData,
   ) -> Result<AuthCredential, OAuthRefreshError> {
     self.calls.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    if self.delay_ms > 0 {
-      std::thread::sleep(std::time::Duration::from_millis(self.delay_ms));
-    }
     Ok(Self::fetched_credential())
   }
 }
@@ -369,7 +365,6 @@ fn storage_over_backend_with(
 fn an_unexpired_oauth_credential_serves_without_a_fetch() {
   let oauth = Arc::new(CountingOAuth {
     calls: std::sync::atomic::AtomicUsize::new(0),
-    delay_ms: 0,
   });
   let (mut auth, _backend) = storage_over_backend_with(
     oauth.clone(),
@@ -386,47 +381,36 @@ fn an_unexpired_oauth_credential_serves_without_a_fetch() {
 
 #[test]
 fn the_token_fetch_holds_no_document_lock_and_a_peer_write_keeps_its_fresher_credential() {
-  let oauth = Arc::new(CountingOAuth {
-    calls: std::sync::atomic::AtomicUsize::new(0),
-    delay_ms: 120,
-  });
-  let (mut auth, backend) =
-    storage_over_backend_with(oauth.clone(), "x-peer", &expired_oauth("old-access"));
+  let (oauth, backend, started, answers) = gated_flight();
+  let leader = resolve_on_thread(&oauth, &backend);
+  started.recv().unwrap();
   let writer_backend = Arc::clone(&backend);
-  let (wrote_tx, wrote_rx) = std::sync::mpsc::channel::<std::time::Duration>();
+  let (wrote_tx, wrote_rx) = std::sync::mpsc::channel();
   std::thread::spawn(move || {
-    std::thread::sleep(std::time::Duration::from_millis(40));
     let mut peer = AuthStorageData::default();
     peer.insert(
-      "x-peer",
+      "x-flight",
       &oauth_credential("peer-access", now_epoch_ms() + 3_600_000),
     );
-    let content = serde_json::to_string_pretty(&peer.0).unwrap_or_default();
-    let t0 = std::time::Instant::now();
+    let content = serde_json::to_string_pretty(&peer.0).unwrap();
     writer_backend
-      .with_lock(&mut |current| {
-        let _ = current;
-        Ok(((), Some(content.clone())))
-      })
-      .ok();
-    wrote_tx
-      .send(t0.elapsed())
-      .expect("the test main thread still waits for the write");
+      .with_lock(&mut |_| Ok(((), Some(content.clone()))))
+      .unwrap();
+    wrote_tx.send(()).unwrap();
   });
-  let api_key = auth.get_api_key("x-peer");
-  let write_wall = wrote_rx
+  wrote_rx
     .recv_timeout(std::time::Duration::from_secs(3))
     .expect("the peer's locked write completed; a token fetch must not hold the document lock");
-  assert!(
-    write_wall < std::time::Duration::from_millis(60),
-    "the concurrent locked write waited {write_wall:?}: the fetch holds no lock"
-  );
+  answers.send(GateAnswer::Credential).unwrap();
+  drop(answers);
+  let api_key = leader.join().unwrap().api_key;
   assert_eq!(
     api_key.as_deref(),
     Some("peer-access"),
     "the peer's fresher credential wins over this attempt's own fetch"
   );
-  let stored = auth.get_all().credential("x-peer").unwrap();
+  let auth = AuthStorage::from_storage(backend, oauth.clone());
+  let stored = auth.get_all().credential("x-flight").unwrap();
   let AuthCredential::Oauth { access, .. } = stored else {
     panic!("the stored credential stays OAuth");
   };
