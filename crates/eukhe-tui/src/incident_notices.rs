@@ -226,6 +226,9 @@ fn read_incident_log_lines(
 ) -> std::io::Result<IncidentLogChunk> {
   let mut file = std::fs::File::open(log_path)?;
   let stats = file.metadata()?;
+  if stats.is_dir() {
+    return Err(std::io::ErrorKind::IsADirectory.into());
+  }
   let file_id = file_identity(&stats);
   let rotated = previous_file_id.is_some_and(|id| file_id != id);
   let retailed = previous_offset.is_none()
