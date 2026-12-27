@@ -50,13 +50,13 @@ BUILD = (
 exec 3>&1 1>&2
 cd src
 cut -f2 | sed 's|^refs/tags/||' > /tmp/tags
-cargo build --frozen -j 8 -p eukhe-build-info --bin eukhe-next-version
+cargo build --frozen -p eukhe-build-info --bin eukhe-next-version
 target/debug/eukhe-next-version < /tmp/tags | tee /tmp/version
 VERSION=$(sed -n 's/^version=//p' /tmp/version)
 [[ $VERSION =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
 export VERSION EUKHE_RELEASE_VERSION="$VERSION" COPYFILE_DISABLE=1
 export RUSTFLAGS="--remap-path-prefix=$PWD=/eukhe --remap-path-prefix=$HOME/.cargo=/cargo -C link-arg=-Wl,--build-id"
-cargo build --profile dist --frozen --target "$TARGET" -j 8 -p eukhe-cli --bin eukhe
+cargo build --profile dist --frozen --target "$TARGET" -p eukhe-cli --bin eukhe
 
 scripts=.github/scripts/release
 out=target/$TARGET/package
@@ -118,12 +118,13 @@ def build(sha: str, scratch: Path) -> Path:
   cgroup_driver = subprocess.check_output(
     [*docker, "info", "--format", "{{.CgroupDriver}}"], text=True
   ).strip()
+  jobs = len(os.sched_getaffinity(0))
   run = [
     *docker,
     "run",
     "-i",
     "--platform=linux/amd64",
-    "--cpus=8",
+    f"--cpus={jobs}",
     "--memory=32g",
     "--cap-drop=ALL",
     "--security-opt=no-new-privileges",
@@ -133,6 +134,8 @@ def build(sha: str, scratch: Path) -> Path:
     "TARGET=x86_64-unknown-linux-gnu",
     "-e",
     "CARGO_INCREMENTAL=0",
+    "-e",
+    f"CARGO_BUILD_JOBS={jobs}",
     "-e",
     f"EUKHE_CGROUP_DRIVER={cgroup_driver}",
   ]
