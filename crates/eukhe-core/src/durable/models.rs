@@ -189,7 +189,19 @@ fn build_models(agent_dir: &Path, auth_context: Option<Arc<dyn AuthContext>>) ->
   });
   let builtins = catalog::with_catalog_models(providers, catalog);
   let refreshed = crate::models::refresh::overlay_catalog_models(agent_dir, catalog);
-  let builtins = catalog::with_catalog_models(builtins, &refreshed);
+  let mut overlay = catalog::grouped(&refreshed);
+  let mut builtins: Vec<_> = builtins
+    .into_iter()
+    .map(|provider| {
+      let entries = overlay.shift_remove(&provider.id).unwrap_or_default();
+      catalog::with_overlay(&models, provider, entries)
+    })
+    .collect();
+  builtins.extend(
+    overlay
+      .into_iter()
+      .map(|(id, entries)| catalog::with_overlay(&models, catalog::empty_provider(id), entries)),
+  );
   let (providers, diagnostics) =
     compose::compose_providers(builtins, &agent_dir.join("models.json"));
   for provider in providers {
@@ -204,18 +216,14 @@ fn build_models(agent_dir: &Path, auth_context: Option<Arc<dyn AuthContext>>) ->
 }
 
 pub fn join_refreshed_models(models: &Models, refreshed: &[eukhe_types::ai::Model]) {
-  let providers: std::collections::HashSet<&str> = refreshed
-    .iter()
-    .map(|model| model.provider.as_str())
-    .collect();
-  let current = models
-    .get_providers()
-    .iter()
-    .filter(|provider| providers.contains(provider.id.as_str()))
-    .map(|provider| eukhe_ai::models::Provider::clone(provider))
-    .collect();
-  for provider in catalog::with_catalog_models(current, refreshed) {
-    models.set_provider(provider);
+  let mut overlay = catalog::grouped(refreshed);
+  models.replace_catalog_overlay(&mut overlay);
+  for (id, entries) in overlay {
+    let provider = models.get_provider(&id).map_or_else(
+      || catalog::empty_provider(id),
+      |provider| eukhe_ai::models::Provider::clone(&provider),
+    );
+    models.set_provider(catalog::with_overlay(models, provider, entries));
   }
 }
 

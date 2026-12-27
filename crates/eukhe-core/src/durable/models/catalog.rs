@@ -2,16 +2,13 @@ use std::collections::HashSet;
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_ai::auth::{env_api_key_auth, ProviderAuth};
-use eukhe_ai::models::{chat_models, GetModelsFn, Provider};
-use eukhe_types::pi_ai::{AnyModel, Model};
+use eukhe_ai::models::{chat_models, GetModelsFn, Models, Provider};
+use eukhe_types::pi_ai::{AnyModel, IndexMap, Model};
 
 use super::compose::layered_streams;
 
-pub(super) fn with_catalog_models(
-  providers: Vec<Provider>,
-  catalog: &[eukhe_types::ai::Model],
-) -> Vec<Provider> {
-  let mut joining: Vec<(String, Vec<Model>)> = Vec::new();
+pub(super) fn grouped(catalog: &[eukhe_types::ai::Model]) -> IndexMap<String, Vec<Model>> {
+  let mut joining = IndexMap::<String, Vec<Model>>::new();
   for entry in catalog {
     let model = match session_model(entry) {
       Ok(model) => model,
@@ -24,48 +21,72 @@ pub(super) fn with_catalog_models(
         continue;
       }
     };
-    if let Some((_, models)) = joining
-      .iter_mut()
-      .find(|(id, _)| *id == model.provider.as_str())
-    {
+    if let Some(models) = joining.get_mut(&entry.provider) {
       models.push(model);
     } else {
-      joining.push((model.provider.as_str().to_owned(), vec![model]));
+      joining.insert(entry.provider.clone(), vec![model]);
     }
   }
-  let mut layered: Vec<Provider> = providers
-    .into_iter()
-    .map(|provider| {
-      if let Some(index) = joining.iter().position(|(id, _)| *id == provider.id) {
-        with_models(provider, joining.swap_remove(index).1)
-      } else {
-        provider
-      }
-    })
-    .collect();
-  layered.extend(
+  joining
+}
+
+pub(super) fn with_catalog_models(
+  mut providers: Vec<Provider>,
+  catalog: &[eukhe_types::ai::Model],
+) -> Vec<Provider> {
+  let mut joining = grouped(catalog);
+  for provider in &mut providers {
+    if let Some(models) = joining.swap_remove(&provider.id) {
+      let base = Arc::new(provider.clone());
+      let entries: Arc<[Model]> = models.into();
+      provider.get_models =
+        joined_getter(Arc::clone(&base.get_models), move || Arc::clone(&entries));
+      (provider.stream, provider.stream_simple) = layered_streams(Some(base));
+    }
+  }
+  providers.extend(
     joining
       .into_iter()
       .map(|(id, models)| catalog_provider(id, models)),
   );
-  layered
+  providers
+}
+
+pub(super) fn with_overlay(
+  models: &Models,
+  mut provider: Provider,
+  initial: Vec<Model>,
+) -> Provider {
+  let overlay = models.register_catalog_overlay(&provider.id, initial);
+  provider.get_models = joined_getter(provider.get_models, overlay);
+  provider
+}
+
+pub(super) fn empty_provider(id: String) -> Provider {
+  catalog_provider(id, Vec::new())
 }
 
 fn session_model(model: &eukhe_types::ai::Model) -> Result<Model, serde_json::Error> {
   serde_json::to_value(model).and_then(serde_json::from_value)
 }
 
-type Joined = Option<(Arc<[AnyModel]>, Arc<[AnyModel]>)>;
+type Joined = Option<(Arc<[AnyModel]>, Arc<[Model]>, Arc<[AnyModel]>)>;
 
-fn with_models(base: Provider, models: Vec<Model>) -> Provider {
-  let base = Arc::new(base);
+fn joined_getter(
+  base: GetModelsFn,
+  entries: impl Fn() -> Arc<[Model]> + Send + Sync + 'static,
+) -> GetModelsFn {
   let joined: Mutex<Joined> = Mutex::new(None);
-  let own = Arc::clone(&base);
-  let get_models: GetModelsFn = Arc::new(move || {
-    let current = (own.get_models)()?;
+  Arc::new(move || {
+    let current = base()?;
+    let models = entries();
     let mut cache = joined.lock().unwrap_or_else(PoisonError::into_inner);
-    if let Some((seen, list)) = cache.as_ref() {
-      if Arc::ptr_eq(seen, &current) {
+    if models.is_empty() {
+      *cache = None;
+      return Ok(current);
+    }
+    if let Some((seen, snapshot, list)) = cache.as_ref() {
+      if Arc::ptr_eq(seen, &current) && Arc::ptr_eq(snapshot, &models) {
         return Ok(Arc::clone(list));
       }
     }
@@ -85,16 +106,9 @@ fn with_models(base: Provider, models: Vec<Model>) -> Provider {
         )
         .collect()
     };
-    *cache = Some((current, Arc::clone(&list)));
+    *cache = Some((current, models, Arc::clone(&list)));
     Ok(list)
-  });
-  let (stream, stream_simple) = layered_streams(Some(Arc::clone(&base)));
-  Provider {
-    get_models,
-    stream,
-    stream_simple,
-    ..Provider::clone(&base)
-  }
+  })
 }
 
 fn catalog_provider(id: String, models: Vec<Model>) -> Provider {
@@ -123,3 +137,7 @@ fn catalog_provider(id: String, models: Vec<Model>) -> Provider {
     classify: None,
   }
 }
+
+#[cfg(test)]
+#[path = "catalog_tests.rs"]
+mod tests;

@@ -47,8 +47,11 @@ pub(super) struct RefreshState {
 
 pub type ProviderLayer = Arc<dyn Fn(Provider) -> Provider + Send + Sync>;
 
+type CatalogSlot = Arc<Mutex<Arc<[Model]>>>;
+
 pub(super) struct ModelsInner {
   pub(super) providers: Mutex<IndexMap<String, Arc<Provider>>>,
+  catalog_overlays: Mutex<HashMap<String, CatalogSlot>>,
   pub(super) credentials: Arc<dyn CredentialStore>,
   pub(super) models_store: Arc<dyn ModelsStore>,
   pub(super) auth_context: Arc<dyn AuthContext>,
@@ -67,6 +70,7 @@ pub fn create_models(options: CreateModelsOptions) -> Models {
   Models {
     inner: Arc::new(ModelsInner {
       providers: Mutex::new(IndexMap::new()),
+      catalog_overlays: Mutex::new(HashMap::new()),
       credentials: options
         .credentials
         .unwrap_or_else(|| Arc::new(InMemoryCredentialStore::new())),
@@ -93,6 +97,27 @@ struct AuthenticatedProvider {
 }
 
 impl Models {
+  pub fn register_catalog_overlay(
+    &self,
+    provider: &str,
+    initial: Vec<Model>,
+  ) -> impl Fn() -> Arc<[Model]> + Send + Sync + 'static {
+    let slot: CatalogSlot = Arc::new(Mutex::new(initial.into()));
+    lock(&self.inner.catalog_overlays).insert(provider.to_owned(), Arc::clone(&slot));
+    move || Arc::clone(&lock(&slot))
+  }
+
+  pub fn replace_catalog_overlay(&self, snapshot: &mut IndexMap<String, Vec<Model>>) {
+    for (id, slot) in lock(&self.inner.catalog_overlays).iter() {
+      let mut current = lock(slot);
+      if let Some(models) = snapshot.shift_remove(id) {
+        *current = models.into();
+      } else if !current.is_empty() {
+        *current = Arc::default();
+      }
+    }
+  }
+
   pub(super) fn providers_lock(&self) -> MutexGuard<'_, IndexMap<String, Arc<Provider>>> {
     lock(&self.inner.providers)
   }
