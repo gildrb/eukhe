@@ -584,6 +584,9 @@ pub(crate) async fn push_roster_delta(context: &RosterPushContext) {
   let waiting_on = read_waiting_on(&context.session).await;
   let (snapshot, sequence_value) = {
     let mut core = lock_core(&context.core);
+    if !core.created || core.shutdown_requested {
+      return;
+    }
     core.note_waiting_on(waiting_on);
     let mut snapshot = summary_snapshot(
       &core,

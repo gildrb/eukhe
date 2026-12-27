@@ -204,11 +204,9 @@ pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
       "sessionId": info.id,
       "sessionFile": info.path.to_string_lossy(),
       "sessionName": info.name,
-      "cwd": info.cwd,
       "isStreaming": false,
       "isCompacting": false,
       "attachedClients": 0,
-      "messageCount": info.message_count,
       "sessionActions": { "queuedCount": 0, "steering": [], "followUps": [] },
       "created": info.created,
       "modified": info.modified,
@@ -233,13 +231,25 @@ pub fn passive_child_summary(child: &PassiveRlmChild) -> Value {
   if let Some(spawn_code) = &metadata.spawn_code {
     object.insert("spawnCode".to_string(), json!(spawn_code));
   }
+  apply_child_display(object, info);
+  row
+}
+
+pub(crate) fn apply_child_display(object: &mut serde_json::Map<String, Value>, info: &SessionInfo) {
+  object.insert("cwd".to_string(), json!(info.cwd));
+  object.insert("messageCount".to_string(), json!(info.message_count));
+  if let Some((provider, model_id)) = &info.model {
+    object.insert(
+      "model".to_string(),
+      json!({ "provider": provider, "modelId": model_id }),
+    );
+  }
   if let Some(level) = &info.thinking_level {
     object.insert("thinkingLevel".to_string(), json!(level));
   }
   if let Some(usage) = &info.usage {
     object.insert("usage".to_string(), json!(usage));
   }
-  row
 }
 
 pub(crate) fn passive_child_info(child: PassiveRlmChild) -> SessionInfo {

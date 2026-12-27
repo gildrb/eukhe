@@ -315,19 +315,7 @@ async fn hydrate_summary_display(summary: &mut Value, file: PathBuf) -> bool {
     return false;
   };
   if let Some(object) = summary.as_object_mut() {
-    object.insert("cwd".to_string(), json!(info.cwd));
-    if let Some((provider, model_id)) = &info.model {
-      object.insert(
-        "model".to_string(),
-        json!({ "provider": provider, "modelId": model_id }),
-      );
-    }
-    if let Some(level) = &info.thinking_level {
-      object.insert("thinkingLevel".to_string(), json!(level));
-    }
-    if let Some(usage) = &info.usage {
-      object.insert("usage".to_string(), json!(usage));
-    }
+    crate::rlm_roster::apply_child_display(object, &info);
   }
   true
 }
@@ -492,10 +480,19 @@ pub(crate) mod tests {
     std::fs::create_dir_all(&dir).unwrap();
     let child = dir.join("sub-9.jsonl");
     std::fs::write(
-            &child,
-            "{\"type\":\"session\",\"version\":3,\"id\":\"persisted-id\",\"timestamp\":\"t\",\"cwd\":\"/tmp/project\"}\n             {\"type\":\"model_change\",\"id\":\"m1\",\"parentId\":null,\"timestamp\":\"t\",\"provider\":\"p\",\"modelId\":\"m\"}\n             {\"type\":\"thinking_level_change\",\"id\":\"t1\",\"parentId\":\"m1\",\"timestamp\":\"t\",\"thinkingLevel\":\"high\"}\n",
-        )
-        .unwrap();
+      &child,
+      concat!(
+        r#"{"type":"session","version":3,"id":"persisted-id","timestamp":"t","cwd":"/tmp/project"}"#,
+        "\n",
+        r#"{"type":"model_change","id":"m1","parentId":null,"timestamp":"t","provider":"p","modelId":"m"}"#,
+        "\n",
+        r#"{"type":"thinking_level_change","id":"t1","parentId":"m1","timestamp":"t","thinkingLevel":"high"}"#,
+        "\n",
+        r#"{"type":"message","id":"u1","parentId":"t1","timestamp":"t","message":{"role":"user","content":"hello"}}"#,
+        "\n",
+      ),
+    )
+    .unwrap();
     let candidate = SeededRosterEntry::edge_only(&edge(
       "sub-9",
       "/live/root.jsonl",
@@ -512,7 +509,7 @@ pub(crate) mod tests {
     assert_eq!(candidate.summary["rlmChildId"], "sub-9");
     assert_eq!(candidate.summary["rlmDepth"], 1);
     assert_eq!(candidate.summary["sessionName"], "worker-a");
-    assert_eq!(candidate.summary["messageCount"], 0);
+    assert_eq!(candidate.summary["messageCount"], 1);
     assert_eq!(candidate.summary["parentSessionPath"], "/live/root.jsonl");
     assert_eq!(candidate.summary["isSessionActive"], false);
     assert_eq!(
