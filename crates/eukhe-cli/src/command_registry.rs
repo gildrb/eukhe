@@ -884,6 +884,7 @@ const TOP_LEVEL_OPTION_GROUPS: &[OptionGroup] = &[
             ("--cwd <DIR>", "Use a specific working directory"),
             ("--offline", "Disable startup network operations"),
             ("--studio", "Use the fullscreen studio layout"),
+            ("--tui", "Use the built-in terminal UI instead of the Rex or Tern client"),
             ("--verbose", "Force verbose startup"),
             ("--daemon-socket <PATH>", "Use a specific daemon socket"),
         ],

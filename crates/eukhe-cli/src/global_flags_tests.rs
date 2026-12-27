@@ -21,6 +21,14 @@ fn rotates_flags_before_command() {
 }
 
 #[test]
+fn the_tui_flag_leaves_the_agent_command_and_selector_intact() {
+  let command =
+    crate::public_command::handle_public_command(&args(&["--tui", "attach", "01a0ab79"]));
+  assert_eq!(command.attach_agent.as_deref(), Some("01a0ab79"));
+  assert!(crate::args::parse_args(&command.args).tui);
+}
+
+#[test]
 fn keeps_flags_for_prompt_runs() {
   let (public, removed) = sets();
   let rotated = rotate_global_flags_before_command(&args(&["-p", "status"]), &public, &removed);

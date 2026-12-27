@@ -116,6 +116,7 @@ pub struct Args {
   pub list_models: Option<Option<String>>,
   pub offline: bool,
   pub studio: bool,
+  pub tui: bool,
   pub verbose: bool,
   pub messages: Vec<String>,
   #[allow(clippy::struct_field_names)]
@@ -267,6 +268,7 @@ pub(crate) const KNOWN_LONG_OPTIONS: &[&str] = &[
   "wait-limit-ms",
   "offline",
   "studio",
+  "tui",
 ];
 
 fn unknown_option_diagnostic(arg: &str) -> Diagnostic {
@@ -303,6 +305,7 @@ const BOOL_FLAGS: &[(&str, BoolFlagSetter)] = &[
   ("--accept-intent", |args| args.accept_intent = true),
   ("--accept-no-intent", |args| args.accept_no_intent = true),
   ("--studio", |args| args.studio = true),
+  ("--tui", |args| args.tui = true),
 ];
 
 const DEPRECATED_BOOL_FLAGS: [DeprecatedBoolFlag; 3] = [

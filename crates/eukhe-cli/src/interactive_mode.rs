@@ -1,3 +1,5 @@
+use std::ffi::OsString;
+use std::os::unix::process::CommandExt as _;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -6,7 +8,7 @@ use anyhow::{anyhow, Context, Result};
 
 use crate::args::Resume;
 use crate::config;
-use crate::mode::RunOptions;
+use crate::mode::{AppMode, RunOptions};
 use eukhe_tui::interactive::{
   DaemonLink, InteractiveOptions, ModelSelection, SessionSelection, UiMode,
 };
@@ -19,27 +21,123 @@ pub use daemon::{ensure_daemon_running, ensure_daemon_running_with};
 #[cfg(test)]
 mod tests;
 
-fn run_in_tern(options: &RunOptions) -> Option<i32> {
-  if should_open_agents_view(options)
-    || std::env::var_os("TERN_TSP").is_some_and(|value| value == "0")
-    || !["TERN_EXE", "TERN_LENSES", "TERN_COMPLETE", "TERN_ACP"]
-      .iter()
-      .any(|name| std::env::var_os(name).is_some_and(|value| !value.is_empty()))
+#[derive(Debug, PartialEq, Eq)]
+enum Frontend {
+  Rex(OsString),
+  Tern(OsString),
+}
+
+fn native_frontend(
+  options: &RunOptions,
+  tui: bool,
+  env: impl Fn(&'static str) -> Option<OsString>,
+) -> Option<Frontend> {
+  if options.app_mode != AppMode::Interactive
+    || options.list_models.is_some()
+    || options.initial_message.is_some()
+    || !options.file_args.is_empty()
+    || options.studio
+    || tui
+    || should_open_agents_view(options)
   {
     return None;
   }
-  let binary = std::env::var_os("EUKHE_TERN_BIN")
-    .filter(|value| !value.is_empty())
-    .unwrap_or_else(|| "eukhe-tern".into());
-  let args: Vec<std::ffi::OsString> = std::env::args_os().skip(1).collect();
-  let status = Command::new(binary).args(args).status().ok()?;
-  Some(status.code().unwrap_or(1))
+  let value = |key| env(key).filter(|value| !value.is_empty());
+  if value("EUKHE_REX_ACTIVE").is_some()
+    || crate::config::is_truthy_env_flag(
+      value(crate::config::ENV_STARTUP_BENCHMARK)
+        .as_deref()
+        .and_then(std::ffi::OsStr::to_str),
+    )
+  {
+    return None;
+  }
+  if value("REX_BLOCK").is_some() {
+    if options.attach_agent.is_some() || options.agents_view_requested {
+      return None;
+    }
+    if let Resume::Selector(selector) = &options.session.resume {
+      if !eukhe_core::session::discovery::looks_like_session_path(selector)
+        || selector.starts_with("~/")
+        || !std::fs::metadata(selector).is_ok_and(|m| m.is_file() || m.is_dir())
+      {
+        return None;
+      }
+    }
+    return Some(Frontend::Rex(
+      value("EUKHE_REX_BIN").unwrap_or_else(|| "eukhe-rex".into()),
+    ));
+  }
+  if value("TERN_TSP").is_some_and(|value| value == "0")
+    || !["TERN_EXE", "TERN_LENSES", "TERN_COMPLETE", "TERN_ACP"]
+      .into_iter()
+      .any(|key| value(key).is_some())
+  {
+    return None;
+  }
+  Some(Frontend::Tern(
+    value("EUKHE_TERN_BIN").unwrap_or_else(|| "eukhe-tern".into()),
+  ))
+}
+
+fn rex_binary(binary: &std::ffi::OsStr, dir: &Path) -> Option<PathBuf> {
+  let executable =
+    |path: &PathBuf| path.is_file() && eukhe_core::platform::perms::is_executable(path);
+  if binary.as_encoded_bytes().contains(&b'/') {
+    return Some(dir.join(binary)).filter(executable);
+  }
+  std::env::split_paths(&std::env::var_os("PATH")?)
+    .map(|mut path| {
+      path.push(binary);
+      if path.is_absolute() {
+        path
+      } else {
+        dir.join(path)
+      }
+    })
+    .find(executable)
+}
+
+pub(super) fn run_native(
+  options: &RunOptions,
+  argv: &[String],
+  tui: bool,
+  launch_dir: Option<&Path>,
+) -> Option<i32> {
+  let dir = launch_dir.unwrap_or(&options.config.cwd);
+  match native_frontend(options, tui, std::env::var_os)? {
+    Frontend::Rex(binary) => {
+      let binary = rex_binary(&binary, dir)?;
+      let mut command = Command::new(&binary);
+      if std::env::var_os("EUKHE_BIN").is_none_or(|value| value.is_empty()) {
+        let exe = match std::env::current_exe() {
+          Ok(exe) => exe,
+          Err(error) => return Some(crate::public_command::fail(error)),
+        };
+        command.env("EUKHE_BIN", exe);
+      }
+      let error = command
+        .current_dir(dir)
+        .env("EUKHE_REX_ACTIVE", "1")
+        .args(argv)
+        .exec();
+      Some(crate::public_command::fail(format_args!(
+        "cannot start {}: {error}",
+        binary.display()
+      )))
+    }
+    Frontend::Tern(binary) => {
+      let status = Command::new(binary)
+        .current_dir(dir)
+        .args(argv)
+        .status()
+        .ok()?;
+      Some(status.code().unwrap_or(1))
+    }
+  }
 }
 
 pub fn run_interactive_mode(options: &RunOptions) -> Result<i32> {
-  if let Some(code) = run_in_tern(options) {
-    return Ok(code);
-  }
   let socket_path = resolve_socket_path(options.daemon_socket.as_deref());
   let tui_options = build_tui_options(
     options,
@@ -277,9 +375,8 @@ fn after_session(outcome: &mut eukhe_tui::interactive::InteractiveOutcome) -> Af
 
 fn start_again(relaunch: &Relaunch, options: &RunOptions) -> anyhow::Error {
   use std::io::Write as _;
-  use std::os::unix::process::CommandExt as _;
   let mut command = Command::new(&relaunch.exe);
-  command.arg("--resume").arg(&relaunch.session);
+  command.arg("--tui").arg("--resume").arg(&relaunch.session);
   if let Some(socket) = &options.daemon_socket {
     command.arg("--daemon-socket").arg(socket);
   }

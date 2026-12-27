@@ -62,7 +62,7 @@ pub const PROMPT_RUN_FLAGS: [&str; 6] = [
   "--append-system-prompt-file",
 ];
 
-const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
+const GLOBAL_BOOLEAN_FLAGS: [&str; 14] = [
   "--help",
   "--version",
   "--continue",
@@ -76,6 +76,7 @@ const GLOBAL_BOOLEAN_FLAGS: [&str; 13] = [
   "--verbose",
   "--offline",
   "--studio",
+  "--tui",
 ];
 
 fn consumes_following_token(args: &[String], index: usize) -> bool {

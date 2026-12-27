@@ -80,6 +80,10 @@ const NO_MODEL_REPORT: &str =
 pub struct PrintRuntime;
 
 impl crate::mode::Runtime for PrintRuntime {
+  fn use_native_clients(&self) -> bool {
+    true
+  }
+
   fn run(&self, options: &RunOptions) -> Result<i32, MissingSubsystem> {
     if options.list_models.is_some() {
       crate::list_models::run(options);

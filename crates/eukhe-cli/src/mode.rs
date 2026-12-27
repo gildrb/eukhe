@@ -168,6 +168,10 @@ impl std::fmt::Display for MissingSubsystem {
 impl std::error::Error for MissingSubsystem {}
 
 pub trait Runtime {
+  fn use_native_clients(&self) -> bool {
+    false
+  }
+
   /// # Errors
   fn run(&self, options: &RunOptions) -> Result<i32, MissingSubsystem>;
 }

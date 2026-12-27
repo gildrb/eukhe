@@ -1,5 +1,99 @@
 use super::*;
 
+fn frontend(args: &[&str], tty: bool, env: &[(&str, &str)]) -> Option<Frontend> {
+  let invocation: Vec<_> = args.iter().map(ToString::to_string).collect();
+  let command = crate::public_command::handle_public_command(&invocation);
+  let parsed = crate::args::parse_args(&command.args);
+  assert!(!command.handled && parsed.diagnostics.is_empty());
+  let mut options = run_options_for_continue(Path::new("."));
+  options.app_mode = AppMode::resolve(&parsed, tty);
+  options.initial_message = parsed.messages.into_iter().next();
+  options.file_args = parsed.file_args;
+  options.studio = parsed.studio;
+  options.session.continue_recent = parsed.continue_;
+  options.session.resume = parsed.resume;
+  options.session.fork = parsed.fork;
+  options.agents_view_requested = command.explicit_agents_view;
+  options.attach_agent = command.attach_agent;
+  native_frontend(&options, parsed.tui, |key| {
+    env
+      .iter()
+      .find(|(name, _)| *name == key)
+      .map(|(_, value)| OsString::from(*value))
+  })
+}
+
+#[test]
+fn rex_handoff_preserves_the_session_owner() -> std::io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let path = dir.path().to_string_lossy();
+  let file = dir.path().join("saved.jsonl");
+  std::fs::write(&file, "")?;
+  let file = file.to_string_lossy();
+  let rex = |args: &[&str]| frontend(args, true, &[("REX_BLOCK", "1")]);
+  let native = Some(Frontend::Rex("eukhe-rex".into()));
+  assert_eq!(rex(&["--resume", &path]), native);
+  assert_eq!(rex(&[&format!("--resume={file}")]), native);
+  assert_eq!(rex(&["-c"]), native);
+  assert_eq!(rex(&["--resume", "01a0ab79"]), None);
+  assert_eq!(rex(&["attach", &file]), None);
+  assert_eq!(rex(&["-r"]), None);
+  assert_eq!(rex(&["agents"]), None);
+  Ok(())
+}
+
+#[test]
+fn an_overridden_rex_client_resolves_from_the_invocation_directory() -> std::io::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let client = dir.path().join("bin/client");
+  let binary = std::ffi::OsStr::new("bin/client");
+  std::fs::create_dir(dir.path().join("bin"))?;
+  assert_eq!(rex_binary(binary, dir.path()), None);
+  std::os::unix::fs::symlink(std::env::current_exe()?, &client)?;
+  assert_eq!(rex_binary(binary, dir.path()), Some(client));
+  Ok(())
+}
+
+#[test]
+fn native_clients_only_take_interactive_launches() {
+  let env = &[
+    ("REX_BLOCK", "block"),
+    ("TERN_EXE", "tern"),
+    ("EUKHE_REX_BIN", "/opt/client"),
+  ];
+  let native = Some(Frontend::Rex("/opt/client".into()));
+  assert_eq!(frontend(&[], true, env), native);
+  assert_eq!(frontend(&["--", "--tui"], true, env), None);
+  assert_eq!(frontend(&["fix this"], true, env), None);
+  assert_eq!(frontend(&["@screenshot.png"], true, env), None);
+  assert_eq!(frontend(&["--studio"], true, env), None);
+  assert_eq!(frontend(&["--system-prompt", "--tui"], true, env), native);
+  assert_eq!(frontend(&["--tui"], true, env), None);
+  assert_eq!(frontend(&[], false, env), None);
+  assert_eq!(frontend(&["-p", "hello"], true, env), None);
+  for mode in ["json", "rpc", "acp", "daemon"] {
+    assert_eq!(frontend(&["--mode", mode], true, env), None);
+  }
+  assert_eq!(
+    frontend(&[], true, &[("REX_BLOCK", "1"), ("EUKHE_REX_ACTIVE", "1")]),
+    None
+  );
+}
+
+#[test]
+fn tern_still_honors_its_opt_out_and_the_stock_flag() {
+  let env = &[("TERN_COMPLETE", "1"), ("REX_BLOCK", "")];
+  assert_eq!(
+    frontend(&[], true, env),
+    Some(Frontend::Tern("eukhe-tern".into()))
+  );
+  assert_eq!(frontend(&["--tui"], true, env), None);
+  assert_eq!(
+    frontend(&[], true, &[("TERN_EXE", "tern"), ("TERN_TSP", "0")]),
+    None
+  );
+}
+
 #[test]
 fn session_flags_map_to_selections() {
   let mut session = crate::mode::SessionOptions::default();

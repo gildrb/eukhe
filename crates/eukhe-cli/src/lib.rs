@@ -161,6 +161,7 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
   if public_command.handled {
     return Ok(public_command.exit_code.unwrap_or(0));
   }
+  let invocation = args;
   let args = public_command.args;
 
   if args.first().map(String::as_str) == Some("config") {
@@ -249,15 +250,20 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     }
   }
 
-  parsed.cwd.as_ref().map_or(Ok(()), |cwd| {
+  let launch_dir = if let Some(cwd) = &parsed.cwd {
     let cwd = crate::config::expand_tilde_path(cwd);
     let from = std::env::current_dir().map_err(CliError::CurrentDir)?;
-    std::env::set_current_dir(&cwd).map_err(|source| CliError::Chdir {
-      from,
-      to: cwd,
-      source,
-    })
-  })?;
+    if let Err(source) = std::env::set_current_dir(&cwd) {
+      return Err(CliError::Chdir {
+        from,
+        to: cwd,
+        source,
+      });
+    }
+    Some(from)
+  } else {
+    None
+  };
   let cwd = std::env::current_dir().map_err(CliError::CurrentDir)?;
 
   if crate::config::is_truthy_env_flag(
@@ -336,6 +342,13 @@ fn main_impl(args: &[String], runtime: &dyn mode::Runtime) -> Result<i32, CliErr
     attach_agent: public_command.attach_agent,
   };
 
+  if runtime.use_native_clients() && parsed.mode.is_none() && std::io::stdout().is_terminal() {
+    if let Some(code) =
+      interactive_mode::run_native(&options, invocation, parsed.tui, launch_dir.as_deref())
+    {
+      return Ok(code);
+    }
+  }
   runtime.run(&options).map_err(CliError::Missing)
 }
 
