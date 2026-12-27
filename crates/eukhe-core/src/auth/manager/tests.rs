@@ -502,6 +502,54 @@ fn resolve_on_thread(
   })
 }
 
+fn assert_refresh_discarded(change: impl FnOnce(&mut AuthStorage)) {
+  let (oauth, backend, started, answers) = gated_flight();
+  let mut peer = AuthStorage::from_storage(Arc::clone(&backend), oauth.clone());
+  let leader = resolve_on_thread(&oauth, &backend);
+  started.recv().unwrap();
+  change(&mut peer);
+  let expected = backend.read().unwrap();
+  answers.send(GateAnswer::Credential).unwrap();
+  drop(answers);
+  let result = leader.join().unwrap();
+  assert_eq!(backend.read().unwrap(), expected);
+  assert!(result.api_key.is_none());
+  assert!(result.source_token.is_none());
+  assert!(result.refresh_error.is_some());
+}
+
+#[test]
+fn an_in_flight_refresh_cannot_recreate_a_logged_out_account() {
+  assert_refresh_discarded(|peer| peer.logout("x-flight").unwrap());
+}
+
+#[test]
+fn an_in_flight_refresh_cannot_overwrite_a_promoted_account() {
+  assert_refresh_discarded(|peer| {
+    peer
+      .add_account("x-flight", expired_oauth("old-access"), "other")
+      .unwrap();
+    peer
+      .remove_account("x-flight", &AccountSelector::Place(1))
+      .unwrap()
+      .unwrap();
+  });
+}
+
+#[test]
+fn an_in_flight_refresh_cannot_overwrite_replaced_credentials() {
+  assert_refresh_discarded(|peer| {
+    let accounts = peer.get_all().accounts("x-flight");
+    peer
+      .add_account(
+        "x-flight",
+        expired_oauth("replacement"),
+        &accounts[0].identity,
+      )
+      .unwrap();
+  });
+}
+
 #[test]
 fn a_second_refresh_joins_the_first_flight_instead_of_fetching_again() {
   let (oauth, backend, started, answers) = gated_flight();

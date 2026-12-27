@@ -160,27 +160,24 @@ impl AuthStorage {
 
 fn refreshed_entry(
   provider: &str,
+  loaded: &AuthStorageData,
   data: &AuthStorageData,
   credential: serde_json::Value,
-) -> serde_json::Value {
-  let (true, serde_json::Value::Object(object)) =
-    (crate::auth::accounts::keeps_accounts(provider), &credential)
-  else {
-    return credential;
-  };
-  let accounts = data.accounts(provider);
-  if let Some(identity) = accounts.first().map(|first| first.identity.clone()) {
-    crate::auth::accounts::entry_of(&crate::auth::accounts::with_credential(
-      accounts,
-      &identity,
-      object.clone(),
-    ))
-  } else {
-    crate::auth::accounts::entry_of(&[crate::auth::accounts::Account::new(
-      provider,
-      object.clone(),
-    )])
+) -> Option<serde_json::Value> {
+  if !crate::auth::accounts::keeps_accounts(provider) {
+    return (data.get(provider)? == loaded.get(provider)?).then_some(credential);
   }
+  let original = loaded.accounts(provider).into_iter().next()?;
+  let mut accounts = data.accounts(provider);
+  let target = accounts.first_mut()?;
+  if target.identity != original.identity || target.credential != original.credential {
+    return None;
+  }
+  let serde_json::Value::Object(object) = credential else {
+    return None;
+  };
+  target.credential = object;
+  Some(crate::auth::accounts::entry_of(&accounts))
 }
 
 fn read_of(
@@ -247,11 +244,13 @@ impl RefreshIo for DocumentRefresh<'_> {
     stands: &dyn Fn(&Read) -> bool,
   ) -> Result<AuthCredential, RefreshError> {
     let provider = self.provider;
-    let mut stored = credential.clone();
+    let entry = serde_json::to_value(&credential)
+      .map_err(|error| RefreshError::Save(Arc::new(error.into())))?;
+    let mut entry = Some(entry);
+    let mut stored = Ok(credential);
     self
       .storage
       .with_lock(&mut |current| {
-        let mut entry = Some(serde_json::to_value(&credential)?);
         let data = edit_storage_data(current.as_deref(), |data| {
           let peer = Read {
             found: data
@@ -261,13 +260,17 @@ impl RefreshIo for DocumentRefresh<'_> {
           };
           if stands(&peer) {
             if let Stored::Credential(peer) = peer.found {
-              stored = peer;
+              stored = Ok(peer);
               return None;
             }
           }
-          entry.take().map(|entry| {
-            config::Edit::Set(provider.to_string(), refreshed_entry(provider, data, entry))
-          })
+          let Some(value) = refreshed_entry(provider, &self.loaded, data, entry.take()?) else {
+            stored = Err(RefreshError::NotStored {
+              provider: provider.to_owned(),
+            });
+            return None;
+          };
+          Some(config::Edit::Set(provider.to_owned(), value))
         })?;
         let content = data
           .map(|data| serde_json::to_string_pretty(&data.0))
@@ -275,6 +278,6 @@ impl RefreshIo for DocumentRefresh<'_> {
         Ok(((), content))
       })
       .map_err(|error| RefreshError::Save(Arc::new(error)))?;
-    Ok(stored)
+    stored
   }
 }
