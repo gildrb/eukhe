@@ -63,16 +63,14 @@ fn neighbor<T>(
   is_current: impl Fn(&T, &ModelRef) -> bool,
 ) -> Option<usize> {
   let len = items.len();
-  if len < 2 {
-    return None;
+  let index = current.and_then(|id| items.iter().position(|item| is_current(item, id)));
+  match (index, direction) {
+    (None, CycleDirection::Forward) => (!items.is_empty()).then_some(0),
+    (None, CycleDirection::Backward) => len.checked_sub(1),
+    (Some(_), _) if len == 1 => None,
+    (Some(i), CycleDirection::Backward) => Some((i + len - 1) % len),
+    (Some(i), CycleDirection::Forward) => Some((i + 1) % len),
   }
-  let index = current
-    .and_then(|id| items.iter().position(|item| is_current(item, id)))
-    .unwrap_or(0);
-  Some(match direction {
-    CycleDirection::Backward => (index + len - 1) % len,
-    CycleDirection::Forward => (index + 1) % len,
-  })
 }
 
 fn cycle_target(

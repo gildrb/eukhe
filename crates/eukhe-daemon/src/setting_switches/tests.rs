@@ -159,6 +159,35 @@ async fn cycle_model_refuses_models_outside_the_allowlist() {
 }
 
 #[tokio::test]
+async fn cycle_model_enters_scope_at_the_directional_boundary() {
+  let dir = tempfile::tempdir().expect("tempdir");
+  models_fixture(dir.path(), 3);
+  let worker = created_worker(dir.path(), None).await;
+  for direction in ["forward", "backward"] {
+    let state = connection_state(&worker).await;
+    let mut outside = ["mock-1", "mock-2", "mock-3"]
+      .into_iter()
+      .filter(|id| state["model"]["id"] != *id);
+    let first = outside.next().expect("first alternative");
+    let last = outside.next().expect("last alternative");
+    let scoped = json!([
+        { "model": { "provider": "local-inference", "id": first } },
+        { "model": { "provider": "local-inference", "id": last } },
+    ]);
+    let response = worker
+      .dispatch("set_scoped_models", &json!({ "scopedModels": scoped }))
+      .await;
+    assert!(response.success, "scoped fixture: {response:?}");
+    let response = worker
+      .dispatch("cycle_model", &json!({ "direction": direction }))
+      .await;
+    assert!(response.success, "{direction} cycle: {response:?}");
+    let expected = if direction == "forward" { first } else { last };
+    assert_eq!(connection_state(&worker).await["model"]["id"], expected);
+  }
+}
+
+#[tokio::test]
 async fn cycle_model_applies_the_scoped_thinking_level() {
   let dir = tempfile::tempdir().expect("tempdir");
   models_fixture(dir.path(), 2);
@@ -214,6 +243,14 @@ async fn cycle_model_applies_the_scoped_thinking_level() {
   assert!(response.success, "single-model scope: {response:?}");
   let response = worker.dispatch("cycle_model", &json!({})).await;
   assert!(response.success, "single-model cycle: {response:?}");
+  assert_eq!(response.data.expect("cycle data")["model"]["id"], current);
+  assert_eq!(connection_state(&worker).await["model"]["id"], current);
+
+  let response = worker.dispatch("cycle_model", &json!({})).await;
+  assert!(
+    response.success,
+    "already in single-model scope: {response:?}"
+  );
   assert_eq!(response.data, Some(Value::Null));
 }
 
