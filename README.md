@@ -6,7 +6,7 @@ A coding agent can finish a task incorrectly even when every test passes. Eukhe 
 
 Tasks can run unattended within time and cost limits. Eukhe reports what the agent completed, which checks passed and what remains unfinished.
 
-[Install](#install) · [Use](#use) · [Embed](#embedding)
+[Install](#install) | [Use](#use) | [Embed](#embedding)
 
 ## Verification
 
