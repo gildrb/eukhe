@@ -546,6 +546,58 @@ fn rust_daemon_cli_commands_end_to_end() {
 }
 
 #[test]
+fn list_all_allow_offline_uses_only_the_selected_session_directory() {
+  let dir = tempfile::tempdir().expect("temp dir");
+  let socket = dir.path().join("daemon.sock");
+  let agent = dir.path().join("agent");
+  let selected = dir.path().join("selected");
+  let project = dir.path().canonicalize().expect("project");
+  let saved = eukhe::scrub_provider_keys(&mut eukhe::eukhe_command())
+    .current_dir(&project)
+    .env("EUKHE_CODING_AGENT_DIR", &agent)
+    .env("EUKHE_SESSION_DIR", &selected)
+    .env("EUKHE_DAEMON_SOCKET", &socket)
+    .env("EUKHE_FAUX_SCRIPT", r#"{"responses":[{"text":"saved"}]}"#)
+    .args(["--offline", "-p", "history"])
+    .output()
+    .expect("save session");
+  assert!(saved.status.success(), "{}", stderr(&saved));
+
+  let mut command = eukhe::eukhe_command();
+  command
+    .env("EUKHE_CODING_AGENT_DIR", &agent)
+    .env("EUKHE_SESSION_DIR", &selected)
+    .args(["list", "--all", "--json", "--socket"])
+    .arg(&socket);
+  let strict = command.output().expect("strict list");
+  assert_eq!(strict.status.code(), Some(1));
+  assert_eq!(stdout(&strict), "");
+  command.arg("--allow-offline");
+  let list = |command: &mut Command| -> Value {
+    let output = command.output().expect("list");
+    assert!(output.status.success(), "{}", stderr(&output));
+    serde_json::from_slice(&output.stdout).expect("JSON list")
+  };
+  let offline = list(&mut command);
+  let row = &offline["sessions"][0];
+  let id = row["sessionId"].as_str().expect("session id");
+  assert_ne!(id, "");
+  assert_eq!(row["firstMessage"], "history");
+  assert_eq!(row["sessionFile"], json!(selected.join(id)));
+  assert_eq!(row["cwd"], json!(project));
+  assert_eq!(row["isSessionActive"], false);
+  assert!(!socket.exists());
+  drop(std::os::unix::net::UnixListener::bind(&socket).expect("stale socket"));
+  assert_eq!(list(&mut command), offline);
+  command.env("EUKHE_SESSION_DIR", agent.join("sessions"));
+  assert_eq!(list(&mut command), json!({"sessions": []}));
+  std::fs::remove_file(&socket).expect("remove stale socket");
+  let _daemon = spawn_daemon(&daemon_binary(), &socket, &agent);
+  command.env("EUKHE_SESSION_DIR", selected);
+  assert_eq!(list(&mut command), offline);
+}
+
+#[test]
 fn cli_connect_error_matches_ts_golden() {
   let dir = tempfile::TempDir::new().expect("temp dir");
   let agent_dir = dir.path().join("agent");

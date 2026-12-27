@@ -29,6 +29,7 @@ use crate::public_command::usage_error;
 struct ParsedDaemonCommand {
   socket_path: PathBuf,
   json: bool,
+  allow_offline: bool,
   positionals: Vec<String>,
   help: bool,
 }
@@ -56,9 +57,12 @@ pub(crate) fn run_daemon_command(command: &str, args: &[String]) -> Result<Optio
   }
   let args = &parsed.positionals;
   let json = parsed.json;
-  let result = Daemon::connect(&parsed.socket_path).and_then(|mut client| {
+  let result = Daemon::connect(&parsed.socket_path, parsed.allow_offline).and_then(|client| {
+    let Some(mut client) = client else {
+      return run_list(None, command, &parsed);
+    };
     if matches!(command, "list" | "sessions") {
-      return run_list(&mut client, command, args, json);
+      return run_list(Some(&mut client), command, &parsed);
     }
     let Some(&(_, handler)) = DAEMON_HANDLERS.iter().find(|(name, _)| *name == command) else {
       bail!("Unknown daemon command: {command}");
@@ -84,16 +88,32 @@ struct Daemon {
 }
 
 impl Daemon {
-  fn connect(socket_path: &Path) -> Result<Self> {
+  fn connect(socket_path: &Path, allow_offline: bool) -> Result<Option<Self>> {
+    use std::io::ErrorKind;
+
     let runtime = crate::public_command::current_thread_runtime()?;
-    let (client, events) = runtime
-      .block_on(DaemonClient::connect_probe(socket_path, HELLO_TIMEOUT_MS))
-      .map_err(|error| connect_error(error, socket_path))?;
-    Ok(Self {
+    let probe = runtime.block_on(DaemonClient::connect_probe(socket_path, HELLO_TIMEOUT_MS));
+    let (client, events) = match probe {
+      Ok(connection) => connection,
+      Err(error)
+        if allow_offline
+          && is_connect_failure(&error)
+          && matches!(
+            error
+              .downcast_ref::<std::io::Error>()
+              .map(std::io::Error::kind),
+            Some(ErrorKind::NotFound | ErrorKind::ConnectionRefused)
+          ) =>
+      {
+        return Ok(None);
+      }
+      Err(error) => return Err(connect_error(error, socket_path)),
+    };
+    Ok(Some(Self {
       runtime,
       client,
       events,
-    })
+    }))
   }
 
   fn request(&mut self, command: DaemonCommand) -> Result<DaemonResponse> {
@@ -243,6 +263,7 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
   let mut parsed = ParsedDaemonCommand {
     socket_path: eukhe_client::paths::resolve_daemon_socket_path(None),
     json: false,
+    allow_offline: false,
     positionals: Vec::new(),
     help: false,
   };
@@ -267,6 +288,7 @@ fn parse_daemon_command(command: &str, args: &[String]) -> Result<ParsedDaemonCo
         parsed.socket_path = normalize_socket_path(value);
       }
       "--json" => parsed.json = true,
+      "--allow-offline" if command == "list" => parsed.allow_offline = true,
       _ => parsed.positionals.push(arg.clone()),
     }
   }
@@ -295,7 +317,12 @@ fn require_active_session_id(args: &[String]) -> Result<String> {
   Ok(id)
 }
 
-fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> Result<()> {
+fn run_list(
+  client: Option<&mut Daemon>,
+  command: &str,
+  parsed: &ParsedDaemonCommand,
+) -> Result<()> {
+  let args = &parsed.positionals;
   if let Some(arg) = args
     .iter()
     .find(|arg| !matches!(arg.as_str(), "-a" | "--all"))
@@ -303,8 +330,28 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
     return Err(usage_error(format!("Unknown {command} option: {arg}")));
   }
   let all = !args.is_empty();
-  let data = client.data(list_command(Some(all)))?;
-  if json {
+  if parsed.allow_offline && !all {
+    return Err(usage_error("--allow-offline requires --all"));
+  }
+  let data = if let Some(client) = client {
+    let session_dir = if parsed.allow_offline {
+      std::env::var(eukhe_daemon::paths::SESSION_DIR_ENV)
+        .ok()
+        .filter(|dir| !dir.is_empty())
+        .map(|dir| {
+          let path = std::path::absolute(eukhe_daemon::paths::expand_tilde(&dir)?)?;
+          Ok::<_, anyhow::Error>(path.to_string_lossy().into_owned())
+        })
+        .transpose()?
+    } else {
+      None
+    };
+    client.data(scoped_list_command(Some(all), session_dir))?
+  } else {
+    let dir = eukhe_daemon::paths::sessions_dir(&eukhe_daemon::paths::agent_dir()?)?;
+    eukhe_daemon::supervisor::saved_root_session_list(&std::path::absolute(dir)?)
+  };
+  if parsed.json {
     if command == "list" {
       return print_json(&data);
     }
@@ -337,11 +384,15 @@ fn run_list(client: &mut Daemon, command: &str, args: &[String], json: bool) -> 
 }
 
 pub(crate) fn list_command(all: Option<bool>) -> DaemonCommand {
+  scoped_list_command(all, None)
+}
+
+fn scoped_list_command(all: Option<bool>, session_dir: Option<String>) -> DaemonCommand {
   DaemonCommand::List {
     id: None,
     all,
     cwd: None,
-    session_dir: None,
+    session_dir,
     include_client_owned: None,
     rest: serde_json::Map::new(),
   }

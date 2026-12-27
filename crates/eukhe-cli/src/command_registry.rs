@@ -61,11 +61,12 @@ pub const COMMAND_SPECS: &[CommandSpec] = &[
     CommandSpec::new(&["agents"], "agents", "Search and open sessions"),
     CommandSpec::new(
         &["list"],
-        "list [--all] [--json]",
+        "list [--all [--allow-offline]] [--json]",
         "List agents",
     )
     .options(&[
         "-a, --all  Include saved agents",
+        "--allow-offline  With --all, show locally saved agents if the daemon is not running",
         "--json      Print JSON",
     ]),
     CommandSpec::new(

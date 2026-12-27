@@ -36,14 +36,22 @@ pub(super) fn list_response(
   command: &str,
   rows: Result<Vec<Value>>,
 ) -> DaemonResponse {
-  let data = rows.map(|rows| {
-    Some(Value::Object(
-      [("sessions".to_owned(), Value::Array(rows))]
-        .into_iter()
-        .collect(),
-    ))
-  });
+  let data = rows.map(list_data).map(Some);
   crate::protocol::result_response(Some(command_id), command, data)
+}
+
+fn list_data(rows: Vec<Value>) -> Value {
+  Value::Object(
+    [("sessions".to_owned(), Value::Array(rows))]
+      .into_iter()
+      .collect(),
+  )
+}
+
+#[must_use]
+pub fn saved_root_session_list(dir: &Path) -> Value {
+  let sessions = crate::session_store::list_sessions(dir);
+  list_data(sessions.iter().map(saved_session_summary).collect())
 }
 
 async fn run_scan<T: Send + 'static>(scan: impl FnOnce() -> T + Send + 'static) -> Result<T> {

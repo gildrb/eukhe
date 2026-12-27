@@ -31,6 +31,7 @@ mod tests;
 
 pub(crate) use options::ClientRouting;
 pub use options::SupervisorOptions;
+pub use sessions::saved_root_session_list;
 
 pub(crate) use clients::client_command_payload;
 

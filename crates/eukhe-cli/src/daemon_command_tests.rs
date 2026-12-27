@@ -111,7 +111,7 @@ fn send_args_match_ts_usage_rules() {
 fn connect_error_matches_node_text() {
   let dir = tempfile::TempDir::new().unwrap();
   let socket = dir.path().join("missing.sock");
-  let error = Daemon::connect(&socket).err().unwrap();
+  let error = Daemon::connect(&socket, false).err().unwrap();
   assert_eq!(
             error.to_string(),
             format!(
@@ -139,7 +139,7 @@ fn socket_close_reports_daemon_closing_reason() {
       .read_line(&mut request)
       .unwrap();
   });
-  let mut daemon = Daemon::connect(&socket).unwrap();
+  let mut daemon = Daemon::connect(&socket, false).unwrap().unwrap();
   let error = daemon.request(list_command(Some(false))).unwrap_err();
   assert_eq!(
     error.to_string(),
