@@ -1,7 +1,3 @@
-use base64::alphabet;
-use base64::engine::general_purpose::{GeneralPurpose, GeneralPurposeConfig};
-use base64::engine::DecodePaddingMode;
-use base64::Engine as _;
 use eukhe_types::pi_ai::IndexMap;
 use eukhe_types::pi_ai::{
   JsonObject, JsonValue, Model, ModelThinkingLevel, ProviderHeaders, TranscriptContext,
@@ -196,12 +192,6 @@ pub(crate) fn resolve_codex_websocket_url(base_url: Option<&str>) -> Result<Stri
 pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
   let failed = || ErrorObject::new("Failed to extract accountId from token").thrown();
   let payload = crate::auth::oauth::jwt_payload(token).ok_or_else(failed)?;
-  let engine = GeneralPurpose::new(
-    &alphabet::STANDARD,
-    GeneralPurposeConfig::new()
-      .with_decode_padding_mode(DecodePaddingMode::Indifferent)
-      .with_decode_allow_trailing_bits(true),
-  );
   let compact;
   let encoded = if payload.bytes().any(|byte| byte.is_ascii_whitespace()) {
     compact = payload
@@ -212,12 +202,7 @@ pub(crate) fn extract_account_id(token: &str) -> Result<String, Thrown> {
   } else {
     payload.as_bytes()
   };
-  let Ok(bytes) = engine.decode(encoded) else {
-    return Err(::core::convert::Into::into(failed()));
-  };
-  // `atob` yields a binary string: one Latin-1 char per byte.
-  let text: String = bytes.iter().map(|&byte| char::from(byte)).collect();
-  let payload: JsonValue = serde_json::from_str(&text).map_err(|_| failed())?;
+  let payload = crate::auth::oauth::decode_claims(encoded, true).ok_or_else(failed)?;
   let account_id = payload
     .get(JWT_CLAIM_PATH)
     .and_then(|claim| claim.get("chatgpt_account_id"))

@@ -27,6 +27,27 @@ fn create_access_token(account_id: &str) -> String {
   format!("{header}.{payload}.signature")
 }
 
+#[test]
+fn url_safe_claims_preserve_the_account_for_login_and_requests() {
+  let claims = json!({
+    "https://api.openai.com/auth": { "chatgpt_account_id": "workspace-1" },
+    "name": "Zoë???>>>"
+  });
+  let encoded = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims.to_string());
+  assert!(encoded.contains(['-', '_']));
+  let token = format!("header.{encoded}.signature");
+  assert_eq!(
+    super::get_account_id(&token).as_deref(),
+    Some("workspace-1")
+  );
+  assert_eq!(
+    crate::api::openai_codex_responses::extract_account_id(&token)
+      .ok()
+      .as_deref(),
+    Some("workspace-1")
+  );
+}
+
 fn json_response(body: &serde_json::Value, status: u16) -> FetchResponse {
   FetchResponse::json_response(body, status)
 }

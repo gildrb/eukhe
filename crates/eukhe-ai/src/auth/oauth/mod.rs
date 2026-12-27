@@ -167,16 +167,27 @@ pub(crate) fn jwt_payload(token: &str) -> Option<&str> {
 }
 
 pub(crate) fn decode_jwt_payload(token: &str) -> Option<serde_json::Value> {
+  decode_claims(jwt_payload(token)?.as_bytes(), false)
+}
+
+pub(crate) fn decode_claims(
+  encoded: &[u8],
+  allow_trailing_bits: bool,
+) -> Option<serde_json::Value> {
+  use base64::alphabet::{STANDARD, URL_SAFE};
   use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
   use base64::Engine as _;
 
-  const FORGIVING: GeneralPurpose = GeneralPurpose::new(
-    &base64::alphabet::STANDARD,
-    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
-  );
-  let bytes = FORGIVING.decode(jwt_payload(token)?).ok()?;
-  let decoded: String = bytes.iter().map(|&byte| char::from(byte)).collect();
-  serde_json::from_str(&decoded).ok()
+  let alphabet = if encoded.iter().any(|byte| matches!(byte, b'-' | b'_')) {
+    &URL_SAFE
+  } else {
+    &STANDARD
+  };
+  let config = GeneralPurposeConfig::new()
+    .with_decode_padding_mode(DecodePaddingMode::Indifferent)
+    .with_decode_allow_trailing_bits(allow_trailing_bits);
+  let bytes = GeneralPurpose::new(alphabet, config).decode(encoded).ok()?;
+  serde_json::from_slice(&bytes).ok()
 }
 
 pub(crate) fn trusted_http_url(value: Option<&serde_json::Value>) -> Option<String> {
