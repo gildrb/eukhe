@@ -1,23 +1,21 @@
 mod ffi;
 mod menus;
+mod proxies;
 mod text;
 
+use std::future::Future;
 use std::hash::{DefaultHasher, Hash, Hasher};
 use std::time::Duration;
 
-use atspi::proxy::accessible::AccessibleProxyBlocking;
-use atspi::proxy::action::ActionProxyBlocking;
-use atspi::proxy::application::ApplicationProxyBlocking;
-use atspi::proxy::bus::BusProxyBlocking;
-use atspi::proxy::component::ComponentProxyBlocking;
-use atspi::proxy::editable_text::EditableTextProxyBlocking;
-use atspi::proxy::text::TextProxyBlocking;
-use atspi::proxy::value::ValueProxyBlocking;
-use atspi::{CoordType, Interface, InterfaceSet, ObjectRefOwned, Role, State, StateSet};
-use zbus::blocking::Connection;
+use atspi::{CoordType, Interface, InterfaceSet, Role, State, StateSet};
 use zbus::names::{BusName, UniqueName};
 use zbus::proxy::CacheProperties;
-use zbus::zvariant::ObjectPath;
+use zbus::{block_on, Connection, ObjectPath};
+
+use self::proxies::{
+  AccessibleProxy, ActionProxy, ApplicationProxy, BusProxy, ComponentProxy, EditableTextProxy,
+  TextProxy, ValueProxy,
+};
 
 use crate::ax::{
   Availability, AxProps, Completeness, Identity, Liveness, Role as AxRole, Selection, Settable,
@@ -37,23 +35,11 @@ const MAX_ACTIONS: i32 = 256;
 const MAX_TEXT: i32 = 65_536;
 const SEARCH_NODES: usize = 4096;
 const SEARCH_DEPTH: usize = 64;
-const NULL_PATH: &str = "/org/a11y/atspi/null";
 
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub(crate) struct AxHandle {
   bus: UniqueName<'static>,
   path: ObjectPath<'static>,
-}
-
-impl AxHandle {
-  fn of(object: &ObjectRefOwned) -> Option<Self> {
-    let bus = object.name()?;
-    let path = object.path();
-    (path.as_str() != NULL_PATH).then(|| Self {
-      bus: bus.to_owned(),
-      path: path.to_owned(),
-    })
-  }
 }
 
 enum BusFailure {
@@ -74,14 +60,7 @@ fn fdo_gone(error: &zbus::fdo::Error) -> bool {
 
 impl From<zbus::Error> for BusFailure {
   fn from(error: zbus::Error) -> Self {
-    const GONE: [&str; 4] = [
-      "org.freedesktop.DBus.Error.UnknownObject",
-      "org.freedesktop.DBus.Error.ServiceUnknown",
-      "org.freedesktop.DBus.Error.NameHasNoOwner",
-      "org.freedesktop.DBus.Error.UnknownMethod",
-    ];
     match &error {
-      zbus::Error::MethodError(name, ..) if GONE.contains(&name.as_str()) => Self::Gone,
       zbus::Error::FDO(fdo) if fdo_gone(fdo) => Self::Gone,
       zbus::Error::InputOutput(io) if io.kind() == std::io::ErrorKind::TimedOut => Self::Silent,
       _ => Self::Other(error.to_string().into()),
@@ -101,8 +80,8 @@ impl From<BusFailure> for Error {
   }
 }
 
-fn read<T>(result: zbus::Result<T>) -> Result<T, Error> {
-  result.map_err(|error| ffi::failure(error).into())
+fn read<T>(request: impl Future<Output = zbus::Result<T>>) -> Result<T, Error> {
+  block_on(request).map_err(|error| ffi::failure(error).into())
 }
 
 fn refused(detail: impl Into<Detail>) -> Error {
@@ -159,56 +138,63 @@ pub(super) struct A11y {
 
 impl A11y {
   fn connect(x_address: Option<&str>) -> Result<Self, BusFailure> {
-    let address = if let Some(address) = x_address {
-      address.to_owned()
-    } else {
-      let session = Connection::session()?;
-      BusProxyBlocking::new(&session)?.get_address()?
-    };
-    let conn = zbus::blocking::connection::Builder::address(address.as_str())?
-      .method_timeout(REPLY_TIMEOUT)
-      .build()?;
-    Ok(Self { conn })
+    block_on(async {
+      let address = if let Some(address) = x_address {
+        address.to_owned()
+      } else {
+        let session = Connection::session().await?;
+        BusProxy::new(&session).await?.get_address().await?
+      };
+      let conn = zbus::connection::Builder::address(address.as_str())
+        .method_timeout(REPLY_TIMEOUT)
+        .build()
+        .await?;
+      Ok(Self { conn })
+    })
   }
 
-  fn proxy<'a, P>(&'a self, handle: &AxHandle) -> zbus::Result<P>
+  async fn proxy<'a, P>(&self, handle: &'a AxHandle) -> zbus::Result<P>
   where
     P: zbus::proxy::Defaults + From<zbus::Proxy<'a>>,
   {
-    zbus::blocking::proxy::Builder::<P>::new(&self.conn)
-      .destination(BusName::from(handle.bus.clone()))?
-      .path(handle.path.clone())?
+    zbus::proxy::Builder::<P>::new(&self.conn)
+      .destination(BusName::from(handle.bus.as_ref()))
+      .path(handle.path.as_ref())
       .cache_properties(CacheProperties::No)
       .build()
+      .await
   }
 
-  fn accessible(&self, handle: &AxHandle) -> Result<AccessibleProxyBlocking<'_>, Error> {
+  fn accessible<'a>(&self, handle: &'a AxHandle) -> Result<AccessibleProxy<'a>, Error> {
     read(self.proxy(handle))
   }
 
   fn applications(&self) -> Result<Vec<AxHandle>, Error> {
     let unanswered =
       |error: zbus::Error| refused(format!("the AT-SPI registry did not answer: {error}"));
-    let registry = zbus::blocking::proxy::Builder::<AccessibleProxyBlocking<'_>>::new(&self.conn)
-      .destination("org.a11y.atspi.Registry")
-      .and_then(|builder| builder.path("/org/a11y/atspi/accessible/root"))
-      .map(|builder| builder.cache_properties(CacheProperties::No))
-      .and_then(zbus::blocking::proxy::Builder::build)
-      .map_err(unanswered)?;
-    Ok(
-      registry
-        .get_children()
-        .map_err(unanswered)?
-        .iter()
-        .filter_map(AxHandle::of)
-        .collect(),
-    )
+    block_on(async {
+      let registry = AccessibleProxy::builder(&self.conn)
+        .destination("org.a11y.atspi.Registry")
+        .path("/org/a11y/atspi/accessible/root")
+        .cache_properties(CacheProperties::No)
+        .build()
+        .await
+        .map_err(unanswered)?;
+      Ok(
+        registry
+          .get_children()
+          .await
+          .map_err(unanswered)?
+          .into_iter()
+          .filter_map(|object| object.0)
+          .collect(),
+      )
+    })
   }
 
   fn pid_of(&self, bus: &UniqueName<'_>) -> Result<Pid, Error> {
-    let daemon = read(zbus::blocking::fdo::DBusProxy::new(&self.conn))?;
-    daemon
-      .get_connection_unix_process_id(BusName::from(bus.as_ref()))
+    let daemon = read(zbus::fdo::DBusProxy::new(&self.conn))?;
+    block_on(daemon.get_connection_unix_process_id(BusName::from(bus.as_ref())))
       .map(Pid)
       .map_err(|error| ffi::failure(error.into()).into())
   }
@@ -217,13 +203,13 @@ impl A11y {
     let children = read(self.accessible(app)?.get_children())?;
     Ok(
       children
-        .iter()
-        .filter_map(AxHandle::of)
+        .into_iter()
+        .filter_map(|object| object.0)
         .filter(|child| {
           self
             .accessible(child)
             .ok()
-            .and_then(|proxy| proxy.get_role().ok())
+            .and_then(|proxy| block_on(proxy.get_role()).ok())
             .is_some_and(|role| top_level(role, Parent::Application))
         })
         .collect(),
@@ -273,8 +259,8 @@ impl A11y {
   }
 
   fn extents(&self, handle: &AxHandle) -> Result<ElementBounds, Error> {
-    let component: ComponentProxyBlocking<'_> = read(self.proxy(handle))?;
-    let (x, y, width, height) = read(component.get_extents(CoordType::Screen))?;
+    let component: ComponentProxy<'_> = read(self.proxy(handle))?;
+    let (x, y, width, height) = read(component.get_extents(CoordType::Screen as u32))?;
     Ok(ElementBounds {
       x: f64::from(x),
       y: f64::from(y),
@@ -290,18 +276,20 @@ impl A11y {
     children: Option<u32>,
   ) -> Result<(AxProps, Vec<AxHandle>), Error> {
     let proxy = self.accessible(handle)?;
-    let native_role = proxy.get_role_name().map_err(ffi::failure);
+    let native_role = block_on(proxy.get_role_name()).map_err(ffi::failure);
     if let Err(BusFailure::Gone) = native_role {
       return Err(Error::Refused(Refusal::Vanished));
     }
-    let state = ffi::state(proxy.get_state());
+    let state = block_on(proxy.get_state()).ok();
     if state.is_some_and(|states| states.contains(State::Defunct)) {
       return Err(Error::Refused(Refusal::Vanished));
     }
-    let title = ffi::state(proxy.name());
-    let description = ffi::state(proxy.description());
-    let interfaces = ffi::state(proxy.get_interfaces());
-    let count = ffi::state(proxy.child_count()).map(|count| u32::try_from(count).unwrap_or(0));
+    let title = block_on(proxy.name()).ok();
+    let description = block_on(proxy.description()).ok();
+    let interfaces = block_on(proxy.get_interfaces()).ok();
+    let count = block_on(proxy.child_count())
+      .ok()
+      .map(|count| u32::try_from(count).unwrap_or(0));
     let has = |interface| interfaces.is_none_or(|set: InterfaceSet| set.contains(interface));
     let value = if has(Interface::Text) {
       self.text(handle).ok()
@@ -352,7 +340,7 @@ impl A11y {
   }
 
   fn action_names(&self, handle: &AxHandle) -> Result<Vec<String>, Error> {
-    let action: ActionProxyBlocking<'_> = read(self.proxy(handle))?;
+    let action: ActionProxy<'_> = read(self.proxy(handle))?;
     let count = read(action.n_actions())?.clamp(0, MAX_ACTIONS);
     (0..count)
       .map(|index| read(action.get_name(index)))
@@ -360,13 +348,13 @@ impl A11y {
   }
 
   pub(super) fn text(&self, handle: &AxHandle) -> Result<String, Error> {
-    let text: TextProxyBlocking<'_> = read(self.proxy(handle))?;
+    let text: TextProxy<'_> = read(self.proxy(handle))?;
     let count = read(text.character_count())?.clamp(0, MAX_TEXT);
     read(text.get_text(0, count))
   }
 
   fn number(&self, handle: &AxHandle) -> Result<f64, Error> {
-    let value: ValueProxyBlocking<'_> = read(self.proxy(handle))?;
+    let value: ValueProxy<'_> = read(self.proxy(handle))?;
     read(value.current_value())
   }
 
@@ -394,19 +382,16 @@ impl A11y {
         return None;
       }
       let proxy = self.accessible(&handle).ok()?;
-      if proxy
-        .get_state()
-        .is_ok_and(|states| states.contains(State::Focused))
-      {
+      if block_on(proxy.get_state()).is_ok_and(|states| states.contains(State::Focused)) {
         return Some(handle);
       }
       if depth < SEARCH_DEPTH {
-        let children = proxy.get_children().unwrap_or_default();
+        let children = block_on(proxy.get_children()).unwrap_or_default();
         pending.extend(
           children
-            .iter()
+            .into_iter()
             .rev()
-            .filter_map(AxHandle::of)
+            .filter_map(|object| object.0)
             .map(|child| (child, depth + 1)),
         );
       }
@@ -418,7 +403,10 @@ impl A11y {
     let Ok(proxy) = self.accessible(handle) else {
       return Settable::Unknown;
     };
-    let (Ok(interfaces), Ok(states)) = (proxy.get_interfaces(), proxy.get_state()) else {
+    let (Ok(interfaces), Ok(states)) = (
+      block_on(proxy.get_interfaces()),
+      block_on(proxy.get_state()),
+    ) else {
       return Settable::Unknown;
     };
     let editable = interfaces.contains(Interface::EditableText) && states.contains(State::Editable);
@@ -454,10 +442,10 @@ impl A11y {
   }
 
   fn do_action(&self, handle: &AxHandle, index: i32, delivery: &Delivery<'_>) -> Result<(), Error> {
-    let action: ActionProxyBlocking<'_> = read(self.proxy(handle))?;
+    let action: ActionProxy<'_> = read(self.proxy(handle))?;
     delivery.before_press(Sent::Nothing)?;
     ffi::accepted(
-      action.do_action(index),
+      block_on(action.do_action(index)),
       "the application refused the action",
     )
   }
@@ -471,18 +459,15 @@ impl A11y {
     let proxy = self.accessible(handle)?;
     let interfaces = read(proxy.get_interfaces())?;
     if interfaces.contains(Interface::EditableText) {
-      let field = if proxy
-        .get_role()
-        .is_ok_and(|role| role != Role::PasswordText)
-      {
+      let field = if block_on(proxy.get_role()).is_ok_and(|role| role != Role::PasswordText) {
         crate::ax::FieldKind::Plain
       } else {
         crate::ax::FieldKind::Secure
       };
-      let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
+      let editable: EditableTextProxy<'_> = read(self.proxy(handle))?;
       delivery.before_press(Sent::Nothing)?;
       ffi::accepted(
-        editable.set_text_contents(value),
+        block_on(editable.set_text_contents(value)),
         "the application refused the text",
       )?;
       return Ok(ValueReadback {
@@ -495,12 +480,11 @@ impl A11y {
         .trim()
         .parse()
         .map_err(|_| refused("the element holds a number, and the value is not one"))?;
-      let control: ValueProxyBlocking<'_> = read(self.proxy(handle))?;
+      let control: ValueProxy<'_> = read(self.proxy(handle))?;
       delivery.before_press(Sent::Nothing)?;
-      control
-        .set_current_value(number)
+      block_on(control.set_current_value(number))
         .map_err(|error| ffi::after_request(ffi::failure(error)))?;
-      let actual = control.current_value().ok().map(|actual| {
+      let actual = block_on(control.current_value()).ok().map(|actual| {
         if (actual - number).abs() <= number.abs().max(1.0) * f64::from(f32::EPSILON) {
           value.to_owned()
         } else {
@@ -525,17 +509,16 @@ impl A11y {
     if !interfaces.contains(Interface::EditableText) {
       return Ok(TextRoute::Absent);
     }
-    let caret: TextProxyBlocking<'_> = read(self.proxy(handle))?;
+    let caret: TextProxy<'_> = read(self.proxy(handle))?;
     let at = read(caret.caret_offset())?.max(0);
     let Ok(length) = i32::try_from(text.chars().count()) else {
       return Err(::core::convert::Into::into(refused(
         "the text is too long for one insert",
       )));
     };
-    let editable: EditableTextProxyBlocking<'_> = read(self.proxy(handle))?;
+    let editable: EditableTextProxy<'_> = read(self.proxy(handle))?;
     delivery.before_press(Sent::Nothing)?;
-    editable
-      .insert_text(at, text, length)
+    block_on(editable.insert_text(at, text, length))
       .map_err(|error| ffi::after_request(ffi::failure(error)))
       .map(|inserted| {
         if inserted {
@@ -547,9 +530,8 @@ impl A11y {
   }
 
   pub(super) fn grab_focus(&self, handle: &AxHandle) -> Result<(), Error> {
-    let component: ComponentProxyBlocking<'_> = read(self.proxy(handle))?;
-    component
-      .grab_focus()
+    let component: ComponentProxy<'_> = read(self.proxy(handle))?;
+    block_on(component.grab_focus())
       .map_err(|error| ffi::after_request(ffi::failure(error)))
       .and_then(|focused| {
         focused
@@ -561,14 +543,14 @@ impl A11y {
   pub(super) fn key_focus(&self, handle: &AxHandle) -> Result<KeyFocus, Error> {
     let proxy = self.accessible(handle)?;
     let (states, app) = (read(proxy.get_state())?, read(proxy.get_application())?);
-    let Some(app) = AxHandle::of(&app) else {
+    let Some(app) = app.0 else {
       return Err(::core::convert::Into::into(refused(
         "the element names no application",
       )));
     };
-    let application: ApplicationProxyBlocking<'_> = read(self.proxy(&app))?;
-    let toolkit = application.toolkit_name().unwrap_or_default();
-    let version = application.version().unwrap_or_default();
+    let application: ApplicationProxy<'_> = read(self.proxy(&app))?;
+    let toolkit = block_on(application.toolkit_name()).unwrap_or_default();
+    let version = block_on(application.version()).unwrap_or_default();
     if toolkit.eq_ignore_ascii_case("gtk") && version.starts_with("3.") {
       let focus = if states.contains(State::Focused) {
         Focus::Focused
@@ -585,10 +567,7 @@ impl A11y {
     let mut current = handle.clone();
     for _ in 0..SEARCH_DEPTH {
       let proxy = self.accessible(&current)?;
-      let (role, parent) = (
-        read(proxy.get_role())?,
-        AxHandle::of(&read(proxy.parent())?),
-      );
+      let (role, parent) = (read(proxy.get_role())?, read(proxy.parent())?.0);
       let parent_role = parent.as_ref().map_or(Ok(Role::Invalid), |parent| {
         read(self.accessible(parent)?.get_role())
       })?;
@@ -623,15 +602,15 @@ impl A11y {
         "the range runs past the element's text",
       )));
     };
-    let text: TextProxyBlocking<'_> = read(self.proxy(handle))?;
+    let text: TextProxy<'_> = read(self.proxy(handle))?;
     let selections = read(text.get_n_selections())?;
     delivery.before_press(Sent::Nothing)?;
     let applied = if start == end {
-      text.set_caret_offset(start)
+      block_on(text.set_caret_offset(start))
     } else if selections > 0 {
-      text.set_selection(0, start, end)
+      block_on(text.set_selection(0, start, end))
     } else {
-      text.add_selection(start, end)
+      block_on(text.add_selection(start, end))
     };
     ffi::accepted(applied, "the application refused the selection")?;
     let unconfirmed = |detail: &'static str| {
@@ -644,13 +623,12 @@ impl A11y {
         "the selection was set, but the text could not be read back",
       )));
     };
-    let selected = text.get_n_selections().is_ok_and(|count| count > 0);
+    let selected = block_on(text.get_n_selections()).is_ok_and(|count| count > 0);
     let (start, end) = if selected {
-      text
-        .get_selection(0)
+      block_on(text.get_selection(0))
         .map_err(|_| unconfirmed("the selection was set, but could not be read back"))?
     } else {
-      let Ok(caret) = text.caret_offset() else {
+      let Ok(caret) = block_on(text.caret_offset()) else {
         return Err(::core::convert::Into::into(unconfirmed(
           "the caret was set, but could not be read back",
         )));
@@ -761,7 +739,7 @@ fn activation<S: AsRef<str>>(names: &[S], toggle: Toggle) -> Option<i32> {
 }
 
 fn children_of(
-  proxy: &AccessibleProxyBlocking<'_>,
+  proxy: &AccessibleProxy<'_>,
   count: Option<u32>,
   limit: u32,
 ) -> Result<Vec<AxHandle>, Error> {
@@ -770,13 +748,13 @@ fn children_of(
     return (0..limit)
       .filter_map(|index| i32::try_from(index).ok())
       .map(|index| read(proxy.get_child_at_index(index)))
-      .filter_map(|child| child.map(|child| AxHandle::of(&child)).transpose())
+      .filter_map(|child| child.map(|child| child.0).transpose())
       .collect();
   }
   Ok(
     read(proxy.get_children())?
-      .iter()
-      .filter_map(AxHandle::of)
+      .into_iter()
+      .filter_map(|object| object.0)
       .collect(),
   )
 }

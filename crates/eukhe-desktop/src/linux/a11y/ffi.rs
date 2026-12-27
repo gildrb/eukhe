@@ -5,10 +5,6 @@ pub(super) fn failure(error: zbus::Error) -> BusFailure {
   BusFailure::from(error)
 }
 
-pub(super) fn state<T>(result: zbus::Result<T>) -> Option<T> {
-  result.map_err(failure).ok()
-}
-
 pub(super) fn accepted(
   result: zbus::Result<bool>,
   declined: impl Into<Detail>,

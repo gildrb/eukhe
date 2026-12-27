@@ -1,6 +1,7 @@
-use atspi::proxy::action::ActionProxyBlocking;
 use atspi::State;
+use zbus::block_on;
 
+use super::proxies::ActionProxy;
 use super::{ffi, read, refused, A11y, AxHandle};
 use crate::ax::Availability;
 use crate::backend::Delivery;
@@ -57,7 +58,7 @@ pub(in crate::linux) fn menu_press(
 ) -> Result<(), Error> {
   let (item, object) = resolve(a11y, root, path)?;
   menus::require_command(&item)?;
-  let action: ActionProxyBlocking<'_> = read(a11y.proxy(&object))?;
+  let action: ActionProxy<'_> = read(a11y.proxy(&object))?;
   let names = a11y.action_names(&object)?;
   let Some(index) = command_index(names.iter().map(String::as_str)) else {
     return Err(::core::convert::Into::into(refused(
@@ -66,7 +67,7 @@ pub(in crate::linux) fn menu_press(
   };
   delivery.before_press(Sent::Nothing)?;
   ffi::accepted(
-    action.do_action(index),
+    block_on(action.do_action(index)),
     "the application refused the menu command",
   )
 }
@@ -94,20 +95,18 @@ fn menu_children(a11y: &A11y, object: &AxHandle) -> Result<Vec<AxHandle>, Error>
     return Err(refused("the menu has more items than one read takes"));
   }
   children
-    .iter()
+    .into_iter()
     .map(|child| {
-      let Some(child) =
-        AxHandle::of(child).filter(|child| child != object && child.bus == object.bus)
+      let Some(child) = child
+        .0
+        .filter(|child| child != object && child.bus == object.bus)
       else {
         return Err(::core::convert::Into::into(refused(
           "a menu child belongs to another application",
         )));
       };
       let parent = read(a11y.accessible(&child)?.parent())?;
-      if AxHandle::of(&parent)
-        .as_ref()
-        .is_some_and(|parent| parent == object)
-      {
+      if parent.0.as_ref() == Some(object) {
         Ok(child)
       } else {
         Err(refused("a menu child names another parent"))
@@ -184,7 +183,7 @@ fn level(
         let child_role = read(a11y.accessible(&child)?.get_role())?;
         opens |= menu_role(child_role) || submenu_role(child_role);
       }
-      let shortcut = read(a11y.proxy::<ActionProxyBlocking<'_>>(&object))
+      let shortcut = read(a11y.proxy::<ActionProxy<'_>>(&object))
         .and_then(|action| read(action.get_key_binding(0)))
         .ok()
         .and_then(|binding| accelerator(&binding).map(str::to_owned));
