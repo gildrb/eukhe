@@ -33,14 +33,23 @@ mkdir src
 cd src
 tar --no-same-owner -xf -
 init=/tmp/rustup-init
-curl --proto '=https' --tlsv1.2 -fsSL -o "$init" \
-    "https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$TARGET/rustup-init"
+url="https://static.rust-lang.org/rustup/archive/$RUSTUP_VERSION/$TARGET/rustup-init"
+for delay in 1 2 4 8 16 32; do
+    status=0
+    curl --proto '=https' --tlsv1.2 --http1.1 -fsSL --connect-timeout 30 \
+        --speed-time 90 --speed-limit 512 -C - -o "$init" "$url" || status=$?
+    case "$status" in
+        0) break ;;
+        18|28|56) [[ "$delay" -lt 32 ]] || exit "$status"; sleep "$delay" ;;
+        *) exit "$status" ;;
+    esac
+done
 echo "$RUSTUP_INIT_SHA256  $init" | sha256sum -c -
 chmod +x "$init"
 "$init" -y --no-modify-path --profile minimal --default-toolchain none
 rustup toolchain install --no-self-update
 rustup target add "$TARGET"
-cargo fetch --locked --target "$TARGET"
+CARGO_HTTP_MULTIPLEXING=false CARGO_HTTP_TIMEOUT=600 cargo fetch --locked --target "$TARGET"
 """
 )
 
