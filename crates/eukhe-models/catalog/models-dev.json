@@ -22784,9 +22784,9 @@
    },
    "google/gemma-4-26B-A4B-it": {
     "cost": {
-     "cache_read": 0.028125,
-     "input": 0.05625,
-     "output": 0.16875
+     "cache_read": 0.02275,
+     "input": 0.0455,
+     "output": 0.221
     },
     "limit": {
      "context": 262144,
@@ -22805,9 +22805,9 @@
    },
    "google/gemma-4-31B-it": {
     "cost": {
-     "cache_read": 0.025,
-     "input": 0.049,
-     "output": 0.082
+     "cache_read": 0.042,
+     "input": 0.085,
+     "output": 0.142
     },
     "limit": {
      "context": 262144,
@@ -23010,9 +23010,9 @@
    },
    "meta-models/Muse-Glimmer-1.5-30B": {
     "cost": {
-     "cache_read": 0.039,
-     "input": 0.29,
-     "output": 1.2
+     "cache_read": 0.036,
+     "input": 0.27,
+     "output": 1.08
     },
     "limit": {
      "context": 1048576,
@@ -36173,13 +36173,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.0029,
-     "input": 0.098,
-     "output": 0.294
+     "cache_read": 0.0111,
+     "input": 0.04,
+     "output": 0.3
     },
     "limit": {
      "context": 1048576,
-     "output": 393216
+     "output": 384000
     },
     "modalities": {
      "input": [
@@ -37370,9 +37370,9 @@
    },
    "google/gemma-4-31b-it": {
     "cost": {
-     "cache_read": 0.034,
-     "input": 0.069,
-     "output": 0.116
+     "cache_read": 0.042,
+     "input": 0.085,
+     "output": 0.142
     },
     "limit": {
      "context": 262144,
@@ -37621,6 +37621,7 @@
       "type": "toggle"
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "inclusionai/lingsante-3.1-air-vl": {
@@ -37994,13 +37995,13 @@
    },
    "meta/muse-glimmer-1.5": {
     "cost": {
-     "cache_read": 0.039,
-     "input": 0.29,
+     "cache_read": 0.04,
+     "input": 0.3,
      "output": 1.2
     },
     "limit": {
      "context": 1048576,
-     "output": 65536
+     "output": 1048576
     },
     "modalities": {
      "input": [
@@ -42469,9 +42470,8 @@
    },
    "qwen/qwen4-35b-a3b": {
     "cost": {
-     "cache_read": 0.003,
-     "input": 0.06,
-     "output": 0.36
+     "input": 0.02,
+     "output": 0.15
     },
     "limit": {
      "context": 1048576,

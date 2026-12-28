@@ -5642,9 +5642,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.29,
-        "output": 1.2,
-        "cacheRead": 0.039,
+        "input": 0.27,
+        "output": 1.08,
+        "cacheRead": 0.036,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -8529,13 +8529,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.098,
-        "output": 0.294,
-        "cacheRead": 0.0029,
+        "input": 0.04,
+        "output": 0.3,
+        "cacheRead": 0.0111,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 393216,
+      "maxTokens": 384000,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -8824,26 +8824,6 @@
       "maxTokens": 32768
     },
     {
-      "id": "inclusionai/ling-3.2-flash",
-      "name": "Ling 3.2 Flash",
-      "api": "openai-completions",
-      "provider": "openrouter",
-      "baseUrl": "https://openrouter.ai/api/v1",
-      "reasoning": true,
-      "input": [
-        "text",
-        "image"
-      ],
-      "cost": {
-        "input": 0.3,
-        "output": 0.9,
-        "cacheRead": 0.06,
-        "cacheWrite": 0
-      },
-      "contextWindow": 262144,
-      "maxTokens": 32768
-    },
-    {
       "id": "kt/midm-k-3.0-pro",
       "name": "Mi:dm K 3.0 Pro",
       "api": "openai-completions",
@@ -9002,13 +8982,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.29,
+        "input": 0.3,
         "output": 1.2,
-        "cacheRead": 0.039,
+        "cacheRead": 0.04,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 65536,
+      "maxTokens": 1048576,
       "thinkingLevelMap": {
         "minimal": null,
         "xhigh": "xhigh",
@@ -9857,9 +9837,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.06,
-        "output": 0.36,
-        "cacheRead": 0.003,
+        "input": 0.02,
+        "output": 0.15,
+        "cacheRead": 0,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
