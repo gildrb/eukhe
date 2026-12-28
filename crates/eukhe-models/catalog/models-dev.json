@@ -14137,6 +14137,7 @@
       ]
      }
     ],
+    "status": "deprecated",
     "tool_call": true
    },
    "@cf/deepseek-ai/deepseek-v4.1-flash-1214": {
@@ -22286,9 +22287,9 @@
    },
    "XiaomiMiMo/MiMo-V2.6-Flash-RL": {
     "cost": {
-     "cache_read": 0.0027,
-     "input": 0.126,
-     "output": 0.252
+     "cache_read": 0.0028,
+     "input": 0.14,
+     "output": 0.28
     },
     "limit": {
      "context": 1048576,
@@ -22804,9 +22805,9 @@
    },
    "google/gemma-4-31B-it": {
     "cost": {
-     "cache_read": 0.049,
-     "input": 0.098,
-     "output": 0.164
+     "cache_read": 0.025,
+     "input": 0.049,
+     "output": 0.082
     },
     "limit": {
      "context": 262144,
@@ -23470,9 +23471,9 @@
    },
    "openai/gpt-oss-20b": {
     "cost": {
-     "cache_read": 0.03,
+     "cache_read": 0.015,
      "input": 0.03,
-     "output": 0.13
+     "output": 0.14
     },
     "limit": {
      "context": 131072,
@@ -23873,9 +23874,9 @@
    },
    "zai-org/GLM-5.3": {
     "cost": {
-     "cache_read": 0.03,
-     "input": 0.4,
-     "output": 0.8
+     "cache_read": 0.0765,
+     "input": 0.0774,
+     "output": 1.554
     },
     "limit": {
      "context": 1048576,
@@ -23932,9 +23933,9 @@
    },
    "zai-org/GLM-5.4": {
     "cost": {
-     "cache_read": 0.22,
-     "input": 1,
-     "output": 3.5
+     "cache_read": 0.19,
+     "input": 0.9,
+     "output": 2.4
     },
     "limit": {
      "context": 1048576,
@@ -35759,11 +35760,7 @@
     },
     "name": "Command A+",
     "reasoning": true,
-    "reasoning_options": [
-     {
-      "type": "toggle"
-     }
-    ],
+    "reasoning_options": [],
     "tool_call": true
    },
    "cohere/command-r-08-2024": {
@@ -36176,13 +36173,13 @@
    },
    "deepseek/deepseek-v4.1-flash-1017": {
     "cost": {
-     "cache_read": 0.0111,
-     "input": 0.04,
-     "output": 0.3
+     "cache_read": 0.0029,
+     "input": 0.098,
+     "output": 0.294
     },
     "limit": {
      "context": 1048576,
-     "output": 384000
+     "output": 393216
     },
     "modalities": {
      "input": [
@@ -37373,8 +37370,9 @@
    },
    "google/gemma-4-31b-it": {
     "cost": {
-     "input": 0.2,
-     "output": 0.4
+     "cache_read": 0.025,
+     "input": 0.049,
+     "output": 0.082
     },
     "limit": {
      "context": 262144,
@@ -38200,7 +38198,7 @@
     },
     "limit": {
      "context": 1048576,
-     "output": 262144
+     "output": 131072
     },
     "modalities": {
      "input": [
@@ -39205,9 +39203,9 @@
    },
    "nvidia/nemotron-3.5-lightning": {
     "cost": {
-     "cache_read": 0.005,
-     "input": 0.025,
-     "output": 0.1
+     "cache_read": 0.01,
+     "input": 0.05,
+     "output": 0.16
     },
     "limit": {
      "context": 262144,
@@ -42280,9 +42278,9 @@
    },
    "qwen/qwen3.8-27b": {
     "cost": {
-     "cache_read": 0.0175,
-     "input": 0.035,
-     "output": 1.5
+     "cache_read": 0.059,
+     "input": 0.06,
+     "output": 1.96
     },
     "limit": {
      "context": 1024000,
@@ -49201,7 +49199,7 @@
      "output": 15
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 65536
     },
     "modalities": {
@@ -49233,7 +49231,7 @@
      "output": 30
     },
     "limit": {
-     "context": 1000000,
+     "context": 1048576,
      "output": 65536
     },
     "modalities": {
@@ -55794,6 +55792,7 @@
       ]
      }
     ],
+    "status": "beta",
     "tool_call": true
    },
    "voyage/rerank-2.5": {
