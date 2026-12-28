@@ -466,15 +466,12 @@ impl SessionUi {
         self.clear_ctrl_c_hint();
         return Ok(());
       }
-      if !view.editor.get_text().is_empty() {
+      let cleared_draft = !view.editor.get_text().is_empty();
+      if cleared_draft {
         view.editor.set_text("");
-      } else if [self.ctrl_c_hint_visible(), !interrupt]
-        .into_iter()
-        .all(|v| v)
-      {
-        *running = false;
-        return Ok(());
-      } else if let Some(side_question_id) = self.active_side_question_id.clone() {
+      }
+      if let Some(side_question_id) = self.active_side_question_id.clone() {
+        self.clear_ctrl_c_hint();
         let client = self.client.clone();
         let active_session_id = self.active_session_id.clone();
         let notes = self.notes.clone();
@@ -493,9 +490,13 @@ impl SessionUi {
             ));
           }
         });
+      } else if !cleared_draft && !interrupt && self.ctrl_c_hint_visible() {
+        *running = false;
+        return Ok(());
+      } else {
+        self.interrupt_running_work(view, super::ParkedOnInterrupt::Deliver);
+        self.show_ctrl_c_hint();
       }
-      self.interrupt_running_work(view, super::ParkedOnInterrupt::Deliver);
-      self.show_ctrl_c_hint();
       self.dirty = true;
       return Ok(());
     }
@@ -710,19 +711,9 @@ impl SessionUi {
               .await?;
           } else {
             view.editor.add_to_history(&text);
-            let flush = [
-              !text.trim().is_empty(),
-              self.turn_active,
-              !view.queued.is_empty(),
-            ]
-            .into_iter()
-            .all(|v| v);
             self
               .submit_prompt(&text, SubmitBehavior::Steer, view)
               .await?;
-            if flush {
-              self.abort_turn(super::ParkedOnInterrupt::Deliver, view);
-            }
           }
         }
         crate::editor::EditorEvent::ClipboardWrite(text) => {

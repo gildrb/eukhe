@@ -11,6 +11,7 @@ use futures::FutureExt;
 use serde::{Deserialize, Serialize};
 
 use crate::documents::{ConversationDoc, DocDefinition};
+use crate::harness::generation::Replies;
 use crate::harness::scheduler::SchedulerOutcome;
 use crate::harness::types::{CompactionReason, ToolDiagnostic};
 use crate::session::{SessionResult, Tx};
@@ -123,6 +124,8 @@ pub struct CompactionStatus {
 pub struct LiveRun {
   pub task_id: TaskId,
   pub inputs: Vec<SubmissionId>,
+  #[serde(default, skip_serializing_if = "Option::is_none")]
+  pub replies: Option<Replies>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

@@ -30,7 +30,8 @@ pub use hooks::{
   BeforeRequestHook, BeforeToolDecision, BeforeToolHook, CompactionDecision, CompactionHooks,
   CompactionRequest, GenerationHooks, HookApi, HookDone, HookFuture, HookResult, InterruptResponse,
   MonitorResponseHook, OnTruncatedHook, OnYieldHook, PendingWorkHook, PlaceQueued, RequestMessages,
-  ResponseMonitor, ReviewResponse, ToolCallParent, ToolHookCall, ToolHooks, YieldContinuation,
+  ResponseMonitor, ReviewResponse, ToolCallParent, ToolHookCall, ToolHooks, VisibleRepliesHook,
+  YieldContinuation,
 };
 pub(crate) use registry::BuiltinTasks;
 pub use registry::{InstalledSection, InstalledTool, RegistryReader, RegistrySnapshot};

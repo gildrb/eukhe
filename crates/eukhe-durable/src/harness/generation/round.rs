@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
 use eukhe_chord::context::Context;
-use eukhe_chord::delta::DraftItem;
+use eukhe_chord::delta::{Draft, DraftItem};
 use eukhe_chord::json::{from_json, to_json, JsonValue};
 use eukhe_types::pi_ai::{
   AssistantMessage, Message, StopReason, ToolCall, UserContent, UserMessage,
@@ -11,15 +11,16 @@ use eukhe_types::pi_ai::{
 
 use super::decide::{round_end, Ending, RoundEnd, Rounds};
 use super::{
-  failed, limits, GenerationCheckpoint, GenerationInput, GenerationResult, Next, Request, Runtime,
+  failed, limits, GenerationCheckpoint, GenerationInput, GenerationResult, Next, Replies, Request,
+  Runtime,
 };
-use crate::entries::{UserData, ASSISTANT_ENTRY, DROP_ENTRY, RESET_ENTRY, USER_ENTRY};
+use crate::entries::{ASSISTANT_ENTRY, DROP_ENTRY, RESET_ENTRY};
 use crate::harness::agent::add_tools;
-use crate::harness::inbox::{apply_boundary, prepare_boundary, BoundaryAt, QueueModes};
-use crate::harness::live::run::{
-  append_assistant, create_generation, hand_over, start_run, timestamp,
+use crate::harness::inbox::{
+  append_input, apply_boundary, prepare_boundary, BoundaryAt, PlacedInput, QueueModes,
 };
-use crate::harness::live::{child_draft, end_run, run_task_id, ToolSlot, ToolSlotStatus, LIVE_DOC};
+use crate::harness::live::run::{append_assistant, create_generation, hand_over, timestamp};
+use crate::harness::live::{child_draft, end_run, ToolSlot, ToolSlotStatus, LIVE_DOC};
 use crate::harness::registry::{RosterChange, RosterFixed};
 use crate::harness::tool::{
   append_tool_result, harness_error, ToolResultMeta, ToolTaskInput, ToolTaskResult,
@@ -226,14 +227,43 @@ pub(super) async fn retry_with_feedback(
     .await
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(super) enum Answer {
+  Final,
+  Dropped,
+  Update,
+}
+
+async fn continue_round(
+  runtime: &Runtime,
+  tx: &Tx,
+  live: &Draft,
+  rounds: Rounds,
+  warning: Option<EntryDraft>,
+) -> SessionResult<()> {
+  let conversation = runtime.conversation_id();
+  let feedback = if let Some(row) = warning {
+    Some(tx.append_entry(conversation, row).await?.id)
+  } else {
+    None
+  };
+  let input = GenerationInput { rounds, feedback };
+  let registry = runtime.registry();
+  let generation = &registry.builtins().generation;
+  let next = create_generation(tx, generation, conversation, to_json(&input)?).await?;
+  hand_over(live, runtime.task_id().erase(), next)
+}
+
 pub(super) async fn answer(
   runtime: &Runtime,
   message: AssistantMessage,
-  dropped: bool,
+  kind: Answer,
   warning: Option<EntryDraft>,
   cx: &Context,
 ) -> SessionResult<()> {
-  let continuation = if warning.is_none() {
+  let dropped = kind == Answer::Dropped;
+  let update = kind == Answer::Update;
+  let continuation = if !update && warning.is_none() {
     yield_continuation(runtime, &message, cx).await?
   } else {
     None
@@ -264,13 +294,26 @@ pub(super) async fn answer(
         let outcome = apply_boundary(
           &tx,
           &mut boundary,
-          BoundaryAt::Final,
+          if update {
+            BoundaryAt::PostTools
+          } else {
+            BoundaryAt::Final
+          },
           timestamp(runtime.now()?)?,
         )
         .await?;
+        if update && !outcome.reset {
+          let run = live.child("run")?;
+          run.set("replies", to_json(&Replies::Resume)?)?;
+          outcome.join_run(&live, task_id)?;
+          continue_round(&runtime, &tx, &live, current.input.rounds, warning).await?;
+          live.delete("generation")?;
+          return Ok(Some(result));
+        }
         let quiet = outcome.users.is_empty() && !outcome.reset;
         if let Some(warning) = warning.filter(|_| quiet) {
           let feedback = tx.append_entry(conversation_id, warning).await?;
+          live.child("run")?.delete("replies")?;
           let input = GenerationInput {
             feedback: Some(feedback.id),
             ..current.input
@@ -283,40 +326,33 @@ pub(super) async fn answer(
         if let Some(YieldContinuation {
           r#continue: content,
           origin,
-        }) = continuation
+        }) = continuation.filter(|_| quiet)
         {
-          if quiet {
-            let user = UserMessage {
-              content,
-              timestamp: timestamp(runtime.now()?)?,
-            };
-            tx.append_typed_entry(
-              &USER_ENTRY,
-              conversation_id,
-              TypedEntryDraft {
-                model: Some(vec![Message::User(user)]),
-                data: UserData { origin },
-                head: None,
-                edits: None,
-              },
-            )
-            .await?;
-            let next =
-              create_generation(&tx, &generation, conversation_id, JsonValue::object()).await?;
-            hand_over(&live, task_id, next)?;
-            live.delete("generation")?;
-            return Ok(Some(result));
+          let input = PlacedInput {
+            content,
+            origin,
+            entry: None,
+          };
+          append_input(&tx, conversation_id, input, timestamp(runtime.now()?)?).await?;
+          live.child("run")?.delete("replies")?;
+          let next =
+            create_generation(&tx, &generation, conversation_id, JsonValue::object()).await?;
+          hand_over(&live, task_id, next)?;
+          live.delete("generation")?;
+          return Ok(Some(result));
+        }
+        let settlement = if update {
+          SubmissionSettlement::Unanswered {
+            reason: "reset".to_owned(),
+            detail: None,
           }
-        }
-        end_run(
-          &tx,
-          &live,
-          task_id,
-          &SubmissionSettlement::Done { answer: entry.id },
-        )?;
-        if !outcome.users.is_empty() {
-          start_run(&tx, &generation, conversation_id, &live, outcome.users).await?;
-        }
+        } else {
+          SubmissionSettlement::Done { answer: entry.id }
+        };
+        end_run(&tx, &live, task_id, &settlement)?;
+        outcome
+          .start_next(&tx, &generation, conversation_id, &live)
+          .await?;
         Ok(Some(result))
       },
       cx,
@@ -384,6 +420,7 @@ pub(super) async fn start_tool_round(
   request: Request,
   message: AssistantMessage,
   calls: Vec<ToolCall>,
+  visible: bool,
   warning: Option<EntryDraft>,
   cx: &Context,
 ) -> SessionResult<()> {
@@ -410,6 +447,11 @@ pub(super) async fn start_tool_round(
         let runtime = commit_runtime;
         let live = tx.doc(&LIVE_DOC, conversation_id).await?;
         let entry = append_assistant(&tx, conversation_id, message).await?;
+        if let Some(replies) = request.replies {
+          live
+            .child("run")?
+            .set("replies", to_json(&replies.after_tools(visible))?)?;
+        }
         let mut slots: Vec<ToolSlot> = Vec::new();
         let mut tools: Vec<TaskId> = Vec::new();
         let mut pending: Vec<String> = Vec::new();
@@ -631,23 +673,8 @@ pub(super) async fn finish_tool_round(
           RoundEnd::Next(rounds) => {
             live.delete("tools")?;
             live.delete("nestedTools")?;
-            if run_task_id(&live)? == Some(task_id) {
-              let inputs = live.child("run")?.child("inputs")?;
-              let users = outcome
-                .users
-                .iter()
-                .map(to_json)
-                .collect::<Result<Vec<_>, _>>()?;
-              inputs.push(users)?;
-            }
-            let feedback = if let Some(row) = warning {
-              Some(tx.append_entry(conversation_id, *row).await?.id)
-            } else {
-              None
-            };
-            let input = to_json(&GenerationInput { rounds, feedback })?;
-            let next = create_generation(&tx, &generation, conversation_id, input).await?;
-            hand_over(&live, task_id, next)?;
+            outcome.join_run(&live, task_id)?;
+            continue_round(&runtime, &tx, &live, rounds, warning.map(|row| *row)).await?;
             return Ok(Some(completed(assistant)));
           }
           RoundEnd::Stop => (SubmissionSettlement::Done { answer: assistant }, None),
@@ -671,9 +698,9 @@ pub(super) async fn finish_tool_round(
           }
         };
         end_run(&tx, &live, task_id, &settlement)?;
-        if !outcome.users.is_empty() {
-          start_run(&tx, &generation, conversation_id, &live, outcome.users).await?;
-        }
+        outcome
+          .start_next(&tx, &generation, conversation_id, &live)
+          .await?;
         failure.map_or_else(
           || Ok(Some(completed(assistant))),
           |text| failed(text, "run_limit").map(Some),

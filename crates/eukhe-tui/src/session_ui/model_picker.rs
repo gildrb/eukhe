@@ -240,6 +240,9 @@ impl SessionUi {
       let key = self.keybindings.key_label_or("app.clear", "Ctrl+C");
       return Some(format!("Press {key} again to exit"));
     }
+    if view.side_pane.is_some() {
+      return None;
+    }
     streaming_tray_hint(
       &self.keybindings,
       self.turn_active,

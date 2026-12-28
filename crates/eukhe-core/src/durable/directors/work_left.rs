@@ -376,7 +376,7 @@ pub(crate) fn left_continuation(items: &[String]) -> String {
     )
   };
   format!(
-        "{left}\n\nNobody is watching this run to answer a question or grant leave. Do only this work now, deciding what it needs yourself, then give the final answer and state each assumption in it. Start nothing beyond it, and nothing intrusive the user did not ask for: no GUI automation, no acting in other apps, no playing or recording sound. A step that needs the user (their login, credentials, a decision, a physical action) or one you declined for a stated reason stays undone and goes into the final answer."
+        "{left}\n\nDo only this work now. Decide what it needs without stopping to ask for permission or confirmation, then give the final answer and state each assumption in it. Start nothing beyond it, and nothing intrusive the user did not ask for: no GUI automation, no acting in other apps, no playing or recording sound. A step that needs the user (their login, credentials, a decision, a physical action) or one you declined for a stated reason stays undone and goes into the final answer."
     )
 }
 

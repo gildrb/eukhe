@@ -136,6 +136,8 @@ pub type AfterToolsHook =
   Arc<dyn Fn(EntryId, &[EntryId], &HookApi, &Context) -> HookDone + Send + Sync>;
 pub type PendingWorkHook =
   Arc<dyn Fn(&HookApi, &Context) -> BoxFuture<'static, SessionResult<bool>> + Send + Sync>;
+pub type VisibleRepliesHook =
+  Arc<dyn Fn(&HookApi, &Context) -> BoxFuture<'static, SessionResult<bool>> + Send + Sync>;
 
 #[derive(Clone, Default)]
 pub struct GenerationHooks {
@@ -147,6 +149,7 @@ pub struct GenerationHooks {
   pub on_truncated: Option<OnTruncatedHook>,
   pub after_tools: Option<AfterToolsHook>,
   pub pending_work: Option<PendingWorkHook>,
+  pub visible_replies: Option<VisibleRepliesHook>,
 }
 
 impl fmt::Debug for GenerationHooks {
@@ -161,6 +164,7 @@ impl fmt::Debug for GenerationHooks {
       .field("on_truncated", &self.on_truncated.is_some())
       .field("after_tools", &self.after_tools.is_some())
       .field("pending_work", &self.pending_work.is_some())
+      .field("visible_replies", &self.visible_replies.is_some())
       .finish()
   }
 }

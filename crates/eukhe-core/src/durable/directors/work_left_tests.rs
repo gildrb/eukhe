@@ -210,30 +210,29 @@ async fn an_answer_that_asks_to_go_on_continues_the_run_without_the_user() {
 
   let entries = entries(&root).await;
   assert_eq!(
-        (
-            user_origins(&entries),
-            user_texts(&entries).get(1).cloned(),
-            notices(&entries),
-            judge.asked(),
-            setup.faux.get_pending_response_count(),
-        ),
-        (
-            vec![InputOrigin::User, InputOrigin::Director],
-            Some(
-                "[director: work left] The final answer leaves task work you can still do now:\n- step 2: migrate the callers\n\nNobody is watching this run to answer a question or grant leave. Do only this work now, deciding what it needs yourself, then give the final answer and state each assumption in it. Start nothing beyond it, and nothing intrusive the user did not ask for: no GUI automation, no acting in other apps, no playing or recording sound. A step that needs the user (their login, credentials, a decision, a physical action) or one you declined for a stated reason stays undone and goes into the final answer."
-                    .to_owned()
-            ),
-            vec![
-                "The final answer left task work undone (step 2: migrate the callers); the run went on."
-                    .to_owned()
-            ],
-            vec![
-                "Step 1 is done. Should I continue with step 2?".to_owned(),
-                "Step 2 is done: the callers are migrated.".to_owned(),
-            ],
-            0,
-        )
-    );
+    (
+      user_origins(&entries),
+      user_texts(&entries).get(1).cloned(),
+      notices(&entries),
+      judge.asked(),
+      setup.faux.get_pending_response_count(),
+    ),
+    (
+      vec![InputOrigin::User, InputOrigin::Director],
+      Some(left_continuation(&[
+        "step 2: migrate the callers".to_owned()
+      ])),
+      vec![
+        "The final answer left task work undone (step 2: migrate the callers); the run went on."
+          .to_owned()
+      ],
+      vec![
+        "Step 1 is done. Should I continue with step 2?".to_owned(),
+        "Step 2 is done: the callers are migrated.".to_owned(),
+      ],
+      0,
+    )
+  );
   let state = director_state(&harness, root.id(), cx())
     .await
     .expect("read");

@@ -1,5 +1,4 @@
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
 
 use eukhe_bend::{decide, Entry};
 use eukhe_chord::context::Context;
@@ -7,7 +6,7 @@ use eukhe_chord::context::Context;
 use super::decide::Stuck;
 use super::entry::{mismatch, saturated};
 use super::Runtime;
-use crate::harness::types::GenerationHooks;
+use crate::harness::types::{GenerationHooks, PendingWorkHook};
 use crate::session::SessionResult;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -35,26 +34,27 @@ pub(crate) enum Pick {
   Goes(Stuck),
 }
 
-pub(super) async fn pending(runtime: &Runtime, cx: &Context) -> SessionResult<bool> {
-  let pending = Arc::new(AtomicBool::new(false));
+pub(super) async fn check(
+  runtime: &Runtime,
+  cx: &Context,
+  select: fn(&GenerationHooks) -> Option<PendingWorkHook>,
+) -> SessionResult<bool> {
+  let selected = AtomicBool::new(false);
   let api = runtime.hook_api();
   runtime
     .hooks()
-    .each_required(
-      |hooks: &GenerationHooks| hooks.pending_work.clone(),
-      |hook| {
-        let asked = hook(&api, cx);
-        let pending = Arc::clone(&pending);
-        async move {
-          if asked.await? {
-            pending.store(true, Ordering::Relaxed);
-          }
-          Ok(())
+    .each_required(select, |hook| {
+      let asked = hook(&api, cx);
+      let selected = &selected;
+      async move {
+        if asked.await? {
+          selected.store(true, Ordering::Relaxed);
         }
-      },
-    )
+        Ok(())
+      }
+    })
     .await?;
-  Ok(pending.load(Ordering::Relaxed))
+  Ok(selected.load(Ordering::Relaxed))
 }
 
 pub(crate) fn walk(facts: Facts) -> Pick {

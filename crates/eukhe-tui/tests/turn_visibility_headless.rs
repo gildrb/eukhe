@@ -635,14 +635,14 @@ fn f8_a_recovered_failover_leaves_no_live_only_row() {
   assert!(
     frames
       .iter()
-      .any(|frame| frame.contains("Primary provider recovered")),
+      .any(|frame| frame.contains("Next request: faux/faux-1")),
     "the recovery shows:\n{}",
     all_frames(&frames)
   );
   let last = frames.last().expect("a final frame");
   assert!(last.contains(ANSWER), "the answer shows:\n{last}");
   assert!(
-    !last.contains("Primary provider recovered") && !last.contains("429"),
+    !last.contains("Next request:") && !last.contains("429"),
     "the recovered turn leaves no live-only row:\n{last}"
   );
   assert_eq!(loader(last), None, "no indicator:\n{last}");

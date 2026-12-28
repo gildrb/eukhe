@@ -12,8 +12,10 @@ mod stop;
 mod stream;
 #[cfg(test)]
 mod tests;
+mod visibility;
 
 use std::collections::HashSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, LazyLock, Mutex, PoisonError};
 
 use eukhe_ai::capabilities::CapabilityOptions;
@@ -57,9 +59,7 @@ use crate::harness::inbox::{
   apply_boundary, has_queued_reset, has_queued_summary, prepare_boundary, Boundary, BoundaryAt,
   INBOX_DOC,
 };
-use crate::harness::live::run::{
-  convert_partial, create_compaction, start_run, timestamp, CompactionInput,
-};
+use crate::harness::live::run::{convert_partial, create_compaction, timestamp, CompactionInput};
 use crate::harness::live::{end_run, run_task_id, LiveGeneration, LIVE_DOC};
 use crate::harness::prompt::{
   next_system_entries, replay_sections, system_cache_breakpoint, SystemDraft,
@@ -79,6 +79,7 @@ use crate::types::{
 
 pub use self::force::ForcedToolError;
 pub use self::resend::IDEMPOTENCY_KEY_HEADER;
+pub use self::visibility::Replies;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct GenerationInput {
@@ -116,6 +117,8 @@ pub enum GenerationCheckpoint {
     thinking_level: ModelThinkingLevel,
     stream_options: ConversationStreamOptions,
     cutoff: EntryId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replies: Option<Replies>,
     #[serde(default, skip_serializing_if = "is_zero")]
     forced: u32,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,6 +148,8 @@ pub enum GenerationCheckpoint {
     attempt: u64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     compacted: Option<TaskId<CompactionResult>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    replies: Option<Replies>,
     model: ModelRef,
     cutoff: EntryId,
     handle: DeferredHandle,
@@ -251,6 +256,7 @@ pub(crate) struct Request {
   compacted: Option<TaskId<CompactionResult>>,
   model: ModelRef,
   history: Arc<RequestHistory>,
+  replies: Option<Replies>,
   sent_at: f64,
   deadline: f64,
   poll: Option<Polled>,
@@ -359,18 +365,30 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     return Err(phase_mismatch("prepare"));
   };
   let conversation_id = runtime.conversation_id();
-  let place = Mutex::new(None);
+  let place = AtomicBool::new(false);
+  let visible = AtomicBool::new(false);
+  let foreground = !task.background && task.owner.is_none();
   let api = runtime.hook_api();
   let hooked = runtime
     .hooks()
     .each_required(
-      |hooks: &GenerationHooks| hooks.before_prepare.clone(),
-      |hook| {
-        let pending = hook(&api, &cx);
-        let place = &place;
+      |hooks: &GenerationHooks| {
+        let prepare = hooks.before_prepare.as_ref();
+        let replies = hooks.visible_replies.as_ref().filter(|_| foreground);
+        (prepare.is_some() || replies.is_some()).then(|| (prepare.cloned(), replies.cloned()))
+      },
+      |(prepare, replies)| {
+        let (place, visible, api, cx) = (&place, &visible, &api, &cx);
         async move {
-          if let Some(asked) = pending.await? {
-            *place.lock().unwrap_or_else(PoisonError::into_inner) = Some(asked);
+          if let Some(hook) = prepare {
+            if hook(api, cx).await?.is_some() {
+              place.store(true, Ordering::Relaxed);
+            }
+          }
+          if let Some(hook) = replies {
+            if hook(api, cx).await? {
+              visible.store(true, Ordering::Relaxed);
+            }
           }
           Ok(())
         }
@@ -380,11 +398,8 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   if let HookFlow::Ended = finish_hooks(&runtime, hooked, "prepare", &cx).await? {
     return Ok(());
   }
-  if place
-    .into_inner()
-    .unwrap_or_else(PoisonError::into_inner)
-    .is_some()
-  {
+  let visible = visible.into_inner();
+  if place.into_inner() {
     let modes = queue_modes(&runtime);
     let now = timestamp(runtime.now()?)?;
     let task_id = runtime.task_id().erase();
@@ -398,14 +413,7 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
           }
           let outcome = apply_boundary(&tx, &mut boundary, BoundaryAt::PostTools, now).await?;
           let live = tx.doc(&LIVE_DOC, conversation_id).await?;
-          if !outcome.users.is_empty() && run_task_id(&live)? == Some(task_id) {
-            let users = outcome
-              .users
-              .iter()
-              .map(to_json)
-              .collect::<Result<Vec<_>, _>>()?;
-            live.child("run")?.child("inputs")?.push(users)?;
-          }
+          outcome.join_run(&live, task_id)?;
           Ok(None)
         },
         &cx,
@@ -541,6 +549,11 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
       )
       .await;
   };
+  let user = if visible && task.input.rounds.is_first() {
+    visibility::latest_user(&view)?
+  } else {
+    None
+  };
   let stream_options = settings.stream;
   runtime
     .commit(
@@ -551,6 +564,16 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
           .items
           .first()
           .map(|entry| entry.id);
+        let replies = if visible {
+          let live = tx.doc(&LIVE_DOC, conversation_id).await?;
+          if run_task_id(&live)? == Some(task_id) {
+            Replies::for_request(&live.child("run")?, &tx, user).await?
+          } else {
+            None
+          }
+        } else {
+          None
+        };
         for entry in entries {
           cutoff = Some(
             tx.append_typed_entry(&SYSTEM_ENTRY, conversation_id, entry)
@@ -598,6 +621,7 @@ async fn prepare(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
             thinking_level,
             stream_options,
             cutoff,
+            replies,
             forced,
             note,
             streams,
@@ -623,6 +647,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     thinking_level,
     stream_options,
     cutoff,
+    replies,
     forced,
     note,
     streams,
@@ -674,6 +699,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     thinking_level,
     stream_options: stream_options.clone(),
     cutoff,
+    replies,
     forced,
     note: note.clone(),
     streams,
@@ -749,18 +775,29 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
   options.stream.system_cache_breakpoint =
     system_cache_breakpoint(&runtime.agent(&cx).await?.sections, &messages);
   let force = force_tool.map(|option| Forcing::of(option, &model, options.reasoning));
-  let rounds = stop::rounds_note(
-    runtime.settings().max_tool_rounds.get(),
-    task.input.rounds.count,
-  );
-  let ends = note.iter().map(RetryNote::text).chain(rounds);
+  let max = runtime.settings().max_tool_rounds.get();
+  let done = task.input.rounds.count;
+  let replies = match replies {
+    Some(Replies::Checkpoint) if force.is_some() || done >= max - 1 => Some(Replies::Steered),
+    other => other,
+  };
+  let checkpoint = replies == Some(Replies::Checkpoint);
+  let reminder = replies.and_then(Replies::instruction);
+  let ends = note
+    .iter()
+    .filter(|_| !checkpoint)
+    .map(RetryNote::text)
+    .chain(stop::rounds_note(max, done))
+    .chain(reminder.map(str::to_owned));
   for text in ends.chain(force.iter().map(|force| soft_prompt(&force.forced.tool))) {
     messages.push(Message::User(UserMessage {
       content: UserContent::Text(text),
       timestamp: timestamp(runtime.now()?)?,
     }));
   }
-  if let Some(force) = force.as_ref().filter(|force| {
+  if checkpoint {
+    options.tool_choice = Some(ToolChoice::None);
+  } else if let Some(force) = force.as_ref().filter(|force| {
     infer_force::flag(
       forced,
       Offer {
@@ -809,6 +846,7 @@ async fn request(task: Current, runtime: Runtime, cx: Context) -> SessionResult<
     compacted,
     model: reference,
     history,
+    replies,
     sent_at,
     deadline: sent_at + window_ms,
     poll: None,
@@ -864,6 +902,7 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
     compacted,
     model: reference,
     cutoff,
+    replies,
     handle,
     poll_at,
     sent_at,
@@ -898,6 +937,7 @@ async fn poll(task: Current, runtime: Runtime, cx: Context) -> SessionResult<()>
     compacted,
     model: reference,
     history: RequestHistory::new(&runtime, cutoff),
+    replies,
     sent_at,
     deadline,
     poll: Some(Polled {
@@ -1196,18 +1236,15 @@ async fn end_failed_run(
     timestamp(runtime.now()?)?,
   )
   .await?;
-  if !outcome.users.is_empty() {
-    let generation = runtime.registry().builtins().generation.clone();
-    start_run(
+  let registry = runtime.registry();
+  outcome
+    .start_next(
       tx,
-      &generation,
+      &registry.builtins().generation,
       runtime.conversation_id(),
       live,
-      outcome.users,
     )
-    .await?;
-  }
-  Ok(())
+    .await
 }
 
 fn limits(settings: &Settings, max_wait: u64) -> Limits {

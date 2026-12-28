@@ -803,10 +803,9 @@ impl RetryState {
           self.seconds_left()
         )
       }
-      RetryStartReason::Backup { backup_model } => format!(
-        "Primary model unavailable ({}) -- retrying on backup model {backup_model}...",
-        self.error_message
-      ),
+      RetryStartReason::Backup { backup_model } => {
+        format!("Trying {backup_model} -- {}", self.error_message)
+      }
     }
   }
 }

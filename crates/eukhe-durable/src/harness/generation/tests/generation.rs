@@ -1681,6 +1681,7 @@ async fn orphans_a_blocked_run_task_with_full_run_cleanup() {
           to_json(&LiveRun {
             task_id,
             inputs: vec![submission.id],
+            replies: None,
           })?,
         )?;
         Ok((task_id, submission.id))

@@ -18,6 +18,8 @@ const TREE_PANE: &str = "Session Tree";
 
 enum Act {
   Prompt(&'static str),
+  FollowUp(&'static str),
+  CancelSideQuestion,
   HoldPrompt(&'static str),
   AdmitHeld,
   Await(&'static str),
@@ -42,14 +44,20 @@ fn session_event(event: &Value) -> Value {
   json!({ "type": "session_event", "activeSessionId": "s1", "event": event })
 }
 
-fn queue_update(steering: &[&str]) -> Value {
-  let steering: Vec<Value> = steering
-    .iter()
-    .map(|text| json!({ "text": text, "origin": { "kind": "user" } }))
-    .collect();
+fn queue_update(steering: &[&str], follow_ups: &[&str]) -> Value {
+  let items = |messages: &[&str]| {
+    messages
+      .iter()
+      .map(|text| json!({ "text": text, "origin": { "kind": "user" } }))
+      .collect::<Vec<_>>()
+  };
   json!({
       "type": "session_action_update",
-      "actions": { "queuedCount": steering.len(), "steering": steering, "followUps": [] },
+      "actions": {
+          "queuedCount": steering.len() + follow_ups.len(),
+          "steering": items(steering),
+          "followUps": items(follow_ups),
+      },
   })
 }
 
@@ -179,12 +187,19 @@ fn serve_requests(
           writer,
           &response(&id, &kind, &json!({ "status": "applied" })),
         );
-        write(writer, &session_event(&queue_update(&[])));
+        write(writer, &session_event(&queue_update(&[], &[])));
       }
       _ => write(writer, &response(&id, &kind, &json!({}))),
     }
     let _ = requests.send((kind, id, command));
   }
+}
+
+fn assert_not_interrupted(kind: &str) {
+  assert!(
+    !kind.starts_with("abort") && !matches!(kind, "pause_workers" | "mutate_queued_message"),
+    "unexpected interruption: {kind}"
+  );
 }
 
 fn next_request(requests: &mpsc::Receiver<Request>, kind: &str) -> Request {
@@ -195,6 +210,7 @@ fn next_request(requests: &mpsc::Receiver<Request>, kind: &str) -> Request {
     if request.0 == kind {
       return request;
     }
+    assert_not_interrupted(&request.0);
   }
 }
 
@@ -218,13 +234,19 @@ fn serve(listener: &UnixListener, script: Vec<Act>) {
   let mut held = None;
   for act in script {
     match act {
-      Act::Prompt(text) | Act::HoldPrompt(text) => {
+      Act::Prompt(text) | Act::HoldPrompt(text) | Act::FollowUp(text) => {
         let (_, id, command) = next_request(&requests, "prompt");
         assert_eq!(
           command.get("message").and_then(Value::as_str),
           Some(text),
           "the client's prompt"
         );
+        let lane = if matches!(act, Act::FollowUp(_)) {
+          "followUp"
+        } else {
+          "steer"
+        };
+        assert_eq!(command["streamingBehavior"], lane);
         if matches!(act, Act::HoldPrompt(_)) {
           held = Some(id);
         } else {
@@ -238,10 +260,31 @@ fn serve(listener: &UnixListener, script: Vec<Act>) {
       Act::Await(kind) => {
         next_request(&requests, kind);
       }
+      Act::CancelSideQuestion => {
+        let (_, _, start) = next_request(&requests, "start_side_question");
+        let (_, _, cancel) = next_request(&requests, "abort_side_question");
+        assert_eq!(cancel["sideQuestionId"], start["sideQuestionId"]);
+        write(
+          &writer,
+          &json!({
+              "type": "side_question_event",
+              "activeSessionId": "s1",
+              "event": {
+                  "id": start["sideQuestionId"],
+                  "question": start["question"],
+                  "answer": "",
+                  "status": "cancelled",
+              },
+          }),
+        );
+      }
       Act::Event(event) => write(&writer, &session_event(&event)),
     }
   }
   request_loop.join().expect("mock request loop");
+  for (kind, _, _) in requests {
+    assert_not_interrupted(&kind);
+  }
 }
 
 fn run(script: Vec<Act>, steps: Vec<HeadlessStep>) -> Vec<String> {
@@ -411,7 +454,7 @@ fn escape_with_a_parked_steering_message(late_ack: bool) -> String {
   } else {
     Act::Prompt("steer msg")
   });
-  script.push(Act::Event(queue_update(&["steer msg"])));
+  script.push(Act::Event(queue_update(&["steer msg"], &[])));
   script.push(Act::Await("mutate_queued_message"));
   script.push(Act::Await("abort_and_send_queued"));
   script.extend(stopped_stream());
@@ -453,8 +496,7 @@ fn assert_the_steering_message_returned(last: &str) {
   );
 }
 
-#[test]
-fn escape_during_a_tool_says_the_operation_was_aborted() {
+fn running_tool() -> (Vec<Act>, Value) {
   let tools = assistant(
     &json!([
         { "type": "text", "text": "listing files" },
@@ -472,6 +514,114 @@ fn escape_during_a_tool_says_the_operation_was_aborted() {
       "toolName": "bash",
       "args": { "script": "sleep 45" },
   })));
+  (script, tools)
+}
+
+fn finish_tool(script: &mut Vec<Act>, tools: &Value) {
+  let answer = assistant(&text("listing complete"), "stop", None);
+  script.extend([
+    Act::Event(json!({
+        "type": "tool_execution_end",
+        "toolCallId": "c1",
+        "toolName": "bash",
+        "result": { "content": [{ "type": "text", "text": "file.txt" }] },
+        "isError": false,
+    })),
+    turn_end(tools),
+    ev("turn_start"),
+    message_start(&answer),
+    message_end(&answer),
+    turn_end(&answer),
+    run_end(),
+  ]);
+}
+
+#[test]
+fn enter_steers_past_either_queue_without_stopping_the_tool() {
+  for (first, queued, modifier, label) in [
+    (
+      Act::Prompt("first"),
+      queue_update(&["first"], &[]),
+      KeyModifiers::NONE,
+      "Steering",
+    ),
+    (
+      Act::FollowUp("first"),
+      queue_update(&[], &["first"]),
+      KeyModifiers::ALT,
+      "Follow-up",
+    ),
+  ] {
+    let (mut script, tools) = running_tool();
+    script.extend([
+      first,
+      Act::Event(queued),
+      Act::Prompt("what did you find?"),
+      Act::Event(queue_update(&[], &[])),
+    ]);
+    finish_tool(&mut script, &tools);
+    script.extend(run_for("what did you find?"));
+    let answer = assistant(&text("I found file.txt"), "stop", None);
+    script.extend([
+      message_start(&answer),
+      message_end(&answer),
+      turn_end(&answer),
+      run_end(),
+    ]);
+    let frames = run(
+      script,
+      vec![
+        wait_for("Executing"),
+        HeadlessStep::Type("first".to_string()),
+        HeadlessStep::Key(KeyEvent::new(KeyCode::Enter, modifier)),
+        wait_for(label),
+        HeadlessStep::Type("what did you find?".to_string()),
+        key(KeyCode::Enter),
+        wait_for("I found file.txt"),
+      ],
+    );
+    let last = frames.last().expect("a final frame");
+    assert!(
+      last.contains("listing complete") && last.contains("I found file.txt"),
+      "{last}"
+    );
+    assert!(frames.iter().all(|frame| !frame.contains(ABORTED)));
+  }
+}
+
+#[test]
+fn ctrl_c_cancels_only_the_side_question_with_or_without_a_draft() {
+  for draft in ["", "unfinished draft"] {
+    let (mut script, tools) = running_tool();
+    script.push(Act::CancelSideQuestion);
+    finish_tool(&mut script, &tools);
+    let frames = run(
+      script,
+      vec![
+        wait_for("Executing"),
+        HeadlessStep::Submit("/btw what is running?".to_string()),
+        wait_for("what is running?"),
+        HeadlessStep::Type(draft.to_string()),
+        HeadlessStep::Key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        wait_for("Cancelled"),
+        wait_for("listing complete"),
+      ],
+    );
+    let last = frames.last().expect("a final frame");
+    assert!(
+      last.contains("Cancelled") && last.contains("listing complete"),
+      "{last}"
+    );
+    assert!(!last.contains("unfinished draft"), "{last}");
+    assert!(frames
+      .iter()
+      .all(|frame| !frame.contains(ABORTED) && !frame.contains("Press Ctrl+C again to exit")));
+  }
+}
+
+#[test]
+fn escape_during_a_tool_says_the_operation_was_aborted() {
+  let (mut script, tools) = running_tool();
   script.push(Act::Await("abort_and_send_queued"));
   script.push(Act::Event(json!({
       "type": "tool_execution_end",

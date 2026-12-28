@@ -198,6 +198,7 @@ impl Boundary {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BoundaryResult {
   pub users: Vec<SubmissionId>,
+  pub human: bool,
   pub reset: bool,
 }
 
@@ -296,6 +297,7 @@ pub async fn apply_boundary(
     tx.place_submission(id, entry.id)?;
   }
   let mut placed = Vec::with_capacity(users.len());
+  let mut human = false;
   for &index in &users {
     let item = &items[index];
     let id = submission_id_of(item)?;
@@ -308,6 +310,7 @@ pub async fn apply_boundary(
         user_origin()
       },
     };
+    human |= input.human();
     let entry = append_input(tx, conversation_id, input, now).await?;
     tx.place_submission(id, entry)?;
     placed.push(id);
@@ -319,6 +322,7 @@ pub async fn apply_boundary(
   }
   Ok(BoundaryResult {
     users: placed,
+    human,
     reset,
   })
 }
@@ -327,6 +331,12 @@ pub(crate) struct PlacedInput {
   pub content: UserContent,
   pub entry: Option<InputEntry>,
   pub origin: InputOrigin,
+}
+
+impl PlacedInput {
+  pub(crate) fn human(&self) -> bool {
+    self.entry.is_none() && self.origin == InputOrigin::User
+  }
 }
 
 /// # Errors

@@ -27,9 +27,8 @@ Split when two halves write disjoint files and each needs its own planning: `rlm
 
 ## Decide, act, report
 
-- Never stop to ask for permission or confirmation, or offer to do the rest: the user is away, and a question stops the run.
-- Decide what the goal leaves open; act; report what you did, assumed and left.
-- Ask only when the goal is ambiguous in a way no evidence can settle.
+- Never stop to ask for permission or confirmation, or offer to do the rest.
+- Ask only if evidence can't resolve the goal. Decide, act and report actions, assumptions, changed constants and omissions.
 
 ## Continual harness
 

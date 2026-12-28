@@ -23,12 +23,15 @@ use super::deferred::{FailedPoll, PollFailure};
 use super::leak::{scan, Leak, LeakParseError};
 use super::note::{NoteCause, Recovery, RepeatedCall, RetryNote, ARGUMENTS_SHOWN};
 use super::repeat::{canonical_arguments, rounds_in_a_row};
-use super::round::{answer, output_limit, queue_modes, retry_with_feedback, start_tool_round};
+use super::round::{
+  answer, output_limit, queue_modes, retry_with_feedback, start_tool_round, Answer,
+};
 use super::stop::{self, Cut, Facts, Pick};
 use super::stream::Monitors;
 use super::{
   cancel_job, end_failed_run, fail_model_error, failed, limits, live_generation, ms_f64, ms_u64,
-  resolve_model, turns_model, ForcedToolError, GenerationCheckpoint, Next, Request, Runtime,
+  resolve_model, turns_model, ForcedToolError, GenerationCheckpoint, Next, Replies, Request,
+  Runtime,
 };
 use crate::harness::compaction::select_cut;
 use crate::harness::inbox::{prepare_boundary, Boundary};
@@ -49,6 +52,10 @@ enum Settlement {
 }
 
 fn no_answer(message: &AssistantMessage) -> String {
+  if message.tool_calls().next().is_some() {
+    return "The model attempted a tool call during a text-only reply. No tools were run."
+      .to_owned();
+  }
   let thinking: usize = message
     .content
     .iter()
@@ -240,6 +247,8 @@ pub(super) async fn classify(
   };
   let mut shrink = None;
   let mut dropped = false;
+  let checkpoint = request.replies == Some(Replies::Checkpoint);
+  let mut visible = false;
   let (reply, cause) = if let Some(handle) = &deferred {
     (Reply::Deferred(handle), None)
   } else if cancelled {
@@ -322,14 +331,15 @@ pub(super) async fn classify(
         }
       }
     }
-    let text = message.content.iter().any(|content| {
+    visible = message.content.iter().any(|content| {
       content
         .text_block()
         .is_some_and(|text| !text.trim().is_empty())
     });
+    let text = visible && (!checkpoint || calls.is_empty());
     let reply = Ended {
       text,
-      calls: !calls.is_empty(),
+      calls: !checkpoint && !calls.is_empty(),
     }
     .reply();
     let mut lower_level = None;
@@ -371,7 +381,8 @@ pub(super) async fn classify(
         cut,
         text,
         broken: broken.is_some(),
-        pending: stop::pending(runtime, cx).await?,
+        pending: !checkpoint
+          && stop::check(runtime, cx, |hooks| hooks.pending_work.clone()).await?,
       }) {
         Pick::Stands => None,
         Pick::Drops => {
@@ -515,6 +526,11 @@ pub(super) async fn classify(
       }
     };
     if let Some(error) = error {
+      if checkpoint && !calls.is_empty() {
+        message
+          .content
+          .retain(|block| !matches!(block, AssistantContentBlock::ToolCall(_)));
+      }
       message.error_message = Some(error);
       message.stop_reason = StopReason::Error;
     }
@@ -672,6 +688,7 @@ pub(super) async fn classify(
                 compacted,
                 model,
                 cutoff,
+                replies: request.replies,
                 handle,
                 poll_at,
                 sent_at,
@@ -703,7 +720,7 @@ pub(super) async fn classify(
       let warning = monitors
         .decide(runtime, &message, |m| m.review.as_ref())
         .await?;
-      return start_tool_round(runtime, request, message, calls, warning, cx).await;
+      return start_tool_round(runtime, request, message, calls, visible, warning, cx).await;
     }
     Step::Answer => {
       let warning = if dropped {
@@ -713,7 +730,16 @@ pub(super) async fn classify(
           .decide(runtime, &message, |m| m.review.as_ref())
           .await?
       };
-      return answer(runtime, message, dropped, warning, cx).await;
+      let kind = if dropped {
+        Answer::Dropped
+      } else if checkpoint
+        && stop::check(runtime, cx, |hooks| hooks.visible_replies.clone()).await?
+      {
+        Answer::Update
+      } else {
+        Answer::Final
+      };
+      return answer(runtime, message, kind, warning, cx).await;
     }
     Step::Compact => {
       let text = shrink

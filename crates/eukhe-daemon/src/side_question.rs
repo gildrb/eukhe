@@ -9,9 +9,8 @@ use eukhe_ai::types::SimpleStreamOptions;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, retry_wait, RetryDelay, RetryWait};
 use eukhe_chord::context::{AbortController, AbortSignal, Context, BACKGROUND_CONTEXT};
 use eukhe_types::pi_ai::{
-  AssistantContentBlock, AssistantMessage, AssistantMessageEvent, Message, ModelThinkingLevel,
-  StopReason, TextContent, Tool, ToolCall, ToolResultMessage, UserContent, UserContentBlock,
-  UserMessage,
+  AssistantMessage, AssistantMessageEvent, Message, ModelThinkingLevel, StopReason, SystemMessage,
+  TextContent, ToolCall, ToolResultMessage, UserContent, UserContentBlock, UserMessage,
 };
 use futures::StreamExt;
 use serde_json::{json, Map, Value};
@@ -286,8 +285,26 @@ impl SideQuestionManager {
   }
 }
 
-fn assistant_text(message: &AssistantMessage) -> String {
-  message.content.content_text("").into_owned()
+fn side_message(message: &Message) -> Message {
+  let Message::System(system) = message else {
+    return message.clone();
+  };
+  Message::System(SystemMessage {
+    content: system.content.clone(),
+    sections: system.sections.clone(),
+    tools_added: None,
+    tools_removed: None,
+    timestamp: system.timestamp,
+  })
+}
+
+fn update_answer(answer: &mut String, message: &AssistantMessage) -> bool {
+  let text = message.content.content_text("");
+  if text == answer.as_str() || text.trim_start().is_empty() {
+    return false;
+  }
+  *answer = text.into_owned();
+  true
 }
 
 fn user_message(text: String) -> Message {
@@ -321,18 +338,11 @@ async fn run_side_question(
       "Select a model before asking a side question"
     )));
   };
-  // The tools the main context offers, declared the same so the cache
-  // prefix holds; the side loop never executes one.
-  let tools: Vec<Tool> = agent.tools.iter().map(|tool| tool.tool()).collect();
   let retry = eukhe_durable::harness::agent::resolve_settings(Some(
     &eukhe_core::durable::harness_settings(&hosted.deps().settings.manager()),
   ))
   .retry;
-  let mut messages: Vec<Message> = view
-    .messages
-    .iter()
-    .map(|message| Message::clone(message))
-    .collect();
+  let mut messages = Vec::with_capacity(2 * request.previous_turns.len() + 1);
   for (index, turn) in request.previous_turns.iter().enumerate() {
     messages.push(user_message(side_question_prompt(
       &turn.question,
@@ -358,7 +368,6 @@ async fn run_side_question(
     request.previous_turns.is_empty(),
   )));
 
-  let mut answer = String::new();
   let mut last_text = None;
   let mut tool_turns = 0u32;
   let mut retries = 0u64;
@@ -371,14 +380,20 @@ async fn run_side_question(
     options.stream.request.signal = Some(signal.clone());
     let context = eukhe_types::pi_ai::Context {
       system_prompt: None,
-      messages: messages.clone(),
-      tools: (!tools.is_empty()).then(|| tools.clone()),
+      messages: view
+        .messages
+        .iter()
+        .map(|message| side_message(message))
+        .chain(messages.iter().cloned())
+        .collect(),
+      tools: None,
     };
     let stream =
       hosted
         .deps()
         .models
         .stream_simple(&model, context, ModelsSimpleStreamOptions::from(options));
+    let mut answer = String::new();
     let mut events = stream.events();
     while let Some(event) = events.next().await {
       let (AssistantMessageEvent::TextDelta { partial, .. }
@@ -386,9 +401,7 @@ async fn run_side_question(
       else {
         continue;
       };
-      let text = partial.read(assistant_text);
-      if text != answer {
-        answer = text;
+      if partial.read(|message| update_answer(&mut answer, message)) {
         on_update(&answer);
       }
     }
@@ -435,27 +448,23 @@ async fn run_side_question(
       });
     }
 
-    let mut calls = message
-      .content
-      .iter()
-      .filter_map(|block| match block {
-        AssistantContentBlock::ToolCall(call) => Some(call),
-        AssistantContentBlock::Text(_) | AssistantContentBlock::Thinking(_) => None,
-      })
-      .peekable();
+    if update_answer(&mut answer, &message) {
+      on_update(&answer);
+    }
+    let mut calls = message.tool_calls().peekable();
     if calls.peek().is_none() {
       return Ok(SideQuestionOutcome::answered(answer));
     }
-    let text = assistant_text(&message);
-    if !text.is_empty() {
-      last_text = Some(text);
+    if !answer.is_empty() {
+      last_text = Some(answer);
     }
     tool_turns += 1;
     if tool_turns >= SIDE_QUESTION_MAX_TURNS {
-      return Ok(SideQuestionOutcome::answered(last_text.unwrap_or(answer)));
+      return Ok(SideQuestionOutcome::answered(last_text.unwrap_or_default()));
     }
-    messages.push(Message::Assistant(message.clone()));
+    let index = messages.len();
     messages.extend(calls.map(|call| Message::ToolResult(blocked_result(call))));
+    messages.insert(index, Message::Assistant(message));
   }
 }
 

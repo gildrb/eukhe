@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 use super::{add_compaction_status, child_draft, run_task_id, CompactionStatus, LiveRun, LIVE_DOC};
 use crate::entries::ASSISTANT_ENTRY;
+use crate::harness::inbox::BoundaryResult;
 use crate::harness::types::{CompactionReason, CompactionResult};
 use crate::harness::usage::{record_usage, UsageBucket};
 use crate::session::{SessionError, SessionResult, Tx};
@@ -39,8 +40,28 @@ pub async fn start_run(
   inputs: Vec<SubmissionId>,
 ) -> SessionResult<()> {
   let task_id = create_generation(tx, generation, conversation_id, JsonValue::object()).await?;
-  live.set("run", to_json(&LiveRun { task_id, inputs })?)?;
+  let run = LiveRun {
+    task_id,
+    inputs,
+    replies: None,
+  };
+  live.set("run", to_json(&run)?)?;
   Ok(())
+}
+
+impl BoundaryResult {
+  pub(crate) async fn start_next(
+    self,
+    tx: &Tx,
+    generation: &AnyTask,
+    conversation_id: ConversationId,
+    live: &Draft,
+  ) -> SessionResult<()> {
+    if self.users.is_empty() {
+      return Ok(());
+    }
+    start_run(tx, generation, conversation_id, live, self.users).await
+  }
 }
 
 /// # Errors

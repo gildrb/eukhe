@@ -53,10 +53,6 @@ pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
   hook(
     &*GENERATION_TASK,
     GenerationHooks {
-      before_prepare: None,
-      before_request: None,
-      monitor_response: None,
-      after_response: None,
       on_yield: Some(Arc::new(move |_, api, cx| {
         let verifier = yielded.clone();
         let api = api.clone();
@@ -74,14 +70,13 @@ pub(crate) fn generation_hooks(verifier: &Verifier) -> HookRegistration {
         }
         .boxed()
       })),
-      on_truncated: None,
       after_tools: Some(Arc::new(move |_, _, api, cx| {
         let verifier = effects.clone();
         let api = api.clone();
         let cx = cx.clone();
         async move { verifier.after_tools(&api, &cx).await }.boxed()
       })),
-      pending_work: None,
+      ..GenerationHooks::default()
     },
   )
 }

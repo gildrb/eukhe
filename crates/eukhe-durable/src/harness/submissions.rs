@@ -432,9 +432,9 @@ pub async fn admit_submission(
     return Ok(id);
   };
   let result = apply_boundary(tx, boundary, BoundaryAt::Final, timestamp(now)?).await?;
-  if !result.users.is_empty() {
-    start_run(tx, generation, conversation_id, &live, result.users).await?;
-  }
+  result
+    .start_next(tx, generation, conversation_id, &live)
+    .await?;
   Ok(id)
 }
 

@@ -88,7 +88,7 @@ pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
 **Editing**
 | Key | Action |
 |-----|--------|
-| `{submit}` | Send message |
+| `{submit}` | Send a message or steer active work without interrupting it |
 | `{new_line}` | New line |
 | `{delete_word_backward}` | Delete word backwards |
 | `{delete_word_forward}` | Delete word forwards |
@@ -117,7 +117,7 @@ pub fn hotkeys_guide(kb: &KeybindingsManager) -> String {
 |-----|--------|
 | `{tab}` | Path completion / accept autocomplete |
 | `{clear_input}` | Clear input / cancel autocomplete |
-| `{clear}` | Interrupt current operation (first) / exit (second) |
+| `{clear}` | Cancel an active side question only; otherwise interrupt, then press again to exit |
 "
   );
   if !interrupt.is_empty() {

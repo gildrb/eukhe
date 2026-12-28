@@ -176,8 +176,12 @@ fn side_questions_start_abort_and_events_scripted() {
   );
   let (restarted, mut sq2_lines) = client.read_response_and_lines("sq2");
   assert_eq!(restarted["success"], true, "restart failed: {restarted}");
+  let mut streamed = None;
   let completed = loop {
     let line = client.next_line_of_type(&mut sq2_lines, "side_question_event");
+    if line["event"]["id"] == "q1" && line["event"]["status"] == "running" {
+      streamed = Some(line["event"]["answer"].clone());
+    }
     if line["event"]["id"] == serde_json::json!("q1")
       && line["event"]["status"] == serde_json::json!("complete")
     {
@@ -185,5 +189,6 @@ fn side_questions_start_abort_and_events_scripted() {
     }
   };
   assert_eq!(completed["answer"], serde_json::json!("the side answer"));
+  assert_eq!(streamed.as_ref(), Some(&completed["answer"]));
   assert!(completed.get("errorMessage").is_none());
 }

@@ -1,8 +1,13 @@
 use super::*;
 use crate::durable_test_support::{answer, ask, hosted, kinds, Fixture};
 use eukhe_ai::providers::faux::{
-  faux_assistant_message, faux_text, faux_tool_call, FauxAssistantMessageOptions, FauxResponseStep,
+  faux_assistant_message, faux_text, faux_thinking, faux_tool_call, FauxAssistantMessageOptions,
+  FauxResponseStep,
 };
+use eukhe_ai::utils::event_stream::AssistantMessageEventStream;
+use eukhe_ai::utils::transcript::{get_current_system_prompt, get_declared_tools};
+use eukhe_durable::harness::types::{ContextOptions, InputSubmissionDraft};
+use eukhe_types::pi_ai::Tool;
 use tokio::sync::broadcast::Receiver;
 
 /// A reply that parks until the request's abort lands, then (once
@@ -120,16 +125,38 @@ async fn settled(manager: &SideQuestionManager) {
 /// running frames then the complete answer, and leaves the session's
 /// history untouched.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn a_side_question_answers_without_touching_the_session() {
+async fn a_side_question_answers_without_touching_the_session() -> anyhow::Result<()> {
   let harness = Harness::new().await;
-  let main = harness.slot.get().unwrap().main().unwrap();
+  let hosted = harness
+    .slot
+    .get()
+    .ok_or_else(|| anyhow::anyhow!("session"))?;
+  let main = hosted.main()?;
   ask(&harness.fixture, &main, "hello", "hi").await;
   let before = kinds(&main).await;
   let mut receiver = harness.pump.subscribe();
-  harness
-    .fixture
-    .faux
-    .append_responses(vec![answer("forty-two")]);
+  let history = main
+    .context(cx(), ContextOptions::default())
+    .await?
+    .messages;
+  assert_ne!(get_declared_tools(&history), Vec::<Tool>::new());
+  let prompt = get_current_system_prompt(&history);
+  let mut provider = harness.fixture.faux.provider.clone();
+  provider.stream_simple = Arc::new(move |_, context, _| {
+    let messages = context.messages();
+    assert_eq!(get_declared_tools(messages), Vec::<Tool>::new());
+    assert_eq!(get_current_system_prompt(messages), prompt);
+    assert!(messages.iter().any(|message| matches!(message,
+      Message::Assistant(reply) if reply.content.content_text("") == "hi"
+    )));
+    let stream = AssistantMessageEventStream::new();
+    stream.end(Some(faux_assistant_message(
+      vec![faux_thinking("private"), faux_text("forty-two")],
+      FauxAssistantMessageOptions::default(),
+    )));
+    stream
+  });
+  hosted.deps().models.set_provider(provider);
 
   let response = harness.manager.start(&start_payload("sq-1", "client-1"));
   assert!(response.success, "{response:?}");
@@ -137,13 +164,108 @@ async fn a_side_question_answers_without_touching_the_session() {
 
   let events = drain(&mut receiver);
   let statuses = statuses(&events);
-  assert_eq!(statuses.first().map(String::as_str), Some("running"));
-  assert_eq!(statuses.last().map(String::as_str), Some("complete"));
+  assert_eq!(statuses, ["running", "running", "complete"]);
+  assert_eq!(events[1]["answer"], "forty-two");
   assert_eq!(
     events.last().unwrap(),
     &json!({ "id": "sq-1", "question": "what?", "answer": "forty-two", "status": "complete" })
   );
   assert_eq!(kinds(&main).await, before, "nothing entered the session");
+  harness.close().await;
+  Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn side_answer_and_cancel_leave_a_live_main_request_running() -> anyhow::Result<()> {
+  let harness = Harness::new().await;
+  let hosted = harness
+    .slot
+    .get()
+    .ok_or_else(|| anyhow::anyhow!("session"))?;
+  let main = hosted.main()?;
+  let started = Arc::new(tokio::sync::Notify::new());
+  let reached = Arc::clone(&started);
+  let release = Arc::new(tokio::sync::Notify::new());
+  let gate = Arc::clone(&release);
+  let reply = FauxResponseStep::Factory(Arc::new(move |_, _, _, _| {
+    let gate = Arc::clone(&gate);
+    reached.notify_one();
+    Box::pin(async move {
+      gate.notified().await;
+      Ok(faux_assistant_message(
+        "main answer",
+        FauxAssistantMessageOptions::default(),
+      ))
+    })
+  }));
+  harness
+    .fixture
+    .faux
+    .append_responses(vec![reply, answer("side answer")]);
+  let submission = main
+    .submit(InputSubmissionDraft::new("main question"), cx())
+    .await?;
+  tokio::time::timeout(Duration::from_secs(5), started.notified()).await?;
+  let mut receiver = harness.pump.subscribe();
+  let response = harness.manager.start(&start_payload("sq-1", "client-1"));
+  assert!(response.success, "{response:?}");
+  settled(&harness.manager).await;
+  let events = drain(&mut receiver);
+  assert!(events
+    .iter()
+    .any(|event| event["status"] == "running" && event["answer"] == "side answer"));
+  assert_eq!(
+    events
+      .last()
+      .map(|event| (&event["status"], &event["answer"])),
+    Some((&json!("complete"), &json!("side answer")))
+  );
+
+  start_parked(&harness, "sq-2", "client-1", None).await;
+  harness.manager.abort_for_client("client-1");
+  settled(&harness.manager).await;
+  assert_eq!(statuses(&drain(&mut receiver)), ["running", "cancelled"]);
+  release.notify_one();
+  tokio::time::timeout(Duration::from_secs(5), submission.wait(cx())).await??;
+  let history = main
+    .context(cx(), ContextOptions::default())
+    .await?
+    .messages;
+  assert_ne!(get_declared_tools(&history), Vec::<Tool>::new());
+  let answers: Vec<_> = history
+    .iter()
+    .filter_map(|message| message.as_assistant())
+    .map(|reply| reply.content.content_text(""))
+    .collect();
+  assert_eq!(answers, ["main answer"]);
+  harness.close().await;
+  Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn blank_and_reasoning_only_replies_cannot_complete_a_side_question() {
+  let harness = Harness::new().await;
+  let mut receiver = harness.pump.subscribe();
+  for block in [faux_text(" \n\t"), faux_thinking("private")] {
+    harness
+      .fixture
+      .faux
+      .append_responses(vec![faux_assistant_message(
+        block,
+        FauxAssistantMessageOptions::default(),
+      )
+      .into()]);
+    let response = harness.manager.start(&start_payload("sq-1", "client-1"));
+    assert!(response.success, "{response:?}");
+    settled(&harness.manager).await;
+    let events = drain(&mut receiver);
+    assert_eq!(statuses(&events), ["running", "error"]);
+    assert!(events.iter().all(|event| event["answer"] == ""));
+    assert_eq!(
+      events[1]["errorMessage"],
+      "The side question ended without an answer"
+    );
+  }
   harness.close().await;
 }
 
@@ -286,9 +408,6 @@ async fn same_id_restart_after_the_cancelled_event_is_admitted() {
   harness.close().await;
 }
 
-/// The tool declarations ride along, but a call is deactivated: the
-/// block error answers it and the follow-up turn answers from
-/// context.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn tool_calls_answer_the_block_error_and_the_next_turn_answers() {
   let harness = Harness::new().await;
@@ -305,6 +424,7 @@ async fn tool_calls_answer_the_block_error_and_the_next_turn_answers() {
     },
   );
   let follow_up = FauxResponseStep::factory(|context, _, _, _| {
+    assert_eq!(get_declared_tools(context.messages()), Vec::<Tool>::new());
     // The blocked call reached the model as the deactivated-tool
     // answer.
     let blocked = context.messages().iter().any(|message| {

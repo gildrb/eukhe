@@ -669,10 +669,7 @@ impl SessionUi {
           self.push_failure_row(&error, view);
         }
         if let Some(restored_model) = restored_model {
-          self.toast(
-            &format!("Primary provider recovered -- back on {restored_model}"),
-            view,
-          );
+          self.toast(&format!("Next request: {restored_model}"), view);
         }
       }
       TurnUpdate::CompactionStart {
