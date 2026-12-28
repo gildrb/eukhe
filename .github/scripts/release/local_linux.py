@@ -47,9 +47,10 @@ done
 echo "$RUSTUP_INIT_SHA256  $init" | sha256sum -c -
 chmod +x "$init"
 "$init" -y --no-modify-path --profile minimal --default-toolchain none
+export RUSTUP_CONCURRENT_DOWNLOADS=5 RUSTUP_DOWNLOAD_TIMEOUT=3600 RUSTUP_MAX_RETRIES=10
 rustup toolchain install --no-self-update
 rustup target add "$TARGET"
-CARGO_HTTP_MULTIPLEXING=false CARGO_HTTP_TIMEOUT=600 cargo fetch --locked --target "$TARGET"
+CARGO_HTTP_MULTIPLEXING=false CARGO_HTTP_TIMEOUT=1800 CARGO_NET_RETRY=6 cargo fetch --locked --target "$TARGET"
 """
 )
 
