@@ -15,23 +15,16 @@ type Choice is Data:
 type In is Data:
   In{k: Why, cands: List<&2, Nat>, defaults: List<&2, Nat>, tried: List<&2, Nat>}
 
-def same(a: Nat, b: Nat) -> Bool:
-  match a b:
-    case 0n 0n:
-      True{}
-    case 0n 1n+q:
-      False{}
-    case 1n+p 0n:
-      False{}
-    case 1n+p 1n+q:
-      same(p, q)
-
-def tried_has(+m: Nat, xs: List<&2, Nat>) -> Bool:
+def tried_has(+m: Nat, xs: List<&2, Nat>, hit: Bool) -> Bool:
   match xs:
     case Nil{}:
-      False{}
+      hit
     case x <> t:
-      Bool.or(same(m, x), tried_has(m, t))
+      match hit:
+        case True{}:
+          True{}
+        case False{}:
+          tried_has(m, t, Nat.is_eq(m, x))
 
 def kept(k: Why) -> Bool:
   match k:
@@ -67,7 +60,7 @@ def first(cands: List<&2, Nat>, +tried: List<&2, Nat>) -> Maybe<&2, Nat>:
     case Nil{}:
       None{}
     case +c <> t:
-      pick(c, tried_has(c, tried), first(t, tried))
+      pick(c, tried_has(c, tried, False{}), first(t, tried))
 
 def next.of(k: Why, m: Maybe<&2, Nat>) -> Choice:
   match m:

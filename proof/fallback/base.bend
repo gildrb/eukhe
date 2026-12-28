@@ -5,28 +5,19 @@ import ../../laws/fallback.bend as Fallback
 import ../base/logic/bool.bend as LLogicBool
 import ../base/staging.bend as LStg
 
-def fbb.same_eq(a: Nat, b: Nat) -> {Fb.same(a, b) == Nat.is_eq(a, b) : Bool}:
-  match a b:
-    case 0n 0n:
+def fbb.in_step(+m: Nat, xs: List<&2, Nat>, hit: Bool) -> {Bool.or(hit, Fallback.fb_in(m, xs)) == Fb.tried_has(m, xs, hit) : Bool}:
+  match xs hit:
+    case Nil{} False{}:
       {==}
-    case 0n 1n+q:
+    case Nil{} True{}:
       {==}
-    case 1n+p 0n:
+    case x <> t True{}:
       {==}
-    case 1n+p 1n+q:
-      fbb.same_eq(p, q)
+    case x <> t False{}:
+      fbb.in_step(m, t, Nat.is_eq(m, x))
 
-def fbb.has_in(+m: Nat, xs: List<&2, Nat>) -> {Fb.tried_has(m, xs) == Fallback.fb_in(m, xs) : Bool}:
-  match xs:
-    case Nil{}:
-      {==}
-    case +x <> +t:
-      %fbb.same_eq(m, x) : {Bool.or(Fb.same(m, x), Fb.tried_has(m, t)) == Bool.or(_, Fallback.fb_in(m, t)) : Bool}
-      %fbb.has_in(m, t) : {Bool.or(Fb.same(m, x), Fb.tried_has(m, t)) == Bool.or(Fb.same(m, x), _) : Bool}
-      {==}
-
-def fbb.in_has(+m: Nat, +xs: List<&2, Nat>) -> {Fallback.fb_in(m, xs) == Fb.tried_has(m, xs) : Bool}:
-  Equal.sym(Bool, Fb.tried_has(m, xs), Fallback.fb_in(m, xs), fbb.has_in(m, xs))
+def fbb.in_has(m: Nat, xs: List<&2, Nat>) -> {Fallback.fb_in(m, xs) == Fb.tried_has(m, xs, False{}) : Bool}:
+  fbb.in_step(m, xs, False{})
 
 def fbb.not_kept(k: Fb.Why, hk: {Fallback.fb_keeps(k) == False{} : Bool}) -> {Fb.kept(k) == False{} : Bool}:
   match k:

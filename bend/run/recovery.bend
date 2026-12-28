@@ -40,15 +40,7 @@ def RCfg.repeat(c: RCfg) -> Nat:
       repeat
 
 def below(a: Nat, b: Nat) -> Bool:
-  match a b:
-    case 0n 0n:
-      False{}
-    case 0n 1n+q:
-      True{}
-    case 1n+p 0n:
-      False{}
-    case 1n+p 1n+q:
-      below(p, q)
+  Nat.is_ne(Nat.sub(b, a), 0n)
 
 type Rk is Data:
   Free{}
