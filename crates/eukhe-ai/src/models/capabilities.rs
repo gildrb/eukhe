@@ -186,6 +186,7 @@ impl Models {
           signal: chat_request.signal,
           telemetry_context: chat_request.telemetry_context,
           api_key: chat_request.api_key,
+          account: chat_request.account,
           fetch: chat_request.fetch,
           env: chat_request.env,
           on_payload: None,

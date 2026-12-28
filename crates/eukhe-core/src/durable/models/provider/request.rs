@@ -1,5 +1,6 @@
 use std::sync::Arc;
 
+use eukhe_ai::types::RequestAccount;
 use eukhe_ai::utils::event_stream::WeakAssistantMessageEventStream;
 use eukhe_ai::utils::retry::{is_retryable_assistant_error, server_retry_after_ms};
 use eukhe_bend::rules::fallback::Why;
@@ -16,9 +17,9 @@ use super::{
   final_error_of, finish_error, finish_failure, image_route, login_failed_message,
   login_failed_stream, mark_dead_login, model_move, model_reference, next_switch,
   original_dispatch, poisoned, provider_dead_login, record_switch, resume_if_parked, retry_limit,
-  sticky_backup, take_login_failure, terminal_message, timing, waited_out, AccountSwitch,
-  AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move, MoveRequest, OriginalDispatch,
-  ProviderWireEvent,
+  sticky_backup, take_login_failure, terminal_message, timing, waited_out, AccountRoute,
+  AccountSwitch, AccountTurn, CarriedOptions, DeadLogin, ImageRoute, Inner, Move, MoveRequest,
+  OriginalDispatch, ProviderWireEvent,
 };
 
 async fn pulled<S>(
@@ -50,6 +51,9 @@ pub(super) async fn run_request(
 ) {
   let settings = inner.deps.settings.manager();
   let scope = super::FallbackScope::for_session(&inner, &settings);
+  let epoch = inner
+    .routing_epoch
+    .load(std::sync::atomic::Ordering::Relaxed);
   let (session_reference, model) = sticky_backup(&inner, model);
   let images = context_has_images(&context);
   let primary = match image_route::resolve(
@@ -84,16 +88,33 @@ pub(super) async fn run_request(
   {
     failover.enabled = false;
   }
+  let mut primary_route = AccountRoute::default();
+  let mut alternate_route = AccountRoute::default();
+  let alternate = |model: &Model, route: &mut AccountRoute| {
+    *route = AccountRoute::default();
+    let mut next = carried.alternate();
+    let provider = model.provider.as_str();
+    if provider == crate::auth::OPENAI_CODEX_PROVIDER_ID {
+      let accounts = inner.accounts.accounts(provider);
+      if let Some(account) = inner.accounts.for_model(provider, &model.id, &accounts) {
+        route.account = RequestAccount::Stored(Arc::from(account.identity.as_str()));
+        next.account = route.account.clone();
+      }
+    }
+    original_dispatch(&inner, model, next, simple)
+  };
   let mut dispatch = if session_reference == primary_reference {
+    primary_route.account = carried.account.clone();
     original
   } else {
-    original_dispatch(&inner, &primary, carried.clone(), simple)
+    alternate(&primary, &mut primary_route)
   };
   let mut primary_dispatch = Arc::clone(&dispatch);
   let mut chain: Vec<Model> = Vec::new();
   let mut serving_at = 0;
   let mut tried: Vec<Tried> = Vec::new();
   let mut switches = 0u32;
+  let mut keep_replacement = false;
   let mut primary_failure = None;
   let mut backup_failures: Vec<(String, String)> = Vec::new();
   let mut moved = Vec::new();
@@ -105,10 +126,10 @@ pub(super) async fn run_request(
       && (!images || dead.moved_to.input.contains(&Modality::Image))
   });
   if let Some(dead) = dead {
-    let _recorded = take_login_failure(&inner.logins, &primary.provider);
+    let _recorded = take_login_failure(&inner.logins, &primary.provider, &primary_route.account);
     primary_failure = Some(login_failed_message(&primary, &dead.error));
     left_for = Some(Why::Login);
-    dispatch = original_dispatch(&inner, &dead.moved_to, carried.clone(), simple);
+    dispatch = alternate(&dead.moved_to, &mut alternate_route);
     moved.push(dead.moved_to);
   }
   loop {
@@ -116,6 +137,11 @@ pub(super) async fn run_request(
       .last()
       .or_else(|| chain.get(serving_at))
       .unwrap_or(&primary);
+    let route = if moved.is_empty() && serving_at == 0 {
+      &mut primary_route
+    } else {
+      &mut alternate_route
+    };
     if carried.signal.as_ref().is_some_and(AbortSignal::aborted) {
       finish_error(
         &out,
@@ -127,11 +153,12 @@ pub(super) async fn run_request(
     // Each attempt opens with its own `start`, which drops the failed
     // attempt's partial downstream (the event protocol). A provider
     // whose login refresh just failed gets no send on the stale login.
-    let response = if let Some(error) = take_login_failure(&inner.logins, &serving.provider) {
-      login_failed_stream(serving, &error)
-    } else {
-      dispatch(serving, &context)
-    };
+    let response =
+      if let Some(error) = take_login_failure(&inner.logins, &serving.provider, &route.account) {
+        login_failed_stream(serving, &error)
+      } else {
+        dispatch(serving, &context)
+      };
     let mut events = response.events();
     let cancelled = carried.signal.as_ref().map(AbortSignal::cancellation_token);
     let mut message = loop {
@@ -193,12 +220,31 @@ pub(super) async fn run_request(
       StopReason::Error | StopReason::Pending => None,
     };
     if let Some(reason) = done {
+      if !route.rejected.is_empty() {
+        if let RequestAccount::Stored(identity) = &route.account {
+          inner
+            .accounts
+            .routes
+            .served(serving.provider.as_str(), &serving.id, identity);
+        }
+      }
+      if keep_replacement {
+        let mut serving_models = inner.backup_serving.lock().unwrap_or_else(poisoned);
+        if inner
+          .routing_epoch
+          .load(std::sync::atomic::Ordering::Relaxed)
+          == epoch
+        {
+          serving_models.insert(session_reference.clone(), serving.clone());
+        }
+      }
       if switches > 0 {
         let _ = inner.events.send(ProviderWireEvent::AutoRetryEnd {
           success: true,
           attempt: switches,
           final_error: None,
-          restored_model: Some(primary_reference.clone()),
+          restored_model: (!keep_replacement && left_for != Some(Why::Login))
+            .then(|| primary_reference.clone()),
         });
       }
       if let Some(clock) = timing_clock.as_mut() {
@@ -228,6 +274,13 @@ pub(super) async fn run_request(
 
     let reference = model_reference(serving);
     let on_primary = reference == primary_reference;
+    if matches!(route.account, RequestAccount::Stored(_))
+      && (!on_primary || session_reference != primary_reference || route.account != carried.account)
+      && eukhe_ai::utils::retry::FailureFacts::of(&message)
+        .is_some_and(|facts| facts.kind == Some(eukhe_types::pi_ai::StreamFailureKind::Auth))
+    {
+      message = login_failed_message(serving, final_error_of(&message));
+    }
     if on_primary {
       primary_failure = None;
     } else {
@@ -251,43 +304,47 @@ pub(super) async fn run_request(
         backup_model: model_reference(model),
       });
     };
-    let accounts_out = match account_turn(
-      &inner,
-      &settings,
-      &serving.provider,
-      &message,
-      account_waits,
-    ) {
-      AccountTurn::Go {
-        delay_ms,
-        switch,
-        cause,
-      } => {
-        if delay_ms > 0 {
-          account_waits = account_waits.saturating_sub(1);
-        }
-        start_retry(
-          serving,
+    let accounts_out =
+      match account_turn(&inner, &settings, serving, route, &message, account_waits) {
+        AccountTurn::Go {
           delay_ms,
-          switch.as_ref().map_or(cause, AccountSwitch::text),
-        );
-        if let Some(switch) = switch {
-          record_switch(&inner, switch);
+          switch,
+          cause,
+          notify,
+        } => {
+          if delay_ms > 0 {
+            account_waits = account_waits.saturating_sub(1);
+          }
+          if notify {
+            start_retry(
+              serving,
+              delay_ms,
+              switch.as_ref().map_or(cause, AccountSwitch::text),
+            );
+          }
+          if let Some(switch) = switch {
+            record_switch(&inner, switch);
+          }
+          if waited_out(&carried, delay_ms).await {
+            message.stop_reason = StopReason::Aborted;
+            finish_error(&out, ErrorReason::Aborted, message);
+            return;
+          }
+          let mut next = if on_primary && session_reference == primary_reference {
+            carried.clone()
+          } else {
+            carried.alternate()
+          };
+          next.account = route.account.clone();
+          dispatch = original_dispatch(&inner, serving, next, simple);
+          if on_primary {
+            primary_dispatch = Arc::clone(&dispatch);
+          }
+          continue;
         }
-        if waited_out(&carried, delay_ms).await {
-          message.stop_reason = StopReason::Aborted;
-          finish_error(&out, ErrorReason::Aborted, message);
-          return;
-        }
-        dispatch = original_dispatch(&inner, serving, carried.clone(), simple);
-        if on_primary {
-          primary_dispatch = Arc::clone(&dispatch);
-        }
-        continue;
-      }
-      AccountTurn::Out(why) => Some(why),
-      AccountTurn::Stays => None,
-    };
+        AccountTurn::Out(why) => Some(why),
+        AccountTurn::Stays => None,
+      };
     let retryable =
       message.stop_reason == StopReason::Error && is_retryable_assistant_error(&message);
     if retryable && failover.enabled && moved.is_empty() && accounts_out.is_none() {
@@ -315,7 +372,7 @@ pub(super) async fn run_request(
         dispatch = if to == 0 {
           Arc::clone(&primary_dispatch)
         } else {
-          original_dispatch(&inner, candidate, carried.clone(), simple)
+          alternate(candidate, &mut alternate_route)
         };
         serving_at = to;
         primary_failure.get_or_insert(message);
@@ -333,6 +390,7 @@ pub(super) async fn run_request(
         primary: &primary,
         primary_reference: &primary_reference,
         session_reference: &session_reference,
+        epoch,
         scope,
         moved: &moved,
         failed_backups: &backup_failures,
@@ -346,7 +404,7 @@ pub(super) async fn run_request(
           why,
           sticky,
         } => {
-          if why == Why::Login {
+          if why == Why::Login && route.rejected.is_empty() {
             mark_dead_login(
               &inner,
               &failing.provider,
@@ -356,15 +414,9 @@ pub(super) async fn run_request(
               },
             );
           }
-          if sticky {
-            inner
-              .backup_serving
-              .lock()
-              .unwrap_or_else(poisoned)
-              .insert(session_reference.clone(), (*model).clone());
-          }
+          keep_replacement |= sticky;
           start_retry(&model, 0, reason);
-          dispatch = original_dispatch(&inner, &model, carried.clone(), simple);
+          dispatch = alternate(&model, &mut alternate_route);
           left_for.get_or_insert(why);
           moved.push(*model);
           primary_failure.get_or_insert(message);

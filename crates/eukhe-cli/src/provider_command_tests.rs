@@ -37,6 +37,27 @@ fn parses_caps_and_models() {
 }
 
 #[test]
+fn provider_models_preserves_listing_order_and_missing_metadata() {
+  let rows = [
+    ListedModel {
+      id: "z".to_owned(),
+      context_window: Some(128_000),
+      ..ListedModel::default()
+    },
+    ListedModel {
+      id: "a".to_owned(),
+      name: Some("A".to_owned()),
+      max_output_tokens: Some(8_000),
+      ..ListedModel::default()
+    },
+  ];
+  assert_eq!(
+    render_listing(&rows),
+    "id  name  context  max-out\nz   -     128K     -\na   A     -        8K"
+  );
+}
+
+#[test]
 fn parses_accounts_and_logout() {
   assert_eq!(
     [

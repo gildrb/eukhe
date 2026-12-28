@@ -212,6 +212,55 @@ async fn credential_store_keeps_a_concurrent_writers_newer_credential() {
   );
 }
 
+#[tokio::test]
+async fn request_refresh_never_adopts_or_overwrites_a_different_login() -> Result<(), Thrown> {
+  use eukhe_ai::providers::faux::{faux_provider, RegisterFauxProviderOptions};
+
+  const PROVIDER: &str = "openai-codex";
+  let dir = tempfile::tempdir().map_err(eukhe_ai::utils::diagnostics::thrown)?;
+  let path = dir.path().join("auth.json");
+  let first = OAuthCredential::new("rt-a", "access-a", 1.0).with_extra("email", json!("a"));
+  let second = OAuthCredential::new("rt-b", "access-b", 1.0).with_extra("email", json!("b"));
+  write_json(&path, &json!({(PROVIDER): {"accounts": [first, second]}}));
+  let book = Arc::new(AccountBook::new(&path));
+  book.pin(PROVIDER, "a");
+  let store = AuthJsonCredentialStore::new(Arc::clone(&book));
+  let model = faux_provider(RegisterFauxProviderOptions {
+    provider: Some(PROVIDER.to_owned()),
+    ..RegisterFauxProviderOptions::default()
+  })
+  .get_model();
+  let request = store
+    .for_request(&model)
+    .ok_or_else(|| thrown("expected a scoped store".to_owned()))?;
+  let original = request.read(PROVIDER, options()).await?;
+  assert_eq!(original, Some(Credential::OAuth(first)));
+  assert_eq!(request.account().as_deref(), Some("a"));
+
+  book.pin(PROVIDER, "b");
+  assert_eq!(request.read(PROVIDER, options()).await?, original);
+  let peer_path = path.clone();
+  let remaining = json!({(PROVIDER): {"accounts": [second]}});
+  let refresh: ModifyFn = Box::new(move |current| {
+    Box::pin(async move {
+      assert_eq!(current, original);
+      write_json(&peer_path, &remaining);
+      Ok(Some(Credential::OAuth(OAuthCredential::new(
+        "new", "new-a", 2.0,
+      ))))
+    })
+  });
+  assert_eq!(request.modify(PROVIDER, refresh, options()).await?, None);
+  assert_eq!(request.read(PROVIDER, options()).await?, None);
+  let removed = AuthJsonCredentialStore::for_account(book, Arc::from("a"));
+  let stale = replace_with(Some(Credential::OAuth(OAuthCredential::new(
+    "rt", "a", 3.0,
+  ))));
+  assert_eq!(removed.modify(PROVIDER, stale, options()).await?, None);
+  assert_eq!(read_json(&path)[PROVIDER], json!({"accounts": [second]}));
+  Ok(())
+}
+
 /// Regression (`AttentionMeasure` re-measure, six processes on one
 /// auth.json): stores over one document, one per process, that find
 /// its OAuth credential expired at once refresh it once. Each other

@@ -1,8 +1,9 @@
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
-use eukhe_ai::capabilities::{Capability, Support};
+use eukhe_ai::capabilities::{Capability, ListedModel, Support};
 use eukhe_ai::models::{Models, ModelsCapabilityOptions};
 use eukhe_models::overlay::{
   overlay_models, provider_listing, with_provider_listing, ProviderListing, RefreshOverlay,
@@ -11,10 +12,14 @@ use eukhe_types::ai::Model;
 use eukhe_types::models_refresh::{
   AddedModel, ModelsRefreshReport, ProviderRefresh, RefreshOutcome, SkipReason,
 };
+use futures::FutureExt;
 
-use crate::auth::AuthStorage;
+use crate::auth::{AuthStorage, AUTH_FILE_NAME, OPENAI_CODEX_PROVIDER_ID};
+use crate::durable::AccountBook;
 use crate::models::ModelRegistry;
 use crate::settings::storage::{atomic_write_with, AtomicWriteOptions};
+
+pub(crate) mod routes;
 
 pub const OVERLAY_FILE_NAME: &str = "models-refresh.json";
 
@@ -103,20 +108,87 @@ fn selected_providers(
   }
 }
 
-enum Asked {
-  Listing(Option<ProviderListing>),
-  Skipped(SkipReason),
+#[derive(Debug, PartialEq, Eq)]
+pub enum LiveListing {
+  Listed {
+    models: Vec<ListedModel>,
+    warning: Option<String>,
+  },
   Failed(String),
 }
 
-async fn ask_provider(
+fn merge_listings(listings: Vec<(String, Vec<ListedModel>)>, failures: &[String]) -> LiveListing {
+  if listings.is_empty() {
+    return LiveListing::Failed(failures.join("; "));
+  }
+  let mut seen = HashSet::new();
+  let models = listings
+    .into_iter()
+    .flat_map(|(_, models)| models)
+    .filter(|model| seen.insert(model.id.clone()))
+    .collect();
+  let warning =
+    (!failures.is_empty()).then(|| format!("partial model list: {}", failures.join("; ")));
+  LiveListing::Listed { models, warning }
+}
+
+pub async fn live_listing(
+  agent_dir: &Path,
   models: &Models,
-  pinned: &[Model],
+  model: &eukhe_types::pi_ai::Model,
+) -> LiveListing {
+  let provider = model.provider.as_str();
+  if provider == OPENAI_CODEX_PROVIDER_ID {
+    let book = AccountBook::new(agent_dir.join(AUTH_FILE_NAME));
+    let accounts = book.accounts(provider);
+    if accounts.len() > 1 {
+      let book = Arc::new(book);
+      let replies = futures::future::join_all(accounts.into_iter().map(|account| {
+        let identity = account.identity;
+        let bound = book.bind(models, Arc::from(identity.as_str()));
+        async move {
+          let reply = bound
+            .list_models(model, ModelsCapabilityOptions::default())
+            .await;
+          (identity, reply)
+        }
+      }))
+      .boxed()
+      .await;
+      let mut listings = Vec::new();
+      let mut failures = Vec::new();
+      for (index, (identity, reply)) in replies.into_iter().enumerate() {
+        match reply {
+          Ok(listed) => listings.push((identity, listed)),
+          Err(error) => failures.push(format!("account {}: {error}", index + 1)),
+        }
+      }
+      if !listings.is_empty() {
+        routes::ModelRoutes::new(agent_dir).listed(provider, &listings);
+      }
+      return merge_listings(listings, &failures);
+    }
+  }
+  match models
+    .list_models(model, ModelsCapabilityOptions::default())
+    .await
+  {
+    Ok(models) => LiveListing::Listed {
+      models,
+      warning: None,
+    },
+    Err(error) => LiveListing::Failed(error.to_string()),
+  }
+}
+
+async fn ask_provider(
+  agent_dir: &Path,
+  models: &Models,
   provider: &str,
   skip: Option<SkipReason>,
-) -> Asked {
+) -> Result<LiveListing, SkipReason> {
   if let Some(reason) = skip {
-    return Asked::Skipped(reason);
+    return Err(reason);
   }
   let Some(model) = models.get_models(Some(provider)).into_iter().find(|model| {
     matches!(
@@ -124,23 +196,40 @@ async fn ask_provider(
       Support::Native { .. }
     )
   }) else {
-    return Asked::Skipped(SkipReason::NoListingEndpoint);
+    return Err(SkipReason::NoListingEndpoint);
   };
-  (models
-    .list_models(&model, ModelsCapabilityOptions::default())
-    .await)
-    .map_or_else(
-      |error| {
-        Asked::Failed(
-          error
-            .to_string()
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" "),
-        )
-      },
-      |listed| Asked::Listing(provider_listing(pinned, provider, &listed)),
-    )
+  Ok(live_listing(agent_dir, models, &model).await)
+}
+
+fn failed(error: &str) -> RefreshOutcome {
+  RefreshOutcome::Failed {
+    error: error.split_whitespace().collect::<Vec<_>>().join(" "),
+  }
+}
+
+fn partial_refresh(
+  overlay: &mut RefreshOverlay,
+  provider: &str,
+  listing: Option<ProviderListing>,
+  refreshed_at: &str,
+) {
+  overlay.offered.remove(provider);
+  refreshed_at.clone_into(&mut overlay.refreshed_at);
+  let Some(ProviderListing {
+    mut added, offered, ..
+  }) = listing
+  else {
+    return;
+  };
+  if !added.is_empty() {
+    let previous = overlay.providers.entry(provider.to_owned()).or_default();
+    added.extend(
+      previous
+        .drain(..)
+        .filter(|model| !offered.contains(model.id.as_ref())),
+    );
+    *previous = added;
+  }
 }
 
 fn listing_outcome(listing: Option<&ProviderListing>) -> RefreshOutcome {
@@ -180,7 +269,7 @@ pub async fn refresh_models(
   let asked = futures::future::join_all(
     providers
       .iter()
-      .map(|(provider, skip)| ask_provider(models, pinned, provider, *skip)),
+      .map(|(provider, skip)| ask_provider(agent_dir, models, provider, *skip)),
   )
   .await;
   let refreshed_at = iso(now);
@@ -189,14 +278,20 @@ pub async fn refresh_models(
   let mut rows = Vec::with_capacity(providers.len());
   for ((provider, _), reply) in providers.into_iter().zip(asked) {
     let outcome = match reply {
-      Asked::Listing(listing) => {
-        let summary = listing_outcome(listing.as_ref());
-        overlay = with_provider_listing(overlay, &provider, listing, &refreshed_at);
+      Ok(LiveListing::Listed { models, warning }) => {
+        let listing = provider_listing(pinned, &provider, &models);
         answered = true;
-        summary
+        if let Some(error) = warning {
+          partial_refresh(&mut overlay, &provider, listing, &refreshed_at);
+          failed(&error)
+        } else {
+          let summary = listing_outcome(listing.as_ref());
+          overlay = with_provider_listing(overlay, &provider, listing, &refreshed_at);
+          summary
+        }
       }
-      Asked::Skipped(reason) => RefreshOutcome::Skipped { reason },
-      Asked::Failed(error) => RefreshOutcome::Failed { error },
+      Err(reason) => RefreshOutcome::Skipped { reason },
+      Ok(LiveListing::Failed(error)) => failed(&error),
     };
     rows.push(ProviderRefresh { provider, outcome });
   }

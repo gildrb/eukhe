@@ -1,6 +1,7 @@
 use eukhe_ai::capabilities::{Capabilities, Capability, ListedModel, Support};
-use eukhe_ai::models::{Models, ModelsCapabilityOptions};
+use eukhe_ai::models::Models;
 use eukhe_core::auth::AuthStorage;
+use eukhe_core::models::refresh::{live_listing, LiveListing};
 
 use crate::json_out::Format;
 use crate::list_models::format_token_count;
@@ -71,11 +72,7 @@ pub fn run_provider_command(args: &[String]) -> i32 {
           render_capabilities,
         )
       }
-      ProviderCommand::Models { provider, output } => run_models(
-        &load_models(&crate::config::get_agent_dir()),
-        &provider,
-        output,
-      ),
+      ProviderCommand::Models { provider, output } => run_models(&provider, output),
       ProviderCommand::Accounts { output } => run_accounts(output),
       ProviderCommand::Logout { provider, account } => run_logout(&provider, account.as_deref()),
     },
@@ -209,7 +206,9 @@ fn render_capabilities(rows: &[Capabilities]) -> String {
     .join("\n\n")
 }
 
-fn run_models(models: &Models, provider: &str, output: Format) -> i32 {
+fn run_models(provider: &str, output: Format) -> i32 {
+  let agent_dir = crate::config::get_agent_dir();
+  let models = load_models(&agent_dir);
   let chat_models = models.get_models(Some(provider));
   if chat_models.is_empty() {
     eprintln!("Error: {}", UnknownProvider(provider.to_owned()));
@@ -225,7 +224,15 @@ fn run_models(models: &Models, provider: &str, output: Format) -> i32 {
     return 1;
   };
   with_runtime(|runtime| {
-    let listed = runtime.block_on(models.list_models(&model, ModelsCapabilityOptions::default()));
+    let listed = match runtime.block_on(live_listing(&agent_dir, &models, &model)) {
+      LiveListing::Listed { models, warning } => {
+        if let Some(warning) = warning {
+          eprintln!("Warning: {provider}: {warning}");
+        }
+        Ok(models)
+      }
+      LiveListing::Failed(error) => Err(error),
+    };
     print_rows(output, listed, render_listing)
   })
 }

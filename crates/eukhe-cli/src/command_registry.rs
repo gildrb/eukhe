@@ -313,8 +313,8 @@ on stderr.",
         .aliases(&["models"]),
     CommandSpec::new(&["model", "list"], "model list [search]", "List available models")
         .description(
-            "A model its provider's list left out at the last `model refresh` reads `unavailable` \
-in the `account` column.",
+            "The `listing` column marks models absent from the last complete `model refresh` \
+as `not listed`. You can still select them.",
         ),
     CommandSpec::new(
         &["model", "refresh"],
@@ -324,8 +324,8 @@ in the `account` column.",
     .description(
         "Asks each signed-in provider (or each named one) for the models it offers now. Models \
 the built-in catalog lacks are saved locally and become selectable; built-in entries stay as \
-they are, and `model list` marks those the list leaves out. Nothing is fetched except on this \
-command.",
+they are, and `model list` marks those a complete list leaves out. For openai-codex, \
+the list combines all stored accounts.",
     )
     .options(&["--json  Print JSON"]),
     CommandSpec::new(
@@ -335,7 +335,7 @@ command.",
     )
     .description(
         "Capabilities come from the quirks rulebook per provider, API, and base URL. Only \
-`provider models` sends a request, and only to the provider named.",
+`provider models` sends requests, and only to the provider named.",
     ),
     CommandSpec::new(
         &["provider", "caps"],
@@ -355,7 +355,8 @@ command.",
     )
     .description(
         "Asks the provider's own model-listing endpoint through its first chat model that \
-has `list_models`; a provider without one fails without sending a request.",
+has `list_models`; a provider without one fails without sending a request. For openai-codex, \
+it combines all stored accounts and warns if only some respond.",
     )
     .options(&["--json  Print JSON"]),
     CommandSpec::new(

@@ -2,7 +2,7 @@ use std::fmt;
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
-use eukhe_types::pi_ai::{ProviderEnv, ProviderHeaders};
+use eukhe_types::pi_ai::{Model, ProviderEnv, ProviderHeaders};
 use futures::future::BoxFuture;
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 
@@ -185,6 +185,14 @@ pub type ModifyFn = Box<
 >;
 
 pub trait CredentialStore: Send + Sync {
+  fn for_request(&self, _model: &Model) -> Option<Arc<dyn CredentialStore>> {
+    None
+  }
+
+  fn account(&self) -> Option<Arc<str>> {
+    None
+  }
+
   fn read<'a>(
     &'a self,
     provider_id: &'a str,

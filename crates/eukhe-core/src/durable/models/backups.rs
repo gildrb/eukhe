@@ -24,7 +24,7 @@ impl Trigger {
     match self {
       Self::UsageLimit => "its usage limit was exhausted",
       Self::AuthRejected => "the provider rejected the sign-in",
-      Self::ModelGone => "the model is gone",
+      Self::ModelGone => "the requested model was unavailable on the signed-in accounts",
     }
   }
 }

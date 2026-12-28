@@ -52,7 +52,6 @@ type CatalogSlot = Arc<Mutex<Arc<[Model]>>>;
 pub(super) struct ModelsInner {
   pub(super) providers: Mutex<IndexMap<String, Arc<Provider>>>,
   catalog_overlays: Mutex<HashMap<String, CatalogSlot>>,
-  pub(super) credentials: Arc<dyn CredentialStore>,
   pub(super) models_store: Arc<dyn ModelsStore>,
   pub(super) auth_context: Arc<dyn AuthContext>,
   pub(super) refresh: Mutex<RefreshState>,
@@ -63,17 +62,18 @@ pub(super) struct ModelsInner {
 #[derive(Clone)]
 pub struct Models {
   pub(super) inner: Arc<ModelsInner>,
+  pub(super) credentials: Arc<dyn CredentialStore>,
 }
 
 #[must_use]
 pub fn create_models(options: CreateModelsOptions) -> Models {
   Models {
+    credentials: options
+      .credentials
+      .unwrap_or_else(|| Arc::new(InMemoryCredentialStore::new())),
     inner: Arc::new(ModelsInner {
       providers: Mutex::new(IndexMap::new()),
       catalog_overlays: Mutex::new(HashMap::new()),
-      credentials: options
-        .credentials
-        .unwrap_or_else(|| Arc::new(InMemoryCredentialStore::new())),
       models_store: options
         .models_store
         .unwrap_or_else(|| Arc::new(InMemoryModelsStore::new())),
@@ -97,6 +97,14 @@ struct AuthenticatedProvider {
 }
 
 impl Models {
+  #[must_use]
+  pub fn with_credentials(&self, credentials: Arc<dyn CredentialStore>) -> Self {
+    Self {
+      inner: Arc::clone(&self.inner),
+      credentials,
+    }
+  }
+
   pub fn register_catalog_overlay(
     &self,
     provider: &str,
@@ -264,7 +272,6 @@ impl Models {
     signal: &AbortSignal,
   ) -> Result<Option<Credential>, Thrown> {
     self
-      .inner
       .credentials
       .read(
         provider_id,
@@ -298,7 +305,7 @@ impl Models {
           return Ok(None);
         }
         return refresh_stored_oauth_credential(
-          self.inner.credentials.as_ref(),
+          self.credentials.as_ref(),
           &provider.id,
           oauth,
           |current: &OAuthCredential| super::date_now() >= current.expires,
@@ -366,7 +373,7 @@ impl Models {
     let resolution = resolve_provider_auth(
       &provider.id,
       &provider.auth,
-      &self.inner.credentials,
+      &self.credentials,
       &self.inner.auth_context,
       AuthResolutionOverrides {
         signal: Some(signal.clone()),
@@ -545,7 +552,7 @@ impl Models {
     resolve_provider_auth(
       &provider.id,
       &provider.auth,
-      &self.inner.credentials,
+      &self.credentials,
       &self.inner.auth_context,
       AuthResolutionOverrides {
         signal: Some(signal),
@@ -628,7 +635,7 @@ impl Models {
     };
 
     let (started_tx, started_rx) = tokio::sync::oneshot::channel::<()>();
-    let credentials = Arc::clone(&self.inner.credentials);
+    let credentials = Arc::clone(&self.credentials);
     let stored = credential.clone();
     let mutation_provider_id = provider_id.to_owned();
     let mutation_signal = signal.clone();
@@ -677,7 +684,6 @@ impl Models {
     let signal = operation_signal(options.signal);
     signal.throw_if_aborted()?;
     self
-      .inner
       .credentials
       .delete(
         provider_id,

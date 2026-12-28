@@ -10,7 +10,7 @@ use eukhe_ai::auth::{
 use eukhe_ai::models::Models;
 use eukhe_ai::quota::QuotaBoard;
 use eukhe_ai::types::{
-  ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOptions, StreamOptions,
+  ProviderRequestOptions, ProviderStreamOptions, RequestAccount, SimpleStreamOptions, StreamOptions,
 };
 use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_ai::utils::event_stream::{
@@ -22,25 +22,27 @@ use eukhe_ai::utils::stream_idle::StreamClock;
 use eukhe_chord::context::AbortSignal;
 use eukhe_chord::context::BACKGROUND_CONTEXT;
 use eukhe_chord::json::from_json;
+use eukhe_durable::harness::generation::IDEMPOTENCY_KEY_HEADER;
 use eukhe_durable::harness::types::InputSubmissionDraft;
 use eukhe_durable::session::{SessionResult, Tx};
 use eukhe_durable::types::{ConversationId, TypedEntryDraft};
 use eukhe_types::input_origin::InputOrigin;
 use eukhe_types::pi_ai::{
   AssistantMessage, AssistantMessageDiagnostic, AssistantMessageEvent, DiagnosticKind, ErrorReason,
-  Message, Modality, Model, PromptProgress, ProviderId, StopReason, TranscriptContext, Usage,
-  UserContent, UserContentBlock,
+  Message, Modality, Model, PromptProgress, ProviderId, StopReason, ToolChoice, TranscriptContext,
+  Usage, UserContent, UserContentBlock,
 };
 use futures::future::BoxFuture;
 use futures::FutureExt;
 use std::collections::HashMap;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::sync::broadcast;
 
 use eukhe_bend::rules::fallback::Why;
 
-use super::accounts::{AccountBook, AccountFailure, AccountStep};
+use super::accounts::{AccountBook, AccountFailure, AccountRoute, AccountStep};
 use super::backups;
 use super::failover::{model_reference, next_switch, ProviderFailoverPolicy};
 use super::fallback::{self, Step};
@@ -86,10 +88,19 @@ pub enum ProviderWireEvent {
 type OriginalDispatch =
   Arc<dyn Fn(&Model, &TranscriptContext) -> AssistantMessageEventStream + Send + Sync>;
 
+type BoundDispatch = Arc<
+  dyn Fn(&Model, &TranscriptContext, Option<ProviderRequestOptions>) -> AssistantMessageEventStream
+    + Send
+    + Sync,
+>;
+
 #[derive(Clone, Default)]
 struct CarriedOptions {
   signal: Option<AbortSignal>,
   stream_clock: Option<StreamClock>,
+  account: RequestAccount,
+  no_tools: bool,
+  bound: Option<BoundDispatch>,
 }
 
 impl CarriedOptions {
@@ -97,6 +108,18 @@ impl CarriedOptions {
     Self {
       signal: request.signal.clone(),
       stream_clock: request.stream_clock.clone(),
+      account: request.account.clone(),
+      no_tools: false,
+      bound: None,
+    }
+  }
+
+  fn alternate(&self) -> Self {
+    Self {
+      signal: self.signal.clone(),
+      stream_clock: self.stream_clock.clone(),
+      no_tools: self.no_tools,
+      ..Self::default()
     }
   }
 }
@@ -131,16 +154,18 @@ struct Inner {
   originals: Mutex<HashMap<String, (StreamFn, StreamSimpleFn)>>,
   privacy: eukhe_ai::privacy::TokenMap,
   failures: Mutex<HashMap<String, u64>>,
-  logins: Arc<Mutex<HashMap<String, String>>>,
+  logins: LoginFailures,
   dead_logins: DeadLogins,
   moves: Mutex<Vec<ModelMove>>,
   accounts: Arc<AccountBook>,
   switches: Mutex<Vec<AccountSwitch>>,
+  routing_epoch: AtomicU64,
   backup_serving: Mutex<HashMap<String, Model>>,
   parked_models: Mutex<HashMap<String, String>>,
 }
 
 type LoginKey = (String, String);
+type LoginFailures = Arc<Mutex<HashMap<LoginKey, String>>>;
 
 type DeadLogins = Arc<Mutex<HashMap<LoginKey, DeadLogin>>>;
 
@@ -152,6 +177,9 @@ struct DeadLogin {
 
 fn provider_dead_login(inner: &Inner, provider: &ProviderId) -> Option<DeadLogin> {
   let provider = provider.as_str();
+  if inner.dead_logins.lock().unwrap_or_else(poisoned).is_empty() {
+    return None;
+  }
   let accounts = inner.accounts.accounts(provider);
   let current = inner.accounts.current_identity(provider, &accounts);
   let dead = inner.dead_logins.lock().unwrap_or_else(poisoned);
@@ -234,10 +262,12 @@ impl ProviderRuntime {
         moves: Mutex::new(Vec::new()),
         accounts,
         switches: Mutex::new(Vec::new()),
+        routing_epoch: AtomicU64::new(0),
         backup_serving: Mutex::new(HashMap::new()),
         parked_models: Mutex::new(HashMap::new()),
       }),
     });
+    let weak = Arc::downgrade(&runtime.inner);
     for provider in models.get_providers() {
       let mut provider = (*provider).clone();
       let original_stream = Arc::clone(&provider.stream);
@@ -254,13 +284,15 @@ impl ProviderRuntime {
       provider.stream = wrapped_stream(
         &runtime.inner,
         original_stream,
-        |options| &options.stream.request,
+        |options| &mut options.stream.request,
+        |_| false,
         /*simple*/ false,
       );
       provider.stream_simple = wrapped_stream(
         &runtime.inner,
         original_simple,
-        |options| &options.stream.request,
+        |options| &mut options.stream.request,
+        |options| matches!(options.tool_choice, Some(ToolChoice::None)),
         /*simple*/ true,
       );
       provider.auth.oauth = provider
@@ -274,6 +306,7 @@ impl ProviderRuntime {
             logins: Arc::clone(&runtime.inner.logins),
             dead: Arc::clone(&runtime.inner.dead_logins),
             accounts: Arc::clone(&runtime.inner.accounts),
+            runtime: weak.clone(),
           })
         });
       models.set_provider(provider);
@@ -317,6 +350,7 @@ impl ProviderRuntime {
       .deps
       .explicit_model
       .store(true, std::sync::atomic::Ordering::Relaxed);
+    self.inner.routing_epoch.fetch_add(1, Ordering::Relaxed);
     self
       .inner
       .backup_serving
@@ -358,26 +392,23 @@ impl ProviderRuntime {
 struct LoginWatch {
   oauth: Arc<dyn OAuthAuth>,
   provider: String,
-  logins: Arc<Mutex<HashMap<String, String>>>,
+  logins: LoginFailures,
   dead: DeadLogins,
   accounts: Arc<AccountBook>,
+  runtime: std::sync::Weak<Inner>,
 }
 
 impl LoginWatch {
-  fn record_login_failure(&self, error: String) {
+  fn record_login_failure(&self, account: LoginKey, error: String) {
     self
       .logins
       .lock()
       .unwrap_or_else(poisoned)
-      .insert(self.provider.clone(), error);
+      .insert(account, error);
   }
 
-  fn clear_login_failure(&self) {
-    self
-      .logins
-      .lock()
-      .unwrap_or_else(poisoned)
-      .remove(&self.provider);
+  fn clear_login_failure(&self, account: &LoginKey) {
+    self.logins.lock().unwrap_or_else(poisoned).remove(account);
   }
 }
 
@@ -403,12 +434,27 @@ impl OAuthAuth for LoginWatch {
       let credential = self.oauth.login(interaction, options).await?;
       let identity = eukhe_ai::auth::oauth::oauth_identity(&self.provider, &credential);
       self.accounts.revive(&self.provider, &identity);
-      self
-        .dead
-        .lock()
-        .unwrap_or_else(poisoned)
-        .remove(&(self.provider.clone(), identity));
-      self.clear_login_failure();
+      if let Some(runtime) = self.runtime.upgrade() {
+        runtime.routing_epoch.fetch_add(1, Ordering::Relaxed);
+        let keep = |reference: &str| {
+          reference
+            .split_once('/')
+            .is_none_or(|(provider, _)| provider != self.provider)
+        };
+        runtime
+          .backup_serving
+          .lock()
+          .unwrap_or_else(poisoned)
+          .retain(|key, _| keep(key));
+        runtime
+          .parked_models
+          .lock()
+          .unwrap_or_else(poisoned)
+          .retain(|key, _| keep(key));
+      }
+      let account = (self.provider.clone(), identity);
+      self.dead.lock().unwrap_or_else(poisoned).remove(&account);
+      self.clear_login_failure(&account);
       Ok(credential)
     })
   }
@@ -421,9 +467,7 @@ impl OAuthAuth for LoginWatch {
     Box::pin(async move {
       let account = (
         self.provider.clone(),
-        self
-          .accounts
-          .current_identity(&self.provider, &self.accounts.accounts(&self.provider)),
+        self.accounts.oauth_identity(&self.provider, &credential),
       );
       let dead = self
         .dead
@@ -432,20 +476,20 @@ impl OAuthAuth for LoginWatch {
         .get(&account)
         .map(|dead| dead.error.clone());
       if let Some(error) = dead {
-        self.record_login_failure(error);
+        self.record_login_failure(account, error);
         return Ok(credential);
       }
       match self.oauth.refresh(credential.clone(), signal.clone()).await {
         Ok(refreshed) => {
-          self.clear_login_failure();
+          self.clear_login_failure(&account);
           Ok(refreshed)
         }
         Err(error) if signal.aborted() => Err(error),
         Err(error) => {
-          self.record_login_failure(format!(
-            "OAuth refresh failed for {}: {error}",
-            self.provider
-          ));
+          self.record_login_failure(
+            account,
+            format!("OAuth refresh failed for {}: {error}", self.provider),
+          );
           Ok(credential)
         }
       }
@@ -461,13 +505,23 @@ impl OAuthAuth for LoginWatch {
 }
 
 fn take_login_failure(
-  logins: &Mutex<HashMap<String, String>>,
+  logins: &LoginFailures,
   provider: &ProviderId,
+  account: &RequestAccount,
 ) -> Option<String> {
-  logins
-    .lock()
-    .unwrap_or_else(poisoned)
-    .remove(provider.as_str())
+  let mut logins = logins.lock().unwrap_or_else(poisoned);
+  let key = logins
+    .keys()
+    .find(|(name, identity)| {
+      name == provider.as_str()
+        && match account {
+          RequestAccount::Stored(bound) => identity == bound.as_ref(),
+          RequestAccount::Untracked => true,
+          RequestAccount::Explicit => false,
+        }
+    })?
+    .clone();
+  logins.remove(&key)
 }
 
 pub(super) const LOGIN_EXPIRED_DIAGNOSTIC: &str = "login_expired";
@@ -499,21 +553,46 @@ fn poisoned<T>(error: std::sync::PoisonError<T>) -> T {
 fn wrapped_stream<Options: Clone + Send + Sync + 'static>(
   inner: &Arc<Inner>,
   original: ProviderStream<Options>,
-  request: fn(&Options) -> &ProviderRequestOptions,
+  request: fn(&mut Options) -> &mut ProviderRequestOptions,
+  no_tools: fn(&Options) -> bool,
   simple: bool,
 ) -> ProviderStream<Options> {
   let weak = Arc::downgrade(inner);
-  Arc::new(move |model, context, options| {
+  Arc::new(move |model, context, mut options| {
     let Some(inner) = weak.upgrade() else {
       return original(model, context, options);
     };
-    let carried = CarriedOptions::of(request(&options));
+    let mut carried = CarriedOptions::of(request(&mut options));
+    carried.no_tools = no_tools(&options);
     let original = Arc::clone(&original);
+    let bound: BoundDispatch = Arc::new(move |model, context, replacement| {
+      let mut attempt = options.clone();
+      if let Some(mut next) = replacement {
+        let initial = request(&mut attempt);
+        if let Some(key) = initial
+          .headers
+          .as_mut()
+          .and_then(|headers| headers.shift_remove(IDEMPOTENCY_KEY_HEADER))
+        {
+          next
+            .headers
+            .get_or_insert_with(Default::default)
+            .insert(IDEMPOTENCY_KEY_HEADER.to_owned(), key);
+        }
+        initial.account = next.account;
+        initial.api_key = next.api_key;
+        initial.headers = next.headers;
+        initial.env = next.env;
+        initial.signal = next.signal;
+      }
+      original(model, context, attempt)
+    });
+    carried.bound = Some(Arc::clone(&bound));
     let settings = Arc::clone(&inner.deps.settings);
     let privacy = inner.privacy.clone();
     let dispatch: OriginalDispatch = Arc::new(move |model, context| {
       send_private(&settings, &privacy, model, context, |context| {
-        original(model, context, options.clone())
+        bound(model, context, None)
       })
     });
     dispatch_request(
@@ -555,6 +634,50 @@ fn dispatch_request(
   out
 }
 
+struct Transport {
+  stream: StreamFn,
+  stream_simple: StreamSimpleFn,
+  simple: bool,
+}
+
+impl Transport {
+  fn send(
+    &self,
+    model: &Model,
+    context: &TranscriptContext,
+    request: ProviderRequestOptions,
+    carried: &CarriedOptions,
+  ) -> AssistantMessageEventStream {
+    if let Some(bound) = &carried.bound {
+      return bound(model, context, Some(request));
+    }
+    let stream = StreamOptions {
+      request,
+      ..StreamOptions::default()
+    };
+    if self.simple {
+      (self.stream_simple)(
+        model,
+        context,
+        SimpleStreamOptions {
+          stream,
+          tool_choice: carried.no_tools.then_some(ToolChoice::None),
+          ..SimpleStreamOptions::default()
+        },
+      )
+    } else {
+      (self.stream)(
+        model,
+        context,
+        ProviderStreamOptions {
+          stream,
+          ..ProviderStreamOptions::default()
+        },
+      )
+    }
+  }
+}
+
 fn original_dispatch(
   inner: &Inner,
   model: &Model,
@@ -567,7 +690,10 @@ fn original_dispatch(
     .unwrap_or_else(poisoned)
     .get(model.provider.as_str())
     .cloned();
-  let models = inner.models.clone();
+  let models = match &carried.account {
+    RequestAccount::Stored(identity) => inner.accounts.bind(&inner.models, Arc::clone(identity)),
+    RequestAccount::Untracked | RequestAccount::Explicit => inner.models.clone(),
+  };
   let settings = Arc::clone(&inner.deps.settings);
   let privacy = inner.privacy.clone();
   let logins = Arc::clone(&inner.logins);
@@ -592,6 +718,34 @@ fn original_dispatch(
     let logins = Arc::clone(&logins);
     let (mut request_model, context) = (model.clone(), context.clone());
     lazy_stream(model, async move {
+      let transport = Transport {
+        stream,
+        stream_simple,
+        simple,
+      };
+      let issue = |model: &Model, request: ProviderRequestOptions| {
+        if let Some(error) = take_login_failure(&logins, &model.provider, &request.account) {
+          return login_failed_stream(model, &error);
+        }
+        send_private(&settings, &privacy, model, &context, |context| {
+          transport.send(model, context, request, &carried)
+        })
+      };
+      let options = ProviderRequestOptions {
+        signal: carried.signal.clone(),
+        stream_clock: carried.stream_clock.clone(),
+        ..ProviderRequestOptions::default()
+      };
+      if let Some(catalog_model) =
+        models.get_model(request_model.provider.as_str(), &request_model.id)
+      {
+        request_model.base_url = catalog_model.base_url;
+      }
+      if matches!(carried.account, RequestAccount::Stored(_)) {
+        return models
+          .issue_authenticated(&request_model, options, issue)
+          .await;
+      }
       let resolution = models
         .get_auth_for_model(
           &request_model,
@@ -610,51 +764,14 @@ fn original_dispatch(
         })?;
       if let Some(base_url) = resolution.auth.base_url.filter(|url| !url.is_empty()) {
         request_model.base_url = base_url;
-      } else if let Some(catalog_model) =
-        models.get_model(request_model.provider.as_str(), &request_model.id)
-      {
-        request_model.base_url = catalog_model.base_url;
       }
-      let request = ProviderRequestOptions {
-        api_key: resolution.auth.api_key,
-        headers: resolution.auth.headers,
-        env: resolution.env,
-        signal: carried.signal,
-        stream_clock: carried.stream_clock,
-        ..ProviderRequestOptions::default()
-      };
-      if let Some(error) = take_login_failure(&logins, &request_model.provider) {
-        return Ok(login_failed_stream(&request_model, &error));
-      }
-      let options = StreamOptions {
-        request,
-        ..StreamOptions::default()
-      };
-      Ok(send_private(
-        &settings,
-        &privacy,
+      Ok(issue(
         &request_model,
-        &context,
-        |context| {
-          if simple {
-            stream_simple(
-              &request_model,
-              context,
-              SimpleStreamOptions {
-                stream: options,
-                ..SimpleStreamOptions::default()
-              },
-            )
-          } else {
-            stream(
-              &request_model,
-              context,
-              ProviderStreamOptions {
-                stream: options,
-                ..ProviderStreamOptions::default()
-              },
-            )
-          }
+        ProviderRequestOptions {
+          api_key: resolution.auth.api_key,
+          headers: resolution.auth.headers,
+          env: resolution.env,
+          ..options
         },
       ))
     })
@@ -835,12 +952,15 @@ async fn failover_chain(
 ) -> Vec<Model> {
   let available = credentialed_models(inner, carried, primary).await;
   let available = scope.candidates(settings, available);
+  let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
   std::iter::once(primary.clone())
     .chain(
       alternate_providers(primary, &available, |m| (m.provider.as_str(), &m.id))
         .into_iter()
         .filter(|candidate| {
-          model_serves_images(images, candidate) && allowlist_allows(settings, candidate)
+          model_serves_images(images, candidate)
+            && allowlist_allows(settings, candidate)
+            && !parked.contains_key(&model_reference(candidate))
         }),
     )
     .collect()
@@ -875,6 +995,7 @@ enum AccountTurn {
     delay_ms: u64,
     switch: Option<AccountSwitch>,
     cause: String,
+    notify: bool,
   },
   Out(Why),
   Stays,
@@ -883,53 +1004,57 @@ enum AccountTurn {
 fn account_turn(
   inner: &Inner,
   settings: &SettingsManager,
-  provider: &ProviderId,
+  serving: &Model,
+  route: &mut AccountRoute,
   message: &AssistantMessage,
   waits: u64,
 ) -> AccountTurn {
-  let provider = provider.as_str();
+  let provider = serving.provider.as_str();
   let cap = wait_cap_ms(settings);
   let Some(failure) = AccountFailure::of(message, cap) else {
     return AccountTurn::Stays;
   };
-  let accounts = inner.accounts.accounts(provider);
-  let label = |identity: &str| {
-    accounts
-      .iter()
-      .position(|account| account.identity == identity)
-      .map_or_else(|| identity.to_owned(), |at| accounts[at].label(at + 1))
-  };
-  let from = inner.accounts.current_identity(provider, &accounts);
-  let now = now_millis();
+  let (from, identity, to, delay_ms) =
+    match inner
+      .accounts
+      .step(provider, route, failure, now_millis(), cap, waits)
+    {
+      None if !route.rejected.is_empty() && failure == AccountFailure::Login => {
+        return AccountTurn::Out(Why::Failed {
+          failures: 1,
+          retries: 0,
+        });
+      }
+      None => return AccountTurn::Stays,
+      Some(AccountStep::Go {
+        from,
+        identity,
+        to,
+        delay_ms,
+      }) => (from, identity, to, delay_ms),
+      Some(AccountStep::Quota { until_ms }) => return AccountTurn::Out(Why::Quota { until_ms }),
+      Some(AccountStep::Login) => return AccountTurn::Out(Why::Login),
+    };
   let error = final_error_of(message);
   let cause = match failure {
     AccountFailure::Limit { until_ms } => format!(
-      "the usage limit of {} holds until {} ({error})",
-      label(&from),
+      "the usage limit of {from} holds until {} ({error})",
       crate::session::manager::format_iso(i64::try_from(until_ms).unwrap_or(i64::MAX))
     ),
-    AccountFailure::Login => format!("{} has no usable login ({error})", label(&from)),
+    AccountFailure::Login => format!("{from} has no usable login ({error})"),
+    AccountFailure::Unsupported => format!("{from} does not offer {}", serving.id),
   };
-  let go = |identity: &str, delay_ms: u64| {
-    inner.accounts.pin(provider, identity);
-    AccountTurn::Go {
-      delay_ms,
-      switch: (identity != from).then(|| AccountSwitch {
-        provider: provider.to_owned(),
-        to: label(identity),
-        cause: cause.clone(),
-      }),
+  inner.accounts.pin(provider, &identity);
+  route.account = RequestAccount::Stored(identity);
+  AccountTurn::Go {
+    delay_ms,
+    notify: failure != AccountFailure::Unsupported || delay_ms > 0,
+    switch: (to != from).then(|| AccountSwitch {
+      provider: provider.to_owned(),
+      to,
       cause: cause.clone(),
-    }
-  };
-  match inner.accounts.step(provider, failure, now, cap, waits) {
-    None => AccountTurn::Stays,
-    Some(AccountStep::Use(account)) => go(&account.identity, 0),
-    Some(AccountStep::Hold { account, until_ms }) => {
-      go(&account.identity, until_ms.saturating_sub(now))
-    }
-    Some(AccountStep::Quota { until_ms }) => AccountTurn::Out(Why::Quota { until_ms }),
-    Some(AccountStep::Login) => AccountTurn::Out(Why::Login),
+    }),
+    cause,
   }
 }
 
@@ -956,6 +1081,7 @@ struct MoveRequest<'a> {
   primary: &'a Model,
   primary_reference: &'a str,
   session_reference: &'a str,
+  epoch: u64,
   scope: FallbackScope,
   moved: &'a [Model],
   failed_backups: &'a [(String, String)],
@@ -964,6 +1090,13 @@ struct MoveRequest<'a> {
 }
 
 impl MoveRequest<'_> {
+  fn park(&self, inner: &Inner, model: &Model, reason: &str) {
+    let mut parked = inner.parked_models.lock().unwrap_or_else(poisoned);
+    if self.epoch == inner.routing_epoch.load(Ordering::Relaxed) {
+      parked.insert(model_reference(model), reason.to_owned());
+    }
+  }
+
   fn failed_backup(&self, model: &Model) -> bool {
     let identity = (model.provider.as_str(), model.id.as_ref());
     self
@@ -1071,11 +1204,7 @@ async fn backup_move(
     return Some(Move::Stays);
   };
   let reason = backups::switch_notice(model, trigger);
-  inner
-    .parked_models
-    .lock()
-    .unwrap_or_else(poisoned)
-    .insert(model_reference(failing), reason.clone());
+  request.park(inner, failing, &reason);
   record_move(inner, request.session_reference, model, trigger.text());
   show_switch_notice(inner, &reason).await;
   Some(Move::To {
@@ -1105,24 +1234,29 @@ async fn model_move(
     return Move::Stays;
   };
   let available = credentialed_models(inner, carried, failing).await;
-  let serves = |model: &Model| {
-    allowlist_allows(settings, model)
-      && model_serves_images(request.images, model)
-      && !request.failed_backup(model)
+  let (candidates, defaults) = {
+    let parked = inner.parked_models.lock().unwrap_or_else(poisoned);
+    let serves = |model: &Model| {
+      allowlist_allows(settings, model)
+        && model_serves_images(request.images, model)
+        && !request.failed_backup(model)
+        && !parked.contains_key(&model_reference(model))
+    };
+    let candidates: Vec<Model> = fallback::configured_models(settings, &available)
+      .into_iter()
+      .filter(|model| serves(model))
+      .collect();
+    let defaults = match request.scope {
+      FallbackScope::Automatic => fallback::signed_in_defaults(&available),
+      FallbackScope::Configured => Vec::new(),
+    };
+    let defaults: Vec<Model> = defaults
+      .into_iter()
+      .filter(|model| serves(model))
+      .filter(|model| why != Why::Login || model.provider != failing.provider)
+      .collect();
+    (candidates, defaults)
   };
-  let candidates: Vec<Model> = fallback::configured_models(settings, &available)
-    .into_iter()
-    .filter(|model| serves(model))
-    .collect();
-  let defaults = match request.scope {
-    FallbackScope::Automatic => fallback::signed_in_defaults(&available),
-    FallbackScope::Configured => Vec::new(),
-  };
-  let defaults: Vec<Model> = defaults
-    .into_iter()
-    .filter(|model| serves(model))
-    .filter(|model| why != Why::Login || model.provider != failing.provider)
-    .collect();
   let error = final_error_of(failure);
   match fallback::step(
     why,
@@ -1135,12 +1269,21 @@ async fn model_move(
         return Move::Stays;
       };
       let reason = fallback::reason(why, failing, error);
+      let sticky = backups::unsupported_model(failure);
+      if sticky {
+        request.park(inner, failing, &reason);
+        show_switch_notice(
+          inner,
+          &backups::switch_notice(&model, backups::Trigger::ModelGone),
+        )
+        .await;
+      }
       record_move(inner, request.primary_reference, &model, &reason);
       Move::To {
         model: Box::new(model),
         reason,
         why,
-        sticky: false,
+        sticky,
       }
     }
     Step::End(cause) => Move::Ends(cause),

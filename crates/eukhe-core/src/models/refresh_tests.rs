@@ -28,6 +28,99 @@ fn renamed(model: &Model, id: &str, name: &str) -> Model {
   }
 }
 
+fn listed(id: &str, name: &str) -> ListedModel {
+  ListedModel {
+    id: id.to_owned(),
+    name: Some(name.to_owned()),
+    ..ListedModel::default()
+  }
+}
+
+#[test]
+fn account_lists_keep_first_seen_order_and_metadata() {
+  let lists = vec![
+    ("a".to_owned(), vec![listed("z", "Z"), listed("b", "First")]),
+    (
+      "b".to_owned(),
+      vec![listed("b", "Second"), listed("a", "A")],
+    ),
+  ];
+  assert_eq!(
+    merge_listings(lists, &[]),
+    LiveListing::Listed {
+      models: vec![listed("z", "Z"), listed("b", "First"), listed("a", "A")],
+      warning: None,
+    }
+  );
+}
+
+#[test]
+fn a_failed_account_is_visible_even_if_another_returns_an_empty_list() {
+  let failure = "account 1: login expired".to_owned();
+  assert_eq!(
+    merge_listings(
+      vec![("b".to_owned(), vec![])],
+      std::slice::from_ref(&failure)
+    ),
+    LiveListing::Listed {
+      models: vec![],
+      warning: Some(format!("partial model list: {failure}")),
+    }
+  );
+  assert_eq!(
+    merge_listings(vec![], std::slice::from_ref(&failure)),
+    LiveListing::Failed(failure)
+  );
+}
+
+#[test]
+fn partial_refresh_keeps_prior_additions_without_claiming_missing_models_are_unavailable() {
+  let provider = OPENAI_CODEX_PROVIDER_ID;
+  let pinned = ModelRegistry::built_in_catalog_models();
+  let mut overlay = with_provider_listing(
+    RefreshOverlay::default(),
+    provider,
+    provider_listing(
+      pinned,
+      provider,
+      &[listed("old", "Old"), listed("same", "Before")],
+    ),
+    "then",
+  );
+  overlay
+    .providers
+    .insert("anthropic".to_owned(), vec![haiku()]);
+  overlay
+    .offered
+    .insert("anthropic".to_owned(), BTreeSet::new());
+  partial_refresh(
+    &mut overlay,
+    provider,
+    provider_listing(
+      pinned,
+      provider,
+      &[listed("same", "After"), listed("new", "New")],
+    ),
+    "now",
+  );
+  assert_eq!(
+    overlay.providers[provider]
+      .iter()
+      .map(|model| (model.id.as_ref(), model.name.as_ref()))
+      .collect::<Vec<_>>(),
+    [("same", "After"), ("new", "New"), ("old", "Old")]
+  );
+  assert_eq!(
+    overlay.account_offer(provider, "absent"),
+    eukhe_types::ai::AccountOffer::NotRefreshed
+  );
+  assert_eq!(overlay.providers["anthropic"], [haiku()]);
+  assert_eq!(
+    overlay.offered,
+    BTreeMap::from([("anthropic".to_owned(), BTreeSet::new())])
+  );
+}
+
 fn write_overlay(dir: &Path, models: Vec<Model>) {
   let overlay = RefreshOverlay {
     refreshed_at: "2026-11-13T09:00:00.000Z".to_owned(),

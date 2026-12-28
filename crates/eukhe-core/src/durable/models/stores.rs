@@ -1,5 +1,5 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
 
 use eukhe_ai::auth::{
   ApiKeyCredential, ApiKeyType, AuthOperationOptions, AuthType, Credential, CredentialInfo,
@@ -9,7 +9,7 @@ use eukhe_ai::utils::abort::{operation_signal, race_with_abort_signal};
 use eukhe_ai::utils::diagnostics::{ErrorObject, Thrown};
 use eukhe_bend::rules::config;
 use eukhe_chord::context::AbortSignal;
-use eukhe_types::pi_ai::ProviderEnv;
+use eukhe_types::pi_ai::{KnownProvider, Model, ProviderEnv};
 use futures::future::BoxFuture;
 use serde::Deserialize;
 use serde_json::{Map, Value};
@@ -109,7 +109,21 @@ fn update_document<T>(
   outcome.ok_or(AuthDocumentError::UpdateNotRun)
 }
 
+enum Binding {
+  Account(Arc<str>),
+  Model {
+    model: Arc<str>,
+    identity: OnceLock<Option<Arc<str>>>,
+  },
+}
+
+#[derive(Clone)]
 pub(super) struct AuthJsonCredentialStore {
+  shared: Arc<Shared>,
+  binding: Option<Arc<Binding>>,
+}
+
+struct Shared {
   book: Arc<AccountBook>,
   chains: Mutex<HashMap<String, Arc<tokio::sync::Mutex<()>>>>,
 }
@@ -117,14 +131,25 @@ pub(super) struct AuthJsonCredentialStore {
 impl AuthJsonCredentialStore {
   pub(super) fn new(book: Arc<AccountBook>) -> Self {
     Self {
-      book,
-      chains: Mutex::new(HashMap::new()),
+      shared: Arc::new(Shared {
+        book,
+        chains: Mutex::new(HashMap::new()),
+      }),
+      binding: None,
+    }
+  }
+
+  pub(super) fn for_account(book: Arc<AccountBook>, identity: Arc<str>) -> Self {
+    Self {
+      binding: Some(Arc::new(Binding::Account(identity))),
+      ..Self::new(book)
     }
   }
 
   fn chain(&self, provider_id: &str) -> Arc<tokio::sync::Mutex<()>> {
     Arc::clone(
       self
+        .shared
         .chains
         .lock()
         .unwrap_or_else(PoisonError::into_inner)
@@ -134,18 +159,37 @@ impl AuthJsonCredentialStore {
   }
 
   async fn document(&self) -> Result<Map<String, Value>, Thrown> {
-    let backend = Arc::clone(self.book.backend());
+    let backend = Arc::clone(self.shared.book.backend());
     blocking(move || Ok(read_document(&backend)?)).await
   }
-}
 
-fn session_credential(
-  book: &AccountBook,
-  provider_id: &str,
-  entry: Option<&Value>,
-) -> Option<(String, Value)> {
-  read_credential(book, provider_id, entry?)
-    .map(|(identity, credential)| (identity, Value::Object(credential)))
+  fn credential(&self, provider: &str, entry: Option<&Value>) -> Option<(String, Value)> {
+    let book = &self.shared.book;
+    let Some(binding) = self.binding.as_deref() else {
+      return read_credential(book, provider, entry?)
+        .map(|(identity, credential)| (identity, Value::Object(credential)));
+    };
+    let accounts = entry.map_or_default(|entry| accounts_of(provider, entry));
+    let identity = match binding {
+      Binding::Account(identity) => identity,
+      Binding::Model { model, identity } => {
+        if provider != KnownProvider::OpenAICodex.as_str() {
+          return None;
+        }
+        identity
+          .get_or_init(|| {
+            book
+              .for_model(provider, model, &accounts)
+              .map(|account| Arc::from(account.identity.as_str()))
+          })
+          .as_ref()?
+      }
+    };
+    accounts
+      .into_iter()
+      .find(|account| account.identity == identity.as_ref())
+      .map(|account| (account.identity, Value::Object(account.credential)))
+  }
 }
 
 fn entry_with(provider_id: &str, entry: Option<&Value>, identity: &str, next: Value) -> Value {
@@ -268,6 +312,26 @@ fn credential_entry(credential: &Credential) -> Result<Value, AuthJsonError> {
 }
 
 impl CredentialStore for AuthJsonCredentialStore {
+  fn for_request(&self, model: &Model) -> Option<Arc<dyn CredentialStore>> {
+    if self.binding.is_some() || model.provider.as_str() != KnownProvider::OpenAICodex.as_str() {
+      return None;
+    }
+    Some(Arc::new(Self {
+      shared: Arc::clone(&self.shared),
+      binding: Some(Arc::new(Binding::Model {
+        model: Arc::clone(&model.id),
+        identity: OnceLock::new(),
+      })),
+    }))
+  }
+
+  fn account(&self) -> Option<Arc<str>> {
+    match self.binding.as_deref()? {
+      Binding::Account(identity) => Some(Arc::clone(identity)),
+      Binding::Model { identity, .. } => identity.get()?.clone(),
+    }
+  }
+
   fn read<'a>(
     &'a self,
     provider_id: &'a str,
@@ -277,8 +341,7 @@ impl CredentialStore for AuthJsonCredentialStore {
       check_abort(options.signal.as_ref())?;
       let document = self.document().await?;
       check_abort(options.signal.as_ref())?;
-      let Some((_, entry)) = session_credential(&self.book, provider_id, document.get(provider_id))
-      else {
+      let Some((_, entry)) = self.credential(provider_id, document.get(provider_id)) else {
         return Ok(None);
       };
       let Some(credential) = stored_credential(provider_id, &entry)? else {
@@ -300,7 +363,7 @@ impl CredentialStore for AuthJsonCredentialStore {
         document
           .iter()
           .filter_map(|(provider_id, entry)| {
-            let (_, entry) = session_credential(&self.book, provider_id, Some(entry))?;
+            let (_, entry) = self.credential(provider_id, Some(entry))?;
             let kind = [AuthType::ApiKey, AuthType::OAuth][stored_type(&entry)? as usize];
             Some(CredentialInfo {
               provider_id: provider_id.clone(),
@@ -320,13 +383,13 @@ impl CredentialStore for AuthJsonCredentialStore {
   ) -> BoxFuture<'a, Result<Option<Credential>, Thrown>> {
     let signal = operation_signal(options.signal);
     let chain = self.chain(provider_id);
-    let book = Arc::clone(&self.book);
+    let store = self.clone();
     let id = provider_id.to_owned();
     let task_signal = signal.clone();
     let task = async move {
       let _turn = chain.lock_owned().await;
       task_signal.throw_if_aborted()?;
-      let lock_backend = Arc::clone(book.backend());
+      let lock_backend = Arc::clone(store.shared.book.backend());
       let _refresh = blocking(move || {
         lock_backend
           .refresh_lock()
@@ -334,9 +397,11 @@ impl CredentialStore for AuthJsonCredentialStore {
       })
       .await?;
       task_signal.throw_if_aborted()?;
-      let read_backend = Arc::clone(book.backend());
-      let document = blocking(move || Ok(read_document(&read_backend)?)).await?;
-      let previous = session_credential(&book, &id, document.get(&id));
+      let document = store.document().await?;
+      let previous = store.credential(&id, document.get(&id));
+      if store.binding.is_some() && previous.is_none() {
+        return Ok(None);
+      }
       let current = previous
         .as_ref()
         .map(|(_, entry)| stored_credential(&id, entry))
@@ -354,19 +419,18 @@ impl CredentialStore for AuthJsonCredentialStore {
         return Ok(Some(next));
       }
       let write_id = id.clone();
-      let write_book = Arc::clone(&book);
       let concurrent = blocking(move || {
-        Ok(update_document(write_book.backend(), |document| {
-          let now = session_credential(&write_book, &write_id, document.get(&write_id));
-          let identity = previous
-            .as_ref()
-            .map_or_default(|(identity, _)| identity.clone());
+        Ok(update_document(store.shared.book.backend(), |document| {
+          let now = store.credential(&write_id, document.get(&write_id));
           let unchanged =
             now.as_ref().map(|(_, entry)| entry) == previous.as_ref().map(|(_, entry)| entry);
           if !unchanged {
             return (None, Some(now.map(|(_, entry)| entry)));
           }
-          let written = entry_with(&write_id, document.get(&write_id), &identity, entry.clone());
+          let identity = previous
+            .as_ref()
+            .map_or_default(|(identity, _)| identity.as_str());
+          let written = entry_with(&write_id, document.get(&write_id), identity, entry.clone());
           (Some(config::Edit::Set(write_id.clone(), written)), None)
         })?)
       })
@@ -387,19 +451,23 @@ impl CredentialStore for AuthJsonCredentialStore {
   ) -> BoxFuture<'a, Result<(), Thrown>> {
     let signal = operation_signal(options.signal);
     let chain = self.chain(provider_id);
-    let book = Arc::clone(&self.book);
+    let store = self.clone();
     let id = provider_id.to_owned();
     let task_signal = signal.clone();
     let task = async move {
       let _turn = chain.lock_owned().await;
       task_signal.throw_if_aborted()?;
       blocking(move || {
-        Ok(update_document(book.backend(), |document| {
+        Ok(update_document(store.shared.book.backend(), |document| {
           let Some(entry) = document.get(&id) else {
             return (None, ());
           };
-          let Some((identity, _)) = session_credential(&book, &id, Some(entry)) else {
-            return (Some(config::Edit::Delete(id.clone())), ());
+          let Some((identity, _)) = store.credential(&id, Some(entry)) else {
+            let edit = store
+              .binding
+              .is_none()
+              .then(|| config::Edit::Delete(id.clone()));
+            return (edit, ());
           };
           let rest: Vec<Account> = accounts_of(&id, entry)
             .into_iter()

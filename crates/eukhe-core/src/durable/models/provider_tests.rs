@@ -1,3 +1,4 @@
+use super::super::stores::AuthJsonCredentialStore;
 use super::*;
 use crate::durable::deps::{ResolvedServices, SessionConfig, SessionStorage};
 use crate::durable::EukheSettings;
@@ -23,12 +24,25 @@ struct Fixture {
   faux_b: FauxProviderHandle,
 }
 
+fn faux_model(provider: &str, model: FauxModelDefinition) -> FauxProviderHandle {
+  faux_provider(RegisterFauxProviderOptions {
+    provider: Some(provider.to_owned()),
+    models: Some(vec![model]),
+    ..RegisterFauxProviderOptions::default()
+  })
+}
+
 fn fixture_with(text_only: bool, second_model_id: &str) -> Fixture {
   fixture_set(text_only, second_model_id, &serde_json::json!({}))
 }
 
 fn fixture_set(text_only: bool, second_model_id: &str, settings: &serde_json::Value) -> Fixture {
-  fixture_wired(text_only, "faux-b", second_model_id, settings, None)
+  fixture_wired(
+    text_only,
+    faux_model("faux-b", FauxModelDefinition::new(second_model_id)),
+    settings,
+    None,
+  )
 }
 
 fn fixture_second(
@@ -38,8 +52,7 @@ fn fixture_second(
 ) -> Fixture {
   fixture_wired(
     /*text_only*/ false,
-    second_provider,
-    second_model_id,
+    faux_model(second_provider, FauxModelDefinition::new(second_model_id)),
     settings,
     None,
   )
@@ -47,8 +60,7 @@ fn fixture_second(
 
 fn fixture_wired(
   text_only: bool,
-  second_provider: &str,
-  second_model_id: &str,
+  faux_b: FauxProviderHandle,
   settings: &serde_json::Value,
   cron: Option<crate::cron::rlm_heartbeat::KernelCronWiring>,
 ) -> Fixture {
@@ -62,17 +74,16 @@ fn fixture_wired(
   if text_only {
     definition.input = Some(vec![Modality::Text]);
   }
-  let faux_a = faux_provider(RegisterFauxProviderOptions {
-    provider: Some("faux-a".to_owned()),
-    models: Some(vec![definition]),
-    ..RegisterFauxProviderOptions::default()
+  let faux_a = faux_model("faux-a", definition);
+  let accounts = Arc::new(AccountBook::new(
+    agent_dir.join(crate::auth::AUTH_FILE_NAME),
+  ));
+  let models = create_pi_models(CreateModelsOptions {
+    credentials: Some(Arc::new(AuthJsonCredentialStore::new(Arc::clone(
+      &accounts,
+    )))),
+    ..CreateModelsOptions::default()
   });
-  let faux_b = faux_provider(RegisterFauxProviderOptions {
-    provider: Some(second_provider.to_owned()),
-    models: Some(vec![FauxModelDefinition::new(second_model_id)]),
-    ..RegisterFauxProviderOptions::default()
-  });
-  let models = create_pi_models(CreateModelsOptions::default());
   models.set_provider(faux_a.provider.clone());
   models.set_provider(faux_b.provider.clone());
   let settings = Arc::new(EukheSettings::new(&cwd, &agent_dir));
@@ -109,9 +120,6 @@ fn fixture_wired(
       ),
       kernel_unavailable: None,
     },
-  ));
-  let accounts = Arc::new(crate::durable::AccountBook::new(
-    agent_dir.join(crate::auth::AUTH_FILE_NAME),
   ));
   let runtime = ProviderRuntime::install(&models, &deps, accounts);
   Fixture {
@@ -179,7 +187,8 @@ async fn public_models_consumer_lifetime_crosses_runtime_privacy_and_admission()
     provider.stream = wrapped_stream(
       &fixture.runtime.inner,
       provider.stream,
-      |options| &options.stream.request,
+      |options| &mut options.stream.request,
+      |_| false,
       false,
     );
     let restore = eukhe_ai::privacy::TokenMap::default();
@@ -586,11 +595,7 @@ fn two_configured_models() -> serde_json::Value {
 #[tokio::test]
 async fn a_failed_model_hands_the_request_to_the_next_configured_model() {
   check_handoff("503 Service Unavailable", 0).await;
-  check_handoff(
-    "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.",
-    3,
-  )
-  .await;
+  check_handoff(CODEX_UNSUPPORTED, 3).await;
 }
 
 async fn check_handoff(error: &str, retries: u32) {
@@ -647,7 +652,7 @@ async fn an_expired_login_hands_the_request_to_a_signed_in_model() {
     .lock()
     .unwrap_or_else(poisoned)
     .insert(
-      "faux-a".to_owned(),
+      ("faux-a".to_owned(), String::new()),
       "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
     );
   let message = drive(
@@ -689,7 +694,7 @@ fn expire_faux_a(fixture: &Fixture) {
     .lock()
     .unwrap_or_else(poisoned)
     .insert(
-      "faux-a".to_owned(),
+      ("faux-a".to_owned(), String::new()),
       "OAuth refresh failed for faux-a: invalid_grant".to_owned(),
     );
 }
@@ -909,20 +914,14 @@ impl OAuthAuth for CountingOAuth {
 
   fn refresh(
     &self,
-    credential: OAuthCredential,
+    mut credential: OAuthCredential,
     _signal: AbortSignal,
   ) -> BoxFuture<'_, Result<OAuthCredential, Thrown>> {
     self
       .refreshes
       .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+    credential.expires = self.credential.expires;
     Box::pin(async move { Ok(credential) })
-  }
-
-  fn to_auth<'a>(
-    &'a self,
-    _credential: &'a OAuthCredential,
-  ) -> BoxFuture<'a, Result<ModelAuth, Thrown>> {
-    Box::pin(async { Ok(ModelAuth::default()) })
   }
 }
 
@@ -964,7 +963,11 @@ async fn a_dead_login_is_never_refreshed_until_a_new_login() {
   let kept = watch.refresh(stale.clone(), signal()).await.unwrap();
   let dead_refresh = (
     kept == stale,
-    take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
+    take_login_failure(
+      &inner.logins,
+      &ProviderId::parse("faux-a"),
+      &RequestAccount::Untracked,
+    ),
     refreshes(),
   );
   let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
@@ -993,6 +996,7 @@ fn login_watch(inner: &Inner, oauth: &Arc<CountingOAuth>) -> LoginWatch {
     logins: Arc::clone(&inner.logins),
     dead: Arc::clone(&inner.dead_logins),
     accounts: Arc::clone(&inner.accounts),
+    runtime: std::sync::Weak::new(),
   }
 }
 
@@ -1039,9 +1043,14 @@ async fn a_new_login_clears_the_dead_login_of_its_account() {
       },
     );
   }
-  let _step = inner
-    .accounts
-    .step("faux-a", AccountFailure::Login, now_millis(), 0, 0);
+  let _step = inner.accounts.step(
+    "faux-a",
+    &mut AccountRoute::default(),
+    AccountFailure::Login,
+    now_millis(),
+    0,
+    0,
+  );
   let signal = || eukhe_chord::context::AbortController::new().signal();
   let refreshes = || oauth.refreshes.load(std::sync::atomic::Ordering::SeqCst);
   let dead = |credential: &OAuthCredential| {
@@ -1057,7 +1066,11 @@ async fn a_new_login_clears_the_dead_login_of_its_account() {
   let before = (dead(&first), dead(&second));
   let _kept = watch.refresh(first.clone(), signal()).await.unwrap();
   let dead_refresh = (
-    take_login_failure(&inner.logins, &ProviderId::parse("faux-a")),
+    take_login_failure(
+      &inner.logins,
+      &ProviderId::parse("faux-a"),
+      &RequestAccount::Stored(Arc::from(identity(&first))),
+    ),
     refreshes(),
   );
   let login = ProviderAuthInteraction::new(Arc::new(Unasked), signal());
@@ -1827,8 +1840,7 @@ async fn a_park_a_scheduler_wakes_will_resume_automatically() {
   };
   let fixture = fixture_wired(
     false,
-    "faux-b",
-    "other-1",
+    faux_model("faux-b", FauxModelDefinition::new("other-1")),
     &serde_json::json!({}),
     Some(cron),
   );
@@ -2151,3 +2163,9 @@ async fn every_account_limited_hands_the_request_to_the_model_fallback() {
     )
   );
 }
+
+const CODEX_UNSUPPORTED: &str =
+  "The 'gpt-6.3-astra' model is not supported when using Codex with a ChatGPT account.";
+
+#[path = "provider_astra_tests.rs"]
+mod astra;

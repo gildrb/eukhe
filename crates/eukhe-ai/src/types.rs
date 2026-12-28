@@ -100,10 +100,29 @@ pub type OnResponse<M> =
 pub type OnProviderStreamEvent =
   Arc<dyn for<'a> Fn(&'a JsonValue, &'a Model) -> BoxFuture<'a, Result<(), Thrown>> + Send + Sync>;
 
+#[derive(Clone, Default, PartialEq, Eq)]
+pub enum RequestAccount {
+  #[default]
+  Untracked,
+  Explicit,
+  Stored(Arc<str>),
+}
+
+impl fmt::Debug for RequestAccount {
+  fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+    formatter.write_str(match self {
+      Self::Untracked => "Untracked",
+      Self::Explicit => "Explicit",
+      Self::Stored(_) => "Stored(<redacted>)",
+    })
+  }
+}
+
 pub struct ProviderRequestOptions<M = Model> {
   pub signal: Option<AbortSignal>,
   pub telemetry_context: Option<Arc<dyn TelemetryContext>>,
   pub api_key: Option<String>,
+  pub account: RequestAccount,
   pub fetch: Option<FetchFunction>,
   pub env: Option<ProviderEnv>,
   pub on_payload: Option<OnPayload<M>>,
@@ -123,6 +142,7 @@ impl<M> Default for ProviderRequestOptions<M> {
       signal: None,
       telemetry_context: None,
       api_key: None,
+      account: RequestAccount::Untracked,
       fetch: None,
       env: None,
       on_payload: None,
@@ -144,6 +164,7 @@ impl<M> Clone for ProviderRequestOptions<M> {
       signal: self.signal.clone(),
       telemetry_context: self.telemetry_context.clone(),
       api_key: self.api_key.clone(),
+      account: self.account.clone(),
       fetch: self.fetch.clone(),
       env: self.env.clone(),
       on_payload: self.on_payload.clone(),
@@ -169,6 +190,7 @@ impl<M> fmt::Debug for ProviderRequestOptions<M> {
         &self.telemetry_context.as_ref().map(|_| "TelemetryContext"),
       )
       .field("api_key", &self.api_key.as_ref().map(|_| "<redacted>"))
+      .field("account", &self.account)
       .field("fetch", &self.fetch.as_ref().map(|_| "FetchFunction"))
       .field("env", &self.env)
       .field("on_payload", &self.on_payload.as_ref().map(|_| "OnPayload"))

@@ -15,7 +15,7 @@ use eukhe_ai::auth::{
 use eukhe_ai::models::{
   create_models, CreateModelsOptions, ModelsError, ModelsErrorCode, ModelsRequestOptions,
 };
-use eukhe_ai::types::{ProviderEnv, SimpleStreamOptions};
+use eukhe_ai::types::{ProviderEnv, RequestAccount, SimpleStreamOptions};
 use eukhe_ai::utils::diagnostics::Thrown;
 use eukhe_chord::context::{AbortController, AbortError, AbortSignal};
 use eukhe_types::pi_ai::{AnyModel, IndexMap, ProviderHeaders, StopReason};
@@ -1199,6 +1199,7 @@ async fn uses_explicit_request_api_key_and_env_during_provider_auth_resolution()
 
   let mut options = SimpleStreamOptions::default();
   options.stream.request.api_key = Some("explicit-key".into());
+  options.stream.request.account = RequestAccount::Stored(Arc::from("previous-login"));
   options.stream.request.env = Some(ProviderEnv::from([(
     "ACCOUNT_ID".to_owned(),
     "acct".to_owned(),
@@ -1209,6 +1210,7 @@ async fn uses_explicit_request_api_key_and_env_during_provider_auth_resolution()
 
   let calls = recorded(&recorded_calls);
   assert_eq!(calls[0].model.base_url, "https://example.test/acct");
+  assert_eq!(calls[0].options.request.account, RequestAccount::Explicit);
   assert_eq!(
     calls[0].options.request.api_key.as_deref(),
     Some("explicit-key")

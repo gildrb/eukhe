@@ -1,4 +1,5 @@
 use std::fmt;
+use std::future::Future;
 use std::sync::Arc;
 
 use eukhe_chord::context::AbortSignal;
@@ -19,7 +20,7 @@ use crate::auth::{
 };
 use crate::types::{
   ClassifierOptions, DeferredCancelOptions, DeferredFetchOptions, ImagesOptions,
-  ProviderRequestOptions, ProviderStreamOptions, SimpleStreamOptions,
+  ProviderRequestOptions, ProviderStreamOptions, RequestAccount, SimpleStreamOptions,
 };
 use crate::utils::abort::operation_signal;
 use crate::utils::diagnostics::Thrown;
@@ -172,6 +173,14 @@ impl Models {
     };
     let auth = resolution.auth;
 
+    request.account = if request.api_key.is_some() {
+      RequestAccount::Explicit
+    } else {
+      self
+        .credentials
+        .account()
+        .map_or(RequestAccount::Untracked, RequestAccount::Stored)
+    };
     let api_key = request.api_key.take().or(auth.api_key);
     let mut headers = merge_headers(auth.headers.as_ref(), request.headers.as_ref());
     if let Some(transform) = transform_headers {
@@ -197,22 +206,35 @@ impl Models {
     Ok((request_model, provider_options))
   }
 
+  pub fn issue_authenticated<'a>(
+    self,
+    request: &'a Model,
+    options: ProviderRequestOptions,
+    issue: impl Fn(&Model, ProviderRequestOptions) -> AssistantMessageEventStream + 'a,
+  ) -> impl Future<Output = Result<AssistantMessageEventStream, Thrown>> + 'a {
+    self.issue_with_reauth(request, options.into(), issue)
+  }
+
   async fn issue_with_reauth<O: RequestOptions<Model> + Clone>(
-    &self,
+    mut self,
     request: &Model,
     options: ModelsRequestOptions<O>,
     issue: impl Fn(&Model, O) -> AssistantMessageEventStream,
   ) -> Result<AssistantMessageEventStream, Thrown> {
-    let explicit_key = options.options.request().api_key.is_some();
+    if options.options.request().api_key.is_some() {
+      let (model, options) = self.apply_auth(request, options).await?;
+      return Ok(issue(&model, options));
+    }
+    if let Some(credentials) = self.credentials.for_request(request) {
+      self.credentials = credentials;
+    }
     let signal = operation_signal(options.options.request().signal.clone());
     let (request_model, request_options) = self.apply_auth(request, options.clone()).await?;
     let oauth = self
       .get_provider(request.provider.as_str())
-      .and_then(|provider| provider.auth.oauth.clone())
-      .filter(|_| !explicit_key);
+      .and_then(|provider| provider.auth.oauth.clone());
     let used = if oauth.is_some() {
       match self
-        .inner
         .credentials
         .read(request.provider.as_str(), AuthOperationOptions::default())
         .await
@@ -262,7 +284,7 @@ impl Models {
     if rejected {
       let rejected_access = used.access.clone();
       let refreshed = refresh_stored_oauth_credential(
-        self.inner.credentials.as_ref(),
+        self.credentials.as_ref(),
         request.provider.as_str(),
         &oauth,
         move |current| current.access == rejected_access,

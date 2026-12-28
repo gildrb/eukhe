@@ -1,25 +1,43 @@
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use eukhe_ai::auth::{oauth, OAuthCredential};
+use eukhe_ai::models::Models;
+use eukhe_ai::types::RequestAccount;
 use eukhe_bend::rules::account::{self as rules, Choice, Mark};
 use eukhe_bend::rules::config;
 use eukhe_bend::{expect_core, Entry};
 use eukhe_types::pi_ai::AssistantMessage;
+use serde::Deserialize;
 use serde_json::{Map, Value};
 
 use super::park::{is_quota_block_failure, quota_failure_reset_ms};
+use super::stores::AuthJsonCredentialStore;
 use crate::durable::rlm::now_millis;
 
 use crate::auth::accounts::{accounts_of, entry_of, keeps_accounts, with_limit, Account};
 use crate::auth::{
   edit_storage_data, parse_storage_data, AuthStorageBackend, FileAuthStorageBackend,
 };
+use crate::models::refresh::routes::ModelRoutes;
 
-#[derive(Debug, Clone, PartialEq)]
-pub enum AccountStep {
-  Use(Account),
-  Hold { account: Account, until_ms: u64 },
-  Quota { until_ms: u64 },
+#[derive(Default)]
+pub(super) struct AccountRoute {
+  pub account: RequestAccount,
+  pub rejected: Vec<Arc<str>>,
+  quota_hops: usize,
+}
+
+pub(super) enum AccountStep {
+  Go {
+    from: String,
+    identity: Arc<str>,
+    to: String,
+    delay_ms: u64,
+  },
+  Quota {
+    until_ms: u64,
+  },
   Login,
 }
 
@@ -27,10 +45,14 @@ pub enum AccountStep {
 pub enum AccountFailure {
   Limit { until_ms: u64 },
   Login,
+  Unsupported,
 }
 
 impl AccountFailure {
   pub(super) fn of(message: &AssistantMessage, wait_cap_ms: u64) -> Option<Self> {
+    if super::backups::unsupported_model(message) {
+      return Some(Self::Unsupported);
+    }
     let login = message
       .diagnostics
       .iter()
@@ -53,16 +75,60 @@ pub struct AccountBook {
   backend: Arc<FileAuthStorageBackend>,
   pins: Mutex<HashMap<String, String>>,
   dead: Mutex<HashSet<(String, String)>>,
+  pub(super) routes: ModelRoutes,
 }
 
 impl AccountBook {
   #[must_use]
   pub fn new(auth_path: impl Into<std::path::PathBuf>) -> Self {
+    let path = auth_path.into();
     Self {
-      backend: Arc::new(FileAuthStorageBackend::new(auth_path)),
+      routes: ModelRoutes::new(path.parent().unwrap_or_else(|| std::path::Path::new("."))),
+      backend: Arc::new(FileAuthStorageBackend::new(path)),
       pins: Mutex::new(HashMap::new()),
       dead: Mutex::new(HashSet::new()),
     }
+  }
+  pub(crate) fn bind(self: &Arc<Self>, models: &Models, identity: Arc<str>) -> Models {
+    models.with_credentials(Arc::new(AuthJsonCredentialStore::for_account(
+      Arc::clone(self),
+      identity,
+    )))
+  }
+
+  pub(super) fn for_model<'a>(
+    &self,
+    provider: &str,
+    model: &str,
+    accounts: &'a [Account],
+  ) -> Option<&'a Account> {
+    if accounts.len() < 2 {
+      return accounts.first();
+    }
+    let now = now_millis();
+    let eligible = |account: &&Account| {
+      account.limited_until_ms.is_none_or(|until| until <= now)
+        && !self.is_dead(provider, &account.identity)
+    };
+    let pinned = self.pinned(provider);
+    let selected = self
+      .routes
+      .preferred(provider, model, accounts)
+      .filter(eligible)
+      .or_else(|| {
+        accounts
+          .iter()
+          .find(|a| Some(&a.identity) == pinned.as_ref())
+          .filter(eligible)
+      })
+      .or_else(|| match self.choose(provider, accounts, &[], now, 0, 0) {
+        Choice::Use(at) | Choice::Quota { at, .. } | Choice::Hold { at, .. } => place(accounts, at),
+        Choice::Login => accounts.first(),
+      })?;
+    if Some(&selected.identity) != pinned.as_ref() {
+      self.pin(provider, &selected.identity);
+    }
+    Some(selected)
   }
 
   pub(super) fn backend(&self) -> &Arc<FileAuthStorageBackend> {
@@ -133,6 +199,19 @@ impl AccountBook {
       .map_or_default(|account| account.identity)
   }
 
+  pub(super) fn oauth_identity(&self, provider: &str, credential: &OAuthCredential) -> String {
+    // Refresh can drop claims that were part of the identity at login.
+    let mut identities = self.accounts(provider).into_iter().filter_map(|account| {
+      OAuthCredential::deserialize(Value::Object(account.credential))
+        .is_ok_and(|stored| &stored == credential)
+        .then_some(account.identity)
+    });
+    identities
+      .next()
+      .filter(|first| identities.all(|identity| identity == *first))
+      .unwrap_or_else(|| oauth::oauth_identity(provider, credential))
+  }
+
   pub(super) fn is_dead(&self, provider: &str, identity: &str) -> bool {
     self
       .dead
@@ -153,7 +232,7 @@ impl AccountBook {
     if accounts.len() < 2 || self.pinned(provider).is_some() {
       return;
     }
-    match self.choose(provider, accounts, now_ms, 0, 0) {
+    match self.choose(provider, accounts, &[], now_ms, 0, 0) {
       Choice::Use(at) | Choice::Quota { at, .. } | Choice::Hold { at, .. } => {
         if let Some(account) = place(accounts, at) {
           self.pin(provider, &account.identity);
@@ -163,52 +242,76 @@ impl AccountBook {
     }
   }
 
-  pub fn step(
+  pub(super) fn step(
     &self,
     provider: &str,
+    route: &mut AccountRoute,
     failure: AccountFailure,
     now_ms: u64,
     cap_ms: u64,
     waits: u64,
   ) -> Option<AccountStep> {
-    let accounts = self.accounts(provider);
+    let bound = match &route.account {
+      RequestAccount::Explicit => return None,
+      RequestAccount::Stored(identity) => Some(Arc::clone(identity)),
+      RequestAccount::Untracked => self.pinned(provider).map(Arc::from),
+    };
+    let mut accounts = self.accounts(provider);
     if accounts.len() < 2 {
       return None;
     }
-    let failed = self.current(provider, &accounts)?;
-    let accounts = match failure {
+    let at = match bound.as_deref() {
+      Some(identity) => accounts.iter().position(|a| a.identity == identity)?,
+      None => 0,
+    };
+    let failed = &mut accounts[at];
+    let from = failed.label(at + 1);
+    match failure {
       AccountFailure::Limit { until_ms } => {
         self.store_limit(provider, &failed.identity, until_ms);
-        with_limit(accounts, &failed.identity, until_ms)
+        failed.limited_until_ms = Some(until_ms.max(now_ms.saturating_add(1)));
+        route.quota_hops += 1;
       }
       AccountFailure::Login => {
         self
           .dead
           .lock()
           .unwrap_or_else(PoisonError::into_inner)
-          .insert((provider.to_owned(), failed.identity));
-        accounts
+          .insert((provider.to_owned(), failed.identity.clone()));
       }
-    };
-    let step = match self.choose(provider, &accounts, now_ms, cap_ms, waits) {
-      Choice::Use(at) => AccountStep::Use(place(&accounts, at)?),
-      Choice::Hold { at, until_ms } => AccountStep::Hold {
-        account: place(&accounts, at)?,
-        until_ms,
-      },
-      Choice::Quota { at, until_ms } => {
-        self.pin(provider, &place(&accounts, at)?.identity);
-        AccountStep::Quota { until_ms }
-      }
-      Choice::Login => AccountStep::Login,
-    };
-    Some(step)
+      AccountFailure::Unsupported => route.rejected.push(Arc::from(failed.identity.as_str())),
+    }
+    let (to, delay_ms) =
+      match self.choose(provider, &accounts, &route.rejected, now_ms, cap_ms, waits) {
+        Choice::Use(_) if route.quota_hops >= accounts.len() => {
+          return Some(AccountStep::Quota { until_ms: now_ms });
+        }
+        Choice::Use(at) => (at, 0),
+        Choice::Hold { at, until_ms } => {
+          route.quota_hops = 0;
+          (at, until_ms.saturating_sub(now_ms))
+        }
+        Choice::Quota { at, until_ms } => {
+          self.pin(provider, &place(&accounts, at)?.identity);
+          return Some(AccountStep::Quota { until_ms });
+        }
+        Choice::Login if route.rejected.is_empty() => return Some(AccountStep::Login),
+        Choice::Login => return None,
+      };
+    let next = place(&accounts, to)?;
+    Some(AccountStep::Go {
+      from,
+      identity: Arc::from(next.identity.as_str()),
+      to: next.label(usize::try_from(to).ok()? + 1),
+      delay_ms,
+    })
   }
 
   fn choose(
     &self,
     provider: &str,
     accounts: &[Account],
+    rejected: &[Arc<str>],
     now_ms: u64,
     cap_ms: u64,
     waits: u64,
@@ -217,7 +320,9 @@ impl AccountBook {
     let marks: Vec<Mark> = accounts
       .iter()
       .map(|account| {
-        if dead.contains(&(provider.to_owned(), account.identity.clone())) {
+        if rejected.iter().any(|id| id.as_ref() == account.identity)
+          || dead.contains(&(provider.to_owned(), account.identity.clone()))
+        {
           Mark::Dead
         } else {
           account
@@ -248,11 +353,8 @@ impl AccountBook {
   }
 }
 
-fn place(accounts: &[Account], at: u64) -> Option<Account> {
-  usize::try_from(at)
-    .ok()
-    .and_then(|at| accounts.get(at))
-    .cloned()
+fn place(accounts: &[Account], at: u64) -> Option<&Account> {
+  usize::try_from(at).ok().and_then(|at| accounts.get(at))
 }
 
 pub(super) fn read_credential(
