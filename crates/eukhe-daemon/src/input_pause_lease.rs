@@ -105,7 +105,7 @@ impl Supervisor {
         &format!("Session is detaching: {active_session_id}"),
       );
     }
-    let Ok(resident) = self.registry.resolve(active_session_id).await else {
+    let Ok(resident) = self.resolve_session(active_session_id).await else {
       return Self::pause_failure(
         command_id,
         type_name,

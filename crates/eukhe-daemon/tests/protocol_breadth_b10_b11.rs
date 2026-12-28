@@ -515,6 +515,12 @@ fn wave_b11_saved_sessions_wire_shapes() {
   let response = client.read_response("g1");
   assert_eq!(response["success"], true, "{response}");
   assert_eq!(response["data"]["sessionName"], "live name", "{response}");
+  client.send_command(
+    "by-name",
+    &json!({ "type": "get_state", "activeSessionId": "live name" }),
+  );
+  let renamed = client.read_response("by-name");
+  assert_eq!(renamed["data"]["activeSessionId"], session_id, "{renamed}");
 
   client.send_command(
     "d2",

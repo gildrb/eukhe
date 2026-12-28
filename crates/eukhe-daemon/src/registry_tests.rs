@@ -76,7 +76,12 @@ fn selector_rejects_empty_suffix_and_candidate() {
 
 #[tokio::test]
 async fn resolve_by_suffix_and_name() {
-  let registry = SessionRegistry::new();
+  let dir = tempfile::TempDir::new().expect("agent directory");
+  let supervisor = crate::supervisor::Supervisor::new(crate::supervisor::SupervisorOptions {
+    socket_path: dir.path().join("daemon.sock"),
+    agent_dir: dir.path().join("agent"),
+  })
+  .expect("supervisor");
   let named = resident("aaa111bbb222");
   {
     let mut descriptor = named.descriptor.lock().await;
@@ -85,13 +90,42 @@ async fn resolve_by_suffix_and_name() {
       .rest
       .insert("name".to_string(), Value::from("faux"));
   }
-  registry.insert(named).await;
-  registry.insert(resident("ccc333ddd444")).await;
-  let by_suffix = registry.resolve("bbb222").await.expect("suffix matches");
+  supervisor.registry.insert(named).await;
+  supervisor.registry.insert(resident("ccc333ddd444")).await;
+  let by_suffix = supervisor
+    .resolve_session("bbb222")
+    .await
+    .expect("suffix matches");
   assert_eq!(by_suffix.worker_id, "aaa111bbb222");
-  let by_name = registry.resolve("faux").await.expect("name matches");
+  let by_name = supervisor
+    .resolve_session("faux")
+    .await
+    .expect("name matches");
   assert_eq!(by_name.worker_id, "aaa111bbb222");
-  assert!(registry.resolve("zzz").await.is_err());
+  assert!(supervisor.resolve_session("zzz").await.is_err());
+  for worker in ["aaa111bbb222", "ccc333ddd444"] {
+    supervisor.write_roster_summary(
+      &serde_json::json!({"activeSessionId":worker, "sessionId":worker, "sessionName":"restored"}),
+      Some(worker),
+    );
+  }
+  assert!(supervisor.resolve_session("faux").await.is_err());
+  let Err(error) = supervisor.resolve_session("restored").await else {
+    panic!("a duplicate name selected one worker");
+  };
+  let message = error.to_string();
+  assert!(message.contains("aaa111bbb222 (restored)"), "{message}");
+  assert!(message.contains("ccc333ddd444 (restored)"), "{message}");
+  supervisor.write_roster_summary(
+    &serde_json::json!({"activeSessionId":"aaa111bbb222", "sessionId":"aaa111bbb222"}),
+    Some("aaa111bbb222"),
+  );
+  assert!(supervisor.resolve_session("faux").await.is_err());
+  let current = supervisor
+    .resolve_session("restored")
+    .await
+    .expect("unique live name");
+  assert_eq!(current.worker_id, "ccc333ddd444");
 }
 
 #[tokio::test]

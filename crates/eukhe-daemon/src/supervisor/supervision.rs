@@ -375,6 +375,12 @@ impl Supervisor {
     let (mut payload, injected_compaction_abort) = {
       let descriptor = resident.descriptor.lock().await;
       let mut payload = create_command_payload(&descriptor.create_command);
+      if let (Some(_), Some(fields)) = (
+        &descriptor.create_command.session_path,
+        payload.as_object_mut(),
+      ) {
+        fields.remove("name");
+      }
       let pending = {
         let mut journal = self
           .compaction_journal
@@ -483,6 +489,11 @@ impl Supervisor {
         "persist the Ready descriptor for session worker {}",
         resident.worker_id
       ));
+    }
+    if let Some(summary) = &response.data {
+      self
+        .write_roster_summary_for_resident(resident, summary)
+        .await;
     }
     resident.note_session_ready();
     {

@@ -10,7 +10,7 @@ impl Supervisor {
     type_name: &str,
     selector: &str,
   ) -> DaemonResponse {
-    let resident = if let Ok(resident) = self.registry.resolve(selector).await {
+    let resident = if let Ok(resident) = self.resolve_session(selector).await {
       Some(resident)
     } else {
       self.binding_target(selector).await

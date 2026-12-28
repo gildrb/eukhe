@@ -71,7 +71,7 @@ impl Supervisor {
     self: &std::sync::Arc<Self>,
     selector: &str,
   ) -> Result<DaemonPeerTransportTicket> {
-    let resident = self.registry.resolve(selector).await?;
+    let resident = self.resolve_session(selector).await?;
     self
       .mint_peer_transport_ticket(&resident, PeerGrantPurpose::SessionClient)
       .await
@@ -88,7 +88,7 @@ impl Supervisor {
         "Worker authentication failed"
       )));
     };
-    let target = self.registry.resolve(target_active_session_id).await?;
+    let target = self.resolve_session(target_active_session_id).await?;
     if Arc::ptr_eq(&requester, &target) {
       return Err(anyhow!("Agent messaging cannot target the sending session"));
     }

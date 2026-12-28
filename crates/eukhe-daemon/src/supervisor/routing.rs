@@ -485,7 +485,7 @@ impl Supervisor {
       None
     };
     let mut rebound_to: Option<String> = None;
-    let resident = if let Ok(resident) = self.registry.resolve(selector).await {
+    let resident = if let Ok(resident) = self.resolve_session(selector).await {
       resident
     } else {
       {
@@ -582,10 +582,17 @@ impl Supervisor {
       DaemonCommand::Rename { name, .. } | DaemonCommand::SetSessionName { name, .. } => {
         match self.live_session_name_scope(&resident.worker_id, name.trim().to_string()) {
           Ok(scope) => self
-            .with_session_name_reservation(
-              &scope,
-              self.route_command_ready(&resident, worker_command, payload, timeout, admission),
-            )
+            .with_session_name_reservation(&scope, async {
+              let response = self
+                .route_command_ready_typed(&resident, worker_command, payload, timeout, admission)
+                .await?;
+              if let Some(summary) = response.data.as_ref().filter(|_| response.success) {
+                self
+                  .write_roster_summary_for_resident(&resident, summary)
+                  .await;
+              }
+              Ok(WorkerReply::Typed(response))
+            })
             .await
             .unwrap_or_else(|error| Err(anyhow!(error))),
           Err(error) => Err(anyhow!(error)),
@@ -614,8 +621,7 @@ impl Supervisor {
         DaemonCommand::Detach { .. }
           | DaemonCommand::SubscribeStateTree { .. }
           | DaemonCommand::Kill { .. }
-          | DaemonCommand::Rename { .. }
-          | DaemonCommand::SetSessionName { .. }
+          | DaemonCommand::RenameSavedSession { .. }
           | DaemonCommand::CronAdd {
             promote_owned_session: Some(true),
             ..
@@ -700,6 +706,13 @@ impl Supervisor {
               object.insert("stopOutcome".to_string(), json!(outcome));
             }
             response.data = Some(data);
+          }
+        }
+        if matches!(command, DaemonCommand::RenameSavedSession { .. }) && response.success {
+          if let Some(summary) = response.data.take() {
+            self
+              .write_roster_summary_for_resident(&resident, &summary)
+              .await;
           }
         }
         if let DaemonCommand::Rename { name, .. } | DaemonCommand::SetSessionName { name, .. } =

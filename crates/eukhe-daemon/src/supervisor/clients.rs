@@ -336,7 +336,7 @@ impl Supervisor {
     tree_subscriptions.detach_all(&self.state_tree_subscribers);
     let attached_sessions = attached.session_ids();
     for active_session_id in &attached_sessions {
-      if let Ok(resident) = self.registry.resolve(active_session_id).await {
+      if let Ok(resident) = self.resolve_session(active_session_id).await {
         let payload =
           json!({ "type": "detach", "clientId": effective_client_id.lock().unwrap().clone() });
         let _ = self
@@ -979,7 +979,7 @@ impl Supervisor {
           )
           .await;
         let mut cleared = vec![active_session_id.clone(), target_active_session_id.clone()];
-        if let Ok(resident) = self.registry.resolve(target_active_session_id).await {
+        if let Ok(resident) = self.resolve_session(target_active_session_id).await {
           cleared.push(resident.worker_id.clone());
         }
         Self::clear_detaching_after_reattach(connection, &cleared);

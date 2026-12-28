@@ -655,6 +655,9 @@ impl Worker {
     let summary = {
       let mut core = lock_core(&self.core);
       core.session_name = Some(name.to_string());
+      self
+        .roster_delta_sequence
+        .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
       self.summary_snapshot_locked(&core)
     }
     .finish();

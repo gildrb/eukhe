@@ -284,22 +284,6 @@ impl ResidentWorker {
       .load(std::sync::atomic::Ordering::SeqCst)
   }
 
-  pub(crate) async fn labels(&self) -> (String, String, String) {
-    let descriptor = self.descriptor.lock().await;
-    let session_file = descriptor.session_file.as_deref().unwrap_or_default();
-    let file_stem = std::path::Path::new(session_file)
-      .file_stem()
-      .map_or_default(|stem| stem.to_string_lossy().to_string());
-    let name = descriptor
-      .create_command
-      .rest
-      .get("name")
-      .and_then(Value::as_str)
-      .unwrap_or_default()
-      .to_string();
-    (descriptor.root_active_session_id.clone(), file_stem, name)
-  }
-
   pub(crate) async fn store_heartbeat_snapshot(&self, rows: Vec<Value>, generation: u64) {
     let mut snapshot = self.heartbeat_snapshot.lock().await;
     if snapshot
@@ -498,53 +482,68 @@ impl SessionRegistry {
     record
   }
 
-  pub(crate) async fn resolve(&self, selector: &str) -> Result<Arc<ResidentWorker>> {
-    if let Some(resident) = self.get(selector).await {
-      if !resident.identity_quarantined() {
-        return Ok(resident);
-      }
-    }
-    let mut matches: Vec<(Arc<ResidentWorker>, String, String)> = Vec::new();
-    for resident in self.list().await {
-      if resident.identity_quarantined() {
-        continue;
-      }
-      let (root_id, file_stem, name) = resident.labels().await;
-      if selector_matches(&root_id, selector)
-        || selector_matches(&file_stem, selector)
-        || (!name.is_empty() && name == selector)
-      {
-        matches.push((resident, root_id, name));
-      }
-    }
-    if matches.len() == 1 {
-      return Ok(matches.pop().map(|(r, ..)| r).expect("one match"));
-    }
-    if matches.len() > 1 {
-      let rendered = matches
-        .iter()
-        .map(|(_, root, name)| {
-          if name.is_empty() {
-            root.clone()
-          } else {
-            format!("{root} ({name})")
-          }
-        })
-        .collect::<Vec<_>>()
-        .join(", ");
-      return Err(anyhow!(
-        "Ambiguous active session \"{selector}\": matches {rendered}"
-      ));
-    }
-    Err(anyhow!("Unknown active session: {selector}"))
-  }
-
   pub(crate) async fn adoption_guard(&self, worker_id: &str) -> OwnedMutexGuard<()> {
     let lock = {
       let mut locks = self.adoption_locks.lock().await;
       Arc::clone(locks.entry(worker_id.to_string()).or_default())
     };
     lock.lock_owned().await
+  }
+}
+
+impl crate::supervisor::Supervisor {
+  pub(crate) async fn resolve_session(&self, selector: &str) -> Result<Arc<ResidentWorker>> {
+    if let Some(resident) = self.registry.get(selector).await {
+      if !resident.identity_quarantined() {
+        return Ok(resident);
+      }
+    }
+    let mut matches = Vec::new();
+    for resident in self.registry.list().await {
+      if resident.identity_quarantined() {
+        continue;
+      }
+      let descriptor = resident.descriptor.lock().await;
+      let root = &descriptor.root_active_session_id;
+      let file_stem = descriptor
+        .session_file
+        .as_deref()
+        .and_then(|path| std::path::Path::new(path).file_stem())
+        .and_then(std::ffi::OsStr::to_str);
+      let address_match = selector_matches(root, selector)
+        || file_stem.is_some_and(|stem| selector_matches(stem, selector));
+      let roster = self
+        .roster
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      let name = match roster.by_active_session_id(&resident.worker_id) {
+        Some(entry) => entry.summary.get("sessionName"),
+        None if descriptor.root_session_id.is_none() => descriptor.create_command.rest.get("name"),
+        None => None,
+      }
+      .and_then(Value::as_str)
+      .filter(|name| !name.is_empty());
+      if address_match || name == Some(selector) {
+        let label = name.map_or_else(|| root.clone(), |name| format!("{root} ({name})"));
+        drop(roster);
+        drop(descriptor);
+        matches.push((resident, label));
+      }
+    }
+    if matches.len() > 1 {
+      let rendered = matches
+        .into_iter()
+        .map(|(_, label)| label)
+        .collect::<Vec<_>>()
+        .join(", ");
+      return Err(anyhow!(
+        "Ambiguous active session \"{selector}\": matches {rendered}"
+      ));
+    }
+    matches
+      .pop()
+      .map(|(resident, _)| resident)
+      .ok_or_else(|| anyhow!("Unknown active session: {selector}"))
   }
 }
 

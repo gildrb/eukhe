@@ -248,7 +248,7 @@ impl Supervisor {
     }
     let (timeout, admission) = client_route(command);
     let mut rebound_to: Option<String> = None;
-    let resident = if let Ok(resident) = self.registry.resolve(active_session_id).await {
+    let resident = if let Ok(resident) = self.resolve_session(active_session_id).await {
       resident
     } else {
       {

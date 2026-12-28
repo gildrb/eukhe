@@ -554,11 +554,11 @@ async fn a_quarantined_resident_never_serves_until_the_live_word_lands() {
   assert!(resident.identity_quarantined());
 
   assert!(
-    supervisor.registry.resolve("w-a").await.is_err(),
+    supervisor.resolve_session("w-a").await.is_err(),
     "the quarantined address never resolves"
   );
   assert!(
-    supervisor.registry.resolve("s0").await.is_err(),
+    supervisor.resolve_session("s0").await.is_err(),
     "the stale persisted file stem never resolves"
   );
   assert!(
@@ -580,8 +580,7 @@ async fn a_quarantined_resident_never_serves_until_the_live_word_lands() {
 
   // THE ROUTING OPENS on the reconciled identity.
   let resolved = supervisor
-    .registry
-    .resolve("w-a")
+    .resolve_session("w-a")
     .await
     .expect("the address resolves once reconciled");
   let (root_session_id, session_file) = {
@@ -606,7 +605,7 @@ async fn a_quarantined_resident_never_serves_until_the_live_word_lands() {
     "the reconciled file reuses the worker"
   );
   assert!(
-    supervisor.registry.resolve("s0").await.is_err(),
+    supervisor.resolve_session("s0").await.is_err(),
     "the superseded persisted stem stays unresolvable"
   );
   let _ = std::fs::remove_dir_all(&dir);

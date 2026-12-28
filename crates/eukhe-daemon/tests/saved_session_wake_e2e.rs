@@ -141,6 +141,26 @@ fn messages(client: &mut Client, id: &str, active_session_id: &str) -> String {
   serde_json::to_string(&response["data"]).expect("messages json")
 }
 
+fn assert_live_rename(client: &mut Client, old: &str, new: &str, session_id: &Value) {
+  assert!(session_id.is_string(), "missing session id for {old}");
+  client.command(
+    "rename",
+    &json!({ "type": "set_session_name", "activeSessionId": old, "name": new }),
+  );
+  let stale = client.exchange(
+    "old-name",
+    &json!({ "type": "get_state", "activeSessionId": old }),
+  );
+  assert_eq!(stale["success"], false, "{stale}");
+  assert_eq!(stale["error"], format!("Unknown active session: {old}"));
+  let renamed = client.request_data(
+    "new-name",
+    &json!({ "type": "get_state", "activeSessionId": new }),
+  );
+  assert_eq!(&renamed["sessionId"], session_id, "{renamed}");
+  assert_eq!(renamed["sessionName"], new, "{renamed}");
+}
+
 #[test]
 fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -329,4 +349,23 @@ fn send_to_a_saved_session_wakes_it_and_runs_the_turn() {
     by_id["data"]["target"]["activeSessionId"], woken_id,
     "the session-id prefix resolved to the resident worker: {by_id}"
   );
+
+  let restored = messages(&mut client, "gm4", "alpha");
+  assert_eq!(restored.matches("again").count(), 2, "{restored}");
+  assert_live_rename(&mut client, "alpha", "beta", &created["data"]["sessionId"]);
+
+  let named = client.request_data(
+    "c2",
+    &json!({
+        "type": "create",
+        "name": "charlie",
+        "config": {
+            "cwd": dir.path().to_string_lossy(),
+            "sessionDir": sessions.to_string_lossy(),
+            "provider": "local-inference",
+            "model": "mock-1",
+        },
+    }),
+  );
+  assert_live_rename(&mut client, "charlie", "delta", &named["sessionId"]);
 }

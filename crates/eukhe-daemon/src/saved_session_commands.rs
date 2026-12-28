@@ -934,8 +934,8 @@ impl Worker {
     let path = Path::new(session_path);
     if is_own_session(self.session.get().as_deref(), path) {
       let hosted = self.ready_session()?;
-      self.rename_session(&hosted, name, "").await?;
-      return Ok(None);
+      let summary = self.rename_session(&hosted, name, "").await?;
+      return Ok(Some(serde_json::to_value(summary)?));
     }
     if read_saved_session(path, &BACKGROUND_CONTEXT)
       .await

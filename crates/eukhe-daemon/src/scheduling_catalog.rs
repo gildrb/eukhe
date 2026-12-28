@@ -589,7 +589,7 @@ impl Supervisor {
       return outcome;
     }
     let selector = command.active_session_id().map_or_default(str::to_string);
-    let promoted = match self.registry.resolve(&selector).await {
+    let promoted = match self.resolve_session(&selector).await {
       Ok(resident) => self.promote_owned_worker(&resident, client_id).await,
       Err(_) => Ok(()),
     };

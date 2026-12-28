@@ -34,8 +34,7 @@ impl Supervisor {
       }
     }
     self
-      .registry
-      .resolve(selector)
+      .resolve_session(selector)
       .await
       .map_err(|_| UnknownActiveSession {
         selector: selector.to_owned(),

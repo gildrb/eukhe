@@ -249,7 +249,7 @@ impl crate::supervisor::Supervisor {
         "Supervisor cannot route daemon command: {type_name}"
       ));
     };
-    let resident = if let Ok(resident) = self.registry.resolve(selector).await {
+    let resident = if let Ok(resident) = self.resolve_session(selector).await {
       resident
     } else if let Some(resident) = self.binding_target(selector).await {
       self.rebind_connection(selector, &resident, attached).await;

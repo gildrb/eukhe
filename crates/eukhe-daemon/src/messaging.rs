@@ -52,7 +52,7 @@ impl Supervisor {
     let unknown = || format!("Unknown active session: {target_active_session_id}");
     let self_target = "Agent messaging cannot target the sending session";
     let source = if let Some(id) = from_active_session_id {
-      Some(if let Ok(resident) = self.registry.resolve(id).await {
+      Some(if let Ok(resident) = self.resolve_session(id).await {
         Route::Worker(resident)
       } else {
         Route::Headless(
@@ -111,7 +111,7 @@ impl Supervisor {
       }
       Route::Headless(parent)
     } else {
-      let resident = match self.registry.resolve(target_active_session_id).await {
+      let resident = match self.resolve_session(target_active_session_id).await {
         Ok(resident) => resident,
         Err(_) if audience == AgentMessageAudience::Peer => return Err(unknown()),
         Err(error) => {
@@ -339,8 +339,10 @@ impl Supervisor {
     )
     .await;
     match launched {
-      Ok(Ok(Ok((resident, _create_summary)))) => {
-        self.refresh_roster_entry(&resident).await;
+      Ok(Ok(Ok((resident, create_summary)))) => {
+        self
+          .write_roster_summary_for_resident(&resident, &create_summary)
+          .await;
         WakeOutcome::Woken(resident)
       }
       Ok(Ok(Err(error))) => {

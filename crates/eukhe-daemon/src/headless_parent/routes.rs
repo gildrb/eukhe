@@ -151,7 +151,7 @@ impl Supervisor {
         None,
       );
     }
-    if self.registry.resolve(session_id).await.is_ok() {
+    if self.resolve_session(session_id).await.is_ok() {
       return response_failure(
         Some(command_id),
         type_name,
