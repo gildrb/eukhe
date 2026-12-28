@@ -461,7 +461,10 @@ class BashHandle:
       output = self._wait_for_completion()
       if output is None:
         self._drain_grace()
-      self._finalize(status, output)
+      with self._callback_lock:
+        callbacks = self._finalize_locked(status, output)
+      for callback in callbacks:
+        callback()
 
   def _watch(self) -> None:
     exit_code = self._proc.wait()
@@ -473,17 +476,19 @@ class BashHandle:
       os.close(self._wake_write)
     self._status_known.wait()
     with self._callback_lock:
-      delivered = self._status
-    if delivered is None and not self._done.is_set():
+      use_exit_code = self._status is None
+    if use_exit_code:
       self._abandon_completion()
       self._drain_grace()
-      self._finalize(exit_code)
     delivered = self._reap_group()
-    self._reaped = True
     with self._callback_lock:
-      callback, self._reap_callback = self._reap_callback, None
-    if callback is not None:
+      self._reaped = True
+      callbacks = self._finalize_locked(exit_code) if use_exit_code else ()
+      reap_callback, self._reap_callback = self._reap_callback, None
+    for callback in callbacks:
       callback()
+    if reap_callback is not None:
+      reap_callback()
     if delivered and self._journal is not None:
       _record_journal(self._pid, active=False, journal=self._journal)
     with _live_lock:
@@ -552,20 +557,17 @@ class BashHandle:
       return False
     return pending > 0
 
-  def _finalize(self, exit_code: int, output: str | None = None) -> None:
-    with self._callback_lock:
-      if self._done.is_set():
-        return
-      self._result = BashResult(
-        exit_code=exit_code,
-        output=self._buffer.text() if output is None else output,
-        duration=time.monotonic() - self._started,
-      )
-      self._done.set()
-      callbacks = self._callbacks
-      self._callbacks = []
-    for callback in callbacks:
-      callback()
+  def _finalize_locked(
+    self, exit_code: int, output: str | None = None
+  ) -> list[Callable[[], None]]:
+    self._result = BashResult(
+      exit_code=exit_code,
+      output=self._buffer.text() if output is None else output,
+      duration=time.monotonic() - self._started,
+    )
+    self._done.set()
+    callbacks, self._callbacks = self._callbacks, []
+    return callbacks
 
   def _add_done_callback(self, callback: Callable[[], None]) -> None:
     with self._callback_lock:
