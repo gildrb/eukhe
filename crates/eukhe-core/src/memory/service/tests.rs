@@ -518,6 +518,30 @@ async fn check_takeover(owner: Memory, client: Memory) {
   );
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn dropping_the_last_owner_releases_the_listener_before_yielding() -> anyhow::Result<()> {
+  let dir = tempfile::tempdir()?;
+  let (owner, client) = owner_and_client(dir.path()).await;
+  assert_eq!(client.append(Kind::User, "before release").await?, 0);
+  drop(owner);
+  let probe = eukhe_types::platform::transport::connect_blocking(
+    &dir.path().join("lock"),
+    eukhe_bend::rules::server_peer::PEER_RULES,
+  );
+  assert!(matches!(
+    probe,
+    Err(error) if matches!(
+      error.kind(),
+      std::io::ErrorKind::NotFound | std::io::ErrorKind::ConnectionRefused
+    )
+  ));
+  let replacement = Memory::open(dir.path(), no_model()).await?;
+  assert!(replacement.owns().await);
+  assert_eq!(client.append(Kind::User, "after release").await?, 1);
+  assert_eq!(replacement.status().await?.messages, 2);
+  Ok(())
+}
+
 #[cfg(unix)]
 fn leave_stale_socket(path: &std::path::Path) {
   let dead = socket2::Socket::new(socket2::Domain::UNIX, socket2::Type::STREAM, None).unwrap();

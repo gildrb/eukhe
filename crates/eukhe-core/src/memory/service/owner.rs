@@ -1,10 +1,13 @@
 use std::collections::HashMap;
+use std::future::poll_fn;
 use std::path::{Path, PathBuf};
-use std::sync::{mpsc, Arc};
+use std::sync::{mpsc, Arc, Mutex};
+use std::task::Poll;
 use std::time::Duration;
 
 use eukhe_types::daemon::MemoryUpdate;
 use eukhe_types::platform::transport::{TransportListener, TransportStream};
+use futures::future::BoxFuture;
 use tokio::io::BufReader;
 use tokio::sync::oneshot;
 
@@ -17,7 +20,8 @@ const MAX_LINE_BYTES: usize = 64 * 1024 * 1024;
 
 pub(super) struct OwnerHandle {
   commands: mpsc::Sender<Command>,
-  server: tokio::task::JoinHandle<()>,
+  server: Arc<Mutex<Option<BoxFuture<'static, ()>>>>,
+  server_task: Option<tokio::task::JoinHandle<()>>,
   actor: Option<std::thread::JoinHandle<()>>,
   lock: PathBuf,
   identity: Option<eukhe_types::daemon::SocketIdentity>,
@@ -25,11 +29,18 @@ pub(super) struct OwnerHandle {
 
 impl Drop for OwnerHandle {
   fn drop(&mut self) {
-    self.server.abort();
+    if let Some(task) = &self.server_task {
+      task.abort();
+    }
     let _ = self.commands.send(Command::Shutdown);
     if let Some(actor) = self.actor.take() {
       let _ = actor.join();
     }
+    self
+      .server
+      .lock()
+      .unwrap_or_else(std::sync::PoisonError::into_inner)
+      .take();
     if self.identity.is_some()
       && eukhe_types::platform::socket_identity(&self.lock) == self.identity
     {
@@ -77,6 +88,15 @@ impl OwnerHandle {
     let actor_dir = dir.to_path_buf();
     let lock = dir.join("lock");
     let identity = eukhe_types::platform::socket_identity(&lock);
+    let server = serve(listener, commands.clone());
+    let mut owner = OwnerHandle {
+      server: Arc::new(Mutex::new(Some(Box::pin(server)))),
+      server_task: None,
+      actor: None,
+      commands,
+      lock,
+      identity,
+    };
     let actor = std::thread::Builder::new()
       .name("chat-memory".to_string())
       .spawn(move || {
@@ -92,17 +112,21 @@ impl OwnerHandle {
         };
         actor.run(&receiver);
       })?;
+    owner.actor = Some(actor);
     ready
       .await
       .map_err(|_| anyhow::anyhow!("the chat memory actor stopped while loading"))??;
-    let server = tokio::spawn(serve(listener, commands.clone()));
-    Ok(Arc::new(OwnerHandle {
-      commands,
-      server,
-      actor: Some(actor),
-      lock,
-      identity,
-    }))
+    let server = Arc::clone(&owner.server);
+    owner.server_task = Some(tokio::spawn(poll_fn(move |cx| {
+      let mut server = server
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      match server.as_mut() {
+        Some(server) => server.as_mut().poll(cx),
+        None => Poll::Ready(()),
+      }
+    })));
+    Ok(Arc::new(owner))
   }
 
   pub(super) async fn request(&self, request: Request) -> anyhow::Result<Reply> {
