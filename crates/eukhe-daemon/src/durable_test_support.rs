@@ -101,6 +101,8 @@ pub(crate) async fn hosted(fixture: &Fixture) -> std::sync::Arc<crate::worker::H
   let request = crate::worker::durable_host::HostRequest {
     config: fixture.config(SESSION_ID),
     scripted: None,
+    rlm_children: None,
+    own_summary: std::sync::Arc::default(),
   };
   std::sync::Arc::new(
     crate::worker::HostedSession::open(request, &fixture.agent_dir, cx())

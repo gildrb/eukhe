@@ -24,6 +24,7 @@ use eukhe_durable::harness::{Conversation, Harness};
 use eukhe_durable::session::{SessionError, SessionResult};
 
 use crate::lease::SessionLease;
+use crate::rlm_children::SupervisorChildSessions;
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
   mutex.lock().unwrap_or_else(PoisonError::into_inner)
@@ -130,6 +131,8 @@ impl eukhe_core::memory::Summarizer for ScriptedSummarizer {
 pub(crate) struct HostRequest {
   pub(crate) config: SessionConfig,
   pub(crate) scripted: Option<ScriptedModels>,
+  pub(crate) rlm_children: Option<Arc<SupervisorChildSessions>>,
+  pub(crate) own_summary: Arc<Mutex<Option<serde_json::Value>>>,
 }
 
 pub(crate) struct HostedSession {
@@ -137,6 +140,8 @@ pub(crate) struct HostedSession {
   storage_dir: Option<PathBuf>,
   harness: Harness,
   deps: Arc<HostDeps>,
+  rlm_children: Option<Arc<SupervisorChildSessions>>,
+  own_summary: Arc<Mutex<Option<serde_json::Value>>>,
   session: Mutex<Option<Arc<EukheSession>>>,
   lease: Mutex<Option<Arc<SessionLease>>>,
   bridge: Mutex<Option<EventBridge>>,
@@ -162,6 +167,8 @@ impl HostedSession {
     let HostRequest {
       mut config,
       scripted,
+      rlm_children,
+      own_summary,
     } = request;
     let storage_dir = match &config.storage {
       SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
@@ -189,7 +196,13 @@ impl HostedSession {
       config.models = Some(scripted.models);
     }
     let session_id = config.session_id.clone();
-    let session = open_session(config, cx).await?;
+    if let Some(children) = &rlm_children {
+      config.children = Some(children.clone());
+    }
+    let session = Arc::new(open_session(config, cx).await?);
+    if let Some(children) = &rlm_children {
+      children.bind_parent_session(&session);
+    }
     session
       .deps()
       .settings
@@ -204,7 +217,9 @@ impl HostedSession {
       storage_dir,
       harness: session.harness().clone(),
       deps: Arc::clone(session.deps()),
-      session: Mutex::new(Some(Arc::new(session))),
+      rlm_children,
+      own_summary,
+      session: Mutex::new(Some(session)),
       lease: Mutex::new(lease),
       bridge: Mutex::new(None),
     })
@@ -224,6 +239,14 @@ impl HostedSession {
 
   pub(crate) fn deps(&self) -> &Arc<HostDeps> {
     &self.deps
+  }
+
+  pub(crate) fn rlm_children(&self) -> Option<&SupervisorChildSessions> {
+    self.rlm_children.as_deref()
+  }
+
+  pub(crate) fn publish_own_summary(&self, summary: &eukhe_types::daemon::SessionSummary) {
+    *lock(&self.own_summary) = serde_json::to_value(summary).ok();
   }
 
   /// # Errors

@@ -106,6 +106,37 @@ fn write_parent_script(dir: &Path, first_cell: &str, probe_cell: &str) -> PathBu
   script
 }
 
+fn await_kid_prompt(client: &mut Client) -> String {
+  let kid = wait_until(client, Duration::from_secs(30), |client| {
+    roster_summaries(client, "list-kid")
+      .into_iter()
+      .find(|row| row["sessionName"] == "kid" && row["runtimeKind"] == "subagent")
+  });
+  let active = kid["activeSessionId"]
+    .as_str()
+    .expect("kid active session id");
+  wait_until(client, Duration::from_secs(15), |client| {
+    client.send_command(
+      "kid-messages",
+      &json!({ "type": "get_messages", "activeSessionId": active }),
+    );
+    let response = client.read_response("kid-messages");
+    assert_eq!(response["success"], true, "get_messages failed: {response}");
+    response["data"]["messages"]
+      .as_array()
+      .expect("child messages")
+      .iter()
+      .any(|message| {
+        message["customType"] == "agent_message"
+          && message["details"]["fromRelationship"] == "parent"
+          && message["details"]["deliveryKind"] == "task"
+          && message["details"]["message"] == "run the lane task"
+      })
+      .then_some(())
+  });
+  active.to_owned()
+}
+
 #[test]
 fn new_session_closes_the_spawned_child_and_empties_the_roster() {
   let dir = tempfile::TempDir::new().expect("temp dir");
@@ -118,12 +149,18 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
   let spawn_error = receipts.join("spawn.error");
   let roster_receipt = receipts.join("roster.txt");
   let roster_error = receipts.join("roster.error");
+  let second_receipt = receipts.join("second-spawn.json");
+  let second_error = receipts.join("second-spawn.error");
 
   let child_script = write_child_script(dir.path());
   let parent_script = write_parent_script(
     dir.path(),
     &spawn_cell(&spawn_receipt, &spawn_error),
-    &roster_cell(&roster_receipt, &roster_error),
+    &format!(
+      "{}\n{}",
+      roster_cell(&roster_receipt, &roster_error),
+      spawn_cell(&second_receipt, &second_error)
+    ),
   );
   let _daemon = spawn_supervisor(&socket, &agent_dir);
   let (mut client, hello) = Client::connect(&socket);
@@ -167,15 +204,7 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
       .find(|row| row["id"] == json!(child_id) && row["status"] == "running")
   });
   assert_eq!(child_row["sessionName"], "kid");
-  let supervisor_row = wait_until(&mut client, Duration::from_secs(30), |client| {
-    roster_summaries(client, "l1").into_iter().find(|summary| {
-      summary["sessionName"] == json!("kid") && summary["runtimeKind"] == "subagent"
-    })
-  });
-  let child_active_session_id = supervisor_row["activeSessionId"]
-    .as_str()
-    .expect("child active session id")
-    .to_string();
+  let child_active_session_id = await_kid_prompt(&mut client);
 
   client.send_command(
     "n1",
@@ -214,6 +243,17 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     "the closed child's session must be archived: {child_session}"
   );
 
+  let parent_file = parent["sessionFile"].as_str().expect("parent file");
+  let outgoing = storage_text(Path::new(parent_file));
+  assert!(
+    outgoing.contains("spawn the kid"),
+    "missing outgoing journal"
+  );
+  assert!(
+    !outgoing.contains("[child-failed: worker-exited"),
+    "new_session reported intentional child shutdown as a worker failure: {outgoing}"
+  );
+
   run_turn(&mut client, &parent_id, "probe the roster", "t2");
   assert!(
     !roster_error.exists(),
@@ -224,6 +264,16 @@ fn new_session_closes_the_spawned_child_and_empties_the_roster() {
     await_receipt(&roster_receipt),
     "[]",
     "the replacement session must list no children"
+  );
+  assert!(
+    !second_error.exists(),
+    "replacement spawn failed: {}",
+    std::fs::read_to_string(&second_error).unwrap_or_default()
+  );
+  assert_ne!(
+    await_kid_prompt(&mut client),
+    child_active_session_id,
+    "the replacement's first task must reach a new child"
   );
 }
 

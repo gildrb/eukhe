@@ -164,27 +164,29 @@ impl crate::worker::Worker {
   pub(crate) fn register_agent_messaging(
     &self,
     handlers: &mut eukhe_core::kernel::HostRequestHandlers,
+    children: &Arc<crate::rlm_children::SupervisorChildSessions>,
+    own_summary: &Arc<std::sync::Mutex<Option<Value>>>,
   ) {
-    if self.config.supervisor_socket_path.as_os_str().is_empty() {
-      return;
-    }
-    let link = Arc::new(SupervisorLink::new(
-      self.config.supervisor_socket_path.clone(),
-    ));
-    let children = self.rlm_children.get().cloned();
+    let summary = Arc::clone(own_summary);
+    children.set_parent_name_source(Arc::new(move || {
+      let summary = summary
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+      row_str(summary.as_ref()?, "sessionName").map(str::to_owned)
+    }));
     let sender = Arc::new(LinkAgentMessageController::new(
-      Arc::clone(&link),
+      Arc::clone(&self.supervisor_link),
       self.config.active_session_id.clone(),
       self.config.token.clone(),
-      Arc::clone(&self.own_summary),
-      children.clone(),
+      Arc::clone(own_summary),
+      Some(Arc::clone(children)),
     ));
     let observer = Arc::new(LinkAgentObserveController::new(
-      link,
+      Arc::clone(&self.supervisor_link),
       self.config.active_session_id.clone(),
       Some(self.config.token.clone()),
-      Arc::clone(&self.own_summary),
-      children,
+      Arc::clone(own_summary),
+      Some(Arc::clone(children)),
     ));
     eukhe_core::agent_messaging::register_agent_message_host_handlers(sender, handlers);
     eukhe_core::agent_messaging::register_agent_observe_host_handlers(observer, handlers);

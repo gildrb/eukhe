@@ -273,13 +273,6 @@ impl Worker {
     snapshot
   }
 
-  pub(crate) fn publish_own_summary(&self, summary: &SessionSummary) {
-    *self
-      .own_summary
-      .lock()
-      .unwrap_or_else(std::sync::PoisonError::into_inner) = serde_json::to_value(summary).ok();
-  }
-
   pub(crate) fn push_roster_delta(&self) {
     self.roster_pushes.push();
   }

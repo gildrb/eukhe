@@ -521,15 +521,19 @@ impl Worker {
       }
       ChildCloseReason::Shutdown => DaemonSessionClosedReason::Shutdown,
     };
-    if let Some(hosted) = self.session.get() {
-      self
-        .close_rlm_children(&hosted, reason)
+    let hosted = self.session.get();
+    let _watches = if let Some(hosted) = &hosted {
+      let watches = hosted
+        .close_rlm_children(reason)
         .await
         .context("close RLM children at kill")?;
       if reason != ChildCloseReason::Shutdown {
         meta::mark_archived(hosted.harness(), &BACKGROUND_CONTEXT).await?;
       }
-    }
+      watches
+    } else {
+      None
+    };
     self
       .record_recovery(false, reason.wire_marker().unwrap_or("killed"))
       .context("record kill recovery")?;
@@ -654,7 +658,7 @@ impl Worker {
       self.summary_snapshot_locked(&core)
     }
     .finish();
-    self.publish_own_summary(&summary);
+    hosted.publish_own_summary(&summary);
     self.emit_worker_event(SessionEvent::SessionInfoChanged {
       name: Some(name.to_string()),
     });

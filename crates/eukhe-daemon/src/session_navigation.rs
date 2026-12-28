@@ -385,23 +385,14 @@ impl Worker {
 
   async fn retire_session(&self, live: &HostedSession, cx: &Context) -> Result<(), CommandFailure> {
     self.tree_navigation.abort();
-    self
-      .close_rlm_children(live, crate::rlm_children::ChildCloseReason::Replaced)
+    let _watches = live
+      .close_rlm_children(crate::rlm_children::ChildCloseReason::Replaced)
       .await
       .map_err(|error| CommandFailure::plain(format!("retire live session: {error:#}")))?;
-    match live.main() {
-      Ok(main) => {
-        if let Err(error) = main
-          .abort(ConversationAbortOptions { background: true }, cx)
-          .await
-        {
-          eprintln!("eukhe-daemon worker: aborting the replaced session failed: {error}");
-        }
-      }
-      Err(error) => {
-        eprintln!("eukhe-daemon worker: the replaced session is closed: {error}");
-      }
-    }
+    live
+      .main()?
+      .abort(ConversationAbortOptions { background: true }, cx)
+      .await?;
     live.events_delivered().await;
     Ok(())
   }

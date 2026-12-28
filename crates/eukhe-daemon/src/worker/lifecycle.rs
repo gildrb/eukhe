@@ -54,15 +54,16 @@ impl Worker {
       .abort_all_and_settle(super::SIDE_QUESTION_SETTLE_TIMEOUT)
       .await;
     self.user_bash.abort();
-    if let Some(hosted) = self.session.get() {
-      if let Err(error) = self
-        .close_rlm_children(&hosted, crate::rlm_children::ChildCloseReason::Shutdown)
+    let hosted = self.session.get();
+    let _watches = if let Some(hosted) = &hosted {
+      hosted
+        .close_rlm_children(crate::rlm_children::ChildCloseReason::Shutdown)
         .await
-      {
-        lock_core(&self.core).shutdown_requested = false;
-        return Err(error).context("close RLM children");
-      }
-    }
+        .inspect_err(|_| lock_core(&self.core).shutdown_requested = false)
+        .context("close RLM children")?
+    } else {
+      None
+    };
     if let Err(error) = self.record_recovery(false, "shutdown") {
       lock_core(&self.core).shutdown_requested = false;
       return Err(error).context("record shutdown recovery");

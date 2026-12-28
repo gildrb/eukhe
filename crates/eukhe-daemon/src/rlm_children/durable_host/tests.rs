@@ -525,6 +525,38 @@ async fn a_child_whose_worker_is_gone_settles_failed() {
 }
 
 #[tokio::test]
+async fn retirement_holds_a_late_exit_until_the_parent_resumes() {
+  let dir = tempfile::tempdir().unwrap();
+  let shared = Shared::default();
+  lock(&shared).overloaded_child = Some(WorkerLiveness::Gone);
+  let sessions = host(&shared, dir.path()).await;
+  let exit = sessions.wait_settled(resumed_wait()).await.unwrap();
+  let (finish, pending) = tokio::sync::oneshot::channel();
+  let mut probe = std::pin::pin!(sessions.inner.admit_probe(async { Ok(pending.await?) }));
+  assert!(futures::poll!(&mut probe).is_pending());
+  let retirement = sessions
+    .close_durable_children(
+      &[CHILD_SESSION.to_owned()],
+      crate::rlm_children::ChildCloseReason::Replaced,
+    )
+    .await
+    .unwrap();
+  finish.send(exit).unwrap();
+  assert!(
+    futures::poll!(&mut probe).is_pending(),
+    "the retiring parent woke"
+  );
+  drop(retirement);
+  assert!(matches!(
+    probe.await.unwrap().state,
+    RlmChildOutcome::Failed {
+      failure: ChildFailure::WorkerExited,
+      ..
+    }
+  ));
+}
+
+#[tokio::test]
 async fn deleting_a_child_no_worker_answers_is_a_no_op() {
   let dir = tempfile::tempdir().unwrap();
   let shared = Shared::default();

@@ -1,4 +1,5 @@
 use std::collections::{HashMap, HashSet};
+use std::future::Future;
 use std::sync::PoisonError;
 
 use eukhe_bend::rules::agent_tree::Patch;
@@ -13,6 +14,7 @@ use eukhe_types::daemon::agent_tree::{CheckPlace, CheckProgress};
 use eukhe_types::daemon::{DaemonCommand, PromptInput, StreamingBehavior, WorkerLiveness};
 use eukhe_types::input_origin::ChildFailure;
 use eukhe_types::pi_ai::{Usage, UsageCost};
+use tokio::sync::MutexGuard;
 
 use super::first_prompt::{Cohort, FirstPromptGate, LeaderRead, Turn};
 use super::RLM_CANCEL;
@@ -108,6 +110,15 @@ impl SupervisorChildSessionsInner {
       .durable_calls
       .lock()
       .unwrap_or_else(PoisonError::into_inner)
+  }
+
+  async fn admit_probe(
+    &self,
+    probe: impl Future<Output = Result<durable::RlmChildObservation>>,
+  ) -> Result<durable::RlmChildObservation> {
+    let observed = probe.await;
+    let _admission = self.watch_gate.lock().await;
+    observed
   }
 
   async fn refresh_parent_model(&self) {
@@ -465,10 +476,10 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
     &self,
     request: durable::RlmChildWaitRequest,
   ) -> durable::RlmHostFuture<'_, durable::RlmChildObservation> {
-    let this = Arc::clone(&self.inner);
-    Box::pin(async move {
+    let this = &self.inner;
+    let probe = async move {
       let selector = this.durable_selector(&request.session_id);
-      let (this, request) = (&this, &request);
+      let request = &request;
       let observe = move |state: durable::RlmChildOutcome| async move {
         durable::RlmChildObservation {
           state,
@@ -581,7 +592,8 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
           .await,
         ),
       }
-    })
+    };
+    Box::pin(this.admit_probe(probe))
   }
 
   fn cancel(&self, request: durable::RlmChildCancelRequest) -> durable::RlmHostFuture<'_, ()> {
@@ -948,12 +960,12 @@ impl durable::RlmSubagentHost for SupervisorChildSessions {
 }
 
 impl SupervisorChildSessions {
-  /// # Errors
-  pub(crate) async fn close_durable_children(
+  async fn close_durable_children(
     &self,
     session_ids: &[String],
     reason: super::ChildCloseReason,
-  ) -> Result<()> {
+  ) -> Result<MutexGuard<'_, ()>> {
+    let watches = self.inner.watch_gate.lock().await;
     let mut first_error = None;
     for session_id in session_ids {
       let killed = self
@@ -976,23 +988,22 @@ impl SupervisorChildSessions {
         }
       }
     }
-    first_error.map_or(Ok(()), Err)
+    first_error.map_or(Ok(watches), Err)
   }
 }
 
-impl crate::worker::Worker {
+impl crate::worker::HostedSession {
   /// # Errors
   pub(crate) async fn close_rlm_children(
     &self,
-    hosted: &crate::worker::HostedSession,
     reason: super::ChildCloseReason,
-  ) -> Result<()> {
-    let Some(host) = self.rlm_children.get() else {
-      return Ok(());
+  ) -> Result<Option<MutexGuard<'_, ()>>> {
+    let Some(host) = self.rlm_children() else {
+      return Ok(None);
     };
-    let main = hosted.main()?;
+    let main = self.main()?;
     let records = durable::list_children(
-      hosted.harness(),
+      self.harness(),
       main.id(),
       &eukhe_chord::context::BACKGROUND_CONTEXT,
     )
@@ -1001,7 +1012,10 @@ impl crate::worker::Worker {
       .into_iter()
       .filter_map(|record| record.entry.session_id)
       .collect::<Vec<_>>();
-    host.close_durable_children(&session_ids, reason).await
+    host
+      .close_durable_children(&session_ids, reason)
+      .await
+      .map(Some)
   }
 }
 

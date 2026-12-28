@@ -125,9 +125,6 @@ pub struct Worker {
   state_tree_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   budget_updates: std::sync::Mutex<Option<tokio::task::JoinHandle<()>>>,
   scripted_models: std::sync::OnceLock<durable_host::ScriptedModels>,
-  pub(crate) rlm_children:
-    std::sync::OnceLock<std::sync::Arc<crate::rlm_children::SupervisorChildSessions>>,
-  pub(crate) own_summary: Arc<Mutex<Option<Value>>>,
   pub(crate) job_notices: Mutex<Option<crate::job_notices::JobNotices>>,
   agent_replies: Arc<agent_reply::AgentReplies>,
   harness_failure: tokio::sync::watch::Sender<Option<harness_end::HarnessFailureHandoff>>,
@@ -151,7 +148,7 @@ impl Worker {
     let session = SessionSlot::default();
     let recovery = Arc::new(Mutex::new(None));
     let roster_link = std::sync::Arc::new(crate::supervisor_link::SupervisorLink::new(
-      std::env::var_os(WORKER_SUPERVISOR_SOCKET_ENV).map_or_default(std::path::PathBuf::from),
+      config.supervisor_socket_path.clone(),
     ));
     let worker_token = std::env::var(WORKER_TOKEN_ENV).unwrap_or_default();
     let roster_delta_sequence = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
@@ -266,8 +263,6 @@ impl Worker {
       state_tree_updates: std::sync::Mutex::new(None),
       budget_updates: std::sync::Mutex::new(None),
       scripted_models: std::sync::OnceLock::new(),
-      rlm_children: std::sync::OnceLock::new(),
-      own_summary: Arc::new(Mutex::new(None)),
       job_notices: Mutex::new(None),
       agent_replies: Arc::new(agent_reply::AgentReplies::new(
         std::env::var_os(WORKER_SUPERVISOR_SOCKET_ENV).map_or_default(std::path::PathBuf::from),

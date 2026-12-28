@@ -483,7 +483,7 @@ impl Worker {
       SessionStorage::Memory => None,
     };
     config.prompt = params.prompt.clone();
-    config.children = self.rlm_subagent_host(crate::rlm_children::ParentIdentity {
+    let rlm_children = self.rlm_subagent_host(crate::rlm_children::ParentIdentity {
       rlm_depth: config.role.rlm_depth,
       rlm_max_depth: config.role.rlm_max_depth,
       model: None,
@@ -595,12 +595,18 @@ impl Worker {
         });
       }));
     }
-    let notices = self.wire_session_host(&mut config);
+    let mut request = HostRequest {
+      config,
+      scripted,
+      rlm_children,
+      own_summary: Arc::default(),
+    };
+    let notices = self.wire_session_host(&mut request);
     *self
       .job_notices
       .lock()
       .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(notices);
-    Ok(HostRequest { config, scripted })
+    Ok(request)
   }
 
   fn supervisor_admission(&self) -> Option<eukhe_core::admission::AdmissionHandle> {
@@ -788,7 +794,7 @@ impl Worker {
       self.roster_pushes.clone(),
     );
     self.watch_harness_end(&hosted);
-    if let Some(previous) = self.session.replace(hosted) {
+    if let Some(previous) = self.session.replace(Arc::clone(&hosted)) {
       if let Err(error) = previous.close(cx).await {
         eprintln!("eukhe-daemon worker: closing the replaced session failed: {error}");
       }
@@ -809,7 +815,7 @@ impl Worker {
     let summary = self.summary_snapshot_locked(&core);
     self.park_notify.notify_one();
     drop(core);
-    self.publish_own_summary(&summary.finish());
+    hosted.publish_own_summary(&summary.finish());
     self.deliver_owed_reply();
     Ok(())
   }

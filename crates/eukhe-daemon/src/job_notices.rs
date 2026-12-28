@@ -234,7 +234,11 @@ impl JobNotices {
 }
 
 impl Worker {
-  pub(crate) fn wire_session_host(&self, config: &mut SessionConfig) -> JobNotices {
+  pub(crate) fn wire_session_host(
+    &self,
+    request: &mut crate::worker::durable_host::HostRequest,
+  ) -> JobNotices {
+    let config = &mut request.config;
     let storage_dir = match &config.storage {
       SessionStorage::Jsonl { dir, .. } => Some(dir.clone()),
       SessionStorage::Memory => None,
@@ -249,7 +253,9 @@ impl Worker {
       .extra_host_handlers
       .get_or_insert_with(HostRequestHandlers::default);
     notices.register(handlers);
-    self.register_agent_messaging(handlers);
+    if let Some(children) = &request.rlm_children {
+      self.register_agent_messaging(handlers, children, &request.own_summary);
+    }
     config.job_settled = Some(notices.sink());
     notices
   }

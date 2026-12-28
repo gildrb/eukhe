@@ -102,7 +102,6 @@ pub(super) fn create_parent(
   std::fs::create_dir_all(&sessions_dir).expect("sessions dir");
   let mut create = json!({
       "type": "create",
-      "name": "parent",
       "config": {
           "cwd": dir.to_string_lossy(),
           "sessionDir": sessions_dir.to_string_lossy(),

@@ -8,7 +8,7 @@ use eukhe_core::durable::children::{
 };
 use serde_json::{json, Value};
 
-use crate::worker::{lock_core, CommandResult, HostedSession, Worker};
+use crate::worker::{CommandResult, HostedSession, Worker};
 
 fn cx() -> &'static Context {
   &BACKGROUND_CONTEXT
@@ -52,66 +52,56 @@ pub(crate) async fn rlm_child_snapshots(
   )
 }
 
+impl SupervisorChildSessions {
+  pub(crate) fn bind_parent_session(&self, session: &Arc<eukhe_core::durable::EukheSession>) {
+    let parent = Arc::downgrade(session);
+    self.set_parent_model_source(Arc::new(move || {
+      let session = parent.upgrade();
+      Box::pin(async move {
+        let agent = session?.main().agent(cx()).await.ok()?;
+        agent
+          .model
+          .map(|model| format!("{}/{}", model.provider, model.model_id))
+      })
+    }));
+    let parent = Arc::downgrade(session);
+    self.set_parent_cvar_family_source(Arc::new(move || {
+      parent.upgrade().map_or_else(Vec::new, |session| {
+        session.deps().settings.manager().cvars().family().to_vec()
+      })
+    }));
+    let parent = Arc::downgrade(session);
+    self.set_durable_children_source(Arc::new(move || {
+      let session = parent.upgrade();
+      Box::pin(async move {
+        let Some(session) = session else {
+          return Ok(Vec::new());
+        };
+        durable_child_identities(session.harness(), session.main().id(), cx()).await
+      })
+    }));
+  }
+}
+
 impl Worker {
   pub(crate) fn rlm_subagent_host(
     &self,
     identity: ParentIdentity,
-  ) -> Option<Arc<dyn RlmSubagentHost>> {
+  ) -> Option<Arc<SupervisorChildSessions>> {
     if self.config.supervisor_socket_path.as_os_str().is_empty() {
       return None;
     }
-    let host = self.rlm_children.get_or_init(|| {
-      let host = Arc::new(SupervisorChildSessions::new(
-        Arc::new(crate::supervisor_link::SupervisorLink::new(
-          self.config.supervisor_socket_path.clone(),
-        )),
-        self.config.agent_dir.clone(),
-        self.config.active_session_id.clone(),
-      ));
-      let session = self.session.clone();
-      host.set_parent_model_source(Arc::new(move || {
-        let hosted = session.get();
-        Box::pin(async move {
-          let agent = hosted?.main().ok()?.agent(cx()).await.ok()?;
-          agent
-            .model
-            .map(|model| format!("{}/{}", model.provider, model.model_id))
-        })
-      }));
-      let core = Arc::clone(&self.core);
-      host.set_parent_name_source(Arc::new(move || {
-        lock_core(&core)
-          .session_name
-          .clone()
-          .filter(|name| !name.is_empty())
-      }));
-      let session = self.session.clone();
-      host.set_parent_cvar_family_source(Arc::new(move || {
-        session.get().map_or_else(Vec::new, |hosted| {
-          hosted.deps().settings.manager().cvars().family().to_vec()
-        })
-      }));
-      let session = self.session.clone();
-      host.set_durable_children_source(Arc::new(move || {
-        let hosted = session.get();
-        Box::pin(async move {
-          match hosted {
-            Some(hosted) => {
-              let main = hosted.main()?;
-              durable_child_identities(hosted.harness(), main.id(), cx()).await
-            }
-            None => Ok(Vec::new()),
-          }
-        })
-      }));
-      let context_tree = Arc::clone(&self.context_tree);
-      host.set_delete_notifier(Arc::new(move |child_id| {
-        context_tree.invalidate_child(child_id);
-      }));
-      host
-    });
+    let host = Arc::new(SupervisorChildSessions::new(
+      Arc::clone(&self.supervisor_link),
+      self.config.agent_dir.clone(),
+      self.config.active_session_id.clone(),
+    ));
     host.set_identity(identity);
-    Some(Arc::clone(host) as Arc<dyn RlmSubagentHost>)
+    let context_tree = Arc::clone(&self.context_tree);
+    host.set_delete_notifier(Arc::new(move |child_id| {
+      context_tree.invalidate_child(child_id);
+    }));
+    Some(host)
   }
 
   pub(crate) async fn handle_get_rlm_children(&self) -> CommandResult {
