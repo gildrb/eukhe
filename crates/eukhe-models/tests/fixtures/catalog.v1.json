@@ -1424,7 +1424,7 @@
         "minimal": null,
         "xhigh": "xhigh",
         "max": "max",
-        "off": "none"
+        "off": null
       }
     },
     {
@@ -4106,6 +4106,32 @@
       }
     },
     {
+      "id": "accounts/fireworks/routers/glm-5p4-spot",
+      "name": "GLM-5.4 Spot",
+      "api": "openai-completions",
+      "provider": "fireworks",
+      "baseUrl": "https://api.fireworks.ai/inference/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.7,
+        "output": 2.2,
+        "cacheRead": 0.13,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048573,
+      "maxTokens": 131072,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "accounts/fireworks/routers/hy4-flash-spot",
       "name": "Hy4 flash Spot",
       "api": "openai-completions",
@@ -5023,6 +5049,30 @@
       }
     },
     {
+      "id": "gemini-helium",
+      "name": "Gemini Helium",
+      "api": "google-vertex",
+      "provider": "google-vertex",
+      "baseUrl": "https://{location}-aiplatform.googleapis.com",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 1.5,
+        "output": 7.5,
+        "cacheRead": 0.075,
+        "cacheWrite": 0
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 65536,
+      "thinkingLevelMap": {
+        "xhigh": "xhigh",
+        "off": null
+      }
+    },
+    {
       "id": "Amazon-FMR/Ergo",
       "name": "Ergo 1.0",
       "api": "openai-completions",
@@ -5141,7 +5191,14 @@
         "cacheWrite": 0
       },
       "contextWindow": 192000,
-      "maxTokens": 64000
+      "maxTokens": 64000,
+      "thinkingLevelMap": {
+        "off": null,
+        "minimal": null,
+        "low": null,
+        "medium": null,
+        "high": null
+      }
     },
     {
       "id": "LiquidAI/LFM2.5-24B-A2B",
@@ -5207,9 +5264,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.0975,
-        "output": 0.39,
-        "cacheRead": 0.00975,
+        "input": 0.09,
+        "output": 0.38,
+        "cacheRead": 0.009,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5311,25 +5368,6 @@
       }
     },
     {
-      "id": "Qwen/Qwen3-30B-A3B-Instruct-2507",
-      "name": "Qwen3 30B-A3B Instruct 2507",
-      "api": "openai-completions",
-      "provider": "huggingface",
-      "baseUrl": "https://router.huggingface.co/v1",
-      "reasoning": false,
-      "input": [
-        "text"
-      ],
-      "cost": {
-        "input": 0.1,
-        "output": 0.3,
-        "cacheRead": 0.1,
-        "cacheWrite": 0
-      },
-      "contextWindow": 262144,
-      "maxTokens": 16384
-    },
-    {
       "id": "Qwen/Qwen3-VL-8B-Instruct",
       "name": "Qwen3 VL 8B Instruct",
       "api": "openai-completions",
@@ -5361,9 +5399,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.15,
-        "cacheRead": 0,
+        "input": 0.03,
+        "output": 0.18,
+        "cacheRead": 0.003,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -5533,8 +5571,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
+        "input": 0.05,
+        "output": 0.15,
         "cacheRead": 0.018,
         "cacheWrite": 0
       },
@@ -5642,9 +5680,9 @@
         "image"
       ],
       "cost": {
-        "input": 0.27,
+        "input": 0.26,
         "output": 1.08,
-        "cacheRead": 0.036,
+        "cacheRead": 0.035,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
@@ -6056,8 +6094,8 @@
         "image"
       ],
       "cost": {
-        "input": 0.15,
-        "output": 0.5,
+        "input": 0.3,
+        "output": 1,
         "cacheRead": 0.03,
         "cacheWrite": 0
       },
@@ -6580,6 +6618,32 @@
       }
     },
     {
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "api": "openai-completions",
+      "provider": "moonshotai",
+      "baseUrl": "https://api.moonshot.ai/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.3,
+        "output": 1.2,
+        "cacheRead": 0.006,
+        "cacheWrite": 0.3
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
+        "max": "max",
+        "off": null
+      }
+    },
+    {
       "id": "kimi-k3.1-pro",
       "name": "Kimi K3.1 Pro",
       "api": "openai-completions",
@@ -6627,6 +6691,32 @@
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
+        "max": "max",
+        "off": null
+      }
+    },
+    {
+      "id": "kimi-k3.2-flash",
+      "name": "Kimi K3.2 Flash",
+      "api": "openai-completions",
+      "provider": "moonshotai-cn",
+      "baseUrl": "https://api.moonshot.cn/v1",
+      "reasoning": true,
+      "input": [
+        "text",
+        "image"
+      ],
+      "cost": {
+        "input": 0.2991,
+        "output": 1.1966,
+        "cacheRead": 0.006,
+        "cacheWrite": 0.2991
+      },
+      "contextWindow": 1048576,
+      "maxTokens": 1048576,
+      "thinkingLevelMap": {
+        "minimal": null,
+        "xhigh": "xhigh",
         "max": "max",
         "off": null
       }
@@ -8581,13 +8671,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.02,
-        "output": 0.1,
-        "cacheRead": 0.018,
+        "input": 0.015,
+        "output": 0.06,
+        "cacheRead": 0.0003,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 384000,
+      "maxTokens": 393216,
       "thinkingLevelMap": {
         "minimal": null,
         "medium": null,
@@ -10036,7 +10126,7 @@
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 64000,
+      "maxTokens": 65536,
       "thinkingLevelMap": {
         "minimal": null,
         "xhigh": "xhigh",
@@ -10226,13 +10316,13 @@
         "image"
       ],
       "cost": {
-        "input": 0.15,
-        "output": 0.5,
-        "cacheRead": 0.03,
+        "input": 0.19,
+        "output": 1.5,
+        "cacheRead": 0,
         "cacheWrite": 0
       },
       "contextWindow": 1048576,
-      "maxTokens": 262144,
+      "maxTokens": 40960,
       "thinkingLevelMap": {
         "max": "max",
         "off": null
